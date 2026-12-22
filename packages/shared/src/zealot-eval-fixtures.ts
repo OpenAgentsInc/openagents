@@ -17,6 +17,78 @@ export interface ZealotHeadScore {
   readonly tone: "ok" | "warn" | "alert" | "info" | "muted"
 }
 
+export interface ZealotCartridgeAttribution {
+  readonly id: string
+  readonly label: string
+  readonly roleLabel: string
+  readonly shareBps: number
+  readonly latencyLabel: string
+  readonly costUsdLabel: string
+  readonly tone: "ok" | "warn" | "alert" | "info" | "muted"
+}
+
+export const ZEALOT_SHARED_TRUNK_RESIDENCY = {
+  primary: "Shared trunk",
+  muted: "95.0 MB mmap · $0.00"
+} as const
+
+export const ZEALOT_MODULE_STACK_CARTRIDGES: ReadonlyArray<ZealotCartridgeAttribution> = [
+  {
+    id: "zealot-gate",
+    label: "Gate head",
+    roleLabel: "3,200 bps · $0.00",
+    shareBps: 3200,
+    latencyLabel: "0.03 ms",
+    costUsdLabel: "$0.00",
+    tone: "ok"
+  },
+  {
+    id: "zealot-watchdog",
+    label: "Watchdog head",
+    roleLabel: "2,400 bps · $0.00",
+    shareBps: 2400,
+    latencyLabel: "0.03 ms",
+    costUsdLabel: "$0.00",
+    tone: "ok"
+  },
+  {
+    id: "zealot-redact-bio",
+    label: "Redact head",
+    roleLabel: "1,600 bps · $0.00",
+    shareBps: 1600,
+    latencyLabel: "0.04 ms",
+    costUsdLabel: "$0.00",
+    tone: "info"
+  },
+  {
+    id: "zealot-select",
+    label: "Select slice",
+    roleLabel: "1,500 bps · $0.00",
+    shareBps: 1500,
+    latencyLabel: "0.05 ms",
+    costUsdLabel: "$0.00",
+    tone: "ok"
+  },
+  {
+    id: "zealot-span",
+    label: "Span pointer",
+    roleLabel: "1,300 bps · $0.00",
+    shareBps: 1300,
+    latencyLabel: "0.05 ms",
+    costUsdLabel: "$0.00",
+    tone: "ok"
+  },
+  {
+    id: "wasm-ast-balance",
+    label: "Exact balance",
+    roleLabel: "20/20 exact · $0.00",
+    shareBps: 0,
+    latencyLabel: "0.02 ms",
+    costUsdLabel: "$0.00",
+    tone: "ok"
+  }
+]
+
 export interface ZealotRoundCheckpoint {
   readonly round: string
   readonly inspectorName: string

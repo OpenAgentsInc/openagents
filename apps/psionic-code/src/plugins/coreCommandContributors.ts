@@ -166,6 +166,7 @@ const ANY_ARG_SAFE_NAMES = new Set<string>([
 
 const STATUS_OR_LIST_SAFE_NAMES = new Set<string>(["hooks", "mcp", "output-style"])
 const DECISION_READONLY_SUBCOMMANDS = new Set(["status", "receipts", "trace", "manifest"])
+const MODULE_READONLY_SUBCOMMANDS = new Set(["ls", "list", "status", "inspect"])
 const MEMORY_READONLY_SUBCOMMANDS = new Set(["list", "verify"])
 const GOAL_IMMEDIATE_SUBCOMMANDS = new Set(["status", "pause", "clear"])
 const RSI_IMMEDIATE_SUBCOMMANDS = new Set(["help", "status", "scorecard", "pause", "clear"])
@@ -223,6 +224,11 @@ function resolveSafeImmediatePolicyForCommand(commandName: string): SafeImmediat
   if (name === "decision") {
     return (rest) =>
       rest.length === 0 || (rest.length === 1 && DECISION_READONLY_SUBCOMMANDS.has(rest[0]!))
+  }
+  if (name === "module" || name === "modules") {
+    return (rest) =>
+      rest.length === 0 ||
+      (rest.length <= 2 && rest[0] !== undefined && MODULE_READONLY_SUBCOMMANDS.has(rest[0]))
   }
   if (name === "memory") {
     return (rest) =>

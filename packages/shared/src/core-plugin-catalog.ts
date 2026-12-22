@@ -576,6 +576,8 @@ export const CORE_PLUGIN_SLASH_COMMAND_MAP: Readonly<Record<string, AnyFirstPart
 
   // psionic/core-system-one
   decision: CORE_PLUGIN_IDS.systemOne,
+  module: CORE_PLUGIN_IDS.systemOne,
+  modules: CORE_PLUGIN_IDS.systemOne,
 
   // psionic/core-memory
   memory: CORE_PLUGIN_IDS.memory,

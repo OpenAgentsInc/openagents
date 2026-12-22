@@ -196,6 +196,8 @@ export type CliMode =
   | "export"
   | "setup"
   | "models"
+  | "module"
+  | "decision"
   | "provider"
   | "replay-policy"
   | "update"
@@ -244,6 +246,8 @@ export interface ParsedCliArgs {
   readonly earnArgs?: ReadonlyArray<string> | undefined
   readonly mcpCliArgs?: ReadonlyArray<string> | undefined
   readonly pluginCliArgs?: ReadonlyArray<string> | undefined
+  readonly moduleArgs?: ReadonlyArray<string> | undefined
+  readonly decisionArgs?: ReadonlyArray<string> | undefined
   readonly capCliArgs?: ReadonlyArray<string> | undefined
   readonly completionArgs?: ReadonlyArray<string> | undefined
   readonly prompt?: string | undefined
@@ -654,6 +658,30 @@ export function resolveCapturedInvocation(
       capCliArgs: subChild ? [subChild, ...rawArgs] : rawArgs.length > 0 ? [...rawArgs] : ["--help"]
     }
   }
+  if (sub === "module" || sub === "modules") {
+    const rawArgs = (input["args"] as ReadonlyArray<string> | undefined) ?? []
+    const moduleArgs = subChild ? [subChild, ...rawArgs] : rawArgs.length > 0 ? [...rawArgs] : ["ls"]
+    return {
+      ...base,
+      mode: "module",
+      moduleArgs,
+      json: base.json || moduleArgs.includes("--json")
+    }
+  }
+  if (sub === "decision") {
+    const rawArgs = (input["args"] as ReadonlyArray<string> | undefined) ?? []
+    const decisionArgs = subChild
+      ? [subChild, ...rawArgs]
+      : rawArgs.length > 0
+        ? [...rawArgs]
+        : ["probe"]
+    return {
+      ...base,
+      mode: "decision",
+      decisionArgs,
+      json: base.json || decisionArgs.includes("--json")
+    }
+  }
   if (sub === "completion" || sub === "completions") {
     const rawArgs = (input["args"] as ReadonlyArray<string> | undefined) ?? []
     return {
@@ -717,6 +745,8 @@ function buildCaptureTree(
     node.name === "completion" ||
     node.name === "mcp" ||
     node.name === "plugin" ||
+    node.name === "module" ||
+    node.name === "decision" ||
     node.name === "cap" ||
     children.length === 0
       ? node.spec.pipe(

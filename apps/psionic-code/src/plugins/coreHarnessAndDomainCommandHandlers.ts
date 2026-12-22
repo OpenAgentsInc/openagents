@@ -38,6 +38,7 @@ import {
   listWorkflowRuns
 } from "../workflows/journal.ts"
 import { DECISION_USAGE, formatDecisionStatus } from "../chat/decisionGate.ts"
+import { executeModuleSlashCommand } from "../modes/moduleCli.ts"
 import {
   GOAL_USAGE,
   buildGoalContinuationPrompt,
@@ -718,6 +719,14 @@ export const HARNESS_AND_DOMAIN_COMMAND_HANDLERS: Readonly<Record<string, Comman
         }
       }
     : {}),
+
+  module: (args, _raw, ctx) => {
+    const decisionStore = ctx.getDecisionStore()
+    const res = executeModuleSlashCommand(args, decisionStore.getManifest(), (next) => {
+      decisionStore.setManifest(next)
+    })
+    return { kind: "output", text: res.text }
+  },
 
   permissions: (args, _raw, ctx) => {
     const target = args.trim()

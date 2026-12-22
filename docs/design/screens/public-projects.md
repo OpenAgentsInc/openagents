@@ -20,6 +20,7 @@
 | Zealot task selector | `zealot-task-*` | Selects an inspectable `tb41_dev` task trajectory (optional) | Trajectory toolbar |
 | Zealot baseline arm | `zealot-arm*` | Switches baseline arm between `Alone` and `Nemotron` (optional) | Trajectory toolbar |
 | Zealot round checkpoint | `zealot-round-*` | Selects a decision checkpoint to inspect in Layer-1 `InspectorCard` (optional) | Trajectory checkpoints list |
+| Zealot cartridge attribution | `zealot-cartridge-*` | Selects a mounted cartridge attribution row in Darklit v2 `RowList` (optional) | Trajectory and thresholds cartridge list |
 | Zealot threshold slider | `zealot-slider-*` | Adjusts Rung-0 counterfactual thresholds and temperature `T_cal` (optional) | Thresholds panel |
 | Zealot probe preset | `zealot-preset-*` | Loads a sample shell command, secret URL, or narration stall into live probe (optional) | Thresholds probe panel |
 | Zealot probe input | `zealot-probe-input` | Edits live shell command or `/earn` snippet for BIO span preview (optional) | Thresholds probe panel |

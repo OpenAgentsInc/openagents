@@ -2945,6 +2945,27 @@
         "apps/psionic-code/tests/zealot-zl03-teacher-dataset.test.ts"
       ],
       "note": "Held-out ZealotGate-Bench calibration and disagreement audit receipt strictly isolated from Apache-2.0 student distillation (#14999, #15003)."
+    },
+    {
+      "id": "openagents.modular.span-bridge.v1",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/coder/modular-span-bridge-v1.json",
+      "codec": "protocols/proto/coder/modular-span-bridge-v1.json",
+      "check": "test -f protocols/proto/coder/modular-span-bridge-v1.json",
+      "step": "new",
+      "files": [
+        "packages/shared/src/modular-span-bridge.ts",
+        "apps/psionic-code/src/systemone/manifest.ts",
+        "apps/psionic-code/src/modes/moduleCli.ts",
+        "apps/psionic-code/src/modes/decisionCli.ts"
+      ],
+      "tests": [
+        "packages/shared/src/modular-span-bridge.pbt.test.ts",
+        "apps/psionic-code/tests/mm04-module-stack.test.ts",
+        "apps/psionic-code/tests/mm04-challenger-regressions.test.ts"
+      ],
+      "note": "Lossless LF-normalized UTF-8 half-open [startByte, endByte) span and calibrated logit/conformal bridge across Zealot (zealot-bpe-32k), Dragoon, and PQ4A/Cloud executors (#15008)."
     }
   ]
 }

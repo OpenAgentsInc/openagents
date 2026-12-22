@@ -8,7 +8,7 @@
       "install": "npm install -g psionic-code",
       "docsPath": "/docs/psionic-code",
       "summary": "Effect v4 terminal coding agent & ACP/MCP/session daemon with local PQ4A Metal and OpenAgents Cloud inference.",
-      "commandCount": 26,
+      "commandCount": 28,
       "commands": [
         {
           "name": "models",
@@ -53,6 +53,14 @@
         {
           "name": "replay-policy",
           "summary": "Replay ATIF-v2.0 traces under a PolicyManifest or Zealot checkpoint ($0 executor)"
+        },
+        {
+          "name": "module",
+          "summary": "Inspect, mount, or unmount shared ZTR1 trunk, ZCT1 cartridges, ZEG1 overlays & Wasm cores"
+        },
+        {
+          "name": "decision",
+          "summary": "Probe System One PolicyManifest & ModuleStack verdicts and emit ComponentTraceSpans"
         },
         {
           "name": "acp",

@@ -6,7 +6,9 @@ import {
   ZEALOT_BLIND_SPLITS,
   ZEALOT_CANARY8_ROWS,
   ZEALOT_FUNNEL_RUNGS,
+  ZEALOT_MODULE_STACK_CARTRIDGES,
   ZEALOT_PROBE_PRESETS,
+  ZEALOT_SHARED_TRUNK_RESIDENCY,
   ZEALOT_TB41_DEV_TASKS,
   type ZealotBaselineArm,
   type ZealotBlindSplitId,
@@ -32,7 +34,8 @@ export const ZealotEvalWorkbenchState = Schema.Struct({
   temperature: Schema.Number,
   probeInput: Schema.String,
   fixtureSavedCount: Schema.Number,
-  selectedSplit: Schema.Literals(["dev", "confirm", "vault"])
+  selectedSplit: Schema.Literals(["dev", "confirm", "vault"]),
+  selectedCartridgeId: Schema.optionalKey(Schema.String)
 })
 export type ZealotEvalWorkbenchState = typeof ZealotEvalWorkbenchState.Type
 
@@ -47,7 +50,8 @@ export const ZEALOT_EVAL_WORKBENCH_INITIAL_STATE: ZealotEvalWorkbenchState = {
   temperature: 1.15,
   probeInput: ZEALOT_PROBE_PRESETS[3]?.text ?? "",
   fixtureSavedCount: 0,
-  selectedSplit: "confirm"
+  selectedSplit: "confirm",
+  selectedCartridgeId: "zealot-gate"
 }
 
 export interface ZealotEvalWorkbenchOptions<Msg> {
@@ -114,6 +118,40 @@ export const ZealotEvalWorkbench = <Msg>(
     Math.min(activeTask.checkpoints.length - 1, state.roundIndex)
   )
   const activeRound = activeTask.checkpoints[safeRoundIdx] ?? activeTask.checkpoints[0]!
+  const activeCartridgeId =
+    state.selectedCartridgeId ?? ZEALOT_MODULE_STACK_CARTRIDGES[0]?.id ?? "zealot-gate"
+
+  const renderCartridgeAttributionList = () =>
+    h.div.class("oa-zealot-detail").children(
+      h.div
+        .class("oa-zealot-toolbar")
+        .attrs({ "data-testid": "zealot-trunk-residency" })
+        .children(
+          InlinePair(h, {
+            primary: ZEALOT_SHARED_TRUNK_RESIDENCY.primary,
+            muted: ZEALOT_SHARED_TRUNK_RESIDENCY.muted
+          })
+        ),
+      RowList(h, {
+        label: "Cartridge attribution",
+        dividers: true,
+        testId: "zealot-cartridge-attribution",
+        children: ZEALOT_MODULE_STACK_CARTRIDGES.map((cart) =>
+          Row(h, {
+            key: cart.id,
+            ring: headRing(cart.tone),
+            pair: {
+              primary: cart.label,
+              muted: cart.roleLabel
+            },
+            selected: cart.id === activeCartridgeId,
+            onSelect: evolve({ selectedCartridgeId: cart.id }),
+            testId: `zealot-cartridge-${cart.id}`,
+            size: "nav"
+          })
+        )
+      })
+    )
 
   const renderTrajectoryView = () => {
     const baseScore =
@@ -235,7 +273,8 @@ export const ZealotEvalWorkbench = <Msg>(
                 size: "nav"
               })
             )
-          })
+          }),
+          renderCartridgeAttributionList()
         ),
         InspectorCard(h, {
           name: activeRound.inspectorName,
@@ -407,6 +446,7 @@ export const ZealotEvalWorkbench = <Msg>(
                 })
               )
             }),
+            renderCartridgeAttributionList(),
             h.div.class("oa-zealot-toolbar").children(
               Button(h, {
                 variant: "outline",

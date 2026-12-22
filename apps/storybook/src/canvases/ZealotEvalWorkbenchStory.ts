@@ -38,7 +38,8 @@ export const ZealotEvalWorkbenchStoryComponent = Html.component({
     view: props.view,
     taskSlug: props.taskSlug,
     baselineArm: props.baselineArm,
-    selectedSplit: props.selectedSplit
+    selectedSplit: props.selectedSplit,
+    selectedCartridgeId: ZEALOT_EVAL_WORKBENCH_INITIAL_STATE.selectedCartridgeId ?? "zealot-gate"
   }),
   update: {
     Changed: ($, { state }) => $.evolve(state)

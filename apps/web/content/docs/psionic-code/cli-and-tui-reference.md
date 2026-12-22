@@ -21,6 +21,8 @@ Usage:
   psionic-code resume [id|file.atif.jsonl]    Resume a saved session or import an ATIF trajectory
   psionic-code export [id] [options]          Export a saved session as ATIF-v2.0 (--atif|--jsonl|--events|--md|--upgrade)
   psi plugin <list|inspect|install|enable|disable|approve|remove|validate|test|eval>
+  psi module <ls|inspect|mount|unmount> [--manifest PATH] [--json]
+  psi decision <probe|manifest|trace|status> [--manifest PATH] [--input TEXT] [--json]
   psi cap <list|schema|namespace fn>          Invoke or inspect admitted plugin capabilities
   psionic-code login [--email ADDR]           Log in to OpenAgents Cloud (browser or email code)
   psionic-code logout                         Log out of OpenAgents Cloud
@@ -118,6 +120,7 @@ Usage:
 | `/todos` | Display current session `todowrite` checklist |
 | `/mcp [status\|connect\|disconnect\|refresh]` | Discover and manage `stdio` and Streamable `http` MCP servers |
 | `/plugins [list\|inspect\|install\|enable\|disable\|approve\|remove\|validate\|test\|eval]` | Open Plugins Control Center or manage 4-tier `openagents-plugin.json` v2 packages, quarantine, and Psionic Gym verification |
+| `/module [ls\|inspect\|mount\|unmount]` | Inspect shared `ZTR1` `mmap` trunk residency, mount/unmount `ZCT1` cartridges, `ZEG1` `0-VRAM` overlays, and `Class-E` Wasm weight cores |
 | `/plugin-studio [<workflow> \| confirm <digest> \| discard \| status]` | Scaffold and verify a candidate plugin in `$TMPDIR` scratch with Psionic Gym (`0` live writes until `confirm <digest>`) |
 | `/earn [on\|off\|status\|lanes\|traces\|history\|<question>]` | Open the zero-cost Google Gemini Helium Earn Mode concierge (`psionic/oa-earn`) to sell scrubbed `ATIF-v2.0` traces via Dave (`0`-fee Spark sats) and pre-configure upcoming Earn lanes |
 | `/skills` & `/<skill-name> [args]` | List or invoke discovered `SKILL.md` skills and custom Markdown commands |

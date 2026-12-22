@@ -236,6 +236,13 @@ const ALL_BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
       ]
     : []),
   {
+    name: "module",
+    kind: "local",
+    description: "Inspect, mount, or unmount shared ZTR1 trunk, ZCT1 cartridges, ZEG1 overlays & Wasm cores",
+    argumentHint: "[ls|inspect|mount|unmount]",
+    aliases: ["modules"]
+  },
+  {
     name: "effort",
     kind: "local",
     description: cloudCapabilities.cloudEnabled

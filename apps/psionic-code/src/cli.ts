@@ -756,6 +756,28 @@ const completionSubHandler = (subPath: ReadonlyArray<string>) =>
       cwd: p.cwd
     })
   )
+const moduleSubHandler = (subPath: ReadonlyArray<string>) =>
+  routeHandler(
+    subPath,
+    async (p) =>
+      (await import("./modes/moduleCli.ts")).runModuleCli(p.moduleArgs ?? ["ls"], {
+        cwd: p.cwd,
+        defaultPolicyPath: p.policyPath,
+        json: p.json
+      }),
+    false
+  )
+const decisionSubHandler = (subPath: ReadonlyArray<string>) =>
+  routeHandler(
+    subPath,
+    async (p) =>
+      (await import("./modes/decisionCli.ts")).runDecisionCli(p.decisionArgs ?? ["probe"], {
+        cwd: p.cwd,
+        defaultPolicyPath: p.policyPath,
+        json: p.json
+      }),
+    false
+  )
 
 type DeadLoader = () => Promise<{ default: (input: any) => Effect.Effect<void> }>
 type DeadSubTree<K extends string> = { readonly $: DeadLoader } & Readonly<Record<K, DeadLoader>>
@@ -976,6 +998,20 @@ export const Handlers = Runtime.handlers(Commands, {
     },
     false
   ),
+  module: {
+    $: moduleSubHandler(["module"]),
+    ls: moduleSubHandler(["module", "ls"]),
+    inspect: moduleSubHandler(["module", "inspect"]),
+    mount: moduleSubHandler(["module", "mount"]),
+    unmount: moduleSubHandler(["module", "unmount"])
+  },
+  decision: {
+    $: decisionSubHandler(["decision"]),
+    probe: decisionSubHandler(["decision", "probe"]),
+    manifest: decisionSubHandler(["decision", "manifest"]),
+    trace: decisionSubHandler(["decision", "trace"]),
+    status: decisionSubHandler(["decision", "status"])
+  },
   acp: routeHandler(["acp"], async (p) => {
     const ctx = await prepareSessionContext(p, true)
     if (!ctx.ok) return ctx.code

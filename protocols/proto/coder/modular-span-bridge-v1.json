@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "id": "openagents.modular.span-bridge.v1",
+  "title": "OpenAgents Tokenizer-Agnostic Modular UTF-8 Byte-Span & Calibrated Logit Bridge",
+  "note": "Pinned profile for packages/shared/src/modular-span-bridge.ts across Zealot (zealot-bpe-32k), Dragoon, and PQ4A/Cloud executors (docs/psionic/2026-12-22-modular-models-zealot-cartridges-and-organism-stack.md §3.4, #15008).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "sourceSha256",
+    "startByte",
+    "endByte",
+    "kind",
+    "label",
+    "rawLogit",
+    "temperature",
+    "calibratedProb",
+    "conformalSet"
+  ],
+  "properties": {
+    "schema": { "const": "openagents.modular.span-bridge.v1" },
+    "sourceSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "startByte": { "type": "integer", "minimum": 0 },
+    "endByte": { "type": "integer", "minimum": 0 },
+    "kind": {
+      "type": "string",
+      "enum": ["bio_redact", "line_edit_anchor", "splade_snippet", "dragoon_hunk"]
+    },
+    "label": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "rawLogit": { "type": "number" },
+    "temperature": { "type": "number", "exclusiveMinimum": 0 },
+    "calibratedProb": { "type": "number", "minimum": 0, "maximum": 1 },
+    "conformalSet": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1, "maxLength": 256 },
+      "uniqueItems": true
+    },
+    "cartridgeDigest": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+  },
+  "golden": {
+    "schema": "openagents.modular.span-bridge.v1",
+    "sourceSha256": "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+    "startByte": 0,
+    "endByte": 5,
+    "kind": "bio_redact",
+    "label": "B-SECRET",
+    "rawLogit": 4.6,
+    "temperature": 1.15,
+    "calibratedProb": 0.9820137900379085,
+    "conformalSet": ["B-SECRET"],
+    "cartridgeDigest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  }
+}

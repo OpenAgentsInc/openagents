@@ -117,6 +117,18 @@ const MODELS_SUB_ALIAS: Readonly<Record<string, string>> = {
 const COMPLETION_SUB_ALIAS: Readonly<Record<string, string>> = {
   bash: "bash", zsh: "zsh", fish: "fish"
 }
+const MODULE_SUB_ALIAS: Readonly<Record<string, string>> = {
+  ls: "ls", list: "ls", status: "ls",
+  inspect: "inspect", get: "inspect", show: "inspect",
+  mount: "mount", add: "mount",
+  unmount: "unmount", remove: "unmount", rm: "unmount"
+}
+const DECISION_SUB_ALIAS: Readonly<Record<string, string>> = {
+  probe: "probe",
+  manifest: "manifest",
+  trace: "trace",
+  status: "status"
+}
 const CLOUD_SUB_ALIAS: Readonly<Record<string, string>> =
   typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__
     ? {
@@ -222,6 +234,12 @@ export function normalizeCliArgv(argv: ReadonlyArray<string>): ReadonlyArray<str
   }
   if (first === "completion" || first === "completions") {
     return normalizeSubcommandGroup("completion", args.slice(1), COMPLETION_SUB_ALIAS, true)
+  }
+  if (first === "module" || first === "modules") {
+    return normalizeSubcommandGroup("module", args.slice(1), MODULE_SUB_ALIAS, true)
+  }
+  if (first === "decision") {
+    return normalizeSubcommandGroup("decision", args.slice(1), DECISION_SUB_ALIAS, true)
   }
   const isRunner = typeof __PSIONIC_FEATURE_REMOTE__ !== "undefined" && __PSIONIC_FEATURE_REMOTE__ && first === "self-hosted-runner"
   const out: Array<string> = []
@@ -497,6 +515,18 @@ const capSubcommands = [
   mcpSub("list", "List admitted capability namespaces and function signatures"),
   mcpSub("schema", "Print JSON Schema for an admitted capability")
 ] as const
+const moduleSubcommands = [
+  mcpSub("ls", "List shared ZTR1 trunk mmap residency, mounted ZCT1/ZEG1/Wasm pins, Null(U) cross-talk & p99 latency ([--manifest PATH] [--json])"),
+  mcpSub("inspect", "Inspect a trunk, ZCT1 cartridge, ZEG1 overlay, or Class-E Wasm core (<id> [--manifest PATH] [--json])"),
+  mcpSub("mount", "Mount a ZCT1 cartridge, ZEG1 overlay, or Class-E Wasm core (<id> [--manifest PATH] [--sha256 HEX] [--cartridge-kind KIND] [--json])"),
+  mcpSub("unmount", "Unmount a mounted cartridge, overlay, or Wasm core (<id> [--manifest PATH] [--json])")
+] as const
+const decisionSubcommands = [
+  mcpSub("probe", "Evaluate Layer-1 + Class-E Wasm + mounted ZCT1 cartridges and emit ComponentTraceSpans ([--manifest PATH] [--input TEXT] [--json])"),
+  mcpSub("manifest", "Display active System One PolicyManifest and ModuleStackPin digests ([--manifest PATH] [--json])"),
+  mcpSub("trace", "Display ComponentTraceSpans stamped with activeCartridgeDigests ([--manifest PATH] [--json])"),
+  mcpSub("status", "Show System One modular decision gate status ([--manifest PATH] [--json])")
+] as const
 
 const SUBCOMMAND_RELEVANT_INHERITED_FLAGS: Readonly<Record<string, ReadonlyArray<string>>> = {
   setup: ["local", ...(typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__ ? ["cloud", "mode"] : [])],
@@ -554,6 +584,16 @@ const SUBCOMMAND_RELEVANT_INHERITED_FLAGS: Readonly<Record<string, ReadonlyArray
   "plugin list": ["json", "cwd"],
   "plugin inspect": ["json", "cwd"],
   "plugin validate": ["json", "cwd"],
+  module: ["policy", "json", "cwd"],
+  "module ls": ["policy", "json", "cwd"],
+  "module inspect": ["policy", "json", "cwd"],
+  "module mount": ["policy", "json", "cwd"],
+  "module unmount": ["policy", "json", "cwd"],
+  decision: ["policy", "json", "cwd"],
+  "decision probe": ["policy", "json", "cwd"],
+  "decision manifest": ["policy", "json", "cwd"],
+  "decision trace": ["policy", "json", "cwd"],
+  "decision status": ["policy", "json", "cwd"],
   daemon: ["daemon-dir", "port", "daemon-port", "json"],
   "daemon start": ["daemon-dir", "port", "daemon-port", "json"],
   "daemon status": ["daemon-dir", "json"],
@@ -645,6 +685,7 @@ function collectKnownSubcommandEntries(): ReadonlyArray<readonly [string, string
   }
   // Include first alias registered via Command.withAlias on Commands children
   if ("plugin" in Commands.commands) entries.push(["plugins", "plugin"])
+  if ("module" in Commands.commands) entries.push(["modules", "module"])
   if ("completion" in Commands.commands) entries.push(["completions", "completion"])
   if (typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__) {
     if ("provider" in Commands.commands) entries.push(["providers", "provider"])
@@ -862,6 +903,26 @@ export const Commands = Spec.make(PSIONIC_CODE_BIN, {
     Spec.make("resume", { description: "Resume a saved session or import an ATIF trajectory", params: { target: Argument.String("id").pipe(Argument.optional), prompt: Argument.String("prompt").pipe(Argument.variadic()) } }),
     Spec.make("export", { description: "Export a saved session as ATIF-v2.0 (--atif|--jsonl|--events|--md|--upgrade)", params: { selector: Argument.String("id").pipe(Argument.optional) } }),
     Spec.make("replay-policy", { description: "Replay ATIF-v2.0 traces under a PolicyManifest or Zealot checkpoint ($0 executor)", params: { traces: CliFlag.rawOpt("traces", "Path to ATIF trace file or directory"), zealot: CliFlag.rawOpt("zealot", "Counterfactual Zealot checkpoint path or profile (SO-09)"), exportLora: CliFlag.rawOpt("export-lora", "Write calibration LoRA JSONL rows"), exportNipOpt: CliFlag.rawOpt("export-nip-opt", "Write signed NIP-OPT JSON record") } }),
+    Spec.make("module", {
+      aliases: ["modules"],
+      description: "Inspect, mount, or unmount shared ZTR1 trunk, ZCT1 cartridges, ZEG1 overlays & Wasm cores",
+      params: { args: Argument.String("args").pipe(Argument.variadic()) },
+      commands: moduleSubcommands,
+      examples: [
+        { command: `${PSIONIC_CODE_BIN} module ls --json`, description: "Inspect shared ZTR1 mmap residency, mounted cartridges, Null(U) cross-talk & p99 latency" },
+        { command: `${PSIONIC_CODE_BIN} module inspect zealot-redact-bio`, description: "Inspect a mounted ZCT1 cartridge pin" },
+        { command: `${PSIONIC_CODE_BIN} module mount zealot-select --manifest ./policy.json`, description: "Mount a cartridge into a PolicyManifest" }
+      ]
+    }),
+    Spec.make("decision", {
+      description: "Probe System One PolicyManifest & ModuleStack verdicts and emit ComponentTraceSpans",
+      params: { args: Argument.String("args").pipe(Argument.variadic()) },
+      commands: decisionSubcommands,
+      examples: [
+        { command: `${PSIONIC_CODE_BIN} decision probe --json`, description: "Run a multi-cartridge PolicyManifest probe and emit ComponentTraceSpans" },
+        { command: `${PSIONIC_CODE_BIN} decision probe --input "git status" --manifest ./policy.json --json`, description: "Probe explicit shell input against a pinned PolicyManifest" }
+      ]
+    }),
     leafSub("acp", "Run bidirectional ACP JSON-RPC 2.0 server over stdio"),
     Spec.make("mcp", { description: "Manage MCP servers (mcp <add|add-json|remove|list|get|reset-project-choices> or serve)", commands: [leafSub("serve", "Run MCP stdio JSON-RPC 2.0 server exposing workspace tools"), mcpSub("add", "Register an MCP server"), mcpSub("add-json", "Register an MCP server from raw JSON"), mcpSub("remove", "Remove a configured MCP server"), mcpSub("list", "List configured MCP servers"), mcpSub("get", "Inspect a configured MCP server"), mcpSub("reset-project-choices", "Reset saved project MCP approval choices")] }),
     Spec.make("plugin", {

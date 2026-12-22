@@ -531,7 +531,13 @@ describe("Issue #14765 — Pillar 1: Headless CLI upgrade, piped stdin, NDJSON w
     )
     expect(budgetEnv.ok).toBe(false)
     expect(budgetEnv.stopReason).toBe("max_budget_usd")
-    expect(budgetEnv.estimatedCostUsd).toBeGreaterThan(0.001)
+    const isLocalZeroDollarBuild =
+      typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && !__PSIONIC_FEATURE_CLOUD__
+    if (isLocalZeroDollarBuild) {
+      expect(budgetEnv.estimatedCostUsd).toBe(0)
+    } else {
+      expect(budgetEnv.estimatedCostUsd).toBeGreaterThan(0.001)
+    }
   })
 })
 
