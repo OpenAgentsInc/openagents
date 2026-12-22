@@ -677,6 +677,104 @@ const inferSourceHarnessFromCanonical = (
   return fallbackHarness
 }
 
+const GENERIC_SESSION_IDS = new Set([
+  "imported",
+  "session",
+  "trace",
+  "trajectory",
+  "conversation",
+  "conversations",
+  "export",
+  "default"
+])
+
+const isMeaningfulSessionKey = (raw: string | undefined): raw is string => {
+  if (typeof raw !== "string") return false
+  const trimmed = raw.trim()
+  if (trimmed.length < 4) return false
+  return !GENERIC_SESSION_IDS.has(trimmed.toLowerCase())
+}
+
+const extractCanonicalIdentityKeys = (input: {
+  readonly canonicalAtifJsonl: string
+  readonly baseSessionId: string
+  readonly trajectoryId: string
+  readonly stepsDigest: string
+  readonly stepCount: number
+  readonly isImportedSource: boolean
+}): {
+  readonly canonicalSessionId: string
+  readonly dedupKeys: ReadonlyArray<string>
+  readonly trajectoryLookupIds: ReadonlyArray<string>
+} => {
+  const rawSessionIds = new Set<string>()
+  const lines = input.canonicalAtifJsonl.split("\n", 12)
+  let primaryCanonicalSessionId: string | undefined
+  for (const line of lines) {
+    if (!line.trim()) continue
+    try {
+      const rec = asRecord(JSON.parse(line))
+      if (!rec) continue
+      if (rec["type"] === "session") {
+        const sid = typeof rec["session_id"] === "string" ? rec["session_id"].trim() : ""
+        if (isMeaningfulSessionKey(sid)) {
+          rawSessionIds.add(sid)
+          primaryCanonicalSessionId ??= sid
+        }
+      } else if (rec["type"] === "trajectory") {
+        const sid = typeof rec["session_id"] === "string" ? rec["session_id"].trim() : ""
+        if (isMeaningfulSessionKey(sid)) {
+          rawSessionIds.add(sid)
+          primaryCanonicalSessionId ??= sid
+        }
+        const tid = typeof rec["trajectory_id"] === "string" ? rec["trajectory_id"].trim() : ""
+        if (isMeaningfulSessionKey(tid)) {
+          rawSessionIds.add(tid)
+        }
+        const traj = asRecord(rec["trajectory"])
+        const ext = asRecord(asRecord(traj?.["extensions"])?.[ATIF_EXT_OPENAGENTS_TRACE])
+        const srcSid =
+          typeof ext?.["source_session_id"] === "string" ? ext["source_session_id"].trim() : ""
+        if (isMeaningfulSessionKey(srcSid)) {
+          rawSessionIds.add(srcSid)
+          primaryCanonicalSessionId ??= srcSid
+        }
+      }
+    } catch {
+      continue
+    }
+  }
+
+  if (isMeaningfulSessionKey(input.trajectoryId)) {
+    rawSessionIds.add(input.trajectoryId.trim())
+  }
+  if (!input.isImportedSource && isMeaningfulSessionKey(input.baseSessionId)) {
+    rawSessionIds.add(input.baseSessionId.trim())
+    primaryCanonicalSessionId ??= input.baseSessionId.trim()
+  }
+
+  const dedupKeySet = new Set<string>([`digest:${input.stepsDigest}`])
+  const trajectoryIdSet = new Set<string>([input.trajectoryId])
+  for (const sid of rawSessionIds) {
+    dedupKeySet.add(`id:${sid}`)
+    trajectoryIdSet.add(sid)
+    const derivedTrajId = `traj_${sha256Hex(`${sid}:${input.stepCount}`).slice(0, 20)}`
+    dedupKeySet.add(`id:${derivedTrajId}`)
+    trajectoryIdSet.add(derivedTrajId)
+  }
+
+  const canonicalSessionId =
+    (!input.isImportedSource
+      ? input.baseSessionId
+      : primaryCanonicalSessionId ?? input.baseSessionId) || input.baseSessionId
+
+  return {
+    canonicalSessionId,
+    dedupKeys: [...dedupKeySet],
+    trajectoryLookupIds: [...trajectoryIdSet]
+  }
+}
+
 export const scanLocalSessions = async (
   options?: ScanSessionsOptions
 ): Promise<ReadonlyArray<ScannedSessionCandidate>> => {
@@ -692,17 +790,30 @@ export const scanLocalSessions = async (
   }
 
   const explicitEnv = process.env["PSIONIC_SESSIONS_DIR"]?.trim()
-  const sources: Array<ForeignSessionSourceDir> = []
+  const sources: Array<ForeignSessionSourceDir & { readonly isImportedSource?: boolean | undefined }> = []
   if (options?.sessionDirs) {
     for (const dir of options.sessionDirs) {
-      sources.push({ dir, sourceHarness: "psionic-code", includeJson: true })
+      const normDir = path.resolve(dir)
+      const isImp =
+        normDir.includes(`${path.sep}imports`) ||
+        normDir.endsWith(`${path.sep}imported`) ||
+        normDir.includes(`${path.sep}exports`)
+      sources.push({
+        dir,
+        sourceHarness: isImp ? "imported" : "psionic-code",
+        includeJson: true,
+        isImportedSource: isImp
+      })
     }
   } else {
     for (const dir of defaultPsionicSessionDirs(homeDir)) {
+      const isImp =
+        dir.includes(`${path.sep}imports`) || dir.includes(`${path.sep}exports`)
       sources.push({
         dir,
         sourceHarness: dir.includes(`${path.sep}imports`) ? "imported" : "psionic-code",
-        includeJson: dir.includes(`${path.sep}imports`) || dir.includes(`${path.sep}exports`)
+        includeJson: isImp,
+        isImportedSource: isImp
       })
     }
     const extraImportDirs = await readImportedSessionDirs(options?.traceSellerDir)
@@ -710,7 +821,8 @@ export const scanLocalSessions = async (
       sources.push({
         dir,
         sourceHarness: "imported",
-        includeJson: true
+        includeJson: true,
+        isImportedSource: true
       })
     }
     if (!explicitEnv && options?.includeForeign !== false) {
@@ -723,12 +835,19 @@ export const scanLocalSessions = async (
     readonly mtimeMs: number
     readonly size: number
     readonly sourceHarness: string
+    readonly isImportedSource: boolean
     readonly claudeReaperDays?: number | undefined
   }> = []
   const seenPaths = new Set<string>()
 
+  // Use a limit-independent floor when scanning for eligible unsold traces so `earn status`
+  // (limit 30) and `earn scan` (e.g. --limit 20) never disagree when recent files include
+  // ineligible <4-step prompts (#15026).
+  const perSourceCap = options?.onlyEligibleUnsold
+    ? Math.max(250, limit * 8)
+    : Math.max(60, limit * 2)
+
   for (const src of sources) {
-    const perSourceCap = Math.max(30, limit * 2)
     for (const f of await collectSessionFiles(src.dir, perSourceCap, src.includeJson === true)) {
       if (seenPaths.has(f)) continue
       seenPaths.add(f)
@@ -740,6 +859,7 @@ export const scanLocalSessions = async (
             mtimeMs: st.mtimeMs,
             size: st.size,
             sourceHarness: src.sourceHarness,
+            isImportedSource: src.isImportedSource === true,
             ...(src.claudeReaperDays !== undefined ? { claudeReaperDays: src.claudeReaperDays } : {})
           })
         }
@@ -751,16 +871,33 @@ export const scanLocalSessions = async (
   allFiles.sort((a, b) => b.mtimeMs - a.mtimeMs)
 
   const candidates: Array<ScannedSessionCandidate> = []
+  const candidateMeta: Array<{
+    readonly isImportedSource: boolean
+    readonly dedupKeys: ReadonlyArray<string>
+  }> = []
   const DO_NOT_CAPTURE_RE =
     /_*do[_-]?not[_-]?capture_*|"com\.openagents\.earn\.concierge"\s*:\s*true|"_DO_NOT_SELL"\s*:\s*true/i
-  const seenDigests = new Set<string>()
+  const keyToCandidateIndex = new Map<string, number>()
+  const blockedSoldKeys = new Set<string>()
   let scannedCount = 0
   for (const item of allFiles) {
-    if (candidates.length >= limit) break
     scannedCount += 1
     if (scannedCount % 4 === 0) {
       await new Promise<void>((r) => setTimeout(r, 0))
     }
+    // Once we have filled `limit` candidates and all remaining files are imported copies that
+    // cannot upgrade an existing imported slot, only keep scanning native files that might
+    // deduplicate an already-collected imported copy (#15026).
+    if (candidates.length >= limit && item.isImportedSource) {
+      continue
+    }
+    if (
+      candidates.length >= limit &&
+      !candidateMeta.some((m) => m.isImportedSource)
+    ) {
+      break
+    }
+
     let rawContent: string
     try {
       rawContent = await fsp.readFile(item.filePath, "utf8")
@@ -777,13 +914,41 @@ export const scanLocalSessions = async (
 
     try {
       const extracted = extractAtifValuationFeatures(canonical)
-      if (seenDigests.has(extracted.stepsDigest)) continue
-      seenDigests.add(extracted.stepsDigest)
+      const identity = extractCanonicalIdentityKeys({
+        canonicalAtifJsonl: canonical,
+        baseSessionId,
+        trajectoryId: extracted.trajectoryId,
+        stepsDigest: extracted.stepsDigest,
+        stepCount: extracted.features.stepCount,
+        isImportedSource: item.isImportedSource
+      })
+
+      if (identity.dedupKeys.some((k) => blockedSoldKeys.has(k))) {
+        for (const k of identity.dedupKeys) blockedSoldKeys.add(k)
+        continue
+      }
+
+      const alreadySold =
+        soldDigests.has(extracted.stepsDigest) ||
+        identity.trajectoryLookupIds.some((tid) => soldTrajectories.has(tid))
+      if (alreadySold && options?.onlyEligibleUnsold) {
+        for (const k of identity.dedupKeys) blockedSoldKeys.add(k)
+        continue
+      }
+
+      let existingIdx: number | undefined
+      for (const k of identity.dedupKeys) {
+        const hit = keyToCandidateIndex.get(k)
+        if (hit !== undefined) {
+          existingIdx = hit
+          break
+        }
+      }
+
       const eligible =
         extracted.features.stepCount >= 4 && extracted.features.toolCallCount >= 2
-      const alreadySold =
-        soldDigests.has(extracted.stepsDigest) || soldTrajectories.has(extracted.trajectoryId)
-      if (options?.onlyEligibleUnsold && (!eligible || alreadySold)) continue
+      if (options?.onlyEligibleUnsold && !eligible) continue
+
       const sourceHarness = inferSourceHarnessFromCanonical(canonical, item.sourceHarness)
       const expiresInDays =
         item.claudeReaperDays !== undefined
@@ -792,8 +957,8 @@ export const scanLocalSessions = async (
               Math.ceil((item.mtimeMs + item.claudeReaperDays * 86_400_000 - nowMs) / 86_400_000)
             )
           : undefined
-      candidates.push({
-        sessionId: baseSessionId,
+      const nextCandidate: ScannedSessionCandidate = {
+        sessionId: item.isImportedSource ? baseSessionId : baseSessionId,
         trajectoryId: extracted.trajectoryId,
         filePath: item.filePath,
         sourceHarness,
@@ -810,7 +975,38 @@ export const scanLocalSessions = async (
         alreadySold,
         valuationFeatures: extracted.features,
         provenance: extracted.cloudRequestIds.length > 0 ? "openagents_verified" : "self_reported"
+      }
+
+      if (existingIdx !== undefined) {
+        const prevMeta = candidateMeta[existingIdx]!
+        // Prefer the native session over an imported copy of the same session (#15026).
+        if (prevMeta.isImportedSource && !item.isImportedSource) {
+          candidates[existingIdx] = nextCandidate
+          const mergedKeys = Array.from(new Set([...prevMeta.dedupKeys, ...identity.dedupKeys]))
+          candidateMeta[existingIdx] = {
+            isImportedSource: false,
+            dedupKeys: mergedKeys
+          }
+          for (const k of mergedKeys) keyToCandidateIndex.set(k, existingIdx)
+        } else {
+          for (const k of identity.dedupKeys) keyToCandidateIndex.set(k, existingIdx)
+        }
+        continue
+      }
+
+      if (candidates.length >= limit) {
+        continue
+      }
+
+      const newIdx = candidates.length
+      candidates.push(nextCandidate)
+      candidateMeta.push({
+        isImportedSource: item.isImportedSource,
+        dedupKeys: identity.dedupKeys
       })
+      for (const k of identity.dedupKeys) {
+        keyToCandidateIndex.set(k, newIdx)
+      }
     } catch (err) {
       if (err) continue
     }

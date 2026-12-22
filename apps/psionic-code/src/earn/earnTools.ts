@@ -177,15 +177,21 @@ export function invalidateEarnUnsoldScanCache(): void {
 }
 
 export async function scanEarnUnsoldTraces(options?: {
+  readonly homeDir?: string | undefined
   readonly sessionDirs?: ReadonlyArray<string> | undefined
   readonly traceSellerDir?: string | undefined
   readonly limit?: number | undefined
   readonly bypassCache?: boolean | undefined
 }): Promise<ReadonlyArray<ScannedEarnTraceSummary>> {
+  const effectiveHomeDir = options?.homeDir ?? os.homedir()
+  const effectiveTraceSellerDir = resolveTraceSellerDir(
+    options?.traceSellerDir ?? path.join(effectiveHomeDir, ".openagents", "trace-seller")
+  )
   const effectiveLimit = options?.limit ?? DEFAULT_EARN_SCAN_LIMIT
   const cacheKey = JSON.stringify({
+    homeDir: effectiveHomeDir,
     sessionDirs: options?.sessionDirs ?? null,
-    traceSellerDir: options?.traceSellerDir ?? null,
+    traceSellerDir: effectiveTraceSellerDir,
     limit: effectiveLimit
   })
   const now = Date.now()
@@ -203,8 +209,9 @@ export async function scanEarnUnsoldTraces(options?: {
 
   const runScan = async (): Promise<ReadonlyArray<ScannedEarnTraceSummary>> => {
     const raw = await scanLocalSessions({
+      homeDir: effectiveHomeDir,
       sessionDirs: options?.sessionDirs,
-      traceSellerDir: options?.traceSellerDir,
+      traceSellerDir: effectiveTraceSellerDir,
       limit: effectiveLimit,
       onlyEligibleUnsold: true
     })
@@ -374,9 +381,13 @@ export function computeEarnLocalOverviewFastSync(
     // Degrade gracefully when wallet runtime is offline in minimal test harnesses
   }
 
+  const effectiveTraceSellerDir = resolveTraceSellerDir(
+    opts.traceSellerDir ?? path.join(homeDir, ".openagents", "trace-seller")
+  )
   const cacheKey = JSON.stringify({
+    homeDir,
     sessionDirs: opts.sessionDirs ?? null,
-    traceSellerDir: opts.traceSellerDir ?? null,
+    traceSellerDir: effectiveTraceSellerDir,
     limit: DEFAULT_EARN_SCAN_LIMIT
   })
   const cached = earnScanCache.get(cacheKey)
@@ -400,7 +411,9 @@ export async function computeEarnLocalOverview(
 ): Promise<EarnLocalOverview> {
   const homeDir = opts.homeDir ?? os.homedir()
   const rawState = readEarnModeStateSync(homeDir)
-  const traceSellerDir = opts.traceSellerDir ?? resolveTraceSellerDir()
+  const traceSellerDir = resolveTraceSellerDir(
+    opts.traceSellerDir ?? path.join(homeDir, ".openagents", "trace-seller")
+  )
   const ledgerReceipts = await readTraceLedgerReceipts(traceSellerDir)
   const reconciled = mergeEarnAndTraceSellerReceipts(rawState.receipts, ledgerReceipts)
   const state: EarnModeStateV1 = {
@@ -424,8 +437,9 @@ export async function computeEarnLocalOverview(
   }
 
   const unsold = await scanEarnUnsoldTraces({
+    homeDir,
     sessionDirs: opts.sessionDirs,
-    traceSellerDir: opts.traceSellerDir,
+    traceSellerDir,
     limit: DEFAULT_EARN_SCAN_LIMIT
   })
 
@@ -648,6 +662,7 @@ export class EarnToolController {
               ? Math.max(1, Math.min(50, Math.trunc(rawArgs["limit"])))
               : 25
           const traces = await scanEarnUnsoldTraces({
+            homeDir,
             sessionDirs: this.opts.sessionDirs,
             traceSellerDir,
             limit
@@ -685,6 +700,7 @@ export class EarnToolController {
               )
             : null
           const scanned = await scanEarnUnsoldTraces({
+            homeDir,
             sessionDirs: this.opts.sessionDirs,
             traceSellerDir,
             limit: requestedIds && requestedIds.size > 0 ? 50 : 8

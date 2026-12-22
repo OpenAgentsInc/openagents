@@ -32,6 +32,7 @@ import {
 } from "../earn/earnState.ts"
 import {
   computeEarnLocalOverview,
+  DEFAULT_EARN_SCAN_LIMIT,
   EarnToolController,
   scanEarnUnsoldTraces
 } from "../earn/earnTools.ts"
@@ -250,9 +251,10 @@ export async function runEarnCli(
 
     if (parsed.sub === "scan" || parsed.sub === "traces") {
       const traces = await scanEarnUnsoldTraces({
+        homeDir: deps.homeDir,
         sessionDirs: deps.sessionDirs,
         traceSellerDir: deps.traceSellerDir,
-        limit: parsed.limit ?? 20
+        limit: parsed.limit ?? DEFAULT_EARN_SCAN_LIMIT
       })
       if (parsed.json) {
         out(`${JSON.stringify({ count: traces.length, traces }, null, 2)}\n`)
