@@ -2,6 +2,16 @@
 
 All notable changes to **Psionic Code** (`psionic-code` / `@openagentsinc/psionic-code`) are documented in this file.
 
+## [0.6.0-rc.6] - 2026-12-21
+
+### Release Candidate (`rc` — `latest` remains `0.5.1` GA)
+- **Round-4 CLI, Doctor & Gym Eval Hardening (`#15006`):**
+  - `psionic-code doctor` now validates `hooks` entries in settings files (`validateHooksInSettingsJson`) and warns with the exact file path, event name, and valid format hint when entries are missing the nested `hooks` array or `type` field instead of reporting "Settings valid".
+  - Headless `--permission-prompt-tool` now bypasses daemon fast-attach and fails fast with exit `2` (`stopReason: "invalid_permission_prompt_tool"`) before any model turn when no connected MCP tool matches.
+  - Clamps Psionic Gym paired 95% Wald confidence intervals in `waldCi.ts` strictly within `[-1, 1]` so full Reach lift (`0% -> 100%`) reports `[0.351185, 1]` (`[35.1%, 100.0%]`) rather than `> 100%`.
+- **Zealot `SO-09` Counterfactual Policy Replay (`#14998` / `ZL-00`):**
+  - Ships `SO-09` `DecisionReplayFrame`, `buildZealotPolicyManifest` across all 13 System One gates, and `psionic-code replay-policy --zealot` with the `DEAD-TB-009` effort-bloat tripwire.
+
 ## [0.6.0-rc.5] - 2026-12-21
 
 ### Release Candidate (`rc` — `latest` remains `0.5.1` GA)
