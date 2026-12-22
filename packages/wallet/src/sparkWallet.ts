@@ -232,6 +232,27 @@ export function buildBitcoinOnlySparkConfig<T extends object = BreezSdkTypes.Con
   return raw as T
 }
 
+function isRetryableSparkLeafSelectionError(message: string): boolean {
+  return /failed to select leaves|no leaves available|leaf.*(?:locked|pending|swap)/i.test(message)
+}
+
+async function syncWalletStrict(sdk: BreezSdkInstance): Promise<void> {
+  const syncRes = (await sdk.syncWallet({})) as
+    | {
+        readonly lastSyncError?:
+          | { readonly type?: string | undefined; readonly message?: string | undefined }
+          | undefined
+      }
+    | undefined
+  if (syncRes?.lastSyncError) {
+    const detail =
+      syncRes.lastSyncError.message ??
+      syncRes.lastSyncError.type ??
+      "Unknown Spark sync error"
+    throw new Error(`Spark wallet sync failed: ${detail}`)
+  }
+}
+
 function toNumberSats(value: bigint | number | undefined | null): number {
   if (typeof value === "bigint") {
     const n = Number(value)
@@ -738,20 +759,7 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
     return Effect.tryPromise({
       try: async () => {
         if (ensureSynced) {
-          const syncRes = (await sdk.syncWallet({})) as
-            | {
-                readonly lastSyncError?:
-                  | { readonly type?: string | undefined; readonly message?: string | undefined }
-                  | undefined
-              }
-            | undefined
-          if (syncRes?.lastSyncError) {
-            const detail =
-              syncRes.lastSyncError.message ??
-              syncRes.lastSyncError.type ??
-              "Unknown Spark sync error"
-            throw new Error(`Spark wallet sync failed: ${detail}`)
-          }
+          await syncWalletStrict(sdk)
         }
         const info = await sdk.getInfo({ ensureSynced })
         const balanceSats = toNumberSats(info.balanceSats)
@@ -1231,7 +1239,19 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
           const seed = yield* requireExistingSeed()
           const sdk = yield* ensureConnected(seed)
 
-          const prepared = yield* Effect.tryPromise({
+          // Always sync the Spark leaf tree before preparing/sending so fresh CLI processes
+          // and newly received transfers do not fail with stale leaf-selection errors (#15014).
+          yield* Effect.tryPromise({
+            try: () => syncWalletStrict(sdk),
+            catch: (error): WalletError =>
+              new WalletSdkError({
+                code: mapSdkErrorCode("breez_sync_failed", error),
+                message: `Failed to sync Spark wallet before send: ${normalizeErrorMessage(error)}`,
+                retryable: isRetryableSdkError(error, true)
+              })
+          })
+
+          let prepared = yield* Effect.tryPromise({
             try: () => resolveSendPreparation(sdk, req),
             catch: (error): WalletError => {
               if (error instanceof WalletValidationError) return error
@@ -1289,11 +1309,46 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
                   idempotencyKey
                 })
               }
-              return await sdk.sendPayment({
-                prepareResponse: prepared.prepareResponse,
-                ...(prepared.sendOptions ? { options: prepared.sendOptions } : {}),
-                idempotencyKey
-              })
+              try {
+                return await sdk.sendPayment({
+                  prepareResponse: prepared.prepareResponse,
+                  ...(prepared.sendOptions ? { options: prepared.sendOptions } : {}),
+                  idempotencyKey
+                })
+              } catch (firstErr) {
+                const firstMsg = normalizeErrorMessage(firstErr)
+                if (
+                  !isAmbiguousTransportError(firstErr, firstMsg) &&
+                  isRetryableSparkLeafSelectionError(firstMsg)
+                ) {
+                  // Pre-broadcast Spark leaf-selection contention: re-sync tree and retry once (#15014).
+                  await new Promise((resolve) => setTimeout(resolve, 500))
+                  await syncWalletStrict(sdk)
+                  const rePrepared = await resolveSendPreparation(sdk, req)
+                  if (rePrepared.mode !== "direct") {
+                    throw firstErr
+                  }
+                  if (
+                    req.maxApprovedFeeSats !== undefined &&
+                    rePrepared.feeSats > req.maxApprovedFeeSats
+                  ) {
+                    throw firstErr
+                  }
+                  if (
+                    req.maxApprovedTotalSats !== undefined &&
+                    rePrepared.amountSats + rePrepared.feeSats > req.maxApprovedTotalSats
+                  ) {
+                    throw firstErr
+                  }
+                  prepared = rePrepared
+                  return await sdk.sendPayment({
+                    prepareResponse: rePrepared.prepareResponse,
+                    ...(rePrepared.sendOptions ? { options: rePrepared.sendOptions } : {}),
+                    idempotencyKey
+                  })
+                }
+                throw firstErr
+              }
             },
             catch: (error): WalletError => {
               const msg = normalizeErrorMessage(error)

@@ -30,7 +30,7 @@ describe("Issue #15013: Spark wallet sync error surfacing & pending inbound sats
     const walletDir = path.join(homeDir, ".openagents", "wallet")
     let failSync = false
     const fakeSdk: BreezSdkInstance = {
-      getInfo: async () => ({ balanceSats: 0, tokenBalances: new Map() }),
+      getInfo: async () => ({ identityPubkey: "02" + "1".repeat(64), balanceSats: 0, tokenBalances: new Map(), recoverableFundsSats: 0 }),
       syncWallet: async () =>
         failSync
           ? ({
@@ -97,7 +97,7 @@ describe("Issue #15013: Spark wallet sync error surfacing & pending inbound sats
     const homeDir = makeTmpDir()
     const walletDir = path.join(homeDir, ".openagents", "wallet")
     const fakeSdk: BreezSdkInstance = {
-      getInfo: async () => ({ balanceSats: 0, tokenBalances: new Map() }),
+      getInfo: async () => ({ identityPubkey: "02" + "1".repeat(64), balanceSats: 0, tokenBalances: new Map(), recoverableFundsSats: 0 }),
       syncWallet: async () => ({}),
       receivePayment: async () => ({ paymentRequest: "spark1pgss8pending15013", fee: 0n }),
       parse: async () => {
