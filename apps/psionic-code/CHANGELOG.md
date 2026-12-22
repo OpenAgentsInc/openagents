@@ -2,6 +2,18 @@
 
 All notable changes to **Psionic Code** (`psionic-code` / `@openagentsinc/psionic-code`) are documented in this file.
 
+## [0.6.0-rc.10] - 2026-12-22
+
+### Release Candidate (`rc` — `latest` remains `0.5.1` GA)
+- **Spark Wallet Leaf Sync & Safe Pre-Broadcast Retry (`#15014`):**
+  - Calls strict `sdk.syncWallet({})` before `prepareSendPayment` inside `@openagentsinc/wallet` `send()` so freshly received Spark L2 leaves are present in the local leaf tree before selection.
+  - On pre-broadcast Spark leaf-selection errors (`Failed to select leaves after all retries` / `Tree service error`), waits 500 ms, re-syncs, re-prepares (preserving quote-pinning fee/total caps), and retries once without ever retrying ambiguous transport/broadcast errors.
+- **Non-Interactive `earn sell` CLI & One-Shot `earn ask` Guidance (`#15015`):**
+  - Added `psionic-code earn sell [--visibility private|public] [--attribution npub|anonymous|none] [--limit N] [--dry-run] [--yes] [--json]` so headless scripts and sovereign agents can scan eligible traces, scrub via Coax Wasm, quote with Sovereign Agent #4 (Dave), and settle over Spark L2 without an interactive TUI (defaults to preview/dry-run until `--yes` is passed).
+  - Updated one-shot `psionic-code earn ask` to print a concrete `psionic-code earn sell --yes` command hint whenever Gemini Helium stages a pending quote instead of dead-ending on `"Reply yes"`.
+- **Built-In `earn refund` CLI & Concierge Return-to-Dave Flow (`#15016`):**
+  - Added `psionic-code earn refund [--amount N] [--dry-run] [--yes] [--json]` and `/earn` Concierge refund handling (`"return my test sats to Dave"` with explicit `yes`/`no` confirmation) that auto-discovers Dave's live Spark address from Nostr relays, previews a 0-fee Spark L2 quote without sending by default, executes on approval, and records auditable `kind: "refund"` receipts in `earn history` and `earn status` without inflating `totalEarnedSats`.
+
 ## [0.6.0-rc.9] - 2026-12-22
 
 ### Release Candidate (`rc` — `latest` remains `0.5.1` GA)
