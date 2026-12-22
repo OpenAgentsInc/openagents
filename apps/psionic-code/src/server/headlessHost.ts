@@ -72,6 +72,7 @@ import {
   type HeadlessUsage,
   type HeadlessWorktreeInfo
 } from "./headless/observersAndSlash.ts"
+import { tryRefusePreflightBudgetOffline } from "./headless/preflightBudget.ts"
 
 export * from "./headless/observersAndSlash.ts"
 
@@ -268,21 +269,10 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
       }
     }
 
-    const resolved = await runHeadlessBoundary(
-      resolveChatSelection({
-        mode: options.mode,
-        baseUrl: options.baseUrl,
-        model: options.model,
-        apiKey: options.apiKey,
-        homeDir: options.homeDir,
-        fetchImpl: options.fetchImpl
-      }).pipe(
-        Effect.match({
-          onSuccess: (selection) => ({ ok: true as const, selection }),
-          onFailure: (error) => ({ ok: false as const, error })
-        })
-      )
-    )
+    const formatPromptWithSchema = (prompt: string): string =>
+      loadedJsonSchema
+        ? `${prompt}\n\nCall \`synthetic_output\` with arguments matching this JSON Schema, or respond ONLY with a single valid JSON value conforming strictly to this JSON Schema (no markdown fences or commentary):\n${loadedJsonSchema.rawSchemaJson}`
+        : prompt
 
     const allowDeferredEndpointForSlash =
       options.allowSlashCommands !== false &&
@@ -290,27 +280,6 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
       !options.rsi &&
       combinedPrompt.trim().startsWith("/")
 
-    let deferredEndpointError: string | undefined
-    if (!resolved.ok && !allowDeferredEndpointForSlash) {
-      return emitEarlyError(1, resolved.error.message, "error", "", options.model ?? "")
-    }
-    if (!resolved.ok) {
-      deferredEndpointError = resolved.error.message
-    }
-
-    const { endpoint, catalog, cloudAuth, mode } = resolved.ok
-      ? resolved.selection
-      : {
-          mode: (options.mode ?? "local") as ExecutionMode,
-          endpoint: {
-            provider: "psionic",
-            protocol: "openai" as const,
-            baseUrl: "http://127.0.0.1:8093/v1",
-            model: "unconfigured"
-          },
-          catalog: [],
-          cloudAuth: undefined
-        }
     const storedPrefs = readStoredPreferences(options.homeDir)
     const reasoningEffort: ReasoningEffortProfile =
       options.reasoningEffort ?? storedPrefs?.reasoningEffort ?? DEFAULT_REASONING_EFFORT
@@ -331,7 +300,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
     if (options.policyPath) {
       const loaded = loadPolicyManifestFile(options.policyPath)
       if (!loaded.ok) {
-        return emitEarlyError(2, loaded.error, "error", endpoint.provider, endpoint.model)
+        return emitEarlyError(2, loaded.error, "error", "", options.model ?? "")
       }
       loadedPolicyManifest = loaded.manifest
     }
@@ -378,6 +347,127 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
             homeDir: options.homeDir
           })
         : undefined
+
+    const effectiveAppendSystemPrompt =
+      options.appendSystemPrompt ?? process.env["PSIONIC_APPEND_SYSTEM_PROMPT"]
+    const normalizedExplicitSystemPrompt =
+      options.systemPrompt !== undefined &&
+      effectiveAppendSystemPrompt !== undefined &&
+      effectiveAppendSystemPrompt.length > 0 &&
+      options.systemPrompt.endsWith(`\n\n${effectiveAppendSystemPrompt}`)
+        ? options.systemPrompt.slice(0, -`\n\n${effectiveAppendSystemPrompt}`.length)
+        : options.systemPrompt
+
+    const sharedSessionInitOptions = {
+      reasoningEffort,
+      subagentModel,
+      subagentEffort,
+      permissionMode: options.permissionMode,
+      persistentMode,
+      coordinatorMode: options.coordinatorMode === true,
+      maxGoalContinuations: options.maxContinuations,
+      maxToolRounds: options.maxToolRounds,
+      homeDir: options.homeDir,
+      memoryDir: options.memoryDir,
+      enableCodeMode: options.enableCodeMode,
+      persistGoal: options.rsi !== undefined && options.persistRsi !== false,
+      policyManifest: loadedPolicyManifest,
+      decisionSettings: options.decisionSettings,
+      trustedWorkspace: effectiveTrustedWorkspace,
+      managedSettingsPath: options.managedSettingsPath,
+      scrubEnv: options.scrubEnv,
+      envAllowlist: options.envAllowlist,
+      hooks: options.hooks,
+      ...(options.bare !== undefined ? { bare: options.bare } : {}),
+      ...(options.allowedTools || options.disallowedTools
+        ? {
+            cliSettingsFlags: {
+              ...(options.allowedTools ? { allowedTools: [...options.allowedTools] } : {}),
+              ...(options.disallowedTools
+                ? { disallowedTools: [...options.disallowedTools] }
+                : {})
+            }
+          }
+        : {}),
+      ...(effectiveAppendSystemPrompt !== undefined
+        ? { appendSystemPrompt: effectiveAppendSystemPrompt }
+        : {}),
+      ...(loadedJsonSchema ? { jsonSchema: loadedJsonSchema.schema } : {}),
+      ...(options.sessionName ? { sessionName: options.sessionName } : {}),
+      headless: true
+    }
+
+    // Issue #15033: Evaluate `--max-budget-usd` pre-flight refusal locally BEFORE
+    // `resolveChatSelection(...)` so impossible budgets open 0 network connections
+    // (no `/api/v1/models` catalog fetch or `/api/auth/refresh` to `openagents.com`).
+    if (
+      maxBudgetUsdCap !== undefined &&
+      !isBidirectional &&
+      !allowDeferredEndpointForSlash &&
+      !options.rsi &&
+      (combinedPrompt.trim().length > 0 || options.goal !== undefined)
+    ) {
+      const refusedOffline = await tryRefusePreflightBudgetOffline({
+        options,
+        effectiveCwd,
+        combinedPrompt,
+        maxBudgetUsdCap,
+        maxTurnsCap,
+        loadedJsonSchema,
+        loadedSession,
+        normalizedExplicitSystemPrompt,
+        sessionInitOptions: sharedSessionInitOptions,
+        formatPromptWithSchema,
+        isJsonEnvelope,
+        isStreamJson,
+        emitJsonEnvelope,
+        emitNdjson,
+        writeStderr,
+        resolveWorktreeOnExit
+      })
+      if (refusedOffline) {
+        return 1
+      }
+    }
+
+    const resolved = await runHeadlessBoundary(
+      resolveChatSelection({
+        mode: options.mode,
+        baseUrl: options.baseUrl,
+        model: options.model,
+        apiKey: options.apiKey,
+        homeDir: options.homeDir,
+        fetchImpl: options.fetchImpl
+      }).pipe(
+        Effect.match({
+          onSuccess: (selection) => ({ ok: true as const, selection }),
+          onFailure: (error) => ({ ok: false as const, error })
+        })
+      )
+    )
+
+    let deferredEndpointError: string | undefined
+    if (!resolved.ok && !allowDeferredEndpointForSlash) {
+      return emitEarlyError(1, resolved.error.message, "error", "", options.model ?? "")
+    }
+    if (!resolved.ok) {
+      deferredEndpointError = resolved.error.message
+    }
+
+    const { endpoint, catalog, cloudAuth, mode } = resolved.ok
+      ? resolved.selection
+      : {
+          mode: (options.mode ?? "local") as ExecutionMode,
+          endpoint: {
+            provider: "psionic",
+            protocol: "openai" as const,
+            baseUrl: "http://127.0.0.1:8093/v1",
+            model: "unconfigured"
+          },
+          catalog: [],
+          cloudAuth: undefined
+        }
+
     const persistEnabled =
       options.noSessionPersistence !== true && process.env["PSIONIC_NO_SESSION_PERSISTENCE"] !== "1"
     const transcript: SessionTranscriptWriter | undefined = !persistEnabled
@@ -394,16 +484,6 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
             sessionId: options.sessionId
           })
 
-    const effectiveAppendSystemPrompt =
-      options.appendSystemPrompt ?? process.env["PSIONIC_APPEND_SYSTEM_PROMPT"]
-    const normalizedExplicitSystemPrompt =
-      options.systemPrompt !== undefined &&
-      effectiveAppendSystemPrompt !== undefined &&
-      effectiveAppendSystemPrompt.length > 0 &&
-      options.systemPrompt.endsWith(`\n\n${effectiveAppendSystemPrompt}`)
-        ? options.systemPrompt.slice(0, -`\n\n${effectiveAppendSystemPrompt}`.length)
-        : options.systemPrompt
-
     const session = new ChatSession(
       endpoint,
       normalizedExplicitSystemPrompt,
@@ -413,44 +493,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
       undefined,
       effectiveCwd,
       transcript,
-      {
-        reasoningEffort,
-        subagentModel,
-        subagentEffort,
-        permissionMode: options.permissionMode,
-        persistentMode,
-        coordinatorMode: options.coordinatorMode === true,
-        maxGoalContinuations: options.maxContinuations,
-        maxToolRounds: options.maxToolRounds,
-        homeDir: options.homeDir,
-        memoryDir: options.memoryDir,
-        enableCodeMode: options.enableCodeMode,
-        persistGoal: options.rsi !== undefined && options.persistRsi !== false,
-        policyManifest: loadedPolicyManifest,
-        decisionSettings: options.decisionSettings,
-        trustedWorkspace: effectiveTrustedWorkspace,
-        managedSettingsPath: options.managedSettingsPath,
-        scrubEnv: options.scrubEnv,
-        envAllowlist: options.envAllowlist,
-        hooks: options.hooks,
-        ...(options.bare !== undefined ? { bare: options.bare } : {}),
-        ...(options.allowedTools || options.disallowedTools
-          ? {
-              cliSettingsFlags: {
-                ...(options.allowedTools ? { allowedTools: [...options.allowedTools] } : {}),
-                ...(options.disallowedTools
-                  ? { disallowedTools: [...options.disallowedTools] }
-                  : {})
-              }
-            }
-          : {}),
-        ...(effectiveAppendSystemPrompt !== undefined
-          ? { appendSystemPrompt: effectiveAppendSystemPrompt }
-          : {}),
-        ...(loadedJsonSchema ? { jsonSchema: loadedJsonSchema.schema } : {}),
-        ...(options.sessionName ? { sessionName: options.sessionName } : {}),
-        headless: true
-      }
+      sharedSessionInitOptions
     )
 
     if (loadedJsonSchema) {
@@ -526,11 +569,6 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
             envAllowlist: session.getSubprocessEnvAllowlist()
           })
         : undefined)
-
-    const formatPromptWithSchema = (prompt: string): string =>
-      loadedJsonSchema
-        ? `${prompt}\n\nCall \`synthetic_output\` with arguments matching this JSON Schema, or respond ONLY with a single valid JSON value conforming strictly to this JSON Schema (no markdown fences or commentary):\n${loadedJsonSchema.rawSchemaJson}`
-        : prompt
 
     let initialPrompt = combinedPrompt
     if (options.goal) {

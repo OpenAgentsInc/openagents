@@ -10,7 +10,12 @@ import { encodePlaceholderHeaderValue } from "@openagentsinc/agent/sandbox/lastH
 import { makeCloudProvidersRegistry } from "@openagentsinc/agent/psionic-engine/layers/cloudProvidersLayer.ts"
 import type { PsionicSessionDriver } from "@openagentsinc/agent/server/index.ts"
 import { makeDefaultZeroSpendGrant } from "@openagentsinc/shared/plugin-vnext.ts"
-import { loadValidOpenAgentsAuth, type OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
+import {
+  loadValidOpenAgentsAuth,
+  readStoredOpenAgentsAuth,
+  resolveOpenAgentsOrigin,
+  type OpenAgentsStoredAuth
+} from "../auth/openagentsAuth.ts"
 import {
   OPENCODE_CURATED_MODELS,
   OPENCODE_INFERENCE_BASE_URL,
@@ -88,18 +93,35 @@ export const cloudCapabilities: CloudCapabilities = {
     env,
     homeDir,
     fetchImpl,
-    probeOpenAiModels
+    probeOpenAiModels,
+    offlineOnly
   }) {
     const catalog: Array<AvailableModelOption> = []
     let cloudAuth: OpenAgentsStoredAuth | undefined
 
     if (includeCloud) {
-      cloudAuth = await loadValidOpenAgentsAuth({ env, homeDir, fetchImpl })
+      if (offlineOnly) {
+        const envToken = readEnv(env, "OPENAGENTS_TOKEN") ?? readEnv(env, "OPENAGENTS_API_KEY")
+        cloudAuth = envToken
+          ? {
+              origin: resolveOpenAgentsOrigin(env),
+              accountId: "env",
+              email: "",
+              label: "Environment Token",
+              accessToken: envToken,
+              authKind: "api-key"
+            }
+          : readStoredOpenAgentsAuth(homeDir)
+      } else {
+        cloudAuth = await loadValidOpenAgentsAuth({ env, homeDir, fetchImpl })
+      }
       if (cloudAuth) {
         const oaBaseUrl = normalizeBaseUrl(
           readEnv(env, "OPENAGENTS_BASE_URL") ?? `${cloudAuth.origin}/api/v1`
         )
-        const oaModels = await probeOpenAiModels(oaBaseUrl, cloudAuth.accessToken, fetchImpl, 3500)
+        const oaModels = offlineOnly
+          ? []
+          : await probeOpenAiModels(oaBaseUrl, cloudAuth.accessToken, fetchImpl, 3500)
         if (oaModels.length > 0) {
           for (const m of oaModels) {
             const coreMatch = OPENAGENTS_CLOUD_CORE_MODELS.find((c) => c.id === m.id)
@@ -247,7 +269,7 @@ export const cloudCapabilities: CloudCapabilities = {
       }
     }
 
-    if (discoveryQueue.length > 0) {
+    if (!offlineOnly && discoveryQueue.length > 0) {
       const discoveredCustom = await Promise.all(
         discoveryQueue.map(async (entry) => {
           const [models, serverInfo] = await Promise.all([

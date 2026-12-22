@@ -72,6 +72,7 @@ export interface CloudDiscoveryInput {
   readonly homeDir: string
   readonly fetchImpl: typeof fetch
   readonly probeOpenAiModels: ProbeOpenAiModelsFn
+  readonly offlineOnly?: boolean | undefined
 }
 
 export interface CloudDiscoveryResult {

@@ -6,6 +6,7 @@ import net from "node:net"
 import os from "node:os"
 import path from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
+import { cloudCapabilities } from "#capabilities/cloud"
 import { saveStoredOpenAgentsAuth } from "../src/auth/openagentsAuth.ts"
 import { runHeadlessPrompt } from "../src/modes/headless.ts"
 import { createHardenedFetch, resolveNetworkConfig } from "../src/runtime/network.ts"
@@ -179,7 +180,9 @@ describe("Issue #15027 / #15028 — Authenticated HTTPS_PROXY gRPC-Web tunneling
     }
   })
 
-  it("refuses --cloud -p 'hi' --max-budget-usd 0.0001 pre-flight with 0 model calls even in an empty untrusted directory on openagents/pq4a and google/gemini-helium", async () => {
+  it.skipIf(!cloudCapabilities.cloudEnabled)(
+    "refuses --cloud -p 'hi' --max-budget-usd 0.0001 pre-flight with 0 HTTP/fetch calls to openagents.com even in an empty untrusted directory on openagents/pq4a and google/gemini-helium (#15033)",
+    async () => {
     const emptyWorkDir = makeTempDir("oa-15027-empty-work-")
     for (const email of ["chris@openagents.com", "tester@example.com"]) {
       const homeDir = makeTempDir("oa-15027-home-")
@@ -190,32 +193,22 @@ describe("Issue #15027 / #15028 — Authenticated HTTPS_PROXY gRPC-Web tunneling
           email,
           label: "Test User",
           accessToken: "oa_test_token_15027",
+          refreshToken: "oa_rt_test_15033",
+          // Near-expiry token ensures auth refresh does NOT hit openagents.com before pre-flight refusal
+          expiresAtMs: Date.now() + 10_000,
           authKind: "workos"
         },
         homeDir
       )
 
-      let chatCompletionCalls = 0
+      const fetchedUrls: Array<string> = []
       const mockFetch = (async (input: RequestInfo | URL) => {
         const url =
           typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
-        if (url.includes("127.0.0.1")) {
-          throw new Error("ECONNREFUSED")
-        }
-        if (url.endsWith("/models")) {
-          return new Response(
-            JSON.stringify({
-              object: "list",
-              data: [
-                { id: "openagents/pq4a", object: "model" },
-                { id: "google/gemini-helium", object: "model" }
-              ]
-            }),
-            { status: 200, headers: { "content-type": "application/json" } }
-          )
-        }
-        chatCompletionCalls += 1
-        return new Response("unexpected model call", { status: 500 })
+        fetchedUrls.push(url)
+        return new Response("should never reach network before pre-flight budget refusal", {
+          status: 500
+        })
       }) as typeof fetch
 
       const stdout: Array<string> = []
@@ -234,10 +227,44 @@ describe("Issue #15027 / #15028 — Authenticated HTTPS_PROXY gRPC-Web tunneling
       })
 
       expect(exitCode).toBe(1)
-      expect(chatCompletionCalls).toBe(0)
+      expect(fetchedUrls).toEqual([])
       expect(stdout.join("")).toBe("")
       expect(stderr.join("")).toContain("Refused pre-flight")
       expect(stderr.join("")).toContain("--max-budget-usd")
+
+      // Verify JSON output format also refuses pre-flight with 0 network calls and structured budget state
+      const jsonStdout: Array<string> = []
+      const jsonExit = await runHeadlessPrompt({
+        prompt: "hi",
+        mode: "cloud",
+        outputFormat: "json",
+        maxBudgetUsd: 0.0001,
+        cwd: emptyWorkDir,
+        homeDir,
+        standalone: true,
+        fetchImpl: mockFetch,
+        noSessionPersistence: true,
+        writeStdout: (c) => jsonStdout.push(c),
+        writeStderr: () => {}
+      })
+      expect(jsonExit).toBe(1)
+      expect(fetchedUrls).toEqual([])
+      const parsed = JSON.parse(jsonStdout.join("")) as {
+        ok: boolean
+        exitCode: number
+        turns: number
+        stopReason: string
+        error?: string
+        budget?: { maxUsd: number; spentUsd: number; estimatedUsd?: number; exceeded: boolean; abortedAt?: string }
+      }
+      expect(parsed.ok).toBe(false)
+      expect(parsed.exitCode).toBe(1)
+      expect(parsed.turns).toBe(0)
+      expect(parsed.stopReason).toBe("max_budget_usd")
+      expect(parsed.error).toContain("Refused pre-flight")
+      expect(parsed.budget?.abortedAt).toBe("preflight")
+      expect(parsed.budget?.exceeded).toBe(true)
+      expect(parsed.budget?.estimatedUsd).toBeGreaterThan(0.0001)
     }
   })
 

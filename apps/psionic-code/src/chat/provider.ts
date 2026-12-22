@@ -16,6 +16,7 @@ import {
   matchCatalogModel,
   optionToEndpoint,
   readEnv,
+  resolveKnownCloudModel,
   type AvailableModelOption,
   type ProviderRuntimeAdapter,
   type ResolveEndpointOptions
@@ -460,6 +461,127 @@ export function withDownloadableLocalModelsForPicker(
     }
   }
   return out
+}
+/**
+ * Zero-network provisional selection used by headless `--max-budget-usd` pre-flight
+ * refusal (#15033) so impossible budgets fail locally before opening any network
+ * connection (e.g. `/api/v1/models` or `/api/auth/refresh` on `openagents.com`).
+ *
+ * Returns `undefined` whenever network/local probing is required to know the real
+ * endpoint (for example, `mode === "auto"` without an explicit cloud model or URL,
+ * or logged-out `--cloud` where the normal error path should run).
+ */
+export async function resolveOfflinePreflightChatSelection(
+  options: ResolveEndpointOptions = {}
+): Promise<ResolvedChatSelection | undefined> {
+  const env = options.env ?? process.env
+  const homeDir = options.homeDir ?? os.homedir()
+  const fetchImpl = options.fetchImpl ?? fetch
+  const savedPrefs = readStoredPreferences(homeDir)
+  const mode: ExecutionMode = cloudCapabilities.cloudEnabled
+    ? (options.mode ?? savedPrefs?.mode ?? "auto")
+    : "local"
+  const explicitUrl =
+    options.baseUrl ??
+    readEnv(env, "PSIONIC_BASE_URL") ??
+    readEnv(env, "OA_PSIONIC_QWEN4_URL") ??
+    readEnv(env, "OA_PSIONIC_ERGO_LOCAL_URL") ??
+    readEnv(env, "OA_PSIONIC_ERGO_URL")
+  if (explicitUrl) {
+    const baseUrl = ensureV1BaseUrl(explicitUrl)
+    try {
+      assertLocalPsionicEndpointUrl(baseUrl, { context: "Explicit inference URL" })
+    } catch {
+      return undefined
+    }
+    const apiKey = cloudCapabilities.cloudEnabled
+      ? (options.apiKey ??
+        readEnv(env, "PSIONIC_API_KEY") ??
+        readEnv(env, "OA_PSIONIC_ERGO_API_KEY"))
+      : undefined
+    const explicitWireApi =
+      options.wireApi ??
+      (readEnv(env, "PSIONIC_WIRE_API")?.toLowerCase() === "responses"
+        ? "responses"
+        : undefined)
+    const protocol: ChatWireProtocol =
+      explicitWireApi === "responses" ? "openai-responses" : "openai"
+    const model = options.model ?? readEnv(env, "PSIONIC_MODEL") ?? "psionic-default"
+    return {
+      mode,
+      endpoint: {
+        provider: "psionic",
+        protocol,
+        baseUrl,
+        model,
+        ...(apiKey ? { apiKey } : {})
+      },
+      catalog: []
+    }
+  }
+  if (!cloudCapabilities.cloudEnabled) {
+    return undefined
+  }
+  const explicitModel = options.model ?? readEnv(env, "PSIONIC_MODEL")
+  const isExplicitCloudModel =
+    explicitModel !== undefined && resolveKnownCloudModel(explicitModel) !== undefined
+  if (mode !== "cloud" && !(mode !== "local" && isExplicitCloudModel)) {
+    return undefined
+  }
+  const cloudDiscovered = await cloudCapabilities.discoverCloudAndCustomModels({
+    includeLocal: false,
+    includeCloud: true,
+    env,
+    homeDir,
+    fetchImpl,
+    probeOpenAiModels,
+    offlineOnly: true
+  })
+  const cloudAuth = cloudDiscovered.cloudAuth
+  const catalog = [...filterModelsForUserVisibility(cloudDiscovered.models, cloudAuth)]
+  const preferredModel = explicitModel ?? savedPrefs?.model
+  if (preferredModel) {
+    const matched = matchCatalogModel(catalog, preferredModel)
+    if (matched) {
+      return { mode, cloudAuth, endpoint: optionToEndpoint(matched), catalog }
+    }
+    if (explicitModel) {
+      try {
+        const explicitCloud = cloudCapabilities.resolveExplicitCloudSelection({
+          explicitModel,
+          mode,
+          cloudAuth,
+          catalog,
+          env
+        })
+        if (explicitCloud) return explicitCloud
+      } catch {
+        return undefined
+      }
+      const firstLive = catalog.find(
+        (c) => c.status !== "local-installed" && c.status !== "not-installed"
+      )
+      if (firstLive) {
+        return {
+          mode,
+          cloudAuth,
+          endpoint: { ...optionToEndpoint(firstLive), model: explicitModel },
+          catalog
+        }
+      }
+    }
+  }
+  if (mode === "cloud") {
+    try {
+      const cloudDefault = cloudCapabilities.selectDefaultCloudCatalogEndpoint(catalog, mode)
+      if (cloudDefault) {
+        return { mode, cloudAuth, endpoint: cloudDefault, catalog }
+      }
+    } catch {
+      return undefined
+    }
+  }
+  return undefined
 }
 export const resolveChatSelection = (
   options: ResolveEndpointOptions = {}
