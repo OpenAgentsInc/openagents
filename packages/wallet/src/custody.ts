@@ -196,7 +196,16 @@ function shouldUseMacKeychain(options: WalletCustodyOptions): boolean {
     return false
   }
   if (process.platform !== "darwin") return false
-  if (env.OA_WALLET_DISABLE_KEYCHAIN === "1" || env.OA_TRACE_SELLER_DISABLE_KEYCHAIN === "1") {
+  if (
+    env.OA_WALLET_DISABLE_KEYCHAIN === "1" ||
+    env.OA_WALLET_NO_KEYCHAIN === "1" ||
+    env.OA_TRACE_SELLER_DISABLE_KEYCHAIN === "1" ||
+    env.OA_TRACE_SELLER_NO_KEYCHAIN === "1"
+  ) {
+    return false
+  }
+  const homeDir = options.homeDir ?? os.homedir()
+  if (!fs.existsSync(path.join(homeDir, "Library", "Keychains"))) {
     return false
   }
   return true

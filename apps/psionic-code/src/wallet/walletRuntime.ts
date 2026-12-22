@@ -215,6 +215,7 @@ function snapshotsDiffer(a: WalletRuntimeSnapshot, b: WalletRuntimeSnapshot): bo
     a.connected !== b.connected ||
     a.network !== b.network ||
     a.balanceSats !== b.balanceSats ||
+    a.pendingReceiveSats !== b.pendingReceiveSats ||
     a.sparkAddress !== b.sparkAddress ||
     a.npub !== b.npub ||
     a.pubkeyHex !== b.pubkeyHex ||

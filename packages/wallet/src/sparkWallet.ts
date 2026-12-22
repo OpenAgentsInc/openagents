@@ -54,6 +54,7 @@ export interface WalletStatus {
   readonly connected: boolean
   readonly network: "mainnet" | "regtest"
   readonly balanceSats: number
+  readonly pendingReceiveSats?: number | undefined
   readonly sparkAddress: string | null
   readonly npub: string | null
   readonly pubkeyHex: string | null
@@ -539,6 +540,7 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
   let cachedSeed: WalletSeedMaterial | null = null
   let cachedSparkAddress: string | null = null
   let lastBalanceSats: number | null = null
+  let lastPendingReceiveSats = 0
   let lastSyncedAtMs: number | null = null
 
   // Hydrate non-secret cache immediately (synchronous <1ms) — only reuse
@@ -597,6 +599,7 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
       connected,
       network,
       balanceSats: lastBalanceSats ?? networkCache?.balanceSats ?? 0,
+      ...(lastPendingReceiveSats > 0 ? { pendingReceiveSats: lastPendingReceiveSats } : {}),
       sparkAddress: cachedSparkAddress ?? networkCache?.sparkAddress ?? null,
       npub: cachedSeed?.npub ?? diskCache?.npub ?? null,
       pubkeyHex: cachedSeed?.pubkeyHex ?? diskCache?.pubkeyHex ?? null,
@@ -735,15 +738,39 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
     return Effect.tryPromise({
       try: async () => {
         if (ensureSynced) {
-          try {
-            await sdk.syncWallet({})
-          } catch {
-            // getInfo({ ensureSynced }) will still surface current state
+          const syncRes = (await sdk.syncWallet({})) as
+            | {
+                readonly lastSyncError?:
+                  | { readonly type?: string | undefined; readonly message?: string | undefined }
+                  | undefined
+              }
+            | undefined
+          if (syncRes?.lastSyncError) {
+            const detail =
+              syncRes.lastSyncError.message ??
+              syncRes.lastSyncError.type ??
+              "Unknown Spark sync error"
+            throw new Error(`Spark wallet sync failed: ${detail}`)
           }
         }
         const info = await sdk.getInfo({ ensureSynced })
         const balanceSats = toNumberSats(info.balanceSats)
+        let pendingReceiveSats = 0
+        try {
+          const listed = await sdk.listPayments({ limit: 10 })
+          for (const p of listed?.payments ?? []) {
+            if (
+              String(p.paymentType).toLowerCase() === "receive" &&
+              mapPaymentStatus(p.status) === "pending"
+            ) {
+              pendingReceiveSats += toNumberSats(p.amount)
+            }
+          }
+        } catch {
+          // Non-fatal: pending receive summary is best-effort
+        }
         lastBalanceSats = balanceSats
+        lastPendingReceiveSats = pendingReceiveSats
         lastSyncedAtMs = now()
         if (!cachedSparkAddress) {
           try {

@@ -90,23 +90,51 @@ export function ensureSharedAgentIdentitySync(
 
 export async function refreshMainPsionicWalletAfterSettlement(opts: {
   readonly dir: string
+  readonly homeDir?: string | undefined
   readonly isSimulated: boolean
-}): Promise<void> {
+  readonly expectedMinBalanceSats?: number | undefined
+}): Promise<number | undefined> {
   try {
-    if (opts.isSimulated || !walletCapabilities.walletEnabled) return
-    const defaultGlobalDir = path.resolve(os.homedir(), ".openagents", "trace-seller")
-    if (path.resolve(opts.dir) !== defaultGlobalDir) return
+    if (opts.isSimulated || !walletCapabilities.walletEnabled) return undefined
+    const effectiveHome = opts.homeDir ?? os.homedir()
+    const defaultGlobalDir = path.resolve(effectiveHome, ".openagents", "trace-seller")
+    if (path.resolve(opts.dir) !== defaultGlobalDir) return undefined
     const runtime = (await walletCapabilities.getRuntime()) as
       | {
-          readonly getSnapshot?: () => { readonly initialized: boolean }
-          readonly refresh?: () => Promise<unknown>
+          readonly getSnapshot?: () => { readonly initialized: boolean; readonly balanceSats: number }
+          readonly refresh?: () => Promise<{ readonly balanceSats?: number } | undefined>
         }
       | undefined
-    if (runtime?.getSnapshot?.().initialized && runtime.refresh) {
-      await runtime.refresh()
+    if (!runtime?.getSnapshot?.().initialized || !runtime.refresh) return undefined
+
+    // Inbound Spark L2 transfers may take ~0.5–3s to finish claiming on the receiver after
+    // the sender's sendPayment resolves. Retry briefly with bounded backoff until the settled
+    // sats are reflected in the local Spark balance & state.json cache (#15013).
+    const retryDelaysMs =
+      opts.expectedMinBalanceSats !== undefined && opts.expectedMinBalanceSats > 0
+        ? [0, 450, 750, 1_100, 1_500]
+        : [0]
+    let observedBalance: number | undefined
+    for (const delayMs of retryDelaysMs) {
+      if (delayMs > 0) {
+        await new Promise((resolve) => setTimeout(resolve, delayMs))
+      }
+      const snap = await runtime.refresh()
+      const bal = snap?.balanceSats ?? runtime.getSnapshot?.().balanceSats
+      if (typeof bal === "number") {
+        observedBalance = bal
+        if (
+          opts.expectedMinBalanceSats === undefined ||
+          bal >= opts.expectedMinBalanceSats
+        ) {
+          return bal
+        }
+      }
     }
+    return observedBalance
   } catch {
     // Non-fatal UI badge refresh
+    return undefined
   }
 }
 

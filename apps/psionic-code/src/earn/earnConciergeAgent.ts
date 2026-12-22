@@ -190,8 +190,18 @@ export function summarizeEarnToolResult(
           typeof parsed["quote"] === "object" && parsed["quote"] !== null
             ? (parsed["quote"] as Record<string, unknown>)
             : undefined
-        const sats = typeof quote?.["totalPayoutSats"] === "number" ? quote["totalPayoutSats"] : 0
-        const vis = typeof quote?.["visibility"] === "string" ? quote["visibility"] : "private"
+        const sats =
+          typeof parsed["totalPayoutSats"] === "number"
+            ? parsed["totalPayoutSats"]
+            : typeof quote?.["totalPayoutSats"] === "number"
+              ? quote["totalPayoutSats"]
+              : 0
+        const vis =
+          typeof parsed["visibility"] === "string"
+            ? parsed["visibility"]
+            : typeof quote?.["visibility"] === "string"
+              ? quote["visibility"]
+              : "private"
         return {
           ok: true,
           preview: `Dave quoted +₿ ${formatSatsNumber(sats)} sats (${vis} · Spark L2 reserve verified)`
@@ -202,9 +212,19 @@ export function summarizeEarnToolResult(
           typeof parsed["receipt"] === "object" && parsed["receipt"] !== null
             ? (parsed["receipt"] as Record<string, unknown>)
             : undefined
-        const sats = typeof receipt?.["settledSats"] === "number" ? receipt["settledSats"] : 0
+        const sats =
+          typeof parsed["settledSats"] === "number"
+            ? parsed["settledSats"]
+            : typeof receipt?.["settledSats"] === "number"
+              ? receipt["settledSats"]
+              : 0
         const tx =
-          typeof receipt?.["sparkTransferId"] === "string" ? receipt["sparkTransferId"] : "settled"
+          typeof parsed["sparkTransferId"] === "string" && parsed["sparkTransferId"].length > 0
+            ? parsed["sparkTransferId"]
+            : typeof receipt?.["sparkTransferId"] === "string" &&
+                receipt["sparkTransferId"].length > 0
+              ? receipt["sparkTransferId"]
+              : "settled"
         return {
           ok: true,
           preview: `Settled +₿ ${formatSatsNumber(sats)} sats via Spark L2 (${tx})`

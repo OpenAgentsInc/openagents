@@ -806,6 +806,8 @@ export class EarnToolController {
               const created = await walletRt.createWallet()
               snap = created.snapshot
               walletAutoInitialized = true
+            } else if (snap.initialized && !snap.sparkAddress && !this.opts.customDaveAdapter) {
+              snap = await walletRt.refresh()
             }
             sparkAddress = snap.sparkAddress ?? undefined
           } catch {
@@ -1025,6 +1027,12 @@ export class EarnToolController {
             })
           }
 
+          let balanceBeforeSettlementSats = 0
+          try {
+            balanceBeforeSettlementSats = getPsionicWalletRuntime().getSnapshot().balanceSats
+          } catch {
+            balanceBeforeSettlementSats = 0
+          }
           let receipt: SaleSettlementReceiptV1
           let agreementEventId: string
           if (this.opts.customDaveAdapter) {
@@ -1141,9 +1149,11 @@ export class EarnToolController {
           this.pendingOffer = null
           this.preparedCache = []
           this.opts.onPendingOfferChanged?.(null)
-          await refreshMainPsionicWalletAfterSettlement({
+          const refreshedWalletBalanceSats = await refreshMainPsionicWalletAfterSettlement({
             dir: traceSellerDir,
-            isSimulated: Boolean(this.opts.customDaveAdapter)
+            homeDir,
+            isSimulated: Boolean(this.opts.customDaveAdapter),
+            expectedMinBalanceSats: balanceBeforeSettlementSats + receipt.settledSats
           })
           notifyEarnStateChanged()
 
@@ -1153,7 +1163,10 @@ export class EarnToolController {
             purchaseId: receipt.purchaseId,
             sparkTransferId: receipt.sparkTransferId ?? null,
             agreementEventId,
-            visibility: receipt.visibility
+            visibility: receipt.visibility,
+            ...(refreshedWalletBalanceSats !== undefined
+              ? { walletBalanceSats: refreshedWalletBalanceSats }
+              : {})
           })
         }
 

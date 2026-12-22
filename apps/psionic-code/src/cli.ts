@@ -741,14 +741,41 @@ const walletSubHandler = (subPath: ReadonlyArray<string>) =>
           Effect.provide(WalletRuntimeDefaultLayer)
         )
       }),
-    false
+    true
   )
 const earnSubHandler = (subPath: ReadonlyArray<string>) =>
-  routeHandler(
+  routeEffectHandler(
     subPath,
-    async (p) =>
-      (await import("#capabilities/earn")).earnCapabilities.runEarnCli(p.earnArgs ?? []),
-    false
+    (p) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          if (typeof __PSIONIC_FEATURE_WALLET__ !== "undefined" && __PSIONIC_FEATURE_WALLET__) {
+            const {
+              registerWalletHostEffectRunner,
+              WalletRuntimeDefaultLayer,
+              WalletRuntimeService
+            } = yield* Effect.promise(() => import("./wallet/walletRuntime.ts"))
+            const runWalletPromise = yield* FiberSet.makeRuntimePromise<never>()
+            registerWalletHostEffectRunner((eff) => runWalletPromise(eff))
+            const earnArgs = p.earnArgs ?? []
+            const firstPositional = earnArgs.find((a) => !a.startsWith("-"))?.toLowerCase() ?? "status"
+            const noSync = earnArgs.includes("--no-sync")
+            if (firstPositional === "status" && !noSync) {
+              yield* Effect.gen(function* () {
+                const svc = yield* WalletRuntimeService
+                const current = yield* svc.getSnapshot()
+                if (current.initialized) {
+                  yield* svc.refresh().pipe(Effect.timeoutOption("8 seconds"), Effect.ignore)
+                }
+              }).pipe(Effect.provide(WalletRuntimeDefaultLayer), Effect.ignore)
+            }
+          }
+          return yield* Effect.promise(async () =>
+            (await import("#capabilities/earn")).earnCapabilities.runEarnCli(p.earnArgs ?? [])
+          )
+        })
+      ),
+    true
   )
 const completionSubHandler = (subPath: ReadonlyArray<string>) =>
   routeHandler(subPath, async (p) =>

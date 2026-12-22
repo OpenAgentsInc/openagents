@@ -199,8 +199,12 @@ export const runWalletCliEffect = (
             out(`${JSON.stringify(snapshot, null, 2)}\n`)
             return 0
           }
+          const pendingTag =
+            typeof snapshot.pendingReceiveSats === "number" && snapshot.pendingReceiveSats > 0
+              ? ` · pending +₿ ${formatSatsNumber(snapshot.pendingReceiveSats)} sats`
+              : ""
           const lines = [
-            `Bitcoin Wallet (Spark) · ₿ ${formatSatsNumber(snapshot.balanceSats)} sats (${formatSatsAsBtc(snapshot.balanceSats)})`,
+            `Bitcoin Wallet (Spark) · ₿ ${formatSatsNumber(snapshot.balanceSats)} sats (${formatSatsAsBtc(snapshot.balanceSats)})${pendingTag}`,
             `Status:        ${snapshot.initialized ? (snapshot.connected ? "Connected" : "Initialized") : "Not initialized"}`,
             `Network:       ${snapshot.network}`,
             `Custody:       ${snapshot.storageBackend ?? "not initialized"}`,
