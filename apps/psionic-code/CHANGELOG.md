@@ -2,6 +2,15 @@
 
 All notable changes to **Psionic Code** (`psionic-code` / `@openagentsinc/psionic-code`) are documented in this file.
 
+## [0.6.0-rc.9] - 2026-12-22
+
+### Release Candidate (`rc` — `latest` remains `0.5.1` GA)
+- **Live Wallet Balance Sync, Proxy-Aware `wallet`/`earn` CLI & TUI Settlement Summaries (`#15013`):**
+  - Enabled hardened proxy/TLS fetch (`initNet: true`) on both `psionic-code wallet` and `psionic-code earn` CLI subcommands so Breez Spark SDK traffic honors `HTTPS_PROXY`/`HTTP_PROXY`/`ALL_PROXY`/`NO_PROXY` and custom CA certificates.
+  - Surfaced Breez Spark SDK `syncWallet({}).lastSyncError` as a real `WalletSdkError` (`breez_sync_failed`) instead of silently swallowing network/proxy sync errors and returning stale `connected: true, balanceSats: 0`; exposed `pendingReceiveSats` when inbound Spark transfers are still pending.
+  - Added bounded retry backoff to `refreshMainPsionicWalletAfterSettlement()` so `state.json` and the TUI wallet badge pick up settled Spark sats immediately, synced initialized wallets during `psionic-code earn status` so its `Wallet:` line matches `wallet status --sync`, and fixed `summarizeEarnToolResult()` to read flat `totalPayoutSats`/`settledSats`/`sparkTransferId` fields so `/earn` TUI tool summaries report actual sats instead of `+₿ 0 sats`.
+  - Guarded macOS Keychain lookup in `@openagentsinc/wallet` against `OA_WALLET_NO_KEYCHAIN`, `OA_TRACE_SELLER_NO_KEYCHAIN`, and isolated `HOME` directories without `~/Library/Keychains`.
+
 ## [0.6.0-rc.8] - 2026-12-22
 
 ### Release Candidate (`rc` — `latest` remains `0.5.1` GA)
