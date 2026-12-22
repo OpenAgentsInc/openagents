@@ -2,6 +2,18 @@
 
 All notable changes to **Psionic Code** (`psionic-code` / `@openagentsinc/psionic-code`) are documented in this file.
 
+## [0.6.0-rc.12] - 2026-12-22
+
+### Release Candidate (`rc` — `latest` remains `0.5.1` GA)
+- **Psionic Sidecar `v0.4.10` Compiled with Coax `0.54.2` (`18fa7f0288`):**
+  - Bundles cold-verified `OpenAgentsInc/psionic` `v0.4.10` sidecars (`psionic-{qwen4,glimmer,nemochonk,inkling,decision}-serve`) compiled with self-hosted pure-C11 `#authority` `coax0 0.54.2` (`6cd98be39c`) across `darwin-arm64` and `linux-x64`, and updates lazy-fetched `qwen4-kernels-cuda.ptxb` SHA-256 pins.
+- **Authenticated `HTTPS_PROXY` Spark L2 Sync, Cloud Budget Pre-Flight & Secret Egress Guardrails (`#15027`, `#15028`):**
+  - Strips WHATWG-forbidden HTTP/2-only `TE: trailers` headers on HTTP/1.1 requests inside `network.ts` (`tonic-web-wasm-client` gRPC-Web calls), forces `ALPNProtocols: ["http/1.1"]`, awaits `secureConnect` before dispatching inner `https.request`, bounds concurrent proxy tunnels per authority, retries transient pre-TLS tunnel drops once, and distinguishes `proxy_blocked` (`WalletSdkError`) from upstream Spark sync errors across `wallet status --sync`, `wallet send`, and `earn refund --yes`.
+  - Aligns `openagents/pq4a` cost estimation with live `/api/v1/models` pricing (`$0.027/$0.162` per 1M) and reserves reasoning output tokens in pre-flight checks so `--cloud -p "hi" --max-budget-usd 0.0001` refuses pre-flight with `0` model calls even in empty directories.
+  - Enforces fail-closed local `secrets_or_pii` (`github_token` including `github_pat_`) blocking in `--cloud` mode before daemon fast-attach, `/models` discovery, or Cloud Decision calls, and never treats `provider === "openagents"` on loopback forwarders as a local Psionic endpoint.
+- **`earn status` vs `earn scan` Parity & Imported Session Deduplication (`#15026`):**
+  - Unifies `homeDir`, `traceSellerDir`, `DEFAULT_EARN_SCAN_LIMIT`, and limit-independent candidate discovery across `earn status` and `earn scan`, and deduplicates `earn import` copies against native sessions across canonical `session_id`, `trajectory_id`, and `stepsDigest`.
+
 ## [0.6.0-rc.11] - 2026-12-22
 
 ### Release Candidate (`rc` — `latest` remains `0.5.1` GA)
