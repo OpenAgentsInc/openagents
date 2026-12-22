@@ -4,10 +4,73 @@ export const PSIONIC_MOBILE_RPC_METHODS = [
   "boot.getInitSnapshot",
   "boot.markInteractive",
   "core.ping",
-  "device.haptic"
+  "device.haptic",
+  "hosts.list",
+  "hosts.previewPair",
+  "hosts.redeemPair",
+  "hosts.remove",
+  "hosts.race",
+  "hosts.diagnose",
+  "pair.scanQr",
+  "transport.request",
+  "transport.openSse",
+  "transport.closeSse"
 ] as const
 
 export type MobileBridgeRpcMethod = (typeof PSIONIC_MOBILE_RPC_METHODS)[number]
+
+export type CandidateRouteKind = "lan" | "tailscale" | "blind_tunnel" | "custom"
+
+export interface CandidateRouteUrl {
+  readonly kind: CandidateRouteKind
+  readonly url: string
+}
+
+export type HostReachability = "connected" | "reconnecting" | "offline" | "auth_expired"
+
+export interface PairedHostSummary {
+  readonly hostId: string
+  readonly displayName: string
+  readonly authority: string
+  readonly platform: string
+  readonly version: string
+  readonly deviceId: string
+  readonly expiresAt: string
+  readonly candidateUrls: ReadonlyArray<CandidateRouteUrl>
+  readonly activeUrl?: string | undefined
+  readonly activeRouteKind?: CandidateRouteKind | undefined
+  readonly rttMs?: number | undefined
+  readonly reachability: HostReachability
+  readonly lastSeenAt?: string | undefined
+  readonly lastError?: string | undefined
+}
+
+export interface PendingPairPreview {
+  readonly rawInput: string
+  readonly authority: string
+  readonly sanitizedName: string
+  readonly code: string
+  readonly confirmationCode?: string | undefined
+  readonly candidateUrls: ReadonlyArray<CandidateRouteUrl>
+  readonly redeemUrl: string
+  readonly hostPublicKeySpki?: string | undefined
+}
+
+export interface DoctorCheckProbe {
+  readonly url: string
+  readonly kind: CandidateRouteKind
+  readonly status: "ok" | "auth_failed" | "unreachable" | "local_network_denied" | "timeout"
+  readonly rttMs?: number | undefined
+  readonly detail: string
+}
+
+export interface HostDoctorReport {
+  readonly hostId: string
+  readonly stage1Issues: ReadonlyArray<string>
+  readonly vpnActive: boolean
+  readonly networkType: string
+  readonly probes: ReadonlyArray<DoctorCheckProbe>
+}
 
 export interface MobileInitSnapshot {
   readonly schema: typeof PSIONIC_MOBILE_BRIDGE_SCHEMA_V1
@@ -16,16 +79,50 @@ export interface MobileInitSnapshot {
   readonly buildNumber: string
   readonly delivery: "embedded" | "hmr" | "browser"
   readonly initialSeq: number
+  readonly pendingPairUri?: string | undefined
+}
+
+export interface MobileSseFrameEvent {
+  readonly streamId: string
+  readonly hostId: string
+  readonly kind: "open" | "event" | "error" | "closed"
+  readonly eventType?: string | undefined
+  readonly lastEventId?: string | undefined
+  readonly data?: string | undefined
+  readonly error?: string | undefined
+}
+
+export interface MobileNetworkChangeEvent {
+  readonly networkType: string
+  readonly vpnActive: boolean
 }
 
 export interface MobileBridgeRpcParams {
   readonly ts?: number | undefined
   readonly seq?: number | undefined
   readonly style?: "light" | "medium" | "heavy" | undefined
+  readonly rawInput?: string | undefined
+  readonly deviceName?: string | undefined
+  readonly hostId?: string | undefined
+  readonly method?: "GET" | "POST" | "DELETE" | undefined
+  readonly path?: string | undefined
+  readonly query?: Readonly<Record<string, string>> | undefined
+  readonly body?: string | undefined
+  readonly headers?: Readonly<Record<string, string>> | undefined
+  readonly timeoutMs?: number | undefined
+  readonly streamId?: string | undefined
 }
 
 export interface MobileBridgeRpcResult {
   readonly ok?: boolean | undefined
   readonly seq?: number | undefined
   readonly source?: string | undefined
+  readonly hosts?: ReadonlyArray<PairedHostSummary> | undefined
+  readonly preview?: PendingPairPreview | undefined
+  readonly host?: PairedHostSummary | undefined
+  readonly doctor?: HostDoctorReport | undefined
+  readonly qrUri?: string | undefined
+  readonly status?: number | undefined
+  readonly body?: string | undefined
+  readonly streamId?: string | undefined
 }

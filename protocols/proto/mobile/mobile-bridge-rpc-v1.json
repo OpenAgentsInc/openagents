@@ -4,12 +4,22 @@
   "contracts": [
     {
       "id": "oa.psionic.mobile.v1",
-      "description": "Typed WebView <-> Native Host (iOS WKWebView / Android WebView) RPC envelope and boot init snapshot gated by #authority runtime/mobile/psionic-mobile-core.coax.",
+      "description": "Typed WebView <-> Native Host (iOS WKWebView / Android WebView) RPC envelope, Keychain paired-host ServerLink racer, SSE multiplexer, QR scanner, and ConnectionDoctor gated by #authority runtime/local/mobile/psionic-mobile-core.coax.",
       "methods": [
         "boot.getInitSnapshot",
         "boot.markInteractive",
         "core.ping",
-        "device.haptic"
+        "device.haptic",
+        "hosts.list",
+        "hosts.previewPair",
+        "hosts.redeemPair",
+        "hosts.remove",
+        "hosts.race",
+        "hosts.diagnose",
+        "pair.scanQr",
+        "transport.request",
+        "transport.openSse",
+        "transport.closeSse"
       ],
       "init_snapshot_fields": {
         "schema": "oa.psionic.mobile.v1",
@@ -17,7 +27,8 @@
         "appVersion": "string",
         "buildNumber": "string",
         "delivery": "string (embedded | hmr | browser)",
-        "initialSeq": "integer >= 0"
+        "initialSeq": "integer >= 0",
+        "pendingPairUri": "string | optional"
       },
       "rpc_request_fields": {
         "id": "string",

@@ -3,7 +3,7 @@ import WebKit
 
 @MainActor
 final class MobileWebViewController: UIViewController, WKNavigationDelegate {
-    private let bridgeHost = MobileBridgeHost()
+    let bridgeHost = MobileBridgeHost()
     private var webView: WKWebView!
 
     override var preferredStatusBarStyle: UIStatusBarStyle {
@@ -13,6 +13,7 @@ final class MobileWebViewController: UIViewController, WKNavigationDelegate {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .black
+        bridgeHost.presentingController = self
 
         let config = WKWebViewConfiguration()
         let webRoot = Bundle.main.resourceURL?.appendingPathComponent("WebUI")
@@ -21,7 +22,10 @@ final class MobileWebViewController: UIViewController, WKNavigationDelegate {
 
         let contentController = WKUserContentController()
         let (entryURL, deliveryMode) = Self.resolveEntryURL()
-        let snapshot = MobileBridgeHost.makeInitSnapshot(delivery: deliveryMode)
+        let snapshot = MobileBridgeHost.makeInitSnapshot(
+            delivery: deliveryMode,
+            pendingPairUri: bridgeHost.pendingPairUri
+        )
         if let snapData = try? JSONSerialization.data(withJSONObject: snapshot, options: []),
            let snapJson = String(data: snapData, encoding: .utf8)
         {
@@ -60,6 +64,10 @@ final class MobileWebViewController: UIViewController, WKNavigationDelegate {
         ])
 
         wv.load(URLRequest(url: entryURL))
+    }
+
+    func handleIncomingURL(_ url: URL) {
+        bridgeHost.forwardIncomingDeepLink(url.absoluteString)
     }
 
     private static func resolveEntryURL() -> (URL, String) {

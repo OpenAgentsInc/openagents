@@ -1,14 +1,17 @@
 #!/usr/bin/env node
 /**
- * Verifies 1:1 literal RPC parity between `packages/shared/src/mobile-bridge.ts`,
- * `apps/psionic-mobile/src/bridge.ts`, `#authority` `runtime/local/mobile/psionic-mobile-core.coax`,
- * and `MobileBridgeHost.swift`.
+ * Verifies 1:1 literal RPC parity between `protocols/proto/mobile/mobile-bridge-rpc-v1.json`,
+ * `packages/shared/src/mobile-bridge.ts`, `apps/psionic-mobile/src/bridge.ts`,
+ * `#authority` `runtime/local/mobile/psionic-mobile-core.coax`, and `MobileBridgeHost.swift`.
  */
 import fs from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
+const protoJson = JSON.parse(
+  fs.readFileSync(path.join(repoRoot, "protocols/proto/mobile/mobile-bridge-rpc-v1.json"), "utf8")
+)
 const sharedBridge = fs.readFileSync(
   path.join(repoRoot, "packages/shared/src/mobile-bridge.ts"),
   "utf8"
@@ -23,7 +26,11 @@ const swiftHost = fs.readFileSync(
   "utf8"
 )
 
-const REQUIRED_RPCS = ["boot.getInitSnapshot", "boot.markInteractive", "core.ping", "device.haptic"]
+const REQUIRED_RPCS = protoJson.contracts?.[0]?.methods ?? []
+if (!Array.isArray(REQUIRED_RPCS) || REQUIRED_RPCS.length === 0) {
+  console.error("[check-psionic-mobile-bridge] FAILED: empty methods in mobile-bridge-rpc-v1.json")
+  process.exit(1)
+}
 
 const missing = []
 for (const rpc of REQUIRED_RPCS) {
@@ -39,5 +46,5 @@ if (missing.length > 0) {
 }
 
 console.log(
-  `[check-psionic-mobile-bridge] OK — ${REQUIRED_RPCS.length} mobile bridge RPCs locked across shared, TS, Coax #authority, and Swift.`
+  `[check-psionic-mobile-bridge] OK — ${REQUIRED_RPCS.length} mobile bridge RPCs locked across proto, shared, TS, Coax #authority, and Swift.`
 )

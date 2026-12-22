@@ -1,0 +1,140 @@
+/**
+ * Authenticated Paired Host Network Gateway (`psi pair` / `psi --serve --pairable`).
+ *
+ * Keeps `ServerProcess` & `0600` `service.json` strictly on `127.0.0.1` while opening
+ * a dedicated authenticated HTTP listener on LAN/Tailscale interfaces (`0.0.0.0`)
+ * that forwards only into the token-gated `ServerFetch` handler (and adds `psionic://app`
+ * CORS headers on responses so both native `URLSession` and `WKWebView` work seamlessly).
+ */
+import http from "node:http"
+import type net from "node:net"
+import { DEFAULT_MAX_REQUEST_BODY_BYTES } from "./serverProcess.ts"
+import { getMobileCorsHeaders } from "./mobilePairingRoutes.ts"
+
+export interface StartedPairedGateway {
+  readonly host: string
+  readonly port: number
+  readonly close: () => Promise<void>
+}
+
+export async function startPairedNetworkGateway(options: {
+  readonly handler: (request: Request) => Promise<Response>
+  readonly masterSecret: string
+  readonly bindHost?: string | undefined
+  readonly port?: number | undefined
+}): Promise<StartedPairedGateway> {
+  if (!options.masterSecret || options.masterSecret.trim().length === 0) {
+    throw new Error("Refusing to start PairedNetworkGateway without a non-empty masterSecret")
+  }
+  const bindHost = options.bindHost?.trim() || "0.0.0.0"
+  const activeSockets = new Set<net.Socket>()
+
+  const server = http.createServer((req, res) => {
+    void (async () => {
+      const method = req.method ?? "GET"
+      const hostHeader = req.headers.host ?? `127.0.0.1:${options.port ?? 0}`
+      const url = `http://${hostHeader}${req.url ?? "/"}`
+      const headers = new Headers()
+      for (const [key, val] of Object.entries(req.headers)) {
+        if (typeof val === "string") headers.set(key, val)
+        else if (Array.isArray(val)) headers.set(key, val.join(", "))
+      }
+
+      let bodyBytes: Uint8Array | undefined
+      if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
+        const chunks: Array<Buffer> = []
+        let total = 0
+        for await (const chunk of req) {
+          const buf = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : (chunk as Buffer)
+          total += buf.byteLength
+          if (total > DEFAULT_MAX_REQUEST_BODY_BYTES) {
+            res.writeHead(413, { "content-type": "application/json" })
+            res.end(JSON.stringify({ _tag: "InvalidRequestError", message: "Payload too large" }))
+            return
+          }
+          chunks.push(buf)
+        }
+        if (total > 0) bodyBytes = Buffer.concat(chunks)
+      }
+
+      const abortCtrl = new AbortController()
+      const onDisconnect = (): void => {
+        if (!abortCtrl.signal.aborted) abortCtrl.abort()
+      }
+      req.once("aborted", onDisconnect)
+      res.once("close", onDisconnect)
+
+      try {
+        const webReq = new Request(url, {
+          method,
+          headers,
+          ...(bodyBytes !== undefined ? { body: new Uint8Array(bodyBytes) } : {}),
+          signal: abortCtrl.signal
+        })
+        const webRes = await options.handler(webReq)
+        const outHeaders: Record<string, string> = {
+          ...getMobileCorsHeaders(
+            typeof req.headers.origin === "string" ? req.headers.origin : undefined
+          )
+        }
+        webRes.headers.forEach((v, k) => {
+          outHeaders[k] = v
+        })
+        res.writeHead(webRes.status, outHeaders)
+        if (!webRes.body || method === "HEAD") {
+          res.end()
+          return
+        }
+        const reader = webRes.body.getReader()
+        const onCancel = (): void => {
+          void reader.cancel().catch(() => undefined)
+        }
+        abortCtrl.signal.addEventListener("abort", onCancel, { once: true })
+        try {
+          for (;;) {
+            const step = await reader.read()
+            if (step.done || res.destroyed || res.writableEnded) break
+            res.write(step.value)
+          }
+          if (!res.destroyed && !res.writableEnded) res.end()
+        } finally {
+          abortCtrl.signal.removeEventListener("abort", onCancel)
+          void reader.cancel().catch(() => undefined)
+        }
+      } catch {
+        if (!res.headersSent && !res.destroyed) {
+          res.writeHead(500, { "content-type": "application/json" })
+          res.end(JSON.stringify({ message: "Internal server error" }))
+        } else if (!res.destroyed && !res.writableEnded) {
+          res.end()
+        }
+      } finally {
+        req.off("aborted", onDisconnect)
+        res.off("close", onDisconnect)
+      }
+    })()
+  })
+
+  server.on("connection", (sock) => {
+    activeSockets.add(sock)
+    sock.once("close", () => activeSockets.delete(sock))
+  })
+
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject)
+    server.listen(options.port ?? 0, bindHost, () => resolve())
+  })
+
+  const addr = server.address() as net.AddressInfo
+  return {
+    host: bindHost,
+    port: addr.port,
+    close: async () => {
+      for (const s of activeSockets) {
+        s.destroy()
+      }
+      activeSockets.clear()
+      await new Promise<void>((r) => server.close(() => r()))
+    }
+  }
+}

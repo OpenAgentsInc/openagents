@@ -6,19 +6,135 @@ final class PsionicMobileUITests: XCTestCase {
     }
 
     @MainActor
-    func testDarklitHelloWorldAndCoaxPingRoundTrip() throws {
+    func testUnpairedDarklitShellAndCoaxPingRoundTrip() throws {
         let app = XCUIApplication()
+        app.launchEnvironment["PSIONIC_CLEAR_KEYCHAIN_ON_BOOT"] = "1"
         app.launch()
 
-        XCTAssertTrue(app.staticTexts["Psionic Code"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts["Hello world"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["Psionic Sans + Mono"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Psionic Code"].waitForExistence(timeout: 12))
+        XCTAssertTrue(app.staticTexts["No paired hosts"].waitForExistence(timeout: 8))
 
+        let pairHostButton = app.buttons["Pair host"]
+        XCTAssertTrue(pairHostButton.waitForExistence(timeout: 5))
+        pairHostButton.tap()
+
+        let advancedTrigger = app.buttons["Advanced"]
+        XCTAssertTrue(advancedTrigger.waitForExistence(timeout: 5))
+        advancedTrigger.tap()
+
+        XCTAssertTrue(app.staticTexts["Psionic Sans + Mono"].waitForExistence(timeout: 5))
         let pingButton = app.buttons["Ping Coax"]
         XCTAssertTrue(pingButton.waitForExistence(timeout: 5))
         pingButton.tap()
 
         let updatedAck = app.staticTexts.containing(NSPredicate(format: "label CONTAINS '2'")).firstMatch
         XCTAssertTrue(updatedAck.waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testLivePairedHostMultiHarnessStreamingAndApproval() throws {
+        guard let pairUri = ProcessInfo.processInfo.environment["PSIONIC_E2E_PAIR_URI"],
+              !pairUri.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else {
+            throw XCTSkip("PSIONIC_E2E_PAIR_URI not set; skipping live daemon E2E test.")
+        }
+        let screenshotDir = ProcessInfo.processInfo.environment["PSIONIC_E2E_SHOT_DIR"]
+
+        let app = XCUIApplication()
+        app.launchEnvironment["PSIONIC_CLEAR_KEYCHAIN_ON_BOOT"] = "1"
+        app.launchEnvironment["PSIONIC_INITIAL_PAIR_URI"] = pairUri
+        app.launch()
+
+        // 1. Verify Bidi-sanitized Pair Confirmation Card on Hosts tab
+        XCTAssertTrue(app.staticTexts["Psionic Code"].waitForExistence(timeout: 12))
+        XCTAssertTrue(app.staticTexts["Confirm host"].waitForExistence(timeout: 8))
+        let hostNameLabel = app.staticTexts.containing(
+            NSPredicate(format: "label CONTAINS 'Studio Mac'")
+        ).firstMatch
+        XCTAssertTrue(hostNameLabel.waitForExistence(timeout: 5))
+        saveShotIfRequested(dir: screenshotDir, name: "01-pair-confirm.png")
+
+        let confirmBtn = app.buttons["Pair host"]
+        XCTAssertTrue(confirmBtn.waitForExistence(timeout: 5))
+        confirmBtn.tap()
+
+        // 2. Verify Inbox loads live sessions (Needs input + Live threads) & Local harnesses (Claude Code)
+        let needsInputFound = app.staticTexts["Needs input"].waitForExistence(timeout: 12)
+        if !needsInputFound {
+            saveShotIfRequested(dir: screenshotDir, name: "02-debug-after-pair.png")
+            print("[UITEST-DEBUG] Hierarchy:\n\(app.debugDescription)")
+        }
+        XCTAssertTrue(needsInputFound)
+        let deployItem = app.descendants(matching: .any).containing(
+            NSPredicate(format: "label CONTAINS 'Deploy migration'")
+        ).firstMatch
+        XCTAssertTrue(deployItem.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Local harnesses"].waitForExistence(timeout: 8))
+        let claudeItem = app.descendants(matching: .any).containing(
+            NSPredicate(format: "label CONTAINS 'Claude Code'")
+        ).firstMatch
+        XCTAssertTrue(claudeItem.waitForExistence(timeout: 8))
+        saveShotIfRequested(dir: screenshotDir, name: "02-paired-inbox.png")
+
+        // 3. Open the waiting_approval session, inspect approval card, and tap Allow
+        let attnRow = app.buttons.containing(NSPredicate(format: "label CONTAINS 'Deploy migration'")).firstMatch
+        XCTAssertTrue(attnRow.waitForExistence(timeout: 5))
+        attnRow.tap()
+
+        let allowBtn = app.buttons["Allow"]
+        XCTAssertTrue(allowBtn.waitForExistence(timeout: 8))
+        saveShotIfRequested(dir: screenshotDir, name: "03-thread-approval.png")
+        allowBtn.tap()
+
+        // Streamed assistant output after single-winner approval settlement!
+        let settledReply = app.staticTexts.containing(
+            NSPredicate(format: "label CONTAINS 'Migration verified clean.'")
+        ).firstMatch
+        XCTAssertTrue(settledReply.waitForExistence(timeout: 10))
+        saveShotIfRequested(dir: screenshotDir, name: "04-thread-settled-stream.png")
+
+        // 4. Return to Inbox, open external Claude Code transcript, tap Continue here, and send a follow-up prompt!
+        let inboxTab = app.buttons["Inbox"]
+        XCTAssertTrue(inboxTab.waitForExistence(timeout: 5))
+        inboxTab.tap()
+
+        let claudeRow = app.buttons.containing(
+            NSPredicate(format: "label CONTAINS 'Auth token audit'")
+        ).firstMatch
+        XCTAssertTrue(claudeRow.waitForExistence(timeout: 8))
+        claudeRow.tap()
+
+        let continueBtn = app.buttons["Continue here"]
+        XCTAssertTrue(continueBtn.waitForExistence(timeout: 8))
+        saveShotIfRequested(dir: screenshotDir, name: "05-claude-catalog-transcript.png")
+        continueBtn.tap()
+
+        // Composer typing + live SSE streaming reply on the continued session!
+        let composer = app.textViews["Prompt"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 8))
+        composer.tap()
+        composer.typeText("Ship mobile phase 1")
+
+        let sendBtn = app.buttons["Send"]
+        XCTAssertTrue(sendBtn.waitForExistence(timeout: 5))
+        sendBtn.tap()
+
+        let streamedFollowup = app.staticTexts.containing(
+            NSPredicate(format: "label CONTAINS 'Phase 1 live reply'")
+        ).firstMatch
+        XCTAssertTrue(streamedFollowup.waitForExistence(timeout: 10))
+        saveShotIfRequested(dir: screenshotDir, name: "06-continued-live-reply.png")
+    }
+
+    @MainActor
+    private func saveShotIfRequested(dir: String?, name: String) {
+        guard let dir, !dir.isEmpty else { return }
+        let shot = XCUIScreen.main.screenshot()
+        let url = URL(fileURLWithPath: dir).appendingPathComponent(name)
+        try? FileManager.default.createDirectory(
+            at: URL(fileURLWithPath: dir),
+            withIntermediateDirectories: true
+        )
+        try? shot.pngRepresentation.write(to: url)
     }
 }

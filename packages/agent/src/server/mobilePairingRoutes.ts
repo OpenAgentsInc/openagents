@@ -1,0 +1,534 @@
+/**
+ * Phase-1 Mobile Pairing, Media File Ticket, and Multi-Harness Catalog HTTP Routes.
+ *
+ * Pure Web `Request -> Promise<Response | null>` / Effect-safe route handlers
+ * (`0` interior `Effect.run*` calls, `0` cloud URLs).
+ */
+import fs from "node:fs"
+import path from "node:path"
+import * as Clock from "effect/Clock"
+import * as Effect from "effect/Effect"
+import { HttpServerRequest, HttpServerResponse } from "effect/http"
+import {
+  buildCatalogContinuationPrompt,
+  type ExternalHarnessCatalog,
+  type ExternalHarnessName
+} from "./externalHarnessCatalog.ts"
+import {
+  discoverHostCandidateUrls,
+  issueSessionFileTicket,
+  resolveDefaultServicePort,
+  shouldRedirectConnectPreview,
+  verifyServerBearerToken,
+  verifySessionFileTicket,
+  type HostPairingCoordinator,
+  type PairingCandidateUrl
+} from "./pairingAuth.ts"
+import { SessionHost } from "./sessionHost.ts"
+
+const MOBILE_ALLOWED_ORIGINS = new Set([
+  "psionic://app",
+  "http://127.0.0.1:5184",
+  "http://localhost:5184"
+])
+
+export function getMobileCorsHeaders(originHeader: string | undefined): Record<string, string> {
+  const origin = originHeader?.trim()
+  if (!origin || !MOBILE_ALLOWED_ORIGINS.has(origin)) {
+    return {}
+  }
+  return {
+    "access-control-allow-origin": origin,
+    "access-control-allow-methods": "GET, HEAD, POST, DELETE, OPTIONS",
+    "access-control-allow-headers":
+      "authorization, content-type, accept, x-psionic-directory, x-psionic-redeem, range",
+    "access-control-max-age": "86400",
+    vary: "Origin"
+  }
+}
+
+function resolveMimeType(filePath: string): string {
+  const ext = path.extname(filePath).toLowerCase()
+  switch (ext) {
+    case ".png":
+      return "image/png"
+    case ".jpg":
+    case ".jpeg":
+      return "image/jpeg"
+    case ".webp":
+      return "image/webp"
+    case ".gif":
+      return "image/gif"
+    case ".svg":
+      return "image/svg+xml"
+    case ".mp4":
+      return "video/mp4"
+    case ".webm":
+      return "video/webm"
+    case ".pdf":
+      return "application/pdf"
+    case ".json":
+      return "application/json; charset=utf-8"
+    default:
+      return "text/plain; charset=utf-8"
+  }
+}
+
+function confinePathInsideRoot(rootDir: string, requestedPath: string): string | undefined {
+  if (!requestedPath || requestedPath.includes("\0")) return undefined
+  try {
+    const realRoot = fs.realpathSync(rootDir)
+    const candidate = path.resolve(realRoot, requestedPath)
+    const realTarget = fs.realpathSync(candidate)
+    if (realTarget !== realRoot && !realTarget.startsWith(`${realRoot}${path.sep}`)) {
+      return undefined
+    }
+    const st = fs.statSync(realTarget)
+    if (!st.isFile()) return undefined
+    return realTarget
+  } catch {
+    return undefined
+  }
+}
+
+export interface MobilePairingRouteConfig {
+  readonly masterSecret: string | undefined
+  readonly coordinator: HostPairingCoordinator
+  readonly catalog: ExternalHarnessCatalog
+  readonly defaultPort?: number | undefined
+  readonly extraCandidateUrls?: ReadonlyArray<PairingCandidateUrl> | undefined
+}
+
+export const handlePublicMobileRoutesEffect = (
+  cfg: MobilePairingRouteConfig
+): Effect.Effect<
+  HttpServerResponse.HttpServerResponse | null,
+  never,
+  HttpServerRequest.HttpServerRequest | SessionHost
+> =>
+  Effect.gen(function* () {
+    const req = yield* HttpServerRequest.HttpServerRequest
+    const host = yield* SessionHost
+    const nowMs = yield* Clock.currentTimeMillis
+    const cors = getMobileCorsHeaders(req.headers["origin"])
+    const urlObj = new URL(req.url, "http://127.0.0.1")
+    const pathname = urlObj.pathname
+
+    if (req.method === "OPTIONS" && Object.keys(cors).length > 0) {
+      return HttpServerResponse.empty({ status: 204, headers: cors })
+    }
+
+    // 1. Preview-bot-safe `GET /auth/connect/:code` (`OPC-17`)
+    if (pathname.startsWith("/auth/connect/") && (req.method === "GET" || req.method === "HEAD")) {
+      const rawCode = decodeURIComponent(pathname.slice("/auth/connect/".length)).trim()
+      if (!rawCode) {
+        return HttpServerResponse.jsonUnsafe(
+          { _tag: "InvalidRequestError", message: "Missing pairing code" },
+          { status: 400, headers: { "cache-control": "no-store", ...cors } }
+        )
+      }
+      if (shouldRedirectConnectPreview(req.headers["accept"], req.headers["x-psionic-redeem"])) {
+        return HttpServerResponse.empty({
+          status: 302,
+          headers: {
+            location: `/#pair=${encodeURIComponent(rawCode)}`,
+            "cache-control": "no-store",
+            ...cors
+          }
+        })
+      }
+      const offer = cfg.coordinator.peekOffer(rawCode, nowMs)
+      if (!offer) {
+        return HttpServerResponse.jsonUnsafe(
+          { _tag: "NotFoundError", message: "Pairing code is invalid, expired, or already redeemed" },
+          { status: 404, headers: { "cache-control": "no-store", ...cors } }
+        )
+      }
+      return HttpServerResponse.jsonUnsafe(
+        {
+          ok: true,
+          hostId: offer.hostId,
+          hostName: offer.hostName,
+          confirmationCode: offer.confirmationCode,
+          expiresAt: offer.expiresAt,
+          candidateUrls: offer.candidateUrls
+        },
+        { status: 200, headers: { "cache-control": "no-store", ...cors } }
+      )
+    }
+
+    // 2. Single-winner atomic `POST /api/pair/redeem`
+    if (
+      (pathname === "/api/pair/redeem" || pathname === "/pair/redeem") &&
+      req.method === "POST"
+    ) {
+      if (!cfg.masterSecret) {
+        return HttpServerResponse.jsonUnsafe(
+          { _tag: "UnauthorizedServerError", message: "Server token is required for pairing" },
+          { status: 401, headers: { "cache-control": "no-store", ...cors } }
+        )
+      }
+      const abOpt = yield* req.arrayBuffer.pipe(Effect.option)
+      if (abOpt._tag === "None") {
+        return HttpServerResponse.jsonUnsafe(
+          { _tag: "InvalidRequestError", message: "Invalid JSON body" },
+          { status: 400, headers: { "cache-control": "no-store", ...cors } }
+        )
+      }
+      let body: Record<string, unknown>
+      try {
+        body = JSON.parse(Buffer.from(abOpt.value).toString("utf8")) as Record<string, unknown>
+      } catch {
+        return HttpServerResponse.jsonUnsafe(
+          { _tag: "InvalidRequestError", message: "Malformed JSON body" },
+          { status: 400, headers: { "cache-control": "no-store", ...cors } }
+        )
+      }
+      const code = typeof body["code"] === "string" ? body["code"] : ""
+      if (!code.trim()) {
+        return HttpServerResponse.jsonUnsafe(
+          { _tag: "InvalidRequestError", field: "code", message: "Pairing code is required" },
+          { status: 400, headers: { "cache-control": "no-store", ...cors } }
+        )
+      }
+      const redeemed = cfg.coordinator.redeemOffer({
+        code,
+        masterSecret: cfg.masterSecret,
+        serverId: host.serverId,
+        version: host.version,
+        deviceName: typeof body["deviceName"] === "string" ? body["deviceName"] : undefined,
+        pushNotifyUrl: typeof body["pushNotifyUrl"] === "string" ? body["pushNotifyUrl"] : undefined,
+        pushPublicKey: typeof body["pushPublicKey"] === "string" ? body["pushPublicKey"] : undefined,
+        nowMs
+      })
+      if (!redeemed.ok) {
+        return HttpServerResponse.jsonUnsafe(
+          { _tag: "InvalidRequestError", message: redeemed.message },
+          { status: redeemed.status, headers: { "cache-control": "no-store", ...cors } }
+        )
+      }
+      return HttpServerResponse.jsonUnsafe(redeemed, {
+        status: 200,
+        headers: { "cache-control": "no-store", ...cors }
+      })
+    }
+
+    // 3. 1-hour exact-path media file streaming (`GET /api/session/:id/file?path=...&ticket=psf1...`)
+    const fileMatch = /^\/(?:api\/)?session\/([^/]+)\/file$/.exec(pathname)
+    if (fileMatch && (req.method === "GET" || req.method === "HEAD")) {
+      const sessionId = decodeURIComponent(fileMatch[1]!)
+      const reqPath = urlObj.searchParams.get("path") ?? ""
+      const ticket = urlObj.searchParams.get("ticket") ?? undefined
+      const sessionOpt = yield* host.getSession(sessionId).pipe(Effect.option)
+      if (sessionOpt._tag === "None") {
+        return HttpServerResponse.jsonUnsafe(
+          { _tag: "SessionNotFoundError", sessionID: sessionId, message: "Session not found" },
+          { status: 404, headers: cors }
+        )
+      }
+      const realPath = confinePathInsideRoot(sessionOpt.value.cwd, reqPath)
+      if (!realPath) {
+        return HttpServerResponse.jsonUnsafe(
+          { _tag: "InvalidRequestError", message: "Requested file is outside session workspace" },
+          { status: 403, headers: cors }
+        )
+      }
+      if (cfg.masterSecret) {
+        const bearerOk = verifyServerBearerToken({
+          authorizationHeaderOrToken: req.headers["authorization"],
+          masterSecret: cfg.masterSecret,
+          nowMs,
+          revokedDeviceIds: cfg.coordinator.getRevokedDeviceIds()
+        }).ok
+        const ticketOk = verifySessionFileTicket({
+          ticket,
+          masterSecret: cfg.masterSecret,
+          sessionId,
+          exactPath: realPath,
+          nowMs
+        })
+        if (!bearerOk && !ticketOk) {
+          return HttpServerResponse.jsonUnsafe(
+            { _tag: "UnauthorizedServerError", message: "Valid file ticket or bearer token required" },
+            { status: 401, headers: cors }
+          )
+        }
+      }
+      const fullBuf = fs.readFileSync(realPath)
+      const mime = resolveMimeType(realPath)
+      const rangeHeader = req.headers["range"]
+      if (rangeHeader && rangeHeader.startsWith("bytes=")) {
+        const [startStr, endStr] = rangeHeader.slice(6).split("-")
+        const start = Number.parseInt(startStr ?? "0", 10)
+        const end = endStr ? Number.parseInt(endStr, 10) : fullBuf.byteLength - 1
+        if (
+          Number.isInteger(start) &&
+          Number.isInteger(end) &&
+          start >= 0 &&
+          end >= start &&
+          end < fullBuf.byteLength
+        ) {
+          const slice = fullBuf.subarray(start, end + 1)
+          return HttpServerResponse.uint8Array(slice, {
+            status: 206,
+            contentType: mime,
+            headers: {
+              "accept-ranges": "bytes",
+              "content-range": `bytes ${start}-${end}/${fullBuf.byteLength}`,
+              "cache-control": "private, max-age=300",
+              ...cors
+            }
+          })
+        }
+      }
+      return HttpServerResponse.uint8Array(fullBuf, {
+        status: 200,
+        contentType: mime,
+        headers: {
+          "accept-ranges": "bytes",
+          "cache-control": "private, max-age=300",
+          ...cors
+        }
+      })
+    }
+
+    return null
+  })
+
+export const handleAuthenticatedMobileRoutesEffect = (
+  cfg: MobilePairingRouteConfig,
+  callerKind: "local_owner" | "paired_remote"
+): Effect.Effect<
+  HttpServerResponse.HttpServerResponse | null,
+  never,
+  HttpServerRequest.HttpServerRequest | SessionHost
+> =>
+  Effect.gen(function* () {
+    const req = yield* HttpServerRequest.HttpServerRequest
+    const host = yield* SessionHost
+    const nowMs = yield* Clock.currentTimeMillis
+    const cors = getMobileCorsHeaders(req.headers["origin"])
+    const urlObj = new URL(req.url, "http://127.0.0.1")
+    const pathname = urlObj.pathname
+
+    // Enforce `pairedRequest` (`OPC-16`): remote paired devices cannot mint pair codes, revoke, or shut down!
+    if (
+      callerKind === "paired_remote" &&
+      (pathname === "/api/shutdown" ||
+        pathname === "/shutdown" ||
+        pathname === "/api/pair" ||
+        pathname === "/api/pair/revoke" ||
+        pathname === "/api/pair/devices")
+    ) {
+      return HttpServerResponse.jsonUnsafe(
+        {
+          _tag: "NonLoopbackForbiddenError",
+          url: req.url,
+          message: "Owner-only server management endpoint is forbidden for paired remote tokens"
+        },
+        { status: 403, headers: cors }
+      )
+    }
+
+    // 1. `POST /api/pair` (`local_owner` only)
+    if (pathname === "/api/pair" && req.method === "POST") {
+      let body: Record<string, unknown> = {}
+      const abOpt = yield* req.arrayBuffer.pipe(Effect.option)
+      if (abOpt._tag === "Some" && abOpt.value.byteLength > 0) {
+        try {
+          body = JSON.parse(Buffer.from(abOpt.value).toString("utf8")) as Record<string, unknown>
+        } catch {
+          return HttpServerResponse.jsonUnsafe(
+            { _tag: "InvalidRequestError", message: "Invalid JSON body" },
+            { status: 400, headers: cors }
+          )
+        }
+      }
+      const reqUrls = Array.isArray(body["extraUrls"])
+        ? body["extraUrls"].filter((u): u is string => typeof u === "string")
+        : []
+      const port =
+        typeof body["port"] === "number" && Number.isInteger(body["port"]) && body["port"] > 0
+          ? body["port"]
+          : (cfg.defaultPort ?? resolveDefaultServicePort())
+      const candidateUrls = discoverHostCandidateUrls({
+        port,
+        extraUrls: [...(cfg.extraCandidateUrls ?? []), ...reqUrls]
+      })
+      const offer = cfg.coordinator.mintOffer({
+        hostId: host.serverId,
+        hostName: typeof body["hostName"] === "string" ? body["hostName"] : undefined,
+        candidateUrls,
+        nowMs
+      })
+      const healthSnap = yield* host.health()
+      return HttpServerResponse.jsonUnsafe(
+        {
+          ...offer,
+          pid: healthSnap.pid,
+          version: host.version
+        },
+        { status: 200, headers: { "cache-control": "no-store", ...cors } }
+      )
+    }
+
+    // 2. `POST /api/pair/revoke` & `GET /api/pair/devices` (`local_owner` only)
+    if (pathname === "/api/pair/devices" && req.method === "GET") {
+      return HttpServerResponse.jsonUnsafe(
+        { devices: cfg.coordinator.listPairedDevices() },
+        { status: 200, headers: { "cache-control": "no-store", ...cors } }
+      )
+    }
+
+    if (pathname === "/api/pair/revoke" && req.method === "POST") {
+      const abOpt = yield* req.arrayBuffer.pipe(Effect.option)
+      let deviceId = ""
+      if (abOpt._tag === "Some" && abOpt.value.byteLength > 0) {
+        try {
+          const parsed = JSON.parse(Buffer.from(abOpt.value).toString("utf8")) as {
+            deviceId?: string
+          }
+          deviceId = parsed.deviceId ?? ""
+        } catch {
+          // fall through
+        }
+      }
+      if (!cfg.coordinator.revokeDevice(deviceId)) {
+        return HttpServerResponse.jsonUnsafe(
+          { _tag: "InvalidRequestError", field: "deviceId", message: "Valid deviceId is required" },
+          { status: 400, headers: cors }
+        )
+      }
+      return HttpServerResponse.jsonUnsafe(
+        { ok: true, revokedDeviceId: deviceId.trim() },
+        { status: 200, headers: { "cache-control": "no-store", ...cors } }
+      )
+    }
+
+    // 3. `GET /api/session/:id/file-ticket?path=...`
+    const ticketMatch = /^\/(?:api\/)?session\/([^/]+)\/file-ticket$/.exec(pathname)
+    if (ticketMatch && req.method === "GET") {
+      if (!cfg.masterSecret) {
+        return HttpServerResponse.jsonUnsafe(
+          { _tag: "InvalidRequestError", message: "Master secret required for file tickets" },
+          { status: 400, headers: cors }
+        )
+      }
+      const sessionId = decodeURIComponent(ticketMatch[1]!)
+      const reqPath = urlObj.searchParams.get("path") ?? ""
+      const sessionOpt = yield* host.getSession(sessionId).pipe(Effect.option)
+      if (sessionOpt._tag === "None") {
+        return HttpServerResponse.jsonUnsafe(
+          { _tag: "SessionNotFoundError", sessionID: sessionId, message: "Session not found" },
+          { status: 404, headers: cors }
+        )
+      }
+      const realPath = confinePathInsideRoot(sessionOpt.value.cwd, reqPath)
+      if (!realPath) {
+        return HttpServerResponse.jsonUnsafe(
+          { _tag: "InvalidRequestError", message: "Requested path is outside session workspace" },
+          { status: 403, headers: cors }
+        )
+      }
+      const minted = issueSessionFileTicket({
+        masterSecret: cfg.masterSecret,
+        sessionId,
+        exactPath: realPath,
+        nowMs
+      })
+      return HttpServerResponse.jsonUnsafe(
+        {
+          ok: true,
+          ticket: minted.ticket,
+          expiresAt: new Date(minted.expiresAtMs).toISOString(),
+          url: `/api/session/${encodeURIComponent(sessionId)}/file?path=${encodeURIComponent(reqPath)}&ticket=${encodeURIComponent(minted.ticket)}`
+        },
+        { status: 200, headers: { "cache-control": "no-store", ...cors } }
+      )
+    }
+
+    // 4. Local Computer Multi-Harness Catalog (`/api/catalog/session*`)
+    if (pathname === "/api/catalog/session" && req.method === "GET") {
+      const harnessParam = urlObj.searchParams.get("harness")?.trim() as
+        | ExternalHarnessName
+        | undefined
+      const limitParam = Number.parseInt(urlObj.searchParams.get("limit") ?? "60", 10)
+      const sessions = cfg.catalog.listSessions({
+        harness: harnessParam || undefined,
+        limit: Number.isFinite(limitParam) ? limitParam : 60
+      })
+      return HttpServerResponse.jsonUnsafe(
+        { sessions },
+        { status: 200, headers: { "cache-control": "no-store", ...cors } }
+      )
+    }
+
+    const catalogDetailMatch = /^\/api\/catalog\/session\/([^/]+)$/.exec(pathname)
+    if (catalogDetailMatch && req.method === "GET") {
+      const catalogId = decodeURIComponent(catalogDetailMatch[1]!)
+      const detail = cfg.catalog.getSession(catalogId)
+      if (!detail) {
+        return HttpServerResponse.jsonUnsafe(
+          { _tag: "NotFoundError", message: `Catalog session '${catalogId}' not found` },
+          { status: 404, headers: cors }
+        )
+      }
+      return HttpServerResponse.jsonUnsafe(detail, {
+        status: 200,
+        headers: { "cache-control": "no-store", ...cors }
+      })
+    }
+
+    const catalogContinueMatch = /^\/api\/catalog\/session\/([^/]+)\/continue$/.exec(pathname)
+    if (catalogContinueMatch && req.method === "POST") {
+      const catalogId = decodeURIComponent(catalogContinueMatch[1]!)
+      const detail = cfg.catalog.getSession(catalogId)
+      if (!detail) {
+        return HttpServerResponse.jsonUnsafe(
+          { _tag: "NotFoundError", message: `Catalog session '${catalogId}' not found` },
+          { status: 404, headers: cors }
+        )
+      }
+      let followUpPrompt: string | undefined
+      const abOpt = yield* req.arrayBuffer.pipe(Effect.option)
+      if (abOpt._tag === "Some" && abOpt.value.byteLength > 0) {
+        try {
+          const parsed = JSON.parse(Buffer.from(abOpt.value).toString("utf8")) as {
+            prompt?: string
+          }
+          followUpPrompt = parsed.prompt
+        } catch {
+          // Optional body
+        }
+      }
+      const createdOpt = yield* host
+        .createSession({
+          title: `${detail.title} (${detail.harness})`,
+          cwd: detail.cwd
+        })
+        .pipe(Effect.option)
+      if (createdOpt._tag === "None") {
+        return HttpServerResponse.jsonUnsafe(
+          { _tag: "InvalidRequestError", message: "Failed to create continuation session" },
+          { status: 500, headers: cors }
+        )
+      }
+      const created = createdOpt.value
+      if (followUpPrompt && followUpPrompt.trim().length > 0) {
+        const handoffText = buildCatalogContinuationPrompt(detail, followUpPrompt)
+        yield* host.promptSession(created.id, { prompt: handoffText }).pipe(Effect.ignore)
+      }
+      return HttpServerResponse.jsonUnsafe(
+        {
+          ok: true,
+          catalogId,
+          sourceHarness: detail.harness,
+          session: created,
+          handoffContext: buildCatalogContinuationPrompt(detail, followUpPrompt)
+        },
+        { status: 200, headers: { "cache-control": "no-store", ...cors } }
+      )
+    }
+
+    return null
+  })

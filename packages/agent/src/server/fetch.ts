@@ -45,6 +45,20 @@ import {
   type LoopbackWebServeController,
   type LoopbackWebServeOptions
 } from "./loopbackWebServe.ts"
+import {
+  ExternalHarnessCatalog,
+  type ExternalCatalogRoot
+} from "./externalHarnessCatalog.ts"
+import {
+  getMobileCorsHeaders,
+  handleAuthenticatedMobileRoutesEffect,
+  handlePublicMobileRoutesEffect
+} from "./mobilePairingRoutes.ts"
+import {
+  HostPairingCoordinator,
+  verifyServerBearerToken,
+  type PairingCandidateUrl
+} from "./pairingAuth.ts"
 import type { SessionHostOptions, SessionHostShape } from "./sessionTypes.ts"
 
 export const DEFAULT_HEARTBEAT_INTERVAL_MS = 15_000
@@ -62,6 +76,14 @@ export interface ServerFetchOptions extends SessionHostOptions {
   readonly fallbackWebHandler?:
     | ((request: Request) => Promise<Response | null>)
     | undefined
+  /** Optional Phase-1 mobile pairing coordinator & state directory (`0600` device revocation). */
+  readonly pairingCoordinator?: HostPairingCoordinator | undefined
+  readonly pairingStateDir?: string | undefined
+  readonly pairingPort?: number | undefined
+  readonly pairingCandidateUrls?: ReadonlyArray<PairingCandidateUrl> | undefined
+  /** Optional local multi-harness catalog (`Claude Code`, `Codex`, `Antigravity`, etc.). */
+  readonly externalCatalog?: ExternalHarnessCatalog | undefined
+  readonly externalCatalogRoots?: ReadonlyArray<ExternalCatalogRoot> | undefined
 }
 
 export interface ServerFetchHandle {
@@ -69,25 +91,6 @@ export interface ServerFetchHandle {
   readonly context: Context.Context<HttpRouter.HttpRouter | SessionHost | EventFeed>
   readonly host: SessionHostShape
   readonly feed: EventFeedShape
-}
-
-const textEncoder = new TextEncoder()
-
-function constantTimeEquals(a: string, b: string): boolean {
-  const bytesA = textEncoder.encode(a)
-  const bytesB = textEncoder.encode(b)
-  if (bytesA.byteLength !== bytesB.byteLength) return false
-  let diff = 0
-  for (let i = 0; i < bytesA.byteLength; i += 1) {
-    diff |= bytesA[i]! ^ bytesB[i]!
-  }
-  return diff === 0
-}
-
-function extractBearerToken(headerValue: string | undefined): string | undefined {
-  if (!headerValue) return undefined
-  const match = /^Bearer\s+(\S+)$/i.exec(headerValue.trim())
-  return match?.[1]
 }
 
 function decodeHeaderComponent(raw: string): string {
@@ -100,7 +103,8 @@ function decodeHeaderComponent(raw: string): string {
 
 export const makeServerAuthMiddlewareLayer = (
   expectedToken?: string,
-  webController?: LoopbackWebServeController
+  webController?: LoopbackWebServeController,
+  revokedDeviceIds?: () => ReadonlySet<string>
 ): Layer.Layer<ServerAuthMiddleware> =>
   Layer.succeed(
     ServerAuthMiddleware,
@@ -109,10 +113,16 @@ export const makeServerAuthMiddlewareLayer = (
       : ServerAuthMiddleware.of((effect) =>
           Effect.gen(function* () {
             const req = yield* HttpServerRequest.HttpServerRequest
+            const nowMs = yield* Clock.currentTimeMillis
             const authHeader = req.headers["authorization"]
             if (authHeader !== undefined) {
-              const provided = extractBearerToken(authHeader)
-              if (!provided || !constantTimeEquals(provided, expectedToken)) {
+              const principal = verifyServerBearerToken({
+                authorizationHeaderOrToken: authHeader,
+                masterSecret: expectedToken,
+                nowMs,
+                revokedDeviceIds: revokedDeviceIds?.()
+              })
+              if (!principal.ok) {
                 return yield* new UnauthorizedServerError({
                   message: "Valid Authorization bearer token is required"
                 })
@@ -120,7 +130,6 @@ export const makeServerAuthMiddlewareLayer = (
               return yield* effect
             }
             if (webController?.enabled === true) {
-              const nowMs = yield* Clock.currentTimeMillis
               if (webController.verifySessionCookie(req.headers["cookie"], nowMs)) {
                 return yield* effect
               }
@@ -169,7 +178,8 @@ const SSE_HEADERS = {
 
 export const makePsionicRoutesLayer = (
   options: ServerFetchOptions = {},
-  sharedWebController?: LoopbackWebServeController
+  sharedWebController?: LoopbackWebServeController,
+  revokedDeviceIds?: () => ReadonlySet<string>
 ) => {
   const defaultDirectory =
     options.defaultDirectory ?? (typeof process === "object" ? process.cwd() : "/")
@@ -359,7 +369,7 @@ export const makePsionicRoutesLayer = (
 
   return HttpApiBuilder.layer(PsionicApi).pipe(
     Layer.provide(handlersLayer),
-    Layer.provide(makeServerAuthMiddlewareLayer(options.token, webController)),
+    Layer.provide(makeServerAuthMiddlewareLayer(options.token, webController, revokedDeviceIds)),
     Layer.provide(makeDirectoryMiddlewareLayer(defaultDirectory)),
     Layer.provideMerge(hostLayer),
     Layer.provideMerge(
@@ -403,7 +413,8 @@ function authorizeWebRequestSync(
   request: Request,
   expectedToken: string | undefined,
   webController: LoopbackWebServeController,
-  nowMs: number
+  nowMs: number,
+  revokedDeviceIds?: ReadonlySet<string>
 ): Response | null {
   const hostHeader = request.headers.get("host") ?? undefined
   const hostCheck = webController.enabled
@@ -424,7 +435,13 @@ function authorizeWebRequestSync(
 
   const authHeader = request.headers.get("authorization") ?? undefined
   if (authHeader !== undefined) {
-    if (!webController.verifyBearerToken(authHeader)) {
+    const principal = verifyServerBearerToken({
+      authorizationHeaderOrToken: authHeader,
+      masterSecret: expectedToken,
+      nowMs,
+      revokedDeviceIds
+    })
+    if (!principal.ok) {
       return new Response(
         JSON.stringify({
           _tag: "UnauthorizedServerError",
@@ -483,9 +500,27 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
     options.defaultDirectory ?? (typeof process === "object" ? process.cwd() : "/")
   const heartbeatMs = Math.max(25, options.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS)
   const webController = createLoopbackWebServeController(options.token, options.webServe)
+  const pairingCoordinator =
+    options.pairingCoordinator ??
+    new HostPairingCoordinator({ stateDir: options.pairingStateDir })
+  const externalCatalog =
+    options.externalCatalog ??
+    new ExternalHarnessCatalog({
+      roots: options.externalCatalogRoots,
+      defaultCwd: defaultDirectory
+    })
+  const pairingRouteConfig = {
+    masterSecret: options.token,
+    coordinator: pairingCoordinator,
+    catalog: externalCatalog,
+    defaultPort: options.pairingPort,
+    extraCandidateUrls: options.pairingCandidateUrls
+  }
   const scope = yield* Scope.Scope
   const memoMap = yield* Layer.makeMemoMap
-  const routesLayer = makePsionicRoutesLayer(options, webController)
+  const routesLayer = makePsionicRoutesLayer(options, webController, () =>
+    pairingCoordinator.getRevokedDeviceIds()
+  )
   const context = yield* Layer.buildWithMemoMap(
     routesLayer.pipe(Layer.provide(HttpServer.layerServices)),
     memoMap,
@@ -496,15 +531,23 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
   const feed = Context.get(context, EventFeed)
 
   const appEffect = Effect.gen(function* () {
+    const publicMobileRes = yield* handlePublicMobileRoutesEffect(pairingRouteConfig)
+    if (publicMobileRes !== null) {
+      return publicMobileRes
+    }
+
     const webRouteRes = yield* webController.handleWebRouteEffect
     if (webRouteRes !== null) {
       return webRouteRes
     }
 
     const req = yield* HttpServerRequest.HttpServerRequest
-    const hostCheck = webController.enabled
-      ? webController.validateRequestHost(req.headers["host"], req.url)
-      : undefined
+    const cors = getMobileCorsHeaders(req.headers["origin"])
+    const isMobileCorsOrigin = Object.keys(cors).length > 0
+    const hostCheck =
+      webController.enabled && !isMobileCorsOrigin
+        ? webController.validateRequestHost(req.headers["host"], req.url)
+        : undefined
     if (hostCheck && !hostCheck.ok) {
       return HttpServerResponse.jsonUnsafe(
         {
@@ -516,20 +559,28 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
       )
     }
 
+    let callerKind: "local_owner" | "paired_remote" = "local_owner"
     if (options.token) {
+      const nowMs = yield* Clock.currentTimeMillis
       const authHeader = req.headers["authorization"]
       if (authHeader !== undefined) {
-        if (!webController.verifyBearerToken(authHeader)) {
+        const principal = verifyServerBearerToken({
+          authorizationHeaderOrToken: authHeader,
+          masterSecret: options.token,
+          nowMs,
+          revokedDeviceIds: pairingCoordinator.getRevokedDeviceIds()
+        })
+        if (!principal.ok) {
           return HttpServerResponse.jsonUnsafe(
             {
               _tag: "UnauthorizedServerError",
               message: "Valid Authorization bearer token is required"
             },
-            { status: 401 }
+            { status: 401, headers: cors }
           )
         }
+        callerKind = principal.callerKind
       } else if (webController.enabled && hostCheck && hostCheck.ok) {
-        const nowMs = yield* Clock.currentTimeMillis
         if (!webController.verifySessionCookie(req.headers["cookie"], nowMs)) {
           return HttpServerResponse.jsonUnsafe(
             {
@@ -562,9 +613,17 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
             _tag: "UnauthorizedServerError",
             message: "Valid Authorization bearer token is required"
           },
-          { status: 401 }
+          { status: 401, headers: cors }
         )
       }
+    }
+
+    const authedMobileRes = yield* handleAuthenticatedMobileRoutesEffect(
+      pairingRouteConfig,
+      callerKind
+    )
+    if (authedMobileRes !== null) {
+      return authedMobileRes
     }
 
     const pathname = new URL(req.url, "http://127.0.0.1").pathname
@@ -575,7 +634,8 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
       })
     }
 
-    return yield* router.asHttpEffect()
+    const routedRes = yield* router.asHttpEffect()
+    return isMobileCorsOrigin ? HttpServerResponse.setHeaders(routedRes, cors) : routedRes
   })
 
   const coreHandler = appEffect.pipe(Effect.interruptible, HttpEffect.toWebHandlerWith(context))
@@ -592,7 +652,8 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
         request,
         options.token,
         webController,
-        Date.now()
+        Date.now(),
+        pairingCoordinator.getRevokedDeviceIds()
       )
       if (authReject !== null) return authReject
       const custom = await options.fallbackWebHandler(request)

@@ -1,21 +1,125 @@
-import { Effect, Schema } from "effect"
-import { Command, UiSchema } from "effect/ui"
+import { Effect, Queue, Schema, Stream } from "effect"
+import { Command, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { CodeBlock, InspectorCard, RingGlyph, Row, RowList } from "@openagentsinc/ui"
 import {
+  Advanced,
+  Button,
+  CodeBlock,
+  InlinePair,
+  InspectorCard,
+  RingGlyph,
+  Row,
+  RowList,
+  WordSwitcher
+} from "@openagentsinc/ui"
+import {
+  type HostDoctorReport,
   invokeMobileBridgeRpc,
   isNativeIosBridgeAvailable,
+  type MobileSseFrameEvent,
+  type PairedHostSummary,
+  type PendingPairPreview,
   pingCoaxNative,
-  readMobileInitSnapshot
+  readMobileInitSnapshot,
+  requestHostJson,
+  subscribeIncomingPairUris,
+  subscribeMobileNetworkChanges,
+  subscribeMobileSseFrames
 } from "./bridge.ts"
+import {
+  FocusAwareEventBatcher,
+  mintClientSortableId,
+  PromptOutboxQueue,
+  ScrollIntentTracker,
+  withHostSwitchDeadline
+} from "./outboxAndBatcher.ts"
+
+export type MobileTab = "inbox" | "thread" | "hosts"
+
+export interface LiveApprovalView {
+  readonly approvalID: string
+  readonly sessionID: string
+  readonly toolName: string
+  readonly summary: string
+  readonly rawArgs: string
+}
+
+export interface LiveSessionRowView {
+  readonly hostId: string
+  readonly hostName: string
+  readonly sessionId: string
+  readonly title: string
+  readonly status: "idle" | "running" | "waiting_approval" | "stopped" | "error"
+  readonly model: string
+  readonly cwd: string
+  readonly updatedAt: string
+  readonly turns: number
+  readonly latestSeq: number
+  readonly pendingApprovals: ReadonlyArray<LiveApprovalView>
+}
+
+export interface CatalogSessionRowView {
+  readonly hostId: string
+  readonly hostName: string
+  readonly catalogId: string
+  readonly harness: string
+  readonly title: string
+  readonly cwd: string
+  readonly model: string
+  readonly updatedAt: string
+  readonly updatedAtMs: number
+  readonly turnCount: number
+  readonly messageCount: number
+}
+
+export interface TranscriptItemView {
+  readonly id: string
+  readonly kind: "user" | "assistant" | "tool" | "error"
+  readonly text: string
+  readonly toolName?: string | undefined
+  readonly toolArgs?: string | undefined
+  readonly toolOutput?: string | undefined
+  readonly toolStatus?: "running" | "ok" | "error" | undefined
+  readonly queued?: boolean | undefined
+}
+
+const MobileTabSchema = Schema.Literals(["inbox", "thread", "hosts"])
 
 export const MobileModel = Schema.Struct({
+  activeTab: MobileTabSchema,
   hostLabel: Schema.String,
   bridgeSource: Schema.String,
   pingSeq: Schema.Number,
   pinging: Schema.Boolean,
   interactiveMarked: Schema.Boolean,
-  fontsReady: Schema.Boolean
+  fontsReady: Schema.Boolean,
+  advancedOpen: Schema.Boolean,
+  loadingInbox: Schema.Boolean,
+  pairingBusy: Schema.Boolean,
+  sendingPrompt: Schema.Boolean,
+  continuingCatalog: Schema.Boolean,
+  statusNotice: Schema.optional(Schema.String),
+  errorNotice: Schema.optional(Schema.String),
+  hosts: Schema.Array(Schema.Unknown),
+  selectedHostFilter: Schema.String,
+  inspectedHostId: Schema.optional(Schema.String),
+  pendingPairPreview: Schema.optional(Schema.Unknown),
+  doctorReport: Schema.optional(Schema.Unknown),
+  liveSessions: Schema.Array(Schema.Unknown),
+  catalogSessions: Schema.Array(Schema.Unknown),
+  activeSelectionKind: Schema.Literals(["none", "live", "catalog"]),
+  activeHostId: Schema.optional(Schema.String),
+  activeSessionId: Schema.optional(Schema.String),
+  activeCatalogId: Schema.optional(Schema.String),
+  activeTitle: Schema.String,
+  activeSubtitle: Schema.String,
+  activeStatus: Schema.Literals(["idle", "running", "waiting_approval", "stopped", "error"]),
+  activeLastSeq: Schema.Number,
+  activeStreamId: Schema.optional(Schema.String),
+  transcriptItems: Schema.Array(Schema.Unknown),
+  activeApprovals: Schema.Array(Schema.Unknown),
+  followingTail: Schema.Boolean,
+  outboxTick: Schema.Number
 })
 export type MobileModel = typeof MobileModel.Type
 
@@ -25,16 +129,512 @@ export const MobileProps = Schema.Struct({
 export type MobileProps = typeof MobileProps.Type
 
 export const MobileMsg = UiSchema.TaggedEnum({
-  BootCompleted: { fontsReady: Schema.Boolean },
+  BootCompleted: {
+    fontsReady: Schema.Boolean,
+    hosts: Schema.Array(Schema.Unknown),
+    liveSessions: Schema.Array(Schema.Unknown),
+    catalogSessions: Schema.Array(Schema.Unknown),
+    pendingPairPreview: Schema.optional(Schema.Unknown),
+    errorNotice: Schema.optional(Schema.String)
+  },
+  SelectTab: { tab: MobileTabSchema },
+  SelectHostFilter: { hostId: Schema.String },
+  InspectHost: { hostId: Schema.String },
+  ToggleAdvanced: { open: Schema.Boolean },
   PingRequested: {},
   PingResolved: { seq: Schema.Number, source: Schema.String },
-  PingFailed: {}
+  PingFailed: {},
+  RefreshInboxRequested: {},
+  InboxRefreshed: {
+    hosts: Schema.Array(Schema.Unknown),
+    liveSessions: Schema.Array(Schema.Unknown),
+    catalogSessions: Schema.Array(Schema.Unknown),
+    errorNotice: Schema.optional(Schema.String)
+  },
+  PairUriSubmitted: {},
+  IncomingPairUriReceived: { uri: Schema.String },
+  ScanQrRequested: {},
+  PairPreviewLoaded: { preview: Schema.Unknown },
+  PairPreviewCanceled: {},
+  ConfirmPairRequested: {},
+  PairRedeemed: {
+    host: Schema.Unknown,
+    hosts: Schema.Array(Schema.Unknown),
+    liveSessions: Schema.Array(Schema.Unknown),
+    catalogSessions: Schema.Array(Schema.Unknown)
+  },
+  RaceHostsRequested: { hostId: Schema.optional(Schema.String) },
+  DiagnoseHostRequested: { hostId: Schema.String },
+  DoctorLoaded: { doctor: Schema.Unknown },
+  RemoveHostRequested: { hostId: Schema.String },
+  HostRemoved: { hosts: Schema.Array(Schema.Unknown), removedHostId: Schema.String },
+  NewSessionRequested: {},
+  OpenLiveSession: { hostId: Schema.String, sessionId: Schema.String },
+  LiveSessionLoaded: {
+    hostId: Schema.String,
+    sessionId: Schema.String,
+    title: Schema.String,
+    hostName: Schema.String,
+    status: Schema.Literals(["idle", "running", "waiting_approval", "stopped", "error"]),
+    lastSeq: Schema.Number,
+    items: Schema.Array(Schema.Unknown),
+    approvals: Schema.Array(Schema.Unknown),
+    streamId: Schema.String
+  },
+  OpenCatalogSession: { hostId: Schema.String, catalogId: Schema.String },
+  CatalogSessionLoaded: {
+    hostId: Schema.String,
+    catalogId: Schema.String,
+    title: Schema.String,
+    subtitle: Schema.String,
+    items: Schema.Array(Schema.Unknown)
+  },
+  ContinueCatalogRequested: { prompt: Schema.optional(Schema.String) },
+  SubmitComposerRequested: {},
+  PromptQueued: {},
+  AbortTurnRequested: {},
+  SettleApprovalRequested: {
+    hostId: Schema.String,
+    sessionId: Schema.String,
+    approvalId: Schema.String,
+    decision: Schema.Literals(["allow", "deny"])
+  },
+  ApprovalSettled: {
+    approvalId: Schema.String,
+    alreadyHandled: Schema.Boolean
+  },
+  SseBatchArrived: { frames: Schema.Array(Schema.Unknown) },
+  NetworkChanged: {},
+  OutboxUpdated: {},
+  ThreadScrolled: {
+    scrollTop: Schema.Number,
+    scrollHeight: Schema.Number,
+    clientHeight: Schema.Number
+  },
+  JumpToLatestRequested: {},
+  OperationFailed: { message: Schema.String }
 })
 export type MobileMsg = typeof MobileMsg.Type
 
+let lastObservedPingSeq = 1
+export const getLastObservedPingSeq = (): number => lastObservedPingSeq
+
+const scrollTracker = new ScrollIntentTracker()
+
+const outboxQueue = new PromptOutboxQueue(async (item) => {
+  const res = await requestHostJson<{ accepted?: boolean }>(
+    item.hostId,
+    "POST",
+    `/api/session/${encodeURIComponent(item.sessionId)}/prompt`,
+    {
+      body: {
+        prompt: item.prompt,
+        metadata: { clientMessageId: item.clientMessageId, source: "psionic-mobile" }
+      },
+      timeoutMs: 12_000
+    }
+  )
+  return res.status >= 200 && res.status < 300
+})
+
+function formatHarnessLabel(harness: string): string {
+  switch (harness) {
+    case "claude-code":
+      return "Claude Code"
+    case "codex":
+      return "Codex"
+    case "cursor":
+      return "Cursor"
+    case "gemini-cli":
+      return "Gemini CLI"
+    case "antigravity":
+      return "Antigravity"
+    case "opencode":
+      return "OpenCode"
+    case "hermes":
+      return "Hermes"
+    default:
+      return "Psionic"
+  }
+}
+
+function formatRouteKind(kind: string | undefined): string {
+  switch (kind) {
+    case "lan":
+      return "LAN"
+    case "tailscale":
+      return "Tailscale"
+    case "blind_tunnel":
+      return "Tunnel"
+    case "custom":
+      return "Custom"
+    default:
+      return "Offline"
+  }
+}
+
+function formatHostRouteSummary(host: PairedHostSummary): string {
+  if (host.reachability === "offline") return "Offline"
+  if (host.reachability === "auth_expired") return "Token expired"
+  const route = formatRouteKind(host.activeRouteKind)
+  return typeof host.rttMs === "number" ? `${route} ${host.rttMs}ms` : route
+}
+
+function parseSseEntriesFromBody(rawSse: string): ReadonlyArray<Record<string, unknown>> {
+  const out: Array<Record<string, unknown>> = []
+  for (const block of rawSse.split("\n\n")) {
+    const dataLines: Array<string> = []
+    for (const rawLine of block.split("\n")) {
+      const line = rawLine.replace(/\r$/, "")
+      if (line.startsWith("data:")) {
+        dataLines.push(line.slice(5).replace(/^ /, ""))
+      }
+    }
+    if (dataLines.length > 0) {
+      try {
+        const parsed = JSON.parse(dataLines.join("\n")) as Record<string, unknown>
+        out.push(parsed)
+      } catch {
+        // skip malformed line
+      }
+    }
+  }
+  return out
+}
+
+function foldLogEntriesIntoTranscript(
+  existingItems: ReadonlyArray<TranscriptItemView>,
+  existingApprovals: ReadonlyArray<LiveApprovalView>,
+  existingLastSeq: number,
+  entries: ReadonlyArray<Record<string, unknown>>
+): {
+  readonly items: ReadonlyArray<TranscriptItemView>
+  readonly approvals: ReadonlyArray<LiveApprovalView>
+  readonly lastSeq: number
+  readonly latestStatus?: "idle" | "running" | "waiting_approval" | "stopped" | "error" | undefined
+} {
+  const items: Array<TranscriptItemView> = [...existingItems]
+  const approvalMap = new Map<string, LiveApprovalView>()
+  for (const a of existingApprovals) approvalMap.set(a.approvalID, a)
+
+  let lastSeq = existingLastSeq
+  let latestStatus: "idle" | "running" | "waiting_approval" | "stopped" | "error" | undefined
+
+  const upsertAssistantTurn = (turnKey: string, appendDelta: string, fullText?: string): void => {
+    const id = `asst_${turnKey}`
+    const idx = items.findIndex((it) => it.id === id)
+    if (idx >= 0) {
+      const cur = items[idx]!
+      items[idx] = {
+        ...cur,
+        text: fullText !== undefined && fullText.length > 0 ? fullText : `${cur.text}${appendDelta}`
+      }
+    } else {
+      const text = fullText ?? appendDelta
+      if (text.length > 0) {
+        items.push({ id, kind: "assistant", text })
+      }
+    }
+  }
+
+  const upsertToolBlock = (
+    toolCallId: string,
+    patch: Partial<TranscriptItemView> & { readonly toolName: string }
+  ): void => {
+    const id = `tool_${toolCallId}`
+    const idx = items.findIndex((it) => it.id === id)
+    if (idx >= 0) {
+      const cur = items[idx]!
+      items[idx] = {
+        ...cur,
+        text: patch.text ?? cur.text,
+        toolName: patch.toolName,
+        toolArgs: patch.toolArgs ?? cur.toolArgs,
+        toolOutput: patch.toolOutput ?? cur.toolOutput,
+        toolStatus: patch.toolStatus ?? cur.toolStatus
+      }
+    } else {
+      items.push({
+        id,
+        kind: "tool",
+        text: patch.text ?? patch.toolName,
+        toolName: patch.toolName,
+        toolArgs: patch.toolArgs,
+        toolOutput: patch.toolOutput,
+        toolStatus: patch.toolStatus ?? "running"
+      })
+    }
+  }
+
+  for (const entry of entries) {
+    const seq = typeof entry["seq"] === "number" ? entry["seq"] : 0
+    if (seq > 0 && seq <= lastSeq) continue
+    if (seq > lastSeq) lastSeq = seq
+
+    const type = typeof entry["type"] === "string" ? entry["type"] : ""
+    const turnNum = typeof entry["turnNumber"] === "number" ? String(entry["turnNumber"]) : "0"
+
+    if (type === "turn_start") {
+      latestStatus = "running"
+      const prompt = typeof entry["prompt"] === "string" ? entry["prompt"] : ""
+      if (prompt.length > 0) {
+        items.push({
+          id: `user_${seq || Date.now()}`,
+          kind: "user",
+          text: prompt
+        })
+      }
+    } else if (type === "turn_event") {
+      const ev =
+        typeof entry["event"] === "object" && entry["event"] !== null
+          ? (entry["event"] as Record<string, unknown>)
+          : undefined
+      if (!ev) continue
+      const tag = typeof ev["_tag"] === "string" ? ev["_tag"] : ""
+      const turnKey = typeof ev["turnId"] === "string" ? ev["turnId"] : turnNum
+      if (tag === "Delta") {
+        latestStatus = "running"
+        const delta = typeof ev["text"] === "string" ? ev["text"] : ""
+        if (delta) upsertAssistantTurn(turnKey, delta)
+      } else if (tag === "Done") {
+        const text = typeof ev["text"] === "string" ? ev["text"] : ""
+        if (text) upsertAssistantTurn(turnKey, "", text)
+      } else if (tag === "ToolCallStart") {
+        const callId = typeof ev["id"] === "string" ? ev["id"] : `c_${seq}`
+        const name = typeof ev["name"] === "string" ? ev["name"] : "tool"
+        const summary = typeof ev["summary"] === "string" ? ev["summary"] : name
+        const rawArgs = typeof ev["rawArgs"] === "string" ? ev["rawArgs"] : undefined
+        upsertToolBlock(callId, {
+          toolName: name,
+          text: summary,
+          toolArgs: rawArgs,
+          toolStatus: "running"
+        })
+      } else if (tag === "ToolCallResult") {
+        const callId = typeof ev["id"] === "string" ? ev["id"] : `c_${seq}`
+        const name = typeof ev["name"] === "string" ? ev["name"] : "tool"
+        const ok = ev["ok"] !== false
+        const preview = typeof ev["preview"] === "string" ? ev["preview"] : name
+        const content = typeof ev["content"] === "string" ? ev["content"] : preview
+        upsertToolBlock(callId, {
+          toolName: name,
+          text: preview,
+          toolOutput: content.slice(0, 4_000),
+          toolStatus: ok ? "ok" : "error"
+        })
+      }
+    } else if (type === "approval_required") {
+      latestStatus = "waiting_approval"
+      const appr =
+        typeof entry["approval"] === "object" && entry["approval"] !== null
+          ? (entry["approval"] as Record<string, unknown>)
+          : undefined
+      if (appr && typeof appr["approvalID"] === "string") {
+        approvalMap.set(appr["approvalID"], {
+          approvalID: appr["approvalID"],
+          sessionID: typeof appr["sessionID"] === "string" ? appr["sessionID"] : "",
+          toolName: typeof appr["toolName"] === "string" ? appr["toolName"] : "tool",
+          summary: typeof appr["summary"] === "string" ? appr["summary"] : "Permission requested",
+          rawArgs: typeof appr["rawArgs"] === "string" ? appr["rawArgs"] : "{}"
+        })
+      }
+    } else if (type === "approval_resolved") {
+      latestStatus = "running"
+      const aid = typeof entry["approvalID"] === "string" ? entry["approvalID"] : ""
+      if (aid) approvalMap.delete(aid)
+    } else if (type === "turn_complete" || type === "turn_aborted") {
+      latestStatus = "idle"
+    } else if (type === "turn_error") {
+      latestStatus = "error"
+      const errMsg = typeof entry["error"] === "string" ? entry["error"] : "Turn failed"
+      items.push({
+        id: `err_${seq || Date.now()}`,
+        kind: "error",
+        text: errMsg
+      })
+    }
+  }
+
+  return {
+    items,
+    approvals: [...approvalMap.values()],
+    lastSeq,
+    latestStatus
+  }
+}
+
+async function fetchAllHostsInboxData(): Promise<{
+  readonly hosts: ReadonlyArray<PairedHostSummary>
+  readonly liveSessions: ReadonlyArray<LiveSessionRowView>
+  readonly catalogSessions: ReadonlyArray<CatalogSessionRowView>
+}> {
+  const listRes = await invokeMobileBridgeRpc("hosts.list")
+  let hosts = listRes.hosts ?? []
+  if (hosts.length > 0) {
+    const raced = await invokeMobileBridgeRpc("hosts.race")
+    if (raced.hosts) hosts = raced.hosts
+  }
+
+  const liveSessions: Array<LiveSessionRowView> = []
+  const catalogSessions: Array<CatalogSessionRowView> = []
+
+  await Promise.all(
+    hosts.map(async (host) => {
+      if (host.reachability === "offline" || host.reachability === "auth_expired") return
+      try {
+        const [sessRes, catRes] = await withHostSwitchDeadline(
+          Promise.all([
+            requestHostJson<{ sessions?: ReadonlyArray<Record<string, unknown>> }>(
+              host.hostId,
+              "GET",
+              "/api/session",
+              { timeoutMs: 6_000 }
+            ),
+            requestHostJson<{ sessions?: ReadonlyArray<Record<string, unknown>> }>(
+              host.hostId,
+              "GET",
+              "/api/catalog/session",
+              { query: { limit: "30" }, timeoutMs: 6_000 }
+            )
+          ]),
+          8_000
+        )
+
+        if (sessRes.status === 200 && Array.isArray(sessRes.data?.sessions)) {
+          outboxQueue.notifyServerContact()
+          for (const raw of sessRes.data.sessions) {
+            const rawApprovals = Array.isArray(raw["pendingApprovals"])
+              ? (raw["pendingApprovals"] as ReadonlyArray<Record<string, unknown>>)
+              : []
+            liveSessions.push({
+              hostId: host.hostId,
+              hostName: host.displayName,
+              sessionId: String(raw["id"] ?? ""),
+              title: String(raw["title"] ?? "Untitled thread"),
+              status: (raw["status"] as LiveSessionRowView["status"]) ?? "idle",
+              model: String(raw["model"] ?? ""),
+              cwd: String(raw["cwd"] ?? ""),
+              updatedAt: String(raw["updatedAt"] ?? ""),
+              turns: typeof raw["turns"] === "number" ? raw["turns"] : 0,
+              latestSeq: typeof raw["latestSeq"] === "number" ? raw["latestSeq"] : 0,
+              pendingApprovals: rawApprovals.map((a) => ({
+                approvalID: String(a["approvalID"] ?? ""),
+                sessionID: String(a["sessionID"] ?? ""),
+                toolName: String(a["toolName"] ?? "tool"),
+                summary: String(a["summary"] ?? "Permission requested"),
+                rawArgs: String(a["rawArgs"] ?? "{}")
+              }))
+            })
+          }
+        }
+
+        if (catRes.status === 200 && Array.isArray(catRes.data?.sessions)) {
+          for (const raw of catRes.data.sessions) {
+            catalogSessions.push({
+              hostId: host.hostId,
+              hostName: host.displayName,
+              catalogId: String(raw["catalogId"] ?? ""),
+              harness: String(raw["harness"] ?? "psionic-code"),
+              title: String(raw["title"] ?? "Transcript"),
+              cwd: String(raw["cwd"] ?? ""),
+              model: String(raw["model"] ?? ""),
+              updatedAt: String(raw["updatedAt"] ?? ""),
+              updatedAtMs: typeof raw["updatedAtMs"] === "number" ? raw["updatedAtMs"] : 0,
+              turnCount: typeof raw["turnCount"] === "number" ? raw["turnCount"] : 0,
+              messageCount: typeof raw["messageCount"] === "number" ? raw["messageCount"] : 0
+            })
+          }
+        }
+      } catch {
+        // Host offline or timed out; skip gracefully
+      }
+    })
+  )
+
+  liveSessions.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+  catalogSessions.sort((a, b) => b.updatedAtMs - a.updatedAtMs)
+  return { hosts, liveSessions, catalogSessions }
+}
+
+async function openLiveSessionView(
+  hostId: string,
+  sessionId: string,
+  hosts: ReadonlyArray<PairedHostSummary>
+): Promise<{
+  readonly hostId: string
+  readonly sessionId: string
+  readonly title: string
+  readonly hostName: string
+  readonly status: "idle" | "running" | "waiting_approval" | "stopped" | "error"
+  readonly lastSeq: number
+  readonly items: ReadonlyArray<TranscriptItemView>
+  readonly approvals: ReadonlyArray<LiveApprovalView>
+  readonly streamId: string
+}> {
+  const hostName = hosts.find((h) => h.hostId === hostId)?.displayName ?? "Computer"
+  const [metaRes, logRes] = await withHostSwitchDeadline(
+    Promise.all([
+      requestHostJson<Record<string, unknown>>(
+        hostId,
+        "GET",
+        `/api/session/${encodeURIComponent(sessionId)}`,
+        { timeoutMs: 6_000 }
+      ),
+      requestHostJson<unknown>(
+        hostId,
+        "GET",
+        `/api/session/${encodeURIComponent(sessionId)}/log`,
+        { query: { after: "0", follow: "false" }, timeoutMs: 6_000 }
+      )
+    ]),
+    8_000
+  )
+
+  const meta = metaRes.data ?? {}
+  const title = typeof meta["title"] === "string" ? meta["title"] : "Thread"
+  const status =
+    (meta["status"] as "idle" | "running" | "waiting_approval" | "stopped" | "error") ?? "idle"
+  const rawApprovals = Array.isArray(meta["pendingApprovals"])
+    ? (meta["pendingApprovals"] as ReadonlyArray<Record<string, unknown>>)
+    : []
+  const initialApprovals: Array<LiveApprovalView> = rawApprovals.map((a) => ({
+    approvalID: String(a["approvalID"] ?? ""),
+    sessionID: String(a["sessionID"] ?? sessionId),
+    toolName: String(a["toolName"] ?? "tool"),
+    summary: String(a["summary"] ?? "Permission requested"),
+    rawArgs: String(a["rawArgs"] ?? "{}")
+  }))
+
+  const entries = parseSseEntriesFromBody(logRes.rawBody)
+  const folded = foldLogEntriesIntoTranscript([], initialApprovals, 0, entries)
+
+  const streamId = mintClientSortableId("sse")
+  await invokeMobileBridgeRpc("transport.openSse", {
+    streamId,
+    hostId,
+    path: `/api/session/${encodeURIComponent(sessionId)}/log`,
+    query: { after: String(folded.lastSeq), follow: "true" }
+  })
+
+  return {
+    hostId,
+    sessionId,
+    title,
+    hostName,
+    status: folded.latestStatus ?? status,
+    lastSeq: folded.lastSeq,
+    items: folded.items,
+    approvals: folded.approvals,
+    streamId
+  }
+}
+
 const BootMobileCommand = Command.make("psionic-mobile/Boot", { mode: "switch" }, () =>
   Effect.tryPromise(async () => {
-    await invokeMobileBridgeRpc("boot.markInteractive", { ts: Date.now() })
+    const bootSnap = readMobileInitSnapshot()
+    await invokeMobileBridgeRpc("boot.getInitSnapshot").catch(() => undefined)
+    await invokeMobileBridgeRpc("boot.markInteractive", { ts: Date.now() }).catch(() => undefined)
+
     let fontsReady = false
     if (typeof document !== "undefined" && document.fonts) {
       await Promise.all([
@@ -58,19 +658,47 @@ const BootMobileCommand = Command.make("psionic-mobile/Boot", { mode: "switch" }
         .trim()
       fontsReady = sansLoaded && monoLoaded && monoToken.includes("Psionic Mono")
     }
-    return fontsReady
+
+    let pendingPairPreview: PendingPairPreview | undefined
+    let errorNotice: string | undefined
+    if (bootSnap.pendingPairUri) {
+      try {
+        const prevRes = await invokeMobileBridgeRpc("hosts.previewPair", {
+          rawInput: bootSnap.pendingPairUri
+        })
+        pendingPairPreview = prevRes.preview
+      } catch (err) {
+        errorNotice = err instanceof Error ? err.message : "Invalid pairing link"
+      }
+    }
+
+    const inbox = await fetchAllHostsInboxData()
+    return {
+      fontsReady,
+      hosts: [...inbox.hosts],
+      liveSessions: [...inbox.liveSessions],
+      catalogSessions: [...inbox.catalogSessions],
+      pendingPairPreview,
+      errorNotice
+    }
   }).pipe(
-    Effect.map((fontsReady) => MobileMsg.BootCompleted({ fontsReady })),
-    Effect.orElseSucceed(() => MobileMsg.BootCompleted({ fontsReady: false }))
+    Effect.map((r) => MobileMsg.BootCompleted(r)),
+    Effect.orElseSucceed(() =>
+      MobileMsg.BootCompleted({
+        fontsReady: false,
+        hosts: [],
+        liveSessions: [],
+        catalogSessions: [],
+        pendingPairPreview: undefined,
+        errorNotice: undefined
+      })
+    )
   )
 )
 
 const PingCoaxCommand = Command.make(
   "psionic-mobile/PingCoax",
-  {
-    args: { seq: Schema.Number },
-    mode: "switch"
-  },
+  { args: { seq: Schema.Number }, mode: "switch" },
   ({ seq }) =>
     Effect.tryPromise(() => pingCoaxNative(seq)).pipe(
       Effect.map(({ seq: nextSeq, source }) => MobileMsg.PingResolved({ seq: nextSeq, source })),
@@ -78,8 +706,623 @@ const PingCoaxCommand = Command.make(
     )
 )
 
-let lastObservedPingSeq = 1
-export const getLastObservedPingSeq = (): number => lastObservedPingSeq
+const RefreshInboxCommand = Command.make("psionic-mobile/RefreshInbox", { mode: "switch" }, () =>
+  Effect.tryPromise(() => fetchAllHostsInboxData()).pipe(
+    Effect.match({
+      onSuccess: (r) =>
+        MobileMsg.InboxRefreshed({
+          hosts: [...r.hosts],
+          liveSessions: [...r.liveSessions],
+          catalogSessions: [...r.catalogSessions],
+          errorNotice: undefined
+        }),
+      onFailure: (err) =>
+        MobileMsg.InboxRefreshed({
+          hosts: [],
+          liveSessions: [],
+          catalogSessions: [],
+          errorNotice: err instanceof Error ? err.message : "Refresh failed"
+        })
+    })
+  )
+)
+
+const PreviewPairCommand = Command.make(
+  "psionic-mobile/PreviewPair",
+  { args: { rawInput: Schema.optional(Schema.String) }, mode: "switch" },
+  ({ rawInput }) =>
+    Effect.tryPromise(async () => {
+      let input = rawInput?.trim() ?? ""
+      if (!input && typeof document !== "undefined") {
+        const el = document.getElementById("pm-pair-input") as HTMLInputElement | null
+        input = el?.value.trim() ?? ""
+      }
+      if (!input) {
+        throw new Error("Paste a pairing link first")
+      }
+      const res = await invokeMobileBridgeRpc("hosts.previewPair", { rawInput: input })
+      if (!res.preview) throw new Error("Unable to preview pairing link")
+      return res.preview
+    }).pipe(
+      Effect.match({
+        onSuccess: (preview) => MobileMsg.PairPreviewLoaded({ preview }),
+        onFailure: (err) =>
+          MobileMsg.OperationFailed({
+            message: err instanceof Error ? err.message : "Preview failed"
+          })
+      })
+    )
+)
+
+const ScanQrCommand = Command.make("psionic-mobile/ScanQr", { mode: "switch" }, () =>
+  Effect.tryPromise(async () => {
+    const scanRes = await invokeMobileBridgeRpc("pair.scanQr")
+    if (!scanRes.qrUri) throw new Error("No QR code scanned")
+    const prevRes = await invokeMobileBridgeRpc("hosts.previewPair", { rawInput: scanRes.qrUri })
+    if (!prevRes.preview) throw new Error("Invalid QR pairing link")
+    return prevRes.preview
+  }).pipe(
+    Effect.match({
+      onSuccess: (preview) => MobileMsg.PairPreviewLoaded({ preview }),
+      onFailure: (err) =>
+        MobileMsg.OperationFailed({
+          message: err instanceof Error ? err.message : "Scan canceled"
+        })
+    })
+  )
+)
+
+const RedeemPairCommand = Command.make(
+  "psionic-mobile/RedeemPair",
+  { args: { rawInput: Schema.String }, mode: "switch" },
+  ({ rawInput }) =>
+    Effect.tryPromise(async () => {
+      const res = await invokeMobileBridgeRpc("hosts.redeemPair", { rawInput })
+      if (!res.host) throw new Error("Pairing failed")
+      if (typeof document !== "undefined") {
+        const el = document.getElementById("pm-pair-input") as HTMLInputElement | null
+        if (el) el.value = ""
+      }
+      void invokeMobileBridgeRpc("device.haptic", { style: "medium" }).catch(() => undefined)
+      const inbox = await fetchAllHostsInboxData()
+      return {
+        host: res.host,
+        hosts: [...inbox.hosts],
+        liveSessions: [...inbox.liveSessions],
+        catalogSessions: [...inbox.catalogSessions]
+      }
+    }).pipe(
+      Effect.match({
+        onSuccess: (r) => MobileMsg.PairRedeemed(r),
+        onFailure: (err) =>
+          MobileMsg.OperationFailed({
+            message: err instanceof Error ? err.message : "Pairing failed"
+          })
+      })
+    )
+)
+
+const RaceHostsCommand = Command.make(
+  "psionic-mobile/RaceHosts",
+  { args: { hostId: Schema.optional(Schema.String) }, mode: "switch" },
+  ({ hostId }) =>
+    Effect.tryPromise(async () => {
+      await invokeMobileBridgeRpc("hosts.race", { ...(hostId ? { hostId } : {}) })
+      return await fetchAllHostsInboxData()
+    }).pipe(
+      Effect.match({
+        onSuccess: (r) =>
+          MobileMsg.InboxRefreshed({
+            hosts: [...r.hosts],
+            liveSessions: [...r.liveSessions],
+            catalogSessions: [...r.catalogSessions],
+            errorNotice: undefined
+          }),
+        onFailure: (err) =>
+          MobileMsg.OperationFailed({
+            message: err instanceof Error ? err.message : "Route check failed"
+          })
+      })
+    )
+)
+
+const DiagnoseHostCommand = Command.make(
+  "psionic-mobile/DiagnoseHost",
+  { args: { hostId: Schema.String }, mode: "switch" },
+  ({ hostId }) =>
+    Effect.tryPromise(async () => {
+      const res = await invokeMobileBridgeRpc("hosts.diagnose", { hostId })
+      if (!res.doctor) throw new Error("Diagnostics unavailable")
+      return res.doctor
+    }).pipe(
+      Effect.match({
+        onSuccess: (doctor) => MobileMsg.DoctorLoaded({ doctor }),
+        onFailure: (err) =>
+          MobileMsg.OperationFailed({
+            message: err instanceof Error ? err.message : "Diagnostics failed"
+          })
+      })
+    )
+)
+
+const RemoveHostCommand = Command.make(
+  "psionic-mobile/RemoveHost",
+  { args: { hostId: Schema.String }, mode: "switch" },
+  ({ hostId }) =>
+    Effect.tryPromise(async () => {
+      const res = await invokeMobileBridgeRpc("hosts.remove", { hostId })
+      return res.hosts ?? []
+    }).pipe(
+      Effect.match({
+        onSuccess: (hosts) => MobileMsg.HostRemoved({ hosts: [...hosts], removedHostId: hostId }),
+        onFailure: (err) =>
+          MobileMsg.OperationFailed({
+            message: err instanceof Error ? err.message : "Remove failed"
+          })
+      })
+    )
+)
+
+const OpenLiveSessionCommand = Command.make(
+  "psionic-mobile/OpenLiveSession",
+  {
+    args: {
+      hostId: Schema.String,
+      sessionId: Schema.String,
+      prevStreamId: Schema.optional(Schema.String),
+      hosts: Schema.Array(Schema.Unknown)
+    },
+    mode: "switch"
+  },
+  ({ hostId, sessionId, prevStreamId, hosts }) =>
+    Effect.tryPromise(async () => {
+      if (prevStreamId) {
+        await invokeMobileBridgeRpc("transport.closeSse", { streamId: prevStreamId }).catch(
+          () => undefined
+        )
+      }
+      return await openLiveSessionView(hostId, sessionId, hosts as ReadonlyArray<PairedHostSummary>)
+    }).pipe(
+      Effect.match({
+        onSuccess: (loaded) =>
+          MobileMsg.LiveSessionLoaded({
+            hostId: loaded.hostId,
+            sessionId: loaded.sessionId,
+            title: loaded.title,
+            hostName: loaded.hostName,
+            status: loaded.status,
+            lastSeq: loaded.lastSeq,
+            items: [...loaded.items],
+            approvals: [...loaded.approvals],
+            streamId: loaded.streamId
+          }),
+        onFailure: (err) =>
+          MobileMsg.OperationFailed({
+            message: err instanceof Error ? err.message : "Could not load thread"
+          })
+      })
+    )
+)
+
+const CreateLiveSessionCommand = Command.make(
+  "psionic-mobile/CreateLiveSession",
+  {
+    args: {
+      hostId: Schema.String,
+      prevStreamId: Schema.optional(Schema.String),
+      hosts: Schema.Array(Schema.Unknown)
+    },
+    mode: "switch"
+  },
+  ({ hostId, prevStreamId, hosts }) =>
+    Effect.tryPromise(async () => {
+      const clientId = mintClientSortableId("ses")
+      const created = await requestHostJson<{ id?: string }>(hostId, "POST", "/api/session", {
+        body: { sessionID: clientId, title: "Mobile thread" },
+        timeoutMs: 8_000
+      })
+      const sessionId = created.data?.id ?? clientId
+      if (prevStreamId) {
+        await invokeMobileBridgeRpc("transport.closeSse", { streamId: prevStreamId }).catch(
+          () => undefined
+        )
+      }
+      return await openLiveSessionView(hostId, sessionId, hosts as ReadonlyArray<PairedHostSummary>)
+    }).pipe(
+      Effect.match({
+        onSuccess: (loaded) =>
+          MobileMsg.LiveSessionLoaded({
+            hostId: loaded.hostId,
+            sessionId: loaded.sessionId,
+            title: loaded.title,
+            hostName: loaded.hostName,
+            status: loaded.status,
+            lastSeq: loaded.lastSeq,
+            items: [...loaded.items],
+            approvals: [...loaded.approvals],
+            streamId: loaded.streamId
+          }),
+        onFailure: (err) =>
+          MobileMsg.OperationFailed({
+            message: err instanceof Error ? err.message : "Could not start thread"
+          })
+      })
+    )
+)
+
+const OpenCatalogSessionCommand = Command.make(
+  "psionic-mobile/OpenCatalogSession",
+  {
+    args: {
+      hostId: Schema.String,
+      catalogId: Schema.String,
+      prevStreamId: Schema.optional(Schema.String),
+      hosts: Schema.Array(Schema.Unknown)
+    },
+    mode: "switch"
+  },
+  ({ hostId, catalogId, prevStreamId, hosts }) =>
+    Effect.tryPromise(async () => {
+      if (prevStreamId) {
+        await invokeMobileBridgeRpc("transport.closeSse", { streamId: prevStreamId }).catch(
+          () => undefined
+        )
+      }
+      const hostName =
+        (hosts as ReadonlyArray<PairedHostSummary>).find((h) => h.hostId === hostId)?.displayName ??
+        "Computer"
+      const res = await withHostSwitchDeadline(
+        requestHostJson<{
+          title?: string
+          harness?: string
+          events?: ReadonlyArray<Record<string, unknown>>
+        }>(hostId, "GET", `/api/catalog/session/${encodeURIComponent(catalogId)}`, {
+          timeoutMs: 6_000
+        }),
+        8_000
+      )
+      if (res.status !== 200 || !res.data) {
+        throw new Error("Transcript not found")
+      }
+      const items: Array<TranscriptItemView> = []
+      for (const [idx, ev] of (res.data.events ?? []).entries()) {
+        const kind = String(ev["kind"] ?? "")
+        const text = String(ev["text"] ?? "")
+        if (kind === "user_message" && text.trim()) {
+          items.push({ id: `cat_u_${idx}`, kind: "user", text })
+        } else if (kind === "text_delta" && text.trim()) {
+          items.push({ id: `cat_a_${idx}`, kind: "assistant", text })
+        } else if (kind === "tool_call") {
+          items.push({
+            id: `cat_tc_${idx}`,
+            kind: "tool",
+            text: String(ev["toolName"] ?? "tool"),
+            toolName: String(ev["toolName"] ?? "tool"),
+            toolArgs: String(ev["toolArgs"] ?? ""),
+            toolStatus: "ok"
+          })
+        } else if (kind === "tool_result" && text.trim()) {
+          items.push({
+            id: `cat_tr_${idx}`,
+            kind: "tool",
+            text: String(ev["toolName"] ?? "result"),
+            toolName: String(ev["toolName"] ?? "result"),
+            toolOutput: text.slice(0, 2_000),
+            toolStatus: ev["failed"] === true ? "error" : "ok"
+          })
+        }
+      }
+      const harnessLabel = formatHarnessLabel(String(res.data.harness ?? "psionic-code"))
+      return {
+        hostId,
+        catalogId,
+        title: String(res.data.title ?? "Transcript"),
+        subtitle: `${harnessLabel} on ${hostName}`,
+        items
+      }
+    }).pipe(
+      Effect.match({
+        onSuccess: (r) =>
+          MobileMsg.CatalogSessionLoaded({
+            hostId: r.hostId,
+            catalogId: r.catalogId,
+            title: r.title,
+            subtitle: r.subtitle,
+            items: [...r.items]
+          }),
+        onFailure: (err) =>
+          MobileMsg.OperationFailed({
+            message: err instanceof Error ? err.message : "Could not load transcript"
+          })
+      })
+    )
+)
+
+const ContinueCatalogCommand = Command.make(
+  "psionic-mobile/ContinueCatalog",
+  {
+    args: {
+      hostId: Schema.String,
+      catalogId: Schema.String,
+      prompt: Schema.optional(Schema.String),
+      hosts: Schema.Array(Schema.Unknown)
+    },
+    mode: "switch"
+  },
+  ({ hostId, catalogId, prompt, hosts }) =>
+    Effect.tryPromise(async () => {
+      const contRes = await requestHostJson<{ session?: { id?: string } }>(
+        hostId,
+        "POST",
+        `/api/catalog/session/${encodeURIComponent(catalogId)}/continue`,
+        {
+          body: prompt && prompt.trim() ? { prompt: prompt.trim() } : {},
+          timeoutMs: 10_000
+        }
+      )
+      const sessionId = contRes.data?.session?.id
+      if (contRes.status !== 200 || !sessionId) {
+        throw new Error("Could not continue transcript")
+      }
+      return await openLiveSessionView(hostId, sessionId, hosts as ReadonlyArray<PairedHostSummary>)
+    }).pipe(
+      Effect.match({
+        onSuccess: (loaded) =>
+          MobileMsg.LiveSessionLoaded({
+            hostId: loaded.hostId,
+            sessionId: loaded.sessionId,
+            title: loaded.title,
+            hostName: loaded.hostName,
+            status: loaded.status,
+            lastSeq: loaded.lastSeq,
+            items: [...loaded.items],
+            approvals: [...loaded.approvals],
+            streamId: loaded.streamId
+          }),
+        onFailure: (err) =>
+          MobileMsg.OperationFailed({
+            message: err instanceof Error ? err.message : "Continuation failed"
+          })
+      })
+    )
+)
+
+const SubmitComposerCommand = Command.make(
+  "psionic-mobile/SubmitComposer",
+  {
+    args: {
+      selectionKind: Schema.Literals(["none", "live", "catalog"]),
+      activeHostId: Schema.optional(Schema.String),
+      activeSessionId: Schema.optional(Schema.String),
+      activeCatalogId: Schema.optional(Schema.String),
+      selectedHostFilter: Schema.String,
+      hosts: Schema.Array(Schema.Unknown)
+    },
+    mode: "switch"
+  },
+  ({
+    selectionKind,
+    activeHostId,
+    activeSessionId,
+    activeCatalogId,
+    selectedHostFilter,
+    hosts
+  }) =>
+    Effect.tryPromise(async () => {
+      // Read and clear the uncontrolled DOM textarea synchronously so focus/IME never glitches.
+      let prompt = ""
+      if (typeof document !== "undefined") {
+        const textarea = document.getElementById("pm-composer-input") as HTMLTextAreaElement | null
+        prompt = textarea?.value.trim() ?? ""
+        if (textarea && prompt.length > 0) {
+          textarea.value = ""
+        }
+      }
+      if (!prompt) {
+        return MobileMsg.PromptQueued()
+      }
+
+      const typedHosts = hosts as ReadonlyArray<PairedHostSummary>
+      const targetHostId =
+        activeHostId ??
+        (selectedHostFilter !== "all" ? selectedHostFilter : undefined) ??
+        typedHosts.find((h) => h.reachability === "connected")?.hostId ??
+        typedHosts[0]?.hostId
+      if (!targetHostId) {
+        throw new Error("Pair a computer first")
+      }
+
+      if (selectionKind === "catalog" && activeCatalogId) {
+        const contRes = await requestHostJson<{ session?: { id?: string } }>(
+          targetHostId,
+          "POST",
+          `/api/catalog/session/${encodeURIComponent(activeCatalogId)}/continue`,
+          { body: { prompt }, timeoutMs: 10_000 }
+        )
+        const newSessionId = contRes.data?.session?.id
+        if (!newSessionId) throw new Error("Failed to continue session")
+        const loaded = await openLiveSessionView(targetHostId, newSessionId, typedHosts)
+        return MobileMsg.LiveSessionLoaded({
+          hostId: loaded.hostId,
+          sessionId: loaded.sessionId,
+          title: loaded.title,
+          hostName: loaded.hostName,
+          status: loaded.status,
+          lastSeq: loaded.lastSeq,
+          items: [...loaded.items],
+          approvals: [...loaded.approvals],
+          streamId: loaded.streamId
+        })
+      }
+
+      let sessionId = activeSessionId
+      let openedFresh = false
+      if (selectionKind !== "live" || !sessionId) {
+        const mintedId = mintClientSortableId("ses")
+        const created = await requestHostJson<{ id?: string }>(
+          targetHostId,
+          "POST",
+          "/api/session",
+          {
+            body: { sessionID: mintedId, title: prompt.slice(0, 48) },
+            timeoutMs: 8_000
+          }
+        )
+        sessionId = created.data?.id ?? mintedId
+        openedFresh = true
+      }
+
+      scrollTracker.followTailNow()
+      outboxQueue.enqueue({
+        hostId: targetHostId,
+        sessionId,
+        prompt
+      })
+
+      if (openedFresh) {
+        const loaded = await openLiveSessionView(targetHostId, sessionId, typedHosts)
+        return MobileMsg.LiveSessionLoaded({
+          hostId: loaded.hostId,
+          sessionId: loaded.sessionId,
+          title: loaded.title,
+          hostName: loaded.hostName,
+          status: loaded.status,
+          lastSeq: loaded.lastSeq,
+          items: [...loaded.items],
+          approvals: [...loaded.approvals],
+          streamId: loaded.streamId
+        })
+      }
+      return MobileMsg.PromptQueued()
+    }).pipe(
+      Effect.orElseSucceed((err) =>
+        MobileMsg.OperationFailed({
+          message: err instanceof Error ? err.message : "Could not send message"
+        })
+      )
+    )
+)
+
+const AbortTurnCommand = Command.make(
+  "psionic-mobile/AbortTurn",
+  { args: { hostId: Schema.String, sessionId: Schema.String }, mode: "switch" },
+  ({ hostId, sessionId }) =>
+    Effect.tryPromise(async () => {
+      await requestHostJson(
+        hostId,
+        "POST",
+        `/api/session/${encodeURIComponent(sessionId)}/abort`,
+        { body: { reason: "Stopped from mobile" }, timeoutMs: 6_000 }
+      )
+    }).pipe(
+      Effect.match({
+        onSuccess: () => MobileMsg.OutboxUpdated(),
+        onFailure: (err) =>
+          MobileMsg.OperationFailed({
+            message: err instanceof Error ? err.message : "Could not stop turn"
+          })
+      })
+    )
+)
+
+const SettleApprovalCommand = Command.make(
+  "psionic-mobile/SettleApproval",
+  {
+    args: {
+      hostId: Schema.String,
+      sessionId: Schema.String,
+      approvalId: Schema.String,
+      decision: Schema.Literals(["allow", "deny"])
+    },
+    mode: "switch"
+  },
+  ({ hostId, sessionId, approvalId, decision }) =>
+    Effect.tryPromise(async () => {
+      const res = await requestHostJson(
+        hostId,
+        "POST",
+        `/api/session/${encodeURIComponent(sessionId)}/approval/${encodeURIComponent(approvalId)}`,
+        {
+          body: { decision, source: "psionic-mobile" },
+          timeoutMs: 6_000
+        }
+      )
+      if (res.status === 409) {
+        return { approvalId, alreadyHandled: true }
+      }
+      if (res.status < 200 || res.status >= 300) {
+        throw new Error(`Approval failed (${res.status})`)
+      }
+      void invokeMobileBridgeRpc("device.haptic", { style: "light" }).catch(() => undefined)
+      return { approvalId, alreadyHandled: false }
+    }).pipe(
+      Effect.match({
+        onSuccess: (r) => MobileMsg.ApprovalSettled(r),
+        onFailure: (err) =>
+          MobileMsg.OperationFailed({
+            message: err instanceof Error ? err.message : "Approval failed"
+          })
+      })
+    )
+)
+
+const ScrollThreadBottomCommand = Command.make(
+  "psionic-mobile/ScrollThreadBottom",
+  { mode: "switch" },
+  () =>
+    Effect.sync(() => {
+      if (typeof document !== "undefined") {
+        const el = document.getElementById("pm-thread-scroll")
+        if (el) {
+          el.scrollTop = el.scrollHeight
+        }
+      }
+      return MobileMsg.OutboxUpdated()
+    })
+)
+
+const bridgeRuntimeStream = (focusedStreamId: string | undefined): Stream.Stream<MobileMsg> =>
+  Stream.callback<MobileMsg>((queue) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        const batcher = new FocusAwareEventBatcher((frames) => {
+          Queue.offerUnsafe(queue, MobileMsg.SseBatchArrived({ frames: [...frames] }))
+        }, 16)
+        batcher.setFocusedStreamId(focusedStreamId)
+
+        const unsubSse = subscribeMobileSseFrames((frame) => {
+          batcher.push(frame)
+        })
+        const unsubNet = subscribeMobileNetworkChanges(() => {
+          outboxQueue.notifyServerContact()
+          Queue.offerUnsafe(queue, MobileMsg.NetworkChanged())
+        })
+        const unsubPair = subscribeIncomingPairUris((uri) => {
+          Queue.offerUnsafe(queue, MobileMsg.IncomingPairUriReceived({ uri }))
+        })
+
+        const onVis = (): void => {
+          if (typeof document !== "undefined") {
+            outboxQueue.setHidden(document.visibilityState === "hidden")
+          }
+        }
+        if (typeof document !== "undefined") {
+          document.addEventListener("visibilitychange", onVis)
+        }
+
+        return () => {
+          unsubSse()
+          unsubNet()
+          unsubPair()
+          batcher.dispose()
+          if (typeof document !== "undefined") {
+            document.removeEventListener("visibilitychange", onVis)
+          }
+        }
+      }),
+      (cleanup) => Effect.sync(() => cleanup())
+    )
+  )
 
 export const PsionicMobileApp = Html.component({
   name: "PsionicMobileApp",
@@ -94,20 +1337,91 @@ export const PsionicMobileApp = Html.component({
     const initialSeq = $.props.restoredPingSeq ?? snap.initialSeq
     lastObservedPingSeq = initialSeq
     return $.set({
+      activeTab: snap.pendingPairUri ? "hosts" : "inbox",
       hostLabel: nativeIos ? "iOS WKWebView" : "Vite HMR",
       bridgeSource: nativeIos ? "coax-c11" : "ts-dev",
       pingSeq: initialSeq,
       pinging: false,
       interactiveMarked: false,
-      fontsReady: false
+      fontsReady: false,
+      advancedOpen: false,
+      loadingInbox: true,
+      pairingBusy: false,
+      sendingPrompt: false,
+      continuingCatalog: false,
+      statusNotice: undefined,
+      errorNotice: undefined,
+      hosts: [],
+      selectedHostFilter: "all",
+      inspectedHostId: undefined,
+      pendingPairPreview: undefined,
+      doctorReport: undefined,
+      liveSessions: [],
+      catalogSessions: [],
+      activeSelectionKind: "none",
+      activeHostId: undefined,
+      activeSessionId: undefined,
+      activeCatalogId: undefined,
+      activeTitle: "Thread",
+      activeSubtitle: "Ready",
+      activeStatus: "idle",
+      activeLastSeq: 0,
+      activeStreamId: undefined,
+      transcriptItems: [],
+      activeApprovals: [],
+      followingTail: true,
+      outboxTick: 0
     }).run(BootMobileCommand.make())
   },
+  subscriptions: ({ model }) => [
+    Subscription.make("bridge-events", model.activeStreamId ?? "idle", (sid) =>
+      bridgeRuntimeStream(sid === "idle" ? undefined : sid)
+    )
+  ],
   update: {
-    BootCompleted: ($, { fontsReady }) =>
+    BootCompleted: (
+      $,
+      { fontsReady, hosts, liveSessions, catalogSessions, pendingPairPreview, errorNotice }
+    ) => {
+      const typedHosts = hosts as ReadonlyArray<PairedHostSummary>
+      const nextTab: MobileTab =
+        pendingPairPreview !== undefined ? "hosts" : typedHosts.length === 0 ? "inbox" : $.model.activeTab
+      return $.set({
+        ...$.model,
+        activeTab: nextTab,
+        interactiveMarked: true,
+        fontsReady,
+        loadingInbox: false,
+        hosts,
+        inspectedHostId: typedHosts[0]?.hostId,
+        liveSessions,
+        catalogSessions,
+        pendingPairPreview,
+        errorNotice
+      })
+    },
+    SelectTab: ($, { tab }) =>
       $.set({
         ...$.model,
-        interactiveMarked: true,
-        fontsReady
+        activeTab: tab,
+        errorNotice: undefined,
+        statusNotice: undefined
+      }),
+    SelectHostFilter: ($, { hostId }) =>
+      $.set({
+        ...$.model,
+        selectedHostFilter: hostId
+      }),
+    InspectHost: ($, { hostId }) =>
+      $.set({
+        ...$.model,
+        inspectedHostId: hostId,
+        doctorReport: undefined
+      }),
+    ToggleAdvanced: ($, { open }) =>
+      $.set({
+        ...$.model,
+        advancedOpen: open
       }),
     PingRequested: ($) =>
       $.set({
@@ -127,95 +1441,1100 @@ export const PsionicMobileApp = Html.component({
       $.set({
         ...$.model,
         pinging: false
+      }),
+    RefreshInboxRequested: ($) =>
+      $.set({
+        ...$.model,
+        loadingInbox: true,
+        errorNotice: undefined
+      }).run(RefreshInboxCommand.make()),
+    InboxRefreshed: ($, { hosts, liveSessions, catalogSessions, errorNotice }) =>
+      $.set({
+        ...$.model,
+        loadingInbox: false,
+        hosts,
+        liveSessions,
+        catalogSessions,
+        errorNotice
+      }),
+    PairUriSubmitted: ($) =>
+      $.set({
+        ...$.model,
+        pairingBusy: true,
+        errorNotice: undefined,
+        statusNotice: undefined
+      }).run(PreviewPairCommand.make({})),
+    IncomingPairUriReceived: ($, { uri }) =>
+      $.set({
+        ...$.model,
+        activeTab: "hosts",
+        pairingBusy: true,
+        errorNotice: undefined
+      }).run(PreviewPairCommand.make({ rawInput: uri })),
+    ScanQrRequested: ($) =>
+      $.set({
+        ...$.model,
+        pairingBusy: true,
+        errorNotice: undefined
+      }).run(ScanQrCommand.make()),
+    PairPreviewLoaded: ($, { preview }) =>
+      $.set({
+        ...$.model,
+        activeTab: "hosts",
+        pairingBusy: false,
+        pendingPairPreview: preview,
+        errorNotice: undefined
+      }),
+    PairPreviewCanceled: ($) =>
+      $.set({
+        ...$.model,
+        pairingBusy: false,
+        pendingPairPreview: undefined
+      }),
+    ConfirmPairRequested: ($) => {
+      const preview = $.model.pendingPairPreview as PendingPairPreview | undefined
+      if (!preview) return $.set($.model)
+      return $.set({
+        ...$.model,
+        pairingBusy: true,
+        errorNotice: undefined
+      }).run(RedeemPairCommand.make({ rawInput: preview.rawInput }))
+    },
+    PairRedeemed: ($, { host, hosts, liveSessions, catalogSessions }) => {
+      const paired = host as PairedHostSummary
+      return $.set({
+        ...$.model,
+        pairingBusy: false,
+        pendingPairPreview: undefined,
+        hosts,
+        inspectedHostId: paired.hostId,
+        liveSessions,
+        catalogSessions,
+        activeTab: "inbox",
+        statusNotice: `Paired with ${paired.displayName}`,
+        errorNotice: undefined
+      })
+    },
+    RaceHostsRequested: ($, { hostId }) =>
+      $.set({
+        ...$.model,
+        loadingInbox: true,
+        errorNotice: undefined
+      }).run(RaceHostsCommand.make({ hostId })),
+    DiagnoseHostRequested: ($, { hostId }) =>
+      $.set({
+        ...$.model,
+        inspectedHostId: hostId,
+        errorNotice: undefined
+      }).run(DiagnoseHostCommand.make({ hostId })),
+    DoctorLoaded: ($, { doctor }) =>
+      $.set({
+        ...$.model,
+        doctorReport: doctor
+      }),
+    RemoveHostRequested: ($, { hostId }) =>
+      $.set({
+        ...$.model,
+        errorNotice: undefined
+      }).run(RemoveHostCommand.make({ hostId })),
+    HostRemoved: ($, { hosts, removedHostId }) => {
+      const remaining = hosts as ReadonlyArray<PairedHostSummary>
+      const clearedActive = $.model.activeHostId === removedHostId
+      return $.set({
+        ...$.model,
+        hosts,
+        inspectedHostId: remaining[0]?.hostId,
+        doctorReport: undefined,
+        ...(clearedActive
+          ? {
+              activeSelectionKind: "none" as const,
+              activeHostId: undefined,
+              activeSessionId: undefined,
+              activeCatalogId: undefined,
+              transcriptItems: [],
+              activeApprovals: []
+            }
+          : {})
+      })
+    },
+    NewSessionRequested: ($) => {
+      const typedHosts = $.model.hosts as ReadonlyArray<PairedHostSummary>
+      const targetHostId =
+        ($.model.selectedHostFilter !== "all" ? $.model.selectedHostFilter : undefined) ??
+        typedHosts.find((h) => h.reachability === "connected")?.hostId ??
+        typedHosts[0]?.hostId
+      if (!targetHostId) {
+        return $.set({
+          ...$.model,
+          activeTab: "hosts"
+        })
+      }
+      return $.set({
+        ...$.model,
+        loadingInbox: true,
+        errorNotice: undefined
+      }).run(
+        CreateLiveSessionCommand.make({
+          hostId: targetHostId,
+          prevStreamId: $.model.activeStreamId,
+          hosts: $.model.hosts
+        })
+      )
+    },
+    OpenLiveSession: ($, { hostId, sessionId }) => {
+      scrollTracker.followTailNow()
+      return $.set({
+        ...$.model,
+        activeTab: "thread",
+        loadingInbox: true,
+        followingTail: true,
+        errorNotice: undefined
+      }).run(
+        OpenLiveSessionCommand.make({
+          hostId,
+          sessionId,
+          prevStreamId: $.model.activeStreamId,
+          hosts: $.model.hosts
+        })
+      )
+    },
+    LiveSessionLoaded: (
+      $,
+      { hostId, sessionId, title, hostName, status, lastSeq, items, approvals, streamId }
+    ) =>
+      $.set({
+        ...$.model,
+        activeTab: "thread",
+        loadingInbox: false,
+        sendingPrompt: false,
+        continuingCatalog: false,
+        activeSelectionKind: "live",
+        activeHostId: hostId,
+        activeSessionId: sessionId,
+        activeCatalogId: undefined,
+        activeTitle: title,
+        activeSubtitle: hostName,
+        activeStatus: status,
+        activeLastSeq: lastSeq,
+        activeStreamId: streamId,
+        transcriptItems: items,
+        activeApprovals: approvals,
+        followingTail: true,
+        errorNotice: undefined
+      }).run(ScrollThreadBottomCommand.make()),
+    OpenCatalogSession: ($, { hostId, catalogId }) => {
+      scrollTracker.followTailNow()
+      return $.set({
+        ...$.model,
+        activeTab: "thread",
+        loadingInbox: true,
+        followingTail: true,
+        errorNotice: undefined
+      }).run(
+        OpenCatalogSessionCommand.make({
+          hostId,
+          catalogId,
+          prevStreamId: $.model.activeStreamId,
+          hosts: $.model.hosts
+        })
+      )
+    },
+    CatalogSessionLoaded: ($, { hostId, catalogId, title, subtitle, items }) =>
+      $.set({
+        ...$.model,
+        activeTab: "thread",
+        loadingInbox: false,
+        activeSelectionKind: "catalog",
+        activeHostId: hostId,
+        activeSessionId: undefined,
+        activeCatalogId: catalogId,
+        activeTitle: title,
+        activeSubtitle: subtitle,
+        activeStatus: "idle",
+        activeStreamId: undefined,
+        transcriptItems: items,
+        activeApprovals: [],
+        followingTail: true,
+        errorNotice: undefined
+      }).run(ScrollThreadBottomCommand.make()),
+    ContinueCatalogRequested: ($, { prompt }) => {
+      if (!$.model.activeHostId || !$.model.activeCatalogId) return $.set($.model)
+      return $.set({
+        ...$.model,
+        continuingCatalog: true,
+        errorNotice: undefined
+      }).run(
+        ContinueCatalogCommand.make({
+          hostId: $.model.activeHostId,
+          catalogId: $.model.activeCatalogId,
+          prompt,
+          hosts: $.model.hosts
+        })
+      )
+    },
+    SubmitComposerRequested: ($) =>
+      $.set({
+        ...$.model,
+        sendingPrompt: true,
+        errorNotice: undefined
+      }).run(
+        SubmitComposerCommand.make({
+          selectionKind: $.model.activeSelectionKind,
+          activeHostId: $.model.activeHostId,
+          activeSessionId: $.model.activeSessionId,
+          activeCatalogId: $.model.activeCatalogId,
+          selectedHostFilter: $.model.selectedHostFilter,
+          hosts: $.model.hosts
+        })
+      ),
+    PromptQueued: ($) =>
+      $.set({
+        ...$.model,
+        sendingPrompt: false,
+        outboxTick: $.model.outboxTick + 1
+      }),
+    AbortTurnRequested: ($) => {
+      if (!$.model.activeHostId || !$.model.activeSessionId) return $.set($.model)
+      return $.set($.model).run(
+        AbortTurnCommand.make({
+          hostId: $.model.activeHostId,
+          sessionId: $.model.activeSessionId
+        })
+      )
+    },
+    SettleApprovalRequested: ($, { hostId, sessionId, approvalId, decision }) =>
+      $.set($.model).run(
+        SettleApprovalCommand.make({
+          hostId,
+          sessionId,
+          approvalId,
+          decision
+        })
+      ),
+    ApprovalSettled: ($, { approvalId, alreadyHandled }) =>
+      $.set({
+        ...$.model,
+        activeApprovals: ($.model.activeApprovals as ReadonlyArray<LiveApprovalView>).filter(
+          (a) => a.approvalID !== approvalId
+        ),
+        statusNotice: alreadyHandled ? "Handled elsewhere" : undefined
+      }),
+    SseBatchArrived: ($, { frames }) => {
+      const typedFrames = frames as ReadonlyArray<MobileSseFrameEvent>
+      const parsedEntries: Array<Record<string, unknown>> = []
+      for (const frame of typedFrames) {
+        if (frame.streamId !== $.model.activeStreamId) continue
+        if (frame.kind === "event" && frame.data) {
+          outboxQueue.notifyServerContact()
+          try {
+            parsedEntries.push(JSON.parse(frame.data) as Record<string, unknown>)
+          } catch {
+            // ignore malformed frame
+          }
+        }
+      }
+      if (parsedEntries.length === 0) return $.set($.model)
+      const folded = foldLogEntriesIntoTranscript(
+        $.model.transcriptItems as ReadonlyArray<TranscriptItemView>,
+        $.model.activeApprovals as ReadonlyArray<LiveApprovalView>,
+        $.model.activeLastSeq,
+        parsedEntries
+      )
+      const nextState = $.set({
+        ...$.model,
+        activeLastSeq: folded.lastSeq,
+        activeStatus: folded.latestStatus ?? $.model.activeStatus,
+        transcriptItems: [...folded.items],
+        activeApprovals: [...folded.approvals],
+        outboxTick: $.model.outboxTick + 1
+      })
+      return scrollTracker.isFollowingTail ? nextState.run(ScrollThreadBottomCommand.make()) : nextState
+    },
+    NetworkChanged: ($) =>
+      $.set({
+        ...$.model,
+        outboxTick: $.model.outboxTick + 1
+      }).run(RefreshInboxCommand.make()),
+    OutboxUpdated: ($) =>
+      $.set({
+        ...$.model,
+        outboxTick: $.model.outboxTick + 1
+      }),
+    ThreadScrolled: ($, metrics) => {
+      const next = scrollTracker.onScroll(metrics)
+      if (next.isFollowingTail === $.model.followingTail) return $.set($.model)
+      return $.set({
+        ...$.model,
+        followingTail: next.isFollowingTail
+      })
+    },
+    JumpToLatestRequested: ($) => {
+      scrollTracker.followTailNow()
+      return $.set({
+        ...$.model,
+        followingTail: true
+      }).run(ScrollThreadBottomCommand.make())
+    },
+    OperationFailed: ($, { message }) =>
+      $.set({
+        ...$.model,
+        loadingInbox: false,
+        pairingBusy: false,
+        sendingPrompt: false,
+        continuingCatalog: false,
+        errorNotice: message
       })
   },
   view: (h, model) => {
-    const codeSample = [
-      "psi remote --oa3e-v3",
-      `# coax #authority ack=${model.pingSeq} (${model.bridgeSource})`
-    ].join("\n")
+    const hosts = model.hosts as ReadonlyArray<PairedHostSummary>
+    const liveSessions = model.liveSessions as ReadonlyArray<LiveSessionRowView>
+    const catalogSessions = model.catalogSessions as ReadonlyArray<CatalogSessionRowView>
+    const transcriptItems = model.transcriptItems as ReadonlyArray<TranscriptItemView>
+    const activeApprovals = model.activeApprovals as ReadonlyArray<LiveApprovalView>
+    const pendingPreview = model.pendingPairPreview as PendingPairPreview | undefined
+    const doctor = model.doctorReport as HostDoctorReport | undefined
+
+    const anyHostConnected = hosts.some((host) => host.reachability === "connected")
+    const headerWorking = model.loadingInbox || model.pairingBusy || model.sendingPrompt
+
+    const filteredLive =
+      model.selectedHostFilter === "all"
+        ? liveSessions
+        : liveSessions.filter((s) => s.hostId === model.selectedHostFilter)
+    const filteredCatalog =
+      model.selectedHostFilter === "all"
+        ? catalogSessions
+        : catalogSessions.filter((s) => s.hostId === model.selectedHostFilter)
+
+    const needsInputRows = filteredLive.filter(
+      (s) => s.status === "waiting_approval" || s.pendingApprovals.length > 0
+    )
+
+    const queuedOutboxItems =
+      model.activeSelectionKind === "live" && model.activeHostId && model.activeSessionId
+        ? outboxQueue.listForSession(model.activeHostId, model.activeSessionId)
+        : []
+
+    const renderInbox = () =>
+      h.section
+        .class("pm-pane")
+        .attrs({ "data-testid": "inbox-pane" })
+        .children(
+          hosts.length > 0
+            ? h.div.class("pm-actions-row").children(
+                Button(h, {
+                  size: "sm",
+                  variant: "solid",
+                  loading: model.loadingInbox,
+                  onClick: MobileMsg.NewSessionRequested(),
+                  attrs: { "data-testid": "new-thread-btn" },
+                  children: "New thread"
+                }),
+                Button(h, {
+                  size: "sm",
+                  variant: "ghost",
+                  disabled: model.loadingInbox,
+                  onClick: MobileMsg.RefreshInboxRequested(),
+                  attrs: { "data-testid": "refresh-inbox-btn" },
+                  children: "Refresh"
+                }),
+                ...(hosts.length > 1
+                  ? [
+                      Button(h, {
+                        key: "filter-all",
+                        size: "sm",
+                        variant: "ghost",
+                        selected: model.selectedHostFilter === "all",
+                        onClick: MobileMsg.SelectHostFilter({ hostId: "all" }),
+                        children: "All"
+                      }),
+                      ...hosts.map((host) =>
+                        Button(h, {
+                          key: `filter-${host.hostId}`,
+                          size: "sm",
+                          variant: "ghost",
+                          selected: model.selectedHostFilter === host.hostId,
+                          onClick: MobileMsg.SelectHostFilter({ hostId: host.hostId }),
+                          children: host.displayName.split(" ").slice(0, 2).join(" ")
+                        })
+                      )
+                    ]
+                  : [])
+              )
+            : null,
+          hosts.length === 0
+            ? InspectorCard(h, {
+                name: "No paired hosts",
+                ring: { state: "idle", size: 12 },
+                bullets: ["Direct LAN link", "Blind TLS tunnel", "Local harness sync"],
+                summary: "Run psi pair on your computer to connect.",
+                action: {
+                  label: "Pair host",
+                  onPress: MobileMsg.SelectTab({ tab: "hosts" }),
+                  testId: "empty-pair-host-btn"
+                },
+                className: "pm-card-full",
+                testId: "empty-hosts-card"
+              })
+            : null,
+          needsInputRows.length > 0
+            ? h.div.children(
+                h.h2.class("pm-section-heading").children("Needs input"),
+                RowList(h, {
+                  label: "Needs input",
+                  dividers: true,
+                  testId: "needs-input-list",
+                  children: needsInputRows.map((s) =>
+                    Row(h, {
+                      key: `attn-${s.hostId}-${s.sessionId}`,
+                      size: "settings",
+                      ring: { state: "semantic", tone: "warn", size: 10 },
+                      pair: {
+                        primary: s.title,
+                        muted: s.pendingApprovals[0]?.toolName ?? s.hostName
+                      },
+                      onSelect: MobileMsg.OpenLiveSession({
+                        hostId: s.hostId,
+                        sessionId: s.sessionId
+                      }),
+                      mainTestId: `open-attn-${s.sessionId}`
+                    })
+                  )
+                })
+              )
+            : null,
+          hosts.length > 0
+            ? h.div.children(
+                h.h2.class("pm-section-heading").children("Live threads"),
+                filteredLive.length > 0
+                  ? RowList(h, {
+                      label: "Live threads",
+                      dividers: true,
+                      testId: "live-sessions-list",
+                      children: filteredLive.map((s) =>
+                        Row(h, {
+                          key: `live-${s.hostId}-${s.sessionId}`,
+                          size: "settings",
+                          ring:
+                            s.status === "running"
+                              ? { state: "working", size: 10 }
+                              : s.status === "waiting_approval"
+                                ? { state: "semantic", tone: "warn", size: 10 }
+                                : s.status === "error"
+                                  ? { state: "semantic", tone: "alert", size: 10 }
+                                  : { state: "semantic", tone: "ok", size: 10 },
+                          pair: { primary: s.title, muted: s.hostName },
+                          onSelect: MobileMsg.OpenLiveSession({
+                            hostId: s.hostId,
+                            sessionId: s.sessionId
+                          }),
+                          mainTestId: `open-live-${s.sessionId}`
+                        })
+                      )
+                    })
+                  : RowList(h, {
+                      label: "Empty live threads",
+                      children: [
+                        Row(h, {
+                          key: "no-live",
+                          size: "settings",
+                          ring: { state: "idle", size: 10 },
+                          pair: { primary: "No active threads", muted: "Ready" }
+                        })
+                      ]
+                    })
+              )
+            : null,
+          filteredCatalog.length > 0
+            ? h.div.children(
+                h.h2.class("pm-section-heading").children("Local harnesses"),
+                RowList(h, {
+                  label: "Local harnesses",
+                  dividers: true,
+                  testId: "catalog-sessions-list",
+                  children: filteredCatalog.map((c) =>
+                    Row(h, {
+                      key: `cat-${c.hostId}-${c.catalogId}`,
+                      size: "settings",
+                      ring: { state: "semantic", tone: "info", size: 10 },
+                      pair: { primary: c.title, muted: formatHarnessLabel(c.harness) },
+                      onSelect: MobileMsg.OpenCatalogSession({
+                        hostId: c.hostId,
+                        catalogId: c.catalogId
+                      }),
+                      mainTestId: `open-catalog-${c.catalogId}`
+                    })
+                  )
+                })
+              )
+            : null
+        )
+
+    const renderThread = () =>
+      h.section
+        .class("pm-thread-layout")
+        .attrs({ "data-testid": "thread-pane" })
+        .children(
+          h.div.class("pm-thread-bar").children(
+            h.div.class("pm-thread-meta").children(
+              RingGlyph(h, {
+                state:
+                  model.activeStatus === "running"
+                    ? "working"
+                    : model.activeStatus === "waiting_approval"
+                      ? "semantic"
+                      : model.activeSelectionKind === "none"
+                        ? "idle"
+                        : "semantic",
+                tone:
+                  model.activeStatus === "waiting_approval"
+                    ? "warn"
+                    : model.activeStatus === "error"
+                      ? "alert"
+                      : "ok",
+                size: 10,
+                decorative: true
+              }),
+              InlinePair(h, {
+                primary: model.activeTitle,
+                muted: model.activeSubtitle
+              })
+            ),
+            model.activeSelectionKind === "catalog"
+              ? Button(h, {
+                  size: "sm",
+                  variant: "solid",
+                  loading: model.continuingCatalog,
+                  onClick: MobileMsg.ContinueCatalogRequested({ prompt: undefined }),
+                  attrs: { "data-testid": "continue-catalog-btn" },
+                  children: "Continue here"
+                })
+              : model.activeStatus === "running"
+                ? Button(h, {
+                    size: "sm",
+                    variant: "ghost",
+                    onClick: MobileMsg.AbortTurnRequested(),
+                    attrs: { "data-testid": "stop-turn-btn" },
+                    children: "Stop"
+                  })
+                : Button(h, {
+                    size: "sm",
+                    variant: "ghost",
+                    onClick: MobileMsg.NewSessionRequested(),
+                    attrs: { "data-testid": "thread-new-btn" },
+                    children: "New thread"
+                  })
+          ),
+          h.div
+            .id("pm-thread-scroll")
+            .class("pm-thread-scroll")
+            .attrs({ "data-testid": "thread-scroll" })
+            .on("scroll", (ev) => {
+              const target =
+                typeof document !== "undefined"
+                  ? document.getElementById("pm-thread-scroll")
+                  : null
+              if (!target) return undefined
+              return MobileMsg.ThreadScrolled({
+                scrollTop: ev.top,
+                scrollHeight: target.scrollHeight,
+                clientHeight: target.clientHeight
+              })
+            })
+            .children(
+              ...activeApprovals.map((appr) =>
+                h.div
+                  .key(`appr-${appr.approvalID}`)
+                  .class("pm-surface-panel")
+                  .attrs({ "data-testid": `approval-card-${appr.approvalID}` })
+                  .children(
+                    h.div.class("pm-panel-head").children(
+                      InlinePair(h, {
+                        primary: appr.toolName,
+                        muted: appr.summary
+                      }),
+                      RingGlyph(h, {
+                        state: "semantic",
+                        tone: "warn",
+                        size: 10,
+                        decorative: true
+                      })
+                    ),
+                    CodeBlock(h, {
+                      language: "json",
+                      code: appr.rawArgs,
+                      showCopyButton: false,
+                      className: "pm-code"
+                    }),
+                    h.div.class("pm-actions-row").children(
+                      Button(h, {
+                        size: "sm",
+                        variant: "solid",
+                        onClick:
+                          model.activeHostId && model.activeSessionId
+                            ? MobileMsg.SettleApprovalRequested({
+                                hostId: model.activeHostId,
+                                sessionId: model.activeSessionId,
+                                approvalId: appr.approvalID,
+                                decision: "allow"
+                              })
+                            : undefined,
+                        attrs: { "data-testid": `approve-allow-${appr.approvalID}` },
+                        children: "Allow"
+                      }),
+                      Button(h, {
+                        size: "sm",
+                        variant: "ghost",
+                        onClick:
+                          model.activeHostId && model.activeSessionId
+                            ? MobileMsg.SettleApprovalRequested({
+                                hostId: model.activeHostId,
+                                sessionId: model.activeSessionId,
+                                approvalId: appr.approvalID,
+                                decision: "deny"
+                              })
+                            : undefined,
+                        attrs: { "data-testid": `approve-deny-${appr.approvalID}` },
+                        children: "Deny"
+                      })
+                    )
+                  )
+              ),
+              ...transcriptItems.map((item) => {
+                if (item.kind === "user") {
+                  return h.div
+                    .key(item.id)
+                    .class("pm-turn-user")
+                    .attrs({ "data-testid": "turn-user" })
+                    .children(
+                      RingGlyph(h, { state: "person", size: 10, decorative: true }),
+                      h.span(item.text)
+                    )
+                }
+                if (item.kind === "tool") {
+                  return h.div
+                    .key(item.id)
+                    .class("pm-tool-block")
+                    .attrs({ "data-testid": "turn-tool" })
+                    .children(
+                      h.div.class("pm-tool-head").children(
+                        RingGlyph(h, {
+                          state: item.toolStatus === "running" ? "working" : "semantic",
+                          tone: item.toolStatus === "error" ? "alert" : "ok",
+                          size: 10,
+                          decorative: true
+                        }),
+                        InlinePair(h, {
+                          primary: item.toolName ?? "Tool",
+                          muted: item.text
+                        })
+                      ),
+                      item.toolOutput
+                        ? CodeBlock(h, {
+                            language: "sh",
+                            code: item.toolOutput,
+                            showCopyButton: false,
+                            className: "pm-code"
+                          })
+                        : null
+                    )
+                }
+                if (item.kind === "error") {
+                  return h.div
+                    .key(item.id)
+                    .class("pm-status-line pm-status-alert")
+                    .children(item.text)
+                }
+                return h.div
+                  .key(item.id)
+                  .class("pm-turn-assistant")
+                  .attrs({ "data-testid": "turn-assistant" })
+                  .children(item.text)
+              }),
+              ...queuedOutboxItems.map((q) =>
+                h.div
+                  .key(`outbox-${q.clientMessageId}`)
+                  .class("pm-turn-user")
+                  .children(
+                    RingGlyph(h, { state: "working", size: 10, decorative: true }),
+                    InlinePair(h, {
+                      primary: q.prompt,
+                      muted: q.status === "failed" ? "Retry needed" : "Queued"
+                    })
+                  )
+              ),
+              transcriptItems.length === 0 && queuedOutboxItems.length === 0
+                ? h.div.class("pm-status-line").children(
+                    RingGlyph(h, { state: "idle", size: 10, decorative: true }),
+                    h.span(hosts.length === 0 ? "Pair a computer first." : "Ready for your prompt.")
+                  )
+                : null
+            ),
+          h.div.class("pm-composer-dock").children(
+            !model.followingTail
+              ? h.div.class("pm-actions-row").children(
+                  Button(h, {
+                    size: "sm",
+                    variant: "ghost",
+                    onClick: MobileMsg.JumpToLatestRequested(),
+                    attrs: { "data-testid": "jump-latest-btn" },
+                    children: "Latest"
+                  })
+                )
+              : null,
+            h.div.class("pm-composer-shell").children(
+              h.textarea
+                .id("pm-composer-input")
+                .class("pm-composer-textarea")
+                .attrs({
+                  rows: "1",
+                  placeholder: "Ask anything",
+                  "aria-label": "Prompt",
+                  "data-testid": "composer-input"
+                })
+                .on(
+                  "keydown",
+                  (ev) =>
+                    ev.key === "Enter" && !ev.shift && !ev.composing
+                      ? MobileMsg.SubmitComposerRequested()
+                      : undefined,
+                  { preventDefault: true }
+                ),
+              Button(h, {
+                size: "sm",
+                variant:
+                  activeApprovals.length > 0 || model.activeSelectionKind === "catalog"
+                    ? "ghost"
+                    : "solid",
+                loading: model.sendingPrompt,
+                disabled: hosts.length === 0,
+                onClick: MobileMsg.SubmitComposerRequested(),
+                attrs: { "data-testid": "composer-send-btn" },
+                children: "Send"
+              })
+            )
+          )
+        )
+
+    const inspectedHost =
+      hosts.find((host) => host.hostId === model.inspectedHostId) ?? hosts[0]
+
+    const renderHosts = () =>
+      h.section
+        .class("pm-pane")
+        .attrs({ "data-testid": "hosts-pane" })
+        .children(
+          pendingPreview !== undefined
+            ? h.div
+                .class("pm-surface-panel")
+                .attrs({ "data-testid": "pair-confirm-card" })
+                .children(
+                  h.div.class("pm-panel-head").children(
+                    h.h2.class("pm-panel-title").children("Confirm host"),
+                    RingGlyph(h, { state: "semantic", tone: "warn", size: 10, decorative: true })
+                  ),
+                  RowList(h, {
+                    label: "Pair details",
+                    dividers: true,
+                    children: [
+                      Row(h, {
+                        key: "p-name",
+                        size: "settings",
+                        pair: { primary: "Host", muted: pendingPreview.sanitizedName }
+                      }),
+                      Row(h, {
+                        key: "p-auth",
+                        size: "settings",
+                        pair: { primary: "Address", muted: pendingPreview.authority }
+                      }),
+                      ...(pendingPreview.confirmationCode
+                        ? [
+                            Row(h, {
+                              key: "p-code",
+                              size: "settings",
+                              pair: {
+                                primary: "Verify code",
+                                muted: pendingPreview.confirmationCode
+                              }
+                            })
+                          ]
+                        : []),
+                      Row(h, {
+                        key: "p-routes",
+                        size: "settings",
+                        pair: {
+                          primary: "Routes",
+                          muted: `${pendingPreview.candidateUrls.length} ready`
+                        }
+                      })
+                    ]
+                  }),
+                  CodeBlock(h, {
+                    language: "sh",
+                    code: pendingPreview.redeemUrl,
+                    showCopyButton: false,
+                    className: "pm-code"
+                  }),
+                  h.div.class("pm-actions-row").children(
+                    Button(h, {
+                      size: "md",
+                      variant: "solid",
+                      loading: model.pairingBusy,
+                      onClick: MobileMsg.ConfirmPairRequested(),
+                      attrs: { "data-testid": "confirm-pair-btn" },
+                      children: "Pair host"
+                    }),
+                    Button(h, {
+                      size: "md",
+                      variant: "ghost",
+                      disabled: model.pairingBusy,
+                      onClick: MobileMsg.PairPreviewCanceled(),
+                      attrs: { "data-testid": "cancel-pair-btn" },
+                      children: "Cancel"
+                    })
+                  )
+                )
+            : null,
+          h.div
+            .class("pm-pair-bar")
+            .attrs({ "data-testid": "pair-form" })
+            .children(
+              h.input
+                .id("pm-pair-input")
+                .class("pm-pair-input")
+                .attrs({
+                  type: "url",
+                  placeholder: "Paste pair link",
+                  "aria-label": "Pair link",
+                  "data-testid": "pair-uri-input"
+                })
+                .on("keydown", (ev) =>
+                  ev.key === "Enter" ? MobileMsg.PairUriSubmitted() : undefined
+                ),
+              h.div.class("pm-actions-row").children(
+                Button(h, {
+                  size: "md",
+                  variant: pendingPreview !== undefined ? "ghost" : "solid",
+                  loading: model.pairingBusy && pendingPreview === undefined,
+                  onClick: MobileMsg.PairUriSubmitted(),
+                  attrs: { "data-testid": "preview-pair-btn" },
+                  children: "Preview"
+                }),
+                Button(h, {
+                  size: "md",
+                  variant: "ghost",
+                  disabled: model.pairingBusy,
+                  onClick: MobileMsg.ScanQrRequested(),
+                  attrs: { "data-testid": "scan-qr-btn" },
+                  children: "Scan QR"
+                })
+              )
+            ),
+          hosts.length > 0
+            ? h.div.children(
+                h.h2.class("pm-section-heading").children("Paired computers"),
+                RowList(h, {
+                  label: "Paired computers",
+                  dividers: true,
+                  testId: "paired-hosts-list",
+                  children: hosts.map((host) =>
+                    Row(h, {
+                      key: `host-${host.hostId}`,
+                      size: "settings",
+                      selected: inspectedHost?.hostId === host.hostId,
+                      ring:
+                        host.reachability === "connected"
+                          ? { state: "semantic", tone: "ok", size: 10 }
+                          : host.reachability === "reconnecting"
+                            ? { state: "working", size: 10 }
+                            : { state: "semantic", tone: "alert", size: 10 },
+                      pair: {
+                        primary: host.displayName,
+                        muted: formatHostRouteSummary(host)
+                      },
+                      subtitle: host.authority,
+                      onSelect: MobileMsg.InspectHost({ hostId: host.hostId }),
+                      mainTestId: `select-host-${host.hostId}`
+                    })
+                  )
+                })
+              )
+            : null,
+          inspectedHost !== undefined
+            ? h.div
+                .class("pm-surface-panel")
+                .attrs({ "data-testid": "host-inspector" })
+                .children(
+                  InlinePair(h, {
+                    primary: inspectedHost.displayName,
+                    muted: formatHostRouteSummary(inspectedHost)
+                  }),
+                  h.div.class("pm-actions-row").children(
+                    Button(h, {
+                      size: "sm",
+                      variant: "ghost",
+                      onClick: MobileMsg.RaceHostsRequested({ hostId: inspectedHost.hostId }),
+                      attrs: { "data-testid": "race-host-btn" },
+                      children: "Race routes"
+                    }),
+                    Button(h, {
+                      size: "sm",
+                      variant: "ghost",
+                      onClick: MobileMsg.DiagnoseHostRequested({ hostId: inspectedHost.hostId }),
+                      attrs: { "data-testid": "diagnose-host-btn" },
+                      children: "Diagnose"
+                    }),
+                    Button(h, {
+                      size: "sm",
+                      variant: "ghost",
+                      onClick: MobileMsg.RemoveHostRequested({ hostId: inspectedHost.hostId }),
+                      attrs: { "data-testid": "remove-host-btn" },
+                      children: "Remove"
+                    })
+                  ),
+                  doctor && doctor.hostId === inspectedHost.hostId
+                    ? RowList(h, {
+                        label: "Doctor report",
+                        dividers: true,
+                        testId: "doctor-report-rows",
+                        children: [
+                          Row(h, {
+                            key: "doc-net",
+                            size: "settings",
+                            pair: { primary: "Network", muted: doctor.networkType }
+                          }),
+                          Row(h, {
+                            key: "doc-vpn",
+                            size: "settings",
+                            pair: { primary: "VPN", muted: doctor.vpnActive ? "Active" : "None" }
+                          }),
+                          ...doctor.probes.map((probe, idx) =>
+                            Row(h, {
+                              key: `probe-${idx}`,
+                              size: "settings",
+                              ring:
+                                probe.status === "ok"
+                                  ? { state: "semantic", tone: "ok", size: 10 }
+                                  : { state: "semantic", tone: "alert", size: 10 },
+                              pair: {
+                                primary: formatRouteKind(probe.kind),
+                                muted:
+                                  probe.rttMs !== undefined
+                                    ? `${probe.rttMs}ms`
+                                    : probe.status
+                              },
+                              subtitle: probe.detail
+                            })
+                          )
+                        ]
+                      })
+                    : null
+                )
+            : null,
+          Advanced(h, {
+            open: model.advancedOpen,
+            onOpenChange: (open) => MobileMsg.ToggleAdvanced({ open }),
+            testId: "runtime-advanced",
+            children: h.div.class("pm-pair-bar").children(
+              RowList(h, {
+                label: "Runtime",
+                dividers: true,
+                testId: "runtime-rows",
+                children: [
+                  Row(h, {
+                    key: "host",
+                    size: "settings",
+                    ring: { state: "active", size: 10 },
+                    pair: { primary: "Host", muted: model.hostLabel }
+                  }),
+                  Row(h, {
+                    key: "fonts",
+                    size: "settings",
+                    ring: { state: "idle", settled: model.fontsReady, size: 10 },
+                    pair: {
+                      primary: "Typefaces",
+                      muted: model.fontsReady ? "Psionic Sans + Mono" : "Loading"
+                    }
+                  }),
+                  Row(h, {
+                    key: "seq",
+                    size: "settings",
+                    ring: {
+                      state: model.pinging ? "working" : "idle",
+                      settled: model.pingSeq > 0,
+                      size: 10
+                    },
+                    pair: {
+                      primary: "Coax sequence",
+                      muted: String(model.pingSeq),
+                      mutedTestId: "coax-seq-value"
+                    },
+                    testId: "coax-seq-row"
+                  })
+                ]
+              }),
+              Button(h, {
+                size: "sm",
+                variant: "ghost",
+                loading: model.pinging,
+                onClick: MobileMsg.PingRequested(),
+                attrs: { "data-testid": "ping-coax-btn" },
+                children: "Ping Coax"
+              })
+            )
+          })
+        )
 
     return h.main
       .class("pm-shell")
       .attrs({ "data-testid": "psionic-mobile-root" })
       .children(
-        h.header.class("pm-header").children(
-          h.div
-            .class("pm-brand")
-            .children(
-              RingGlyph(h, { state: "mark", size: 14, testId: "brand-mark" }),
-              h.h1.class("pm-title").children("Psionic Code")
-            ),
-          RingGlyph(h, {
-            state: model.interactiveMarked ? "semantic" : "working",
-            tone: "ok",
-            size: 10,
-            label: model.interactiveMarked ? "Connected" : "Working",
-            testId: "status-ring"
-          })
-        ),
-        InspectorCard(h, {
-          name: "Hello world",
-          ring: {
-            state: model.pinging ? "working" : "semantic",
-            tone: "ok",
-            size: 12
-          },
-          bullets: ["Psionic Sans chrome", "Psionic Mono code", "Darklit void ground"],
-          summary: "Effect UI over Coax C11 bridge.",
-          action: {
-            label: "Ping Coax",
-            onPress: MobileMsg.PingRequested(),
-            disabled: model.pinging,
-            testId: "ping-coax-btn"
-          },
-          className: "pm-card-full",
-          testId: "hello-card"
-        }),
-        RowList(h, {
-          label: "Runtime",
-          dividers: true,
-          testId: "runtime-rows",
-          children: [
-            Row(h, {
-              key: "host",
-              size: "settings",
-              ring: { state: "active", size: 10 },
-              pair: { primary: "Host", muted: model.hostLabel }
-            }),
-            Row(h, {
-              key: "fonts",
-              size: "settings",
-              ring: { state: "idle", settled: model.fontsReady, size: 10 },
-              pair: {
-                primary: "Typefaces",
-                muted: model.fontsReady ? "Psionic Sans + Mono" : "Loading"
-              }
-            }),
-            Row(h, {
-              key: "seq",
-              size: "settings",
-              ring: {
-                state: model.pinging ? "working" : "idle",
-                settled: model.pingSeq > 0,
-                size: 10
-              },
-              pair: {
-                primary: "Coax sequence",
-                muted: String(model.pingSeq),
-                mutedTestId: "coax-seq-value"
-              },
-              testId: "coax-seq-row"
+        h.div.class("pm-top-chrome").children(
+          h.header.class("pm-header").children(
+            h.div
+              .class("pm-brand")
+              .children(
+                RingGlyph(h, { state: "mark", size: 14, testId: "brand-mark" }),
+                h.h1.class("pm-title").children("Psionic Code")
+              ),
+            RingGlyph(h, {
+              state: headerWorking ? "working" : anyHostConnected ? "semantic" : "idle",
+              tone: anyHostConnected ? "ok" : undefined,
+              size: 10,
+              label: headerWorking ? "Working" : anyHostConnected ? "Connected" : "Idle",
+              testId: "status-ring"
             })
-          ]
-        }),
-        CodeBlock(h, {
-          language: "sh",
-          code: codeSample,
-          showCopyButton: false,
-          className: "pm-code",
-          testId: "hello-codeblock"
-        })
+          ),
+          h.div.class("pm-nav-row").children(
+            WordSwitcher(h, {
+              label: "Surface",
+              words: [
+                { value: "inbox", word: "Inbox" },
+                { value: "thread", word: "Thread" },
+                { value: "hosts", word: "Hosts" }
+              ],
+              value: model.activeTab,
+              onSelect: (tab) => MobileMsg.SelectTab({ tab }),
+              testId: "mobile-nav"
+            })
+          ),
+          model.errorNotice
+            ? h.div
+                .class("pm-status-line pm-status-alert")
+                .attrs({ "data-testid": "error-banner" })
+                .children(model.errorNotice)
+            : model.statusNotice
+              ? h.div
+                  .class("pm-status-line")
+                  .attrs({ "data-testid": "status-banner" })
+                  .children(model.statusNotice)
+              : null
+        ),
+        model.activeTab === "inbox"
+          ? renderInbox()
+          : model.activeTab === "thread"
+            ? renderThread()
+            : renderHosts()
       )
   }
 })

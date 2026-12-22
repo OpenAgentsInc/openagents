@@ -1,16 +1,35 @@
 import {
+  type CandidateRouteKind,
+  type CandidateRouteUrl,
+  type DoctorCheckProbe,
+  type HostDoctorReport,
   type MobileBridgeRpcMethod,
   type MobileBridgeRpcParams,
   type MobileBridgeRpcResult,
   type MobileInitSnapshot,
-  PSIONIC_MOBILE_BRIDGE_SCHEMA_V1
+  type MobileNetworkChangeEvent,
+  type MobileSseFrameEvent,
+  type PairedHostSummary,
+  type PendingPairPreview,
+  PSIONIC_MOBILE_BRIDGE_SCHEMA_V1,
+  PSIONIC_MOBILE_RPC_METHODS
 } from "@openagentsinc/shared/mobile-bridge.ts"
 
-export type {
-  MobileBridgeRpcMethod,
-  MobileBridgeRpcParams,
-  MobileBridgeRpcResult,
-  MobileInitSnapshot
+export {
+  PSIONIC_MOBILE_BRIDGE_SCHEMA_V1,
+  PSIONIC_MOBILE_RPC_METHODS,
+  type CandidateRouteKind,
+  type CandidateRouteUrl,
+  type DoctorCheckProbe,
+  type HostDoctorReport,
+  type MobileBridgeRpcMethod,
+  type MobileBridgeRpcParams,
+  type MobileBridgeRpcResult,
+  type MobileInitSnapshot,
+  type MobileNetworkChangeEvent,
+  type MobileSseFrameEvent,
+  type PairedHostSummary,
+  type PendingPairPreview
 }
 
 interface BridgeReplyEnvelope {
@@ -23,6 +42,9 @@ interface BridgeReplyEnvelope {
 interface PsionicMobileWindow extends Window {
   __PSIONIC_MOBILE_INIT__?: Partial<MobileInitSnapshot>
   __psionicMobileRecv?: (payload: BridgeReplyEnvelope) => void
+  __psionicMobileSseFrame?: (payload: MobileSseFrameEvent) => void
+  __psionicMobileNetworkChanged?: (payload: MobileNetworkChangeEvent) => void
+  __psionicMobileOpenPairUri?: (payload: { readonly uri?: string }) => void
   webkit?: {
     readonly messageHandlers?: {
       readonly psionicMobile?: {
@@ -41,8 +63,137 @@ const pendingCalls = new Map<
   }
 >()
 
+const sseListeners = new Set<(frame: MobileSseFrameEvent) => void>()
+const networkListeners = new Set<(event: MobileNetworkChangeEvent) => void>()
+const pairUriListeners = new Set<(uri: string) => void>()
+
 let nextCallCounter = 0
 let receiverInstalled = false
+
+// Browser/Vitest dev-mode fallback state (never used inside native WKWebView Keychain).
+interface BrowserFallbackHostRecord extends PairedHostSummary {
+  readonly token: string
+}
+
+const DEV_STORAGE_KEY = "oa_mobile_dev_hosts"
+const browserFallbackStreams = new Map<string, AbortController>()
+
+function loadBrowserFallbackHosts(): Array<BrowserFallbackHostRecord> {
+  if (typeof localStorage === "undefined") return []
+  try {
+    const raw = localStorage.getItem(DEV_STORAGE_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw) as unknown
+    return Array.isArray(parsed) ? (parsed as Array<BrowserFallbackHostRecord>) : []
+  } catch {
+    return []
+  }
+}
+
+function saveBrowserFallbackHosts(hosts: ReadonlyArray<BrowserFallbackHostRecord>): void {
+  if (typeof localStorage === "undefined") return
+  try {
+    localStorage.setItem(DEV_STORAGE_KEY, JSON.stringify(hosts))
+  } catch {
+    // ignore storage quota errors in ephemeral browser contexts
+  }
+}
+
+function stripBidiControls(raw: string): string {
+  let out = ""
+  for (const ch of raw) {
+    const cp = ch.codePointAt(0) ?? 0
+    if (cp < 32 || (cp >= 0x7f && cp <= 0x9f)) continue
+    if (cp === 0x061c || cp === 0x200e || cp === 0x200f) continue
+    if ((cp >= 0x202a && cp <= 0x202e) || (cp >= 0x2066 && cp <= 0x2069)) continue
+    out += ch
+  }
+  const trimmed = out.trim().slice(0, 64)
+  return trimmed.length > 0 ? trimmed : "Psionic Host"
+}
+
+function classifyCandidateUrl(rawUrl: string): CandidateRouteKind {
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase()
+    if (host.endsWith(".ts.net") || host.startsWith("100.")) return "tailscale"
+    if (host.includes(".tunnel.") || host.endsWith(".opentunnel.xyz")) return "blind_tunnel"
+    if (
+      host === "localhost" ||
+      host === "127.0.0.1" ||
+      host.endsWith(".local") ||
+      host.startsWith("192.168.") ||
+      host.startsWith("10.")
+    ) {
+      return "lan"
+    }
+    return "custom"
+  } catch {
+    return "custom"
+  }
+}
+
+export function parsePairInputClient(rawInput: string): PendingPairPreview {
+  const trimmed = rawInput.trim()
+  if (!trimmed) {
+    throw new Error("Enter a pairing link or URL")
+  }
+  const parsed = new URL(trimmed)
+  const scheme = parsed.protocol.replace(":", "").toLowerCase()
+  if (scheme === "psioniccode" || scheme === "openagents") {
+    const code =
+      (parsed.searchParams.get("c") ?? parsed.searchParams.get("code"))?.trim() ?? ""
+    const rawUrls = [
+      ...parsed.searchParams.getAll("u"),
+      ...parsed.searchParams.getAll("url"),
+      ...parsed.searchParams.getAll("relay"),
+      ...(parsed.searchParams.get("urls")?.split(",") ?? [])
+    ]
+      .map((u) => u.trim().replace(/\/+$/, ""))
+      .filter((u) => u.startsWith("http://") || u.startsWith("https://"))
+    if (!code || rawUrls.length === 0) {
+      throw new Error("Pairing link is missing code or host URL")
+    }
+    const primary = new URL(rawUrls[0]!)
+    const candidates: Array<CandidateRouteUrl> = rawUrls.map((url) => ({
+      kind: classifyCandidateUrl(url),
+      url
+    }))
+    return {
+      rawInput: trimmed,
+      authority: primary.host,
+      sanitizedName: stripBidiControls(
+        parsed.searchParams.get("n") ?? parsed.searchParams.get("name") ?? primary.hostname
+      ),
+      code,
+      confirmationCode:
+        parsed.searchParams.get("cc") ?? parsed.searchParams.get("confirm") ?? undefined,
+      candidateUrls: candidates,
+      redeemUrl: rawUrls[0]!
+    }
+  }
+  if (scheme === "http" || scheme === "https") {
+    const origin = `${parsed.protocol}//${parsed.host}`
+    let code = parsed.searchParams.get("code")?.trim() ?? ""
+    if (!code && parsed.pathname.startsWith("/auth/connect/")) {
+      code = decodeURIComponent(parsed.pathname.slice("/auth/connect/".length)).trim()
+    }
+    if (!code && parsed.hash.startsWith("#pair=")) {
+      code = decodeURIComponent(parsed.hash.slice("#pair=".length)).trim()
+    }
+    if (!code) {
+      throw new Error("Pairing URL does not contain a pairing code")
+    }
+    return {
+      rawInput: trimmed,
+      authority: parsed.host,
+      sanitizedName: stripBidiControls(parsed.hostname),
+      code,
+      candidateUrls: [{ kind: classifyCandidateUrl(origin), url: origin }],
+      redeemUrl: origin
+    }
+  }
+  throw new Error(`Unsupported pairing scheme: ${scheme}`)
+}
 
 const ensureReceiverInstalled = (): void => {
   if (receiverInstalled || typeof window === "undefined") return
@@ -58,7 +209,46 @@ const ensureReceiverInstalled = (): void => {
       entry.reject(new Error(payload.error ?? "Native bridge call failed"))
     }
   }
+  w.__psionicMobileSseFrame = (frame: MobileSseFrameEvent) => {
+    for (const fn of sseListeners) fn(frame)
+  }
+  w.__psionicMobileNetworkChanged = (ev: MobileNetworkChangeEvent) => {
+    for (const fn of networkListeners) fn(ev)
+  }
+  w.__psionicMobileOpenPairUri = (payload: { readonly uri?: string }) => {
+    const uri = payload?.uri?.trim()
+    if (!uri) return
+    for (const fn of pairUriListeners) fn(uri)
+  }
   receiverInstalled = true
+}
+
+export const subscribeMobileSseFrames = (
+  listener: (frame: MobileSseFrameEvent) => void
+): (() => void) => {
+  ensureReceiverInstalled()
+  sseListeners.add(listener)
+  return () => {
+    sseListeners.delete(listener)
+  }
+}
+
+export const subscribeMobileNetworkChanges = (
+  listener: (event: MobileNetworkChangeEvent) => void
+): (() => void) => {
+  ensureReceiverInstalled()
+  networkListeners.add(listener)
+  return () => {
+    networkListeners.delete(listener)
+  }
+}
+
+export const subscribeIncomingPairUris = (listener: (uri: string) => void): (() => void) => {
+  ensureReceiverInstalled()
+  pairUriListeners.add(listener)
+  return () => {
+    pairUriListeners.delete(listener)
+  }
 }
 
 export const readMobileInitSnapshot = (): MobileInitSnapshot => {
@@ -70,18 +260,26 @@ export const readMobileInitSnapshot = (): MobileInitSnapshot => {
     typeof window !== "undefined" &&
     typeof (window as PsionicMobileWindow).webkit?.messageHandlers?.psionicMobile?.postMessage ===
       "function"
+  const hashPair =
+    typeof window !== "undefined" && window.location.hash.startsWith("#pair=")
+      ? `${window.location.origin}/auth/connect/${window.location.hash.slice("#pair=".length)}`
+      : undefined
   return {
     schema: PSIONIC_MOBILE_BRIDGE_SCHEMA_V1,
     os: raw?.os === "ios" || hasIosHandler ? "ios" : raw?.os === "android" ? "android" : "web",
     appVersion: typeof raw?.appVersion === "string" ? raw.appVersion : "0.6.0",
-    buildNumber: typeof raw?.buildNumber === "string" ? raw.buildNumber : "1",
+    buildNumber: typeof raw?.buildNumber === "string" ? raw.buildNumber : "2",
     delivery:
       raw?.delivery === "embedded" || raw?.delivery === "hmr"
         ? raw.delivery
         : hasIosHandler
           ? "embedded"
           : "browser",
-    initialSeq: typeof raw?.initialSeq === "number" ? raw.initialSeq : 1
+    initialSeq: typeof raw?.initialSeq === "number" ? raw.initialSeq : 1,
+    pendingPairUri:
+      typeof raw?.pendingPairUri === "string" && raw.pendingPairUri.trim().length > 0
+        ? raw.pendingPairUri.trim()
+        : hashPair
   }
 }
 
@@ -92,40 +290,360 @@ export const isNativeIosBridgeAvailable = (): boolean =>
 
 const parseBridgeRpcResult = (raw: unknown): MobileBridgeRpcResult => {
   if (typeof raw !== "object" || raw === null) return {}
-  const ok = "ok" in raw && typeof raw.ok === "boolean" ? raw.ok : undefined
-  const seq = "seq" in raw && typeof raw.seq === "number" ? raw.seq : undefined
-  const source = "source" in raw && typeof raw.source === "string" ? raw.source : undefined
-  return { ok, seq, source }
+  const r = raw as Record<string, unknown>
+  return {
+    ok: typeof r["ok"] === "boolean" ? r["ok"] : undefined,
+    seq: typeof r["seq"] === "number" ? r["seq"] : undefined,
+    source: typeof r["source"] === "string" ? r["source"] : undefined,
+    hosts: Array.isArray(r["hosts"]) ? (r["hosts"] as ReadonlyArray<PairedHostSummary>) : undefined,
+    preview:
+      typeof r["preview"] === "object" && r["preview"] !== null
+        ? (r["preview"] as PendingPairPreview)
+        : undefined,
+    host:
+      typeof r["host"] === "object" && r["host"] !== null
+        ? (r["host"] as PairedHostSummary)
+        : undefined,
+    doctor:
+      typeof r["doctor"] === "object" && r["doctor"] !== null
+        ? (r["doctor"] as HostDoctorReport)
+        : undefined,
+    qrUri: typeof r["qrUri"] === "string" ? r["qrUri"] : undefined,
+    status: typeof r["status"] === "number" ? r["status"] : undefined,
+    body: typeof r["body"] === "string" ? r["body"] : undefined,
+    streamId: typeof r["streamId"] === "string" ? r["streamId"] : undefined
+  }
+}
+
+async function runBrowserBridgeFallback(
+  method: MobileBridgeRpcMethod,
+  params: MobileBridgeRpcParams
+): Promise<MobileBridgeRpcResult> {
+  switch (method) {
+    case "boot.getInitSnapshot": {
+      const snap = readMobileInitSnapshot()
+      return { ok: true, seq: snap.initialSeq, source: snap.delivery }
+    }
+    case "boot.markInteractive":
+    case "device.haptic":
+      return { ok: true }
+    case "core.ping": {
+      const seq = typeof params.seq === "number" ? params.seq : 0
+      const nextSeq = seq >= 0 && seq < 1_000_000 ? seq + 1 : -1
+      return { seq: nextSeq, source: "ts-dev-fallback" }
+    }
+    case "hosts.list": {
+      const hosts = loadBrowserFallbackHosts().map(({ token: _t, ...summary }) => summary)
+      return { hosts }
+    }
+    case "hosts.previewPair": {
+      const preview = parsePairInputClient(params.rawInput ?? "")
+      try {
+        const res = await fetch(
+          `${preview.redeemUrl}/auth/connect/${encodeURIComponent(preview.code)}`,
+          {
+            method: "GET",
+            headers: {
+              Accept: "application/json",
+              "X-Psionic-Redeem": "1"
+            }
+          }
+        )
+        if (res.ok) {
+          const json = (await res.json()) as Record<string, unknown>
+          return {
+            preview: {
+              ...preview,
+              sanitizedName:
+                typeof json["hostName"] === "string"
+                  ? stripBidiControls(json["hostName"])
+                  : preview.sanitizedName,
+              confirmationCode:
+                typeof json["confirmationCode"] === "string"
+                  ? json["confirmationCode"]
+                  : preview.confirmationCode
+            }
+          }
+        }
+      } catch {
+        // Return local parsed preview if offline preflight fails
+      }
+      return { preview }
+    }
+    case "hosts.redeemPair": {
+      const preview = parsePairInputClient(params.rawInput ?? "")
+      const res = await fetch(`${preview.redeemUrl}/api/pair/redeem`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({
+          code: preview.code,
+          deviceName: params.deviceName ?? "Psionic Mobile Web"
+        })
+      })
+      const text = await res.text()
+      if (!res.ok) {
+        throw new Error(`Pair redeem failed (${res.status}): ${text}`)
+      }
+      const json = JSON.parse(text) as Record<string, unknown>
+      const token =
+        typeof json["sessionToken"] === "string"
+          ? json["sessionToken"]
+          : typeof json["token"] === "string"
+            ? json["token"]
+            : ""
+      if (!token) throw new Error("Missing sessionToken in redeem response")
+      const hostId =
+        typeof json["serverId"] === "string"
+          ? json["serverId"]
+          : typeof json["hostId"] === "string"
+            ? json["hostId"]
+            : preview.authority
+      const candidateUrls = Array.isArray(json["candidateUrls"])
+        ? (json["candidateUrls"] as ReadonlyArray<CandidateRouteUrl>)
+        : preview.candidateUrls
+      const record: BrowserFallbackHostRecord = {
+        hostId,
+        displayName: stripBidiControls(
+          typeof json["hostName"] === "string" ? json["hostName"] : preview.sanitizedName
+        ),
+        authority: preview.authority,
+        platform: typeof json["platform"] === "string" ? json["platform"] : "darwin",
+        version: typeof json["version"] === "string" ? json["version"] : "0.6.0",
+        deviceId: typeof json["deviceId"] === "string" ? json["deviceId"] : "dev_browser",
+        expiresAt: typeof json["expiresAt"] === "string" ? json["expiresAt"] : "",
+        candidateUrls,
+        activeUrl: preview.redeemUrl,
+        activeRouteKind: classifyCandidateUrl(preview.redeemUrl),
+        rttMs: 4,
+        reachability: "connected",
+        lastSeenAt: new Date().toISOString(),
+        token
+      }
+      const existing = loadBrowserFallbackHosts().filter((h) => h.hostId !== hostId)
+      existing.push(record)
+      saveBrowserFallbackHosts(existing)
+      const { token: _omit, ...summary } = record
+      return { host: summary }
+    }
+    case "hosts.remove": {
+      const remaining = loadBrowserFallbackHosts().filter((h) => h.hostId !== params.hostId)
+      saveBrowserFallbackHosts(remaining)
+      return {
+        ok: true,
+        hosts: remaining.map(({ token: _t, ...s }) => s)
+      }
+    }
+    case "hosts.race": {
+      const records = loadBrowserFallbackHosts()
+      const updated: Array<BrowserFallbackHostRecord> = []
+      for (const rec of records) {
+        if (params.hostId && rec.hostId !== params.hostId) {
+          updated.push(rec)
+          continue
+        }
+        let won: { url: string; kind: CandidateRouteKind; rttMs: number } | undefined
+        for (const cand of rec.candidateUrls) {
+          const started = Date.now()
+          try {
+            const res = await fetch(`${cand.url}/api/health`, {
+              headers: { Authorization: `Bearer ${rec.token}` }
+            })
+            if (res.ok) {
+              won = { url: cand.url, kind: cand.kind, rttMs: Math.max(1, Date.now() - started) }
+              break
+            }
+          } catch {
+            // next candidate
+          }
+        }
+        updated.push(
+          won
+            ? {
+                ...rec,
+                activeUrl: won.url,
+                activeRouteKind: won.kind,
+                rttMs: won.rttMs,
+                reachability: "connected",
+                lastSeenAt: new Date().toISOString()
+              }
+            : { ...rec, reachability: "offline" }
+        )
+      }
+      saveBrowserFallbackHosts(updated)
+      return { hosts: updated.map(({ token: _t, ...s }) => s) }
+    }
+    case "hosts.diagnose": {
+      const rec = loadBrowserFallbackHosts().find((h) => h.hostId === params.hostId)
+      if (!rec) throw new Error("Host not found")
+      const probes: Array<DoctorCheckProbe> = []
+      for (const cand of rec.candidateUrls) {
+        const started = Date.now()
+        try {
+          const res = await fetch(`${cand.url}/api/health`, {
+            headers: { Authorization: `Bearer ${rec.token}` }
+          })
+          probes.push({
+            url: cand.url,
+            kind: cand.kind,
+            status: res.ok ? "ok" : res.status === 401 ? "auth_failed" : "unreachable",
+            rttMs: Math.max(1, Date.now() - started),
+            detail: `HTTP ${res.status}`
+          })
+        } catch (err) {
+          probes.push({
+            url: cand.url,
+            kind: cand.kind,
+            status: "unreachable",
+            detail: err instanceof Error ? err.message : "Unreachable"
+          })
+        }
+      }
+      return {
+        doctor: {
+          hostId: rec.hostId,
+          stage1Issues: [],
+          vpnActive: false,
+          networkType: "wifi",
+          probes
+        }
+      }
+    }
+    case "pair.scanQr":
+      throw new Error("Camera QR scan requires native iOS app")
+    case "transport.request": {
+      const rec = loadBrowserFallbackHosts().find((h) => h.hostId === params.hostId)
+      if (!rec) throw new Error("Paired host not found")
+      const base = rec.activeUrl ?? rec.candidateUrls[0]?.url
+      if (!base) throw new Error("No candidate URL for host")
+      const url = new URL(`${base.replace(/\/+$/, "")}${params.path ?? "/api/health"}`)
+      if (params.query) {
+        for (const [k, v] of Object.entries(params.query)) url.searchParams.set(k, v)
+      }
+      const res = await fetch(url.toString(), {
+        method: params.method ?? "GET",
+        headers: {
+          Authorization: `Bearer ${rec.token}`,
+          Accept: "application/json",
+          ...(params.body ? { "Content-Type": "application/json" } : {})
+        },
+        ...(params.body ? { body: params.body } : {})
+      })
+      return { status: res.status, body: await res.text() }
+    }
+    case "transport.openSse": {
+      const rec = loadBrowserFallbackHosts().find((h) => h.hostId === params.hostId)
+      if (!rec) throw new Error("Paired host not found")
+      const streamId = params.streamId ?? `sse_${Date.now()}`
+      browserFallbackStreams.get(streamId)?.abort()
+      const ctl = new AbortController()
+      browserFallbackStreams.set(streamId, ctl)
+      const base = rec.activeUrl ?? rec.candidateUrls[0]?.url ?? ""
+      const url = new URL(`${base.replace(/\/+$/, "")}${params.path ?? "/api/event"}`)
+      if (params.query) {
+        for (const [k, v] of Object.entries(params.query)) url.searchParams.set(k, v)
+      }
+      void (async () => {
+        try {
+          const res = await fetch(url.toString(), {
+            headers: { Authorization: `Bearer ${rec.token}`, Accept: "text/event-stream" },
+            signal: ctl.signal
+          })
+          if (!res.ok || !res.body) {
+            for (const fn of sseListeners) {
+              fn({ streamId, hostId: rec.hostId, kind: "error", error: `SSE HTTP ${res.status}` })
+            }
+            return
+          }
+          for (const fn of sseListeners) fn({ streamId, hostId: rec.hostId, kind: "open" })
+          const reader = res.body.getReader()
+          const decoder = new TextDecoder()
+          let buf = ""
+          let evType = "message"
+          let evId = ""
+          let dataLines: Array<string> = []
+          while (true) {
+            const { done, value } = await reader.read()
+            if (done) break
+            buf += decoder.decode(value, { stream: true })
+            let idx = buf.indexOf("\n")
+            while (idx >= 0) {
+              const line = buf.slice(0, idx).replace(/\r$/, "")
+              buf = buf.slice(idx + 1)
+              if (line === "") {
+                if (dataLines.length > 0) {
+                  for (const fn of sseListeners) {
+                    fn({
+                      streamId,
+                      hostId: rec.hostId,
+                      kind: "event",
+                      eventType: evType,
+                      ...(evId ? { lastEventId: evId } : {}),
+                      data: dataLines.join("\n")
+                    })
+                  }
+                }
+                evType = "message"
+                dataLines = []
+              } else if (line.startsWith("event:")) {
+                evType = line.slice(6).trim()
+              } else if (line.startsWith("id:")) {
+                evId = line.slice(3).trim()
+              } else if (line.startsWith("data:")) {
+                dataLines.push(line.slice(5).replace(/^ /, ""))
+              }
+              idx = buf.indexOf("\n")
+            }
+          }
+          for (const fn of sseListeners) fn({ streamId, hostId: rec.hostId, kind: "closed" })
+        } catch (err) {
+          if (!ctl.signal.aborted) {
+            for (const fn of sseListeners) {
+              fn({
+                streamId,
+                hostId: rec.hostId,
+                kind: "error",
+                error: err instanceof Error ? err.message : "SSE error"
+              })
+            }
+          }
+        }
+      })()
+      return { streamId }
+    }
+    case "transport.closeSse": {
+      if (params.streamId) {
+        browserFallbackStreams.get(params.streamId)?.abort()
+        browserFallbackStreams.delete(params.streamId)
+      }
+      return { ok: true }
+    }
+  }
 }
 
 export const invokeMobileBridgeRpc = (
-  method: "boot.getInitSnapshot" | "boot.markInteractive" | "core.ping" | "device.haptic",
+  method: MobileBridgeRpcMethod,
   params: MobileBridgeRpcParams = {}
 ): Promise<MobileBridgeRpcResult> => {
   ensureReceiverInstalled()
   if (!isNativeIosBridgeAvailable()) {
-    // Deterministic browser/Vite dev fallback when running outside WKWebView.
-    if (method === "core.ping") {
-      const seq = typeof params.seq === "number" ? params.seq : 0
-      const nextSeq = seq >= 0 && seq < 1_000_000 ? seq + 1 : -1
-      return Promise.resolve({ seq: nextSeq, source: "ts-dev-fallback" })
-    }
-    if (method === "boot.getInitSnapshot") {
-      const snap = readMobileInitSnapshot()
-      return Promise.resolve({ ok: true, seq: snap.initialSeq, source: snap.delivery })
-    }
-    return Promise.resolve({ ok: true })
+    return runBrowserBridgeFallback(method, params)
   }
 
   const w = window as PsionicMobileWindow
   const handler = w.webkit?.messageHandlers?.psionicMobile
   const id = `pmc-${++nextCallCounter}`
+  const timeoutMs =
+    method === "pair.scanQr"
+      ? 120_000
+      : method === "hosts.race" || method === "hosts.diagnose" || method === "hosts.redeemPair"
+        ? 15_000
+        : (params.timeoutMs ?? 12_000)
 
   return new Promise<MobileBridgeRpcResult>((resolve, reject) => {
     const timer = setTimeout(() => {
       pendingCalls.delete(id)
       reject(new Error(`Mobile bridge timeout on ${method}`))
-    }, 5_000)
+    }, timeoutMs)
 
     pendingCalls.set(id, {
       resolve: (val) => resolve(parseBridgeRpcResult(val)),
@@ -145,4 +663,35 @@ export const pingCoaxNative = async (
   const source = typeof res.source === "string" ? res.source : "coax-c11"
   void invokeMobileBridgeRpc("device.haptic", { style: "light" }).catch(() => undefined)
   return { seq, source }
+}
+
+export async function requestHostJson<T>(
+  hostId: string,
+  method: "GET" | "POST" | "DELETE",
+  path: string,
+  options?: {
+    readonly query?: Readonly<Record<string, string>> | undefined
+    readonly body?: unknown
+    readonly timeoutMs?: number | undefined
+  }
+): Promise<{ readonly status: number; readonly data: T | undefined; readonly rawBody: string }> {
+  const res = await invokeMobileBridgeRpc("transport.request", {
+    hostId,
+    method,
+    path,
+    ...(options?.query ? { query: options.query } : {}),
+    ...(options?.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+    ...(options?.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {})
+  })
+  const status = res.status ?? 0
+  const rawBody = res.body ?? ""
+  let data: T | undefined
+  if (rawBody.length > 0) {
+    try {
+      data = JSON.parse(rawBody) as T
+    } catch {
+      data = undefined
+    }
+  }
+  return { status, data, rawBody }
 }

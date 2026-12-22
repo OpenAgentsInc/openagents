@@ -1166,6 +1166,20 @@ export const Handlers = Runtime.handlers(Commands, {
     stop: daemonActionHandler(["daemon", "stop"], "stop")
   },
   ps: daemonActionHandler(["ps"], "ps"),
+  pair: routeHandler(["pair"], async (p) =>
+    (await import("./modes/pairMode.ts")).runPairMode({
+      cwd: p.cwd,
+      daemonDir: p.daemonDir,
+      port: p.daemonPort,
+      extraUrls: p.pairExtraUrls,
+      hostName: p.pairHostName,
+      revokeDeviceId: p.pairRevokeDeviceId,
+      listDevices: p.pairListDevices,
+      keepAwake: p.pairKeepAwake,
+      once: p.pairOnce,
+      json: p.json
+    })
+  ),
   attach: daemonActionHandler(["attach"], "attach"),
   logs: daemonActionHandler(["logs"], "logs"),
   stop: daemonActionHandler(["stop"], "stop-session"),

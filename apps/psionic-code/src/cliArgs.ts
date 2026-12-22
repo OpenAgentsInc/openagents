@@ -202,6 +202,7 @@ export type CliMode =
   | "replay-policy"
   | "update"
   | "daemon"
+  | "pair"
   | "ps"
   | "attach"
   | "logs"
@@ -231,6 +232,12 @@ export interface ParsedCliArgs {
   readonly daemonSessionId?: string | undefined
   readonly daemonDir?: string | undefined
   readonly daemonPort?: number | undefined
+  readonly pairExtraUrls?: ReadonlyArray<string> | undefined
+  readonly pairHostName?: string | undefined
+  readonly pairRevokeDeviceId?: string | undefined
+  readonly pairListDevices?: boolean | undefined
+  readonly pairKeepAwake?: boolean | undefined
+  readonly pairOnce?: boolean | undefined
   readonly sinceSeq?: number | undefined
   readonly logsLimit?: number | undefined
   readonly runnerCoordinatorUrl?: string | undefined
@@ -697,6 +704,17 @@ export function resolveCapturedInvocation(
       daemonSubcommand: (subChild as "start" | "status" | "stop" | undefined) ?? "status",
       daemonForeground: Boolean(input["foreground"]) || undefined,
       daemonStdioLease: Boolean(input["stdioLease"]) || undefined
+    }
+  if (sub === "pair")
+    return {
+      ...base,
+      mode: "pair",
+      pairExtraUrls: splitCommaEntries((input["url"] as ReadonlyArray<string> | undefined) ?? []),
+      pairHostName: opt(input["hostName"] as Option.Option<string>) ?? base.sessionName,
+      pairRevokeDeviceId: opt(input["revoke"] as Option.Option<string>),
+      pairListDevices: Boolean(input["devices"]) || undefined,
+      pairKeepAwake: Boolean(input["keepAwake"]) || undefined,
+      pairOnce: Boolean(input["once"]) || undefined
     }
   if (sub === "attach" || sub === "logs" || sub === "stop" || sub === "respawn" || sub === "rm")
     return { ...base, mode: sub, daemonSessionId: input["sessionId"] as string | undefined }

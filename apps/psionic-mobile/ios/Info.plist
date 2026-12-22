@@ -4,6 +4,14 @@
 <dict>
   <key>ITSAppUsesNonExemptEncryption</key>
   <false/>
+  <key>NSCameraUsageDescription</key>
+  <string>Scan pairing QR codes from Psionic Code on your computer.</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Connect directly to Psionic Code running on your computers over Wi-Fi or Tailscale.</string>
+  <key>NSBonjourServices</key>
+  <array>
+    <string>_psionic._tcp</string>
+  </array>
   <key>CFBundleURLTypes</key>
   <array>
     <dict>
@@ -12,6 +20,7 @@
       <key>CFBundleURLSchemes</key>
       <array>
         <string>psioniccode</string>
+        <string>openagents</string>
       </array>
     </dict>
   </array>
@@ -24,6 +33,8 @@
   <string>Dark</string>
   <key>NSAppTransportSecurity</key>
   <dict>
+    <key>NSAllowsArbitraryLoads</key>
+    <true/>
     <key>NSAllowsLocalNetworking</key>
     <true/>
   </dict>

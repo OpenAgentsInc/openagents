@@ -1205,8 +1205,12 @@ export function createLoopbackWebServeController(
     return parseAndVerifyCookieToken(rawCookie, nowMs) !== undefined
   }
 
-  const shouldUseSecureCookie = (forwardedProtoHeader: string | undefined): boolean => {
+  const shouldUseSecureCookie = (
+    forwardedProtoHeader: string | undefined,
+    originHeader?: string | undefined
+  ): boolean => {
     if (options?.secureCookie === true) return true
+    if (originHeader?.trim().toLowerCase().startsWith("https://")) return true
     if (explicitHosts.length > 0 && firstForwardedProto(forwardedProtoHeader) === "https") {
       return true
     }
@@ -1216,7 +1220,8 @@ export function createLoopbackWebServeController(
   const formatSetCookieHeader = (
     value: string,
     maxAge: number,
-    forwardedProtoHeader: string | undefined
+    forwardedProtoHeader: string | undefined,
+    originHeader?: string | undefined
   ): string => {
     const attrs = [
       `${PSIONIC_LOOPBACK_SESSION_COOKIE}=${value}`,
@@ -1225,7 +1230,7 @@ export function createLoopbackWebServeController(
       "Path=/",
       `Max-Age=${maxAge}`
     ]
-    if (shouldUseSecureCookie(forwardedProtoHeader)) {
+    if (shouldUseSecureCookie(forwardedProtoHeader, originHeader)) {
       attrs.push("Secure")
     }
     return attrs.join("; ")
@@ -1313,8 +1318,13 @@ export function createLoopbackWebServeController(
       }
 
       if (req.method === "POST") {
-        // Validate Origin whenever supplied (all browsers supply Origin on POST)
-        if (req.headers["origin"] !== undefined) {
+        // Blind-tunnel & CSRF defense (`OT-20`): require Origin unconditionally on non-loopback
+        // Host authorities, and validate Origin whenever supplied on loopback.
+        const isLoopbackAuth =
+          hostCheck.authority.unbracketedLower === "127.0.0.1" ||
+          hostCheck.authority.unbracketedLower === "localhost" ||
+          hostCheck.authority.unbracketedLower === "::1"
+        if (!isLoopbackAuth || req.headers["origin"] !== undefined) {
           const originCheck = validateMutationOrigin(
             req.headers["origin"],
             hostCheck.authority,
@@ -1380,7 +1390,12 @@ export function createLoopbackWebServeController(
             headers: {
               "cache-control": "no-store",
               "x-content-type-options": "nosniff",
-              "set-cookie": formatSetCookieHeader(issued.cookieValue, maxAgeSeconds, forwardedProto)
+              "set-cookie": formatSetCookieHeader(
+                issued.cookieValue,
+                maxAgeSeconds,
+                forwardedProto,
+                req.headers["origin"]
+              )
             }
           }
         )
@@ -1415,7 +1430,7 @@ export function createLoopbackWebServeController(
             headers: {
               "cache-control": "no-store",
               "x-content-type-options": "nosniff",
-              "set-cookie": formatSetCookieHeader("", 0, forwardedProto)
+              "set-cookie": formatSetCookieHeader("", 0, forwardedProto, req.headers["origin"])
             }
           }
         )

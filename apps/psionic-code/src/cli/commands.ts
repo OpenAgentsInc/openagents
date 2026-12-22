@@ -613,6 +613,7 @@ const SUBCOMMAND_RELEVANT_INHERITED_FLAGS: Readonly<Record<string, ReadonlyArray
   "daemon start": ["daemon-dir", "port", "daemon-port", "json"],
   "daemon status": ["daemon-dir", "json"],
   "daemon stop": ["daemon-dir", "json"],
+  pair: ["daemon-dir", "port", "cwd", "json"],
   ps: ["daemon-dir", "json"],
   attach: ["daemon-dir", "since-seq", "json"],
   logs: ["daemon-dir", "since-seq", "limit", "json"],
@@ -1001,6 +1002,22 @@ export const Commands = Spec.make(PSIONIC_CODE_BIN, {
       examples: [
         { command: `${PSIONIC_CODE_BIN} ps`, description: "List active daemon sessions (exit 0 when idle)" },
         { command: `${PSIONIC_CODE_BIN} ps --json`, description: "Emit machine-readable { running, sessions } JSON" }
+      ]
+    }),
+    Spec.make("pair", {
+      description: "Pair Psionic Code Mobile directly over LAN, Tailscale, or a blind TLS tunnel (zero server chats)",
+      params: {
+        url: CliFlag.trimmedList("url", "Additional HTTPS/tunnel candidate URL(s)"),
+        hostName: CliFlag.trimmedOpt("host-name", "Display name shown on paired mobile devices"),
+        revoke: CliFlag.trimmedOpt("revoke", "Revoke a paired mobile device ID"),
+        devices: CliFlag.boolDef("devices", "List paired mobile devices"),
+        keepAwake: CliFlag.boolDef("keep-awake", "Prevent computer sleep while paired"),
+        once: CliFlag.boolDef("once", "Mint pairing code, print QR/JSON, and exit immediately")
+      },
+      examples: [
+        { command: `${PSIONIC_CODE_BIN} pair`, description: "Start paired host gateway and display QR code for Psionic Code Mobile" },
+        { command: `${PSIONIC_CODE_BIN} pair --devices --json`, description: "List paired mobile devices as JSON" },
+        { command: `${PSIONIC_CODE_BIN} pair --revoke dev_0123456789abcdef`, description: "Revoke a paired mobile device immediately" }
       ]
     }),
     daemonSessionSub("attach", "Attach to a managed daemon session stream"), daemonSessionSub("logs", "Inspect buffered event logs for a daemon session"),

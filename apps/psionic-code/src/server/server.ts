@@ -296,6 +296,10 @@ export class PsionicDaemonServer {
     return this.started?.serviceFilePath ?? this.serviceFile
   }
 
+  get requestHandler(): ((request: Request) => Promise<Response>) | undefined {
+    return this.started?.handle.handler
+  }
+
   isRunning(): boolean {
     return this.started !== undefined
   }
@@ -368,6 +372,7 @@ export class PsionicDaemonServer {
           version: PSIONIC_CODE_VERSION,
           maxEventBufferSize: self.options.maxEventBufferSize,
           serviceFile: self.serviceFile,
+          pairingStateDir: path.dirname(self.serviceFile),
           defaultDirectory: defaultCwd,
           driver,
           fallbackWebHandler: async (req) => {

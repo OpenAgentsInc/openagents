@@ -14,6 +14,16 @@ bool pmc_bridge_admit_rpc(const char *method);
 bool pmc_bridge_admit_scheme_path(const char *host, const char *rel_path);
 bool pmc_bridge_admit_dev_origin(bool is_debug, const char *origin);
 int64_t pmc_bridge_ping_ack(int64_t seq);
+bool pmc_bridge_label_is_clean(const char *label);
+bool pmc_bridge_admit_candidate_url(const char *url);
+bool pmc_bridge_should_replace_winner(
+    bool has_current,
+    int64_t cur_rtt_ms,
+    bool cand_authed,
+    bool cand_server_match,
+    int64_t cand_rtt_ms
+);
+bool pmc_bridge_can_inline_approve(bool is_truncated, bool has_approval_id);
 
 #ifdef __cplusplus
 }

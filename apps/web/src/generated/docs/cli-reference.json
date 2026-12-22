@@ -8,7 +8,7 @@
       "install": "npm install -g psionic-code",
       "docsPath": "/docs/psionic-code",
       "summary": "Effect v4 terminal coding agent & ACP/MCP/session daemon with local PQ4A Metal and OpenAgents Cloud inference.",
-      "commandCount": 28,
+      "commandCount": 29,
       "commands": [
         {
           "name": "models",
@@ -97,6 +97,10 @@
         {
           "name": "ps",
           "summary": "List sessions running on the managed daemon (exits 0 with empty list when no daemon is running)"
+        },
+        {
+          "name": "pair",
+          "summary": "Pair Psionic Code Mobile directly over LAN, Tailscale, or a blind TLS tunnel (zero server chats)"
         },
         {
           "name": "attach",

@@ -3,12 +3,42 @@ import UIKit
 import WebKit
 
 /// Symmetric JSON-RPC bridge (`oa.psionic.mobile.v1`) between `@openagentsinc/ui`
-/// in `WKWebView` and `#authority` Coax C11 (`pmc_bridge_*`).
+/// in `WKWebView`, `#authority` Coax C11 (`pmc_bridge_*`), Keychain, `ServerLink`,
+/// and Camera QR scanning.
 @MainActor
 final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
     static let channelName = "psionicMobile"
     weak var webView: WKWebView?
+    weak var presentingController: UIViewController?
+    let serverLink = ServerLinkManager()
     private(set) var markedInteractive = false
+    var pendingPairUri: String?
+
+    override init() {
+        super.init()
+        if ProcessInfo.processInfo.environment["PSIONIC_CLEAR_KEYCHAIN_ON_BOOT"] == "1" {
+            KeychainHostVault.shared.clearAll()
+        }
+        if let envPair = ProcessInfo.processInfo.environment["PSIONIC_INITIAL_PAIR_URI"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !envPair.isEmpty
+        {
+            pendingPairUri = envPair
+        }
+        serverLink.onSseFrame = { [weak self] frame in
+            self?.emitWindowEvent(fnName: "__psionicMobileSseFrame", payload: frame)
+        }
+        serverLink.onNetworkChange = { [weak self] info in
+            self?.emitWindowEvent(fnName: "__psionicMobileNetworkChanged", payload: info)
+        }
+    }
+
+    func forwardIncomingDeepLink(_ urlString: String) {
+        let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        pendingPairUri = trimmed
+        emitWindowEvent(fnName: "__psionicMobileOpenPairUri", payload: ["uri": trimmed])
+    }
 
     func userContentController(
         _ userContentController: WKUserContentController,
@@ -32,15 +62,14 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
 
         switch method {
         case "boot.getInitSnapshot":
-            sendReply(
-                id: callId,
-                ok: true,
-                result: Self.makeInitSnapshot(delivery: "embedded"),
-                error: nil
-            )
+            let snap = Self.makeInitSnapshot(delivery: "embedded", pendingPairUri: pendingPairUri)
+            pendingPairUri = nil
+            sendReply(id: callId, ok: true, result: snap, error: nil)
+
         case "boot.markInteractive":
             markedInteractive = true
             sendReply(id: callId, ok: true, result: ["ok": true], error: nil)
+
         case "core.ping":
             let rawSeq = (params["seq"] as? NSNumber)?.int64Value ?? 0
             let nextSeq = pmc_bridge_ping_ack(rawSeq)
@@ -50,26 +79,157 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
                 sendReply(
                     id: callId,
                     ok: true,
-                    result: [
-                        "seq": nextSeq,
-                        "source": "coax-c11"
-                    ],
+                    result: ["seq": nextSeq, "source": "coax-c11"],
                     error: nil
                 )
             }
+
         case "device.haptic":
-            let generator = UIImpactFeedbackGenerator(style: .light)
+            let styleStr = (params["style"] as? String) ?? "light"
+            let style: UIImpactFeedbackGenerator.FeedbackStyle =
+                styleStr == "heavy" ? .heavy : (styleStr == "medium" ? .medium : .light)
+            let generator = UIImpactFeedbackGenerator(style: style)
             generator.impactOccurred()
             sendReply(id: callId, ok: true, result: ["ok": true], error: nil)
+
+        case "hosts.list":
+            sendReply(
+                id: callId,
+                ok: true,
+                result: ["hosts": serverLink.listHostSummaries()],
+                error: nil
+            )
+
+        case "hosts.previewPair":
+            let rawInput = (params["rawInput"] as? String) ?? ""
+            Task { @MainActor in
+                do {
+                    let preview = try await self.serverLink.previewPairInput(rawInput: rawInput)
+                    self.sendReply(id: callId, ok: true, result: ["preview": preview], error: nil)
+                } catch {
+                    self.sendReply(id: callId, ok: false, result: nil, error: error.localizedDescription)
+                }
+            }
+
+        case "hosts.redeemPair":
+            let rawInput = (params["rawInput"] as? String) ?? ""
+            let deviceName = params["deviceName"] as? String
+            Task { @MainActor in
+                do {
+                    let host = try await self.serverLink.redeemPair(
+                        rawInput: rawInput,
+                        deviceName: deviceName
+                    )
+                    self.sendReply(id: callId, ok: true, result: ["host": host], error: nil)
+                } catch {
+                    self.sendReply(id: callId, ok: false, result: nil, error: error.localizedDescription)
+                }
+            }
+
+        case "hosts.remove":
+            let hostId = (params["hostId"] as? String) ?? ""
+            serverLink.removeHost(hostId: hostId)
+            sendReply(
+                id: callId,
+                ok: true,
+                result: ["ok": true, "hosts": serverLink.listHostSummaries()],
+                error: nil
+            )
+
+        case "hosts.race":
+            let hostId = params["hostId"] as? String
+            Task { @MainActor in
+                let hosts = await self.serverLink.raceHosts(targetHostId: hostId)
+                self.sendReply(id: callId, ok: true, result: ["hosts": hosts], error: nil)
+            }
+
+        case "hosts.diagnose":
+            let hostId = (params["hostId"] as? String) ?? ""
+            Task { @MainActor in
+                do {
+                    let report = try await self.serverLink.diagnoseHost(hostId: hostId)
+                    self.sendReply(id: callId, ok: true, result: ["doctor": report], error: nil)
+                } catch {
+                    self.sendReply(id: callId, ok: false, result: nil, error: error.localizedDescription)
+                }
+            }
+
+        case "pair.scanQr":
+            guard let presenter = presentingController else {
+                sendReply(id: callId, ok: false, result: nil, error: "Scanner presenter unavailable")
+                return
+            }
+            let scanner = QrScannerSheetController { [weak self] res in
+                switch res {
+                case let .success(uri):
+                    self?.sendReply(id: callId, ok: true, result: ["qrUri": uri], error: nil)
+                case let .failure(err):
+                    self?.sendReply(id: callId, ok: false, result: nil, error: err.localizedDescription)
+                }
+            }
+            presenter.present(scanner, animated: true)
+
+        case "transport.request":
+            let hostId = (params["hostId"] as? String) ?? ""
+            let httpMethod = (params["method"] as? String) ?? "GET"
+            let path = (params["path"] as? String) ?? "/api/health"
+            let query = params["query"] as? [String: String]
+            let reqBody = params["body"] as? String
+            let timeoutMs = (params["timeoutMs"] as? NSNumber)?.intValue
+            Task { @MainActor in
+                do {
+                    let resp = try await self.serverLink.performAuthenticatedRequest(
+                        hostId: hostId,
+                        method: httpMethod,
+                        path: path,
+                        query: query,
+                        body: reqBody,
+                        timeoutMs: timeoutMs
+                    )
+                    self.sendReply(
+                        id: callId,
+                        ok: true,
+                        result: ["status": resp.status, "body": resp.body],
+                        error: nil
+                    )
+                } catch {
+                    self.sendReply(id: callId, ok: false, result: nil, error: error.localizedDescription)
+                }
+            }
+
+        case "transport.openSse":
+            let streamId = (params["streamId"] as? String) ?? UUID().uuidString
+            let hostId = (params["hostId"] as? String) ?? ""
+            let path = (params["path"] as? String) ?? "/api/event"
+            let query = params["query"] as? [String: String]
+            Task { @MainActor in
+                do {
+                    try await self.serverLink.openSseStream(
+                        streamId: streamId,
+                        hostId: hostId,
+                        path: path,
+                        query: query
+                    )
+                    self.sendReply(id: callId, ok: true, result: ["streamId": streamId], error: nil)
+                } catch {
+                    self.sendReply(id: callId, ok: false, result: nil, error: error.localizedDescription)
+                }
+            }
+
+        case "transport.closeSse":
+            let streamId = (params["streamId"] as? String) ?? ""
+            serverLink.closeSseStream(streamId: streamId)
+            sendReply(id: callId, ok: true, result: ["ok": true], error: nil)
+
         default:
             sendReply(id: callId, ok: false, result: nil, error: "Unhandled RPC method: \(method)")
         }
     }
 
-    static func makeInitSnapshot(delivery: String) -> [String: Any] {
+    static func makeInitSnapshot(delivery: String, pendingPairUri: String? = nil) -> [String: Any] {
         let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.6.0"
-        let build = (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "1"
-        return [
+        let build = (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "2"
+        var snap: [String: Any] = [
             "schema": String(cString: pmc_bridge_schema_id()),
             "os": "ios",
             "appVersion": version,
@@ -77,6 +237,25 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
             "delivery": delivery,
             "initialSeq": 1
         ]
+        let effectivePending = pendingPairUri
+            ?? ProcessInfo.processInfo.environment["PSIONIC_INITIAL_PAIR_URI"]?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        if let effectivePending, !effectivePending.isEmpty {
+            snap["pendingPairUri"] = effectivePending
+        }
+        return snap
+    }
+
+    private func emitWindowEvent(fnName: String, payload: [String: Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: payload, options: []),
+              let json = String(data: data, encoding: .utf8)
+        else {
+            return
+        }
+        webView?.evaluateJavaScript(
+            "window.\(fnName) && window.\(fnName)(\(json));",
+            completionHandler: nil
+        )
     }
 
     private func sendReply(id: String, ok: Bool, result: Any?, error: String?) {

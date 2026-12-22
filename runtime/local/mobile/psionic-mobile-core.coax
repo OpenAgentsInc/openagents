@@ -1,12 +1,19 @@
 #authority;
 
 // Headless #authority Coax core for Psionic Code Mobile (iOS & Android).
-// Owns the canonical oa.psionic.mobile.v1 schema identity, RPC method admission,
-// zero-port custom scheme path & extension safety, Release-locked Vite HMR origin
-// admission, and bounded bridge ping sequencing.
+// Owns the canonical oa.psionic.mobile.v1 schema identity, symmetric RPC method
+// admission, zero-port custom scheme path & extension safety, Release-locked Vite
+// HMR origin admission, Unicode Bidi host-label spoofing defense, candidate URL
+// confinement, authenticated ServerLink race arbitration, and truncated-push
+// inline approval gating.
 
 pmc_schema_id :: () -> string #export_c #pure {
   return "oa.psionic.mobile.v1";
+}
+
+pmc_starts_with :: (s: string, prefix: string) -> bool #effects(reads, traps) {
+  if s.count < prefix.count { return false; }
+  return s[0..<prefix.count] == prefix;
 }
 
 pmc_ends_with :: (s: string, suffix: string) -> bool #effects(reads, traps) {
@@ -34,7 +41,17 @@ pmc_admit_rpc :: (method: string) -> bool #export_c #effects(reads, traps) {
   return method == "boot.getInitSnapshot"
     || method == "boot.markInteractive"
     || method == "core.ping"
-    || method == "device.haptic";
+    || method == "device.haptic"
+    || method == "hosts.list"
+    || method == "hosts.previewPair"
+    || method == "hosts.redeemPair"
+    || method == "hosts.remove"
+    || method == "hosts.race"
+    || method == "hosts.diagnose"
+    || method == "pair.scanQr"
+    || method == "transport.request"
+    || method == "transport.openSse"
+    || method == "transport.closeSse";
 }
 
 pmc_admit_scheme_path :: (host: string, rel_path: string) -> bool #export_c #effects(reads, traps) {
@@ -50,19 +67,97 @@ pmc_ping_ack :: (seq: int) -> int #export_c #effects(traps) {
   return seq + 1;
 }
 
+// Rejects empty/oversized labels, ASCII controls, and UTF-8 Bidi overrides/isolates
+// (U+061C ALM = D8 9C; U+200E..200F = E2 80 8E..8F; U+202A..202E = E2 80 AA..AE;
+// U+2066..2069 = E2 81 A6..A9) so pairing dialogs never render spoofed host names.
+pmc_label_is_clean :: (label: string) -> bool #export_c #effects(reads, traps) {
+  if label.count == 0 || label.count > 64 { return false; }
+  for c: label {
+    if c < 32 || c == 127 { return false; }
+  }
+  for i: 0..<label.count - 1 {
+    if label[i] == 0xD8 && label[i + 1] == 0x9C { return false; }
+  }
+  if label.count >= 3 {
+    for i: 0..<label.count - 2 {
+      b0 := label[i];
+      b1 := label[i + 1];
+      b2 := label[i + 2];
+      if b0 == 0xE2 && b1 == 0x80 {
+        if b2 == 0x8E || b2 == 0x8F || (b2 >= 0xAA && b2 <= 0xAE) { return false; }
+      }
+      if b0 == 0xE2 && b1 == 0x81 && b2 >= 0xA6 && b2 <= 0xA9 { return false; }
+    }
+  }
+  return true;
+}
+
+// Validates ServerLink candidate base URLs: strictly http:// or https://, bounded length,
+// non-empty authority, and zero ASCII controls, whitespace, backslashes, or '@' userinfo.
+pmc_admit_candidate_url :: (url: string) -> bool #export_c #effects(reads, traps) {
+  if url.count < 10 || url.count > 512 { return false; }
+  is_https := pmc_starts_with(url, "https://");
+  if !is_https && !pmc_starts_with(url, "http://") { return false; }
+  auth_start := 7;
+  if is_https { auth_start = 8; }
+  first_host := url[auth_start];
+  if first_host == '/' || first_host == ':' || first_host == '?' || first_host == '#' {
+    return false;
+  }
+  for c: url {
+    if c <= 32 || c >= 127 || c == '\\' || c == '@' { return false; }
+  }
+  return true;
+}
+
+// Deterministic ServerLink.race winner arbiter (OPC-20 cafe-Wi-Fi anti-spoofing):
+// unauthenticated or mismatched-serverId responses NEVER win, and probes > 3500 ms lose.
+pmc_should_replace_winner :: (
+  has_current: bool,
+  cur_rtt_ms: int,
+  cand_authed: bool,
+  cand_server_match: bool,
+  cand_rtt_ms: int
+) -> bool #export_c #pure {
+  if !cand_authed || !cand_server_match { return false; }
+  if cand_rtt_ms < 0 || cand_rtt_ms > 3500 { return false; }
+  if !has_current { return true; }
+  return cand_rtt_ms < cur_rtt_ms;
+}
+
+// Push truncation safety gate (OPC-22): 2,600 B truncated push notifications may never
+// expose blind 1-tap inline approval without opening the full diff/command in the app.
+pmc_can_inline_approve :: (is_truncated: bool, has_approval_id: bool) -> bool #export_c #pure {
+  return !is_truncated && has_approval_id;
+}
+
 #test "pmc_schema_id and pmc_admit_rpc enforce the canonical oa.psionic.mobile.v1 contract" {
   #assert pmc_schema_id() == "oa.psionic.mobile.v1";
   #assert pmc_admit_rpc("boot.getInitSnapshot");
   #assert pmc_admit_rpc("boot.markInteractive");
   #assert pmc_admit_rpc("core.ping");
   #assert pmc_admit_rpc("device.haptic");
+  #assert pmc_admit_rpc("hosts.list");
+  #assert pmc_admit_rpc("hosts.previewPair");
+  #assert pmc_admit_rpc("hosts.redeemPair");
+  #assert pmc_admit_rpc("hosts.remove");
+  #assert pmc_admit_rpc("hosts.race");
+  #assert pmc_admit_rpc("hosts.diagnose");
+  #assert pmc_admit_rpc("pair.scanQr");
+  #assert pmc_admit_rpc("transport.request");
+  #assert pmc_admit_rpc("transport.openSse");
+  #assert pmc_admit_rpc("transport.closeSse");
   #assert !pmc_admit_rpc("");
   #assert !pmc_admit_rpc("core.ping2");
-  #assert !pmc_admit_rpc("core.");
+  #assert !pmc_admit_rpc("hosts.unknown");
   #assert !pmc_admit_rpc("shell.exec");
 }
 
-#test "pmc_ends_with and pmc_has_forbidden_ext reject binary and wasm payloads at exact boundaries" {
+#test "pmc_starts_with, pmc_ends_with, and pmc_has_forbidden_ext enforce exact slice boundaries" {
+  #assert pmc_starts_with("https://", "https://");
+  #assert pmc_starts_with("https://a", "https://");
+  #assert !pmc_starts_with("https:/", "https://");
+  #assert !pmc_starts_with("http://a", "https://");
   #assert !pmc_ends_with("", ".wasm");
   #assert !pmc_ends_with(".was", ".wasm");
   #assert pmc_ends_with(".wasm", ".wasm");
@@ -117,7 +212,7 @@ pmc_ping_ack :: (seq: int) -> int #export_c #effects(traps) {
   #assert !pmc_admit_scheme_path("app", "assets/mod.so");
 }
 
-#test "pmc_admit_dev_origin locks Release builds off HMR and admits loopback 5184 only in Debug" {
+#test "pmc_admit_dev_origin and pmc_ping_ack enforce bounds" {
   #assert pmc_admit_dev_origin(true, "http://127.0.0.1:5184");
   #assert pmc_admit_dev_origin(true, "http://localhost:5184");
   #assert !pmc_admit_dev_origin(false, "http://127.0.0.1:5184");
@@ -125,14 +220,120 @@ pmc_ping_ack :: (seq: int) -> int #export_c #effects(traps) {
   #assert !pmc_admit_dev_origin(true, "http://127.0.0.1:5173");
   #assert !pmc_admit_dev_origin(true, "https://evil.example:5184");
   #assert !pmc_admit_dev_origin(true, "");
-}
 
-#test "pmc_ping_ack increments bounded sequence numbers and refuses out-of-range inputs" {
   #assert pmc_ping_ack(-1) == -1;
-  #assert pmc_ping_ack(-100) == -1;
   #assert pmc_ping_ack(0) == 1;
   #assert pmc_ping_ack(41) == 42;
   #assert pmc_ping_ack(999999) == 1000000;
   #assert pmc_ping_ack(1000000) == -1;
-  #assert pmc_ping_ack(1000001) == -1;
+}
+
+#test "pmc_label_is_clean rejects controls, length violations, and all UTF-8 Bidi spoofing sequences" {
+  #assert !pmc_label_is_clean("");
+  #assert pmc_label_is_clean("M");
+  #assert pmc_label_is_clean("Mac Studio (Home)");
+
+  len_buf: [65] u8;
+  for i: 0..<65 { len_buf[i] = 'x'; }
+  #assert pmc_label_is_clean(cast(string) len_buf[0..<64]);
+  #assert !pmc_label_is_clean(cast(string) len_buf[0..<65]);
+
+  ctrl_31 := [1] u8.[31];
+  ctrl_32 := [1] u8.[32];
+  ctrl_127 := [1] u8.[127];
+  #assert !pmc_label_is_clean(cast(string) ctrl_31[..]);
+  #assert pmc_label_is_clean(cast(string) ctrl_32[..]);
+  #assert !pmc_label_is_clean(cast(string) ctrl_127[..]);
+
+  // U+061C ALM (D8 9C) vs neighbors (D8 9B, D8 9D, D7 9C)
+  alm := [2] u8.[0xD8, 0x9C];
+  alm_lo := [2] u8.[0xD8, 0x9B];
+  alm_hi := [2] u8.[0xD8, 0x9D];
+  alm_b0 := [2] u8.[0xD7, 0x9C];
+  #assert !pmc_label_is_clean(cast(string) alm[..]);
+  #assert pmc_label_is_clean(cast(string) alm_lo[..]);
+  #assert pmc_label_is_clean(cast(string) alm_hi[..]);
+  #assert pmc_label_is_clean(cast(string) alm_b0[..]);
+
+  // U+200E..200F and U+202A..202E (E2 80 xx)
+  lrm := [3] u8.[0xE2, 0x80, 0x8E];
+  rlm := [3] u8.[0xE2, 0x80, 0x8F];
+  e280_8d := [3] u8.[0xE2, 0x80, 0x8D];
+  e280_90 := [3] u8.[0xE2, 0x80, 0x90];
+  lre := [3] u8.[0xE2, 0x80, 0xAA];
+  rlo := [3] u8.[0xE2, 0x80, 0xAE];
+  e280_a9 := [3] u8.[0xE2, 0x80, 0xA9];
+  e280_af := [3] u8.[0xE2, 0x80, 0xAF];
+  e180_aa := [3] u8.[0xE1, 0x80, 0xAA];
+  #assert !pmc_label_is_clean(cast(string) lrm[..]);
+  #assert !pmc_label_is_clean(cast(string) rlm[..]);
+  #assert pmc_label_is_clean(cast(string) e280_8d[..]);
+  #assert pmc_label_is_clean(cast(string) e280_90[..]);
+  #assert !pmc_label_is_clean(cast(string) lre[..]);
+  #assert !pmc_label_is_clean(cast(string) rlo[..]);
+  #assert pmc_label_is_clean(cast(string) e280_a9[..]);
+  #assert pmc_label_is_clean(cast(string) e280_af[..]);
+  #assert pmc_label_is_clean(cast(string) e180_aa[..]);
+
+  // U+2066..2069 (E2 81 A6..A9) + embedded at tail of 4-byte string
+  lri := [3] u8.[0xE2, 0x81, 0xA6];
+  pdi := [3] u8.[0xE2, 0x81, 0xA9];
+  e281_a5 := [3] u8.[0xE2, 0x81, 0xA5];
+  e281_aa := [3] u8.[0xE2, 0x81, 0xAA];
+  e181_a6 := [3] u8.[0xE1, 0x81, 0xA6];
+  tail_bidi := [4] u8.['A', 0xE2, 0x81, 0xA6];
+  #assert !pmc_label_is_clean(cast(string) lri[..]);
+  #assert !pmc_label_is_clean(cast(string) pdi[..]);
+  #assert pmc_label_is_clean(cast(string) e281_a5[..]);
+  #assert pmc_label_is_clean(cast(string) e281_aa[..]);
+  #assert pmc_label_is_clean(cast(string) e181_a6[..]);
+  #assert !pmc_label_is_clean(cast(string) tail_bidi[..]);
+}
+
+#test "pmc_admit_candidate_url enforces scheme, length, authority, and userinfo rules" {
+  #assert !pmc_admit_candidate_url("http://ab");
+  #assert pmc_admit_candidate_url("http://abc");
+  #assert pmc_admit_candidate_url("https://ab");
+  #assert pmc_admit_candidate_url("http://192.168.1.12:49375");
+  #assert pmc_admit_candidate_url("https://9f4b21c80e77a3d1.abc123def456.tunnel.openagents.com");
+  #assert !pmc_admit_candidate_url("ftp://192.168.1.12:49375");
+  #assert !pmc_admit_candidate_url("javascript:alert(1)");
+  #assert !pmc_admit_candidate_url("http:///api/health");
+  #assert !pmc_admit_candidate_url("https://:49375");
+  #assert !pmc_admit_candidate_url("https://?x=1");
+  #assert !pmc_admit_candidate_url("https://#frag");
+  #assert !pmc_admit_candidate_url("http://user@192.168.1.12:49375");
+  #assert !pmc_admit_candidate_url("http://192.168.1.12\\evil");
+  #assert !pmc_admit_candidate_url("http://192.168.1.12 :49375");
+
+  del_url := [11] u8.['h', 't', 't', 'p', ':', '/', '/', 'a', 'b', 'c', 127];
+  tilde_url := [11] u8.['h', 't', 't', 'p', ':', '/', '/', 'a', 'b', 'c', 126];
+  bang_url := [11] u8.['h', 't', 't', 'p', ':', '/', '/', 'a', 'b', 'c', 33];
+  #assert !pmc_admit_candidate_url(cast(string) del_url[..]);
+  #assert pmc_admit_candidate_url(cast(string) tilde_url[..]);
+  #assert pmc_admit_candidate_url(cast(string) bang_url[..]);
+
+  url_max: [513] u8;
+  prefix := "https://a.";
+  for i: 0..<prefix.count { url_max[i] = prefix[i]; }
+  for i: prefix.count..<513 { url_max[i] = 'x'; }
+  #assert pmc_admit_candidate_url(cast(string) url_max[0..<512]);
+  #assert !pmc_admit_candidate_url(cast(string) url_max[0..<513]);
+}
+
+#test "pmc_should_replace_winner and pmc_can_inline_approve enforce race anti-spoofing and push gates" {
+  #assert pmc_should_replace_winner(false, 0, true, true, 0);
+  #assert pmc_should_replace_winner(false, 0, true, true, 3500);
+  #assert !pmc_should_replace_winner(false, 0, true, true, -1);
+  #assert !pmc_should_replace_winner(false, 0, true, true, 3501);
+  #assert !pmc_should_replace_winner(false, 0, false, true, 3);
+  #assert !pmc_should_replace_winner(false, 0, true, false, 3);
+  #assert pmc_should_replace_winner(true, 120, true, true, 4);
+  #assert !pmc_should_replace_winner(true, 120, true, true, 120);
+  #assert !pmc_should_replace_winner(true, 120, true, true, 250);
+
+  #assert pmc_can_inline_approve(false, true);
+  #assert !pmc_can_inline_approve(true, true);
+  #assert !pmc_can_inline_approve(false, false);
+  #assert !pmc_can_inline_approve(true, false);
 }

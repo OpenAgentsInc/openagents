@@ -56,6 +56,7 @@ export const MODEL_SUITES = [
   "apps/psionic-code/tests/tear/stackQuarantineGate.tear.ts",
   "packages/agent/src/clearing/__tests__/royaltyConservation.tear.ts",
   "packages/agent/src/server/__tests__/unifiedLoopbackDaemon.tear.ts",
+  "packages/agent/src/server/__tests__/mobilePairing.tear.ts",
   "packages/agent/tests/daveTraceBroker.tear.ts",
   "packages/shared/src/__tests__/earnApprovalVault.tear.ts"
 ]
