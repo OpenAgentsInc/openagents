@@ -49,15 +49,15 @@ export const PSIONIC_SIDECAR_RELEASE: {
   readonly assets: Readonly<Record<string, PinnedReleaseBinaryAsset>>
 } = {
   repo: "OpenAgentsInc/psionic",
-  tag: "v0.4.9",
+  tag: "v0.4.10",
   assets: {
     "darwin-arm64": {
-      filename: "psionic-sidecar-v0.4.9-darwin-arm64.tar.gz",
-      sha256: "a1a1646a96e14204435b09eee97b01593eb068bf75e5d1e444e1db9cf4b3be8a",
+      filename: "psionic-sidecar-v0.4.10-darwin-arm64.tar.gz",
+      sha256: "6890214c5d90ec5f125eea6a32c789acb7c851fccc0f570d4579300ed2b513cd",
     },
     "linux-x64": {
-      filename: "psionic-sidecar-v0.4.9-linux-x64.tar.gz",
-      sha256: "9fe8181dcfee0dbb9e6b15d59a5399eb96a669b4d4270f9f64df40b19d53dbd0",
+      filename: "psionic-sidecar-v0.4.10-linux-x64.tar.gz",
+      sha256: "89cab876ea0b9b9ff3b0e1833cfe330ebe88e91b43015273d11e7df8372ecec4",
     },
   },
 };
@@ -78,10 +78,10 @@ export const PSIONIC_CUDA_KERNEL_ASSETS: Readonly<
     fallbackSourceFile: "qwen4-kernels-cuda.cu",
     envOverrideKeys: ["OA_PSIONIC_QWEN4_KERNELS", "QWEN4_KERNELS_PATH"],
     sha256ByPlatform: {
-      "linux-x64": "de2d34dd430a14b7e82ff9700e5a925d265d656b65bceedd77359a9503764478",
+      "linux-x64": "cfdf94f4e69b8fdabc5cfb6a67007b057f0b4b08eee787b0e07526caad06883c",
     },
     uncompressedBytesByPlatform: {
-      "linux-x64": 278_260_368,
+      "linux-x64": 274_891_400,
     },
   },
   glimmer: {
