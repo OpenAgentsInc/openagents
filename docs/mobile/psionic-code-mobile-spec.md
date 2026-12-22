@@ -3,6 +3,7 @@
 - **Status:** Proposed Architecture Specification (`2026-12-22`)
 - **Baseline:** `OpenAgentsInc/openagents` `origin/main` @ `bec185b1b5`, `apps/psionic-code` `v0.6.0-rc.9`, `vendor/coax` `v0.54.2` (`6cd98be39c`), `vendor/psionic` @ `515b2185f1`
 - **Historical Grounding:** Incorporates every structural lesson from [README.md](README.md), [effect-native-audit.md](effect-native-audit.md), [coax-native-audit.md](coax-native-audit.md), and [historical-apps-and-live-posture.md](historical-apps-and-live-posture.md).
+- **Companion Sync & Pairing Specification:** See [opencode-style-direct-tunnel-and-cloud-sync-spec.md](opencode-style-direct-tunnel-and-cloud-sync-spec.md) for the multi-mode `MobileWorkspacePort` connectivity architecture (Phase 1 zero-server-chat direct/blind-TLS-tunnel computer pairing + local multi-harness sync + stateless sealed-URL E2EE push, and Phase 2 opt-in one-login OpenAgents Cloud Sync).
 
 ---
 
