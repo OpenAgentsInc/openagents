@@ -63,7 +63,9 @@
   .oa-console-quickstart,
   .oa-console-modal-overlay,
   .oa-s14-shell,
-  .oa-zealot-wb {
+  .oa-zealot-wb,
+  .oa-explorer-surface,
+  .oa-explorer-detail {
     --_void: var(--oa-void, #000000);
     --_surface-0: var(--oa-surface-0, #09090b);
     --_surface-1: var(--oa-surface-1, #0e0e11);
@@ -113,7 +115,9 @@
     .oa-inspector-card,
     .oa-suggestion-card,
     .oa-bento-card,
-    .oa-pricing-card {
+    .oa-pricing-card,
+    .oa-explorer-surface,
+    .oa-explorer-detail {
       --_target: 44px;
     }
   }
@@ -8045,6 +8049,154 @@
     width: 100%;
     height: 100%;
     overflow: visible;
+  }
+
+  /* =============================================
+    ExplorerSurface: Darklit v2 + Unit DataflowGraph kit (issue 15023)
+  ============================================= */
+  .oa-explorer-surface,
+  .oa-explorer-detail {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 1120px;
+    min-width: 0;
+    margin: 0 auto;
+    padding: 24px;
+    background: var(--_void);
+    color: var(--_ink-body);
+    font-family: var(--_font);
+    font-variant-numeric: tabular-nums;
+  }
+  .oa-explorer-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-width: 0;
+  }
+  .oa-explorer-title-group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+  .oa-explorer-title {
+    margin: 0;
+    color: var(--_ink-primary);
+    font-family: var(--_font);
+    font-size: var(--text-title, 1.25rem);
+    font-weight: 500;
+    line-height: 26px;
+  }
+  .oa-explorer-header-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .oa-explorer-toolbar {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+  }
+  .oa-explorer-tabs > .oa-tabs-panel {
+    padding: 0;
+  }
+  .oa-explorer-stage-frame {
+    box-sizing: border-box;
+    min-width: 0;
+    width: 100%;
+    border: 1px solid var(--_hairline);
+    border-radius: var(--_radius-card);
+    background: var(--_void);
+    overflow: hidden;
+  }
+  .oa-explorer-inspector-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+  }
+  .oa-explorer-feed,
+  .oa-explorer-legs {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    width: 100%;
+    max-width: 640px;
+    min-width: 0;
+  }
+  .oa-explorer-section-title {
+    margin: 0;
+    color: var(--_ink-primary);
+    font-family: var(--_font);
+    font-size: var(--_text-heading);
+    font-weight: 500;
+    line-height: 21px;
+  }
+  .oa-explorer-time {
+    color: var(--_ink-muted);
+    font-family: var(--_font);
+    font-size: var(--_text-micro);
+    line-height: 16px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .oa-explorer-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding-top: 8px;
+  }
+  .oa-explorer-advanced-body {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding-top: 8px;
+    min-width: 0;
+  }
+  .oa-explorer-meta-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0;
+    padding: 4px 0;
+    min-width: 0;
+  }
+  .oa-explorer-meta-row {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .oa-explorer-meta-label {
+    color: var(--_ink-muted);
+    font-family: var(--_font);
+    font-size: var(--_text-micro);
+    line-height: 16px;
+  }
+  .oa-explorer-meta-value {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+    min-width: 0;
+  }
+  .oa-explorer-code {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    color: var(--_ink-body);
+    font-size: var(--_text-micro);
+    line-height: 18px;
+    user-select: text;
   }
 
   @media (prefers-reduced-motion: reduce) {

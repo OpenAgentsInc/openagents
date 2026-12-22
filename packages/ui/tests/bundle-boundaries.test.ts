@@ -91,6 +91,7 @@ describe("@openagentsinc/ui package & bundle boundaries", () => {
       "src/desktop-kit/index.ts",
       "src/voice/index.ts",
       "src/wallet/index.ts",
+      "src/explorer/index.ts",
       "src/RsiLoopPrimitives.ts"
     ]
     for (const rel of entries) {
@@ -180,7 +181,7 @@ describe("@openagentsinc/ui package & bundle boundaries", () => {
   it("enforces zero raw HTML controls (h.button/input/textarea/select) in ai/, desktop-kit/, voice/, wallet/, and workbench/", () => {
     const rawControlRe = /\bh\.(button|input|textarea|select)\b/
     const violations: Array<string> = []
-    for (const sub of ["ai", "desktop-kit", "voice", "wallet", "workbench"]) {
+    for (const sub of ["ai", "desktop-kit", "explorer", "voice", "wallet", "workbench"]) {
       const dir = path.join(srcRoot, sub)
       if (!fs.existsSync(dir)) continue
       for (const file of collectTsFiles(dir)) {

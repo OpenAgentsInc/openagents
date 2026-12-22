@@ -29,6 +29,7 @@
     "./desktop-kit": "./src/desktop-kit/index.ts",
     "./voice": "./src/voice/index.ts",
     "./wallet": "./src/wallet/index.ts",
+    "./explorer": "./src/explorer/index.ts",
     "./rsi": "./src/RsiLoopPrimitives.ts",
     "./slots": "./src/slots/SlotRegistry.ts",
     "./showcase": "./src/showcase/index.ts",
