@@ -377,6 +377,15 @@ export class MultiRelayPool implements NostrRelayLike {
   private readonly configuredUrls: ReadonlyArray<string>
   private readonly clients = new Map<string, NostrRelayClient>()
   private readonly blackholedUrls = new Set<string>()
+  private readonly activeSubscriptions = new Map<
+    string,
+    {
+      readonly filters: ReadonlyArray<NostrFilter>
+      readonly onEvent: (ev: SignedNostrEvent) => void
+      readonly seenEventIds: Set<string>
+      readonly handlesByUrl: Map<string, NostrSubscriptionHandle>
+    }
+  >()
   private closed = false
 
   private constructor(opts: MultiRelayPoolOptions, normalizedUrls: ReadonlyArray<string>) {
@@ -475,11 +484,44 @@ export class MultiRelayPool implements NostrRelayLike {
             return
           }
           this.clients.set(url, client)
+          this.reattachSubscriptionsForRelay(url, client)
         } catch {
           this.clients.delete(url)
         }
       })
     )
+  }
+
+  private reattachSubscriptionsForRelay(url: string, client: NostrRelayClient): void {
+    const reconnectSince = Math.floor(Date.now() / 1000) - 60
+    for (const sub of this.activeSubscriptions.values()) {
+      const prev = sub.handlesByUrl.get(url)
+      if (prev) {
+        try {
+          prev.close()
+        } catch {
+          // ignore stale handle close
+        }
+        sub.handlesByUrl.delete(url)
+      }
+      try {
+        const reconnectFilters = sub.filters.map((f) =>
+          f.since !== undefined ? { ...f, since: Math.max(f.since, reconnectSince) } : f
+        )
+        const h = client.subscribe(reconnectFilters, (ev) => {
+          if (sub.seenEventIds.has(ev.id)) return
+          sub.seenEventIds.add(ev.id)
+          if (sub.seenEventIds.size > 4_096) {
+            const oldest = sub.seenEventIds.values().next().value
+            if (oldest) sub.seenEventIds.delete(oldest)
+          }
+          sub.onEvent(ev)
+        })
+        sub.handlesByUrl.set(url, h)
+      } catch (err) {
+        recordNonFatalError("sovereign/multiRelayPool", err, `resubscribe:${url}`)
+      }
+    }
   }
 
   private assertPublicEgressAllowed(ev: SignedNostrEvent, targetUrls: ReadonlyArray<string>): void {
@@ -639,7 +681,13 @@ export class MultiRelayPool implements NostrRelayLike {
   ): NostrSubscriptionHandle {
     const subGroupId = `mp-${crypto.randomUUID().slice(0, 12)}`
     const seenEventIds = new Set<string>()
-    const handles: Array<NostrSubscriptionHandle> = []
+    const handlesByUrl = new Map<string, NostrSubscriptionHandle>()
+    this.activeSubscriptions.set(subGroupId, {
+      filters,
+      onEvent,
+      seenEventIds,
+      handlesByUrl
+    })
     const activeUrls = this.configuredUrls.filter(
       (u) => !this.blackholedUrls.has(u) && this.clients.get(u)?.isOpen
     )
@@ -676,7 +724,7 @@ export class MultiRelayPool implements NostrRelayLike {
               }
             }
           )
-          handles.push(h)
+          handlesByUrl.set(url, h)
         } catch {
           remainingEose -= 1
           if (remainingEose <= 0) {
@@ -689,13 +737,15 @@ export class MultiRelayPool implements NostrRelayLike {
     return {
       subId: subGroupId,
       close: () => {
-        for (const h of handles) {
+        this.activeSubscriptions.delete(subGroupId)
+        for (const h of handlesByUrl.values()) {
           try {
             h.close()
           } catch (err) {
             recordNonFatalError("sovereign/multiRelayPool", err, "sub-close")
           }
         }
+        handlesByUrl.clear()
       }
     }
   }
@@ -800,6 +850,7 @@ export class MultiRelayPool implements NostrRelayLike {
 
   close(): void {
     this.closed = true
+    this.activeSubscriptions.clear()
     for (const [, c] of this.clients) {
       c.close()
     }

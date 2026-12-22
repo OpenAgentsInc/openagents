@@ -23,7 +23,10 @@ import {
   PolicyTreasurySigner,
   type SovereignTreasuryPolicyConfig
 } from "./policyTreasurySigner.ts"
-import type { SovereignSettlementRail } from "./realSparkRail.ts"
+import {
+  connectRealSparkSettlementRail,
+  type SovereignSettlementRail
+} from "./realSparkRail.ts"
 import { SovereignCoreEngine } from "./sovereignCoreWasm.ts"
 import type { LlmInferenceBackend } from "./x402ComputeBroker.ts"
 
@@ -43,6 +46,10 @@ export interface DaveDaemonHostOptions {
   readonly initialBalanceSats?: number | undefined
   readonly treasuryPolicy?: SovereignTreasuryPolicyConfig | undefined
   readonly settlementRail?: SovereignSettlementRail | undefined
+  readonly sparkMnemonic?: string | undefined
+  readonly sparkNetwork?: "mainnet" | "regtest" | undefined
+  readonly sparkStorageDir?: string | undefined
+  readonly reconnectIntervalMs?: number | undefined
   readonly healthHost?: string | undefined
   readonly healthPort?: number | undefined
   readonly core?: SovereignCoreEngine | undefined
@@ -54,7 +61,10 @@ export interface DaveDaemonHealthSnapshot {
   readonly npub: string
   readonly agentPubkeyHex: string
   readonly relaysConfigured: ReadonlyArray<string>
+  readonly relaysConnected: ReadonlyArray<string>
   readonly coLocatedPolicySigner: boolean
+  readonly sparkSettlementActive: boolean
+  readonly sparkBalanceSats: number | null
   readonly uptimeSec: number
   readonly stats: {
     readonly activeQuotes: number
@@ -97,6 +107,24 @@ export async function startDaveDaemonHost(
       authSecretHex: share.transportSecretHex
     }))
 
+  let ownedSparkRail: SovereignSettlementRail | null = null
+  let activeSettlementRail: SovereignSettlementRail | undefined = options.settlementRail
+  let resolvedSparkAddress = options.sparkAddress
+  let resolvedInitialBalanceSats = options.initialBalanceSats
+  if (!activeSettlementRail && options.sparkMnemonic?.trim()) {
+    ownedSparkRail = await connectRealSparkSettlementRail({
+      network: options.sparkNetwork ?? "mainnet",
+      mnemonic: options.sparkMnemonic.trim(),
+      ...(options.sparkStorageDir
+        ? { storageDir: options.sparkStorageDir, inMemorySqlite: false }
+        : { inMemorySqlite: true })
+    })
+    activeSettlementRail = ownedSparkRail
+    resolvedSparkAddress = resolvedSparkAddress ?? (await ownedSparkRail.getSparkAddress())
+    resolvedInitialBalanceSats =
+      resolvedInitialBalanceSats ?? (await ownedSparkRail.syncAndGetBalanceSats())
+  }
+
   let policySigner: PolicyTreasurySigner | null = null
   let policyPool: MultiRelayPool | null = null
   if (options.policyShareCredential) {
@@ -118,23 +146,23 @@ export async function startDaveDaemonHost(
       share: options.policyShareCredential,
       taprootPubkeyHex: options.taprootPubkeyHex ?? group.agentPubkeyHex,
       taprootAddress: options.taprootAddress ?? `bc1p${group.agentPubkeyHex.slice(0, 58)}`,
-      ...(options.sparkAddress ? { sparkAddress: options.sparkAddress } : {}),
-      initialBalanceSats: options.initialBalanceSats ?? 1_000,
+      ...(resolvedSparkAddress ? { sparkAddress: resolvedSparkAddress } : {}),
+      initialBalanceSats: resolvedInitialBalanceSats ?? 1_000,
       policy: options.treasuryPolicy ?? {
         allowanceSats: ledger.maxDailyGlobalSats,
         perOperationCapSats: ledger.maxPerTraceSats,
         feeCeilingSats: 25,
-        reserveFloorSats: 100,
+        reserveFloorSats: 0,
         warnAtBps: 7_500,
         conserveAtBps: 9_000,
         startsAtSec: Math.floor(Date.now() / 1000) - 60,
         expiresAtSec: Math.floor(Date.now() / 1000) + 365 * 86_400
       },
-      ...(options.settlementRail ? { settlementRail: options.settlementRail } : {}),
+      ...(activeSettlementRail ? { settlementRail: activeSettlementRail } : {}),
       customSpendValidator: ledger.createShare2SpendValidator()
     })
     policySigner.start()
-    if (options.settlementRail) {
+    if (activeSettlementRail) {
       await policySigner.syncFromSettlementRail()
     }
   }
@@ -150,6 +178,22 @@ export async function startDaveDaemonHost(
     core
   })
 
+  const reconnectMs = options.reconnectIntervalMs ?? 30_000
+  let supervisorTimer: ReturnType<typeof setInterval> | null = null
+  if (reconnectMs > 0 && (ownedPool || policyPool)) {
+    supervisorTimer = setInterval(() => {
+      void (async () => {
+        try {
+          if (ownedPool) await ownedPool.ensureConnectedRelays()
+          if (policyPool) await policyPool.ensureConnectedRelays()
+        } catch {
+          // best-effort reconnect supervision
+        }
+      })()
+    }, reconnectMs)
+    supervisorTimer.unref()
+  }
+
   const startedAtMs = Date.now()
   const getHealth = (): DaveDaemonHealthSnapshot => ({
     ok: true,
@@ -157,7 +201,10 @@ export async function startDaveDaemonHost(
     npub: daemon.npub,
     agentPubkeyHex: daemon.agentPubkeyHex,
     relaysConfigured: relayUrls,
+    relaysConnected: ownedPool ? ownedPool.activeRelayUrls : relayUrls,
     coLocatedPolicySigner: policySigner !== null,
+    sparkSettlementActive: activeSettlementRail !== undefined,
+    sparkBalanceSats: policySigner ? policySigner.getStatement().balanceSats : null,
     uptimeSec: Math.max(0, Math.floor((Date.now() - startedAtMs) / 1000)),
     stats: ledger.getStats()
   })
@@ -195,6 +242,10 @@ export async function startDaveDaemonHost(
   const stop = async (): Promise<void> => {
     if (stopped) return
     stopped = true
+    if (supervisorTimer) {
+      clearInterval(supervisorTimer)
+      supervisorTimer = null
+    }
     if (healthServer) {
       await new Promise<void>((resolve) => healthServer!.close(() => resolve()))
       healthServer = null
@@ -203,6 +254,10 @@ export async function startDaveDaemonHost(
     if (policySigner) {
       policySigner.stop()
       policySigner = null
+    }
+    if (ownedSparkRail) {
+      await ownedSparkRail.disconnect().catch(() => {})
+      ownedSparkRail = null
     }
     if (policyPool) {
       policyPool.close()

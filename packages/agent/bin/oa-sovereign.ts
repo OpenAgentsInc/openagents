@@ -878,6 +878,16 @@ async function main(): Promise<void> {
     const policyShare =
       flag(argv, "--policy-share") ??
       readAgentEnvString("OA_DAVE_POLICY_SHARE")
+    const sparkMnemonic =
+      flag(argv, "--spark-mnemonic") ??
+      readAgentEnvString("OA_DAVE_SPARK_MNEMONIC")
+    const rawSparkNet =
+      flag(argv, "--spark-network") ??
+      readAgentEnvString("OA_DAVE_SPARK_NETWORK")
+    const sparkNetwork = rawSparkNet === "regtest" ? "regtest" : "mainnet"
+    const sparkStorageDir =
+      flag(argv, "--spark-storage-dir") ??
+      readAgentEnvString("OA_DAVE_SPARK_STORAGE_DIR")
     if (!groupCred || !runnerShare) {
       throw new Error(
         "dave-daemon requires --group / OA_DAVE_GROUP_CREDENTIAL and --runner-share / OA_DAVE_RUNNER_SHARE"
@@ -902,6 +912,8 @@ async function main(): Promise<void> {
       groupCredential: groupCred,
       runnerShareCredential: runnerShare,
       ...(policyShare ? { policyShareCredential: policyShare } : {}),
+      ...(sparkMnemonic ? { sparkMnemonic, sparkNetwork } : {}),
+      ...(sparkStorageDir ? { sparkStorageDir } : {}),
       ...(relayUrls ? { relayUrls } : {}),
       archiveDir,
       healthHost,
@@ -920,7 +932,10 @@ async function main(): Promise<void> {
         npub: running.npub,
         healthUrl: running.healthUrl,
         relays: running.getHealth().relaysConfigured,
-        coLocatedPolicySigner: running.getHealth().coLocatedPolicySigner
+        relaysConnected: running.getHealth().relaysConnected,
+        coLocatedPolicySigner: running.getHealth().coLocatedPolicySigner,
+        sparkSettlementActive: running.getHealth().sparkSettlementActive,
+        sparkBalanceSats: running.getHealth().sparkBalanceSats
       })
     )
 

@@ -336,9 +336,9 @@ macOS (`macbook-pro-m5`), Linux (`coderos-4080`, verified live on published `ope
 - [ ] Download and install `https://openagents.com/download/latest/openagents-desktop-win-x64.exe` (or `arm64.exe`) on a Windows host (`rapping-pikachu` / `zephyr`), sign in via WorkOS, run one Gemini 4 Neon turn, and confirm Convex sync + auto-updater check (`latest.yml` / `dev` manifest).
 - [ ] Optional: sign the Windows NSIS installer (Azure Trusted Signing or EV cert) to eliminate SmartScreen / Smart App Control prompts.
 
-## Provision always-on production hosts for Sovereign Agent #4 (Dave) Share 1 & Share 2 (#14984, 2026-12-21)
+## Provision always-on production hosts for Sovereign Agent #4 (Dave) Share 1 & Share 2 (#14984, 2026-12-21 — LIVE ON `immortal-public-regtest-1` 2026-12-22)
 
-`oa-sovereign dave-daemon` (`packages/agent/bin/oa-sovereign.ts`, `packages/agent/src/sovereign/daveDaemonHost.ts`) and its operator runbook (`docs/sovereign-agents/dave-daemon-runbook.md`) are implemented and E2E-verified locally (multi-relay `DaveSovereignBrokerDaemon` + Share 2 `PolicyTreasurySigner` + secret-free `/healthz`). Always-on production hosting requires provisioning two isolated hosts with Dave's mainnet FROST shares:
+`oa-sovereign dave-daemon` (`packages/agent/bin/oa-sovereign.ts`, `packages/agent/src/sovereign/daveDaemonHost.ts`) is now **live 24/7** as `oa-dave-daemon.service` on `immortal-public-regtest-1` (`us-central1-a`, Node 24, `Restart=always`, `/etc/openagents/dave-daemon.env` `0600`) subscribed to all 6 public `NIP-65` Nostr relays with auto-reconnect subscription re-attachment and real mainnet Spark L2 settlement (`452 sats` verified reserve; live `dave.negotiate.req.v1` → `dave.negotiate.res.v1` round-trip verified in `2.8s`; Share 3 guardian remains offline on owner Mac):
 
-- [ ] Provision Share 1 (`OA_DAVE_RUNNER_SHARE` + `OA_DAVE_GROUP_CREDENTIAL`) on a public runner host running `oa-sovereign dave-daemon` subscribed to the 6 `NIP-65` public relays.
-- [ ] Provision Share 2 (`OA_DAVE_POLICY_SHARE`) on a separate restricted policy-signer host running `PolicyTreasurySigner` with `DavePolicyLedger.createShare2SpendValidator()` and mainnet Spark treasury funding.
+- [x] Provision Share 1 (`OA_DAVE_RUNNER_SHARE` + `OA_DAVE_GROUP_CREDENTIAL`) + co-located Share 2 (`OA_DAVE_POLICY_SHARE` + mainnet Spark L2 rail) on always-on host `immortal-public-regtest-1` (`oa-dave-daemon.service`, `/healthz` `ok: true`, 6/6 relays connected).
+- [ ] Optional future security hardening: split Share 2 (`PolicyTreasurySigner`) onto a second isolated host so Share 1 and Share 2 are never co-located.

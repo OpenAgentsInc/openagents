@@ -151,7 +151,7 @@ export const DEFAULT_EARN_SCAN_LIMIT = 30
 
 const DO_NOT_CAPTURE_MARKER_RE = /_*do[_-]?not[_-]?capture_*|"com\.openagents\.earn\.concierge"\s*:\s*true|"_DO_NOT_SELL"\s*:\s*true/i
 
-const EARN_SCAN_CACHE_TTL_MS = 30_000
+const EARN_SCAN_CACHE_TTL_MS = 300_000
 const earnScanCache = new Map<
   string,
   {
