@@ -2,6 +2,13 @@
 
 All notable changes to **Psionic Code** (`psionic-code` / `@openagentsinc/psionic-code`) are documented in this file.
 
+## [0.6.0-rc.11] - 2026-12-22
+
+### Release Candidate (`rc` — `latest` remains `0.5.1` GA)
+- **Disable Background Spark SSP Leaf-Swap Auto-Optimization (`#15014` Root Fix):**
+  - Updated `buildBitcoinOnlySparkConfig()` in `@openagentsinc/wallet` to set `leafOptimizationConfig.autoEnabled: false` (matching `tokenOptimizationConfig.autoEnabled: false`).
+  - Short-lived CLI processes (`earn sell`, `wallet status --sync`, `earn refund --dry-run`) previously disconnected and exited 1–2s after Breez SDK Spark spawned a background `purpose = 'Swap'` leaf reservation in `storage.sql` (`brz_tree_reservations`), leaving freshly received leaves locked for `RESERVATION_TIMEOUT_MS` (5 minutes) and causing immediate `wallet send` / `earn refund` calls to fail with `Failed to select leaves after all retries`. On-demand leaf splitting inside `sendPayment` still runs synchronously whenever a payment needs smaller leaves.
+
 ## [0.6.0-rc.10] - 2026-12-22
 
 ### Release Candidate (`rc` — `latest` remains `0.5.1` GA)
