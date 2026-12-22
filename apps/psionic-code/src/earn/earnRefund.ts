@@ -14,7 +14,18 @@ import {
   resolveTraceSellerDir,
   type DiscoveredDaveAgent
 } from "@openagentsinc/trace-seller"
-import { formatSatsNumber } from "@openagentsinc/wallet"
+import {
+  deriveNip06KeypairFromMnemonic,
+  formatSatsNumber,
+  readExistingWalletSeedSync,
+  readWalletPolicyFileSync,
+  resolveWalletPaths
+} from "@openagentsinc/wallet"
+import {
+  attestOutboundWalletSendForExplorer,
+  deriveParentTraceSaleExplorerTxId,
+  readWalletExplorerSyncedStateSync
+} from "../wallet/walletExplorerSync.ts"
 import {
   getPsionicWalletRuntime,
   type PsionicWalletRuntime
@@ -181,14 +192,58 @@ export async function executeDaveRefund(opts: {
   const walletRt = opts.walletRuntime ?? getPsionicWalletRuntime()
   const { pending } = opts
 
+  const priorState = readEarnModeStateSync(homeDir)
+  const priorLedger = await readTraceLedgerReceipts(traceSellerDir)
+  const priorReconciled = mergeEarnAndTraceSellerReceipts(priorState.receipts, priorLedger)
+  const latestSaleReceipt = priorReconciled.receipts.find(
+    (r) => r.kind !== "refund" && typeof r.sparkTransferId === "string" && r.sparkTransferId.length > 0
+  )
+  const parentTxId = latestSaleReceipt
+    ? deriveParentTraceSaleExplorerTxId(
+        latestSaleReceipt.sparkTransferId,
+        latestSaleReceipt.settledAtMs
+      )
+    : null
+
   const sent = await walletRt.send({
     destination: pending.daveSparkAddress,
     amountSats: pending.amountSats,
     maxApprovedFeeSats: pending.feeSats,
     maxApprovedTotalSats: pending.amountSats + pending.feeSats,
     comment: "Earn Mode refund to Dave",
-    source: "cli"
+    source: "cli",
+    explorerTxKind: "earn_trace_refund",
+    explorerParentTxId: parentTxId,
+    explorerRecipientNpub: pending.daveNpub,
+    explorerWorkKind: "atif_trace"
   })
+
+  // Fallback attestation when `walletRt` is an injected stub runtime that did not run `walletRuntime`'s send hook
+  try {
+    const walletPaths = resolveWalletPaths({ homeDir })
+    const synced = readWalletExplorerSyncedStateSync(walletPaths.walletDir)
+    if (!synced.syncedPaymentIds.includes(sent.paymentId)) {
+      const seed = readExistingWalletSeedSync({ homeDir })
+      if (seed?.mnemonic) {
+        const identity = deriveNip06KeypairFromMnemonic(seed.mnemonic, 0)
+        const policyDisc = readWalletPolicyFileSync(walletPaths.policyPath).policy.explorerDisclosure
+        await attestOutboundWalletSendForExplorer({
+          walletDir: walletPaths.walletDir,
+          identity,
+          destination: pending.daveSparkAddress,
+          comment: "Earn Mode refund to Dave",
+          sendResult: sent,
+          policyDisclosure: policyDisc,
+          txKindOverride: "earn_trace_refund",
+          parentTxId,
+          recipientNpubOverride: pending.daveNpub,
+          workKindOverride: "atif_trace"
+        })
+      }
+    }
+  } catch {
+    // Non-fatal: Explorer outbox failure never aborts a settled refund
+  }
 
   recordEarnRefundReceiptSync(
     {

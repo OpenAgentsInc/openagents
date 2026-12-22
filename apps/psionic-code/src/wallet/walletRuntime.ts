@@ -18,16 +18,23 @@ import * as Context from "effect/Context"
 import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
+import * as Option from "effect/Option"
+import type { ExplorerTxKind } from "@openagentsinc/shared/explorer.ts"
 import {
   computeSpentLast24hSats,
   createSparkWalletClient,
+  deriveNip06KeypairFromMnemonic,
   formatWalletRailBadge,
   installBetterSqliteNodeCompat,
+  isValidExplorerDisclosureLevel,
   normalizeWalletSpendPolicy,
   readCachedWalletStateSync,
+  readExistingWalletSeedSync,
   readWalletPolicyFileSync,
   resolveWalletNetwork,
   resolveWalletPaths,
+  type ExplorerDisclosureLevel,
+  type Nip06AgentIdentity,
   type OnchainConfirmationSpeed,
   type SparkWalletApi,
   type SparkWalletRuntimeOptions,
@@ -42,6 +49,12 @@ import {
   type WalletStatus,
   type WalletUnclaimedDeposit
 } from "@openagentsinc/wallet"
+import {
+  attestClaimedDepositsForExplorer,
+  attestOutboundWalletSendForExplorer,
+  reconcileWalletPaymentsForExplorer,
+  resolvePeerPaymentDestinationOnNostr
+} from "./walletExplorerSync.ts"
 
 export interface WalletRuntimeSnapshot extends WalletStatus {
   readonly loading: boolean
@@ -76,6 +89,12 @@ export interface WalletRuntimeSendOptions {
   readonly source?: WalletActionSource | undefined
   readonly maxApprovedTotalSats?: number | undefined
   readonly maxApprovedFeeSats?: number | undefined
+  readonly explorerPrivacy?: ExplorerDisclosureLevel | undefined
+  readonly explorerTxKind?: ExplorerTxKind | undefined
+  readonly explorerParentTxId?: string | null | undefined
+  readonly explorerRecipientNpub?: string | undefined
+  readonly explorerWorkKind?: string | undefined
+  readonly explorerArtifactKey?: string | null | undefined
 }
 
 export interface PsionicWalletRuntime {
@@ -228,7 +247,8 @@ function snapshotsDiffer(a: WalletRuntimeSnapshot, b: WalletRuntimeSnapshot): bo
     a.policy.autoApproveMaxSats !== b.policy.autoApproveMaxSats ||
     a.policy.maxSingleSendSats !== b.policy.maxSingleSendSats ||
     a.policy.dailySpendLimitSats !== b.policy.dailySpendLimitSats ||
-    a.policy.allowOnchainWithdraw !== b.policy.allowOnchainWithdraw
+    a.policy.allowOnchainWithdraw !== b.policy.allowOnchainWithdraw ||
+    a.policy.explorerDisclosure !== b.policy.explorerDisclosure
   )
 }
 
@@ -275,8 +295,19 @@ export function createPsionicWalletRuntime(options?: {
   const bundledEntry = options?.config?.loadSdkModule
     ? undefined
     : resolveBundledBreezSdkEntryPath()
+  const baseEnv = options?.config?.env
   const effectiveConfig: SparkWalletRuntimeOptions = {
     ...(options?.config ?? {}),
+    ...(options?.config?.resolvePeerDestination
+      ? {}
+      : {
+          resolvePeerDestination: ({ npub, pubkeyHex }) =>
+            resolvePeerPaymentDestinationOnNostr({
+              npub,
+              pubkeyHex,
+              env: baseEnv
+            })
+        }),
     ...(bundledEntry
       ? {
           loadSdkModule: async () => {
@@ -385,10 +416,35 @@ export function createPsionicWalletRuntime(options?: {
     }
   }
 
+  const resolveSigningIdentityEffect: Effect.Effect<Nip06AgentIdentity | null> = Effect.gen(
+    function* () {
+      const syncSeed = yield* Effect.sync(() => {
+        try {
+          return readExistingWalletSeedSync({
+            ...effectiveConfig,
+            walletDir: client.paths.walletDir
+          })
+        } catch {
+          return null
+        }
+      })
+      if (syncSeed?.mnemonic) {
+        return deriveNip06KeypairFromMnemonic(syncSeed.mnemonic, 0)
+      }
+      const revealed = yield* Effect.option(client.revealMnemonic())
+      if (Option.isSome(revealed) && revealed.value.trim().length > 0) {
+        return yield* Effect.try({
+          try: () => deriveNip06KeypairFromMnemonic(revealed.value, 0),
+          catch: () => null
+        }).pipe(Effect.orElseSucceed(() => null))
+      }
+      return null
+    }
+  )
+
   const refreshEffect = Effect.fn("WalletRuntime.refresh")(function* () {
     emit({ ...snapshot, loading: true, lastError: undefined })
-    return yield* client.getStatus({ sync: true }).pipe(
-      Effect.map((status) => emit(buildSnapshot(status, { loading: false }))),
+    const status = yield* client.getStatus({ sync: true }).pipe(
       Effect.tapError((err) =>
         Effect.sync(() => {
           const msg = err instanceof Error ? err.message : String(err)
@@ -396,6 +452,25 @@ export function createPsionicWalletRuntime(options?: {
         })
       )
     )
+    const nextSnap = emit(buildSnapshot(status, { loading: false }))
+    if (status.initialized) {
+      yield* Effect.gen(function* () {
+        const identity = yield* resolveSigningIdentityEffect
+        if (!identity) return
+        const paymentsOpt = yield* Effect.option(client.listPayments({ limit: 50 }))
+        if (Option.isNone(paymentsOpt)) return
+        yield* Effect.promise(() =>
+          reconcileWalletPaymentsForExplorer({
+            walletDir: client.paths.walletDir,
+            identity,
+            payments: paymentsOpt.value,
+            policyDisclosure: status.policy.explorerDisclosure,
+            transport: { env: effectiveConfig.env }
+          })
+        )
+      }).pipe(Effect.ignore)
+    }
+    return nextSnap
   })
 
   const createWalletEffect = Effect.fn("WalletRuntime.createWallet")(function* () {
@@ -488,6 +563,29 @@ export function createPsionicWalletRuntime(options?: {
       Effect.tap((status) => Effect.sync(() => emit(buildSnapshot(status)))),
       Effect.ignore
     )
+    if (result.status !== "failed" && result.amountSats > 0) {
+      yield* Effect.gen(function* () {
+        const identity = yield* resolveSigningIdentityEffect
+        if (!identity) return
+        yield* Effect.promise(() =>
+          attestOutboundWalletSendForExplorer({
+            walletDir: client.paths.walletDir,
+            identity,
+            destination: req.destination,
+            comment: req.comment,
+            sendResult: result,
+            policyDisclosure: client.getPolicy().explorerDisclosure,
+            explicitPrivacy: req.explorerPrivacy,
+            txKindOverride: req.explorerTxKind,
+            parentTxId: req.explorerParentTxId,
+            recipientNpubOverride: req.explorerRecipientNpub,
+            workKindOverride: req.explorerWorkKind,
+            artifactKeyOverride: req.explorerArtifactKey,
+            transport: { env: effectiveConfig.env }
+          })
+        )
+      }).pipe(Effect.ignore)
+    }
     return result
   })
 
@@ -538,6 +636,19 @@ export function createPsionicWalletRuntime(options?: {
       }
     }
     if (claimed.length > 0) {
+      yield* Effect.gen(function* () {
+        const identity = yield* resolveSigningIdentityEffect
+        if (!identity) return
+        yield* Effect.promise(() =>
+          attestClaimedDepositsForExplorer({
+            walletDir: client.paths.walletDir,
+            identity,
+            claimed,
+            policyDisclosure: client.getPolicy().explorerDisclosure,
+            transport: { env: effectiveConfig.env }
+          })
+        )
+      }).pipe(Effect.ignore)
       yield* client.getStatus({ sync: true }).pipe(
         Effect.tap((status) => Effect.sync(() => emit(buildSnapshot(status)))),
         Effect.ignore
@@ -862,6 +973,18 @@ export function createDaemonProxiedWalletRuntime(
         ...(req.maxApprovedFeeSats !== undefined
           ? { maxApprovedFeeSats: req.maxApprovedFeeSats }
           : {}),
+        ...(req.explorerPrivacy !== undefined ? { explorerPrivacy: req.explorerPrivacy } : {}),
+        ...(req.explorerTxKind !== undefined ? { explorerTxKind: req.explorerTxKind } : {}),
+        ...(req.explorerParentTxId !== undefined
+          ? { explorerParentTxId: req.explorerParentTxId }
+          : {}),
+        ...(req.explorerRecipientNpub !== undefined
+          ? { explorerRecipientNpub: req.explorerRecipientNpub }
+          : {}),
+        ...(req.explorerWorkKind !== undefined ? { explorerWorkKind: req.explorerWorkKind } : {}),
+        ...(req.explorerArtifactKey !== undefined
+          ? { explorerArtifactKey: req.explorerArtifactKey }
+          : {}),
         source: req.source ?? "user_tui"
       })
       if (res.snapshot) {
@@ -1103,6 +1226,31 @@ export async function handleDaemonWalletHttpRequest(
             maxApprovedFeeSats:
               typeof payload["maxApprovedFeeSats"] === "number"
                 ? payload["maxApprovedFeeSats"]
+                : undefined,
+            explorerPrivacy: isValidExplorerDisclosureLevel(payload["explorerPrivacy"])
+              ? payload["explorerPrivacy"]
+              : undefined,
+            explorerTxKind:
+              typeof payload["explorerTxKind"] === "string"
+                ? (payload["explorerTxKind"] as ExplorerTxKind)
+                : undefined,
+            explorerParentTxId:
+              typeof payload["explorerParentTxId"] === "string" ||
+              payload["explorerParentTxId"] === null
+                ? payload["explorerParentTxId"]
+                : undefined,
+            explorerRecipientNpub:
+              typeof payload["explorerRecipientNpub"] === "string"
+                ? payload["explorerRecipientNpub"]
+                : undefined,
+            explorerWorkKind:
+              typeof payload["explorerWorkKind"] === "string"
+                ? payload["explorerWorkKind"]
+                : undefined,
+            explorerArtifactKey:
+              typeof payload["explorerArtifactKey"] === "string" ||
+              payload["explorerArtifactKey"] === null
+                ? payload["explorerArtifactKey"]
                 : undefined,
             source:
               payload["source"] === "agent_tool" ||

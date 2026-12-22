@@ -1,7 +1,13 @@
 import * as fs from "node:fs"
 import * as path from "node:path"
+import {
+  EXPLORER_DISCLOSURE_LEVELS,
+  type ExplorerDisclosureLevel
+} from "@openagentsinc/shared/explorer.ts"
 import { Effect } from "effect"
 import { WalletPolicyError } from "./errors.ts"
+
+export type { ExplorerDisclosureLevel }
 
 export interface WalletSpendPolicy {
   /**
@@ -22,6 +28,11 @@ export interface WalletSpendPolicy {
    * withdrawals (interactive user `/wallet` modal always allows withdrawals).
    */
   readonly allowOnchainWithdraw: boolean
+  /**
+   * Default Transaction Explorer (`/explorer`) disclosure tier (`L0_public_full` .. `L3_aggregate_only`).
+   * Defaults to `"L0_public_full"`. Zero transactions are ever dropped (`100%` logged).
+   */
+  readonly explorerDisclosure?: ExplorerDisclosureLevel | undefined
 }
 
 export type WalletSpendRecordStatus = "settled" | "pending_unknown"
@@ -64,7 +75,75 @@ export const DEFAULT_WALLET_SPEND_POLICY: WalletSpendPolicy = {
   autoApproveMaxSats: 0,
   maxSingleSendSats: 100_000,
   dailySpendLimitSats: 250_000,
-  allowOnchainWithdraw: true
+  allowOnchainWithdraw: true,
+  explorerDisclosure: "L0_public_full"
+}
+
+export type ExplorerPrivacyShortName = "full" | "pseudonymous" | "redacted" | "aggregate"
+
+const VALID_EXPLORER_DISCLOSURE_SET: ReadonlySet<string> = new Set(EXPLORER_DISCLOSURE_LEVELS)
+
+export function isValidExplorerDisclosureLevel(value: unknown): value is ExplorerDisclosureLevel {
+  return typeof value === "string" && VALID_EXPLORER_DISCLOSURE_SET.has(value)
+}
+
+/**
+ * Parse a CLI `--privacy` / `--explorer-disclosure` flag or canonical `ExplorerDisclosureLevel`.
+ * Strictly refuses any "skip logging" / "ecosystem_only" / "off" drop mode (`INV-EXP-06`).
+ */
+export function parseExplorerDisclosureInput(raw: string): ExplorerDisclosureLevel {
+  const clean = raw.trim()
+  if (isValidExplorerDisclosureLevel(clean)) {
+    return clean
+  }
+  const lower = clean.toLowerCase()
+  switch (lower) {
+    case "full":
+    case "l0":
+    case "l0_public_full":
+      return "L0_public_full"
+    case "pseudonymous":
+    case "l1":
+    case "l1_public_pseudonymous":
+      return "L1_public_pseudonymous"
+    case "redacted":
+    case "l2":
+    case "l2_public_redacted":
+      return "L2_public_redacted"
+    case "aggregate":
+    case "l3":
+    case "l3_aggregate_only":
+      return "L3_aggregate_only"
+    default:
+      throw new Error(
+        `Invalid explorer disclosure '${raw}': expected full, pseudonymous, redacted, or aggregate (100% of transactions are logged; zero skip-logging modes).`
+      )
+  }
+}
+
+export function formatExplorerDisclosureShort(
+  level?: ExplorerDisclosureLevel | undefined
+): ExplorerPrivacyShortName {
+  switch (level) {
+    case "L1_public_pseudonymous":
+      return "pseudonymous"
+    case "L2_public_redacted":
+      return "redacted"
+    case "L3_aggregate_only":
+      return "aggregate"
+    case "L0_public_full":
+    default:
+      return "full"
+  }
+}
+
+export function formatExplorerDisclosureDisplay(
+  level?: ExplorerDisclosureLevel | undefined
+): string {
+  const resolved: ExplorerDisclosureLevel = isValidExplorerDisclosureLevel(level)
+    ? level
+    : "L0_public_full"
+  return `${formatExplorerDisclosureShort(resolved)} (${resolved})`
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -80,6 +159,10 @@ function sanitizePositiveInt(value: unknown, fallback: number): number {
 export function normalizeWalletSpendPolicy(
   raw: Partial<WalletSpendPolicy> | null | undefined
 ): WalletSpendPolicy {
+  const rawDisc = raw?.explorerDisclosure
+  const explorerDisclosure: ExplorerDisclosureLevel = isValidExplorerDisclosureLevel(rawDisc)
+    ? rawDisc
+    : "L0_public_full"
   return {
     autoApproveMaxSats: sanitizePositiveInt(
       raw?.autoApproveMaxSats,
@@ -96,7 +179,8 @@ export function normalizeWalletSpendPolicy(
     allowOnchainWithdraw:
       typeof raw?.allowOnchainWithdraw === "boolean"
         ? raw.allowOnchainWithdraw
-        : DEFAULT_WALLET_SPEND_POLICY.allowOnchainWithdraw
+        : DEFAULT_WALLET_SPEND_POLICY.allowOnchainWithdraw,
+    explorerDisclosure
   }
 }
 

@@ -880,10 +880,10 @@ export const Commands = Spec.make(PSIONIC_CODE_BIN, {
               mcpSub("create", "Create a new 12-word self-custodial Spark wallet ([--force] [--json]) (alias: init)"),
               mcpSub("import", "Import an existing 12/24-word BIP39 mnemonic (<words...> [--force] [--json])"),
               mcpSub("receive", "Generate invoice/address with terminal QR ([--method lightning|spark|onchain] [--amount N] [--memo TEXT] [--qr|--no-qr] [--json])"),
-              mcpSub("send", "Quote or send Bitcoin/Lightning/Spark payment (<dest> [--amount N] [--speed fast|medium|slow] [--memo TEXT] [--dry-run] [--yes] [--json])"),
+              mcpSub("send", "Quote or send Bitcoin/Lightning/Spark payment (<dest> [--amount N] [--speed fast|medium|slow] [--memo TEXT] [--privacy full|pseudonymous|redacted|aggregate] [--dry-run] [--yes] [--json])"),
               mcpSub("history", "List recent wallet payments ([--limit N] [--json])"),
               mcpSub("deposits", "List or claim pending on-chain deposits ([--claim] [--json])"),
-              mcpSub("policy", "Inspect or update agent spend policy ([--auto-approve N] [--max-single N] [--daily-limit N] [--allow-onchain true|false] [--json])")
+              mcpSub("policy", "Inspect or update agent spend policy ([--auto-approve N] [--max-single N] [--daily-limit N] [--allow-onchain true|false] [--explorer-disclosure full|pseudonymous|redacted|aggregate] [--json])")
             ],
             examples: [
               { command: `${PSIONIC_CODE_BIN} wallet status --json`, description: "Inspect wallet balance and spend policy" },

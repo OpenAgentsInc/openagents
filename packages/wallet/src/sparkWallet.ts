@@ -1,6 +1,8 @@
 import * as crypto from "node:crypto"
 import * as fs from "node:fs"
 import type * as BreezSdkTypes from "@breeztech/breez-sdk-spark"
+import { resolveKnownSovereignAgent } from "@openagentsinc/shared/explorer.ts"
+import { npubToPubkeyHex, pubkeyHexToNpub } from "@openagentsinc/shared/nip-schnorr.ts"
 import { Context, Effect, Layer, Semaphore } from "effect"
 import {
   normalizeMnemonicPhrase,
@@ -95,6 +97,8 @@ export interface WalletSendPrepareRequest {
 
 export interface WalletSendQuote {
   readonly destination: string
+  readonly resolvedDestination?: string | undefined
+  readonly recipientNpub?: string | undefined
   readonly destinationKind: WalletDestinationKind
   readonly amountSats: number
   readonly feeSats: number
@@ -125,6 +129,8 @@ export interface WalletSendResult {
   readonly idempotencyKey: string
   readonly status: "completed" | "pending" | "failed"
   readonly destinationKind: WalletDestinationKind
+  readonly resolvedDestination?: string | undefined
+  readonly recipientNpub?: string | undefined
   readonly amountSats: number
   readonly feeSats: number
   readonly balanceAfterSats: number
@@ -142,6 +148,9 @@ export interface WalletPaymentItem {
   readonly method: "lightning" | "spark" | "onchain" | "deposit" | "withdraw" | "unknown"
   readonly description?: string | undefined
   readonly txId?: string | undefined
+  readonly vout?: number | undefined
+  readonly preimageHex?: string | undefined
+  readonly destinationAddress?: string | undefined
 }
 
 export interface WalletUnclaimedDeposit {
@@ -530,6 +539,103 @@ export interface SparkWalletRuntimeOptions extends WalletConfig {
    * Optional deterministic clock source (defaults to `Date.now`).
    */
   readonly now?: (() => number) | undefined
+  /**
+   * Optional async resolver mapping a peer `npub` / `pubkeyHex` to a payable
+   * Spark (`spark1...` / `sp1...`) or Lightning (`user@domain`) destination.
+   */
+  readonly resolvePeerDestination?:
+    | ((input: {
+        readonly npub: string
+        readonly pubkeyHex: string
+      }) => Promise<string | null | undefined>)
+    | undefined
+}
+
+const MAX_IN_PROCESS_PEER_ENTRIES = 256
+const inProcessPeerSparkDirectory = new Map<string, { readonly sparkAddress: string; readonly npub: string }>()
+
+export function registerWalletPeerSparkAddress(
+  npubOrPubkey: string,
+  sparkAddress: string
+): void {
+  const cleanAddr = sparkAddress.trim()
+  if (!cleanAddr) return
+  const cleanKey = npubOrPubkey.trim().toLowerCase()
+  let pubkeyHex: string | null = null
+  let npub: string | null = null
+  if (cleanKey.startsWith("npub1")) {
+    pubkeyHex = npubToPubkeyHex(cleanKey)
+    npub = pubkeyHex ? cleanKey : null
+  } else if (/^[0-9a-f]{64}$/.test(cleanKey)) {
+    pubkeyHex = cleanKey
+    npub = pubkeyHexToNpub(cleanKey)
+  }
+  if (!pubkeyHex || !npub) return
+  if (inProcessPeerSparkDirectory.size >= MAX_IN_PROCESS_PEER_ENTRIES) {
+    const oldest = inProcessPeerSparkDirectory.keys().next().value
+    if (oldest !== undefined) inProcessPeerSparkDirectory.delete(oldest)
+  }
+  const entry = { sparkAddress: cleanAddr, npub }
+  inProcessPeerSparkDirectory.set(npub, entry)
+  inProcessPeerSparkDirectory.set(pubkeyHex, entry)
+}
+
+export function resolveWalletPeerDestinationSync(
+  rawQuery: string,
+  env: NodeJS.ProcessEnv = process.env
+): { readonly paymentDestination: string; readonly recipientNpub: string } | null {
+  const trimmed = rawQuery.trim()
+  if (!trimmed) return null
+
+  const knownSov = resolveKnownSovereignAgent(trimmed)
+  if (knownSov) {
+    if (/^(bc1|tb1|bcrt1)/i.test(trimmed)) {
+      return { paymentDestination: trimmed, recipientNpub: knownSov.npub }
+    }
+    return { paymentDestination: knownSov.sparkAddress, recipientNpub: knownSov.npub }
+  }
+
+  const stripped = trimmed.toLowerCase().startsWith("nostr:")
+    ? trimmed.slice("nostr:".length).trim()
+    : trimmed.toLowerCase().startsWith("npub:")
+      ? trimmed.slice("npub:".length).trim()
+      : trimmed
+
+  const pubkeyHex = stripped.toLowerCase().startsWith("npub1")
+    ? npubToPubkeyHex(stripped)
+    : /^[0-9a-f]{64}$/i.test(stripped)
+      ? stripped.toLowerCase()
+      : null
+
+  if (!pubkeyHex) {
+    for (const [, peer] of inProcessPeerSparkDirectory) {
+      if (peer.sparkAddress.toLowerCase() === trimmed.toLowerCase()) {
+        return { paymentDestination: trimmed, recipientNpub: peer.npub }
+      }
+    }
+    return null
+  }
+
+  const npub = pubkeyHexToNpub(pubkeyHex)
+  const dirJson = env.OA_WALLET_NPUB_DIRECTORY_JSON?.trim()
+  if (dirJson) {
+    try {
+      const parsed = JSON.parse(dirJson) as Record<string, unknown>
+      const hit = parsed[npub] ?? parsed[pubkeyHex]
+      if (typeof hit === "string" && hit.trim().length > 0) {
+        return { paymentDestination: hit.trim(), recipientNpub: npub }
+      }
+    } catch {
+      // Ignore malformed directory env JSON
+    }
+  }
+
+  const inMem = inProcessPeerSparkDirectory.get(npub) ?? inProcessPeerSparkDirectory.get(pubkeyHex)
+  if (inMem) {
+    return { paymentDestination: inMem.sparkAddress, recipientNpub: inMem.npub }
+  }
+
+  return null
 }
 
 export async function loadBreezSparkSdkModule(): Promise<BreezSdkModule> {
@@ -539,31 +645,35 @@ export async function loadBreezSparkSdkModule(): Promise<BreezSdkModule> {
 
 const defaultLoadBreezModule = loadBreezSparkSdkModule
 
-type PreparedSendPlan =
-  | {
-      readonly mode: "lnurl"
-      readonly destinationKind: WalletDestinationKind
-      readonly isOnchain: false
-      readonly amountSats: number
-      readonly feeSats: number
-      readonly onchainFeeQuote?: undefined
-      readonly confirmationSpeed?: undefined
-      readonly description?: string | undefined
-      readonly prepareResponse: BreezSdkTypes.PrepareLnurlPayResponse
-      readonly sendOptions?: undefined
-    }
-  | {
-      readonly mode: "direct"
-      readonly destinationKind: WalletDestinationKind
-      readonly isOnchain: boolean
-      readonly amountSats: number
-      readonly feeSats: number
-      readonly onchainFeeQuote?: WalletOnchainFeeQuote | undefined
-      readonly confirmationSpeed?: OnchainConfirmationSpeed | undefined
-      readonly description?: string | undefined
-      readonly prepareResponse: BreezSdkTypes.PrepareSendPaymentResponse
-      readonly sendOptions?: BreezSdkTypes.SendPaymentOptions | undefined
-    }
+  type PreparedSendPlan =
+    | {
+        readonly mode: "lnurl"
+        readonly resolvedDestination: string
+        readonly recipientNpub?: string | undefined
+        readonly destinationKind: WalletDestinationKind
+        readonly isOnchain: false
+        readonly amountSats: number
+        readonly feeSats: number
+        readonly onchainFeeQuote?: undefined
+        readonly confirmationSpeed?: undefined
+        readonly description?: string | undefined
+        readonly prepareResponse: BreezSdkTypes.PrepareLnurlPayResponse
+        readonly sendOptions?: undefined
+      }
+    | {
+        readonly mode: "direct"
+        readonly resolvedDestination: string
+        readonly recipientNpub?: string | undefined
+        readonly destinationKind: WalletDestinationKind
+        readonly isOnchain: boolean
+        readonly amountSats: number
+        readonly feeSats: number
+        readonly onchainFeeQuote?: WalletOnchainFeeQuote | undefined
+        readonly confirmationSpeed?: OnchainConfirmationSpeed | undefined
+        readonly description?: string | undefined
+        readonly prepareResponse: BreezSdkTypes.PrepareSendPaymentResponse
+        readonly sendOptions?: BreezSdkTypes.SendPaymentOptions | undefined
+      }
 
 export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {}): SparkWalletApi {
   const effectiveEnv = options.env ?? process.env
@@ -607,6 +717,9 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
       pubkeyHex: seed?.pubkeyHex ?? null,
       storageBackend: seed?.storageBackend ?? null,
       lastSyncedAtMs
+    }
+    if (seed?.npub && sparkAddress) {
+      registerWalletPeerSparkAddress(seed.npub, sparkAddress)
     }
     try {
       writeCachedWalletStateSync(paths.statePath, state)
@@ -825,9 +938,40 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
     sdk: BreezSdkInstance,
     req: WalletSendPrepareRequest
   ): Promise<PreparedSendPlan> {
-    const trimmed = req.destination.trim()
-    const classified = classifyWalletDestination(trimmed)
-    const parsed = await sdk.parse(trimmed)
+    const rawTrimmed = req.destination.trim()
+    let effectiveDestination = rawTrimmed
+    let recipientNpub: string | undefined
+
+    const syncResolved = resolveWalletPeerDestinationSync(rawTrimmed, effectiveEnv)
+    if (syncResolved) {
+      effectiveDestination = syncResolved.paymentDestination
+      recipientNpub = syncResolved.recipientNpub
+    } else {
+      const stripped = rawTrimmed.toLowerCase().startsWith("nostr:")
+        ? rawTrimmed.slice("nostr:".length).trim()
+        : rawTrimmed.toLowerCase().startsWith("npub:")
+          ? rawTrimmed.slice("npub:".length).trim()
+          : rawTrimmed
+      const maybePubkey = stripped.toLowerCase().startsWith("npub1")
+        ? npubToPubkeyHex(stripped)
+        : null
+      if (maybePubkey) {
+        const canonicalNpub = pubkeyHexToNpub(maybePubkey)
+        recipientNpub = canonicalNpub
+        if (options.resolvePeerDestination) {
+          const customDest = await options.resolvePeerDestination({
+            npub: canonicalNpub,
+            pubkeyHex: maybePubkey
+          })
+          if (customDest && customDest.trim().length > 0) {
+            effectiveDestination = customDest.trim()
+          }
+        }
+      }
+    }
+
+    const classified = classifyWalletDestination(effectiveDestination)
+    const parsed = await sdk.parse(effectiveDestination)
 
     // LNURL-Pay or Lightning Address
     if (parsed.type === "lightningAddress" || parsed.type === "lnurlPay") {
@@ -847,6 +991,8 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
       })
       return {
         mode: "lnurl",
+        resolvedDestination: effectiveDestination,
+        ...(recipientNpub !== undefined ? { recipientNpub } : {}),
         destinationKind: parsed.type === "lightningAddress" ? "lightning_address" : "lnurl",
         isOnchain: false,
         amountSats: toNumberSats(prep.amountSats),
@@ -878,7 +1024,7 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
     }
 
     const prep = await sdk.prepareSendPayment({
-      paymentRequest: { type: "input", input: trimmed },
+      paymentRequest: { type: "input", input: effectiveDestination },
       ...(req.amountSats && req.amountSats > 0
         ? { amount: BigInt(Math.floor(req.amountSats)) }
         : {})
@@ -900,6 +1046,8 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
 
         return {
           mode: "direct",
+          resolvedDestination: effectiveDestination,
+          ...(recipientNpub !== undefined ? { recipientNpub } : {}),
           destinationKind: "bitcoin_onchain",
           isOnchain: true,
           amountSats,
@@ -918,6 +1066,8 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
         const feeSats = toNumberSats(pm.lightningFeeSats ?? pm.sparkTransferFeeSats ?? 0)
         return {
           mode: "direct",
+          resolvedDestination: effectiveDestination,
+          ...(recipientNpub !== undefined ? { recipientNpub } : {}),
           destinationKind: "bolt11",
           isOnchain: false,
           amountSats,
@@ -940,6 +1090,8 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
         }
         return {
           mode: "direct",
+          resolvedDestination: effectiveDestination,
+          ...(recipientNpub !== undefined ? { recipientNpub } : {}),
           destinationKind: "spark_address",
           isOnchain: false,
           amountSats,
@@ -957,6 +1109,8 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
         }
         return {
           mode: "direct",
+          resolvedDestination: effectiveDestination,
+          ...(recipientNpub !== undefined ? { recipientNpub } : {}),
           destinationKind: "spark_invoice",
           isOnchain: false,
           amountSats,
@@ -1232,6 +1386,10 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
 
         return {
           destination: req.destination.trim(),
+          ...(prepared.resolvedDestination !== req.destination.trim()
+            ? { resolvedDestination: prepared.resolvedDestination }
+            : {}),
+          ...(prepared.recipientNpub !== undefined ? { recipientNpub: prepared.recipientNpub } : {}),
           destinationKind: prepared.destinationKind,
           amountSats: prepared.amountSats,
           feeSats: prepared.feeSats,
@@ -1427,6 +1585,12 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
             idempotencyKey,
             status: mapPaymentStatus(sent.payment.status),
             destinationKind: prepared.destinationKind,
+            ...(prepared.resolvedDestination !== req.destination.trim()
+              ? { resolvedDestination: prepared.resolvedDestination }
+              : {}),
+            ...(prepared.recipientNpub !== undefined
+              ? { recipientNpub: prepared.recipientNpub }
+              : {}),
             amountSats,
             feeSats,
             balanceAfterSats: afterStatus.balanceSats,
@@ -1453,17 +1617,32 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
               retryable: isRetryableSdkError(error, true)
             })
         })
-        return resp.payments.map((p): WalletPaymentItem => ({
-          id: p.id,
-          direction: p.paymentType === "send" ? "send" : "receive",
-          status: mapPaymentStatus(p.status),
-          amountSats: toNumberSats(p.amount),
-          feeSats: toNumberSats(p.fees),
-          timestamp: Number.isFinite(p.timestamp) ? p.timestamp : 0,
-          method: mapPaymentMethod(p.method),
-          description: extractPaymentDescription(p.details),
-          txId: extractPaymentTxId(p.details)
-        }))
+        return resp.payments.map((p): WalletPaymentItem => {
+          const txId = extractPaymentTxId(p.details)
+          const preimageHex = extractPaymentPreimageHex(p.details)
+          const vout =
+            p.details && (p.details.type === "deposit" || p.details.type === "withdraw")
+              ? p.details.vout
+              : undefined
+          const destinationAddress =
+            p.details && p.details.type === "withdraw"
+              ? p.details.destinationAddress
+              : undefined
+          return {
+            id: p.id,
+            direction: p.paymentType === "send" ? "send" : "receive",
+            status: mapPaymentStatus(p.status),
+            amountSats: toNumberSats(p.amount),
+            feeSats: toNumberSats(p.fees),
+            timestamp: Number.isFinite(p.timestamp) ? p.timestamp : 0,
+            method: mapPaymentMethod(p.method),
+            description: extractPaymentDescription(p.details),
+            ...(txId !== undefined ? { txId } : {}),
+            ...(vout !== undefined ? { vout } : {}),
+            ...(preimageHex !== undefined ? { preimageHex } : {}),
+            ...(destinationAddress !== undefined ? { destinationAddress } : {})
+          }
+        })
       }),
 
     listUnclaimedDeposits: () =>

@@ -4,6 +4,9 @@
  * Strictly Bitcoin-only (sats / BTC / Lightning / Spark / On-chain Bitcoin).
  */
 
+import { resolveKnownSovereignAgent } from "@openagentsinc/shared/explorer.ts"
+import { npubToPubkeyHex } from "@openagentsinc/shared/nip-schnorr.ts"
+
 export const BITCOIN_SYMBOL = "₿" as const
 export const SATS_SYMBOL = "丰" as const
 
@@ -81,11 +84,28 @@ export function classifyWalletDestination(raw: string): WalletDestinationKind {
   if (withoutScheme.startsWith("lnurl1")) {
     return "lnurl"
   }
-  if (withoutScheme.startsWith("sp1") || withoutScheme.startsWith("sprt1") || withoutScheme.startsWith("spt1")) {
+  if (
+    withoutScheme.startsWith("sp1") ||
+    withoutScheme.startsWith("sprt1") ||
+    withoutScheme.startsWith("spt1") ||
+    withoutScheme.startsWith("spark1p")
+  ) {
     return "spark_address"
   }
   if (withoutScheme.startsWith("spark:") || withoutScheme.startsWith("spark1")) {
     return "spark_invoice"
+  }
+  const maybeNpub = withoutScheme.startsWith("nostr:")
+    ? withoutScheme.slice("nostr:".length)
+    : withoutScheme.startsWith("npub:")
+      ? withoutScheme.slice("npub:".length)
+      : withoutScheme
+  if (maybeNpub.startsWith("npub1") && npubToPubkeyHex(maybeNpub) !== null) {
+    return "spark_address"
+  }
+  const knownSov = resolveKnownSovereignAgent(trimmed)
+  if (knownSov && !/^(bc1|tb1|bcrt1)/i.test(trimmed)) {
+    return "spark_address"
   }
   if (/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(withoutScheme)) {
     return "lightning_address"

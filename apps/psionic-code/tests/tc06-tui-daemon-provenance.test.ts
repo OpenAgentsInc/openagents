@@ -479,7 +479,7 @@ describe("TC-06 (#14959) TUI Daemon Provenance Hop, Fullscreen Multi-Pill Strip 
     const snap = buildStatusLineSnapshot({
       sessionId: "tc06-status-hostile",
       modelId: "local/pq4a",
-      cwd: PKG_DIR,
+      cwd: "/tmp/psionic-workspace",
       usedTokens: 1_200,
       totalTokens: 128_000,
       capabilityProvenance: hostileVectors

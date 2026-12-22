@@ -11,6 +11,8 @@ import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import {
   formatSatsNumber,
+  parseExplorerDisclosureInput,
+  type ExplorerDisclosureLevel,
   type OnchainConfirmationSpeed,
   type WalletReceiveMethod
 } from "@openagentsinc/wallet"
@@ -319,6 +321,12 @@ export function createWalletWorkspaceTools(
           enum: ["fast", "medium", "slow"],
           description: "Optional on-chain withdrawal confirmation speed."
         },
+        privacy: {
+          type: "string",
+          enum: ["full", "pseudonymous", "redacted", "aggregate"],
+          description:
+            "Optional Transaction Explorer disclosure tier override for this send (defaults to policy explorerDisclosure)."
+        },
         dry_run: {
           type: "boolean",
           description:
@@ -351,6 +359,19 @@ export function createWalletWorkspaceTools(
         const confirmationSpeed = normalizeConfirmationSpeed(
           toStringArg(args.confirmation_speed ?? args.confirmationSpeed)
         )
+        let explorerPrivacy: ExplorerDisclosureLevel | undefined
+        const rawPrivacy = toStringArg(args.privacy ?? args.explorerPrivacy)
+        if (rawPrivacy) {
+          try {
+            explorerPrivacy = parseExplorerDisclosureInput(rawPrivacy)
+          } catch (err) {
+            return {
+              ok: false,
+              content: `wallet_send failed: ${err instanceof Error ? err.message : String(err)}`,
+              preview: "invalid privacy"
+            }
+          }
+        }
         const dryRun = args.dry_run === true || args.dryRun === true
 
         const svc = yield* resolveServiceEffect
@@ -476,7 +497,8 @@ export function createWalletWorkspaceTools(
             comment,
             source: "agent_tool",
             maxApprovedTotalSats: quote.totalSats,
-            maxApprovedFeeSats: quote.feeSats
+            maxApprovedFeeSats: quote.feeSats,
+            ...(explorerPrivacy !== undefined ? { explorerPrivacy } : {})
           })
         )
         if (sendExit._tag === "Failure") {

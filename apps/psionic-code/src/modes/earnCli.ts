@@ -219,6 +219,9 @@ export async function runEarnCli(
     }
 
     if (parsed.sub === "status") {
+      if (deps.walletRuntime?.getSnapshot().initialized) {
+        await deps.walletRuntime.refresh().catch(() => {})
+      }
       const overview = await computeEarnLocalOverview(deps)
       if (parsed.json) {
         out(`${JSON.stringify(overview, null, 2)}\n`)

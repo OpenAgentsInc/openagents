@@ -12,8 +12,31 @@ import * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
 import { redactAtifContent } from "./atif-traces.ts"
 import { scanSecretTextWithCoax } from "./security/coaxSecretScrub.ts"
-import { sha256Hex } from "./sha256.ts"
-import { normalizeSparkTransferId } from "./trace-broker.ts"
+import { bytesToHex, sha256Bytes, sha256Hex, utf8Encode } from "./sha256.ts"
+
+const RFC4122_UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+const SPARK_TRANSFER_ID_DOMAIN = "openagents.spark-idempotency.v1:"
+
+/**
+ * Pure RFC-4122 UUIDv5 Spark TransferId normalizer (byte-identical to `trace-broker.ts`
+ * without pulling v0.5+ `TraceSaleAgreementV1` schemas into v0.2 `local-psionic` bundles).
+ */
+const normalizeSparkTransferId = (rawKey: string): string => {
+  const trimmed = rawKey.trim()
+  if (trimmed.length === 0) {
+    throw new Error("Spark idempotency key must be non-empty.")
+  }
+  if (RFC4122_UUID_RE.test(trimmed)) {
+    return trimmed.toLowerCase()
+  }
+  const digest = sha256Bytes(utf8Encode(`${SPARK_TRANSFER_ID_DOMAIN}${trimmed}`))
+  const bytes = Uint8Array.from(digest.subarray(0, 16))
+  bytes[6] = (bytes[6]! & 0x0f) | 0x50
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80
+  const hex = bytesToHex(bytes)
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`
+}
 
 export const EXPLORER_TX_SCHEMA_V1 = "openagents.explorer.tx.v1" as const
 export const EXPLORER_TX_ATTESTATION_SCHEMA_V1 = "openagents.explorer.tx-attestation.v1" as const

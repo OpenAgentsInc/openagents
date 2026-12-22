@@ -959,7 +959,7 @@ describe("PLG-04 (#14931): Epoch-Pinned Snapshot A, <200ms Jev Shortlist, 75%/37
     const statusSnap = buildStatusLineSnapshot({
       sessionId: "plg04-prov-session",
       modelId: LOCAL_METAL_ENDPOINT.model,
-      cwd: APP_DIR,
+      cwd: "/tmp/psionic-workspace",
       usedTokens: 2_400,
       totalTokens: 128_000,
       capabilityProvenance: derived

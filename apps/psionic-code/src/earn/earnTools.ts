@@ -45,11 +45,18 @@ import {
   type PreparedTraceBundle,
   type ScannedSessionCandidate
 } from "@openagentsinc/trace-seller"
+import {
+  deriveNip06KeypairFromMnemonic,
+  readExistingWalletSeedSync,
+  readWalletPolicyFileSync,
+  resolveWalletPaths
+} from "@openagentsinc/wallet"
 import { readStoredOpenAgentsAuth } from "../auth/openagentsAuth.ts"
 import {
   ensureSharedAgentIdentitySync,
   refreshMainPsionicWalletAfterSettlement
 } from "../traceSeller/daveSlashCommands.ts"
+import { attestEarnTraceSaleForExplorer } from "../wallet/walletExplorerSync.ts"
 import { getPsionicWalletRuntime } from "../wallet/walletRuntime.ts"
 import {
   getSharedEarnApprovalVault,
@@ -1149,6 +1156,61 @@ export class EarnToolController {
           this.pendingOffer = null
           this.preparedCache = []
           this.opts.onPendingOfferChanged?.(null)
+
+          // Persist & flush Explorer `earn_trace_sale` attestation BEFORE wallet sync so
+          // `explorer-synced.json` records `sparkTransferId` with full ATIF-v2.0 metadata (#15021).
+          try {
+            const walletPaths = resolveWalletPaths({ homeDir })
+            let sellerSeedMnemonic = readExistingWalletSeedSync({ homeDir })?.mnemonic
+            if (!sellerSeedMnemonic) {
+              const encPath = path.join(traceSellerDir, "wallet-seed.enc")
+              if (fs.existsSync(encPath)) {
+                const { openMnemonicEnvelope } = await import("@openagentsinc/trace-seller")
+                const parsed = JSON.parse(fs.readFileSync(encPath, "utf8"))
+                sellerSeedMnemonic = openMnemonicEnvelope(parsed, process.env["OA_WALLET_PASSPHRASE"])
+              }
+            }
+            if (sellerSeedMnemonic) {
+              const sellerIdentity = deriveNip06KeypairFromMnemonic(sellerSeedMnemonic, 0)
+              const policyDisc = readWalletPolicyFileSync(walletPaths.policyPath).policy
+                .explorerDisclosure
+              const primaryBundle = pending.preparedBundles[0]
+              const totalSteps = pending.preparedBundles.reduce(
+                (acc, b) => acc + b.descriptor.features.stepCount,
+                0
+              )
+              const totalToolCalls = pending.preparedBundles.reduce(
+                (acc, b) => acc + b.descriptor.features.toolCallCount,
+                0
+              )
+              await attestEarnTraceSaleForExplorer({
+                walletDir: walletPaths.walletDir,
+                sellerIdentity,
+                daveNpub: pending.daveNpub,
+                davePubkeyHex: pending.davePubkeyHex,
+                purchaseId: receipt.purchaseId,
+                quoteId: receipt.quoteId,
+                sparkTransferId: receipt.sparkTransferId ?? null,
+                paymentHash: receipt.paymentHash,
+                paymentPreimage: receipt.paymentPreimage,
+                agreementEventId,
+                settledSats: receipt.settledSats,
+                settledAtMs: receipt.settledAtMs ?? Date.now(),
+                visibility: receipt.visibility,
+                attribution: pending.attribution,
+                acceptedTraceCount: receipt.acceptedTraceCount,
+                primaryTrajectoryId: primaryBundle?.descriptor.trajectoryId,
+                primaryStepsDigest: primaryBundle?.descriptor.stepsDigest,
+                totalSteps,
+                totalToolCalls,
+                policyDisclosure: policyDisc,
+                transport: { relayUrls: this.opts.relayUrls }
+              })
+            }
+          } catch {
+            // Non-fatal: Explorer outbox failure never aborts a settled trace sale
+          }
+
           const refreshedWalletBalanceSats = await refreshMainPsionicWalletAfterSettlement({
             dir: traceSellerDir,
             homeDir,

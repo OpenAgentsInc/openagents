@@ -310,6 +310,8 @@ export const deriveNip06AgentIdentity = (
   }
 }
 
+export const deriveNip06KeypairFromMnemonic = deriveNip06AgentIdentity
+
 /**
  * Scrubs any valid checksummed 12-word or 24-word BIP-39 mnemonic phrases appearing
  * inside arbitrary text (e.g. `.env` dumps or terminal outputs in coding traces)

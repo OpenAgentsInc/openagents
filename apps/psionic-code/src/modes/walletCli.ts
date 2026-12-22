@@ -6,18 +6,22 @@
  * - create   [--force] [--json]
  * - import   <mnemonic...> [--force] [--json]
  * - receive  [--method lightning|spark|onchain] [--amount <sats>] [--memo <text>] [--qr|--no-qr] [--json]
- * - send     <destination> [--amount <sats>] [--speed fast|medium|slow] [--memo <text>] [--dry-run] [--yes] [--json]
+ * - send     <destination> [--amount <sats>] [--speed fast|medium|slow] [--memo <text>] [--privacy full|pseudonymous|redacted|aggregate] [--dry-run] [--yes] [--json]
  * - history  [--limit <n>] [--json]
  * - deposits [--claim] [--json]
- * - policy   [--auto-approve <sats>] [--max-single <sats>] [--daily-limit <sats>] [--allow-onchain true|false] [--json]
+ * - policy   [--auto-approve <sats>] [--max-single <sats>] [--daily-limit <sats>] [--allow-onchain true|false] [--explorer-disclosure full|pseudonymous|redacted|aggregate] [--json]
  */
 import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import {
   formatDestinationKindLabel,
+  formatExplorerDisclosureDisplay,
+  formatExplorerDisclosureShort,
   formatSatsAsBtc,
   formatSatsNumber,
+  parseExplorerDisclosureInput,
+  type ExplorerDisclosureLevel,
   type OnchainConfirmationSpeed,
   type WalletReceiveMethod,
   type WalletSpendPolicy
@@ -63,11 +67,12 @@ const HELP_TEXT = [
   "  receive  [--method lightning|spark|onchain] [--amount N]  Generate invoice/address with terminal QR",
   "           [--memo TEXT] [--qr|--no-qr] [--json]",
   "  send     <dest> [--amount N] [--speed fast|medium|slow]   Quote or send Bitcoin/Lightning/Spark payment",
-  "           [--memo TEXT] [--dry-run] [--yes] [--json]",
+  "           [--memo TEXT] [--privacy full|pseudonymous|redacted|aggregate] [--dry-run] [--yes] [--json]",
   "  history  [--limit N] [--json]                             List recent wallet payments",
   "  deposits [--claim] [--json]                               List or claim pending on-chain deposits",
   "  policy   [--auto-approve N] [--max-single N]              Inspect or update agent spend policy",
-  "           [--daily-limit N] [--allow-onchain true|false] [--json]",
+  "           [--daily-limit N] [--allow-onchain true|false]",
+  "           [--explorer-disclosure full|pseudonymous|redacted|aggregate] [--json]",
   ""
 ].join("\n")
 
@@ -92,7 +97,9 @@ function parseWalletCliArgs(argv: ReadonlyArray<string>): ParsedWalletCli {
     "auto-approve",
     "max-single",
     "daily-limit",
-    "allow-onchain"
+    "allow-onchain",
+    "privacy",
+    "explorer-disclosure"
   ])
   for (let i = 0; i < argv.length; i += 1) {
     const tok = argv[i]!
@@ -168,6 +175,25 @@ function parseConfirmationSpeed(
   throw new Error(`Invalid --speed '${raw}': expected fast, medium, or slow.`)
 }
 
+function parseCliExplorerDisclosure(
+  raw: string | boolean | undefined,
+  flagName: string
+): ExplorerDisclosureLevel | undefined {
+  if (raw === undefined) return undefined
+  if (typeof raw === "boolean") {
+    throw new Error(
+      `Invalid --${flagName}: expected full, pseudonymous, redacted, or aggregate.`
+    )
+  }
+  try {
+    return parseExplorerDisclosureInput(raw)
+  } catch (err) {
+    throw new Error(
+      `Invalid --${flagName}: ${err instanceof Error ? err.message : String(err)}`
+    )
+  }
+}
+
 export const runWalletCliEffect = (
   argv: ReadonlyArray<string>,
   deps: WalletCliDependencies = {}
@@ -210,7 +236,7 @@ export const runWalletCliEffect = (
             `Custody:       ${snapshot.storageBackend ?? "not initialized"}`,
             ...(snapshot.sparkAddress ? [`Spark address: ${snapshot.sparkAddress}`] : []),
             ...(snapshot.npub ? [`Identity:      ${snapshot.npub}`] : []),
-            `Agent policy:  auto <= ${formatSatsNumber(snapshot.policy.autoApproveMaxSats)} · per-tx <= ${formatSatsNumber(snapshot.policy.maxSingleSendSats)} · daily ${formatSatsNumber(snapshot.spentLast24hSats)}/${formatSatsNumber(snapshot.policy.dailySpendLimitSats)} sats · on-chain ${snapshot.policy.allowOnchainWithdraw ? "allowed" : "disabled"}`
+            `Agent policy:  auto <= ${formatSatsNumber(snapshot.policy.autoApproveMaxSats)} · per-tx <= ${formatSatsNumber(snapshot.policy.maxSingleSendSats)} · daily ${formatSatsNumber(snapshot.spentLast24hSats)}/${formatSatsNumber(snapshot.policy.dailySpendLimitSats)} sats · on-chain ${snapshot.policy.allowOnchainWithdraw ? "allowed" : "disabled"} · explorer ${formatExplorerDisclosureShort(snapshot.policy.explorerDisclosure)}`
           ]
           out(`${lines.join("\n")}\n`)
           return 0
@@ -291,7 +317,7 @@ export const runWalletCliEffect = (
           const destination = parsed.positionals[0]?.trim() ?? ""
           if (!destination) {
             err(
-              "Usage: psionic-code wallet send <destination> [--amount <sats>] [--speed fast|medium|slow] [--memo <text>] [--dry-run] [--yes]\n"
+              "Usage: psionic-code wallet send <destination> [--amount <sats>] [--speed fast|medium|slow] [--memo <text>] [--privacy full|pseudonymous|redacted|aggregate] [--dry-run] [--yes]\n"
             )
             return 2
           }
@@ -303,6 +329,10 @@ export const runWalletCliEffect = (
           const confirmationSpeed = yield* Effect.try({
             try: () =>
               parseConfirmationSpeed(parsed.flags["speed"] ?? parsed.flags["confirmation-speed"]),
+            catch: toWalletCliParseError
+          })
+          const explorerPrivacy = yield* Effect.try({
+            try: () => parseCliExplorerDisclosure(parsed.flags["privacy"], "privacy"),
             catch: toWalletCliParseError
           })
           const comment =
@@ -352,7 +382,8 @@ export const runWalletCliEffect = (
             confirmationSpeed,
             comment,
             maxApprovedTotalSats: quote.totalSats,
-            maxApprovedFeeSats: quote.feeSats
+            maxApprovedFeeSats: quote.feeSats,
+            ...(explorerPrivacy !== undefined ? { explorerPrivacy } : {})
           })
           if (asJson) {
             out(`${JSON.stringify(receipt, null, 2)}\n`)
@@ -429,6 +460,10 @@ export const runWalletCliEffect = (
               const maxSingle = parseNonNegInt(parsed.flags["max-single"], "max-single")
               const dailyLimit = parseNonNegInt(parsed.flags["daily-limit"], "daily-limit")
               const allowOnchain = parseBoolFlag(parsed.flags["allow-onchain"], "allow-onchain")
+              const explorerDisclosure = parseCliExplorerDisclosure(
+                parsed.flags["explorer-disclosure"],
+                "explorer-disclosure"
+              )
               if (autoApprove !== undefined)
                 (p as { autoApproveMaxSats?: number }).autoApproveMaxSats = autoApprove
               if (maxSingle !== undefined)
@@ -437,6 +472,9 @@ export const runWalletCliEffect = (
                 (p as { dailySpendLimitSats?: number }).dailySpendLimitSats = dailyLimit
               if (allowOnchain !== undefined)
                 (p as { allowOnchainWithdraw?: boolean }).allowOnchainWithdraw = allowOnchain
+              if (explorerDisclosure !== undefined)
+                (p as { explorerDisclosure?: ExplorerDisclosureLevel }).explorerDisclosure =
+                  explorerDisclosure
               return p
             },
             catch: toWalletCliParseError
@@ -455,10 +493,11 @@ export const runWalletCliEffect = (
           out(
             [
               `Agent Spend Policy${hasPatch ? " (updated)" : ""}:`,
-              `  Auto-approve:       <= ${formatSatsNumber(policy.autoApproveMaxSats)} sats`,
-              `  Per-send cap:       <= ${formatSatsNumber(policy.maxSingleSendSats)} sats`,
-              `  Daily spend cap:    <= ${formatSatsNumber(policy.dailySpendLimitSats)} sats (${formatSatsNumber(snap.spentLast24hSats)} spent / ${formatSatsNumber(snap.remainingDailySats)} remaining)`,
-              `  On-chain withdraw:  ${policy.allowOnchainWithdraw ? "allowed" : "disabled"}`
+              `  Auto-approve:         <= ${formatSatsNumber(policy.autoApproveMaxSats)} sats`,
+              `  Per-send cap:         <= ${formatSatsNumber(policy.maxSingleSendSats)} sats`,
+              `  Daily spend cap:      <= ${formatSatsNumber(policy.dailySpendLimitSats)} sats (${formatSatsNumber(snap.spentLast24hSats)} spent / ${formatSatsNumber(snap.remainingDailySats)} remaining)`,
+              `  On-chain withdraw:    ${policy.allowOnchainWithdraw ? "allowed" : "disabled"}`,
+              `  Explorer disclosure:  ${formatExplorerDisclosureDisplay(policy.explorerDisclosure)}`
             ].join("\n") + "\n"
           )
           return 0
@@ -596,7 +635,7 @@ async function runWalletCliWithRuntime(
       const destination = parsed.positionals[0]?.trim() ?? ""
       if (!destination) {
         err(
-          "Usage: psionic-code wallet send <destination> [--amount <sats>] [--speed fast|medium|slow] [--memo <text>] [--dry-run] [--yes]\n"
+          "Usage: psionic-code wallet send <destination> [--amount <sats>] [--speed fast|medium|slow] [--memo <text>] [--privacy full|pseudonymous|redacted|aggregate] [--dry-run] [--yes]\n"
         )
         return 2
       }
@@ -607,6 +646,7 @@ async function runWalletCliWithRuntime(
       const confirmationSpeed = parseConfirmationSpeed(
         parsed.flags["speed"] ?? parsed.flags["confirmation-speed"]
       )
+      const explorerPrivacy = parseCliExplorerDisclosure(parsed.flags["privacy"], "privacy")
       const comment =
         typeof parsed.flags["memo"] === "string"
           ? parsed.flags["memo"]
@@ -654,7 +694,8 @@ async function runWalletCliWithRuntime(
         confirmationSpeed,
         comment,
         maxApprovedTotalSats: quote.totalSats,
-        maxApprovedFeeSats: quote.feeSats
+        maxApprovedFeeSats: quote.feeSats,
+        ...(explorerPrivacy !== undefined ? { explorerPrivacy } : {})
       })
       if (asJson) {
         out(`${JSON.stringify(receipt, null, 2)}\n`)
@@ -725,6 +766,10 @@ async function runWalletCliWithRuntime(
       const maxSingle = parseNonNegInt(parsed.flags["max-single"], "max-single")
       const dailyLimit = parseNonNegInt(parsed.flags["daily-limit"], "daily-limit")
       const allowOnchain = parseBoolFlag(parsed.flags["allow-onchain"], "allow-onchain")
+      const explorerDisclosure = parseCliExplorerDisclosure(
+        parsed.flags["explorer-disclosure"],
+        "explorer-disclosure"
+      )
       if (autoApprove !== undefined)
         (patch as { autoApproveMaxSats?: number }).autoApproveMaxSats = autoApprove
       if (maxSingle !== undefined)
@@ -733,6 +778,9 @@ async function runWalletCliWithRuntime(
         (patch as { dailySpendLimitSats?: number }).dailySpendLimitSats = dailyLimit
       if (allowOnchain !== undefined)
         (patch as { allowOnchainWithdraw?: boolean }).allowOnchainWithdraw = allowOnchain
+      if (explorerDisclosure !== undefined)
+        (patch as { explorerDisclosure?: ExplorerDisclosureLevel }).explorerDisclosure =
+          explorerDisclosure
 
       const hasPatch = Object.keys(patch).length > 0
       const policy = hasPatch ? rt.updatePolicy(patch) : rt.getSnapshot().policy
@@ -746,10 +794,11 @@ async function runWalletCliWithRuntime(
       out(
         [
           `Agent Spend Policy${hasPatch ? " (updated)" : ""}:`,
-          `  Auto-approve:       <= ${formatSatsNumber(policy.autoApproveMaxSats)} sats`,
-          `  Per-send cap:       <= ${formatSatsNumber(policy.maxSingleSendSats)} sats`,
-          `  Daily spend cap:    <= ${formatSatsNumber(policy.dailySpendLimitSats)} sats (${formatSatsNumber(snap.spentLast24hSats)} spent / ${formatSatsNumber(snap.remainingDailySats)} remaining)`,
-          `  On-chain withdraw:  ${policy.allowOnchainWithdraw ? "allowed" : "disabled"}`
+          `  Auto-approve:         <= ${formatSatsNumber(policy.autoApproveMaxSats)} sats`,
+          `  Per-send cap:         <= ${formatSatsNumber(policy.maxSingleSendSats)} sats`,
+          `  Daily spend cap:      <= ${formatSatsNumber(policy.dailySpendLimitSats)} sats (${formatSatsNumber(snap.spentLast24hSats)} spent / ${formatSatsNumber(snap.remainingDailySats)} remaining)`,
+          `  On-chain withdraw:    ${policy.allowOnchainWithdraw ? "allowed" : "disabled"}`,
+          `  Explorer disclosure:  ${formatExplorerDisclosureDisplay(policy.explorerDisclosure)}`
         ].join("\n") + "\n"
       )
       return 0

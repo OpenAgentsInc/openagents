@@ -1293,7 +1293,7 @@ describe("3. PLG-04 (#14931) — 520+ Plugins Jev <200ms Shortlist, KV-Cache Con
     const statusLine = buildStatusLineSnapshot({
       sessionId: "sess-epic-prov",
       modelId: LOCAL_METAL_ENDPOINT.model,
-      cwd: APP_DIR,
+      cwd: "/tmp/psionic-workspace",
       usedTokens: 1_000,
       totalTokens: 128_000,
       capabilityProvenance: turnProv

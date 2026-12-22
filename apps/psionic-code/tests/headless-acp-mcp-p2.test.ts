@@ -436,10 +436,14 @@ describe("Issue #14765 — Pillar 1: Headless CLI upgrade, piped stdin, NDJSON w
   })
 
   it("enforces general --max-turns and --max-budget-usd caps cleanly outside /goal and /rsi", async () => {
+    const isolatedCwd = makeTempDir("psionic-p2-caps-")
+    const isolatedHome = makeTempDir("psionic-p2-home-")
     // 1. --max-turns cap blocks a persistent follow-up beyond turn 1
     let maxTurnCalls = 0
     const turnOut: Array<string> = []
     const turnCode = await runHeadlessPrompt({
+      cwd: isolatedCwd,
+      homeDir: isolatedHome,
       prompt: "Track checklist",
       persistent: true,
       maxTurns: 1,
@@ -502,8 +506,10 @@ describe("Issue #14765 — Pillar 1: Headless CLI upgrade, piped stdin, NDJSON w
     // 2. --max-budget-usd cap stops execution when USD spend exceeds ceiling
     let budgetJsonOut = ""
     const budgetCode = await runHeadlessPrompt({
+      cwd: isolatedCwd,
+      homeDir: isolatedHome,
       prompt: "expensive query",
-      maxBudgetUsd: 0.001,
+      maxBudgetUsd: 0.25,
       outputFormat: "json",
       baseUrl: "http://127.0.0.1:9999/v1",
       model: "openai/gpt-5.4",
@@ -531,13 +537,7 @@ describe("Issue #14765 — Pillar 1: Headless CLI upgrade, piped stdin, NDJSON w
     )
     expect(budgetEnv.ok).toBe(false)
     expect(budgetEnv.stopReason).toBe("max_budget_usd")
-    const isLocalZeroDollarBuild =
-      typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && !__PSIONIC_FEATURE_CLOUD__
-    if (isLocalZeroDollarBuild) {
-      expect(budgetEnv.estimatedCostUsd).toBe(0)
-    } else {
-      expect(budgetEnv.estimatedCostUsd).toBeGreaterThan(0.001)
-    }
+    expect(budgetEnv.estimatedCostUsd).toBeGreaterThan(0.25)
   })
 })
 
