@@ -21,6 +21,11 @@ import {
   type PublicTeamDetailPayload,
   type PublicTeamProfile
 } from "@openagentsinc/shared/public-projects.ts"
+import {
+  CANONICAL_ZEALOT_TRAINING_RUN,
+  mergeLiveZealotGcsMetrics,
+  type ZealotTrainingRunSnapshot
+} from "@openagentsinc/shared/zealot-training-run.ts"
 import type { PublicProjectMilestone } from "@openagentsinc/shared/teams-projects.ts"
 import { serverFetchCompat } from "./http/effectHttp.ts"
 import {
@@ -61,6 +66,92 @@ interface GitHubSyncSnapshot {
 
 const GITHUB_SYNC_TTL_MS = 60_000
 const GITHUB_FETCH_TIMEOUT_MS = 4_000
+const ZEALOT_GCS_TTL_MS = 30_000
+const ZEALOT_GCS_BUCKET = "openagentsgemini-psionic-ergo-us"
+
+const isZealotGcsLiveEnabled = (): boolean => {
+  if (process.env["OA_ZEALOT_GCS_LIVE"] === "0") return false
+  if (process.env["OA_ZEALOT_GCS_LIVE"] === "1") return true
+  if (process.env["NODE_ENV"] === "test" || process.env["VITEST"] === "true") return false
+  return true
+}
+
+let cachedGcpToken: { readonly token: string; readonly expiresAtMs: number } | null = null
+
+const fetchMetadataBearerToken = async (): Promise<string | null> => {
+  const now = Date.now()
+  if (cachedGcpToken && now < cachedGcpToken.expiresAtMs - 60_000) {
+    return cachedGcpToken.token
+  }
+  const envToken = (process.env["OA_ZEALOT_GCS_BEARER_TOKEN"] ?? "").trim()
+  if (envToken.length > 0) return envToken
+  try {
+    const res = await serverFetchCompat(
+      "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token",
+      {
+        method: "GET",
+        headers: { "Metadata-Flavor": "Google" },
+        timeoutMs: 1_500
+      }
+    )
+    if (!res.ok) return null
+    const body = (await res.json()) as { access_token?: unknown; expires_in?: unknown }
+    if (typeof body.access_token !== "string" || body.access_token.length === 0) return null
+    const expiresSec = typeof body.expires_in === "number" ? body.expires_in : 300
+    cachedGcpToken = {
+      token: body.access_token,
+      expiresAtMs: now + expiresSec * 1000
+    }
+    return body.access_token
+  } catch {
+    return null
+  }
+}
+
+const fetchGcsObjectText = async (objectPath: string, token: string): Promise<string | null> => {
+  try {
+    const url = `https://storage.googleapis.com/storage/v1/b/${ZEALOT_GCS_BUCKET}/o/${encodeURIComponent(objectPath)}?alt=media`
+    const res = await serverFetchCompat(url, {
+      method: "GET",
+      headers: { authorization: `Bearer ${token}` },
+      timeoutMs: 3_500
+    })
+    if (!res.ok) return null
+    return await res.text()
+  } catch {
+    return null
+  }
+}
+
+const fetchLiveZealotTrainingSnapshot = async (): Promise<ZealotTrainingRunSnapshot> => {
+  if (!isZealotGcsLiveEnabled()) {
+    return CANONICAL_ZEALOT_TRAINING_RUN
+  }
+  const token = await fetchMetadataBearerToken()
+  if (!token) {
+    return CANONICAL_ZEALOT_TRAINING_RUN
+  }
+  const [stage2Metrics, stage2LatestTagRaw, frozenShaSums] = await Promise.all([
+    fetchGcsObjectText("zealot-v1/stage2/metrics.jsonl", token),
+    fetchGcsObjectText("zealot-v1/stage2/latest-step.txt", token),
+    fetchGcsObjectText("zealot-v1/zealot-base-96m-v1/SHA256SUMS.txt", token)
+  ])
+  if (!stage2Metrics && !stage2LatestTagRaw && !frozenShaSums) {
+    return CANONICAL_ZEALOT_TRAINING_RUN
+  }
+  const latestTag = (stage2LatestTagRaw ?? "").trim()
+  const latestManifest =
+    latestTag.length > 0
+      ? await fetchGcsObjectText(`zealot-v1/stage2/${latestTag}/manifest.json`, token)
+      : null
+  return mergeLiveZealotGcsMetrics({
+    stage2MetricsJsonl: stage2Metrics,
+    stage2LatestTag: latestTag,
+    stage2LatestManifestJson: latestManifest,
+    frozenSha256Sums: frozenShaSums,
+    fetchedAtIso: new Date().toISOString()
+  })
+}
 
 const isGitHubLiveSyncEnabled = (): boolean => {
   if (process.env["OA_PUBLIC_GITHUB_LIVE"] === "0") return false
@@ -310,17 +401,40 @@ const mapStoreProjectToSummary = (
   allProjects: ReadonlyArray<PublicProjectProjection>,
   canonical?: PublicProjectSummary
 ): PublicProjectSummary => {
-  const milestones =
-    proj.publicMilestones.length > 0
+  const storeIsNewer = canonical === undefined || proj.updatedAtMs >= canonical.updatedAtMs
+  const rawMilestones =
+    storeIsNewer && proj.publicMilestones.length > 0
       ? [...proj.publicMilestones]
       : canonical
         ? [...canonical.milestones]
-        : []
+        : [...proj.publicMilestones]
+  const canonicalCompletedKeys = new Set(
+    (canonical?.milestones ?? []).filter((m) => m.status === "completed").map((m) => m.key)
+  )
+  const milestones = rawMilestones.map((m) =>
+    canonicalCompletedKeys.has(m.key) && m.status !== "completed"
+      ? { ...m, status: "completed" as const }
+      : m
+  )
   const milestonesCompleted = milestones.filter((m) => m.status === "completed").length
   const activeMilestone = milestones.find((m) => m.status === "active")
   const parentMatch = proj.parentProjectId
     ? allProjects.find((candidate) => candidate.id === proj.parentProjectId)
     : undefined
+  const resolvedStatusLabel = storeIsNewer
+    ? proj.statusLabel || canonical?.statusLabel
+    : canonical?.statusLabel || proj.statusLabel
+  const resolvedTelemetry = storeIsNewer
+    ? proj.telemetry && proj.telemetry.length > 0
+      ? [...proj.telemetry]
+      : canonical?.telemetry
+        ? [...canonical.telemetry]
+        : undefined
+    : canonical?.telemetry && canonical.telemetry.length > 0
+      ? [...canonical.telemetry]
+      : proj.telemetry && proj.telemetry.length > 0
+        ? [...proj.telemetry]
+        : undefined
 
   return {
     id: proj.id,
@@ -337,8 +451,7 @@ const mapStoreProjectToSummary = (
         ? { icon: canonical.icon }
         : {}),
     statusLabel:
-      proj.statusLabel ||
-      canonical?.statusLabel ||
+      resolvedStatusLabel ||
       (activeMilestone
         ? `Active · ${activeMilestone.title.split("·")[0]?.trim() ?? "In progress"}`
         : milestones.length > 0 && milestonesCompleted === milestones.length
@@ -382,11 +495,7 @@ const mapStoreProjectToSummary = (
     milestones,
     milestonesCompleted,
     milestonesTotal: milestones.length,
-    ...(proj.telemetry && proj.telemetry.length > 0
-      ? { telemetry: [...proj.telemetry] }
-      : canonical?.telemetry
-        ? { telemetry: [...canonical.telemetry] }
-        : {}),
+    ...(resolvedTelemetry ? { telemetry: resolvedTelemetry } : {}),
     pinned: proj.pinned ?? canonical?.pinned ?? false,
     createdAtMs: proj.createdAtMs,
     updatedAtMs: Math.max(proj.updatedAtMs, canonical?.updatedAtMs ?? 0)
@@ -479,6 +588,24 @@ export class PublicProjectService extends Context.Service<
     >
   }): PublicProjectServiceApi => {
     const githubCache = new Map<string, GitHubSyncSnapshot>()
+    let zealotRunCache: {
+      readonly snapshot: ZealotTrainingRunSnapshot
+      readonly fetchedAtMs: number
+    } | null = null
+
+    const getZealotTrainingSnapshot = (): Effect.Effect<ZealotTrainingRunSnapshot> =>
+      Effect.gen(function*() {
+        const now = Date.now()
+        if (zealotRunCache && now - zealotRunCache.fetchedAtMs < ZEALOT_GCS_TTL_MS) {
+          return zealotRunCache.snapshot
+        }
+        const snapshot = yield* Effect.tryPromise({
+          try: () => fetchLiveZealotTrainingSnapshot(),
+          catch: () => CANONICAL_ZEALOT_TRAINING_RUN
+        }).pipe(Effect.catch(() => Effect.succeed(CANONICAL_ZEALOT_TRAINING_RUN)))
+        zealotRunCache = { snapshot, fetchedAtMs: Date.now() }
+        return snapshot
+      })
 
     const loadMergedCatalog = () =>
       Effect.gen(function*() {
@@ -631,7 +758,12 @@ export class PublicProjectService extends Context.Service<
           )
           if (!project) return null
 
-          const gh = yield* getGitHubSnapshot(project)
+          const isZealot =
+            normTeam === "openagents" && normProject === CANONICAL_ZEALOT_PROJECT_SLUG
+          const [gh, zealotTraining] = yield* Effect.all([
+            getGitHubSnapshot(project),
+            isZealot ? getZealotTrainingSnapshot() : Effect.succeed<ZealotTrainingRunSnapshot | null>(null)
+          ])
 
           const issueStateByRepoNum = new Map<string, "open" | "closed">()
           const closedByMilestoneKey = new Set<string>()
@@ -641,6 +773,9 @@ export class PublicProjectService extends Context.Service<
             if (issue.state === "closed" && issue.milestoneKey) {
               closedByMilestoneKey.add(issue.milestoneKey)
             }
+          }
+          if (zealotTraining?.status === "trunk_frozen") {
+            closedByMilestoneKey.add("m2-stage2-midtrain")
           }
 
           const reconciledMilestones: Array<PublicProjectMilestone> = project.milestones.map(
@@ -661,8 +796,16 @@ export class PublicProjectService extends Context.Service<
             }
           )
 
+          const liveZealotStatusLabel =
+            zealotTraining && zealotTraining.liveGcsSynced
+              ? zealotTraining.status === "trunk_frozen"
+                ? "M4 Ready · zealot-base-96m-v1 Frozen (115.0B / 115B tok)"
+                : `M2 Active · 4K Mid-Training (${(zealotTraining.stage1TokensBillion + zealotTraining.stage2TokensBillion).toFixed(1)}B / 115B tok)`
+              : null
+
           const reconciledProject: PublicProjectSummary = {
             ...project,
+            ...(liveZealotStatusLabel ? { statusLabel: liveZealotStatusLabel } : {}),
             milestones: reconciledMilestones,
             milestonesCompleted: reconciledMilestones.filter((m) => m.status === "completed")
               .length,
@@ -687,11 +830,43 @@ export class PublicProjectService extends Context.Service<
           )
 
           const buildRuns: ReadonlyArray<PublicProjectBuildRun> = []
-          const telemetry = buildDefaultTelemetryForProject(
+          const baseTelemetry = buildDefaultTelemetryForProject(
             reconciledProject,
             gh.issues,
             gh.commits
           )
+          const telemetry: ReadonlyArray<PublicProjectTelemetryStat> =
+            zealotTraining && zealotTraining.liveGcsSynced
+              ? [
+                  {
+                    label: "Parameters / Footprint",
+                    value: "94.6M · 95.2 MB",
+                    detail: "GQA 12:2 SwiGLU 1280 · symmetric FeZealotQ8 (0 B KV eviction)",
+                    tone: "accent"
+                  },
+                  {
+                    label: "Pretrain + Midtrain",
+                    value: `${(zealotTraining.stage1TokensBillion + zealotTraining.stage2TokensBillion).toFixed(1)}B / 115B tok`,
+                    detail:
+                      zealotTraining.status === "trunk_frozen"
+                        ? "100B Stage-1 + 15B 4K Stage-2 completed (zealot-base-96m-v1)"
+                        : "100B Stage-1 done (0.0989 BPC) + 4K Stage-2 live (~$350-$520 Spot)",
+                    tone: "success"
+                  },
+                  {
+                    label: "4K Mid-Train Loss",
+                    value: `${zealotTraining.stage2LatestEmaLoss.toFixed(4)} EMA`,
+                    detail: `Step ${zealotTraining.stage2CurrentStep.toLocaleString()} / ${zealotTraining.stage2TotalSteps.toLocaleString()} · RoPE 50k W=512 (${(zealotTraining.stage2TokensPerSec / 1_000_000).toFixed(2)}M tok/s)`,
+                    tone: zealotTraining.status === "trunk_frozen" ? "success" : "warning"
+                  },
+                  {
+                    label: "Target p99 Latency",
+                    value: "< 2.5 ms",
+                    detail: "Apple Silicon SIMD/CoreML (< 0.6 ms H100 · ECE <= 0.015)",
+                    tone: "neutral"
+                  }
+                ]
+              : baseTelemetry
           const planMarkdown = buildDefaultPlanMarkdown(
             reconciledProject,
             memoryDocByKey.get(`${normTeam}/${normProject}`) ?? ""
@@ -715,6 +890,7 @@ export class PublicProjectService extends Context.Service<
             buildRuns: [...buildRuns],
             telemetry: [...telemetry],
             planMarkdown,
+            ...(zealotTraining ? { zealotTraining } : {}),
             graph,
             githubLiveSynced: gh.liveSynced,
             syncedAtMs

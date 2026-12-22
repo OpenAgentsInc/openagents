@@ -840,10 +840,20 @@ const main = async () => {
     await record("14-model-detail-inkling", "Model detail — Inkling-2-Mini")
 
     await driver.navigate("/openagents/psionic-zealot", {
-      waitSelector: '[data-testid="zealot-eval-workbench"]',
+      waitSelector: '[data-testid="zealot-training-explorer"]',
       settleMs: 650
     })
-    await record("14b-psionic-zealot", "Public Project — Psionic Zealot")
+    await record("14b-psionic-zealot", "Public Project — Psionic Zealot (Dataflow)")
+    await page.evaluate(`(() => {
+      document.querySelector('[data-testid="zealot-train-df-unit-stage2-midtrain"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    })()`)
+    await sleep(300)
+    await record("14c-psionic-zealot-inspector", "Public Project — Psionic Zealot (Inspector)")
+    await page.evaluate(`(() => {
+      document.querySelector('[data-testid="zealot-train-view-curves"]')?.click();
+    })()`)
+    await sleep(300)
+    await record("14d-psionic-zealot-curves", "Public Project — Psionic Zealot (4K Curves)")
 
     await driver.navigate("/settings", { settleMs: 650 })
     await record("15-settings", "Settings")

@@ -27,8 +27,11 @@ import {
   SplineGraphState,
   TextLink,
   ZEALOT_EVAL_WORKBENCH_INITIAL_STATE,
+  ZEALOT_TRAINING_EXPLORER_INITIAL_STATE,
   ZealotEvalWorkbench,
-  ZealotEvalWorkbenchState
+  ZealotEvalWorkbenchState,
+  ZealotTrainingExplorer,
+  ZealotTrainingExplorerState
 } from "@openagentsinc/ui"
 import { SiteFooter, SiteHeader } from "../components/SiteChrome.ts"
 import {
@@ -39,12 +42,14 @@ import {
 
 const PublicProjectsPageModel = Schema.Struct({
   graph: SplineGraphState,
+  zealotTraining: ZealotTrainingExplorerState,
   zealotWorkbench: ZealotEvalWorkbenchState
 })
 type PublicProjectsPageModel = typeof PublicProjectsPageModel.Type
 
 const PublicProjectsPageMsg = UiSchema.TaggedEnum({
   ChangedGraph: { state: SplineGraphState },
+  ChangedZealotTraining: { state: ZealotTrainingExplorerState },
   ChangedZealotWorkbench: { state: ZealotEvalWorkbenchState }
 })
 type PublicProjectsPageMsg = typeof PublicProjectsPageMsg.Type
@@ -347,8 +352,30 @@ const renderProject = (
               attrs: { "data-testid": "public-project-blueprint-link" },
               children: "Blueprint"
             })
+          : null,
+        isZealot
+          ? ExternalLink(h, {
+              href: "https://openagents.gitbook.io/psionic-ml-from-scratch",
+              attrs: { "data-testid": "public-project-handbook-link" },
+              children: "Handbook"
+            })
+          : null,
+        isZealot
+          ? ExternalLink(h, {
+              href: `${repoUrl}/blob/main/docs/books/pretraining-uncensored/README.md`,
+              attrs: { "data-testid": "public-project-uncensored-link" },
+              children: "Uncensored"
+            })
           : null
       ),
+      isZealot
+        ? ZealotTrainingExplorer(h, {
+            state: model.zealotTraining,
+            onState: (state) => PublicProjectsPageMsg.ChangedZealotTraining({ state }),
+            run: payload.zealotTraining,
+            testId: "zealot-training-explorer"
+          })
+        : null,
       payload.telemetry.length > 0
         ? h.section.class("oa-pp-section").children(
             heading(h, "Telemetry"),
@@ -456,6 +483,7 @@ const renderProject = (
 
 const initialModel = (): PublicProjectsPageModel => ({
   graph: SPLINE_GRAPH_INITIAL_STATE,
+  zealotTraining: ZEALOT_TRAINING_EXPLORER_INITIAL_STATE,
   zealotWorkbench: ZEALOT_EVAL_WORKBENCH_INITIAL_STATE
 })
 
@@ -474,6 +502,7 @@ export const PublicProjectsDirectoryPage = Html.component({
   init: initialModel,
   update: {
     ChangedGraph: ($, { state }) => $.evolve({ graph: state }),
+    ChangedZealotTraining: ($, { state }) => $.evolve({ zealotTraining: state }),
     ChangedZealotWorkbench: ($, { state }) => $.evolve({ zealotWorkbench: state })
   },
   view: (h, model) =>
@@ -499,6 +528,7 @@ export const PublicTeamPage = Html.component({
   init: initialModel,
   update: {
     ChangedGraph: ($, { state }) => $.evolve({ graph: state }),
+    ChangedZealotTraining: ($, { state }) => $.evolve({ zealotTraining: state }),
     ChangedZealotWorkbench: ($, { state }) => $.evolve({ zealotWorkbench: state })
   },
   view: (h, model) =>
@@ -528,6 +558,7 @@ export const PublicProjectDetailPage = Html.component({
   init: initialModel,
   update: {
     ChangedGraph: ($, { state }) => $.evolve({ graph: state }),
+    ChangedZealotTraining: ($, { state }) => $.evolve({ zealotTraining: state }),
     ChangedZealotWorkbench: ($, { state }) => $.evolve({ zealotWorkbench: state })
   },
   view: (h, model) =>

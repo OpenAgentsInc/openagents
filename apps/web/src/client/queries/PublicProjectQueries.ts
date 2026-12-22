@@ -5,6 +5,7 @@ import {
   CANONICAL_PUBLIC_PROJECTS,
   CANONICAL_PUBLIC_TEAM_OPENAGENTS,
   CANONICAL_ZEALOT_PROJECT_SLUG,
+  CANONICAL_ZEALOT_TRAINING_RUN,
   PublicProjectDetailPayload,
   PublicProjectGraphPayload,
   PublicTeamDetailPayload,
@@ -192,6 +193,7 @@ export class PublicProjectQuery extends Query.Service<PublicProjectQuery>()(
       buildRuns: [],
       telemetry: proj.telemetry ? [...proj.telemetry] : isZealot ? [...ZEALOT_TELEMETRY_STATS] : [],
       planMarkdown: isZealot ? ZEALOT_PLAN_MARKDOWN : proj.publicSummary,
+      ...(isZealot ? { zealotTraining: CANONICAL_ZEALOT_TRAINING_RUN } : {}),
       graph,
       githubLiveSynced: false,
       syncedAtMs: proj.updatedAtMs

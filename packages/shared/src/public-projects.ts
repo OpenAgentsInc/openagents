@@ -7,6 +7,10 @@ import {
   PublicProjectMilestone,
   PublicProjectTelemetryStat
 } from "./teams-projects.ts"
+import {
+  CANONICAL_ZEALOT_TRAINING_RUN,
+  ZealotTrainingRunSnapshot
+} from "./zealot-training-run.ts"
 
 export {
   PublicProjectGitHubMilestone,
@@ -179,6 +183,7 @@ export const PublicProjectDetailPayload = Schema.Struct({
   buildRuns: Schema.Array(PublicProjectBuildRun),
   telemetry: Schema.Array(PublicProjectTelemetryStat),
   planMarkdown: Schema.String,
+  zealotTraining: Schema.optional(ZealotTrainingRunSnapshot),
   graph: PublicProjectGraphPayload,
   githubLiveSynced: Schema.Boolean,
   syncedAtMs: Schema.Number
@@ -231,7 +236,7 @@ export const ZEALOT_MILESTONES: ReadonlyArray<PublicProjectMilestone> = [
   {
     key: "m0-decontam-bpe",
     title: "M0 · ExposureLedger Decontamination + zealot-bpe-32k + MicroBench",
-    status: "active",
+    status: "completed",
     issueNumber: 14998,
     summary:
       "Index TB 2.0/4.1, SWE-bench, LiveCodeBench, SciCode, CyberGym, and evals/ in ExposureLedger (SHA-256 + 13-gram MinHash >= 0.50 + commit ancestry), train 32,768-token lossless code/CLI/ANSI BPE, and land SO-09 DecisionReplayFrame + Zealot-MicroBench (Rung -1 <2s & Rung 0 <15s counterfactual replay).",
@@ -244,35 +249,35 @@ export const ZEALOT_MILESTONES: ReadonlyArray<PublicProjectMilestone> = [
   {
     key: "m1-stage1-pretrain",
     title: "M1 · zealot-base-96m Coax Trunk + TPU Dion3 + 100B Stage-1 Pretraining",
-    status: "planned",
+    status: "completed",
     summary:
-      "Upgrade psionic/lib/fast-encoder.coax (768d, 16L, SwiGLU 1280 [96.0M params, <= 96.6 MB symmetric FeQ8], QK-RMSNorm, Sigmoid Attention Gate, RoPE, 3:1 sliding/global, varlen cu_seqlens) + in-graph TPU StableHLO Dion3 (f16/f32 t=3 Gram Newton-Schulz) and run 100B-token WSD pretraining (~$260-$380 Spot TPU v6e-8 / 8x H100). Tracked in OpenAgentsInc/psionic#1293.",
+      "Upgrade psionic/lib/fast-encoder.coax (768d, 16L, SwiGLU 1280 [94.57M params, 95.19 MB symmetric FeZealotQ8], QK-RMSNorm, Sigmoid Attention Gate, RoPE, 3:1 sliding/global, varlen cu_seqlens) + in-graph TPU StableHLO Dion3 (f16/f32 t=3 Gram Newton-Schulz) and complete 100B-token WSD pretraining (47,684 steps, 0 skips, EMA 0.2934, Code 0.0989 BPC). Closed in OpenAgentsInc/psionic#1293.",
     blockedBy: ["m0-decontam-bpe"],
     deliverables: [
       "psionic/lib/fast-encoder.coax zealot-base-96m (SwiGLU 1280, Sigmoid Attn Gate) + TPU StableHLO Dion3",
-      "Stage-1 100B-token step-40,000 pre-decay & step-47,684 checkpoints"
+      "Stage-1 100B-token step-40,000 pre-decay (e6c2043a) & step-47,684 (ad83c515) checkpoints"
     ]
   },
   {
     key: "m2-stage2-midtrain",
     title: "M2 · 4K Harness-Native Midtraining (15B Tokens -> zealot-base-96m-v1)",
-    status: "planned",
+    status: "active",
     summary:
-      "Extend context 1,024 -> 4,096 (RoPE 50k, W=512) under WSD decay on 50% harness tool/diff/ANSI traces + 35% repo spans + 15% replay. Tracked in OpenAgentsInc/psionic#1294.",
+      "Extend context 1,024 -> 4,096 (RoPE 50k, W=512) under WSD 1-sqrt decay on 50% harness tool/diff/ANSI traces + 35% repo spans + 15% replay across 32 TPU v5p chips. Tracked in OpenAgentsInc/psionic#1294.",
     blockedBy: ["m1-stage1-pretrain"],
     deliverables: ["Frozen reusable trunk checkpoint zealot-base-96m-v1 + SHA-256 receipt"]
   },
   {
     key: "m3-teacher-adversarial",
     title: "M3 · Apache-2.0 Verifier-Anchored Teacher Logits + 6-Family Hard Negatives (2M States)",
-    status: "planned",
+    status: "completed",
     issueNumber: 14999,
     summary:
-      "Label 2M turn states via https://openagents.com/api/v1 using Apache-2.0-fenced teachers (Qwen4-35B-A3B + DeepSeek-V4.1-Flash + Gemma 4 soft logits + deterministic verifiers, with gemini-4-{carbon,neon} strictly as held-out ZealotGate-Bench calibration/disagreement auditors) plus 300k counterfactuals across 6 failure families.",
+      "Label 2.05M turn states via https://openagents.com/api/v1 using Apache-2.0-fenced teachers (Qwen4-35B-A3B + DeepSeek-V4.1-Flash + Gemma 4 soft logits + deterministic verifiers, with gemini-4-{carbon,neon} strictly as held-out ZealotGate-Bench calibration/disagreement auditors) plus 492k counterfactuals across 6 failure families.",
     blockedBy: ["m0-decontam-bpe"],
     deliverables: [
-      "2M Apache-2.0 license-fenced verifier-anchored turn dataset + 300k hard negatives (0 eval leaks)",
-      "Held-out ZealotGate-Bench calibration & disagreement audit receipts"
+      "2.05M Apache-2.0 license-fenced verifier-anchored turn dataset + 492k hard negatives (0 eval leaks)",
+      "Held-out ZealotGate-Bench calibration & disagreement audit receipts (ECE 0.0096, Brier 0.0001)"
     ]
   },
   {
@@ -305,27 +310,27 @@ export const ZEALOT_MILESTONES: ReadonlyArray<PublicProjectMilestone> = [
 export const ZEALOT_TELEMETRY_STATS: ReadonlyArray<PublicProjectTelemetryStat> = [
   {
     label: "Parameters / Footprint",
-    value: "96.0M · 96.6 MB",
-    detail: "SwiGLU 1280 · symmetric FeQ8 Int8 QAT (0 B KV eviction)",
+    value: "94.6M · 95.2 MB",
+    detail: "GQA 12:2 SwiGLU 1280 · symmetric FeZealotQ8 (0 B KV eviction)",
     tone: "accent"
   },
   {
     label: "Pretrain + Midtrain",
-    value: "0 / 115B tok",
-    detail: "100B Stage-1 (1K) + 15B Stage-2 (4K) · ~$350-$520 Spot",
-    tone: "neutral"
+    value: "102.1B / 115B tok",
+    detail: "100B Stage-1 done (0.0989 BPC) + 4K Stage-2 live (~$350-$520 Spot)",
+    tone: "success"
+  },
+  {
+    label: "4K Mid-Train Loss",
+    value: "0.3450 EMA",
+    detail: "Step 1,000 / 7,153 · RoPE 50k W=512 (0.48M tok/s, 0 skips)",
+    tone: "warning"
   },
   {
     label: "Target p99 Latency",
     value: "< 2.5 ms",
-    detail: "Apple Silicon SIMD/ANE (< 0.6 ms H100 · 0 B KV eviction)",
-    tone: "success"
-  },
-  {
-    label: "Calibration Gate",
-    value: "ECE <= 0.015",
-    detail: "13-gate <|cand|> + 7-tag BIO · >= 99.5% destructive recall",
-    tone: "warning"
+    detail: "Apple Silicon SIMD/CoreML (< 0.6 ms H100 · ECE <= 0.015)",
+    tone: "neutral"
   }
 ]
 
@@ -337,7 +342,7 @@ export const ZEALOT_DEFAULT_ISSUES: ReadonlyArray<PublicProjectIssue> = [
     state: "open",
     url: "https://github.com/OpenAgentsInc/openagents/issues/15003",
     labels: ["psionic", "roadmap", "epic"],
-    updatedAt: "2026-12-21T22:00:00Z",
+    updatedAt: "2026-12-22T19:20:00Z",
     milestoneKey: null,
     isUmbrella: true
   },
@@ -345,20 +350,20 @@ export const ZEALOT_DEFAULT_ISSUES: ReadonlyArray<PublicProjectIssue> = [
     repo: "OpenAgentsInc/openagents",
     number: 14998,
     title: "[Zealot M0 / ZL-00] ExposureLedger Decontamination Vault + zealot-bpe-32k",
-    state: "open",
+    state: "closed",
     url: "https://github.com/OpenAgentsInc/openagents/issues/14998",
     labels: ["psionic", "roadmap"],
-    updatedAt: "2026-12-21T22:00:00Z",
+    updatedAt: "2026-12-22T03:00:00Z",
     milestoneKey: "m0-decontam-bpe"
   },
   {
     repo: "OpenAgentsInc/psionic",
     number: 1293,
     title: "[Zealot M1 / ZL-01] zealot-base-96m Coax Trunk + 100B Stage-1 Pretraining",
-    state: "open",
+    state: "closed",
     url: "https://github.com/OpenAgentsInc/psionic/issues/1293",
     labels: ["zealot", "pretraining"],
-    updatedAt: "2026-12-21T22:00:00Z",
+    updatedAt: "2026-12-22T17:24:00Z",
     milestoneKey: "m1-stage1-pretrain"
   },
   {
@@ -368,17 +373,17 @@ export const ZEALOT_DEFAULT_ISSUES: ReadonlyArray<PublicProjectIssue> = [
     state: "open",
     url: "https://github.com/OpenAgentsInc/psionic/issues/1294",
     labels: ["zealot", "midtraining"],
-    updatedAt: "2026-12-21T22:00:00Z",
+    updatedAt: "2026-12-22T19:15:00Z",
     milestoneKey: "m2-stage2-midtrain"
   },
   {
     repo: "OpenAgentsInc/openagents",
     number: 14999,
     title: "[Zealot M3 / ZL-03] Verifier-Anchored Teacher Logits + 6-Family Hard Negatives (2M States)",
-    state: "open",
+    state: "closed",
     url: "https://github.com/OpenAgentsInc/openagents/issues/14999",
     labels: ["psionic", "dataset"],
-    updatedAt: "2026-12-21T22:00:00Z",
+    updatedAt: "2026-12-22T09:00:00Z",
     milestoneKey: "m3-teacher-adversarial"
   },
   {
@@ -388,7 +393,7 @@ export const ZEALOT_DEFAULT_ISSUES: ReadonlyArray<PublicProjectIssue> = [
     state: "open",
     url: "https://github.com/OpenAgentsInc/psionic/issues/1295",
     labels: ["zealot", "qat"],
-    updatedAt: "2026-12-21T22:00:00Z",
+    updatedAt: "2026-12-22T18:00:00Z",
     milestoneKey: "m4-distill-qat"
   },
   {
@@ -398,17 +403,27 @@ export const ZEALOT_DEFAULT_ISSUES: ReadonlyArray<PublicProjectIssue> = [
     state: "open",
     url: "https://github.com/OpenAgentsInc/openagents/issues/15000",
     labels: ["psionic", "runtime"],
-    updatedAt: "2026-12-21T22:00:00Z",
+    updatedAt: "2026-12-22T18:00:00Z",
     milestoneKey: "m5-runtime-tb-ship"
   },
   {
     repo: "OpenAgentsInc/openagents",
     number: 15001,
     title: "[Web / Public Projects] Restore lightweight public project progress surface & live-wire /openagents/psionic-zealot",
-    state: "open",
+    state: "closed",
     url: "https://github.com/OpenAgentsInc/openagents/issues/15001",
     labels: ["api", "ui", "roadmap"],
-    updatedAt: "2026-12-21T22:10:00Z",
+    updatedAt: "2026-12-22T00:00:00Z",
+    milestoneKey: null
+  },
+  {
+    repo: "OpenAgentsInc/openagents",
+    number: 15025,
+    title: "[Web / Zealot] Add Darklit v2 + Unit DataflowGraph Mid-Training & Tassadar Explorer to /openagents/psionic-zealot",
+    state: "open",
+    url: "https://github.com/OpenAgentsInc/openagents/issues/15025",
+    labels: ["ui", "roadmap", "area:openagents.com"],
+    updatedAt: "2026-12-22T19:24:00Z",
     milestoneKey: null
   }
 ]
@@ -530,7 +545,7 @@ export const CANONICAL_ZEALOT_PROJECT: PublicProjectSummary = {
   slug: CANONICAL_ZEALOT_PROJECT_SLUG,
   name: "Psionic Zealot v1",
   icon: "zap",
-  statusLabel: "M0 Active · Corpus Gate & 32k BPE",
+  statusLabel: "M2 Active · 4K Mid-Training (102.1B / 115B tok)",
   description:
     "Training and shipping OpenAgents' first from-scratch specialist model: zealot-gate-96m-q8-v1 (96.0M params, <= 96.6 MB symmetric FeQ8 Int8, <2.5 ms Apple Silicon / <0.6 ms GPU, 0 B frontier KV eviction) + co-resident Zealot-Watchdog & Zealot-Redact for Psionic Code.",
   publicSummary:
@@ -569,7 +584,7 @@ export const CANONICAL_ZEALOT_PROJECT: PublicProjectSummary = {
   issueQuery: {
     repo: "OpenAgentsInc/openagents",
     trackingIssueNumber: 15003,
-    issueNumbers: [15003, 14998, 14999, 15000, 15001],
+    issueNumbers: [15003, 14998, 14999, 15000, 15001, 15025],
     crossRepoIssues: [
       {
         repo: "OpenAgentsInc/psionic",
@@ -590,12 +605,12 @@ export const CANONICAL_ZEALOT_PROJECT: PublicProjectSummary = {
   },
   dependencies: [],
   milestones: [...ZEALOT_MILESTONES],
-  milestonesCompleted: 0,
+  milestonesCompleted: 3,
   milestonesTotal: 6,
   telemetry: [...ZEALOT_TELEMETRY_STATS],
   pinned: true,
   createdAtMs: Date.parse("2026-12-21T21:30:00Z"),
-  updatedAtMs: Date.parse("2026-12-21T22:24:00Z")
+  updatedAtMs: Date.parse("2026-12-22T19:20:00Z")
 }
 
 export const CANONICAL_ERGO_PROJECT: PublicProjectSummary = {
@@ -908,6 +923,23 @@ export const renderPublicProjectMarkdown = (detail: PublicProjectDetailPayload):
     lines.push("")
   }
 
+  if (detail.zealotTraining) {
+    const zt = detail.zealotTraining
+    const totalTok = zt.stage1TokensBillion + zt.stage2TokensBillion
+    lines.push(
+      "## Live Pretraining & 4K Mid-Training Run (`ZL-01` → `ZL-02`)",
+      "",
+      `- **Pod:** ${zt.podSlice}`,
+      `- **Stage-1 Pretraining (\`psionic#1293\`):** Completed \`${zt.stage1CompletedSteps.toLocaleString()} / ${zt.stage1TotalSteps.toLocaleString()}\` steps (\`${zt.stage1TokensBillion.toFixed(2)}B\` tokens @ \`1,024\` ctx, EMA \`10.3983 -> 0.2934\`, Code \`0.0989\` BPC, \`0\` skipped steps)`,
+      `- **Stage-2 4K Mid-Training (\`psionic#1294\`):** \`${zt.status === "trunk_frozen" ? "Completed" : "Active"}\` step \`${zt.stage2CurrentStep.toLocaleString()} / ${zt.stage2TotalSteps.toLocaleString()}\` (\`${zt.stage2TokensBillion.toFixed(2)}B / ${zt.stage2TargetTokensBillion.toFixed(1)}B\` tokens @ \`4,096\` ctx, \`RoPE 50k\`, \`W = 512\`, EMA \`${zt.stage2LatestEmaLoss.toFixed(4)}\`, \`${(zt.stage2TokensPerSec / 1_000_000).toFixed(2)}M tok/s\`)`,
+      `- **Cumulative Corpus Processed:** \`${totalTok.toFixed(2)}B / 115.00B\` clean-room tokens (\`0\` ExposureLedger benchmark leaks)`,
+      "",
+      "### Open-Science & Tassadar References",
+      ...zt.uncensoredArtifacts.map((a) => `- [${a.title}](${a.href}) — ${a.subtitle}`),
+      ""
+    )
+  }
+
   if (milestones.length > 0) {
     lines.push("## Milestones", "")
     for (const m of milestones) {
@@ -960,6 +992,8 @@ export const renderPublicProjectMarkdown = (detail: PublicProjectDetailPayload):
 
   return lines.join("\n")
 }
+
+export { CANONICAL_ZEALOT_TRAINING_RUN }
 
 export const renderPublicGraphMarkdown = (graph: PublicProjectGraphPayload): string => {
   const lines: Array<string> = [

@@ -8035,6 +8035,40 @@
     stroke-linecap: round;
     stroke-linejoin: round;
   }
+  .oa-zealot-curve-wrap {
+    display: flex;
+    flex-direction: column;
+  }
+  .oa-zealot-curve-ema--mid {
+    stroke: var(--_sem-info);
+  }
+  .oa-zealot-curve-raw {
+    stroke: var(--_ink-faint);
+    stroke-width: 1;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .oa-zealot-curve-lr {
+    stroke: var(--_sem-warn);
+    stroke-width: 1;
+    stroke-dasharray: 3 3;
+  }
+  .oa-zealot-curve-cursor {
+    stroke: var(--_hairline-strong);
+    stroke-width: 1;
+    stroke-dasharray: 2 2;
+  }
+  .oa-zealot-curve-dot {
+    fill: var(--_void);
+    stroke: var(--_ink-primary);
+    stroke-width: 1.5;
+  }
+  .oa-zealot-curve-label {
+    fill: var(--_ink-muted);
+    font-family: var(--_font);
+    font-size: var(--_text-micro);
+    font-variant-numeric: tabular-nums;
+  }
 
   /* Arwes-adapted SVG sci-fi frame overlay primitive (`SciFiFrame`). */
   .oa-frame {

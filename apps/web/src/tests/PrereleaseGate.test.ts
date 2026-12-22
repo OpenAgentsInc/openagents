@@ -227,6 +227,8 @@ describe("Prerelease Gate & Coming Soon Splash", () => {
       "/api/teams/team_1/members/acct_2",
       "/api/teams/invitations/inv_1",
       "/api/teams/invitations/inv_1/accept",
+      "/api/projects",
+      "/api/projects/p1",
       "/v1/messages",
       "/openapi.json"
     ]) {
@@ -238,8 +240,6 @@ describe("Prerelease Gate & Coming Soon Splash", () => {
       "/api/v1/conversations",
       "/api/v1/sync",
       "/api/v1/account/stream",
-      "/api/projects",
-      "/api/projects/p1",
       "/api/environments",
       "/api/teams/team_1/docs",
       "/api/teams/team_1/slack",
@@ -395,7 +395,7 @@ describe("Prerelease Gate & Coming Soon Splash", () => {
         expect(html).toContain('href="/console"')
       }
 
-      for (const gatedApi of ["/api/v1/conversations", "/api/projects", "/api/environments", "/api/teams/t1/docs"]) {
+      for (const gatedApi of ["/api/v1/conversations", "/api/environments", "/api/teams/t1/docs"]) {
         const res = await handler(
           new Request(`http://localhost${gatedApi}`, { headers: { cookie: regularCookie } })
         )

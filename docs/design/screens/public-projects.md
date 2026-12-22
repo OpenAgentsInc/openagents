@@ -15,6 +15,17 @@
 | Companion repo link | `public-project-companion-*` | Opens companion GitHub repository such as `psionic` (optional) | Project links bar |
 | Agent Markdown mirror | `public-project-index-md` | Opens agent-readable `index.md` progress mirror (optional) | Project links bar |
 | Blueprint spec link | `public-project-blueprint-link` | Opens engineering blueprint Markdown on GitHub (optional) | Project links bar |
+| Handbook link | `public-project-handbook-link` | Opens Psionic ML From Scratch GitBook (optional) | Project links bar |
+| Uncensored book link | `public-project-uncensored-link` | Opens Pretraining Uncensored book on GitHub (optional) | Project links bar |
+| Mid-training explorer switcher | `zealot-train-view*` | Switches `ZealotTrainingExplorer` between Dataflow, Curves, and Receipts (optional) | Mid-training explorer header |
+| Mid-training dataflow unit | `zealot-train-df*` | Selects a unit, toggles Graph/List, or opens inspector link in Unit DataflowGraph (optional) | Mid-training dataflow stage |
+| Dataflow inspector link | `zealot-df-link-*` | Opens linked GitHub issue or plan from DataflowGraph inspector (optional) | Mid-training dataflow inspector |
+| Dataflow inspector details | `zealot-df-inspector-details*` | Toggles SHA-256 and geometry details fold in DataflowGraph inspector (optional) | Mid-training dataflow inspector |
+| Curve stage switcher | `zealot-curve-scope*` | Switches loss curve between Mid-train 4K, Stage-1 1K, and Full 115B (optional) | Mid-training curves toolbar |
+| Curve step preset | `zealot-step-preset-*` | Jumps loss cursor to key training step milestones (optional) | Mid-training curves toolbar |
+| Curve step slider | `zealot-train-step-slider` | Scrubs logged training step across loss and LR curve (optional) | Mid-training curves panel |
+| Checkpoint receipt row | `zealot-ckpt-*` | Selects a checkpoint receipt, toggles SHA-256 details, or opens linked issue (optional) | Mid-training receipts panel |
+| Uncensored reference link | `zealot-uncensored-link-*` | Opens Episode 311 open-science or Tassadar reference (optional) | Mid-training receipts panel |
 | Milestone issue link | `public-milestone-link-*` | Opens linked GitHub milestone tracking issue (optional) | Milestones list |
 | Zealot view switcher | `zealot-wb-view*` | Switches `ZealotEvalWorkbench` between Trajectory, Thresholds, and Funnel (optional) | Zealot evaluation header |
 | Zealot task selector | `zealot-task-*` | Selects an inspectable `tb41_dev` task trajectory (optional) | Trajectory toolbar |

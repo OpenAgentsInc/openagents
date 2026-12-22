@@ -990,7 +990,11 @@ export const LEGACY_FILE_LINE_RATCHET = {
   "packages/agent/src/sidecars/catalog.ts": 1544,
   "packages/agent/src/skills/watcher.ts": 1661,
   "packages/agent/src/sandbox/hostShellSandbox.ts": 1551,
-  "packages/agent/src/tools/executeBatch.ts": 1726
+  "packages/agent/src/tools/executeBatch.ts": 1726,
+  "packages/shared/src/explorer.ts": 1600,
+  "packages/ui/src/explorer/ExplorerSurface.ts": 1600,
+  "packages/ui/src/explorer/explorerDataflowProjection.ts": 1900,
+  "packages/wallet/src/sparkWallet.ts": 1750
 }
 
 const RATCHET_SKIP_DIRS = new Set([

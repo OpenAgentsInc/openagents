@@ -122,6 +122,13 @@ describe("Public Projects & /openagents/psionic-zealot (#15001)", () => {
             "m5-runtime-tb-ship"
           ])
           expect(projBody.telemetry.length).toBe(4)
+          expect(
+            (projBody as unknown as { zealotTraining?: { stage1CompletedSteps: number; stage2TotalSteps: number } })
+              .zealotTraining
+          ).toMatchObject({
+            stage1CompletedSteps: 47684,
+            stage2TotalSteps: 7153
+          })
 
           const mdRes = yield* Effect.promise(() =>
             harness.handler(new Request("http://localhost/openagents/psionic-zealot/index.md"))
@@ -131,6 +138,8 @@ describe("Public Projects & /openagents/psionic-zealot (#15001)", () => {
           const mdText = yield* Effect.promise(() => mdRes.text())
           expect(mdText).toContain("# Psionic Zealot v1")
           expect(mdText).toContain("OpenAgentsInc/psionic#1293")
+          expect(mdText).toContain("Live Pretraining & 4K Mid-Training Run")
+          expect(mdText).toContain("Pretraining Uncensored")
 
           const aliasRedirect = yield* Effect.promise(() =>
             harness.handler(new Request("http://localhost/p/zealots", { redirect: "manual" }))
@@ -241,6 +250,7 @@ describe("Public Projects & /openagents/psionic-zealot (#15001)", () => {
       expect(rendered.html).toContain("Psionic Zealot v1")
       expect(rendered.html).toContain("data-testid=\"public-project-telemetry\"")
       expect(rendered.html).toContain("data-testid=\"public-project-milestones\"")
+      expect(rendered.html).toContain("data-testid=\"zealot-training-explorer\"")
       expect(rendered.html).toContain("data-testid=\"zealot-eval-workbench\"")
       expect(rendered.html).toContain("/openagents/psionic-zealot/index.md")
     })
