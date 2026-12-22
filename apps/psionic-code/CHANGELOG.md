@@ -2,6 +2,18 @@
 
 All notable changes to **Psionic Code** (`psionic-code` / `@openagentsinc/psionic-code`) are documented in this file.
 
+## [0.6.0-rc.8] - 2026-12-22
+
+### Release Candidate (`rc` — `latest` remains `0.5.1` GA)
+- **End-to-End `/earn` Trace Scanning, Custom Import Dir Registration & Proxy-Aware Dave Relays (`#15012`):**
+  - Native Psionic Code JSONL transcripts (`session_start`, `user_prompt`, `tool_call` grouped by `(turn, round)`, `assistant_turn`) now convert directly to canonical `ATIF-v2.0` during `earn scan` and `/earn`, and `collectSessionFiles()` sorts candidate files newest-first by `mtimeMs` before applying `maxFiles` so fresh coding sessions appear immediately with sat estimates without manual export/import.
+  - `psionic-code earn import <file> --out <dir>` now persists custom output directories in `<traceSellerDir>/import-dirs.json` and registers them automatically for `earn scan` and `/earn`.
+  - Added an RFC 6455 proxy-aware WebSocket client (`proxyWebSocket.ts`) honoring `HTTPS_PROXY`/`HTTP_PROXY`/`ALL_PROXY`/`NO_PROXY` (including `Proxy-Authorization: Basic` `CONNECT` tunneling) and custom CA certs across all Nostr relay discovery, NIP-44 v2 negotiation, and delivery calls, distinguishing proxy-blocked / relay-unreachable errors (e.g. HTTP `407`/`403`) from Dave-not-announcing diagnostics.
+  - Added cross-platform `readExistingWalletSeedSync()` lookup in `@openagentsinc/wallet` for `/earn` negotiation and surfaced an explicit `walletBackupNotice` whenever a local Bitcoin Spark L2 wallet is auto-initialized.
+- **Instant Frame-0 `/earn` Transition & Always-On Sovereign Agent #4 (`Dave`) Mainnet Spark L2 (`c263083fd2`, `01520f55ed`):**
+  - Switching into `/earn` now transitions synchronously on frame 0 (`computeEarnLocalOverviewFastSync` ~1.7 ms vs. 1–3 s previously) while refreshing disk trace scans and Gemini Helium greeting asynchronously with a 5-minute `earnScanCache` TTL.
+  - Sovereign Agent #4 (`Dave`) now runs 24/7 with real mainnet Bitcoin Spark L2 settlement, 30s relay reconnect supervision, and live multi-relay subscription re-attachment.
+
 ## [0.6.0-rc.7] - 2026-12-22
 
 ### Release Candidate (`rc` — `latest` remains `0.5.1` GA)
