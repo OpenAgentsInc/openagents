@@ -47,8 +47,9 @@ function formatEarnPurposeSummary(
     return "Gemini Helium ($0.00 sponsored)"
   }
   const statusTag = overview.state.enabled ? "ON" : "PAUSED"
-  const unsoldPart =
-    overview.unsoldEligibleCount > 0
+  const unsoldPart = overview.scanPending
+    ? "Scanning local traces…"
+    : overview.unsoldEligibleCount > 0
       ? `Estimate (unquoted): ~₿ ${formatSatsNumber(overview.estimatedPrivateTotalSats)}–${formatSatsNumber(overview.estimatedPublicTotalSats)} sats across ${overview.unsoldEligibleCount} trace(s) · final payout set on offer`
       : "Estimate (unquoted): 0 eligible local traces found yet"
   const walletPart = `Wallet ₿ ${formatSatsNumber(overview.walletBalanceSats)} sats`
@@ -67,8 +68,9 @@ export function formatPendingOfferMarkdownCard(offer: PendingEarnSaleOffer): str
 }
 
 function buildSignedOutOverviewMarkdown(overview: EarnLocalOverview): string {
-  const unsoldLine =
-    overview.unsoldEligibleCount > 0
+  const unsoldLine = overview.scanPending
+    ? "- **Unsold Agent Traces:** Scanning local coding sessions…"
+    : overview.unsoldEligibleCount > 0
       ? `- **Unsold Agent Traces:** \`${overview.unsoldEligibleCount}\` eligible local session(s) — **Estimate (unquoted): ~₿ ${formatSatsNumber(overview.estimatedPrivateTotalSats)}–${formatSatsNumber(overview.estimatedPublicTotalSats)} sats** (final payout set on offer)`
       : `- **Unsold Agent Traces:** \`0\` eligible local sessions right now (\`4+\` steps & \`2+\` tool calls qualify)`
   return [
@@ -191,6 +193,14 @@ export class EarnTranscriptController {
     this.emitRender()
   }
 
+  hydrateFastOverview(): EarnLocalOverview {
+    const fast = this.session.getLocalOverviewFastSync()
+    if (!this.latestOverview || this.latestOverview.scanPending || !fast.scanPending) {
+      this.latestOverview = fast
+    }
+    return this.latestOverview
+  }
+
   async refreshOverview(): Promise<EarnLocalOverview> {
     const overview = await this.session.getLocalOverview()
     this.latestOverview = overview
@@ -199,22 +209,36 @@ export class EarnTranscriptController {
   }
 
   async enter(initialPrompt?: string, ui?: EarnTurnUiCallbacks): Promise<void> {
-    const overview = await this.refreshOverview()
+    const fastOverview = this.hydrateFastOverview()
     const trimmedPrompt = initialPrompt?.trim() || undefined
 
-    if (!overview.cloudAuthenticated) {
+    if (!fastOverview.cloudAuthenticated) {
       if (trimmedPrompt) {
         this.entries.push({ kind: "prompt", text: trimmedPrompt })
       }
+      let signedOutEntry:
+        | Extract<SubagentTranscriptEntry, { readonly kind: "reply" }>
+        | undefined
       if (!this.showingSignedOutNotice || trimmedPrompt) {
         this.showingSignedOutNotice = true
-        this.entries.push({
+        signedOutEntry = {
           kind: "reply",
-          text: buildSignedOutOverviewMarkdown(overview),
+          text: buildSignedOutOverviewMarkdown(fastOverview),
           streaming: false
-        })
+        }
+        this.entries.push(signedOutEntry)
       }
       this.emitRender()
+      if (fastOverview.scanPending) {
+        void this.refreshOverview()
+          .then((full) => {
+            if (signedOutEntry && !full.cloudAuthenticated) {
+              signedOutEntry.text = buildSignedOutOverviewMarkdown(full)
+              this.emitRender()
+            }
+          })
+          .catch(() => {})
+      }
       return
     }
 
@@ -232,9 +256,33 @@ export class EarnTranscriptController {
       this.greetedWithCloud = true
       await this.runStreamingTurn(
         undefined,
-        (cbs) => this.session.startSession(undefined, cbs),
+        async (cbs) => {
+          const overview = await (async () => {
+            if (fastOverview.scanPending) {
+              this.activitySummary = "Scanning local traces…"
+              ui?.onSpinnerVerb?.("Earn Concierge · Scanning local traces…")
+              this.emitRender()
+            }
+            const next = await this.refreshOverview()
+            if (cbs.signal?.aborted) return next
+            this.activitySummary = "Gemini Helium ($0.00)"
+            ui?.onSpinnerVerb?.("Earn Concierge · Gemini Helium ($0.00)…")
+            this.emitRender()
+            return next
+          })()
+          if (cbs.signal?.aborted) {
+            this.greetedWithCloud = false
+            return ""
+          }
+          return this.session.startSession(undefined, cbs, overview)
+        },
         ui
       )
+      return
+    }
+
+    if (fastOverview.scanPending) {
+      void this.refreshOverview().catch(() => {})
     }
   }
 
@@ -272,17 +320,29 @@ export class EarnTranscriptController {
       return
     }
 
-    const overview = this.latestOverview ?? (await this.refreshOverview())
+    const overview = this.latestOverview ?? this.hydrateFastOverview()
     if (!overview.cloudAuthenticated) {
-      const refreshed = await this.refreshOverview()
+      const refreshed = this.session.getLocalOverviewFastSync()
+      this.latestOverview = refreshed
       if (!refreshed.cloudAuthenticated) {
         this.entries.push({ kind: "prompt", text: trimmed })
-        this.entries.push({
+        const signedOutEntry: Extract<SubagentTranscriptEntry, { readonly kind: "reply" }> = {
           kind: "reply",
           text: buildSignedOutOverviewMarkdown(refreshed),
           streaming: false
-        })
+        }
+        this.entries.push(signedOutEntry)
         this.emitRender()
+        if (refreshed.scanPending) {
+          void this.refreshOverview()
+            .then((full) => {
+              if (!full.cloudAuthenticated) {
+                signedOutEntry.text = buildSignedOutOverviewMarkdown(full)
+                this.emitRender()
+              }
+            })
+            .catch(() => {})
+        }
         return
       }
     }
@@ -290,10 +350,29 @@ export class EarnTranscriptController {
     this.greetedWithCloud = true
     await this.runStreamingTurn(
       trimmed,
-      (cbs) => this.session.sendUserMessage(trimmed, cbs),
+      async (cbs) => {
+        if (!this.session.hasStarted()) {
+          const freshOverview = await (async () => {
+            if (overview.scanPending) {
+              this.activitySummary = "Scanning local traces…"
+              ui?.onSpinnerVerb?.("Earn Concierge · Scanning local traces…")
+              this.emitRender()
+            }
+            const next = await this.refreshOverview()
+            if (cbs.signal?.aborted) return next
+            this.activitySummary = "Gemini Helium ($0.00)"
+            ui?.onSpinnerVerb?.("Earn Concierge · Gemini Helium ($0.00)…")
+            this.emitRender()
+            return next
+          })()
+          if (cbs.signal?.aborted) return ""
+          return this.session.startSession(trimmed, cbs, freshOverview)
+        }
+        return this.session.sendUserMessage(trimmed, cbs)
+      },
       ui
     )
-    await this.refreshOverview()
+    void this.refreshOverview().catch(() => {})
   }
 
   dispose(): void {
@@ -432,7 +511,7 @@ export class EarnTranscriptController {
         this.lastOfferCardQuoteId = null
       }
 
-      this.status = "completed"
+      this.status = ui?.signal?.aborted ? "stopped" : "completed"
       this.activitySummary = undefined
       this.endTime = Date.now()
       this.emitRender()

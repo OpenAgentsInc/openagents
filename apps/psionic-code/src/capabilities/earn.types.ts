@@ -28,6 +28,10 @@ export interface EarnCapabilities {
       readonly isPluginEnabled?: (() => boolean) | undefined
     }
   ): Promise<() => void>
+  createEarnTranscriptControllerSync(
+    scrollBox: ScrollBoxRenderable,
+    options?: Record<string, unknown>
+  ): unknown
   createEarnTranscriptController(
     scrollBox: ScrollBoxRenderable,
     options?: Record<string, unknown>

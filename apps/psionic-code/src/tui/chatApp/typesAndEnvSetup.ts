@@ -584,14 +584,14 @@ export function createEarnModeViewportCoordinator(deps: {
     | import("../earnTranscriptView.ts").EarnTranscriptController
     | undefined
 
-  const ensureController = async (): Promise<
-    import("../earnTranscriptView.ts").EarnTranscriptController | undefined
-  > => {
+  const ensureControllerSync = ():
+    | import("../earnTranscriptView.ts").EarnTranscriptController
+    | undefined => {
     if (earnViewController) return earnViewController
     if (typeof __PSIONIC_FEATURE_EARN__ === "undefined" || !__PSIONIC_FEATURE_EARN__) {
       return undefined
     }
-    const created = (await earnCapabilities.createEarnTranscriptController(deps.earnScrollBox, {
+    const created = earnCapabilities.createEarnTranscriptControllerSync(deps.earnScrollBox, {
       homeDir: deps.homeDir,
       cwd: deps.cwd,
       ...(deps.earnSessionOptions ?? {}),
@@ -602,13 +602,14 @@ export function createEarnModeViewportCoordinator(deps: {
         deps.renderer.requestRender()
       },
       onSettled: deps.onSettled
-    })) as import("../earnTranscriptView.ts").EarnTranscriptController | undefined
+    }) as import("../earnTranscriptView.ts").EarnTranscriptController | undefined
     earnViewController = created
     return created
   }
 
   const runWithEarnTurnChrome = async (
-    work: (ui: import("../earnTranscriptView.ts").EarnTurnUiCallbacks) => Promise<void>
+    work: (ui: import("../earnTranscriptView.ts").EarnTurnUiCallbacks) => Promise<void>,
+    initialSpinnerVerb = "Earn Concierge · Gemini Helium ($0.00)…"
   ): Promise<void> => {
     deps.setComposerBusy(true)
     const earnAbort = new AbortController()
@@ -617,7 +618,7 @@ export function createEarnModeViewportCoordinator(deps: {
     deps.chrome.stalledRetryTracker.startTurn(Date.now())
     deps.terminalTitle.setState("busy")
     deps.tabProgress.setIndeterminate()
-    deps.chrome.startSpinner("Earn Concierge · Gemini Helium ($0.00)…", true)
+    deps.chrome.startSpinner(initialSpinnerVerb, true)
     try {
       await work({
         signal: earnAbort.signal,
@@ -666,28 +667,36 @@ export function createEarnModeViewportCoordinator(deps: {
       }
     },
     enterEarnMode: async (initialPrompt?: string) => {
-      const ctrl = await ensureController()
+      const ctrl = ensureControllerSync()
       if (!ctrl || deps.isClosing()) return
+      // Flip to the Earn viewport synchronously BEFORE any async disk trace scan or
+      // network call so typing `/earn` switches screens on frame 0 (< 5 ms).
       deps.closeAutocomplete()
       deps.clearSubagentAndPanel()
       viewingEarnMode = true
-      const overview = await ctrl.refreshOverview()
+      const fastOverview = ctrl.hydrateFastOverview()
       deps.syncActiveViewport()
       deps.updateChrome()
       deps.input.focus()
       deps.renderer.requestRender()
+
       const trimmedPrompt = initialPrompt?.trim() || undefined
-      if (!overview.cloudAuthenticated || (!trimmedPrompt && ctrl.session.hasStarted())) {
+      if (!fastOverview.cloudAuthenticated || (!trimmedPrompt && ctrl.session.hasStarted())) {
         await ctrl.enter(trimmedPrompt)
         deps.syncActiveViewport()
         deps.updateChrome()
         deps.renderer.requestRender()
         return
       }
-      await runWithEarnTurnChrome((ui) => ctrl.enter(trimmedPrompt, ui))
+      await runWithEarnTurnChrome(
+        (ui) => ctrl.enter(trimmedPrompt, ui),
+        fastOverview.scanPending
+          ? "Earn Concierge · Scanning local traces…"
+          : "Earn Concierge · Gemini Helium ($0.00)…"
+      )
     },
     submitEarnPrompt: async (promptText: string) => {
-      const ctrl = await ensureController()
+      const ctrl = ensureControllerSync()
       if (!ctrl || deps.isClosing()) return
       const trimmed = promptText.trim()
       if (!trimmed) return

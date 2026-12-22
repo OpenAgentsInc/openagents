@@ -15,6 +15,9 @@ export const earnCapabilities: EarnCapabilities = {
   async hydrateFooterBadge() {
     return () => {}
   },
+  createEarnTranscriptControllerSync() {
+    return undefined
+  },
   async createEarnTranscriptController() {
     return undefined
   },

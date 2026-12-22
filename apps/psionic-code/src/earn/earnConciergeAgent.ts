@@ -29,6 +29,7 @@ import { PSIONIC_CODE_VERSION } from "../version.ts"
 import {
   buildConciergeWireTools,
   computeEarnLocalOverview,
+  computeEarnLocalOverviewFastSync,
   EarnToolController,
   type EarnLocalOverview,
   type EarnToolRuntimeOptions,
@@ -429,6 +430,10 @@ export class EarnConciergeSession {
     return this.tools
   }
 
+  getLocalOverviewFastSync(): EarnLocalOverview {
+    return computeEarnLocalOverviewFastSync(this.opts)
+  }
+
   async getLocalOverview(): Promise<EarnLocalOverview> {
     return computeEarnLocalOverview(this.opts)
   }
@@ -439,9 +444,13 @@ export class EarnConciergeSession {
    */
   async startSession(
     initialUserPrompt?: string,
-    callbacks?: EarnConciergeStreamCallbacks
+    callbacks?: EarnConciergeStreamCallbacks,
+    prefetchedOverview?: EarnLocalOverview
   ): Promise<string> {
-    const overview = await this.getLocalOverview()
+    const overview = prefetchedOverview ?? (await this.getLocalOverview())
+    if (callbacks?.signal?.aborted) {
+      return ""
+    }
     const digest = JSON.stringify({
       earnModeEnabled: overview.state.enabled,
       walletInitialized: overview.walletInitialized,

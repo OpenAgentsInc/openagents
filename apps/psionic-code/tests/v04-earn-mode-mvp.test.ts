@@ -46,12 +46,15 @@ import { ChatSession } from "../src/chat/session.ts"
 import { readEarnModeStateSync } from "../src/earn/earnState.ts"
 import {
   computeEarnLocalOverview,
+  computeEarnLocalOverviewFastSync,
   DEFAULT_EARN_SCAN_LIMIT,
+  invalidateEarnUnsoldScanCache,
   scanEarnUnsoldTraces,
   type CustomDaveAdapter
 } from "../src/earn/earnTools.ts"
 import { runEarnCli } from "../src/modes/earnCli.ts"
 import { runPluginCli } from "../src/plugins/cliController.ts"
+import { createEarnModeViewportCoordinator } from "../src/tui/chatApp/typesAndEnvSetup.ts"
 import { createEarnTranscriptController } from "../src/tui/earnTranscriptView.ts"
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -1012,5 +1015,138 @@ describe("Psionic Code Earn Mode MVP & Standard Transcript View (psionic/oa-earn
       readonly traces: ReadonlyArray<{ readonly sourceHarness?: string }>
     }
     expect(toolPayload.traces[0]?.sourceHarness).toBeTruthy()
+  })
+
+  it("switches to the /earn viewport synchronously on frame 0 without blocking on local trace disk scans", async () => {
+    const homeDir = makeTempDir("earn-instant-home-")
+    const sessionsDir = path.join(homeDir, ".openagents", "psionic-code", "sessions")
+    const traceSellerDir = path.join(homeDir, ".openagents", "trace-seller")
+    writeSampleCodingAtifSession(sessionsDir, "instant-switch-test")
+    invalidateEarnUnsoldScanCache()
+
+    // Cold fast overview is sub-millisecond and marks scanPending: true
+    const fastT0 = performance.now()
+    const fast = computeEarnLocalOverviewFastSync({
+      homeDir,
+      sessionDirs: [sessionsDir],
+      traceSellerDir
+    })
+    const fastMs = performance.now() - fastT0
+    expect(fastMs).toBeLessThan(50)
+    expect(fast.scanPending).toBe(true)
+
+    // Save Cloud auth and delay the Helium gateway by 250ms to verify viewport switches BEFORE any network/scan awaits
+    const authPath = path.join(homeDir, ".openagents", "psionic-code", "auth.json")
+    fs.mkdirSync(path.dirname(authPath), { recursive: true })
+    let releaseGateway!: () => void
+    const gatewayGate = new Promise<void>((resolve) => {
+      releaseGateway = resolve
+    })
+    const gatewayOrigin = await startLocalOpenAgentsHeliumGateway(() => ({
+      content: "Instant Earn greeting ready."
+    }))
+    fs.writeFileSync(
+      authPath,
+      JSON.stringify({
+        origin: gatewayOrigin,
+        accountId: "wos_earn_instant",
+        email: "fast@openagents.com",
+        label: "Fast Dev",
+        accessToken: "oa_at_instant_test_token",
+        authKind: "api-key"
+      }),
+      "utf8"
+    )
+
+    const events: Array<string> = []
+    let activeAbort: AbortController | undefined
+    let spinnerRunning = false
+    const coordinator = createEarnModeViewportCoordinator({
+      renderer: {
+        requestRender: () => {
+          events.push("requestRender")
+        }
+      } as unknown as import("@opentui/core").CliRenderer,
+      input: {
+        placeholder: "",
+        focus: () => {
+          events.push("input.focus")
+        }
+      } as unknown as import("@opentui/core").TextareaRenderable,
+      earnScrollBox: makeFakeScrollBox(),
+      defaultPlaceholder: "Ask…",
+      homeDir,
+      cwd: homeDir,
+      earnSessionOptions: {
+        sessionDirs: [sessionsDir],
+        traceSellerDir,
+        apiOrigin: gatewayOrigin,
+        fetchImpl: (async (url: string | URL | Request, init?: RequestInit) => {
+          await gatewayGate
+          return globalThis.fetch(url, init)
+        }) as typeof fetch
+      },
+      isClosing: () => false,
+      getTheme: () => ({ feedback: { warning: "#f59e0b" } }) as never,
+      closeAutocomplete: () => {
+        events.push("closeAutocomplete")
+      },
+      clearSubagentAndPanel: () => {
+        events.push("clearSubagentAndPanel")
+      },
+      syncActiveViewport: () => {
+        events.push("syncActiveViewport")
+      },
+      updateChrome: () => {
+        events.push("updateChrome")
+      },
+      setComposerBusy: () => {},
+      getActiveAbort: () => activeAbort,
+      setActiveAbort: (ab) => {
+        activeAbort = ab
+      },
+      setTurnTokenState: () => {},
+      chrome: {
+        stalledRetryTracker: { startTurn: () => {}, recordStreamActivity: () => {} },
+        startSpinner: (verb: string) => {
+          spinnerRunning = true
+          events.push(`startSpinner:${verb}`)
+        },
+        updateSpinnerVerb: (verb: string) => {
+          events.push(`updateSpinnerVerb:${verb}`)
+        },
+        stopSpinner: () => {
+          spinnerRunning = false
+        },
+        isSpinnerRunning: () => spinnerRunning
+      } as never,
+      terminalTitle: { setState: () => {} } as never,
+      tabProgress: { setIndeterminate: () => {}, clear: () => {} } as never,
+      onSettled: () => {}
+    })
+
+    // Calling enterEarnMode() MUST switch the viewport synchronously BEFORE the returned promise settles!
+    const t0 = performance.now()
+    const enterPromise = coordinator.enterEarnMode()
+    const syncMs = performance.now() - t0
+
+    expect(syncMs).toBeLessThan(50)
+    expect(coordinator.isViewingEarnMode()).toBe(true)
+    expect(coordinator.getController()).toBeDefined()
+    expect(events).toContain("syncActiveViewport")
+    expect(events).toContain("input.focus")
+    expect(events).toContain("requestRender")
+    expect(events.some((e) => e.startsWith("startSpinner:Earn Concierge · Scanning local traces"))).toBe(
+      true
+    )
+    expect(coordinator.getController()?.buildRecordView().purposeSummary).toContain(
+      "Scanning local traces…"
+    )
+
+    // Let the background greeting finish and verify full overview hydrated
+    releaseGateway()
+    await enterPromise
+    expect(coordinator.getController()?.getOverview()?.scanPending).toBe(false)
+    expect(coordinator.getController()?.getOverview()?.unsoldEligibleCount).toBe(1)
   })
 })

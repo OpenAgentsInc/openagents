@@ -13,6 +13,10 @@ import {
   subscribeEarnStateChanges,
   updateEarnModeStateSync
 } from "../earn/earnState.ts"
+import {
+  createEarnTranscriptController as createEarnTranscriptControllerImpl,
+  type EarnTranscriptControllerOptions
+} from "../tui/earnTranscriptView.ts"
 import { isEarnFeatureEnabled } from "../features.ts"
 import { PSIONIC_CODE_VERSION } from "../version.ts"
 import { getPsionicWalletRuntime } from "../wallet/walletRuntime.ts"
@@ -184,13 +188,16 @@ export const earnCapabilities: EarnCapabilities = {
     }
   },
 
-  async createEarnTranscriptController(scrollBox, options) {
+  createEarnTranscriptControllerSync(scrollBox, options) {
     if (!isEarnFeatureEnabled(effectivePsionicVersion())) return undefined
-    const { createEarnTranscriptController } = await import("../tui/earnTranscriptView.ts")
-    return createEarnTranscriptController(
+    return createEarnTranscriptControllerImpl(
       scrollBox,
-      (options ?? {}) as import("../tui/earnTranscriptView.ts").EarnTranscriptControllerOptions
+      (options ?? {}) as EarnTranscriptControllerOptions
     )
+  },
+
+  async createEarnTranscriptController(scrollBox, options) {
+    return this.createEarnTranscriptControllerSync(scrollBox, options)
   },
 
   async createConciergeSession(options) {

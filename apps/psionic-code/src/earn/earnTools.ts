@@ -87,6 +87,7 @@ export interface EarnLocalOverview {
   readonly unsoldEligibleCount: number
   readonly estimatedPrivateTotalSats: number
   readonly estimatedPublicTotalSats: number
+  readonly scanPending?: boolean | undefined
   readonly lanes: ReadonlyArray<{
     readonly id: string
     readonly label: string
@@ -267,6 +268,126 @@ export async function scanEarnUnsoldTraces(options?: {
   return promise
 }
 
+function buildEarnLocalOverviewFromParts(input: {
+  readonly state: EarnModeStateV1
+  readonly storedAuth: ReturnType<typeof readStoredOpenAgentsAuth>
+  readonly walletInitialized: boolean
+  readonly walletBalanceSats: number
+  readonly walletSparkAddress: string | null
+  readonly agentNpub: string | null
+  readonly unsold: ReadonlyArray<ScannedEarnTraceSummary>
+  readonly scanPending: boolean
+}): EarnLocalOverview {
+  const {
+    state,
+    storedAuth,
+    walletInitialized,
+    walletBalanceSats,
+    walletSparkAddress,
+    agentNpub,
+    unsold,
+    scanPending
+  } = input
+  const estimatedPrivateTotalSats = unsold.reduce((s, t) => s + t.estimatedPrivateSats, 0)
+  const estimatedPublicTotalSats = unsold.reduce((s, t) => s + t.estimatedPublicSats, 0)
+
+  return {
+    state,
+    cloudAuthenticated: Boolean(storedAuth?.accessToken),
+    cloudEmail: storedAuth?.email || null,
+    walletInitialized,
+    walletBalanceSats,
+    walletSparkAddress,
+    agentNpub,
+    unsoldEligibleCount: unsold.length,
+    estimatedPrivateTotalSats,
+    estimatedPublicTotalSats,
+    scanPending,
+    lanes: [
+      {
+        id: "traces",
+        label: "Agent Traces (ATIF-v2.0)",
+        availability: "live",
+        summary: scanPending
+          ? "Scanning local coding sessions…"
+          : unsold.length > 0
+            ? `${unsold.length} unsold trace(s) ready (estimate: ~${estimatedPrivateTotalSats}–${estimatedPublicTotalSats} sats; final payout quoted on offer)`
+            : "0 new eligible traces right now (4+ steps & 2+ tool calls qualify)"
+      },
+      {
+        id: "compute",
+        label: "Spare Compute (Pylon OACI & BEP-52)",
+        availability: "coming_soon",
+        summary: `Owner-first (<5ms abort, AC-only=${String(state.lanes.compute.onlyOnAc)}, <=${state.lanes.compute.maxGpuTempC}C) · pre-configurable now`
+      },
+      {
+        id: "github_issues",
+        label: "GitHub Issues (Triage & Escrowed Bounties)",
+        availability: "coming_soon",
+        summary: "Clean-worktree reproducible issue bundles & NIP-MKT Spark bounties"
+      },
+      {
+        id: "bug_reports",
+        label: "Reproducible Bug Reports",
+        availability: "coming_soon",
+        summary: "Scrubbed ATIF-v2.0 failure slices paid upon deterministic sandbox reproduction"
+      },
+      {
+        id: "psionic_opt",
+        label: "Psionic Optimization (/rsi & Kernels)",
+        availability: "coming_soon",
+        summary: "Verified Metal/CUDA/TPU kernel & Terminal-Bench Vault Pareto bounties + PLG-06 royalties"
+      }
+    ]
+  }
+}
+
+/**
+ * Synchronous, sub-millisecond overview snapshot used for instant frame-0 `/earn` TUI
+ * rendering. Uses cached trace scan results when warm and sets `scanPending: true`
+ * when cold so the TUI never blocks on multi-second disk scanning before switching screens.
+ */
+export function computeEarnLocalOverviewFastSync(
+  opts: EarnToolRuntimeOptions = {}
+): EarnLocalOverview {
+  const homeDir = opts.homeDir ?? os.homedir()
+  const state = readEarnModeStateSync(homeDir)
+  const storedAuth = readStoredOpenAgentsAuth(homeDir)
+  let walletInitialized = false
+  let walletBalanceSats = 0
+  let walletSparkAddress: string | null = null
+  let agentNpub: string | null = null
+  try {
+    const snap = getPsionicWalletRuntime().getSnapshot()
+    walletInitialized = snap.initialized
+    walletBalanceSats = snap.balanceSats
+    walletSparkAddress = snap.sparkAddress
+    agentNpub = snap.npub
+  } catch {
+    // Degrade gracefully when wallet runtime is offline in minimal test harnesses
+  }
+
+  const cacheKey = JSON.stringify({
+    sessionDirs: opts.sessionDirs ?? null,
+    traceSellerDir: opts.traceSellerDir ?? null,
+    limit: DEFAULT_EARN_SCAN_LIMIT
+  })
+  const cached = earnScanCache.get(cacheKey)
+  const warmUnsold =
+    cached?.value && cached.expiresAtMs > Date.now() ? cached.value : undefined
+
+  return buildEarnLocalOverviewFromParts({
+    state,
+    storedAuth,
+    walletInitialized,
+    walletBalanceSats,
+    walletSparkAddress,
+    agentNpub,
+    unsold: warmUnsold ?? [],
+    scanPending: warmUnsold === undefined
+  })
+}
+
 export async function computeEarnLocalOverview(
   opts: EarnToolRuntimeOptions = {}
 ): Promise<EarnLocalOverview> {
@@ -300,56 +421,17 @@ export async function computeEarnLocalOverview(
     traceSellerDir: opts.traceSellerDir,
     limit: DEFAULT_EARN_SCAN_LIMIT
   })
-  const estimatedPrivateTotalSats = unsold.reduce((s, t) => s + t.estimatedPrivateSats, 0)
-  const estimatedPublicTotalSats = unsold.reduce((s, t) => s + t.estimatedPublicSats, 0)
 
-  return {
+  return buildEarnLocalOverviewFromParts({
     state,
-    cloudAuthenticated: Boolean(storedAuth?.accessToken),
-    cloudEmail: storedAuth?.email || null,
+    storedAuth,
     walletInitialized,
     walletBalanceSats,
     walletSparkAddress,
     agentNpub,
-    unsoldEligibleCount: unsold.length,
-    estimatedPrivateTotalSats,
-    estimatedPublicTotalSats,
-    lanes: [
-      {
-        id: "traces",
-        label: "Agent Traces (ATIF-v2.0)",
-        availability: "live",
-        summary:
-          unsold.length > 0
-            ? `${unsold.length} unsold trace(s) ready (estimate: ~${estimatedPrivateTotalSats}–${estimatedPublicTotalSats} sats; final payout quoted on offer)`
-            : "0 new eligible traces right now (4+ steps & 2+ tool calls qualify)"
-      },
-      {
-        id: "compute",
-        label: "Spare Compute (Pylon OACI & BEP-52)",
-        availability: "coming_soon",
-        summary: `Owner-first (<5ms abort, AC-only=${String(state.lanes.compute.onlyOnAc)}, <=${state.lanes.compute.maxGpuTempC}C) · pre-configurable now`
-      },
-      {
-        id: "github_issues",
-        label: "GitHub Issues (Triage & Escrowed Bounties)",
-        availability: "coming_soon",
-        summary: "Clean-worktree reproducible issue bundles & NIP-MKT Spark bounties"
-      },
-      {
-        id: "bug_reports",
-        label: "Reproducible Bug Reports",
-        availability: "coming_soon",
-        summary: "Scrubbed ATIF-v2.0 failure slices paid upon deterministic sandbox reproduction"
-      },
-      {
-        id: "psionic_opt",
-        label: "Psionic Optimization (/rsi & Kernels)",
-        availability: "coming_soon",
-        summary: "Verified Metal/CUDA/TPU kernel & Terminal-Bench Vault Pareto bounties + PLG-06 royalties"
-      }
-    ]
-  }
+    unsold,
+    scanPending: false
+  })
 }
 
 export function buildConciergeWireTools(): ReadonlyArray<Record<string, unknown>> {
