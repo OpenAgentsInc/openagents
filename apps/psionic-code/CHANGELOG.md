@@ -2,6 +2,15 @@
 
 All notable changes to **Psionic Code** (`psionic-code` / `@openagentsinc/psionic-code`) are documented in this file.
 
+## [0.6.0-rc.7] - 2026-12-22
+
+### Release Candidate (`rc` — `latest` remains `0.5.1` GA)
+- **Live `releases.openagents.com` CDN Manifest & Complete Text `whoami` (`#15011`):**
+  - Provisioned `https://releases.openagents.com/psionic-code/latest.json` (and versioned `v<version>/` gzipped binary artifacts) via Cloud CDN (`oa-cli-releases-backend` → `gs://openagentsgemini-cli-releases/psionic-code/`) and automated Phase-6 release-manifest uploads in `publish-npm.ts` so `psionic-code update --check` and self-updates work reliably direct and through authenticated `HTTPS_PROXY` environments.
+  - Unified `formatOpenAgentsWhoamiLines()` across `whoami`, `cloud whoami`, `cloud status`, and TUI `/whoami` to display `Origin`, `Account`, `Name` (`label`), `ID`, `GitHub`, `Role` (`admin`), and `Credits` (`$USD`), and hardened `fetchOpenAgentsWhoami()` against nullable `/api/auth/me` fields, `401` token expiry (auto-refresh retry), and stale loopback `auth.origin` overrides.
+- **Modular Models & Zealot Infrastructure (`#15008`, `#15009`):**
+  - Ships modular span bridge, `ModuleStackPin`, `psi module` CLI, `<20s` `StackQuarantineGate`, LOCO 10,000-bps Shapley attribution, and Tear model gate.
+
 ## [0.6.0-rc.6] - 2026-12-21
 
 ### Release Candidate (`rc` — `latest` remains `0.5.1` GA)
