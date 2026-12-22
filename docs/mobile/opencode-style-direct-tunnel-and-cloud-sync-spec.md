@@ -242,7 +242,7 @@ sequenceDiagram
   participant Phone as Psionic Code Mobile (ServerLink)
 
   Note over Host: Generates 0600 ECDSA P-256 private-key.pem locally (NEVER leaves disk)
-  Host->>Edge: POST /api/tunnel (WebCrypto PKCS#10 CSR for {id} and *.{id}.tunnel.openagents.com)
+  Host->>Edge: POST /api/tunnel (WebCrypto PKCS-10 CSR for {id} and *.{id}.tunnel.openagents.com)
   Edge-->>Host: ZeroSSL/ACME DNS-01 Signed Wildcard Cert Chain (CSR reused on 30d renewal)
   Note over Host: Mints 64-bit random 16-hex {route} (hidden from CT logs, rotated on disable)
   Host->>Edge: WSS /api/tunnel/{id}/connect (Claims {route}.{id}.tunnel.openagents.com)
