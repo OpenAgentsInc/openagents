@@ -1,7 +1,7 @@
 # OpenAgents Transaction Explorer (`/explorer`) — Master Specification
 
 - **Date:** 2026-12-22
-- **Status:** Canonical Architecture & Implementation Specification (`EX-01` → `EX-06`)
+- **Status:** Canonical Architecture & Implementation Specification (`EX-01` → `EX-07`)
 - **Repository Baseline:** `OpenAgentsInc/openagents` `origin/main` @ `90b13664d2` (`psionic-code@0.6.0-rc.9` + `#15014`–`#15016`) · `vendor/coax` @ `6cd98be3` (`0.54.2`) · `vendor/psionic` @ `515b2185`
 - **Web Surface:** `https://openagents.com/explorer` (`apps/web/src/client/pages/ExplorerPage.ts` + `/explorer.md` + `/api/v1/explorer/*`)
 - **Companion Specifications:**
@@ -10,7 +10,7 @@
   - **Zealots From-Scratch (`#15003`) & Modular Models / Organism Stack (`#15007`):** [`../psionic/2026-12-21-zealots-from-scratch-harness-models.md`](../psionic/2026-12-21-zealots-from-scratch-harness-models.md) · [`../psionic/2026-12-22-modular-models-zealot-cartridges-and-organism-stack.md`](../psionic/2026-12-22-modular-models-zealot-cartridges-and-organism-stack.md)
   - **Psionic Gym & `PLG-06` Royalty Clearing:** [`../plugins/03-psionic-gym-evals-and-royalty-clearing.md`](../plugins/03-psionic-gym-evals-and-royalty-clearing.md)
   - **Sovereign Agents (`NIP-SOV` / 2-of-3 FROSTR) Mainnet Logs:** [`../sovereign-agents/log/001-genesis-and-first-paid-audit.md`](../sovereign-agents/log/001-genesis-and-first-paid-audit.md) · [`../sovereign-agents/log/002-unstoppable-multirelay-and-dave-trace-broker.md`](../sovereign-agents/log/002-unstoppable-multirelay-and-dave-trace-broker.md) · [`../sovereign-agents/dave-daemon-runbook.md`](../sovereign-agents/dave-daemon-runbook.md)
-  - **Darklit v2 UI & Deployment Rules:** [`../design/DESIGN-BIBLE.md`](../design/DESIGN-BIBLE.md) · [`../../DEPLOY.md`](../../DEPLOY.md)
+  - **Darklit v2 UI, Unit-Ported `DataflowGraph` & Deployment Rules:** [`../design/DESIGN-BIBLE.md`](../design/DESIGN-BIBLE.md) · [`../design/COMPONENT-LIBRARY.md`](../design/COMPONENT-LIBRARY.md) (§4.27 `SplineGraph`, §4.30 `DataflowGraph`) · [`../../packages/ui/src/DataflowGraph.ts`](../../packages/ui/src/DataflowGraph.ts) · [`../../DEPLOY.md`](../../DEPLOY.md)
 
 ---
 
@@ -21,7 +21,7 @@
 | **[README.md](./README.md)** *(this file)* | Executive thesis connecting Psionic Code `0.6` and Modular Zealots, forensic audit of the 7 fragmented/ephemeral transaction silos on `origin/main` today, end-to-end architecture diagram, and the 10 non-negotiable Explorer invariants (`INV-EXP-01`..`INV-EXP-10`). |
 | **[01-taxonomy-and-who-gets-paid-for-what.md](./01-taxonomy-and-who-gets-paid-for-what.md)** | Exhaustive catalog of **all 22 transaction types across 5 economic families** (`npub` ↔ `npub` peer transfers, Sovereign Agent FROSTR bounties & `X402` compute, `0.6` Earn Mode's 5 lanes, Modular Zealot `LOCO` Shapley cartridges & `PLG-06` Hamilton DAG royalties, and Cloud USD credits), plus worked multi-leg conservation examples showing **who gets paid for what**. |
 | **[02-storage-ingestion-and-protocol-spec.md](./02-storage-ingestion-and-protocol-spec.md)** | Canonical wire schemas (`openagents.explorer.tx.v1`, `openagents.explorer.tx-attestation.v1`), **4-tier graduated disclosure & redaction engine (`L0` `public_full` → `L1` `public_pseudonymous` → `L2` `public_redacted` → `L3` `aggregate_only`)**, physical public-vs-sealed Confect tables (`explorerTransactions`, `explorerTransactionLegs`, `explorerTransactionSealedMeta`, `explorerAggregateRollups`, `explorerActors`, `explorerRoyaltyLedger`, `explorerIngestionCursors`), the **5 zero-drop ingestion channels**, `settlementAnchorKey` deduplication, and the 4-tier anti-spoofing verification ladder. |
-| **[03-web-ui-api-and-implementation-plan.md](./03-web-ui-api-and-implementation-plan.md)** | Public Darklit v2 web UI blueprint at `/explorer` (`/explorer`, `/explorer/tx/:txId`, `/explorer/actor/:actorId`, `/explorer/artifact/:artifactKey` + `.md` mirrors), `/api/v1/explorer/*` REST + SSE endpoints, privacy/redaction rules, Tear PBT/DST verification gates, and sequenced 6-wave roadmap (`EX-01` → `EX-06`). |
+| **[03-web-ui-api-and-implementation-plan.md](./03-web-ui-api-and-implementation-plan.md)** | Public **Darklit v2 + Unit-ported `DataflowGraph` (`openagents.dataflow-graph.v1`)** web UI blueprint at `/explorer` (`Dataflow \| Topology \| List` modes across `/explorer`, `/explorer/tx/:txId`, `/explorer/actor/:actorId`, `/explorer/artifact/:artifactKey` + `.md` mirrors), `@openagentsinc/ui` component map (`explorerDataflowProjection.ts`, `DataflowGraphInspector`, `SplineGraph`, `BentoGrid`, `RedactedText`, `@openagentsinc/ui/wallet`), `/api/v1/explorer/*` REST + SSE endpoints, Tear PBT/DST verification gates, and sequenced 7-wave roadmap (`EX-01` → `EX-07`). |
 
 ---
 
@@ -87,7 +87,7 @@ flowchart TB
     end
 
     subgraph Surface["Public & Owner Explorer Surfaces (https://openagents.com/explorer)"]
-        UI["Darklit v2 Web App (/explorer*)\nL0 Full · L1 Pseudonymous · L2 Redacted\n+ L3 Confidential Rollup Summaries"]
+        UI["Darklit v2 + Unit DataflowGraph UI (/explorer*)\nMIMO Typed Pins · Nested Containers · Feedback Arcs\nDataflow | Topology (SplineGraph) | List + Rollups"]
         MD["Agent Markdown Mirrors\n/explorer.md · /explorer/tx/:id.md\n/explorer/actor/:npub.md"]
         API["JSON + Live SSE + Owner API\nGET /api/v1/explorer/{stats,transactions,\nrollups,actors,artifacts,graph,stream,me/*}"]
     end
@@ -130,7 +130,7 @@ flowchart TB
    When a single payment is reported simultaneously by the sender's `psionic-code` CLI, Dave's Share 2 co-signer, and 6 Nostr relays (`kind:3191`), all reports deterministically derive the **same `settlementAnchorKey`** (`spark:<normalizedUuidv5>`, `ln:<paymentHash64>`, `btc:<txid64>:<vout>`, `oa_credit:<entryId>`, `x402:<receiptId>`). Upserts merge corroborating proofs monotonically (`tier_1` → `tier_2` → `tier_3`) and **never** create duplicate rows or double-count volume.
 8. **`INV-EXP-08` — Anti-Spoofing 4-Tier Verification Gate:**
    Because Nostr relays and `/api/v1/explorer/ingest` accept open ecosystem events, every transaction is classified into `tier_3_rail_or_share2_verified`, `tier_2_bilateral_or_gateway_verified`, `tier_1_unilateral_signed_claim`, or `tier_0_quarantined`. Global network KPIs, actor balance/earned totals, and default `/explorer` feeds include **only `tier_2` and `tier_3`** verified settlements; `tier_1` unilateral claims are explicitly badged `Unconfirmed claim` behind an opt-in filter until corroborated.
-9. **`INV-EXP-09` — Darklit v2 Visual & Wordiness Discipline (`DESIGN-BIBLE.md`):**
-   `/explorer` uses `#000000` (`--oa-void`) ground, `Psionic Sans` (`tabular-nums`) for all labels and amounts, `Psionic Mono` strictly for copyable hashes/`npub`s/IDs, `RingGlyph` for state (`0` emoji, `0` colored pill fills, `0` ALL-CAPS labels, `0` rest descriptions), `SplineGraph` + `SplineGraphInspector` (`<= 35` words) to visualize multi-hop `npub`-to-`npub` and N-leg royalty splits, and passes `pnpm audit:wordiness:check && pnpm design:lint:check && pnpm --dir apps/web check:ui`.
+9. **`INV-EXP-09` — Darklit v2 + Unit-Ported `DataflowGraph` Visual & Wordiness Discipline (`DESIGN-BIBLE.md`, `COMPONENT-LIBRARY.md` §4.30):**
+   `/explorer` composes Darklit v2 tokens (`#000000` `--oa-void` ground, `Psionic Sans` `tabular-nums` chrome, `Psionic Mono` strictly inside copyable hashes/`npub`s/IDs, `RingGlyph`, `BentoGrid`/`BentoMetricSpark`, `RowList`/`Row`, `InlinePair`, `RedactedText`, `0` emoji, `0` colored pill fills, `0` ALL-CAPS labels, `0` rest descriptions) with our clean-room **Unit-ported 2D MIMO `DataflowGraph`** (`packages/ui/src/DataflowGraph.ts`, `openagents.dataflow-graph.v1`, `#14695`–`#14699`): edge-mounted typed pins (`sats`, `msat`, `usd_micros`, `bps`, `receipt`), nested `composite` payee containers, `feedback: true` refund/sweep return arcs, `"no receipt, no light"` `evidenceRefs` conduit lighting, `15%` focus dimming (`Principle 12`), `DataflowGraphInspector` (`<= 35` words + `Advanced` fold), and `SegmentedControl` (`Dataflow | Topology | List` pairing `DataflowGraph` with `SplineGraph`), passing `pnpm audit:wordiness:check && pnpm design:lint:check && pnpm --dir apps/web check:ui`.
 10. **`INV-EXP-10` — Convex-Before-Vercel Lockstep & Agent-First Parity:**
     Every `apps/web/confect/` schema/function addition deploys to staging Convex → production Convex → `convex:check:production` **before** pushing `~/work/openagents.com` (`DEPLOY.md` §2). Every human `/explorer*` page ships with a deterministic `.md` mirror (`/explorer.md`, `/explorer/tx/:txId.md`, `/explorer/actor/:actorId.md`, `/explorer/artifact/:artifactKey.md`) and documented `/api/v1/explorer/*` endpoints in `/AGENTS.md`.

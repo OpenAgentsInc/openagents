@@ -1,8 +1,8 @@
-# 03 — `/explorer` Darklit v2 Web Surface, API Contract & Execution Plan (`EX-01` – `EX-06`)
+# 03 — `/explorer` Darklit v2 + Unit `DataflowGraph` UI, API Contract & Execution Plan (`EX-01` – `EX-07`)
 
 - **Parent Index:** [`README.md`](./README.md)
 - **Companion Docs:** [`01-taxonomy-and-who-gets-paid-for-what.md`](./01-taxonomy-and-who-gets-paid-for-what.md) · [`02-storage-ingestion-and-protocol-spec.md`](./02-storage-ingestion-and-protocol-spec.md)
-- **Design Contract:** [`../design/DESIGN-BIBLE.md`](../design/DESIGN-BIBLE.md) · [`../design/COPY-AND-ICON-PLAYBOOK.md`](../design/COPY-AND-ICON-PLAYBOOK.md)
+- **Design & Component Contracts:** [`../design/DESIGN-BIBLE.md`](../design/DESIGN-BIBLE.md) · [`../design/COMPONENT-LIBRARY.md`](../design/COMPONENT-LIBRARY.md) (§4.27 `SplineGraph`, §4.30 `DataflowGraph`) · [`../design/COPY-AND-ICON-PLAYBOOK.md`](../design/COPY-AND-ICON-PLAYBOOK.md) · [`../../packages/ui/src/DataflowGraph.ts`](../../packages/ui/src/DataflowGraph.ts) · [`../../packages/ui/src/DataflowGraphCore.ts`](../../packages/ui/src/DataflowGraphCore.ts)
 
 ---
 
@@ -47,7 +47,7 @@ Declared in `apps/web/src/server/routes/explorerRoutes.ts` + `routeAuth.ts`, doc
 | `GET /api/v1/explorer/transactions/:txId` | Public | Projected `openagents.explorer.tx.v1` envelope (`L0` full, `L1` blinded `anon_<10hex>`, `L2` redacted/band-coarsened; returns `404` on `L3_aggregate_only` unless called via authenticated `/me/transactions/:txId`), conservation proof status, and public-safe `proofs[]`. |
 | `GET /api/v1/explorer/actors/:actorId` | Public | Resolves `npub1...`, `pubkeyHex`, Sovereign Agent slug (`alice`, `bob`, `carol`, `dave`), `bc1p...`, or `acct_<hmac>`. Returns profile metadata, latest `NIP-SOV` `kind:38004` treasury statement, aggregate counters, top `L0` counterparties (`by_pair_settledAt`), authored modules/traces, and paginated leg history. |
 | `GET /api/v1/explorer/artifacts/:artifactKey` | Public | Cumulative economic ledger for one public artifact (`atif:<digest>`, `cartridge:<id>@<sha256>`, `plugin:<ns>/<name>`, `diloco:<model>:gen<G>`, `bug:<faultSig>`, `gh:<owner>/<repo>#<num>`): total sats & USD earned, invocation/purchase count, active `LOCO` `attributionShareBps` split, and contributor breakdown (honoring `L1`/`L2` anonymous/redacted contributor legs). |
-| `GET /api/v1/explorer/graph` | Public | Bounded topology (`<= 48` nodes, `<= 96` edges, window `24h \| 7d \| all` or centered on `:actorId` / `:txId`) returning `SplineGraphNode[]` + `SplineGraphEdge[]` (collapsing `L1`/`L2` legs into a dim `Private peers` aggregate node and `L3` epochs into `Confidential pool` so topology remains truthful without deanonymizing). |
+| `GET /api/v1/explorer/graph` | Public | Bounded graph payload (`<= 48` units/nodes, `<= 96` links/edges, window `24h \| 7d \| all` or centered on `:actorId` / `:txId` / `:artifactKey`) returning **both** Unit-ported `dataflow: DataflowGraphSpec` (`openagents.dataflow-graph.v1` with typed pins, nested `composite` containers, `evidenceRefs`, and `feedback` arcs) **and** radial `topology: { nodes: SplineGraphNode[], edges: SplineGraphEdge[] }` (collapsing `L1`/`L2` legs into a dim `Private peers` unit and `L3` epochs into `Confidential pool` so topology remains truthful without deanonymizing). |
 | `GET /api/v1/explorer/stream` | Public | Server-Sent Events (`text/event-stream`) pushing newly verified `L0`–`L2` `explorer.tx.settled` frames immediately and `explorer.rollup.closed` frames on `15m`/`1h` epoch boundaries (`0` real-time `L3` frames). |
 | `GET /api/v1/explorer/me/transactions` | `NIP-98` or Session | Owner-authenticated private ledger view decrypting the caller's own `explorerTransactionSealedMeta` records across `L0`–`L3` so users and ZDR teams can audit 100% of their own unredacted history. |
 | `POST /api/v1/explorer/disclosure` | `NIP-98` or Session | Accepts signed `openagents.explorer.disclosure-change.v1` to reveal (`L3/L2/L1 -> L0`) or tighten (`L0 -> L1/L2/L3`) the caller's own leg projection (refusing downgrades on `NIP-SOV` Sovereign Agent legs). |
@@ -55,50 +55,77 @@ Declared in `apps/web/src/server/routes/explorerRoutes.ts` + `routeAuth.ts`, doc
 
 ---
 
-## 3. Darklit v2 Visual & Word-Budget Design (`DESIGN-BIBLE.md`)
+## 3. Darklit v2 + Unit-Ported `DataflowGraph` Component Architecture
 
-Per `DESIGN-BIBLE.md` Part 2 Principle 7 (*"Teams, machines, projects and swarms are graphs, not tables"*) and Principle 4 (*"Two tones of Psionic Sans; tabular-nums"*), `/explorer` reuses the exact `@openagentsinc/ui` primitives proven on `PublicProjectsPage.ts` (`/openagents/psionic-zealot`): `RingGlyph`, `SplineGraph`, `SplineGraphInspector`, `InlinePair`, `Row`, `RowList`, `Advanced`, `SiteHeader`, and `SiteFooter`.
+`/explorer` combines the **Darklit v2** design system (`#000000` void, `Psionic Sans` `tabular-nums`, `Psionic Mono` copyable identifiers, `RingGlyph` luminance hierarchy) with the **2D MIMO components ported from [Unit](https://github.com/samuelmtimbo/unit)** into `@openagentsinc/ui` (`packages/ui/src/DataflowGraph.ts` & `DataflowGraphCore.ts`, `openagents.dataflow-graph.v1`, shipped in `#14695`–`#14699` and already powering `/status`, `/swarm`, `/mesh`, and workflow views).
 
-### 3.1 Strict Darklit v2 Rules on `/explorer`
-- **Ground & Surfaces:** `#000000` (`--oa-void`) ground; `--oa-surface-1` (`#0E0E11`) only on the floating search bar and focused inspector; `1px` `--oa-hairline-subtle` row dividers (`0` boxes inside boxes, `0` colored badges/pills, `0` drop shadows).
-- **Typography:** `Psionic Sans` (`tabular-nums`) for all headings, actor names, roles, and amounts (`25 sats`, `800 msat`, `$0.006`); `Psionic Mono` **strictly** on copyable `npub1…`, `tx_…`, `spark1…`, `bc1p…`, and `sha256` digests.
-- **Ring Grammar (`RingGlyph`):**
-  - `○` green (`tone: "ok"`): `tier_2` / `tier_3` settled transaction or active Sovereign Agent with healthy treasury
-  - `◠` bright rotating (`state: "working"`): in-flight Spark payout or `K=3` `DiLoCo` survival quarantine
-  - `○` amber (`tone: "warn"`): `tier_1` unilateral claim awaiting counterparty sync, or sub-satoshi `heldMsat` carry-over
-  - `○` coral (`tone: "alert"`): `slashed_strike` (`PA_VERDICT_STRIKE`) or `refunded` (`failed_before_answer`)
-  - `○` ice-blue (`tone: "info"`): downstream `LOCO` Shapley cartridge / `ATIF` trace royalty leg
+### 3.1 Canonical `@openagentsinc/ui` Component Mapping for `/explorer*`
+
+| UI Region / Role | `@openagentsinc/ui` Primitives Used | Why This Combination Fits `/explorer` |
+| :--- | :--- | :--- |
+| **Primary Value-Flow Stage (`Dataflow` view — Default)** | **`DataflowGraph`**, **`DataflowGraphCore`** (`DataflowUnit`, `DataflowPin`, `DataflowLink`, `computeDataflowGraphLayout`), **`DataflowGraphInspector`**, **`GlyphTile`** (`Graph \| List` corner toggle) | Unit's deterministic left-to-right MIMO pin-to-pin grammar models multi-leg economic clearing natively: **Column 0 `source` units** (Payers/Pools) → **Column 1 `gate`/`process` units** (`Share-2 PolicySigner`, `StackQuarantineGate`, `x402 Clearing`, `K=3 Quarantine`) → **Column 2 `composite` parent containers + `sink` leaf units** (`Sovereign Agents`, `Module Stack` [`Plugin`, `ZCT1 Cartridges`, `ATIF Trace Sellers`], `DiLoCo Workers & Validators`, `Confidential Pool`). |
+| **Evidence-Bound Conduits & Return Loops** | `DataflowLink` (`status: "evidence_backed" \| "active" \| "warn" \| "blocked"`, `flowRate`, `evidenceRefs`, `feedback: true`) | Enforces **"no receipt, no light"** (`isDereferenceableDataflowRef` + `FORBIDDEN_REF_PATTERN`): conduits light green (`--oa-sem-ok`) **only** when backed by verified `spark:<uuid>`, `ln:<hash>`, `btc:<txid>:<vout>`, `nostr:<id>`, or `x402:<id>` proofs; `PA_VERDICT_STRIKE` slashes render `"blocked"` coral; `earn_trace_refund` (`#15016`), `refundX402`, and `AuthorRoyaltySweeper` carry-over sweeps route cleanly via Unit `feedback: true` return arcs. |
+| **Peer Corridor View (`Topology` view)** | **`SplineGraph`**, **`SplineGraphInspector`** (`packages/ui/src/SplineGraph.ts`) | Switched instantaneously via `SegmentedControl` (`Dataflow \| Topology \| List`) to inspect radial `npub`-to-`npub` peer neighborhoods (`Alice ↔ Bob ↔ Carol ↔ Dave ↔ developer npubs`). |
+| **Layer-1 Selection Inspector** | **`DataflowGraphInspector`** / **`InspectorCard`** + **`InlinePair`** + **`Advanced`** + **`CodeBlock`** + **`CopyButton`** | Clicking any Unit box, pin-linked gate, or `SplineGraph` node dims unrelated paths to **`15%`** (`DESIGN-BIBLE.md` Principle 12) and opens a `<= 35`-word `InspectorCard` (`RingGlyph`, up to 4 `InlinePair` metrics, `View actor` / `Copy npub` action, and closed `Advanced` fold holding `Psionic Mono` hashes, typed pin specs, and `evidenceRefs`). |
+| **24h Network Pulse & Rollup Charts** | **`BentoGrid`**, **`BentoCard`**, **`BentoMetricSpark`**, **`UsageTimeChart`** | Compact top strip showing verified 24h `sats` (`realBitcoinMoved: true`), accrued `msat` royalties, Cloud `\$USD`, active `npub`s, and `Itemized` vs `L3 Confidential rollup` time-series without box-inside-box clutter. |
+| **Search, Mode Switching & Stream Rows** | **`Command`** (`⌘K` jump), **`Input`**, **`SegmentedControl`**, **`Tabs`** / **`WordSwitcher`**, **`RowList`**, **`Row`**, **`RingGlyph`**, **`ValueChip`**, **`RedactedText`**, **`SiteHeader`**, **`SiteFooter`**, **`@openagentsinc/ui/wallet`** (`formatSats`, `formatBtcEquivalent`) | `RedactedText` renders `L2_public_redacted` masked parties/amounts cleanly in Darklit tokens; `formatSats` / `tabular-nums` format Bitcoin and USD amounts consistently with `/wallet` and Storybook. |
+
+### 3.2 Pure `DataflowGraph` Projections (`packages/ui/src/explorer/explorerDataflowProjection.ts`)
+Following `meshDataflowProjection.ts` (`#14698`) and `workflowDataflowProjection.ts` (`#14699`), `@openagentsinc/ui` exports four pure, deterministic `(domainPayload) => DataflowGraphSpec` projections (tested in Vitest + Storybook `/library` before wiring into `apps/web`):
+1. **`projectExplorerOverviewToDataflowGraph(snapshot)`:** Global `/explorer` MIMO stage (`Funding & Buyer Sources` → `Share-2 / x402 / Quarantine Gates` → nested `composite` payee groups `Sovereign Agents`, `Earn Sellers & Workers`, `Cartridge & Trace Royalties`, and `L3 Confidential Rollup`, with `feedback: true` refund/sweep arcs).
+2. **`projectExplorerTxToDataflowGraph(tx)`:** Single-transaction `/explorer/tx/:txId` conservation stage (`Payer` output pin `[sats | usd_micros]` → `Clearing / Conservation Gate` `datum: ["10,000 bps", "Conserved"]` → `1..N` `Payee` input pins `[role · shareBps · amount]`, marking `withheld_strike` links `"blocked"` and `buyer_refund` links `feedback: true`).
+3. **`projectExplorerActorToDataflowGraph(actor)`:** Actor `/explorer/actor/:actorId` ego-pipeline (`Inbound Counterparties & Royalty Pools` → `Actor Wallet / NIP-SOV Treasury` `datum: [balanceSats, txCount]` → `Outbound Bounties, X402 Compute & Child Spawns`).
+4. **`projectExplorerArtifactToDataflowGraph(artifact)`:** Artifact `/explorer/artifact/:artifactKey` attribution pipeline (`Capability / Trace Buyers` → `StackQuarantineGate LOCO Shapley` → each `ZCT1` cartridge author, `ZTR1` trunk `DiLoCo` pool, and upstream `ATIF` `kind:3198` trace contributor pin).
+
+### 3.3 Strict Darklit v2 & Unit Token Rules on `/explorer`
+- **Ground & Surfaces:** `#000000` (`--oa-void`) ground; `--oa-surface-0` (`#09090B`, `12px` radius) for nested `composite` Unit containers; `--oa-surface-1` (`#0E0E11`, `8px` radius, `1px` `--oa-hairline`) for leaf `DataflowUnit` boxes, search bar, and `InspectorCard` (`0` hardcoded hex outside token files, `0` colored fills/badges, `0` drop shadows or glows).
+- **Typography:** `Psionic Sans` (`tabular-nums`) on all Unit labels, pin captions, `BentoCard` metrics, and row chrome; `Psionic Mono` **strictly** inside `CodeBlock` and copyable `npub1…`, `tx_…`, `spark1…`, `bc1p…`, and `sha256` values.
+- **Ring & Conduit Grammar (`RingGlyph` + `DataflowRing`):**
+  - `○` green (`ok` / `evidence_backed`): `tier_2` / `tier_3` receipt-verified unit & conduit
+  - `◠` bright rotating (`working` / `active`): in-flight Spark payout or `K=3` `DiLoCo` quarantine (`still` under `prefers-reduced-motion: reduce`)
+  - `○` amber (`warn`): `tier_1` unilateral claim awaiting counterparty sync (`flowRate: 0`, unlit conduit) or sub-satoshi `heldMsat` carry-over
+  - `○` coral (`alert` / `blocked`): `slashed_strike` (`PA_VERDICT_STRIKE`) or `refunded` (`failed_before_answer`)
+  - `○` ice-blue (`info`): downstream `LOCO` Shapley cartridge / `ATIF` trace royalty unit
+  - `◎` nested (`RingGlyph`): `L3_aggregate_only` closed-epoch `Confidential rollup` bucket
 - **Wordiness Budgets (`pnpm audit:wordiness:check && pnpm design:lint:check`):**
   - Page title: `Explorer` (`1` word `<= 4w`)
-  - Filter tabs: `All`, `Peers`, `Agents`, `Earn`, `Royalties`, `Cloud` (`1` word each `<= 4w`)
+  - View switcher (`SegmentedControl`): `Dataflow`, `Topology`, `List` (`1` word each `<= 4w`)
+  - Family filter (`Tabs`): `All`, `Peers`, `Agents`, `Earn`, `Royalties`, `Cloud` (`1` word each `<= 4w`)
   - Search placeholder: `npub, tx, or module` (`4` words `<= 5w`)
-  - Buttons: `Copy npub`, `Copy ID`, `Raw JSON`, `Load more` (`<= 2` words `<= 3w`)
-  - Rest descriptions: **`0`**
-  - `SplineGraphInspector` on focused node/edge: **`<= 35` visible words**
-  - `< 2` mid-dots (`·`) per string; `max-width` paired columns (`InlinePair`) so labels and values never strand across an empty screen-wide void (`DESIGN-BIBLE.md` §4.3).
+  - `DataflowUnit.label`: `1–3` words (`<= 4w`), `<= 24` chars
+  - Buttons: `Copy npub`, `Copy ID`, `View actor`, `Raw JSON`, `Load more` (`<= 2` words `<= 3w`)
+  - Rest descriptions: **`0`**; `DataflowGraphInspector` / `InspectorCard`: **`<= 35` visible words**; `< 2` mid-dots (`·`) per string.
 
-### 3.2 `/explorer` Main Screen Layout
+### 3.4 `/explorer` Main Screen Layout (`Dataflow` View Active)
 
 ```text
 ┌──────────────────────────────────────────────────────────────────────────────┐
 │ ○ OpenAgents                                   Models  Docs  Explorer  Log in│
 ├──────────────────────────────────────────────────────────────────────────────┤
+│ Explorer                                        [ Dataflow | Topology | List]│
 │                                                                              │
-│ Explorer                                                    ◠ Live           │
-│                                                                              │
-│ Settled 2,675 sats   Royalties 48,200 msat   Cloud $1,420.50   Actors 142    │
-│                                                                              │
+│ ┌─ Settled ──────┐ ┌─ Royalties ─────┐ ┌─ Cloud ─────────┐ ┌─ Actors ──────┐ │
+│ │ 2,675 sats  ▁▃▆│ │ 48,200 msat  ▂▄▇│ │ $1,420.50   ▃▅▆█│ │ 142 npubs  ▂▅▇│ │
+│ └────────────────┘ └─────────────────┘ └─────────────────┘ └───────────────┘ │
 │ [ Search: npub, tx, or module                                           ⌘K ] │
 │ All   Peers   Agents   Earn   Royalties   Cloud                              │
 │                                                                              │
-│ ┌─ Value Topology (SplineGraph) ───────────┐ ┌─ Inspector (<= 35 words) ───┐ │
-│ │                                          │ │ ○ Dave                      │ │
-│ │      ● npub1cket… ◄─── 25 sats ─── ○ Dave│ │ npub15eg9…ta2p              │ │
-│ │          │                           ▲   │ │ Treasury  475 sats          │ │
-│ │      150 sats                    500 sats│ │ Traces    19 bought         │ │
-│ │          ▼                           │   │ │ [ View actor ] [ Copy npub ]│ │
-│ │       ○ Carol ◄─── 100 sats ──── ○ Alice │ └─────────────────────────────┘ │
-│ └──────────────────────────────────────────┘                                 │
+│ ┌─ Unit MIMO DataflowGraph (15% dim on select · "no receipt, no light") ───┐ │
+│ │                                              ┌─ Sovereign & Earn (comp) ─┐│ │
+│ │ ┌──────────┐        ┌───────────────┐   ┌───►│● npub1cket…    +25 sats  ││ │
+│ │ │○ Alice   ├sats───►│○ Share-2 Gate ├─sats──►│○ Carol        +100 sats  ││ │
+│ │ │○ Dave    ├sats───►│  2/3 FROSTR   │        └──────────────────────────┘│ │
+│ │ └──────────┘        └───────────────┘        ┌─ Module Stack (composite)┐│ │
+│ │ ┌──────────┐        ┌───────────────┐   ┌───►│○ select-splade +1.2k msat││ │
+│ │ │○ Buyer   ├usd────►│○ Quarantine   ├─msat──►│○ atif:53d53…   +800 msat ││ │
+│ │ └──────────┘   ▲    │  LOCO 10k bps │        └──────────────────────────┘│ │
+│ │                └────┴── feedback (refund / carry-over)                   │ │
+│ │                                          ┌─ DataflowGraphInspector <=35w─┐│ │
+│ │                                          │ ○ Dave             475 sats   ││ │
+│ │                                          │ Traces  19     Out  25 sats   ││ │
+│ │                                          │ [ View actor ] ▸ Advanced     ││ │
+│ │                                          └───────────────────────────────┘│ │
+│ └──────────────────────────────────────────────────────────────────────────┘ │
 │                                                                              │
 │ Transactions                                                                 │
 │ ──────────────────────────────────────────────────────────────────────────── │
@@ -111,7 +138,7 @@ Per `DESIGN-BIBLE.md` Part 2 Principle 7 (*"Teams, machines, projects and swarms
 │ ○ Alice → Carol                         100 sats · Spark       4m ago        │
 │   Sovereign bounty · Tick 5a multi-relay security audit                      │
 │ ──────────────────────────────────────────────────────────────────────────── │
-│ ○ Dave → Redacted seller                40 sats · Spark        6m ago        │
+│ ○ Dave → ▒▒▒▒▒▒▒▒ (`RedactedText`)      40 sats · Spark        6m ago        │
 │   Private trace · Verified conservation                                      │
 │ ──────────────────────────────────────────────────────────────────────────── │
 │ ○ Training Pool → 3 workers, 1 validator 400 sats · Spark      9m ago        │
@@ -124,17 +151,18 @@ Per `DESIGN-BIBLE.md` Part 2 Principle 7 (*"Teams, machines, projects and swarms
 └──────────────────────────────────────────────────────────────────────────────┘
 ```
 
-### 3.3 `/explorer/tx/:txId` Multi-Leg Detail View ("Who Gets Paid For What")
-1. **Header:** `RingGlyph` status + human `txKind` title (`Trace sale`, `Module stack split`, `Sovereign bounty`, `DiLoCo gradient`) + copyable `txId` (`Psionic Mono`) + settled timestamp.
-2. **Split Flow Graph (`SplineGraph`):** Left-to-right directed bipartite spline from Payer node(s) → Clearing/Escrow hub → every Payee `npub` node sized/labeled by exact `sats` / `msat` / `$USD` and `shareBps` (`33.3%`, `20.0%`, `13.3%`), with coral dashed edge on any `withheld_strike` leg.
+### 3.5 `/explorer/tx/:txId` Multi-Leg Detail View ("Who Gets Paid For What")
+1. **Header:** `RingGlyph` status + human `txKind` title (`Trace sale`, `Module stack split`, `Sovereign bounty`, `DiLoCo gradient`) + copyable `txId` (`Psionic Mono` + `CopyButton`) + settled timestamp + `SegmentedControl` (`Dataflow | List`).
+2. **Pin-Level Conservation `DataflowGraph` (`projectExplorerTxToDataflowGraph`):**
+   - Column 0 `source` unit(s) (`Payer` pin `out:sats` or `out:usd_micros`) → Column 1 `gate` unit (`Share-2 PolicySigner` / `StackQuarantineGate` / `x402 Clearing` with `datum: ["10,000 bps", "Conserved"]`) → Column 2 `sink` units for every `Payee` leg with typed input pins (`role`, `shareBps`, exact `sats` / `msat` / `\$USD`), coral `"blocked"` conduits on `withheld_strike` legs, and `feedback: true` return arcs on `buyer_refund` / `earn_trace_refund` legs.
 3. **Who Got Paid For What (`RowList`):** One compact `Row` per payee leg showing:
-   - `RingGlyph` + clickable `payeeActor` (`Dave`, `Carol`, `npub1cket…vm02`),
+   - `RingGlyph` + clickable `payeeActor` (`Dave`, `Carol`, `npub1cket…vm02`, or `RedactedText` on `L2`),
    - Role & share (`Cartridge author · 20%`, `Trace contributor · 13.3%`, `Validator · 15%`),
    - Clickable `artifactKey` (`oa.zealot.select-splade.v1`, `atif:53d53110…`) → navigates to `/explorer/artifact/:artifactKey`,
-   - Exact settled amount (`+1,200 msat` / `+25 sats`).
-4. **Conservation & Cryptographic Proofs (`Advanced` drawer):**
+   - Exact settled amount (`+1,200 msat` / `+25 sats`, or `amountBand` on bilateral `L2`).
+4. **Conservation & Cryptographic Proofs (`Advanced` fold + `CodeBlock`):**
    - Exact integer equation (`2,000 + 1,200 + 1,000 + 800 + 1,000 = 6,000 msat · Conserved`),
-   - Copyable Spark `transferId`, Bitcoin L1 `txid:vout`, BOLT11 `paymentHash` + `preimageHex`, Nostr `kind:3191` / `31920` / `38004` event IDs + relay origin hints, and `Raw JSON` / `.md` links.
+   - Copyable Spark `transferId`, Bitcoin L1 `txid:vout`, BOLT11 `paymentHash` + `preimageHex`, Nostr `kind:3191` / `31920` / `38004` event IDs + relay hints, and `Raw JSON` / `.md` links.
 
 ---
 
@@ -161,7 +189,7 @@ All transactions are **saved 100%** and **public by default (`L0`)** unless expl
 2. **Tear Property-Based, Model-Based & Deterministic Simulation Suites (`scripts/tear-runner.mjs`):**
    - `packages/shared/tests/explorer-conservation.pbt.test.ts`: arbitrary N-leg `msat` / `sats` / `usd_micros` splits, `LOCO` `10,000`-bps Hamilton remainders, `PA_VERDICT_STRIKE` validator preservation, and `settlementAnchorKey` permutation invariance.
    - `apps/web/src/tests/tear/explorerLedger.tear.ts`: stateful model test driving out-of-order multi-channel arrivals (`psi_wallet` `tier_1` → Nostr `kind:3191` → Dave Share-2 `tier_3`), duplicate retries, `makeMemory`-free royalty carry-over across simulated server restarts, spoofed `tier_1` volume-pollution attacks, **`L0`–`L3` projection isolation (`0` sealed fields leaked on public endpoints), `k < 5` `L3` rollup suppression against subtraction/differencing attacks, and Sovereign Agent `< L0` downgrade refusal** (`--fixed` + `pnpm test:tear:planted`).
-   - `apps/web/src/client/pages/__tests__/ExplorerPage.tear.tsx`: UI model test exercising search, family/rail filters, `SplineGraph` node selection, inspector word budget (`<= 35w`), and zero leak of `/explorer` crypto copy onto `/chat` or `/settings`.
+   - `apps/web/src/client/pages/__tests__/ExplorerPage.tear.tsx`: UI model test exercising search, `Dataflow | Topology | List` view switching, family/rail filters, Unit `DataflowGraph` keyboard arrow navigation (`dataflowGraphKey`), `"no receipt, no light"` conduit verification, `15%` focus dimming, `DataflowGraphInspector` word budget (`<= 35w`), `RedactedText` `L2` masking, and zero leak of `/explorer` crypto copy onto `/chat` or `/settings`.
 3. **Darklit v2, Screen Inventory & Live E2E Gate:**
    - Register `docs/design/screens/explorer.json` (`pnpm --dir apps/web check:ui`).
    - Run `pnpm audit:wordiness:check && pnpm design:lint:check` and `pnpm --dir apps/web shots` (visually inspecting `/explorer`, `/explorer/tx/:txId`, and `/explorer/actor/:actorId` PNGs).
@@ -169,13 +197,14 @@ All transactions are **saved 100%** and **public by default (`L0`)** unless expl
 
 ---
 
-## 6. Sequenced 6-Wave Implementation Plan (`EX-01` → `EX-06`)
+## 6. Sequenced 7-Wave Implementation Plan (`EX-01` → `EX-07`)
 
 | Wave | Deliverable | Touched Packages / Files | Exit Gate |
 | :---: | :--- | :--- | :--- |
-| **`EX-01`** | **Wire Schemas, `@openagentsinc/shared/explorer.ts` & `#authority` Conservation Kernel** | `protocols/proto/explorer/*.json`, `protocols/proto/registry.json`, `packages/shared/src/explorer.ts`, `runtime/local/kernels/explorer-conservation.coax`, `packages/shared/tests/explorer-conservation.pbt.test.ts` | `wire-check`, `0` surviving `#authority` mutants, `100%` PBT conservation & `settlementAnchorKey` pass. |
-| **`EX-02`** | **Confect Tables, Durable `explorerRoyaltyLedger` & Gateway Channel-1 ACID Hooks** | `apps/web/confect/tables/explorer*.ts`, `apps/web/src/server/explorer/ExplorerLedgerService.ts`, upgrade `PluginClearingService` + `DataBrokerService` off in-memory `Map`s, hook `CreditLedgerService`, `InferenceRoutes`, `swarmDualLedgerSettlement` | `explorerLedger.tear.ts` (`--fixed` + `test:tear:planted`), `0` data loss across simulated process restarts. |
+| **`EX-01`** | **Wire Schemas, `@openagentsinc/shared/explorer.ts` (`L0`–`L3` Projection) & `#authority` Conservation Kernel** | `protocols/proto/explorer/*.json`, `protocols/proto/registry.json`, `packages/shared/src/explorer.ts`, `runtime/local/kernels/explorer-conservation.coax`, `packages/shared/tests/explorer-conservation.pbt.test.ts` | `wire-check`, `0` surviving `#authority` mutants, `100%` PBT conservation, `settlementAnchorKey`, & `L0`–`L3` projection pass. |
+| **`EX-02`** | **Confect Tables (`SealedMeta` + `k >= 5` `AggregateRollups`), Durable `RoyaltyLedger` & Gateway ACID Hooks** | `apps/web/confect/tables/explorer*.ts`, `apps/web/src/server/explorer/ExplorerLedgerService.ts`, upgrade `PluginClearingService` + `DataBrokerService` off in-memory `Map`s, hook `CreditLedgerService`, `InferenceRoutes`, `swarmDualLedgerSettlement` | `explorerLedger.tear.ts` (`--fixed` + `test:tear:planted`), `0` sealed-field leaks, `k < 5` rollup suppression, `0` data loss on restart. |
 | **`EX-03`** | **Channel-2 Sovereign Outbox + Channel-4 Multi-Relay Nostr Indexer + Channel-5 Genesis Backfill** | `packages/agent/src/sovereign/{explorerOutbox,daveTraceBroker,policyTreasurySigner,x402ComputeBroker}.ts`, `apps/web/src/server/explorer/ExplorerRelayIngestor.ts`, `scripts/explorer-backfill.ts` | Live ingestion of all `Log #001` & `Log #002` mainnet transactions (`2,500 sats` exact conservation) + live Dave trace sale auto-indexed. |
-| **`EX-04`** | **Channel-3 Psionic Code `>= 0.6` Wallet & `/earn` Auto-Attestation (`npub`-to-`npub`)** | `packages/wallet/src/`, `apps/psionic-code/src/wallet/walletRuntime.ts`, `apps/psionic-code/src/earn/earnTools.ts`, `apps/psionic-code/src/modes/walletCli.ts` | `psi wallet send <npub> 25` & inbound Lightning deposit appear automatically with `tier_1` → `tier_2` bilateral promotion; `verify:purity` `0` bytes in `local-psionic`. |
-| **`EX-05`** | **Public `/api/v1/explorer/*` REST + SSE Endpoints, `.md` Mirrors & `/AGENTS.md` Docs** | `apps/web/src/server/routes/explorerRoutes.ts`, `chatAuthGuard.ts`, `AgentOnboardingDocs.ts`, `apps/web/content/docs/` | `pnpm --dir apps/web check:docs && pnpm doctest`, `0` email/token/BOLT11 leaks in response fuzzing, `< 50 ms` indexed pagination. |
-| **`EX-06`** | **Darklit v2 `/explorer` Web App (`SplineGraph` + Multi-Leg Inspector), Convex Prod Deploy & Live Mainnet E2E** | `packages/shared/src/routes.ts`, `apps/web/src/client/pages/ExplorerPage.ts`, `docs/design/screens/explorer.json`, `~/work/openagents.com` Convex + Vercel deploy | `check:ui`, `audit:wordiness:check`, `design:lint:check`, `apps/web shots` inspected, Convex staging→prod→check, and live `https://openagents.com/explorer` verified E2E with real mainnet `npub`-to-`npub` & Dave transactions. |
+| **`EX-04`** | **Channel-3 Psionic Code `>= 0.6` Wallet & `/earn` Auto-Attestation (`--privacy` `L0`–`L3`, `npub`-to-`npub`)** | `packages/wallet/src/`, `apps/psionic-code/src/wallet/walletRuntime.ts`, `apps/psionic-code/src/earn/earnTools.ts`, `apps/psionic-code/src/modes/walletCli.ts` | `psi wallet send <npub> 25 [--privacy ...]` & inbound Lightning deposit synced with `tier_1` → `tier_2` promotion; `verify:purity` `0` bytes in `local-psionic`. |
+| **`EX-05`** | **Public `/api/v1/explorer/*` REST + Rollup + SSE + Owner `/me/*` Endpoints, `.md` Mirrors & `/AGENTS.md`** | `apps/web/src/server/routes/explorerRoutes.ts`, `chatAuthGuard.ts`, `AgentOnboardingDocs.ts`, `apps/web/content/docs/` | `pnpm --dir apps/web check:docs && pnpm doctest`, `check-architecture.mjs` (`0` public `SealedMeta` imports), `0` PII/token/BOLT11 leaks. |
+| **`EX-06`** | **`@openagentsinc/ui` Unit `DataflowGraph` Projections (`explorerDataflowProjection.ts`), Darklit Explorer Kit & Storybook** | `packages/ui/src/explorer/*`, `packages/ui/src/ExplorerDataflow.stories.ts`, `apps/storybook/` | `pnpm --dir packages/ui check && pnpm --dir packages/ui test`, `audit:wordiness:check`, `design:lint:check`, 100% Psionic Sans/Mono & `"no receipt, no light"` play tests. |
+| **`EX-07`** | **`apps/web` `/explorer*` Live Surface, Screen Inventory, Convex Prod Deploy & Mainnet E2E Verification** | `packages/shared/src/routes.ts`, `apps/web/src/client/pages/ExplorerPage.ts`, `apps/web/src/client/pages/__tests__/ExplorerPage.tear.tsx`, `docs/design/screens/explorer.json`, `~/work/openagents.com` | `check:ui`, `test:tear:ui`, `apps/web shots` inspected at `1440x900` & `390x844`, Convex staging→prod→check, and live `https://openagents.com/explorer` verified E2E with real mainnet `npub`-to-`npub` & Dave transactions. |
