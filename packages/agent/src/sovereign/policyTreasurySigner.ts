@@ -244,7 +244,7 @@ export class PolicyTreasurySigner {
   private readonly claimedSparkTransferIds = new Set<string>()
   private readonly claimedRealPaymentIds = new Set<string>()
   private deliverySub: NostrSubscriptionHandle | null = null
-  private readonly ingestMutex = createAsyncMutex("sovereign/policyTreasurySigner")
+  private readonly treasuryMutex = createAsyncMutex("sovereign/policyTreasurySigner")
 
   get group(): FrostrGroupCredential {
     return this._group
@@ -390,7 +390,7 @@ export class PolicyTreasurySigner {
   }
 
   async ingestSparkDeliveryEvent(ev: SignedNostrEvent): Promise<boolean> {
-    return await this.ingestMutex.runExclusive(() => this.ingestSparkDeliveryEventLocked(ev))
+    return await this.treasuryMutex.runExclusive(() => this.ingestSparkDeliveryEventLocked(ev))
   }
 
   private async ingestSparkDeliveryEventLocked(ev: SignedNostrEvent): Promise<boolean> {
@@ -493,6 +493,10 @@ export class PolicyTreasurySigner {
   }
 
   async syncFromSettlementRail(): Promise<SignedNostrEvent> {
+    return await this.treasuryMutex.runExclusive(() => this.syncFromSettlementRailLocked())
+  }
+
+  private async syncFromSettlementRailLocked(): Promise<SignedNostrEvent> {
     if (!this.settlementRail) {
       return await this.publishStatement()
     }
@@ -530,11 +534,13 @@ export class PolicyTreasurySigner {
   }
 
   async topUpSats(addedSats: number): Promise<SignedNostrEvent> {
-    if (addedSats <= 0) throw new Error("topUpSats requires positive sats")
-    this.balanceSats += addedSats
-    this.replenishedSats += addedSats
-    this.currentUtxoId = `utxo:topup-${crypto.randomUUID().slice(0, 12)}:0`
-    return await this.publishStatement()
+    return await this.treasuryMutex.runExclusive(async () => {
+      if (addedSats <= 0) throw new Error("topUpSats requires positive sats")
+      this.balanceSats += addedSats
+      this.replenishedSats += addedSats
+      this.currentUtxoId = `utxo:topup-${crypto.randomUUID().slice(0, 12)}:0`
+      return await this.publishStatement()
+    })
   }
 
   getStatement(): SovereignTreasuryStatementV2 {
@@ -607,6 +613,31 @@ export class PolicyTreasurySigner {
   }
 
   private async authorizeSign(
+    req: {
+      readonly requesterIndex: number
+      readonly signerIds: ReadonlyArray<number>
+      readonly msg32Hex: string
+      readonly taprootTweaked: boolean
+      readonly context?: BifrostSignContext
+    },
+    commitSettlement: boolean
+  ): Promise<SignAuthorizationVerdict> {
+    const ctx = req.context
+    const needsTreasuryLock =
+      ctx !== undefined &&
+      (ctx.kind === "taproot_spend" ||
+        ctx.kind === "guardian_sweep" ||
+        ctx.kind === "spark_refund_branch" ||
+        (ctx.kind === "nostr_event" && ctx.unsignedEvent?.kind === SOV_KIND_STATE))
+    if (needsTreasuryLock) {
+      return await this.treasuryMutex.runExclusive(() =>
+        this.authorizeSignInternal(req, commitSettlement)
+      )
+    }
+    return await this.authorizeSignInternal(req, commitSettlement)
+  }
+
+  private async authorizeSignInternal(
     req: {
       readonly requesterIndex: number
       readonly signerIds: ReadonlyArray<number>

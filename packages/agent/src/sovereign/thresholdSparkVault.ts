@@ -169,6 +169,12 @@ export async function mintRelaySparkVaultRootLeaf(opts: {
   }
 }
 
+export interface ExpectedTreasuryHint {
+  readonly stalePrevUtxoId: string
+  readonly currentUtxoId: string
+  readonly balanceSats: number
+}
+
 export async function transferSparkLeafStateless(opts: {
   readonly relayUrl: NostrRelayTarget
   readonly runnerShareCredential: string
@@ -178,6 +184,7 @@ export async function transferSparkLeafStateless(opts: {
   readonly feeSats?: number
   readonly reason?: string
   readonly customProofJson?: string
+  readonly expectedTreasuryHint?: ExpectedTreasuryHint | undefined
   readonly core?: SovereignCoreEngine
 }): Promise<{
   readonly transferPackage: SignedSparkTransferPackage
@@ -216,7 +223,16 @@ export async function transferSparkLeafStateless(opts: {
     }
 
     const profile = JSON.parse(profEv.content) as SovereignAgentProfilePayload
-    const treasury = JSON.parse(treasEv.content) as SovereignTreasuryStatementV2
+    const relayTreasury = JSON.parse(treasEv.content) as SovereignTreasuryStatementV2
+    const treasury: SovereignTreasuryStatementV2 =
+      opts.expectedTreasuryHint &&
+      relayTreasury.currentUtxoId === opts.expectedTreasuryHint.stalePrevUtxoId
+        ? {
+            ...relayTreasury,
+            currentUtxoId: opts.expectedTreasuryHint.currentUtxoId,
+            balanceSats: opts.expectedTreasuryHint.balanceSats
+          }
+        : relayTreasury
     const group = decodeGroupCredential(profile.groupCredential)
     const policyIdx = profile.policySignerIndex
 

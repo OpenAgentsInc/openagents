@@ -800,67 +800,84 @@ export async function deliverTracesToDaveOnNostr(opts: {
         : a.rawAtif
   }))
 
-  const convKey = nip44DeriveConversationKey(opts.sellerPrivateKeyHex, opts.davePubkeyHex)
-  const deliverPlain = JSON.stringify({
-    schema: "openagents.dave-trace-market.v1",
-    type: "dave.deliver.req.v1",
-    sessionId: opts.sessionId,
-    quoteId: opts.quote.quoteId,
-    brokerSignature: opts.quote.brokerSignature,
-    agreementEvent: signedBundle.signedEvent,
-    artifacts: wireArtifacts
-  })
-  const deliverPlainBytes = Buffer.byteLength(deliverPlain, "utf8")
-  if (deliverPlainBytes > 46_000) {
-    throw new Error(
-      `Compressed trace delivery envelope (${deliverPlainBytes} bytes) exceeds 46,000-byte single-event Nostr NIP-44 ceiling; select a smaller trajectory or sell one trace per message.`
+  const retryBackoffMs = [400, 1_000] as const
+  let lastError: unknown
+  for (let attempt = 0; attempt <= retryBackoffMs.length; attempt++) {
+    const attemptSessionId = attempt === 0 ? opts.sessionId : `${opts.sessionId}:r${attempt}`
+    const convKey = nip44DeriveConversationKey(opts.sellerPrivateKeyHex, opts.davePubkeyHex)
+    const deliverPlain = JSON.stringify({
+      schema: "openagents.dave-trace-market.v1",
+      type: "dave.deliver.req.v1",
+      sessionId: attemptSessionId,
+      quoteId: opts.quote.quoteId,
+      brokerSignature: opts.quote.brokerSignature,
+      agreementEvent: signedBundle.signedEvent,
+      artifacts: wireArtifacts
+    })
+    const deliverPlainBytes = Buffer.byteLength(deliverPlain, "utf8")
+    if (deliverPlainBytes > 46_000) {
+      convKey.fill(0)
+      throw new Error(
+        `Compressed trace delivery envelope (${deliverPlainBytes} bytes) exceeds 46,000-byte single-event Nostr NIP-44 ceiling; select a smaller trajectory or sell one trace per message.`
+      )
+    }
+    const ciphertext = nip44EncryptV2(convKey, deliverPlain)
+    convKey.fill(0)
+
+    const signedDeliver = signNostrEvent(
+      {
+        pubkey: opts.sellerPubkeyHex,
+        created_at: Math.floor(Date.now() / 1000),
+        kind: DAVE_NOSTR_WIRE_KIND,
+        tags: [
+          ["p", opts.davePubkeyHex.toLowerCase()],
+          ["t", DAVE_NOSTR_WIRE_TAG]
+        ],
+        content: ciphertext
+      },
+      opts.sellerPrivateKeyHex
     )
+
+    try {
+      const { reply, confirmedRelays } = await publishAndAwaitDaveReply<{
+        readonly sessionId: string
+        readonly ok: true
+        readonly daveMessage: string
+        readonly receipt: SaleSettlementReceiptV1
+        readonly daveRemainingBalanceSats: number
+      }>({
+        relayUrls: activeRelays,
+        signedRequestEvent: signedDeliver,
+        sellerPrivateKeyHex: opts.sellerPrivateKeyHex,
+        sellerPubkeyHex: opts.sellerPubkeyHex,
+        davePubkeyHex: opts.davePubkeyHex.toLowerCase(),
+        sessionId: attemptSessionId,
+        expectedReplyType: "dave.deliver.res.v1",
+        timeoutMs: opts.timeoutMs ?? 35_000,
+        env: opts.env
+      })
+
+      return {
+        sessionId: reply.sessionId,
+        receipt: reply.receipt,
+        daveMessage: reply.daveMessage,
+        daveRemainingBalanceSats: reply.daveRemainingBalanceSats,
+        agreementEventId: signedBundle.signedEvent.id,
+        sellerNpub: signedBundle.sellerNpub,
+        sellerSparkAddress: opts.sellerSparkAddress,
+        confirmedRelays
+      }
+    } catch (err) {
+      lastError = err
+      const msg = err instanceof Error ? err.message : String(err)
+      const isTransientSighashRace = /spend_sighash_mismatch/i.test(msg)
+      if (!isTransientSighashRace || attempt >= retryBackoffMs.length) {
+        throw err
+      }
+      await new Promise((resolve) => setTimeout(resolve, retryBackoffMs[attempt]))
+    }
   }
-  const ciphertext = nip44EncryptV2(convKey, deliverPlain)
-  convKey.fill(0)
-
-  const signedDeliver = signNostrEvent(
-    {
-      pubkey: opts.sellerPubkeyHex,
-      created_at: Math.floor(Date.now() / 1000),
-      kind: DAVE_NOSTR_WIRE_KIND,
-      tags: [
-        ["p", opts.davePubkeyHex.toLowerCase()],
-        ["t", DAVE_NOSTR_WIRE_TAG]
-      ],
-      content: ciphertext
-    },
-    opts.sellerPrivateKeyHex
-  )
-
-  const { reply, confirmedRelays } = await publishAndAwaitDaveReply<{
-    readonly sessionId: string
-    readonly ok: true
-    readonly daveMessage: string
-    readonly receipt: SaleSettlementReceiptV1
-    readonly daveRemainingBalanceSats: number
-  }>({
-    relayUrls: activeRelays,
-    signedRequestEvent: signedDeliver,
-    sellerPrivateKeyHex: opts.sellerPrivateKeyHex,
-    sellerPubkeyHex: opts.sellerPubkeyHex,
-    davePubkeyHex: opts.davePubkeyHex.toLowerCase(),
-    sessionId: opts.sessionId,
-    expectedReplyType: "dave.deliver.res.v1",
-    timeoutMs: opts.timeoutMs ?? 35_000,
-    env: opts.env
-  })
-
-  return {
-    sessionId: reply.sessionId,
-    receipt: reply.receipt,
-    daveMessage: reply.daveMessage,
-    daveRemainingBalanceSats: reply.daveRemainingBalanceSats,
-    agreementEventId: signedBundle.signedEvent.id,
-    sellerNpub: signedBundle.sellerNpub,
-    sellerSparkAddress: opts.sellerSparkAddress,
-    confirmedRelays
-  }
+  throw lastError
 }
 
 export function formatDaveOfferCard(offer: DaveNegotiationOffer): string {

@@ -33,6 +33,7 @@ import {
   type TraceValuationDescriptorV1,
   type TraceVisibility
 } from "@openagentsinc/shared/trace-broker.ts"
+import { createAsyncMutex, sleepMs } from "./asyncRuntime.ts"
 import { BIFROST_TRANSPORT_KIND, BifrostNode } from "./bifrostNode.ts"
 import {
   bytesToHex,
@@ -57,7 +58,10 @@ import {
   type SovereignTreasuryStatementV2
 } from "./policyTreasurySigner.ts"
 import { SovereignCoreEngine } from "./sovereignCoreWasm.ts"
-import { transferSparkLeafStateless } from "./thresholdSparkVault.ts"
+import {
+  type ExpectedTreasuryHint,
+  transferSparkLeafStateless
+} from "./thresholdSparkVault.ts"
 import type { LlmInferenceBackend } from "./x402ComputeBroker.ts"
 
 export const DAVE_WIRE_TAG = "oa:dave-trace-market:v1"
@@ -787,6 +791,8 @@ export class DaveSovereignBrokerDaemon {
   private readonly archiveDir: string | undefined
   private sub: NostrSubscriptionHandle | null = null
   private readonly seenEvents = new Set<string>()
+  private readonly deliveryMutex = createAsyncMutex("sovereign/daveTraceBroker")
+  private lastSettledTreasuryHint: ExpectedTreasuryHint | undefined = undefined
 
   private constructor(opts: {
     readonly core: SovereignCoreEngine
@@ -1081,30 +1087,57 @@ export class DaveSovereignBrokerDaemon {
       artifacts: req.artifacts
     }
 
-    // Pre-check before initiating 2-of-3 FROST ceremony (Share 2 re-runs this independently!)
-    const preCheck = this.ledger.verifyDeliveryOrRefuse(proof, undefined, undefined, false)
-    if (!preCheck.ok) {
-      throw new SovereignBrokerError({
-        code: preCheck.code,
-        message: preCheck.message
-      })
-    }
+    // Serialize delivery settlements so concurrent sellers never compute stale Taproot
+    // sighashes against the same authoritative UTXO/balance snapshot on Share 2 (#15031).
+    const { preCheck, xfer, policyReceipt } = await this.deliveryMutex.runExclusive(async () => {
+      // Pre-check before initiating 2-of-3 FROST ceremony (Share 2 re-runs this independently!)
+      const checked = this.ledger.verifyDeliveryOrRefuse(proof, undefined, undefined, false)
+      if (!checked.ok) {
+        throw new SovereignBrokerError({
+          code: checked.code,
+          message: checked.message
+        })
+      }
 
-    const xfer = await transferSparkLeafStateless({
-      relayUrl: this.relay,
-      runnerShareCredential: this.runnerShareCredential,
-      runnerNode: this.runnerNode,
-      recipientAddress: preCheck.destination,
-      amountSats: preCheck.quote.totalPayoutSats,
-      feeSats: 0,
-      reason: `dave_trace_purchase:${req.quoteId}`,
-      customProofJson: JSON.stringify(proof),
-      core: this.core
+      const retryDelaysMs = [150, 400] as const
+      let lastErr: unknown
+      for (let attempt = 0; attempt <= retryDelaysMs.length; attempt++) {
+        try {
+          const settledXfer = await transferSparkLeafStateless({
+            relayUrl: this.relay,
+            runnerShareCredential: this.runnerShareCredential,
+            runnerNode: this.runnerNode,
+            recipientAddress: checked.destination,
+            amountSats: checked.quote.totalPayoutSats,
+            feeSats: 0,
+            reason: `dave_trace_purchase:${req.quoteId}`,
+            customProofJson: JSON.stringify(proof),
+            expectedTreasuryHint: attempt === 0 ? this.lastSettledTreasuryHint : undefined,
+            core: this.core
+          })
+          const receiptEv = JSON.parse(
+            settledXfer.transferPackage.policyReceiptEvent.content
+          ) as SovereignTreasuryReceiptV2
+          this.lastSettledTreasuryHint = {
+            stalePrevUtxoId: settledXfer.spendIntent.prevUtxoId,
+            currentUtxoId: `utxo:${settledXfer.transferPackage.transferSighashHex.slice(0, 16)}:1`,
+            balanceSats: receiptEv.remainingBalanceSats
+          }
+          return { preCheck: checked, xfer: settledXfer, policyReceipt: receiptEv }
+        } catch (err) {
+          lastErr = err
+          const msg = err instanceof Error ? err.message : String(err)
+          const isStaleSighash = /spend_sighash_mismatch/i.test(msg)
+          if (!isStaleSighash || attempt >= retryDelaysMs.length) {
+            throw err
+          }
+          // Pre-commit mismatch (0 sats moved, quote unconsumed): clear hint and re-query relay.
+          this.lastSettledTreasuryHint = undefined
+          await sleepMs(retryDelaysMs[attempt]!)
+        }
+      }
+      throw lastErr
     })
-
-    const policyReceipt = JSON.parse(
-      xfer.transferPackage.policyReceiptEvent.content
-    ) as SovereignTreasuryReceiptV2
 
     if (this.archiveDir) {
       await fsPromises.mkdir(this.archiveDir, { recursive: true, mode: 0o700 })
