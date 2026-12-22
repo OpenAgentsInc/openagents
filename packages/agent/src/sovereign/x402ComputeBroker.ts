@@ -1,5 +1,6 @@
 import crypto from "node:crypto"
 import http from "node:http"
+import { computeSettlementAnchorKey } from "@openagentsinc/shared/explorer.ts"
 import type { FetchLike } from "../client/psionicClient.ts"
 import {
   closeLoopbackServer,
@@ -8,8 +9,10 @@ import {
   listenLoopbackServer
 } from "./asyncRuntime.ts"
 import type { BifrostNode } from "./bifrostNode.ts"
-import { bytesToHex, sha256Bytes, type SignedNostrEvent } from "./credentials.ts"
+import { bytesToHex, encodeNpub, sha256Bytes, type SignedNostrEvent } from "./credentials.ts"
 import { SovereignComputeError } from "./errors.ts"
+import { SovereignExplorerOutbox } from "./explorerOutbox.ts"
+import type { NostrRelayLike } from "./nostrRelayClient.ts"
 import {
   computeSovereignTaprootSighash,
   type SovereignTaprootSpendIntent,
@@ -96,6 +99,8 @@ export class X402ComputeBroker {
   readonly brokerPubkeyHex: string
   readonly paymentDestination: string
   readonly priceSats: number
+  readonly explorerOutbox: SovereignExplorerOutbox
+  private readonly ownedExplorerOutbox: boolean
   private readonly secretHex: string
   private readonly core: SovereignCoreEngine
   private readonly backend: LlmInferenceBackend
@@ -115,6 +120,11 @@ export class X402ComputeBroker {
     readonly paymentDestination?: string | undefined
     readonly settlementRail?: SovereignSettlementRail | undefined
     readonly secretHex?: string | undefined
+    readonly explorerOutbox?: SovereignExplorerOutbox | undefined
+    readonly explorerStateDir?: string | undefined
+    readonly explorerIngestUrl?: string | undefined
+    readonly enableExplorerRemoteFlush?: boolean | undefined
+    readonly explorerRelay?: NostrRelayLike | undefined
   }) {
     this.core = opts.core
     this.backend = opts.backend
@@ -125,6 +135,17 @@ export class X402ComputeBroker {
     this.brokerPubkeyHex = kp.pubkeyHex
     this.paymentDestination =
       opts.paymentDestination ?? `spark:x402:${this.brokerPubkeyHex.slice(0, 24)}`
+    this.ownedExplorerOutbox = opts.explorerOutbox === undefined
+    this.explorerOutbox =
+      opts.explorerOutbox ??
+      new SovereignExplorerOutbox({
+        stateDir: opts.explorerStateDir,
+        ingestUrl: opts.explorerIngestUrl,
+        enableRemoteFlush: opts.enableExplorerRemoteFlush,
+        relay: opts.explorerRelay,
+        signingSecretHex: this.secretHex,
+        core: this.core
+      })
   }
 
   get url(): string {
@@ -153,6 +174,9 @@ export class X402ComputeBroker {
     const srv = this.server
     this.server = null
     this.boundUrl = ""
+    if (this.ownedExplorerOutbox) {
+      await this.explorerOutbox.stop()
+    }
     if (!srv) return
     await closeLoopbackServer(srv)
   }
@@ -292,6 +316,7 @@ export class X402ComputeBroker {
     }
 
     let verifiedRealPaymentId: string | undefined
+    let parsedPolicyReceipt: SovereignTreasuryReceiptV2 | undefined
     try {
       const challenge = this.issuedChallenges.get(proof.challengeId)
       if (!challenge) throw new Error("Unknown X402 challengeId")
@@ -327,6 +352,7 @@ export class X402ComputeBroker {
         throw new Error("Invalid Schnorr signature on Policy Signer treasury receipt")
       }
       const receipt = JSON.parse(proof.policyReceiptEvent.content) as SovereignTreasuryReceiptV2
+      parsedPolicyReceipt = receipt
       if (
         receipt.schema !== "openagents.sovereign-treasury-receipt.v2" ||
         receipt.agentPubkeyHex !== proof.buyerAgentPubkeyHex ||
@@ -390,6 +416,60 @@ export class X402ComputeBroker {
           ["model", this.backend.modelId]
         ],
         content: JSON.stringify(capReceipt)
+      })
+      const settledAtMs = nowSec * 1_000
+      const payerActorKey = `npub:${encodeNpub(proof.buyerAgentPubkeyHex)}`
+      const payeeActorKey = `npub:${encodeNpub(this.brokerPubkeyHex)}`
+      await this.explorerOutbox.record({
+        settlementAnchorKey: computeSettlementAnchorKey({
+          kind: "x402",
+          receiptId: capReceipt.receiptId
+        }),
+        txKind: "x402_sovereign_compute",
+        rail: "spark_l2",
+        disclosureLevel: "L0_public_full",
+        payerDisclosureLevel: "L0_public_full",
+        payeeDisclosureLevel: "L0_public_full",
+        reporterRole: "broker_daemon",
+        reporterPubkeyHex: this.brokerPubkeyHex,
+        payerActorKey,
+        payeeActorKey,
+        amountMsat: capReceipt.settledSats * 1_000,
+        feeMsat: proof.spendIntent.feeSats * 1_000,
+        settledAtMs,
+        workKind: "x402_inference",
+        artifactKey: `x402:${capReceipt.challengeId}`,
+        artifactLabel: this.backend.modelId,
+        memo: `X402 compute ${this.backend.modelId} (${capReceipt.receiptId})`,
+        workMetrics: {
+          modelId: this.backend.modelId,
+          requestDigest: capReceipt.requestDigest,
+          responseDigest: capReceipt.responseDigest
+        },
+        proofs: [
+          {
+            kind: "x402_capability_receipt",
+            ref: capReceipt.receiptId,
+            signerPubkeyHex: this.brokerPubkeyHex,
+            verifiedAtMs: settledAtMs
+          },
+          {
+            kind: "spark_transfer",
+            ref: verifiedRealPaymentId ?? proof.spendIntent.purchaseId,
+            signerPubkeyHex: proof.buyerAgentPubkeyHex,
+            verifiedAtMs: settledAtMs
+          },
+          {
+            kind: "nostr_kind_38004",
+            ref: parsedPolicyReceipt?.treasuryStatementEventId ?? proof.policyReceiptEvent.id,
+            signerPubkeyHex: proof.policyReceiptEvent.pubkey,
+            verifiedAtMs: settledAtMs
+          }
+        ],
+        extraSovereignActorKeys: new Set([
+          payerActorKey.toLowerCase(),
+          payeeActorKey.toLowerCase()
+        ])
       })
       res.writeHead(200, {
         "Content-Type": "application/json",

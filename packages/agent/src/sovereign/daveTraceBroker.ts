@@ -9,6 +9,11 @@ import {
   scanAtifForSecrets
 } from "@openagentsinc/shared/atif-traces.ts"
 import { sha256Hex } from "@openagentsinc/shared/sha256.ts"
+import {
+  computeSettlementAnchorKey,
+  mapTraceAttributionToDisclosure,
+  type ExplorerProofRef
+} from "@openagentsinc/shared/explorer.ts"
 import type { SignedNostrEventPayload } from "@openagentsinc/shared/sovereign-identity.ts"
 import {
   buildTraceUsageGrant,
@@ -38,6 +43,7 @@ import {
   type SignedNostrEvent
 } from "./credentials.ts"
 import { SovereignBrokerError } from "./errors.ts"
+import { SovereignExplorerOutbox } from "./explorerOutbox.ts"
 import { MultiRelayPool, resolveNostrRelayTarget } from "./multiRelayPool.ts"
 import type {
   NostrRelayLike,
@@ -775,6 +781,8 @@ export class DaveSovereignBrokerDaemon {
   private readonly runnerShareCredential: string
   private readonly policySignerIndex: number
   readonly ledger: DavePolicyLedger
+  readonly explorerOutbox: SovereignExplorerOutbox
+  private readonly ownedExplorerOutbox: boolean
   private readonly llmBackend: LlmInferenceBackend | undefined
   private readonly archiveDir: string | undefined
   private sub: NostrSubscriptionHandle | null = null
@@ -788,6 +796,8 @@ export class DaveSovereignBrokerDaemon {
     readonly runnerShareCredential: string
     readonly policySignerIndex: number
     readonly ledger: DavePolicyLedger
+    readonly explorerOutbox: SovereignExplorerOutbox
+    readonly ownedExplorerOutbox: boolean
     readonly llmBackend?: LlmInferenceBackend | undefined
     readonly archiveDir?: string | undefined
   }) {
@@ -798,6 +808,8 @@ export class DaveSovereignBrokerDaemon {
     this.runnerShareCredential = opts.runnerShareCredential
     this.policySignerIndex = opts.policySignerIndex
     this.ledger = opts.ledger
+    this.explorerOutbox = opts.explorerOutbox
+    this.ownedExplorerOutbox = opts.ownedExplorerOutbox
     this.llmBackend = opts.llmBackend
     this.archiveDir = opts.archiveDir
     this.agentPubkeyHex = opts.runnerNode.group.agentPubkeyHex
@@ -809,6 +821,10 @@ export class DaveSovereignBrokerDaemon {
     readonly groupCredential: string
     readonly runnerShareCredential: string
     readonly ledger: DavePolicyLedger
+    readonly explorerOutbox?: SovereignExplorerOutbox | undefined
+    readonly explorerStateDir?: string | undefined
+    readonly explorerIngestUrl?: string | undefined
+    readonly enableExplorerRemoteFlush?: boolean | undefined
     readonly llmBackend?: LlmInferenceBackend | undefined
     readonly archiveDir?: string | undefined
     readonly policySignerIndex?: number | undefined
@@ -823,6 +839,21 @@ export class DaveSovereignBrokerDaemon {
     const runnerNode = new BifrostNode({ core, relay, group, share })
     runnerNode.start()
 
+    const ownedExplorerOutbox = opts.explorerOutbox === undefined
+    const explorerOutbox =
+      opts.explorerOutbox ??
+      new SovereignExplorerOutbox({
+        stateDir: opts.explorerStateDir,
+        ingestUrl: opts.explorerIngestUrl,
+        enableRemoteFlush: opts.enableExplorerRemoteFlush,
+        signingSecretHex: share.transportSecretHex,
+        relay,
+        core
+      })
+    if (!ownedExplorerOutbox && !explorerOutbox.hasRelay()) {
+      explorerOutbox.setRelay(relay)
+    }
+
     const daemon = new DaveSovereignBrokerDaemon({
       core,
       relay,
@@ -831,6 +862,8 @@ export class DaveSovereignBrokerDaemon {
       runnerShareCredential: opts.runnerShareCredential,
       policySignerIndex: opts.policySignerIndex ?? 1,
       ledger: opts.ledger,
+      explorerOutbox,
+      ownedExplorerOutbox,
       llmBackend: opts.llmBackend,
       archiveDir: opts.archiveDir
     })
@@ -862,6 +895,9 @@ export class DaveSovereignBrokerDaemon {
     this.sub?.close()
     this.sub = null
     this.runnerNode.stop()
+    if (this.ownedExplorerOutbox) {
+      await this.explorerOutbox.stop()
+    }
     if (this.ownedRelay) {
       this.relay.close()
     }
@@ -1080,6 +1116,7 @@ export class DaveSovereignBrokerDaemon {
       await fsPromises.writeFile(agPath, JSON.stringify(req.agreementEvent, null, 2), { mode: 0o600 })
     }
 
+    const settledAtMs = Date.now()
     const purchaseId = xfer.transferPackage.transferId
     const receipt: SaleSettlementReceiptV1 = {
       purchaseId,
@@ -1095,8 +1132,82 @@ export class DaveSovereignBrokerDaemon {
       buyerAgentNpub: this.npub,
       agreementEventId: req.agreementEvent.id,
       publicTraceIds: [],
-      settledAtMs: Date.now()
+      settledAtMs
     }
+
+    const transferRef = receipt.sparkTransferId ?? purchaseId
+    const settlementAnchorKey = computeSettlementAnchorKey({
+      kind: "spark",
+      transferId: transferRef
+    })
+    const payeeDisclosureLevel = mapTraceAttributionToDisclosure(
+      preCheck.agreement.attribution,
+      preCheck.agreement.visibility
+    )
+    const payerActorKey = `npub:${this.npub}`
+    const payeeActorKey = `npub:${encodeNpub(sellerPubkeyHex)}`
+    const primaryOffer = preCheck.quote.perTraceOffers.find((o) => o.accepted)
+    const primaryCanonical = primaryOffer
+      ? preCheck.verifiedCanonicalByDigest.get(primaryOffer.stepsDigest)
+      : undefined
+    const primaryExtracted = primaryCanonical
+      ? extractAtifValuationFeatures(primaryCanonical)
+      : undefined
+    const primaryRelayHint = this.relay.relayUrls?.[0] ?? this.relay.relayUrl
+    const explorerProofs: ReadonlyArray<ExplorerProofRef> = [
+      {
+        kind: "spark_transfer",
+        ref: transferRef,
+        signerPubkeyHex: this.agentPubkeyHex,
+        verifiedAtMs: settledAtMs
+      },
+      {
+        kind: "nostr_kind_31920",
+        ref: req.agreementEvent.id,
+        signerPubkeyHex: sellerPubkeyHex.toLowerCase(),
+        ...(primaryRelayHint ? { relayHint: primaryRelayHint } : {}),
+        verifiedAtMs: settledAtMs
+      },
+      {
+        kind: "nostr_kind_38004",
+        ref: policyReceipt.treasuryStatementEventId ?? xfer.transferPackage.policyReceiptEvent.id,
+        signerPubkeyHex: policyReceipt.policySignerPubkeyHex,
+        ...(primaryRelayHint ? { relayHint: primaryRelayHint } : {}),
+        verifiedAtMs: settledAtMs
+      }
+    ]
+
+    await this.explorerOutbox.record({
+      settlementAnchorKey,
+      txKind: "earn_trace_sale",
+      rail: preCheck.agreement.payout.rail === "spark_l2" ? "spark_l2" : "lightning_bolt11",
+      disclosureLevel: payeeDisclosureLevel,
+      payerDisclosureLevel: "L0_public_full",
+      payeeDisclosureLevel,
+      reporterRole: "broker_daemon",
+      payerActorKey,
+      payeeActorKey,
+      amountMsat: receipt.settledSats * 1_000,
+      feeMsat: (policyReceipt.feeSats ?? 0) * 1_000,
+      settledAtMs,
+      workKind: "atif_trace",
+      artifactKey: primaryOffer ? `atif:${primaryOffer.stepsDigest}` : null,
+      artifactLabel: primaryOffer ? primaryOffer.trajectoryId : null,
+      memo: `Quote ${req.quoteId} · ATIF-v2.0 (${preCheck.quote.visibility})`,
+      workMetrics: {
+        traceCount: receipt.acceptedTraceCount,
+        visibility: preCheck.quote.visibility,
+        attribution: preCheck.agreement.attribution,
+        ...(primaryExtracted
+          ? {
+              stepCount: primaryExtracted.features.stepCount,
+              toolCallCount: primaryExtracted.features.toolCallCount
+            }
+          : {})
+      },
+      proofs: explorerProofs,
+      extraSovereignActorKeys: new Set([payerActorKey.toLowerCase()])
+    })
 
     await this.sendReplyToSeller(sellerPubkeyHex, {
       schema: "openagents.dave-trace-market.v1",

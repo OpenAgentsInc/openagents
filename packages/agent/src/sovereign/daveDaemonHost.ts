@@ -13,6 +13,7 @@ import {
   DaveSovereignBrokerDaemon,
   type DavePolicyLedgerOptions
 } from "./daveTraceBroker.ts"
+import type { SovereignExplorerOutbox } from "./explorerOutbox.ts"
 import {
   DEFAULT_SOVEREIGN_RELAY_URLS,
   MultiRelayPool,
@@ -37,6 +38,10 @@ export interface DaveDaemonHostOptions {
   readonly relayUrls?: ReadonlyArray<string> | undefined
   readonly relayTarget?: NostrRelayTarget | undefined
   readonly archiveDir?: string | undefined
+  readonly explorerOutbox?: SovereignExplorerOutbox | undefined
+  readonly explorerStateDir?: string | undefined
+  readonly explorerIngestUrl?: string | undefined
+  readonly enableExplorerRemoteFlush?: boolean | undefined
   readonly llmBackend?: LlmInferenceBackend | undefined
   readonly ledgerOptions?: DavePolicyLedgerOptions | undefined
   readonly policySignerIndex?: number | undefined
@@ -71,6 +76,8 @@ export interface DaveDaemonHealthSnapshot {
     readonly settledQuotes: number
     readonly purchasedTraces: number
     readonly dailyGlobalSatsToday: number
+    readonly outboxPendingCount: number
+    readonly outboxFlushedCount: number
   }
 }
 
@@ -81,6 +88,7 @@ export interface RunningDaveDaemonHost {
   readonly daemon: DaveSovereignBrokerDaemon
   readonly policySigner: PolicyTreasurySigner | null
   readonly ledger: DavePolicyLedger
+  readonly explorerOutbox: SovereignExplorerOutbox
   readonly getHealth: () => DaveDaemonHealthSnapshot
   readonly stop: () => Promise<void>
 }
@@ -196,6 +204,10 @@ export async function startDaveDaemonHost(
     groupCredential: options.groupCredential,
     runnerShareCredential: options.runnerShareCredential,
     ledger,
+    explorerOutbox: options.explorerOutbox,
+    explorerStateDir: options.explorerStateDir ?? options.archiveDir,
+    explorerIngestUrl: options.explorerIngestUrl,
+    enableExplorerRemoteFlush: options.enableExplorerRemoteFlush,
     llmBackend: options.llmBackend,
     archiveDir: options.archiveDir,
     policySignerIndex: options.policySignerIndex ?? 1,
@@ -219,19 +231,26 @@ export async function startDaveDaemonHost(
   }
 
   const startedAtMs = Date.now()
-  const getHealth = (): DaveDaemonHealthSnapshot => ({
-    ok: true,
-    service: "oa-sovereign-dave-daemon",
-    npub: daemon.npub,
-    agentPubkeyHex: daemon.agentPubkeyHex,
-    relaysConfigured: relayUrls,
-    relaysConnected: ownedPool ? ownedPool.activeRelayUrls : relayUrls,
-    coLocatedPolicySigner: policySigner !== null,
-    sparkSettlementActive: activeSettlementRail !== undefined,
-    sparkBalanceSats: policySigner ? policySigner.getStatement().balanceSats : null,
-    uptimeSec: Math.max(0, Math.floor((Date.now() - startedAtMs) / 1000)),
-    stats: ledger.getStats()
-  })
+  const getHealth = (): DaveDaemonHealthSnapshot => {
+    const outboxStats = daemon.explorerOutbox.getStats()
+    return {
+      ok: true,
+      service: "oa-sovereign-dave-daemon",
+      npub: daemon.npub,
+      agentPubkeyHex: daemon.agentPubkeyHex,
+      relaysConfigured: relayUrls,
+      relaysConnected: ownedPool ? ownedPool.activeRelayUrls : relayUrls,
+      coLocatedPolicySigner: policySigner !== null,
+      sparkSettlementActive: activeSettlementRail !== undefined,
+      sparkBalanceSats: policySigner ? policySigner.getStatement().balanceSats : null,
+      uptimeSec: Math.max(0, Math.floor((Date.now() - startedAtMs) / 1000)),
+      stats: {
+        ...ledger.getStats(),
+        outboxPendingCount: outboxStats.outboxPendingCount,
+        outboxFlushedCount: outboxStats.outboxFlushedCount
+      }
+    }
+  }
 
   let healthServer: http.Server | null = null
   let healthUrl: string | null = null
@@ -275,6 +294,9 @@ export async function startDaveDaemonHost(
       healthServer = null
     }
     await daemon.stop()
+    if (options.explorerOutbox) {
+      options.explorerOutbox.cancelScheduledFlush()
+    }
     if (policySigner) {
       policySigner.stop()
       policySigner = null
@@ -300,6 +322,7 @@ export async function startDaveDaemonHost(
     daemon,
     policySigner,
     ledger,
+    explorerOutbox: daemon.explorerOutbox,
     getHealth,
     stop
   }

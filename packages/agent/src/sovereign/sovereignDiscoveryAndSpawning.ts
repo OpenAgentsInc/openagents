@@ -1,4 +1,8 @@
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
+import {
+  computeSettlementAnchorKey,
+  type ExplorerTxAttestationV1
+} from "@openagentsinc/shared/explorer.ts"
 import { canonicalizeJcs } from "@openagentsinc/shared/plugin-vnext.ts"
 import { sleepMs } from "./asyncRuntime.ts"
 import { BifrostNode } from "./bifrostNode.ts"
@@ -6,9 +10,11 @@ import {
   bytesToHex,
   decodeGroupCredential,
   decodeShareCredential,
+  encodeNpub,
   sha256Bytes
 } from "./credentials.ts"
 import { SovereignSpawnError } from "./errors.ts"
+import { SovereignExplorerOutbox } from "./explorerOutbox.ts"
 import {
   buildNip65RelayTags,
   NIP65_KIND_RELAY_LIST,
@@ -403,6 +409,7 @@ export interface SpawnedSovereignAgentResult {
     readonly amountSats: number
     readonly realPaymentId?: string | undefined
   } | undefined
+  readonly genesisSeedAttestation?: ExplorerTxAttestationV1 | undefined
 }
 
 /**
@@ -431,6 +438,10 @@ export async function spawnSovereignAgent(opts: {
     readonly sponsorPolicySignerIndex?: number | undefined
   } | undefined
   readonly pushToOutboxIndexers?: boolean | undefined
+  readonly explorerOutbox?: SovereignExplorerOutbox | undefined
+  readonly explorerStateDir?: string | undefined
+  readonly explorerIngestUrl?: string | undefined
+  readonly enableExplorerRemoteFlush?: boolean | undefined
   readonly core?: SovereignCoreEngine | undefined
 }): Promise<SpawnedSovereignAgentResult> {
   const core = opts.core ?? SovereignCoreEngine.loadSync()
@@ -475,6 +486,7 @@ export async function spawnSovereignAgent(opts: {
 
   let sponsorPaymentReceipt: SpawnedSovereignAgentResult["sponsorPaymentReceipt"]
   let sponsorshipEventId: string | undefined
+  let genesisSeedAttestation: ExplorerTxAttestationV1 | undefined
 
   if (opts.sponsor && opts.manifest.seedCapitalSats > 0) {
     const payRes = await sendPeerSparkPayment({
@@ -537,6 +549,87 @@ export async function spawnSovereignAgent(opts: {
       const spPub = await spRelay.publishEvent(sponsorEv)
       if (spPub.accepted) {
         sponsorshipEventId = sponsorEv.id
+      }
+
+      const settledAtMs = Date.now()
+      const transferRef = payRes.realPaymentId ?? payRes.transferId
+      const sponsorActorKey = `npub:${encodeNpub(opts.sponsor.sponsorAgentPubkeyHex)}`
+      const childActorKey = `npub:${deployed.bundle.npub}`
+      const policySignerPubkeyHex = core.deriveKeypairFromSecret(
+        deployed.policySigner.share.transportSecretHex
+      ).pubkeyHex
+      const ownedOutbox = opts.explorerOutbox === undefined
+      const outbox =
+        opts.explorerOutbox ??
+        new SovereignExplorerOutbox({
+          stateDir: opts.explorerStateDir,
+          ingestUrl: opts.explorerIngestUrl,
+          enableRemoteFlush: opts.enableExplorerRemoteFlush,
+          signingSecretHex: sponsorShare.transportSecretHex,
+          relay: spRelay,
+          core
+        })
+      try {
+        const recorded = await outbox.record({
+          settlementAnchorKey: computeSettlementAnchorKey({
+            kind: "spark",
+            transferId: transferRef
+          }),
+          txKind: "sovereign_genesis_seed",
+          rail: "spark_l2",
+          disclosureLevel: "L0_public_full",
+          payerDisclosureLevel: "L0_public_full",
+          payeeDisclosureLevel: "L0_public_full",
+          reporterRole: "sender",
+          payerActorKey: sponsorActorKey,
+          payeeActorKey: childActorKey,
+          amountMsat: payRes.amountSats * 1_000,
+          feeMsat: 0,
+          settledAtMs,
+          workKind: "sovereign_lineage_spawn",
+          artifactKey: `lineage:${missionDigest}`,
+          artifactLabel: opts.manifest.name,
+          memo: `Sovereign Agent genesis seed stake for ${opts.manifest.name} (${opts.manifest.role})`,
+          workMetrics: {
+            heartbeatSeconds: opts.manifest.heartbeatSeconds,
+            maxConsecutiveFailures: opts.manifest.maxConsecutiveFailures
+          },
+          proofs: [
+            {
+              kind: "spark_transfer",
+              ref: transferRef,
+              signerPubkeyHex: opts.sponsor.sponsorAgentPubkeyHex,
+              verifiedAtMs: settledAtMs
+            },
+            {
+              kind: "nostr_kind_3191",
+              ref: payRes.deliveryEventId,
+              signerPubkeyHex: opts.sponsor.sponsorAgentPubkeyHex,
+              verifiedAtMs: settledAtMs
+            },
+            {
+              kind: "nostr_kind_38000",
+              ref: deployed.bundle.profileEventId,
+              signerPubkeyHex: deployed.bundle.agentPubkeyHex,
+              verifiedAtMs: settledAtMs
+            },
+            {
+              kind: "nostr_kind_38004",
+              ref: deployed.bundle.treasuryEventId,
+              signerPubkeyHex: policySignerPubkeyHex,
+              verifiedAtMs: settledAtMs
+            }
+          ],
+          extraSovereignActorKeys: new Set([
+            sponsorActorKey.toLowerCase(),
+            childActorKey.toLowerCase()
+          ])
+        })
+        genesisSeedAttestation = recorded.attestation
+      } finally {
+        if (ownedOutbox && !outbox.ingestUrl) {
+          await outbox.stop()
+        }
       }
     } finally {
       spNode.stop()
@@ -628,6 +721,7 @@ export async function spawnSovereignAgent(opts: {
     policyRelay: deployed.policyRelay,
     discovery,
     lineage: finalLineage,
-    ...(sponsorPaymentReceipt ? { sponsorPaymentReceipt } : {})
+    ...(sponsorPaymentReceipt ? { sponsorPaymentReceipt } : {}),
+    ...(genesisSeedAttestation ? { genesisSeedAttestation } : {})
   }
 }

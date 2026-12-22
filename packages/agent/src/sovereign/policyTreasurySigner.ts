@@ -1,5 +1,13 @@
 import crypto from "node:crypto"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
+import {
+  computeSettlementAnchorKey,
+  mapTraceAttributionToDisclosure,
+  resolveKnownSovereignAgent,
+  type ExplorerDisclosureLevel,
+  type ExplorerProofRef,
+  type ExplorerTxKind
+} from "@openagentsinc/shared/explorer.ts"
 import { createAsyncMutex } from "./asyncRuntime.ts"
 import {
   BifrostNode,
@@ -12,11 +20,13 @@ import {
   computeNostrEventId,
   decodeGroupCredential,
   decodeShareCredential,
+  encodeNpub,
   sha256Bytes,
   type FrostrGroupCredential,
   type FrostrShareCredential,
   type SignedNostrEvent
 } from "./credentials.ts"
+import { SovereignExplorerOutbox } from "./explorerOutbox.ts"
 import { resolveNostrRelayTarget } from "./multiRelayPool.ts"
 import type {
   NostrRelayLike,
@@ -75,6 +85,7 @@ export interface SovereignTreasuryReceiptV2 {
   readonly realPaymentId?: string
   readonly realPreimageHex?: string
   readonly realBitcoinMoved?: boolean
+  readonly treasuryStatementEventId?: string
   readonly settledAtSec: number
   readonly policySignerPubkeyHex: string
 }
@@ -211,6 +222,8 @@ export class PolicyTreasurySigner {
   readonly sparkAddress: string | undefined
   readonly policy: SovereignTreasuryPolicyConfig
   readonly guardianIndex: number
+  readonly explorerOutbox: SovereignExplorerOutbox
+  private readonly ownedExplorerOutbox: boolean
   private readonly core: SovereignCoreEngine
   private readonly settlementRail: SovereignSettlementRail | undefined
   private readonly customSpendValidator: CustomSpendValidator | undefined
@@ -264,6 +277,10 @@ export class PolicyTreasurySigner {
     readonly policy: SovereignTreasuryPolicyConfig
     readonly guardianIndex?: number
     readonly customSpendValidator?: CustomSpendValidator
+    readonly explorerOutbox?: SovereignExplorerOutbox
+    readonly explorerStateDir?: string
+    readonly explorerIngestUrl?: string
+    readonly enableExplorerRemoteFlush?: boolean
   }) {
     this.core = opts.core
     this.relay = opts.relay
@@ -282,6 +299,16 @@ export class PolicyTreasurySigner {
     this.currentUtxoId = opts.initialUtxoId ?? `utxo:${this._group.agentPubkeyHex.slice(0, 16)}:0`
     this.policy = opts.policy
     this.guardianIndex = opts.guardianIndex ?? 2
+    this.ownedExplorerOutbox = opts.explorerOutbox === undefined
+    this.explorerOutbox =
+      opts.explorerOutbox ??
+      new SovereignExplorerOutbox({
+        stateDir: opts.explorerStateDir,
+        ingestUrl: opts.explorerIngestUrl,
+        enableRemoteFlush: opts.enableExplorerRemoteFlush,
+        signingSecretHex: this._share.transportSecretHex,
+        core: this.core
+      })
     this.bifrost = this.buildBifrostNode()
   }
 
@@ -357,6 +384,9 @@ export class PolicyTreasurySigner {
     this.deliverySub?.close()
     this.deliverySub = null
     this.bifrost.stop()
+    if (this.ownedExplorerOutbox) {
+      this.explorerOutbox.cancelScheduledFlush()
+    }
   }
 
   async ingestSparkDeliveryEvent(ev: SignedNostrEvent): Promise<boolean> {
@@ -820,6 +850,8 @@ export class PolicyTreasurySigner {
       this.lastCutoffTier = check.cutoffTier
       this.currentUtxoId = `utxo:${req.msg32Hex.slice(0, 16)}:1`
 
+      const statementEvent = await this.publishStatement()
+
       const receipt: SovereignTreasuryReceiptV2 = {
         schema: "openagents.sovereign-treasury-receipt.v2",
         purchaseId: sp.purchaseId,
@@ -836,11 +868,11 @@ export class PolicyTreasurySigner {
         ...(sp.dvmJobEventId ? { dvmJobEventId: sp.dvmJobEventId } : {}),
         ...(realPaymentId ? { realPaymentId, realBitcoinMoved: true } : {}),
         ...(realPreimageHex ? { realPreimageHex } : {}),
+        treasuryStatementEventId: statementEvent.id,
         settledAtSec: nowSec,
         policySignerPubkeyHex: this.bifrost.transportPubkeyHex
       }
       this.completedPurchases.set(sp.purchaseId, receipt)
-      await this.publishStatement()
       const signedReceiptEvent = this.core.signNostrEventSingleKey(
         this.share.transportSecretHex,
         {
@@ -855,6 +887,15 @@ export class PolicyTreasurySigner {
         }
       )
       await this.relay.publishEvent(signedReceiptEvent)
+
+      await this.recordShare2SpendAttestation({
+        spendRequest: sp,
+        actualFeeSats,
+        realPaymentId,
+        statementEvent,
+        settledAtMs: nowSec * 1_000
+      })
+
       return {
         allowed: true,
         treasuryReceiptJson: JSON.stringify(signedReceiptEvent)
@@ -908,6 +949,146 @@ export class PolicyTreasurySigner {
       allowed: false,
       code: "unknown_context",
       message: "Unsupported BifrostSignContext"
+    }
+  }
+
+  private async recordShare2SpendAttestation(opts: {
+    readonly spendRequest: NonNullable<BifrostSignContext["spendRequest"]>
+    readonly actualFeeSats: number
+    readonly realPaymentId: string | undefined
+    readonly statementEvent: SignedNostrEvent
+    readonly settledAtMs: number
+  }): Promise<void> {
+    try {
+      const sp = opts.spendRequest
+      const transferRef = opts.realPaymentId ?? sp.purchaseId
+      const settlementAnchorKey = computeSettlementAnchorKey({
+        kind: "spark",
+        transferId: transferRef
+      })
+      const payerActorKey = `npub:${encodeNpub(this.group.agentPubkeyHex)}`
+
+      let txKind: ExplorerTxKind = "p2p_spark_transfer"
+      let workKind = "spark_transfer"
+      let payeeActorKey: string
+      let payeeDisclosureLevel: ExplorerDisclosureLevel = "L0_public_full"
+      let artifactKey: string | null = null
+      const extraProofs: Array<ExplorerProofRef> = []
+
+      const knownPayee = resolveKnownSovereignAgent(sp.destination)
+      if (knownPayee) {
+        payeeActorKey = knownPayee.actorKey
+      } else if (
+        sp.destination.startsWith("bc1") ||
+        sp.destination.startsWith("tb1") ||
+        sp.destination.startsWith("bcrt1")
+      ) {
+        payeeActorKey = `btc:${sp.destination}`
+      } else {
+        payeeActorKey = `spark:${sp.destination}`
+      }
+
+      if (sp.reason.startsWith("dave_trace_purchase")) {
+        txKind = "earn_trace_sale"
+        workKind = "atif_trace"
+        if (sp.customProofJson) {
+          try {
+            const parsedProof = JSON.parse(sp.customProofJson) as {
+              readonly agreementEvent?: {
+                readonly id?: string
+                readonly pubkey?: string
+                readonly content?: string
+              }
+            }
+            const agEv = parsedProof.agreementEvent
+            if (agEv?.pubkey && /^[0-9a-f]{64}$/i.test(agEv.pubkey)) {
+              payeeActorKey = `npub:${encodeNpub(agEv.pubkey.toLowerCase())}`
+            }
+            if (agEv?.id && agEv.pubkey) {
+              extraProofs.push({
+                kind: "nostr_kind_31920",
+                ref: agEv.id,
+                signerPubkeyHex: agEv.pubkey.toLowerCase(),
+                verifiedAtMs: opts.settledAtMs
+              })
+            }
+            if (agEv?.content) {
+              const agBody = JSON.parse(agEv.content) as {
+                readonly attribution?: "npub" | "anonymous" | "none"
+                readonly visibility?: "public" | "private"
+                readonly traces?: ReadonlyArray<{ readonly stepsDigest?: string }>
+              }
+              payeeDisclosureLevel = mapTraceAttributionToDisclosure(
+                agBody.attribution,
+                agBody.visibility
+              )
+              const firstDigest = agBody.traces?.[0]?.stepsDigest
+              if (firstDigest) {
+                artifactKey = `atif:${firstDigest}`
+              }
+            }
+          } catch (parseErr) {
+            recordNonFatalError(
+              "sovereign/policyTreasurySigner",
+              parseErr,
+              "parse-dave-proof-for-explorer"
+            )
+          }
+        }
+      } else if (sp.reason === "x402_compute") {
+        txKind = "x402_sovereign_compute"
+        workKind = "x402_inference"
+        artifactKey = sp.dvmJobEventId ? `x402:${sp.dvmJobEventId}` : null
+      } else if (sp.reason.startsWith("nip90") || sp.dvmJobEventId) {
+        txKind = "legacy_nip90_dvm_compute"
+        workKind = "nip90_dvm"
+        artifactKey = sp.dvmJobEventId ? `nostr:${sp.dvmJobEventId}` : null
+      } else if (/genesis\s+seed/i.test(sp.reason)) {
+        txKind = "sovereign_genesis_seed"
+        workKind = "sovereign_lineage_spawn"
+      } else if (/\bbounty\b/i.test(sp.reason)) {
+        txKind = "sovereign_peer_bounty"
+        workKind = "sovereign_bounty"
+      }
+
+      const proofs: ReadonlyArray<ExplorerProofRef> = [
+        {
+          kind: "nostr_kind_38004",
+          ref: opts.statementEvent.id,
+          signerPubkeyHex: opts.statementEvent.pubkey,
+          verifiedAtMs: opts.settledAtMs
+        },
+        {
+          kind: "spark_transfer",
+          ref: transferRef,
+          signerPubkeyHex: this.group.agentPubkeyHex,
+          verifiedAtMs: opts.settledAtMs
+        },
+        ...extraProofs
+      ]
+
+      await this.explorerOutbox.record({
+        settlementAnchorKey,
+        txKind,
+        rail: "spark_l2",
+        disclosureLevel: payeeDisclosureLevel,
+        payerDisclosureLevel: "L0_public_full",
+        payeeDisclosureLevel,
+        reporterRole: "share2_cosigner",
+        reporterPubkeyHex: this.bifrost.transportPubkeyHex,
+        payerActorKey,
+        payeeActorKey,
+        amountMsat: sp.amountSats * 1_000,
+        feeMsat: opts.actualFeeSats * 1_000,
+        settledAtMs: opts.settledAtMs,
+        workKind,
+        artifactKey,
+        memo: sp.reason,
+        proofs,
+        extraSovereignActorKeys: new Set([payerActorKey.toLowerCase()])
+      })
+    } catch (err) {
+      recordNonFatalError("sovereign/policyTreasurySigner", err, "recordShare2SpendAttestation")
     }
   }
 }

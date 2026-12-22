@@ -3,12 +3,18 @@ import os from "node:os"
 import path from "node:path"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import {
+  computeSettlementAnchorKey,
+  type ExplorerProofRef,
+  type ExplorerTxAttestationV1
+} from "@openagentsinc/shared/explorer.ts"
+import {
   executeSovereignFetch,
   pathExistsAsync,
   sleepMs,
   writeAtomicFile0600
 } from "./asyncRuntime.ts"
-import { decodeGroupCredential, decodeShareCredential } from "./credentials.ts"
+import { decodeGroupCredential, decodeShareCredential, encodeNpub } from "./credentials.ts"
+import { SovereignExplorerOutbox } from "./explorerOutbox.ts"
 import type { StatelessTickExecutor, TrioConversationTurnReceipt } from "./multiAgentTrio.ts"
 import { Nip90ComputeDvm, type LlmInferenceBackend } from "./nip90ComputeDvm.ts"
 import { NostrRelayClient } from "./nostrRelayClient.ts"
@@ -107,6 +113,133 @@ interface PrivateMainnetRecoveryRecord {
 
 function defaultMainnetStateDir(): string {
   return path.join(os.homedir(), ".openagents", "sovereign-mainnet")
+}
+
+export async function recordSovereignGenesisSeedAttestation(opts: {
+  readonly outbox: SovereignExplorerOutbox
+  readonly sponsorAgentPubkeyHex: string
+  readonly childAgentPubkeyHex: string
+  readonly transferId: string
+  readonly deliveryEventId?: string | undefined
+  readonly treasuryEventId?: string | undefined
+  readonly amountSats: number
+  readonly childLabel: string
+  readonly memo: string
+  readonly settledAtMs?: number | undefined
+}): Promise<ExplorerTxAttestationV1> {
+  const settledAtMs = opts.settledAtMs ?? Date.now()
+  const payerActorKey = `npub:${encodeNpub(opts.sponsorAgentPubkeyHex)}`
+  const payeeActorKey = `npub:${encodeNpub(opts.childAgentPubkeyHex)}`
+  const proofs: Array<ExplorerProofRef> = [
+    {
+      kind: "spark_transfer",
+      ref: opts.transferId,
+      signerPubkeyHex: opts.sponsorAgentPubkeyHex.toLowerCase(),
+      verifiedAtMs: settledAtMs
+    }
+  ]
+  if (opts.deliveryEventId) {
+    proofs.push({
+      kind: "nostr_kind_3191",
+      ref: opts.deliveryEventId,
+      signerPubkeyHex: opts.sponsorAgentPubkeyHex.toLowerCase(),
+      verifiedAtMs: settledAtMs
+    })
+  }
+  if (opts.treasuryEventId) {
+    proofs.push({
+      kind: "nostr_kind_38004",
+      ref: opts.treasuryEventId,
+      verifiedAtMs: settledAtMs
+    })
+  }
+  const recorded = await opts.outbox.record({
+    settlementAnchorKey: computeSettlementAnchorKey({
+      kind: "spark",
+      transferId: opts.transferId
+    }),
+    txKind: "sovereign_genesis_seed",
+    rail: "spark_l2",
+    disclosureLevel: "L0_public_full",
+    payerDisclosureLevel: "L0_public_full",
+    payeeDisclosureLevel: "L0_public_full",
+    reporterRole: "sender",
+    payerActorKey,
+    payeeActorKey,
+    amountMsat: opts.amountSats * 1_000,
+    feeMsat: 0,
+    settledAtMs,
+    workKind: "sovereign_lineage_spawn",
+    artifactKey: null,
+    artifactLabel: opts.childLabel,
+    memo: opts.memo,
+    proofs,
+    extraSovereignActorKeys: new Set([payerActorKey.toLowerCase(), payeeActorKey.toLowerCase()])
+  })
+  return recorded.attestation
+}
+
+export async function recordSovereignPeerBountyAttestation(opts: {
+  readonly outbox: SovereignExplorerOutbox
+  readonly posterAgentPubkeyHex: string
+  readonly executorAgentPubkeyHex: string
+  readonly transferId: string
+  readonly deliveryEventId?: string | undefined
+  readonly deliverableNoteEventId?: string | undefined
+  readonly treasuryEventId?: string | undefined
+  readonly amountSats: number
+  readonly memo: string
+  readonly settledAtMs?: number | undefined
+}): Promise<ExplorerTxAttestationV1> {
+  const settledAtMs = opts.settledAtMs ?? Date.now()
+  const payerActorKey = `npub:${encodeNpub(opts.posterAgentPubkeyHex)}`
+  const payeeActorKey = `npub:${encodeNpub(opts.executorAgentPubkeyHex)}`
+  const proofs: Array<ExplorerProofRef> = [
+    {
+      kind: "spark_transfer",
+      ref: opts.transferId,
+      signerPubkeyHex: opts.posterAgentPubkeyHex.toLowerCase(),
+      verifiedAtMs: settledAtMs
+    }
+  ]
+  if (opts.deliveryEventId) {
+    proofs.push({
+      kind: "nostr_kind_3191",
+      ref: opts.deliveryEventId,
+      signerPubkeyHex: opts.posterAgentPubkeyHex.toLowerCase(),
+      verifiedAtMs: settledAtMs
+    })
+  }
+  if (opts.treasuryEventId) {
+    proofs.push({
+      kind: "nostr_kind_38004",
+      ref: opts.treasuryEventId,
+      verifiedAtMs: settledAtMs
+    })
+  }
+  const recorded = await opts.outbox.record({
+    settlementAnchorKey: computeSettlementAnchorKey({
+      kind: "spark",
+      transferId: opts.transferId
+    }),
+    txKind: "sovereign_peer_bounty",
+    rail: "spark_l2",
+    disclosureLevel: "L0_public_full",
+    payerDisclosureLevel: "L0_public_full",
+    payeeDisclosureLevel: "L0_public_full",
+    reporterRole: "sender",
+    payerActorKey,
+    payeeActorKey,
+    amountMsat: opts.amountSats * 1_000,
+    feeMsat: 0,
+    settledAtMs,
+    workKind: "sovereign_bounty",
+    artifactKey: opts.deliverableNoteEventId ? `nostr:${opts.deliverableNoteEventId}` : null,
+    memo: opts.memo,
+    proofs,
+    extraSovereignActorKeys: new Set([payerActorKey.toLowerCase(), payeeActorKey.toLowerCase()])
+  })
+  return recorded.attestation
 }
 
 async function writeAtomicRecoveryJson(filePath: string, data: unknown): Promise<void> {
@@ -282,6 +415,9 @@ export async function runLiveMainnetSovereignTrio(opts: {
   readonly executeTick: StatelessTickExecutor
   readonly onFundingReady?: (ticket: MainnetTrioFundingTicket) => void
   readonly onProgress?: (line: string) => void
+  readonly explorerOutbox?: SovereignExplorerOutbox
+  readonly explorerIngestUrl?: string
+  readonly enableExplorerRemoteFlush?: boolean
   readonly core?: SovereignCoreEngine
 }): Promise<Record<string, unknown>> {
   const core = opts.core ?? SovereignCoreEngine.loadSync()
@@ -317,6 +453,7 @@ export async function runLiveMainnetSovereignTrio(opts: {
   const rails: Array<SovereignSettlementRail> = []
   let dvmRelay: NostrRelayClient | null = null
   let dvm: Nip90ComputeDvm | null = null
+  let ownedExplorerOutbox: SovereignExplorerOutbox | null = null
   const deployed: Array<{
     readonly bundle: DeployedSovereignAgentBundle
     readonly policySigner: PolicyTreasurySigner
@@ -676,6 +813,17 @@ export async function runLiveMainnetSovereignTrio(opts: {
     })
     log(`[funded] REAL MAINNET FUNDING ACTIVE! Total Spark pool = ${fundedSats} sats`)
 
+    const aliceRunnerShare = decodeShareCredential(aliceDep.bundle.runnerShareCredential)
+    const explorerOutbox =
+      opts.explorerOutbox ??
+      (ownedExplorerOutbox = new SovereignExplorerOutbox({
+        stateDir,
+        ingestUrl: opts.explorerIngestUrl,
+        enableRemoteFlush: opts.enableExplorerRemoteFlush,
+        signingSecretHex: aliceRunnerShare.transportSecretHex,
+        core
+      }))
+
     const realPaymentsLedger: Array<RealMainnetPaymentEntry> = opts.resume
       ? [...(previousStatus?.realPaymentsLedger ?? [])]
       : []
@@ -758,6 +906,17 @@ export async function runLiveMainnetSovereignTrio(opts: {
         core
       })
       await waitForSignerBalanceAtLeast(bobDep.policySigner, retainerSats, 60_000)
+      await recordSovereignGenesisSeedAttestation({
+        outbox: explorerOutbox,
+        sponsorAgentPubkeyHex: aliceDep.bundle.agentPubkeyHex,
+        childAgentPubkeyHex: bobDep.bundle.agentPubkeyHex,
+        transferId: stakeBob.realPaymentId ?? stakeBob.transferId,
+        deliveryEventId: stakeBob.deliveryEventId,
+        treasuryEventId: bobDep.bundle.treasuryEventId,
+        amountSats: bobStakeDelta,
+        childLabel: "Bob",
+        memo: "Initial working-capital retainer for FROST Spark spec"
+      })
       realPaymentsLedger.push({
         index: realPaymentsLedger.length + 1,
         from: "Alice",
@@ -785,6 +944,17 @@ export async function runLiveMainnetSovereignTrio(opts: {
         core
       })
       await waitForSignerBalanceAtLeast(carolDep.policySigner, retainerSats, 60_000)
+      await recordSovereignGenesisSeedAttestation({
+        outbox: explorerOutbox,
+        sponsorAgentPubkeyHex: aliceDep.bundle.agentPubkeyHex,
+        childAgentPubkeyHex: carolDep.bundle.agentPubkeyHex,
+        transferId: stakeCarol.realPaymentId ?? stakeCarol.transferId,
+        deliveryEventId: stakeCarol.deliveryEventId,
+        treasuryEventId: carolDep.bundle.treasuryEventId,
+        amountSats: carolStakeDelta,
+        childLabel: "Carol",
+        memo: "Initial working-capital retainer for security audit"
+      })
       realPaymentsLedger.push({
         index: realPaymentsLedger.length + 1,
         from: "Alice",
@@ -907,6 +1077,17 @@ export async function runLiveMainnetSovereignTrio(opts: {
         core
       })
       await waitForSignerBalanceAtLeast(bobDep.policySigner, bobBeforeBounty + bobBountySats, 60_000)
+      await recordSovereignPeerBountyAttestation({
+        outbox: explorerOutbox,
+        posterAgentPubkeyHex: aliceDep.bundle.agentPubkeyHex,
+        executorAgentPubkeyHex: bobDep.bundle.agentPubkeyHex,
+        transferId: payBob.realPaymentId ?? payBob.transferId,
+        deliveryEventId: payBob.deliveryEventId,
+        deliverableNoteEventId: stage2NoteId,
+        treasuryEventId: bobDep.bundle.treasuryEventId,
+        amountSats: bobBountySats,
+        memo: "Real mainnet Spark bounty payout for FROST Spark spec"
+      })
       bountiesPaid.push(payBob)
       realPaymentsLedger.push({
         index: realPaymentsLedger.length + 1,
@@ -944,6 +1125,17 @@ export async function runLiveMainnetSovereignTrio(opts: {
         carolBeforeBounty + carolBountySats,
         60_000
       )
+      await recordSovereignPeerBountyAttestation({
+        outbox: explorerOutbox,
+        posterAgentPubkeyHex: aliceDep.bundle.agentPubkeyHex,
+        executorAgentPubkeyHex: carolDep.bundle.agentPubkeyHex,
+        transferId: payCarol.realPaymentId ?? payCarol.transferId,
+        deliveryEventId: payCarol.deliveryEventId,
+        deliverableNoteEventId: stage3NoteId,
+        treasuryEventId: carolDep.bundle.treasuryEventId,
+        amountSats: carolBountySats,
+        memo: "Real mainnet Spark bounty payout for security audit"
+      })
       bountiesPaid.push(payCarol)
       realPaymentsLedger.push({
         index: realPaymentsLedger.length + 1,
@@ -1022,6 +1214,12 @@ export async function runLiveMainnetSovereignTrio(opts: {
     )
     return finalReport
   } finally {
+    if (ownedExplorerOutbox) {
+      await ownedExplorerOutbox.flushNow().catch((err) => {
+        recordNonFatalError("sovereign/mainnetTrioCoordinator", err, "outbox-final-flush")
+      })
+      await ownedExplorerOutbox.stop()
+    }
     dvm?.stop()
     dvmRelay?.close()
     for (const dep of deployed) {

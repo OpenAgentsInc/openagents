@@ -6,6 +6,7 @@ export * from "./multiRelayPool.ts"
 export * from "./inMemoryRelayServer.ts"
 export * from "./bifrostNode.ts"
 export * from "./realSparkRail.ts"
+export * from "./explorerOutbox.ts"
 export * from "./policyTreasurySigner.ts"
 export * from "./x402ComputeBroker.ts"
 export {
