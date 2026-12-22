@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "id": "zealot.teacher-prototypes.v1",
+  "title": "Psionic Zealot Apache-2.0+MIT Clean-Room Teacher Soft-Logit Prototypes",
+  "note": "Pinned profile for evals/zealot-gate/build-teacher-dataset.ts and evals/zealot-gate/apache2-teacher-prototypes.json (#14999, #15003).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "generatedAt",
+    "endpoint",
+    "licenseFence",
+    "teacherModels",
+    "ch247BlindClean",
+    "tb41ConfirmReads",
+    "tb41VaultReads",
+    "concurrency",
+    "apiCallsTotal",
+    "apiCallsSucceeded",
+    "checkpointResumedBatches",
+    "rawTeacherDisagreementsCorrected",
+    "prototypeCount",
+    "prototypes"
+  ],
+  "properties": {
+    "schemaVersion": { "const": "zealot.teacher-prototypes.v1" },
+    "generatedAt": { "type": "string", "minLength": 10 },
+    "endpoint": { "const": "https://openagents.com/api/v1" },
+    "licenseFence": { "const": "Apache-2.0+MIT-only" },
+    "teacherModels": {
+      "type": "array",
+      "minItems": 2,
+      "items": { "type": "string" }
+    },
+    "ch247BlindClean": { "const": true },
+    "tb41ConfirmReads": { "const": 0 },
+    "tb41VaultReads": { "const": 0 },
+    "concurrency": { "type": "integer", "minimum": 1, "maximum": 8 },
+    "apiCallsTotal": { "type": "integer", "minimum": 1 },
+    "apiCallsSucceeded": { "type": "integer", "minimum": 1 },
+    "checkpointResumedBatches": { "type": "integer", "minimum": 0 },
+    "rawTeacherDisagreementsCorrected": { "type": "integer", "minimum": 0 },
+    "prototypeCount": { "type": "integer", "minimum": 72 },
+    "prototypes": {
+      "type": "array",
+      "minItems": 72,
+      "items": { "type": "object" }
+    }
+  }
+}

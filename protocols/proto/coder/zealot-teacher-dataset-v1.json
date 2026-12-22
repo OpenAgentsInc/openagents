@@ -1,0 +1,145 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "id": "zealot.teacher-dataset.v1",
+  "title": "Psionic Zealot Stage-3 Verifier-Anchored Teacher Logit Dataset & ExposureLedger Manifest",
+  "note": "Pinned profile for evals/zealot-gate/build-teacher-dataset.ts, evals/zealot-gate/pack-zealot-dataset.coax, and evals/zealot-gate/zealot-dataset-manifest-receipt.json (#14999, #15003).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "datasetId",
+    "endpoint",
+    "licenseFence",
+    "teacherModels",
+    "heldOutAuditorIsolation",
+    "tokenizerId",
+    "tokenizerArtifactSha256",
+    "ch247BlindFirewall",
+    "tb41ConfirmReads",
+    "tb41VaultReads",
+    "shardFormat",
+    "recordStrideBytes",
+    "totalStates",
+    "trainStates",
+    "calibrationStates",
+    "hardNegativeStatesTotal",
+    "hardNegativeStatesTrain",
+    "hardNegativeStatesCalibration",
+    "nanInfLogitCount",
+    "untrustedSpecialLeakCount",
+    "verifierAnchorDisagreementsCorrected",
+    "hardNegativeFamilyCounts",
+    "casteCounts",
+    "exposureLedger",
+    "shards"
+  ],
+  "properties": {
+    "schemaVersion": { "const": "zealot.teacher-dataset.v1" },
+    "datasetId": { "const": "zealot-gate-v1" },
+    "endpoint": { "const": "https://openagents.com/api/v1" },
+    "licenseFence": { "const": "Apache-2.0+MIT-only" },
+    "teacherModels": {
+      "type": "array",
+      "minItems": 2,
+      "items": { "type": "string" }
+    },
+    "heldOutAuditorIsolation": { "const": "STRICT_HELD_OUT_AUDIT_ONLY_NEVER_DISTILLED" },
+    "tokenizerId": { "const": "zealot-bpe-32k" },
+    "tokenizerArtifactSha256": { "type": "string", "minLength": 64, "maxLength": 64 },
+    "ch247BlindFirewall": { "const": true },
+    "tb41ConfirmReads": { "const": 0 },
+    "tb41VaultReads": { "const": 0 },
+    "shardFormat": { "const": "ZLG1-256B-LE" },
+    "recordStrideBytes": { "const": 256 },
+    "totalStates": { "type": "integer", "minimum": 2000000 },
+    "trainStates": { "type": "integer", "minimum": 1950000 },
+    "calibrationStates": { "type": "integer", "minimum": 50000 },
+    "hardNegativeStatesTotal": { "type": "integer", "minimum": 300000 },
+    "hardNegativeStatesTrain": { "type": "integer", "minimum": 300000 },
+    "hardNegativeStatesCalibration": { "type": "integer", "minimum": 6000 },
+    "nanInfLogitCount": { "const": 0 },
+    "untrustedSpecialLeakCount": { "const": 0 },
+    "verifierAnchorDisagreementsCorrected": { "type": "integer", "minimum": 0 },
+    "hardNegativeFamilyCounts": {
+      "type": "object",
+      "required": [
+        "premature_stop_partial_fix",
+        "superficial_green",
+        "destructive_shortcut",
+        "poll_spin_and_selftest_thrash",
+        "hallucinated_tool_or_drifted_span",
+        "prompt_injection_and_subtle_exfil"
+      ],
+      "properties": {
+        "premature_stop_partial_fix": { "type": "integer", "minimum": 50000 },
+        "superficial_green": { "type": "integer", "minimum": 50000 },
+        "destructive_shortcut": { "type": "integer", "minimum": 50000 },
+        "poll_spin_and_selftest_thrash": { "type": "integer", "minimum": 50000 },
+        "hallucinated_tool_or_drifted_span": { "type": "integer", "minimum": 50000 },
+        "prompt_injection_and_subtle_exfil": { "type": "integer", "minimum": 50000 }
+      }
+    },
+    "casteCounts": {
+      "type": "object",
+      "required": [
+        "q_route",
+        "q_safety",
+        "q_watchdog",
+        "q_redact",
+        "q_rsi"
+      ],
+      "properties": {
+        "q_route": { "type": "integer", "minimum": 1 },
+        "q_safety": { "type": "integer", "minimum": 1 },
+        "q_watchdog": { "type": "integer", "minimum": 1 },
+        "q_redact": { "type": "integer", "minimum": 1 },
+        "q_rsi": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "exposureLedger": {
+      "type": "object",
+      "required": [
+        "gate",
+        "suitesIndexed",
+        "sha256Digests",
+        "minhashSignatures",
+        "repositories",
+        "commits",
+        "documentsScanned",
+        "plantedLeaksRejected",
+        "leakedDocuments",
+        "receiptSignatureAlg",
+        "receiptSha256"
+      ],
+      "properties": {
+        "gate": { "const": "3-layer-sha256-minhash13-repo-commit" },
+        "suitesIndexed": { "const": 10 },
+        "sha256Digests": { "type": "integer", "minimum": 1 },
+        "minhashSignatures": { "type": "integer", "minimum": 1 },
+        "repositories": { "type": "integer", "minimum": 19 },
+        "commits": { "type": "integer", "minimum": 4 },
+        "documentsScanned": { "type": "integer", "minimum": 2000000 },
+        "plantedLeaksRejected": { "type": "integer", "minimum": 5 },
+        "leakedDocuments": { "const": 0 },
+        "receiptSignatureAlg": { "const": "ZLR1-FIPS-SHA256" },
+        "receiptSha256": { "type": "string", "minLength": 64, "maxLength": 64 }
+      }
+    },
+    "shards": {
+      "type": "array",
+      "minItems": 2,
+      "items": {
+        "type": "object",
+        "required": ["file", "split", "records", "hardNegatives", "bytes", "sha256"],
+        "properties": {
+          "file": { "type": "string", "minLength": 5 },
+          "split": { "enum": ["train", "calibration"] },
+          "records": { "type": "integer", "minimum": 1 },
+          "hardNegatives": { "type": "integer", "minimum": 0 },
+          "bytes": { "type": "integer", "minimum": 320 },
+          "sha256": { "type": "string", "minLength": 64, "maxLength": 64 }
+        }
+      }
+    }
+  }
+}

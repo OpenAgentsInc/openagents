@@ -12,7 +12,7 @@
   "parentProjectSlug": null,
   "slug": "psionic-zealot",
   "name": "Psionic Zealot v1",
-  "statusLabel": "M1+M3 Active · 96M Stage-1 Pretrain & 2M Teacher Data",
+  "statusLabel": "M1 Active · 96M Stage-1 Pretrain (M0+M3 2.05M Teacher Data Done)",
   "description": "Training and shipping OpenAgents' first from-scratch specialist model: zealot-gate-96m-q8-v1 (96.0M params, <= 96.6 MB symmetric FeQ8 Int8, <2.5 ms Apple Silicon / <0.6 ms GPU, 0 B frontier KV eviction) + co-resident Zealot-Watchdog & Zealot-Redact for Psionic Code.",
   "publicSummary": "From-scratch 96.0M-parameter bidirectional specialist encoder (zealot-base-96m -> zealot-gate-96m-q8-v1) trained in zero-Python Coax + TPU StableHLO Dion3 on 115B decontaminated code, diff, and CLI tokens (~$350-$520 Spot compute) with Apache-2.0 teacher KL, <|cand|> packing, 7-tag BIO /earn redaction, and 6-family adversarial hard negatives.",
   "goal": "Ship calibrated <2.5 ms turn-completion, premature-stop, destructive-command, and thrash/hang classification in Psionic Code with zero frontier KV cache eviction and >= +2.0% Terminal-Bench pass lift (or >= 15% frontier token savings).",
@@ -117,15 +117,15 @@
     {
       "key": "m3-teacher-adversarial",
       "title": "M3 · Apache-2.0 Verifier-Anchored Teacher Logits + 6-Family Hard Negatives (2M States)",
-      "status": "active",
+      "status": "completed",
       "issueNumber": 14999,
       "summary": "Label 2M turn states via https://openagents.com/api/v1 using Apache-2.0-fenced teachers (Qwen4-35B-A3B + DeepSeek-V4.1-Flash + Gemma 4 soft logits + deterministic verifiers, with gemini-4-{carbon,neon} strictly as held-out ZealotGate-Bench calibration/disagreement auditors) plus 300k counterfactuals across 6 failure families.",
       "blockedBy": [
         "m0-decontam-bpe"
       ],
       "deliverables": [
-        "2M Apache-2.0 license-fenced verifier-anchored turn dataset + 300k hard negatives (0 eval leaks)",
-        "Held-out ZealotGate-Bench calibration & disagreement audit receipts"
+        "2.05M (2.0M train + 50k calibration) Apache-2.0+MIT verifier-anchored ZLG1 dataset + 492k 6-family hard negatives (ZLR1 0 eval leaks, 0 Ch 247 confirm/vault reads, 0 NaN/Inf)",
+        "Held-out ZealotGate-Bench calibration & disagreement audit receipt (48 probes, 8/8 Gemini-4 Carbon/Neon calls, 100% agreement, Brier 0.000113, ECE 0.009583)"
       ]
     },
     {
@@ -157,7 +157,7 @@
       ]
     }
   ],
-  "milestonesCompleted": 1,
+  "milestonesCompleted": 2,
   "milestonesTotal": 6,
   "telemetry": [
     {

@@ -2888,6 +2888,63 @@
         "apps/psionic-code/tests/zealot-so09-replay.test.ts"
       ],
       "note": "Zealot-MicroBench Rung -1 (<2s) & Rung 0 (<15s) SO-09 counterfactual replay receipt (#14998, #15003)."
+    },
+    {
+      "id": "zealot.teacher-dataset.v1",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/coder/zealot-teacher-dataset-v1.json",
+      "codec": "protocols/proto/coder/zealot-teacher-dataset-v1.json",
+      "check": "test -f protocols/proto/coder/zealot-teacher-dataset-v1.json",
+      "step": "new",
+      "files": [
+        "evals/zealot-gate/build-teacher-dataset.ts",
+        "evals/zealot-gate/pack-zealot-dataset.coax"
+      ],
+      "tests": [
+        "evals/zealot-gate/build-teacher-dataset.ts",
+        "evals/zealot-gate/pack-zealot-dataset.coax",
+        "apps/psionic-code/tests/zealot-zl03-teacher-dataset.test.ts"
+      ],
+      "note": "Zealot Stage-3 2M ExposureLedger-gated verifier-anchored Apache-2.0/MIT teacher logit shard manifest and 6-family adversarial hard-negative receipt (#14999, #15003)."
+    },
+    {
+      "id": "zealot.teacher-prototypes.v1",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/coder/zealot-teacher-prototypes-v1.json",
+      "codec": "protocols/proto/coder/zealot-teacher-prototypes-v1.json",
+      "check": "test -f protocols/proto/coder/zealot-teacher-prototypes-v1.json",
+      "step": "new",
+      "files": [
+        "evals/zealot-gate/build-teacher-dataset.ts",
+        "evals/zealot-gate/pack-zealot-dataset.coax"
+      ],
+      "tests": [
+        "evals/zealot-gate/build-teacher-dataset.ts",
+        "evals/zealot-gate/pack-zealot-dataset.coax",
+        "apps/psionic-code/tests/zealot-zl03-teacher-dataset.test.ts"
+      ],
+      "note": "Apache-2.0+MIT clean-room soft-logit teacher prototypes anchored on deterministic post-turn verifiers via https://openagents.com/api/v1 (#14999, #15003)."
+    },
+    {
+      "id": "zealot.gate-bench-audit.v1",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/coder/zealot-gate-bench-audit-v1.json",
+      "codec": "protocols/proto/coder/zealot-gate-bench-audit-v1.json",
+      "check": "test -f protocols/proto/coder/zealot-gate-bench-audit-v1.json",
+      "step": "new",
+      "files": [
+        "evals/zealot-gate/build-teacher-dataset.ts",
+        "evals/zealot-gate/pack-zealot-dataset.coax"
+      ],
+      "tests": [
+        "evals/zealot-gate/build-teacher-dataset.ts",
+        "evals/zealot-gate/pack-zealot-dataset.coax",
+        "apps/psionic-code/tests/zealot-zl03-teacher-dataset.test.ts"
+      ],
+      "note": "Held-out ZealotGate-Bench calibration and disagreement audit receipt strictly isolated from Apache-2.0 student distillation (#14999, #15003)."
     }
   ]
 }

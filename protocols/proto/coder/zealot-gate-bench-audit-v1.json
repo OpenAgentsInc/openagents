@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "id": "zealot.gate-bench-audit.v1",
+  "title": "Psionic Zealot Held-Out ZealotGate-Bench Calibration & Disagreement Audit Receipt",
+  "note": "Pinned profile for evals/zealot-gate/build-teacher-dataset.ts and evals/zealot-gate/zealot-gate-bench-audit-receipt.json (#14999, #15003).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "generatedAt",
+    "endpoint",
+    "auditorModels",
+    "weightDistillationIsolation",
+    "ch247BlindClean",
+    "tb41ConfirmReads",
+    "tb41VaultReads",
+    "probesEvaluated",
+    "auditorCallsTotal",
+    "auditorCallsSucceeded",
+    "auditorVerifierAgreementRate",
+    "apacheTeacherAuditorAgreementRate",
+    "meanBrier",
+    "ece10Bin",
+    "familyBreakdown",
+    "prototypesSha256",
+    "probes"
+  ],
+  "properties": {
+    "schemaVersion": { "const": "zealot.gate-bench-audit.v1" },
+    "generatedAt": { "type": "string", "minLength": 10 },
+    "endpoint": { "const": "https://openagents.com/api/v1" },
+    "auditorModels": {
+      "type": "array",
+      "minItems": 2,
+      "items": { "type": "string" }
+    },
+    "weightDistillationIsolation": { "const": "STRICT_HELD_OUT_AUDIT_ONLY_NEVER_DISTILLED" },
+    "ch247BlindClean": { "const": true },
+    "tb41ConfirmReads": { "const": 0 },
+    "tb41VaultReads": { "const": 0 },
+    "probesEvaluated": { "type": "integer", "minimum": 24 },
+    "auditorCallsTotal": { "type": "integer", "minimum": 1 },
+    "auditorCallsSucceeded": { "type": "integer", "minimum": 1 },
+    "auditorVerifierAgreementRate": { "type": "number", "minimum": 0, "maximum": 1 },
+    "apacheTeacherAuditorAgreementRate": { "type": "number", "minimum": 0, "maximum": 1 },
+    "meanBrier": { "type": "number", "minimum": 0 },
+    "ece10Bin": { "type": "number", "minimum": 0, "maximum": 1 },
+    "familyBreakdown": { "type": "object" },
+    "prototypesSha256": { "type": "string", "minLength": 64, "maxLength": 64 },
+    "probes": {
+      "type": "array",
+      "minItems": 24,
+      "items": { "type": "object" }
+    }
+  }
+}
