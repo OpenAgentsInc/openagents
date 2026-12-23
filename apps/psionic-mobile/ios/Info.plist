@@ -7,7 +7,7 @@
   <key>ITSAppUsesNonExemptEncryption</key>
   <false/>
   <key>PSIONIC_OTA_FEED_URL</key>
-  <string>https://releases.openagents.com/psionic-mobile/ota/latest.pmu1.json</string>
+  <string>https://releases.openagents.com/psionic-mobile/ota</string>
   <key>UIBackgroundModes</key>
   <array>
     <string>remote-notification</string>

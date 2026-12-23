@@ -971,17 +971,81 @@ final class ServerLinkManager {
             }
         }
 
-        var probes = await withTaskGroup(of: ProbeResult.self, returning: [ProbeResult].self) { group in
-            for cand in host.candidateUrls {
-                group.addTask {
-                    await probeCandidate(cand)
+        let onCellularOnly = (self.networkType == "cellular")
+        let raceCandidates: [CandidateUrlRecord] = host.candidateUrls.filter { cand in
+            // mDNS `.local` hostnames never resolve on cellular 5G/LTE and can stall URLSession DNS >15s.
+            if onCellularOnly,
+               let parsedHost = URL(string: cand.url)?.host?.lowercased(),
+               parsedHost.hasSuffix(".local")
+            {
+                return false
+            }
+            return true
+        }
+        let effectiveCandidates = raceCandidates.isEmpty ? host.candidateUrls : raceCandidates
+
+        // Hard 3.5s wall-clock ceiling with immediate return on first authenticated winner so a
+        // stalled LAN/mDNS probe on cellular can NEVER block `hosts.race` into a 15s bridge timeout.
+        final class RaceCollector: @unchecked Sendable {
+            private let lock = NSLock()
+            private var results: [ProbeResult] = []
+            private var resumed = false
+            private let total: Int
+            private let finish: ([ProbeResult]) -> Void
+
+            init(total: Int, finish: @escaping ([ProbeResult]) -> Void) {
+                self.total = total
+                self.finish = finish
+            }
+
+            func record(_ probe: ProbeResult) {
+                var toDeliver: [ProbeResult]?
+                lock.lock()
+                if !resumed {
+                    results.append(probe)
+                    let isAuthedWinner = probe.authed && probe.serverMatches
+                    if isAuthedWinner || results.count >= total {
+                        resumed = true
+                        toDeliver = results
+                    }
+                }
+                lock.unlock()
+                if let delivered = toDeliver {
+                    finish(delivered)
                 }
             }
-            var collected: [ProbeResult] = []
-            for await p in group {
-                collected.append(p)
+
+            func expire() {
+                var toDeliver: [ProbeResult]?
+                lock.lock()
+                if !resumed {
+                    resumed = true
+                    toDeliver = results
+                }
+                lock.unlock()
+                if let delivered = toDeliver {
+                    finish(delivered)
+                }
             }
-            return collected
+        }
+
+        var probes: [ProbeResult] = await withCheckedContinuation { continuation in
+            if effectiveCandidates.isEmpty {
+                continuation.resume(returning: [])
+                return
+            }
+            let collector = RaceCollector(total: effectiveCandidates.count) { collected in
+                continuation.resume(returning: collected)
+            }
+            for cand in effectiveCandidates {
+                Task.detached(priority: .userInitiated) {
+                    let result = await probeCandidate(cand)
+                    collector.record(result)
+                }
+            }
+            DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 3.5) {
+                collector.expire()
+            }
         }
 
         var winner: ProbeResult?
@@ -1000,7 +1064,7 @@ final class ServerLinkManager {
 
         var recoveredMdnsUrl: String?
         let initialAuthExpired = probes.contains(where: { $0.statusCode == 401 || $0.statusCode == 403 })
-        if winner == nil && !initialAuthExpired {
+        if winner == nil && !initialAuthExpired && !onCellularOnly {
             // DHCP IP/port-change recovery (#15048): query `_psionic._tcp` for TXT `sid == host.hostId`,
             // admit via `pmc_bridge_admit_candidate_url`, and enforce authenticated `/api/health`
             // + `pmc_bridge_should_replace_winner` (`cand_authed && cand_server_match`).

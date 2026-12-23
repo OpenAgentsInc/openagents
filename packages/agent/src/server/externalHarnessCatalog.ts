@@ -12,6 +12,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
+import { fileURLToPath } from "node:url"
 import {
   convertConversationImport,
   type ImportedTurnEventInput
@@ -99,6 +100,8 @@ export const DEFAULT_ACTIVE_WRITER_WINDOW_MS = 10_000
 const DEFAULT_SYNC_TTL_MS = 1_500
 const DEFAULT_WATCH_DEBOUNCE_MS = 75
 const MAX_SCANNED_FILES_PER_ROOT = 60
+const MAX_SUBDIRS_PER_LEVEL = 400
+const MAX_VISITED_DIRS_PER_ROOT = 1_000
 const MAX_TRANSCRIPT_FILE_BYTES = 64 * 1024 * 1024 // 64 MiB incremental tailing cap
 const MAX_EVENTS_TAIL = 250
 const MAX_FTS_SNIPPET_CHARS = 16_000
@@ -187,27 +190,103 @@ function statEffectiveSource(
   }
 }
 
+function collectAntigravityBrainSources(rootDir: string): ReadonlyArray<DiscoveredCatalogSource> {
+  let entries: Array<fs.Dirent>
+  try {
+    entries = fs.readdirSync(rootDir, { withFileTypes: true })
+  } catch {
+    return []
+  }
+
+  const collected: Array<DiscoveredCatalogSource> = []
+  for (const ent of entries) {
+    if (ent.name === "node_modules" || ent.name === ".git" || ent.name === "blobs") continue
+    const full = path.join(rootDir, ent.name)
+    if (ent.isFile()) {
+      const sourceKind = classifySourceFile(ent.name, "antigravity")
+      if (!sourceKind) continue
+      const stat = statEffectiveSource(full, sourceKind)
+      if (stat) {
+        collected.push({
+          harness: "antigravity",
+          sourceKind,
+          filePath: full,
+          mtimeMs: stat.mtimeMs,
+          size: stat.size
+        })
+      }
+      continue
+    }
+    if (!ent.isDirectory()) continue
+
+    // Fast-path across ALL top-level UUID directories without any unsorted early cap:
+    // standard layout `<brain>/<uuid>/.system_generated/logs/transcript.jsonl`,
+    // with cheap fallback `<brain>/<uuid>/transcript.jsonl`.
+    const primaryTranscript = path.join(full, ".system_generated", "logs", "transcript.jsonl")
+    const primaryStat = statEffectiveSource(primaryTranscript, "jsonl")
+    if (primaryStat) {
+      collected.push({
+        harness: "antigravity",
+        sourceKind: "jsonl",
+        filePath: primaryTranscript,
+        mtimeMs: primaryStat.mtimeMs,
+        size: primaryStat.size
+      })
+      continue
+    }
+    const fallbackTranscript = path.join(full, "transcript.jsonl")
+    const fallbackStat = statEffectiveSource(fallbackTranscript, "jsonl")
+    if (fallbackStat) {
+      collected.push({
+        harness: "antigravity",
+        sourceKind: "jsonl",
+        filePath: fallbackTranscript,
+        mtimeMs: fallbackStat.mtimeMs,
+        size: fallbackStat.size
+      })
+    }
+  }
+
+  collected.sort((a, b) => b.mtimeMs - a.mtimeMs)
+  return collected.slice(0, MAX_SCANNED_FILES_PER_ROOT)
+}
+
 function collectRecentSources(
   rootDir: string,
   harness: ExternalHarnessName,
   maxDepth: number
 ): ReadonlyArray<DiscoveredCatalogSource> {
   if (!fs.existsSync(rootDir)) return []
+  if (harness === "antigravity") {
+    return collectAntigravityBrainSources(rootDir)
+  }
+
   const collected: Array<DiscoveredCatalogSource> = []
+  let visitedDirs = 0
 
   const walk = (dir: string, depth: number): void => {
-    if (depth > maxDepth || collected.length >= MAX_SCANNED_FILES_PER_ROOT * 3) return
+    if (depth > maxDepth || visitedDirs >= MAX_VISITED_DIRS_PER_ROOT) return
+    visitedDirs += 1
     let entries: Array<fs.Dirent>
     try {
       entries = fs.readdirSync(dir, { withFileTypes: true })
     } catch {
       return
     }
+    const subdirs: Array<{ readonly full: string; readonly mtimeMs: number }> = []
     for (const ent of entries) {
       if (ent.name === "node_modules" || ent.name === ".git" || ent.name === "blobs") continue
       const full = path.join(dir, ent.name)
       if (ent.isDirectory()) {
-        walk(full, depth + 1)
+        if (depth < maxDepth) {
+          let mtimeMs = 0
+          try {
+            mtimeMs = fs.statSync(full).mtimeMs
+          } catch {
+            mtimeMs = 0
+          }
+          subdirs.push({ full, mtimeMs })
+        }
       } else if (ent.isFile()) {
         const sourceKind = classifySourceFile(ent.name, harness)
         if (!sourceKind) continue
@@ -221,6 +300,14 @@ function collectRecentSources(
             size: stat.size
           })
         }
+      }
+    }
+    if (subdirs.length > 0) {
+      subdirs.sort((a, b) => b.mtimeMs - a.mtimeMs)
+      const limit = Math.min(subdirs.length, MAX_SUBDIRS_PER_LEVEL)
+      for (let i = 0; i < limit; i += 1) {
+        if (visitedDirs >= MAX_VISITED_DIRS_PER_ROOT) break
+        walk(subdirs[i]!.full, depth + 1)
       }
     }
   }
@@ -351,6 +438,115 @@ function isSqliteBusyError(err: unknown): boolean {
   return /SQLITE_BUSY|SQLITE_LOCKED|database is locked|table is locked/i.test(String(err))
 }
 
+interface AntigravityConversationMeta {
+  readonly title?: string | undefined
+  readonly cwd?: string | undefined
+  readonly isActive: boolean
+}
+
+function resolveAntigravityTranscriptContext(filePath: string): {
+  readonly conversationId: string
+  readonly antigravityDir: string
+} | undefined {
+  if (!filePath) return undefined
+  const parent1 = path.dirname(filePath)
+  const base1 = path.basename(parent1)
+  let convoDir: string
+  if (base1 === "logs") {
+    const parent2 = path.dirname(parent1)
+    if (path.basename(parent2) === ".system_generated") {
+      convoDir = path.dirname(parent2)
+    } else {
+      convoDir = parent1
+    }
+  } else {
+    convoDir = parent1
+  }
+  const conversationId = path.basename(convoDir)
+  if (
+    !conversationId ||
+    conversationId === "." ||
+    conversationId === "brain" ||
+    conversationId === "logs" ||
+    conversationId === ".system_generated"
+  ) {
+    return undefined
+  }
+  const brainDir = path.dirname(convoDir)
+  const antigravityDir =
+    path.basename(brainDir) === "brain" ? path.dirname(brainDir) : brainDir
+  return { conversationId, antigravityDir }
+}
+
+function parseAntigravityWorkspaceUri(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined
+  const trimmed = raw.trim()
+  if (!trimmed) return undefined
+  let candidate: string | undefined
+  if (trimmed.startsWith("[")) {
+    try {
+      const parsed = JSON.parse(trimmed) as unknown
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (typeof item === "string" && item.trim().length > 0) {
+            candidate = item.trim()
+            break
+          }
+        }
+      }
+    } catch {
+      return undefined
+    }
+  } else {
+    candidate = trimmed
+  }
+  if (!candidate) return undefined
+  if (candidate.startsWith("file://")) {
+    try {
+      return fileURLToPath(candidate)
+    } catch {
+      return undefined
+    }
+  }
+  return candidate
+}
+
+function hasActiveAntigravityPresenceLock(
+  antigravityDir: string,
+  conversationId: string,
+  nowMs: number,
+  activeWindowMs: number
+): boolean {
+  if (!antigravityDir || !conversationId) return false
+  const lockPath = path.join(antigravityDir, "presence", `${conversationId}.lock`)
+  try {
+    const st = fs.statSync(lockPath)
+    if (!st.isFile()) return false
+    if (st.size > 0 && st.size <= 4_096) {
+      const raw = fs.readFileSync(lockPath, "utf8").trim()
+      if (raw.length > 0) {
+        const parsedPid = Number.parseInt(raw, 10)
+        if (Number.isInteger(parsedPid) && parsedPid > 1) {
+          return isPidAlive(parsedPid)
+        }
+        try {
+          const obj = JSON.parse(raw) as { pid?: unknown }
+          if (typeof obj.pid === "number") {
+            return isPidAlive(obj.pid)
+          }
+        } catch {
+          // Fall through to mtime check
+        }
+      }
+    }
+    // Antigravity leaves 0-byte `presence/<uuid>.lock` files behind after a conversation closes,
+    // so only treat an empty lock file as active if it was touched within `activeWindowMs`.
+    return nowMs - st.mtimeMs < activeWindowMs
+  } catch {
+    return false
+  }
+}
+
 function computeControlMode(
   updatedAtMs: number,
   sourcePath: string,
@@ -368,7 +564,17 @@ function computeControlMode(
   return "handoff_ready"
 }
 
-function extractExternalSessionIdFromJsonl(rawPrefix: string, filePath: string): string {
+function extractExternalSessionIdFromJsonl(
+  rawPrefix: string,
+  filePath: string,
+  harness?: ExternalHarnessName
+): string {
+  if (harness === "antigravity") {
+    const agyCtx = resolveAntigravityTranscriptContext(filePath)
+    if (agyCtx?.conversationId) {
+      return agyCtx.conversationId
+    }
+  }
   const lines = rawPrefix.split("\n")
   for (let i = 0; i < Math.min(lines.length, 24); i += 1) {
     const trimmed = lines[i]?.trim()
@@ -787,25 +993,148 @@ export class ExternalHarnessCatalog {
     }
   }
 
-  private toSummary(row: CatalogSessionDbRow, nowMs: number): ExternalCatalogSessionSummary {
+  private loadAntigravityMetaMap(
+    sourcePaths: ReadonlyArray<string>
+  ): ReadonlyMap<string, AntigravityConversationMeta> {
+    const idsByDir = new Map<string, Set<string>>()
+    for (const sourcePath of sourcePaths) {
+      const ctx = resolveAntigravityTranscriptContext(sourcePath)
+      if (!ctx) continue
+      let bucket = idsByDir.get(ctx.antigravityDir)
+      if (!bucket) {
+        bucket = new Set<string>()
+        idsByDir.set(ctx.antigravityDir, bucket)
+      }
+      bucket.add(ctx.conversationId)
+    }
+    if (idsByDir.size === 0) return new Map()
+
+    const out = new Map<string, AntigravityConversationMeta>()
+    for (const [antigravityDir, idSet] of idsByDir) {
+      const dbPath = path.join(antigravityDir, "conversation_summaries.db")
+      if (!fs.existsSync(dbPath)) continue
+      let roDb: DatabaseSync | undefined
+      try {
+        roDb = this.openReadOnlySqlite(dbPath)
+        const colRows = roDb
+          .prepare(`PRAGMA table_info(conversation_summaries)`)
+          .all() as Array<{ name?: string }>
+        const cols = new Set(colRows.map((r) => String(r.name ?? "").toLowerCase()))
+        if (!cols.has("conversation_id")) continue
+
+        const selectCols = ["conversation_id"]
+        for (const col of ["title", "status", "not_fully_idle", "killed", "workspace_uris"]) {
+          if (cols.has(col)) selectCols.push(col)
+        }
+        const ids = Array.from(idSet)
+        const chunkSize = 200
+        for (let offset = 0; offset < ids.length; offset += chunkSize) {
+          const chunk = ids.slice(offset, offset + chunkSize)
+          const placeholders = chunk.map(() => "?").join(", ")
+          const rows = roDb
+            .prepare(
+              `SELECT ${selectCols.join(", ")} FROM conversation_summaries WHERE conversation_id IN (${placeholders})`
+            )
+            .all(...chunk) as Array<Record<string, unknown>>
+          for (const row of rows) {
+            const cid = typeof row["conversation_id"] === "string" ? row["conversation_id"].trim() : ""
+            if (!cid) continue
+            const rawTitle = typeof row["title"] === "string" ? row["title"].trim() : ""
+            const title = rawTitle.length > 0 ? redactAtifContent(rawTitle).trim() : undefined
+            const cwd = parseAntigravityWorkspaceUri(row["workspace_uris"])
+            const killed = Number(row["killed"] ?? 0) === 1 || row["killed"] === true
+            const status = typeof row["status"] === "string" ? row["status"].toUpperCase() : ""
+            const notFullyIdle =
+              Number(row["not_fully_idle"] ?? 0) === 1 || row["not_fully_idle"] === true
+            const isActive =
+              !killed &&
+              (status === "CASCADE_RUN_STATUS_RUNNING" ||
+                status.includes("RUNNING") ||
+                notFullyIdle)
+            out.set(`${antigravityDir}::${cid}`, {
+              ...(title ? { title } : {}),
+              ...(cwd ? { cwd } : {}),
+              isActive
+            })
+          }
+        }
+      } catch {
+        // Fail-soft if `conversation_summaries.db` is locked, missing, corrupt, or has an unexpected schema
+      } finally {
+        if (roDb) {
+          try {
+            roDb.close()
+          } catch {
+            // Ignore close error
+          }
+        }
+      }
+    }
+    return out
+  }
+
+  private resolveControlModeForSource(
+    harness: ExternalHarnessName,
+    updatedAtMs: number,
+    sourcePath: string,
+    nowMs: number,
+    agyMetaMap?: ReadonlyMap<string, AntigravityConversationMeta>
+  ): ExternalCatalogControlMode {
+    if (harness === "antigravity") {
+      const ctx = resolveAntigravityTranscriptContext(sourcePath)
+      if (ctx) {
+        const meta = agyMetaMap?.get(`${ctx.antigravityDir}::${ctx.conversationId}`)
+        if (meta?.isActive) {
+          return "observed_active"
+        }
+        if (
+          hasActiveAntigravityPresenceLock(
+            ctx.antigravityDir,
+            ctx.conversationId,
+            nowMs,
+            this.activeWindowMs
+          )
+        ) {
+          return "observed_active"
+        }
+      }
+    }
+    return computeControlMode(updatedAtMs, sourcePath, nowMs, this.activeWindowMs)
+  }
+
+  private toSummary(
+    row: CatalogSessionDbRow,
+    nowMs: number,
+    agyMetaMap?: ReadonlyMap<string, AntigravityConversationMeta>
+  ): ExternalCatalogSessionSummary {
     const liveMtimeMs = probeLiveSourceMtimeMs(row.source_path)
     const effectiveUpdatedAtMs = Math.max(row.updated_at_ms, liveMtimeMs)
     const isBusySqlite =
       Boolean(row.source_path) && this.sqliteBusySources.has(path.resolve(row.source_path))
+    const agyCtx =
+      row.harness === "antigravity"
+        ? resolveAntigravityTranscriptContext(row.source_path)
+        : undefined
+    const agyMeta = agyCtx
+      ? agyMetaMap?.get(`${agyCtx.antigravityDir}::${agyCtx.conversationId}`)
+      : undefined
     const controlMode: ExternalCatalogControlMode = isBusySqlite
       ? "observed_active"
-      : computeControlMode(
+      : this.resolveControlModeForSource(
+          row.harness,
           effectiveUpdatedAtMs,
           row.source_path,
           nowMs,
-          this.activeWindowMs
+          agyMetaMap
         )
+    const title = agyMeta?.title || row.title
+    const cwd = row.cwd || agyMeta?.cwd || this.defaultCwd
     return {
       catalogId: row.catalog_id,
       harness: row.harness,
       externalSessionId: row.external_session_id,
-      title: row.title,
-      cwd: row.cwd,
+      title,
+      cwd,
       model: row.model,
       updatedAt: new Date(effectiveUpdatedAtMs).toISOString(),
       updatedAtMs: effectiveUpdatedAtMs,
@@ -817,7 +1146,11 @@ export class ExternalHarnessCatalog {
     }
   }
 
-  private toDetail(row: CatalogSessionDbRow, nowMs: number): ExternalCatalogSessionDetail {
+  private toDetail(
+    row: CatalogSessionDbRow,
+    nowMs: number,
+    agyMetaMap?: ReadonlyMap<string, AntigravityConversationMeta>
+  ): ExternalCatalogSessionDetail {
     let events: ReadonlyArray<ImportedTurnEventInput> = []
     try {
       const parsed = JSON.parse(row.events_tail_json) as unknown
@@ -828,7 +1161,7 @@ export class ExternalHarnessCatalog {
       events = []
     }
     return {
-      ...this.toSummary(row, nowMs),
+      ...this.toSummary(row, nowMs, agyMetaMap),
       events
     }
   }
@@ -914,7 +1247,8 @@ export class ExternalHarnessCatalog {
 
   private indexJsonlOrJsonSource(
     source: DiscoveredCatalogSource,
-    nowMs: number
+    nowMs: number,
+    agyMetaMap?: ReadonlyMap<string, AntigravityConversationMeta>
   ): ReadonlyArray<CatalogUpdatedDelta> {
     const sourceKey = `jsonl:${source.harness}:${source.filePath}`
     const prevCursor = this.db
@@ -924,15 +1258,59 @@ export class ExternalHarnessCatalog {
       )
       .get(sourceKey) as CatalogSourceCursorRow | undefined
 
+    const agyCtx =
+      source.harness === "antigravity"
+        ? resolveAntigravityTranscriptContext(source.filePath)
+        : undefined
+    const agyMeta = agyCtx
+      ? agyMetaMap?.get(`${agyCtx.antigravityDir}::${agyCtx.conversationId}`)
+      : undefined
+    const catalogId = computeCatalogId(source.harness, source.filePath)
+
     if (
       prevCursor &&
       prevCursor.mtime_ms === source.mtimeMs &&
       prevCursor.byte_size === source.size
     ) {
+      if (agyMeta?.title) {
+        const existingRow = this.db
+          .prepare(`SELECT * FROM catalog_sessions WHERE catalog_id = ?`)
+          .get(catalogId) as CatalogSessionDbRow | undefined
+        if (existingRow && existingRow.title !== agyMeta.title) {
+          const existingEvents = this.toDetail(existingRow, nowMs, agyMetaMap).events
+          this.db.exec("BEGIN IMMEDIATE;")
+          try {
+            this.persistSessionAndFts({
+              catalogId,
+              harness: existingRow.harness,
+              externalSessionId: existingRow.external_session_id,
+              title: agyMeta.title,
+              cwd: existingRow.cwd || agyMeta.cwd || this.defaultCwd,
+              model: existingRow.model,
+              updatedAtMs: existingRow.updated_at_ms,
+              turnCount: existingRow.turn_count,
+              messageCount: existingRow.message_count,
+              stepCount: existingRow.step_count,
+              controlMode: this.resolveControlModeForSource(
+                existingRow.harness,
+                existingRow.updated_at_ms,
+                existingRow.source_path,
+                nowMs,
+                agyMetaMap
+              ),
+              eventsTail: existingEvents,
+              sourcePath: existingRow.source_path
+            })
+            this.db.exec("COMMIT;")
+          } catch (err) {
+            this.db.exec("ROLLBACK;")
+            throw err
+          }
+        }
+      }
       return []
     }
 
-    const catalogId = computeCatalogId(source.harness, source.filePath)
     const isJsonl = source.filePath.toLowerCase().endsWith(".jsonl")
     const prevSession = isJsonl
       ? (this.db
@@ -950,11 +1328,12 @@ export class ExternalHarnessCatalog {
     ) {
       if (source.size === prevCursor.byte_offset) {
         const syncedUpdatedAtMs = Math.floor(source.mtimeMs)
-        const syncedControlMode = computeControlMode(
+        const syncedControlMode = this.resolveControlModeForSource(
+          source.harness,
           syncedUpdatedAtMs,
           source.filePath,
           nowMs,
-          this.activeWindowMs
+          agyMetaMap
         )
         this.db
           .prepare(
@@ -984,11 +1363,12 @@ export class ExternalHarnessCatalog {
         // Active mid-line / torn write without trailing newline yet: advance updated_at_ms & control_mode
         // while preserving `prevCursor.byte_offset` so the full line is parsed once `\n` lands!
         const tornUpdatedAtMs = Math.floor(source.mtimeMs)
-        const tornControlMode = computeControlMode(
+        const tornControlMode = this.resolveControlModeForSource(
+          source.harness,
           tornUpdatedAtMs,
           source.filePath,
           nowMs,
-          this.activeWindowMs
+          agyMetaMap
         )
         this.db
           .prepare(
@@ -1011,11 +1391,11 @@ export class ExternalHarnessCatalog {
           .prepare(`SELECT * FROM catalog_sessions WHERE catalog_id = ?`)
           .get(catalogId) as CatalogSessionDbRow | undefined
         return updatedTornRow && prevSession.control_mode !== tornControlMode
-          ? [{ summary: this.toSummary(updatedTornRow, nowMs), deltaEvents: [] }]
+          ? [{ summary: this.toSummary(updatedTornRow, nowMs, agyMetaMap), deltaEvents: [] }]
           : []
       }
 
-      const prevEvents = this.toDetail(prevSession, nowMs).events
+      const prevEvents = this.toDetail(prevSession, nowMs, agyMetaMap).events
       const convertedDelta = convertConversationImport(slice.text, {
         source: source.harness,
         redact: true,
@@ -1038,11 +1418,12 @@ export class ExternalHarnessCatalog {
         (e) => e.kind === "user_message" || e.kind === "text_delta"
       ).length
       const updatedAtMs = Math.floor(source.mtimeMs)
-      const controlMode = computeControlMode(
+      const controlMode = this.resolveControlModeForSource(
+        source.harness,
         updatedAtMs,
         source.filePath,
         nowMs,
-        this.activeWindowMs
+        agyMetaMap
       )
 
       this.db.exec("BEGIN IMMEDIATE;")
@@ -1051,8 +1432,8 @@ export class ExternalHarnessCatalog {
           catalogId,
           harness: source.harness,
           externalSessionId: prevSession.external_session_id,
-          title: prevSession.title,
-          cwd: prevSession.cwd,
+          title: agyMeta?.title || prevSession.title,
+          cwd: prevSession.cwd || agyMeta?.cwd || this.defaultCwd,
           model:
             convertedDelta.ok && convertedDelta.plan.model
               ? convertedDelta.plan.model
@@ -1085,7 +1466,7 @@ export class ExternalHarnessCatalog {
         .prepare(`SELECT * FROM catalog_sessions WHERE catalog_id = ?`)
         .get(catalogId) as CatalogSessionDbRow | undefined
       return updatedRow
-        ? [{ summary: this.toSummary(updatedRow, nowMs), deltaEvents }]
+        ? [{ summary: this.toSummary(updatedRow, nowMs, agyMetaMap), deltaEvents }]
         : []
     }
 
@@ -1126,19 +1507,27 @@ export class ExternalHarnessCatalog {
 
     const plan = converted.plan
     const externalSessionId = isJsonl
-      ? extractExternalSessionIdFromJsonl(rawContent.slice(0, 8_192), source.filePath)
+      ? extractExternalSessionIdFromJsonl(
+          rawContent.slice(0, 8_192),
+          source.filePath,
+          source.harness
+        )
       : path.basename(source.filePath, path.extname(source.filePath))
     const updatedAtMs = Math.floor(source.mtimeMs)
-    const controlMode = computeControlMode(
+    const controlMode = this.resolveControlModeForSource(
+      source.harness,
       updatedAtMs,
       source.filePath,
       nowMs,
-      this.activeWindowMs
+      agyMetaMap
     )
     const eventsTail = plan.events.slice(-MAX_EVENTS_TAIL)
-    const title = plan.title || path.basename(source.filePath, path.extname(source.filePath))
+    const title =
+      agyMeta?.title || plan.title || path.basename(source.filePath, path.extname(source.filePath))
     const cwd =
-      plan.workspace && plan.workspace.trim().length > 0 ? plan.workspace : this.defaultCwd
+      plan.workspace && plan.workspace.trim().length > 0
+        ? plan.workspace
+        : agyMeta?.cwd || this.defaultCwd
     const model = plan.model || source.harness
 
     this.db.exec("BEGIN IMMEDIATE;")
@@ -1178,7 +1567,7 @@ export class ExternalHarnessCatalog {
       .prepare(`SELECT * FROM catalog_sessions WHERE catalog_id = ?`)
       .get(catalogId) as CatalogSessionDbRow | undefined
     return updatedRow
-      ? [{ summary: this.toSummary(updatedRow, nowMs), deltaEvents: eventsTail.slice(-12) }]
+      ? [{ summary: this.toSummary(updatedRow, nowMs, agyMetaMap), deltaEvents: eventsTail.slice(-12) }]
       : []
   }
 
@@ -1418,11 +1807,15 @@ export class ExternalHarnessCatalog {
     for (const root of this.roots) {
       if (harnessFilter && root.harness !== harnessFilter) continue
       const sources = collectRecentSources(root.dir, root.harness, root.maxDepth ?? 4)
+      const agyMetaMap =
+        root.harness === "antigravity"
+          ? this.loadAntigravityMetaMap(sources.map((s) => s.filePath))
+          : undefined
       for (const src of sources) {
         const srcDeltas =
           src.sourceKind === "sqlite"
             ? this.indexSqliteSource(src, nowMs)
-            : this.indexJsonlOrJsonSource(src, nowMs)
+            : this.indexJsonlOrJsonSource(src, nowMs, agyMetaMap)
         for (const d of srcDeltas) {
           deltas.push(d)
         }
@@ -1506,7 +1899,11 @@ export class ExternalHarnessCatalog {
         .all(maxItems) as unknown as Array<CatalogSessionDbRow>
     }
 
-    return rows.map((row) => this.toSummary(row, nowMs))
+    const agyPaths = rows
+      .filter((row) => row.harness === "antigravity" && row.source_path)
+      .map((row) => row.source_path)
+    const agyMetaMap = agyPaths.length > 0 ? this.loadAntigravityMetaMap(agyPaths) : undefined
+    return rows.map((row) => this.toSummary(row, nowMs, agyMetaMap))
   }
 
   getSession(catalogId: string): ExternalCatalogSessionDetail | undefined {
@@ -1517,6 +1914,10 @@ export class ExternalHarnessCatalog {
       .get(catalogId) as CatalogSessionDbRow | undefined
 
     if (existing && existing.source_path) {
+      const agyMetaMap =
+        existing.harness === "antigravity"
+          ? this.loadAntigravityMetaMap([existing.source_path])
+          : undefined
       const sourceKind = classifySourceFile(path.basename(existing.source_path), existing.harness)
       if (sourceKind) {
         const stat = statEffectiveSource(existing.source_path, sourceKind)
@@ -1532,21 +1933,26 @@ export class ExternalHarnessCatalog {
             this.probeSqliteSourceBusy(existing.source_path)
             this.indexSqliteSource(src, nowMs)
           } else {
-            this.indexJsonlOrJsonSource(src, nowMs)
+            this.indexJsonlOrJsonSource(src, nowMs, agyMetaMap)
           }
         }
       }
       const refreshed = this.db
         .prepare(`SELECT * FROM catalog_sessions WHERE catalog_id = ?`)
         .get(catalogId) as CatalogSessionDbRow | undefined
-      return refreshed ? this.toDetail(refreshed, nowMs) : undefined
+      return refreshed ? this.toDetail(refreshed, nowMs, agyMetaMap) : undefined
     }
 
     this.ensureFreshSync()
     const afterSync = this.db
       .prepare(`SELECT * FROM catalog_sessions WHERE catalog_id = ?`)
       .get(catalogId) as CatalogSessionDbRow | undefined
-    return afterSync ? this.toDetail(afterSync, nowMs) : undefined
+    if (!afterSync) return undefined
+    const agyMetaMap =
+      afterSync.harness === "antigravity" && afterSync.source_path
+        ? this.loadAntigravityMetaMap([afterSync.source_path])
+        : undefined
+    return this.toDetail(afterSync, nowMs, agyMetaMap)
   }
 
   startWatching(

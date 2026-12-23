@@ -964,4 +964,294 @@ rl.on("line", (line) => {
       )
     )
   })
+
+  it("discovers newest Antigravity transcripts across >220 UUID dirs without unsorted truncation and prioritizes mtime-sorted subdirs for other harnesses", () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-15038-agy-scan-"))
+    const agyDir = path.join(tmpDir, ".gemini", "antigravity")
+    const brainDir = path.join(agyDir, "brain")
+    const claudeDir = path.join(tmpDir, ".claude", "projects")
+    fs.mkdirSync(brainDir, { recursive: true })
+    fs.mkdirSync(claudeDir, { recursive: true })
+
+    const fakeNowMs = 1_770_000_000_000
+    const writeAntigravityTranscript = (uuid: string, prompt: string, mtimeMs: number): string => {
+      const logsDir = path.join(brainDir, uuid, ".system_generated", "logs")
+      fs.mkdirSync(logsDir, { recursive: true })
+      const transcriptPath = path.join(logsDir, "transcript.jsonl")
+      fs.writeFileSync(
+        transcriptPath,
+        [
+          JSON.stringify({
+            step_index: 0,
+            source: "USER_EXPLICIT",
+            type: "USER_INPUT",
+            status: "DONE",
+            created_at: new Date(mtimeMs).toISOString(),
+            content: `<USER_REQUEST>\n${prompt}\n</USER_REQUEST>`
+          }),
+          JSON.stringify({
+            step_index: 1,
+            source: "MODEL",
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            created_at: new Date(mtimeMs + 1000).toISOString(),
+            model: "gemini-pro",
+            content: `Handled ${uuid}`
+          })
+        ].join("\n") + "\n"
+      )
+      const sec = mtimeMs / 1_000
+      fs.utimesSync(transcriptPath, sec, sec)
+      return transcriptPath
+    }
+
+    const catalog = new ExternalHarnessCatalog({
+      roots: [
+        { harness: "antigravity", dir: brainDir, maxDepth: 4 },
+        { harness: "claude-code", dir: claudeDir, maxDepth: 4 }
+      ],
+      defaultCwd: tmpDir,
+      dbPath: false,
+      nowMs: () => fakeNowMs
+    })
+
+    try {
+      // Populate 220 older UUID directories starting with 0000-... (alphabetically first)
+      for (let i = 0; i < 220; i += 1) {
+        const uuid = `${String(i).padStart(4, "0")}-1111-4444-8888-aaaaaaaaaaaa`
+        writeAntigravityTranscript(uuid, `Old archived task ${i}`, fakeNowMs - 3_600_000 - i * 1_000)
+      }
+
+      // Create the 2 newest transcripts with UUIDs starting with `z...` and `f...`
+      const newestZ = "zzzz9999-e088-4c25-9e35-d42069d04c0f"
+      const secondF = "ffff8888-4d4d-4e75-bc11-d6a94dd7761e"
+      writeAntigravityTranscript(newestZ, "Live newest Z antigravity thread", fakeNowMs - 2_000)
+      writeAntigravityTranscript(secondF, "Live second F antigravity thread", fakeNowMs - 4_000)
+
+      // Also create 210 Claude project subdirs where the newest transcript sits in `z-newest-proj`
+      for (let i = 0; i < 210; i += 1) {
+        const proj = path.join(claudeDir, `a-old-proj-${String(i).padStart(3, "0")}`)
+        fs.mkdirSync(proj, { recursive: true })
+        const f = path.join(proj, `old-${i}.jsonl`)
+        fs.writeFileSync(
+          f,
+          JSON.stringify({
+            type: "user",
+            sessionId: `cl_old_${i}`,
+            cwd: tmpDir,
+            message: { role: "user", content: `Old claude ${i}` }
+          }) + "\n"
+        )
+        const sec = (fakeNowMs - 7_200_000 - i * 1_000) / 1_000
+        fs.utimesSync(f, sec, sec)
+        fs.utimesSync(proj, sec, sec)
+      }
+      const newestClaudeProj = path.join(claudeDir, "z-newest-proj")
+      fs.mkdirSync(newestClaudeProj, { recursive: true })
+      const newestClaudeFile = path.join(newestClaudeProj, "live.jsonl")
+      fs.writeFileSync(
+        newestClaudeFile,
+        JSON.stringify({
+          type: "user",
+          sessionId: "cl_newest_z",
+          cwd: tmpDir,
+          message: { role: "user", content: "Newest claude in z-newest-proj" }
+        }) + "\n"
+      )
+      const newestClaudeSec = (fakeNowMs - 3_000) / 1_000
+      fs.utimesSync(newestClaudeFile, newestClaudeSec, newestClaudeSec)
+      fs.utimesSync(newestClaudeProj, newestClaudeSec, newestClaudeSec)
+
+      const agySessions = catalog.listSessions({ harness: "antigravity", limit: 10 })
+      expect(agySessions.length).toBe(10)
+      expect(agySessions[0]!.externalSessionId).toBe(newestZ)
+      expect(agySessions[1]!.externalSessionId).toBe(secondF)
+      expect(agySessions[0]!.controlMode).toBe("observed_active")
+
+      const claudeSessions = catalog.listSessions({ harness: "claude-code", limit: 10 })
+      expect(claudeSessions.length).toBe(10)
+      expect(claudeSessions[0]!.externalSessionId).toBe("cl_newest_z")
+    } finally {
+      catalog.close()
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  it("enriches Antigravity titles/workspaces and detects live observed_active state from conversation_summaries.db and presence locks fail-softly", () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-15038-agy-live-"))
+    const agyDir = path.join(tmpDir, ".gemini", "antigravity")
+    const brainDir = path.join(agyDir, "brain")
+    const presenceDir = path.join(agyDir, "presence")
+    fs.mkdirSync(brainDir, { recursive: true })
+    fs.mkdirSync(presenceDir, { recursive: true })
+
+    const fakeNowMs = 1_770_000_000_000
+    const oldMtimeMs = fakeNowMs - 180_000 // 3 minutes ago (> 10s active window)
+
+    const writeAgy = (uuid: string, userText: string): string => {
+      const logsDir = path.join(brainDir, uuid, ".system_generated", "logs")
+      fs.mkdirSync(logsDir, { recursive: true })
+      const p = path.join(logsDir, "transcript.jsonl")
+      fs.writeFileSync(
+        p,
+        [
+          JSON.stringify({
+            step_index: 0,
+            source: "USER_EXPLICIT",
+            type: "USER_INPUT",
+            status: "DONE",
+            created_at: new Date(oldMtimeMs).toISOString(),
+            content: `<USER_REQUEST>\n${userText}\n</USER_REQUEST>`
+          }),
+          JSON.stringify({
+            step_index: 1,
+            source: "MODEL",
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            created_at: new Date(oldMtimeMs + 1000).toISOString(),
+            model: "gemini-helium-medium",
+            content: "Working on it."
+          })
+        ].join("\n") + "\n"
+      )
+      const sec = oldMtimeMs / 1_000
+      fs.utimesSync(p, sec, sec)
+      return p
+    }
+
+    const runningUuid = "d83ced6a-e088-4c25-9e35-d42069d04c0f"
+    const coordUuid = "d19c9ecc-4d4d-4e75-bc11-d6a94dd7761e"
+    const idleStaleLockUuid = "6ce26b4d-842f-42f5-8058-b00f042c0a6f"
+    const killedUuid = "8f9cb072-d715-4a52-95b6-7fac2b63615e"
+    const presenceOnlyUuid = "f4bd6712-3950-4ad5-b1a8-362e11261e65"
+
+    writeAgy(runningUuid, "Raw prompt for running inbox task")
+    writeAgy(coordUuid, "Raw prompt for coordinator task")
+    writeAgy(idleStaleLockUuid, "Raw prompt for idle conversation with stale lock")
+    writeAgy(killedUuid, "Raw prompt for killed conversation")
+    writeAgy(presenceOnlyUuid, "Transcript fallback title for presence lock test")
+
+    // Stale 0-byte presence lock from hours ago should NOT falsely mark an idle conversation active
+    const staleLockPath = path.join(presenceDir, `${idleStaleLockUuid}.lock`)
+    fs.writeFileSync(staleLockPath, "")
+    const staleSec = (fakeNowMs - 3_600_000) / 1_000
+    fs.utimesSync(staleLockPath, staleSec, staleSec)
+
+    // Live PID in presence lock should mark `presenceOnlyUuid` as observed_active even without a DB row
+    const livePidLockPath = path.join(presenceDir, `${presenceOnlyUuid}.lock`)
+    fs.writeFileSync(livePidLockPath, String(process.pid))
+
+    // Create a read-only-inspected `conversation_summaries.db` matching Antigravity's schema
+    const summariesDbPath = path.join(agyDir, "conversation_summaries.db")
+    const summaryDb = new DatabaseSync(summariesDbPath)
+    summaryDb.exec(`
+      CREATE TABLE conversation_summaries (
+        conversation_id TEXT PRIMARY KEY,
+        title TEXT NOT NULL DEFAULT "",
+        status TEXT NOT NULL DEFAULT "",
+        not_fully_idle NUMERIC NOT NULL DEFAULT 0,
+        killed NUMERIC NOT NULL DEFAULT 0,
+        workspace_uris TEXT NOT NULL DEFAULT ""
+      );
+    `)
+    const insertSummary = summaryDb.prepare(
+      `INSERT INTO conversation_summaries (conversation_id, title, status, not_fully_idle, killed, workspace_uris)
+       VALUES (?, ?, ?, ?, ?, ?)`
+    )
+    const workspaceA = path.join(tmpDir, "work-inbox")
+    insertSummary.run(
+      runningUuid,
+      "Redesign Psionic Code Inbox",
+      "CASCADE_RUN_STATUS_RUNNING",
+      1,
+      0,
+      JSON.stringify([`file://${workspaceA}`])
+    )
+    insertSummary.run(
+      coordUuid,
+      "MOBILE ACTUALLY WORK",
+      "CASCADE_RUN_STATUS_IDLE",
+      1,
+      0,
+      JSON.stringify([`file://${tmpDir}`])
+    )
+    insertSummary.run(
+      idleStaleLockUuid,
+      "Psionic Code Mobile UX Wave",
+      "CASCADE_RUN_STATUS_IDLE",
+      0,
+      0,
+      JSON.stringify([`file://${tmpDir}`])
+    )
+    insertSummary.run(
+      killedUuid,
+      "",
+      "CASCADE_RUN_STATUS_RUNNING",
+      1,
+      1,
+      ""
+    )
+    summaryDb.close()
+
+    let simulateSummariesLocked = false
+    const catalog = new ExternalHarnessCatalog({
+      roots: [{ harness: "antigravity", dir: brainDir, maxDepth: 4 }],
+      defaultCwd: tmpDir,
+      dbPath: false,
+      nowMs: () => fakeNowMs,
+      openReadOnlySqlite: (filePath) => {
+        if (simulateSummariesLocked && path.resolve(filePath) === path.resolve(summariesDbPath)) {
+          throw new Error("database is locked (SQLITE_BUSY)")
+        }
+        return new DatabaseSync(filePath, { open: true, readOnly: true })
+      }
+    })
+
+    try {
+      const sessions = catalog.listSessions({ harness: "antigravity", limit: 20 })
+      const byId = new Map(sessions.map((s) => [s.externalSessionId, s]))
+
+      expect(byId.get(runningUuid)?.title).toBe("Redesign Psionic Code Inbox")
+      expect(byId.get(runningUuid)?.cwd).toBe(workspaceA)
+      expect(byId.get(runningUuid)?.controlMode).toBe("observed_active")
+
+      expect(byId.get(coordUuid)?.title).toBe("MOBILE ACTUALLY WORK")
+      expect(byId.get(coordUuid)?.controlMode).toBe("observed_active")
+
+      expect(byId.get(idleStaleLockUuid)?.title).toBe("Psionic Code Mobile UX Wave")
+      expect(byId.get(idleStaleLockUuid)?.controlMode).toBe("handoff_ready")
+
+      // Killed conversation is never active, and empty DB title falls back cleanly to transcript title
+      expect(byId.get(killedUuid)?.controlMode).toBe("handoff_ready")
+      expect(byId.get(killedUuid)?.title).toContain("Raw prompt for killed conversation")
+
+      // Presence lock with alive PID marks observed_active; removing it transitions to handoff_ready
+      expect(byId.get(presenceOnlyUuid)?.controlMode).toBe("observed_active")
+      fs.rmSync(livePidLockPath, { force: true })
+      expect(catalog.getSession(byId.get(presenceOnlyUuid)!.catalogId)?.controlMode).toBe(
+        "handoff_ready"
+      )
+
+      // Freshly touched 0-byte presence lock within activeWindowMs marks observed_active
+      fs.writeFileSync(livePidLockPath, "")
+      const freshSec = (fakeNowMs - 1_000) / 1_000
+      fs.utimesSync(livePidLockPath, freshSec, freshSec)
+      expect(catalog.getSession(byId.get(presenceOnlyUuid)!.catalogId)?.controlMode).toBe(
+        "observed_active"
+      )
+
+      // Enriched clean title is FTS5-searchable
+      const ftsHits = catalog.listSessions({ harness: "antigravity", query: "Redesign Psionic Inbox" })
+      expect(ftsHits.length).toBe(1)
+      expect(ftsHits[0]!.externalSessionId).toBe(runningUuid)
+
+      // Fail-soft when `conversation_summaries.db` throws SQLITE_BUSY -> zero crashes
+      simulateSummariesLocked = true
+      const lockedSessions = catalog.listSessions({ harness: "antigravity", limit: 20 })
+      expect(lockedSessions.length).toBe(5)
+    } finally {
+      catalog.close()
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
 })

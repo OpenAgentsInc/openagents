@@ -63,7 +63,7 @@ export interface InboxRowTelemetry {
   readonly repoName?: string | undefined
   readonly isWorktree?: boolean | undefined
   readonly harness?: string | undefined
-  readonly sourceKind?: "paired_host" | "cloud_mirror" | "cloud_sandbox" | undefined
+  readonly sourceKind?: "paired_host" | "cloud_mirror" | "cloud_sandbox" | "external_catalog" | undefined
   readonly diffAdditions?: number | undefined
   readonly diffDeletions?: number | undefined
   readonly runStartedAtMs?: number | undefined

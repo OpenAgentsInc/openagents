@@ -273,6 +273,7 @@ export interface CatalogSessionRowView {
   readonly updatedAtMs: number
   readonly turnCount: number
   readonly messageCount: number
+  readonly controlMode?: "observed_active" | "handoff_ready" | undefined
 }
 
 export interface TranscriptItemView {
@@ -1441,8 +1442,8 @@ async function fetchAllHostsInboxData(): Promise<{
   ])
   let hosts = listRes.hosts ?? []
   if (hosts.length > 0) {
-    const raced = await invokeMobileBridgeRpc("hosts.race")
-    if (raced.hosts) hosts = raced.hosts
+    const raced = await invokeMobileBridgeRpc("hosts.race").catch(() => undefined)
+    if (raced?.hosts && raced.hosts.length > 0) hosts = raced.hosts
   }
 
   const liveSessions: Array<LiveSessionRowView> = []
@@ -1548,7 +1549,9 @@ async function fetchAllHostsInboxData(): Promise<{
                 updatedAt: String(raw["updatedAt"] ?? ""),
                 updatedAtMs: typeof raw["updatedAtMs"] === "number" ? raw["updatedAtMs"] : 0,
                 turnCount: typeof raw["turnCount"] === "number" ? raw["turnCount"] : 0,
-                messageCount: typeof raw["messageCount"] === "number" ? raw["messageCount"] : 0
+                messageCount: typeof raw["messageCount"] === "number" ? raw["messageCount"] : 0,
+                controlMode:
+                  raw["controlMode"] === "observed_active" ? "observed_active" : "handoff_ready"
               })
             }
           }
@@ -2083,28 +2086,48 @@ const ScanQrCommand = Command.make("psionic-mobile/ScanQr", { mode: "switch" }, 
   )
 )
 
+const sanitizeUserErrorMessage = (raw: string, fallback: string): string => {
+  const trimmed = raw.trim()
+  if (!trimmed || trimmed === "An error occurred in Effect.tryPromise") return fallback
+  if (trimmed.startsWith("Mobile bridge timeout on ")) {
+    const method = trimmed.slice("Mobile bridge timeout on ".length).trim()
+    if (method === "hosts.race" || method === "hosts.diagnose") {
+      return "Computer did not respond in time. Check Hosts or retry."
+    }
+    if (method === "transport.request") {
+      return "Request to computer timed out."
+    }
+    return "Request timed out. Please try again."
+  }
+  return trimmed
+}
+
 const unwrapCommandErrorMessage = (err: unknown, fallback: string): string => {
   if (typeof err === "object" && err !== null) {
     if ("error" in err) {
       const inner = (err as { readonly error?: unknown }).error
       if (inner instanceof Error && inner.message && inner.message !== "An error occurred in Effect.tryPromise") {
-        return inner.message
+        return sanitizeUserErrorMessage(inner.message, fallback)
       }
-      if (typeof inner === "string" && inner.length > 0) return inner
+      if (typeof inner === "string" && inner.length > 0) {
+        return sanitizeUserErrorMessage(inner, fallback)
+      }
     }
     if ("cause" in err) {
       const cause = (err as { readonly cause?: unknown }).cause
       if (cause instanceof Error && cause.message && cause.message !== "An error occurred in Effect.tryPromise") {
-        return cause.message
+        return sanitizeUserErrorMessage(cause.message, fallback)
       }
-      if (typeof cause === "string" && cause.length > 0) return cause
+      if (typeof cause === "string" && cause.length > 0) {
+        return sanitizeUserErrorMessage(cause, fallback)
+      }
     }
   }
   if (err instanceof Error && err.message && err.message !== "An error occurred in Effect.tryPromise") {
-    return err.message
+    return sanitizeUserErrorMessage(err.message, fallback)
   }
   if (typeof err === "string" && err.length > 0 && err !== "An error occurred in Effect.tryPromise") {
-    return err
+    return sanitizeUserErrorMessage(err, fallback)
   }
   return fallback
 }
@@ -7411,17 +7434,68 @@ export const PsionicMobileApp = Html.component({
     const inboxNowMs = Date.now()
 
     type MobileInboxRow = InboxRowTelemetry & {
-      readonly sourceKind: "paired_host" | "cloud_mirror" | "cloud_sandbox"
+      readonly sourceKind: "paired_host" | "cloud_mirror" | "cloud_sandbox" | "external_catalog"
       readonly originHostId: string
       readonly originSessionId: string
     }
 
-    const inboxRowsTelemetry: ReadonlyArray<MobileInboxRow> = mergedHybridRows.map((row) => {
+    const activeCatalogCutoffMs = inboxNowMs - 30 * 60 * 1_000
+    const promotedCatalogIds = new Set<string>()
+    const promotedExternalRows: Array<MobileInboxRow> = []
+    for (const c of filteredCatalog) {
+      const isLiveExternal =
+        c.controlMode === "observed_active" ||
+        (c.updatedAtMs > 0 && c.updatedAtMs >= activeCatalogCutoffMs)
+      if (!isLiveExternal) continue
+      const stableKey = rowStableKey({ hostId: c.hostId, sessionId: c.catalogId })
+      promotedCatalogIds.add(`${c.hostId}:${c.catalogId}`)
+      const rawOverride = triageOverrides[stableKey]
+      const override: InboxTriageState | undefined =
+        rawOverride === "active" ||
+        rawOverride === "snoozed" ||
+        rawOverride === "settled" ||
+        rawOverride === "archived"
+          ? rawOverride
+          : undefined
+      promotedExternalRows.push({
+        hostId: c.hostId,
+        hostName: c.hostName,
+        sessionId: c.catalogId,
+        title: c.title,
+        status: c.controlMode === "observed_active" ? "running" : "idle",
+        model: c.model,
+        cwd: c.cwd,
+        updatedAt: c.updatedAt,
+        updatedAtMs: c.updatedAtMs > 0 ? c.updatedAtMs : undefined,
+        turns: c.turnCount,
+        latestSeq: c.messageCount,
+        pendingApprovals: [],
+        harness: c.harness,
+        sourceKind: "external_catalog",
+        originHostId: c.hostId,
+        originSessionId: c.catalogId,
+        runStartedAtMs:
+          c.controlMode === "observed_active" && c.updatedAtMs > 0 ? c.updatedAtMs : undefined,
+        lastVisitedAtMs: visitedSessionAtMs[stableKey],
+        settledAtMs: settledAtOverrides[stableKey],
+        triageState: override ?? "active",
+        snoozedUntilMs: snoozeUntilOverrides[stableKey]
+      })
+    }
+
+    const hybridInboxRows: ReadonlyArray<MobileInboxRow> = mergedHybridRows.map((row) => {
       const hostId = row.hostId ?? row.originHostId ?? "cloud"
       const stableKey = rowStableKey({ hostId, sessionId: row.sessionId })
       const liveMeta = liveByStableKey.get(stableKey)
       const mirrorMeta = mirrorByStableKey.get(stableKey)
-      const override = triageOverrides[stableKey] as InboxTriageState | undefined
+      const rawOverride = triageOverrides[stableKey]
+      const override: InboxTriageState | undefined =
+        rawOverride === "active" ||
+        rawOverride === "snoozed" ||
+        rawOverride === "settled" ||
+        rawOverride === "archived"
+          ? rawOverride
+          : undefined as InboxTriageState | undefined
       const effectiveStatus: InboxRowTelemetry["status"] =
         row.sourceKind === "cloud_mirror"
           ? "idle"
@@ -7473,10 +7547,19 @@ export const PsionicMobileApp = Html.component({
       }
     })
 
+    const inboxRowsTelemetry: ReadonlyArray<MobileInboxRow> = [
+      ...hybridInboxRows,
+      ...promotedExternalRows
+    ]
+
+    const remainingCatalog = filteredCatalog.filter(
+      (c) => !promotedCatalogIds.has(`${c.hostId}:${c.catalogId}`)
+    )
+
     const filteredInboxRows = filterInboxRowsByQuery(inboxRowsTelemetry, inboxSearchQuery)
     const filteredCatalogMatches =
       inboxSearchQuery.trim().length > 0
-        ? filteredCatalog.filter((c) => {
+        ? remainingCatalog.filter((c) => {
             const q = inboxSearchQuery.trim().toLowerCase()
             return (
               c.title.toLowerCase().includes(q) ||
@@ -7484,7 +7567,7 @@ export const PsionicMobileApp = Html.component({
               c.cwd.toLowerCase().includes(q)
             )
           })
-        : filteredCatalog
+        : remainingCatalog
 
     const inboxShelves = partitionInboxShelves(filteredInboxRows, filteredCatalogMatches, {
       showArchived: inboxShowArchived,
@@ -7498,7 +7581,12 @@ export const PsionicMobileApp = Html.component({
     )
 
     const resolveInboxRowSelect = (row: MobileInboxRow): MobileMsg =>
-      row.sourceKind === "cloud_mirror"
+      row.sourceKind === "external_catalog"
+        ? MobileMsg.OpenCatalogSession({
+            hostId: row.hostId,
+            catalogId: row.originSessionId
+          })
+        : row.sourceKind === "cloud_mirror"
         ? MobileMsg.OpenMirroredSession({
             originHostId: row.originHostId,
             originSessionId: row.originSessionId
@@ -7519,6 +7607,9 @@ export const PsionicMobileApp = Html.component({
     const resolveInboxRowTestId = (row: MobileInboxRow, shelfId: string): string => {
       if (shelfId === "needs_input") {
         return `open-attn-${row.sessionId}`
+      }
+      if (row.sourceKind === "external_catalog") {
+        return `open-catalog-${row.originSessionId || row.sessionId}`
       }
       if (row.sourceKind === "cloud_mirror") {
         return `open-mirrored-${row.originSessionId || row.sessionId}`
