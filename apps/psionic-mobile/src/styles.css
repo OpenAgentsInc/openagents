@@ -994,6 +994,9 @@ html[data-atlas="true"] #app {
 }
 
 .pm-inbox-shelf-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   margin: 0;
   font-family: var(--font-sans);
   font-size: var(--text-micro, 12px);

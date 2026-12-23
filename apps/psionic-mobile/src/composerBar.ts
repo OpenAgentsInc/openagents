@@ -120,6 +120,7 @@ export interface MobileComposerBarOptions<Msg> {
   readonly onStop: Msg
   readonly textareaId?: string | undefined
   readonly testId?: string | undefined
+  readonly inputTestId?: string | undefined
   readonly sendTestId?: string | undefined
   readonly sendVariant?: "solid" | "ghost" | undefined
   readonly attachTestId?: string | undefined
@@ -130,16 +131,16 @@ const TOOLBAR_BUTTON_STYLE = [
   "display:inline-flex",
   "align-items:center",
   "justify-content:center",
-  "gap:6px",
+  "gap:4px",
   "min-height:44px",
-  "min-width:44px",
-  "padding:0 10px",
+  "min-width:34px",
+  "padding:0 8px",
   "border:1px solid var(--oa-hairline)",
   "border-radius:10px",
   "background:var(--oa-surface-1)",
   "color:var(--oa-ink-primary)",
   "font-family:var(--font-sans)",
-  "font-size:var(--text-micro, 12px)",
+  "font-size:11px",
   "font-weight:450",
   "line-height:1",
   "white-space:nowrap",
@@ -150,20 +151,20 @@ const TOOLBAR_BUTTON_STYLE = [
 const COMPACT_CHIP_BUTTON_STYLE = [
   "display:inline-flex",
   "align-items:center",
-  "gap:6px",
+  "gap:4px",
   "min-height:44px",
-  "padding:0 10px",
+  "padding:0 8px",
   "border:1px solid var(--oa-hairline)",
   "border-radius:10px",
   "background:var(--oa-surface-1)",
   "color:var(--oa-ink-primary)",
   "font-family:var(--font-sans)",
-  "font-size:var(--text-micro, 12px)",
+  "font-size:11px",
   "font-weight:450",
   "line-height:1",
   "white-space:nowrap",
   "cursor:pointer",
-  "max-width:136px",
+  "max-width:116px",
   "overflow:hidden",
   "text-overflow:ellipsis",
   "flex-shrink:1"
@@ -191,6 +192,7 @@ export const renderMobileComposerBar = <Msg>(
   const canSend = opts.canSend ?? opts.draft.trim().length > 0
   const textareaId = opts.textareaId ?? "pm-composer-input"
   const rootTestId = opts.testId ?? "mobile-composer-bar"
+  const inputTestId = opts.inputTestId ?? `${rootTestId}-input`
   const sendTestId = opts.sendTestId ?? `${rootTestId}-send`
   const attachTestId = opts.attachTestId ?? `${rootTestId}-attach`
   const voiceTestId = opts.voiceTestId ?? `${rootTestId}-voice`
@@ -235,7 +237,7 @@ export const renderMobileComposerBar = <Msg>(
               placeholder: opts.placeholder ?? "Ask anything",
               "aria-label": "Message composer",
               disabled: opts.disabled ? "true" : undefined,
-              "data-testid": `${rootTestId}-input`,
+              "data-testid": inputTestId,
               style: [
                 "width:100%",
                 `min-height:44px`,
@@ -275,9 +277,10 @@ export const renderMobileComposerBar = <Msg>(
           "aria-label": "Composer actions",
           style: [
             "display:flex",
+            "flex-wrap:nowrap",
             "align-items:center",
             "justify-content:space-between",
-            "gap:6px",
+            "gap:4px",
             "width:100%",
             "overflow-x:auto"
           ].join(";")
@@ -285,7 +288,7 @@ export const renderMobileComposerBar = <Msg>(
         .children(
           h.div
             .attrs({
-              style: "display:inline-flex;align-items:center;gap:6px;min-width:0"
+              style: "display:inline-flex;flex-wrap:nowrap;align-items:center;gap:4px;min-width:0"
             })
             .children(
               h.button
@@ -327,7 +330,7 @@ export const renderMobileComposerBar = <Msg>(
             ),
           h.div
             .attrs({
-              style: "display:inline-flex;align-items:center;gap:6px;flex-shrink:0"
+              style: "display:inline-flex;flex-wrap:nowrap;align-items:center;gap:4px;flex-shrink:0"
             })
             .children(
               h.button

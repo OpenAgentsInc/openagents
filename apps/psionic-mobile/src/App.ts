@@ -7981,6 +7981,7 @@ export const PsionicMobileApp = Html.component({
                 onStop: MobileMsg.AbortTurnRequested(),
                 textareaId: "pm-composer-input",
                 testId: "composer-shell",
+                inputTestId: "composer-input",
                 sendTestId: "composer-send-btn",
                 attachTestId: "composer-attach-btn",
                 voiceTestId: "composer-voice-btn",
