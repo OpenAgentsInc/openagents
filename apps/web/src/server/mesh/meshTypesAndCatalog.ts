@@ -396,6 +396,38 @@ export const PIRATEFACE_PINNED_CATALOG: ReadonlyArray<PirateFaceCatalogEntry> = 
     manifestKind: "psionic-tensor-manifest-v1"
   },
   {
+    id: "zealot-gate-96m-q8-v1",
+    name: "Psionic Zealot 96M Gate (FeQ8)",
+    repoId: "OpenAgents/zealot-gate-96m-q8-v1",
+    category: "coding",
+    btmh: "8b62ce02b24ea758de7282afec1e77f621b425f70260e45b40801765cee3a27f",
+    piecesRoot: "0e196fc6ba748846e831e7e81b55cacf48f9ad3cc0fcec1b00786edbbe8ebef6",
+    fileName: "zealot-gate-96m-q8-v1.zq8",
+    sha256: "a7674c0e1f7d33844ad6161131f23ac942355454107e077626edfc9f8b1e7a88",
+    expectedBytes: 95_171_520,
+    seeders: 0,
+    leechers: 0,
+    quants: ["FeQ8-Int8", "ZQ8V0001"],
+    psigVerified: true,
+    manifestKind: "psionic-tensor-manifest-v1"
+  },
+  {
+    id: "zealot-base-96m-v1",
+    name: "Psionic Zealot 96M Base (115B Trunk)",
+    repoId: "OpenAgents/zealot-base-96m-v1",
+    category: "adapters",
+    btmh: "b5cee3da755b91c42f0c2ae245d2fc7838d7cb79066a5cafa5749a10b353a409",
+    piecesRoot: "899cc02f0ceb7b3ecc67f1a1af168abaff7bb87cbf6faf18264109153eafb6c9",
+    fileName: "model.safetensors",
+    sha256: "c5bbcae6cd3148f782cea409f0b858e7cf692dc2ff4230203e07fc3874a618f5",
+    expectedBytes: 192_002_560,
+    seeders: 0,
+    leechers: 0,
+    quants: ["BF16", "ZCKP0001"],
+    psigVerified: true,
+    manifestKind: "psionic-tensor-manifest-v1"
+  },
+  {
     id: "pq4a-v24-lora",
     name: "PQ4A v24_L11_24 Surgical LoRA",
     repoId: "OpenAgents/psionic-qwen4-abliterated",

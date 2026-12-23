@@ -47,6 +47,7 @@
       "generatedArtifacts": ["apps/web/src/generated/docs/models.json"],
       "docPages": [
         "apps/web/content/docs/models/psionic-qwen-4.md",
+        "apps/web/content/docs/models/psionic-zealot.md",
         "apps/web/content/docs/models/confidential-cloud.md"
       ]
     }

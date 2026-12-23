@@ -217,8 +217,8 @@ export const renderMarkdownToHtml = (
           .trim()
           .replace(/^\|/, "")
           .replace(/\|$/, "")
-          .split("|")
-          .map((c) => c.trim())
+          .split(/(?<!\\)\|/)
+          .map((c) => c.replace(/\\\|/g, "|").trim())
       const headers = parseCells(raw)
       i += 2
       const rows: Array<ReadonlyArray<string>> = []
@@ -238,7 +238,7 @@ export const renderMarkdownToHtml = (
       while (i < lines.length) {
         const curRaw = lines[i] ?? ""
         const curTrim = curRaw.trim()
-        if (/^\d+\.\s+/.test(curTrim) && !/^\s{2,}/.test(curRaw)) {
+        if (/^\d+\.\s+/.test(curTrim) && (!/^\s{2,}/.test(curRaw) || items.length === 0)) {
           items.push({ text: curTrim.replace(/^\d+\.\s+/, ""), children: [] })
           i += 1
         } else if (/^\s{2,}(?:[-*]|\d+\.)\s+/.test(curRaw) && items.length > 0) {
@@ -268,11 +268,11 @@ export const renderMarkdownToHtml = (
       while (i < lines.length) {
         const curRaw = lines[i] ?? ""
         const curTrim = curRaw.trim()
-        if (/^[-*]\s+/.test(curTrim) && !/^\s{2,}/.test(curRaw)) {
+        if (/^[-*]\s+/.test(curTrim) && (!/^\s{2,}/.test(curRaw) || items.length === 0)) {
           items.push({ text: curTrim.replace(/^[-*]\s+/, ""), children: [] })
           i += 1
-        } else if (/^\s{2,}[-*]\s+/.test(curRaw) && items.length > 0) {
-          items[items.length - 1]!.children.push(curTrim.replace(/^[-*]\s+/, ""))
+        } else if (/^\s{2,}(?:[-*]|\d+\.)\s+/.test(curRaw) && items.length > 0) {
+          items[items.length - 1]!.children.push(curTrim.replace(/^(?:[-*]|\d+\.)\s+/, ""))
           i += 1
         } else {
           break

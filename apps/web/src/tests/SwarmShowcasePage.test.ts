@@ -98,10 +98,13 @@ describe("SWUI-04: Unified Public Top Nav, /swarm Showcase & /models/:slug BEP 5
 
   it("filters BEP 52 catalog entries by category and btmh substring", () => {
     const all = swarmContent.catalog.entries
-    assert.strictEqual(filterSwarmCatalogEntries(all, "all", "").length, 6)
+    assert.strictEqual(filterSwarmCatalogEntries(all, "all", "").length, 8)
     assert.strictEqual(filterSwarmCatalogEntries(all, "Reasoning", "").length, 1)
-    assert.strictEqual(filterSwarmCatalogEntries(all, "Coding", "").length, 2)
-    assert.strictEqual(filterSwarmCatalogEntries(all, "Adapters", "").length, 3)
+    assert.strictEqual(filterSwarmCatalogEntries(all, "Coding", "").length, 3)
+    assert.strictEqual(filterSwarmCatalogEntries(all, "Adapters", "").length, 4)
+    const zealotByBtmh = filterSwarmCatalogEntries(all, "Coding", "12208b62ce02")
+    assert.strictEqual(zealotByBtmh.length, 1)
+    assert.strictEqual(zealotByBtmh[0]?.id, "zealot-gate-96m-q8")
     const byBtmh = filterSwarmCatalogEntries(all, "all", "1220a70bc880")
     assert.strictEqual(byBtmh.length, 1)
     assert.strictEqual(byBtmh[0]?.id, "qwen4-35b-a3b")
@@ -341,6 +344,82 @@ describe("SWUI-04: Unified Public Top Nav, /swarm Showcase & /models/:slug BEP 5
           yield* swarmPlay
             .expect(Locator.testId("swarm-seeders-qwen4-35b-a3b"))
             .toHaveText("Unlisted")
+        } finally {
+          globalThis.fetch = originalFetch
+        }
+      }).pipe(Effect.provide(TestHost.layer()))
+  )
+
+  it.effect(
+    "renders Psionic Zealot 96M model card (/models/zealot and aliases) with FeQ8 checkpoint strip, 16-layer diagram, ABBA benchmark chart, 5-rung table, and 4 stream/seed guides",
+    () =>
+      Effect.gen(function*() {
+        for (const alias of [
+          "zealot",
+          "zealot-gate-96m-q8-v1",
+          "zealot-gate",
+          "zealot-base-96m-v1",
+          "psionic-zealot",
+          "local/zealot-gate-96m-q8-v1"
+        ]) {
+          const resolved = findModelBySlug(alias)
+          assert.isNotNull(resolved, `Expected Zealot entry for alias "${alias}"`)
+          assert.strictEqual(resolved?.slug, "zealot")
+        }
+
+        const originalFetch = globalThis.fetch
+        globalThis.fetch = (async () => new Response("{}", { status: 404 })) as typeof fetch
+
+        try {
+          const play = yield* HtmlPlay.make(ModelDetailPage, { slug: "zealot-gate-96m-q8-v1" })
+          yield* TestHost.settle
+
+          yield* play.expect(Locator.testId("model-detail-zealot")).toExist()
+          yield* play.expect(Locator.testId("model-checkpoint-strip")).toExist()
+          yield* play
+            .expect(Locator.testId("model-checkpoint-name"))
+            .toHaveText("zealot-gate-96m-q8-v1")
+          yield* play
+            .expect(Locator.testId("model-checkpoint-sha256"))
+            .toHaveText(/a7674c0e1f7d3384/)
+          yield* play
+            .expect(Locator.testId("model-checkpoint-archive-sha256"))
+            .toHaveText(/4a32e9b050ced9a1/)
+          yield* play.expect(Locator.testId("zealot-architecture-section")).toExist()
+          yield* play.expect(Locator.testId("zealot-architecture-diagram")).toExist()
+          yield* play.expect(Locator.testId("zealot-benchmarks-chart")).toExist()
+          yield* play.expect(Locator.testId("zealot-rungs-section")).toExist()
+          yield* play.expect(Locator.testId("zealot-rungs-table")).toExist()
+          yield* play.expect(Locator.testId("model-pirateface-strip")).toExist()
+          yield* play
+            .expect(Locator.testId("model-bep52-btmh"))
+            .toHaveText(/urn:btmh:12208b62ce02/)
+          yield* play
+            .expect(Locator.testId("model-swarm-playground-cta"))
+            .toHaveText("Training workbench")
+
+          // Stream and seed tabs (PirateFace, NostrFace, Hugging Face, Psionic Serve)
+          yield* play
+            .expect(Locator.testId("model-stream-seed-section"))
+            .toHaveText(/openagents-swarm fetch/)
+          yield* play.click(Locator.testId("model-stream-seed-tabs-nostrface"))
+          yield* TestHost.settle
+          yield* play
+            .expect(Locator.testId("model-stream-seed-section"))
+            .toHaveText(/fff18b480f0e266892873a459284a2bc7240d0ed0861e580beee0c582d05b121/)
+          yield* play.click(Locator.testId("model-stream-seed-tabs-huggingface"))
+          yield* TestHost.settle
+          yield* play
+            .expect(Locator.testId("model-stream-seed-section"))
+            .toHaveText(/OpenAgents\/zealot-gate-96m-q8-v1/)
+          yield* play.click(Locator.testId("model-stream-seed-tabs-psionic"))
+          yield* TestHost.settle
+          yield* play
+            .expect(Locator.testId("model-stream-seed-section"))
+            .toHaveText(/psionic-zealot-gate-serve/)
+
+          const pageText = play.root.text()
+          assert.notMatch(pageText, FORBIDDEN_V1_CRYPTO_RE)
         } finally {
           globalThis.fetch = originalFetch
         }

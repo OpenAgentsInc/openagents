@@ -282,6 +282,21 @@
         "seedHref": "openagents://swarm/seed?btmh=urn:btmh:1220a70bc8803d3c66faea0e7fded0aa36fb9efcfa61523eeecc06fb1ff6c026560a&name=Qwen4-35B-A3B"
       },
       {
+        "id": "zealot-gate-96m-q8",
+        "name": "Psionic Zealot 96M Gate",
+        "category": "Coding",
+        "summary": "96M FeQ8 harness encoder for 13 policy gates, Watchdog, and 7-BIO Redact.",
+        "fileName": "zealot-gate-96m-q8-v1.zq8",
+        "sizeLabel": "95.2 MB",
+        "quantLabel": "FeQ8 Int8",
+        "btmh": "urn:btmh:12208b62ce02b24ea758de7282afec1e77f621b425f70260e45b40801765cee3a27f",
+        "sha256": "a7674c0e1f7d33844ad6161131f23ac942355454107e077626edfc9f8b1e7a88",
+        "modelHref": "/models/zealot",
+        "playgroundHref": "/openagents/psionic-zealot",
+        "primaryActionLabel": "Training workbench",
+        "seedHref": "openagents://swarm/seed?btmh=urn:btmh:12208b62ce02b24ea758de7282afec1e77f621b425f70260e45b40801765cee3a27f&btih=ffaf7e1ba7e2c3d21ab2d42b86a6a21cd7caa56b&name=Zealot-Gate-96M-Q8"
+      },
+      {
         "id": "inkling-2-mini",
         "name": "Inkling 2 Mini",
         "category": "Coding",
@@ -350,6 +365,21 @@
         "modelHref": "/models/inkling-2-mini",
         "playgroundHref": "/playground?model=openagents%2Finkling-2-mini-64k",
         "seedHref": "openagents://swarm/seed?btmh=urn:btmh:122070d5f2014a192ce27f0a266f096401748d5407f856d2868e55dccaec59aa551b&name=DSpark-MTP"
+      },
+      {
+        "id": "zealot-base-96m",
+        "name": "Psionic Zealot 96M Base",
+        "category": "Adapters",
+        "summary": "Frozen 115B clean-room bidirectional encoder trunk for ZCT1 cartridges.",
+        "fileName": "model.safetensors",
+        "sizeLabel": "192 MB",
+        "quantLabel": "BF16 Trunk",
+        "btmh": "urn:btmh:1220b5cee3da755b91c42f0c2ae245d2fc7838d7cb79066a5cafa5749a10b353a409",
+        "sha256": "c5bbcae6cd3148f782cea409f0b858e7cf692dc2ff4230203e07fc3874a618f5",
+        "modelHref": "/models/zealot#checkpoint",
+        "playgroundHref": "/openagents/psionic-zealot",
+        "primaryActionLabel": "Training workbench",
+        "seedHref": "openagents://swarm/seed?btmh=urn:btmh:1220b5cee3da755b91c42f0c2ae245d2fc7838d7cb79066a5cafa5749a10b353a409&btih=9dae0b7d67eed551caff11fa1ac7e6f9b2b5dee7&name=Zealot-Base-96M"
       }
     ]
   }

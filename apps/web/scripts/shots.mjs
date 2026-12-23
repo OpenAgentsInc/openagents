@@ -843,6 +843,12 @@ const main = async () => {
     await driver.navigate("/models/inkling-2-mini", { settleMs: 650 })
     await record("14-model-detail-inkling", "Model detail — Inkling-2-Mini")
 
+    await driver.navigate("/models/zealot", {
+      waitSelector: '[data-testid="model-detail-zealot"]',
+      settleMs: 650
+    })
+    await record("14a-model-detail-zealot", "Model detail — Psionic Zealot 96M")
+
     await driver.navigate("/openagents/psionic-zealot", {
       waitSelector: '[data-testid="zealot-training-explorer"]',
       settleMs: 650

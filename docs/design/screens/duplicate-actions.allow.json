@@ -138,5 +138,15 @@
     "screen": "mesh-logged-out",
     "pair": ["swarm-try-playground-inkling-2-mini", "swarm-try-playground-dspark-mtp"],
     "reason": "Inkling 2 Mini and DSpark drafter catalog rows both open /playground?model=inkling-2-mini-64k."
+   },
+  {
+    "screen": "mesh-logged-out",
+    "pair": ["swarm-try-playground-zealot-gate-96m-q8", "swarm-try-playground-zealot-base-96m"],
+    "reason": "Zealot 96M Gate and Zealot 96M Base catalog rows both open /openagents/psionic-zealot."
+  },
+  {
+    "screen": "mesh-logged-out",
+    "pair": ["swarm-catalog-model-zealot-gate-96m-q8", "swarm-catalog-model-zealot-base-96m"],
+    "reason": "Zealot 96M Gate and Zealot 96M Base catalog rows both link to the /models/zealot family page."
   }
 ]

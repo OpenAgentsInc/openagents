@@ -18,6 +18,7 @@ Build with open-weight frontier models, hardware-attested Confidential Cloud inf
 - **[Quickstart]({{origin}}/docs/quickstart)** — Get an API key and run your first completion in under a minute.
 - **[Psionic Code]({{origin}}/docs/psionic-code)** — Fullscreen Effect v4 + `@opentui/core` terminal coding agent with Cloud (Neon, Carbon, PQ4A) & Local Metal inference, parallel subagents, MCP, skills, checkpoints, and `/goal` + `/persistent` modes.
 - **[Psionic Qwen 4 Abliterated]({{origin}}/docs/models/psionic-qwen-4)** — Model IDs, OpenAI-compatible SDK usage, 1M context, tool calling, and local Apple Silicon serving.
+- **[Psionic Zealot 96M]({{origin}}/docs/models/psionic-zealot)** — 95.2 MB FeQ8 bidirectional harness encoder for 13 policy gates, Watchdog, 7-tag BIO secret redaction, and sub-2.5 ms Metal 4 serving.
 - **[Confidential Cloud]({{origin}}/docs/models/confidential-cloud)** — Intel TDX + NVIDIA H100 CC hardware isolation and VRAM zeroing.
 - **[REST API v1]({{origin}}/docs/api)** — Versioned HTTP endpoints, rate limits, streaming SSE, and RFC 9457 errors.
 - **[MCP Reference]({{origin}}/docs/mcp)** — Streamable HTTP `/mcp`, Progressive Gateway `/mcp/gateway`, and OAuth 2.1 discovery.

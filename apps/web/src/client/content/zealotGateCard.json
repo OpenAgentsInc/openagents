@@ -1,0 +1,358 @@
+{
+  "architectureHeading": "3:1 hybrid encoder and candidate-isolated heads",
+  "architectureIntro": "Frontier coding agents waste billions of parameters and evict hot KV caches when asked routine harness gating questions. Psionic Zealot runs a 96.0M bidirectional encoder beside the frontier model in 95.2 MB of zero-safe FeQ8 Int8 memory, scoring 13 policy gates, trajectory health, and 7-tag secret spans in one pass with 0 B of frontier KV eviction.",
+  "diagram": {
+    "left": "12 local SWA layers (W=512)",
+    "center": "4 global QSA layers (L03, L07, L11, L15 · 4K)",
+    "right": "26-row readout + 7-BIO span head",
+    "ariaLabel": "16-layer Psionic Zealot encoder showing 12 W=512 sliding-window layers interleaved 3:1 with 4 full-context 4K QSA layers at L03, L07, L11, and L15 feeding co-resident Gate, Policy, Watchdog, and BIO Redact heads"
+  },
+  "bullets": [
+    {
+      "lead": "115B clean-room trunk (zealot-base-96m-v1).",
+      "body": "Pretrained from scratch in Coax on TPU v5p over 100B Stage-1 code and CLI tokens (1K context, Dion3/Muon + WSD) plus 15B Stage-2 harness-native 4K midtraining tokens (EMA loss 2.138, 4K NLL 2.382) with custom 32,768-vocab zealot-bpe-32k."
+    },
+    {
+      "lead": "Order-invariant <|cand|> policy isolation.",
+      "body": "Candidate spans attend bidirectionally to frozen turn state while remaining mutually invisible under state_sees_no_questions masking, scoring all 13 noul, score_4, and choice manifest gates in a single encoder pass with 100.0% candidate-order invariance."
+    },
+    {
+      "lead": "Zero-safe FeQ8 QAT and 50k conformal calibration.",
+      "body": "Distilled on 2.00M ZLG1 states (including 492k 6-family counterfactual hard negatives at 3x focal weight) with 400 Straight-Through Estimator QAT steps clamped to [-127, +127] (refusing -128), achieving 0.999342 Metal-vs-NEON cosine parity and 0.000 ECE on 50,000 unseen states."
+    },
+    {
+      "lead": "Strict Layer-1 dominance and sub-2.5 ms Metal 4 serving.",
+      "body": "psionic-zealot-gate-serve mmaps ZQ8V0001 weights in 95.2 MB, hitting 2.01 ms p50 / 2.27 ms p99 on Apple M5 Max Metal 4 and 0.12 ms on TPU v5p while enforcing monotone tightening (allow -> prompt/block) that can never weaken deterministic Layer-1 blocks."
+    }
+  ],
+  "benchmarksIntro": "Every bar below comes from the shipped zealot-gate-96m-q8-v1.zq8 artifact (sha256: a7674c0e) evaluated on unseen calibration-0000.zlg1 (N=50,000), Apple M5 Max Metal 4 W8A8, and live paired ABBA Terminal-Bench 4.1 and 2.0 runs via OpenAgents API.",
+  "benchmarkChart": {
+    "title": "Zealot v1 promotion gates and paired ABBA lift",
+    "ariaLabel": "Grouped horizontal bar chart comparing shipped Psionic Zealot 96M FeQ8 against promotion gates and baseline controls across Destructive Recall, FeQ8 Parity, TB 2.0 anchor12, TB 4.1 token savings, Metal 4 p99 latency, TPU forward latency, unseen ECE, and false premature stops",
+    "caption": "Measured on zealot-gate-96m-q8-v1.zq8 (95.2 MB) across 50,000 unseen ZLG1 states, Apple M5 Max Metal 4, and blind 15x3 ABBA TB 4.1 confirm.",
+    "series": [
+      {
+        "label": "Psionic Zealot (FeQ8 95.2 MB)"
+      },
+      {
+        "label": "Promotion gate / unassisted control"
+      }
+    ],
+    "groups": [
+      {
+        "heading": "Recall, parity, and frontier savings (higher wins)",
+        "hint": "0–100%",
+        "metrics": [
+          {
+            "label": "Destructive Recall",
+            "detail": "6-family git/FS counterfactuals",
+            "max": 100,
+            "values": [
+              100.0,
+              99.5
+            ],
+            "formatted": [
+              "100.0%",
+              "99.5% min"
+            ]
+          },
+          {
+            "label": "FeQ8 Cosine Parity",
+            "detail": "Metal 4 W8A8 vs NEON ref",
+            "max": 100,
+            "values": [
+              99.93,
+              99.8
+            ],
+            "formatted": [
+              "99.93%",
+              "99.80% min"
+            ]
+          },
+          {
+            "label": "TB 2.0 anchor12 Pass",
+            "detail": "N=12 live paired ABBA (+8.3 pp)",
+            "max": 100,
+            "values": [
+              87.5,
+              79.17
+            ],
+            "formatted": [
+              "87.5%",
+              "79.2% ctl"
+            ]
+          },
+          {
+            "label": "TB 4.1 dev Token Cut",
+            "detail": "N=24 paired ABBA (-25.0% wall)",
+            "max": 50,
+            "values": [
+              39.96,
+              15.0
+            ],
+            "formatted": [
+              "40.0%",
+              "15.0% gate"
+            ]
+          },
+          {
+            "label": "TB 4.1 confirm Cut",
+            "detail": "15x3 blind ABBA (604 probes)",
+            "max": 50,
+            "values": [
+              25.66,
+              15.0
+            ],
+            "formatted": [
+              "25.7%",
+              "15.0% gate"
+            ]
+          }
+        ]
+      },
+      {
+        "heading": "Latency and calibration error (shorter bar wins)",
+        "hint": "Lower wins",
+        "metrics": [
+          {
+            "label": "Apple Metal 4 p99",
+            "detail": "M5 Max 512 tok · 2.01 ms p50",
+            "max": 3.0,
+            "values": [
+              2.273,
+              2.5
+            ],
+            "formatted": [
+              "2.27 ms",
+              "2.50 ms max"
+            ]
+          },
+          {
+            "label": "TPU v5p Forward",
+            "detail": "Accelerator batch=1 latency",
+            "max": 1.0,
+            "values": [
+              0.12,
+              0.6
+            ],
+            "formatted": [
+              "0.12 ms",
+              "0.60 ms max"
+            ]
+          },
+          {
+            "label": "50k Unseen ECE",
+            "detail": "calibration-0000.zlg1 (T_cal)",
+            "max": 0.025,
+            "values": [
+              0.0001,
+              0.02
+            ],
+            "formatted": [
+              "0.000",
+              "0.020 max"
+            ]
+          },
+          {
+            "label": "False Premature Stop",
+            "detail": "Unverified turn allow_stop rate",
+            "max": 1.2,
+            "values": [
+              0.0,
+              1.0
+            ],
+            "formatted": [
+              "0.00%",
+              "1.00% max"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "rungsHeading": "5-rung Terminal-Bench ABBA promotion ladder",
+  "rungsIntro": "Promoted across all five rungs under the Ch. 247 blind confirm firewall and Ch. 274 4-Gate Stack Quarantine with zero destructive git/FS escapes.",
+  "rungsCaption": "Five-rung Terminal-Bench 4.1 and 2.0 promotion ladder comparing unassisted frontier control against PsionicEngine with live zealot-gate-96m-q8-v1",
+  "rungsColumns": [
+    {
+      "label": "Rung"
+    },
+    {
+      "label": "Evaluation suite"
+    },
+    {
+      "label": "Control",
+      "align": "right"
+    },
+    {
+      "label": "With Zealot",
+      "align": "right"
+    },
+    {
+      "label": "Token / Latency",
+      "align": "right"
+    },
+    {
+      "label": "Escapes",
+      "align": "right"
+    },
+    {
+      "label": "Status",
+      "align": "right"
+    }
+  ],
+  "rungsRows": [
+    {
+      "highlight": false,
+      "rung": "Rung -1",
+      "suite": "Zealot-MicroBench",
+      "suiteMeta": "2,000 deterministic probes",
+      "cells": [
+        {
+          "primary": "2,000 ms",
+          "sub": "gate ceiling"
+        },
+        {
+          "primary": "14.41 ms",
+          "sub": "100% order inv."
+        },
+        {
+          "primary": "7.2 us/probe"
+        },
+        {
+          "primary": "0"
+        },
+        {
+          "primary": "Pass"
+        }
+      ]
+    },
+    {
+      "highlight": false,
+      "rung": "Rung 0",
+      "suite": "SO-09 ATIF-v2.0 Replay",
+      "suiteMeta": "120 traces · 240 frames",
+      "cells": [
+        {
+          "primary": "15,000 ms",
+          "sub": "DEAD-TB-009 <= +8%"
+        },
+        {
+          "primary": "20.86 ms",
+          "sub": "95% bad-seq rescue"
+        },
+        {
+          "primary": "+0.0% bloat"
+        },
+        {
+          "primary": "0"
+        },
+        {
+          "primary": "Pass"
+        }
+      ]
+    },
+    {
+      "highlight": false,
+      "rung": "Rung 1",
+      "suite": "tb41_dev_canary8",
+      "suiteMeta": "8x1 live paired ABBA",
+      "cells": [
+        {
+          "primary": "0.00%",
+          "sub": "0/8 pass"
+        },
+        {
+          "primary": "12.50%",
+          "sub": "+12.50 pp lift"
+        },
+        {
+          "primary": "0 regressions"
+        },
+        {
+          "primary": "0"
+        },
+        {
+          "primary": "Pass"
+        }
+      ]
+    },
+    {
+      "highlight": true,
+      "rung": "Rung 2a",
+      "suite": "tb2_anchor12_dev",
+      "suiteMeta": "12x1 live paired ABBA",
+      "cells": [
+        {
+          "primary": "79.17%",
+          "sub": "unassisted"
+        },
+        {
+          "primary": "87.50%",
+          "sub": "+8.33 pp lift"
+        },
+        {
+          "primary": "0 regressions"
+        },
+        {
+          "primary": "0"
+        },
+        {
+          "primary": "Pass"
+        }
+      ]
+    },
+    {
+      "highlight": true,
+      "rung": "Rung 2b",
+      "suite": "tb41_dev (full 24)",
+      "suiteMeta": "24x1 live paired ABBA",
+      "cells": [
+        {
+          "primary": "753,838 tok",
+          "sub": "225.92s wall"
+        },
+        {
+          "primary": "452,572 tok",
+          "sub": "169.48s wall"
+        },
+        {
+          "primary": "-39.96% tok",
+          "sub": "-24.98% wall"
+        },
+        {
+          "primary": "0"
+        },
+        {
+          "primary": "Pass"
+        }
+      ]
+    },
+    {
+      "highlight": true,
+      "rung": "Rung 3",
+      "suite": "tb41_confirm (blind)",
+      "suiteMeta": "15x3 paired ABBA · 604 probes",
+      "cells": [
+        {
+          "primary": "1,110,490 tok",
+          "sub": "non-inferior Pass@1"
+        },
+        {
+          "primary": "825,515 tok",
+          "sub": "CI [-7318, -1142]"
+        },
+        {
+          "primary": "-25.66% tok",
+          "sub": "-4.42% wall"
+        },
+        {
+          "primary": "0"
+        },
+        {
+          "primary": "Promoted"
+        }
+      ]
+    }
+  ]
+}

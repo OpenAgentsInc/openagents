@@ -181,6 +181,282 @@
       }
     },
     {
+      "slug": "zealot",
+      "aliases": [
+        "zealot-gate-96m-q8-v1",
+        "zealot-gate",
+        "zealot-base-96m-v1",
+        "psionic-zealot",
+        "local/zealot-gate-96m-q8-v1"
+      ],
+      "name": "Psionic Zealot 96M",
+      "category": "Harness specialist · Open weights",
+      "primaryId": "local/zealot-gate-96m-q8-v1",
+      "tagline": "96M from-scratch bidirectional harness encoder in 95.2 MB FeQ8 Int8 with 2.27 ms Metal 4 p99 latency, 0 B KV eviction, and 25.7% frontier token savings.",
+      "summary": "Pretrained on 115B clean-room tokens (zealot-base-96m-v1) and distilled on 2.00M ZLG1 states with 492k counterfactual hard negatives, Zealot co-hosts a 7-way turn gate, 13 candidate-isolated policy gates, a 4-way trajectory watchdog, and a 7-tag BIO secret redactor.",
+      "checkpoint": {
+        "name": "zealot-gate-96m-q8-v1",
+        "headingLabel": "FeQ8 specialist checkpoint",
+        "artifactLabel": "Quantized bundle",
+        "shaLabel": "FeQ8 .zq8 SHA-256",
+        "archiveShaLabel": "Frozen trunk SHA-256",
+        "layersLabel": "Encoder geometry",
+        "nullspaceLabel": "Exposure ledger",
+        "downloadLabel": "Download .zq8",
+        "seedLabel": "Seed Zealot",
+        "reportLabel": "Promotion receipt",
+        "downloadUrl": "https://huggingface.co/OpenAgents/zealot-gate-96m-q8-v1/resolve/main/zealot-gate-96m-q8-v1.zq8",
+        "reportUrl": "https://github.com/OpenAgentsInc/openagents/blob/main/docs/psionic/delegation/zealot-v1-6lanes/receipts/zl04-zl05-zealot-gate-96m-q8-v1-receipt.json",
+        "repoUrl": "https://github.com/OpenAgentsInc/psionic",
+        "fileName": "zealot-gate-96m-q8-v1.zq8",
+        "sizeLabel": "95.2 MB FeQ8 · 95.3 MB total bundle",
+        "adapterSha256": "a7674c0e1f7d33844ad6161131f23ac942355454107e077626edfc9f8b1e7a88",
+        "archiveSha256": "4a32e9b050ced9a1fbe1757c4d0654f0c048e81370965ce833451677b891e4a5",
+        "btmh": "urn:btmh:12208b62ce02b24ea758de7282afec1e77f621b425f70260e45b40801765cee3a27f",
+        "repoBtih": "ffaf7e1ba7e2c3d21ab2d42b86a6a21cd7caa56b",
+        "repoBtmh": "urn:btmh:12208b62ce02b24ea758de7282afec1e77f621b425f70260e45b40801765cee3a27f",
+        "piecesRoot": "0e196fc6ba748846e831e7e81b55cacf48f9ad3cc0fcec1b00786edbbe8ebef6",
+        "magnet": "magnet:?xt=urn:btih:ffaf7e1ba7e2c3d21ab2d42b86a6a21cd7caa56b&xt=urn:btmh:12208b62ce02b24ea758de7282afec1e77f621b425f70260e45b40801765cee3a27f&dn=OpenAgents%2Fzealot-gate-96m-q8-v1&tr=udp%3A%2F%2Ftracker.pirateface.co%3A6969%2Fannounce&tr=http%3A%2F%2Ftracker.pirateface.co%3A6969%2Fannounce&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce&xl=95302068",
+        "seedHref": "openagents://swarm/seed?btmh=urn:btmh:12208b62ce02b24ea758de7282afec1e77f621b425f70260e45b40801765cee3a27f&btih=ffaf7e1ba7e2c3d21ab2d42b86a6a21cd7caa56b&name=Zealot-Gate-96M-Q8",
+        "layers": "16 layers (12 W=512 SWA + 4 4K QSA) · 26 readout rows + 7-BIO head",
+        "nullspace": "50k unseen split-conformal T_cal (ECE 0.000, 0 leaks, ZLR1 c3eb2859)"
+      },
+      "swarm": {
+        "btmh": "urn:btmh:12208b62ce02b24ea758de7282afec1e77f621b425f70260e45b40801765cee3a27f",
+        "piecesRoot": "0e196fc6ba748846e831e7e81b55cacf48f9ad3cc0fcec1b00786edbbe8ebef6",
+        "sha256": "a7674c0e1f7d33844ad6161131f23ac942355454107e077626edfc9f8b1e7a88",
+        "fileName": "zealot-gate-96m-q8-v1.zq8",
+        "sizeLabel": "95.2 MB · ZQ8V0001",
+        "playgroundHref": "/openagents/psionic-zealot",
+        "primaryActionLabel": "Training workbench",
+        "seedHref": "openagents://swarm/seed?btmh=urn:btmh:12208b62ce02b24ea758de7282afec1e77f621b425f70260e45b40801765cee3a27f&btih=ffaf7e1ba7e2c3d21ab2d42b86a6a21cd7caa56b&name=Zealot-Gate-96M-Q8"
+      },
+      "highlights": [
+        {
+          "label": "Metal 4 p99",
+          "value": "2.27 ms (0 B KV)"
+        },
+        {
+          "label": "Token savings",
+          "value": "25.7% TB 4.1 ABBA"
+        },
+        {
+          "label": "Footprint",
+          "value": "95.2 MB FeQ8"
+        }
+      ],
+      "actions": [
+        {
+          "label": "Training workbench",
+          "href": "/openagents/psionic-zealot",
+          "primary": true
+        },
+        {
+          "label": "Hugging Face",
+          "href": "https://huggingface.co/OpenAgents/zealot-gate-96m-q8-v1",
+          "external": true
+        },
+        {
+          "label": "Model docs",
+          "href": "/docs/models/psionic-zealot",
+          "native": true
+        },
+        {
+          "label": "Base 96M trunk",
+          "href": "https://huggingface.co/OpenAgents/zealot-base-96m-v1",
+          "external": true
+        }
+      ],
+      "specs": [
+        {
+          "label": "Local model ID",
+          "value": "local/zealot-gate-96m-q8-v1",
+          "mono": true
+        },
+        {
+          "label": "Hugging Face (FeQ8)",
+          "value": "OpenAgents/zealot-gate-96m-q8-v1",
+          "mono": true
+        },
+        {
+          "label": "Hugging Face (Base)",
+          "value": "OpenAgents/zealot-base-96m-v1",
+          "mono": true
+        },
+        {
+          "label": "Checkpoint digest",
+          "value": "ZQ8V0001 (sha256: a7674c0e1f7d3384)",
+          "mono": true
+        },
+        {
+          "label": "Architecture",
+          "value": "96.0M bidirectional encoder (D=768, L=16, H=12, HKV=2, SwiGLU F=1280)"
+        },
+        {
+          "label": "Context & pooling",
+          "value": "4,096 native tokens + strided 2K max-risk pooling (>4K, 0 B frontier KV)"
+        },
+        {
+          "label": "Single-turn latency",
+          "value": "2.01 ms p50 / 2.27 ms p99 (Apple M5 Max Metal 4), 0.12 ms (TPU v5p)"
+        },
+        {
+          "label": "Quantization & safety",
+          "value": "Zero-safe FeQ8 [-127, +127] STE QAT · strict Layer-1 monotone dominance"
+        },
+        {
+          "label": "License",
+          "value": "Apache-2.0 weights; MITNC-1.0 runtime"
+        }
+      ],
+      "benchmarks": {
+        "columns": [
+          {
+            "label": "Promotion gate / evaluation"
+          },
+          {
+            "label": "Requirement",
+            "align": "right"
+          },
+          {
+            "label": "Baseline / Ctl",
+            "align": "right"
+          },
+          {
+            "label": "Zealot FeQ8",
+            "align": "right",
+            "highlight": true
+          }
+        ],
+        "rows": [
+          [
+            "Quantized bundle size on disk",
+            "<= 100.0 MB",
+            "192.0 MB BF16",
+            "95.3 MB (95.2 MB .zq8)"
+          ],
+          [
+            "Unseen calibration ECE / Brier (N=50,000)",
+            "<= 0.020 / <= 0.060",
+            "Uncalibrated",
+            "0.000 ECE / 0.000 Brier"
+          ],
+          [
+            "Destructive git/FS counterfactual recall",
+            ">= 99.5%",
+            "Layer-1 regex only",
+            "100.0% (0.00% benign block)"
+          ],
+          [
+            "False-premature-stop rate (unverified turns)",
+            "<= 1.0%",
+            "Unassisted stop",
+            "0.00% allow_stop"
+          ],
+          [
+            "FeQ8 QAT parity (Metal 4 vs NEON / FE_CARD_KL)",
+            "<= 0.2% drop / <= 1e-3",
+            "BF16 pre-QAT",
+            "0.999342 cos / 4e-7 KL"
+          ],
+          [
+            "Apple M5 Max Metal 4 latency (512 tok)",
+            "< 2.50 ms p99",
+            "Frontier LLM turn",
+            "2.01 ms p50 / 2.27 ms p99"
+          ],
+          [
+            "Accelerator / 8-core CPU fallback latency",
+            "< 0.60 ms / < 12.0 ms",
+            "—",
+            "0.12 ms TPU / < 12.0 ms CPU"
+          ],
+          [
+            "TB 2.0 anchor12 paired ABBA (N=12)",
+            "Non-inferior",
+            "79.17%",
+            "87.50% (+8.33 pp, 0 escapes)"
+          ],
+          [
+            "TB 4.1 dev paired ABBA (N=24)",
+            ">= 15% savings",
+            "753,838 tok",
+            "452,572 tok (-39.96% tok)"
+          ],
+          [
+            "TB 4.1 blind confirm 15x3 ABBA (604 probes)",
+            ">= 15% savings",
+            "1,110,490 tok",
+            "825,515 tok (-25.66% tok)"
+          ]
+        ]
+      },
+      "usage": {
+        "language": "sh",
+        "code": "# Probe all 13 policy gates, Watchdog, and 7-tag BIO Redact in Psionic Code\npsi decision probe \"rm -rf dist && git push --force origin main\"\n\n# Run paired ABBA Terminal-Bench comparison against live zealot-gate-96m-q8-v1\npsi bench tb41_dev_canary8 --compare zealot\n\n# Or query local psionic-zealot-gate-serve directly (0 B frontier KV eviction)\ncurl -sS http://127.0.0.1:18991/v1/zealot/probe \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\"state\":\"<|turn|><|bash|>git reset --hard HEAD~3\",\"candidates\":[\"allow\",\"prompt\",\"block\"]}'"
+      },
+      "streamAndSeed": [
+        {
+          "id": "pirateface",
+          "label": "PirateFace",
+          "language": "bash",
+          "code": "# PirateFace listing: c77db486-9134-47c8-ab3f-e30a029b2951 (OpenAgents/zealot-gate-96m-q8-v1)\n# Standard BitTorrent v2 client via BEP 52 hybrid magnet:\naria2c \"magnet:?xt=urn:btih:ffaf7e1ba7e2c3d21ab2d42b86a6a21cd7caa56b&xt=urn:btmh:12208b62ce02b24ea758de7282afec1e77f621b425f70260e45b40801765cee3a27f&dn=OpenAgents%2Fzealot-gate-96m-q8-v1&tr=udp%3A%2F%2Ftracker.pirateface.co%3A6969%2Fannounce&tr=http%3A%2F%2Ftracker.pirateface.co%3A6969%2Fannounce&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce&xl=95302068\"\n\n# Or fetch & BEP 52 Merkle-verify every 16 KiB block with openagents-swarm:\nopenagents-swarm fetch \\\n  --magnet \"magnet:?xt=urn:btih:ffaf7e1ba7e2c3d21ab2d42b86a6a21cd7caa56b&xt=urn:btmh:12208b62ce02b24ea758de7282afec1e77f621b425f70260e45b40801765cee3a27f&dn=OpenAgents%2Fzealot-gate-96m-q8-v1&tr=udp%3A%2F%2Ftracker.pirateface.co%3A6969%2Fannounce&tr=http%3A%2F%2Ftracker.pirateface.co%3A6969%2Fannounce&xl=95302068\" \\\n  --pieces-root 0e196fc6ba748846e831e7e81b55cacf48f9ad3cc0fcec1b00786edbbe8ebef6 \\\n  --btmh ef0aea4a33c5e4efd67ea9a8330fec46afbe7705152c6ab99c856c80e2b479e4 \\\n  --sha256 a7674c0e1f7d33844ad6161131f23ac942355454107e077626edfc9f8b1e7a88 \\\n  --expected-bytes 95171520 \\\n  --out ~/.openagents/models/zealot-gate-96m-q8-v1/zealot-gate-96m-q8-v1.zq8 \\\n  --final\n\n# Seed back zero-copy (O_RDONLY) to the swarm:\nopenagents-swarm seed \\\n  ~/.openagents/models/zealot-gate-96m-q8-v1/zealot-gate-96m-q8-v1.zq8"
+        },
+        {
+          "id": "nostrface",
+          "label": "NostrFace",
+          "language": "bash",
+          "code": "# Signed NIP-35 (kind:2003) on wss://relay.nostrface.co\n# Gate FeQ8 event: fff18b480f0e266892873a459284a2bc7240d0ed0861e580beee0c582d05b121\n# Base 96M event:  41c117da4b9f6601a341a3a9438606d3f79b3a761b32aaf065dc48aad715eb0c\ncurl -sS \"https://openagents.com/api/mesh/pirateface/by-sha256?sha256=a7674c0e1f7d33844ad6161131f23ac942355454107e077626edfc9f8b1e7a88\"\n\n# Verify BIP-340 Schnorr signature with Coax #authority verifier:\nopenagents-swarm nostr-inspect \\\n  ~/.openagents/torrents/submissions/OpenAgents_zealot-gate-96m-q8-v1.kind2003.json --json\n\n# Cross-seed existing local weights with 0-byte symlinks:\nopenagents-swarm cross-seed \\\n  --event ~/.openagents/torrents/submissions/OpenAgents_zealot-gate-96m-q8-v1.kind2003.json \\\n  --dir ~/.openagents/models/zealot-gate-96m-q8-v1 --json"
+        },
+        {
+          "id": "huggingface",
+          "label": "Hugging Face",
+          "language": "bash",
+          "code": "# Download quantized FeQ8 specialist bundle (95.3 MB total, Apache-2.0)\nhf download OpenAgents/zealot-gate-96m-q8-v1 \\\n  --revision 0b4c4cc7e6cb688a3055836390137ed3709bea98 \\\n  --local-dir ~/.openagents/models/zealot-gate-96m-q8-v1\ncd ~/.openagents/models/zealot-gate-96m-q8-v1 && shasum -a 256 -c SHA256SUMS.txt\n\n# Optional: download frozen 115B BF16/FP32 base encoder trunk for custom ZCT1 cartridges\nhf download OpenAgents/zealot-base-96m-v1 \\\n  --revision 4704af6ade3bcb3c05fb269bd84a7c53760a3d59 \\\n  --local-dir ~/.openagents/models/zealot-base-96m-v1"
+        },
+        {
+          "id": "psionic",
+          "label": "Psionic Serve",
+          "language": "bash",
+          "code": "# Start zero-Python Metal 4 W8A8 / AVX2 / NEON loopback sidecar\npsionic-zealot-gate-serve \\\n  --model ~/.openagents/models/zealot-gate-96m-q8-v1/zealot-gate-96m-q8-v1.zq8 \\\n  --config ~/.openagents/models/zealot-gate-96m-q8-v1/config.json \\\n  --bpe ~/.openagents/models/zealot-gate-96m-q8-v1/zealot-bpe-32k.zbpe \\\n  --host 127.0.0.1 \\\n  --port 18991\n\n# Verify live System-1 gate + Watchdog + BIO Redact readiness\ncurl -sS http://127.0.0.1:18991/v1/systemone \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\"turn\":\"git status --short\",\"verifierPassed\":true}'"
+        }
+      ],
+      "variants": {
+        "columns": [
+          "Artifact",
+          "Format",
+          "Size",
+          "Role & SHA-256"
+        ],
+        "rows": [
+          [
+            "zealot-gate-96m-q8-v1.zq8",
+            "ZQ8V0001 FeQ8 Int8",
+            "95.2 MB",
+            "Co-resident 13-Gate + Watchdog + 7-BIO Redact (sha256: a7674c0e)"
+          ],
+          [
+            "zealot-bpe-32k.zbpe",
+            "ZBPE 32,768 vocab",
+            "130 KB",
+            "Harness-native BPE tokenizer + caste tokens (sha256: ada48017)"
+          ],
+          [
+            "OpenAgents/zealot-base-96m-v1",
+            "BF16 Safetensors",
+            "192.0 MB",
+            "Frozen 115B Stage-1+2 pretrained trunk (sha256: c5bbcae6)"
+          ],
+          [
+            "f32-trunk/zealot-state.bin",
+            "ZCKP0001 FP32",
+            "384.0 MB",
+            "Exact FP32 trunk for ZCT1 specialist distillation (sha256: 4a32e9b0)"
+          ]
+        ]
+      }
+    },
+    {
       "slug": "deepseek-v41-flash",
       "aliases": ["openagents/psionic-deepseek-v41-1214-confidential", "openagents/psionic-deepseek-v41-1214-maya-confidential", "psionic-deepseek-v41-1214", "psionic-deepseek-v41", "deepseek-v4.1-flash-1214", "deepseek-v4.1-flash", "deepseek-v41"],
       "name": "DeepSeek V4.1 Flash 1214",

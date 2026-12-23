@@ -233,6 +233,8 @@ describe("Public /docs & Discovery Fail-Closed Truth Contract (#14701)", () => {
       "/pricing",
       "/models",
       "/models/pq4a",
+      "/models/zealot",
+      "/openagents/psionic-zealot",
       "/teams",
       "/activate",
       "/ask",

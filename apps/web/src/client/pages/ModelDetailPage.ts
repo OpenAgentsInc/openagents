@@ -19,6 +19,12 @@ import {
   renderLayerSurgeryDiagram,
   renderLeaderboardTable
 } from "./psionicQwen4Visuals.ts"
+import {
+  renderZealotArchitectureDiagram,
+  renderZealotBenchmarkChart,
+  renderZealotRungTable,
+  zealotGateCard
+} from "./zealotGateVisuals.ts"
 
 type ModelEntry = (typeof modelsContent.models)[number]
 
@@ -37,11 +43,21 @@ interface ModelSwarmMetadata {
   readonly fileName: string
   readonly sizeLabel: string
   readonly playgroundHref: string
+  readonly primaryActionLabel?: string | undefined
   readonly seedHref: string
 }
 
 interface ModelCheckpointMetadata {
   readonly name: string
+  readonly headingLabel?: string | undefined
+  readonly artifactLabel?: string | undefined
+  readonly shaLabel?: string | undefined
+  readonly archiveShaLabel?: string | undefined
+  readonly layersLabel?: string | undefined
+  readonly nullspaceLabel?: string | undefined
+  readonly downloadLabel?: string | undefined
+  readonly seedLabel?: string | undefined
+  readonly reportLabel?: string | undefined
   readonly downloadUrl: string
   readonly reportUrl: string
   readonly repoUrl: string
@@ -330,6 +346,7 @@ export const ModelDetailPage = Html.component({
     const benchmarks = "benchmarks" in entry ? entry.benchmarks : null
     const checkpoint = getCheckpointMetadata(entry)
     const isPq4a = entry.slug === "pq4a"
+    const isZealot = entry.slug === "zealot"
     const swarm = getSwarmMetadata(entry)
     const streamAndSeedGuides = getStreamAndSeedGuides(entry)
     const activeGuide =
@@ -380,7 +397,7 @@ export const ModelDetailPage = Html.component({
                         }),
                         h.h2
                           .class("oa-models-section-heading m-0")
-                          .children(modelsContent.ui.checkpointHeading)
+                          .children(checkpoint.headingLabel ?? modelsContent.ui.checkpointHeading)
                       ),
                       h.code
                         .class("oa-models-code-pill")
@@ -391,7 +408,9 @@ export const ModelDetailPage = Html.component({
                       h.div.key("ckpt-artifact").class("oa-models-spec-row").children(
                         h.dt
                           .class("oa-models-spec-label")
-                          .children(modelsContent.ui.checkpointArtifactLabel),
+                          .children(
+                            checkpoint.artifactLabel ?? modelsContent.ui.checkpointArtifactLabel
+                          ),
                         h.dd
                           .class("oa-models-spec-value flex flex-wrap items-center gap-2")
                           .children(
@@ -404,7 +423,7 @@ export const ModelDetailPage = Html.component({
                       h.div.key("ckpt-adapter-sha").class("oa-models-spec-row").children(
                         h.dt
                           .class("oa-models-spec-label")
-                          .children(modelsContent.ui.checkpointShaLabel),
+                          .children(checkpoint.shaLabel ?? modelsContent.ui.checkpointShaLabel),
                         h.dd
                           .class("oa-models-spec-value flex flex-wrap items-center gap-2")
                           .children(
@@ -423,7 +442,7 @@ export const ModelDetailPage = Html.component({
                                 copiedLabel: modelsContent.ui.swarmCopiedLabel,
                                 size: "sm",
                                 variant: "outline",
-                                ariaLabel: "Copy adapter SHA-256",
+                                ariaLabel: "Copy checkpoint SHA-256",
                                 testId: "model-copy-checkpoint-sha"
                               }
                             })
@@ -432,7 +451,9 @@ export const ModelDetailPage = Html.component({
                       h.div.key("ckpt-archive-sha").class("oa-models-spec-row").children(
                         h.dt
                           .class("oa-models-spec-label")
-                          .children(modelsContent.ui.checkpointArchiveShaLabel),
+                          .children(
+                            checkpoint.archiveShaLabel ?? modelsContent.ui.checkpointArchiveShaLabel
+                          ),
                         h.dd
                           .class("oa-models-spec-value flex flex-wrap items-center gap-2")
                           .children(
@@ -451,7 +472,7 @@ export const ModelDetailPage = Html.component({
                                 copiedLabel: modelsContent.ui.swarmCopiedLabel,
                                 size: "sm",
                                 variant: "outline",
-                                ariaLabel: "Copy archive SHA-256",
+                                ariaLabel: "Copy secondary SHA-256",
                                 testId: "model-copy-archive-sha"
                               }
                             })
@@ -460,13 +481,17 @@ export const ModelDetailPage = Html.component({
                       h.div.key("ckpt-layers").class("oa-models-spec-row").children(
                         h.dt
                           .class("oa-models-spec-label")
-                          .children(modelsContent.ui.checkpointLayersLabel),
+                          .children(
+                            checkpoint.layersLabel ?? modelsContent.ui.checkpointLayersLabel
+                          ),
                         h.dd.class("oa-models-spec-value").children(checkpoint.layers)
                       ),
                       h.div.key("ckpt-nullspace").class("oa-models-spec-row").children(
                         h.dt
                           .class("oa-models-spec-label")
-                          .children(modelsContent.ui.checkpointNullspaceLabel),
+                          .children(
+                            checkpoint.nullspaceLabel ?? modelsContent.ui.checkpointNullspaceLabel
+                          ),
                         h.dd.class("oa-models-spec-value").children(checkpoint.nullspace)
                       ),
                       checkpoint.btmh !== undefined && checkpoint.magnet !== undefined
@@ -509,7 +534,9 @@ export const ModelDetailPage = Html.component({
                           rel: "noopener noreferrer",
                           "data-testid": "model-checkpoint-download"
                         })
-                        .children(modelsContent.ui.checkpointDownloadLabel),
+                        .children(
+                          checkpoint.downloadLabel ?? modelsContent.ui.checkpointDownloadLabel
+                        ),
                       checkpoint.seedHref !== undefined
                         ? h.a
                             .class("oa-landing-btn-secondary")
@@ -518,7 +545,7 @@ export const ModelDetailPage = Html.component({
                               "data-native-nav": "true",
                               "data-testid": "model-checkpoint-seed"
                             })
-                            .children(modelsContent.ui.checkpointSeedLabel)
+                            .children(checkpoint.seedLabel ?? modelsContent.ui.checkpointSeedLabel)
                         : null,
                       h.a
                         .class("oa-landing-btn-secondary")
@@ -528,7 +555,9 @@ export const ModelDetailPage = Html.component({
                           rel: "noopener noreferrer",
                           "data-testid": "model-checkpoint-report"
                         })
-                        .children(modelsContent.ui.checkpointReportLabel),
+                        .children(
+                          checkpoint.reportLabel ?? modelsContent.ui.checkpointReportLabel
+                        ),
                       h.a
                         .class("oa-dl-meta-link")
                         .attrs({
@@ -578,6 +607,43 @@ export const ModelDetailPage = Html.component({
                       )
                   )
               : null,
+            isZealot
+              ? h.section
+                  .class("oa-models-section")
+                  .attrs({ "data-testid": "zealot-architecture-section" })
+                  .children(
+                    h.h2
+                      .class("oa-models-section-heading")
+                      .children(zealotGateCard.architectureHeading),
+                    h.p
+                      .class("oa-models-detail-body")
+                      .attrs({ style: "margin: 0 0 24px" })
+                      .children(zealotGateCard.architectureIntro),
+                    h.div
+                      .attrs({ style: "max-width: 720px; margin-bottom: 28px" })
+                      .children(
+                        BlogFigure(h, {
+                          testId: "zealot-architecture-diagram",
+                          children: renderZealotArchitectureDiagram(h)
+                        })
+                      ),
+                    h.ul
+                      .attrs({
+                        style:
+                          "display: flex; flex-direction: column; gap: 14px; max-width: 720px; margin: 0; padding-left: 20px; color: var(--oa-ink-body); font-size: 14px; line-height: 22px"
+                      })
+                      .children(
+                        ...zealotGateCard.bullets.map((item, idx) =>
+                          h.li.key(`zealot-b-${idx}`).children(
+                            h.strong
+                              .attrs({ style: "color: var(--oa-ink-primary); font-weight: 500" })
+                              .children(`${item.lead} `),
+                            item.body
+                          )
+                        )
+                      )
+                  )
+              : null,
             benchmarks !== null
               ? h.section
                   .class("oa-models-section")
@@ -599,6 +665,23 @@ export const ModelDetailPage = Html.component({
                                 caption: psionicQwen4Post.benchmarkChart.caption,
                                 testId: "pq4a-benchmarks-chart",
                                 children: renderBenchmarkChart(h)
+                              })
+                            )
+                        )
+                      : null,
+                    isZealot
+                      ? h.div.children(
+                          h.p
+                            .class("oa-models-detail-body")
+                            .attrs({ style: "margin: 0 0 24px" })
+                            .children(zealotGateCard.benchmarksIntro),
+                          h.div
+                            .attrs({ style: "max-width: 720px; margin-bottom: 28px" })
+                            .children(
+                              BlogFigure(h, {
+                                caption: zealotGateCard.benchmarkChart.caption,
+                                testId: "zealot-benchmarks-chart",
+                                children: renderZealotBenchmarkChart(h)
                               })
                             )
                         )
@@ -655,6 +738,21 @@ export const ModelDetailPage = Html.component({
                       .attrs({ style: "margin: 0 0 20px" })
                       .children(psionicQwen4Post.leaderboardIntro),
                     renderLeaderboardTable(h, "pq4a-benchmarks-table")
+                  )
+              : null,
+            isZealot
+              ? h.section
+                  .class("oa-models-section")
+                  .attrs({ "data-testid": "zealot-rungs-section" })
+                  .children(
+                    h.h2
+                      .class("oa-models-section-heading")
+                      .children(zealotGateCard.rungsHeading),
+                    h.p
+                      .class("oa-models-detail-body")
+                      .attrs({ style: "margin: 0 0 20px" })
+                      .children(zealotGateCard.rungsIntro),
+                    renderZealotRungTable(h, "zealot-rungs-table")
                   )
               : null,
             swarm !== null && resolvedBtmh !== null
@@ -751,7 +849,9 @@ export const ModelDetailPage = Html.component({
                           href: swarm.playgroundHref,
                           "data-testid": "model-swarm-playground-cta"
                         })
-                        .children(modelsContent.ui.tryPlaygroundLabel),
+                        .children(
+                          swarm.primaryActionLabel ?? modelsContent.ui.tryPlaygroundLabel
+                        ),
                       h.a
                         .class("oa-landing-btn-secondary")
                         .attrs({

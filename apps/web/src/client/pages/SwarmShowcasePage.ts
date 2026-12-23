@@ -907,10 +907,19 @@ export const SwarmShowcasePage = Html.component({
                                   .class("oa-landing-btn-secondary")
                                   .attrs({
                                     href: entry.playgroundHref,
-                                    "aria-label": `Try ${entry.name} in Playground`,
+                                    "aria-label":
+                                      "primaryActionLabel" in entry &&
+                                      typeof entry.primaryActionLabel === "string"
+                                        ? `${entry.primaryActionLabel}: ${entry.name}`
+                                        : `Try ${entry.name} in Playground`,
                                     "data-testid": `swarm-try-playground-${entry.id}`
                                   })
-                                  .children(swarmContent.catalog.tryPlaygroundLabel),
+                                  .children(
+                                    "primaryActionLabel" in entry &&
+                                      typeof entry.primaryActionLabel === "string"
+                                      ? entry.primaryActionLabel
+                                      : swarmContent.catalog.tryPlaygroundLabel
+                                  ),
                                 h.a
                                   .class("oa-landing-btn-secondary")
                                   .attrs({
