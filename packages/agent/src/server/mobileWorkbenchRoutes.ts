@@ -18,6 +18,7 @@ import { computeSimpleEngineFileDiff } from "../psionic-engine/turnLoopToolExecu
 import type { ApprovalRequestSnapshot, SessionLogEntry } from "../protocol/events.ts"
 import type { SessionSummaryInfo } from "../protocol/session.ts"
 import type { ExternalHarnessCatalog } from "./externalHarnessCatalog.ts"
+import { handleAuthenticatedMobileUploadRoutesEffect } from "./mobileAttachmentUpload.ts"
 import { handleAuthenticatedMobileWorkspaceRoutesEffect } from "./mobileWorkspaceRoutes.ts"
 import { SessionHost } from "./sessionHost.ts"
 import type { SessionHostShape } from "./sessionTypes.ts"
@@ -36,6 +37,8 @@ export interface SessionDiffResponse {
 
 export interface MobileWorkbenchRoutesOptions {
   readonly corsHeaders: Readonly<Record<string, string>>
+  readonly masterSecret?: string | undefined
+  readonly uploadsRoot?: string | undefined
   readonly catalog?: ExternalHarnessCatalog | undefined
   readonly defaultDirectory?: string | undefined
   readonly allowedWorkspaceRoots?: ReadonlyArray<string> | undefined
@@ -572,6 +575,15 @@ export const handleAuthenticatedMobileWorkbenchRoutesEffect = (
         status: 200,
         headers: { "cache-control": "no-store", ...cors }
       })
+    }
+
+    const uploadRes = yield* handleAuthenticatedMobileUploadRoutesEffect({
+      corsHeaders: cors,
+      masterSecret: options.masterSecret,
+      uploadsRoot: options.uploadsRoot
+    })
+    if (uploadRes !== null) {
+      return uploadRes
     }
 
     const workspaceRes = yield* handleAuthenticatedMobileWorkspaceRoutesEffect({

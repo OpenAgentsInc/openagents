@@ -12,6 +12,9 @@ import {
   type MobileOtaApplyResult,
   type MobileOtaStageResult,
   type MobileOtaStatus,
+  type MobilePendingShareItem,
+  type MobilePickedAttachment,
+  type MobileAttachmentSourceKind,
   type MobileSseFrameEvent,
   type PairedHostSummary,
   type PendingPairPreview,
@@ -19,6 +22,7 @@ import {
   PSIONIC_MOBILE_PMU1_SCHEMA_V1,
   PSIONIC_MOBILE_RPC_METHODS
 } from "@openagentsinc/shared/mobile-bridge.ts"
+import { normalizeBrowserPickedFile } from "./attachmentHelpers.ts"
 
 export {
   PSIONIC_MOBILE_BRIDGE_SCHEMA_V1,
@@ -28,6 +32,7 @@ export {
   type CandidateRouteUrl,
   type DoctorCheckProbe,
   type HostDoctorReport,
+  type MobileAttachmentSourceKind,
   type MobileBridgeRpcMethod,
   type MobileBridgeRpcParams,
   type MobileBridgeRpcResult,
@@ -37,6 +42,8 @@ export {
   type MobileOtaApplyResult,
   type MobileOtaStageResult,
   type MobileOtaStatus,
+  type MobilePendingShareItem,
+  type MobilePickedAttachment,
   type MobileSseFrameEvent,
   type PairedHostSummary,
   type PendingPairPreview
@@ -55,6 +62,7 @@ interface PsionicMobileWindow extends Window {
   __psionicMobileSseFrame?: (payload: MobileSseFrameEvent) => void
   __psionicMobileNetworkChanged?: (payload: MobileNetworkChangeEvent) => void
   __psionicMobileOpenPairUri?: (payload: { readonly uri?: string }) => void
+  __psionicMobilePendingShare?: () => void
   webkit?: {
     readonly messageHandlers?: {
       readonly psionicMobile?: {
@@ -80,6 +88,31 @@ const pendingCalls = new Map<
 const sseListeners = new Set<(frame: MobileSseFrameEvent) => void>()
 const networkListeners = new Set<(event: MobileNetworkChangeEvent) => void>()
 const pairUriListeners = new Set<(uri: string) => void>()
+const pendingShareListeners = new Set<() => void>()
+
+let browserMockPickedAttachments: ReadonlyArray<MobilePickedAttachment> | undefined
+const browserPendingSharesQueue: Array<MobilePendingShareItem> = []
+const DEV_PENDING_SHARES_KEY = "oa_mobile_dev_pending_shares"
+
+export function setBrowserFallbackPickedAttachments(
+  items: ReadonlyArray<MobilePickedAttachment> | undefined
+): void {
+  browserMockPickedAttachments = items ? [...items] : undefined
+}
+
+export function stageBrowserFallbackPendingShare(item: MobilePendingShareItem): void {
+  browserPendingSharesQueue.push(item)
+  if (typeof localStorage !== "undefined") {
+    try {
+      const existingRaw = localStorage.getItem(DEV_PENDING_SHARES_KEY)
+      const existing = existingRaw ? (JSON.parse(existingRaw) as Array<MobilePendingShareItem>) : []
+      localStorage.setItem(DEV_PENDING_SHARES_KEY, JSON.stringify([...existing, item]))
+    } catch {
+      // Ignore ephemeral storage errors
+    }
+  }
+  for (const fn of pendingShareListeners) fn()
+}
 
 let nextCallCounter = 0
 let receiverInstalled = false
@@ -238,6 +271,9 @@ const ensureReceiverInstalled = (): void => {
     if (!uri) return
     for (const fn of pairUriListeners) fn(uri)
   }
+  w.__psionicMobilePendingShare = () => {
+    for (const fn of pendingShareListeners) fn()
+  }
   receiverInstalled = true
 }
 
@@ -266,6 +302,14 @@ export const subscribeIncomingPairUris = (listener: (uri: string) => void): (() 
   pairUriListeners.add(listener)
   return () => {
     pairUriListeners.delete(listener)
+  }
+}
+
+export const subscribePendingSharesAvailable = (listener: () => void): (() => void) => {
+  ensureReceiverInstalled()
+  pendingShareListeners.add(listener)
+  return () => {
+    pendingShareListeners.delete(listener)
   }
 }
 
@@ -368,7 +412,13 @@ const parseBridgeRpcResult = (raw: unknown): MobileBridgeRpcResult => {
     otaApply:
       typeof r["otaApply"] === "object" && r["otaApply"] !== null
         ? (r["otaApply"] as MobileOtaApplyResult)
-        : undefined
+        : undefined,
+    attachments: Array.isArray(r["attachments"])
+      ? (r["attachments"] as ReadonlyArray<MobilePickedAttachment>)
+      : undefined,
+    shares: Array.isArray(r["shares"])
+      ? (r["shares"] as ReadonlyArray<MobilePendingShareItem>)
+      : undefined
   }
 }
 
@@ -656,6 +706,72 @@ async function runBrowserBridgeFallback(
     }
     case "pair.scanQr":
       throw new Error("Camera QR scan requires native iOS or Android app")
+    case "media.pickAttachments": {
+      if (browserMockPickedAttachments !== undefined) {
+        const next = [...browserMockPickedAttachments]
+        browserMockPickedAttachments = undefined
+        return { attachments: next }
+      }
+      if (typeof document === "undefined") {
+        return { attachments: [] }
+      }
+      const maxItems = Math.max(1, Math.min(8, params.maxItems ?? 4))
+      return await new Promise<MobileBridgeRpcResult>((resolve) => {
+        const input = document.createElement("input")
+        input.type = "file"
+        input.multiple = params.source !== "camera" && maxItems > 1
+        if (params.source === "camera") {
+          input.accept = "image/*"
+          input.setAttribute("capture", "environment")
+        } else if (params.source === "library") {
+          input.accept = "image/png,image/jpeg,image/webp,image/gif"
+        } else {
+          input.accept =
+            "image/png,image/jpeg,image/webp,image/gif,application/pdf,text/plain,text/markdown,text/csv,application/json"
+        }
+        let settled = false
+        const finish = (attachments: ReadonlyArray<MobilePickedAttachment>) => {
+          if (settled) return
+          settled = true
+          resolve({ attachments })
+        }
+        input.addEventListener("change", () => {
+          void (async () => {
+            const files = Array.from(input.files ?? []).slice(0, maxItems)
+            const out: Array<MobilePickedAttachment> = []
+            for (const [idx, f] of files.entries()) {
+              out.push(await normalizeBrowserPickedFile(f, `att_${Date.now()}_${idx}`))
+            }
+            finish(out)
+          })().catch(() => finish([]))
+        })
+        input.addEventListener("cancel", () => finish([]))
+        input.click()
+      })
+    }
+    case "share.drainPending": {
+      const drained: Array<MobilePendingShareItem> = [...browserPendingSharesQueue]
+      browserPendingSharesQueue.length = 0
+      if (typeof localStorage !== "undefined") {
+        try {
+          const raw = localStorage.getItem(DEV_PENDING_SHARES_KEY)
+          if (raw) {
+            localStorage.removeItem(DEV_PENDING_SHARES_KEY)
+            const parsed = JSON.parse(raw) as unknown
+            if (Array.isArray(parsed)) {
+              for (const item of parsed as Array<MobilePendingShareItem>) {
+                if (!drained.some((d) => d.shareId === item.shareId)) {
+                  drained.push(item)
+                }
+              }
+            }
+          }
+        } catch {
+          // Ignore malformed dev queue
+        }
+      }
+      return { shares: drained }
+    }
     case "search.fuzzyRank": {
       const candidates = Array.isArray(params.candidates) ? params.candidates : []
       const query = typeof params.query === "string" ? params.query : ""
@@ -847,7 +963,7 @@ export const invokeMobileBridgeRpc = (
   const w = window as PsionicMobileWindow
   const id = `pmc-${++nextCallCounter}`
   const timeoutMs =
-    method === "pair.scanQr"
+    method === "pair.scanQr" || method === "media.pickAttachments"
       ? 120_000
       : method === "hosts.race" || method === "hosts.diagnose" || method === "hosts.redeemPair"
         ? 15_000

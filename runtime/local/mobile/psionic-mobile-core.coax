@@ -51,8 +51,10 @@ pmc_admit_rpc :: (method: string) -> bool #export_c #effects(reads, traps) {
     || method == "hosts.remove"
     || method == "hosts.race"
     || method == "hosts.diagnose"
+    || method == "media.pickAttachments"
     || method == "pair.scanQr"
     || method == "search.fuzzyRank"
+    || method == "share.drainPending"
     || method == "transport.request"
     || method == "transport.openSse"
     || method == "transport.closeSse"
@@ -238,8 +240,10 @@ pmc_fuzzy_score :: (candidate: string, query: string) -> int #export_c #effects(
   #assert pmc_admit_rpc("hosts.remove");
   #assert pmc_admit_rpc("hosts.race");
   #assert pmc_admit_rpc("hosts.diagnose");
+  #assert pmc_admit_rpc("media.pickAttachments");
   #assert pmc_admit_rpc("pair.scanQr");
   #assert pmc_admit_rpc("search.fuzzyRank");
+  #assert pmc_admit_rpc("share.drainPending");
   #assert pmc_admit_rpc("transport.request");
   #assert pmc_admit_rpc("transport.openSse");
   #assert pmc_admit_rpc("transport.closeSse");

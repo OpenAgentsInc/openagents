@@ -9,6 +9,7 @@
 import http from "node:http"
 import type net from "node:net"
 import { DEFAULT_MAX_REQUEST_BODY_BYTES } from "./serverProcess.ts"
+import { resolveMaxRequestBodyBytes } from "./mobileAttachmentUpload.ts"
 import { getMobileCorsHeaders } from "./mobilePairingRoutes.ts"
 
 export interface StartedPairedGateway {
@@ -77,12 +78,17 @@ export async function startPairedNetworkGateway(options: {
 
       let bodyBytes: Uint8Array | undefined
       if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
+        const maxBodyBytes = resolveMaxRequestBodyBytes(
+          method,
+          rawUrl,
+          DEFAULT_MAX_REQUEST_BODY_BYTES
+        )
         const chunks: Array<Buffer> = []
         let total = 0
         for await (const chunk of req) {
           const buf = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : (chunk as Buffer)
           total += buf.byteLength
-          if (total > DEFAULT_MAX_REQUEST_BODY_BYTES) {
+          if (total > maxBodyBytes) {
             res.writeHead(413, { "content-type": "application/json" })
             res.end(JSON.stringify({ _tag: "InvalidRequestError", message: "Payload too large" }))
             return

@@ -12,8 +12,10 @@ export const PSIONIC_MOBILE_RPC_METHODS = [
   "hosts.remove",
   "hosts.race",
   "hosts.diagnose",
+  "media.pickAttachments",
   "pair.scanQr",
   "search.fuzzyRank",
+  "share.drainPending",
   "transport.request",
   "transport.openSse",
   "transport.closeSse",
@@ -138,6 +140,31 @@ export interface MobileOtaApplyResult {
   readonly status: MobileOtaStatus
 }
 
+export type MobileAttachmentSourceKind = "library" | "camera" | "files"
+
+export interface MobilePickedAttachment {
+  readonly id: string
+  readonly fileName: string
+  readonly mediaType: string
+  readonly base64Data: string
+  readonly byteLength: number
+  readonly width?: number | undefined
+  readonly height?: number | undefined
+  readonly exifStripped?: boolean | undefined
+}
+
+export interface MobilePendingShareItem {
+  readonly shareId: string
+  readonly hostId: string
+  readonly sessionId: string
+  readonly clientMessageId: string
+  readonly isNewSession: boolean
+  readonly sessionTitle?: string | undefined
+  readonly prompt: string
+  readonly attachments: ReadonlyArray<MobilePickedAttachment>
+  readonly createdAtMs: number
+}
+
 export interface MobileBridgeRpcParams {
   readonly ts?: number | undefined
   readonly seq?: number | undefined
@@ -159,6 +186,8 @@ export interface MobileBridgeRpcParams {
   readonly turnActive?: boolean | undefined
   readonly approvalPending?: boolean | undefined
   readonly hasUnsentDraft?: boolean | undefined
+  readonly source?: MobileAttachmentSourceKind | undefined
+  readonly maxItems?: number | undefined
 }
 
 export interface MobileBridgeRpcResult {
@@ -177,4 +206,6 @@ export interface MobileBridgeRpcResult {
   readonly ota?: MobileOtaStatus | undefined
   readonly otaStage?: MobileOtaStageResult | undefined
   readonly otaApply?: MobileOtaApplyResult | undefined
+  readonly attachments?: ReadonlyArray<MobilePickedAttachment> | undefined
+  readonly shares?: ReadonlyArray<MobilePendingShareItem> | undefined
 }

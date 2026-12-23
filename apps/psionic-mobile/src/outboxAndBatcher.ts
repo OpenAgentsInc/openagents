@@ -1,4 +1,7 @@
-import type { MobileSseFrameEvent } from "@openagentsinc/shared/mobile-bridge.ts"
+import type {
+  MobilePickedAttachment,
+  MobileSseFrameEvent
+} from "@openagentsinc/shared/mobile-bridge.ts"
 
 let monotonicCounter = 0
 
@@ -30,12 +33,34 @@ export function computeEqualJitterDelayMs(
   return half + Math.floor(clampedRand * half)
 }
 
+export interface UploadedOutboxAttachment {
+  readonly kind: "image" | "file"
+  readonly sha256: string
+  readonly fileName: string
+  readonly mediaType: string
+  readonly byteLength: number
+  readonly storedPath: string
+  readonly previewUrl: string
+  readonly image?: {
+    readonly mediaType: "image/png" | "image/jpeg" | "image/gif" | "image/webp"
+    readonly base64Data: string
+    readonly sourcePath?: string | undefined
+    readonly width?: number | undefined
+    readonly height?: number | undefined
+  } | undefined
+}
+
 export interface OutboxPromptItem {
   readonly clientMessageId: string
   readonly hostId: string
   readonly sessionId: string
   readonly prompt: string
+  readonly attachments: ReadonlyArray<MobilePickedAttachment>
+  readonly isNewSession?: boolean | undefined
+  readonly sessionTitle?: string | undefined
   readonly enqueuedAtMs: number
+  sessionEnsured?: boolean | undefined
+  uploadedById: Record<string, UploadedOutboxAttachment>
   activeElapsedMs: number
   attempts: number
   lastTickMs: number
@@ -60,13 +85,16 @@ export class PromptOutboxQueue {
 
   private readonly sendFn: (item: OutboxPromptItem) => Promise<boolean>
   private readonly onStateChange: (() => void) | undefined
+  private readonly onDelivered: ((item: OutboxPromptItem) => void) | undefined
 
   constructor(
     sendFn: (item: OutboxPromptItem) => Promise<boolean>,
-    onStateChange?: () => void
+    onStateChange?: () => void,
+    onDelivered?: (item: OutboxPromptItem) => void
   ) {
     this.sendFn = sendFn
     this.onStateChange = onStateChange
+    this.onDelivered = onDelivered
   }
 
   setHidden(isHidden: boolean, nowMs: number = Date.now()): void {
@@ -91,6 +119,9 @@ export class PromptOutboxQueue {
     readonly hostId: string
     readonly sessionId: string
     readonly prompt: string
+    readonly attachments?: ReadonlyArray<MobilePickedAttachment> | undefined
+    readonly isNewSession?: boolean | undefined
+    readonly sessionTitle?: string | undefined
     readonly nowMs?: number | undefined
   }): OutboxPromptItem {
     const nowMs = input.nowMs ?? Date.now()
@@ -102,7 +133,11 @@ export class PromptOutboxQueue {
       hostId: input.hostId,
       sessionId: input.sessionId,
       prompt: input.prompt,
+      attachments: input.attachments ? [...input.attachments] : [],
+      ...(input.isNewSession ? { isNewSession: true } : {}),
+      ...(input.sessionTitle ? { sessionTitle: input.sessionTitle } : {}),
       enqueuedAtMs: nowMs,
+      uploadedById: {},
       activeElapsedMs: 0,
       attempts: 0,
       lastTickMs: nowMs,
@@ -167,6 +202,7 @@ export class PromptOutboxQueue {
           const delivered = await this.sendFn(item)
           if (delivered) {
             this.items.delete(id)
+            this.onDelivered?.(item)
             this.onStateChange?.()
             continue
           }

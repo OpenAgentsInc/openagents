@@ -195,6 +195,10 @@ if [[ ! -d "$out/PsionicMobile.xcarchive/Products/Applications/PsionicMobile.app
   echo "Missing embedded NotificationExtension.appex in archive" >&2
   exit 1
 fi
+if grep -q "ShareExtension:" "$ios_dir/project.yml" && [[ ! -d "$out/PsionicMobile.xcarchive/Products/Applications/PsionicMobile.app/PlugIns/ShareExtension.appex" ]]; then
+  echo "Missing embedded ShareExtension.appex in archive" >&2
+  exit 1
+fi
 if find "$out/PsionicMobile.xcarchive/Products/Applications/PsionicMobile.app" -type f -name '*.wasm' | grep -q .; then
   echo "Forbidden .wasm artifact found in archive" >&2
   exit 1

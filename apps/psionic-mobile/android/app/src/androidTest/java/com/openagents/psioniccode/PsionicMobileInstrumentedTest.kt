@@ -1222,6 +1222,330 @@ class PsionicMobileInstrumentedTest {
         }
     }
 
+    @Test
+    fun attachmentUploadPsf1PreviewAndShareIntentSendLaterFlush() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val appCtx = ApplicationProvider.getApplicationContext<Context>()
+        PendingShareQueueStore.defaultQueueDir(appCtx).deleteRecursively()
+        MediaPickerFragment.testMockAttachmentsQueue = null
+
+        // Build a 1x1 PNG + synthetic EXIF-GPS JPEG
+        val onePxPng = java.util.Base64.getDecoder().decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+        )
+        val exifPayload = "Exif\u0000\u0000GPSLatitude=37.7749,GPSLongitude=-122.4194".toByteArray(Charsets.US_ASCII)
+        val exifLen = exifPayload.size + 2
+        val bos = java.io.ByteArrayOutputStream()
+        bos.write(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE1.toByte()))
+        bos.write(byteArrayOf(((exifLen shr 8) and 0xFF).toByte(), (exifLen and 0xFF).toByte()))
+        bos.write(exifPayload)
+        bos.write(byteArrayOf(0xFF.toByte(), 0xDA.toByte(), 0x00, 0x04, 0x11, 0x22, 0x33, 0xFF.toByte(), 0xD9.toByte()))
+        val normalizedMock = AttachmentMediaNormalizer.normalizeImageBytes(bos.toByteArray(), "IMG_ANDROID_GPS.jpg")!!
+        assertTrue(normalizedMock.exifStripped)
+        assertFalse(
+            String(java.util.Base64.getDecoder().decode(normalizedMock.base64Data), Charsets.ISO_8859_1)
+                .contains("GPSLatitude")
+        )
+
+        val uploadCount = AtomicInteger(0)
+        val visionPromptReceived = AtomicBoolean(false)
+        val visionImagesCount = AtomicInteger(0)
+        val shareOfflineMode = AtomicBoolean(false)
+        val sharedSessionIds = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val sharedPromptMsgIds = java.util.concurrent.CopyOnWriteArrayList<String>()
+
+        val attachServer = MockWebServer()
+        attachServer.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val rawPath = request.path ?: "/"
+                val pathOnly = rawPath.substringBefore('?')
+                val queryStr = rawPath.substringAfter('?', "")
+
+                if (shareOfflineMode.get() && pathOnly != "/api/pair/redeem") {
+                    return jsonResponse(503, JSONObject().put("message", "Temporary offline"))
+                }
+                if (pathOnly == "/api/health") {
+                    return jsonResponse(200, JSONObject().put("ok", true).put("id", "srv_att_and_1"))
+                }
+                if (pathOnly == "/api/pair/redeem" && request.method == "POST") {
+                    val base = attachServer.url("/").toString().trimEnd('/')
+                    return jsonResponse(
+                        200,
+                        JSONObject()
+                            .put("sessionToken", validToken)
+                            .put("deviceId", "dev_and_att_1")
+                            .put("serverId", "srv_att_and_1")
+                            .put("hostName", "Android Studio Host")
+                            .put("platform", "darwin")
+                            .put("version", "0.6.0")
+                            .put("expiresAt", "2028-01-01T00:00:00Z")
+                            .put(
+                                "candidateUrls",
+                                JSONArray().put(JSONObject().put("kind", "lan").put("url", base))
+                            )
+                    )
+                }
+                if (pathOnly == "/api/session" && request.method == "GET") {
+                    val arr = JSONArray().put(
+                        JSONObject()
+                            .put("id", "ses_vis_1")
+                            .put("title", "Vision upload thread")
+                            .put("status", "idle")
+                            .put("model", "google/gemini-4-carbon")
+                            .put("cwd", "/workspace")
+                            .put("updatedAt", "2026-12-23T08:00:00Z")
+                            .put("turns", 0)
+                            .put("latestSeq", 1)
+                            .put("pendingApprovals", JSONArray())
+                    )
+                    return jsonResponse(200, JSONObject().put("sessions", arr))
+                }
+                if (pathOnly == "/api/catalog/session") {
+                    return jsonResponse(200, JSONObject().put("sessions", JSONArray()))
+                }
+                if (pathOnly == "/api/session/ses_vis_1" && request.method == "GET") {
+                    return jsonResponse(
+                        200,
+                        JSONObject()
+                            .put("id", "ses_vis_1")
+                            .put("title", "Vision upload thread")
+                            .put("status", "idle")
+                            .put("pendingApprovals", JSONArray())
+                    )
+                }
+                if (pathOnly == "/api/session/ses_vis_1/diff") {
+                    return jsonResponse(200, JSONObject().put("sessionID", "ses_vis_1").put("diffs", JSONArray()))
+                }
+                if (pathOnly == "/api/session/ses_vis_1/upload" && request.method == "GET") {
+                    return jsonResponse(200, JSONObject().put("sessionID", "ses_vis_1").put("uploads", JSONArray()))
+                }
+                if (pathOnly == "/api/session/ses_vis_1/upload" && request.method == "POST") {
+                    val bodyObj = JSONObject(request.body.readUtf8())
+                    uploadCount.incrementAndGet()
+                    val previewUrl = "/api/session/ses_vis_1/file?ticket=psf1.and_img_1"
+                    val attObj = JSONObject()
+                        .put("kind", "image")
+                        .put("sha256", "sha_and_1")
+                        .put("fileName", bodyObj.optString("fileName", "IMG_ANDROID_GPS.jpg"))
+                        .put("mediaType", "image/png")
+                        .put("byteLength", onePxPng.size)
+                        .put("storedPath", "/tmp/uploads/ses_vis_1/sha_and_1.png")
+                        .put(
+                            "image",
+                            JSONObject()
+                                .put("mediaType", "image/png")
+                                .put("base64Data", java.util.Base64.getEncoder().encodeToString(onePxPng))
+                        )
+                    return jsonResponse(
+                        200,
+                        JSONObject()
+                            .put("ok", true)
+                            .put("sessionID", "ses_vis_1")
+                            .put("attachment", attObj)
+                            .put("previewUrl", previewUrl)
+                    )
+                }
+                if (pathOnly == "/api/session/ses_vis_1/file" && queryStr.contains("ticket=psf1.and_img_1")) {
+                    return MockResponse()
+                        .setResponseCode(200)
+                        .setHeader("Content-Type", "image/png")
+                        .setHeader("Access-Control-Allow-Origin", "*")
+                        .setBody(okio.Buffer().write(onePxPng))
+                }
+                if (pathOnly == "/api/session/ses_vis_1/prompt" && request.method == "POST") {
+                    val bodyObj = JSONObject(request.body.readUtf8())
+                    visionImagesCount.set(bodyObj.optJSONArray("images")?.length() ?: 0)
+                    visionPromptReceived.set(true)
+                    return jsonResponse(200, JSONObject().put("accepted", true))
+                }
+                if (pathOnly == "/api/session/ses_vis_1/log") {
+                    val follow = queryStr.contains("follow=true")
+                    if (!follow) return sseResponse(": heartbeat\n\n")
+                    val deadline = System.currentTimeMillis() + 8_000L
+                    while (!visionPromptReceived.get() && System.currentTimeMillis() < deadline) {
+                        Thread.sleep(40)
+                    }
+                    val sb = StringBuilder(": heartbeat\n\n")
+                    if (visionPromptReceived.get()) {
+                        sb.append(
+                            sseLine(
+                                2,
+                                "turn_start",
+                                JSONObject().put("seq", 2).put("type", "turn_start").put("turnNumber", 1).put("prompt", "Inspect attached image.")
+                            )
+                        )
+                        sb.append(
+                            sseLine(
+                                3,
+                                "turn_event",
+                                JSONObject()
+                                    .put("seq", 3)
+                                    .put("type", "turn_event")
+                                    .put("turnNumber", 1)
+                                    .put("event", JSONObject().put("_tag", "Done").put("turnId", "1").put("text", "Android diagram verified."))
+                            )
+                        )
+                        sb.append(sseLine(4, "turn_complete", JSONObject().put("seq", 4).put("type", "turn_complete").put("turnNumber", 1)))
+                    }
+                    return sseResponse(sb.toString())
+                }
+                if (pathOnly == "/api/session" && request.method == "POST") {
+                    val bodyObj = JSONObject(request.body.readUtf8())
+                    val sid = bodyObj.optString("sessionID", "ses_new")
+                    if (sharedSessionIds.contains(sid)) {
+                        return jsonResponse(400, JSONObject().put("message", "Session '$sid' already exists"))
+                    }
+                    sharedSessionIds.add(sid)
+                    return jsonResponse(200, JSONObject().put("id", sid))
+                }
+                if (pathOnly.startsWith("/api/session/ses_") && pathOnly.endsWith("/upload") && request.method == "POST") {
+                    val sid = pathOnly.removePrefix("/api/session/").removeSuffix("/upload")
+                    return jsonResponse(
+                        200,
+                        JSONObject()
+                            .put("ok", true)
+                            .put("sessionID", sid)
+                            .put(
+                                "attachment",
+                                JSONObject()
+                                    .put("kind", "image")
+                                    .put("sha256", "sha_share_1")
+                                    .put("fileName", "shared.png")
+                                    .put("mediaType", "image/png")
+                                    .put("byteLength", onePxPng.size)
+                                    .put("storedPath", "/tmp/uploads/$sid/sha_share_1.png")
+                            )
+                            .put("previewUrl", "/api/session/$sid/file?ticket=psf1.share_1")
+                    )
+                }
+                if (pathOnly.startsWith("/api/session/ses_") && pathOnly.endsWith("/prompt") && request.method == "POST") {
+                    val bodyObj = JSONObject(request.body.readUtf8())
+                    val msgId = bodyObj.optJSONObject("metadata")?.optString("clientMessageId").orEmpty()
+                    if (!sharedPromptMsgIds.contains(msgId)) {
+                        sharedPromptMsgIds.add(msgId)
+                    } else {
+                        sharedPromptMsgIds.add("DUP:$msgId")
+                    }
+                    return jsonResponse(200, JSONObject().put("accepted", true))
+                }
+
+                return jsonResponse(404, JSONObject().put("message", "Not found: $pathOnly"))
+            }
+        }
+        attachServer.start()
+
+        fun closeAct(act: MainActivity) {
+            act.runOnUiThread { act.finishAndRemoveTask() }
+            instrumentation.waitForIdleSync()
+            val dl = System.currentTimeMillis() + 5_000L
+            while (!act.isDestroyed && System.currentTimeMillis() < dl) {
+                Thread.sleep(40)
+            }
+        }
+
+        try {
+            val baseOrigin = attachServer.url("/").toString().trimEnd('/')
+            val pairUri = "psioniccode://pair?c=pspair_and_att_1&cc=CD5678&n=Android%20Studio%20Host&u=${URLEncoder.encode(baseOrigin, "UTF-8")}"
+
+            // 1. Pair, attach normalized EXIF-stripped image, send, and verify psf1.* inline thumbnail loads!
+            MediaPickerFragment.testMockAttachmentsQueue = listOf(normalizedMock)
+            val intent1 = Intent(appCtx, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                putExtra(MainActivity.EXTRA_CLEAR_KEYCHAIN_ON_BOOT, "1")
+                putExtra(MainActivity.EXTRA_CLEAR_OTA_ON_BOOT, "1")
+                putExtra(MainActivity.EXTRA_INITIAL_PAIR_URI, pairUri)
+            }
+            val act1 = instrumentation.startActivitySync(intent1) as MainActivity
+            try {
+                waitForJsTruthy(act1, "Pair confirm card", """Boolean(document.querySelector('[data-testid="confirm-pair-btn"]'))""")
+                tapDomElement(act1, """document.querySelector('[data-testid="confirm-pair-btn"]')""", "Pair host")
+                waitForJsTruthy(act1, "Vision thread row", """document.body.innerText.includes("Vision upload thread")""")
+                tapDomElement(act1, """document.querySelector('[data-testid="open-live-ses_vis_1"]')""", "Open Vision thread")
+
+                waitForJsTruthy(act1, "Attach button", """Boolean(document.querySelector('[data-testid="composer-attach-btn"]'))""")
+                tapDomElement(act1, """document.querySelector('[data-testid="composer-attach-btn"]')""", "Attach")
+                waitForJsTruthy(act1, "Attach source drawer", """Boolean(document.querySelector('[data-testid="attach-source-library"]'))""")
+                tapDomElement(act1, """document.querySelector('[data-testid="attach-source-library"]')""", "Photo library")
+
+                waitForJsTruthy(act1, "Attachment preview chip", """Boolean(document.querySelector('[data-testid="composer-attachment-chip-0"]'))""")
+                tapDomElement(act1, """document.querySelector('[data-testid="composer-send-btn"]')""", "Send attachment")
+
+                waitForJsTruthy(act1, "Assistant reply", """document.body.innerText.includes("Android diagram verified.")""")
+                waitForJsTruthy(
+                    act1,
+                    "Inline psf1.* thumbnail loaded",
+                    """(() => { const img = document.querySelector('[data-testid="transcript-psf1-thumb-0"]'); return Boolean(img && img.src.includes("ticket=psf1.and_img_1") && img.complete && img.naturalWidth > 0); })()"""
+                )
+                assertEquals(1, uploadCount.get())
+                assertEquals(1, visionImagesCount.get())
+            } finally {
+                closeAct(act1)
+            }
+
+            // 2. Launch with ACTION_SEND while host is offline (503) -> ShareIntentSheetDialog stages PendingShares ->
+            //    onFinished triggers share.drainPending into PromptOutboxQueue -> restore host -> 0-duplicate flush!
+            shareOfflineMode.set(true)
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                setClass(appCtx, MainActivity::class.java)
+                type = "image/png"
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                putExtra(Intent.EXTRA_TEXT, "Shared Android bug screenshot")
+                putExtra(MainActivity.EXTRA_TEST_SHARE_IMAGE_BYTES, onePxPng)
+                putExtra(MainActivity.EXTRA_TEST_SHARE_FILE_NAME, "shared.png")
+            }
+            val act2 = instrumentation.startActivitySync(shareIntent) as MainActivity
+            try {
+                // Wait for ShareIntentSheetDialog and click its native "Send" button
+                val dialogDeadline = System.currentTimeMillis() + 6_000L
+                var clickedShareSend = false
+                while (!clickedShareSend && System.currentTimeMillis() < dialogDeadline) {
+                    val latch = CountDownLatch(1)
+                    act2.runOnUiThread {
+                        val sheet = act2.supportFragmentManager.findFragmentByTag("psionic_share_sheet") as? ShareIntentSheetDialog
+                        val btn = sheet?.dialog?.window?.decorView?.findViewWithTag<android.widget.Button>("psionic_share_send_btn")
+                        if (btn != null && btn.isEnabled) {
+                            btn.performClick()
+                            clickedShareSend = true
+                        }
+                        latch.countDown()
+                    }
+                    latch.await(2, TimeUnit.SECONDS)
+                    if (!clickedShareSend) Thread.sleep(100)
+                }
+                assertTrue("Expected ShareIntentSheetDialog Send button click", clickedShareSend)
+
+                // Wait until offline fallback queues the shared item in WebView UI
+                waitForJsTruthy(
+                    act2,
+                    "Offline share queued in outbox",
+                    """document.body.innerText.includes("Queued shared item") || Boolean(document.querySelector('[data-testid="turn-outbox"]'))"""
+                )
+
+                // Restore host connectivity and fire online event so PromptOutboxQueue flushes!
+                shareOfflineMode.set(false)
+                evalJsSync(
+                    act2,
+                    """window.__PSIONIC_MOBILE_EVENT__ && window.__PSIONIC_MOBILE_EVENT__("network.changed", { networkType: "wifi", vpnActive: false })"""
+                )
+
+                val flushDeadline = System.currentTimeMillis() + 8_000L
+                while (sharedPromptMsgIds.isEmpty() && System.currentTimeMillis() < flushDeadline) {
+                    Thread.sleep(100)
+                }
+                assertEquals(1, sharedSessionIds.size)
+                assertEquals(1, sharedPromptMsgIds.size)
+                assertFalse("Must have 0 duplicate prompt turns: $sharedPromptMsgIds", sharedPromptMsgIds.any { it.startsWith("DUP:") })
+            } finally {
+                closeAct(act2)
+            }
+        } finally {
+            runCatching { attachServer.shutdown() }
+            runCatching { KeystoreHostVault.getInstance(appCtx).clearAll() }
+            PendingShareQueueStore.defaultQueueDir(appCtx).deleteRecursively()
+            MediaPickerFragment.testMockAttachmentsQueue = null
+        }
+    }
+
     private fun tapDomElement(activity: MainActivity, selectorJs: String, label: String) {
         val coordsRaw = evalJsSync(
             activity,

@@ -25,6 +25,7 @@ import {
   type PairingCandidateUrl
 } from "./pairingAuth.ts"
 import { SessionHost } from "./sessionHost.ts"
+import { confineSessionFileOrUploadPath } from "./mobileAttachmentUpload.ts"
 import { handleAuthenticatedMobileWorkbenchRoutesEffect } from "./mobileWorkbenchRoutes.ts"
 
 const MOBILE_ALLOWED_ORIGINS = new Set([
@@ -76,23 +77,6 @@ function resolveMimeType(filePath: string): string {
   }
 }
 
-function confinePathInsideRoot(rootDir: string, requestedPath: string): string | undefined {
-  if (!requestedPath || requestedPath.includes("\0")) return undefined
-  try {
-    const realRoot = fs.realpathSync(rootDir)
-    const candidate = path.resolve(realRoot, requestedPath)
-    const realTarget = fs.realpathSync(candidate)
-    if (realTarget !== realRoot && !realTarget.startsWith(`${realRoot}${path.sep}`)) {
-      return undefined
-    }
-    const st = fs.statSync(realTarget)
-    if (!st.isFile()) return undefined
-    return realTarget
-  } catch {
-    return undefined
-  }
-}
-
 export interface MobilePairingRouteConfig {
   readonly masterSecret: string | undefined
   readonly coordinator: HostPairingCoordinator
@@ -101,6 +85,7 @@ export interface MobilePairingRouteConfig {
   readonly defaultDirectory?: string | undefined
   readonly extraCandidateUrls?: ReadonlyArray<PairingCandidateUrl> | undefined
   readonly pairingStateDir?: string | undefined
+  readonly uploadsRoot?: string | undefined
 }
 
 export const handlePublicMobileRoutesEffect = (
@@ -231,7 +216,12 @@ export const handlePublicMobileRoutesEffect = (
           { status: 404, headers: cors }
         )
       }
-      const realPath = confinePathInsideRoot(sessionOpt.value.cwd, reqPath)
+      const realPath = confineSessionFileOrUploadPath(
+        sessionOpt.value.cwd,
+        sessionId,
+        reqPath,
+        cfg.uploadsRoot
+      )
       if (!realPath) {
         return HttpServerResponse.jsonUnsafe(
           { _tag: "InvalidRequestError", message: "Requested file is outside session workspace" },
@@ -511,7 +501,12 @@ export const handleAuthenticatedMobileRoutesEffect = (
           { status: 404, headers: cors }
         )
       }
-      const realPath = confinePathInsideRoot(sessionOpt.value.cwd, reqPath)
+      const realPath = confineSessionFileOrUploadPath(
+        sessionOpt.value.cwd,
+        sessionId,
+        reqPath,
+        cfg.uploadsRoot
+      )
       if (!realPath) {
         return HttpServerResponse.jsonUnsafe(
           { _tag: "InvalidRequestError", message: "Requested path is outside session workspace" },
@@ -620,6 +615,8 @@ export const handleAuthenticatedMobileRoutesEffect = (
 
     const workbenchRes = yield* handleAuthenticatedMobileWorkbenchRoutesEffect({
       corsHeaders: cors,
+      masterSecret: cfg.masterSecret,
+      uploadsRoot: cfg.uploadsRoot,
       catalog: cfg.catalog,
       defaultDirectory: cfg.defaultDirectory
     })

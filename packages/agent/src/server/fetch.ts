@@ -89,6 +89,7 @@ export interface ServerFetchOptions extends SessionHostOptions {
   readonly pairingStateDir?: string | undefined
   readonly pairingPort?: number | undefined
   readonly pairingCandidateUrls?: ReadonlyArray<PairingCandidateUrl> | undefined
+  readonly uploadsRoot?: string | undefined
   /** Optional local multi-harness catalog (`Claude Code`, `Codex`, `Antigravity`, etc.). */
   readonly externalCatalog?: ExternalHarnessCatalog | undefined
   readonly externalCatalogRoots?: ReadonlyArray<ExternalCatalogRoot> | undefined
@@ -553,7 +554,8 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
     defaultPort: options.pairingPort,
     defaultDirectory,
     extraCandidateUrls: options.pairingCandidateUrls,
-    pairingStateDir: options.pairingStateDir
+    pairingStateDir: options.pairingStateDir,
+    uploadsRoot: options.uploadsRoot
   }
   const scope = yield* Scope.Scope
   const memoMap = yield* Layer.makeMemoMap

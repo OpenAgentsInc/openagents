@@ -40,8 +40,10 @@ class PsionicMobileAndroidTest {
             "hosts.remove",
             "hosts.race",
             "hosts.diagnose",
+            "media.pickAttachments",
             "pair.scanQr",
             "search.fuzzyRank",
+            "share.drainPending",
             "transport.request",
             "transport.openSse",
             "transport.closeSse",
@@ -626,5 +628,83 @@ class PsionicMobileAndroidTest {
                 pathsNewlineSep = "assets/app.js\nindex.html"
             )
         )
+    }
+
+    @Test
+    fun exifGpsSegmentStrippingDownscaleAndPendingSharesDrain() {
+        val tmpDir = Files.createTempDirectory("pmc-share-queue-test").toFile()
+        try {
+            val exifPayload = "Exif\u0000\u0000GPSLatitude=37.7749,GPSLongitude=-122.4194".toByteArray(Charsets.US_ASCII)
+            val exifLen = exifPayload.size + 2
+            val jfifPayload = "JFIF\u0000\u0001\u0002".toByteArray(Charsets.US_ASCII)
+            val jfifLen = jfifPayload.size + 2
+            val bos = java.io.ByteArrayOutputStream()
+            bos.write(byteArrayOf(0xFF.toByte(), 0xD8.toByte()))
+            bos.write(byteArrayOf(0xFF.toByte(), 0xE0.toByte(), ((jfifLen shr 8) and 0xFF).toByte(), (jfifLen and 0xFF).toByte()))
+            bos.write(jfifPayload)
+            bos.write(byteArrayOf(0xFF.toByte(), 0xE1.toByte(), ((exifLen shr 8) and 0xFF).toByte(), (exifLen and 0xFF).toByte()))
+            bos.write(exifPayload)
+            bos.write(byteArrayOf(0xFF.toByte(), 0xDA.toByte(), 0x00, 0x04, 0x11, 0x22, 0x33, 0xFF.toByte(), 0xD9.toByte()))
+            val rawJpegWithGps = bos.toByteArray()
+            assertTrue(String(rawJpegWithGps, Charsets.ISO_8859_1).contains("GPSLatitude"))
+
+            val (strippedBytes, wasStripped) = AttachmentMediaNormalizer.stripJpegExifApp1Segments(rawJpegWithGps)
+            assertTrue(wasStripped)
+            val strippedLatin = String(strippedBytes, Charsets.ISO_8859_1)
+            assertFalse("EXIF GPS payload must be completely stripped", strippedLatin.contains("GPSLatitude"))
+            assertFalse("Exif header must be completely stripped", strippedLatin.contains("Exif\u0000\u0000"))
+            assertTrue("JFIF header and scanlines must remain intact", strippedLatin.contains("JFIF"))
+            assertEquals(0xFF, strippedBytes[0].toInt() and 0xFF)
+            assertEquals(0xD8, strippedBytes[1].toInt() and 0xFF)
+
+            val (scaledW, scaledH) = AttachmentMediaNormalizer.computeDownscaledDimensions(4032, 3024)
+            assertEquals(1568, scaledW)
+            assertEquals(1176, scaledH)
+
+            val normalized = AttachmentMediaNormalizer.normalizeImageBytes(rawJpegWithGps, "IMG_4032.JPG")
+            assertNotNull(normalized)
+            assertTrue(normalized!!.exifStripped)
+            assertFalse(
+                String(Base64.getDecoder().decode(normalized.base64Data), Charsets.ISO_8859_1)
+                    .contains("GPSLatitude")
+            )
+
+            val secretKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+            val vault = AesGcmFileVault(java.io.File(tmpDir, "vault.enc")) { secretKey }
+            val link = ServerLinkManager(vault = vault, context = null)
+            val queueDir = java.io.File(tmpDir, "pending_shares")
+            val sesId = PendingShareQueueStore.mintSortableId("ses", 1_700_000_000_000L)
+            val msgId = PendingShareQueueStore.mintSortableId("msg", 1_700_000_000_000L)
+            PendingShareQueueStore.stagePendingShare(
+                queueDir,
+                PendingShareRecord(
+                    shareId = "shr_$msgId",
+                    hostId = "srv_1",
+                    sessionId = sesId,
+                    clientMessageId = msgId,
+                    isNewSession = true,
+                    sessionTitle = "Offline share",
+                    prompt = "Fix layout bug",
+                    attachments = listOf(normalized),
+                    createdAtMs = 1_700_000_000_000L
+                )
+            )
+
+            val scripts = java.util.concurrent.CopyOnWriteArrayList<String>()
+            val bridge = MobileBridgeHost(
+                serverLink = link,
+                pendingSharesDir = queueDir,
+                customJsEvaluator = { scripts.add(it) }
+            )
+            bridge.postMessage("""{"id":"sh1","method":"share.drainPending","params":{}}""")
+            assertTrue(scripts.any { it.contains("\"id\":\"sh1\"") && it.contains(msgId) })
+
+            scripts.clear()
+            bridge.postMessage("""{"id":"sh2","method":"share.drainPending","params":{}}""")
+            assertTrue(scripts.any { it.contains("\"id\":\"sh2\"") && it.contains("\"shares\":[]") })
+            link.shutdown()
+        } finally {
+            tmpDir.deleteRecursively()
+        }
     }
 }

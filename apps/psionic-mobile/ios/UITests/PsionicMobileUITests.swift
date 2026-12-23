@@ -11,6 +11,7 @@ final class PsionicMobileUITests: XCTestCase {
 
         let app = XCUIApplication()
         app.launchEnvironment["PSIONIC_CLEAR_KEYCHAIN_ON_BOOT"] = "1"
+        app.launchEnvironment["PSIONIC_CLEAR_OTA_ON_BOOT"] = "1"
         app.launch()
 
         XCTAssertTrue(app.staticTexts["Psionic Code"].waitForExistence(timeout: 12))
@@ -49,6 +50,7 @@ final class PsionicMobileUITests: XCTestCase {
 
         let app = XCUIApplication()
         app.launchEnvironment["PSIONIC_CLEAR_KEYCHAIN_ON_BOOT"] = "1"
+        app.launchEnvironment["PSIONIC_CLEAR_OTA_ON_BOOT"] = "1"
         app.launchEnvironment["PSIONIC_INITIAL_PAIR_URI"] = pairUri
         app.launch()
 
@@ -244,6 +246,87 @@ final class PsionicMobileUITests: XCTestCase {
         app5.launch()
         XCTAssertTrue(app5.staticTexts["OTA Generation 2 Live"].waitForExistence(timeout: 5))
         app5.terminate()
+    }
+
+    @MainActor
+    func testAttachmentUploadPsf1PreviewAndOfflinePendingShareFlush() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let pairUri = env["PSIONIC_E2E_ATTACH_PAIR_URI"],
+              let mockImgPath = env["PSIONIC_SIM_MOCK_ATTACHMENT_PATH"],
+              let offlineShareJson = env["PSIONIC_E2E_OFFLINE_SHARE_JSON"],
+              !pairUri.isEmpty,
+              !mockImgPath.isEmpty,
+              !offlineShareJson.isEmpty
+        else {
+            throw XCTSkip("PSIONIC_E2E_ATTACH_PAIR_URI not set; skipping attachment & Share Extension E2E.")
+        }
+        let screenshotDir = env["PSIONIC_E2E_SHOT_DIR"]
+
+        // 1. Pair with live daemon, open session, attach GPS-tagged photo (stripped & <=1568px), upload & verify psf1.* thumbnail!
+        let app1 = XCUIApplication()
+        app1.launchEnvironment["PSIONIC_CLEAR_KEYCHAIN_ON_BOOT"] = "1"
+        app1.launchEnvironment["PSIONIC_CLEAR_OTA_ON_BOOT"] = "1"
+        app1.launchEnvironment["PSIONIC_INITIAL_PAIR_URI"] = pairUri
+        app1.launchEnvironment["PSIONIC_SIM_MOCK_ATTACHMENT_PATH"] = mockImgPath
+        app1.launch()
+
+        let confirmBtn = app1.buttons["Pair host"]
+        XCTAssertTrue(confirmBtn.waitForExistence(timeout: 8))
+        confirmBtn.tap()
+
+        XCTAssertTrue(app1.buttons["Inbox"].waitForExistence(timeout: 12))
+        let visionRow = app1.buttons.containing(
+            NSPredicate(format: "label CONTAINS 'Vision upload thread'")
+        ).firstMatch
+        XCTAssertTrue(visionRow.waitForExistence(timeout: 8))
+        visionRow.tap()
+
+        let attachBtn = app1.buttons["Attach"]
+        XCTAssertTrue(attachBtn.waitForExistence(timeout: 6))
+        attachBtn.tap()
+
+        let libRow = app1.buttons.containing(
+            NSPredicate(format: "label CONTAINS 'Photo library'")
+        ).firstMatch
+        XCTAssertTrue(libRow.waitForExistence(timeout: 6))
+        saveShotIfRequested(dir: screenshotDir, name: "07-attach-source-sheet.png")
+        libRow.tap()
+
+        let chipLabel = app1.descendants(matching: .any).containing(
+            NSPredicate(format: "label CONTAINS 'IMG_SIM_GPS.jpg'")
+        ).firstMatch
+        XCTAssertTrue(chipLabel.waitForExistence(timeout: 6))
+        XCTAssertTrue(app1.buttons["Remove attachment"].exists)
+        saveShotIfRequested(dir: screenshotDir, name: "08-composer-attachment-chip.png")
+
+        let composer = app1.textViews["Prompt"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 5))
+        composer.tap()
+        composer.typeText("Inspect diagram")
+
+        let sendBtn = app1.buttons["Send"]
+        XCTAssertTrue(sendBtn.waitForExistence(timeout: 5))
+        sendBtn.tap()
+
+        let replyText = app1.descendants(matching: .any).containing(
+            NSPredicate(format: "label CONTAINS 'Uploaded diagram verified'")
+        ).firstMatch
+        XCTAssertTrue(replyText.waitForExistence(timeout: 12))
+        saveShotIfRequested(dir: screenshotDir, name: "09-transcript-psf1-thumbnail.png")
+        app1.terminate()
+
+        // 2. Cold launch with PendingShareRecord staged in App Group PendingShares/ -> share.drainPending -> PromptOutboxQueue 0-duplicate flush!
+        let app2 = XCUIApplication()
+        app2.launchEnvironment["PSIONIC_SIM_STAGE_PENDING_SHARE_JSON"] = offlineShareJson
+        app2.launch()
+
+        let statusOrShared = app2.descendants(matching: .any).containing(
+            NSPredicate(format: "label CONTAINS 'Queued shared item' OR label CONTAINS 'Shared thread'")
+        ).firstMatch
+        XCTAssertTrue(statusOrShared.waitForExistence(timeout: 10))
+        Thread.sleep(forTimeInterval: 1.8)
+        saveShotIfRequested(dir: screenshotDir, name: "10-offline-share-flushed.png")
+        app2.terminate()
     }
 
     @MainActor

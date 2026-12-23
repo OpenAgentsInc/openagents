@@ -11,7 +11,9 @@
     <string>remote-notification</string>
   </array>
   <key>NSCameraUsageDescription</key>
-  <string>Scan pairing QR codes from Psionic Code on your computer.</string>
+  <string>Scan pairing QR codes and capture photos for coding threads.</string>
+  <key>NSPhotoLibraryUsageDescription</key>
+  <string>Attach screenshots and photos from your library to coding threads.</string>
   <key>NSLocalNetworkUsageDescription</key>
   <string>Connect directly to Psionic Code running on your computers over Wi-Fi or Tailscale.</string>
   <key>NSBonjourServices</key>

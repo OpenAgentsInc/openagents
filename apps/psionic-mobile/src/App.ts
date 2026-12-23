@@ -28,6 +28,8 @@ import {
   type HostDoctorReport,
   invokeMobileBridgeRpc,
   isNativeIosBridgeAvailable,
+  type MobilePendingShareItem,
+  type MobilePickedAttachment,
   type MobileSseFrameEvent,
   type PairedHostSummary,
   type PendingPairPreview,
@@ -37,15 +39,24 @@ import {
   requestHostJson,
   subscribeIncomingPairUris,
   subscribeMobileNetworkChanges,
-  subscribeMobileSseFrames
+  subscribeMobileSseFrames,
+  subscribePendingSharesAvailable
 } from "./bridge.ts"
 import {
   FocusAwareEventBatcher,
   mintClientSortableId,
   PromptOutboxQueue,
   ScrollIntentTracker,
+  type UploadedOutboxAttachment,
   withHostSwitchDeadline
 } from "./outboxAndBatcher.ts"
+import {
+  extractPsf1PreviewUrlsFromText,
+  renderAttachmentSourceSheet,
+  renderComposerAttachmentChips,
+  renderTranscriptAttachmentsRow,
+  type TranscriptAttachmentBadge
+} from "./attachmentHelpers.ts"
 import {
   type ApprovalCardKind,
   buildQuestionAnswersPayload,
@@ -135,6 +146,7 @@ export interface TranscriptItemView {
   readonly toolOutput?: string | undefined
   readonly toolStatus?: "running" | "ok" | "error" | undefined
   readonly fileDiff?: MobileFileDiff | undefined
+  readonly attachments?: ReadonlyArray<TranscriptAttachmentBadge> | undefined
   readonly queued?: boolean | undefined
 }
 
@@ -221,7 +233,9 @@ export const MobileModel = Schema.Struct({
   ptyNextOffset: Schema.Number,
   ptyExitCode: Schema.optional(Schema.Number),
   autocompleteItems: Schema.Array(Schema.Unknown),
-  autocompleteIndex: Schema.Number
+  autocompleteIndex: Schema.Number,
+  draftAttachments: Schema.Array(Schema.Unknown),
+  attachSourceDrawerOpen: Schema.Boolean
 })
 export type MobileModel = typeof MobileModel.Type
 
@@ -412,6 +426,17 @@ export const MobileMsg = UiSchema.TaggedEnum({
   ApplyAutocompleteSelection: { index: Schema.Number },
   DismissAutocomplete: {},
   SlashCommandCompleted: { notice: Schema.String },
+  OpenAttachSheetRequested: {},
+  CloseAttachSheetRequested: {},
+  PickAttachmentsRequested: { source: Schema.Literals(["library", "camera", "files"]) },
+  AttachmentsPicked: { items: Schema.Array(Schema.Unknown) },
+  RemoveDraftAttachment: { attachmentId: Schema.String },
+  DrainPendingSharesRequested: {},
+  PendingSharesDrained: {
+    count: Schema.Number,
+    focusHostId: Schema.optional(Schema.String),
+    focusSessionId: Schema.optional(Schema.String)
+  },
   OperationFailed: { message: Schema.String }
 })
 export type MobileMsg = typeof MobileMsg.Type
@@ -421,21 +446,164 @@ export const getLastObservedPingSeq = (): number => lastObservedPingSeq
 
 const scrollTracker = new ScrollIntentTracker()
 
-const outboxQueue = new PromptOutboxQueue(async (item) => {
-  const res = await requestHostJson<{ accepted?: boolean }>(
-    item.hostId,
-    "POST",
-    `/api/session/${encodeURIComponent(item.sessionId)}/prompt`,
-    {
-      body: {
-        prompt: item.prompt,
-        metadata: { clientMessageId: item.clientMessageId, source: "psionic-mobile" }
-      },
-      timeoutMs: 12_000
+const sessionAttachmentBadges = new Map<string, Array<TranscriptAttachmentBadge>>()
+const deliveredAttachmentsByMessageId = new Map<string, ReadonlyArray<TranscriptAttachmentBadge>>()
+const deliveredAttachmentsByPromptKey = new Map<string, ReadonlyArray<TranscriptAttachmentBadge>>()
+let notifyUiFromOutbox: (() => void) | undefined
+
+function recordSessionAttachmentBadges(
+  sessionId: string,
+  badges: ReadonlyArray<TranscriptAttachmentBadge>
+): void {
+  if (!sessionId || badges.length === 0) return
+  const existing = sessionAttachmentBadges.get(sessionId) ?? []
+  const byId = new Map<string, TranscriptAttachmentBadge>()
+  for (const b of existing) byId.set(b.id, b)
+  for (const b of badges) byId.set(b.id, b)
+  sessionAttachmentBadges.set(sessionId, [...byId.values()])
+}
+
+export const getMobileOutboxQueue = (): PromptOutboxQueue => outboxQueue
+
+const outboxQueue = new PromptOutboxQueue(
+  async (item) => {
+    if (item.isNewSession && !item.sessionEnsured) {
+      const createRes = await requestHostJson<{ id?: string; message?: string }>(
+        item.hostId,
+        "POST",
+        "/api/session",
+        {
+          body: {
+            sessionID: item.sessionId,
+            title: item.sessionTitle ?? (item.prompt.slice(0, 48) || "Shared item")
+          },
+          timeoutMs: 8_000
+        }
+      )
+      const alreadyExists =
+        createRes.status === 409 ||
+        (createRes.status === 400 &&
+          (createRes.rawBody.includes("already exists") ||
+            String(createRes.data?.message ?? "").includes("already exists")))
+      if ((createRes.status >= 200 && createRes.status < 300) || alreadyExists) {
+        item.sessionEnsured = true
+      } else {
+        return false
+      }
     }
-  )
-  return res.status >= 200 && res.status < 300
-})
+
+    for (const att of item.attachments) {
+      if (item.uploadedById[att.id]) continue
+      const upRes = await requestHostJson<{
+        ok?: boolean
+        attachment?: Record<string, unknown>
+        previewUrl?: string
+      }>(
+        item.hostId,
+        "POST",
+        `/api/session/${encodeURIComponent(item.sessionId)}/upload`,
+        {
+          body: {
+            fileName: att.fileName,
+            mediaType: att.mediaType,
+            base64Data: att.base64Data,
+            ...(typeof att.width === "number" ? { width: att.width } : {}),
+            ...(typeof att.height === "number" ? { height: att.height } : {})
+          },
+          timeoutMs: 25_000
+        }
+      )
+      const rawAtt =
+        upRes.data && typeof upRes.data.attachment === "object" && upRes.data.attachment !== null
+          ? upRes.data.attachment
+          : undefined
+      if (upRes.status !== 200 || !rawAtt || typeof upRes.data?.previewUrl !== "string") {
+        return false
+      }
+      const rawImage =
+        typeof rawAtt["image"] === "object" && rawAtt["image"] !== null
+          ? (rawAtt["image"] as UploadedOutboxAttachment["image"])
+          : undefined
+      item.uploadedById[att.id] = {
+        kind: rawAtt["kind"] === "image" ? "image" : "file",
+        sha256: String(rawAtt["sha256"] ?? att.id),
+        fileName: String(rawAtt["fileName"] ?? att.fileName),
+        mediaType: String(rawAtt["mediaType"] ?? att.mediaType),
+        byteLength:
+          typeof rawAtt["byteLength"] === "number" ? rawAtt["byteLength"] : att.byteLength,
+        storedPath: String(rawAtt["storedPath"] ?? ""),
+        previewUrl: upRes.data.previewUrl,
+        ...(rawImage ? { image: rawImage } : {})
+      }
+    }
+
+    const uploadedList = item.attachments
+      .map((att) => item.uploadedById[att.id])
+      .filter((u): u is UploadedOutboxAttachment => u !== undefined)
+
+    const images = uploadedList
+      .map((u) => u.image)
+      .filter((img): img is NonNullable<UploadedOutboxAttachment["image"]> => img !== undefined)
+
+    const fileNotes = uploadedList
+      .filter((u) => u.kind === "file" && u.storedPath.length > 0)
+      .map((u) => `[Attached file: ${u.fileName} (${u.mediaType}) at ${u.storedPath}]`)
+
+    const basePrompt =
+      item.prompt.trim().length > 0
+        ? item.prompt
+        : images.length > 0
+          ? "Inspect attached image."
+          : uploadedList.length > 0
+            ? "Inspect attached file."
+            : item.prompt
+    const effectivePrompt =
+      fileNotes.length > 0 ? `${basePrompt}\n\n${fileNotes.join("\n")}` : basePrompt
+
+    if (uploadedList.length > 0) {
+      const preBadges: Array<TranscriptAttachmentBadge> = item.attachments
+        .map((att): TranscriptAttachmentBadge | undefined => {
+          const up = item.uploadedById[att.id]
+          if (!up) return undefined
+          return {
+            id: up.sha256,
+            kind: up.kind,
+            fileName: up.fileName,
+            mediaType: up.mediaType,
+            previewUrl: up.previewUrl,
+            ...(att.mediaType.startsWith("image/")
+              ? { dataUrl: `data:${att.mediaType};base64,${att.base64Data}` }
+              : {})
+          }
+        })
+        .filter((b): b is TranscriptAttachmentBadge => b !== undefined)
+      deliveredAttachmentsByMessageId.set(item.clientMessageId, preBadges)
+      deliveredAttachmentsByPromptKey.set(`${item.sessionId}::${effectivePrompt}`, preBadges)
+      recordSessionAttachmentBadges(item.sessionId, preBadges)
+    }
+
+    const res = await requestHostJson<{ accepted?: boolean }>(
+      item.hostId,
+      "POST",
+      `/api/session/${encodeURIComponent(item.sessionId)}/prompt`,
+      {
+        body: {
+          prompt: effectivePrompt,
+          ...(images.length > 0 ? { images } : {}),
+          metadata: { clientMessageId: item.clientMessageId, source: "psionic-mobile" }
+        },
+        timeoutMs: 12_000
+      }
+    )
+    return res.status >= 200 && res.status < 300
+  },
+  () => {
+    notifyUiFromOutbox?.()
+  },
+  () => {
+    notifyUiFromOutbox?.()
+  }
+)
 
 function formatHarnessLabel(harness: string): string {
   switch (harness) {
@@ -506,7 +674,8 @@ function foldLogEntriesIntoTranscript(
   existingItems: ReadonlyArray<TranscriptItemView>,
   existingApprovals: ReadonlyArray<LiveApprovalView>,
   existingLastSeq: number,
-  entries: ReadonlyArray<Record<string, unknown>>
+  entries: ReadonlyArray<Record<string, unknown>>,
+  sessionId?: string
 ): {
   readonly items: ReadonlyArray<TranscriptItemView>
   readonly approvals: ReadonlyArray<LiveApprovalView>
@@ -567,7 +736,8 @@ function foldLogEntriesIntoTranscript(
         toolArgs: patch.toolArgs ?? cur.toolArgs,
         toolOutput: patch.toolOutput ?? cur.toolOutput,
         toolStatus: patch.toolStatus ?? cur.toolStatus,
-        fileDiff: patch.fileDiff ?? cur.fileDiff
+        fileDiff: patch.fileDiff ?? cur.fileDiff,
+        attachments: patch.attachments ?? cur.attachments
       }
     } else {
       items.push({
@@ -578,7 +748,8 @@ function foldLogEntriesIntoTranscript(
         toolArgs: patch.toolArgs,
         toolOutput: patch.toolOutput,
         toolStatus: patch.toolStatus ?? "running",
-        fileDiff: patch.fileDiff
+        fileDiff: patch.fileDiff,
+        attachments: patch.attachments
       })
     }
   }
@@ -596,10 +767,24 @@ function foldLogEntriesIntoTranscript(
       settleStreamingTurns()
       const prompt = typeof entry["prompt"] === "string" ? entry["prompt"] : ""
       if (prompt.length > 0) {
+        const metaObj =
+          typeof entry["metadata"] === "object" && entry["metadata"] !== null
+            ? (entry["metadata"] as Record<string, unknown>)
+            : undefined
+        const msgId =
+          typeof entry["clientMessageId"] === "string"
+            ? entry["clientMessageId"]
+            : typeof metaObj?.["clientMessageId"] === "string"
+              ? metaObj["clientMessageId"]
+              : undefined
+        const matchedBadges =
+          (msgId ? deliveredAttachmentsByMessageId.get(msgId) : undefined) ??
+          (sessionId ? deliveredAttachmentsByPromptKey.get(`${sessionId}::${prompt}`) : undefined)
         items.push({
           id: `user_${seq || Date.now()}`,
           kind: "user",
-          text: prompt
+          text: prompt,
+          ...(matchedBadges && matchedBadges.length > 0 ? { attachments: matchedBadges } : {})
         })
       }
     } else if (type === "turn_event") {
@@ -640,12 +825,24 @@ function foldLogEntriesIntoTranscript(
         const preview = typeof ev["preview"] === "string" ? ev["preview"] : name
         const content = typeof ev["content"] === "string" ? ev["content"] : preview
         const fileDiff = extractMobileFileDiffFromEvent(ev)
+        const psf1Urls = extractPsf1PreviewUrlsFromText(content)
+        const toolAttachments: ReadonlyArray<TranscriptAttachmentBadge> | undefined =
+          psf1Urls.length > 0
+            ? psf1Urls.map((previewUrl, idx) => ({
+                id: `tool_psf1_${callId}_${idx}`,
+                kind: "image",
+                fileName: "Preview",
+                mediaType: "image/png",
+                previewUrl
+              }))
+            : undefined
         upsertToolBlock(callId, {
           toolName: name,
           text: preview,
           toolOutput: content.slice(0, 4_000),
           toolStatus: ok ? "ok" : "error",
-          ...(fileDiff ? { fileDiff } : {})
+          ...(fileDiff ? { fileDiff } : {}),
+          ...(toolAttachments ? { attachments: toolAttachments } : {})
         })
       }
     } else if (type === "approval_required") {
@@ -863,7 +1060,7 @@ async function openLiveSessionView(
   readonly streamId: string
 }> {
   const hostName = hosts.find((h) => h.hostId === hostId)?.displayName ?? "Computer"
-  const [metaRes, logRes, diffRes] = await withHostSwitchDeadline(
+  const [metaRes, logRes, diffRes, uploadsRes] = await withHostSwitchDeadline(
     Promise.all([
       requestHostJson<Record<string, unknown>>(
         hostId,
@@ -882,10 +1079,33 @@ async function openLiveSessionView(
         "GET",
         `/api/session/${encodeURIComponent(sessionId)}/diff`,
         { query: { scope: "all" }, timeoutMs: 6_000 }
+      ).catch(() => ({ status: 0, data: undefined, rawBody: "" })),
+      requestHostJson<{ uploads?: ReadonlyArray<Record<string, unknown>> }>(
+        hostId,
+        "GET",
+        `/api/session/${encodeURIComponent(sessionId)}/upload`,
+        { timeoutMs: 6_000 }
       ).catch(() => ({ status: 0, data: undefined, rawBody: "" }))
     ]),
     8_000
   )
+
+  if (uploadsRes.status === 200 && Array.isArray(uploadsRes.data?.uploads)) {
+    const serverBadges: Array<TranscriptAttachmentBadge> = []
+    for (const u of uploadsRes.data.uploads) {
+      if (typeof u["previewUrl"] === "string" && typeof u["sha256"] === "string") {
+        serverBadges.push({
+          id: u["sha256"],
+          kind: u["kind"] === "image" ? "image" : "file",
+          fileName: typeof u["fileName"] === "string" ? u["fileName"] : "attachment",
+          mediaType:
+            typeof u["mediaType"] === "string" ? u["mediaType"] : "application/octet-stream",
+          previewUrl: u["previewUrl"]
+        })
+      }
+    }
+    recordSessionAttachmentBadges(sessionId, serverBadges)
+  }
 
   const meta = metaRes.data ?? {}
   const title = typeof meta["title"] === "string" ? meta["title"] : "Thread"
@@ -925,8 +1145,29 @@ async function openLiveSessionView(
   })
 
   const entries = parseSseEntriesFromBody(logRes.rawBody)
-  const folded = foldLogEntriesIntoTranscript([], initialApprovals, 0, entries)
-  const fallbackDiffs = collectLocalFallbackDiffs(folded.items, folded.approvals)
+  const folded = foldLogEntriesIntoTranscript([], initialApprovals, 0, entries, sessionId)
+  const hydratedItems: Array<TranscriptItemView> = [...folded.items]
+  const knownSessionBadges = sessionAttachmentBadges.get(sessionId) ?? []
+  if (knownSessionBadges.length > 0) {
+    const alreadyAttachedIds = new Set<string>()
+    for (const it of hydratedItems) {
+      for (const b of it.attachments ?? []) alreadyAttachedIds.add(b.id)
+    }
+    const unattached = knownSessionBadges.filter((b) => !alreadyAttachedIds.has(b.id))
+    if (unattached.length > 0) {
+      for (let i = hydratedItems.length - 1; i >= 0; i -= 1) {
+        const cur = hydratedItems[i]!
+        if (cur.kind === "user") {
+          hydratedItems[i] = {
+            ...cur,
+            attachments: [...(cur.attachments ?? []), ...unattached]
+          }
+          break
+        }
+      }
+    }
+  }
+  const fallbackDiffs = collectLocalFallbackDiffs(hydratedItems, folded.approvals)
   const remoteDiffs =
     diffRes.status === 200 ? parseDiffsArray(diffRes.data?.diffs) : []
   const diffs = remoteDiffs.length > 0 ? remoteDiffs : fallbackDiffs
@@ -950,7 +1191,7 @@ async function openLiveSessionView(
     hostName,
     status: folded.latestStatus ?? status,
     lastSeq: folded.lastSeq,
-    items: folded.items,
+    items: hydratedItems,
     approvals: folded.approvals,
     diffs,
     diffBranch,
@@ -1444,7 +1685,8 @@ const SubmitComposerCommand = Command.make(
       activeSessionId: Schema.optional(Schema.String),
       activeCatalogId: Schema.optional(Schema.String),
       selectedHostFilter: Schema.String,
-      hosts: Schema.Array(Schema.Unknown)
+      hosts: Schema.Array(Schema.Unknown),
+      draftAttachments: Schema.Array(Schema.Unknown)
     },
     mode: "switch"
   },
@@ -1454,7 +1696,8 @@ const SubmitComposerCommand = Command.make(
     activeSessionId,
     activeCatalogId,
     selectedHostFilter,
-    hosts
+    hosts,
+    draftAttachments
   }) =>
     Effect.tryPromise(async () => {
       // Read and clear the uncontrolled DOM textarea synchronously so focus/IME never glitches.
@@ -1466,7 +1709,8 @@ const SubmitComposerCommand = Command.make(
           textarea.value = ""
         }
       }
-      if (!prompt) {
+      const pickedAttachments = draftAttachments as ReadonlyArray<MobilePickedAttachment>
+      if (!prompt && pickedAttachments.length === 0) {
         return MobileMsg.PromptQueued()
       }
 
@@ -1480,7 +1724,7 @@ const SubmitComposerCommand = Command.make(
         throw new Error("Pair a computer first")
       }
 
-      if (prompt.startsWith("/") && !/\s/.test(prompt.trim())) {
+      if (pickedAttachments.length === 0 && prompt.startsWith("/") && !/\s/.test(prompt.trim())) {
         const slash = prompt.trim().toLowerCase()
         if (slash === "/diff") {
           return MobileMsg.OpenDiffDrawerRequested({ focusFile: undefined, scope: "all" })
@@ -1520,16 +1764,29 @@ const SubmitComposerCommand = Command.make(
           targetHostId,
           "POST",
           `/api/catalog/session/${encodeURIComponent(activeCatalogId)}/continue`,
-          { body: { prompt }, timeoutMs: 10_000 }
+          { body: prompt ? { prompt } : {}, timeoutMs: 10_000 }
         )
         const newSessionId = contRes.data?.session?.id
         if (!newSessionId) throw new Error("Failed to continue session")
+        if (pickedAttachments.length > 0) {
+          outboxQueue.enqueue({
+            hostId: targetHostId,
+            sessionId: newSessionId,
+            prompt,
+            attachments: pickedAttachments
+          })
+        }
         const loaded = await openLiveSessionView(targetHostId, newSessionId, typedHosts)
         return toLiveSessionLoadedMsg(loaded)
       }
 
       let sessionId = activeSessionId
       let openedFresh = false
+      let deferSessionCreate = false
+      const sessionTitle = (prompt || pickedAttachments[0]?.fileName || "Mobile thread").slice(
+        0,
+        48
+      )
       if (selectionKind !== "live" || !sessionId) {
         const mintedId = mintClientSortableId("ses")
         const created = await requestHostJson<{ id?: string }>(
@@ -1537,19 +1794,26 @@ const SubmitComposerCommand = Command.make(
           "POST",
           "/api/session",
           {
-            body: { sessionID: mintedId, title: prompt.slice(0, 48) },
+            body: { sessionID: mintedId, title: sessionTitle },
             timeoutMs: 8_000
           }
-        )
-        sessionId = created.data?.id ?? mintedId
-        openedFresh = true
+        ).catch(() => ({ status: 0, data: undefined, rawBody: "" }))
+        if (created.status >= 200 && created.status < 300) {
+          sessionId = created.data?.id ?? mintedId
+          openedFresh = true
+        } else {
+          sessionId = mintedId
+          deferSessionCreate = true
+        }
       }
 
       scrollTracker.followTailNow()
       outboxQueue.enqueue({
         hostId: targetHostId,
         sessionId,
-        prompt
+        prompt,
+        attachments: pickedAttachments,
+        ...(deferSessionCreate ? { isNewSession: true, sessionTitle } : {})
       })
 
       if (openedFresh) {
@@ -2217,6 +2481,87 @@ const MentionFileInComposerCommand = Command.make(
     })
 )
 
+const PickAttachmentsCommand = Command.make(
+  "psionic-mobile/PickAttachments",
+  {
+    args: {
+      source: Schema.Literals(["library", "camera", "files"])
+    },
+    mode: "switch"
+  },
+  ({ source }) =>
+    Effect.tryPromise(async () => {
+      const res = await invokeMobileBridgeRpc("media.pickAttachments", {
+        source,
+        maxItems: source === "camera" ? 1 : 6
+      })
+      return res.attachments ?? []
+    }).pipe(
+      Effect.match({
+        onSuccess: (items) => MobileMsg.AttachmentsPicked({ items: [...items] }),
+        onFailure: (err) =>
+          MobileMsg.OperationFailed({
+            message: err instanceof Error ? err.message : "Could not attach file"
+          })
+      })
+    )
+)
+
+const DrainPendingSharesCommand = Command.make(
+  "psionic-mobile/DrainPendingShares",
+  {
+    args: {
+      hosts: Schema.Array(Schema.Unknown)
+    },
+    mode: "switch"
+  },
+  ({ hosts }) =>
+    Effect.tryPromise(async () => {
+      const res = await invokeMobileBridgeRpc("share.drainPending")
+      const shares = (res.shares ?? []) as ReadonlyArray<MobilePendingShareItem>
+      if (shares.length === 0) {
+        return { count: 0, focusHostId: undefined, focusSessionId: undefined }
+      }
+      const typedHosts = hosts as ReadonlyArray<PairedHostSummary>
+      const fallbackHostId =
+        typedHosts.find((h) => h.reachability === "connected")?.hostId ?? typedHosts[0]?.hostId
+      let focusHostId: string | undefined
+      let focusSessionId: string | undefined
+      let queuedCount = 0
+      for (const share of shares) {
+        const targetHostId = share.hostId || fallbackHostId
+        if (!targetHostId) continue
+        const sessionId = share.sessionId || mintClientSortableId("ses", share.createdAtMs)
+        const clientMessageId =
+          share.clientMessageId || mintClientSortableId("msg", share.createdAtMs)
+        outboxQueue.enqueue({
+          clientMessageId,
+          hostId: targetHostId,
+          sessionId,
+          prompt: share.prompt,
+          attachments: share.attachments,
+          isNewSession: share.isNewSession,
+          sessionTitle: share.prompt.trim().slice(0, 48) || "Shared item",
+          nowMs: share.createdAtMs
+        })
+        focusHostId = targetHostId
+        focusSessionId = sessionId
+        queuedCount += 1
+      }
+      return { count: queuedCount, focusHostId, focusSessionId }
+    }).pipe(
+      Effect.match({
+        onSuccess: (r) => MobileMsg.PendingSharesDrained(r),
+        onFailure: () =>
+          MobileMsg.PendingSharesDrained({
+            count: 0,
+            focusHostId: undefined,
+            focusSessionId: undefined
+          })
+      })
+    )
+)
+
 const bridgeRuntimeStream = (focusedStreamId: string | undefined): Stream.Stream<MobileMsg> =>
   Stream.callback<MobileMsg>((queue) =>
     Effect.acquireRelease(
@@ -2236,10 +2581,20 @@ const bridgeRuntimeStream = (focusedStreamId: string | undefined): Stream.Stream
         const unsubPair = subscribeIncomingPairUris((uri) => {
           Queue.offerUnsafe(queue, MobileMsg.IncomingPairUriReceived({ uri }))
         })
+        const unsubShare = subscribePendingSharesAvailable(() => {
+          Queue.offerUnsafe(queue, MobileMsg.DrainPendingSharesRequested())
+        })
+        notifyUiFromOutbox = () => {
+          Queue.offerUnsafe(queue, MobileMsg.OutboxUpdated())
+        }
 
         const onVis = (): void => {
           if (typeof document !== "undefined") {
-            outboxQueue.setHidden(document.visibilityState === "hidden")
+            const hidden = document.visibilityState === "hidden"
+            outboxQueue.setHidden(hidden)
+            if (!hidden) {
+              Queue.offerUnsafe(queue, MobileMsg.DrainPendingSharesRequested())
+            }
           }
         }
         const onDocClick = (ev: Event): void => {
@@ -2262,6 +2617,8 @@ const bridgeRuntimeStream = (focusedStreamId: string | undefined): Stream.Stream
           unsubSse()
           unsubNet()
           unsubPair()
+          unsubShare()
+          notifyUiFromOutbox = undefined
           batcher.dispose()
           if (typeof document !== "undefined") {
             document.removeEventListener("visibilitychange", onVis)
@@ -2369,7 +2726,9 @@ export const PsionicMobileApp = Html.component({
       ptyNextOffset: 0,
       ptyExitCode: undefined,
       autocompleteItems: [],
-      autocompleteIndex: 0
+      autocompleteIndex: 0,
+      draftAttachments: [],
+      attachSourceDrawerOpen: false
     }).run(BootMobileCommand.make())
   },
   subscriptions: ({ model }) => [
@@ -2402,7 +2761,7 @@ export const PsionicMobileApp = Html.component({
         catalogSessions,
         pendingPairPreview,
         errorNotice
-      })
+      }).run(DrainPendingSharesCommand.make({ hosts }))
     },
     SelectTab: ($, { tab }) => {
       if (($.model.hosts as ReadonlyArray<PairedHostSummary>).length === 0) {
@@ -2695,6 +3054,8 @@ export const PsionicMobileApp = Html.component({
         ptyExitCode: undefined,
         autocompleteItems: [],
         autocompleteIndex: 0,
+        draftAttachments: [],
+        attachSourceDrawerOpen: false,
         questionSelections: {},
         settlingApprovalId: undefined,
         followingTail: true,
@@ -2764,6 +3125,7 @@ export const PsionicMobileApp = Html.component({
         sendingPrompt: true,
         autocompleteItems: [],
         autocompleteIndex: 0,
+        attachSourceDrawerOpen: false,
         errorNotice: undefined
       }).run(
         SubmitComposerCommand.make({
@@ -2772,13 +3134,15 @@ export const PsionicMobileApp = Html.component({
           activeSessionId: $.model.activeSessionId,
           activeCatalogId: $.model.activeCatalogId,
           selectedHostFilter: $.model.selectedHostFilter,
-          hosts: $.model.hosts
+          hosts: $.model.hosts,
+          draftAttachments: $.model.draftAttachments
         })
       ),
     PromptQueued: ($) =>
       $.set({
         ...$.model,
         sendingPrompt: false,
+        draftAttachments: [],
         outboxTick: $.model.outboxTick + 1
       }),
     AbortTurnRequested: ($) => {
@@ -2954,7 +3318,8 @@ export const PsionicMobileApp = Html.component({
         $.model.transcriptItems as ReadonlyArray<TranscriptItemView>,
         $.model.activeApprovals as ReadonlyArray<LiveApprovalView>,
         $.model.activeLastSeq,
-        parsedEntries
+        parsedEntries,
+        $.model.activeSessionId
       )
       const mergedDiffMap = new Map<string, MobileFileDiff>()
       for (const existing of $.model.sessionDiffs as ReadonlyArray<MobileFileDiff>) {
@@ -3427,6 +3792,70 @@ export const PsionicMobileApp = Html.component({
         sendingPrompt: false,
         statusNotice: notice
       }),
+    OpenAttachSheetRequested: ($) =>
+      $.set({
+        ...$.model,
+        attachSourceDrawerOpen: true,
+        diffDrawerOpen: false,
+        newThreadDrawerOpen: false,
+        threadControlsOpen: false,
+        modelPickerOpen: false,
+        errorNotice: undefined
+      }),
+    CloseAttachSheetRequested: ($) =>
+      $.set({
+        ...$.model,
+        attachSourceDrawerOpen: false
+      }),
+    PickAttachmentsRequested: ($, { source }) =>
+      $.set({
+        ...$.model,
+        attachSourceDrawerOpen: false,
+        errorNotice: undefined
+      }).run(PickAttachmentsCommand.make({ source })),
+    AttachmentsPicked: ($, { items }) => {
+      const existing = $.model.draftAttachments as ReadonlyArray<MobilePickedAttachment>
+      const incoming = items as ReadonlyArray<MobilePickedAttachment>
+      if (incoming.length === 0) return $.set($.model)
+      const byId = new Map<string, MobilePickedAttachment>()
+      for (const att of existing) byId.set(att.id, att)
+      for (const att of incoming) byId.set(att.id, att)
+      const merged = [...byId.values()].slice(0, 8)
+      return $.set({
+        ...$.model,
+        draftAttachments: merged,
+        errorNotice: undefined
+      })
+    },
+    RemoveDraftAttachment: ($, { attachmentId }) =>
+      $.set({
+        ...$.model,
+        draftAttachments: (
+          $.model.draftAttachments as ReadonlyArray<MobilePickedAttachment>
+        ).filter((att) => att.id !== attachmentId)
+      }),
+    DrainPendingSharesRequested: ($) =>
+      $.set($.model).run(DrainPendingSharesCommand.make({ hosts: $.model.hosts })),
+    PendingSharesDrained: ($, { count, focusHostId, focusSessionId }) => {
+      if (count <= 0) return $.set($.model)
+      const shouldFocusQueued =
+        $.model.activeSelectionKind === "none" && Boolean(focusHostId && focusSessionId)
+      const next = $.set({
+        ...$.model,
+        outboxTick: $.model.outboxTick + 1,
+        statusNotice: count === 1 ? "Queued shared item" : `Queued ${count} shared items`,
+        ...(shouldFocusQueued && focusHostId && focusSessionId
+          ? {
+              activeTab: "thread" as const,
+              activeSelectionKind: "live" as const,
+              activeHostId: focusHostId,
+              activeSessionId: focusSessionId,
+              activeTitle: "Shared thread"
+            }
+          : {})
+      })
+      return next.run(RefreshInboxCommand.make())
+    },
     OperationFailed: ($, { message }) =>
       $.set({
         ...$.model,
@@ -3459,7 +3888,9 @@ export const PsionicMobileApp = Html.component({
       model.diffDrawerOpen ||
       model.newThreadDrawerOpen ||
       model.threadControlsOpen ||
-      model.modelPickerOpen
+      model.modelPickerOpen ||
+      model.attachSourceDrawerOpen
+    const draftAttachments = model.draftAttachments as ReadonlyArray<MobilePickedAttachment>
     const autocompleteItems = model.autocompleteItems as ReadonlyArray<ComposerAutocompleteItem>
     const modelOptions = buildMobileModelOptions(
       model.availableModels,
@@ -4171,13 +4602,29 @@ export const PsionicMobileApp = Html.component({
               ...activeApprovals.map((appr, apprIdx) => renderApprovalCard(appr, apprIdx)),
               ...transcriptItems.map((item) => {
                 if (item.kind === "user") {
+                  const userBadges =
+                    item.attachments ??
+                    (model.activeSessionId
+                      ? deliveredAttachmentsByPromptKey.get(
+                          `${model.activeSessionId}::${item.text}`
+                        )
+                      : undefined) ??
+                    []
                   return h.div
                     .key(item.id)
                     .class("pm-turn-user")
                     .attrs({ "data-testid": "turn-user" })
                     .children(
                       RingGlyph(h, { state: "person", size: 10, decorative: true }),
-                      h.span(item.text)
+                      h.div.class("pm-turn-user-stack").children(
+                        h.span(item.text),
+                        renderTranscriptAttachmentsRow(h, {
+                          items: userBadges,
+                          hostId: model.activeHostId,
+                          hosts,
+                          keyPrefix: item.id
+                        })
+                      )
                     )
                 }
                 if (item.kind === "tool") {
@@ -4220,7 +4667,13 @@ export const PsionicMobileApp = Html.component({
                             showCopyButton: false,
                             className: "pm-code"
                           })
-                        : null
+                        : null,
+                      renderTranscriptAttachmentsRow(h, {
+                        items: item.attachments ?? [],
+                        hostId: model.activeHostId,
+                        hosts,
+                        keyPrefix: item.id
+                      })
                     )
                 }
                 if (item.kind === "error") {
@@ -4244,18 +4697,38 @@ export const PsionicMobileApp = Html.component({
                     })
                   )
               }),
-              ...queuedOutboxItems.map((q) =>
-                h.div
+              ...queuedOutboxItems.map((q) => {
+                const queuedBadges: ReadonlyArray<TranscriptAttachmentBadge> = q.attachments.map(
+                  (att) => ({
+                    id: att.id,
+                    kind: att.mediaType.startsWith("image/") ? "image" : "file",
+                    fileName: att.fileName,
+                    mediaType: att.mediaType,
+                    ...(att.mediaType.startsWith("image/")
+                      ? { dataUrl: `data:${att.mediaType};base64,${att.base64Data}` }
+                      : {})
+                  })
+                )
+                return h.div
                   .key(`outbox-${q.clientMessageId}`)
                   .class("pm-turn-user")
+                  .attrs({ "data-testid": "turn-outbox" })
                   .children(
                     RingGlyph(h, { state: "working", size: 10, decorative: true }),
-                    InlinePair(h, {
-                      primary: q.prompt,
-                      muted: q.status === "failed" ? "Retry needed" : "Queued"
-                    })
+                    h.div.class("pm-turn-user-stack").children(
+                      h.span(q.prompt || q.attachments[0]?.fileName || "Shared item"),
+                      h.span
+                        .class("pm-status-line")
+                        .children(q.status === "failed" ? "Retry needed" : "Queued"),
+                      renderTranscriptAttachmentsRow(h, {
+                        items: queuedBadges,
+                        hostId: q.hostId,
+                        hosts,
+                        keyPrefix: `outbox-${q.clientMessageId}`
+                      })
+                    )
                   )
-              ),
+              }),
               transcriptItems.length === 0 && queuedOutboxItems.length === 0
                 ? h.div.class("pm-status-line").children(
                     RingGlyph(h, { state: "idle", size: 10, decorative: true }),
@@ -4274,6 +4747,14 @@ export const PsionicMobileApp = Html.component({
                     items: autocompleteItems,
                     activeIndex: model.autocompleteIndex,
                     onSelectIndex: (index) => MobileMsg.ApplyAutocompleteSelection({ index })
+                  })
+                ),
+              h.div
+                .key("composer-attachments-slot")
+                .children(
+                  renderComposerAttachmentChips(h, {
+                    attachments: draftAttachments,
+                    onRemove: (attachmentId) => MobileMsg.RemoveDraftAttachment({ attachmentId })
                   })
                 ),
               h.div
@@ -4301,6 +4782,15 @@ export const PsionicMobileApp = Html.component({
                     strokeWidth: 1,
                     cornerLength: 10,
                     className: "pm-composer-frame"
+                  }),
+                  renderActionButton({
+                    key: "composer-attach-btn",
+                    size: "xs",
+                    disabled: hosts.length === 0,
+                    onClick: MobileMsg.OpenAttachSheetRequested(),
+                    ariaLabel: "Attach",
+                    testId: "composer-attach-btn",
+                    label: "Attach"
                   }),
                   h.textarea
                     .key("composer-textarea")
@@ -4831,6 +5321,11 @@ export const PsionicMobileApp = Html.component({
                 ? renderThread()
                 : renderHosts(),
             renderDiffDrawer(),
+            renderAttachmentSourceSheet(h, {
+              open: model.attachSourceDrawerOpen,
+              onClose: MobileMsg.CloseAttachSheetRequested(),
+              onPickSource: (source) => MobileMsg.PickAttachmentsRequested({ source })
+            }),
             renderNewThreadDrawer(h, {
               open: model.newThreadDrawerOpen,
               loading: model.newThreadLoading,

@@ -13,6 +13,7 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
     let serverLink = ServerLinkManager()
     var otaSupervisor: OtaSupervisor?
     var onReloadWebUI: (() -> Void)?
+    private var activeMediaPicker: MediaPickerCoordinator?
     private(set) var markedInteractive = false
     var pendingPairUri: String?
 
@@ -171,6 +172,29 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
                 }
             }
             presenter.present(scanner, animated: true)
+
+        case "media.pickAttachments":
+            guard let presenter = presentingController else {
+                sendReply(id: callId, ok: false, result: nil, error: "Attachment presenter unavailable")
+                return
+            }
+            let source = (params["source"] as? String) ?? "library"
+            let maxItems = (params["maxItems"] as? NSNumber)?.intValue ?? 4
+            let picker = MediaPickerCoordinator()
+            activeMediaPicker = picker
+            picker.presentPicker(source: source, maxItems: maxItems, from: presenter) { [weak self] items in
+                self?.activeMediaPicker = nil
+                self?.sendReply(
+                    id: callId,
+                    ok: true,
+                    result: ["attachments": items.map { $0.toBridgeDict() }],
+                    error: nil
+                )
+            }
+
+        case "share.drainPending":
+            let shares = PendingShareQueueStore.drainPendingShares().map { $0.toBridgeDict() }
+            sendReply(id: callId, ok: true, result: ["shares": shares], error: nil)
 
         case "search.fuzzyRank":
             let candidates = (params["candidates"] as? [String]) ?? []

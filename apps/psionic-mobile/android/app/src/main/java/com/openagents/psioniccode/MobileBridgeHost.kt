@@ -28,6 +28,7 @@ class MobileBridgeHost(
     initialPairUri: String? = null,
     val otaSupervisor: OtaSupervisor? = null,
     private val onReloadWebUI: (() -> Unit)? = null,
+    private val pendingSharesDir: java.io.File? = null,
     private val customJsEvaluator: ((String) -> Unit)? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -74,6 +75,10 @@ class MobileBridgeHost(
         if (trimmed.isEmpty()) return
         pendingPairUri = trimmed
         emitWindowEvent("__psionicMobileOpenPairUri", JSONObject().put("uri", trimmed))
+    }
+
+    fun notifyPendingShareQueued() {
+        emitWindowEvent("__psionicMobilePendingShare", JSONObject().put("queued", true))
     }
 
     fun makeInitSnapshot(
@@ -244,6 +249,45 @@ class MobileBridgeHost(
                     }
                     sheet.show(act.supportFragmentManager, "psionic_qr_scanner")
                 }
+            }
+
+            "media.pickAttachments" -> {
+                val mockOverride = MediaPickerFragment.testMockAttachmentsQueue
+                if (mockOverride != null) {
+                    MediaPickerFragment.testMockAttachmentsQueue = null
+                    val arr = JSONArray()
+                    for (item in mockOverride) arr.put(item.toJson())
+                    sendReply(id = callId, ok = true, result = JSONObject().put("attachments", arr), error = null)
+                    return
+                }
+                val act = activityRef?.get()
+                if (act == null || act.isFinishing || act.isDestroyed) {
+                    sendReply(id = callId, ok = false, result = null, error = "Attachment presenter unavailable")
+                    return
+                }
+                val source = params.optString("source", "library")
+                val maxItems = params.optInt("maxItems", 4).coerceIn(1, 8)
+                mainHandler.post {
+                    MediaPickerFragment.launch(act, source, maxItems) { items ->
+                        val arr = JSONArray()
+                        for (item in items) arr.put(item.toJson())
+                        sendReply(
+                            id = callId,
+                            ok = true,
+                            result = JSONObject().put("attachments", arr),
+                            error = null
+                        )
+                    }
+                }
+            }
+
+            "share.drainPending" -> {
+                val dir = pendingSharesDir
+                    ?: activityRef?.get()?.let { PendingShareQueueStore.defaultQueueDir(it.applicationContext) }
+                val drained = if (dir != null) PendingShareQueueStore.drainPendingShares(dir) else emptyList()
+                val arr = JSONArray()
+                for (item in drained) arr.put(item.toJson())
+                sendReply(id = callId, ok = true, result = JSONObject().put("shares", arr), error = null)
             }
 
             "search.fuzzyRank" -> {

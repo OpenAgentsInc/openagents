@@ -23,6 +23,7 @@ import { resolveSessionCatalogDbPath } from "../psionic-engine/sqlite/index.ts"
 import { getAgentProcessEnv, readAgentEnvString } from "../agentEnvConfig.ts"
 import { isStrictLoopbackHost, isStrictLoopbackUrl } from "../protocol/loopback.ts"
 import { makeWithContext, type ServerFetchHandle, type ServerFetchOptions } from "./fetch.ts"
+import { resolveMaxRequestBodyBytes } from "./mobileAttachmentUpload.ts"
 import { DEFAULT_SHUTDOWN_DEADLINE_MS } from "./sessionHost.ts"
 import {
   attachStdinParentLease,
@@ -221,12 +222,17 @@ async function bridgeNodeRequestToFetch(
 
   let bodyBytes: Uint8Array | undefined
   if (method !== "GET" && method !== "HEAD") {
+    const maxBodyBytes = resolveMaxRequestBodyBytes(
+      method,
+      req.url ?? "/",
+      DEFAULT_MAX_REQUEST_BODY_BYTES
+    )
     const chunks: Array<Buffer> = []
     let total = 0
     for await (const chunk of req) {
       const buf = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : (chunk as Buffer)
       total += buf.byteLength
-      if (total > DEFAULT_MAX_REQUEST_BODY_BYTES) {
+      if (total > maxBodyBytes) {
         res.writeHead(413, { "content-type": "application/json" })
         res.end(JSON.stringify({ _tag: "InvalidRequestError", message: "Payload too large" }))
         return

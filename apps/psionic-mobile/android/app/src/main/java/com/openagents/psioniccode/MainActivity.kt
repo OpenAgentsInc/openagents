@@ -25,13 +25,15 @@ import androidx.webkit.ScriptHandler
 import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileInputStream
 import java.net.URI
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 
 /**
  * Fullscreen Arcade/Darklit `#030303` Android host serving `assets/WebUI/` over HTTPS
@@ -114,7 +116,8 @@ class MainActivity : AppCompatActivity() {
             initialDelivery = deliveryMode,
             initialPairUri = initialPairUri,
             otaSupervisor = otaSupervisor,
-            onReloadWebUI = { reloadEmbeddedSlot() }
+            onReloadWebUI = { reloadEmbeddedSlot() },
+            pendingSharesDir = PendingShareQueueStore.defaultQueueDir(applicationContext)
         )
         otaSupervisor.onReloadFallbackRequired = {
             runOnUiThread {
@@ -155,6 +158,7 @@ class MainActivity : AppCompatActivity() {
                 domStorageEnabled = true
                 allowFileAccess = false
                 allowContentAccess = false
+                mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                 mediaPlaybackRequiresUserGesture = false
                 cacheMode = WebSettings.LOAD_NO_CACHE
                 setSupportZoom(false)
@@ -237,6 +241,7 @@ class MainActivity : AppCompatActivity() {
         })
 
         wv.loadUrl(entryUrl)
+        handleIncomingShareIntentIfPresent(intent)
     }
 
     private fun reloadEmbeddedSlot() {
@@ -253,6 +258,66 @@ class MainActivity : AppCompatActivity() {
         extractPairUri(intent)?.let { uri ->
             bridgeHost.forwardIncomingDeepLink(uri)
             installInitSnapshotScript(webView)
+        }
+        handleIncomingShareIntentIfPresent(intent)
+    }
+
+    private fun handleIncomingShareIntentIfPresent(intent: Intent?) {
+        if (intent == null) return
+        val action = intent.action ?: return
+        if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) return
+
+        val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
+        val uris = ArrayList<Uri>()
+        if (action == Intent.ACTION_SEND) {
+            @Suppress("DEPRECATION")
+            val single = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+            if (single != null) uris.add(single)
+        } else {
+            @Suppress("DEPRECATION")
+            val multi = intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
+            if (multi != null) uris.addAll(multi)
+        }
+        val clip = intent.clipData
+        if (clip != null) {
+            for (i in 0 until clip.itemCount) {
+                val u = clip.getItemAt(i)?.uri
+                if (u != null && !uris.contains(u)) uris.add(u)
+            }
+        }
+
+        val rawBytesExtra = intent.getByteArrayExtra(EXTRA_TEST_SHARE_IMAGE_BYTES)
+        val rawFileNameExtra = intent.getStringExtra(EXTRA_TEST_SHARE_FILE_NAME) ?: "shared.jpg"
+
+        intent.action = Intent.ACTION_MAIN
+
+        lifecycleScope.launch {
+            val normalized = withContext(Dispatchers.IO) {
+                val items = ArrayList<PickedAttachmentRecord>()
+                if (rawBytesExtra != null && rawBytesExtra.isNotEmpty()) {
+                    AttachmentMediaNormalizer.normalizeFileBytes(rawBytesExtra, rawFileNameExtra)?.let {
+                        items.add(it)
+                    }
+                }
+                for (uri in uris.take(8)) {
+                    MediaPickerFragment.readAndNormalizeUri(applicationContext, uri)?.let {
+                        items.add(it)
+                    }
+                }
+                items
+            }
+            if (sharedText.isEmpty() && normalized.isEmpty()) return@launch
+            val dialog = ShareIntentSheetDialog().apply {
+                this.serverLink = this@MainActivity.serverLink
+                this.sharedText = sharedText
+                this.sharedAttachments = normalized
+                this.onFinished = { deliveredOnline ->
+                    if (!deliveredOnline) {
+                        this@MainActivity.bridgeHost.notifyPendingShareQueued()
+                    }
+                }
+            }
+            dialog.show(supportFragmentManager, "psionic_share_sheet")
         }
     }
 
@@ -428,6 +493,8 @@ class MainActivity : AppCompatActivity() {
         const val EXTRA_OTA_FEED_URL = "PSIONIC_OTA_FEED_URL"
         const val EXTRA_OTA_WATCHDOG_MS = "PSIONIC_OTA_WATCHDOG_MS"
         const val EXTRA_OTA_TEST_PUBKEY_HEX = "PSIONIC_OTA_TEST_PUBKEY_HEX"
+        const val EXTRA_TEST_SHARE_IMAGE_BYTES = "PSIONIC_TEST_SHARE_IMAGE_BYTES"
+        const val EXTRA_TEST_SHARE_FILE_NAME = "PSIONIC_TEST_SHARE_FILE_NAME"
 
         private fun isTextMime(mime: String): Boolean =
             mime.startsWith("text/") ||

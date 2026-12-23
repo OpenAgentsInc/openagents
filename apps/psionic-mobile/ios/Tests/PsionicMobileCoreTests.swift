@@ -1,4 +1,6 @@
 import CryptoKit
+import ImageIO
+import UniformTypeIdentifiers
 import UserNotifications
 import XCTest
 @testable import PsionicMobile
@@ -17,7 +19,9 @@ final class PsionicMobileCoreTests: XCTestCase {
         XCTAssertTrue(pmc_bridge_admit_rpc("hosts.race"))
         XCTAssertTrue(pmc_bridge_admit_rpc("hosts.diagnose"))
         XCTAssertTrue(pmc_bridge_admit_rpc("pair.scanQr"))
+        XCTAssertTrue(pmc_bridge_admit_rpc("media.pickAttachments"))
         XCTAssertTrue(pmc_bridge_admit_rpc("search.fuzzyRank"))
+        XCTAssertTrue(pmc_bridge_admit_rpc("share.drainPending"))
         XCTAssertTrue(pmc_bridge_admit_rpc("transport.request"))
         XCTAssertTrue(pmc_bridge_admit_rpc("transport.openSse"))
         XCTAssertTrue(pmc_bridge_admit_rpc("transport.closeSse"))
@@ -221,5 +225,92 @@ final class PsionicMobileCoreTests: XCTestCase {
             XCTAssertEqual(text, String(repeating: "Psionic PMU1 OTA", count: 4))
             pmc_zstd_free(valid)
         }
+    }
+
+    func testExifGpsStrippingDownscaleAndPendingShareQueue() throws {
+        // 1. Synthesize a 2400x1800 JPEG carrying real ImageIO EXIF GPS coordinates
+        let width = 2400
+        let height = 1800
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let ctx = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ),
+            let cgImg = ctx.makeImage()
+        else {
+            XCTFail("Failed to allocate test CGImage")
+            return
+        }
+
+        let rawWithGps = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(
+            rawWithGps as CFMutableData,
+            UTType.jpeg.identifier as CFString,
+            1,
+            nil
+        ) else {
+            XCTFail("Failed to create CGImageDestination")
+            return
+        }
+        let gpsProps: [CFString: Any] = [
+            kCGImagePropertyGPSDictionary: [
+                kCGImagePropertyGPSLatitude: 37.7749,
+                kCGImagePropertyGPSLatitudeRef: "N",
+                kCGImagePropertyGPSLongitude: 122.4194,
+                kCGImagePropertyGPSLongitudeRef: "W"
+            ]
+        ]
+        CGImageDestinationAddImage(dest, cgImg, gpsProps as CFDictionary)
+        XCTAssertTrue(CGImageDestinationFinalize(dest))
+        XCTAssertTrue(AttachmentMediaNormalizer.hasExifGpsMetadata(rawWithGps as Data))
+
+        // 2. Normalize via AttachmentMediaNormalizer -> <= 1568 px long edge & ZERO EXIF GPS!
+        guard let normalized = AttachmentMediaNormalizer.normalizeImageData(
+            rawWithGps as Data,
+            fileName: "IMG_9001.JPG"
+        ),
+            let decodedBytes = Data(base64Encoded: normalized.base64Data)
+        else {
+            XCTFail("Expected normalized JPEG output")
+            return
+        }
+        XCTAssertEqual(normalized.mediaType, "image/jpeg")
+        XCTAssertEqual(normalized.width, 1568)
+        XCTAssertEqual(normalized.height, 1176)
+        XCTAssertTrue(normalized.exifStripped)
+        XCTAssertFalse(AttachmentMediaNormalizer.hasExifGpsMetadata(decodedBytes))
+
+        // 3. Stage & atomically drain PendingShareQueueStore (idempotent 0-duplicate drain)
+        let tmpRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("psionic-share-test-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmpRoot) }
+
+        let sesId = PendingShareQueueStore.mintSortableId(prefix: "ses", nowMs: 1_700_000_000_000)
+        let msgId = PendingShareQueueStore.mintSortableId(prefix: "msg", nowMs: 1_700_000_000_000)
+        let share = PendingShareRecord(
+            shareId: "shr_\(msgId)",
+            hostId: "srv_test_1",
+            sessionId: sesId,
+            clientMessageId: msgId,
+            isNewSession: true,
+            sessionTitle: "Offline share",
+            prompt: "Inspect screenshot",
+            attachments: [normalized],
+            createdAtMs: 1_700_000_000_000
+        )
+        try PendingShareQueueStore.stagePendingShare(share, overrideRoot: tmpRoot)
+
+        let firstDrain = PendingShareQueueStore.drainPendingShares(overrideRoot: tmpRoot)
+        XCTAssertEqual(firstDrain.count, 1)
+        XCTAssertEqual(firstDrain.first?.clientMessageId, msgId)
+        XCTAssertEqual(firstDrain.first?.attachments.count, 1)
+
+        let secondDrain = PendingShareQueueStore.drainPendingShares(overrideRoot: tmpRoot)
+        XCTAssertTrue(secondDrain.isEmpty)
     }
 }

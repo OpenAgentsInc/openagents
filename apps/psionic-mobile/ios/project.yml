@@ -11,8 +11,10 @@ settings:
     PSIONIC_IOS_BUNDLE_ID: com.openagents.psioniccode
     PSIONIC_APP_PROVISIONING_PROFILE: ""
     PSIONIC_NOTIFY_EXT_PROVISIONING_PROFILE: ""
+    PSIONIC_SHARE_EXT_PROVISIONING_PROFILE: ""
     PSIONIC_APP_ENTITLEMENTS: PsionicMobile.entitlements
     PSIONIC_NOTIFY_EXT_ENTITLEMENTS: NotificationExtension/NotificationExtension.entitlements
+    PSIONIC_SHARE_EXT_ENTITLEMENTS: ShareExtension/ShareExtension.entitlements
     SWIFT_VERSION: "5.0"
     IPHONEOS_DEPLOYMENT_TARGET: "18.0"
     TARGETED_DEVICE_FAMILY: "1,2"
@@ -38,6 +40,8 @@ targets:
     dependencies:
       - target: NotificationExtension
         embed: true
+      - target: ShareExtension
+        embed: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: "$(PSIONIC_IOS_BUNDLE_ID)"
@@ -48,7 +52,8 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_FILE: Info.plist
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
-        INFOPLIST_KEY_NSCameraUsageDescription: "Scan pairing QR codes from Psionic Code on your computer."
+        INFOPLIST_KEY_NSCameraUsageDescription: "Scan pairing QR codes and capture photos for coding threads."
+        INFOPLIST_KEY_NSPhotoLibraryUsageDescription: "Attach screenshots and photos from your library to coding threads."
         INFOPLIST_KEY_NSLocalNetworkUsageDescription: "Connect directly to Psionic Code running on your computers over Wi-Fi or Tailscale."
         INFOPLIST_KEY_CFBundleDisplayName: "Psionic Code"
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
@@ -93,6 +98,39 @@ targets:
         OTHER_CFLAGS: ["$(inherited)", "-Wframe-larger-than=262144", "-Werror=frame-larger-than"]
         DEAD_CODE_STRIPPING: YES
         ENABLE_DEBUG_DYLIB: NO
+  ShareExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ShareExtension
+        excludes:
+          - "*.entitlements"
+          - "Info.plist"
+      - Sources/PushE2eeCrypto.swift
+      - Sources/KeychainHostVault.swift
+      - Sources/AttachmentAndShareSupport.swift
+      - path: Generated/psionic_mobile_core.c
+        compilerFlags: "-Wno-unused-function -Wno-unused-variable -Wno-unknown-attributes -ffp-contract=off -fno-fast-math"
+      - path: pmc-bridge.c
+        compilerFlags: "-IGenerated"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: "$(PSIONIC_IOS_BUNDLE_ID).ShareExtension"
+        PRODUCT_NAME: ShareExtension
+        PROVISIONING_PROFILE_SPECIFIER: "$(PSIONIC_SHARE_EXT_PROVISIONING_PROFILE)"
+        CODE_SIGN_ENTITLEMENTS: "$(PSIONIC_SHARE_EXT_ENTITLEMENTS)"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_FILE: ShareExtension/Info.plist
+        INFOPLIST_KEY_CFBundleDisplayName: "Psionic Code"
+        INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
+        SKIP_INSTALL: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SWIFT_OBJC_BRIDGING_HEADER: ShareExtension/ExtensionBridge.h
+        HEADER_SEARCH_PATHS: ["$(SRCROOT)/Generated"]
+        GCC_OPTIMIZATION_LEVEL: "2"
+        OTHER_CFLAGS: ["$(inherited)", "-Wframe-larger-than=262144", "-Werror=frame-larger-than"]
+        DEAD_CODE_STRIPPING: YES
+        ENABLE_DEBUG_DYLIB: NO
   PsionicMobileTests:
     type: bundle.unit-test
     platform: iOS
@@ -123,6 +161,7 @@ schemes:
       targets:
         PsionicMobile: all
         NotificationExtension: all
+        ShareExtension: all
     test:
       targets:
         - PsionicMobileTests
@@ -131,6 +170,7 @@ schemes:
       targets:
         PsionicMobile: all
         NotificationExtension: all
+        ShareExtension: all
         PsionicMobileTests: [test]
     test:
       targets:
@@ -140,6 +180,7 @@ schemes:
       targets:
         PsionicMobile: all
         NotificationExtension: all
+        ShareExtension: all
         PsionicMobileUITests: [test]
     test:
       targets:

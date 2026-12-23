@@ -286,6 +286,13 @@ final class PsionicPushDelegate: NSObject, UIApplicationDelegate, UNUserNotifica
                 PushKeyPairRecord(publicKeySpkiBase64Url: pub, privateKeyPkcs8Base64Url: priv)
             )
         }
+        if let rawShareJson = env["PSIONIC_SIM_STAGE_PENDING_SHARE_JSON"],
+           !rawShareJson.isEmpty,
+           let data = rawShareJson.data(using: .utf8),
+           let record = try? JSONDecoder().decode(PendingShareRecord.self, from: data)
+        {
+            _ = try? PendingShareQueueStore.stagePendingShare(record)
+        }
     }
     #endif
 }
