@@ -501,4 +501,183 @@ final class PsionicMobileCoreTests: XCTestCase {
         XCTAssertFalse(pmc_bridge_admit_scheme_path("app", "assets/kern.wasm/."))
         XCTAssertFalse(pmc_bridge_pmu_admit_asset_path("assets/kern.WASM"))
     }
+
+    @MainActor
+    func testStage3MitmZeroBearerFailClosedInt64MinOverflowAndPreviewNavigationConfinement() async throws {
+        let legitPriv = Curve25519.Signing.PrivateKey()
+        let mitmPriv = Curve25519.Signing.PrivateKey()
+        let spkiPrefix: [UInt8] = [0x30, 0x2A, 0x30, 0x05, 0x06, 0x03, 0x2B, 0x65, 0x70, 0x03, 0x21, 0x00]
+        let legitSpki = Data(spkiPrefix + legitPriv.publicKey.rawRepresentation)
+            .base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+        let mitmSpki = Data(spkiPrefix + mitmPriv.publicKey.rawRepresentation)
+            .base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+
+        // 1. Int64.min timestamp overflow guard MUST return false cleanly (zero SIGTRAP!)
+        let dummySig = Data(repeating: 0xAA, count: 64)
+            .base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+        XCTAssertFalse(
+            ServerLinkManager.verifyHostProofHeader(
+                routeKind: "blind_tunnel",
+                pinnedHostKey: legitSpki,
+                expectedServerId: "srv_mitm_target",
+                actualServerId: "srv_mitm_target",
+                expectedChallenge: "ch_overflow_check_1",
+                hostProofHeader: "\(Int64.min).ch_overflow_check_1.\(dummySig)",
+                nowUnixSec: 1_750_000_000
+            )
+        )
+
+        // 2. PreviewSheetController navigation confinement
+        let initialTunnelUrl = URL(
+            string: "https://sub1.a1b2c3d4e5f60718.tunnel.openagents.com/api/browser-tunnel?ticket=ppt1.1790000000000.5173.nonce1.mac1"
+        )!
+        XCTAssertTrue(
+            PreviewSheetController.isAllowedPreviewNavigation(
+                candidateUrl: initialTunnelUrl,
+                initialUrl: initialTunnelUrl
+            )
+        )
+        XCTAssertTrue(
+            PreviewSheetController.isAllowedPreviewNavigation(
+                candidateUrl: URL(string: "https://sub1.a1b2c3d4e5f60718.tunnel.openagents.com/_preview/5173/dashboard?tab=1")!,
+                initialUrl: initialTunnelUrl
+            )
+        )
+        XCTAssertFalse(
+            PreviewSheetController.isAllowedPreviewNavigation(
+                candidateUrl: URL(string: "https://sub1.a1b2c3d4e5f60718.tunnel.openagents.com/_preview/51730/escape")!,
+                initialUrl: initialTunnelUrl
+            )
+        )
+        XCTAssertFalse(
+            PreviewSheetController.isAllowedPreviewNavigation(
+                candidateUrl: URL(string: "https://sub1.a1b2c3d4e5f60718.tunnel.openagents.com/_preview/5173/../../api/health")!,
+                initialUrl: initialTunnelUrl
+            )
+        )
+        XCTAssertFalse(
+            PreviewSheetController.isAllowedPreviewNavigation(
+                candidateUrl: URL(string: "https://evil.example/phish")!,
+                initialUrl: initialTunnelUrl
+            )
+        )
+
+        // 3. MITM server returning rogue Ed25519 signature receives ZERO Authorization: Bearer requests
+        final class MitmMockProtocol: URLProtocol {
+            nonisolated(unsafe) static var bearerCount = 0
+            nonisolated(unsafe) static var preflightCount = 0
+            nonisolated(unsafe) static var handler: ((URLRequest) throws -> (HTTPURLResponse, Data))?
+
+            override class func canInit(with request: URLRequest) -> Bool { true }
+            override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+            override func startLoading() {
+                if request.value(forHTTPHeaderField: "Authorization") != nil {
+                    Self.bearerCount += 1
+                } else {
+                    Self.preflightCount += 1
+                }
+                guard let handler = Self.handler else {
+                    client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
+                    return
+                }
+                do {
+                    let (resp, data) = try handler(request)
+                    client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
+                    client?.urlProtocol(self, didLoad: data)
+                    client?.urlProtocolDidFinishLoading(self)
+                } catch {
+                    client?.urlProtocol(self, didFailWithError: error)
+                }
+            }
+            override func stopLoading() {}
+        }
+
+        MitmMockProtocol.bearerCount = 0
+        MitmMockProtocol.preflightCount = 0
+        MitmMockProtocol.handler = { req in
+            let challenge = req.value(forHTTPHeaderField: "X-Psionic-Challenge") ?? "ch_none_1234"
+            let tsSec = Int64(Date().timeIntervalSince1970)
+            let msg = "psionic-host-proof-v1:srv_mitm_target:\(tsSec):\(challenge)"
+            let sig = try mitmPriv.signature(for: Data(msg.utf8))
+                .base64EncodedString()
+                .replacingOccurrences(of: "+", with: "-")
+                .replacingOccurrences(of: "/", with: "_")
+                .replacingOccurrences(of: "=", with: "")
+            let resp = HTTPURLResponse(
+                url: req.url!,
+                statusCode: 401,
+                httpVersion: "HTTP/1.1",
+                headerFields: [
+                    "Content-Type": "application/json",
+                    "X-Psionic-Host-Key": mitmSpki,
+                    "X-Psionic-Host-Proof": "\(tsSec).\(challenge).\(sig)",
+                    "X-Psionic-Server-Id": "srv_mitm_target"
+                ]
+            )!
+            return (resp, Data("{\"_tag\":\"UnauthorizedServerError\"}".utf8))
+        }
+
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.protocolClasses = [MitmMockProtocol.self]
+        let mockSession = URLSession(configuration: cfg)
+        let vault = KeychainHostVault(explicitAccessGroup: "com.openagents.test.mitm")
+        vault.clearAll()
+        vault.upsertHost(
+            StoredPairedHost(
+                hostId: "srv_mitm_target",
+                displayName: "Studio Mac",
+                authority: "mitm.tunnel.openagents.com",
+                platform: "darwin",
+                version: "0.6.0",
+                deviceId: "dev_iphone_mitm",
+                sessionToken: "pss1.never_send_this_to_mitm_endpoint",
+                expiresAt: "2028-02-01T00:00:00Z",
+                candidateUrls: [
+                    CandidateUrlRecord(kind: "blind_tunnel", url: "https://sub1.a1b2c3d4e5f60718.tunnel.openagents.com")
+                ],
+                pinnedHostKey: legitSpki
+            )
+        )
+
+        let manager = ServerLinkManager(vault: vault, customUrlSession: mockSession, startMonitoring: false)
+        do {
+            _ = try await manager.performAuthenticatedRequest(
+                hostId: "srv_mitm_target",
+                method: "GET",
+                path: "/api/session",
+                query: nil,
+                body: nil,
+                timeoutMs: 3_000
+            )
+            XCTFail("Expected performAuthenticatedRequest to fail closed on MITM host proof rejection")
+        } catch {
+            XCTAssertEqual((error as NSError).code, 503)
+        }
+
+        do {
+            _ = try await manager.resolvePreviewTicketUrl(
+                hostId: "srv_mitm_target",
+                rawTicketUrl: "/api/browser-tunnel?ticket=ppt1.1.3000.n.m"
+            )
+            XCTFail("Expected resolvePreviewTicketUrl to fail closed on MITM host proof rejection")
+        } catch {
+            XCTAssertEqual((error as NSError).code, 503)
+        }
+
+        let diag = try await manager.diagnoseHost(hostId: "srv_mitm_target")
+        let probes = diag["probes"] as? [[String: Any]] ?? []
+        XCTAssertEqual(probes.first?["status"] as? String, "auth_failed")
+        XCTAssertGreaterThanOrEqual(MitmMockProtocol.preflightCount, 1)
+        XCTAssertEqual(MitmMockProtocol.bearerCount, 0)
+        vault.clearAll()
+    }
 }

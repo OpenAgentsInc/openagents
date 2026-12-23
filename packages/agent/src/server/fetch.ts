@@ -86,6 +86,10 @@ import {
   type PairingCandidateUrl
 } from "./pairingAuth.ts"
 import {
+  canonicalizeGatewayRequestTarget,
+  isGatewayMcpPath
+} from "./pairedGateway.ts"
+import {
   startSessionPushWatcher,
   type SessionPushWatcherHandle
 } from "./pushWatcher.ts"
@@ -913,13 +917,36 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
     }
 
     const req = yield* HttpServerRequest.HttpServerRequest
-    const preAuthPathname = new URL(req.url, "http://127.0.0.1").pathname
+    const cors = getMobileCorsHeaders(req.headers["origin"])
+    const isMobileCorsOrigin = Object.keys(cors).length > 0
+    const canonReq = canonicalizeGatewayRequestTarget(req.url)
+    if (!canonReq.ok) {
+      return HttpServerResponse.jsonUnsafe(
+        {
+          _tag: "InvalidRequestError",
+          message: canonReq.message
+        },
+        { status: 400, headers: cors }
+      )
+    }
+    const preAuthPathname = canonReq.pathname
+    const isRemoteGateway =
+      req.headers["x-psionic-remote-gateway"] === "1" ||
+      req.headers["x-psionic-gateway-port"] !== undefined
+    if (isRemoteGateway && isGatewayMcpPath(canonReq.pathname, canonReq.decodedPathname)) {
+      return HttpServerResponse.jsonUnsafe(
+        {
+          _tag: "NonLoopbackForbiddenError",
+          url: req.url,
+          message: "Loopback MCP endpoints (/mcp, /mcp/up/*) are forbidden on network gateways"
+        },
+        { status: 403, headers: cors }
+      )
+    }
     if (preAuthPathname === "/mcp/up" || preAuthPathname.startsWith("/mcp/up/")) {
       return yield* handleLoopbackMcpUpstreamProxyEffect(mcpUpstreamProxy)
     }
 
-    const cors = getMobileCorsHeaders(req.headers["origin"])
-    const isMobileCorsOrigin = Object.keys(cors).length > 0
     const hostCheck =
       webController.enabled && !isMobileCorsOrigin
         ? webController.validateRequestHost(req.headers["host"], req.url)
@@ -940,6 +967,14 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
       | { readonly deviceId: string; readonly expiresAtMs: number }
       | undefined
     const reqNowMs = yield* Clock.currentTimeMillis
+    const healthProofHeaders =
+      preAuthPathname === "/api/health" && (req.method === "GET" || req.method === "HEAD")
+        ? pairingCoordinator.createHealthProofHeaders({
+            serverId: host.serverId,
+            challengeHeader: req.headers["x-psionic-challenge"],
+            nowMs: reqNowMs
+          })
+        : undefined
     if (options.token) {
       const nowMs = reqNowMs
       const authHeader = req.headers["authorization"]
@@ -956,7 +991,7 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
               _tag: "UnauthorizedServerError",
               message: "Valid Authorization bearer token is required"
             },
-            { status: 401, headers: cors }
+            { status: 401, headers: { ...cors, ...healthProofHeaders } }
           )
         }
         callerKind = principal.callerKind
@@ -973,7 +1008,7 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
               _tag: "UnauthorizedServerError",
               message: "Valid Authorization bearer token or session cookie is required"
             },
-            { status: 401 }
+            { status: 401, headers: { ...healthProofHeaders } }
           )
         }
         if (isMutatingHttpMethod(req.method)) {
@@ -999,7 +1034,7 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
             _tag: "UnauthorizedServerError",
             message: "Valid Authorization bearer token is required"
           },
-          { status: 401, headers: cors }
+          { status: 401, headers: { ...cors, ...healthProofHeaders } }
         )
       }
     }
@@ -1013,8 +1048,8 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
       return authedMobileRes
     }
 
-    const pathname = new URL(req.url, "http://127.0.0.1").pathname
-    const urlObj = new URL(req.url, "http://127.0.0.1")
+    const pathname = canonReq.pathname
+    const urlObj = new URL(`${canonReq.pathname}${canonReq.search}`, "http://127.0.0.1")
 
     // Exact-order authenticated mobile & workbench routes BEFORE `/api/session/:sessionID` router.
     if (/^\/(?:api\/)?host\/resources$/.test(pathname) && req.method === "GET") {
@@ -1627,6 +1662,7 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
         headers: { "cache-control": "no-store", ...cors }
       })
     }
+
     if (
       callerKind === "local_owner" &&
       req.headers["x-psionic-auto-wakeup"] !== "1" &&
@@ -1639,7 +1675,17 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
     ) {
       pushWatcher.recordLocalActivity(reqNowMs)
     }
-    if (pathname === "/mcp") {
+    if (isGatewayMcpPath(pathname, canonReq.decodedPathname)) {
+      if (isRemoteGateway || callerKind !== "local_owner") {
+        return HttpServerResponse.jsonUnsafe(
+          {
+            _tag: "NonLoopbackForbiddenError",
+            url: req.url,
+            message: "Inbound /mcp endpoint is strictly restricted to local loopback owners"
+          },
+          { status: 403, headers: cors }
+        )
+      }
       return yield* handleLoopbackMcpHttpEffect({
         defaultDirectory,
         heartbeatIntervalMs: heartbeatMs,
@@ -1648,14 +1694,8 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
     }
 
     let routedRes = yield* router.asHttpEffect()
-    if (pathname === "/api/health" && (req.method === "GET" || req.method === "HEAD")) {
-      const nowMs = yield* Clock.currentTimeMillis
-      const proofHeaders = pairingCoordinator.createHealthProofHeaders({
-        serverId: host.serverId,
-        challengeHeader: req.headers["x-psionic-challenge"],
-        nowMs
-      })
-      routedRes = HttpServerResponse.setHeaders(routedRes, proofHeaders)
+    if (healthProofHeaders !== undefined) {
+      routedRes = HttpServerResponse.setHeaders(routedRes, healthProofHeaders)
     }
     return isMobileCorsOrigin ? HttpServerResponse.setHeaders(routedRes, cors) : routedRes
   })
@@ -1684,13 +1724,40 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
     return false
   }
   const handler = async (request: Request): Promise<Response> => {
-    const reqUrl = new URL(request.url, "http://127.0.0.1")
-    const pathname = reqUrl.pathname
-    const previewMatch = parsePreviewRoutePath(pathname)
+    const canonOuter = canonicalizeGatewayRequestTarget(request.url)
+    if (!canonOuter.ok) {
+      return new Response(
+        JSON.stringify({ _tag: "InvalidRequestError", message: canonOuter.message }),
+        {
+          status: 400,
+          headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
+        }
+      )
+    }
+    const pathname = canonOuter.pathname
+    const isRemoteGatewayOuter =
+      request.headers.get("x-psionic-remote-gateway") === "1" ||
+      request.headers.get("x-psionic-gateway-port") !== null
+    if (isRemoteGatewayOuter && isGatewayMcpPath(canonOuter.pathname, canonOuter.decodedPathname)) {
+      return new Response(
+        JSON.stringify({
+          _tag: "NonLoopbackForbiddenError",
+          url: request.url,
+          message: "Loopback MCP endpoints (/mcp, /mcp/up/*) are forbidden on network gateways"
+        }),
+        {
+          status: 403,
+          headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" }
+        }
+      )
+    }
+    const previewMatch =
+      parsePreviewRoutePath(canonOuter.pathname) ??
+      parsePreviewRoutePath(canonOuter.decodedPathname)
     if (previewMatch) {
       const targetCheck = validatePreviewTarget({
         port: previewMatch.port,
-        path: `${previewMatch.subpath}${reqUrl.search}`,
+        path: `${previewMatch.subpath}${canonOuter.search}`,
         forbiddenPorts: forbiddenPreviewPorts
       })
       if (!targetCheck.ok) {
@@ -1733,7 +1800,7 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
       return await proxyLoopbackPreviewHttp(request, {
         port: previewMatch.port,
         subpath: previewMatch.subpath,
-        search: reqUrl.search,
+        search: canonOuter.search,
         forbiddenPorts: forbiddenPreviewPorts
       })
     }

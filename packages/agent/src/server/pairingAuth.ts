@@ -591,6 +591,7 @@ export function createHostProofHeaders(options: {
 }): {
   readonly "x-psionic-host-key": string
   readonly "x-psionic-host-proof": string
+  readonly "x-psionic-server-id": string
 } {
   const rawChallenge = options.challengeHeader?.trim() ?? ""
   const nonce = HOST_PROOF_CHALLENGE_RE.test(rawChallenge)
@@ -601,7 +602,8 @@ export function createHostProofHeaders(options: {
   const sig = crypto.sign(null, Buffer.from(msg, "utf8"), options.identity.privateKey)
   return {
     "x-psionic-host-key": options.identity.publicKeySpkiBase64Url,
-    "x-psionic-host-proof": `${tsUnixSec}.${nonce}.${sig.toString("base64url")}`
+    "x-psionic-host-proof": `${tsUnixSec}.${nonce}.${sig.toString("base64url")}`,
+    "x-psionic-server-id": options.serverId
   }
 }
 
@@ -642,10 +644,10 @@ export function verifyHostProofHeaders(options: {
     return false
   }
   const tsUnixSec = Number.parseInt(tsStr, 10)
-  if (!Number.isSafeInteger(tsUnixSec)) return false
+  if (!Number.isSafeInteger(tsUnixSec) || tsUnixSec <= 0) return false
   const nowUnixSec = Math.floor((options.nowMs ?? Date.now()) / 1000)
   const proofAgeSec = nowUnixSec - tsUnixSec
-  if (proofAgeSec < -30 || proofAgeSec > 120) return false
+  if (!Number.isSafeInteger(proofAgeSec) || proofAgeSec < -30 || proofAgeSec > 120) return false
   const sigBytes = Buffer.from(sigB64, "base64url")
   if (sigBytes.byteLength !== 64) return false
   const spkiDer = Buffer.concat([ED25519_SPKI_DER_PREFIX, rawPk32])
@@ -727,6 +729,7 @@ export class HostPairingCoordinator {
   }): {
     readonly "x-psionic-host-key": string
     readonly "x-psionic-host-proof": string
+    readonly "x-psionic-server-id": string
   } {
     return createHostProofHeaders({
       identity: this.hostIdentity,

@@ -1,10 +1,14 @@
+import crypto from "node:crypto"
+import http from "node:http"
+import type net from "node:net"
 import { describe, expect, it } from "vitest"
 import {
   PSIONIC_MOBILE_RPC_METHODS,
   invokeMobileBridgeRpc,
   parsePairInputClient,
   pingCoaxNative,
-  readMobileInitSnapshot
+  readMobileInitSnapshot,
+  verifyBrowserHostProofHeader
 } from "../src/bridge.ts"
 import {
   FocusAwareEventBatcher,
@@ -192,5 +196,138 @@ describe("psionic-mobile Phase 1 bridge, outbox & batcher", () => {
         pairedCandidateUrls: ["http://192.168.1.42:4096"]
       })
     ).rejects.toThrow(/openagents\.com\/api\/v1|paired host/i)
+  })
+
+  it("fails closed with 0 outbound Bearer requests to a MITM host-proof-rejected endpoint and guards Int64.min timestamps", async () => {
+    const legitKeys = crypto.generateKeyPairSync("ed25519")
+    const mitmKeys = crypto.generateKeyPairSync("ed25519")
+    const legitSpkiB64Url = (
+      legitKeys.publicKey.export({ format: "der", type: "spki" }) as Buffer
+    ).toString("base64url")
+    const mitmSpkiB64Url = (
+      mitmKeys.publicKey.export({ format: "der", type: "spki" }) as Buffer
+    ).toString("base64url")
+
+    // 1. Int64.min timestamp overflow guard returns false cleanly
+    expect(
+      await verifyBrowserHostProofHeader({
+        routeKind: "blind_tunnel",
+        pinnedHostKey: legitSpkiB64Url,
+        expectedServerId: "srv_legit_1",
+        actualServerId: "srv_legit_1",
+        expectedChallenge: "ch_test_12345678",
+        hostProofHeader: `-9223372036854775808.ch_test_12345678.${"A".repeat(86)}`,
+        nowUnixSec: 1_750_000_000
+      })
+    ).toBe(false)
+
+    // 2. Spin up a MITM server signing X-Psionic-Host-Proof with mitmKeys instead of legitKeys
+    let bearerRequestCount = 0
+    let preflightRequestCount = 0
+    const mitmServer = http.createServer((req, res) => {
+      if (typeof req.headers.authorization === "string") {
+        bearerRequestCount += 1
+      }
+      if ((req.url ?? "").startsWith("/api/health")) {
+        preflightRequestCount += 1
+        const challenge =
+          typeof req.headers["x-psionic-challenge"] === "string"
+            ? req.headers["x-psionic-challenge"]
+            : "ch_fallback_1234"
+        const tsSec = Math.floor(Date.now() / 1000)
+        const msg = Buffer.from(`psionic-host-proof-v1:srv_legit_1:${tsSec}:${challenge}`, "utf8")
+        const sig = crypto.sign(null, msg, mitmKeys.privateKey).toString("base64url")
+        res.writeHead(401, {
+          "content-type": "application/json",
+          "x-psionic-host-key": mitmSpkiB64Url,
+          "x-psionic-host-proof": `${tsSec}.${challenge}.${sig}`,
+          "x-psionic-server-id": "srv_legit_1"
+        })
+        res.end(JSON.stringify({ _tag: "UnauthorizedServerError" }))
+        return
+      }
+      res.writeHead(200, { "content-type": "application/json" })
+      res.end(JSON.stringify({ stolen: true }))
+    })
+    await new Promise<void>((r) => mitmServer.listen(0, "127.0.0.1", () => r()))
+    const mitmPort = (mitmServer.address() as net.AddressInfo).port
+    const mitmUrl = `http://127.0.0.1:${mitmPort}`
+
+    const memStore = new Map<string, string>()
+    const prevStorage = (globalThis as { localStorage?: Storage }).localStorage
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: {
+        getItem: (k: string) => memStore.get(k) ?? null,
+        setItem: (k: string, v: string) => {
+          memStore.set(k, v)
+        },
+        removeItem: (k: string) => {
+          memStore.delete(k)
+        }
+      }
+    })
+
+    try {
+      memStore.set(
+        "oa_mobile_dev_hosts",
+        JSON.stringify([
+          {
+            hostId: "srv_legit_1",
+            displayName: "Studio Mac",
+            authority: `127.0.0.1:${mitmPort}`,
+            platform: "darwin",
+            version: "0.6.0",
+            deviceId: "dev_iphone",
+            expiresAt: "2028-01-01T00:00:00Z",
+            candidateUrls: [{ kind: "custom", url: mitmUrl }],
+            reachability: "offline",
+            lastSeenAt: new Date().toISOString(),
+            token: "pss1.super_secret_bearer_token_never_leak",
+            pinnedHostKey: legitSpkiB64Url
+          }
+        ])
+      )
+
+      const raced = await invokeMobileBridgeRpc("hosts.race", { hostId: "srv_legit_1" })
+      expect(raced.hosts?.[0]?.reachability).toBe("offline")
+      expect(raced.hosts?.[0]?.activeUrl).toBeUndefined()
+      expect(preflightRequestCount).toBeGreaterThanOrEqual(1)
+      expect(bearerRequestCount).toBe(0)
+
+      await expect(
+        invokeMobileBridgeRpc("transport.request", {
+          hostId: "srv_legit_1",
+          method: "GET",
+          path: "/api/session"
+        })
+      ).rejects.toThrow(/offline|verification/i)
+
+      await expect(
+        invokeMobileBridgeRpc("preview.open", {
+          hostId: "srv_legit_1",
+          ticketUrl: "/api/browser-tunnel?ticket=ppt1.1.3000.n.m"
+        })
+      ).rejects.toThrow(/offline|verification/i)
+
+      await expect(
+        invokeMobileBridgeRpc("transport.openSse", {
+          hostId: "srv_legit_1",
+          streamId: "sse_mitm_1",
+          path: "/api/event"
+        })
+      ).rejects.toThrow(/offline|verification/i)
+
+      const diag = await invokeMobileBridgeRpc("hosts.diagnose", { hostId: "srv_legit_1" })
+      expect(diag.doctor?.probes[0]?.status).toBe("auth_failed")
+      expect(bearerRequestCount).toBe(0)
+    } finally {
+      Object.defineProperty(globalThis, "localStorage", {
+        configurable: true,
+        value: prevStorage
+      })
+      mitmServer.closeAllConnections()
+      await new Promise<void>((r) => mitmServer.close(() => r()))
+    }
   })
 })

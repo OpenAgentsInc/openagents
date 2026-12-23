@@ -40,6 +40,109 @@ export interface StartedPairedGateway {
   readonly close: () => Promise<void>
 }
 
+export type CanonicalizedGatewayTarget =
+  | {
+      readonly ok: true
+      readonly pathname: string
+      readonly decodedPathname: string
+      readonly search: string
+    }
+  | {
+      readonly ok: false
+      readonly message: string
+    }
+
+function resolveCanonicalPathname(rawPathname: string): string {
+  let pathname = new URL(rawPathname.replace(/^\/+/, "/"), "http://127.0.0.1").pathname.replace(
+    /^\/+/,
+    "/"
+  )
+  let guard = 0
+  while (
+    guard < 8 &&
+    (pathname.startsWith("//") ||
+      pathname.includes("/./") ||
+      pathname.includes("/../") ||
+      pathname.endsWith("/.") ||
+      pathname.endsWith("/.."))
+  ) {
+    pathname = new URL(pathname.replace(/^\/+/, "/"), "http://127.0.0.1").pathname.replace(
+      /^\/+/,
+      "/"
+    )
+    guard += 1
+  }
+  return pathname || "/"
+}
+
+export function canonicalizeGatewayRequestTarget(rawUrl: string): CanonicalizedGatewayTarget {
+  const input = rawUrl === "" ? "/" : rawUrl
+  if (/[\u0000-\u0020\u007f]/.test(input)) {
+    return { ok: false, message: "Invalid control characters in request target" }
+  }
+  let target = input
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(target)) {
+    try {
+      const abs = new URL(target)
+      target = `${abs.pathname || "/"}${abs.search || ""}`
+    } catch {
+      return { ok: false, message: "Malformed absolute request target" }
+    }
+  }
+  const hashIdx = target.indexOf("#")
+  if (hashIdx >= 0) {
+    target = target.slice(0, hashIdx)
+  }
+  const qIdx = target.indexOf("?")
+  const rawPathPart = qIdx >= 0 ? target.slice(0, qIdx) : target
+  const rawSearchPart = qIdx >= 0 ? target.slice(qIdx) : ""
+
+  let decodedRaw: string
+  try {
+    decodedRaw = decodeURIComponent(rawPathPart)
+  } catch {
+    return { ok: false, message: "Malformed percent-encoding in request path" }
+  }
+  if (/[\u0000-\u001f\u007f]/.test(decodedRaw)) {
+    return { ok: false, message: "Control character in decoded request path" }
+  }
+
+  const slashNormalized = rawPathPart
+    .replaceAll("\\", "/")
+    .replace(/%5c/gi, "/")
+    .replace(/%2e/gi, ".")
+  const withLeadingSlash = slashNormalized.startsWith("/")
+    ? slashNormalized.replace(/^\/+/, "/")
+    : `/${slashNormalized}`
+
+  let parsedUrl: URL
+  try {
+    parsedUrl = new URL(`${withLeadingSlash}${rawSearchPart}`, "http://127.0.0.1")
+  } catch {
+    return { ok: false, message: "Malformed request target" }
+  }
+  const pathname = resolveCanonicalPathname(parsedUrl.pathname)
+  let decodedPathname = pathname
+  try {
+    decodedPathname = resolveCanonicalPathname(
+      decodeURIComponent(pathname).replaceAll("\\", "/")
+    )
+  } catch {
+    return { ok: false, message: "Malformed percent-encoding in canonicalized path" }
+  }
+  return {
+    ok: true,
+    pathname,
+    decodedPathname,
+    search: parsedUrl.search
+  }
+}
+
+export function isGatewayMcpPath(pathname: string, decodedPathname?: string): boolean {
+  const check = (p: string): boolean => p === "/mcp" || p.startsWith("/mcp/")
+  return check(pathname) || (decodedPathname !== undefined && check(decodedPathname))
+}
+
 export async function startPairedNetworkGateway(options: {
   readonly handler: (request: Request) => Promise<Response>
   readonly masterSecret: string
@@ -58,11 +161,28 @@ export async function startPairedNetworkGateway(options: {
     void (async () => {
       const method = req.method ?? "GET"
       const rawUrl = req.url ?? "/"
-      const pathnameOnly = rawUrl.split("?")[0] ?? "/"
-      if (pathnameOnly === "/mcp" || pathnameOnly.startsWith("/mcp/")) {
-        const cors = getMobileCorsHeaders(
-          typeof req.headers.origin === "string" ? req.headers.origin : undefined
+      const cors = getMobileCorsHeaders(
+        typeof req.headers.origin === "string" ? req.headers.origin : undefined
+      )
+      const canon = canonicalizeGatewayRequestTarget(rawUrl)
+      if (!canon.ok) {
+        res.writeHead(400, {
+          "content-type": "application/json",
+          "cache-control": "no-store",
+          ...cors
+        })
+        res.end(
+          JSON.stringify({
+            _tag: "InvalidRequestError",
+            url: rawUrl,
+            message: canon.message
+          })
         )
+        return
+      }
+      const pathnameOnly = canon.pathname
+      const normalizedTarget = `${canon.pathname}${canon.search}`
+      if (isGatewayMcpPath(canon.pathname, canon.decodedPathname)) {
         res.writeHead(403, {
           "content-type": "application/json",
           "cache-control": "no-store",
@@ -85,7 +205,8 @@ export async function startPairedNetworkGateway(options: {
         (typeof activeAddr === "object" && activeAddr !== null ? activeAddr.port : 0) ||
         options.port ||
         49375
-      const previewRoute = parsePreviewRoutePath(pathnameOnly)
+      const previewRoute =
+        parsePreviewRoutePath(canon.pathname) ?? parsePreviewRoutePath(canon.decodedPathname)
       if (
         previewRoute &&
         (previewRoute.port === boundPort ||
@@ -108,7 +229,7 @@ export async function startPairedNetworkGateway(options: {
       const hostHeader = isWebSurfaceRoute
         ? (req.headers.host ?? loopbackAuthority)
         : loopbackAuthority
-      const url = `http://${hostHeader}${rawUrl}`
+      const url = `http://${hostHeader}${normalizedTarget}`
       const headers = new Headers()
       for (const [key, val] of Object.entries(req.headers)) {
         if (!isWebSurfaceRoute && key.toLowerCase() === "host") continue
@@ -118,13 +239,14 @@ export async function startPairedNetworkGateway(options: {
       if (!isWebSurfaceRoute) {
         headers.set("host", loopbackAuthority)
       }
+      headers.set("x-psionic-remote-gateway", "1")
       headers.set("x-psionic-gateway-port", String(boundPort))
 
       let bodyBytes: Uint8Array | undefined
       if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
         const maxBodyBytes = resolveMaxRequestBodyBytes(
           method,
-          rawUrl,
+          normalizedTarget,
           DEFAULT_MAX_REQUEST_BODY_BYTES
         )
         const chunks: Array<Buffer> = []
@@ -211,6 +333,29 @@ export async function startPairedNetworkGateway(options: {
     sock.once("close", () => activeSockets.delete(sock))
   })
   server.on("upgrade", (req, sock, head) => {
+    const canon = canonicalizeGatewayRequestTarget(req.url ?? "/")
+    if (!canon.ok) {
+      const body = JSON.stringify({ _tag: "InvalidRequestError", message: canon.message })
+      if (!sock.destroyed) {
+        sock.end(
+          `HTTP/1.1 400 Bad Request\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`
+        )
+      }
+      return
+    }
+    if (isGatewayMcpPath(canon.pathname, canon.decodedPathname)) {
+      const body = JSON.stringify({
+        _tag: "NonLoopbackForbiddenError",
+        message: "Loopback MCP endpoints (/mcp, /mcp/up/*) are forbidden on network gateways"
+      })
+      if (!sock.destroyed) {
+        sock.end(
+          `HTTP/1.1 403 Forbidden\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`
+        )
+      }
+      return
+    }
+    req.url = `${canon.pathname}${canon.search}`
     const activeAddr = server.address()
     const boundPort =
       (typeof activeAddr === "object" && activeAddr !== null ? activeAddr.port : 0) ||

@@ -53,7 +53,7 @@ export function getMobileCorsHeaders(originHeader: string | undefined): Record<s
     "access-control-allow-methods": "GET, HEAD, POST, DELETE, OPTIONS",
     "access-control-allow-headers":
       "authorization, content-type, accept, x-psionic-directory, x-psionic-redeem, x-psionic-challenge, range",
-    "access-control-expose-headers": "x-psionic-host-key, x-psionic-host-proof",
+    "access-control-expose-headers": "x-psionic-host-key, x-psionic-host-proof, x-psionic-server-id",
     "access-control-max-age": "86400",
     vary: "Origin"
   }

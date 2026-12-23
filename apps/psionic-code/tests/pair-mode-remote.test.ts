@@ -1,6 +1,8 @@
 import { execFileSync } from "node:child_process"
 import fs from "node:fs"
+import http from "node:http"
 import https from "node:https"
+import type net from "node:net"
 import os from "node:os"
 import path from "node:path"
 import {
@@ -14,6 +16,7 @@ import {
 import { describe, expect, it } from "vitest"
 import { formatSubcommandHelp, parseCliArgs } from "../src/cliArgs.ts"
 import { runPairMode } from "../src/modes/pairMode.ts"
+import { PsionicDaemonServer } from "../src/server/server.ts"
 
 const IS_CLOUD_BUILD =
   typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && Boolean(__PSIONIC_FEATURE_CLOUD__)
@@ -289,6 +292,67 @@ describe("psi pair --remote & --no-remote (#15035)", () => {
       stopCtrl.abort()
       if (pairTask) await pairTask
       await edge.close()
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  it("skips existing service-gateway.json reuse when explicit port or mdnsBindPort overrides are passed", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-pair-gw-override-"))
+    const daemonDir = path.join(tmpDir, "daemon")
+    fs.mkdirSync(daemonDir, { recursive: true })
+
+    let staleGwHits = 0
+    const staleGw = http.createServer((_req, res) => {
+      staleGwHits += 1
+      res.writeHead(200, { "content-type": "application/json" })
+      res.end(JSON.stringify({ ok: true, id: "srv_stale" }))
+    })
+    await new Promise<void>((r) => staleGw.listen(0, "127.0.0.1", () => r()))
+    const staleGwPort = (staleGw.address() as net.AddressInfo).port
+    const daemon = new PsionicDaemonServer({
+      daemonDir,
+      port: 0,
+      defaultCwd: tmpDir,
+      homeDir: tmpDir
+    })
+
+    try {
+      const state = await daemon.start()
+      fs.writeFileSync(
+        path.join(daemonDir, "service-gateway.json"),
+        JSON.stringify({
+          pid: process.pid,
+          daemonUrl: state.url,
+          serverId: "srv_live_daemon",
+          gatewayPort: staleGwPort,
+          updatedAt: new Date().toISOString()
+        }),
+        "utf8"
+      )
+
+      let outBuf = ""
+      const exitCode = await runPairMode({
+        cwd: tmpDir,
+        homeDir: tmpDir,
+        daemonDir,
+        port: 0,
+        mdnsBindPort: 0,
+        once: true,
+        json: true,
+        writeStdout: (c) => {
+          outBuf += c
+        },
+        writeStderr: () => {}
+      })
+      expect(exitCode).toBe(0)
+      const offer = JSON.parse(outBuf) as { gatewayPort: number }
+      expect(offer.gatewayPort).toBeGreaterThan(0)
+      expect(offer.gatewayPort).not.toBe(staleGwPort)
+      expect(staleGwHits).toBe(0)
+    } finally {
+      await daemon.stop()
+      staleGw.closeAllConnections()
+      await new Promise<void>((r) => staleGw.close(() => r()))
       fs.rmSync(tmpDir, { recursive: true, force: true })
     }
   })

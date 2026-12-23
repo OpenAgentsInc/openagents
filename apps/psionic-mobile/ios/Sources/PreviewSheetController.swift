@@ -159,4 +159,114 @@ final class PreviewSheetController: UIViewController, WKNavigationDelegate {
         }
         dataStore = nil
     }
+
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction,
+        decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+    ) {
+        // Block target="_blank" / window.open popups in preview sheets
+        if navigationAction.targetFrame == nil {
+            decisionHandler(.cancel)
+            return
+        }
+        if navigationAction.targetFrame?.isMainFrame == true {
+            guard let url = navigationAction.request.url,
+                  Self.isAllowedPreviewNavigation(candidateUrl: url, initialUrl: initialUrl)
+            else {
+                decisionHandler(.cancel)
+                return
+            }
+        }
+        decisionHandler(.allow)
+    }
+
+    nonisolated static func isAllowedPreviewNavigation(candidateUrl: URL, initialUrl: URL) -> Bool {
+        if candidateUrl.absoluteString == "about:blank" {
+            return true
+        }
+        guard let initScheme = initialUrl.scheme?.lowercased(),
+              initScheme == "http" || initScheme == "https",
+              let candScheme = candidateUrl.scheme?.lowercased(),
+              candScheme == initScheme,
+              let initHost = initialUrl.host?.lowercased(),
+              !initHost.isEmpty,
+              let candHost = candidateUrl.host?.lowercased(),
+              candHost == initHost,
+              effectivePort(for: candidateUrl) == effectivePort(for: initialUrl)
+        else {
+            return false
+        }
+        guard let canonPath = canonicalizePreviewPath(candidateUrl.path) else {
+            return false
+        }
+        if canonPath == "/api/browser-tunnel" || canonPath == "/browser-tunnel" {
+            return true
+        }
+        if let pinnedPort = extractPinnedPreviewPort(from: initialUrl) {
+            let prefix = "/_preview/\(pinnedPort)"
+            return canonPath == prefix || canonPath.hasPrefix("\(prefix)/")
+        }
+        guard let port = extractPreviewPathPort(from: canonPath) else {
+            return false
+        }
+        return (1024...65535).contains(port)
+    }
+
+    nonisolated private static func effectivePort(for url: URL) -> Int {
+        if let p = url.port {
+            return p
+        }
+        return url.scheme?.lowercased() == "https" ? 443 : 80
+    }
+
+    nonisolated private static func extractPinnedPreviewPort(from url: URL) -> Int? {
+        if let p = extractPreviewPathPort(from: url.path), (1024...65535).contains(p) {
+            return p
+        }
+        guard let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let ticket = comps.queryItems?.first(where: { $0.name == "ticket" })?.value,
+              ticket.hasPrefix("ppt1.")
+        else {
+            return nil
+        }
+        let parts = ticket.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 5, let port = Int(parts[2]), (1024...65535).contains(port) else {
+            return nil
+        }
+        return port
+    }
+
+    nonisolated private static func extractPreviewPathPort(from path: String) -> Int? {
+        guard path.hasPrefix("/_preview/") else { return nil }
+        let rest = path.dropFirst("/_preview/".count)
+        let digits = rest.prefix(while: { $0 != "/" })
+        guard !digits.isEmpty, digits.allSatisfy(\.isNumber), let port = Int(digits) else {
+            return nil
+        }
+        return port
+    }
+
+    nonisolated private static func canonicalizePreviewPath(_ rawPath: String) -> String? {
+        if rawPath.contains("\\") {
+            return nil
+        }
+        let path = rawPath.isEmpty ? "/" : rawPath
+        guard path.hasPrefix("/"), !path.hasPrefix("//") else {
+            return nil
+        }
+        var stack: [Substring] = []
+        for seg in path.split(separator: "/", omittingEmptySubsequences: true) {
+            if seg == "." { continue }
+            if seg == ".." {
+                if stack.isEmpty {
+                    return nil
+                }
+                stack.removeLast()
+            } else {
+                stack.append(seg)
+            }
+        }
+        return "/" + stack.joined(separator: "/")
+    }
 }

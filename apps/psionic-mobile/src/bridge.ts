@@ -211,6 +211,233 @@ function stripBidiControls(raw: string): string {
   return trimmed.length > 0 ? trimmed : "Psionic Host"
 }
 
+const ED25519_SPKI_PREFIX = new Uint8Array([
+  0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00
+])
+const BROWSER_CHALLENGE_RE = /^[A-Za-z0-9_-]{8,128}$/
+
+function decodeBase64UrlBytes(raw: string): Uint8Array | null {
+  try {
+    const padded = raw.replaceAll("-", "+").replaceAll("_", "/")
+    const padLen = (4 - (padded.length % 4)) % 4
+    const bin = atob(padded + "=".repeat(padLen))
+    const out = new Uint8Array(bin.length)
+    for (let i = 0; i < bin.length; i += 1) {
+      out[i] = bin.charCodeAt(i)
+    }
+    return out
+  } catch {
+    return null
+  }
+}
+
+function mintBrowserChallengeNonce(): string {
+  const bytes = new Uint8Array(18)
+  globalThis.crypto.getRandomValues(bytes)
+  let raw = ""
+  for (let i = 0; i < bytes.byteLength; i += 1) {
+    raw += String.fromCharCode(bytes[i]!)
+  }
+  return btoa(raw).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "")
+}
+
+export async function verifyBrowserHostProofHeader(options: {
+  readonly routeKind: CandidateRouteKind
+  readonly pinnedHostKey?: string | undefined
+  readonly expectedServerId: string
+  readonly actualServerId: string
+  readonly expectedChallenge: string
+  readonly hostProofHeader?: string | null | undefined
+  readonly nowUnixSec?: number | undefined
+}): Promise<boolean> {
+  const routeIsRemote = options.routeKind === "blind_tunnel" || options.routeKind === "custom"
+  const trimmedPinned = options.pinnedHostKey?.trim() ?? ""
+  const hasPinnedKey = trimmedPinned.length > 0
+  if (!options.expectedServerId || options.actualServerId !== options.expectedServerId) {
+    return false
+  }
+  if (!routeIsRemote && !hasPinnedKey) {
+    return true
+  }
+  if (!hasPinnedKey) {
+    return false
+  }
+  const spkiCandidate = decodeBase64UrlBytes(trimmedPinned)
+  if (!spkiCandidate) return false
+  let spkiBytes: Uint8Array
+  if (
+    spkiCandidate.byteLength === 44 &&
+    ED25519_SPKI_PREFIX.every((b, idx) => spkiCandidate[idx] === b)
+  ) {
+    spkiBytes = spkiCandidate
+  } else if (spkiCandidate.byteLength === 32) {
+    spkiBytes = new Uint8Array(44)
+    spkiBytes.set(ED25519_SPKI_PREFIX, 0)
+    spkiBytes.set(spkiCandidate, 12)
+  } else {
+    return false
+  }
+  const rawProof = options.hostProofHeader?.trim() ?? ""
+  const parts = rawProof.split(".")
+  if (parts.length !== 3) return false
+  const [tsStr, echoedChallenge, sigB64] = parts as [string, string, string]
+  if (
+    !/^-?\d+$/.test(tsStr) ||
+    !BROWSER_CHALLENGE_RE.test(echoedChallenge) ||
+    echoedChallenge !== options.expectedChallenge ||
+    !sigB64
+  ) {
+    return false
+  }
+  const tsSec = Number.parseInt(tsStr, 10)
+  if (!Number.isSafeInteger(tsSec) || tsSec <= 0) {
+    return false
+  }
+  const nowSec = options.nowUnixSec ?? Math.floor(Date.now() / 1000)
+  const proofAgeSec = nowSec - tsSec
+  if (!Number.isSafeInteger(proofAgeSec) || proofAgeSec < -30 || proofAgeSec > 120) {
+    return false
+  }
+  const sigBytes = decodeBase64UrlBytes(sigB64)
+  if (!sigBytes || sigBytes.byteLength !== 64) {
+    return false
+  }
+  try {
+    const pubKey = await globalThis.crypto.subtle.importKey(
+      "spki",
+      spkiBytes.buffer.slice(
+        spkiBytes.byteOffset,
+        spkiBytes.byteOffset + spkiBytes.byteLength
+      ) as ArrayBuffer,
+      { name: "Ed25519" },
+      false,
+      ["verify"]
+    )
+    const msg = new TextEncoder().encode(
+      `psionic-host-proof-v1:${options.actualServerId}:${tsSec}:${options.expectedChallenge}`
+    )
+    return await globalThis.crypto.subtle.verify(
+      "Ed25519",
+      pubKey,
+      sigBytes.buffer.slice(
+        sigBytes.byteOffset,
+        sigBytes.byteOffset + sigBytes.byteLength
+      ) as ArrayBuffer,
+      msg.buffer as ArrayBuffer
+    )
+  } catch {
+    return false
+  }
+}
+
+async function probeBrowserCandidateWithHostProof(
+  cand: CandidateRouteUrl,
+  rec: BrowserFallbackHostRecord
+): Promise<{
+  readonly ok: boolean
+  readonly rttMs: number
+  readonly status: "ok" | "auth_failed" | "unreachable"
+  readonly detail: string
+}> {
+  const routeIsRemote = cand.kind === "blind_tunnel" || cand.kind === "custom"
+  const hasPinnedKey = Boolean(rec.pinnedHostKey && rec.pinnedHostKey.trim().length > 0)
+  if (routeIsRemote && !hasPinnedKey) {
+    return {
+      ok: false,
+      rttMs: 0,
+      status: "auth_failed",
+      detail: "Missing pinned host key for remote route"
+    }
+  }
+  const started = Date.now()
+  if (routeIsRemote || hasPinnedKey) {
+    // Zero-bearer cryptographic preflight: never transmit `Authorization: Bearer pss1.*`
+    // before verifying Ed25519 X-Psionic-Host-Proof!
+    const preChallenge = mintBrowserChallengeNonce()
+    let preRes: Response
+    try {
+      preRes = await fetch(`${cand.url}/api/health`, {
+        headers: {
+          Accept: "application/json",
+          "X-Psionic-Challenge": preChallenge
+        }
+      })
+    } catch (err) {
+      return {
+        ok: false,
+        rttMs: Math.max(1, Date.now() - started),
+        status: "unreachable",
+        detail: err instanceof Error ? err.message : "Unreachable"
+      }
+    }
+    const headerSid = preRes.headers.get("x-psionic-server-id")?.trim() ?? ""
+    let bodySid = ""
+    if (!headerSid && preRes.ok) {
+      const preJson = (await preRes.json().catch(() => ({}))) as { id?: string }
+      if (typeof preJson.id === "string") bodySid = preJson.id
+    }
+    const preProofOk = await verifyBrowserHostProofHeader({
+      routeKind: cand.kind,
+      pinnedHostKey: rec.pinnedHostKey,
+      expectedServerId: rec.hostId,
+      actualServerId: headerSid || bodySid,
+      expectedChallenge: preChallenge,
+      hostProofHeader: preRes.headers.get("x-psionic-host-proof")
+    })
+    if (!preProofOk) {
+      return {
+        ok: false,
+        rttMs: Math.max(1, Date.now() - started),
+        status: "auth_failed",
+        detail: "Host identity proof rejected"
+      }
+    }
+  }
+  const challenge = mintBrowserChallengeNonce()
+  try {
+    const res = await fetch(`${cand.url}/api/health`, {
+      headers: {
+        Authorization: `Bearer ${rec.token}`,
+        Accept: "application/json",
+        "X-Psionic-Challenge": challenge
+      }
+    })
+    const rttMs = Math.max(1, Date.now() - started)
+    if (!res.ok) {
+      return {
+        ok: false,
+        rttMs,
+        status: res.status === 401 || res.status === 403 ? "auth_failed" : "unreachable",
+        detail: `HTTP ${res.status}`
+      }
+    }
+    const healthJson = (await res.json().catch(() => ({}))) as { id?: string }
+    const actualId = typeof healthJson.id === "string" ? healthJson.id : rec.hostId
+    if (healthJson.id && healthJson.id !== rec.hostId) {
+      return { ok: false, rttMs, status: "auth_failed", detail: "Server ID mismatch" }
+    }
+    const proofOk = await verifyBrowserHostProofHeader({
+      routeKind: cand.kind,
+      pinnedHostKey: rec.pinnedHostKey,
+      expectedServerId: rec.hostId,
+      actualServerId: actualId,
+      expectedChallenge: challenge,
+      hostProofHeader: res.headers.get("x-psionic-host-proof")
+    })
+    if (!proofOk) {
+      return { ok: false, rttMs, status: "auth_failed", detail: "Host identity proof rejected" }
+    }
+    return { ok: true, rttMs, status: "ok", detail: `HTTP ${res.status}` }
+  } catch (err) {
+    return {
+      ok: false,
+      rttMs: Math.max(1, Date.now() - started),
+      status: "unreachable",
+      detail: err instanceof Error ? err.message : "Unreachable"
+    }
+  }
+}
+
 function classifyCandidateUrl(rawUrl: string): CandidateRouteKind {
   try {
     const host = new URL(rawUrl).hostname.toLowerCase()
@@ -681,6 +908,11 @@ async function runBrowserBridgeFallback(
         throw new Error("Host identity key mismatch during pairing")
       }
       const pinnedHostKey = preview.hostPublicKeySpki ?? serverHostKey
+      const redeemRouteKind = classifyCandidateUrl(preview.redeemUrl)
+      const requiresHostProof =
+        redeemRouteKind === "blind_tunnel" ||
+        redeemRouteKind === "custom" ||
+        Boolean(pinnedHostKey && pinnedHostKey.trim().length > 0)
       const record: BrowserFallbackHostRecord = {
         hostId,
         displayName: stripBidiControls(
@@ -692,10 +924,14 @@ async function runBrowserBridgeFallback(
         deviceId: typeof json["deviceId"] === "string" ? json["deviceId"] : "dev_browser",
         expiresAt: typeof json["expiresAt"] === "string" ? json["expiresAt"] : "",
         candidateUrls,
-        activeUrl: preview.redeemUrl,
-        activeRouteKind: classifyCandidateUrl(preview.redeemUrl),
-        rttMs: 4,
-        reachability: "connected",
+        ...(requiresHostProof
+          ? { reachability: "offline" as const }
+          : {
+              activeUrl: preview.redeemUrl,
+              activeRouteKind: redeemRouteKind,
+              rttMs: 4,
+              reachability: "connected" as const
+            }),
         lastSeenAt: new Date().toISOString(),
         token,
         ...(pinnedHostKey ? { pinnedHostKey } : {})
@@ -703,6 +939,12 @@ async function runBrowserBridgeFallback(
       const existing = loadBrowserFallbackHosts().filter((h) => h.hostId !== hostId)
       existing.push(record)
       saveBrowserFallbackHosts(existing)
+      if (requiresHostProof) {
+        await runBrowserBridgeFallback("hosts.race", { hostId })
+        const raced = loadBrowserFallbackHosts().find((h) => h.hostId === hostId) ?? record
+        const { token: _omitRaced, pinnedHostKey: _pkRaced, ...racedSummary } = raced
+        return { host: racedSummary }
+      }
       const { token: _omit, pinnedHostKey: _pk, ...summary } = record
       return { host: summary }
     }
@@ -723,21 +965,21 @@ async function runBrowserBridgeFallback(
           continue
         }
         let won: { url: string; kind: CandidateRouteKind; rttMs: number } | undefined
+        let anyAuthFailed = false
+        let sawUnpinnedLanMock404 = false
+        const requiresProofForHost =
+          Boolean(rec.pinnedHostKey && rec.pinnedHostKey.trim().length > 0) ||
+          rec.candidateUrls.some((c) => c.kind === "blind_tunnel" || c.kind === "custom")
         for (const cand of rec.candidateUrls) {
-          const started = Date.now()
-          try {
-            const res = await fetch(`${cand.url}/api/health`, {
-              headers: { Authorization: `Bearer ${rec.token}` }
-            })
-            if (res.ok) {
-              const healthJson = (await res.json().catch(() => ({}))) as { id?: string }
-              if (!healthJson.id || healthJson.id === rec.hostId) {
-                won = { url: cand.url, kind: cand.kind, rttMs: Math.max(1, Date.now() - started) }
-                break
-              }
-            }
-          } catch {
-            // next candidate
+          const outcome = await probeBrowserCandidateWithHostProof(cand, rec)
+          if (outcome.ok) {
+            won = { url: cand.url, kind: cand.kind, rttMs: outcome.rttMs }
+            break
+          }
+          if (outcome.status === "auth_failed") {
+            anyAuthFailed = true
+          } else if (!requiresProofForHost && cand.kind === "lan" && outcome.detail === "HTTP 404") {
+            sawUnpinnedLanMock404 = true
           }
         }
         let nextCandidateUrls = rec.candidateUrls
@@ -747,37 +989,49 @@ async function runBrowserBridgeFallback(
             if (lanHost.serverId !== rec.hostId) continue
             const cleanUrl = lanHost.url.trim().replace(/\/+$/, "")
             if (!cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://")) continue
-            const started = Date.now()
-            try {
-              const res = await fetch(`${cleanUrl}/api/health`, {
-                headers: { Authorization: `Bearer ${rec.token}` }
-              })
-              if (!res.ok) continue
-              const healthJson = (await res.json().catch(() => ({}))) as { id?: string }
-              if (healthJson.id !== rec.hostId) continue
-              won = { url: cleanUrl, kind: "lan", rttMs: Math.max(1, Date.now() - started) }
-              if (!nextCandidateUrls.some((c) => c.url === cleanUrl)) {
-                nextCandidateUrls = [{ kind: "lan", url: cleanUrl }, ...nextCandidateUrls]
-              }
-              break
-            } catch {
-              // ignore unreachable or spoofed responder
+            const lanCand: CandidateRouteUrl = { kind: "lan", url: cleanUrl }
+            const outcome = await probeBrowserCandidateWithHostProof(lanCand, rec)
+            if (!outcome.ok) continue
+            const verifyIdRes = await fetch(`${cleanUrl}/api/health`, {
+              headers: { Authorization: `Bearer ${rec.token}` }
+            }).catch(() => null)
+            if (!verifyIdRes || !verifyIdRes.ok) continue
+            const healthJson = (await verifyIdRes.json().catch(() => ({}))) as { id?: string }
+            if (healthJson.id !== rec.hostId) continue
+            won = { url: cleanUrl, kind: "lan", rttMs: outcome.rttMs }
+            if (!nextCandidateUrls.some((c) => c.url === cleanUrl)) {
+              nextCandidateUrls = [{ kind: "lan", url: cleanUrl }, ...nextCandidateUrls]
             }
+            break
           }
         }
-        updated.push(
-          won
-            ? {
-                ...rec,
-                candidateUrls: nextCandidateUrls,
-                activeUrl: won.url,
-                activeRouteKind: won.kind,
-                rttMs: won.rttMs,
-                reachability: "connected",
-                lastSeenAt: new Date().toISOString()
-              }
-            : { ...rec, reachability: "offline" }
-        )
+        if (won) {
+          updated.push({
+            ...rec,
+            candidateUrls: nextCandidateUrls,
+            activeUrl: won.url,
+            activeRouteKind: won.kind,
+            rttMs: won.rttMs,
+            reachability: "connected",
+            lastSeenAt: new Date().toISOString()
+          })
+        } else if (!requiresProofForHost && !anyAuthFailed && sawUnpinnedLanMock404 && rec.activeUrl) {
+          updated.push({
+            ...rec,
+            reachability: "offline"
+          })
+        } else {
+          const {
+            activeUrl: _clearActiveUrl,
+            activeRouteKind: _clearRouteKind,
+            rttMs: _clearRtt,
+            ...restRec
+          } = rec
+          updated.push({
+            ...restRec,
+            reachability: "offline"
+          })
+        }
       }
       saveBrowserFallbackHosts(updated)
       return { hosts: updated.map(({ token: _t, ...s }) => s) }
@@ -787,26 +1041,14 @@ async function runBrowserBridgeFallback(
       if (!rec) throw new Error("Host not found")
       const probes: Array<DoctorCheckProbe> = []
       for (const cand of rec.candidateUrls) {
-        const started = Date.now()
-        try {
-          const res = await fetch(`${cand.url}/api/health`, {
-            headers: { Authorization: `Bearer ${rec.token}` }
-          })
-          probes.push({
-            url: cand.url,
-            kind: cand.kind,
-            status: res.ok ? "ok" : res.status === 401 ? "auth_failed" : "unreachable",
-            rttMs: Math.max(1, Date.now() - started),
-            detail: `HTTP ${res.status}`
-          })
-        } catch (err) {
-          probes.push({
-            url: cand.url,
-            kind: cand.kind,
-            status: "unreachable",
-            detail: err instanceof Error ? err.message : "Unreachable"
-          })
-        }
+        const outcome = await probeBrowserCandidateWithHostProof(cand, rec)
+        probes.push({
+          url: cand.url,
+          kind: cand.kind,
+          status: outcome.status,
+          rttMs: outcome.rttMs,
+          detail: outcome.detail
+        })
       }
       return {
         doctor: {
@@ -903,10 +1145,15 @@ async function runBrowserBridgeFallback(
       return { matches }
     }
     case "transport.request": {
-      const rec = loadBrowserFallbackHosts().find((h) => h.hostId === params.hostId)
+      let rec = loadBrowserFallbackHosts().find((h) => h.hostId === params.hostId)
       if (!rec) throw new Error("Paired host not found")
-      const base = rec.activeUrl ?? rec.candidateUrls[0]?.url
-      if (!base) throw new Error("No candidate URL for host")
+      let base = rec.activeUrl
+      if (!base) {
+        await runBrowserBridgeFallback("hosts.race", { hostId: rec.hostId })
+        rec = loadBrowserFallbackHosts().find((h) => h.hostId === params.hostId)
+        base = rec?.activeUrl
+      }
+      if (!rec || !base) throw new Error("Host is offline or failed host identity verification")
       const url = new URL(`${base.replace(/\/+$/, "")}${params.path ?? "/api/health"}`)
       if (params.query && typeof params.query === "object") {
         for (const [k, v] of Object.entries(params.query)) url.searchParams.set(k, v)
@@ -923,13 +1170,20 @@ async function runBrowserBridgeFallback(
       return { status: res.status, body: await res.text() }
     }
     case "transport.openSse": {
-      const rec = loadBrowserFallbackHosts().find((h) => h.hostId === params.hostId)
+      let rec = loadBrowserFallbackHosts().find((h) => h.hostId === params.hostId)
       if (!rec) throw new Error("Paired host not found")
+      let base = rec.activeUrl
+      if (!base) {
+        await runBrowserBridgeFallback("hosts.race", { hostId: rec.hostId })
+        rec = loadBrowserFallbackHosts().find((h) => h.hostId === params.hostId)
+        base = rec?.activeUrl
+      }
+      if (!rec || !base) throw new Error("Host is offline or failed host identity verification")
+      const activeRec = rec
       const streamId = params.streamId ?? `sse_${Date.now()}`
       browserFallbackStreams.get(streamId)?.abort()
       const ctl = new AbortController()
       browserFallbackStreams.set(streamId, ctl)
-      const base = rec.activeUrl ?? rec.candidateUrls[0]?.url ?? ""
       const url = new URL(`${base.replace(/\/+$/, "")}${params.path ?? "/api/event"}`)
       if (params.query && typeof params.query === "object") {
         for (const [k, v] of Object.entries(params.query)) url.searchParams.set(k, v)
@@ -937,16 +1191,16 @@ async function runBrowserBridgeFallback(
       void (async () => {
         try {
           const res = await fetch(url.toString(), {
-            headers: { Authorization: `Bearer ${rec.token}`, Accept: "text/event-stream" },
+            headers: { Authorization: `Bearer ${activeRec.token}`, Accept: "text/event-stream" },
             signal: ctl.signal
           })
           if (!res.ok || !res.body) {
             for (const fn of sseListeners) {
-              fn({ streamId, hostId: rec.hostId, kind: "error", error: `SSE HTTP ${res.status}` })
+              fn({ streamId, hostId: activeRec.hostId, kind: "error", error: `SSE HTTP ${res.status}` })
             }
             return
           }
-          for (const fn of sseListeners) fn({ streamId, hostId: rec.hostId, kind: "open" })
+          for (const fn of sseListeners) fn({ streamId, hostId: activeRec.hostId, kind: "open" })
           const reader = res.body.getReader()
           const decoder = new TextDecoder()
           let buf = ""
@@ -966,7 +1220,7 @@ async function runBrowserBridgeFallback(
                   for (const fn of sseListeners) {
                     fn({
                       streamId,
-                      hostId: rec.hostId,
+                      hostId: activeRec.hostId,
                       kind: "event",
                       eventType: evType,
                       ...(evId ? { lastEventId: evId } : {}),
@@ -986,13 +1240,13 @@ async function runBrowserBridgeFallback(
               idx = buf.indexOf("\n")
             }
           }
-          for (const fn of sseListeners) fn({ streamId, hostId: rec.hostId, kind: "closed" })
+          for (const fn of sseListeners) fn({ streamId, hostId: activeRec.hostId, kind: "closed" })
         } catch (err) {
           if (!ctl.signal.aborted) {
             for (const fn of sseListeners) {
               fn({
                 streamId,
-                hostId: rec.hostId,
+                hostId: activeRec.hostId,
                 kind: "error",
                 error: err instanceof Error ? err.message : "SSE error"
               })
@@ -1125,9 +1379,15 @@ async function runBrowserBridgeFallback(
       if (!rawTicketUrl) throw new Error("Missing preview ticketUrl")
       let resolvedUrl = rawTicketUrl
       if (rawTicketUrl.startsWith("/")) {
-        const rec = loadBrowserFallbackHosts().find((h) => h.hostId === params.hostId)
-        const base = rec?.activeUrl ?? rec?.candidateUrls[0]?.url
-        if (!base) throw new Error("Paired host not found for preview")
+        if (rawTicketUrl.startsWith("//")) throw new Error("Invalid preview ticket path")
+        let rec = loadBrowserFallbackHosts().find((h) => h.hostId === params.hostId)
+        let base = rec?.activeUrl
+        if (rec && !base) {
+          await runBrowserBridgeFallback("hosts.race", { hostId: rec.hostId })
+          rec = loadBrowserFallbackHosts().find((h) => h.hostId === params.hostId)
+          base = rec?.activeUrl
+        }
+        if (!base) throw new Error("Paired host is offline or failed host identity verification")
         resolvedUrl = `${base.replace(/\/+$/, "")}${rawTicketUrl}`
       }
       lastBrowserPreviewUrl = resolvedUrl

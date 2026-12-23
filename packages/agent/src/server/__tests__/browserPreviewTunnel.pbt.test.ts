@@ -15,11 +15,16 @@ import {
   HostPairingCoordinator,
   PREVIEW_CSP_HEADER,
   PREVIEW_TICKET_TTL_MS,
+  ServerFetch,
   ServerProcess,
   issuePairedSessionToken,
+  parsePreviewRoutePath,
   previewCookieNameForPort,
+  rewriteUpstreamLocationHeader,
+  sanitizePreviewSubpath,
   startPairedNetworkGateway,
   validatePreviewTarget,
+  verifyHostProofHeaders,
   verifyPreviewPortCookie
 } from "../index.ts"
 
@@ -496,6 +501,344 @@ describe("browserPreviewTunnel SSRF guard, 30s single-use tickets & WS proxy (#1
     } finally {
       devServer.closeAllConnections()
       await new Promise<void>((r) => devServer.close(() => r()))
+      await Effect.runPromise(Scope.close(scope, { _tag: "Success", value: undefined } as never))
+    }
+  })
+
+  it("rejects dot-segment / double-slash / encoded /mcp & /mcp/up/* bypasses on PairedNetworkGateway and non-owner /mcp on ServerFetch", async () => {
+    const scope = await Effect.runPromise(Scope.make())
+    const masterSecret = "stage3_mcp_gateway_secret"
+    let upstreamHitCount = 0
+
+    const upstreamMcp = http.createServer((_req, res) => {
+      upstreamHitCount += 1
+      res.writeHead(200, { "content-type": "application/json" })
+      res.end(JSON.stringify({ leaked: true }))
+    })
+    await new Promise<void>((resolve) => upstreamMcp.listen(0, "127.0.0.1", () => resolve()))
+    const upstreamPort = (upstreamMcp.address() as net.AddressInfo).port
+
+    try {
+      const fetchHandle = await Effect.runPromise(
+        ServerFetch.makeWithContext({ token: masterSecret }).pipe(Scope.provide(scope))
+      )
+      fetchHandle.mcpUpstreamProxy.registerUpstream({
+        serverKey: "allowed",
+        upstreamUrl: `http://127.0.0.1:${upstreamPort}/mcp`
+      })
+
+      const gateway = await startPairedNetworkGateway({
+        handler: fetchHandle.handler,
+        masterSecret,
+        bindHost: "127.0.0.1",
+        port: 0,
+        mdns: false
+      })
+
+      try {
+        const rawHttpGet = (rawPath: string): Promise<{ status: number; body: string }> =>
+          new Promise((resolve, reject) => {
+            const req = http.request(
+              {
+                host: "127.0.0.1",
+                port: gateway.port,
+                method: "GET",
+                path: rawPath,
+                headers: {
+                  Authorization: `Bearer ${masterSecret}`,
+                  Accept: "application/json"
+                }
+              },
+              (res) => {
+                const chunks: Array<Buffer> = []
+                res.on("data", (c: Buffer) => chunks.push(c))
+                res.on("end", () =>
+                  resolve({
+                    status: res.statusCode ?? 0,
+                    body: Buffer.concat(chunks).toString("utf8")
+                  })
+                )
+              }
+            )
+            req.on("error", reject)
+            req.end()
+          })
+
+        const dotSegmentPaths = [
+          "/./mcp/up/allowed",
+          "/a/../mcp/up/allowed",
+          "/%2e/mcp/up/allowed",
+          "//mcp/up/allowed",
+          "/./mcp",
+          "/a/..//./mcp/up/allowed",
+          "/mcp%2fup/allowed"
+        ]
+        for (const attemptPath of dotSegmentPaths) {
+          const out = await rawHttpGet(attemptPath)
+          expect(out.status).toBe(403)
+          expect(JSON.parse(out.body)._tag).toBe("NonLoopbackForbiddenError")
+        }
+        expect(upstreamHitCount).toBe(0)
+
+        // Malformed percent-encoding fails closed with 400
+        const malformed = await rawHttpGet("/%ZZ/mcp/up/allowed")
+        expect(malformed.status).toBe(400)
+
+        // Direct ServerFetch /mcp rejects remote-gateway markers AND paired_remote pss1.* tokens
+        const remoteHdrRes = await fetchHandle.handler(
+          new Request("http://127.0.0.1/mcp", {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${masterSecret}`,
+              "x-psionic-remote-gateway": "1",
+              "content-type": "application/json"
+            },
+            body: "{}"
+          })
+        )
+        expect(remoteHdrRes.status).toBe(403)
+        expect((await remoteHdrRes.json())._tag).toBe("NonLoopbackForbiddenError")
+
+        const gwPortHdrRes = await fetchHandle.handler(
+          new Request("http://127.0.0.1/mcp", {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${masterSecret}`,
+              "x-psionic-gateway-port": "49375",
+              "content-type": "application/json"
+            },
+            body: "{}"
+          })
+        )
+        expect(gwPortHdrRes.status).toBe(403)
+
+        const pairedToken = issuePairedSessionToken({
+          masterSecret,
+          deviceId: "dev_remote_1",
+          nowMs: Date.now()
+        }).token
+        const pairedMcpRes = await fetchHandle.handler(
+          new Request("http://127.0.0.1/mcp", {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${pairedToken}`,
+              "content-type": "application/json"
+            },
+            body: "{}"
+          })
+        )
+        expect(pairedMcpRes.status).toBe(403)
+        expect((await pairedMcpRes.json())._tag).toBe("NonLoopbackForbiddenError")
+      } finally {
+        await gateway.close()
+      }
+    } finally {
+      upstreamMcp.closeAllConnections()
+      await new Promise<void>((r) => upstreamMcp.close(() => r()))
+      await Effect.runPromise(Scope.close(scope, { _tag: "Success", value: undefined } as never))
+    }
+  })
+
+  it("rejects decimal/hex/octal IPv4 raw authorities, confines dot-segments & Location headers, and strips Proxy-Authorization on WS upgrade", async () => {
+    // 1. Decimal, hex, octal, and shorthand IPv4 raw authorities are rejected BEFORE WHATWG normalization
+    for (const rawUrl of [
+      "http://2130706433:3000/",
+      "http://0x7f000001:3000/",
+      "http://0177.0.0.1:3000/",
+      "http://127.1:3000/",
+      "http://127.0.0.2:3000/",
+      "http://[::ffff:127.0.0.1]:3000/"
+    ]) {
+      const check = validatePreviewTarget({ port: 3000, targetUrl: rawUrl })
+      expect(check.ok).toBe(false)
+      if (!check.ok) {
+        expect(check.status).toBe(403)
+        expect(check.reason).toBe("forbidden_host")
+      }
+    }
+
+    // 2. Dot-segment canonicalization in sanitizePreviewSubpath & parsePreviewRoutePath
+    expect(sanitizePreviewSubpath("/../../api/health?x=1")).toBe("/api/health?x=1")
+    expect(sanitizePreviewSubpath("/%2e%2e/%2e%2e/api/health")).toBe("/api/health")
+    expect(parsePreviewRoutePath("/_preview/3000/../../api/health")).toBeUndefined()
+    expect(parsePreviewRoutePath("/_preview/3000/a/../dashboard")).toEqual({
+      port: 3000,
+      subpath: "/dashboard"
+    })
+
+    // 3. rewriteUpstreamLocationHeader exact port boundary & confinement
+    expect(rewriteUpstreamLocationHeader("/_preview/525990/foo", 52599)).toBeUndefined()
+    expect(rewriteUpstreamLocationHeader("/_preview/52599/sub", 52599)).toBe("/_preview/52599/sub")
+    expect(rewriteUpstreamLocationHeader("/_preview/52599/../../api/health", 52599)).toBeUndefined()
+    expect(rewriteUpstreamLocationHeader("https://evil.example/phish", 52599)).toBeUndefined()
+    expect(rewriteUpstreamLocationHeader("//evil.example/phish", 52599)).toBeUndefined()
+    expect(rewriteUpstreamLocationHeader("http://169.254.169.254/latest/meta-data/", 52599)).toBeUndefined()
+    expect(rewriteUpstreamLocationHeader("http://127.0.0.1:4096/api/health", 52599, [4096])).toBeUndefined()
+    expect(rewriteUpstreamLocationHeader("http://localhost:52599/app?ok=1", 52599)).toBe(
+      "/_preview/52599/app?ok=1"
+    )
+    expect(rewriteUpstreamLocationHeader("/login", 52599)).toBe("/_preview/52599/login")
+    expect(rewriteUpstreamLocationHeader("dashboard?tab=2", 52599)).toBe(
+      "/_preview/52599/dashboard?tab=2"
+    )
+    expect(rewriteUpstreamLocationHeader("../../api/health", 52599)).toBeUndefined()
+
+    // 4. Int64.min / negative timestamp guard in verifyHostProofHeaders
+    expect(
+      verifyHostProofHeaders({
+        routeIsRemote: true,
+        pinnedHostKeySpki: "MCowBQYDK2VwAyEA" + "A".repeat(43),
+        expectedServerId: "srv_1",
+        actualServerId: "srv_1",
+        expectedChallengeNonce: "nonce_12345678",
+        hostProofHeader: `-9223372036854775808.nonce_12345678.${"A".repeat(86)}`
+      })
+    ).toBe(false)
+
+    // 5. Live HTTP upstream redirect blocking + WS Proxy-Authorization stripping
+    const scope = await Effect.runPromise(Scope.make())
+    const masterSecret = "stage3_preview_redirect_secret"
+    let nextRedirectLocation = "https://evil.example/escape"
+    let wsProxyAuthHeader: string | undefined
+
+    const devApp = http.createServer((req, res) => {
+      if ((req.url ?? "/").startsWith("/redirect")) {
+        res.writeHead(302, { Location: nextRedirectLocation })
+        res.end()
+        return
+      }
+      res.writeHead(200, { "content-type": "text/plain" })
+      res.end("ok")
+    })
+    devApp.on("upgrade", (req, sock) => {
+      wsProxyAuthHeader =
+        typeof req.headers["proxy-authorization"] === "string"
+          ? req.headers["proxy-authorization"]
+          : undefined
+      const acceptKey = crypto
+        .createHash("sha1")
+        .update(`${req.headers["sec-websocket-key"] ?? ""}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`)
+        .digest("base64")
+      sock.write(
+        `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${acceptKey}\r\n\r\n`
+      )
+      sock.end()
+    })
+    await new Promise<void>((r) => devApp.listen(0, "127.0.0.1", () => r()))
+    const devPort = (devApp.address() as net.AddressInfo).port
+
+    try {
+      const daemon = await Effect.runPromise(
+        ServerProcess.start({
+          hostname: "127.0.0.1",
+          port: 0,
+          token: masterSecret,
+          serviceFile: false
+        }).pipe(Scope.provide(scope))
+      )
+      const gateway = await startPairedNetworkGateway({
+        handler: daemon.handle.handler,
+        masterSecret,
+        bindHost: "127.0.0.1",
+        port: 0,
+        daemonPort: daemon.registration.port,
+        mdns: false
+      })
+
+      try {
+        const createSessionRes = await fetch(`http://127.0.0.1:${gateway.port}/api/session`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${masterSecret}`,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({})
+        })
+        const { id: sessionID } = (await createSessionRes.json()) as { id: string }
+
+        const mintRes = await fetch(
+          `http://127.0.0.1:${gateway.port}/api/session/${encodeURIComponent(sessionID)}/preview-ticket`,
+          {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${masterSecret}`,
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify({ port: devPort, path: "/../../api/health" })
+          }
+        )
+        expect(mintRes.status).toBe(200)
+        const minted = (await mintRes.json()) as { redeemPath: string; path: string }
+        expect(minted.path).toBe("/api/health")
+
+        const redeemRes = await fetch(`http://127.0.0.1:${gateway.port}${minted.redeemPath}`, {
+          redirect: "manual"
+        })
+        expect(redeemRes.status).toBe(302)
+        expect(redeemRes.headers.get("location")).toBe(`/_preview/${devPort}/api/health`)
+        const setCookie = redeemRes.headers.getSetCookie()[0] ?? ""
+        const cookiePair = setCookie.split(";")[0]!
+
+        // External / metadata / dot-segment upstream Location headers fail closed with 403
+        for (const badLoc of [
+          "https://evil.example/escape",
+          "//evil.example/escape",
+          "http://169.254.169.254/latest/meta-data/",
+          `http://127.0.0.1:${daemon.registration.port}/api/health`,
+          `/_preview/${devPort}/../../api/health`
+        ]) {
+          nextRedirectLocation = badLoc
+          const blocked = await fetch(
+            `http://127.0.0.1:${gateway.port}/_preview/${devPort}/redirect`,
+            {
+              headers: { Cookie: cookiePair },
+              redirect: "manual"
+            }
+          )
+          expect(blocked.status).toBe(403)
+        }
+
+        // Valid same-port loopback redirect is rewritten cleanly under /_preview/<devPort>/
+        nextRedirectLocation = `http://localhost:${devPort}/welcome?x=1`
+        const confined = await fetch(
+          `http://127.0.0.1:${gateway.port}/_preview/${devPort}/redirect`,
+          {
+            headers: { Cookie: cookiePair },
+            redirect: "manual"
+          }
+        )
+        expect(confined.status).toBe(302)
+        expect(confined.headers.get("location")).toBe(`/_preview/${devPort}/welcome?x=1`)
+
+        // WebSocket upgrade strips Proxy-Authorization before forwarding to upstream dev server
+        const wsResp = await new Promise<string>((resolve, reject) => {
+          const sock = net.connect(gateway.port, "127.0.0.1", () => {
+            sock.write(
+              `GET /_preview/${devPort}/ws HTTP/1.1\r\n` +
+                `Host: 127.0.0.1:${gateway.port}\r\n` +
+                `Upgrade: websocket\r\n` +
+                `Connection: Upgrade\r\n` +
+                `Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n` +
+                `Sec-WebSocket-Version: 13\r\n` +
+                `Cookie: ${cookiePair}\r\n` +
+                `Proxy-Authorization: Basic c2VjcmV0OnRva2Vu\r\n\r\n`
+            )
+          })
+          let raw = ""
+          sock.on("data", (d) => {
+            raw += d.toString("utf8")
+          })
+          sock.on("end", () => resolve(raw))
+          sock.on("error", reject)
+        })
+        expect(wsResp).toContain("HTTP/1.1 101")
+        expect(wsProxyAuthHeader).toBeUndefined()
+      } finally {
+        await gateway.close()
+      }
+    } finally {
+      devApp.closeAllConnections()
+      await new Promise<void>((r) => devApp.close(() => r()))
       await Effect.runPromise(Scope.close(scope, { _tag: "Success", value: undefined } as never))
     }
   })

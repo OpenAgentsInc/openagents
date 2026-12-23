@@ -83,15 +83,85 @@ export interface ValidatePreviewTargetInput {
   readonly simulatedResolvedIp?: string | undefined
 }
 
+function canonicalizeSingleRootPathname(rawPathname: string): string {
+  let pathname = new URL(rawPathname.replace(/^\/+/, "/"), "http://127.0.0.1").pathname.replace(
+    /^\/+/,
+    "/"
+  )
+  let guard = 0
+  while (
+    guard < 8 &&
+    (pathname.startsWith("//") ||
+      pathname.includes("/./") ||
+      pathname.includes("/../") ||
+      pathname.endsWith("/.") ||
+      pathname.endsWith("/.."))
+  ) {
+    pathname = new URL(pathname.replace(/^\/+/, "/"), "http://127.0.0.1").pathname.replace(
+      /^\/+/,
+      "/"
+    )
+    guard += 1
+  }
+  return pathname || "/"
+}
+
+function traversesAboveRoot(rawPathname: string): boolean {
+  const normalized = rawPathname.replace(/%2e/gi, ".").replace(/^\/+/, "")
+  let depth = 0
+  for (const seg of normalized.split("/")) {
+    if (seg === "" || seg === ".") continue
+    if (seg === "..") {
+      if (depth === 0) return true
+      depth -= 1
+    } else {
+      depth += 1
+    }
+  }
+  return false
+}
+
 export function sanitizePreviewSubpath(rawPath: string | undefined): string | undefined {
   if (rawPath === undefined || rawPath === "") return "/"
   const trimmed = rawPath.trim()
   if (!trimmed.startsWith("/")) return undefined
   // Reject protocol-relative `//evil.com`, backslashes, and ASCII controls
-  if (trimmed.startsWith("//") || /[\u0000-\u001f\u007f\\]/.test(trimmed)) {
+  if (trimmed.startsWith("//") || /[\u0000-\u0020\u007f\\]/.test(trimmed)) {
     return undefined
   }
-  return trimmed
+  const hashIdx = trimmed.indexOf("#")
+  const beforeHash = hashIdx >= 0 ? trimmed.slice(0, hashIdx) : trimmed
+  const hashPart = hashIdx >= 0 ? trimmed.slice(hashIdx) : ""
+  const qIdx = beforeHash.indexOf("?")
+  const rawPathname = qIdx >= 0 ? beforeHash.slice(0, qIdx) : beforeHash
+  const searchPart = qIdx >= 0 ? beforeHash.slice(qIdx) : ""
+
+  let decodedPathname: string
+  try {
+    decodedPathname = decodeURIComponent(rawPathname)
+  } catch {
+    return undefined
+  }
+  if (/[\u0000-\u001f\u007f\\]/.test(decodedPathname)) {
+    return undefined
+  }
+  if (/%2f/i.test(rawPathname) && (decodedPathname.includes("/..") || decodedPathname.includes("/."))) {
+    return undefined
+  }
+  const prePathname = rawPathname.replace(/%2e/gi, ".").replace(/^\/+/, "/")
+  let canonPathname: string
+  let canonSearch: string
+  try {
+    const parsed = new URL(`${prePathname}${searchPart}`, "http://127.0.0.1")
+    canonPathname = canonicalizeSingleRootPathname(parsed.pathname)
+    canonSearch = parsed.search
+  } catch {
+    return undefined
+  }
+  if (!canonPathname.startsWith("/") || canonPathname.startsWith("//")) {
+    return undefined
+  }
+  return `${canonPathname}${canonSearch}${hashPart}`
 }
 
 /**
@@ -113,6 +183,47 @@ export function validatePreviewTarget(input: ValidatePreviewTargetInput): Previe
         message: "Malformed target URL"
       }
     }
+    const rawSchemeAuth = /^([a-zA-Z][a-zA-Z0-9+.-]*):\/\/([^/?#]*)(?:[/?#]|$)/.exec(rawTarget)
+    if (!rawSchemeAuth || rawSchemeAuth[1]!.toLowerCase() !== "http") {
+      return {
+        ok: false,
+        status: 403,
+        reason: "forbidden_host",
+        message: "Preview tunnel permits plain loopback http:// targets only"
+      }
+    }
+    const rawAuthority = rawSchemeAuth[2]!
+    if (!rawAuthority || rawAuthority.includes("@")) {
+      return {
+        ok: false,
+        status: 403,
+        reason: "forbidden_host",
+        message: "Preview tunnel refuses non-loopback or credentialed authority"
+      }
+    }
+    // Enforce exact literal host text BEFORE `new URL(rawTarget)` normalizes decimal/hex/octal IPv4!
+    const strictRawHostPort = /^(\[::1\]|127\.0\.0\.1|localhost):(\d+)$/i.exec(rawAuthority)
+    if (!strictRawHostPort) {
+      const hostOnlyLower = rawAuthority.replace(/:\d*$/, "").toLowerCase()
+      if (
+        hostOnlyLower === "127.0.0.1" ||
+        hostOnlyLower === "localhost" ||
+        hostOnlyLower === "[::1]"
+      ) {
+        return {
+          ok: false,
+          status: 403,
+          reason: "invalid_port",
+          message: "Explicit user port (1024..65535) is required"
+        }
+      }
+      return {
+        ok: false,
+        status: 403,
+        reason: "forbidden_host",
+        message: `Preview tunnel refuses non-loopback or non-canonical host '${rawAuthority}'`
+      }
+    }
     let parsed: URL
     try {
       parsed = new URL(rawTarget)
@@ -132,31 +243,19 @@ export function validatePreviewTarget(input: ValidatePreviewTargetInput): Previe
         message: "Preview tunnel permits plain loopback http:// targets only"
       }
     }
-    effectiveHost = parsed.hostname
-    if (!parsed.port || !/^\d+$/.test(parsed.port)) {
-      return {
-        ok: false,
-        status: 403,
-        reason: "invalid_port",
-        message: "Explicit user port (1024..65535) is required"
-      }
-    }
-    effectivePort = Number.parseInt(parsed.port, 10)
+    effectiveHost = strictRawHostPort[1]!.toLowerCase()
+    effectivePort = Number.parseInt(strictRawHostPort[2]!, 10)
     effectivePath = `${parsed.pathname || "/"}${parsed.search || ""}`
   }
 
   let preferredFamily: 4 | 6 = 4
   if (effectiveHost !== undefined && effectiveHost.trim().length > 0) {
     const lowerHost = effectiveHost.trim().toLowerCase()
-    const unbracketed =
-      lowerHost.startsWith("[") && lowerHost.endsWith("]")
-        ? lowerHost.slice(1, -1)
-        : lowerHost
-    if (unbracketed === "127.0.0.1") {
+    if (lowerHost === "127.0.0.1") {
       preferredFamily = 4
-    } else if (unbracketed === "::1") {
+    } else if (lowerHost === "::1" || lowerHost === "[::1]") {
       preferredFamily = 6
-    } else if (unbracketed === "localhost" && lowerHost === "localhost") {
+    } else if (lowerHost === "localhost") {
       preferredFamily = 4
     } else {
       return {
@@ -508,7 +607,35 @@ export function parsePreviewRoutePath(rawPathname: string): {
   readonly port: number
   readonly subpath: string
 } | undefined {
-  const m = /^\/_preview\/(\d+)(?:(\/.*))?$/.exec(rawPathname)
+  if (!rawPathname || /[\u0000-\u0020\u007f]/.test(rawPathname)) {
+    return undefined
+  }
+  let decodedCheck: string
+  try {
+    decodedCheck = decodeURIComponent(rawPathname)
+  } catch {
+    return undefined
+  }
+  if (/[\u0000-\u001f\u007f]/.test(decodedCheck)) {
+    return undefined
+  }
+  if (/%2f/i.test(rawPathname) && (decodedCheck.includes("/..") || decodedCheck.includes("/."))) {
+    return undefined
+  }
+  const slashNormalized = rawPathname
+    .replaceAll("\\", "/")
+    .replace(/%5c/gi, "/")
+    .replace(/%2e/gi, ".")
+  const withLeadingSlash = slashNormalized.startsWith("/")
+    ? slashNormalized.replace(/^\/+/, "/")
+    : `/${slashNormalized}`
+  let canonPathname: string
+  try {
+    canonPathname = canonicalizeSingleRootPathname(withLeadingSlash)
+  } catch {
+    return undefined
+  }
+  const m = /^\/_preview\/(\d+)(?:(\/.*))?$/.exec(canonPathname)
   if (!m) return undefined
   const port = Number.parseInt(m[1]!, 10)
   const subpath = m[2] && m[2].length > 0 ? m[2] : "/"
@@ -567,24 +694,106 @@ function injectPreviewBaseHrefIfNeeded(html: string, port: number): string {
   return `${baseTag}${html}`
 }
 
-function rewriteUpstreamLocationHeader(location: string, port: number): string {
+export function rewriteUpstreamLocationHeader(
+  location: string,
+  port: number,
+  forbiddenPorts?: Iterable<number>
+): string | undefined {
   const trimmed = location.trim()
-  if (trimmed.startsWith("/") && !trimmed.startsWith("//") && !trimmed.startsWith(`/_preview/${port}`)) {
-    return `/_preview/${port}${trimmed}`
+  if (
+    !trimmed ||
+    /[\u0000-\u001f\u007f\\]/.test(trimmed) ||
+    trimmed.startsWith("//")
+  ) {
+    return undefined
   }
-  try {
-    const parsed = new URL(trimmed)
-    const h = parsed.hostname.toLowerCase()
-    if (
-      (h === "localhost" || h === "127.0.0.1" || h === "[::1]" || h === "::1") &&
-      parsed.port === String(port)
-    ) {
-      return `/_preview/${port}${parsed.pathname || "/"}${parsed.search || ""}${parsed.hash || ""}`
+  if (
+    !Number.isInteger(port) ||
+    port < MIN_PREVIEW_PORT ||
+    port > MAX_PREVIEW_PORT
+  ) {
+    return undefined
+  }
+  if (forbiddenPorts) {
+    for (const fp of forbiddenPorts) {
+      if (fp === port) return undefined
     }
-  } catch {
-    // leave untouched
   }
-  return location
+  const previewPrefix = `/_preview/${port}`
+  const isExactPreviewBoundary = (p: string): boolean =>
+    p === previewPrefix ||
+    p.startsWith(`${previewPrefix}/`) ||
+    p.startsWith(`${previewPrefix}?`) ||
+    p.startsWith(`${previewPrefix}#`)
+
+  // 1. Explicit scheme (`http://...`, `https://...`, `javascript:...`, `data:...`, etc.)
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
+    const strictLoopback = /^http:\/\/(\[::1\]|127\.0\.0\.1|localhost)(?::(\d+))?([/?#].*)?$/i.exec(
+      trimmed
+    )
+    if (!strictLoopback) {
+      return undefined
+    }
+    const targetPort = strictLoopback[2] ? Number.parseInt(strictLoopback[2], 10) : 80
+    if (targetPort !== port) {
+      return undefined
+    }
+    const rawSuffix = strictLoopback[3] ?? "/"
+    const normalizedSuffix = rawSuffix.startsWith("/") ? rawSuffix : `/${rawSuffix}`
+    if (normalizedSuffix === "/_preview" || normalizedSuffix.startsWith("/_preview/")) {
+      return rewriteUpstreamLocationHeader(normalizedSuffix, port, forbiddenPorts)
+    }
+    const pathBeforeQuery = normalizedSuffix.split(/[?#]/)[0] ?? "/"
+    if (traversesAboveRoot(pathBeforeQuery)) {
+      return undefined
+    }
+    const cleanSubpath = sanitizePreviewSubpath(normalizedSuffix)
+    if (!cleanSubpath) return undefined
+    return `${previewPrefix}${cleanSubpath}`
+  }
+
+  // 2. Root-relative path (`/dashboard`, `/_preview/<port>/...`, etc.)
+  if (trimmed.startsWith("/")) {
+    if (trimmed === "/_preview" || trimmed.startsWith("/_preview/")) {
+      if (!isExactPreviewBoundary(trimmed)) {
+        return undefined
+      }
+      const canonFull = sanitizePreviewSubpath(trimmed)
+      if (!canonFull) return undefined
+      const canonPathname = canonFull.split(/[?#]/)[0] ?? "/"
+      if (canonPathname !== previewPrefix && !canonPathname.startsWith(`${previewPrefix}/`)) {
+        return undefined
+      }
+      if (canonPathname === previewPrefix) {
+        const rest = canonFull.slice(previewPrefix.length)
+        return `${previewPrefix}/${rest}`
+      }
+      return canonFull
+    }
+    const pathBeforeQuery = trimmed.split(/[?#]/)[0] ?? "/"
+    if (traversesAboveRoot(pathBeforeQuery)) {
+      return undefined
+    }
+    const cleanSubpath = sanitizePreviewSubpath(trimmed)
+    if (!cleanSubpath) return undefined
+    return `${previewPrefix}${cleanSubpath}`
+  }
+
+  // 3. Relative path without leading slash (`login`, `./sub/page`, etc.)
+  const relPathPart = trimmed.split(/[?#]/)[0] ?? ""
+  try {
+    const dec = decodeURIComponent(relPathPart)
+    if (/[\u0000-\u001f\u007f\\]/.test(dec)) return undefined
+    if (/%2f/i.test(relPathPart) && (dec.includes("..") || dec.includes("/."))) return undefined
+  } catch {
+    return undefined
+  }
+  if (traversesAboveRoot(`/${relPathPart}`)) {
+    return undefined
+  }
+  const cleanRel = sanitizePreviewSubpath(`/${trimmed}`)
+  if (!cleanRel) return undefined
+  return `${previewPrefix}${cleanRel}`
 }
 
 /**
@@ -753,8 +962,46 @@ export async function proxyLoopbackPreviewHttp(
     ) {
       continue
     }
-    if (lower === "location" && typeof v === "string") {
-      respHeaders.set("location", rewriteUpstreamLocationHeader(v, options.port))
+    if (lower === "location") {
+      const locValues = Array.isArray(v) ? v : [v]
+      if (locValues.length !== 1 || typeof locValues[0] !== "string") {
+        return new Response(
+          JSON.stringify({
+            _tag: "NonLoopbackForbiddenError",
+            message: "Ambiguous upstream Location header blocked"
+          }),
+          {
+            status: 403,
+            headers: {
+              "content-type": "application/json; charset=utf-8",
+              "cache-control": "no-store",
+              "content-security-policy": PREVIEW_CSP_HEADER
+            }
+          }
+        )
+      }
+      const rewrittenLoc = rewriteUpstreamLocationHeader(
+        locValues[0],
+        options.port,
+        options.forbiddenPorts
+      )
+      if (!rewrittenLoc) {
+        return new Response(
+          JSON.stringify({
+            _tag: "NonLoopbackForbiddenError",
+            message: "Upstream redirect outside confined preview origin was blocked"
+          }),
+          {
+            status: 403,
+            headers: {
+              "content-type": "application/json; charset=utf-8",
+              "cache-control": "no-store",
+              "content-security-policy": PREVIEW_CSP_HEADER
+            }
+          }
+        )
+      }
+      respHeaders.set("location", rewrittenLoc)
       continue
     }
     if (Array.isArray(v)) {
@@ -847,9 +1094,24 @@ export function handlePreviewWebSocketUpgrade(
   }
 ): boolean {
   const rawUrl = req.url ?? "/"
-  const qIdx = rawUrl.indexOf("?")
-  const pathname = qIdx >= 0 ? rawUrl.slice(0, qIdx) : rawUrl
-  const search = qIdx >= 0 ? rawUrl.slice(qIdx) : ""
+  if (/[\u0000-\u0020\u007f]/.test(rawUrl)) {
+    writeRawHttpRejection(clientSocket, 400, "Bad Request", "Invalid characters in upgrade URL")
+    return true
+  }
+  const hashIdx = rawUrl.indexOf("#")
+  const noHash = hashIdx >= 0 ? rawUrl.slice(0, hashIdx) : rawUrl
+  const qIdx = noHash.indexOf("?")
+  const pathname = qIdx >= 0 ? noHash.slice(0, qIdx) : noHash
+  const search = qIdx >= 0 ? noHash.slice(qIdx) : ""
+  try {
+    decodeURIComponent(pathname)
+  } catch {
+    if (pathname.includes("_preview")) {
+      writeRawHttpRejection(clientSocket, 400, "Bad Request", "Malformed upgrade URL encoding")
+      return true
+    }
+    return false
+  }
   const parsed = parsePreviewRoutePath(pathname)
   if (!parsed) return false
 
@@ -906,7 +1168,14 @@ export function handlePreviewWebSocketUpgrade(
       const key = req.rawHeaders[i]!
       const val = req.rawHeaders[i + 1]!
       const lower = key.toLowerCase()
-      if (lower === "host" || lower === "authorization" || lower === "cookie") continue
+      if (
+        lower === "host" ||
+        lower === "authorization" ||
+        lower === "proxy-authorization" ||
+        lower === "cookie"
+      ) {
+        continue
+      }
       if (/[\r\n]/.test(key) || /[\r\n]/.test(val)) continue
       headerLines.push(`${key}: ${val}`)
     }

@@ -405,6 +405,7 @@ final class ServerLinkManager {
         let parts = rawProof.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
         guard parts.count == 3,
               let tsSec = Int64(parts[0]),
+              tsSec > 0,
               parts[1] == expectedChallenge,
               let sigData = decodeBase64Url(parts[2])
         else {
@@ -423,7 +424,10 @@ final class ServerLinkManager {
                 )
             }
         }
-        let proofAgeSec = nowUnixSec - tsSec
+        let (proofAgeSec, overflow) = nowUnixSec.subtractingReportingOverflow(tsSec)
+        guard !overflow else {
+            return false
+        }
         let msgBytes = [UInt8]("psionic-host-proof-v1:\(actualServerId):\(tsSec):\(expectedChallenge)".utf8)
         let sigBytes = [UInt8](sigData)
         return pkBytes.withUnsafeBufferPointer { pkPtr in
@@ -821,6 +825,85 @@ final class ServerLinkManager {
                     errorMessage: "Malformed URL"
                 )
             }
+            let routeIsRemote = (cand.kind == "blind_tunnel" || cand.kind == "custom")
+            let hasPinnedKey = !(host.pinnedHostKey?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            if routeIsRemote && !hasPinnedKey {
+                return ProbeResult(
+                    url: cand.url,
+                    kind: cand.kind,
+                    authed: false,
+                    serverMatches: false,
+                    rttMs: 0,
+                    statusCode: 0,
+                    errorMessage: "Missing pinned host key for remote route"
+                )
+            }
+            let t0 = CFAbsoluteTimeGetCurrent()
+            if routeIsRemote || hasPinnedKey {
+                // Zero-bearer cryptographic preflight: verify Ed25519 X-Psionic-Host-Proof BEFORE
+                // ever transmitting `Authorization: Bearer pss1.*` over the wire.
+                let preflightChallenge = Self.mintChallengeNonce()
+                var preflightReq = URLRequest(url: healthUrl)
+                preflightReq.httpMethod = "GET"
+                preflightReq.timeoutInterval = 3.5
+                preflightReq.setValue("application/json", forHTTPHeaderField: "Accept")
+                preflightReq.setValue(preflightChallenge, forHTTPHeaderField: "X-Psionic-Challenge")
+                do {
+                    let (preData, preResp) = try await session.data(for: preflightReq)
+                    let preRtt = max(0, Int(((CFAbsoluteTimeGetCurrent() - t0) * 1000.0).rounded()))
+                    guard let preHttp = preResp as? HTTPURLResponse else {
+                        return ProbeResult(
+                            url: cand.url,
+                            kind: cand.kind,
+                            authed: false,
+                            serverMatches: false,
+                            rttMs: preRtt,
+                            statusCode: 0,
+                            errorMessage: "Non-HTTP response"
+                        )
+                    }
+                    let headerServerId = preHttp.value(forHTTPHeaderField: "X-Psionic-Server-Id")?
+                        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    let bodyServerId: String = {
+                        guard preHttp.statusCode == 200,
+                              let json = (try? JSONSerialization.jsonObject(with: preData)) as? [String: Any],
+                              let sid = json["id"] as? String
+                        else { return "" }
+                        return sid
+                    }()
+                    let preflightServerId = !headerServerId.isEmpty ? headerServerId : bodyServerId
+                    let preflightOk = Self.verifyHostProofHeader(
+                        routeKind: cand.kind,
+                        pinnedHostKey: host.pinnedHostKey,
+                        expectedServerId: host.hostId,
+                        actualServerId: preflightServerId,
+                        expectedChallenge: preflightChallenge,
+                        hostProofHeader: preHttp.value(forHTTPHeaderField: "X-Psionic-Host-Proof")
+                    )
+                    if !preflightOk {
+                        return ProbeResult(
+                            url: cand.url,
+                            kind: cand.kind,
+                            authed: false,
+                            serverMatches: false,
+                            rttMs: preRtt,
+                            statusCode: 0,
+                            errorMessage: "Host identity proof failed"
+                        )
+                    }
+                } catch {
+                    let preRtt = max(0, Int(((CFAbsoluteTimeGetCurrent() - t0) * 1000.0).rounded()))
+                    return ProbeResult(
+                        url: cand.url,
+                        kind: cand.kind,
+                        authed: false,
+                        serverMatches: false,
+                        rttMs: preRtt,
+                        statusCode: 0,
+                        errorMessage: error.localizedDescription
+                    )
+                }
+            }
             let challenge = Self.mintChallengeNonce()
             var req = URLRequest(url: healthUrl)
             req.httpMethod = "GET"
@@ -828,7 +911,6 @@ final class ServerLinkManager {
             req.setValue("Bearer \(host.sessionToken)", forHTTPHeaderField: "Authorization")
             req.setValue("application/json", forHTTPHeaderField: "Accept")
             req.setValue(challenge, forHTTPHeaderField: "X-Psionic-Challenge")
-            let t0 = CFAbsoluteTimeGetCurrent()
             do {
                 let (data, resp) = try await session.data(for: req)
                 let rtt = max(0, Int(((CFAbsoluteTimeGetCurrent() - t0) * 1000.0).rounded()))
@@ -1005,7 +1087,7 @@ final class ServerLinkManager {
                 NSLocalizedDescriptionKey: "Preview ticket path must start with '/'."
             ])
         }
-        guard let host = KeychainHostVault.shared.getHost(id: hostId) else {
+        guard let host = vault.getHost(id: hostId) else {
             throw NSError(domain: "PsionicPreview", code: 404, userInfo: [
                 NSLocalizedDescriptionKey: "Unknown paired computer '\(hostId)'."
             ])
@@ -1014,7 +1096,7 @@ final class ServerLinkManager {
         if baseUrl == nil {
             baseUrl = await raceSingleHost(host).activeUrl
         }
-        guard let resolvedBase = baseUrl ?? host.candidateUrls.first?.url,
+        guard let resolvedBase = baseUrl,
               let finalUrl = URL(string: "\(resolvedBase)\(trimmed)")
         else {
             throw NSError(domain: "PsionicPreview", code: 503, userInfo: [
@@ -1096,7 +1178,7 @@ final class ServerLinkManager {
             let raced = await raceSingleHost(host)
             baseUrl = raced.activeUrl
         }
-        guard let resolvedBase = baseUrl ?? host.candidateUrls.first?.url else {
+        guard let resolvedBase = baseUrl else {
             throw NSError(domain: "PsionicTransport", code: 503, userInfo: [
                 NSLocalizedDescriptionKey: "\(host.displayName) is offline."
             ])
@@ -1246,7 +1328,7 @@ final class ServerLinkManager {
 
     func openSseStream(streamId: String, hostId: String, path: String, query: [String: String]?) async throws {
         closeSseStream(streamId: streamId)
-        guard let host = KeychainHostVault.shared.getHost(id: hostId) else {
+        guard let host = vault.getHost(id: hostId) else {
             throw NSError(domain: "PsionicSSE", code: 404, userInfo: [
                 NSLocalizedDescriptionKey: "Unknown paired computer '\(hostId)'."
             ])
@@ -1306,7 +1388,7 @@ final class ServerLinkManager {
 
     /// Two-stage `ConnectionDoctor` (`OPC-20`): zero-packet local checks followed by per-URL probes.
     func diagnoseHost(hostId: String) async throws -> [String: Any] {
-        guard let host = KeychainHostVault.shared.getHost(id: hostId) else {
+        guard let host = vault.getHost(id: hostId) else {
             throw NSError(domain: "PsionicDoctor", code: 404, userInfo: [
                 NSLocalizedDescriptionKey: "Unknown paired computer."
             ])
@@ -1324,9 +1406,70 @@ final class ServerLinkManager {
             stage1.append("Tailscale route configured, but VPN tunnel is currently inactive on this phone.")
         }
 
+        let hasPinnedKey = !(host.pinnedHostKey?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
         var probeRows: [[String: Any]] = []
         for cand in host.candidateUrls {
             guard let url = URL(string: "\(cand.url)/api/health") else { continue }
+            let routeIsRemote = (cand.kind == "blind_tunnel" || cand.kind == "custom")
+            if routeIsRemote && !hasPinnedKey {
+                probeRows.append([
+                    "url": cand.url,
+                    "kind": cand.kind,
+                    "status": "auth_failed",
+                    "detail": "Host identity proof rejected"
+                ])
+                continue
+            }
+            let t0 = CFAbsoluteTimeGetCurrent()
+            if routeIsRemote || hasPinnedKey {
+                let preChallenge = Self.mintChallengeNonce()
+                var preReq = URLRequest(url: url)
+                preReq.httpMethod = "GET"
+                preReq.timeoutInterval = 3.5
+                preReq.setValue("application/json", forHTTPHeaderField: "Accept")
+                preReq.setValue(preChallenge, forHTTPHeaderField: "X-Psionic-Challenge")
+                do {
+                    let (preData, preResp) = try await urlSession.data(for: preReq)
+                    let preRtt = max(0, Int(((CFAbsoluteTimeGetCurrent() - t0) * 1000.0).rounded()))
+                    let preHttp = preResp as? HTTPURLResponse
+                    let headerSid = preHttp?.value(forHTTPHeaderField: "X-Psionic-Server-Id")?
+                        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    let bodySid: String = {
+                        guard preHttp?.statusCode == 200,
+                              let json = (try? JSONSerialization.jsonObject(with: preData)) as? [String: Any],
+                              let sid = json["id"] as? String
+                        else { return "" }
+                        return sid
+                    }()
+                    let preOk = Self.verifyHostProofHeader(
+                        routeKind: cand.kind,
+                        pinnedHostKey: host.pinnedHostKey,
+                        expectedServerId: host.hostId,
+                        actualServerId: !headerSid.isEmpty ? headerSid : bodySid,
+                        expectedChallenge: preChallenge,
+                        hostProofHeader: preHttp?.value(forHTTPHeaderField: "X-Psionic-Host-Proof")
+                    )
+                    if !preOk {
+                        probeRows.append([
+                            "url": cand.url,
+                            "kind": cand.kind,
+                            "status": "auth_failed",
+                            "rttMs": preRtt,
+                            "detail": "Host identity proof rejected"
+                        ])
+                        continue
+                    }
+                } catch {
+                    let nsErr = error as NSError
+                    probeRows.append([
+                        "url": cand.url,
+                        "kind": cand.kind,
+                        "status": nsErr.code == NSURLErrorTimedOut ? "timeout" : "unreachable",
+                        "detail": nsErr.code == NSURLErrorTimedOut ? "Timed out after 3.5 s" : nsErr.localizedDescription
+                    ])
+                    continue
+                }
+            }
             let challenge = Self.mintChallengeNonce()
             var req = URLRequest(url: url)
             req.httpMethod = "GET"
@@ -1334,7 +1477,6 @@ final class ServerLinkManager {
             req.setValue("Bearer \(host.sessionToken)", forHTTPHeaderField: "Authorization")
             req.setValue("application/json", forHTTPHeaderField: "Accept")
             req.setValue(challenge, forHTTPHeaderField: "X-Psionic-Challenge")
-            let t0 = CFAbsoluteTimeGetCurrent()
             do {
                 let (data, resp) = try await urlSession.data(for: req)
                 let rtt = max(0, Int(((CFAbsoluteTimeGetCurrent() - t0) * 1000.0).rounded()))

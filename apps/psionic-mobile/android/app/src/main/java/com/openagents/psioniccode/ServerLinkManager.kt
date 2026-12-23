@@ -613,6 +613,72 @@ class ServerLinkManager(
                     statusCode = 0,
                     errorMessage = "Malformed URL"
                 )
+            val routeIsRemote = (cand.kind == "blind_tunnel" || cand.kind == "custom")
+            val hasPinnedKey = !host.pinnedHostKey?.trim().isNullOrEmpty()
+            if (routeIsRemote && !hasPinnedKey) {
+                return ProbeOutcome(
+                    url = cand.url,
+                    kind = cand.kind,
+                    authed = false,
+                    serverMatches = false,
+                    rttMs = 0,
+                    statusCode = 0,
+                    errorMessage = "Missing pinned host key for remote route"
+                )
+            }
+            val t0 = System.nanoTime()
+            if (routeIsRemote || hasPinnedKey) {
+                // Zero-bearer cryptographic preflight: verify Ed25519 X-Psionic-Host-Proof BEFORE
+                // ever transmitting `Authorization: Bearer pss1.*` over the wire.
+                val preChallenge = mintChallengeNonce()
+                val preReq = Request.Builder()
+                    .url(healthUrl)
+                    .get()
+                    .header("Accept", "application/json")
+                    .header("X-Psionic-Challenge", preChallenge)
+                    .build()
+                try {
+                    val (preStatus, preBody, preHeaders) = executeAwaitWithHeaders(probeClient, preReq)
+                    val preRtt = max(0, ((System.nanoTime() - t0) / 1_000_000L).toInt())
+                    val headerSid = preHeaders["X-Psionic-Server-Id"]?.trim().orEmpty()
+                    val bodySid = if (preStatus == 200) {
+                        runCatching { JSONObject(preBody).optString("id", "") }.getOrDefault("")
+                    } else {
+                        ""
+                    }
+                    val actualSid = headerSid.ifEmpty { bodySid }
+                    val preOk = verifyHostProofHeader(
+                        routeKind = cand.kind,
+                        pinnedHostKey = host.pinnedHostKey,
+                        expectedServerId = host.hostId,
+                        actualServerId = actualSid,
+                        expectedChallenge = preChallenge,
+                        hostProofHeader = preHeaders["X-Psionic-Host-Proof"]
+                    )
+                    if (!preOk) {
+                        return ProbeOutcome(
+                            url = cand.url,
+                            kind = cand.kind,
+                            authed = false,
+                            serverMatches = false,
+                            rttMs = preRtt,
+                            statusCode = 0,
+                            errorMessage = "Host identity proof failed"
+                        )
+                    }
+                } catch (e: Exception) {
+                    val preRtt = max(0, ((System.nanoTime() - t0) / 1_000_000L).toInt())
+                    return ProbeOutcome(
+                        url = cand.url,
+                        kind = cand.kind,
+                        authed = false,
+                        serverMatches = false,
+                        rttMs = preRtt,
+                        statusCode = 0,
+                        errorMessage = e.message ?: "Unreachable"
+                    )
+                }
+            }
             val challenge = mintChallengeNonce()
             val req = Request.Builder()
                 .url(healthUrl)
@@ -621,7 +687,6 @@ class ServerLinkManager(
                 .header("Accept", "application/json")
                 .header("X-Psionic-Challenge", challenge)
                 .build()
-            val t0 = System.nanoTime()
             return try {
                 val (status, body, headers) = executeAwaitWithHeaders(probeClient, req)
                 val rtt = max(0, ((System.nanoTime() - t0) / 1_000_000L).toInt())
@@ -785,7 +850,7 @@ class ServerLinkManager(
         if (baseUrl == null) {
             baseUrl = raceSingleHost(host).activeUrl
         }
-        val resolvedBase = (baseUrl ?: host.candidateUrls.firstOrNull()?.url)?.trimEnd('/')
+        val resolvedBase = baseUrl?.trimEnd('/')
             ?: throw IOException("${host.displayName} is offline.")
         "$resolvedBase$trimmed"
     }
@@ -847,7 +912,7 @@ class ServerLinkManager(
         if (baseUrl == null) {
             baseUrl = raceSingleHost(host).activeUrl
         }
-        val resolvedBase = baseUrl ?: host.candidateUrls.firstOrNull()?.url
+        val resolvedBase = baseUrl
             ?: throw IOException("${host.displayName} is offline.")
 
         val timeout = max(2_000L, (timeoutMs ?: 15_000).toLong())
@@ -1168,9 +1233,78 @@ class ServerLinkManager(
             .readTimeout(3_500, TimeUnit.MILLISECONDS)
             .build()
 
+        val hasPinnedKey = !host.pinnedHostKey?.trim().isNullOrEmpty()
         val probeRows = JSONArray()
         for (cand in host.candidateUrls) {
             val healthUrl = "${cand.url}/api/health".toHttpUrlOrNull() ?: continue
+            val routeIsRemote = (cand.kind == "blind_tunnel" || cand.kind == "custom")
+            if (routeIsRemote && !hasPinnedKey) {
+                probeRows.put(
+                    JSONObject()
+                        .put("url", cand.url)
+                        .put("kind", cand.kind)
+                        .put("status", "auth_failed")
+                        .put("detail", "Host identity proof rejected")
+                )
+                continue
+            }
+            val t0 = System.nanoTime()
+            if (routeIsRemote || hasPinnedKey) {
+                val preChallenge = mintChallengeNonce()
+                val preReq = Request.Builder()
+                    .url(healthUrl)
+                    .get()
+                    .header("Accept", "application/json")
+                    .header("X-Psionic-Challenge", preChallenge)
+                    .build()
+                try {
+                    val (preCode, preBody, preHeaders) = executeAwaitWithHeaders(probeClient, preReq)
+                    val preRtt = max(0, ((System.nanoTime() - t0) / 1_000_000L).toInt())
+                    val headerSid = preHeaders["X-Psionic-Server-Id"]?.trim().orEmpty()
+                    val bodySid = if (preCode == 200) {
+                        runCatching { JSONObject(preBody).optString("id", "") }.getOrDefault("")
+                    } else {
+                        ""
+                    }
+                    val preOk = verifyHostProofHeader(
+                        routeKind = cand.kind,
+                        pinnedHostKey = host.pinnedHostKey,
+                        expectedServerId = host.hostId,
+                        actualServerId = headerSid.ifEmpty { bodySid },
+                        expectedChallenge = preChallenge,
+                        hostProofHeader = preHeaders["X-Psionic-Host-Proof"]
+                    )
+                    if (!preOk) {
+                        probeRows.put(
+                            JSONObject()
+                                .put("url", cand.url)
+                                .put("kind", cand.kind)
+                                .put("status", "auth_failed")
+                                .put("rttMs", preRtt)
+                                .put("detail", "Host identity proof rejected")
+                        )
+                        continue
+                    }
+                } catch (e: SocketTimeoutException) {
+                    probeRows.put(
+                        JSONObject()
+                            .put("url", cand.url)
+                            .put("kind", cand.kind)
+                            .put("status", "timeout")
+                            .put("detail", "Timed out after 3.5 s")
+                    )
+                    continue
+                } catch (e: Exception) {
+                    probeRows.put(
+                        JSONObject()
+                            .put("url", cand.url)
+                            .put("kind", cand.kind)
+                            .put("status", "unreachable")
+                            .put("detail", e.message ?: "Unreachable")
+                    )
+                    continue
+                }
+            }
             val challenge = mintChallengeNonce()
             val req = Request.Builder()
                 .url(healthUrl)
@@ -1179,7 +1313,6 @@ class ServerLinkManager(
                 .header("Accept", "application/json")
                 .header("X-Psionic-Challenge", challenge)
                 .build()
-            val t0 = System.nanoTime()
             try {
                 val (code, body, headers) = executeAwaitWithHeaders(probeClient, req)
                 val rtt = max(0, ((System.nanoTime() - t0) / 1_000_000L).toInt())
@@ -1499,7 +1632,7 @@ class ServerLinkManager(
             }
             val tsSec = parts[0].toLongOrNull()
             val sigBytes = decodeBase64Url(parts[2])
-            if (tsSec == null || sigBytes == null) {
+            if (tsSec == null || tsSec <= 0L || sigBytes == null) {
                 return PmcNativeBridge.verifyHostProof(
                     routeIsRemote = routeIsRemote,
                     hasPinnedKey = hasPinnedKey,
@@ -1510,7 +1643,11 @@ class ServerLinkManager(
                     proofAgeSec = 0L
                 )
             }
-            val proofAgeSec = nowUnixSec - tsSec
+            val proofAgeSec = try {
+                Math.subtractExact(nowUnixSec, tsSec)
+            } catch (_: ArithmeticException) {
+                return false
+            }
             val msgBytes = "psionic-host-proof-v1:$actualServerId:$tsSec:$expectedChallenge"
                 .toByteArray(Charsets.UTF_8)
             return PmcNativeBridge.verifyHostProof(

@@ -914,4 +914,145 @@ class PsionicMobileAndroidTest {
         assertFalse(PmcNativeBridge.pmuAdmitAssetPath("assets/classes.DEX"))
         assertFalse(PmcNativeBridge.pmuAdmitAssetPath("assets/plugin.JAR"))
     }
+
+    @Test
+    fun stage3MitmZeroBearerFailClosedLongMinOverflowAndPreviewNavigationConfinement() = runBlocking {
+        val legitKp = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
+        val mitmKp = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
+        val legitSpki = Base64.getUrlEncoder().withoutPadding().encodeToString(legitKp.public.encoded)
+        val mitmSpki = Base64.getUrlEncoder().withoutPadding().encodeToString(mitmKp.public.encoded)
+        val dummySig = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(64) { 0x5A })
+
+        // 1. Long.MIN_VALUE timestamp overflow guard returns false cleanly (zero ArithmeticException!)
+        assertFalse(
+            ServerLinkManager.verifyHostProofHeader(
+                routeKind = "blind_tunnel",
+                pinnedHostKey = legitSpki,
+                expectedServerId = "srv_mitm_target",
+                actualServerId = "srv_mitm_target",
+                expectedChallenge = "ch_overflow_check_1",
+                hostProofHeader = "${Long.MIN_VALUE}.ch_overflow_check_1.$dummySig",
+                nowUnixSec = 1_750_000_000L
+            )
+        )
+
+        // 2. PreviewSheet navigation confinement
+        val initialTunnelUrl =
+            "https://sub1.a1b2c3d4e5f60718.tunnel.openagents.com/api/browser-tunnel?ticket=ppt1.1790000000000.5173.nonce1.mac1"
+        assertTrue(PreviewSheet.isAllowedPreviewNavigation(initialTunnelUrl, initialTunnelUrl))
+        assertTrue(
+            PreviewSheet.isAllowedPreviewNavigation(
+                "https://sub1.a1b2c3d4e5f60718.tunnel.openagents.com/_preview/5173/dashboard?tab=1",
+                initialTunnelUrl
+            )
+        )
+        assertFalse(
+            PreviewSheet.isAllowedPreviewNavigation(
+                "https://sub1.a1b2c3d4e5f60718.tunnel.openagents.com/_preview/51730/escape",
+                initialTunnelUrl
+            )
+        )
+        assertFalse(
+            PreviewSheet.isAllowedPreviewNavigation(
+                "https://sub1.a1b2c3d4e5f60718.tunnel.openagents.com/_preview/5173/../../api/health",
+                initialTunnelUrl
+            )
+        )
+        assertFalse(
+            PreviewSheet.isAllowedPreviewNavigation(
+                "https://evil.example/phish",
+                initialTunnelUrl
+            )
+        )
+
+        // 3. MITM server returning rogue Ed25519 signature receives ZERO Authorization: Bearer requests
+        val dir = Files.createTempDirectory("pmc-mitm-test").toFile()
+        val mitmServer = MockWebServer()
+        val bearerCount = AtomicInteger(0)
+        val preflightCount = AtomicInteger(0)
+        try {
+            mitmServer.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    if (!request.getHeader("Authorization").isNullOrEmpty()) {
+                        bearerCount.incrementAndGet()
+                    } else {
+                        preflightCount.incrementAndGet()
+                    }
+                    val challenge = request.getHeader("X-Psionic-Challenge") ?: "ch_none_1234"
+                    val tsSec = System.currentTimeMillis() / 1000L
+                    val msg = "psionic-host-proof-v1:srv_mitm_target:$tsSec:$challenge"
+                    val signer = Signature.getInstance("Ed25519").apply {
+                        initSign(mitmKp.private)
+                        update(msg.toByteArray(Charsets.UTF_8))
+                    }
+                    val sigB64 = Base64.getUrlEncoder().withoutPadding().encodeToString(signer.sign())
+                    return MockResponse()
+                        .setResponseCode(401)
+                        .setHeader("Content-Type", "application/json")
+                        .setHeader("X-Psionic-Host-Key", mitmSpki)
+                        .setHeader("X-Psionic-Host-Proof", "$tsSec.$challenge.$sigB64")
+                        .setHeader("X-Psionic-Server-Id", "srv_mitm_target")
+                        .setBody("""{"_tag":"UnauthorizedServerError"}""")
+                }
+            }
+            mitmServer.start()
+            val mitmBase = mitmServer.url("/").toString().trimEnd('/')
+
+            val secretKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+            val vault = AesGcmFileVault(java.io.File(dir, "hosts.enc")) { secretKey }
+            vault.upsertHost(
+                StoredPairedHost(
+                    hostId = "srv_mitm_target",
+                    displayName = "Studio Mac",
+                    authority = "127.0.0.1:${mitmServer.port}",
+                    platform = "darwin",
+                    version = "0.6.0",
+                    deviceId = "dev_pixel_mitm",
+                    sessionToken = "pss1.never_send_this_to_mitm_endpoint",
+                    expiresAt = "2028-02-01T00:00:00Z",
+                    candidateUrls = listOf(CandidateUrlRecord("custom", mitmBase)),
+                    pinnedHostKey = legitSpki
+                )
+            )
+
+            val manager = ServerLinkManager(vault = vault, isPhysicalDevice = false)
+            val reqFailed = runCatching {
+                manager.performAuthenticatedRequest(
+                    hostId = "srv_mitm_target",
+                    method = "GET",
+                    path = "/api/session",
+                    query = null,
+                    body = null,
+                    timeoutMs = 3_000
+                )
+            }
+            assertTrue("Expected performAuthenticatedRequest to fail closed", reqFailed.isFailure)
+
+            val previewFailed = runCatching {
+                manager.resolvePreviewTicketUrl(
+                    hostId = "srv_mitm_target",
+                    rawTicketUrl = "/api/browser-tunnel?ticket=ppt1.1.3000.n.m"
+                )
+            }
+            assertTrue("Expected resolvePreviewTicketUrl to fail closed", previewFailed.isFailure)
+
+            val sseFailed = runCatching {
+                manager.openSseStream(
+                    streamId = "sse_mitm_1",
+                    hostId = "srv_mitm_target",
+                    path = "/api/event",
+                    query = null
+                )
+            }
+            assertTrue("Expected openSseStream to fail closed", sseFailed.isFailure)
+
+            val diag = manager.diagnoseHost("srv_mitm_target")
+            assertEquals("auth_failed", diag.getJSONArray("probes").getJSONObject(0).getString("status"))
+            assertTrue(preflightCount.get() >= 1)
+            assertEquals("Zero Bearer tokens may be sent to a host-proof-rejected MITM endpoint", 0, bearerCount.get())
+        } finally {
+            runCatching { mitmServer.shutdown() }
+            dir.deleteRecursively()
+        }
+    }
 }

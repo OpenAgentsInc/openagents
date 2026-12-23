@@ -198,7 +198,13 @@ export async function runPairMode(options: RunPairModeOptions = {}): Promise<num
       const parsedStatePort = Number.parseInt(new URL(state.url, "http://127.0.0.1").port, 10)
       const daemonPort =
         Number.isInteger(parsedStatePort) && parsedStatePort > 0 ? parsedStatePort : undefined
-      const existingGw = readServiceGatewayStateSync(daemonDir)
+      const hasExplicitGatewayOverrides =
+        options.port !== undefined ||
+        options.mdnsBindPort !== undefined ||
+        options.mdnsMulticastIpv4 !== undefined
+      const existingGw = hasExplicitGatewayOverrides
+        ? undefined
+        : readServiceGatewayStateSync(daemonDir)
       if (existingGw && existingGw.gatewayPort > 0 && existingGw.daemonUrl === state.url) {
         try {
           const gwProbe = await fetch(`http://127.0.0.1:${existingGw.gatewayPort}/api/health`, {

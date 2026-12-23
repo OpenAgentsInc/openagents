@@ -10,9 +10,11 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import java.net.URI
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.google.android.material.bottomsheet.BottomSheetBehavior
@@ -133,7 +135,26 @@ class PreviewSheet : BottomSheetDialogFragment() {
             settings.javaScriptCanOpenWindowsAutomatically = false
             settings.setSupportMultipleWindows(false)
             settings.cacheMode = WebSettings.LOAD_NO_CACHE
-            webViewClient = WebViewClient()
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(
+                    view: WebView?,
+                    request: WebResourceRequest?
+                ): Boolean {
+                    val req = request ?: return true
+                    if (req.isForMainFrame) {
+                        val target = req.url?.toString().orEmpty()
+                        if (!isAllowedPreviewNavigation(target, initialUrl)) {
+                            return true
+                        }
+                    }
+                    return false
+                }
+
+                @Deprecated("Deprecated in Java")
+                override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
+                    return !isAllowedPreviewNavigation(url.orEmpty(), initialUrl)
+                }
+            }
         }
         val cookieManager = CookieManager.getInstance()
         cookieManager.setAcceptCookie(true)
@@ -173,5 +194,91 @@ class PreviewSheet : BottomSheetDialogFragment() {
     override fun onDismiss(dialog: DialogInterface) {
         super.onDismiss(dialog)
         onClosed?.invoke()
+    }
+
+    companion object {
+        fun isAllowedPreviewNavigation(candidateUrl: String, initialUrl: String): Boolean {
+            val trimmedCand = candidateUrl.trim()
+            if (trimmedCand == "about:blank") return true
+            val initUri = runCatching { URI(initialUrl.trim()) }.getOrNull() ?: return false
+            val candUri = runCatching { URI(trimmedCand) }.getOrNull() ?: return false
+            val initScheme = initUri.scheme?.lowercase() ?: return false
+            if (initScheme != "http" && initScheme != "https") return false
+            if (candUri.scheme?.lowercase() != initScheme) return false
+            val initHost = initUri.host?.lowercase()?.takeIf { it.isNotEmpty() } ?: return false
+            val candHost = candUri.host?.lowercase()?.takeIf { it.isNotEmpty() } ?: return false
+            if (candHost != initHost) return false
+            if (effectivePort(candUri) != effectivePort(initUri)) return false
+
+            val rawCandPath = candUri.rawPath ?: "/"
+            val canonPath = canonicalizePreviewPath(rawCandPath) ?: return false
+            if (canonPath == "/api/browser-tunnel" || canonPath == "/browser-tunnel") {
+                return true
+            }
+            val pinnedPort = extractPinnedPreviewPort(initUri)
+            if (pinnedPort != null) {
+                val prefix = "/_preview/$pinnedPort"
+                return canonPath == prefix || canonPath.startsWith("$prefix/")
+            }
+            val port = extractPreviewPathPort(canonPath) ?: return false
+            return port in 1024..65535
+        }
+
+        private fun effectivePort(uri: URI): Int {
+            if (uri.port > 0) return uri.port
+            return if (uri.scheme?.lowercase() == "https") 443 else 80
+        }
+
+        private fun extractPinnedPreviewPort(uri: URI): Int? {
+            val pathPort = extractPreviewPathPort(uri.rawPath ?: "")
+            if (pathPort != null && pathPort in 1024..65535) return pathPort
+            val rawQuery = uri.rawQuery ?: return null
+            for (pair in rawQuery.split("&")) {
+                val eq = pair.indexOf('=')
+                if (eq <= 0) continue
+                val key = pair.substring(0, eq)
+                if (key != "ticket") continue
+                val decoded = runCatching {
+                    java.net.URLDecoder.decode(pair.substring(eq + 1), "UTF-8")
+                }.getOrNull() ?: continue
+                if (!decoded.startsWith("ppt1.")) continue
+                val parts = decoded.split(".")
+                if (parts.size == 5) {
+                    val p = parts[2].toIntOrNull()
+                    if (p != null && p in 1024..65535) return p
+                }
+            }
+            return null
+        }
+
+        private fun extractPreviewPathPort(path: String): Int? {
+            if (!path.startsWith("/_preview/")) return null
+            val rest = path.removePrefix("/_preview/")
+            val slash = rest.indexOf('/')
+            val digits = if (slash >= 0) rest.substring(0, slash) else rest
+            if (digits.isEmpty() || !digits.all { it.isDigit() }) return null
+            return digits.toIntOrNull()
+        }
+
+        private fun canonicalizePreviewPath(rawPath: String): String? {
+            if (rawPath.contains('\\') || rawPath.lowercase().contains("%5c")) return null
+            val decoded = runCatching {
+                java.net.URLDecoder.decode(rawPath.replace("+", "%2B"), "UTF-8")
+            }.getOrNull() ?: return null
+            if (decoded.contains('\\') || decoded.any { it.code < 32 || it.code == 127 }) return null
+            val path = if (rawPath.isEmpty()) "/" else rawPath.replace(Regex("(?i)%2e"), ".")
+            if (!path.startsWith("/") || path.startsWith("//")) return null
+            val stack = ArrayList<String>()
+            for (seg in path.split('/')) {
+                if (seg.isEmpty() || seg == ".") continue
+                if (seg == "..") {
+                    if (stack.isEmpty()) return null
+                    stack.removeAt(stack.size - 1)
+                } else {
+                    stack.add(seg)
+                }
+            }
+            return "/" + stack.joinToString("/")
+        }
     }
 }
