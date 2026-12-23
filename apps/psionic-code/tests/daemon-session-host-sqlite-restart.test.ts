@@ -572,4 +572,225 @@ await new Promise(() => {})
       await daemon.stop()
     }
   }, 20_000)
+
+  it("gates mobile_* WorkspaceTools on PsionicDaemonServer (makeChatSessionDriver) when unpaired and dispatches canonical mobile.open_url when paired", async () => {
+    const daemonDir = makeTempDir("oa-daemon-mobile-mcp-")
+    const wsDir = makeTempDir("oa-ws-mobile-mcp-")
+
+    let capturedWireToolNames: Array<string> = []
+    let mobileToolResultPayload = ""
+    let turnStep = 0
+
+    const daemon = new PsionicDaemonServer({
+      daemonDir,
+      defaultCwd: wsDir,
+      port: 0,
+      defaultEndpoint: mockEndpoint,
+      defaultTools: [],
+      defaultSessionOptions: {
+        homeDir: daemonDir,
+        toolSurfaceMode: "all",
+        decisionSettings: { enabled: false },
+        loadSettingsPermissions: false,
+        persistGoal: false,
+        enableMemory: false
+      },
+      fetchImpl: async (input, init) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+        if (url.endsWith("/models")) {
+          return Response.json({ data: [{ id: "mock-restart-model" }] })
+        }
+        const rawBody =
+          typeof init?.body === "string"
+            ? init.body
+            : init?.body instanceof Uint8Array
+              ? Buffer.from(init.body).toString("utf8")
+              : ""
+        const parsed = (rawBody ? JSON.parse(rawBody) : {}) as {
+          tools?: Array<{ function?: { name?: string }; name?: string }>
+          messages?: Array<{ role?: string; content?: unknown }>
+        }
+        if (!Array.isArray(parsed.messages) || parsed.messages.length === 0) {
+          return Response.json({ ok: true })
+        }
+        capturedWireToolNames = (parsed.tools ?? [])
+          .map((t) => t.function?.name ?? t.name ?? "")
+          .filter((n) => n.length > 0)
+        for (const name of capturedWireToolNames) {
+          expect(name).toMatch(/^[A-Za-z0-9_-]{1,64}$/)
+        }
+        turnStep += 1
+        if (turnStep === 1) {
+          // Turn 1 runs while UNPAIRED
+          return makeSseTextResponse("Unpaired turn complete.")
+        }
+        if (turnStep === 2) {
+          // Turn 2 runs while PAIRED -> invoke `mobile_open_url`
+          const callFrame = JSON.stringify({
+            id: "chatcmpl_mobile_open",
+            choices: [
+              {
+                index: 0,
+                delta: {
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: "call_mob_1",
+                      type: "function",
+                      function: {
+                        name: "mobile_open_url",
+                        arguments: JSON.stringify({
+                          url: "https://openagents.com/docs",
+                          timeoutMs: 5000
+                        })
+                      }
+                    }
+                  ]
+                },
+                finish_reason: null
+              },
+              {
+                index: 0,
+                delta: {},
+                finish_reason: "tool_calls"
+              }
+            ]
+          })
+          return new Response(`data: ${callFrame}\n\ndata: [DONE]\n\n`, {
+            status: 200,
+            headers: { "content-type": "text/event-stream" }
+          })
+        }
+        const toolMsg = [...(parsed.messages ?? [])].reverse().find((m) => m.role === "tool")
+        mobileToolResultPayload =
+          typeof toolMsg?.content === "string"
+            ? toolMsg.content
+            : JSON.stringify(toolMsg?.content ?? "")
+        return makeSseTextResponse("Opened URL on paired phone.")
+      }
+    })
+
+    try {
+      const state = await daemon.start()
+      const client = makePsionicClient({
+        baseUrl: state.url,
+        token: state.token,
+        directory: wsDir
+      })
+
+      const created = await Effect.runPromise(
+        client.createSession({
+          title: "Mobile Tool Gate Session",
+          cwd: wsDir,
+          permissionMode: "bypassPermissions"
+        })
+      )
+
+      // 1. Unpaired turn: `mobile_open_url`, `mobile_capture_photo`, `mobile_share_file` MUST NOT be advertised!
+      await Effect.runPromise(
+        client.prompt(created.id, { prompt: "Check unpaired tools", wait: true })
+      )
+      expect(capturedWireToolNames).not.toContain("mobile_open_url")
+      expect(capturedWireToolNames).not.toContain("mobile_capture_photo")
+      expect(capturedWireToolNames).not.toContain("mobile_share_file")
+
+      // 2. Pair a mobile device via `/api/pair` + `/api/pair/redeem`
+      const pairRes = await fetch(`${state.url}/api/pair`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${state.token}`,
+          "content-type": "application/json"
+        },
+        body: JSON.stringify({ hostName: "Workstation", port: state.port })
+      })
+      expect(pairRes.status).toBe(200)
+      const { code } = (await pairRes.json()) as { code: string }
+
+      const redeemRes = await fetch(`${state.url}/api/pair/redeem`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ code, deviceName: "Test iPhone" })
+      })
+      expect(redeemRes.status).toBe(200)
+      const { sessionToken: phoneToken } = (await redeemRes.json()) as { sessionToken: string }
+
+      // Listen on `/api/event` as the paired mobile device and approve `mobile.open_url`
+      const sseAbort = new AbortController()
+      let settledCall = false
+      const ssePromise = (async () => {
+        const res = await fetch(`${state.url}/api/event`, {
+          headers: {
+            authorization: `Bearer ${phoneToken}`,
+            accept: "text/event-stream"
+          },
+          signal: sseAbort.signal
+        })
+        const reader = res.body!.getReader()
+        const decoder = new TextDecoder()
+        let buf = ""
+        try {
+          while (!settledCall) {
+            const { done, value } = await reader.read()
+            if (done) break
+            buf += decoder.decode(value, { stream: true })
+            let idx = buf.indexOf("\n\n")
+            while (idx >= 0) {
+              const block = buf.slice(0, idx)
+              buf = buf.slice(idx + 2)
+              idx = buf.indexOf("\n\n")
+              const dataLine = block
+                .split("\n")
+                .find((l) => l.startsWith("data:"))
+                ?.slice(5)
+                .trim()
+              if (!dataLine) continue
+              const ev = JSON.parse(dataLine) as {
+                type?: string
+                data?: { callId?: string; toolName?: string }
+              }
+              if (ev.type === "client_mcp.request" && ev.data?.callId) {
+                expect(ev.data.toolName).toBe("mobile.open_url")
+                const replyRes = await fetch(
+                  `${state.url}/api/session/${encodeURIComponent(created.id)}/client-mcp/reply`,
+                  {
+                    method: "POST",
+                    headers: {
+                      authorization: `Bearer ${phoneToken}`,
+                      "content-type": "application/json"
+                    },
+                    body: JSON.stringify({
+                      callId: ev.data.callId,
+                      approved: true,
+                      result: { openedUrl: "https://openagents.com/docs" }
+                    })
+                  }
+                )
+                expect(replyRes.status).toBe(200)
+                settledCall = true
+                break
+              }
+            }
+          }
+        } catch {
+          // Ignore abort on teardown
+        }
+      })()
+
+      // 3. Paired turn: `mobile_open_url` IS advertised (`^[A-Za-z0-9_-]{1,64}$`) and dispatches canonical `mobile.open_url`!
+      await Effect.runPromise(
+        client.prompt(created.id, { prompt: "Open docs on my phone", wait: true })
+      )
+      sseAbort.abort()
+      await ssePromise
+
+      expect(capturedWireToolNames).toEqual(
+        expect.arrayContaining(["mobile_capture_photo", "mobile_open_url", "mobile_share_file"])
+      )
+      expect(settledCall).toBe(true)
+      expect(mobileToolResultPayload).toContain("\"approved\":true")
+      expect(mobileToolResultPayload).toContain("https://openagents.com/docs")
+    } finally {
+      await daemon.stop()
+    }
+  }, 20_000)
 })

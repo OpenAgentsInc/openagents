@@ -44,12 +44,12 @@ describe("component library: shell (#14429)", () => {
   it("keeps its own chrome to the breadcrumb trail, tree labels and values", async () => {
     const { html } = await Effect.runPromise(HtmlServer.renderToHtml(LibraryShell, badge))
     const bar = html.slice(html.indexOf("<header"), html.indexOf("</header>"))
-    // Breadcrumb (Library > Primitives > Badge), Darklit/Arcade theme switcher, three viewports, three grounds.
+    // Breadcrumb (Library > Primitives > Badge), Darklit/Arcade/Psionic theme switcher, three viewports, three grounds.
     // The reduced-motion control and breadcrumb chevrons are glyphs.
     expect(bar).toContain('data-testid="library-breadcrumb"')
     expect(bar).toContain('href="/library"')
     expect(bar).toContain('href="/library/primitives"')
-    expect(countWords(bar)).toBe(11)
+    expect(countWords(bar)).toBe(12)
 
     const matrix = await Effect.runPromise(
       HtmlServer.renderToHtml(LibraryShell, { ...badge, story: "matrix" })

@@ -93,6 +93,7 @@ export interface LoopbackMcpHttpOptions {
   readonly defaultDirectory: string
   readonly heartbeatIntervalMs: number
   readonly clientMcp?: MobileClientMcpBroker | undefined
+  readonly hasPairedMobileDevices?: (() => boolean) | undefined
 }
 
 const MCP_SSE_HEADERS = {
@@ -623,9 +624,20 @@ function callSessionHostTool(
         )
     }
 
+    case "mobile_capture_photo":
+    case "mobile_open_url":
+    case "mobile_share_file":
     case "mobile.capture_photo":
     case "mobile.open_url":
     case "mobile.share_file": {
+      const canonicalToolName =
+        toolName === "mobile_capture_photo"
+          ? "mobile.capture_photo"
+          : toolName === "mobile_open_url"
+            ? "mobile.open_url"
+            : toolName === "mobile_share_file"
+              ? "mobile.share_file"
+              : toolName
       const sessionID = optTrimmedString(args, "sessionID")
       if (!sessionID) {
         return Effect.succeed({
@@ -669,7 +681,7 @@ function callSessionHostTool(
             clientMcp
               .requestToolEffect({
                 sessionID,
-                toolName,
+                toolName: canonicalToolName,
                 args: toolArgs,
                 timeoutMs
               })
@@ -702,7 +714,8 @@ function dispatchSingleJsonRpcMessage(
   host: SessionHostShape,
   rawMsg: unknown,
   requestDefaultDirectory: string,
-  clientMcp?: MobileClientMcpBroker | undefined
+  clientMcp?: MobileClientMcpBroker | undefined,
+  hasPairedMobileDevices?: (() => boolean) | undefined
 ): Effect.Effect<LoopbackMcpJsonRpcResponse | undefined> {
   const rec = asRecord(rawMsg)
   if (!rec || rec["jsonrpc"] !== "2.0" || typeof rec["method"] !== "string") {
@@ -760,14 +773,21 @@ function dispatchSingleJsonRpcMessage(
     case "ping":
       return Effect.succeed({ jsonrpc: "2.0", id, result: {} })
 
-    case "tools/list":
+    case "tools/list": {
+      const includeMobileTools =
+        clientMcp !== undefined &&
+        (hasPairedMobileDevices ? hasPairedMobileDevices() : true)
+      const visibleTools = includeMobileTools
+        ? SESSION_HOST_MCP_TOOLS
+        : SESSION_HOST_MCP_TOOLS.filter((t) => !t.name.startsWith("mobile."))
       return Effect.succeed({
         jsonrpc: "2.0",
         id,
         result: {
-          tools: SESSION_HOST_MCP_TOOLS
+          tools: visibleTools
         }
       })
+    }
 
     case "tools/call": {
       const toolName = params ? optTrimmedString(params, "name") : undefined
@@ -984,7 +1004,8 @@ export const handleLoopbackMcpHttpEffect = (
           host,
           item,
           requestDefaultDirectory,
-          options.clientMcp
+          options.clientMcp,
+          options.hasPairedMobileDevices
         )
         if (res !== undefined) {
           batchResponses.push(res)
@@ -1010,7 +1031,8 @@ export const handleLoopbackMcpHttpEffect = (
       host,
       payload,
       requestDefaultDirectory,
-      options.clientMcp
+      options.clientMcp,
+      options.hasPairedMobileDevices
     )
     if (singleResponse === undefined) {
       return HttpServerResponse.empty({ status: 202, headers: baseHeaders })

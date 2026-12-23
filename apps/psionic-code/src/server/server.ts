@@ -393,7 +393,9 @@ export class PsionicDaemonServer {
           defaultSessionOptions: self.options.defaultSessionOptions,
           defaultTools: self.options.defaultTools,
           mcpUpstreamProxy: self.mcpUpstreamProxy,
-          getDaemonBaseUrl: () => (self.started ? `http://127.0.0.1:${self.port}` : undefined)
+          getDaemonBaseUrl: () => (self.started ? `http://127.0.0.1:${self.port}` : undefined),
+          clientMcp: () => self.started?.handle.clientMcp,
+          hasPairedMobileDevices: () => self.started?.handle.hasPairedMobileDevices() ?? false
         })
         const defaultDaemonDir = path.resolve(resolveDefaultPsionicServiceDir(self.options.homeDir))
         const daemonStateDir = path.dirname(self.serviceFile)

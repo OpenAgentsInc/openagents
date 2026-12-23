@@ -88,6 +88,7 @@ export interface PsionicEngineSessionDriverOptions {
     | MobileClientMcpBroker
     | (() => MobileClientMcpBroker | undefined)
     | undefined
+  readonly hasPairedMobileDevices?: (() => boolean) | undefined
 }
 
 function toEngineImageAttachment(value: unknown): EngineImageAttachment | undefined {
@@ -499,20 +500,25 @@ export function makePsionicEngineSessionDriver(
         const resolveClientMcp = (): MobileClientMcpBroker | undefined =>
           typeof options.clientMcp === "function" ? options.clientMcp() : options.clientMcp
 
+        const isMobileClientMcpEnabled = (): boolean =>
+          resolveClientMcp() !== undefined &&
+          (options.hasPairedMobileDevices ? options.hasPairedMobileDevices() : true)
+
         const makeMobileClientMcpTool = (
-          toolName: MobileClientMcpToolName,
+          llmToolName: "mobile_capture_photo" | "mobile_open_url" | "mobile_share_file",
+          canonicalToolName: MobileClientMcpToolName,
           description: string,
           parameters: WorkspaceTool["parameters"],
           summarize: (rawArgs: string) => string
         ): WorkspaceTool => ({
-          name: toolName,
+          name: llmToolName,
           description,
           origin: "builtin",
           parameters,
           readOnly: false,
           concurrencySafe: false,
           destructive: false,
-          isEnabled: () => resolveClientMcp() !== undefined,
+          isEnabled: isMobileClientMcpEnabled,
           isConcurrencySafe: () => false,
           isReadOnly: () => false,
           isDestructive: () => false,
@@ -520,14 +526,14 @@ export function makePsionicEngineSessionDriver(
           executeRaw: (rawArgs) =>
             Effect.gen(function* () {
               const broker = resolveClientMcp()
-              if (!broker) {
+              if (!broker || !isMobileClientMcpEnabled()) {
                 return {
                   ok: false,
                   preview: "mobile client MCP unavailable",
                   content: JSON.stringify({
                     ok: false,
                     approved: false,
-                    error: "No paired mobile client MCP broker is bound to this SessionHost."
+                    error: "No paired mobile device is currently connected to this SessionHost."
                   })
                 }
               }
@@ -543,7 +549,7 @@ export function makePsionicEngineSessionDriver(
                     content: JSON.stringify({
                       ok: false,
                       approved: false,
-                      error: `${toolName} arguments must be a JSON object.`
+                      error: `${llmToolName} arguments must be a JSON object.`
                     })
                   }
                 }
@@ -554,7 +560,7 @@ export function makePsionicEngineSessionDriver(
                   content: JSON.stringify({
                     ok: false,
                     approved: false,
-                    error: `Invalid JSON arguments for ${toolName}.`
+                    error: `Invalid JSON arguments for ${llmToolName}.`
                   })
                 }
               }
@@ -565,17 +571,17 @@ export function makePsionicEngineSessionDriver(
                   : undefined
               const resolution = yield* broker.requestToolEffect({
                 sessionID: ctx.sessionID,
-                toolName,
+                toolName: canonicalToolName,
                 args: parsedArgs,
                 timeoutMs
               })
               return {
                 ok: resolution.approved,
                 preview: resolution.approved
-                  ? `${toolName} approved`
+                  ? `${canonicalToolName} approved`
                   : resolution.timedOut
-                    ? `${toolName} timed out`
-                    : `${toolName} denied`,
+                    ? `${canonicalToolName} timed out`
+                    : `${canonicalToolName} denied`,
                 content: JSON.stringify({
                   ok: resolution.approved,
                   ...resolution
@@ -588,6 +594,7 @@ export function makePsionicEngineSessionDriver(
           options.clientMcp !== undefined
             ? [
                 makeMobileClientMcpTool(
+                  "mobile_capture_photo",
                   "mobile.capture_photo",
                   "Request explicit on-device user consent on a paired Psionic Code Mobile device to capture or attach a photo.",
                   {
@@ -606,6 +613,7 @@ export function makePsionicEngineSessionDriver(
                   () => "Capture photo on paired mobile device"
                 ),
                 makeMobileClientMcpTool(
+                  "mobile_open_url",
                   "mobile.open_url",
                   "Request explicit on-device user consent on a paired Psionic Code Mobile device to open an http(s) URL.",
                   {
@@ -630,6 +638,7 @@ export function makePsionicEngineSessionDriver(
                   }
                 ),
                 makeMobileClientMcpTool(
+                  "mobile_share_file",
                   "mobile.share_file",
                   "Request explicit on-device user consent on a paired Psionic Code Mobile device to open the native share sheet.",
                   {
@@ -774,7 +783,7 @@ export function makePsionicEngineSessionDriver(
                 onHistoryCommitted: (nextHistory) => {
                   history = [...nextHistory]
                 },
-                tools,
+                tools: tools.filter((t) => t.isEnabled()),
                 ...(options.deferredCandidatePool !== undefined
                   ? { deferredCandidatePool: options.deferredCandidatePool }
                   : {}),
@@ -968,7 +977,9 @@ export function makePsionicEngineSessionDriver(
             }),
           executeCommand: (cmdReq) =>
             Effect.gen(function* () {
-              const name = cmdReq.command.trim().replace(/^\/+/, "").toLowerCase()
+              const trimmedCmd = cmdReq.command.trim().replace(/^\/+/, "")
+              const parts = trimmedCmd.split(/\s+/)
+              const name = (parts[0] ?? "").toLowerCase()
               if (name === "clear") {
                 history = []
                 lastSessionTurnProvenance = undefined
@@ -977,6 +988,43 @@ export function makePsionicEngineSessionDriver(
                   ok: true,
                   kind: "clear",
                   output: "Cleared session conversation history."
+                }
+              }
+              if (name === "rewind") {
+                const argToken = parts[1]
+                const parsedSteps =
+                  argToken && /^\d+$/.test(argToken) ? Number(argToken) : undefined
+                const turnsArg =
+                  typeof cmdReq.args?.["turns"] === "number" &&
+                  Number.isFinite(cmdReq.args["turns"])
+                    ? Math.trunc(cmdReq.args["turns"])
+                    : (parsedSteps ?? 1)
+                if (turnsArg < 1) {
+                  return yield* new InvalidRequestError({
+                    field: "turns",
+                    message: "Rewind turns must be >= 1"
+                  })
+                }
+                const truncated = truncateHistoryByUserTurns(history, turnsArg)
+                const remainingUserTurns = truncateHistoryByUserTurns(
+                  truncated.nextHistory,
+                  Number.MAX_SAFE_INTEGER
+                ).removedTurns
+                yield* Effect.all(
+                  [
+                    taskRuntime.retireTasksAfterTurnEffect(remainingUserTurns),
+                    subagents.retireAfterTurn
+                      ? subagents.retireAfterTurn(ctx.sessionID, remainingUserTurns)
+                      : Effect.void
+                  ],
+                  { discard: true }
+                )
+                history = truncated.nextHistory
+                return {
+                  ok: true,
+                  kind: "rewind",
+                  output: `Rewound ${truncated.removedTurns} turn(s)`,
+                  data: { rewoundTurns: truncated.removedTurns }
                 }
               }
               if (name === "compact") {

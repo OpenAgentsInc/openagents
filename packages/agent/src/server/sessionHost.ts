@@ -1299,55 +1299,71 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
   const executeSessionCommand = Effect.fn("PsionicServer.SessionHost.executeSessionCommand")(
     function* (sessionID: string, request: ExecuteSessionCommandRequest) {
       const entry = yield* requireSession(sessionID)
-      const cmdName = request.command.trim().replace(/^\/+/, "").toLowerCase()
+      const trimmedCmd = request.command.trim().replace(/^\/+/, "")
+      const cmdName = (trimmedCmd.split(/\s+/)[0] ?? "").toLowerCase()
       if (cmdName.length === 0) {
         return yield* new InvalidRequestError({
           field: "command",
           message: "Command name must not be empty"
         })
       }
-      if (
-        (cmdName === "clear" || cmdName === "compact" || cmdName === "rewind") &&
-        (entry.status === "running" || entry.status === "waiting_approval")
-      ) {
-        return yield* new SessionBusyError({
-          sessionID,
-          message: `Cannot run '/${cmdName}' while session '${sessionID}' has an active turn`
+      return yield* entry.promptMutex.withPermits(1)(
+        Effect.gen(function* () {
+          if (
+            (cmdName === "clear" || cmdName === "compact" || cmdName === "rewind") &&
+            (entry.status === "running" || entry.status === "waiting_approval")
+          ) {
+            return yield* new SessionBusyError({
+              sessionID,
+              message: `Cannot run '/${cmdName}' while session '${sessionID}' has an active turn`
+            })
+          }
+          const runtime = yield* ensureHydrated(entry)
+          if (runtime.instance.executeCommand) {
+            const res = yield* runtime.instance.executeCommand(request)
+            if (res.kind === "clear") {
+              entry.turns = 0
+              yield* runtime.taskRuntime.retireTasksAfterTurnEffect(0)
+            } else if (res.kind === "rewind" && res.ok) {
+              const rawRewound = res.data?.["rewoundTurns"]
+              const rewoundTurns =
+                typeof rawRewound === "number" && Number.isFinite(rawRewound)
+                  ? Math.max(0, Math.trunc(rawRewound))
+                  : 1
+              if (rewoundTurns > 0) {
+                entry.turns = Math.max(0, entry.turns - rewoundTurns)
+                yield* runtime.taskRuntime.retireTasksAfterTurnEffect(entry.turns)
+              }
+            }
+            const nowMs = yield* Clock.currentTimeMillis
+            entry.updatedAt = new Date(nowMs).toISOString()
+            yield* store.upsertSession(toPersistedRow(entry))
+            const summary = toSummary(entry)
+            yield* feed.publish({
+              type: "session.updated",
+              directory: entry.cwd,
+              sessionID: entry.id,
+              data: summary as unknown as Record<string, unknown>
+            })
+            return {
+              ...res,
+              session: summary
+            }
+          }
+          if (cmdName === "tasks") {
+            return {
+              ok: true,
+              kind: "tasks",
+              output: runtime.taskRuntime.formatTaskList(),
+              session: toSummary(entry)
+            }
+          }
+          return yield* new InvalidRequestError({
+            field: "command",
+            message: `Command '${request.command}' is not supported by this session`
+          })
         })
-      }
-      const runtime = yield* ensureHydrated(entry)
-      if (runtime.instance.executeCommand) {
-        const res = yield* runtime.instance.executeCommand(request)
-        if (res.kind === "clear") {
-          entry.turns = 0
-        }
-        const nowMs = yield* Clock.currentTimeMillis
-        entry.updatedAt = new Date(nowMs).toISOString()
-        yield* store.upsertSession(toPersistedRow(entry))
-        const summary = toSummary(entry)
-        yield* feed.publish({
-          type: "session.updated",
-          directory: entry.cwd,
-          sessionID: entry.id,
-          data: summary as unknown as Record<string, unknown>
-        })
-        return {
-          ...res,
-          session: summary
-        }
-      }
-      if (cmdName === "tasks") {
-        return {
-          ok: true,
-          kind: "tasks",
-          output: runtime.taskRuntime.formatTaskList(),
-          session: toSummary(entry)
-        }
-      }
-      return yield* new InvalidRequestError({
-        field: "command",
-        message: `Command '${request.command}' is not supported by this session`
-      })
+      )
     }
   )
 

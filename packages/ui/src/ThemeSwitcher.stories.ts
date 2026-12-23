@@ -46,5 +46,5 @@ export default defineStories({
       matrix: { size: "*", value: "*" }
     }
   },
-  budget: { words: 2 }
+  budget: { words: 3 }
 })

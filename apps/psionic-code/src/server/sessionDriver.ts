@@ -16,6 +16,8 @@ import {
 import {
   persistedDiffToEngineFileDiff,
   type CreateSessionDriverContext,
+  type MobileClientMcpBroker,
+  type MobileClientMcpToolName,
   type PsionicSessionDriver,
   type PsionicSessionInstance,
   type SessionDriverTurnContext,
@@ -110,6 +112,11 @@ export interface ChatSessionDriverOptions {
   readonly sessionFactory?: DaemonSessionFactory | undefined
   readonly mcpUpstreamProxy?: UpstreamMcpProxyRegistry | undefined
   readonly getDaemonBaseUrl?: (() => string | undefined) | undefined
+  readonly clientMcp?:
+    | MobileClientMcpBroker
+    | (() => MobileClientMcpBroker | undefined)
+    | undefined
+  readonly hasPairedMobileDevices?: (() => boolean) | undefined
 }
 
 function toTaskSummary(task: TaskState): SessionTaskSummary {
@@ -476,6 +483,170 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
                   }
                 })
             })
+          }
+
+          const resolveClientMcp = (): MobileClientMcpBroker | undefined =>
+            typeof options.clientMcp === "function" ? options.clientMcp() : options.clientMcp
+          const isMobileClientMcpEnabled = (): boolean =>
+            resolveClientMcp() !== undefined &&
+            (options.hasPairedMobileDevices ? options.hasPairedMobileDevices() : true)
+
+          if (options.clientMcp !== undefined) {
+            const makeMobileSessionTool = (
+              llmToolName: "mobile_capture_photo" | "mobile_open_url" | "mobile_share_file",
+              canonicalToolName: MobileClientMcpToolName,
+              description: string,
+              parameters: WorkspaceTool["parameters"],
+              summarize: (rawArgs: string) => string
+            ): WorkspaceTool => ({
+              name: llmToolName,
+              description,
+              origin: "builtin",
+              parameters,
+              readOnly: false,
+              concurrencySafe: false,
+              destructive: false,
+              isEnabled: isMobileClientMcpEnabled,
+              isConcurrencySafe: () => false,
+              isReadOnly: () => false,
+              isDestructive: () => false,
+              summarizeArgs: summarize,
+              executeRaw: (rawArgs) =>
+                Effect.gen(function* () {
+                  const broker = resolveClientMcp()
+                  if (!broker || !isMobileClientMcpEnabled()) {
+                    return {
+                      ok: false,
+                      preview: "mobile client MCP unavailable",
+                      content: JSON.stringify({
+                        ok: false,
+                        approved: false,
+                        error: "No paired mobile device is currently connected to this SessionHost."
+                      })
+                    }
+                  }
+                  let parsedArgs: Record<string, unknown> = {}
+                  try {
+                    const raw = JSON.parse(rawArgs || "{}") as unknown
+                    if (typeof raw === "object" && raw !== null && !Array.isArray(raw)) {
+                      parsedArgs = raw as Record<string, unknown>
+                    } else {
+                      return {
+                        ok: false,
+                        preview: "invalid json args",
+                        content: JSON.stringify({
+                          ok: false,
+                          approved: false,
+                          error: `${llmToolName} arguments must be a JSON object.`
+                        })
+                      }
+                    }
+                  } catch {
+                    return {
+                      ok: false,
+                      preview: "invalid json",
+                      content: JSON.stringify({
+                        ok: false,
+                        approved: false,
+                        error: `Invalid JSON arguments for ${llmToolName}.`
+                      })
+                    }
+                  }
+                  const timeoutMs =
+                    typeof parsedArgs["timeoutMs"] === "number" &&
+                    Number.isFinite(parsedArgs["timeoutMs"])
+                      ? Math.trunc(parsedArgs["timeoutMs"])
+                      : undefined
+                  const resolution = yield* broker.requestToolEffect({
+                    sessionID: ctx.sessionID,
+                    toolName: canonicalToolName,
+                    args: parsedArgs,
+                    timeoutMs
+                  })
+                  return {
+                    ok: resolution.approved,
+                    preview: resolution.approved
+                      ? `${canonicalToolName} approved`
+                      : resolution.timedOut
+                        ? `${canonicalToolName} timed out`
+                        : `${canonicalToolName} denied`,
+                    content: JSON.stringify({
+                      ok: resolution.approved,
+                      ...resolution
+                    })
+                  }
+                })
+            })
+
+            const mobileDefs: ReadonlyArray<WorkspaceTool> = [
+              makeMobileSessionTool(
+                "mobile_capture_photo",
+                "mobile.capture_photo",
+                "Request explicit on-device user consent on a paired Psionic Code Mobile device to capture or attach a photo.",
+                {
+                  type: "object",
+                  properties: {
+                    prompt: {
+                      type: "string",
+                      description: "Optional capture guidance displayed on the consent sheet."
+                    },
+                    preferCamera: {
+                      type: "boolean",
+                      description: "Prefer camera over photo library (default: true)."
+                    }
+                  }
+                },
+                () => "Capture photo on paired mobile device"
+              ),
+              makeMobileSessionTool(
+                "mobile_open_url",
+                "mobile.open_url",
+                "Request explicit on-device user consent on a paired Psionic Code Mobile device to open an http(s) URL.",
+                {
+                  type: "object",
+                  properties: {
+                    url: {
+                      type: "string",
+                      description: "HTTP or HTTPS URL to open after user confirmation."
+                    }
+                  },
+                  required: ["url"]
+                },
+                (rawArgs) => {
+                  try {
+                    const p = JSON.parse(rawArgs || "{}") as { url?: string }
+                    return typeof p.url === "string" && p.url.trim()
+                      ? `Open ${p.url.trim().slice(0, 64)}`
+                      : "Open URL on mobile"
+                  } catch {
+                    return "Open URL on mobile"
+                  }
+                }
+              ),
+              makeMobileSessionTool(
+                "mobile_share_file",
+                "mobile.share_file",
+                "Request explicit on-device user consent on a paired Psionic Code Mobile device to open the native share sheet.",
+                {
+                  type: "object",
+                  properties: {
+                    title: { type: "string" },
+                    text: { type: "string" },
+                    filePath: { type: "string" },
+                    url: { type: "string" },
+                    mediaType: { type: "string" },
+                    fileName: { type: "string" },
+                    base64Data: { type: "string" }
+                  }
+                },
+                () => "Share content on paired mobile device"
+              )
+            ]
+            for (const mTool of mobileDefs) {
+              if (!tools.some((t) => t.name === mTool.name)) {
+                tools.push(mTool)
+              }
+            }
           }
 
           if (!options.defaultSessionOptions?.mcpManager && options.defaultSessionOptions?.bare !== true) {
@@ -937,6 +1108,8 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
                     }))
                   )
               }
+
+              session.refreshRegisteredTools()
 
               const stream = session.streamTurn(turnCtx.prompt, {
                 signal: turnCtx.signal,

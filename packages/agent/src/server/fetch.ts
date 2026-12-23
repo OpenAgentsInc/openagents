@@ -16,12 +16,8 @@ import { HttpApiBuilder } from "effect/http-api"
 import * as Layer from "effect/Layer"
 import * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
-import { execFileSync } from "node:child_process"
-import fs from "node:fs"
 import type http from "node:http"
 import type net from "node:net"
-import os from "node:os"
-import path from "node:path"
 import { withoutParentSpan } from "@openagentsinc/shared/effect"
 import {
   asSessionCatalogWithSearch,
@@ -79,7 +75,7 @@ import {
   handleAuthenticatedMobileRoutesEffect,
   handlePublicMobileRoutesEffect
 } from "./mobilePairingRoutes.ts"
-import { confineSessionWorkspacePath } from "./mobileWorkspaceRoutes.ts"
+import { handleHandoffBundleRoutesEffect } from "./handoffBundleRoutes.ts"
 import {
   HostPairingCoordinator,
   verifyServerBearerToken,
@@ -181,6 +177,7 @@ export interface ServerFetchHandle {
   readonly pushWatcher: SessionPushWatcherHandle
   readonly mcpUpstreamProxy: UpstreamMcpProxyRegistry
   readonly clientMcp: MobileClientMcpBroker
+  readonly hasPairedMobileDevices: () => boolean
 }
 
 function decodeHeaderComponent(raw: string): string {
@@ -605,161 +602,6 @@ function authorizeWebRequestSync(
   )
 }
 
-const GIT_BUNDLE_TIMEOUT_MS = 15_000
-const MAX_HANDOFF_BUNDLE_BYTES = 32 * 1024 * 1024
-const MAX_DIRTY_HANDOFF_BYTES = 10 * 1024 * 1024
-
-interface HandoffUntrackedFile {
-  readonly path: string
-  readonly contentBase64: string
-}
-
-function runGitBundleSync(cwd: string, args: ReadonlyArray<string>): string {
-  return execFileSync("git", [...args], {
-    cwd,
-    encoding: "utf8",
-    timeout: GIT_BUNDLE_TIMEOUT_MS,
-    maxBuffer: 8 * 1024 * 1024,
-    stdio: ["ignore", "pipe", "pipe"]
-  })
-}
-
-function runGitBundleBufferSync(cwd: string, args: ReadonlyArray<string>): Buffer {
-  return execFileSync("git", [...args], {
-    cwd,
-    timeout: GIT_BUNDLE_TIMEOUT_MS,
-    maxBuffer: MAX_DIRTY_HANDOFF_BYTES + 1024 * 1024,
-    stdio: ["ignore", "pipe", "pipe"]
-  })
-}
-
-function isSafeRelativeHandoffPath(relPath: string): boolean {
-  if (!relPath || relPath.includes("\0")) return false
-  if (path.isAbsolute(relPath) || relPath.startsWith("/") || relPath.startsWith("\\")) {
-    return false
-  }
-  const segments = relPath.split(/[/\\]+/)
-  for (const seg of segments) {
-    if (seg === "" || seg === "." || seg === ".." || seg === ".git") return false
-  }
-  return true
-}
-
-function resolveAllowedImportCwd(
-  requestedCwd: string,
-  allowedRoots: ReadonlyArray<string>
-):
-  | { readonly ok: true; readonly realPath: string }
-  | { readonly ok: false; readonly status: 400 | 403 | 404; readonly _tag: string; readonly message: string } {
-  if (requestedCwd.includes("\0")) {
-    return {
-      ok: false,
-      status: 400,
-      _tag: "InvalidRequestError",
-      message: "Body field 'cwd' must not contain NUL bytes"
-    }
-  }
-  let sawNotFound = false
-  for (const root of allowedRoots) {
-    if (!root) continue
-    const confined = confineSessionWorkspacePath(root, requestedCwd)
-    if (confined.ok) {
-      return { ok: true, realPath: confined.realTarget }
-    }
-    if (confined.status === 404) {
-      sawNotFound = true
-    }
-  }
-  if (sawNotFound && !path.isAbsolute(requestedCwd)) {
-    return {
-      ok: false,
-      status: 404,
-      _tag: "NotFoundError",
-      message: "Target workspace directory does not exist"
-    }
-  }
-  return {
-    ok: false,
-    status: 403,
-    _tag: "ForbiddenError",
-    message: "Target 'cwd' escapes allowed workspace roots"
-  }
-}
-
-function assertNoSymlinkSegmentsWithinRoot(
-  realRoot: string,
-  relPath: string
-):
-  | { readonly ok: true; readonly targetPath: string }
-  | { readonly ok: false; readonly status: 403; readonly message: string } {
-  const dest = path.resolve(realRoot, relPath)
-  const rootPrefix = realRoot.endsWith(path.sep) ? realRoot : `${realRoot}${path.sep}`
-  if (!dest.startsWith(rootPrefix)) {
-    return { ok: false, status: 403, message: `Untracked file path escapes workspace root: ${relPath}` }
-  }
-  const relFromRoot = path.relative(realRoot, dest)
-  const segments = relFromRoot.split(path.sep)
-  let current = realRoot
-  for (const segment of segments) {
-    current = path.join(current, segment)
-    let st: fs.Stats
-    try {
-      st = fs.lstatSync(current)
-    } catch {
-      // Does not exist yet; remaining segments will be created as real dirs/file
-      return { ok: true, targetPath: dest }
-    }
-    if (st.isSymbolicLink()) {
-      return { ok: false, status: 403, message: `Refusing to write through symlink: ${relPath}` }
-    }
-  }
-  return { ok: true, targetPath: dest }
-}
-
-function inspectGitCheckoutStatus(cwd: string): {
-  readonly branch: string
-  readonly headSha: string
-  readonly staged: ReadonlyArray<string>
-  readonly unstaged: ReadonlyArray<string>
-  readonly untracked: ReadonlyArray<string>
-  readonly dirty: boolean
-} {
-  const branch = runGitBundleSync(cwd, ["rev-parse", "--abbrev-ref", "HEAD"]).trim()
-  const headSha = runGitBundleSync(cwd, ["rev-parse", "HEAD"]).trim()
-  const porcelain = runGitBundleSync(cwd, ["status", "--porcelain=v1"])
-  const staged: Array<string> = []
-  const unstaged: Array<string> = []
-  const untracked: Array<string> = []
-  for (const line of porcelain.split(/\r?\n/)) {
-    if (line.length < 4) continue
-    const x = line[0]!
-    const y = line[1]!
-    const filePath = line.slice(3).trim()
-    if (x === "?" && y === "?") {
-      untracked.push(filePath)
-    } else {
-      if (x !== " ") staged.push(filePath)
-      if (y !== " ") unstaged.push(filePath)
-    }
-  }
-  return {
-    branch,
-    headSha,
-    staged,
-    unstaged,
-    untracked,
-    dirty: staged.length > 0 || unstaged.length > 0 || untracked.length > 0
-  }
-}
-
-function isValidBundleRefName(ref: string): boolean {
-  if (!ref || ref.length > 180) return false
-  if (ref.startsWith("-") || ref.includes("..") || ref.includes("\0") || /\s/.test(ref)) {
-    return false
-  }
-  return /^[A-Za-z0-9._/-]+$/.test(ref)
-}
-
 export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function* (
   options: ServerFetchOptions = {}
 ) {
@@ -797,7 +639,8 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
       : {
           ...options,
           driver: makePsionicEngineSessionDriver({
-            clientMcp: () => clientMcpRef
+            clientMcp: () => clientMcpRef,
+            hasPairedMobileDevices: () => pairingCoordinator.listPairedDevices().length > 0
           })
         }
   const routesLayer = makePsionicRoutesLayer(
@@ -1242,237 +1085,13 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
       })
     }
 
-    if (/^\/(?:api\/)?session\/import-bundle$/.test(pathname) && req.method === "POST") {
-      const body = yield* req.arrayBuffer.pipe(
-        Effect.map((buf) => {
-          if (buf.byteLength === 0) return {} as Record<string, unknown>
-          try {
-            const parsed: unknown = JSON.parse(new TextDecoder().decode(buf))
-            return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-              ? (parsed as Record<string, unknown>)
-              : ({} as Record<string, unknown>)
-          } catch {
-            return {} as Record<string, unknown>
-          }
-        }),
-        Effect.orElseSucceed(() => ({} as Record<string, unknown>))
-      )
-      const bundleBase64 = typeof body["bundleBase64"] === "string" ? body["bundleBase64"].trim() : ""
-      const targetCwdRaw = typeof body["cwd"] === "string" ? body["cwd"].trim() : defaultDirectory
-      const requestedRef =
-        typeof body["targetRef"] === "string" && body["targetRef"].trim().length > 0
-          ? body["targetRef"].trim()
-          : `refs/heads/handoff/${Date.now().toString(36)}`
-      if (!bundleBase64) {
-        return HttpServerResponse.jsonUnsafe(
-          {
-            _tag: "InvalidRequestError",
-            field: "bundleBase64",
-            message: "Body field 'bundleBase64' is required"
-          },
-          { status: 400, headers: { "cache-control": "no-store", ...cors } }
-        )
-      }
-      if (!isValidBundleRefName(requestedRef)) {
-        return HttpServerResponse.jsonUnsafe(
-          {
-            _tag: "InvalidRequestError",
-            field: "targetRef",
-            message: "Body field 'targetRef' is invalid"
-          },
-          { status: 400, headers: { "cache-control": "no-store", ...cors } }
-        )
-      }
-      const bundleBytes = Buffer.from(bundleBase64, "base64")
-      if (bundleBytes.byteLength === 0 || bundleBytes.byteLength > MAX_HANDOFF_BUNDLE_BYTES) {
-        return HttpServerResponse.jsonUnsafe(
-          {
-            _tag: "InvalidRequestError",
-            field: "bundleBase64",
-            message: "Bundle payload is empty or exceeds maximum allowed size"
-          },
-          { status: 400, headers: { "cache-control": "no-store", ...cors } }
-        )
-      }
-      const allSessions = yield* host.listSessions().pipe(Effect.orElseSucceed(() => []))
-      const allowedRoots = Array.from(
-        new Set<string>([defaultDirectory, ...allSessions.map((s) => s.cwd).filter(Boolean)])
-      )
-      const confinedCwd = resolveAllowedImportCwd(targetCwdRaw, allowedRoots)
-      if (!confinedCwd.ok) {
-        return HttpServerResponse.jsonUnsafe(
-          {
-            ok: false,
-            _tag: confinedCwd._tag,
-            field: "cwd",
-            message: confinedCwd.message
-          },
-          { status: confinedCwd.status, headers: { "cache-control": "no-store", ...cors } }
-        )
-      }
-      const targetResolved = confinedCwd.realPath
-
-      const stagedPatchBase64 =
-        typeof body["stagedPatchBase64"] === "string" ? body["stagedPatchBase64"].trim() : ""
-      const unstagedPatchBase64 =
-        typeof body["unstagedPatchBase64"] === "string" ? body["unstagedPatchBase64"].trim() : ""
-      const rawUntrackedFiles = body["untrackedFiles"]
-      const decodedUntracked: Array<{ readonly relPath: string; readonly bytes: Buffer }> = []
-      const stagedPatchBytes = stagedPatchBase64
-        ? Buffer.from(stagedPatchBase64, "base64")
-        : Buffer.alloc(0)
-      const unstagedPatchBytes = unstagedPatchBase64
-        ? Buffer.from(unstagedPatchBase64, "base64")
-        : Buffer.alloc(0)
-      let totalDirtyBytes = stagedPatchBytes.byteLength + unstagedPatchBytes.byteLength
-      if (rawUntrackedFiles !== undefined) {
-        if (!Array.isArray(rawUntrackedFiles)) {
-          return HttpServerResponse.jsonUnsafe(
-            {
-              ok: false,
-              _tag: "InvalidRequestError",
-              field: "untrackedFiles",
-              message: "Body field 'untrackedFiles' must be an array"
-            },
-            { status: 400, headers: { "cache-control": "no-store", ...cors } }
-          )
-        }
-        for (const item of rawUntrackedFiles) {
-          if (!item || typeof item !== "object" || Array.isArray(item)) {
-            return HttpServerResponse.jsonUnsafe(
-              {
-                ok: false,
-                _tag: "InvalidRequestError",
-                field: "untrackedFiles",
-                message: "Each entry in 'untrackedFiles' must be an object with 'path' and 'contentBase64'"
-              },
-              { status: 400, headers: { "cache-control": "no-store", ...cors } }
-            )
-          }
-          const rec = item as Record<string, unknown>
-          const relPath = typeof rec["path"] === "string" ? rec["path"] : ""
-          const contentBase64 = typeof rec["contentBase64"] === "string" ? rec["contentBase64"] : null
-          if (!isSafeRelativeHandoffPath(relPath) || contentBase64 === null) {
-            return HttpServerResponse.jsonUnsafe(
-              {
-                ok: false,
-                _tag: "ForbiddenError",
-                field: "untrackedFiles",
-                message: "Invalid or escaping untracked file path"
-              },
-              { status: 403, headers: { "cache-control": "no-store", ...cors } }
-            )
-          }
-          const bytes = Buffer.from(contentBase64, "base64")
-          totalDirtyBytes += bytes.byteLength
-          decodedUntracked.push({ relPath, bytes })
-        }
-      }
-      if (totalDirtyBytes > MAX_DIRTY_HANDOFF_BYTES) {
-        return HttpServerResponse.jsonUnsafe(
-          {
-            ok: false,
-            _tag: "PayloadTooLargeError",
-            message: "Dirty worktree payload exceeds 10 MiB limit"
-          },
-          { status: 413, headers: { "cache-control": "no-store", ...cors } }
-        )
-      }
-      for (const entry of decodedUntracked) {
-        const safety = assertNoSymlinkSegmentsWithinRoot(targetResolved, entry.relPath)
-        if (!safety.ok) {
-          return HttpServerResponse.jsonUnsafe(
-            {
-              ok: false,
-              _tag: "ForbiddenError",
-              field: "untrackedFiles",
-              message: safety.message
-            },
-            { status: safety.status, headers: { "cache-control": "no-store", ...cors } }
-          )
-        }
-      }
-
-      const importResult = yield* Effect.try(() => {
-        const status = inspectGitCheckoutStatus(targetResolved)
-        const activePeers = allSessions.filter(
-          (s) =>
-            path.resolve(s.cwd) === targetResolved &&
-            (s.status === "running" || s.status === "waiting_approval")
-        )
-        if (status.dirty && activePeers.length > 0) {
-          return {
-            status: 409 as const,
-            body: {
-              ok: false,
-              _tag: "DirtyCheckoutConflictError",
-              cwd: targetResolved,
-              activeSessionIds: activePeers.map((s) => s.id),
-              message: "Cannot import bundle into a dirty checkout shared by an active session"
-            }
-          }
-        }
-        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-import-bundle-"))
-        const bundlePath = path.join(tmpDir, "import.bundle")
-        try {
-          fs.writeFileSync(bundlePath, bundleBytes)
-          runGitBundleSync(targetResolved, ["bundle", "verify", bundlePath])
-          runGitBundleSync(targetResolved, ["fetch", bundlePath, `HEAD:${requestedRef}`])
-          let stagedApplied = false
-          if (stagedPatchBytes.byteLength > 0) {
-            const stagedPatchPath = path.join(tmpDir, "staged.patch")
-            fs.writeFileSync(stagedPatchPath, stagedPatchBytes)
-            runGitBundleSync(targetResolved, ["apply", "--cached", "--binary", stagedPatchPath])
-            stagedApplied = true
-          }
-          let unstagedApplied = false
-          if (unstagedPatchBytes.byteLength > 0) {
-            const unstagedPatchPath = path.join(tmpDir, "unstaged.patch")
-            fs.writeFileSync(unstagedPatchPath, unstagedPatchBytes)
-            runGitBundleSync(targetResolved, ["apply", "--binary", unstagedPatchPath])
-            unstagedApplied = true
-          }
-          let untrackedRestored = 0
-          for (const entry of decodedUntracked) {
-            const safety = assertNoSymlinkSegmentsWithinRoot(targetResolved, entry.relPath)
-            if (!safety.ok) {
-              throw new Error(safety.message)
-            }
-            fs.mkdirSync(path.dirname(safety.targetPath), { recursive: true })
-            fs.writeFileSync(safety.targetPath, entry.bytes)
-            untrackedRestored += 1
-          }
-          return {
-            status: 200 as const,
-            body: {
-              ok: true,
-              cwd: targetResolved,
-              targetRef: requestedRef,
-              dirty: status.dirty,
-              bundleBytes: bundleBytes.byteLength,
-              stagedApplied,
-              unstagedApplied,
-              untrackedRestored
-            }
-          }
-        } finally {
-          fs.rmSync(tmpDir, { recursive: true, force: true })
-        }
-      }).pipe(
-        Effect.catch((err) =>
-          Effect.succeed({
-            status: 400 as const,
-            body: {
-              ok: false,
-              error: err instanceof Error ? err.message : String(err)
-            }
-          })
-        )
-      )
-      return HttpServerResponse.jsonUnsafe(importResult.body, {
-        status: importResult.status,
-        headers: { "cache-control": "no-store", ...cors }
-      })
+    const handoffRouteRes = yield* handleHandoffBundleRoutesEffect({
+      pathname,
+      defaultDirectory,
+      corsHeaders: cors
+    })
+    if (handoffRouteRes !== null) {
+      return handoffRouteRes
     }
 
     const sessionArchiveMatch = /^\/(?:api\/)?session\/([^/]+)\/archive$/.exec(pathname)
@@ -1518,151 +1137,6 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
       })
     }
 
-    const handoffBundleMatch = /^\/(?:api\/)?session\/([^/]+)\/handoff-bundle$/.exec(pathname)
-    if (handoffBundleMatch && req.method === "POST") {
-      const sessionId = decodeURIComponent(handoffBundleMatch[1]!)
-      const sessionOpt = yield* host.getSession(sessionId).pipe(Effect.option)
-      if (sessionOpt._tag === "None") {
-        return HttpServerResponse.jsonUnsafe(
-          {
-            _tag: "SessionNotFoundError",
-            sessionID: sessionId,
-            message: "Session not found"
-          },
-          { status: 404, headers: { "cache-control": "no-store", ...cors } }
-        )
-      }
-      const session = sessionOpt.value
-      const sessionCwd = path.resolve(session.cwd)
-      const allSessions = yield* host.listSessions().pipe(Effect.orElseSucceed(() => []))
-      const bundleResult = yield* Effect.try(() => {
-        const status = inspectGitCheckoutStatus(sessionCwd)
-        const otherActive = allSessions.filter(
-          (s) =>
-            s.id !== session.id &&
-            path.resolve(s.cwd) === sessionCwd &&
-            (s.status === "running" || s.status === "waiting_approval")
-        )
-        if (status.dirty && otherActive.length > 0) {
-          return {
-            status: 409 as const,
-            body: {
-              ok: false,
-              _tag: "DirtyCheckoutConflictError",
-              sessionID: session.id,
-              cwd: sessionCwd,
-              activeSessionIds: otherActive.map((s) => s.id),
-              staged: status.staged,
-              unstaged: status.unstaged,
-              untracked: status.untracked,
-              message: "Cannot export handoff bundle while another active session shares a dirty checkout"
-            }
-          }
-        }
-        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-handoff-bundle-"))
-        const bundlePath = path.join(tmpDir, "handoff.bundle")
-        try {
-          runGitBundleSync(sessionCwd, ["bundle", "create", bundlePath, "HEAD"])
-          const bundleBytes = fs.readFileSync(bundlePath)
-          if (bundleBytes.byteLength > MAX_HANDOFF_BUNDLE_BYTES) {
-            return {
-              status: 413 as const,
-              body: {
-                ok: false,
-                error: "Handoff bundle exceeds maximum allowed size"
-              }
-            }
-          }
-          const stagedPatchBytes = runGitBundleBufferSync(sessionCwd, ["diff", "--cached", "--binary"])
-          const unstagedPatchBytes = runGitBundleBufferSync(sessionCwd, ["diff", "--binary"])
-          let totalDirtyBytes = stagedPatchBytes.byteLength + unstagedPatchBytes.byteLength
-          if (totalDirtyBytes > MAX_DIRTY_HANDOFF_BYTES) {
-            return {
-              status: 413 as const,
-              body: {
-                ok: false,
-                _tag: "PayloadTooLargeError",
-                error: "Dirty worktree handoff payload exceeds 10 MiB limit"
-              }
-            }
-          }
-          const untrackedRaw = runGitBundleBufferSync(sessionCwd, [
-            "ls-files",
-            "--others",
-            "--exclude-standard",
-            "-z"
-          ]).toString("utf8")
-          const untrackedFiles: Array<HandoffUntrackedFile> = []
-          for (const relPath of untrackedRaw.split("\0")) {
-            if (!relPath) continue
-            if (!isSafeRelativeHandoffPath(relPath)) continue
-            const confined = confineSessionWorkspacePath(sessionCwd, relPath)
-            if (!confined.ok) continue
-            let lstat: fs.Stats
-            try {
-              lstat = fs.lstatSync(confined.realTarget)
-            } catch {
-              continue
-            }
-            if (!lstat.isFile()) continue
-            totalDirtyBytes += lstat.size
-            if (totalDirtyBytes > MAX_DIRTY_HANDOFF_BYTES) {
-              return {
-                status: 413 as const,
-                body: {
-                  ok: false,
-                  _tag: "PayloadTooLargeError",
-                  error: "Dirty worktree handoff payload exceeds 10 MiB limit"
-                }
-              }
-            }
-            const fileBytes = fs.readFileSync(confined.realTarget)
-            untrackedFiles.push({
-              path: relPath.replace(/\\/g, "/"),
-              contentBase64: fileBytes.toString("base64")
-            })
-          }
-          return {
-            status: 200 as const,
-            body: {
-              ok: true,
-              sessionID: session.id,
-              cwd: sessionCwd,
-              branch: status.branch,
-              headSha: status.headSha,
-              dirty: status.dirty,
-              staged: status.staged,
-              unstaged: status.unstaged,
-              untracked: status.untracked,
-              bundleBytes: bundleBytes.byteLength,
-              bundleBase64: bundleBytes.toString("base64"),
-              stagedPatchBase64:
-                stagedPatchBytes.byteLength > 0 ? stagedPatchBytes.toString("base64") : "",
-              unstagedPatchBase64:
-                unstagedPatchBytes.byteLength > 0 ? unstagedPatchBytes.toString("base64") : "",
-              untrackedFiles
-            }
-          }
-        } finally {
-          fs.rmSync(tmpDir, { recursive: true, force: true })
-        }
-      }).pipe(
-        Effect.catch((err) =>
-          Effect.succeed({
-            status: 400 as const,
-            body: {
-              ok: false,
-              error: err instanceof Error ? err.message : String(err)
-            }
-          })
-        )
-      )
-      return HttpServerResponse.jsonUnsafe(bundleResult.body, {
-        status: bundleResult.status,
-        headers: { "cache-control": "no-store", ...cors }
-      })
-    }
-
     if (
       callerKind === "local_owner" &&
       req.headers["x-psionic-auto-wakeup"] !== "1" &&
@@ -1689,7 +1163,8 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
       return yield* handleLoopbackMcpHttpEffect({
         defaultDirectory,
         heartbeatIntervalMs: heartbeatMs,
-        clientMcp
+        clientMcp,
+        hasPairedMobileDevices: () => pairingCoordinator.listPairedDevices().length > 0
       })
     }
 
@@ -1863,7 +1338,8 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
     feed,
     pushWatcher,
     mcpUpstreamProxy,
-    clientMcp
+    clientMcp,
+    hasPairedMobileDevices: () => pairingCoordinator.listPairedDevices().length > 0
   } satisfies ServerFetchHandle
 })
 

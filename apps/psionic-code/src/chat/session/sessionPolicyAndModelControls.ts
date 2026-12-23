@@ -412,6 +412,16 @@ export class ChatSessionControlsBase extends ChatSessionBase {
   setDynamicTools(tools: ReadonlyArray<WorkspaceTool>): void {
     this.dynamicTools = assembleToolPool(tools)
   }
+  refreshRegisteredTools(): ReadonlyArray<WorkspaceTool> {
+    const prevNames = this.allAssembledTools.map((t) => t.name).join("\0")
+    this.rebuildTools()
+    const nextNames = this.allAssembledTools.map((t) => t.name).join("\0")
+    if (prevNames !== nextNames) {
+      this.sessionEpoch += 1
+      this.epochPinnedSurfaceCache.current = undefined
+    }
+    return this.allAssembledTools
+  }
   getCommandRegistry(): CommandRegistry {
     return this.commandRegistry
   }
