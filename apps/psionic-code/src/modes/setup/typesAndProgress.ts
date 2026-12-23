@@ -433,18 +433,38 @@ export async function runCloudSetupStep(options: {
     options.writeOut(
       ["", "  [1] Browser login", "  [2] Email code", "  [3] API key", ""].join("\n")
     )
-    const choice = (await options.ask("  Choice [1]: ")).trim().toLowerCase()
+    const askOrCancel = async (prompt: string): Promise<string | undefined> => {
+      try {
+        return await options.ask(prompt)
+      } catch (err) {
+        if (err instanceof Error) {
+          const code = (err as NodeJS.ErrnoException).code
+          if (err.name === "AbortError" || code === "ABORT_ERR" || code === "ERR_USE_AFTER_CLOSE") {
+            options.writeOut("\n")
+            return undefined
+          }
+        }
+        throw err
+      }
+    }
+    const rawChoice = await askOrCancel("  Choice [1]: ")
+    if (rawChoice === undefined) {
+      return { action: "cancelled" }
+    }
+    const choice = rawChoice.trim().toLowerCase()
     if (choice === "q" || choice === "quit") {
       return { action: "cancelled" }
     }
 
     let code = 1
     if (choice === "2") {
-      const email = (await options.ask("  Email: ")).trim()
+      const rawEmail = await askOrCancel("  Email: ")
+      const email = rawEmail?.trim() ?? ""
       if (!email) return { action: "cancelled" }
       code = await loginFn({ email })
     } else if (choice === "3") {
-      const apiKey = (await options.ask("  API key: ")).trim()
+      const rawApiKey = await askOrCancel("  API key: ")
+      const apiKey = rawApiKey?.trim() ?? ""
       if (!apiKey) return { action: "cancelled" }
       code = await loginFn({ apiKey })
     } else {

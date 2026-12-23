@@ -72,6 +72,11 @@ export async function runFirstRunOnboarding(
   const interactive = options.writeOut === undefined && Boolean(process.stdout.isTTY)
 
   let rl: readline.Interface | undefined
+  const isReadlineCancelError = (err: unknown): boolean => {
+    if (!(err instanceof Error)) return false
+    const code = (err as NodeJS.ErrnoException).code
+    return err.name === "AbortError" || code === "ABORT_ERR" || code === "ERR_USE_AFTER_CLOSE"
+  }
   const ask =
     options.askFn ??
     (async (prompt: string): Promise<string> => {
@@ -283,6 +288,14 @@ export async function runFirstRunOnboarding(
       "  PQ4A is required in Psionic Code v0.2. Free disk space or connect psionic-qwen4-serve on http://127.0.0.1:8093/v1, then re-run `psionic-code setup`.\n"
     )
     return { action: "cancelled" }
+  } catch (err) {
+    if (isReadlineCancelError(err)) {
+      rl?.close()
+      rl = undefined
+      writeOut("\n")
+      return { action: "cancelled" }
+    }
+    throw err
   } finally {
     rl?.close()
   }

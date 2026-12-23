@@ -206,6 +206,57 @@ describe("Psionic Code First-Run Onboarding & Setup/Models CLI", () => {
     }
   })
 
+  it("exits cleanly without throwing when Ctrl+C aborts the Choice [1] readline prompt", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-psi-onboard-abort-"))
+    try {
+      let out = ""
+      const abortErr = Object.assign(new Error("Aborted with Ctrl+C"), {
+        name: "AbortError",
+        code: "ABORT_ERR"
+      })
+      const outcome = await runFirstRunOnboarding({
+        homeDir: tmp,
+        env: {},
+        probeHardwareFn: async () => makeMacHw(64),
+        askFn: async () => {
+          throw abortErr
+        },
+        writeOut: (s) => {
+          out += s
+        },
+        writeErr: () => {}
+      })
+
+      expect(outcome).toEqual({ action: "cancelled" })
+      expect(out.endsWith("\n")).toBe(true)
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it("exits cleanly when readline closes with ERR_USE_AFTER_CLOSE during onboarding", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-psi-onboard-closed-"))
+    try {
+      const closedErr = Object.assign(new Error("readline was closed"), {
+        code: "ERR_USE_AFTER_CLOSE"
+      })
+      const outcome = await runFirstRunOnboarding({
+        homeDir: tmp,
+        env: {},
+        probeHardwareFn: async () => makeMacHw(64),
+        askFn: async () => {
+          throw closedErr
+        },
+        writeOut: () => {},
+        writeErr: () => {}
+      })
+
+      expect(outcome).toEqual({ action: "cancelled" })
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
   it("lists available packs via `psionic-code models list`", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-psi-models-list-"))
     try {

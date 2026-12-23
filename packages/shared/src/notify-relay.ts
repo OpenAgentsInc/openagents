@@ -10,11 +10,126 @@
  * - Enforces `<= 30,000 ms` desktop focus suppression and `viewedAfter = 5,000 ms`
  *   silent background `clear` tombstones.
  */
-import crypto from "node:crypto"
+import {
+  isValidP256PublicKey,
+  p256Ecdh,
+  p256GenerateKeyPair
+} from "./e2ee-v3-core.ts"
+import {
+  aes256GcmOpen,
+  aes256GcmSeal,
+  base64ToBytes,
+  bytesToBase64,
+  hkdfSha256,
+  randomBytes
+} from "./e2ee-v3-primitives.ts"
+import { bytesToHex, concatBytes, utf8ByteLength, utf8Encode } from "./sha256.ts"
+
+const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true })
+
+// SubjectPublicKeyInfo (SPKI) ASN.1 DER prefix for uncompressed NIST P-256 (91 B total = 26 B + 65 B)
+const P256_SPKI_PREFIX = new Uint8Array([
+  0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2a, 0x86,
+  0x48, 0xce, 0x3d, 0x02, 0x01, 0x06, 0x08, 0x2a,
+  0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, 0x03,
+  0x42, 0x00
+])
+
+// PKCS#8 PrivateKeyInfo ASN.1 DER prefix for NIST P-256 with embedded uncompressed public key (138 B total)
+const P256_PKCS8_WITH_PUB_PREFIX = new Uint8Array([
+  0x30, 0x81, 0x87, 0x02, 0x01, 0x00, 0x30, 0x13,
+  0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02,
+  0x01, 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d,
+  0x03, 0x01, 0x07, 0x04, 0x6d, 0x30, 0x6b, 0x02,
+  0x01, 0x01, 0x04, 0x20
+])
+const P256_PKCS8_PUB_BRIDGE = new Uint8Array([0xa1, 0x44, 0x03, 0x42, 0x00])
+
+// AlgorithmIdentifier OID sequence for id-ecPublicKey + prime256v1
+const P256_ALG_ID_DER = new Uint8Array([
+  0x30, 0x13, 0x06, 0x07, 0x2a, 0x86, 0x48, 0xce,
+  0x3d, 0x02, 0x01, 0x06, 0x08, 0x2a, 0x86, 0x48,
+  0xce, 0x3d, 0x03, 0x01, 0x07
+])
+
+function bytesToBase64Url(bytes: Uint8Array): string {
+  return bytesToBase64(bytes).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/u, "")
+}
+
+function base64UrlToBytes(input: string): Uint8Array {
+  const trimmed = input.trim()
+  if (trimmed.length === 0) return new Uint8Array(0)
+  if (!/^[A-Za-z0-9_-]+$/u.test(trimmed)) {
+    throw new Error("Invalid base64url characters")
+  }
+  const rem = trimmed.length % 4
+  if (rem === 1) {
+    throw new Error("Invalid base64url length")
+  }
+  const padded = rem === 0 ? trimmed : `${trimmed}${"=".repeat(4 - rem)}`
+  return base64ToBytes(padded.replaceAll("-", "+").replaceAll("_", "/"))
+}
+
+function hasPrefix(buf: Uint8Array, prefix: Uint8Array, offset = 0): boolean {
+  if (buf.length < offset + prefix.length) return false
+  for (let i = 0; i < prefix.length; i++) {
+    if (buf[offset + i] !== prefix[i]) return false
+  }
+  return true
+}
+
+function encodeP256SpkiDer(pk65: Uint8Array): Uint8Array {
+  if (pk65.length !== 65 || !isValidP256PublicKey(pk65)) {
+    throw new Error("Invalid P-256 uncompressed public key")
+  }
+  return concatBytes(P256_SPKI_PREFIX, pk65)
+}
+
+function decodeP256SpkiDer(der: Uint8Array): Uint8Array {
+  if (der.length !== P256_SPKI_PREFIX.length + 65 || !hasPrefix(der, P256_SPKI_PREFIX)) {
+    throw new Error("Invalid P-256 SPKI DER public key")
+  }
+  const pk65 = der.subarray(P256_SPKI_PREFIX.length)
+  if (!isValidP256PublicKey(pk65)) {
+    throw new Error("Invalid P-256 public key point")
+  }
+  return pk65
+}
+
+function encodeP256Pkcs8Der(sk32: Uint8Array, pk65: Uint8Array): Uint8Array {
+  if (sk32.length !== 32 || pk65.length !== 65) {
+    throw new Error("Invalid P-256 key material lengths")
+  }
+  return concatBytes(P256_PKCS8_WITH_PUB_PREFIX, sk32, P256_PKCS8_PUB_BRIDGE, pk65)
+}
+
+function decodeP256Pkcs8Der(der: Uint8Array): Uint8Array {
+  // Verify P-256 AlgorithmIdentifier appears in the PKCS#8 header, then extract the 32-byte ECPrivateKey scalar
+  let algIdx = -1
+  for (let i = 0; i <= Math.min(der.length - P256_ALG_ID_DER.length, 16); i++) {
+    if (hasPrefix(der, P256_ALG_ID_DER, i)) {
+      algIdx = i
+      break
+    }
+  }
+  if (algIdx < 0) {
+    throw new Error("Invalid P-256 PKCS#8 DER private key (missing P-256 AlgorithmIdentifier)")
+  }
+  // Search after AlgorithmIdentifier for ECPrivateKey version=1 + OCTET STRING(32): `02 01 01 04 20`
+  const marker = new Uint8Array([0x02, 0x01, 0x01, 0x04, 0x20])
+  const searchStart = algIdx + P256_ALG_ID_DER.length
+  const searchEnd = Math.min(der.length - marker.length - 32, searchStart + 16)
+  for (let i = searchStart; i <= searchEnd; i++) {
+    if (hasPrefix(der, marker, i)) {
+      return der.subarray(i + marker.length, i + marker.length + 32)
+    }
+  }
+  throw new Error("Invalid P-256 PKCS#8 DER private key (missing 32-byte scalar)")
+}
 
 export const NOTIFY_ROUTE_VERSION_BYTE = 0x02
-export const NOTIFY_ROUTE_AAD = Buffer.from("psionic-notify-route-v2", "utf8")
-export const PUSH_HKDF_INFO_V2 = Buffer.from("Psionic mobile notifications v2", "utf8")
+export const NOTIFY_ROUTE_AAD = utf8Encode("psionic-notify-route-v2")
+export const PUSH_HKDF_INFO_V2 = utf8Encode("Psionic mobile notifications v2")
 export const DEFAULT_NOTIFY_SEAL_TTL_MS = 30 * 24 * 60 * 60 * 1000
 export const MAX_PUSH_PLAIN_UTF8_BYTES = 2_600
 export const VIEWED_AFTER_CLEAR_GRACE_MS = 5_000
@@ -55,7 +170,7 @@ export function sealNotifyRouteCapability(input: SealNotifyRouteInput): {
   }
   const nowMs = input.nowMs ?? Date.now()
   const expiresAtMs = nowMs + (input.ttlMs ?? DEFAULT_NOTIFY_SEAL_TTL_MS)
-  const ref = crypto.randomBytes(16).toString("hex")
+  const ref = bytesToHex(randomBytes(16))
   const claims: SealedNotifyRouteClaims = {
     v: 2,
     p: input.platform,
@@ -64,13 +179,15 @@ export function sealNotifyRouteCapability(input: SealNotifyRouteInput): {
     r: ref,
     x: expiresAtMs
   }
-  const iv = crypto.randomBytes(12)
-  const cipher = crypto.createCipheriv("aes-256-gcm", Buffer.from(input.sealKey), iv)
-  cipher.setAAD(NOTIFY_ROUTE_AAD)
-  const ct = Buffer.concat([cipher.update(JSON.stringify(claims), "utf8"), cipher.final()])
-  const tag = cipher.getAuthTag()
-  const wire = Buffer.concat([Buffer.from([NOTIFY_ROUTE_VERSION_BYTE]), iv, ct, tag])
-  const tokenBlob = wire.toString("base64url")
+  const iv = randomBytes(12)
+  const ctAndTag = aes256GcmSeal(
+    input.sealKey,
+    iv,
+    NOTIFY_ROUTE_AAD,
+    utf8Encode(JSON.stringify(claims))
+  )
+  const wire = concatBytes(new Uint8Array([NOTIFY_ROUTE_VERSION_BYTE]), iv, ctAndTag)
+  const tokenBlob = bytesToBase64Url(wire)
   return {
     tokenBlob,
     path: `/v2/notify/${tokenBlob}`,
@@ -79,17 +196,14 @@ export function sealNotifyRouteCapability(input: SealNotifyRouteInput): {
   }
 }
 
-function tryOpenWithKey(raw: Buffer, key: Uint8Array): SealedNotifyRouteClaims | undefined {
+function tryOpenWithKey(raw: Uint8Array, key: Uint8Array): SealedNotifyRouteClaims | undefined {
   if (key.byteLength !== 32 || raw.byteLength < 1 + 12 + 16 + 2) return undefined
   if (raw[0] !== NOTIFY_ROUTE_VERSION_BYTE) return undefined
   const iv = raw.subarray(1, 13)
-  const tag = raw.subarray(raw.byteLength - 16)
-  const ct = raw.subarray(13, raw.byteLength - 16)
+  const ctAndTag = raw.subarray(13)
   try {
-    const decipher = crypto.createDecipheriv("aes-256-gcm", Buffer.from(key), iv)
-    decipher.setAAD(NOTIFY_ROUTE_AAD)
-    decipher.setAuthTag(tag)
-    const plain = Buffer.concat([decipher.update(ct), decipher.final()]).toString("utf8")
+    const plainBytes = aes256GcmOpen(key, iv, NOTIFY_ROUTE_AAD, ctAndTag)
+    const plain = UTF8_DECODER.decode(plainBytes)
     const parsed = JSON.parse(plain) as Partial<SealedNotifyRouteClaims>
     if (
       parsed.v !== 2 ||
@@ -115,9 +229,9 @@ export function unsealNotifyRouteCapability(options: {
 }):
   | { readonly ok: true; readonly claims: SealedNotifyRouteClaims }
   | { readonly ok: false; readonly reason: "malformed" | "invalid_seal" | "expired" } {
-  let raw: Buffer
+  let raw: Uint8Array
   try {
-    raw = Buffer.from(options.tokenBlob.trim(), "base64url")
+    raw = base64UrlToBytes(options.tokenBlob)
   } catch {
     return { ok: false, reason: "malformed" }
   }
@@ -154,7 +268,7 @@ export interface PushNotificationPayloadV2 {
 }
 
 function utf8Bytes(value: unknown): number {
-  return Buffer.byteLength(JSON.stringify(value), "utf8")
+  return utf8ByteLength(JSON.stringify(value))
 }
 
 function clipUtf8String(input: string, maxChars: number): string {
@@ -237,12 +351,12 @@ export function generateDevicePushKeyPair(): {
   readonly publicKeySpkiBase64Url: string
   readonly privateKeyPkcs8Base64Url: string
 } {
-  const kp = crypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" })
-  const pubDer = kp.publicKey.export({ type: "spki", format: "der" })
-  const privDer = kp.privateKey.export({ type: "pkcs8", format: "der" })
+  const kp = p256GenerateKeyPair()
+  const pubDer = encodeP256SpkiDer(kp.publicKey)
+  const privDer = encodeP256Pkcs8Der(kp.secretKey, kp.publicKey)
   return {
-    publicKeySpkiBase64Url: Buffer.from(pubDer).toString("base64url"),
-    privateKeyPkcs8Base64Url: Buffer.from(privDer).toString("base64url")
+    publicKeySpkiBase64Url: bytesToBase64Url(pubDer),
+    privateKeyPkcs8Base64Url: bytesToBase64Url(privDer)
   }
 }
 
@@ -251,30 +365,20 @@ export function encryptPushPayloadV2(options: {
   readonly payload: Omit<PushNotificationPayloadV2, "truncated"> & { readonly truncated?: boolean | undefined }
 }): { readonly envelope: EncryptedPushEnvelopeV2; readonly finalPayload: PushNotificationPayloadV2 } {
   const finalPayload = truncatePushPayloadV2(options.payload)
-  const recipientPub = crypto.createPublicKey({
-    key: Buffer.from(options.recipientPublicKeySpkiBase64Url, "base64url"),
-    format: "der",
-    type: "spki"
-  })
-  const ephemeral = crypto.generateKeyPairSync("ec", { namedCurve: "prime256v1" })
-  const shared = crypto.diffieHellman({
-    privateKey: ephemeral.privateKey,
-    publicKey: recipientPub
-  })
-  const epkDer = Buffer.from(ephemeral.publicKey.export({ type: "spki", format: "der" }))
-  const aesKey = Buffer.from(crypto.hkdfSync("sha256", shared, epkDer, PUSH_HKDF_INFO_V2, 32))
-  const iv = crypto.randomBytes(12)
-  const cipher = crypto.createCipheriv("aes-256-gcm", aesKey, iv)
-  cipher.setAAD(epkDer)
-  const ct = Buffer.concat([cipher.update(JSON.stringify(finalPayload), "utf8"), cipher.final()])
-  const tag = cipher.getAuthTag()
+  const recipientPk65 = decodeP256SpkiDer(base64UrlToBytes(options.recipientPublicKeySpkiBase64Url))
+  const ephemeral = p256GenerateKeyPair()
+  const shared = p256Ecdh(ephemeral.secretKey, recipientPk65)
+  const epkDer = encodeP256SpkiDer(ephemeral.publicKey)
+  const aesKey = hkdfSha256(shared, epkDer, PUSH_HKDF_INFO_V2, 32)
+  const iv = randomBytes(12)
+  const ctAndTag = aes256GcmSeal(aesKey, iv, epkDer, utf8Encode(JSON.stringify(finalPayload)))
   return {
     finalPayload,
     envelope: {
       v: 2,
-      epk: epkDer.toString("base64url"),
-      iv: iv.toString("base64url"),
-      box: Buffer.concat([ct, tag]).toString("base64url"),
+      epk: bytesToBase64Url(epkDer),
+      iv: bytesToBase64Url(iv),
+      box: bytesToBase64Url(ctAndTag),
       ...(finalPayload.kind === "clear" ? { silent: true } : {})
     }
   }
@@ -287,34 +391,18 @@ export function decryptPushPayloadV2(options: {
   if (options.envelope.v !== 2) {
     throw new Error(`Unsupported push envelope version: ${String(options.envelope.v)}`)
   }
-  const recipientPriv = crypto.createPrivateKey({
-    key: Buffer.from(options.recipientPrivateKeyPkcs8Base64Url, "base64url"),
-    format: "der",
-    type: "pkcs8"
-  })
-  const epkDer = Buffer.from(options.envelope.epk, "base64url")
-  const senderPub = crypto.createPublicKey({
-    key: epkDer,
-    format: "der",
-    type: "spki"
-  })
-  const shared = crypto.diffieHellman({
-    privateKey: recipientPriv,
-    publicKey: senderPub
-  })
-  const aesKey = Buffer.from(crypto.hkdfSync("sha256", shared, epkDer, PUSH_HKDF_INFO_V2, 32))
-  const iv = Buffer.from(options.envelope.iv, "base64url")
-  const combined = Buffer.from(options.envelope.box, "base64url")
+  const recipientSk32 = decodeP256Pkcs8Der(base64UrlToBytes(options.recipientPrivateKeyPkcs8Base64Url))
+  const epkDer = base64UrlToBytes(options.envelope.epk)
+  const senderPk65 = decodeP256SpkiDer(epkDer)
+  const shared = p256Ecdh(recipientSk32, senderPk65)
+  const aesKey = hkdfSha256(shared, epkDer, PUSH_HKDF_INFO_V2, 32)
+  const iv = base64UrlToBytes(options.envelope.iv)
+  const combined = base64UrlToBytes(options.envelope.box)
   if (combined.byteLength < 17) {
     throw new Error("Push ciphertext too short")
   }
-  const ct = combined.subarray(0, combined.byteLength - 16)
-  const tag = combined.subarray(combined.byteLength - 16)
-  const decipher = crypto.createDecipheriv("aes-256-gcm", aesKey, iv)
-  decipher.setAAD(epkDer)
-  decipher.setAuthTag(tag)
-  const plain = Buffer.concat([decipher.update(ct), decipher.final()]).toString("utf8")
-  return JSON.parse(plain) as PushNotificationPayloadV2
+  const plainBytes = aes256GcmOpen(aesKey, iv, epkDer, combined)
+  return JSON.parse(UTF8_DECODER.decode(plainBytes)) as PushNotificationPayloadV2
 }
 
 export function shouldSendRemotePushNotification(options: {

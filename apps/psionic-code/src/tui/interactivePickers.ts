@@ -65,6 +65,8 @@ export {
   formatConfigDuration,
   diffConfigModalValues,
   filterConfigSettings,
+  isCloudStatusInfo,
+  buildStatusModalRows,
   createConfigModalState,
   ConfigModalController,
   createConfigModalDescriptor,

@@ -13,6 +13,7 @@ import {
 import type { AgentPermissionMode } from "../../chat/permissions.ts"
 import type { ReasoningEffortProfile } from "../../chat/preferences.ts"
 import { isWorkspaceTrustFeatureEnabled } from "../../features.ts"
+import { isStrictLoopbackUrl } from "../../runtime/loopback.ts"
 import { PSIONIC_GLYPHS, formatModelDisplayName } from "../layout.ts"
 import {
   cycleModalTab,
@@ -339,6 +340,7 @@ export interface ConfigModalStatusInfo {
   readonly provider: string
   readonly endpoint: string
   readonly endpointHealthy?: boolean | undefined
+  readonly mode?: "local" | "cloud" | "auto" | undefined
   readonly gitBranch?: string | undefined
   readonly worktreeName?: string | undefined
   readonly permissionMode: AgentPermissionMode
@@ -453,9 +455,55 @@ export function filterConfigSettings(
   })
 }
 
+export function isCloudStatusInfo(info: ConfigModalStatusInfo): boolean {
+  if (info.mode === "cloud") return true
+  if (info.mode === "local") return false
+  const provider = info.provider.trim().toLowerCase()
+  if (provider === "openagents" || provider.includes("cloud")) return true
+  const endpoint = info.endpoint.trim()
+  if (endpoint.length > 0 && !isStrictLoopbackUrl(endpoint)) return true
+  return false
+}
+
+export function buildStatusModalRows(
+  info: ConfigModalStatusInfo
+): ReadonlyArray<readonly [string, string]> {
+  const isCloud = isCloudStatusInfo(info)
+  return [
+    ["Version", `Psionic Code ${info.version}`],
+    ["Mode", isCloud ? "cloud (OpenAgents Cloud)" : "local (Psionic)"],
+    ["Model", `${formatModelDisplayName({ model: info.model, provider: info.provider })} (${info.model})`],
+    [
+      isCloud ? "Cloud Endpoint" : "Local Endpoint",
+      `${info.endpoint}${info.endpointHealthy === false ? " (offline)" : " (live)"}`
+    ],
+    ["Session", info.sessionId],
+    ["Directory", info.cwd],
+    ...(info.gitBranch ? [["Git Branch", info.gitBranch] as const] : []),
+    ...(info.worktreeName ? [["Worktree", info.worktreeName] as const] : []),
+    ["Permissions", info.permissionMode],
+    ...(isWorkspaceTrustFeatureEnabled()
+      ? ([
+          [
+            "Workspace Trust",
+            info.workspaceTrusted === false ? "untrusted (restricted)" : "trusted"
+          ]
+        ] as const)
+      : []),
+    [
+      "MCP Servers",
+      info.mcpTotalCount !== undefined
+        ? `${info.mcpConnectedCount ?? 0}/${info.mcpTotalCount} connected`
+        : "0 configured"
+    ],
+    ["Skills", `${info.activeSkillsCount ?? 0} skills`]
+  ]
+}
+
 function buildConfigModalTabs(
   dirtyCount: number,
-  usageInfo: ConfigModalUsageInfo
+  usageInfo: ConfigModalUsageInfo,
+  isCloud: boolean
 ): ReadonlyArray<ModalTabSpec<ConfigModalTabId>> {
   const totalTokens = usageInfo.inputTokens + usageInfo.outputTokens
   return [
@@ -468,7 +516,7 @@ function buildConfigModalTabs(
     {
       id: "usage",
       label: "Usage",
-      badge: totalTokens > 0 ? `${Math.round(totalTokens / 1000)}k tok` : "local"
+      badge: totalTokens > 0 ? `${Math.round(totalTokens / 1000)}k tok` : isCloud ? "cloud" : "local"
     }
   ]
 }
@@ -480,7 +528,7 @@ export function createConfigModalState(options: CreateConfigModalOptions): Confi
   }
   return {
     activeTab: options.initialTab ?? "config",
-    tabs: buildConfigModalTabs(0, options.usageInfo),
+    tabs: buildConfigModalTabs(0, options.usageInfo, isCloudStatusInfo(options.statusInfo)),
     scope: options.scope ?? "userSettings",
     initialValues: { ...merged },
     draftValues: { ...merged },
@@ -545,14 +593,17 @@ export class ConfigModalController {
 
   getTabbedFrame(): TabbedModalFrame<ConfigModalTabId> {
     const dirtyCount = Object.keys(this.getDirtyChanges()).length
+    const isCloud = isCloudStatusInfo(this.state.statusInfo)
     return {
       title: "Psionic Code Settings",
       subtitle:
         this.state.activeTab === "config"
           ? `Scope: ${this.state.scope}${dirtyCount > 0 ? ` · ${dirtyCount} unsaved change${dirtyCount === 1 ? "" : "s"}` : ""}`
           : this.state.activeTab === "usage"
-            ? "Local Psionic inference telemetry"
-            : `${this.state.statusInfo.model} · local Psionic`,
+            ? isCloud
+              ? "OpenAgents Cloud inference telemetry"
+              : "Local Psionic inference telemetry"
+            : `${this.state.statusInfo.model} · ${isCloud ? "OpenAgents Cloud" : "local Psionic"}`,
       tabs: this.state.tabs,
       activeTabId: this.state.activeTab,
       hints: CONFIG_MODAL_HINTS,
@@ -566,7 +617,7 @@ export class ConfigModalController {
 
   private refreshTabs(nextDraft: ConfigModalValues): ReadonlyArray<ModalTabSpec<ConfigModalTabId>> {
     const dirtyCount = Object.keys(diffConfigModalValues(this.state.initialValues, nextDraft)).length
-    return buildConfigModalTabs(dirtyCount, this.state.usageInfo)
+    return buildConfigModalTabs(dirtyCount, this.state.usageInfo, isCloudStatusInfo(this.state.statusInfo))
   }
 
   private applyDraftMutation(
@@ -640,7 +691,7 @@ export class ConfigModalController {
     this.state = {
       ...this.state,
       draftValues: restored,
-      tabs: buildConfigModalTabs(0, this.state.usageInfo),
+      tabs: buildConfigModalTabs(0, this.state.usageInfo, isCloudStatusInfo(this.state.statusInfo)),
       editingSettingId: undefined,
       editBuffer: "",
       notice: hadChanges ? "Reverted unsaved changes" : undefined
@@ -1016,33 +1067,7 @@ export function renderConfigModal(
   })
 
   if (state.activeTab === "status") {
-    const info = state.statusInfo
-    const rows: ReadonlyArray<readonly [string, string]> = [
-      ["Version", `Psionic Code ${info.version}`],
-      ["Mode", "local (Psionic)"],
-      ["Model", `${formatModelDisplayName({ model: info.model, provider: info.provider })} (${info.model})`],
-      ["Local Endpoint", `${info.endpoint}${info.endpointHealthy === false ? " (offline)" : " (live)"}`],
-      ["Session", info.sessionId],
-      ["Directory", info.cwd],
-      ...(info.gitBranch ? [["Git Branch", info.gitBranch] as const] : []),
-      ...(info.worktreeName ? [["Worktree", info.worktreeName] as const] : []),
-      ["Permissions", info.permissionMode],
-      ...(isWorkspaceTrustFeatureEnabled()
-        ? ([
-            [
-              "Workspace Trust",
-              info.workspaceTrusted === false ? "untrusted (restricted)" : "trusted"
-            ]
-          ] as const)
-        : []),
-      [
-        "MCP Servers",
-        info.mcpTotalCount !== undefined
-          ? `${info.mcpConnectedCount ?? 0}/${info.mcpTotalCount} connected`
-          : "0 configured"
-      ],
-      ["Skills", `${info.activeSkillsCount ?? 0} skills`]
-    ]
+    const rows = buildStatusModalRows(state.statusInfo)
     for (const [label, val] of rows) {
       bodyBox.add(
         new TextRenderable(renderer, {
@@ -1055,6 +1080,7 @@ export function renderConfigModal(
     }
   } else if (state.activeTab === "usage") {
     const u = state.usageInfo
+    const isCloud = isCloudStatusInfo(state.statusInfo)
     const totalTokens = u.inputTokens + u.outputTokens
     const cacheRate = computeCacheHitRate(u.inputTokens, u.cachedInputTokens)
     const cacheLabel = cacheRate !== undefined ? `${Math.round(cacheRate * 100)}%` : "0%"
@@ -1076,7 +1102,7 @@ export function renderConfigModal(
         ? [["Inference Time", formatConfigDuration(u.inferenceDurationMs)] as const]
         : []),
       [
-        "Local Throughput",
+        isCloud ? "Throughput" : "Local Throughput",
         u.avgTokensPerSec !== undefined
           ? `${u.avgTokensPerSec.toFixed(1)} tok/s avg${u.peakTokensPerSec !== undefined ? ` · ${u.peakTokensPerSec.toFixed(1)} tok/s peak` : ""}`
           : "n/a"
@@ -1096,7 +1122,7 @@ export function renderConfigModal(
     if (u.models.length > 0) {
       bodyBox.add(
         new TextRenderable(renderer, {
-          content: new StyledText([bold(fg(theme.text.accent)("Local Models"))]),
+          content: new StyledText([bold(fg(theme.text.accent)(isCloud ? "Models" : "Local Models"))]),
           width: "100%",
           height: 1,
           marginTop: 1

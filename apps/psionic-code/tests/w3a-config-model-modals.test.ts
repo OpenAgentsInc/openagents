@@ -3,12 +3,14 @@ import {
   CONFIG_MODAL_SETTINGS,
   ConfigModalController,
   ModelPickerModalController,
+  buildStatusModalRows,
   createConfigModalDescriptor,
   createModelPickerModalDescriptor,
   createModelPickerState,
   diffConfigModalValues,
   formatConfigDuration,
   formatEffortSliderBar,
+  isCloudStatusInfo,
   mapEffortLevelToReasoningProfile,
   mapReasoningProfileToEffortLevel,
   reduceInteractivePickerKey,
@@ -138,6 +140,47 @@ describe("Wave 3A — Unified 3-tab /config modal (Status | Config | Usage)", ()
     expect(ctrl.getState().activeTab).toBe("usage")
     ctrl.handleKey(k("2"))
     expect(ctrl.getState().activeTab).toBe("config")
+  })
+
+  it("labels Mode, Cloud Endpoint, Usage badge, and header subtitle for OpenAgents Cloud sessions", () => {
+    const cloudStatusInfo: ConfigModalStatusInfo = {
+      ...sampleStatusInfo,
+      model: "google/gemini-3.8-flash",
+      provider: "openagents",
+      endpoint: "https://openagents.com/api/v1",
+      endpointHealthy: true
+    }
+    const zeroUsage: ConfigModalUsageInfo = {
+      ...sampleUsageInfo,
+      inputTokens: 0,
+      outputTokens: 0,
+      cachedInputTokens: 0,
+      turns: 0,
+      toolCalls: 0,
+      models: []
+    }
+
+    expect(isCloudStatusInfo(sampleStatusInfo)).toBe(false)
+    expect(isCloudStatusInfo(cloudStatusInfo)).toBe(true)
+
+    const ctrl = new ConfigModalController({
+      initialTab: "status",
+      statusInfo: cloudStatusInfo,
+      usageInfo: zeroUsage
+    })
+
+    const frameStatus = ctrl.getTabbedFrame()
+    expect(frameStatus.subtitle).toBe("google/gemini-3.8-flash · OpenAgents Cloud")
+    const usageTab = frameStatus.tabs.find((t) => t.id === "usage")
+    expect(usageTab?.badge).toBe("cloud")
+
+    const rows = buildStatusModalRows(cloudStatusInfo)
+    expect(rows).toContainEqual(["Mode", "cloud (OpenAgents Cloud)"])
+    expect(rows).toContainEqual(["Cloud Endpoint", "https://openagents.com/api/v1 (live)"])
+    expect(rows.some(([label]) => label === "Local Endpoint")).toBe(false)
+
+    ctrl.handleKey(k("3"))
+    expect(ctrl.getTabbedFrame().subtitle).toBe("OpenAgents Cloud inference telemetry")
   })
 
   it("supports toggle, enum cycle, number step/edit, string inline edit, scope cycling, and revert-on-Esc", () => {
