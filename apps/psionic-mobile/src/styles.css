@@ -31,6 +31,7 @@ body {
 }
 
 .pm-shell {
+  position: relative;
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
@@ -40,9 +41,26 @@ body {
   height: 100%;
   background: var(--oa-void);
   overflow: hidden;
+  isolation: isolate;
+}
+
+.pm-shell-spotlight {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  min-height: 0;
+  border-radius: 0;
+  pointer-events: none;
+  transition: opacity var(--oa-dur-base) var(--oa-ease);
+}
+
+.pm-shell[data-color-theme="darklit"] .pm-shell-spotlight {
+  opacity: 0;
 }
 
 .pm-top-chrome {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex-shrink: 0;
   flex-direction: column;
@@ -52,7 +70,7 @@ body {
   padding-bottom: 12px;
   padding-left: 24px;
   border-bottom: 1px solid var(--oa-hairline-subtle);
-  background: var(--oa-void);
+  background: transparent;
 }
 
 .pm-top-chrome-gate {
@@ -77,13 +95,19 @@ body {
   gap: 10px;
 }
 
+.pm-status-cluster {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .pm-title {
   margin: 0;
-  font-family: var(--font-sans);
+  font-family: var(--oa-font-accent);
   font-size: var(--text-title, 20px);
   line-height: 26px;
-  font-weight: 500;
-  letter-spacing: -0.01em;
+  font-weight: 400;
+  letter-spacing: 0.04em;
   color: var(--oa-ink-primary);
 }
 
@@ -95,6 +119,8 @@ body {
 }
 
 .pm-pane {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
@@ -107,7 +133,23 @@ body {
   overscroll-behavior: contain;
 }
 
+.pm-hud-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pm-hud-bay {
+  position: relative;
+  padding: 6px 12px;
+  border: 1px solid var(--oa-hairline-subtle);
+  border-radius: 6px;
+  background: var(--oa-arcade-wash-subtle);
+}
+
 .pm-thread-layout {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
@@ -161,12 +203,20 @@ body {
   display: flex;
   align-items: flex-start;
   gap: 10px;
+  padding: 10px 14px;
+  border: 1px solid var(--oa-arcade-separator);
+  border-radius: 10px;
+  background: var(--oa-arcade-wash);
   color: var(--oa-ink-primary);
   font-size: var(--text-body, 14px);
   line-height: 22px;
 }
 
 .pm-turn-assistant {
+  padding: 12px 14px;
+  border: 1px solid var(--oa-hairline-subtle);
+  border-radius: 10px;
+  background: var(--oa-arcade-wash-subtle);
   color: var(--oa-ink-body);
   font-size: var(--text-body, 14px);
   line-height: 22px;
@@ -260,13 +310,20 @@ body {
   }
 }
 
-.pm-surface-panel {
+.pm-shell .pm-arcade-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  width: 100%;
+}
+
+.pm-shell .pm-arcade-panel > .oa-arcade-frame-content {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  width: 100%;
   padding: 16px;
-  border-radius: 12px;
-  background: var(--oa-surface-1);
 }
 
 .pm-panel-head {
@@ -305,15 +362,23 @@ body {
 }
 
 .pm-composer-shell {
+  position: relative;
   display: flex;
   align-items: flex-end;
   gap: 8px;
-  padding: 6px 8px 6px 14px;
-  border-radius: 18px;
-  background: var(--oa-surface-1);
+  padding: 8px 10px 8px 14px;
+  border: 1px solid var(--oa-arcade-separator);
+  border-radius: 8px;
+  background: var(--oa-arcade-wash-subtle);
+}
+
+.pm-composer-frame {
+  pointer-events: none;
 }
 
 .pm-composer-textarea {
+  position: relative;
+  z-index: 1;
   flex: 1 1 auto;
   min-height: 32px;
   max-height: 132px;
@@ -339,7 +404,17 @@ body {
   gap: 10px;
 }
 
+.pm-theme-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 0;
+}
+
 .pm-gate-pane {
+  position: relative;
+  z-index: 1;
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
@@ -400,10 +475,10 @@ body {
   width: 100%;
   min-height: 44px;
   padding: 0 14px;
-  border: 1px solid var(--oa-hairline);
-  border-radius: 12px;
+  border: 1px solid var(--oa-arcade-separator);
+  border-radius: 6px;
   outline: none;
-  background: var(--oa-surface-1);
+  background: var(--oa-arcade-wash-subtle);
   color: var(--oa-ink-primary);
   font-family: var(--font-sans);
   font-size: var(--text-body, 14px);
@@ -411,7 +486,7 @@ body {
 }
 
 .pm-pair-input:focus {
-  border-color: var(--oa-hairline-strong);
+  border-color: var(--oa-arcade-border);
 }
 
 .pm-status-line {

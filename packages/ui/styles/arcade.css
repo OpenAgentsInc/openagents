@@ -141,6 +141,16 @@
     line-height: 18px;
     cursor: pointer;
   }
+  .oa-arcade-arwes-btn[data-block="true"],
+  .oa-arcade-btn[data-block="true"] {
+    display: flex;
+    width: 100%;
+  }
+  .oa-arcade-arwes-btn[data-size="sm"] {
+    min-width: 84px;
+    min-height: 36px;
+    padding: 0 14px;
+  }
   .oa-arcade-arwes-btn:disabled {
     opacity: 0.45;
     cursor: default;
@@ -706,6 +716,20 @@
     border-color: var(--oa-arcade-border);
     background: var(--oa-arcade-wash);
     color: var(--oa-ink-primary);
+  }
+  .oa-arcade-btn[data-preset="hud"][data-selected="true"] {
+    border-color: var(--oa-arcade-corner);
+    background: var(--oa-arcade-chip-bg);
+  }
+  .oa-arcade-btn[data-size="sm"] {
+    min-height: 36px;
+    padding: 6px 12px;
+  }
+  .oa-arcade-btn[data-size="xs"] {
+    min-height: 28px;
+    padding: 2px 9px;
+    font-size: var(--text-micro);
+    line-height: 16px;
   }
   .oa-arcade-btn:active:not(:disabled) {
     opacity: 0.86;

@@ -4,7 +4,7 @@
   "license": "SEE LICENSE IN LICENSE",
   "private": true,
   "type": "module",
-  "description": "Psionic Code Mobile companion on @openagentsinc/ui (Darklit v2) and #authority Coax C11.",
+  "description": "Psionic Code Mobile companion on @openagentsinc/ui (Arcade + Darklit themes) and #authority Coax C11.",
   "scripts": {
     "dev": "vp dev --config vite.config.ts --port 5184 --strictPort",
     "build": "vp build --config vite.config.ts && node scripts/finalize-bundle.mjs",

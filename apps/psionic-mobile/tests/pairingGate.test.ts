@@ -149,6 +149,45 @@ describe("psionic-mobile 1-screen pairing gate", () => {
     )
   })
 
+  it("defaults to Arcade UI with ArcadeSpotlight, ArcadeFrame, ArcadeArwesButton, Protomolecule header accent, and live ThemeSwitcher", async () => {
+    Object.defineProperty(globalThis, "localStorage", {
+      value: createMemoryStorage(),
+      configurable: true
+    })
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(PsionicMobileApp, {})
+        yield* play
+          .expect(Locator.testId("psionic-mobile-root"))
+          .toHaveAttribute("data-color-theme", "arcade")
+        yield* play.expect(Locator.testId("mobile-arcade-spotlight")).toExist()
+        yield* play.expect(Locator.testId("pairing-gate-frame")).toExist()
+        yield* play
+          .expect(Locator.testId("scan-qr-btn"))
+          .toHaveAttribute("class", /oa-arcade-arwes-btn/)
+        yield* play
+          .expect(Locator.testId("preview-pair-btn"))
+          .toHaveAttribute("data-preset", "hud")
+        yield* play.expect(Locator.attr("data-accent-font", "true")).toHaveText("Psionic Code")
+
+        // Open Advanced and verify live ThemeSwitcher toggles Arcade -> Darklit -> Arcade
+        yield* play.click(Locator.className("oa-advanced-trigger"))
+        yield* play
+          .expect(Locator.testId("mobile-theme-switcher"))
+          .toHaveAttribute("data-active-theme", "arcade")
+        yield* play.click(Locator.testId("mobile-theme-switcher-darklit"))
+        yield* play
+          .expect(Locator.testId("psionic-mobile-root"))
+          .toHaveAttribute("data-color-theme", "darklit")
+        yield* play.click(Locator.testId("mobile-theme-switcher-arcade"))
+        yield* play
+          .expect(Locator.testId("psionic-mobile-root"))
+          .toHaveAttribute("data-color-theme", "arcade")
+      }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
+    )
+  })
+
   it("swaps in-place to Confirm host, unlocks Inbox/Thread/Hosts after Pair host, and relocks when last host is removed", async () => {
     const mockHost = await startMockPairHost()
     try {

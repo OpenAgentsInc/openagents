@@ -3,16 +3,25 @@ import { Command, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import {
   Advanced,
-  Button,
+  ArcadeActivityIndicator,
+  ArcadeArwesButton,
+  ArcadeButton,
+  ArcadeFrame,
+  ArcadeSpotlight,
   CodeBlock,
+  ColorThemeSubscription,
   DiffView,
   Drawer,
   DrawerProvider,
   InlinePair,
   MarkdownView,
+  readStoredColorTheme,
   RingGlyph,
   Row,
   RowList,
+  SciFiFrame,
+  ThemeSwitcher,
+  UiColorThemeId,
   WordSwitcher
 } from "@openagentsinc/ui"
 import {
@@ -112,6 +121,7 @@ const ApprovalDecisionChoiceSchema = Schema.Literals(["allow", "allow-session", 
 const ApprovalCardKindSchema = Schema.Literals(["permission", "question", "plan"])
 
 export const MobileModel = Schema.Struct({
+  colorTheme: UiColorThemeId,
   activeTab: MobileTabSchema,
   hostLabel: Schema.String,
   bridgeSource: Schema.String,
@@ -176,6 +186,7 @@ export const MobileMsg = UiSchema.TaggedEnum({
   SelectHostFilter: { hostId: Schema.String },
   InspectHost: { hostId: Schema.String },
   ToggleAdvanced: { open: Schema.Boolean },
+  SetColorTheme: { themeId: UiColorThemeId },
   PingRequested: {},
   PingResolved: { seq: Schema.Number, source: Schema.String },
   PingFailed: {},
@@ -814,7 +825,8 @@ const BootMobileCommand = Command.make("psionic-mobile/Boot", { mode: "switch" }
     if (typeof document !== "undefined" && document.fonts) {
       await Promise.all([
         document.fonts.load('400 16px "Psionic Sans"'),
-        document.fonts.load('400 13px "Psionic Mono"')
+        document.fonts.load('400 13px "Psionic Mono"'),
+        document.fonts.load('400 20px "Protomolecule"').catch(() => undefined)
       ])
       await document.fonts.ready
       const faces = Array.from(document.fonts)
@@ -1624,7 +1636,9 @@ export const PsionicMobileApp = Html.component({
     const nativeIos = isNativeIosBridgeAvailable()
     const initialSeq = $.props.restoredPingSeq ?? snap.initialSeq
     lastObservedPingSeq = initialSeq
+    const initialColorTheme = readStoredColorTheme() ?? "arcade"
     return $.set({
+      colorTheme: initialColorTheme,
       activeTab: "inbox",
       hostLabel: nativeIos ? "iOS WKWebView" : "Vite HMR",
       bridgeSource: nativeIos ? "coax-c11" : "ts-dev",
@@ -1678,7 +1692,8 @@ export const PsionicMobileApp = Html.component({
   subscriptions: ({ model }) => [
     Subscription.make("bridge-events", model.activeStreamId ?? "idle", (sid) =>
       bridgeRuntimeStream(sid === "idle" ? undefined : sid)
-    )
+    ),
+    ColorThemeSubscription((spec) => MobileMsg.SetColorTheme({ themeId: spec.id }))
   ],
   update: {
     BootCompleted: (
@@ -1732,6 +1747,11 @@ export const PsionicMobileApp = Html.component({
       $.set({
         ...$.model,
         advancedOpen: open
+      }),
+    SetColorTheme: ($, { themeId }) =>
+      $.set({
+        ...$.model,
+        colorTheme: themeId
       }),
     PingRequested: ($) =>
       $.set({
@@ -2297,6 +2317,63 @@ export const PsionicMobileApp = Html.component({
         ? outboxQueue.listForSession(model.activeHostId, model.activeSessionId)
         : []
 
+    const renderActionButton = (opts: {
+      readonly primary?: boolean | undefined
+      readonly key?: string | undefined
+      readonly size?: "xs" | "sm" | "md" | undefined
+      readonly block?: boolean | undefined
+      readonly loading?: boolean | undefined
+      readonly selected?: boolean | undefined
+      readonly disabled?: boolean | undefined
+      readonly onClick?: MobileMsg | undefined
+      readonly ariaLabel?: string | undefined
+      readonly testId?: string | undefined
+      readonly className?: string | undefined
+      readonly label: string
+    }) =>
+      opts.primary
+        ? ArcadeArwesButton(h, {
+            key: opts.key,
+            size: opts.size === "xs" || opts.size === "sm" ? "sm" : opts.size,
+            block: opts.block,
+            loading: opts.loading,
+            disabled: opts.disabled,
+            onClick: opts.onClick,
+            ariaLabel: opts.ariaLabel,
+            className: opts.className,
+            testId: opts.testId,
+            internalSquareSize: opts.size === "sm" || opts.size === "xs" ? 8 : 10,
+            attrs: { "data-variant": "solid" },
+            label: opts.label
+          })
+        : ArcadeButton(h, {
+            key: opts.key,
+            preset: "hud",
+            size: opts.size,
+            block: opts.block,
+            loading: opts.loading,
+            selected: opts.selected,
+            disabled: opts.disabled,
+            onClick: opts.onClick,
+            ariaLabel: opts.ariaLabel,
+            className: opts.className,
+            testId: opts.testId,
+            attrs: { "data-variant": "ghost" },
+            text: opts.label
+          })
+
+    const renderHudSection = (
+      heading: string,
+      listNode: ReturnType<typeof RowList<MobileMsg>>
+    ) =>
+      h.div.class("pm-hud-section").children(
+        h.h2.class("pm-section-heading").children(heading),
+        h.div.class("pm-hud-bay").children(
+          SciFiFrame(h, { variant: "corners", strokeWidth: 1, cornerLength: 10 }),
+          listNode
+        )
+      )
+
     const renderInbox = () =>
       h.section
         .class("pm-pane")
@@ -2304,40 +2381,37 @@ export const PsionicMobileApp = Html.component({
         .children(
           hosts.length > 0
             ? h.div.class("pm-actions-row").children(
-                Button(h, {
+                renderActionButton({
+                  primary: true,
                   size: "sm",
-                  variant: "solid",
                   loading: model.loadingInbox,
                   onClick: MobileMsg.NewSessionRequested(),
-                  attrs: { "data-testid": "new-thread-btn" },
-                  children: "New thread"
+                  testId: "new-thread-btn",
+                  label: "New thread"
                 }),
-                Button(h, {
+                renderActionButton({
                   size: "sm",
-                  variant: "ghost",
                   disabled: model.loadingInbox,
                   onClick: MobileMsg.RefreshInboxRequested(),
-                  attrs: { "data-testid": "refresh-inbox-btn" },
-                  children: "Refresh"
+                  testId: "refresh-inbox-btn",
+                  label: "Refresh"
                 }),
                 ...(hosts.length > 1
                   ? [
-                      Button(h, {
+                      renderActionButton({
                         key: "filter-all",
                         size: "sm",
-                        variant: "ghost",
                         selected: model.selectedHostFilter === "all",
                         onClick: MobileMsg.SelectHostFilter({ hostId: "all" }),
-                        children: "All"
+                        label: "All"
                       }),
                       ...hosts.map((host) =>
-                        Button(h, {
+                        renderActionButton({
                           key: `filter-${host.hostId}`,
                           size: "sm",
-                          variant: "ghost",
                           selected: model.selectedHostFilter === host.hostId,
                           onClick: MobileMsg.SelectHostFilter({ hostId: host.hostId }),
-                          children: host.displayName.split(" ").slice(0, 2).join(" ")
+                          label: host.displayName.split(" ").slice(0, 2).join(" ")
                         })
                       )
                     ]
@@ -2345,8 +2419,8 @@ export const PsionicMobileApp = Html.component({
               )
             : null,
           needsInputRows.length > 0
-            ? h.div.children(
-                h.h2.class("pm-section-heading").children("Needs input"),
+            ? renderHudSection(
+                "Needs input",
                 RowList(h, {
                   label: "Needs input",
                   dividers: true,
@@ -2371,8 +2445,8 @@ export const PsionicMobileApp = Html.component({
               )
             : null,
           hosts.length > 0
-            ? h.div.children(
-                h.h2.class("pm-section-heading").children("Live threads"),
+            ? renderHudSection(
+                "Live threads",
                 filteredLive.length > 0
                   ? RowList(h, {
                       label: "Live threads",
@@ -2413,8 +2487,8 @@ export const PsionicMobileApp = Html.component({
               )
             : null,
           filteredCatalog.length > 0
-            ? h.div.children(
-                h.h2.class("pm-section-heading").children("Local harnesses"),
+            ? renderHudSection(
+                "Local harnesses",
                 RowList(h, {
                   label: "Local harnesses",
                   dividers: true,
@@ -2460,14 +2534,15 @@ export const PsionicMobileApp = Html.component({
 
       if (cardKind === "question") {
         const questions = parseQuestionApprovalSpec(appr)
-        return h.div
-          .key(`appr-${appr.approvalID}`)
-          .class("pm-surface-panel")
-          .attrs({
-            "data-testid": `approval-card-${appr.approvalID}`,
-            "data-approval-kind": "question"
-          })
-          .children(
+        return ArcadeFrame(h, {
+          key: `appr-${appr.approvalID}`,
+          highlighted: isPrimaryCard,
+          alwaysShowBackground: true,
+          internalSquareSize: 12,
+          className: "pm-arcade-panel",
+          testId: `approval-card-${appr.approvalID}`,
+          attrs: { "data-approval-kind": "question" },
+          children: [
             h.div.class("pm-panel-head").children(
               InlinePair(h, {
                 primary: questions[0]?.header ?? "Question",
@@ -2556,9 +2631,9 @@ export const PsionicMobileApp = Html.component({
                 )
             }),
             h.div.class("pm-actions-row").children(
-              Button(h, {
+              renderActionButton({
+                primary: isPrimaryCard,
                 size: "sm",
-                variant: isPrimaryCard ? "solid" : "ghost",
                 loading: isSettling,
                 onClick:
                   model.activeHostId && model.activeSessionId
@@ -2570,12 +2645,11 @@ export const PsionicMobileApp = Html.component({
                         cardKind: "question"
                       })
                     : undefined,
-                attrs: { "data-testid": `question-submit-${appr.approvalID}` },
-                children: "Submit"
+                testId: `question-submit-${appr.approvalID}`,
+                label: "Submit"
               }),
-              Button(h, {
+              renderActionButton({
                 size: "sm",
-                variant: "ghost",
                 disabled: isSettling,
                 onClick:
                   model.activeHostId && model.activeSessionId
@@ -2587,23 +2661,25 @@ export const PsionicMobileApp = Html.component({
                         cardKind: "question"
                       })
                     : undefined,
-                attrs: { "data-testid": `approve-deny-${appr.approvalID}` },
-                children: "Deny"
+                testId: `approve-deny-${appr.approvalID}`,
+                label: "Deny"
               })
             )
-          )
+          ]
+        })
       }
 
       if (cardKind === "plan") {
         const planMarkdown = parsePlanApprovalMarkdown(appr)
-        return h.div
-          .key(`appr-${appr.approvalID}`)
-          .class("pm-surface-panel")
-          .attrs({
-            "data-testid": `approval-card-${appr.approvalID}`,
-            "data-approval-kind": "plan"
-          })
-          .children(
+        return ArcadeFrame(h, {
+          key: `appr-${appr.approvalID}`,
+          highlighted: isPrimaryCard,
+          alwaysShowBackground: true,
+          internalSquareSize: 12,
+          className: "pm-arcade-panel",
+          testId: `approval-card-${appr.approvalID}`,
+          attrs: { "data-approval-kind": "plan" },
+          children: [
             h.div.class("pm-panel-head").children(
               InlinePair(h, {
                 primary: "Plan",
@@ -2638,9 +2714,9 @@ export const PsionicMobileApp = Html.component({
                 "data-testid": `plan-feedback-${appr.approvalID}`
               }),
             h.div.class("pm-actions-row").children(
-              Button(h, {
+              renderActionButton({
+                primary: isPrimaryCard,
                 size: "sm",
-                variant: isPrimaryCard ? "solid" : "ghost",
                 loading: isSettling,
                 onClick:
                   model.activeHostId && model.activeSessionId
@@ -2652,12 +2728,11 @@ export const PsionicMobileApp = Html.component({
                         cardKind: "plan"
                       })
                     : undefined,
-                attrs: { "data-testid": `plan-approve-${appr.approvalID}` },
-                children: "Approve plan"
+                testId: `plan-approve-${appr.approvalID}`,
+                label: "Approve plan"
               }),
-              Button(h, {
+              renderActionButton({
                 size: "sm",
-                variant: "ghost",
                 disabled: isSettling,
                 onClick:
                   model.activeHostId && model.activeSessionId
@@ -2669,21 +2744,23 @@ export const PsionicMobileApp = Html.component({
                         cardKind: "plan"
                       })
                     : undefined,
-                attrs: { "data-testid": `plan-revise-${appr.approvalID}` },
-                children: "Revise"
+                testId: `plan-revise-${appr.approvalID}`,
+                label: "Revise"
               })
             )
-          )
+          ]
+        })
       }
 
-      return h.div
-        .key(`appr-${appr.approvalID}`)
-        .class("pm-surface-panel")
-        .attrs({
-          "data-testid": `approval-card-${appr.approvalID}`,
-          "data-approval-kind": "permission"
-        })
-        .children(
+      return ArcadeFrame(h, {
+        key: `appr-${appr.approvalID}`,
+        highlighted: isPrimaryCard,
+        alwaysShowBackground: true,
+        internalSquareSize: 12,
+        className: "pm-arcade-panel",
+        testId: `approval-card-${appr.approvalID}`,
+        attrs: { "data-approval-kind": "permission" },
+        children: [
           h.div.class("pm-panel-head").children(
             InlinePair(h, {
               primary: appr.toolName,
@@ -2691,19 +2768,16 @@ export const PsionicMobileApp = Html.component({
             }),
             h.div.class("pm-actions-row").children(
               previewDiff
-                ? Button(h, {
-                    size: "2xs",
-                    variant: "ghost",
+                ? renderActionButton({
+                    size: "xs",
                     className: "pm-diff-chip",
                     onClick: MobileMsg.OpenDiffDrawerRequested({
                       focusFile: previewDiff.file,
                       scope: "all"
                     }),
-                    attrs: {
-                      "aria-label": "Inspect file diff",
-                      "data-testid": `approval-diff-chip-${appr.approvalID}`
-                    },
-                    children: `+${previewDiff.additions} -${previewDiff.deletions}`
+                    ariaLabel: "Inspect file diff",
+                    testId: `approval-diff-chip-${appr.approvalID}`,
+                    label: `+${previewDiff.additions} -${previewDiff.deletions}`
                   })
                 : null,
               RingGlyph(h, {
@@ -2721,9 +2795,9 @@ export const PsionicMobileApp = Html.component({
             className: "pm-code"
           }),
           h.div.class("pm-actions-row").children(
-            Button(h, {
+            renderActionButton({
+              primary: isPrimaryCard,
               size: "sm",
-              variant: isPrimaryCard ? "solid" : "ghost",
               loading: isSettling,
               onClick:
                 model.activeHostId && model.activeSessionId
@@ -2735,12 +2809,11 @@ export const PsionicMobileApp = Html.component({
                       cardKind: "permission"
                     })
                   : undefined,
-              attrs: { "data-testid": `approve-allow-${appr.approvalID}` },
-              children: "Allow"
+              testId: `approve-allow-${appr.approvalID}`,
+              label: "Allow"
             }),
-            Button(h, {
+            renderActionButton({
               size: "sm",
-              variant: "ghost",
               disabled: isSettling,
               onClick:
                 model.activeHostId && model.activeSessionId
@@ -2752,12 +2825,11 @@ export const PsionicMobileApp = Html.component({
                       cardKind: "permission"
                     })
                   : undefined,
-              attrs: { "data-testid": `approve-allow-session-${appr.approvalID}` },
-              children: "Allow session"
+              testId: `approve-allow-session-${appr.approvalID}`,
+              label: "Allow session"
             }),
-            Button(h, {
+            renderActionButton({
               size: "sm",
-              variant: "ghost",
               disabled: isSettling,
               onClick:
                 model.activeHostId && model.activeSessionId
@@ -2769,11 +2841,12 @@ export const PsionicMobileApp = Html.component({
                       cardKind: "permission"
                     })
                   : undefined,
-              attrs: { "data-testid": `approve-deny-${appr.approvalID}` },
-              children: "Deny"
+              testId: `approve-deny-${appr.approvalID}`,
+              label: "Deny"
             })
           )
-        )
+        ]
+      })
     }
 
     const renderDiffDrawer = () =>
@@ -2866,47 +2939,42 @@ export const PsionicMobileApp = Html.component({
             ),
             h.div.class("pm-thread-bar-actions").children(
               model.activeSelectionKind === "live" || effectiveDiffs.length > 0
-                ? Button(h, {
+                ? renderActionButton({
                     size: "sm",
-                    variant: "ghost",
                     className: "pm-diff-chip",
                     onClick: MobileMsg.OpenDiffDrawerRequested({
                       focusFile: undefined,
                       scope: "all"
                     }),
-                    attrs: {
-                      "aria-label": "Inspect changes",
-                      "data-testid": "thread-diff-chip"
-                    },
-                    children:
+                    ariaLabel: "Inspect changes",
+                    testId: "thread-diff-chip",
+                    label:
                       effectiveDiffs.length > 0
                         ? `+${totalDiffAdds} -${totalDiffDels}`
                         : "Changes"
                   })
                 : null,
               model.activeSelectionKind === "catalog"
-                ? Button(h, {
+                ? renderActionButton({
+                    primary: !model.diffDrawerOpen,
                     size: "sm",
-                    variant: model.diffDrawerOpen ? "ghost" : "solid",
                     loading: model.continuingCatalog,
                     onClick: MobileMsg.ContinueCatalogRequested({ prompt: undefined }),
-                    attrs: { "data-testid": "continue-catalog-btn" },
-                    children: "Continue here"
+                    testId: "continue-catalog-btn",
+                    label: "Continue here"
                   })
                 : model.activeStatus === "running"
-                  ? Button(h, {
+                  ? renderActionButton({
                       size: "sm",
-                      variant: "ghost",
                       onClick: MobileMsg.AbortTurnRequested(),
-                      attrs: { "data-testid": "stop-turn-btn" },
-                      children: "Stop"
+                      testId: "stop-turn-btn",
+                      label: "Stop"
                     })
-                  : Button(h, {
+                  : renderActionButton({
                       size: "sm",
-                      variant: "ghost",
                       onClick: MobileMsg.NewSessionRequested(),
-                      attrs: { "data-testid": "thread-new-btn" },
-                      children: "New thread"
+                      testId: "thread-new-btn",
+                      label: "New thread"
                     })
             )
           ),
@@ -2959,19 +3027,16 @@ export const PsionicMobileApp = Html.component({
                           })
                         ),
                         item.fileDiff
-                          ? Button(h, {
-                              size: "2xs",
-                              variant: "ghost",
+                          ? renderActionButton({
+                              size: "xs",
                               className: "pm-diff-chip",
                               onClick: MobileMsg.OpenDiffDrawerRequested({
                                 focusFile: item.fileDiff.file,
                                 scope: "all"
                               }),
-                              attrs: {
-                                "aria-label": "Inspect file diff",
-                                "data-testid": `tool-diff-chip-${item.id}`
-                              },
-                              children: `+${item.fileDiff.additions} -${item.fileDiff.deletions}`
+                              ariaLabel: "Inspect file diff",
+                              testId: `tool-diff-chip-${item.id}`,
+                              label: `+${item.fileDiff.additions} -${item.fileDiff.deletions}`
                             })
                           : null
                       ),
@@ -3028,16 +3093,21 @@ export const PsionicMobileApp = Html.component({
           h.div.class("pm-composer-dock").children(
             !model.followingTail
               ? h.div.class("pm-actions-row").children(
-                  Button(h, {
+                  renderActionButton({
                     size: "sm",
-                    variant: "ghost",
                     onClick: MobileMsg.JumpToLatestRequested(),
-                    attrs: { "data-testid": "jump-latest-btn" },
-                    children: "Latest"
+                    testId: "jump-latest-btn",
+                    label: "Latest"
                   })
                 )
               : null,
             h.div.class("pm-composer-shell").children(
+              SciFiFrame(h, {
+                variant: "corners",
+                strokeWidth: 1,
+                cornerLength: 10,
+                className: "pm-composer-frame"
+              }),
               h.textarea
                 .id("pm-composer-input")
                 .class("pm-composer-textarea")
@@ -3055,19 +3125,18 @@ export const PsionicMobileApp = Html.component({
                       : undefined,
                   { preventDefault: true }
                 ),
-              Button(h, {
-                size: "sm",
-                variant:
+              renderActionButton({
+                primary: !(
                   activeApprovals.length > 0 ||
                   model.activeSelectionKind === "catalog" ||
                   model.diffDrawerOpen
-                    ? "ghost"
-                    : "solid",
+                ),
+                size: "sm",
                 loading: model.sendingPrompt,
                 disabled: hosts.length === 0,
                 onClick: MobileMsg.SubmitComposerRequested(),
-                attrs: { "data-testid": "composer-send-btn" },
-                children: "Send"
+                testId: "composer-send-btn",
+                label: "Send"
               })
             )
           )
@@ -3077,10 +3146,14 @@ export const PsionicMobileApp = Html.component({
       hosts.find((host) => host.hostId === model.inspectedHostId) ?? hosts[0]
 
     const renderConfirmHostCard = (preview: PendingPairPreview) =>
-      h.div
-        .class("pm-surface-panel")
-        .attrs({ "data-testid": "pair-confirm-card" })
-        .children(
+      ArcadeFrame(h, {
+        key: "confirm-host-frame",
+        highlighted: true,
+        alwaysShowBackground: true,
+        internalSquareSize: 14,
+        className: "pm-arcade-panel",
+        testId: "pair-confirm-card",
+        children: [
           h.div.class("pm-panel-head").children(
             h.h2.class("pm-panel-title").children("Confirm host"),
             RingGlyph(h, { state: "semantic", tone: "warn", size: 10, decorative: true })
@@ -3128,24 +3201,22 @@ export const PsionicMobileApp = Html.component({
             className: "pm-code"
           }),
           h.div.class("pm-actions-row").children(
-            Button(h, {
-              size: "2xl",
-              variant: "solid",
+            renderActionButton({
+              primary: true,
               loading: model.pairingBusy,
               onClick: MobileMsg.ConfirmPairRequested(),
-              attrs: { "data-testid": "confirm-pair-btn" },
-              children: "Pair host"
+              testId: "confirm-pair-btn",
+              label: "Pair host"
             }),
-            Button(h, {
-              size: "2xl",
-              variant: "ghost",
+            renderActionButton({
               disabled: model.pairingBusy,
               onClick: MobileMsg.PairPreviewCanceled(),
-              attrs: { "data-testid": "cancel-pair-btn" },
-              children: "Cancel"
+              testId: "cancel-pair-btn",
+              label: "Cancel"
             })
           )
-        )
+        ]
+      })
 
     const renderRuntimeAdvanced = () =>
       Advanced(h, {
@@ -3154,6 +3225,20 @@ export const PsionicMobileApp = Html.component({
         onOpenChange: (open) => MobileMsg.ToggleAdvanced({ open }),
         testId: "runtime-advanced",
         children: h.div.class("pm-pair-bar").children(
+          h.div.class("pm-theme-bar").children(
+            InlinePair(h, {
+              primary: "Theme",
+              muted: model.colorTheme === "arcade" ? "Arcade" : "Darklit"
+            }),
+            ThemeSwitcher(h, {
+              value: model.colorTheme,
+              onChange: (themeId) => MobileMsg.SetColorTheme({ themeId }),
+              syncDocument: true,
+              persist: true,
+              size: "sm",
+              testId: "mobile-theme-switcher"
+            })
+          ),
           RowList(h, {
             label: "Runtime",
             dividers: true,
@@ -3191,13 +3276,12 @@ export const PsionicMobileApp = Html.component({
               })
             ]
           }),
-          Button(h, {
+          renderActionButton({
             size: "sm",
-            variant: "ghost",
             loading: model.pinging,
             onClick: MobileMsg.PingRequested(),
-            attrs: { "data-testid": "ping-coax-btn" },
-            children: "Ping Coax"
+            testId: "ping-coax-btn",
+            label: "Ping Coax"
           })
         )
       })
@@ -3219,13 +3303,11 @@ export const PsionicMobileApp = Html.component({
             .on("keydown", (ev) =>
               ev.key === "Enter" ? MobileMsg.PairUriSubmitted() : undefined
             ),
-          Button(h, {
-            size: "2xl",
-            variant: "ghost",
+          renderActionButton({
             loading: model.pairingBusy && pendingPreview === undefined,
             onClick: MobileMsg.PairUriSubmitted(),
-            attrs: { "data-testid": "preview-pair-btn" },
-            children: "Connect"
+            testId: "preview-pair-btn",
+            label: "Connect"
           })
         )
 
@@ -3245,33 +3327,39 @@ export const PsionicMobileApp = Html.component({
                         .children(model.errorNotice)
                     : null
                 )
-              : h.div.class("pm-gate-stack").children(
-                  h.h2.class("pm-gate-heading").children("Pair your computer"),
-                  CodeBlock(h, {
-                    language: "sh",
-                    code: "psi pair",
-                    showCopyButton: true,
-                    keyPrefix: "gate-pair-cmd",
-                    className: "pm-code",
-                    testId: "pair-cmd-block"
-                  }),
-                  Button(h, {
-                    size: "2xl",
-                    variant: "solid",
-                    block: true,
-                    disabled: model.pairingBusy,
-                    onClick: MobileMsg.ScanQrRequested(),
-                    attrs: { "data-testid": "scan-qr-btn" },
-                    children: "Scan QR"
-                  }),
-                  renderDirectLinkForm(),
-                  model.errorNotice
-                    ? h.div
-                        .class("pm-status-line pm-status-alert")
-                        .attrs({ "data-testid": "error-banner" })
-                        .children(model.errorNotice)
-                    : null
-                )
+              : ArcadeFrame(h, {
+                  key: "gate-card-frame",
+                  alwaysShowBackground: true,
+                  internalSquareSize: 14,
+                  className: "pm-arcade-panel",
+                  testId: "pairing-gate-frame",
+                  children: h.div.class("pm-gate-stack").children(
+                    h.h2.class("pm-gate-heading").children("Pair your computer"),
+                    CodeBlock(h, {
+                      language: "sh",
+                      code: "psi pair",
+                      showCopyButton: true,
+                      keyPrefix: "gate-pair-cmd",
+                      className: "pm-code",
+                      testId: "pair-cmd-block"
+                    }),
+                    renderActionButton({
+                      primary: true,
+                      block: true,
+                      disabled: model.pairingBusy,
+                      onClick: MobileMsg.ScanQrRequested(),
+                      testId: "scan-qr-btn",
+                      label: "Scan QR"
+                    }),
+                    renderDirectLinkForm(),
+                    model.errorNotice
+                      ? h.div
+                          .class("pm-status-line pm-status-alert")
+                          .attrs({ "data-testid": "error-banner" })
+                          .children(model.errorNotice)
+                      : null
+                  )
+                })
           ),
           h.div.class("pm-gate-footer").children(renderRuntimeAdvanced())
         )
@@ -3283,21 +3371,27 @@ export const PsionicMobileApp = Html.component({
         .children(
           pendingPreview !== undefined
             ? renderConfirmHostCard(pendingPreview)
-            : h.div.class("pm-pair-bar").children(
-                Button(h, {
-                  size: "2xl",
-                  variant: "solid",
-                  block: true,
-                  disabled: model.pairingBusy,
-                  onClick: MobileMsg.ScanQrRequested(),
-                  attrs: { "data-testid": "scan-qr-btn" },
-                  children: "Scan QR"
-                }),
-                renderDirectLinkForm()
-              ),
+            : ArcadeFrame(h, {
+                key: "hosts-pair-frame",
+                alwaysShowBackground: true,
+                internalSquareSize: 12,
+                className: "pm-arcade-panel",
+                testId: "hosts-pair-frame",
+                children: h.div.class("pm-pair-bar").children(
+                  renderActionButton({
+                    primary: true,
+                    block: true,
+                    disabled: model.pairingBusy,
+                    onClick: MobileMsg.ScanQrRequested(),
+                    testId: "scan-qr-btn",
+                    label: "Scan QR"
+                  }),
+                  renderDirectLinkForm()
+                )
+              }),
           hosts.length > 0
-            ? h.div.children(
-                h.h2.class("pm-section-heading").children("Paired computers"),
+            ? renderHudSection(
+                "Paired computers",
                 RowList(h, {
                   label: "Paired computers",
                   dividers: true,
@@ -3326,35 +3420,35 @@ export const PsionicMobileApp = Html.component({
               )
             : null,
           inspectedHost !== undefined
-            ? h.div
-                .class("pm-surface-panel")
-                .attrs({ "data-testid": "host-inspector" })
-                .children(
+            ? ArcadeFrame(h, {
+                key: `inspector-${inspectedHost.hostId}`,
+                alwaysShowBackground: true,
+                internalSquareSize: 12,
+                className: "pm-arcade-panel",
+                testId: "host-inspector",
+                children: [
                   InlinePair(h, {
                     primary: inspectedHost.displayName,
                     muted: formatHostRouteSummary(inspectedHost)
                   }),
                   h.div.class("pm-actions-row").children(
-                    Button(h, {
+                    renderActionButton({
                       size: "sm",
-                      variant: "ghost",
                       onClick: MobileMsg.RaceHostsRequested({ hostId: inspectedHost.hostId }),
-                      attrs: { "data-testid": "race-host-btn" },
-                      children: "Race routes"
+                      testId: "race-host-btn",
+                      label: "Race routes"
                     }),
-                    Button(h, {
+                    renderActionButton({
                       size: "sm",
-                      variant: "ghost",
                       onClick: MobileMsg.DiagnoseHostRequested({ hostId: inspectedHost.hostId }),
-                      attrs: { "data-testid": "diagnose-host-btn" },
-                      children: "Diagnose"
+                      testId: "diagnose-host-btn",
+                      label: "Diagnose"
                     }),
-                    Button(h, {
+                    renderActionButton({
                       size: "sm",
-                      variant: "ghost",
                       onClick: MobileMsg.RemoveHostRequested({ hostId: inspectedHost.hostId }),
-                      attrs: { "data-testid": "remove-host-btn" },
-                      children: "Remove"
+                      testId: "remove-host-btn",
+                      label: "Remove"
                     })
                   ),
                   doctor && doctor.hostId === inspectedHost.hostId
@@ -3394,32 +3488,52 @@ export const PsionicMobileApp = Html.component({
                         ]
                       })
                     : null
-                )
+                ]
+              })
             : null,
           renderRuntimeAdvanced()
         )
 
     if (hosts.length === 0) {
       const bootChecking = !model.interactiveMarked && model.loadingInbox
-      const gateWorking = bootChecking || model.pairingBusy
+      const gateWorking = bootChecking || model.pairingBusy || model.pinging
       return h.main
         .class("pm-shell")
-        .attrs({ "data-testid": "psionic-mobile-root" })
+        .attrs({
+          "data-color-theme": model.colorTheme,
+          "data-testid": "psionic-mobile-root"
+        })
         .children(
+          ArcadeSpotlight(h, {
+            key: "mobile-spotlight",
+            className: "pm-shell-spotlight",
+            testId: "mobile-arcade-spotlight"
+          }),
           h.div.class("pm-top-chrome pm-top-chrome-gate").children(
             h.header.class("pm-header").children(
-              h.div
-                .class("pm-brand")
-                .children(
-                  RingGlyph(h, { state: "mark", size: 14, testId: "brand-mark" }),
-                  h.h1.class("pm-title").children("Psionic Code")
-                ),
-              RingGlyph(h, {
-                state: gateWorking ? "working" : "idle",
-                size: 10,
-                label: gateWorking ? "Working" : "Idle",
-                testId: "status-ring"
-              })
+              h.div.class("pm-brand").children(
+                RingGlyph(h, { state: "mark", size: 14, testId: "brand-mark" }),
+                h.h1
+                  .class("pm-title oa-arcade-wordmark")
+                  .attrs({ "data-accent-font": "true" })
+                  .children("Psionic Code")
+              ),
+              h.div.class("pm-status-cluster").children(
+                gateWorking
+                  ? ArcadeActivityIndicator(h, {
+                      type: "small",
+                      size: 18,
+                      strokeWidth: 2,
+                      testId: "header-arcade-spinner"
+                    })
+                  : null,
+                RingGlyph(h, {
+                  state: gateWorking ? "working" : "idle",
+                  size: 10,
+                  label: gateWorking ? "Working" : "Idle",
+                  testId: "status-ring"
+                })
+              )
             )
           ),
           bootChecking ? null : renderPairingGate()
@@ -3432,23 +3546,42 @@ export const PsionicMobileApp = Html.component({
       view: () =>
         h.main
           .class("pm-shell")
-          .attrs({ "data-testid": "psionic-mobile-root" })
+          .attrs({
+            "data-color-theme": model.colorTheme,
+            "data-testid": "psionic-mobile-root"
+          })
           .children(
+            ArcadeSpotlight(h, {
+              key: "mobile-spotlight",
+              className: "pm-shell-spotlight",
+              testId: "mobile-arcade-spotlight"
+            }),
             h.div.class("pm-top-chrome").children(
               h.header.class("pm-header").children(
-                h.div
-                  .class("pm-brand")
-                  .children(
-                    RingGlyph(h, { state: "mark", size: 14, testId: "brand-mark" }),
-                    h.h1.class("pm-title").children("Psionic Code")
-                  ),
-                RingGlyph(h, {
-                  state: headerWorking ? "working" : anyHostConnected ? "semantic" : "idle",
-                  tone: anyHostConnected ? "ok" : undefined,
-                  size: 10,
-                  label: headerWorking ? "Working" : anyHostConnected ? "Connected" : "Idle",
-                  testId: "status-ring"
-                })
+                h.div.class("pm-brand").children(
+                  RingGlyph(h, { state: "mark", size: 14, testId: "brand-mark" }),
+                  h.h1
+                    .class("pm-title oa-arcade-wordmark")
+                    .attrs({ "data-accent-font": "true" })
+                    .children("Psionic Code")
+                ),
+                h.div.class("pm-status-cluster").children(
+                  headerWorking || model.pinging
+                    ? ArcadeActivityIndicator(h, {
+                        type: "small",
+                        size: 18,
+                        strokeWidth: 2,
+                        testId: "header-arcade-spinner"
+                      })
+                    : null,
+                  RingGlyph(h, {
+                    state: headerWorking ? "working" : anyHostConnected ? "semantic" : "idle",
+                    tone: anyHostConnected ? "ok" : undefined,
+                    size: 10,
+                    label: headerWorking ? "Working" : anyHostConnected ? "Connected" : "Idle",
+                    testId: "status-ring"
+                  })
+                )
               ),
               h.div.class("pm-nav-row").children(
                 WordSwitcher(h, {

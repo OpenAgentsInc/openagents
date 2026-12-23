@@ -2,6 +2,7 @@ import { Effect, Queue, Schema, Stream } from "effect"
 import { Component, Mount } from "effect/ui"
 import type { Html } from "effect/ui/html"
 import type { UiSlot } from "../types.ts"
+import { ArcadeActivityIndicator } from "./ArcadeActivityIndicator.ts"
 import { ArcadeFrame, type ArcadeFrameMountInput } from "./ArcadeFrame.ts"
 
 export const AttachArcadeArwesButton = Mount.makeStream(
@@ -65,6 +66,9 @@ export const AttachArcadeArwesButton = Mount.makeStream(
 
 export interface ArcadeArwesButtonOptions<Msg, R = never> extends ArcadeFrameMountInput {
   readonly key?: string | undefined
+  readonly size?: "sm" | "md" | undefined
+  readonly block?: boolean | undefined
+  readonly loading?: boolean | undefined
   readonly label?: string | undefined
   readonly ariaLabel?: string | undefined
   readonly disabled?: boolean | undefined
@@ -76,6 +80,7 @@ export interface ArcadeArwesButtonOptions<Msg, R = never> extends ArcadeFrameMou
   readonly onPressIn?: Msg | undefined
   readonly className?: string | undefined
   readonly testId?: string | undefined
+  readonly attrs?: Readonly<Record<string, string | undefined>> | undefined
 }
 
 /**
@@ -88,6 +93,9 @@ export const ArcadeArwesButton = <Msg, R = never>(
 ) => {
   const {
     key,
+    size,
+    block,
+    loading,
     label,
     ariaLabel,
     disabled,
@@ -99,23 +107,32 @@ export const ArcadeArwesButton = <Msg, R = never>(
     onPressIn,
     className,
     testId,
+    attrs,
     ...frameProps
   } = options
 
+  const isDisabled = Boolean(disabled || loading)
   const cls = className ? `oa-arcade-arwes-btn ${className}` : "oa-arcade-arwes-btn"
+  const leadingSlot = loading
+    ? ArcadeActivityIndicator(h, { type: "small", size: 14, strokeWidth: 2 })
+    : leftAccessory
 
   let btn = h.button
     .class(cls)
     .attrs({
+      ...attrs,
       type: "button",
-      "aria-label": ariaLabel,
+      "aria-label": ariaLabel ?? attrs?.["aria-label"],
       "data-highlighted": frameProps.highlighted ? "true" : "false",
       "data-accent-font": accentFont ? "true" : undefined,
-      "data-testid": testId
+      "data-size": size,
+      "data-block": block ? "true" : undefined,
+      "data-loading": loading ? "true" : undefined,
+      "data-testid": testId ?? attrs?.["data-testid"]
     })
-    .prop("disabled", Boolean(disabled))
+    .prop("disabled", isDisabled)
     .onMount(
-      AttachArcadeArwesButton({ disabled }).pipe(
+      AttachArcadeArwesButton({ disabled: isDisabled }).pipe(
         Mount.map((ev) => (ev === "pressIn" && onPressIn !== undefined ? onPressIn : Component.noop))
       )
     )
@@ -126,8 +143,8 @@ export const ArcadeArwesButton = <Msg, R = never>(
         alwaysShowBorder: frameProps.alwaysShowBorder ?? false
       }),
       h.span.class("oa-arcade-arwes-btn-inner").children(
-        leftAccessory !== undefined
-          ? h.span.class("oa-arcade-arwes-btn-accessory").children(leftAccessory)
+        leadingSlot !== undefined
+          ? h.span.class("oa-arcade-arwes-btn-accessory").children(leadingSlot)
           : null,
         h.span.class("oa-arcade-arwes-btn-label").children(children ?? label ?? "Launch"),
         rightAccessory !== undefined
@@ -136,7 +153,7 @@ export const ArcadeArwesButton = <Msg, R = never>(
       )
     )
 
-  if (onClick !== undefined && !disabled) {
+  if (onClick !== undefined && !isDisabled) {
     btn = btn.on("click", onClick)
   }
 

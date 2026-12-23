@@ -81,9 +81,10 @@ for (const file of files) {
 
 const hasSans = Object.keys(manifestFiles).some((k) => k.includes("PsionicSans"))
 const hasMono = Object.keys(manifestFiles).some((k) => k.includes("PsionicMono"))
-if (!hasSans || !hasMono) {
+const hasProto = Object.keys(manifestFiles).some((k) => k.includes("Protomolecule"))
+if (!hasSans || !hasMono || !hasProto) {
   throw new Error(
-    `finalize-bundle: expected both PsionicSans and PsionicMono WOFF2 fonts in bundle (found: ${Object.keys(manifestFiles).join(", ")})`
+    `finalize-bundle: expected PsionicSans, PsionicMono, and Protomolecule fonts in bundle (found: ${Object.keys(manifestFiles).join(", ")})`
   )
 }
 
@@ -102,5 +103,5 @@ await fs.writeFile(
 )
 
 console.log(
-  `psionic-mobile: bundled ${Object.keys(manifestFiles).length} files (${(totalBytes / 1024).toFixed(1)} KB, Psionic Sans + Mono verified)`
+  `psionic-mobile: bundled ${Object.keys(manifestFiles).length} files (${(totalBytes / 1024).toFixed(1)} KB, Psionic Sans + Mono + Protomolecule verified)`
 )

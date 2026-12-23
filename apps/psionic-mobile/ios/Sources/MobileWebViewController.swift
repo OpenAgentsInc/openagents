@@ -10,9 +10,16 @@ final class MobileWebViewController: UIViewController, WKNavigationDelegate {
         .lightContent
     }
 
+    private static let voidBackground = UIColor(
+        red: 3.0 / 255.0,
+        green: 3.0 / 255.0,
+        blue: 3.0 / 255.0,
+        alpha: 1.0
+    )
+
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .black
+        view.backgroundColor = Self.voidBackground
         bridgeHost.presentingController = self
 
         let config = WKWebViewConfiguration()
@@ -42,8 +49,8 @@ final class MobileWebViewController: UIViewController, WKNavigationDelegate {
         let wv = WKWebView(frame: .zero, configuration: config)
         wv.translatesAutoresizingMaskIntoConstraints = false
         wv.isOpaque = false
-        wv.backgroundColor = .black
-        wv.scrollView.backgroundColor = .black
+        wv.backgroundColor = Self.voidBackground
+        wv.scrollView.backgroundColor = Self.voidBackground
         wv.scrollView.bounces = false
         wv.scrollView.contentInsetAdjustmentBehavior = .never
         wv.navigationDelegate = self

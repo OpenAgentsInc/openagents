@@ -420,6 +420,7 @@ export interface ArcadeFrameOptions<Msg, R = never> extends ArcadeFrameMountInpu
   readonly key?: string | undefined
   readonly className?: string | undefined
   readonly testId?: string | undefined
+  readonly attrs?: Readonly<Record<string, string | undefined>> | undefined
   readonly children?: UiSlot<Msg, R> | undefined
 }
 
@@ -432,7 +433,7 @@ export const ArcadeFrame = <Msg, R = never>(
   h: Html.H<Msg>,
   options: ArcadeFrameOptions<Msg, R>
 ) => {
-  const { key, className, testId, children, ...mountProps } = options
+  const { key, className, testId, attrs, children, ...mountProps } = options
   const cls = className ? `oa-arcade-frame ${className}` : "oa-arcade-frame"
   const styleObj: Record<string, string> = {}
   if (mountProps.width !== undefined) styleObj["width"] = `${mountProps.width}px`
@@ -442,11 +443,12 @@ export const ArcadeFrame = <Msg, R = never>(
     .class(cls)
     .style(styleObj)
     .attrs({
+      ...attrs,
       "data-visible": mountProps.visible === false ? "false" : "true",
       "data-highlighted": mountProps.highlighted ? "true" : "false",
       "data-always-border": mountProps.alwaysShowBorder ? "true" : undefined,
       "data-always-bg": mountProps.alwaysShowBackground ? "true" : undefined,
-      "data-testid": testId
+      "data-testid": testId ?? attrs?.["data-testid"]
     })
     .onMount(AttachArcadeFrame(mountProps).pipe(Mount.map((never) => never)))
     .children(

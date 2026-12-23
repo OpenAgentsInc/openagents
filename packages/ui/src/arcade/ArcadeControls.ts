@@ -1,16 +1,22 @@
 import type { Html } from "effect/ui/html"
 import { Icon, type IconName } from "../Icon.ts"
 import type { UiSlot } from "../types.ts"
+import { ArcadeActivityIndicator } from "./ArcadeActivityIndicator.ts"
 
 // ---------------------------------------------------------------------------
 // ArcadeButton
 // ---------------------------------------------------------------------------
 
 export type ArcadeButtonPreset = "default" | "filled" | "reversed" | "hud"
+export type ArcadeButtonSize = "xs" | "sm" | "md"
 
 export interface ArcadeButtonOptions<Msg, R = never> {
   readonly key?: string | undefined
   readonly preset?: ArcadeButtonPreset | undefined
+  readonly size?: ArcadeButtonSize | undefined
+  readonly block?: boolean | undefined
+  readonly loading?: boolean | undefined
+  readonly selected?: boolean | undefined
   readonly text?: string | undefined
   readonly ariaLabel?: string | undefined
   readonly disabled?: boolean | undefined
@@ -20,6 +26,7 @@ export interface ArcadeButtonOptions<Msg, R = never> {
   readonly onClick?: Msg | undefined
   readonly className?: string | undefined
   readonly testId?: string | undefined
+  readonly attrs?: Readonly<Record<string, string | undefined>> | undefined
 }
 
 export const ArcadeButton = <Msg, R = never>(
@@ -27,19 +34,31 @@ export const ArcadeButton = <Msg, R = never>(
   options: ArcadeButtonOptions<Msg, R>
 ) => {
   const preset = options.preset ?? "default"
+  const isDisabled = Boolean(options.disabled || options.loading)
   const cls = options.className ? `oa-arcade-btn ${options.className}` : "oa-arcade-btn"
+  const leadingSlot = options.loading
+    ? ArcadeActivityIndicator(h, { type: "small", size: 14, strokeWidth: 2 })
+    : options.leftAccessory
   let btn = h.button
     .class(cls)
     .attrs({
+      ...options.attrs,
       type: "button",
-      "aria-label": options.ariaLabel,
+      "aria-label": options.ariaLabel ?? options.attrs?.["aria-label"],
+      ...(options.selected !== undefined
+        ? { "aria-pressed": options.selected ? ("true" as const) : ("false" as const) }
+        : {}),
       "data-preset": preset,
-      "data-testid": options.testId
+      "data-size": options.size,
+      "data-block": options.block ? "true" : undefined,
+      "data-selected": options.selected ? "true" : undefined,
+      "data-loading": options.loading ? "true" : undefined,
+      "data-testid": options.testId ?? options.attrs?.["data-testid"]
     })
-    .prop("disabled", Boolean(options.disabled))
+    .prop("disabled", isDisabled)
     .children(
-      options.leftAccessory !== undefined
-        ? h.span.class("oa-arcade-btn-accessory").children(options.leftAccessory)
+      leadingSlot !== undefined
+        ? h.span.class("oa-arcade-btn-accessory").children(leadingSlot)
         : null,
       h.span.class("oa-arcade-btn-text").children(options.children ?? options.text ?? "Action"),
       options.rightAccessory !== undefined
@@ -47,7 +66,7 @@ export const ArcadeButton = <Msg, R = never>(
         : null
     )
 
-  if (options.onClick !== undefined && !options.disabled) {
+  if (options.onClick !== undefined && !isDisabled) {
     btn = btn.on("click", options.onClick)
   }
   return options.key !== undefined ? btn.key(options.key) : btn

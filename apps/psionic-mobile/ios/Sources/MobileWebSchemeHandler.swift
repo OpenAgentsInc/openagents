@@ -88,6 +88,7 @@ final class MobileWebSchemeHandler: NSObject, WKURLSchemeHandler {
         case "css": return "text/css; charset=utf-8"
         case "json": return "application/json; charset=utf-8"
         case "woff2": return "font/woff2"
+        case "otf": return "font/otf"
         case "svg": return "image/svg+xml"
         case "png": return "image/png"
         case "webp": return "image/webp"

@@ -29,7 +29,7 @@ import java.io.ByteArrayInputStream
 import java.net.URI
 
 /**
- * Fullscreen Darklit `#000000` Android host serving `assets/WebUI/` over HTTPS
+ * Fullscreen Arcade/Darklit `#030303` Android host serving `assets/WebUI/` over HTTPS
  * `https://appassets.psionic.openagents.com/` via `WebViewAssetLoader` (zero `file://` origins),
  * gated on every asset load by `#authority` Coax `PmcNativeBridge.admitSchemePath`.
  */
@@ -43,9 +43,10 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        val voidColor = Color.rgb(3, 3, 3)
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(Color.BLACK),
-            navigationBarStyle = SystemBarStyle.dark(Color.BLACK)
+            statusBarStyle = SystemBarStyle.dark(voidColor),
+            navigationBarStyle = SystemBarStyle.dark(voidColor)
         )
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowInsetsControllerCompat(window, window.decorView).apply {
@@ -82,7 +83,7 @@ class MainActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
-            setBackgroundColor(Color.BLACK)
+            setBackgroundColor(voidColor)
             overScrollMode = View.OVER_SCROLL_NEVER
             isVerticalScrollBarEnabled = false
             isHorizontalScrollBarEnabled = false
@@ -137,7 +138,7 @@ class MainActivity : AppCompatActivity() {
         webView = wv
 
         val rootContainer = FrameLayout(this).apply {
-            setBackgroundColor(Color.BLACK)
+            setBackgroundColor(voidColor)
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -329,6 +330,7 @@ class MainActivity : AppCompatActivity() {
             "css" -> "text/css"
             "json" -> "application/json"
             "woff2" -> "font/woff2"
+            "otf" -> "font/otf"
             "svg" -> "image/svg+xml"
             "png" -> "image/png"
             "webp" -> "image/webp"
