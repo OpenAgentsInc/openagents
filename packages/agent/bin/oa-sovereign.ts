@@ -916,6 +916,8 @@ async function main(): Promise<void> {
       ...(sparkStorageDir ? { sparkStorageDir } : {}),
       ...(relayUrls ? { relayUrls } : {}),
       archiveDir,
+      explorerIngestUrl: flag(argv, "--explorer-ingest-url") ?? readAgentEnvString("OA_EXPLORER_INGEST_URL"),
+      enableExplorerRemoteFlush: readAgentEnvString("OA_EXPLORER_DISABLE_NETWORK") !== "1",
       healthHost,
       healthPort,
       ledgerOptions: {

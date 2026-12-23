@@ -191,6 +191,9 @@ export async function startDaveDaemonHost(
         expiresAtSec: Math.floor(Date.now() / 1000) + 365 * 86_400
       },
       ...(activeSettlementRail ? { settlementRail: activeSettlementRail } : {}),
+      ...((options.explorerStateDir ?? options.archiveDir) ? { explorerStateDir: (options.explorerStateDir ?? options.archiveDir)! } : {}),
+      ...(options.explorerIngestUrl !== undefined ? { explorerIngestUrl: options.explorerIngestUrl } : {}),
+      ...(options.enableExplorerRemoteFlush !== undefined ? { enableExplorerRemoteFlush: options.enableExplorerRemoteFlush } : {}),
       customSpendValidator: ledger.createShare2SpendValidator()
     })
     policySigner.start()
