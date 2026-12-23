@@ -8,15 +8,17 @@ if (!metalPath || !outHeaderPath) {
 }
 
 let src = fs.readFileSync(metalPath, "utf8")
-// Add local-window loop bounds + finite half clamp in zg_attn_m3_hd64 for 2048+ token mobile sequences
-src = src.replace(
-  "    for (uint j = 0u; j < j_lim; j++) {",
-  [
-    "    uint j_beg = (p.is_global == 0u && ci == 0 && p.state_len > 0u && uint(pi) == t && t > p.window) ? (t - p.window) : 0u;",
-    "    uint j_end_m3 = (p.is_global == 0u && ci == 0 && p.state_len > 0u && uint(pi) == t) ? min(j_lim, t + p.window + 1u) : j_lim;",
-    "    for (uint j = j_beg; j < j_end_m3; j++) {"
-  ].join("\n")
-)
+// Idempotent guard: only patch if older shader lacks local-window loop bounds
+if (!src.includes("uint j_beg = (p.is_global == 0u")) {
+  src = src.replace(
+    "    for (uint j = 0u; j < j_lim; j++) {",
+    [
+      "    uint j_beg = (p.is_global == 0u && ci == 0 && p.state_len > 0u && uint(pi) == t && t > p.window) ? (t - p.window) : 0u;",
+      "    uint j_end_m3 = (p.is_global == 0u && ci == 0 && p.state_len > 0u && uint(pi) == t) ? min(j_lim, t + p.window + 1u) : j_lim;",
+      "    for (uint j = j_beg; j < j_end_m3; j++) {"
+    ].join("\n")
+  )
+}
 src = src.replace(
   "    O_gated[ob]      = half(acc.x * inv_l);\n    O_gated[ob + 1u] = half(acc.y * inv_l);",
   "    O_gated[ob]      = half(clamp(acc.x * inv_l, -65500.0f, 65500.0f));\n    O_gated[ob + 1u] = half(clamp(acc.y * inv_l, -65500.0f, 65500.0f));"

@@ -5674,6 +5674,83 @@ const ZealotRunMaxSpeedCommand = Command.make(
         backend,
         steps: [...steps]
       })
+      // Fast native 4-mode burst suite (zero WKWebView bridge overhead: Single 1280, MatFormer 640, Packed 8x 1280, Packed 8x 640)
+      const nativeSuiteRes = await invokeMobileBridgeRpc("zealot.probe", {
+        mode: "max_speed_suite",
+        text: ZEALOT_MAX_SPEED_PAYLOAD,
+        burstMs: 600,
+        ...(preferredBackend ? { backendOverride: preferredBackend } : {})
+      })
+      const rawSuite = nativeSuiteRes.zealotProbe as unknown as
+        | {
+            readonly mode?: string
+            readonly backend?: string
+            readonly deviceName?: string
+            readonly packedVsSoloMaxDiff?: number
+            readonly matformer640Vs1280Cosine?: number
+            readonly single1280?: MobileZealotMaxSpeedReceipt["suite"] extends infer S
+              ? S extends { readonly single1280: infer M }
+                ? M
+                : never
+              : never
+            readonly single640?: MobileZealotMaxSpeedReceipt["suite"] extends infer S
+              ? S extends { readonly single640: infer M }
+                ? M
+                : never
+              : never
+            readonly packed8_1280?: MobileZealotMaxSpeedReceipt["suite"] extends infer S
+              ? S extends { readonly packed8_1280: infer M }
+                ? M
+                : never
+              : never
+            readonly packed8_640?: MobileZealotMaxSpeedReceipt["suite"] extends infer S
+              ? S extends { readonly packed8_640: infer M }
+                ? M
+                : never
+              : never
+          }
+        | undefined
+      if (
+        rawSuite?.mode === "max_speed_suite" &&
+        rawSuite.single1280 &&
+        rawSuite.single640 &&
+        rawSuite.packed8_1280 &&
+        rawSuite.packed8_640
+      ) {
+        const s = rawSuite.single1280
+        setStep("warmup", "done", `${s.p50Ms.toFixed(2)}ms, ${s.tokensPerQuery}t`)
+        setStep(
+          "burst",
+          "done",
+          `Packed 8× 640: ${rawSuite.packed8_640.kernelInferencesPerSec.toFixed(1)}/s`
+        )
+        const receipt: MobileZealotMaxSpeedReceipt = {
+          runs: s.runs,
+          elapsedWallMs: s.elapsedWallMs,
+          totalKernelMs: s.totalKernelMs,
+          inputTokensPerRun: s.tokensPerQuery,
+          kernelInferencesPerSec: s.kernelInferencesPerSec,
+          sustainedInferencesPerSec: s.sustainedInferencesPerSec,
+          tokensPerSec: s.tokensPerSec,
+          linesPerSec: s.linesPerSec,
+          p50Ms: s.p50Ms,
+          p99Ms: s.p99Ms,
+          minMs: s.minMs,
+          backend: rawSuite.backend || backend,
+          ...(rawSuite.deviceName ? { deviceName: rawSuite.deviceName } : {}),
+          suite: {
+            packedVsSoloMaxDiff: rawSuite.packedVsSoloMaxDiff ?? 0,
+            matformer640Vs1280Cosine: rawSuite.matformer640Vs1280Cosine ?? 1,
+            single1280: rawSuite.single1280,
+            single640: rawSuite.single640,
+            packed8_1280: rawSuite.packed8_1280,
+            packed8_640: rawSuite.packed8_640
+          },
+          completedAt: new Date().toISOString()
+        }
+        return { receipt, status: updatedStatus }
+      }
+
       const probeParams = {
         text: ZEALOT_MAX_SPEED_PAYLOAD,
         preset: "safe_git_test",

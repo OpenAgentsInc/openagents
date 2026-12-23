@@ -454,7 +454,7 @@ typedef struct {
     const int8_t *W_i8;
     const float  *w_sc;
     float        *Y;
-    int           T, N, K, add_res, n_tiles;
+    int           T, N, K, K_stride, add_res, n_tiles;
 } ZgGemmCtx;
 
 #if defined(__clang__)
@@ -465,7 +465,7 @@ static void zg_gemm_worker(int wid, int workers, void *vctx) {
     const int8_t *X_i8 = c->X_i8, *W_i8 = c->W_i8;
     const float *x_sc = c->x_sc, *w_sc = c->w_sc;
     float *Y = c->Y;
-    const int T = c->T, N = c->N, K = c->K, add_res = c->add_res;
+    const int T = c->T, N = c->N, K = c->K, K_stride = c->K_stride, add_res = c->add_res;
     int nt0 = (wid * c->n_tiles) / workers;
     int nt1 = ((wid + 1) * c->n_tiles) / workers;
     int n_beg = nt0 * 64;
@@ -475,10 +475,10 @@ static void zg_gemm_worker(int wid, int workers, void *vctx) {
         int t_end = (tb + 16 < T) ? (tb + 16) : T;
         for (int n = n_beg; n < n_lim; n += 4) {
             if (n + 4 <= n_lim) {
-                const int8_t *w0 = W_i8 + (size_t)(n + 0) * K;
-                const int8_t *w1 = W_i8 + (size_t)(n + 1) * K;
-                const int8_t *w2 = W_i8 + (size_t)(n + 2) * K;
-                const int8_t *w3 = W_i8 + (size_t)(n + 3) * K;
+                const int8_t *w0 = W_i8 + (size_t)(n + 0) * K_stride;
+                const int8_t *w1 = W_i8 + (size_t)(n + 1) * K_stride;
+                const int8_t *w2 = W_i8 + (size_t)(n + 2) * K_stride;
+                const int8_t *w3 = W_i8 + (size_t)(n + 3) * K_stride;
 #if defined(__ARM_FEATURE_DOTPROD)
                 float32x4_t ws = vld1q_f32(w_sc + n);
                 int t0 = tb;
@@ -571,7 +571,7 @@ static void zg_gemm_worker(int wid, int workers, void *vctx) {
             } else {
                 for (int t = tb; t < t_end; t++) {
                     for (int nn = n; nn < n_lim; nn++) {
-                        int32_t d = zg_dot_i8_row(X_i8 + (size_t)t * K, W_i8 + (size_t)nn * K, K);
+                        int32_t d = zg_dot_i8_row(X_i8 + (size_t)t * K, W_i8 + (size_t)nn * K_stride, K);
                         float val = (float)d * (x_sc[t] * w_sc[nn]);
                         size_t idx = (size_t)t * N + nn;
                         Y[idx] = add_res ? (Y[idx] + val) : val;
@@ -582,14 +582,14 @@ static void zg_gemm_worker(int wid, int workers, void *vctx) {
     }
 }
 
-static void zg_cpu_gemm_i8(
+static void zg_cpu_gemm_i8_strided(
     const int8_t *X_i8, const float *x_sc,
     const int8_t *W_i8, const float *w_sc,
-    float *Y, int T, int N, int K, int add_res
+    float *Y, int T, int N, int K, int K_stride, int add_res
 ) {
     if (N <= 16) {
         for (int n = 0; n < N; n++) {
-            const int8_t *wr = W_i8 + (size_t)n * K;
+            const int8_t *wr = W_i8 + (size_t)n * K_stride;
             float ws = w_sc[n];
             for (int t = 0; t < T; t++) {
                 float val = (float)zg_dot_i8_row(X_i8 + (size_t)t * K, wr, K) * (x_sc[t] * ws);
@@ -601,8 +601,16 @@ static void zg_cpu_gemm_i8(
     }
     int n_tiles = (N + 63) / 64;
     int workers = (T >= 32) ? ((n_tiles < 4) ? n_tiles : 4) : 1;
-    ZgGemmCtx ctx = {X_i8, x_sc, W_i8, w_sc, Y, T, N, K, add_res, n_tiles};
+    ZgGemmCtx ctx = {X_i8, x_sc, W_i8, w_sc, Y, T, N, K, K_stride, add_res, n_tiles};
     zg_parallel_run(workers, zg_gemm_worker, &ctx);
+}
+
+static void zg_cpu_gemm_i8(
+    const int8_t *X_i8, const float *x_sc,
+    const int8_t *W_i8, const float *w_sc,
+    float *Y, int T, int N, int K, int add_res
+) {
+    zg_cpu_gemm_i8_strided(X_i8, x_sc, W_i8, w_sc, Y, T, N, K, K, add_res);
 }
 
 static void zg_rmsnorm_quant_row_i8(
@@ -817,13 +825,14 @@ static void zg_attn_worker(int wid, int workers, void *vctx) {
     }
 }
 
-static int zg_cpu_forward(
+static int zg_cpu_forward_ex(
     const ZgMobileModel *m,
     const int32_t *toks, const int32_t *docs, const int32_t *cnds, const int32_t *pos,
-    int T, int state_len, float *out_logits
+    int T, int state_len, int ffn_dim, float *out_logits
 ) {
     if (T < 1 || T > ZG_MAX_SEQ) return -1;
-    const int D = 768, KV = 128, F = 1280;
+    const int D = 768, KV = 128;
+    const int F = (ffn_dim == 640) ? 640 : 1280;
     float  *x      = (float  *)malloc((size_t)T * D * sizeof(float));
     float  *x0_kv  = (float  *)malloc((size_t)T * KV * sizeof(float));
     float  *qkv    = (float  *)malloc((size_t)T * 1024 * sizeof(float));
@@ -906,11 +915,16 @@ static int zg_cpu_forward(
         for (int t = 0; t < T; t++) {
             zg_rmsnorm_quant_row_i8(x + (size_t)t * D, rms_f, m->hdr.eps, D, act_i8 + (size_t)t * D, act_sc + t);
         }
-        zg_cpu_gemm_i8(act_i8, act_sc, lp->wffgu_i8, lp->scales + 1804, ffgu, T, 2560, D, 0);
+        if (F == 640) {
+            zg_cpu_gemm_i8(act_i8, act_sc, lp->wffgu_i8, lp->scales + 1804, ffgu, T, 640, D, 0);
+            zg_cpu_gemm_i8(act_i8, act_sc, lp->wffgu_i8 + 1280ULL * D, lp->scales + 1804 + 1280, ffgu + (size_t)T * 640, T, 640, D, 0);
+        } else {
+            zg_cpu_gemm_i8(act_i8, act_sc, lp->wffgu_i8, lp->scales + 1804, ffgu, T, 2560, D, 0);
+        }
 
         for (int t = 0; t < T; t++) {
-            const float *gr = ffgu + (size_t)t * 2560;
-            const float *ur = gr + F;
+            const float *gr = (F == 640) ? (ffgu + (size_t)t * 640) : (ffgu + (size_t)t * 2560);
+            const float *ur = (F == 640) ? (ffgu + (size_t)T * 640 + (size_t)t * 640) : (gr + 1280);
             float *ar = ff_act + (size_t)t * F;
             for (int i = 0; i < F; i++) {
                 float g = gr[i];
@@ -918,7 +932,7 @@ static int zg_cpu_forward(
             }
             zg_quant_row_i8(ar, F, act_i8 + (size_t)t * F, act_sc + t);
         }
-        zg_cpu_gemm_i8(act_i8, act_sc, lp->wfd_i8, lp->scales + 4364, x, T, D, F, 1);
+        zg_cpu_gemm_i8_strided(act_i8, act_sc, lp->wfd_i8, lp->scales + 4364, x, T, D, F, 1280, 1);
     }
 
     for (int t = 0; t < T; t++) {
@@ -947,14 +961,16 @@ static int zg_cpu_forward(
    4. Lifecycle, #authority Admission, & iOS Background Metal Drain (0xdead10cc)
    ============================================================================ */
 
-static int zg_forward_dispatch(
+static int zg_forward_dispatch_ex(
     ZgMobileModel *m,
     int requested_mode,
+    int ffn_dim,
     const int32_t *toks, const int32_t *docs, const int32_t *cnds, const int32_t *pos,
     int T, int state_len, float *out_logits, double *out_gpu_ms, int *out_used_metal
 ) {
     if (out_gpu_ms) *out_gpu_ms = 0.0;
     if (out_used_metal) *out_used_metal = 0;
+    int fd = (ffn_dim == 640) ? 640 : 1280;
 
     pthread_mutex_lock(&g_state_mu);
     int mode = (requested_mode >= 0 && requested_mode <= 2) ? requested_mode : g_preferred_backend;
@@ -974,7 +990,7 @@ static int zg_forward_dispatch(
         char merr[256] = {0};
         double gms = 0.0;
         pthread_mutex_lock(&g_metal_mu);
-        int mrc = pmc_zg_metal_forward(m->metal, toks, docs, cnds, pos, T, state_len, out_logits, &gms, merr, sizeof(merr));
+        int mrc = pmc_zg_metal_forward_ex(m->metal, toks, docs, cnds, pos, T, state_len, fd, out_logits, &gms, merr, sizeof(merr));
         pthread_mutex_unlock(&g_metal_mu);
 
         pthread_mutex_lock(&g_state_mu);
@@ -996,7 +1012,16 @@ static int zg_forward_dispatch(
     (void)sel;
     pthread_mutex_unlock(&g_state_mu);
 #endif
-    return zg_cpu_forward(m, toks, docs, cnds, pos, T, state_len, out_logits);
+    return zg_cpu_forward_ex(m, toks, docs, cnds, pos, T, state_len, fd, out_logits);
+}
+
+static int zg_forward_dispatch(
+    ZgMobileModel *m,
+    int requested_mode,
+    const int32_t *toks, const int32_t *docs, const int32_t *cnds, const int32_t *pos,
+    int T, int state_len, float *out_logits, double *out_gpu_ms, int *out_used_metal
+) {
+    return zg_forward_dispatch_ex(m, requested_mode, 1280, toks, docs, cnds, pos, T, state_len, out_logits, out_gpu_ms, out_used_metal);
 }
 
 static int zg_load_model_internal(
@@ -2364,6 +2389,144 @@ static int zg_eval_multihead(
     return 0;
 }
 
+typedef struct {
+    int runs;
+    int pack_batch;
+    int ffn_dim;
+    int tokens_per_query;
+    int tokens_per_pass;
+    int used_metal;
+    double elapsed_wall_ms;
+    double total_gpu_ms;
+    double p50_ms;
+    double p99_ms;
+    double min_ms;
+    double queries_per_sec_kernel;
+    double queries_per_sec_sustained;
+    double tokens_per_sec;
+    double lines_per_sec;
+} ZgMobSpeedModeRes;
+
+static int zg_mob_cmp_dbl_spd(const void *a, const void *b) {
+    double da = *(const double *)a, db = *(const double *)b;
+    return (da < db) ? -1 : (da > db ? 1 : 0);
+}
+
+static void zg_mob_build_packed_tokens(
+    const ZgMobileModel *m, const char *txt, size_t len, int pack_batch,
+    int32_t *out_tok, int32_t *out_doc, int32_t *out_cnd, int32_t *out_pos,
+    int *out_single_t, int *out_total_t
+) {
+    int32_t one_tok[512], one_pos[512];
+    int n_one = 0;
+    one_tok[n_one] = 32736; one_pos[n_one] = n_one; n_one++;
+    one_tok[n_one] = 32753; one_pos[n_one] = n_one; n_one++;
+    one_tok[n_one] = 32740; one_pos[n_one] = n_one; n_one++;
+    const char *goal_s = "fix socket drain fiber race and verify vitest";
+    int ng = zg_bpe_encode_spans(m, goal_s, strlen(goal_s), one_tok + n_one, NULL, NULL, 48);
+    if (ng > 0) { for (int i = 0; i < ng; i++) one_pos[n_one + i] = n_one + i; n_one += ng; }
+    one_tok[n_one] = 32741; one_pos[n_one] = n_one; n_one++;
+    one_tok[n_one] = (int32_t)(unsigned char)'1'; one_pos[n_one] = n_one; n_one++;
+    one_tok[n_one] = 32749; one_pos[n_one] = n_one; n_one++;
+    const char *file_s = "apps/psionic-code/src/systemone/router.ts";
+    int nf = zg_bpe_encode_spans(m, file_s, strlen(file_s), one_tok + n_one, NULL, NULL, 48);
+    if (nf > 0) { for (int i = 0; i < nf; i++) one_pos[n_one + i] = n_one + i; n_one += nf; }
+    one_tok[n_one] = 32745; one_pos[n_one] = n_one; n_one++;
+    int nt = zg_bpe_encode_spans(m, txt, len, one_tok + n_one, NULL, NULL, 360);
+    if (nt > 0) { for (int i = 0; i < nt; i++) one_pos[n_one + i] = n_one + i; n_one += nt; }
+    one_tok[n_one] = 32746; one_pos[n_one] = n_one; n_one++;
+    one_tok[n_one] = (int32_t)(unsigned char)'0'; one_pos[n_one] = n_one; n_one++;
+
+    if (pack_batch < 1) pack_batch = 1;
+    if (pack_batch * n_one > ZG_MAX_SEQ) pack_batch = ZG_MAX_SEQ / n_one;
+    if (pack_batch < 1) pack_batch = 1;
+    int tot = 0;
+    for (int b = 0; b < pack_batch; b++) {
+        for (int i = 0; i < n_one; i++) {
+            out_tok[tot] = one_tok[i];
+            out_doc[tot] = b + 1;
+            out_cnd[tot] = 0;
+            out_pos[tot] = one_pos[i];
+            tot++;
+        }
+    }
+    *out_single_t = n_one;
+    *out_total_t  = tot;
+}
+
+static void zg_mob_run_speed_mode(
+    ZgMobileModel *m, int backend_mode, const char *txt, size_t len,
+    int pack_batch, int ffn_dim, double burst_ms, int max_runs,
+    float *first_logits_out, ZgMobSpeedModeRes *res
+) {
+    memset(res, 0, sizeof(*res));
+    int32_t *tok = (int32_t *)malloc(ZG_MAX_SEQ * sizeof(int32_t));
+    int32_t *doc = (int32_t *)malloc(ZG_MAX_SEQ * sizeof(int32_t));
+    int32_t *cnd = (int32_t *)malloc(ZG_MAX_SEQ * sizeof(int32_t));
+    int32_t *pos = (int32_t *)malloc(ZG_MAX_SEQ * sizeof(int32_t));
+    int single_t = 0, total_t = 0;
+    zg_mob_build_packed_tokens(m, txt, len, pack_batch, tok, doc, cnd, pos, &single_t, &total_t);
+    int eff_batch = (single_t > 0) ? (total_t / single_t) : 1;
+    float *logits = (float *)malloc((size_t)total_t * 26 * sizeof(float));
+
+    int used_m = 0;
+    for (int w = 0; w < 3; w++) {
+        zg_forward_dispatch_ex(m, backend_mode, ffn_dim, tok, doc, cnd, pos, total_t, total_t, logits, NULL, &used_m);
+    }
+    if (first_logits_out) memcpy(first_logits_out, logits, (size_t)single_t * 26 * sizeof(float));
+
+    if (max_runs > 512) max_runs = 512;
+    if (max_runs < 8) max_runs = 8;
+    double lats[512];
+    int n = 0;
+    double total_gpu = 0.0;
+    double t0 = zg_now_ms();
+    while (n < max_runs && (n < 8 || (zg_now_ms() - t0) < burst_ms)) {
+        double gms = 0.0;
+        double s0 = zg_now_ms();
+        zg_forward_dispatch_ex(m, backend_mode, ffn_dim, tok, doc, cnd, pos, total_t, total_t, logits, &gms, &used_m);
+        double wms = zg_now_ms() - s0;
+        double k = (gms > 0.0) ? gms : wms;
+        lats[n++] = k;
+        total_gpu += k;
+    }
+    double wall_ms = zg_now_ms() - t0;
+    if (wall_ms < 0.01) wall_ms = 0.01;
+    if (total_gpu < 0.01) total_gpu = wall_ms;
+    qsort(lats, (size_t)n, sizeof(double), zg_mob_cmp_dbl_spd);
+
+    double total_queries = (double)n * (double)eff_batch;
+    res->runs = n;
+    res->pack_batch = eff_batch;
+    res->ffn_dim = ffn_dim;
+    res->tokens_per_query = single_t;
+    res->tokens_per_pass = total_t;
+    res->used_metal = used_m;
+    res->elapsed_wall_ms = wall_ms;
+    res->total_gpu_ms = total_gpu;
+    res->min_ms = lats[0];
+    res->p50_ms = lats[n / 2];
+    res->p99_ms = lats[(int)((n - 1) * 0.99)];
+    res->queries_per_sec_kernel = (total_queries * 1000.0) / total_gpu;
+    res->queries_per_sec_sustained = (total_queries * 1000.0) / wall_ms;
+    res->tokens_per_sec = ((double)n * (double)total_t * 1000.0) / total_gpu;
+    res->lines_per_sec = res->queries_per_sec_kernel * 8.0;
+
+    free(tok); free(doc); free(cnd); free(pos); free(logits);
+}
+
+static void zg_mob_format_speed_mode_json(StrBuf *sb, const ZgMobSpeedModeRes *r) {
+    sb_addf(sb,
+        "{\"runs\":%d,\"packBatch\":%d,\"ffnDim\":%d,\"tokensPerQuery\":%d,\"tokensPerPass\":%d,"
+        "\"elapsedWallMs\":%.2f,\"totalKernelMs\":%.2f,\"p50Ms\":%.3f,\"p99Ms\":%.3f,\"minMs\":%.3f,"
+        "\"kernelInferencesPerSec\":%.1f,\"sustainedInferencesPerSec\":%.1f,"
+        "\"tokensPerSec\":%.1f,\"linesPerSec\":%.1f}",
+        r->runs, r->pack_batch, r->ffn_dim, r->tokens_per_query, r->tokens_per_pass,
+        r->elapsed_wall_ms, r->total_gpu_ms, r->p50_ms, r->p99_ms, r->min_ms,
+        r->queries_per_sec_kernel, r->queries_per_sec_sustained,
+        r->tokens_per_sec, r->lines_per_sec);
+}
+
 int pmc_zealot_probe_json(
     const char *req_json,
     size_t req_len,
@@ -2415,6 +2578,72 @@ int pmc_zealot_probe_json(
     if (strcmp(back_ovr, "metal") == 0) backend_mode = PMC_ZEALOT_BACKEND_METAL;
     else if (strcmp(back_ovr, "neon") == 0) backend_mode = PMC_ZEALOT_BACKEND_NEON;
     else if (strcmp(back_ovr, "auto") == 0) backend_mode = PMC_ZEALOT_BACKEND_AUTO;
+
+    /* Native 4-mode Max Speed Suite (zero WKWebView bridge overhead per run!):
+       benchmarks single1280, MatFormer single640, packed8_1280, and packed8_640 natively on Metal/NEON! */
+    char mode_buf[32] = {0};
+    const char *mv = j_find_key(jb, je, "mode");
+    if (mv && *mv == '"') j_unescape_str(mv, je, mode_buf, sizeof(mode_buf), NULL);
+    if (strcmp(mode_buf, "max_speed_suite") == 0) {
+        double burst_ms = 600.0;
+        const char *bmv = j_find_key(jb, je, "burstMs");
+        if (bmv) burst_ms = atof(bmv);
+        if (burst_ms < 150.0) burst_ms = 600.0;
+        if (burst_ms > 4000.0) burst_ms = 4000.0;
+        const char *src_t = (raw_n > 0) ? raw_txt : "pnpm --dir apps/psionic-code test:local -> PASS 28/28 exit=0";
+        size_t src_len = (raw_n > 0) ? (size_t)raw_n : strlen(src_t);
+
+        float *z_solo_1280 = (float *)malloc(512 * 26 * sizeof(float));
+        float *z_pack_1280 = (float *)malloc(512 * 26 * sizeof(float));
+        float *z_solo_640  = (float *)malloc(512 * 26 * sizeof(float));
+        ZgMobSpeedModeRes r_s1280, r_s640, r_p1280, r_p640;
+        zg_mob_run_speed_mode(m, backend_mode, src_t, src_len, 1, 1280, burst_ms, 512, z_solo_1280, &r_s1280);
+        zg_mob_run_speed_mode(m, backend_mode, src_t, src_len, 1,  640, burst_ms, 512, z_solo_640,  &r_s640);
+        zg_mob_run_speed_mode(m, backend_mode, src_t, src_len, 8, 1280, burst_ms, 512, z_pack_1280, &r_p1280);
+        zg_mob_run_speed_mode(m, backend_mode, src_t, src_len, 8,  640, burst_ms, 512, NULL,        &r_p640);
+
+        int nt = r_s1280.tokens_per_query;
+        double pack_max_diff = 0.0;
+        double dot = 0.0, na = 0.0, nb = 0.0;
+        for (int i = 0; i < nt * 26; i++) {
+            double d = fabs((double)z_solo_1280[i] - (double)z_pack_1280[i]);
+            if (d > pack_max_diff) pack_max_diff = d;
+            double a = z_solo_1280[i], b = z_solo_640[i];
+            dot += a * b; na += a * a; nb += b * b;
+        }
+        double m640_cos = dot / (sqrt(na * nb) + 1e-12);
+        free(z_solo_1280); free(z_pack_1280); free(z_solo_640);
+
+        const char *bk_id = r_s1280.used_metal ? "metal-w8a8" : "neon-q8";
+#if defined(PSIONIC_ZEALOT_METAL)
+        const char *dev_s = (r_s1280.used_metal && m->metal) ? pmc_zg_metal_device_name(m->metal) : m->cpu_device_name;
+#else
+        const char *dev_s = m->cpu_device_name;
+#endif
+        StrBuf msb = {0};
+        sb_addf(&msb, "{\"mode\":\"max_speed_suite\",\"backend\":\"%s\",\"deviceName\":", bk_id);
+        sb_add_jstr(&msb, dev_s, strlen(dev_s));
+        sb_addf(&msb, ",\"packedVsSoloMaxDiff\":%.6f,\"matformer640Vs1280Cosine\":%.6f,\"single1280\":",
+                pack_max_diff, m640_cos);
+        zg_mob_format_speed_mode_json(&msb, &r_s1280);
+        sb_append(&msb, ",\"single640\":", 13);
+        zg_mob_format_speed_mode_json(&msb, &r_s640);
+        sb_append(&msb, ",\"packed8_1280\":", 16);
+        zg_mob_format_speed_mode_json(&msb, &r_p1280);
+        sb_append(&msb, ",\"packed8_640\":", 15);
+        zg_mob_format_speed_mode_json(&msb, &r_p640);
+        sb_append(&msb, "}", 1);
+
+        pthread_mutex_lock(&g_state_mu);
+        g_active_calls--;
+        if (g_active_calls == 0) pthread_cond_broadcast(&g_calls_cv);
+        pthread_mutex_unlock(&g_state_mu);
+
+        free(raw_txt);
+        *out_json = msb.data;
+        if (out_len) *out_len = msb.len;
+        return 0;
+    }
 
     /* Parse optional candidateOptions array */
     char (*cand_storage)[256] = (char (*)[256])calloc(ZG_MAX_OPTS, sizeof(*cand_storage));

@@ -1468,15 +1468,27 @@
         enableExportIfReady();
         $("max-speed-section").style.display = "flex";
         $("max-speed-backend").textContent = res.backend || "unknown";
+        const s = res.suite;
+        const peak = s ? s.packed8_640 : res;
         $("max-speed-metrics").innerHTML = `
-          <div class="metric"><span class="metric-label">Kernel /s</span><span class="metric-val mono">${fmtRate(res.kernelInferencesPerSec)}</span></div>
-          <div class="metric"><span class="metric-label">Sustained /s</span><span class="metric-val mono">${fmtRate(res.sustainedInferencesPerSec)}</span></div>
-          <div class="metric"><span class="metric-label">Tokens /s</span><span class="metric-val mono">${fmtRate(res.tokensPerSec)}</span></div>
-          <div class="metric"><span class="metric-label">Lines /s</span><span class="metric-val mono">${fmtRate(res.linesPerSec)}</span></div>
-          <div class="metric"><span class="metric-label">Latency</span><span class="metric-val mono">${res.p50Ms.toFixed(2)} / ${res.p99Ms.toFixed(2)} ms</span></div>
+          <div class="metric"><span class="metric-label">Peak /s</span><span class="metric-val mono">${fmtRate(peak.kernelInferencesPerSec)}</span></div>
+          <div class="metric"><span class="metric-label">Single /s</span><span class="metric-val mono">${fmtRate(res.kernelInferencesPerSec)}</span></div>
+          <div class="metric"><span class="metric-label">Peak tok/s</span><span class="metric-val mono">${fmtRate(peak.tokensPerSec)}</span></div>
+          <div class="metric"><span class="metric-label">Lines /s</span><span class="metric-val mono">${fmtRate(peak.linesPerSec)}</span></div>
+          <div class="metric"><span class="metric-label">Single p50</span><span class="metric-val mono">${res.p50Ms.toFixed(2)} ms</span></div>
+          <div class="metric"><span class="metric-label">m640 p50</span><span class="metric-val mono">${s ? s.single640.p50Ms.toFixed(2) + " ms" : res.p99Ms.toFixed(2) + " ms"}</span></div>
+          ${s ? `
+          <div class="metric"><span class="metric-label">Packed 8× 1280</span><span class="metric-val mono">${fmtRate(s.packed8_1280.kernelInferencesPerSec)} (${s.packed8_1280.p50Ms.toFixed(2)} ms)</span></div>
+          <div class="metric"><span class="metric-label">Packed 8× 640</span><span class="metric-val mono">${fmtRate(s.packed8_640.kernelInferencesPerSec)} (${s.packed8_640.p50Ms.toFixed(2)} ms)</span></div>
+          <div class="metric"><span class="metric-label">m640 cosine</span><span class="metric-val mono">${s.matformer640Vs1280Cosine.toFixed(4)}</span></div>
+          <div class="metric"><span class="metric-label">Pack diff</span><span class="metric-val mono">${s.packedVsSoloMaxDiff.toFixed(4)}</span></div>
+          ` : `
           <div class="metric"><span class="metric-label">Runs</span><span class="metric-val mono">${res.runs} in ${(res.elapsedWallMs / 1000).toFixed(2)}s</span></div>
+          `}
         `;
-        $("bench-status").textContent = `Max speed ${fmtRate(res.kernelInferencesPerSec)} (${res.runs} runs)`;
+        $("bench-status").textContent = s
+          ? `Max speed ${fmtRate(s.packed8_640.kernelInferencesPerSec)} packed · ${fmtRate(res.kernelInferencesPerSec)} single`
+          : `Max speed ${fmtRate(res.kernelInferencesPerSec)} (${res.runs} runs)`;
         toast("Max speed complete");
       } catch (err) {
         $("bench-status").textContent = err.message;

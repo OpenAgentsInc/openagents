@@ -504,6 +504,9 @@ export interface MobileBridgeRpcParams {
   readonly candidateOptions?: ReadonlyArray<string> | undefined
   readonly runLeakDrill?: boolean | undefined
   readonly leakDrillOnly?: boolean | undefined
+  readonly mode?: string | undefined
+  readonly burstMs?: number | undefined
+  readonly ffnDim?: number | undefined
 }
 
 export interface MobileBridgeRpcResult {

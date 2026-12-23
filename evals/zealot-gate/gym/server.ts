@@ -1012,6 +1012,32 @@ export const MAX_SPEED_BURST_MS = 2_000
 export const MAX_SPEED_MIN_RUNS = 8
 export const MAX_SPEED_MAX_RUNS = 400
 
+export interface ZealotMaxSpeedMode {
+  readonly runs: number
+  readonly packBatch: number
+  readonly ffnDim: number
+  readonly tokensPerQuery: number
+  readonly tokensPerPass: number
+  readonly elapsedWallMs: number
+  readonly totalKernelMs: number
+  readonly p50Ms: number
+  readonly p99Ms: number
+  readonly minMs: number
+  readonly kernelInferencesPerSec: number
+  readonly sustainedInferencesPerSec: number
+  readonly tokensPerSec: number
+  readonly linesPerSec: number
+}
+
+export interface ZealotMaxSpeedSuite {
+  readonly packedVsSoloMaxDiff: number
+  readonly matformer640Vs1280Cosine: number
+  readonly single1280: ZealotMaxSpeedMode
+  readonly single640: ZealotMaxSpeedMode
+  readonly packed8_1280: ZealotMaxSpeedMode
+  readonly packed8_640: ZealotMaxSpeedMode
+}
+
 export interface ZealotMaxSpeedReceipt {
   readonly runs: number
   readonly elapsedWallMs: number
@@ -1026,6 +1052,7 @@ export interface ZealotMaxSpeedReceipt {
   readonly minMs: number
   readonly backend: string
   readonly deviceName?: string | undefined
+  readonly suite?: ZealotMaxSpeedSuite | undefined
   readonly completedAt: string
 }
 
@@ -1694,6 +1721,55 @@ class ZealotDaemonController {
     this.busy = true
     try {
       await this.ensureLoaded()
+      try {
+        const nativeRes = await this.postDaemonJson<{
+          backend?: string
+          deviceName?: string
+          packedVsSoloMaxDiff?: number
+          matformer640Vs1280Cosine?: number
+          single1280?: ZealotMaxSpeedMode
+          single640?: ZealotMaxSpeedMode
+          packed8_1280?: ZealotMaxSpeedMode
+          packed8_640?: ZealotMaxSpeedMode
+        }>("/v1/zealot/max-speed", {
+          text: MAX_SPEED_PAYLOAD,
+          burst_ms: 500
+        })
+        if (
+          nativeRes.single1280 &&
+          nativeRes.single640 &&
+          nativeRes.packed8_1280 &&
+          nativeRes.packed8_640
+        ) {
+          const s = nativeRes.single1280
+          return {
+            runs: s.runs,
+            elapsedWallMs: s.elapsedWallMs,
+            totalKernelMs: s.totalKernelMs,
+            inputTokensPerRun: s.tokensPerQuery,
+            kernelInferencesPerSec: s.kernelInferencesPerSec,
+            sustainedInferencesPerSec: s.sustainedInferencesPerSec,
+            tokensPerSec: s.tokensPerSec,
+            linesPerSec: s.linesPerSec,
+            p50Ms: s.p50Ms,
+            p99Ms: s.p99Ms,
+            minMs: s.minMs,
+            backend: nativeRes.backend ?? this.activeBackend ?? "unknown",
+            deviceName: nativeRes.deviceName ?? this.deviceName,
+            suite: {
+              packedVsSoloMaxDiff: nativeRes.packedVsSoloMaxDiff ?? 0,
+              matformer640Vs1280Cosine: nativeRes.matformer640Vs1280Cosine ?? 1,
+              single1280: nativeRes.single1280,
+              single640: nativeRes.single640,
+              packed8_1280: nativeRes.packed8_1280,
+              packed8_640: nativeRes.packed8_640
+            },
+            completedAt: new Date().toISOString()
+          }
+        }
+      } catch {
+        // Fallback to HTTP probe loop on older daemon binaries
+      }
       const payload = { text: MAX_SPEED_PAYLOAD, layer1_hard_block: false }
       const warmup = await this.postDaemonJson<{
         latency_ms: number

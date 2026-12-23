@@ -60,6 +60,32 @@ export const ZEALOT_MAX_SPEED_BURST_MS = 2_000
 export const ZEALOT_MAX_SPEED_MIN_RUNS = 8
 export const ZEALOT_MAX_SPEED_MAX_RUNS = 256
 
+export interface MobileZealotMaxSpeedMode {
+  readonly runs: number
+  readonly packBatch: number
+  readonly ffnDim: number
+  readonly tokensPerQuery: number
+  readonly tokensPerPass: number
+  readonly elapsedWallMs: number
+  readonly totalKernelMs: number
+  readonly p50Ms: number
+  readonly p99Ms: number
+  readonly minMs: number
+  readonly kernelInferencesPerSec: number
+  readonly sustainedInferencesPerSec: number
+  readonly tokensPerSec: number
+  readonly linesPerSec: number
+}
+
+export interface MobileZealotMaxSpeedSuite {
+  readonly packedVsSoloMaxDiff: number
+  readonly matformer640Vs1280Cosine: number
+  readonly single1280: MobileZealotMaxSpeedMode
+  readonly single640: MobileZealotMaxSpeedMode
+  readonly packed8_1280: MobileZealotMaxSpeedMode
+  readonly packed8_640: MobileZealotMaxSpeedMode
+}
+
 export interface MobileZealotMaxSpeedReceipt {
   readonly runs: number
   readonly elapsedWallMs: number
@@ -73,6 +99,8 @@ export interface MobileZealotMaxSpeedReceipt {
   readonly p99Ms: number
   readonly minMs: number
   readonly backend: string
+  readonly deviceName?: string | undefined
+  readonly suite?: MobileZealotMaxSpeedSuite | undefined
   readonly completedAt: string
 }
 
@@ -1741,7 +1769,44 @@ function renderBenchSubView<Msg>(h: Html.H<Msg>, props: RenderZealotGymProps<Msg
                       .children(
                         `${maxSpeed.runs} in ${(maxSpeed.elapsedWallMs / 1000).toFixed(2)}s`
                       )
-                  })
+                  }),
+                  ...(maxSpeed.suite
+                    ? [
+                        Row(h, {
+                          key: "ms-m640",
+                          size: "settings",
+                          label: "MatFormer 640",
+                          control: h.code
+                            .class("pm-zealot-mono-meta")
+                            .attrs({ "data-testid": "zealot-max-speed-m640" })
+                            .children(
+                              `${formatRatePerSec(maxSpeed.suite.single640.kernelInferencesPerSec)} · ${maxSpeed.suite.single640.p50Ms.toFixed(2)}ms`
+                            )
+                        }),
+                        Row(h, {
+                          key: "ms-pack8",
+                          size: "settings",
+                          label: "Packed 8×",
+                          control: h.code
+                            .class("pm-zealot-mono-meta")
+                            .attrs({ "data-testid": "zealot-max-speed-pack8" })
+                            .children(
+                              `${formatRatePerSec(maxSpeed.suite.packed8_1280.kernelInferencesPerSec)} · ${formatRatePerSec(maxSpeed.suite.packed8_1280.tokensPerSec)}`
+                            )
+                        }),
+                        Row(h, {
+                          key: "ms-pack8-640",
+                          size: "settings",
+                          label: "Packed 8× 640",
+                          control: h.code
+                            .class("pm-zealot-mono-meta")
+                            .attrs({ "data-testid": "zealot-max-speed-pack8-640" })
+                            .children(
+                              `${formatRatePerSec(maxSpeed.suite.packed8_640.kernelInferencesPerSec)} · ${formatRatePerSec(maxSpeed.suite.packed8_640.tokensPerSec)}`
+                            )
+                        })
+                      ]
+                    : [])
                 ]
               })
             ]

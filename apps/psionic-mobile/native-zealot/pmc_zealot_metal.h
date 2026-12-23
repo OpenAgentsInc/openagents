@@ -46,6 +46,21 @@ int pmc_zg_metal_bind_zq8(
     size_t errcap
 );
 
+int pmc_zg_metal_forward_ex(
+    PmcZgMetalEngine *eng,
+    const int32_t *token_ids,
+    const int32_t *doc_ids,
+    const int32_t *cand_ids,
+    const int32_t *rope_pos,
+    int n_tokens,
+    int state_len,
+    int ffn_dim,
+    float *out_logits,
+    double *out_gpu_ms,
+    char *err,
+    size_t errcap
+);
+
 int pmc_zg_metal_forward(
     PmcZgMetalEngine *eng,
     const int32_t *token_ids,
