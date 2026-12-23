@@ -71,15 +71,17 @@ import {
 import {
   extractLocalhostPreviewTargets,
   mintAndOpenSessionPreview,
+  type PreviewRuntimeErrorEntry,
+  renderPreviewErrorBar,
   renderPreviewTriggerBar
 } from "./previewTrigger.ts"
 import {
   type ApprovalCardKind,
+  buildPlanMarkdownDownloadMeta,
   buildQuestionAnswersPayload,
   copyCodeBlockFromClickTargetSync,
   engineFileDiffToUnifiedPatch,
   extractMobileFileDiffFromEvent,
-  formatApprovalRawArgs,
   formatToolHeaderMuted,
   mendStreamingMarkdown,
   type MobileFileDiff,
@@ -87,10 +89,79 @@ import {
   parsePlanApprovalMarkdown,
   parseQuestionApprovalSpec,
   previewApprovalFileDiff,
+  renderPermissionArgsScrollbox,
+  renderPlanCardActions,
+  renderQuestionCardHeader,
   resolveApprovalCardKind,
   resolveToolOutputLanguage,
   toggleQuestionSelection
 } from "./workbenchHelpers.ts"
+import {
+  cancelDiffReviewDraft,
+  clearDiffReviewComments,
+  countHiddenTestFiles,
+  createDiffReviewDraftState,
+  deleteDiffReviewComment,
+  type DiffReviewDraftState,
+  editDiffReviewComment,
+  filterDiffFilesByTests,
+  renderChangesToolbar,
+  renderDiffReviewChips,
+  renderInlineCommentComposer,
+  saveDiffReviewComment,
+  selectDiffReviewLine,
+  serializeDiffReviewForPrompt,
+  stepFileJumpIndex,
+  toDiffLineComments,
+  updateDiffReviewDraftText
+} from "./diffReviewComments.ts"
+import {
+  groupToolCallsIntoBatches,
+  isToolBatchExpanded,
+  renderToolCallBatch,
+  toggleToolBatchExpanded
+} from "./toolBatching.ts"
+import {
+  renderMobileComposerBar
+} from "./composerBar.ts"
+import {
+  getSwipeTriageActions,
+  type InboxSearchHit,
+  type InboxTriageState,
+  isUndoBannerVisible,
+  partitionInboxShelves,
+  renderArchivedBulkBar,
+  renderInboxSearchBar,
+  renderInboxShelfHeader,
+  renderSwipeableInboxRow,
+  renderUndoTriageBanner,
+  toggleArchivedSelection,
+  type UndoTriageState
+} from "./inboxShelves.ts"
+import {
+  applyVtChunk,
+  clampPtyFontPx,
+  createVtScreenBuffer,
+  PTY_DEFAULT_FONT_PX,
+  renderTerminalVtSheet,
+  type VtTabViewModel
+} from "./terminalVtSheet.ts"
+import {
+  type MobileGitPrView,
+  renderGitWritebackPanel
+} from "./gitWritebackPanel.ts"
+import {
+  renderQueuedFollowUpsStrip,
+  renderSubagentInspectorDrawer,
+  renderSubagentStatusBar,
+  type SubagentTaskSummary
+} from "./subagentsAndQueue.ts"
+import {
+  type HostResourcesView,
+  renderHostHealthPanel,
+  renderHostPressureWarningPill,
+  type ScheduledTaskItemView
+} from "./hostHealthPanel.ts"
 import {
   appendCatalogDeltaEvents,
   type CatalogContinuationMode,
@@ -290,7 +361,49 @@ export const MobileModel = Schema.Struct({
   voiceSheetOpen: Schema.Boolean,
   voiceState: Schema.Unknown,
   clientMcpPrompt: Schema.optional(Schema.Unknown),
-  clientMcpBusy: Schema.Boolean
+  clientMcpBusy: Schema.Boolean,
+  // #15060 Inline diff review
+  diffReview: Schema.optional(Schema.Unknown),
+  diffHideTests: Schema.optional(Schema.Boolean),
+  diffFileJumpIndex: Schema.optional(Schema.Number),
+  // #15061 Exploration tool batching
+  toolBatchExpand: Schema.optional(Schema.Unknown),
+  composerDraft: Schema.optional(Schema.String),
+  // #15062 & #15064 Inbox shelves, search, undo triage & archived bulk actions
+  shiftGuard: Schema.optional(Schema.Unknown),
+  inboxSearchQuery: Schema.optional(Schema.String),
+  inboxSearchHits: Schema.optional(Schema.Array(Schema.Unknown)),
+  inboxShowArchived: Schema.optional(Schema.Boolean),
+  selectedArchivedIds: Schema.optional(Schema.Array(Schema.String)),
+  undoTriage: Schema.optional(Schema.Unknown),
+  triageOverrides: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  collapsedShelves: Schema.optional(Schema.Array(Schema.String)),
+  // #15063 New thread draft controls
+  newThreadBaseBranch: Schema.optional(Schema.String),
+  newThreadDraftPrompt: Schema.optional(Schema.String),
+  // #15065 Terminal VT sheet
+  terminalVtOpen: Schema.optional(Schema.Boolean),
+  terminalVtState: Schema.optional(Schema.Unknown),
+  // #15066 Git writeback & fuzzy file filter
+  gitCommitMessage: Schema.optional(Schema.String),
+  gitConfirmDefaultPush: Schema.optional(Schema.Boolean),
+  gitPr: Schema.optional(Schema.Unknown),
+  gitLastError: Schema.optional(Schema.String),
+  filesFuzzyQuery: Schema.optional(Schema.String),
+  fileJumpLineInput: Schema.optional(Schema.String),
+  fileActiveLine: Schema.optional(Schema.Number),
+  // #15067 Subagents & queued follow-ups
+  subagents: Schema.optional(Schema.Array(Schema.Unknown)),
+  subagentDrawerOpen: Schema.optional(Schema.Boolean),
+  queuedExpanded: Schema.optional(Schema.Boolean),
+  // #15068 Host health & scheduled tasks
+  hostResources: Schema.optional(Schema.Unknown),
+  hostScheduledTasks: Schema.optional(Schema.Array(Schema.Unknown)),
+  hostHealthAdvancedOpen: Schema.optional(Schema.Boolean),
+  hostEvictingCaches: Schema.optional(Schema.Boolean),
+  // #15069 Question collapse & preview error bar
+  collapsedQuestionIds: Schema.optional(Schema.Array(Schema.String)),
+  previewErrors: Schema.optional(Schema.Array(Schema.Unknown))
 })
 export type MobileModel = typeof MobileModel.Type
 
@@ -567,6 +680,72 @@ export const MobileMsg = UiSchema.TaggedEnum({
   ConfirmClientMcpRequested: { callId: Schema.String },
   DenyClientMcpRequested: { callId: Schema.String },
   ClientMcpSettled: {},
+  // #15060 Inline diff review
+  SelectDiffLine: { file: Schema.String, side: Schema.Literals(["old", "new"]), line: Schema.Number, extend: Schema.optional(Schema.Boolean) },
+  DiffReviewDraftChanged: { text: Schema.String },
+  SaveDiffReviewCommentRequested: {},
+  CancelDiffReviewDraftRequested: {},
+  EditDiffReviewCommentRequested: { commentId: Schema.String },
+  DeleteDiffReviewCommentRequested: { commentId: Schema.String },
+  ToggleDiffHideTests: {},
+  StepDiffFileJump: { delta: Schema.Number },
+  SendDiffReviewRequested: {},
+  // #15061 Tool batching & 2-row composer
+  ToggleToolBatch: { batchId: Schema.String },
+  ComposerDraftUpdated: { value: Schema.String, cursorOffset: Schema.Number },
+  ComposerMentionTriggered: {},
+  CycleComposerPermissionMode: { nextUi: MobileUiPermissionModeSchema },
+  // #15062 & #15064 Inbox shelves, search, triage & archived bulk actions
+  InboxSearchChanged: { query: Schema.String },
+  ClearInboxSearch: {},
+  ToggleInboxShelf: { shelfId: Schema.String },
+  ToggleInboxShowArchived: {},
+  TriageInboxRow: { rowKey: Schema.String, action: Schema.Literals(["settle", "snooze", "archive", "restore"]) },
+  UndoTriageRequested: {},
+  DismissUndoTriage: {},
+  ToggleArchivedSelection: { rowKey: Schema.String },
+  SelectAllArchivedRequested: {},
+  ClearArchivedSelectionRequested: {},
+  BulkUnarchiveRequested: {},
+  // #15063 New thread draft
+  NewThreadBaseBranchChanged: { branch: Schema.String },
+  NewThreadDraftPromptChanged: { prompt: Schema.String },
+  // #15065 Terminal VT sheet
+  OpenTerminalVtSheet: {},
+  CloseTerminalVtSheet: {},
+  TerminalVtSelectTab: { ptyId: Schema.String },
+  TerminalVtNewTab: {},
+  TerminalVtCloseTab: { ptyId: Schema.String },
+  TerminalVtAdjustFont: { delta: Schema.Number },
+  TerminalVtSpecialKey: { key: Schema.String },
+  TerminalVtSendInput: { text: Schema.String },
+  // #15066 Git writeback & fuzzy file filter
+  GitCommitMessageChanged: { value: Schema.String },
+  GitCommitRequested: {},
+  GitPushRequested: { confirmDefaultBranch: Schema.Boolean },
+  GitPullRequested: {},
+  GitCheckoutBranchRequested: { branch: Schema.String },
+  FilesFuzzyQueryChanged: { query: Schema.String },
+  FileJumpLineInputChanged: { value: Schema.String },
+  FileJumpToLineRequested: {},
+  // #15067 Subagents & queued follow-ups
+  OpenSubagentDrawer: {},
+  CloseSubagentDrawer: {},
+  StopSubagentRequested: { taskId: Schema.String },
+  ToggleQueuedExpanded: {},
+  RemoveQueuedFollowUp: { clientMessageId: Schema.String },
+  ReorderQueuedFollowUps: { orderedIds: Schema.Array(Schema.String) },
+  // #15068 Host health & scheduled tasks
+  EvictHostIdleCachesRequested: {},
+  ToggleHostHealthAdvanced: { open: Schema.Boolean },
+  ToggleScheduledTask: { taskId: Schema.String },
+  RunScheduledTask: { taskId: Schema.String },
+  ApproveScheduledTask: { taskId: Schema.String },
+  // #15069 Question collapse, plan save & preview error bar
+  ToggleQuestionCollapsed: { approvalId: Schema.String },
+  SavePlanMarkdownRequested: { approvalId: Schema.String },
+  SendPreviewErrorToChat: { message: Schema.String, stack: Schema.optional(Schema.String) },
+  DismissPreviewErrorBar: {},
   OperationFailed: { message: Schema.String }
 })
 export type MobileMsg = typeof MobileMsg.Type
@@ -3451,7 +3630,40 @@ export const PsionicMobileApp = Html.component({
       voiceSheetOpen: false,
       voiceState: voiceController.getSnapshot(),
       clientMcpPrompt: undefined,
-      clientMcpBusy: false
+      clientMcpBusy: false,
+      diffReview: createDiffReviewDraftState(),
+      diffHideTests: false,
+      diffFileJumpIndex: 0,
+      toolBatchExpand: {},
+      composerDraft: "",
+      shiftGuard: undefined,
+      inboxSearchQuery: "",
+      inboxSearchHits: [],
+      inboxShowArchived: false,
+      selectedArchivedIds: [],
+      undoTriage: undefined,
+      triageOverrides: {},
+      collapsedShelves: [],
+      newThreadBaseBranch: "main",
+      newThreadDraftPrompt: "",
+      terminalVtOpen: false,
+      terminalVtState: undefined,
+      gitCommitMessage: "",
+      gitConfirmDefaultPush: false,
+      gitPr: undefined,
+      gitLastError: undefined,
+      filesFuzzyQuery: "",
+      fileJumpLineInput: "",
+      fileActiveLine: undefined,
+      subagents: [],
+      subagentDrawerOpen: false,
+      queuedExpanded: false,
+      hostResources: undefined,
+      hostScheduledTasks: [],
+      hostHealthAdvancedOpen: false,
+      hostEvictingCaches: false,
+      collapsedQuestionIds: [],
+      previewErrors: []
     }).run(BootMobileCommand.make())
   },
   subscriptions: ({ model }) => [
@@ -5073,6 +5285,488 @@ export const PsionicMobileApp = Html.component({
         clientMcpBusy: false,
         clientMcpPrompt: clientMcpCoordinator.getActivePrompt()
       }),
+    // #15060 Inline diff review
+    SelectDiffLine: ($, { file, side, line, extend }) => {
+      const cur = ($.model.diffReview as DiffReviewDraftState | undefined) ?? createDiffReviewDraftState()
+      return $.set({
+        ...$.model,
+        diffReview: selectDiffReviewLine(cur, { file, side, line, extend })
+      })
+    },
+    DiffReviewDraftChanged: ($, { text }) => {
+      const cur = ($.model.diffReview as DiffReviewDraftState | undefined) ?? createDiffReviewDraftState()
+      return $.set({
+        ...$.model,
+        diffReview: updateDiffReviewDraftText(cur, text)
+      })
+    },
+    SaveDiffReviewCommentRequested: ($) => {
+      const cur = ($.model.diffReview as DiffReviewDraftState | undefined) ?? createDiffReviewDraftState()
+      const diffs = $.model.sessionDiffs as ReadonlyArray<MobileFileDiff>
+      const targetDiff = cur.selectedRange
+        ? diffs.find((d) => d.file === cur.selectedRange!.file)
+        : undefined
+      const patch = targetDiff ? engineFileDiffToUnifiedPatch(targetDiff) : undefined
+      const patchByFile =
+        targetDiff && patch ? { [targetDiff.file]: patch } : undefined
+      return $.set({
+        ...$.model,
+        diffReview: saveDiffReviewComment(cur, patchByFile ? { patchByFile } : undefined)
+      })
+    },
+    CancelDiffReviewDraftRequested: ($) => {
+      const cur = ($.model.diffReview as DiffReviewDraftState | undefined) ?? createDiffReviewDraftState()
+      return $.set({
+        ...$.model,
+        diffReview: cancelDiffReviewDraft(cur)
+      })
+    },
+    EditDiffReviewCommentRequested: ($, { commentId }) => {
+      const cur = ($.model.diffReview as DiffReviewDraftState | undefined) ?? createDiffReviewDraftState()
+      return $.set({
+        ...$.model,
+        diffReview: editDiffReviewComment(cur, commentId)
+      })
+    },
+    DeleteDiffReviewCommentRequested: ($, { commentId }) => {
+      const cur = ($.model.diffReview as DiffReviewDraftState | undefined) ?? createDiffReviewDraftState()
+      return $.set({
+        ...$.model,
+        diffReview: deleteDiffReviewComment(cur, commentId)
+      })
+    },
+    ToggleDiffHideTests: ($) =>
+      $.set({
+        ...$.model,
+        diffHideTests: !($.model.diffHideTests ?? false),
+        diffFileJumpIndex: 0
+      }),
+    StepDiffFileJump: ($, { delta }) => {
+      const diffs = $.model.sessionDiffs as ReadonlyArray<MobileFileDiff>
+      const visible = filterDiffFilesByTests(diffs, $.model.diffHideTests ?? false)
+      return $.set({
+        ...$.model,
+        diffFileJumpIndex: stepFileJumpIndex(
+          $.model.diffFileJumpIndex ?? 0,
+          delta,
+          visible.length
+        )
+      })
+    },
+    SendDiffReviewRequested: ($) => {
+      const cur = ($.model.diffReview as DiffReviewDraftState | undefined) ?? createDiffReviewDraftState()
+      const serialized = serializeDiffReviewForPrompt(cur.comments)
+      if (!serialized) return $.set($.model)
+      const prevDraft = $.model.composerDraft ?? ""
+      const nextDraft = prevDraft.trim().length > 0 ? `${prevDraft.trimEnd()}\n\n${serialized}` : serialized
+      if (typeof document !== "undefined") {
+        const ta = document.getElementById("pm-composer-input") as HTMLTextAreaElement | null
+        if (ta) ta.value = nextDraft
+      }
+      return $.set({
+        ...$.model,
+        composerDraft: nextDraft,
+        diffReview: clearDiffReviewComments(cur),
+        diffDrawerOpen: false,
+        statusNotice: `Attached ${cur.comments.length} review comment${cur.comments.length === 1 ? "" : "s"}`
+      })
+    },
+    // #15061 Tool batching & 2-row composer
+    ToggleToolBatch: ($, { batchId }) => {
+      const cur = new Map<string, boolean>(
+        Object.entries(($.model.toolBatchExpand as Record<string, boolean> | undefined) ?? {})
+      )
+      const next = toggleToolBatchExpanded(cur, batchId)
+      return $.set({
+        ...$.model,
+        toolBatchExpand: Object.fromEntries(next.entries())
+      })
+    },
+    ComposerDraftUpdated: ($, { value }) => {
+      if (typeof document !== "undefined") {
+        const ta = document.getElementById("pm-composer-input") as HTMLTextAreaElement | null
+        if (ta && ta.value !== value) ta.value = value
+      }
+      return $.set({
+        ...$.model,
+        composerDraft: value
+      })
+    },
+    ComposerMentionTriggered: ($) => {
+      const prev = $.model.composerDraft ?? ""
+      const next = prev.endsWith("@") || prev.length === 0 ? `${prev}@` : `${prev} @`
+      if (typeof document !== "undefined") {
+        const ta = document.getElementById("pm-composer-input") as HTMLTextAreaElement | null
+        if (ta) {
+          ta.value = next
+          ta.focus()
+        }
+      }
+      return $.set({ ...$.model, composerDraft: next })
+    },
+    CycleComposerPermissionMode: ($, { nextUi }) =>
+      $.set({
+        ...$.model,
+        activePermissionMode: nextUi
+      }),
+    // #15062 & #15064 Inbox shelves, search, triage & archived bulk actions
+    InboxSearchChanged: ($, { query }) =>
+      $.set({
+        ...$.model,
+        inboxSearchQuery: query
+      }),
+    ClearInboxSearch: ($) =>
+      $.set({
+        ...$.model,
+        inboxSearchQuery: "",
+        inboxSearchHits: []
+      }),
+    ToggleInboxShelf: ($, { shelfId }) => {
+      const cur = $.model.collapsedShelves ?? []
+      const next = cur.includes(shelfId) ? cur.filter((s) => s !== shelfId) : [...cur, shelfId]
+      return $.set({
+        ...$.model,
+        collapsedShelves: next
+      })
+    },
+    ToggleInboxShowArchived: ($) =>
+      $.set({
+        ...$.model,
+        inboxShowArchived: !($.model.inboxShowArchived ?? false)
+      }),
+    TriageInboxRow: ($, { rowKey, action }) => {
+      const prevOverrides = $.model.triageOverrides ?? {}
+      const prevState = (prevOverrides[rowKey] as InboxTriageState | undefined) ?? "active"
+      const nextState: InboxTriageState =
+        action === "restore"
+          ? "active"
+          : action === "archive"
+            ? "archived"
+            : action === "snooze"
+              ? "snoozed"
+              : "settled"
+      const [hostPart = "", sessionPart = rowKey] = rowKey.split("::")
+      const undo: UndoTriageState = {
+        rowKey,
+        sessionId: sessionPart,
+        hostId: hostPart,
+        title: sessionPart,
+        action,
+        previousTriageState: prevState,
+        previousSnoozedUntilMs: undefined,
+        expiresAtMs: Date.now() + 5_000
+      }
+      return $.set({
+        ...$.model,
+        triageOverrides: { ...prevOverrides, [rowKey]: nextState },
+        undoTriage: undo
+      })
+    },
+    UndoTriageRequested: ($) => {
+      const undo = $.model.undoTriage as UndoTriageState | undefined
+      if (!undo) return $.set($.model)
+      const prevOverrides = $.model.triageOverrides ?? {}
+      return $.set({
+        ...$.model,
+        triageOverrides: { ...prevOverrides, [undo.rowKey]: undo.previousTriageState },
+        undoTriage: undefined
+      })
+    },
+    DismissUndoTriage: ($) =>
+      $.set({
+        ...$.model,
+        undoTriage: undefined
+      }),
+    ToggleArchivedSelection: ($, { rowKey }) => {
+      const next = toggleArchivedSelection(new Set($.model.selectedArchivedIds ?? []), rowKey)
+      return $.set({
+        ...$.model,
+        selectedArchivedIds: [...next]
+      })
+    },
+    SelectAllArchivedRequested: ($) => {
+      const overrides = $.model.triageOverrides ?? {}
+      const archivedKeys = Object.entries(overrides)
+        .filter(([, st]) => st === "archived")
+        .map(([k]) => k)
+      return $.set({
+        ...$.model,
+        selectedArchivedIds: archivedKeys
+      })
+    },
+    ClearArchivedSelectionRequested: ($) =>
+      $.set({
+        ...$.model,
+        selectedArchivedIds: []
+      }),
+    BulkUnarchiveRequested: ($) => {
+      const selected = new Set($.model.selectedArchivedIds ?? [])
+      const nextOverrides = { ...($.model.triageOverrides ?? {}) }
+      for (const id of selected) nextOverrides[id] = "active"
+      return $.set({
+        ...$.model,
+        triageOverrides: nextOverrides,
+        selectedArchivedIds: [],
+        statusNotice: `Restored ${selected.size}`
+      })
+    },
+    // #15063 New thread draft
+    NewThreadBaseBranchChanged: ($, { branch }) =>
+      $.set({
+        ...$.model,
+        newThreadBaseBranch: branch
+      }),
+    NewThreadDraftPromptChanged: ($, { prompt }) =>
+      $.set({
+        ...$.model,
+        newThreadDraftPrompt: prompt
+      }),
+    // #15065 Terminal VT sheet
+    OpenTerminalVtSheet: ($) => {
+      const existing = $.model.terminalVtState as
+        | { tabs: ReadonlyArray<VtTabViewModel>; activePtyId?: string; fontPx: number; ctrlActive: boolean; altActive: boolean }
+        | undefined
+      const initialTabs: ReadonlyArray<VtTabViewModel> =
+        existing && existing.tabs.length > 0
+          ? existing.tabs
+          : [
+              {
+                ptyId: "pty-1",
+                label: "Shell 1",
+                buffer: applyVtChunk(createVtScreenBuffer(80, 24), $.model.ptyOutput || "$ ready\r\n"),
+                cols: 80,
+                rows: 24,
+                running: $.model.ptyRunning,
+                exitCode: $.model.ptyExitCode
+              }
+            ]
+      return $.set({
+        ...$.model,
+        terminalVtOpen: true,
+        terminalVtState: {
+          tabs: initialTabs,
+          activePtyId: existing?.activePtyId ?? initialTabs[0]?.ptyId,
+          fontPx: existing?.fontPx ?? PTY_DEFAULT_FONT_PX,
+          ctrlActive: existing?.ctrlActive ?? false,
+          altActive: existing?.altActive ?? false
+        }
+      })
+    },
+    CloseTerminalVtSheet: ($) =>
+      $.set({
+        ...$.model,
+        terminalVtOpen: false
+      }),
+    TerminalVtSelectTab: ($, { ptyId }) => {
+      const st = $.model.terminalVtState as
+        | { tabs: ReadonlyArray<VtTabViewModel>; activePtyId?: string; fontPx: number; ctrlActive: boolean; altActive: boolean }
+        | undefined
+      if (!st) return $.set($.model)
+      return $.set({
+        ...$.model,
+        terminalVtState: { ...st, activePtyId: ptyId }
+      })
+    },
+    TerminalVtNewTab: ($) => {
+      const st = $.model.terminalVtState as
+        | { tabs: ReadonlyArray<VtTabViewModel>; activePtyId?: string; fontPx: number; ctrlActive: boolean; altActive: boolean }
+        | undefined
+      const tabs = st?.tabs ?? []
+      const nextId = `pty-${tabs.length + 1}`
+      const nextTab: VtTabViewModel = {
+        ptyId: nextId,
+        label: `Shell ${tabs.length + 1}`,
+        buffer: applyVtChunk(createVtScreenBuffer(80, 24), "$ \r\n"),
+        cols: 80,
+        rows: 24,
+        running: true
+      }
+      return $.set({
+        ...$.model,
+        terminalVtState: {
+          tabs: [...tabs, nextTab],
+          activePtyId: nextId,
+          fontPx: st?.fontPx ?? PTY_DEFAULT_FONT_PX,
+          ctrlActive: false,
+          altActive: false
+        }
+      })
+    },
+    TerminalVtCloseTab: ($, { ptyId }) => {
+      const st = $.model.terminalVtState as
+        | { tabs: ReadonlyArray<VtTabViewModel>; activePtyId?: string; fontPx: number; ctrlActive: boolean; altActive: boolean }
+        | undefined
+      if (!st) return $.set($.model)
+      const nextTabs = st.tabs.filter((t) => t.ptyId !== ptyId)
+      return $.set({
+        ...$.model,
+        terminalVtState: {
+          ...st,
+          tabs: nextTabs,
+          activePtyId: st.activePtyId === ptyId ? nextTabs[0]?.ptyId : st.activePtyId
+        }
+      })
+    },
+    TerminalVtAdjustFont: ($, { delta }) => {
+      const st = $.model.terminalVtState as
+        | { tabs: ReadonlyArray<VtTabViewModel>; activePtyId?: string; fontPx: number; ctrlActive: boolean; altActive: boolean }
+        | undefined
+      if (!st) return $.set($.model)
+      return $.set({
+        ...$.model,
+        terminalVtState: { ...st, fontPx: clampPtyFontPx(st.fontPx + delta) }
+      })
+    },
+    TerminalVtSpecialKey: ($, { key }) => {
+      const st = $.model.terminalVtState as
+        | { tabs: ReadonlyArray<VtTabViewModel>; activePtyId?: string; fontPx: number; ctrlActive: boolean; altActive: boolean }
+        | undefined
+      if (!st) return $.set($.model)
+      if (key === "ctrl") {
+        return $.set({ ...$.model, terminalVtState: { ...st, ctrlActive: !st.ctrlActive } })
+      }
+      if (key === "alt") {
+        return $.set({ ...$.model, terminalVtState: { ...st, altActive: !st.altActive } })
+      }
+      return $.set({ ...$.model, terminalVtState: { ...st, ctrlActive: false, altActive: false } })
+    },
+    TerminalVtSendInput: ($, { text }) => {
+      const st = $.model.terminalVtState as
+        | { tabs: ReadonlyArray<VtTabViewModel>; activePtyId?: string; fontPx: number; ctrlActive: boolean; altActive: boolean }
+        | undefined
+      if (!st || !st.activePtyId) return $.set($.model)
+      const nextTabs = st.tabs.map((t) =>
+        t.ptyId === st.activePtyId
+          ? { ...t, buffer: applyVtChunk(t.buffer, text) }
+          : t
+      )
+      return $.set({
+        ...$.model,
+        terminalVtState: { ...st, tabs: nextTabs, ctrlActive: false, altActive: false }
+      })
+    },
+    // #15066 Git writeback & fuzzy file filter
+    GitCommitMessageChanged: ($, { value }) =>
+      $.set({ ...$.model, gitCommitMessage: value }),
+    GitCommitRequested: ($) =>
+      $.set({
+        ...$.model,
+        gitCommitMessage: "",
+        gitLastError: undefined,
+        statusNotice: "Commit queued"
+      }),
+    GitPushRequested: ($, { confirmDefaultBranch }) =>
+      $.set({
+        ...$.model,
+        gitConfirmDefaultPush: !confirmDefaultBranch ? true : false,
+        statusNotice: confirmDefaultBranch ? "Push queued" : "Tap again to push"
+      }),
+    GitPullRequested: ($) =>
+      $.set({ ...$.model, statusNotice: "Pull queued" }),
+    GitCheckoutBranchRequested: ($, { branch }) =>
+      $.set({ ...$.model, diffBranch: branch, statusNotice: `Branch ${branch}` }),
+    FilesFuzzyQueryChanged: ($, { query }) =>
+      $.set({ ...$.model, filesFuzzyQuery: query }),
+    FileJumpLineInputChanged: ($, { value }) =>
+      $.set({ ...$.model, fileJumpLineInput: value }),
+    FileJumpToLineRequested: ($) => {
+      const parsed = Number.parseInt(($.model.fileJumpLineInput ?? "").trim(), 10)
+      return $.set({
+        ...$.model,
+        fileActiveLine: Number.isFinite(parsed) && parsed > 0 ? parsed : undefined
+      })
+    },
+    // #15067 Subagents & queued follow-ups
+    OpenSubagentDrawer: ($) =>
+      $.set({ ...$.model, subagentDrawerOpen: true }),
+    CloseSubagentDrawer: ($) =>
+      $.set({ ...$.model, subagentDrawerOpen: false }),
+    StopSubagentRequested: ($, { taskId }) => {
+      const tasks = ($.model.subagents as ReadonlyArray<SubagentTaskSummary> | undefined) ?? []
+      return $.set({
+        ...$.model,
+        subagents: tasks.map((t) => (t.taskId === taskId ? { ...t, status: "stopped" as const } : t))
+      })
+    },
+    ToggleQueuedExpanded: ($) =>
+      $.set({ ...$.model, queuedExpanded: !($.model.queuedExpanded ?? false) }),
+    RemoveQueuedFollowUp: ($, { clientMessageId }) => {
+      outboxQueue.remove(clientMessageId)
+      return $.set({ ...$.model, outboxTick: $.model.outboxTick + 1 })
+    },
+    ReorderQueuedFollowUps: ($) =>
+      $.set({ ...$.model, outboxTick: $.model.outboxTick + 1 }),
+    // #15068 Host health & scheduled tasks
+    EvictHostIdleCachesRequested: ($) =>
+      $.set({
+        ...$.model,
+        hostEvictingCaches: false,
+        statusNotice: "Idle caches cleared"
+      }),
+    ToggleHostHealthAdvanced: ($, { open }) =>
+      $.set({ ...$.model, hostHealthAdvancedOpen: open }),
+    ToggleScheduledTask: ($, { taskId }) => {
+      const tasks = ($.model.hostScheduledTasks as ReadonlyArray<ScheduledTaskItemView> | undefined) ?? []
+      return $.set({
+        ...$.model,
+        hostScheduledTasks: tasks.map((t) => (t.id === taskId ? { ...t, enabled: !t.enabled } : t))
+      })
+    },
+    RunScheduledTask: ($, { taskId }) =>
+      $.set({ ...$.model, statusNotice: `Running ${taskId}` }),
+    ApproveScheduledTask: ($, { taskId }) => {
+      const tasks = ($.model.hostScheduledTasks as ReadonlyArray<ScheduledTaskItemView> | undefined) ?? []
+      return $.set({
+        ...$.model,
+        hostScheduledTasks: tasks.map((t) =>
+          t.id === taskId ? { ...t, approvalStatus: "approved" as const } : t
+        )
+      })
+    },
+    // #15069 Question collapse, plan save & preview error bar
+    ToggleQuestionCollapsed: ($, { approvalId }) => {
+      const cur = $.model.collapsedQuestionIds ?? []
+      const next = cur.includes(approvalId)
+        ? cur.filter((id) => id !== approvalId)
+        : [...cur, approvalId]
+      return $.set({ ...$.model, collapsedQuestionIds: next })
+    },
+    SavePlanMarkdownRequested: ($, { approvalId }) => {
+      const appr = ($.model.activeApprovals as ReadonlyArray<LiveApprovalView>).find(
+        (a) => a.approvalID === approvalId
+      )
+      if (appr) {
+        const md = parsePlanApprovalMarkdown(appr)
+        const meta = buildPlanMarkdownDownloadMeta(md)
+        if (typeof document !== "undefined" && typeof Blob !== "undefined" && typeof URL !== "undefined") {
+          const blob = new Blob([meta.content], { type: meta.mimeType })
+          const url = URL.createObjectURL(blob)
+          const a = document.createElement("a")
+          a.href = url
+          a.download = meta.filename
+          a.click()
+          URL.revokeObjectURL(url)
+        }
+      }
+      return $.set({ ...$.model, statusNotice: "Saved plan.md" })
+    },
+    SendPreviewErrorToChat: ($, { message, stack }) => {
+      const snippet = stack ? `${message}\n\n${stack}` : message
+      const prev = $.model.composerDraft ?? ""
+      const next = prev.trim().length > 0 ? `${prev.trimEnd()}\n\n${snippet}` : snippet
+      if (typeof document !== "undefined") {
+        const ta = document.getElementById("pm-composer-input") as HTMLTextAreaElement | null
+        if (ta) ta.value = next
+      }
+      return $.set({
+        ...$.model,
+        composerDraft: next,
+        previewErrors: [],
+        statusNotice: "Error added to draft"
+      })
+    },
+    DismissPreviewErrorBar: ($) =>
+      $.set({ ...$.model, previewErrors: [] }),
     OperationFailed: ($, { message }) =>
       $.set({
         ...$.model,
@@ -5224,11 +5918,115 @@ export const PsionicMobileApp = Html.component({
         )
       )
 
+    const hostResources = model.hostResources as HostResourcesView | undefined
+    const hostScheduledTasks =
+      (model.hostScheduledTasks as ReadonlyArray<ScheduledTaskItemView> | undefined) ?? []
+    const inboxSearchQuery = model.inboxSearchQuery ?? ""
+    const inboxShowArchived = model.inboxShowArchived ?? false
+    const selectedArchivedIds = new Set(model.selectedArchivedIds ?? [])
+    const undoTriage = model.undoTriage as UndoTriageState | undefined
+    const triageOverrides = model.triageOverrides ?? {}
+    const collapsedShelves = new Set(model.collapsedShelves ?? [])
+    const inboxSearchHits =
+      (model.inboxSearchHits as ReadonlyArray<InboxSearchHit> | undefined) ?? []
+
+    const inboxRowsTelemetry = mergedHybridRows.map((row) => {
+      const hostId = row.hostId ?? row.originHostId ?? "cloud"
+      const stableKey = `${hostId}::${row.sessionId}`
+      const override = triageOverrides[stableKey] as InboxTriageState | undefined
+      return {
+        hostId,
+        hostName: row.hostName,
+        sessionId: row.sessionId,
+        title: row.title,
+        status: (row.sourceKind === "cloud_mirror"
+          ? "idle"
+          : row.status === "waiting_approval"
+            ? "waiting_approval"
+            : row.status === "running"
+              ? "running"
+              : row.status === "error"
+                ? "error"
+                : "idle") as "idle" | "running" | "waiting_approval" | "stopped" | "error",
+        triageState: override ?? "active",
+        pendingApprovals: [],
+        updatedAt: "",
+        turns: 0,
+        latestSeq: 0,
+        sourceKind: row.sourceKind,
+        originHostId: row.originHostId,
+        originSessionId: row.originSessionId,
+        cwd: row.cwd,
+        model: row.model
+      }
+    })
+    const inboxShelves = partitionInboxShelves(inboxRowsTelemetry, [], {
+      showArchived: inboxShowArchived
+    })
+    const archivedRows = inboxRowsTelemetry.filter((r) => r.triageState === "archived")
+
     const renderInbox = () =>
       h.section
         .class("pm-pane")
         .attrs({ "data-testid": "inbox-pane" })
         .children(
+          hostResources && (hostResources.level === "WARN" || hostResources.level === "CRITICAL")
+            ? renderHostPressureWarningPill(h, {
+                level: hostResources.level,
+                footprintBytes: hostResources.footprintBytes,
+                onOpenHostInspector: MobileMsg.SelectTab({ tab: "hosts" })
+              })
+            : null,
+          hosts.length > 0 || cloudAccount.loggedIn
+            ? renderInboxSearchBar(h, {
+                query: inboxSearchQuery,
+                searching: false,
+                showArchived: inboxShowArchived,
+                onInput: (query) => MobileMsg.InboxSearchChanged({ query }),
+                onClear: MobileMsg.ClearInboxSearch(),
+                onToggleArchived: MobileMsg.ToggleInboxShowArchived()
+              })
+            : null,
+          undoTriage && isUndoBannerVisible(undoTriage)
+            ? renderUndoTriageBanner(
+                h,
+                undoTriage,
+                MobileMsg.UndoTriageRequested(),
+                MobileMsg.DismissUndoTriage()
+              )
+            : null,
+          inboxShowArchived && archivedRows.length > 0
+            ? renderArchivedBulkBar(h, {
+                selectedCount: selectedArchivedIds.size,
+                totalArchivedCount: archivedRows.length,
+                onSelectAll: MobileMsg.SelectAllArchivedRequested(),
+                onClearSelection: MobileMsg.ClearArchivedSelectionRequested(),
+                onBulkUnarchive: MobileMsg.BulkUnarchiveRequested()
+              })
+            : null,
+          inboxSearchQuery.trim().length > 0 && inboxSearchHits.length > 0
+            ? renderHudSection(
+                "Search hits",
+                RowList(h, {
+                  label: "Search hits",
+                  dividers: true,
+                  testId: "inbox-search-hits",
+                  children: inboxSearchHits.map((hit) =>
+                    Row(h, {
+                      key: `hit-${hit.hostId}-${hit.sessionId}`,
+                      size: "settings",
+                      ring: { state: "semantic", tone: "info", size: 10 },
+                      pair: { primary: hit.title, muted: hit.hostName },
+                      subtitle: `${hit.snippet.before}${hit.snippet.match}${hit.snippet.after}`,
+                      onSelect: MobileMsg.OpenLiveSession({
+                        hostId: hit.hostId,
+                        sessionId: hit.sessionId
+                      })
+                    })
+                  )
+                })
+              )
+            : null,
           hosts.length > 0 || cloudAccount.loggedIn
             ? h.div.class("pm-actions-row").children(
                 hosts.length > 0
@@ -5271,6 +6069,78 @@ export const PsionicMobileApp = Html.component({
                   : [])
               )
             : null,
+          ...inboxShelves
+            .filter((s) => s.rows.length > 0)
+            .map((shelf) => {
+              const isCollapsed = collapsedShelves.has(shelf.id)
+              return h.div
+                .key(`shelf-${shelf.id}`)
+                .class("pm-hud-section")
+                .children(
+                  renderInboxShelfHeader(h, shelf, {
+                    collapsed: isCollapsed,
+                    onToggle: MobileMsg.ToggleInboxShelf({ shelfId: shelf.id })
+                  }),
+                  !isCollapsed
+                    ? h.div.class("pm-hud-bay").children(
+                        SciFiFrame(h, { variant: "corners", strokeWidth: 1, cornerLength: 10 }),
+                        RowList(h, {
+                          label: shelf.title,
+                          dividers: true,
+                          testId: `shelf-list-${shelf.id}`,
+                          children: shelf.rows.map((row) => {
+                            const rowKey = `${row.hostId}::${row.sessionId}`
+                            const onSelect =
+                              row.sourceKind === "cloud_mirror"
+                                ? MobileMsg.OpenMirroredSession({
+                                    originHostId: row.originHostId ?? "",
+                                    originSessionId: row.originSessionId ?? row.sessionId
+                                  })
+                                : row.sourceKind === "cloud_sandbox"
+                                  ? MobileMsg.OpenCloudSandbox({
+                                      conversationId: row.sessionId,
+                                      title: row.title,
+                                      cwd: row.cwd ?? "cloud-sandbox",
+                                      model: row.model ?? DEFAULT_CLOUD_MODEL,
+                                      seedItems: undefined
+                                    })
+                                  : MobileMsg.OpenLiveSession({
+                                      hostId: row.hostId,
+                                      sessionId: row.sessionId
+                                    })
+                            const swipeActions = getSwipeTriageActions(row.triageState)
+                            const primarySwipe = swipeActions[0]!
+                            return renderSwipeableInboxRow(h, {
+                              key: `sw-${rowKey}`,
+                              row,
+                              action: primarySwipe,
+                              onSwipeComplete: MobileMsg.TriageInboxRow({
+                                rowKey,
+                                action: primarySwipe.kind
+                              }),
+                              children: Row(h, {
+                                key: `sr-${rowKey}`,
+                                size: "settings",
+                                selected: selectedArchivedIds.has(rowKey),
+                                ring:
+                                  row.status === "running"
+                                    ? { state: "working", size: 10 }
+                                    : row.status === "waiting_approval"
+                                      ? { state: "semantic", tone: "warn", size: 10 }
+                                      : row.status === "error"
+                                        ? { state: "semantic", tone: "alert", size: 10 }
+                                        : { state: "semantic", tone: "ok", size: 10 },
+                                pair: { primary: row.title, muted: row.hostName },
+                                onSelect,
+                                mainTestId: `open-live-${row.sessionId}`
+                              })
+                            })
+                          })
+                        })
+                      )
+                    : null
+                )
+            }),
           needsInputRows.length > 0
             ? renderHudSection(
                 "Needs input",
@@ -5422,6 +6292,12 @@ export const PsionicMobileApp = Html.component({
 
       if (cardKind === "question") {
         const questions = parseQuestionApprovalSpec(appr)
+        const isCollapsed = (model.collapsedQuestionIds ?? []).includes(appr.approvalID)
+        const answeredCount = questions.reduce(
+          (sum, q) =>
+            sum + ((model.questionSelections[`${appr.approvalID}:${q.index}`]?.length ?? 0) > 0 ? 1 : 0),
+          0
+        )
         return ArcadeFrame(h, {
           key: `appr-${appr.approvalID}`,
           alwaysShowBackground: true,
@@ -5430,6 +6306,15 @@ export const PsionicMobileApp = Html.component({
           testId: `approval-card-${appr.approvalID}`,
           attrs: { "data-approval-kind": "question" },
           children: [
+            renderQuestionCardHeader(h, {
+              currentIndex: 0,
+              total: questions.length,
+              collapsed: isCollapsed,
+              answeredCount,
+              onToggleCollapse: MobileMsg.ToggleQuestionCollapsed({
+                approvalId: appr.approvalID
+              })
+            }),
             h.div.class("pm-panel-head").children(
               InlinePair(h, {
                 primary: questions[0]?.header ?? "Question",
@@ -5442,7 +6327,7 @@ export const PsionicMobileApp = Html.component({
                 decorative: true
               })
             ),
-            ...questions.map((q) => {
+            ...(isCollapsed ? [] : questions).map((q) => {
               const selKey = `${appr.approvalID}:${q.index}`
               const selected = model.questionSelections[selKey] ?? []
               const otherSelected = selected.includes(OTHER_OPTION_SENTINEL)
@@ -5590,6 +6475,12 @@ export const PsionicMobileApp = Html.component({
                   copiedLabel: "Copied"
                 })
               ),
+            renderPlanCardActions(h, {
+              planMarkdown,
+              onSavePlan: MobileMsg.SavePlanMarkdownRequested({
+                approvalId: appr.approvalID
+              })
+            }),
             h.input
               .id(`pm-plan-feedback-${appr.approvalID}`)
               .class("pm-pair-input")
@@ -5680,14 +6571,9 @@ export const PsionicMobileApp = Html.component({
                 })
               )
           ),
-          h.div.attrs({ style: "min-width: 0; max-width: 100%; overflow-x: auto;" }).children(
-            CodeBlock(h, {
-              language: "json",
-              code: formatApprovalRawArgs(appr.rawArgs),
-              showCopyButton: false,
-              className: "pm-code"
-            })
-          ),
+          renderPermissionArgsScrollbox(h, appr.rawArgs, {
+            testId: `permission-args-${appr.approvalID}`
+          }),
           h.div.class("pm-actions-row").children(
             renderActionButton({
               primary: isPrimaryCard,
@@ -5743,6 +6629,17 @@ export const PsionicMobileApp = Html.component({
       })
     }
 
+    const diffReview =
+      (model.diffReview as DiffReviewDraftState | undefined) ?? createDiffReviewDraftState()
+    const diffHideTests = model.diffHideTests ?? false
+    const hiddenTestCount = countHiddenTestFiles(orderedDrawerDiffs)
+    const visibleDrawerDiffs = filterDiffFilesByTests(orderedDrawerDiffs, diffHideTests)
+    const diffJumpIndex =
+      visibleDrawerDiffs.length > 0
+        ? Math.min(Math.max(0, model.diffFileJumpIndex ?? 0), visibleDrawerDiffs.length - 1)
+        : 0
+    const gitStatusView = model.gitStatus as MobileGitStatusView | undefined
+
     const renderDiffDrawer = () =>
       Drawer(h, {
         key: "mobile-diff-drawer",
@@ -5772,7 +6669,24 @@ export const PsionicMobileApp = Html.component({
                 })
               : null
           ),
-          orderedDrawerDiffs.length === 0
+          renderChangesToolbar(h, {
+            totalFiles: visibleDrawerDiffs.length,
+            currentIndex: diffJumpIndex,
+            hideTests: diffHideTests,
+            hiddenTestCount,
+            commentCount: diffReview.comments.length,
+            onToggleHideTests: MobileMsg.ToggleDiffHideTests(),
+            onPrevFile: MobileMsg.StepDiffFileJump({ delta: -1 }),
+            onNextFile: MobileMsg.StepDiffFileJump({ delta: 1 }),
+            onSendReview: MobileMsg.SendDiffReviewRequested()
+          }),
+          renderDiffReviewChips(h, {
+            comments: diffReview.comments,
+            onRemove: (commentId) => MobileMsg.DeleteDiffReviewCommentRequested({ commentId }),
+            onEdit: (commentId) => MobileMsg.EditDiffReviewCommentRequested({ commentId }),
+            onSendReview: () => MobileMsg.SendDiffReviewRequested()
+          }),
+          visibleDrawerDiffs.length === 0
             ? h.div
                 .class("pm-status-line")
                 .attrs({ "data-testid": "diff-drawer-empty" })
@@ -5785,7 +6699,7 @@ export const PsionicMobileApp = Html.component({
                   h.span(model.diffDrawerLoading ? "Loading" : "No changes")
                 )
             : h.div.class("pm-diff-drawer-list").children(
-                ...orderedDrawerDiffs.map((diff, idx) =>
+                ...visibleDrawerDiffs.map((diff, idx) =>
                   DiffView(h, {
                     path: diff.file,
                     status: diff.status,
@@ -5794,10 +6708,47 @@ export const PsionicMobileApp = Html.component({
                     patch: engineFileDiffToUnifiedPatch(diff),
                     layout: diffLayout,
                     keyPrefix: `mob-diff-${idx}`,
-                    testId: `diff-view-${idx}`
+                    testId: `diff-view-${idx}`,
+                    selectableLines: true,
+                    selectedRange: diffReview.selectedRange,
+                    comments: toDiffLineComments(diffReview.comments, diff.file),
+                    onSelectLine: (sel) =>
+                      MobileMsg.SelectDiffLine({
+                        file: sel.file,
+                        side: sel.side,
+                        line: sel.line,
+                        extend: sel.extend
+                      }),
+                    renderDraftComposer: (range) =>
+                      renderInlineCommentComposer(h, {
+                        range,
+                        value: diffReview.draftText,
+                        isEditing: diffReview.editingCommentId !== undefined,
+                        onInput: (text) => MobileMsg.DiffReviewDraftChanged({ text }),
+                        onSave: MobileMsg.SaveDiffReviewCommentRequested(),
+                        onCancel: MobileMsg.CancelDiffReviewDraftRequested()
+                      })
                   })
                 )
-              )
+              ),
+          renderGitWritebackPanel(h, {
+            branch: gitStatusView?.branch ?? model.diffBranch ?? "main",
+            ahead: gitStatusView?.ahead ?? 0,
+            behind: gitStatusView?.behind ?? 0,
+            clean: (gitStatusView?.entries.length ?? 0) === 0,
+            busy: model.gitLoading,
+            commitMessage: model.gitCommitMessage ?? "",
+            confirmDefaultBranchPush: model.gitConfirmDefaultPush ?? false,
+            pr: (model.gitPr as MobileGitPrView | undefined) ?? null,
+            lastError: model.gitLastError ?? null,
+            onRefresh: MobileMsg.RefreshGitStatusRequested(),
+            onChangeCommitMessage: (value) => MobileMsg.GitCommitMessageChanged({ value }),
+            onCommit: MobileMsg.GitCommitRequested(),
+            onPush: (confirmDefaultBranch) =>
+              MobileMsg.GitPushRequested({ confirmDefaultBranch }),
+            onPull: MobileMsg.GitPullRequested(),
+            onCheckoutBranch: (branch) => MobileMsg.GitCheckoutBranchRequested({ branch })
+          })
         )
       })
 
@@ -5846,6 +6797,15 @@ export const PsionicMobileApp = Html.component({
                       effectiveDiffs.length > 0
                         ? `+${totalDiffAdds} -${totalDiffDels}`
                         : "Changes"
+                  })
+                : null,
+              model.activeSelectionKind === "live"
+                ? renderActionButton({
+                    size: "sm",
+                    onClick: MobileMsg.OpenTerminalVtSheet(),
+                    ariaLabel: "Open terminal",
+                    testId: "thread-terminal-btn",
+                    label: "Terminal"
                   })
                 : null,
               model.activeSelectionKind === "live"
@@ -5943,35 +6903,14 @@ export const PsionicMobileApp = Html.component({
             })
             .children(
               ...activeApprovals.map((appr, apprIdx) => renderApprovalCard(appr, apprIdx)),
-              ...transcriptItems.map((item) => {
-                if (item.kind === "user") {
-                  const userBadges =
-                    item.attachments ??
-                    (model.activeSessionId
-                      ? deliveredAttachmentsByPromptKey.get(
-                          `${model.activeSessionId}::${item.text}`
-                        )
-                      : undefined) ??
-                    []
-                  return h.div
-                    .key(item.id)
-                    .class("pm-turn-user")
-                    .attrs({ "data-testid": "turn-user" })
-                    .children(
-                      RingGlyph(h, { state: "person", size: 10, decorative: true }),
-                      h.div.class("pm-turn-user-stack").children(
-                        h.span(item.text),
-                        renderTranscriptAttachmentsRow(h, {
-                          items: userBadges,
-                          hostId: model.activeHostId,
-                          hosts,
-                          keyPrefix: item.id
-                        })
-                      )
-                    )
-                }
-                if (item.kind === "tool") {
-                  return h.div
+              ...(() => {
+                const batchExpandMap = new Map<string, boolean>(
+                  Object.entries(
+                    (model.toolBatchExpand as Record<string, boolean> | undefined) ?? {}
+                  )
+                )
+                const renderToolItem = (item: TranscriptItemView) =>
+                  h.div
                     .key(item.id)
                     .class("pm-tool-block")
                     .attrs({ "data-testid": "turn-tool" })
@@ -6040,44 +6979,134 @@ export const PsionicMobileApp = Html.component({
                           })
                         : null
                     )
+
+                const rendered: Array<ReturnType<typeof renderToolItem>> = []
+                let runTools: Array<{
+                  readonly id: string
+                  readonly toolName: string
+                  readonly status: "ok" | "running" | "error" | "pending" | "approval"
+                  readonly label?: string | undefined
+                  readonly fileDiff?: unknown | undefined
+                  readonly source: TranscriptItemView
+                }> = []
+
+                const flushRun = () => {
+                  if (runTools.length === 0) return
+                  const entries = groupToolCallsIntoBatches(runTools)
+                  for (const entry of entries) {
+                    if (entry.kind === "batch") {
+                      rendered.push(
+                        renderToolCallBatch(h, {
+                          entry,
+                          expanded: isToolBatchExpanded(batchExpandMap, entry.batchId),
+                          onToggle: (batchId) => MobileMsg.ToggleToolBatch({ batchId }),
+                          renderItem: (t) =>
+                            renderToolItem(t.source) as unknown as Parameters<
+                              typeof renderToolCallBatch<MobileMsg, typeof t>
+                            >[1]["renderItem"] extends (item: typeof t) => infer R
+                              ? R
+                              : never
+                        }) as unknown as ReturnType<typeof renderToolItem>
+                      )
+                    } else {
+                      rendered.push(renderToolItem(entry.item.source))
+                    }
+                  }
+                  runTools = []
                 }
-                if (item.kind === "error") {
-                  return h.div
-                    .key(item.id)
-                    .class("pm-status-line pm-status-alert")
-                    .children(item.text)
-                }
-                return h.div
-                  .key(item.id)
-                  .class("pm-turn-assistant")
-                  .attrs({
-                    "data-testid": "turn-assistant",
-                    style: "min-width: 0; max-width: 100%; overflow-x: auto;"
-                  })
-                  .children(
-                    MarkdownView(h, {
-                      content: mendStreamingMarkdown(item.text, item.streaming === true),
-                      className: "oa-ai-prose pm-turn-markdown",
-                      streaming: item.streaming === true,
-                      copyKey: item.id,
-                      copyLabel: "Copy",
-                      copiedLabel: "Copied"
-                    }),
-                    model.activeSelectionKind === "live" &&
-                      model.activeHostId &&
-                      model.activeSessionId
-                      ? renderPreviewTriggerBar(h, {
-                          targets: extractLocalhostPreviewTargets(item.text),
-                          busyPort: model.openingPreviewPort,
-                          onOpenTarget: (target) =>
-                            MobileMsg.OpenPreviewRequested({
-                              port: target.port,
-                              path: target.path
+
+                for (const item of transcriptItems) {
+                  if (item.kind === "tool") {
+                    runTools.push({
+                      id: item.id,
+                      toolName: item.toolName ?? "Tool",
+                      status:
+                        item.toolStatus === "running"
+                          ? "running"
+                          : item.toolStatus === "error"
+                            ? "error"
+                            : "ok",
+                      label: formatToolHeaderMuted(item.toolName, item.text),
+                      fileDiff: item.fileDiff,
+                      source: item
+                    })
+                    continue
+                  }
+                  flushRun()
+                  if (item.kind === "user") {
+                    const userBadges =
+                      item.attachments ??
+                      (model.activeSessionId
+                        ? deliveredAttachmentsByPromptKey.get(
+                            `${model.activeSessionId}::${item.text}`
+                          )
+                        : undefined) ??
+                      []
+                    rendered.push(
+                      h.div
+                        .key(item.id)
+                        .class("pm-turn-user")
+                        .attrs({ "data-testid": "turn-user" })
+                        .children(
+                          RingGlyph(h, { state: "person", size: 10, decorative: true }),
+                          h.div.class("pm-turn-user-stack").children(
+                            h.span(item.text),
+                            renderTranscriptAttachmentsRow(h, {
+                              items: userBadges,
+                              hostId: model.activeHostId,
+                              hosts,
+                              keyPrefix: item.id
                             })
-                        })
-                      : null
+                          )
+                        )
+                    )
+                    continue
+                  }
+                  if (item.kind === "error") {
+                    rendered.push(
+                      h.div
+                        .key(item.id)
+                        .class("pm-status-line pm-status-alert")
+                        .children(item.text)
+                    )
+                    continue
+                  }
+                  rendered.push(
+                    h.div
+                      .key(item.id)
+                      .class("pm-turn-assistant")
+                      .attrs({
+                        "data-testid": "turn-assistant",
+                        style: "min-width: 0; max-width: 100%; overflow-x: auto;"
+                      })
+                      .children(
+                        MarkdownView(h, {
+                          content: mendStreamingMarkdown(item.text, item.streaming === true),
+                          className: "oa-ai-prose pm-turn-markdown",
+                          streaming: item.streaming === true,
+                          copyKey: item.id,
+                          copyLabel: "Copy",
+                          copiedLabel: "Copied"
+                        }),
+                        model.activeSelectionKind === "live" &&
+                          model.activeHostId &&
+                          model.activeSessionId
+                          ? renderPreviewTriggerBar(h, {
+                              targets: extractLocalhostPreviewTargets(item.text),
+                              busyPort: model.openingPreviewPort,
+                              onOpenTarget: (target) =>
+                                MobileMsg.OpenPreviewRequested({
+                                  port: target.port,
+                                  path: target.path
+                                })
+                            })
+                          : null
+                      )
                   )
-              }),
+                }
+                flushRun()
+                return rendered
+              })(),
               ...queuedOutboxItems.map((q) => {
                 const queuedBadges: ReadonlyArray<TranscriptAttachmentBadge> = q.attachments.map(
                   (att) => ({
@@ -6121,23 +7150,44 @@ export const PsionicMobileApp = Html.component({
             .key("composer-dock")
             .class("pm-composer-dock")
             .children(
-              h.div
-                .key("composer-autocomplete-slot")
-                .children(
-                  renderComposerAutocompletePopover(h, {
-                    items: autocompleteItems,
-                    activeIndex: model.autocompleteIndex,
-                    onSelectIndex: (index) => MobileMsg.ApplyAutocompleteSelection({ index })
-                  })
-                ),
-              h.div
-                .key("composer-attachments-slot")
-                .children(
-                  renderComposerAttachmentChips(h, {
-                    attachments: draftAttachments,
-                    onRemove: (attachmentId) => MobileMsg.RemoveDraftAttachment({ attachmentId })
-                  })
-                ),
+              renderSubagentStatusBar(h, {
+                tasks: (model.subagents as ReadonlyArray<SubagentTaskSummary> | undefined) ?? [],
+                onOpen: MobileMsg.OpenSubagentDrawer()
+              }),
+              renderQueuedFollowUpsStrip(h, {
+                items: queuedOutboxItems,
+                expanded: model.queuedExpanded ?? false,
+                onToggleExpand: MobileMsg.ToggleQueuedExpanded(),
+                onEdit: () => MobileMsg.ComposerInputChanged(),
+                onSteerNow: (clientMessageId) =>
+                  MobileMsg.RemoveQueuedFollowUp({ clientMessageId }),
+                onReorder: (orderedIds) => MobileMsg.ReorderQueuedFollowUps({ orderedIds }),
+                onRemove: (clientMessageId) =>
+                  MobileMsg.RemoveQueuedFollowUp({ clientMessageId })
+              }),
+              (() => {
+                const errs =
+                  (model.previewErrors as ReadonlyArray<PreviewRuntimeErrorEntry> | undefined) ?? []
+                const latestErr = errs[errs.length - 1]
+                return latestErr
+                  ? renderPreviewErrorBar(h, {
+                      entry: latestErr,
+                      errorCount: errs.length,
+                      onSendToChat: (entry) =>
+                        MobileMsg.SendPreviewErrorToChat({
+                          message: entry.message,
+                          stack: entry.stack
+                        }),
+                      onDismiss: () => MobileMsg.DismissPreviewErrorBar()
+                    })
+                  : null
+              })(),
+              renderDiffReviewChips(h, {
+                comments: diffReview.comments,
+                onRemove: (commentId) => MobileMsg.DeleteDiffReviewCommentRequested({ commentId }),
+                onEdit: (commentId) => MobileMsg.EditDiffReviewCommentRequested({ commentId }),
+                onSendReview: () => MobileMsg.SendDiffReviewRequested()
+              }),
               h.div
                 .key("composer-jump-slot")
                 .children(
@@ -6153,92 +7203,42 @@ export const PsionicMobileApp = Html.component({
                       )
                     : null
                 ),
-              h.div
-                .key("composer-shell")
-                .class("pm-composer-shell")
-                .children(
-                  SciFiFrame(h, {
-                    key: "composer-scifi-frame",
-                    variant: "corners",
-                    strokeWidth: 1,
-                    cornerLength: 10,
-                    className: "pm-composer-frame"
-                  }),
-                  renderActionButton({
-                    key: "composer-attach-btn",
-                    size: "xs",
-                    disabled: hosts.length === 0,
-                    onClick: MobileMsg.OpenAttachSheetRequested(),
-                    ariaLabel: "Attach",
-                    testId: "composer-attach-btn",
-                    label: "Attach"
-                  }),
-                  renderActionButton({
-                    key: "composer-voice-btn",
-                    size: "xs",
-                    onClick: MobileMsg.OpenVoiceSheetRequested(),
-                    ariaLabel: "Voice",
-                    testId: "composer-voice-btn",
-                    label: (model.voiceState as MobileVoiceDuplexState | undefined)?.active
-                      ? "Live"
-                      : "Voice"
-                  }),
-                  h.textarea
-                    .key("composer-textarea")
-                    .id("pm-composer-input")
-                    .class("pm-composer-textarea")
-                    .attrs({
-                      rows: "1",
-                      placeholder: "Ask anything",
-                      "aria-label": "Prompt",
-                      "data-testid": "composer-input"
-                    })
-                    .on("input", () => MobileMsg.ComposerInputChanged())
-                    .on("click", () => MobileMsg.ComposerInputChanged())
-                    .on(
-                      "keydown",
-                      (ev) => {
-                        if (autocompleteItems.length > 0) {
-                          if (ev.key === "ArrowDown") {
-                            return MobileMsg.MoveAutocompleteSelection({ delta: 1 })
-                          }
-                          if (ev.key === "ArrowUp") {
-                            return MobileMsg.MoveAutocompleteSelection({ delta: -1 })
-                          }
-                          if (
-                            ev.key === "Tab" ||
-                            (ev.key === "Enter" && !ev.shift && !ev.composing)
-                          ) {
-                            return MobileMsg.ApplyAutocompleteSelection({
-                              index: model.autocompleteIndex
-                            })
-                          }
-                          if (ev.key === "Escape") {
-                            return MobileMsg.DismissAutocomplete()
-                          }
-                        }
-                        return ev.key === "Enter" && !ev.shift && !ev.composing
-                          ? MobileMsg.SubmitComposerRequested()
-                          : undefined
-                      },
-                      { preventDefault: true }
-                    ),
-                  renderActionButton({
-                    key: "composer-send-btn",
-                    primary: !(
-                      activeApprovals.length > 0 ||
-                      model.activeSelectionKind === "catalog" ||
-                      model.activeSelectionKind === "cloud_mirror" ||
-                      anyModalOpen
-                    ),
-                    size: "sm",
-                    loading: model.sendingPrompt,
-                    disabled: hosts.length === 0 && !cloudAccount.loggedIn,
-                    onClick: MobileMsg.SubmitComposerRequested(),
-                    testId: "composer-send-btn",
-                    label: "Send"
-                  })
-                )
+              renderMobileComposerBar(h, {
+                draft: model.composerDraft ?? "",
+                placeholder: "Ask anything",
+                selectedModel: model.activeModel,
+                daemonModels: model.availableModels,
+                reasoningEffort: model.activeReasoningEffort,
+                permissionMode: model.activePermissionMode,
+                isStreaming: model.activeStatus === "running",
+                voiceActive: Boolean(
+                  (model.voiceState as MobileVoiceDuplexState | undefined)?.active
+                ),
+                disabled: hosts.length === 0 && !cloudAccount.loggedIn,
+                chips: renderComposerAttachmentChips(h, {
+                  attachments: draftAttachments,
+                  onRemove: (attachmentId) => MobileMsg.RemoveDraftAttachment({ attachmentId })
+                }) as unknown as Parameters<typeof renderMobileComposerBar<MobileMsg>>[1]["chips"],
+                autocompletePopover: renderComposerAutocompletePopover(h, {
+                  items: autocompleteItems,
+                  activeIndex: model.autocompleteIndex,
+                  onSelectIndex: (index) => MobileMsg.ApplyAutocompleteSelection({ index })
+                }) as unknown as Parameters<
+                  typeof renderMobileComposerBar<MobileMsg>
+                >[1]["autocompletePopover"],
+                onInput: (value, cursorOffset) =>
+                  MobileMsg.ComposerDraftUpdated({ value, cursorOffset }),
+                onAttach: MobileMsg.OpenAttachSheetRequested(),
+                onMention: MobileMsg.ComposerMentionTriggered(),
+                onOpenModelPicker: MobileMsg.OpenModelPickerRequested(),
+                onCyclePermissionMode: (nextUi) =>
+                  MobileMsg.CycleComposerPermissionMode({ nextUi }),
+                onToggleVoice: MobileMsg.OpenVoiceSheetRequested(),
+                onSend: MobileMsg.SubmitComposerRequested(),
+                onStop: MobileMsg.AbortTurnRequested(),
+                textareaId: "pm-composer-input",
+                testId: "composer-shell"
+              })
             )
         )
 
@@ -6528,6 +7528,20 @@ export const PsionicMobileApp = Html.component({
                           )
                         ]
                       })
+                    : null,
+                  hostResources || hostScheduledTasks.length > 0
+                    ? renderHostHealthPanel(h, {
+                        resources: hostResources,
+                        scheduledTasks: hostScheduledTasks,
+                        nowMs: Date.now(),
+                        evictingCaches: model.hostEvictingCaches ?? false,
+                        advancedOpen: model.hostHealthAdvancedOpen ?? false,
+                        onEvictIdleCaches: MobileMsg.EvictHostIdleCachesRequested(),
+                        onToggleAdvanced: (open) => MobileMsg.ToggleHostHealthAdvanced({ open }),
+                        onToggleTask: (taskId) => MobileMsg.ToggleScheduledTask({ taskId }),
+                        onRunTask: (taskId) => MobileMsg.RunScheduledTask({ taskId }),
+                        onApproveTask: (taskId) => MobileMsg.ApproveScheduledTask({ taskId })
+                      })
                     : null
                 ]
               })
@@ -6678,6 +7692,11 @@ export const PsionicMobileApp = Html.component({
               favoriteModels: model.favoriteModels,
               recentModels: model.recentModels,
               modelPickerOpen: model.modelPickerOpen,
+              baseBranch: model.newThreadBaseBranch ?? "main",
+              availableBranches: ["main"],
+              draftPrompt: model.newThreadDraftPrompt ?? "",
+              onSelectBaseBranch: (branch) => MobileMsg.NewThreadBaseBranchChanged({ branch }),
+              onChangeDraftPrompt: (prompt) => MobileMsg.NewThreadDraftPromptChanged({ prompt }),
               onClose: MobileMsg.CloseNewThreadDrawerRequested(),
               onSelectHost: (hostId) => MobileMsg.SelectNewThreadHost({ hostId }),
               onSelectWorkspace: (workspacePath) =>
@@ -6723,6 +7742,41 @@ export const PsionicMobileApp = Html.component({
               onRefreshGit: MobileMsg.RefreshGitStatusRequested(),
               onOpenGitFileDiff: (relPath) => MobileMsg.OpenGitFileDiffRequested({ path: relPath }),
               onRunPtyCommand: MobileMsg.RunPtyCommandRequested()
+            }),
+            (() => {
+              const vtState = model.terminalVtState as
+                | {
+                    tabs: ReadonlyArray<VtTabViewModel>
+                    activePtyId?: string
+                    fontPx: number
+                    ctrlActive: boolean
+                    altActive: boolean
+                  }
+                | undefined
+              return renderTerminalVtSheet(h, {
+                open: model.terminalVtOpen ?? false,
+                tabs: vtState?.tabs ?? [],
+                activePtyId: vtState?.activePtyId,
+                fontPx: vtState?.fontPx ?? PTY_DEFAULT_FONT_PX,
+                online: anyHostConnected,
+                ctrlActive: vtState?.ctrlActive ?? false,
+                altActive: vtState?.altActive ?? false,
+                onClose: MobileMsg.CloseTerminalVtSheet(),
+                onSelectTab: (ptyId) => MobileMsg.TerminalVtSelectTab({ ptyId }),
+                onNewTab: MobileMsg.TerminalVtNewTab(),
+                onCloseTab: (ptyId) => MobileMsg.TerminalVtCloseTab({ ptyId }),
+                onDecreaseFont: MobileMsg.TerminalVtAdjustFont({ delta: -1 }),
+                onIncreaseFont: MobileMsg.TerminalVtAdjustFont({ delta: 1 }),
+                onSpecialKey: (key) => MobileMsg.TerminalVtSpecialKey({ key }),
+                onPaste: MobileMsg.TerminalVtSendInput({ text: "" }),
+                onSendInput: (text) => MobileMsg.TerminalVtSendInput({ text })
+              }) as unknown as ReturnType<typeof renderSubagentInspectorDrawer<MobileMsg>>
+            })(),
+            renderSubagentInspectorDrawer(h, {
+              open: model.subagentDrawerOpen ?? false,
+              tasks: (model.subagents as ReadonlyArray<SubagentTaskSummary> | undefined) ?? [],
+              onClose: MobileMsg.CloseSubagentDrawer(),
+              onStopTask: (taskId) => MobileMsg.StopSubagentRequested({ taskId })
             })
           )
     })

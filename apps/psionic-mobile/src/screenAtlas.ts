@@ -812,7 +812,7 @@ export const MOBILE_SCREEN_PRESETS: ReadonlyArray<MobileScreenPreset> = [
     })
   },
 
-  // 5. HOSTS & ROUTE DOCTOR (1 state)
+  // 5. HOSTS & ROUTE DOCTOR (2 states)
   {
     id: "hosts-doctor",
     group: "hosts",
@@ -825,6 +825,209 @@ export const MOBILE_SCREEN_PRESETS: ReadonlyArray<MobileScreenPreset> = [
       doctorReport: SAMPLE_DOCTOR,
       cloudAccount: SAMPLE_CLOUD_ACCOUNT,
       mirroredSessions: [SAMPLE_MIRRORED_SESSION]
+    })
+  },
+  {
+    id: "hosts-health-panel",
+    group: "hosts",
+    title: "Host Health",
+    stateLabel: "Pressure + Quotas + Tasks",
+    model: basePresetModel({
+      activeTab: "hosts",
+      hosts: [STUDIO_HOST, WORKSTATION_HOST],
+      inspectedHostId: "host_studio",
+      hostResources: {
+        level: "WARN",
+        footprintBytes: 24_800_000_000,
+        totalBytes: 34_359_738_368,
+        availableBytes: 4_200_000_000,
+        swapUsedBytes: 1_200_000_000,
+        processes: [],
+        quotas: [
+          { label: "Gemini 4", usedPct: 68, resetAtMs: Date.now() + 3_600_000 }
+        ]
+      },
+      hostScheduledTasks: [
+        {
+          id: "task-nightly-audit",
+          name: "Nightly audit",
+          schedule: "0 3 * * *",
+          enabled: true,
+          approvalStatus: "approved"
+        }
+      ],
+      hostHealthAdvancedOpen: true
+    })
+  },
+
+  // 6. UX & WORKBENCH WAVE (#15060–#15069)
+  {
+    id: "inbox-shelves-search",
+    group: "inbox",
+    title: "Inbox Shelves",
+    stateLabel: "Search + Undo + Pressure",
+    model: basePresetModel({
+      activeTab: "inbox",
+      hosts: [STUDIO_HOST, WORKSTATION_HOST],
+      liveSessions: SAMPLE_LIVE_SESSIONS,
+      inboxSearchQuery: "arcade",
+      hostResources: {
+        level: "WARN",
+        footprintBytes: 22_000_000_000,
+        totalBytes: 34_359_738_368,
+        availableBytes: 5_100_000_000,
+        swapUsedBytes: 0,
+        processes: [],
+        quotas: []
+      },
+      undoTriage: {
+        rowKey: "host_studio::sess_live_1",
+        sessionId: "sess_live_1",
+        hostId: "host_studio",
+        title: "Refine ArcadeFrame glow",
+        action: "archive",
+        previousTriageState: "active",
+        expiresAtMs: Date.now() + 60_000
+      }
+    })
+  },
+  {
+    id: "thread-tool-batch",
+    group: "thread",
+    title: "Tool Batch",
+    stateLabel: "Grouped reads + 2-row bar",
+    model: basePresetModel({
+      activeTab: "thread",
+      activeSelectionKind: "live",
+      activeHostId: "host_studio",
+      activeSessionId: "sess_live_1",
+      activeTitle: "Refine ArcadeFrame glow",
+      activeSubtitle: "Studio Mac · Running",
+      activeStatus: "running",
+      hosts: [STUDIO_HOST],
+      transcriptItems: [
+        { id: "u1", kind: "user", text: "Inspect the UI kit and tighten padding." },
+        { id: "t1", kind: "tool", toolName: "Read", toolStatus: "ok", text: "packages/ui/src/arcade/ArcadeFrame.ts" },
+        { id: "t2", kind: "tool", toolName: "Grep", toolStatus: "ok", text: "glowRect in packages/ui" },
+        { id: "t3", kind: "tool", toolName: "Read", toolStatus: "ok", text: "apps/psionic-mobile/src/styles.css" }
+      ],
+      composerDraft: "Also check mobile hit targets"
+    })
+  },
+  {
+    id: "diff-review-inline",
+    group: "sheets",
+    title: "Diff Review",
+    stateLabel: "Comments + Hide tests",
+    model: basePresetModel({
+      activeTab: "thread",
+      activeSelectionKind: "live",
+      activeHostId: "host_studio",
+      activeSessionId: "sess_live_1",
+      activeTitle: "Refine ArcadeFrame glow",
+      activeSubtitle: "Studio Mac",
+      hosts: [STUDIO_HOST],
+      diffDrawerOpen: true,
+      diffBranch: "feat/arcade-frame",
+      sessionDiffs: [SAMPLE_DIFF],
+      diffReview: {
+        comments: [
+          {
+            id: "cmt-1",
+            path: SAMPLE_DIFF.file,
+            side: "new",
+            startLine: 2,
+            endLine: 3,
+            hunkContext: "+ glowRect,",
+            body: "Keep stroke width at 1px on OLED.",
+            createdAtMs: Date.now()
+          }
+        ],
+        selectedRange: undefined,
+        draftText: "",
+        editingCommentId: undefined,
+        hideTests: true,
+        activeFileIndex: 0,
+        activeTurnIndex: undefined,
+        nextSeq: 2
+      }
+    })
+  },
+  {
+    id: "sheet-terminal-vt",
+    group: "sheets",
+    title: "Terminal VT",
+    stateLabel: "92dvh sheet + Key bar",
+    model: basePresetModel({
+      activeTab: "thread",
+      activeSelectionKind: "live",
+      activeHostId: "host_studio",
+      activeSessionId: "sess_live_1",
+      activeTitle: "Refine ArcadeFrame glow",
+      activeSubtitle: "Studio Mac",
+      hosts: [STUDIO_HOST],
+      terminalVtOpen: true
+    })
+  },
+  {
+    id: "sheet-git-writeback",
+    group: "sheets",
+    title: "Git Writeback",
+    stateLabel: "Commit + Push + PR",
+    model: basePresetModel({
+      activeTab: "thread",
+      activeSelectionKind: "live",
+      activeHostId: "host_studio",
+      activeSessionId: "sess_live_1",
+      activeTitle: "Refine ArcadeFrame glow",
+      activeSubtitle: "Studio Mac",
+      hosts: [STUDIO_HOST],
+      diffDrawerOpen: true,
+      diffBranch: "feat/mobile-workbench",
+      gitCommitMessage: "Tighten mobile composer bar",
+      gitPr: {
+        number: 15066,
+        title: "Mobile git writeback panel",
+        url: "https://github.com/OpenAgentsInc/openagents/pull/15066",
+        state: "open",
+        ciRollup: "passing"
+      }
+    })
+  },
+  {
+    id: "sheet-subagents",
+    group: "sheets",
+    title: "Subagents",
+    stateLabel: "Live inspector drawer",
+    model: basePresetModel({
+      activeTab: "thread",
+      activeSelectionKind: "live",
+      activeHostId: "host_studio",
+      activeSessionId: "sess_live_1",
+      activeTitle: "Refine ArcadeFrame glow",
+      activeSubtitle: "Studio Mac · Running",
+      activeStatus: "running",
+      hosts: [STUDIO_HOST],
+      subagentDrawerOpen: true,
+      subagents: [
+        {
+          taskId: "sub-1",
+          kind: "code",
+          role: "Diff Reviewer",
+          status: "running",
+          startedAtMs: Date.now() - 12_000,
+          tailPreview: "Checking token usage in styles.css..."
+        },
+        {
+          taskId: "sub-2",
+          kind: "test",
+          role: "Typecheck Verifier",
+          status: "ok",
+          startedAtMs: Date.now() - 45_000,
+          endedAtMs: Date.now() - 18_000,
+          summary: "0 errors"
+        }
+      ]
     })
   }
 ]

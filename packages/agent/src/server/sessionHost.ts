@@ -79,6 +79,19 @@ import type {
   SessionHostShape
 } from "./sessionTypes.ts"
 
+export type SessionTriageState = "active" | "snoozed" | "settled" | "archived"
+
+export interface SessionSummaryMetadata {
+  readonly gitBranch?: string | undefined
+  readonly diffAdditions?: number | undefined
+  readonly diffDeletions?: number | undefined
+  readonly runStartedAtMs?: number | undefined
+  readonly triageState?: SessionTriageState | undefined
+  readonly snoozedUntilMs?: number | undefined
+}
+
+export type SessionSummaryWithMetadata = SessionSummaryInfo & SessionSummaryMetadata
+
 export const DEFAULT_SESSION_LOG_BUFFER_SIZE = 4_096
 export const DEFAULT_SHUTDOWN_DEADLINE_MS = 10_000
 
@@ -132,13 +145,27 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
       : yield* makeSqliteSessionHostStore(options.stateDbPath ?? ":memory:")
 
   const sessions = new Map<string, ManagedEngineSession>()
+  const sessionSummaryMetadata = new Map<string, SessionSummaryMetadata>()
   const creatingSessionIds = new Set<string>()
   let shuttingDown = false
 
   const toPersistedRow = (entry: ManagedEngineSession): PersistedDaemonSessionRow =>
     toPersistedSessionStateRow(entry, defaultBufferSize)
 
-  const toSummary = toManagedSessionSummary
+  const toSummary = (entry: ManagedEngineSession): SessionSummaryWithMetadata => {
+    const base = toManagedSessionSummary(entry)
+    const meta = sessionSummaryMetadata.get(entry.id)
+    if (!meta) return base
+    return {
+      ...base,
+      ...(meta.gitBranch !== undefined ? { gitBranch: meta.gitBranch } : {}),
+      ...(meta.diffAdditions !== undefined ? { diffAdditions: meta.diffAdditions } : {}),
+      ...(meta.diffDeletions !== undefined ? { diffDeletions: meta.diffDeletions } : {}),
+      ...(meta.runStartedAtMs !== undefined ? { runStartedAtMs: meta.runStartedAtMs } : {}),
+      ...(meta.triageState !== undefined ? { triageState: meta.triageState } : {}),
+      ...(meta.snoozedUntilMs !== undefined ? { snoozedUntilMs: meta.snoozedUntilMs } : {})
+    }
+  }
 
   const broadcastLogEntry = (
     entry: ManagedEngineSession,
@@ -1556,6 +1583,7 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
   ) {
     const entry = yield* requireSession(sessionID)
     sessions.delete(sessionID)
+    sessionSummaryMetadata.delete(sessionID)
     denyAllPendingApprovals(entry)
     if (entry.hydrated) {
       yield* entry.hydrated.runner.interrupt(entry.id, "teardown").pipe(Effect.ignore)

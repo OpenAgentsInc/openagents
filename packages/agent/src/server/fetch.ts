@@ -16,9 +16,17 @@ import { HttpApiBuilder } from "effect/http-api"
 import * as Layer from "effect/Layer"
 import * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
+import { execFileSync } from "node:child_process"
+import fs from "node:fs"
 import type http from "node:http"
 import type net from "node:net"
+import os from "node:os"
+import path from "node:path"
 import { withoutParentSpan } from "@openagentsinc/shared/effect"
+import {
+  asSessionCatalogWithSearch,
+  type SessionCatalogServiceShape
+} from "../psionic-engine/sqlite/index.ts"
 import {
   DirectoryMiddleware,
   PSIONIC_DIRECTORY_HEADER,
@@ -136,6 +144,21 @@ export interface ServerFetchOptions extends SessionHostOptions {
   readonly forbiddenPreviewPorts?: ReadonlyArray<number> | undefined
   /** Optional reverse mobile client MCP timeout override (`#15047`). */
   readonly clientMcpDefaultTimeoutMs?: number | undefined
+  /** Optional SQLite session catalog for FTS5 snippet search & archive routes (`#15064`). */
+  readonly sessionCatalog?: SessionCatalogServiceShape | undefined
+  /** Optional host resource / memory pressure telemetry callback (`#15068`). */
+  readonly getHostResources?: (() => Promise<Record<string, unknown>>) | undefined
+  /** Optional scheduled-tasks callbacks (`#15068`). */
+  readonly listScheduledTasks?: (() => Promise<ReadonlyArray<Record<string, unknown>>>) | undefined
+  readonly toggleScheduledTask?:
+    | ((id: string, body: Record<string, unknown>) => Promise<Record<string, unknown> | null>)
+    | undefined
+  readonly runScheduledTask?:
+    | ((id: string) => Promise<Record<string, unknown> | null>)
+    | undefined
+  readonly approveScheduledTask?:
+    | ((id: string, body: Record<string, unknown>) => Promise<Record<string, unknown> | null>)
+    | undefined
 }
 
 export interface ServerFetchHandle {
@@ -467,7 +490,11 @@ async function maybeRewriteShorthandApiRequest(request: Request): Promise<Reques
     p !== "/shutdown" &&
     p !== "/event" &&
     p !== "/session" &&
-    !p.startsWith("/session/")
+    !p.startsWith("/session/") &&
+    p !== "/git/branches" &&
+    p !== "/host/resources" &&
+    p !== "/scheduled-tasks" &&
+    !p.startsWith("/scheduled-tasks/")
   ) {
     return request
   }
@@ -570,6 +597,63 @@ function authorizeWebRequestSync(
     }),
     { status: 401, headers: { "content-type": "application/json" } }
   )
+}
+
+const GIT_BUNDLE_TIMEOUT_MS = 15_000
+const MAX_HANDOFF_BUNDLE_BYTES = 32 * 1024 * 1024
+
+function runGitBundleSync(cwd: string, args: ReadonlyArray<string>): string {
+  return execFileSync("git", [...args], {
+    cwd,
+    encoding: "utf8",
+    timeout: GIT_BUNDLE_TIMEOUT_MS,
+    maxBuffer: 8 * 1024 * 1024,
+    stdio: ["ignore", "pipe", "pipe"]
+  })
+}
+
+function inspectGitCheckoutStatus(cwd: string): {
+  readonly branch: string
+  readonly headSha: string
+  readonly staged: ReadonlyArray<string>
+  readonly unstaged: ReadonlyArray<string>
+  readonly untracked: ReadonlyArray<string>
+  readonly dirty: boolean
+} {
+  const branch = runGitBundleSync(cwd, ["rev-parse", "--abbrev-ref", "HEAD"]).trim()
+  const headSha = runGitBundleSync(cwd, ["rev-parse", "HEAD"]).trim()
+  const porcelain = runGitBundleSync(cwd, ["status", "--porcelain=v1"])
+  const staged: Array<string> = []
+  const unstaged: Array<string> = []
+  const untracked: Array<string> = []
+  for (const line of porcelain.split(/\r?\n/)) {
+    if (line.length < 4) continue
+    const x = line[0]!
+    const y = line[1]!
+    const filePath = line.slice(3).trim()
+    if (x === "?" && y === "?") {
+      untracked.push(filePath)
+    } else {
+      if (x !== " ") staged.push(filePath)
+      if (y !== " ") unstaged.push(filePath)
+    }
+  }
+  return {
+    branch,
+    headSha,
+    staged,
+    unstaged,
+    untracked,
+    dirty: staged.length > 0 || unstaged.length > 0 || untracked.length > 0
+  }
+}
+
+function isValidBundleRefName(ref: string): boolean {
+  if (!ref || ref.length > 180) return false
+  if (ref.startsWith("-") || ref.includes("..") || ref.includes("\0") || /\s/.test(ref)) {
+    return false
+  }
+  return /^[A-Za-z0-9._/-]+$/.test(ref)
 }
 
 export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function* (
@@ -798,6 +882,437 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
     }
 
     const pathname = new URL(req.url, "http://127.0.0.1").pathname
+    const urlObj = new URL(req.url, "http://127.0.0.1")
+
+    // Exact-order authenticated mobile & workbench routes BEFORE `/api/session/:sessionID` router.
+    if (/^\/(?:api\/)?host\/resources$/.test(pathname) && req.method === "GET") {
+      if (options.getHostResources) {
+        const payload = yield* Effect.tryPromise({
+          try: () => options.getHostResources!(),
+          catch: (err) => (err instanceof Error ? err.message : String(err))
+        }).pipe(
+          Effect.match({
+            onSuccess: (data) => ({ ok: true as const, ...data }),
+            onFailure: (message) => ({ ok: false as const, error: message })
+          })
+        )
+        return HttpServerResponse.jsonUnsafe(payload, {
+          status: payload.ok ? 200 : 500,
+          headers: { "cache-control": "no-store", ...cors }
+        })
+      }
+      return HttpServerResponse.jsonUnsafe(
+        { ok: true, level: "NORMAL" },
+        { status: 200, headers: { "cache-control": "no-store", ...cors } }
+      )
+    }
+
+    if (/^\/(?:api\/)?scheduled-tasks$/.test(pathname) && req.method === "GET") {
+      if (options.listScheduledTasks) {
+        const res = yield* Effect.tryPromise({
+          try: () => options.listScheduledTasks!(),
+          catch: (err) => (err instanceof Error ? err.message : String(err))
+        }).pipe(
+          Effect.match({
+            onSuccess: (tasks) => ({ ok: true as const, tasks: [...tasks] }),
+            onFailure: (message) => ({ ok: false as const, error: message })
+          })
+        )
+        return HttpServerResponse.jsonUnsafe(res, {
+          status: res.ok ? 200 : 500,
+          headers: { "cache-control": "no-store", ...cors }
+        })
+      }
+      return HttpServerResponse.jsonUnsafe(
+        { ok: true, tasks: [] },
+        { status: 200, headers: { "cache-control": "no-store", ...cors } }
+      )
+    }
+
+    const scheduledActionMatch = /^\/(?:api\/)?scheduled-tasks\/([^/]+)\/(toggle|run|approve)$/.exec(
+      pathname
+    )
+    if (scheduledActionMatch && req.method === "POST") {
+      const taskId = decodeURIComponent(scheduledActionMatch[1]!)
+      const action = scheduledActionMatch[2]! as "toggle" | "run" | "approve"
+      const body = yield* req.arrayBuffer.pipe(
+        Effect.map((buf) => {
+          if (buf.byteLength === 0) return {} as Record<string, unknown>
+          try {
+            const parsed: unknown = JSON.parse(new TextDecoder().decode(buf))
+            return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+              ? (parsed as Record<string, unknown>)
+              : ({} as Record<string, unknown>)
+          } catch {
+            return {} as Record<string, unknown>
+          }
+        }),
+        Effect.orElseSucceed(() => ({} as Record<string, unknown>))
+      )
+      const fn =
+        action === "toggle"
+          ? options.toggleScheduledTask
+          : action === "run"
+            ? options.runScheduledTask
+            : options.approveScheduledTask
+      if (!fn) {
+        return HttpServerResponse.jsonUnsafe(
+          { ok: false, error: "Scheduled task handler not configured" },
+          { status: 404, headers: { "cache-control": "no-store", ...cors } }
+        )
+      }
+      const outcome = yield* Effect.tryPromise({
+        try: () => (action === "run" ? (fn as (id: string) => Promise<Record<string, unknown> | null>)(taskId) : fn(taskId, body)),
+        catch: (err) => (err instanceof Error ? err.message : String(err))
+      }).pipe(
+        Effect.match({
+          onSuccess: (data) => (data === null ? { status: 404 as const, body: { ok: false, error: "Scheduled task not found" } } : { status: 200 as const, body: { ok: true, ...data } }),
+          onFailure: (message) => ({ status: 500 as const, body: { ok: false, error: message } })
+        })
+      )
+      return HttpServerResponse.jsonUnsafe(outcome.body, {
+        status: outcome.status,
+        headers: { "cache-control": "no-store", ...cors }
+      })
+    }
+
+    if (/^\/(?:api\/)?session\/search$/.test(pathname) && req.method === "GET") {
+      const query = urlObj.searchParams.get("q") ?? urlObj.searchParams.get("query") ?? ""
+      const cwd = urlObj.searchParams.get("cwd")?.trim() || undefined
+      const tag = urlObj.searchParams.get("tag")?.trim() || undefined
+      const rawLimit = urlObj.searchParams.get("limit")?.trim()
+      const parsedLimit = rawLimit ? Number.parseInt(rawLimit, 10) : 25
+      const limit = Number.isInteger(parsedLimit) && parsedLimit >= 1 ? Math.min(parsedLimit, 200) : 25
+      const includeArchived =
+        urlObj.searchParams.get("includeArchived") === "true" ||
+        urlObj.searchParams.get("includeArchived") === "1"
+      const includeSubagents =
+        urlObj.searchParams.get("includeSubagents") === "true" ||
+        urlObj.searchParams.get("includeSubagents") === "1"
+      if (!options.sessionCatalog) {
+        return HttpServerResponse.jsonUnsafe(
+          { ok: true, query, normalizedFtsQuery: query.trim(), elapsedMs: 0, hits: [] },
+          { status: 200, headers: { "cache-control": "no-store", ...cors } }
+        )
+      }
+      const catalogWithSearch = asSessionCatalogWithSearch(options.sessionCatalog)
+      const searchOutcome = yield* catalogWithSearch
+        .searchSessionsWithSnippets({
+          query,
+          ...(cwd !== undefined ? { cwd } : {}),
+          ...(tag !== undefined ? { tag } : {}),
+          limit,
+          includeArchived,
+          includeSubagents
+        })
+        .pipe(
+          Effect.match({
+            onSuccess: (result) => ({ status: 200 as const, body: { ok: true, ...result } }),
+            onFailure: (err) => ({
+              status: 500 as const,
+              body: { ok: false, error: err instanceof Error ? err.message : String(err) }
+            })
+          })
+        )
+      return HttpServerResponse.jsonUnsafe(searchOutcome.body, {
+        status: searchOutcome.status,
+        headers: { "cache-control": "no-store", ...cors }
+      })
+    }
+
+    if (/^\/(?:api\/)?session\/archive\/bulk$/.test(pathname) && req.method === "POST") {
+      const body = yield* req.arrayBuffer.pipe(
+        Effect.map((buf) => {
+          if (buf.byteLength === 0) return {} as Record<string, unknown>
+          try {
+            const parsed: unknown = JSON.parse(new TextDecoder().decode(buf))
+            return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+              ? (parsed as Record<string, unknown>)
+              : ({} as Record<string, unknown>)
+          } catch {
+            return {} as Record<string, unknown>
+          }
+        }),
+        Effect.orElseSucceed(() => ({} as Record<string, unknown>))
+      )
+      const rawIds = Array.isArray(body["sessionIds"]) ? body["sessionIds"] : undefined
+      if (!rawIds || !rawIds.every((v) => typeof v === "string" && v.trim().length > 0)) {
+        return HttpServerResponse.jsonUnsafe(
+          {
+            _tag: "InvalidRequestError",
+            field: "sessionIds",
+            message: "Body field 'sessionIds' must be an array of non-empty strings"
+          },
+          { status: 400, headers: { "cache-control": "no-store", ...cors } }
+        )
+      }
+      const archived = typeof body["archived"] === "boolean" ? body["archived"] : true
+      if (!options.sessionCatalog) {
+        return HttpServerResponse.jsonUnsafe(
+          { ok: false, error: "Session catalog not configured" },
+          { status: 503, headers: { "cache-control": "no-store", ...cors } }
+        )
+      }
+      const catalogWithSearch = asSessionCatalogWithSearch(options.sessionCatalog)
+      const bulkOutcome = yield* catalogWithSearch
+        .bulkSetArchived(rawIds as ReadonlyArray<string>, archived)
+        .pipe(
+          Effect.match({
+            onSuccess: (updated) => ({ status: 200 as const, body: { ok: true, updated, archived } }),
+            onFailure: (err) => ({
+              status: 500 as const,
+              body: { ok: false, error: err instanceof Error ? err.message : String(err) }
+            })
+          })
+        )
+      return HttpServerResponse.jsonUnsafe(bulkOutcome.body, {
+        status: bulkOutcome.status,
+        headers: { "cache-control": "no-store", ...cors }
+      })
+    }
+
+    if (/^\/(?:api\/)?session\/import-bundle$/.test(pathname) && req.method === "POST") {
+      const body = yield* req.arrayBuffer.pipe(
+        Effect.map((buf) => {
+          if (buf.byteLength === 0) return {} as Record<string, unknown>
+          try {
+            const parsed: unknown = JSON.parse(new TextDecoder().decode(buf))
+            return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+              ? (parsed as Record<string, unknown>)
+              : ({} as Record<string, unknown>)
+          } catch {
+            return {} as Record<string, unknown>
+          }
+        }),
+        Effect.orElseSucceed(() => ({} as Record<string, unknown>))
+      )
+      const bundleBase64 = typeof body["bundleBase64"] === "string" ? body["bundleBase64"].trim() : ""
+      const targetCwdRaw = typeof body["cwd"] === "string" ? body["cwd"].trim() : defaultDirectory
+      const requestedRef =
+        typeof body["targetRef"] === "string" && body["targetRef"].trim().length > 0
+          ? body["targetRef"].trim()
+          : `refs/heads/handoff/${Date.now().toString(36)}`
+      if (!bundleBase64) {
+        return HttpServerResponse.jsonUnsafe(
+          {
+            _tag: "InvalidRequestError",
+            field: "bundleBase64",
+            message: "Body field 'bundleBase64' is required"
+          },
+          { status: 400, headers: { "cache-control": "no-store", ...cors } }
+        )
+      }
+      if (!isValidBundleRefName(requestedRef)) {
+        return HttpServerResponse.jsonUnsafe(
+          {
+            _tag: "InvalidRequestError",
+            field: "targetRef",
+            message: "Body field 'targetRef' is invalid"
+          },
+          { status: 400, headers: { "cache-control": "no-store", ...cors } }
+        )
+      }
+      const bundleBytes = Buffer.from(bundleBase64, "base64")
+      if (bundleBytes.byteLength === 0 || bundleBytes.byteLength > MAX_HANDOFF_BUNDLE_BYTES) {
+        return HttpServerResponse.jsonUnsafe(
+          {
+            _tag: "InvalidRequestError",
+            field: "bundleBase64",
+            message: "Bundle payload is empty or exceeds maximum allowed size"
+          },
+          { status: 400, headers: { "cache-control": "no-store", ...cors } }
+        )
+      }
+      const allSessions = yield* host.listSessions().pipe(Effect.orElseSucceed(() => []))
+      const targetResolved = path.resolve(targetCwdRaw)
+      const importResult = yield* Effect.try(() => {
+        const status = inspectGitCheckoutStatus(targetResolved)
+        const activePeers = allSessions.filter(
+          (s) =>
+            path.resolve(s.cwd) === targetResolved &&
+            (s.status === "running" || s.status === "waiting_approval")
+        )
+        if (status.dirty && activePeers.length > 0) {
+          return {
+            status: 409 as const,
+            body: {
+              ok: false,
+              _tag: "DirtyCheckoutConflictError",
+              cwd: targetResolved,
+              activeSessionIds: activePeers.map((s) => s.id),
+              message: "Cannot import bundle into a dirty checkout shared by an active session"
+            }
+          }
+        }
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-import-bundle-"))
+        const bundlePath = path.join(tmpDir, "import.bundle")
+        try {
+          fs.writeFileSync(bundlePath, bundleBytes)
+          runGitBundleSync(targetResolved, ["bundle", "verify", bundlePath])
+          runGitBundleSync(targetResolved, ["fetch", bundlePath, `HEAD:${requestedRef}`])
+          return {
+            status: 200 as const,
+            body: {
+              ok: true,
+              cwd: targetResolved,
+              targetRef: requestedRef,
+              dirty: status.dirty,
+              bundleBytes: bundleBytes.byteLength
+            }
+          }
+        } finally {
+          fs.rmSync(tmpDir, { recursive: true, force: true })
+        }
+      }).pipe(
+        Effect.catch((err) =>
+          Effect.succeed({
+            status: 400 as const,
+            body: {
+              ok: false,
+              error: err instanceof Error ? err.message : String(err)
+            }
+          })
+        )
+      )
+      return HttpServerResponse.jsonUnsafe(importResult.body, {
+        status: importResult.status,
+        headers: { "cache-control": "no-store", ...cors }
+      })
+    }
+
+    const sessionArchiveMatch = /^\/(?:api\/)?session\/([^/]+)\/archive$/.exec(pathname)
+    if (sessionArchiveMatch && req.method === "POST") {
+      const sessionId = decodeURIComponent(sessionArchiveMatch[1]!)
+      const body = yield* req.arrayBuffer.pipe(
+        Effect.map((buf) => {
+          if (buf.byteLength === 0) return {} as Record<string, unknown>
+          try {
+            const parsed: unknown = JSON.parse(new TextDecoder().decode(buf))
+            return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+              ? (parsed as Record<string, unknown>)
+              : ({} as Record<string, unknown>)
+          } catch {
+            return {} as Record<string, unknown>
+          }
+        }),
+        Effect.orElseSucceed(() => ({} as Record<string, unknown>))
+      )
+      const archived = typeof body["archived"] === "boolean" ? body["archived"] : true
+      if (!options.sessionCatalog) {
+        return HttpServerResponse.jsonUnsafe(
+          { ok: false, error: "Session catalog not configured" },
+          { status: 503, headers: { "cache-control": "no-store", ...cors } }
+        )
+      }
+      const catalogWithSearch = asSessionCatalogWithSearch(options.sessionCatalog)
+      const archiveOutcome = yield* catalogWithSearch.setArchived(sessionId, archived).pipe(
+        Effect.match({
+          onSuccess: (updated) => ({
+            status: 200 as const,
+            body: { ok: true, sessionId, archived, updated }
+          }),
+          onFailure: (err) => ({
+            status: 500 as const,
+            body: { ok: false, error: err instanceof Error ? err.message : String(err) }
+          })
+        })
+      )
+      return HttpServerResponse.jsonUnsafe(archiveOutcome.body, {
+        status: archiveOutcome.status,
+        headers: { "cache-control": "no-store", ...cors }
+      })
+    }
+
+    const handoffBundleMatch = /^\/(?:api\/)?session\/([^/]+)\/handoff-bundle$/.exec(pathname)
+    if (handoffBundleMatch && req.method === "POST") {
+      const sessionId = decodeURIComponent(handoffBundleMatch[1]!)
+      const sessionOpt = yield* host.getSession(sessionId).pipe(Effect.option)
+      if (sessionOpt._tag === "None") {
+        return HttpServerResponse.jsonUnsafe(
+          {
+            _tag: "SessionNotFoundError",
+            sessionID: sessionId,
+            message: "Session not found"
+          },
+          { status: 404, headers: { "cache-control": "no-store", ...cors } }
+        )
+      }
+      const session = sessionOpt.value
+      const sessionCwd = path.resolve(session.cwd)
+      const allSessions = yield* host.listSessions().pipe(Effect.orElseSucceed(() => []))
+      const bundleResult = yield* Effect.try(() => {
+        const status = inspectGitCheckoutStatus(sessionCwd)
+        const otherActive = allSessions.filter(
+          (s) =>
+            s.id !== session.id &&
+            path.resolve(s.cwd) === sessionCwd &&
+            (s.status === "running" || s.status === "waiting_approval")
+        )
+        if (status.dirty && otherActive.length > 0) {
+          return {
+            status: 409 as const,
+            body: {
+              ok: false,
+              _tag: "DirtyCheckoutConflictError",
+              sessionID: session.id,
+              cwd: sessionCwd,
+              activeSessionIds: otherActive.map((s) => s.id),
+              staged: status.staged,
+              unstaged: status.unstaged,
+              untracked: status.untracked,
+              message: "Cannot export handoff bundle while another active session shares a dirty checkout"
+            }
+          }
+        }
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-handoff-bundle-"))
+        const bundlePath = path.join(tmpDir, "handoff.bundle")
+        try {
+          runGitBundleSync(sessionCwd, ["bundle", "create", bundlePath, "HEAD"])
+          const bundleBytes = fs.readFileSync(bundlePath)
+          if (bundleBytes.byteLength > MAX_HANDOFF_BUNDLE_BYTES) {
+            return {
+              status: 413 as const,
+              body: {
+                ok: false,
+                error: "Handoff bundle exceeds maximum allowed size"
+              }
+            }
+          }
+          return {
+            status: 200 as const,
+            body: {
+              ok: true,
+              sessionID: session.id,
+              cwd: sessionCwd,
+              branch: status.branch,
+              headSha: status.headSha,
+              dirty: status.dirty,
+              staged: status.staged,
+              unstaged: status.unstaged,
+              untracked: status.untracked,
+              bundleBytes: bundleBytes.byteLength,
+              bundleBase64: bundleBytes.toString("base64")
+            }
+          }
+        } finally {
+          fs.rmSync(tmpDir, { recursive: true, force: true })
+        }
+      }).pipe(
+        Effect.catch((err) =>
+          Effect.succeed({
+            status: 400 as const,
+            body: {
+              ok: false,
+              error: err instanceof Error ? err.message : String(err)
+            }
+          })
+        )
+      )
+      return HttpServerResponse.jsonUnsafe(bundleResult.body, {
+        status: bundleResult.status,
+        headers: { "cache-control": "no-store", ...cors }
+      })
+    }
     if (
       callerKind === "local_owner" &&
       req.headers["x-psionic-auto-wakeup"] !== "1" &&
