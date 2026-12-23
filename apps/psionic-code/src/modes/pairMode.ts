@@ -22,7 +22,7 @@ import {
   type RemoteTunnelEndpointConfig,
   type StartedPairedGateway
 } from "@openagentsinc/agent/server/index.ts"
-import { renderQrUnicodeHalfBlocks } from "@openagentsinc/shared/qr-unicode.ts"
+import { QR_MAX_BYTE_LENGTH, renderQrUnicodeHalfBlocks } from "@openagentsinc/shared/qr-unicode.ts"
 import {
   PsionicDaemonServer,
   readDaemonStateFile,
@@ -338,7 +338,9 @@ export async function runPairMode(options: RunPairModeOptions = {}): Promise<num
       writeOut(`${JSON.stringify({ ok: true, gatewayPort, ...offer }, null, 2)}\n`)
     } else {
       const qrTarget =
-        offer.pairUri.length <= 340 ? offer.pairUri : offer.webConnectUrl
+        Buffer.byteLength(offer.pairUri, "utf8") <= QR_MAX_BYTE_LENGTH
+          ? offer.pairUri
+          : offer.webConnectUrl
       const qrArt = renderQrUnicodeHalfBlocks(qrTarget, 2)
       writeOut(`\nPsionic Code Mobile Pairing (${offer.hostName})\n\n`)
       writeOut(`${qrArt}\n\n`)

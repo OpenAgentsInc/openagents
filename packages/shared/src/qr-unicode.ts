@@ -24,8 +24,14 @@ const QR_VERSION_L_SPECS: ReadonlyArray<QrVersionSpec> = [
   { version: 7, totalDataCodewords: 156, ecCodewordsPerBlock: 20, group1Blocks: 2, group1DataCw: 78, group2Blocks: 0, group2DataCw: 0, alignCenters: [6, 22, 38] },
   { version: 8, totalDataCodewords: 194, ecCodewordsPerBlock: 24, group1Blocks: 2, group1DataCw: 97, group2Blocks: 0, group2DataCw: 0, alignCenters: [6, 24, 42] },
   { version: 9, totalDataCodewords: 232, ecCodewordsPerBlock: 30, group1Blocks: 2, group1DataCw: 116, group2Blocks: 0, group2DataCw: 0, alignCenters: [6, 26, 46] },
-  { version: 10, totalDataCodewords: 274, ecCodewordsPerBlock: 18, group1Blocks: 2, group1DataCw: 68, group2Blocks: 2, group2DataCw: 69, alignCenters: [6, 28, 50] }
+  { version: 10, totalDataCodewords: 274, ecCodewordsPerBlock: 18, group1Blocks: 2, group1DataCw: 68, group2Blocks: 2, group2DataCw: 69, alignCenters: [6, 28, 50] },
+  { version: 11, totalDataCodewords: 324, ecCodewordsPerBlock: 20, group1Blocks: 4, group1DataCw: 81, group2Blocks: 0, group2DataCw: 0, alignCenters: [6, 30, 54] },
+  { version: 12, totalDataCodewords: 370, ecCodewordsPerBlock: 24, group1Blocks: 2, group1DataCw: 92, group2Blocks: 2, group2DataCw: 93, alignCenters: [6, 32, 58] },
+  { version: 13, totalDataCodewords: 428, ecCodewordsPerBlock: 26, group1Blocks: 4, group1DataCw: 107, group2Blocks: 0, group2DataCw: 0, alignCenters: [6, 34, 62] },
+  { version: 14, totalDataCodewords: 461, ecCodewordsPerBlock: 30, group1Blocks: 3, group1DataCw: 115, group2Blocks: 1, group2DataCw: 116, alignCenters: [6, 26, 46, 66] }
 ]
+
+export const QR_MAX_BYTE_LENGTH = 458 as const
 
 const GF_EXP = new Uint8Array(512)
 const GF_LOG = new Uint8Array(256)
@@ -84,7 +90,7 @@ function selectVersion(byteLen: number): QrVersionSpec {
       return spec
     }
   }
-  throw new Error(`QR payload too long (${byteLen} bytes > 271 max for v10-L)`)
+  throw new Error(`QR payload too long (${byteLen} bytes > ${QR_MAX_BYTE_LENGTH} max for v14-L)`)
 }
 
 function encodeDataCodewords(bytes: Uint8Array, spec: QrVersionSpec): Uint8Array {
