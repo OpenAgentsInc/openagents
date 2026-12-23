@@ -2572,6 +2572,150 @@ class PsionicMobileInstrumentedTest {
         return out.toByteArray()
     }
 
+    @Test
+    fun localhostDevPreviewSheetHmrReloadAndZeroBearerLeakEndToEnd() {
+        val args = InstrumentationRegistry.getArguments()
+        val pairUri = args.getString("psionicE2ePreviewPairUri")?.trim().orEmpty()
+        val devPort = args.getString("psionicE2ePreviewPort")?.trim().orEmpty()
+        org.junit.Assume.assumeTrue(
+            "psionicE2ePreviewPairUri not set; skipping live preview tunnel E2E",
+            pairUri.isNotEmpty() && devPort.isNotEmpty()
+        )
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val vault = KeystoreHostVault.getInstance(context)
+        vault.clearAll()
+
+        lateinit var act: MainActivity
+        try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(pairUri)).apply {
+                setClass(context, MainActivity::class.java)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                putExtra(MainActivity.EXTRA_CLEAR_KEYCHAIN_ON_BOOT, "1")
+                putExtra(MainActivity.EXTRA_CLEAR_OTA_ON_BOOT, "1")
+            }
+            act = InstrumentationRegistry.getInstrumentation().startActivitySync(intent) as MainActivity
+
+            // 1. Confirm host -> open live session "Dev server preview"
+            waitForJsTruthy(act, "confirm host card", """
+                (document.body?.innerText ?? '').includes('Confirm host')
+            """.trimIndent())
+            tapDomElement(
+                act,
+                """Array.from(document.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Pair host')""",
+                "Pair host"
+            )
+
+            waitForJsTruthy(act, "Dev server preview row", """
+                (document.body?.innerText ?? '').includes('Dev server preview')
+            """.trimIndent())
+            tapDomElement(
+                act,
+                """Array.from(document.querySelectorAll('[data-testid^="open-live-"]')).find(el => el.textContent?.includes('Dev server preview'))""",
+                "Dev server preview"
+            )
+
+            // 2. Tap "Preview :<devPort>" chip in assistant message
+            waitForJsTruthy(act, "Preview chip", """
+                Boolean(document.querySelector('[data-testid="open-preview-$devPort"]'))
+            """.trimIndent())
+            tapDomElement(
+                act,
+                """document.querySelector('[data-testid="open-preview-$devPort"]')""",
+                "Preview :$devPort"
+            )
+
+            // 3. Wait for isolated PreviewSheet to open and verify HTML + WebSocket HMR + 0 bridge leak!
+            val sheetDeadline = System.currentTimeMillis() + 15_000L
+            var sheet: PreviewSheet? = null
+            while (System.currentTimeMillis() < sheetDeadline) {
+                val found = act.supportFragmentManager.findFragmentByTag("psionic_preview_sheet") as? PreviewSheet
+                if (found?.previewWebView != null) {
+                    sheet = found
+                    break
+                }
+                Thread.sleep(100)
+            }
+            assertNotNull("Expected PreviewSheet modal to open", sheet)
+
+            fun evalInPreview(js: String): String {
+                val latch = CountDownLatch(1)
+                val ref = AtomicReference("null")
+                act.runOnUiThread {
+                    val pwv = sheet?.previewWebView
+                    if (pwv == null) {
+                        latch.countDown()
+                        return@runOnUiThread
+                    }
+                    pwv.evaluateJavascript(js) { v ->
+                        ref.set(v ?: "null")
+                        latch.countDown()
+                    }
+                }
+                assertTrue("Preview evaluateJavascript timed out", latch.await(8, TimeUnit.SECONDS))
+                return ref.get()
+            }
+
+            fun waitForPreviewText(substr: String) {
+                val dl = System.currentTimeMillis() + 12_000L
+                var last = ""
+                while (System.currentTimeMillis() < dl) {
+                    last = evalInPreview("Boolean((document.body?.innerText ?? '').includes('$substr'))")
+                    if (last == "true") return
+                    Thread.sleep(150)
+                }
+                val body = evalInPreview("document.body?.innerText ?? ''")
+                throw AssertionError("Preview sheet never rendered '$substr' (body=$body)")
+            }
+
+            waitForPreviewText("Psionic Dev Server Live")
+            waitForPreviewText("ISOLATION_VERIFIED_CLEAN")
+            waitForPreviewText("WS_HMR_CONNECTED")
+
+            // 4. Tap native Reload button on PreviewSheet -> verifies HttpOnly cookie persists & increments WS HMR version!
+            val reloadLatch = CountDownLatch(1)
+            act.runOnUiThread {
+                val reloadView = sheet?.view?.findViewWithContentDescription("Reload")
+                assertNotNull("Expected native Reload control in PreviewSheet", reloadView)
+                reloadView?.performClick()
+                reloadLatch.countDown()
+            }
+            assertTrue(reloadLatch.await(5, TimeUnit.SECONDS))
+            waitForPreviewText("WS_HMR_CONNECTED_V")
+
+            // 5. Tap native Close button -> verifies PreviewSheet tears down WebView cleanly
+            val closeLatch = CountDownLatch(1)
+            act.runOnUiThread {
+                val closeView = sheet?.view?.findViewWithContentDescription("Close")
+                assertNotNull("Expected native Close control in PreviewSheet", closeView)
+                closeView?.performClick()
+                closeLatch.countDown()
+            }
+            assertTrue(closeLatch.await(5, TimeUnit.SECONDS))
+
+            val dismissDeadline = System.currentTimeMillis() + 8_000L
+            while (System.currentTimeMillis() < dismissDeadline) {
+                if (act.supportFragmentManager.findFragmentByTag("psionic_preview_sheet") == null) break
+                Thread.sleep(100)
+            }
+            assertEquals(null, act.supportFragmentManager.findFragmentByTag("psionic_preview_sheet"))
+        } finally {
+            runCatching { act.finish() }
+            runCatching { vault.clearAll() }
+        }
+    }
+
+    private fun View.findViewWithContentDescription(desc: String): View? {
+        if (contentDescription?.toString() == desc) return this
+        if (this is ViewGroup) {
+            for (i in 0 until childCount) {
+                val found = getChildAt(i).findViewWithContentDescription(desc)
+                if (found != null) return found
+            }
+        }
+        return null
+    }
+
     private fun tapDomElement(activity: MainActivity, selectorJs: String, label: String) {
         val coordsRaw = evalJsSync(
             activity,

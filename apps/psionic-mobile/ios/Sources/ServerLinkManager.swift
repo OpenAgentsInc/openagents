@@ -983,6 +983,47 @@ final class ServerLinkManager {
         return state
     }
 
+    func resolvePreviewTicketUrl(hostId: String, rawTicketUrl: String) async throws -> URL {
+        let trimmed = rawTicketUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw NSError(domain: "PsionicPreview", code: 400, userInfo: [
+                NSLocalizedDescriptionKey: "Preview ticket URL is empty."
+            ])
+        }
+        if trimmed.hasPrefix("http://") || trimmed.hasPrefix("https://") {
+            guard trimmed.withCString({ pmc_bridge_admit_candidate_url($0) }),
+                  let url = URL(string: trimmed)
+            else {
+                throw NSError(domain: "PsionicPreview", code: 400, userInfo: [
+                    NSLocalizedDescriptionKey: "Invalid preview URL."
+                ])
+            }
+            return url
+        }
+        guard trimmed.hasPrefix("/"), !trimmed.hasPrefix("//") else {
+            throw NSError(domain: "PsionicPreview", code: 400, userInfo: [
+                NSLocalizedDescriptionKey: "Preview ticket path must start with '/'."
+            ])
+        }
+        guard let host = KeychainHostVault.shared.getHost(id: hostId) else {
+            throw NSError(domain: "PsionicPreview", code: 404, userInfo: [
+                NSLocalizedDescriptionKey: "Unknown paired computer '\(hostId)'."
+            ])
+        }
+        var baseUrl = runtimeStates[hostId]?.activeUrl
+        if baseUrl == nil {
+            baseUrl = await raceSingleHost(host).activeUrl
+        }
+        guard let resolvedBase = baseUrl ?? host.candidateUrls.first?.url,
+              let finalUrl = URL(string: "\(resolvedBase)\(trimmed)")
+        else {
+            throw NSError(domain: "PsionicPreview", code: 503, userInfo: [
+                NSLocalizedDescriptionKey: "\(host.displayName) is offline."
+            ])
+        }
+        return finalUrl
+    }
+
     func performAuthenticatedRequest(
         hostId: String,
         method: String,

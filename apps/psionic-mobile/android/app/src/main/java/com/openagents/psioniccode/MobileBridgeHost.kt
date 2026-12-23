@@ -58,6 +58,7 @@ class MobileBridgeHost(
 
     private var webViewRef: WeakReference<WebView>? = null
     private var activityRef: WeakReference<FragmentActivity>? = null
+    private var activePreviewRef: WeakReference<PreviewSheet>? = null
 
     init {
         serverLink.onSseFrame = { frame ->
@@ -570,6 +571,49 @@ class MobileBridgeHost(
                         .put("cloudVault", loadedObj ?: JSONObject.NULL),
                     error = null
                 )
+            }
+
+            "preview.open" -> {
+                val hostId = params.optString("hostId", "")
+                val rawTicketUrl = params.optString("ticketUrl", "")
+                val rawTitle = params.optString("title", "Preview")
+                launchBridgeTask(callId) {
+                    val fullUrl = serverLink.resolvePreviewTicketUrl(
+                        hostId = hostId,
+                        rawTicketUrl = rawTicketUrl
+                    )
+                    if (customJsEvaluator == null) {
+                        val act = activityRef?.get()
+                        if (act == null || act.isFinishing || act.isDestroyed) {
+                            throw IllegalStateException("Preview presenter unavailable")
+                        }
+                        mainHandler.post {
+                            activePreviewRef?.get()?.dismissAllowingStateLoss()
+                            val sheet = PreviewSheet().apply {
+                                initialUrl = fullUrl
+                                sheetTitle = ServerLinkManager.sanitizeHostLabel(rawTitle)
+                                onClosed = {
+                                    if (activePreviewRef?.get() === this) {
+                                        activePreviewRef = null
+                                    }
+                                }
+                            }
+                            activePreviewRef = WeakReference(sheet)
+                            sheet.show(act.supportFragmentManager, "psionic_preview_sheet")
+                        }
+                    }
+                    JSONObject().put("ok", true).put("url", fullUrl)
+                }
+            }
+
+            "preview.close" -> {
+                if (customJsEvaluator == null) {
+                    mainHandler.post {
+                        activePreviewRef?.get()?.dismissAllowingStateLoss()
+                        activePreviewRef = null
+                    }
+                }
+                sendReply(id = callId, ok = true, result = JSONObject().put("ok", true), error = null)
             }
 
             else -> {

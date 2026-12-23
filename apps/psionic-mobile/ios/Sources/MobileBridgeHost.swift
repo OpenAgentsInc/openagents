@@ -12,6 +12,7 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
     static let channelName = "psionicMobile"
     weak var webView: WKWebView?
     weak var presentingController: UIViewController?
+    private weak var activePreviewSheet: PreviewSheetController?
     let serverLink = ServerLinkManager()
     var otaSupervisor: OtaSupervisor?
     var onReloadWebUI: (() -> Void)?
@@ -469,6 +470,42 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
             } else {
                 sendReply(id: callId, ok: true, result: ["ok": true, "cloudVault": NSNull()], error: nil)
             }
+
+        case "preview.open":
+            let hostId = (params["hostId"] as? String) ?? ""
+            let rawTicketUrl = (params["ticketUrl"] as? String) ?? ""
+            let rawTitle = (params["title"] as? String) ?? "Preview"
+            Task { @MainActor in
+                do {
+                    let fullUrl = try await self.serverLink.resolvePreviewTicketUrl(
+                        hostId: hostId,
+                        rawTicketUrl: rawTicketUrl
+                    )
+                    guard let presenter = self.presentingController else {
+                        self.sendReply(id: callId, ok: false, result: nil, error: "Preview presenter unavailable")
+                        return
+                    }
+                    self.activePreviewSheet?.closeProgrammatically()
+                    let safeTitle = ServerLinkManager.sanitizeHostLabel(rawTitle)
+                    let sheet = PreviewSheetController(initialUrl: fullUrl, title: safeTitle)
+                    self.activePreviewSheet = sheet
+                    sheet.onClosed = { [weak self, weak sheet] in
+                        if self?.activePreviewSheet === sheet {
+                            self?.activePreviewSheet = nil
+                        }
+                    }
+                    presenter.present(sheet, animated: true) {
+                        self.sendReply(id: callId, ok: true, result: ["ok": true], error: nil)
+                    }
+                } catch {
+                    self.sendReply(id: callId, ok: false, result: nil, error: error.localizedDescription)
+                }
+            }
+
+        case "preview.close":
+            activePreviewSheet?.closeProgrammatically()
+            activePreviewSheet = nil
+            sendReply(id: callId, ok: true, result: ["ok": true], error: nil)
 
         default:
             sendReply(id: callId, ok: false, result: nil, error: "Unhandled RPC method: \(method)")

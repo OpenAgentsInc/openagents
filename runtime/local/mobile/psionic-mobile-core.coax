@@ -64,7 +64,9 @@ pmc_admit_rpc :: (method: string) -> bool #export_c #effects(reads, traps) {
     || method == "ota.applyStaged"
     || method == "auth.startOAuthPkce"
     || method == "auth.passkeyPrf"
-    || method == "auth.cloudVault";
+    || method == "auth.cloudVault"
+    || method == "preview.open"
+    || method == "preview.close";
 }
 
 pmc_admit_scheme_path :: (host: string, rel_path: string) -> bool #export_c #effects(reads, traps) {
@@ -258,6 +260,8 @@ pmc_fuzzy_score :: (candidate: string, query: string) -> int #export_c #effects(
   #assert pmc_admit_rpc("auth.startOAuthPkce");
   #assert pmc_admit_rpc("auth.passkeyPrf");
   #assert pmc_admit_rpc("auth.cloudVault");
+  #assert pmc_admit_rpc("preview.open");
+  #assert pmc_admit_rpc("preview.close");
   #assert !pmc_admit_rpc("");
   #assert !pmc_admit_rpc("core.ping2");
   #assert !pmc_admit_rpc("hosts.unknown");

@@ -16,6 +16,8 @@ import { HttpApiBuilder } from "effect/http-api"
 import * as Layer from "effect/Layer"
 import * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
+import type http from "node:http"
+import type net from "node:net"
 import { withoutParentSpan } from "@openagentsinc/shared/effect"
 import {
   DirectoryMiddleware,
@@ -49,6 +51,15 @@ import {
   type LoopbackWebServeController,
   type LoopbackWebServeOptions
 } from "./loopbackWebServe.ts"
+import {
+  BrowserPreviewTunnelCoordinator,
+  PREVIEW_CSP_HEADER,
+  handlePreviewWebSocketUpgrade,
+  parsePreviewRoutePath,
+  proxyLoopbackPreviewHttp,
+  validatePreviewTarget,
+  verifyPreviewPortCookie
+} from "./browserPreviewTunnel.ts"
 import {
   ExternalHarnessCatalog,
   type ExternalCatalogRoot,
@@ -116,10 +127,19 @@ export interface ServerFetchOptions extends SessionHostOptions {
   readonly getLastLocalActivityAtMs?: (() => number | undefined) | undefined
   /** Optional last-hop loopback `/mcp/up/<serverKey>` subagent OAuth proxy registry (`#15045`). */
   readonly mcpUpstreamProxy?: UpstreamMcpProxyRegistry | undefined
+  /** Optional localhost dev-server preview tunnel coordinator & forbidden daemon ports (`#15049`). */
+  readonly previewCoordinator?: BrowserPreviewTunnelCoordinator | undefined
+  readonly forbiddenPreviewPorts?: ReadonlyArray<number> | undefined
 }
 
 export interface ServerFetchHandle {
   readonly handler: (request: Request) => Promise<Response>
+  readonly handleUpgrade: (
+    req: http.IncomingMessage,
+    clientSocket: net.Socket,
+    head: Buffer
+  ) => boolean
+  readonly registerForbiddenPreviewPort: (port: number) => void
   readonly context: Context.Context<HttpRouter.HttpRouter | SessionHost | EventFeed>
   readonly host: SessionHostShape
   readonly feed: EventFeedShape
@@ -565,10 +585,18 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
       defaultCwd: defaultDirectory,
       dbPath: options.externalCatalogDbPath ?? false
     })
+  const previewCoordinator =
+    options.previewCoordinator ?? new BrowserPreviewTunnelCoordinator()
+  const forbiddenPreviewPorts = new Set<number>(options.forbiddenPreviewPorts ?? [])
+  if (options.pairingPort && options.pairingPort > 0) {
+    forbiddenPreviewPorts.add(options.pairingPort)
+  }
   const pairingRouteConfig = {
     masterSecret: options.token,
     coordinator: pairingCoordinator,
     catalog: externalCatalog,
+    previewCoordinator,
+    getForbiddenPreviewPorts: () => forbiddenPreviewPorts,
     defaultPort: options.pairingPort,
     defaultDirectory,
     extraCandidateUrls: options.pairingCandidateUrls,
@@ -802,10 +830,72 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
     if (/^\/(?:api\/)?session\/[^/]+\/file$/.test(pathname) && (method === "GET" || method === "HEAD")) {
       return true
     }
+    if (
+      (pathname === "/api/browser-tunnel" || pathname === "/browser-tunnel") &&
+      (method === "GET" || method === "HEAD")
+    ) {
+      return true
+    }
+    if (pathname.startsWith("/_preview/")) {
+      return true
+    }
     return false
   }
   const handler = async (request: Request): Promise<Response> => {
-    const pathname = new URL(request.url, "http://127.0.0.1").pathname
+    const reqUrl = new URL(request.url, "http://127.0.0.1")
+    const pathname = reqUrl.pathname
+    const previewMatch = parsePreviewRoutePath(pathname)
+    if (previewMatch) {
+      const targetCheck = validatePreviewTarget({
+        port: previewMatch.port,
+        path: `${previewMatch.subpath}${reqUrl.search}`,
+        forbiddenPorts: forbiddenPreviewPorts
+      })
+      if (!targetCheck.ok) {
+        return new Response(
+          JSON.stringify({ _tag: "NonLoopbackForbiddenError", message: targetCheck.message }),
+          {
+            status: targetCheck.status,
+            headers: {
+              "content-type": "application/json; charset=utf-8",
+              "cache-control": "no-store",
+              "content-security-policy": PREVIEW_CSP_HEADER
+            }
+          }
+        )
+      }
+      if (options.token) {
+        const cookieOk = verifyPreviewPortCookie({
+          cookieHeader: request.headers.get("cookie") ?? undefined,
+          port: previewMatch.port,
+          masterSecret: options.token,
+          forbiddenPorts: forbiddenPreviewPorts
+        })
+        if (!cookieOk) {
+          return new Response(
+            JSON.stringify({
+              _tag: "UnauthorizedServerError",
+              message: "Valid preview session cookie is required"
+            }),
+            {
+              status: 401,
+              headers: {
+                "content-type": "application/json; charset=utf-8",
+                "cache-control": "no-store",
+                "content-security-policy": PREVIEW_CSP_HEADER
+              }
+            }
+          )
+        }
+      }
+      return await proxyLoopbackPreviewHttp(request, {
+        port: previewMatch.port,
+        subpath: previewMatch.subpath,
+        search: reqUrl.search,
+        forbiddenPorts: forbiddenPreviewPorts
+      })
+    }
+
     if (
       options.fallbackWebHandler &&
       pathname !== "/" &&
@@ -831,8 +921,26 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
     return coreHandler(normalizedReq)
   }
 
+  const handleUpgrade = (
+    req: http.IncomingMessage,
+    clientSocket: net.Socket,
+    head: Buffer
+  ): boolean =>
+    handlePreviewWebSocketUpgrade(req, clientSocket, head, {
+      masterSecret: options.token,
+      getForbiddenPorts: () => forbiddenPreviewPorts
+    })
+
+  const registerForbiddenPreviewPort = (port: number): void => {
+    if (Number.isInteger(port) && port > 0 && port <= 65535) {
+      forbiddenPreviewPorts.add(port)
+    }
+  }
+
   return {
     handler,
+    handleUpgrade,
+    registerForbiddenPreviewPort,
     context,
     host,
     feed,

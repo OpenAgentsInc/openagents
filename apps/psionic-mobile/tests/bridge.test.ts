@@ -17,7 +17,7 @@ import {
 
 describe("psionic-mobile Phase 1 bridge, outbox & batcher", () => {
   it("provides a deterministic init snapshot, exposes all bridge RPCs, and increments ping sequence", async () => {
-    expect(PSIONIC_MOBILE_RPC_METHODS.length).toBeGreaterThanOrEqual(24)
+    expect(PSIONIC_MOBILE_RPC_METHODS.length).toBeGreaterThanOrEqual(26)
     expect(PSIONIC_MOBILE_RPC_METHODS).toContain("boot.getInitSnapshot")
     expect(PSIONIC_MOBILE_RPC_METHODS).toContain("hosts.discoverLan")
     expect(PSIONIC_MOBILE_RPC_METHODS).toContain("media.pickAttachments")
@@ -28,6 +28,8 @@ describe("psionic-mobile Phase 1 bridge, outbox & batcher", () => {
     expect(PSIONIC_MOBILE_RPC_METHODS).toContain("auth.startOAuthPkce")
     expect(PSIONIC_MOBILE_RPC_METHODS).toContain("auth.passkeyPrf")
     expect(PSIONIC_MOBILE_RPC_METHODS).toContain("auth.cloudVault")
+    expect(PSIONIC_MOBILE_RPC_METHODS).toContain("preview.open")
+    expect(PSIONIC_MOBILE_RPC_METHODS).toContain("preview.close")
     const snap = readMobileInitSnapshot()
     expect(snap.schema).toBe("oa.psionic.mobile.v1")
     expect(snap.initialSeq).toBe(1)

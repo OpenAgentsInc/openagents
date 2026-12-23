@@ -64,6 +64,11 @@ import {
   renderLanDiscoverySection
 } from "./lanDiscoveryRow.ts"
 import {
+  extractLocalhostPreviewTargets,
+  mintAndOpenSessionPreview,
+  renderPreviewTriggerBar
+} from "./previewTrigger.ts"
+import {
   type ApprovalCardKind,
   buildQuestionAnswersPayload,
   copyCodeBlockFromClickTargetSync,
@@ -278,7 +283,8 @@ export const MobileModel = Schema.Struct({
   attachSourceDrawerOpen: Schema.Boolean,
   lanDiscoveredHosts: Schema.Array(Schema.Unknown),
   lanScanning: Schema.Boolean,
-  lanSelectedServerId: Schema.optional(Schema.String)
+  lanSelectedServerId: Schema.optional(Schema.String),
+  openingPreviewPort: Schema.optional(Schema.Number)
 })
 export type MobileModel = typeof MobileModel.Type
 
@@ -340,6 +346,8 @@ export const MobileMsg = UiSchema.TaggedEnum({
   SelectDiscoveredLanHost: { serverId: Schema.String },
   CancelDiscoveredLanHost: {},
   SubmitDiscoveredLanCode: { url: Schema.String },
+  OpenPreviewRequested: { port: Schema.Number, path: Schema.String },
+  PreviewOpened: { port: Schema.Number },
   RemoveHostRequested: { hostId: Schema.String },
   HostRemoved: { hosts: Schema.Array(Schema.Unknown), removedHostId: Schema.String },
   NewSessionRequested: {},
@@ -1600,6 +1608,37 @@ const SubmitLanCodeCommand = Command.make(
         onFailure: (err) =>
           MobileMsg.OperationFailed({
             message: unwrapCommandErrorMessage(err, "Pairing code failed")
+          })
+      })
+    )
+)
+
+const OpenPreviewCommand = Command.make(
+  "psionic-mobile/OpenPreview",
+  {
+    args: {
+      hostId: Schema.String,
+      sessionId: Schema.String,
+      port: Schema.Number,
+      path: Schema.String
+    },
+    mode: "switch"
+  },
+  ({ hostId, sessionId, port, path }) =>
+    Effect.tryPromise(async () => {
+      await mintAndOpenSessionPreview({
+        hostId,
+        sessionId,
+        port,
+        path
+      })
+      return port
+    }).pipe(
+      Effect.match({
+        onSuccess: (openedPort) => MobileMsg.PreviewOpened({ port: openedPort }),
+        onFailure: (err) =>
+          MobileMsg.OperationFailed({
+            message: unwrapCommandErrorMessage(err, "Preview failed")
           })
       })
     )
@@ -3282,7 +3321,8 @@ export const PsionicMobileApp = Html.component({
       attachSourceDrawerOpen: false,
       lanDiscoveredHosts: [],
       lanScanning: false,
-      lanSelectedServerId: undefined
+      lanSelectedServerId: undefined,
+      openingPreviewPort: undefined
     }).run(BootMobileCommand.make())
   },
   subscriptions: ({ model }) => [
@@ -3569,6 +3609,32 @@ export const PsionicMobileApp = Html.component({
         pairingBusy: true,
         errorNotice: undefined
       }).run(SubmitLanCodeCommand.make({ url })),
+    OpenPreviewRequested: ($, { port, path }) => {
+      if (
+        $.model.activeSelectionKind !== "live" ||
+        !$.model.activeHostId ||
+        !$.model.activeSessionId
+      ) {
+        return $.set($.model)
+      }
+      return $.set({
+        ...$.model,
+        openingPreviewPort: port,
+        errorNotice: undefined
+      }).run(
+        OpenPreviewCommand.make({
+          hostId: $.model.activeHostId,
+          sessionId: $.model.activeSessionId,
+          port,
+          path
+        })
+      )
+    },
+    PreviewOpened: ($) =>
+      $.set({
+        ...$.model,
+        openingPreviewPort: undefined
+      }),
     RemoveHostRequested: ($, { hostId }) =>
       $.set({
         ...$.model,
@@ -4765,6 +4831,7 @@ export const PsionicMobileApp = Html.component({
         ptyRunning: false,
         pairingBusy: false,
         lanScanning: false,
+        openingPreviewPort: undefined,
         cloudAuthBusy: false,
         continuingInCloud: false,
         sendingPrompt: false,
@@ -5683,7 +5750,22 @@ export const PsionicMobileApp = Html.component({
                         hostId: model.activeHostId,
                         hosts,
                         keyPrefix: item.id
-                      })
+                      }),
+                      model.activeSelectionKind === "live" &&
+                        model.activeHostId &&
+                        model.activeSessionId
+                        ? renderPreviewTriggerBar(h, {
+                            targets: extractLocalhostPreviewTargets(
+                              item.toolOutput ?? item.text
+                            ),
+                            busyPort: model.openingPreviewPort,
+                            onOpenTarget: (target) =>
+                              MobileMsg.OpenPreviewRequested({
+                                port: target.port,
+                                path: target.path
+                              })
+                          })
+                        : null
                     )
                 }
                 if (item.kind === "error") {
@@ -5704,7 +5786,20 @@ export const PsionicMobileApp = Html.component({
                       copyKey: item.id,
                       copyLabel: "Copy",
                       copiedLabel: "Copied"
-                    })
+                    }),
+                    model.activeSelectionKind === "live" &&
+                      model.activeHostId &&
+                      model.activeSessionId
+                      ? renderPreviewTriggerBar(h, {
+                          targets: extractLocalhostPreviewTargets(item.text),
+                          busyPort: model.openingPreviewPort,
+                          onOpenTarget: (target) =>
+                            MobileMsg.OpenPreviewRequested({
+                              port: target.port,
+                              path: target.path
+                            })
+                        })
+                      : null
                   )
               }),
               ...queuedOutboxItems.map((q) => {

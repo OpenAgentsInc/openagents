@@ -140,6 +140,10 @@ export const setBrowserLanDiscoveryProvider = (
   browserLanDiscoveryProvider = provider
 }
 
+let lastBrowserPreviewUrl: string | undefined
+
+export const getLastBrowserPreviewUrlForTests = (): string | undefined => lastBrowserPreviewUrl
+
 function loadBrowserFallbackCloudVault(): MobileCloudVaultRecord | null {
   if (typeof localStorage === "undefined") return null
   try {
@@ -1089,6 +1093,26 @@ async function runBrowserBridgeFallback(
       }
       return { ok: true, cloudVault: loadBrowserFallbackCloudVault() }
     }
+    case "preview.open": {
+      const rawTicketUrl = params.ticketUrl?.trim() ?? ""
+      if (!rawTicketUrl) throw new Error("Missing preview ticketUrl")
+      let resolvedUrl = rawTicketUrl
+      if (rawTicketUrl.startsWith("/")) {
+        const rec = loadBrowserFallbackHosts().find((h) => h.hostId === params.hostId)
+        const base = rec?.activeUrl ?? rec?.candidateUrls[0]?.url
+        if (!base) throw new Error("Paired host not found for preview")
+        resolvedUrl = `${base.replace(/\/+$/, "")}${rawTicketUrl}`
+      }
+      lastBrowserPreviewUrl = resolvedUrl
+      if (typeof window !== "undefined" && typeof window.open === "function") {
+        window.open(resolvedUrl, "_blank", "noopener,noreferrer")
+      }
+      return { ok: true }
+    }
+    case "preview.close": {
+      lastBrowserPreviewUrl = undefined
+      return { ok: true }
+    }
   }
 }
 
@@ -1195,4 +1219,20 @@ export async function rankFuzzyCandidates(
     limit
   })
   return res.matches ?? rankFuzzyMatchesClient(candidates, query, limit)
+}
+
+export async function openRemotePreviewSheet(options: {
+  readonly hostId: string
+  readonly ticketUrl: string
+  readonly title?: string | undefined
+}): Promise<void> {
+  await invokeMobileBridgeRpc("preview.open", {
+    hostId: options.hostId,
+    ticketUrl: options.ticketUrl,
+    ...(options.title ? { title: options.title } : {})
+  })
+}
+
+export async function closeRemotePreviewSheet(): Promise<void> {
+  await invokeMobileBridgeRpc("preview.close", {})
 }

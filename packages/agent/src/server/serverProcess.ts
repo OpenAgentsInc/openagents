@@ -436,6 +436,11 @@ export const start = Effect.fn("ServerProcess.start")(function* (
   const nodeServer = http.createServer((req, res) => {
     void bridgeNodeRequestToFetch(req, res, baseOrigin, handle.handler)
   })
+  nodeServer.on("upgrade", (req, socket, head) => {
+    if (!handle.handleUpgrade(req, socket as net.Socket, head)) {
+      socket.destroy()
+    }
+  })
   nodeServer.on("connection", (socket) => {
     activeSockets.add(socket)
     socket.once("close", () => {
@@ -470,6 +475,7 @@ export const start = Effect.fn("ServerProcess.start")(function* (
   const formattedHost = hostname.includes(":") && !hostname.startsWith("[") ? `[${hostname}]` : hostname
   const url = `http://${formattedHost}:${addr.port}`
   baseOrigin = url
+  handle.registerForbiddenPreviewPort(addr.port)
 
   if (!isStrictLoopbackUrl(url)) {
     nodeServer.close()

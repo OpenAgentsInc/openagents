@@ -29,6 +29,11 @@ final class PsionicMobileCoreTests: XCTestCase {
         XCTAssertTrue(pmc_bridge_admit_rpc("ota.getStatus"))
         XCTAssertTrue(pmc_bridge_admit_rpc("ota.checkAndStage"))
         XCTAssertTrue(pmc_bridge_admit_rpc("ota.applyStaged"))
+        XCTAssertTrue(pmc_bridge_admit_rpc("auth.startOAuthPkce"))
+        XCTAssertTrue(pmc_bridge_admit_rpc("auth.passkeyPrf"))
+        XCTAssertTrue(pmc_bridge_admit_rpc("auth.cloudVault"))
+        XCTAssertTrue(pmc_bridge_admit_rpc("preview.open"))
+        XCTAssertTrue(pmc_bridge_admit_rpc("preview.close"))
         XCTAssertFalse(pmc_bridge_admit_rpc("shell.exec"))
         XCTAssertFalse(pmc_bridge_admit_rpc(""))
     }

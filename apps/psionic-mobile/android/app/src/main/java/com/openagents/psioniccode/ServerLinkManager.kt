@@ -766,6 +766,30 @@ class ServerLinkManager(
         state
     }
 
+    suspend fun resolvePreviewTicketUrl(
+        hostId: String,
+        rawTicketUrl: String
+    ): String = withContext(Dispatchers.IO) {
+        val trimmed = rawTicketUrl.trim()
+        require(trimmed.isNotEmpty()) { "Preview ticket URL is empty." }
+        if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+            require(PmcNativeBridge.admitCandidateUrl(trimmed)) { "Invalid preview URL." }
+            return@withContext trimmed
+        }
+        require(trimmed.startsWith("/") && !trimmed.startsWith("//")) {
+            "Preview ticket path must start with '/'."
+        }
+        val host = vault.getHost(hostId)
+            ?: throw IOException("Unknown paired computer '$hostId'.")
+        var baseUrl = runtimeStates[hostId]?.activeUrl
+        if (baseUrl == null) {
+            baseUrl = raceSingleHost(host).activeUrl
+        }
+        val resolvedBase = (baseUrl ?: host.candidateUrls.firstOrNull()?.url)?.trimEnd('/')
+            ?: throw IOException("${host.displayName} is offline.")
+        "$resolvedBase$trimmed"
+    }
+
     suspend fun performAuthenticatedRequest(
         hostId: String,
         method: String,

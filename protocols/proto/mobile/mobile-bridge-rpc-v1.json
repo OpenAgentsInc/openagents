@@ -29,7 +29,9 @@
         "ota.applyStaged",
         "auth.startOAuthPkce",
         "auth.passkeyPrf",
-        "auth.cloudVault"
+        "auth.cloudVault",
+        "preview.open",
+        "preview.close"
       ],
       "init_snapshot_fields": {
         "schema": "oa.psionic.mobile.v1",

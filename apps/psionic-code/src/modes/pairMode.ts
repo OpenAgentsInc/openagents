@@ -195,6 +195,9 @@ export async function runPairMode(options: RunPairModeOptions = {}): Promise<num
 
     const bindGatewayForCurrentState = async (): Promise<number> => {
       const state = activeState!
+      const parsedStatePort = Number.parseInt(new URL(state.url, "http://127.0.0.1").port, 10)
+      const daemonPort =
+        Number.isInteger(parsedStatePort) && parsedStatePort > 0 ? parsedStatePort : undefined
       const existingGw = readServiceGatewayStateSync(daemonDir)
       if (existingGw && existingGw.gatewayPort > 0 && existingGw.daemonUrl === state.url) {
         try {
@@ -214,7 +217,7 @@ export async function runPairMode(options: RunPairModeOptions = {}): Promise<num
         (async (request: Request) => {
           const parsed = new URL(request.url, "http://127.0.0.1")
           const targetUrl = `${state.url}${parsed.pathname}${parsed.search}`
-          return await fetch(new Request(targetUrl, request))
+          return await fetch(new Request(targetUrl, request), { redirect: "manual" })
         })
       let resolvedServerId: string | undefined
       try {
@@ -247,6 +250,7 @@ export async function runPairMode(options: RunPairModeOptions = {}): Promise<num
           handler: forwardHandler,
           masterSecret: state.token,
           port: desiredPort,
+          daemonPort,
           mdns: mdnsOpts
         })
         return gateway.port
@@ -255,6 +259,7 @@ export async function runPairMode(options: RunPairModeOptions = {}): Promise<num
           handler: forwardHandler,
           masterSecret: state.token,
           port: 0,
+          daemonPort,
           mdns: mdnsOpts
         })
         return gateway.port

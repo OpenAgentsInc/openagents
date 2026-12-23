@@ -50,7 +50,12 @@ class PsionicMobileAndroidTest {
             "transport.closeSse",
             "ota.getStatus",
             "ota.checkAndStage",
-            "ota.applyStaged"
+            "ota.applyStaged",
+            "auth.startOAuthPkce",
+            "auth.passkeyPrf",
+            "auth.cloudVault",
+            "preview.open",
+            "preview.close"
         )
         for (rpc in validRpcs) {
             assertTrue("Expected $rpc to be admitted", PmcNativeBridge.admitRpc(rpc))

@@ -9,6 +9,11 @@
 import http from "node:http"
 import type net from "node:net"
 import {
+  PREVIEW_CSP_HEADER,
+  handlePreviewWebSocketUpgrade,
+  parsePreviewRoutePath
+} from "./browserPreviewTunnel.ts"
+import {
   startPsionicMdnsResponder,
   type StartedPsionicMdnsResponder
 } from "./mdnsAdvertise.ts"
@@ -40,6 +45,7 @@ export async function startPairedNetworkGateway(options: {
   readonly masterSecret: string
   readonly bindHost?: string | undefined
   readonly port?: number | undefined
+  readonly daemonPort?: number | undefined
   readonly mdns?: false | PairedGatewayMdnsOptions | undefined
 }): Promise<StartedPairedGateway> {
   if (!options.masterSecret || options.masterSecret.trim().length === 0) {
@@ -79,6 +85,25 @@ export async function startPairedNetworkGateway(options: {
         (typeof activeAddr === "object" && activeAddr !== null ? activeAddr.port : 0) ||
         options.port ||
         49375
+      const previewRoute = parsePreviewRoutePath(pathnameOnly)
+      if (
+        previewRoute &&
+        (previewRoute.port === boundPort ||
+          (options.daemonPort !== undefined && previewRoute.port === options.daemonPort))
+      ) {
+        res.writeHead(403, {
+          "content-type": "application/json; charset=utf-8",
+          "cache-control": "no-store",
+          "content-security-policy": PREVIEW_CSP_HEADER
+        })
+        res.end(
+          JSON.stringify({
+            _tag: "NonLoopbackForbiddenError",
+            message: `Preview tunnel refuses daemon/gateway port ${previewRoute.port}`
+          })
+        )
+        return
+      }
       const loopbackAuthority = `127.0.0.1:${boundPort}`
       const hostHeader = isWebSurfaceRoute
         ? (req.headers.host ?? loopbackAuthority)
@@ -93,6 +118,7 @@ export async function startPairedNetworkGateway(options: {
       if (!isWebSurfaceRoute) {
         headers.set("host", loopbackAuthority)
       }
+      headers.set("x-psionic-gateway-port", String(boundPort))
 
       let bodyBytes: Uint8Array | undefined
       if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
@@ -131,7 +157,7 @@ export async function startPairedNetworkGateway(options: {
           signal: abortCtrl.signal
         })
         const webRes = await options.handler(webReq)
-        const outHeaders: Record<string, string> = {
+        const outHeaders: Record<string, string | Array<string>> = {
           ...getMobileCorsHeaders(
             typeof req.headers.origin === "string" ? req.headers.origin : undefined
           )
@@ -139,6 +165,12 @@ export async function startPairedNetworkGateway(options: {
         webRes.headers.forEach((v, k) => {
           outHeaders[k] = v
         })
+        if (typeof webRes.headers.getSetCookie === "function") {
+          const cookies = webRes.headers.getSetCookie()
+          if (cookies.length > 0) {
+            outHeaders["set-cookie"] = cookies
+          }
+        }
         res.writeHead(webRes.status, outHeaders)
         if (!webRes.body || method === "HEAD") {
           res.end()
@@ -177,6 +209,25 @@ export async function startPairedNetworkGateway(options: {
   server.on("connection", (sock) => {
     activeSockets.add(sock)
     sock.once("close", () => activeSockets.delete(sock))
+  })
+  server.on("upgrade", (req, sock, head) => {
+    const activeAddr = server.address()
+    const boundPort =
+      (typeof activeAddr === "object" && activeAddr !== null ? activeAddr.port : 0) ||
+      options.port ||
+      49375
+    const forbidden = [
+      boundPort,
+      ...(options.daemonPort !== undefined && options.daemonPort > 0 ? [options.daemonPort] : [])
+    ]
+    if (
+      !handlePreviewWebSocketUpgrade(req, sock as net.Socket, head, {
+        masterSecret: options.masterSecret,
+        getForbiddenPorts: () => forbidden
+      })
+    ) {
+      sock.destroy()
+    }
   })
 
   await new Promise<void>((resolve, reject) => {

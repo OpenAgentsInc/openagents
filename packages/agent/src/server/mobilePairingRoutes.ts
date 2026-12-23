@@ -10,6 +10,10 @@ import * as Clock from "effect/Clock"
 import * as Effect from "effect/Effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/http"
 import {
+  BrowserPreviewTunnelCoordinator,
+  PREVIEW_CSP_HEADER
+} from "./browserPreviewTunnel.ts"
+import {
   buildCatalogContinuationPrompt,
   type ExternalHarnessCatalog,
   type ExternalHarnessName
@@ -82,6 +86,8 @@ export interface MobilePairingRouteConfig {
   readonly masterSecret: string | undefined
   readonly coordinator: HostPairingCoordinator
   readonly catalog: ExternalHarnessCatalog
+  readonly previewCoordinator?: BrowserPreviewTunnelCoordinator | undefined
+  readonly getForbiddenPreviewPorts?: (() => Iterable<number>) | undefined
   readonly defaultPort?: number | undefined
   readonly defaultDirectory?: string | undefined
   readonly extraCandidateUrls?: ReadonlyArray<PairingCandidateUrl> | undefined
@@ -294,6 +300,69 @@ export const handlePublicMobileRoutesEffect = (
         headers: {
           "accept-ranges": "bytes",
           "cache-control": "private, max-age=300",
+          ...cors
+        }
+      })
+    }
+
+    // 4. Single-use 30s localhost dev-server preview bootstrap (`GET /api/browser-tunnel?ticket=...`)
+    if (
+      (pathname === "/api/browser-tunnel" || pathname === "/browser-tunnel") &&
+      (req.method === "GET" || req.method === "HEAD")
+    ) {
+      if (!cfg.masterSecret || !cfg.previewCoordinator) {
+        return HttpServerResponse.jsonUnsafe(
+          { _tag: "UnauthorizedServerError", message: "Server token is required for preview tunnel" },
+          { status: 401, headers: { "cache-control": "no-store", ...cors } }
+        )
+      }
+      const ticket = urlObj.searchParams.get("ticket") ?? undefined
+      const isSecureOrigin =
+        urlObj.protocol === "https:" ||
+        (req.headers["origin"] ?? "").toLowerCase().startsWith("https://") ||
+        (req.headers["x-forwarded-proto"] ?? "").toLowerCase() === "https"
+      const gwPortRaw = req.headers["x-psionic-gateway-port"]
+      const gwPort =
+        typeof gwPortRaw === "string" && /^\d+$/.test(gwPortRaw.trim())
+          ? Number.parseInt(gwPortRaw.trim(), 10)
+          : undefined
+      const forbiddenPorts = new Set<number>(cfg.getForbiddenPreviewPorts?.() ?? [])
+      if (gwPort !== undefined && gwPort > 0 && gwPort <= 65535) {
+        forbiddenPorts.add(gwPort)
+      }
+      const redeemed = cfg.previewCoordinator.redeemTicket({
+        ticket,
+        masterSecret: cfg.masterSecret,
+        forbiddenPorts,
+        isSecureOrigin,
+        nowMs
+      })
+      if (!redeemed.ok) {
+        return HttpServerResponse.jsonUnsafe(
+          {
+            _tag:
+              redeemed.status === 403
+                ? "NonLoopbackForbiddenError"
+                : "InvalidRequestError",
+            message: redeemed.message
+          },
+          {
+            status: redeemed.status,
+            headers: {
+              "cache-control": "no-store",
+              "content-security-policy": PREVIEW_CSP_HEADER,
+              ...cors
+            }
+          }
+        )
+      }
+      return HttpServerResponse.empty({
+        status: 302,
+        headers: {
+          location: redeemed.redirectLocation,
+          "set-cookie": redeemed.setCookieHeader,
+          "cache-control": "no-store",
+          "content-security-policy": PREVIEW_CSP_HEADER,
           ...cors
         }
       })
@@ -540,6 +609,86 @@ export const handleAuthenticatedMobileRoutesEffect = (
         },
         { status: 200, headers: { "cache-control": "no-store", ...cors } }
       )
+    }
+
+    // 3b. `POST /api/session/:id/preview-ticket` (`#15049` 30s single-use localhost dev-server ticket)
+    const previewTicketMatch = /^\/(?:api\/)?session\/([^/]+)\/preview-ticket$/.exec(pathname)
+    if (previewTicketMatch && req.method === "POST") {
+      if (!cfg.masterSecret || !cfg.previewCoordinator) {
+        return HttpServerResponse.jsonUnsafe(
+          { _tag: "InvalidRequestError", message: "Master secret required for preview tickets" },
+          { status: 400, headers: cors }
+        )
+      }
+      const sessionId = decodeURIComponent(previewTicketMatch[1]!)
+      const sessionOpt = yield* host.getSession(sessionId).pipe(Effect.option)
+      if (sessionOpt._tag === "None") {
+        return HttpServerResponse.jsonUnsafe(
+          { _tag: "SessionNotFoundError", sessionID: sessionId, message: "Session not found" },
+          { status: 404, headers: cors }
+        )
+      }
+      const abOpt = yield* req.arrayBuffer.pipe(Effect.option)
+      let body: Record<string, unknown> = {}
+      if (abOpt._tag === "Some" && abOpt.value.byteLength > 0) {
+        try {
+          const parsed = JSON.parse(Buffer.from(abOpt.value).toString("utf8")) as unknown
+          if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+            body = parsed as Record<string, unknown>
+          }
+        } catch {
+          return HttpServerResponse.jsonUnsafe(
+            { _tag: "InvalidRequestError", message: "Malformed JSON body" },
+            { status: 400, headers: cors }
+          )
+        }
+      }
+      const rawPort = body["port"]
+      const port =
+        typeof rawPort === "number"
+          ? rawPort
+          : typeof rawPort === "string" && /^\d+$/.test(rawPort.trim())
+            ? Number.parseInt(rawPort.trim(), 10)
+            : Number.NaN
+      const hostField = typeof body["host"] === "string" ? body["host"] : undefined
+      const targetUrl = typeof body["targetUrl"] === "string" ? body["targetUrl"] : undefined
+      const pathField = typeof body["path"] === "string" ? body["path"] : undefined
+
+      const gwPortRaw = req.headers["x-psionic-gateway-port"]
+      const gwPort =
+        typeof gwPortRaw === "string" && /^\d+$/.test(gwPortRaw.trim())
+          ? Number.parseInt(gwPortRaw.trim(), 10)
+          : undefined
+      const forbiddenPorts = new Set<number>(cfg.getForbiddenPreviewPorts?.() ?? [])
+      if (gwPort !== undefined && gwPort > 0 && gwPort <= 65535) {
+        forbiddenPorts.add(gwPort)
+      }
+      const minted = cfg.previewCoordinator.mintTicket({
+        masterSecret: cfg.masterSecret,
+        sessionID: sessionId,
+        port,
+        host: hostField,
+        targetUrl,
+        path: pathField,
+        forbiddenPorts,
+        nowMs
+      })
+      if (!minted.ok) {
+        return HttpServerResponse.jsonUnsafe(
+          {
+            _tag:
+              minted.status === 403
+                ? "NonLoopbackForbiddenError"
+                : "InvalidRequestError",
+            message: minted.message
+          },
+          { status: minted.status, headers: { "cache-control": "no-store", ...cors } }
+        )
+      }
+      return HttpServerResponse.jsonUnsafe(minted, {
+        status: 200,
+        headers: { "cache-control": "no-store", ...cors }
+      })
     }
 
     // 4. Local Computer Multi-Harness Catalog (`/api/catalog/session*`)

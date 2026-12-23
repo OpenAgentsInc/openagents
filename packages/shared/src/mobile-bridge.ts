@@ -25,7 +25,9 @@ export const PSIONIC_MOBILE_RPC_METHODS = [
   "ota.applyStaged",
   "auth.startOAuthPkce",
   "auth.passkeyPrf",
-  "auth.cloudVault"
+  "auth.cloudVault",
+  "preview.open",
+  "preview.close"
 ] as const
 
 export type MobileBridgeRpcMethod = (typeof PSIONIC_MOBILE_RPC_METHODS)[number]
@@ -223,6 +225,8 @@ export interface MobileBridgeRpcParams {
   readonly preferHardwarePasskey?: boolean | undefined
   readonly vaultAction?: "get" | "set" | "clear" | undefined
   readonly cloudVault?: MobileCloudVaultRecord | undefined
+  readonly ticketUrl?: string | undefined
+  readonly title?: string | undefined
 }
 
 export interface MobileBridgeRpcResult {

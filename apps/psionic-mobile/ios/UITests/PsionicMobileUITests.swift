@@ -697,6 +697,79 @@ final class PsionicMobileUITests: XCTestCase {
     }
 
     @MainActor
+    func testLocalhostDevPreviewSheetHmrReloadAndZeroTokenLeak() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let pairUri = env["PSIONIC_E2E_PREVIEW_PAIR_URI"],
+              let devPort = env["PSIONIC_E2E_PREVIEW_PORT"],
+              !pairUri.isEmpty,
+              !devPort.isEmpty
+        else {
+            throw XCTSkip("PSIONIC_E2E_PREVIEW_PAIR_URI not set; skipping live preview tunnel E2E.")
+        }
+        let screenshotDir = env["PSIONIC_E2E_SHOT_DIR"]
+
+        let app = XCUIApplication()
+        app.launchEnvironment["PSIONIC_CLEAR_KEYCHAIN_ON_BOOT"] = "1"
+        app.launchEnvironment["PSIONIC_CLEAR_OTA_ON_BOOT"] = "1"
+        app.launchEnvironment["PSIONIC_INITIAL_PAIR_URI"] = pairUri
+        app.launch()
+
+        // 1. Confirm pairing -> open live session "Dev server preview"
+        XCTAssertTrue(app.staticTexts["Confirm host"].waitForExistence(timeout: 8))
+        app.buttons["Pair host"].tap()
+
+        let sessionBtn = app.buttons.containing(
+            NSPredicate(format: "label CONTAINS 'Dev server preview'")
+        ).firstMatch
+        XCTAssertTrue(sessionBtn.waitForExistence(timeout: 12))
+        sessionBtn.tap()
+
+        // 2. Verify localhost URL detector renders "Preview :<devPort>" chip & tap it
+        let previewBtn = app.buttons["Preview :\(devPort)"]
+        XCTAssertTrue(previewBtn.waitForExistence(timeout: 10))
+        saveShotIfRequested(dir: screenshotDir, name: "01-ios-15049-thread-preview-chip.png")
+        previewBtn.tap()
+
+        // 3. Verify isolated ephemeral PreviewSheetController opens, renders live HTML + WS HMR + 0 bridge leak
+        let titleEl = app.staticTexts["localhost:\(devPort)"]
+        XCTAssertTrue(titleEl.waitForExistence(timeout: 10))
+        let reloadBtn = app.buttons["Reload"]
+        let closeBtn = app.buttons["Close"]
+        XCTAssertTrue(reloadBtn.exists)
+        XCTAssertTrue(closeBtn.exists)
+
+        let liveHeading = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label CONTAINS 'Psionic Dev Server Live'")
+        ).firstMatch
+        XCTAssertTrue(liveHeading.waitForExistence(timeout: 12))
+
+        let isolationOk = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label CONTAINS 'ISOLATION_VERIFIED_CLEAN'")
+        ).firstMatch
+        XCTAssertTrue(isolationOk.waitForExistence(timeout: 10))
+
+        let wsV1 = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label CONTAINS 'WS_HMR_CONNECTED_V1'")
+        ).firstMatch
+        XCTAssertTrue(wsV1.waitForExistence(timeout: 10))
+        saveShotIfRequested(dir: screenshotDir, name: "02-ios-15049-preview-sheet-open.png")
+
+        // 4. Tap Reload -> verifies HttpOnly SameSite=Strict cookie persists in ephemeral store without ticket replay!
+        reloadBtn.tap()
+        let wsV2 = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label CONTAINS 'WS_HMR_CONNECTED_V2'")
+        ).firstMatch
+        XCTAssertTrue(wsV2.waitForExistence(timeout: 10))
+        saveShotIfRequested(dir: screenshotDir, name: "03-ios-15049-preview-sheet-reloaded.png")
+
+        // 5. Tap Close -> sheet tears down ephemeral WKWebsiteDataStore cleanly
+        closeBtn.tap()
+        XCTAssertTrue(previewBtn.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.staticTexts["localhost:\(devPort)"].exists)
+        app.terminate()
+    }
+
+    @MainActor
     private func saveShotIfRequested(dir: String?, name: String) {
         guard let dir, !dir.isEmpty else { return }
         let shot = XCUIScreen.main.screenshot()
