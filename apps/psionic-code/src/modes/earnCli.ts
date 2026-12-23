@@ -181,6 +181,12 @@ function parseEarnCliArgs(argv: ReadonlyArray<string>): ParsedEarnCli {
   }
 }
 
+function formatSatsEstimateRange(minSats: number, maxSats: number, prefix = "~₿ "): string {
+  const minStr = formatSatsNumber(minSats)
+  const maxStr = formatSatsNumber(maxSats)
+  return minSats === maxSats ? `${prefix}${minStr} sats` : `${prefix}${minStr}–${maxStr} sats`
+}
+
 export async function runEarnCli(
   argv: ReadonlyArray<string>,
   deps: EarnCliDependencies = {}
@@ -237,7 +243,7 @@ export async function runEarnCli(
         `Psionic Code Earn Mode · ${overview.state.enabled ? "ON (active)" : "OFF (paused)"}`,
         `Concierge:  ${EARN_CONCIERGE_MODEL_ID} (free via OpenAgents Cloud · ${overview.cloudAuthenticated ? `logged in${overview.cloudEmail ? ` as ${overview.cloudEmail}` : ""}` : "run psionic-code login"})`,
         `Wallet:     ₿ ${formatSatsNumber(overview.walletBalanceSats)} sats (${overview.walletInitialized ? "initialized" : "not initialized"})`,
-        `Unsold:     ${overview.unsoldEligibleCount} eligible trace(s) (estimate: ~₿ ${formatSatsNumber(overview.estimatedPrivateTotalSats)}–${formatSatsNumber(overview.estimatedPublicTotalSats)} sats; final payout quoted on offer)`,
+        `Unsold:     ${overview.unsoldEligibleCount} eligible trace(s) (estimate: ${formatSatsEstimateRange(overview.estimatedPrivateTotalSats, overview.estimatedPublicTotalSats)}; final payout quoted on offer)`,
         `Settled:    ₿ ${formatSatsNumber(overview.state.stats.totalEarnedSats)} sats across ${overview.state.stats.settledTraceCount} trace(s)${refundedSuffix}`,
         "Lanes:",
         ...overview.lanes.map(
@@ -272,7 +278,7 @@ export async function runEarnCli(
           ...traces.map((t) => {
             const reapTag =
               t.expiresInDays !== undefined ? ` [reaps in ${t.expiresInDays}d]` : ""
-            return `  • [${t.sourceHarness}]${reapTag} ${t.sessionId} · ${t.stepCount} steps (${t.toolCallCount} tools) · est. ₿ ${formatSatsNumber(t.estimatedPrivateSats)}–${formatSatsNumber(t.estimatedPublicSats)} sats`
+            return `  • [${t.sourceHarness}]${reapTag} ${t.sessionId} · ${t.stepCount} steps (${t.toolCallCount} tools) · est. ${formatSatsEstimateRange(t.estimatedPrivateSats, t.estimatedPublicSats, "₿ ")}`
           }),
           "Open `/earn` in Psionic Code to scrub secrets, review the Dave NIP-44 v2 Offer Card, and settle 0-fee Spark sats."
         ].join("\n") + "\n"

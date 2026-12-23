@@ -15,6 +15,7 @@ import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import {
+  classifyWalletDestination,
   formatDestinationKindLabel,
   formatExplorerDisclosureDisplay,
   formatExplorerDisclosureShort,
@@ -194,6 +195,29 @@ function parseCliExplorerDisclosure(
   }
 }
 
+function checkCliSendPolicyPreFlight(
+  policy: WalletSpendPolicy,
+  spentLast24hSats: number,
+  destination: string,
+  amountSats: number | undefined
+): string | null {
+  const isOnchain = classifyWalletDestination(destination) === "bitcoin_onchain"
+  if (isOnchain && !policy.allowOnchainWithdraw) {
+    return "On-chain Bitcoin withdrawals are disabled by wallet spend policy. Enable `allowOnchainWithdraw` in /wallet → Policy or via `psionic-code wallet policy --allow-onchain true`."
+  }
+  if (amountSats !== undefined) {
+    const requested = Math.floor(amountSats)
+    if (requested > policy.maxSingleSendSats) {
+      return `Requested ${requested.toLocaleString("en-US")} sats exceeds single-send limit of ${policy.maxSingleSendSats.toLocaleString("en-US")} sats. Update limits in /wallet → Policy or via \`psionic-code wallet policy --max-single <sats>\`.`
+    }
+    if (spentLast24hSats + requested > policy.dailySpendLimitSats) {
+      const remaining = Math.max(0, policy.dailySpendLimitSats - spentLast24hSats)
+      return `Requested ${requested.toLocaleString("en-US")} sats would exceed the 24h spend limit (${spentLast24hSats.toLocaleString("en-US")} / ${policy.dailySpendLimitSats.toLocaleString("en-US")} sats used; ${remaining.toLocaleString("en-US")} sats remaining).`
+    }
+  }
+  return null
+}
+
 export const runWalletCliEffect = (
   argv: ReadonlyArray<string>,
   deps: WalletCliDependencies = {}
@@ -245,7 +269,19 @@ export const runWalletCliEffect = (
         if (parsed.sub === "create" || parsed.sub === "init") {
           const created = yield* svc.createWallet()
           if (asJson) {
-            out(`${JSON.stringify(created, null, 2)}\n`)
+            const payload = created.newlyCreated
+              ? created
+              : { snapshot: created.snapshot, newlyCreated: created.newlyCreated }
+            out(`${JSON.stringify(payload, null, 2)}\n`)
+            return 0
+          }
+          if (!created.newlyCreated) {
+            out(
+              [
+                `Spark wallet already initialized (${created.snapshot.network} · ${created.snapshot.storageBackend ?? "file"}).`,
+                `Identity (npub): ${created.snapshot.npub ?? "—"}`
+              ].join("\n") + "\n"
+            )
             return 0
           }
           out(
@@ -344,11 +380,25 @@ export const runWalletCliEffect = (
           const dryRun = parsed.flags["dry-run"] === true
           const confirmed = parsed.flags["yes"] === true
 
+          if (confirmed && !dryRun) {
+            const snap = yield* svc.getSnapshot()
+            const preFlightErr = checkCliSendPolicyPreFlight(
+              snap.policy,
+              snap.spentLast24hSats,
+              destination,
+              amountSats
+            )
+            if (preFlightErr !== null) {
+              return yield* Effect.fail(new WalletCliParseError({ message: preFlightErr }))
+            }
+          }
+
           const quote = yield* svc.prepareSend({
             destination,
             amountSats,
             confirmationSpeed,
-            comment
+            comment,
+            source: "cli"
           })
 
           if (dryRun || !confirmed) {
@@ -368,6 +418,11 @@ export const runWalletCliEffect = (
                     `  Tiers:  slow ${formatSatsNumber(quote.onchainFeeQuote.slowSats)} · medium ${formatSatsNumber(quote.onchainFeeQuote.mediumSats)} · fast ${formatSatsNumber(quote.onchainFeeQuote.fastSats)} sats`
                   ]
                 : []),
+              ...(!quote.policyEvaluation.allowed
+                ? [
+                    `  Policy: DENIED — ${quote.policyEvaluation.reason ?? "blocked by wallet spend policy"}`
+                  ]
+                : []),
               dryRun
                 ? "Dry run only — no funds sent."
                 : "Re-run with --yes to broadcast this quote-pinned payment."
@@ -376,11 +431,22 @@ export const runWalletCliEffect = (
             return dryRun ? 0 : 2
           }
 
+          if (!quote.policyEvaluation.allowed) {
+            return yield* Effect.fail(
+              new WalletCliParseError({
+                message:
+                  quote.policyEvaluation.reason ??
+                  "Payment exceeds configured wallet spend policy."
+              })
+            )
+          }
+
           const receipt = yield* svc.send({
             destination,
             amountSats: amountSats ?? quote.amountSats,
             confirmationSpeed,
             comment,
+            source: "cli",
             maxApprovedTotalSats: quote.totalSats,
             maxApprovedFeeSats: quote.feeSats,
             ...(explorerPrivacy !== undefined ? { explorerPrivacy } : {})
@@ -567,7 +633,19 @@ async function runWalletCliWithRuntime(
     if (parsed.sub === "create" || parsed.sub === "init") {
       const created = await rt.createWallet()
       if (asJson) {
-        out(`${JSON.stringify(created, null, 2)}\n`)
+        const payload = created.newlyCreated
+          ? created
+          : { snapshot: created.snapshot, newlyCreated: created.newlyCreated }
+        out(`${JSON.stringify(payload, null, 2)}\n`)
+        return 0
+      }
+      if (!created.newlyCreated) {
+        out(
+          [
+            `Spark wallet already initialized (${created.snapshot.network} · ${created.snapshot.storageBackend ?? "file"}).`,
+            `Identity (npub): ${created.snapshot.npub ?? "—"}`
+          ].join("\n") + "\n"
+        )
         return 0
       }
       out(
@@ -656,11 +734,25 @@ async function runWalletCliWithRuntime(
       const dryRun = parsed.flags["dry-run"] === true
       const confirmed = parsed.flags["yes"] === true
 
+      if (confirmed && !dryRun) {
+        const snap = rt.getSnapshot()
+        const preFlightErr = checkCliSendPolicyPreFlight(
+          snap.policy,
+          snap.spentLast24hSats,
+          destination,
+          amountSats
+        )
+        if (preFlightErr !== null) {
+          throw new Error(preFlightErr)
+        }
+      }
+
       const quote = await rt.prepareSend({
         destination,
         amountSats,
         confirmationSpeed,
-        comment
+        comment,
+        source: "cli"
       })
 
       if (dryRun || !confirmed) {
@@ -680,6 +772,11 @@ async function runWalletCliWithRuntime(
                 `  Tiers:  slow ${formatSatsNumber(quote.onchainFeeQuote.slowSats)} · medium ${formatSatsNumber(quote.onchainFeeQuote.mediumSats)} · fast ${formatSatsNumber(quote.onchainFeeQuote.fastSats)} sats`
               ]
             : []),
+          ...(!quote.policyEvaluation.allowed
+            ? [
+                `  Policy: DENIED — ${quote.policyEvaluation.reason ?? "blocked by wallet spend policy"}`
+              ]
+            : []),
           dryRun
             ? "Dry run only — no funds sent."
             : "Re-run with --yes to broadcast this quote-pinned payment."
@@ -688,11 +785,18 @@ async function runWalletCliWithRuntime(
         return dryRun ? 0 : 2
       }
 
+      if (!quote.policyEvaluation.allowed) {
+        throw new Error(
+          quote.policyEvaluation.reason ?? "Payment exceeds configured wallet spend policy."
+        )
+      }
+
       const receipt = await rt.send({
         destination,
         amountSats: amountSats ?? quote.amountSats,
         confirmationSpeed,
         comment,
+        source: "cli",
         maxApprovedTotalSats: quote.totalSats,
         maxApprovedFeeSats: quote.feeSats,
         ...(explorerPrivacy !== undefined ? { explorerPrivacy } : {})

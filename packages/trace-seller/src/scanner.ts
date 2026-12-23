@@ -1117,16 +1117,15 @@ export const importForeignConversationsToDir = async (options: {
     }
   }
 
-  let registeredForScan = false
-  if (imported.length > 0 && options.outputDir) {
-    const defaultRoots = defaultPsionicSessionDirs(homeDir).map((d) => path.resolve(d))
-    const alreadyCovered = defaultRoots.some(
-      (root) => outputDir === root || outputDir.startsWith(`${root}${path.sep}`)
-    )
-    if (!alreadyCovered) {
-      await registerImportedSessionDir(outputDir, options.traceSellerDir)
-      registeredForScan = true
-    }
+  const defaultRoots = defaultPsionicSessionDirs(homeDir).map((d) => path.resolve(d))
+  const resolvedOutputDir = path.resolve(outputDir)
+  const alreadyCovered = defaultRoots.some(
+    (root) => resolvedOutputDir === root || resolvedOutputDir.startsWith(`${root}${path.sep}`)
+  )
+  let registeredForScan = alreadyCovered
+  if (imported.length > 0 && !alreadyCovered) {
+    await registerImportedSessionDir(resolvedOutputDir, options.traceSellerDir)
+    registeredForScan = true
   }
 
   return {

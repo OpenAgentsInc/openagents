@@ -325,7 +325,11 @@ function buildEarnLocalOverviewFromParts(input: {
         summary: scanPending
           ? "Scanning local coding sessions…"
           : unsold.length > 0
-            ? `${unsold.length} unsold trace(s) ready (estimate: ~${estimatedPrivateTotalSats}–${estimatedPublicTotalSats} sats; final payout quoted on offer)`
+            ? `${unsold.length} unsold trace(s) ready (estimate: ${
+                estimatedPrivateTotalSats === estimatedPublicTotalSats
+                  ? `~${estimatedPrivateTotalSats} sats`
+                  : `~${estimatedPrivateTotalSats}–${estimatedPublicTotalSats} sats`
+              }; final payout quoted on offer)`
             : "0 new eligible traces right now (4+ steps & 2+ tool calls qualify)"
       },
       {

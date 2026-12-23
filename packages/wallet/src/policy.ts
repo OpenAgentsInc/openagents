@@ -279,7 +279,7 @@ export function saveWalletSpendPolicySync(
 export function computeSpentLast24hSats(
   ledger: ReadonlyArray<WalletSpendRecord>,
   nowMs = Date.now(),
-  sourceFilter?: "agent_tool" | "all",
+  sourceFilter?: "agent_tool" | "policy_enforced" | "all",
   excludePendingIdempotencyUuid?: string
 ): number {
   const cutoff = nowMs - DAY_MS
@@ -287,6 +287,13 @@ export function computeSpentLast24hSats(
   for (const entry of ledger) {
     if (entry.timestampMs < cutoff) continue
     if (sourceFilter === "agent_tool" && entry.source !== "agent_tool") continue
+    if (
+      sourceFilter === "policy_enforced" &&
+      entry.source !== "agent_tool" &&
+      entry.source !== "cli"
+    ) {
+      continue
+    }
     if (
       excludePendingIdempotencyUuid !== undefined &&
       entry.status === "pending_unknown" &&
@@ -332,19 +339,20 @@ export interface SpendPolicyEvaluation {
   readonly spentLast24hSats: number
   readonly remainingDailySats: number
   readonly policy: WalletSpendPolicy
+  readonly reason?: string | undefined
 }
 
 /**
  * Evaluate a proposed satoshi send (`totalSats = amountSats + feeSats`) against
  * `WalletSpendPolicy` and the rolling 24h ledger (including pending ambiguous reservations).
  *
- * For `source === "agent_tool"`, enforces:
+ * For `source === "agent_tool"` and `source === "cli"`, enforces:
  * - `allowOnchainWithdraw` when `isOnchain === true`
  * - `totalSats <= maxSingleSendSats`
  * - `spentLast24hSats + totalSats <= dailySpendLimitSats`
- * - `requiresInteractiveApproval = totalSats > autoApproveMaxSats`
+ * - `requiresInteractiveApproval = source === "agent_tool" && totalSats > autoApproveMaxSats`
  *
- * For `source === "user_tui"` / `"cli"`, the human is explicitly driving the action,
+ * For `source === "user_tui"`, the human is explicitly driving the interactive `/wallet` modal,
  * so policy limits do not block manual withdrawals, though we still report telemetry.
  */
 export function evaluateSpendPolicy(input: {
@@ -387,18 +395,18 @@ export function evaluateSpendPolicy(input: {
   const spentLast24hSats = computeSpentLast24hSats(
     ledger,
     nowMs,
-    "agent_tool",
+    "policy_enforced",
     input.idempotencyUuid
   )
   const remainingDailySats = Math.max(0, policy.dailySpendLimitSats - spentLast24hSats)
 
-  if (input.source === "agent_tool") {
+  if (input.source === "agent_tool" || input.source === "cli") {
     if (input.isOnchain && !policy.allowOnchainWithdraw) {
       return Effect.fail(
         new WalletPolicyError({
           code: "onchain_withdraw_disabled",
           message:
-            "Agentic on-chain Bitcoin withdrawals are disabled by wallet spend policy. Enable `allowOnchainWithdraw` in /wallet → Policy or withdraw manually.",
+            "On-chain Bitcoin withdrawals are disabled by wallet spend policy. Enable `allowOnchainWithdraw` in /wallet → Policy or via `psionic-code wallet policy --allow-onchain true`.",
           requestedSats: totalSats
         })
       )

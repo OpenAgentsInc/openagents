@@ -259,7 +259,7 @@ function readDiskSnapshotOverlay(
   try {
     const diskState = readCachedWalletStateSync(paths.statePath)
     const policyFile = readWalletPolicyFileSync(paths.policyPath)
-    const spentLast24hSats = computeSpentLast24hSats(policyFile.ledger, Date.now(), "agent_tool")
+    const spentLast24hSats = computeSpentLast24hSats(policyFile.ledger, Date.now(), "policy_enforced")
     const remainingDailySats = Math.max(0, policyFile.policy.dailySpendLimitSats - spentLast24hSats)
     const matchingCache = diskState && diskState.network === current.network ? diskState : null
     const initialized =
@@ -742,7 +742,7 @@ function buildInitialProxySnapshot(config?: SparkWalletRuntimeOptions): WalletRu
   const paths = resolveWalletPaths({ ...config, network })
   const diskState = readCachedWalletStateSync(paths.statePath)
   const policyFile = readWalletPolicyFileSync(paths.policyPath)
-  const spentLast24hSats = computeSpentLast24hSats(policyFile.ledger, Date.now(), "agent_tool")
+  const spentLast24hSats = computeSpentLast24hSats(policyFile.ledger, Date.now(), "policy_enforced")
   const remainingDailySats = Math.max(0, policyFile.policy.dailySpendLimitSats - spentLast24hSats)
   const matchingCache = diskState && diskState.network === network ? diskState : null
   const initialized =

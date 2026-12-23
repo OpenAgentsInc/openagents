@@ -399,7 +399,9 @@ export function createWalletWorkspaceTools(
             content: JSON.stringify(
               {
                 status: "denied_by_policy",
-                reason: `Payment exceeds spend policy (max single: ${evalRes.policy.maxSingleSendSats} sats, remaining 24h: ${evalRes.remainingDailySats} sats).`,
+                reason:
+                  evalRes.reason ??
+                  `Payment exceeds spend policy (max single: ${evalRes.policy.maxSingleSendSats} sats, remaining 24h: ${evalRes.remainingDailySats} sats).`,
                 quote
               },
               null,

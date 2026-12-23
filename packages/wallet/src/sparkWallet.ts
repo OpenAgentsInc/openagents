@@ -764,7 +764,7 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
   function buildStatusSnapshot(connected: boolean): WalletStatus {
     const env = options.env ?? process.env
     const policyFile = readWalletPolicyFileSync(paths.policyPath)
-    const spentLast24hSats = computeSpentLast24hSats(policyFile.ledger, now(), "agent_tool")
+    const spentLast24hSats = computeSpentLast24hSats(policyFile.ledger, now(), "policy_enforced")
     const remainingDailySats = Math.max(0, policyFile.policy.dailySpendLimitSats - spentLast24hSats)
     const diskCache = readCachedWalletStateSync(paths.statePath)
     const networkCache = diskCache && diskCache.network === network ? diskCache : null
@@ -907,7 +907,7 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
           new WalletCustodyError({
             code: "wallet_not_initialized",
             message:
-              "Bitcoin wallet is not initialized yet. Open /wallet (or run `wallet_balance` / `init`) to create or import a 12-word recovery phrase."
+              "Bitcoin wallet is not initialized yet. Open /wallet (or run `psionic-code wallet init`) to create or import a 12-word recovery phrase."
           })
         )
       }
@@ -1408,14 +1408,37 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
         })
 
         const policyFile = readWalletPolicyFileSync(paths.policyPath)
+        const policyNowMs = now()
         const policyEvaluation = yield* evaluateSpendPolicy({
           policyFile,
           amountSats: prepared.amountSats,
           feeSats: prepared.feeSats,
           isOnchain: prepared.isOnchain,
           source: req.source,
-          nowMs: now()
-        })
+          nowMs: policyNowMs
+        }).pipe(
+          Effect.catchTag("WalletPolicyError", (policyErr) => {
+            if (policyErr.code === "invalid_amount") {
+              return Effect.fail(policyErr)
+            }
+            const spentLast24hSats = computeSpentLast24hSats(
+              policyFile.ledger,
+              policyNowMs,
+              "policy_enforced"
+            )
+            return Effect.succeed({
+              allowed: false,
+              requiresInteractiveApproval: false,
+              spentLast24hSats,
+              remainingDailySats: Math.max(
+                0,
+                policyFile.policy.dailySpendLimitSats - spentLast24hSats
+              ),
+              policy: policyFile.policy,
+              reason: policyErr.message
+            } satisfies SpendPolicyEvaluation)
+          })
+        )
 
         return {
           destination: req.destination.trim(),
@@ -1447,6 +1470,25 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
             )
           }
           const seed = yield* requireExistingSeed()
+
+          // Enforce spend policy BEFORE connecting to or calling the Spark SDK when
+          // the requested destination/amount already violates configured spend limits.
+          const idempotencyKey = req.idempotencyKey?.trim() || crypto.randomUUID()
+          const preCheckDestKind = classifyWalletDestination(req.destination.trim())
+          const preCheckIsOnchain = preCheckDestKind === "bitcoin_onchain"
+          if (req.amountSats !== undefined || preCheckIsOnchain) {
+            const preCheckPolicyFile = readWalletPolicyFileSync(paths.policyPath)
+            yield* evaluateSpendPolicy({
+              policyFile: preCheckPolicyFile,
+              amountSats: req.amountSats ?? 0,
+              feeSats: 0,
+              isOnchain: preCheckIsOnchain,
+              source: req.source,
+              nowMs: now(),
+              idempotencyUuid: idempotencyKey
+            })
+          }
+
           const sdk = yield* ensureConnected(seed)
 
           // Always sync the Spark leaf tree before preparing/sending so fresh CLI processes
@@ -1496,7 +1538,6 @@ export function createSparkWalletClient(options: SparkWalletRuntimeOptions = {})
             )
           }
 
-          const idempotencyKey = req.idempotencyKey?.trim() || crypto.randomUUID()
           const policyFile = readWalletPolicyFileSync(paths.policyPath)
           yield* evaluateSpendPolicy({
             policyFile,
