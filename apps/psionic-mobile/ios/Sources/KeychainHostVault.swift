@@ -105,6 +105,9 @@ final class KeychainHostVault {
     private let pushAccount = "device_push_preferences_v2"
     private let cloudAccount = "mode2_cloud_vault"
     private let clientSyncSecretAccount = "mode2_client_sync_secret_v1"
+    private let pendingSharesAccount = "pending_shares_queue_v1"
+    static let maxKeychainShareBytes = 4 * 1024 * 1024
+    static let maxKeychainShareCount = 16
     private let lock = NSLock()
 
     let sharedAccessGroup: String
@@ -117,6 +120,7 @@ final class KeychainHostVault {
     private var simulatorMemoryPush: StoredPushPreferences?
     private var simulatorMemoryCloud: StoredCloudVault?
     private var simulatorMemoryClientSyncSecret: Data?
+    private var simulatorMemoryPendingSharesData: Data?
     #endif
 
     init(explicitAccessGroup: String? = nil) {
@@ -170,14 +174,17 @@ final class KeychainHostVault {
         deleteAccountLocked(account: pushAccount)
         deleteAccountLocked(account: cloudAccount)
         deleteAccountLocked(account: clientSyncSecretAccount)
+        deleteAccountLocked(account: pendingSharesAccount)
         #if targetEnvironment(simulator)
         simulatorMemoryPush = nil
         simulatorMemoryCloud = nil
         simulatorMemoryClientSyncSecret = nil
+        simulatorMemoryPendingSharesData = nil
         removeSimulatorFallbackFile(name: "push.json")
         removeSimulatorFallbackFile(name: "hosts.json")
         removeSimulatorFallbackFile(name: "cloud.json")
         removeSimulatorFallbackFile(name: "syncsecret.bin")
+        removeSimulatorFallbackFile(name: "pending_shares.json")
         #endif
     }
 
@@ -292,6 +299,73 @@ final class KeychainHostVault {
         _ = groupedStatus
         #endif
         return generated
+    }
+
+    // MARK: - Shared Keychain PendingShare Raw Queue (Target-agnostic across App, ShareExtension & NotificationExtension)
+
+    func mutatePendingSharesRawData(_ transform: (Data?) -> Data?) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        let existing = readPendingSharesRawDataLocked()
+        guard let nextData = transform(existing) else {
+            deleteAccountLocked(account: pendingSharesAccount)
+            #if targetEnvironment(simulator)
+            simulatorMemoryPendingSharesData = nil
+            removeSimulatorFallbackFile(name: "pending_shares.json")
+            #endif
+            return true
+        }
+        guard nextData.count <= Self.maxKeychainShareBytes else {
+            return false
+        }
+        let (groupedStatus, effectiveStatus) = upsertKeychainDataLocked(
+            account: pendingSharesAccount,
+            data: nextData
+        )
+        #if targetEnvironment(simulator)
+        if groupedStatus != errSecSuccess {
+            simulatorMemoryPendingSharesData = nextData
+            writeSimulatorFallbackFile(name: "pending_shares.json", data: nextData)
+            return true
+        }
+        simulatorMemoryPendingSharesData = nil
+        removeSimulatorFallbackFile(name: "pending_shares.json")
+        return effectiveStatus == errSecSuccess
+        #else
+        return effectiveStatus == errSecSuccess
+        #endif
+    }
+
+    func drainPendingSharesRawData() -> Data? {
+        lock.lock()
+        defer { lock.unlock() }
+        let existing = readPendingSharesRawDataLocked()
+        deleteAccountLocked(account: pendingSharesAccount)
+        #if targetEnvironment(simulator)
+        simulatorMemoryPendingSharesData = nil
+        removeSimulatorFallbackFile(name: "pending_shares.json")
+        #endif
+        return existing
+    }
+
+    private func readPendingSharesRawDataLocked() -> Data? {
+        let result = copyKeychainDataWithMigrationLocked(account: pendingSharesAccount)
+        switch result {
+        case let .found(data):
+            return data
+        case .notFound:
+            return nil
+        case .missingEntitlement:
+            #if targetEnvironment(simulator)
+            if let fileData = readSimulatorFallbackFile(name: "pending_shares.json") {
+                simulatorMemoryPendingSharesData = fileData
+                return fileData
+            }
+            return simulatorMemoryPendingSharesData
+            #else
+            return nil
+            #endif
+        }
     }
 
     // MARK: - Device E2EE Push Keypair & Mode-1 Opt-In Preferences

@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process"
+import crypto from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -378,6 +379,119 @@ describe("mobileWorkspaceRoutes (#15039)", () => {
         })
       )
       expect(ptyBlocked.status).toBe(403)
+    } finally {
+      await server.dispose()
+    }
+  })
+
+  it("blocks 2-hop dangling symlinks with 403, rejects malformed %E0%A4%A URI segments with 400, and serves pre-auth /api/health Ed25519 host proofs", async () => {
+    const repoDir = initTempGitRepo("oa-mob-dangling-hop-")
+    const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-mob-outside-dangling-"))
+    cleanupDirs.push(repoDir, outsideDir)
+
+    fs.mkdirSync(path.join(repoDir, "sub"), { recursive: true })
+    // 2-hop dangling symlink escaping workspace root -> must return 403 (never 404 oracle!)
+    fs.symlinkSync(
+      path.join("..", "..", path.basename(outsideDir), "missing-secret.txt"),
+      path.join(repoDir, "sub", "dangling2")
+    )
+    fs.symlinkSync(path.join("sub", "dangling2"), path.join(repoDir, "dangling1"))
+    // Benign in-workspace dangling symlink -> returns 404
+    fs.symlinkSync(path.join("sub", "missing-inside.txt"), path.join(repoDir, "dangling_inside"))
+    // Symlink cycle -> returns 403
+    fs.symlinkSync("cycle_b", path.join(repoDir, "cycle_a"))
+    fs.symlinkSync("cycle_a", path.join(repoDir, "cycle_b"))
+
+    const server = await makeTestServer({
+      token: "sec_repair_hop",
+      defaultDirectory: repoDir
+    })
+    const authHeaders = {
+      authorization: "Bearer sec_repair_hop",
+      "content-type": "application/json"
+    }
+
+    try {
+      const createRes = await server.fetch(
+        new Request("http://127.0.0.1/api/session", {
+          method: "POST",
+          headers: authHeaders,
+          body: JSON.stringify({ cwd: repoDir })
+        })
+      )
+      const session = (await createRes.json()) as { id: string }
+
+      const twoHopRes = await server.fetch(
+        new Request(`http://127.0.0.1/api/session/${session.id}/fs/read?path=dangling1`, {
+          headers: authHeaders
+        })
+      )
+      expect(twoHopRes.status).toBe(403)
+
+      const cycleRes = await server.fetch(
+        new Request(`http://127.0.0.1/api/session/${session.id}/fs/read?path=cycle_a`, {
+          headers: authHeaders
+        })
+      )
+      expect(cycleRes.status).toBe(403)
+
+      const insideMissingRes = await server.fetch(
+        new Request(`http://127.0.0.1/api/session/${session.id}/fs/read?path=dangling_inside`, {
+          headers: authHeaders
+        })
+      )
+      expect(insideMissingRes.status).toBe(404)
+
+      // Malformed percent-encoded URI segments must return 400 (never unhandled 500 URIError)
+      for (const badPath of [
+        "/api/session/%E0%A4%A/fs/list",
+        "/api/session/%E0%A4%A/diff",
+        "/api/session/%E0%A4%A/upload",
+        "/api/session/%E0%A4%A/file?ticket=psf1.test",
+        "/api/catalog/session/%E0%A4%A"
+      ]) {
+        const badRes = await server.fetch(
+          new Request(`http://127.0.0.1${badPath}`, { headers: authHeaders })
+        )
+        expect(badRes.status).toBe(400)
+      }
+      const badConnect = await server.fetch(new Request("http://127.0.0.1/auth/connect/%E0%A4%A"))
+      expect(badConnect.status).toBe(400)
+
+      // Bare unauthenticated GET /api/health remains protected (401)
+      const bareHealth = await server.fetch(new Request("http://127.0.0.1/api/health"))
+      expect(bareHealth.status).toBe(401)
+
+      // Pre-auth GET /api/health with X-Psionic-Challenge (and zero Authorization header) returns Ed25519 proof
+      const challenge = "a1b2c3d4e5f60718293a4b5c6d7e8f90"
+      const challengeHealth = await server.fetch(
+        new Request("http://127.0.0.1/api/health", {
+          headers: { "X-Psionic-Challenge": challenge }
+        })
+      )
+      expect(challengeHealth.status).toBe(200)
+      const healthBody = (await challengeHealth.json()) as { ok: boolean; id: string }
+      expect(healthBody.ok).toBe(true)
+      expect(healthBody.id.length).toBeGreaterThan(0)
+      const proofHeader = challengeHealth.headers.get("X-Psionic-Host-Proof") ?? ""
+      const pubKeyB64Url = challengeHealth.headers.get("X-Psionic-Host-Key") ?? ""
+      expect(proofHeader.length).toBeGreaterThan(0)
+      expect(pubKeyB64Url.length).toBeGreaterThan(0)
+      const [tsSec, echoedChallenge, sigB64Url] = proofHeader.split(".")
+      expect(echoedChallenge).toBe(challenge)
+      const pubKeyDer = Buffer.from(pubKeyB64Url, "base64url")
+      const sigBytes = Buffer.from(sigB64Url ?? "", "base64url")
+      const msgBytes = Buffer.from(
+        `psionic-host-proof-v1:${healthBody.id}:${tsSec}:${challenge}`,
+        "utf8"
+      )
+      const verified = crypto.verify(
+        null,
+        msgBytes,
+        crypto.createPublicKey({ key: pubKeyDer, format: "der", type: "spki" }),
+        sigBytes
+      )
+      expect(verified).toBe(true)
     } finally {
       await server.dispose()
     }

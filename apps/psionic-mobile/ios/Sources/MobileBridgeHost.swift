@@ -21,6 +21,7 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
     let liveActivity = LiveActivityCoordinator()
     private(set) var markedInteractive = false
     var pendingPairUri: String?
+    var pendingSessionUri: String?
     private var activeWebAuthSession: ASWebAuthenticationSession?
     private var pendingOAuthCallId: String?
     private var activePasskeyPrfCoordinator: AnyObject?
@@ -30,11 +31,21 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
         if ProcessInfo.processInfo.environment["PSIONIC_CLEAR_KEYCHAIN_ON_BOOT"] == "1" {
             KeychainHostVault.shared.clearAll()
         }
+        if let envSession = ProcessInfo.processInfo.environment["PSIONIC_INITIAL_SESSION_URI"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !envSession.isEmpty
+        {
+            pendingSessionUri = envSession
+        }
         if let envPair = ProcessInfo.processInfo.environment["PSIONIC_INITIAL_PAIR_URI"]?
             .trimmingCharacters(in: .whitespacesAndNewlines),
            !envPair.isEmpty
         {
-            pendingPairUri = envPair
+            if Self.isSessionDeepLinkUri(envPair) {
+                pendingSessionUri = envPair
+            } else {
+                pendingPairUri = envPair
+            }
         }
         if let rawCloudJson = ProcessInfo.processInfo.environment["PSIONIC_INITIAL_CLOUD_VAULT_JSON"]?
             .trimmingCharacters(in: .whitespacesAndNewlines),
@@ -70,6 +81,11 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
             }
             return
         }
+        if Self.isSessionDeepLinkUri(trimmed) {
+            pendingSessionUri = trimmed
+            emitWindowEvent(fnName: "__psionicMobileOpenSessionUri", payload: ["uri": trimmed])
+            return
+        }
         pendingPairUri = trimmed
         emitWindowEvent(fnName: "__psionicMobileOpenPairUri", payload: ["uri": trimmed])
     }
@@ -102,8 +118,13 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
 
         switch method {
         case "boot.getInitSnapshot":
-            let snap = Self.makeInitSnapshot(delivery: "embedded", pendingPairUri: pendingPairUri)
+            let snap = Self.makeInitSnapshot(
+                delivery: "embedded",
+                pendingPairUri: pendingPairUri,
+                pendingSessionUri: pendingSessionUri
+            )
             pendingPairUri = nil
+            pendingSessionUri = nil
             sendReply(id: callId, ok: true, result: snap, error: nil)
 
         case "boot.markInteractive":
@@ -726,7 +747,26 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
         markedInteractive = false
     }
 
-    static func makeInitSnapshot(delivery: String, pendingPairUri: String? = nil) -> [String: Any] {
+    static func isSessionDeepLinkUri(_ raw: String) -> Bool {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let comps = URLComponents(string: trimmed) else {
+            return false
+        }
+        let scheme = (comps.scheme ?? "").lowercased()
+        guard scheme == "psioniccode" || scheme == "openagents" else {
+            return false
+        }
+        let host = (comps.host ?? "").lowercased()
+        let pathHead = comps.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            .split(separator: "/").first.map { String($0).lowercased() } ?? ""
+        return host == "session" || (host.isEmpty && pathHead == "session")
+    }
+
+    static func makeInitSnapshot(
+        delivery: String,
+        pendingPairUri: String? = nil,
+        pendingSessionUri: String? = nil
+    ) -> [String: Any] {
         let version = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.6.0"
         let build = (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "2"
         var snap: [String: Any] = [
@@ -737,11 +777,19 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
             "delivery": delivery,
             "initialSeq": 1
         ]
-        let effectivePending = pendingPairUri
+        let rawPendingPair = pendingPairUri
             ?? ProcessInfo.processInfo.environment["PSIONIC_INITIAL_PAIR_URI"]?
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-        if let effectivePending, !effectivePending.isEmpty {
-            snap["pendingPairUri"] = effectivePending
+        let rawPendingSession = pendingSessionUri
+            ?? ProcessInfo.processInfo.environment["PSIONIC_INITIAL_SESSION_URI"]?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        if let rawPendingSession, !rawPendingSession.isEmpty {
+            snap["pendingSessionUri"] = rawPendingSession
+        } else if let rawPendingPair, Self.isSessionDeepLinkUri(rawPendingPair) {
+            snap["pendingSessionUri"] = rawPendingPair
+        }
+        if let rawPendingPair, !rawPendingPair.isEmpty, !Self.isSessionDeepLinkUri(rawPendingPair) {
+            snap["pendingPairUri"] = rawPendingPair
         }
         return snap
     }

@@ -1,5 +1,5 @@
 /**
- * Inline 2-row mobile composer toolbar (`#15061`) for Psionic Code Mobile.
+ * Inline 2-row mobile composer toolbar (`GH-15061`) for Psionic Code Mobile.
  *
  * Row 1: attachment / diff-review chips + auto-grow `<textarea>`.
  * Row 2: `+` Attach, `@` Mention, `Model · Effort`, `Ask / Auto / Plan` mode,
@@ -107,10 +107,14 @@ export interface MobileComposerBarOptions<Msg> {
   readonly isStreaming: boolean
   readonly voiceActive?: boolean | undefined
   readonly disabled?: boolean | undefined
+  readonly attachDisabled?: boolean | undefined
   readonly canSend?: boolean | undefined
   readonly chips?: ReturnType<Html.H<Msg>["div"]["children"]> | null | undefined
   readonly autocompletePopover?: ReturnType<Html.H<Msg>["div"]["children"]> | null | undefined
   readonly onInput: (value: string, cursorOffset: number) => Msg
+  readonly onKeyDown?:
+    | ((ev: { readonly key: string; readonly shift: boolean; readonly composing: boolean }) => Msg | undefined)
+    | undefined
   readonly onAttach: Msg
   readonly onMention: Msg
   readonly onOpenModelPicker: Msg
@@ -196,6 +200,8 @@ export const renderMobileComposerBar = <Msg>(
   const sendTestId = opts.sendTestId ?? `${rootTestId}-send`
   const attachTestId = opts.attachTestId ?? `${rootTestId}-attach`
   const voiceTestId = opts.voiceTestId ?? `${rootTestId}-voice`
+  const isAttachDisabled = Boolean(opts.disabled || opts.attachDisabled)
+  const isSendDisabled = Boolean(!canSend || opts.disabled)
   const sendVariant: "solid" | "ghost" =
     opts.sendVariant ?? (canSend && !opts.disabled ? "solid" : "ghost")
 
@@ -267,6 +273,11 @@ export const renderMobileComposerBar = <Msg>(
               }
               return opts.onInput(value, cursor)
             })
+            .on(
+              "keydown",
+              (ev) => (opts.onKeyDown ? opts.onKeyDown(ev) : undefined),
+              { preventDefault: true }
+            )
         ),
       // Row 2: +, @, Model · Effort, Ask/Auto/Plan, Voice, Send/Stop
       h.div
@@ -295,9 +306,16 @@ export const renderMobileComposerBar = <Msg>(
                 .attrs({
                   type: "button",
                   "aria-label": "Attach file",
+                  "aria-disabled": isAttachDisabled ? "true" : undefined,
                   "data-testid": attachTestId,
-                  style: TOOLBAR_BUTTON_STYLE
+                  style: [
+                    TOOLBAR_BUTTON_STYLE,
+                    isAttachDisabled ? "opacity:0.45;cursor:default" : ""
+                  ]
+                    .filter(Boolean)
+                    .join(";")
                 })
+                .prop("disabled", isAttachDisabled)
                 .on("click", () => opts.onAttach)
                 .children("+"),
               h.button
@@ -371,7 +389,7 @@ export const renderMobileComposerBar = <Msg>(
                   .attrs({
                     type: "button",
                     "aria-label": "Send message",
-                    disabled: !canSend || opts.disabled ? "true" : undefined,
+                    "aria-disabled": isSendDisabled ? "true" : undefined,
                     "data-testid": sendTestId,
                     "data-variant": sendVariant,
                     style: [
@@ -381,6 +399,7 @@ export const renderMobileComposerBar = <Msg>(
                         : "opacity:0.45;cursor:default"
                     ].join(";")
                   })
+                  .prop("disabled", isSendDisabled)
                   .on("click", () => opts.onSend)
                   .children("Send")
             )

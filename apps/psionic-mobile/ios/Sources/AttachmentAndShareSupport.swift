@@ -186,6 +186,42 @@ enum AttachmentMediaNormalizer {
     }
 }
 
+extension KeychainHostVault {
+    @discardableResult
+    func appendPendingShare(_ item: PendingShareRecord) -> Bool {
+        var didEncode = true
+        let saved = mutatePendingSharesRawData { existingData in
+            var queue: [PendingShareRecord] = []
+            if let existingData,
+               let decoded = try? JSONDecoder().decode([PendingShareRecord].self, from: existingData)
+            {
+                queue = decoded.filter { $0.shareId != item.shareId }
+            }
+            queue.append(item)
+            if queue.count > Self.maxKeychainShareCount {
+                queue = Array(queue.suffix(Self.maxKeychainShareCount))
+            }
+            guard let encoded = try? JSONEncoder().encode(queue),
+                  encoded.count <= Self.maxKeychainShareBytes
+            else {
+                didEncode = false
+                return existingData
+            }
+            return encoded
+        }
+        return didEncode && saved
+    }
+
+    func drainPendingShares() -> [PendingShareRecord] {
+        guard let raw = drainPendingSharesRawData(),
+              let decoded = try? JSONDecoder().decode([PendingShareRecord].self, from: raw)
+        else {
+            return []
+        }
+        return decoded
+    }
+}
+
 enum PendingShareQueueStore {
     static let appGroupIdentifier = "group.com.openagents.psioniccode"
     private static let lock = NSLock()
@@ -223,10 +259,23 @@ enum PendingShareQueueStore {
     }
 
     @discardableResult
-    static func stagePendingShare(_ item: PendingShareRecord, overrideRoot: URL? = nil) throws -> URL {
+    static func stagePendingShare(
+        _ item: PendingShareRecord,
+        overrideRoot: URL? = nil,
+        keychainVault: KeychainHostVault = .shared
+    ) throws -> URL {
         lock.lock()
         defer { lock.unlock() }
         let dir = queueDirectoryURL(overrideRoot: overrideRoot)
+        let encoded = try JSONEncoder().encode(item)
+
+        if overrideRoot == nil {
+            // Mirror/store in shared Keychain access group (`$(AppIdentifierPrefix)com.openagents.psioniccode`)
+            // so ShareExtension -> PsionicMobile offline Send Later works 100% even in TestFlight/App Store IPAs
+            // when App Group container entitlements are stripped by provisioning!
+            _ = keychainVault.appendPendingShare(item)
+        }
+
         try FileManager.default.createDirectory(
             at: dir,
             withIntermediateDirectories: true,
@@ -239,7 +288,6 @@ enum PendingShareQueueStore {
         )
         let finalURL = dir.appendingPathComponent("\(item.createdAtMs)_\(safeId).json")
         let tmpURL = dir.appendingPathComponent(".\(safeId).\(UUID().uuidString).tmp")
-        let encoded = try JSONEncoder().encode(item)
         try encoded.write(to: tmpURL, options: .withoutOverwriting)
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: tmpURL.path)
         if FileManager.default.fileExists(atPath: finalURL.path) {
@@ -249,31 +297,45 @@ enum PendingShareQueueStore {
         return finalURL
     }
 
-    static func drainPendingShares(overrideRoot: URL? = nil) -> [PendingShareRecord] {
+    static func drainPendingShares(
+        overrideRoot: URL? = nil,
+        keychainVault: KeychainHostVault = .shared
+    ) -> [PendingShareRecord] {
         lock.lock()
         defer { lock.unlock() }
+        var byShareId: [String: PendingShareRecord] = [:]
+
         let dir = queueDirectoryURL(overrideRoot: overrideRoot)
-        guard let urls = try? FileManager.default.contentsOfDirectory(
+        if let urls = try? FileManager.default.contentsOfDirectory(
             at: dir,
             includingPropertiesForKeys: nil,
             options: [.skipsHiddenFiles]
-        ) else {
-            return []
-        }
-        let jsonUrls = urls
-            .filter { $0.pathExtension.lowercased() == "json" }
-            .sorted { $0.lastPathComponent < $1.lastPathComponent }
-
-        var drained: [PendingShareRecord] = []
-        let decoder = JSONDecoder()
-        for url in jsonUrls {
-            if let data = try? Data(contentsOf: url),
-               let record = try? decoder.decode(PendingShareRecord.self, from: data)
-            {
-                drained.append(record)
+        ) {
+            let jsonUrls = urls
+                .filter { $0.pathExtension.lowercased() == "json" }
+                .sorted { $0.lastPathComponent < $1.lastPathComponent }
+            let decoder = JSONDecoder()
+            for url in jsonUrls {
+                if let data = try? Data(contentsOf: url),
+                   let record = try? decoder.decode(PendingShareRecord.self, from: data)
+                {
+                    byShareId[record.shareId] = record
+                }
+                try? FileManager.default.removeItem(at: url)
             }
-            try? FileManager.default.removeItem(at: url)
         }
-        return drained
+
+        if overrideRoot == nil {
+            for kcRecord in keychainVault.drainPendingShares() {
+                if byShareId[kcRecord.shareId] == nil {
+                    byShareId[kcRecord.shareId] = kcRecord
+                }
+            }
+        }
+
+        return byShareId.values.sorted { a, b in
+            if a.createdAtMs != b.createdAtMs { return a.createdAtMs < b.createdAtMs }
+            return a.shareId < b.shareId
+        }
     }
 }

@@ -986,14 +986,14 @@ html[data-atlas="true"] #app {
   padding: 28px 24px 56px 24px;
 }
 
-/* ── Psionic Mobile UX & Workbench Wave (#15060–#15069) ── */
+/* ── Psionic Mobile UX & Workbench Wave (GH-15060–GH-15069) ── */
 
 .pm-mono-diff {
   font-family: var(--oa-font-mono, "Psionic Mono", ui-monospace, SFMono-Regular, Menlo, monospace);
   font-variant-numeric: tabular-nums;
 }
 
-/* #15060 Inline diff review */
+/* GH-15060 Inline diff review */
 .pm-changes-toolbar {
   display: flex;
   flex-wrap: wrap;
@@ -1043,7 +1043,7 @@ html[data-atlas="true"] #app {
   color: var(--oa-diff-removed-fg, var(--oa-sem-alert));
 }
 
-/* #15061 Exploration tool batching & 2-row composer */
+/* GH-15061 Exploration tool batching & 2-row composer */
 .pm-tool-batch {
   display: flex;
   flex-direction: column;
@@ -1110,7 +1110,7 @@ html[data-atlas="true"] #app {
   font-size: var(--text-body, 14px);
 }
 
-/* #15062 & #15064 Inbox shelves (T3 Sidebar V2 3-form hierarchy), search, undo & archived */
+/* GH-15062 & GH-15064 Inbox shelves (T3 Sidebar V2 3-form hierarchy), search, undo & archived */
 .pm-inbox-search-bar {
   display: flex;
   align-items: center;
@@ -1620,7 +1620,7 @@ html[data-atlas="true"] #app {
   background: var(--oa-arcade-wash-subtle);
 }
 
-/* #15065 Terminal VT sheet */
+/* GH-15065 Terminal VT sheet */
 .pm-vt-sheet {
   height: 92dvh;
   max-height: 92dvh;
@@ -1670,7 +1670,7 @@ html[data-atlas="true"] #app {
   min-height: 44px;
 }
 
-/* #15066 Line-numbered file viewer */
+/* GH-15066 Line-numbered file viewer */
 .pm-file-lines {
   display: flex;
   flex-direction: column;
@@ -1709,7 +1709,7 @@ html[data-atlas="true"] #app {
   color: var(--oa-ink-primary);
 }
 
-/* #15067 Subagents & queued follow-ups */
+/* GH-15067 Subagents & queued follow-ups */
 .pm-subagent-bar {
   display: flex;
   align-items: center;
@@ -1732,7 +1732,7 @@ html[data-atlas="true"] #app {
   background: var(--oa-arcade-wash-subtle);
 }
 
-/* #15068 Host health panel */
+/* GH-15068 Host health panel */
 .pm-host-pressure-pill {
   display: inline-flex;
   align-items: center;
@@ -1792,7 +1792,7 @@ html[data-atlas="true"] #app {
   min-height: 44px;
 }
 
-/* #15069 Approvals, plans & preview error bar */
+/* GH-15069 Approvals, plans & preview error bar */
 .pm-permission-args-scrollbox {
   max-height: 180px;
   overflow: auto;

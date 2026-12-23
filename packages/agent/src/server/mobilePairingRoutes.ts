@@ -38,6 +38,7 @@ import {
   type MobileClientMcpBroker
 } from "./mobileClientMcp.ts"
 import { handleAuthenticatedMobileWorkbenchRoutesEffect } from "./mobileWorkbenchRoutes.ts"
+import { tryDecodeUriSegment } from "./mobileWorkspaceRoutes.ts"
 
 const MOBILE_ALLOWED_ORIGINS = new Set([
   "psionic://app",
@@ -170,9 +171,35 @@ export const handlePublicMobileRoutesEffect = (
       return HttpServerResponse.empty({ status: 204, headers: cors })
     }
 
+    // Pre-auth Ed25519 host-proof probe (`GET /api/health` with `X-Psionic-Challenge` and no `Authorization`)
+    // so Share Extensions / mobile clients can verify host identity BEFORE sending any bearer token.
+    if (
+      (pathname === "/api/health" || pathname === "/health") &&
+      (req.method === "GET" || req.method === "HEAD") &&
+      Boolean(req.headers["x-psionic-challenge"]?.trim()) &&
+      !req.headers["authorization"]
+    ) {
+      const proofHeaders = cfg.coordinator.createHealthProofHeaders({
+        serverId: host.serverId,
+        challengeHeader: req.headers["x-psionic-challenge"],
+        nowMs
+      })
+      return HttpServerResponse.jsonUnsafe(
+        { ok: true, id: host.serverId },
+        { status: 200, headers: { "cache-control": "no-store", ...proofHeaders, ...cors } }
+      )
+    }
+
     // 1. Preview-bot-safe `GET /auth/connect/:code` (`OPC-17`)
     if (pathname.startsWith("/auth/connect/") && (req.method === "GET" || req.method === "HEAD")) {
-      const rawCode = decodeURIComponent(pathname.slice("/auth/connect/".length)).trim()
+      const decodedCode = tryDecodeUriSegment(pathname.slice("/auth/connect/".length))
+      if (decodedCode === null) {
+        return HttpServerResponse.jsonUnsafe(
+          { _tag: "InvalidRequestError", message: "Malformed percent-encoded pairing code" },
+          { status: 400, headers: { "cache-control": "no-store", ...cors } }
+        )
+      }
+      const rawCode = decodedCode.trim()
       if (!rawCode) {
         return HttpServerResponse.jsonUnsafe(
           { _tag: "InvalidRequestError", message: "Missing pairing code" },
@@ -269,7 +296,13 @@ export const handlePublicMobileRoutesEffect = (
     // 3. 1-hour exact-path media file streaming (`GET /api/session/:id/file?path=...&ticket=psf1...`)
     const fileMatch = /^\/(?:api\/)?session\/([^/]+)\/file$/.exec(pathname)
     if (fileMatch && (req.method === "GET" || req.method === "HEAD")) {
-      const sessionId = decodeURIComponent(fileMatch[1]!)
+      const sessionId = tryDecodeUriSegment(fileMatch[1]!)
+      if (sessionId === null) {
+        return HttpServerResponse.jsonUnsafe(
+          { _tag: "InvalidRequestError", message: "Malformed percent-encoded session ID" },
+          { status: 400, headers: cors }
+        )
+      }
       const reqPath = urlObj.searchParams.get("path") ?? ""
       const ticket = urlObj.searchParams.get("ticket") ?? undefined
       const sessionOpt = yield* host.getSession(sessionId).pipe(Effect.option)
@@ -618,7 +651,13 @@ export const handleAuthenticatedMobileRoutesEffect = (
           { status: 400, headers: cors }
         )
       }
-      const sessionId = decodeURIComponent(ticketMatch[1]!)
+      const sessionId = tryDecodeUriSegment(ticketMatch[1]!)
+      if (sessionId === null) {
+        return HttpServerResponse.jsonUnsafe(
+          { _tag: "InvalidRequestError", message: "Malformed percent-encoded session ID" },
+          { status: 400, headers: cors }
+        )
+      }
       const reqPath = urlObj.searchParams.get("path") ?? ""
       const sessionOpt = yield* host.getSession(sessionId).pipe(Effect.option)
       if (sessionOpt._tag === "None") {
@@ -665,7 +704,13 @@ export const handleAuthenticatedMobileRoutesEffect = (
           { status: 400, headers: cors }
         )
       }
-      const sessionId = decodeURIComponent(previewTicketMatch[1]!)
+      const sessionId = tryDecodeUriSegment(previewTicketMatch[1]!)
+      if (sessionId === null) {
+        return HttpServerResponse.jsonUnsafe(
+          { _tag: "InvalidRequestError", message: "Malformed percent-encoded session ID" },
+          { status: 400, headers: cors }
+        )
+      }
       const sessionOpt = yield* host.getSession(sessionId).pipe(Effect.option)
       if (sessionOpt._tag === "None") {
         return HttpServerResponse.jsonUnsafe(
@@ -744,7 +789,13 @@ export const handleAuthenticatedMobileRoutesEffect = (
       pathname
     )
     if (clientMcpMatch) {
-      const sessionId = decodeURIComponent(clientMcpMatch[1]!)
+      const sessionId = tryDecodeUriSegment(clientMcpMatch[1]!)
+      if (sessionId === null) {
+        return HttpServerResponse.jsonUnsafe(
+          { _tag: "InvalidRequestError", message: "Malformed percent-encoded session ID" },
+          { status: 400, headers: { "cache-control": "no-store", ...cors } }
+        )
+      }
       const action = clientMcpMatch[2]!
 
       if (action === "pending" && req.method === "GET") {
@@ -943,7 +994,13 @@ export const handleAuthenticatedMobileRoutesEffect = (
 
     const catalogDetailMatch = /^\/api\/catalog\/session\/([^/]+)$/.exec(pathname)
     if (catalogDetailMatch && req.method === "GET") {
-      const catalogId = decodeURIComponent(catalogDetailMatch[1]!)
+      const catalogId = tryDecodeUriSegment(catalogDetailMatch[1]!)
+      if (catalogId === null) {
+        return HttpServerResponse.jsonUnsafe(
+          { _tag: "InvalidRequestError", message: "Malformed percent-encoded catalog ID" },
+          { status: 400, headers: cors }
+        )
+      }
       const detail = cfg.catalog.getSession(catalogId)
       if (!detail) {
         return HttpServerResponse.jsonUnsafe(
@@ -959,7 +1016,13 @@ export const handleAuthenticatedMobileRoutesEffect = (
 
     const catalogContinueMatch = /^\/api\/catalog\/session\/([^/]+)\/continue$/.exec(pathname)
     if (catalogContinueMatch && req.method === "POST") {
-      const catalogId = decodeURIComponent(catalogContinueMatch[1]!)
+      const catalogId = tryDecodeUriSegment(catalogContinueMatch[1]!)
+      if (catalogId === null) {
+        return HttpServerResponse.jsonUnsafe(
+          { _tag: "InvalidRequestError", message: "Malformed percent-encoded catalog ID" },
+          { status: 400, headers: cors }
+        )
+      }
       const detail = cfg.catalog.getSession(catalogId)
       if (!detail) {
         return HttpServerResponse.jsonUnsafe(

@@ -72,7 +72,8 @@ final class MobileWebViewController: UIViewController, WKNavigationDelegate {
         let contentController = WKUserContentController()
         let snapshot = MobileBridgeHost.makeInitSnapshot(
             delivery: deliveryMode,
-            pendingPairUri: bridgeHost.pendingPairUri
+            pendingPairUri: bridgeHost.pendingPairUri,
+            pendingSessionUri: bridgeHost.pendingSessionUri
         )
         if let snapData = try? JSONSerialization.data(withJSONObject: snapshot, options: []),
            let snapJson = String(data: snapData, encoding: .utf8)

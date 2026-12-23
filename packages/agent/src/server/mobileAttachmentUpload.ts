@@ -17,6 +17,7 @@ import { HttpServerRequest, HttpServerResponse } from "effect/http"
 import { readAgentEnvString } from "../agentEnvConfig.ts"
 import type { EngineImageAttachment } from "../psionic-engine/contracts.ts"
 import { issueSessionFileTicket } from "./pairingAuth.ts"
+import { tryDecodeUriSegment } from "./mobileWorkspaceRoutes.ts"
 import { SessionHost } from "./sessionHost.ts"
 
 export const UPLOAD_MAX_REQUEST_BODY_BYTES = 36 * 1024 * 1024
@@ -434,7 +435,13 @@ export const handleAuthenticatedMobileUploadRoutesEffect = (
     const uploadMatch = /^\/(?:api\/)?session\/([^/]+)\/upload$/.exec(pathname)
     if (!uploadMatch) return null
 
-    const sessionId = decodeURIComponent(uploadMatch[1]!)
+    const sessionId = tryDecodeUriSegment(uploadMatch[1]!)
+    if (sessionId === null) {
+      return HttpServerResponse.jsonUnsafe(
+        { _tag: "InvalidRequestError", message: "Malformed percent-encoded session ID" },
+        { status: 400, headers: cors }
+      )
+    }
     const sessionOpt = yield* host.getSession(sessionId).pipe(Effect.option)
     if (sessionOpt._tag === "None") {
       return HttpServerResponse.jsonUnsafe(

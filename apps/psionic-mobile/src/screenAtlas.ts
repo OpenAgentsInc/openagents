@@ -317,7 +317,7 @@ const SAMPLE_TRANSCRIPT: ReadonlyArray<TranscriptItemView> = [
     kind: "assistant",
     streaming: true,
     text: [
-      "Moved `bgRect` after `corners` and `edges` so the `#030303` interior masks the inner square edges into outer `cyan400` L-brackets:",
+      "Moved `bgRect` after `corners` and `edges` so the `surface950` interior masks the inner square edges into outer `cyan400` L-brackets:",
       "",
       "```ts",
       "svg.append(...corners, ...edges, bgRect, glowRect)",
@@ -865,7 +865,7 @@ export const MOBILE_SCREEN_PRESETS: ReadonlyArray<MobileScreenPreset> = [
     })
   },
 
-  // 6. UX & WORKBENCH WAVE (#15060–#15069)
+  // 6. UX & WORKBENCH WAVE (GH-15060–GH-15069)
   {
     id: "inbox-shelves-search",
     group: "inbox",

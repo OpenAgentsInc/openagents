@@ -1,5 +1,5 @@
 /**
- * Mobile Host Inspector & Quiet Pressure Warning Pill (`#15068`).
+ * Mobile Host Inspector & Quiet Pressure Warning Pill (`GH-15068`).
  *
  * Renders unified-memory telemetry (`NORMAL` | `WARN` | `CRITICAL`), manual idle-cache
  * eviction, quota reset window timers, and scheduled tasks with `0 tok gated` status,

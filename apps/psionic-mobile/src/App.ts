@@ -24,16 +24,19 @@ import {
   type DiscoveredLanHost,
   type HostDoctorReport,
   invokeMobileBridgeRpc,
+  isSessionDeepLinkUri,
   type MobileOtaStatus,
   type MobilePendingShareItem,
   type MobilePickedAttachment,
   type MobileSseFrameEvent,
   type PairedHostSummary,
+  parseSessionDeepLinkUri,
   type PendingPairPreview,
   rankFuzzyCandidates,
   readMobileInitSnapshot,
   requestHostJson,
   subscribeIncomingPairUris,
+  subscribeIncomingSessionUris,
   subscribeMobileNetworkChanges,
   subscribeMobileSseFrames,
   subscribeMobileVoiceEvents,
@@ -458,6 +461,7 @@ export const MobileMsg = UiSchema.TaggedEnum({
     mirroredSessions: Schema.optional(Schema.Array(Schema.Unknown)),
     cloudSandboxSessions: Schema.optional(Schema.Array(Schema.Unknown)),
     pendingPairPreview: Schema.optional(Schema.Unknown),
+    pendingSessionUri: Schema.optional(Schema.String),
     otaStatus: Schema.optional(Schema.Unknown),
     errorNotice: Schema.optional(Schema.String)
   },
@@ -476,6 +480,7 @@ export const MobileMsg = UiSchema.TaggedEnum({
   },
   PairUriSubmitted: {},
   IncomingPairUriReceived: { uri: Schema.String },
+  IncomingSessionUriReceived: { uri: Schema.String },
   ScanQrRequested: {},
   PairPreviewLoaded: { preview: Schema.Unknown },
   PairPreviewCanceled: {},
@@ -662,7 +667,9 @@ export const MobileMsg = UiSchema.TaggedEnum({
   PendingSharesDrained: {
     count: Schema.Number,
     focusHostId: Schema.optional(Schema.String),
-    focusSessionId: Schema.optional(Schema.String)
+    focusSessionId: Schema.optional(Schema.String),
+    deepLinkHostId: Schema.optional(Schema.String),
+    deepLinkSessionId: Schema.optional(Schema.String)
   },
   CloudLoginRequested: {},
   CloudLogoutRequested: {},
@@ -898,10 +905,39 @@ function transcriptViewToMirrorItems(
   }))
 }
 
+export const MAX_ATTACHMENT_BADGE_CACHE_ENTRIES = 32
+
 const sessionAttachmentBadges = new Map<string, Array<TranscriptAttachmentBadge>>()
 const deliveredAttachmentsByMessageId = new Map<string, ReadonlyArray<TranscriptAttachmentBadge>>()
 const deliveredAttachmentsByPromptKey = new Map<string, ReadonlyArray<TranscriptAttachmentBadge>>()
 let notifyUiFromOutbox: (() => void) | undefined
+
+function stripBulkyDataUrlWhenTicketed(
+  badge: TranscriptAttachmentBadge
+): TranscriptAttachmentBadge {
+  if (badge.previewUrl && badge.previewUrl.length > 0 && badge.dataUrl !== undefined) {
+    const { dataUrl: _dropped, ...compact } = badge
+    return compact
+  }
+  return badge
+}
+
+function setBoundedMapEntry<K, V>(
+  map: Map<K, V>,
+  key: K,
+  value: V,
+  maxEntries: number = MAX_ATTACHMENT_BADGE_CACHE_ENTRIES
+): void {
+  if (map.has(key)) {
+    map.delete(key)
+  }
+  map.set(key, value)
+  while (map.size > maxEntries) {
+    const oldest = map.keys().next()
+    if (oldest.done) break
+    map.delete(oldest.value)
+  }
+}
 
 function recordSessionAttachmentBadges(
   sessionId: string,
@@ -910,9 +946,47 @@ function recordSessionAttachmentBadges(
   if (!sessionId || badges.length === 0) return
   const existing = sessionAttachmentBadges.get(sessionId) ?? []
   const byId = new Map<string, TranscriptAttachmentBadge>()
-  for (const b of existing) byId.set(b.id, b)
-  for (const b of badges) byId.set(b.id, b)
-  sessionAttachmentBadges.set(sessionId, [...byId.values()])
+  for (const b of existing) byId.set(b.id, stripBulkyDataUrlWhenTicketed(b))
+  for (const b of badges) byId.set(b.id, stripBulkyDataUrlWhenTicketed(b))
+  const merged = [...byId.values()].slice(-MAX_ATTACHMENT_BADGE_CACHE_ENTRIES)
+  setBoundedMapEntry(sessionAttachmentBadges, sessionId, merged)
+}
+
+export function recordDeliveredAttachmentBadges(options: {
+  readonly sessionId: string
+  readonly clientMessageId: string
+  readonly effectivePrompt: string
+  readonly badges: ReadonlyArray<TranscriptAttachmentBadge>
+}): void {
+  const sanitized = options.badges.map(stripBulkyDataUrlWhenTicketed)
+  if (sanitized.length === 0) return
+  setBoundedMapEntry(deliveredAttachmentsByMessageId, options.clientMessageId, sanitized)
+  setBoundedMapEntry(
+    deliveredAttachmentsByPromptKey,
+    `${options.sessionId}::${options.effectivePrompt}`,
+    sanitized
+  )
+  recordSessionAttachmentBadges(options.sessionId, sanitized)
+}
+
+export function getAttachmentBadgeCacheSnapshotForTest(): {
+  readonly sessionCount: number
+  readonly messageCount: number
+  readonly promptKeyCount: number
+  readonly messageBadges: ReadonlyArray<ReadonlyArray<TranscriptAttachmentBadge>>
+} {
+  return {
+    sessionCount: sessionAttachmentBadges.size,
+    messageCount: deliveredAttachmentsByMessageId.size,
+    promptKeyCount: deliveredAttachmentsByPromptKey.size,
+    messageBadges: [...deliveredAttachmentsByMessageId.values()]
+  }
+}
+
+export function clearAttachmentBadgeCachesForTest(): void {
+  sessionAttachmentBadges.clear()
+  deliveredAttachmentsByMessageId.clear()
+  deliveredAttachmentsByPromptKey.clear()
 }
 
 export const getMobileOutboxQueue = (): PromptOutboxQueue => outboxQueue
@@ -1023,15 +1097,18 @@ const outboxQueue = new PromptOutboxQueue(
             fileName: up.fileName,
             mediaType: up.mediaType,
             previewUrl: up.previewUrl,
-            ...(att.mediaType.startsWith("image/")
+            ...(att.mediaType.startsWith("image/") && !up.previewUrl
               ? { dataUrl: `data:${att.mediaType};base64,${att.base64Data}` }
               : {})
           }
         })
         .filter((b): b is TranscriptAttachmentBadge => b !== undefined)
-      deliveredAttachmentsByMessageId.set(item.clientMessageId, preBadges)
-      deliveredAttachmentsByPromptKey.set(`${item.sessionId}::${effectivePrompt}`, preBadges)
-      recordSessionAttachmentBadges(item.sessionId, preBadges)
+      recordDeliveredAttachmentBadges({
+        sessionId: item.sessionId,
+        clientMessageId: item.clientMessageId,
+        effectivePrompt,
+        badges: preBadges
+      })
     }
 
     const res = await requestHostJson<{ accepted?: boolean }>(
@@ -1846,7 +1923,7 @@ const OtaApplyStagedCommand = Command.make(
 const BootMobileCommand = Command.make("psionic-mobile/Boot", { mode: "switch" }, () =>
   Effect.tryPromise(async () => {
     const bootSnap = readMobileInitSnapshot()
-    await invokeMobileBridgeRpc("boot.getInitSnapshot").catch(() => undefined)
+    const rpcInit = await invokeMobileBridgeRpc("boot.getInitSnapshot").catch(() => undefined)
     await waitForFirstPaint()
     await invokeMobileBridgeRpc("boot.markInteractive", { ts: Date.now() }).catch(() => undefined)
     const otaStatusRes = await invokeMobileBridgeRpc("ota.getStatus").catch(() => undefined)
@@ -1876,12 +1953,20 @@ const BootMobileCommand = Command.make("psionic-mobile/Boot", { mode: "switch" }
       fontsReady = sansLoaded && monoLoaded && monoToken.includes("Psionic Mono")
     }
 
+    const rawPairCandidate = bootSnap.pendingPairUri ?? rpcInit?.pendingPairUri
+    const pendingSessionUri =
+      bootSnap.pendingSessionUri ??
+      rpcInit?.pendingSessionUri ??
+      (rawPairCandidate && isSessionDeepLinkUri(rawPairCandidate) ? rawPairCandidate : undefined)
+    const effectivePairUri =
+      rawPairCandidate && !isSessionDeepLinkUri(rawPairCandidate) ? rawPairCandidate : undefined
+
     let pendingPairPreview: PendingPairPreview | undefined
     let errorNotice: string | undefined
-    if (bootSnap.pendingPairUri) {
+    if (effectivePairUri) {
       try {
         const prevRes = await invokeMobileBridgeRpc("hosts.previewPair", {
-          rawInput: bootSnap.pendingPairUri
+          rawInput: effectivePairUri
         })
         pendingPairPreview = prevRes.preview
       } catch (err) {
@@ -1899,6 +1984,7 @@ const BootMobileCommand = Command.make("psionic-mobile/Boot", { mode: "switch" }
       mirroredSessions: [...inbox.mirroredSessions],
       cloudSandboxSessions: [...inbox.cloudSandboxSessions],
       pendingPairPreview,
+      pendingSessionUri,
       otaStatus: otaStatusRes?.ota,
       errorNotice
     }
@@ -1914,6 +2000,7 @@ const BootMobileCommand = Command.make("psionic-mobile/Boot", { mode: "switch" }
         mirroredSessions: [],
         cloudSandboxSessions: [],
         pendingPairPreview: undefined,
+        pendingSessionUri: undefined,
         otaStatus: undefined,
         errorNotice: undefined
       })
@@ -2456,19 +2543,7 @@ const ContinueCatalogCommand = Command.make(
 )
 
 function extractCommandErrorMessage(err: unknown, fallback: string): string {
-  if (typeof err === "object" && err !== null && "cause" in err) {
-    const cause = (err as { readonly cause?: unknown }).cause
-    if (cause instanceof Error && cause.message) {
-      return cause.message
-    }
-    if (typeof cause === "string" && cause.length > 0) {
-      return cause
-    }
-  }
-  if (err instanceof Error && err.message && err.message !== "An error occurred in Effect.tryPromise") {
-    return err.message
-  }
-  return fallback
+  return unwrapCommandErrorMessage(err, fallback)
 }
 
 const CloudLoginCommand = Command.make("psionic-mobile/CloudLogin", { mode: "switch" }, () =>
@@ -2668,7 +2743,8 @@ const SubmitComposerCommand = Command.make(
       priorItems: Schema.Array(Schema.Unknown),
       selectedHostFilter: Schema.String,
       hosts: Schema.Array(Schema.Unknown),
-      draftAttachments: Schema.Array(Schema.Unknown)
+      draftAttachments: Schema.Array(Schema.Unknown),
+      composerDraft: Schema.optional(Schema.String)
     },
     mode: "switch"
   },
@@ -2686,21 +2762,41 @@ const SubmitComposerCommand = Command.make(
     priorItems,
     selectedHostFilter,
     hosts,
-    draftAttachments
+    draftAttachments,
+    composerDraft
   }) =>
     Effect.tryPromise(async () => {
       // Read and clear the uncontrolled DOM textarea synchronously so focus/IME never glitches.
       let prompt = ""
+      let rawTextareaValue = ""
+      let textareaEl: HTMLTextAreaElement | null = null
       if (typeof document !== "undefined") {
-        const textarea = document.getElementById("pm-composer-input") as HTMLTextAreaElement | null
-        prompt = textarea?.value.trim() ?? ""
-        if (textarea && prompt.length > 0) {
-          textarea.value = ""
+        textareaEl = document.getElementById("pm-composer-input") as HTMLTextAreaElement | null
+        rawTextareaValue = textareaEl?.value ?? ""
+        prompt = rawTextareaValue.trim()
+        if (textareaEl && prompt.length > 0) {
+          textareaEl.value = ""
+        }
+      }
+      if (!prompt && composerDraft) {
+        prompt = composerDraft.trim()
+      }
+      const restoreDraftText = (): void => {
+        if (textareaEl && textareaEl.value === "" && rawTextareaValue.length > 0) {
+          textareaEl.value = rawTextareaValue
         }
       }
       const pickedAttachments = draftAttachments as ReadonlyArray<MobilePickedAttachment>
       if (!prompt && pickedAttachments.length === 0) {
         return MobileMsg.PromptQueued()
+      }
+
+      if (
+        (selectionKind === "cloud_mirror" || selectionKind === "cloud_sandbox") &&
+        pickedAttachments.length > 0
+      ) {
+        restoreDraftText()
+        throw new Error("Attachments require a paired computer thread")
       }
 
       if (selectionKind === "cloud_mirror" && activeOriginHostId && activeOriginSessionId) {
@@ -2789,14 +2885,30 @@ const SubmitComposerCommand = Command.make(
       }
 
       if (selectionKind === "catalog" && activeCatalogId) {
-        const contRes = await requestHostJson<{ session?: { id?: string } }>(
+        const contRes = await requestHostJson<{
+          session?: { id?: string }
+          message?: string
+          error?: string
+        }>(
           targetHostId,
           "POST",
           `/api/catalog/session/${encodeURIComponent(activeCatalogId)}/continue`,
-          { body: prompt ? { prompt } : {}, timeoutMs: 10_000 }
+          {
+            body: pickedAttachments.length === 0 && prompt ? { prompt } : {},
+            timeoutMs: 10_000
+          }
         )
         const newSessionId = contRes.data?.session?.id
-        if (!newSessionId) throw new Error("Failed to continue session")
+        if (contRes.status < 200 || contRes.status >= 300 || !newSessionId) {
+          restoreDraftText()
+          const serverMessage =
+            (typeof contRes.data?.message === "string" && contRes.data.message.trim()) ||
+            (typeof contRes.data?.error === "string" && contRes.data.error.trim()) ||
+            (contRes.status === 409
+              ? "Session is active in terminal; use Fork or wait until idle"
+              : "Failed to continue session")
+          throw new Error(serverMessage)
+        }
         if (pickedAttachments.length > 0) {
           outboxQueue.enqueue({
             hostId: targetHostId,
@@ -4110,16 +4222,24 @@ const DrainPendingSharesCommand = Command.make(
   "psionic-mobile/DrainPendingShares",
   {
     args: {
-      hosts: Schema.Array(Schema.Unknown)
+      hosts: Schema.Array(Schema.Unknown),
+      deepLinkHostId: Schema.optional(Schema.String),
+      deepLinkSessionId: Schema.optional(Schema.String)
     },
     mode: "switch"
   },
-  ({ hosts }) =>
+  ({ hosts, deepLinkHostId, deepLinkSessionId }) =>
     Effect.tryPromise(async () => {
       const res = await invokeMobileBridgeRpc("share.drainPending")
       const shares = (res.shares ?? []) as ReadonlyArray<MobilePendingShareItem>
       if (shares.length === 0) {
-        return { count: 0, focusHostId: undefined, focusSessionId: undefined }
+        return {
+          count: 0,
+          focusHostId: undefined,
+          focusSessionId: undefined,
+          deepLinkHostId,
+          deepLinkSessionId
+        }
       }
       const typedHosts = hosts as ReadonlyArray<PairedHostSummary>
       const fallbackHostId =
@@ -4147,7 +4267,13 @@ const DrainPendingSharesCommand = Command.make(
         focusSessionId = sessionId
         queuedCount += 1
       }
-      return { count: queuedCount, focusHostId, focusSessionId }
+      return {
+        count: queuedCount,
+        focusHostId,
+        focusSessionId,
+        deepLinkHostId,
+        deepLinkSessionId
+      }
     }).pipe(
       Effect.match({
         onSuccess: (r) => MobileMsg.PendingSharesDrained(r),
@@ -4155,7 +4281,9 @@ const DrainPendingSharesCommand = Command.make(
           MobileMsg.PendingSharesDrained({
             count: 0,
             focusHostId: undefined,
-            focusSessionId: undefined
+            focusSessionId: undefined,
+            deepLinkHostId,
+            deepLinkSessionId
           })
       })
     )
@@ -4199,6 +4327,9 @@ const bridgeRuntimeStream = (focusedStreamId: string | undefined): Stream.Stream
         const unsubPair = subscribeIncomingPairUris((uri) => {
           Queue.offerUnsafe(queue, MobileMsg.IncomingPairUriReceived({ uri }))
         })
+        const unsubSession = subscribeIncomingSessionUris((uri) => {
+          Queue.offerUnsafe(queue, MobileMsg.IncomingSessionUriReceived({ uri }))
+        })
         const unsubShare = subscribePendingSharesAvailable(() => {
           Queue.offerUnsafe(queue, MobileMsg.DrainPendingSharesRequested())
         })
@@ -4237,6 +4368,7 @@ const bridgeRuntimeStream = (focusedStreamId: string | undefined): Stream.Stream
           unsubVoice()
           unsubNet()
           unsubPair()
+          unsubSession()
           unsubShare()
           notifyUiFromOutbox = undefined
           batcher.dispose()
@@ -4252,6 +4384,36 @@ const bridgeRuntimeStream = (focusedStreamId: string | undefined): Stream.Stream
       (cleanup) => Effect.sync(() => cleanup())
     )
   )
+
+const CLOSED_MODAL_SHEETS = {
+  diffDrawerOpen: false,
+  newThreadDrawerOpen: false,
+  threadControlsOpen: false,
+  modelPickerOpen: false,
+  attachSourceDrawerOpen: false,
+  voiceSheetOpen: false,
+  terminalVtOpen: false,
+  subagentDrawerOpen: false
+} as const
+
+function resolveSessionDeepLinkTarget(
+  rawUri: string | undefined,
+  hosts: ReadonlyArray<PairedHostSummary>,
+  liveSessions: ReadonlyArray<LiveSessionRowView>
+): { readonly hostId: string; readonly sessionId: string } | undefined {
+  if (!rawUri) return undefined
+  const parsed = parseSessionDeepLinkUri(rawUri)
+  if (!parsed || hosts.length === 0) return undefined
+  const matchedHost = parsed.hostId
+    ? hosts.find((h) => h.hostId === parsed.hostId)?.hostId
+    : undefined
+  const sessionHost = liveSessions.find((s) => s.sessionId === parsed.sessionId)?.hostId
+  const fallbackHost =
+    hosts.find((h) => h.reachability === "connected")?.hostId ?? hosts[0]?.hostId
+  const targetHostId = matchedHost ?? sessionHost ?? fallbackHost
+  if (!targetHostId) return undefined
+  return { hostId: targetHostId, sessionId: parsed.sessionId }
+}
 
 export const PsionicMobileApp = Html.component({
   name: "PsionicMobileApp",
@@ -4524,24 +4686,29 @@ export const PsionicMobileApp = Html.component({
         mirroredSessions,
         cloudSandboxSessions,
         pendingPairPreview,
+        pendingSessionUri,
         otaStatus,
         errorNotice
       }
     ) => {
       const typedHosts = hosts as ReadonlyArray<PairedHostSummary>
+      const typedLive = liveSessions as ReadonlyArray<LiveSessionRowView>
       const cloudLogged = isCloudAccountLoggedIn(cloudAccount)
+      const deepLinkTarget = resolveSessionDeepLinkTarget(pendingSessionUri, typedHosts, typedLive)
       const nextTab: MobileTab =
-        typedHosts.length === 0 && !cloudLogged
-          ? "inbox"
-          : pendingPairPreview !== undefined
-            ? "hosts"
-            : $.model.activeTab
+        deepLinkTarget !== undefined
+          ? "thread"
+          : typedHosts.length === 0 && !cloudLogged
+            ? "inbox"
+            : pendingPairPreview !== undefined
+              ? "hosts"
+              : $.model.activeTab
       return $.set({
         ...$.model,
         activeTab: nextTab,
         interactiveMarked: true,
         fontsReady,
-        loadingInbox: false,
+        loadingInbox: deepLinkTarget !== undefined,
         hosts,
         inspectedHostId: typedHosts[0]?.hostId,
         liveSessions,
@@ -4554,7 +4721,11 @@ export const PsionicMobileApp = Html.component({
         otaLastCheckedMs: Date.now(),
         errorNotice
       }).run(
-        DrainPendingSharesCommand.make({ hosts }),
+        DrainPendingSharesCommand.make({
+          hosts,
+          deepLinkHostId: deepLinkTarget?.hostId,
+          deepLinkSessionId: deepLinkTarget?.sessionId
+        }),
         OtaCheckAndStageCommand.make({ silent: true })
       )
     },
@@ -4628,13 +4799,62 @@ export const PsionicMobileApp = Html.component({
         errorNotice: undefined,
         statusNotice: undefined
       }).run(PreviewPairCommand.make({})),
-    IncomingPairUriReceived: ($, { uri }) =>
-      $.set({
+    IncomingPairUriReceived: ($, { uri }) => {
+      if (isSessionDeepLinkUri(uri)) {
+        const target = resolveSessionDeepLinkTarget(
+          uri,
+          $.model.hosts as ReadonlyArray<PairedHostSummary>,
+          $.model.liveSessions as ReadonlyArray<LiveSessionRowView>
+        )
+        if (!target) return $.set($.model)
+        scrollTracker.followTailNow()
+        return $.set({
+          ...$.model,
+          ...CLOSED_MODAL_SHEETS,
+          activeTab: "thread",
+          loadingInbox: true,
+          followingTail: true,
+          errorNotice: undefined
+        }).run(
+          OpenLiveSessionCommand.make({
+            hostId: target.hostId,
+            sessionId: target.sessionId,
+            prevStreamId: $.model.activeStreamId,
+            hosts: $.model.hosts
+          })
+        )
+      }
+      return $.set({
         ...$.model,
         activeTab: $.model.hosts.length > 0 ? "hosts" : "inbox",
         pairingBusy: true,
         errorNotice: undefined
-      }).run(PreviewPairCommand.make({ rawInput: uri })),
+      }).run(PreviewPairCommand.make({ rawInput: uri }))
+    },
+    IncomingSessionUriReceived: ($, { uri }) => {
+      const target = resolveSessionDeepLinkTarget(
+        uri,
+        $.model.hosts as ReadonlyArray<PairedHostSummary>,
+        $.model.liveSessions as ReadonlyArray<LiveSessionRowView>
+      )
+      if (!target) return $.set($.model)
+      scrollTracker.followTailNow()
+      return $.set({
+        ...$.model,
+        ...CLOSED_MODAL_SHEETS,
+        activeTab: "thread",
+        loadingInbox: true,
+        followingTail: true,
+        errorNotice: undefined
+      }).run(
+        OpenLiveSessionCommand.make({
+          hostId: target.hostId,
+          sessionId: target.sessionId,
+          prevStreamId: $.model.activeStreamId,
+          hosts: $.model.hosts
+        })
+      )
+    },
     ScanQrRequested: ($) =>
       $.set({
         ...$.model,
@@ -4820,6 +5040,7 @@ export const PsionicMobileApp = Html.component({
       }
       return $.set({
         ...$.model,
+        ...CLOSED_MODAL_SHEETS,
         newThreadDrawerOpen: true,
         newThreadLoading: true,
         newThreadCreating: false,
@@ -4827,9 +5048,6 @@ export const PsionicMobileApp = Html.component({
         newThreadWorkspaceFilter: "",
         newThreadUseWorktree: false,
         newThreadModel: $.model.activeModel || DEFAULT_MOBILE_MODEL_ID,
-        diffDrawerOpen: false,
-        threadControlsOpen: false,
-        modelPickerOpen: false,
         errorNotice: undefined
       }).run(FetchRecentWorkspacesCommand.make({ hostId: targetHostId }))
     },
@@ -5036,13 +5254,15 @@ export const PsionicMobileApp = Html.component({
           priorItems: $.model.transcriptItems,
           selectedHostFilter: $.model.selectedHostFilter,
           hosts: $.model.hosts,
-          draftAttachments: $.model.draftAttachments
+          draftAttachments: $.model.draftAttachments,
+          composerDraft: $.model.composerDraft
         })
       ),
     PromptQueued: ($) =>
       $.set({
         ...$.model,
         sendingPrompt: false,
+        composerDraft: "",
         draftAttachments: [],
         outboxTick: $.model.outboxTick + 1
       }),
@@ -5138,6 +5358,7 @@ export const PsionicMobileApp = Html.component({
         $.model.sessionDiffs.length > 0 ? $.model.sessionDiffs : [...fallback]
       const nextState = $.set({
         ...$.model,
+        ...CLOSED_MODAL_SHEETS,
         diffDrawerOpen: true,
         diffDrawerLoading: Boolean($.model.activeHostId && $.model.activeSessionId),
         diffScope: nextScope,
@@ -5400,12 +5621,10 @@ export const PsionicMobileApp = Html.component({
       const targetPanel: MobileThreadPanel = panel ?? $.model.threadControlsPanel
       const next = $.set({
         ...$.model,
+        ...CLOSED_MODAL_SHEETS,
         sendingPrompt: false,
         threadControlsOpen: true,
         threadControlsPanel: targetPanel,
-        diffDrawerOpen: false,
-        newThreadDrawerOpen: false,
-        modelPickerOpen: false,
         fsLoading: targetPanel === "files" && Boolean($.model.activeHostId && $.model.activeSessionId),
         gitLoading: targetPanel === "git" && Boolean($.model.activeHostId && $.model.activeSessionId),
         errorNotice: undefined
@@ -5659,7 +5878,7 @@ export const PsionicMobileApp = Html.component({
       )
       const next = $.set({
         ...$.model,
-        threadControlsOpen: false,
+        ...CLOSED_MODAL_SHEETS,
         diffDrawerOpen: true,
         diffDrawerLoading: Boolean($.model.activeHostId && $.model.activeSessionId),
         diffScope: "all",
@@ -5753,16 +5972,20 @@ export const PsionicMobileApp = Html.component({
         sendingPrompt: false,
         statusNotice: notice
       }),
-    OpenAttachSheetRequested: ($) =>
-      $.set({
+    OpenAttachSheetRequested: ($) => {
+      if (
+        $.model.activeSelectionKind === "cloud_mirror" ||
+        $.model.activeSelectionKind === "cloud_sandbox"
+      ) {
+        return $.set($.model)
+      }
+      return $.set({
         ...$.model,
+        ...CLOSED_MODAL_SHEETS,
         attachSourceDrawerOpen: true,
-        diffDrawerOpen: false,
-        newThreadDrawerOpen: false,
-        threadControlsOpen: false,
-        modelPickerOpen: false,
         errorNotice: undefined
-      }),
+      })
+    },
     CloseAttachSheetRequested: ($) =>
       $.set({
         ...$.model,
@@ -5797,7 +6020,34 @@ export const PsionicMobileApp = Html.component({
       }),
     DrainPendingSharesRequested: ($) =>
       $.set($.model).run(DrainPendingSharesCommand.make({ hosts: $.model.hosts })),
-    PendingSharesDrained: ($, { count, focusHostId, focusSessionId }) => {
+    PendingSharesDrained: (
+      $,
+      { count, focusHostId, focusSessionId, deepLinkHostId, deepLinkSessionId }
+    ) => {
+      if (deepLinkHostId && deepLinkSessionId) {
+        scrollTracker.followTailNow()
+        return $.set({
+          ...$.model,
+          ...CLOSED_MODAL_SHEETS,
+          activeTab: "thread",
+          loadingInbox: true,
+          followingTail: true,
+          ...(count > 0
+            ? {
+                outboxTick: $.model.outboxTick + 1,
+                statusNotice: count === 1 ? "Queued shared item" : `Queued ${count} shared items`
+              }
+            : {}),
+          errorNotice: undefined
+        }).run(
+          OpenLiveSessionCommand.make({
+            hostId: deepLinkHostId,
+            sessionId: deepLinkSessionId,
+            prevStreamId: $.model.activeStreamId,
+            hosts: $.model.hosts
+          })
+        )
+      }
       if (count <= 0) return $.set($.model)
       const shouldFocusQueued =
         $.model.activeSelectionKind === "none" && Boolean(focusHostId && focusSessionId)
@@ -5914,6 +6164,7 @@ export const PsionicMobileApp = Html.component({
     ) =>
       $.set({
         ...$.model,
+        ...CLOSED_MODAL_SHEETS,
         activeTab: "thread",
         loadingInbox: false,
         sendingPrompt: false,
@@ -5935,6 +6186,7 @@ export const PsionicMobileApp = Html.component({
         transcriptItems: items,
         activeApprovals: [],
         sessionDiffs: [],
+        draftAttachments: [],
         followingTail: true,
         errorNotice: undefined
       }).run(ScrollThreadBottomCommand.make()),
@@ -5980,6 +6232,7 @@ export const PsionicMobileApp = Html.component({
     CloudSandboxLoaded: ($, { conversationId, title, subtitle, cwd, model: sessionModel, items }) =>
       $.set({
         ...$.model,
+        ...CLOSED_MODAL_SHEETS,
         activeTab: "thread",
         loadingInbox: false,
         sendingPrompt: false,
@@ -5998,19 +6251,16 @@ export const PsionicMobileApp = Html.component({
         transcriptItems: items,
         activeApprovals: [],
         sessionDiffs: [],
+        draftAttachments: [],
         followingTail: true,
         errorNotice: undefined
       }).run(ScrollThreadBottomCommand.make()),
     OpenVoiceSheetRequested: ($) =>
       $.set({
         ...$.model,
+        ...CLOSED_MODAL_SHEETS,
         voiceSheetOpen: true,
         voiceState: voiceController.getSnapshot(),
-        attachSourceDrawerOpen: false,
-        diffDrawerOpen: false,
-        newThreadDrawerOpen: false,
-        threadControlsOpen: false,
-        modelPickerOpen: false,
         errorNotice: undefined
       }),
     CloseVoiceSheetRequested: ($) =>
@@ -6045,11 +6295,14 @@ export const PsionicMobileApp = Html.component({
         ...$.model,
         voiceState: state
       }),
-    ClientMcpQueueUpdated: ($) =>
-      $.set({
+    ClientMcpQueueUpdated: ($) => {
+      const nextPrompt = clientMcpCoordinator.getActivePrompt()
+      return $.set({
         ...$.model,
-        clientMcpPrompt: clientMcpCoordinator.getActivePrompt()
-      }),
+        ...(nextPrompt !== undefined ? CLOSED_MODAL_SHEETS : {}),
+        clientMcpPrompt: nextPrompt
+      })
+    },
     ConfirmClientMcpRequested: ($, { callId }) =>
       $.set({
         ...$.model,
@@ -6381,6 +6634,7 @@ export const PsionicMobileApp = Html.component({
             ]
       return $.set({
         ...$.model,
+        ...CLOSED_MODAL_SHEETS,
         terminalVtOpen: true,
         terminalVtState: {
           tabs: initialTabs,
@@ -6986,14 +7240,51 @@ export const PsionicMobileApp = Html.component({
       model.continuingInCloud ||
       model.sendingPrompt ||
       model.newThreadCreating
+    const hasClientMcpModal = model.clientMcpPrompt !== undefined
+    const showVoiceModal = !hasClientMcpModal && model.voiceSheetOpen
+    const showNewThreadModal = !hasClientMcpModal && !showVoiceModal && model.newThreadDrawerOpen
+    const showThreadControlsModal =
+      !hasClientMcpModal && !showVoiceModal && !showNewThreadModal && model.threadControlsOpen
+    const showAttachModal =
+      !hasClientMcpModal &&
+      !showVoiceModal &&
+      !showNewThreadModal &&
+      !showThreadControlsModal &&
+      model.attachSourceDrawerOpen
+    const showDiffModal =
+      !hasClientMcpModal &&
+      !showVoiceModal &&
+      !showNewThreadModal &&
+      !showThreadControlsModal &&
+      !showAttachModal &&
+      model.diffDrawerOpen
+    const showTerminalVtModal =
+      !hasClientMcpModal &&
+      !showVoiceModal &&
+      !showNewThreadModal &&
+      !showThreadControlsModal &&
+      !showAttachModal &&
+      !showDiffModal &&
+      (model.terminalVtOpen ?? false)
+    const showSubagentModal =
+      !hasClientMcpModal &&
+      !showVoiceModal &&
+      !showNewThreadModal &&
+      !showThreadControlsModal &&
+      !showAttachModal &&
+      !showDiffModal &&
+      !showTerminalVtModal &&
+      (model.subagentDrawerOpen ?? false)
     const anyModalOpen =
-      model.diffDrawerOpen ||
-      model.newThreadDrawerOpen ||
-      model.threadControlsOpen ||
-      model.modelPickerOpen ||
-      model.attachSourceDrawerOpen ||
-      model.voiceSheetOpen ||
-      model.clientMcpPrompt !== undefined
+      hasClientMcpModal ||
+      showVoiceModal ||
+      showNewThreadModal ||
+      showThreadControlsModal ||
+      showAttachModal ||
+      showDiffModal ||
+      showTerminalVtModal ||
+      showSubagentModal ||
+      model.modelPickerOpen
     const draftAttachments = model.draftAttachments as ReadonlyArray<MobilePickedAttachment>
     const autocompleteItems = model.autocompleteItems as ReadonlyArray<ComposerAutocompleteItem>
     const modelOptions = buildMobileModelOptions(
@@ -7052,7 +7343,10 @@ export const PsionicMobileApp = Html.component({
             className: opts.className,
             testId: opts.testId,
             internalSquareSize: opts.size === "sm" || opts.size === "xs" ? 8 : 10,
-            attrs: { "data-variant": "solid" },
+            attrs: {
+              "data-variant": "solid",
+              ...(opts.disabled ? { "aria-disabled": "true" } : {})
+            },
             label: opts.label
           })
         : ArcadeButton(h, {
@@ -7067,7 +7361,10 @@ export const PsionicMobileApp = Html.component({
             ariaLabel: opts.ariaLabel,
             className: opts.className,
             testId: opts.testId,
-            attrs: { "data-variant": "ghost" },
+            attrs: {
+              "data-variant": "ghost",
+              ...(opts.disabled ? { "aria-disabled": "true" } : {})
+            },
             text: opts.label
           })
 
@@ -7924,7 +8221,7 @@ export const PsionicMobileApp = Html.component({
     const renderDiffDrawer = () =>
       Drawer(h, {
         key: "mobile-diff-drawer",
-        open: model.diffDrawerOpen,
+        open: showDiffModal,
         onClose: MobileMsg.CloseDiffDrawerRequested(),
         title: "Changes",
         swipeDirection: "down",
@@ -8497,9 +8794,19 @@ export const PsionicMobileApp = Html.component({
                   (model.voiceState as MobileVoiceDuplexState | undefined)?.active
                 ),
                 disabled: hosts.length === 0 && !cloudAccount.loggedIn,
+                attachDisabled:
+                  hosts.length === 0 ||
+                  model.activeSelectionKind === "cloud_mirror" ||
+                  model.activeSelectionKind === "cloud_sandbox",
                 canSend:
                   (model.composerDraft ?? "").trim().length > 0 ||
-                  draftAttachments.length > 0,
+                  draftAttachments.length > 0 ||
+                  (typeof document !== "undefined" &&
+                    Boolean(
+                      (
+                        document.getElementById("pm-composer-input") as HTMLTextAreaElement | null
+                      )?.value?.trim()
+                    )),
                 chips: renderComposerAttachmentChips(h, {
                   attachments: draftAttachments,
                   onRemove: (attachmentId) => MobileMsg.RemoveDraftAttachment({ attachmentId })
@@ -8513,6 +8820,27 @@ export const PsionicMobileApp = Html.component({
                 >[1]["autocompletePopover"],
                 onInput: (value, cursorOffset) =>
                   MobileMsg.ComposerDraftUpdated({ value, cursorOffset }),
+                onKeyDown: (ev) => {
+                  if (autocompleteItems.length > 0) {
+                    if (ev.key === "ArrowDown") {
+                      return MobileMsg.MoveAutocompleteSelection({ delta: 1 })
+                    }
+                    if (ev.key === "ArrowUp") {
+                      return MobileMsg.MoveAutocompleteSelection({ delta: -1 })
+                    }
+                    if (ev.key === "Tab" || (ev.key === "Enter" && !ev.shift && !ev.composing)) {
+                      return MobileMsg.ApplyAutocompleteSelection({
+                        index: model.autocompleteIndex
+                      })
+                    }
+                    if (ev.key === "Escape") {
+                      return MobileMsg.DismissAutocomplete()
+                    }
+                  }
+                  return ev.key === "Enter" && !ev.shift && !ev.composing
+                    ? MobileMsg.SubmitComposerRequested()
+                    : undefined
+                },
                 onAttach: MobileMsg.OpenAttachSheetRequested(),
                 onMention: MobileMsg.ComposerMentionTriggered(),
                 onOpenModelPicker: MobileMsg.OpenModelPickerRequested(),
@@ -8528,7 +8856,10 @@ export const PsionicMobileApp = Html.component({
                 attachTestId: "composer-attach-btn",
                 voiceTestId: "composer-voice-btn",
                 sendVariant:
-                  (model.activeApprovals as ReadonlyArray<LiveApprovalView>).length > 0
+                  activeApprovals.length > 0 ||
+                  model.activeSelectionKind === "catalog" ||
+                  model.activeSelectionKind === "cloud_mirror" ||
+                  anyModalOpen
                     ? "ghost"
                     : undefined
               })
@@ -8990,12 +9321,12 @@ export const PsionicMobileApp = Html.component({
                 : renderHosts(),
             renderDiffDrawer(),
             renderAttachmentSourceSheet(h, {
-              open: model.attachSourceDrawerOpen,
+              open: showAttachModal,
               onClose: MobileMsg.CloseAttachSheetRequested(),
               onPickSource: (source) => MobileMsg.PickAttachmentsRequested({ source })
             }),
             renderMobileVoiceDuplexSheet(h, {
-              open: model.voiceSheetOpen,
+              open: showVoiceModal,
               voice:
                 (model.voiceState as MobileVoiceDuplexState | undefined) ??
                 voiceController.getSnapshot(),
@@ -9010,7 +9341,7 @@ export const PsionicMobileApp = Html.component({
               onDeny: (callId) => MobileMsg.DenyClientMcpRequested({ callId })
             }),
             renderNewThreadDrawer(h, {
-              open: model.newThreadDrawerOpen,
+              open: showNewThreadModal,
               loading: model.newThreadLoading,
               creating: model.newThreadCreating,
               hosts,
@@ -9023,7 +9354,7 @@ export const PsionicMobileApp = Html.component({
               modelOptions,
               favoriteModels: model.favoriteModels,
               recentModels: model.recentModels,
-              modelPickerOpen: model.modelPickerOpen,
+              modelPickerOpen: showNewThreadModal && model.modelPickerOpen,
               baseBranch: model.newThreadBaseBranch ?? "main",
               availableBranches: ["main"],
               draftPrompt: model.newThreadDraftPrompt ?? "",
@@ -9043,13 +9374,13 @@ export const PsionicMobileApp = Html.component({
               onStartThread: MobileMsg.ConfirmNewThreadRequested()
             }),
             renderThreadControlsDrawer(h, {
-              open: model.threadControlsOpen,
+              open: showThreadControlsModal,
               panel: model.threadControlsPanel,
               selectedModel: model.activeModel,
               modelOptions,
               favoriteModels: model.favoriteModels,
               recentModels: model.recentModels,
-              modelPickerOpen: model.modelPickerOpen,
+              modelPickerOpen: showThreadControlsModal && model.modelPickerOpen,
               reasoningEffort: model.activeReasoningEffort,
               permissionMode: model.activePermissionMode,
               fsPath: model.fsPath,
@@ -9088,7 +9419,7 @@ export const PsionicMobileApp = Html.component({
                   }
                 | undefined
               return renderTerminalVtSheet(h, {
-                open: model.terminalVtOpen ?? false,
+                open: showTerminalVtModal,
                 tabs: vtState?.tabs ?? [],
                 activePtyId: vtState?.activePtyId,
                 fontPx: vtState?.fontPx ?? PTY_DEFAULT_FONT_PX,
@@ -9107,7 +9438,7 @@ export const PsionicMobileApp = Html.component({
               }) as unknown as ReturnType<typeof renderSubagentInspectorDrawer<MobileMsg>>
             })(),
             renderSubagentInspectorDrawer(h, {
-              open: model.subagentDrawerOpen ?? false,
+              open: showSubagentModal,
               tasks: (model.subagents as ReadonlyArray<SubagentTaskSummary> | undefined) ?? [],
               onClose: MobileMsg.CloseSubagentDrawer(),
               onStopTask: (taskId) => MobileMsg.StopSubagentRequested({ taskId })

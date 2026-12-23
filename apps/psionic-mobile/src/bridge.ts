@@ -24,6 +24,7 @@ import {
   type MobilePendingShareItem,
   type MobilePickedAttachment,
   type MobileAttachmentSourceKind,
+  type MobileSessionDeepLink,
   type MobileSseFrameEvent,
   type MobileVoiceDuplexEvent,
   type PairedHostSummary,
@@ -57,6 +58,7 @@ export {
   type MobileOtaStatus,
   type MobilePendingShareItem,
   type MobilePickedAttachment,
+  type MobileSessionDeepLink,
   type MobileSseFrameEvent,
   type MobileVoiceDuplexEvent,
   type PairedHostSummary,
@@ -76,6 +78,7 @@ interface PsionicMobileWindow extends Window {
   __psionicMobileSseFrame?: (payload: MobileSseFrameEvent) => void
   __psionicMobileNetworkChanged?: (payload: MobileNetworkChangeEvent) => void
   __psionicMobileOpenPairUri?: (payload: { readonly uri?: string }) => void
+  __psionicMobileOpenSessionUri?: (payload: { readonly uri?: string }) => void
   __psionicMobilePendingShare?: () => void
   __psionicMobileVoiceEvent?: (payload: MobileVoiceDuplexEvent) => void
   webkit?: {
@@ -103,6 +106,7 @@ const pendingCalls = new Map<
 const sseListeners = new Set<(frame: MobileSseFrameEvent) => void>()
 const networkListeners = new Set<(event: MobileNetworkChangeEvent) => void>()
 const pairUriListeners = new Set<(uri: string) => void>()
+const sessionUriListeners = new Set<(uri: string) => void>()
 const pendingShareListeners = new Set<() => void>()
 const voiceEventListeners = new Set<(event: MobileVoiceDuplexEvent) => void>()
 
@@ -131,7 +135,6 @@ export function stageBrowserFallbackPendingShare(item: MobilePendingShareItem): 
 }
 
 let nextCallCounter = 0
-let receiverInstalled = false
 
 // Browser/Vitest dev-mode fallback state (never used inside native WKWebView Keychain).
 interface BrowserFallbackHostRecord extends PairedHostSummary {
@@ -523,6 +526,49 @@ function classifyCandidateUrl(rawUrl: string): CandidateRouteKind {
   }
 }
 
+export function isSessionDeepLinkUri(rawInput: string): boolean {
+  const trimmed = rawInput.trim()
+  if (!trimmed) return false
+  try {
+    const parsed = new URL(trimmed)
+    const scheme = parsed.protocol.replace(":", "").toLowerCase()
+    if (scheme !== "psioniccode" && scheme !== "openagents") return false
+    const host = parsed.hostname.toLowerCase()
+    const pathHead = parsed.pathname.replace(/^\/+/, "").split("/")[0]?.toLowerCase() ?? ""
+    return host === "session" || (host === "" && pathHead === "session")
+  } catch {
+    return false
+  }
+}
+
+export function parseSessionDeepLinkUri(rawInput: string): MobileSessionDeepLink | undefined {
+  const trimmed = rawInput.trim()
+  if (!isSessionDeepLinkUri(trimmed)) return undefined
+  try {
+    const parsed = new URL(trimmed)
+    const sessionId =
+      (
+        parsed.searchParams.get("sessionId") ??
+        parsed.searchParams.get("sessionID") ??
+        parsed.searchParams.get("id")
+      )?.trim() ?? ""
+    if (!sessionId) return undefined
+    const hostId =
+      (
+        parsed.searchParams.get("hostId") ??
+        parsed.searchParams.get("hostID") ??
+        parsed.searchParams.get("serverId")
+      )?.trim() || undefined
+    return {
+      uri: trimmed,
+      ...(hostId ? { hostId } : {}),
+      sessionId
+    }
+  } catch {
+    return undefined
+  }
+}
+
 export function parsePairInputClient(rawInput: string): PendingPairPreview {
   const trimmed = rawInput.trim()
   if (!trimmed) {
@@ -590,8 +636,14 @@ export function parsePairInputClient(rawInput: string): PendingPairPreview {
 }
 
 const ensureReceiverInstalled = (): void => {
-  if (receiverInstalled || typeof window === "undefined") return
+  if (typeof window === "undefined") return
   const w = window as PsionicMobileWindow
+  if (
+    typeof w.__psionicMobileRecv === "function" &&
+    typeof w.__psionicMobileOpenSessionUri === "function"
+  ) {
+    return
+  }
   w.__psionicMobileRecv = (payload: BridgeReplyEnvelope) => {
     const entry = pendingCalls.get(payload.id)
     if (!entry) return
@@ -612,7 +664,16 @@ const ensureReceiverInstalled = (): void => {
   w.__psionicMobileOpenPairUri = (payload: { readonly uri?: string }) => {
     const uri = payload?.uri?.trim()
     if (!uri) return
+    if (isSessionDeepLinkUri(uri)) {
+      for (const fn of sessionUriListeners) fn(uri)
+      return
+    }
     for (const fn of pairUriListeners) fn(uri)
+  }
+  w.__psionicMobileOpenSessionUri = (payload: { readonly uri?: string }) => {
+    const uri = payload?.uri?.trim()
+    if (!uri) return
+    for (const fn of sessionUriListeners) fn(uri)
   }
   w.__psionicMobilePendingShare = () => {
     for (const fn of pendingShareListeners) fn()
@@ -620,7 +681,6 @@ const ensureReceiverInstalled = (): void => {
   w.__psionicMobileVoiceEvent = (ev: MobileVoiceDuplexEvent) => {
     for (const fn of voiceEventListeners) fn(ev)
   }
-  receiverInstalled = true
 }
 
 export const subscribeMobileSseFrames = (
@@ -648,6 +708,14 @@ export const subscribeIncomingPairUris = (listener: (uri: string) => void): (() 
   pairUriListeners.add(listener)
   return () => {
     pairUriListeners.delete(listener)
+  }
+}
+
+export const subscribeIncomingSessionUris = (listener: (uri: string) => void): (() => void) => {
+  ensureReceiverInstalled()
+  sessionUriListeners.add(listener)
+  return () => {
+    sessionUriListeners.delete(listener)
   }
 }
 
@@ -706,6 +774,22 @@ export const readMobileInitSnapshot = (): MobileInitSnapshot => {
     typeof window !== "undefined" && window.location.hash.startsWith("#pair=")
       ? `${window.location.origin}/auth/connect/${window.location.hash.slice("#pair=".length)}`
       : undefined
+  const hashSession =
+    typeof window !== "undefined" && window.location.hash.startsWith("#session=")
+      ? decodeURIComponent(window.location.hash.slice("#session=".length)).trim()
+      : undefined
+  const rawPendingPair =
+    typeof raw?.pendingPairUri === "string" && raw.pendingPairUri.trim().length > 0
+      ? raw.pendingPairUri.trim()
+      : undefined
+  const rawPendingSession =
+    typeof raw?.pendingSessionUri === "string" && raw.pendingSessionUri.trim().length > 0
+      ? raw.pendingSessionUri.trim()
+      : undefined
+  const pendingPairIsSession = rawPendingPair !== undefined && isSessionDeepLinkUri(rawPendingPair)
+  const pendingSessionUri =
+    rawPendingSession ?? (pendingPairIsSession ? rawPendingPair : undefined) ?? hashSession
+  const pendingPairUri = pendingPairIsSession ? hashPair : (rawPendingPair ?? hashPair)
   return {
     schema: PSIONIC_MOBILE_BRIDGE_SCHEMA_V1,
     os:
@@ -723,10 +807,8 @@ export const readMobileInitSnapshot = (): MobileInitSnapshot => {
           ? "embedded"
           : "browser",
     initialSeq: typeof raw?.initialSeq === "number" ? raw.initialSeq : 1,
-    pendingPairUri:
-      typeof raw?.pendingPairUri === "string" && raw.pendingPairUri.trim().length > 0
-        ? raw.pendingPairUri.trim()
-        : hashPair
+    pendingPairUri,
+    ...(pendingSessionUri ? { pendingSessionUri } : {})
   }
 }
 
@@ -795,7 +877,11 @@ const parseBridgeRpcResult = (raw: unknown): MobileBridgeRpcResult => {
     activityActive: typeof r["activityActive"] === "boolean" ? r["activityActive"] : undefined,
     throttled: typeof r["throttled"] === "boolean" ? r["throttled"] : undefined,
     openedUrl: typeof r["openedUrl"] === "string" ? r["openedUrl"] : undefined,
-    shared: typeof r["shared"] === "boolean" ? r["shared"] : undefined
+    shared: typeof r["shared"] === "boolean" ? r["shared"] : undefined,
+    pendingPairUri:
+      typeof r["pendingPairUri"] === "string" ? r["pendingPairUri"] : undefined,
+    pendingSessionUri:
+      typeof r["pendingSessionUri"] === "string" ? r["pendingSessionUri"] : undefined
   }
 }
 
@@ -1798,4 +1884,47 @@ export async function startVoiceSession(options: {
     ...(options.echoTailMs !== undefined ? { echoTailMs: options.echoTailMs } : {}),
     ...(options.noiseFloorRms !== undefined ? { noiseFloorRms: options.noiseFloorRms } : {})
   })
+}
+
+export async function otaGetStatus(): Promise<MobileOtaStatus | undefined> {
+  const res = await invokeMobileBridgeRpc("ota.getStatus")
+  return res.ota
+}
+
+export async function otaApplyStaged(options?: {
+  readonly voiceActive?: boolean | undefined
+  readonly turnActive?: boolean | undefined
+  readonly approvalPending?: boolean | undefined
+  readonly hasUnsentDraft?: boolean | undefined
+}): Promise<MobileOtaApplyResult | undefined> {
+  const res = await invokeMobileBridgeRpc("ota.applyStaged", {
+    voiceActive: options?.voiceActive ?? false,
+    turnActive: options?.turnActive ?? false,
+    approvalPending: options?.approvalPending ?? false,
+    hasUnsentDraft: options?.hasUnsentDraft ?? false
+  })
+  return res.otaApply
+}
+
+export async function otaCheckAndStage(feedUrl?: string): Promise<MobileOtaStageResult | undefined> {
+  try {
+    const status = await otaGetStatus().catch(() => undefined)
+    const effectiveFeed = feedUrl ?? status?.feedUrl
+    const stageRes = await invokeMobileBridgeRpc(
+      "ota.checkAndStage",
+      effectiveFeed ? { feedUrl: effectiveFeed } : {}
+    )
+    const stagedGen = stageRes.otaStage?.stagedGeneration ?? status?.stagedGeneration ?? 0
+    if (stageRes.otaStage?.updated && stagedGen > 0) {
+      await otaApplyStaged({
+        voiceActive: false,
+        turnActive: false,
+        approvalPending: false,
+        hasUnsentDraft: false
+      }).catch(() => undefined)
+    }
+    return stageRes.otaStage
+  } catch {
+    return undefined
+  }
 }

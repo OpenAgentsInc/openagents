@@ -1701,8 +1701,16 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
   })
 
   const coreHandler = appEffect.pipe(Effect.interruptible, HttpEffect.toWebHandlerWith(context))
-  const isPublicMobileBootstrapRoute = (pathname: string, method: string): boolean => {
+  const isPublicMobileBootstrapRoute = (pathname: string, method: string, request: Request): boolean => {
     if (method === "OPTIONS") return true
+    if (
+      (pathname === "/api/health" || pathname === "/health") &&
+      (method === "GET" || method === "HEAD") &&
+      Boolean(request.headers.get("x-psionic-challenge")?.trim()) &&
+      !request.headers.get("authorization")
+    ) {
+      return true
+    }
     if (pathname.startsWith("/auth/connect/") && (method === "GET" || method === "HEAD")) {
       return true
     }
@@ -1813,7 +1821,7 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
       pathname !== "/mcp" &&
       pathname !== "/mcp/up" &&
       !pathname.startsWith("/mcp/up/") &&
-      !isPublicMobileBootstrapRoute(pathname, request.method)
+      !isPublicMobileBootstrapRoute(pathname, request.method, request)
     ) {
       const authReject = authorizeWebRequestSync(
         request,

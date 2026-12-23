@@ -17,6 +17,14 @@ import * as Effect from "effect/Effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/http"
 import type { SessionHostShape } from "./sessionTypes.ts"
 
+function tryDecodeUriSegment(raw: string): string | null {
+  try {
+    return decodeURIComponent(raw)
+  } catch {
+    return null
+  }
+}
+
 export const GIT_TIMEOUT_MS = 8_000
 const MAX_PTY_SESSIONS = 128
 const MAX_PTY_BUFFER_CHARS = 524_288
@@ -767,7 +775,13 @@ export const handleMobileWorkspaceGitAndPtyRoutesEffect = (input: {
     const gitWriteMatch =
       /^\/(?:api\/)?session\/([^/]+)\/git\/(commit|push|pull|checkout|pr)$/.exec(pathname)
     if (gitWriteMatch) {
-      const sessionId = decodeURIComponent(gitWriteMatch[1] ?? "")
+      const sessionId = tryDecodeUriSegment(gitWriteMatch[1] ?? "")
+      if (sessionId === null) {
+        return HttpServerResponse.jsonUnsafe(
+          { _tag: "InvalidRequestError", message: "Malformed percent-encoded session ID" },
+          { status: 400, headers: cors }
+        )
+      }
       const gitOp = gitWriteMatch[2]!
       const sessionOpt = yield* host.getSession(sessionId).pipe(Effect.option)
       if (sessionOpt._tag === "None") {
@@ -1127,8 +1141,14 @@ export const handleMobileWorkspaceGitAndPtyRoutesEffect = (input: {
     const ptyItemMatch =
       /^\/(?:api\/)?session\/([^/]+)\/pty\/([^/]+)(?:\/(input|resize))?$/.exec(pathname)
     if (ptyItemMatch) {
-      const sessionId = decodeURIComponent(ptyItemMatch[1] ?? "")
-      const ptyId = decodeURIComponent(ptyItemMatch[2] ?? "")
+      const sessionId = tryDecodeUriSegment(ptyItemMatch[1] ?? "")
+      const ptyId = tryDecodeUriSegment(ptyItemMatch[2] ?? "")
+      if (sessionId === null || ptyId === null) {
+        return HttpServerResponse.jsonUnsafe(
+          { _tag: "InvalidRequestError", message: "Malformed percent-encoded URI segment" },
+          { status: 400, headers: cors }
+        )
+      }
       const action = ptyItemMatch[3]
       const sessionOpt = yield* host.getSession(sessionId).pipe(Effect.option)
       if (sessionOpt._tag === "None") {
@@ -1254,7 +1274,13 @@ export const handleMobileWorkspaceGitAndPtyRoutesEffect = (input: {
     // 6b. GET|POST /api/session/:id/pty
     const ptyMatch = /^\/(?:api\/)?session\/([^/]+)\/pty$/.exec(pathname)
     if (ptyMatch && (req.method === "GET" || req.method === "POST")) {
-      const sessionId = decodeURIComponent(ptyMatch[1] ?? "")
+      const sessionId = tryDecodeUriSegment(ptyMatch[1] ?? "")
+      if (sessionId === null) {
+        return HttpServerResponse.jsonUnsafe(
+          { _tag: "InvalidRequestError", message: "Malformed percent-encoded session ID" },
+          { status: 400, headers: cors }
+        )
+      }
       const sessionOpt = yield* host.getSession(sessionId).pipe(Effect.option)
       if (sessionOpt._tag === "None") {
         return HttpServerResponse.jsonUnsafe(

@@ -99,6 +99,12 @@ export interface HostDoctorReport {
   readonly probes: ReadonlyArray<DoctorCheckProbe>
 }
 
+export interface MobileSessionDeepLink {
+  readonly uri: string
+  readonly hostId?: string | undefined
+  readonly sessionId: string
+}
+
 export interface MobileInitSnapshot {
   readonly schema: typeof PSIONIC_MOBILE_BRIDGE_SCHEMA_V1
   readonly os: "ios" | "android" | "web"
@@ -107,6 +113,7 @@ export interface MobileInitSnapshot {
   readonly delivery: "embedded" | "hmr" | "browser"
   readonly initialSeq: number
   readonly pendingPairUri?: string | undefined
+  readonly pendingSessionUri?: string | undefined
 }
 
 export interface MobileSseFrameEvent {
@@ -301,4 +308,6 @@ export interface MobileBridgeRpcResult {
   readonly throttled?: boolean | undefined
   readonly openedUrl?: string | undefined
   readonly shared?: boolean | undefined
+  readonly pendingPairUri?: string | undefined
+  readonly pendingSessionUri?: string | undefined
 }

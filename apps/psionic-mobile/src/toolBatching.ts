@@ -1,5 +1,5 @@
 /**
- * Collapsible exploration tool-call batching (`#15061`) for Psionic Code Mobile.
+ * Collapsible exploration tool-call batching (`GH-15061`) for Psionic Code Mobile.
  *
  * Pure grouping logic + expand/collapse state + scroll-anchor preservation +
  * Darklit v2 / Arcade / Psionic themed renderer (`RingGlyph` + `InlinePair`).

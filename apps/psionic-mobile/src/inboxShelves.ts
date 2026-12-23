@@ -2,8 +2,8 @@
  * Inbox row telemetry, ShiftGuard spatial stability, T3 Code Sidebar V2 three-form
  * hierarchy (Needs input + Active rich 2-line cards, collapsed Snoozed shelf,
  * compact Settled history shelf with pagination), ArcadeSwipeableItem swipe-to-triage
- * actions + Undo banner (#15062), and parallel full-text transcript search + Mode-2
- * local mirror filtering (#15064).
+ * actions + Undo banner (GH-15062), and parallel full-text transcript search + Mode-2
+ * local mirror filtering (GH-15064).
  *
  * Pure OLED `psionic` / Darklit v2 discipline: zero hex literals, zero ALL-CAPS chrome
  * labels, zero rest descriptions, Psionic Sans chrome, Psionic Mono strictly for
@@ -23,7 +23,7 @@ import {
 } from "@openagentsinc/ui"
 
 // ---------------------------------------------------------------------------
-// #15062 — Core Types & Constants
+// GH-15062 — Core Types & Constants
 // ---------------------------------------------------------------------------
 
 export type InboxTriageState = "active" | "snoozed" | "settled" | "archived"
@@ -264,7 +264,7 @@ export function filterInboxRowsByQuery<TRow extends InboxRowTelemetry>(
 }
 
 // ---------------------------------------------------------------------------
-// #15062 — ShiftGuard Spatial Stability State Machine
+// GH-15062 — ShiftGuard Spatial Stability State Machine
 // ---------------------------------------------------------------------------
 
 export interface ShiftGuardSnapshot {
@@ -446,7 +446,7 @@ export class ShiftGuard {
 }
 
 // ---------------------------------------------------------------------------
-// #15062 — Timed Snooze Auto-Wake
+// GH-15062 — Timed Snooze Auto-Wake
 // ---------------------------------------------------------------------------
 
 export interface SnoozeWakeResult<TRow extends InboxRowTelemetry> {
@@ -488,7 +488,7 @@ export function applySnoozeAutoWake<TRow extends InboxRowTelemetry>(
 }
 
 // ---------------------------------------------------------------------------
-// #15062 — Shelf Partitioning (T3 Sidebar V2 3-Form Hierarchy)
+// GH-15062 — Shelf Partitioning (T3 Sidebar V2 3-Form Hierarchy)
 // ---------------------------------------------------------------------------
 
 export interface PartitionInboxShelvesOptions {
@@ -655,7 +655,7 @@ export function partitionInboxShelves<TRow extends InboxRowTelemetry>(
 }
 
 // ---------------------------------------------------------------------------
-// #15062 — Swipe Triage Actions & Undo Banner State
+// GH-15062 — Swipe Triage Actions & Undo Banner State
 // ---------------------------------------------------------------------------
 
 export type SwipeTriageActionKind = "settle" | "snooze" | "archive" | "restore"
@@ -834,7 +834,7 @@ export function isUndoBannerVisible(undoState: UndoTriageState | null, nowMs = D
 }
 
 // ---------------------------------------------------------------------------
-// #15064 — Full-Text Search Fan-Out, Local Mirror Filter & Bulk Archive
+// GH-15064 — Full-Text Search Fan-Out, Local Mirror Filter & Bulk Archive
 // ---------------------------------------------------------------------------
 
 export interface InboxSearchSnippetSpan {
@@ -1074,7 +1074,7 @@ export async function fanOutInboxSearch(options: InboxSearchOptions): Promise<In
 }
 
 // ---------------------------------------------------------------------------
-// #15064 — Bulk Archive / Unarchive Selection Helpers
+// GH-15064 — Bulk Archive / Unarchive Selection Helpers
 // ---------------------------------------------------------------------------
 
 export function toggleArchivedSelection(

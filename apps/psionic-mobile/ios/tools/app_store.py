@@ -86,6 +86,24 @@ def call(method: str, path: str, body=None, params=None):
         sys.exit(f"asc: {method} {path} -> {err.code} {err.read().decode()[:800]}")
 
 
+def call_optional(method: str, path: str, body=None, params=None):
+    url = API + path + ("?" + urllib.parse.urlencode(params) if params else "")
+    req = urllib.request.Request(
+        url,
+        method=method,
+        data=json.dumps(body).encode() if body is not None else None,
+    )
+    req.add_header("Authorization", "Bearer " + _jwt())
+    req.add_header("Content-Type", "application/json")
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            text = resp.read()
+            return True, (json.loads(text) if text else {})
+    except urllib.error.HTTPError as err:
+        detail = err.read().decode(errors="replace")[:400]
+        return False, f"{err.code} {detail}"
+
+
 def get(path: str, **params):
     return call("GET", path, params=params or None)
 
@@ -118,15 +136,120 @@ def bundle_record_id() -> str:
     return ensure_bundle_record_id(BUNDLE_ID)
 
 
-def ensure_capabilities(bundle_id_record: str, required_capabilities: list[str]) -> bool:
+APP_GROUP_IDENTIFIER = "group.com.openagents.psioniccode"
+APP_GROUP_DISPLAY_NAME = "Psionic Code Shared Group"
+
+
+def _ensure_app_group_record_optional() -> str | None:
+    ok, res = call_optional("GET", "/v1/appGroups", params={"filter[identifier]": APP_GROUP_IDENTIFIER})
+    if ok and isinstance(res, dict):
+        rows = res.get("data") or []
+        match = [g for g in rows if g.get("attributes", {}).get("identifier") == APP_GROUP_IDENTIFIER]
+        if match:
+            return match[0]["id"]
+    ok_create, created = call_optional(
+        "POST",
+        "/v1/appGroups",
+        {
+            "data": {
+                "type": "appGroups",
+                "attributes": {
+                    "identifier": APP_GROUP_IDENTIFIER,
+                    "name": APP_GROUP_DISPLAY_NAME,
+                },
+            }
+        },
+    )
+    if ok_create and isinstance(created, dict) and "data" in created:
+        gid = created["data"]["id"]
+        print(f"appGroup '{APP_GROUP_IDENTIFIER}' registered ({gid})")
+        return gid
+    print(
+        f"asc: warning: could not resolve/create appGroup '{APP_GROUP_IDENTIFIER}' "
+        f"({created if not ok_create else res}); falling back to shared Keychain access group"
+    )
+    return None
+
+
+def ensure_capabilities(bundle_id_record: str, required_capabilities: list[str]) -> tuple[bool, bool]:
     if not required_capabilities:
-        return False
+        return False, False
     existing_rows = get(f"/v1/bundleIds/{bundle_id_record}/bundleIdCapabilities")["data"]
-    existing_types = {row["attributes"]["capabilityType"] for row in existing_rows}
+    existing_by_type = {row["attributes"]["capabilityType"]: row for row in existing_rows}
     changed = False
+    app_group_bound = False
+
     for cap in required_capabilities:
         cap_upper = cap.strip().upper()
-        if not cap_upper or cap_upper in existing_types:
+        if not cap_upper:
+            continue
+        if cap_upper == "APP_GROUPS":
+            group_record_id = _ensure_app_group_record_optional()
+            existing_cap = existing_by_type.get("APP_GROUPS")
+            if group_record_id:
+                if existing_cap is None:
+                    ok_post, post_res = call_optional(
+                        "POST",
+                        "/v1/bundleIdCapabilities",
+                        {
+                            "data": {
+                                "type": "bundleIdCapabilities",
+                                "attributes": {"capabilityType": "APP_GROUPS"},
+                                "relationships": {
+                                    "bundleId": {"data": {"type": "bundleIds", "id": bundle_id_record}},
+                                    "appGroups": {"data": [{"type": "appGroups", "id": group_record_id}]},
+                                },
+                            }
+                        },
+                    )
+                    if ok_post:
+                        print(f"bundleId {bundle_id_record}: enabled APP_GROUPS bound to {APP_GROUP_IDENTIFIER}")
+                        changed = True
+                        app_group_bound = True
+                        continue
+                    print(f"asc: warning: APP_GROUPS bind POST fallback ({post_res})")
+                else:
+                    cap_id = existing_cap["id"]
+                    ok_patch, patch_res = call_optional(
+                        "PATCH",
+                        f"/v1/bundleIdCapabilities/{cap_id}",
+                        {
+                            "data": {
+                                "type": "bundleIdCapabilities",
+                                "id": cap_id,
+                                "attributes": {"capabilityType": "APP_GROUPS"},
+                                "relationships": {
+                                    "appGroups": {"data": [{"type": "appGroups", "id": group_record_id}]},
+                                },
+                            }
+                        },
+                    )
+                    if ok_patch:
+                        app_group_bound = True
+                        continue
+                    print(f"asc: warning: APP_GROUPS bind PATCH fallback ({patch_res})")
+            if existing_cap is None:
+                ok_plain, plain_res = call_optional(
+                    "POST",
+                    "/v1/bundleIdCapabilities",
+                    {
+                        "data": {
+                            "type": "bundleIdCapabilities",
+                            "attributes": {"capabilityType": "APP_GROUPS"},
+                            "relationships": {
+                                "bundleId": {"data": {"type": "bundleIds", "id": bundle_id_record}}
+                            },
+                        }
+                    },
+                )
+                if ok_plain:
+                    print(f"bundleId {bundle_id_record}: enabled capability APP_GROUPS (unbound fallback)")
+                    changed = True
+                else:
+                    print(f"asc: warning: APP_GROUPS capability skipped ({plain_res}); relying on shared Keychain")
+            continue
+
+        if cap_upper in existing_by_type:
             continue
         call(
             "POST",
@@ -143,7 +266,7 @@ def ensure_capabilities(bundle_id_record: str, required_capabilities: list[str])
         )
         print(f"bundleId {bundle_id_record}: enabled capability {cap_upper}")
         changed = True
-    return changed
+    return changed, app_group_bound
 
 
 def _decode_mobileprovision_plist(raw_bytes: bytes) -> dict:
@@ -163,6 +286,7 @@ def _profile_matches_requirements(
     identifier: str,
     expected_cert_sha1: str,
     required_capabilities: list[str],
+    require_bound_app_group: bool = True,
 ) -> bool:
     try:
         pl = _decode_mobileprovision_plist(raw_bytes)
@@ -178,8 +302,10 @@ def _profile_matches_requirements(
     req_upper = {c.strip().upper() for c in required_capabilities if c.strip()}
     if "PUSH_NOTIFICATIONS" in req_upper and "aps-environment" not in ent:
         return False
-    if "APP_GROUPS" in req_upper and "com.apple.security.application-groups" not in ent:
-        return False
+    if "APP_GROUPS" in req_upper and require_bound_app_group:
+        groups = ent.get("com.apple.security.application-groups") or []
+        if APP_GROUP_IDENTIFIER not in groups:
+            return False
     return True
 
 
@@ -210,7 +336,7 @@ def ensure_profile(
 ) -> None:
     req_caps = capabilities or []
     bid_record = ensure_bundle_record_id(identifier, bundle_name)
-    caps_changed = ensure_capabilities(bid_record, req_caps)
+    caps_changed, app_group_bound = ensure_capabilities(bid_record, req_caps)
     expected_sha1 = cert_sha1(cert_id)
 
     existing = get("/v1/profiles", **{"filter[name]": name})["data"]
@@ -219,7 +345,13 @@ def ensure_profile(
     reused_bytes: bytes | None = None
     if live and not caps_changed and not force_regenerate:
         candidate_bytes = base64.b64decode(live[0]["attributes"]["profileContent"])
-        if _profile_matches_requirements(candidate_bytes, identifier, expected_sha1, req_caps):
+        if _profile_matches_requirements(
+            candidate_bytes,
+            identifier,
+            expected_sha1,
+            req_caps,
+            require_bound_app_group=app_group_bound,
+        ):
             reused_bytes = candidate_bytes
 
     if reused_bytes is not None:

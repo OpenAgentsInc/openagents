@@ -134,7 +134,7 @@ export function renderPreviewTriggerBar<Msg>(
     )
 }
 
-// ---- #15069 Preview Runtime Error Capture & Send-to-Chat Helper ----
+// ---- GH-15069 Preview Runtime Error Capture & Send-to-Chat Helper ----
 
 export type PreviewRuntimeErrorKind =
   | "pageerror"

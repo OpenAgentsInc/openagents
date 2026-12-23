@@ -1,5 +1,5 @@
 /**
- * Live Subagent inspector sheet & editable Queued Follow-ups strip (`#15067`)
+ * Live Subagent inspector sheet & editable Queued Follow-ups strip (`GH-15067`)
  * for Psionic Code Mobile.
  *
  * - Structured child-task lifecycle state (`taskId`, `kind`, `role`, `status`,

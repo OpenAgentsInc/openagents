@@ -76,7 +76,9 @@ class MainActivity : AppCompatActivity() {
 
         val (entryUrl, deliveryMode) = resolveEntryUrl(intent)
         activeDeliveryMode = deliveryMode
-        val initialPairUri = extractPairUri(intent)
+        val initialDeepLink = extractDeepLinkUri(intent)
+        val initialSessionUri = initialDeepLink?.takeIf { MobileBridgeHost.isSessionDeepLinkUri(it) }
+        val initialPairUri = initialDeepLink?.takeUnless { MobileBridgeHost.isSessionDeepLinkUri(it) }
 
         val clearOta = BuildConfig.DEBUG && (
             intent?.getStringExtra(EXTRA_CLEAR_OTA_ON_BOOT) == "1" ||
@@ -128,6 +130,7 @@ class MainActivity : AppCompatActivity() {
             buildNumber = BuildConfig.VERSION_CODE.toString(),
             initialDelivery = deliveryMode,
             initialPairUri = initialPairUri,
+            initialSessionUri = initialSessionUri,
             otaSupervisor = otaSupervisor,
             onReloadWebUI = { reloadEmbeddedSlot() },
             pendingSharesDir = PendingShareQueueStore.defaultQueueDir(applicationContext)
@@ -289,7 +292,7 @@ class MainActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        extractPairUri(intent)?.let { uri ->
+        extractDeepLinkUri(intent)?.let { uri ->
             bridgeHost.forwardIncomingDeepLink(uri)
             installInitSnapshotScript(webView)
         }
@@ -500,8 +503,10 @@ class MainActivity : AppCompatActivity() {
         return "https://$APP_ASSETS_DOMAIN/index.html" to "embedded"
     }
 
-    private fun extractPairUri(intent: Intent?): String? {
+    private fun extractDeepLinkUri(intent: Intent?): String? {
         if (intent == null) return null
+        val sessionExtra = intent.getStringExtra(EXTRA_INITIAL_SESSION_URI)?.trim()
+        if (!sessionExtra.isNullOrEmpty()) return sessionExtra
         val extra = intent.getStringExtra(EXTRA_INITIAL_PAIR_URI)?.trim()
         if (!extra.isNullOrEmpty()) return extra
         if (Intent.ACTION_VIEW == intent.action) {
@@ -521,6 +526,7 @@ class MainActivity : AppCompatActivity() {
     companion object {
         const val APP_ASSETS_DOMAIN = "appassets.psionic.openagents.com"
         const val EXTRA_INITIAL_PAIR_URI = "PSIONIC_INITIAL_PAIR_URI"
+        const val EXTRA_INITIAL_SESSION_URI = "PSIONIC_INITIAL_SESSION_URI"
         const val EXTRA_CLEAR_KEYCHAIN_ON_BOOT = "PSIONIC_CLEAR_KEYCHAIN_ON_BOOT"
         const val EXTRA_CLEAR_OTA_ON_BOOT = "PSIONIC_CLEAR_OTA_ON_BOOT"
         const val EXTRA_DEV_HMR_URL = "PSIONIC_DEV_HMR_URL"

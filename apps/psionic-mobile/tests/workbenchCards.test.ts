@@ -88,6 +88,39 @@ describe("workbenchHelpers syntactic-safe streaming Markdown & diff/approval par
     expect(mendStreamingMarkdown("Unclosed `tick", false)).toBe("Unclosed `tick")
   })
 
+  it("handles CommonMark line-start tilde/backtick fences without corrupting closed fences or inline triple-backticks", () => {
+    // Challenger 05 Reproducer 1: closed ~~~python block containing **kwargs must NOT get trailing ** appended
+    const closedTildeKwargs = "~~~python\ndef run(**kwargs):\n~~~"
+    expect(mendStreamingMarkdown(closedTildeKwargs, true)).toBe(closedTildeKwargs)
+
+    // Challenger 05 Reproducer 2: nested ~~~markdown wrapping ```ts ... ``` then trailing **streaming prose
+    const nestedFenceWithTrailingBold = [
+      "~~~markdown",
+      "```ts",
+      "const x = 1",
+      "```",
+      "~~~",
+      "**streaming"
+    ].join("\n")
+    expect(mendStreamingMarkdown(nestedFenceWithTrailingBold, true)).toBe(
+      `${nestedFenceWithTrailingBold}**`
+    )
+    // While still inside the outer ~~~markdown fence after inner ``` closes, closes with ~~~ (not ```)
+    const openOuterTilde = ["~~~markdown", "```ts", "const x = 1", "```"].join("\n")
+    expect(mendStreamingMarkdown(openOuterTilde, true)).toBe(`${openOuterTilde}\n~~~`)
+
+    // Challenger 05 Reproducer 3: inline `const fence = "```"` inside an open fence does NOT close the fence early
+    const inlineTripleTickInsideFence = ['```ts', 'const fence = "```"', "const y = 2"].join("\n")
+    expect(mendStreamingMarkdown(inlineTripleTickInsideFence, true)).toBe(
+      `${inlineTripleTickInsideFence}\n\`\`\``
+    )
+    // And inline code span `const fence = "```"` in prose is not misread as an unclosed block fence
+    const inlineCodeSpanInProse = 'Use `const fence = "```"` and **bold'
+    expect(mendStreamingMarkdown(inlineCodeSpanInProse, true)).toBe(
+      'Use `const fence = "```"` and **bold**'
+    )
+  })
+
   it("builds valid unified diff patches with Myers word/line hunks", () => {
     const patch = engineFileDiffToUnifiedPatch({
       file: "src/App.ts",

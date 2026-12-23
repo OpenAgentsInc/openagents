@@ -286,6 +286,88 @@ export type ConfinedPathResult =
  * component escaping root, leaf symlink escaping root, or dangling symlink pointing
  * outside root. Returns `404` only for genuinely non-existent paths confined within root.
  */
+const MAX_SYMLINK_HOPS = 40
+
+export function tryDecodeUriSegment(raw: string): string | null {
+  try {
+    return decodeURIComponent(raw)
+  } catch {
+    return null
+  }
+}
+
+function verifyConfinedDanglingPath(
+  startPath: string,
+  realRoot: string,
+  maxSymlinkHops: number = MAX_SYMLINK_HOPS
+): { readonly status: 403 | 404; readonly message: string } {
+  let target = path.resolve(startPath)
+  let hops = 0
+
+  while (hops <= maxSymlinkHops) {
+    if (!isInsideOrEqual(target, realRoot)) {
+      return {
+        status: 403,
+        message: "Dangling symlink target escapes session workspace root"
+      }
+    }
+    const rel = path.relative(realRoot, target)
+    const parts = rel === "" ? [] : rel.split(path.sep)
+    let cur = realRoot
+    let expandedSymlink = false
+
+    for (let i = 0; i < parts.length; i += 1) {
+      const step = path.join(cur, parts[i]!)
+      let st: fs.Stats
+      try {
+        st = fs.lstatSync(step)
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException | undefined)?.code
+        if (code === "ENOENT" || code === "ENOTDIR") {
+          return { status: 404, message: "Symlink target does not exist" }
+        }
+        return { status: 403, message: "Unreadable path inside session workspace" }
+      }
+      if (st.isSymbolicLink()) {
+        hops += 1
+        if (hops > maxSymlinkHops) {
+          return {
+            status: 403,
+            message: "Symlink resolution exceeded maximum hop limit"
+          }
+        }
+        let rawLink: string
+        try {
+          rawLink = fs.readlinkSync(step)
+        } catch {
+          return {
+            status: 403,
+            message: "Unreadable symlink inside session workspace"
+          }
+        }
+        const resolvedStep = path.resolve(path.dirname(step), rawLink)
+        if (!isInsideOrEqual(resolvedStep, realRoot)) {
+          return {
+            status: 403,
+            message: "Dangling symlink target escapes session workspace root"
+          }
+        }
+        const remainder = parts.slice(i + 1)
+        target = remainder.length > 0 ? path.join(resolvedStep, ...remainder) : resolvedStep
+        expandedSymlink = true
+        break
+      }
+      cur = step
+    }
+
+    if (!expandedSymlink) {
+      return { status: 404, message: "Symlink target does not exist" }
+    }
+  }
+
+  return { status: 403, message: "Symlink resolution exceeded maximum hop limit" }
+}
+
 export function confineSessionWorkspacePath(
   rootDir: string,
   requestedPath: string
@@ -335,25 +417,13 @@ export function confineSessionWorkspacePath(
         }
         currentReal = resolvedSym
       } catch {
-        // Dangling symlink: inspect link target to distinguish outside escape (403) vs inside missing (404)
-        try {
-          const linkRaw = fs.readlinkSync(nextPath)
-          const linkLexical = path.resolve(path.dirname(nextPath), linkRaw)
-          if (!isInsideOrEqual(linkLexical, realRoot)) {
-            return {
-              ok: false,
-              status: 403,
-              message: "Dangling symlink target escapes session workspace root"
-            }
-          }
-        } catch {
-          return {
-            ok: false,
-            status: 403,
-            message: "Unreadable symlink inside session workspace"
-          }
+        // Dangling symlink: resolve up to 40 hops checking every intermediate target against realRoot
+        const verdict = verifyConfinedDanglingPath(nextPath, realRoot)
+        return {
+          ok: false,
+          status: verdict.status,
+          message: verdict.message
         }
-        return { ok: false, status: 404, message: "Symlink target does not exist" }
       }
     } else {
       currentReal = nextPath
@@ -896,7 +966,13 @@ export const handleAuthenticatedMobileWorkspaceRoutesEffect = (
     // 3. GET /api/session/:id/fs/list?path=...&recursive=true
     const fsListMatch = /^\/(?:api\/)?session\/([^/]+)\/fs\/list$/.exec(pathname)
     if (fsListMatch && req.method === "GET") {
-      const sessionId = decodeURIComponent(fsListMatch[1] ?? "")
+      const sessionId = tryDecodeUriSegment(fsListMatch[1] ?? "")
+      if (sessionId === null) {
+        return HttpServerResponse.jsonUnsafe(
+          { _tag: "InvalidRequestError", message: "Malformed percent-encoded session ID" },
+          { status: 400, headers: cors }
+        )
+      }
       const sessionOpt = yield* host.getSession(sessionId).pipe(Effect.option)
       if (sessionOpt._tag === "None") {
         return HttpServerResponse.jsonUnsafe(
@@ -981,7 +1057,13 @@ export const handleAuthenticatedMobileWorkspaceRoutesEffect = (
     // 4. GET /api/session/:id/fs/read?path=...&maxBytes=262144
     const fsReadMatch = /^\/(?:api\/)?session\/([^/]+)\/fs\/read$/.exec(pathname)
     if (fsReadMatch && req.method === "GET") {
-      const sessionId = decodeURIComponent(fsReadMatch[1] ?? "")
+      const sessionId = tryDecodeUriSegment(fsReadMatch[1] ?? "")
+      if (sessionId === null) {
+        return HttpServerResponse.jsonUnsafe(
+          { _tag: "InvalidRequestError", message: "Malformed percent-encoded session ID" },
+          { status: 400, headers: cors }
+        )
+      }
       const sessionOpt = yield* host.getSession(sessionId).pipe(Effect.option)
       if (sessionOpt._tag === "None") {
         return HttpServerResponse.jsonUnsafe(
@@ -1084,7 +1166,13 @@ export const handleAuthenticatedMobileWorkspaceRoutesEffect = (
     // 5. GET /api/session/:id/git/status
     const gitStatusMatch = /^\/(?:api\/)?session\/([^/]+)\/git\/status$/.exec(pathname)
     if (gitStatusMatch && req.method === "GET") {
-      const sessionId = decodeURIComponent(gitStatusMatch[1] ?? "")
+      const sessionId = tryDecodeUriSegment(gitStatusMatch[1] ?? "")
+      if (sessionId === null) {
+        return HttpServerResponse.jsonUnsafe(
+          { _tag: "InvalidRequestError", message: "Malformed percent-encoded session ID" },
+          { status: 400, headers: cors }
+        )
+      }
       const sessionOpt = yield* host.getSession(sessionId).pipe(Effect.option)
       if (sessionOpt._tag === "None") {
         return HttpServerResponse.jsonUnsafe(

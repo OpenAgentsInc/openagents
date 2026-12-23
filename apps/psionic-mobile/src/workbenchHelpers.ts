@@ -28,6 +28,8 @@ export interface ParsedQuestionItem {
 export const OTHER_OPTION_SENTINEL = "__other__" as const
 
 const FENCE_OPEN_RE = /^ {0,3}(`{3,}(?![^`\n]*`)|~{3,})/
+const FENCE_CLOSE_BACKTICK_RE = /^ {0,3}(`{3,})[ \t]*$/
+const FENCE_CLOSE_TILDE_RE = /^ {0,3}(~{3,})[ \t]*$/
 const INCOMPLETE_FENCE_TAIL_RE = /^[ \t]*(`{1,2}|~{1,2})[ \t]*$/
 const INCOMPLETE_BLOCK_MARKER_TAIL_RE = /^[ \t]*(?:#{1,6}|[-*+]|={1,3}|-{2,})[ \t]*$/
 const LIST_BULLET_LINE_RE = /^[ \t]*\*[ \t]/
@@ -184,6 +186,9 @@ export function mendStreamingMarkdown(raw: string, streaming: boolean): string {
   const normalized = raw.replace(/\r\n?/g, "\n")
   const lines = normalized.split("\n")
   let openFence: { readonly char: "`" | "~"; readonly length: number } | null = null
+  let lastClosedFenceEndOffset = 0
+  let lineStartOffset = 0
+  let effectiveLength = normalized.length
 
   for (let idx = 0; idx < lines.length; idx += 1) {
     const line = lines[idx]!
@@ -192,7 +197,8 @@ export function mendStreamingMarkdown(raw: string, streaming: boolean): string {
     if (openFence === null) {
       if (isLastLine) {
         if (INCOMPLETE_FENCE_TAIL_RE.test(line) || INCOMPLETE_BLOCK_MARKER_TAIL_RE.test(line)) {
-          return lines.slice(0, idx).join("\n")
+          effectiveLength = lineStartOffset > 0 ? lineStartOffset - 1 : 0
+          break
         }
       }
       const match = FENCE_OPEN_RE.exec(line)
@@ -204,31 +210,36 @@ export function mendStreamingMarkdown(raw: string, streaming: boolean): string {
         }
       }
     } else {
-      const trimmed = line.trim()
-      const match = FENCE_OPEN_RE.exec(line)
-      if (
-        match &&
-        match[1]![0] === openFence.char &&
-        match[1]!.length >= openFence.length &&
-        trimmed === match[1]!
-      ) {
+      const closeRe = openFence.char === "`" ? FENCE_CLOSE_BACKTICK_RE : FENCE_CLOSE_TILDE_RE
+      const closeMatch = closeRe.exec(line)
+      if (closeMatch && closeMatch[1]!.length >= openFence.length) {
         openFence = null
+        lastClosedFenceEndOffset = isLastLine
+          ? lineStartOffset + line.length
+          : lineStartOffset + line.length + 1
       }
     }
+
+    lineStartOffset += line.length + 1
   }
+
+  const effective =
+    effectiveLength < normalized.length ? normalized.slice(0, effectiveLength) : normalized
 
   if (openFence !== null) {
     const closer = openFence.char.repeat(openFence.length)
-    return normalized.endsWith("\n") ? `${normalized}${closer}` : `${normalized}\n${closer}`
+    return effective.endsWith("\n") ? `${effective}${closer}` : `${effective}\n${closer}`
   }
 
-  const lastBlankIdx = normalized.lastIndexOf("\n\n")
-  if (lastBlankIdx === -1) {
-    return mendTrailingInlineMarkdown(normalized)
+  const clampedFenceEnd = Math.min(lastClosedFenceEndOffset, effective.length)
+  const lastBlankIdx = effective.lastIndexOf("\n\n")
+  const tailStart = Math.max(clampedFenceEnd, lastBlankIdx !== -1 ? lastBlankIdx + 2 : 0)
+  if (tailStart === 0) {
+    return mendTrailingInlineMarkdown(effective)
   }
-  const head = normalized.slice(0, lastBlankIdx + 2)
-  const tail = normalized.slice(lastBlankIdx + 2)
-  return `${head}${mendTrailingInlineMarkdown(tail)}`
+  const head = effective.slice(0, tailStart)
+  const tail = effective.slice(tailStart)
+  return tail.length > 0 ? `${head}${mendTrailingInlineMarkdown(tail)}` : head
 }
 
 export function extractMobileFileDiffFromEvent(
@@ -730,7 +741,7 @@ export function copyCodeBlockFromClickTargetSync(target: EventTarget | null): bo
   }
 }
 
-// ---- #15069 Approval / Question / Plan Card Ergonomics ----
+// ---- GH-15069 Approval / Question / Plan Card Ergonomics ----
 
 export const DEFAULT_APPROVAL_ARGS_MAX_HEIGHT_PX = 180
 export const DEFAULT_APPROVAL_ARGS_MAX_CHARS = 1_200

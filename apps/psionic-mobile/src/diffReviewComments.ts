@@ -1,7 +1,7 @@
 /**
  * Multi-file tap-to-comment inline diff review state, deterministic prompt
  * serialization, Hide tests filter, `1 / M files` jump navigation, and
- * pure-token UI helpers for the mobile Changes drawer (#15060).
+ * pure-token UI helpers for the mobile Changes drawer (GH-15060).
  *
  * Zero hex literals (uses `--oa-*` tokens across `psionic`, `arcade`, `darklit`),
  * `Psionic Sans` chrome, `Psionic Mono` code/diff, `0` ALL-CAPS chrome labels,

@@ -19,7 +19,10 @@ import type { ApprovalRequestSnapshot, SessionLogEntry } from "../protocol/event
 import type { SessionSummaryInfo } from "../protocol/session.ts"
 import type { ExternalHarnessCatalog } from "./externalHarnessCatalog.ts"
 import { handleAuthenticatedMobileUploadRoutesEffect } from "./mobileAttachmentUpload.ts"
-import { handleAuthenticatedMobileWorkspaceRoutesEffect } from "./mobileWorkspaceRoutes.ts"
+import {
+  handleAuthenticatedMobileWorkspaceRoutesEffect,
+  tryDecodeUriSegment
+} from "./mobileWorkspaceRoutes.ts"
 import { SessionHost } from "./sessionHost.ts"
 import type { SessionHostShape } from "./sessionTypes.ts"
 
@@ -603,7 +606,13 @@ export const handleAuthenticatedMobileWorkbenchRoutesEffect = (
 
     const diffMatch = /^\/(?:api\/)?session\/([^/]+)\/diff$/.exec(pathname)
     if (diffMatch && req.method === "GET") {
-      const sessionId = decodeURIComponent(diffMatch[1]!)
+      const sessionId = tryDecodeUriSegment(diffMatch[1]!)
+      if (sessionId === null) {
+        return HttpServerResponse.jsonUnsafe(
+          { _tag: "InvalidRequestError", message: "Malformed percent-encoded session ID" },
+          { status: 400, headers: cors }
+        )
+      }
       const rawScope = urlObj.searchParams.get("scope")?.trim() || "all"
       if (rawScope !== "all" && rawScope !== "uncommitted" && rawScope !== "turn") {
         return HttpServerResponse.jsonUnsafe(

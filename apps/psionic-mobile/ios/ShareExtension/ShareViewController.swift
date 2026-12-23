@@ -1,6 +1,19 @@
 import Foundation
+import Security
 import UIKit
 import UniformTypeIdentifiers
+
+private final class ShareNoRedirectSessionDelegate: NSObject, URLSessionTaskDelegate {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
+    }
+}
 
 @MainActor
 final class ShareViewController: UIViewController {
@@ -268,7 +281,20 @@ final class ShareViewController: UIViewController {
     private func refreshRecentSessionsForSelectedHost() async {
         guard selectedHostIndex < pairedHosts.count else { return }
         let host = pairedHosts[selectedHostIndex]
-        guard let base = host.candidateUrls.first?.url,
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 2.0
+        cfg.timeoutIntervalForResource = 2.5
+        let session = URLSession(configuration: cfg, delegate: ShareNoRedirectSessionDelegate(), delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+
+        var verifiedBase: String?
+        for cand in host.candidateUrls {
+            if let okBase = await Self.verifyCandidateHostProof(session: session, host: host, candidate: cand) {
+                verifiedBase = okBase
+                break
+            }
+        }
+        guard let base = verifiedBase,
               let url = URL(string: "\(base)/api/session")
         else { return }
 
@@ -278,7 +304,7 @@ final class ShareViewController: UIViewController {
         req.setValue("Bearer \(host.sessionToken)", forHTTPHeaderField: "Authorization")
         req.setValue("application/json", forHTTPHeaderField: "Accept")
 
-        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+        guard let (data, resp) = try? await session.data(for: req),
               let http = resp as? HTTPURLResponse,
               http.statusCode == 200,
               let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
@@ -311,6 +337,144 @@ final class ShareViewController: UIViewController {
         }
     }
 
+    private nonisolated static let ed25519SpkiPrefix: [UInt8] = [
+        0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00
+    ]
+
+    private nonisolated static func decodeBase64Url(_ input: String) -> Data? {
+        var b64 = input
+            .replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+        let rem = b64.count % 4
+        if rem > 0 {
+            b64 += String(repeating: "=", count: 4 - rem)
+        }
+        return Data(base64Encoded: b64)
+    }
+
+    private nonisolated static func extractEd25519Raw32(_ spkiOrRawB64Url: String) -> [UInt8]? {
+        guard let data = decodeBase64Url(spkiOrRawB64Url) else { return nil }
+        let bytes = [UInt8](data)
+        if bytes.count == 44 && Array(bytes.prefix(12)) == ed25519SpkiPrefix {
+            return Array(bytes[12..<44])
+        }
+        if bytes.count == 32 {
+            return bytes
+        }
+        return nil
+    }
+
+    private nonisolated static func mintChallengeNonce() -> String {
+        var bytes = [UInt8](repeating: 0, count: 18)
+        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        return Data(bytes).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+
+    nonisolated static func verifyHostProofHeader(
+        routeKind: String,
+        pinnedHostKey: String?,
+        expectedServerId: String,
+        actualServerId: String,
+        expectedChallenge: String,
+        hostProofHeader: String?,
+        nowUnixSec: Int64 = Int64(Date().timeIntervalSince1970)
+    ) -> Bool {
+        let routeIsRemote = (routeKind == "blind_tunnel" || routeKind == "custom")
+        let serverMatches = !expectedServerId.isEmpty && actualServerId == expectedServerId
+        let trimmedPinned = pinnedHostKey?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let hasPinnedKey = !trimmedPinned.isEmpty
+        if !routeIsRemote && !hasPinnedKey {
+            return pmc_bridge_verify_host_proof(false, false, nil, 0, nil, 0, nil, 0, serverMatches, 0)
+        }
+        let pkBytes = hasPinnedKey ? (extractEd25519Raw32(trimmedPinned) ?? []) : []
+        let rawProof = hostProofHeader?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let parts = rawProof.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 3,
+              let tsSec = Int64(parts[0]),
+              parts[1] == expectedChallenge,
+              let sigData = decodeBase64Url(parts[2])
+        else {
+            return pkBytes.withUnsafeBufferPointer { pkPtr in
+                pmc_bridge_verify_host_proof(
+                    routeIsRemote,
+                    hasPinnedKey,
+                    pkPtr.baseAddress,
+                    Int64(pkBytes.count),
+                    nil,
+                    0,
+                    nil,
+                    0,
+                    serverMatches,
+                    0
+                )
+            }
+        }
+        let proofAgeSec = nowUnixSec - tsSec
+        let msgBytes = [UInt8]("psionic-host-proof-v1:\(actualServerId):\(tsSec):\(expectedChallenge)".utf8)
+        let sigBytes = [UInt8](sigData)
+        return pkBytes.withUnsafeBufferPointer { pkPtr in
+            msgBytes.withUnsafeBufferPointer { msgPtr in
+                sigBytes.withUnsafeBufferPointer { sigPtr in
+                    pmc_bridge_verify_host_proof(
+                        routeIsRemote,
+                        hasPinnedKey,
+                        pkPtr.baseAddress,
+                        Int64(pkBytes.count),
+                        msgPtr.baseAddress,
+                        Int64(msgBytes.count),
+                        sigPtr.baseAddress,
+                        Int64(sigBytes.count),
+                        serverMatches,
+                        proofAgeSec
+                    )
+                }
+            }
+        }
+    }
+
+    private nonisolated static func verifyCandidateHostProof(
+        session: URLSession,
+        host: StoredPairedHost,
+        candidate: CandidateUrlRecord
+    ) async -> String? {
+        let base = candidate.url.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard base.withCString({ pmc_bridge_admit_candidate_url($0) }),
+              let healthUrl = URL(string: "\(base)/api/health")
+        else {
+            return nil
+        }
+        let challenge = mintChallengeNonce()
+        var healthReq = URLRequest(url: healthUrl)
+        healthReq.httpMethod = "GET"
+        healthReq.timeoutInterval = 2.0
+        healthReq.setValue("application/json", forHTTPHeaderField: "Accept")
+        healthReq.setValue(challenge, forHTTPHeaderField: "X-Psionic-Challenge")
+        // Deliberately NO Authorization bearer header on pre-auth host-proof probe!
+        guard let (hData, hResp) = try? await session.data(for: healthReq),
+              let hHttp = hResp as? HTTPURLResponse,
+              hHttp.statusCode == 200,
+              let hJson = (try? JSONSerialization.jsonObject(with: hData)) as? [String: Any],
+              let actualServerId = hJson["id"] as? String
+        else {
+            return nil
+        }
+        let proofHeader = hHttp.value(forHTTPHeaderField: "X-Psionic-Host-Proof")
+        guard verifyHostProofHeader(
+            routeKind: candidate.kind,
+            pinnedHostKey: host.pinnedHostKey,
+            expectedServerId: host.hostId,
+            actualServerId: actualServerId,
+            expectedChallenge: challenge,
+            hostProofHeader: proofHeader
+        ) else {
+            return nil
+        }
+        return base
+    }
+
     private nonisolated static func deliverShareOnline(
         host: StoredPairedHost,
         share: PendingShareRecord
@@ -318,11 +482,17 @@ final class ShareViewController: UIViewController {
         let cfg = URLSessionConfiguration.ephemeral
         cfg.timeoutIntervalForRequest = 3.2
         cfg.timeoutIntervalForResource = 3.5
-        let session = URLSession(configuration: cfg)
+        let session = URLSession(configuration: cfg, delegate: ShareNoRedirectSessionDelegate(), delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
 
         for cand in host.candidateUrls {
-            let base = cand.url.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            guard let base = await verifyCandidateHostProof(
+                session: session,
+                host: host,
+                candidate: cand
+            ) else {
+                continue
+            }
             if share.isNewSession {
                 guard let createUrl = URL(string: "\(base)/api/session") else { continue }
                 var createReq = URLRequest(url: createUrl)

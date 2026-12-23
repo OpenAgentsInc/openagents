@@ -680,4 +680,48 @@ final class PsionicMobileCoreTests: XCTestCase {
         XCTAssertEqual(MitmMockProtocol.bearerCount, 0)
         vault.clearAll()
     }
+
+    @MainActor
+    func testSessionDeepLinkRoutingAndSharedKeychainPendingShareFallback() throws {
+        // 1. psioniccode://session deep links route to pendingSessionUri (never pendingPairUri)
+        XCTAssertTrue(MobileBridgeHost.isSessionDeepLinkUri("psioniccode://session?hostId=srv_1&sessionId=ses_42"))
+        XCTAssertTrue(MobileBridgeHost.isSessionDeepLinkUri("openagents://session?sessionID=ses_99"))
+        XCTAssertFalse(MobileBridgeHost.isSessionDeepLinkUri("psioniccode://pair?c=abc&u=http://127.0.0.1:49375"))
+
+        let host = MobileBridgeHost()
+        host.forwardIncomingDeepLink("psioniccode://session?hostId=srv_1&sessionId=ses_42")
+        XCTAssertEqual(host.pendingSessionUri, "psioniccode://session?hostId=srv_1&sessionId=ses_42")
+        XCTAssertNil(host.pendingPairUri)
+
+        let snap = MobileBridgeHost.makeInitSnapshot(
+            delivery: "embedded",
+            pendingPairUri: host.pendingPairUri,
+            pendingSessionUri: host.pendingSessionUri
+        )
+        XCTAssertEqual(
+            snap["pendingSessionUri"] as? String,
+            "psioniccode://session?hostId=srv_1&sessionId=ses_42"
+        )
+        XCTAssertNil(snap["pendingPairUri"])
+
+        // 2. Shared Keychain pending-share queue round-trips cleanly even if App Group container is absent
+        _ = KeychainHostVault.shared.drainPendingShares()
+        let share = PendingShareRecord(
+            shareId: "shr_kc_fallback_1",
+            hostId: "srv_1",
+            sessionId: "ses_42",
+            clientMessageId: "msg_kc_1",
+            isNewSession: false,
+            sessionTitle: nil,
+            prompt: "Fallback share via shared keychain",
+            attachments: [],
+            createdAtMs: 1_700_000_000_000
+        )
+        KeychainHostVault.shared.appendPendingShare(share)
+        let drained = KeychainHostVault.shared.drainPendingShares()
+        XCTAssertEqual(drained.count, 1)
+        XCTAssertEqual(drained.first?.shareId, "shr_kc_fallback_1")
+        XCTAssertEqual(drained.first?.prompt, "Fallback share via shared keychain")
+        XCTAssertTrue(KeychainHostVault.shared.drainPendingShares().isEmpty)
+    }
 }

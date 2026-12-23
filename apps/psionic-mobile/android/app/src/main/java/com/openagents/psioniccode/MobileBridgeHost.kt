@@ -41,6 +41,7 @@ class MobileBridgeHost(
     private val buildNumber: String = "2",
     initialDelivery: String = "embedded",
     initialPairUri: String? = null,
+    initialSessionUri: String? = null,
     val otaSupervisor: OtaSupervisor? = null,
     private val onReloadWebUI: (() -> Unit)? = null,
     private val pendingSharesDir: java.io.File? = null,
@@ -57,7 +58,12 @@ class MobileBridgeHost(
         private set
 
     @Volatile
-    var pendingPairUri: String? = initialPairUri?.trim()?.takeIf { it.isNotEmpty() }
+    var pendingPairUri: String? = initialPairUri?.trim()?.takeIf { it.isNotEmpty() && !isSessionDeepLinkUri(it) }
+
+    @Volatile
+    var pendingSessionUri: String? =
+        initialSessionUri?.trim()?.takeIf { it.isNotEmpty() }
+            ?: initialPairUri?.trim()?.takeIf { it.isNotEmpty() && isSessionDeepLinkUri(it) }
 
     @Volatile
     private var pendingOAuthCallId: String? = null
@@ -119,6 +125,11 @@ class MobileBridgeHost(
             }
             return
         }
+        if (isSessionDeepLinkUri(trimmed)) {
+            pendingSessionUri = trimmed
+            emitWindowEvent("__psionicMobileOpenSessionUri", JSONObject().put("uri", trimmed))
+            return
+        }
         pendingPairUri = trimmed
         emitWindowEvent("__psionicMobileOpenPairUri", JSONObject().put("uri", trimmed))
     }
@@ -129,7 +140,8 @@ class MobileBridgeHost(
 
     fun makeInitSnapshot(
         delivery: String = deliveryMode,
-        overridePendingPairUri: String? = pendingPairUri
+        overridePendingPairUri: String? = pendingPairUri,
+        overridePendingSessionUri: String? = pendingSessionUri
     ): JSONObject {
         val snap = JSONObject()
             .put("schema", PmcNativeBridge.schemaId())
@@ -138,7 +150,13 @@ class MobileBridgeHost(
             .put("buildNumber", buildNumber)
             .put("delivery", delivery)
             .put("initialSeq", 1)
-        val effectivePending = overridePendingPairUri?.trim()?.takeIf { it.isNotEmpty() }
+        val rawPair = overridePendingPairUri?.trim()?.takeIf { it.isNotEmpty() }
+        val effectiveSession = overridePendingSessionUri?.trim()?.takeIf { it.isNotEmpty() }
+            ?: rawPair?.takeIf { isSessionDeepLinkUri(it) }
+        if (effectiveSession != null) {
+            snap.put("pendingSessionUri", effectiveSession)
+        }
+        val effectivePending = rawPair?.takeIf { !isSessionDeepLinkUri(it) }
         if (effectivePending != null) {
             snap.put("pendingPairUri", effectivePending)
         }
@@ -170,6 +188,7 @@ class MobileBridgeHost(
             "boot.getInitSnapshot" -> {
                 val snap = makeInitSnapshot()
                 pendingPairUri = null
+                pendingSessionUri = null
                 sendReply(id = callId, ok = true, result = snap, error = null)
             }
 
@@ -985,6 +1004,17 @@ class MobileBridgeHost(
 
     companion object {
         const val CHANNEL_NAME = "psionicMobileAndroid"
+
+        fun isSessionDeepLinkUri(raw: String): Boolean {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return false
+            val parsed = runCatching { URI(trimmed) }.getOrNull() ?: return false
+            val scheme = (parsed.scheme ?: "").lowercase()
+            if (scheme != "psioniccode" && scheme != "openagents") return false
+            val host = (parsed.host ?: "").lowercase()
+            val pathHead = (parsed.path ?: "").trim('/').split('/').firstOrNull()?.lowercase().orEmpty()
+            return host == "session" || (host.isEmpty() && pathHead == "session")
+        }
 
         private fun decodeBase64Url(raw: String): ByteArray? {
             if (raw.isEmpty()) return null

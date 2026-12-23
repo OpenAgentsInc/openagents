@@ -1055,4 +1055,38 @@ class PsionicMobileAndroidTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun sessionDeepLinkRoutesToPendingSessionUriAndWindowEvent() {
+        assertTrue(MobileBridgeHost.isSessionDeepLinkUri("psioniccode://session?hostId=srv_1&sessionId=ses_9"))
+        assertTrue(MobileBridgeHost.isSessionDeepLinkUri("openagents://session?sessionID=ses_10"))
+        assertFalse(MobileBridgeHost.isSessionDeepLinkUri("psioniccode://pair?c=abc&u=http://127.0.0.1:49375"))
+
+        val tmpDir = Files.createTempDirectory("pm-session-dl-test").toFile()
+        try {
+            val secretKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+            val vault = AesGcmFileVault(java.io.File(tmpDir, "vault.enc")) { secretKey }
+            val evaluatedScripts = mutableListOf<String>()
+            val bridge = MobileBridgeHost(
+                serverLink = ServerLinkManager(vault = vault, context = null),
+                initialPairUri = "psioniccode://session?hostId=srv_boot&sessionId=ses_boot",
+                customJsEvaluator = { script -> evaluatedScripts.add(script) }
+            )
+            assertNull(bridge.pendingPairUri)
+            assertEquals("psioniccode://session?hostId=srv_boot&sessionId=ses_boot", bridge.pendingSessionUri)
+
+            val initSnap = bridge.makeInitSnapshot()
+            assertEquals(
+                "psioniccode://session?hostId=srv_boot&sessionId=ses_boot",
+                initSnap.optString("pendingSessionUri")
+            )
+            assertFalse(initSnap.has("pendingPairUri"))
+
+            bridge.forwardIncomingDeepLink("psioniccode://session?hostId=srv_live&sessionId=ses_live")
+            assertTrue(evaluatedScripts.any { it.contains("__psionicMobileOpenSessionUri") && it.contains("ses_live") })
+            assertFalse(evaluatedScripts.any { it.contains("__psionicMobileOpenPairUri") })
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
 }
