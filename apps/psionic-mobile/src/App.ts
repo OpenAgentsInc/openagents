@@ -337,6 +337,8 @@ export const MobileModel = Schema.Struct({
   activeLastSeq: Schema.Number,
   activeStreamId: Schema.optional(Schema.String),
   transcriptItems: Schema.Array(Schema.Unknown),
+  transcriptVisibleLimit: Schema.optional(Schema.Number),
+  copiedAssistantId: Schema.optional(Schema.String),
   activeApprovals: Schema.Array(Schema.Unknown),
   followingTail: Schema.Boolean,
   composerCollapsed: Schema.optional(Schema.Boolean),
@@ -746,6 +748,10 @@ export const MobileMsg = UiSchema.TaggedEnum({
   DeleteDiffReviewCommentRequested: { commentId: Schema.String },
   ToggleDiffHideTests: {},
   StepDiffFileJump: { delta: Schema.Number },
+  SelectDiffFileJump: { index: Schema.Number },
+  LoadEarlierTranscriptRequested: {},
+  CopyAssistantMessageRequested: { itemId: Schema.String, text: Schema.String },
+  ClearCopiedAssistantBadge: { itemId: Schema.String },
   SendDiffReviewRequested: {},
   // GH-15061 Tool batching & 2-row composer
   ToggleToolBatch: { batchId: Schema.String },
@@ -3341,6 +3347,71 @@ const SettleApprovalCommand = Command.make(
     )
 )
 
+const DEFAULT_TRANSCRIPT_VISIBLE_LIMIT = 60
+
+const PreserveEarlierScrollCommand = Command.make(
+  "psionic-mobile/PreserveEarlierScroll",
+  {
+    args: Schema.Struct({ prevScrollHeight: Schema.Number, prevScrollTop: Schema.Number }),
+    mode: "switch"
+  },
+  ({ prevScrollHeight, prevScrollTop }) =>
+    Effect.sync(() => {
+      if (typeof document !== "undefined" && typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(() => {
+          const el = document.getElementById("pm-thread-scroll")
+          if (!el) return
+          const delta = el.scrollHeight - prevScrollHeight
+          if (delta > 0) {
+            scrollTracker.holdProgrammaticScroll()
+            el.scrollTop = prevScrollTop + delta
+          }
+        })
+      }
+      return MobileMsg.OutboxUpdated()
+    })
+)
+
+const CopyAssistantMessageCommand = Command.make(
+  "psionic-mobile/CopyAssistantMessage",
+  {
+    args: Schema.Struct({ itemId: Schema.String, text: Schema.String }),
+    mode: "switch"
+  },
+  ({ itemId, text }) =>
+    Effect.tryPromise(async () => {
+      let copied = false
+      if (
+        typeof navigator !== "undefined" &&
+        typeof navigator.clipboard?.writeText === "function"
+      ) {
+        try {
+          await navigator.clipboard.writeText(text)
+          copied = true
+        } catch {
+          copied = false
+        }
+      }
+      if (!copied && typeof document !== "undefined" && document.body) {
+        try {
+          const ta = document.createElement("textarea")
+          ta.value = text
+          ta.setAttribute("readonly", "")
+          ta.style.position = "fixed"
+          ta.style.opacity = "0"
+          document.body.appendChild(ta)
+          ta.select()
+          document.execCommand("copy")
+          document.body.removeChild(ta)
+        } catch {
+          // Best-effort clipboard fallback
+        }
+      }
+      await new Promise((r) => setTimeout(r, 1_500))
+      return MobileMsg.ClearCopiedAssistantBadge({ itemId })
+    }).pipe(Effect.catch(() => Effect.succeed(MobileMsg.ClearCopiedAssistantBadge({ itemId }))))
+)
+
 const ScrollThreadBottomCommand = Command.make(
   "psionic-mobile/ScrollThreadBottom",
   { mode: "switch" },
@@ -5472,6 +5543,8 @@ export const PsionicMobileApp = Html.component({
         activeLastSeq: lastSeq,
         activeStreamId: streamId,
         transcriptItems: items,
+        transcriptVisibleLimit: DEFAULT_TRANSCRIPT_VISIBLE_LIMIT,
+        copiedAssistantId: undefined,
         activeApprovals: approvals,
         diffDrawerOpen: false,
         diffDrawerLoading: false,
@@ -5549,6 +5622,8 @@ export const PsionicMobileApp = Html.component({
         activeStatus: "idle",
         activeStreamId: streamId,
         transcriptItems: items,
+        transcriptVisibleLimit: DEFAULT_TRANSCRIPT_VISIBLE_LIMIT,
+        copiedAssistantId: undefined,
         activeApprovals: [],
         diffDrawerOpen: false,
         diffDrawerLoading: false,
@@ -6665,6 +6740,8 @@ export const PsionicMobileApp = Html.component({
         activeStreamId: undefined,
         activeModel: sessionModel,
         transcriptItems: items,
+        transcriptVisibleLimit: DEFAULT_TRANSCRIPT_VISIBLE_LIMIT,
+        copiedAssistantId: undefined,
         activeApprovals: [],
         sessionDiffs: [],
         draftAttachments: [],
@@ -6730,6 +6807,8 @@ export const PsionicMobileApp = Html.component({
         activeStreamId: undefined,
         activeModel: sessionModel,
         transcriptItems: items,
+        transcriptVisibleLimit: DEFAULT_TRANSCRIPT_VISIBLE_LIMIT,
+        copiedAssistantId: undefined,
         activeApprovals: [],
         sessionDiffs: [],
         draftAttachments: [],
@@ -6874,6 +6953,40 @@ export const PsionicMobileApp = Html.component({
         )
       })
     },
+    SelectDiffFileJump: ($, { index }) => {
+      const fallback = collectLocalFallbackDiffs(
+        $.model.transcriptItems as ReadonlyArray<TranscriptItemView>,
+        $.model.activeApprovals as ReadonlyArray<LiveApprovalView>
+      )
+      const rawDiffs = $.model.sessionDiffs as ReadonlyArray<MobileFileDiff>
+      const effectiveDiffs = rawDiffs.length > 0 ? rawDiffs : fallback
+      const visible = filterDiffFilesByTests(effectiveDiffs, $.model.diffHideTests ?? false)
+      const clamped = visible.length > 0 ? Math.max(0, Math.min(index, visible.length - 1)) : 0
+      return $.set({
+        ...$.model,
+        diffFileJumpIndex: clamped
+      })
+    },
+    LoadEarlierTranscriptRequested: ($) => {
+      const el =
+        typeof document !== "undefined" ? document.getElementById("pm-thread-scroll") : null
+      const prevScrollHeight = el?.scrollHeight ?? 0
+      const prevScrollTop = el?.scrollTop ?? 0
+      const currentLimit = $.model.transcriptVisibleLimit ?? DEFAULT_TRANSCRIPT_VISIBLE_LIMIT
+      return $.set({
+        ...$.model,
+        transcriptVisibleLimit: currentLimit + 80
+      }).run(PreserveEarlierScrollCommand.make({ prevScrollHeight, prevScrollTop }))
+    },
+    CopyAssistantMessageRequested: ($, { itemId, text }) =>
+      $.set({
+        ...$.model,
+        copiedAssistantId: itemId
+      }).run(CopyAssistantMessageCommand.make({ itemId, text })),
+    ClearCopiedAssistantBadge: ($, { itemId }) =>
+      $.model.copiedAssistantId === itemId
+        ? $.set({ ...$.model, copiedAssistantId: undefined })
+        : $.set($.model),
     SendDiffReviewRequested: ($) => {
       const cur = ($.model.diffReview as DiffReviewDraftState | undefined) ?? createDiffReviewDraftState()
       const serialized = serializeDiffReviewForPrompt(cur.comments)
@@ -8893,6 +9006,38 @@ export const PsionicMobileApp = Html.component({
             onNextFile: MobileMsg.StepDiffFileJump({ delta: 1 }),
             onSendReview: MobileMsg.SendDiffReviewRequested()
           }),
+          visibleDrawerDiffs.length > 1
+            ? h.div
+                .class("pm-diff-file-strip")
+                .attrs({ role: "tablist", "aria-label": "Changed files" })
+                .children(
+                  ...visibleDrawerDiffs.map((df, idx) => {
+                    const base = df.file.split("/").filter(Boolean).pop() ?? df.file
+                    const isSelected = idx === diffJumpIndex
+                    return h.button
+                      .key(`df-pill-${idx}-${df.file}`)
+                      .class(
+                        isSelected
+                          ? "pm-diff-file-pill pm-diff-file-pill-active"
+                          : "pm-diff-file-pill"
+                      )
+                      .attrs({
+                        type: "button",
+                        role: "tab",
+                        "aria-selected": isSelected ? "true" : "false",
+                        "data-testid": `diff-file-pill-${idx}`
+                      })
+                      .on("click", MobileMsg.SelectDiffFileJump({ index: idx }))
+                      .children(
+                        h.span.class("pm-diff-file-pill-name").children(base),
+                        h.span.class("pm-diff-file-pill-stats").children(
+                          h.span.class("pm-tool-diff-add").children(`+${df.additions}`),
+                          h.span.class("pm-tool-diff-del").children(`-${df.deletions}`)
+                        )
+                      )
+                  })
+                )
+            : null,
           renderDiffReviewChips(h, {
             comments: diffReview.comments,
             onRemove: (commentId) => MobileMsg.DeleteDiffReviewCommentRequested({ commentId }),
@@ -9338,6 +9483,90 @@ export const PsionicMobileApp = Html.component({
                     (model.toolBatchExpand as Record<string, boolean> | undefined) ?? {}
                   )
                 )
+                const renderToolCategoryGlyph = (
+                  primary: string,
+                  status: TranscriptItemView["toolStatus"]
+                ) => {
+                  if (status === "running" || status === "error") {
+                    return RingGlyph(h, {
+                      state: status === "running" ? "working" : "semantic",
+                      tone: status === "error" ? "alert" : "ok",
+                      size: 10,
+                      decorative: true
+                    })
+                  }
+                  const p = primary.toLowerCase()
+                  const svgAttrs = {
+                    width: "13",
+                    height: "13",
+                    viewBox: "0 0 24 24",
+                    fill: "none",
+                    stroke: "currentColor",
+                    "stroke-width": "1.9",
+                    "stroke-linecap": "round",
+                    "stroke-linejoin": "round",
+                    "aria-hidden": "true"
+                  } as const
+                  if (p === "edit" || p === "write") {
+                    return h.span.class("pm-tool-cat-icon pm-tool-cat-edit").children(
+                      h.svg
+                        .attrs(svgAttrs)
+                        .children(
+                          h.path.attrs({ d: "M12 20h9" }),
+                          h.path.attrs({ d: "M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" })
+                        )
+                    )
+                  }
+                  if (p === "run") {
+                    return h.span.class("pm-tool-cat-icon pm-tool-cat-run").children(
+                      h.svg
+                        .attrs(svgAttrs)
+                        .children(
+                          h.path.attrs({ d: "M4 17l6-6-6-6" }),
+                          h.path.attrs({ d: "M12 19h8" })
+                        )
+                    )
+                  }
+                  if (p === "read" || p === "glob" || p === "find") {
+                    return h.span.class("pm-tool-cat-icon").children(
+                      h.svg
+                        .attrs(svgAttrs)
+                        .children(
+                          h.path.attrs({
+                            d: "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"
+                          }),
+                          h.path.attrs({ d: "M14 2v6h6" })
+                        )
+                    )
+                  }
+                  if (p === "grep" || p === "search" || p === "websearch") {
+                    return h.span.class("pm-tool-cat-icon").children(
+                      h.svg
+                        .attrs(svgAttrs)
+                        .children(
+                          h.circle.attrs({ cx: "11", cy: "11", r: "7" }),
+                          h.path.attrs({ d: "m21 21-4.3-4.3" })
+                        )
+                    )
+                  }
+                  if (p === "webfetch") {
+                    return h.span.class("pm-tool-cat-icon").children(
+                      h.svg
+                        .attrs(svgAttrs)
+                        .children(
+                          h.circle.attrs({ cx: "12", cy: "12", r: "9" }),
+                          h.path.attrs({ d: "M3 12h18" }),
+                          h.path.attrs({ d: "M12 3a13 13 0 0 1 0 18 13 13 0 0 1 0-18" })
+                        )
+                    )
+                  }
+                  return RingGlyph(h, {
+                    state: "semantic",
+                    tone: "ok",
+                    size: 10,
+                    decorative: true
+                  })
+                }
                 const renderToolItem = (item: TranscriptItemView) => {
                   const summary = summarizeToolItem({
                     toolName: item.toolName,
@@ -9383,12 +9612,7 @@ export const PsionicMobileApp = Html.component({
                                 MobileMsg.ToggleToolBatch({ batchId: expandKey })
                               )
                               .children(
-                                RingGlyph(h, {
-                                  state: item.toolStatus === "running" ? "working" : "semantic",
-                                  tone: item.toolStatus === "error" ? "alert" : "ok",
-                                  size: 10,
-                                  decorative: true
-                                }),
+                                renderToolCategoryGlyph(summary.primary, item.toolStatus),
                                 h.span.class("pm-tool-verb").children(summary.primary),
                                 summary.description
                                   ? h.span.class("pm-tool-desc").children(summary.description)
@@ -9411,12 +9635,7 @@ export const PsionicMobileApp = Html.component({
                                   .children(isExpanded ? "▾" : "▸")
                               )
                           : h.div.class("pm-tool-head-main").children(
-                              RingGlyph(h, {
-                                state: item.toolStatus === "running" ? "working" : "semantic",
-                                tone: item.toolStatus === "error" ? "alert" : "ok",
-                                size: 10,
-                                decorative: true
-                              }),
+                              renderToolCategoryGlyph(summary.primary, item.toolStatus),
                               h.span.class("pm-tool-verb").children(summary.primary),
                               summary.description
                                 ? h.span.class("pm-tool-desc").children(summary.description)
@@ -9532,7 +9751,32 @@ export const PsionicMobileApp = Html.component({
                   runTools = []
                 }
 
-                for (const item of transcriptItems) {
+                const visibleLimit =
+                  model.transcriptVisibleLimit ?? DEFAULT_TRANSCRIPT_VISIBLE_LIMIT
+                const hiddenEarlierCount = Math.max(0, transcriptItems.length - visibleLimit)
+                const visibleTranscriptItems =
+                  hiddenEarlierCount > 0
+                    ? transcriptItems.slice(hiddenEarlierCount)
+                    : transcriptItems
+                if (hiddenEarlierCount > 0) {
+                  rendered.push(
+                    h.div
+                      .key("load-earlier-wrap")
+                      .class("pm-load-earlier-wrap")
+                      .children(
+                        h.button
+                          .class("pm-load-earlier-btn")
+                          .attrs({
+                            type: "button",
+                            "data-testid": "load-earlier-transcript-btn"
+                          })
+                          .on("click", MobileMsg.LoadEarlierTranscriptRequested())
+                          .children(`Show earlier · ${hiddenEarlierCount} steps`)
+                      ) as unknown as ReturnType<typeof renderToolItem>
+                  )
+                }
+
+                for (const item of visibleTranscriptItems) {
                   if (item.kind === "tool") {
                     runTools.push({
                       id: item.id,
@@ -9652,6 +9896,25 @@ export const PsionicMobileApp = Html.component({
                           copyLabel: "Copy",
                           copiedLabel: "Copied"
                         }),
+                        item.streaming !== true && item.text.trim().length > 0
+                          ? h.div.class("pm-turn-actions").children(
+                              h.button
+                                .class("pm-turn-copy-btn")
+                                .attrs({
+                                  type: "button",
+                                  "aria-label": "Copy reply",
+                                  "data-testid": `copy-assistant-btn-${item.id}`
+                                })
+                                .on(
+                                  "click",
+                                  MobileMsg.CopyAssistantMessageRequested({
+                                    itemId: item.id,
+                                    text: item.text
+                                  })
+                                )
+                                .children(model.copiedAssistantId === item.id ? "Copied" : "Copy")
+                            )
+                          : null,
                         model.activeSelectionKind === "live" &&
                           model.activeHostId &&
                           model.activeSessionId
@@ -9742,7 +10005,18 @@ export const PsionicMobileApp = Html.component({
                         })
                         .on("click", MobileMsg.ExpandComposerRequested())
                         .children("+")
-                    : null
+                    : model.composerForceExpanded === true && !model.followingTail
+                      ? h.button
+                          .key("collapse-composer-btn")
+                          .class("pm-mini-pill")
+                          .attrs({
+                            type: "button",
+                            "data-testid": "collapse-composer-btn",
+                            "aria-label": "Hide message input"
+                          })
+                          .on("click", MobileMsg.CollapseComposerRequested())
+                          .children("⌄")
+                      : null
                 )
             : null,
           h.div

@@ -568,6 +568,125 @@ html[data-kb-open="true"] .pm-thread-floating-controls-bottom {
   border-radius: 8px;
 }
 
+.pm-tool-cat-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  color: var(--oa-ink-muted);
+}
+
+.pm-tool-cat-edit {
+  color: var(--oa-sem-ok);
+}
+
+.pm-tool-cat-run {
+  color: var(--oa-arcade-corner);
+}
+
+.pm-load-earlier-wrap {
+  display: flex;
+  justify-content: center;
+  padding: 2px 0 6px 0;
+}
+
+.pm-load-earlier-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  padding: 0 14px;
+  border: 1px solid var(--oa-hairline-subtle);
+  border-radius: 999px;
+  background: var(--oa-surface-1);
+  color: var(--oa-ink-muted);
+  font-family: var(--font-sans);
+  font-size: var(--text-micro, 12px);
+  line-height: 16px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.pm-turn-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.pm-turn-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--oa-ink-muted);
+  font-family: var(--font-sans);
+  font-size: var(--text-micro, 12px);
+  line-height: 16px;
+  cursor: pointer;
+}
+
+.pm-turn-copy-btn:active {
+  background: var(--oa-surface-1);
+  border-color: var(--oa-hairline-subtle);
+  color: var(--oa-ink-primary);
+}
+
+.pm-diff-file-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 2px 0 4px 0;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+}
+
+.pm-diff-file-pill {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--oa-hairline-subtle);
+  border-radius: 999px;
+  background: var(--oa-surface-1);
+  color: var(--oa-ink-muted);
+  font-family: var(--font-sans);
+  font-size: var(--text-micro, 12px);
+  line-height: 16px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.pm-diff-file-pill-active {
+  border-color: var(--oa-arcade-corner);
+  background: var(--oa-surface-2);
+  color: var(--oa-ink-primary);
+}
+
+.pm-diff-file-pill-name {
+  font-family: var(--font-mono);
+  font-size: var(--text-micro, 12px);
+}
+
+.pm-diff-file-pill-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--font-mono);
+  font-size: var(--text-micro, 12px);
+  font-variant-numeric: tabular-nums;
+}
+
 .pm-tool-block,
 .pm-turn-assistant,
 .pm-turn-thinking,

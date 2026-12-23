@@ -440,6 +440,20 @@ export const renderToolCallBatch = <Msg, T extends ToolBatchItem>(
   const ringState: RingGlyphState = entry.status === "running" ? "working" : "semantic"
   const ringTone: RingGlyphTone | undefined = entry.status === "running" ? undefined : "ok"
   const panelId = `${opts.testIdPrefix ?? "tool-batch"}-panel-${entry.batchId}`
+  let batchDiffAdds = 0
+  let batchDiffDels = 0
+  for (const it of entry.items) {
+    if (it.fileDiff && typeof it.fileDiff === "object") {
+      const fd = it.fileDiff as { readonly additions?: unknown; readonly deletions?: unknown }
+      if (typeof fd.additions === "number" && Number.isFinite(fd.additions)) {
+        batchDiffAdds += fd.additions
+      }
+      if (typeof fd.deletions === "number" && Number.isFinite(fd.deletions)) {
+        batchDiffDels += fd.deletions
+      }
+    }
+  }
+  const hasBatchDiffStats = batchDiffAdds > 0 || batchDiffDels > 0
 
   return h.div
     .key(entry.batchId)
@@ -506,9 +520,27 @@ export const renderToolCallBatch = <Msg, T extends ToolBatchItem>(
           h.span
             .attrs({
               "aria-hidden": "true",
-              style: "color:var(--oa-ink-muted);font-size:var(--text-micro, 12px);flex-shrink:0"
+              style:
+                "display:inline-flex;align-items:center;gap:8px;color:var(--oa-ink-muted);font-size:var(--text-micro, 12px);flex-shrink:0;font-variant-numeric:tabular-nums"
             })
-            .children(expanded ? "Hide" : "Show")
+            .children(
+              hasBatchDiffStats
+                ? h.span
+                    .attrs({
+                      style:
+                        "display:inline-flex;align-items:center;gap:4px;font-family:var(--font-mono)"
+                    })
+                    .children(
+                      h.span
+                        .attrs({ style: "color:var(--oa-sem-ok)" })
+                        .children(`+${batchDiffAdds}`),
+                      h.span
+                        .attrs({ style: "color:var(--oa-sem-alert)" })
+                        .children(`-${batchDiffDels}`)
+                    )
+                : null,
+              h.span(expanded ? "Hide" : "Show")
+            )
         ),
       expanded
         ? h.div
