@@ -56,11 +56,147 @@ import {
 
 export * from "./sessionCatalogCodec.ts"
 
+export interface CatalogSnippetSpan {
+  readonly before: string
+  readonly match: string
+  readonly after: string
+}
+
+export interface SearchSessionsWithSnippetsOptions {
+  readonly query: string
+  readonly cwd?: string | undefined
+  readonly limit?: number | undefined
+  readonly includeArchived?: boolean | undefined
+  readonly includeSubagents?: boolean | undefined
+  readonly tag?: string | undefined
+}
+
+export interface CatalogSearchSnippetHit {
+  readonly sessionId: string
+  readonly catalogId: string
+  readonly harness: string
+  readonly title: string
+  readonly updatedAtMs: number
+  readonly archived: boolean
+  readonly rank: number
+  readonly snippet: CatalogSnippetSpan
+  readonly turnIndex?: number | undefined
+}
+
+export interface SearchSessionsWithSnippetsResult {
+  readonly query: string
+  readonly normalizedFtsQuery: string
+  readonly elapsedMs: number
+  readonly hits: ReadonlyArray<CatalogSearchSnippetHit>
+}
+
+export interface SessionCatalogArchiveAndSearchExtension {
+  readonly searchSessionsWithSnippets: (
+    options: SearchSessionsWithSnippetsOptions
+  ) => Effect.Effect<SearchSessionsWithSnippetsResult, SessionCatalogError>
+  readonly setArchived: (
+    sessionId: string,
+    archived: boolean
+  ) => Effect.Effect<boolean, SessionCatalogError>
+  readonly bulkSetArchived: (
+    sessionIds: ReadonlyArray<string>,
+    archived: boolean
+  ) => Effect.Effect<number, SessionCatalogError>
+  readonly isArchived: (sessionId: string) => Effect.Effect<boolean, SessionCatalogError>
+  readonly listArchivedIds: () => Effect.Effect<ReadonlyArray<string>, SessionCatalogError>
+}
+
+export type SessionCatalogWithSearchShape = SessionCatalogServiceShape &
+  SessionCatalogArchiveAndSearchExtension
+
+const DEFAULT_SNIPPET_RADIUS = 48
+
+function extractRawQueryTerms(rawQuery: string): ReadonlyArray<string> {
+  const stripped = rawQuery.replace(/(?:^|\s)(?:tag:|#)([A-Za-z0-9._/-]+)/g, " ")
+  const operators = new Set(["AND", "OR", "NOT", "NEAR"])
+  const seen = new Set<string>()
+  const terms: Array<string> = []
+  for (const part of stripped.split(/[^\p{L}\p{N}_]+/u)) {
+    const clean = part.trim()
+    if (clean.length === 0 || operators.has(clean)) continue
+    const lower = clean.toLowerCase()
+    if (seen.has(lower)) continue
+    seen.add(lower)
+    terms.push(clean)
+    if (terms.length >= 12) break
+  }
+  return terms
+}
+
+/**
+ * Extracts a secret-scrubbed `{ before, match, after }` snippet span centered on
+ * the earliest query term occurrence in `rawText`.
+ */
+export function extractSnippetSpans(
+  rawText: string,
+  queryTerms: ReadonlyArray<string>,
+  radius = DEFAULT_SNIPPET_RADIUS
+): CatalogSnippetSpan {
+  const scrubbed = redactCatalogSecrets(rawText)
+    .replace(/[\r\n\t]+/g, " ")
+    .replace(/\s{2,}/g, " ")
+    .trim()
+
+  if (scrubbed.length === 0) {
+    return { before: "", match: "", after: "" }
+  }
+
+  const lowerText = scrubbed.toLowerCase()
+  let bestIndex = -1
+  let bestLen = 0
+
+  for (const term of queryTerms) {
+    const lowerTerm = term.toLowerCase()
+    if (lowerTerm.length === 0) continue
+    const idx = lowerText.indexOf(lowerTerm)
+    if (idx !== -1 && (bestIndex === -1 || idx < bestIndex || (idx === bestIndex && lowerTerm.length > bestLen))) {
+      bestIndex = idx
+      bestLen = lowerTerm.length
+    }
+  }
+
+  if (bestIndex === -1) {
+    const truncated =
+      scrubbed.length > radius * 2 ? `${scrubbed.slice(0, radius * 2 - 1).trimEnd()}…` : scrubbed
+    return { before: truncated, match: "", after: "" }
+  }
+
+  const rawStart = Math.max(0, bestIndex - radius)
+  const rawEnd = Math.min(scrubbed.length, bestIndex + bestLen + radius)
+  const prefix = rawStart > 0 ? "…" : ""
+  const suffix = rawEnd < scrubbed.length ? "…" : ""
+
+  return {
+    before: `${prefix}${scrubbed.slice(rawStart, bestIndex)}`,
+    match: scrubbed.slice(bestIndex, bestIndex + bestLen),
+    after: `${scrubbed.slice(bestIndex + bestLen, rawEnd)}${suffix}`
+  }
+}
+
+const ensureArchivedColumn = Effect.fnUntraced(function* (sql: SqlClient.SqlClient) {
+  const cols = yield* sql.unsafe("PRAGMA table_info(sessions)")
+  const hasArchived = cols.some(
+    (row) => typeof row === "object" && row !== null && "name" in row && row.name === "archived"
+  )
+  if (!hasArchived) {
+    yield* sql.unsafe("ALTER TABLE sessions ADD COLUMN archived INTEGER NOT NULL DEFAULT 0")
+  }
+  yield* sql.unsafe(
+    "CREATE INDEX IF NOT EXISTS idx_sessions_archived_sort ON sessions(archived, sort_ts_ms DESC, file_name DESC)"
+  )
+})
+
 const makeSessionCatalogService = Effect.fn("SessionCatalogService.make")(function* (
   dbPath: string
 ) {
   const sql = yield* SqlClient.SqlClient
   const schemaInfo = yield* applySessionCatalogMigrations(sql, dbPath).pipe(Effect.orDie)
+  yield* ensureArchivedColumn(sql).pipe(Effect.orDie)
   let sidecarsTightened = dbPath === ":memory:"
 
   const maybeTightenSidecars = (): void => {
@@ -876,6 +1012,229 @@ const makeSessionCatalogService = Effect.fn("SessionCatalogService.make")(functi
     Effect.mapError(wrapCatalogError("SessionCatalog.reapStaleClaims"))
   )
 
+  const setArchived = Effect.fn("SessionCatalog.setArchived")(
+    function* (sessionId: string, archived: boolean) {
+      const flag = archived ? 1 : 0
+      const rows = yield* sql.withTransaction(
+        sql`
+          UPDATE sessions
+             SET archived = ${flag}
+           WHERE session_id = ${sessionId}
+           RETURNING session_id
+        `
+      )
+      maybeTightenSidecars()
+      return rows.length > 0
+    },
+    Effect.mapError(wrapCatalogError("SessionCatalog.setArchived"))
+  )
+
+  const bulkSetArchived = Effect.fn("SessionCatalog.bulkSetArchived")(
+    function* (sessionIds: ReadonlyArray<string>, archived: boolean) {
+      if (sessionIds.length === 0) return 0
+      const uniqueIds = [...new Set(sessionIds.map((id) => id.trim()).filter((id) => id.length > 0))]
+      if (uniqueIds.length === 0) return 0
+      const flag = archived ? 1 : 0
+      const updated = yield* sql.withTransaction(
+        Effect.gen(function* () {
+          let total = 0
+          for (let i = 0; i < uniqueIds.length; i += 100) {
+            const chunk = uniqueIds.slice(i, i + 100)
+            const rows = yield* sql`
+              UPDATE sessions
+                 SET archived = ${flag}
+               WHERE ${sql.in("session_id", chunk)}
+               RETURNING session_id
+            `
+            total += rows.length
+          }
+          return total
+        })
+      )
+      maybeTightenSidecars()
+      return updated
+    },
+    Effect.mapError(wrapCatalogError("SessionCatalog.bulkSetArchived"))
+  )
+
+  const isArchived = Effect.fn("SessionCatalog.isArchived")(
+    function* (sessionId: string) {
+      const rows = yield* sql`
+        SELECT archived FROM sessions WHERE session_id = ${sessionId} LIMIT 1
+      `
+      if (rows.length === 0) return false
+      const row = rows[0] as { readonly archived?: number | bigint }
+      return row.archived !== undefined && toJsNumber(row.archived) !== 0
+    },
+    Effect.mapError(wrapCatalogError("SessionCatalog.isArchived"))
+  )
+
+  const listArchivedIds = Effect.fn("SessionCatalog.listArchivedIds")(
+    function* () {
+      const rows = yield* sql`
+        SELECT session_id FROM sessions WHERE archived != 0 ORDER BY sort_ts_ms DESC
+      `
+      const out: Array<string> = []
+      for (const raw of rows) {
+        const rec = raw as { readonly session_id?: unknown }
+        if (typeof rec.session_id === "string" && rec.session_id.length > 0) {
+          out.push(rec.session_id)
+        }
+      }
+      return out
+    },
+    Effect.mapError(wrapCatalogError("SessionCatalog.listArchivedIds"))
+  )
+
+  const searchSessionsWithSnippets = Effect.fn("SessionCatalog.searchSessionsWithSnippets")(
+    function* (options: SearchSessionsWithSnippetsOptions) {
+      const started = performance.now()
+      const limit = Math.max(1, Math.min(options.limit ?? 30, 500))
+      const includeArchived = options.includeArchived === true ? 1 : 0
+      const includeSubagents = options.includeSubagents === true ? 1 : 0
+      const parsed = parseCatalogSearchQuery(options.query)
+      const queryTerms = extractRawQueryTerms(options.query)
+      const explicitTag = options.tag ? normalizeSessionTag(options.tag) : ""
+      const allRequiredTags = normalizeSessionTags([
+        ...parsed.requiredTags,
+        ...(explicitTag.length > 0 ? [explicitTag] : [])
+      ])
+
+      if (parsed.ftsQuery.length === 0 && allRequiredTags.length === 0) {
+        return {
+          query: options.query,
+          normalizedFtsQuery: "",
+          elapsedMs: performance.now() - started,
+          hits: []
+        } satisfies SearchSessionsWithSnippetsResult
+      }
+
+      if (parsed.ftsQuery.length === 0) {
+        const firstTag = allRequiredTags[0]!
+        const likePattern = `%"${firstTag}"%`
+        const hasCwd = options.cwd !== undefined ? 1 : 0
+        const cwdValue = options.cwd ?? ""
+        const rows = yield* sql`
+          SELECT *
+            FROM sessions
+           WHERE (${includeSubagents} = 1 OR is_subagent = 0)
+             AND (${includeArchived} = 1 OR archived = 0)
+             AND (${hasCwd} = 0 OR cwd = ${cwdValue})
+             AND tags_json LIKE ${likePattern}
+           ORDER BY sort_ts_ms DESC, file_name DESC
+           LIMIT ${limit * 2}
+        `
+        const hits: Array<CatalogSearchSnippetHit> = []
+        for (const raw of rows) {
+          const decoded = decodeSessionDbRow(raw)
+          if (Option.isNone(decoded)) continue
+          const rec = toCatalogSessionRecord(decoded.value)
+          if (!allRequiredTags.every((t) => rec.tags.includes(t))) continue
+          const archivedFlag =
+            toJsNumber((raw as { readonly archived?: number | bigint }).archived ?? 0) !== 0
+          const tagText = rec.tags.map((t) => `#${t}`).join(" ")
+          hits.push({
+            sessionId: rec.sessionId,
+            catalogId: rec.sessionId,
+            harness: rec.provider,
+            title: redactCatalogSecrets(rec.sessionName ?? (rec.firstPrompt || rec.fileName)),
+            updatedAtMs: rec.sortTsMs,
+            archived: archivedFlag,
+            rank: 0,
+            snippet: extractSnippetSpans(tagText, allRequiredTags)
+          })
+          if (hits.length >= limit) break
+        }
+        return {
+          query: options.query,
+          normalizedFtsQuery: "",
+          elapsedMs: performance.now() - started,
+          hits
+        } satisfies SearchSessionsWithSnippetsResult
+      }
+
+      const fetchLimit = allRequiredTags.length > 0 ? limit * 4 : limit
+      const hasCwd = options.cwd !== undefined ? 1 : 0
+      const cwdValue = options.cwd ?? ""
+
+      const rows = yield* sql`
+        WITH fts_hits AS MATERIALIZED (
+          SELECT
+            rowid,
+            bm25(session_messages_fts, 10.0, 8.0, 3.0, 1.5, 2.0) AS rank_score
+          FROM session_messages_fts
+          WHERE session_messages_fts MATCH ${parsed.ftsQuery}
+        ),
+        ranked AS (
+          SELECT
+            e.session_id,
+            fts_hits.rank_score,
+            e.turn_number AS matched_turn,
+            e.entry_kind AS matched_kind,
+            e.preview AS matched_preview,
+            ROW_NUMBER() OVER (PARTITION BY e.session_id ORDER BY fts_hits.rank_score ASC, e.turn_number ASC) AS rn
+          FROM fts_hits
+          JOIN session_fts_entries AS e ON e.rowid = fts_hits.rowid
+        )
+        SELECT
+          s.*,
+          s.archived AS row_archived,
+          ranked.rank_score AS best_rank,
+          ranked.matched_turn,
+          ranked.matched_kind,
+          ranked.matched_preview
+        FROM ranked
+        JOIN sessions AS s ON s.session_id = ranked.session_id
+        WHERE ranked.rn = 1
+          AND (${includeSubagents} = 1 OR s.is_subagent = 0)
+          AND (${includeArchived} = 1 OR s.archived = 0)
+          AND (${hasCwd} = 0 OR s.cwd = ${cwdValue})
+        ORDER BY ranked.rank_score ASC, s.sort_ts_ms DESC, s.file_name DESC
+        LIMIT ${fetchLimit}
+      `
+
+      const hits: Array<CatalogSearchSnippetHit> = []
+      for (const raw of rows) {
+        const decoded = decodeSearchHitDbRow(raw)
+        if (Option.isNone(decoded)) continue
+        const row = decoded.value
+        const session = toCatalogSessionRecord(row)
+        if (allRequiredTags.length > 0 && !allRequiredTags.every((t) => session.tags.includes(t))) {
+          continue
+        }
+        const archivedFlag =
+          toJsNumber((raw as { readonly row_archived?: number | bigint }).row_archived ?? 0) !== 0
+        const matchedTurn = toJsNumber(row.matched_turn)
+        const matchedKind = toCatalogEntryKind(row.matched_kind)
+        const title = redactCatalogSecrets(
+          session.sessionName ?? (session.firstPrompt || session.fileName)
+        )
+        const snippetSource =
+          row.matched_preview.length > 0 ? row.matched_preview : title
+        hits.push({
+          sessionId: session.sessionId,
+          catalogId: session.sessionId,
+          harness: session.provider,
+          title,
+          updatedAtMs: session.sortTsMs,
+          archived: archivedFlag,
+          rank: toJsNumber(row.best_rank),
+          snippet: extractSnippetSpans(snippetSource, queryTerms),
+          ...(matchedKind !== "meta" && matchedTurn > 0 ? { turnIndex: matchedTurn } : {})
+        })
+        if (hits.length >= limit) break
+      }
+
+      return {
+        query: options.query,
+        normalizedFtsQuery: parsed.ftsQuery,
+        elapsedMs: performance.now() - started,
+        hits
+      } satisfies SearchSessionsWithSnippetsResult
+    },
+    Effect.mapError(wrapCatalogError("SessionCatalog.searchSessionsWithSnippets"))
+  )
+
   return SessionCatalogService.of({
     driver: SqliteDriver.driverName,
     dbPath,
@@ -898,7 +1257,14 @@ const makeSessionCatalogService = Effect.fn("SessionCatalogService.make")(functi
     releaseClaim,
     getClaim,
     listActiveClaims,
-    reapStaleClaims
+    reapStaleClaims,
+    ...({
+      searchSessionsWithSnippets,
+      setArchived,
+      bulkSetArchived,
+      isArchived,
+      listArchivedIds
+    } satisfies SessionCatalogArchiveAndSearchExtension)
   })
 })
 
@@ -1122,4 +1488,14 @@ export function runSyncWithSessionCatalog<A>(
     }
     throw error
   }
+}
+
+/**
+ * Returns a typed view of `SessionCatalogServiceShape` exposing the FTS5 snippet search
+ * and archive metadata helpers added for mobile Inbox search & archived threads (#15064).
+ */
+export function asSessionCatalogWithSearch(
+  catalog: SessionCatalogServiceShape
+): SessionCatalogWithSearchShape {
+  return catalog as SessionCatalogWithSearchShape
 }
