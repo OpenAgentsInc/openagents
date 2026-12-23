@@ -26,6 +26,41 @@ const mountRoot = async (): Promise<void> => {
   rootEl.replaceChildren()
   const scope = Scope.makeUnsafe()
   activeScope = scope
+
+  const search =
+    typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null
+  const isAtlas =
+    search?.get("atlas") === "1" ||
+    search?.get("atlas") === "true" ||
+    (typeof window !== "undefined" && window.location.pathname === "/atlas")
+  const presetId = search?.get("preset") ?? undefined
+
+  if (isAtlas) {
+    document.documentElement.setAttribute("data-atlas", "true")
+    const { PsionicMobileScreenAtlas } = await import("./screenAtlas.ts")
+    await Effect.runPromise(
+      BrowserHost.mountEffect(PsionicMobileScreenAtlas, {}, rootEl).pipe(Scope.provide(scope))
+    )
+    return
+  }
+
+  document.documentElement.removeAttribute("data-atlas")
+
+  if (presetId !== undefined && presetId.length > 0) {
+    const { findMobileScreenPreset } = await import("./screenAtlas.ts")
+    const preset = findMobileScreenPreset(presetId)
+    if (preset !== undefined) {
+      await Effect.runPromise(
+        BrowserHost.mountEffect(
+          PsionicMobileApp,
+          { presetModel: preset.model },
+          rootEl
+        ).pipe(Scope.provide(scope))
+      )
+      return
+    }
+  }
+
   await Effect.runPromise(
     BrowserHost.mountEffect(
       PsionicMobileApp,

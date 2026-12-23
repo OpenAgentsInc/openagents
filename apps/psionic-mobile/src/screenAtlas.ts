@@ -1,0 +1,1159 @@
+/**
+ * Psionic Code Mobile — All Screens & Major States Wallboard (`/?atlas=1`).
+ *
+ * Renders every screen, tab, approval card, handoff banner, and bottom sheet of
+ * `PsionicMobileApp` simultaneously on a single dark wallboard using isolated
+ * `390×844` `/?preset=<id>` iPhone viewports backed by the live `PsionicMobileApp`
+ * component (zero mock HTML drift; edits hot-reload across all 16 phones at once).
+ */
+import { Effect, Exit, Schema, Scope, Stream } from "effect"
+import { Mount, UiSchema } from "effect/ui"
+import { BrowserHost, Html } from "effect/ui/html"
+import {
+  ArcadeButton,
+  ArcadeFrame,
+  InlinePair,
+  RingGlyph,
+  WordSwitcher
+} from "@openagentsinc/ui"
+import {
+  type CatalogSessionRowView,
+  type LiveApprovalView,
+  type LiveSessionRowView,
+  type MobileModel,
+  PsionicMobileApp,
+  type TranscriptItemView
+} from "./App.ts"
+import type {
+  DiscoveredLanHost,
+  HostDoctorReport,
+  PairedHostSummary,
+  PendingPairPreview
+} from "./bridge.ts"
+import type {
+  CloudAccountSummaryView,
+  DecryptedMirroredSessionView
+} from "./cloudSource.ts"
+import type { MobileFileDiff } from "./workbenchHelpers.ts"
+import {
+  DEFAULT_MOBILE_MODEL_ID,
+  type ComposerAutocompleteItem,
+  type MobileFsItem,
+  type MobileGitStatusView,
+  type MobileWorkspaceSummary
+} from "./workspaceControls.ts"
+
+export type AtlasGroup = "all" | "pairing" | "inbox" | "thread" | "sheets" | "hosts"
+export type AtlasScale = "55" | "75" | "100"
+
+const AtlasGroupSchema = Schema.Literals([
+  "all",
+  "pairing",
+  "inbox",
+  "thread",
+  "sheets",
+  "hosts"
+])
+const AtlasScaleSchema = Schema.Literals(["55", "75", "100"])
+
+export interface MobileScreenPreset {
+  readonly id: string
+  readonly group: Exclude<AtlasGroup, "all">
+  readonly title: string
+  readonly stateLabel: string
+  readonly model: MobileModel
+}
+
+const STUDIO_HOST: PairedHostSummary = {
+  hostId: "host_studio",
+  displayName: "Studio Mac",
+  authority: "192.168.1.42:4096",
+  platform: "darwin-arm64",
+  version: "0.6.0",
+  deviceId: "dev_iphone_1",
+  expiresAt: "2028-01-01T00:00:00Z",
+  activeUrl: "http://192.168.1.42:4096",
+  activeRouteKind: "lan",
+  rttMs: 3,
+  reachability: "connected",
+  candidateUrls: [
+    { kind: "lan", url: "http://192.168.1.42:4096" },
+    { kind: "tailscale", url: "http://100.88.14.9:4096" }
+  ]
+}
+
+const WORKSTATION_HOST: PairedHostSummary = {
+  hostId: "host_workstation",
+  displayName: "Workstation",
+  authority: "100.88.14.22:4096",
+  platform: "linux-x64",
+  version: "0.6.0",
+  deviceId: "dev_iphone_1",
+  expiresAt: "2028-01-01T00:00:00Z",
+  activeUrl: "http://100.88.14.22:4096",
+  activeRouteKind: "tailscale",
+  rttMs: 18,
+  reachability: "connected",
+  candidateUrls: [{ kind: "tailscale", url: "http://100.88.14.22:4096" }]
+}
+
+const OFFLINE_HOST: PairedHostSummary = {
+  hostId: "host_air",
+  displayName: "Travel Air",
+  authority: "192.168.1.91:4096",
+  platform: "darwin-arm64",
+  version: "0.6.0",
+  deviceId: "dev_iphone_1",
+  expiresAt: "2028-01-01T00:00:00Z",
+  reachability: "offline",
+  candidateUrls: [{ kind: "lan", url: "http://192.168.1.91:4096" }]
+}
+
+const SAMPLE_DIFF: MobileFileDiff = {
+  file: "packages/ui/src/arcade/ArcadeFrame.ts",
+  before: [
+    "svg.append(",
+    "  bgRect,",
+    "  glowRect,",
+    "  ...corners.map((c) => c.group),",
+    "  ...edges.map((e) => e.group)",
+    ")"
+  ].join("\n"),
+  after: [
+    "svg.append(",
+    "  ...corners.map((c) => c.group),",
+    "  ...edges.map((e) => e.group),",
+    "  bgRect,",
+    "  glowRect",
+    ")"
+  ].join("\n"),
+  additions: 4,
+  deletions: 4,
+  status: "modified"
+}
+
+const SAMPLE_PERMISSION_APPROVAL: LiveApprovalView = {
+  approvalID: "appr_perm_1",
+  sessionID: "ses_live_1",
+  toolName: "Bash",
+  summary: "pnpm --dir packages/ui test",
+  rawArgs: JSON.stringify({
+    command: "pnpm --dir packages/ui test -- --maxWorkers=4"
+  }),
+  reason: "Run unit and story verification suite",
+  kind: "permission"
+}
+
+const SAMPLE_QUESTION_APPROVAL: LiveApprovalView = {
+  approvalID: "appr_q_1",
+  sessionID: "ses_live_2",
+  toolName: "ask_question",
+  summary: "Select deployment target",
+  rawArgs: JSON.stringify({
+    questions: [
+      {
+        header: "Target",
+        question: "Which environment should receive build 6?",
+        multiSelect: false,
+        options: [
+          { label: "TestFlight Internal", description: "Immediate team install" },
+          { label: "Staging Simulator", description: "Local QA verification" }
+        ]
+      }
+    ]
+  }),
+  kind: "question"
+}
+
+const SAMPLE_PLAN_APPROVAL: LiveApprovalView = {
+  approvalID: "appr_plan_1",
+  sessionID: "ses_live_3",
+  toolName: "ExitPlanMode",
+  summary: "Review implementation plan",
+  rawArgs: JSON.stringify({
+    plan: [
+      "### Coalesce OTA Rollout",
+      "- Verify Ed25519 signature in `#authority` Coax core",
+      "- Stage content-addressed `zstd` delta blobs",
+      "- Arm 2-strike rollback watchdog before swap"
+    ].join("\n")
+  }),
+  kind: "plan"
+}
+
+const SAMPLE_LIVE_SESSIONS: ReadonlyArray<LiveSessionRowView> = [
+  {
+    hostId: "host_studio",
+    hostName: "Studio Mac",
+    sessionId: "ses_live_1",
+    title: "Arcade frame z-order",
+    status: "waiting_approval",
+    model: "google/gemini-4-carbon",
+    cwd: "~/work/openagents",
+    updatedAt: "Just now",
+    turns: 6,
+    latestSeq: 42,
+    pendingApprovals: [SAMPLE_PERMISSION_APPROVAL]
+  },
+  {
+    hostId: "host_studio",
+    hostName: "Studio Mac",
+    sessionId: "ses_live_2",
+    title: "Coax FTS5 catalog",
+    status: "running",
+    model: "google/gemini-4-carbon",
+    cwd: "~/work/openagents",
+    updatedAt: "1m",
+    turns: 4,
+    latestSeq: 28,
+    pendingApprovals: []
+  },
+  {
+    hostId: "host_workstation",
+    hostName: "Workstation",
+    sessionId: "ses_live_3",
+    title: "PQ4A Metal bench",
+    status: "idle",
+    model: "google/gemini-4-neon",
+    cwd: "~/work/psionic",
+    updatedAt: "12m",
+    turns: 9,
+    latestSeq: 64,
+    pendingApprovals: []
+  }
+]
+
+const SAMPLE_CATALOG_SESSIONS: ReadonlyArray<CatalogSessionRowView> = [
+  {
+    hostId: "host_studio",
+    hostName: "Studio Mac",
+    catalogId: "cat_cc_1",
+    harness: "claude-code",
+    title: "ServerLink SSE reconnect",
+    cwd: "~/work/openagents",
+    model: "google/gemini-4-carbon",
+    updatedAt: "8m",
+    updatedAtMs: 1_766_000_000_000,
+    turnCount: 5,
+    messageCount: 12
+  },
+  {
+    hostId: "host_studio",
+    hostName: "Studio Mac",
+    catalogId: "cat_cx_2",
+    harness: "codex",
+    title: "Wordiness lint baseline",
+    cwd: "~/work/openagents",
+    model: "google/gemini-3.8-flash",
+    updatedAt: "34m",
+    updatedAtMs: 1_765_998_000_000,
+    turnCount: 3,
+    messageCount: 7
+  }
+]
+
+const SAMPLE_CLOUD_ACCOUNT: CloudAccountSummaryView = {
+  loggedIn: true,
+  accountId: "acct_oa_1",
+  email: "chris@openagents.com",
+  label: "chris@openagents.com",
+  origin: "https://openagents.com",
+  usdCreditsFormatted: "$48.50",
+  balanceUsdMicros: 48_500_000,
+  e2eeVaultUnlocked: true,
+  keyEpoch: 3
+}
+
+const SAMPLE_MIRRORED_SESSION: DecryptedMirroredSessionView = {
+  originHostId: "host_air",
+  originSessionId: "ses_mirror_1",
+  hostName: "Travel Air",
+  platform: "darwin-arm64",
+  harness: "psionic",
+  title: "Flight sync checkpoint",
+  cwd: "~/work/openagents",
+  gitBranch: "main",
+  model: "google/gemini-4-carbon",
+  status: "idle",
+  turns: 4,
+  latestSeq: 19,
+  updatedAt: "22m",
+  updatedAtMs: 1_765_999_000_000,
+  items: [
+    { id: "m1", kind: "user", text: "Checkpoint mobile pairing spec before landing" },
+    {
+      id: "m2",
+      kind: "assistant",
+      text: "Saved encrypted OA3E v3 checkpoint. Tap **Continue in Cloud** while Travel Air is asleep."
+    }
+  ]
+}
+
+const SAMPLE_TRANSCRIPT: ReadonlyArray<TranscriptItemView> = [
+  {
+    id: "u_1",
+    kind: "user",
+    text: "Fix ArcadeFrame painter z-order and start the preview server",
+    attachments: [
+      {
+        id: "att_1",
+        kind: "image",
+        fileName: "arwes-btn.png",
+        mediaType: "image/png"
+      }
+    ]
+  },
+  {
+    id: "t_1",
+    kind: "tool",
+    text: "Edit packages/ui/src/arcade/ArcadeFrame.ts",
+    toolName: "Edit",
+    toolStatus: "ok",
+    fileDiff: SAMPLE_DIFF,
+    toolOutput: "Updated painter order; dev server ready at http://localhost:5179/library"
+  },
+  {
+    id: "a_1",
+    kind: "assistant",
+    streaming: true,
+    text: [
+      "Moved `bgRect` after `corners` and `edges` so the `#030303` interior masks the inner square edges into outer `cyan400` L-brackets:",
+      "",
+      "```ts",
+      "svg.append(...corners, ...edges, bgRect, glowRect)",
+      "```"
+    ].join("\n")
+  }
+]
+
+const SAMPLE_WORKSPACES: ReadonlyArray<MobileWorkspaceSummary> = [
+  {
+    path: "~/work/openagents",
+    name: "openagents",
+    branch: "main",
+    isWorktree: false,
+    updatedAt: "Now"
+  },
+  {
+    path: "~/work/psionic",
+    name: "psionic",
+    branch: "main",
+    isWorktree: false,
+    updatedAt: "14m"
+  }
+]
+
+const SAMPLE_FS_ENTRIES: ReadonlyArray<MobileFsItem> = [
+  { name: "apps", path: "apps", kind: "dir" },
+  { name: "packages", path: "packages", kind: "dir" },
+  { name: "runtime", path: "runtime", kind: "dir" },
+  { name: "AGENTS.md", path: "AGENTS.md", kind: "file", size: 12_480 },
+  { name: "INVARIANTS.md", path: "INVARIANTS.md", kind: "file", size: 8_920 }
+]
+
+const SAMPLE_GIT_STATUS: MobileGitStatusView = {
+  isRepo: true,
+  branch: "main",
+  ahead: 1,
+  behind: 0,
+  entries: [
+    { path: "packages/ui/src/arcade/ArcadeFrame.ts", indexStatus: "M", worktreeStatus: " " },
+    { path: "apps/psionic-mobile/src/App.ts", indexStatus: "M", worktreeStatus: " " }
+  ]
+}
+
+const SAMPLE_AUTOCOMPLETE: ReadonlyArray<ComposerAutocompleteItem> = [
+  {
+    kind: "file",
+    value: "packages/ui/src/arcade/ArcadeFrame.ts",
+    label: "@ArcadeFrame.ts",
+    muted: "packages/ui/src/arcade"
+  },
+  {
+    kind: "file",
+    value: "apps/psionic-mobile/src/App.ts",
+    label: "@App.ts",
+    muted: "apps/psionic-mobile/src"
+  }
+]
+
+const SAMPLE_DOCTOR: HostDoctorReport = {
+  hostId: "host_studio",
+  stage1Issues: [],
+  vpnActive: true,
+  networkType: "Wi-Fi + Tailscale",
+  probes: [
+    {
+      url: "http://192.168.1.42:4096",
+      kind: "lan",
+      status: "ok",
+      rttMs: 3,
+      detail: "Direct Wi-Fi socket verified"
+    },
+    {
+      url: "http://100.88.14.9:4096",
+      kind: "tailscale",
+      status: "ok",
+      rttMs: 18,
+      detail: "MagicDNS peer reachable"
+    }
+  ]
+}
+
+const SAMPLE_LAN_HOSTS: ReadonlyArray<DiscoveredLanHost> = [
+  {
+    serverId: "srv_studio",
+    hostName: "Studio Mac",
+    version: "0.6.0",
+    host: "192.168.1.42",
+    port: 4096,
+    url: "http://192.168.1.42:4096"
+  },
+  {
+    serverId: "srv_mbp",
+    hostName: "MacBook Pro",
+    version: "0.6.0",
+    host: "192.168.1.88",
+    port: 4096,
+    url: "http://192.168.1.88:4096"
+  }
+]
+
+const SAMPLE_PAIR_PREVIEW: PendingPairPreview = {
+  rawInput: "psioniccode://pair?c=code777&cc=ZX9012",
+  authority: "192.168.1.42:4096",
+  sanitizedName: "Studio Mac",
+  code: "code777",
+  confirmationCode: "ZX9012",
+  redeemUrl: "http://192.168.1.42:4096/api/pair/redeem",
+  candidateUrls: [
+    { kind: "lan", url: "http://192.168.1.42:4096" },
+    { kind: "tailscale", url: "http://100.88.14.9:4096" }
+  ]
+}
+
+function basePresetModel(overrides: Partial<MobileModel>): MobileModel {
+  return {
+    activeTab: "inbox",
+    interactiveMarked: true,
+    fontsReady: true,
+    loadingInbox: false,
+    pairingBusy: false,
+    sendingPrompt: false,
+    continuingCatalog: false,
+    statusNotice: undefined,
+    errorNotice: undefined,
+    hosts: [],
+    selectedHostFilter: "all",
+    inspectedHostId: undefined,
+    pendingPairPreview: undefined,
+    doctorReport: undefined,
+    liveSessions: [],
+    catalogSessions: [],
+    cloudAccount: undefined,
+    cloudAuthBusy: false,
+    cloudAdvancedOpen: false,
+    mirroredSessions: [],
+    cloudSandboxSessions: [],
+    continuingInCloud: false,
+    activeSelectionKind: "none",
+    activeHostId: undefined,
+    activeSessionId: undefined,
+    activeCatalogId: undefined,
+    activeOriginHostId: undefined,
+    activeOriginSessionId: undefined,
+    activeContinuedConversationId: undefined,
+    activeCloudConversationId: undefined,
+    activeCloudCwd: undefined,
+    activeCatalogControlMode: undefined,
+    activeCatalogHarnessLabel: undefined,
+    activeTitle: "Thread",
+    activeSubtitle: "Studio Mac",
+    activeStatus: "idle",
+    activeLastSeq: 42,
+    activeStreamId: undefined,
+    transcriptItems: [],
+    activeApprovals: [],
+    followingTail: true,
+    outboxTick: 0,
+    viewportWidth: 390,
+    diffDrawerOpen: false,
+    diffDrawerLoading: false,
+    diffScope: "all",
+    diffFocusFile: undefined,
+    diffBranch: "main",
+    sessionDiffs: [SAMPLE_DIFF],
+    questionSelections: {},
+    settlingApprovalId: undefined,
+    newThreadDrawerOpen: false,
+    newThreadLoading: false,
+    newThreadCreating: false,
+    newThreadHostId: "host_studio",
+    newThreadWorkspaces: [...SAMPLE_WORKSPACES],
+    newThreadWorkspacePath: "~/work/openagents",
+    newThreadUseWorktree: true,
+    newThreadModel: DEFAULT_MOBILE_MODEL_ID,
+    threadControlsOpen: false,
+    threadControlsPanel: "config",
+    activeModel: DEFAULT_MOBILE_MODEL_ID,
+    availableModels: [
+      "google/gemini-4-carbon",
+      "google/gemini-4-neon",
+      "google/gemini-3.8-flash"
+    ],
+    favoriteModels: ["google/gemini-4-carbon"],
+    recentModels: ["google/gemini-4-neon"],
+    modelPickerOpen: false,
+    activeReasoningEffort: "high",
+    activePermissionMode: "ask",
+    fsPath: "",
+    fsLoading: false,
+    fsEntries: [...SAMPLE_FS_ENTRIES],
+    activeFileRead: undefined,
+    workspaceFilesCache: [
+      "packages/ui/src/arcade/ArcadeFrame.ts",
+      "apps/psionic-mobile/src/App.ts"
+    ],
+    workspaceFilesSessionId: "ses_live_1",
+    gitLoading: false,
+    gitStatus: SAMPLE_GIT_STATUS,
+    ptyRunning: false,
+    ptyOutput: "$ git status -sb\n## main...origin/main [ahead 1]\n M packages/ui/src/arcade/ArcadeFrame.ts",
+    ptyNextOffset: 88,
+    ptyExitCode: 0,
+    autocompleteItems: [],
+    autocompleteIndex: 0,
+    draftAttachments: [],
+    attachSourceDrawerOpen: false,
+    lanDiscoveredHosts: [],
+    lanScanning: false,
+    lanSelectedServerId: undefined,
+    openingPreviewPort: undefined,
+    ...overrides
+  }
+}
+
+export const MOBILE_SCREEN_PRESETS: ReadonlyArray<MobileScreenPreset> = [
+  // 1. PAIRING GATE (4 states)
+  {
+    id: "pair-default",
+    group: "pairing",
+    title: "Pair landing",
+    stateLabel: "Unpaired default",
+    model: basePresetModel({})
+  },
+  {
+    id: "pair-lan",
+    group: "pairing",
+    title: "LAN discovery",
+    stateLabel: "mDNS hosts + code",
+    model: basePresetModel({
+      lanDiscoveredHosts: [...SAMPLE_LAN_HOSTS],
+      lanSelectedServerId: "srv_studio"
+    })
+  },
+  {
+    id: "pair-confirm",
+    group: "pairing",
+    title: "Confirm host",
+    stateLabel: "Code verification",
+    model: basePresetModel({
+      pendingPairPreview: SAMPLE_PAIR_PREVIEW
+    })
+  },
+  {
+    id: "pair-error",
+    group: "pairing",
+    title: "Pair error",
+    stateLabel: "Expired code",
+    model: basePresetModel({
+      errorNotice: "Pairing code expired. Run psi pair again."
+    })
+  },
+
+  // 2. INBOX (3 states)
+  {
+    id: "inbox-empty",
+    group: "inbox",
+    title: "Inbox empty",
+    stateLabel: "Freshly paired",
+    model: basePresetModel({
+      activeTab: "inbox",
+      hosts: [STUDIO_HOST],
+      inspectedHostId: "host_studio"
+    })
+  },
+  {
+    id: "inbox-populated",
+    group: "inbox",
+    title: "Inbox active",
+    stateLabel: "Approvals + harnesses",
+    model: basePresetModel({
+      activeTab: "inbox",
+      hosts: [STUDIO_HOST, WORKSTATION_HOST, OFFLINE_HOST],
+      inspectedHostId: "host_studio",
+      liveSessions: [...SAMPLE_LIVE_SESSIONS],
+      catalogSessions: [...SAMPLE_CATALOG_SESSIONS],
+      cloudAccount: SAMPLE_CLOUD_ACCOUNT,
+      mirroredSessions: [SAMPLE_MIRRORED_SESSION]
+    })
+  },
+  {
+    id: "inbox-new-thread",
+    group: "inbox",
+    title: "New thread sheet",
+    stateLabel: "Workspace + worktree",
+    model: basePresetModel({
+      activeTab: "inbox",
+      hosts: [STUDIO_HOST, WORKSTATION_HOST],
+      liveSessions: [...SAMPLE_LIVE_SESSIONS],
+      newThreadDrawerOpen: true
+    })
+  },
+
+  // 3. THREAD & APPROVALS (5 states)
+  {
+    id: "thread-streaming",
+    group: "thread",
+    title: "Live streaming",
+    stateLabel: "Diff + Preview + @file",
+    model: basePresetModel({
+      activeTab: "thread",
+      hosts: [STUDIO_HOST],
+      liveSessions: [...SAMPLE_LIVE_SESSIONS],
+      activeSelectionKind: "live",
+      activeHostId: "host_studio",
+      activeSessionId: "ses_live_2",
+      activeTitle: "Arcade frame z-order",
+      activeSubtitle: "Studio Mac · main",
+      activeStatus: "running",
+      transcriptItems: [...SAMPLE_TRANSCRIPT],
+      autocompleteItems: [...SAMPLE_AUTOCOMPLETE]
+    })
+  },
+  {
+    id: "thread-permission",
+    group: "thread",
+    title: "Tool permission",
+    stateLabel: "Allow / Allow session",
+    model: basePresetModel({
+      activeTab: "thread",
+      hosts: [STUDIO_HOST],
+      liveSessions: [...SAMPLE_LIVE_SESSIONS],
+      activeSelectionKind: "live",
+      activeHostId: "host_studio",
+      activeSessionId: "ses_live_1",
+      activeTitle: "Arcade frame z-order",
+      activeSubtitle: "Studio Mac · waiting",
+      activeStatus: "waiting_approval",
+      transcriptItems: SAMPLE_TRANSCRIPT.slice(0, 2),
+      activeApprovals: [SAMPLE_PERMISSION_APPROVAL]
+    })
+  },
+  {
+    id: "thread-question",
+    group: "thread",
+    title: "Ask question",
+    stateLabel: "Structured options",
+    model: basePresetModel({
+      activeTab: "thread",
+      hosts: [STUDIO_HOST],
+      activeSelectionKind: "live",
+      activeHostId: "host_studio",
+      activeSessionId: "ses_live_2",
+      activeTitle: "TestFlight release",
+      activeSubtitle: "Studio Mac · input needed",
+      activeStatus: "waiting_approval",
+      transcriptItems: [
+        { id: "uq1", kind: "user", text: "Prepare 0.6.0 build 6 release" }
+      ],
+      activeApprovals: [SAMPLE_QUESTION_APPROVAL],
+      questionSelections: {
+        "appr_q_1:0": ["TestFlight Internal"]
+      }
+    })
+  },
+  {
+    id: "thread-plan",
+    group: "thread",
+    title: "Plan approval",
+    stateLabel: "Approve or revise",
+    model: basePresetModel({
+      activeTab: "thread",
+      hosts: [STUDIO_HOST],
+      activeSelectionKind: "live",
+      activeHostId: "host_studio",
+      activeSessionId: "ses_live_3",
+      activeTitle: "Coalesce OTA rollout",
+      activeSubtitle: "Studio Mac · plan review",
+      activeStatus: "waiting_approval",
+      transcriptItems: [
+        { id: "up1", kind: "user", text: "Plan the PMU1 Ed25519 OTA rollout" }
+      ],
+      activeApprovals: [SAMPLE_PLAN_APPROVAL]
+    })
+  },
+  {
+    id: "thread-cloud-mirror",
+    group: "thread",
+    title: "Sleeping host",
+    stateLabel: "Continue in Cloud",
+    model: basePresetModel({
+      activeTab: "thread",
+      hosts: [STUDIO_HOST, OFFLINE_HOST],
+      cloudAccount: SAMPLE_CLOUD_ACCOUNT,
+      mirroredSessions: [SAMPLE_MIRRORED_SESSION],
+      activeSelectionKind: "cloud_mirror",
+      activeOriginHostId: "host_air",
+      activeOriginSessionId: "ses_mirror_1",
+      activeTitle: "Flight sync checkpoint",
+      activeSubtitle: "Travel Air · Sleeping",
+      activeStatus: "idle",
+      transcriptItems: [
+        { id: "cm1", kind: "user", text: "Checkpoint mobile pairing spec before landing" },
+        {
+          id: "cm2",
+          kind: "assistant",
+          text: "Saved encrypted OA3E v3 checkpoint. Tap **Continue in Cloud** while Travel Air is asleep."
+        }
+      ]
+    })
+  },
+
+  // 4. SHEETS & EXTERNAL HANDOFF (3 states)
+  {
+    id: "sheet-external-cli",
+    group: "sheets",
+    title: "External CLI tail",
+    stateLabel: "Resume or Fork",
+    model: basePresetModel({
+      activeTab: "thread",
+      hosts: [STUDIO_HOST],
+      catalogSessions: [...SAMPLE_CATALOG_SESSIONS],
+      activeSelectionKind: "catalog",
+      activeHostId: "host_studio",
+      activeCatalogId: "cat_cc_1",
+      activeCatalogControlMode: "handoff_ready",
+      activeCatalogHarnessLabel: "Claude Code",
+      activeTitle: "ServerLink SSE reconnect",
+      activeSubtitle: "Studio Mac · Claude Code",
+      activeStatus: "idle",
+      transcriptItems: [
+        { id: "ec1", kind: "user", text: "Audit Last-Event-ID cursor replay" },
+        {
+          id: "ec2",
+          kind: "assistant",
+          text: "Verified monotonic SQLite sequence cursor across LAN -> Tailscale handoff."
+        }
+      ]
+    })
+  },
+  {
+    id: "sheet-diff-drawer",
+    group: "sheets",
+    title: "Changes drawer",
+    stateLabel: "Syntax DiffView",
+    model: basePresetModel({
+      activeTab: "thread",
+      hosts: [STUDIO_HOST],
+      activeSelectionKind: "live",
+      activeHostId: "host_studio",
+      activeSessionId: "ses_live_1",
+      activeTitle: "Arcade frame z-order",
+      activeSubtitle: "Studio Mac · main",
+      transcriptItems: [...SAMPLE_TRANSCRIPT],
+      diffDrawerOpen: true
+    })
+  },
+  {
+    id: "sheet-thread-controls",
+    group: "sheets",
+    title: "Thread options",
+    stateLabel: "Config / Files / Git / PTY",
+    model: basePresetModel({
+      activeTab: "thread",
+      hosts: [STUDIO_HOST],
+      activeSelectionKind: "live",
+      activeHostId: "host_studio",
+      activeSessionId: "ses_live_1",
+      activeTitle: "Arcade frame z-order",
+      activeSubtitle: "Studio Mac · main",
+      transcriptItems: [...SAMPLE_TRANSCRIPT],
+      threadControlsOpen: true,
+      threadControlsPanel: "files"
+    })
+  },
+  {
+    id: "sheet-attach",
+    group: "sheets",
+    title: "Attach sheet",
+    stateLabel: "Photos / Camera / Files",
+    model: basePresetModel({
+      activeTab: "thread",
+      hosts: [STUDIO_HOST],
+      activeSelectionKind: "live",
+      activeHostId: "host_studio",
+      activeSessionId: "ses_live_1",
+      activeTitle: "Arcade frame z-order",
+      activeSubtitle: "Studio Mac · main",
+      transcriptItems: SAMPLE_TRANSCRIPT.slice(0, 2),
+      attachSourceDrawerOpen: true
+    })
+  },
+
+  // 5. HOSTS & ROUTE DOCTOR (1 state)
+  {
+    id: "hosts-doctor",
+    group: "hosts",
+    title: "Hosts & Doctor",
+    stateLabel: "Routes + Cloud sync",
+    model: basePresetModel({
+      activeTab: "hosts",
+      hosts: [STUDIO_HOST, WORKSTATION_HOST, OFFLINE_HOST],
+      inspectedHostId: "host_studio",
+      doctorReport: SAMPLE_DOCTOR,
+      cloudAccount: SAMPLE_CLOUD_ACCOUNT,
+      mirroredSessions: [SAMPLE_MIRRORED_SESSION]
+    })
+  }
+]
+
+export function findMobileScreenPreset(id: string): MobileScreenPreset | undefined {
+  return MOBILE_SCREEN_PRESETS.find((item) => item.id === id)
+}
+
+const GROUP_HEADINGS: ReadonlyArray<{
+  readonly group: Exclude<AtlasGroup, "all">
+  readonly label: string
+}> = [
+  { group: "pairing", label: "Pairing" },
+  { group: "inbox", label: "Inbox" },
+  { group: "thread", label: "Thread & Approvals" },
+  { group: "sheets", label: "Handoffs & Sheets" },
+  { group: "hosts", label: "Hosts & Diagnostics" }
+]
+
+const AtlasModel = Schema.Struct({
+  group: AtlasGroupSchema,
+  scale: AtlasScaleSchema,
+  focusedPresetId: Schema.optional(Schema.String)
+})
+
+const AtlasMsg = UiSchema.TaggedEnum({
+  SelectGroup: { group: AtlasGroupSchema },
+  SelectScale: { scale: AtlasScaleSchema },
+  FocusPreset: { presetId: Schema.optional(Schema.String) }
+})
+
+const PHONE_W = 390
+const PHONE_H = 844
+
+const ATLAS_IFRAME_SRCDOC =
+  '<!doctype html><html lang="en" data-color-theme="arcade"><head><meta charset="utf-8" /></head><body><div id="app"></div></body></html>'
+
+function syncParentHeadStylesIntoIframe(iframeDoc: Document): void {
+  if (typeof window === "undefined" || typeof document === "undefined") return
+  const head = iframeDoc.head
+  if (!head) return
+  iframeDoc.documentElement.setAttribute("data-color-theme", "arcade")
+  iframeDoc.documentElement.style.cssText = document.documentElement.style.cssText
+
+  let baseEl = head.querySelector("base")
+  if (!baseEl) {
+    baseEl = iframeDoc.createElement("base")
+    baseEl.href = window.location.href
+    head.prepend(baseEl)
+  }
+
+  for (const prev of Array.from(head.querySelectorAll("[data-atlas-synced-style]"))) {
+    prev.remove()
+  }
+  for (const node of Array.from(document.head.querySelectorAll('style, link[rel="stylesheet"]'))) {
+    const clone = node.cloneNode(true) as HTMLElement
+    clone.setAttribute("data-atlas-synced-style", "true")
+    head.appendChild(clone)
+  }
+}
+
+const AttachAtlasPhoneViewport = Mount.makeStream(
+  "psionic-mobile/AttachAtlasPhoneViewport",
+  {
+    args: {
+      presetId: Schema.String
+    }
+  },
+  (hostEl: HTMLElement, { presetId }) =>
+    Stream.callback<never>(() =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          if (
+            typeof window === "undefined" ||
+            typeof document === "undefined" ||
+            typeof HTMLIFrameElement === "undefined" ||
+            !(hostEl instanceof HTMLIFrameElement)
+          ) {
+            return () => {}
+          }
+          const preset = findMobileScreenPreset(presetId)
+          if (!preset) return () => {}
+
+          let disposed = false
+          let mountedAppEl: HTMLElement | null = null
+          let childScope: Scope.Closeable | undefined
+          let headObserver: MutationObserver | null = null
+
+          const mountIntoIframe = () => {
+            if (disposed) return
+            const iframeDoc = hostEl.contentDocument
+            if (!iframeDoc) return
+            const appEl = iframeDoc.getElementById("app")
+            if (!appEl || mountedAppEl === appEl) return
+            mountedAppEl = appEl
+
+            syncParentHeadStylesIntoIframe(iframeDoc)
+
+            if (typeof MutationObserver !== "undefined" && headObserver === null) {
+              headObserver = new MutationObserver(() => {
+                if (!disposed && hostEl.contentDocument) {
+                  syncParentHeadStylesIntoIframe(hostEl.contentDocument)
+                }
+              })
+              headObserver.observe(document.head, {
+                childList: true,
+                subtree: true,
+                characterData: true
+              })
+            }
+
+            if (childScope !== undefined) {
+              void Effect.runPromise(Scope.close(childScope, Exit.void))
+            }
+            const nextScope = Scope.makeUnsafe()
+            childScope = nextScope
+            void Effect.runPromise(
+              BrowserHost.mountEffect(
+                PsionicMobileApp,
+                { presetModel: preset.model },
+                appEl
+              ).pipe(Scope.provide(nextScope))
+            )
+          }
+
+          hostEl.addEventListener("load", mountIntoIframe)
+          mountIntoIframe()
+
+          return () => {
+            disposed = true
+            hostEl.removeEventListener("load", mountIntoIframe)
+            headObserver?.disconnect()
+            headObserver = null
+            if (childScope !== undefined) {
+              const closing = childScope
+              childScope = undefined
+              void Effect.runPromise(Scope.close(closing, Exit.void))
+            }
+          }
+        }),
+        (cleanup) => Effect.sync(cleanup)
+      )
+    )
+)
+
+function scaleFactor(scale: AtlasScale): number {
+  if (scale === "55") return 0.56
+  if (scale === "75") return 0.75
+  return 1
+}
+
+export const PsionicMobileScreenAtlas = Html.component({
+  name: "PsionicMobileScreenAtlas",
+  props: Schema.Struct({}),
+  model: AtlasModel,
+  message: AtlasMsg,
+  restore: false
+}).make({
+  init: ($) =>
+    $.set({
+      group: "all",
+      scale: "55",
+      focusedPresetId: undefined
+    }),
+  update: {
+    SelectGroup: ($, { group }) => $.set({ ...$.model, group, focusedPresetId: undefined }),
+    SelectScale: ($, { scale }) => $.set({ ...$.model, scale }),
+    FocusPreset: ($, { presetId }) => $.set({ ...$.model, focusedPresetId: presetId })
+  },
+  view: (h, model) => {
+    const focused =
+      model.focusedPresetId !== undefined
+        ? findMobileScreenPreset(model.focusedPresetId)
+        : undefined
+    const factor = scaleFactor(model.scale)
+    const scaledW = Math.round(PHONE_W * factor)
+    const scaledH = Math.round(PHONE_H * factor)
+
+    const visibleGroups =
+      model.group === "all"
+        ? GROUP_HEADINGS
+        : GROUP_HEADINGS.filter((g) => g.group === model.group)
+
+    const renderPhoneCard = (preset: MobileScreenPreset, overrideScale?: number) => {
+      const f = overrideScale ?? factor
+      const w = Math.round(PHONE_W * f)
+      const hPx = Math.round(PHONE_H * f)
+      const isFocused = focused?.id === preset.id
+
+      return h.article
+        .key(preset.id)
+        .class("pm-atlas-card")
+        .attrs({
+          "data-group": preset.group,
+          "data-testid": `atlas-card-${preset.id}`
+        })
+        .style({ width: `${w}px` })
+        .children(
+          h.header.class("pm-atlas-card-head").children(
+            InlinePair(h, {
+              primary: preset.title,
+              muted: preset.stateLabel
+            }),
+            ArcadeButton(h, {
+              preset: "hud",
+              size: "xs",
+              onClick: AtlasMsg.FocusPreset({
+                presetId: isFocused ? undefined : preset.id
+              }),
+              testId: `atlas-focus-${preset.id}`,
+              text: isFocused ? "Grid" : "1:1"
+            })
+          ),
+          h.div
+            .class("pm-atlas-device")
+            .style({ width: `${w}px`, height: `${hPx}px` })
+            .children(
+              h.iframe
+                .class("pm-atlas-iframe")
+                .attrs({
+                  title: `${preset.title} — ${preset.stateLabel}`,
+                  srcdoc: ATLAS_IFRAME_SRCDOC,
+                  "data-testid": `atlas-iframe-${preset.id}`
+                })
+                .style({
+                  width: `${PHONE_W}px`,
+                  height: `${PHONE_H}px`,
+                  transform: `scale(${f.toFixed(4)})`
+                })
+                .onMount(
+                  AttachAtlasPhoneViewport({ presetId: preset.id }).pipe(
+                    Mount.map((never) => never)
+                  )
+                )
+            )
+        )
+    }
+
+    return h.div
+      .class("pm-atlas-root")
+      .attrs({
+        "data-color-theme": "arcade",
+        "data-scale": model.scale,
+        "data-testid": "psionic-mobile-atlas"
+      })
+      .children(
+        h.header.class("pm-atlas-bar").children(
+          h.div.class("pm-atlas-brand").children(
+            RingGlyph(h, { state: "mark", size: 14, decorative: true }),
+            h.h1
+              .class("pm-title oa-arcade-wordmark")
+              .attrs({ "data-accent-font": "true" })
+              .children("Psionic Code"),
+            InlinePair(h, {
+              primary: "Screen atlas",
+              muted: `${MOBILE_SCREEN_PRESETS.length} states`
+            })
+          ),
+          h.div.class("pm-atlas-controls").children(
+            h.div
+              .class("pm-atlas-filter-row")
+              .attrs({
+                role: "group",
+                "aria-label": "Surface group",
+                "data-testid": "atlas-group-filter"
+              })
+              .children(
+                (
+                  [
+                    { value: "all", label: "All" },
+                    { value: "pairing", label: "Pairing" },
+                    { value: "inbox", label: "Inbox" },
+                    { value: "thread", label: "Thread" },
+                    { value: "sheets", label: "Sheets" },
+                    { value: "hosts", label: "Hosts" }
+                  ] as const
+                ).map((item) =>
+                  ArcadeButton(h, {
+                    key: item.value,
+                    preset: "hud",
+                    size: "xs",
+                    selected: model.group === item.value,
+                    onClick: AtlasMsg.SelectGroup({ group: item.value }),
+                    testId: `atlas-group-${item.value}`,
+                    text: item.label
+                  })
+                )
+              ),
+            WordSwitcher(h, {
+              label: "Zoom scale",
+              words: [
+                { value: "55", word: "55%" },
+                { value: "75", word: "75%" },
+                { value: "100", word: "100%" }
+              ],
+              value: model.scale,
+              onSelect: (scale) => AtlasMsg.SelectScale({ scale }),
+              testId: "atlas-scale-switcher"
+            })
+          )
+        ),
+        focused !== undefined
+          ? h.section
+              .class("pm-atlas-focus-stage")
+              .attrs({ "data-testid": "atlas-focus-stage" })
+              .children(
+                ArcadeFrame(h, {
+                  internalSquareSize: 16,
+                  className: "pm-arcade-panel",
+                  children: renderPhoneCard(focused, 1)
+                })
+              )
+          : h.main
+              .class("pm-atlas-sections")
+              .style({
+                "--atlas-card-w": `${scaledW}px`,
+                "--atlas-card-h": `${scaledH}px`
+              })
+              .children(
+                visibleGroups.map((section) => {
+                  const items = MOBILE_SCREEN_PRESETS.filter(
+                    (p) => p.group === section.group
+                  )
+                  return h.section
+                    .key(section.group)
+                    .class("pm-atlas-section")
+                    .attrs({ "data-testid": `atlas-section-${section.group}` })
+                    .children(
+                      h.div.class("pm-atlas-section-head").children(
+                        h.h2.class("pm-atlas-section-title").children(section.label),
+                        h.span
+                          .class("pm-atlas-section-count")
+                          .children(`${items.length}`)
+                      ),
+                      h.div
+                        .class("pm-atlas-grid")
+                        .children(items.map((preset) => renderPhoneCard(preset)))
+                    )
+                })
+              )
+      )
+  }
+})

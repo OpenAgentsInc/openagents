@@ -277,7 +277,8 @@ export const MobileModel = Schema.Struct({
 export type MobileModel = typeof MobileModel.Type
 
 export const MobileProps = Schema.Struct({
-  restoredPingSeq: Schema.optional(Schema.Number)
+  restoredPingSeq: Schema.optional(Schema.Number),
+  presetModel: Schema.optional(MobileModel)
 })
 export type MobileProps = typeof MobileProps.Type
 
@@ -3191,6 +3192,9 @@ export const PsionicMobileApp = Html.component({
   restore: false
 }).make({
   init: ($) => {
+    if ($.props.presetModel !== undefined) {
+      return $.set($.props.presetModel)
+    }
     const snap = readMobileInitSnapshot()
     const initialSeq = $.props.restoredPingSeq ?? snap.initialSeq
     lastObservedPingSeq = initialSeq
@@ -3987,6 +3991,7 @@ export const PsionicMobileApp = Html.component({
       })
     },
     ViewportResized: ($, { width }) => {
+      if ($.props.presetModel !== undefined) return $.set($.model)
       if (width <= 0 || width === $.model.viewportWidth) return $.set($.model)
       return $.set({
         ...$.model,
