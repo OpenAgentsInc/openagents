@@ -16,6 +16,10 @@ export const OA3E_V3_TAG_BYTES = 16
 export const OA3E_FLAG_ZSTD = 0x01
 export const OA3E_FLAG_PQ_HYBRID = 0x02
 
+export const CLIENT_VAULT_SECRET_CREDENTIAL_ID = "client-vault-secret-v1" as const
+export const SYNC_RECOVERY_CODE_PREFIX = "oasync1." as const
+const CLIENT_VAULT_PRF_DOMAIN = "oa-client-prf-v2:"
+
 const PRF_HKDF_INFO = "openagents.mode2.prf-kek.v1"
 const KEY_WRAP_AAD = "openagents.mode2.keywrap.v1"
 
@@ -122,6 +126,13 @@ interface SyncNodeCryptoLike {
     info: Uint8Array,
     keylen: number
   ) => ArrayBuffer
+  readonly createHmac: (
+    alg: "sha256",
+    key: Uint8Array
+  ) => {
+    update(data: Uint8Array): unknown
+    digest(): Uint8Array
+  }
 }
 
 function getSyncNodeCrypto(): SyncNodeCryptoLike | null {
@@ -442,6 +453,130 @@ export async function deriveKekFromPasskeyPrf(
   return new Uint8Array(bits)
 }
 
+/**
+ * Derives a 32-byte PRF output from a cryptographically random 256-bit **client-only**
+ * device/vault secret (`clientSecret32` — stored exclusively in `0600` local `cloud-sync.json`,
+ * iOS Keychain, or Android Keystore, NEVER transmitted to the server or derivable from `accountId`).
+ */
+export async function derivePrfOutputFromClientVaultSecret(
+  clientSecret32: Uint8Array,
+  prfSalt: Uint8Array
+): Promise<Uint8Array> {
+  if (clientSecret32.byteLength !== 32) {
+    throw new Error("Client vault secret must be exactly 32 random bytes (256-bit).")
+  }
+  if (prfSalt.byteLength < 16) {
+    throw new Error("PRF salt must be at least 16 bytes.")
+  }
+  const message = concatBytes(utf8Encoder.encode(CLIENT_VAULT_PRF_DOMAIN), prfSalt)
+  const nodeCrypto = getSyncNodeCrypto()
+  if (nodeCrypto) {
+    const hmac = nodeCrypto.createHmac("sha256", clientSecret32)
+    hmac.update(message)
+    return new Uint8Array(hmac.digest())
+  }
+  const subtle = getSubtleCrypto()
+  const hmacKey = await subtle.importKey(
+    "raw",
+    toArrayBuffer(clientSecret32),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  )
+  const sig = await subtle.sign("HMAC", hmacKey, toArrayBuffer(message))
+  return new Uint8Array(sig)
+}
+
+export interface ParsedClientSyncRecoveryCode {
+  readonly clientSecret32: Uint8Array
+  readonly mirrorKey32?: Uint8Array | undefined
+  readonly keyEpoch?: number | undefined
+}
+
+export function formatClientSyncRecoveryCode(input: {
+  readonly clientSecret32: Uint8Array
+  readonly mirrorKey32?: Uint8Array | undefined
+  readonly keyEpoch?: number | undefined
+}): string {
+  if (input.clientSecret32.byteLength !== 32) {
+    throw new Error("clientSecret32 must be 32 bytes.")
+  }
+  const payload: Record<string, unknown> = {
+    v: 1,
+    s: encodeMirrorBase64Url(input.clientSecret32)
+  }
+  if (input.mirrorKey32 && input.mirrorKey32.byteLength === 32) {
+    payload["m"] = encodeMirrorBase64Url(input.mirrorKey32)
+  }
+  if (input.keyEpoch !== undefined && Number.isFinite(input.keyEpoch) && input.keyEpoch >= 1) {
+    payload["e"] = Math.floor(input.keyEpoch)
+  }
+  return `${SYNC_RECOVERY_CODE_PREFIX}${encodeMirrorBase64Url(utf8Encoder.encode(JSON.stringify(payload)))}`
+}
+
+export function parseClientSyncRecoveryCode(raw: string): ParsedClientSyncRecoveryCode | null {
+  const trimmed = raw.trim()
+  if (trimmed.length === 0) return null
+
+  if (trimmed.startsWith("psioniccode://")) {
+    try {
+      const u = new URL(trimmed)
+      const codeParam = u.searchParams.get("syncKey") ?? u.searchParams.get("code")
+      if (codeParam) return parseClientSyncRecoveryCode(codeParam)
+      const secretParam = u.searchParams.get("s")
+      if (secretParam) {
+        const sBytes = decodeMirrorBase64Url(secretParam)
+        if (sBytes.byteLength !== 32) return null
+        const mParam = u.searchParams.get("m")
+        const mBytes = mParam ? decodeMirrorBase64Url(mParam) : undefined
+        const eParam = Number(u.searchParams.get("e") ?? "")
+        return {
+          clientSecret32: sBytes,
+          ...(mBytes && mBytes.byteLength === 32 ? { mirrorKey32: mBytes } : {}),
+          ...(Number.isFinite(eParam) && eParam >= 1 ? { keyEpoch: Math.floor(eParam) } : {})
+        }
+      }
+    } catch {
+      return null
+    }
+  }
+
+  if (trimmed.startsWith(SYNC_RECOVERY_CODE_PREFIX)) {
+    try {
+      const bodyBytes = decodeMirrorBase64Url(trimmed.slice(SYNC_RECOVERY_CODE_PREFIX.length))
+      const parsed = JSON.parse(utf8Decoder.decode(bodyBytes)) as {
+        readonly v?: unknown
+        readonly s?: unknown
+        readonly m?: unknown
+        readonly e?: unknown
+      }
+      if (parsed.v !== 1 || typeof parsed.s !== "string") return null
+      const sBytes = decodeMirrorBase64Url(parsed.s)
+      if (sBytes.byteLength !== 32) return null
+      const mBytes = typeof parsed.m === "string" ? decodeMirrorBase64Url(parsed.m) : undefined
+      return {
+        clientSecret32: sBytes,
+        ...(mBytes && mBytes.byteLength === 32 ? { mirrorKey32: mBytes } : {}),
+        ...(typeof parsed.e === "number" && Number.isFinite(parsed.e) && parsed.e >= 1
+          ? { keyEpoch: Math.floor(parsed.e) }
+          : {})
+      }
+    } catch {
+      return null
+    }
+  }
+
+  try {
+    const rawBytes = decodeMirrorBase64Url(trimmed)
+    if (rawBytes.byteLength === 32) {
+      return { clientSecret32: rawBytes }
+    }
+  } catch {
+    // Invalid base64url
+  }
+  return null
+}
+
 export async function wrapMirrorKeyWithKek(options: {
   readonly mirrorKey32: Uint8Array
   readonly kek32: Uint8Array
@@ -657,8 +792,11 @@ export const ContinueMirroredSessionInCloudResponse = Schema.Struct({
 })
 export type ContinueMirroredSessionInCloudResponse = typeof ContinueMirroredSessionInCloudResponse.Type
 
-export const makeCanonicalOriginKey = (originHostId: string, originSessionId: string): string =>
-  `${originHostId.trim()}::${originSessionId.trim()}`
+export const makeCanonicalOriginKey = (originHostId: string, originSessionId: string): string => {
+  const host = originHostId.trim()
+  const session = originSessionId.trim()
+  return `${host.length}:${host}:${session}`
+}
 
 export interface DecryptedMirroredSessionView {
   readonly originHostId: string

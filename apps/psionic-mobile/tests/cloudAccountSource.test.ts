@@ -434,4 +434,120 @@ describe("CloudAccountSource & Darklit v2 Mode-2 Cloud Sync (#15046)", () => {
       await new Promise<void>((resolve) => laptopServer.close(() => resolve()))
     }
   })
+
+  it("rejects cross-session ciphertext replay swaps in loadMirroredSessionDetail and imports client-only sync recovery codes", async () => {
+    const mirrorKey32 = new Uint8Array(32)
+    for (let i = 0; i < 32; i += 1) mirrorKey32[i] = (i * 7 + 3) & 0xff
+    const clientSecret32 = new Uint8Array(32)
+    for (let i = 0; i < 32; i += 1) clientSecret32[i] = (i * 13 + 9) & 0xff
+
+    const otherKey = makeCanonicalOriginKey("srv_laptop_1", "ses_victim_other")
+    const otherSealed = await sealOa3eV3Json({
+      sessionId: otherKey,
+      seq: 2,
+      sessionKey32: mirrorKey32,
+      value: {
+        originHostId: "srv_laptop_1",
+        originSessionId: "ses_victim_other",
+        hostName: "Studio Mac",
+        summary: {
+          title: "Victim Thread",
+          cwd: "~/secret",
+          model: "openagents/pq4a",
+          harness: "psionic-code",
+          status: "idle",
+          turns: 1,
+          latestSeq: 2,
+          updatedAt: "2026-12-23T11:00:00Z"
+        },
+        items: [{ id: "u1", kind: "user", text: "Secret prompt" }]
+      }
+    })
+
+    let storedVault: MobileCloudVaultRecord | null = {
+      accountId: "wos_replay_test",
+      email: "sec@openagents.com",
+      label: "Sec",
+      origin: "https://openagents.com",
+      accessToken: "oa_at_replay_1",
+      mirrorKeyBase64Url: encodeMirrorBase64Url(mirrorKey32),
+      keyEpoch: 1,
+      balanceUsdMicros: 5_000_000
+    }
+
+    let serverMode: "mismatched_wire_ids" | "swapped_ciphertext" = "mismatched_wire_ids"
+    const source = new CloudAccountSource({
+      invokeRpc: async (method, params) => {
+        if (method === "auth.cloudVault") {
+          if (params?.vaultAction === "set") storedVault = params.cloudVault ?? null
+          return { ok: true, cloudVault: storedVault }
+        }
+        return { ok: true }
+      },
+      fetchImpl: async () => {
+        if (serverMode === "mismatched_wire_ids") {
+          return new Response(
+            JSON.stringify({
+              session: {
+                originHostId: "srv_laptop_1",
+                originSessionId: "ses_victim_other",
+                hostName: "Studio Mac",
+                platform: "darwin",
+                harness: "psionic-code",
+                keyEpoch: 1,
+                latestSeq: 2,
+                updatedAtMs: Date.now(),
+                oa3eSummaryWire: otherSealed.wireBase64Url,
+                oa3eTranscriptWire: otherSealed.wireBase64Url
+              }
+            }),
+            { status: 200 }
+          )
+        }
+        return new Response(
+          JSON.stringify({
+            session: {
+              originHostId: "srv_laptop_1",
+              originSessionId: "ses_requested_1",
+              hostName: "Studio Mac",
+              platform: "darwin",
+              harness: "psionic-code",
+              keyEpoch: 1,
+              latestSeq: 2,
+              updatedAtMs: Date.now(),
+              oa3eSummaryWire: otherSealed.wireBase64Url,
+              oa3eTranscriptWire: otherSealed.wireBase64Url
+            }
+          }),
+          { status: 200 }
+        )
+      }
+    })
+    await source.hydrateFromVault()
+
+    // 1. Server returns wire for ses_victim_other when ses_requested_1 was requested -> rejected BEFORE openOa3eV3Json
+    await expect(
+      source.loadMirroredSessionDetail("srv_laptop_1", "ses_requested_1")
+    ).rejects.toThrow(/Cross-session replay rejected/)
+
+    // 2. Server lies in outer JSON (`ses_requested_1`) while replaying `ses_victim_other` ciphertext -> AAD mismatch rejected
+    serverMode = "swapped_ciphertext"
+    await expect(
+      source.loadMirroredSessionDetail("srv_laptop_1", "ses_requested_1")
+    ).rejects.toThrow()
+
+    // 3. Import client-only recovery code via QR URI updates hardware vault cleanly
+    const { formatClientSyncRecoveryCode } = await import("@openagentsinc/shared/cloud-mirror.ts")
+    const syncCode = formatClientSyncRecoveryCode({
+      clientSecret32,
+      mirrorKey32,
+      keyEpoch: 4
+    })
+    const imported = await source.importSyncRecoveryCode(
+      `psioniccode://sync-key?syncKey=${encodeURIComponent(syncCode)}`
+    )
+    expect(imported).toBe(true)
+    expect(storedVault?.clientSyncSecretBase64Url).toBe(encodeMirrorBase64Url(clientSecret32))
+    expect(storedVault?.keyEpoch).toBe(4)
+  })
 })

@@ -172,4 +172,108 @@ describe("session-shares (#15050)", () => {
     expect(parseShareTtlSeconds("5s").ok).toBe(false)
     expect(parseShareTtlSeconds("999d").ok).toBe(false)
   })
+
+  it("detects and scrubs JSON-escaped quoted env secrets, multi-word mnemonics, colon assignments, and truncated PEM blocks without corrupting ATIF JSONL", () => {
+    const awsSecret = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+    const mnemonicWords =
+      "abandon ability able about above absent absorb abstract absurd abuse access accident"
+    const oauthVal = "sk_oauth_token_secret_9876543210abcdef"
+    const truncatedPemBody = "MIIEpAIBAAKCAQEA75truncatedKeyMaterialWithoutEndFooter991122"
+
+    const multiStepJsonl =
+      [
+        JSON.stringify({
+          type: "meta",
+          meta: { schema_version: "ATIF-v2.0", document_type: "trajectories" }
+        }),
+        JSON.stringify({
+          type: "trajectory",
+          session_id: "ses_escaped_1",
+          trajectory_id: "ses_escaped_1",
+          trajectory: {
+            title: "Escaped & truncated PEM audit",
+            status: "completed",
+            agent: { name: "psionic-code", version: "0.6.0" }
+          }
+        }),
+        JSON.stringify({
+          type: "step",
+          trajectory_id: "ses_escaped_1",
+          step: {
+            step_id: 1,
+            source: "user",
+            content: [
+              {
+                type: "text",
+                text: [
+                  `AWS_SECRET_KEY="${awsSecret}"`,
+                  `WALLET_MNEMONIC="${mnemonicWords}"`,
+                  `CLAUDE_CODE_OAUTH_TOKEN: "${oauthVal}"`,
+                  `Truncated key:\n-----BEGIN RSA PRIVATE KEY-----\n${truncatedPemBody}`
+                ].join("\n")
+              }
+            ]
+          }
+        }),
+        JSON.stringify({
+          type: "step",
+          trajectory_id: "ses_escaped_1",
+          step: {
+            step_id: 2,
+            source: "agent",
+            model: { name: "pq4a" },
+            content: [{ type: "text", text: "Trailing step must survive intact after truncated PEM." }],
+            actions: [
+              {
+                action_id: "call_env_1",
+                name: "Bash",
+                arguments: {
+                  AWS_SECRET_KEY: awsSecret,
+                  command: `WALLET_MNEMONIC: "${mnemonicWords}" ./run.sh`
+                },
+                output: [{ type: "text", text: "Done" }]
+              }
+            ]
+          }
+        })
+      ].join("\n") + "\n"
+
+    // 1. Individual secret tripwires fail closed when allowRedacted=false
+    for (const singleCase of [
+      makeCleanAtifJsonl(`AWS_SECRET_KEY="${awsSecret}"`, "ok"),
+      makeCleanAtifJsonl(`WALLET_MNEMONIC="${mnemonicWords}"`, "ok"),
+      makeCleanAtifJsonl(`CLAUDE_CODE_OAUTH_TOKEN: "${oauthVal}"`, "ok"),
+      makeCleanAtifJsonl(`-----BEGIN EC PRIVATE KEY-----\n${truncatedPemBody}`, "ok")
+    ]) {
+      const blocked = prepareScrubbedSessionShareFromAtif({
+        rawAtifJsonl: singleCase,
+        allowRedacted: false
+      })
+      expect(blocked.ok).toBe(false)
+      if (!blocked.ok) {
+        expect(blocked.code).toBe("secrets_detected")
+      }
+    }
+
+    // 2. Combined multi-step trace with truncated PEM scrubs cleanly under allowRedacted=true
+    //    without eating across JSONL lines or failing ATIF-v2.0 validation!
+    const scrubbed = prepareScrubbedSessionShareFromAtif({
+      rawAtifJsonl: multiStepJsonl,
+      allowRedacted: true
+    })
+    expect(scrubbed.ok).toBe(true)
+    if (!scrubbed.ok) return
+
+    expect(scrubbed.snapshot.stepCount).toBe(2)
+    expect(scrubbed.snapshot.steps[1]?.message).toContain(
+      "Trailing step must survive intact after truncated PEM."
+    )
+    const outStr = JSON.stringify(scrubbed.snapshot)
+    expect(outStr).not.toContain(awsSecret)
+    expect(outStr).not.toContain("abandon ability")
+    expect(outStr).not.toContain("access accident")
+    expect(outStr).not.toContain(oauthVal)
+    expect(outStr).not.toContain(truncatedPemBody)
+    expect(outStr).not.toContain("BEGIN RSA PRIVATE KEY")
+  })
 })

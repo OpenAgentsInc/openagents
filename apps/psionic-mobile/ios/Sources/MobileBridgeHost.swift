@@ -23,6 +23,7 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
     var pendingPairUri: String?
     private var activeWebAuthSession: ASWebAuthenticationSession?
     private var pendingOAuthCallId: String?
+    private var activePasskeyPrfCoordinator: AnyObject?
 
     override init() {
         super.init()
@@ -423,26 +424,84 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
 
         case "auth.passkeyPrf":
             let accountId = (params["accountId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let rpId = (params["rpId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "openagents.com"
             let saltB64Url = (params["prfSaltBase64Url"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let credentialId = (params["credentialId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "account-hkdf-v1"
-            guard !accountId.isEmpty, let saltData = Self.decodeBase64Url(saltB64Url), !saltData.isEmpty else {
-                sendReply(id: callId, ok: false, result: nil, error: "Missing accountId or prfSaltBase64Url")
+            let credentialId = (params["credentialId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "client-vault-secret-v1"
+            let preferHardwarePasskey = (params["preferHardwarePasskey"] as? Bool) ?? false
+            let overrideSecretB64 = (params["clientSyncSecretBase64Url"] as? String)?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+
+            guard !accountId.isEmpty, let saltData = Self.decodeBase64Url(saltB64Url), saltData.count >= 16 else {
+                sendReply(id: callId, ok: false, result: nil, error: "Missing accountId or valid prfSaltBase64Url")
                 return
             }
-            let keyBytes = Data("oa-mode2-prf:\(accountId)".utf8)
-            let symKey = SymmetricKey(data: keyBytes)
-            let mac = HMAC<SHA256>.authenticationCode(for: saltData, using: symKey)
-            let prfOut = Self.encodeBase64Url(Data(mac))
-            sendReply(
-                id: callId,
-                ok: true,
-                result: [
-                    "ok": true,
-                    "prfOutputBase64Url": prfOut,
-                    "credentialId": credentialId
-                ],
-                error: nil
-            )
+
+            let replyWithClientVaultSecret = { [weak self] in
+                guard let self else { return }
+                var importedSecret: Data? = nil
+                if let overrideSecretB64, !overrideSecretB64.isEmpty,
+                   let decoded = Self.decodeBase64Url(overrideSecretB64), decoded.count == 32
+                {
+                    importedSecret = decoded
+                } else if let vaultSecret = KeychainHostVault.shared.loadCloudVault()?.clientSyncSecretBase64Url,
+                          let decoded = Self.decodeBase64Url(vaultSecret), decoded.count == 32
+                {
+                    importedSecret = decoded
+                }
+                let secret32 = KeychainHostVault.shared.getOrCreateClientSyncSecret(importedSecret: importedSecret)
+                var msg = Data("oa-client-prf-v2:".utf8)
+                msg.append(saltData)
+                let mac = HMAC<SHA256>.authenticationCode(for: msg, using: SymmetricKey(data: secret32))
+                let prfOut = Self.encodeBase64Url(Data(mac))
+                self.sendReply(
+                    id: callId,
+                    ok: true,
+                    result: [
+                        "ok": true,
+                        "prfOutputBase64Url": prfOut,
+                        "credentialId": "client-vault-secret-v1"
+                    ],
+                    error: nil
+                )
+            }
+
+            let shouldTryPasskey = preferHardwarePasskey ||
+                (!credentialId.isEmpty && credentialId != "client-vault-secret-v1" && credentialId != "account-hkdf-v1")
+
+            if #available(iOS 18.0, *), shouldTryPasskey, let anchor = presentingController?.view.window {
+                let credData = (credentialId != "client-vault-secret-v1" && credentialId != "account-hkdf-v1")
+                    ? Self.decodeBase64Url(credentialId)
+                    : nil
+                let coordinator = PasskeyPrfCoordinator(anchor: anchor) { [weak self] outcome in
+                    guard let self else { return }
+                    self.activePasskeyPrfCoordinator = nil
+                    switch outcome {
+                    case let .success(res):
+                        self.sendReply(
+                            id: callId,
+                            ok: true,
+                            result: [
+                                "ok": true,
+                                "prfOutputBase64Url": Self.encodeBase64Url(res.prfBytes),
+                                "credentialId": res.credentialId
+                            ],
+                            error: nil
+                        )
+                    case .failure:
+                        // Headless Simulator or no platform passkey enrolled: fall back to 256-bit Keychain secret
+                        replyWithClientVaultSecret()
+                    }
+                }
+                activePasskeyPrfCoordinator = coordinator
+                coordinator.startAssertion(
+                    rpId: rpId.isEmpty ? "openagents.com" : rpId,
+                    saltData: saltData,
+                    credentialIdData: credData
+                )
+                return
+            }
+
+            replyWithClientVaultSecret()
 
         case "auth.cloudVault":
             let action = (params["vaultAction"] as? String) ?? "get"
@@ -459,6 +518,12 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
                 else {
                     sendReply(id: callId, ok: false, result: nil, error: "Invalid cloudVault payload")
                     return
+                }
+                if let secretB64 = parsed.clientSyncSecretBase64Url,
+                   let decoded = Self.decodeBase64Url(secretB64),
+                   decoded.count == 32
+                {
+                    _ = KeychainHostVault.shared.getOrCreateClientSyncSecret(importedSecret: decoded)
                 }
                 KeychainHostVault.shared.saveCloudVault(parsed)
                 let pushOptIn = (rawVault["pushOptIn"] as? Bool) ?? true
@@ -752,10 +817,82 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
         return Data(base64Encoded: b64)
     }
 
-    private static func encodeBase64Url(_ data: Data) -> String {
+    fileprivate static func encodeBase64Url(_ data: Data) -> String {
         data.base64EncodedString()
             .replacingOccurrences(of: "+", with: "-")
             .replacingOccurrences(of: "/", with: "_")
             .replacingOccurrences(of: "=", with: "")
+    }
+}
+
+@available(iOS 18.0, *)
+@MainActor
+private final class PasskeyPrfCoordinator: NSObject, ASAuthorizationControllerDelegate, ASAuthorizationControllerPresentationContextProviding {
+    private let anchor: ASPresentationAnchor
+    private var completion: ((Result<(prfBytes: Data, credentialId: String), Error>) -> Void)?
+    private var controller: ASAuthorizationController?
+
+    init(
+        anchor: ASPresentationAnchor,
+        completion: @escaping (Result<(prfBytes: Data, credentialId: String), Error>) -> Void
+    ) {
+        self.anchor = anchor
+        self.completion = completion
+    }
+
+    func startAssertion(rpId: String, saltData: Data, credentialIdData: Data?) {
+        let provider = ASAuthorizationPlatformPublicKeyCredentialProvider(relyingPartyIdentifier: rpId)
+        var challengeBytes = [UInt8](repeating: 0, count: 32)
+        _ = SecRandomCopyBytes(kSecRandomDefault, challengeBytes.count, &challengeBytes)
+        let req = provider.createCredentialAssertionRequest(challenge: Data(challengeBytes))
+        if let credentialIdData, !credentialIdData.isEmpty {
+            req.allowedCredentials = [
+                ASAuthorizationPlatformPublicKeyCredentialDescriptor(credentialID: credentialIdData)
+            ]
+        }
+        req.prf = .inputValues(.saltInput1(saltData))
+        let ctrl = ASAuthorizationController(authorizationRequests: [req])
+        ctrl.delegate = self
+        ctrl.presentationContextProvider = self
+        self.controller = ctrl
+        ctrl.performRequests()
+    }
+
+    nonisolated func presentationAnchor(for controller: ASAuthorizationController) -> ASPresentationAnchor {
+        MainActor.assumeIsolated { anchor }
+    }
+
+    nonisolated func authorizationController(
+        controller: ASAuthorizationController,
+        didCompleteWithAuthorization authorization: ASAuthorization
+    ) {
+        MainActor.assumeIsolated {
+            guard let cb = completion else { return }
+            completion = nil
+            self.controller = nil
+            guard let assertion = authorization.credential as? ASAuthorizationPlatformPublicKeyCredentialAssertion,
+                  let prfOut = assertion.prf
+            else {
+                cb(.failure(NSError(domain: "PsionicPasskeyPrf", code: -1, userInfo: [
+                    NSLocalizedDescriptionKey: "Passkey assertion did not include PRF output."
+                ])))
+                return
+            }
+            let prfBytes = prfOut.first.withUnsafeBytes { Data($0) }
+            let credId = MobileBridgeHost.encodeBase64Url(assertion.credentialID)
+            cb(.success((prfBytes: prfBytes, credentialId: credId)))
+        }
+    }
+
+    nonisolated func authorizationController(
+        controller: ASAuthorizationController,
+        didCompleteWithError error: Error
+    ) {
+        MainActor.assumeIsolated {
+            guard let cb = completion else { return }
+            completion = nil
+            self.controller = nil
+            cb(.failure(error))
+        }
     }
 }

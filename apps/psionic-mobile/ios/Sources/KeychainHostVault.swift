@@ -36,6 +36,7 @@ struct StoredCloudVault: Codable, Equatable {
     var refreshToken: String?
     var expiresAtMs: Double?
     var mirrorKeyBase64Url: String?
+    var clientSyncSecretBase64Url: String?
     var keyEpoch: Int?
     var balanceUsdMicros: Double?
 
@@ -51,6 +52,9 @@ struct StoredCloudVault: Codable, Equatable {
         if let expiresAtMs { dict["expiresAtMs"] = expiresAtMs }
         if let mirrorKeyBase64Url, !mirrorKeyBase64Url.isEmpty {
             dict["mirrorKeyBase64Url"] = mirrorKeyBase64Url
+        }
+        if let clientSyncSecretBase64Url, !clientSyncSecretBase64Url.isEmpty {
+            dict["clientSyncSecretBase64Url"] = clientSyncSecretBase64Url
         }
         if let keyEpoch { dict["keyEpoch"] = keyEpoch }
         if let balanceUsdMicros { dict["balanceUsdMicros"] = balanceUsdMicros }
@@ -77,6 +81,7 @@ struct StoredCloudVault: Codable, Equatable {
             refreshToken: raw["refreshToken"] as? String,
             expiresAtMs: (raw["expiresAtMs"] as? NSNumber)?.doubleValue,
             mirrorKeyBase64Url: raw["mirrorKeyBase64Url"] as? String,
+            clientSyncSecretBase64Url: raw["clientSyncSecretBase64Url"] as? String,
             keyEpoch: (raw["keyEpoch"] as? NSNumber)?.intValue,
             balanceUsdMicros: (raw["balanceUsdMicros"] as? NSNumber)?.doubleValue
         )
@@ -99,6 +104,7 @@ final class KeychainHostVault {
     private let hostsAccount = "paired_hosts_catalog"
     private let pushAccount = "device_push_preferences_v2"
     private let cloudAccount = "mode2_cloud_vault"
+    private let clientSyncSecretAccount = "mode2_client_sync_secret_v1"
     private let lock = NSLock()
 
     let sharedAccessGroup: String
@@ -110,6 +116,7 @@ final class KeychainHostVault {
     private var simulatorMemoryHosts: [StoredPairedHost]?
     private var simulatorMemoryPush: StoredPushPreferences?
     private var simulatorMemoryCloud: StoredCloudVault?
+    private var simulatorMemoryClientSyncSecret: Data?
     #endif
 
     init(explicitAccessGroup: String? = nil) {
@@ -162,12 +169,15 @@ final class KeychainHostVault {
         writeHostsLocked([])
         deleteAccountLocked(account: pushAccount)
         deleteAccountLocked(account: cloudAccount)
+        deleteAccountLocked(account: clientSyncSecretAccount)
         #if targetEnvironment(simulator)
         simulatorMemoryPush = nil
         simulatorMemoryCloud = nil
+        simulatorMemoryClientSyncSecret = nil
         removeSimulatorFallbackFile(name: "push.json")
         removeSimulatorFallbackFile(name: "hosts.json")
         removeSimulatorFallbackFile(name: "cloud.json")
+        removeSimulatorFallbackFile(name: "syncsecret.bin")
         #endif
     }
 
@@ -223,6 +233,65 @@ final class KeychainHostVault {
         simulatorMemoryCloud = nil
         removeSimulatorFallbackFile(name: "cloud.json")
         #endif
+    }
+
+    /// Returns a 32-byte (256-bit) cryptographically random client-only secret stored in
+    /// hardware Keychain (`HQWSG26L43.com.openagents.psioniccode`) — NEVER transmitted to the
+    /// server and NEVER derived from `accountId`. Supports importing an explicit 32-byte secret
+    /// paired across the user's devices via recovery code or QR.
+    func getOrCreateClientSyncSecret(importedSecret: Data? = nil) -> Data {
+        lock.lock()
+        defer { lock.unlock() }
+        if let importedSecret, importedSecret.count == 32 {
+            let (groupedStatus, _) = upsertKeychainDataLocked(account: clientSyncSecretAccount, data: importedSecret)
+            #if targetEnvironment(simulator)
+            if groupedStatus != errSecSuccess {
+                simulatorMemoryClientSyncSecret = importedSecret
+                writeSimulatorFallbackFile(name: "syncsecret.bin", data: importedSecret)
+            } else {
+                simulatorMemoryClientSyncSecret = nil
+                removeSimulatorFallbackFile(name: "syncsecret.bin")
+            }
+            #else
+            _ = groupedStatus
+            #endif
+            return importedSecret
+        }
+
+        let existing = copyKeychainDataWithMigrationLocked(account: clientSyncSecretAccount)
+        switch existing {
+        case let .found(data) where data.count == 32:
+            return data
+        case .missingEntitlement:
+            #if targetEnvironment(simulator)
+            if let fileData = readSimulatorFallbackFile(name: "syncsecret.bin"), fileData.count == 32 {
+                simulatorMemoryClientSyncSecret = fileData
+                return fileData
+            }
+            if let mem = simulatorMemoryClientSyncSecret, mem.count == 32 {
+                return mem
+            }
+            #endif
+        default:
+            break
+        }
+
+        var fresh = [UInt8](repeating: 0, count: 32)
+        _ = SecRandomCopyBytes(kSecRandomDefault, fresh.count, &fresh)
+        let generated = Data(fresh)
+        let (groupedStatus, _) = upsertKeychainDataLocked(account: clientSyncSecretAccount, data: generated)
+        #if targetEnvironment(simulator)
+        if groupedStatus != errSecSuccess {
+            simulatorMemoryClientSyncSecret = generated
+            writeSimulatorFallbackFile(name: "syncsecret.bin", data: generated)
+        } else {
+            simulatorMemoryClientSyncSecret = nil
+            removeSimulatorFallbackFile(name: "syncsecret.bin")
+        }
+        #else
+        _ = groupedStatus
+        #endif
+        return generated
     }
 
     // MARK: - Device E2EE Push Keypair & Mode-1 Opt-In Preferences

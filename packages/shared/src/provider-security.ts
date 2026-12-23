@@ -290,7 +290,11 @@ export const redactProviderSecrets = (input: string): string => {
   if (!input || input.length === 0) return input
   let out = input
   out = out.replace(
-    /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/gi,
+    /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----/gi,
+    "[REDACTED_PEM_KEY]"
+  )
+  out = out.replace(
+    /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----(?:\\r|\\n|[\r\nA-Za-z0-9+/= :.-])*/gi,
     "[REDACTED_PEM_KEY]"
   )
   out = out.replace(/(authorization\s*:\s*(?:\\+"|["'])?)[^\r\n",}'\\]+/gi, "$1[REDACTED]")
@@ -310,15 +314,27 @@ export const redactProviderSecrets = (input: string): string => {
     "[REDACTED]"
   )
   out = out.replace(
-    /(\b(?:[A-Z0-9_]*?(?:token|api_key|apikey|secret|private_key|privatekey|password|cookie))\s*=\s*(?:\\+"|["'])?)[^\s&"';\r\n\\]+/gi,
+    /(\b(?:[A-Z0-9_]*?(?:token|api_key|apikey|secret_key|secret_access_key|secret|private_key|privatekey|password|passwd|cookie|mnemonic|seed_phrase))\s*[=:]\s*\\")(?!\[REDACTED)(?:\\\\.|[^"\\])+\\"/gi,
+    '$1[REDACTED]\\"'
+  )
+  out = out.replace(
+    /(\b(?:[A-Z0-9_]*?(?:token|api_key|apikey|secret_key|secret_access_key|secret|private_key|privatekey|password|passwd|cookie|mnemonic|seed_phrase))\s*[=:]\s*")(?!\[REDACTED)(?:\\.|[^"\\])+"/gi,
+    '$1[REDACTED]"'
+  )
+  out = out.replace(
+    /(\b(?:[A-Z0-9_]*?(?:token|api_key|apikey|secret_key|secret_access_key|secret|private_key|privatekey|password|passwd|cookie|mnemonic|seed_phrase))\s*[=:]\s*')(?!\[REDACTED)(?:\\.|[^'\\])+'/gi,
+    "$1[REDACTED]'"
+  )
+  out = out.replace(
+    /(\b(?:[A-Z0-9_]*?(?:token|api_key|apikey|secret_key|secret_access_key|secret|private_key|privatekey|password|passwd|cookie|mnemonic|seed_phrase))\s*=\s*)(?!\[REDACTED|["']|null\b|undefined\b|false\b|true\b)[^\s&"';\r\n\\]+/gi,
     "$1[REDACTED]"
   )
   out = out.replace(
-    /(\\"(?:token|secret|apiKey|api_key|x-api-key|x-goog-api-key|client_secret|clientSecret|private_key|privateKey|bedrockApiKey|awsSecretAccessKey|awsSessionToken|setupToken|setup_token|password|cookie|authorization|accessToken|refreshToken|access_token|refresh_token)\\"\s*:\s*\\")((?:\\\\.|[^"\\])*)(\\")/gi,
+    /(\\"(?:token|secret|apiKey|api_key|x-api-key|x-goog-api-key|client_secret|clientSecret|private_key|privateKey|bedrockApiKey|awsSecretAccessKey|awsSessionToken|setupToken|setup_token|password|cookie|authorization|accessToken|refreshToken|access_token|refresh_token|mnemonic|seedPhrase|seed_phrase)\\"\s*:\s*\\")(?!\[REDACTED)((?:\\\\.|[^"\\])*)(\\")/gi,
     "$1[REDACTED]$3"
   )
   out = out.replace(
-    /("(?:token|secret|apiKey|api_key|x-api-key|x-goog-api-key|client_secret|clientSecret|private_key|privateKey|bedrockApiKey|awsSecretAccessKey|awsSessionToken|setupToken|setup_token|password|cookie|authorization|accessToken|refreshToken|access_token|refresh_token)"\s*:\s*")((?:\\.|[^"\\])*)(")/gi,
+    /("(?:token|secret|apiKey|api_key|x-api-key|x-goog-api-key|client_secret|clientSecret|private_key|privateKey|bedrockApiKey|awsSecretAccessKey|awsSessionToken|setupToken|setup_token|password|cookie|authorization|accessToken|refreshToken|access_token|refresh_token|mnemonic|seedPhrase|seed_phrase)"\s*:\s*")(?!\[REDACTED)((?:\\.|[^"\\])*)(")/gi,
     "$1[REDACTED]$3"
   )
   return out

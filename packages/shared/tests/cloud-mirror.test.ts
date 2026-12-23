@@ -3,9 +3,13 @@ import { propTest } from "@anomaly/tear/pbt/vitest"
 import { describe, expect, it } from "vitest"
 import {
   deriveKekFromPasskeyPrf,
+  derivePrfOutputFromClientVaultSecret,
+  formatClientSyncRecoveryCode,
   formatUsdCreditsFromMicros,
+  makeCanonicalOriginKey,
   mergeHybridWorkspaceInbox,
   openOa3eV3Json,
+  parseClientSyncRecoveryCode,
   sealOa3eV3Json,
   unwrapMirrorKeyWithKek,
   wrapMirrorKeyWithKek
@@ -143,5 +147,66 @@ describe("cloud-mirror OA3E v3, Passkey PRF unwrap & hybrid inbox dedupe (#15046
 
     expect(formatUsdCreditsFromMicros(12_500_000)).toBe("$12.50")
     expect(formatUsdCreditsFromMicros(0)).toBe("$0.00")
+  })
+
+  it("prevents makeCanonicalOriginKey delimiter-injection collisions via length-prefixed encoding", () => {
+    expect(makeCanonicalOriginKey("srv_A::evil", "ses_1")).not.toBe(
+      makeCanonicalOriginKey("srv_A", "evil::ses_1")
+    )
+    expect(makeCanonicalOriginKey("srv_A:5:srv_A", "ses_1")).not.toBe(
+      makeCanonicalOriginKey("srv_A", "5:srv_A:ses_1")
+    )
+    expect(makeCanonicalOriginKey("srv_host", "ses_42")).toBe("8:srv_host:ses_42")
+  })
+
+  it("enforces zero-knowledge client-only KEK entropy and round-trips recovery codes / QR URIs", async () => {
+    const accountId = "wos_zk_owner_1"
+    const clientSecret32 = globalThis.crypto.getRandomValues(new Uint8Array(32))
+    const prfSalt = globalThis.crypto.getRandomValues(new Uint8Array(32))
+    const mirrorKey32 = globalThis.crypto.getRandomValues(new Uint8Array(32))
+
+    const prfOut = await derivePrfOutputFromClientVaultSecret(clientSecret32, prfSalt)
+    const kek32 = await deriveKekFromPasskeyPrf(prfOut, prfSalt)
+    const wrapped = await wrapMirrorKeyWithKek({ mirrorKey32, kek32, accountId })
+
+    // Server DB attacker who knows accountId + prfSalt + wrappedKey + iv CANNOT derive kek32
+    const legacyAccountGuess = new Uint8Array(
+      await globalThis.crypto.subtle.digest(
+        "SHA-256",
+        new TextEncoder().encode(`oa-mode2-prf:${accountId}`)
+      )
+    )
+    const guessedKek = await deriveKekFromPasskeyPrf(legacyAccountGuess, prfSalt)
+    await expect(
+      unwrapMirrorKeyWithKek({
+        wrappedKeyBase64Url: wrapped.wrappedKeyBase64Url,
+        ivBase64Url: wrapped.ivBase64Url,
+        kek32: guessedKek,
+        accountId
+      })
+    ).rejects.toThrow()
+
+    // Legitimate paired device importing recovery code or psioniccode://sync-key URI unwraps cleanly
+    const code = formatClientSyncRecoveryCode({ clientSecret32, mirrorKey32, keyEpoch: 3 })
+    const parsedFromCode = parseClientSyncRecoveryCode(code)
+    expect(parsedFromCode?.clientSecret32).toEqual(clientSecret32)
+    expect(parsedFromCode?.mirrorKey32).toEqual(mirrorKey32)
+    expect(parsedFromCode?.keyEpoch).toBe(3)
+
+    const qrUri = `psioniccode://sync-key?syncKey=${encodeURIComponent(code)}`
+    const parsedFromUri = parseClientSyncRecoveryCode(qrUri)
+    expect(parsedFromUri?.clientSecret32).toEqual(clientSecret32)
+    const importedPrf = await derivePrfOutputFromClientVaultSecret(
+      parsedFromUri!.clientSecret32,
+      prfSalt
+    )
+    const importedKek = await deriveKekFromPasskeyPrf(importedPrf, prfSalt)
+    const unwrapped = await unwrapMirrorKeyWithKek({
+      wrappedKeyBase64Url: wrapped.wrappedKeyBase64Url,
+      ivBase64Url: wrapped.ivBase64Url,
+      kek32: importedKek,
+      accountId
+    })
+    expect(unwrapped).toEqual(mirrorKey32)
   })
 })

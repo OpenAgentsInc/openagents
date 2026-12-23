@@ -12,14 +12,17 @@
  *    into `oa-sandbox:trixie-coax` and routes 100% of inference via `https://openagents.com/api/v1`.
  */
 import {
+  CLIENT_VAULT_SECRET_CREDENTIAL_ID,
   ContinueMirroredSessionInCloudResponse,
   decodeMirrorBase64Url,
   deriveKekFromPasskeyPrf,
   encodeMirrorBase64Url,
+  formatClientSyncRecoveryCode,
   formatUsdCreditsFromMicros,
   makeCanonicalOriginKey,
   mergeHybridWorkspaceInbox,
   openOa3eV3Json,
+  parseClientSyncRecoveryCode,
   unwrapMirrorKeyWithKek,
   type CloudMirrorKeyRingWire,
   type CloudMirroredSessionWire,
@@ -46,9 +49,12 @@ export const DEFAULT_CLOUD_MODEL = "openagents/pq4a" as const
 const WORKOS_AUTHORIZE_URL = "https://api.workos.com/user_management/authorize" as const
 
 export {
+  CLIENT_VAULT_SECRET_CREDENTIAL_ID,
+  formatClientSyncRecoveryCode,
   formatUsdCreditsFromMicros,
   makeCanonicalOriginKey,
   mergeHybridWorkspaceInbox,
+  parseClientSyncRecoveryCode,
   type CloudMirrorTranscriptItem,
   type CloudSandboxSessionInput,
   type DecryptedMirroredSessionView,
@@ -215,6 +221,7 @@ export class CloudAccountSource {
     readonly origin: string
     readonly accountId: string
     readonly accessToken: string
+    readonly clientSyncSecretBase64Url?: string | undefined
   }): Promise<{ readonly mirrorKeyBase64Url?: string; readonly keyEpoch?: number }> {
     const ringRes = await this.fetchFn(`${options.origin}/api/v1/cloud-mirror/key-ring`, {
       method: "GET",
@@ -230,11 +237,20 @@ export class CloudAccountSource {
     const ring = ringJson.keyRing
     if (!ring) return {}
 
+    const preferHardwarePasskey =
+      ring.credentialId !== undefined &&
+      ring.credentialId !== CLIENT_VAULT_SECRET_CREDENTIAL_ID &&
+      ring.credentialId !== "account-hkdf-v1"
+    const effectiveClientSecret =
+      options.clientSyncSecretBase64Url ?? this.cachedVault?.clientSyncSecretBase64Url
+
     const prfRes = await this.rpc("auth.passkeyPrf", {
       rpId: new URL(options.origin).hostname,
       accountId: options.accountId,
       prfSaltBase64Url: ring.prfSaltBase64Url,
-      credentialId: ring.credentialId
+      credentialId: ring.credentialId,
+      preferHardwarePasskey,
+      ...(effectiveClientSecret ? { clientSyncSecretBase64Url: effectiveClientSecret } : {})
     })
     if (!prfRes.prfOutputBase64Url) return {}
 
@@ -409,13 +425,55 @@ export class CloudAccountSource {
     readonly accessToken: string
     readonly origin?: string | undefined
     readonly refreshToken?: string | undefined
+    readonly clientSyncSecretBase64Url?: string | undefined
   }): Promise<CloudAccountSummaryView> {
     const origin = normalizeOrigin(options.origin ?? this.defaultOrigin)
     return this.completeVaultLogin({
       origin,
       accessToken: options.accessToken.trim(),
-      refreshToken: options.refreshToken
+      refreshToken: options.refreshToken,
+      clientSyncSecretBase64Url: options.clientSyncSecretBase64Url
     })
+  }
+
+  /**
+   * Imports a 256-bit client-only sync secret (`oasync1...` recovery code or
+   * `psioniccode://sync-key?...` QR URI) into the hardware vault so paired devices
+   * unwrap `OA3E v3` key-rings with zero server knowledge.
+   */
+  async importSyncRecoveryCode(rawCodeOrUri: string): Promise<boolean> {
+    const parsed = parseClientSyncRecoveryCode(rawCodeOrUri)
+    if (!parsed) return false
+    const secretB64 = encodeMirrorBase64Url(parsed.clientSecret32)
+    const mirrorB64 = parsed.mirrorKey32 ? encodeMirrorBase64Url(parsed.mirrorKey32) : undefined
+    if (!this.cachedVault) return false
+
+    let resolvedMirrorB64 = mirrorB64
+    let resolvedEpoch = parsed.keyEpoch ?? this.cachedVault.keyEpoch
+    if (!resolvedMirrorB64) {
+      try {
+        const unwrapped = await this.unwrapMirrorKeyForAccount({
+          origin: this.cachedVault.origin,
+          accountId: this.cachedVault.accountId,
+          accessToken: this.cachedVault.accessToken,
+          clientSyncSecretBase64Url: secretB64
+        })
+        resolvedMirrorB64 = unwrapped.mirrorKeyBase64Url
+        if (unwrapped.keyEpoch !== undefined) resolvedEpoch = unwrapped.keyEpoch
+      } catch {
+        // Keep imported client secret for future key-ring unlock
+      }
+    }
+
+    const updated: MobileCloudVaultRecord = {
+      ...this.cachedVault,
+      clientSyncSecretBase64Url: secretB64,
+      ...(resolvedMirrorB64 ? { mirrorKeyBase64Url: resolvedMirrorB64 } : {}),
+      ...(resolvedEpoch !== undefined ? { keyEpoch: resolvedEpoch } : {})
+    }
+    this.cachedVault = updated
+    await this.rpc("auth.cloudVault", { vaultAction: "set", cloudVault: updated })
+    return true
   }
 
   private async completeVaultLogin(input: {
@@ -423,15 +481,19 @@ export class CloudAccountSource {
     readonly accessToken: string
     readonly refreshToken?: string | undefined
     readonly expiresAtMs?: number | undefined
+    readonly clientSyncSecretBase64Url?: string | undefined
   }): Promise<CloudAccountSummaryView> {
     const profile = await this.fetchAccountProfile(input.origin, input.accessToken)
+    const effectiveSecret =
+      input.clientSyncSecretBase64Url ?? this.cachedVault?.clientSyncSecretBase64Url
     let mirrorKeyBase64Url: string | undefined
     let keyEpoch: number | undefined
     try {
       const unwrapped = await this.unwrapMirrorKeyForAccount({
         origin: input.origin,
         accountId: profile.accountId,
-        accessToken: input.accessToken
+        accessToken: input.accessToken,
+        clientSyncSecretBase64Url: effectiveSecret
       })
       mirrorKeyBase64Url = unwrapped.mirrorKeyBase64Url
       keyEpoch = unwrapped.keyEpoch
@@ -447,6 +509,7 @@ export class CloudAccountSource {
       accessToken: input.accessToken,
       ...(input.refreshToken ? { refreshToken: input.refreshToken } : {}),
       ...(input.expiresAtMs !== undefined ? { expiresAtMs: input.expiresAtMs } : {}),
+      ...(effectiveSecret ? { clientSyncSecretBase64Url: effectiveSecret } : {}),
       ...(mirrorKeyBase64Url ? { mirrorKeyBase64Url } : {}),
       ...(keyEpoch !== undefined ? { keyEpoch } : {}),
       balanceUsdMicros: profile.balanceUsdMicros
@@ -639,6 +702,11 @@ export class CloudAccountSource {
     originHostId: string,
     originSessionId: string
   ): Promise<DecryptedMirroredSessionView> {
+    const expectedHostId = originHostId.trim()
+    const expectedSessionId = originSessionId.trim()
+    if (!expectedHostId || !expectedSessionId) {
+      throw new Error("Missing originHostId or originSessionId.")
+    }
     const vault = this.cachedVault
     if (!vault) {
       throw new Error("Log in to OpenAgents Cloud to view mirrored sessions.")
@@ -648,7 +716,7 @@ export class CloudAccountSource {
       throw new Error("Unable to unlock OA3E v3 mirror key.")
     }
     const res = await this.fetchFn(
-      `${vault.origin}/api/v1/cloud-mirror/sessions/${encodeURIComponent(originHostId)}/${encodeURIComponent(originSessionId)}`,
+      `${vault.origin}/api/v1/cloud-mirror/sessions/${encodeURIComponent(expectedHostId)}/${encodeURIComponent(expectedSessionId)}`,
       {
         method: "GET",
         headers: {
@@ -661,10 +729,21 @@ export class CloudAccountSource {
       throw new Error(`Mirrored session fetch failed (HTTP ${res.status})`)
     }
     const body = JSON.parse(await res.text()) as {
-      readonly session: CloudMirroredSessionWire
+      readonly session?: CloudMirroredSessionWire
     }
     const wire = body.session
-    const canonicalKey = makeCanonicalOriginKey(wire.originHostId, wire.originSessionId)
+    if (
+      !wire ||
+      typeof wire.originHostId !== "string" ||
+      typeof wire.originSessionId !== "string" ||
+      wire.originHostId.trim() !== expectedHostId ||
+      wire.originSessionId.trim() !== expectedSessionId
+    ) {
+      throw new Error(
+        `Cross-session replay rejected: expected (${expectedHostId}, ${expectedSessionId}) but received (${wire?.originHostId ?? "unknown"}, ${wire?.originSessionId ?? "unknown"}).`
+      )
+    }
+    const canonicalKey = makeCanonicalOriginKey(expectedHostId, expectedSessionId)
     if (!wire.oa3eTranscriptWire) {
       throw new Error("Mirrored session has no encrypted transcript payload.")
     }
@@ -673,9 +752,16 @@ export class CloudAccountSource {
       sessionId: canonicalKey,
       sessionKey32: key32
     })
+    if (
+      (transcript.originHostId !== undefined && transcript.originHostId.trim() !== expectedHostId) ||
+      (transcript.originSessionId !== undefined &&
+        transcript.originSessionId.trim() !== expectedSessionId)
+    ) {
+      throw new Error("Cross-session transcript payload identity mismatch rejected.")
+    }
     const view: DecryptedMirroredSessionView = {
-      originHostId: wire.originHostId,
-      originSessionId: wire.originSessionId,
+      originHostId: expectedHostId,
+      originSessionId: expectedSessionId,
       hostName: wire.hostName,
       platform: wire.platform,
       harness: wire.harness,

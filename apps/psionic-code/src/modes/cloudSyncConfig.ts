@@ -10,9 +10,13 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import {
+  CLIENT_VAULT_SECRET_CREDENTIAL_ID,
   decodeMirrorBase64Url,
   deriveKekFromPasskeyPrf,
+  derivePrfOutputFromClientVaultSecret,
   encodeMirrorBase64Url,
+  formatClientSyncRecoveryCode,
+  parseClientSyncRecoveryCode,
   unwrapMirrorKeyWithKek,
   wrapMirrorKeyWithKek,
   type CloudMirrorKeyRingWire
@@ -20,7 +24,11 @@ import {
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 
-export const ACCOUNT_PRF_FALLBACK_CREDENTIAL_ID = "account-hkdf-v1" as const
+export {
+  CLIENT_VAULT_SECRET_CREDENTIAL_ID,
+  formatClientSyncRecoveryCode,
+  parseClientSyncRecoveryCode
+}
 
 export const StoredCloudSyncConfigSchema = Schema.Struct({
   version: Schema.Literal(1),
@@ -31,6 +39,7 @@ export const StoredCloudSyncConfigSchema = Schema.Struct({
   origin: Schema.optional(Schema.String),
   keyEpoch: Schema.Number,
   mirrorKeyBase64Url: Schema.String,
+  clientSyncSecretBase64Url: Schema.optional(Schema.String),
   prfSaltBase64Url: Schema.optional(Schema.String),
   credentialId: Schema.optional(Schema.String),
   updatedAt: Schema.String
@@ -90,13 +99,11 @@ export function writeStoredCloudSyncConfig(
   return filePath
 }
 
-export function deriveAccountFallbackPrfBytes(
-  accountId: string,
+export async function deriveClientVaultPrfBytes(
+  clientSecret32: Uint8Array,
   prfSalt: Uint8Array
-): Uint8Array {
-  const hmac = crypto.createHmac("sha256", Buffer.from(`oa-mode2-prf:${accountId.trim()}`, "utf8"))
-  hmac.update(Buffer.from(prfSalt))
-  return new Uint8Array(hmac.digest())
+): Promise<Uint8Array> {
+  return derivePrfOutputFromClientVaultSecret(clientSecret32, prfSalt)
 }
 
 export function ensureStableOriginHostId(
@@ -125,17 +132,50 @@ export async function provisionOrLoadCloudMirrorKey(options: {
   readonly origin: string
   readonly accessToken: string
   readonly existing?: StoredCloudSyncConfig | undefined
+  readonly importedSyncKey?: string | undefined
   readonly fetchImpl?: typeof fetch | undefined
 }): Promise<{
   readonly keyEpoch: number
   readonly mirrorKey32: Uint8Array
+  readonly clientSecret32: Uint8Array
   readonly prfSaltBase64Url: string
   readonly credentialId: string
 }> {
   const fetchFn = options.fetchImpl ?? globalThis.fetch
   const baseUrl = options.origin.trim().replace(/\/+$/, "")
 
-  // 1. Check if the account already has an active wrapped key-ring on OpenAgents Cloud.
+  let clientSecret32: Uint8Array | undefined
+  let importedMirrorKey32: Uint8Array | undefined
+  let importedEpoch: number | undefined
+
+  if (options.importedSyncKey && options.importedSyncKey.trim().length > 0) {
+    const parsedImport = parseClientSyncRecoveryCode(options.importedSyncKey)
+    if (!parsedImport) {
+      throw new Error("Invalid --sync-key recovery code or psioniccode://sync-key URI.")
+    }
+    clientSecret32 = parsedImport.clientSecret32
+    importedMirrorKey32 = parsedImport.mirrorKey32
+    importedEpoch = parsedImport.keyEpoch
+  }
+
+  if (!clientSecret32 && options.existing?.clientSyncSecretBase64Url) {
+    try {
+      const decoded = decodeMirrorBase64Url(options.existing.clientSyncSecretBase64Url)
+      if (decoded.byteLength === 32) {
+        clientSecret32 = decoded
+      }
+    } catch {
+      clientSecret32 = undefined
+    }
+  }
+
+  if (!clientSecret32) {
+    clientSecret32 = new Uint8Array(crypto.randomBytes(32))
+  }
+
+  // 1. Check if the account already has an active wrapped key-ring on OpenAgents Cloud,
+  //    and try unwrapping it with our zero-knowledge client-only 256-bit secret.
+  let ring: CloudMirrorKeyRingWire | null = null
   try {
     const getRes = await fetchFn(`${baseUrl}/api/v1/cloud-mirror/key-ring`, {
       method: "GET",
@@ -149,13 +189,10 @@ export async function provisionOrLoadCloudMirrorKey(options: {
         readonly ok?: boolean
         readonly keyRing?: CloudMirrorKeyRingWire | null
       }
-      const ring = json.keyRing
-      if (
-        ring &&
-        (!ring.credentialId || ring.credentialId === ACCOUNT_PRF_FALLBACK_CREDENTIAL_ID)
-      ) {
+      ring = json.keyRing ?? null
+      if (ring) {
         const saltBytes = decodeMirrorBase64Url(ring.prfSaltBase64Url)
-        const prfBytes = deriveAccountFallbackPrfBytes(options.accountId, saltBytes)
+        const prfBytes = await deriveClientVaultPrfBytes(clientSecret32, saltBytes)
         const kek32 = await deriveKekFromPasskeyPrf(prfBytes, saltBytes)
         const unwrapped = await unwrapMirrorKeyWithKek({
           wrappedKeyBase64Url: ring.wrappedKeyBase64Url,
@@ -166,18 +203,19 @@ export async function provisionOrLoadCloudMirrorKey(options: {
         return {
           keyEpoch: ring.keyEpoch,
           mirrorKey32: unwrapped,
+          clientSecret32,
           prfSaltBase64Url: ring.prfSaltBase64Url,
-          credentialId: ring.credentialId ?? ACCOUNT_PRF_FALLBACK_CREDENTIAL_ID
+          credentialId: ring.credentialId ?? CLIENT_VAULT_SECRET_CREDENTIAL_ID
         }
       }
     }
   } catch {
-    // Proceed to local or newly minted key-ring provisioning
+    // Existing ring either absent or wrapped under a different device passkey/secret; rotate monotonically below.
   }
 
-  // 2. Reuse local mirror key if valid, otherwise mint a fresh 256-bit OA3E v3 mirror key.
-  let mirrorKey32: Uint8Array | undefined
-  if (options.existing?.mirrorKeyBase64Url) {
+  // 2. Reuse imported/local mirror key if valid (when no conflicting ring exists), else mint a fresh 256-bit OA3E v3 mirror key.
+  let mirrorKey32: Uint8Array | undefined = importedMirrorKey32
+  if (!mirrorKey32 && !ring && options.existing?.mirrorKeyBase64Url) {
     try {
       const candidate = decodeMirrorBase64Url(options.existing.mirrorKeyBase64Url)
       if (candidate.byteLength === 32) mirrorKey32 = candidate
@@ -188,10 +226,15 @@ export async function provisionOrLoadCloudMirrorKey(options: {
   if (!mirrorKey32) {
     mirrorKey32 = new Uint8Array(crypto.randomBytes(32))
   }
-  const keyEpoch = Math.max(1, options.existing?.keyEpoch ?? 1)
+  const keyEpoch = Math.max(
+    1,
+    importedEpoch ?? 0,
+    (options.existing?.keyEpoch ?? 0) + 1,
+    (ring?.keyEpoch ?? 0) + 1
+  )
   const saltBytes = new Uint8Array(crypto.randomBytes(32))
   const prfSaltBase64Url = encodeMirrorBase64Url(saltBytes)
-  const prfBytes = deriveAccountFallbackPrfBytes(options.accountId, saltBytes)
+  const prfBytes = await deriveClientVaultPrfBytes(clientSecret32, saltBytes)
   const kek32 = await deriveKekFromPasskeyPrf(prfBytes, saltBytes)
   const wrapped = await wrapMirrorKeyWithKek({
     mirrorKey32,
@@ -210,7 +253,7 @@ export async function provisionOrLoadCloudMirrorKey(options: {
       wrappedKeyBase64Url: wrapped.wrappedKeyBase64Url,
       ivBase64Url: wrapped.ivBase64Url,
       prfSaltBase64Url,
-      credentialId: ACCOUNT_PRF_FALLBACK_CREDENTIAL_ID
+      credentialId: CLIENT_VAULT_SECRET_CREDENTIAL_ID
     })
   })
   if (!putRes.ok) {
@@ -223,7 +266,8 @@ export async function provisionOrLoadCloudMirrorKey(options: {
   return {
     keyEpoch,
     mirrorKey32,
+    clientSecret32,
     prfSaltBase64Url,
-    credentialId: ACCOUNT_PRF_FALLBACK_CREDENTIAL_ID
+    credentialId: CLIENT_VAULT_SECRET_CREDENTIAL_ID
   }
 }

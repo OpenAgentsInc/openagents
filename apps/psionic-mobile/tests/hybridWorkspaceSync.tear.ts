@@ -17,7 +17,6 @@
  * shipped code) simulates an unhardened inbox merger that appends Cloud-mirrored rows
  * without checking `(originHostId, originSessionId)` against online `ServerLink` rows.
  */
-import crypto from "node:crypto"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Scope from "effect/Scope"
@@ -32,7 +31,9 @@ import {
   type SessionHostShape
 } from "../../../packages/agent/src/server/index.ts"
 import {
+  CLIENT_VAULT_SECRET_CREDENTIAL_ID,
   deriveKekFromPasskeyPrf,
+  derivePrfOutputFromClientVaultSecret,
   encodeMirrorBase64Url,
   makeCanonicalOriginKey,
   mergeHybridWorkspaceInbox,
@@ -83,13 +84,13 @@ function deterministicBytes(seedByte: number, length: number): Uint8Array {
   return out
 }
 
-function computeHmacPrfBase64UrlSync(accountId: string, saltB64Url: string): string {
-  const raw = Buffer.from(saltB64Url, "base64url")
-  const mac = crypto
-    .createHmac("sha256", Buffer.from(`oa-mode2-prf:${accountId}`, "utf8"))
-    .update(raw)
-    .digest()
-  return encodeMirrorBase64Url(new Uint8Array(mac))
+async function computeClientVaultPrfBase64Url(
+  clientSecret32: Uint8Array,
+  saltB64Url: string
+): Promise<string> {
+  const rawSalt = new Uint8Array(Buffer.from(saltB64Url, "base64url"))
+  const prfBytes = await derivePrfOutputFromClientVaultSecret(clientSecret32, rawSalt)
+  return encodeMirrorBase64Url(prfBytes)
 }
 
 function makeSyncJsonResponse(payload: unknown, status = 200): Response {
@@ -150,10 +151,11 @@ class HybridWorkspaceSyncTearHarness {
   async boot(): Promise<void> {
     const self = this
     const accountId = "wos_tear_hybrid_user"
+    const clientSecret32 = deterministicBytes(41, 32)
     const mirrorKey32 = deterministicBytes(7, 32)
     const prfSalt = deterministicBytes(19, 32)
     const prfSaltBase64Url = encodeMirrorBase64Url(prfSalt)
-    const prfOutB64 = computeHmacPrfBase64UrlSync(accountId, prfSaltBase64Url)
+    const prfOutB64 = await computeClientVaultPrfBase64Url(clientSecret32, prfSaltBase64Url)
     const prfBytes = Buffer.from(prfOutB64, "base64url")
     const kek32 = await deriveKekFromPasskeyPrf(new Uint8Array(prfBytes), prfSalt)
     const wrapped = await wrapMirrorKeyWithKek({
@@ -166,7 +168,7 @@ class HybridWorkspaceSyncTearHarness {
       wrappedKeyBase64Url: wrapped.wrappedKeyBase64Url,
       ivBase64Url: wrapped.ivBase64Url,
       prfSaltBase64Url,
-      credentialId: "account-hkdf-v1",
+      credentialId: CLIENT_VAULT_SECRET_CREDENTIAL_ID,
       updatedAtMs: 1_766_450_000_000
     }
 
@@ -315,14 +317,14 @@ class HybridWorkspaceSyncTearHarness {
         return { ok: true, cloudVault: self.vaultRecord }
       }
       if (method === "auth.passkeyPrf") {
-        const prfOutputBase64Url = computeHmacPrfBase64UrlSync(
-          params.accountId ?? "",
+        const prfOutputBase64Url = await computeClientVaultPrfBase64Url(
+          clientSecret32,
           params.prfSaltBase64Url ?? ""
         )
         return {
           ok: true,
           prfOutputBase64Url,
-          credentialId: params.credentialId ?? "account-hkdf-v1"
+          credentialId: params.credentialId ?? CLIENT_VAULT_SECRET_CREDENTIAL_ID
         }
       }
       return { ok: true }

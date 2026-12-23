@@ -1993,7 +1993,7 @@ class PsionicMobileInstrumentedTest {
             getReply.getJSONObject("result").getJSONObject("cloudVault").getString("email")
         )
 
-        // 2. Deterministic Passkey PRF derivation for OA3E v3 KEK unwrap
+        // 2. Zero-knowledge client-only Keystore vault secret PRF derivation for OA3E v3 KEK unwrap
         host.postMessage(
             JSONObject()
                 .put("id", "prf-1")
@@ -2003,7 +2003,7 @@ class PsionicMobileInstrumentedTest {
                     JSONObject()
                         .put("accountId", "wos_android_1")
                         .put("prfSaltBase64Url", "YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXoxMjM0NTY")
-                        .put("credentialId", "account-hkdf-v1")
+                        .put("credentialId", "client-vault-secret-v1")
                 )
                 .toString()
         )
@@ -2011,6 +2011,10 @@ class PsionicMobileInstrumentedTest {
         assertTrue(prfReply.getBoolean("ok"))
         val prfOut = prfReply.getJSONObject("result").getString("prfOutputBase64Url")
         assertTrue("PRF output must be non-empty base64url", prfOut.length >= 42)
+        assertEquals(
+            "client-vault-secret-v1",
+            prfReply.getJSONObject("result").getString("credentialId")
+        )
 
         // 3. Clear vault wipes ciphertext file
         host.postMessage(
@@ -2110,8 +2114,8 @@ class PsionicMobileInstrumentedTest {
         }
         laptopServer.start()
 
-        val oa3eSumWire = "T0EzRQMCAAEAAAAAAAAAAdokxrbhMFRuJZzTOyxsi6Q-mmM3cCcLzQMn1y_r4ztn-tUeLIbrwJGnHaLX18KVj68uFJBpnr9ybuJEYZVgV3_7ji7jSfhvnE2TfUZnnMQfjRReDMqOEBd5iKMqsx5PChavRAp3T3lZrfX3WfLjiUswB1yBuOnNoxIrcaGCWgwqrKh39B9F4TzfePW9rjZ_wpRwpYvHkFwN0zg6uNhhZzoONaQnrCZgNeYwP7iuvd-LbsWjdDbiheLsi7lNX0cUk_7Rtglpvej4YCLX2Q"
-        val oa3eTrWire = "T0EzRQMCAAEAAAAAAAAAAhs627mv6RGODHezvb6B2505dQsxreSovGimwaBcf_v8XvS6xcClv1myvU8joBQRp7pmARoNby-20fDVVAT0P-j6VEDMQ-zJhAu7HdBRPEfH8c4AAK-DFXObK5IbQRdklyUcpF3hPjUzqtomDQy1hRu5K0PRfqJDA3ef_xZ3hHTQouovDbwHQ1c7nYOHIA0rhcVtcBe6mjB6G7ut7lFMpyvFoASWfbJcVT0Q10qWG0J-sWtAd0Wx1UUNFqzLUOMuVI3h8sKww02bgOZBnhTgx0WJz7aoAJlloO39uQlr3Vesw2inaIz3Z1vbWHdhprgfIgjgb1BOliGx-vsInHMjN_wG-86Chei7IJ8rk_UJFSDhcf0us0Zbf3oXkWlJ_IyUlJA45hqPlqbhHPwMT20ZmJ3PxfOMzRG9PxBkaDSAk3JmUq18ncQxEC8j2haSYjfC0tkQhJFUh0sJ_kKwvJtlUxc18Cqt3KADpq4wcVLelfZk-C27hZWdhCybqSNj6cKWJF24tjMzTB5JT3cXdi-xn2pmB27-2DIzUvWu-8MWDsF61VEZEKKKMYseXhW71v5SITF058zjQbTlKx2eP-RjkLSjXR8-5dNbxV6EBZT4SvBzQVF6BWysxghYhnJ-oRLJ7DZM73axT9ZY1xH8S3hGDhCBaZCSoz31rGB6F6JTsrUrZLd4vbyKLj19Vx-oIS6HSPMjXfE_fRqO"
+        val oa3eSumWire = "T0EzRQMCAAEAAAAAAAAAAXwDPx8bDgaBpkVZ2uh2odcDLvuQC8gNQTWHIg38-yjDA-yRwPZdW083MC4HJMFmB1RmXhJUirO5L3kG_aRVkM_gSXUCbZrXnTPgZIg6Az0h0xo53rZQ2KxraKsSWPh6wBgpuQE7xg_9vsIydJjtutyN3P8eG2Hlnja6AiQc5N77WNl9T9aNqhbJBjCHDFyONGk0zRa9MAqW6r2X7ed5DqqcNkWVqRgEME7UrWoXXGgtDWC2gJrmNaHm6JzaxP1fLUS5-CZXLx6V78pPKw"
+        val oa3eTrWire = "T0EzRQMCAAEAAAAAAAAAAmrs8UEVAhrO33t7oCkmWetZbCjEPTCtT3nexwkbc8RfC9v5Zgk19Ag1OKZm8QUjD2qgr-JOpZW9y28zSGigCFlwf5Nh386UCLJERotPC5VHziWiqXHZh583WDg_E29EE1Lz-RX2fvq-v8LC6639-bMWlR6FuLBh-HjVN45ocztA4M8WkBwrCgtkRTfGFUE8SPsAvUtyNnYZ3Dr0lhGdgz6RPYk6iUo3Qxolnguv0aTOD_okBfaszf1uvmmjca34EzUF2qaQeEyV0Hp1_EKOKrZ3S56aWAUZ-4YDte-MYRYas4CRZMInwjt8gknFPErz1sWI6wqvs6fJfaNjG229SbsA8HeJVGFc4xOUSIRnzvPBS-WyQyswQ46-xgF6dJnbpy1GnEc9kE0Q2-p7hh7Y5Yz7nQFFN0k5UpBYlyXC92NCRU8Lv8gkGhlWSdZdQFDws6nGT79_EQSb4xJvDCucMN8g2FrNQ-iSkF0edSRqURtbea9RrmMIxbIfeTq0jLimI8dqrsgGu2NWrD9buA8_vUfIGENPvDz-dhmsR0_PP6PJT05Sfc107iCNtNRvTI1XBsCPtrSSbrQit3ZWvqKZkmc2lRuIZ6YRBnr6TzBVinjvkuPTZuLc0wD8UX1lh8rDwPjS9l1pFgQRZa6-zIdvzsUOeFN8a7n4hQcvDsbfwIv8g_4YmgvvgJ2aISuc0nCubhdcJf5hsAyG"
         val chatRequestsCount = AtomicReference(0)
 
         val cloudServer = MockWebServer()

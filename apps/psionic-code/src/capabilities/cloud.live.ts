@@ -6,6 +6,7 @@ import http from "node:http"
 import type { AddressInfo } from "node:net"
 import os from "node:os"
 import * as Effect from "effect/Effect"
+import * as Queue from "effect/Queue"
 import { encodePlaceholderHeaderValue } from "@openagentsinc/agent/sandbox/lastHopCredentialProxy.ts"
 import { makeCloudProvidersRegistry } from "@openagentsinc/agent/psionic-engine/layers/cloudProvidersLayer.ts"
 import {
@@ -968,29 +969,42 @@ export const cloudCapabilities: CloudCapabilities = {
   startDaemonCloudMirrorEffect(input) {
     return Effect.gen(function* () {
       const homeDir = input.homeDir ?? os.homedir()
-      const { readStoredCloudSyncConfig } = yield* Effect.promise(
+      const fsMod = yield* Effect.promise(() => import("node:fs"))
+      const pathMod = yield* Effect.promise(() => import("node:path"))
+      const { readStoredCloudSyncConfig, resolveCloudSyncConfigPath } = yield* Effect.promise(
         () => import("../modes/cloudSyncConfig.ts")
       )
-      const cfg = readStoredCloudSyncConfig(homeDir)
-      if (!cfg || !cfg.enabled || !cfg.mirrorKeyBase64Url) {
-        return undefined
-      }
-      let mirrorKey32: Uint8Array
-      try {
-        mirrorKey32 = decodeMirrorBase64Url(cfg.mirrorKeyBase64Url)
-      } catch {
-        return undefined
-      }
-      if (mirrorKey32.byteLength !== 32) {
-        return undefined
-      }
       const fetchImpl = input.fetchImpl ?? globalThis.fetch
-      const syncOriginUrl = cfg.origin || resolveOpenAgentsOrigin(process.env)
-      return yield* startSessionHostCloudMirrorEffect({
-        enabled: true,
-        originHostId: input.originHostIdFallback || cfg.originHostId,
-        hostName: cfg.hostName,
-        syncOriginUrl,
+      const cfgFilePath = resolveCloudSyncConfigPath(homeDir)
+      const cfgDirPath = pathMod.dirname(cfgFilePath)
+
+      const resolveLiveConfig = () => {
+        const cfg = readStoredCloudSyncConfig(homeDir)
+        if (!cfg || !cfg.enabled || !cfg.mirrorKeyBase64Url) {
+          return undefined
+        }
+        try {
+          const mirrorKey32 = decodeMirrorBase64Url(cfg.mirrorKeyBase64Url)
+          if (mirrorKey32.byteLength !== 32) return undefined
+          return {
+            enabled: true,
+            originHostId: input.originHostIdFallback || cfg.originHostId,
+            hostName: cfg.hostName,
+            syncOriginUrl: cfg.origin || resolveOpenAgentsOrigin(process.env),
+            mirrorKey32,
+            keyEpoch: cfg.keyEpoch
+          }
+        } catch {
+          return undefined
+        }
+      }
+
+      const initialLive = resolveLiveConfig()
+      const handle = yield* startSessionHostCloudMirrorEffect({
+        enabled: initialLive !== undefined,
+        originHostId: initialLive?.originHostId ?? input.originHostIdFallback,
+        hostName: initialLive?.hostName,
+        syncOriginUrl: initialLive?.syncOriginUrl ?? resolveOpenAgentsOrigin(process.env),
         getBearerToken: () =>
           Effect.tryPromise({
             try: async () => {
@@ -1003,13 +1017,87 @@ export const cloudCapabilities: CloudCapabilities = {
             },
             catch: () => undefined
           }).pipe(Effect.orElseSucceed(() => undefined)),
-        mirrorKey32,
-        keyEpoch: cfg.keyEpoch,
+        mirrorKey32: initialLive?.mirrorKey32 ?? new Uint8Array(32),
+        keyEpoch: initialLive?.keyEpoch,
+        resolveLiveConfig,
         sessionHost: input.sessionHost,
         eventFeed: input.eventFeed,
         fetchImpl,
         homeDir
       })
+
+      // Watch cloud-sync.json (or nearest existing ancestor directory when Mode-1 starts
+      // before `~/.openagents/psionic-code` is created) so `psi cloud sync enable` starts
+      // mirroring existing + live sessions immediately without restarting the daemon, and
+      // `psi cloud sync disable` stops outbound uploads instantaneously.
+      const reconcileQueue = yield* Queue.dropping<void>(4)
+      yield* Effect.forkScoped(
+        Effect.forever(
+          Queue.take(reconcileQueue).pipe(Effect.flatMap(() => handle.syncAllNow().pipe(Effect.ignore)))
+        )
+      )
+      const enqueueReconcile = () => {
+        if (resolveLiveConfig()) {
+          Queue.offerUnsafe(reconcileQueue, undefined)
+        }
+      }
+
+      const activeWatchers = new Map<string, import("node:fs").FSWatcher>()
+      let closed = false
+
+      const findExistingWatchDir = (): string | undefined => {
+        let cur = cfgDirPath
+        for (let depth = 0; depth < 4; depth += 1) {
+          if (fsMod.existsSync(cur)) return cur
+          const parent = pathMod.dirname(cur)
+          if (!parent || parent === cur) break
+          cur = parent
+        }
+        return undefined
+      }
+
+      const refreshDirectoryWatchers = () => {
+        if (closed) return
+        const targetDir = findExistingWatchDir()
+        if (!targetDir || activeWatchers.has(targetDir)) return
+        try {
+          const watcher = fsMod.watch(targetDir, { persistent: false }, () => {
+            if (closed) return
+            if (targetDir !== cfgDirPath && fsMod.existsSync(cfgDirPath)) {
+              refreshDirectoryWatchers()
+            }
+            enqueueReconcile()
+          })
+          watcher.on("error", () => {
+            activeWatchers.delete(targetDir)
+            try {
+              watcher.close()
+            } catch {
+              // ignore
+            }
+          })
+          activeWatchers.set(targetDir, watcher)
+        } catch {
+          // Directory disappeared concurrently; EventFeed events still reconcile synchronously via resolveLiveConfig().
+        }
+      }
+
+      refreshDirectoryWatchers()
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          closed = true
+          for (const w of activeWatchers.values()) {
+            try {
+              w.close()
+            } catch {
+              // ignore
+            }
+          }
+          activeWatchers.clear()
+        })
+      )
+
+      return handle
     })
   }
 }

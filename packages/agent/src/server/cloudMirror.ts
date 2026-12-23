@@ -31,6 +31,15 @@ import type { SessionHostShape } from "./sessionTypes.ts"
 const MAX_UNCOMMITTED_PATCH_CHARS = 128_000
 const GIT_TIMEOUT_MS = 2_500
 
+export interface SessionHostCloudMirrorLiveConfig {
+  readonly enabled: boolean
+  readonly originHostId: string
+  readonly hostName?: string | undefined
+  readonly syncOriginUrl: string
+  readonly mirrorKey32: Uint8Array
+  readonly keyEpoch?: number | undefined
+}
+
 export interface SessionHostCloudMirrorOptions {
   readonly enabled: boolean
   readonly originHostId: string
@@ -41,6 +50,7 @@ export interface SessionHostCloudMirrorOptions {
   readonly getBearerToken: () => Effect.Effect<string | undefined>
   readonly mirrorKey32: Uint8Array
   readonly keyEpoch?: number | undefined
+  readonly resolveLiveConfig?: (() => SessionHostCloudMirrorLiveConfig | undefined) | undefined
   readonly sessionHost: SessionHostShape
   readonly eventFeed: EventFeedShape
   readonly fetchImpl?: typeof fetch | undefined
@@ -50,6 +60,7 @@ export interface SessionHostCloudMirrorOptions {
 
 export interface SessionHostCloudMirrorHandle {
   readonly enabled: boolean
+  readonly isLiveEnabled?: (() => boolean) | undefined
   readonly syncSessionNow: (sessionID: string) => Effect.Effect<boolean>
   readonly syncAllNow: () => Effect.Effect<number>
   readonly stop: Effect.Effect<void>
@@ -289,10 +300,11 @@ export const startSessionHostCloudMirrorEffect = (
   options: SessionHostCloudMirrorOptions
 ): Effect.Effect<SessionHostCloudMirrorHandle, never, Scope.Scope> =>
   Effect.gen(function* () {
-    // Hard Mode-1 Zero-Cloud Isolation: do not subscribe or make a single HTTP request.
-    if (!options.enabled) {
+    // Hard Mode-1 Zero-Cloud Isolation when static disabled (no dynamic config resolver).
+    if (!options.enabled && !options.resolveLiveConfig) {
       return {
         enabled: false,
+        isLiveEnabled: () => false,
         syncSessionNow: () => Effect.succeed(false),
         syncAllNow: () => Effect.succeed(0),
         stop: Effect.void
@@ -301,12 +313,44 @@ export const startSessionHostCloudMirrorEffect = (
 
     const fetchFn = options.fetchImpl ?? globalThis.fetch
     const homeDir = options.homeDir ?? os.homedir()
-    const hostName = (options.hostName ?? os.hostname()).trim().slice(0, 80) || "Psionic Host"
+    const defaultHostName = (options.hostName ?? os.hostname()).trim().slice(0, 80) || "Psionic Host"
     const platform = options.platform ?? process.platform
     const harness = options.harness ?? "psionic-code"
-    const keyEpoch = Math.max(1, Math.floor(options.keyEpoch ?? 1))
-    const baseUrl = options.syncOriginUrl.trim().replace(/\/+$/, "")
     const seqBySession = new Map<string, number>()
+
+    const getActiveConfig = (): {
+      readonly originHostId: string
+      readonly hostName: string
+      readonly baseUrl: string
+      readonly mirrorKey32: Uint8Array
+      readonly keyEpoch: number
+    } | null => {
+      const live = options.resolveLiveConfig
+        ? options.resolveLiveConfig()
+        : options.enabled
+          ? {
+              enabled: true,
+              originHostId: options.originHostId,
+              hostName: options.hostName,
+              syncOriginUrl: options.syncOriginUrl,
+              mirrorKey32: options.mirrorKey32,
+              keyEpoch: options.keyEpoch
+            }
+          : undefined
+      if (!live || !live.enabled) return null
+      const baseUrl = live.syncOriginUrl.trim().replace(/\/+$/, "")
+      const originHostId = live.originHostId.trim()
+      if (!baseUrl || !originHostId || live.mirrorKey32.byteLength !== 32) {
+        return null
+      }
+      return {
+        originHostId,
+        hostName: (live.hostName ?? defaultHostName).trim().slice(0, 80) || "Psionic Host",
+        baseUrl,
+        mirrorKey32: live.mirrorKey32,
+        keyEpoch: Math.max(1, Math.floor(live.keyEpoch ?? 1))
+      }
+    }
 
     const nextEnvelopeSeq = (sessionID: string): number => {
       const cur = (seqBySession.get(sessionID) ?? 0) + 1
@@ -319,11 +363,14 @@ export const startSessionHostCloudMirrorEffect = (
       entries: ReadonlyArray<SessionLogEntry>
     ): Effect.Effect<boolean> =>
       Effect.gen(function* () {
+        const active = getActiveConfig()
+        if (!active) return false
         const token = yield* options.getBearerToken()
         if (!token || token.trim().length === 0) {
           return false
         }
-        const canonicalSessionId = makeCanonicalOriginKey(options.originHostId, summary.id)
+        if (!getActiveConfig()) return false
+        const canonicalSessionId = makeCanonicalOriginKey(active.originHostId, summary.id)
         const handoffCheckpoint =
           options.includeGitHandoffCheckpoint !== false
             ? captureWorkspaceHandoffCheckpointSync(summary.cwd, homeDir)
@@ -350,9 +397,9 @@ export const startSessionHostCloudMirrorEffect = (
           updatedAt: summary.updatedAt
         }
         const transcriptPayload: CloudMirrorTranscriptPayload = {
-          originHostId: options.originHostId,
+          originHostId: active.originHostId,
           originSessionId: summary.id,
-          hostName,
+          hostName: active.hostName,
           summary: summaryPayload,
           items: [...items]
         }
@@ -361,9 +408,9 @@ export const startSessionHostCloudMirrorEffect = (
           try: () =>
             sealOa3eV3Json({
               sessionId: canonicalSessionId,
-              sessionKey32: options.mirrorKey32,
+              sessionKey32: active.mirrorKey32,
               value: summaryPayload,
-              keyEpoch,
+              keyEpoch: active.keyEpoch,
               seq: nextEnvelopeSeq(summary.id)
             }),
           catch: () => null
@@ -374,9 +421,9 @@ export const startSessionHostCloudMirrorEffect = (
           try: () =>
             sealOa3eV3Json({
               sessionId: canonicalSessionId,
-              sessionKey32: options.mirrorKey32,
+              sessionKey32: active.mirrorKey32,
               value: transcriptPayload,
-              keyEpoch,
+              keyEpoch: active.keyEpoch,
               seq: nextEnvelopeSeq(summary.id)
             }),
           catch: () => null
@@ -385,12 +432,12 @@ export const startSessionHostCloudMirrorEffect = (
 
         const updatedAtMs = Date.parse(summary.updatedAt)
         const wireBody: UpsertCloudMirroredSessionRequest = {
-          originHostId: options.originHostId,
+          originHostId: active.originHostId,
           originSessionId: summary.id,
-          hostName,
+          hostName: active.hostName,
           platform,
           harness,
-          keyEpoch,
+          keyEpoch: active.keyEpoch,
           latestSeq: summary.latestSeq,
           updatedAtMs: Number.isFinite(updatedAtMs) ? updatedAtMs : Date.now(),
           oa3eSummaryWire: sealedSummary.wireBase64Url,
@@ -400,8 +447,9 @@ export const startSessionHostCloudMirrorEffect = (
 
         return yield* Effect.tryPromise({
           try: async () => {
+            if (!getActiveConfig()) return false
             const postOnce = () =>
-              fetchFn(`${baseUrl}/api/v1/cloud-mirror/sessions`, {
+              fetchFn(`${active.baseUrl}/api/v1/cloud-mirror/sessions`, {
                 method: "POST",
                 headers: {
                   "content-type": "application/json",
@@ -410,8 +458,9 @@ export const startSessionHostCloudMirrorEffect = (
                 body: JSON.stringify(wireBody)
               })
             let res = await postOnce()
-            if (res.status >= 500) {
+            if (res.status >= 500 && getActiveConfig()) {
               await new Promise((r) => setTimeout(r, 150))
+              if (!getActiveConfig()) return false
               res = await postOnce()
             }
             return res.ok
@@ -423,6 +472,7 @@ export const startSessionHostCloudMirrorEffect = (
     const syncSessionNow = (sessionID: string): Effect.Effect<boolean> =>
       Effect.scoped(
         Effect.gen(function* () {
+          if (!getActiveConfig()) return false
           const summary = yield* options.sessionHost.getSession(sessionID)
           const logStream = yield* options.sessionHost.followSessionLog(sessionID, {
             after: 0,
@@ -435,12 +485,15 @@ export const startSessionHostCloudMirrorEffect = (
 
     const deleteMirroredSessionNow = (sessionID: string): Effect.Effect<void> =>
       Effect.gen(function* () {
+        const active = getActiveConfig()
+        if (!active) return
         const token = yield* options.getBearerToken()
         if (!token || token.trim().length === 0) return
+        if (!getActiveConfig()) return
         yield* Effect.tryPromise({
           try: () =>
             fetchFn(
-              `${baseUrl}/api/v1/cloud-mirror/sessions/${encodeURIComponent(options.originHostId)}/${encodeURIComponent(sessionID)}`,
+              `${active.baseUrl}/api/v1/cloud-mirror/sessions/${encodeURIComponent(active.originHostId)}/${encodeURIComponent(sessionID)}`,
               {
                 method: "DELETE",
                 headers: {
@@ -454,9 +507,11 @@ export const startSessionHostCloudMirrorEffect = (
 
     const syncAllNow = (): Effect.Effect<number> =>
       Effect.gen(function* () {
+        if (!getActiveConfig()) return 0
         const sessions = yield* options.sessionHost.listSessions()
         let count = 0
         for (const s of sessions) {
+          if (!getActiveConfig()) break
           const ok = yield* syncSessionNow(s.id)
           if (ok) count += 1
         }
@@ -472,8 +527,11 @@ export const startSessionHostCloudMirrorEffect = (
 
     const workerFiber = yield* Effect.forkScoped(
       Effect.gen(function* () {
-        yield* syncAllNow()
+        if (getActiveConfig()) {
+          yield* syncAllNow()
+        }
         yield* Stream.runForEach(sub.events, (ev) => {
+          if (!getActiveConfig()) return Effect.void
           const sessionID =
             ev.sessionID ??
             (typeof ev.data["sessionID"] === "string" ? ev.data["sessionID"] : undefined)
@@ -500,7 +558,10 @@ export const startSessionHostCloudMirrorEffect = (
     )
 
     return {
-      enabled: true,
+      get enabled() {
+        return getActiveConfig() !== null
+      },
+      isLiveEnabled: () => getActiveConfig() !== null,
       syncSessionNow,
       syncAllNow,
       stop: Fiber.interrupt(workerFiber).pipe(Effect.asVoid)

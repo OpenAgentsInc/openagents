@@ -307,27 +307,112 @@ const SECRET_RULES: ReadonlyArray<SecretRule> = [
   },
   {
     name: "claude_oauth_env",
-    pattern: /CLAUDE_CODE_OAUTH_TOKEN["']?\s*[=:]\s*["']?(?!\[REDACTED)[^\s"',;}\]]{12,}/
+    pattern:
+      /CLAUDE_CODE_OAUTH_TOKEN(?:\\"|["'])?\s*[=:]\s*(?:\\"(?!\[REDACTED)(?:\\\\.|[^"\\]){8,}\\"|"(?!\[REDACTED)(?:\\.|[^"\\]){8,}"|'(?!\[REDACTED)(?:\\.|[^'\\]){8,}'|(?!\[REDACTED|""|''|\\"|null\b|undefined\b|false\b|true\b)[^\s"',;}\\]]{8,})/
   },
   {
     name: "env_secret_assignment",
     pattern:
-      /(?:^|[^A-Za-z0-9_])(?:[A-Z0-9_]*?(?:API_KEY|SECRET_KEY|PRIVATE_KEY|ACCESS_TOKEN|AUTH_TOKEN|PASSWORD|MNEMONIC)|SECRET)=["']?(?!\[REDACTED|""|''|null|undefined|false|true|0|1)[^\s"',;}\]]{8,}/
+      /(?:^|[^A-Za-z0-9_])(?:\\"|["'])?(?:[A-Z0-9_]*?(?:API_KEY|SECRET_KEY|SECRET_ACCESS_KEY|PRIVATE_KEY|ACCESS_TOKEN|AUTH_TOKEN|OAUTH_TOKEN|REFRESH_TOKEN|CLIENT_SECRET|SESSION_TOKEN|PASSWORD|PASSWD|MNEMONIC|SEED_PHRASE)|SECRET)(?:\\"|["'])?\s*[=:]\s*(?:\\"(?!\[REDACTED)(?:\\\\.|[^"\\]){8,}\\"|"(?!\[REDACTED)(?:\\.|[^"\\]){8,}"|'(?!\[REDACTED)(?:\\.|[^'\\]){8,}'|(?!\[REDACTED|""|''|\\"|null\b|undefined\b|false\b|true\b|[01]\b)[^\s"',;}\\]]{8,})/
   }
 ]
+
+const SENSITIVE_JSON_OBJECT_KEY_RE =
+  /^(?:CLAUDE_CODE_OAUTH_TOKEN|(?:[A-Z][A-Z0-9_]*_)?(?:API_KEY|SECRET_KEY|SECRET_ACCESS_KEY|PRIVATE_KEY|ACCESS_TOKEN|AUTH_TOKEN|OAUTH_TOKEN|REFRESH_TOKEN|CLIENT_SECRET|SESSION_TOKEN|PASSWORD|PASSWD|MNEMONIC|SEED_PHRASE)|SECRET|apiKey|clientSecret|privateKey|awsSecretAccessKey|awsSessionToken|accessToken|refreshToken|mnemonic|seedPhrase)$/
+
+const isUnredactedSensitiveValue = (val: string): boolean => {
+  const trimmed = val.trim()
+  if (trimmed.length < 8) return false
+  if (trimmed.startsWith("[REDACTED")) return false
+  if (
+    trimmed === "null" ||
+    trimmed === "undefined" ||
+    trimmed === "true" ||
+    trimmed === "false"
+  ) {
+    return false
+  }
+  return true
+}
 
 const ENV_ONLY_SECRET_RULES: ReadonlyArray<SecretRule> = SECRET_RULES.filter(
   (r) => r.name === "claude_oauth_env" || r.name === "env_secret_assignment"
 )
 
+const scanScalarStringWithRules = (
+  text: string,
+  rules: ReadonlyArray<SecretRule>
+): string | null => {
+  if (text.length === 0) return null
+  const subLines = text.split(/\r?\n/)
+  for (const sub of subLines) {
+    if (sub.length === 0) continue
+    for (const rule of rules) {
+      if (rule.pattern.test(sub)) {
+        return rule.name
+      }
+    }
+  }
+  return null
+}
+
+const scanParsedJsonValueForSecrets = (
+  value: unknown,
+  depth = 0
+): string | null => {
+  if (depth > 24 || value === null || value === undefined) return null
+  if (typeof value === "string") {
+    const directHit = scanScalarStringWithRules(value, SECRET_RULES)
+    if (directHit) return directHit
+    const trimmed = value.trim()
+    if (
+      trimmed.length >= 2 &&
+      ((trimmed.startsWith("{") && trimmed.endsWith("}")) ||
+        (trimmed.startsWith("[") && trimmed.endsWith("]")))
+    ) {
+      try {
+        const nested = JSON.parse(trimmed) as unknown
+        return scanParsedJsonValueForSecrets(nested, depth + 1)
+      } catch {
+        // Plain text string
+      }
+    }
+    return null
+  }
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const hit = scanParsedJsonValueForSecrets(item, depth + 1)
+      if (hit) return hit
+    }
+    return null
+  }
+  if (typeof value === "object") {
+    const rec = value as Record<string, unknown>
+    for (const key of Object.keys(rec)) {
+      const propVal = rec[key]
+      if (typeof propVal === "string" && SENSITIVE_JSON_OBJECT_KEY_RE.test(key)) {
+        if (isUnredactedSensitiveValue(propVal)) {
+          return key === "CLAUDE_CODE_OAUTH_TOKEN" ? "claude_oauth_env" : "env_secret_assignment"
+        }
+      }
+      const hit = scanParsedJsonValueForSecrets(propVal, depth + 1)
+      if (hit) return hit
+    }
+  }
+  return null
+}
+
 export const scanAtifForSecrets = (rawText: string): SecretTripwireResult => {
   if (rawText.length === 0) return { ok: true }
 
   const hasNonStandardWs = /[\r\f\v\u00a0]/.test(rawText)
-  const coaxPrepassClean = !hasNonStandardWs && scanSecretTextWithCoax(rawText).clean
+  const hasJsonEscapes = rawText.includes('\\"') || rawText.includes("\\n")
+  const coaxPrepassClean =
+    !hasNonStandardWs && !hasJsonEscapes && scanSecretTextWithCoax(rawText).clean
   if (
     coaxPrepassClean &&
     !rawText.includes("=") &&
+    !rawText.includes(":") &&
     !rawText.includes("CLAUDE_CODE_OAUTH_TOKEN")
   ) {
     return { ok: true }
@@ -338,13 +423,6 @@ export const scanAtifForSecrets = (rawText: string): SecretTripwireResult => {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!
     if (line.length === 0) continue
-    if (
-      coaxPrepassClean &&
-      !line.includes("=") &&
-      !line.includes("CLAUDE_CODE_OAUTH_TOKEN")
-    ) {
-      continue
-    }
     for (const rule of activeRules) {
       if (rule.pattern.test(line)) {
         return {
@@ -355,16 +433,31 @@ export const scanAtifForSecrets = (rawText: string): SecretTripwireResult => {
         }
       }
     }
+    const trimmed = line.trim()
+    if (
+      (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
+      (trimmed.startsWith("[") && trimmed.endsWith("]"))
+    ) {
+      try {
+        const parsedLine = JSON.parse(trimmed) as unknown
+        const jsonHit = scanParsedJsonValueForSecrets(parsedLine)
+        if (jsonHit) {
+          return {
+            ok: false,
+            rule: jsonHit,
+            line: i + 1,
+            reason: `Unredacted credential (${jsonHit}) detected on line ${i + 1}. Redact the trace before uploading.`
+          }
+        }
+      } catch {
+        // Malformed JSON line already scanned via raw regexes above
+      }
+    }
   }
   return { ok: true }
 }
 
-/**
- * Deterministically redacts credentials, provider API keys, OpenAgents tokens,
- * PEM private keys, Nostr `nsec1` / Bitcoin `xprv` keys, JWTs, Bearer tokens,
- * and sensitive env assignments from ATIF content so outputs pass `scanAtifForSecrets`.
- */
-export const redactAtifContent = (rawText: string): string => {
+const redactAtifScalarString = (rawText: string): string => {
   if (!rawText || rawText.length === 0) return rawText
   let out = redactProviderSecrets(rawText)
   out = out.replace(
@@ -376,26 +469,205 @@ export const redactAtifContent = (rawText: string): string => {
   out = out.replace(/(^|[^A-Za-z0-9_])nsec1[02-9ac-hj-np-z]{50,}/g, "$1[REDACTED_NOSTR_NSEC]")
   out = out.replace(/(^|[^A-Za-z0-9_])xprv[1-9A-HJ-NP-Za-km-z]{60,}/g, "$1[REDACTED_XPRV]")
   out = out.replace(
-    /(CLAUDE_CODE_OAUTH_TOKEN["']?\s*[=:]\s*["']?)(?!\[REDACTED)[^\s"',;}\]]{12,}/g,
+    /(CLAUDE_CODE_OAUTH_TOKEN(?:\\"|["'])?\s*[=:]\s*\\")(?!\[REDACTED)(?:\\\\.|[^"\\]){8,}(\\")/g,
+    "$1[REDACTED_TOKEN]$2"
+  )
+  out = out.replace(
+    /(CLAUDE_CODE_OAUTH_TOKEN(?:\\"|["'])?\s*[=:]\s*")(?!\[REDACTED)(?:\\.|[^"\\]){8,}(")/g,
+    "$1[REDACTED_TOKEN]$2"
+  )
+  out = out.replace(
+    /(CLAUDE_CODE_OAUTH_TOKEN(?:\\"|["'])?\s*[=:]\s*')(?!\[REDACTED)(?:\\.|[^'\\]){8,}(')/g,
+    "$1[REDACTED_TOKEN]$2"
+  )
+  out = out.replace(
+    /(CLAUDE_CODE_OAUTH_TOKEN(?:\\"|["'])?\s*[=:]\s*)(?!\[REDACTED|["'\\]|null\b|undefined\b|false\b|true\b)[^\s"',;}\\]]{8,}/g,
     "$1[REDACTED_TOKEN]"
   )
   out = out.replace(
-    /(^|[^A-Za-z0-9_])((?:[A-Z0-9_]*?(?:API_KEY|SECRET_KEY|PRIVATE_KEY|ACCESS_TOKEN|AUTH_TOKEN|PASSWORD|MNEMONIC)|SECRET)=["']?)(?!\[REDACTED|""|''|null|undefined|false|true|0|1)[^\s"',;}\]]{8,}/g,
+    /(^|[^A-Za-z0-9_])((?:\\"|["'])?(?:[A-Z0-9_]*?(?:API_KEY|SECRET_KEY|SECRET_ACCESS_KEY|PRIVATE_KEY|ACCESS_TOKEN|AUTH_TOKEN|OAUTH_TOKEN|REFRESH_TOKEN|CLIENT_SECRET|SESSION_TOKEN|PASSWORD|PASSWD|MNEMONIC|SEED_PHRASE)|SECRET)(?:\\"|["'])?\s*[=:]\s*\\")(?!\[REDACTED)(?:\\\\.|[^"\\]){8,}(\\")/g,
+    "$1$2[REDACTED_SECRET]$3"
+  )
+  out = out.replace(
+    /(^|[^A-Za-z0-9_])((?:\\"|["'])?(?:[A-Z0-9_]*?(?:API_KEY|SECRET_KEY|SECRET_ACCESS_KEY|PRIVATE_KEY|ACCESS_TOKEN|AUTH_TOKEN|OAUTH_TOKEN|REFRESH_TOKEN|CLIENT_SECRET|SESSION_TOKEN|PASSWORD|PASSWD|MNEMONIC|SEED_PHRASE)|SECRET)(?:\\"|["'])?\s*[=:]\s*")(?!\[REDACTED)(?:\\.|[^"\\]){8,}(")/g,
+    "$1$2[REDACTED_SECRET]$3"
+  )
+  out = out.replace(
+    /(^|[^A-Za-z0-9_])((?:\\"|["'])?(?:[A-Z0-9_]*?(?:API_KEY|SECRET_KEY|SECRET_ACCESS_KEY|PRIVATE_KEY|ACCESS_TOKEN|AUTH_TOKEN|OAUTH_TOKEN|REFRESH_TOKEN|CLIENT_SECRET|SESSION_TOKEN|PASSWORD|PASSWD|MNEMONIC|SEED_PHRASE)|SECRET)(?:\\"|["'])?\s*[=:]\s*')(?!\[REDACTED)(?:\\.|[^'\\]){8,}(')/g,
+    "$1$2[REDACTED_SECRET]$3"
+  )
+  out = out.replace(
+    /(^|[^A-Za-z0-9_])((?:\\"|["'])?(?:[A-Z0-9_]*?(?:API_KEY|SECRET_KEY|SECRET_ACCESS_KEY|PRIVATE_KEY|ACCESS_TOKEN|AUTH_TOKEN|OAUTH_TOKEN|REFRESH_TOKEN|CLIENT_SECRET|SESSION_TOKEN|PASSWORD|PASSWD|MNEMONIC|SEED_PHRASE)|SECRET)(?:\\"|["'])?\s*[=:]\s*)(?!\[REDACTED|["'\\]|null\b|undefined\b|false\b|true\b|[01]\b)[^\s"',;}\\]]{8,}/g,
     "$1$2[REDACTED_SECRET]"
   )
   return out
 }
 
+const countScalarRedactions = (beforeText: string, afterText: string): number => {
+  if (afterText === beforeText) return 0
+  const before = (beforeText.match(/\[REDACTED/g) ?? []).length
+  const after = (afterText.match(/\[REDACTED/g) ?? []).length
+  return Math.max(1, after - before)
+}
+
+const redactParsedJsonValueWithCount = (
+  value: unknown,
+  depth = 0
+): { readonly value: unknown; readonly count: number; readonly changed: boolean } => {
+  if (depth > 24 || value === null || value === undefined) {
+    return { value, count: 0, changed: false }
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim()
+    if (
+      trimmed.length >= 2 &&
+      ((trimmed.startsWith("{") && trimmed.endsWith("}")) ||
+        (trimmed.startsWith("[") && trimmed.endsWith("]")))
+    ) {
+      try {
+        const parsedNested = JSON.parse(trimmed) as unknown
+        const nestedRes = redactParsedJsonValueWithCount(parsedNested, depth + 1)
+        if (nestedRes.changed) {
+          const pretty = value.includes("\n  ")
+          const serialized = pretty
+            ? JSON.stringify(nestedRes.value, null, 2)
+            : JSON.stringify(nestedRes.value)
+          return { value: serialized, count: nestedRes.count, changed: true }
+        }
+        return { value, count: 0, changed: false }
+      } catch {
+        // Fall through to scalar string redaction
+      }
+    }
+    const scrubbed = redactAtifScalarString(value)
+    const count = countScalarRedactions(value, scrubbed)
+    return { value: scrubbed, count, changed: scrubbed !== value }
+  }
+  if (Array.isArray(value)) {
+    let total = 0
+    let anyChanged = false
+    const nextArr = value.map((item) => {
+      const r = redactParsedJsonValueWithCount(item, depth + 1)
+      total += r.count
+      if (r.changed) anyChanged = true
+      return r.value
+    })
+    return { value: anyChanged ? nextArr : value, count: total, changed: anyChanged }
+  }
+  if (typeof value === "object") {
+    const rec = value as Record<string, unknown>
+    let total = 0
+    let anyChanged = false
+    const nextRec: Record<string, unknown> = {}
+    for (const key of Object.keys(rec)) {
+      const propVal = rec[key]
+      if (
+        typeof propVal === "string" &&
+        SENSITIVE_JSON_OBJECT_KEY_RE.test(key) &&
+        isUnredactedSensitiveValue(propVal)
+      ) {
+        nextRec[key] = key === "CLAUDE_CODE_OAUTH_TOKEN" ? "[REDACTED_TOKEN]" : "[REDACTED_SECRET]"
+        total += 1
+        anyChanged = true
+        continue
+      }
+      const r = redactParsedJsonValueWithCount(propVal, depth + 1)
+      nextRec[key] = r.value
+      total += r.count
+      if (r.changed) anyChanged = true
+    }
+    return { value: anyChanged ? nextRec : value, count: total, changed: anyChanged }
+  }
+  return { value, count: 0, changed: false }
+}
+
+/**
+ * Deterministically redacts credentials, provider API keys, OpenAgents tokens,
+ * PEM private keys (including truncated/unclosed PEM blocks), Nostr `nsec1` /
+ * Bitcoin `xprv` keys, JWTs, Bearer tokens, and sensitive env assignments from
+ * ATIF JSONL or plain text so outputs pass `scanAtifForSecrets` while keeping
+ * every JSONL record 100% syntactically valid JSON.
+ */
 export const redactAtifContentWithCount = (
   rawText: string
 ): { readonly text: string; readonly count: number } => {
   if (!rawText || rawText.length === 0) return { text: rawText, count: 0 }
-  const before = (rawText.match(/\[REDACTED/g) ?? []).length
-  const text = redactAtifContent(rawText)
-  const after = (text.match(/\[REDACTED/g) ?? []).length
-  const count = text === rawText ? 0 : Math.max(1, after - before)
-  return { text, count }
+
+  // Multi-line JSON document (e.g. archival ATIF v1.x JSON array/object)
+  const trimmedAll = rawText.trim()
+  if (
+    trimmedAll.includes("\n") &&
+    ((trimmedAll.startsWith("{") && trimmedAll.endsWith("}")) ||
+      (trimmedAll.startsWith("[") && trimmedAll.endsWith("]")))
+  ) {
+    try {
+      const parsedDoc = JSON.parse(trimmedAll) as unknown
+      const docRes = redactParsedJsonValueWithCount(parsedDoc)
+      if (!docRes.changed) return { text: rawText, count: 0 }
+      const trailingNewline = rawText.endsWith("\n") ? "\n" : ""
+      const pretty = rawText.includes("\n  ")
+      const outJson = pretty
+        ? JSON.stringify(docRes.value, null, 2)
+        : JSON.stringify(docRes.value)
+      return { text: `${outJson}${trailingNewline}`, count: docRes.count }
+    } catch {
+      // Not a single JSON document; process line-by-line as JSONL or prose below
+    }
+  }
+
+  const lines = rawText.split("\n")
+  let hasAnyJsonLine = false
+  let anyLineChanged = false
+  let totalCount = 0
+  const outLines: Array<string> = []
+
+  for (const line of lines) {
+    const trimmed = line.trim()
+    if (
+      (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
+      (trimmed.startsWith("[") && trimmed.endsWith("]"))
+    ) {
+      try {
+        const parsedLine = JSON.parse(trimmed) as unknown
+        hasAnyJsonLine = true
+        const res = redactParsedJsonValueWithCount(parsedLine)
+        if (res.changed) {
+          anyLineChanged = true
+          totalCount += res.count
+          outLines.push(JSON.stringify(res.value))
+        } else {
+          outLines.push(line)
+        }
+        continue
+      } catch {
+        // Fall through to scalar line redaction
+      }
+    }
+    if (hasAnyJsonLine) {
+      const scrubbedLine = redactAtifScalarString(line)
+      if (scrubbedLine !== line) {
+        anyLineChanged = true
+        totalCount += countScalarRedactions(line, scrubbedLine)
+      }
+      outLines.push(scrubbedLine)
+    }
+  }
+
+  if (hasAnyJsonLine) {
+    return anyLineChanged
+      ? { text: outLines.join("\n"), count: totalCount }
+      : { text: rawText, count: 0 }
+  }
+
+  const scrubbed = redactAtifScalarString(rawText)
+  return {
+    text: scrubbed,
+    count: countScalarRedactions(rawText, scrubbed)
+  }
 }
+
+export const redactAtifContent = (rawText: string): string =>
+  redactAtifContentWithCount(rawText).text
 
 // ---- ATIF v2.0 Parsing, Normalization, Validation & Indexing ----
 

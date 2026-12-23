@@ -70,6 +70,7 @@ interface ParsedFlags {
   readonly envSelector?: string | undefined
   readonly data?: string | undefined
   readonly limit?: number | undefined
+  readonly syncKey?: string | undefined
 }
 
 function parseCloudFlags(args: ReadonlyArray<string>): ParsedFlags {
@@ -78,6 +79,7 @@ function parseCloudFlags(args: ReadonlyArray<string>): ParsedFlags {
   let envSelector: string | undefined
   let data: string | undefined
   let limit: number | undefined
+  let syncKey: string | undefined
 
   for (let i = 0; i < args.length; i += 1) {
     const tok = args[i]!
@@ -91,6 +93,12 @@ function parseCloudFlags(args: ReadonlyArray<string>): ParsedFlags {
       data = args[++i]
     } else if (tok.startsWith("--data=")) {
       data = tok.slice(7)
+    } else if ((tok === "--sync-key" || tok === "--import-key") && args[i + 1]) {
+      syncKey = args[++i]
+    } else if (tok.startsWith("--sync-key=")) {
+      syncKey = tok.slice(11)
+    } else if (tok.startsWith("--import-key=")) {
+      syncKey = tok.slice(13)
     } else if (tok === "--limit" && args[i + 1]) {
       const n = Number(args[++i])
       if (Number.isFinite(n) && n > 0) limit = Math.floor(n)
@@ -104,7 +112,7 @@ function parseCloudFlags(args: ReadonlyArray<string>): ParsedFlags {
       positionals.push(tok)
     }
   }
-  return { positionals, json, envSelector, data, limit }
+  return { positionals, json, envSelector, data, limit, syncKey }
 }
 
 type CloudErrShape = {
@@ -350,25 +358,69 @@ export const runCloudCliEffect = (
 
     if (sub === "sync") {
       const action = (rest[0] ?? "status").trim().toLowerCase()
-      if (action !== "enable" && action !== "disable" && action !== "status") {
-        err("Usage: psi cloud sync <enable|disable|status> [--json]\n")
+      if (
+        action !== "enable" &&
+        action !== "disable" &&
+        action !== "status" &&
+        action !== "export-key"
+      ) {
+        err(
+          "Usage: psi cloud sync <enable|disable|status|export-key> [--sync-key <code>] [--json]\n"
+        )
         return 2
       }
       const osMod = yield* Effect.promise(() => import("node:os"))
       const homeDir = options.homeDir ?? osMod.homedir()
       const {
         ensureStableOriginHostId,
+        formatClientSyncRecoveryCode,
         provisionOrLoadCloudMirrorKey,
         readStoredCloudSyncConfig,
         resolveCloudSyncConfigPath,
         writeStoredCloudSyncConfig
       } = yield* Effect.promise(() => import("./cloudSyncConfig.ts"))
-      const { encodeMirrorBase64Url } = yield* Effect.promise(
+      const { decodeMirrorBase64Url, encodeMirrorBase64Url } = yield* Effect.promise(
         () => import("@openagentsinc/shared/cloud-mirror.ts")
       )
 
       const existing = readStoredCloudSyncConfig(homeDir)
       const configPath = resolveCloudSyncConfigPath(homeDir)
+
+      if (action === "export-key") {
+        if (!existing?.clientSyncSecretBase64Url) {
+          return emitError({
+            code: "sync_not_configured",
+            message: "Enable Cloud Sync first with 'psi cloud sync enable' before exporting a sync key."
+          })
+        }
+        const secretBytes = decodeMirrorBase64Url(existing.clientSyncSecretBase64Url)
+        const mirrorBytes = existing.mirrorKeyBase64Url
+          ? decodeMirrorBase64Url(existing.mirrorKeyBase64Url)
+          : undefined
+        const syncKey = formatClientSyncRecoveryCode({
+          clientSecret32: secretBytes,
+          mirrorKey32: mirrorBytes && mirrorBytes.byteLength === 32 ? mirrorBytes : undefined,
+          keyEpoch: existing.keyEpoch
+        })
+        const syncUri = `psioniccode://sync-key?syncKey=${encodeURIComponent(syncKey)}`
+        if (parsed.json) {
+          out(
+            `${JSON.stringify(
+              {
+                ok: true,
+                keyEpoch: existing.keyEpoch,
+                syncKey,
+                syncUri
+              },
+              null,
+              2
+            )}\n`
+          )
+          return 0
+        }
+        out(`Sync key: ${syncKey}\nPair URI: ${syncUri}\n`)
+        return 0
+      }
 
       if (action === "status") {
         // Zero network calls when checking local Mode-1 / Mode-2 sync status!
@@ -409,6 +461,9 @@ export const runCloudCliEffect = (
           ...(existing?.origin ? { origin: existing.origin } : {}),
           keyEpoch: existing?.keyEpoch ?? 1,
           mirrorKeyBase64Url: existing?.mirrorKeyBase64Url ?? "",
+          ...(existing?.clientSyncSecretBase64Url
+            ? { clientSyncSecretBase64Url: existing.clientSyncSecretBase64Url }
+            : {}),
           ...(existing?.prfSaltBase64Url ? { prfSaltBase64Url: existing.prfSaltBase64Url } : {}),
           ...(existing?.credentialId ? { credentialId: existing.credentialId } : {}),
           updatedAt: new Date().toISOString()
@@ -456,6 +511,7 @@ export const runCloudCliEffect = (
             origin: auth.origin || resolveOpenAgentsOrigin(env),
             accessToken: auth.accessToken,
             existing,
+            importedSyncKey: parsed.syncKey,
             fetchImpl
           }),
         catch: (e) => ({
@@ -479,6 +535,7 @@ export const runCloudCliEffect = (
         origin: auth.origin,
         keyEpoch: provisioned.keyEpoch,
         mirrorKeyBase64Url: encodeMirrorBase64Url(provisioned.mirrorKey32),
+        clientSyncSecretBase64Url: encodeMirrorBase64Url(provisioned.clientSecret32),
         prfSaltBase64Url: provisioned.prfSaltBase64Url,
         credentialId: provisioned.credentialId,
         updatedAt: new Date().toISOString()

@@ -194,6 +194,7 @@ export interface MobileCloudVaultRecord {
   readonly refreshToken?: string | undefined
   readonly expiresAtMs?: number | undefined
   readonly mirrorKeyBase64Url?: string | undefined
+  readonly clientSyncSecretBase64Url?: string | undefined
   readonly keyEpoch?: number | undefined
   readonly balanceUsdMicros?: number | undefined
 }
@@ -246,6 +247,7 @@ export interface MobileBridgeRpcParams {
   readonly prfSaltBase64Url?: string | undefined
   readonly credentialId?: string | undefined
   readonly preferHardwarePasskey?: boolean | undefined
+  readonly clientSyncSecretBase64Url?: string | undefined
   readonly vaultAction?: "get" | "set" | "clear" | undefined
   readonly cloudVault?: MobileCloudVaultRecord | undefined
   readonly ticketUrl?: string | undefined

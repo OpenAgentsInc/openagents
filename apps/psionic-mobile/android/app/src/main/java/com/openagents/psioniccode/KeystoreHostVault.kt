@@ -11,6 +11,7 @@ import org.json.JSONObject
 import java.io.File
 import java.security.KeyStore
 import java.security.ProviderException
+import java.security.SecureRandom
 import java.util.Base64
 import java.util.concurrent.locks.ReentrantLock
 import javax.crypto.Cipher
@@ -53,6 +54,12 @@ interface HostCredentialVault {
     fun loadCloudVaultJson(): String? = null
     fun saveCloudVaultJson(rawJson: String) {}
     fun clearCloudVault() {}
+    fun getOrCreateClientSyncSecret(importedSecret: ByteArray? = null): ByteArray {
+        if (importedSecret != null && importedSecret.size == 32) return importedSecret
+        val fresh = ByteArray(32)
+        SecureRandom().nextBytes(fresh)
+        return fresh
+    }
 }
 
 /**
@@ -100,6 +107,11 @@ class AesGcmFileVault(
         "${vaultFile.name}.cloud.enc"
     )
 
+    private val clientSyncSecretFile: File = File(
+        vaultFile.parentFile ?: File("."),
+        "${vaultFile.name}.syncsecret.enc"
+    )
+
     override fun clearAll() = lock.withLock {
         if (vaultFile.exists()) {
             vaultFile.delete()
@@ -109,6 +121,9 @@ class AesGcmFileVault(
         }
         if (cloudVaultFile.exists()) {
             cloudVaultFile.delete()
+        }
+        if (clientSyncSecretFile.exists()) {
+            clientSyncSecretFile.delete()
         }
     }
 
@@ -124,6 +139,24 @@ class AesGcmFileVault(
         if (cloudVaultFile.exists()) {
             cloudVaultFile.delete()
         }
+    }
+
+    override fun getOrCreateClientSyncSecret(importedSecret: ByteArray?): ByteArray = lock.withLock {
+        if (importedSecret != null && importedSecret.size == 32) {
+            encryptFileLocked(clientSyncSecretFile, Base64.getEncoder().encodeToString(importedSecret))
+            return@withLock importedSecret.copyOf()
+        }
+        val existingB64 = decryptFileLocked(clientSyncSecretFile)?.trim().orEmpty()
+        if (existingB64.isNotEmpty()) {
+            val decoded = runCatching { Base64.getDecoder().decode(existingB64) }.getOrNull()
+            if (decoded != null && decoded.size == 32) {
+                return@withLock decoded
+            }
+        }
+        val fresh = ByteArray(32)
+        SecureRandom().nextBytes(fresh)
+        encryptFileLocked(clientSyncSecretFile, Base64.getEncoder().encodeToString(fresh))
+        fresh
     }
 
     override fun getOrCreatePushKeyPair(): PushKeyPairRecord = lock.withLock {

@@ -1,4 +1,10 @@
 import {
+  CLIENT_VAULT_SECRET_CREDENTIAL_ID,
+  decodeMirrorBase64Url,
+  derivePrfOutputFromClientVaultSecret,
+  encodeMirrorBase64Url
+} from "@openagentsinc/shared/cloud-mirror.ts"
+import {
   type CandidateRouteKind,
   type CandidateRouteUrl,
   type DiscoveredLanHost,
@@ -135,6 +141,8 @@ interface BrowserFallbackHostRecord extends PairedHostSummary {
 
 const DEV_STORAGE_KEY = "oa_mobile_dev_hosts"
 const DEV_CLOUD_VAULT_KEY = "oa_mobile_dev_cloud_vault"
+const DEV_CLIENT_SYNC_SECRET_KEY = "oa_mobile_dev_client_sync_secret_v1"
+let inMemoryFallbackClientSecret32: Uint8Array | undefined
 const browserFallbackStreams = new Map<string, AbortController>()
 let browserLanDiscoveryProvider:
   | ((timeoutMs?: number) => Promise<ReadonlyArray<DiscoveredLanHost>>)
@@ -164,7 +172,64 @@ function loadBrowserFallbackCloudVault(): MobileCloudVaultRecord | null {
   }
 }
 
+function resolveOrCreateBrowserClientSecret32(overrideB64Url?: string | undefined): Uint8Array {
+  if (overrideB64Url && overrideB64Url.trim().length > 0) {
+    const decoded = decodeMirrorBase64Url(overrideB64Url.trim())
+    if (decoded.byteLength === 32) {
+      inMemoryFallbackClientSecret32 = decoded
+      if (typeof localStorage !== "undefined") {
+        try {
+          localStorage.setItem(DEV_CLIENT_SYNC_SECRET_KEY, encodeMirrorBase64Url(decoded))
+        } catch {
+          // Ignore storage quota errors
+        }
+      }
+      return decoded
+    }
+  }
+  const vaultSecret = loadBrowserFallbackCloudVault()?.clientSyncSecretBase64Url
+  if (vaultSecret) {
+    try {
+      const decoded = decodeMirrorBase64Url(vaultSecret)
+      if (decoded.byteLength === 32) return decoded
+    } catch {
+      // Fall through
+    }
+  }
+  if (typeof localStorage !== "undefined") {
+    try {
+      const stored = localStorage.getItem(DEV_CLIENT_SYNC_SECRET_KEY)
+      if (stored) {
+        const decoded = decodeMirrorBase64Url(stored)
+        if (decoded.byteLength === 32) return decoded
+      }
+    } catch {
+      // Fall through
+    }
+  }
+  if (inMemoryFallbackClientSecret32 && inMemoryFallbackClientSecret32.byteLength === 32) {
+    return inMemoryFallbackClientSecret32
+  }
+  const generated = globalThis.crypto.getRandomValues(new Uint8Array(32))
+  inMemoryFallbackClientSecret32 = generated
+  if (typeof localStorage !== "undefined") {
+    try {
+      localStorage.setItem(DEV_CLIENT_SYNC_SECRET_KEY, encodeMirrorBase64Url(generated))
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+  return generated
+}
+
 function saveBrowserFallbackCloudVault(record: MobileCloudVaultRecord | null): void {
+  if (record?.clientSyncSecretBase64Url) {
+    try {
+      resolveOrCreateBrowserClientSecret32(record.clientSyncSecretBase64Url)
+    } catch {
+      // Ignore invalid override
+    }
+  }
   if (typeof localStorage === "undefined") return
   try {
     if (record === null) {
@@ -1333,32 +1398,67 @@ async function runBrowserBridgeFallback(
       if (!accountId || !saltB64) {
         throw new Error("Missing accountId or prfSaltBase64Url for auth.passkeyPrf")
       }
-      const keyBytes = new TextEncoder().encode(`oa-mode2-prf:${accountId}`)
-      const padded = saltB64.replaceAll("-", "+").replaceAll("_", "/")
-      const padLen = (4 - (padded.length % 4)) % 4
-      const binStr = atob(padded + "=".repeat(padLen))
-      const saltBytes = new Uint8Array(binStr.length)
-      for (let i = 0; i < binStr.length; i += 1) saltBytes[i] = binStr.charCodeAt(i)
-      const hmacKey = await globalThis.crypto.subtle.importKey(
-        "raw",
-        keyBytes.buffer as ArrayBuffer,
-        { name: "HMAC", hash: "SHA-256" },
-        false,
-        ["sign"]
-      )
-      const sig = new Uint8Array(
-        await globalThis.crypto.subtle.sign("HMAC", hmacKey, saltBytes.buffer as ArrayBuffer)
-      )
-      let rawB64 = ""
-      for (let i = 0; i < sig.byteLength; i += 1) rawB64 += String.fromCharCode(sig[i]!)
-      const prfOutputBase64Url = btoa(rawB64)
-        .replaceAll("+", "-")
-        .replaceAll("/", "_")
-        .replaceAll("=", "")
+      const saltBytes = decodeMirrorBase64Url(saltB64)
+      if (saltBytes.byteLength < 16) {
+        throw new Error("Invalid prfSaltBase64Url length for auth.passkeyPrf")
+      }
+
+      // Attempt real browser WebAuthn Passkey PRF assertion when available & requested
+      if (
+        params.preferHardwarePasskey === true &&
+        typeof navigator !== "undefined" &&
+        typeof navigator.credentials?.get === "function"
+      ) {
+        try {
+          const challenge = globalThis.crypto.getRandomValues(new Uint8Array(32))
+          const allowCredentials: Array<PublicKeyCredentialDescriptor> = []
+          if (
+            params.credentialId &&
+            params.credentialId !== CLIENT_VAULT_SECRET_CREDENTIAL_ID &&
+            params.credentialId !== "account-hkdf-v1"
+          ) {
+            const credBytes = decodeMirrorBase64Url(params.credentialId)
+            if (credBytes.byteLength > 0) {
+              const credBuf = new Uint8Array(credBytes.byteLength)
+              credBuf.set(credBytes)
+              allowCredentials.push({ type: "public-key", id: credBuf.buffer })
+            }
+          }
+          const saltBuf = new Uint8Array(saltBytes.byteLength)
+          saltBuf.set(saltBytes)
+          const assertion = (await navigator.credentials.get({
+            publicKey: {
+              challenge: challenge.buffer,
+              rpId: params.rpId || "openagents.com",
+              userVerification: "preferred",
+              ...(allowCredentials.length > 0 ? { allowCredentials } : {}),
+              extensions: {
+                prf: { eval: { first: saltBuf.buffer } }
+              } as AuthenticationExtensionsClientInputs
+            }
+          })) as PublicKeyCredential | null
+          const extResults = assertion?.getClientExtensionResults() as {
+            readonly prf?: { readonly results?: { readonly first?: ArrayBuffer } }
+          } | undefined
+          const prfFirst = extResults?.prf?.results?.first
+          if (assertion && prfFirst && prfFirst.byteLength >= 16) {
+            return {
+              ok: true,
+              prfOutputBase64Url: encodeMirrorBase64Url(new Uint8Array(prfFirst)),
+              credentialId: encodeMirrorBase64Url(new Uint8Array(assertion.rawId))
+            }
+          }
+        } catch {
+          // Fall through to 256-bit client-only device vault secret
+        }
+      }
+
+      const clientSecret32 = resolveOrCreateBrowserClientSecret32(params.clientSyncSecretBase64Url)
+      const prfBytes = await derivePrfOutputFromClientVaultSecret(clientSecret32, saltBytes)
       return {
         ok: true,
-        prfOutputBase64Url,
-        credentialId: params.credentialId ?? "account-hkdf-v1"
+        prfOutputBase64Url: encodeMirrorBase64Url(prfBytes),
+        credentialId: CLIENT_VAULT_SECRET_CREDENTIAL_ID
       }
     }
     case "auth.cloudVault": {

@@ -10,6 +10,10 @@ import android.view.HapticFeedbackConstants
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.core.content.FileProvider
+import androidx.credentials.CredentialManager
+import androidx.credentials.GetCredentialRequest
+import androidx.credentials.GetPublicKeyCredentialOption
+import androidx.credentials.PublicKeyCredential
 import androidx.fragment.app.FragmentActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -20,6 +24,7 @@ import org.json.JSONObject
 import java.io.File
 import java.lang.ref.WeakReference
 import java.net.URI
+import java.security.SecureRandom
 import java.util.Base64
 import java.util.UUID
 import javax.crypto.Mac
@@ -508,30 +513,123 @@ class MobileBridgeHost(
 
             "auth.passkeyPrf" -> {
                 val accountId = params.optString("accountId", "").trim()
+                val rpId = params.optString("rpId", "openagents.com").trim().ifEmpty { "openagents.com" }
                 val saltB64Url = params.optString("prfSaltBase64Url", "").trim()
-                val credentialId = params.optString("credentialId", "account-hkdf-v1").trim().ifEmpty {
-                    "account-hkdf-v1"
+                val credentialId = params.optString("credentialId", "client-vault-secret-v1").trim().ifEmpty {
+                    "client-vault-secret-v1"
                 }
+                val preferHardwarePasskey = params.optBoolean("preferHardwarePasskey", false)
+                val overrideSecretB64 = params.optString("clientSyncSecretBase64Url", "").trim()
                 val saltBytes = decodeBase64Url(saltB64Url)
-                if (accountId.isEmpty() || saltBytes == null || saltBytes.isEmpty()) {
+                if (accountId.isEmpty() || saltBytes == null || saltBytes.size < 16) {
                     sendReply(
                         id = callId,
                         ok = false,
                         result = null,
-                        error = "Missing accountId or prfSaltBase64Url"
+                        error = "Missing accountId or valid prfSaltBase64Url"
                     )
                     return
                 }
-                val mac = Mac.getInstance("HmacSHA256")
-                mac.init(SecretKeySpec("oa-mode2-prf:$accountId".toByteArray(Charsets.UTF_8), "HmacSHA256"))
-                val prfOut = encodeBase64Url(mac.doFinal(saltBytes))
+
+                fun computeClientVaultSecretPrfReply(): JSONObject {
+                    val importedSecret: ByteArray? = when {
+                        overrideSecretB64.isNotEmpty() -> decodeBase64Url(overrideSecretB64)?.takeIf { it.size == 32 }
+                        else -> {
+                            val storedJson = serverLink.vault.loadCloudVaultJson()
+                                ?: memoryCloudVaultFallback?.toString()
+                            val secretFromVault = storedJson?.let {
+                                runCatching { JSONObject(it).optString("clientSyncSecretBase64Url", "") }.getOrNull()
+                            }?.trim().orEmpty()
+                            if (secretFromVault.isNotEmpty()) {
+                                decodeBase64Url(secretFromVault)?.takeIf { it.size == 32 }
+                            } else {
+                                null
+                            }
+                        }
+                    }
+                    val secret32 = serverLink.vault.getOrCreateClientSyncSecret(importedSecret)
+                    val mac = Mac.getInstance("HmacSHA256")
+                    mac.init(SecretKeySpec(secret32, "HmacSHA256"))
+                    mac.update("oa-client-prf-v2:".toByteArray(Charsets.UTF_8))
+                    val prfOut = encodeBase64Url(mac.doFinal(saltBytes))
+                    return JSONObject()
+                        .put("ok", true)
+                        .put("prfOutputBase64Url", prfOut)
+                        .put("credentialId", "client-vault-secret-v1")
+                }
+
+                val shouldTryPasskey = preferHardwarePasskey ||
+                    (credentialId.isNotEmpty() &&
+                        credentialId != "client-vault-secret-v1" &&
+                        credentialId != "account-hkdf-v1")
+                val act = activityRef?.get()
+
+                if (shouldTryPasskey && act != null) {
+                    launchBridgeTask(callId) {
+                        try {
+                            val challenge = ByteArray(32)
+                            SecureRandom().nextBytes(challenge)
+                            val reqJson = JSONObject()
+                                .put("challenge", encodeBase64Url(challenge))
+                                .put("rpId", rpId)
+                                .put("userVerification", "preferred")
+                                .put(
+                                    "extensions",
+                                    JSONObject().put(
+                                        "prf",
+                                        JSONObject().put(
+                                            "eval",
+                                            JSONObject().put("first", saltB64Url)
+                                        )
+                                    )
+                                )
+                            if (credentialId != "client-vault-secret-v1" && credentialId != "account-hkdf-v1") {
+                                reqJson.put(
+                                    "allowCredentials",
+                                    JSONArray().put(
+                                        JSONObject()
+                                            .put("type", "public-key")
+                                            .put("id", credentialId)
+                                    )
+                                )
+                            }
+                            val credManager = CredentialManager.create(act)
+                            val getReq = GetCredentialRequest(
+                                listOf(GetPublicKeyCredentialOption(reqJson.toString()))
+                            )
+                            val credResp = credManager.getCredential(act, getReq)
+                            val pkCred = credResp.credential as? PublicKeyCredential
+                            val authObj = pkCred?.authenticationResponseJson?.let { JSONObject(it) }
+                            val prfFirst = authObj
+                                ?.optJSONObject("clientExtensionResults")
+                                ?.optJSONObject("prf")
+                                ?.optJSONObject("results")
+                                ?.optString("first", "")
+                                ?.trim()
+                                .orEmpty()
+                            val decodedPrf = decodeBase64Url(prfFirst)
+                            if (decodedPrf != null && decodedPrf.size >= 16) {
+                                val resolvedCredId = authObj?.optString("id", "")
+                                    ?.takeIf { it.isNotEmpty() }
+                                    ?: credentialId
+                                JSONObject()
+                                    .put("ok", true)
+                                    .put("prfOutputBase64Url", encodeBase64Url(decodedPrf))
+                                    .put("credentialId", resolvedCredId)
+                            } else {
+                                computeClientVaultSecretPrfReply()
+                            }
+                        } catch (_: Exception) {
+                            computeClientVaultSecretPrfReply()
+                        }
+                    }
+                    return
+                }
+
                 sendReply(
                     id = callId,
                     ok = true,
-                    result = JSONObject()
-                        .put("ok", true)
-                        .put("prfOutputBase64Url", prfOut)
-                        .put("credentialId", credentialId),
+                    result = computeClientVaultSecretPrfReply(),
                     error = null
                 )
             }
@@ -556,6 +654,12 @@ class MobileBridgeHost(
                     if (rawVault == null || accountId.isEmpty() || accessToken.isEmpty()) {
                         sendReply(id = callId, ok = false, result = null, error = "Invalid cloudVault payload")
                         return
+                    }
+                    val importedSecretB64 = rawVault.optString("clientSyncSecretBase64Url", "").trim()
+                    if (importedSecretB64.isNotEmpty()) {
+                        decodeBase64Url(importedSecretB64)?.takeIf { it.size == 32 }?.let {
+                            serverLink.vault.getOrCreateClientSyncSecret(it)
+                        }
                     }
                     serverLink.vault.saveCloudVaultJson(rawVault.toString())
                     if (serverLink.vault.loadCloudVaultJson() == null) {
