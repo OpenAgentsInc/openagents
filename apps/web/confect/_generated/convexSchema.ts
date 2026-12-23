@@ -12,6 +12,8 @@ import atifTraceUploads from "./tables/atifTraceUploads";
 import atifTraces from "./tables/atifTraces";
 import authRateLimits from "./tables/authRateLimits";
 import browserSessions from "./tables/browserSessions";
+import cloudMirrorKeyRings from "./tables/cloudMirrorKeyRings";
+import cloudMirroredSessions from "./tables/cloudMirroredSessions";
 import cmkConfigurations from "./tables/cmkConfigurations";
 import conversations from "./tables/conversations";
 import creditGrants from "./tables/creditGrants";
@@ -75,6 +77,8 @@ export default $defineSchema({
   atifTraces: $Table.tableDefinition(atifTraces),
   authRateLimits: $Table.tableDefinition(authRateLimits),
   browserSessions: $Table.tableDefinition(browserSessions),
+  cloudMirrorKeyRings: $Table.tableDefinition(cloudMirrorKeyRings),
+  cloudMirroredSessions: $Table.tableDefinition(cloudMirroredSessions),
   cmkConfigurations: $Table.tableDefinition(cmkConfigurations),
   conversations: $Table.tableDefinition(conversations),
   creditGrants: $Table.tableDefinition(creditGrants),

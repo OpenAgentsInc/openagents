@@ -4,13 +4,18 @@
  * Resolved to `cloud.disabled.ts` under default (v0.2 `local-psionic`) conditions
  * and `cloud.live.ts` under `--conditions=psionic-cloud` (v0.3+ / `test:cloud`).
  */
+import type * as Effect from "effect/Effect"
+import type * as Scope from "effect/Scope"
 import type {
   InferenceProviderRegistryShape
 } from "@openagentsinc/agent/psionic-engine/index.ts"
 import type { ModWorkerSupervisor } from "@openagentsinc/agent/plugin/modWorker.ts"
 import type {
+  EventFeedShape,
   PsionicSessionDriver,
-  RemoteTunnelEndpointConfig
+  RemoteTunnelEndpointConfig,
+  SessionHostCloudMirrorHandle,
+  SessionHostShape
 } from "@openagentsinc/agent/server/index.ts"
 import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
 import type { SessionCredentialVaultManager } from "../plugins/sessionCredentialVault.ts"
@@ -229,6 +234,13 @@ export interface CloudCapabilities {
   readonly resolveRemoteTunnelEndpoint: (
     env?: Readonly<Record<string, string | undefined>>
   ) => RemoteTunnelEndpointConfig | undefined
+  readonly startDaemonCloudMirrorEffect: (input: {
+    readonly homeDir?: string | undefined
+    readonly originHostIdFallback: string
+    readonly sessionHost: SessionHostShape
+    readonly eventFeed: EventFeedShape
+    readonly fetchImpl?: typeof fetch | undefined
+  }) => Effect.Effect<SessionHostCloudMirrorHandle | undefined, never, Scope.Scope>
 }
 
 export interface AcpSessionDriverFactoryInput {

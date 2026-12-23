@@ -69,7 +69,7 @@ data class PushApprovalSettlement(
  * `45 s`-watchdog SSE multiplexer, and 2-stage `ConnectionDoctor`.
  */
 class ServerLinkManager(
-    private val vault: HostCredentialVault,
+    internal val vault: HostCredentialVault,
     context: Context? = null,
     baseClient: OkHttpClient? = null,
     private val isPhysicalDevice: Boolean = !isRunningOnEmulator(),

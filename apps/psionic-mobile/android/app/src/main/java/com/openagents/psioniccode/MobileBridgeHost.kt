@@ -1,5 +1,8 @@
 package com.openagents.psioniccode
 
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.HapticFeedbackConstants
@@ -13,7 +16,10 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.lang.ref.WeakReference
+import java.util.Base64
 import java.util.UUID
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 
 /**
  * Symmetric JSON-RPC `@JavascriptInterface` bridge (`oa.psionic.mobile.v1`) between
@@ -44,6 +50,12 @@ class MobileBridgeHost(
     @Volatile
     var pendingPairUri: String? = initialPairUri?.trim()?.takeIf { it.isNotEmpty() }
 
+    @Volatile
+    private var pendingOAuthCallId: String? = null
+
+    @Volatile
+    private var memoryCloudVaultFallback: JSONObject? = null
+
     private var webViewRef: WeakReference<WebView>? = null
     private var activityRef: WeakReference<FragmentActivity>? = null
 
@@ -73,6 +85,20 @@ class MobileBridgeHost(
     fun forwardIncomingDeepLink(urlString: String) {
         val trimmed = urlString.trim()
         if (trimmed.isEmpty()) return
+        val lower = trimmed.lowercase()
+        if (lower.startsWith("psioniccode://oauth-callback") || lower.startsWith("openagents://oauth-callback")) {
+            val callId = pendingOAuthCallId
+            if (callId != null) {
+                pendingOAuthCallId = null
+                sendReply(
+                    id = callId,
+                    ok = true,
+                    result = JSONObject().put("callbackUrl", trimmed),
+                    error = null
+                )
+            }
+            return
+        }
         pendingPairUri = trimmed
         emitWindowEvent("__psionicMobileOpenPairUri", JSONObject().put("uri", trimmed))
     }
@@ -415,6 +441,125 @@ class MobileBridgeHost(
                 }
             }
 
+            "auth.startOAuthPkce" -> {
+                val rawUrl = params.optString("authorizeUrl", "").trim()
+                val parsedUri = runCatching { Uri.parse(rawUrl) }.getOrNull()
+                val scheme = parsedUri?.scheme?.lowercase()
+                if (parsedUri == null || (scheme != "https" && scheme != "http")) {
+                    sendReply(id = callId, ok = false, result = null, error = "Invalid OAuth authorizeUrl")
+                    return
+                }
+                val act = activityRef?.get()
+                if (act == null || act.isFinishing || act.isDestroyed) {
+                    sendReply(id = callId, ok = false, result = null, error = "Authentication presenter unavailable")
+                    return
+                }
+                pendingOAuthCallId = callId
+                mainHandler.post {
+                    try {
+                        val customTabExtras = Bundle().apply {
+                            putBinder("android.support.customtabs.extra.SESSION", null)
+                        }
+                        val viewIntent = Intent(Intent.ACTION_VIEW, parsedUri).apply {
+                            putExtras(customTabExtras)
+                            addFlags(Intent.FLAG_ACTIVITY_NO_HISTORY)
+                        }
+                        act.startActivity(viewIntent)
+                    } catch (e: Exception) {
+                        if (pendingOAuthCallId == callId) {
+                            pendingOAuthCallId = null
+                            sendReply(
+                                id = callId,
+                                ok = false,
+                                result = null,
+                                error = e.message ?: "Unable to launch authentication tab"
+                            )
+                        }
+                    }
+                }
+            }
+
+            "auth.passkeyPrf" -> {
+                val accountId = params.optString("accountId", "").trim()
+                val saltB64Url = params.optString("prfSaltBase64Url", "").trim()
+                val credentialId = params.optString("credentialId", "account-hkdf-v1").trim().ifEmpty {
+                    "account-hkdf-v1"
+                }
+                val saltBytes = decodeBase64Url(saltB64Url)
+                if (accountId.isEmpty() || saltBytes == null || saltBytes.isEmpty()) {
+                    sendReply(
+                        id = callId,
+                        ok = false,
+                        result = null,
+                        error = "Missing accountId or prfSaltBase64Url"
+                    )
+                    return
+                }
+                val mac = Mac.getInstance("HmacSHA256")
+                mac.init(SecretKeySpec("oa-mode2-prf:$accountId".toByteArray(Charsets.UTF_8), "HmacSHA256"))
+                val prfOut = encodeBase64Url(mac.doFinal(saltBytes))
+                sendReply(
+                    id = callId,
+                    ok = true,
+                    result = JSONObject()
+                        .put("ok", true)
+                        .put("prfOutputBase64Url", prfOut)
+                        .put("credentialId", credentialId),
+                    error = null
+                )
+            }
+
+            "auth.cloudVault" -> {
+                val action = params.optString("vaultAction", "get")
+                if (action == "clear") {
+                    serverLink.vault.clearCloudVault()
+                    memoryCloudVaultFallback = null
+                    sendReply(
+                        id = callId,
+                        ok = true,
+                        result = JSONObject().put("ok", true).put("cloudVault", JSONObject.NULL),
+                        error = null
+                    )
+                    return
+                }
+                if (action == "set") {
+                    val rawVault = params.optJSONObject("cloudVault")
+                    val accountId = rawVault?.optString("accountId", "")?.trim().orEmpty()
+                    val accessToken = rawVault?.optString("accessToken", "")?.trim().orEmpty()
+                    if (rawVault == null || accountId.isEmpty() || accessToken.isEmpty()) {
+                        sendReply(id = callId, ok = false, result = null, error = "Invalid cloudVault payload")
+                        return
+                    }
+                    serverLink.vault.saveCloudVaultJson(rawVault.toString())
+                    if (serverLink.vault.loadCloudVaultJson() == null) {
+                        memoryCloudVaultFallback = JSONObject(rawVault.toString())
+                    } else {
+                        memoryCloudVaultFallback = null
+                    }
+                    sendReply(
+                        id = callId,
+                        ok = true,
+                        result = JSONObject().put("ok", true).put("cloudVault", rawVault),
+                        error = null
+                    )
+                    return
+                }
+                val loadedRaw = serverLink.vault.loadCloudVaultJson()
+                val loadedObj = if (!loadedRaw.isNullOrEmpty()) {
+                    runCatching { JSONObject(loadedRaw) }.getOrNull()
+                } else {
+                    memoryCloudVaultFallback
+                }
+                sendReply(
+                    id = callId,
+                    ok = true,
+                    result = JSONObject()
+                        .put("ok", true)
+                        .put("cloudVault", loadedObj ?: JSONObject.NULL),
+                    error = null
+                )
+            }
+
             else -> {
                 sendReply(id = callId, ok = false, result = null, error = "Unhandled RPC method: $method")
             }
@@ -481,5 +626,17 @@ class MobileBridgeHost(
 
     companion object {
         const val CHANNEL_NAME = "psionicMobileAndroid"
+
+        private fun decodeBase64Url(raw: String): ByteArray? {
+            if (raw.isEmpty()) return null
+            return try {
+                Base64.getUrlDecoder().decode(raw)
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        private fun encodeBase64Url(bytes: ByteArray): String =
+            Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
     }
 }

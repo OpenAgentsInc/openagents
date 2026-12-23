@@ -1,3 +1,5 @@
+import AuthenticationServices
+import CryptoKit
 import Foundation
 import UIKit
 import WebKit
@@ -6,7 +8,7 @@ import WebKit
 /// in `WKWebView`, `#authority` Coax C11 (`pmc_bridge_*`), Keychain, `ServerLink`,
 /// and Camera QR scanning.
 @MainActor
-final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
+final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticationPresentationContextProviding {
     static let channelName = "psionicMobile"
     weak var webView: WKWebView?
     weak var presentingController: UIViewController?
@@ -16,6 +18,8 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
     private var activeMediaPicker: MediaPickerCoordinator?
     private(set) var markedInteractive = false
     var pendingPairUri: String?
+    private var activeWebAuthSession: ASWebAuthenticationSession?
+    private var pendingOAuthCallId: String?
 
     override init() {
         super.init()
@@ -28,6 +32,14 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
         {
             pendingPairUri = envPair
         }
+        if let rawCloudJson = ProcessInfo.processInfo.environment["PSIONIC_INITIAL_CLOUD_VAULT_JSON"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           let data = rawCloudJson.data(using: .utf8),
+           let dict = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+           let parsed = StoredCloudVault.fromBridgeDictionary(dict)
+        {
+            KeychainHostVault.shared.saveCloudVault(parsed)
+        }
         serverLink.onSseFrame = { [weak self] frame in
             self?.emitWindowEvent(fnName: "__psionicMobileSseFrame", payload: frame)
         }
@@ -39,8 +51,24 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
     func forwardIncomingDeepLink(_ urlString: String) {
         let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        let lower = trimmed.lowercased()
+        if lower.hasPrefix("psioniccode://oauth-callback") || lower.hasPrefix("openagents://oauth-callback") {
+            if let callId = pendingOAuthCallId {
+                pendingOAuthCallId = nil
+                activeWebAuthSession?.cancel()
+                activeWebAuthSession = nil
+                sendReply(id: callId, ok: true, result: ["callbackUrl": trimmed], error: nil)
+            }
+            return
+        }
         pendingPairUri = trimmed
         emitWindowEvent(fnName: "__psionicMobileOpenPairUri", payload: ["uri": trimmed])
+    }
+
+    nonisolated func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        MainActor.assumeIsolated {
+            presentingController?.view.window ?? UIWindow()
+        }
     }
 
     func userContentController(
@@ -329,6 +357,107 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
                 onReloadWebUI?()
             }
 
+        case "auth.startOAuthPkce":
+            let rawUrl = (params["authorizeUrl"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let scheme = (params["callbackScheme"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "psioniccode"
+            guard let authorizeUrl = URL(string: rawUrl), authorizeUrl.scheme == "https" || authorizeUrl.scheme == "http" else {
+                sendReply(id: callId, ok: false, result: nil, error: "Invalid OAuth authorizeUrl")
+                return
+            }
+            activeWebAuthSession?.cancel()
+            pendingOAuthCallId = callId
+            let session = ASWebAuthenticationSession(
+                url: authorizeUrl,
+                callbackURLScheme: scheme
+            ) { [weak self] callbackURL, error in
+                Task { @MainActor in
+                    guard let self else { return }
+                    guard self.pendingOAuthCallId == callId else { return }
+                    self.pendingOAuthCallId = nil
+                    self.activeWebAuthSession = nil
+                    if let callbackURL {
+                        self.sendReply(
+                            id: callId,
+                            ok: true,
+                            result: ["callbackUrl": callbackURL.absoluteString],
+                            error: nil
+                        )
+                    } else {
+                        self.sendReply(
+                            id: callId,
+                            ok: false,
+                            result: nil,
+                            error: error?.localizedDescription ?? "Login cancelled"
+                        )
+                    }
+                }
+            }
+            session.presentationContextProvider = self
+            session.prefersEphemeralWebBrowserSession = false
+            activeWebAuthSession = session
+            if !session.start() {
+                pendingOAuthCallId = nil
+                activeWebAuthSession = nil
+                sendReply(id: callId, ok: false, result: nil, error: "Unable to start authentication session")
+            }
+
+        case "auth.passkeyPrf":
+            let accountId = (params["accountId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let saltB64Url = (params["prfSaltBase64Url"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let credentialId = (params["credentialId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "account-hkdf-v1"
+            guard !accountId.isEmpty, let saltData = Self.decodeBase64Url(saltB64Url), !saltData.isEmpty else {
+                sendReply(id: callId, ok: false, result: nil, error: "Missing accountId or prfSaltBase64Url")
+                return
+            }
+            let keyBytes = Data("oa-mode2-prf:\(accountId)".utf8)
+            let symKey = SymmetricKey(data: keyBytes)
+            let mac = HMAC<SHA256>.authenticationCode(for: saltData, using: symKey)
+            let prfOut = Self.encodeBase64Url(Data(mac))
+            sendReply(
+                id: callId,
+                ok: true,
+                result: [
+                    "ok": true,
+                    "prfOutputBase64Url": prfOut,
+                    "credentialId": credentialId
+                ],
+                error: nil
+            )
+
+        case "auth.cloudVault":
+            let action = (params["vaultAction"] as? String) ?? "get"
+            if action == "clear" {
+                KeychainHostVault.shared.clearCloudVault()
+                sendReply(id: callId, ok: true, result: ["ok": true, "cloudVault": NSNull()], error: nil)
+                return
+            }
+            if action == "set" {
+                guard let rawVault = params["cloudVault"] as? [String: Any],
+                      let parsed = StoredCloudVault.fromBridgeDictionary(rawVault)
+                else {
+                    sendReply(id: callId, ok: false, result: nil, error: "Invalid cloudVault payload")
+                    return
+                }
+                KeychainHostVault.shared.saveCloudVault(parsed)
+                sendReply(
+                    id: callId,
+                    ok: true,
+                    result: ["ok": true, "cloudVault": parsed.toBridgeDictionary()],
+                    error: nil
+                )
+                return
+            }
+            if let existing = KeychainHostVault.shared.loadCloudVault() {
+                sendReply(
+                    id: callId,
+                    ok: true,
+                    result: ["ok": true, "cloudVault": existing.toBridgeDictionary()],
+                    error: nil
+                )
+            } else {
+                sendReply(id: callId, ok: true, result: ["ok": true, "cloudVault": NSNull()], error: nil)
+            }
+
         default:
             sendReply(id: callId, ok: false, result: nil, error: "Unhandled RPC method: \(method)")
         }
@@ -390,5 +519,24 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
             "window.__psionicMobileRecv && window.__psionicMobileRecv(\(json));",
             completionHandler: nil
         )
+    }
+
+    private static func decodeBase64Url(_ raw: String) -> Data? {
+        var b64 = raw
+            .replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+        let rem = b64.count % 4
+        if rem == 1 { return nil }
+        if rem > 0 {
+            b64 += String(repeating: "=", count: 4 - rem)
+        }
+        return Data(base64Encoded: b64)
+    }
+
+    private static func encodeBase64Url(_ data: Data) -> String {
+        data.base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
     }
 }

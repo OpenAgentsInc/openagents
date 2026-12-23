@@ -27,11 +27,68 @@ private struct StoredPushPreferences: Codable, Equatable {
     var sealedNotifyUrl: String?
 }
 
+struct StoredCloudVault: Codable, Equatable {
+    var accountId: String
+    var email: String
+    var label: String
+    var origin: String
+    var accessToken: String
+    var refreshToken: String?
+    var expiresAtMs: Double?
+    var mirrorKeyBase64Url: String?
+    var keyEpoch: Int?
+    var balanceUsdMicros: Double?
+
+    func toBridgeDictionary() -> [String: Any] {
+        var dict: [String: Any] = [
+            "accountId": accountId,
+            "email": email,
+            "label": label,
+            "origin": origin,
+            "accessToken": accessToken
+        ]
+        if let refreshToken, !refreshToken.isEmpty { dict["refreshToken"] = refreshToken }
+        if let expiresAtMs { dict["expiresAtMs"] = expiresAtMs }
+        if let mirrorKeyBase64Url, !mirrorKeyBase64Url.isEmpty {
+            dict["mirrorKeyBase64Url"] = mirrorKeyBase64Url
+        }
+        if let keyEpoch { dict["keyEpoch"] = keyEpoch }
+        if let balanceUsdMicros { dict["balanceUsdMicros"] = balanceUsdMicros }
+        return dict
+    }
+
+    static func fromBridgeDictionary(_ raw: [String: Any]) -> StoredCloudVault? {
+        guard let accountId = (raw["accountId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !accountId.isEmpty,
+              let accessToken = (raw["accessToken"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !accessToken.isEmpty
+        else {
+            return nil
+        }
+        let email = (raw["email"] as? String) ?? ""
+        let label = (raw["label"] as? String) ?? email
+        let origin = (raw["origin"] as? String) ?? "https://openagents.com"
+        return StoredCloudVault(
+            accountId: accountId,
+            email: email,
+            label: label,
+            origin: origin,
+            accessToken: accessToken,
+            refreshToken: raw["refreshToken"] as? String,
+            expiresAtMs: (raw["expiresAtMs"] as? NSNumber)?.doubleValue,
+            mirrorKeyBase64Url: raw["mirrorKeyBase64Url"] as? String,
+            keyEpoch: (raw["keyEpoch"] as? NSNumber)?.intValue,
+            balanceUsdMicros: (raw["balanceUsdMicros"] as? NSNumber)?.doubleValue
+        )
+    }
+}
+
 /// Hardware-backed shared Keychain store (`AfterFirstUnlockThisDeviceOnly`,
 /// `kSecAttrAccessGroup = <TeamPrefix>com.openagents.psioniccode`) holding Mode-1 paired
-/// host credentials (`pss1.*` 400-day HMAC tokens) and E2EE P-256 push keys across
-/// `PsionicMobile` and app extensions (`NotificationExtension`, `ShareExtension`, `LiveActivityExtension`),
-/// with automatic lossless migration from legacy ungrouped Keychain items.
+/// host credentials (`pss1.*` 400-day HMAC tokens), E2EE P-256 push keys, and Mode-2 Cloud
+/// vault credentials across `PsionicMobile` and app extensions (`NotificationExtension`,
+/// `ShareExtension`, `LiveActivityExtension`), with automatic lossless migration from legacy
+/// ungrouped Keychain items.
 final class KeychainHostVault {
     static let shared = KeychainHostVault()
     static let appGroupIdentifier = "group.com.openagents.psioniccode"
@@ -41,6 +98,7 @@ final class KeychainHostVault {
     private let service = "com.openagents.psioniccode.hosts.v1"
     private let hostsAccount = "paired_hosts_catalog"
     private let pushAccount = "device_push_preferences_v2"
+    private let cloudAccount = "mode2_cloud_vault"
     private let lock = NSLock()
 
     let sharedAccessGroup: String
@@ -51,6 +109,7 @@ final class KeychainHostVault {
     /// share state during `xcrun simctl push`. Signed iOS/TestFlight builds ALWAYS use hardware Keychain.
     private var simulatorMemoryHosts: [StoredPairedHost]?
     private var simulatorMemoryPush: StoredPushPreferences?
+    private var simulatorMemoryCloud: StoredCloudVault?
     #endif
 
     init(explicitAccessGroup: String? = nil) {
@@ -102,10 +161,67 @@ final class KeychainHostVault {
         defer { lock.unlock() }
         writeHostsLocked([])
         deleteAccountLocked(account: pushAccount)
+        deleteAccountLocked(account: cloudAccount)
         #if targetEnvironment(simulator)
         simulatorMemoryPush = nil
+        simulatorMemoryCloud = nil
         removeSimulatorFallbackFile(name: "push.json")
         removeSimulatorFallbackFile(name: "hosts.json")
+        removeSimulatorFallbackFile(name: "cloud.json")
+        #endif
+    }
+
+    func loadCloudVault() -> StoredCloudVault? {
+        lock.lock()
+        defer { lock.unlock() }
+        let result = copyKeychainDataWithMigrationLocked(account: cloudAccount)
+        switch result {
+        case let .found(data):
+            return try? JSONDecoder().decode(StoredCloudVault.self, from: data)
+        case .notFound:
+            return nil
+        case .missingEntitlement:
+            #if targetEnvironment(simulator)
+            if let fileData = readSimulatorFallbackFile(name: "cloud.json"),
+               let decoded = try? JSONDecoder().decode(StoredCloudVault.self, from: fileData)
+            {
+                simulatorMemoryCloud = decoded
+                return decoded
+            }
+            return simulatorMemoryCloud
+            #else
+            return nil
+            #endif
+        }
+    }
+
+    func saveCloudVault(_ record: StoredCloudVault) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let data = try? JSONEncoder().encode(record) else { return }
+        let (groupedStatus, effectiveStatus) = upsertKeychainDataLocked(account: cloudAccount, data: data)
+        #if targetEnvironment(simulator)
+        if groupedStatus != errSecSuccess {
+            simulatorMemoryCloud = record
+            writeSimulatorFallbackFile(name: "cloud.json", data: data)
+        } else {
+            simulatorMemoryCloud = nil
+            removeSimulatorFallbackFile(name: "cloud.json")
+        }
+        _ = effectiveStatus
+        #else
+        _ = groupedStatus
+        _ = effectiveStatus
+        #endif
+    }
+
+    func clearCloudVault() {
+        lock.lock()
+        defer { lock.unlock() }
+        deleteAccountLocked(account: cloudAccount)
+        #if targetEnvironment(simulator)
+        simulatorMemoryCloud = nil
+        removeSimulatorFallbackFile(name: "cloud.json")
         #endif
     }
 

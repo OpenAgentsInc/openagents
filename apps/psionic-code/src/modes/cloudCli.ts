@@ -54,6 +54,7 @@ Commands:
   conversations [--limit N] [--json]      List recent OpenAgents Cloud conversations
   use <team> [--env <env>] [--json]       Bind this workspace (.openagents/cloud.json) to a team & environment
   unbind [--json]                         Remove .openagents/cloud.json workspace binding
+  sync <enable|disable|status> [--json]   Toggle opt-in OA3E v3 SessionHost -> Cloud mirroring
   api <METHOD> <path> [--data <json>]     Send an authenticated request to the OpenAgents API
 
 Examples:
@@ -343,6 +344,169 @@ export const runCloudCliEffect = (
         removed
           ? "Removed .openagents/cloud.json workspace binding.\n"
           : "No workspace cloud binding found.\n"
+      )
+      return 0
+    }
+
+    if (sub === "sync") {
+      const action = (rest[0] ?? "status").trim().toLowerCase()
+      if (action !== "enable" && action !== "disable" && action !== "status") {
+        err("Usage: psi cloud sync <enable|disable|status> [--json]\n")
+        return 2
+      }
+      const osMod = yield* Effect.promise(() => import("node:os"))
+      const homeDir = options.homeDir ?? osMod.homedir()
+      const {
+        ensureStableOriginHostId,
+        provisionOrLoadCloudMirrorKey,
+        readStoredCloudSyncConfig,
+        resolveCloudSyncConfigPath,
+        writeStoredCloudSyncConfig
+      } = yield* Effect.promise(() => import("./cloudSyncConfig.ts"))
+      const { encodeMirrorBase64Url } = yield* Effect.promise(
+        () => import("@openagentsinc/shared/cloud-mirror.ts")
+      )
+
+      const existing = readStoredCloudSyncConfig(homeDir)
+      const configPath = resolveCloudSyncConfigPath(homeDir)
+
+      if (action === "status") {
+        // Zero network calls when checking local Mode-1 / Mode-2 sync status!
+        const enabled = existing?.enabled === true
+        const originHostId = ensureStableOriginHostId(existing, homeDir)
+        const payload = {
+          ok: true,
+          enabled,
+          mode: enabled ? "cloud_account" : "paired_host",
+          e2ee: "OA3E-v3",
+          originHostId,
+          hostName: existing?.hostName ?? osMod.hostname(),
+          keyEpoch: existing?.keyEpoch ?? 1,
+          accountId: existing?.accountId ?? null,
+          configPath
+        }
+        if (parsed.json) {
+          out(`${JSON.stringify(payload, null, 2)}\n`)
+          return 0
+        }
+        out(
+          `Cloud sync: ${enabled ? "enabled (OA3E v3 E2EE)" : "disabled (Mode 1 zero-cloud)"}\n` +
+            `Host ID:    ${payload.originHostId} (${payload.hostName})\n` +
+            `Key epoch:  ${payload.keyEpoch}\n` +
+            `Config:     ${configPath}\n`
+        )
+        return 0
+      }
+
+      if (action === "disable") {
+        const originHostId = ensureStableOriginHostId(existing, homeDir)
+        const nextConfig = {
+          version: 1 as const,
+          enabled: false,
+          originHostId,
+          hostName: existing?.hostName ?? osMod.hostname(),
+          ...(existing?.accountId ? { accountId: existing.accountId } : {}),
+          ...(existing?.origin ? { origin: existing.origin } : {}),
+          keyEpoch: existing?.keyEpoch ?? 1,
+          mirrorKeyBase64Url: existing?.mirrorKeyBase64Url ?? "",
+          ...(existing?.prfSaltBase64Url ? { prfSaltBase64Url: existing.prfSaltBase64Url } : {}),
+          ...(existing?.credentialId ? { credentialId: existing.credentialId } : {}),
+          updatedAt: new Date().toISOString()
+        }
+        writeStoredCloudSyncConfig(nextConfig, homeDir)
+        if (parsed.json) {
+          out(
+            `${JSON.stringify(
+              {
+                ok: true,
+                enabled: false,
+                originHostId,
+                configPath
+              },
+              null,
+              2
+            )}\n`
+          )
+          return 0
+        }
+        out(`Cloud sync disabled for ${originHostId}. Mode 1 sends zero packets to OpenAgents Cloud.\n`)
+        return 0
+      }
+
+      // action === "enable"
+      const { loadValidOpenAgentsAuth, resolveOpenAgentsOrigin } = yield* Effect.promise(
+        () => import("../auth/openagentsAuth.ts")
+      )
+      const env = options.env ?? process.env
+      const fetchImpl = options.fetchImpl ?? globalThis.fetch
+      const auth = yield* Effect.promise(() =>
+        loadValidOpenAgentsAuth({ env, homeDir, fetchImpl })
+      )
+      if (!auth) {
+        return emitError({
+          code: "auth_required",
+          message: "Log in first with 'psi login' before enabling Mode-2 Cloud Sync."
+        })
+      }
+
+      const provisionedResult = yield* Effect.tryPromise({
+        try: () =>
+          provisionOrLoadCloudMirrorKey({
+            accountId: auth.accountId,
+            origin: auth.origin || resolveOpenAgentsOrigin(env),
+            accessToken: auth.accessToken,
+            existing,
+            fetchImpl
+          }),
+        catch: (e) => ({
+          code: "keyring_provision_failed",
+          message: e instanceof Error ? e.message : String(e)
+        })
+      }).pipe(Effect.result)
+
+      if (provisionedResult._tag === "Failure") {
+        return emitError(provisionedResult.failure)
+      }
+      const provisioned = provisionedResult.success
+      const originHostId = ensureStableOriginHostId(existing, homeDir)
+      const hostName = existing?.hostName ?? osMod.hostname()
+      const nextConfig = {
+        version: 1 as const,
+        enabled: true,
+        originHostId,
+        hostName,
+        accountId: auth.accountId,
+        origin: auth.origin,
+        keyEpoch: provisioned.keyEpoch,
+        mirrorKeyBase64Url: encodeMirrorBase64Url(provisioned.mirrorKey32),
+        prfSaltBase64Url: provisioned.prfSaltBase64Url,
+        credentialId: provisioned.credentialId,
+        updatedAt: new Date().toISOString()
+      }
+      writeStoredCloudSyncConfig(nextConfig, homeDir)
+      if (parsed.json) {
+        out(
+          `${JSON.stringify(
+            {
+              ok: true,
+              enabled: true,
+              e2ee: "OA3E-v3",
+              originHostId,
+              hostName,
+              accountId: auth.accountId,
+              keyEpoch: provisioned.keyEpoch,
+              configPath
+            },
+            null,
+            2
+          )}\n`
+        )
+        return 0
+      }
+      out(
+        `Cloud sync enabled (OA3E v3 E2EE) for ${hostName} (${originHostId}).\n` +
+          `Account: ${auth.email || auth.accountId} · Key epoch: ${provisioned.keyEpoch}\n` +
+          `Saved:   ${configPath}\n`
       )
       return 0
     }

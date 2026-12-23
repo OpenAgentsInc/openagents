@@ -4,6 +4,7 @@
  * CRITICAL: Uses `import type` ONLY — zero runtime imports of auth, customProviders,
  * providerCloud, remote, proxy, otel, updater, or rsiCloud modules, enabling 0-byte Bun DCE.
  */
+import * as Effect from "effect/Effect"
 import type { CloudCapabilities, CloudOtelExporterLike } from "./cloud.types.ts"
 
 const NOOP_OTEL_EXPORTER: CloudOtelExporterLike = {
@@ -162,5 +163,9 @@ export const cloudCapabilities: CloudCapabilities = {
 
   resolveRemoteTunnelEndpoint() {
     return undefined
+  },
+
+  startDaemonCloudMirrorEffect() {
+    return Effect.succeed(undefined)
   }
 }

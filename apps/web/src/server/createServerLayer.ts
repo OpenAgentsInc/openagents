@@ -116,6 +116,7 @@ import { RemoteRuntimeRoutes } from "./routes/remoteRuntimeRoutes.ts"
 import { RuntimeRoutes } from "./routes/runtimeRoutes.ts"
 import { SecretRoutes } from "./routes/secretRoutes.ts"
 import { SessionControlRoutes } from "./routes/sessionControlRoutes.ts"
+import { CloudMirrorRoutes } from "./routes/cloudMirrorRoutes.ts"
 import { ShareRoutes } from "./routes/shareRoutes.ts"
 import { TeamsRoutes } from "./routes/teamsRoutes.ts"
 import { ThreadHygieneRoutes } from "./routes/threadHygieneRoutes.ts"
@@ -139,6 +140,7 @@ import { SyncTokenService } from "./SyncTokenService.ts"
 import { TeamEmailService } from "./TeamEmailService.ts"
 import { TeamProjectStore } from "./TeamProjectStore.ts"
 import { DevSeedFixtureLayer } from "./devSeedFixtureHelpers.ts"
+import { CloudMirrorStore } from "./CloudMirrorStore.ts"
 import { SharedSessionStore } from "./SharedSessionStore.ts"
 import { TraceArchiveStore } from "./TraceArchiveStore.ts"
 import { UrlReaderService } from "./UrlReaderService.ts"
@@ -214,6 +216,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     GitHubConnectionStoreLive,
     ExplorerLedgerServiceLive,
     ExplorerRelayIngestorLive,
+    CloudMirrorStore.layerFromEnv,
     SharedSessionStore.layerFromEnv,
     CreditLedgerServiceLive,
     AuthRateLimitStore.layerFromEnv,
@@ -731,6 +734,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     GithubAuthRoutes,
     ConversationSyncRoutes,
     SessionControlRoutes,
+    CloudMirrorRoutes,
     ShareRoutes,
     TeamsRoutes,
     ProjectsRoutes,

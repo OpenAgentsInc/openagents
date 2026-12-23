@@ -1,0 +1,10 @@
+import registeredFunctions from "../confect/_generated/registeredFunctions/cloudMirror";
+
+export const deleteMirroredSessionInternal = registeredFunctions.deleteMirroredSessionInternal;
+export const generateMirrorUploadUrlInternal = registeredFunctions.generateMirrorUploadUrlInternal;
+export const getKeyRingInternal = registeredFunctions.getKeyRingInternal;
+export const getMirroredSessionInternal = registeredFunctions.getMirroredSessionInternal;
+export const listMirroredSessionsInternal = registeredFunctions.listMirroredSessionsInternal;
+export const markContinuedConversationInternal = registeredFunctions.markContinuedConversationInternal;
+export const upsertKeyRingInternal = registeredFunctions.upsertKeyRingInternal;
+export const upsertMirroredSessionInternal = registeredFunctions.upsertMirroredSessionInternal;

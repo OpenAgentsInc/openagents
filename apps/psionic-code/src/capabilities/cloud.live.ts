@@ -8,7 +8,11 @@ import os from "node:os"
 import * as Effect from "effect/Effect"
 import { encodePlaceholderHeaderValue } from "@openagentsinc/agent/sandbox/lastHopCredentialProxy.ts"
 import { makeCloudProvidersRegistry } from "@openagentsinc/agent/psionic-engine/layers/cloudProvidersLayer.ts"
-import type { PsionicSessionDriver } from "@openagentsinc/agent/server/index.ts"
+import {
+  startSessionHostCloudMirrorEffect,
+  type PsionicSessionDriver
+} from "@openagentsinc/agent/server/index.ts"
+import { decodeMirrorBase64Url } from "@openagentsinc/shared/cloud-mirror.ts"
 import { makeDefaultZeroSpendGrant } from "@openagentsinc/shared/plugin-vnext.ts"
 import {
   loadValidOpenAgentsAuth,
@@ -959,5 +963,53 @@ export const cloudCapabilities: CloudCapabilities = {
       bridgePort,
       bridgeTls
     }
+  },
+
+  startDaemonCloudMirrorEffect(input) {
+    return Effect.gen(function* () {
+      const homeDir = input.homeDir ?? os.homedir()
+      const { readStoredCloudSyncConfig } = yield* Effect.promise(
+        () => import("../modes/cloudSyncConfig.ts")
+      )
+      const cfg = readStoredCloudSyncConfig(homeDir)
+      if (!cfg || !cfg.enabled || !cfg.mirrorKeyBase64Url) {
+        return undefined
+      }
+      let mirrorKey32: Uint8Array
+      try {
+        mirrorKey32 = decodeMirrorBase64Url(cfg.mirrorKeyBase64Url)
+      } catch {
+        return undefined
+      }
+      if (mirrorKey32.byteLength !== 32) {
+        return undefined
+      }
+      const fetchImpl = input.fetchImpl ?? globalThis.fetch
+      const syncOriginUrl = cfg.origin || resolveOpenAgentsOrigin(process.env)
+      return yield* startSessionHostCloudMirrorEffect({
+        enabled: true,
+        originHostId: cfg.originHostId || input.originHostIdFallback,
+        hostName: cfg.hostName,
+        syncOriginUrl,
+        getBearerToken: () =>
+          Effect.tryPromise({
+            try: async () => {
+              const auth = await loadValidOpenAgentsAuth({
+                env: process.env,
+                homeDir,
+                fetchImpl
+              })
+              return auth?.accessToken
+            },
+            catch: () => undefined
+          }).pipe(Effect.orElseSucceed(() => undefined)),
+        mirrorKey32,
+        keyEpoch: cfg.keyEpoch,
+        sessionHost: input.sessionHost,
+        eventFeed: input.eventFeed,
+        fetchImpl,
+        homeDir
+      })
+    })
   }
 }

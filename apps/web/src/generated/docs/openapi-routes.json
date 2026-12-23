@@ -1,5 +1,5 @@
 {
-  "routeCount": 340,
+  "routeCount": 347,
   "tags": [
     {
       "name": "Auth",
@@ -55,7 +55,7 @@
     },
     {
       "name": "Sync",
-      "count": 2
+      "count": 9
     },
     {
       "name": "System",
@@ -2038,6 +2038,62 @@
       "tag": "Platform",
       "summary": "Register an org-scoped PEFT/GGUF LoRA checkpoint for hot-loaded Multi-LoRA serving",
       "source": "apps/web/src/server/routes/inferenceRoutes.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cloud-mirror/continue",
+      "authScope": "authenticated",
+      "tag": "Sync",
+      "summary": "Hydrate a sleeping computer's mirrored session and optional handoff checkpoint into an oa-sandbox:trixie-coax Cloud conversation",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cloud-mirror/key-ring",
+      "authScope": "authenticated",
+      "tag": "Sync",
+      "summary": "Fetch wrapped OA3E v3 Mode-2 mirror key-ring metadata for Passkey PRF unwrap",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/cloud-mirror/key-ring",
+      "authScope": "authenticated",
+      "tag": "Sync",
+      "summary": "Upsert wrapped OA3E v3 Mode-2 mirror key-ring metadata",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cloud-mirror/sessions",
+      "authScope": "authenticated",
+      "tag": "Sync",
+      "summary": "List OA3E v3 encrypted mirrored host sessions for the authenticated account",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/cloud-mirror/sessions",
+      "authScope": "authenticated",
+      "tag": "Sync",
+      "summary": "Upsert an OA3E v3 encrypted SessionHost summary, transcript, and optional handoff checkpoint",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/cloud-mirror/sessions/{originHostId}/{originSessionId}",
+      "authScope": "authenticated",
+      "tag": "Sync",
+      "summary": "Delete a mirrored host session from OpenAgents Cloud",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/cloud-mirror/sessions/{originHostId}/{originSessionId}",
+      "authScope": "authenticated",
+      "tag": "Sync",
+      "summary": "Fetch a full OA3E v3 encrypted mirrored session transcript and handoff checkpoint",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
     },
     {
       "method": "POST",

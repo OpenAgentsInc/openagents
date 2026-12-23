@@ -1,5 +1,5 @@
 import { Effect, Queue, Schema, Stream } from "effect"
-import { Command, Component, Subscription, UiSchema } from "effect/ui"
+import { Command, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import {
   Button,
@@ -141,8 +141,7 @@ const LoadMobilePairingCmd = Command.make(
   "desktop/mobile-pairing-load",
   {
     args: { refreshOffer: Schema.Boolean },
-    mode: "switch",
-    success: DesktopMobilePairingMessage
+    mode: "switch"
   },
   ({ refreshOffer }) =>
     Effect.promise(async () => {
@@ -168,8 +167,7 @@ const RevokeMobileDeviceCmd = Command.make(
   "desktop/mobile-pairing-revoke",
   {
     args: { deviceId: Schema.String },
-    mode: "switch",
-    success: DesktopMobilePairingMessage
+    mode: "switch"
   },
   ({ deviceId }) =>
     Effect.promise(async () => {
@@ -214,8 +212,7 @@ const SetMobileKeepAwakeCmd = Command.make(
   "desktop/mobile-pairing-keep-awake",
   {
     args: { enabled: Schema.Boolean },
-    mode: "switch",
-    success: DesktopMobilePairingMessage
+    mode: "switch"
   },
   ({ enabled }) =>
     Effect.promise(async () => {
@@ -244,25 +241,26 @@ export const DesktopMobilePairingSection = Html.component({
   message: DesktopMobilePairingMessage,
   restore: false
 }).make({
-  init: () => ({
-    initialized: false,
-    loading: true,
-    refreshing: false,
-    revokingDeviceId: null,
-    togglingKeepAwake: false,
-    daemonRunning: false,
-    daemonPid: null,
-    gatewayPort: null,
-    hostName: "",
-    confirmationCode: "",
-    pairUri: "",
-    qrViewBoxSize: 0,
-    qrPathData: "",
-    routes: [],
-    devices: [],
-    keepAwake: false,
-    error: null
-  }),
+  init: ($) =>
+    $.set({
+      initialized: false,
+      loading: true,
+      refreshing: false,
+      revokingDeviceId: null,
+      togglingKeepAwake: false,
+      daemonRunning: false,
+      daemonPid: null,
+      gatewayPort: null,
+      hostName: "",
+      confirmationCode: "",
+      pairUri: "",
+      qrViewBoxSize: 0,
+      qrPathData: "",
+      routes: [],
+      devices: [],
+      keepAwake: false,
+      error: null
+    }),
   subscriptions: ({ model }) => {
     if (typeof window === "undefined" || !hasElectronIdeBridge()) {
       return []
@@ -370,7 +368,7 @@ export const DesktopMobilePairingSection = Html.component({
       $.evolve({ keepAwake, togglingKeepAwake: false })
   },
   view: (h, model) => {
-    if (!hasElectronIdeBridge()) return null
+    if (!hasElectronIdeBridge()) return h.div.attrs({ hidden: "hidden" })
 
     const routeSummary =
       model.routes.length > 0
@@ -429,7 +427,7 @@ export const DesktopMobilePairingSection = Html.component({
                         .class("inline-flex items-center gap-1.5 oa-text-12")
                         .style({ color: "var(--oa-ink-muted)" })
                         .children(
-                          RingGlyph(h, { state: "semantic", tone: "ok", size: 8 }),
+                          RingGlyph(h, { state: "semantic", tone: "ok", size: 10 }),
                           h.span.children(label)
                         )
                     )

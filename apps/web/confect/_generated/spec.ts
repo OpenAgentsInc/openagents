@@ -6,6 +6,7 @@ import agentRuntimes from "../agentRuntimes.spec";
 import analytics from "../analytics.spec";
 import authRateLimits from "../authRateLimits.spec";
 import browserSessions from "../browserSessions.spec";
+import cloudMirror from "../cloudMirror.spec";
 import conversations from "../conversations.spec";
 import desktop from "../desktop.spec";
 import e2eeDevices from "../e2eeDevices.spec";
@@ -37,6 +38,7 @@ const spec: Spec.Spec<{
   readonly analytics: GroupSpec.NamedAt<typeof analytics, "analytics">;
   readonly authRateLimits: GroupSpec.NamedAt<typeof authRateLimits, "authRateLimits">;
   readonly browserSessions: GroupSpec.NamedAt<typeof browserSessions, "browserSessions">;
+  readonly cloudMirror: GroupSpec.NamedAt<typeof cloudMirror, "cloudMirror">;
   readonly conversations: GroupSpec.NamedAt<typeof conversations, "conversations">;
   readonly desktop: GroupSpec.NamedAt<typeof desktop, "desktop">;
   readonly e2eeDevices: GroupSpec.NamedAt<typeof e2eeDevices, "e2eeDevices">;
@@ -67,6 +69,7 @@ const spec: Spec.Spec<{
   ["analytics"]: analytics,
   ["authRateLimits"]: authRateLimits,
   ["browserSessions"]: browserSessions,
+  ["cloudMirror"]: cloudMirror,
   ["conversations"]: conversations,
   ["desktop"]: desktop,
   ["e2eeDevices"]: e2eeDevices,

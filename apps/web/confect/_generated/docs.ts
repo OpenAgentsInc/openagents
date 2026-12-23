@@ -12,6 +12,8 @@ export type AtifTraceUploadsDoc = Document.Document<typeof schemaDefinition, "at
 export type AtifTracesDoc = Document.Document<typeof schemaDefinition, "atifTraces">;
 export type AuthRateLimitsDoc = Document.Document<typeof schemaDefinition, "authRateLimits">;
 export type BrowserSessionsDoc = Document.Document<typeof schemaDefinition, "browserSessions">;
+export type CloudMirrorKeyRingsDoc = Document.Document<typeof schemaDefinition, "cloudMirrorKeyRings">;
+export type CloudMirroredSessionsDoc = Document.Document<typeof schemaDefinition, "cloudMirroredSessions">;
 export type CmkConfigurationsDoc = Document.Document<typeof schemaDefinition, "cmkConfigurations">;
 export type ConversationsDoc = Document.Document<typeof schemaDefinition, "conversations">;
 export type CreditGrantsDoc = Document.Document<typeof schemaDefinition, "creditGrants">;
@@ -75,6 +77,8 @@ export interface Docs {
   atifTraces: AtifTracesDoc;
   authRateLimits: AuthRateLimitsDoc;
   browserSessions: BrowserSessionsDoc;
+  cloudMirrorKeyRings: CloudMirrorKeyRingsDoc;
+  cloudMirroredSessions: CloudMirroredSessionsDoc;
   cmkConfigurations: CmkConfigurationsDoc;
   conversations: ConversationsDoc;
   creditGrants: CreditGrantsDoc;

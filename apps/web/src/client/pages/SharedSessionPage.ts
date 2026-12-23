@@ -26,7 +26,7 @@ import {
   RingGlyph,
   Row
 } from "@openagentsinc/ui"
-import { Effect, Option, Schema, Stream } from "effect"
+import { Effect, Option, Queue, Schema, Stream } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import { Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
@@ -185,7 +185,7 @@ const makeShareLoadSubscription = (shareId: string) =>
             Effect.sync(() => {
               let tick = 1
               const onHashChange = () => {
-                void queue.offer(tick++)
+                Queue.offerUnsafe(queue, tick++)
               }
               window.addEventListener("hashchange", onHashChange)
               return () => window.removeEventListener("hashchange", onHashChange)

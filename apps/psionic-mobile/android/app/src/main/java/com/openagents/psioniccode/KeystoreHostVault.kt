@@ -50,6 +50,9 @@ interface HostCredentialVault {
     fun setPushOptInRelayOrigin(origin: String?)
     fun getSealedPushNotifyUrl(): String?
     fun setSealedPushNotifyUrl(url: String?)
+    fun loadCloudVaultJson(): String? = null
+    fun saveCloudVaultJson(rawJson: String) {}
+    fun clearCloudVault() {}
 }
 
 /**
@@ -92,12 +95,34 @@ class AesGcmFileVault(
         "${vaultFile.name}.push.enc"
     )
 
+    private val cloudVaultFile: File = File(
+        vaultFile.parentFile ?: File("."),
+        "${vaultFile.name}.cloud.enc"
+    )
+
     override fun clearAll() = lock.withLock {
         if (vaultFile.exists()) {
             vaultFile.delete()
         }
         if (pushPrefsFile.exists()) {
             pushPrefsFile.delete()
+        }
+        if (cloudVaultFile.exists()) {
+            cloudVaultFile.delete()
+        }
+    }
+
+    override fun loadCloudVaultJson(): String? = lock.withLock {
+        decryptFileLocked(cloudVaultFile)
+    }
+
+    override fun saveCloudVaultJson(rawJson: String) = lock.withLock {
+        encryptFileLocked(cloudVaultFile, rawJson)
+    }
+
+    override fun clearCloudVault() = lock.withLock {
+        if (cloudVaultFile.exists()) {
+            cloudVaultFile.delete()
         }
     }
 
@@ -376,6 +401,9 @@ class KeystoreHostVault private constructor(appContext: Context) : HostCredentia
     override fun setPushOptInRelayOrigin(origin: String?) = delegate.setPushOptInRelayOrigin(origin)
     override fun getSealedPushNotifyUrl(): String? = delegate.getSealedPushNotifyUrl()
     override fun setSealedPushNotifyUrl(url: String?) = delegate.setSealedPushNotifyUrl(url)
+    override fun loadCloudVaultJson(): String? = delegate.loadCloudVaultJson()
+    override fun saveCloudVaultJson(rawJson: String) = delegate.saveCloudVaultJson(rawJson)
+    override fun clearCloudVault() = delegate.clearCloudVault()
 
     companion object {
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"

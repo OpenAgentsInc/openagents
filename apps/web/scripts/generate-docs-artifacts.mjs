@@ -166,7 +166,7 @@ const inferRouteTag = (routePath) => {
   if (routePath.startsWith("/api/browser")) return "Browser"
   if (routePath.startsWith("/api/runtimes") || routePath.startsWith("/api/providers")) return "Runtimes"
   if (routePath.startsWith("/api/slack")) return "Slack"
-  if (routePath.startsWith("/api/sync")) return "Sync"
+  if (routePath.startsWith("/api/sync") || routePath.startsWith("/api/v1/cloud-mirror")) return "Sync"
   if (routePath.startsWith("/api/workspace")) return "Workspace"
   if (routePath.startsWith("/api/traces") || routePath.startsWith("/api/v1/traces") || routePath.startsWith("/api/v1/shares")) return "Traces"
   if (routePath.startsWith("/api/voice") || routePath.startsWith("/api/audio")) return "Voice"

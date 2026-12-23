@@ -81,6 +81,19 @@ import {
   renderExternalSessionBanner
 } from "./externalSessionBanner.ts"
 import {
+  CloudAccountSource,
+  type CloudAccountSummaryView,
+  type CloudMirrorTranscriptItem,
+  type CloudSandboxSessionInput,
+  DEFAULT_CLOUD_MODEL,
+  type DecryptedMirroredSessionView,
+  mergeHybridWorkspaceInbox
+} from "./cloudSource.ts"
+import {
+  renderCloudAccountSection,
+  renderContinueInCloudBanner
+} from "./cloudSyncUi.ts"
+import {
   applyAutocompleteToTextareaSync,
   buildMobileModelOptions,
   type ComposerAutocompleteItem,
@@ -189,10 +202,21 @@ export const MobileModel = Schema.Struct({
   doctorReport: Schema.optional(Schema.Unknown),
   liveSessions: Schema.Array(Schema.Unknown),
   catalogSessions: Schema.Array(Schema.Unknown),
-  activeSelectionKind: Schema.Literals(["none", "live", "catalog"]),
+  cloudAccount: Schema.optional(Schema.Unknown),
+  cloudAuthBusy: Schema.Boolean,
+  cloudAdvancedOpen: Schema.Boolean,
+  mirroredSessions: Schema.Array(Schema.Unknown),
+  cloudSandboxSessions: Schema.Array(Schema.Unknown),
+  continuingInCloud: Schema.Boolean,
+  activeSelectionKind: Schema.Literals(["none", "live", "catalog", "cloud_mirror", "cloud_sandbox"]),
   activeHostId: Schema.optional(Schema.String),
   activeSessionId: Schema.optional(Schema.String),
   activeCatalogId: Schema.optional(Schema.String),
+  activeOriginHostId: Schema.optional(Schema.String),
+  activeOriginSessionId: Schema.optional(Schema.String),
+  activeContinuedConversationId: Schema.optional(Schema.String),
+  activeCloudConversationId: Schema.optional(Schema.String),
+  activeCloudCwd: Schema.optional(Schema.String),
   activeCatalogControlMode: Schema.optional(Schema.Literals(["observed_active", "handoff_ready"])),
   activeCatalogHarnessLabel: Schema.optional(Schema.String),
   activeTitle: Schema.String,
@@ -260,6 +284,9 @@ export const MobileMsg = UiSchema.TaggedEnum({
     hosts: Schema.Array(Schema.Unknown),
     liveSessions: Schema.Array(Schema.Unknown),
     catalogSessions: Schema.Array(Schema.Unknown),
+    cloudAccount: Schema.optional(Schema.Unknown),
+    mirroredSessions: Schema.optional(Schema.Array(Schema.Unknown)),
+    cloudSandboxSessions: Schema.optional(Schema.Array(Schema.Unknown)),
     pendingPairPreview: Schema.optional(Schema.Unknown),
     errorNotice: Schema.optional(Schema.String)
   },
@@ -276,6 +303,9 @@ export const MobileMsg = UiSchema.TaggedEnum({
     hosts: Schema.Array(Schema.Unknown),
     liveSessions: Schema.Array(Schema.Unknown),
     catalogSessions: Schema.Array(Schema.Unknown),
+    cloudAccount: Schema.optional(Schema.Unknown),
+    mirroredSessions: Schema.optional(Schema.Array(Schema.Unknown)),
+    cloudSandboxSessions: Schema.optional(Schema.Array(Schema.Unknown)),
     errorNotice: Schema.optional(Schema.String)
   },
   PairUriSubmitted: {},
@@ -288,7 +318,10 @@ export const MobileMsg = UiSchema.TaggedEnum({
     host: Schema.Unknown,
     hosts: Schema.Array(Schema.Unknown),
     liveSessions: Schema.Array(Schema.Unknown),
-    catalogSessions: Schema.Array(Schema.Unknown)
+    catalogSessions: Schema.Array(Schema.Unknown),
+    cloudAccount: Schema.optional(Schema.Unknown),
+    mirroredSessions: Schema.optional(Schema.Array(Schema.Unknown)),
+    cloudSandboxSessions: Schema.optional(Schema.Array(Schema.Unknown))
   },
   RaceHostsRequested: { hostId: Schema.optional(Schema.String) },
   DiagnoseHostRequested: { hostId: Schema.String },
@@ -457,6 +490,50 @@ export const MobileMsg = UiSchema.TaggedEnum({
     focusHostId: Schema.optional(Schema.String),
     focusSessionId: Schema.optional(Schema.String)
   },
+  CloudLoginRequested: {},
+  CloudLogoutRequested: {},
+  CloudAccountUpdated: {
+    cloudAccount: Schema.Unknown,
+    hosts: Schema.Array(Schema.Unknown),
+    liveSessions: Schema.Array(Schema.Unknown),
+    catalogSessions: Schema.Array(Schema.Unknown),
+    mirroredSessions: Schema.Array(Schema.Unknown),
+    cloudSandboxSessions: Schema.Array(Schema.Unknown)
+  },
+  ToggleCloudAdvanced: { open: Schema.Boolean },
+  OpenMirroredSession: {
+    originHostId: Schema.String,
+    originSessionId: Schema.String
+  },
+  MirroredSessionLoaded: {
+    originHostId: Schema.String,
+    originSessionId: Schema.String,
+    title: Schema.String,
+    hostName: Schema.String,
+    cwd: Schema.String,
+    model: Schema.String,
+    continuedConversationId: Schema.optional(Schema.String),
+    items: Schema.Array(Schema.Unknown)
+  },
+  ContinueInCloudRequested: {
+    originHostId: Schema.String,
+    originSessionId: Schema.String
+  },
+  OpenCloudSandbox: {
+    conversationId: Schema.String,
+    title: Schema.String,
+    cwd: Schema.String,
+    model: Schema.String,
+    seedItems: Schema.optional(Schema.Array(Schema.Unknown))
+  },
+  CloudSandboxLoaded: {
+    conversationId: Schema.String,
+    title: Schema.String,
+    subtitle: Schema.String,
+    cwd: Schema.String,
+    model: Schema.String,
+    items: Schema.Array(Schema.Unknown)
+  },
   OperationFailed: { message: Schema.String }
 })
 export type MobileMsg = typeof MobileMsg.Type
@@ -465,6 +542,48 @@ let lastObservedPingSeq = 1
 export const getLastObservedPingSeq = (): number => lastObservedPingSeq
 
 const scrollTracker = new ScrollIntentTracker()
+
+let cloudAccountSource = new CloudAccountSource()
+export const getMobileCloudAccountSource = (): CloudAccountSource => cloudAccountSource
+export const setMobileCloudAccountSourceForTest = (next: CloudAccountSource): void => {
+  cloudAccountSource = next
+}
+
+function isCloudAccountLoggedIn(raw: unknown): boolean {
+  return (
+    typeof raw === "object" &&
+    raw !== null &&
+    (raw as { readonly loggedIn?: boolean }).loggedIn === true
+  )
+}
+
+function mirrorItemsToTranscriptView(
+  items: ReadonlyArray<CloudMirrorTranscriptItem>
+): ReadonlyArray<TranscriptItemView> {
+  return items.map((it) => ({
+    id: it.id,
+    kind: it.kind,
+    text: it.text,
+    toolName: it.toolName,
+    toolArgs: it.toolArgs,
+    toolOutput: it.toolOutput,
+    toolStatus: it.toolStatus
+  }))
+}
+
+function transcriptViewToMirrorItems(
+  items: ReadonlyArray<TranscriptItemView>
+): ReadonlyArray<CloudMirrorTranscriptItem> {
+  return items.map((it) => ({
+    id: it.id,
+    kind: it.kind,
+    text: it.text,
+    ...(it.toolName ? { toolName: it.toolName } : {}),
+    ...(it.toolArgs ? { toolArgs: it.toolArgs } : {}),
+    ...(it.toolOutput ? { toolOutput: it.toolOutput } : {}),
+    ...(it.toolStatus ? { toolStatus: it.toolStatus } : {})
+  }))
+}
 
 const sessionAttachmentBadges = new Map<string, Array<TranscriptAttachmentBadge>>()
 const deliveredAttachmentsByMessageId = new Map<string, ReadonlyArray<TranscriptAttachmentBadge>>()
@@ -916,8 +1035,14 @@ async function fetchAllHostsInboxData(): Promise<{
   readonly hosts: ReadonlyArray<PairedHostSummary>
   readonly liveSessions: ReadonlyArray<LiveSessionRowView>
   readonly catalogSessions: ReadonlyArray<CatalogSessionRowView>
+  readonly cloudAccount: CloudAccountSummaryView
+  readonly mirroredSessions: ReadonlyArray<DecryptedMirroredSessionView>
+  readonly cloudSandboxSessions: ReadonlyArray<CloudSandboxSessionInput>
 }> {
-  const listRes = await invokeMobileBridgeRpc("hosts.list")
+  const [listRes, hydratedCloud] = await Promise.all([
+    invokeMobileBridgeRpc("hosts.list"),
+    cloudAccountSource.hydrateFromVault().catch(() => cloudAccountSource.getAccountSummary())
+  ])
   let hosts = listRes.hosts ?? []
   if (hosts.length > 0) {
     const raced = await invokeMobileBridgeRpc("hosts.race")
@@ -927,89 +1052,103 @@ async function fetchAllHostsInboxData(): Promise<{
   const liveSessions: Array<LiveSessionRowView> = []
   const catalogSessions: Array<CatalogSessionRowView> = []
 
-  await Promise.all(
-    hosts.map(async (host) => {
-      if (host.reachability === "offline" || host.reachability === "auth_expired") return
-      try {
-        const [sessRes, catRes] = await withHostSwitchDeadline(
-          Promise.all([
-            requestHostJson<{ sessions?: ReadonlyArray<Record<string, unknown>> }>(
-              host.hostId,
-              "GET",
-              "/api/session",
-              { timeoutMs: 6_000 }
-            ),
-            requestHostJson<{ sessions?: ReadonlyArray<Record<string, unknown>> }>(
-              host.hostId,
-              "GET",
-              "/api/catalog/session",
-              { query: { limit: "30" }, timeoutMs: 6_000 }
-            )
-          ]),
-          8_000
-        )
+  const [, cloudRefresh] = await Promise.all([
+    Promise.all(
+      hosts.map(async (host) => {
+        if (host.reachability === "offline" || host.reachability === "auth_expired") return
+        try {
+          const [sessRes, catRes] = await withHostSwitchDeadline(
+            Promise.all([
+              requestHostJson<{ sessions?: ReadonlyArray<Record<string, unknown>> }>(
+                host.hostId,
+                "GET",
+                "/api/session",
+                { timeoutMs: 6_000 }
+              ),
+              requestHostJson<{ sessions?: ReadonlyArray<Record<string, unknown>> }>(
+                host.hostId,
+                "GET",
+                "/api/catalog/session",
+                { query: { limit: "30" }, timeoutMs: 6_000 }
+              )
+            ]),
+            8_000
+          )
 
-        if (sessRes.status === 200 && Array.isArray(sessRes.data?.sessions)) {
-          outboxQueue.notifyServerContact()
-          for (const raw of sessRes.data.sessions) {
-            const rawApprovals = Array.isArray(raw["pendingApprovals"])
-              ? (raw["pendingApprovals"] as ReadonlyArray<Record<string, unknown>>)
-              : []
-            liveSessions.push({
-              hostId: host.hostId,
-              hostName: host.displayName,
-              sessionId: String(raw["id"] ?? ""),
-              title: String(raw["title"] ?? "Untitled thread"),
-              status: (raw["status"] as LiveSessionRowView["status"]) ?? "idle",
-              model: String(raw["model"] ?? ""),
-              cwd: String(raw["cwd"] ?? ""),
-              updatedAt: String(raw["updatedAt"] ?? ""),
-              turns: typeof raw["turns"] === "number" ? raw["turns"] : 0,
-              latestSeq: typeof raw["latestSeq"] === "number" ? raw["latestSeq"] : 0,
-              pendingApprovals: rawApprovals.map((a) => {
-                const rawKind = a["kind"]
-                return {
-                  approvalID: String(a["approvalID"] ?? ""),
-                  sessionID: String(a["sessionID"] ?? ""),
-                  toolName: String(a["toolName"] ?? "tool"),
-                  summary: String(a["summary"] ?? "Permission requested"),
-                  rawArgs: String(a["rawArgs"] ?? "{}"),
-                  ...(typeof a["reason"] === "string" ? { reason: a["reason"] } : {}),
-                  ...(rawKind === "permission" || rawKind === "question" || rawKind === "plan"
-                    ? { kind: rawKind }
-                    : {})
-                }
+          if (sessRes.status === 200 && Array.isArray(sessRes.data?.sessions)) {
+            outboxQueue.notifyServerContact()
+            for (const raw of sessRes.data.sessions) {
+              const rawApprovals = Array.isArray(raw["pendingApprovals"])
+                ? (raw["pendingApprovals"] as ReadonlyArray<Record<string, unknown>>)
+                : []
+              liveSessions.push({
+                hostId: host.hostId,
+                hostName: host.displayName,
+                sessionId: String(raw["id"] ?? ""),
+                title: String(raw["title"] ?? "Untitled thread"),
+                status: (raw["status"] as LiveSessionRowView["status"]) ?? "idle",
+                model: String(raw["model"] ?? ""),
+                cwd: String(raw["cwd"] ?? ""),
+                updatedAt: String(raw["updatedAt"] ?? ""),
+                turns: typeof raw["turns"] === "number" ? raw["turns"] : 0,
+                latestSeq: typeof raw["latestSeq"] === "number" ? raw["latestSeq"] : 0,
+                pendingApprovals: rawApprovals.map((a) => {
+                  const rawKind = a["kind"]
+                  return {
+                    approvalID: String(a["approvalID"] ?? ""),
+                    sessionID: String(a["sessionID"] ?? ""),
+                    toolName: String(a["toolName"] ?? "tool"),
+                    summary: String(a["summary"] ?? "Permission requested"),
+                    rawArgs: String(a["rawArgs"] ?? "{}"),
+                    ...(typeof a["reason"] === "string" ? { reason: a["reason"] } : {}),
+                    ...(rawKind === "permission" || rawKind === "question" || rawKind === "plan"
+                      ? { kind: rawKind }
+                      : {})
+                  }
+                })
               })
-            })
+            }
           }
-        }
 
-        if (catRes.status === 200 && Array.isArray(catRes.data?.sessions)) {
-          for (const raw of catRes.data.sessions) {
-            catalogSessions.push({
-              hostId: host.hostId,
-              hostName: host.displayName,
-              catalogId: String(raw["catalogId"] ?? ""),
-              harness: String(raw["harness"] ?? "psionic-code"),
-              title: String(raw["title"] ?? "Transcript"),
-              cwd: String(raw["cwd"] ?? ""),
-              model: String(raw["model"] ?? ""),
-              updatedAt: String(raw["updatedAt"] ?? ""),
-              updatedAtMs: typeof raw["updatedAtMs"] === "number" ? raw["updatedAtMs"] : 0,
-              turnCount: typeof raw["turnCount"] === "number" ? raw["turnCount"] : 0,
-              messageCount: typeof raw["messageCount"] === "number" ? raw["messageCount"] : 0
-            })
+          if (catRes.status === 200 && Array.isArray(catRes.data?.sessions)) {
+            for (const raw of catRes.data.sessions) {
+              catalogSessions.push({
+                hostId: host.hostId,
+                hostName: host.displayName,
+                catalogId: String(raw["catalogId"] ?? ""),
+                harness: String(raw["harness"] ?? "psionic-code"),
+                title: String(raw["title"] ?? "Transcript"),
+                cwd: String(raw["cwd"] ?? ""),
+                model: String(raw["model"] ?? ""),
+                updatedAt: String(raw["updatedAt"] ?? ""),
+                updatedAtMs: typeof raw["updatedAtMs"] === "number" ? raw["updatedAtMs"] : 0,
+                turnCount: typeof raw["turnCount"] === "number" ? raw["turnCount"] : 0,
+                messageCount: typeof raw["messageCount"] === "number" ? raw["messageCount"] : 0
+              })
+            }
           }
+        } catch {
+          // Host offline or timed out; skip gracefully
         }
-      } catch {
-        // Host offline or timed out; skip gracefully
-      }
-    })
-  )
+      })
+    ),
+    hydratedCloud.loggedIn
+      ? cloudAccountSource
+          .refreshCloudSessions()
+          .catch(() => ({ mirroredSessions: [], cloudSandboxSessions: [] }))
+      : Promise.resolve({ mirroredSessions: [], cloudSandboxSessions: [] })
+  ])
 
   liveSessions.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
   catalogSessions.sort((a, b) => b.updatedAtMs - a.updatedAtMs)
-  return { hosts, liveSessions, catalogSessions }
+  return {
+    hosts,
+    liveSessions,
+    catalogSessions,
+    cloudAccount: cloudAccountSource.getAccountSummary(),
+    mirroredSessions: cloudRefresh.mirroredSessions,
+    cloudSandboxSessions: cloudRefresh.cloudSandboxSessions
+  }
 }
 
 function collectLocalFallbackDiffs(
@@ -1295,6 +1434,9 @@ const BootMobileCommand = Command.make("psionic-mobile/Boot", { mode: "switch" }
       hosts: [...inbox.hosts],
       liveSessions: [...inbox.liveSessions],
       catalogSessions: [...inbox.catalogSessions],
+      cloudAccount: inbox.cloudAccount,
+      mirroredSessions: [...inbox.mirroredSessions],
+      cloudSandboxSessions: [...inbox.cloudSandboxSessions],
       pendingPairPreview,
       errorNotice
     }
@@ -1306,6 +1448,9 @@ const BootMobileCommand = Command.make("psionic-mobile/Boot", { mode: "switch" }
         hosts: [],
         liveSessions: [],
         catalogSessions: [],
+        cloudAccount: undefined,
+        mirroredSessions: [],
+        cloudSandboxSessions: [],
         pendingPairPreview: undefined,
         errorNotice: undefined
       })
@@ -1331,6 +1476,9 @@ const RefreshInboxCommand = Command.make("psionic-mobile/RefreshInbox", { mode: 
           hosts: [...r.hosts],
           liveSessions: [...r.liveSessions],
           catalogSessions: [...r.catalogSessions],
+          cloudAccount: r.cloudAccount,
+          mirroredSessions: [...r.mirroredSessions],
+          cloudSandboxSessions: [...r.cloudSandboxSessions],
           errorNotice: undefined
         }),
       onFailure: (err) =>
@@ -1338,6 +1486,9 @@ const RefreshInboxCommand = Command.make("psionic-mobile/RefreshInbox", { mode: 
           hosts: [],
           liveSessions: [],
           catalogSessions: [],
+          cloudAccount: cloudAccountSource.getAccountSummary(),
+          mirroredSessions: [...cloudAccountSource.getCachedMirroredSessions()],
+          cloudSandboxSessions: [...cloudAccountSource.getCachedSandboxSessions()],
           errorNotice: err instanceof Error ? err.message : "Refresh failed"
         })
     })
@@ -1407,7 +1558,10 @@ const RedeemPairCommand = Command.make(
         host: res.host,
         hosts: mergedHosts,
         liveSessions: [...inbox.liveSessions],
-        catalogSessions: [...inbox.catalogSessions]
+        catalogSessions: [...inbox.catalogSessions],
+        cloudAccount: inbox.cloudAccount,
+        mirroredSessions: [...inbox.mirroredSessions],
+        cloudSandboxSessions: [...inbox.cloudSandboxSessions]
       }
     }).pipe(
       Effect.match({
@@ -1434,6 +1588,9 @@ const RaceHostsCommand = Command.make(
             hosts: [...r.hosts],
             liveSessions: [...r.liveSessions],
             catalogSessions: [...r.catalogSessions],
+            cloudAccount: r.cloudAccount,
+            mirroredSessions: [...r.mirroredSessions],
+            cloudSandboxSessions: [...r.cloudSandboxSessions],
             errorNotice: undefined
           }),
         onFailure: (err) =>
@@ -1742,14 +1899,201 @@ const ContinueCatalogCommand = Command.make(
     )
 )
 
+const CloudLoginCommand = Command.make("psionic-mobile/CloudLogin", { mode: "switch" }, () =>
+  Effect.tryPromise(async () => {
+    const cloudAccount = await cloudAccountSource.loginWithWorkosPkce()
+    const inbox = await fetchAllHostsInboxData()
+    return {
+      cloudAccount,
+      hosts: [...inbox.hosts],
+      liveSessions: [...inbox.liveSessions],
+      catalogSessions: [...inbox.catalogSessions],
+      mirroredSessions: [...inbox.mirroredSessions],
+      cloudSandboxSessions: [...inbox.cloudSandboxSessions]
+    }
+  }).pipe(
+    Effect.match({
+      onSuccess: (r) => MobileMsg.CloudAccountUpdated(r),
+      onFailure: (err) =>
+        MobileMsg.OperationFailed({
+          message: err instanceof Error ? err.message : "Login failed"
+        })
+    })
+  )
+)
+
+const CloudLogoutCommand = Command.make("psionic-mobile/CloudLogout", { mode: "switch" }, () =>
+  Effect.tryPromise(async () => {
+    const cloudAccount = await cloudAccountSource.logout()
+    const inbox = await fetchAllHostsInboxData()
+    return {
+      cloudAccount,
+      hosts: [...inbox.hosts],
+      liveSessions: [...inbox.liveSessions],
+      catalogSessions: [...inbox.catalogSessions],
+      mirroredSessions: [...inbox.mirroredSessions],
+      cloudSandboxSessions: [...inbox.cloudSandboxSessions]
+    }
+  }).pipe(
+    Effect.match({
+      onSuccess: (r) => MobileMsg.CloudAccountUpdated(r),
+      onFailure: (err) =>
+        MobileMsg.OperationFailed({
+          message: err instanceof Error ? err.message : "Log out failed"
+        })
+    })
+  )
+)
+
+const OpenMirroredSessionCommand = Command.make(
+  "psionic-mobile/OpenMirroredSession",
+  {
+    args: {
+      originHostId: Schema.String,
+      originSessionId: Schema.String,
+      prevStreamId: Schema.optional(Schema.String)
+    },
+    mode: "switch"
+  },
+  ({ originHostId, originSessionId, prevStreamId }) =>
+    Effect.tryPromise(async () => {
+      if (prevStreamId) {
+        await invokeMobileBridgeRpc("transport.closeSse", { streamId: prevStreamId }).catch(
+          () => undefined
+        )
+      }
+      const detail = await cloudAccountSource.loadMirroredSessionDetail(
+        originHostId,
+        originSessionId
+      )
+      return {
+        originHostId: detail.originHostId,
+        originSessionId: detail.originSessionId,
+        title: detail.title,
+        hostName: detail.hostName,
+        cwd: detail.cwd,
+        model: detail.model || DEFAULT_CLOUD_MODEL,
+        continuedConversationId: detail.continuedConversationId,
+        items: [...mirrorItemsToTranscriptView(detail.items)]
+      }
+    }).pipe(
+      Effect.match({
+        onSuccess: (r) => MobileMsg.MirroredSessionLoaded(r),
+        onFailure: (err) =>
+          MobileMsg.OperationFailed({
+            message: err instanceof Error ? err.message : "Could not load mirrored thread"
+          })
+      })
+    )
+)
+
+const ContinueInCloudCommand = Command.make(
+  "psionic-mobile/ContinueInCloud",
+  {
+    args: {
+      originHostId: Schema.String,
+      originSessionId: Schema.String,
+      title: Schema.String,
+      cwd: Schema.String,
+      model: Schema.String,
+      prevStreamId: Schema.optional(Schema.String)
+    },
+    mode: "switch"
+  },
+  ({ originHostId, originSessionId, title, cwd, model, prevStreamId }) =>
+    Effect.tryPromise(async () => {
+      if (prevStreamId) {
+        await invokeMobileBridgeRpc("transport.closeSse", { streamId: prevStreamId }).catch(
+          () => undefined
+        )
+      }
+      let draftPrompt = ""
+      if (typeof document !== "undefined") {
+        const textarea = document.getElementById("pm-composer-input") as HTMLTextAreaElement | null
+        draftPrompt = textarea?.value.trim() ?? ""
+        if (textarea && draftPrompt.length > 0) {
+          textarea.value = ""
+        }
+      }
+      const res = await cloudAccountSource.continueInCloud({
+        originHostId,
+        originSessionId,
+        prompt: draftPrompt || undefined,
+        model
+      })
+      return {
+        conversationId: res.conversationId,
+        title,
+        subtitle: "Cloud sandbox",
+        cwd: cwd || "cloud-sandbox",
+        model: model && !model.startsWith("local/") ? model : DEFAULT_CLOUD_MODEL,
+        items: [...mirrorItemsToTranscriptView(res.items)]
+      }
+    }).pipe(
+      Effect.match({
+        onSuccess: (r) => MobileMsg.CloudSandboxLoaded(r),
+        onFailure: (err) =>
+          MobileMsg.OperationFailed({
+            message: err instanceof Error ? err.message : "Continue in Cloud failed"
+          })
+      })
+    )
+)
+
+const OpenCloudSandboxCommand = Command.make(
+  "psionic-mobile/OpenCloudSandbox",
+  {
+    args: {
+      conversationId: Schema.String,
+      title: Schema.String,
+      cwd: Schema.String,
+      model: Schema.String,
+      seedItems: Schema.optional(Schema.Array(Schema.Unknown)),
+      prevStreamId: Schema.optional(Schema.String)
+    },
+    mode: "switch"
+  },
+  ({ conversationId, title, cwd, model, seedItems, prevStreamId }) =>
+    Effect.tryPromise(async () => {
+      if (prevStreamId) {
+        await invokeMobileBridgeRpc("transport.closeSse", { streamId: prevStreamId }).catch(
+          () => undefined
+        )
+      }
+      return {
+        conversationId,
+        title,
+        subtitle: "Cloud sandbox",
+        cwd: cwd || "cloud-sandbox",
+        model: model && !model.startsWith("local/") ? model : DEFAULT_CLOUD_MODEL,
+        items: seedItems ? [...seedItems] : []
+      }
+    }).pipe(
+      Effect.match({
+        onSuccess: (r) => MobileMsg.CloudSandboxLoaded(r),
+        onFailure: (err) =>
+          MobileMsg.OperationFailed({
+            message: err instanceof Error ? err.message : "Could not open Cloud thread"
+          })
+      })
+    )
+)
+
 const SubmitComposerCommand = Command.make(
   "psionic-mobile/SubmitComposer",
   {
     args: {
-      selectionKind: Schema.Literals(["none", "live", "catalog"]),
+      selectionKind: Schema.Literals(["none", "live", "catalog", "cloud_mirror", "cloud_sandbox"]),
       activeHostId: Schema.optional(Schema.String),
       activeSessionId: Schema.optional(Schema.String),
       activeCatalogId: Schema.optional(Schema.String),
+      activeOriginHostId: Schema.optional(Schema.String),
+      activeOriginSessionId: Schema.optional(Schema.String),
+      activeCloudConversationId: Schema.optional(Schema.String),
+      activeCloudCwd: Schema.optional(Schema.String),
+      activeTitle: Schema.String,
+      activeModel: Schema.String,
+      priorItems: Schema.Array(Schema.Unknown),
       selectedHostFilter: Schema.String,
       hosts: Schema.Array(Schema.Unknown),
       draftAttachments: Schema.Array(Schema.Unknown)
@@ -1761,6 +2105,13 @@ const SubmitComposerCommand = Command.make(
     activeHostId,
     activeSessionId,
     activeCatalogId,
+    activeOriginHostId,
+    activeOriginSessionId,
+    activeCloudConversationId,
+    activeCloudCwd,
+    activeTitle,
+    activeModel,
+    priorItems,
     selectedHostFilter,
     hosts,
     draftAttachments
@@ -1778,6 +2129,46 @@ const SubmitComposerCommand = Command.make(
       const pickedAttachments = draftAttachments as ReadonlyArray<MobilePickedAttachment>
       if (!prompt && pickedAttachments.length === 0) {
         return MobileMsg.PromptQueued()
+      }
+
+      if (selectionKind === "cloud_mirror" && activeOriginHostId && activeOriginSessionId) {
+        scrollTracker.followTailNow()
+        const cont = await cloudAccountSource.continueInCloud({
+          originHostId: activeOriginHostId,
+          originSessionId: activeOriginSessionId,
+          prompt,
+          model: activeModel
+        })
+        return MobileMsg.CloudSandboxLoaded({
+          conversationId: cont.conversationId,
+          title: activeTitle,
+          subtitle: "Cloud sandbox",
+          cwd: activeCloudCwd ?? "cloud-sandbox",
+          model: activeModel && !activeModel.startsWith("local/") ? activeModel : DEFAULT_CLOUD_MODEL,
+          items: [...mirrorItemsToTranscriptView(cont.items)]
+        })
+      }
+
+      if (selectionKind === "cloud_sandbox" && activeCloudConversationId) {
+        scrollTracker.followTailNow()
+        const history = transcriptViewToMirrorItems(
+          priorItems as ReadonlyArray<TranscriptItemView>
+        )
+        const turnRes = await cloudAccountSource.sendCloudSandboxPrompt({
+          conversationId: activeCloudConversationId,
+          historyItems: history,
+          prompt,
+          model: activeModel,
+          cwd: activeCloudCwd
+        })
+        return MobileMsg.CloudSandboxLoaded({
+          conversationId: activeCloudConversationId,
+          title: activeTitle,
+          subtitle: "Cloud sandbox",
+          cwd: activeCloudCwd ?? "cloud-sandbox",
+          model: activeModel && !activeModel.startsWith("local/") ? activeModel : DEFAULT_CLOUD_MODEL,
+          items: [...mirrorItemsToTranscriptView(turnRes.items)]
+        })
       }
 
       const typedHosts = hosts as ReadonlyArray<PairedHostSummary>
@@ -2735,10 +3126,21 @@ export const PsionicMobileApp = Html.component({
       doctorReport: undefined,
       liveSessions: [],
       catalogSessions: [],
+      cloudAccount: undefined,
+      cloudAuthBusy: false,
+      cloudAdvancedOpen: false,
+      mirroredSessions: [],
+      cloudSandboxSessions: [],
+      continuingInCloud: false,
       activeSelectionKind: "none",
       activeHostId: undefined,
       activeSessionId: undefined,
       activeCatalogId: undefined,
+      activeOriginHostId: undefined,
+      activeOriginSessionId: undefined,
+      activeContinuedConversationId: undefined,
+      activeCloudConversationId: undefined,
+      activeCloudCwd: undefined,
       activeCatalogControlMode: undefined,
       activeCatalogHarnessLabel: undefined,
       activeTitle: "Thread",
@@ -2839,11 +3241,22 @@ export const PsionicMobileApp = Html.component({
   update: {
     BootCompleted: (
       $,
-      { fontsReady, hosts, liveSessions, catalogSessions, pendingPairPreview, errorNotice }
+      {
+        fontsReady,
+        hosts,
+        liveSessions,
+        catalogSessions,
+        cloudAccount,
+        mirroredSessions,
+        cloudSandboxSessions,
+        pendingPairPreview,
+        errorNotice
+      }
     ) => {
       const typedHosts = hosts as ReadonlyArray<PairedHostSummary>
+      const cloudLogged = isCloudAccountLoggedIn(cloudAccount)
       const nextTab: MobileTab =
-        typedHosts.length === 0
+        typedHosts.length === 0 && !cloudLogged
           ? "inbox"
           : pendingPairPreview !== undefined
             ? "hosts"
@@ -2858,12 +3271,18 @@ export const PsionicMobileApp = Html.component({
         inspectedHostId: typedHosts[0]?.hostId,
         liveSessions,
         catalogSessions,
+        cloudAccount,
+        mirroredSessions: mirroredSessions ?? [],
+        cloudSandboxSessions: cloudSandboxSessions ?? [],
         pendingPairPreview,
         errorNotice
       }).run(DrainPendingSharesCommand.make({ hosts }))
     },
     SelectTab: ($, { tab }) => {
-      if (($.model.hosts as ReadonlyArray<PairedHostSummary>).length === 0) {
+      if (
+        ($.model.hosts as ReadonlyArray<PairedHostSummary>).length === 0 &&
+        !isCloudAccountLoggedIn($.model.cloudAccount)
+      ) {
         return $.set($.model)
       }
       return $.set({
@@ -2919,13 +3338,27 @@ export const PsionicMobileApp = Html.component({
         loadingInbox: true,
         errorNotice: undefined
       }).run(RefreshInboxCommand.make()),
-    InboxRefreshed: ($, { hosts, liveSessions, catalogSessions, errorNotice }) =>
+    InboxRefreshed: (
+      $,
+      {
+        hosts,
+        liveSessions,
+        catalogSessions,
+        cloudAccount,
+        mirroredSessions,
+        cloudSandboxSessions,
+        errorNotice
+      }
+    ) =>
       $.set({
         ...$.model,
         loadingInbox: false,
         hosts,
         liveSessions,
         catalogSessions,
+        ...(cloudAccount !== undefined ? { cloudAccount } : {}),
+        ...(mirroredSessions !== undefined ? { mirroredSessions } : {}),
+        ...(cloudSandboxSessions !== undefined ? { cloudSandboxSessions } : {}),
         errorNotice
       }),
     PairUriSubmitted: ($) =>
@@ -2972,7 +3405,18 @@ export const PsionicMobileApp = Html.component({
         errorNotice: undefined
       }).run(RedeemPairCommand.make({ rawInput: preview.rawInput }))
     },
-    PairRedeemed: ($, { host, hosts, liveSessions, catalogSessions }) => {
+    PairRedeemed: (
+      $,
+      {
+        host,
+        hosts,
+        liveSessions,
+        catalogSessions,
+        cloudAccount,
+        mirroredSessions,
+        cloudSandboxSessions
+      }
+    ) => {
       const paired = host as PairedHostSummary
       return $.set({
         ...$.model,
@@ -2982,6 +3426,9 @@ export const PsionicMobileApp = Html.component({
         inspectedHostId: paired.hostId,
         liveSessions,
         catalogSessions,
+        ...(cloudAccount !== undefined ? { cloudAccount } : {}),
+        ...(mirroredSessions !== undefined ? { mirroredSessions } : {}),
+        ...(cloudSandboxSessions !== undefined ? { cloudSandboxSessions } : {}),
         activeTab: "inbox",
         statusNotice: `Paired with ${paired.displayName}`,
         errorNotice: undefined
@@ -3011,10 +3458,12 @@ export const PsionicMobileApp = Html.component({
       }).run(RemoveHostCommand.make({ hostId })),
     HostRemoved: ($, { hosts, removedHostId }) => {
       const remaining = hosts as ReadonlyArray<PairedHostSummary>
-      const clearedActive = remaining.length === 0 || $.model.activeHostId === removedHostId
+      const cloudLogged = isCloudAccountLoggedIn($.model.cloudAccount)
+      const clearedActive =
+        (remaining.length === 0 && !cloudLogged) || $.model.activeHostId === removedHostId
       return $.set({
         ...$.model,
-        activeTab: remaining.length === 0 ? "inbox" : $.model.activeTab,
+        activeTab: remaining.length === 0 && !cloudLogged ? "inbox" : $.model.activeTab,
         hosts,
         inspectedHostId: remaining[0]?.hostId,
         doctorReport: undefined,
@@ -3252,6 +3701,13 @@ export const PsionicMobileApp = Html.component({
           activeHostId: $.model.activeHostId,
           activeSessionId: $.model.activeSessionId,
           activeCatalogId: $.model.activeCatalogId,
+          activeOriginHostId: $.model.activeOriginHostId,
+          activeOriginSessionId: $.model.activeOriginSessionId,
+          activeCloudConversationId: $.model.activeCloudConversationId,
+          activeCloudCwd: $.model.activeCloudCwd,
+          activeTitle: $.model.activeTitle,
+          activeModel: $.model.activeModel,
+          priorItems: $.model.transcriptItems,
           selectedHostFilter: $.model.selectedHostFilter,
           hosts: $.model.hosts,
           draftAttachments: $.model.draftAttachments
@@ -4006,6 +4462,180 @@ export const PsionicMobileApp = Html.component({
       })
       return next.run(RefreshInboxCommand.make())
     },
+    CloudLoginRequested: ($) =>
+      $.set({
+        ...$.model,
+        cloudAuthBusy: true,
+        errorNotice: undefined,
+        statusNotice: undefined
+      }).run(CloudLoginCommand.make()),
+    CloudLogoutRequested: ($) =>
+      $.set({
+        ...$.model,
+        cloudAuthBusy: true,
+        errorNotice: undefined,
+        statusNotice: undefined
+      }).run(CloudLogoutCommand.make()),
+    CloudAccountUpdated: (
+      $,
+      {
+        cloudAccount,
+        hosts,
+        liveSessions,
+        catalogSessions,
+        mirroredSessions,
+        cloudSandboxSessions
+      }
+    ) => {
+      const loggedIn = isCloudAccountLoggedIn(cloudAccount)
+      const typedHosts = hosts as ReadonlyArray<PairedHostSummary>
+      const clearCloudActive =
+        !loggedIn &&
+        ($.model.activeSelectionKind === "cloud_mirror" ||
+          $.model.activeSelectionKind === "cloud_sandbox")
+      return $.set({
+        ...$.model,
+        cloudAuthBusy: false,
+        cloudAccount,
+        hosts,
+        liveSessions,
+        catalogSessions,
+        mirroredSessions,
+        cloudSandboxSessions,
+        activeTab: typedHosts.length === 0 && !loggedIn ? "inbox" : $.model.activeTab,
+        ...(clearCloudActive
+          ? {
+              activeSelectionKind: "none" as const,
+              activeOriginHostId: undefined,
+              activeOriginSessionId: undefined,
+              activeContinuedConversationId: undefined,
+              activeCloudConversationId: undefined,
+              activeCloudCwd: undefined,
+              transcriptItems: [],
+              activeApprovals: []
+            }
+          : {}),
+        errorNotice: undefined
+      })
+    },
+    ToggleCloudAdvanced: ($, { open }) =>
+      $.set({
+        ...$.model,
+        cloudAdvancedOpen: open
+      }),
+    OpenMirroredSession: ($, { originHostId, originSessionId }) => {
+      scrollTracker.followTailNow()
+      return $.set({
+        ...$.model,
+        activeTab: "thread",
+        loadingInbox: true,
+        followingTail: true,
+        errorNotice: undefined
+      }).run(
+        OpenMirroredSessionCommand.make({
+          originHostId,
+          originSessionId,
+          prevStreamId: $.model.activeStreamId
+        })
+      )
+    },
+    MirroredSessionLoaded: (
+      $,
+      {
+        originHostId,
+        originSessionId,
+        title,
+        hostName,
+        cwd,
+        model: sessionModel,
+        continuedConversationId,
+        items
+      }
+    ) =>
+      $.set({
+        ...$.model,
+        activeTab: "thread",
+        loadingInbox: false,
+        sendingPrompt: false,
+        continuingInCloud: false,
+        activeSelectionKind: "cloud_mirror",
+        activeHostId: undefined,
+        activeSessionId: undefined,
+        activeCatalogId: undefined,
+        activeOriginHostId: originHostId,
+        activeOriginSessionId: originSessionId,
+        activeContinuedConversationId: continuedConversationId,
+        activeCloudConversationId: undefined,
+        activeCloudCwd: cwd,
+        activeTitle: title,
+        activeSubtitle: `${hostName} · Sleeping`,
+        activeStatus: "idle",
+        activeStreamId: undefined,
+        activeModel: sessionModel,
+        transcriptItems: items,
+        activeApprovals: [],
+        sessionDiffs: [],
+        followingTail: true,
+        errorNotice: undefined
+      }).run(ScrollThreadBottomCommand.make()),
+    ContinueInCloudRequested: ($, { originHostId, originSessionId }) =>
+      $.set({
+        ...$.model,
+        continuingInCloud: true,
+        errorNotice: undefined
+      }).run(
+        ContinueInCloudCommand.make({
+          originHostId,
+          originSessionId,
+          title: $.model.activeTitle,
+          cwd: $.model.activeCloudCwd ?? "cloud-sandbox",
+          model: $.model.activeModel || DEFAULT_CLOUD_MODEL,
+          prevStreamId: $.model.activeStreamId
+        })
+      ),
+    OpenCloudSandbox: ($, { conversationId, title, cwd, model: sessionModel, seedItems }) => {
+      scrollTracker.followTailNow()
+      return $.set({
+        ...$.model,
+        activeTab: "thread",
+        loadingInbox: true,
+        followingTail: true,
+        errorNotice: undefined
+      }).run(
+        OpenCloudSandboxCommand.make({
+          conversationId,
+          title,
+          cwd,
+          model: sessionModel,
+          seedItems,
+          prevStreamId: $.model.activeStreamId
+        })
+      )
+    },
+    CloudSandboxLoaded: ($, { conversationId, title, subtitle, cwd, model: sessionModel, items }) =>
+      $.set({
+        ...$.model,
+        activeTab: "thread",
+        loadingInbox: false,
+        sendingPrompt: false,
+        continuingInCloud: false,
+        activeSelectionKind: "cloud_sandbox",
+        activeHostId: undefined,
+        activeSessionId: undefined,
+        activeCatalogId: undefined,
+        activeCloudConversationId: conversationId,
+        activeCloudCwd: cwd,
+        activeTitle: title,
+        activeSubtitle: subtitle,
+        activeStatus: "idle",
+        activeStreamId: undefined,
+        activeModel: sessionModel,
+        transcriptItems: items,
+        activeApprovals: [],
+        sessionDiffs: [],
+        followingTail: true,
+        errorNotice: undefined
+      }).run(ScrollThreadBottomCommand.make()),
     OperationFailed: ($, { message }) =>
       $.set({
         ...$.model,
@@ -4016,6 +4646,8 @@ export const PsionicMobileApp = Html.component({
         gitLoading: false,
         ptyRunning: false,
         pairingBusy: false,
+        cloudAuthBusy: false,
+        continuingInCloud: false,
         sendingPrompt: false,
         continuingCatalog: false,
         settlingApprovalId: undefined,
@@ -4026,6 +4658,17 @@ export const PsionicMobileApp = Html.component({
     const hosts = model.hosts as ReadonlyArray<PairedHostSummary>
     const liveSessions = model.liveSessions as ReadonlyArray<LiveSessionRowView>
     const catalogSessions = model.catalogSessions as ReadonlyArray<CatalogSessionRowView>
+    const mirroredSessions = model.mirroredSessions as ReadonlyArray<DecryptedMirroredSessionView>
+    const cloudSandboxSessions =
+      model.cloudSandboxSessions as ReadonlyArray<CloudSandboxSessionInput>
+    const cloudAccount: CloudAccountSummaryView =
+      (model.cloudAccount as CloudAccountSummaryView | undefined) ?? {
+        loggedIn: false,
+        origin: "https://openagents.com",
+        usdCreditsFormatted: "$0.00",
+        balanceUsdMicros: 0,
+        e2eeVaultUnlocked: false
+      }
     const transcriptItems = model.transcriptItems as ReadonlyArray<TranscriptItemView>
     const activeApprovals = model.activeApprovals as ReadonlyArray<LiveApprovalView>
     const pendingPreview = model.pendingPairPreview as PendingPairPreview | undefined
@@ -4033,7 +4676,12 @@ export const PsionicMobileApp = Html.component({
 
     const anyHostConnected = hosts.some((host) => host.reachability === "connected")
     const headerWorking =
-      model.loadingInbox || model.pairingBusy || model.sendingPrompt || model.newThreadCreating
+      model.loadingInbox ||
+      model.pairingBusy ||
+      model.cloudAuthBusy ||
+      model.continuingInCloud ||
+      model.sendingPrompt ||
+      model.newThreadCreating
     const anyModalOpen =
       model.diffDrawerOpen ||
       model.newThreadDrawerOpen ||
@@ -4051,10 +4699,21 @@ export const PsionicMobileApp = Html.component({
       model.selectedHostFilter === "all"
         ? liveSessions
         : liveSessions.filter((s) => s.hostId === model.selectedHostFilter)
+    const filteredMirrored =
+      model.selectedHostFilter === "all"
+        ? mirroredSessions
+        : mirroredSessions.filter((s) => s.originHostId === model.selectedHostFilter)
     const filteredCatalog =
       model.selectedHostFilter === "all"
         ? catalogSessions
         : catalogSessions.filter((s) => s.hostId === model.selectedHostFilter)
+
+    const mergedHybridRows = mergeHybridWorkspaceInbox({
+      pairedHosts: hosts,
+      liveSessions: filteredLive,
+      mirroredSessions: filteredMirrored,
+      cloudSandboxSessions: model.selectedHostFilter === "all" ? cloudSandboxSessions : []
+    })
 
     const needsInputRows = filteredLive.filter(
       (s) => s.status === "waiting_approval" || s.pendingApprovals.length > 0
@@ -4127,17 +4786,20 @@ export const PsionicMobileApp = Html.component({
         .class("pm-pane")
         .attrs({ "data-testid": "inbox-pane" })
         .children(
-          hosts.length > 0
+          hosts.length > 0 || cloudAccount.loggedIn
             ? h.div.class("pm-actions-row").children(
+                hosts.length > 0
+                  ? renderActionButton({
+                      primary: !anyModalOpen,
+                      size: "sm",
+                      loading: model.loadingInbox,
+                      onClick: MobileMsg.NewSessionRequested(),
+                      testId: "new-thread-btn",
+                      label: "New thread"
+                    })
+                  : null,
                 renderActionButton({
-                  primary: !anyModalOpen,
-                  size: "sm",
-                  loading: model.loadingInbox,
-                  onClick: MobileMsg.NewSessionRequested(),
-                  testId: "new-thread-btn",
-                  label: "New thread"
-                }),
-                renderActionButton({
+                  primary: hosts.length === 0 && !anyModalOpen,
                   size: "sm",
                   disabled: model.loadingInbox,
                   onClick: MobileMsg.RefreshInboxRequested(),
@@ -4192,34 +4854,69 @@ export const PsionicMobileApp = Html.component({
                 })
               )
             : null,
-          hosts.length > 0
+          hosts.length > 0 || cloudAccount.loggedIn
             ? renderHudSection(
                 "Live threads",
-                filteredLive.length > 0
+                mergedHybridRows.length > 0
                   ? RowList(h, {
                       label: "Live threads",
                       dividers: true,
                       testId: "live-sessions-list",
-                      children: filteredLive.map((s) =>
-                        Row(h, {
-                          key: `live-${s.hostId}-${s.sessionId}`,
+                      children: mergedHybridRows.map((row) => {
+                        if (row.sourceKind === "cloud_mirror") {
+                          const originHost = row.originHostId ?? ""
+                          const originSess = row.originSessionId ?? row.sessionId
+                          return Row(h, {
+                            key: `mirror-${originHost}-${originSess}`,
+                            size: "settings",
+                            ring: { state: "idle", size: 10 },
+                            pair: {
+                              primary: row.title,
+                              muted: `${row.hostName} · Sleeping`
+                            },
+                            onSelect: MobileMsg.OpenMirroredSession({
+                              originHostId: originHost,
+                              originSessionId: originSess
+                            }),
+                            mainTestId: `open-mirrored-${originSess}`
+                          })
+                        }
+                        if (row.sourceKind === "cloud_sandbox") {
+                          return Row(h, {
+                            key: `cloud-${row.sessionId}`,
+                            size: "settings",
+                            ring: { state: "semantic", tone: "ok", size: 10 },
+                            pair: { primary: row.title, muted: "Cloud" },
+                            onSelect: MobileMsg.OpenCloudSandbox({
+                              conversationId: row.sessionId,
+                              title: row.title,
+                              cwd: row.cwd,
+                              model: row.model,
+                              seedItems: undefined
+                            }),
+                            mainTestId: `open-cloud-${row.sessionId}`
+                          })
+                        }
+                        const hostId = row.hostId ?? ""
+                        return Row(h, {
+                          key: `live-${hostId}-${row.sessionId}`,
                           size: "settings",
                           ring:
-                            s.status === "running"
+                            row.status === "running"
                               ? { state: "working", size: 10 }
-                              : s.status === "waiting_approval"
+                              : row.status === "waiting_approval"
                                 ? { state: "semantic", tone: "warn", size: 10 }
-                                : s.status === "error"
+                                : row.status === "error"
                                   ? { state: "semantic", tone: "alert", size: 10 }
                                   : { state: "semantic", tone: "ok", size: 10 },
-                          pair: { primary: s.title, muted: s.hostName },
+                          pair: { primary: row.title, muted: row.hostName },
                           onSelect: MobileMsg.OpenLiveSession({
-                            hostId: s.hostId,
-                            sessionId: s.sessionId
+                            hostId,
+                            sessionId: row.sessionId
                           }),
-                          mainTestId: `open-live-${s.sessionId}`
+                          mainTestId: `open-live-${row.sessionId}`
                         })
-                      )
+                      })
                     })
                   : RowList(h, {
                       label: "Empty live threads",
@@ -4753,7 +5450,29 @@ export const PsionicMobileApp = Html.component({
                   mode: "psionic_fork"
                 })
               })
-            : null,
+            : model.activeSelectionKind === "cloud_mirror" &&
+                model.activeOriginHostId &&
+                model.activeOriginSessionId
+              ? renderContinueInCloudBanner(h, {
+                  hostName: model.activeSubtitle.replace(/ · Sleeping$/, ""),
+                  continuing: model.continuingInCloud,
+                  suppressPrimary: anyModalOpen,
+                  continuedConversationId: model.activeContinuedConversationId,
+                  onContinueInCloud: MobileMsg.ContinueInCloudRequested({
+                    originHostId: model.activeOriginHostId,
+                    originSessionId: model.activeOriginSessionId
+                  }),
+                  onOpenCloudThread: model.activeContinuedConversationId
+                    ? MobileMsg.OpenCloudSandbox({
+                        conversationId: model.activeContinuedConversationId,
+                        title: model.activeTitle,
+                        cwd: model.activeCloudCwd ?? "cloud-sandbox",
+                        model: model.activeModel || DEFAULT_CLOUD_MODEL,
+                        seedItems: model.transcriptItems
+                      })
+                    : undefined
+                })
+              : null,
           h.div
             .id("pm-thread-scroll")
             .class("pm-thread-scroll")
@@ -5009,11 +5728,12 @@ export const PsionicMobileApp = Html.component({
                     primary: !(
                       activeApprovals.length > 0 ||
                       model.activeSelectionKind === "catalog" ||
+                      model.activeSelectionKind === "cloud_mirror" ||
                       anyModalOpen
                     ),
                     size: "sm",
                     loading: model.sendingPrompt,
-                    disabled: hosts.length === 0,
+                    disabled: hosts.length === 0 && !cloudAccount.loggedIn,
                     onClick: MobileMsg.SubmitComposerRequested(),
                     testId: "composer-send-btn",
                     label: "Send"
@@ -5099,6 +5819,7 @@ export const PsionicMobileApp = Html.component({
 
     const renderRuntimeAdvanced = () =>
       Advanced(h, {
+        key: "runtime-advanced",
         label: "Advanced",
         open: model.advancedOpen,
         onOpenChange: (open) => MobileMsg.ToggleAdvanced({ open }),
@@ -5231,6 +5952,14 @@ export const PsionicMobileApp = Html.component({
                       label: "Scan QR"
                     }),
                     renderDirectLinkForm(),
+                    renderActionButton({
+                      primary: false,
+                      block: true,
+                      loading: model.cloudAuthBusy,
+                      onClick: MobileMsg.CloudLoginRequested(),
+                      testId: "pm-cloud-login-button",
+                      label: "Log in"
+                    }),
                     model.errorNotice
                       ? h.div
                           .class("pm-status-line pm-status-alert")
@@ -5268,6 +5997,18 @@ export const PsionicMobileApp = Html.component({
                   renderDirectLinkForm()
                 )
               }),
+          renderCloudAccountSection(h, {
+            account: cloudAccount,
+            authBusy: model.cloudAuthBusy,
+            advancedOpen: model.cloudAdvancedOpen,
+            mirroredCount: mirroredSessions.length,
+            sandboxCount: cloudSandboxSessions.length,
+            primaryLogin: false,
+            showAdvanced: true,
+            onLogin: MobileMsg.CloudLoginRequested(),
+            onLogout: MobileMsg.CloudLogoutRequested(),
+            onToggleAdvanced: (open) => MobileMsg.ToggleCloudAdvanced({ open })
+          }),
           hosts.length > 0
             ? renderHudSection(
                 "Paired computers",
@@ -5373,9 +6114,9 @@ export const PsionicMobileApp = Html.component({
           renderRuntimeAdvanced()
         )
 
-    if (hosts.length === 0) {
+    if (hosts.length === 0 && !cloudAccount.loggedIn) {
       const bootChecking = !model.interactiveMarked && model.loadingInbox
-      const gateWorking = bootChecking || model.pairingBusy || model.pinging
+      const gateWorking = bootChecking || model.pairingBusy || model.cloudAuthBusy || model.pinging
       return h.main
         .class("pm-shell")
         .attrs({

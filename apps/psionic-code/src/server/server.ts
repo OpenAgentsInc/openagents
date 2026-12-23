@@ -39,6 +39,7 @@ import {
   type SessionLogEntry,
   type SessionSummaryInfo
 } from "@openagentsinc/agent/protocol/index.ts"
+import { cloudCapabilities } from "#capabilities/cloud"
 import { walletCapabilities } from "#capabilities/wallet"
 import type { AgentPermissionMode, ToolApprovalRequest } from "../chat/permissions.ts"
 import type { ChatEndpoint, ChatTurnEvent } from "../chat/provider.ts"
@@ -429,6 +430,21 @@ export class PsionicDaemonServer {
             }).pipe(Effect.andThen(Scope.close(scope, Exit.void)), Effect.ignore)
           )
         )
+        if (
+          typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" &&
+          __PSIONIC_FEATURE_CLOUD__ &&
+          cloudCapabilities.cloudEnabled
+        ) {
+          yield* cloudCapabilities
+            .startDaemonCloudMirrorEffect({
+              homeDir: self.options.homeDir,
+              originHostIdFallback: proc.registration.id,
+              sessionHost: proc.handle.host,
+              eventFeed: proc.handle.feed,
+              fetchImpl: self.options.fetchImpl
+            })
+            .pipe(Scope.provide(scope), Effect.ignore)
+        }
         self.scope = scope
         self.started = proc
         self.skillsRegistry = skillsRegistry

@@ -150,7 +150,7 @@ const CLOUD_SUB_ALIAS: Readonly<Record<string, string>> =
         whoami: "whoami", status: "status", teams: "teams", team: "team",
         envs: "envs", environments: "envs", env: "env", environment: "env",
         hosts: "hosts", conversations: "conversations", sessions: "conversations",
-        use: "use", unbind: "unbind", api: "api"
+        use: "use", unbind: "unbind", sync: "sync", api: "api"
       }
     : {}
 const PROVIDER_SUB_ALIAS: Readonly<Record<string, string>> =
@@ -901,6 +901,7 @@ export const Commands = Spec.make(PSIONIC_CODE_BIN, {
               mcpSub("conversations", "List recent OpenAgents Cloud conversations ([--limit N] [--json]) (alias: sessions)"),
               mcpSub("use", "Bind this workspace (.openagents/cloud.json) to a team & environment (<team> [--env <env>] [--json])"),
               mcpSub("unbind", "Remove .openagents/cloud.json workspace binding [--json]"),
+              mcpSub("sync", "Toggle opt-in OA3E v3 SessionHost -> Cloud mirroring (<enable|disable|status> [--json])"),
               mcpSub("api", "Send an authenticated request to the OpenAgents API (<GET|POST|PATCH|PUT|DELETE> <path> [--data <json>] [--json])")
             ],
             examples: [

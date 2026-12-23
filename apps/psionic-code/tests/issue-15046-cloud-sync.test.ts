@@ -1,0 +1,287 @@
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import * as Effect from "effect/Effect"
+import { describe, expect, it } from "vitest"
+import {
+  EventFeed,
+  makeEventFeed,
+  makeSessionHost,
+  startSessionHostCloudMirrorEffect
+} from "@openagentsinc/agent/server/index.ts"
+import {
+  decodeMirrorBase64Url,
+  openOa3eV3Bytes,
+  openOa3eV3Json,
+  sealOa3eV3Bytes,
+  type CloudMirrorSummaryPayload,
+  type CloudMirrorTranscriptPayload,
+  type UpsertCloudMirroredSessionRequest
+} from "@openagentsinc/shared/cloud-mirror.ts"
+import { runCloudCliEffect } from "../src/modes/cloudCli.ts"
+import { Oa3eSessionCipher } from "../src/remote/oa3eEnvelope.ts"
+
+describe("Issue #15046 — Mode-1 zero-cloud isolation, psi cloud sync, and OA3E v3 SessionHost mirror", () => {
+  it("interoperates bit-for-bit between Node Oa3eSessionCipher and portable WebCrypto OA3E v3", async () => {
+    const key = globalThis.crypto.getRandomValues(new Uint8Array(32))
+    const sessionId = "srv_interop::ses_99"
+    const nodeCipher = new Oa3eSessionCipher({
+      sessionId,
+      sessionKey: key,
+      keyEpoch: 3,
+      zstdThresholdBytes: 1_000_000
+    })
+
+    const rawBytes = new TextEncoder().encode("Hello from Node Oa3eSessionCipher")
+    const nodeSealed = nodeCipher.sealBytes(rawBytes)
+    const openedInWebCrypto = await openOa3eV3Bytes({
+      wireBase64Url: nodeSealed.wireBase64Url,
+      sessionId,
+      sessionKey32: key
+    })
+    expect(new TextDecoder().decode(openedInWebCrypto.plaintext)).toBe(
+      "Hello from Node Oa3eSessionCipher"
+    )
+    expect(openedInWebCrypto.keyEpoch).toBe(3)
+
+    const webSealed = await sealOa3eV3Bytes({
+      sessionId,
+      sessionKey32: key,
+      plaintext: new TextEncoder().encode("Hello from WebCrypto OA3E v3"),
+      keyEpoch: 3,
+      seq: 10
+    })
+    const openedInNode = nodeCipher.openBytes(webSealed.wireBase64Url)
+    expect(openedInNode.toString("utf8")).toBe("Hello from WebCrypto OA3E v3")
+  })
+
+  it("sends ZERO requests to openagents.com in Mode 1 (default disabled), then mirrors OA3E v3 encrypted sessions when enabled", async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "psi-cloud-sync-15046-"))
+    const homeDir = path.join(tmpRoot, "home")
+    const repoDir = path.join(tmpRoot, "repo")
+    fs.mkdirSync(path.join(homeDir, ".openagents", "psionic-code"), { recursive: true, mode: 0o700 })
+    fs.mkdirSync(repoDir, { recursive: true })
+
+    try {
+      const networkRequests: Array<{ readonly url: string; readonly method: string; readonly body: string }> = []
+      let storedKeyRing: Record<string, unknown> | null = null
+      const uploadedMirrors: Array<UpsertCloudMirroredSessionRequest> = []
+
+      const spyFetch: typeof fetch = async (input, init) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+        const method = (init?.method ?? "GET").toUpperCase()
+        const body = typeof init?.body === "string" ? init.body : ""
+        networkRequests.push({ url, method, body })
+
+        if (url.endsWith("/api/auth/me")) {
+          return new Response(
+            JSON.stringify({
+              authenticated: true,
+              accountId: "wos_test_mode2",
+              email: "dev@openagents.com",
+              label: "Dev",
+              credits: { balanceUsdMicros: 15_000_000 }
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        }
+        if (url.endsWith("/api/v1/cloud-mirror/key-ring") && method === "GET") {
+          return new Response(JSON.stringify({ ok: true, keyRing: storedKeyRing }), {
+            status: 200,
+            headers: { "content-type": "application/json" }
+          })
+        }
+        if (url.endsWith("/api/v1/cloud-mirror/key-ring") && method === "PUT") {
+          storedKeyRing = JSON.parse(body) as Record<string, unknown>
+          return new Response(
+            JSON.stringify({ ok: true, keyRing: { ...storedKeyRing, updatedAtMs: Date.now() } }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        }
+        if (url.endsWith("/api/v1/cloud-mirror/sessions") && method === "POST") {
+          const parsed = JSON.parse(body) as UpsertCloudMirroredSessionRequest
+          uploadedMirrors.push(parsed)
+          return new Response(JSON.stringify({ ok: true, session: parsed }), {
+            status: 200,
+            headers: { "content-type": "application/json" }
+          })
+        }
+        return new Response("not found", { status: 404 })
+      }
+
+      // 1. Check `psi cloud sync status` in default Mode 1 -> ZERO network calls!
+      let statusStdout = ""
+      const statusCode = await Effect.runPromise(
+        runCloudCliEffect(["sync", "status", "--json"], {
+          homeDir,
+          cwd: repoDir,
+          fetchImpl: spyFetch,
+          stdout: (t) => {
+            statusStdout += t
+          }
+        })
+      )
+      expect(statusCode).toBe(0)
+      expect(JSON.parse(statusStdout).enabled).toBe(false)
+      expect(networkRequests).toHaveLength(0)
+
+      // 2. Run a full SessionHost session + turn in Mode 1 (enabled: false) -> ZERO openagents.com requests!
+      await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const feed = yield* makeEventFeed()
+            const host = yield* makeSessionHost({
+              serverId: "srv_mode1_laptop",
+              defaultDirectory: repoDir
+            }).pipe(Effect.provideService(EventFeed, feed))
+            const mirror = yield* startSessionHostCloudMirrorEffect({
+              enabled: false,
+              originHostId: "srv_mode1_laptop",
+              syncOriginUrl: "https://openagents.com",
+              getBearerToken: () => Effect.succeed("oa_at_should_never_be_read"),
+              mirrorKey32: new Uint8Array(32),
+              sessionHost: host,
+              eventFeed: feed,
+              fetchImpl: spyFetch,
+              homeDir
+            })
+            expect(mirror.enabled).toBe(false)
+            const created = yield* host.createSession({}, repoDir)
+            yield* host.promptSession(created.id, { prompt: "Private Mode-1 local prompt" })
+            const synced = yield* mirror.syncAllNow()
+            expect(synced).toBe(0)
+          })
+        )
+      )
+      expect(
+        networkRequests.filter((r) => r.url.includes("openagents.com"))
+      ).toHaveLength(0)
+
+      // 3. Seed valid auth.json and run `psi cloud sync enable --json`
+      fs.writeFileSync(
+        path.join(homeDir, ".openagents", "psionic-code", "auth.json"),
+        JSON.stringify({
+          origin: "https://openagents.com",
+          accountId: "wos_test_mode2",
+          email: "dev@openagents.com",
+          label: "Dev",
+          accessToken: "oa_at_live_mode2_test_token",
+          authKind: "workos"
+        }),
+        { mode: 0o600 }
+      )
+
+      let enableOut = ""
+      const enableCode = await Effect.runPromise(
+        runCloudCliEffect(["sync", "enable", "--json"], {
+          homeDir,
+          cwd: repoDir,
+          fetchImpl: spyFetch,
+          stdout: (t) => {
+            enableOut += t
+          }
+        })
+      )
+      expect(enableCode).toBe(0)
+      const enabledJson = JSON.parse(enableOut) as {
+        readonly enabled: boolean
+        readonly originHostId: string
+        readonly configPath: string
+      }
+      expect(enabledJson.enabled).toBe(true)
+      expect(storedKeyRing).not.toBeNull()
+
+      const savedCfg = JSON.parse(fs.readFileSync(enabledJson.configPath, "utf8")) as {
+        readonly mirrorKeyBase64Url: string
+        readonly originHostId: string
+      }
+      const mirrorKey32 = decodeMirrorBase64Url(savedCfg.mirrorKeyBase64Url)
+
+      // 4. Mirror a SessionHost session with OA3E v3 encryption + secret scrubbing
+      const fakeSecret = `oa_pat_${"ShouldBeRedacted1234567890ab"}`
+      await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const feed = yield* makeEventFeed()
+            const host = yield* makeSessionHost({
+              serverId: savedCfg.originHostId,
+              defaultDirectory: repoDir,
+              driver: {
+                createSession: () =>
+                  Effect.succeed({
+                    getModel: () => "local/pq4a",
+                    getProvider: () => "psionic",
+                    getBaseUrl: () => "http://127.0.0.1:8093/v1",
+                    getPermissionMode: () => "ask",
+                    runTurn: () => Effect.succeed({ text: "Scrubbed token and verified." })
+                  })
+              }
+            }).pipe(Effect.provideService(EventFeed, feed))
+            const mirror = yield* startSessionHostCloudMirrorEffect({
+              enabled: true,
+              originHostId: savedCfg.originHostId,
+              hostName: "Studio Mac",
+              syncOriginUrl: "https://openagents.com",
+              getBearerToken: () => Effect.succeed("oa_at_live_mode2_test_token"),
+              mirrorKey32,
+              sessionHost: host,
+              eventFeed: feed,
+              fetchImpl: spyFetch,
+              includeGitHandoffCheckpoint: false,
+              homeDir
+            })
+            const created = yield* host.createSession({}, repoDir)
+            yield* host.promptSession(created.id, {
+              prompt: `Fix bug without leaking ${fakeSecret}`
+            })
+            for (let attempt = 0; attempt < 20; attempt += 1) {
+              const snap = yield* host.getSession(created.id)
+              if (snap.turns >= 1 && snap.status === "idle") break
+              yield* Effect.promise(() => new Promise((r) => setTimeout(r, 10)))
+            }
+            const synced = yield* mirror.syncAllNow()
+            expect(synced).toBeGreaterThanOrEqual(1)
+            yield* mirror.stop
+          })
+        )
+      )
+
+      expect(uploadedMirrors.length).toBeGreaterThanOrEqual(1)
+      const latestMirror = uploadedMirrors[uploadedMirrors.length - 1]!
+      const wireRaw = JSON.stringify(latestMirror)
+      expect(wireRaw).not.toContain("Fix bug")
+      expect(wireRaw).not.toContain("ShouldBeRedacted")
+
+      const canonicalId = `${latestMirror.originHostId}::${latestMirror.originSessionId}`
+      const summaryDec = await openOa3eV3Json<CloudMirrorSummaryPayload>({
+        wireBase64Url: latestMirror.oa3eSummaryWire,
+        sessionId: canonicalId,
+        sessionKey32: mirrorKey32
+      })
+      const transcriptDec = await openOa3eV3Json<CloudMirrorTranscriptPayload>({
+        wireBase64Url: latestMirror.oa3eTranscriptWire,
+        sessionId: canonicalId,
+        sessionKey32: mirrorKey32
+      })
+      expect(summaryDec.title).toContain("[REDACTED")
+      expect(JSON.stringify(transcriptDec)).not.toContain("ShouldBeRedacted")
+
+      // 5. `psi cloud sync disable` stops future uploads immediately
+      let disableOut = ""
+      const disableCode = await Effect.runPromise(
+        runCloudCliEffect(["sync", "disable", "--json"], {
+          homeDir,
+          cwd: repoDir,
+          fetchImpl: spyFetch,
+          stdout: (t) => {
+            disableOut += t
+          }
+        })
+      )
+      expect(disableCode).toBe(0)
+      expect(JSON.parse(disableOut).enabled).toBe(false)
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true })
+    }
+  })
+})

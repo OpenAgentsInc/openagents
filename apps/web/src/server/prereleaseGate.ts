@@ -247,6 +247,7 @@ export const isPrereleaseBypassPath = (pathname: string): boolean => {
     pathname.startsWith("/s/") ||
     pathname === "/api/v1/shares" ||
     pathname.startsWith("/api/v1/shares/") ||
+    pathname.startsWith("/api/v1/cloud-mirror/") ||
     pathname === "/api/v1/openapi.json"
   ) {
     return true

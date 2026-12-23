@@ -1860,6 +1860,131 @@ class PsionicMobileInstrumentedTest {
         }
     }
 
+    @Test
+    fun cloudVaultKeystorePasskeyPrfAndAll23BridgeRpcsAdmitted() {
+        val appCtx = ApplicationProvider.getApplicationContext<Context>()
+        val vault = KeystoreHostVault.getInstance(appCtx)
+        vault.clearAll()
+
+        val all23Rpcs = listOf(
+            "boot.getInitSnapshot",
+            "boot.markInteractive",
+            "core.ping",
+            "device.haptic",
+            "hosts.list",
+            "hosts.previewPair",
+            "hosts.redeemPair",
+            "hosts.remove",
+            "hosts.race",
+            "hosts.diagnose",
+            "pair.scanQr",
+            "media.pickAttachments",
+            "share.drainPending",
+            "search.fuzzyRank",
+            "transport.request",
+            "transport.openSse",
+            "transport.closeSse",
+            "ota.getStatus",
+            "ota.checkAndStage",
+            "ota.applyStaged",
+            "auth.startOAuthPkce",
+            "auth.passkeyPrf",
+            "auth.cloudVault"
+        )
+        assertEquals(23, all23Rpcs.size)
+        for (rpc in all23Rpcs) {
+            assertTrue("Expected Coax C11 JNI to admit $rpc", PmcNativeBridge.admitRpc(rpc))
+        }
+        assertFalse(PmcNativeBridge.admitRpc("auth.signIn"))
+
+        val replies = java.util.concurrent.CopyOnWriteArrayList<JSONObject>()
+        val host = MobileBridgeHost(
+            serverLink = ServerLinkManager(appCtx, vault),
+            customJsEvaluator = { js ->
+                val prefix = "window.__psionicMobileReceive("
+                val idx = js.indexOf(prefix)
+                if (idx >= 0) {
+                    val jsonPart = js.substring(idx + prefix.length, js.lastIndexOf(')'))
+                    replies.add(JSONObject(jsonPart))
+                }
+            }
+        )
+
+        // 1. Hardware Keystore AES-256-GCM Cloud Vault set -> get -> clear round-trip
+        val setPayload = JSONObject()
+            .put("id", "cv-set-1")
+            .put("method", "auth.cloudVault")
+            .put(
+                "params",
+                JSONObject()
+                    .put("vaultAction", "set")
+                    .put(
+                        "cloudVault",
+                        JSONObject()
+                            .put("accountId", "wos_android_1")
+                            .put("email", "android@openagents.com")
+                            .put("label", "Android Dev")
+                            .put("origin", "https://openagents.com")
+                            .put("accessToken", "oa_at_android_keystore_1")
+                            .put("balanceUsdMicros", 15_000_000)
+                    )
+            )
+        host.postMessage(setPayload.toString())
+        val setReply = replies.first { it.getString("id") == "cv-set-1" }
+        assertTrue(setReply.getBoolean("ok"))
+
+        // Verify encrypted file on disk contains zero plaintext token bytes
+        val cloudEncFile = File(appCtx.noBackupFilesDir, "paired_hosts_vault.v1.enc.cloud.enc")
+        assertTrue("Encrypted cloud vault file should exist", cloudEncFile.isFile)
+        assertFalse(cloudEncFile.readText().contains("oa_at_android_keystore_1"))
+
+        host.postMessage(
+            JSONObject()
+                .put("id", "cv-get-1")
+                .put("method", "auth.cloudVault")
+                .put("params", JSONObject().put("vaultAction", "get"))
+                .toString()
+        )
+        val getReply = replies.first { it.getString("id") == "cv-get-1" }
+        assertTrue(getReply.getBoolean("ok"))
+        assertEquals(
+            "android@openagents.com",
+            getReply.getJSONObject("result").getJSONObject("cloudVault").getString("email")
+        )
+
+        // 2. Deterministic Passkey PRF derivation for OA3E v3 KEK unwrap
+        host.postMessage(
+            JSONObject()
+                .put("id", "prf-1")
+                .put("method", "auth.passkeyPrf")
+                .put(
+                    "params",
+                    JSONObject()
+                        .put("accountId", "wos_android_1")
+                        .put("prfSaltBase64Url", "YWJjZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXoxMjM0NTY")
+                        .put("credentialId", "account-hkdf-v1")
+                )
+                .toString()
+        )
+        val prfReply = replies.first { it.getString("id") == "prf-1" }
+        assertTrue(prfReply.getBoolean("ok"))
+        val prfOut = prfReply.getJSONObject("result").getString("prfOutputBase64Url")
+        assertTrue("PRF output must be non-empty base64url", prfOut.length >= 42)
+
+        // 3. Clear vault wipes ciphertext file
+        host.postMessage(
+            JSONObject()
+                .put("id", "cv-clear-1")
+                .put("method", "auth.cloudVault")
+                .put("params", JSONObject().put("vaultAction", "clear"))
+                .toString()
+        )
+        val clearReply = replies.first { it.getString("id") == "cv-clear-1" }
+        assertTrue(clearReply.getBoolean("ok"))
+        assertTrue(clearReply.getJSONObject("result").isNull("cloudVault"))
+        assertFalse(cloudEncFile.exists())
+    }
+
     private fun tapDomElement(activity: MainActivity, selectorJs: String, label: String) {
         val coordsRaw = evalJsSync(
             activity,

@@ -11,6 +11,8 @@ import atifTraceUploads from "./tables/atifTraceUploads";
 import atifTraces from "./tables/atifTraces";
 import authRateLimits from "./tables/authRateLimits";
 import browserSessions from "./tables/browserSessions";
+import cloudMirrorKeyRings from "./tables/cloudMirrorKeyRings";
+import cloudMirroredSessions from "./tables/cloudMirroredSessions";
 import cmkConfigurations from "./tables/cmkConfigurations";
 import conversations from "./tables/conversations";
 import creditGrants from "./tables/creditGrants";
@@ -74,6 +76,8 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   readonly atifTraces: typeof atifTraces;
   readonly authRateLimits: typeof authRateLimits;
   readonly browserSessions: typeof browserSessions;
+  readonly cloudMirrorKeyRings: typeof cloudMirrorKeyRings;
+  readonly cloudMirroredSessions: typeof cloudMirroredSessions;
   readonly cmkConfigurations: typeof cmkConfigurations;
   readonly conversations: typeof conversations;
   readonly creditGrants: typeof creditGrants;
@@ -136,6 +140,8 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   atifTraces,
   authRateLimits,
   browserSessions,
+  cloudMirrorKeyRings,
+  cloudMirroredSessions,
   cmkConfigurations,
   conversations,
   creditGrants,

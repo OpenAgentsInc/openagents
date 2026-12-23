@@ -21,7 +21,10 @@ export const PSIONIC_MOBILE_RPC_METHODS = [
   "transport.closeSse",
   "ota.getStatus",
   "ota.checkAndStage",
-  "ota.applyStaged"
+  "ota.applyStaged",
+  "auth.startOAuthPkce",
+  "auth.passkeyPrf",
+  "auth.cloudVault"
 ] as const
 
 export type MobileBridgeRpcMethod = (typeof PSIONIC_MOBILE_RPC_METHODS)[number]
@@ -165,6 +168,19 @@ export interface MobilePendingShareItem {
   readonly createdAtMs: number
 }
 
+export interface MobileCloudVaultRecord {
+  readonly accountId: string
+  readonly email: string
+  readonly label: string
+  readonly origin: string
+  readonly accessToken: string
+  readonly refreshToken?: string | undefined
+  readonly expiresAtMs?: number | undefined
+  readonly mirrorKeyBase64Url?: string | undefined
+  readonly keyEpoch?: number | undefined
+  readonly balanceUsdMicros?: number | undefined
+}
+
 export interface MobileBridgeRpcParams {
   readonly ts?: number | undefined
   readonly seq?: number | undefined
@@ -188,6 +204,15 @@ export interface MobileBridgeRpcParams {
   readonly hasUnsentDraft?: boolean | undefined
   readonly source?: MobileAttachmentSourceKind | undefined
   readonly maxItems?: number | undefined
+  readonly authorizeUrl?: string | undefined
+  readonly callbackScheme?: string | undefined
+  readonly rpId?: string | undefined
+  readonly accountId?: string | undefined
+  readonly prfSaltBase64Url?: string | undefined
+  readonly credentialId?: string | undefined
+  readonly preferHardwarePasskey?: boolean | undefined
+  readonly vaultAction?: "get" | "set" | "clear" | undefined
+  readonly cloudVault?: MobileCloudVaultRecord | undefined
 }
 
 export interface MobileBridgeRpcResult {
@@ -208,4 +233,8 @@ export interface MobileBridgeRpcResult {
   readonly otaApply?: MobileOtaApplyResult | undefined
   readonly attachments?: ReadonlyArray<MobilePickedAttachment> | undefined
   readonly shares?: ReadonlyArray<MobilePendingShareItem> | undefined
+  readonly callbackUrl?: string | undefined
+  readonly prfOutputBase64Url?: string | undefined
+  readonly credentialId?: string | undefined
+  readonly cloudVault?: MobileCloudVaultRecord | null | undefined
 }

@@ -61,6 +61,7 @@ export const MODEL_SUITES = [
   "apps/psionic-code/tests/tear/rewind-task-retirement.tear.ts",
   "apps/psionic-code/tests/tear/acp-ask-question-steer.tear.ts",
   "apps/psionic-mobile/tests/otaSupervisor.tear.ts",
+  "apps/psionic-mobile/tests/hybridWorkspaceSync.tear.ts",
   "packages/agent/tests/daveTraceBroker.tear.ts",
   "packages/shared/src/__tests__/earnApprovalVault.tear.ts"
 ]

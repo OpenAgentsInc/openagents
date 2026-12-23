@@ -1056,6 +1056,59 @@ export const SHARE_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.values
 )
 
 /**
+ * Registered static authorization policy for Mode-2 `OA3E v3` Cloud Mirror,
+ * Passkey `PRF` key-ring unwrap, and lid-closed `Continue in Cloud` (`#15046`).
+ */
+export const CLOUD_MIRROR_ROUTE_AUTH_SPECS = {
+  getKeyRing: {
+    method: "GET",
+    path: "/api/v1/cloud-mirror/key-ring",
+    authScope: "authenticated",
+    summary: "Fetch wrapped OA3E v3 Mode-2 mirror key-ring metadata for Passkey PRF unwrap"
+  },
+  putKeyRing: {
+    method: "PUT",
+    path: "/api/v1/cloud-mirror/key-ring",
+    authScope: "authenticated",
+    summary: "Upsert wrapped OA3E v3 Mode-2 mirror key-ring metadata"
+  },
+  listSessions: {
+    method: "GET",
+    path: "/api/v1/cloud-mirror/sessions",
+    authScope: "authenticated",
+    summary: "List OA3E v3 encrypted mirrored host sessions for the authenticated account"
+  },
+  upsertSession: {
+    method: "POST",
+    path: "/api/v1/cloud-mirror/sessions",
+    authScope: "authenticated",
+    summary: "Upsert an OA3E v3 encrypted SessionHost summary, transcript, and optional handoff checkpoint"
+  },
+  getSession: {
+    method: "GET",
+    path: "/api/v1/cloud-mirror/sessions/:originHostId/:originSessionId",
+    authScope: "authenticated",
+    summary: "Fetch a full OA3E v3 encrypted mirrored session transcript and handoff checkpoint"
+  },
+  deleteSession: {
+    method: "DELETE",
+    path: "/api/v1/cloud-mirror/sessions/:originHostId/:originSessionId",
+    authScope: "authenticated",
+    summary: "Delete a mirrored host session from OpenAgents Cloud"
+  },
+  continueInCloud: {
+    method: "POST",
+    path: "/api/v1/cloud-mirror/continue",
+    authScope: "authenticated",
+    summary: "Hydrate a sleeping computer's mirrored session and optional handoff checkpoint into an oa-sandbox:trixie-coax Cloud conversation"
+  }
+} as const satisfies Record<string, DeclaredRouteSpec>
+
+export const CLOUD_MIRROR_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.values(
+  CLOUD_MIRROR_ROUTE_AUTH_SPECS
+)
+
+/**
  * Registered modular route policy groups enforced across `src/server/routes/*.ts`.
  */
 export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
@@ -1063,6 +1116,7 @@ export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
   "agentSelfRegistrationRoutes",
   "authWorkosRoutes",
   "browserSessionRoutes",
+  "cloudMirrorRoutes",
   "composerRoutes",
   "conversationSyncRoutes",
   "dataBrokerRoutes",

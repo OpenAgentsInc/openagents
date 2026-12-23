@@ -7,6 +7,7 @@ import {
   type MobileBridgeRpcParams,
   type MobileBridgeRpcResult,
   type MobileFuzzyMatch,
+  type MobileCloudVaultRecord,
   type MobileInitSnapshot,
   type MobileNetworkChangeEvent,
   type MobileOtaApplyResult,
@@ -37,6 +38,7 @@ export {
   type MobileBridgeRpcParams,
   type MobileBridgeRpcResult,
   type MobileFuzzyMatch,
+  type MobileCloudVaultRecord,
   type MobileInitSnapshot,
   type MobileNetworkChangeEvent,
   type MobileOtaApplyResult,
@@ -124,7 +126,35 @@ interface BrowserFallbackHostRecord extends PairedHostSummary {
 }
 
 const DEV_STORAGE_KEY = "oa_mobile_dev_hosts"
+const DEV_CLOUD_VAULT_KEY = "oa_mobile_dev_cloud_vault"
 const browserFallbackStreams = new Map<string, AbortController>()
+
+function loadBrowserFallbackCloudVault(): MobileCloudVaultRecord | null {
+  if (typeof localStorage === "undefined") return null
+  try {
+    const raw = localStorage.getItem(DEV_CLOUD_VAULT_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as unknown
+    return typeof parsed === "object" && parsed !== null
+      ? (parsed as MobileCloudVaultRecord)
+      : null
+  } catch {
+    return null
+  }
+}
+
+function saveBrowserFallbackCloudVault(record: MobileCloudVaultRecord | null): void {
+  if (typeof localStorage === "undefined") return
+  try {
+    if (record === null) {
+      localStorage.removeItem(DEV_CLOUD_VAULT_KEY)
+    } else {
+      localStorage.setItem(DEV_CLOUD_VAULT_KEY, JSON.stringify(record))
+    }
+  } catch {
+    // ignore storage quota errors in ephemeral browser contexts
+  }
+}
 
 function loadBrowserFallbackHosts(): Array<BrowserFallbackHostRecord> {
   if (typeof localStorage === "undefined") return []
@@ -418,7 +448,17 @@ const parseBridgeRpcResult = (raw: unknown): MobileBridgeRpcResult => {
       : undefined,
     shares: Array.isArray(r["shares"])
       ? (r["shares"] as ReadonlyArray<MobilePendingShareItem>)
-      : undefined
+      : undefined,
+    callbackUrl: typeof r["callbackUrl"] === "string" ? r["callbackUrl"] : undefined,
+    prfOutputBase64Url:
+      typeof r["prfOutputBase64Url"] === "string" ? r["prfOutputBase64Url"] : undefined,
+    credentialId: typeof r["credentialId"] === "string" ? r["credentialId"] : undefined,
+    cloudVault:
+      r["cloudVault"] === null
+        ? null
+        : typeof r["cloudVault"] === "object" && r["cloudVault"] !== null
+          ? (r["cloudVault"] as MobileCloudVaultRecord)
+          : undefined
   }
 }
 
@@ -946,6 +986,56 @@ async function runBrowserBridgeFallback(
         }
       }
     }
+    case "auth.startOAuthPkce": {
+      throw new Error("WorkOS PKCE custom-scheme auth requires native iOS or Android app")
+    }
+    case "auth.passkeyPrf": {
+      const accountId = (params.accountId ?? "").trim()
+      const saltB64 = (params.prfSaltBase64Url ?? "").trim()
+      if (!accountId || !saltB64) {
+        throw new Error("Missing accountId or prfSaltBase64Url for auth.passkeyPrf")
+      }
+      const keyBytes = new TextEncoder().encode(`oa-mode2-prf:${accountId}`)
+      const padded = saltB64.replaceAll("-", "+").replaceAll("_", "/")
+      const padLen = (4 - (padded.length % 4)) % 4
+      const binStr = atob(padded + "=".repeat(padLen))
+      const saltBytes = new Uint8Array(binStr.length)
+      for (let i = 0; i < binStr.length; i += 1) saltBytes[i] = binStr.charCodeAt(i)
+      const hmacKey = await globalThis.crypto.subtle.importKey(
+        "raw",
+        keyBytes.buffer as ArrayBuffer,
+        { name: "HMAC", hash: "SHA-256" },
+        false,
+        ["sign"]
+      )
+      const sig = new Uint8Array(
+        await globalThis.crypto.subtle.sign("HMAC", hmacKey, saltBytes.buffer as ArrayBuffer)
+      )
+      let rawB64 = ""
+      for (let i = 0; i < sig.byteLength; i += 1) rawB64 += String.fromCharCode(sig[i]!)
+      const prfOutputBase64Url = btoa(rawB64)
+        .replaceAll("+", "-")
+        .replaceAll("/", "_")
+        .replaceAll("=", "")
+      return {
+        ok: true,
+        prfOutputBase64Url,
+        credentialId: params.credentialId ?? "account-hkdf-v1"
+      }
+    }
+    case "auth.cloudVault": {
+      const action = params.vaultAction ?? "get"
+      if (action === "clear") {
+        saveBrowserFallbackCloudVault(null)
+        return { ok: true, cloudVault: null }
+      }
+      if (action === "set") {
+        const next = params.cloudVault ?? null
+        saveBrowserFallbackCloudVault(next)
+        return { ok: true, cloudVault: next }
+      }
+      return { ok: true, cloudVault: loadBrowserFallbackCloudVault() }
+    }
   }
 }
 
@@ -963,8 +1053,10 @@ export const invokeMobileBridgeRpc = (
   const w = window as PsionicMobileWindow
   const id = `pmc-${++nextCallCounter}`
   const timeoutMs =
-    method === "pair.scanQr" || method === "media.pickAttachments"
-      ? 120_000
+    method === "pair.scanQr" ||
+    method === "media.pickAttachments" ||
+    method === "auth.startOAuthPkce"
+      ? 180_000
       : method === "hosts.race" || method === "hosts.diagnose" || method === "hosts.redeemPair"
         ? 15_000
         : (params.timeoutMs ?? 12_000)

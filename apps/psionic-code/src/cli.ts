@@ -893,6 +893,7 @@ export const Handlers = Runtime.handlers(Commands, {
           conversations: cloudSubHandler(["cloud", "conversations"]),
           use: cloudSubHandler(["cloud", "use"]),
           unbind: cloudSubHandler(["cloud", "unbind"]),
+          sync: cloudSubHandler(["cloud", "sync"]),
           api: cloudSubHandler(["cloud", "api"])
         },
         login: routeEffectHandler(["login"], (p) =>
@@ -940,6 +941,7 @@ export const Handlers = Runtime.handlers(Commands, {
           | "conversations"
           | "use"
           | "unbind"
+          | "sync"
           | "api"
         >
         readonly login: DeadLoader

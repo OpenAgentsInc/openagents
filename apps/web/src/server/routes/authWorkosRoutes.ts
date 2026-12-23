@@ -960,8 +960,33 @@ export const AuthWorkosRoutes = HttpRouter.addAll(
               return redirectResponse(pipesRedirectTarget, [clearGhPkce])
             }
 
-            // Handle RFC 8252 native desktop loopback OAuth bridge (Linux / Windows).
+            // Handle RFC 8252 native desktop loopback OAuth bridge (Linux / Windows)
+            // and native mobile PKCE custom-scheme callback (iOS ASWebAuthenticationSession / Android Custom Tabs).
             const rawStateParam = (url.searchParams.get("state") ?? "").trim()
+            const mobileMatch = /^oa_mobile:(psioniccode|openagents):([A-Za-z0-9_-]{24,128})$/.exec(
+              rawStateParam
+            )
+            if (mobileMatch) {
+              const scheme = mobileMatch[1]!
+              const mobileUrl = new URL(`${scheme}://oauth-callback`)
+              mobileUrl.searchParams.set("state", rawStateParam)
+              const cbCode = (url.searchParams.get("code") ?? "").trim()
+              if (cbCode.length > 0) {
+                mobileUrl.searchParams.set("code", cbCode)
+              }
+              const rawErr = url.searchParams.get("error")
+              const rawErrDesc = url.searchParams.get("error_description")
+              if (rawErr) mobileUrl.searchParams.set("error", rawErr)
+              if (rawErrDesc) mobileUrl.searchParams.set("error_description", rawErrDesc)
+              return HttpServerResponse.empty({
+                status: 302,
+                headers: {
+                  location: mobileUrl.toString(),
+                  "cache-control": "no-store",
+                  "referrer-policy": "no-referrer"
+                }
+              })
+            }
             const loopbackMatch = /^oa_loopback:([1-9][0-9]{3,4}):([A-Za-z0-9_-]{24,128})$/.exec(
               rawStateParam
             )
