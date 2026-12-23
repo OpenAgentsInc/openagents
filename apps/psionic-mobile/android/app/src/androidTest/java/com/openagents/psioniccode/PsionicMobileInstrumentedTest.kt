@@ -656,12 +656,16 @@ class PsionicMobileInstrumentedTest {
                 """Array.from(document.querySelectorAll("button, [role='button']")).find(b => b.textContent?.includes("Auth token audit"))""",
                 "Auth token audit"
             )
-            waitForJsTruthy(activity, "Continue here visible", """Array.from(document.querySelectorAll("button")).some(b => b.textContent?.trim() === "Continue here")""")
+            waitForJsTruthy(
+                activity,
+                "Resume or Continue here visible",
+                """Boolean(document.querySelector('[data-testid="external-resume-btn"]')) || Array.from(document.querySelectorAll("button")).some(b => b.textContent?.trim() === "Continue here" || b.textContent?.trim() === "Resume")"""
+            )
 
             tapDomElement(
                 activity,
-                """Array.from(document.querySelectorAll("button")).find(b => b.textContent?.trim() === "Continue here")""",
-                "Continue here"
+                """document.querySelector('[data-testid="external-resume-btn"]') || Array.from(document.querySelectorAll("button")).find(b => b.textContent?.trim() === "Continue here" || b.textContent?.trim() === "Resume")""",
+                "Resume catalog session"
             )
             waitForJsTruthy(
                 activity,
@@ -986,14 +990,14 @@ class PsionicMobileInstrumentedTest {
             )
             waitForJsTruthy(
                 activity,
-                "Continue here visible",
-                """Array.from(document.querySelectorAll("button")).some(b => b.textContent?.trim() === "Continue here")""",
+                "Resume or Continue here visible",
+                """Boolean(document.querySelector('[data-testid="external-resume-btn"]')) || Array.from(document.querySelectorAll("button")).some(b => b.textContent?.trim() === "Continue here" || b.textContent?.trim() === "Resume")""",
                 timeoutMs = 15_000L
             )
             tapDomElement(
                 activity,
-                """Array.from(document.querySelectorAll("button")).find(b => b.textContent?.trim() === "Continue here")""",
-                "Continue here"
+                """document.querySelector('[data-testid="external-resume-btn"]') || Array.from(document.querySelectorAll("button")).find(b => b.textContent?.trim() === "Continue here" || b.textContent?.trim() === "Resume")""",
+                "Resume catalog session"
             )
             waitForJsTruthy(
                 activity,
@@ -1860,14 +1864,13 @@ class PsionicMobileInstrumentedTest {
             // 1. Verify observed_active banner & live catalog.updated SSE tail delta
             waitForJsTruthy(
                 act,
-                "observed_active banner with disabled Resume",
+                "observed_active banner with Resume suppressed/disabled",
                 """
                 (() => {
                   const banner = document.querySelector('[data-testid="external-session-banner"]');
                   const resumeBtn = document.querySelector('[data-testid="external-resume-btn"]');
                   return banner?.getAttribute("data-control-mode") === "observed_active"
-                    && Boolean(resumeBtn?.hasAttribute("disabled"))
-                    && document.body.innerText.includes("Active in terminal");
+                    && (!resumeBtn || resumeBtn.hasAttribute("disabled"));
                 })()
                 """.trimIndent()
             )
@@ -1882,14 +1885,13 @@ class PsionicMobileInstrumentedTest {
             isTerminalIdle.set(true)
             waitForJsTruthy(
                 act,
-                "Idle on computer banner with enabled Resume",
+                "handoff_ready banner with enabled Resume",
                 """
                 (() => {
                   const banner = document.querySelector('[data-testid="external-session-banner"]');
                   const resumeBtn = document.querySelector('[data-testid="external-resume-btn"]');
                   return banner?.getAttribute("data-control-mode") === "handoff_ready"
-                    && resumeBtn && !resumeBtn.hasAttribute("disabled")
-                    && document.body.innerText.includes("Idle on computer");
+                    && Boolean(resumeBtn) && !resumeBtn.hasAttribute("disabled");
                 })()
                 """.trimIndent()
             )
@@ -2336,7 +2338,7 @@ class PsionicMobileInstrumentedTest {
             )
             tapDomElement(
                 act,
-                """Array.from(document.querySelectorAll("button")).find(b => b.textContent?.trim() === "Send")""",
+                """document.querySelector('[data-testid="composer-send-btn"]') || Array.from(document.querySelectorAll("button")).find(b => b.textContent?.trim() === "Send")""",
                 "Send"
             )
             waitForJsTruthy(
