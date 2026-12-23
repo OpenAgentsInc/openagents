@@ -36,7 +36,14 @@
         "voice.stopDuplex",
         "liveActivity.update",
         "device.openExternalUrl",
-        "device.shareFile"
+        "device.shareFile",
+        "zealot.getStatus",
+        "zealot.download",
+        "zealot.load",
+        "zealot.unload",
+        "zealot.deleteModel",
+        "zealot.probe",
+        "zealot.runBench"
       ],
       "init_snapshot_fields": {
         "schema": "oa.psionic.mobile.v1",

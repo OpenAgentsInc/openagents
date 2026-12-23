@@ -43,7 +43,7 @@ android {
         applicationId = "com.openagents.psioniccode"
         minSdk = 29
         targetSdk = 35
-        versionCode = 6
+        versionCode = 7
         versionName = "0.7.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -107,44 +107,42 @@ val compileHostJniForUnitTests by tasks.registering(Exec::class) {
     val jniC = File(cppDir, "pmc-jni.c")
     val zstdDir = file("../../native-zstd")
     val zstdC = File(zstdDir, "pmc_zstd.c")
+    val zealotDir = file("../../native-zealot")
+    val zealotC = File(zealotDir, "pmc_zealot.c")
     val generatedC = File(cppDir, "Generated/psionic_mobile_core.c")
+    val generatedZealotC = File(cppDir, "Generated/zealot_gym_bundle.c")
     val javaHome = System.getProperty("java.home")
     val isMac = System.getProperty("os.name").lowercase().contains("mac")
     val libName = if (isMac) "libpsionic_mobile_core.dylib" else "libpsionic_mobile_core.so"
     val osInclude = if (isMac) "darwin" else "linux"
     val outDirFile = hostJniOutDir.get().asFile
     val outLib = File(outDirFile, libName)
+    val zealotBundleObj = File(outDirFile, "zealot_gym_bundle.o")
 
     inputs.file(jniC)
     inputs.file(zstdC)
+    inputs.file(zealotC)
     inputs.file(generatedC)
+    inputs.file(generatedZealotC)
     outputs.file(outLib)
 
     doFirst {
         outDirFile.mkdirs()
-        check(generatedC.isFile) {
-            "Missing ${generatedC.absolutePath}; run apps/psionic-mobile/android/build.sh first."
+        check(generatedC.isFile && generatedZealotC.isFile) {
+            "Missing ${generatedC.absolutePath} or ${generatedZealotC.absolutePath}; run apps/psionic-mobile/android/build.sh first."
         }
     }
 
     val cc = if (isMac) "clang" else "cc"
     val sharedFlag = if (isMac) "-dynamiclib" else "-shared"
+    val genInc = File(cppDir, "Generated").absolutePath
     commandLine(
-        cc,
-        sharedFlag,
-        "-std=c11",
-        "-O2",
-        "-fPIC",
-        "-Wframe-larger-than=262144",
-        "-Werror=frame-larger-than",
-        "-I", "$javaHome/include",
-        "-I", "$javaHome/include/$osInclude",
-        "-I", File(cppDir, "Generated").absolutePath,
-        "-I", zstdDir.absolutePath,
-        jniC.absolutePath,
-        zstdC.absolutePath,
-        generatedC.absolutePath,
-        "-o", outLib.absolutePath
+        "sh",
+        "-c",
+        "$cc -std=c11 -O2 -fPIC -Wno-unused-function -Wno-unused-variable -Wno-unknown-attributes -ffp-contract=off -fno-fast-math -Wframe-larger-than=524288 -Werror=frame-larger-than -c '${generatedZealotC.absolutePath}' -o '${zealotBundleObj.absolutePath}' && " +
+            "$cc $sharedFlag -std=c11 -O2 -fPIC -Wframe-larger-than=262144 -Werror=frame-larger-than " +
+            "-I '$javaHome/include' -I '$javaHome/include/$osInclude' -I '$genInc' -I '${zstdDir.absolutePath}' -I '${zealotDir.absolutePath}' " +
+            "'${jniC.absolutePath}' '${zstdC.absolutePath}' '${zealotC.absolutePath}' '${generatedC.absolutePath}' '${zealotBundleObj.absolutePath}' -lm -lpthread -o '${outLib.absolutePath}'"
     )
 }
 

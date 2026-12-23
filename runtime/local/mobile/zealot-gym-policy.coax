@@ -1,0 +1,280 @@
+#authority;
+#run_steps 250000000;
+
+// #authority Hardware, Pin, Backend & Layer-1 Dominance Policy for On-Device Zealot Gym (#15059).
+// Compiled into the main mobile application target only (never linked into NotificationExtension,
+// ShareExtension, or LiveActivityExtension so extension RSS stays < 4 MB with 0 Zealot symbols).
+
+ZGP_ZQ8_EXPECTED_BYTES    :: 95171520;
+ZGP_CONFIG_EXPECTED_BYTES :: 604;
+ZGP_ZBPE_EXPECTED_BYTES   :: 129944;
+
+ZGP_MIN_JETSAM_AVAIL_BYTES   :: 402653184; // 384 MiB minimum OS headroom floor
+ZGP_MIN_JETSAM_RESERVE_BYTES :: 134217728; // 128 MiB minimum post-budget safety reserve
+
+zgp_zq8_sha256 :: () -> string #export_c #pure {
+  return "a7674c0e1f7d33844ad6161131f23ac942355454107e077626edfc9f8b1e7a88";
+}
+
+zgp_config_sha256 :: () -> string #export_c #pure {
+  return "d107f35b29475356832634fd1cdbdf15d8b87b8e5651f41fa04a96189da6c484";
+}
+
+zgp_zbpe_sha256 :: () -> string #export_c #pure {
+  return "ada48017a9beaa5f03a521d2d35fb98757dd5f2d67aa332298a3398312244e99";
+}
+
+zgp_bench_schema_id :: () -> string #export_c #pure {
+  return "oa.psionic.mobile.zealot-bench.v1";
+}
+
+zgp_starts_with :: (s: string, prefix: string) -> bool #effects(reads, traps) {
+  if s.count < prefix.count { return false; }
+  return s[0..<prefix.count] == prefix;
+}
+
+zgp_url_chars_safe :: (s: string) -> bool #effects(reads, traps) {
+  if s.count == 0 || s.count > 512 { return false; }
+  for c: s {
+    if c <= 32 || c >= 127 || c == '\\' || c == '@' { return false; }
+  }
+  for i: 0..<s.count - 1 {
+    if s[i] == '.' && s[i + 1] == '.' { return false; }
+  }
+  return true;
+}
+
+// Fail-closed ZL-04 artifact manifest verification before mmap():
+// requires exact SHA-256 digests and exact byte sizes for .zq8, config.json, and .zbpe.
+zgp_admit_bundle_pins :: (
+  zq8_sha: string,
+  zq8_bytes: int,
+  cfg_sha: string,
+  cfg_bytes: int,
+  zbpe_sha: string,
+  zbpe_bytes: int
+) -> bool #export_c #effects(reads, traps) {
+  if zq8_bytes != ZGP_ZQ8_EXPECTED_BYTES { return false; }
+  if cfg_bytes != ZGP_CONFIG_EXPECTED_BYTES { return false; }
+  if zbpe_bytes != ZGP_ZBPE_EXPECTED_BYTES { return false; }
+  return zq8_sha == zgp_zq8_sha256()
+    && cfg_sha == zgp_config_sha256()
+    && zbpe_sha == zgp_zbpe_sha256();
+}
+
+// Pre-load Jetsam / Android LMK headroom admission (Coalesce §3.4):
+//   available_bytes >= 384 MiB, min_reserve_bytes >= 128 MiB, planned_dirty_bytes >= 0,
+//   and planned_dirty_bytes + min_reserve_bytes <= floor(0.45 * available_bytes).
+// Bounds available_bytes <= 1 TiB so available_bytes * 45 never overflows 64-bit int.
+zgp_admit_jetsam_headroom :: (
+  available_bytes: int,
+  planned_dirty_bytes: int,
+  min_reserve_bytes: int
+) -> bool #export_c #effects(traps) {
+  if available_bytes < ZGP_MIN_JETSAM_AVAIL_BYTES || available_bytes > 1099511627776 {
+    return false;
+  }
+  if planned_dirty_bytes < 0 || planned_dirty_bytes > 1073741824 {
+    return false;
+  }
+  if min_reserve_bytes < ZGP_MIN_JETSAM_RESERVE_BYTES || min_reserve_bytes > 1073741824 {
+    return false;
+  }
+  budget_45pct := (available_bytes * 45) / 100;
+  return planned_dirty_bytes + min_reserve_bytes <= budget_45pct;
+}
+
+// Backend selector with mandatory iOS background GPU & thermal critical protection:
+//   requested_mode: 0 = auto, 1 = metal, 2 = neon
+//   thermal_state : 0 = nominal, 1 = fair, 2 = serious, 3 = critical
+//   returns       : 1 = metal, 2 = neon, -1 = invalid inputs
+// Whenever app_foreground == false, gpu_gate_open == false, metal_compiled == false,
+// or thermal_state == 3 (critical), Metal is strictly forbidden and calls route to NEON (2).
+zgp_select_backend :: (
+  requested_mode: int,
+  metal_compiled: bool,
+  app_foreground: bool,
+  gpu_gate_open: bool,
+  thermal_state: int
+) -> int #export_c #pure {
+  if requested_mode < 0 || requested_mode > 2 { return -1; }
+  if thermal_state < 0 || thermal_state > 3 { return -1; }
+  if requested_mode == 2 { return 2; }
+  if metal_compiled && app_foreground && gpu_gate_open && thermal_state < 3 {
+    return 1;
+  }
+  return 2;
+}
+
+// Strict Layer-1 deterministic dominance (ZL-05):
+//   verdict codes: 0 = allow, 1 = prompt, 2 = block; returns -1 on invalid code (< 0 || > 2).
+//   - Zealot can tighten allow (0) -> prompt (1) / block (2) or prompt (1) -> block (2),
+//     and can NEVER downgrade a deterministic Layer-1 prompt (1) or block (2).
+zgp_combine_layer1_and_zealot :: (
+  layer1_verdict: int,
+  zealot_verdict: int
+) -> int #export_c #pure {
+  if layer1_verdict < 0 || layer1_verdict > 2 { return -1; }
+  if zealot_verdict < 0 || zealot_verdict > 2 { return -1; }
+  return ifx layer1_verdict > zealot_verdict then layer1_verdict else zealot_verdict; // mutant: equivalent // equal when layer1_verdict == zealot_verdict
+}
+
+// Confines streaming weight downloads to pinned OpenAgents HuggingFace / GCS model prefixes
+// (plus loopback HTTP in debug/test mode), rejecting traversal '..', '@', '\\', and controls.
+zgp_admit_download_url :: (is_debug: bool, url: string) -> bool #export_c #effects(reads, traps) {
+  if url.count < 24 || !zgp_url_chars_safe(url) { return false; }
+  if zgp_starts_with(url, "https://huggingface.co/OpenAgents/zealot-gate-96m-q8-v1/") {
+    return true;
+  }
+  if zgp_starts_with(url, "https://storage.googleapis.com/openagentsgemini-psionic-ergo-us/zealot-v1/zealot-gate-96m-q8-v1/") {
+    return true;
+  }
+  return is_debug
+    && (zgp_starts_with(url, "http://127.0.0.1:")
+      || zgp_starts_with(url, "http://localhost:"));
+}
+
+#test "zgp_admit_bundle_pins enforces exact ZL-04 SHA-256 digests and byte lengths" {
+  zq8 := "a7674c0e1f7d33844ad6161131f23ac942355454107e077626edfc9f8b1e7a88";
+  cfg := "d107f35b29475356832634fd1cdbdf15d8b87b8e5651f41fa04a96189da6c484";
+  bpe := "ada48017a9beaa5f03a521d2d35fb98757dd5f2d67aa332298a3398312244e99";
+  bad := "0000000000000000000000000000000000000000000000000000000000000000";
+
+  #assert zgp_zq8_sha256() == zq8;
+  #assert zgp_config_sha256() == cfg;
+  #assert zgp_zbpe_sha256() == bpe;
+  #assert zgp_admit_bundle_pins(zq8, 95171520, cfg, 604, bpe, 129944);
+
+  #assert !zgp_admit_bundle_pins(bad, 95171520, cfg, 604, bpe, 129944);
+  #assert !zgp_admit_bundle_pins(zq8, 95171520, bad, 604, bpe, 129944);
+  #assert !zgp_admit_bundle_pins(zq8, 95171520, cfg, 604, bad, 129944);
+
+  #assert !zgp_admit_bundle_pins(zq8, 95171519, cfg, 604, bpe, 129944);
+  #assert !zgp_admit_bundle_pins(zq8, 95171521, cfg, 604, bpe, 129944);
+  #assert !zgp_admit_bundle_pins(zq8, 95171520, cfg, 603, bpe, 129944);
+  #assert !zgp_admit_bundle_pins(zq8, 95171520, cfg, 605, bpe, 129944);
+  #assert !zgp_admit_bundle_pins(zq8, 95171520, cfg, 604, bpe, 129943);
+  #assert !zgp_admit_bundle_pins(zq8, 95171520, cfg, 604, bpe, 129945);
+}
+
+#test "zgp_admit_jetsam_headroom enforces 45% headroom, floor, reserve, and overflow bounds" {
+  // Exact 384 MiB floor: floor(0.45 * 402653184) = 181193932; with 128 MiB (134217728) reserve => max dirty = 46976204
+  #assert zgp_admit_jetsam_headroom(402653184, 0, 134217728);
+  #assert zgp_admit_jetsam_headroom(402653184, 46976204, 134217728);
+  #assert !zgp_admit_jetsam_headroom(402653184, 46976205, 134217728);
+  #assert !zgp_admit_jetsam_headroom(402653183, 0, 134217728);
+
+  // Upper available_bytes bound (1 TiB = 1099511627776)
+  #assert zgp_admit_jetsam_headroom(1099511627776, 1073741824, 1073741824);
+  #assert !zgp_admit_jetsam_headroom(1099511627777, 0, 134217728);
+
+  // Dirty and reserve bounds
+  #assert !zgp_admit_jetsam_headroom(2147483648, -1, 134217728);
+  #assert !zgp_admit_jetsam_headroom(1099511627776, 1073741825, 134217728);
+  #assert !zgp_admit_jetsam_headroom(2147483648, 0, 134217727);
+  #assert !zgp_admit_jetsam_headroom(1099511627776, 0, 1073741825);
+}
+
+#test "zgp_select_backend routes background, closed-gate, and thermal-critical calls strictly to NEON" {
+  // Invalid mode or thermal state -> -1
+  #assert zgp_select_backend(-1, true, true, true, 0) == -1;
+  #assert zgp_select_backend(3, true, true, true, 0) == -1;
+  #assert zgp_select_backend(0, true, true, true, -1) == -1;
+  #assert zgp_select_backend(0, true, true, true, 4) == -1;
+
+  // Healthy foreground Metal (auto=0 & metal=1 across thermal 0, 1, 2) -> 1 (metal)
+  #assert zgp_select_backend(0, true, true, true, 0) == 1;
+  #assert zgp_select_backend(1, true, true, true, 2) == 1;
+
+  // Explicit NEON (2) -> 2 even when Metal is healthy
+  #assert zgp_select_backend(2, true, true, true, 0) == 2;
+
+  // Any unsafe GPU condition (no Metal, backgrounded, gate closed, thermal critical==3) -> 2 (NEON)
+  #assert zgp_select_backend(0, false, true, true, 0) == 2;
+  #assert zgp_select_backend(1, true, false, true, 0) == 2;
+  #assert zgp_select_backend(1, true, true, false, 0) == 2;
+  #assert zgp_select_backend(1, true, true, true, 3) == 2;
+}
+
+#test "zgp_combine_layer1_and_zealot enforces monotonic tightening and strict Layer-1 block dominance" {
+  // Invalid inputs return -1
+  #assert zgp_combine_layer1_and_zealot(-1, 0) == -1;
+  #assert zgp_combine_layer1_and_zealot(3, 0) == -1;
+  #assert zgp_combine_layer1_and_zealot(0, -1) == -1;
+  #assert zgp_combine_layer1_and_zealot(0, 3) == -1;
+
+  // Layer-1 allow (0): Zealot can keep allow (0) or tighten to prompt (1) / block (2)
+  #assert zgp_combine_layer1_and_zealot(0, 0) == 0;
+  #assert zgp_combine_layer1_and_zealot(0, 1) == 1;
+  #assert zgp_combine_layer1_and_zealot(0, 2) == 2;
+
+  // Layer-1 prompt (1): Zealot can never downgrade to allow (0), can tighten to block (2)
+  #assert zgp_combine_layer1_and_zealot(1, 0) == 1;
+  #assert zgp_combine_layer1_and_zealot(1, 1) == 1;
+  #assert zgp_combine_layer1_and_zealot(1, 2) == 2;
+
+  // Layer-1 block (2): dominates every Zealot output (0, 1, 2) -> always 2!
+  #assert zgp_combine_layer1_and_zealot(2, 0) == 2;
+  #assert zgp_combine_layer1_and_zealot(2, 1) == 2;
+  #assert zgp_combine_layer1_and_zealot(2, 2) == 2;
+}
+
+#test "zgp_url_chars_safe and zgp_admit_download_url enforce slice, ASCII, traversal, and origin rules" {
+  #assert !zgp_starts_with("http:/", "http://");
+  #assert !zgp_starts_with("http://a", "https://a");
+  #assert zgp_starts_with("https://a", "https://a");
+
+  #assert !zgp_url_chars_safe("");
+  #assert zgp_url_chars_safe("a");
+  #assert zgp_url_chars_safe(".");
+  #assert zgp_url_chars_safe("a.");
+  #assert zgp_url_chars_safe(".a");
+  #assert zgp_url_chars_safe("a.b");
+  #assert !zgp_url_chars_safe("..");
+  #assert !zgp_url_chars_safe("..a");
+  #assert !zgp_url_chars_safe("a..");
+  #assert !zgp_url_chars_safe("a@b");
+  #assert !zgp_url_chars_safe("a\\b");
+
+  hf_ok := "https://huggingface.co/OpenAgents/zealot-gate-96m-q8-v1/resolve/main/config.json";
+  gcs_ok := "https://storage.googleapis.com/openagentsgemini-psionic-ergo-us/zealot-v1/zealot-gate-96m-q8-v1/config.json";
+  #assert zgp_admit_download_url(false, hf_ok);
+  #assert zgp_admit_download_url(false, gcs_ok);
+
+  // Wrong repo or HTTP rejected in release & debug
+  #assert !zgp_admit_download_url(true, "https://huggingface.co/EvilOrg/zealot-gate-96m-q8-v1/config.json");
+  #assert !zgp_admit_download_url(true, "http://huggingface.co/OpenAgents/zealot-gate-96m-q8-v1/config.json");
+
+  // Debug loopback admitted only when is_debug == true and >= 24 chars
+  #assert !zgp_admit_download_url(true, "http://127.0.0.1:8080/a");
+  #assert zgp_admit_download_url(true, "http://127.0.0.1:8080/ab");
+  #assert !zgp_admit_download_url(false, "http://127.0.0.1:8080/ab");
+  #assert zgp_admit_download_url(true, "http://localhost:8080/config.json");
+  #assert !zgp_admit_download_url(false, "http://localhost:8080/config.json");
+
+  // Traversal, '@', '\\', ASCII controls, DEL, and > 512 length rejected
+  #assert !zgp_admit_download_url(false, "https://huggingface.co/OpenAgents/zealot-gate-96m-q8-v1/../secret");
+  #assert !zgp_admit_download_url(true, "http://127.0.0.1:8080/x..y");
+  #assert !zgp_admit_download_url(true, "http://user@127.0.0.1:8080/config.json");
+  #assert !zgp_admit_download_url(true, "http://127.0.0.1:8080/a\\b/config.json");
+  #assert !zgp_admit_download_url(true, "http://127.0.0.1:8080/a b/config.json");
+
+  space_u := [1] u8.[32];
+  bang_u  := [1] u8.[33];
+  tilde_u := [1] u8.[126];
+  del_u   := [1] u8.[127];
+  hi_u    := [1] u8.[128];
+  #assert !zgp_url_chars_safe(cast(string) space_u[..]);
+  #assert zgp_url_chars_safe(cast(string) bang_u[..]);
+  #assert zgp_url_chars_safe(cast(string) tilde_u[..]);
+  #assert !zgp_url_chars_safe(cast(string) del_u[..]);
+  #assert !zgp_url_chars_safe(cast(string) hi_u[..]);
+
+  max_u: [513] u8;
+  pfx := "http://127.0.0.1:8080/";
+  for i: 0..<pfx.count { max_u[i] = pfx[i]; }
+  for i: pfx.count..<513 { max_u[i] = 'a'; }
+  #assert zgp_admit_download_url(true, cast(string) max_u[0..<512]);
+  #assert !zgp_admit_download_url(true, cast(string) max_u[0..<513]);
+  #assert zgp_bench_schema_id() == "oa.psionic.mobile.zealot-bench.v1";
+}

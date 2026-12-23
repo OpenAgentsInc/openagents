@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "id": "oa.psionic.mobile.zealot-bench.v1",
+  "title": "Psionic Mobile On-Device Zealot Gym Benchmark, ZQ8V0001 Parity, Rung -1, and Leak Drill Receipt",
+  "note": "On-device benchmark and safety receipt emitted by pmc_zealot.c and zealotBrowserFallback.ts for zealot.runBench (#15059).",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "overallPassed"
+  ],
+  "properties": {
+    "schemaVersion": { "const": "oa.psionic.mobile.zealot-bench.v1" },
+    "mode": { "type": "string" },
+    "modelId": { "type": "string" },
+    "device": { "type": "string" },
+    "os": { "type": "string" },
+    "timestampIso": { "type": "string" },
+    "metalAvailable": { "type": "boolean" },
+    "elapsedMs": { "type": "number", "minimum": 0 },
+    "overallPassed": { "type": "boolean" },
+    "sweep": { "type": "array" },
+    "parity": { "type": "object" },
+    "rungMinus1": { "type": "object" },
+    "leakDrill": { "type": "object" }
+  }
+}

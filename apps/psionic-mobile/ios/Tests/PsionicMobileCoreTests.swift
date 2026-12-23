@@ -1032,4 +1032,84 @@ final class PsionicMobileCoreTests: XCTestCase {
         // proves lock-synchronized task creation + rotation is race-free.
         XCTAssertTrue(true)
     }
+
+    func testZealotGymAuthorityPolicyBackupExclusionBgDrainAndRealZq8Inference() async throws {
+        // 1. All 7 zealot.* RPCs admitted by #authority pmc_admit_rpc
+        for rpc in [
+            "zealot.getStatus",
+            "zealot.download",
+            "zealot.load",
+            "zealot.unload",
+            "zealot.deleteModel",
+            "zealot.probe",
+            "zealot.runBench"
+        ] {
+            XCTAssertTrue(rpc.withCString { pmc_bridge_admit_rpc($0) }, "Expected \(rpc) admitted")
+        }
+        XCTAssertFalse("zealot.execArbitrary".withCString { pmc_bridge_admit_rpc($0) })
+
+        // 2. #authority SHA-256 pins, URL origin, Jetsam headroom & Layer-1 dominance
+        let zq8Sha = String(cString: pmc_zealot_expected_zq8_sha256())
+        let cfgSha = String(cString: pmc_zealot_expected_config_sha256())
+        let zbpeSha = String(cString: pmc_zealot_expected_zbpe_sha256())
+        XCTAssertEqual(zq8Sha, "a7674c0e1f7d33844ad6161131f23ac942355454107e077626edfc9f8b1e7a88")
+        XCTAssertTrue(pmc_zealot_admit_bundle_pins(zq8Sha, 95_171_520, cfgSha, 604, zbpeSha, 129_944))
+        XCTAssertFalse(pmc_zealot_admit_bundle_pins(zq8Sha, 95_171_519, cfgSha, 604, zbpeSha, 129_944))
+
+        XCTAssertTrue(
+            pmc_zealot_admit_download_url(
+                false,
+                "https://huggingface.co/OpenAgents/zealot-gate-96m-q8-v1/resolve/main/config.json"
+            )
+        )
+        XCTAssertFalse(
+            pmc_zealot_admit_download_url(
+                true,
+                "https://evil.example/OpenAgents/zealot-gate-96m-q8-v1/config.json"
+            )
+        )
+        XCTAssertFalse(pmc_zealot_admit_jetsam_headroom(200_000_000, 32_000_000, 134_217_728))
+        XCTAssertTrue(pmc_zealot_admit_jetsam_headroom(1_073_741_824, 112_000_000, 134_217_728))
+
+        // Layer-1 block (2) strictly dominates Zealot allow (0) and prompt (1)
+        XCTAssertEqual(pmc_zealot_combine_layer1_and_zealot(2, 0), 2)
+        XCTAssertEqual(pmc_zealot_combine_layer1_and_zealot(1, 0), 1)
+        XCTAssertEqual(pmc_zealot_combine_layer1_and_zealot(0, 2), 2)
+
+        // 3. Non-backed-up Application Support/PsionicModels directory
+        let host = ZealotGymHost()
+        let dir = try host.modelDirectoryURL(createIfNeeded: true)
+        let rv = try dir.resourceValues(forKeys: [.isExcludedFromBackupKey])
+        XCTAssertEqual(rv.isExcludedFromBackup, true)
+
+        // 4. Background Metal drain increments bgDrainCount and closes GPU gate
+        let drainBefore = pmc_zealot_bg_drain_count()
+        let drainAfter = pmc_zealot_notify_background_drain(150.0)
+        XCTAssertEqual(drainAfter, drainBefore + 1)
+        XCTAssertFalse(pmc_zealot_gpu_gate_open())
+        pmc_zealot_notify_foreground_resume()
+        XCTAssertTrue(pmc_zealot_gpu_gate_open())
+
+        // 5. Real ZQ8V0001 inference when host bundle is available
+        let hostSeed = "/Users/christopherdavid/.openagents/models/zealot-gate-96m-q8-v1"
+        if FileManager.default.fileExists(atPath: hostSeed + "/zealot-gate-96m-q8-v1.zq8") {
+            let loadedStatus = try await host.load(preferredBackend: "auto", seedLocalPath: hostSeed)
+            XCTAssertEqual(loadedStatus["loaded"] as? Bool, true)
+            XCTAssertEqual(loadedStatus["cleanMmapBytes"] as? Int64, 95_171_520)
+
+            let probe = try await host.probe(params: [
+                "preset": "redact_secrets",
+                "text": "AWS=AKIAIOSFODNN7EXAMPLE email=alice@acme.org"
+            ])
+            let cands = probe["candidates"] as? [String: Any]
+            XCTAssertEqual(cands?["invariancePassed"] as? Bool, true)
+            let gates = probe["policyGates"] as? [[String: Any]]
+            XCTAssertEqual(gates?.count, 13)
+            let redact = probe["redact"] as? [String: Any]
+            XCTAssertEqual(redact?["scrubbedText"] as? String, "AWS=[REDACTED:SECRET] email=[REDACTED:PII]")
+
+            let unloaded = await host.unload()
+            XCTAssertEqual(unloaded["loaded"] as? Bool, false)
+        }
+    }
 }

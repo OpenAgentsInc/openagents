@@ -35,13 +35,22 @@ fi
 mkdir -p "$out"
 
 coax_bin="${COAX:-$repo_dir/vendor/coax/coax/bin/coax}"
-echo "==> [1/6] Testing & generating #authority Coax C11 core..."
+echo "==> [1/6] Testing & generating #authority Coax C11 core + Zealot Gym bundle..."
 "$coax_bin" test "$repo_dir/runtime/local/mobile/psionic-mobile-core.coax" --library
+"$coax_bin" test "$repo_dir/runtime/local/mobile/zealot-gym-policy.coax" --library
+"$coax_bin" test "$repo_dir/runtime/local/mobile/zealot-gym-bundle.coax" --library
 mkdir -p "$ios_dir/Generated"
 "$coax_bin" c "$repo_dir/runtime/local/mobile/psionic-mobile-core.coax" \
   --release --library \
   --header "$ios_dir/Generated/psionic_mobile_core.h" \
   > "$ios_dir/Generated/psionic_mobile_core.c"
+"$coax_bin" c "$repo_dir/runtime/local/mobile/zealot-gym-bundle.coax" \
+  --release --library \
+  --header "$ios_dir/Generated/zealot_gym_bundle.h" \
+  > "$ios_dir/Generated/zealot_gym_bundle.c"
+node "$app_dir/native-zealot/emit-metal-header.mjs" \
+  "$repo_dir/vendor/psionic/psionic/platform/zealot-gate-metal.metal" \
+  "$ios_dir/Generated/zealot_gate_metal_src.h"
 
 echo "==> [2/6] Building @openagentsinc/psionic-mobile Darklit WebUI bundle..."
 node "$repo_dir/scripts/check-psionic-mobile-bridge.mjs"
@@ -232,6 +241,15 @@ if find "$out/PsionicMobile.xcarchive/Products/Applications/PsionicMobile.app" -
   echo "Forbidden .wasm/.dylib/.so artifact found in archive" >&2
   exit 1
 fi
+for appex in "$out/PsionicMobile.xcarchive/Products/Applications/PsionicMobile.app/PlugIns"/*.appex; do
+  [[ -d "$appex" ]] || continue
+  ext_name="$(basename "$appex" .appex)"
+  ext_bin="$appex/$ext_name"
+  if [[ -f "$ext_bin" ]] && nm "$ext_bin" | grep -Eq 'pmc_zealot|pmc_zg_metal|zgp_|fe_zealot'; then
+    echo "Forbidden Zealot symbol linked into archived app extension $ext_name (< 4 MB RSS violated)" >&2
+    exit 1
+  fi
+done
 
 echo "==> [5/6] Exporting signed IPA..."
 python3 - "$out/ExportOptions.plist" "$sha1" "${export_profiles_args[@]}" <<'PY'

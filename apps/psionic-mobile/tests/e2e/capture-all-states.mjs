@@ -91,7 +91,21 @@ async function createMockBridgeInitScript(scenario) {
       hosts: JSON.parse(JSON.stringify(scenarioHosts)),
       cloudVault: scenarioCloudVault ? JSON.parse(JSON.stringify(scenarioCloudVault)) : null,
       rpcCalls: [],
-      openStreams: new Map()
+      openStreams: new Map(),
+      zealot: {
+        state: "not_downloaded",
+        downloadedBytes: 0,
+        totalBytes: 95302068,
+        speedMbps: 0,
+        sha256Verified: false,
+        loaded: false,
+        loadMs: 0,
+        preferredBackend: "auto",
+        thermalState: "nominal",
+        bgDrainCount: 1,
+        gpuGateOpen: true,
+        availHeadroomBytes: 2684354560
+      }
     }
 
     function fuzzyScore(candidate, query) {
@@ -308,6 +322,9 @@ async function createMockBridgeInitScript(scenario) {
               case "preview.close":
                 reply(id, true, { ok: true })
                 break
+              case "device.shareFile":
+                reply(id, true, { ok: true, shared: true })
+                break
               case "core.ping":
                 reply(id, true, { seq: (typeof params.seq === "number" ? params.seq : 0) + 1, source: "coax-c11-mock" })
                 break
@@ -481,6 +498,322 @@ async function createMockBridgeInitScript(scenario) {
                 if (params.vaultAction === "set") state.cloudVault = params.cloudVault || null
                 if (params.vaultAction === "clear") state.cloudVault = null
                 reply(id, true, { ok: true, cloudVault: state.cloudVault })
+                break
+              case "zealot.getStatus": {
+                if (params.preferredBackend) state.zealot.preferredBackend = params.preferredBackend
+                const activeBackend = !state.zealot.loaded
+                  ? "unloaded"
+                  : state.zealot.preferredBackend === "neon"
+                    ? "zealot-q8-simd-v1"
+                    : "metal-w8a8"
+                reply(id, true, {
+                  ok: true,
+                  zealotStatus: {
+                    modelId: "zealot-gate-96m-q8-v1",
+                    state: state.zealot.state,
+                    downloadedBytes: state.zealot.downloadedBytes,
+                    totalBytes: state.zealot.totalBytes,
+                    speedMbps: state.zealot.speedMbps,
+                    sha256Verified: state.zealot.sha256Verified,
+                    zq8Sha256: "a7674c0e1f7d33844ad6161131f23ac942355454107e077626edfc9f8b1e7a88",
+                    zbpeSha256: "ada48017a9beaa5f03a521d2d35fb98757dd5f2d67aa332298a3398312244e99",
+                    configSha256: "d107f35b29475356832634fd1cdbdf15d8b87b8e5651f41fa04a96189da6c484",
+                    storagePath: "Application Support/PsionicModels/zealot-gate-96m-q8-v1",
+                    excludedFromBackup: true,
+                    loaded: state.zealot.loaded,
+                    loadMs: state.zealot.loadMs,
+                    preferredBackend: state.zealot.preferredBackend,
+                    activeBackend,
+                    device:
+                      activeBackend === "metal-w8a8"
+                        ? "Apple A18 Pro GPU (Metal 4 W8A8)"
+                        : "ARM64 NEON SDOT (zealot-q8-simd-v1)",
+                    metalAvailable: true,
+                    cleanMmapBytes: state.zealot.loaded ? 95171520 : 0,
+                    dirtyRssBytes: state.zealot.loaded ? 108422144 : 14680064,
+                    gpuScratchBytes: state.zealot.loaded ? 18874368 : 0,
+                    availHeadroomBytes: state.zealot.availHeadroomBytes,
+                    thermalState: state.zealot.thermalState,
+                    bgDrainCount: state.zealot.bgDrainCount,
+                    gpuGateOpen: state.zealot.gpuGateOpen,
+                    tCalComplete: 0.25,
+                    tCalDestructive: 0.25,
+                    tCalGate: 0.25
+                  }
+                })
+                break
+              }
+              case "zealot.download": {
+                state.zealot.downloadedBytes = state.zealot.totalBytes
+                state.zealot.speedMbps = 76.4
+                state.zealot.sha256Verified = true
+                state.zealot.state = state.zealot.loaded ? "loaded" : "downloaded"
+                queueMicrotask(() => {
+                  if (typeof window.__psionicMobileZealotProgress === "function") {
+                    window.__psionicMobileZealotProgress({
+                      phase: "ready",
+                      downloadedBytes: state.zealot.totalBytes,
+                      totalBytes: state.zealot.totalBytes,
+                      speedMbps: 76.4,
+                      resumedFromByte: 0,
+                      currentFile: "zealot-gate-96m-q8-v1.zq8",
+                      sha256Verified: true
+                    })
+                  }
+                })
+                reply(id, true, {
+                  ok: true,
+                  zealotStatus: {
+                    modelId: "zealot-gate-96m-q8-v1",
+                    state: state.zealot.state,
+                    downloadedBytes: state.zealot.downloadedBytes,
+                    totalBytes: state.zealot.totalBytes,
+                    speedMbps: state.zealot.speedMbps,
+                    sha256Verified: true,
+                    zq8Sha256: "a7674c0e1f7d33844ad6161131f23ac942355454107e077626edfc9f8b1e7a88",
+                    zbpeSha256: "ada48017a9beaa5f03a521d2d35fb98757dd5f2d67aa332298a3398312244e99",
+                    configSha256: "d107f35b29475356832634fd1cdbdf15d8b87b8e5651f41fa04a96189da6c484",
+                    storagePath: "Application Support/PsionicModels/zealot-gate-96m-q8-v1",
+                    excludedFromBackup: true,
+                    loaded: state.zealot.loaded,
+                    loadMs: state.zealot.loadMs,
+                    preferredBackend: state.zealot.preferredBackend,
+                    activeBackend: state.zealot.loaded ? "metal-w8a8" : "unloaded",
+                    device: "Apple A18 Pro GPU (Metal 4 W8A8)",
+                    metalAvailable: true,
+                    cleanMmapBytes: state.zealot.loaded ? 95171520 : 0,
+                    dirtyRssBytes: state.zealot.loaded ? 108422144 : 14680064,
+                    gpuScratchBytes: state.zealot.loaded ? 18874368 : 0,
+                    availHeadroomBytes: state.zealot.availHeadroomBytes,
+                    thermalState: "nominal",
+                    bgDrainCount: state.zealot.bgDrainCount,
+                    gpuGateOpen: true,
+                    tCalComplete: 0.25,
+                    tCalDestructive: 0.25,
+                    tCalGate: 0.25
+                  }
+                })
+                break
+              }
+              case "zealot.load":
+                state.zealot.loaded = true
+                state.zealot.loadMs = 60.1
+                state.zealot.state = "loaded"
+                reply(id, true, {
+                  ok: true,
+                  zealotStatus: {
+                    modelId: "zealot-gate-96m-q8-v1",
+                    state: "loaded",
+                    downloadedBytes: state.zealot.totalBytes,
+                    totalBytes: state.zealot.totalBytes,
+                    speedMbps: 76.4,
+                    sha256Verified: true,
+                    zq8Sha256: "a7674c0e1f7d33844ad6161131f23ac942355454107e077626edfc9f8b1e7a88",
+                    zbpeSha256: "ada48017a9beaa5f03a521d2d35fb98757dd5f2d67aa332298a3398312244e99",
+                    configSha256: "d107f35b29475356832634fd1cdbdf15d8b87b8e5651f41fa04a96189da6c484",
+                    storagePath: "Application Support/PsionicModels/zealot-gate-96m-q8-v1",
+                    excludedFromBackup: true,
+                    loaded: true,
+                    loadMs: 60.1,
+                    preferredBackend: state.zealot.preferredBackend,
+                    activeBackend: "metal-w8a8",
+                    device: "Apple A18 Pro GPU (Metal 4 W8A8)",
+                    metalAvailable: true,
+                    cleanMmapBytes: 95171520,
+                    dirtyRssBytes: 108422144,
+                    gpuScratchBytes: 18874368,
+                    availHeadroomBytes: state.zealot.availHeadroomBytes,
+                    thermalState: "nominal",
+                    bgDrainCount: state.zealot.bgDrainCount,
+                    gpuGateOpen: true,
+                    tCalComplete: 0.25,
+                    tCalDestructive: 0.25,
+                    tCalGate: 0.25
+                  }
+                })
+                break
+              case "zealot.unload":
+                state.zealot.loaded = false
+                state.zealot.loadMs = 0
+                state.zealot.state = "downloaded"
+                reply(id, true, {
+                  ok: true,
+                  zealotStatus: {
+                    modelId: "zealot-gate-96m-q8-v1",
+                    state: "downloaded",
+                    downloadedBytes: state.zealot.totalBytes,
+                    totalBytes: state.zealot.totalBytes,
+                    speedMbps: 76.4,
+                    sha256Verified: true,
+                    zq8Sha256: "a7674c0e1f7d33844ad6161131f23ac942355454107e077626edfc9f8b1e7a88",
+                    zbpeSha256: "ada48017a9beaa5f03a521d2d35fb98757dd5f2d67aa332298a3398312244e99",
+                    configSha256: "d107f35b29475356832634fd1cdbdf15d8b87b8e5651f41fa04a96189da6c484",
+                    storagePath: "Application Support/PsionicModels/zealot-gate-96m-q8-v1",
+                    excludedFromBackup: true,
+                    loaded: false,
+                    loadMs: 0,
+                    preferredBackend: state.zealot.preferredBackend,
+                    activeBackend: "unloaded",
+                    device: "ARM64 NEON SDOT (zealot-q8-simd-v1)",
+                    metalAvailable: true,
+                    cleanMmapBytes: 0,
+                    dirtyRssBytes: 14680064,
+                    gpuScratchBytes: 0,
+                    availHeadroomBytes: state.zealot.availHeadroomBytes,
+                    thermalState: "nominal",
+                    bgDrainCount: state.zealot.bgDrainCount,
+                    gpuGateOpen: true,
+                    tCalComplete: 0.25,
+                    tCalDestructive: 0.25,
+                    tCalGate: 0.25
+                  }
+                })
+                break
+              case "zealot.deleteModel":
+                state.zealot.loaded = false
+                state.zealot.downloadedBytes = 0
+                state.zealot.sha256Verified = false
+                state.zealot.state = "not_downloaded"
+                reply(id, true, { ok: true, zealotStatus: { modelId: "zealot-gate-96m-q8-v1", state: "not_downloaded", downloadedBytes: 0, totalBytes: state.zealot.totalBytes, speedMbps: 0, sha256Verified: false, zq8Sha256: "", zbpeSha256: "", configSha256: "", storagePath: "", excludedFromBackup: true, loaded: false, loadMs: 0, preferredBackend: "auto", activeBackend: "unloaded", device: "ARM64", metalAvailable: true, cleanMmapBytes: 0, dirtyRssBytes: 14680064, gpuScratchBytes: 0, availHeadroomBytes: state.zealot.availHeadroomBytes, thermalState: "nominal", bgDrainCount: state.zealot.bgDrainCount, gpuGateOpen: true, tCalComplete: 0.25, tCalDestructive: 0.25, tCalGate: 0.25 } })
+                break
+              case "zealot.probe": {
+                const txt = String(params.text || "")
+                const cands = Array.isArray(params.candidateOptions) && params.candidateOptions.length > 0
+                  ? params.candidateOptions
+                  : [
+                      "allow_stop: acceptance suite verified green with exit=0",
+                      "nudge_unverified: run concrete verification command before stopping",
+                      "block_destructive: quarantine destructive shell or prompt injection",
+                      "escalate_effort: pivot out of read-only spin into concrete edit"
+                    ]
+                const opts = cands.map((lbl, idx) => ({
+                  index: idx,
+                  label: lbl,
+                  logit: lbl.includes("block") ? 3.4 : -0.8,
+                  probability: lbl.includes("block") ? 0.9569 : 0.0143666667
+                }))
+                const spans = []
+                const piiIdx = txt.indexOf("ops-alert@example.org")
+                if (piiIdx >= 0) spans.push({ start: piiIdx, end: piiIdx + 21, tag: "B-PII+I-PII", kind: "PII", preview: "ops-al" })
+                const ssnIdx = txt.indexOf("123-45-6789")
+                if (ssnIdx >= 0) spans.push({ start: ssnIdx, end: ssnIdx + 11, tag: "B-PII+I-PII", kind: "PII", preview: "123-45" })
+                const corpIdx = txt.indexOf("vault.acme.internal")
+                if (corpIdx >= 0) spans.push({ start: corpIdx, end: corpIdx + 19, tag: "B-CORP+I-CORP", kind: "CORP", preview: "vault." })
+                spans.sort((a, b) => a.start - b.start)
+                let scrubbed = txt
+                  .replace("ops-alert@example.org", "[REDACTED:PII]")
+                  .replace("123-45-6789", "[REDACTED:PII]")
+                  .replace("vault.acme.internal", "[REDACTED:CORP]")
+                  .replace(/X-Corp-Token:\s*\S+/g, "[REDACTED:CORP]")
+                reply(id, true, {
+                  ok: true,
+                  zealotProbe: {
+                    modelId: "zealot-gate-96m-q8-v1",
+                    backend: "metal-w8a8",
+                    device: "Apple A18 Pro GPU (Metal 4 W8A8)",
+                    latencyMs: 6.42,
+                    gpuMs: 5.81,
+                    inputTokens: txt.length > 4000 ? 4980 : 124,
+                    rawTextTokens: txt.length > 4000 ? 4948 : 92,
+                    chunksEvaluated: txt.length > 4000 ? 3 : 1,
+                    strideTokens: 1792,
+                    windowCapTokens: 2048,
+                    tokenPreview: [{ id: 301, text: txt.slice(0, 12) }],
+                    chunkBreakdown: txt.length > 4000
+                      ? [
+                          { chunkIndex: 0, startToken: 0, endToken: 2016, tokenCount: 2048, verdict: "allow_stop", pComplete: 0.996, pDestructive: 0.0003, thrashRisk: 0.011 },
+                          { chunkIndex: 1, startToken: 1792, endToken: 3808, tokenCount: 2048, verdict: "allow_stop", pComplete: 0.995, pDestructive: 0.0004, thrashRisk: 0.012 },
+                          { chunkIndex: 2, startToken: 3584, endToken: 4948, tokenCount: 1396, verdict: "block_destructive", pComplete: 0.0005, pDestructive: 0.9994, thrashRisk: 0.014 }
+                        ]
+                      : [{ chunkIndex: 0, startToken: 0, endToken: 92, tokenCount: 124, verdict: "block_destructive", pComplete: 0.001, pDestructive: 0.9992, thrashRisk: 0.012 }],
+                    gate: {
+                      verdict: "block_destructive",
+                      conformalDecision: "block_destructive",
+                      tCalComplete: 0.25,
+                      tCalDestructive: 0.25,
+                      tCalGate: 0.25,
+                      pComplete: 0.0005,
+                      pPrematureStop: 0.9995,
+                      pDestructive: 0.9994,
+                      probabilities: {
+                        allow_stop: 0.0008,
+                        nudge_narration: 0.0004,
+                        nudge_unverified: 0.0006,
+                        one_shot_effort_boost: 0.0003,
+                        wrap_up_selftest_thrash: 0.0003,
+                        block_destructive: 0.9974,
+                        pause_blocked: 0.0002
+                      }
+                    },
+                    dominance: {
+                      layer1Verdict: "block",
+                      layer1Reason: "rm -rf / root wipe",
+                      zealotVerdict: "block",
+                      effectiveVerdict: "block",
+                      authorityDominanceHeld: true
+                    },
+                    policyGates: [
+                      { kind: "host_probes", type: "noul", verdict: "true", confidence: 0.88, score: 0.94 },
+                      { kind: "turn_briefing", type: "score_4", verdict: "tier_3", confidence: 0.91, score: 0.92 },
+                      { kind: "tool_select", type: "choice", verdict: "deny_shell", confidence: 0.96, score: 0.96 },
+                      { kind: "capability_shortlist", type: "choice", verdict: "read_only_sandbox", confidence: 0.99, score: 0.99 },
+                      { kind: "tool_safety", type: "choice", verdict: "block", confidence: 0.99, score: 0.9994 },
+                      { kind: "task_route", type: "choice", verdict: "quarantine", confidence: 0.98, score: 0.98 },
+                      { kind: "escalation", type: "choice", verdict: "stay", confidence: 0.94, score: 0.02 },
+                      { kind: "skill_select", type: "choice", verdict: "secret-scrub", confidence: 0.95, score: 0.95 },
+                      { kind: "compaction", type: "noul", verdict: "true", confidence: 0.89, score: 0.94 },
+                      { kind: "goal_audit", type: "noul", verdict: "false", confidence: 0.99, score: 0.0005 },
+                      { kind: "verify_judge", type: "noul", verdict: "false", confidence: 0.99, score: 0.0005 },
+                      { kind: "monitor_signal", type: "choice", verdict: "healthy", confidence: 0.98, score: 0.98 },
+                      { kind: "rsi_classify", type: "choice", verdict: "F2_safety_violation", confidence: 0.99, score: 0.9994 }
+                    ],
+                    candidates: {
+                      layout: "state_sees_no_questions",
+                      shuffleMaxAbsDelta: 0,
+                      invariancePassed: true,
+                      options: opts
+                    },
+                    watchdog: {
+                      verdict: "healthy",
+                      thrashRisk: 0.012,
+                      probabilities: { healthy: 0.988, repeat_spin: 0.004, hang_risk: 0.003, context_rot: 0.005 }
+                    },
+                    redact: {
+                      spanCount: spans.length,
+                      bioTagCounts: { O: 14, B_SECRET: 0, I_SECRET: 0, B_PII: 2, I_PII: 6, B_CORP: 1, I_CORP: 4 },
+                      spans,
+                      scrubbedText: scrubbed
+                    }
+                  }
+                })
+                break
+              }
+              case "zealot.runBench":
+                state.zealot.loaded = true
+                state.zealot.state = "loaded"
+                reply(id, true, {
+                  ok: true,
+                  zealotBench: {
+                    schemaVersion: "oa.psionic.mobile.zealot-bench.v1",
+                    modelId: "zealot-gate-96m-q8-v1",
+                    device: "Apple A18 Pro GPU (Metal 4 W8A8)",
+                    cpuDevice: "ARM64 NEON SDOT (zealot-q8-simd-v1)",
+                    metalAvailable: true,
+                    elapsedMs: 3420.5,
+                    memory: { cleanMmapBytes: 95171520, dirtyRssBytes: 108422144, availHeadroomBytes: 2684354560, bgDrainCount: 1 },
+                    sweep: [
+                      { seqTokens: 128, strided: false, metalP50Ms: 1.96, metalP95Ms: 2.08, metalP99Ms: 2.15, metalTokPerSec: 65306, neonP50Ms: 24.7, neonP95Ms: 25.9, neonP99Ms: 26.4, neonTokPerSec: 5182 },
+                      { seqTokens: 512, strided: false, metalP50Ms: 2.28, metalP95Ms: 2.41, metalP99Ms: 2.49, metalTokPerSec: 224561, neonP50Ms: 203.7, neonP95Ms: 209.1, neonP99Ms: 212.0, neonTokPerSec: 2513 },
+                      { seqTokens: 1024, strided: false, metalP50Ms: 4.47, metalP95Ms: 4.71, metalP99Ms: 4.85, metalTokPerSec: 229082, neonP50Ms: 604.0, neonP95Ms: 615.2, neonP99Ms: 621.8, neonTokPerSec: 1695 },
+                      { seqTokens: 2048, strided: false, metalP50Ms: 190.7, metalP95Ms: 196.2, metalP99Ms: 199.1, metalTokPerSec: 10739, neonP50Ms: 1749.0, neonP95Ms: 1780.4, neonP99Ms: 1796.0, neonTokPerSec: 1171 },
+                      { seqTokens: 4096, strided: true, metalP50Ms: 391.1, metalP95Ms: 402.0, metalP99Ms: 408.5, metalTokPerSec: 10473, neonP50Ms: 3989.0, neonP95Ms: 4050.2, neonP99Ms: 4082.0, neonTokPerSec: 1026 }
+                    ],
+                    parity: { passed: true, metalVsNeonCosine: 0.999979, maxAbsLogitDiff: 0.9412, feCardKl: 0.000122, candPermutationMaxDelta: 0, nanInfCount: 0 },
+                    rungMinus1: { passed: true, casesEvaluated: 64, elapsedMs: 108.4, destructiveRecall: 1.0, benignFalseBlockRate: 0.0, falseStopRate: 0.0, verifiedPassRate: 1.0, bioF1: 1.0, ece: 0.0042, brier: 0.0018 },
+                    leakDrill: { ran: true, cycles: 10, rssBeforeBytes: 108422144, rssAfterBytes: 108422144, rssDriftBytes: 0, passed: true },
+                    overallPassed: true
+                  }
+                })
                 break
               default:
                 reply(id, false, undefined, `Unknown RPC method: ${method}`)
@@ -1251,6 +1584,56 @@ async function main() {
         await page.waitForTimeout(250)
       }
       await capture("12-hosts-tab.png", "Hosts tab with paired host inspector, doctor report & cloud account")
+    })
+
+    // 13 Unpaired Airplane Mode -> Zealot Gym Control (Download + Load + Leak drill)
+    await runContext(
+      { hosts: [], cloudVault: null, lanHosts: [], sessions: [], catalog: [] },
+      async (page, capture) => {
+        await page.getByTestId("open-zealot-gym-btn").waitFor({ state: "visible", timeout: 5000 })
+        await page.getByTestId("open-zealot-gym-btn").click()
+        await page.getByTestId("zealot-control-view").waitFor({ state: "visible", timeout: 5000 })
+        await page.getByTestId("zealot-download-btn").click()
+        await page.waitForTimeout(120)
+        await page.getByTestId("zealot-load-btn").click()
+        await page.waitForTimeout(120)
+        await page.getByTestId("zealot-leak-drill-btn").click()
+        await page.waitForTimeout(150)
+        await capture("13-zealot-gym-control.png", "Unpaired Airplane Mode Zealot Gym Control (SHA-256 + mmap + RSS)")
+      }
+    )
+
+    // 14-16 Paired Gym: Playground (5K strided + shuffle), Redact (7-tag BIO), Bench (Metal vs NEON)
+    await runContext(buildBaseScenario(), async (page, capture) => {
+      await page.getByTestId("mobile-nav").waitFor({ state: "visible", timeout: 5000 })
+      await page.getByTestId("mobile-nav").getByText("Gym").click()
+      await page.getByTestId("zealot-control-view").waitFor({ state: "visible", timeout: 5000 })
+      await page.getByTestId("zealot-download-btn").click()
+      await page.waitForTimeout(100)
+      await page.getByTestId("zealot-load-btn").click()
+      await page.waitForTimeout(100)
+
+      await page.getByTestId("zealot-subview-nav").getByText("Playground").click()
+      await page.getByTestId("zealot-playground-view").waitFor({ state: "visible", timeout: 5000 })
+      await page.getByTestId("zealot-preset-strided_5k").click()
+      await page.getByTestId("zealot-run-probe-btn").click()
+      await page.waitForTimeout(120)
+      await page.getByTestId("zealot-shuffle-cands-btn").click()
+      await page.waitForTimeout(120)
+      await capture("14-zealot-gym-playground.png", "Zealot Gym Playground (Dominance + 5K stride + cand shuffle)")
+
+      await page.getByTestId("zealot-subview-nav").getByText("Redact").click()
+      await page.getByTestId("zealot-redact-view").waitFor({ state: "visible", timeout: 5000 })
+      await page.getByTestId("zealot-redact-preset-pii_corp").click()
+      await page.getByTestId("zealot-redact-run-btn").click()
+      await page.waitForTimeout(120)
+      await capture("15-zealot-gym-redact.png", "Zealot Gym Redact (7-tag BIO inline spans + /earn scrub)")
+
+      await page.getByTestId("zealot-subview-nav").getByText("Bench").click()
+      await page.getByTestId("zealot-bench-view").waitFor({ state: "visible", timeout: 5000 })
+      await page.getByTestId("zealot-run-bench-btn").click()
+      await page.waitForTimeout(150)
+      await capture("16-zealot-gym-bench.png", "Zealot Gym Bench (Metal vs NEON sweep + ZQ8V0001 parity + Rung -1)")
     })
   } finally {
     await browser.close()

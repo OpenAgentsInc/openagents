@@ -138,6 +138,7 @@ class MobileBridgeHost(
     private var activePreviewRef: WeakReference<PreviewSheet>? = null
     private var audioDuplexHost: AudioDuplexHost = AudioDuplexHost(null)
     private var turnProgressNotifier: TurnProgressNotifier = TurnProgressNotifier(null)
+    val zealotGym: ZealotGymHost = ZealotGymHost(null)
 
     init {
         serverLink.onSseFrame = { frame ->
@@ -149,6 +150,9 @@ class MobileBridgeHost(
         audioDuplexHost.onVoiceEvent = { ev ->
             emitWindowEvent("__psionicMobileVoiceEvent", ev)
         }
+        zealotGym.onProgress = { ev ->
+            emitWindowEvent("__psionicMobileZealotProgress", ev)
+        }
     }
 
     fun attach(activity: FragmentActivity, webView: WebView) {
@@ -158,6 +162,7 @@ class MobileBridgeHost(
             host.onVoiceEvent = { ev -> emitWindowEvent("__psionicMobileVoiceEvent", ev) }
         }
         this.turnProgressNotifier = TurnProgressNotifier(activity.applicationContext)
+        this.zealotGym.updateContext(activity.applicationContext)
     }
 
     fun detach() {
@@ -1014,6 +1019,69 @@ class MobileBridgeHost(
                     )
                 }
             }
+
+            "zealot.getStatus" -> {
+                val pref = params.optString("preferredBackend", "").takeIf { it.isNotEmpty() }
+                val status = zealotGym.getStatus(pref)
+                sendReply(
+                    id = callId,
+                    ok = true,
+                    result = JSONObject().put("ok", true).put("zealotStatus", status),
+                    error = null
+                )
+            }
+
+            "zealot.download" -> {
+                val seedPath = params.optString("seedLocalPath", "").takeIf { it.isNotEmpty() }
+                val baseUrl = params.optString("baseUrlOverride", "").takeIf { it.isNotEmpty() }
+                launchBridgeTask(callId) {
+                    val status = zealotGym.downloadBundle(seedPath, baseUrl)
+                    JSONObject().put("ok", true).put("zealotStatus", status)
+                }
+            }
+
+            "zealot.load" -> {
+                val pref = params.optString("preferredBackend", "").takeIf { it.isNotEmpty() }
+                val seedPath = params.optString("seedLocalPath", "").takeIf { it.isNotEmpty() }
+                launchBridgeTask(callId) {
+                    val status = zealotGym.load(pref, seedPath)
+                    JSONObject().put("ok", true).put("zealotStatus", status)
+                }
+            }
+
+            "zealot.unload" -> {
+                launchBridgeTask(callId) {
+                    val status = zealotGym.unload()
+                    JSONObject().put("ok", true).put("zealotStatus", status)
+                }
+            }
+
+            "zealot.deleteModel" -> {
+                launchBridgeTask(callId) {
+                    val status = zealotGym.deleteModel()
+                    JSONObject().put("ok", true).put("zealotStatus", status)
+                }
+            }
+
+            "zealot.probe" -> {
+                launchBridgeTask(callId) {
+                    val probe = zealotGym.probe(params)
+                    JSONObject().put("ok", true).put("zealotProbe", probe)
+                }
+            }
+
+            "zealot.runBench" -> {
+                val runLeak = params.optBoolean("runLeakDrill", false)
+                val leakOnly = params.optBoolean("leakDrillOnly", false)
+                launchBridgeTask(callId) {
+                    val (bench, status) = zealotGym.runBench(runLeak, leakOnly)
+                    JSONObject()
+                        .put("ok", true)
+                        .put("zealotBench", bench)
+                        .put("zealotStatus", status)
+                }
+            }
+
             else -> {
                 sendReply(id = callId, ok = false, result = null, error = "Unhandled RPC method: $method")
             }

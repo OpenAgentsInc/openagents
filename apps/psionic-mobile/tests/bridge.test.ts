@@ -20,8 +20,8 @@ import {
 } from "../src/outboxAndBatcher.ts"
 
 describe("psionic-mobile Phase 1 bridge, outbox & batcher", () => {
-  it("provides a deterministic init snapshot, exposes all 31 bridge RPCs, and increments ping sequence", async () => {
-    expect(PSIONIC_MOBILE_RPC_METHODS.length).toBe(31)
+  it("provides a deterministic init snapshot, exposes all 38 bridge RPCs, and increments ping sequence", async () => {
+    expect(PSIONIC_MOBILE_RPC_METHODS.length).toBe(38)
     expect(PSIONIC_MOBILE_RPC_METHODS).toEqual(
       expect.arrayContaining([
         "boot.getInitSnapshot",
@@ -41,7 +41,14 @@ describe("psionic-mobile Phase 1 bridge, outbox & batcher", () => {
         "voice.stopDuplex",
         "liveActivity.update",
         "device.openExternalUrl",
-        "device.shareFile"
+        "device.shareFile",
+        "zealot.getStatus",
+        "zealot.download",
+        "zealot.load",
+        "zealot.unload",
+        "zealot.deleteModel",
+        "zealot.probe",
+        "zealot.runBench"
       ])
     )
     const snap = readMobileInitSnapshot()

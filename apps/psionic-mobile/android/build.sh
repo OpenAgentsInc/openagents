@@ -17,12 +17,16 @@ if [ -n "${ANDROID_HOME:-}" ]; then
   echo "sdk.dir=${escaped_sdk}" > "$android_dir/local.properties"
 fi
 
-echo "==> [1/4] Generating #authority Coax C11 library (app/src/main/cpp/Generated/psionic_mobile_core.{c,h})..."
+echo "==> [1/4] Generating #authority Coax C11 libraries (app/src/main/cpp/Generated/)..."
 mkdir -p "$android_dir/app/src/main/cpp/Generated"
 "$coax_bin" c "$repo_dir/runtime/local/mobile/psionic-mobile-core.coax" \
   --release --library \
   --header "$android_dir/app/src/main/cpp/Generated/psionic_mobile_core.h" \
   > "$android_dir/app/src/main/cpp/Generated/psionic_mobile_core.c"
+"$coax_bin" c "$repo_dir/runtime/local/mobile/zealot-gym-bundle.coax" \
+  --release --library \
+  --header "$android_dir/app/src/main/cpp/Generated/zealot_gym_bundle.h" \
+  > "$android_dir/app/src/main/cpp/Generated/zealot_gym_bundle.c"
 
 echo "==> [2/4] Building @openagentsinc/psionic-mobile Darklit WebUI bundle..."
 PSIONIC_EMBEDDED_GENERATION="${PSIONIC_EMBEDDED_GENERATION:-1}" pnpm --dir "$app_dir" build

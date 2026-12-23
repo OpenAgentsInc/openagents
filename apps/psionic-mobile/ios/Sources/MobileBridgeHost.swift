@@ -19,6 +19,7 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
     private var activeMediaPicker: MediaPickerCoordinator?
     let audioDuplex = AudioDuplexHost()
     let liveActivity = LiveActivityCoordinator()
+    let zealotGym = ZealotGymHost()
     private(set) var markedInteractive = false
     var pendingPairUri: String?
     var pendingSessionUri: String?
@@ -66,6 +67,37 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
                 self?.emitWindowEvent(fnName: "__psionicMobileVoiceEvent", payload: ev)
             }
         }
+        zealotGym.onProgress = { [weak self] ev in
+            Task { @MainActor in
+                self?.emitWindowEvent(fnName: "__psionicMobileZealotProgress", payload: ev)
+            }
+        }
+        #if targetEnvironment(simulator)
+        if let cmdFile = ProcessInfo.processInfo.environment["PSIONIC_SIM_CMD_FILE"],
+           !cmdFile.isEmpty
+        {
+            let center = CFNotificationCenterGetDarwinNotifyCenter()
+            let observer = Unmanaged.passUnretained(self).toOpaque()
+            CFNotificationCenterAddObserver(
+                center,
+                observer,
+                { _, obs, _, _, _ in
+                    guard let obs else { return }
+                    let host = Unmanaged<MobileBridgeHost>.fromOpaque(obs).takeUnretainedValue()
+                    Task { @MainActor in
+                        if let path = ProcessInfo.processInfo.environment["PSIONIC_SIM_CMD_FILE"],
+                           let raw = try? String(contentsOfFile: path, encoding: .utf8)
+                        {
+                            host.forwardIncomingDeepLink(raw)
+                        }
+                    }
+                },
+                "com.openagents.psioniccode.sim.cmd" as CFString,
+                nil,
+                .deliverImmediately
+            )
+        }
+        #endif
     }
 
     func forwardIncomingDeepLink(_ urlString: String) {
@@ -86,8 +118,39 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
             emitWindowEvent(fnName: "__psionicMobileOpenSessionUri", payload: ["uri": trimmed])
             return
         }
+        if lower.hasPrefix("psioniccode://gym") || lower.hasPrefix("openagents://gym") {
+            emitWindowEvent(fnName: "__psionicMobileOpenPairUri", payload: ["uri": trimmed])
+            return
+        }
         pendingPairUri = trimmed
         emitWindowEvent(fnName: "__psionicMobileOpenPairUri", payload: ["uri": trimmed])
+    }
+
+    private func recordSimZealotReceipt(method: String, payload: [String: Any]) {
+        #if targetEnvironment(simulator)
+        guard let outPath = ProcessInfo.processInfo.environment["PSIONIC_SIM_RECEIPT_JSONL"],
+              !outPath.isEmpty
+        else { return }
+        let entry: [String: Any] = [
+            "ts": ISO8601DateFormatter().string(from: Date()),
+            "method": method,
+            "payload": payload
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: entry, options: []),
+              var line = String(data: data, encoding: .utf8)
+        else { return }
+        line.append("\n")
+        let url = URL(fileURLWithPath: outPath)
+        if FileManager.default.fileExists(atPath: outPath),
+           let fh = try? FileHandle(forWritingTo: url)
+        {
+            _ = try? fh.seekToEnd()
+            try? fh.write(contentsOf: Data(line.utf8))
+            try? fh.close()
+        } else {
+            try? Data(line.utf8).write(to: url, options: .atomic)
+        }
+        #endif
     }
 
     nonisolated func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
@@ -748,6 +811,90 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
                 }
             }
             presenter.present(activityVC, animated: true)
+
+        case "zealot.getStatus":
+            let pref = params["preferredBackend"] as? String
+            let status = zealotGym.getStatus(preferredBackend: pref)
+            recordSimZealotReceipt(method: "zealot.getStatus", payload: status)
+            sendReply(id: callId, ok: true, result: ["ok": true, "zealotStatus": status], error: nil)
+
+        case "zealot.download":
+            let seedPath = params["seedLocalPath"] as? String
+            let baseUrl = params["baseUrlOverride"] as? String
+            Task { @MainActor in
+                do {
+                    let status = try await self.zealotGym.downloadBundle(
+                        seedLocalPath: seedPath,
+                        baseUrlOverride: baseUrl
+                    )
+                    self.recordSimZealotReceipt(method: "zealot.download", payload: status)
+                    self.sendReply(id: callId, ok: true, result: ["ok": true, "zealotStatus": status], error: nil)
+                } catch {
+                    self.sendReply(id: callId, ok: false, result: nil, error: error.localizedDescription)
+                }
+            }
+
+        case "zealot.load":
+            let pref = params["preferredBackend"] as? String
+            let seedPath = params["seedLocalPath"] as? String
+            Task { @MainActor in
+                do {
+                    let status = try await self.zealotGym.load(
+                        preferredBackend: pref,
+                        seedLocalPath: seedPath
+                    )
+                    self.recordSimZealotReceipt(method: "zealot.load", payload: status)
+                    self.sendReply(id: callId, ok: true, result: ["ok": true, "zealotStatus": status], error: nil)
+                } catch {
+                    self.sendReply(id: callId, ok: false, result: nil, error: error.localizedDescription)
+                }
+            }
+
+        case "zealot.unload":
+            Task { @MainActor in
+                let status = await self.zealotGym.unload()
+                self.recordSimZealotReceipt(method: "zealot.unload", payload: status)
+                self.sendReply(id: callId, ok: true, result: ["ok": true, "zealotStatus": status], error: nil)
+            }
+
+        case "zealot.deleteModel":
+            Task { @MainActor in
+                let status = await self.zealotGym.deleteModel()
+                self.recordSimZealotReceipt(method: "zealot.deleteModel", payload: status)
+                self.sendReply(id: callId, ok: true, result: ["ok": true, "zealotStatus": status], error: nil)
+            }
+
+        case "zealot.probe":
+            Task { @MainActor in
+                do {
+                    let probe = try await self.zealotGym.probe(params: params)
+                    self.recordSimZealotReceipt(method: "zealot.probe", payload: probe)
+                    self.sendReply(id: callId, ok: true, result: ["ok": true, "zealotProbe": probe], error: nil)
+                } catch {
+                    self.sendReply(id: callId, ok: false, result: nil, error: error.localizedDescription)
+                }
+            }
+
+        case "zealot.runBench":
+            let runLeak = (params["runLeakDrill"] as? Bool) ?? false
+            let leakOnly = (params["leakDrillOnly"] as? Bool) ?? false
+            Task { @MainActor in
+                do {
+                    let res = try await self.zealotGym.runBench(
+                        runLeakDrill: runLeak,
+                        leakDrillOnly: leakOnly
+                    )
+                    self.recordSimZealotReceipt(method: "zealot.runBench", payload: res.bench)
+                    self.sendReply(
+                        id: callId,
+                        ok: true,
+                        result: ["ok": true, "zealotBench": res.bench, "zealotStatus": res.status],
+                        error: nil
+                    )
+                } catch {
+                    self.sendReply(id: callId, ok: false, result: nil, error: error.localizedDescription)
+                }
+            }
 
         default:
             sendReply(id: callId, ok: false, result: nil, error: "Unhandled RPC method: \(method)")

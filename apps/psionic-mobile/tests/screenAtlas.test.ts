@@ -11,8 +11,9 @@ import {
 } from "../src/screenAtlas.ts"
 
 describe("PsionicMobileScreenAtlas (`/?atlas=1` & `/?preset=<id>`)", () => {
-  it("renders all 24 major mobile screens and states cleanly via PsionicMobileApp presetModel", async () => {
-    expect(MOBILE_SCREEN_PRESETS.length).toBe(24)
+  it("renders all 28 major mobile screens and states cleanly via PsionicMobileApp presetModel", async () => {
+    expect(MOBILE_SCREEN_PRESETS.length).toBe(28)
+    expect(findMobileScreenPreset("zealot-gym")?.id).toBe("zealot-gym-control")
 
     for (const preset of MOBILE_SCREEN_PRESETS) {
       expect(findMobileScreenPreset(preset.id)?.title).toBe(preset.title)
@@ -41,6 +42,10 @@ describe("PsionicMobileScreenAtlas (`/?atlas=1` & `/?preset=<id>`)", () => {
         yield* play.expect(Locator.testId("atlas-card-thread-streaming")).toExist()
         yield* play.expect(Locator.testId("atlas-card-sheet-diff-drawer")).toExist()
         yield* play.expect(Locator.testId("atlas-card-hosts-doctor")).toExist()
+        yield* play.expect(Locator.testId("atlas-card-zealot-gym-control")).toExist()
+        yield* play.expect(Locator.testId("atlas-card-zealot-gym-playground")).toExist()
+        yield* play.expect(Locator.testId("atlas-card-zealot-gym-redact")).toExist()
+        yield* play.expect(Locator.testId("atlas-card-zealot-gym-bench")).toExist()
 
         // Filter to Pairing group -> 4 pairing cards remain, inbox card absent
         yield* play.click(Locator.testId("atlas-group-pairing"))

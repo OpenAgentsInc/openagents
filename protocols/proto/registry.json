@@ -3083,7 +3083,8 @@
         "apps/psionic-mobile/tests/android-bridge.test.ts",
         "apps/psionic-mobile/ios/Tests/PsionicMobileCoreTests.swift",
         "apps/psionic-mobile/android/app/src/test/java/com/openagents/psioniccode/PsionicMobileAndroidTest.kt",
-        "runtime/local/mobile/psionic-mobile-core.coax"
+        "runtime/local/mobile/psionic-mobile-core.coax",
+        "runtime/local/mobile/zealot-gym-policy.coax"
       ],
       "note": "Closed WebView <-> Native Host RPC allowlist and boot init snapshot for Psionic Code Mobile."
     },
@@ -3149,6 +3150,31 @@
         "evals/zealot-gate/gym/server.test.ts"
       ],
       "note": "Local Zealot Gym Rung -1 destructive recall, false-block rate, and span redaction drill receipt."
+    },
+    {
+      "id": "oa.psionic.mobile.zealot-bench.v1",
+      "kind": "profile",
+      "owner": "coder",
+      "schema": "protocols/proto/mobile/zealot-bench-receipt-v1.json",
+      "codec": "runtime/local/mobile/zealot-gym-policy.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/local/mobile/zealot-gym-policy.coax --library",
+      "step": "new",
+      "keys": [
+        "packages/shared/src/mobile-bridge.ts"
+      ],
+      "files": [
+        "runtime/local/mobile/zealot-gym-policy.coax",
+        "packages/shared/src/mobile-bridge.ts",
+        "apps/psionic-mobile/native-zealot/pmc_zealot.c",
+        "apps/psionic-mobile/src/zealotBrowserFallback.ts"
+      ],
+      "tests": [
+        "runtime/local/mobile/zealot-gym-policy.coax",
+        "apps/psionic-mobile/tests/zealotGym.test.ts",
+        "apps/psionic-mobile/ios/Tests/PsionicMobileCoreTests.swift",
+        "apps/psionic-mobile/android/app/src/test/java/com/openagents/psioniccode/PsionicMobileAndroidTest.kt"
+      ],
+      "note": "On-device Zealot Gym benchmark, ZQ8V0001 Metal/NEON parity, 64-case Rung -1, and 10x mmap leak drill receipt (#15059)."
     }
   ]
 }

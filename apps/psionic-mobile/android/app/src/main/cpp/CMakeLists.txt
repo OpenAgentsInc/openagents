@@ -2,9 +2,11 @@ cmake_minimum_required(VERSION 3.22.1)
 project(psionic_mobile_core LANGUAGES C)
 
 set(GENERATED_COAX_C "${CMAKE_CURRENT_SOURCE_DIR}/Generated/psionic_mobile_core.c")
+set(GENERATED_ZEALOT_C "${CMAKE_CURRENT_SOURCE_DIR}/Generated/zealot_gym_bundle.c")
 set(NATIVE_ZSTD_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../native-zstd")
-if(NOT EXISTS "${GENERATED_COAX_C}")
-    message(FATAL_ERROR "Missing ${GENERATED_COAX_C}. Run apps/psionic-mobile/android/build.sh to generate #authority Coax C11 sources.")
+set(NATIVE_ZEALOT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../native-zealot")
+if(NOT EXISTS "${GENERATED_COAX_C}" OR NOT EXISTS "${GENERATED_ZEALOT_C}")
+    message(FATAL_ERROR "Missing ${GENERATED_COAX_C} or ${GENERATED_ZEALOT_C}. Run apps/psionic-mobile/android/build.sh to generate #authority Coax C11 sources.")
 endif()
 
 add_library(
@@ -12,8 +14,30 @@ add_library(
     SHARED
     pmc-jni.c
     "${NATIVE_ZSTD_DIR}/pmc_zstd.c"
+    "${NATIVE_ZEALOT_DIR}/pmc_zealot.c"
     "${GENERATED_COAX_C}"
+    "${GENERATED_ZEALOT_C}"
 )
+
+set_source_files_properties(
+    "${GENERATED_COAX_C}"
+    PROPERTIES
+    COMPILE_OPTIONS "-Wno-unused-function;-Wno-unused-variable;-Wno-unknown-attributes;-ffp-contract=off;-fno-fast-math"
+)
+
+set_source_files_properties(
+    "${GENERATED_ZEALOT_C}"
+    PROPERTIES
+    COMPILE_OPTIONS "-Wno-unused-function;-Wno-unused-variable;-Wno-unknown-attributes;-ffp-contract=off;-fno-fast-math;-Wframe-larger-than=524288"
+)
+
+if(ANDROID_ABI STREQUAL "arm64-v8a")
+    set_source_files_properties(
+        "${NATIVE_ZEALOT_DIR}/pmc_zealot.c"
+        PROPERTIES
+        COMPILE_OPTIONS "-march=armv8.2-a+dotprod"
+    )
+endif()
 
 set_target_properties(
     psionic_mobile_core
@@ -27,6 +51,7 @@ target_include_directories(
     PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/Generated"
     "${NATIVE_ZSTD_DIR}"
+    "${NATIVE_ZEALOT_DIR}"
 )
 
 # Enforce <= 256 KiB stack frames (#13747) and Android 15+ 16 KB page alignment.
@@ -47,5 +72,7 @@ target_link_options(
 
 find_library(log-lib log)
 if(log-lib)
-    target_link_libraries(psionic_mobile_core PRIVATE "${log-lib}")
+    target_link_libraries(psionic_mobile_core PRIVATE "${log-lib}" m)
+else()
+    target_link_libraries(psionic_mobile_core PRIVATE m)
 endif()

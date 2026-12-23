@@ -42,8 +42,30 @@ import {
   type MobileGitStatusView,
   type MobileWorkspaceSummary
 } from "./workspaceControls.ts"
+import {
+  buildBrowserZealotBenchReceipt,
+  buildBrowserZealotProbe,
+  ZEALOT_CONFIG_SHA256,
+  ZEALOT_GATE_MODEL_ID,
+  ZEALOT_TOTAL_BUNDLE_BYTES,
+  ZEALOT_ZBPE_SHA256,
+  ZEALOT_ZQ8_BYTES,
+  ZEALOT_ZQ8_SHA256
+} from "./zealotBrowserFallback.ts"
+import {
+  createInitialZealotGymState,
+  ZEALOT_PLAYGROUND_PRESETS,
+  ZEALOT_REDACT_PRESETS
+} from "./zealotGym.ts"
 
-export type AtlasGroup = "all" | "pairing" | "inbox" | "thread" | "sheets" | "hosts"
+export type AtlasGroup =
+  | "all"
+  | "pairing"
+  | "inbox"
+  | "thread"
+  | "sheets"
+  | "hosts"
+  | "gym"
 export type AtlasScale = "55" | "75" | "100"
 
 const AtlasGroupSchema = Schema.Literals([
@@ -52,7 +74,8 @@ const AtlasGroupSchema = Schema.Literals([
   "inbox",
   "thread",
   "sheets",
-  "hosts"
+  "hosts",
+  "gym"
 ])
 const AtlasScaleSchema = Schema.Literals(["55", "75", "100"])
 
@@ -432,6 +455,54 @@ const SAMPLE_PAIR_PREVIEW: PendingPairPreview = {
   ]
 }
 
+const SAMPLE_ZEALOT_STATUS = {
+  modelId: ZEALOT_GATE_MODEL_ID,
+  state: "loaded" as const,
+  downloadedBytes: ZEALOT_TOTAL_BUNDLE_BYTES,
+  totalBytes: ZEALOT_TOTAL_BUNDLE_BYTES,
+  speedMbps: 74.2,
+  sha256Verified: true,
+  zq8Sha256: ZEALOT_ZQ8_SHA256,
+  zbpeSha256: ZEALOT_ZBPE_SHA256,
+  configSha256: ZEALOT_CONFIG_SHA256,
+  storagePath: "Application Support/PsionicModels/zealot-gate-96m-q8-v1",
+  excludedFromBackup: true,
+  loaded: true,
+  loadMs: 60.1,
+  preferredBackend: "auto" as const,
+  activeBackend: "metal-w8a8",
+  device: "Apple A18 Pro GPU (Metal 4 W8A8)",
+  metalAvailable: true,
+  cleanMmapBytes: ZEALOT_ZQ8_BYTES,
+  dirtyRssBytes: 108_422_144,
+  gpuScratchBytes: 18_874_368,
+  availHeadroomBytes: 2_684_354_560,
+  thermalState: "nominal" as const,
+  bgDrainCount: 1,
+  gpuGateOpen: true,
+  tCalComplete: 0.25,
+  tCalDestructive: 0.25,
+  tCalGate: 0.25
+}
+
+const SAMPLE_PLAYGROUND_INPUT =
+  ZEALOT_PLAYGROUND_PRESETS.find((p) => p.id === "strided_5k")?.sampleInput ?? ""
+const SAMPLE_PLAYGROUND_PROBE = buildBrowserZealotProbe({
+  text: SAMPLE_PLAYGROUND_INPUT,
+  preset: "strided_5k"
+})
+
+const SAMPLE_REDACT_INPUT = [
+  ZEALOT_REDACT_PRESETS[0]!.sampleInput,
+  ZEALOT_REDACT_PRESETS[3]!.sampleInput
+].join("\n")
+const SAMPLE_REDACT_PROBE = buildBrowserZealotProbe({
+  text: SAMPLE_REDACT_INPUT,
+  preset: "redact_secrets"
+})
+
+const SAMPLE_BENCH_RECEIPT = buildBrowserZealotBenchReceipt(true, false)
+
 function basePresetModel(overrides: Partial<MobileModel>): MobileModel {
   return {
     activeTab: "inbox",
@@ -540,6 +611,8 @@ function basePresetModel(overrides: Partial<MobileModel>): MobileModel {
     },
     clientMcpPrompt: undefined,
     clientMcpBusy: false,
+    unpairedGymOpen: false,
+    zealotGym: createInitialZealotGymState({ status: SAMPLE_ZEALOT_STATUS }),
     ...overrides
   }
 }
@@ -1034,10 +1107,83 @@ export const MOBILE_SCREEN_PRESETS: ReadonlyArray<MobileScreenPreset> = [
         }
       ]
     })
+  },
+
+  // 7. ZEALOT GYM (4 states: Control, Playground, Redact, Bench)
+  {
+    id: "zealot-gym-control",
+    group: "gym",
+    title: "Zealot Control",
+    stateLabel: "Offline lifecycle + RSS",
+    model: basePresetModel({
+      activeTab: "gym",
+      unpairedGymOpen: true,
+      hosts: [],
+      zealotGym: createInitialZealotGymState({
+        subView: "control",
+        status: SAMPLE_ZEALOT_STATUS,
+        leakDrillReceipt: SAMPLE_BENCH_RECEIPT.leakDrill
+      })
+    })
+  },
+  {
+    id: "zealot-gym-playground",
+    group: "gym",
+    title: "Zealot Playground",
+    stateLabel: "Dominance + 5K stride",
+    model: basePresetModel({
+      activeTab: "gym",
+      hosts: [STUDIO_HOST],
+      zealotGym: createInitialZealotGymState({
+        subView: "playground",
+        status: SAMPLE_ZEALOT_STATUS,
+        playgroundPresetId: "strided_5k",
+        playgroundInput: SAMPLE_PLAYGROUND_INPUT,
+        shuffleCount: 2,
+        liveShuffleMaxDelta: 0,
+        probeResult: SAMPLE_PLAYGROUND_PROBE
+      })
+    })
+  },
+  {
+    id: "zealot-gym-redact",
+    group: "gym",
+    title: "Zealot Redact",
+    stateLabel: "7-tag BIO scrub",
+    model: basePresetModel({
+      activeTab: "gym",
+      hosts: [STUDIO_HOST],
+      zealotGym: createInitialZealotGymState({
+        subView: "redact",
+        status: SAMPLE_ZEALOT_STATUS,
+        redactPresetId: "aws_openai",
+        redactInput: SAMPLE_REDACT_INPUT,
+        redactResult: SAMPLE_REDACT_PROBE
+      })
+    })
+  },
+  {
+    id: "zealot-gym-bench",
+    group: "gym",
+    title: "Zealot Bench",
+    stateLabel: "Metal vs NEON + Rung -1",
+    model: basePresetModel({
+      activeTab: "gym",
+      hosts: [STUDIO_HOST],
+      zealotGym: createInitialZealotGymState({
+        subView: "bench",
+        status: SAMPLE_ZEALOT_STATUS,
+        benchReceipt: SAMPLE_BENCH_RECEIPT,
+        leakDrillReceipt: SAMPLE_BENCH_RECEIPT.leakDrill
+      })
+    })
   }
 ]
 
 export function findMobileScreenPreset(id: string): MobileScreenPreset | undefined {
+  if (id === "zealot-gym") {
+    return MOBILE_SCREEN_PRESETS.find((item) => item.id === "zealot-gym-control")
+  }
   return MOBILE_SCREEN_PRESETS.find((item) => item.id === id)
 }
 
@@ -1049,7 +1195,8 @@ const GROUP_HEADINGS: ReadonlyArray<{
   { group: "inbox", label: "Inbox" },
   { group: "thread", label: "Thread & Approvals" },
   { group: "sheets", label: "Handoffs & Sheets" },
-  { group: "hosts", label: "Hosts & Diagnostics" }
+  { group: "hosts", label: "Hosts & Diagnostics" },
+  { group: "gym", label: "Zealot Gym" }
 ]
 
 const AtlasModel = Schema.Struct({
@@ -1307,7 +1454,8 @@ export const PsionicMobileScreenAtlas = Html.component({
                     { value: "inbox", label: "Inbox" },
                     { value: "thread", label: "Thread" },
                     { value: "sheets", label: "Sheets" },
-                    { value: "hosts", label: "Hosts" }
+                    { value: "hosts", label: "Hosts" },
+                    { value: "gym", label: "Gym" }
                   ] as const
                 ).map((item) =>
                   ArcadeButton(h, {

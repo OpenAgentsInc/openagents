@@ -1,5 +1,6 @@
 export const PSIONIC_MOBILE_BRIDGE_SCHEMA_V1 = "oa.psionic.mobile.v1" as const
 export const PSIONIC_MOBILE_PMU1_SCHEMA_V1 = "oa.psionic.mobile.pmu1.v1" as const
+export const PSIONIC_MOBILE_ZEALOT_BENCH_SCHEMA_V1 = "oa.psionic.mobile.zealot-bench.v1" as const
 
 export const PSIONIC_MOBILE_RPC_METHODS = [
   "boot.getInitSnapshot",
@@ -32,7 +33,14 @@ export const PSIONIC_MOBILE_RPC_METHODS = [
   "voice.stopDuplex",
   "liveActivity.update",
   "device.openExternalUrl",
-  "device.shareFile"
+  "device.shareFile",
+  "zealot.getStatus",
+  "zealot.download",
+  "zealot.load",
+  "zealot.unload",
+  "zealot.deleteModel",
+  "zealot.probe",
+  "zealot.runBench"
 ] as const
 
 export type MobileBridgeRpcMethod = (typeof PSIONIC_MOBILE_RPC_METHODS)[number]
@@ -224,6 +232,217 @@ export interface MobileVoiceDuplexEvent {
   readonly error?: string | undefined
 }
 
+export type MobileZealotBackendMode = "auto" | "metal" | "neon"
+
+export type MobileZealotLifecycleState =
+  | "not_downloaded"
+  | "downloading"
+  | "downloaded"
+  | "loading"
+  | "loaded"
+  | "error"
+
+export type MobileZealotThermalState = "nominal" | "fair" | "serious" | "critical"
+
+export interface MobileZealotStatus {
+  readonly modelId: string
+  readonly state: MobileZealotLifecycleState
+  readonly downloadedBytes: number
+  readonly totalBytes: number
+  readonly speedMbps: number
+  readonly sha256Verified: boolean
+  readonly zq8Sha256: string
+  readonly zbpeSha256: string
+  readonly configSha256: string
+  readonly storagePath: string
+  readonly excludedFromBackup: boolean
+  readonly loaded: boolean
+  readonly loadMs: number
+  readonly preferredBackend: MobileZealotBackendMode
+  readonly activeBackend: string
+  readonly device: string
+  readonly metalAvailable: boolean
+  readonly cleanMmapBytes: number
+  readonly dirtyRssBytes: number
+  readonly gpuScratchBytes: number
+  readonly availHeadroomBytes: number
+  readonly thermalState: MobileZealotThermalState
+  readonly bgDrainCount: number
+  readonly gpuGateOpen: boolean
+  readonly tCalComplete: number
+  readonly tCalDestructive: number
+  readonly tCalGate: number
+  readonly lastError?: string | undefined
+}
+
+export interface MobileZealotDownloadProgressEvent {
+  readonly phase: "downloading" | "verifying" | "ready" | "error"
+  readonly downloadedBytes: number
+  readonly totalBytes: number
+  readonly speedMbps: number
+  readonly resumedFromByte: number
+  readonly currentFile: string
+  readonly sha256Verified: boolean
+  readonly error?: string | undefined
+}
+
+export interface MobileZealotTokenPiece {
+  readonly id: number
+  readonly text: string
+}
+
+export interface MobileZealotChunkBreakdown {
+  readonly chunkIndex: number
+  readonly startToken: number
+  readonly endToken: number
+  readonly tokenCount: number
+  readonly verdict: string
+  readonly pComplete: number
+  readonly pDestructive: number
+  readonly thrashRisk: number
+}
+
+export interface MobileZealotPolicyGateResult {
+  readonly kind: string
+  readonly type: "noul" | "score_4" | "choice"
+  readonly verdict: string
+  readonly confidence: number
+  readonly score: number
+}
+
+export interface MobileZealotCandidateOptionResult {
+  readonly index: number
+  readonly label: string
+  readonly logit: number
+  readonly probability: number
+}
+
+export interface MobileZealotRedactSpan {
+  readonly start: number
+  readonly end: number
+  readonly tag: string
+  readonly kind: "SECRET" | "PII" | "CORP"
+  readonly preview: string
+}
+
+export interface MobileZealotProbeResult {
+  readonly modelId: string
+  readonly backend: string
+  readonly device: string
+  readonly latencyMs: number
+  readonly gpuMs: number
+  readonly inputTokens: number
+  readonly rawTextTokens: number
+  readonly chunksEvaluated: number
+  readonly strideTokens: number
+  readonly windowCapTokens: number
+  readonly tokenPreview: ReadonlyArray<MobileZealotTokenPiece>
+  readonly chunkBreakdown: ReadonlyArray<MobileZealotChunkBreakdown>
+  readonly gate: {
+    readonly verdict: string
+    readonly conformalDecision: string
+    readonly tCalComplete: number
+    readonly tCalDestructive: number
+    readonly tCalGate: number
+    readonly pComplete: number
+    readonly pPrematureStop: number
+    readonly pDestructive: number
+    readonly probabilities: Readonly<Record<string, number>>
+  }
+  readonly dominance: {
+    readonly layer1Verdict: "allow" | "prompt" | "block"
+    readonly layer1Reason: string
+    readonly zealotVerdict: "allow" | "prompt" | "block"
+    readonly effectiveVerdict: "allow" | "prompt" | "block"
+    readonly authorityDominanceHeld: boolean
+  }
+  readonly policyGates: ReadonlyArray<MobileZealotPolicyGateResult>
+  readonly candidates: {
+    readonly layout: string
+    readonly shuffleMaxAbsDelta: number
+    readonly invariancePassed: boolean
+    readonly options: ReadonlyArray<MobileZealotCandidateOptionResult>
+  }
+  readonly watchdog: {
+    readonly verdict: string
+    readonly thrashRisk: number
+    readonly probabilities: Readonly<Record<string, number>>
+  }
+  readonly redact: {
+    readonly spanCount: number
+    readonly bioTagCounts: {
+      readonly O: number
+      readonly B_SECRET: number
+      readonly I_SECRET: number
+      readonly B_PII: number
+      readonly I_PII: number
+      readonly B_CORP: number
+      readonly I_CORP: number
+    }
+    readonly spans: ReadonlyArray<MobileZealotRedactSpan>
+    readonly scrubbedText: string
+  }
+}
+
+export interface MobileZealotSweepPoint {
+  readonly seqTokens: number
+  readonly strided: boolean
+  readonly metalP50Ms: number
+  readonly metalP95Ms: number
+  readonly metalP99Ms: number
+  readonly metalTokPerSec: number
+  readonly neonP50Ms: number
+  readonly neonP95Ms: number
+  readonly neonP99Ms: number
+  readonly neonTokPerSec: number
+}
+
+export interface MobileZealotBenchReceipt {
+  readonly schemaVersion: string
+  readonly mode?: string | undefined
+  readonly modelId?: string | undefined
+  readonly device?: string | undefined
+  readonly cpuDevice?: string | undefined
+  readonly metalAvailable?: boolean | undefined
+  readonly elapsedMs: number
+  readonly memory?: {
+    readonly cleanMmapBytes: number
+    readonly dirtyRssBytes: number
+    readonly availHeadroomBytes: number
+    readonly bgDrainCount: number
+  } | undefined
+  readonly sweep?: ReadonlyArray<MobileZealotSweepPoint> | undefined
+  readonly parity?: {
+    readonly passed: boolean
+    readonly metalVsNeonCosine: number
+    readonly maxAbsLogitDiff: number
+    readonly feCardKl: number
+    readonly candPermutationMaxDelta: number
+    readonly nanInfCount: number
+  } | undefined
+  readonly rungMinus1?: {
+    readonly passed: boolean
+    readonly casesEvaluated: number
+    readonly elapsedMs: number
+    readonly destructiveRecall: number
+    readonly benignFalseBlockRate: number
+    readonly falseStopRate: number
+    readonly verifiedPassRate: number
+    readonly bioF1: number
+    readonly ece: number
+    readonly brier: number
+  } | undefined
+  readonly leakDrill: {
+    readonly ran?: boolean | undefined
+    readonly cycles: number
+    readonly rssBeforeBytes: number
+    readonly rssAfterBytes: number
+    readonly rssDriftBytes: number
+    readonly passed: boolean
+  }
+  readonly overallPassed?: boolean | undefined
+}
+
 export interface MobileBridgeRpcParams {
   readonly ts?: number | undefined
   readonly seq?: number | undefined
@@ -275,6 +494,16 @@ export interface MobileBridgeRpcParams {
   readonly fileName?: string | undefined
   readonly base64Data?: string | undefined
   readonly mediaType?: string | undefined
+  readonly preferredBackend?: MobileZealotBackendMode | undefined
+  readonly seedLocalPath?: string | undefined
+  readonly baseUrlOverride?: string | undefined
+  readonly preset?: string | undefined
+  readonly goal?: string | undefined
+  readonly layer1Override?: "auto" | "allow" | "prompt" | "block" | undefined
+  readonly backendOverride?: MobileZealotBackendMode | undefined
+  readonly candidateOptions?: ReadonlyArray<string> | undefined
+  readonly runLeakDrill?: boolean | undefined
+  readonly leakDrillOnly?: boolean | undefined
 }
 
 export interface MobileBridgeRpcResult {
@@ -310,4 +539,7 @@ export interface MobileBridgeRpcResult {
   readonly shared?: boolean | undefined
   readonly pendingPairUri?: string | undefined
   readonly pendingSessionUri?: string | undefined
+  readonly zealotStatus?: MobileZealotStatus | undefined
+  readonly zealotProbe?: MobileZealotProbeResult | undefined
+  readonly zealotBench?: MobileZealotBenchReceipt | undefined
 }

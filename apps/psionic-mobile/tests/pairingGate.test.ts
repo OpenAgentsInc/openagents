@@ -158,6 +158,9 @@ describe("psionic-mobile pure Arcade 1-screen pairing gate", () => {
         yield* play.expect(Locator.testId("runtime-advanced")).toBeAbsent()
         yield* play.expect(Locator.testId("ping-coax-btn")).toBeAbsent()
         yield* play.expect(Locator.attr("data-variant", "solid")).toHaveText("Scan QR")
+        yield* play
+          .expect(Locator.testId("open-zealot-gym-btn"))
+          .toHaveAttribute("data-variant", "ghost")
       }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
     )
   })
@@ -195,11 +198,12 @@ describe("psionic-mobile pure Arcade 1-screen pairing gate", () => {
           yield* play.expect(Locator.testId("mobile-nav")).toBeAbsent()
           yield* play.expect(Locator.attr("data-variant", "solid")).toHaveText("Pair host")
 
-          // Redeem pair -> unlocks full Inbox / Thread / Hosts workspace on Inbox tab
+          // Redeem pair -> unlocks full Inbox / Thread / Hosts / Gym workspace on Inbox tab
           yield* play.click(Locator.testId("confirm-pair-btn"))
           yield* play.expect(Locator.testId("mobile-nav")).toHaveText(/Inbox/)
           yield* play.expect(Locator.testId("mobile-nav")).toHaveText(/Thread/)
           yield* play.expect(Locator.testId("mobile-nav")).toHaveText(/Hosts/)
+          yield* play.expect(Locator.testId("mobile-nav")).toHaveText(/Gym/)
           yield* play.expect(Locator.testId("inbox-pane")).toHaveText(/Live threads/)
 
           // Switch to Hosts and remove last paired host -> returns to 1-screen pairing gate

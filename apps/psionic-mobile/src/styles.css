@@ -2326,3 +2326,303 @@ html[data-atlas="true"] #app {
   border-radius: 6px;
   background: var(--oa-arcade-wash-subtle);
 }
+
+/* ── On-Device Zealot Gym (GH-15059) ── */
+
+.pm-zealot-pane {
+  gap: 14px;
+}
+
+.pm-zealot-subnav {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  overflow-x: auto;
+  max-width: 100%;
+}
+
+.pm-zealot-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.pm-zealot-title-cluster {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.pm-zealot-sha-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.pm-zealot-sha-text {
+  font-family: var(--font-sans);
+  font-size: var(--text-micro, 12px);
+  line-height: 16px;
+  color: var(--oa-ink-secondary);
+}
+
+.pm-zealot-mono-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border: 1px solid var(--oa-arcade-separator);
+  border-radius: 8px;
+  background: var(--oa-arcade-wash-subtle);
+  font-family: var(--font-mono);
+  font-size: var(--text-micro, 12px);
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  color: var(--oa-arcade-corner);
+}
+
+.pm-zealot-mono-meta {
+  font-family: var(--font-mono);
+  font-size: var(--text-micro, 12px);
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  color: var(--oa-ink-muted);
+}
+
+.pm-zealot-progress-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pm-zealot-progress-track {
+  width: 100%;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 9999px;
+  background: var(--oa-arcade-wash);
+  border: 1px solid var(--oa-arcade-separator);
+}
+
+.pm-zealot-progress-fill {
+  height: 100%;
+  border-radius: 9999px;
+  background: var(--oa-arcade-corner);
+  transition: width 120ms linear;
+}
+
+.pm-zealot-progress-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pm-zealot-chip-strip {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  overscroll-behavior-x: contain;
+}
+
+.pm-zealot-chip-strip > * {
+  flex-shrink: 0;
+}
+
+.pm-zealot-textarea {
+  width: 100%;
+  min-height: 84px;
+  padding: 10px 12px;
+  border: 1px solid var(--oa-arcade-separator);
+  border-radius: 8px;
+  outline: none;
+  resize: vertical;
+  background: var(--oa-arcade-wash);
+  color: var(--oa-ink-primary);
+  font-family: var(--font-sans);
+  font-size: var(--text-ui, 13px);
+  line-height: 18px;
+}
+
+.pm-zealot-textarea-mono {
+  font-family: var(--font-mono);
+  font-size: var(--text-micro, 12px);
+}
+
+.pm-zealot-textarea:focus {
+  border-color: var(--oa-arcade-corner);
+}
+
+.pm-zealot-dom-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.pm-zealot-dom-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--oa-arcade-separator);
+  border-radius: 8px;
+  background: var(--oa-arcade-wash-subtle);
+}
+
+.pm-zealot-dom-effective {
+  border-color: var(--oa-arcade-corner);
+}
+
+.pm-zealot-dom-label {
+  font-family: var(--font-sans);
+  font-size: var(--text-micro, 12px);
+  line-height: 16px;
+  color: var(--oa-ink-muted);
+}
+
+.pm-zealot-dom-val {
+  font-family: var(--font-mono);
+  font-size: var(--text-ui, 13px);
+  line-height: 18px;
+  color: var(--oa-arcade-white);
+}
+
+.pm-zealot-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pm-zealot-bar-row {
+  display: grid;
+  grid-template-columns: minmax(96px, 128px) minmax(0, 1fr) 48px;
+  align-items: center;
+  gap: 8px;
+}
+
+.pm-zealot-bar-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: var(--text-micro, 12px);
+  line-height: 16px;
+  color: var(--oa-ink-secondary);
+}
+
+.pm-zealot-bar-row-active .pm-zealot-bar-label {
+  color: var(--oa-arcade-white);
+}
+
+.pm-zealot-bar-track {
+  width: 100%;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 9999px;
+  background: var(--oa-arcade-wash);
+}
+
+.pm-zealot-bar-fill {
+  height: 100%;
+  border-radius: 9999px;
+  background: var(--oa-arcade-corner);
+}
+
+.pm-zealot-bar-val {
+  text-align: right;
+  font-family: var(--font-mono);
+  font-size: var(--text-micro, 12px);
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  color: var(--oa-ink-muted);
+}
+
+.pm-zealot-bio-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pm-zealot-bio-pre {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--oa-arcade-separator);
+  border-radius: 8px;
+  background: var(--oa-void);
+  font-family: var(--font-mono);
+  font-size: var(--text-micro, 12px);
+  line-height: 18px;
+  color: var(--oa-ink-primary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.pm-zealot-bio-mark {
+  display: inline;
+  padding: 1px 4px;
+  border-radius: 8px;
+  border: 1px solid var(--oa-arcade-separator);
+  background: var(--oa-arcade-wash);
+}
+
+.pm-zealot-bio-secret {
+  border-color: var(--oa-sem-alert);
+  color: var(--oa-sem-alert);
+}
+
+.pm-zealot-bio-pii {
+  border-color: var(--oa-sem-warn);
+  color: var(--oa-sem-warn);
+}
+
+.pm-zealot-bio-corp {
+  border-color: var(--oa-sem-info);
+  color: var(--oa-sem-info);
+}
+
+.pm-zealot-bio-tag {
+  margin-right: 4px;
+  font-size: var(--text-micro, 12px);
+  opacity: 0.85;
+}
+
+.pm-zealot-sweep-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pm-zealot-sweep-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border: 1px solid var(--oa-arcade-separator);
+  border-radius: 8px;
+  background: var(--oa-arcade-wash-subtle);
+}
+
+.pm-zealot-sweep-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pm-zealot-sweep-line {
+  font-family: var(--font-mono);
+  font-size: var(--text-micro, 12px);
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  color: var(--oa-ink-secondary);
+}

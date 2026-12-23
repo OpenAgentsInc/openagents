@@ -66,6 +66,7 @@ export const MODEL_SUITES = [
   "apps/psionic-mobile/tests/shiftGuard.tear.ts",
   "apps/psionic-mobile/tests/outboxEditDrain.tear.ts",
   "apps/psionic-mobile/tests/ptyReconnect.tear.ts",
+  "apps/psionic-mobile/tests/zealotGymLifecycle.tear.ts",
   "packages/agent/tests/daveTraceBroker.tear.ts",
   "packages/shared/src/__tests__/earnApprovalVault.tear.ts"
 ]

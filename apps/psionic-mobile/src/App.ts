@@ -40,7 +40,12 @@ import {
   subscribeMobileNetworkChanges,
   subscribeMobileSseFrames,
   subscribeMobileVoiceEvents,
-  subscribePendingSharesAvailable
+  subscribeMobileZealotProgress,
+  subscribePendingSharesAvailable,
+  type MobileZealotBenchReceipt,
+  type MobileZealotDownloadProgressEvent,
+  type MobileZealotProbeResult,
+  type MobileZealotStatus
 } from "./bridge.ts"
 import {
   LiveActivityThrottleController,
@@ -223,8 +228,22 @@ import {
   uiPermissionToWire,
   wirePermissionToUi
 } from "./workspaceControls.ts"
+import {
+  asZealotGymState,
+  computeCandidateShuffleDelta,
+  createInitialZealotGymState,
+  permuteCandidateOptions,
+  renderMobileWordTabs,
+  renderZealotGymPane,
+  ZEALOT_PLAYGROUND_INPUT_ID,
+  ZEALOT_PLAYGROUND_PRESETS,
+  ZEALOT_REDACT_INPUT_ID,
+  ZEALOT_REDACT_PRESETS,
+  type ZealotGymSubView,
+  type ZealotLayer1Override
+} from "./zealotGym.ts"
 
-export type MobileTab = "inbox" | "thread" | "hosts"
+export type MobileTab = "inbox" | "thread" | "hosts" | "gym"
 export type MobileDiffScope = "all" | "uncommitted" | "turn"
 
 export interface LiveApprovalView {
@@ -289,7 +308,10 @@ export interface TranscriptItemView {
   readonly queued?: boolean | undefined
 }
 
-const MobileTabSchema = Schema.Literals(["inbox", "thread", "hosts"])
+const MobileTabSchema = Schema.Literals(["inbox", "thread", "hosts", "gym"])
+const ZealotSubViewSchema = Schema.Literals(["control", "playground", "redact", "bench"])
+const ZealotBackendModeSchema = Schema.Literals(["auto", "metal", "neon"])
+const ZealotLayer1OverrideSchema = Schema.Literals(["auto", "allow", "prompt", "block"])
 const MobileDiffScopeSchema = Schema.Literals(["all", "uncommitted", "turn"])
 const ApprovalDecisionChoiceSchema = Schema.Literals(["allow", "allow-session", "deny"])
 const ApprovalCardKindSchema = Schema.Literals(["permission", "question", "plan"])
@@ -446,7 +468,9 @@ export const MobileModel = Schema.Struct({
   otaChecking: Schema.optional(Schema.Boolean),
   otaApplying: Schema.optional(Schema.Boolean),
   otaLastCheckedMs: Schema.optional(Schema.Number),
-  otaAutoUpdateDev: Schema.optional(Schema.Boolean)
+  otaAutoUpdateDev: Schema.optional(Schema.Boolean),
+  unpairedGymOpen: Schema.Boolean,
+  zealotGym: Schema.Unknown
 })
 export type MobileModel = typeof MobileModel.Type
 
@@ -468,6 +492,7 @@ export const MobileMsg = UiSchema.TaggedEnum({
     pendingPairPreview: Schema.optional(Schema.Unknown),
     pendingSessionUri: Schema.optional(Schema.String),
     otaStatus: Schema.optional(Schema.Unknown),
+    zealotStatus: Schema.optional(Schema.Unknown),
     errorNotice: Schema.optional(Schema.String)
   },
   SelectTab: { tab: MobileTabSchema },
@@ -860,6 +885,40 @@ export const MobileMsg = UiSchema.TaggedEnum({
     errorNotice: Schema.optional(Schema.String)
   },
   ToggleDevAutoOtaRequested: {},
+  OpenUnpairedGymRequested: {},
+  CloseUnpairedGymRequested: {},
+  ZealotRefreshStatusRequested: {},
+  ZealotSelectSubView: { subView: ZealotSubViewSchema },
+  ZealotSelectBackend: { backend: ZealotBackendModeSchema },
+  ZealotStatusSynced: { status: Schema.Unknown },
+  ZealotProgressArrived: { progress: Schema.Unknown },
+  ZealotDownloadRequested: {},
+  ZealotLoadRequested: {},
+  ZealotUnloadRequested: {},
+  ZealotDeleteRequested: {},
+  ZealotLeakDrillRequested: {},
+  ZealotSelectPlaygroundPreset: { presetId: Schema.String },
+  ZealotSelectLayer1Override: { override: ZealotLayer1OverrideSchema },
+  ZealotRunProbeRequested: { shuffleNext: Schema.optional(Schema.Boolean) },
+  ZealotProbeCompleted: {
+    probe: Schema.Unknown,
+    candidateOrder: Schema.Array(Schema.String),
+    shuffled: Schema.Boolean
+  },
+  ZealotSelectRedactPreset: { presetId: Schema.String },
+  ZealotPasteRedactRequested: {},
+  ZealotPastedRedactInput: { content: Schema.String },
+  ZealotRunRedactRequested: {},
+  ZealotRedactCompleted: { probe: Schema.Unknown, input: Schema.String },
+  ZealotRunBenchRequested: {},
+  ZealotBenchCompleted: {
+    receipt: Schema.Unknown,
+    status: Schema.optional(Schema.Unknown),
+    leakOnly: Schema.Boolean
+  },
+  ZealotExportReceiptRequested: {},
+  ZealotReceiptExported: { shared: Schema.Boolean },
+  ZealotOperationFailed: { message: Schema.String },
   OperationFailed: {
     message: Schema.String,
     restoredDraft: Schema.optional(Schema.String)
@@ -2067,7 +2126,10 @@ const BootMobileCommand = Command.make("psionic-mobile/Boot", { mode: "switch" }
       }
     }
 
-    const inbox = await fetchAllHostsInboxData()
+    const [inbox, zealotRes] = await Promise.all([
+      fetchAllHostsInboxData(),
+      invokeMobileBridgeRpc("zealot.getStatus").catch(() => undefined)
+    ])
     return {
       fontsReady,
       hosts: [...inbox.hosts],
@@ -2079,6 +2141,7 @@ const BootMobileCommand = Command.make("psionic-mobile/Boot", { mode: "switch" }
       pendingPairPreview,
       pendingSessionUri,
       otaStatus: otaStatusRes?.ota,
+      zealotStatus: zealotRes?.zealotStatus,
       errorNotice
     }
   }).pipe(
@@ -2095,6 +2158,7 @@ const BootMobileCommand = Command.make("psionic-mobile/Boot", { mode: "switch" }
         pendingPairPreview: undefined,
         pendingSessionUri: undefined,
         otaStatus: undefined,
+        zealotStatus: undefined,
         errorNotice: undefined
       })
     )
@@ -4662,6 +4726,9 @@ const bridgeRuntimeStream = (focusedStreamId: string | undefined): Stream.Stream
         const unsubShare = subscribePendingSharesAvailable(() => {
           Queue.offerUnsafe(queue, MobileMsg.DrainPendingSharesRequested())
         })
+        const unsubZealot = subscribeMobileZealotProgress((progress) => {
+          Queue.offerUnsafe(queue, MobileMsg.ZealotProgressArrived({ progress }))
+        })
         notifyUiFromOutbox = () => {
           Queue.offerUnsafe(queue, MobileMsg.OutboxUpdated())
         }
@@ -4674,6 +4741,7 @@ const bridgeRuntimeStream = (focusedStreamId: string | undefined): Stream.Stream
               Queue.offerUnsafe(queue, MobileMsg.DrainPendingSharesRequested())
               Queue.offerUnsafe(queue, MobileMsg.OtaCheckRequested({ silent: true }))
               Queue.offerUnsafe(queue, MobileMsg.SilentRefreshInboxRequested({ skipRace: false }))
+              Queue.offerUnsafe(queue, MobileMsg.ZealotRefreshStatusRequested())
             }
           }
         }
@@ -4772,6 +4840,7 @@ const bridgeRuntimeStream = (focusedStreamId: string | undefined): Stream.Stream
           unsubPair()
           unsubSession()
           unsubShare()
+          unsubZealot()
           notifyUiFromOutbox = undefined
           batcher.dispose()
           if (typeof document !== "undefined") {
@@ -4822,6 +4891,328 @@ function resolveSessionDeepLinkTarget(
   return { hostId: targetHostId, sessionId: parsed.sessionId }
 }
 
+const ZealotGetStatusCommand = Command.make(
+  "psionic-mobile/ZealotGetStatus",
+  {
+    args: { preferredBackend: Schema.optional(ZealotBackendModeSchema) },
+    mode: "switch"
+  },
+  ({ preferredBackend }) =>
+    Effect.tryPromise(async () => {
+      const res = await invokeMobileBridgeRpc(
+        "zealot.getStatus",
+        preferredBackend ? { preferredBackend } : {}
+      )
+      if (!res.zealotStatus) throw new Error("Missing Zealot status")
+      return res.zealotStatus
+    }).pipe(
+      Effect.match({
+        onSuccess: (status) => MobileMsg.ZealotStatusSynced({ status }),
+        onFailure: (err) =>
+          MobileMsg.ZealotOperationFailed({
+            message: unwrapCommandErrorMessage(err, "Status check failed")
+          })
+      })
+    )
+)
+
+const ZealotDownloadCommand = Command.make(
+  "psionic-mobile/ZealotDownload",
+  { mode: "switch" },
+  () =>
+    Effect.tryPromise(async () => {
+      const res = await invokeMobileBridgeRpc("zealot.download", {})
+      if (!res.zealotStatus) throw new Error("Download returned no status")
+      return res.zealotStatus
+    }).pipe(
+      Effect.match({
+        onSuccess: (status) => MobileMsg.ZealotStatusSynced({ status }),
+        onFailure: (err) =>
+          MobileMsg.ZealotOperationFailed({
+            message: unwrapCommandErrorMessage(err, "Model download failed")
+          })
+      })
+    )
+)
+
+const ZealotLoadCommand = Command.make(
+  "psionic-mobile/ZealotLoad",
+  {
+    args: { preferredBackend: Schema.optional(ZealotBackendModeSchema) },
+    mode: "switch"
+  },
+  ({ preferredBackend }) =>
+    Effect.tryPromise(async () => {
+      const res = await invokeMobileBridgeRpc(
+        "zealot.load",
+        preferredBackend ? { preferredBackend } : {}
+      )
+      if (!res.zealotStatus) throw new Error("Load returned no status")
+      return res.zealotStatus
+    }).pipe(
+      Effect.match({
+        onSuccess: (status) => MobileMsg.ZealotStatusSynced({ status }),
+        onFailure: (err) =>
+          MobileMsg.ZealotOperationFailed({
+            message: unwrapCommandErrorMessage(err, "Model load failed")
+          })
+      })
+    )
+)
+
+const ZealotUnloadCommand = Command.make(
+  "psionic-mobile/ZealotUnload",
+  { mode: "switch" },
+  () =>
+    Effect.tryPromise(async () => {
+      const res = await invokeMobileBridgeRpc("zealot.unload", {})
+      if (!res.zealotStatus) throw new Error("Unload returned no status")
+      return res.zealotStatus
+    }).pipe(
+      Effect.match({
+        onSuccess: (status) => MobileMsg.ZealotStatusSynced({ status }),
+        onFailure: (err) =>
+          MobileMsg.ZealotOperationFailed({
+            message: unwrapCommandErrorMessage(err, "Model unload failed")
+          })
+      })
+    )
+)
+
+const ZealotDeleteCommand = Command.make(
+  "psionic-mobile/ZealotDelete",
+  { mode: "switch" },
+  () =>
+    Effect.tryPromise(async () => {
+      const res = await invokeMobileBridgeRpc("zealot.deleteModel", {})
+      if (!res.zealotStatus) throw new Error("Delete returned no status")
+      return res.zealotStatus
+    }).pipe(
+      Effect.match({
+        onSuccess: (status) => MobileMsg.ZealotStatusSynced({ status }),
+        onFailure: (err) =>
+          MobileMsg.ZealotOperationFailed({
+            message: unwrapCommandErrorMessage(err, "Model delete failed")
+          })
+      })
+    )
+)
+
+const ZealotProbeCommand = Command.make(
+  "psionic-mobile/ZealotProbe",
+  {
+    args: {
+      fallbackInput: Schema.String,
+      preset: Schema.String,
+      layer1Override: ZealotLayer1OverrideSchema,
+      candidateOrder: Schema.Array(Schema.String),
+      backendOverride: Schema.optional(ZealotBackendModeSchema),
+      shuffled: Schema.Boolean
+    },
+    mode: "switch"
+  },
+  ({
+    fallbackInput,
+    preset,
+    layer1Override,
+    candidateOrder,
+    backendOverride,
+    shuffled
+  }) =>
+    Effect.tryPromise(async () => {
+      let rawText = fallbackInput
+      if (typeof document !== "undefined") {
+        const el = document.getElementById(
+          ZEALOT_PLAYGROUND_INPUT_ID
+        ) as HTMLTextAreaElement | null
+        if (el && el.value.trim().length > 0) {
+          rawText = el.value
+        }
+      }
+      if (!rawText.trim()) {
+        throw new Error("Enter text to probe")
+      }
+      const res = await invokeMobileBridgeRpc("zealot.probe", {
+        text: rawText,
+        preset,
+        layer1Override,
+        candidateOptions: [...candidateOrder],
+        ...(backendOverride ? { backendOverride } : {})
+      })
+      if (!res.zealotProbe) throw new Error("Probe returned empty result")
+      return res.zealotProbe
+    }).pipe(
+      Effect.match({
+        onSuccess: (probe) =>
+          MobileMsg.ZealotProbeCompleted({
+            probe,
+            candidateOrder: [...candidateOrder],
+            shuffled
+          }),
+        onFailure: (err) =>
+          MobileMsg.ZealotOperationFailed({
+            message: unwrapCommandErrorMessage(err, "Probe failed")
+          })
+      })
+    )
+)
+
+const ZealotRedactCommand = Command.make(
+  "psionic-mobile/ZealotRedact",
+  {
+    args: {
+      fallbackInput: Schema.String,
+      backendOverride: Schema.optional(ZealotBackendModeSchema)
+    },
+    mode: "switch"
+  },
+  ({ fallbackInput, backendOverride }) =>
+    Effect.tryPromise(async () => {
+      let rawText = fallbackInput
+      if (typeof document !== "undefined") {
+        const el = document.getElementById(
+          ZEALOT_REDACT_INPUT_ID
+        ) as HTMLTextAreaElement | null
+        if (el && el.value.trim().length > 0) {
+          rawText = el.value
+        }
+      }
+      if (!rawText.trim()) {
+        throw new Error("Enter text to scrub")
+      }
+      const res = await invokeMobileBridgeRpc("zealot.probe", {
+        text: rawText,
+        preset: "redact_secrets",
+        ...(backendOverride ? { backendOverride } : {})
+      })
+      if (!res.zealotProbe) throw new Error("Redaction returned empty result")
+      return { probe: res.zealotProbe, input: rawText }
+    }).pipe(
+      Effect.match({
+        onSuccess: ({ probe, input }) =>
+          MobileMsg.ZealotRedactCompleted({ probe, input }),
+        onFailure: (err) =>
+          MobileMsg.ZealotOperationFailed({
+            message: unwrapCommandErrorMessage(err, "Redaction failed")
+          })
+      })
+    )
+)
+
+const ZealotPasteRedactCommand = Command.make(
+  "psionic-mobile/ZealotPasteRedact",
+  { mode: "switch" },
+  () =>
+    Effect.tryPromise(async () => {
+      if (typeof navigator === "undefined" || !navigator.clipboard?.readText) {
+        throw new Error("Clipboard unavailable")
+      }
+      const pasted = await navigator.clipboard.readText()
+      if (!pasted.trim()) {
+        throw new Error("Clipboard is empty")
+      }
+      if (typeof document !== "undefined") {
+        const el = document.getElementById(
+          ZEALOT_REDACT_INPUT_ID
+        ) as HTMLTextAreaElement | null
+        if (el) el.value = pasted
+      }
+      return pasted
+    }).pipe(
+      Effect.match({
+        onSuccess: (content) => MobileMsg.ZealotPastedRedactInput({ content }),
+        onFailure: (err) =>
+          MobileMsg.ZealotOperationFailed({
+            message: unwrapCommandErrorMessage(err, "Paste failed")
+          })
+      })
+    )
+)
+
+const ZealotRunBenchCommand = Command.make(
+  "psionic-mobile/ZealotRunBench",
+  {
+    args: {
+      runLeakDrill: Schema.Boolean,
+      leakDrillOnly: Schema.Boolean
+    },
+    mode: "switch"
+  },
+  ({ runLeakDrill, leakDrillOnly }) =>
+    Effect.tryPromise(async () => {
+      const res = await invokeMobileBridgeRpc("zealot.runBench", {
+        runLeakDrill,
+        leakDrillOnly
+      })
+      if (!res.zealotBench) throw new Error("Benchmark returned empty receipt")
+      return {
+        receipt: res.zealotBench,
+        status: res.zealotStatus
+      }
+    }).pipe(
+      Effect.match({
+        onSuccess: ({ receipt, status }) =>
+          MobileMsg.ZealotBenchCompleted({
+            receipt,
+            status,
+            leakOnly: leakDrillOnly
+          }),
+        onFailure: (err) =>
+          MobileMsg.ZealotOperationFailed({
+            message: unwrapCommandErrorMessage(err, "Benchmark failed")
+          })
+      })
+    )
+)
+
+const ZealotExportReceiptCommand = Command.make(
+  "psionic-mobile/ZealotExportReceipt",
+  {
+    args: { jsonPayload: Schema.String },
+    mode: "switch"
+  },
+  ({ jsonPayload }) =>
+    Effect.tryPromise(async () => {
+      const res = await invokeMobileBridgeRpc("device.shareFile", {
+        title: "Zealot benchmark receipt",
+        fileName: "zealot-gate-96m-q8-v1-receipt.json",
+        mediaType: "application/json",
+        text: jsonPayload
+      })
+      return res.shared !== false
+    }).pipe(
+      Effect.match({
+        onSuccess: (shared) => MobileMsg.ZealotReceiptExported({ shared }),
+        onFailure: (err) =>
+          MobileMsg.ZealotOperationFailed({
+            message: unwrapCommandErrorMessage(err, "Export failed")
+          })
+      })
+    )
+)
+
+function readInitialGymQueryIntent(): {
+  readonly openGym: boolean
+  readonly subView?: ZealotGymSubView | undefined
+} {
+  if (typeof window === "undefined") return { openGym: false }
+  try {
+    const sp = new URLSearchParams(window.location.search)
+    const openGym = sp.get("tab") === "gym"
+    const rawSub = sp.get("subview")
+    const subView: ZealotGymSubView | undefined =
+      rawSub === "control" ||
+      rawSub === "playground" ||
+      rawSub === "redact" ||
+      rawSub === "bench"
+        ? rawSub
+        : undefined
+    return { openGym, subView }
+  } catch {
+    return { openGym: false }
+  }
+}
+
 export const PsionicMobileApp = Html.component({
   name: "PsionicMobileApp",
   props: MobileProps,
@@ -4836,8 +5227,9 @@ export const PsionicMobileApp = Html.component({
     const snap = readMobileInitSnapshot()
     const initialSeq = $.props.restoredPingSeq ?? snap.initialSeq
     lastObservedPingSeq = initialSeq
+    const gymIntent = readInitialGymQueryIntent()
     return $.set({
-      activeTab: "inbox",
+      activeTab: gymIntent.openGym ? "gym" : "inbox",
       interactiveMarked: false,
       fontsReady: false,
       loadingInbox: true,
@@ -4979,7 +5371,11 @@ export const PsionicMobileApp = Html.component({
       otaChecking: false,
       otaApplying: false,
       otaLastCheckedMs: 0,
-      otaAutoUpdateDev: readDevAutoOtaEnabled()
+      otaAutoUpdateDev: readDevAutoOtaEnabled(),
+      unpairedGymOpen: gymIntent.openGym,
+      zealotGym: createInitialZealotGymState(
+        gymIntent.subView ? { subView: gymIntent.subView } : undefined
+      )
     }).run(BootMobileCommand.make())
   },
   subscriptions: ({ model }) => [
@@ -5098,6 +5494,7 @@ export const PsionicMobileApp = Html.component({
         pendingPairPreview,
         pendingSessionUri,
         otaStatus,
+        zealotStatus,
         errorNotice
       }
     ) => {
@@ -5105,14 +5502,20 @@ export const PsionicMobileApp = Html.component({
       const typedLive = liveSessions as ReadonlyArray<LiveSessionRowView>
       const cloudLogged = isCloudAccountLoggedIn(cloudAccount)
       const deepLinkTarget = resolveSessionDeepLinkTarget(pendingSessionUri, typedHosts, typedLive)
+      const prevGym = asZealotGymState($.model.zealotGym)
+      const nextGym = zealotStatus
+        ? { ...prevGym, status: zealotStatus as MobileZealotStatus }
+        : prevGym
       const nextTab: MobileTab =
-        deepLinkTarget !== undefined
-          ? "thread"
-          : typedHosts.length === 0 && !cloudLogged
-            ? "inbox"
-            : pendingPairPreview !== undefined
-              ? "hosts"
-              : $.model.activeTab
+        $.model.activeTab === "gym"
+          ? "gym"
+          : deepLinkTarget !== undefined
+            ? "thread"
+            : typedHosts.length === 0 && !cloudLogged
+              ? "inbox"
+              : pendingPairPreview !== undefined
+                ? "hosts"
+                : $.model.activeTab
       return $.set({
         ...$.model,
         activeTab: nextTab,
@@ -5129,6 +5532,7 @@ export const PsionicMobileApp = Html.component({
         pendingPairPreview,
         otaStatus: otaStatus ?? $.model.otaStatus,
         otaLastCheckedMs: Date.now(),
+        zealotGym: nextGym,
         errorNotice
       }).run(
         DrainPendingSharesCommand.make({
@@ -5144,6 +5548,15 @@ export const PsionicMobileApp = Html.component({
         ($.model.hosts as ReadonlyArray<PairedHostSummary>).length === 0 &&
         !isCloudAccountLoggedIn($.model.cloudAccount)
       ) {
+        if (tab === "gym") {
+          return $.set({
+            ...$.model,
+            activeTab: "gym",
+            unpairedGymOpen: true,
+            errorNotice: undefined,
+            statusNotice: undefined
+          }).run(ZealotGetStatusCommand.make({}))
+        }
         return $.set($.model)
       }
       const next = $.set({
@@ -5165,6 +5578,9 @@ export const PsionicMobileApp = Html.component({
         if (targetHostId) {
           return next.run(FetchHostHealthCommand.make({ hostId: targetHostId }))
         }
+      }
+      if (tab === "gym") {
+        return next.run(ZealotGetStatusCommand.make({}))
       }
       return next
     },
@@ -5247,6 +5663,134 @@ export const PsionicMobileApp = Html.component({
             prevStreamId: $.model.activeStreamId,
             hosts: $.model.hosts
           })
+        )
+      }
+      const lower = uri.trim().toLowerCase()
+      if (lower.startsWith("psioniccode://gym") || lower.startsWith("openagents://gym")) {
+        let parsedUrl: URL | undefined
+        try {
+          parsedUrl = new URL(uri.trim())
+        } catch {
+          parsedUrl = undefined
+        }
+        const sp = parsedUrl?.searchParams
+        const action = sp?.get("action") ?? "status"
+        if (action === "back") {
+          return $.set({
+            ...$.model,
+            activeTab: "inbox",
+            unpairedGymOpen: false,
+            errorNotice: undefined
+          })
+        }
+        const gym0 = asZealotGymState($.model.zealotGym)
+        const rawSub = sp?.get("subview")
+        const subView: ZealotGymSubView =
+          rawSub === "control" ||
+          rawSub === "playground" ||
+          rawSub === "redact" ||
+          rawSub === "bench"
+            ? rawSub
+            : gym0.subView
+        const rawPreset = sp?.get("preset")
+        const playPreset = rawPreset
+          ? ZEALOT_PLAYGROUND_PRESETS.find((p) => p.id === rawPreset)
+          : undefined
+        const redPreset = rawPreset
+          ? ZEALOT_REDACT_PRESETS.find((p) => p.id === rawPreset)
+          : undefined
+        const rawL1 = sp?.get("layer1")
+        const layer1Override: ZealotLayer1Override =
+          rawL1 === "auto" || rawL1 === "allow" || rawL1 === "prompt" || rawL1 === "block"
+            ? rawL1
+            : gym0.layer1Override
+        const rawBackend = sp?.get("backend")
+        const preferredBackend =
+          rawBackend === "auto" || rawBackend === "metal" || rawBackend === "neon"
+            ? rawBackend
+            : gym0.status?.preferredBackend
+
+        const nextPlayInput = playPreset ? playPreset.sampleInput : gym0.playgroundInput
+        const nextRedInput = redPreset ? redPreset.sampleInput : gym0.redactInput
+        if (typeof document !== "undefined") {
+          if (playPreset) {
+            const el = document.getElementById(
+              ZEALOT_PLAYGROUND_INPUT_ID
+            ) as HTMLTextAreaElement | null
+            if (el) el.value = nextPlayInput
+          }
+          if (redPreset) {
+            const el = document.getElementById(
+              ZEALOT_REDACT_INPUT_ID
+            ) as HTMLTextAreaElement | null
+            if (el) el.value = nextRedInput
+          }
+        }
+
+        const isShuffle = action === "shuffle"
+        const nextOrder = isShuffle
+          ? permuteCandidateOptions(gym0.candidateOrder, gym0.shuffleCount)
+          : gym0.candidateOrder
+        const nextGym = {
+          ...gym0,
+          subView,
+          playgroundPresetId: playPreset ? playPreset.id : gym0.playgroundPresetId,
+          playgroundInput: nextPlayInput,
+          redactPresetId: redPreset ? redPreset.id : gym0.redactPresetId,
+          redactInput: nextRedInput,
+          layer1Override,
+          busy: action !== "status",
+          busyAction: action === "status" ? undefined : action,
+          error: undefined
+        }
+        const baseModel = {
+          ...$.model,
+          activeTab: "gym" as const,
+          unpairedGymOpen: true,
+          zealotGym: nextGym,
+          errorNotice: undefined
+        }
+        if (action === "load") {
+          return $.set(baseModel).run(
+            ZealotLoadCommand.make(preferredBackend ? { preferredBackend } : {})
+          )
+        }
+        if (action === "unload") {
+          return $.set(baseModel).run(ZealotUnloadCommand.make())
+        }
+        if (action === "probe" || action === "shuffle") {
+          const matchedPreset = ZEALOT_PLAYGROUND_PRESETS.find(
+            (p) => p.id === nextGym.playgroundPresetId
+          )
+          return $.set(baseModel).run(
+            ZealotProbeCommand.make({
+              fallbackInput: nextGym.playgroundInput,
+              preset: matchedPreset?.wirePreset ?? "custom",
+              layer1Override,
+              candidateOrder: [...nextOrder],
+              backendOverride: preferredBackend,
+              shuffled: isShuffle
+            })
+          )
+        }
+        if (action === "redact") {
+          return $.set(baseModel).run(
+            ZealotRedactCommand.make({
+              fallbackInput: nextGym.redactInput,
+              backendOverride: preferredBackend
+            })
+          )
+        }
+        if (action === "bench" || action === "leak") {
+          return $.set(baseModel).run(
+            ZealotRunBenchCommand.make({
+              runLeakDrill: true,
+              leakDrillOnly: action === "leak"
+            })
+          )
+        }
+        return $.set(baseModel).run(
+          ZealotGetStatusCommand.make(preferredBackend ? { preferredBackend } : {})
         )
       }
       return $.set({
@@ -7834,6 +8378,364 @@ export const PsionicMobileApp = Html.component({
         ...(deferNotice ? { statusNotice: deferNotice } : {})
       })
     },
+    OpenUnpairedGymRequested: ($) =>
+      $.set({
+        ...$.model,
+        activeTab: "gym",
+        unpairedGymOpen: true,
+        errorNotice: undefined
+      }).run(ZealotGetStatusCommand.make({})),
+    CloseUnpairedGymRequested: ($) =>
+      $.set({
+        ...$.model,
+        activeTab: "inbox",
+        unpairedGymOpen: false,
+        errorNotice: undefined
+      }),
+    ZealotRefreshStatusRequested: ($) => {
+      if ($.model.activeTab !== "gym" && !$.model.unpairedGymOpen) {
+        return $.set($.model)
+      }
+      return $.set($.model).run(ZealotGetStatusCommand.make({}))
+    },
+    ZealotSelectSubView: ($, { subView }) => {
+      const gym = asZealotGymState($.model.zealotGym)
+      return $.set({
+        ...$.model,
+        zealotGym: {
+          ...gym,
+          subView,
+          error: undefined,
+          shareNotice: undefined
+        }
+      })
+    },
+    ZealotSelectBackend: ($, { backend }) => {
+      const gym = asZealotGymState($.model.zealotGym)
+      return $.set({
+        ...$.model,
+        zealotGym: {
+          ...gym,
+          status: gym.status ? { ...gym.status, preferredBackend: backend } : gym.status,
+          error: undefined
+        }
+      }).run(ZealotGetStatusCommand.make({ preferredBackend: backend }))
+    },
+    ZealotStatusSynced: ($, { status }) => {
+      const gym = asZealotGymState($.model.zealotGym)
+      return $.set({
+        ...$.model,
+        zealotGym: {
+          ...gym,
+          busy: false,
+          busyAction: undefined,
+          status: status as MobileZealotStatus,
+          error: undefined
+        }
+      })
+    },
+    ZealotProgressArrived: ($, { progress }) => {
+      const gym = asZealotGymState($.model.zealotGym)
+      return $.set({
+        ...$.model,
+        zealotGym: {
+          ...gym,
+          downloadProgress: progress as MobileZealotDownloadProgressEvent
+        }
+      })
+    },
+    ZealotDownloadRequested: ($) => {
+      const gym = asZealotGymState($.model.zealotGym)
+      return $.set({
+        ...$.model,
+        zealotGym: {
+          ...gym,
+          busy: true,
+          busyAction: "download",
+          error: undefined
+        }
+      }).run(ZealotDownloadCommand.make())
+    },
+    ZealotLoadRequested: ($) => {
+      const gym = asZealotGymState($.model.zealotGym)
+      const preferredBackend = gym.status?.preferredBackend
+      return $.set({
+        ...$.model,
+        zealotGym: {
+          ...gym,
+          busy: true,
+          busyAction: "load",
+          error: undefined
+        }
+      }).run(
+        ZealotLoadCommand.make(preferredBackend ? { preferredBackend } : {})
+      )
+    },
+    ZealotUnloadRequested: ($) => {
+      const gym = asZealotGymState($.model.zealotGym)
+      return $.set({
+        ...$.model,
+        zealotGym: {
+          ...gym,
+          busy: true,
+          busyAction: "unload",
+          error: undefined
+        }
+      }).run(ZealotUnloadCommand.make())
+    },
+    ZealotDeleteRequested: ($) => {
+      const gym = asZealotGymState($.model.zealotGym)
+      return $.set({
+        ...$.model,
+        zealotGym: {
+          ...gym,
+          busy: true,
+          busyAction: "delete",
+          downloadProgress: undefined,
+          probeResult: undefined,
+          redactResult: undefined,
+          error: undefined
+        }
+      }).run(ZealotDeleteCommand.make())
+    },
+    ZealotLeakDrillRequested: ($) => {
+      const gym = asZealotGymState($.model.zealotGym)
+      return $.set({
+        ...$.model,
+        zealotGym: {
+          ...gym,
+          busy: true,
+          busyAction: "leak",
+          error: undefined
+        }
+      }).run(
+        ZealotRunBenchCommand.make({ runLeakDrill: true, leakDrillOnly: true })
+      )
+    },
+    ZealotSelectPlaygroundPreset: ($, { presetId }) => {
+      const gym = asZealotGymState($.model.zealotGym)
+      const preset = ZEALOT_PLAYGROUND_PRESETS.find((p) => p.id === presetId)
+      if (!preset) return $.set($.model)
+      if (typeof document !== "undefined") {
+        const el = document.getElementById(
+          ZEALOT_PLAYGROUND_INPUT_ID
+        ) as HTMLTextAreaElement | null
+        if (el) el.value = preset.sampleInput
+      }
+      return $.set({
+        ...$.model,
+        zealotGym: {
+          ...gym,
+          playgroundPresetId: preset.id,
+          playgroundInput: preset.sampleInput,
+          liveShuffleMaxDelta: undefined,
+          error: undefined
+        }
+      })
+    },
+    ZealotSelectLayer1Override: ($, { override }) => {
+      const gym = asZealotGymState($.model.zealotGym)
+      return $.set({
+        ...$.model,
+        zealotGym: {
+          ...gym,
+          layer1Override: override as ZealotLayer1Override,
+          error: undefined
+        }
+      })
+    },
+    ZealotRunProbeRequested: ($, { shuffleNext }) => {
+      const gym = asZealotGymState($.model.zealotGym)
+      const isShuffle = shuffleNext === true
+      const nextOrder = isShuffle
+        ? permuteCandidateOptions(gym.candidateOrder, gym.shuffleCount)
+        : gym.candidateOrder
+      const matchedPreset = ZEALOT_PLAYGROUND_PRESETS.find(
+        (p) => p.id === gym.playgroundPresetId
+      )
+      return $.set({
+        ...$.model,
+        zealotGym: {
+          ...gym,
+          busy: true,
+          busyAction: isShuffle ? "shuffle" : "probe",
+          error: undefined
+        }
+      }).run(
+        ZealotProbeCommand.make({
+          fallbackInput: gym.playgroundInput,
+          preset: matchedPreset?.wirePreset ?? "custom",
+          layer1Override: gym.layer1Override,
+          candidateOrder: [...nextOrder],
+          backendOverride: gym.status?.preferredBackend,
+          shuffled: isShuffle
+        })
+      )
+    },
+    ZealotProbeCompleted: ($, { probe, candidateOrder, shuffled }) => {
+      const gym = asZealotGymState($.model.zealotGym)
+      const typedProbe = probe as MobileZealotProbeResult
+      const uiDelta = shuffled
+        ? computeCandidateShuffleDelta(
+            gym.probeResult?.candidates.options,
+            typedProbe.candidates.options
+          )
+        : undefined
+      const combinedDelta =
+        uiDelta !== undefined
+          ? Math.max(uiDelta, typedProbe.candidates.shuffleMaxAbsDelta)
+          : typedProbe.candidates.shuffleMaxAbsDelta
+      return $.set({
+        ...$.model,
+        zealotGym: {
+          ...gym,
+          busy: false,
+          busyAction: undefined,
+          candidateOrder,
+          shuffleCount: shuffled ? gym.shuffleCount + 1 : gym.shuffleCount,
+          liveShuffleMaxDelta: combinedDelta,
+          probeResult: typedProbe,
+          error: undefined
+        }
+      })
+    },
+    ZealotSelectRedactPreset: ($, { presetId }) => {
+      const gym = asZealotGymState($.model.zealotGym)
+      const preset = ZEALOT_REDACT_PRESETS.find((p) => p.id === presetId)
+      if (!preset) return $.set($.model)
+      if (typeof document !== "undefined") {
+        const el = document.getElementById(
+          ZEALOT_REDACT_INPUT_ID
+        ) as HTMLTextAreaElement | null
+        if (el) el.value = preset.sampleInput
+      }
+      return $.set({
+        ...$.model,
+        zealotGym: {
+          ...gym,
+          redactPresetId: preset.id,
+          redactInput: preset.sampleInput,
+          error: undefined
+        }
+      })
+    },
+    ZealotPasteRedactRequested: ($) =>
+      $.set($.model).run(ZealotPasteRedactCommand.make()),
+    ZealotPastedRedactInput: ($, { content }) => {
+      const gym = asZealotGymState($.model.zealotGym)
+      return $.set({
+        ...$.model,
+        zealotGym: {
+          ...gym,
+          redactInput: content,
+          error: undefined
+        }
+      })
+    },
+    ZealotRunRedactRequested: ($) => {
+      const gym = asZealotGymState($.model.zealotGym)
+      return $.set({
+        ...$.model,
+        zealotGym: {
+          ...gym,
+          busy: true,
+          busyAction: "redact",
+          error: undefined
+        }
+      }).run(
+        ZealotRedactCommand.make({
+          fallbackInput: gym.redactInput,
+          backendOverride: gym.status?.preferredBackend
+        })
+      )
+    },
+    ZealotRedactCompleted: ($, { probe, input }) => {
+      const gym = asZealotGymState($.model.zealotGym)
+      return $.set({
+        ...$.model,
+        zealotGym: {
+          ...gym,
+          busy: false,
+          busyAction: undefined,
+          redactInput: input,
+          redactResult: probe as MobileZealotProbeResult,
+          error: undefined
+        }
+      })
+    },
+    ZealotRunBenchRequested: ($) => {
+      const gym = asZealotGymState($.model.zealotGym)
+      return $.set({
+        ...$.model,
+        zealotGym: {
+          ...gym,
+          busy: true,
+          busyAction: "bench",
+          shareNotice: undefined,
+          error: undefined
+        }
+      }).run(
+        ZealotRunBenchCommand.make({ runLeakDrill: true, leakDrillOnly: false })
+      )
+    },
+    ZealotBenchCompleted: ($, { receipt, status, leakOnly }) => {
+      const gym = asZealotGymState($.model.zealotGym)
+      const typedReceipt = receipt as MobileZealotBenchReceipt
+      return $.set({
+        ...$.model,
+        zealotGym: {
+          ...gym,
+          busy: false,
+          busyAction: undefined,
+          status: status ? (status as MobileZealotStatus) : gym.status,
+          benchReceipt: leakOnly ? gym.benchReceipt : typedReceipt,
+          leakDrillReceipt: typedReceipt.leakDrill ?? gym.leakDrillReceipt,
+          error: undefined
+        }
+      })
+    },
+    ZealotExportReceiptRequested: ($) => {
+      const gym = asZealotGymState($.model.zealotGym)
+      if (!gym.benchReceipt) return $.set($.model)
+      return $.set({
+        ...$.model,
+        zealotGym: {
+          ...gym,
+          busy: true,
+          busyAction: "share",
+          error: undefined
+        }
+      }).run(
+        ZealotExportReceiptCommand.make({
+          jsonPayload: JSON.stringify(gym.benchReceipt, null, 2)
+        })
+      )
+    },
+    ZealotReceiptExported: ($, { shared }) => {
+      const gym = asZealotGymState($.model.zealotGym)
+      return $.set({
+        ...$.model,
+        zealotGym: {
+          ...gym,
+          busy: false,
+          busyAction: undefined,
+          shareNotice: shared ? "Shared JSON" : "Saved JSON",
+          error: undefined
+        }
+      })
+    },
+    ZealotOperationFailed: ($, { message }) => {
+      const gym = asZealotGymState($.model.zealotGym)
+      return $.set({
+        ...$.model,
+        zealotGym: {
+          ...gym,
+          busy: false,
+          busyAction: undefined,
+          error: message
+        }
+      })
+    },
     OperationFailed: ($, { message, restoredDraft }) =>
       $.set({
         ...$.model,
@@ -7911,6 +8813,7 @@ export const PsionicMobileApp = Html.component({
                 .children(model.otaApplying === true ? "Reloading…" : "· Reload")
             )
         : null
+    const zealotGym = asZealotGymState(model.zealotGym)
 
     const anyHostConnected = hosts.some((host) => host.reachability === "connected")
     const headerWorking =
@@ -7919,7 +8822,8 @@ export const PsionicMobileApp = Html.component({
       model.cloudAuthBusy ||
       model.continuingInCloud ||
       model.sendingPrompt ||
-      model.newThreadCreating
+      model.newThreadCreating ||
+      zealotGym.busy
     const hasClientMcpModal = model.clientMcpPrompt !== undefined
     const showVoiceModal = !hasClientMcpModal && model.voiceSheetOpen
     const showNewThreadModal = !hasClientMcpModal && !showVoiceModal && model.newThreadDrawerOpen
@@ -10300,6 +11204,12 @@ export const PsionicMobileApp = Html.component({
                     }),
                     renderDirectLinkForm(),
                     renderLanSection(),
+                    renderActionButton({
+                      block: true,
+                      onClick: MobileMsg.OpenUnpairedGymRequested(),
+                      testId: "open-zealot-gym-btn",
+                      label: "Zealot Gym"
+                    }),
                     model.errorNotice
                       ? h.div
                           .class("pm-status-line pm-status-alert")
@@ -10515,8 +11425,86 @@ export const PsionicMobileApp = Html.component({
             )
         )
 
+    const renderZealotGym = () =>
+      renderZealotGymPane(h, {
+        gym: zealotGym,
+        onSelectSubView: (subView) => MobileMsg.ZealotSelectSubView({ subView }),
+        onSelectBackend: (backend) => MobileMsg.ZealotSelectBackend({ backend }),
+        onDownload: MobileMsg.ZealotDownloadRequested(),
+        onLoad: MobileMsg.ZealotLoadRequested(),
+        onUnload: MobileMsg.ZealotUnloadRequested(),
+        onDelete: MobileMsg.ZealotDeleteRequested(),
+        onRunLeakDrill: MobileMsg.ZealotLeakDrillRequested(),
+        onSelectPlaygroundPreset: (presetId) =>
+          MobileMsg.ZealotSelectPlaygroundPreset({ presetId }),
+        onSelectLayer1Override: (override) =>
+          MobileMsg.ZealotSelectLayer1Override({ override }),
+        onRunProbe: MobileMsg.ZealotRunProbeRequested({ shuffleNext: false }),
+        onShuffleCandidates: MobileMsg.ZealotRunProbeRequested({ shuffleNext: true }),
+        onSelectRedactPreset: (presetId) =>
+          MobileMsg.ZealotSelectRedactPreset({ presetId }),
+        onPasteRedact: MobileMsg.ZealotPasteRedactRequested(),
+        onRunRedact: MobileMsg.ZealotRunRedactRequested(),
+        onRunBench: MobileMsg.ZealotRunBenchRequested(),
+        onExportReceipt: MobileMsg.ZealotExportReceiptRequested()
+      })
+
     if (hosts.length === 0 && !cloudAccount.loggedIn) {
       const bootChecking = !model.interactiveMarked && model.loadingInbox
+      if (model.unpairedGymOpen && !bootChecking) {
+        return h.main
+          .class("pm-shell")
+          .attrs({
+            "data-color-theme": "psionic",
+            "data-testid": "psionic-mobile-root"
+          })
+          .children(
+            ArcadeSpotlight(h, {
+              key: "mobile-spotlight",
+              className: "pm-shell-spotlight",
+              testId: "mobile-arcade-spotlight"
+            }),
+            h.div.class("pm-top-chrome pm-top-chrome-compact").children(
+              h.header.class("pm-header pm-header-compact").children(
+                h.div.class("pm-brand pm-brand-nav").children(
+                  RingGlyph(h, { state: "mark", size: 14, testId: "brand-mark" }),
+                  renderActionButton({
+                    size: "xs",
+                    onClick: MobileMsg.CloseUnpairedGymRequested(),
+                    testId: "zealot-gym-back-btn",
+                    label: "Back"
+                  }),
+                  InlinePair(h, {
+                    primary: "Zealot Gym",
+                    muted: "On-device"
+                  })
+                ),
+                h.div.class("pm-status-cluster").children(
+                  zealotGym.busy
+                    ? ArcadeActivityIndicator(h, {
+                        type: "small",
+                        size: 18,
+                        strokeWidth: 2,
+                        testId: "header-arcade-spinner"
+                      })
+                    : null,
+                  RingGlyph(h, {
+                    state: zealotGym.busy
+                      ? "working"
+                      : zealotGym.status?.loaded
+                        ? "semantic"
+                        : "idle",
+                    tone: zealotGym.status?.loaded ? "ok" : undefined,
+                    size: 10,
+                    label: zealotGym.busy ? "Working" : "Idle",
+                    testId: "status-ring"
+                  })
+                )
+              )
+            ),
+            renderZealotGym()
+          )
+      }
       const gateWorking = bootChecking || model.pairingBusy
       return h.main
         .class("pm-shell")
@@ -10592,12 +11580,13 @@ export const PsionicMobileApp = Html.component({
                             label: anyHostConnected ? "Connected" : "Idle",
                             testId: "status-ring"
                           }),
-                      WordSwitcher(h, {
+                      renderMobileWordTabs(h, {
                         label: "Surface",
                         words: [
                           { value: "inbox", word: "Inbox" },
                           { value: "thread", word: "Thread" },
-                          { value: "hosts", word: "Hosts" }
+                          { value: "hosts", word: "Hosts" },
+                          { value: "gym", word: "Gym" }
                         ],
                         value: model.activeTab,
                         onSelect: (tab) => MobileMsg.SelectTab({ tab }),
@@ -10694,7 +11683,9 @@ export const PsionicMobileApp = Html.component({
               ? renderInbox()
               : model.activeTab === "thread"
                 ? renderThread()
-                : renderHosts(),
+                : model.activeTab === "hosts"
+                  ? renderHosts()
+                  : renderZealotGym(),
             renderDiffDrawer(),
             renderAttachmentSourceSheet(h, {
               open: showAttachModal,

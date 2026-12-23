@@ -96,6 +96,66 @@ object PmcNativeBridge {
         allowEndOfBuffer: Boolean
     ): Long
 
+    private external fun nativeZealotExpectedZq8Sha256(): ByteArray
+    private external fun nativeZealotExpectedConfigSha256(): ByteArray
+    private external fun nativeZealotExpectedZbpeSha256(): ByteArray
+    private external fun nativeZealotAdmitDownloadUrl(isDebug: Boolean, urlUtf8: ByteArray): Boolean
+    private external fun nativeZealotAdmitBundlePins(
+        zq8Sha: ByteArray,
+        zq8Bytes: Long,
+        cfgSha: ByteArray,
+        cfgBytes: Long,
+        zbpeSha: ByteArray,
+        zbpeBytes: Long
+    ): Boolean
+    private external fun nativeZealotAdmitJetsamHeadroom(
+        availBytes: Long,
+        plannedDirtyBytes: Long,
+        minReserveBytes: Long
+    ): Boolean
+    private external fun nativeZealotCombineLayer1AndZealot(l1Verdict: Int, zealotVerdict: Int): Int
+    private external fun nativeZealotLoad(
+        modelDirUtf8: ByteArray,
+        zq8Sha: ByteArray,
+        zq8Bytes: Long,
+        cfgSha: ByteArray,
+        cfgBytes: Long,
+        zbpeSha: ByteArray,
+        zbpeBytes: Long,
+        availBytes: Long,
+        preferredBackend: Int
+    ): Double
+    private external fun nativeZealotUnload()
+    private external fun nativeZealotIsLoaded(): Boolean
+    private external fun nativeZealotSetPreferredBackend(backend: Int)
+    private external fun nativeZealotGetPreferredBackend(): Int
+    private external fun nativeZealotGetThermalState(): Int
+    private external fun nativeZealotBgDrainCount(): Long
+    private external fun nativeZealotGpuGateOpen(): Boolean
+    private external fun nativeZealotMetalAvailable(): Boolean
+    private external fun nativeZealotCleanMmapBytes(): Long
+    private external fun nativeZealotGpuScratchBytes(): Long
+    private external fun nativeZealotActiveBackendId(): ByteArray
+    private external fun nativeZealotDeviceName(): ByteArray
+    private external fun nativeZealotTCalComplete(): Float
+    private external fun nativeZealotTCalDestructive(): Float
+    private external fun nativeZealotTCalGate(): Float
+    private external fun nativeZealotSampleDirtyRssBytes(): Long
+    private external fun nativeZealotSampleAvailHeadroomBytes(): Long
+    private external fun nativeZealotProbeJson(reqJsonUtf8: ByteArray): ByteArray
+    private external fun nativeZealotRunBenchJson(
+        modelDirUtf8: ByteArray,
+        zq8Sha: ByteArray,
+        zq8Bytes: Long,
+        cfgSha: ByteArray,
+        cfgBytes: Long,
+        zbpeSha: ByteArray,
+        zbpeBytes: Long,
+        availBytes: Long,
+        runLeakDrill: Boolean,
+        leakDrillOnly: Boolean
+    ): ByteArray
+
     fun schemaId(): String = nativeSchemaId().toString(Charsets.UTF_8)
     fun pmuSchemaId(): String = nativePmuSchemaId().toString(Charsets.UTF_8)
 
@@ -282,4 +342,103 @@ object PmcNativeBridge {
         minChars = minChars.toLong(),
         allowEndOfBuffer = allowEndOfBuffer
     ).toInt()
+
+    fun zealotExpectedZq8Sha256(): String = nativeZealotExpectedZq8Sha256().toString(Charsets.UTF_8)
+    fun zealotExpectedConfigSha256(): String = nativeZealotExpectedConfigSha256().toString(Charsets.UTF_8)
+    fun zealotExpectedZbpeSha256(): String = nativeZealotExpectedZbpeSha256().toString(Charsets.UTF_8)
+
+    fun zealotAdmitDownloadUrl(isDebug: Boolean, url: String): Boolean =
+        nativeZealotAdmitDownloadUrl(isDebug, url.toByteArray(Charsets.UTF_8))
+
+    fun zealotAdmitBundlePins(
+        zq8Sha: String,
+        zq8Bytes: Long,
+        cfgSha: String,
+        cfgBytes: Long,
+        zbpeSha: String,
+        zbpeBytes: Long
+    ): Boolean = nativeZealotAdmitBundlePins(
+        zq8Sha.toByteArray(Charsets.UTF_8),
+        zq8Bytes,
+        cfgSha.toByteArray(Charsets.UTF_8),
+        cfgBytes,
+        zbpeSha.toByteArray(Charsets.UTF_8),
+        zbpeBytes
+    )
+
+    fun zealotAdmitJetsamHeadroom(
+        availBytes: Long,
+        plannedDirtyBytes: Long,
+        minReserveBytes: Long
+    ): Boolean = nativeZealotAdmitJetsamHeadroom(availBytes, plannedDirtyBytes, minReserveBytes)
+
+    fun zealotCombineLayer1AndZealot(l1Verdict: Int, zealotVerdict: Int): Int =
+        nativeZealotCombineLayer1AndZealot(l1Verdict, zealotVerdict)
+
+    fun zealotLoad(
+        modelDir: String,
+        zq8Sha: String,
+        zq8Bytes: Long,
+        cfgSha: String,
+        cfgBytes: Long,
+        zbpeSha: String,
+        zbpeBytes: Long,
+        availJetsamBytes: Long,
+        preferredBackend: Int
+    ): Double = nativeZealotLoad(
+        modelDir.toByteArray(Charsets.UTF_8),
+        zq8Sha.toByteArray(Charsets.UTF_8),
+        zq8Bytes,
+        cfgSha.toByteArray(Charsets.UTF_8),
+        cfgBytes,
+        zbpeSha.toByteArray(Charsets.UTF_8),
+        zbpeBytes,
+        availJetsamBytes,
+        preferredBackend
+    )
+
+    fun zealotUnload() = nativeZealotUnload()
+    fun zealotIsLoaded(): Boolean = nativeZealotIsLoaded()
+    fun zealotSetPreferredBackend(backend: Int) = nativeZealotSetPreferredBackend(backend)
+    fun zealotGetPreferredBackend(): Int = nativeZealotGetPreferredBackend()
+    fun zealotGetThermalState(): Int = nativeZealotGetThermalState()
+    fun zealotBgDrainCount(): Long = nativeZealotBgDrainCount()
+    fun zealotGpuGateOpen(): Boolean = nativeZealotGpuGateOpen()
+    fun zealotMetalAvailable(): Boolean = nativeZealotMetalAvailable()
+    fun zealotCleanMmapBytes(): Long = nativeZealotCleanMmapBytes()
+    fun zealotGpuScratchBytes(): Long = nativeZealotGpuScratchBytes()
+    fun zealotActiveBackendId(): String = nativeZealotActiveBackendId().toString(Charsets.UTF_8)
+    fun zealotDeviceName(): String = nativeZealotDeviceName().toString(Charsets.UTF_8)
+    fun zealotTCalComplete(): Float = nativeZealotTCalComplete()
+    fun zealotTCalDestructive(): Float = nativeZealotTCalDestructive()
+    fun zealotTCalGate(): Float = nativeZealotTCalGate()
+    fun zealotSampleDirtyRssBytes(): Long = nativeZealotSampleDirtyRssBytes()
+    fun zealotSampleAvailHeadroomBytes(): Long = nativeZealotSampleAvailHeadroomBytes()
+
+    fun zealotProbeJson(reqJson: String): String =
+        nativeZealotProbeJson(reqJson.toByteArray(Charsets.UTF_8)).toString(Charsets.UTF_8)
+
+    fun zealotRunBenchJson(
+        modelDir: String,
+        zq8Sha: String,
+        zq8Bytes: Long,
+        cfgSha: String,
+        cfgBytes: Long,
+        zbpeSha: String,
+        zbpeBytes: Long,
+        availJetsamBytes: Long,
+        runLeakDrill: Boolean,
+        leakDrillOnly: Boolean
+    ): String = nativeZealotRunBenchJson(
+        modelDir.toByteArray(Charsets.UTF_8),
+        zq8Sha.toByteArray(Charsets.UTF_8),
+        zq8Bytes,
+        cfgSha.toByteArray(Charsets.UTF_8),
+        cfgBytes,
+        zbpeSha.toByteArray(Charsets.UTF_8),
+        zbpeBytes,
+        availJetsamBytes,
+        runLeakDrill,
+        leakDrillOnly
+    ).toString(Charsets.UTF_8)
 }

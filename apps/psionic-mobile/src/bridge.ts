@@ -27,6 +27,19 @@ import {
   type MobileSessionDeepLink,
   type MobileSseFrameEvent,
   type MobileVoiceDuplexEvent,
+  type MobileZealotBackendMode,
+  type MobileZealotBenchReceipt,
+  type MobileZealotCandidateOptionResult,
+  type MobileZealotChunkBreakdown,
+  type MobileZealotDownloadProgressEvent,
+  type MobileZealotLifecycleState,
+  type MobileZealotPolicyGateResult,
+  type MobileZealotProbeResult,
+  type MobileZealotRedactSpan,
+  type MobileZealotStatus,
+  type MobileZealotSweepPoint,
+  type MobileZealotThermalState,
+  type MobileZealotTokenPiece,
   type PairedHostSummary,
   type PendingPairPreview,
   PSIONIC_MOBILE_BRIDGE_SCHEMA_V1,
@@ -34,6 +47,20 @@ import {
   PSIONIC_MOBILE_RPC_METHODS
 } from "@openagentsinc/shared/mobile-bridge.ts"
 import { normalizeBrowserPickedFile } from "./attachmentHelpers.ts"
+import {
+  getLatestBrowserZealotBenchForTests,
+  handleBrowserZealotRpc,
+  resetBrowserZealotFallback,
+  triggerBrowserZealotBackgroundDrainForTests,
+  triggerBrowserZealotForegroundResumeForTests
+} from "./zealotBrowserFallback.ts"
+
+export {
+  getLatestBrowserZealotBenchForTests,
+  resetBrowserZealotFallback,
+  triggerBrowserZealotBackgroundDrainForTests,
+  triggerBrowserZealotForegroundResumeForTests
+}
 
 export {
   PSIONIC_MOBILE_BRIDGE_SCHEMA_V1,
@@ -61,6 +88,19 @@ export {
   type MobileSessionDeepLink,
   type MobileSseFrameEvent,
   type MobileVoiceDuplexEvent,
+  type MobileZealotBackendMode,
+  type MobileZealotBenchReceipt,
+  type MobileZealotCandidateOptionResult,
+  type MobileZealotChunkBreakdown,
+  type MobileZealotDownloadProgressEvent,
+  type MobileZealotLifecycleState,
+  type MobileZealotPolicyGateResult,
+  type MobileZealotProbeResult,
+  type MobileZealotRedactSpan,
+  type MobileZealotStatus,
+  type MobileZealotSweepPoint,
+  type MobileZealotThermalState,
+  type MobileZealotTokenPiece,
   type PairedHostSummary,
   type PendingPairPreview
 }
@@ -81,6 +121,7 @@ interface PsionicMobileWindow extends Window {
   __psionicMobileOpenSessionUri?: (payload: { readonly uri?: string }) => void
   __psionicMobilePendingShare?: () => void
   __psionicMobileVoiceEvent?: (payload: MobileVoiceDuplexEvent) => void
+  __psionicMobileZealotProgress?: (payload: MobileZealotDownloadProgressEvent) => void
   webkit?: {
     readonly messageHandlers?: {
       readonly psionicMobile?: {
@@ -109,6 +150,7 @@ const pairUriListeners = new Set<(uri: string) => void>()
 const sessionUriListeners = new Set<(uri: string) => void>()
 const pendingShareListeners = new Set<() => void>()
 const voiceEventListeners = new Set<(event: MobileVoiceDuplexEvent) => void>()
+const zealotProgressListeners = new Set<(event: MobileZealotDownloadProgressEvent) => void>()
 
 let browserMockPickedAttachments: ReadonlyArray<MobilePickedAttachment> | undefined
 const browserPendingSharesQueue: Array<MobilePendingShareItem> = []
@@ -640,7 +682,8 @@ const ensureReceiverInstalled = (): void => {
   const w = window as PsionicMobileWindow
   if (
     typeof w.__psionicMobileRecv === "function" &&
-    typeof w.__psionicMobileOpenSessionUri === "function"
+    typeof w.__psionicMobileOpenSessionUri === "function" &&
+    typeof w.__psionicMobileZealotProgress === "function"
   ) {
     return
   }
@@ -680,6 +723,9 @@ const ensureReceiverInstalled = (): void => {
   }
   w.__psionicMobileVoiceEvent = (ev: MobileVoiceDuplexEvent) => {
     for (const fn of voiceEventListeners) fn(ev)
+  }
+  w.__psionicMobileZealotProgress = (ev: MobileZealotDownloadProgressEvent) => {
+    for (const fn of zealotProgressListeners) fn(ev)
   }
 }
 
@@ -734,6 +780,16 @@ export const subscribeMobileVoiceEvents = (
   voiceEventListeners.add(listener)
   return () => {
     voiceEventListeners.delete(listener)
+  }
+}
+
+export const subscribeMobileZealotProgress = (
+  listener: (event: MobileZealotDownloadProgressEvent) => void
+): (() => void) => {
+  ensureReceiverInstalled()
+  zealotProgressListeners.add(listener)
+  return () => {
+    zealotProgressListeners.delete(listener)
   }
 }
 
@@ -881,7 +937,19 @@ const parseBridgeRpcResult = (raw: unknown): MobileBridgeRpcResult => {
     pendingPairUri:
       typeof r["pendingPairUri"] === "string" ? r["pendingPairUri"] : undefined,
     pendingSessionUri:
-      typeof r["pendingSessionUri"] === "string" ? r["pendingSessionUri"] : undefined
+      typeof r["pendingSessionUri"] === "string" ? r["pendingSessionUri"] : undefined,
+    zealotStatus:
+      typeof r["zealotStatus"] === "object" && r["zealotStatus"] !== null
+        ? (r["zealotStatus"] as MobileZealotStatus)
+        : undefined,
+    zealotProbe:
+      typeof r["zealotProbe"] === "object" && r["zealotProbe"] !== null
+        ? (r["zealotProbe"] as MobileZealotProbeResult)
+        : undefined,
+    zealotBench:
+      typeof r["zealotBench"] === "object" && r["zealotBench"] !== null
+        ? (r["zealotBench"] as MobileZealotBenchReceipt)
+        : undefined
   }
 }
 
@@ -1638,6 +1706,17 @@ async function runBrowserBridgeFallback(
       }
       return { ok: true, shared: true }
     }
+    case "zealot.getStatus":
+    case "zealot.download":
+    case "zealot.load":
+    case "zealot.unload":
+    case "zealot.deleteModel":
+    case "zealot.probe":
+    case "zealot.runBench": {
+      return await handleBrowserZealotRpc(method, params, (ev) => {
+        for (const fn of zealotProgressListeners) fn(ev)
+      })
+    }
   }
 }
 
@@ -1758,15 +1837,21 @@ export const invokeMobileBridgeRpc = (
   const w = window as PsionicMobileWindow
   const id = `pmc-${++nextCallCounter}`
   const timeoutMs =
-    method === "pair.scanQr" ||
-    method === "media.pickAttachments" ||
-    method === "auth.startOAuthPkce"
-      ? 180_000
-      : method === "hosts.discoverLan"
-        ? Math.max(10_000, (params.timeoutMs ?? 1_500) + 3_000)
-        : method === "hosts.race" || method === "hosts.diagnose" || method === "hosts.redeemPair"
-          ? 15_000
-          : (params.timeoutMs ?? 12_000)
+    method === "zealot.download"
+      ? 300_000
+      : method === "pair.scanQr" ||
+          method === "media.pickAttachments" ||
+          method === "auth.startOAuthPkce"
+        ? 180_000
+        : method === "zealot.runBench"
+          ? 120_000
+          : method === "zealot.load" || method === "zealot.probe"
+            ? 30_000
+            : method === "hosts.discoverLan"
+              ? Math.max(10_000, (params.timeoutMs ?? 1_500) + 3_000)
+              : method === "hosts.race" || method === "hosts.diagnose" || method === "hosts.redeemPair"
+                ? 15_000
+                : (params.timeoutMs ?? 12_000)
 
   return new Promise<MobileBridgeRpcResult>((resolve, reject) => {
     const timer = setTimeout(() => {

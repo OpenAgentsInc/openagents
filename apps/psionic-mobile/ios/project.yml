@@ -7,7 +7,7 @@ settings:
   base:
     DEVELOPMENT_TEAM: HQWSG26L43
     MARKETING_VERSION: "0.7.0"
-    CURRENT_PROJECT_VERSION: "5"
+    CURRENT_PROJECT_VERSION: "6"
     PSIONIC_IOS_BUNDLE_ID: com.openagents.psioniccode
     PSIONIC_APP_PROVISIONING_PROFILE: ""
     PSIONIC_NOTIFY_EXT_PROVISIONING_PROFILE: ""
@@ -35,6 +35,12 @@ targets:
         compilerFlags: "-IGenerated"
       - path: ../native-zstd/pmc_zstd.c
         compilerFlags: "-I../native-zstd"
+      - path: Generated/zealot_gym_bundle.c
+        compilerFlags: "-Wno-unused-function -Wno-unused-variable -Wno-unknown-attributes -ffp-contract=off -fno-fast-math -Wframe-larger-than=524288"
+      - path: ../native-zealot/pmc_zealot.c
+        compilerFlags: "-DPSIONIC_ZEALOT_METAL=1 -IGenerated -I../native-zealot"
+      - path: ../native-zealot/pmc_zealot_metal.m
+        compilerFlags: "-fobjc-arc -IGenerated -I../native-zealot"
       - path: Generated/WebUI
         type: folder
         buildPhase: resources
@@ -67,7 +73,7 @@ targets:
         INFOPLIST_KEY_UIViewControllerBasedStatusBarAppearance: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         SWIFT_OBJC_BRIDGING_HEADER: Bridge.h
-        HEADER_SEARCH_PATHS: ["$(SRCROOT)/Generated", "$(SRCROOT)/../native-zstd"]
+        HEADER_SEARCH_PATHS: ["$(SRCROOT)/Generated", "$(SRCROOT)/../native-zstd", "$(SRCROOT)/../native-zealot"]
         GCC_OPTIMIZATION_LEVEL: "2"
         OTHER_CFLAGS: ["$(inherited)", "-Wframe-larger-than=262144", "-Werror=frame-larger-than"]
         DEAD_CODE_STRIPPING: YES
@@ -172,7 +178,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.openagents.psioniccode.tests
         GENERATE_INFOPLIST_FILE: YES
         SWIFT_OBJC_BRIDGING_HEADER: Bridge.h
-        HEADER_SEARCH_PATHS: ["$(SRCROOT)/Generated", "$(SRCROOT)/../native-zstd"]
+        HEADER_SEARCH_PATHS: ["$(SRCROOT)/Generated", "$(SRCROOT)/../native-zstd", "$(SRCROOT)/../native-zealot"]
   PsionicMobileUITests:
     type: bundle.ui-testing
     platform: iOS

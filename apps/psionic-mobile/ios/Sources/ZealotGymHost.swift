@@ -1,0 +1,890 @@
+import CryptoKit
+import Darwin
+import Foundation
+import UIKit
+
+/// Native main-app coordinator for On-Device Zealot Gym (`OpenAgentsInc/openagents#15059`).
+/// Linked strictly into `PsionicMobile` (never into `NotificationExtension`, `ShareExtension`,
+/// or `LiveActivityExtension`), managing non-backed-up `Application Support/PsionicModels`
+/// storage, HTTP `Range` resumable downloads with CryptoKit SHA-256 verification, `#authority`
+/// pin/Jetsam admission, and iOS `0xdead10cc` / background Metal drain protection.
+final class ZealotGymHost: @unchecked Sendable {
+    static let modelId = "zealot-gate-96m-q8-v1"
+    static let hfRevision = "0b4c4cc7e6cb688a3055836390137ed3709bea98"
+    static let defaultBaseUrl =
+        "https://huggingface.co/OpenAgents/zealot-gate-96m-q8-v1/resolve/\(hfRevision)/"
+
+    static let zq8ExpectedBytes: Int64 = 95_171_520
+    static let configExpectedBytes: Int64 = 604
+    static let zbpeExpectedBytes: Int64 = 129_944
+    static let totalExpectedBytes: Int64 = zq8ExpectedBytes + configExpectedBytes + zbpeExpectedBytes
+
+    static let testBackgroundDrainNotification = Notification.Name(
+        "com.openagents.psioniccode.testBackgroundDrain"
+    )
+    static let testForegroundResumeNotification = Notification.Name(
+        "com.openagents.psioniccode.testForegroundResume"
+    )
+
+    private struct ArtifactSpec {
+        let fileName: String
+        let expectedBytes: Int64
+        let expectedSha256: String
+    }
+
+    private let workerQueue = DispatchQueue(
+        label: "com.openagents.psioniccode.zealot.worker",
+        qos: .userInitiated
+    )
+    private let stateLock = NSLock()
+    private var lifecycleState: String = "not_downloaded"
+    private var downloadedBytes: Int64 = 0
+    private var speedMbps: Double = 0.0
+    private var sha256Verified: Bool = false
+    private var loadMs: Double = 0.0
+    private var lastError: String?
+    private var activeDownloadTask: Task<Void, Never>?
+    private var observers: [NSObjectProtocol] = []
+
+    var onProgress: (([String: Any]) -> Void)?
+
+    init() {
+        syncThermalState()
+        registerLifecycleObservers()
+        workerQueue.async { [weak self] in
+            self?.refreshDiskVerificationState()
+        }
+    }
+
+    deinit {
+        for obs in observers {
+            NotificationCenter.default.removeObserver(obs)
+        }
+        CFNotificationCenterRemoveEveryObserver(
+            CFNotificationCenterGetDarwinNotifyCenter(),
+            Unmanaged.passUnretained(self).toOpaque()
+        )
+    }
+
+    // MARK: - Non-backed-up Application Support/PsionicModels Directory
+
+    func modelDirectoryURL(createIfNeeded: Bool) throws -> URL {
+        let fm = FileManager.default
+        let appSupport = try fm.url(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask,
+            appropriateFor: nil,
+            create: createIfNeeded
+        )
+        var modelsRoot = appSupport.appendingPathComponent("PsionicModels", isDirectory: true)
+        var modelDir = modelsRoot.appendingPathComponent(Self.modelId, isDirectory: true)
+        if createIfNeeded {
+            try fm.createDirectory(at: modelDir, withIntermediateDirectories: true)
+            var rvRoot = URLResourceValues()
+            rvRoot.isExcludedFromBackup = true
+            try? modelsRoot.setResourceValues(rvRoot)
+            var rvModel = URLResourceValues()
+            rvModel.isExcludedFromBackup = true
+            try? modelDir.setResourceValues(rvModel)
+        }
+        return modelDir
+    }
+
+    private func isExcludedFromBackup(_ url: URL) -> Bool {
+        (try? url.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup) == true
+    }
+
+    private func artifactSpecs() -> [ArtifactSpec] {
+        [
+            ArtifactSpec(
+                fileName: "config.json",
+                expectedBytes: Self.configExpectedBytes,
+                expectedSha256: String(cString: pmc_zealot_expected_config_sha256())
+            ),
+            ArtifactSpec(
+                fileName: "zealot-bpe-32k.zbpe",
+                expectedBytes: Self.zbpeExpectedBytes,
+                expectedSha256: String(cString: pmc_zealot_expected_zbpe_sha256())
+            ),
+            ArtifactSpec(
+                fileName: "zealot-gate-96m-q8-v1.zq8",
+                expectedBytes: Self.zq8ExpectedBytes,
+                expectedSha256: String(cString: pmc_zealot_expected_zq8_sha256())
+            )
+        ]
+    }
+
+    private static func sha256Hex(of fileURL: URL) throws -> (hex: String, bytes: Int64) {
+        let handle = try FileHandle(forReadingFrom: fileURL)
+        defer { try? handle.close() }
+        var hasher = SHA256()
+        var total: Int64 = 0
+        while true {
+            let chunk = try handle.read(upToCount: 1_048_576) ?? Data()
+            if chunk.isEmpty { break }
+            hasher.update(data: chunk)
+            total += Int64(chunk.count)
+        }
+        let digest = hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        return (digest, total)
+    }
+
+    private func verifyBundleOnDisk() -> (verified: Bool, zq8Sha: String, cfgSha: String, zbpeSha: String, presentBytes: Int64) {
+        let zq8Pin = String(cString: pmc_zealot_expected_zq8_sha256())
+        let cfgPin = String(cString: pmc_zealot_expected_config_sha256())
+        let zbpePin = String(cString: pmc_zealot_expected_zbpe_sha256())
+
+        guard let dir = try? modelDirectoryURL(createIfNeeded: false) else {
+            return (false, zq8Pin, cfgPin, zbpePin, 0)
+        }
+        let fm = FileManager.default
+        let cfgURL = dir.appendingPathComponent("config.json")
+        let zbpeURL = dir.appendingPathComponent("zealot-bpe-32k.zbpe")
+        let zq8URL = dir.appendingPathComponent("zealot-gate-96m-q8-v1.zq8")
+
+        var presentBytes: Int64 = 0
+        for u in [cfgURL, zbpeURL, zq8URL] {
+            if let sz = (try? fm.attributesOfItem(atPath: u.path)[.size] as? NSNumber)?.int64Value {
+                presentBytes += sz
+            } else if let psz = (try? fm.attributesOfItem(atPath: u.path + ".part")[.size] as? NSNumber)?.int64Value {
+                presentBytes += psz
+            }
+        }
+
+        guard fm.fileExists(atPath: cfgURL.path),
+              fm.fileExists(atPath: zbpeURL.path),
+              fm.fileExists(atPath: zq8URL.path),
+              let cfgRes = try? Self.sha256Hex(of: cfgURL),
+              let zbpeRes = try? Self.sha256Hex(of: zbpeURL),
+              let zq8Res = try? Self.sha256Hex(of: zq8URL)
+        else {
+            return (false, zq8Pin, cfgPin, zbpePin, presentBytes)
+        }
+
+        let admitted = zq8Res.hex.withCString { zq8C in
+            cfgRes.hex.withCString { cfgC in
+                zbpeRes.hex.withCString { zbpeC in
+                    pmc_zealot_admit_bundle_pins(
+                        zq8C, zq8Res.bytes,
+                        cfgC, cfgRes.bytes,
+                        zbpeC, zbpeRes.bytes
+                    )
+                }
+            }
+        }
+        return (admitted, zq8Res.hex, cfgRes.hex, zbpeRes.hex, presentBytes)
+    }
+
+    private func refreshDiskVerificationState() {
+        // Optional environment seed directory for Simulator / local E2E runs
+        if let seedEnv = ProcessInfo.processInfo.environment["PSIONIC_ZEALOT_SEED_DIR"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !seedEnv.isEmpty
+        {
+            try? seedFromLocalDirectoryIfNeeded(seedPath: seedEnv)
+        }
+        let check = verifyBundleOnDisk()
+        stateLock.lock()
+        sha256Verified = check.verified
+        downloadedBytes = check.verified ? Self.totalExpectedBytes : check.presentBytes
+        if pmc_zealot_is_loaded() {
+            lifecycleState = "loaded"
+        } else if check.verified {
+            lifecycleState = "downloaded"
+        } else if lifecycleState != "downloading" {
+            lifecycleState = "not_downloaded"
+        }
+        stateLock.unlock()
+
+        if check.verified,
+           ProcessInfo.processInfo.environment["PSIONIC_ZEALOT_AUTOLOAD_ON_BOOT"] == "1",
+           !pmc_zealot_is_loaded()
+        {
+            _ = try? loadSync(preferredBackend: nil)
+        }
+    }
+
+    private func seedFromLocalDirectoryIfNeeded(seedPath: String) throws {
+        let fm = FileManager.default
+        let srcDir = URL(fileURLWithPath: seedPath, isDirectory: true)
+        let dstDir = try modelDirectoryURL(createIfNeeded: true)
+        for spec in artifactSpecs() {
+            let src = srcDir.appendingPathComponent(spec.fileName)
+            var dst = dstDir.appendingPathComponent(spec.fileName)
+            guard fm.fileExists(atPath: src.path) else { continue }
+            if let existingSz = (try? fm.attributesOfItem(atPath: dst.path)[.size] as? NSNumber)?.int64Value,
+               existingSz == spec.expectedBytes
+            {
+                continue
+            }
+            try? fm.removeItem(at: dst)
+            try fm.copyItem(at: src, to: dst)
+            var rv = URLResourceValues()
+            rv.isExcludedFromBackup = true
+            try? dst.setResourceValues(rv)
+        }
+    }
+
+    // MARK: - iOS Background Metal Drain & Thermal Observers
+
+    private func registerLifecycleObservers() {
+        let nc = NotificationCenter.default
+        observers.append(
+            nc.addObserver(
+                forName: UIApplication.willResignActiveNotification,
+                object: nil,
+                queue: nil
+            ) { _ in
+                _ = pmc_zealot_notify_background_drain(150.0)
+            }
+        )
+        observers.append(
+            nc.addObserver(
+                forName: UIApplication.didEnterBackgroundNotification,
+                object: nil,
+                queue: nil
+            ) { _ in
+                _ = pmc_zealot_notify_background_drain(150.0)
+            }
+        )
+        observers.append(
+            nc.addObserver(
+                forName: UIApplication.didBecomeActiveNotification,
+                object: nil,
+                queue: nil
+            ) { _ in
+                pmc_zealot_notify_foreground_resume()
+            }
+        )
+        observers.append(
+            nc.addObserver(
+                forName: ProcessInfo.thermalStateDidChangeNotification,
+                object: nil,
+                queue: nil
+            ) { [weak self] _ in
+                self?.syncThermalState()
+            }
+        )
+        observers.append(
+            nc.addObserver(
+                forName: Self.testBackgroundDrainNotification,
+                object: nil,
+                queue: nil
+            ) { _ in
+                _ = pmc_zealot_notify_background_drain(150.0)
+            }
+        )
+        observers.append(
+            nc.addObserver(
+                forName: Self.testForegroundResumeNotification,
+                object: nil,
+                queue: nil
+            ) { _ in
+                pmc_zealot_notify_foreground_resume()
+            }
+        )
+
+        // Darwin notifications allow `xcrun simctl spawn booted notifyutil -p ...` E2E verification!
+        let darwin = CFNotificationCenterGetDarwinNotifyCenter()
+        CFNotificationCenterAddObserver(
+            darwin,
+            Unmanaged.passUnretained(self).toOpaque(),
+            { _, _, _, _, _ in
+                _ = pmc_zealot_notify_background_drain(150.0)
+            },
+            "com.openagents.psioniccode.zealot.bgdrain" as CFString,
+            nil,
+            .deliverImmediately
+        )
+        CFNotificationCenterAddObserver(
+            darwin,
+            Unmanaged.passUnretained(self).toOpaque(),
+            { _, _, _, _, _ in
+                pmc_zealot_notify_foreground_resume()
+            },
+            "com.openagents.psioniccode.zealot.fgresume" as CFString,
+            nil,
+            .deliverImmediately
+        )
+    }
+
+    private func syncThermalState() {
+        let code: Int32
+        switch ProcessInfo.processInfo.thermalState {
+        case .nominal: code = 0
+        case .fair: code = 1
+        case .serious: code = 2
+        case .critical: code = 3
+        @unknown default: code = 0
+        }
+        pmc_zealot_set_thermal_state(code)
+    }
+
+    private static func backendCode(from raw: String?) -> Int32? {
+        guard let s = raw?.lowercased() else { return nil }
+        switch s {
+        case "auto": return PMC_ZEALOT_BACKEND_AUTO
+        case "metal": return PMC_ZEALOT_BACKEND_METAL
+        case "neon": return PMC_ZEALOT_BACKEND_NEON
+        default: return nil
+        }
+    }
+
+    private static func backendName(from code: Int32) -> String {
+        switch code {
+        case PMC_ZEALOT_BACKEND_METAL: return "metal"
+        case PMC_ZEALOT_BACKEND_NEON: return "neon"
+        default: return "auto"
+        }
+    }
+
+    private static func thermalName(from code: Int32) -> String {
+        switch code {
+        case 1: return "fair"
+        case 2: return "serious"
+        case 3: return "critical"
+        default: return "nominal"
+        }
+    }
+
+    // MARK: - RPC Operations
+
+    func getStatus(preferredBackend: String?) -> [String: Any] {
+        if let code = Self.backendCode(from: preferredBackend) {
+            pmc_zealot_set_preferred_backend(code)
+        }
+        syncThermalState()
+
+        let loaded = pmc_zealot_is_loaded()
+        let dirURL = try? modelDirectoryURL(createIfNeeded: false)
+        let excluded = dirURL.map { isExcludedFromBackup($0) } ?? false
+        let storagePath = dirURL?.path ?? "Application Support/PsionicModels/\(Self.modelId)"
+
+        stateLock.lock()
+        if loaded {
+            lifecycleState = "loaded"
+        } else if sha256Verified && lifecycleState == "loaded" {
+            lifecycleState = "downloaded"
+        }
+        let st = lifecycleState
+        let dlBytes = downloadedBytes
+        let spd = speedMbps
+        let verified = sha256Verified
+        let lms = loadMs
+        let err = lastError
+        stateLock.unlock()
+
+        var out: [String: Any] = [
+            "modelId": Self.modelId,
+            "state": st,
+            "downloadedBytes": dlBytes,
+            "totalBytes": Self.totalExpectedBytes,
+            "speedMbps": spd,
+            "sha256Verified": verified,
+            "zq8Sha256": String(cString: pmc_zealot_expected_zq8_sha256()),
+            "zbpeSha256": String(cString: pmc_zealot_expected_zbpe_sha256()),
+            "configSha256": String(cString: pmc_zealot_expected_config_sha256()),
+            "storagePath": storagePath,
+            "excludedFromBackup": excluded,
+            "loaded": loaded,
+            "loadMs": lms,
+            "preferredBackend": Self.backendName(from: pmc_zealot_get_preferred_backend()),
+            "activeBackend": String(cString: pmc_zealot_active_backend_id()),
+            "device": String(cString: pmc_zealot_device_name()),
+            "metalAvailable": pmc_zealot_metal_available(),
+            "cleanMmapBytes": pmc_zealot_clean_mmap_bytes(),
+            "dirtyRssBytes": pmc_zealot_sample_dirty_rss_bytes(),
+            "gpuScratchBytes": pmc_zealot_gpu_scratch_bytes(),
+            "availHeadroomBytes": pmc_zealot_sample_avail_headroom_bytes(),
+            "thermalState": Self.thermalName(from: pmc_zealot_get_thermal_state()),
+            "bgDrainCount": pmc_zealot_bg_drain_count(),
+            "gpuGateOpen": pmc_zealot_gpu_gate_open(),
+            "tCalComplete": Double(pmc_zealot_t_cal_complete()),
+            "tCalDestructive": Double(pmc_zealot_t_cal_destructive()),
+            "tCalGate": Double(pmc_zealot_t_cal_gate())
+        ]
+        if let err, !err.isEmpty {
+            out["lastError"] = err
+        }
+        return out
+    }
+
+    func downloadBundle(
+        seedLocalPath: String?,
+        baseUrlOverride: String?
+    ) async throws -> [String: Any] {
+        let modelDir = try modelDirectoryURL(createIfNeeded: true)
+
+        if let seed = seedLocalPath?.trimmingCharacters(in: .whitespacesAndNewlines), !seed.isEmpty {
+            try seedFromLocalDirectoryIfNeeded(seedPath: seed)
+        }
+        let preCheck = verifyBundleOnDisk()
+        if preCheck.verified {
+            stateLock.withLock {
+                sha256Verified = true
+                downloadedBytes = Self.totalExpectedBytes
+                if !pmc_zealot_is_loaded() { lifecycleState = "downloaded" }
+                lastError = nil
+            }
+            onProgress?([
+                "phase": "ready",
+                "downloadedBytes": Self.totalExpectedBytes,
+                "totalBytes": Self.totalExpectedBytes,
+                "speedMbps": 0.0,
+                "resumedFromByte": 0,
+                "currentFile": "zealot-gate-96m-q8-v1.zq8",
+                "sha256Verified": true
+            ])
+            return getStatus(preferredBackend: nil)
+        }
+
+        let rawBase = (baseUrlOverride?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap {
+            $0.isEmpty ? nil : $0
+        } ?? Self.defaultBaseUrl
+        let basePrefix = rawBase.hasSuffix("/") ? rawBase : (rawBase + "/")
+
+        #if DEBUG
+        let isDebug = true
+        #else
+        let isDebug = false
+        #endif
+
+        stateLock.withLock {
+            lifecycleState = "downloading"
+            lastError = nil
+        }
+
+        let fm = FileManager.default
+        var cumulativeCompleted: Int64 = 0
+        var totalResumedFrom: Int64 = 0
+        let startedAt = CFAbsoluteTimeGetCurrent()
+        var sessionTransferred: Int64 = 0
+        var lastEmitTime: CFAbsoluteTime = 0
+
+        do {
+            for spec in artifactSpecs() {
+                var finalURL = modelDir.appendingPathComponent(spec.fileName)
+                if fm.fileExists(atPath: finalURL.path),
+                   let res = try? Self.sha256Hex(of: finalURL),
+                   res.bytes == spec.expectedBytes && res.hex == spec.expectedSha256
+                {
+                    cumulativeCompleted += spec.expectedBytes
+                    continue
+                }
+
+                let fullUrlStr = basePrefix + spec.fileName
+                let urlAdmitted = fullUrlStr.withCString { cStr in
+                    pmc_zealot_admit_download_url(isDebug, cStr)
+                }
+                guard urlAdmitted, let url = URL(string: fullUrlStr) else {
+                    throw NSError(
+                        domain: "ZealotGym",
+                        code: 403,
+                        userInfo: [NSLocalizedDescriptionKey: "#authority rejected download URL: \(fullUrlStr)"]
+                    )
+                }
+
+                let partURL = modelDir.appendingPathComponent(spec.fileName + ".part")
+                var existingBytes = (try? fm.attributesOfItem(atPath: partURL.path)[.size] as? NSNumber)?.int64Value ?? 0
+                if existingBytes > spec.expectedBytes {
+                    try? fm.removeItem(at: partURL)
+                    existingBytes = 0
+                }
+
+                var req = URLRequest(url: url)
+                req.timeoutInterval = 120
+                if existingBytes > 0 && existingBytes < spec.expectedBytes {
+                    req.setValue("bytes=\(existingBytes)-", forHTTPHeaderField: "Range")
+                    totalResumedFrom += existingBytes
+                }
+
+                let (bytesStream, response) = try await URLSession.shared.bytes(for: req)
+                guard let http = response as? HTTPURLResponse else {
+                    throw NSError(
+                        domain: "ZealotGym",
+                        code: 500,
+                        userInfo: [NSLocalizedDescriptionKey: "Invalid HTTP response downloading \(spec.fileName)"]
+                    )
+                }
+                if http.statusCode == 200 {
+                    existingBytes = 0
+                    _ = fm.createFile(atPath: partURL.path, contents: nil)
+                } else if http.statusCode == 206 {
+                    if !fm.fileExists(atPath: partURL.path) {
+                        _ = fm.createFile(atPath: partURL.path, contents: nil)
+                    }
+                } else if http.statusCode == 416 && existingBytes == spec.expectedBytes {
+                    // Already complete in .part
+                } else {
+                    throw NSError(
+                        domain: "ZealotGym",
+                        code: http.statusCode,
+                        userInfo: [NSLocalizedDescriptionKey: "Download HTTP \(http.statusCode) on \(spec.fileName)"]
+                    )
+                }
+
+                if http.statusCode == 200 || http.statusCode == 206 {
+                    let handle = try FileHandle(forWritingTo: partURL)
+                    defer { try? handle.close() }
+                    if http.statusCode == 206 {
+                        try handle.seekToEnd()
+                    } else {
+                        try handle.truncate(atOffset: 0)
+                    }
+
+                    var chunkBuf = Data()
+                    chunkBuf.reserveCapacity(262_144)
+                    var fileReceived = existingBytes
+
+                    for try await byte in bytesStream {
+                        chunkBuf.append(byte)
+                        if chunkBuf.count >= 262_144 {
+                            try handle.write(contentsOf: chunkBuf)
+                            let n = Int64(chunkBuf.count)
+                            fileReceived += n
+                            sessionTransferred += n
+                            chunkBuf.removeAll(keepingCapacity: true)
+
+                            let now = CFAbsoluteTimeGetCurrent()
+                            if now - lastEmitTime >= 0.12 {
+                                lastEmitTime = now
+                                let dt = max(0.05, now - startedAt)
+                                let mbps = (Double(sessionTransferred) / (1024.0 * 1024.0)) / dt
+                                let curTot = cumulativeCompleted + fileReceived
+                                stateLock.withLock {
+                                    downloadedBytes = curTot
+                                    speedMbps = mbps
+                                }
+                                onProgress?([
+                                    "phase": "downloading",
+                                    "downloadedBytes": curTot,
+                                    "totalBytes": Self.totalExpectedBytes,
+                                    "speedMbps": mbps,
+                                    "resumedFromByte": totalResumedFrom,
+                                    "currentFile": spec.fileName,
+                                    "sha256Verified": false
+                                ])
+                            }
+                        }
+                    }
+                    if !chunkBuf.isEmpty {
+                        try handle.write(contentsOf: chunkBuf)
+                        sessionTransferred += Int64(chunkBuf.count)
+                    }
+                }
+
+                onProgress?([
+                    "phase": "verifying",
+                    "downloadedBytes": cumulativeCompleted + spec.expectedBytes,
+                    "totalBytes": Self.totalExpectedBytes,
+                    "speedMbps": speedMbps,
+                    "resumedFromByte": totalResumedFrom,
+                    "currentFile": spec.fileName,
+                    "sha256Verified": false
+                ])
+
+                let partDigest = try Self.sha256Hex(of: partURL)
+                guard partDigest.bytes == spec.expectedBytes, partDigest.hex == spec.expectedSha256 else {
+                    try? fm.removeItem(at: partURL)
+                    throw NSError(
+                        domain: "ZealotGym",
+                        code: 422,
+                        userInfo: [
+                            NSLocalizedDescriptionKey:
+                                "SHA-256 mismatch on \(spec.fileName) (got \(partDigest.hex.prefix(12))…)"
+                        ]
+                    )
+                }
+                try? fm.removeItem(at: finalURL)
+                try fm.moveItem(at: partURL, to: finalURL)
+                var rv = URLResourceValues()
+                rv.isExcludedFromBackup = true
+                try? finalURL.setResourceValues(rv)
+                cumulativeCompleted += spec.expectedBytes
+            }
+
+            let check = verifyBundleOnDisk()
+            guard check.verified else {
+                throw NSError(
+                    domain: "ZealotGym",
+                    code: 422,
+                    userInfo: [NSLocalizedDescriptionKey: "#authority bundle pin verification failed after download"]
+                )
+            }
+            let totalDt = max(0.05, CFAbsoluteTimeGetCurrent() - startedAt)
+            let finalMbps = sessionTransferred > 0
+                ? (Double(sessionTransferred) / (1024.0 * 1024.0)) / totalDt
+                : speedMbps
+
+            stateLock.withLock {
+                sha256Verified = true
+                downloadedBytes = Self.totalExpectedBytes
+                speedMbps = finalMbps
+                lifecycleState = pmc_zealot_is_loaded() ? "loaded" : "downloaded"
+                lastError = nil
+            }
+
+            onProgress?([
+                "phase": "ready",
+                "downloadedBytes": Self.totalExpectedBytes,
+                "totalBytes": Self.totalExpectedBytes,
+                "speedMbps": finalMbps,
+                "resumedFromByte": totalResumedFrom,
+                "currentFile": "zealot-gate-96m-q8-v1.zq8",
+                "sha256Verified": true
+            ])
+            return getStatus(preferredBackend: nil)
+        } catch {
+            let curDl = stateLock.withLock { () -> Int64 in
+                lifecycleState = "error"
+                lastError = error.localizedDescription
+                return downloadedBytes
+            }
+            onProgress?([
+                "phase": "error",
+                "downloadedBytes": curDl,
+                "totalBytes": Self.totalExpectedBytes,
+                "speedMbps": 0.0,
+                "resumedFromByte": totalResumedFrom,
+                "currentFile": "",
+                "sha256Verified": false,
+                "error": error.localizedDescription
+            ])
+            throw error
+        }
+    }
+
+    private func loadSync(preferredBackend: String?) throws -> [String: Any] {
+        let modelDir = try modelDirectoryURL(createIfNeeded: true)
+        let check = verifyBundleOnDisk()
+        guard check.verified else {
+            stateLock.lock()
+            lifecycleState = "error"
+            lastError = "Bundle missing or SHA-256 pin verification failed"
+            stateLock.unlock()
+            throw NSError(
+                domain: "ZealotGym",
+                code: 412,
+                userInfo: [NSLocalizedDescriptionKey: "Download and verify zealot-gate-96m-q8-v1 before loading"]
+            )
+        }
+
+        stateLock.lock()
+        sha256Verified = true
+        downloadedBytes = Self.totalExpectedBytes
+        lifecycleState = "loading"
+        lastError = nil
+        stateLock.unlock()
+
+        let prefCode = Self.backendCode(from: preferredBackend) ?? pmc_zealot_get_preferred_backend()
+        let availHeadroom = pmc_zealot_sample_avail_headroom_bytes()
+        var measuredLoadMs: Double = 0.0
+        var errBuf = [CChar](repeating: 0, count: 512)
+
+        let rc = modelDir.path.withCString { dirC in
+            check.zq8Sha.withCString { zq8C in
+                check.cfgSha.withCString { cfgC in
+                    check.zbpeSha.withCString { zbpeC in
+                        pmc_zealot_load(
+                            dirC,
+                            zq8C, Self.zq8ExpectedBytes,
+                            cfgC, Self.configExpectedBytes,
+                            zbpeC, Self.zbpeExpectedBytes,
+                            availHeadroom,
+                            prefCode,
+                            &measuredLoadMs,
+                            &errBuf,
+                            errBuf.count
+                        )
+                    }
+                }
+            }
+        }
+        if rc != 0 {
+            let msg = String(cString: errBuf)
+            stateLock.lock()
+            lifecycleState = "error"
+            lastError = msg
+            stateLock.unlock()
+            throw NSError(
+                domain: "ZealotGym",
+                code: Int(rc),
+                userInfo: [NSLocalizedDescriptionKey: msg.isEmpty ? "pmc_zealot_load failed (\(rc))" : msg]
+            )
+        }
+
+        stateLock.lock()
+        loadMs = measuredLoadMs
+        lifecycleState = "loaded"
+        lastError = nil
+        stateLock.unlock()
+        return getStatus(preferredBackend: nil)
+    }
+
+    func load(preferredBackend: String?, seedLocalPath: String?) async throws -> [String: Any] {
+        try await withCheckedThrowingContinuation { cont in
+            workerQueue.async {
+                do {
+                    if let seed = seedLocalPath?.trimmingCharacters(in: .whitespacesAndNewlines), !seed.isEmpty {
+                        try self.seedFromLocalDirectoryIfNeeded(seedPath: seed)
+                    }
+                    let status = try self.loadSync(preferredBackend: preferredBackend)
+                    cont.resume(returning: status)
+                } catch {
+                    cont.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    func unload() async -> [String: Any] {
+        await withCheckedContinuation { cont in
+            workerQueue.async {
+                pmc_zealot_unload()
+                self.stateLock.lock()
+                self.loadMs = 0.0
+                self.lifecycleState = self.sha256Verified ? "downloaded" : "not_downloaded"
+                self.stateLock.unlock()
+                cont.resume(returning: self.getStatus(preferredBackend: nil))
+            }
+        }
+    }
+
+    func deleteModel() async -> [String: Any] {
+        await withCheckedContinuation { cont in
+            workerQueue.async {
+                pmc_zealot_unload()
+                if let dir = try? self.modelDirectoryURL(createIfNeeded: false) {
+                    try? FileManager.default.removeItem(at: dir)
+                }
+                self.stateLock.lock()
+                self.sha256Verified = false
+                self.downloadedBytes = 0
+                self.speedMbps = 0.0
+                self.loadMs = 0.0
+                self.lifecycleState = "not_downloaded"
+                self.lastError = nil
+                self.stateLock.unlock()
+                cont.resume(returning: self.getStatus(preferredBackend: nil))
+            }
+        }
+    }
+
+    func probe(params: [String: Any]) async throws -> [String: Any] {
+        let reqData = try JSONSerialization.data(withJSONObject: params, options: [])
+        let reqStr = String(data: reqData, encoding: .utf8) ?? "{}"
+        return try await withCheckedThrowingContinuation { cont in
+            workerQueue.async {
+                var outPtr: UnsafeMutablePointer<CChar>?
+                var outLen: Int = 0
+                var errBuf = [CChar](repeating: 0, count: 512)
+                let rc = reqStr.withCString { cStr in
+                    pmc_zealot_probe_json(
+                        cStr,
+                        reqStr.utf8.count,
+                        &outPtr,
+                        &outLen,
+                        &errBuf,
+                        errBuf.count
+                    )
+                }
+                defer {
+                    if let outPtr { pmc_zealot_free_str(outPtr) }
+                }
+                guard rc == 0, let outPtr else {
+                    let msg = String(cString: errBuf)
+                    cont.resume(
+                        throwing: NSError(
+                            domain: "ZealotGym",
+                            code: Int(rc),
+                            userInfo: [NSLocalizedDescriptionKey: msg.isEmpty ? "Zealot probe failed" : msg]
+                        )
+                    )
+                    return
+                }
+                let jsonData = Data(bytes: outPtr, count: outLen)
+                guard let parsed = (try? JSONSerialization.jsonObject(with: jsonData)) as? [String: Any] else {
+                    cont.resume(
+                        throwing: NSError(
+                            domain: "ZealotGym",
+                            code: -99,
+                            userInfo: [NSLocalizedDescriptionKey: "Malformed probe JSON from native runtime"]
+                        )
+                    )
+                    return
+                }
+                cont.resume(returning: parsed)
+            }
+        }
+    }
+
+    func runBench(runLeakDrill: Bool, leakDrillOnly: Bool) async throws -> (bench: [String: Any], status: [String: Any]) {
+        try await withCheckedThrowingContinuation { cont in
+            workerQueue.async {
+                do {
+                    let modelDir = try self.modelDirectoryURL(createIfNeeded: true)
+                    let check = self.verifyBundleOnDisk()
+                    guard check.verified else {
+                        throw NSError(
+                            domain: "ZealotGym",
+                            code: 412,
+                            userInfo: [NSLocalizedDescriptionKey: "Download and verify zealot-gate-96m-q8-v1 before running benchmark"]
+                        )
+                    }
+                    let avail = pmc_zealot_sample_avail_headroom_bytes()
+                    var outPtr: UnsafeMutablePointer<CChar>?
+                    var outLen: Int = 0
+                    var errBuf = [CChar](repeating: 0, count: 512)
+                    let rc = modelDir.path.withCString { dirC in
+                        check.zq8Sha.withCString { zq8C in
+                            check.cfgSha.withCString { cfgC in
+                                check.zbpeSha.withCString { zbpeC in
+                                    pmc_zealot_run_bench_json(
+                                        dirC,
+                                        zq8C, Self.zq8ExpectedBytes,
+                                        cfgC, Self.configExpectedBytes,
+                                        zbpeC, Self.zbpeExpectedBytes,
+                                        avail,
+                                        runLeakDrill ? 1 : 0,
+                                        leakDrillOnly ? 1 : 0,
+                                        &outPtr,
+                                        &outLen,
+                                        &errBuf,
+                                        errBuf.count
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    defer {
+                        if let outPtr { pmc_zealot_free_str(outPtr) }
+                    }
+                    guard rc == 0, let outPtr else {
+                        let msg = String(cString: errBuf)
+                        throw NSError(
+                            domain: "ZealotGym",
+                            code: Int(rc),
+                            userInfo: [NSLocalizedDescriptionKey: msg.isEmpty ? "Zealot benchmark failed" : msg]
+                        )
+                    }
+                    let jsonData = Data(bytes: outPtr, count: outLen)
+                    guard let benchDict = (try? JSONSerialization.jsonObject(with: jsonData)) as? [String: Any] else {
+                        throw NSError(
+                            domain: "ZealotGym",
+                            code: -99,
+                            userInfo: [NSLocalizedDescriptionKey: "Malformed benchmark receipt JSON"]
+                        )
+                    }
+                    self.stateLock.lock()
+                    self.sha256Verified = true
+                    self.downloadedBytes = Self.totalExpectedBytes
+                    self.lifecycleState = pmc_zealot_is_loaded() ? "loaded" : "downloaded"
+                    self.stateLock.unlock()
+                    cont.resume(returning: (benchDict, self.getStatus(preferredBackend: nil)))
+                } catch {
+                    cont.resume(throwing: error)
+                }
+            }
+        }
+    }
+}

@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "pmc_zstd.h"
+#include "pmc_zealot.h"
 #include "psionic_mobile_core.h"
 
 extern _Bool ed25519_public_key(coax_v_u8 seed32, coax_v_u8 out_pk32);
@@ -565,4 +566,285 @@ Java_com_openagents_psioniccode_PmcNativeBridge_nativeNextTtsSentenceEnd(
   );
   pmc_unpin_bytes(env, textUtf8, pin);
   return (jlong)endIdx;
+}
+
+static jbyteArray pmc_cstr_to_jbytes(JNIEnv *env, const char *s) {
+  const char *safe = s != NULL ? s : "";
+  jsize len = (jsize)strlen(safe);
+  jbyteArray out = (*env)->NewByteArray(env, len);
+  if (out != NULL && len > 0) {
+    (*env)->SetByteArrayRegion(env, out, 0, len, (const jbyte *)safe);
+  }
+  return out;
+}
+
+static char *pmc_dup_nul_utf8(JNIEnv *env, jbyteArray arr) {
+  pmc_utf8_pin pin = pmc_pin_bytes(env, arr);
+  size_t len = pin.len > 0 ? (size_t)pin.len : 0;
+  char *buf = (char *)malloc(len + 1);
+  if (buf != NULL) {
+    if (len > 0 && pin.elems != NULL) memcpy(buf, pin.elems, len);
+    buf[len] = '\0';
+  }
+  pmc_unpin_bytes(env, arr, pin);
+  return buf;
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeZealotExpectedZq8Sha256(JNIEnv *env, jobject thiz) {
+  (void)thiz;
+  return pmc_cstr_to_jbytes(env, pmc_zealot_expected_zq8_sha256());
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeZealotExpectedConfigSha256(JNIEnv *env, jobject thiz) {
+  (void)thiz;
+  return pmc_cstr_to_jbytes(env, pmc_zealot_expected_config_sha256());
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeZealotExpectedZbpeSha256(JNIEnv *env, jobject thiz) {
+  (void)thiz;
+  return pmc_cstr_to_jbytes(env, pmc_zealot_expected_zbpe_sha256());
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeZealotAdmitDownloadUrl(
+    JNIEnv *env, jobject thiz, jboolean isDebug, jbyteArray urlUtf8
+) {
+  (void)thiz;
+  char *u = pmc_dup_nul_utf8(env, urlUtf8);
+  bool ok = u != NULL && pmc_zealot_admit_download_url(isDebug == JNI_TRUE, u);
+  free(u);
+  return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeZealotAdmitBundlePins(
+    JNIEnv *env, jobject thiz,
+    jbyteArray zq8Sha, jlong zq8Bytes,
+    jbyteArray cfgSha, jlong cfgBytes,
+    jbyteArray zbpeSha, jlong zbpeBytes
+) {
+  (void)thiz;
+  char *s1 = pmc_dup_nul_utf8(env, zq8Sha);
+  char *s2 = pmc_dup_nul_utf8(env, cfgSha);
+  char *s3 = pmc_dup_nul_utf8(env, zbpeSha);
+  bool ok = (s1 && s2 && s3) &&
+      pmc_zealot_admit_bundle_pins(s1, (int64_t)zq8Bytes, s2, (int64_t)cfgBytes, s3, (int64_t)zbpeBytes);
+  free(s1); free(s2); free(s3);
+  return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeZealotAdmitJetsamHeadroom(
+    JNIEnv *env, jobject thiz, jlong availBytes, jlong plannedDirtyBytes, jlong minReserveBytes
+) {
+  (void)env; (void)thiz;
+  return pmc_zealot_admit_jetsam_headroom(
+      (int64_t)availBytes, (int64_t)plannedDirtyBytes, (int64_t)minReserveBytes
+  ) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeZealotCombineLayer1AndZealot(
+    JNIEnv *env, jobject thiz, jint l1Verdict, jint zealotVerdict
+) {
+  (void)env; (void)thiz;
+  return (jint)pmc_zealot_combine_layer1_and_zealot((int)l1Verdict, (int)zealotVerdict);
+}
+
+JNIEXPORT jdouble JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeZealotLoad(
+    JNIEnv *env, jobject thiz,
+    jbyteArray modelDirUtf8,
+    jbyteArray zq8Sha, jlong zq8Bytes,
+    jbyteArray cfgSha, jlong cfgBytes,
+    jbyteArray zbpeSha, jlong zbpeBytes,
+    jlong availBytes, jint preferredBackend
+) {
+  (void)thiz;
+  char *dir = pmc_dup_nul_utf8(env, modelDirUtf8);
+  char *s1  = pmc_dup_nul_utf8(env, zq8Sha);
+  char *s2  = pmc_dup_nul_utf8(env, cfgSha);
+  char *s3  = pmc_dup_nul_utf8(env, zbpeSha);
+  char err[512] = {0};
+  double loadMs = 0.0;
+  int rc = pmc_zealot_load(
+      dir, s1, (int64_t)zq8Bytes, s2, (int64_t)cfgBytes, s3, (int64_t)zbpeBytes,
+      (int64_t)availBytes, (int)preferredBackend, &loadMs, err, sizeof(err)
+  );
+  free(dir); free(s1); free(s2); free(s3);
+  if (rc != 0) {
+    jclass exCls = (*env)->FindClass(env, "java/lang/IllegalStateException");
+    if (exCls != NULL) (*env)->ThrowNew(env, exCls, err[0] ? err : "pmc_zealot_load failed");
+    return -1.0;
+  }
+  return (jdouble)loadMs;
+}
+
+JNIEXPORT void JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeZealotUnload(JNIEnv *env, jobject thiz) {
+  (void)env; (void)thiz;
+  pmc_zealot_unload();
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeZealotIsLoaded(JNIEnv *env, jobject thiz) {
+  (void)env; (void)thiz;
+  return pmc_zealot_is_loaded() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeZealotSetPreferredBackend(
+    JNIEnv *env, jobject thiz, jint backend
+) {
+  (void)env; (void)thiz;
+  pmc_zealot_set_preferred_backend((int)backend);
+}
+
+JNIEXPORT jint JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeZealotGetPreferredBackend(JNIEnv *env, jobject thiz) {
+  (void)env; (void)thiz;
+  return (jint)pmc_zealot_get_preferred_backend();
+}
+
+JNIEXPORT jint JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeZealotGetThermalState(JNIEnv *env, jobject thiz) {
+  (void)env; (void)thiz;
+  return (jint)pmc_zealot_get_thermal_state();
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeZealotBgDrainCount(JNIEnv *env, jobject thiz) {
+  (void)env; (void)thiz;
+  return (jlong)pmc_zealot_bg_drain_count();
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeZealotGpuGateOpen(JNIEnv *env, jobject thiz) {
+  (void)env; (void)thiz;
+  return pmc_zealot_gpu_gate_open() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeZealotMetalAvailable(JNIEnv *env, jobject thiz) {
+  (void)env; (void)thiz;
+  return pmc_zealot_metal_available() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeZealotCleanMmapBytes(JNIEnv *env, jobject thiz) {
+  (void)env; (void)thiz;
+  return (jlong)pmc_zealot_clean_mmap_bytes();
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeZealotGpuScratchBytes(JNIEnv *env, jobject thiz) {
+  (void)env; (void)thiz;
+  return (jlong)pmc_zealot_gpu_scratch_bytes();
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeZealotActiveBackendId(JNIEnv *env, jobject thiz) {
+  (void)thiz;
+  return pmc_cstr_to_jbytes(env, pmc_zealot_active_backend_id());
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeZealotDeviceName(JNIEnv *env, jobject thiz) {
+  (void)thiz;
+  return pmc_cstr_to_jbytes(env, pmc_zealot_device_name());
+}
+
+JNIEXPORT jfloat JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeZealotTCalComplete(JNIEnv *env, jobject thiz) {
+  (void)env; (void)thiz;
+  return (jfloat)pmc_zealot_t_cal_complete();
+}
+
+JNIEXPORT jfloat JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeZealotTCalDestructive(JNIEnv *env, jobject thiz) {
+  (void)env; (void)thiz;
+  return (jfloat)pmc_zealot_t_cal_destructive();
+}
+
+JNIEXPORT jfloat JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeZealotTCalGate(JNIEnv *env, jobject thiz) {
+  (void)env; (void)thiz;
+  return (jfloat)pmc_zealot_t_cal_gate();
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeZealotSampleDirtyRssBytes(JNIEnv *env, jobject thiz) {
+  (void)env; (void)thiz;
+  return (jlong)pmc_zealot_sample_dirty_rss_bytes();
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeZealotSampleAvailHeadroomBytes(JNIEnv *env, jobject thiz) {
+  (void)env; (void)thiz;
+  return (jlong)pmc_zealot_sample_avail_headroom_bytes();
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeZealotProbeJson(
+    JNIEnv *env, jobject thiz, jbyteArray reqJsonUtf8
+) {
+  (void)thiz;
+  char *req = pmc_dup_nul_utf8(env, reqJsonUtf8);
+  char *outJson = NULL;
+  size_t outLen = 0;
+  char err[512] = {0};
+  int rc = pmc_zealot_probe_json(req ? req : "{}", req ? strlen(req) : 2, &outJson, &outLen, err, sizeof(err));
+  free(req);
+  if (rc != 0 || outJson == NULL) {
+    pmc_zealot_free_str(outJson);
+    jclass exCls = (*env)->FindClass(env, "java/lang/IllegalStateException");
+    if (exCls != NULL) (*env)->ThrowNew(env, exCls, err[0] ? err : "pmc_zealot_probe_json failed");
+    return NULL;
+  }
+  jbyteArray res = (*env)->NewByteArray(env, (jsize)outLen);
+  if (res != NULL && outLen > 0) {
+    (*env)->SetByteArrayRegion(env, res, 0, (jsize)outLen, (const jbyte *)outJson);
+  }
+  pmc_zealot_free_str(outJson);
+  return res;
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeZealotRunBenchJson(
+    JNIEnv *env, jobject thiz,
+    jbyteArray modelDirUtf8,
+    jbyteArray zq8Sha, jlong zq8Bytes,
+    jbyteArray cfgSha, jlong cfgBytes,
+    jbyteArray zbpeSha, jlong zbpeBytes,
+    jlong availBytes, jboolean runLeakDrill, jboolean leakDrillOnly
+) {
+  (void)thiz;
+  char *dir = pmc_dup_nul_utf8(env, modelDirUtf8);
+  char *s1  = pmc_dup_nul_utf8(env, zq8Sha);
+  char *s2  = pmc_dup_nul_utf8(env, cfgSha);
+  char *s3  = pmc_dup_nul_utf8(env, zbpeSha);
+  char *outJson = NULL;
+  size_t outLen = 0;
+  char err[512] = {0};
+  int rc = pmc_zealot_run_bench_json(
+      dir, s1, (int64_t)zq8Bytes, s2, (int64_t)cfgBytes, s3, (int64_t)zbpeBytes,
+      (int64_t)availBytes, runLeakDrill == JNI_TRUE ? 1 : 0, leakDrillOnly == JNI_TRUE ? 1 : 0,
+      &outJson, &outLen, err, sizeof(err)
+  );
+  free(dir); free(s1); free(s2); free(s3);
+  if (rc != 0 || outJson == NULL) {
+    pmc_zealot_free_str(outJson);
+    jclass exCls = (*env)->FindClass(env, "java/lang/IllegalStateException");
+    if (exCls != NULL) (*env)->ThrowNew(env, exCls, err[0] ? err : "pmc_zealot_run_bench_json failed");
+    return NULL;
+  }
+  jbyteArray res = (*env)->NewByteArray(env, (jsize)outLen);
+  if (res != NULL && outLen > 0) {
+    (*env)->SetByteArrayRegion(env, res, 0, (jsize)outLen, (const jbyte *)outJson);
+  }
+  pmc_zealot_free_str(outJson);
+  return res;
 }

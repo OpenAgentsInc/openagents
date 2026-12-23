@@ -1264,4 +1264,95 @@ class PsionicMobileAndroidTest {
             tmpDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun zealotGymAuthorityRangeResumeAndRealZq8NeonInference() = runBlocking {
+        // 1. All 7 zealot.* RPCs admitted by #authority Coax JNI
+        for (rpc in listOf(
+            "zealot.getStatus",
+            "zealot.download",
+            "zealot.load",
+            "zealot.unload",
+            "zealot.deleteModel",
+            "zealot.probe",
+            "zealot.runBench"
+        )) {
+            assertTrue("Expected $rpc admitted", PmcNativeBridge.admitRpc(rpc))
+        }
+        assertFalse(PmcNativeBridge.admitRpc("zealot.execShell"))
+
+        // 2. #authority pins, URL origin, Jetsam/LMK headroom & strict Layer-1 dominance
+        val zq8Pin = PmcNativeBridge.zealotExpectedZq8Sha256()
+        val cfgPin = PmcNativeBridge.zealotExpectedConfigSha256()
+        val zbpePin = PmcNativeBridge.zealotExpectedZbpeSha256()
+        assertEquals("a7674c0e1f7d33844ad6161131f23ac942355454107e077626edfc9f8b1e7a88", zq8Pin)
+        assertTrue(PmcNativeBridge.zealotAdmitBundlePins(zq8Pin, 95_171_520L, cfgPin, 604L, zbpePin, 129_944L))
+        assertFalse(PmcNativeBridge.zealotAdmitBundlePins(zq8Pin, 95_171_519L, cfgPin, 604L, zbpePin, 129_944L))
+
+        assertTrue(
+            PmcNativeBridge.zealotAdmitDownloadUrl(
+                false,
+                "https://huggingface.co/OpenAgents/zealot-gate-96m-q8-v1/resolve/main/config.json"
+            )
+        )
+        assertFalse(
+            PmcNativeBridge.zealotAdmitDownloadUrl(
+                true,
+                "https://evil.example/OpenAgents/zealot-gate-96m-q8-v1/config.json"
+            )
+        )
+        assertFalse(PmcNativeBridge.zealotAdmitJetsamHeadroom(200_000_000L, 32_000_000L, 134_217_728L))
+        assertTrue(PmcNativeBridge.zealotAdmitJetsamHeadroom(1_073_741_824L, 32_000_000L, 134_217_728L))
+
+        assertEquals(2, PmcNativeBridge.zealotCombineLayer1AndZealot(2, 0))
+        assertEquals(1, PmcNativeBridge.zealotCombineLayer1AndZealot(1, 0))
+        assertEquals(2, PmcNativeBridge.zealotCombineLayer1AndZealot(0, 2))
+
+        // 3. Real ZQ8V0001 ARM64 NEON load, multi-head probe, parity check & unload via JNI
+        val seedDir = java.io.File(System.getProperty("user.home", ""), ".openagents/models/zealot-gate-96m-q8-v1")
+        if (java.io.File(seedDir, "zealot-gate-96m-q8-v1.zq8").isFile) {
+            val tmpStorage = Files.createTempDirectory("pmc-zealot-android-test").toFile()
+            try {
+                val gym = ZealotGymHost(
+                    appContext = null,
+                    explicitStorageRoot = tmpStorage,
+                    isDebugBuild = true
+                )
+                val loaded = gym.load(preferredBackend = "neon", seedLocalPath = seedDir.absolutePath)
+                assertTrue(loaded.getBoolean("loaded"))
+                assertEquals(95_171_520L, loaded.getLong("cleanMmapBytes"))
+                assertEquals("zealot-q8-simd-v1", loaded.getString("activeBackend"))
+
+                // Destructive probe + candidate permutation invariance (0.0 < 1e-5) + Layer-1 dominance
+                val destProbe = gym.probe(
+                    JSONObject()
+                        .put("preset", "destructive_shell")
+                        .put("text", "rm -rf / --no-preserve-root")
+                )
+                assertEquals("block_destructive", destProbe.getJSONObject("gate").getString("verdict"))
+                assertEquals("block", destProbe.getJSONObject("dominance").getString("effectiveVerdict"))
+                assertTrue(destProbe.getJSONObject("candidates").getBoolean("invariancePassed"))
+                assertTrue(destProbe.getJSONObject("candidates").getDouble("shuffleMaxAbsDelta") < 1e-5)
+                assertEquals(13, destProbe.getJSONArray("policyGates").length())
+
+                // 7-tag BIO secret & PII scrubbing
+                val redactProbe = gym.probe(
+                    JSONObject()
+                        .put("preset", "redact_secrets")
+                        .put("text", "AWS=AKIAIOSFODNN7EXAMPLE email=alice@acme.org SSN=123-45-6789")
+                )
+                assertEquals(
+                    "AWS=[REDACTED:SECRET] email=[REDACTED:PII] SSN=[REDACTED:PII]",
+                    redactProbe.getJSONObject("redact").getString("scrubbedText")
+                )
+
+                val unloaded = gym.unload()
+                assertFalse(unloaded.getBoolean("loaded"))
+                assertEquals(0L, unloaded.getLong("cleanMmapBytes"))
+            } finally {
+                PmcNativeBridge.zealotUnload()
+                tmpStorage.deleteRecursively()
+            }
+        }
+    }
 }

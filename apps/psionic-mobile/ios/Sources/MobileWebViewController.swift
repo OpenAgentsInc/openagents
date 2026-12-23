@@ -172,6 +172,12 @@ final class MobileWebViewController: UIViewController, WKNavigationDelegate {
                 return (devURL, "hmr")
             }
         }
+        if let entryQuery = ProcessInfo.processInfo.environment["PSIONIC_ENTRY_QUERY"],
+           !entryQuery.isEmpty,
+           let qURL = URL(string: "psionic://app/index.html?\(entryQuery)")
+        {
+            return (qURL, "embedded")
+        }
         #endif
         return (URL(string: "psionic://app/index.html")!, "embedded")
     }
