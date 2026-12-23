@@ -116,6 +116,7 @@ function toDaemonClientError(error: PsionicClientError): DaemonClientError {
       return new DaemonClientError(error.message, 404)
     case "SessionBusyError":
     case "ApprovalAlreadySettledError":
+    case "ActiveExternalWriterError":
       return new DaemonClientError(error.message, 409)
     case "DirtyCheckoutConflictError":
       return new DaemonClientError(error.message, 409, error.conflictingFiles)

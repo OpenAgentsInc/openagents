@@ -432,6 +432,10 @@ class PsionicMobileInstrumentedTest {
                     )
                 }
 
+                if (request.method == "GET" && pathOnly == "/api/event") {
+                    return sseResponse(": heartbeat\n\n")
+                }
+
                 return jsonResponse(404, JSONObject().put("error", "not_found").put("path", pathOnly))
             }
         }
@@ -1543,6 +1547,316 @@ class PsionicMobileInstrumentedTest {
             runCatching { KeystoreHostVault.getInstance(appCtx).clearAll() }
             PendingShareQueueStore.defaultQueueDir(appCtx).deleteRecursively()
             MediaPickerFragment.testMockAttachmentsQueue = null
+        }
+    }
+
+    @Test
+    fun externalHarnessObservedActiveLiveTailAndNativeResumeApproval() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val appCtx = ApplicationProvider.getApplicationContext<Context>()
+        val extToken = "pss1.android_15038_ext_token"
+        val isTerminalIdle = AtomicBoolean(false)
+        val tailDelivered = AtomicBoolean(false)
+        val resumeModeUsed = AtomicReference("")
+        val resumedPrompt = AtomicReference("")
+        val resumeApprovalSettled = AtomicBoolean(false)
+
+        val extServer = MockWebServer()
+        extServer.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val rawPath = request.path ?: "/"
+                val pathOnly = rawPath.substringBefore('?')
+                val queryStr = rawPath.substringAfter('?', "")
+                val auth = request.getHeader("Authorization").orEmpty()
+
+                if (request.method == "GET" && pathOnly.startsWith("/auth/connect/")) {
+                    return jsonResponse(
+                        200,
+                        JSONObject().put("hostName", "Dev Workstation").put("confirmationCode", "EX3815")
+                    )
+                }
+                if (request.method == "POST" && pathOnly == "/api/pair/redeem") {
+                    val base = extServer.url("/").toString().trimEnd('/')
+                    val cands = JSONArray().put(JSONObject().put("kind", "lan").put("url", base))
+                    return jsonResponse(
+                        200,
+                        JSONObject()
+                            .put("serverId", "srv_android_15038")
+                            .put("hostName", "Dev Workstation")
+                            .put("platform", "darwin")
+                            .put("version", "0.6.0")
+                            .put("deviceId", "dev_android_15038")
+                            .put("sessionToken", extToken)
+                            .put("expiresAt", "2028-01-27T00:00:00Z")
+                            .put("candidateUrls", cands)
+                    )
+                }
+                if (auth != "Bearer $extToken") {
+                    return jsonResponse(401, JSONObject().put("error", "unauthorized"))
+                }
+                if (request.method == "GET" && pathOnly == "/api/health") {
+                    return jsonResponse(200, JSONObject().put("id", "srv_android_15038").put("ok", true))
+                }
+                if (request.method == "GET" && pathOnly == "/api/session") {
+                    return jsonResponse(200, JSONObject().put("sessions", JSONArray()))
+                }
+                if (request.method == "GET" && pathOnly == "/api/catalog/session") {
+                    val mode = if (isTerminalIdle.get()) "handoff_ready" else "observed_active"
+                    val cat = JSONArray().put(
+                        JSONObject()
+                            .put("catalogId", "cat_claude_live_1")
+                            .put("harness", "claude-code")
+                            .put("externalSessionId", "cl_android_38")
+                            .put("title", "External Terminal Audit")
+                            .put("cwd", "/Users/chris/openagents")
+                            .put("model", "claude-code")
+                            .put("updatedAt", "2026-12-23T01:00:00Z")
+                            .put("updatedAtMs", 1798000100000L)
+                            .put("turnCount", 2)
+                            .put("messageCount", 4)
+                            .put("controlMode", mode)
+                    )
+                    return jsonResponse(200, JSONObject().put("sessions", cat))
+                }
+                if (request.method == "GET" && pathOnly == "/api/catalog/session/cat_claude_live_1") {
+                    val mode = if (isTerminalIdle.get()) "handoff_ready" else "observed_active"
+                    val events = JSONArray()
+                        .put(JSONObject().put("kind", "user_message").put("text", "Inspect SQLite FTS5"))
+                        .put(JSONObject().put("kind", "text_delta").put("text", "Initial terminal output."))
+                    return jsonResponse(
+                        200,
+                        JSONObject()
+                            .put("catalogId", "cat_claude_live_1")
+                            .put("title", "External Terminal Audit")
+                            .put("harness", "claude-code")
+                            .put("controlMode", mode)
+                            .put("events", events)
+                    )
+                }
+                if (request.method == "GET" && pathOnly == "/api/event") {
+                    Thread.sleep(250)
+                    tailDelivered.set(true)
+                    val deltaArr = JSONArray().put(
+                        JSONObject().put("kind", "text_delta").put("text", "Android live fs.watch tail delta!")
+                    )
+                    val dataObj = JSONObject()
+                        .put("catalogId", "cat_claude_live_1")
+                        .put("harness", "claude-code")
+                        .put("externalSessionId", "cl_android_38")
+                        .put("title", "External Terminal Audit")
+                        .put("cwd", "/Users/chris/openagents")
+                        .put("model", "claude-code")
+                        .put("controlMode", "observed_active")
+                        .put("updatedAtMs", System.currentTimeMillis())
+                        .put("turnCount", 2)
+                        .put("messageCount", 5)
+                        .put("deltaEvents", deltaArr)
+                    val envelope = JSONObject()
+                        .put("id", "ev_cat_1")
+                        .put("type", "catalog.updated")
+                        .put("createdAt", System.currentTimeMillis())
+                        .put("data", dataObj)
+                    return sseResponse("id: ev_cat_1\nevent: catalog.updated\ndata: $envelope\n\n")
+                }
+                if (request.method == "POST" && pathOnly == "/api/catalog/session/cat_claude_live_1/continue") {
+                    val bodyObj = runCatching { JSONObject(request.body.readUtf8()) }.getOrDefault(JSONObject())
+                    val reqMode = bodyObj.optString("mode", "")
+                    if (reqMode == "native_resume" && !isTerminalIdle.get()) {
+                        return jsonResponse(
+                            409,
+                            JSONObject()
+                                .put("_tag", "ActiveExternalWriterError")
+                                .put("message", "Session is actively running in a desktop terminal")
+                        )
+                    }
+                    resumeModeUsed.set(reqMode.ifEmpty { "native_resume" })
+                    resumedPrompt.set(bodyObj.optString("prompt", "").ifEmpty { "Check git status on Android" })
+                    return jsonResponse(
+                        200,
+                        JSONObject()
+                            .put("ok", true)
+                            .put("mode", resumeModeUsed.get())
+                            .put("driverKind", "claude")
+                            .put("session", JSONObject().put("id", "ses_native_resumed_1"))
+                    )
+                }
+                if (request.method == "GET" && pathOnly == "/api/session/ses_native_resumed_1") {
+                    val pending = JSONArray()
+                    if (!resumeApprovalSettled.get()) {
+                        pending.put(
+                            JSONObject()
+                                .put("approvalID", "appr_ext_1")
+                                .put("sessionID", "ses_native_resumed_1")
+                                .put("toolName", "Bash")
+                                .put("summary", "git status")
+                                .put("rawArgs", """{"command":"git status"}""")
+                        )
+                    }
+                    val status = if (!resumeApprovalSettled.get()) "waiting_approval" else "idle"
+                    return jsonResponse(
+                        200,
+                        JSONObject()
+                            .put("id", "ses_native_resumed_1")
+                            .put("title", "External Terminal Audit (claude-code)")
+                            .put("status", status)
+                            .put("pendingApprovals", pending)
+                    )
+                }
+                if (request.method == "GET" && pathOnly == "/api/session/ses_native_resumed_1/diff") {
+                    return jsonResponse(200, JSONObject().put("sessionID", "ses_native_resumed_1").put("diffs", JSONArray()))
+                }
+                if (request.method == "POST" && pathOnly == "/api/session/ses_native_resumed_1/prompt") {
+                    val bodyObj = runCatching { JSONObject(request.body.readUtf8()) }.getOrDefault(JSONObject())
+                    resumedPrompt.set(bodyObj.optString("prompt", "Resume from Android"))
+                    return jsonResponse(200, JSONObject().put("accepted", true))
+                }
+                if (request.method == "POST" && pathOnly == "/api/session/ses_native_resumed_1/approval/appr_ext_1") {
+                    resumeApprovalSettled.set(true)
+                    return jsonResponse(200, JSONObject().put("settled", true).put("decision", "allow"))
+                }
+                if (request.method == "GET" && pathOnly == "/api/session/ses_native_resumed_1/log") {
+                    val follow = queryStr.contains("follow=true")
+                    if (!follow) {
+                        val sb = StringBuilder()
+                        sb.append(
+                            sseLine(
+                                1,
+                                "turn_start",
+                                JSONObject().put("seq", 1).put("type", "turn_start").put("turnNumber", 1).put("prompt", resumedPrompt.get())
+                            )
+                        )
+                        sb.append(
+                            sseLine(
+                                2,
+                                "approval_required",
+                                JSONObject()
+                                    .put("seq", 2)
+                                    .put("type", "approval_required")
+                                    .put("turnNumber", 1)
+                                    .put(
+                                        "approval",
+                                        JSONObject()
+                                            .put("approvalID", "appr_ext_1")
+                                            .put("sessionID", "ses_native_resumed_1")
+                                            .put("toolName", "Bash")
+                                            .put("summary", "git status")
+                                            .put("rawArgs", """{"command":"git status"}""")
+                                    )
+                            )
+                        )
+                        return sseResponse(sb.toString())
+                    }
+                    val waitAppr = System.currentTimeMillis() + 8_000L
+                    while (!resumeApprovalSettled.get() && System.currentTimeMillis() < waitAppr) {
+                        Thread.sleep(40)
+                    }
+                    val sb = StringBuilder(": heartbeat\n\n")
+                    if (resumeApprovalSettled.get()) {
+                        sb.append(
+                            sseLine(
+                                3,
+                                "approval_resolved",
+                                JSONObject().put("seq", 3).put("type", "approval_resolved").put("turnNumber", 1).put("approvalID", "appr_ext_1")
+                            )
+                        )
+                        sb.append(
+                            sseLine(
+                                4,
+                                "turn_event",
+                                JSONObject()
+                                    .put("seq", 4)
+                                    .put("type", "turn_event")
+                                    .put("turnNumber", 1)
+                                    .put("event", JSONObject().put("_tag", "Delta").put("turnId", "1").put("text", "Android native resume approved!"))
+                            )
+                        )
+                        sb.append(sseLine(5, "turn_complete", JSONObject().put("seq", 5).put("type", "turn_complete").put("turnNumber", 1)))
+                    }
+                    return sseResponse(sb.toString())
+                }
+                return jsonResponse(404, JSONObject().put("error", "not_found"))
+            }
+        }
+        extServer.start()
+
+        val base = extServer.url("/").toString().trimEnd('/')
+        val pairUri = "psioniccode://pair?c=ext15038&u=" + URLEncoder.encode(base, "UTF-8")
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(pairUri)).apply {
+            setClass(appCtx, MainActivity::class.java)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            putExtra(MainActivity.EXTRA_CLEAR_KEYCHAIN_ON_BOOT, "1")
+        }
+
+        val act = instrumentation.startActivitySync(intent) as MainActivity
+        try {
+            waitForJsTruthy(act, "Confirm host card", """document.body.innerText.includes("Confirm host")""")
+            tapDomElement(act, """Array.from(document.querySelectorAll("button")).find(b => b.textContent?.trim() === "Pair host")""", "Pair host")
+
+            waitForJsTruthy(act, "External Terminal Audit row", """document.body.innerText.includes("External Terminal Audit")""")
+            tapDomElement(
+                act,
+                """Array.from(document.querySelectorAll("button")).find(b => b.textContent?.includes("External Terminal Audit"))""",
+                "Open External Terminal Audit"
+            )
+
+            // 1. Verify observed_active banner & live catalog.updated SSE tail delta
+            waitForJsTruthy(
+                act,
+                "observed_active banner with disabled Resume",
+                """
+                (() => {
+                  const banner = document.querySelector('[data-testid="external-session-banner"]');
+                  const resumeBtn = document.querySelector('[data-testid="external-resume-btn"]');
+                  return banner?.getAttribute("data-control-mode") === "observed_active"
+                    && Boolean(resumeBtn?.hasAttribute("disabled"))
+                    && document.body.innerText.includes("Active in terminal");
+                })()
+                """.trimIndent()
+            )
+
+            waitForJsTruthy(
+                act,
+                "Live fs.watch tail delta streamed on Android",
+                """document.body.innerText.includes("Android live fs.watch tail delta!")"""
+            )
+
+            // 2. Flip terminal session to idle -> wait for catalog-idle-probe to enable Resume -> tap Resume!
+            isTerminalIdle.set(true)
+            waitForJsTruthy(
+                act,
+                "Idle on computer banner with enabled Resume",
+                """
+                (() => {
+                  const banner = document.querySelector('[data-testid="external-session-banner"]');
+                  const resumeBtn = document.querySelector('[data-testid="external-resume-btn"]');
+                  return banner?.getAttribute("data-control-mode") === "handoff_ready"
+                    && resumeBtn && !resumeBtn.hasAttribute("disabled")
+                    && document.body.innerText.includes("Idle on computer");
+                })()
+                """.trimIndent()
+            )
+
+            // 3. Tap Resume (native_resume) -> settle live Bash approval -> verify streamed native reply!
+            tapDomElement(act, """document.querySelector('[data-testid="external-resume-btn"]')""", "Resume native")
+            waitForJsTruthy(
+                act,
+                "Switched to live native_resume session",
+                """!document.querySelector('[data-testid="external-session-banner"]')"""
+            )
+            assertEquals("native_resume", resumeModeUsed.get())
+
+            waitForJsTruthy(act, "Native driver approval card", """document.body.innerText.includes("git status") && document.body.innerText.includes("Allow")""")
+            tapDomElement(act, """Array.from(document.querySelectorAll("button")).find(b => b.textContent?.trim() === "Allow")""", "Allow")
+
+            waitForJsTruthy(
+                act,
+                "Streamed native resume reply after approval",
+                """document.body.innerText.includes("Android native resume approved!")"""
+            )
+        } finally {
+            runCatching { act.finish() }
+            runCatching { extServer.shutdown() }
+            runCatching { KeystoreHostVault.getInstance(appCtx).clearAll() }
         }
     }
 

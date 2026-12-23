@@ -73,6 +73,14 @@ import {
   toggleQuestionSelection
 } from "./workbenchHelpers.ts"
 import {
+  appendCatalogDeltaEvents,
+  type CatalogContinuationMode,
+  type ExternalControlMode,
+  normalizeExternalControlMode,
+  parseCatalogUpdatedSsePayload,
+  renderExternalSessionBanner
+} from "./externalSessionBanner.ts"
+import {
   applyAutocompleteToTextareaSync,
   buildMobileModelOptions,
   type ComposerAutocompleteItem,
@@ -185,6 +193,8 @@ export const MobileModel = Schema.Struct({
   activeHostId: Schema.optional(Schema.String),
   activeSessionId: Schema.optional(Schema.String),
   activeCatalogId: Schema.optional(Schema.String),
+  activeCatalogControlMode: Schema.optional(Schema.Literals(["observed_active", "handoff_ready"])),
+  activeCatalogHarnessLabel: Schema.optional(Schema.String),
   activeTitle: Schema.String,
   activeSubtitle: Schema.String,
   activeStatus: Schema.Literals(["idle", "running", "waiting_approval", "stopped", "error"]),
@@ -310,9 +320,19 @@ export const MobileMsg = UiSchema.TaggedEnum({
     catalogId: Schema.String,
     title: Schema.String,
     subtitle: Schema.String,
+    harnessLabel: Schema.String,
+    controlMode: Schema.Literals(["observed_active", "handoff_ready"]),
+    streamId: Schema.optional(Schema.String),
     items: Schema.Array(Schema.Unknown)
   },
-  ContinueCatalogRequested: { prompt: Schema.optional(Schema.String) },
+  CatalogControlModePolled: {
+    catalogId: Schema.String,
+    controlMode: Schema.Literals(["observed_active", "handoff_ready"])
+  },
+  ContinueCatalogRequested: {
+    prompt: Schema.optional(Schema.String),
+    mode: Schema.optional(Schema.Literals(["native_resume", "psionic_fork"]))
+  },
   SubmitComposerRequested: {},
   PromptQueued: {},
   AbortTurnRequested: {},
@@ -1575,6 +1595,7 @@ const OpenCatalogSessionCommand = Command.make(
         requestHostJson<{
           title?: string
           harness?: string
+          controlMode?: string
           events?: ReadonlyArray<Record<string, unknown>>
         }>(hostId, "GET", `/api/catalog/session/${encodeURIComponent(catalogId)}`, {
           timeoutMs: 6_000
@@ -1613,11 +1634,24 @@ const OpenCatalogSessionCommand = Command.make(
         }
       }
       const harnessLabel = formatHarnessLabel(String(res.data.harness ?? "psionic-code"))
+      const controlMode = normalizeExternalControlMode(res.data.controlMode)
+      const streamId = mintClientSortableId("sse")
+      const openedStream = await invokeMobileBridgeRpc("transport.openSse", {
+        streamId,
+        hostId,
+        path: "/api/event",
+        query: { types: "catalog.updated" }
+      })
+        .then(() => streamId)
+        .catch(() => undefined)
       return {
         hostId,
         catalogId,
         title: String(res.data.title ?? "Transcript"),
         subtitle: `${harnessLabel} on ${hostName}`,
+        harnessLabel,
+        controlMode,
+        streamId: openedStream,
         items
       }
     }).pipe(
@@ -1628,6 +1662,9 @@ const OpenCatalogSessionCommand = Command.make(
             catalogId: r.catalogId,
             title: r.title,
             subtitle: r.subtitle,
+            harnessLabel: r.harnessLabel,
+            controlMode: r.controlMode,
+            streamId: r.streamId,
             items: [...r.items]
           }),
         onFailure: (err) =>
@@ -1645,26 +1682,55 @@ const ContinueCatalogCommand = Command.make(
       hostId: Schema.String,
       catalogId: Schema.String,
       prompt: Schema.optional(Schema.String),
+      mode: Schema.optional(Schema.Literals(["native_resume", "psionic_fork"])),
+      prevStreamId: Schema.optional(Schema.String),
+      priorItems: Schema.Array(Schema.Unknown),
       hosts: Schema.Array(Schema.Unknown)
     },
     mode: "switch"
   },
-  ({ hostId, catalogId, prompt, hosts }) =>
+  ({ hostId, catalogId, prompt, mode, prevStreamId, priorItems, hosts }) =>
     Effect.tryPromise(async () => {
-      const contRes = await requestHostJson<{ session?: { id?: string } }>(
+      if (prevStreamId) {
+        await invokeMobileBridgeRpc("transport.closeSse", { streamId: prevStreamId }).catch(
+          () => undefined
+        )
+      }
+      const reqBody: Record<string, unknown> = {}
+      if (prompt && prompt.trim()) {
+        reqBody["prompt"] = prompt.trim()
+      }
+      if (mode) {
+        reqBody["mode"] = mode
+      }
+      const contRes = await requestHostJson<{
+        session?: { id?: string }
+        message?: string
+      }>(
         hostId,
         "POST",
         `/api/catalog/session/${encodeURIComponent(catalogId)}/continue`,
         {
-          body: prompt && prompt.trim() ? { prompt: prompt.trim() } : {},
+          body: reqBody,
           timeoutMs: 10_000
         }
       )
+      if (contRes.status === 409) {
+        throw new Error(contRes.data?.message || "Session is active in terminal; use Fork or wait until idle")
+      }
       const sessionId = contRes.data?.session?.id
       if (contRes.status !== 200 || !sessionId) {
-        throw new Error("Could not continue transcript")
+        throw new Error(contRes.data?.message || "Could not continue transcript")
       }
-      return await openLiveSessionView(hostId, sessionId, hosts as ReadonlyArray<PairedHostSummary>)
+      const loaded = await openLiveSessionView(
+        hostId,
+        sessionId,
+        hosts as ReadonlyArray<PairedHostSummary>
+      )
+      const seedItems = priorItems as ReadonlyArray<TranscriptItemView>
+      return loaded.items.length === 0 && seedItems.length > 0
+        ? { ...loaded, items: [...seedItems] }
+        : loaded
     }).pipe(
       Effect.match({
         onSuccess: (loaded) => toLiveSessionLoadedMsg(loaded),
@@ -2673,6 +2739,8 @@ export const PsionicMobileApp = Html.component({
       activeHostId: undefined,
       activeSessionId: undefined,
       activeCatalogId: undefined,
+      activeCatalogControlMode: undefined,
+      activeCatalogHarnessLabel: undefined,
       activeTitle: "Thread",
       activeSubtitle: "Ready",
       activeStatus: "idle",
@@ -2734,6 +2802,37 @@ export const PsionicMobileApp = Html.component({
   subscriptions: ({ model }) => [
     Subscription.make("bridge-events", model.activeStreamId ?? "idle", (sid) =>
       bridgeRuntimeStream(sid === "idle" ? undefined : sid)
+    ),
+    Subscription.make(
+      "catalog-idle-probe",
+      model.activeSelectionKind === "catalog" &&
+        model.activeCatalogControlMode === "observed_active" &&
+        model.activeHostId &&
+        model.activeCatalogId
+        ? `${model.activeHostId}::${model.activeCatalogId}`
+        : "off",
+      (key): Stream.Stream<MobileMsg> => {
+        if (key === "off") return Stream.empty
+        const [hostId, catalogId] = key.split("::")
+        return Stream.tick("1500 millis").pipe(
+          Stream.mapEffect(() =>
+            Effect.tryPromise(async (): Promise<MobileMsg | undefined> => {
+              const res = await requestHostJson<{ controlMode?: string }>(
+                hostId!,
+                "GET",
+                `/api/catalog/session/${encodeURIComponent(catalogId!)}`,
+                { timeoutMs: 4_000 }
+              )
+              if (res.status !== 200 || !res.data) return undefined
+              return MobileMsg.CatalogControlModePolled({
+                catalogId: catalogId!,
+                controlMode: normalizeExternalControlMode(res.data.controlMode)
+              })
+            }).pipe(Effect.orElseSucceed((): MobileMsg | undefined => undefined))
+          ),
+          Stream.filter((m): m is MobileMsg => m !== undefined)
+        )
+      }
     ),
     ColorThemeSubscription((spec) => MobileMsg.SetColorTheme({ themeId: spec.id }))
   ],
@@ -3079,7 +3178,10 @@ export const PsionicMobileApp = Html.component({
         })
       )
     },
-    CatalogSessionLoaded: ($, { hostId, catalogId, title, subtitle, items }) =>
+    CatalogSessionLoaded: (
+      $,
+      { hostId, catalogId, title, subtitle, harnessLabel, controlMode, streamId, items }
+    ) =>
       $.set({
         ...$.model,
         activeTab: "thread",
@@ -3088,10 +3190,12 @@ export const PsionicMobileApp = Html.component({
         activeHostId: hostId,
         activeSessionId: undefined,
         activeCatalogId: catalogId,
+        activeCatalogControlMode: controlMode,
+        activeCatalogHarnessLabel: harnessLabel,
         activeTitle: title,
         activeSubtitle: subtitle,
         activeStatus: "idle",
-        activeStreamId: undefined,
+        activeStreamId: streamId,
         transcriptItems: items,
         activeApprovals: [],
         diffDrawerOpen: false,
@@ -3104,7 +3208,19 @@ export const PsionicMobileApp = Html.component({
         followingTail: true,
         errorNotice: undefined
       }).run(ScrollThreadBottomCommand.make()),
-    ContinueCatalogRequested: ($, { prompt }) => {
+    CatalogControlModePolled: ($, { catalogId, controlMode }) => {
+      if ($.model.activeSelectionKind !== "catalog" || $.model.activeCatalogId !== catalogId) {
+        return $.set($.model)
+      }
+      if ($.model.activeCatalogControlMode === controlMode) {
+        return $.set($.model)
+      }
+      return $.set({
+        ...$.model,
+        activeCatalogControlMode: controlMode
+      })
+    },
+    ContinueCatalogRequested: ($, { prompt, mode }) => {
       if (!$.model.activeHostId || !$.model.activeCatalogId) return $.set($.model)
       return $.set({
         ...$.model,
@@ -3115,6 +3231,9 @@ export const PsionicMobileApp = Html.component({
           hostId: $.model.activeHostId,
           catalogId: $.model.activeCatalogId,
           prompt,
+          mode,
+          prevStreamId: $.model.activeStreamId,
+          priorItems: $.model.transcriptItems,
           hosts: $.model.hosts
         })
       )
@@ -3301,6 +3420,37 @@ export const PsionicMobileApp = Html.component({
     },
     SseBatchArrived: ($, { frames }) => {
       const typedFrames = frames as ReadonlyArray<MobileSseFrameEvent>
+      if ($.model.activeSelectionKind === "catalog" && $.model.activeCatalogId) {
+        let nextItems = $.model.transcriptItems as ReadonlyArray<TranscriptItemView>
+        let nextControlMode: ExternalControlMode =
+          $.model.activeCatalogControlMode ?? "handoff_ready"
+        let changed = false
+        for (const frame of typedFrames) {
+          if (frame.streamId !== $.model.activeStreamId) continue
+          if (frame.kind === "event" && frame.data) {
+            outboxQueue.notifyServerContact()
+            const parsed = parseCatalogUpdatedSsePayload(frame.data)
+            if (parsed && parsed.catalogId === $.model.activeCatalogId) {
+              nextControlMode = parsed.controlMode
+              nextItems = appendCatalogDeltaEvents(
+                nextItems,
+                parsed.deltaEvents
+              ) as ReadonlyArray<TranscriptItemView>
+              changed = true
+            }
+          }
+        }
+        if (!changed) return $.set($.model)
+        const nextState = $.set({
+          ...$.model,
+          activeCatalogControlMode: nextControlMode,
+          transcriptItems: [...nextItems],
+          outboxTick: $.model.outboxTick + 1
+        })
+        return scrollTracker.isFollowingTail
+          ? nextState.run(ScrollThreadBottomCommand.make())
+          : nextState
+      }
       const parsedEntries: Array<Record<string, unknown>> = []
       for (const frame of typedFrames) {
         if (frame.streamId !== $.model.activeStreamId) continue
@@ -4560,10 +4710,13 @@ export const PsionicMobileApp = Html.component({
                 : null,
               model.activeSelectionKind === "catalog"
                 ? renderActionButton({
-                    primary: !anyModalOpen,
+                    primary: false,
                     size: "sm",
                     loading: model.continuingCatalog,
-                    onClick: MobileMsg.ContinueCatalogRequested({ prompt: undefined }),
+                    onClick: MobileMsg.ContinueCatalogRequested({
+                      prompt: undefined,
+                      mode: undefined
+                    }),
                     testId: "continue-catalog-btn",
                     label: "Continue here"
                   })
@@ -4582,6 +4735,25 @@ export const PsionicMobileApp = Html.component({
                     })
             )
           ),
+          model.activeSelectionKind === "catalog"
+            ? renderExternalSessionBanner(h, {
+                controlMode:
+                  (model.activeCatalogControlMode as CatalogContinuationMode extends never
+                    ? never
+                    : ExternalControlMode | undefined) ?? "handoff_ready",
+                harnessLabel: model.activeCatalogHarnessLabel ?? "Psionic",
+                loading: model.continuingCatalog,
+                suppressPrimary: anyModalOpen,
+                onResumeNative: MobileMsg.ContinueCatalogRequested({
+                  prompt: undefined,
+                  mode: "native_resume"
+                }),
+                onForkPsionic: MobileMsg.ContinueCatalogRequested({
+                  prompt: undefined,
+                  mode: "psionic_fork"
+                })
+              })
+            : null,
           h.div
             .id("pm-thread-scroll")
             .class("pm-thread-scroll")

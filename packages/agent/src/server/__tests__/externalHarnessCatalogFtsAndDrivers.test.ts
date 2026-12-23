@@ -1,0 +1,674 @@
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { performance } from "node:perf_hooks"
+import { DatabaseSync } from "node:sqlite"
+import * as Effect from "effect/Effect"
+import * as Scope from "effect/Scope"
+import { describe, expect, it } from "vitest"
+import { makeMemoryAcpTransportPair } from "@openagentsinc/effect-acp/transports"
+import { makeAcpRpcConnection } from "@openagentsinc/effect-acp"
+import {
+  ExternalHarnessCatalog,
+  makeAcpResumeDriver,
+  makeEventFeed,
+  ServerFetch,
+  ServerProcess
+} from "../index.ts"
+
+function writeExecutableNodeScript(dir: string, name: string, jsBody: string): string {
+  const scriptPath = path.join(dir, name)
+  fs.writeFileSync(scriptPath, `#!/usr/bin/env node\n${jsBody}\n`, { mode: 0o755 })
+  fs.chmodSync(scriptPath, 0o755)
+  return scriptPath
+}
+
+describe("#15038 ExternalHarnessCatalog SQLite FTS5, fs.watch EventFeed & Native-Resume Drivers", () => {
+  it("indexes JSONL byte-offsets and read-only SQLite stores incrementally into 0600 FTS5 (< 5 ms warm search)", () => {
+    const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "oa-15038-fts-"))
+    let fakeNowMs = 1_770_000_000_000
+    const catalog = new ExternalHarnessCatalog({
+      homeDir: tmpHome,
+      defaultCwd: tmpHome,
+      nowMs: () => fakeNowMs
+    })
+
+    try {
+      const claudeDir = path.join(tmpHome, ".claude", "projects", "repo-alpha")
+      const codexDir = path.join(tmpHome, ".codex", "sessions", "2026", "12", "23")
+      const opencodeDir = path.join(tmpHome, ".local", "share", "opencode")
+      fs.mkdirSync(claudeDir, { recursive: true })
+      fs.mkdirSync(codexDir, { recursive: true })
+      fs.mkdirSync(opencodeDir, { recursive: true })
+
+      // Populate 55 realistic JSONL sessions for warm FTS5 benchmark
+      for (let i = 0; i < 55; i += 1) {
+        const p = path.join(
+          i % 2 === 0 ? claudeDir : codexDir,
+          `bench-session-${String(i).padStart(3, "0")}.jsonl`
+        )
+        const keyword = i === 17 ? "quasar_hyperbolic_manifold_router" : `routine_worker_${i}`
+        fs.writeFileSync(
+          p,
+          [
+            JSON.stringify({
+              type: "user",
+              sessionId: `ext_ses_${i}`,
+              cwd: tmpHome,
+              timestamp: "2026-12-23T01:00:00Z",
+              message: { role: "user", content: `Investigate ${keyword} latency in module ${i}` }
+            }),
+            JSON.stringify({
+              type: "assistant",
+              sessionId: `ext_ses_${i}`,
+              cwd: tmpHome,
+              timestamp: "2026-12-23T01:00:05Z",
+              message: {
+                role: "assistant",
+                model: "ext-pro",
+                content: [{ type: "text", text: `Completed audit for ${keyword}.` }]
+              }
+            })
+          ].join("\n") + "\n"
+        )
+        const pastSec = (fakeNowMs - 60_000 - i * 1_000) / 1_000
+        fs.utimesSync(p, pastSec, pastSec)
+      }
+
+      // Create an external WAL SQLite harness store (`opencode.sqlite`)
+      const extSqlitePath = path.join(opencodeDir, "opencode.sqlite")
+      const writerDb = new DatabaseSync(extSqlitePath)
+      writerDb.exec(`
+        PRAGMA journal_mode = WAL;
+        CREATE TABLE sessions (
+          id TEXT PRIMARY KEY,
+          title TEXT NOT NULL,
+          directory TEXT NOT NULL,
+          model TEXT NOT NULL,
+          updated_at_ms INTEGER NOT NULL
+        );
+        CREATE TABLE messages (
+          id TEXT PRIMARY KEY,
+          session_id TEXT NOT NULL,
+          role TEXT NOT NULL,
+          content TEXT NOT NULL
+        );
+      `)
+      writerDb
+        .prepare(`INSERT INTO sessions VALUES (?, ?, ?, ?, ?)`)
+        .run("oc_sqlite_1", "SQLite Harness Migration", tmpHome, "opencode-fast", fakeNowMs - 30_000)
+      writerDb
+        .prepare(`INSERT INTO messages VALUES (?, ?, ?, ?)`)
+        .run("m1", "oc_sqlite_1", "user", "Verify zenshin_sqlite_cursor_token indexing")
+      writerDb
+        .prepare(`INSERT INTO messages VALUES (?, ?, ?, ?)`)
+        .run("m2", "oc_sqlite_1", "assistant", "Indexed read-only SQLite store cleanly.")
+
+      const initialList = catalog.listSessions({ limit: 100 })
+      expect(initialList.length).toBe(56)
+
+      // Verify `harness-catalog.sqlite` exists with 0600 permissions on POSIX
+      const catalogDbPath = catalog.getDatabasePath()
+      expect(fs.existsSync(catalogDbPath)).toBe(true)
+      if (process.platform !== "win32") {
+        expect(fs.statSync(catalogDbPath).mode & 0o777).toBe(0o600)
+      }
+
+      // Benchmark warm FTS5 search (< 5 ms requirement)
+      // Warmup 1 query, then measure 10 warm queries
+      const warmCheck = catalog.listSessions({ query: "quasar_hyperbolic", limit: 10 })
+      expect(warmCheck.length).toBe(1)
+      expect(warmCheck[0]!.externalSessionId).toBe("ext_ses_17")
+      expect(warmCheck[0]!.controlMode).toBe("handoff_ready")
+
+      const samplesMs: Array<number> = []
+      for (let r = 0; r < 10; r += 1) {
+        const t0 = performance.now()
+        const hits = catalog.listSessions({ query: "quasar_hyperbolic", limit: 20 })
+        samplesMs.push(performance.now() - t0)
+        expect(hits.length).toBe(1)
+      }
+      samplesMs.sort((a, b) => a - b)
+      const medianMs = samplesMs[Math.floor(samplesMs.length / 2)]!
+      expect(medianMs).toBeLessThan(5)
+
+      // Verify read-only SQLite session is searchable via FTS5 + incremental rowid advance
+      const sqliteHits = catalog.listSessions({ query: "zenshin_sqlite_cursor_token" })
+      expect(sqliteHits.length).toBe(1)
+      expect(sqliteHits[0]!.harness).toBe("opencode")
+      expect(sqliteHits[0]!.externalSessionId).toBe("oc_sqlite_1")
+
+      // Append a new row to the WAL-mode external SQLite DB without checkpointing
+      fakeNowMs += 5_000
+      writerDb
+        .prepare(`INSERT INTO messages VALUES (?, ?, ?, ?)`)
+        .run("m3", "oc_sqlite_1", "assistant", "Appended nebula_wal_delta_token in WAL!")
+      writerDb.close()
+
+      catalog.refresh("opencode")
+      const walHits = catalog.listSessions({ query: "nebula_wal_delta_token" })
+      expect(walHits.length).toBe(1)
+      expect(walHits[0]!.messageCount).toBe(3)
+
+      // Verify incremental byte-offset JSONL append on bench-session-017.jsonl
+      const targetJsonl = path.join(codexDir, "bench-session-017.jsonl")
+      const sizeBefore = fs.statSync(targetJsonl).size
+      fs.appendFileSync(
+        targetJsonl,
+        JSON.stringify({
+          type: "assistant",
+          sessionId: "ext_ses_17",
+          cwd: tmpHome,
+          message: {
+            role: "assistant",
+            content: [{ type: "text", text: "Appended incremental_tail_marker_99 live!" }]
+          }
+        }) + "\n"
+      )
+      fakeNowMs = Date.now()
+      const deltas = catalog.refresh("codex")
+      expect(deltas.some((d) => d.summary.externalSessionId === "ext_ses_17")).toBe(true)
+
+      const appendedHit = catalog.listSessions({ query: "incremental_tail_marker_99" })
+      expect(appendedHit.length).toBe(1)
+      expect(appendedHit[0]!.controlMode).toBe("observed_active")
+
+      // Confirm byte_offset advanced past sizeBefore in catalog_sources
+      const inspectDb = new DatabaseSync(catalogDbPath, { open: true, readOnly: true })
+      const cursorRow = inspectDb
+        .prepare(`SELECT byte_offset, byte_size FROM catalog_sources WHERE file_path = ?`)
+        .get(targetJsonl) as { byte_offset: number; byte_size: number } | undefined
+      inspectDb.close()
+      expect(cursorRow).toBeDefined()
+      expect(cursorRow!.byte_offset).toBeGreaterThan(sizeBefore)
+      expect(cursorRow!.byte_offset).toBe(cursorRow!.byte_size)
+    } finally {
+      catalog.close()
+      fs.rmSync(tmpHome, { recursive: true, force: true })
+    }
+  })
+
+  it("emits debounced fs.watch catalog.updated events onto EventFeed and blocks native_resume with 409 ActiveExternalWriterError while observed_active", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-15038-watch-"))
+    const claudeDir = path.join(tmpDir, ".claude", "projects", "live-proj")
+    const binDir = path.join(tmpDir, "bin")
+    fs.mkdirSync(claudeDir, { recursive: true })
+    fs.mkdirSync(binDir, { recursive: true })
+
+    const fakeClaudeBin = writeExecutableNodeScript(
+      binDir,
+      "mock-claude",
+      `process.stdin.on("data", () => {});`
+    )
+
+    const sessionFile = path.join(claudeDir, "active-terminal.jsonl")
+    fs.writeFileSync(
+      sessionFile,
+      JSON.stringify({
+        type: "user",
+        sessionId: "cl_live_1",
+        cwd: tmpDir,
+        message: { role: "user", content: "Streaming in terminal right now" }
+      }) + "\n"
+    )
+
+    const scope = Effect.runSync(Scope.make())
+    try {
+      const feed = await Effect.runPromise(makeEventFeed().pipe(Scope.provide(scope)))
+      const catalog = new ExternalHarnessCatalog({
+        roots: [{ harness: "claude-code", dir: path.join(tmpDir, ".claude", "projects") }],
+        defaultCwd: tmpDir,
+        dbPath: path.join(tmpDir, "harness-catalog.sqlite")
+      })
+      catalog.refresh()
+
+      const observedEvents: Array<Record<string, unknown>> = []
+      const origPublishSync = feed.publishSync.bind(feed)
+      const spyFeed = {
+        ...feed,
+        publishSync: (input: Parameters<typeof feed.publishSync>[0], nowMs?: number) => {
+          if (input.type === "catalog.updated") {
+            observedEvents.push(input.data)
+          }
+          return origPublishSync(input, nowMs)
+        }
+      }
+
+      catalog.startWatching(spyFeed, { debounceMs: 25 })
+
+      // Append a live streaming assistant turn while fs.watch is active
+      fs.appendFileSync(
+        sessionFile,
+        JSON.stringify({
+          type: "assistant",
+          sessionId: "cl_live_1",
+          cwd: tmpDir,
+          message: {
+            role: "assistant",
+            content: [{ type: "text", text: "Live terminal token delta!" }]
+          }
+        }) + "\n"
+      )
+
+      const deadline = Date.now() + 2_500
+      while (observedEvents.length === 0 && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 30))
+      }
+      catalog.stopWatching()
+
+      expect(observedEvents.length).toBeGreaterThanOrEqual(1)
+      expect(observedEvents[0]!["controlMode"]).toBe("observed_active")
+
+      const srv = await Effect.runPromise(
+        ServerProcess.start({
+          hostname: "127.0.0.1",
+          port: 0,
+          token: "watch_tok",
+          serviceFile: false,
+          defaultDirectory: tmpDir,
+          externalCatalog: catalog,
+          externalCatalogWatch: false,
+          driverCommandOverrides: {
+            "claude-code": { command: fakeClaudeBin }
+          }
+        }).pipe(Scope.provide(scope))
+      )
+
+      const listed = catalog.listSessions()
+      expect(listed.length).toBe(1)
+      const catalogId = listed[0]!.catalogId
+      expect(listed[0]!.controlMode).toBe("observed_active")
+
+      // Explicit native_resume while observed_active MUST fail with 409 ActiveExternalWriterError
+      const conflictRes = await fetch(
+        `${srv.registration.url}/api/catalog/session/${encodeURIComponent(catalogId)}/continue`,
+        {
+          method: "POST",
+          headers: {
+            authorization: "Bearer watch_tok",
+            "content-type": "application/json"
+          },
+          body: JSON.stringify({ mode: "native_resume" })
+        }
+      )
+      expect(conflictRes.status).toBe(409)
+      const conflictBody = (await conflictRes.json()) as { _tag: string; controlMode: string }
+      expect(conflictBody._tag).toBe("ActiveExternalWriterError")
+      expect(conflictBody.controlMode).toBe("observed_active")
+
+      // Explicit psionic_fork while observed_active succeeds safely without touching the terminal writer
+      const forkRes = await fetch(
+        `${srv.registration.url}/api/catalog/session/${encodeURIComponent(catalogId)}/continue`,
+        {
+          method: "POST",
+          headers: {
+            authorization: "Bearer watch_tok",
+            "content-type": "application/json"
+          },
+          body: JSON.stringify({ mode: "psionic_fork" })
+        }
+      )
+      expect(forkRes.status).toBe(200)
+      const forkBody = (await forkRes.json()) as { mode: string; driverKind: string }
+      expect(forkBody.mode).toBe("psionic_fork")
+      expect(forkBody.driverKind).toBe("psionic")
+
+      // Age file mtime past 10s, verify PID lockfile still keeps it observed_active until removed
+      const oldSec = (Date.now() - 30_000) / 1_000
+      fs.utimesSync(sessionFile, oldSec, oldSec)
+      const lockPath = `${sessionFile}.lock`
+      fs.writeFileSync(lockPath, String(process.pid))
+      catalog.refresh()
+      expect(catalog.getSession(catalogId)?.controlMode).toBe("observed_active")
+
+      fs.rmSync(lockPath, { force: true })
+      expect(catalog.getSession(catalogId)?.controlMode).toBe("handoff_ready")
+      catalog.close()
+    } finally {
+      await Effect.runPromise(Scope.close(scope, { _tag: "Success", value: undefined } as never))
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  it("resumes idle external sessions in-place via ClaudeStreamJsonDriver, CodexAppServerDriver, and AcpResumeDriver with live approvals", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-15038-drivers-"))
+    const binDir = path.join(tmpDir, "bin")
+    const claudeDir = path.join(tmpDir, ".claude", "projects", "app")
+    const codexDir = path.join(tmpDir, ".codex", "sessions", "2026", "12", "23")
+    const geminiDir = path.join(tmpDir, ".gemini", "tmp", "proj")
+    fs.mkdirSync(binDir, { recursive: true })
+    fs.mkdirSync(claudeDir, { recursive: true })
+    fs.mkdirSync(codexDir, { recursive: true })
+    fs.mkdirSync(geminiDir, { recursive: true })
+
+    // 1. Mock stream-json external CLI (`claude`) with `--resume` verification + stdio approval handshake
+    const mockClaudePath = writeExecutableNodeScript(
+      binDir,
+      "mock-claude-stream",
+      `
+const readline = require("node:readline");
+const args = process.argv.slice(2);
+const resumeIdx = args.indexOf("--resume");
+const resumedId = resumeIdx >= 0 ? args[resumeIdx + 1] : "missing";
+const rl = readline.createInterface({ input: process.stdin });
+let userPrompt = "";
+rl.on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.type === "user") {
+    userPrompt = msg.message.content;
+    process.stdout.write(JSON.stringify({
+      type: "control_request",
+      request_id: "req_perm_1",
+      request: {
+        subtype: "can_use_tool",
+        tool_name: "Bash",
+        input: { command: "git status" },
+        decision_reason: "Inspect working tree"
+      }
+    }) + "\\n");
+  } else if (msg.type === "control_response") {
+    const behavior = msg.response.response.behavior;
+    process.stdout.write(JSON.stringify({
+      type: "stream_event",
+      event: {
+        type: "content_block_delta",
+        delta: { type: "text_delta", text: "Resumed " + resumedId + " (" + behavior + "): " + userPrompt }
+      }
+    }) + "\\n");
+    process.stdout.write(JSON.stringify({
+      type: "result",
+      subtype: "success",
+      is_error: false,
+      session_id: resumedId,
+      result: "Resumed " + resumedId + " (" + behavior + "): " + userPrompt,
+      usage: { input_tokens: 14, output_tokens: 9 }
+    }) + "\\n");
+    process.exit(0);
+  }
+});
+`
+    )
+
+    // 2. Mock JSON-RPC `codex app-server` (`initialize`, `thread/resume`, `turn/start`, approval, `turn/completed`)
+    const mockCodexPath = writeExecutableNodeScript(
+      binDir,
+      "mock-codex-rpc",
+      `
+const readline = require("node:readline");
+const rl = readline.createInterface({ input: process.stdin });
+let resumedThread = "";
+rl.on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    process.stdout.write(JSON.stringify({ id: msg.id, result: { userAgent: "mock-codex" } }) + "\\n");
+  } else if (msg.method === "thread/resume") {
+    resumedThread = msg.params.threadId;
+    process.stdout.write(JSON.stringify({ id: msg.id, result: { thread: { id: resumedThread } } }) + "\\n");
+  } else if (msg.method === "turn/start") {
+    const promptText = msg.params.input[0].text;
+    process.stdout.write(JSON.stringify({ id: msg.id, result: { turn: { id: "t_1", status: "inProgress" } } }) + "\\n");
+    process.stdout.write(JSON.stringify({
+      id: "srv_appr_1",
+      method: "item/commandExecution/requestApproval",
+      params: { command: "pnpm test", reason: "Run unit tests" }
+    }) + "\\n");
+    rl.once("line", (apprLine) => {
+      const apprReply = JSON.parse(apprLine);
+      const dec = apprReply.result.decision;
+      process.stdout.write(JSON.stringify({
+        method: "item/agentMessage/delta",
+        params: { delta: "Codex resumed " + resumedThread + " [" + dec + "] -> " + promptText }
+      }) + "\\n");
+      process.stdout.write(JSON.stringify({
+        method: "turn/completed",
+        params: { turn: { id: "t_1", status: "completed" } }
+      }) + "\\n");
+    });
+  }
+});
+`
+    )
+
+    const idleMtimeSec = (Date.now() - 45_000) / 1_000
+
+    const claudeFile = path.join(claudeDir, "cl_resume_target.jsonl")
+    fs.writeFileSync(
+      claudeFile,
+      JSON.stringify({
+        type: "user",
+        sessionId: "cl_ext_77",
+        cwd: tmpDir,
+        message: { role: "user", content: "Initial desktop turn" }
+      }) + "\n"
+    )
+    fs.utimesSync(claudeFile, idleMtimeSec, idleMtimeSec)
+
+    const codexFile = path.join(codexDir, "cx_resume_target.jsonl")
+    fs.writeFileSync(
+      codexFile,
+      JSON.stringify({
+        type: "user",
+        threadId: "cx_ext_88",
+        cwd: tmpDir,
+        message: { role: "user", content: "Initial codex turn" }
+      }) + "\n"
+    )
+    fs.utimesSync(codexFile, idleMtimeSec, idleMtimeSec)
+
+    const geminiFile = path.join(geminiDir, "acp_resume_target.jsonl")
+    fs.writeFileSync(
+      geminiFile,
+      JSON.stringify({
+        type: "user",
+        sessionId: "acp_ext_99",
+        cwd: tmpDir,
+        message: { role: "user", content: "Initial ACP turn" }
+      }) + "\n"
+    )
+    fs.utimesSync(geminiFile, idleMtimeSec, idleMtimeSec)
+
+    const scope = Effect.runSync(Scope.make())
+    try {
+      // Set up an in-memory ACP agent responder for `AcpResumeDriver`
+      const acpDriver = makeAcpResumeDriver({
+        transportFactory: () =>
+          Effect.gen(function* () {
+            const pair = yield* makeMemoryAcpTransportPair()
+            const serverRpc = yield* makeAcpRpcConnection(pair.server)
+            let resumedSid = "acp_ext_99"
+            yield* serverRpc.setFallbackRequestHandler((method, params) =>
+              Effect.gen(function* () {
+                const p = (params ?? {}) as Record<string, unknown>
+                if (method === "initialize") {
+                  return {
+                    protocolVersion: 1,
+                    agentInfo: { name: "mock-acp", version: "1.0.0" },
+                    agentCapabilities: { loadSession: true }
+                  }
+                }
+                if (method === "session/resume" || method === "session/load") {
+                  resumedSid = String(p["sessionId"] ?? resumedSid)
+                  return { configOptions: [] }
+                }
+                if (method === "session/prompt") {
+                  const permRes = (yield* serverRpc.request("session/request_permission", {
+                    sessionId: resumedSid,
+                    toolCall: { toolCallId: "tc_acp_1", title: "WriteFile" },
+                    options: [
+                      { optionId: "allow_once", kind: "allow_once", name: "Allow" },
+                      { optionId: "reject_once", kind: "reject_once", name: "Deny" }
+                    ]
+                  })) as { outcome?: { optionId?: string } }
+                  const chosen = permRes.outcome?.optionId ?? "none"
+                  const blocks = Array.isArray(p["prompt"])
+                    ? (p["prompt"] as Array<{ text?: string }>)
+                    : []
+                  yield* serverRpc.notify("session/update", {
+                    sessionId: resumedSid,
+                    update: {
+                      sessionUpdate: "agent_message_chunk",
+                      content: {
+                        type: "text",
+                        text: `ACP resumed ${resumedSid} (${chosen}): ${blocks[0]?.text ?? ""}`
+                      }
+                    }
+                  })
+                  return { stopReason: "end_turn" }
+                }
+                return {}
+              })
+            )
+            return pair.client
+          })
+      })
+
+      const built = await Effect.runPromise(
+        ServerFetch.makeWithContext({
+          token: "drv_tok",
+          defaultDirectory: tmpDir,
+          stateDbPath: path.join(tmpDir, "daemon-state.sqlite"),
+          externalCatalogRoots: [
+            { harness: "claude-code", dir: path.join(tmpDir, ".claude", "projects") },
+            { harness: "codex", dir: path.join(tmpDir, ".codex", "sessions") },
+            { harness: "gemini-cli", dir: path.join(tmpDir, ".gemini", "tmp") }
+          ],
+          externalCatalogDbPath: path.join(tmpDir, "harness-catalog.sqlite"),
+          externalCatalogWatch: false,
+          driverCommandOverrides: {
+            "claude-code": { command: mockClaudePath },
+            codex: { command: mockCodexPath },
+            "gemini-cli": { command: mockClaudePath }
+          },
+          drivers: {
+            acp: acpDriver
+          }
+        }).pipe(Scope.provide(scope))
+      )
+
+      const authHeaders = {
+        authorization: "Bearer drv_tok",
+        "content-type": "application/json"
+      }
+
+      const catRes = await built.handler(
+        new Request("http://127.0.0.1/api/catalog/session", { headers: authHeaders })
+      )
+      const catJson = (await catRes.json()) as {
+        sessions: ReadonlyArray<{ catalogId: string; harness: string; controlMode: string }>
+      }
+      expect(catJson.sessions.length).toBe(3)
+
+      const runContinueAndApprove = async (
+        harness: string,
+        promptText: string
+      ): Promise<{ mode: string; driverKind: string; assistantText: string }> => {
+        const entry = catJson.sessions.find((s) => s.harness === harness)!
+        expect(entry.controlMode).toBe("handoff_ready")
+
+        // Omit `mode` to verify automatic default to `native_resume` when binary exists & idle!
+        const contRes = await built.handler(
+          new Request(
+            `http://127.0.0.1/api/catalog/session/${encodeURIComponent(entry.catalogId)}/continue`,
+            {
+              method: "POST",
+              headers: authHeaders,
+              body: JSON.stringify({ prompt: promptText })
+            }
+          )
+        )
+        expect(contRes.status).toBe(200)
+        const contBody = (await contRes.json()) as {
+          mode: string
+          driverKind: string
+          session: { id: string }
+        }
+        expect(contBody.mode).toBe("native_resume")
+
+        const sid = contBody.session.id
+        // Wait for pending approval to surface on the SessionHost session
+        let approvalId = ""
+        const apprDeadline = Date.now() + 4_000
+        while (!approvalId && Date.now() < apprDeadline) {
+          const getRes = await built.handler(
+            new Request(`http://127.0.0.1/api/session/${encodeURIComponent(sid)}`, {
+              headers: authHeaders
+            })
+          )
+          const snap = (await getRes.json()) as {
+            pendingApprovals: ReadonlyArray<{ approvalID: string }>
+          }
+          if (snap.pendingApprovals.length > 0) {
+            approvalId = snap.pendingApprovals[0]!.approvalID
+            break
+          }
+          await new Promise((r) => setTimeout(r, 25))
+        }
+        expect(approvalId.length).toBeGreaterThan(0)
+
+        // Settle approval from mobile
+        const settleRes = await built.handler(
+          new Request(
+            `http://127.0.0.1/api/session/${encodeURIComponent(sid)}/approval/${encodeURIComponent(approvalId)}`,
+            {
+              method: "POST",
+              headers: authHeaders,
+              body: JSON.stringify({ decision: "allow", source: "mobile" })
+            }
+          )
+        )
+        expect(settleRes.status).toBe(200)
+
+        // Wait for session to return to idle and collect streamed Delta text
+        const idleDeadline = Date.now() + 4_000
+        while (Date.now() < idleDeadline) {
+          const getRes = await built.handler(
+            new Request(`http://127.0.0.1/api/session/${encodeURIComponent(sid)}`, {
+              headers: authHeaders
+            })
+          )
+          const snap = (await getRes.json()) as { status: string }
+          if (snap.status === "idle") break
+          await new Promise((r) => setTimeout(r, 25))
+        }
+
+        const logRes = await built.handler(
+          new Request(`http://127.0.0.1/api/session/${encodeURIComponent(sid)}/log?after=0`, {
+            headers: authHeaders
+          })
+        )
+        const logText = await logRes.text()
+        const deltas: Array<string> = []
+        for (const line of logText.split("\n")) {
+          if (!line.startsWith("data: ")) continue
+          const entryObj = JSON.parse(line.slice(6)) as {
+            type?: string
+            event?: { _tag?: string; text?: string }
+          }
+          if (entryObj.type === "turn_event" && entryObj.event?._tag === "Delta") {
+            deltas.push(entryObj.event.text ?? "")
+          }
+        }
+        return {
+          mode: contBody.mode,
+          driverKind: contBody.driverKind,
+          assistantText: deltas.join("")
+        }
+      }
+
+      const claudeOut = await runContinueAndApprove("claude-code", "Ship mobile approval")
+      expect(claudeOut.driverKind).toBe("claude")
+      expect(claudeOut.assistantText).toContain("Resumed cl_ext_77 (allow): Ship mobile approval")
+
+      const codexOut = await runContinueAndApprove("codex", "Verify app-server turn")
+      expect(codexOut.driverKind).toBe("codex")
+      expect(codexOut.assistantText).toContain("Codex resumed cx_ext_88 [accept] -> Verify app-server turn")
+
+      const acpOut = await runContinueAndApprove("gemini-cli", "Resume ACP session")
+      expect(acpOut.driverKind).toBe("acp")
+      expect(acpOut.assistantText).toContain("ACP resumed acp_ext_99 (allow_once): Resume ACP session")
+    } finally {
+      await Effect.runPromise(Scope.close(scope, { _tag: "Success", value: undefined } as never))
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
+})

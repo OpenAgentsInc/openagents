@@ -51,7 +51,8 @@ import {
 } from "./loopbackWebServe.ts"
 import {
   ExternalHarnessCatalog,
-  type ExternalCatalogRoot
+  type ExternalCatalogRoot,
+  type ExternalHarnessName
 } from "./externalHarnessCatalog.ts"
 import {
   getMobileCorsHeaders,
@@ -92,7 +93,21 @@ export interface ServerFetchOptions extends SessionHostOptions {
   readonly uploadsRoot?: string | undefined
   /** Optional local multi-harness catalog (`Claude Code`, `Codex`, `Antigravity`, etc.). */
   readonly externalCatalog?: ExternalHarnessCatalog | undefined
+  readonly externalCatalogHomeDir?: string | undefined
   readonly externalCatalogRoots?: ReadonlyArray<ExternalCatalogRoot> | undefined
+  readonly externalCatalogDbPath?: string | false | undefined
+  readonly externalCatalogWatch?: boolean | undefined
+  readonly driverCommandOverrides?: Readonly<
+    Partial<
+      Record<
+        ExternalHarnessName,
+        {
+          readonly command: string
+          readonly args?: ReadonlyArray<string> | undefined
+        }
+      >
+    >
+  > | undefined
   /** Optional E2EE push watcher overrides (`#15036`). */
   readonly pushFetchImpl?: typeof fetch | undefined
   readonly pushHostName?: string | undefined
@@ -541,11 +556,14 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
   const pairingCoordinator =
     options.pairingCoordinator ??
     new HostPairingCoordinator({ stateDir: options.pairingStateDir })
+  const ownsCatalog = options.externalCatalog === undefined
   const externalCatalog =
     options.externalCatalog ??
     new ExternalHarnessCatalog({
+      homeDir: options.externalCatalogHomeDir,
       roots: options.externalCatalogRoots,
-      defaultCwd: defaultDirectory
+      defaultCwd: defaultDirectory,
+      dbPath: options.externalCatalogDbPath ?? false
     })
   const pairingRouteConfig = {
     masterSecret: options.token,
@@ -555,7 +573,8 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
     defaultDirectory,
     extraCandidateUrls: options.pairingCandidateUrls,
     pairingStateDir: options.pairingStateDir,
-    uploadsRoot: options.uploadsRoot
+    uploadsRoot: options.uploadsRoot,
+    driverCommandOverrides: options.driverCommandOverrides
   }
   const scope = yield* Scope.Scope
   const memoMap = yield* Layer.makeMemoMap
@@ -609,6 +628,22 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
     getLastLocalActivityAtMs: options.getLastLocalActivityAtMs
   })
   pushWatcherRef = pushWatcher
+  const shouldWatchCatalog =
+    options.externalCatalogWatch ??
+    (options.externalCatalogRoots !== undefined || options.externalCatalog !== undefined)
+  if (shouldWatchCatalog) {
+    externalCatalog.startWatching(feed)
+  }
+  yield* Scope.addFinalizer(
+    scope,
+    Effect.sync(() => {
+      if (ownsCatalog) {
+        externalCatalog.close()
+      } else {
+        externalCatalog.stopWatching()
+      }
+    })
+  )
 
   const appEffect = Effect.gen(function* () {
     const publicMobileRes = yield* handlePublicMobileRoutesEffect(pairingRouteConfig)

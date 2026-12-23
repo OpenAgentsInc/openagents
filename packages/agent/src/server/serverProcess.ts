@@ -402,9 +402,24 @@ export const start = Effect.fn("ServerProcess.start")(function* (
           )
         : ":memory:"
 
+  const effectiveCatalogDbPath =
+    options.externalCatalogDbPath !== undefined
+      ? options.externalCatalogDbPath
+      : targetServiceFile !== undefined
+        ? path.join(path.dirname(targetServiceFile), "harness-catalog.sqlite")
+        : false
+  const effectiveCatalogWatch =
+    options.externalCatalogWatch ??
+    (targetServiceFile !== undefined ||
+      options.externalCatalogRoots !== undefined ||
+      options.externalCatalog !== undefined)
+
   const handle = yield* makeWithContext({
     ...options,
     ...(effectiveServerId !== undefined ? { serverId: effectiveServerId } : {}),
+    ...(options.homeDir !== undefined ? { externalCatalogHomeDir: options.homeDir } : {}),
+    externalCatalogDbPath: effectiveCatalogDbPath,
+    externalCatalogWatch: effectiveCatalogWatch,
     stateDbPath: effectiveStateDbPath,
     token,
     shutdownDeadlineMs: deadlineMs,

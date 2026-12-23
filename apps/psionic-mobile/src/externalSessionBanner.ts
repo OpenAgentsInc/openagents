@@ -1,0 +1,241 @@
+/**
+ * Self-contained Darklit v2 banner & live `catalog.updated` tail reducer for
+ * inspecting, watching (`observed_active`), resuming (`native_resume`), or
+ * forking (`psionic_fork`) external terminal transcripts on `Psionic Code Mobile` (Issue 15038).
+ *
+ * Zero hex color literals, zero raw HTML buttons, `<= 12` visible words, `Button <= 3w`.
+ */
+import type { Html } from "effect/ui/html"
+import {
+  ArcadeArwesButton,
+  ArcadeButton,
+  RingGlyph
+} from "@openagentsinc/ui"
+
+export type ExternalControlMode = "observed_active" | "handoff_ready"
+export type CatalogContinuationMode = "native_resume" | "psionic_fork"
+
+export interface CatalogLiveTailUpdate {
+  readonly catalogId: string
+  readonly harness: string
+  readonly externalSessionId: string
+  readonly title: string
+  readonly cwd: string
+  readonly model: string
+  readonly controlMode: ExternalControlMode
+  readonly updatedAtMs: number
+  readonly turnCount: number
+  readonly messageCount: number
+  readonly deltaEvents: ReadonlyArray<Record<string, unknown>>
+}
+
+export interface ExternalBannerTranscriptItem {
+  readonly id: string
+  readonly kind: "user" | "assistant" | "tool" | "error"
+  readonly text: string
+  readonly toolName?: string | undefined
+  readonly toolArgs?: string | undefined
+  readonly toolOutput?: string | undefined
+  readonly toolStatus?: "running" | "ok" | "error" | undefined
+}
+
+export function normalizeExternalControlMode(value: unknown): ExternalControlMode {
+  return value === "observed_active" || value === "observed"
+    ? "observed_active"
+    : "handoff_ready"
+}
+
+export function parseCatalogUpdatedSsePayload(rawData: string): CatalogLiveTailUpdate | undefined {
+  if (!rawData) return undefined
+  try {
+    const parsed = JSON.parse(rawData) as Record<string, unknown>
+    const eventType = typeof parsed["type"] === "string" ? parsed["type"] : ""
+    const payload =
+      eventType === "catalog.updated" &&
+      typeof parsed["data"] === "object" &&
+      parsed["data"] !== null
+        ? (parsed["data"] as Record<string, unknown>)
+        : parsed
+
+    const catalogId = typeof payload["catalogId"] === "string" ? payload["catalogId"].trim() : ""
+    if (!catalogId) return undefined
+
+    const rawDeltas = Array.isArray(payload["deltaEvents"])
+      ? payload["deltaEvents"].filter(
+          (d): d is Record<string, unknown> => typeof d === "object" && d !== null
+        )
+      : []
+
+    return {
+      catalogId,
+      harness: String(payload["harness"] ?? "psionic-code"),
+      externalSessionId: String(payload["externalSessionId"] ?? ""),
+      title: String(payload["title"] ?? "Session"),
+      cwd: String(payload["cwd"] ?? ""),
+      model: String(payload["model"] ?? ""),
+      controlMode: normalizeExternalControlMode(payload["controlMode"]),
+      updatedAtMs: Number(payload["updatedAtMs"] ?? Date.now()),
+      turnCount: Number(payload["turnCount"] ?? 0),
+      messageCount: Number(payload["messageCount"] ?? 0),
+      deltaEvents: rawDeltas
+    }
+  } catch {
+    return undefined
+  }
+}
+
+export function appendCatalogDeltaEvents(
+  existingItems: ReadonlyArray<ExternalBannerTranscriptItem>,
+  deltaEvents: ReadonlyArray<Record<string, unknown>>
+): ReadonlyArray<ExternalBannerTranscriptItem> {
+  if (deltaEvents.length === 0) return existingItems
+  const next = [...existingItems]
+  const baseIdx = next.length
+  for (const [idx, ev] of deltaEvents.entries()) {
+    const kind = String(ev["kind"] ?? "")
+    const text = String(ev["text"] ?? "")
+    const itemIdx = baseIdx + idx
+    if (kind === "user_message" && text.trim()) {
+      next.push({ id: `cat_live_u_${itemIdx}`, kind: "user", text })
+    } else if (kind === "text_delta" && text.trim()) {
+      next.push({ id: `cat_live_a_${itemIdx}`, kind: "assistant", text })
+    } else if (kind === "tool_call") {
+      const toolName = String(ev["toolName"] ?? "tool")
+      next.push({
+        id: `cat_live_tc_${itemIdx}`,
+        kind: "tool",
+        text: toolName,
+        toolName,
+        toolArgs: String(ev["toolArgs"] ?? ""),
+        toolStatus: "ok"
+      })
+    } else if (kind === "tool_result" && text.trim()) {
+      const toolName = String(ev["toolName"] ?? "result")
+      next.push({
+        id: `cat_live_tr_${itemIdx}`,
+        kind: "tool",
+        text: toolName,
+        toolName,
+        toolOutput: text.slice(0, 2_000),
+        toolStatus: ev["failed"] === true ? "error" : "ok"
+      })
+    }
+  }
+  return next
+}
+
+export interface ExternalSessionBannerProps<Msg> {
+  readonly controlMode: ExternalControlMode
+  readonly harnessLabel: string
+  readonly loading?: boolean | undefined
+  readonly suppressPrimary?: boolean | undefined
+  readonly onResumeNative: Msg
+  readonly onForkPsionic: Msg
+}
+
+export function renderExternalSessionBanner<Msg>(
+  h: Html.H<Msg>,
+  props: ExternalSessionBannerProps<Msg>
+) {
+  const isActive = props.controlMode === "observed_active"
+  const statusLabel = isActive ? "Active in terminal" : "Idle on computer"
+  const allowPrimary = props.suppressPrimary !== true
+
+  return h.div
+    .attrs({
+      "data-testid": "external-session-banner",
+      "data-control-mode": props.controlMode
+    })
+    .style({
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: "12px",
+      padding: "10px 16px",
+      borderBottom: "1px solid var(--oa-hairline-subtle)",
+      background: "var(--oa-void-elevated)"
+    })
+    .children(
+      h.div
+        .style({
+          display: "flex",
+          alignItems: "center",
+          gap: "8px",
+          minWidth: "0"
+        })
+        .children(
+          RingGlyph(h, {
+            state: isActive ? "working" : "semantic",
+            tone: isActive ? "warn" : "ok",
+            decorative: true
+          }),
+          h.span
+            .attrs({ "data-testid": "external-session-status" })
+            .style({
+              fontSize: "13px",
+              lineHeight: "18px",
+              color: "var(--oa-ink-primary)",
+              whiteSpace: "nowrap",
+              overflow: "hidden",
+              textOverflow: "ellipsis"
+            })
+            .children(`${props.harnessLabel} · ${statusLabel}`)
+        ),
+      h.div
+        .style({
+          display: "flex",
+          alignItems: "center",
+          gap: "8px",
+          flexShrink: "0"
+        })
+        .children(
+          isActive
+            ? ArcadeButton(h, {
+                preset: "hud",
+                size: "sm",
+                disabled: true,
+                testId: "external-resume-btn",
+                attrs: { "data-variant": "ghost" },
+                text: "Resume"
+              })
+            : allowPrimary
+              ? ArcadeArwesButton(h, {
+                  size: "sm",
+                  loading: props.loading,
+                  onClick: props.onResumeNative,
+                  testId: "external-resume-btn",
+                  internalSquareSize: 8,
+                  attrs: { "data-variant": "solid" },
+                  label: "Resume"
+                })
+              : ArcadeButton(h, {
+                  preset: "hud",
+                  size: "sm",
+                  loading: props.loading,
+                  onClick: props.onResumeNative,
+                  testId: "external-resume-btn",
+                  attrs: { "data-variant": "ghost" },
+                  text: "Resume"
+                }),
+          isActive && allowPrimary
+            ? ArcadeArwesButton(h, {
+                size: "sm",
+                loading: props.loading,
+                onClick: props.onForkPsionic,
+                testId: "external-fork-btn",
+                internalSquareSize: 8,
+                attrs: { "data-variant": "solid" },
+                label: "Fork"
+              })
+            : ArcadeButton(h, {
+                preset: "hud",
+                size: "sm",
+                loading: props.loading,
+                onClick: props.onForkPsionic,
+                testId: "external-fork-btn",
+                attrs: { "data-variant": "ghost" },
+                text: "Fork"
+              })
+        )
+    )
+}

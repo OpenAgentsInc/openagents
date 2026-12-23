@@ -84,6 +84,17 @@ export class DirtyCheckoutConflictError extends Schema.TaggedError<DirtyCheckout
   { httpApiStatus: 409 }
 ) {}
 
+export class ActiveExternalWriterError extends Schema.TaggedError<ActiveExternalWriterError>()(
+  "ActiveExternalWriterError",
+  {
+    catalogId: Schema.String,
+    harness: Schema.String,
+    controlMode: Schema.String,
+    message: Schema.String
+  },
+  { httpApiStatus: 409 }
+) {}
+
 export class SubscriberOverflowError extends Schema.TaggedError<SubscriberOverflowError>()(
   "SubscriberOverflowError",
   {
@@ -110,6 +121,7 @@ export const PsionicProtocolErrorSchema = Schema.Union([
   SessionBusyError,
   ApprovalAlreadySettledError,
   DirtyCheckoutConflictError,
+  ActiveExternalWriterError,
   SubscriberOverflowError,
   ServerShuttingDownError
 ])
@@ -123,5 +135,6 @@ export type PsionicProtocolError =
   | SessionBusyError
   | ApprovalAlreadySettledError
   | DirtyCheckoutConflictError
+  | ActiveExternalWriterError
   | SubscriberOverflowError
   | ServerShuttingDownError

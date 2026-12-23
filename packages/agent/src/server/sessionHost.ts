@@ -53,6 +53,7 @@ import type {
   SettleApprovalRequest
 } from "../protocol/session.ts"
 import { makePsionicEngineSessionDriver } from "./defaultDriver.ts"
+import { makeDefaultExternalSessionDrivers } from "./drivers/index.ts"
 import { EventFeed } from "./eventFeed.ts"
 import {
   buildLogEntryInMemory,
@@ -117,8 +118,12 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
     options.shutdownDeadlineMs ?? DEFAULT_SHUTDOWN_DEADLINE_MS
   )
   const defaultDriver = options.driver ?? makePsionicEngineSessionDriver()
+  const externalDrivers: Readonly<Record<string, PsionicSessionDriver>> = {
+    ...makeDefaultExternalSessionDrivers(),
+    ...options.drivers
+  }
   const resolveDriver = (driverKind: string): PsionicSessionDriver =>
-    options.drivers?.[driverKind] ?? defaultDriver
+    driverKind === "psionic" ? defaultDriver : (externalDrivers[driverKind] ?? defaultDriver)
 
   // Register SQLite store finalizer BEFORE `beginShutdown` so LIFO scope close flushes active turns first.
   const store =

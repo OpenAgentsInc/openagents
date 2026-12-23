@@ -14,6 +14,7 @@ import {
   type ExternalHarnessCatalog,
   type ExternalHarnessName
 } from "./externalHarnessCatalog.ts"
+import { resolveCatalogNativeDriverSpec } from "./drivers/index.ts"
 import {
   discoverHostCandidateUrls,
   issueSessionFileTicket,
@@ -86,6 +87,17 @@ export interface MobilePairingRouteConfig {
   readonly extraCandidateUrls?: ReadonlyArray<PairingCandidateUrl> | undefined
   readonly pairingStateDir?: string | undefined
   readonly uploadsRoot?: string | undefined
+  readonly driverCommandOverrides?: Readonly<
+    Partial<
+      Record<
+        ExternalHarnessName,
+        {
+          readonly command: string
+          readonly args?: ReadonlyArray<string> | undefined
+        }
+      >
+    >
+  > | undefined
 }
 
 export const handlePublicMobileRoutesEffect = (
@@ -535,9 +547,14 @@ export const handleAuthenticatedMobileRoutesEffect = (
       const harnessParam = urlObj.searchParams.get("harness")?.trim() as
         | ExternalHarnessName
         | undefined
+      const queryParam =
+        urlObj.searchParams.get("q")?.trim() ||
+        urlObj.searchParams.get("query")?.trim() ||
+        undefined
       const limitParam = Number.parseInt(urlObj.searchParams.get("limit") ?? "60", 10)
       const sessions = cfg.catalog.listSessions({
         harness: harnessParam || undefined,
+        query: queryParam,
         limit: Number.isFinite(limitParam) ? limitParam : 60
       })
       return HttpServerResponse.jsonUnsafe(
@@ -573,23 +590,106 @@ export const handleAuthenticatedMobileRoutesEffect = (
         )
       }
       let followUpPrompt: string | undefined
+      let requestedModel: string | undefined
+      let requestedMode: "native_resume" | "psionic_fork" | undefined
       const abOpt = yield* req.arrayBuffer.pipe(Effect.option)
       if (abOpt._tag === "Some" && abOpt.value.byteLength > 0) {
         try {
           const parsed = JSON.parse(Buffer.from(abOpt.value).toString("utf8")) as {
-            prompt?: string
+            prompt?: unknown
+            model?: unknown
+            mode?: unknown
           }
-          followUpPrompt = parsed.prompt
+          if (typeof parsed.prompt === "string") {
+            followUpPrompt = parsed.prompt
+          }
+          if (typeof parsed.model === "string" && parsed.model.trim().length > 0) {
+            requestedModel = parsed.model.trim()
+          }
+          if (parsed.mode !== undefined) {
+            if (parsed.mode !== "native_resume" && parsed.mode !== "psionic_fork") {
+              return HttpServerResponse.jsonUnsafe(
+                {
+                  _tag: "InvalidRequestError",
+                  field: "mode",
+                  message: "mode must be 'native_resume' or 'psionic_fork'"
+                },
+                { status: 400, headers: cors }
+              )
+            }
+            requestedMode = parsed.mode
+          }
         } catch {
-          // Optional body
+          return HttpServerResponse.jsonUnsafe(
+            { _tag: "InvalidRequestError", message: "Invalid JSON body" },
+            { status: 400, headers: cors }
+          )
         }
       }
-      const createdOpt = yield* host
-        .createSession({
-          title: `${detail.title} (${detail.harness})`,
-          cwd: detail.cwd
-        })
-        .pipe(Effect.option)
+
+      const nativeSpec = resolveCatalogNativeDriverSpec(detail.harness, {
+        commandOverrides: cfg.driverCommandOverrides
+      })
+
+      if (requestedMode === "native_resume" && detail.controlMode === "observed_active") {
+        return HttpServerResponse.jsonUnsafe(
+          {
+            _tag: "ActiveExternalWriterError",
+            catalogId,
+            harness: detail.harness,
+            controlMode: detail.controlMode,
+            message:
+              "Session is actively running in a desktop terminal. Wait until idle to resume natively, or continue with mode 'psionic_fork'."
+          },
+          { status: 409, headers: { "cache-control": "no-store", ...cors } }
+        )
+      }
+
+      if (requestedMode === "native_resume" && (!nativeSpec || !nativeSpec.binaryInstalled)) {
+        return HttpServerResponse.jsonUnsafe(
+          {
+            _tag: "InvalidRequestError",
+            field: "mode",
+            message: `Native CLI driver for '${detail.harness}' is not installed on this computer`
+          },
+          { status: 400, headers: { "cache-control": "no-store", ...cors } }
+        )
+      }
+
+      const effectiveMode: "native_resume" | "psionic_fork" =
+        requestedMode ??
+        (nativeSpec && nativeSpec.binaryInstalled && detail.controlMode !== "observed_active"
+          ? "native_resume"
+          : "psionic_fork")
+
+      const createReq =
+        effectiveMode === "native_resume" && nativeSpec
+          ? {
+              title: `${detail.title} (${detail.harness})`,
+              cwd: detail.cwd,
+              ...(requestedModel
+                ? { model: requestedModel }
+                : detail.model
+                  ? { model: detail.model }
+                  : {}),
+              resumeSessionID: detail.externalSessionId,
+              ...(detail.sourcePath ? { transcriptPath: detail.sourcePath } : {}),
+              driverKind: nativeSpec.driverKind,
+              driverMeta: {
+                sourceHarness: detail.harness,
+                externalSessionId: detail.externalSessionId,
+                command: nativeSpec.command,
+                ...(nativeSpec.args ? { args: [...nativeSpec.args] } : {}),
+                ...(detail.sourcePath ? { sourcePath: detail.sourcePath } : {})
+              }
+            }
+          : {
+              title: `${detail.title} (${detail.harness})`,
+              cwd: detail.cwd,
+              ...(requestedModel ? { model: requestedModel } : {})
+            }
+
+      const createdOpt = yield* host.createSession(createReq).pipe(Effect.option)
       if (createdOpt._tag === "None") {
         return HttpServerResponse.jsonUnsafe(
           { _tag: "InvalidRequestError", message: "Failed to create continuation session" },
@@ -597,17 +697,23 @@ export const handleAuthenticatedMobileRoutesEffect = (
         )
       }
       const created = createdOpt.value
+      const handoffContext = buildCatalogContinuationPrompt(detail, followUpPrompt)
       if (followUpPrompt && followUpPrompt.trim().length > 0) {
-        const handoffText = buildCatalogContinuationPrompt(detail, followUpPrompt)
-        yield* host.promptSession(created.id, { prompt: handoffText }).pipe(Effect.ignore)
+        const promptText =
+          effectiveMode === "native_resume" ? followUpPrompt.trim() : handoffContext
+        yield* host.promptSession(created.id, { prompt: promptText }).pipe(Effect.ignore)
       }
       return HttpServerResponse.jsonUnsafe(
         {
           ok: true,
+          mode: effectiveMode,
+          driverKind:
+            effectiveMode === "native_resume" && nativeSpec ? nativeSpec.driverKind : "psionic",
           catalogId,
           sourceHarness: detail.harness,
+          externalSessionId: detail.externalSessionId,
           session: created,
-          handoffContext: buildCatalogContinuationPrompt(detail, followUpPrompt)
+          handoffContext
         },
         { status: 200, headers: { "cache-control": "no-store", ...cors } }
       )

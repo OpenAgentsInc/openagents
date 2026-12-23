@@ -386,6 +386,90 @@ final class PsionicMobileUITests: XCTestCase {
     }
 
     @MainActor
+    func testExternalSessionLiveTailAndNativeResumeApproval() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let pairUri = env["PSIONIC_E2E_15038_PAIR_URI"],
+              let stageSignalFile = env["PSIONIC_E2E_15038_STAGE_FILE"],
+              !pairUri.isEmpty,
+              !stageSignalFile.isEmpty
+        else {
+            throw XCTSkip("PSIONIC_E2E_15038_PAIR_URI not set; skipping #15038 external harness live E2E.")
+        }
+        let screenshotDir = env["PSIONIC_E2E_SHOT_DIR"]
+
+        let app = XCUIApplication()
+        app.launchEnvironment["PSIONIC_CLEAR_KEYCHAIN_ON_BOOT"] = "1"
+        app.launchEnvironment["PSIONIC_CLEAR_OTA_ON_BOOT"] = "1"
+        app.launchEnvironment["PSIONIC_INITIAL_PAIR_URI"] = pairUri
+        app.launch()
+
+        let confirmBtn = app.buttons["Pair host"]
+        XCTAssertTrue(confirmBtn.waitForExistence(timeout: 10))
+        confirmBtn.tap()
+
+        XCTAssertTrue(app.buttons["Inbox"].waitForExistence(timeout: 12))
+        let extRow = app.buttons.containing(
+            NSPredicate(format: "label CONTAINS 'External Terminal Audit'")
+        ).firstMatch
+        XCTAssertTrue(extRow.waitForExistence(timeout: 10))
+        extRow.tap()
+
+        // 1. Verify observed_active banner ("Active in terminal", Resume disabled, Fork enabled)
+        let activeStatus = app.descendants(matching: .any).containing(
+            NSPredicate(format: "label CONTAINS 'Active in terminal'")
+        ).firstMatch
+        XCTAssertTrue(activeStatus.waitForExistence(timeout: 10))
+        let resumeBtn = app.buttons["Resume"]
+        XCTAssertTrue(resumeBtn.waitForExistence(timeout: 5))
+        XCTAssertFalse(resumeBtn.isEnabled)
+        XCTAssertTrue(app.buttons["Fork"].isEnabled)
+        saveShotIfRequested(dir: screenshotDir, name: "01-ios-15038-observed-active.png")
+
+        // Signal host runner to append live streaming JSONL turn & watch fs.watch -> EventFeed SSE tail!
+        try? "append_tail".write(toFile: stageSignalFile, atomically: true, encoding: .utf8)
+
+        let liveDelta = app.descendants(matching: .any).containing(
+            NSPredicate(format: "label CONTAINS 'Live terminal delta streamed'")
+        ).firstMatch
+        XCTAssertTrue(liveDelta.waitForExistence(timeout: 12))
+        saveShotIfRequested(dir: screenshotDir, name: "02-ios-15038-live-tail-delta.png")
+
+        // Signal host runner to release terminal lock & age mtime so session transitions to idle!
+        try? "go_idle".write(toFile: stageSignalFile, atomically: true, encoding: .utf8)
+
+        let idleStatus = app.descendants(matching: .any).containing(
+            NSPredicate(format: "label CONTAINS 'Idle on computer'")
+        ).firstMatch
+        XCTAssertTrue(idleStatus.waitForExistence(timeout: 12))
+        XCTAssertTrue(resumeBtn.isEnabled)
+        saveShotIfRequested(dir: screenshotDir, name: "03-ios-15038-idle-ready.png")
+
+        // 2. Tap Resume (native_resume via ClaudeStreamJsonDriver), send prompt, and settle Bash approval!
+        resumeBtn.tap()
+
+        let composer = app.textViews["Prompt"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 8))
+        composer.tap()
+        composer.typeText("Run git status natively")
+
+        let sendBtn = app.buttons["Send"]
+        XCTAssertTrue(sendBtn.waitForExistence(timeout: 5))
+        sendBtn.tap()
+
+        let allowBtn = app.buttons["Allow"]
+        XCTAssertTrue(allowBtn.waitForExistence(timeout: 12))
+        saveShotIfRequested(dir: screenshotDir, name: "04-ios-15038-native-resume-approval.png")
+        allowBtn.tap()
+
+        let resumedReply = app.descendants(matching: .any).containing(
+            NSPredicate(format: "label CONTAINS 'Native resumed ext_cl_15038 approved'")
+        ).firstMatch
+        XCTAssertTrue(resumedReply.waitForExistence(timeout: 12))
+        saveShotIfRequested(dir: screenshotDir, name: "05-ios-15038-native-resume-settled.png")
+        app.terminate()
+    }
+
+    @MainActor
     private func saveShotIfRequested(dir: String?, name: String) {
         guard let dir, !dir.isEmpty else { return }
         let shot = XCUIScreen.main.screenshot()
