@@ -8195,19 +8195,7 @@ export const PsionicMobileApp = Html.component({
                 showArchivedButton: inboxShowArchived,
                 onInput: (query) => MobileMsg.InboxSearchChanged({ query }),
                 onClear: MobileMsg.ClearInboxSearch(),
-                onToggleArchived: MobileMsg.ToggleInboxShowArchived(),
-                trailingAction:
-                  hosts.length > 0 && !inboxShowArchived
-                    ? renderActionButton({
-                        primary: !anyModalOpen,
-                        size: "sm",
-                        loading: model.loadingInbox,
-                        onClick: MobileMsg.NewSessionRequested(),
-                        testId: "new-thread-btn",
-                        className: "pm-inbox-toolbar-cta",
-                        label: "New thread"
-                      })
-                    : undefined
+                onToggleArchived: MobileMsg.ToggleInboxShowArchived()
               })
             : null,
           hosts.length > 1 && !inboxShowArchived
@@ -8986,143 +8974,275 @@ export const PsionicMobileApp = Html.component({
         (model.composerDraft ?? "").trim().length === 0 &&
         draftAttachments.length === 0 &&
         !Boolean((model.voiceState as MobileVoiceDuplexState | undefined)?.active)
+      const cleanHostSubtitle = (() => {
+        if (model.activeSelectionKind === "cloud_sandbox") return "Cloud sandbox"
+        const activeHost = hosts.find((hst) => hst.hostId === model.activeHostId)
+        const hostLabel = (activeHost?.displayName ?? "")
+          .replace(/\.local$/i, "")
+          .trim()
+        const harnessLabel =
+          model.activeSelectionKind === "catalog"
+            ? (model.activeCatalogHarnessLabel ?? "").trim()
+            : (model.diffBranch ?? "").trim()
+        const parts = [hostLabel, harnessLabel].filter((p) => p.length > 0)
+        if (parts.length > 0) return parts.join(" · ")
+        return (model.activeSubtitle ?? "").replace(/\.local\b/gi, "").trim() || "Thread"
+      })()
+      const threadDotClass =
+        model.activeStatus === "running" || isCatalogObservedActive
+          ? "pm-t3-dot is-run"
+          : model.activeStatus === "waiting_approval"
+            ? "pm-t3-dot is-warn"
+            : model.activeStatus === "error"
+              ? "pm-t3-dot is-err"
+              : model.activeSelectionKind === "none"
+                ? "pm-t3-dot is-off"
+                : "pm-t3-dot is-ok"
       return h.section
         .class("pm-thread-layout")
         .attrs({ "data-testid": "thread-pane" })
         .children(
-          h.div
-            .class("pm-thread-bar")
+          h.header
+            .class("pm-t3-appbar pm-t3-appbar-thread")
             .attrs(
               model.activeSelectionKind === "catalog"
                 ? {
                     "data-testid": "external-session-banner",
                     "data-control-mode": model.activeCatalogControlMode ?? "handoff_ready"
                   }
-                : {}
+                : { "data-testid": "thread-appbar" }
             )
             .children(
-              h.div.class("pm-thread-meta").children(
-                RingGlyph(h, {
-                  state:
-                    model.activeStatus === "running" || isCatalogObservedActive
-                      ? "working"
-                      : model.activeStatus === "waiting_approval"
-                        ? "semantic"
-                        : model.activeSelectionKind === "none"
-                          ? "idle"
-                          : "semantic",
-                  tone:
-                    model.activeStatus === "waiting_approval"
-                      ? "warn"
-                      : model.activeStatus === "error"
-                        ? "alert"
-                        : "ok",
-                  size: 10,
-                  decorative: true
-                }),
-                h.span.class("pm-thread-title-compact").children(model.activeTitle),
-                model.activeSelectionKind === "cloud_sandbox"
-                  ? h.span.class("pm-thread-subtitle-compact").children("Cloud sandbox")
-                  : null
+              h.div.class("pm-t3-appbar-left").children(
+                h.button
+                  .class("pm-t3-icon-btn pm-t3-back-btn")
+                  .attrs({
+                    type: "button",
+                    "aria-label": "Back to inbox",
+                    "data-testid": "thread-back-btn"
+                  })
+                  .on("click", MobileMsg.SelectTab({ tab: "inbox" }))
+                  .children(
+                    h.svg
+                      .attrs({
+                        width: "16",
+                        height: "16",
+                        viewBox: "0 0 24 24",
+                        fill: "none",
+                        stroke: "currentColor",
+                        "stroke-width": "2.2",
+                        "stroke-linecap": "round",
+                        "stroke-linejoin": "round",
+                        "aria-hidden": "true"
+                      })
+                      .children(h.path.attrs({ d: "M15 18l-6-6 6-6" })),
+                    h.span.class("sr-only").children("Inbox")
+                  )
               ),
-              h.div.class("pm-thread-bar-actions").children(
+              h.div.class("pm-t3-title-stack").children(
+                h.div.class("pm-t3-title-main").children(model.activeTitle),
+                h.div.class("pm-t3-title-sub").children(
+                  h.span.class(threadDotClass).attrs({ "aria-hidden": "true" }),
+                  h.span.class("pm-t3-title-sub-text").children(cleanHostSubtitle)
+                )
+              ),
+              h.div.class("pm-t3-appbar-right").children(
                 model.activeSelectionKind === "live" || effectiveDiffs.length > 0
-                  ? renderActionButton({
-                      size: "xs",
-                      className: "pm-diff-chip",
-                      onClick: MobileMsg.OpenDiffDrawerRequested({
-                        focusFile: undefined,
-                        scope: "all"
-                      }),
-                      ariaLabel: "Inspect changes",
-                      testId: "thread-diff-chip",
-                      label:
+                  ? h.button
+                      .class(
+                        effectiveDiffs.length > 0
+                          ? "pm-t3-icon-btn pm-t3-diff-pill is-active"
+                          : "pm-t3-icon-btn pm-t3-diff-pill"
+                      )
+                      .attrs({
+                        type: "button",
+                        "aria-label": "Inspect changes",
+                        "data-testid": "thread-diff-chip"
+                      })
+                      .on(
+                        "click",
+                        MobileMsg.OpenDiffDrawerRequested({
+                          focusFile: undefined,
+                          scope: "all"
+                        })
+                      )
+                      .children(
                         effectiveDiffs.length > 0
                           ? `+${totalDiffAdds} -${totalDiffDels}`
                           : "Changes"
-                    })
+                      )
                   : null,
                 model.activeSelectionKind === "live"
-                  ? renderActionButton({
-                      size: "xs",
-                      onClick: MobileMsg.OpenTerminalVtSheet(),
-                      ariaLabel: "Open terminal",
-                      testId: "thread-terminal-btn",
-                      label: "Term"
-                    })
+                  ? h.button
+                      .class("pm-t3-icon-btn")
+                      .attrs({
+                        type: "button",
+                        "aria-label": "Thread options",
+                        "data-testid": "thread-controls-btn"
+                      })
+                      .on("click", MobileMsg.OpenThreadControlsRequested({ panel: undefined }))
+                      .children(
+                        h.svg
+                          .attrs({
+                            width: "14",
+                            height: "14",
+                            viewBox: "0 0 24 24",
+                            fill: "none",
+                            stroke: "currentColor",
+                            "stroke-width": "2",
+                            "stroke-linecap": "round",
+                            "stroke-linejoin": "round",
+                            "aria-hidden": "true"
+                          })
+                          .children(
+                            h.path.attrs({
+                              d: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"
+                            })
+                          )
+                      )
                   : null,
                 model.activeSelectionKind === "live"
-                  ? renderActionButton({
-                      size: "xs",
-                      onClick: MobileMsg.OpenThreadControlsRequested({ panel: undefined }),
-                      ariaLabel: "Thread options",
-                      testId: "thread-controls-btn",
-                      label: "Options"
-                    })
+                  ? h.button
+                      .class("pm-t3-icon-btn pm-t3-mono-icon")
+                      .attrs({
+                        type: "button",
+                        "aria-label": "Open terminal",
+                        "data-testid": "thread-terminal-btn"
+                      })
+                      .on("click", MobileMsg.OpenTerminalVtSheet())
+                      .children(
+                        h.svg
+                          .attrs({
+                            width: "14",
+                            height: "14",
+                            viewBox: "0 0 24 24",
+                            fill: "none",
+                            stroke: "currentColor",
+                            "stroke-width": "2.1",
+                            "stroke-linecap": "round",
+                            "stroke-linejoin": "round",
+                            "aria-hidden": "true"
+                          })
+                          .children(
+                            h.path.attrs({ d: "M4 17l6-6-6-6" }),
+                            h.path.attrs({ d: "M12 19h8" })
+                          )
+                      )
+                  : null,
+                model.activeSelectionKind === "catalog" && !isCatalogObservedActive
+                  ? h.button
+                      .class("pm-t3-icon-btn pm-t3-pill-label")
+                      .attrs({
+                        type: "button",
+                        disabled: model.continuingCatalog ? "" : undefined,
+                        "data-testid": "external-resume-btn"
+                      })
+                      .on(
+                        "click",
+                        MobileMsg.ContinueCatalogRequested({
+                          prompt: undefined,
+                          mode: "native_resume"
+                        })
+                      )
+                      .children("Resume")
                   : null,
                 model.activeSelectionKind === "catalog"
-                  ? renderActionButton({
-                      size: "xs",
-                      disabled: isCatalogObservedActive || model.continuingCatalog,
-                      onClick: MobileMsg.ContinueCatalogRequested({
-                        prompt: undefined,
-                        mode: "native_resume"
-                      }),
-                      testId: "external-resume-btn",
-                      label: "Resume"
-                    })
-                  : null,
-                model.activeSelectionKind === "catalog"
-                  ? renderActionButton({
-                      primary: !anyModalOpen,
-                      size: "xs",
-                      loading: model.continuingCatalog,
-                      onClick: MobileMsg.ContinueCatalogRequested({
-                        prompt: undefined,
-                        mode: "psionic_fork"
-                      }),
-                      testId: "external-fork-btn",
-                      label: "Fork"
-                    })
+                  ? h.button
+                      .class("pm-t3-icon-btn pm-t3-pill-primary")
+                      .attrs({
+                        type: "button",
+                        disabled: model.continuingCatalog ? "" : undefined,
+                        "data-testid": "external-fork-btn"
+                      })
+                      .on(
+                        "click",
+                        MobileMsg.ContinueCatalogRequested({
+                          prompt: undefined,
+                          mode: "psionic_fork"
+                        })
+                      )
+                      .children(model.continuingCatalog ? "…" : "Fork")
                   : model.activeSelectionKind === "cloud_mirror" &&
                       model.activeOriginHostId &&
                       model.activeOriginSessionId
-                    ? renderActionButton({
-                        primary: !anyModalOpen,
-                        size: "xs",
-                        loading: model.continuingInCloud,
-                        onClick: model.activeContinuedConversationId
-                          ? MobileMsg.OpenCloudSandbox({
-                              conversationId: model.activeContinuedConversationId,
-                              title: model.activeTitle,
-                              cwd: model.activeCloudCwd ?? "cloud-sandbox",
-                              model: model.activeModel || DEFAULT_CLOUD_MODEL,
-                              seedItems: model.transcriptItems
-                            })
-                          : MobileMsg.ContinueInCloudRequested({
-                              originHostId: model.activeOriginHostId,
-                              originSessionId: model.activeOriginSessionId
-                            }),
-                        testId: "pm-continue-in-cloud-button",
-                        label: model.activeContinuedConversationId
-                          ? "Open Cloud"
-                          : "Continue in Cloud"
-                      })
+                    ? h.button
+                        .class("pm-t3-icon-btn pm-t3-pill-primary")
+                        .attrs({
+                          type: "button",
+                          disabled: model.continuingInCloud ? "" : undefined,
+                          "data-variant": !anyModalOpen ? "solid" : "soft",
+                          "data-testid": "pm-continue-in-cloud-button"
+                        })
+                        .on(
+                          "click",
+                          model.activeContinuedConversationId
+                            ? MobileMsg.OpenCloudSandbox({
+                                conversationId: model.activeContinuedConversationId,
+                                title: model.activeTitle,
+                                cwd: model.activeCloudCwd ?? "cloud-sandbox",
+                                model: model.activeModel || DEFAULT_CLOUD_MODEL,
+                                seedItems: model.transcriptItems
+                              })
+                            : MobileMsg.ContinueInCloudRequested({
+                                originHostId: model.activeOriginHostId,
+                                originSessionId: model.activeOriginSessionId
+                              })
+                        )
+                        .children(
+                          model.activeContinuedConversationId ? "Open Cloud" : "Continue in Cloud"
+                        )
                     : model.activeStatus === "running"
-                      ? renderActionButton({
-                          size: "xs",
-                          onClick: MobileMsg.AbortTurnRequested(),
-                          testId: "stop-turn-btn",
-                          label: "Stop"
-                        })
-                      : renderActionButton({
-                          size: "xs",
-                          onClick: MobileMsg.NewSessionRequested(),
-                          testId: "thread-new-btn",
-                          label: "New"
-                        })
+                      ? h.button
+                          .class("pm-t3-icon-btn pm-t3-stop-pill")
+                          .attrs({
+                            type: "button",
+                            "aria-label": "Stop turn",
+                            "data-testid": "stop-turn-btn"
+                          })
+                          .on("click", MobileMsg.AbortTurnRequested())
+                          .children("■")
+                      : h.button
+                          .class("pm-t3-icon-btn")
+                          .attrs({
+                            type: "button",
+                            "aria-label": "New thread",
+                            "data-testid": "thread-new-btn"
+                          })
+                          .on("click", MobileMsg.NewSessionRequested())
+                          .children(
+                            h.svg
+                              .attrs({
+                                width: "14",
+                                height: "14",
+                                viewBox: "0 0 24 24",
+                                fill: "none",
+                                stroke: "currentColor",
+                                "stroke-width": "2.1",
+                                "stroke-linecap": "round",
+                                "stroke-linejoin": "round",
+                                "aria-hidden": "true"
+                              })
+                              .children(
+                                h.path.attrs({ d: "M12 20h9" }),
+                                h.path.attrs({
+                                  d: "M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"
+                                })
+                              )
+                          )
               )
             ),
+          renderOtaUpdatePill(),
+          model.errorNotice
+            ? h.div
+                .class("pm-status-line pm-status-alert pm-thread-notice")
+                .attrs({ "data-testid": "error-banner" })
+                .children(model.errorNotice)
+            : model.statusNotice
+              ? h.div
+                  .class("pm-status-line pm-thread-notice")
+                  .attrs({ "data-testid": "status-banner" })
+                  .children(model.statusNotice)
+              : null,
           h.div
             .id("pm-thread-scroll")
             .class("pm-thread-scroll")
@@ -10152,52 +10272,119 @@ export const PsionicMobileApp = Html.component({
               className: "pm-shell-spotlight",
               testId: "mobile-arcade-spotlight"
             }),
-            h.div.class("pm-top-chrome pm-top-chrome-compact").children(
-              h.header.class("pm-header pm-header-compact").children(
-                h.div.class("pm-brand pm-brand-nav").children(
-                  RingGlyph(h, { state: "mark", size: 14, testId: "brand-mark" }),
-                  WordSwitcher(h, {
-                    label: "Surface",
-                    words: [
-                      { value: "inbox", word: "Inbox" },
-                      { value: "thread", word: "Thread" },
-                      { value: "hosts", word: "Hosts" }
-                    ],
-                    value: model.activeTab,
-                    onSelect: (tab) => MobileMsg.SelectTab({ tab }),
-                    testId: "mobile-nav"
-                  })
+            model.activeTab === "thread"
+              ? null
+              : h.div.class("pm-top-chrome pm-top-chrome-t3").children(
+                  h.header.class("pm-t3-appbar pm-t3-appbar-home").children(
+                    h.div.class("pm-t3-home-left").children(
+                      headerWorking
+                        ? ArcadeActivityIndicator(h, {
+                            type: "small",
+                            size: 18,
+                            strokeWidth: 2.2,
+                            testId: "header-arcade-spinner"
+                          })
+                        : h.span
+                            .class(anyHostConnected ? "pm-t3-dot is-ok" : "pm-t3-dot is-off")
+                            .attrs({
+                              "aria-label": anyHostConnected ? "Connected" : "Idle",
+                              "data-testid": "status-ring"
+                            }),
+                      WordSwitcher(h, {
+                        label: "Surface",
+                        words: [
+                          { value: "inbox", word: "Inbox" },
+                          { value: "thread", word: "Thread" },
+                          { value: "hosts", word: "Hosts" }
+                        ],
+                        value: model.activeTab,
+                        onSelect: (tab) => MobileMsg.SelectTab({ tab }),
+                        testId: "mobile-nav"
+                      })
+                    ),
+                    h.div.class("pm-t3-appbar-right").children(
+                      h.button
+                        .class(
+                          model.activeTab === "hosts"
+                            ? "pm-t3-icon-btn is-active"
+                            : "pm-t3-icon-btn"
+                        )
+                        .attrs({
+                          type: "button",
+                          "aria-label": "Hosts and settings",
+                          "data-testid": "home-hosts-btn"
+                        })
+                        .on(
+                          "click",
+                          MobileMsg.SelectTab({
+                            tab: model.activeTab === "hosts" ? "inbox" : "hosts"
+                          })
+                        )
+                        .children(
+                          h.svg
+                            .attrs({
+                              width: "15",
+                              height: "15",
+                              viewBox: "0 0 24 24",
+                              fill: "none",
+                              stroke: "currentColor",
+                              "stroke-width": "1.9",
+                              "stroke-linecap": "round",
+                              "stroke-linejoin": "round",
+                              "aria-hidden": "true"
+                            })
+                            .children(
+                              h.circle.attrs({ cx: "12", cy: "12", r: "3" }),
+                              h.path.attrs({
+                                d: "M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"
+                              })
+                            )
+                        ),
+                      hosts.length > 0
+                        ? h.button
+                            .class("pm-t3-icon-btn pm-t3-compose-btn")
+                            .attrs({
+                              type: "button",
+                              "aria-label": "New thread",
+                              "data-testid": "new-thread-btn"
+                            })
+                            .on("click", MobileMsg.NewSessionRequested())
+                            .children(
+                              h.svg
+                                .attrs({
+                                  width: "14",
+                                  height: "14",
+                                  viewBox: "0 0 24 24",
+                                  fill: "none",
+                                  stroke: "currentColor",
+                                  "stroke-width": "2.1",
+                                  "stroke-linecap": "round",
+                                  "stroke-linejoin": "round",
+                                  "aria-hidden": "true"
+                                })
+                                .children(
+                                  h.path.attrs({ d: "M12 20h9" }),
+                                  h.path.attrs({
+                                    d: "M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"
+                                  })
+                                )
+                            )
+                        : null
+                    )
+                  ),
+                  renderOtaUpdatePill(),
+                  model.errorNotice
+                    ? h.div
+                        .class("pm-status-line pm-status-alert pm-thread-notice")
+                        .attrs({ "data-testid": "error-banner" })
+                        .children(model.errorNotice)
+                    : model.statusNotice
+                      ? h.div
+                          .class("pm-status-line pm-thread-notice")
+                          .attrs({ "data-testid": "status-banner" })
+                          .children(model.statusNotice)
+                      : null
                 ),
-                h.div.class("pm-status-cluster").children(
-                  headerWorking
-                    ? ArcadeActivityIndicator(h, {
-                        type: "small",
-                        size: 24,
-                        strokeWidth: 2.5,
-                        testId: "header-arcade-spinner"
-                      })
-                    : RingGlyph(h, {
-                        state: anyHostConnected ? "semantic" : "idle",
-                        tone: anyHostConnected ? "ok" : undefined,
-                        size: 10,
-                        label: anyHostConnected ? "Connected" : "Idle",
-                        testId: "status-ring"
-                      })
-                )
-              ),
-              renderOtaUpdatePill(),
-              model.errorNotice
-                ? h.div
-                    .class("pm-status-line pm-status-alert")
-                    .attrs({ "data-testid": "error-banner" })
-                    .children(model.errorNotice)
-                : model.statusNotice
-                  ? h.div
-                      .class("pm-status-line")
-                      .attrs({ "data-testid": "status-banner" })
-                      .children(model.statusNotice)
-                  : null
-            ),
             model.activeTab === "inbox"
               ? renderInbox()
               : model.activeTab === "thread"
