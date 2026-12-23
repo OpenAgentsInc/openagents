@@ -6,6 +6,7 @@ import {
   type MobileBridgeRpcMethod,
   type MobileBridgeRpcParams,
   type MobileBridgeRpcResult,
+  type MobileFuzzyMatch,
   type MobileInitSnapshot,
   type MobileNetworkChangeEvent,
   type MobileSseFrameEvent,
@@ -25,6 +26,7 @@ export {
   type MobileBridgeRpcMethod,
   type MobileBridgeRpcParams,
   type MobileBridgeRpcResult,
+  type MobileFuzzyMatch,
   type MobileInitSnapshot,
   type MobileNetworkChangeEvent,
   type MobileSseFrameEvent,
@@ -343,8 +345,88 @@ const parseBridgeRpcResult = (raw: unknown): MobileBridgeRpcResult => {
     qrUri: typeof r["qrUri"] === "string" ? r["qrUri"] : undefined,
     status: typeof r["status"] === "number" ? r["status"] : undefined,
     body: typeof r["body"] === "string" ? r["body"] : undefined,
-    streamId: typeof r["streamId"] === "string" ? r["streamId"] : undefined
+    streamId: typeof r["streamId"] === "string" ? r["streamId"] : undefined,
+    matches: Array.isArray(r["matches"])
+      ? (r["matches"] as ReadonlyArray<MobileFuzzyMatch>)
+      : undefined
   }
+}
+
+function asciiLowerCode(code: number): number {
+  return code >= 65 && code <= 90 ? code + 32 : code
+}
+
+function isWordSepCode(code: number): boolean {
+  return code === 47 || code === 95 || code === 45 || code === 46
+}
+
+function fuzzyScanFromClient(
+  candidate: string,
+  query: string,
+  startIdx: number,
+  basenameStart: number
+): number {
+  let qi = 0
+  let score = 0
+  let prevMatch = -2
+  for (let ci = startIdx; ci < candidate.length; ci += 1) {
+    if (qi < query.length) {
+      const origC = candidate.charCodeAt(ci)
+      const origQ = query.charCodeAt(qi)
+      if (asciiLowerCode(origC) === asciiLowerCode(origQ)) {
+        score += 10
+        if (origC === origQ) score += 2
+        if (ci === prevMatch + 1) score += 12
+        if (ci === 0) score += 20
+        if (ci === basenameStart) score += 28
+        if (ci >= basenameStart) score += 8
+        if (ci > 0) {
+          const prevC = candidate.charCodeAt(ci - 1)
+          if (isWordSepCode(prevC)) {
+            score += 16
+          } else if (prevC >= 97 && prevC <= 122 && origC >= 65 && origC <= 90) {
+            score += 14
+          }
+        }
+        prevMatch = ci
+        qi += 1
+      }
+    }
+  }
+  if (qi < query.length) return -1
+  const penalty = candidate.length - query.length
+  return score <= penalty ? 1 : score - penalty
+}
+
+export function fuzzyScoreClient(candidate: string, query: string): number {
+  if (candidate.length === 0 || candidate.length > 1024 || query.length > 256) return -1
+  if (query.length === 0) return 0
+  if (query.length > candidate.length) return -1
+  let basenameStart = 0
+  for (let i = 0; i < candidate.length; i += 1) {
+    if (candidate.charCodeAt(i) === 47) basenameStart = i + 1
+  }
+  const fullScore = fuzzyScanFromClient(candidate, query, 0, basenameStart)
+  const baseScore = fuzzyScanFromClient(candidate, query, basenameStart, basenameStart)
+  return baseScore > fullScore ? baseScore : fullScore
+}
+
+export function rankFuzzyMatchesClient(
+  candidates: ReadonlyArray<string>,
+  query: string,
+  limit = 20
+): ReadonlyArray<MobileFuzzyMatch> {
+  const maxItems = Math.max(1, Math.min(200, Math.trunc(limit)))
+  const scored: Array<MobileFuzzyMatch> = []
+  for (let i = 0; i < candidates.length; i += 1) {
+    const value = candidates[i] ?? ""
+    const score = fuzzyScoreClient(value, query)
+    if (score >= 0) {
+      scored.push({ value, index: i, score })
+    }
+  }
+  scored.sort((a, b) => b.score - a.score || a.value.length - b.value.length || a.index - b.index)
+  return scored.slice(0, maxItems)
 }
 
 async function runBrowserBridgeFallback(
@@ -554,13 +636,19 @@ async function runBrowserBridgeFallback(
     }
     case "pair.scanQr":
       throw new Error("Camera QR scan requires native iOS or Android app")
+    case "search.fuzzyRank": {
+      const candidates = Array.isArray(params.candidates) ? params.candidates : []
+      const query = typeof params.query === "string" ? params.query : ""
+      const matches = rankFuzzyMatchesClient(candidates, query, params.limit ?? 20)
+      return { matches }
+    }
     case "transport.request": {
       const rec = loadBrowserFallbackHosts().find((h) => h.hostId === params.hostId)
       if (!rec) throw new Error("Paired host not found")
       const base = rec.activeUrl ?? rec.candidateUrls[0]?.url
       if (!base) throw new Error("No candidate URL for host")
       const url = new URL(`${base.replace(/\/+$/, "")}${params.path ?? "/api/health"}`)
-      if (params.query) {
+      if (params.query && typeof params.query === "object") {
         for (const [k, v] of Object.entries(params.query)) url.searchParams.set(k, v)
       }
       const res = await fetch(url.toString(), {
@@ -583,7 +671,7 @@ async function runBrowserBridgeFallback(
       browserFallbackStreams.set(streamId, ctl)
       const base = rec.activeUrl ?? rec.candidateUrls[0]?.url ?? ""
       const url = new URL(`${base.replace(/\/+$/, "")}${params.path ?? "/api/event"}`)
-      if (params.query) {
+      if (params.query && typeof params.query === "object") {
         for (const [k, v] of Object.entries(params.query)) url.searchParams.set(k, v)
       }
       void (async () => {
@@ -743,4 +831,17 @@ export async function requestHostJson<T>(
     }
   }
   return { status, data, rawBody }
+}
+
+export async function rankFuzzyCandidates(
+  candidates: ReadonlyArray<string>,
+  query: string,
+  limit = 20
+): Promise<ReadonlyArray<MobileFuzzyMatch>> {
+  const res = await invokeMobileBridgeRpc("search.fuzzyRank", {
+    candidates,
+    query,
+    limit
+  })
+  return res.matches ?? rankFuzzyMatchesClient(candidates, query, limit)
 }

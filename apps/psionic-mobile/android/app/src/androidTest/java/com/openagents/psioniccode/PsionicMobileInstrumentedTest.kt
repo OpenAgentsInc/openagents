@@ -357,6 +357,81 @@ class PsionicMobileInstrumentedTest {
                     return jsonResponse(200, JSONObject().put("accepted", true))
                 }
 
+                if (request.method == "GET" && pathOnly == "/api/workspace/recent") {
+                    val ws = JSONArray().put(
+                        JSONObject()
+                            .put("path", "/Users/chris/openagents")
+                            .put("name", "openagents")
+                            .put("branch", "main")
+                            .put("isWorktree", false)
+                            .put("updatedAt", "2026-12-23T00:30:00Z")
+                    )
+                    return jsonResponse(
+                        200,
+                        JSONObject()
+                            .put("defaultCwd", "/Users/chris/openagents")
+                            .put("workspaces", ws)
+                    )
+                }
+
+                if (request.method == "GET" && pathOnly.endsWith("/fs/list")) {
+                    if (queryStr.contains("recursive=true")) {
+                        val files = JSONArray()
+                            .put("apps/psionic-mobile/src/App.ts")
+                            .put("apps/psionic-mobile/src/workspaceControls.ts")
+                            .put("packages/agent/src/server/mobileWorkspaceRoutes.ts")
+                            .put("src/migrate.ts")
+                        return jsonResponse(
+                            200,
+                            JSONObject()
+                                .put("sessionID", "ses_continued_1")
+                                .put("files", files)
+                                .put("truncated", false)
+                        )
+                    }
+                    val entries = JSONArray()
+                        .put(JSONObject().put("name", "src").put("path", "src").put("kind", "dir"))
+                        .put(JSONObject().put("name", "App.ts").put("path", "App.ts").put("kind", "file").put("size", 2048))
+                    return jsonResponse(
+                        200,
+                        JSONObject()
+                            .put("sessionID", "ses_continued_1")
+                            .put("path", "")
+                            .put("entries", entries)
+                    )
+                }
+
+                if (request.method == "GET" && pathOnly.endsWith("/git/status")) {
+                    val entries = JSONArray().put(
+                        JSONObject()
+                            .put("path", "src/migrate.ts")
+                            .put("indexStatus", ".")
+                            .put("worktreeStatus", "M")
+                    )
+                    return jsonResponse(
+                        200,
+                        JSONObject()
+                            .put("sessionID", "ses_continued_1")
+                            .put("isRepo", true)
+                            .put("branch", "main")
+                            .put("ahead", 1)
+                            .put("behind", 0)
+                            .put("entries", entries)
+                    )
+                }
+
+                if (request.method == "POST" && pathOnly.endsWith("/config")) {
+                    val bodyObj = runCatching { JSONObject(request.body.readUtf8()) }.getOrDefault(JSONObject())
+                    return jsonResponse(
+                        200,
+                        JSONObject()
+                            .put("id", "ses_continued_1")
+                            .put("model", bodyObj.optString("model", "google/gemini-4-carbon"))
+                            .put("reasoningEffort", bodyObj.optString("reasoningEffort", "medium"))
+                            .put("permissionMode", bodyObj.optString("permissionMode", "ask"))
+                    )
+                }
+
                 return jsonResponse(404, JSONObject().put("error", "not_found").put("path", pathOnly))
             }
         }
@@ -556,15 +631,79 @@ class PsionicMobileInstrumentedTest {
                 """Array.from(document.querySelectorAll("button")).find(b => b.textContent?.trim() === "Continue here")""",
                 "Continue here"
             )
-            waitForJsTruthy(activity, "Composer mounted", """Boolean(document.getElementById("pm-composer-input"))""")
+            waitForJsTruthy(
+                activity,
+                "Continued live session controls mounted",
+                """Boolean(document.querySelector('[data-testid="thread-controls-btn"]'))"""
+            )
 
+            // 6b. Open Thread Options drawer -> inspect Config + Files + Git tabs -> close sheet
+            tapDomElement(
+                activity,
+                """document.querySelector('[data-testid="thread-controls-btn"]')""",
+                "Thread options"
+            )
+            waitForJsTruthy(
+                activity,
+                "Thread controls drawer open with Config/Files/Git/Terminal",
+                """
+                (() => {
+                  const d = document.querySelector('[data-testid="thread-controls-drawer"]');
+                  const t = d?.textContent ?? "";
+                  return Boolean(d) && t.includes("Config") && t.includes("Files") && t.includes("Git") && t.includes("Terminal");
+                })()
+                """.trimIndent()
+            )
+            tapDomElement(
+                activity,
+                """document.querySelector('[data-testid="thread-panel-tab-files"]')""",
+                "Files tab"
+            )
+            waitForJsTruthy(
+                activity,
+                "Confined workspace files loaded",
+                """(document.querySelector('[data-testid="thread-controls-drawer"]')?.textContent ?? "").includes("App.ts")"""
+            )
+            tapDomElement(
+                activity,
+                """document.querySelector('[data-testid="oa-drawer-close-btn"]')""",
+                "Close Thread Controls Drawer"
+            )
+
+            // 6c. Exercise Coax JNI search.fuzzyRank '@App' autocomplete while preserving composer focus!
             tapDomElement(activity, """document.getElementById("pm-composer-input")""", "Composer textarea")
+            evalJsSync(
+                activity,
+                """
+                (() => {
+                  const ta = document.getElementById("pm-composer-input");
+                  if (!ta) return "missing";
+                  ta.focus();
+                  ta.value = "@App";
+                  ta.dispatchEvent(new InputEvent("input", { bubbles: true, data: "p" }));
+                  return document.activeElement === ta ? "focused" : "blurred";
+                })()
+                """.trimIndent()
+            )
+            waitForJsTruthy(
+                activity,
+                "Coax JNI fuzzyRank @App.ts popover without dropping focus",
+                """
+                (() => {
+                  const ta = document.getElementById("pm-composer-input");
+                  const pop = document.querySelector('[data-testid="composer-autocomplete"]');
+                  return document.activeElement === ta && Boolean(pop) && (pop.textContent ?? "").includes("@App.ts");
+                })()
+                """.trimIndent()
+            )
+
             val focusRetained = evalJsSync(
                 activity,
                 """
                 (() => {
                   const ta = document.getElementById("pm-composer-input");
                   if (!ta) return "missing";
+                  ta.value = "";
                   ta.focus();
                   const msg = "Ship Android phase 1 end to end without dropping focus";
                   for (const ch of msg) {

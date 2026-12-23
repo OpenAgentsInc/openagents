@@ -98,6 +98,7 @@ export interface MobilePairingRouteConfig {
   readonly coordinator: HostPairingCoordinator
   readonly catalog: ExternalHarnessCatalog
   readonly defaultPort?: number | undefined
+  readonly defaultDirectory?: string | undefined
   readonly extraCandidateUrls?: ReadonlyArray<PairingCandidateUrl> | undefined
   readonly pairingStateDir?: string | undefined
 }
@@ -618,7 +619,9 @@ export const handleAuthenticatedMobileRoutesEffect = (
     }
 
     const workbenchRes = yield* handleAuthenticatedMobileWorkbenchRoutesEffect({
-      corsHeaders: cors
+      corsHeaders: cors,
+      catalog: cfg.catalog,
+      defaultDirectory: cfg.defaultDirectory
     })
     if (workbenchRes !== null) {
       return workbenchRes

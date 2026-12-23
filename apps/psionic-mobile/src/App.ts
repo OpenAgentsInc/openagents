@@ -32,6 +32,7 @@ import {
   type PairedHostSummary,
   type PendingPairPreview,
   pingCoaxNative,
+  rankFuzzyCandidates,
   readMobileInitSnapshot,
   requestHostJson,
   subscribeIncomingPairUris,
@@ -60,6 +61,28 @@ import {
   resolveApprovalCardKind,
   toggleQuestionSelection
 } from "./workbenchHelpers.ts"
+import {
+  applyAutocompleteToTextareaSync,
+  buildMobileModelOptions,
+  type ComposerAutocompleteItem,
+  DEFAULT_MOBILE_MODEL_ID,
+  extractComposerTrigger,
+  insertFileMentionIntoComposerSync,
+  MOBILE_SLASH_COMMANDS,
+  type MobileFileReadPreview,
+  type MobileFsItem,
+  type MobileGitStatusView,
+  type MobileReasoningEffort,
+  type MobileThreadPanel,
+  type MobileUiPermissionMode,
+  type MobileWorkspaceSummary,
+  normalizeReasoningEffort,
+  renderComposerAutocompletePopover,
+  renderNewThreadDrawer,
+  renderThreadControlsDrawer,
+  uiPermissionToWire,
+  wirePermissionToUi
+} from "./workspaceControls.ts"
 
 export type MobileTab = "inbox" | "thread" | "hosts"
 export type MobileDiffScope = "all" | "uncommitted" | "turn"
@@ -119,6 +142,9 @@ const MobileTabSchema = Schema.Literals(["inbox", "thread", "hosts"])
 const MobileDiffScopeSchema = Schema.Literals(["all", "uncommitted", "turn"])
 const ApprovalDecisionChoiceSchema = Schema.Literals(["allow", "allow-session", "deny"])
 const ApprovalCardKindSchema = Schema.Literals(["permission", "question", "plan"])
+const MobileThreadPanelSchema = Schema.Literals(["config", "files", "git", "terminal"])
+const MobileReasoningEffortSchema = Schema.Literals(["low", "medium", "high"])
+const MobileUiPermissionModeSchema = Schema.Literals(["ask", "auto-edit", "plan"])
 
 export const MobileModel = Schema.Struct({
   colorTheme: UiColorThemeId,
@@ -164,7 +190,38 @@ export const MobileModel = Schema.Struct({
   diffBranch: Schema.optional(Schema.String),
   sessionDiffs: Schema.Array(Schema.Unknown),
   questionSelections: Schema.Record(Schema.String, Schema.Array(Schema.String)),
-  settlingApprovalId: Schema.optional(Schema.String)
+  settlingApprovalId: Schema.optional(Schema.String),
+  newThreadDrawerOpen: Schema.Boolean,
+  newThreadLoading: Schema.Boolean,
+  newThreadCreating: Schema.Boolean,
+  newThreadHostId: Schema.String,
+  newThreadWorkspaces: Schema.Array(Schema.Unknown),
+  newThreadWorkspacePath: Schema.String,
+  newThreadUseWorktree: Schema.Boolean,
+  newThreadModel: Schema.String,
+  threadControlsOpen: Schema.Boolean,
+  threadControlsPanel: MobileThreadPanelSchema,
+  activeModel: Schema.String,
+  availableModels: Schema.Array(Schema.String),
+  favoriteModels: Schema.Array(Schema.String),
+  recentModels: Schema.Array(Schema.String),
+  modelPickerOpen: Schema.Boolean,
+  activeReasoningEffort: MobileReasoningEffortSchema,
+  activePermissionMode: MobileUiPermissionModeSchema,
+  fsPath: Schema.String,
+  fsLoading: Schema.Boolean,
+  fsEntries: Schema.Array(Schema.Unknown),
+  activeFileRead: Schema.optional(Schema.Unknown),
+  workspaceFilesCache: Schema.Array(Schema.String),
+  workspaceFilesSessionId: Schema.optional(Schema.String),
+  gitLoading: Schema.Boolean,
+  gitStatus: Schema.optional(Schema.Unknown),
+  ptyRunning: Schema.Boolean,
+  ptyOutput: Schema.String,
+  ptyNextOffset: Schema.Number,
+  ptyExitCode: Schema.optional(Schema.Number),
+  autocompleteItems: Schema.Array(Schema.Unknown),
+  autocompleteIndex: Schema.Number
 })
 export type MobileModel = typeof MobileModel.Type
 
@@ -227,6 +284,10 @@ export const MobileMsg = UiSchema.TaggedEnum({
     approvals: Schema.Array(Schema.Unknown),
     diffs: Schema.Array(Schema.Unknown),
     diffBranch: Schema.optional(Schema.String),
+    model: Schema.String,
+    availableModels: Schema.Array(Schema.String),
+    reasoningEffort: MobileReasoningEffortSchema,
+    permissionMode: MobileUiPermissionModeSchema,
     streamId: Schema.String
   },
   OpenCatalogSession: { hostId: Schema.String, catalogId: Schema.String },
@@ -288,6 +349,69 @@ export const MobileMsg = UiSchema.TaggedEnum({
     clientHeight: Schema.Number
   },
   JumpToLatestRequested: {},
+  CloseNewThreadDrawerRequested: {},
+  SelectNewThreadHost: { hostId: Schema.String },
+  RecentWorkspacesLoaded: {
+    hostId: Schema.String,
+    defaultCwd: Schema.String,
+    workspaces: Schema.Array(Schema.Unknown)
+  },
+  SelectNewThreadWorkspace: { workspacePath: Schema.String },
+  ToggleNewThreadWorktree: { checked: Schema.Boolean },
+  SelectNewThreadModel: { modelId: Schema.String },
+  ConfirmNewThreadRequested: {},
+  OpenThreadControlsRequested: { panel: Schema.optional(MobileThreadPanelSchema) },
+  CloseThreadControlsRequested: {},
+  SelectThreadControlsPanel: { panel: MobileThreadPanelSchema },
+  OpenModelPickerRequested: {},
+  CloseModelPickerRequested: {},
+  ToggleFavoriteModel: { modelId: Schema.String },
+  ConfigureModelRequested: { modelId: Schema.String },
+  ConfigureEffortRequested: { effort: MobileReasoningEffortSchema },
+  ConfigurePermissionRequested: { mode: MobileUiPermissionModeSchema },
+  SessionConfigUpdated: {
+    sessionId: Schema.String,
+    model: Schema.String,
+    reasoningEffort: MobileReasoningEffortSchema,
+    permissionMode: MobileUiPermissionModeSchema
+  },
+  BrowseFsDirectoryRequested: { path: Schema.String },
+  SessionFsListLoaded: {
+    sessionId: Schema.String,
+    path: Schema.String,
+    entries: Schema.Array(Schema.Unknown)
+  },
+  ReadFsFileRequested: { path: Schema.String },
+  SessionFsReadLoaded: {
+    sessionId: Schema.String,
+    preview: Schema.Unknown
+  },
+  CloseFilePreviewRequested: {},
+  MentionFileRequested: { path: Schema.String },
+  RefreshGitStatusRequested: {},
+  SessionGitStatusLoaded: {
+    sessionId: Schema.String,
+    status: Schema.Unknown
+  },
+  OpenGitFileDiffRequested: { path: Schema.String },
+  RunPtyCommandRequested: {},
+  SessionPtyLoaded: {
+    sessionId: Schema.String,
+    output: Schema.String,
+    nextOffset: Schema.Number,
+    exitCode: Schema.optional(Schema.Number),
+    running: Schema.Boolean
+  },
+  ComposerInputChanged: {},
+  ComposerAutocompleteUpdated: {
+    items: Schema.Array(Schema.Unknown),
+    workspaceFiles: Schema.optional(Schema.Array(Schema.String)),
+    workspaceFilesSessionId: Schema.optional(Schema.String)
+  },
+  MoveAutocompleteSelection: { delta: Schema.Number },
+  ApplyAutocompleteSelection: { index: Schema.Number },
+  DismissAutocomplete: {},
+  SlashCommandCompleted: { notice: Schema.String },
   OperationFailed: { message: Schema.String }
 })
 export type MobileMsg = typeof MobileMsg.Type
@@ -732,6 +856,10 @@ async function openLiveSessionView(
   readonly approvals: ReadonlyArray<LiveApprovalView>
   readonly diffs: ReadonlyArray<MobileFileDiff>
   readonly diffBranch?: string | undefined
+  readonly model: string
+  readonly availableModels: ReadonlyArray<string>
+  readonly reasoningEffort: MobileReasoningEffort
+  readonly permissionMode: MobileUiPermissionMode
   readonly streamId: string
 }> {
   const hostName = hosts.find((h) => h.hostId === hostId)?.displayName ?? "Computer"
@@ -763,6 +891,21 @@ async function openLiveSessionView(
   const title = typeof meta["title"] === "string" ? meta["title"] : "Thread"
   const status =
     (meta["status"] as "idle" | "running" | "waiting_approval" | "stopped" | "error") ?? "idle"
+  const sessionModel =
+    typeof meta["model"] === "string" && meta["model"].trim().length > 0
+      ? meta["model"].trim()
+      : DEFAULT_MOBILE_MODEL_ID
+  const availableModels = Array.isArray(meta["availableModels"])
+    ? (meta["availableModels"] as ReadonlyArray<unknown>)
+        .filter((m): m is string => typeof m === "string" && m.trim().length > 0)
+        .map((m) => m.trim())
+    : []
+  const reasoningEffort = normalizeReasoningEffort(
+    typeof meta["reasoningEffort"] === "string" ? meta["reasoningEffort"] : undefined
+  )
+  const permissionMode = wirePermissionToUi(
+    typeof meta["permissionMode"] === "string" ? meta["permissionMode"] : undefined
+  )
   const rawApprovals = Array.isArray(meta["pendingApprovals"])
     ? (meta["pendingApprovals"] as ReadonlyArray<Record<string, unknown>>)
     : []
@@ -811,8 +954,34 @@ async function openLiveSessionView(
     approvals: folded.approvals,
     diffs,
     diffBranch,
+    model: sessionModel,
+    availableModels,
+    reasoningEffort,
+    permissionMode,
     streamId
   }
+}
+
+function toLiveSessionLoadedMsg(
+  loaded: Awaited<ReturnType<typeof openLiveSessionView>>
+): MobileMsg {
+  return MobileMsg.LiveSessionLoaded({
+    hostId: loaded.hostId,
+    sessionId: loaded.sessionId,
+    title: loaded.title,
+    hostName: loaded.hostName,
+    status: loaded.status,
+    lastSeq: loaded.lastSeq,
+    items: [...loaded.items],
+    approvals: [...loaded.approvals],
+    diffs: [...loaded.diffs],
+    diffBranch: loaded.diffBranch,
+    model: loaded.model,
+    availableModels: [...loaded.availableModels],
+    reasoningEffort: loaded.reasoningEffort,
+    permissionMode: loaded.permissionMode,
+    streamId: loaded.streamId
+  })
 }
 
 const BootMobileCommand = Command.make("psionic-mobile/Boot", { mode: "switch" }, () =>
@@ -1072,20 +1241,7 @@ const OpenLiveSessionCommand = Command.make(
       return await openLiveSessionView(hostId, sessionId, hosts as ReadonlyArray<PairedHostSummary>)
     }).pipe(
       Effect.match({
-        onSuccess: (loaded) =>
-          MobileMsg.LiveSessionLoaded({
-            hostId: loaded.hostId,
-            sessionId: loaded.sessionId,
-            title: loaded.title,
-            hostName: loaded.hostName,
-            status: loaded.status,
-            lastSeq: loaded.lastSeq,
-            items: [...loaded.items],
-            approvals: [...loaded.approvals],
-            diffs: [...loaded.diffs],
-            diffBranch: loaded.diffBranch,
-            streamId: loaded.streamId
-          }),
+        onSuccess: (loaded) => toLiveSessionLoadedMsg(loaded),
         onFailure: (err) =>
           MobileMsg.OperationFailed({
             message: err instanceof Error ? err.message : "Could not load thread"
@@ -1099,16 +1255,40 @@ const CreateLiveSessionCommand = Command.make(
   {
     args: {
       hostId: Schema.String,
+      cwd: Schema.optional(Schema.String),
+      useWorktree: Schema.Boolean,
+      model: Schema.String,
       prevStreamId: Schema.optional(Schema.String),
       hosts: Schema.Array(Schema.Unknown)
     },
     mode: "switch"
   },
-  ({ hostId, prevStreamId, hosts }) =>
+  ({ hostId, cwd, useWorktree, model, prevStreamId, hosts }) =>
     Effect.tryPromise(async () => {
+      let targetCwd = cwd && cwd.trim().length > 0 ? cwd.trim() : undefined
+      if (useWorktree && targetCwd) {
+        const wtRes = await requestHostJson<{ cwd?: string; message?: string }>(
+          hostId,
+          "POST",
+          "/api/workspace/worktree",
+          {
+            body: { repoPath: targetCwd },
+            timeoutMs: 12_000
+          }
+        )
+        if (wtRes.status !== 200 || !wtRes.data?.cwd) {
+          throw new Error(wtRes.data?.message ?? "Could not create isolated worktree")
+        }
+        targetCwd = wtRes.data.cwd
+      }
       const clientId = mintClientSortableId("ses")
       const created = await requestHostJson<{ id?: string }>(hostId, "POST", "/api/session", {
-        body: { sessionID: clientId, title: "Mobile thread" },
+        body: {
+          sessionID: clientId,
+          title: "Mobile thread",
+          ...(targetCwd ? { cwd: targetCwd } : {}),
+          ...(model.trim().length > 0 ? { model: model.trim() } : {})
+        },
         timeoutMs: 8_000
       })
       const sessionId = created.data?.id ?? clientId
@@ -1120,20 +1300,7 @@ const CreateLiveSessionCommand = Command.make(
       return await openLiveSessionView(hostId, sessionId, hosts as ReadonlyArray<PairedHostSummary>)
     }).pipe(
       Effect.match({
-        onSuccess: (loaded) =>
-          MobileMsg.LiveSessionLoaded({
-            hostId: loaded.hostId,
-            sessionId: loaded.sessionId,
-            title: loaded.title,
-            hostName: loaded.hostName,
-            status: loaded.status,
-            lastSeq: loaded.lastSeq,
-            items: [...loaded.items],
-            approvals: [...loaded.approvals],
-            diffs: [...loaded.diffs],
-            diffBranch: loaded.diffBranch,
-            streamId: loaded.streamId
-          }),
+        onSuccess: (loaded) => toLiveSessionLoadedMsg(loaded),
         onFailure: (err) =>
           MobileMsg.OperationFailed({
             message: err instanceof Error ? err.message : "Could not start thread"
@@ -1259,20 +1426,7 @@ const ContinueCatalogCommand = Command.make(
       return await openLiveSessionView(hostId, sessionId, hosts as ReadonlyArray<PairedHostSummary>)
     }).pipe(
       Effect.match({
-        onSuccess: (loaded) =>
-          MobileMsg.LiveSessionLoaded({
-            hostId: loaded.hostId,
-            sessionId: loaded.sessionId,
-            title: loaded.title,
-            hostName: loaded.hostName,
-            status: loaded.status,
-            lastSeq: loaded.lastSeq,
-            items: [...loaded.items],
-            approvals: [...loaded.approvals],
-            diffs: [...loaded.diffs],
-            diffBranch: loaded.diffBranch,
-            streamId: loaded.streamId
-          }),
+        onSuccess: (loaded) => toLiveSessionLoadedMsg(loaded),
         onFailure: (err) =>
           MobileMsg.OperationFailed({
             message: err instanceof Error ? err.message : "Continuation failed"
@@ -1326,6 +1480,41 @@ const SubmitComposerCommand = Command.make(
         throw new Error("Pair a computer first")
       }
 
+      if (prompt.startsWith("/") && !/\s/.test(prompt.trim())) {
+        const slash = prompt.trim().toLowerCase()
+        if (slash === "/diff") {
+          return MobileMsg.OpenDiffDrawerRequested({ focusFile: undefined, scope: "all" })
+        }
+        if (slash === "/files" || slash === "/git" || slash === "/terminal") {
+          const panel: MobileThreadPanel =
+            slash === "/files" ? "files" : slash === "/git" ? "git" : "terminal"
+          return MobileMsg.OpenThreadControlsRequested({ panel })
+        }
+        if (
+          selectionKind === "live" &&
+          activeSessionId &&
+          (slash === "/compact" || slash === "/clear" || slash === "/rewind")
+        ) {
+          if (slash === "/rewind") {
+            await requestHostJson(
+              targetHostId,
+              "POST",
+              `/api/session/${encodeURIComponent(activeSessionId)}/rewind`,
+              { body: { turns: 1 }, timeoutMs: 8_000 }
+            )
+          } else {
+            await requestHostJson(
+              targetHostId,
+              "POST",
+              `/api/session/${encodeURIComponent(activeSessionId)}/command`,
+              { body: { command: slash.slice(1) }, timeoutMs: 10_000 }
+            )
+          }
+          const reloaded = await openLiveSessionView(targetHostId, activeSessionId, typedHosts)
+          return toLiveSessionLoadedMsg(reloaded)
+        }
+      }
+
       if (selectionKind === "catalog" && activeCatalogId) {
         const contRes = await requestHostJson<{ session?: { id?: string } }>(
           targetHostId,
@@ -1336,19 +1525,7 @@ const SubmitComposerCommand = Command.make(
         const newSessionId = contRes.data?.session?.id
         if (!newSessionId) throw new Error("Failed to continue session")
         const loaded = await openLiveSessionView(targetHostId, newSessionId, typedHosts)
-        return MobileMsg.LiveSessionLoaded({
-          hostId: loaded.hostId,
-          sessionId: loaded.sessionId,
-          title: loaded.title,
-          hostName: loaded.hostName,
-          status: loaded.status,
-          lastSeq: loaded.lastSeq,
-          items: [...loaded.items],
-          approvals: [...loaded.approvals],
-          diffs: [...loaded.diffs],
-          diffBranch: loaded.diffBranch,
-          streamId: loaded.streamId
-        })
+        return toLiveSessionLoadedMsg(loaded)
       }
 
       let sessionId = activeSessionId
@@ -1377,19 +1554,7 @@ const SubmitComposerCommand = Command.make(
 
       if (openedFresh) {
         const loaded = await openLiveSessionView(targetHostId, sessionId, typedHosts)
-        return MobileMsg.LiveSessionLoaded({
-          hostId: loaded.hostId,
-          sessionId: loaded.sessionId,
-          title: loaded.title,
-          hostName: loaded.hostName,
-          status: loaded.status,
-          lastSeq: loaded.lastSeq,
-          items: [...loaded.items],
-          approvals: [...loaded.approvals],
-          diffs: [...loaded.diffs],
-          diffBranch: loaded.diffBranch,
-          streamId: loaded.streamId
-        })
+        return toLiveSessionLoadedMsg(loaded)
       }
       return MobileMsg.PromptQueued()
     }).pipe(
@@ -1565,6 +1730,493 @@ const ScrollThreadBottomCommand = Command.make(
     })
 )
 
+const FetchRecentWorkspacesCommand = Command.make(
+  "psionic-mobile/FetchRecentWorkspaces",
+  { args: { hostId: Schema.String }, mode: "switch" },
+  ({ hostId }) =>
+    Effect.tryPromise(async () => {
+      const res = await requestHostJson<{
+        defaultCwd?: string
+        workspaces?: ReadonlyArray<Record<string, unknown>>
+      }>(hostId, "GET", "/api/workspace/recent", {
+        query: { limit: "20" },
+        timeoutMs: 8_000
+      })
+      const defaultCwd = typeof res.data?.defaultCwd === "string" ? res.data.defaultCwd : ""
+      const workspaces: Array<MobileWorkspaceSummary> = []
+      if (res.status === 200 && Array.isArray(res.data?.workspaces)) {
+        for (const item of res.data.workspaces) {
+          if (typeof item["path"] !== "string" || item["path"].length === 0) continue
+          workspaces.push({
+            path: item["path"],
+            name: typeof item["name"] === "string" ? item["name"] : item["path"],
+            ...(typeof item["branch"] === "string" ? { branch: item["branch"] } : {}),
+            isWorktree: item["isWorktree"] === true,
+            updatedAt: typeof item["updatedAt"] === "string" ? item["updatedAt"] : ""
+          })
+        }
+      }
+      return { hostId, defaultCwd, workspaces }
+    }).pipe(
+      Effect.match({
+        onSuccess: (r) =>
+          MobileMsg.RecentWorkspacesLoaded({
+            hostId: r.hostId,
+            defaultCwd: r.defaultCwd,
+            workspaces: [...r.workspaces]
+          }),
+        onFailure: (err) =>
+          MobileMsg.OperationFailed({
+            message: err instanceof Error ? err.message : "Could not load workspaces"
+          })
+      })
+    )
+)
+
+const ConfigureSessionCommand = Command.make(
+  "psionic-mobile/ConfigureSession",
+  {
+    args: {
+      hostId: Schema.String,
+      sessionId: Schema.String,
+      model: Schema.optional(Schema.String),
+      reasoningEffort: Schema.optional(MobileReasoningEffortSchema),
+      permissionMode: Schema.optional(MobileUiPermissionModeSchema),
+      fallbackModel: Schema.String,
+      fallbackEffort: MobileReasoningEffortSchema,
+      fallbackMode: MobileUiPermissionModeSchema
+    },
+    mode: "switch"
+  },
+  ({
+    hostId,
+    sessionId,
+    model,
+    reasoningEffort,
+    permissionMode,
+    fallbackModel,
+    fallbackEffort,
+    fallbackMode
+  }) =>
+    Effect.tryPromise(async () => {
+      const body: Record<string, unknown> = {}
+      if (model !== undefined) body["model"] = model
+      if (reasoningEffort !== undefined) body["reasoningEffort"] = reasoningEffort
+      if (permissionMode !== undefined) body["permissionMode"] = uiPermissionToWire(permissionMode)
+      const res = await requestHostJson<Record<string, unknown>>(
+        hostId,
+        "POST",
+        `/api/session/${encodeURIComponent(sessionId)}/config`,
+        { body, timeoutMs: 8_000 }
+      )
+      if (res.status < 200 || res.status >= 300) {
+        throw new Error(`Session config failed (${res.status})`)
+      }
+      const d = res.data ?? {}
+      return {
+        sessionId,
+        model:
+          typeof d["model"] === "string" && d["model"].trim().length > 0
+            ? d["model"].trim()
+            : (model ?? fallbackModel),
+        reasoningEffort:
+          typeof d["reasoningEffort"] === "string"
+            ? normalizeReasoningEffort(d["reasoningEffort"])
+            : (reasoningEffort ?? fallbackEffort),
+        permissionMode:
+          typeof d["permissionMode"] === "string"
+            ? wirePermissionToUi(d["permissionMode"])
+            : (permissionMode ?? fallbackMode)
+      }
+    }).pipe(
+      Effect.match({
+        onSuccess: (r) => MobileMsg.SessionConfigUpdated(r),
+        onFailure: (err) =>
+          MobileMsg.OperationFailed({
+            message: err instanceof Error ? err.message : "Could not update thread settings"
+          })
+      })
+    )
+)
+
+const FetchSessionFsListCommand = Command.make(
+  "psionic-mobile/FetchSessionFsList",
+  {
+    args: {
+      hostId: Schema.String,
+      sessionId: Schema.String,
+      path: Schema.String
+    },
+    mode: "switch"
+  },
+  ({ hostId, sessionId, path: reqPath }) =>
+    Effect.tryPromise(async () => {
+      const res = await requestHostJson<{
+        path?: string
+        entries?: ReadonlyArray<Record<string, unknown>>
+        message?: string
+      }>(hostId, "GET", `/api/session/${encodeURIComponent(sessionId)}/fs/list`, {
+        query: reqPath.length > 0 ? { path: reqPath } : {},
+        timeoutMs: 8_000
+      })
+      if (res.status !== 200) {
+        throw new Error(res.data?.message ?? `Could not list files (${res.status})`)
+      }
+      const entries: Array<MobileFsItem> = []
+      for (const raw of res.data?.entries ?? []) {
+        if (typeof raw["name"] !== "string" || typeof raw["path"] !== "string") continue
+        entries.push({
+          name: raw["name"],
+          path: raw["path"],
+          kind: raw["kind"] === "dir" ? "dir" : "file",
+          ...(typeof raw["size"] === "number" ? { size: raw["size"] } : {})
+        })
+      }
+      return {
+        sessionId,
+        path: typeof res.data?.path === "string" ? res.data.path : reqPath,
+        entries
+      }
+    }).pipe(
+      Effect.match({
+        onSuccess: (r) =>
+          MobileMsg.SessionFsListLoaded({
+            sessionId: r.sessionId,
+            path: r.path,
+            entries: [...r.entries]
+          }),
+        onFailure: (err) =>
+          MobileMsg.OperationFailed({
+            message: err instanceof Error ? err.message : "Could not list workspace files"
+          })
+      })
+    )
+)
+
+const FetchSessionFsReadCommand = Command.make(
+  "psionic-mobile/FetchSessionFsRead",
+  {
+    args: {
+      hostId: Schema.String,
+      sessionId: Schema.String,
+      path: Schema.String
+    },
+    mode: "switch"
+  },
+  ({ hostId, sessionId, path: reqPath }) =>
+    Effect.tryPromise(async () => {
+      const res = await requestHostJson<{
+        path?: string
+        content?: string
+        byteLength?: number
+        totalBytes?: number
+        truncated?: boolean
+        message?: string
+      }>(hostId, "GET", `/api/session/${encodeURIComponent(sessionId)}/fs/read`, {
+        query: { path: reqPath, maxBytes: "262144" },
+        timeoutMs: 8_000
+      })
+      if (res.status !== 200 || typeof res.data?.content !== "string") {
+        throw new Error(res.data?.message ?? `Could not read file (${res.status})`)
+      }
+      const preview: MobileFileReadPreview = {
+        path: typeof res.data.path === "string" ? res.data.path : reqPath,
+        content: res.data.content,
+        byteLength:
+          typeof res.data.byteLength === "number" ? res.data.byteLength : res.data.content.length,
+        totalBytes:
+          typeof res.data.totalBytes === "number" ? res.data.totalBytes : res.data.content.length,
+        truncated: res.data.truncated === true
+      }
+      return { sessionId, preview }
+    }).pipe(
+      Effect.match({
+        onSuccess: (r) => MobileMsg.SessionFsReadLoaded(r),
+        onFailure: (err) =>
+          MobileMsg.OperationFailed({
+            message: err instanceof Error ? err.message : "Could not open file"
+          })
+      })
+    )
+)
+
+const FetchSessionGitStatusCommand = Command.make(
+  "psionic-mobile/FetchSessionGitStatus",
+  {
+    args: { hostId: Schema.String, sessionId: Schema.String },
+    mode: "switch"
+  },
+  ({ hostId, sessionId }) =>
+    Effect.tryPromise(async () => {
+      const res = await requestHostJson<{
+        isRepo?: boolean
+        branch?: string
+        ahead?: number
+        behind?: number
+        entries?: ReadonlyArray<Record<string, unknown>>
+      }>(hostId, "GET", `/api/session/${encodeURIComponent(sessionId)}/git/status`, {
+        timeoutMs: 8_000
+      })
+      if (res.status !== 200 || !res.data) {
+        throw new Error(`Could not fetch git status (${res.status})`)
+      }
+      const status: MobileGitStatusView = {
+        isRepo: res.data.isRepo === true,
+        branch: typeof res.data.branch === "string" ? res.data.branch : "",
+        ahead: typeof res.data.ahead === "number" ? res.data.ahead : 0,
+        behind: typeof res.data.behind === "number" ? res.data.behind : 0,
+        entries: (res.data.entries ?? [])
+          .filter((e) => typeof e["path"] === "string")
+          .map((e) => ({
+            path: String(e["path"]),
+            indexStatus: String(e["indexStatus"] ?? "."),
+            worktreeStatus: String(e["worktreeStatus"] ?? ".")
+          }))
+      }
+      return { sessionId, status }
+    }).pipe(
+      Effect.match({
+        onSuccess: (r) => MobileMsg.SessionGitStatusLoaded(r),
+        onFailure: (err) =>
+          MobileMsg.OperationFailed({
+            message: err instanceof Error ? err.message : "Could not load git status"
+          })
+      })
+    )
+)
+
+const FetchSessionPtyCommand = Command.make(
+  "psionic-mobile/FetchSessionPty",
+  {
+    args: { hostId: Schema.String, sessionId: Schema.String },
+    mode: "switch"
+  },
+  ({ hostId, sessionId }) =>
+    Effect.tryPromise(async () => {
+      const res = await requestHostJson<{
+        output?: string
+        nextOffset?: number
+        exitCode?: number
+        running?: boolean
+      }>(hostId, "GET", `/api/session/${encodeURIComponent(sessionId)}/pty`, {
+        query: { after: "0" },
+        timeoutMs: 8_000
+      })
+      return {
+        sessionId,
+        output: typeof res.data?.output === "string" ? res.data.output : "",
+        nextOffset: typeof res.data?.nextOffset === "number" ? res.data.nextOffset : 0,
+        exitCode: typeof res.data?.exitCode === "number" ? res.data.exitCode : undefined,
+        running: res.data?.running === true
+      }
+    }).pipe(
+      Effect.match({
+        onSuccess: (r) => MobileMsg.SessionPtyLoaded(r),
+        onFailure: () =>
+          MobileMsg.SessionPtyLoaded({
+            sessionId,
+            output: "",
+            nextOffset: 0,
+            exitCode: undefined,
+            running: false
+          })
+      })
+    )
+)
+
+const ExecuteSessionPtyCommand = Command.make(
+  "psionic-mobile/ExecuteSessionPty",
+  {
+    args: {
+      hostId: Schema.String,
+      sessionId: Schema.String
+    },
+    mode: "switch"
+  },
+  ({ hostId, sessionId }) =>
+    Effect.tryPromise(async () => {
+      let command = ""
+      if (typeof document !== "undefined") {
+        const input = document.getElementById("pm-pty-command-input") as HTMLInputElement | null
+        command = input?.value.trim() ?? ""
+        if (input && command.length > 0) {
+          input.value = ""
+        }
+      }
+      if (!command) {
+        const snap = await requestHostJson<{
+          output?: string
+          nextOffset?: number
+          exitCode?: number
+          running?: boolean
+        }>(hostId, "GET", `/api/session/${encodeURIComponent(sessionId)}/pty`, {
+          query: { after: "0" },
+          timeoutMs: 6_000
+        })
+        return {
+          sessionId,
+          output: typeof snap.data?.output === "string" ? snap.data.output : "",
+          nextOffset: typeof snap.data?.nextOffset === "number" ? snap.data.nextOffset : 0,
+          exitCode: typeof snap.data?.exitCode === "number" ? snap.data.exitCode : undefined,
+          running: snap.data?.running === true
+        }
+      }
+      const res = await requestHostJson<{
+        output?: string
+        nextOffset?: number
+        exitCode?: number
+        running?: boolean
+        message?: string
+      }>(hostId, "POST", `/api/session/${encodeURIComponent(sessionId)}/pty`, {
+        body: { command, after: 0, timeoutMs: 20_000 },
+        timeoutMs: 25_000
+      })
+      if (res.status < 200 || res.status >= 300) {
+        throw new Error(res.data?.message ?? `Command failed (${res.status})`)
+      }
+      return {
+        sessionId,
+        output: typeof res.data?.output === "string" ? res.data.output : "",
+        nextOffset: typeof res.data?.nextOffset === "number" ? res.data.nextOffset : 0,
+        exitCode: typeof res.data?.exitCode === "number" ? res.data.exitCode : undefined,
+        running: res.data?.running === true
+      }
+    }).pipe(
+      Effect.match({
+        onSuccess: (r) => MobileMsg.SessionPtyLoaded(r),
+        onFailure: (err) =>
+          MobileMsg.OperationFailed({
+            message: err instanceof Error ? err.message : "Terminal command failed"
+          })
+      })
+    )
+)
+
+const UpdateComposerAutocompleteCommand = Command.make(
+  "psionic-mobile/UpdateComposerAutocomplete",
+  {
+    args: {
+      activeHostId: Schema.optional(Schema.String),
+      activeSessionId: Schema.optional(Schema.String),
+      cachedFiles: Schema.Array(Schema.String),
+      cachedSessionId: Schema.optional(Schema.String)
+    },
+    mode: "switch"
+  },
+  ({ activeHostId, activeSessionId, cachedFiles, cachedSessionId }) =>
+    Effect.tryPromise(async () => {
+      if (typeof document === "undefined") {
+        return { items: [], workspaceFiles: undefined, workspaceFilesSessionId: undefined }
+      }
+      const ta = document.getElementById("pm-composer-input") as HTMLTextAreaElement | null
+      if (!ta) {
+        return { items: [], workspaceFiles: undefined, workspaceFilesSessionId: undefined }
+      }
+      const cursor = typeof ta.selectionStart === "number" ? ta.selectionStart : ta.value.length
+      const trigger = extractComposerTrigger(ta.value, cursor)
+      if (!trigger) {
+        return { items: [], workspaceFiles: undefined, workspaceFilesSessionId: undefined }
+      }
+
+      if (trigger.kind === "slash") {
+        const commandStrings = MOBILE_SLASH_COMMANDS.map((c) => c.command)
+        const ranked = await rankFuzzyCandidates(commandStrings, trigger.query, 7)
+        const items: Array<ComposerAutocompleteItem> = ranked.map((m) => {
+          const spec = MOBILE_SLASH_COMMANDS[m.index]
+          return {
+            kind: "slash",
+            value: m.value,
+            label: m.value,
+            muted: spec?.summary ?? "Command"
+          }
+        })
+        return { items, workspaceFiles: undefined, workspaceFilesSessionId: undefined }
+      }
+
+      let files = [...cachedFiles]
+      let loadedForSession: string | undefined
+      if (activeHostId && activeSessionId && cachedSessionId !== activeSessionId) {
+        const res = await requestHostJson<{ files?: ReadonlyArray<string> }>(
+          activeHostId,
+          "GET",
+          `/api/session/${encodeURIComponent(activeSessionId)}/fs/list`,
+          { query: { recursive: "true" }, timeoutMs: 6_000 }
+        ).catch(() => ({ status: 0, data: undefined, rawBody: "" }))
+        if (res.status === 200 && Array.isArray(res.data?.files)) {
+          files = res.data.files.filter((f): f is string => typeof f === "string" && f.length > 0)
+          loadedForSession = activeSessionId
+        }
+      }
+      if (files.length === 0) {
+        return {
+          items: [],
+          workspaceFiles: loadedForSession ? files : undefined,
+          workspaceFilesSessionId: loadedForSession
+        }
+      }
+      const ranked = await rankFuzzyCandidates(files, trigger.query, 8)
+      const items: Array<ComposerAutocompleteItem> = ranked.map((m) => {
+        const slashIdx = m.value.lastIndexOf("/")
+        return {
+          kind: "file",
+          value: m.value,
+          label: `@${slashIdx >= 0 ? m.value.slice(slashIdx + 1) : m.value}`,
+          muted: slashIdx >= 0 ? m.value.slice(0, slashIdx) : "Workspace"
+        }
+      })
+      return {
+        items,
+        workspaceFiles: loadedForSession ? files : undefined,
+        workspaceFilesSessionId: loadedForSession
+      }
+    }).pipe(
+      Effect.match({
+        onSuccess: (r) =>
+          MobileMsg.ComposerAutocompleteUpdated({
+            items: [...r.items],
+            workspaceFiles: r.workspaceFiles,
+            workspaceFilesSessionId: r.workspaceFilesSessionId
+          }),
+        onFailure: () =>
+          MobileMsg.ComposerAutocompleteUpdated({
+            items: [],
+            workspaceFiles: undefined,
+            workspaceFilesSessionId: undefined
+          })
+      })
+    )
+)
+
+const ApplyComposerAutocompleteCommand = Command.make(
+  "psionic-mobile/ApplyComposerAutocomplete",
+  {
+    args: {
+      item: Schema.Unknown
+    },
+    mode: "switch"
+  },
+  ({ item }) =>
+    Effect.sync(() => {
+      if (typeof document !== "undefined" && item && typeof item === "object") {
+        const ta = document.getElementById("pm-composer-input") as HTMLTextAreaElement | null
+        if (ta) {
+          applyAutocompleteToTextareaSync(ta, item as ComposerAutocompleteItem)
+        }
+      }
+      return MobileMsg.DismissAutocomplete()
+    })
+)
+
+const MentionFileInComposerCommand = Command.make(
+  "psionic-mobile/MentionFileInComposer",
+  { args: { path: Schema.String }, mode: "switch" },
+  ({ path: relPath }) =>
+    Effect.sync(() => {
+      insertFileMentionIntoComposerSync(relPath)
+      return MobileMsg.CloseThreadControlsRequested()
+    })
+)
+
 const bridgeRuntimeStream = (focusedStreamId: string | undefined): Stream.Stream<MobileMsg> =>
   Stream.callback<MobileMsg>((queue) =>
     Effect.acquireRelease(
@@ -1686,7 +2338,38 @@ export const PsionicMobileApp = Html.component({
       diffBranch: undefined,
       sessionDiffs: [],
       questionSelections: {},
-      settlingApprovalId: undefined
+      settlingApprovalId: undefined,
+      newThreadDrawerOpen: false,
+      newThreadLoading: false,
+      newThreadCreating: false,
+      newThreadHostId: "",
+      newThreadWorkspaces: [],
+      newThreadWorkspacePath: "",
+      newThreadUseWorktree: false,
+      newThreadModel: DEFAULT_MOBILE_MODEL_ID,
+      threadControlsOpen: false,
+      threadControlsPanel: "config",
+      activeModel: DEFAULT_MOBILE_MODEL_ID,
+      availableModels: [],
+      favoriteModels: [],
+      recentModels: [],
+      modelPickerOpen: false,
+      activeReasoningEffort: "medium",
+      activePermissionMode: "ask",
+      fsPath: "",
+      fsLoading: false,
+      fsEntries: [],
+      activeFileRead: undefined,
+      workspaceFilesCache: [],
+      workspaceFilesSessionId: undefined,
+      gitLoading: false,
+      gitStatus: undefined,
+      ptyRunning: false,
+      ptyOutput: "",
+      ptyNextOffset: 0,
+      ptyExitCode: undefined,
+      autocompleteItems: [],
+      autocompleteIndex: 0
     }).run(BootMobileCommand.make())
   },
   subscriptions: ({ model }) => [
@@ -1901,6 +2584,7 @@ export const PsionicMobileApp = Html.component({
     NewSessionRequested: ($) => {
       const typedHosts = $.model.hosts as ReadonlyArray<PairedHostSummary>
       const targetHostId =
+        $.model.activeHostId ??
         ($.model.selectedHostFilter !== "all" ? $.model.selectedHostFilter : undefined) ??
         typedHosts.find((h) => h.reachability === "connected")?.hostId ??
         typedHosts[0]?.hostId
@@ -1909,15 +2593,17 @@ export const PsionicMobileApp = Html.component({
       }
       return $.set({
         ...$.model,
-        loadingInbox: true,
+        newThreadDrawerOpen: true,
+        newThreadLoading: true,
+        newThreadCreating: false,
+        newThreadHostId: targetHostId,
+        newThreadUseWorktree: false,
+        newThreadModel: $.model.activeModel || DEFAULT_MOBILE_MODEL_ID,
+        diffDrawerOpen: false,
+        threadControlsOpen: false,
+        modelPickerOpen: false,
         errorNotice: undefined
-      }).run(
-        CreateLiveSessionCommand.make({
-          hostId: targetHostId,
-          prevStreamId: $.model.activeStreamId,
-          hosts: $.model.hosts
-        })
-      )
+      }).run(FetchRecentWorkspacesCommand.make({ hostId: targetHostId }))
     },
     OpenLiveSession: ($, { hostId, sessionId }) => {
       scrollTracker.followTailNow()
@@ -1949,13 +2635,26 @@ export const PsionicMobileApp = Html.component({
         approvals,
         diffs,
         diffBranch,
+        model: sessionModel,
+        availableModels,
+        reasoningEffort,
+        permissionMode,
         streamId
       }
-    ) =>
-      $.set({
+    ) => {
+      const nextRecents = [
+        sessionModel,
+        ...$.model.recentModels.filter((m) => m !== sessionModel)
+      ].slice(0, 4)
+      return $.set({
         ...$.model,
         activeTab: "thread",
         loadingInbox: false,
+        newThreadDrawerOpen: false,
+        newThreadLoading: false,
+        newThreadCreating: false,
+        threadControlsOpen: false,
+        modelPickerOpen: false,
         sendingPrompt: false,
         continuingCatalog: false,
         activeSelectionKind: "live",
@@ -1975,11 +2674,33 @@ export const PsionicMobileApp = Html.component({
         diffFocusFile: undefined,
         diffBranch,
         sessionDiffs: diffs,
+        activeModel: sessionModel,
+        availableModels,
+        recentModels: nextRecents,
+        activeReasoningEffort: reasoningEffort,
+        activePermissionMode: permissionMode,
+        fsPath: "",
+        fsLoading: false,
+        fsEntries: [],
+        activeFileRead: undefined,
+        workspaceFilesCache:
+          $.model.workspaceFilesSessionId === sessionId ? $.model.workspaceFilesCache : [],
+        workspaceFilesSessionId:
+          $.model.workspaceFilesSessionId === sessionId ? sessionId : undefined,
+        gitLoading: false,
+        gitStatus: undefined,
+        ptyRunning: false,
+        ptyOutput: "",
+        ptyNextOffset: 0,
+        ptyExitCode: undefined,
+        autocompleteItems: [],
+        autocompleteIndex: 0,
         questionSelections: {},
         settlingApprovalId: undefined,
         followingTail: true,
         errorNotice: undefined
-      }).run(ScrollThreadBottomCommand.make()),
+      }).run(ScrollThreadBottomCommand.make())
+    },
     OpenCatalogSession: ($, { hostId, catalogId }) => {
       scrollTracker.followTailNow()
       return $.set({
@@ -2041,6 +2762,8 @@ export const PsionicMobileApp = Html.component({
       $.set({
         ...$.model,
         sendingPrompt: true,
+        autocompleteItems: [],
+        autocompleteIndex: 0,
         errorNotice: undefined
       }).run(
         SubmitComposerCommand.make({
@@ -2276,10 +2999,443 @@ export const PsionicMobileApp = Html.component({
         followingTail: true
       }).run(ScrollThreadBottomCommand.make())
     },
+    CloseNewThreadDrawerRequested: ($) =>
+      $.set({
+        ...$.model,
+        newThreadDrawerOpen: false,
+        newThreadLoading: false,
+        newThreadCreating: false,
+        modelPickerOpen: false
+      }),
+    SelectNewThreadHost: ($, { hostId }) =>
+      $.set({
+        ...$.model,
+        newThreadHostId: hostId,
+        newThreadLoading: true,
+        newThreadWorkspaces: [],
+        newThreadWorkspacePath: ""
+      }).run(FetchRecentWorkspacesCommand.make({ hostId })),
+    RecentWorkspacesLoaded: ($, { hostId, defaultCwd, workspaces }) => {
+      if ($.model.newThreadHostId !== hostId) return $.set($.model)
+      const typed = workspaces as ReadonlyArray<MobileWorkspaceSummary>
+      const firstPath = typed[0]?.path ?? defaultCwd
+      return $.set({
+        ...$.model,
+        newThreadLoading: false,
+        newThreadWorkspaces: workspaces,
+        newThreadWorkspacePath: firstPath
+      })
+    },
+    SelectNewThreadWorkspace: ($, { workspacePath }) =>
+      $.set({
+        ...$.model,
+        newThreadWorkspacePath: workspacePath
+      }),
+    ToggleNewThreadWorktree: ($, { checked }) =>
+      $.set({
+        ...$.model,
+        newThreadUseWorktree: checked
+      }),
+    SelectNewThreadModel: ($, { modelId }) => {
+      const nextRecents = [modelId, ...$.model.recentModels.filter((m) => m !== modelId)].slice(
+        0,
+        4
+      )
+      return $.set({
+        ...$.model,
+        newThreadModel: modelId,
+        recentModels: nextRecents,
+        modelPickerOpen: false
+      })
+    },
+    ConfirmNewThreadRequested: ($) => {
+      const typedHosts = $.model.hosts as ReadonlyArray<PairedHostSummary>
+      const hostId =
+        $.model.newThreadHostId ||
+        typedHosts.find((h) => h.reachability === "connected")?.hostId ||
+        typedHosts[0]?.hostId
+      if (!hostId) return $.set($.model)
+      return $.set({
+        ...$.model,
+        newThreadCreating: true,
+        errorNotice: undefined
+      }).run(
+        CreateLiveSessionCommand.make({
+          hostId,
+          cwd: $.model.newThreadWorkspacePath || undefined,
+          useWorktree: $.model.newThreadUseWorktree,
+          model: $.model.newThreadModel || DEFAULT_MOBILE_MODEL_ID,
+          prevStreamId: $.model.activeStreamId,
+          hosts: $.model.hosts
+        })
+      )
+    },
+    OpenThreadControlsRequested: ($, { panel }) => {
+      const targetPanel: MobileThreadPanel = panel ?? $.model.threadControlsPanel
+      const next = $.set({
+        ...$.model,
+        sendingPrompt: false,
+        threadControlsOpen: true,
+        threadControlsPanel: targetPanel,
+        diffDrawerOpen: false,
+        newThreadDrawerOpen: false,
+        modelPickerOpen: false,
+        fsLoading: targetPanel === "files" && Boolean($.model.activeHostId && $.model.activeSessionId),
+        gitLoading: targetPanel === "git" && Boolean($.model.activeHostId && $.model.activeSessionId),
+        errorNotice: undefined
+      })
+      if ($.model.activeHostId && $.model.activeSessionId) {
+        if (targetPanel === "files") {
+          return next.run(
+            FetchSessionFsListCommand.make({
+              hostId: $.model.activeHostId,
+              sessionId: $.model.activeSessionId,
+              path: $.model.fsPath
+            })
+          )
+        }
+        if (targetPanel === "git") {
+          return next.run(
+            FetchSessionGitStatusCommand.make({
+              hostId: $.model.activeHostId,
+              sessionId: $.model.activeSessionId
+            })
+          )
+        }
+        if (targetPanel === "terminal") {
+          return next.run(
+            FetchSessionPtyCommand.make({
+              hostId: $.model.activeHostId,
+              sessionId: $.model.activeSessionId
+            })
+          )
+        }
+      }
+      return next
+    },
+    CloseThreadControlsRequested: ($) =>
+      $.set({
+        ...$.model,
+        threadControlsOpen: false,
+        modelPickerOpen: false
+      }),
+    SelectThreadControlsPanel: ($, { panel }) => {
+      const next = $.set({
+        ...$.model,
+        threadControlsPanel: panel,
+        modelPickerOpen: false,
+        fsLoading: panel === "files" && Boolean($.model.activeHostId && $.model.activeSessionId),
+        gitLoading: panel === "git" && Boolean($.model.activeHostId && $.model.activeSessionId)
+      })
+      if ($.model.activeHostId && $.model.activeSessionId) {
+        if (panel === "files") {
+          return next.run(
+            FetchSessionFsListCommand.make({
+              hostId: $.model.activeHostId,
+              sessionId: $.model.activeSessionId,
+              path: $.model.fsPath
+            })
+          )
+        }
+        if (panel === "git") {
+          return next.run(
+            FetchSessionGitStatusCommand.make({
+              hostId: $.model.activeHostId,
+              sessionId: $.model.activeSessionId
+            })
+          )
+        }
+        if (panel === "terminal") {
+          return next.run(
+            FetchSessionPtyCommand.make({
+              hostId: $.model.activeHostId,
+              sessionId: $.model.activeSessionId
+            })
+          )
+        }
+      }
+      return next
+    },
+    OpenModelPickerRequested: ($) =>
+      $.set({
+        ...$.model,
+        modelPickerOpen: true
+      }),
+    CloseModelPickerRequested: ($) =>
+      $.set({
+        ...$.model,
+        modelPickerOpen: false
+      }),
+    ToggleFavoriteModel: ($, { modelId }) => {
+      const exists = $.model.favoriteModels.includes(modelId)
+      const nextFavs = exists
+        ? $.model.favoriteModels.filter((m) => m !== modelId)
+        : [...$.model.favoriteModels, modelId]
+      return $.set({
+        ...$.model,
+        favoriteModels: nextFavs
+      })
+    },
+    ConfigureModelRequested: ($, { modelId }) => {
+      const nextRecents = [modelId, ...$.model.recentModels.filter((m) => m !== modelId)].slice(
+        0,
+        4
+      )
+      const next = $.set({
+        ...$.model,
+        activeModel: modelId,
+        recentModels: nextRecents,
+        modelPickerOpen: false
+      })
+      if ($.model.activeHostId && $.model.activeSessionId) {
+        return next.run(
+          ConfigureSessionCommand.make({
+            hostId: $.model.activeHostId,
+            sessionId: $.model.activeSessionId,
+            model: modelId,
+            fallbackModel: modelId,
+            fallbackEffort: $.model.activeReasoningEffort,
+            fallbackMode: $.model.activePermissionMode
+          })
+        )
+      }
+      return next
+    },
+    ConfigureEffortRequested: ($, { effort }) => {
+      const next = $.set({
+        ...$.model,
+        activeReasoningEffort: effort
+      })
+      if ($.model.activeHostId && $.model.activeSessionId) {
+        return next.run(
+          ConfigureSessionCommand.make({
+            hostId: $.model.activeHostId,
+            sessionId: $.model.activeSessionId,
+            reasoningEffort: effort,
+            fallbackModel: $.model.activeModel,
+            fallbackEffort: effort,
+            fallbackMode: $.model.activePermissionMode
+          })
+        )
+      }
+      return next
+    },
+    ConfigurePermissionRequested: ($, { mode }) => {
+      const next = $.set({
+        ...$.model,
+        activePermissionMode: mode
+      })
+      if ($.model.activeHostId && $.model.activeSessionId) {
+        return next.run(
+          ConfigureSessionCommand.make({
+            hostId: $.model.activeHostId,
+            sessionId: $.model.activeSessionId,
+            permissionMode: mode,
+            fallbackModel: $.model.activeModel,
+            fallbackEffort: $.model.activeReasoningEffort,
+            fallbackMode: mode
+          })
+        )
+      }
+      return next
+    },
+    SessionConfigUpdated: ($, { sessionId, model, reasoningEffort, permissionMode }) => {
+      if ($.model.activeSessionId !== sessionId) return $.set($.model)
+      return $.set({
+        ...$.model,
+        activeModel: model,
+        activeReasoningEffort: reasoningEffort,
+        activePermissionMode: permissionMode
+      })
+    },
+    BrowseFsDirectoryRequested: ($, { path: nextPath }) => {
+      const next = $.set({
+        ...$.model,
+        fsPath: nextPath,
+        fsLoading: true,
+        activeFileRead: undefined
+      })
+      if ($.model.activeHostId && $.model.activeSessionId) {
+        return next.run(
+          FetchSessionFsListCommand.make({
+            hostId: $.model.activeHostId,
+            sessionId: $.model.activeSessionId,
+            path: nextPath
+          })
+        )
+      }
+      return next
+    },
+    SessionFsListLoaded: ($, { sessionId, path: loadedPath, entries }) => {
+      if ($.model.activeSessionId !== sessionId) return $.set($.model)
+      return $.set({
+        ...$.model,
+        fsPath: loadedPath,
+        fsLoading: false,
+        fsEntries: entries,
+        activeFileRead: undefined
+      })
+    },
+    ReadFsFileRequested: ($, { path: filePath }) => {
+      if (!$.model.activeHostId || !$.model.activeSessionId) return $.set($.model)
+      return $.set({
+        ...$.model,
+        fsLoading: true,
+        errorNotice: undefined
+      }).run(
+        FetchSessionFsReadCommand.make({
+          hostId: $.model.activeHostId,
+          sessionId: $.model.activeSessionId,
+          path: filePath
+        })
+      )
+    },
+    SessionFsReadLoaded: ($, { sessionId, preview }) => {
+      if ($.model.activeSessionId !== sessionId) return $.set($.model)
+      return $.set({
+        ...$.model,
+        fsLoading: false,
+        activeFileRead: preview
+      })
+    },
+    CloseFilePreviewRequested: ($) =>
+      $.set({
+        ...$.model,
+        activeFileRead: undefined
+      }),
+    MentionFileRequested: ($, { path: relPath }) =>
+      $.set($.model).run(MentionFileInComposerCommand.make({ path: relPath })),
+    RefreshGitStatusRequested: ($) => {
+      if (!$.model.activeHostId || !$.model.activeSessionId) return $.set($.model)
+      return $.set({
+        ...$.model,
+        gitLoading: true,
+        errorNotice: undefined
+      }).run(
+        FetchSessionGitStatusCommand.make({
+          hostId: $.model.activeHostId,
+          sessionId: $.model.activeSessionId
+        })
+      )
+    },
+    SessionGitStatusLoaded: ($, { sessionId, status }) => {
+      if ($.model.activeSessionId !== sessionId) return $.set($.model)
+      return $.set({
+        ...$.model,
+        gitLoading: false,
+        gitStatus: status
+      })
+    },
+    OpenGitFileDiffRequested: ($, { path: filePath }) => {
+      const fallback = collectLocalFallbackDiffs(
+        $.model.transcriptItems as ReadonlyArray<TranscriptItemView>,
+        $.model.activeApprovals as ReadonlyArray<LiveApprovalView>
+      )
+      const next = $.set({
+        ...$.model,
+        threadControlsOpen: false,
+        diffDrawerOpen: true,
+        diffDrawerLoading: Boolean($.model.activeHostId && $.model.activeSessionId),
+        diffScope: "all",
+        diffFocusFile: filePath
+      })
+      if ($.model.activeHostId && $.model.activeSessionId) {
+        return next.run(
+          FetchSessionDiffsCommand.make({
+            hostId: $.model.activeHostId,
+            sessionId: $.model.activeSessionId,
+            scope: "all",
+            fallbackDiffs: [...fallback]
+          })
+        )
+      }
+      return next
+    },
+    RunPtyCommandRequested: ($) => {
+      if (!$.model.activeHostId || !$.model.activeSessionId) return $.set($.model)
+      return $.set({
+        ...$.model,
+        ptyRunning: true,
+        errorNotice: undefined
+      }).run(
+        ExecuteSessionPtyCommand.make({
+          hostId: $.model.activeHostId,
+          sessionId: $.model.activeSessionId
+        })
+      )
+    },
+    SessionPtyLoaded: ($, { sessionId, output, nextOffset, exitCode, running }) => {
+      if ($.model.activeSessionId !== sessionId) return $.set($.model)
+      return $.set({
+        ...$.model,
+        ptyRunning: running,
+        ptyOutput: output,
+        ptyNextOffset: nextOffset,
+        ptyExitCode: exitCode
+      })
+    },
+    ComposerInputChanged: ($) =>
+      $.set($.model).run(
+        UpdateComposerAutocompleteCommand.make({
+          activeHostId: $.model.activeHostId,
+          activeSessionId: $.model.activeSessionId,
+          cachedFiles: $.model.workspaceFilesCache,
+          cachedSessionId: $.model.workspaceFilesSessionId
+        })
+      ),
+    ComposerAutocompleteUpdated: ($, { items, workspaceFiles, workspaceFilesSessionId }) =>
+      $.set({
+        ...$.model,
+        autocompleteItems: items,
+        autocompleteIndex: 0,
+        ...(workspaceFiles !== undefined
+          ? {
+              workspaceFilesCache: workspaceFiles,
+              workspaceFilesSessionId
+            }
+          : {})
+      }),
+    MoveAutocompleteSelection: ($, { delta }) => {
+      const total = $.model.autocompleteItems.length
+      if (total === 0) return $.set($.model)
+      const nextIdx = (($.model.autocompleteIndex + delta) % total + total) % total
+      return $.set({
+        ...$.model,
+        autocompleteIndex: nextIdx
+      })
+    },
+    ApplyAutocompleteSelection: ($, { index }) => {
+      const target = $.model.autocompleteItems[index]
+      if (!target) {
+        return $.set({
+          ...$.model,
+          autocompleteItems: [],
+          autocompleteIndex: 0
+        })
+      }
+      return $.set($.model).run(ApplyComposerAutocompleteCommand.make({ item: target }))
+    },
+    DismissAutocomplete: ($) =>
+      $.set({
+        ...$.model,
+        autocompleteItems: [],
+        autocompleteIndex: 0
+      }),
+    SlashCommandCompleted: ($, { notice }) =>
+      $.set({
+        ...$.model,
+        sendingPrompt: false,
+        statusNotice: notice
+      }),
     OperationFailed: ($, { message }) =>
       $.set({
         ...$.model,
         loadingInbox: false,
+        newThreadLoading: false,
+        newThreadCreating: false,
+        fsLoading: false,
+        gitLoading: false,
+        ptyRunning: false,
         pairingBusy: false,
         sendingPrompt: false,
         continuingCatalog: false,
@@ -2297,7 +3453,18 @@ export const PsionicMobileApp = Html.component({
     const doctor = model.doctorReport as HostDoctorReport | undefined
 
     const anyHostConnected = hosts.some((host) => host.reachability === "connected")
-    const headerWorking = model.loadingInbox || model.pairingBusy || model.sendingPrompt
+    const headerWorking =
+      model.loadingInbox || model.pairingBusy || model.sendingPrompt || model.newThreadCreating
+    const anyModalOpen =
+      model.diffDrawerOpen ||
+      model.newThreadDrawerOpen ||
+      model.threadControlsOpen ||
+      model.modelPickerOpen
+    const autocompleteItems = model.autocompleteItems as ReadonlyArray<ComposerAutocompleteItem>
+    const modelOptions = buildMobileModelOptions(
+      model.availableModels,
+      model.newThreadDrawerOpen ? model.newThreadModel : model.activeModel
+    )
 
     const filteredLive =
       model.selectedHostFilter === "all"
@@ -2382,7 +3549,7 @@ export const PsionicMobileApp = Html.component({
           hosts.length > 0
             ? h.div.class("pm-actions-row").children(
                 renderActionButton({
-                  primary: true,
+                  primary: !anyModalOpen,
                   size: "sm",
                   loading: model.loadingInbox,
                   onClick: MobileMsg.NewSessionRequested(),
@@ -2528,7 +3695,7 @@ export const PsionicMobileApp = Html.component({
     const renderApprovalCard = (appr: LiveApprovalView, apprIdx: number) => {
       const cardKind = resolveApprovalCardKind(appr)
       const isPrimaryCard =
-        apprIdx === 0 && !model.diffDrawerOpen && model.activeSelectionKind !== "catalog"
+        apprIdx === 0 && !anyModalOpen && model.activeSelectionKind !== "catalog"
       const isSettling = model.settlingApprovalId === appr.approvalID
       const previewDiff = previewApprovalFileDiff(appr.toolName, appr.rawArgs, cardKind)
 
@@ -2951,9 +4118,18 @@ export const PsionicMobileApp = Html.component({
                         : "Changes"
                   })
                 : null,
+              model.activeSelectionKind === "live"
+                ? renderActionButton({
+                    size: "sm",
+                    onClick: MobileMsg.OpenThreadControlsRequested({ panel: undefined }),
+                    ariaLabel: "Thread options",
+                    testId: "thread-controls-btn",
+                    label: "Options"
+                  })
+                : null,
               model.activeSelectionKind === "catalog"
                 ? renderActionButton({
-                    primary: !model.diffDrawerOpen,
+                    primary: !anyModalOpen,
                     size: "sm",
                     loading: model.continuingCatalog,
                     onClick: MobileMsg.ContinueCatalogRequested({ prompt: undefined }),
@@ -3087,56 +4263,101 @@ export const PsionicMobileApp = Html.component({
                   )
                 : null
             ),
-          h.div.class("pm-composer-dock").children(
-            !model.followingTail
-              ? h.div.class("pm-actions-row").children(
+          h.div
+            .key("composer-dock")
+            .class("pm-composer-dock")
+            .children(
+              h.div
+                .key("composer-autocomplete-slot")
+                .children(
+                  renderComposerAutocompletePopover(h, {
+                    items: autocompleteItems,
+                    activeIndex: model.autocompleteIndex,
+                    onSelectIndex: (index) => MobileMsg.ApplyAutocompleteSelection({ index })
+                  })
+                ),
+              h.div
+                .key("composer-jump-slot")
+                .children(
+                  !model.followingTail
+                    ? h.div.class("pm-actions-row").children(
+                        renderActionButton({
+                          key: "jump-latest-btn",
+                          size: "sm",
+                          onClick: MobileMsg.JumpToLatestRequested(),
+                          testId: "jump-latest-btn",
+                          label: "Latest"
+                        })
+                      )
+                    : null
+                ),
+              h.div
+                .key("composer-shell")
+                .class("pm-composer-shell")
+                .children(
+                  SciFiFrame(h, {
+                    key: "composer-scifi-frame",
+                    variant: "corners",
+                    strokeWidth: 1,
+                    cornerLength: 10,
+                    className: "pm-composer-frame"
+                  }),
+                  h.textarea
+                    .key("composer-textarea")
+                    .id("pm-composer-input")
+                    .class("pm-composer-textarea")
+                    .attrs({
+                      rows: "1",
+                      placeholder: "Ask anything",
+                      "aria-label": "Prompt",
+                      "data-testid": "composer-input"
+                    })
+                    .on("input", () => MobileMsg.ComposerInputChanged())
+                    .on("click", () => MobileMsg.ComposerInputChanged())
+                    .on(
+                      "keydown",
+                      (ev) => {
+                        if (autocompleteItems.length > 0) {
+                          if (ev.key === "ArrowDown") {
+                            return MobileMsg.MoveAutocompleteSelection({ delta: 1 })
+                          }
+                          if (ev.key === "ArrowUp") {
+                            return MobileMsg.MoveAutocompleteSelection({ delta: -1 })
+                          }
+                          if (
+                            ev.key === "Tab" ||
+                            (ev.key === "Enter" && !ev.shift && !ev.composing)
+                          ) {
+                            return MobileMsg.ApplyAutocompleteSelection({
+                              index: model.autocompleteIndex
+                            })
+                          }
+                          if (ev.key === "Escape") {
+                            return MobileMsg.DismissAutocomplete()
+                          }
+                        }
+                        return ev.key === "Enter" && !ev.shift && !ev.composing
+                          ? MobileMsg.SubmitComposerRequested()
+                          : undefined
+                      },
+                      { preventDefault: true }
+                    ),
                   renderActionButton({
+                    key: "composer-send-btn",
+                    primary: !(
+                      activeApprovals.length > 0 ||
+                      model.activeSelectionKind === "catalog" ||
+                      anyModalOpen
+                    ),
                     size: "sm",
-                    onClick: MobileMsg.JumpToLatestRequested(),
-                    testId: "jump-latest-btn",
-                    label: "Latest"
+                    loading: model.sendingPrompt,
+                    disabled: hosts.length === 0,
+                    onClick: MobileMsg.SubmitComposerRequested(),
+                    testId: "composer-send-btn",
+                    label: "Send"
                   })
                 )
-              : null,
-            h.div.class("pm-composer-shell").children(
-              SciFiFrame(h, {
-                variant: "corners",
-                strokeWidth: 1,
-                cornerLength: 10,
-                className: "pm-composer-frame"
-              }),
-              h.textarea
-                .id("pm-composer-input")
-                .class("pm-composer-textarea")
-                .attrs({
-                  rows: "1",
-                  placeholder: "Ask anything",
-                  "aria-label": "Prompt",
-                  "data-testid": "composer-input"
-                })
-                .on(
-                  "keydown",
-                  (ev) =>
-                    ev.key === "Enter" && !ev.shift && !ev.composing
-                      ? MobileMsg.SubmitComposerRequested()
-                      : undefined,
-                  { preventDefault: true }
-                ),
-              renderActionButton({
-                primary: !(
-                  activeApprovals.length > 0 ||
-                  model.activeSelectionKind === "catalog" ||
-                  model.diffDrawerOpen
-                ),
-                size: "sm",
-                loading: model.sendingPrompt,
-                disabled: hosts.length === 0,
-                onClick: MobileMsg.SubmitComposerRequested(),
-                testId: "composer-send-btn",
-                label: "Send"
-              })
             )
-          )
         )
 
     const inspectedHost =
@@ -3198,7 +4419,7 @@ export const PsionicMobileApp = Html.component({
           }),
           h.div.class("pm-actions-row").children(
             renderActionButton({
-              primary: true,
+              primary: !anyModalOpen,
               loading: model.pairingBusy,
               onClick: MobileMsg.ConfirmPairRequested(),
               testId: "confirm-pair-btn",
@@ -3375,7 +4596,7 @@ export const PsionicMobileApp = Html.component({
                 testId: "hosts-pair-frame",
                 children: h.div.class("pm-pair-bar").children(
                   renderActionButton({
-                    primary: true,
+                    primary: !anyModalOpen,
                     block: true,
                     disabled: model.pairingBusy,
                     onClick: MobileMsg.ScanQrRequested(),
@@ -3609,7 +4830,67 @@ export const PsionicMobileApp = Html.component({
               : model.activeTab === "thread"
                 ? renderThread()
                 : renderHosts(),
-            renderDiffDrawer()
+            renderDiffDrawer(),
+            renderNewThreadDrawer(h, {
+              open: model.newThreadDrawerOpen,
+              loading: model.newThreadLoading,
+              creating: model.newThreadCreating,
+              hosts,
+              selectedHostId: model.newThreadHostId,
+              workspaces: model.newThreadWorkspaces as ReadonlyArray<MobileWorkspaceSummary>,
+              selectedWorkspacePath: model.newThreadWorkspacePath,
+              useWorktree: model.newThreadUseWorktree,
+              selectedModel: model.newThreadModel,
+              modelOptions,
+              favoriteModels: model.favoriteModels,
+              recentModels: model.recentModels,
+              modelPickerOpen: model.modelPickerOpen,
+              onClose: MobileMsg.CloseNewThreadDrawerRequested(),
+              onSelectHost: (hostId) => MobileMsg.SelectNewThreadHost({ hostId }),
+              onSelectWorkspace: (workspacePath) =>
+                MobileMsg.SelectNewThreadWorkspace({ workspacePath }),
+              onToggleWorktree: (checked) => MobileMsg.ToggleNewThreadWorktree({ checked }),
+              onOpenModelPicker: MobileMsg.OpenModelPickerRequested(),
+              onCloseModelPicker: MobileMsg.CloseModelPickerRequested(),
+              onSelectModel: (modelId) => MobileMsg.SelectNewThreadModel({ modelId }),
+              onToggleFavoriteModel: (modelId) => MobileMsg.ToggleFavoriteModel({ modelId }),
+              onStartThread: MobileMsg.ConfirmNewThreadRequested()
+            }),
+            renderThreadControlsDrawer(h, {
+              open: model.threadControlsOpen,
+              panel: model.threadControlsPanel,
+              selectedModel: model.activeModel,
+              modelOptions,
+              favoriteModels: model.favoriteModels,
+              recentModels: model.recentModels,
+              modelPickerOpen: model.modelPickerOpen,
+              reasoningEffort: model.activeReasoningEffort,
+              permissionMode: model.activePermissionMode,
+              fsPath: model.fsPath,
+              fsLoading: model.fsLoading,
+              fsEntries: model.fsEntries as ReadonlyArray<MobileFsItem>,
+              activeFileRead: model.activeFileRead as MobileFileReadPreview | undefined,
+              gitLoading: model.gitLoading,
+              gitStatus: model.gitStatus as MobileGitStatusView | undefined,
+              ptyRunning: model.ptyRunning,
+              ptyOutput: model.ptyOutput,
+              ptyExitCode: model.ptyExitCode,
+              onClose: MobileMsg.CloseThreadControlsRequested(),
+              onSelectPanel: (panel) => MobileMsg.SelectThreadControlsPanel({ panel }),
+              onOpenModelPicker: MobileMsg.OpenModelPickerRequested(),
+              onCloseModelPicker: MobileMsg.CloseModelPickerRequested(),
+              onSelectModel: (modelId) => MobileMsg.ConfigureModelRequested({ modelId }),
+              onToggleFavoriteModel: (modelId) => MobileMsg.ToggleFavoriteModel({ modelId }),
+              onSelectEffort: (effort) => MobileMsg.ConfigureEffortRequested({ effort }),
+              onSelectPermissionMode: (mode) => MobileMsg.ConfigurePermissionRequested({ mode }),
+              onBrowseFsDir: (relPath) => MobileMsg.BrowseFsDirectoryRequested({ path: relPath }),
+              onReadFsFile: (relPath) => MobileMsg.ReadFsFileRequested({ path: relPath }),
+              onCloseFilePreview: MobileMsg.CloseFilePreviewRequested(),
+              onMentionFile: (relPath) => MobileMsg.MentionFileRequested({ path: relPath }),
+              onRefreshGit: MobileMsg.RefreshGitStatusRequested(),
+              onOpenGitFileDiff: (relPath) => MobileMsg.OpenGitFileDiffRequested({ path: relPath }),
+              onRunPtyCommand: MobileMsg.RunPtyCommandRequested()
+            })
           )
     })
   }

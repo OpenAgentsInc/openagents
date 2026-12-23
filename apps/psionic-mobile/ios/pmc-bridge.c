@@ -85,3 +85,7 @@ bool pmc_bridge_verify_host_proof(
       proof_age_sec
   );
 }
+
+int64_t pmc_bridge_fuzzy_score(const char *candidate, const char *query) {
+  return pmc_fuzzy_score(pmc_s(candidate), pmc_s(query));
+}

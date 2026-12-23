@@ -203,3 +203,62 @@ Java_com_openagents_psioniccode_PmcNativeBridge_nativeVerifyHostProof(
   pmc_unpin_bytes(env, pinnedPk32, pkPin);
   return ok ? JNI_TRUE : JNI_FALSE;
 }
+
+JNIEXPORT jlong JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeFuzzyScore(
+    JNIEnv *env,
+    jobject thiz,
+    jbyteArray candidateUtf8,
+    jbyteArray queryUtf8
+) {
+  (void)thiz;
+  pmc_utf8_pin candPin = pmc_pin_bytes(env, candidateUtf8);
+  pmc_utf8_pin queryPin = pmc_pin_bytes(env, queryUtf8);
+  int64_t score = pmc_fuzzy_score(pmc_as_coax_str(candPin), pmc_as_coax_str(queryPin));
+  pmc_unpin_bytes(env, queryUtf8, queryPin);
+  pmc_unpin_bytes(env, candidateUtf8, candPin);
+  return (jlong)score;
+}
+
+JNIEXPORT jintArray JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeFuzzyScoreBatch(
+    JNIEnv *env,
+    jobject thiz,
+    jbyteArray packedNewlineUtf8,
+    jint candidateCount,
+    jbyteArray queryUtf8
+) {
+  (void)thiz;
+  if (candidateCount <= 0) {
+    return (*env)->NewIntArray(env, 0);
+  }
+  jintArray out = (*env)->NewIntArray(env, candidateCount);
+  if (out == NULL) {
+    return NULL;
+  }
+  pmc_utf8_pin packPin = pmc_pin_bytes(env, packedNewlineUtf8);
+  pmc_utf8_pin queryPin = pmc_pin_bytes(env, queryUtf8);
+  coax_string qStr = pmc_as_coax_str(queryPin);
+  jint *scores = (jint *)malloc((size_t)candidateCount * sizeof(jint));
+  if (scores != NULL) {
+    const char *base = packPin.elems != NULL ? (const char *)packPin.elems : "";
+    jsize totalLen = packPin.len;
+    jsize lineStart = 0;
+    jint idx = 0;
+    for (jsize pos = 0; pos <= totalLen && idx < candidateCount; pos++) {
+      if (pos == totalLen || base[pos] == '\n') {
+        coax_string cand = {base + lineStart, (int64_t)(pos - lineStart)};
+        scores[idx++] = (jint)pmc_fuzzy_score(cand, qStr);
+        lineStart = pos + 1;
+      }
+    }
+    while (idx < candidateCount) {
+      scores[idx++] = -1;
+    }
+    (*env)->SetIntArrayRegion(env, out, 0, candidateCount, scores);
+    free(scores);
+  }
+  pmc_unpin_bytes(env, queryUtf8, queryPin);
+  pmc_unpin_bytes(env, packedNewlineUtf8, packPin);
+  return out;
+}

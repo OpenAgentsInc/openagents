@@ -10,6 +10,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import org.json.JSONArray
 import org.json.JSONObject
 import java.lang.ref.WeakReference
 import java.util.UUID
@@ -236,6 +237,40 @@ class MobileBridgeHost(
                     }
                     sheet.show(act.supportFragmentManager, "psionic_qr_scanner")
                 }
+            }
+
+            "search.fuzzyRank" -> {
+                val candArr = params.optJSONArray("candidates") ?: JSONArray()
+                val candidates = ArrayList<String>(candArr.length())
+                for (i in 0 until candArr.length()) {
+                    candidates.add(candArr.optString(i, ""))
+                }
+                val query = params.optString("query", "")
+                val limit = params.optInt("limit", 20).coerceIn(1, 200)
+                val scores = PmcNativeBridge.fuzzyScoreBatch(candidates, query)
+                data class ScoredCand(val value: String, val index: Int, val score: Int)
+                val matched = ArrayList<ScoredCand>()
+                for (i in scores.indices) {
+                    val s = scores[i]
+                    if (s >= 0) {
+                        matched.add(ScoredCand(candidates[i], i, s))
+                    }
+                }
+                matched.sortWith(
+                    compareByDescending<ScoredCand> { it.score }
+                        .thenBy { it.value.length }
+                        .thenBy { it.index }
+                )
+                val outArr = JSONArray()
+                for (item in matched.take(limit)) {
+                    outArr.put(
+                        JSONObject()
+                            .put("value", item.value)
+                            .put("index", item.index)
+                            .put("score", item.score)
+                    )
+                }
+                sendReply(id = callId, ok = true, result = JSONObject().put("matches", outArr), error = null)
             }
 
             "transport.request" -> {

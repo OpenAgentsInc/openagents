@@ -17,6 +17,8 @@ import { type EngineFileDiff } from "../psionic-engine/contracts.ts"
 import { computeSimpleEngineFileDiff } from "../psionic-engine/turnLoopToolExecutor.ts"
 import type { ApprovalRequestSnapshot, SessionLogEntry } from "../protocol/events.ts"
 import type { SessionSummaryInfo } from "../protocol/session.ts"
+import type { ExternalHarnessCatalog } from "./externalHarnessCatalog.ts"
+import { handleAuthenticatedMobileWorkspaceRoutesEffect } from "./mobileWorkspaceRoutes.ts"
 import { SessionHost } from "./sessionHost.ts"
 import type { SessionHostShape } from "./sessionTypes.ts"
 
@@ -34,6 +36,9 @@ export interface SessionDiffResponse {
 
 export interface MobileWorkbenchRoutesOptions {
   readonly corsHeaders: Readonly<Record<string, string>>
+  readonly catalog?: ExternalHarnessCatalog | undefined
+  readonly defaultDirectory?: string | undefined
+  readonly allowedWorkspaceRoots?: ReadonlyArray<string> | undefined
 }
 
 const EDIT_TOOL_NAMES = new Set([
@@ -567,6 +572,16 @@ export const handleAuthenticatedMobileWorkbenchRoutesEffect = (
         status: 200,
         headers: { "cache-control": "no-store", ...cors }
       })
+    }
+
+    const workspaceRes = yield* handleAuthenticatedMobileWorkspaceRoutesEffect({
+      corsHeaders: cors,
+      catalog: options.catalog,
+      defaultDirectory: options.defaultDirectory,
+      allowedWorkspaceRoots: options.allowedWorkspaceRoots
+    })
+    if (workspaceRes !== null) {
+      return workspaceRes
     }
 
     return null

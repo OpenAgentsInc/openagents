@@ -128,6 +128,7 @@ async function waitForIdle(
 describe("GET /api/session/:id/diff & question/plan/allow-session approvals (#15037)", () => {
   it("serves uncommitted + turn diffs on GET /api/session/:id/diff and enforces allow-session, question answers & plan feedback", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-srv-15037-"))
+    const pairStateDir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-pair-15037-"))
     const scope = Effect.runSync(Scope.make())
     try {
       execFileSync("git", ["init", "-q"], { cwd: tmpDir })
@@ -208,7 +209,7 @@ describe("GET /api/session/:id/diff & question/plan/allow-session approvals (#15
           token,
           defaultDirectory: tmpDir,
           driver,
-          pairingStateDir: path.join(tmpDir, ".pair")
+          pairingStateDir: pairStateDir
         }).pipe(Effect.provideService(Scope.Scope, scope))
       )
       const handler = built.handler
@@ -402,6 +403,7 @@ describe("GET /api/session/:id/diff & question/plan/allow-session approvals (#15
     } finally {
       await Effect.runPromise(Scope.close(scope, { _tag: "Success", value: undefined } as never))
       fs.rmSync(tmpDir, { recursive: true, force: true })
+      fs.rmSync(pairStateDir, { recursive: true, force: true })
     }
   })
 })

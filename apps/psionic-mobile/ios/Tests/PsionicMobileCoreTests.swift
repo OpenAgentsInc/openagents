@@ -17,6 +17,7 @@ final class PsionicMobileCoreTests: XCTestCase {
         XCTAssertTrue(pmc_bridge_admit_rpc("hosts.race"))
         XCTAssertTrue(pmc_bridge_admit_rpc("hosts.diagnose"))
         XCTAssertTrue(pmc_bridge_admit_rpc("pair.scanQr"))
+        XCTAssertTrue(pmc_bridge_admit_rpc("search.fuzzyRank"))
         XCTAssertTrue(pmc_bridge_admit_rpc("transport.request"))
         XCTAssertTrue(pmc_bridge_admit_rpc("transport.openSse"))
         XCTAssertTrue(pmc_bridge_admit_rpc("transport.closeSse"))
@@ -42,6 +43,27 @@ final class PsionicMobileCoreTests: XCTestCase {
         XCTAssertFalse(pmc_bridge_should_replace_winner(false, 0, true, false, 4))
         XCTAssertTrue(pmc_bridge_can_inline_approve(false, true))
         XCTAssertFalse(pmc_bridge_can_inline_approve(true, true))
+    }
+
+    func testCoaxFuzzyScoreAndTenThousandPathBudget() {
+        XCTAssertGreaterThan(
+            pmc_bridge_fuzzy_score("apps/psionic-mobile/src/App.ts", "App"),
+            pmc_bridge_fuzzy_score("apps/psionic-mobile/src/bridge.ts", "App")
+        )
+        XCTAssertLessThan(pmc_bridge_fuzzy_score("apps/psionic-mobile/src/App.ts", "zzz"), 0)
+
+        let candidates = (0..<10_000).map { "packages/module-\($0 % 50)/src/Component\($0).ts" }
+        let startNs = DispatchTime.now().uptimeNanoseconds
+        var matchCount = 0
+        "Comp999".withCString { qPtr in
+            for path in candidates {
+                let s = path.withCString { cPtr in pmc_bridge_fuzzy_score(cPtr, qPtr) }
+                if s >= 0 { matchCount += 1 }
+            }
+        }
+        let elapsedMs = Double(DispatchTime.now().uptimeNanoseconds - startNs) / 1_000_000.0
+        XCTAssertGreaterThan(matchCount, 0)
+        XCTAssertLessThan(elapsedMs, 15.0)
     }
 
     func testPushE2eeCrossLanguageVectorAndNotificationServiceTruncationGate() throws {

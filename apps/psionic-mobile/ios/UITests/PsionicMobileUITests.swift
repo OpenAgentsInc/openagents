@@ -89,6 +89,16 @@ final class PsionicMobileUITests: XCTestCase {
         XCTAssertTrue(claudeItem.waitForExistence(timeout: 8))
         saveShotIfRequested(dir: screenshotDir, name: "02-paired-inbox.png")
 
+        // 2b. Open New Thread Drawer -> verify workspace picker + New worktree switch + ModelPicker trigger
+        let newThreadBtn = app.buttons["New thread"]
+        XCTAssertTrue(newThreadBtn.waitForExistence(timeout: 5))
+        newThreadBtn.tap()
+        XCTAssertTrue(app.staticTexts["New worktree"].waitForExistence(timeout: 6))
+        saveShotIfRequested(dir: screenshotDir, name: "02b-new-thread-drawer.png")
+        let closeNewThreadBtn = app.buttons["Close sheet"]
+        XCTAssertTrue(closeNewThreadBtn.waitForExistence(timeout: 5))
+        closeNewThreadBtn.tap()
+
         // 3. Open the waiting_approval session, inspect approval card, DiffView bottom Drawer, and tap Allow session
         let attnRow = app.buttons.containing(NSPredicate(format: "label CONTAINS 'Deploy migration'")).firstMatch
         XCTAssertTrue(attnRow.waitForExistence(timeout: 5))
@@ -137,10 +147,37 @@ final class PsionicMobileUITests: XCTestCase {
         saveShotIfRequested(dir: screenshotDir, name: "05-claude-catalog-transcript.png")
         continueBtn.tap()
 
-        // Composer typing + live SSE streaming reply on the continued session!
+        // Composer typing + Thread options drawer + Coax search.fuzzyRank @file autocomplete + live SSE streaming reply!
+        let threadOptionsBtn = app.buttons["Thread options"]
+        XCTAssertTrue(threadOptionsBtn.waitForExistence(timeout: 5))
+        threadOptionsBtn.tap()
+        XCTAssertTrue(app.buttons["Config"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Files"].exists)
+        XCTAssertTrue(app.buttons["Git"].exists)
+        XCTAssertTrue(app.buttons["Terminal"].exists)
+        saveShotIfRequested(dir: screenshotDir, name: "05b-thread-controls.png")
+
+        app.buttons["Files"].tap()
+        let fileEntry = app.descendants(matching: .any).containing(
+            NSPredicate(format: "label CONTAINS 'App.ts'")
+        ).firstMatch
+        XCTAssertTrue(fileEntry.waitForExistence(timeout: 6))
+        saveShotIfRequested(dir: screenshotDir, name: "05c-thread-files.png")
+
+        let closeOptsBtn = app.buttons["Close sheet"]
+        XCTAssertTrue(closeOptsBtn.waitForExistence(timeout: 5))
+        closeOptsBtn.tap()
+
         let composer = app.textViews["Prompt"]
         XCTAssertTrue(composer.waitForExistence(timeout: 8))
         composer.tap()
+        composer.typeText("@App")
+        let acItem = app.otherElements.matching(
+            NSPredicate(format: "label BEGINSWITH '@App.ts'")
+        ).firstMatch
+        XCTAssertTrue(acItem.waitForExistence(timeout: 6))
+        saveShotIfRequested(dir: screenshotDir, name: "05d-composer-autocomplete.png")
+        acItem.tap()
         composer.typeText("Ship mobile phase 1")
 
         let sendBtn = app.buttons["Send"]

@@ -36,6 +36,7 @@ bool pmc_bridge_verify_host_proof(
     bool server_id_match,
     int64_t proof_age_sec
 );
+int64_t pmc_bridge_fuzzy_score(const char *candidate, const char *query);
 
 #ifdef __cplusplus
 }

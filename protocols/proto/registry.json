@@ -3075,7 +3075,8 @@
       "files": [
         "packages/shared/src/mobile-bridge.ts",
         "apps/psionic-mobile/src/bridge.ts",
-        "apps/psionic-mobile/ios/Sources/MobileBridgeHost.swift"
+        "apps/psionic-mobile/ios/Sources/MobileBridgeHost.swift",
+        "apps/psionic-mobile/android/app/src/main/java/com/openagents/psioniccode/MobileBridgeHost.kt"
       ],
       "tests": [
         "apps/psionic-mobile/tests/bridge.test.ts",

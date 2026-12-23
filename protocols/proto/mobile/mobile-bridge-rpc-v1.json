@@ -17,6 +17,7 @@
         "hosts.race",
         "hosts.diagnose",
         "pair.scanQr",
+        "search.fuzzyRank",
         "transport.request",
         "transport.openSse",
         "transport.closeSse"

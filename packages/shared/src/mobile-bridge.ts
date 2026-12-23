@@ -12,6 +12,7 @@ export const PSIONIC_MOBILE_RPC_METHODS = [
   "hosts.race",
   "hosts.diagnose",
   "pair.scanQr",
+  "search.fuzzyRank",
   "transport.request",
   "transport.openSse",
   "transport.closeSse"
@@ -97,6 +98,12 @@ export interface MobileNetworkChangeEvent {
   readonly vpnActive: boolean
 }
 
+export interface MobileFuzzyMatch {
+  readonly value: string
+  readonly index: number
+  readonly score: number
+}
+
 export interface MobileBridgeRpcParams {
   readonly ts?: number | undefined
   readonly seq?: number | undefined
@@ -106,11 +113,13 @@ export interface MobileBridgeRpcParams {
   readonly hostId?: string | undefined
   readonly method?: "GET" | "POST" | "DELETE" | undefined
   readonly path?: string | undefined
-  readonly query?: Readonly<Record<string, string>> | undefined
+  readonly query?: Readonly<Record<string, string>> | string | undefined
   readonly body?: string | undefined
   readonly headers?: Readonly<Record<string, string>> | undefined
   readonly timeoutMs?: number | undefined
   readonly streamId?: string | undefined
+  readonly candidates?: ReadonlyArray<string> | undefined
+  readonly limit?: number | undefined
 }
 
 export interface MobileBridgeRpcResult {
@@ -125,4 +134,5 @@ export interface MobileBridgeRpcResult {
   readonly status?: number | undefined
   readonly body?: string | undefined
   readonly streamId?: string | undefined
+  readonly matches?: ReadonlyArray<MobileFuzzyMatch> | undefined
 }

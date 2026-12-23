@@ -169,6 +169,39 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
             }
             presenter.present(scanner, animated: true)
 
+        case "search.fuzzyRank":
+            let candidates = (params["candidates"] as? [String]) ?? []
+            let query = (params["query"] as? String) ?? ""
+            let rawLimit = (params["limit"] as? NSNumber)?.intValue ?? 20
+            let limit = max(1, min(200, rawLimit))
+            var scored: [(value: String, index: Int, score: Int64)] = []
+            scored.reserveCapacity(min(candidates.count, 256))
+            query.withCString { queryCStr in
+                for (idx, cand) in candidates.enumerated() {
+                    let s = cand.withCString { candCStr in
+                        pmc_bridge_fuzzy_score(candCStr, queryCStr)
+                    }
+                    if s >= 0 {
+                        scored.append((value: cand, index: idx, score: s))
+                    }
+                }
+            }
+            scored.sort { a, b in
+                if a.score != b.score { return a.score > b.score }
+                if a.value.utf8.count != b.value.utf8.count {
+                    return a.value.utf8.count < b.value.utf8.count
+                }
+                return a.index < b.index
+            }
+            let top = scored.prefix(limit).map { item -> [String: Any] in
+                [
+                    "value": item.value,
+                    "index": item.index,
+                    "score": item.score
+                ]
+            }
+            sendReply(id: callId, ok: true, result: ["matches": top], error: nil)
+
         case "transport.request":
             let hostId = (params["hostId"] as? String) ?? ""
             let httpMethod = (params["method"] as? String) ?? "GET"

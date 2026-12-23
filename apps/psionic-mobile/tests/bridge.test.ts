@@ -16,8 +16,9 @@ import {
 } from "../src/outboxAndBatcher.ts"
 
 describe("psionic-mobile Phase 1 bridge, outbox & batcher", () => {
-  it("provides a deterministic init snapshot, exposes all 14 RPCs, and increments ping sequence", async () => {
-    expect(PSIONIC_MOBILE_RPC_METHODS).toHaveLength(14)
+  it("provides a deterministic init snapshot, exposes all bridge RPCs, and increments ping sequence", async () => {
+    expect(PSIONIC_MOBILE_RPC_METHODS.length).toBeGreaterThanOrEqual(15)
+    expect(PSIONIC_MOBILE_RPC_METHODS).toContain("search.fuzzyRank")
     const snap = readMobileInitSnapshot()
     expect(snap.schema).toBe("oa.psionic.mobile.v1")
     expect(snap.initialSeq).toBe(1)

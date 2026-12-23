@@ -543,6 +543,7 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
     coordinator: pairingCoordinator,
     catalog: externalCatalog,
     defaultPort: options.pairingPort,
+    defaultDirectory,
     extraCandidateUrls: options.pairingCandidateUrls,
     pairingStateDir: options.pairingStateDir
   }

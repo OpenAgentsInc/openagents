@@ -51,6 +51,7 @@ pmc_admit_rpc :: (method: string) -> bool #export_c #effects(reads, traps) {
     || method == "hosts.race"
     || method == "hosts.diagnose"
     || method == "pair.scanQr"
+    || method == "search.fuzzyRank"
     || method == "transport.request"
     || method == "transport.openSse"
     || method == "transport.closeSse";
@@ -157,6 +158,70 @@ pmc_verify_host_proof :: (
   return ed25519_verify(sig64, msg_bytes, pinned_pk32);
 }
 
+pmc_ascii_lower :: (c: u8) -> u8 #effects(traps) {
+  if c >= 'A' && c <= 'Z' { return c + 32; }
+  return c;
+}
+
+pmc_is_word_sep :: (c: u8) -> bool #pure {
+  return c == '/' || c == '_' || c == '-' || c == '.';
+}
+
+pmc_fuzzy_scan_from :: (
+  candidate: string,
+  query: string,
+  start_idx: int,
+  basename_start: int
+) -> int #effects(reads, traps) {
+  qi := 0;
+  score := 0;
+  prev_match := -2;
+  for ci: start_idx..<candidate.count {
+    if qi < query.count {
+      orig_c := candidate[ci];
+      orig_q := query[qi];
+      if pmc_ascii_lower(orig_c) == pmc_ascii_lower(orig_q) {
+        score += 10;
+        if orig_c == orig_q { score += 2; }
+        if ci == prev_match + 1 { score += 12; }
+        if ci == 0 { score += 20; }
+        if ci == basename_start { score += 28; }
+        if ci >= basename_start { score += 8; }
+        if ci > 0 {
+          prev_c := candidate[ci - 1];
+          if pmc_is_word_sep(prev_c) {
+            score += 16;
+          } else if prev_c >= 'a' && prev_c <= 'z' && orig_c >= 'A' && orig_c <= 'Z' {
+            score += 14;
+          }
+        }
+        prev_match = ci;
+        qi += 1;
+      }
+    }
+  }
+  if qi < query.count { return -1; }
+  penalty := candidate.count - query.count;
+  if score <= penalty { return 1; }
+  return score - penalty;
+}
+
+// Fuzzy workspace path & slash-command scorer:
+// Returns < 0 on non-match or invalid bounds, 0 on empty query, and > 0 on match
+// with basename, prefix, separator ('/', '_', '-', '.'), camelCase, and consecutive bonuses.
+pmc_fuzzy_score :: (candidate: string, query: string) -> int #export_c #effects(reads, traps) {
+  if candidate.count == 0 || candidate.count > 1024 || query.count > 256 { return -1; }
+  if query.count == 0 { return 0; }
+  if query.count > candidate.count { return -1; }
+  basename_start := 0;
+  for i: 0..<candidate.count {
+    if candidate[i] == '/' { basename_start = i + 1; }
+  }
+  full_score := pmc_fuzzy_scan_from(candidate, query, 0, basename_start);
+  base_score := pmc_fuzzy_scan_from(candidate, query, basename_start, basename_start);
+  return ifx base_score > full_score then base_score else full_score; // mutant: equivalent // equal when base_score == full_score
+}
+
 #test "pmc_schema_id and pmc_admit_rpc enforce the canonical oa.psionic.mobile.v1 contract" {
   #assert pmc_schema_id() == "oa.psionic.mobile.v1";
   #assert pmc_admit_rpc("boot.getInitSnapshot");
@@ -170,6 +235,7 @@ pmc_verify_host_proof :: (
   #assert pmc_admit_rpc("hosts.race");
   #assert pmc_admit_rpc("hosts.diagnose");
   #assert pmc_admit_rpc("pair.scanQr");
+  #assert pmc_admit_rpc("search.fuzzyRank");
   #assert pmc_admit_rpc("transport.request");
   #assert pmc_admit_rpc("transport.openSse");
   #assert pmc_admit_rpc("transport.closeSse");
@@ -429,4 +495,72 @@ pmc_verify_host_proof :: (
   other_pk: [32] u8;
   #assert ed25519_public_key(other_seed[..], other_pk[..]);
   #assert !pmc_verify_host_proof(true, true, other_pk[..], msg, sig, true, 0);
+}
+
+#test "pmc_fuzzy_score enforces bounds, case folding, boundaries, camelCase, and basename ranking" {
+  #assert pmc_ascii_lower('@') == '@';
+  #assert pmc_ascii_lower('A') == 'a';
+  #assert pmc_ascii_lower('Z') == 'z';
+  #assert pmc_ascii_lower('[') == '[';
+  #assert pmc_ascii_lower('a') == 'a';
+
+  #assert pmc_is_word_sep('/');
+  #assert pmc_is_word_sep('_');
+  #assert pmc_is_word_sep('-');
+  #assert pmc_is_word_sep('.');
+  #assert !pmc_is_word_sep('a');
+
+  #assert pmc_fuzzy_score("", "a") == -1;
+  #assert pmc_fuzzy_score("", "") == -1;
+  #assert pmc_fuzzy_score("src/App.ts", "") == 0;
+  #assert pmc_fuzzy_score("ab", "abc") == -1;
+  #assert pmc_fuzzy_score("src/App.ts", "xyz") == -1;
+
+  // Exact single-char & consecutive two-char scores
+  #assert pmc_fuzzy_score("a", "a") == 68;
+  #assert pmc_fuzzy_score("a", "A") == 66;
+  #assert pmc_fuzzy_score("ab", "ab") == 100;
+  #assert pmc_fuzzy_score("axb", "ab") == 87;
+
+  // Separator bonuses ('/', '_', '-', '.') vs plain interior match
+  #assert pmc_fuzzy_score("x/b", "b") == 62;
+  #assert pmc_fuzzy_score("x_b", "b") == 34;
+  #assert pmc_fuzzy_score("x-b", "b") == 34;
+  #assert pmc_fuzzy_score("x.b", "b") == 34;
+  #assert pmc_fuzzy_score("xab", "b") == 18;
+
+  // Basename interior vs basename start vs directory prefix preference + leading slash command
+  #assert pmc_fuzzy_score("/compact", "c") == 57;
+  #assert pmc_fuzzy_score("dir/ab", "a") == 59;
+  #assert pmc_fuzzy_score("dir/ab", "b") == 15;
+  #assert pmc_fuzzy_score("dir/ab", "ab") == 92;
+  #assert pmc_fuzzy_score("dir/a", "da") > 0;
+  #assert pmc_fuzzy_score("apps/App.ts", "App") == 120;
+  #assert pmc_fuzzy_score("apps/psionic-mobile/src/App.ts", "App") > pmc_fuzzy_score("apps/psionic-mobile/src/index.ts", "App");
+
+  // camelCase boundary and ASCII neighbor boundaries ('`', 'a', 'z', '{', '@', 'A', 'Z', '[')
+  #assert pmc_fuzzy_score("aB", "B") == 33;
+  #assert pmc_fuzzy_score("zA", "A") == 33;
+  #assert pmc_fuzzy_score("bZ", "Z") == 33;
+  #assert pmc_fuzzy_score("`A", "A") == 19;
+  #assert pmc_fuzzy_score("{A", "A") == 19;
+  #assert pmc_fuzzy_score("a@", "@") == 19;
+  #assert pmc_fuzzy_score("a[", "[") == 19;
+
+  // Penalty floor (score == penalty vs score < penalty)
+  #assert pmc_fuzzy_score("xxxxxxxxxxxxxxxxxxa", "A") == 1;
+  #assert pmc_fuzzy_score("xxxxxxxxxxxxxxxxxxxa", "A") == 1;
+  #assert pmc_fuzzy_score("xxxxxxxxxxxxxxxxxa", "A") == 1;
+  #assert pmc_fuzzy_score("xxxxxxxxxxxxxxxxa", "A") == 2;
+
+  // Max candidate (1024) and max query (256) bounds
+  cand_buf: [1025] u8;
+  for i: 0..<1025 { cand_buf[i] = 'a'; }
+  #assert pmc_fuzzy_score(cast(string) cand_buf[0..<1024], "a") >= 1;
+  #assert pmc_fuzzy_score(cast(string) cand_buf[0..<1025], "a") == -1;
+
+  q_buf: [257] u8;
+  for i: 0..<257 { q_buf[i] = 'a'; }
+  #assert pmc_fuzzy_score(cast(string) cand_buf[0..<1024], cast(string) q_buf[0..<256]) >= 1;
+  #assert pmc_fuzzy_score(cast(string) cand_buf[0..<1024], cast(string) q_buf[0..<257]) == -1;
 }

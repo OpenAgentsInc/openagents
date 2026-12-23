@@ -1,0 +1,948 @@
+/**
+ * Pure helpers and Arcade/Darklit sheet views for workspace/worktree selection,
+ * confined file browsing, git status, PTY terminal execution, ModelPicker,
+ * and focus-preserving '/' + '@file' composer autocomplete.
+ */
+import { Effect, Queue, Stream } from "effect"
+import { Mount } from "effect/ui"
+import type { Html } from "effect/ui/html"
+import {
+  ArcadeArwesButton,
+  ArcadeButton,
+  CodeBlock,
+  Drawer,
+  InlinePair,
+  RingGlyph,
+  Row,
+  RowList,
+  SciFiFrame,
+  Switch,
+  WordSwitcher
+} from "@openagentsinc/ui"
+import { ModelPicker, type ModelPickerOption } from "@openagentsinc/ui/ai"
+import type { PairedHostSummary } from "./bridge.ts"
+
+export type MobileThreadPanel = "config" | "files" | "git" | "terminal"
+export type MobileReasoningEffort = "low" | "medium" | "high"
+export type MobileUiPermissionMode = "ask" | "auto-edit" | "plan"
+
+export interface MobileWorkspaceSummary {
+  readonly path: string
+  readonly name: string
+  readonly branch?: string | undefined
+  readonly isWorktree: boolean
+  readonly updatedAt: string
+}
+
+export interface MobileFsItem {
+  readonly name: string
+  readonly path: string
+  readonly kind: "file" | "dir"
+  readonly size?: number | undefined
+}
+
+export interface MobileFileReadPreview {
+  readonly path: string
+  readonly content: string
+  readonly byteLength: number
+  readonly totalBytes: number
+  readonly truncated: boolean
+}
+
+export interface MobileGitStatusItem {
+  readonly path: string
+  readonly indexStatus: string
+  readonly worktreeStatus: string
+}
+
+export interface MobileGitStatusView {
+  readonly isRepo: boolean
+  readonly branch: string
+  readonly ahead: number
+  readonly behind: number
+  readonly entries: ReadonlyArray<MobileGitStatusItem>
+}
+
+export interface ComposerAutocompleteItem {
+  readonly kind: "slash" | "file"
+  readonly value: string
+  readonly label: string
+  readonly muted: string
+}
+
+export interface ComposerTriggerToken {
+  readonly kind: "slash" | "file"
+  readonly query: string
+  readonly replaceStart: number
+  readonly replaceEnd: number
+}
+
+export const DEFAULT_MOBILE_MODEL_ID = "google/gemini-4-carbon"
+
+export const MOBILE_SLASH_COMMANDS: ReadonlyArray<{
+  readonly command: string
+  readonly summary: string
+}> = [
+  { command: "/compact", summary: "Summarize context" },
+  { command: "/clear", summary: "Reset conversation" },
+  { command: "/diff", summary: "Open changes" },
+  { command: "/rewind", summary: "Undo last turn" },
+  { command: "/files", summary: "Browse files" },
+  { command: "/git", summary: "Git status" },
+  { command: "/terminal", summary: "Run command" }
+]
+
+const CANONICAL_MODEL_CATALOG: ReadonlyArray<ModelPickerOption> = [
+  {
+    id: "google/gemini-4-carbon",
+    name: "Gemini 4 Carbon",
+    providerId: "google",
+    providerName: "OpenAgents Cloud",
+    supportsReasoning: true,
+    supportsImages: true,
+    supportsTools: true,
+    ready: true,
+    supported: true
+  },
+  {
+    id: "google/gemini-4-neon",
+    name: "Gemini 4 Neon",
+    providerId: "google",
+    providerName: "OpenAgents Cloud",
+    supportsReasoning: true,
+    supportsImages: true,
+    supportsTools: true,
+    ready: true,
+    supported: true
+  },
+  {
+    id: "google/gemini-3.8-flash",
+    name: "Gemini 3.8 Flash",
+    providerId: "google",
+    providerName: "OpenAgents Cloud",
+    supportsReasoning: true,
+    supportsImages: true,
+    supportsTools: true,
+    ready: true,
+    supported: true
+  },
+  {
+    id: "psionic/qwen4-35b-a3b",
+    name: "Qwen4 35B-A3B",
+    shortLabel: "Qwen4",
+    providerId: "psionic",
+    providerName: "Local",
+    local: true,
+    supportsReasoning: true,
+    supportsImages: true,
+    supportsTools: true,
+    ready: true,
+    supported: true
+  }
+]
+
+export function buildMobileModelOptions(
+  daemonModels: ReadonlyArray<string>,
+  selectedModel: string
+): ReadonlyArray<ModelPickerOption> {
+  const byId = new Map<string, ModelPickerOption>()
+  for (const item of CANONICAL_MODEL_CATALOG) {
+    byId.set(item.id, item)
+  }
+  const extras = [...daemonModels, selectedModel]
+  for (const rawId of extras) {
+    const id = rawId.trim()
+    if (!id || byId.has(id)) continue
+    const slashIdx = id.indexOf("/")
+    const shortName = slashIdx >= 0 ? id.slice(slashIdx + 1) : id
+    const local = id.startsWith("psionic/")
+    byId.set(id, {
+      id,
+      name: shortName,
+      local,
+      supportsReasoning: true,
+      supportsTools: true,
+      ready: true,
+      supported: true
+    })
+  }
+  return [...byId.values()]
+}
+
+export function uiPermissionToWire(
+  mode: MobileUiPermissionMode
+): "ask" | "acceptEdits" | "plan" {
+  switch (mode) {
+    case "auto-edit":
+      return "acceptEdits"
+    case "plan":
+      return "plan"
+    case "ask":
+      return "ask"
+  }
+}
+
+export function wirePermissionToUi(raw: string | undefined): MobileUiPermissionMode {
+  const normalized = (raw ?? "ask").trim().toLowerCase()
+  if (
+    normalized === "acceptedits" ||
+    normalized === "accept-edits" ||
+    normalized === "accept_edits" ||
+    normalized === "auto-edit" ||
+    normalized === "auto"
+  ) {
+    return "auto-edit"
+  }
+  if (normalized === "plan") {
+    return "plan"
+  }
+  return "ask"
+}
+
+export function normalizeReasoningEffort(raw: string | undefined): MobileReasoningEffort {
+  const lower = (raw ?? "medium").trim().toLowerCase()
+  if (lower === "low" || lower === "minimal") return "low"
+  if (lower === "high" || lower === "max" || lower === "xhigh") return "high"
+  return "medium"
+}
+
+export function extractComposerTrigger(
+  text: string,
+  cursorOffset: number
+): ComposerTriggerToken | undefined {
+  const clampedCursor = Math.max(0, Math.min(text.length, cursorOffset))
+  const prefix = text.slice(0, clampedCursor)
+
+  if (prefix.startsWith("/") && !/\s/.test(prefix)) {
+    let end = clampedCursor
+    while (end < text.length && !/\s/.test(text[end] ?? "")) {
+      end += 1
+    }
+    return {
+      kind: "slash",
+      query: prefix.slice(1),
+      replaceStart: 0,
+      replaceEnd: end
+    }
+  }
+
+  let atIdx = -1
+  for (let i = clampedCursor - 1; i >= 0; i -= 1) {
+    const ch = prefix[i] ?? ""
+    if (/\s/.test(ch)) break
+    if (ch === "@") {
+      const prevCh = i > 0 ? (prefix[i - 1] ?? "") : " "
+      if (i === 0 || /\s/.test(prevCh)) {
+        atIdx = i
+      }
+      break
+    }
+  }
+  if (atIdx >= 0) {
+    let end = clampedCursor
+    while (end < text.length && !/\s/.test(text[end] ?? "")) {
+      end += 1
+    }
+    return {
+      kind: "file",
+      query: prefix.slice(atIdx + 1),
+      replaceStart: atIdx,
+      replaceEnd: end
+    }
+  }
+
+  return undefined
+}
+
+export function applyAutocompleteToTextareaSync(
+  textarea: HTMLTextAreaElement,
+  item: ComposerAutocompleteItem
+): void {
+  const tokenText = item.kind === "slash" ? `${item.value} ` : `@${item.value} `
+  if (textarea.value.endsWith(tokenText)) {
+    textarea.focus()
+    return
+  }
+  const caret =
+    typeof textarea.selectionStart === "number" ? textarea.selectionStart : textarea.value.length
+  const trigger = extractComposerTrigger(textarea.value, caret)
+  if (trigger) {
+    const before = textarea.value.slice(0, trigger.replaceStart)
+    const after = textarea.value.slice(trigger.replaceEnd).replace(/^ /, "")
+    textarea.value = `${before}${tokenText}${after}`
+    const nextPos = before.length + tokenText.length
+    textarea.focus()
+    try {
+      textarea.setSelectionRange(nextPos, nextPos)
+    } catch {
+      // Ignore synthetic environments without selection range support
+    }
+    return
+  }
+  const sep = textarea.value.length > 0 && !textarea.value.endsWith(" ") ? " " : ""
+  textarea.value = `${textarea.value}${sep}${tokenText}`
+  const endPos = textarea.value.length
+  textarea.focus()
+  try {
+    textarea.setSelectionRange(endPos, endPos)
+  } catch {
+    // Ignore
+  }
+}
+
+export function insertFileMentionIntoComposerSync(relPath: string): void {
+  if (typeof document === "undefined") return
+  const ta = document.getElementById("pm-composer-input") as HTMLTextAreaElement | null
+  if (!ta) return
+  const mention = `@${relPath} `
+  const prefix = ta.value.length > 0 && !ta.value.endsWith(" ") ? `${ta.value} ` : ta.value
+  ta.value = `${prefix}${mention}`
+  ta.focus()
+  try {
+    ta.setSelectionRange(ta.value.length, ta.value.length)
+  } catch {
+    // Ignore
+  }
+}
+
+export function inferCodeLanguageFromPath(filePath: string): string {
+  const dotIdx = filePath.lastIndexOf(".")
+  const ext = dotIdx >= 0 ? filePath.slice(dotIdx + 1).toLowerCase() : ""
+  switch (ext) {
+    case "ts":
+    case "tsx":
+      return "ts"
+    case "js":
+    case "mjs":
+    case "cjs":
+      return "js"
+    case "json":
+      return "json"
+    case "md":
+      return "markdown"
+    case "css":
+      return "css"
+    case "swift":
+      return "swift"
+    case "kt":
+      return "kotlin"
+    case "c":
+    case "h":
+      return "c"
+    case "sh":
+      return "sh"
+    case "sql":
+      return "sql"
+    default:
+      return "txt"
+  }
+}
+
+export function formatCompactBytes(size: number | undefined): string {
+  if (size === undefined || size < 0) return "File"
+  if (size < 1024) return `${size} B`
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`
+  return `${(size / (1024 * 1024)).toFixed(1)} MB`
+}
+
+export function formatGitStatusMuted(indexStatus: string, worktreeStatus: string): string {
+  if (indexStatus === "?" || worktreeStatus === "?") return "Untracked"
+  if (indexStatus !== "." && worktreeStatus !== ".") return "Staged + modified"
+  if (indexStatus === "A") return "Added"
+  if (indexStatus === "D" || worktreeStatus === "D") return "Deleted"
+  if (indexStatus !== ".") return "Staged"
+  return "Modified"
+}
+
+export function parentRelativeDir(relPath: string): string {
+  const trimmed = relPath.replace(/\/+$/, "")
+  const idx = trimmed.lastIndexOf("/")
+  return idx > 0 ? trimmed.slice(0, idx) : ""
+}
+
+const renderSheetActionBtn = <Msg>(
+  h: Html.H<Msg>,
+  opts: {
+    readonly primary?: boolean | undefined
+    readonly key?: string | undefined
+    readonly size?: "xs" | "sm" | "md" | undefined
+    readonly loading?: boolean | undefined
+    readonly selected?: boolean | undefined
+    readonly disabled?: boolean | undefined
+    readonly onClick?: Msg | undefined
+    readonly ariaLabel?: string | undefined
+    readonly testId?: string | undefined
+    readonly attrs?: Readonly<Record<string, string>> | undefined
+    readonly label: string
+  }
+) =>
+  opts.primary
+    ? ArcadeArwesButton(h, {
+        key: opts.key,
+        size: opts.size === "xs" || opts.size === "sm" ? "sm" : opts.size,
+        loading: opts.loading,
+        disabled: opts.disabled,
+        onClick: opts.onClick,
+        ariaLabel: opts.ariaLabel,
+        testId: opts.testId,
+        internalSquareSize: opts.size === "sm" || opts.size === "xs" ? 8 : 10,
+        attrs: { "data-variant": "solid", ...(opts.attrs ?? {}) },
+        label: opts.label
+      })
+    : ArcadeButton(h, {
+        key: opts.key,
+        preset: "hud",
+        size: opts.size,
+        loading: opts.loading,
+        selected: opts.selected,
+        disabled: opts.disabled,
+        onClick: opts.onClick,
+        ariaLabel: opts.ariaLabel,
+        testId: opts.testId,
+        attrs: { "data-variant": "ghost", ...(opts.attrs ?? {}) },
+        text: opts.label
+      })
+
+export interface RenderNewThreadDrawerOptions<Msg> {
+  readonly open: boolean
+  readonly loading: boolean
+  readonly creating: boolean
+  readonly hosts: ReadonlyArray<PairedHostSummary>
+  readonly selectedHostId: string
+  readonly workspaces: ReadonlyArray<MobileWorkspaceSummary>
+  readonly selectedWorkspacePath: string
+  readonly useWorktree: boolean
+  readonly selectedModel: string
+  readonly modelOptions: ReadonlyArray<ModelPickerOption>
+  readonly favoriteModels: ReadonlyArray<string>
+  readonly recentModels: ReadonlyArray<string>
+  readonly modelPickerOpen: boolean
+  readonly onClose: Msg
+  readonly onSelectHost: (hostId: string) => Msg
+  readonly onSelectWorkspace: (workspacePath: string) => Msg
+  readonly onToggleWorktree: (checked: boolean) => Msg
+  readonly onOpenModelPicker: Msg
+  readonly onCloseModelPicker: Msg
+  readonly onSelectModel: (modelId: string) => Msg
+  readonly onToggleFavoriteModel: (modelId: string) => Msg
+  readonly onStartThread: Msg
+}
+
+export const renderNewThreadDrawer = <Msg>(
+  h: Html.H<Msg>,
+  opts: RenderNewThreadDrawerOptions<Msg>
+) => {
+  const activeHost =
+    opts.hosts.find((item) => item.hostId === opts.selectedHostId) ?? opts.hosts[0]
+  return Drawer(h, {
+    key: "mobile-new-thread-drawer",
+    open: opts.open,
+    onClose: opts.onClose,
+    title: "New thread",
+    swipeDirection: "down",
+    className: "pm-diff-drawer",
+    testId: "new-thread-drawer",
+    children: h.div.class("pm-diff-drawer-stack").children(
+      opts.hosts.length > 1
+        ? h.div
+            .class("pm-actions-row")
+            .attrs({ "data-testid": "new-thread-host-switcher" })
+            .children(
+              ...opts.hosts.map((host) =>
+                renderSheetActionBtn(h, {
+                  key: `nt-host-${host.hostId}`,
+                  size: "xs",
+                  selected: host.hostId === activeHost?.hostId,
+                  onClick: opts.onSelectHost(host.hostId),
+                  label: host.displayName.split(" ").slice(0, 2).join(" ")
+                })
+              )
+            )
+        : activeHost
+          ? InlinePair(h, {
+              primary: "Host",
+              muted: activeHost.displayName
+            })
+          : null,
+      h.div.class("pm-sheet-row-between").children(
+        InlinePair(h, { primary: "Model", muted: "" }),
+        ModelPicker(h, {
+          key: "new-thread-model-picker",
+          props: {
+            open: opts.open && opts.modelPickerOpen,
+            selectedModel: opts.selectedModel,
+            models: [...opts.modelOptions],
+            favoriteModels: [...opts.favoriteModels],
+            recentModels: [...opts.recentModels],
+            testId: "new-thread-model-trigger"
+          },
+          onEmit: {
+            RequestedOpen: () => opts.onOpenModelPicker,
+            RequestedClose: () => opts.onCloseModelPicker,
+            SelectedModel: ({ modelId }) => opts.onSelectModel(modelId),
+            ToggledFavorite: ({ modelId }) => opts.onToggleFavoriteModel(modelId),
+            RequestedManage: () => opts.onCloseModelPicker,
+            RequestedDownloadLocal: () => undefined
+          }
+        })
+      ),
+      Switch(h, {
+        checked: opts.useWorktree,
+        label: "New worktree",
+        testId: "new-thread-worktree-switch",
+        onCheckedChange: opts.onToggleWorktree
+      }),
+      opts.loading && opts.workspaces.length === 0
+        ? h.div.class("pm-status-line").children(
+            RingGlyph(h, { state: "working", size: 10, decorative: true }),
+            h.span("Loading")
+          )
+        : opts.workspaces.length > 0
+          ? h.div.class("pm-hud-bay").children(
+              SciFiFrame(h, { variant: "corners", strokeWidth: 1, cornerLength: 10 }),
+              RowList(h, {
+                label: "Workspaces",
+                dividers: true,
+                testId: "new-thread-workspaces-list",
+                children: opts.workspaces.map((ws, idx) => {
+                  const isSelected = ws.path === opts.selectedWorkspacePath
+                  return Row(h, {
+                    key: `ws-${idx}-${ws.path}`,
+                    size: "settings",
+                    selected: isSelected,
+                    ring: {
+                      state: isSelected ? "semantic" : "idle",
+                      tone: isSelected ? "ok" : undefined,
+                      size: 10
+                    },
+                    pair: {
+                      primary: ws.name,
+                      muted: ws.branch ?? (ws.isWorktree ? "Worktree" : "Folder")
+                    },
+                    onSelect: opts.onSelectWorkspace(ws.path),
+                    mainTestId: `select-workspace-${idx}`
+                  })
+                })
+              })
+            )
+          : null,
+      h.div.class("pm-actions-row").children(
+        renderSheetActionBtn(h, {
+          primary: !opts.modelPickerOpen,
+          loading: opts.creating,
+          onClick: opts.onStartThread,
+          testId: "confirm-new-thread-btn",
+          label: "Start thread"
+        })
+      )
+    )
+  })
+}
+
+export interface RenderThreadControlsDrawerOptions<Msg> {
+  readonly open: boolean
+  readonly panel: MobileThreadPanel
+  readonly selectedModel: string
+  readonly modelOptions: ReadonlyArray<ModelPickerOption>
+  readonly favoriteModels: ReadonlyArray<string>
+  readonly recentModels: ReadonlyArray<string>
+  readonly modelPickerOpen: boolean
+  readonly reasoningEffort: MobileReasoningEffort
+  readonly permissionMode: MobileUiPermissionMode
+  readonly fsPath: string
+  readonly fsLoading: boolean
+  readonly fsEntries: ReadonlyArray<MobileFsItem>
+  readonly activeFileRead: MobileFileReadPreview | undefined
+  readonly gitLoading: boolean
+  readonly gitStatus: MobileGitStatusView | undefined
+  readonly ptyRunning: boolean
+  readonly ptyOutput: string
+  readonly ptyExitCode: number | undefined
+  readonly onClose: Msg
+  readonly onSelectPanel: (panel: MobileThreadPanel) => Msg
+  readonly onOpenModelPicker: Msg
+  readonly onCloseModelPicker: Msg
+  readonly onSelectModel: (modelId: string) => Msg
+  readonly onToggleFavoriteModel: (modelId: string) => Msg
+  readonly onSelectEffort: (effort: MobileReasoningEffort) => Msg
+  readonly onSelectPermissionMode: (mode: MobileUiPermissionMode) => Msg
+  readonly onBrowseFsDir: (relPath: string) => Msg
+  readonly onReadFsFile: (relPath: string) => Msg
+  readonly onCloseFilePreview: Msg
+  readonly onMentionFile: (relPath: string) => Msg
+  readonly onRefreshGit: Msg
+  readonly onOpenGitFileDiff: (relPath: string) => Msg
+  readonly onRunPtyCommand: Msg
+}
+
+export const renderThreadControlsDrawer = <Msg>(
+  h: Html.H<Msg>,
+  opts: RenderThreadControlsDrawerOptions<Msg>
+) =>
+  Drawer(h, {
+    key: "mobile-thread-controls-drawer",
+    open: opts.open,
+    onClose: opts.onClose,
+    title: "Thread",
+    swipeDirection: "down",
+    className: "pm-diff-drawer",
+    testId: "thread-controls-drawer",
+    children: h.div.class("pm-diff-drawer-stack").children(
+      h.div
+        .class("pm-actions-row")
+        .attrs({ role: "tablist", "aria-label": "Panel", "data-testid": "thread-panel-switcher" })
+        .children(
+          ...(
+            [
+              { value: "config", label: "Config" },
+              { value: "files", label: "Files" },
+              { value: "git", label: "Git" },
+              { value: "terminal", label: "Terminal" }
+            ] as const
+          ).map((tab) =>
+            renderSheetActionBtn(h, {
+              key: `panel-tab-${tab.value}`,
+              size: "xs",
+              selected: opts.panel === tab.value,
+              onClick: opts.onSelectPanel(tab.value),
+              testId: `thread-panel-tab-${tab.value}`,
+              attrs: {
+                role: "tab",
+                "aria-selected": opts.panel === tab.value ? "true" : "false"
+              },
+              label: tab.label
+            })
+          )
+        ),
+      opts.panel === "config"
+        ? h.div.class("pm-sheet-section").children(
+            h.div.class("pm-sheet-row-between").children(
+              InlinePair(h, { primary: "Model", muted: "" }),
+              ModelPicker(h, {
+                key: "thread-config-model-picker",
+                props: {
+                  open: opts.open && opts.modelPickerOpen,
+                  selectedModel: opts.selectedModel,
+                  models: [...opts.modelOptions],
+                  favoriteModels: [...opts.favoriteModels],
+                  recentModels: [...opts.recentModels],
+                  testId: "thread-model-trigger"
+                },
+                onEmit: {
+                  RequestedOpen: () => opts.onOpenModelPicker,
+                  RequestedClose: () => opts.onCloseModelPicker,
+                  SelectedModel: ({ modelId }) => opts.onSelectModel(modelId),
+                  ToggledFavorite: ({ modelId }) => opts.onToggleFavoriteModel(modelId),
+                  RequestedManage: () => opts.onCloseModelPicker,
+                  RequestedDownloadLocal: () => undefined
+                }
+              })
+            ),
+            h.div.class("pm-sheet-row-between").children(
+              InlinePair(h, { primary: "Effort", muted: "" }),
+              WordSwitcher(h, {
+                key: "thread-effort-switcher",
+                label: "Reasoning effort",
+                words: [
+                  { value: "low", word: "Low" },
+                  { value: "medium", word: "Medium" },
+                  { value: "high", word: "High" }
+                ],
+                value: opts.reasoningEffort,
+                onSelect: opts.onSelectEffort,
+                testId: "thread-effort-switcher"
+              })
+            ),
+            h.div.class("pm-sheet-row-between").children(
+              InlinePair(h, { primary: "Mode", muted: "" }),
+              WordSwitcher(h, {
+                key: "thread-permission-switcher",
+                label: "Permission mode",
+                words: [
+                  { value: "ask", word: "Ask" },
+                  { value: "auto-edit", word: "Auto-edit" },
+                  { value: "plan", word: "Plan" }
+                ],
+                value: opts.permissionMode,
+                onSelect: opts.onSelectPermissionMode,
+                testId: "thread-permission-switcher"
+              })
+            )
+          )
+        : opts.panel === "files"
+          ? opts.activeFileRead
+            ? h.div.class("pm-sheet-section").children(
+                h.div.class("pm-sheet-row-between").children(
+                  InlinePair(h, {
+                    primary: opts.activeFileRead.path.split("/").pop() ?? opts.activeFileRead.path,
+                    muted: formatCompactBytes(opts.activeFileRead.totalBytes)
+                  }),
+                  h.div.class("pm-actions-row").children(
+                    renderSheetActionBtn(h, {
+                      size: "xs",
+                      onClick: opts.onMentionFile(opts.activeFileRead.path),
+                      testId: "fs-mention-file-btn",
+                      label: "Mention"
+                    }),
+                    renderSheetActionBtn(h, {
+                      size: "xs",
+                      onClick: opts.onCloseFilePreview,
+                      testId: "fs-back-btn",
+                      label: "Back"
+                    })
+                  )
+                ),
+                CodeBlock(h, {
+                  language: inferCodeLanguageFromPath(opts.activeFileRead.path),
+                  code: opts.activeFileRead.content,
+                  showCopyButton: true,
+                  className: "pm-code pm-file-code"
+                })
+              )
+            : h.div.class("pm-sheet-section").children(
+                h.div.class("pm-sheet-row-between").children(
+                  InlinePair(h, {
+                    primary: "Directory",
+                    muted: opts.fsPath.length > 0 ? opts.fsPath : "/"
+                  }),
+                  opts.fsPath.length > 0
+                    ? renderSheetActionBtn(h, {
+                        size: "xs",
+                        onClick: opts.onBrowseFsDir(parentRelativeDir(opts.fsPath)),
+                        testId: "fs-up-btn",
+                        label: "Up"
+                      })
+                    : null
+                ),
+                opts.fsLoading && opts.fsEntries.length === 0
+                  ? h.div.class("pm-status-line").children(
+                      RingGlyph(h, { state: "working", size: 10, decorative: true }),
+                      h.span("Loading")
+                    )
+                  : opts.fsEntries.length === 0
+                    ? h.div.class("pm-status-line").children(
+                        RingGlyph(h, { state: "idle", size: 10, decorative: true }),
+                        h.span("Empty folder")
+                      )
+                    : h.div.class("pm-hud-bay").children(
+                        SciFiFrame(h, { variant: "corners", strokeWidth: 1, cornerLength: 10 }),
+                        RowList(h, {
+                          label: "Workspace files",
+                          dividers: true,
+                          testId: "fs-entries-list",
+                          children: opts.fsEntries.map((entry, idx) =>
+                            Row(h, {
+                              key: `fs-${entry.kind}-${entry.path}`,
+                              size: "settings",
+                              ring: {
+                                state: entry.kind === "dir" ? "semantic" : "idle",
+                                tone: entry.kind === "dir" ? "info" : undefined,
+                                size: 10
+                              },
+                              pair: {
+                                primary: entry.name,
+                                muted:
+                                  entry.kind === "dir"
+                                    ? "Folder"
+                                    : formatCompactBytes(entry.size)
+                              },
+                              onSelect:
+                                entry.kind === "dir"
+                                  ? opts.onBrowseFsDir(entry.path)
+                                  : opts.onReadFsFile(entry.path),
+                              mainTestId: `fs-entry-${idx}`
+                            })
+                          )
+                        })
+                      )
+              )
+          : opts.panel === "git"
+            ? h.div.class("pm-sheet-section").children(
+                h.div.class("pm-sheet-row-between").children(
+                  InlinePair(h, {
+                    primary: "Branch",
+                    muted: opts.gitStatus?.isRepo
+                      ? `${opts.gitStatus.branch}${
+                          opts.gitStatus.ahead > 0 || opts.gitStatus.behind > 0
+                            ? ` (+${opts.gitStatus.ahead} -${opts.gitStatus.behind})`
+                            : ""
+                        }`
+                      : "None"
+                  }),
+                  renderSheetActionBtn(h, {
+                    size: "xs",
+                    loading: opts.gitLoading,
+                    onClick: opts.onRefreshGit,
+                    testId: "git-refresh-btn",
+                    label: "Refresh"
+                  })
+                ),
+                !opts.gitStatus || opts.gitStatus.entries.length === 0
+                  ? h.div
+                      .class("pm-status-line")
+                      .attrs({ "data-testid": "git-clean-status" })
+                      .children(
+                        RingGlyph(h, { state: "semantic", tone: "ok", size: 10, decorative: true }),
+                        h.span("Clean tree")
+                      )
+                  : h.div.class("pm-hud-bay").children(
+                      SciFiFrame(h, { variant: "corners", strokeWidth: 1, cornerLength: 10 }),
+                      RowList(h, {
+                        label: "Changed files",
+                        dividers: true,
+                        testId: "git-status-list",
+                        children: opts.gitStatus.entries.map((entry, idx) =>
+                          Row(h, {
+                            key: `git-${entry.path}-${idx}`,
+                            size: "settings",
+                            ring: {
+                              state: "semantic",
+                              tone: entry.worktreeStatus === "?" ? "info" : "warn",
+                              size: 10
+                            },
+                            pair: {
+                              primary: entry.path,
+                              muted: formatGitStatusMuted(entry.indexStatus, entry.worktreeStatus)
+                            },
+                            onSelect: opts.onOpenGitFileDiff(entry.path),
+                            mainTestId: `git-entry-${idx}`
+                          })
+                        )
+                      })
+                    )
+              )
+            : h.div.class("pm-sheet-section").children(
+                h.form
+                  .class("pm-gate-link-row")
+                  .attrs({ "data-testid": "pty-form" })
+                  .on("submit", () => opts.onRunPtyCommand, { preventDefault: true })
+                  .children(
+                    h.input
+                      .id("pm-pty-command-input")
+                      .class("pm-pair-input")
+                      .attrs({
+                        type: "text",
+                        placeholder: "Run command",
+                        "aria-label": "Command",
+                        "data-testid": "pty-command-input",
+                        autocapitalize: "none",
+                        autocorrect: "off",
+                        spellcheck: "false"
+                      }),
+                    renderSheetActionBtn(h, {
+                      primary: !opts.modelPickerOpen,
+                      size: "sm",
+                      loading: opts.ptyRunning,
+                      onClick: opts.onRunPtyCommand,
+                      testId: "pty-run-btn",
+                      label: "Run"
+                    })
+                  ),
+                opts.ptyExitCode !== undefined
+                  ? InlinePair(h, {
+                      primary: "Exit",
+                      muted: String(opts.ptyExitCode)
+                    })
+                  : null,
+                CodeBlock(h, {
+                  language: "sh",
+                  code: opts.ptyOutput.length > 0 ? opts.ptyOutput : "$ ",
+                  showCopyButton: false,
+                  className: "pm-code pm-pty-output"
+                })
+              )
+    )
+  })
+
+export interface RenderComposerAutocompleteOptions<Msg> {
+  readonly items: ReadonlyArray<ComposerAutocompleteItem>
+  readonly activeIndex: number
+  readonly onSelectIndex: (index: number) => Msg
+}
+
+const AttachAutocompleteTouch = Mount.makeStream(
+  "psionic-mobile/AttachAutocompleteTouch",
+  {},
+  (hostEl: HTMLElement) =>
+    Stream.callback<number>((queue) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          if (typeof window === "undefined") return () => {}
+          const onTouchStart = (ev: TouchEvent): void => {
+            const target =
+              ev.target instanceof Element ? ev.target.closest("[data-ac-index]") : null
+            if (!target) return
+            const idx = Number.parseInt(target.getAttribute("data-ac-index") ?? "-1", 10)
+            if (Number.isNaN(idx) || idx < 0) return
+            ev.preventDefault()
+            const kind = target.getAttribute("data-ac-kind") === "slash" ? "slash" : "file"
+            const val = target.getAttribute("data-ac-value") ?? ""
+            const ta = document.getElementById("pm-composer-input") as HTMLTextAreaElement | null
+            if (ta && val) {
+              applyAutocompleteToTextareaSync(ta, { kind, value: val, label: val, muted: "" })
+            }
+            Queue.offerUnsafe(queue, idx)
+          }
+          hostEl.addEventListener("touchstart", onTouchStart, { passive: false })
+          return () => {
+            hostEl.removeEventListener("touchstart", onTouchStart)
+          }
+        }),
+        (cleanup) => Effect.sync(cleanup)
+      )
+    )
+)
+
+export const renderComposerAutocompletePopover = <Msg>(
+  h: Html.H<Msg>,
+  opts: RenderComposerAutocompleteOptions<Msg>
+) => {
+  if (opts.items.length === 0) return null
+  const applyDomSync = (item: ComposerAutocompleteItem): void => {
+    if (typeof document === "undefined") return
+    const ta = document.getElementById("pm-composer-input") as HTMLTextAreaElement | null
+    if (ta) {
+      applyAutocompleteToTextareaSync(ta, item)
+    }
+  }
+  return h.div
+    .key("composer-autocomplete-popover")
+    .class("pm-autocomplete-popover")
+    .attrs({
+      role: "listbox",
+      "aria-label": "Suggestions",
+      "data-testid": "composer-autocomplete"
+    })
+    .onMount(AttachAutocompleteTouch().pipe(Mount.map((idx) => opts.onSelectIndex(idx))))
+    .children(
+      ...opts.items.map((item, idx) =>
+        h.button
+          .key(`ac-${item.kind}-${item.value}`)
+          .class(
+            idx === opts.activeIndex
+              ? "pm-autocomplete-item pm-autocomplete-item-active"
+              : "pm-autocomplete-item"
+          )
+          .attrs({
+            type: "button",
+            role: "option",
+            "aria-selected": idx === opts.activeIndex ? "true" : "false",
+            "data-ac-index": String(idx),
+            "data-ac-kind": item.kind,
+            "data-ac-value": item.value,
+            "data-testid": `autocomplete-option-${idx}`
+          })
+          .on("mousedown", () => undefined, { preventDefault: true })
+          .on("click", () => {
+            applyDomSync(item)
+            return opts.onSelectIndex(idx)
+          })
+          .children(
+            InlinePair(h, {
+              primary: item.label,
+              muted: item.muted
+            })
+          )
+      )
+    )
+}

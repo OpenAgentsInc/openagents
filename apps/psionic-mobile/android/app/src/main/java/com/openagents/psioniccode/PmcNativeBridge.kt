@@ -34,6 +34,12 @@ object PmcNativeBridge {
         serverIdMatch: Boolean,
         proofAgeSec: Long
     ): Boolean
+    private external fun nativeFuzzyScore(candidateUtf8: ByteArray, queryUtf8: ByteArray): Long
+    private external fun nativeFuzzyScoreBatch(
+        packedNewlineUtf8: ByteArray,
+        candidateCount: Int,
+        queryUtf8: ByteArray
+    ): IntArray
 
     fun schemaId(): String = nativeSchemaId().toString(Charsets.UTF_8)
 
@@ -91,4 +97,20 @@ object PmcNativeBridge {
         serverIdMatch = serverIdMatch,
         proofAgeSec = proofAgeSec
     )
+
+    fun fuzzyScore(candidate: String, query: String): Long =
+        nativeFuzzyScore(
+            candidate.toByteArray(Charsets.UTF_8),
+            query.toByteArray(Charsets.UTF_8)
+        )
+
+    fun fuzzyScoreBatch(candidates: List<String>, query: String): IntArray {
+        if (candidates.isEmpty()) return IntArray(0)
+        val packed = candidates.joinToString("\n").toByteArray(Charsets.UTF_8)
+        return nativeFuzzyScoreBatch(
+            packed,
+            candidates.size,
+            query.toByteArray(Charsets.UTF_8)
+        )
+    }
 }

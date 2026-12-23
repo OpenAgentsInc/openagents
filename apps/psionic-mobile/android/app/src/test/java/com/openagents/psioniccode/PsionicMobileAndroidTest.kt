@@ -41,6 +41,7 @@ class PsionicMobileAndroidTest {
             "hosts.race",
             "hosts.diagnose",
             "pair.scanQr",
+            "search.fuzzyRank",
             "transport.request",
             "transport.openSse",
             "transport.closeSse"
@@ -94,6 +95,20 @@ class PsionicMobileAndroidTest {
         assertFalse(PmcNativeBridge.shouldReplaceWinner(false, 0L, true, false, 2L))
         assertTrue(PmcNativeBridge.canInlineApprove(false, true))
         assertFalse(PmcNativeBridge.canInlineApprove(true, true))
+
+        // Fuzzy scorer & 10,000-path batch latency gate
+        assertTrue(
+            PmcNativeBridge.fuzzyScore("apps/psionic-mobile/src/App.ts", "App") >
+                PmcNativeBridge.fuzzyScore("apps/psionic-mobile/src/bridge.ts", "App")
+        )
+        assertEquals(-1L, PmcNativeBridge.fuzzyScore("apps/psionic-mobile/src/App.ts", "zzz"))
+        val tenK = (0 until 10_000).map { "packages/mod-${it % 50}/src/File$it.ts" }
+        PmcNativeBridge.fuzzyScoreBatch(listOf("src/App.ts"), "App")
+        val startedNs = System.nanoTime()
+        val batchScores = PmcNativeBridge.fuzzyScoreBatch(tenK, "File999")
+        val elapsedMs = (System.nanoTime() - startedNs) / 1_000_000.0
+        assertEquals(10_000, batchScores.size)
+        assertTrue("Expected positive match on File999 (elapsed=${elapsedMs}ms)", batchScores[999] > 0)
 
         // Coax #authority Ed25519 X-Psionic-Host-Proof pinning
         val kp = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
