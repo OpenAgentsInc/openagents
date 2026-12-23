@@ -1,0 +1,713 @@
+/// Streaming `std.json.Cursor` reader, `uuid` / `parentUuid` active-branch reconstructor,
+/// and directory scanner for Psionic Code v0.6.0 `.jsonl` session transcripts.
+namespace psionic_code_blood
+
+@derive(Copy, Eq, Show)
+pub enum EntryKind {
+    UserPrompt,
+    AssistantThinking,
+    ToolCall,
+    AssistantTurn,
+    Compaction,
+    TurnError,
+}
+
+pub struct TranscriptEntry {
+    pub kind: EntryKind,
+    pub turn: u64,
+    pub title: str,
+    pub body: str,
+    pub meta: str,
+    pub ok: bool,
+}
+
+pub struct SessionSummary {
+    pub session_id: str,
+    pub path: str,
+    pub cwd: str,
+    pub provider: str,
+    pub model: str,
+    pub started_at: str,
+    pub updated_at: str,
+    pub first_prompt: str,
+    pub turns: u64,
+    pub tool_calls: u64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cached_tokens: u64,
+    pub added_lines: u64,
+    pub removed_lines: u64,
+    pub byte_len: u64,
+}
+
+pub struct LoadedSession {
+    pub summary: SessionSummary,
+    pub entries: Vec<TranscriptEntry>,
+    pub raw_records: u64,
+    pub active_records: u64,
+}
+
+priv struct RawRecord {
+    priv kind: str,
+    priv uuid: str,
+    priv parent_uuid: str,
+    priv has_parent: bool,
+    priv ts: str,
+    priv turn: u64,
+    priv text: str,
+    priv reasoning: str,
+    priv tool_name: str,
+    priv tool_id: str,
+    priv tool_summary: str,
+    priv tool_ok: bool,
+    priv duration_ms: u64,
+    priv in_tok: u64,
+    priv out_tok: u64,
+    priv cache_tok: u64,
+    priv added_lines: u64,
+    priv removed_lines: u64,
+    priv tool_batch_count: u64,
+}
+
+@budget(max_heap_allocs: 0)
+pub fn count_jsonl_lines_fast(raw: [u8]) -> u64 {
+    let lines: u64 = 0
+    let n: u64 = raw.len()
+    let i: u64 = 0
+    while i < n {
+        if raw[i] == '\n' {
+            lines += 1
+        }
+        i += 1
+    }
+    if n > 0 && raw[n - 1] != '\n' {
+        lines += 1
+    }
+    lines
+}
+
+priv fn trim_ascii_line(raw: [u8], start: u64, end: u64) -> [u8] {
+    let a: u64 = start
+    let b: u64 = end
+    while a < b && (raw[a] == ' ' || raw[a] == '\t' || raw[a] == '\r') {
+        a += 1
+    }
+    while b > a && (raw[b - 1] == ' ' || raw[b - 1] == '\t' || raw[b - 1] == '\r') {
+        b -= 1
+    }
+    raw[a..b]
+}
+
+priv fn collapse_preview(s: str, max_bytes: u64) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(if s.len() < max_bytes { s.len() } else { max_bytes + 4 })
+    let n: u64 = s.len()
+    let prev_ws: bool = true
+    let i: u64 = 0
+    while i < n && out.len() < max_bytes {
+        let b: u8 = s.byte(i)
+        let is_ws: bool = b == ' ' || b == '\n' || b == '\r' || b == '\t'
+        if is_ws {
+            if !prev_ws {
+                out.push_byte(' ')
+                prev_ws = true
+            }
+        } else {
+            out.push_byte(b)
+            prev_ws = false
+        }
+        i += 1
+    }
+    while out.len() > 0 && out.view_of()[out.len() - 1] == ' ' {
+        out.truncate(out.len() - 1)
+    }
+    let clean_len: u64 = s.floor_char_boundary(if out.len() <= s.len() { out.len() } else { s.len() })
+    if out.len() >= max_bytes && i < n {
+        // Ensure valid UTF-8 boundary before ellipsis.
+        while out.len() > 0 && (out.view_of()[out.len() - 1] & 0xC0) == 0x80 {
+            out.truncate(out.len() - 1)
+        }
+        if out.len() > 0 && out.view_of()[out.len() - 1] >= 0xC0 {
+            out.truncate(out.len() - 1)
+        }
+        out.push_str("...")
+    }
+    let _ = clean_len
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+priv fn parse_usage_fields(c: std.json.Cursor) -> (u64, u64, u64) {
+    let res: Result<(u64, u64, u64), std.json.Bad> = try {
+        match c.opt_field("usage")? {
+            .Some(u) => {
+                let it: u64 = u.u64_or("inputTokens", u.u64_or("prompt_tokens", 0u64)?)?
+                let ot: u64 = u.u64_or("outputTokens", u.u64_or("completion_tokens", 0u64)?)?
+                let ct: u64 = u.u64_or("cachedInputTokens", u.u64_or("cacheReadInputTokens", 0u64)?)?
+                (it, ot, ct)
+            }
+            .None => (0u64, 0u64, 0u64)
+        }
+    }
+    match move res {
+        .Ok(v) => v
+        .Err(_) => (0u64, 0u64, 0u64)
+    }
+}
+
+priv fn parse_diff_counts(c: std.json.Cursor) -> (u64, u64) {
+    let res: Result<(u64, u64), std.json.Bad> = try {
+        match c.opt_field("diff")? {
+            .Some(d) => {
+                let add: u64 = d.u64_or("addedLines", 0u64)?
+                let rem: u64 = d.u64_or("removedLines", 0u64)?
+                (add, rem)
+            }
+            .None => (0u64, 0u64)
+        }
+    }
+    match move res {
+        .Ok(v) => v
+        .Err(_) => (0u64, 0u64)
+    }
+}
+
+priv fn count_array_elems(c: std.json.Cursor, key: str) -> u64 {
+    let res: Result<u64, std.json.Bad> = try {
+        match c.opt_field(key)? {
+            .Some(arr0) => {
+                let arr: std.json.Cursor = arr0
+                let count: u64 = 0
+                while true {
+                    let next_el: Option<std.json.Cursor> = arr.next_elem()?
+                    if next_el.is_none() { break }
+                    count += 1
+                }
+                count
+            }
+            .None => 0u64
+        }
+    }
+    match move res {
+        .Ok(n) => n
+        .Err(_) => 0u64
+    }
+}
+
+priv fn stem_session_id(path: str) -> str {
+    let n: u64 = path.len()
+    let slash: u64 = 0
+    let i: u64 = 0
+    while i < n {
+        let b: u8 = path.byte(i)
+        if b == '/' || b == '\\' {
+            slash = i + 1
+        }
+        i += 1
+    }
+    let base: view str = path[slash..n]
+    if base.ends_with(".jsonl") && base.len() > 6 {
+        let stem: view str = base[0..(base.len() - 6)]
+        return stem.to_owned()
+    }
+    base.to_owned()
+}
+
+pub fn parse_session_bytes(path: str, raw: [u8]) -> LoadedSession {
+    let summary: SessionSummary = SessionSummary {
+        session_id: stem_session_id(path),
+        path: path.clone(),
+        cwd: "",
+        provider: "local",
+        model: "local/pq4a",
+        started_at: "",
+        updated_at: "",
+        first_prompt: "",
+        turns: 0,
+        tool_calls: 0,
+        input_tokens: 0,
+        output_tokens: 0,
+        cached_tokens: 0,
+        added_lines: 0,
+        removed_lines: 0,
+        byte_len: raw.len(),
+    }
+
+    let est_lines: u64 = count_jsonl_lines_fast(raw)
+    let init_cap: u64 = if est_lines > 16u64 { est_lines } else { 16u64 }
+    let records: Vec<RawRecord> = Vec.with_capacity<RawRecord>(init_cap)
+    let uuid_to_idx: Map<str, u64> = Map.new<str, u64>()
+    let has_dag_uuids: bool = false
+
+    let n: u64 = raw.len()
+    let line_start: u64 = 0
+    let pos: u64 = 0
+    while pos <= n {
+        let at_eol: bool = pos == n || raw[pos] == '\n'
+        if at_eol {
+            let line: [u8] = trim_ascii_line(raw, line_start, pos)
+            line_start = pos + 1
+            if line.len() > 1 && line[0] == '{' {
+                let cur: std.json.Cursor = std.json.Cursor.new(line)
+                let rec_opt: Result<Option<RawRecord>, std.json.Bad> = try {
+                    let rtype: str = cur.str_or("type", "")?
+                    if rtype.is_empty() {
+                        Option.None
+                    } else if rtype == "session_start" {
+                        let sid: str = cur.str_or("sessionId", "")?
+                        if !sid.is_empty() { summary.session_id = sid }
+                        let cwd: str = cur.str_or("cwd", "")?
+                        if !cwd.is_empty() { summary.cwd = cwd }
+                        let prov: str = cur.str_or("provider", "")?
+                        if !prov.is_empty() { summary.provider = prov }
+                        let mdl: str = cur.str_or("model", "")?
+                        if !mdl.is_empty() { summary.model = mdl }
+                        let ts0: str = cur.str_or("ts", "")?
+                        if !ts0.is_empty() {
+                            if summary.started_at.is_empty() { summary.started_at = ts0.clone() }
+                            summary.updated_at = ts0.clone()
+                        }
+                        let uid: str = cur.str_or("uuid", "")?
+                        let p_opt: Option<str> = match cur.opt_field("parentUuid")? {
+                            .Some(pc) => try { Option.Some(pc.as_str()?) } catch { std.json.Bad { .. } => Option.None }
+                            .None => Option.None
+                        }
+                        let has_p: bool = p_opt.is_some()
+                        let p_str: str = p_opt ?? ""
+                        Option.Some(RawRecord {
+                            kind: rtype,
+                            uuid: uid,
+                            parent_uuid: p_str,
+                            has_parent: has_p,
+                            ts: ts0,
+                            turn: 0,
+                            text: "",
+                            reasoning: "",
+                            tool_name: "",
+                            tool_id: "",
+                            tool_summary: "",
+                            tool_ok: true,
+                            duration_ms: 0,
+                            in_tok: 0,
+                            out_tok: 0,
+                            cache_tok: 0,
+                            added_lines: 0,
+                            removed_lines: 0,
+                            tool_batch_count: 0,
+                        })
+                    } else if rtype == "prefix_snapshot" {
+                        // Deliberately skip large sentSystemPrompt / sentInlineToolsJson blobs in O(1) without allocating strings.
+                        let uid: str = cur.str_or("uuid", "")?
+                        let p_opt: Option<str> = match cur.opt_field("parentUuid")? {
+                            .Some(pc) => try { Option.Some(pc.as_str()?) } catch { std.json.Bad { .. } => Option.None }
+                            .None => Option.None
+                        }
+                        let has_p: bool = p_opt.is_some()
+                        let p_str: str = p_opt ?? ""
+                        Option.Some(RawRecord {
+                            kind: rtype,
+                            uuid: uid,
+                            parent_uuid: p_str,
+                            has_parent: has_p,
+                            ts: cur.str_or("ts", "")?,
+                            turn: 0,
+                            text: "",
+                            reasoning: "",
+                            tool_name: "",
+                            tool_id: "",
+                            tool_summary: "",
+                            tool_ok: true,
+                            duration_ms: 0,
+                            in_tok: 0,
+                            out_tok: 0,
+                            cache_tok: 0,
+                            added_lines: 0,
+                            removed_lines: 0,
+                            tool_batch_count: 0,
+                        })
+                    } else {
+                        let uid: str = cur.str_or("uuid", "")?
+                        let p_opt: Option<str> = match cur.opt_field("parentUuid")? {
+                            .Some(pc) => try { Option.Some(pc.as_str()?) } catch { std.json.Bad { .. } => Option.None }
+                            .None => Option.None
+                        }
+                        let has_p: bool = p_opt.is_some()
+                        let p_str: str = p_opt ?? ""
+                        let ts_s: str = cur.str_or("ts", "")?
+                        let turn_n: u64 = cur.u64_or("turn", cur.u64_or("afterTurn", 0u64)?)?
+                        let txt: str = if rtype == "user_prompt" {
+                            cur.str_or("prompt", "")?
+                        } else if rtype == "compaction" {
+                            cur.str_or("summary", "")?
+                        } else if rtype == "turn_error" {
+                            cur.str_or("message", "")?
+                        } else if rtype == "tool_call" {
+                            cur.str_or("preview", cur.str_or("content", "")?)?
+                        } else {
+                            cur.str_or("text", "")?
+                        }
+                        let rsn: str = cur.str_or("reasoning", "")?
+                        let tname: str = cur.str_or("name", "")?
+                        let tid: str = cur.str_or("id", "")?
+                        let tsum: str = cur.str_or("summary", "")?
+                        let tok_ok: bool = cur.bool_or("ok", true)?
+                        let dur: u64 = cur.u64_or("durationMs", 0u64)?
+                        let (it, ot, ct) = parse_usage_fields(cur)
+                        let (add_l, rem_l) = parse_diff_counts(cur)
+                        let batch_n: u64 = if rtype == "assistant_tool_calls" { count_array_elems(cur, "toolCalls") } else { 0u64 }
+                        Option.Some(RawRecord {
+                            kind: rtype,
+                            uuid: uid,
+                            parent_uuid: p_str,
+                            has_parent: has_p,
+                            ts: ts_s,
+                            turn: turn_n,
+                            text: txt,
+                            reasoning: rsn,
+                            tool_name: tname,
+                            tool_id: tid,
+                            tool_summary: tsum,
+                            tool_ok: tok_ok,
+                            duration_ms: dur,
+                            in_tok: it,
+                            out_tok: ot,
+                            cache_tok: ct,
+                            added_lines: add_l,
+                            removed_lines: rem_l,
+                            tool_batch_count: batch_n,
+                        })
+                    }
+                }
+                if rec_opt is .Ok(.Some(rec)) {
+                    let idx: u64 = records.len()
+                    if !rec.uuid.is_empty() {
+                        has_dag_uuids = true
+                        uuid_to_idx.insert(rec.uuid.clone(), idx)
+                    }
+                    records.push(move rec)
+                }
+            }
+        }
+        pos += 1
+    }
+
+    let raw_count: u64 = records.len()
+    let active_indices: Vec<u64> = Vec.with_capacity<u64>(raw_count)
+    if has_dag_uuids && raw_count > 0 {
+        // Walk from the latest record with a uuid back along parentUuid edges (rewind-aware DAG projection).
+        let leaf_opt: Option<u64> = Option.None
+        let k: u64 = raw_count
+        while k > 0 {
+            k -= 1
+            if !records[k].uuid.is_empty() {
+                leaf_opt = Option.Some(k)
+                break
+            }
+        }
+        if leaf_opt is .Some(start_idx) {
+            let visited: Vec<bool> = Vec.with_capacity<bool>(raw_count)
+            for _ in 0..raw_count { visited.push(false) }
+            let cur_idx: u64 = start_idx
+            while cur_idx < raw_count && !visited[cur_idx] {
+                visited[cur_idx] = true
+                active_indices.push(cur_idx)
+                if records[cur_idx].has_parent && !records[cur_idx].parent_uuid.is_empty() {
+                    match uuid_to_idx.get_view(records[cur_idx].parent_uuid) {
+                        .Some(pidx) => cur_idx = pidx.to_owned()
+                        .None => break
+                    }
+                } else {
+                    break
+                }
+            }
+            active_indices.reverse()
+        }
+    }
+    if active_indices.is_empty() {
+        for i in 0..raw_count {
+            active_indices.push(i)
+        }
+    }
+
+    let entries: Vec<TranscriptEntry> = Vec.with_capacity<TranscriptEntry>(active_indices.len())
+    let max_turn: u64 = 0
+    for j in 0..active_indices.len() {
+        let r_idx: u64 = active_indices[j]
+        let r: view RawRecord = records[r_idx]
+        if !r.ts.is_empty() {
+            if summary.started_at.is_empty() { summary.started_at = r.ts.clone() }
+            summary.updated_at = r.ts.clone()
+        }
+        if r.turn > max_turn { max_turn = r.turn }
+        summary.input_tokens = summary.input_tokens.saturating_add(r.in_tok)
+        summary.output_tokens = summary.output_tokens.saturating_add(r.out_tok)
+        summary.cached_tokens = summary.cached_tokens.saturating_add(r.cache_tok)
+        summary.added_lines = summary.added_lines.saturating_add(r.added_lines)
+        summary.removed_lines = summary.removed_lines.saturating_add(r.removed_lines)
+
+        if r.kind == "user_prompt" {
+            if summary.first_prompt.is_empty() && !r.text.is_empty() {
+                summary.first_prompt = collapse_preview(r.text, 96)
+            }
+            entries.push(TranscriptEntry {
+                kind: .UserPrompt,
+                turn: r.turn,
+                title: "You",
+                body: r.text.clone(),
+                meta: "Turn ${r.turn}",
+                ok: true,
+            })
+        } else if r.kind == "assistant_tool_calls" {
+            if !r.reasoning.is_empty() {
+                entries.push(TranscriptEntry {
+                    kind: .AssistantThinking,
+                    turn: r.turn,
+                    title: "Thinking",
+                    body: collapse_preview(r.reasoning, 180),
+                    meta: "${r.tool_batch_count} tool call(s)",
+                    ok: true,
+                })
+            }
+        } else if r.kind == "tool_call" {
+            summary.tool_calls += 1
+            let detail: str = if !r.tool_summary.is_empty() {
+                r.tool_summary.clone()
+            } else {
+                collapse_preview(r.text, 140)
+            }
+            let diff_meta: str = if r.added_lines > 0 || r.removed_lines > 0 {
+                "+${r.added_lines} -${r.removed_lines} · ${r.duration_ms}ms"
+            } else {
+                "${r.duration_ms}ms"
+            }
+            entries.push(TranscriptEntry {
+                kind: .ToolCall,
+                turn: r.turn,
+                title: if r.tool_name.is_empty() { "tool" } else { r.tool_name.clone() },
+                body: detail,
+                meta: diff_meta,
+                ok: r.tool_ok,
+            })
+        } else if r.kind == "assistant_turn" {
+            if !r.reasoning.is_empty() {
+                entries.push(TranscriptEntry {
+                    kind: .AssistantThinking,
+                    turn: r.turn,
+                    title: "Thinking",
+                    body: collapse_preview(r.reasoning, 180),
+                    meta: "Turn ${r.turn}",
+                    ok: true,
+                })
+            }
+            let tok_meta: str = if r.in_tok > 0 || r.out_tok > 0 {
+                "in ${r.in_tok} · out ${r.out_tok}"
+            } else {
+                "Turn ${r.turn}"
+            }
+            entries.push(TranscriptEntry {
+                kind: .AssistantTurn,
+                turn: r.turn,
+                title: "Assistant",
+                body: r.text.clone(),
+                meta: tok_meta,
+                ok: true,
+            })
+        } else if r.kind == "compaction" {
+            entries.push(TranscriptEntry {
+                kind: .Compaction,
+                turn: r.turn,
+                title: "Context compacted",
+                body: collapse_preview(r.text, 180),
+                meta: "Turn ${r.turn}",
+                ok: true,
+            })
+        } else if r.kind == "turn_error" {
+            entries.push(TranscriptEntry {
+                kind: .TurnError,
+                turn: r.turn,
+                title: "Turn error",
+                body: r.text.clone(),
+                meta: "Turn ${r.turn}",
+                ok: false,
+            })
+        }
+    }
+    summary.turns = max_turn
+    let active_len: u64 = active_indices.len()
+    LoadedSession {
+        summary: move summary,
+        entries: move entries,
+        raw_records: raw_count,
+        active_records: active_len,
+    }
+}
+
+pub fn load_session_file(path: str) -> LoadedSession needs { std.sys.Fs } fails { std.sys.IoError } {
+    let raw: Vec<u8> = std.sys.Fs.read(path)?
+    parse_session_bytes(path, raw.view_of())
+}
+
+pub fn is_session_jsonl_name(name: str) -> bool {
+    name.ends_with(".jsonl")
+        && name != "catalog.sqlite"
+        && !name.ends_with(".atif.jsonl")
+        && !name.ends_with(".atif-e.jsonl")
+}
+
+pub fn sessions_dir_for_home(home_dir: str) -> str {
+    let oa: str = std.path.join(home_dir, ".openagents")
+    let pc: str = std.path.join(oa, "psionic-code")
+    std.path.join(pc, "sessions")
+}
+
+pub fn list_sessions_in_dir(
+    sessions_dir: str,
+    cwd_filter: str,
+    limit: u64,
+) -> Vec<SessionSummary> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(sessions_dir)? {
+        return []
+    }
+    let listing: Vec<std.sys.DirEntry> = std.sys.Fs.list(sessions_dir)?
+    let names: Vec<str> = Vec.with_capacity<str>(listing.len())
+    for i in 0..listing.len() {
+        let nm: str = listing[i].name.clone()
+        if is_session_jsonl_name(nm) {
+            names.push(move nm)
+        }
+    }
+    names.sort()
+    names.reverse()
+
+    let out: Vec<SessionSummary> = Vec.new<SessionSummary>()
+    let k: u64 = 0
+    while k < names.len() && (limit == 0 || out.len() < limit) {
+        let full: str = std.path.join(sessions_dir, names[k])
+        let loaded_res: Result<LoadedSession, std.sys.IoError> = try { load_session_file(full)? }
+        if loaded_res is .Ok(loaded) {
+            if cwd_filter.is_empty() || loaded.summary.cwd == cwd_filter {
+                out.push(loaded.summary)
+            }
+        }
+        k += 1
+    }
+    out
+}
+
+pub fn resolve_session_path(
+    selector: str,
+    home_dir: str,
+    cwd_filter: str,
+) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !selector.is_empty() && selector != "latest" {
+        if std.sys.Fs.exists(selector)? {
+            return .Some(selector.clone())
+        }
+        let sdir: str = sessions_dir_for_home(home_dir)
+        let exact: str = std.path.join(sdir, "${selector}.jsonl")
+        if std.sys.Fs.exists(exact)? {
+            return .Some(exact)
+        }
+        let listing: Vec<std.sys.DirEntry> = if std.sys.Fs.exists(sdir)? { std.sys.Fs.list(sdir)? } else { [] }
+        for i in 0..listing.len() {
+            let nm: str = listing[i].name.clone()
+            if is_session_jsonl_name(nm) && nm.contains(selector) {
+                return .Some(std.path.join(sdir, nm))
+            }
+        }
+        return .None
+    }
+
+    let sdir: str = sessions_dir_for_home(home_dir)
+    let found: Vec<SessionSummary> = list_sessions_in_dir(sdir, cwd_filter, 1u64)?
+    if found.is_empty() && !cwd_filter.is_empty() {
+        let any_found: Vec<SessionSummary> = list_sessions_in_dir(sdir, "", 1u64)?
+        if !any_found.is_empty() {
+            return .Some(any_found[0].path.clone())
+        }
+        return .None
+    }
+    if found.is_empty() {
+        return .None
+    }
+    .Some(found[0].path.clone())
+}
+
+/// Builds a realistic Psionic Code v0.6.0 `.jsonl` session buffer (including a 12 KB
+/// `sentSystemPrompt` + 16 KB `sentInlineToolsJson` on `session_start` plus `uuid`/`parentUuid`
+/// DAG edges, tool calls with Myers diff metadata, and usage blocks) for deterministic benchmarks.
+pub fn generate_synthetic_session_jsonl_opts(turns: u64, heavy_prefix: bool, mut out: std.bytes.Bytes) {
+    out.clear()
+    out.push_str("{\"type\":\"session_start\",\"uuid\":\"u0\",\"parentUuid\":null,\"ts\":\"2026-12-22T20:00:00.000Z\",\"sessionId\":\"bench-session-001\",\"cwd\":\"/Users/dev/work/openagents\",\"provider\":\"openagents\",\"model\":\"google/gemini-4-neon\",\"sentSystemPrompt\":\"")
+    let prompt_reps: u64 = if heavy_prefix { 150u64 } else { 2u64 }
+    for _ in 0..prompt_reps {
+        out.push_str("You are Psionic Code, an autonomous terminal coding agent anchored on Effect v4 and Darklit v2. ")
+    }
+    out.push_str("\",\"sentInlineToolsJson\":\"[")
+    let tool_reps: u64 = if heavy_prefix { 120u64 } else { 2u64 }
+    for ti in 0..tool_reps {
+        if ti > 0 { out.push_byte(',') }
+        out.push_str("{\\\"name\\\":\\\"tool_")
+        out.push_u64(ti)
+        out.push_str("\\\",\\\"description\\\":\\\"Workspace tool schema padding for realistic prefix snapshot skips\\\"}")
+    }
+    out.push_str("]\"}\n")
+
+    let prev_id: u64 = 0
+    let next_id: u64 = 1
+    let t: u64 = 1
+    while t <= turns {
+        let u_prompt: u64 = next_id
+        next_id += 1
+        out.push_str("{\"type\":\"user_prompt\",\"uuid\":\"u")
+        out.push_u64(u_prompt)
+        out.push_str("\",\"parentUuid\":\"u")
+        out.push_u64(prev_id)
+        out.push_str("\",\"ts\":\"2026-12-22T20:01:00.000Z\",\"turn\":")
+        out.push_u64(t)
+        out.push_str(",\"prompt\":\"Audit turn ")
+        out.push_u64(t)
+        out.push_str(" in apps/psionic-code/src/tui/transcriptController.ts and tighten virtualized scrollback latency.\"}\n")
+
+        let u_tc_req: u64 = next_id
+        next_id += 1
+        out.push_str("{\"type\":\"assistant_tool_calls\",\"uuid\":\"u")
+        out.push_u64(u_tc_req)
+        out.push_str("\",\"parentUuid\":\"u")
+        out.push_u64(u_prompt)
+        out.push_str("\",\"ts\":\"2026-12-22T20:01:01.000Z\",\"turn\":")
+        out.push_u64(t)
+        out.push_str(",\"reasoning\":\"Checking Fenwick tree height updates and tail-follow state in transcriptController.ts.\",\"toolCalls\":[{\"id\":\"call_")
+        out.push_u64(t)
+        out.push_str("\",\"name\":\"edit\",\"arguments\":\"{\\\"filePath\\\":\\\"src/tui/transcriptController.ts\\\"}\"}]}\n")
+
+        let u_tc_res: u64 = next_id
+        next_id += 1
+        out.push_str("{\"type\":\"tool_call\",\"uuid\":\"u")
+        out.push_u64(u_tc_res)
+        out.push_str("\",\"parentUuid\":\"u")
+        out.push_u64(u_tc_req)
+        out.push_str("\",\"ts\":\"2026-12-22T20:01:02.000Z\",\"turn\":")
+        out.push_u64(t)
+        out.push_str(",\"id\":\"call_")
+        out.push_u64(t)
+        out.push_str("\",\"name\":\"edit\",\"summary\":\"Edited src/tui/transcriptController.ts\",\"ok\":true,\"durationMs\":4,\"diff\":{\"filePath\":\"src/tui/transcriptController.ts\",\"toolName\":\"edit\",\"addedLines\":6,\"removedLines\":2,\"summary\":\"Added 6 lines, removed 2 lines\",\"hunks\":[]}}\n")
+
+        let u_asst: u64 = next_id
+        next_id += 1
+        out.push_str("{\"type\":\"assistant_turn\",\"uuid\":\"u")
+        out.push_u64(u_asst)
+        out.push_str("\",\"parentUuid\":\"u")
+        out.push_u64(u_tc_res)
+        out.push_str("\",\"ts\":\"2026-12-22T20:01:03.000Z\",\"turn\":")
+        out.push_u64(t)
+        out.push_str(",\"text\":\"Updated `transcriptController.ts` on turn ")
+        out.push_u64(t)
+        out.push_str(" so `is_following_tail()` stays decoupled from viewport geometry during streaming deltas.\",\"usage\":{\"inputTokens\":4200,\"outputTokens\":185,\"cachedInputTokens\":3950}}\n")
+
+        prev_id = u_asst
+        t += 1
+    }
+}
+
+pub fn generate_synthetic_session_jsonl(turns: u64, mut out: std.bytes.Bytes) {
+    generate_synthetic_session_jsonl_opts(turns, true, mut out)
+}

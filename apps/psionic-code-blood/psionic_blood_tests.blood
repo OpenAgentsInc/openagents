@@ -1,0 +1,102 @@
+/// Unit, service-injected (`std.sys.MemFs`), `pkg/tui` frame-audit, `@budget`, and `std.Tape`
+/// property tests for `psionic_code_blood`.
+namespace psionic_code_blood
+
+test "session_dag_reconstructs_active_rewind_branch_over_memfs" {
+    provide { std.sys.MemFs } {
+        let sdir: str = sessions_dir_for_home("/memhome")
+        std.sys.Fs.make_dir_all(sdir)?
+        let spath: str = std.path.join(sdir, "sess-rewind.jsonl")
+        let jsonl: str = "{\"type\":\"session_start\",\"uuid\":\"u0\",\"parentUuid\":null,\"ts\":\"2026-12-22T10:00:00Z\",\"sessionId\":\"sess-rewind\",\"cwd\":\"/repo\",\"provider\":\"local\",\"model\":\"local/pq4a\"}\n{\"type\":\"user_prompt\",\"uuid\":\"u1\",\"parentUuid\":\"u0\",\"ts\":\"2026-12-22T10:00:01Z\",\"turn\":1,\"prompt\":\"First question\"}\n{\"type\":\"assistant_turn\",\"uuid\":\"u2\",\"parentUuid\":\"u1\",\"ts\":\"2026-12-22T10:00:02Z\",\"turn\":1,\"text\":\"abandoned branch answer\",\"usage\":{\"inputTokens\":100,\"outputTokens\":50}}\n{\"type\":\"assistant_turn\",\"uuid\":\"u3\",\"parentUuid\":\"u1\",\"ts\":\"2026-12-22T10:00:05Z\",\"turn\":1,\"text\":\"active rewound answer\",\"usage\":{\"inputTokens\":120,\"outputTokens\":40,\"cachedInputTokens\":80}}\n"
+        std.sys.write_text(spath, jsonl)?
+
+        let resolved: str = resolve_session_path("latest", "/memhome", "/repo")? ?? ""
+        assert resolved == spath
+
+        let loaded: LoadedSession = load_session_file(resolved)?
+        assert loaded.summary.session_id == "sess-rewind"
+        assert loaded.summary.turns == 1u64
+        // Active DAG branch u0 -> u1 -> u3 skips abandoned sibling u2!
+        assert loaded.raw_records == 4u64
+        assert loaded.active_records == 3u64
+        assert loaded.entries.len() == 2u64
+        assert loaded.entries[0].body == "First question"
+        assert loaded.entries[1].body == "active rewound answer"
+        assert loaded.summary.input_tokens == 120u64
+        assert loaded.summary.output_tokens == 40u64
+        assert loaded.summary.cached_tokens == 80u64
+    }
+}
+
+test "atif_v2_and_markdown_exports_preserve_escaped_payloads" {
+    let raw: str = "{\"type\":\"session_start\",\"uuid\":\"u0\",\"parentUuid\":null,\"sessionId\":\"s-esc\",\"cwd\":\"/work\",\"provider\":\"openagents\",\"model\":\"google/gemini-4-neon\"}\n{\"type\":\"user_prompt\",\"uuid\":\"u1\",\"parentUuid\":\"u0\",\"turn\":1,\"prompt\":\"Quote \\\"hello\\\" and newline\\nhere\"}\n{\"type\":\"tool_call\",\"uuid\":\"u2\",\"parentUuid\":\"u1\",\"turn\":1,\"id\":\"c1\",\"name\":\"edit\",\"summary\":\"Patched foo.ts\",\"ok\":true,\"durationMs\":7,\"diff\":{\"addedLines\":3,\"removedLines\":1}}\n{\"type\":\"assistant_turn\",\"uuid\":\"u3\",\"parentUuid\":\"u2\",\"turn\":1,\"text\":\"Done.\",\"usage\":{\"inputTokens\":500,\"outputTokens\":25}}\n"
+    let raw_bytes: Vec<u8> = std.bytes.of_str(raw)
+    let loaded: LoadedSession = parse_session_bytes("s-esc.jsonl", raw_bytes.view_of())
+    assert loaded.summary.tool_calls == 1u64
+    assert loaded.summary.added_lines == 3u64
+    assert loaded.summary.removed_lines == 1u64
+
+    let atif_buf: std.bytes.Bytes = std.bytes.Bytes.new()
+    export_session_atif_v2(loaded, mut atif_buf)
+    let atif_text: str = atif_buf.to_str()?
+    assert atif_text.contains("\"schema_version\":\"ATIF-v2.0\"")
+    assert atif_text.contains("\"com.openagents.psionic-code\"")
+    assert atif_text.contains("Quote \\\"hello\\\"")
+
+    let md_buf: std.bytes.Bytes = std.bytes.Bytes.new()
+    export_session_markdown(loaded, mut md_buf)
+    let md_text: str = md_buf.to_str()?
+    assert md_text.contains("# Psionic Code Session — s-esc")
+    assert md_text.contains("Patched foo.ts")
+}
+
+test "darklit_v2_tui_frame_passes_layout_and_overlap_audits_and_sanitizes_ansi" {
+    let malicious: str = "{\"type\":\"session_start\",\"uuid\":\"u0\",\"parentUuid\":null,\"sessionId\":\"s-tui\",\"cwd\":\"/work/oa\",\"provider\":\"local\",\"model\":\"local/pq4a\"}\n{\"type\":\"user_prompt\",\"uuid\":\"u1\",\"parentUuid\":\"u0\",\"turn\":1,\"prompt\":\"Check escape safety\"}\n{\"type\":\"assistant_turn\",\"uuid\":\"u2\",\"parentUuid\":\"u1\",\"turn\":1,\"text\":\"Untrusted payload: \\u001b]52;c;cGF3bmVk\\u0007 and \\u001b[31mred\\u001b[0m\"}\n"
+    let bytes: Vec<u8> = std.bytes.of_str(malicious)
+    let loaded: LoadedSession = parse_session_bytes("s-tui.jsonl", bytes.view_of())
+
+    let frame: RenderedFrame = render_session_frame(loaded, 100u16, 28u16, RenderOptions { plain_text: false, run_audits: true })
+    assert frame.ansi_bytes > 0u64
+    assert frame.following_tail
+    assert frame.layout_issues == 0u64
+    assert frame.audit_issues == 0u64
+    // OSC 52 clipboard injection payload must never pass through raw into the terminal stream.
+    assert !frame.output.contains("\u{1b}]52;")
+
+    let plain: RenderedFrame = render_session_frame(loaded, 100u16, 28u16, RenderOptions { plain_text: true, run_audits: false })
+    assert plain.output.contains("Psionic Code")
+    assert plain.output.contains("$0.00 local")
+    assert plain.output.contains("Ready")
+    assert !plain.output.contains("■")
+}
+
+test "fuzzy_file_picker_ranks_target_controller_first" {
+    let paths: Vec<str> = generate_synthetic_repo_paths(256u64)
+    let hits: Vec<FileHit> = rank_workspace_files("tui/transcriptController_0.ts", paths.view_of(), 5u64)
+    assert !hits.is_empty()
+    assert hits[0].path == "apps/psionic-code/src/tui/transcriptController_0.ts"
+}
+
+@budget(max_heap_allocs: 0)
+priv fn check_fast_line_counter_zero_alloc(raw: [u8]) -> u64 {
+    count_jsonl_lines_fast(raw)
+}
+
+test "fast_line_counter_runs_with_zero_heap_allocations" {
+    assert check_fast_line_counter_zero_alloc(b"a\nb\nc\n") == 3u64
+    assert check_fast_line_counter_zero_alloc(b"single") == 1u64
+    assert check_fast_line_counter_zero_alloc(b"") == 0u64
+}
+
+test "property_synthetic_sessions_roundtrip_turn_and_tool_counts" (seed: u64, mut random: std.Tape) {
+    let _ = seed
+    let turns: u64 = random.pick(6u64) + 1u64
+    let buf: std.bytes.Bytes = std.bytes.Bytes.new()
+    generate_synthetic_session_jsonl_opts(turns, false, mut buf)
+    let loaded: LoadedSession = parse_session_bytes("prop.jsonl", buf.view_of())
+    assert loaded.summary.turns == turns
+    assert loaded.summary.tool_calls == turns
+    assert loaded.summary.added_lines == turns * 6u64
+    assert loaded.summary.removed_lines == turns * 2u64
+    assert loaded.entries.len() == turns * 4u64
+}

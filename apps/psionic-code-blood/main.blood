@@ -1,0 +1,500 @@
+/// `psi-blood`: Experimental Blood client, session DAG viewer, Darklit v2 `pkg/tui` frame
+/// renderer, `ATIF-v2.0` trajectory exporter, and benchmark harness for Psionic Code.
+namespace psionic_code_blood
+
+pub const PSI_BLOOD_VERSION: str = "0.1.0-exp.1"
+
+priv fn usage_text() -> str {
+    "Psionic Code (Blood Experimental Client) ${PSI_BLOOD_VERSION}\n\nUSAGE\n  psi-blood <subcommand> [flags]\n\nSUBCOMMANDS\n  sessions [flags]              List saved Psionic Code .jsonl sessions\n  open [session] [flags]        Open a saved session and render its initial Darklit v2 TUI frame\n  export [session] [flags]      Export a saved session to ATIF-v2.0 (.atif.jsonl) or Markdown (.md)\n  fuzzy <query> [file] [flags]  Rank workspace @file candidates with pkg/fuzzy\n  bench [flags]                 Run deterministic session-open, TUI-render, ATIF & fuzzy benchmarks\n\nCOMMON FLAGS\n  --home <dir>                  Override HOME directory (reads <home>/.openagents/psionic-code/sessions)\n  --cwd <dir>                   Filter sessions by workspace cwd\n  --cols <n> / --rows <n>       Terminal viewport dimensions for `open` (default: 120x36)\n  --plain / --ansi / --json     Output mode for `open`, `sessions`, `export`, `fuzzy`, and `bench`\n  -f, --format <atif|md>        Export format for `export` (default: atif)\n  -o, --output <path>           Output file path for `export` (default: stdout)\n  --turns <n> / --iters <k>     Synthetic turn count & iteration count for `bench`\n  -h, --help                    Show help information\n  -V, -v, --version             Show version information\n"
+}
+
+priv fn home_from_env() -> str needs { std.sys.Env } {
+    std.sys.Env.var("HOME") ?? "."
+}
+
+priv fn parse_flag_u64(val: str, fallback: u64) -> u64 {
+    try { std.num.parse_u64(val)? } catch {
+        std.Malformed { .. } => fallback,
+        std.Overflow { .. } => fallback,
+    }
+}
+
+priv fn push_json_escaped(mut out: std.bytes.Bytes, s: str) {
+    out.push_byte('"')
+    std.json.push_str_with(mut out, s, std.json.PutStrOptions {})
+    out.push_byte('"')
+}
+
+priv fn median_ns(move samples: Vec<u64>) -> u64 {
+    if samples.is_empty() { return 0u64 }
+    samples.sort()
+    samples[samples.len() / 2u64]
+}
+
+priv fn p95_ns(move samples: Vec<u64>) -> u64 {
+    if samples.is_empty() { return 0u64 }
+    samples.sort()
+    let idx: u64 = (samples.len() * 95u64) / 100u64
+    let clamped: u64 = if idx >= samples.len() { samples.len() - 1u64 } else { idx }
+    samples[clamped]
+}
+
+priv fn run_sessions_cmd(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let home_dir: str = home_from_env()
+    let cwd_filter: str = ""
+    let limit: u64 = 20u64
+    let as_json: bool = false
+
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i]
+        if a == "--home" && i + 1 < args.len() {
+            home_dir = args[i + 1].clone()
+            i += 2
+            continue
+        }
+        if a == "--cwd" && i + 1 < args.len() {
+            cwd_filter = args[i + 1].clone()
+            i += 2
+            continue
+        }
+        if a == "--limit" && i + 1 < args.len() {
+            limit = parse_flag_u64(args[i + 1], 20u64)
+            i += 2
+            continue
+        }
+        if a == "--json" {
+            as_json = true
+        }
+        i += 1
+    }
+
+    let sdir: str = sessions_dir_for_home(home_dir)
+    let list: Vec<SessionSummary> = list_sessions_in_dir(sdir, cwd_filter, limit)?
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(4096)
+    if as_json {
+        out.push_byte('[')
+        for k in 0..list.len() {
+            if k > 0 { out.push_byte(',') }
+            let s: view SessionSummary = list[k]
+            out.push_str("{\"sessionId\":")
+            push_json_escaped(mut out, s.session_id)
+            out.push_str(",\"model\":")
+            push_json_escaped(mut out, s.model)
+            out.push_str(",\"turns\":")
+            out.push_u64(s.turns)
+            out.push_str(",\"toolCalls\":")
+            out.push_u64(s.tool_calls)
+            out.push_str(",\"inputTokens\":")
+            out.push_u64(s.input_tokens)
+            out.push_str(",\"outputTokens\":")
+            out.push_u64(s.output_tokens)
+            out.push_str(",\"firstPrompt\":")
+            push_json_escaped(mut out, s.first_prompt)
+            out.push_byte('}')
+        }
+        out.push_str("]\n")
+    } else {
+        for k in 0..list.len() {
+            let s: view SessionSummary = list[k]
+            out.push_str("○ ")
+            out.push_str(s.session_id)
+            out.push_str(" · ")
+            out.push_str(s.model)
+            out.push_str(" · ")
+            out.push_u64(s.turns)
+            out.push_str(" turns · ")
+            out.push_str(s.first_prompt)
+            out.push_byte('\n')
+        }
+    }
+    std.sys.Stdio.write_out(out.view_of())?
+    0u8
+}
+
+priv fn run_open_cmd(args: [str]) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let t0: std.time.Timer = std.time.Timer.start()
+    let home_dir: str = home_from_env()
+    let cwd_filter: str = ""
+    let selector: str = "latest"
+    let cols: u16 = 120u16
+    let rows: u16 = 36u16
+    let plain: bool = false
+    let as_json: bool = false
+
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i]
+        if a == "--home" && i + 1 < args.len() {
+            home_dir = args[i + 1].clone()
+            i += 2
+            continue
+        }
+        if a == "--cwd" && i + 1 < args.len() {
+            cwd_filter = args[i + 1].clone()
+            i += 2
+            continue
+        }
+        if a == "--cols" && i + 1 < args.len() {
+            cols = parse_flag_u64(args[i + 1], 120u64).to_u16()
+            i += 2
+            continue
+        }
+        if a == "--rows" && i + 1 < args.len() {
+            rows = parse_flag_u64(args[i + 1], 36u64).to_u16()
+            i += 2
+            continue
+        }
+        if a == "--plain" {
+            plain = true
+            i += 1
+            continue
+        }
+        if a == "--ansi" {
+            plain = false
+            i += 1
+            continue
+        }
+        if a == "--json" {
+            as_json = true
+            i += 1
+            continue
+        }
+        if a.len() > 0 && a.byte(0) != '-' {
+            selector = a.clone()
+        }
+        i += 1
+    }
+
+    let .Some(path) = resolve_session_path(selector, home_dir, cwd_filter)? else {
+        std.sys.Stdio.eprintln("psi-blood: no saved session matched '${selector}'")
+        return 1u8
+    }
+
+    let t_parse0: std.time.Timer = std.time.Timer.start()
+    let loaded: LoadedSession = load_session_file(path)?
+    let parse_ns: u64 = t_parse0.elapsed_ns()
+
+    let t_render0: std.time.Timer = std.time.Timer.start()
+    let frame: RenderedFrame = render_session_frame(loaded, cols, rows, RenderOptions { plain_text: plain, run_audits: false })
+    let render_ns: u64 = t_render0.elapsed_ns()
+    let total_ns: u64 = t0.elapsed_ns()
+
+    if as_json {
+        let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(512)
+        out.push_str("{\"sessionId\":")
+        push_json_escaped(mut out, loaded.summary.session_id)
+        out.push_str(",\"turns\":")
+        out.push_u64(loaded.summary.turns)
+        out.push_str(",\"entries\":")
+        out.push_u64(loaded.entries.len())
+        out.push_str(",\"byteLen\":")
+        out.push_u64(loaded.summary.byte_len)
+        out.push_str(",\"ansiBytes\":")
+        out.push_u64(frame.ansi_bytes)
+        out.push_str(",\"visibleItems\":")
+        out.push_u64(frame.visible_items)
+        out.push_str(",\"parseNs\":")
+        out.push_u64(parse_ns)
+        out.push_str(",\"renderNs\":")
+        out.push_u64(render_ns)
+        out.push_str(",\"totalOpenNs\":")
+        out.push_u64(total_ns)
+        out.push_str("}\n")
+        std.sys.Stdio.write_out(out.view_of())?
+    } else {
+        std.sys.Stdio.write_out(frame.output)?
+        if plain {
+            std.sys.Stdio.write_out("\n")?
+        }
+    }
+    0u8
+}
+
+priv fn run_export_cmd(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let home_dir: str = home_from_env()
+    let cwd_filter: str = ""
+    let selector: str = "latest"
+    let fmt: str = "atif"
+    let out_path: str = ""
+    let as_json: bool = false
+
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i]
+        if a == "--home" && i + 1 < args.len() {
+            home_dir = args[i + 1].clone()
+            i += 2
+            continue
+        }
+        if a == "--cwd" && i + 1 < args.len() {
+            cwd_filter = args[i + 1].clone()
+            i += 2
+            continue
+        }
+        if (a == "-f" || a == "--format") && i + 1 < args.len() {
+            fmt = args[i + 1].clone()
+            i += 2
+            continue
+        }
+        if (a == "-o" || a == "--output") && i + 1 < args.len() {
+            out_path = args[i + 1].clone()
+            i += 2
+            continue
+        }
+        if a == "--force" {
+            i += 1
+            continue
+        }
+        if a == "--json" {
+            as_json = true
+            i += 1
+            continue
+        }
+        if a.len() > 0 && a.byte(0) != '-' {
+            selector = a.clone()
+        }
+        i += 1
+    }
+
+    let .Some(path) = resolve_session_path(selector, home_dir, cwd_filter)? else {
+        std.sys.Stdio.eprintln("psi-blood: no saved session matched '${selector}'")
+        return 1u8
+    }
+
+    let loaded: LoadedSession = load_session_file(path)?
+    let buf: std.bytes.Bytes = std.bytes.Bytes.with_capacity(loaded.summary.byte_len / 2u64 + 1024u64)
+    if fmt == "md" || fmt == "markdown" {
+        export_session_markdown(loaded, mut buf)
+    } else {
+        export_session_atif_v2(loaded, mut buf)
+    }
+
+    if !out_path.is_empty() {
+        let written_bytes: u64 = buf.len()
+        std.sys.Fs.write(out_path, std.bytes.Bytes.into_vec(move buf))?
+        if as_json {
+            let receipt: std.bytes.Bytes = std.bytes.Bytes.with_capacity(256)
+            receipt.push_str("{\"sessionId\":")
+            push_json_escaped(mut receipt, loaded.summary.session_id)
+            receipt.push_str(",\"outputPath\":")
+            push_json_escaped(mut receipt, out_path)
+            receipt.push_str(",\"bytesWritten\":")
+            receipt.push_u64(written_bytes)
+            receipt.push_str("}\n")
+            std.sys.Stdio.write_out(receipt.view_of())?
+        } else {
+            std.sys.Stdio.write_out("Exported ${loaded.summary.session_id} (${written_bytes} bytes) -> ${out_path}\n")?
+        }
+    } else {
+        std.sys.Stdio.write_out(buf.view_of())?
+    }
+    0u8
+}
+
+priv fn run_fuzzy_cmd(args: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    if args.is_empty() {
+        std.sys.Stdio.eprintln("psi-blood fuzzy requires <QUERY> [FILE]")
+        return 2u8
+    }
+    let query: str = args[0].clone()
+    let file_path: str = ""
+    let limit: u64 = 15u64
+    let i: u64 = 1
+    while i < args.len() {
+        let a: str = args[i]
+        if a == "--limit" && i + 1 < args.len() {
+            limit = parse_flag_u64(args[i + 1], 15u64)
+            i += 2
+            continue
+        }
+        if a.len() > 0 && a.byte(0) != '-' && file_path.is_empty() {
+            file_path = a.clone()
+        }
+        i += 1
+    }
+
+    let candidates: Vec<str> = if !file_path.is_empty() {
+        let raw_bytes: Vec<u8> = std.sys.Fs.read(file_path)?
+        let text: str = std.text.from_utf8_lossy(raw_bytes.view_of())
+        text.lines()
+    } else {
+        generate_synthetic_repo_paths(10_000u64)
+    }
+
+    let hits: Vec<FileHit> = rank_workspace_files(query, candidates.view_of(), limit)
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(1024)
+    for k in 0..hits.len() {
+        out.push_i64(hits[k].score)
+        out.push_byte('\t')
+        out.push_str(hits[k].path)
+        out.push_byte('\n')
+    }
+    std.sys.Stdio.write_out(out.view_of())?
+    0u8
+}
+
+priv fn run_bench_cmd(args: [str]) -> u8 needs { std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError } {
+    let turns: u64 = 500u64
+    let iters: u64 = 25u64
+    let path_count: u64 = 10_000u64
+    let as_json: bool = false
+
+    let i: u64 = 0
+    while i < args.len() {
+        let a: str = args[i]
+        if a == "--turns" && i + 1 < args.len() {
+            turns = parse_flag_u64(args[i + 1], 500u64)
+            i += 2
+            continue
+        }
+        if a == "--iters" && i + 1 < args.len() {
+            iters = parse_flag_u64(args[i + 1], 25u64)
+            i += 2
+            continue
+        }
+        if a == "--paths" && i + 1 < args.len() {
+            path_count = parse_flag_u64(args[i + 1], 10_000u64)
+            i += 2
+            continue
+        }
+        if a == "--json" {
+            as_json = true
+        }
+        i += 1
+    }
+
+    let raw_jsonl: std.bytes.Bytes = std.bytes.Bytes.with_capacity(turns * 1200u64 + 32_768u64)
+    generate_synthetic_session_jsonl(turns, mut raw_jsonl)
+    let jsonl_bytes: u64 = raw_jsonl.len()
+
+    let open_samples: Vec<u64> = Vec.with_capacity<u64>(iters)
+    let parse_samples: Vec<u64> = Vec.with_capacity<u64>(iters)
+    let render_samples: Vec<u64> = Vec.with_capacity<u64>(iters)
+    let atif_samples: Vec<u64> = Vec.with_capacity<u64>(iters)
+    let atif_buf: std.bytes.Bytes = std.bytes.Bytes.with_capacity(jsonl_bytes)
+    let last_ansi_bytes: u64 = 0
+
+    for _ in 0..iters {
+        let t_p: std.time.Timer = std.time.Timer.start()
+        let loaded: LoadedSession = parse_session_bytes("bench-session-001.jsonl", raw_jsonl.view_of())
+        let p_ns: u64 = t_p.elapsed_ns()
+
+        let t_r: std.time.Timer = std.time.Timer.start()
+        let frame: RenderedFrame = render_session_frame(loaded, 120u16, 36u16, RenderOptions {})
+        let r_ns: u64 = t_r.elapsed_ns()
+        last_ansi_bytes = frame.ansi_bytes
+
+        let t_a: std.time.Timer = std.time.Timer.start()
+        export_session_atif_v2(loaded, mut atif_buf)
+        let a_ns: u64 = t_a.elapsed_ns()
+
+        parse_samples.push(p_ns)
+        render_samples.push(r_ns)
+        open_samples.push(p_ns + r_ns)
+        atif_samples.push(a_ns)
+    }
+
+    let repo_paths: Vec<str> = generate_synthetic_repo_paths(path_count)
+    let fuzzy_samples: Vec<u64> = Vec.with_capacity<u64>(iters)
+    for _ in 0..iters {
+        let t_f: std.time.Timer = std.time.Timer.start()
+        let hits: Vec<FileHit> = rank_workspace_files("tui/transcriptCtrl", repo_paths.view_of(), 20u64)
+        let f_ns: u64 = t_f.elapsed_ns()
+        if hits.is_empty() { return 1u8 }
+        fuzzy_samples.push(f_ns)
+    }
+
+    let parse_med: u64 = median_ns(move parse_samples)
+    let render_med: u64 = median_ns(move render_samples)
+    let open_p95: u64 = p95_ns(open_samples.clone())
+    let open_med: u64 = median_ns(move open_samples)
+    let atif_med: u64 = median_ns(move atif_samples)
+    let fuzzy_med: u64 = median_ns(move fuzzy_samples)
+
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(512)
+    if as_json {
+        out.push_str("{\"turns\":")
+        out.push_u64(turns)
+        out.push_str(",\"iters\":")
+        out.push_u64(iters)
+        out.push_str(",\"jsonlBytes\":")
+        out.push_u64(jsonl_bytes)
+        out.push_str(",\"atifBytes\":")
+        out.push_u64(atif_buf.len())
+        out.push_str(",\"ansiFrameBytes\":")
+        out.push_u64(last_ansi_bytes)
+        out.push_str(",\"parseMedianNs\":")
+        out.push_u64(parse_med)
+        out.push_str(",\"renderMedianNs\":")
+        out.push_u64(render_med)
+        out.push_str(",\"sessionOpenMedianNs\":")
+        out.push_u64(open_med)
+        out.push_str(",\"sessionOpenP95Ns\":")
+        out.push_u64(open_p95)
+        out.push_str(",\"atifExportMedianNs\":")
+        out.push_u64(atif_med)
+        out.push_str(",\"fuzzy10kMedianNs\":")
+        out.push_u64(fuzzy_med)
+        out.push_str("}\n")
+    } else {
+        out.push_str("psi-blood bench (")
+        out.push_u64(turns)
+        out.push_str(" turns, ")
+        out.push_u64(jsonl_bytes)
+        out.push_str(" B JSONL, ")
+        out.push_u64(iters)
+        out.push_str(" iters)\n  parse+DAG median:   ")
+        out.push_u64(parse_med / 1_000u64)
+        out.push_str(" us\n  TUI frame median:   ")
+        out.push_u64(render_med / 1_000u64)
+        out.push_str(" us\n  session open med:   ")
+        out.push_u64(open_med / 1_000u64)
+        out.push_str(" us (p95: ")
+        out.push_u64(open_p95 / 1_000u64)
+        out.push_str(" us)\n  ATIF-v2.0 export:   ")
+        out.push_u64(atif_med / 1_000u64)
+        out.push_str(" us\n  fuzzy @file (")
+        out.push_u64(path_count)
+        out.push_str("): ")
+        out.push_u64(fuzzy_med / 1_000u64)
+        out.push_str(" us\n")
+    }
+    std.sys.Stdio.write_out(out.view_of())?
+    0u8
+}
+
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let argv: Vec<str> = std.os.args()
+    if argv.is_empty() {
+        std.sys.Stdio.write_out(usage_text())?
+        return 0u8
+    }
+    let first: str = argv[0].clone()
+    if first == "--version" || first == "-V" || first == "-v" || first == "version" {
+        std.sys.Stdio.write_out("${PSI_BLOOD_VERSION} (Psionic Code Blood Experimental)\n")?
+        return 0u8
+    }
+    if first == "--help" || first == "-h" || first == "help" {
+        std.sys.Stdio.write_out(usage_text())?
+        return 0u8
+    }
+    let rest: [str] = argv.view_of()[1..argv.len()]
+    if first == "sessions" || first == "ps" {
+        return run_sessions_cmd(rest)?
+    }
+    if first == "open" || first == "resume" {
+        return run_open_cmd(rest)?
+    }
+    if first == "export" {
+        return run_export_cmd(rest)?
+    }
+    if first == "fuzzy" {
+        return run_fuzzy_cmd(rest)?
+    }
+    if first == "bench" {
+        return run_bench_cmd(rest)?
+    }
+    std.sys.Stdio.eprintln("psi-blood: unknown subcommand '${first}' (run --help)")
+    2u8
+}

@@ -1,0 +1,185 @@
+/// Darklit v2 (`#000000` ground) retained-frame `pkg/tui` session renderer over Fenwick `tui.VList`.
+/// Enforces zero ALL-CAPS chrome headers/badges, zero `■` bullets, USD `$` display, and
+/// zero-allocation `v.text_untrusted` terminal escape neutralization.
+namespace psionic_code_blood
+
+pub struct RenderedFrame {
+    pub ansi_bytes: u64,
+    pub visible_items: u64,
+    pub total_vlist_rows: i64,
+    pub following_tail: bool,
+    pub layout_issues: u64,
+    pub audit_issues: u64,
+    pub output: str,
+}
+
+priv fn estimate_entry_rows(e: view TranscriptEntry, inner_cols: u16) -> i64 {
+    let cols_u64: u64 = if inner_cols > 8u16 { (inner_cols - 4u16).to_u64() } else { 8u64 }
+    let body_lines: u64 = if e.body.is_empty() {
+        1u64
+    } else {
+        (e.body.len() + cols_u64 - 1u64) / cols_u64
+    }
+    let clamped: u64 = if body_lines > 6u64 { 6u64 } else if body_lines == 0u64 { 1u64 } else { body_lines }
+    // 1 header row + body rows + 1 spacing row
+    (clamped + 2u64).to_i64()
+}
+
+pub fn build_session_vlist(session: LoadedSession, cols: u16, viewport_h: i64) -> tui.VList {
+    let cap: u64 = if session.entries.len() > 16u64 { session.entries.len() } else { 16u64 }
+    let vlist: tui.VList = tui.VList.new(cap)
+    for i in 0..session.entries.len() {
+        let h: i64 = estimate_entry_rows(session.entries[i], cols)
+        let _ = vlist.push(h)
+    }
+    vlist.set_follow_tail(true, viewport_h)
+    vlist
+}
+
+pub fn draw_session_screen(
+    mut v: tui.View<u32>,
+    session: LoadedSession,
+    vr: tui.VisibleRange,
+    following_tail: bool,
+) {
+    let ground: tui.Color = tui.Color.rgb(0, 0, 0)
+    let surface: tui.Color = tui.Color.rgb(12, 13, 16)
+    let border: tui.Color = tui.Color.rgb(34, 37, 44)
+    let ink_primary: tui.Color = tui.Color.rgb(242, 244, 248)
+    let ink_muted: tui.Color = tui.Color.rgb(138, 143, 152)
+    let ink_accent: tui.Color = tui.Color.rgb(94, 158, 255)
+    let ink_green: tui.Color = tui.Color.rgb(52, 211, 153)
+    let ink_amber: tui.Color = tui.Color.rgb(245, 166, 35)
+    let ink_red: tui.Color = tui.Color.rgb(248, 113, 113)
+
+    let cost_label: str = if session.summary.provider == "local" {
+        "$0.00 local"
+    } else {
+        let est_cents: u64 = (session.summary.input_tokens + session.summary.output_tokens * 4u64) / 25_000u64
+        let dollars: u64 = est_cents / 100u64
+        let rem_c: u64 = est_cents % 100u64
+        let pad: str = if rem_c < 10u64 { "0" } else { "" }
+        "$$${dollars}.${pad}${rem_c}"
+    }
+    let header_right: str = "${session.summary.model} · ${session.summary.turns} turns · ${cost_label}"
+    let scroll_state: str = if following_tail { "Live tail" } else { "Paused" }
+    let footer_right: str = "+${session.summary.added_lines} -${session.summary.removed_lines} · ${scroll_state}"
+
+    v.col_keyed("root", width: .Fill, height: .Fill, background: ground) { v =>
+        // Header bar (Darklit v2: sentence/title case only, zero ALL-CAPS badges, zero `■` glyphs)
+        v.row_keyed("header", width: .Fill, height: .fixed(1), background: surface, padding: .x(1), gap: 1) { v =>
+            v.text("○ Psionic Code", foreground: ink_accent, bold: true)
+            v.text_untrusted(session.summary.session_id, foreground: ink_muted)
+            v.spacer(.Fill, .fixed(1))
+            v.text_untrusted(header_right, foreground: ink_muted)
+        }
+
+        // Fenwick-virtualized transcript viewport (`vr.first..vr.end`)
+        v.scroll("transcript", width: .Fill, height: .Fill, background: ground, padding: .x(1), focusable: true) { v =>
+            if session.entries.is_empty() {
+                v.text("No turns recorded yet. Type a prompt below to begin.", foreground: ink_muted)
+            } else {
+                let idx: u64 = vr.first
+                while idx < vr.end && idx < session.entries.len() {
+                    let e: view TranscriptEntry = session.entries[idx]
+                    let glyph_fg: tui.Color = match e.kind {
+                        .UserPrompt => ink_accent
+                        .AssistantThinking => ink_muted
+                        .ToolCall => if e.ok { ink_green } else { ink_red }
+                        .AssistantTurn => ink_primary
+                        .Compaction => ink_amber
+                        .TurnError => ink_red
+                    }
+                    let glyph: str = match e.kind {
+                        .UserPrompt => "● "
+                        .AssistantThinking => "◌ "
+                        .ToolCall => if e.ok { "○ " } else { "✕ " }
+                        .AssistantTurn => "◆ "
+                        .Compaction => "◇ "
+                        .TurnError => "! "
+                    }
+                    v.indexed(idx) { v =>
+                        v.col(width: .Fill, gap: 0) { v =>
+                            v.row(width: .Fill, height: .fixed(1), gap: 1) { v =>
+                                v.text_with_suffix(glyph, e.title, foreground: glyph_fg, bold: true)
+                                v.text_untrusted(e.meta, foreground: ink_muted)
+                            }
+                            v.text_untrusted(e.body, width: .Fill, foreground: if e.kind is .AssistantThinking { ink_muted } else { ink_primary })
+                        }
+                    }
+                    idx += 1
+                }
+            }
+        }
+
+        // Composer frame
+        v.row_keyed(
+            "composer",
+            width: .Fill,
+            height: .fixed(3),
+            background: surface,
+            border: .Rounded,
+            border_color: border,
+            padding: .x(1),
+            gap: 1,
+        ) { v =>
+            v.text("› Ask anything...", foreground: ink_muted)
+            v.spacer(.Fill, .fixed(1))
+            v.text("/ commands · @ files", foreground: ink_muted)
+        }
+
+        // Bottom status bar
+        v.row_keyed("status", width: .Fill, height: .fixed(1), background: ground, padding: .x(1), gap: 1) { v =>
+            v.text("● Ready", foreground: ink_green)
+            v.text_untrusted(if session.summary.cwd.is_empty() { "." } else { session.summary.cwd }, foreground: ink_muted)
+            v.spacer(.Fill, .fixed(1))
+            v.text_untrusted(footer_right, foreground: ink_muted)
+        }
+    }
+}
+
+@derive(Copy)
+pub struct RenderOptions {
+    pub plain_text: bool = false,
+    pub run_audits: bool = false,
+}
+
+pub fn render_session_frame(
+    session: LoadedSession,
+    cols: u16,
+    rows: u16,
+    opts: RenderOptions,
+) -> RenderedFrame {
+    let safe_cols: u16 = if cols < 40u16 { 40u16 } else { cols }
+    let safe_rows: u16 = if rows < 10u16 { 10u16 } else { rows }
+    let viewport_h: i64 = (safe_rows - 5u16).to_i64()
+    let vlist: tui.VList = build_session_vlist(session, safe_cols, viewport_h)
+    let vr: tui.VisibleRange = vlist.visible_range(viewport_h, 2u64)
+    let following: bool = vlist.is_following_tail()
+
+    let app: tui.TestApp<u32> = tui.TestApp.new<u32>(safe_cols, safe_rows)
+    let ansi_n: u64 = app.draw() { v =>
+        draw_session_screen(mut v, session, vr, following)
+    }
+
+    let l_issues: u64 = if opts.run_audits {
+        tui.lint_layout(app.rt.view.decl, app.rt.laid).len()
+    } else {
+        0u64
+    }
+    let a_issues: u64 = if opts.run_audits {
+        tui.audit_frame(app.rt.view.decl, app.rt.laid, app.rt.grid).len()
+    } else {
+        0u64
+    }
+    let out_str: str = if opts.plain_text { app.text() } else { app.ansi_str() }
+    RenderedFrame {
+        ansi_bytes: ansi_n,
+        visible_items: if vr.end >= vr.first { vr.end - vr.first } else { 0u64 },
+        total_vlist_rows: vr.total_rows,
+        following_tail: following,
+        layout_issues: l_issues,
+        audit_issues: a_issues,
+        output: move out_str,
+    }
+}

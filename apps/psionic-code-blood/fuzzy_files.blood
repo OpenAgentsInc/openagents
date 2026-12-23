@@ -1,0 +1,52 @@
+/// Workspace `@file` fuzzy ranking over `pkg/fuzzy` (`fuzzy.CaseMode.Smart`).
+namespace psionic_code_blood
+
+pub struct FileHit {
+    pub path: str,
+    pub score: i64,
+}
+
+pub fn rank_workspace_files(query: str, candidates: [str], limit: u64) -> Vec<FileHit> {
+    let cap: u64 = if limit == 0u64 { 20u64 } else { limit }
+    let matcher: fuzzy.Matcher = fuzzy.Matcher.new(.Smart)
+    let ranked: Vec<fuzzy.Ranked> = matcher.rank_lines(query, candidates, cap, .Fuzzy)
+    let hits: Vec<FileHit> = Vec.with_capacity<FileHit>(ranked.len())
+    for i in 0..ranked.len() {
+        let r: fuzzy.Ranked = ranked[i]
+        hits.push(FileHit {
+            path: candidates[r.index].clone(),
+            score: r.score,
+        })
+    }
+    hits
+}
+
+pub fn generate_synthetic_repo_paths(count: u64) -> Vec<str> {
+    let dirs: [str; 8] = [
+        "apps/psionic-code/src/tui",
+        "apps/psionic-code/src/chat",
+        "apps/psionic-code/src/modes",
+        "apps/psionic-code/src/server",
+        "packages/agent/src/psionic-engine",
+        "packages/ui/src/components",
+        "packages/shared/src",
+        "vendor/psionic/psionic/lib",
+    ]
+    let stems: [str; 8] = [
+        "transcriptController",
+        "sessionCatalog",
+        "turnLoopExecutor",
+        "approvalPanel",
+        "prefixStability",
+        "compactionCoordinator",
+        "qwen4XmlToolCalls",
+        "fuzzyRanker",
+    ]
+    let out: Vec<str> = Vec.with_capacity<str>(count)
+    for i in 0..count {
+        let d: str = dirs[i % 8u64]
+        let s: str = stems[(i / 8u64) % 8u64]
+        out.push("${d}/${s}_${i}.ts")
+    }
+    out
+}
