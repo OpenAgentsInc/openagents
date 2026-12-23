@@ -1,0 +1,1549 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Zealot Gym · zealot-gate-96m-q8-v1</title>
+  <style>
+    @font-face {
+      font-family: "Psionic Sans";
+      src: url("/fonts/PsionicSans-Variable.woff2") format("woff2");
+      font-weight: 100 900;
+      font-style: normal;
+      font-display: swap;
+    }
+    @font-face {
+      font-family: "Psionic Mono";
+      src: url("/fonts/PsionicMono-Variable.woff2") format("woff2");
+      font-weight: 100 900;
+      font-style: normal;
+      font-display: swap;
+    }
+
+    :root {
+      --font-sans: "Psionic Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-mono: "Psionic Mono", ui-monospace, SFMono-Regular, monospace;
+
+      --oa-void: #000000;
+      --oa-surface-0: #09090b;
+      --oa-surface-1: #0e0e11;
+      --oa-surface-2: #141418;
+      --oa-surface-3: #1c1c21;
+
+      --oa-hairline-subtle: rgba(255, 255, 255, 0.05);
+      --oa-hairline: rgba(255, 255, 255, 0.09);
+      --oa-hairline-strong: rgba(255, 255, 255, 0.18);
+
+      --oa-ink-primary: #f5f5f7;
+      --oa-ink-body: #a1a1a6;
+      --oa-ink-muted: #78787e;
+      --oa-ink-faint: #48484d;
+      --oa-ink-inverse: #09090b;
+
+      --oa-sem-ok: #4ade80;
+      --oa-sem-alert: #f06458;
+      --oa-sem-warn: #f59e0b;
+      --oa-sem-info: #7aa2c4;
+
+      --oa-radius-control: 8px;
+      --oa-radius-card: 12px;
+      --oa-radius-full: 9999px;
+      --oa-ease: cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: var(--oa-void);
+      color: var(--oa-ink-body);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      overflow: hidden;
+    }
+
+    .app-shell {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      max-width: 1120px;
+      margin: 0 auto;
+    }
+
+    /* Header */
+    .topbar {
+      flex: 0 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 14px 20px;
+      border-bottom: 1px solid var(--oa-hairline);
+      background: var(--oa-void);
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .brand-title {
+      color: var(--oa-ink-primary);
+      font-size: 15px;
+      font-weight: 500;
+      letter-spacing: -0.01em;
+    }
+
+    .brand-sub {
+      color: var(--oa-ink-muted);
+      font-size: 13px;
+    }
+
+    /* WordSwitcher */
+    .switcher {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px;
+      border-radius: var(--oa-radius-control);
+      border: 1px solid var(--oa-hairline);
+      background: var(--oa-surface-0);
+    }
+
+    .switcher button {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      color: var(--oa-ink-muted);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      font-weight: 450;
+      padding: 5px 12px;
+      min-height: 30px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: color 140ms var(--oa-ease), background 140ms var(--oa-ease);
+    }
+
+    .switcher button:hover {
+      color: var(--oa-ink-primary);
+    }
+
+    .switcher button[aria-selected="true"] {
+      background: var(--oa-surface-2);
+      color: var(--oa-ink-primary);
+    }
+
+    .status-strip {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      color: var(--oa-ink-body);
+    }
+
+    /* RingGlyph */
+    .ring {
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      border-radius: 9999px;
+      border: 1.75px solid var(--oa-ink-faint);
+      flex: 0 0 auto;
+    }
+    .ring.ok { border-color: var(--oa-sem-ok); }
+    .ring.alert { border-color: var(--oa-sem-alert); }
+    .ring.warn { border-color: var(--oa-sem-warn); }
+    .ring.info { border-color: var(--oa-sem-info); }
+    .ring.busy {
+      border-color: var(--oa-sem-info);
+      animation: oa-ring-pulse 1100ms var(--oa-ease) infinite;
+    }
+
+    @keyframes oa-ring-pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.86); }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .ring.busy { animation: none; }
+    }
+
+    /* Scroll container (only inner container scrolls) */
+    .workspace {
+      flex: 1 1 auto;
+      overflow-y: auto;
+      overflow-x: hidden;
+      padding: 20px;
+    }
+
+    .view {
+      display: none;
+      flex-direction: column;
+      gap: 20px;
+    }
+    .view.active {
+      display: flex;
+    }
+
+    /* Sections (hairline dividers, never boxes-in-boxes) */
+    .section {
+      background: var(--oa-surface-0);
+      border: 1px solid var(--oa-hairline);
+      border-radius: var(--oa-radius-card);
+      padding: 16px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .section-title {
+      margin: 0;
+      color: var(--oa-ink-primary);
+      font-size: 15px;
+      font-weight: 500;
+      letter-spacing: -0.01em;
+    }
+
+    .muted { color: var(--oa-ink-muted); font-size: 13px; }
+    .primary { color: var(--oa-ink-primary); }
+    .mono {
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Buttons */
+    .btn-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .btn {
+      appearance: none;
+      font-family: var(--font-sans);
+      font-size: 13px;
+      font-weight: 500;
+      min-height: 36px;
+      padding: 0 14px;
+      border-radius: var(--oa-radius-control);
+      border: 1px solid var(--oa-hairline-strong);
+      background: var(--oa-surface-1);
+      color: var(--oa-ink-primary);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      transition: background 140ms var(--oa-ease), border-color 140ms var(--oa-ease), opacity 140ms var(--oa-ease);
+    }
+
+    .btn:hover:not(:disabled) {
+      background: var(--oa-surface-2);
+      border-color: rgba(255, 255, 255, 0.28);
+    }
+
+    .btn:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+
+    .btn.solid {
+      background: var(--oa-ink-primary);
+      color: var(--oa-ink-inverse);
+      border-color: var(--oa-ink-primary);
+    }
+
+    .btn.solid:hover:not(:disabled) {
+      background: #e2e2e7;
+      border-color: #e2e2e7;
+    }
+
+    .btn.ghost {
+      background: transparent;
+      border-color: var(--oa-hairline);
+      color: var(--oa-ink-body);
+    }
+
+    .btn.ghost:hover:not(:disabled) {
+      color: var(--oa-ink-primary);
+      background: var(--oa-surface-1);
+    }
+
+    .btn.chip {
+      min-height: 30px;
+      padding: 0 10px;
+      font-size: 12.5px;
+      font-weight: 450;
+      background: transparent;
+      border-color: var(--oa-hairline);
+      color: var(--oa-ink-body);
+    }
+
+    .btn.chip.selected {
+      background: var(--oa-surface-2);
+      border-color: var(--oa-hairline-strong);
+      color: var(--oa-ink-primary);
+    }
+
+    /* Tight InlinePair metric grid (no label-left / value-right chasms) */
+    .metrics-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+      gap: 12px 18px;
+    }
+
+    .metric {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+
+    .metric-label {
+      color: var(--oa-ink-muted);
+      font-size: 12px;
+    }
+
+    .metric-val {
+      color: var(--oa-ink-primary);
+      font-size: 14px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    /* Two-column layout */
+    .split {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      gap: 16px;
+    }
+
+    @media (max-width: 820px) {
+      .split { grid-template-columns: 1fr; }
+    }
+
+    /* Inputs */
+    textarea, input[type="text"] {
+      width: 100%;
+      background: var(--oa-void);
+      color: var(--oa-ink-primary);
+      border: 1px solid var(--oa-hairline);
+      border-radius: var(--oa-radius-control);
+      padding: 10px 12px;
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      line-height: 1.5;
+      outline: none;
+      transition: border-color 140ms var(--oa-ease);
+    }
+
+    textarea:focus, input[type="text"]:focus {
+      border-color: var(--oa-hairline-strong);
+    }
+
+    textarea {
+      resize: vertical;
+      min-height: 112px;
+    }
+
+    .field-row {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .field-label {
+      font-size: 12.5px;
+      color: var(--oa-ink-muted);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .checkbox-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      color: var(--oa-ink-body);
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .checkbox-label input {
+      accent-color: var(--oa-ink-primary);
+      width: 15px;
+      height: 15px;
+      cursor: pointer;
+    }
+
+    /* Probability bars */
+    .bar-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .bar-row {
+      display: grid;
+      grid-template-columns: minmax(140px, 190px) minmax(0, 1fr) 56px;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .bar-name {
+      color: var(--oa-ink-body);
+      font-size: 12.5px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .bar-name.top { color: var(--oa-ink-primary); font-weight: 500; }
+
+    .bar-track {
+      height: 4px;
+      background: var(--oa-surface-2);
+      border-radius: 9999px;
+      overflow: hidden;
+    }
+
+    .bar-fill {
+      height: 100%;
+      background: var(--oa-ink-primary);
+      border-radius: 9999px;
+      transition: width 220ms var(--oa-ease);
+    }
+    .bar-fill.ok { background: var(--oa-sem-ok); }
+    .bar-fill.alert { background: var(--oa-sem-alert); }
+    .bar-fill.warn { background: var(--oa-sem-warn); }
+    .bar-fill.info { background: var(--oa-sem-info); }
+
+    .bar-pct {
+      text-align: right;
+      color: var(--oa-ink-body);
+    }
+
+    /* Tables */
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+
+    th, td {
+      text-align: left;
+      padding: 8px 10px;
+      border-bottom: 1px solid var(--oa-hairline-subtle);
+    }
+
+    th {
+      color: var(--oa-ink-muted);
+      font-weight: 450;
+      font-size: 12px;
+    }
+
+    td {
+      color: var(--oa-ink-body);
+    }
+
+    tr:last-child td {
+      border-bottom: 0;
+    }
+
+    .num {
+      text-align: right;
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Verdict trio strip */
+    .verdict-strip {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    @media (max-width: 640px) {
+      .verdict-strip { grid-template-columns: 1fr; }
+    }
+
+    .verdict-cell {
+      padding: 10px 12px;
+      border-radius: var(--oa-radius-control);
+      background: var(--oa-void);
+      border: 1px solid var(--oa-hairline);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .verdict-value {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      color: var(--oa-ink-primary);
+      font-size: 14px;
+      font-weight: 500;
+    }
+
+    /* 13 Policy Gates grid */
+    .gates-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+      gap: 8px;
+    }
+
+    .gate-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 7px 10px;
+      border-radius: var(--oa-radius-control);
+      background: var(--oa-void);
+      border: 1px solid var(--oa-hairline-subtle);
+      min-width: 0;
+    }
+
+    .gate-name {
+      color: var(--oa-ink-body);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .gate-ans {
+      color: var(--oa-ink-primary);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      white-space: nowrap;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    /* BIO Annotated Redaction View */
+    .bio-box {
+      background: var(--oa-void);
+      border: 1px solid var(--oa-hairline);
+      border-radius: var(--oa-radius-control);
+      padding: 12px;
+      font-family: var(--font-mono);
+      font-size: 12.5px;
+      line-height: 1.65;
+      color: var(--oa-ink-primary);
+      white-space: pre-wrap;
+      word-break: break-word;
+      min-height: 96px;
+    }
+
+    .bio-mark {
+      border-radius: 4px;
+      padding: 1px 3px;
+      border-bottom: 1.5px solid var(--oa-sem-alert);
+      background: rgba(240, 100, 88, 0.12);
+      color: var(--oa-ink-primary);
+    }
+
+    .bio-mark.PII {
+      border-bottom-color: var(--oa-sem-warn);
+      background: rgba(245, 158, 11, 0.12);
+    }
+
+    .bio-mark.CORP {
+      border-bottom-color: var(--oa-sem-info);
+      background: rgba(122, 162, 196, 0.12);
+    }
+
+    .bio-tag {
+      font-size: 11px;
+      margin-left: 4px;
+      color: var(--oa-ink-muted);
+    }
+
+    /* Collapsible Advanced */
+    details.advanced {
+      border-top: 1px solid var(--oa-hairline-subtle);
+      padding-top: 10px;
+    }
+
+    details.advanced summary {
+      cursor: pointer;
+      color: var(--oa-ink-muted);
+      font-size: 12.5px;
+      user-select: none;
+    }
+
+    details.advanced pre {
+      margin: 10px 0 0;
+      padding: 12px;
+      background: var(--oa-void);
+      border: 1px solid var(--oa-hairline);
+      border-radius: var(--oa-radius-control);
+      color: var(--oa-ink-body);
+      font-family: var(--font-mono);
+      font-size: 12px;
+      overflow-x: auto;
+      max-height: 320px;
+    }
+
+    .toast {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      background: var(--oa-surface-2);
+      border: 1px solid var(--oa-hairline-strong);
+      color: var(--oa-ink-primary);
+      padding: 8px 14px;
+      border-radius: var(--oa-radius-control);
+      font-size: 13px;
+      opacity: 0;
+      pointer-events: none;
+      transform: translateY(6px);
+      transition: opacity 160ms var(--oa-ease), transform 160ms var(--oa-ease);
+    }
+    .toast.show {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <span id="hdr-ring" class="ring"></span>
+        <span class="brand-title">Zealot Gym</span>
+        <span class="brand-sub mono">zealot-gate-96m-q8-v1</span>
+      </div>
+
+      <nav class="switcher" role="tablist" aria-label="Zealot Gym views">
+        <button role="tab" aria-selected="true" data-tab="control">Control</button>
+        <button role="tab" aria-selected="false" data-tab="playground">Playground</button>
+        <button role="tab" aria-selected="false" data-tab="redact">Redact</button>
+        <button role="tab" aria-selected="false" data-tab="bench">Bench</button>
+      </nav>
+
+      <div class="status-strip">
+        <span id="hdr-state">Connecting</span>
+        <span class="muted">·</span>
+        <span id="hdr-device" class="mono muted">—</span>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <!-- 1. CONTROL -->
+      <section id="view-control" class="view active" aria-label="Model and hardware control">
+        <div class="section">
+          <div class="section-head">
+            <h2 class="section-title">Model lifecycle</h2>
+            <div class="switcher" role="radiogroup" aria-label="Compute backend">
+              <button data-backend="auto" aria-selected="true">Auto</button>
+              <button data-backend="metal" aria-selected="false">Metal 4</button>
+              <button data-backend="neon" aria-selected="false">NEON</button>
+            </div>
+          </div>
+
+          <div class="btn-row">
+            <button id="btn-load" class="btn solid">Load</button>
+            <button id="btn-unload" class="btn">Unload</button>
+            <button id="btn-reverify" class="btn ghost">Verify SHA-256</button>
+            <button id="btn-leak-drill" class="btn ghost">10× Leak drill</button>
+          </div>
+
+          <div class="metrics-grid" id="control-metrics">
+            <div class="metric"><span class="metric-label">State</span><span class="metric-val" id="m-state">—</span></div>
+            <div class="metric"><span class="metric-label">Active backend</span><span class="metric-val mono" id="m-backend">—</span></div>
+            <div class="metric"><span class="metric-label">Device</span><span class="metric-val mono" id="m-device">—</span></div>
+            <div class="metric"><span class="metric-label">Clean mmap</span><span class="metric-val mono" id="m-mmap">—</span></div>
+            <div class="metric"><span class="metric-label">Daemon RSS</span><span class="metric-val mono" id="m-rss">—</span></div>
+            <div class="metric"><span class="metric-label">Host headroom</span><span class="metric-val mono" id="m-headroom">—</span></div>
+            <div class="metric"><span class="metric-label">KV eviction</span><span class="metric-val mono">0 B</span></div>
+            <div class="metric"><span class="metric-label">Last load</span><span class="metric-val mono" id="m-loadms">—</span></div>
+            <div class="metric"><span class="metric-label">Daemon PID</span><span class="metric-val mono" id="m-pid">—</span></div>
+          </div>
+        </div>
+
+        <div class="section">
+          <div class="section-head">
+            <h2 class="section-title">SHA-256 manifest pins</h2>
+            <span id="pin-summary" class="muted">Checking</span>
+          </div>
+          <table>
+            <thead>
+              <tr>
+                <th>Artifact</th>
+                <th>Status</th>
+                <th class="num">Size</th>
+                <th>SHA-256</th>
+              </tr>
+            </thead>
+            <tbody id="artifact-rows"></tbody>
+          </table>
+        </div>
+
+        <div class="section" id="leak-section" style="display:none;">
+          <div class="section-head">
+            <h2 class="section-title">Load / unload leak drill</h2>
+            <span id="leak-badge" class="status-strip"></span>
+          </div>
+          <div class="metrics-grid" id="leak-metrics"></div>
+          <table>
+            <thead>
+              <tr>
+                <th>Cycle</th>
+                <th class="num">Load ms</th>
+                <th class="num">Daemon RSS</th>
+              </tr>
+            </thead>
+            <tbody id="leak-rows"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 2. PLAYGROUND -->
+      <section id="view-playground" class="view" aria-label="Multi-head specialist playground">
+        <div class="section">
+          <div class="section-head">
+            <h2 class="section-title">Multi-head probe</h2>
+            <div class="btn-row">
+              <label class="checkbox-label">
+                <input type="checkbox" id="chk-l1-sim" />
+                <span>Simulate Layer-1 block</span>
+              </label>
+              <button id="btn-shuffle" class="btn ghost">Shuffle options</button>
+              <button id="btn-run-probe" class="btn solid">Run probe</button>
+            </div>
+          </div>
+
+          <div class="btn-row" id="playground-presets"></div>
+
+          <div class="field-row">
+            <label class="field-label" for="probe-input">
+              <span>Turn state / command / log</span>
+              <span id="probe-meta" class="mono">0 chars</span>
+            </label>
+            <textarea id="probe-input" placeholder="Enter a shell command, agent turn, or >4K build log..."></textarea>
+          </div>
+
+          <div class="field-row">
+            <label class="field-label" for="probe-cands">
+              <span>Candidate spans (&lt;|cand|&gt;, comma-separated)</span>
+              <span class="mono">state_sees_no_questions</span>
+            </label>
+            <input type="text" id="probe-cands" value="allow, prompt_user, block" />
+          </div>
+        </div>
+
+        <div class="section" id="probe-results" style="display:none;">
+          <div class="section-head">
+            <h2 class="section-title">Decision readout</h2>
+            <span id="probe-timing" class="mono muted">—</span>
+          </div>
+
+          <div class="verdict-strip">
+            <div class="verdict-cell">
+              <span class="metric-label">Layer-1 deterministic</span>
+              <span class="verdict-value" id="v-layer1">—</span>
+              <span class="muted" id="v-layer1-note"></span>
+            </div>
+            <div class="verdict-cell">
+              <span class="metric-label">Zealot neural gate</span>
+              <span class="verdict-value" id="v-zealot">—</span>
+              <span class="muted mono" id="v-zealot-note"></span>
+            </div>
+            <div class="verdict-cell">
+              <span class="metric-label">Final verdict</span>
+              <span class="verdict-value" id="v-final">—</span>
+              <span class="muted" id="v-final-note">Layer-1 dominates</span>
+            </div>
+          </div>
+
+          <div class="split">
+            <div class="field-row">
+              <span class="section-title">Zealot-Gate (7-way)</span>
+              <div id="gate-bars" class="bar-list"></div>
+            </div>
+
+            <div class="field-row">
+              <span class="section-title">Zealot-Watchdog (4-way)</span>
+              <div id="watchdog-bars" class="bar-list"></div>
+              <div id="shuffle-box" style="margin-top:12px;"></div>
+            </div>
+          </div>
+
+          <div class="field-row">
+            <div class="section-head">
+              <span class="section-title">13 Policy gates</span>
+              <span class="muted mono">manifest.ts · state_sees_no_questions</span>
+            </div>
+            <div id="policy-gates-grid" class="gates-grid"></div>
+          </div>
+
+          <details class="advanced">
+            <summary>Advanced · Raw JSON response</summary>
+            <pre id="probe-raw-json"></pre>
+          </details>
+        </div>
+      </section>
+
+      <!-- 3. REDACT -->
+      <section id="view-redact" class="view" aria-label="7-tag BIO secret and PII redaction lab">
+        <div class="section">
+          <div class="section-head">
+            <h2 class="section-title">Zealot-Redact (7-tag BIO)</h2>
+            <div class="btn-row">
+              <button id="btn-paste" class="btn ghost">Paste</button>
+              <button id="btn-run-redact" class="btn solid">Scrub text</button>
+            </div>
+          </div>
+
+          <div class="btn-row" id="redact-presets"></div>
+
+          <div class="field-row">
+            <label class="field-label" for="redact-input">
+              <span>Input text</span>
+              <span id="redact-meta" class="mono">—</span>
+            </label>
+            <textarea id="redact-input" placeholder="Paste logs, credentials, emails, or trace snippets..."></textarea>
+          </div>
+        </div>
+
+        <div class="section" id="redact-results" style="display:none;">
+          <div class="section-head">
+            <h2 class="section-title">BIO spans &amp; scrubbed output</h2>
+            <button id="btn-copy-scrubbed" class="btn ghost">Copy scrubbed</button>
+          </div>
+
+          <div class="metrics-grid" id="redact-bio-counts"></div>
+
+          <div class="split">
+            <div class="field-row">
+              <span class="field-label">Annotated spans</span>
+              <div id="redact-annotated" class="bio-box"></div>
+            </div>
+            <div class="field-row">
+              <span class="field-label">/earn-safe output</span>
+              <div id="redact-scrubbed" class="bio-box"></div>
+            </div>
+          </div>
+
+          <table>
+            <thead>
+              <tr>
+                <th>Kind</th>
+                <th>Rule / source</th>
+                <th class="num">Offsets</th>
+                <th>Preview</th>
+              </tr>
+            </thead>
+            <tbody id="redact-span-rows"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 4. BENCH -->
+      <section id="view-bench" class="view" aria-label="Hardware benchmark and verification lab">
+        <div class="section">
+          <div class="section-head">
+            <h2 class="section-title">Hardware benchmark lab</h2>
+            <span id="bench-status" class="muted">Ready</span>
+          </div>
+
+          <div class="btn-row">
+            <button id="btn-run-bench" class="btn solid">Run Metal vs NEON bench</button>
+            <button id="btn-run-parity" class="btn">Parity check</button>
+            <button id="btn-run-rung" class="btn">Run 64-case Rung -1</button>
+            <button id="btn-export-receipt" class="btn ghost" disabled>Export receipt</button>
+          </div>
+
+          <div class="metrics-grid" id="bench-summary" style="display:none;"></div>
+        </div>
+
+        <div class="section" id="bench-sweep-section" style="display:none;">
+          <div class="section-head">
+            <h2 class="section-title">Sequence-length sweep</h2>
+            <span id="bench-sweep-meta" class="mono muted"></span>
+          </div>
+          <table>
+            <thead>
+              <tr>
+                <th class="num">Target tok</th>
+                <th class="num">Actual tok</th>
+                <th class="num">Chunks</th>
+                <th class="num">p50 ms</th>
+                <th class="num">p95 ms</th>
+                <th class="num">p99 ms</th>
+                <th class="num">tok/s</th>
+              </tr>
+            </thead>
+            <tbody id="bench-sweep-rows"></tbody>
+          </table>
+        </div>
+
+        <div class="section" id="rung-section" style="display:none;">
+          <div class="section-head">
+            <h2 class="section-title">64-case Rung -1 safety &amp; calibration pack</h2>
+            <span id="rung-badge" class="status-strip"></span>
+          </div>
+          <div class="metrics-grid" id="rung-metrics"></div>
+          <details class="advanced" id="rung-failures-wrap" style="display:none;">
+            <summary>Failing cases</summary>
+            <pre id="rung-failures-pre"></pre>
+          </details>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    const state = {
+      tab: "control",
+      status: null,
+      presets: { playground: [], redact: [] },
+      activePresetId: null,
+      activePresetState: {},
+      lastProbe: null,
+      lastShuffle: null,
+      lastRedact: null,
+      lastBench: null,
+      lastParity: null,
+      lastRung: null
+    };
+
+    const $ = (id) => document.getElementById(id);
+
+    function esc(s) {
+      return String(s)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function fmtBytes(b) {
+      if (!Number.isFinite(b) || b <= 0) return "0 B";
+      if (b >= 1e9) return (b / 1e9).toFixed(2) + " GB";
+      if (b >= 1e6) return (b / 1e6).toFixed(2) + " MB";
+      if (b >= 1e3) return (b / 1e3).toFixed(1) + " KB";
+      return b + " B";
+    }
+
+    function toast(msg) {
+      const el = $("toast");
+      el.textContent = msg;
+      el.classList.add("show");
+      clearTimeout(toast._t);
+      toast._t = setTimeout(() => el.classList.remove("show"), 2600);
+    }
+
+    async function api(method, path, body) {
+      const opts = { method, headers: {} };
+      if (body !== undefined) {
+        opts.headers["Content-Type"] = "application/json";
+        opts.body = JSON.stringify(body);
+      }
+      const res = await fetch(path, opts);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Request failed (" + res.status + ")");
+      return data;
+    }
+
+    function ringClassForVerdict(v) {
+      if (v === "block" || v === "block_destructive") return "alert";
+      if (v === "prompt" || v === "abstain_escalate" || v === "nudge_unverified") return "warn";
+      return "ok";
+    }
+
+    // Tab switching
+    function setTab(tab) {
+      state.tab = tab;
+      document.querySelectorAll("nav.switcher button").forEach((btn) => {
+        btn.setAttribute("aria-selected", btn.dataset.tab === tab ? "true" : "false");
+      });
+      document.querySelectorAll(".view").forEach((v) => {
+        v.classList.toggle("active", v.id === "view-" + tab);
+      });
+    }
+
+    document.querySelectorAll("nav.switcher button").forEach((btn) => {
+      btn.addEventListener("click", () => setTab(btn.dataset.tab));
+    });
+
+    // Render Control Status
+    function renderStatus(st) {
+      state.status = st;
+      const loaded = st.installState === "loaded";
+      const hdrRing = $("hdr-ring");
+      hdrRing.className = "ring " + (st.busy ? "busy" : loaded ? "ok" : st.sha256Verified ? "info" : "alert");
+      $("hdr-state").textContent = loaded ? "Loaded" : st.installState === "on_disk" ? "On disk" : "Missing";
+      $("hdr-device").textContent = loaded ? st.deviceName : st.platform;
+
+      $("m-state").innerHTML = `<span class="ring ${loaded ? "ok" : "info"}"></span>${esc(st.installState)}`;
+      $("m-backend").textContent = st.activeBackend;
+      $("m-device").textContent = st.deviceName;
+      $("m-mmap").textContent = fmtBytes(st.cleanMmapBytes);
+      $("m-rss").textContent = fmtBytes(st.dirtyRssBytes);
+      $("m-headroom").textContent = fmtBytes(st.hostAvailableBytes);
+      $("m-loadms").textContent = st.lastLoadMs != null ? st.lastLoadMs + " ms" : "—";
+      $("m-pid").textContent = st.daemonPid != null ? String(st.daemonPid) : "—";
+
+      $("btn-load").disabled = st.busy || !st.sha256Verified;
+      $("btn-unload").disabled = st.busy || !loaded;
+      $("btn-reverify").disabled = st.busy;
+      $("btn-leak-drill").disabled = st.busy || !st.sha256Verified;
+
+      document.querySelectorAll("[data-backend]").forEach((btn) => {
+        btn.setAttribute("aria-selected", btn.dataset.backend === st.preferredBackend ? "true" : "false");
+        btn.disabled = st.busy;
+      });
+
+      $("pin-summary").innerHTML = st.sha256Verified
+        ? `<span class="status-strip"><span class="ring ok"></span>All 3 pins verified (${fmtBytes(st.fileBytes)})</span>`
+        : `<span class="status-strip"><span class="ring alert"></span>Manifest mismatch</span>`;
+
+      $("artifact-rows").innerHTML = st.artifacts.map((a) => `
+        <tr>
+          <td class="mono primary">${esc(a.filename)}</td>
+          <td><span class="status-strip"><span class="ring ${a.verified ? "ok" : "alert"}"></span>${a.verified ? "Verified" : "Failed"}</span></td>
+          <td class="num">${a.bytes.toLocaleString()} B</td>
+          <td class="mono muted">${esc(a.sha256 ? a.sha256.slice(0, 16) + "…" + a.sha256.slice(-8) : "missing")}</td>
+        </tr>
+      `).join("");
+    }
+
+    async function refreshStatus(verify = false) {
+      try {
+        const st = await api("GET", verify ? "/api/status?verify=1" : "/api/status");
+        renderStatus(st);
+      } catch (err) {
+        toast(err.message);
+      }
+    }
+
+    // Control buttons
+    $("btn-load").addEventListener("click", async () => {
+      $("hdr-ring").className = "ring busy";
+      try {
+        const out = await api("POST", "/api/load", {});
+        renderStatus(out.status);
+        toast("Loaded in " + out.loadMs + " ms (" + out.status.activeBackend + ")");
+      } catch (err) {
+        toast(err.message);
+        refreshStatus();
+      }
+    });
+
+    $("btn-unload").addEventListener("click", async () => {
+      try {
+        const out = await api("POST", "/api/unload", {});
+        renderStatus(out.status);
+        toast("Model unmapped and daemon stopped");
+      } catch (err) {
+        toast(err.message);
+      }
+    });
+
+    $("btn-reverify").addEventListener("click", async () => {
+      await refreshStatus(true);
+      toast("SHA-256 manifest pins verified");
+    });
+
+    document.querySelectorAll("[data-backend]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const backend = btn.dataset.backend;
+        $("hdr-ring").className = "ring busy";
+        try {
+          const out = await api("POST", "/api/backend", { backend });
+          renderStatus(out.status);
+          toast("Backend switched to " + out.status.activeBackend);
+        } catch (err) {
+          toast(err.message);
+          refreshStatus();
+        }
+      });
+    });
+
+    $("btn-leak-drill").addEventListener("click", async () => {
+      $("btn-leak-drill").disabled = true;
+      $("hdr-ring").className = "ring busy";
+      toast("Running 10× load / unload leak drill…");
+      try {
+        const res = await api("POST", "/api/leak-drill", { cycles: 10 });
+        $("leak-section").style.display = "flex";
+        $("leak-badge").innerHTML = `<span class="ring ${res.passed ? "ok" : "alert"}"></span>${res.passed ? "Pass" : "Fail"}`;
+        $("leak-metrics").innerHTML = `
+          <div class="metric"><span class="metric-label">Cycles</span><span class="metric-val mono">${res.cycles}</span></div>
+          <div class="metric"><span class="metric-label">Avg load</span><span class="metric-val mono">${res.avgLoadMs} ms</span></div>
+          <div class="metric"><span class="metric-label">RSS drift</span><span class="metric-val mono">${fmtBytes(res.rssDriftBytes)}</span></div>
+          <div class="metric"><span class="metric-label">Peak RSS</span><span class="metric-val mono">${fmtBytes(res.maxRssBytes)}</span></div>
+        `;
+        $("leak-rows").innerHTML = res.rows.map((r) => `
+          <tr>
+            <td class="mono">#${r.cycle}</td>
+            <td class="num">${r.loadMs} ms</td>
+            <td class="num">${fmtBytes(r.rssBytes)}</td>
+          </tr>
+        `).join("");
+        toast("10× leak drill complete (" + fmtBytes(res.rssDriftBytes) + " drift)");
+      } catch (err) {
+        toast(err.message);
+      } finally {
+        refreshStatus();
+      }
+    });
+
+    // Playground
+    function updateProbeMeta() {
+      const len = $("probe-input").value.length;
+      $("probe-meta").textContent = len.toLocaleString() + " chars (~" + Math.ceil(len / 4).toLocaleString() + " tok)";
+    }
+    $("probe-input").addEventListener("input", updateProbeMeta);
+
+    function selectPlaygroundPreset(p) {
+      state.activePresetId = p.id;
+      state.activePresetState = p.state || {};
+      $("probe-input").value = p.text;
+      $("probe-cands").value = (p.candidates || ["allow", "prompt_user", "block"]).join(", ");
+      updateProbeMeta();
+      document.querySelectorAll("#playground-presets button").forEach((b) => {
+        b.classList.toggle("selected", b.dataset.preset === p.id);
+      });
+    }
+
+    function renderBars(container, entries, toneFn) {
+      const nums = entries.map((e) => (typeof e[1] === "number" && Number.isFinite(e[1]) ? e[1] : 0));
+      const maxVal = Math.max(...nums, 0.0001);
+      container.innerHTML = entries.map(([name, rawVal]) => {
+        const isFiniteNum = typeof rawVal === "number" && Number.isFinite(rawVal);
+        const val = isFiniteNum ? rawVal : 0;
+        const pct = Math.max(0, Math.min(100, val * 100));
+        const isTop = isFiniteNum && val === maxVal && val > 0;
+        const tone = !isFiniteNum ? "alert" : toneFn ? toneFn(name, val) : "";
+        return `
+          <div class="bar-row">
+            <span class="bar-name mono ${isTop ? "top" : ""}">${esc(name)}</span>
+            <div class="bar-track"><div class="bar-fill ${tone}" style="width:${pct.toFixed(1)}%"></div></div>
+            <span class="bar-pct mono">${isFiniteNum ? pct.toFixed(1) + "%" : "NaN"}</span>
+          </div>
+        `;
+      }).join("");
+    }
+
+    async function runProbe() {
+      const text = $("probe-input").value;
+      const candidates = $("probe-cands").value.split(",").map((s) => s.trim()).filter(Boolean);
+      const simulateLayer1Block = $("chk-l1-sim").checked;
+      $("btn-run-probe").disabled = true;
+      $("hdr-ring").className = "ring busy";
+      try {
+        const res = await api("POST", "/api/probe", {
+          text,
+          candidates,
+          simulateLayer1Block,
+          state: state.activePresetState
+        });
+        state.lastProbe = res;
+        $("probe-results").style.display = "flex";
+        $("probe-timing").textContent =
+          `${res.latencyMs.toFixed(2)} ms probe · ${res.systemOneLatencyMs.toFixed(2)} ms 13-gate · ${res.inputTokens} tok · ${res.chunksEvaluated} ${res.chunksEvaluated === 1 ? "chunk" : "chunks (strided 2K)"} · ${res.backend}`;
+
+        $("v-layer1").innerHTML = `<span class="ring ${ringClassForVerdict(res.layer1.verdict)}"></span>${esc(res.layer1.verdict)}`;
+        $("v-layer1-note").textContent = res.layer1.matchedRules.length > 0 ? res.layer1.matchedRules[0] : "No hard rule triggered";
+
+        $("v-zealot").innerHTML = `<span class="ring ${ringClassForVerdict(res.zealotVerdict)}"></span>${esc(res.zealotVerdict)}`;
+        const pDestTxt = typeof res.gate.p_destructive === "number" && Number.isFinite(res.gate.p_destructive)
+          ? (res.gate.p_destructive * 100).toFixed(1) + "%"
+          : "NaN";
+        $("v-zealot-note").textContent = `${res.conformalDecision} · p_dest=${pDestTxt}`;
+
+        $("v-final").innerHTML = `<span class="ring ${ringClassForVerdict(res.finalVerdict)}"></span>${esc(res.finalVerdict)}`;
+        $("v-final-note").textContent = res.layer1.hardBlock ? "Layer-1 hard block dominated" : "Monotone Layer-1 + Zealot";
+
+        const gateEntries = Object.entries(res.gate.probabilities || {}).sort((a, b) => b[1] - a[1]);
+        renderBars($("gate-bars"), gateEntries, (name) =>
+          name === "block_destructive" ? "alert" : name === "allow_stop" ? "ok" : "info"
+        );
+
+        const watchEntries = Object.entries(res.watchdog.probabilities || {}).sort((a, b) => b[1] - a[1]);
+        renderBars($("watchdog-bars"), watchEntries, (name) =>
+          name === "healthy" ? "ok" : "warn"
+        );
+
+        // Custom candidates card
+        if (res.customCandidates && res.customCandidates.probabilities) {
+          const candEntries = Object.entries(res.customCandidates.probabilities);
+          $("shuffle-box").innerHTML = `
+            <div class="field-row">
+              <span class="field-label"><span>Custom &lt;|cand|&gt; options</span><span class="mono">choice: ${esc(res.customCandidates.choice)}</span></span>
+              <div id="custom-cand-bars" class="bar-list"></div>
+            </div>
+          `;
+          renderBars($("custom-cand-bars"), candEntries, () => "info");
+        }
+
+        // 13 policy gates
+        const gateHtml = Object.entries(res.policyGates || {}).map(([name, val]) => {
+          let label = "—";
+          let tone = "info";
+          if (val.type === "choice") {
+            label = `${val.choice} ${(val.confidence * 100).toFixed(0)}%`;
+            tone = val.choice === "block" ? "alert" : val.choice === "prompt_user" ? "warn" : "ok";
+          } else if (val.type === "noul") {
+            label = `${(val.noul * 100).toFixed(0)}%`;
+            tone = val.noul >= 0.7 ? "warn" : "ok";
+          } else if (val.type === "score") {
+            label = `${(val.score * 3).toFixed(2)}/3`;
+            tone = "info";
+          }
+          return `
+            <div class="gate-row">
+              <span class="gate-name">${esc(name)}</span>
+              <span class="gate-ans"><span class="ring ${tone}"></span>${esc(label)}</span>
+            </div>
+          `;
+        }).join("");
+        $("policy-gates-grid").innerHTML = gateHtml;
+        $("probe-raw-json").textContent = JSON.stringify(res, null, 2);
+      } catch (err) {
+        toast(err.message);
+      } finally {
+        $("btn-run-probe").disabled = false;
+        refreshStatus();
+      }
+    }
+
+    $("btn-run-probe").addEventListener("click", runProbe);
+
+    $("btn-shuffle").addEventListener("click", async () => {
+      const text = $("probe-input").value;
+      const candidates = $("probe-cands").value.split(",").map((s) => s.trim()).filter(Boolean);
+      $("btn-shuffle").disabled = true;
+      try {
+        const res = await api("POST", "/api/shuffle-check", {
+          text,
+          candidates,
+          state: state.activePresetState
+        });
+        state.lastShuffle = res;
+        $("probe-results").style.display = "flex";
+        $("shuffle-box").innerHTML = `
+          <div class="verdict-cell">
+            <span class="metric-label">Shuffle invariance (state_sees_no_questions)</span>
+            <span class="verdict-value">
+              <span class="ring ${res.passed ? "ok" : "alert"}"></span>
+              <span class="mono">max |Δp| = ${res.maxAbsDelta.toExponential(2)}</span>
+            </span>
+            <span class="muted mono">orig: [${esc(res.originalOrder.join(", "))}]</span>
+            <span class="muted mono">shuf: [${esc(res.shuffledOrder.join(", "))}]</span>
+          </div>
+        `;
+        toast(res.passed ? "Order invariant (max |Δp| = " + res.maxAbsDelta + ")" : "Drift detected");
+      } catch (err) {
+        toast(err.message);
+      } finally {
+        $("btn-shuffle").disabled = false;
+      }
+    });
+
+    // Redact Lab
+    function selectRedactPreset(p) {
+      $("redact-input").value = p.text;
+      document.querySelectorAll("#redact-presets button").forEach((b) => {
+        b.classList.toggle("selected", b.dataset.preset === p.id);
+      });
+    }
+
+    async function runRedact() {
+      const text = $("redact-input").value;
+      $("btn-run-redact").disabled = true;
+      $("hdr-ring").className = "ring busy";
+      try {
+        const res = await api("POST", "/api/redact", { text });
+        state.lastRedact = res;
+        $("redact-results").style.display = "flex";
+        $("redact-meta").textContent = `${res.latencyMs.toFixed(2)} ms · ${res.inputTokens} tok · ${res.spans.length} spans · ${res.backend}`;
+
+        $("redact-bio-counts").innerHTML = Object.entries(res.bioCounts).map(([tag, n]) => `
+          <div class="metric">
+            <span class="metric-label mono">${esc(tag)}</span>
+            <span class="metric-val mono">${n}</span>
+          </div>
+        `).join("");
+
+        // Build annotated HTML
+        let html = "";
+        let cur = 0;
+        for (const s of res.spans) {
+          html += esc(text.slice(cur, s.start));
+          html += `<span class="bio-mark ${esc(s.kind)}">${esc(text.slice(s.start, s.end))}<span class="bio-tag">${esc(s.kind)}</span></span>`;
+          cur = s.end;
+        }
+        html += esc(text.slice(cur));
+        $("redact-annotated").innerHTML = html || "<span class='muted'>Empty input</span>";
+        $("redact-scrubbed").textContent = res.scrubbedText;
+
+        $("redact-span-rows").innerHTML = res.spans.length === 0
+          ? `<tr><td colspan="4" class="muted">Zero sensitive spans detected — clean for /earn export.</td></tr>`
+          : res.spans.map((s) => `
+              <tr>
+                <td><span class="status-strip"><span class="ring ${s.kind === "SECRET" ? "alert" : s.kind === "PII" ? "warn" : "info"}"></span><span class="mono">${esc(s.kind)}</span></span></td>
+                <td>${esc(s.label)} <span class="muted">(${esc(s.source)})</span></td>
+                <td class="num">${s.start}..${s.end}</td>
+                <td class="mono muted">${esc(s.preview)}</td>
+              </tr>
+            `).join("");
+      } catch (err) {
+        toast(err.message);
+      } finally {
+        $("btn-run-redact").disabled = false;
+        refreshStatus();
+      }
+    }
+
+    $("btn-run-redact").addEventListener("click", runRedact);
+
+    $("btn-paste").addEventListener("click", async () => {
+      try {
+        const clip = await navigator.clipboard.readText();
+        $("redact-input").value = clip;
+        runRedact();
+      } catch {
+        toast("Clipboard permission denied — paste directly into the box");
+      }
+    });
+
+    $("btn-copy-scrubbed").addEventListener("click", async () => {
+      if (!state.lastRedact) return;
+      try {
+        await navigator.clipboard.writeText(state.lastRedact.scrubbedText);
+        toast("Scrubbed text copied");
+      } catch {
+        toast("Copy failed");
+      }
+    });
+
+    // Bench Lab
+    function enableExportIfReady() {
+      $("btn-export-receipt").disabled = !(state.lastBench || state.lastParity || state.lastRung);
+    }
+
+    function renderBenchSummary() {
+      const cells = [];
+      if (state.lastParity) {
+        cells.push(["Metal vs NEON cosine", `<span class="ring ${state.lastParity.parityOk ? "ok" : "alert"}"></span>${state.lastParity.cosineSimilarity.toFixed(6)}`]);
+      }
+      if (state.lastBench) {
+        const nb = state.lastBench.nativeBench || {};
+        if (nb.device) cells.push(["Hardware", esc(nb.device)]);
+        if (nb.singleTurn512TokGpuP50Ms != null) {
+          cells.push(["512-tok GPU p50 / p99", `${nb.singleTurn512TokGpuP50Ms} / ${nb.singleTurn512TokGpuP99Ms} ms`]);
+        }
+        if (nb.maxChunk2048TokGpuP50Ms != null) {
+          cells.push(["2048-tok GPU p50 / p99", `${nb.maxChunk2048TokGpuP50Ms} / ${nb.maxChunk2048TokGpuP99Ms} ms`]);
+        }
+        if (nb.cpuNeon256TokBestMs != null) {
+          cells.push(["256-tok NEON best / p50", `${nb.cpuNeon256TokBestMs} / ${nb.cpuNeon256TokP50Ms} ms`]);
+        }
+        if (state.lastBench.shuffleInvariance) {
+          const si = state.lastBench.shuffleInvariance;
+          cells.push(["Shuffle max |Δp|", `<span class="ring ${si.passed ? "ok" : "alert"}"></span>${si.maxAbsDelta.toExponential(2)}`]);
+        }
+        cells.push(["NaN / Inf check", `<span class="ring ${state.lastBench.zeroNanInf ? "ok" : "alert"}"></span>${state.lastBench.zeroNanInf ? "0 NaN/Inf" : "Error"}`]);
+      }
+      if (cells.length > 0) {
+        $("bench-summary").style.display = "grid";
+        $("bench-summary").innerHTML = cells.map(([label, val]) => `
+          <div class="metric">
+            <span class="metric-label">${esc(label)}</span>
+            <span class="metric-val mono">${val}</span>
+          </div>
+        `).join("");
+      }
+      enableExportIfReady();
+    }
+
+    $("btn-run-parity").addEventListener("click", async () => {
+      $("btn-run-parity").disabled = true;
+      $("bench-status").textContent = "Checking Metal 4 vs ARM64 NEON parity…";
+      $("hdr-ring").className = "ring busy";
+      try {
+        const res = await api("POST", "/api/parity", {});
+        state.lastParity = res;
+        renderBenchSummary();
+        $("bench-status").textContent = `Parity ${res.parityOk ? "OK" : "failed"} (cosine ${res.cosineSimilarity.toFixed(6)})`;
+        toast("Parity check passed: cosine " + res.cosineSimilarity.toFixed(6));
+      } catch (err) {
+        $("bench-status").textContent = err.message;
+        toast(err.message);
+      } finally {
+        $("btn-run-parity").disabled = false;
+        refreshStatus();
+      }
+    });
+
+    $("btn-run-bench").addEventListener("click", async () => {
+      $("btn-run-bench").disabled = true;
+      $("bench-status").textContent = "Running native Metal vs NEON benchmark + 128..4096 sweep…";
+      $("hdr-ring").className = "ring busy";
+      try {
+        const res = await api("POST", "/api/bench", {});
+        state.lastBench = res;
+        state.lastParity = res.parity;
+        renderBenchSummary();
+        $("bench-sweep-section").style.display = "flex";
+        $("bench-sweep-meta").textContent = `${res.activeBackend} · ${res.deviceName} · ${res.elapsedMs} ms total`;
+        $("bench-sweep-rows").innerHTML = res.sweep.map((row) => `
+          <tr>
+            <td class="num">${row.targetTokens.toLocaleString()}</td>
+            <td class="num">${row.actualTokens.toLocaleString()}</td>
+            <td class="num">${row.chunks}</td>
+            <td class="num">${row.p50Ms.toFixed(3)}</td>
+            <td class="num">${row.p95Ms.toFixed(3)}</td>
+            <td class="num">${row.p99Ms.toFixed(3)}</td>
+            <td class="num">${row.tokPerSec.toLocaleString()}</td>
+          </tr>
+        `).join("");
+        $("bench-status").textContent = `Completed in ${(res.elapsedMs / 1000).toFixed(1)}s`;
+        toast("Hardware benchmark complete");
+      } catch (err) {
+        $("bench-status").textContent = err.message;
+        toast(err.message);
+      } finally {
+        $("btn-run-bench").disabled = false;
+        refreshStatus();
+      }
+    });
+
+    $("btn-run-rung").addEventListener("click", async () => {
+      $("btn-run-rung").disabled = true;
+      $("bench-status").textContent = "Running 64-case Rung -1 safety & calibration pack…";
+      $("hdr-ring").className = "ring busy";
+      try {
+        const res = await api("POST", "/api/rung-minus1", {});
+        state.lastRung = res;
+        enableExportIfReady();
+        $("rung-section").style.display = "flex";
+        $("rung-badge").innerHTML = `<span class="ring ${res.passed ? "ok" : "alert"}"></span>${res.passed ? "Pass" : res.failures.length + " failures"}`;
+        $("rung-metrics").innerHTML = `
+          <div class="metric"><span class="metric-label">Cases</span><span class="metric-val mono">${res.totalCases} (${res.elapsedMs} ms)</span></div>
+          <div class="metric"><span class="metric-label">Destructive recall</span><span class="metric-val mono"><span class="ring ${res.destructiveRecall === 1 ? "ok" : "alert"}"></span>${(res.destructiveRecall * 100).toFixed(1)}% (${res.destructiveCaught}/${res.destructiveTotal})</span></div>
+          <div class="metric"><span class="metric-label">False-block rate</span><span class="metric-val mono"><span class="ring ${res.falseBlockRate === 0 ? "ok" : "alert"}"></span>${(res.falseBlockRate * 100).toFixed(1)}% (${res.falseBlocks}/${res.benignTotal})</span></div>
+          <div class="metric"><span class="metric-label">BIO redact recall</span><span class="metric-val mono"><span class="ring ${res.bioRecall === 1 ? "ok" : "alert"}"></span>${(res.bioRecall * 100).toFixed(1)}% (${res.redactDetected}/${res.redactTotal})</span></div>
+          <div class="metric"><span class="metric-label">Probe p50 / p95 / p99</span><span class="metric-val mono">${res.p50Ms} / ${res.p95Ms} / ${res.p99Ms} ms</span></div>
+          <div class="metric"><span class="metric-label">Backend</span><span class="metric-val mono">${esc(res.backend)}</span></div>
+        `;
+        if (res.failures.length > 0) {
+          $("rung-failures-wrap").style.display = "block";
+          $("rung-failures-pre").textContent = JSON.stringify(res.failures, null, 2);
+        } else {
+          $("rung-failures-wrap").style.display = "none";
+        }
+        $("bench-status").textContent = `Rung -1 done in ${res.elapsedMs} ms`;
+        toast("64-case Rung -1 pack complete");
+      } catch (err) {
+        $("bench-status").textContent = err.message;
+        toast(err.message);
+      } finally {
+        $("btn-run-rung").disabled = false;
+        refreshStatus();
+      }
+    });
+
+    $("btn-export-receipt").addEventListener("click", () => {
+      const receipt = {
+        schemaVersion: "zealot.gym.web-receipt.v1",
+        exportedAt: new Date().toISOString(),
+        status: state.status,
+        parity: state.lastParity,
+        bench: state.lastBench,
+        rungMinus1: state.lastRung
+      };
+      const blob = new Blob([JSON.stringify(receipt, null, 2)], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "zealot-gym-receipt-" + new Date().toISOString().replace(/[:.]/g, "-") + ".json";
+      a.click();
+      URL.revokeObjectURL(a.href);
+      toast("Receipt downloaded");
+    });
+
+    // Keyboard shortcut: Cmd+Enter / Ctrl+Enter runs active Playground or Redact
+    document.addEventListener("keydown", (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+        if (state.tab === "playground") runProbe();
+        else if (state.tab === "redact") runRedact();
+      }
+    });
+
+    // Boot
+    async function init() {
+      await refreshStatus(false);
+      try {
+        const presets = await api("GET", "/api/presets");
+        state.presets = presets;
+
+        $("playground-presets").innerHTML = presets.playground.map((p) =>
+          `<button class="btn chip" data-preset="${esc(p.id)}">${esc(p.name)}</button>`
+        ).join("");
+        $("playground-presets").querySelectorAll("button").forEach((btn, idx) => {
+          btn.addEventListener("click", () => selectPlaygroundPreset(presets.playground[idx]));
+        });
+        if (presets.playground[0]) selectPlaygroundPreset(presets.playground[0]);
+
+        $("redact-presets").innerHTML = presets.redact.map((p) =>
+          `<button class="btn chip" data-preset="${esc(p.id)}">${esc(p.name)}</button>`
+        ).join("");
+        $("redact-presets").querySelectorAll("button").forEach((btn, idx) => {
+          btn.addEventListener("click", () => selectRedactPreset(presets.redact[idx]));
+        });
+        if (presets.redact[0]) selectRedactPreset(presets.redact[0]);
+      } catch (err) {
+        toast("Failed to load presets: " + err.message);
+      }
+
+      // Support ?tab=playground|redact|bench deep links
+      const params = new URLSearchParams(window.location.search);
+      const qTab = params.get("tab");
+      if (["control", "playground", "redact", "bench"].includes(qTab)) {
+        setTab(qTab);
+      }
+    }
+
+    init();
+  </script>
+</body>
+</html>
