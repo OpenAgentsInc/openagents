@@ -200,4 +200,119 @@ describe("PsionicMobileApp PMU1 OTA updates wiring", () => {
       }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
     )
   })
+
+  it("auto-applies staged OTA silently with zero prompt when dev Auto 5s flag is enabled", async () => {
+    const applyPayloads: Array<Record<string, unknown>> = []
+    let stagedGen = 0
+    let activeGen = 7
+
+    const makeOtaStatus = () => ({
+      schema: "oa.psionic.mobile.pmu1.v1",
+      bootSlot: "active_ota",
+      embeddedGeneration: 1,
+      activeGeneration: activeGen,
+      stagedGeneration: stagedGen,
+      stagedStrikes: 0,
+      quarantinedGenerations: [],
+      runtimeFingerprint: "a".repeat(64)
+    })
+
+    const mockWindow: Record<string, unknown> = {
+      innerWidth: 390,
+      location: { hash: "", origin: "psionic://app" },
+      __PSIONIC_MOBILE_INIT__: {
+        schema: "oa.psionic.mobile.v1",
+        os: "ios",
+        appVersion: "0.7.0",
+        buildNumber: "2",
+        delivery: "ota",
+        initialSeq: 1
+      },
+      webkit: {
+        messageHandlers: {
+          psionicMobile: {
+            postMessage(msg: { id: string; method: string; params?: Record<string, unknown> }) {
+              const recv = mockWindow["__psionicMobileRecv"] as
+                | ((payload: Record<string, unknown>) => void)
+                | undefined
+              const reply = (ok: boolean, result?: unknown, error?: string) => {
+                queueMicrotask(() => {
+                  recv?.(ok ? { id: msg.id, ok: true, result } : { id: msg.id, ok: false, error })
+                })
+              }
+              switch (msg.method) {
+                case "boot.getInitSnapshot":
+                  reply(true, { ok: true, seq: 1, source: "ota" })
+                  break
+                case "boot.markInteractive":
+                case "device.haptic":
+                  reply(true, { ok: true })
+                  break
+                case "hosts.list":
+                  reply(true, { hosts: [] })
+                  break
+                case "share.drainPending":
+                  reply(true, { shares: [] })
+                  break
+                case "auth.cloudVault":
+                  reply(true, { ok: true, cloudVault: null })
+                  break
+                case "ota.getStatus":
+                  reply(true, { ota: makeOtaStatus() })
+                  break
+                case "ota.checkAndStage":
+                  stagedGen = 8
+                  reply(true, {
+                    otaStage: {
+                      updated: true,
+                      stagedGeneration: 8,
+                      downloadedBlobs: 1,
+                      reusedCachedBlobs: 9,
+                      downloadedBytes: 12_000,
+                      status: makeOtaStatus()
+                    }
+                  })
+                  break
+                case "ota.applyStaged":
+                  applyPayloads.push(msg.params ?? {})
+                  activeGen = 8
+                  stagedGen = 0
+                  reply(true, {
+                    otaApply: {
+                      applied: true,
+                      activeGeneration: 8,
+                      status: makeOtaStatus()
+                    }
+                  })
+                  break
+                default:
+                  reply(true, { ok: true })
+              }
+            }
+          }
+        }
+      }
+    }
+
+    Object.defineProperty(globalThis, "window", { value: mockWindow, configurable: true })
+    Object.defineProperty(globalThis, "document", {
+      value: {
+        visibilityState: "visible",
+        getElementById: () => null,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined
+      },
+      configurable: true
+    })
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(PsionicMobileApp, {})
+        yield* Effect.promise(() => new Promise<void>((r) => setTimeout(r, 80)))
+        // Auto-applied gen 8 with zero user interaction and no update prompt pill!
+        expect(applyPayloads).toHaveLength(1)
+        yield* play.expect(Locator.testId("ota-update-pill")).toBeAbsent()
+      }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
+    )
+  })
 })

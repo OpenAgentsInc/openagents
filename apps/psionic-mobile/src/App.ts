@@ -440,7 +440,8 @@ export const MobileModel = Schema.Struct({
   otaStatus: Schema.optional(Schema.Unknown),
   otaChecking: Schema.optional(Schema.Boolean),
   otaApplying: Schema.optional(Schema.Boolean),
-  otaLastCheckedMs: Schema.optional(Schema.Number)
+  otaLastCheckedMs: Schema.optional(Schema.Number),
+  otaAutoUpdateDev: Schema.optional(Schema.Boolean)
 })
 export type MobileModel = typeof MobileModel.Type
 
@@ -841,6 +842,7 @@ export const MobileMsg = UiSchema.TaggedEnum({
     deferredReason: Schema.optional(Schema.String),
     errorNotice: Schema.optional(Schema.String)
   },
+  ToggleDevAutoOtaRequested: {},
   OperationFailed: { message: Schema.String }
 })
 export type MobileMsg = typeof MobileMsg.Type
@@ -1821,6 +1823,36 @@ function toLiveSessionLoadedMsg(
 }
 
 const OTA_VISIBILITY_THROTTLE_MS = 60_000
+const OTA_DEV_POLL_INTERVAL_MS = 5_000
+const DEV_AUTO_OTA_STORAGE_KEY = "psionic.mobile.devAutoOta"
+
+function readDevAutoOtaEnabled(): boolean {
+  try {
+    if (typeof window !== "undefined" && typeof window.localStorage !== "undefined") {
+      const stored = window.localStorage.getItem(DEV_AUTO_OTA_STORAGE_KEY)
+      if (stored === "0" || stored === "false") return false
+      if (stored === "1" || stored === "true") return true
+    }
+  } catch {
+    // Storage unavailable in private/sandboxed contexts
+  }
+  // Dev flag: enabled by default inside native iOS/Android builds so OTA pushes apply silently every 5s.
+  return (
+    typeof window !== "undefined" &&
+    (window as unknown as { readonly __PSIONIC_MOBILE_INIT__?: unknown })
+      .__PSIONIC_MOBILE_INIT__ !== undefined
+  )
+}
+
+function writeDevAutoOtaEnabled(enabled: boolean): void {
+  try {
+    if (typeof window !== "undefined" && typeof window.localStorage !== "undefined") {
+      window.localStorage.setItem(DEV_AUTO_OTA_STORAGE_KEY, enabled ? "1" : "0")
+    }
+  } catch {
+    // Ignore storage quota / sandbox errors
+  }
+}
 
 async function waitForFirstPaint(): Promise<void> {
   if (typeof requestAnimationFrame !== "function") return
@@ -4403,8 +4435,21 @@ const bridgeRuntimeStream = (focusedStreamId: string | undefined): Stream.Stream
         if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
           window.addEventListener("resize", onResize)
         }
+        const devOtaTimer =
+          typeof setInterval === "function"
+            ? setInterval(() => {
+                if (!readDevAutoOtaEnabled()) return
+                if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+                  return
+                }
+                Queue.offerUnsafe(queue, MobileMsg.OtaCheckRequested({ silent: true }))
+              }, OTA_DEV_POLL_INTERVAL_MS)
+            : undefined
 
         return () => {
+          if (devOtaTimer !== undefined && typeof clearInterval === "function") {
+            clearInterval(devOtaTimer)
+          }
           unsubSse()
           unsubVoice()
           unsubNet()
@@ -4612,7 +4657,8 @@ export const PsionicMobileApp = Html.component({
       otaStatus: undefined,
       otaChecking: false,
       otaApplying: false,
-      otaLastCheckedMs: 0
+      otaLastCheckedMs: 0,
+      otaAutoUpdateDev: readDevAutoOtaEnabled()
     }).run(BootMobileCommand.make())
   },
   subscriptions: ({ model }) => [
@@ -7196,10 +7242,14 @@ export const PsionicMobileApp = Html.component({
       $.set({ ...$.model, previewErrors: [] }),
     OtaCheckRequested: ($, { silent }) => {
       const now = Date.now()
-      if (silent && now - ($.model.otaLastCheckedMs ?? 0) < OTA_VISIBILITY_THROTTLE_MS) {
+      const throttleMs =
+        $.model.otaAutoUpdateDev === true
+          ? OTA_DEV_POLL_INTERVAL_MS - 500
+          : OTA_VISIBILITY_THROTTLE_MS
+      if (silent && now - ($.model.otaLastCheckedMs ?? 0) < throttleMs) {
         return $.set($.model)
       }
-      if ($.model.otaChecking === true) {
+      if ($.model.otaChecking === true || $.model.otaApplying === true) {
         return $.set($.model)
       }
       return $.set({
@@ -7209,13 +7259,55 @@ export const PsionicMobileApp = Html.component({
         ...(silent ? {} : { errorNotice: undefined, statusNotice: undefined })
       }).run(OtaCheckAndStageCommand.make({ silent }))
     },
-    OtaStatusLoaded: ($, { status, checkedAtMs, silent }) =>
-      $.set({
+    OtaStatusLoaded: ($, { status, checkedAtMs, silent }) => {
+      const nextStatus = (status ?? $.model.otaStatus) as MobileOtaStatus | undefined
+      const baseModel = {
         ...$.model,
-        otaStatus: status ?? $.model.otaStatus,
+        otaStatus: nextStatus,
         otaChecking: silent ? $.model.otaChecking : false,
         otaLastCheckedMs: checkedAtMs ?? $.model.otaLastCheckedMs
-      }),
+      }
+      const hasStaged =
+        nextStatus !== undefined &&
+        nextStatus.stagedGeneration > nextStatus.activeGeneration &&
+        nextStatus.stagedGeneration > nextStatus.embeddedGeneration
+      if (baseModel.otaAutoUpdateDev === true && hasStaged && baseModel.otaApplying !== true) {
+        const voiceActive =
+          (baseModel.voiceState as MobileVoiceDuplexState | undefined)?.active === true
+        const draftEl =
+          typeof document !== "undefined"
+            ? (document.getElementById("pm-composer-input") as HTMLTextAreaElement | null)
+            : null
+        const hasUnsentDraft =
+          (baseModel.composerDraft ?? "").trim().length > 0 ||
+          (draftEl?.value.trim().length ?? 0) > 0 ||
+          (baseModel.draftAttachments as ReadonlyArray<MobilePickedAttachment>).length > 0 ||
+          outboxQueue.size() > 0
+        if (!voiceActive && !hasUnsentDraft) {
+          return $.set({
+            ...baseModel,
+            otaApplying: true
+          }).run(
+            OtaApplyStagedCommand.make({
+              voiceActive: false,
+              turnActive: false,
+              approvalPending: false,
+              hasUnsentDraft: false
+            })
+          )
+        }
+      }
+      return $.set(baseModel)
+    },
+    ToggleDevAutoOtaRequested: ($) => {
+      const nextEnabled = !($.model.otaAutoUpdateDev === true)
+      writeDevAutoOtaEnabled(nextEnabled)
+      const nextState = $.set({
+        ...$.model,
+        otaAutoUpdateDev: nextEnabled
+      })
+      return nextEnabled ? nextState.run(OtaCheckAndStageCommand.make({ silent: true })) : nextState
+    },
     OtaApplyRequested: ($) => {
       if ($.model.otaApplying === true) return $.set($.model)
       const voiceActive =
@@ -7312,7 +7404,7 @@ export const PsionicMobileApp = Html.component({
       : 1
 
     const renderOtaUpdatePill = () =>
-      otaHasStagedUpdate && otaStatus
+      otaHasStagedUpdate && otaStatus && model.otaAutoUpdateDev !== true
         ? h.button
             .key("ota-update-pill")
             .class("pm-ota-pill")
@@ -9405,24 +9497,35 @@ export const PsionicMobileApp = Html.component({
                 InlinePair(h, {
                   primary: "Updates",
                   muted:
-                    otaHasStagedUpdate && otaStatus
+                    otaHasStagedUpdate && otaStatus && model.otaAutoUpdateDev !== true
                       ? `Update ready · gen ${otaStatus.stagedGeneration}`
                       : model.otaChecking === true
                         ? `Checking… · gen ${otaDisplayGen}`
-                        : `Up to date · gen ${otaDisplayGen}`
+                        : model.otaAutoUpdateDev === true
+                          ? `Auto 5s · gen ${otaDisplayGen}`
+                          : `Up to date · gen ${otaDisplayGen}`
                 })
               ),
-              renderActionButton({
-                size: "sm",
-                loading: otaHasStagedUpdate
-                  ? model.otaApplying === true
-                  : model.otaChecking === true,
-                onClick: otaHasStagedUpdate
-                  ? MobileMsg.OtaApplyRequested()
-                  : MobileMsg.OtaCheckRequested({ silent: false }),
-                testId: "hosts-ota-action-btn",
-                label: otaHasStagedUpdate ? "Reload" : "Check"
-              })
+              h.div.class("pm-thread-bar-actions").children(
+                renderActionButton({
+                  size: "sm",
+                  selected: model.otaAutoUpdateDev === true,
+                  onClick: MobileMsg.ToggleDevAutoOtaRequested(),
+                  testId: "hosts-ota-auto-btn",
+                  label: model.otaAutoUpdateDev === true ? "Auto 5s" : "Manual"
+                }),
+                renderActionButton({
+                  size: "sm",
+                  loading: otaHasStagedUpdate
+                    ? model.otaApplying === true
+                    : model.otaChecking === true,
+                  onClick: otaHasStagedUpdate
+                    ? MobileMsg.OtaApplyRequested()
+                    : MobileMsg.OtaCheckRequested({ silent: false }),
+                  testId: "hosts-ota-action-btn",
+                  label: otaHasStagedUpdate ? "Reload" : "Check"
+                })
+              )
             )
         )
 
