@@ -349,12 +349,18 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
                     const rawAnswers = settled.answers ?? {}
                     const answerMap: Record<string, string> = {}
                     const details: Array<AskUserQuestionAnswer> = []
+                    const inlineFeedback =
+                      typeof settled.feedback === "string" && settled.feedback.trim().length > 0
+                        ? settled.feedback.trim()
+                        : undefined
                     for (const [idx, q] of qReq.questions.entries()) {
                       const rawVal =
                         rawAnswers[q.question] ??
                         rawAnswers[q.header] ??
                         rawAnswers[`q${idx}`] ??
-                        (qReq.questions.length === 1 ? rawAnswers["option"] : undefined)
+                        (qReq.questions.length === 1
+                          ? (rawAnswers["option"] ?? rawAnswers["reply"] ?? inlineFeedback)
+                          : undefined)
                       const strVal = Array.isArray(rawVal)
                         ? rawVal.map(String).join(", ")
                         : typeof rawVal === "string"

@@ -380,7 +380,7 @@ export function handleDesktopMessageWithContext(
       ) {
         const attachment = rt.psionicServerAttachment
         void (async () => {
-          await attachment
+          const ensured = await attachment
             .ensureSession({
               sessionID: conversationId,
               cwd: boundSubmitContainer ? boundSubmitContainer.hostMirrorDir : rt.activeCwd,
@@ -388,10 +388,36 @@ export function handleDesktopMessageWithContext(
               model: rt.prefs.selectedModel
             })
             .catch(() => null)
-          const unfollow = attachment.followSession(conversationId, {
-            afterSeq: attachment.getLastSeenSeq(conversationId),
+          const baselineSeq = Math.max(
+            attachment.getLastSeenSeq(conversationId),
+            ensured?.latestSeq ?? 0
+          )
+          let turnSettled = false
+          let unfollow: (() => Promise<void>) | undefined
+          const rearmPassiveFollower = (): void => {
+            const passiveStartSeq = Math.max(attachment.getLastSeenSeq(conversationId), baselineSeq)
+            attachment.followSession(conversationId, {
+              afterSeq: passiveStartSeq,
+              follow: true,
+              onEntry: (passiveEntry) => {
+                if (passiveEntry.seq <= passiveStartSeq) return
+                ctx.pushIdeEventToWeb({ kind: "psionic_daemon_session_log", entry: passiveEntry })
+              }
+            })
+          }
+          const finalizeTurnStream = (): void => {
+            if (turnSettled) return
+            turnSettled = true
+            if (unfollow) {
+              void unfollow()
+            }
+            rearmPassiveFollower()
+          }
+          unfollow = attachment.followSession(conversationId, {
+            afterSeq: baselineSeq,
             follow: true,
             onEntry: (entry) => {
+              if (entry.seq <= baselineSeq) return
               ctx.pushIdeEventToWeb({ kind: "psionic_daemon_session_log", entry })
               if (entry.type === "turn_event" && entry.event) {
                 const evRec = entry.event as Record<string, unknown>
@@ -421,7 +447,7 @@ export function handleDesktopMessageWithContext(
                   })
                 }
                 ctx.pushEventToWeb({ kind: "idle", conversationId })
-                void unfollow()
+                finalizeTurnStream()
               }
             }
           })
@@ -431,13 +457,13 @@ export function handleDesktopMessageWithContext(
               wait: false
             })
           } catch (err) {
-            void unfollow()
             ctx.pushEventToWeb({
               kind: "error",
               conversationId,
               message: err instanceof Error ? err.message : String(err)
             })
             ctx.pushEventToWeb({ kind: "idle", conversationId })
+            finalizeTurnStream()
           }
         })()
         return

@@ -47,6 +47,7 @@ export interface DesktopMobilePairingStateSnapshot {
 export interface DaemonTunnelStabilitySample {
   readonly pid: number
   readonly serverId: string
+  readonly version?: string | undefined
   readonly daemonUrl: string
   readonly token: string
   readonly tunnelPublicUrl: string | null
@@ -105,6 +106,36 @@ function formatRouteBadgeLabel(kind: PairingCandidateRouteKind): string {
     case "custom":
       return "Custom"
   }
+}
+
+const MAX_QR_UTF8_BYTES = 271
+
+function selectCompactQrPayload(offer: MintedPairingOffer): string {
+  if (Buffer.byteLength(offer.pairUri, "utf8") <= MAX_QR_UTF8_BYTES) {
+    return offer.pairUri
+  }
+  const params = new URLSearchParams()
+  params.set("c", offer.code)
+  params.set("cc", offer.confirmationCode)
+  if (offer.hostPublicKeySpki) {
+    params.set("hk", offer.hostPublicKeySpki)
+  }
+  for (const cand of offer.candidateUrls) {
+    const next = new URLSearchParams(params)
+    next.append("u", cand.url)
+    const trial = `psioniccode://pair?${next.toString()}`
+    if (Buffer.byteLength(trial, "utf8") <= MAX_QR_UTF8_BYTES) {
+      params.append("u", cand.url)
+    }
+  }
+  const compactUri = `psioniccode://pair?${params.toString()}`
+  if (Buffer.byteLength(compactUri, "utf8") <= MAX_QR_UTF8_BYTES) {
+    return compactUri
+  }
+  if (offer.webConnectUrl && Buffer.byteLength(offer.webConnectUrl, "utf8") <= MAX_QR_UTF8_BYTES) {
+    return offer.webConnectUrl
+  }
+  return `psioniccode://pair?c=${encodeURIComponent(offer.code)}&cc=${encodeURIComponent(offer.confirmationCode)}`
 }
 
 /**
@@ -171,7 +202,7 @@ export async function computeStableMobilePairingSnapshot(deps: {
       continue
     }
 
-    const qrSpec = buildQrSvgSpec(offer.pairUri, 2)
+    const qrSpec = buildQrSvgSpec(selectCompactQrPayload(offer), 2)
     const seenKinds = new Set<string>()
     const routes: Array<MobilePairingRouteBadge> = []
     for (const cand of offer.candidateUrls) {
@@ -315,12 +346,18 @@ async function resolveActiveDaemonSample(
     const health = (await res.json()) as {
       readonly id?: string
       readonly pid?: number
+      readonly version?: string
     }
+    const resolvedVersion =
+      typeof health.version === "string" && health.version.length > 0
+        ? health.version
+        : reg?.version
     return {
       serviceDir,
       sample: {
         pid: typeof health.pid === "number" ? health.pid : (reg?.pid ?? process.pid),
         serverId: typeof health.id === "string" ? health.id : (reg?.id ?? ""),
+        ...(resolvedVersion ? { version: resolvedVersion } : {}),
         daemonUrl: candidateUrl,
         token: candidateToken,
         tunnelPublicUrl: readActiveTunnelPublicUrlSync(serviceDir)
@@ -370,7 +407,24 @@ async function ensureGatewayForSample(
   const forwardHandler = async (request: Request): Promise<Response> => {
     const parsed = new URL(request.url, "http://127.0.0.1")
     const targetUrl = `${sample.daemonUrl}${parsed.pathname}${parsed.search}`
-    return await fetchImpl(new Request(targetUrl, request))
+    return await fetchImpl(new Request(targetUrl, request), { redirect: "manual" })
+  }
+
+  const serverId = sample.serverId.trim() || `srv_${sample.pid}`
+  const hostName = os.hostname()
+  let daemonPort: number | undefined
+  try {
+    const parsedPort = Number.parseInt(new URL(sample.daemonUrl).port, 10)
+    if (Number.isInteger(parsedPort) && parsedPort > 0 && parsedPort <= 65535) {
+      daemonPort = parsedPort
+    }
+  } catch {
+    daemonPort = undefined
+  }
+  const mdnsConfig = {
+    serverId,
+    ...(sample.version ? { version: sample.version } : {}),
+    hostName
   }
 
   const desiredPort = resolveDefaultServicePort()
@@ -379,13 +433,17 @@ async function ensureGatewayForSample(
     gateway = await startPairedNetworkGateway({
       handler: forwardHandler,
       masterSecret: sample.token,
-      port: desiredPort
+      port: desiredPort,
+      ...(daemonPort !== undefined ? { daemonPort } : {}),
+      mdns: mdnsConfig
     })
   } catch {
     gateway = await startPairedNetworkGateway({
       handler: forwardHandler,
       masterSecret: sample.token,
-      port: 0
+      port: 0,
+      ...(daemonPort !== undefined ? { daemonPort } : {}),
+      mdns: mdnsConfig
     })
   }
 

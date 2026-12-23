@@ -292,13 +292,74 @@ function hasActiveWriterLockOrPid(sourcePath: string): boolean {
   return false
 }
 
+function probeLiveSourceMtimeMs(sourcePath: string): number {
+  if (!sourcePath) return 0
+  let maxMtimeMs = 0
+  try {
+    const st = fs.statSync(sourcePath)
+    if (st.isFile() && st.mtimeMs > maxMtimeMs) {
+      maxMtimeMs = st.mtimeMs
+    }
+  } catch {
+    return 0
+  }
+  const lower = sourcePath.toLowerCase()
+  if (lower.endsWith(".db") || lower.endsWith(".sqlite") || lower.endsWith(".sqlite3")) {
+    for (const suffix of ["-wal", "-shm"]) {
+      try {
+        const sideSt = fs.statSync(`${sourcePath}${suffix}`)
+        if (sideSt.mtimeMs > maxMtimeMs) {
+          maxMtimeMs = sideSt.mtimeMs
+        }
+      } catch {
+        // Optional WAL/SHM companion absent
+      }
+    }
+  }
+  return Math.floor(maxMtimeMs)
+}
+
+function isSqliteBusyError(err: unknown): boolean {
+  if (!err) return false
+  if (typeof err === "object") {
+    const rec = err as {
+      readonly code?: unknown
+      readonly errcode?: unknown
+      readonly errstr?: unknown
+      readonly message?: unknown
+    }
+    if (rec.errcode === 5 || rec.errcode === 6) return true
+    if (
+      typeof rec.code === "string" &&
+      /SQLITE_BUSY|SQLITE_LOCKED/i.test(rec.code)
+    ) {
+      return true
+    }
+    if (
+      typeof rec.errstr === "string" &&
+      /busy|locked/i.test(rec.errstr)
+    ) {
+      return true
+    }
+    if (
+      typeof rec.message === "string" &&
+      /SQLITE_BUSY|SQLITE_LOCKED|database is locked|table is locked/i.test(rec.message)
+    ) {
+      return true
+    }
+  }
+  return /SQLITE_BUSY|SQLITE_LOCKED|database is locked|table is locked/i.test(String(err))
+}
+
 function computeControlMode(
   updatedAtMs: number,
   sourcePath: string,
   nowMs: number,
   activeWindowMs: number
 ): ExternalCatalogControlMode {
-  if (nowMs - updatedAtMs < activeWindowMs) {
+  const liveMtimeMs = probeLiveSourceMtimeMs(sourcePath)
+  const effectiveUpdatedAtMs = Math.max(updatedAtMs, liveMtimeMs)
+  if (nowMs - effectiveUpdatedAtMs < activeWindowMs) {
     return "observed_active"
   }
   if (hasActiveWriterLockOrPid(sourcePath)) {
@@ -651,6 +712,7 @@ export interface ExternalHarnessCatalogOptions {
   readonly activeWindowMs?: number | undefined
   readonly syncTtlMs?: number | undefined
   readonly nowMs?: (() => number) | undefined
+  readonly openReadOnlySqlite?: ((filePath: string) => DatabaseSync) | undefined
 }
 
 export class ExternalHarnessCatalog {
@@ -661,6 +723,8 @@ export class ExternalHarnessCatalog {
   private readonly activeWindowMs: number
   private readonly syncTtlMs: number
   private readonly getNowMs: () => number
+  private readonly openReadOnlySqlite: (filePath: string) => DatabaseSync
+  private readonly sqliteBusySources = new Set<string>()
   private closed = false
   private hasInitialSync = false
   private lastSyncAtMs = 0
@@ -674,6 +738,9 @@ export class ExternalHarnessCatalog {
     this.activeWindowMs = Math.max(250, options?.activeWindowMs ?? DEFAULT_ACTIVE_WRITER_WINDOW_MS)
     this.syncTtlMs = Math.max(0, options?.syncTtlMs ?? DEFAULT_SYNC_TTL_MS)
     this.getNowMs = options?.nowMs ?? (() => Date.now())
+    this.openReadOnlySqlite =
+      options?.openReadOnlySqlite ??
+      ((filePath: string) => new DatabaseSync(filePath, { open: true, readOnly: true }))
 
     if (options?.dbPath === false) {
       this.dbPath = ":memory:"
@@ -694,13 +761,45 @@ export class ExternalHarnessCatalog {
     return this.dbPath
   }
 
+  private probeSqliteSourceBusy(filePath: string): boolean {
+    if (!filePath) return false
+    const resolved = path.resolve(filePath)
+    let roDb: DatabaseSync | undefined
+    try {
+      roDb = this.openReadOnlySqlite(filePath)
+      roDb.prepare(`SELECT count(*) AS c FROM sqlite_master`).get()
+      this.sqliteBusySources.delete(resolved)
+      return false
+    } catch (err) {
+      if (isSqliteBusyError(err)) {
+        this.sqliteBusySources.add(resolved)
+        return true
+      }
+      return false
+    } finally {
+      if (roDb) {
+        try {
+          roDb.close()
+        } catch {
+          // Ignore close error
+        }
+      }
+    }
+  }
+
   private toSummary(row: CatalogSessionDbRow, nowMs: number): ExternalCatalogSessionSummary {
-    const controlMode = computeControlMode(
-      row.updated_at_ms,
-      row.source_path,
-      nowMs,
-      this.activeWindowMs
-    )
+    const liveMtimeMs = probeLiveSourceMtimeMs(row.source_path)
+    const effectiveUpdatedAtMs = Math.max(row.updated_at_ms, liveMtimeMs)
+    const isBusySqlite =
+      Boolean(row.source_path) && this.sqliteBusySources.has(path.resolve(row.source_path))
+    const controlMode: ExternalCatalogControlMode = isBusySqlite
+      ? "observed_active"
+      : computeControlMode(
+          effectiveUpdatedAtMs,
+          row.source_path,
+          nowMs,
+          this.activeWindowMs
+        )
     return {
       catalogId: row.catalog_id,
       harness: row.harness,
@@ -708,8 +807,8 @@ export class ExternalHarnessCatalog {
       title: row.title,
       cwd: row.cwd,
       model: row.model,
-      updatedAt: new Date(row.updated_at_ms).toISOString(),
-      updatedAtMs: row.updated_at_ms,
+      updatedAt: new Date(effectiveUpdatedAtMs).toISOString(),
+      updatedAtMs: effectiveUpdatedAtMs,
       turnCount: row.turn_count,
       messageCount: row.message_count,
       stepCount: row.step_count,
@@ -882,7 +981,38 @@ export class ExternalHarnessCatalog {
         source.size
       )
       if (!slice || slice.text.trim().length === 0) {
-        return []
+        // Active mid-line / torn write without trailing newline yet: advance updated_at_ms & control_mode
+        // while preserving `prevCursor.byte_offset` so the full line is parsed once `\n` lands!
+        const tornUpdatedAtMs = Math.floor(source.mtimeMs)
+        const tornControlMode = computeControlMode(
+          tornUpdatedAtMs,
+          source.filePath,
+          nowMs,
+          this.activeWindowMs
+        )
+        this.db
+          .prepare(
+            `UPDATE catalog_sessions
+             SET updated_at_ms = ?, control_mode = ?
+             WHERE catalog_id = ?`
+          )
+          .run(tornUpdatedAtMs, tornControlMode, catalogId)
+        this.upsertSourceCursor({
+          sourceKey,
+          harness: source.harness,
+          sourceKind: "jsonl",
+          filePath: source.filePath,
+          mtimeMs: source.mtimeMs,
+          byteSize: prevCursor.byte_size,
+          byteOffset: prevCursor.byte_offset,
+          lastRowid: 0
+        })
+        const updatedTornRow = this.db
+          .prepare(`SELECT * FROM catalog_sessions WHERE catalog_id = ?`)
+          .get(catalogId) as CatalogSessionDbRow | undefined
+        return updatedTornRow && prevSession.control_mode !== tornControlMode
+          ? [{ summary: this.toSummary(updatedTornRow, nowMs), deltaEvents: [] }]
+          : []
       }
 
       const prevEvents = this.toDetail(prevSession, nowMs).events
@@ -1072,9 +1202,10 @@ export class ExternalHarnessCatalog {
       return []
     }
 
+    const resolvedSourcePath = path.resolve(source.filePath)
     let roDb: DatabaseSync | undefined
     try {
-      roDb = new DatabaseSync(source.filePath, { open: true, readOnly: true })
+      roDb = this.openReadOnlySqlite(source.filePath)
       const tableRows = roDb
         .prepare(`SELECT name FROM sqlite_master WHERE type = 'table'`)
         .all() as Array<{ name?: string }>
@@ -1249,8 +1380,24 @@ export class ExternalHarnessCatalog {
         this.db.exec("ROLLBACK;")
         throw err
       }
+      this.sqliteBusySources.delete(resolvedSourcePath)
       return deltas
-    } catch {
+    } catch (err) {
+      if (isSqliteBusyError(err)) {
+        this.sqliteBusySources.add(resolvedSourcePath)
+        const busyUpdatedAtMs = Math.max(Math.floor(nowMs), Math.floor(source.mtimeMs))
+        this.db
+          .prepare(
+            `UPDATE catalog_sessions
+             SET control_mode = 'observed_active', updated_at_ms = ?
+             WHERE source_path = ?`
+          )
+          .run(busyUpdatedAtMs, source.filePath)
+        const affected = this.db
+          .prepare(`SELECT * FROM catalog_sessions WHERE source_path = ?`)
+          .all(source.filePath) as unknown as Array<CatalogSessionDbRow>
+        return affected.map((row) => ({ summary: this.toSummary(row, nowMs), deltaEvents: [] }))
+      }
       return []
     } finally {
       if (roDb) {
@@ -1382,6 +1529,7 @@ export class ExternalHarnessCatalog {
             size: stat.size
           }
           if (sourceKind === "sqlite") {
+            this.probeSqliteSourceBusy(existing.source_path)
             this.indexSqliteSource(src, nowMs)
           } else {
             this.indexJsonlOrJsonSource(src, nowMs)
@@ -1484,6 +1632,11 @@ export class ExternalHarnessCatalog {
         }
       }
       watchDirs(root.dir, 0)
+    }
+
+    // Catch any write that landed while OS FSEvents stream was asynchronously arming
+    if (this.watchers.length > 0) {
+      scheduleFlush()
     }
   }
 

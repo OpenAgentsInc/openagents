@@ -402,15 +402,27 @@ export const start = Effect.fn("ServerProcess.start")(function* (
           )
         : ":memory:"
 
+  const defaultServiceDir = path.resolve(resolveDefaultPsionicServiceDir(options.homeDir))
+  const isCustomServiceDir =
+    targetServiceFile !== undefined &&
+    path.resolve(path.dirname(targetServiceFile)) !== defaultServiceDir
+  const isolateImplicitHomeCatalog =
+    (targetServiceFile === undefined || isCustomServiceDir) &&
+    options.homeDir === undefined &&
+    options.externalCatalogHomeDir === undefined &&
+    options.externalCatalogRoots === undefined &&
+    options.externalCatalog === undefined
+
+  const effectiveCatalogRoots = isolateImplicitHomeCatalog ? [] : options.externalCatalogRoots
   const effectiveCatalogDbPath =
     options.externalCatalogDbPath !== undefined
       ? options.externalCatalogDbPath
-      : targetServiceFile !== undefined
+      : targetServiceFile !== undefined && !isolateImplicitHomeCatalog
         ? path.join(path.dirname(targetServiceFile), "harness-catalog.sqlite")
         : false
   const effectiveCatalogWatch =
     options.externalCatalogWatch ??
-    (targetServiceFile !== undefined ||
+    ((targetServiceFile !== undefined && !isolateImplicitHomeCatalog) ||
       options.externalCatalogRoots !== undefined ||
       options.externalCatalog !== undefined)
 
@@ -418,6 +430,7 @@ export const start = Effect.fn("ServerProcess.start")(function* (
     ...options,
     ...(effectiveServerId !== undefined ? { serverId: effectiveServerId } : {}),
     ...(options.homeDir !== undefined ? { externalCatalogHomeDir: options.homeDir } : {}),
+    ...(effectiveCatalogRoots !== undefined ? { externalCatalogRoots: effectiveCatalogRoots } : {}),
     externalCatalogDbPath: effectiveCatalogDbPath,
     externalCatalogWatch: effectiveCatalogWatch,
     stateDbPath: effectiveStateDbPath,

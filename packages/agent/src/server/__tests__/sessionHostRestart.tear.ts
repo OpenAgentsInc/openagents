@@ -275,7 +275,9 @@ class SessionHostRestartTearHarness {
             raw: { hydratedGeneration: self.restartCount, getPrompts: () => [...historyPrompts] },
             runTurn: (turnCtx) =>
               Effect.gen(function* () {
-                const rawMsgId = turnCtx.metadata?.["clientMessageId"]
+                const rawMsgId =
+                  turnCtx.metadata?.["logicalClientMessageId"] ??
+                  turnCtx.metadata?.["clientMessageId"]
                 if (typeof rawMsgId === "string" && rawMsgId.length > 0) {
                   const msgKey = `${turnCtx.sessionID}:${rawMsgId}`
                   const nextCount = (self.executionsByMessageKey.get(msgKey) ?? 0) + 1
@@ -380,7 +382,6 @@ class SessionHostRestartTearHarness {
         maxEventBufferSize: 32,
         stateDbPath: self.dbPath,
         driver: self.buildDriver(),
-        plantBug: self.plantSkipDedupBug ? "skip-client-message-id-dedup" : undefined,
         simulateSigkillOnShutdown: () => self.simulateSigkill
       }).pipe(Layer.provideMerge(feedLayer))
 
@@ -409,12 +410,20 @@ class SessionHostRestartTearHarness {
                 ? "holdTurn"
                 : "fast"
 
+            const wireClientMessageId = self.plantSkipDedupBug
+              ? undefined
+              : ev.clientMessageId
             const resExit = yield* self.host
               .promptSession(ev.sessionId, {
                 prompt: ev.prompt,
-                clientMessageId: ev.clientMessageId,
+                ...(wireClientMessageId !== undefined
+                  ? { clientMessageId: wireClientMessageId }
+                  : {}),
                 metadata: {
-                  clientMessageId: ev.clientMessageId,
+                  ...(wireClientMessageId !== undefined
+                    ? { clientMessageId: wireClientMessageId }
+                    : {}),
+                  logicalClientMessageId: ev.clientMessageId,
                   mode: modeMeta
                 }
               })
@@ -506,11 +515,22 @@ class SessionHostRestartTearHarness {
               const runRacer = Effect.gen(function* () {
                 yield* Effect.yieldNow
                 const alreadyAdmittedBeforeCall = self.firstReceiptByMessageKey.has(msgKey)
+                const wireClientMessageId = self.plantSkipDedupBug
+                  ? undefined
+                  : clientMessageId
                 const exit = yield* self.host
                   .promptSession(action.sessionID, {
                     prompt,
-                    clientMessageId,
-                    metadata: { clientMessageId, mode: "fast" }
+                    ...(wireClientMessageId !== undefined
+                      ? { clientMessageId: wireClientMessageId }
+                      : {}),
+                    metadata: {
+                      ...(wireClientMessageId !== undefined
+                        ? { clientMessageId: wireClientMessageId }
+                        : {}),
+                      logicalClientMessageId: clientMessageId,
+                      mode: "fast"
+                    }
                   })
                   .pipe(Effect.exit)
                 if (Exit.isSuccess(exit)) {

@@ -29,6 +29,7 @@ import {
   resolveDefaultPsionicServiceDir,
   resolveServiceFilePath,
   writeServiceRegistrationAtomicSync,
+  type ExternalCatalogRoot,
   type LoopbackWebServeOptions,
   type PsionicSessionDriver,
   type StartedServerProcess,
@@ -105,6 +106,9 @@ export interface PsionicDaemonServerOptions {
   readonly skillsDebounceMs?: number | undefined
   readonly watchSkillsFs?: boolean | undefined
   readonly mcpUpstreamProxy?: UpstreamMcpProxyRegistry | undefined
+  readonly externalCatalogRoots?: ReadonlyArray<ExternalCatalogRoot> | undefined
+  readonly externalCatalogDbPath?: string | false | undefined
+  readonly externalCatalogWatch?: boolean | undefined
 }
 
 export function resolveDefaultDaemonDir(homeDir: string = os.homedir()): string {
@@ -386,6 +390,14 @@ export class PsionicDaemonServer {
           mcpUpstreamProxy: self.mcpUpstreamProxy,
           getDaemonBaseUrl: () => (self.started ? `http://127.0.0.1:${self.port}` : undefined)
         })
+        const defaultDaemonDir = path.resolve(resolveDefaultPsionicServiceDir(self.options.homeDir))
+        const daemonStateDir = path.dirname(self.serviceFile)
+        const isCustomDaemonDir = path.resolve(daemonStateDir) !== defaultDaemonDir
+        const isolateImplicitHome =
+          isCustomDaemonDir &&
+          self.options.homeDir === undefined &&
+          self.options.externalCatalogRoots === undefined
+
         const proc = yield* ServerProcess.start({
           hostname: "127.0.0.1",
           port: self.options.port ?? 0,
@@ -398,13 +410,20 @@ export class PsionicDaemonServer {
           maxEventBufferSize: self.options.maxEventBufferSize,
           serviceFile: self.serviceFile,
           homeDir: self.options.homeDir,
+          externalCatalogRoots: isolateImplicitHome ? [] : self.options.externalCatalogRoots,
+          externalCatalogDbPath: isolateImplicitHome
+            ? (self.options.externalCatalogDbPath ?? false)
+            : self.options.externalCatalogDbPath,
+          externalCatalogWatch: isolateImplicitHome
+            ? (self.options.externalCatalogWatch ?? false)
+            : self.options.externalCatalogWatch,
           stateDbPath:
             self.options.stateDbPath !== undefined
               ? self.options.stateDbPath
               : self.options.persistSession === false
                 ? false
                 : undefined,
-          pairingStateDir: path.dirname(self.serviceFile),
+          pairingStateDir: daemonStateDir,
           defaultDirectory: defaultCwd,
           driver,
           drivers: self.options.drivers,
@@ -437,7 +456,9 @@ export class PsionicDaemonServer {
         ) {
           yield* cloudCapabilities
             .startDaemonCloudMirrorEffect({
-              homeDir: self.options.homeDir,
+              homeDir:
+                self.options.homeDir ??
+                (isCustomDaemonDir ? (self.options.daemonDir ?? daemonStateDir) : undefined),
               originHostIdFallback: proc.registration.id,
               sessionHost: proc.handle.host,
               eventFeed: proc.handle.feed,

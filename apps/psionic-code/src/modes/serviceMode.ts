@@ -560,23 +560,13 @@ export async function runServiceForeground(options: RunServiceModeOptions = {}):
       server.requestHandler ??
       (async (request: Request) => {
         const parsed = new URL(request.url, "http://127.0.0.1")
-        return await fetch(new Request(`${state.url}${parsed.pathname}${parsed.search}`, request))
+        return await fetch(new Request(`${state.url}${parsed.pathname}${parsed.search}`, request), {
+          redirect: "manual"
+        })
       })
-    try {
-      gateway = await startPairedNetworkGateway({
-        handler: requestHandler,
-        masterSecret: state.token,
-        port: desiredGatewayPort
-      })
-    } catch {
-      gateway = await startPairedNetworkGateway({
-        handler: requestHandler,
-        masterSecret: state.token,
-        port: 0
-      })
-    }
 
     let serverId = `srv_${state.pid}`
+    let daemonVersion = state.version
     try {
       const hRes = await requestHandler(
         new Request("http://127.0.0.1/api/health", {
@@ -584,13 +574,41 @@ export async function runServiceForeground(options: RunServiceModeOptions = {}):
         })
       )
       if (hRes.ok) {
-        const hj = (await hRes.json()) as { readonly id?: string }
+        const hj = (await hRes.json()) as { readonly id?: string; readonly version?: string }
         if (typeof hj.id === "string" && hj.id.length > 0) {
           serverId = hj.id
         }
+        if (typeof hj.version === "string" && hj.version.length > 0) {
+          daemonVersion = hj.version
+        }
       }
     } catch {
-      // Keep fallback serverId
+      // Keep fallback serverId and version
+    }
+
+    const daemonPort = state.port
+    const mdnsConfig = {
+      serverId,
+      version: daemonVersion,
+      hostName: os.hostname()
+    }
+
+    try {
+      gateway = await startPairedNetworkGateway({
+        handler: requestHandler,
+        masterSecret: state.token,
+        port: desiredGatewayPort,
+        daemonPort,
+        mdns: mdnsConfig
+      })
+    } catch {
+      gateway = await startPairedNetworkGateway({
+        handler: requestHandler,
+        masterSecret: state.token,
+        port: 0,
+        daemonPort,
+        mdns: mdnsConfig
+      })
     }
 
     writeServiceGatewayStateSync(daemonDir, {

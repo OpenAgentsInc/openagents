@@ -12,6 +12,13 @@ vi.mock("electron", () => {
   const activeIds = new Set<number>()
   let seq = 10
   return {
+    app: {
+      getVersion: () => "1.0.0",
+      getName: () => "OpenAgents",
+      getPath: () => "/tmp",
+      isPackaged: false,
+      on: () => {}
+    },
     powerSaveBlocker: {
       start: vi.fn(() => {
         const id = ++seq
@@ -26,12 +33,22 @@ vi.mock("electron", () => {
   }
 })
 
+vi.mock("./updater.ts", () => ({
+  applyDownloadedUpdateNow: vi.fn(),
+  checkForUpdatesNow: vi.fn(),
+  getUpdateSnapshot: vi.fn(() => ({ status: "idle" }))
+}))
+
 import { powerSaveBlocker } from "electron"
 import {
   closeDesktopMobilePairingResources,
   computeStableMobilePairingSnapshot,
+  getDesktopMobilePairingState,
   setMobilePairingKeepAwake
 } from "./psionicMobilePairing.ts"
+import { handleDesktopMessageWithContext } from "./ipc/desktopMessageRouter.ts"
+import type { DesktopRuntime } from "./desktopRuntime.ts"
+import type { DesktopMessageContext } from "./ipc/ipcTypes.ts"
 
 const tempDirs: Array<string> = []
 
@@ -185,5 +202,209 @@ describe("Desktop Settings › Mobile Pairing coordinator (#15042)", () => {
     } finally {
       await Effect.runPromiseWith(Context.empty())(Scope.close(scope, Exit.void))
     }
+  })
+
+  it("preserves 302 + Set-Cookie with redirect: 'manual' and blocks self-preview on daemonPort through Desktop owned gateway", async () => {
+    const root = makeTempDir("oa-desktop-gw-redirect-")
+    const prevConfigDir = process.env["PSIONIC_CONFIG_DIR"]
+    process.env["PSIONIC_CONFIG_DIR"] = root
+    const scope = Effect.runSync(Scope.make())
+    try {
+      const proc = await Effect.runPromiseWith(Context.empty())(
+        ServerProcess.start({
+          serviceFile: path.join(root, "service.json"),
+          pairingStateDir: root,
+          port: 0,
+          defaultDirectory: root
+        }).pipe(Scope.provide(scope))
+      )
+
+      const mockRt = {
+        psionicServerAttachment: {
+          getConnection: () => ({
+            url: proc.registration.url,
+            token: proc.registration.token
+          }),
+          registerMcpCloser: () => () => {}
+        }
+      } as unknown as DesktopRuntime
+
+      const state = await getDesktopMobilePairingState(mockRt)
+      expect(state.ok).toBe(true)
+      expect(state.gatewayPort).toBeGreaterThan(0)
+      const gwBase = `http://127.0.0.1:${state.gatewayPort}`
+
+      const offerCode = new URL(state.pairUri.replace("psioniccode://", "http://")).searchParams.get("c")
+      expect(offerCode).toBeTruthy()
+
+      // 1. Browser preview-bot GET /auth/connect/:code MUST return 302 Location (not auto-followed to 404/200)
+      const connectRes = await fetch(`${gwBase}/auth/connect/${encodeURIComponent(offerCode!)}`, {
+        headers: { accept: "text/html" },
+        redirect: "manual"
+      })
+      expect(connectRes.status).toBe(302)
+      expect(connectRes.headers.get("location")).toContain(`#pair=${encodeURIComponent(offerCode!)}`)
+
+      // 2. daemonPort passed to startPairedNetworkGateway MUST forbid minting a preview ticket targeting the daemon itself
+      const sessRes = await fetch(`${proc.registration.url}/api/session`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${proc.registration.token}`,
+          "content-type": "application/json"
+        },
+        body: JSON.stringify({ title: "Preview Guard", cwd: root })
+      })
+      const created = (await sessRes.json()) as { id: string }
+
+      const selfTicketRes = await fetch(
+        `${gwBase}/api/session/${encodeURIComponent(created.id)}/preview-ticket`,
+        {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${proc.registration.token}`,
+            "content-type": "application/json"
+          },
+          body: JSON.stringify({ port: proc.registration.port })
+        }
+      )
+      expect(selfTicketRes.status).toBe(403)
+    } finally {
+      if (prevConfigDir === undefined) {
+        delete process.env["PSIONIC_CONFIG_DIR"]
+      } else {
+        process.env["PSIONIC_CONFIG_DIR"] = prevConfigDir
+      }
+      await closeDesktopMobilePairingResources()
+      await Effect.runPromiseWith(Context.empty())(Scope.close(scope, Exit.void))
+    }
+  })
+
+  it("ignores historical entries <= baselineSeq on Desktop attached submit and re-arms passive session log follower", async () => {
+    const pushedEvents: Array<Record<string, unknown>> = []
+    const pushedIdeEvents: Array<Record<string, unknown>> = []
+    const acks: Array<{ id: string; accepted: boolean }> = []
+    const followCalls: Array<{
+      afterSeq: number | undefined
+      onEntry: (entry: { seq: number; type: string; event?: unknown; error?: string }) => void
+      unfollowed: boolean
+    }> = []
+    let currentLastSeen = 0
+
+    const mockAttachment = {
+      getConnection: () => ({ mode: "attached" }),
+      getLastSeenSeq: () => currentLastSeen,
+      ensureSession: async () => ({
+        id: "ses_shared_turn2",
+        latestSeq: 4
+      }),
+      followSession: (
+        _sessionId: string,
+        opts?: {
+          afterSeq?: number
+          onEntry?: (entry: { seq: number; type: string; event?: unknown; error?: string }) => void
+        }
+      ) => {
+        const record = {
+          afterSeq: opts?.afterSeq,
+          onEntry: opts?.onEntry ?? (() => {}),
+          unfollowed: false
+        }
+        followCalls.push(record)
+        return async () => {
+          record.unfollowed = true
+        }
+      },
+      steerSession: async () => {
+        const active = followCalls[0]!
+        // Simulate server replaying historical seq 3 (turn_complete from Turn 1) + seq 4 before Turn 2 seq 5-7!
+        active.onEntry({
+          seq: 3,
+          type: "turn_event",
+          event: { _tag: "Delta", text: "STALE_TURN_1_TEXT" }
+        })
+        active.onEntry({ seq: 4, type: "turn_complete" })
+        // Active follower MUST NOT have unfollowed on seq <= baselineSeq (4)!
+        expect(active.unfollowed).toBe(false)
+
+        currentLastSeen = 5
+        active.onEntry({ seq: 5, type: "turn_start" })
+        currentLastSeen = 6
+        active.onEntry({
+          seq: 6,
+          type: "turn_event",
+          event: { _tag: "Delta", text: "Fresh Turn 2 reply" }
+        })
+        currentLastSeen = 7
+        active.onEntry({ seq: 7, type: "turn_complete" })
+        return { accepted: true, status: "running" }
+      }
+    }
+
+    const mockRuntime = {
+      prefs: { selectedModel: "psionic-local" },
+      qwen4Local: null,
+      authVerified: true,
+      authManager: { isAuthenticated: true },
+      localOnlyMode: false,
+      replyPreviewByConv: new Map<string, string>(),
+      activeCwd: "/workspace",
+      engine: {
+        getConversationContainer: () => null,
+        setModel: () => {}
+      },
+      psionicServerAttachment: mockAttachment
+    } as unknown as DesktopRuntime
+
+    const mockCtx: DesktopMessageContext = {
+      ensureRuntime: () => mockRuntime,
+      pushRpcReplyToWeb: () => {},
+      pushSubmitAckToWeb: (id: string, accepted: boolean) => {
+        acks.push({ id, accepted })
+      },
+      pushEventToWeb: (ev: unknown) => {
+        pushedEvents.push(ev as Record<string, unknown>)
+      },
+      pushIdeEventToWeb: (ev: unknown) => {
+        pushedIdeEvents.push(ev as Record<string, unknown>)
+      },
+      pushAuthStateToWeb: () => {},
+      openWorkspaceFolderDialog: async () => null
+    } as unknown as DesktopMessageContext
+
+    handleDesktopMessageWithContext(mockCtx, {
+      id: "ack_turn2",
+      method: "submit",
+      conversationId: "ses_shared_turn2",
+      text: "Continue from Desktop"
+    })
+
+    // Allow microtasks from async IIFE to complete
+    await new Promise((r) => setTimeout(r, 30))
+
+    expect(acks).toEqual([{ id: "ack_turn2", accepted: true }])
+    expect(followCalls.length).toBe(2)
+    expect(followCalls[0]!.afterSeq).toBe(4)
+    expect(followCalls[0]!.unfollowed).toBe(true)
+
+    // Only Turn 2 delta pushed; stale Turn 1 delta ignored
+    const replyTexts = pushedEvents
+      .filter((e) => e["kind"] === "reply")
+      .map((e) => e["text"])
+    expect(replyTexts).toEqual(["Fresh Turn 2 reply"])
+
+    // Passive follower re-armed at seq 7 and forwards Turn 3 external CLI/Mobile log entries!
+    const passive = followCalls[1]!
+    expect(passive.afterSeq).toBe(7)
+    expect(passive.unfollowed).toBe(false)
+    passive.onEntry({
+      seq: 8,
+      type: "turn_event",
+      event: { _tag: "Delta", text: "Turn 3 from Mobile" }
+    })
+    expect(
+      pushedIdeEvents.some(
+        (ev) => (ev["entry"] as { seq?: number } | undefined)?.seq === 8
+      )
+    ).toBe(true)
   })
 })

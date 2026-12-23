@@ -538,8 +538,7 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
     }
 
     const clientMessageId = extractClientMessageId(request)
-    const enforceDedup =
-      clientMessageId !== undefined && options.plantBug !== "skip-client-message-id-dedup"
+    const enforceDedup = clientMessageId !== undefined
 
     const executeTurn = (
       runtime: HydratedSessionRuntime,
@@ -1458,45 +1457,49 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
     request: RewindSessionRequest
   ) {
     const entry = yield* requireSession(sessionID)
-    if (entry.status === "running" || entry.status === "waiting_approval") {
-      return yield* new SessionBusyError({
-        sessionID,
-        message: `Cannot rewind session '${sessionID}' while a turn is active`
+    return yield* entry.promptMutex.withPermits(1)(
+      Effect.gen(function* () {
+        if (entry.status === "running" || entry.status === "waiting_approval") {
+          return yield* new SessionBusyError({
+            sessionID,
+            message: `Cannot rewind session '${sessionID}' while a turn is active`
+          })
+        }
+        const runtime = yield* ensureHydrated(entry)
+        if (!runtime.instance.rewind) {
+          return {
+            ok: false,
+            sessionID,
+            rewoundTurns: 0,
+            message: "Rewind is not supported by this session backend",
+            session: toSummary(entry)
+          }
+        }
+        const res = yield* runtime.instance.rewind(request)
+        if (res.ok && res.rewoundTurns > 0) {
+          entry.turns = Math.max(0, entry.turns - res.rewoundTurns)
+          yield* runtime.taskRuntime.retireTasksAfterTurnEffect(entry.turns)
+          const nowMs = yield* Clock.currentTimeMillis
+          yield* appendLog(entry, "session_rewound", { rewoundTurns: res.rewoundTurns }, nowMs)
+          const summary = toSummary(entry)
+          yield* feed.publish({
+            type: "session.updated",
+            directory: entry.cwd,
+            sessionID: entry.id,
+            data: summary as unknown as Record<string, unknown>
+          })
+        }
+        return {
+          ok: res.ok,
+          sessionID,
+          rewoundTurns: res.rewoundTurns,
+          message: res.message,
+          ...(res.restoredFiles !== undefined ? { restoredFiles: res.restoredFiles } : {}),
+          ...(res.removedFiles !== undefined ? { removedFiles: res.removedFiles } : {}),
+          session: toSummary(entry)
+        }
       })
-    }
-    const runtime = yield* ensureHydrated(entry)
-    if (!runtime.instance.rewind) {
-      return {
-        ok: false,
-        sessionID,
-        rewoundTurns: 0,
-        message: "Rewind is not supported by this session backend",
-        session: toSummary(entry)
-      }
-    }
-    const res = yield* runtime.instance.rewind(request)
-    if (res.ok && res.rewoundTurns > 0) {
-      entry.turns = Math.max(0, entry.turns - res.rewoundTurns)
-      yield* runtime.taskRuntime.retireTasksAfterTurnEffect(entry.turns)
-      const nowMs = yield* Clock.currentTimeMillis
-      yield* appendLog(entry, "session_rewound", { rewoundTurns: res.rewoundTurns }, nowMs)
-      const summary = toSummary(entry)
-      yield* feed.publish({
-        type: "session.updated",
-        directory: entry.cwd,
-        sessionID: entry.id,
-        data: summary as unknown as Record<string, unknown>
-      })
-    }
-    return {
-      ok: res.ok,
-      sessionID,
-      rewoundTurns: res.rewoundTurns,
-      message: res.message,
-      ...(res.restoredFiles !== undefined ? { restoredFiles: res.restoredFiles } : {}),
-      ...(res.removedFiles !== undefined ? { removedFiles: res.removedFiles } : {}),
-      session: toSummary(entry)
-    }
+    )
   })
 
   const configureSession = Effect.fn("PsionicServer.SessionHost.configureSession")(function* (

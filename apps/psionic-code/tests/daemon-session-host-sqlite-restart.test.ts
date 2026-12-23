@@ -387,4 +387,189 @@ await new Promise(() => {})
       await daemon2.stop()
     }
   }, 30_000)
+
+  it("isolates custom daemonDir from implicit $HOME catalog scans and maps lock-screen INLINE_REPLY answers.reply / feedback into ask_user_question", async () => {
+    const daemonDir = makeTempDir("oa-daemon-inline-reply-")
+    const wsDir = makeTempDir("oa-ws-inline-reply-")
+
+    const capturedToolResults: Array<string> = []
+    let turnStep = 0
+
+    // Deliberately omit `homeDir` to verify custom `daemonDir` never scans real $HOME!
+    const daemon = new PsionicDaemonServer({
+      daemonDir,
+      defaultCwd: wsDir,
+      port: 0,
+      defaultEndpoint: mockEndpoint,
+      defaultTools: [],
+      defaultSessionOptions: {
+        homeDir: daemonDir,
+        decisionSettings: { enabled: false },
+        loadSettingsPermissions: false,
+        persistGoal: false,
+        enableMemory: false
+      },
+      fetchImpl: async (input, init) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+        if (url.endsWith("/models")) {
+          return Response.json({ data: [{ id: "mock-restart-model" }] })
+        }
+        const rawBody =
+          typeof init?.body === "string"
+            ? init.body
+            : init?.body instanceof Uint8Array
+              ? Buffer.from(init.body).toString("utf8")
+              : "{}"
+        const parsed = JSON.parse(rawBody) as {
+          messages?: ReadonlyArray<{ role?: string; content?: unknown }>
+        }
+        const msgs = parsed.messages ?? []
+        const lastMsg = msgs[msgs.length - 1]
+        turnStep += 1
+
+        if (lastMsg?.role === "tool") {
+          capturedToolResults.push(
+            typeof lastMsg.content === "string"
+              ? lastMsg.content
+              : JSON.stringify(lastMsg.content)
+          )
+          const doneChunk =
+            `data: ${JSON.stringify({
+              id: `cmpl_${turnStep}`,
+              object: "chat.completion.chunk",
+              choices: [
+                {
+                  index: 0,
+                  delta: { role: "assistant", content: "Question answered." },
+                  finish_reason: "stop"
+                }
+              ]
+            })}\n\n` + `data: [DONE]\n\n`
+          return new Response(doneChunk, {
+            status: 200,
+            headers: { "content-type": "text/event-stream" }
+          })
+        }
+
+        const toolCallChunk =
+          `data: ${JSON.stringify({
+            id: `cmpl_q_${turnStep}`,
+            object: "chat.completion.chunk",
+            choices: [
+              {
+                index: 0,
+                delta: {
+                  role: "assistant",
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: `call_q_${turnStep}`,
+                      type: "function",
+                      function: {
+                        name: "ask_user_question",
+                        arguments: JSON.stringify({
+                          questions: [
+                            {
+                              header: "Region",
+                              question: "Which deployment region?",
+                              options: [
+                                { label: "us-east-1", description: "Default East" },
+                                { label: "eu-west-1", description: "Europe West" }
+                              ]
+                            }
+                          ]
+                        })
+                      }
+                    }
+                  ]
+                },
+                finish_reason: "tool_calls"
+              }
+            ]
+          })}\n\n` + `data: [DONE]\n\n`
+        return new Response(toolCallChunk, {
+          status: 200,
+          headers: { "content-type": "text/event-stream" }
+        })
+      }
+    })
+
+    const state = await daemon.start()
+    try {
+      // 1. Custom daemonDir without explicit homeDir/externalCatalogRoots returns [] immediately
+      const catRes = await fetch(`${state.url}/api/catalog/session`, {
+        headers: { authorization: `Bearer ${state.token}` }
+      })
+      expect(catRes.status).toBe(200)
+      const catBody = (await catRes.json()) as { sessions: ReadonlyArray<unknown> }
+      expect(catBody.sessions).toEqual([])
+      expect(fs.existsSync(path.join(daemonDir, "harness-catalog.sqlite"))).toBe(false)
+
+      const client = makePsionicClient({
+        baseUrl: state.url,
+        token: state.token,
+        directory: wsDir
+      })
+      const created = await Effect.runPromise(
+        client.createSession({ cwd: wsDir, title: "Inline Reply Thread", permissionMode: "ask" })
+      )
+
+      const waitAndSettleQuestion = async (payload: Record<string, unknown>): Promise<void> => {
+        await Effect.runPromise(
+          client.prompt(created.id, { prompt: "Ask me for region", wait: false })
+        )
+        let approvalId = ""
+        const deadline = Date.now() + 5_000
+        while (Date.now() < deadline) {
+          const snap = await Effect.runPromise(client.getSession(created.id))
+          if (snap.pendingApprovals.length > 0) {
+            approvalId = snap.pendingApprovals[0]!.approvalID
+            break
+          }
+          await new Promise((r) => setTimeout(r, 20))
+        }
+        expect(approvalId.length).toBeGreaterThan(0)
+
+        const settleRes = await fetch(
+          `${state.url}/api/session/${encodeURIComponent(created.id)}/approval/${encodeURIComponent(approvalId)}`,
+          {
+            method: "POST",
+            headers: {
+              authorization: `Bearer ${state.token}`,
+              "content-type": "application/json"
+            },
+            body: JSON.stringify(payload)
+          }
+        )
+        expect(settleRes.status).toBe(200)
+
+        const idleDeadline = Date.now() + 5_000
+        while (Date.now() < idleDeadline) {
+          const snap = await Effect.runPromise(client.getSession(created.id))
+          if (snap.status === "idle") break
+          await new Promise((r) => setTimeout(r, 20))
+        }
+      }
+
+      // 2a. Lock-screen INLINE_REPLY with `{ answers: { reply: "ap-northeast-1" }, feedback: "ap-northeast-1" }`
+      await waitAndSettleQuestion({
+        decision: "allow",
+        source: "mobile-push",
+        feedback: "ap-northeast-1",
+        answers: { reply: "ap-northeast-1" }
+      })
+      expect(capturedToolResults[0]).toContain("ap-northeast-1")
+      expect(capturedToolResults[0]).not.toContain("\"Which deployment region?\":\"us-east-1\"")
+
+      // 2b. Lock-screen INLINE_REPLY carrying `feedback` only (`answers` omitted)
+      await waitAndSettleQuestion({
+        decision: "allow",
+        source: "mobile-push",
+        feedback: "sa-east-1"
+      })
+      expect(capturedToolResults[1]).toContain("sa-east-1")
+    } finally {
+      await daemon.stop()
+    }
+  }, 20_000)
 })

@@ -3,17 +3,24 @@ import os from "node:os"
 import path from "node:path"
 import { performance } from "node:perf_hooks"
 import { DatabaseSync } from "node:sqlite"
+import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
+import * as Fiber from "effect/Fiber"
+import * as Layer from "effect/Layer"
 import * as Scope from "effect/Scope"
 import { describe, expect, it } from "vitest"
 import { makeMemoryAcpTransportPair } from "@openagentsinc/effect-acp/transports"
 import { makeAcpRpcConnection } from "@openagentsinc/effect-acp"
 import {
   ExternalHarnessCatalog,
+  SessionHost,
   makeAcpResumeDriver,
   makeEventFeed,
+  makeEventFeedLayer,
+  makeSessionHostLayer,
   ServerFetch,
-  ServerProcess
+  ServerProcess,
+  type PsionicSessionDriver
 } from "../index.ts"
 
 function writeExecutableNodeScript(dir: string, name: string, jsBody: string): string {
@@ -235,6 +242,7 @@ describe("#15038 ExternalHarnessCatalog SQLite FTS5, fs.watch EventFeed & Native
       }
 
       catalog.startWatching(spyFeed, { debounceMs: 25 })
+      await new Promise((r) => setTimeout(r, 60))
 
       // Append a live streaming assistant turn while fs.watch is active
       fs.appendFileSync(
@@ -670,5 +678,290 @@ rl.on("line", (line) => {
       await Effect.runPromise(Scope.close(scope, { _tag: "Success", value: undefined } as never))
       fs.rmSync(tmpDir, { recursive: true, force: true })
     }
+  })
+
+  it("isolates custom serviceFile daemons from implicit $HOME catalog scans, detects torn mid-line JSONL + SQLITE_BUSY as observed_active, and deduplicates concurrent native_resume", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-15038-races-"))
+    const customServiceDir = path.join(tmpDir, "isolated-daemon")
+    const claudeDir = path.join(tmpDir, ".claude", "projects", "demo")
+    const opencodeDir = path.join(tmpDir, ".local", "share", "opencode")
+    const binDir = path.join(tmpDir, "bin")
+    fs.mkdirSync(customServiceDir, { recursive: true })
+    fs.mkdirSync(claudeDir, { recursive: true })
+    fs.mkdirSync(opencodeDir, { recursive: true })
+    fs.mkdirSync(binDir, { recursive: true })
+
+    // 1. Custom serviceFile without homeDir/externalCatalogRoots never scans real $HOME or writes harness-catalog.sqlite
+    const scopeIso = Effect.runSync(Scope.make())
+    try {
+      const isoProc = await Effect.runPromise(
+        ServerProcess.start({
+          serviceFile: path.join(customServiceDir, "service.json"),
+          port: 0,
+          token: "iso_tok",
+          defaultDirectory: customServiceDir
+        }).pipe(Scope.provide(scopeIso))
+      )
+      const isoRes = await fetch(`${isoProc.registration.url}/api/catalog/session`, {
+        headers: { authorization: "Bearer iso_tok" }
+      })
+      expect(isoRes.status).toBe(200)
+      const isoBody = (await isoRes.json()) as { sessions: ReadonlyArray<unknown> }
+      expect(isoBody.sessions).toEqual([])
+      expect(fs.existsSync(path.join(customServiceDir, "harness-catalog.sqlite"))).toBe(false)
+    } finally {
+      await Effect.runPromise(Scope.close(scopeIso, { _tag: "Success", value: undefined } as never))
+    }
+
+    // 2. Torn mid-line JSONL write (< 10s old) + SQLITE_BUSY read-only probe + concurrent native_resume mutex
+    const jsonlFile = path.join(claudeDir, "torn-race.jsonl")
+    fs.writeFileSync(
+      jsonlFile,
+      JSON.stringify({
+        type: "user",
+        sessionId: "cl_race_1",
+        cwd: tmpDir,
+        message: { role: "user", content: "Audit torn JSONL and concurrent resume" }
+      }) + "\n"
+    )
+    const oldSec = (Date.now() - 30_000) / 1_000
+    fs.utimesSync(jsonlFile, oldSec, oldSec)
+
+    const sqliteFile = path.join(opencodeDir, "opencode.db")
+    const writerDb = new DatabaseSync(sqliteFile)
+    writerDb.exec(`
+      CREATE TABLE sessions (id TEXT PRIMARY KEY, title TEXT, cwd TEXT, model TEXT, time_updated INTEGER);
+      CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT, role TEXT, content TEXT);
+    `)
+    writerDb
+      .prepare(`INSERT INTO sessions VALUES (?, ?, ?, ?, ?)`)
+      .run("oc_busy_1", "SQLite Busy Session", tmpDir, "opencode", Date.now() - 30_000)
+    writerDb
+      .prepare(`INSERT INTO messages (session_id, role, content) VALUES (?, ?, ?)`)
+      .run("oc_busy_1", "user", "Check SQLITE_BUSY guard")
+    writerDb.close()
+    fs.utimesSync(sqliteFile, oldSec, oldSec)
+
+    let simulateSqliteBusy = false
+    const customCatalog = new ExternalHarnessCatalog({
+      roots: [
+        { harness: "claude-code", dir: path.join(tmpDir, ".claude", "projects") },
+        { harness: "opencode", dir: opencodeDir }
+      ],
+      defaultCwd: tmpDir,
+      dbPath: false,
+      openReadOnlySqlite: (filePath) => {
+        if (simulateSqliteBusy && path.resolve(filePath) === path.resolve(sqliteFile)) {
+          const busyErr = Object.assign(new Error("database is locked (SQLITE_BUSY)"), {
+            code: "ERR_SQLITE_ERROR",
+            errcode: 5
+          })
+          throw busyErr
+        }
+        return new DatabaseSync(filePath, { open: true, readOnly: true })
+      }
+    })
+
+    const mockClaude = writeExecutableNodeScript(
+      binDir,
+      "mock-claude-race",
+      `process.stdin.resume();`
+    )
+
+    let createSessionCount = 0
+    const countingClaudeDriver: PsionicSessionDriver = {
+      createSession: (ctx) =>
+        Effect.sync(() => {
+          createSessionCount += 1
+          return {
+            getTitle: () => ctx.request.title ?? "Resumed",
+            getModel: () => ctx.request.model ?? "claude",
+            getProvider: () => "claude-cli",
+            getBaseUrl: () => "stdio://claude",
+            getPermissionMode: () => "ask",
+            getDriverKind: () => "claude",
+            runTurn: () => Effect.succeed({ text: "ok" })
+          }
+        })
+    }
+
+    const scope = Effect.runSync(Scope.make())
+    try {
+      const built = await Effect.runPromise(
+        ServerFetch.makeWithContext({
+          token: "race_tok",
+          defaultDirectory: tmpDir,
+          externalCatalog: customCatalog,
+          drivers: { claude: countingClaudeDriver, acp: countingClaudeDriver },
+          driverCommandOverrides: {
+            "claude-code": { command: mockClaude },
+            opencode: { command: mockClaude }
+          }
+        }).pipe(Scope.provide(scope))
+      )
+      const authHeaders = {
+        authorization: "Bearer race_tok",
+        "content-type": "application/json"
+      }
+
+      const listed = customCatalog.listSessions()
+      const claudeEntry = listed.find((s) => s.externalSessionId === "cl_race_1")!
+      const sqliteEntry = listed.find((s) => s.externalSessionId === "oc_busy_1")!
+      expect(claudeEntry.controlMode).toBe("handoff_ready")
+      expect(sqliteEntry.controlMode).toBe("handoff_ready")
+
+      // 2a. Append torn mid-line fragment WITHOUT trailing newline -> live stat.mtimeMs flips to observed_active (409)!
+      fs.appendFileSync(jsonlFile, `{"type":"assistant","sessionId":"cl_race_1"`)
+      expect(customCatalog.getSession(claudeEntry.catalogId)?.controlMode).toBe("observed_active")
+      const tornCont = await built.handler(
+        new Request(
+          `http://127.0.0.1/api/catalog/session/${encodeURIComponent(claudeEntry.catalogId)}/continue`,
+          {
+            method: "POST",
+            headers: authHeaders,
+            body: JSON.stringify({ mode: "native_resume" })
+          }
+        )
+      )
+      expect(tornCont.status).toBe(409)
+      const tornErr = (await tornCont.json()) as { _tag?: string }
+      expect(tornErr._tag).toBe("ActiveExternalWriterError")
+
+      // Finish line and age mtime back to idle
+      fs.appendFileSync(jsonlFile, `,"message":{"role":"assistant","content":"done"}}\n`)
+      fs.utimesSync(jsonlFile, oldSec, oldSec)
+      expect(customCatalog.getSession(claudeEntry.catalogId)?.controlMode).toBe("handoff_ready")
+
+      // 2b. SQLITE_BUSY during read-only SQLite probe -> observed_active -> 409 ActiveExternalWriterError!
+      simulateSqliteBusy = true
+      expect(customCatalog.getSession(sqliteEntry.catalogId)?.controlMode).toBe("observed_active")
+      const busyCont = await built.handler(
+        new Request(
+          `http://127.0.0.1/api/catalog/session/${encodeURIComponent(sqliteEntry.catalogId)}/continue`,
+          {
+            method: "POST",
+            headers: authHeaders,
+            body: JSON.stringify({ mode: "native_resume" })
+          }
+        )
+      )
+      expect(busyCont.status).toBe(409)
+      const busyErr = (await busyCont.json()) as { _tag?: string }
+      expect(busyErr._tag).toBe("ActiveExternalWriterError")
+
+      simulateSqliteBusy = false
+      expect(customCatalog.getSession(sqliteEntry.catalogId)?.controlMode).toBe("handoff_ready")
+
+      // 2c. 4 concurrent native_resume calls for the same externalSessionId spawn createSession ONCE!
+      const concurrentResponses = await Promise.all(
+        Array.from({ length: 4 }, () =>
+          built.handler(
+            new Request(
+              `http://127.0.0.1/api/catalog/session/${encodeURIComponent(claudeEntry.catalogId)}/continue`,
+              {
+                method: "POST",
+                headers: authHeaders,
+                body: JSON.stringify({ mode: "native_resume" })
+              }
+            )
+          )
+        )
+      )
+      const bodies = await Promise.all(
+        concurrentResponses.map(
+          (r) =>
+            r.json() as Promise<{
+              ok: boolean
+              mode: string
+              session: { id: string }
+            }>
+        )
+      )
+      for (let i = 0; i < concurrentResponses.length; i += 1) {
+        expect(concurrentResponses[i]!.status).toBe(200)
+        expect(bodies[i]!.mode).toBe("native_resume")
+      }
+      const uniqueSessionIds = new Set(bodies.map((b) => b.session.id))
+      expect(uniqueSessionIds.size).toBe(1)
+      expect(createSessionCount).toBe(1)
+    } finally {
+      await Effect.runPromise(Scope.close(scope, { _tag: "Success", value: undefined } as never))
+      customCatalog.close()
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  it("serializes SessionHost.rewindSession with promptMutex so concurrent promptSession cannot interleave", async () => {
+    const events: Array<string> = []
+    let releaseRewind!: () => void
+    const rewindGate = new Promise<void>((resolve) => {
+      releaseRewind = resolve
+    })
+
+    const slowRewindDriver: PsionicSessionDriver = {
+      createSession: () =>
+        Effect.succeed({
+          getTitle: () => "Rewind Mutex Thread",
+          getModel: () => "mock",
+          getProvider: () => "mock",
+          getBaseUrl: () => "http://127.0.0.1",
+          getPermissionMode: () => "ask",
+          rewind: () =>
+            Effect.tryPromise(async () => {
+              events.push("rewind:start")
+              await rewindGate
+              events.push("rewind:end")
+              return { ok: true, rewoundTurns: 1, message: "Rewound 1 turn" }
+            }).pipe(Effect.orDie),
+          runTurn: (ctx) =>
+            Effect.sync(() => {
+              events.push(`turn:${ctx.turnNumber}:${ctx.prompt}`)
+              return { text: "done" }
+            })
+        })
+    }
+
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const hostLayer = makeSessionHostLayer({
+            stateDbPath: false,
+            driver: slowRewindDriver
+          }).pipe(Layer.provideMerge(makeEventFeedLayer()))
+          const ctx = yield* Layer.build(hostLayer)
+          const host = Context.get(ctx, SessionHost)
+          const created = yield* host.createSession({ title: "Rewind Mutex" })
+          yield* host.promptSession(created.id, { prompt: "turn-one", wait: true })
+          expect(events).toEqual(["turn:1:turn-one"])
+
+          const rewindFiber = yield* Effect.forkChild(
+            host.rewindSession(created.id, { turns: 1 })
+          )
+          // Let rewind enter `rewindGate` while holding `promptMutex`
+          yield* Effect.promise(() => new Promise((r) => setTimeout(r, 25)))
+          expect(events).toEqual(["turn:1:turn-one", "rewind:start"])
+
+          const promptFiber = yield* Effect.forkChild(
+            host.promptSession(created.id, { prompt: "turn-after-rewind", wait: true })
+          )
+          yield* Effect.promise(() => new Promise((r) => setTimeout(r, 25)))
+          // Concurrent prompt MUST wait on `promptMutex` until rewind finishes!
+          expect(events).toEqual(["turn:1:turn-one", "rewind:start"])
+
+          releaseRewind()
+          const rewindRes = yield* Fiber.await(rewindFiber)
+          const promptRes = yield* Fiber.await(promptFiber)
+          expect(rewindRes._tag).toBe("Success")
+          expect(promptRes._tag).toBe("Success")
+          // Rewound from turn 1 -> 0, then concurrent prompt ran cleanly as turn 1!
+          expect(events).toEqual([
+            "turn:1:turn-one",
+            "rewind:start",
+            "rewind:end",
+            "turn:1:turn-after-rewind"
+          ])
+        })
+      )
+    )
   })
 })

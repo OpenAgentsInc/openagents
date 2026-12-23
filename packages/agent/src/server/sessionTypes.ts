@@ -199,11 +199,7 @@ export interface SessionHostOptions {
   readonly autoWakeupOnTaskCompletion?: boolean | undefined
   readonly onShutdownRequested?: (() => Effect.Effect<void>) | undefined
   /** Test-only hook for Tear `--plant-bug` verification. Never set in production. */
-  readonly plantBug?:
-    | "skip-after-seq-filter"
-    | "allow-double-approval"
-    | "skip-client-message-id-dedup"
-    | undefined
+  readonly plantBug?: "skip-after-seq-filter" | "allow-double-approval" | undefined
   /** Test-only hook simulating abrupt `SIGKILL` teardown without graceful SQLite state updates. */
   readonly simulateSigkillOnShutdown?: (() => boolean) | undefined
 }
