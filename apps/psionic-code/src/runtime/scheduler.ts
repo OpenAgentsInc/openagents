@@ -85,13 +85,19 @@ export interface ParsedCronExpression {
   readonly dayOfWeek: ParsedCronField
 }
 
+export type ScheduledTaskApprovalStatus = "not_required" | "approved" | "pending_approval"
+
 export interface ScheduledCronTask {
   readonly id: string
   readonly expression: string
   readonly prompt: string
   readonly label?: string | undefined
   readonly gateCommand?: string | undefined
+  readonly gateCommandSha256?: string | undefined
+  readonly gateApprovalStatus?: ScheduledTaskApprovalStatus | undefined
   readonly gateTimeoutMs?: number | undefined
+  readonly lastGateOutcome?: CronGateAuditEntry["outcome"] | undefined
+  readonly lastGateSummary?: string | undefined
   readonly scope: ScheduledTaskScope
   readonly enabled: boolean
   readonly createdAtMs: number
@@ -108,6 +114,8 @@ export interface CreateCronTaskInput {
   readonly scope?: ScheduledTaskScope | undefined
   readonly label?: string | undefined
   readonly gateCommand?: string | undefined
+  readonly gateCommandSha256?: string | undefined
+  readonly approveGateCommand?: boolean | undefined
   readonly gateTimeoutMs?: number | undefined
   readonly maxJitterMs?: number | undefined
   readonly id?: string | undefined
@@ -127,10 +135,77 @@ export interface CronGateAuditEntry {
   readonly slotMs: number
   readonly evaluatedAtMs: number
   readonly gateCommand: string
-  readonly outcome: "passed" | "skipped_nonzero" | "skipped_timeout"
+  readonly outcome: "passed" | "skipped_nonzero" | "skipped_timeout" | "pending_approval"
   readonly exitCode: number | null
   readonly durationMs: number
   readonly summary: string
+}
+
+export interface ScheduledTaskSummary {
+  readonly id: string
+  readonly expression: string
+  readonly prompt: string
+  readonly label?: string | undefined
+  readonly scope: ScheduledTaskScope
+  readonly enabled: boolean
+  readonly gated: boolean
+  readonly zeroTokenGated: boolean
+  readonly gateCommand?: string | undefined
+  readonly gateCommandSha256?: string | undefined
+  readonly approvalStatus: ScheduledTaskApprovalStatus
+  readonly nextFireAtMs: number
+  readonly lastFiredAtMs?: number | undefined
+  readonly lastGateOutcome?: CronGateAuditEntry["outcome"] | undefined
+  readonly lastGateSummary?: string | undefined
+}
+
+export function computeGateCommandSha256(command: string): string {
+  return crypto.createHash("sha256").update(command.trim(), "utf8").digest("hex")
+}
+
+export function isGateCommandHashValid(
+  gateCommand: string | undefined,
+  storedSha256: string | undefined
+): boolean {
+  const cmd = gateCommand?.trim()
+  if (!cmd) return true
+  const stored = storedSha256?.trim().toLowerCase()
+  if (!stored || !/^[a-f0-9]{64}$/.test(stored)) return false
+  const expected = computeGateCommandSha256(cmd)
+  const a = Buffer.from(stored, "hex")
+  const b = Buffer.from(expected, "hex")
+  if (a.length !== b.length) return false
+  return crypto.timingSafeEqual(a, b)
+}
+
+export function resolveTaskApprovalStatus(
+  task: Pick<ScheduledCronTask, "gateCommand" | "gateCommandSha256">
+): ScheduledTaskApprovalStatus {
+  const cmd = task.gateCommand?.trim()
+  if (!cmd) return "not_required"
+  return isGateCommandHashValid(cmd, task.gateCommandSha256) ? "approved" : "pending_approval"
+}
+
+export function toScheduledTaskSummary(task: ScheduledCronTask): ScheduledTaskSummary {
+  const hasGate = typeof task.gateCommand === "string" && task.gateCommand.trim().length > 0
+  const approvalStatus = resolveTaskApprovalStatus(task)
+  return {
+    id: task.id,
+    expression: task.expression,
+    prompt: task.prompt,
+    ...(task.label !== undefined ? { label: task.label } : {}),
+    scope: task.scope,
+    enabled: task.enabled,
+    gated: hasGate,
+    zeroTokenGated: hasGate,
+    ...(hasGate ? { gateCommand: task.gateCommand!.trim() } : {}),
+    ...(task.gateCommandSha256 !== undefined ? { gateCommandSha256: task.gateCommandSha256 } : {}),
+    approvalStatus,
+    nextFireAtMs: task.nextFireAtMs,
+    ...(task.lastFiredAtMs !== undefined ? { lastFiredAtMs: task.lastFiredAtMs } : {}),
+    ...(task.lastGateOutcome !== undefined ? { lastGateOutcome: task.lastGateOutcome } : {}),
+    ...(task.lastGateSummary !== undefined ? { lastGateSummary: task.lastGateSummary } : {})
+  }
 }
 
 export interface MissedCronTaskRecord {
@@ -646,18 +721,42 @@ function readDurableTasksFromFile(filePath: string): Array<ScheduledCronTask> {
           typeof t["nextSlotMs"] === "number" && Number.isFinite(t["nextSlotMs"])
             ? t["nextSlotMs"]
             : Math.max(0, t["nextFireAtMs"] - jitter)
+        const gateCommand =
+          typeof t["gateCommand"] === "string" && t["gateCommand"].trim().length > 0
+            ? t["gateCommand"].trim()
+            : undefined
+        const gateCommandSha256 =
+          typeof t["gateCommandSha256"] === "string" && t["gateCommandSha256"].trim().length > 0
+            ? t["gateCommandSha256"].trim().toLowerCase()
+            : undefined
+        const gateApprovalStatus: ScheduledTaskApprovalStatus = gateCommand
+          ? isGateCommandHashValid(gateCommand, gateCommandSha256)
+            ? "approved"
+            : "pending_approval"
+          : "not_required"
+        const lastGateOutcome =
+          t["lastGateOutcome"] === "passed" ||
+          t["lastGateOutcome"] === "skipped_nonzero" ||
+          t["lastGateOutcome"] === "skipped_timeout" ||
+          t["lastGateOutcome"] === "pending_approval"
+            ? t["lastGateOutcome"]
+            : undefined
         out.push({
           id: t["id"],
           expression: t["expression"],
           prompt: t["prompt"],
           ...(typeof t["label"] === "string" ? { label: t["label"] } : {}),
-          ...(typeof t["gateCommand"] === "string" && t["gateCommand"].trim().length > 0
-            ? { gateCommand: t["gateCommand"].trim() }
-            : {}),
+          ...(gateCommand !== undefined ? { gateCommand } : {}),
+          ...(gateCommandSha256 !== undefined ? { gateCommandSha256 } : {}),
+          ...(gateCommand !== undefined ? { gateApprovalStatus } : {}),
           ...(typeof t["gateTimeoutMs"] === "number" &&
           Number.isFinite(t["gateTimeoutMs"]) &&
           t["gateTimeoutMs"] > 0
             ? { gateTimeoutMs: Math.floor(t["gateTimeoutMs"]) }
+            : {}),
+          ...(lastGateOutcome !== undefined ? { lastGateOutcome } : {}),
+          ...(typeof t["lastGateSummary"] === "string"
+            ? { lastGateSummary: t["lastGateSummary"] }
             : {}),
           scope: "durable",
           enabled: t["enabled"] !== false,
@@ -894,6 +993,19 @@ export class CronScheduler {
       typeof input.gateCommand === "string" && input.gateCommand.trim().length > 0
         ? input.gateCommand.trim()
         : undefined
+    const gateCommandSha256 =
+      gateCommand === undefined
+        ? undefined
+        : typeof input.gateCommandSha256 === "string" && input.gateCommandSha256.trim().length > 0
+          ? input.gateCommandSha256.trim().toLowerCase()
+          : input.approveGateCommand === false
+            ? undefined
+            : computeGateCommandSha256(gateCommand)
+    const gateApprovalStatus: ScheduledTaskApprovalStatus = gateCommand
+      ? isGateCommandHashValid(gateCommand, gateCommandSha256)
+        ? "approved"
+        : "pending_approval"
+      : "not_required"
     const gateTimeoutMs =
       typeof input.gateTimeoutMs === "number" &&
       Number.isFinite(input.gateTimeoutMs) &&
@@ -908,6 +1020,8 @@ export class CronScheduler {
       prompt,
       ...(input.label && input.label.trim().length > 0 ? { label: input.label.trim() } : {}),
       ...(gateCommand !== undefined ? { gateCommand } : {}),
+      ...(gateCommandSha256 !== undefined ? { gateCommandSha256 } : {}),
+      ...(gateCommand !== undefined ? { gateApprovalStatus } : {}),
       ...(gateTimeoutMs !== undefined ? { gateTimeoutMs } : {}),
       scope,
       enabled: input.enabled !== false,
@@ -949,12 +1063,182 @@ export class CronScheduler {
     return out
   }
 
+  listTaskSummaries(filter?: {
+    readonly scope?: ScheduledTaskScope | undefined
+  }): ReadonlyArray<ScheduledTaskSummary> {
+    return this.listTasks(filter).map(toScheduledTaskSummary)
+  }
+
   getTask(id: string): ScheduledCronTask | undefined {
     const clean = id.trim()
     if (clean.length === 0) return undefined
     const sessionHit = this.sessionTasks.get(clean)
     if (sessionHit) return sessionHit
     return readDurableTasksFromFile(this.durableStorePath).find((t) => t.id === clean)
+  }
+
+  setTaskEnabled(
+    id: string,
+    enabled: boolean
+  ): {
+    readonly ok: boolean
+    readonly task?: ScheduledCronTask | undefined
+    readonly error?: string | undefined
+  } {
+    const clean = id.trim()
+    if (clean.length === 0) {
+      return { ok: false, error: "Scheduled task ID is required." }
+    }
+    const inSession = this.sessionTasks.get(clean)
+    if (inSession) {
+      const updated: ScheduledCronTask = { ...inSession, enabled }
+      this.sessionTasks.set(clean, updated)
+      return { ok: true, task: updated }
+    }
+    if (fs.existsSync(this.durableStorePath)) {
+      const updated = this.mutateDurableTasks((tasks) => {
+        const idx = tasks.findIndex((t) => t.id === clean)
+        if (idx < 0) return undefined
+        const next: ScheduledCronTask = { ...tasks[idx]!, enabled }
+        tasks[idx] = next
+        return next
+      })
+      if (updated) return { ok: true, task: updated }
+    }
+    return { ok: false, error: `Scheduled task '${clean}' not found.` }
+  }
+
+  toggleTask(id: string): {
+    readonly ok: boolean
+    readonly task?: ScheduledCronTask | undefined
+    readonly error?: string | undefined
+  } {
+    const existing = this.getTask(id)
+    if (!existing) {
+      return { ok: false, error: `Scheduled task '${id.trim()}' not found.` }
+    }
+    return this.setTaskEnabled(existing.id, !existing.enabled)
+  }
+
+  approveTaskGateCommand(id: string): {
+    readonly ok: boolean
+    readonly task?: ScheduledCronTask | undefined
+    readonly error?: string | undefined
+  } {
+    const clean = id.trim()
+    if (clean.length === 0) {
+      return { ok: false, error: "Scheduled task ID is required." }
+    }
+    const approveOne = (task: ScheduledCronTask): ScheduledCronTask => {
+      const cmd = task.gateCommand?.trim()
+      if (!cmd) return { ...task, gateApprovalStatus: "not_required" }
+      return {
+        ...task,
+        gateCommandSha256: computeGateCommandSha256(cmd),
+        gateApprovalStatus: "approved",
+        ...(task.lastGateOutcome === "pending_approval"
+          ? { lastGateOutcome: undefined, lastGateSummary: undefined }
+          : {})
+      }
+    }
+    const inSession = this.sessionTasks.get(clean)
+    if (inSession) {
+      const updated = approveOne(inSession)
+      this.sessionTasks.set(clean, updated)
+      return { ok: true, task: updated }
+    }
+    if (fs.existsSync(this.durableStorePath)) {
+      const updated = this.mutateDurableTasks((tasks) => {
+        const idx = tasks.findIndex((t) => t.id === clean)
+        if (idx < 0) return undefined
+        const next = approveOne(tasks[idx]!)
+        tasks[idx] = next
+        return next
+      })
+      if (updated) return { ok: true, task: updated }
+    }
+    return { ok: false, error: `Scheduled task '${clean}' not found.` }
+  }
+
+  async runTaskNow(
+    id: string,
+    nowMs: number = this.now()
+  ): Promise<{
+    readonly ok: boolean
+    readonly fired: boolean
+    readonly task?: ScheduledCronTask | undefined
+    readonly event?: CronFireEvent | undefined
+    readonly skippedReason?: CronGateAuditEntry["outcome"] | undefined
+    readonly error?: string | undefined
+  }> {
+    const task = this.getTask(id)
+    if (!task) {
+      return { ok: false, fired: false, error: `Scheduled task '${id.trim()}' not found.` }
+    }
+    const slotMs = task.nextSlotMs
+    const gateOutcome = await this.evaluateTaskGateDetailed(task, slotMs, nowMs)
+    const approvalStatus: ScheduledTaskApprovalStatus =
+      gateOutcome.outcome === "pending_approval"
+        ? "pending_approval"
+        : resolveTaskApprovalStatus(task)
+
+    let updated: ScheduledCronTask = {
+      ...task,
+      ...(gateOutcome.passed ? { lastFiredAtMs: nowMs } : {}),
+      ...(task.gateCommand ? { gateApprovalStatus: approvalStatus } : {}),
+      ...(gateOutcome.auditEntry
+        ? {
+            lastGateOutcome: gateOutcome.auditEntry.outcome,
+            lastGateSummary: gateOutcome.auditEntry.summary
+          }
+        : {})
+    }
+    if (task.scope === "session") {
+      this.sessionTasks.set(task.id, updated)
+    } else if (fs.existsSync(this.durableStorePath)) {
+      this.mutateDurableTasks((all) => {
+        const idx = all.findIndex((t) => t.id === task.id)
+        if (idx >= 0) {
+          updated = {
+            ...all[idx]!,
+            ...(gateOutcome.passed ? { lastFiredAtMs: nowMs } : {}),
+            ...(task.gateCommand ? { gateApprovalStatus: approvalStatus } : {}),
+            ...(gateOutcome.auditEntry
+              ? {
+                  lastGateOutcome: gateOutcome.auditEntry.outcome,
+                  lastGateSummary: gateOutcome.auditEntry.summary
+                }
+              : {})
+          }
+          all[idx] = updated
+        }
+      })
+    }
+
+    if (!gateOutcome.passed) {
+      return {
+        ok: true,
+        fired: false,
+        task: updated,
+        skippedReason: gateOutcome.outcome
+      }
+    }
+
+    const event: CronFireEvent = {
+      task: updated,
+      slotMs,
+      firedAtMs: nowMs,
+      sessionId: this.sessionId
+    }
+    if (this.onFire) {
+      await this.onFire(event)
+    }
+    return {
+      ok: true,
+      fired: true,
+      task: updated,
+      event
+    }
   }
 
   deleteTask(id: string): {
@@ -1060,13 +1344,43 @@ export class CronScheduler {
     }
   }
 
-  private async evaluateTaskGate(
+  private async evaluateTaskGateDetailed(
     task: ScheduledCronTask,
     slotMs: number,
     evaluatedAtMs: number
-  ): Promise<boolean> {
+  ): Promise<{
+    readonly passed: boolean
+    readonly outcome: CronGateAuditEntry["outcome"]
+    readonly auditEntry?: CronGateAuditEntry | undefined
+  }> {
     const gateCmd = task.gateCommand?.trim()
-    if (!gateCmd) return true
+    if (!gateCmd) return { passed: true, outcome: "passed" }
+
+    // Fail-closed SHA-256 verification: never execute unapproved or tampered gate commands.
+    if (!isGateCommandHashValid(gateCmd, task.gateCommandSha256)) {
+      const reason = task.gateCommandSha256
+        ? "gateCommand SHA-256 mismatch — pending approval (0 shell, 0 LLM calls)"
+        : "gateCommand missing SHA-256 approval — pending approval (0 shell, 0 LLM calls)"
+      const auditEntry: CronGateAuditEntry = {
+        taskId: task.id,
+        ...(task.label ? { label: task.label } : {}),
+        slotMs,
+        evaluatedAtMs,
+        gateCommand: gateCmd,
+        outcome: "pending_approval",
+        exitCode: null,
+        durationMs: 0,
+        summary: reason
+      }
+      this.recordGateAuditEntry(auditEntry, task.scope)
+      try {
+        this.onGateSkipped?.(auditEntry)
+      } catch {
+        // ignore observer errors
+      }
+      return { passed: false, outcome: "pending_approval", auditEntry }
+    }
+
     const timeoutMs =
       task.gateTimeoutMs !== undefined && task.gateTimeoutMs > 0
         ? task.gateTimeoutMs
@@ -1107,7 +1421,7 @@ export class CronScheduler {
         // ignore observer errors
       }
     }
-    return passed
+    return { passed, outcome, auditEntry }
   }
 
   /**
@@ -1128,17 +1442,28 @@ export class CronScheduler {
       const slotMs = task.nextSlotMs
       const nextSlotMs = nextCronSlotTime(parsed.parsed, Math.max(nowMs, slotMs))
       const jitterMs = computeCronJitterMs(task.id, task.maxJitterMs)
-      const gatePassed = await this.evaluateTaskGate(task, slotMs, nowMs)
+      const gateRes = await this.evaluateTaskGateDetailed(task, slotMs, nowMs)
       if (this.disposed) return fired
+      const approvalStatus: ScheduledTaskApprovalStatus =
+        gateRes.outcome === "pending_approval"
+          ? "pending_approval"
+          : resolveTaskApprovalStatus(task)
       const updated: ScheduledCronTask = {
         ...task,
-        ...(gatePassed ? { lastFiredAtMs: nowMs } : {}),
+        ...(gateRes.passed ? { lastFiredAtMs: nowMs } : {}),
+        ...(task.gateCommand ? { gateApprovalStatus: approvalStatus } : {}),
+        ...(gateRes.auditEntry
+          ? {
+              lastGateOutcome: gateRes.auditEntry.outcome,
+              lastGateSummary: gateRes.auditEntry.summary
+            }
+          : {}),
         lastScheduledSlotMs: slotMs,
         nextSlotMs,
         nextFireAtMs: nextSlotMs + jitterMs
       }
       this.sessionTasks.set(task.id, updated)
-      if (!gatePassed) continue
+      if (!gateRes.passed) continue
 
       const event: CronFireEvent = {
         task: updated,
@@ -1176,10 +1501,21 @@ export class CronScheduler {
       try {
         const nextSlotMs = nextCronSlotTime(parsed.parsed, Math.max(nowMs, slotMs))
         const jitterMs = computeCronJitterMs(task.id, task.maxJitterMs)
-        const gatePassed = await this.evaluateTaskGate(task, slotMs, nowMs)
+        const gateRes = await this.evaluateTaskGateDetailed(task, slotMs, nowMs)
+        const approvalStatus: ScheduledTaskApprovalStatus =
+          gateRes.outcome === "pending_approval"
+            ? "pending_approval"
+            : resolveTaskApprovalStatus(task)
         let updatedTask: ScheduledCronTask = {
           ...task,
-          ...(gatePassed ? { lastFiredAtMs: nowMs } : {}),
+          ...(gateRes.passed ? { lastFiredAtMs: nowMs } : {}),
+          ...(task.gateCommand ? { gateApprovalStatus: approvalStatus } : {}),
+          ...(gateRes.auditEntry
+            ? {
+                lastGateOutcome: gateRes.auditEntry.outcome,
+                lastGateSummary: gateRes.auditEntry.summary
+              }
+            : {}),
           lastScheduledSlotMs: slotMs,
           nextSlotMs,
           nextFireAtMs: nextSlotMs + jitterMs
@@ -1190,7 +1526,14 @@ export class CronScheduler {
           if (idx >= 0) {
             updatedTask = {
               ...all[idx]!,
-              ...(gatePassed ? { lastFiredAtMs: nowMs } : {}),
+              ...(gateRes.passed ? { lastFiredAtMs: nowMs } : {}),
+              ...(task.gateCommand ? { gateApprovalStatus: approvalStatus } : {}),
+              ...(gateRes.auditEntry
+                ? {
+                    lastGateOutcome: gateRes.auditEntry.outcome,
+                    lastGateSummary: gateRes.auditEntry.summary
+                  }
+                : {}),
               lastScheduledSlotMs: slotMs,
               nextSlotMs,
               nextFireAtMs: nextSlotMs + jitterMs
@@ -1201,7 +1544,7 @@ export class CronScheduler {
 
         lease.markCompleted()
         this.missedTasks = this.missedTasks.filter((m) => m.taskId !== task.id)
-        if (!gatePassed) continue
+        if (!gateRes.passed) continue
 
         const event: CronFireEvent = {
           task: updatedTask,

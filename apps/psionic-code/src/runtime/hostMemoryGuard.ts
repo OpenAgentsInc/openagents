@@ -52,6 +52,8 @@ export type HostMemoryProbeSource =
 export interface ProcessFootprintEntry {
   readonly pid: number
   readonly physFootprintBytes: number
+  /** Optional kernel start-time token captured for PID-reuse verification (`#15068`). */
+  readonly startTimeToken?: string | undefined
 }
 
 export interface RawHostMemorySample {
@@ -61,6 +63,10 @@ export interface RawHostMemorySample {
   readonly availableMemoryBytes?: number | undefined
   readonly cgroupCurrentBytes?: number | undefined
   readonly cgroupMaxBytes?: number | undefined
+  /** Optional Linux `/proc/pressure/memory` `some avg10` percentage (`#15068`). */
+  readonly psiMemoryAvg10?: number | undefined
+  /** Optional Linux `/proc/pressure/memory` `full avg10` percentage (`#15068`). */
+  readonly psiMemoryFullAvg10?: number | undefined
   readonly totalFootprintBytes: number
   readonly processes: ReadonlyArray<ProcessFootprintEntry>
   readonly source: HostMemoryProbeSource
@@ -99,6 +105,9 @@ export interface HostMemoryGuardSnapshot {
   readonly usageRatio: number
   readonly rawKernelLevel: 1 | 2 | 4
   readonly totalMemoryBytes: number
+  readonly availableMemoryBytes?: number | undefined
+  readonly psiMemoryAvg10?: number | undefined
+  readonly psiMemoryFullAvg10?: number | undefined
   readonly totalFootprintBytes: number
   readonly processCount: number
   readonly processes: ReadonlyArray<ProcessFootprintEntry>
@@ -1014,6 +1023,15 @@ export class HostMemoryGuard {
       usageRatio: this.state.usageRatio,
       rawKernelLevel: this.lastSample.rawKernelLevel,
       totalMemoryBytes: this.lastSample.totalMemoryBytes,
+      ...(this.lastSample.availableMemoryBytes !== undefined
+        ? { availableMemoryBytes: this.lastSample.availableMemoryBytes }
+        : {}),
+      ...(this.lastSample.psiMemoryAvg10 !== undefined
+        ? { psiMemoryAvg10: this.lastSample.psiMemoryAvg10 }
+        : {}),
+      ...(this.lastSample.psiMemoryFullAvg10 !== undefined
+        ? { psiMemoryFullAvg10: this.lastSample.psiMemoryFullAvg10 }
+        : {}),
       totalFootprintBytes: this.lastSample.totalFootprintBytes,
       processCount: this.lastSample.processes.length,
       processes: this.lastSample.processes,
@@ -1192,6 +1210,13 @@ export function inspectHostMemoryStatusSnapshot(options?: {
     usageRatio: state.usageRatio,
     rawKernelLevel: sample.rawKernelLevel,
     totalMemoryBytes: sample.totalMemoryBytes,
+    ...(sample.availableMemoryBytes !== undefined
+      ? { availableMemoryBytes: sample.availableMemoryBytes }
+      : {}),
+    ...(sample.psiMemoryAvg10 !== undefined ? { psiMemoryAvg10: sample.psiMemoryAvg10 } : {}),
+    ...(sample.psiMemoryFullAvg10 !== undefined
+      ? { psiMemoryFullAvg10: sample.psiMemoryFullAvg10 }
+      : {}),
     totalFootprintBytes: sample.totalFootprintBytes,
     processCount: sample.processes.length,
     processes: sample.processes,
