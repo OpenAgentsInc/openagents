@@ -8760,10 +8760,23 @@ export const PsionicMobileApp = Html.component({
         : 0
     const gitStatusView = model.gitStatus as MobileGitStatusView | undefined
 
-    const renderDiffDrawer = () =>
-      Drawer(h, {
+    const renderDiffDrawer = () => {
+      if (!showDiffModal) {
+        return Drawer(h, {
+          key: "mobile-diff-drawer",
+          open: false,
+          onClose: MobileMsg.CloseDiffDrawerRequested(),
+          title: "Changes",
+          swipeDirection: "down",
+          className: "pm-diff-drawer",
+          testId: "diff-drawer",
+          children: null
+        })
+      }
+      const activeDrawerDiff = visibleDrawerDiffs[diffJumpIndex] ?? visibleDrawerDiffs[0]
+      return Drawer(h, {
         key: "mobile-diff-drawer",
-        open: showDiffModal,
+        open: true,
         onClose: MobileMsg.CloseDiffDrawerRequested(),
         title: "Changes",
         swipeDirection: "down",
@@ -8806,7 +8819,7 @@ export const PsionicMobileApp = Html.component({
             onEdit: (commentId) => MobileMsg.EditDiffReviewCommentRequested({ commentId }),
             onSendReview: () => MobileMsg.SendDiffReviewRequested()
           }),
-          visibleDrawerDiffs.length === 0
+          !activeDrawerDiff
             ? h.div
                 .class("pm-status-line")
                 .attrs({ "data-testid": "diff-drawer-empty" })
@@ -8819,37 +8832,35 @@ export const PsionicMobileApp = Html.component({
                   h.span(model.diffDrawerLoading ? "Loading" : "No changes")
                 )
             : h.div.class("pm-diff-drawer-list").children(
-                ...visibleDrawerDiffs.map((diff, idx) =>
-                  DiffView(h, {
-                    path: diff.file,
-                    status: diff.status,
-                    additions: diff.additions,
-                    deletions: diff.deletions,
-                    patch: engineFileDiffToUnifiedPatch(diff),
-                    layout: diffLayout,
-                    keyPrefix: `mob-diff-${idx}`,
-                    testId: `diff-view-${idx}`,
-                    selectableLines: true,
-                    selectedRange: diffReview.selectedRange,
-                    comments: toDiffLineComments(diffReview.comments, diff.file),
-                    onSelectLine: (sel) =>
-                      MobileMsg.SelectDiffLine({
-                        file: sel.file,
-                        side: sel.side,
-                        line: sel.line,
-                        extend: sel.extend
-                      }),
-                    renderDraftComposer: (range) =>
-                      renderInlineCommentComposer(h, {
-                        range,
-                        value: diffReview.draftText,
-                        isEditing: diffReview.editingCommentId !== undefined,
-                        onInput: (text) => MobileMsg.DiffReviewDraftChanged({ text }),
-                        onSave: MobileMsg.SaveDiffReviewCommentRequested(),
-                        onCancel: MobileMsg.CancelDiffReviewDraftRequested()
-                      })
-                  })
-                )
+                DiffView(h, {
+                  path: activeDrawerDiff.file,
+                  status: activeDrawerDiff.status,
+                  additions: activeDrawerDiff.additions,
+                  deletions: activeDrawerDiff.deletions,
+                  patch: engineFileDiffToUnifiedPatch(activeDrawerDiff),
+                  layout: diffLayout,
+                  keyPrefix: `mob-diff-${diffJumpIndex}`,
+                  testId: "diff-view-0",
+                  selectableLines: true,
+                  selectedRange: diffReview.selectedRange,
+                  comments: toDiffLineComments(diffReview.comments, activeDrawerDiff.file),
+                  onSelectLine: (sel) =>
+                    MobileMsg.SelectDiffLine({
+                      file: sel.file,
+                      side: sel.side,
+                      line: sel.line,
+                      extend: sel.extend
+                    }),
+                  renderDraftComposer: (range) =>
+                    renderInlineCommentComposer(h, {
+                      range,
+                      value: diffReview.draftText,
+                      isEditing: diffReview.editingCommentId !== undefined,
+                      onInput: (text) => MobileMsg.DiffReviewDraftChanged({ text }),
+                      onSave: MobileMsg.SaveDiffReviewCommentRequested(),
+                      onCancel: MobileMsg.CancelDiffReviewDraftRequested()
+                    })
+                })
               ),
           renderGitWritebackPanel(h, {
             branch: gitStatusView?.branch ?? model.diffBranch ?? "main",
@@ -8871,6 +8882,7 @@ export const PsionicMobileApp = Html.component({
           })
         )
       })
+    }
 
     const renderThread = () => {
       const isCatalogObservedActive =
@@ -9029,10 +9041,50 @@ export const PsionicMobileApp = Html.component({
                   ? document.getElementById("pm-thread-scroll")
                   : null
               if (!target) return undefined
+              const scrollHeight = target.scrollHeight
+              const clientHeight = target.clientHeight
+              const next = scrollTracker.onScroll({
+                scrollTop: ev.top,
+                scrollHeight,
+                clientHeight
+              })
+              if (!next.isFollowingTail) {
+                threadTailScroller.cancelSettle()
+              }
+              const hasDraft =
+                (model.composerDraft ?? "").trim().length > 0 ||
+                ((model.draftAttachments as ReadonlyArray<unknown> | undefined)?.length ?? 0) > 0
+              const voiceActive = Boolean(
+                (model.voiceState as MobileVoiceDuplexState | undefined)?.active
+              )
+              const composerFocused =
+                typeof document !== "undefined" &&
+                document.activeElement?.id === "pm-composer-input"
+              const keepExpanded = hasDraft || voiceActive || composerFocused
+              let nextCollapsed = model.composerCollapsed === true
+              let nextForceExpanded = model.composerForceExpanded === true
+              if (next.atBottom || keepExpanded) {
+                nextCollapsed = false
+                nextForceExpanded = false
+              } else if (!scrollTracker.isProgrammaticScrollHeld && next.distanceFromBottom > 120) {
+                if (next.scrollDirection === "down") {
+                  nextCollapsed = true
+                  nextForceExpanded = false
+                } else if (next.scrollDirection === "up" && !nextForceExpanded) {
+                  nextCollapsed = true
+                }
+              }
+              if (
+                next.isFollowingTail === model.followingTail &&
+                nextCollapsed === (model.composerCollapsed === true) &&
+                nextForceExpanded === (model.composerForceExpanded === true)
+              ) {
+                return undefined
+              }
               return MobileMsg.ThreadScrolled({
                 scrollTop: ev.top,
-                scrollHeight: target.scrollHeight,
-                clientHeight: target.clientHeight
+                scrollHeight,
+                clientHeight
               })
             })
             .children(

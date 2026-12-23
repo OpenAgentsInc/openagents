@@ -184,10 +184,33 @@ const renderSyntaxTokensWithWordSpans = <Msg>(
   return nodes
 }
 
+const DIFF_LINES_CACHE_LIMIT = 64
+const parsedDiffLinesCache = new Map<string, ReadonlyArray<ParsedDiffLine>>()
+const syntaxTokenMapCache = new WeakMap<
+  ReadonlyArray<ParsedDiffLine>,
+  Map<string, ReadonlyMap<ParsedDiffLine, ReadonlyArray<SyntaxToken>>>
+>()
+
+const parseUnifiedDiffLinesCached = (patch: string): ReadonlyArray<ParsedDiffLine> => {
+  const hit = parsedDiffLinesCache.get(patch)
+  if (hit !== undefined) return hit
+  const parsed = parseUnifiedDiffLines(patch)
+  if (parsedDiffLinesCache.size >= DIFF_LINES_CACHE_LIMIT) {
+    const oldest = parsedDiffLinesCache.keys().next().value
+    if (oldest !== undefined) parsedDiffLinesCache.delete(oldest)
+  }
+  parsedDiffLinesCache.set(patch, parsed)
+  return parsed
+}
+
 const precomputeDiffSyntaxTokens = (
   lines: ReadonlyArray<ParsedDiffLine>,
   filePath?: string
 ): ReadonlyMap<ParsedDiffLine, ReadonlyArray<SyntaxToken>> => {
+  const pathKey = filePath ?? ""
+  let byPath = syntaxTokenMapCache.get(lines)
+  const cached = byPath?.get(pathKey)
+  if (cached !== undefined) return cached
   const tokenMap = new Map<ParsedDiffLine, ReadonlyArray<SyntaxToken>>()
   let oldState: SyntaxLexerState = INITIAL_SYNTAX_LEXER_STATE
   let newState: SyntaxLexerState = INITIAL_SYNTAX_LEXER_STATE
@@ -219,6 +242,11 @@ const precomputeDiffSyntaxTokens = (
       tokenMap.set(line, resNew.tokens)
     }
   }
+  if (!byPath) {
+    byPath = new Map()
+    syntaxTokenMapCache.set(lines, byPath)
+  }
+  byPath.set(pathKey, tokenMap)
   return tokenMap
 }
 
@@ -505,7 +533,7 @@ export interface DiffViewOptions<Msg = never> {
 }
 
 export const DiffView = <Msg>(h: Html.H<Msg>, options: DiffViewOptions<Msg>) => {
-  const lines = parseUnifiedDiffLines(options.patch)
+  const lines = parseUnifiedDiffLinesCached(options.patch)
   const layout = options.layout ?? "unified"
   const isInteractiveReview =
     options.selectableLines === true ||
@@ -672,7 +700,7 @@ export const DiffView = <Msg>(h: Html.H<Msg>, options: DiffViewOptions<Msg>) => 
                       .key(`${idx}-${line.kind}`)
                       .class(rowClass)
                       .attrs(lineAttrs)
-                      .style({ minHeight: "44px", alignItems: "center" })
+                      .style({ minHeight: "20px", alignItems: "center" })
                       .children(
                         h.button
                           .key(`sel-${idx}`)
@@ -685,15 +713,15 @@ export const DiffView = <Msg>(h: Html.H<Msg>, options: DiffViewOptions<Msg>) => 
                             "data-touch-target": "44"
                           })
                           .style({
-                            minHeight: "44px",
-                            minWidth: "44px",
+                            minHeight: "20px",
+                            minWidth: "40px",
                             display: "inline-flex",
                             alignItems: "center",
                             justifyContent: "flex-end",
                             gap: "4px",
                             background: "transparent",
                             border: "0",
-                            padding: "0 6px",
+                            padding: "0 4px",
                             color: "inherit",
                             font: "inherit",
                             cursor: "pointer"

@@ -419,9 +419,15 @@ export function previewApprovalFileDiff(
   }
 }
 
+const unifiedPatchCache = new WeakMap<MobileFileDiff, string>()
+
 export function engineFileDiffToUnifiedPatch(diff: MobileFileDiff, contextRadius = 3): string {
   if (typeof diff.patch === "string" && diff.patch.trim().length > 0) {
     return diff.patch
+  }
+  if (contextRadius === 3) {
+    const cached = unifiedPatchCache.get(diff)
+    if (cached !== undefined) return cached
   }
   const oldLines =
     diff.before.length === 0 ? [] : diff.before.replace(/\r\n/g, "\n").split("\n")
@@ -500,7 +506,11 @@ export function engineFileDiffToUnifiedPatch(diff: MobileFileDiff, contextRadius
     }
   }
 
-  return out.join("\n")
+  const patch = out.join("\n")
+  if (contextRadius === 3) {
+    unifiedPatchCache.set(diff, patch)
+  }
+  return patch
 }
 
 export function resolveApprovalCardKind(appr: {

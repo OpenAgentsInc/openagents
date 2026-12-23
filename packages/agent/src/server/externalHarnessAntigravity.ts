@@ -576,41 +576,136 @@ export function loadAntigravityConversationMetaMap(
       if (!cols.has("conversation_id")) continue
 
       const selectCols = ["conversation_id"]
-      for (const col of ["title", "status", "not_fully_idle", "killed", "workspace_uris"]) {
+      for (const col of [
+        "title",
+        "preview",
+        "status",
+        "not_fully_idle",
+        "killed",
+        "workspace_uris",
+        "parent_conversation_id",
+        "agent_name"
+      ]) {
         if (cols.has(col)) selectCols.push(col)
       }
-      const ids = Array.from(idSet)
-      const chunkSize = 200
-      for (let offset = 0; offset < ids.length; offset += chunkSize) {
-        const chunk = ids.slice(offset, offset + chunkSize)
-        const placeholders = chunk.map(() => "?").join(", ")
-        const rows = roDb
-          .prepare(
-            `SELECT ${selectCols.join(", ")} FROM conversation_summaries WHERE conversation_id IN (${placeholders})`
-          )
-          .all(...chunk) as Array<Record<string, unknown>>
-        for (const row of rows) {
-          const cid =
-            typeof row["conversation_id"] === "string" ? row["conversation_id"].trim() : ""
-          if (!cid) continue
-          const rawTitle = typeof row["title"] === "string" ? row["title"].trim() : ""
-          const title = rawTitle.length > 0 ? redactAtifContent(rawTitle).trim() : undefined
-          const cwd = parseAntigravityWorkspaceUri(row["workspace_uris"])
-          const killed = Number(row["killed"] ?? 0) === 1 || row["killed"] === true
-          const status = typeof row["status"] === "string" ? row["status"].toUpperCase() : ""
-          const notFullyIdle =
-            Number(row["not_fully_idle"] ?? 0) === 1 || row["not_fully_idle"] === true
-          const isActive =
-            !killed &&
-            (status === "CASCADE_RUN_STATUS_RUNNING" ||
-              status.includes("RUNNING") ||
-              notFullyIdle)
-          out.set(`${antigravityDir}::${cid}`, {
-            ...(title ? { title } : {}),
-            ...(cwd ? { cwd } : {}),
-            isActive
-          })
+      interface RawAgySummaryRow {
+        readonly cid: string
+        readonly title?: string | undefined
+        readonly preview?: string | undefined
+        readonly cwd?: string | undefined
+        readonly parentId?: string | undefined
+        readonly agentName?: string | undefined
+        readonly isActive: boolean
+      }
+      const rawById = new Map<string, RawAgySummaryRow>()
+      const queryIds = (targetIds: ReadonlyArray<string>) => {
+        const chunkSize = 200
+        for (let offset = 0; offset < targetIds.length; offset += chunkSize) {
+          const chunk = targetIds.slice(offset, offset + chunkSize)
+          if (chunk.length === 0) continue
+          const placeholders = chunk.map(() => "?").join(", ")
+          const rows = roDb!
+            .prepare(
+              `SELECT ${selectCols.join(", ")} FROM conversation_summaries WHERE conversation_id IN (${placeholders})`
+            )
+            .all(...chunk) as Array<Record<string, unknown>>
+          for (const row of rows) {
+            const cid =
+              typeof row["conversation_id"] === "string" ? row["conversation_id"].trim() : ""
+            if (!cid || rawById.has(cid)) continue
+            const rawTitle = typeof row["title"] === "string" ? row["title"].trim() : ""
+            const title = rawTitle.length > 0 ? redactAtifContent(rawTitle).trim() : undefined
+            const rawPreview = typeof row["preview"] === "string" ? row["preview"].trim() : ""
+            const preview =
+              rawPreview.length > 0
+                ? redactAtifContent(rawPreview).replace(/\s+/g, " ").trim().slice(0, 80)
+                : undefined
+            const cwd = parseAntigravityWorkspaceUri(row["workspace_uris"])
+            const parentId =
+              typeof row["parent_conversation_id"] === "string" &&
+              row["parent_conversation_id"].trim().length > 0
+                ? row["parent_conversation_id"].trim()
+                : undefined
+            const agentName =
+              typeof row["agent_name"] === "string" && row["agent_name"].trim().length > 0
+                ? row["agent_name"].trim()
+                : undefined
+            const killed = Number(row["killed"] ?? 0) === 1 || row["killed"] === true
+            const status = typeof row["status"] === "string" ? row["status"].toUpperCase() : ""
+            const notFullyIdle =
+              Number(row["not_fully_idle"] ?? 0) === 1 || row["not_fully_idle"] === true
+            const isActive =
+              !killed &&
+              (status === "CASCADE_RUN_STATUS_RUNNING" ||
+                status.includes("RUNNING") ||
+                notFullyIdle)
+            rawById.set(cid, {
+              cid,
+              title,
+              preview,
+              cwd,
+              parentId,
+              agentName,
+              isActive
+            })
+          }
         }
+      }
+
+      const initialIds = Array.from(idSet)
+      queryIds(initialIds)
+
+      // Walk parent_conversation_id chains (up to 6 hops) so subagents inherit their root title & cwd
+      for (let hop = 0; hop < 6; hop += 1) {
+        const missingParents: Array<string> = []
+        for (const rec of rawById.values()) {
+          if (rec.parentId && !rawById.has(rec.parentId)) {
+            missingParents.push(rec.parentId)
+          }
+        }
+        if (missingParents.length === 0) break
+        queryIds(Array.from(new Set(missingParents)))
+      }
+
+      for (const cid of initialIds) {
+        const rec = rawById.get(cid)
+        if (!rec) continue
+        let resolvedTitle = rec.title
+        let resolvedCwd = rec.cwd
+        if (!resolvedTitle || !resolvedCwd) {
+          let cursor = rec.parentId
+          const seen = new Set<string>([cid])
+          let ancestorTitle: string | undefined
+          while (cursor && !seen.has(cursor) && seen.size < 8) {
+            seen.add(cursor)
+            const pRec = rawById.get(cursor)
+            if (!pRec) break
+            if (!ancestorTitle && (pRec.title || pRec.preview)) {
+              ancestorTitle = pRec.title ?? pRec.preview
+            }
+            if (!resolvedCwd && pRec.cwd) {
+              resolvedCwd = pRec.cwd
+            }
+            if (ancestorTitle && resolvedCwd) break
+            cursor = pRec.parentId
+          }
+          if (!resolvedTitle) {
+            if (ancestorTitle) {
+              const roleLabel =
+                rec.agentName && rec.agentName.toLowerCase() !== "self"
+                  ? rec.agentName.replace(/[_-]+/g, " ")
+                  : "subagent"
+              resolvedTitle = `${ancestorTitle} · ${roleLabel}`
+            } else if (rec.preview) {
+              resolvedTitle = rec.preview
+            }
+          }
+        }
+        out.set(`${antigravityDir}::${cid}`, {
+          ...(resolvedTitle ? { title: resolvedTitle } : {}),
+          ...(resolvedCwd ? { cwd: resolvedCwd } : {}),
+          isActive: rec.isActive
+        })
       }
     } catch {
       // Fail-soft if `conversation_summaries.db` is locked, missing, corrupt, or has an unexpected schema

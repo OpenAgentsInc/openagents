@@ -143,6 +143,63 @@ interface CatalogUpdatedDelta {
   readonly deltaEvents: ReadonlyArray<ImportedTurnEventInput>
 }
 
+const MACHINE_SLUG_TITLE_RE =
+  /^(?:(?:antigravity|claude|codex|cursor|gemini|opencode|hermes|import|ses|transcript)_[0-9a-f-]{6,}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}-[0-9a-f]+|transcript)$/i
+
+function isMachineSlugTitle(title: string | undefined): boolean {
+  if (!title) return true
+  const t = title.trim()
+  return t.length === 0 || MACHINE_SLUG_TITLE_RE.test(t)
+}
+
+function deriveReadableCatalogTitle(
+  preferredTitle: string | undefined,
+  events: ReadonlyArray<ImportedTurnEventInput>,
+  fallback: string
+): string {
+  if (preferredTitle && !isMachineSlugTitle(preferredTitle)) {
+    return preferredTitle.trim()
+  }
+  const cleanLine = (raw: string): string => {
+    const cleaned = raw
+      .replace(/<[^>]+>/g, " ")
+      .replace(/[`#*_>]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+    if (cleaned.length <= 72) return cleaned
+    return `${cleaned.slice(0, 71).trimEnd()}…`
+  }
+  for (const ev of events) {
+    if (ev.kind !== "user_message") continue
+    const raw = (ev.text ?? "").trim()
+    if (
+      !raw ||
+      raw.toLowerCase() === "imported conversation context" ||
+      raw.startsWith("The following is a <SYSTEM_MESSAGE>") ||
+      raw.startsWith("<SYSTEM_MESSAGE>")
+    ) {
+      continue
+    }
+    const candidate = cleanLine(raw)
+    if (candidate.length >= 3) return redactAtifContent(candidate).trim()
+  }
+  for (const ev of events) {
+    if (ev.kind === "thinking_delta" && ev.text) {
+      const bold = /\*\*([^*\n]{3,80})\*\*/.exec(ev.text)
+      if (bold && bold[1]?.trim()) {
+        return redactAtifContent(bold[1].trim()).trim()
+      }
+    }
+  }
+  for (const ev of events) {
+    if (ev.kind === "text_delta" && ev.text) {
+      const candidate = cleanLine(ev.text)
+      if (candidate.length >= 3) return redactAtifContent(candidate).trim()
+    }
+  }
+  return preferredTitle?.trim() || fallback
+}
+
 function computeCatalogId(
   harness: ExternalHarnessName,
   filePath: string,
@@ -232,9 +289,9 @@ function openCatalogSqliteDatabase(dbPath: string): DatabaseSync {
       prefix = '2 3'
     );
   `)
-  // Bump catalog user_version when event payload extraction gains new fields (e.g. unified edit diffs)
-  // so existing cached transcripts automatically re-index once on startup.
-  const CATALOG_SCHEMA_VERSION = 2
+  // Bump catalog user_version when event payload extraction gains new fields (e.g. unified edit diffs
+  // or subagent/prompt title derivation) so existing cached transcripts automatically re-index once.
+  const CATALOG_SCHEMA_VERSION = 3
   const verRow = db.prepare("PRAGMA user_version;").get() as { user_version?: number } | undefined
   if ((verRow?.user_version ?? 0) < CATALOG_SCHEMA_VERSION) {
     db.exec(`DELETE FROM catalog_sources; PRAGMA user_version = ${CATALOG_SCHEMA_VERSION};`)
@@ -386,7 +443,17 @@ export class ExternalHarnessCatalog {
           nowMs,
           agyMetaMap
         )
-    const title = agyMeta?.title || row.title
+    let title = agyMeta?.title || row.title
+    if (isMachineSlugTitle(title) && row.events_tail_json) {
+      try {
+        const parsed = JSON.parse(row.events_tail_json) as ReadonlyArray<ImportedTurnEventInput>
+        if (Array.isArray(parsed)) {
+          title = deriveReadableCatalogTitle(title, parsed, row.external_session_id)
+        }
+      } catch {
+        // Keep existing title
+      }
+    }
     const cwd = row.cwd || agyMeta?.cwd || this.defaultCwd
     return {
       catalogId: row.catalog_id,
@@ -789,8 +856,11 @@ export class ExternalHarnessCatalog {
       agyMetaMap
     )
     const eventsTail = plan.events.slice(-MAX_EVENTS_TAIL)
-    const title =
-      agyMeta?.title || plan.title || path.basename(source.filePath, path.extname(source.filePath))
+    const title = deriveReadableCatalogTitle(
+      agyMeta?.title || plan.title,
+      plan.events,
+      path.basename(source.filePath, path.extname(source.filePath))
+    )
     const cwd =
       plan.workspace && plan.workspace.trim().length > 0
         ? plan.workspace
