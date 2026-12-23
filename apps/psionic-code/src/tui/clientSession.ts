@@ -1240,6 +1240,7 @@ export async function connectTuiClientSession(
           .rewind(serverSessionId, {
             turns: steps,
             mode: wireMode,
+            ...(rewindOpts.force !== undefined ? { force: rewindOpts.force } : {}),
             ...(rewindOpts.selector?.kind === "to-turn"
               ? { targetTurn: rewindOpts.selector.turn }
               : {})

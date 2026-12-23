@@ -5,9 +5,11 @@ import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import { normalizeProvenanceShortDigest } from "@openagentsinc/shared/plugin-vnext.ts"
+import { extractShellTargetPaths } from "../harness/loopBreaker.ts"
 import { isShellShimsDisabledByEnv } from "../sandbox/hostShellSandbox.ts"
 import type { ShellOutputWatchdog } from "../sandbox/shellOutputWatchdog.ts"
 import { computeFileContentHash, type FileStateCache } from "../tools/fileStateCache.ts"
+import { extractShellDeletionTargets } from "../tools/workspace/gitRecovery.ts"
 import { resolveToolPath } from "../tools/workspace/pathConfinement.ts"
 import {
   DEFAULT_BASH_TIMEOUT_MS,
@@ -65,7 +67,7 @@ import {
   ENGINE_CALL_DYNAMIC_TOOL_NAME,
   type TurnContextBuilderShape
 } from "./TurnContextBuilder.ts"
-import type { TurnSnapshotStore } from "./TurnSnapshotsService.ts"
+import type { PendingPreEditSnapshot, TurnSnapshotStore } from "./TurnSnapshotsService.ts"
 import {
   isAuthoritativeVerificationCheckCommand,
   isVerifyReadOnlyBashCheckCommand
@@ -902,6 +904,41 @@ export function makeRoundExecuteToolEffect(
               extractMutatedFilePath(unwrapped.effectiveName, auth.rawArgs, input.cwd)
             const pendingNewSnap = auth.precondition.pendingNewFileSnapshot
             const preEditText = auth.precondition.preEditText
+            const pendingBashSnapshots: Array<PendingPreEditSnapshot> = []
+            if (unwrapped.effectiveName === "bash" || unwrapped.effectiveName === "shell") {
+              try {
+                const parsedBashPre = JSON.parse(auth.rawArgs || "{}") as Record<string, unknown>
+                const bashCmdPre =
+                  typeof parsedBashPre["command"] === "string"
+                    ? parsedBashPre["command"]
+                    : typeof parsedBashPre["cmd"] === "string"
+                      ? parsedBashPre["cmd"]
+                      : ""
+                if (bashCmdPre.trim().length > 0) {
+                  const seenTargets = new Set<string>()
+                  for (const delTarget of extractShellDeletionTargets(bashCmdPre, input.cwd)
+                    .snapshotTargets) {
+                    seenTargets.add(delTarget)
+                  }
+                  if (
+                    parsedBashPre["run_in_background"] === true ||
+                    parsedBashPre["runInBackground"] === true ||
+                    parsedBashPre["background"] === true ||
+                    /(?:>>?|\btee\b|\bsed\s+-i)/.test(bashCmdPre)
+                  ) {
+                    for (const relTarget of extractShellTargetPaths(bashCmdPre, input.cwd)) {
+                      seenTargets.add(path.resolve(input.cwd, relTarget))
+                    }
+                  }
+                  for (const absTarget of seenTargets) {
+                    const snap = snapshots.preparePreEditSnapshot(effectiveSnapshotTurn, absTarget)
+                    if (snap) pendingBashSnapshots.push(snap)
+                  }
+                }
+              } catch {
+                // Best-effort shell target snapshot
+              }
+            }
 
             // Live 75ms stdout tail + 1Hz silent-command heartbeat for `bash`
             let bashTailFilePath: string | undefined
@@ -1053,6 +1090,7 @@ export function makeRoundExecuteToolEffect(
                   cwd: bgReq.cwd,
                   env: bgReq.env,
                   label: bgReq.rawCommand || bgReq.command,
+                  turnNumber: input.turnNumber,
                   ...(bgReq.cleanupFilesOnExit
                     ? { cleanupFilesOnExit: bgReq.cleanupFilesOnExit }
                     : {})
@@ -1069,6 +1107,7 @@ export function makeRoundExecuteToolEffect(
                   id: `fg_bash_${execIn.call.id}`,
                   kind: "local_bash",
                   label: bashLabel,
+                  turnNumber: input.turnNumber,
                   ownerAgentId: makeAgentId("psionic-main"),
                   promote: () => {
                     // Flush any buffered stdout prior to promotion so both settled card and background log preserve it!
@@ -1084,6 +1123,7 @@ export function makeRoundExecuteToolEffect(
                       label: bashLabel,
                       command: fgHandle.command,
                       cwd: fgHandle.cwd,
+                      turnNumber: input.turnNumber,
                       pid: fgHandle.getPid(),
                       watchdog: ownedWatchdog,
                       cleanupFilesOnExit: fgHandle.cleanupFilesOnExit
@@ -1268,6 +1308,11 @@ export function makeRoundExecuteToolEffect(
             const allPendingSnaps =
               auth.precondition.pendingNewFileSnapshots ??
               (pendingNewSnap !== undefined ? [pendingNewSnap] : [])
+            if (pendingBashSnapshots.length > 0 && normalizedOut.ok) {
+              for (const bashSnap of pendingBashSnapshots) {
+                snapshots.commitPreEditSnapshot(effectiveSnapshotTurn, bashSnap)
+              }
+            }
             if (normalizedOut.ok && allMutatedPaths.length > 0) {
               for (const snapToCommit of allPendingSnaps) {
                 snapshots.commitPreEditSnapshot(effectiveSnapshotTurn, snapToCommit)

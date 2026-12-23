@@ -1312,6 +1312,7 @@ export {
   type WorkspaceToolValidationResult
 } from "./tools/workspaceTools.ts"
 
+export * from "./git/handoffBundle.ts"
 export * from "./protocol/index.ts"
 export * from "./server/index.ts"
 export * from "./client/index.ts"

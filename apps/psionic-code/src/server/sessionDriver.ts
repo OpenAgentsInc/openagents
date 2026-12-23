@@ -51,6 +51,7 @@ import {
   extractRichToolCallResultMetadata,
   type ChatSessionOptions
 } from "../chat/session.ts"
+import { parseRewindArgs } from "../chat/turnSnapshots.ts"
 import {
   createSessionTranscript,
   listSavedSessions,
@@ -747,6 +748,44 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
               const rawCmd = trimmedCmd.startsWith("/")
                 ? `${trimmedCmd}${req.args ? ` ${req.args}` : ""}`
                 : `/${trimmedCmd}${req.args ? ` ${req.args}` : ""}`
+              const rewindCmdMatch = /^\/(?:rewind|undo)(?:\s+(.*))?$/i.exec(rawCmd.trim())
+              if (rewindCmdMatch) {
+                const rawRewindArg = (rewindCmdMatch[1] ?? "").trim()
+                const parsedRewind = parseRewindArgs(rawRewindArg)
+                if (parsedRewind.kind === "rewind") {
+                  return yield* session
+                    .rewindEffect({
+                      selector: parsedRewind.selector,
+                      mode: parsedRewind.mode,
+                      force: parsedRewind.force
+                    })
+                    .pipe(
+                      Effect.map((res) => ({
+                        ok: res.ok,
+                        kind: "rewind",
+                        output: res.message,
+                        data: {
+                          rewoundTurns: res.rewoundTurns,
+                          mode: res.mode,
+                          restoredFiles: res.restoredFiles,
+                          removedFiles: res.removedFiles
+                        }
+                      })),
+                      Effect.catchTag("DirtyCheckoutConflictError", (err) =>
+                        Effect.succeed({
+                          ok: false,
+                          kind: "rewind",
+                          output: err.message,
+                          data: {
+                            rewoundTurns: 0,
+                            mode: parsedRewind.mode,
+                            conflictingFiles: err.conflictingFiles
+                          }
+                        })
+                      )
+                    )
+                }
+              }
               const action = session.handleInput(rawCmd)
               if (action.kind === "compact") {
                 const res = yield* session.compactHistoryWithDecision(action.focus, {
@@ -887,7 +926,19 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
               }
             }),
           rewind: (req) =>
-            Effect.sync(() => {
+            Effect.gen(function* () {
+              if (req.targetTurn !== undefined && req.targetTurn < 0) {
+                return yield* new InvalidRequestError({
+                  field: "targetTurn",
+                  message: "Rewind targetTurn must be >= 0"
+                })
+              }
+              if (req.targetTurn === undefined && req.turns !== undefined && req.turns < 1) {
+                return yield* new InvalidRequestError({
+                  field: "turns",
+                  message: "Rewind turns must be >= 1"
+                })
+              }
               const mode =
                 req.mode === "code"
                   ? "code-only"
@@ -898,7 +949,11 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
                 req.targetTurn !== undefined
                   ? ({ kind: "to-turn", turn: req.targetTurn } as const)
                   : ({ kind: "steps", steps: req.turns ?? 1 } as const)
-              const res = session.rewind({ selector, mode })
+              const res = yield* session.rewindEffect({
+                selector,
+                mode,
+                force: req.force
+              })
               return {
                 ok: res.ok,
                 rewoundTurns: res.rewoundTurns,

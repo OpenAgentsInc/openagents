@@ -475,6 +475,7 @@ export interface TuiSessionController {
   rewind(options?: {
     readonly selector?: RewindSelector | undefined
     readonly mode?: RewindMode | undefined
+    readonly force?: boolean | undefined
   }): TurnRewindResult
   compactHistoryWithDecision(
     focus?: string,

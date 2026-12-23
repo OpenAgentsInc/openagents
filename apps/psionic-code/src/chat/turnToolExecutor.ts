@@ -11,6 +11,7 @@ import {
   type ProvenanceTaggedMessageLike,
   type ToolPipelineShape
 } from "@openagentsinc/agent/psionic-engine/index.ts"
+import { extractShellTargetPaths } from "@openagentsinc/agent/harness/loopBreaker.ts"
 import type { SessionContainerBinding } from "@openagentsinc/agent/sandbox/containerToolRouter.ts"
 import { extractShellDeletionTargets } from "@openagentsinc/agent/tools/workspace/gitRecovery.ts"
 import * as Effect from "effect/Effect"
@@ -539,8 +540,20 @@ export function executeSingleToolCall(
           ? executedEffectiveInput["command"]
           : extractBashCommandFromRawArgs(executedEffectiveRawArgs)
       if (bashCmd) {
-        const deletionAnalysis = extractShellDeletionTargets(bashCmd, callToolContext.cwd)
-        for (const targetFile of deletionAnalysis.snapshotTargets) {
+        const seenBashTargets = new Set<string>(
+          extractShellDeletionTargets(bashCmd, callToolContext.cwd).snapshotTargets
+        )
+        if (
+          executedEffectiveInput["run_in_background"] === true ||
+          executedEffectiveInput["runInBackground"] === true ||
+          executedEffectiveInput["background"] === true ||
+          /(?:>>?|\btee\b|\bsed\s+-i)/.test(bashCmd)
+        ) {
+          for (const relTarget of extractShellTargetPaths(bashCmd, callToolContext.cwd)) {
+            seenBashTargets.add(path.resolve(callToolContext.cwd, relTarget))
+          }
+        }
+        for (const targetFile of seenBashTargets) {
           const snap = deps.turnSnapshots.preparePreEditSnapshot(effectiveSnapshotTurn, targetFile)
           if (snap) pendingBashSnapshots.push(snap)
         }

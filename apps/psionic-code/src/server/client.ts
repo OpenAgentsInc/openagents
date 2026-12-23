@@ -87,11 +87,19 @@ export interface WalletEventStreamHandle {
 
 export class DaemonClientError extends Error {
   readonly statusCode: number
+  readonly conflictingFiles?: ReadonlyArray<string> | undefined
 
-  constructor(message: string, statusCode: number) {
+  constructor(
+    message: string,
+    statusCode: number,
+    conflictingFiles?: ReadonlyArray<string> | undefined
+  ) {
     super(message)
     this.name = "DaemonClientError"
     this.statusCode = statusCode
+    if (conflictingFiles !== undefined) {
+      this.conflictingFiles = conflictingFiles
+    }
   }
 }
 
@@ -109,6 +117,8 @@ function toDaemonClientError(error: PsionicClientError): DaemonClientError {
     case "SessionBusyError":
     case "ApprovalAlreadySettledError":
       return new DaemonClientError(error.message, 409)
+    case "DirtyCheckoutConflictError":
+      return new DaemonClientError(error.message, 409, error.conflictingFiles)
     case "SubscriberOverflowError":
     case "ServerShuttingDownError":
       return new DaemonClientError(error.message, 503)

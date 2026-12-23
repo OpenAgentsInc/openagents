@@ -861,7 +861,11 @@ export const HARNESS_AND_DOMAIN_COMMAND_HANDLERS: Readonly<Record<string, Comman
     ) {
       return { kind: "checkpoint-undo", checkpointId: undefined, mode: cmd.mode }
     }
-    const res = ctx.rewind({ selector: cmd.selector, mode: cmd.mode })
+    const res = ctx.rewind({
+      selector: cmd.selector,
+      mode: cmd.mode,
+      ...(cmd.force ? { force: true } : {})
+    })
     return {
       kind: "rewind",
       mode: res.mode,

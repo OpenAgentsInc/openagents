@@ -125,6 +125,7 @@ export interface SubagentToolDeps {
   readonly getParentForkSnapshot?: (() => PsionicParentForkSnapshot) | undefined
   readonly getHomeDir?: (() => string | undefined) | undefined
   readonly getSessionId?: (() => string) | undefined
+  readonly getTurnNumber?: (() => number | undefined) | undefined
   readonly getCwd: () => string
   readonly getDepth: () => number
   readonly getEvidenceBriefing?: (() => string | undefined) | undefined
@@ -315,6 +316,11 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
       subagentSequence += 1
       const dispatchSequence = subagentSequence
       const startedAt = Date.now()
+      const parentTurnNumber =
+        deps.getTurnNumber?.() ??
+        (deps.taskRuntime && deps.taskRuntime.getCurrentTurnNumber() > 0
+          ? deps.taskRuntime.getCurrentTurnNumber()
+          : undefined)
       const subagentId = makeAgentId(`subagent-${dispatchSequence}`)
       const parentCwd = deps.getCwd()
       const mode = deps.getMode()
@@ -646,6 +652,8 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
             sidechainMetaPath: sidechain?.metaPath,
             worktreePath: worktreeHandle?.worktreePath,
             startTime: startedAt,
+            startedAtMs: startedAt,
+            ...(parentTurnNumber !== undefined ? { turnNumber: parentTurnNumber } : {}),
             dispatchSequence,
             status: "running",
             progressSummary: args.description,
@@ -672,6 +680,8 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
             sidechainMetaPath: sidechain?.metaPath,
             worktreePath: worktreeHandle?.worktreePath,
             startTime: startedAt,
+            startedAtMs: startedAt,
+            ...(parentTurnNumber !== undefined ? { turnNumber: parentTurnNumber } : {}),
             dispatchSequence,
             status: "running",
             progressSummary: args.description,
@@ -685,6 +695,22 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
             summaryEndpoint: selectedSummary?.endpoint,
             summarySingleSlot: selectedSummary?.singleSlotLocal
           }
+
+      const drainChildSessionResourcesEffect = (): Effect.Effect<void> => {
+        const childTaskRt = (
+          childSession as {
+            readonly getTaskRuntime?: () => { readonly disposeEffect?: () => Effect.Effect<void> }
+          }
+        ).getTaskRuntime?.()
+        const drainTasks = childTaskRt?.disposeEffect
+          ? childTaskRt.disposeEffect().pipe(Effect.ignore)
+          : Effect.void
+        const drainHarness = releaseHarness
+          ? releaseHarness().pipe(Effect.catchCause(() => Effect.void))
+          : Effect.void
+        return Effect.all([drainTasks, drainHarness], { discard: true })
+      }
+      record.onDrainEffect = drainChildSessionResourcesEffect
 
       if (deps.onSubagentStart) {
         yield* deps.onSubagentStart({
@@ -774,6 +800,8 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
           const targetEp = activeEndpoint ?? parentEndpoint
           const svcRes = yield* subagentService.runSubagent({
             parentSessionId,
+            ...(parentTurnNumber !== undefined ? { turnNumber: parentTurnNumber } : {}),
+            startedAtMs: startedAt,
             agent: subagentType,
             prompt: childPrompt,
             description: args.description,
@@ -969,7 +997,10 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
           kind: "local_agent",
           label: `${subagentType}: ${args.description}`,
           ownerAgentId: _context.agentId,
+          ...(parentTurnNumber !== undefined ? { turnNumber: parentTurnNumber } : {}),
+          startedAtMs: startedAt,
           subagentId,
+          onDrainEffect: drainChildSessionResourcesEffect,
           onStop: () => {
             if (stoppingFromRecord) return
             stoppingFromTask = true
@@ -1076,7 +1107,13 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
           id: `fg-agent-${subagentId}`,
           kind: "local_agent",
           label: `${subagentType}: ${args.description}`,
+          ...(parentTurnNumber !== undefined ? { turnNumber: parentTurnNumber } : {}),
+          startedAtMs: startedAt,
           ownerAgentId: makeAgentId(_context.agentId),
+          abort: () => {
+            bridgedAbort.abort()
+            record.abortController.abort()
+          },
           promote: () => {
             if (settled || promoted) return undefined
             promoted = true
@@ -1087,7 +1124,17 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
               kind: "local_agent",
               label: `${subagentType}: ${args.description}`,
               ownerAgentId: _context.agentId,
+              ...(parentTurnNumber !== undefined ? { turnNumber: parentTurnNumber } : {}),
+              startedAtMs: startedAt,
               subagentId,
+              onDrainEffect: () =>
+                Effect.all(
+                  [
+                    Fiber.interrupt(runFiber).pipe(Effect.ignore),
+                    drainChildSessionResourcesEffect()
+                  ],
+                  { discard: true }
+                ),
               onStop: () => {
                 bridgedAbort.abort()
                 record.abortController.abort()
@@ -1102,6 +1149,7 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
                 }
                 progressLogBuffer.length = 0
                 return Fiber.join(runFiber).pipe(
+                  Effect.onInterrupt(() => Fiber.interrupt(runFiber).pipe(Effect.ignore)),
                   Effect.flatMap((bgRun) =>
                     finalizeSubagentResult(bgRun).pipe(
                       Effect.map((finalized) => {

@@ -19,11 +19,13 @@ import {
 import {
   CompactionService,
   PermissionService,
+  SubagentService,
   TaskRuntimeService,
   TurnLoopService,
   TurnSnapshotsService,
   normalizeProtocolRewindMode,
   parseEnginePermissionMode,
+  registerActiveCheckoutSession,
   type EngineApprovalDecision,
   type EngineChatMessage,
   type EngineImageAttachment,
@@ -141,6 +143,7 @@ export function makePsionicEngineSessionDriver(
         const compaction = Context.get(ctx.engineContext, CompactionService)
         const permissions = Context.get(ctx.engineContext, PermissionService)
         const taskRuntime = Context.get(ctx.engineContext, TaskRuntimeService)
+        const subagents = Context.get(ctx.engineContext, SubagentService)
 
         let title = ctx.request.title?.trim() || "Psionic Session"
         let model = ctx.request.model?.trim() || options.defaultModel || DEFAULT_LOCAL_PSIONIC_MODEL
@@ -176,6 +179,14 @@ export function makePsionicEngineSessionDriver(
         let lastSessionTurnProvenance: ReadonlyArray<CapabilityProvenanceItem> | undefined
         let activeTurnCtx: SessionDriverTurnContext | undefined
         const fileStateCache = new FileStateCache()
+        let sessionActive = true
+        const unregisterCheckout = registerActiveCheckoutSession({
+          sessionId: ctx.sessionID,
+          getCwd: () => ctx.cwd,
+          getTurnSnapshots: () => snapshots,
+          getFileStateCache: () => fileStateCache,
+          isActive: () => sessionActive
+        })
         const shellWatchdog = new ShellOutputWatchdog({
           pollIntervalMs: 50,
           shellOutputDirs: []
@@ -694,6 +705,16 @@ export function makePsionicEngineSessionDriver(
             Effect.gen(function* () {
               const mode = normalizeProtocolRewindMode(req.mode)
               const snapshotList = snapshots.listTurns()
+              const drainPostTarget = (targetTurn: number) =>
+                Effect.all(
+                  [
+                    taskRuntime.retireTasksAfterTurnEffect(targetTurn),
+                    subagents.retireAfterTurn
+                      ? subagents.retireAfterTurn(ctx.sessionID, targetTurn)
+                      : Effect.void
+                  ],
+                  { discard: true }
+                )
               if (req.targetTurn !== undefined) {
                 if (req.targetTurn < 0) {
                   return yield* new InvalidRequestError({
@@ -701,11 +722,32 @@ export function makePsionicEngineSessionDriver(
                     message: "Rewind targetTurn must be >= 0"
                   })
                 }
-                const snapRes = snapshots.rewind({
+                if (snapshotList.length === 0) {
+                  yield* drainPostTarget(req.targetTurn)
+                  const totalUserTurns = truncateHistoryByUserTurns(
+                    history,
+                    Number.MAX_SAFE_INTEGER
+                  ).removedTurns
+                  const turnsRemoved = Math.max(0, totalUserTurns - req.targetTurn)
+                  if (mode !== "code-only" && turnsRemoved > 0) {
+                    history = truncateHistoryByUserTurns(history, turnsRemoved).nextHistory
+                  }
+                  return {
+                    ok: turnsRemoved > 0,
+                    rewoundTurns: turnsRemoved,
+                    message:
+                      turnsRemoved > 0
+                        ? `Rewound ${turnsRemoved} turn(s)`
+                        : "No turn snapshots recorded yet."
+                  }
+                }
+                const snapRes = yield* snapshots.rewindEffect({
                   selector: { kind: "to-turn", turn: req.targetTurn },
                   mode,
+                  force: req.force,
                   fileStateCache,
-                  cwd: ctx.cwd
+                  cwd: ctx.cwd,
+                  drainAfterTurn: drainPostTarget
                 })
                 const turnsRemoved =
                   snapRes.ok && snapRes.rewoundTurns > 0
@@ -717,7 +759,9 @@ export function makePsionicEngineSessionDriver(
                 return {
                   ok: snapRes.ok || turnsRemoved > 0,
                   rewoundTurns: turnsRemoved,
-                  message: snapRes.message
+                  message: snapRes.message,
+                  restoredFiles: snapRes.restoredFiles,
+                  removedFiles: snapRes.removedFiles
                 }
               }
 
@@ -729,11 +773,13 @@ export function makePsionicEngineSessionDriver(
                 })
               }
               if (snapshotList.length > 0) {
-                const snapRes = snapshots.rewind({
+                const snapRes = yield* snapshots.rewindEffect({
                   selector: { kind: "steps", steps: count },
                   mode,
+                  force: req.force,
                   fileStateCache,
-                  cwd: ctx.cwd
+                  cwd: ctx.cwd,
+                  drainAfterTurn: drainPostTarget
                 })
                 if (mode !== "code-only" && snapRes.rewoundTurns > 0) {
                   history = truncateHistoryByUserTurns(history, snapRes.rewoundTurns).nextHistory
@@ -741,10 +787,17 @@ export function makePsionicEngineSessionDriver(
                 return {
                   ok: snapRes.ok,
                   rewoundTurns: snapRes.rewoundTurns,
-                  message: snapRes.message
+                  message: snapRes.message,
+                  restoredFiles: snapRes.restoredFiles,
+                  removedFiles: snapRes.removedFiles
                 }
               }
               const truncated = truncateHistoryByUserTurns(history, count)
+              const remainingUserTurns = truncateHistoryByUserTurns(
+                truncated.nextHistory,
+                Number.MAX_SAFE_INTEGER
+              ).removedTurns
+              yield* drainPostTarget(remainingUserTurns)
               history = truncated.nextHistory
               return {
                 ok: true,
@@ -812,6 +865,8 @@ export function makePsionicEngineSessionDriver(
             })),
           dispose: () =>
             Effect.sync(() => {
+              sessionActive = false
+              unregisterCheckout()
               shellWatchdog.dispose()
             }),
           raw: {

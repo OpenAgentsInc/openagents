@@ -35,6 +35,8 @@ interface TaskStateBase {
   readonly outputFile: string
   readonly outputOffset: number
   readonly startedAt: number
+  readonly startedAtMs: number
+  readonly turnNumber?: number | undefined
   readonly finishedAt?: number | undefined
   readonly exitCode?: number | null | undefined
   readonly error?: string | undefined
@@ -120,6 +122,9 @@ export interface ForegroundTaskHandle {
   readonly kind: "local_bash" | "local_agent"
   readonly label: string
   readonly ownerAgentId: AgentId
+  readonly turnNumber?: number | undefined
+  readonly startedAtMs?: number | undefined
+  readonly abort?: (() => void) | undefined
   readonly promote: () =>
     | Promise<PromotedForegroundTaskResult | undefined>
     | PromotedForegroundTaskResult
@@ -135,6 +140,8 @@ export interface LaunchLocalBashInput {
   readonly env?: Readonly<Record<string, string | undefined>> | undefined
   readonly label?: string | undefined
   readonly ownerAgentId?: AgentId | string | undefined
+  readonly turnNumber?: number | undefined
+  readonly startedAtMs?: number | undefined
   readonly maxOutputBytes?: number | undefined
   readonly watchdog?: ShellOutputWatchdog | undefined
   readonly cleanupFilesOnExit?: ReadonlyArray<string> | undefined
@@ -145,6 +152,8 @@ export interface AttachPromotedBashInput {
   readonly command: string
   readonly cwd: string
   readonly ownerAgentId?: AgentId | string | undefined
+  readonly turnNumber?: number | undefined
+  readonly startedAtMs?: number | undefined
   readonly pid?: number | undefined
   readonly maxOutputBytes?: number | undefined
   readonly watchdog?: ShellOutputWatchdog | undefined
@@ -228,10 +237,27 @@ export function isProcessAlive(pid: number): boolean {
   }
 }
 
+export function isProcessGroupAlive(pgid: number): boolean {
+  if (process.platform === "win32") return false
+  if (!Number.isFinite(pgid) || pgid <= 1) return false
+  if (pgid === process.pid || pgid === process.ppid) return false
+  try {
+    process.kill(-pgid, 0)
+    return true
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | undefined)?.code
+    return code === "EPERM"
+  }
+}
+
+export function isProcessOrGroupAlive(pid: number): boolean {
+  return isProcessAlive(pid) || isProcessGroupAlive(pid)
+}
+
 export function sendProcessGroupSignal(pid: number, signal: NodeJS.Signals): boolean {
   if (!Number.isFinite(pid) || pid <= 1) return false
   let signaled = false
-  if (process.platform !== "win32") {
+  if (process.platform !== "win32" && pid !== process.pid && pid !== process.ppid) {
     try {
       process.kill(-pid, signal)
       signaled = true
@@ -248,7 +274,7 @@ export function sendProcessGroupSignal(pid: number, signal: NodeJS.Signals): boo
   return signaled
 }
 
-function forceKillProcessTree(pid: number): void {
+export function forceKillProcessTree(pid: number): void {
   if (!Number.isFinite(pid) || pid <= 1) return
   if (process.platform !== "win32") {
     try {
@@ -259,10 +285,12 @@ function forceKillProcessTree(pid: number): void {
     } catch {
       // Best-effort child cleanup
     }
-    try {
-      process.kill(-pid, "SIGKILL")
-    } catch {
-      // Already exited
+    if (pid !== process.pid && pid !== process.ppid) {
+      try {
+        process.kill(-pid, "SIGKILL")
+      } catch {
+        // Already exited
+      }
     }
   }
   try {
@@ -278,24 +306,24 @@ export const terminateProcessGroupEffect = (
 ): Effect.Effect<void> =>
   Effect.gen(function* () {
     if (!Number.isFinite(pid) || pid <= 1) return
-    if (!isProcessAlive(pid)) return
+    if (!isProcessOrGroupAlive(pid)) return
 
     sendProcessGroupSignal(pid, "SIGTERM")
 
     const startMs = yield* Clock.currentTimeMillis
     const deadline = startMs + Math.max(20, graceMs)
     while ((yield* Clock.currentTimeMillis) < deadline) {
-      if (!isProcessAlive(pid)) return
+      if (!isProcessOrGroupAlive(pid)) return
       yield* Effect.sleep(Duration.millis(20))
     }
 
-    if (!isProcessAlive(pid)) return
+    if (!isProcessOrGroupAlive(pid)) return
     forceKillProcessTree(pid)
 
     const killStart = yield* Clock.currentTimeMillis
-    const killDeadline = killStart + 200
+    const killDeadline = killStart + 250
     while ((yield* Clock.currentTimeMillis) < killDeadline) {
-      if (!isProcessAlive(pid)) return
+      if (!isProcessOrGroupAlive(pid)) return
       yield* Effect.sleep(Duration.millis(15))
     }
   })
@@ -396,6 +424,8 @@ export interface MutableTaskRecord {
   outputFile: string
   outputOffset: number
   startedAt: number
+  startedAtMs: number
+  turnNumber?: number | undefined
   finishedAt?: number | undefined
   exitCode?: number | null | undefined
   error?: string | undefined
@@ -419,6 +449,8 @@ export function snapshotTask(rec: MutableTaskRecord): TaskState {
     outputFile: rec.outputFile,
     outputOffset: rec.outputOffset,
     startedAt: rec.startedAt,
+    startedAtMs: rec.startedAtMs,
+    ...(rec.turnNumber !== undefined ? { turnNumber: rec.turnNumber } : {}),
     ...(rec.finishedAt !== undefined ? { finishedAt: rec.finishedAt } : {}),
     ...(rec.exitCode !== undefined ? { exitCode: rec.exitCode } : {}),
     ...(rec.error !== undefined ? { error: rec.error } : {}),

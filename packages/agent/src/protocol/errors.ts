@@ -72,6 +72,18 @@ export class ApprovalAlreadySettledError extends Schema.TaggedError<ApprovalAlre
   { httpApiStatus: 409 }
 ) {}
 
+export class DirtyCheckoutConflictError extends Schema.TaggedError<DirtyCheckoutConflictError>()(
+  "DirtyCheckoutConflictError",
+  {
+    sessionID: Schema.String,
+    cwd: Schema.String,
+    conflictingFiles: Schema.Array(Schema.String),
+    siblingSessionIDs: Schema.optional(Schema.Array(Schema.String)),
+    message: Schema.String
+  },
+  { httpApiStatus: 409 }
+) {}
+
 export class SubscriberOverflowError extends Schema.TaggedError<SubscriberOverflowError>()(
   "SubscriberOverflowError",
   {
@@ -97,6 +109,7 @@ export const PsionicProtocolErrorSchema = Schema.Union([
   ApprovalNotFoundError,
   SessionBusyError,
   ApprovalAlreadySettledError,
+  DirtyCheckoutConflictError,
   SubscriberOverflowError,
   ServerShuttingDownError
 ])
@@ -109,5 +122,6 @@ export type PsionicProtocolError =
   | ApprovalNotFoundError
   | SessionBusyError
   | ApprovalAlreadySettledError
+  | DirtyCheckoutConflictError
   | SubscriberOverflowError
   | ServerShuttingDownError

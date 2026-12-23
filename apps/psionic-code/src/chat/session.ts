@@ -40,6 +40,7 @@ import {
   executeChatSessionForkToTranscript,
   executeChatSessionRestore,
   executeChatSessionRewind,
+  executeChatSessionRewindEffect,
   parsePersistedInlineToolsJson
 } from "./session/sessionPersistenceAndRewind.ts"
 import { ChatSessionControlsBase } from "./session/sessionPolicyAndModelControls.ts"
@@ -62,7 +63,14 @@ import {
   recordImplicitToolSkillInvocations,
   runTurnSkillsPreFlight
 } from "./turnSkillsPipeline.ts"
-import type { RewindMode, RewindSelector, TurnRewindResult } from "./turnSnapshots.ts"
+import type { SessionCatalogServiceShape } from "@openagentsinc/agent/psionic-engine/sqlite/sessionCatalogCodec.ts"
+import type {
+  DirtyCheckoutConflictError,
+  RewindMode,
+  RewindSelector,
+  SiblingCheckoutSessionDescriptor,
+  TurnRewindResult
+} from "./turnSnapshots.ts"
 import { buildSessionTurnLoopHost, runSessionContainerHybridDiagnosis } from "./turnSystemOne.ts"
 
 export * from "./workspaceCorpusManager.ts"
@@ -424,8 +432,10 @@ export class ChatSession extends ChatSessionControlsBase {
     options: {
       readonly selector?: RewindSelector | undefined
       readonly mode?: RewindMode | undefined
+      readonly force?: boolean | undefined
     } = {}
   ): TurnRewindResult {
+    const dismissSubagents = (options.mode ?? "both") !== "code-only"
     return executeChatSessionRewind({
       options,
       turnSnapshots: this.turnSnapshots,
@@ -455,7 +465,73 @@ export class ChatSession extends ChatSessionControlsBase {
       syncMicroCompact: () => this.syncMicroCompactStateWithHistory(),
       rebuildNestedInstructionTracker: (surviving) =>
         this.rebuildNestedInstructionTracker(surviving),
-      resyncContextDeltaTrackerWithHistory: () => this.resyncContextDeltaTrackerWithHistory()
+      resyncContextDeltaTrackerWithHistory: () => this.resyncContextDeltaTrackerWithHistory(),
+      beforeFileRestoreSync: (targetTurn) => {
+        this.taskRuntime.retireTasksAfterTurnSync(targetTurn)
+        this.subagents.retireAfterTurnSync(targetTurn, { dismiss: dismissSubagents })
+      }
+    })
+  }
+
+  rewindEffect(
+    options: {
+      readonly selector?: RewindSelector | undefined
+      readonly mode?: RewindMode | undefined
+      readonly force?: boolean | undefined
+      readonly extraSiblingSessions?: ReadonlyArray<SiblingCheckoutSessionDescriptor> | undefined
+      readonly catalog?: SessionCatalogServiceShape | undefined
+      readonly sessionsDir?: string | undefined
+    } = {}
+  ): Effect.Effect<TurnRewindResult, DirtyCheckoutConflictError> {
+    const self = this
+    const dismissSubagents = (options.mode ?? "both") !== "code-only"
+    return executeChatSessionRewindEffect({
+      options,
+      turnSnapshots: self.turnSnapshots,
+      fileStateCache: self.fileStateCache,
+      cwd: self.cwd,
+      homeDir: self.homeDir,
+      history: self.history,
+      turns: self.turns,
+      transcript: self.transcript,
+      skills: self.skills,
+      skillCatalogTracker: self.skillCatalogTracker,
+      setHistory: (next) => {
+        self.history = next
+      },
+      getHistory: () => self.history,
+      setTurns: (next) => {
+        self.turns = next
+      },
+      getTurns: () => self.turns,
+      resetObservedAndWorkspaceContext: () => {
+        self.lastObservedContextTokens = undefined
+        self.lastObservedContextChars = 0
+        self.workspaceContext.clearSession(self.workspaceSessionId)
+        void self.workspaceCorpus.clearAndRemove()
+      },
+      clearDiagnosticCache: () => self.lspBridge.clearDiagnosticCache(),
+      syncMicroCompact: () => self.syncMicroCompactStateWithHistory(),
+      rebuildNestedInstructionTracker: (surviving) =>
+        self.rebuildNestedInstructionTracker(surviving),
+      resyncContextDeltaTrackerWithHistory: () => self.resyncContextDeltaTrackerWithHistory(),
+      drainAfterTurn: (targetTurn) =>
+        Effect.gen(function* () {
+          yield* self.taskRuntime.retireTasksAfterTurnEffect(targetTurn)
+          yield* self.subagents.retireAfterTurnEffect(targetTurn, { dismiss: dismissSubagents })
+          if (self.engineBridge.getResolvedContextSync() !== undefined) {
+            yield* self.engineBridge
+              .getSubagentServiceEffect()
+              .pipe(
+                Effect.flatMap((svc) =>
+                  svc.retireAfterTurn
+                    ? svc.retireAfterTurn(self.getSessionId(), targetTurn)
+                    : Effect.void
+                ),
+                Effect.ignore
+              )
+          }
+        })
     })
   }
 
@@ -515,6 +591,7 @@ export class ChatSession extends ChatSessionControlsBase {
         this.turn0SentPluginEpoch = state.turn0SentPluginEpoch
         this.turn0SentInlineTools = state.turn0SentInlineTools
         this.turn0SentToolsEpoch = state.turn0SentToolsEpoch
+        this.refreshCheckoutSessionRegistration()
       }
     })
   }

@@ -455,6 +455,7 @@ export function initializeTurnContext(
   const transcript = host.getTranscript()
   const preTurnTranscriptHeadUuid = transcript?.getLastUuid?.() ?? null
   if (host.depth === 0) {
+    host.taskRuntime.setCurrentTurnNumber(turnNumber)
     host.turnSnapshots.beginTurn({
       turn: turnNumber,
       historyLengthBefore: host.getHistory().length,

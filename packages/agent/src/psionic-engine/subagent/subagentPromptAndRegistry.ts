@@ -149,6 +149,7 @@ export class SubagentRegistry {
     const record: SubagentRecord = {
       ...input,
       id: makeAgentId(input.id),
+      startedAtMs: input.startedAtMs ?? input.startTime,
       lastActivityAt: input.lastActivityAt ?? input.startTime,
       purposeSummary:
         input.purposeSummary ?? condensePurposeSummary(input.description, input.prompt),
@@ -160,6 +161,112 @@ export class SubagentRegistry {
     }
     this.register(record)
     return record
+  }
+
+  retireAfterTurnSync(
+    targetTurn: number,
+    options?: { readonly dismiss?: boolean | undefined }
+  ): ReadonlyArray<AgentId> {
+    const cutoff = Math.max(0, Math.floor(targetTurn))
+    const retired: Array<AgentId> = []
+    let changed = false
+    for (const record of this.records.values()) {
+      if ((record.turnNumber ?? 0) <= cutoff) continue
+      retired.push(record.id)
+      if (record.status === "running") {
+        record.status = "stopped"
+        record.endTime = Date.now()
+        record.activitySummary = undefined
+        record.progressSummary = "Stopped"
+        record.abortController.abort()
+        const onStop = record.onStop
+        record.onStop = undefined
+        try {
+          onStop?.()
+        } catch {
+          // Best-effort stop callback
+        }
+        const childTaskRt = (
+          record.session as {
+            readonly getTaskRuntime?: () => { readonly disposeSync?: () => void }
+          }
+        ).getTaskRuntime?.()
+        try {
+          childTaskRt?.disposeSync?.()
+        } catch {
+          // Best-effort child task runtime teardown
+        }
+        changed = true
+      }
+      if (options?.dismiss === true && !record.dismissed) {
+        record.dismissed = true
+        changed = true
+      }
+    }
+    if (changed) {
+      this.notify()
+    }
+    return retired
+  }
+
+  retireAfterTurnEffect(
+    targetTurn: number,
+    options?: { readonly dismiss?: boolean | undefined }
+  ): Effect.Effect<ReadonlyArray<AgentId>> {
+    const self = this
+    return Effect.gen(function* () {
+      const cutoff = Math.max(0, Math.floor(targetTurn))
+      const retired: Array<AgentId> = []
+      const drainTargets: Array<Effect.Effect<void>> = []
+      let changed = false
+
+      for (const record of self.records.values()) {
+        if ((record.turnNumber ?? 0) <= cutoff) continue
+        retired.push(record.id)
+        const onDrain = record.onDrainEffect
+        record.onDrainEffect = undefined
+        if (record.status === "running") {
+          record.status = "stopped"
+          record.endTime = Date.now()
+          record.activitySummary = undefined
+          record.progressSummary = "Stopped"
+          record.abortController.abort()
+          const onStop = record.onStop
+          record.onStop = undefined
+          try {
+            onStop?.()
+          } catch {
+            // Best-effort stop callback
+          }
+          changed = true
+        }
+        if (options?.dismiss === true && !record.dismissed) {
+          record.dismissed = true
+          changed = true
+        }
+        if (onDrain) {
+          drainTargets.push(onDrain().pipe(Effect.ignore))
+        }
+        const childTaskRt = (
+          record.session as {
+            readonly getTaskRuntime?: () => { readonly disposeEffect?: () => Effect.Effect<void> }
+          }
+        ).getTaskRuntime?.()
+        if (childTaskRt?.disposeEffect) {
+          drainTargets.push(childTaskRt.disposeEffect().pipe(Effect.ignore))
+        }
+      }
+
+      if (changed) {
+        self.notify()
+      }
+
+      if (drainTargets.length > 0) {
+        yield* Effect.all(drainTargets, { concurrency: "unbounded", discard: true })
+      }
+
+      return retired
+    })
   }
 
   subscribe(listener: () => void): () => void {

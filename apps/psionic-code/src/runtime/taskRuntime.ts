@@ -12,6 +12,8 @@ export {
   formatTaskNotification,
   formatTaskNotificationsBlock,
   isProcessAlive,
+  isProcessGroupAlive,
+  isProcessOrGroupAlive,
   looksLikeInteractiveShellPrompt,
   makeTaskRuntimeLayer,
   resolveDefaultTasksDir,

@@ -16,6 +16,7 @@ import type {
 import type {
   ApprovalAlreadySettledError,
   ApprovalNotFoundError,
+  DirtyCheckoutConflictError,
   InvalidRequestError,
   ServerShuttingDownError,
   SessionBusyError,
@@ -124,8 +125,14 @@ export interface PsionicSessionInstance {
   readonly rewind?: (
     input: RewindSessionRequest
   ) => Effect.Effect<
-    { readonly ok: boolean; readonly rewoundTurns: number; readonly message: string },
-    InvalidRequestError
+    {
+      readonly ok: boolean
+      readonly rewoundTurns: number
+      readonly message: string
+      readonly restoredFiles?: ReadonlyArray<string> | undefined
+      readonly removedFiles?: ReadonlyArray<string> | undefined
+    },
+    InvalidRequestError | DirtyCheckoutConflictError
   >
   readonly promoteForegroundTasks?: () => Effect.Effect<ReadonlyArray<PromotedTaskSummary>>
   readonly listTasks?: (options?: {
@@ -241,7 +248,7 @@ export interface SessionHostShape {
     request: RewindSessionRequest
   ) => Effect.Effect<
     RewindSessionResponse,
-    SessionNotFoundError | SessionBusyError | InvalidRequestError
+    SessionNotFoundError | SessionBusyError | DirtyCheckoutConflictError | InvalidRequestError
   >
   readonly configureSession: (
     sessionID: string,

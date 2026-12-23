@@ -58,6 +58,7 @@ export const MODEL_SUITES = [
   "packages/agent/src/server/__tests__/unifiedLoopbackDaemon.tear.ts",
   "packages/agent/src/server/__tests__/mobilePairing.tear.ts",
   "packages/agent/src/server/__tests__/sessionHostRestart.tear.ts",
+  "apps/psionic-code/tests/tear/rewind-task-retirement.tear.ts",
   "packages/agent/tests/daveTraceBroker.tear.ts",
   "packages/shared/src/__tests__/earnApprovalVault.tear.ts"
 ]

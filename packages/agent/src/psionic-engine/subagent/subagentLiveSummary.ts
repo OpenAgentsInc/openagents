@@ -1,3 +1,4 @@
+import type * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
@@ -632,6 +633,8 @@ export interface SubagentRecord {
   readonly permissionMode?: AgentPermissionModeLike | undefined
   readonly forkMode?: ForkContextMode | undefined
   readonly startTime: number
+  readonly startedAtMs?: number | undefined
+  readonly turnNumber?: number | undefined
   lastActivityAt?: number | undefined
   readonly dispatchSequence?: number | undefined
   endTime?: number | undefined
@@ -648,6 +651,7 @@ export interface SubagentRecord {
   worktreeRemoved?: boolean | undefined
   abortController: AbortController
   onStop?: (() => void) | undefined
+  onDrainEffect?: (() => Effect.Effect<void>) | undefined
   readonly session: SubagentSessionLike
   readonly endpoint?: ChatEndpoint | undefined
   readonly summaryEndpoint?: ChatEndpoint | undefined

@@ -213,6 +213,7 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
         // 3. Begin TurnSnapshots checkpoint before mutating history or disk (root turns only)
         const baseHistory: Array<EngineChatMessage> = [...input.history]
         if (!input.isSubagentTurn) {
+          taskRuntime.setCurrentTurnNumber(input.turnNumber)
           snapshots.beginTurn({
             turn: input.turnNumber,
             historyLengthBefore: baseHistory.length,

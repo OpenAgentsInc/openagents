@@ -631,6 +631,7 @@ export interface SessionCommandAdapterTarget {
   rewind(options?: {
     readonly selector?: RewindSelector | undefined
     readonly mode?: RewindMode | undefined
+    readonly force?: boolean | undefined
   }): TurnRewindResult
   getMemoryStore(): PsionicMemoryStore
   refreshMemoryPromptSection(): void

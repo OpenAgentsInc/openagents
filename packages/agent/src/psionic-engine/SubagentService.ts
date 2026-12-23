@@ -290,6 +290,8 @@ export function createVerifySubagentTools(
 
 export interface RunSubagentInput {
   readonly parentSessionId: string
+  readonly turnNumber?: number | undefined
+  readonly startedAtMs?: number | undefined
   readonly agent: SubagentArchetype
   readonly prompt: string
   readonly description?: string | undefined
@@ -335,6 +337,8 @@ export interface SubagentRunResult {
   readonly childSessionId: string
   readonly agent: SubagentArchetype
   readonly status: "completed" | "backgrounded"
+  readonly turnNumber?: number | undefined
+  readonly startedAtMs?: number | undefined
   readonly text: string
   readonly ok?: boolean | undefined
   readonly error?: string | undefined
@@ -379,11 +383,27 @@ export function buildSubagentSystemPrompt(agent: SubagentArchetype, cwd: string)
   ].join("\n")
 }
 
+export interface ActiveSubagentSummary {
+  readonly childSessionId: string
+  readonly parentSessionId: string
+  readonly agent: SubagentArchetype
+  readonly turnNumber: number
+  readonly startedAtMs: number
+  readonly taskId?: string | undefined
+}
+
 export interface SubagentServiceShape {
   readonly runSubagent: (input: RunSubagentInput) => Effect.Effect<SubagentRunResult>
   readonly runParallelSubagents: (
     inputs: ReadonlyArray<RunSubagentInput>
   ) => Effect.Effect<ReadonlyArray<SubagentRunResult>>
+  readonly listActiveSubagents?: (
+    parentSessionId?: string
+  ) => ReadonlyArray<ActiveSubagentSummary>
+  readonly retireAfterTurn?: (
+    parentSessionId: string,
+    targetTurn: number
+  ) => Effect.Effect<ReadonlyArray<string>>
 }
 
 export class SubagentService extends Context.Service<SubagentService, SubagentServiceShape>()(
@@ -397,6 +417,35 @@ export const makeSubagentService = Effect.fn("PsionicEngine.SubagentService.make
   const taskRuntime = yield* TaskRuntimeService
   const parentSnapshotsOpt = yield* Effect.serviceOption(TurnSnapshotsService)
   let seq = 0
+
+  interface ActiveSubagentEntry {
+    readonly childSessionId: string
+    readonly parentSessionId: string
+    readonly agent: SubagentArchetype
+    readonly turnNumber: number
+    readonly startedAtMs: number
+    readonly abortController: AbortController
+    taskId?: string | undefined
+    readonly doneDeferred: Deferred.Deferred<void>
+  }
+
+  const activeSubagents = new Map<string, ActiveSubagentEntry>()
+
+  const resolveEffectiveTurnNumber = (input: RunSubagentInput): number => {
+    if (
+      input.turnNumber !== undefined &&
+      Number.isFinite(input.turnNumber) &&
+      input.turnNumber >= 0
+    ) {
+      return Math.floor(input.turnNumber)
+    }
+    const rtTurn = taskRuntime.getCurrentTurnNumber()
+    if (rtTurn > 0) return rtTurn
+    if (Option.isSome(parentSnapshotsOpt)) {
+      return parentSnapshotsOpt.value.getLatestTurnNumber()
+    }
+    return 1
+  }
 
   const executeChildForeground = (
     childSessionId: string,
@@ -543,24 +592,64 @@ export const makeSubagentService = Effect.fn("PsionicEngine.SubagentService.make
   ) {
     seq += 1
     const childSessionId = `${input.parentSessionId}:sub_${seq}`
+    const turnNumber = resolveEffectiveTurnNumber(input)
+    const startedAtMs =
+      input.startedAtMs !== undefined && Number.isFinite(input.startedAtMs)
+        ? Math.floor(input.startedAtMs)
+        : Date.now()
     const label =
       input.description?.trim() ||
       `${input.agent}: ${input.prompt.replace(/\s+/g, " ").slice(0, 64)}`
 
+    const doneDeferred = yield* Deferred.make<void>()
+    const subagentAbort = new AbortController()
+    const activeEntry: ActiveSubagentEntry = {
+      childSessionId,
+      parentSessionId: input.parentSessionId,
+      agent: input.agent,
+      turnNumber,
+      startedAtMs,
+      abortController: subagentAbort,
+      doneDeferred
+    }
+    activeSubagents.set(childSessionId, activeEntry)
+
+    const markSubagentDone = (): void => {
+      activeSubagents.delete(childSessionId)
+      Deferred.doneUnsafe(doneDeferred, Exit.void)
+    }
+
+    const combineWithSubagentAbort = (
+      sig: AbortSignal | undefined
+    ): AbortSignal =>
+      sig ? AbortSignal.any([sig, subagentAbort.signal]) : subagentAbort.signal
+
     if (input.manageForegroundDirectly && input.customChildExecution) {
-      return yield* executeChildForeground(childSessionId, input, input.signal).pipe(
+      return yield* executeChildForeground(
+        childSessionId,
+        input,
+        combineWithSubagentAbort(input.signal)
+      ).pipe(
+        Effect.map((res) => ({
+          ...res,
+          turnNumber,
+          startedAtMs
+        })),
         Effect.catch((err) => {
           const errMsg = err instanceof Error ? err.message : String(err)
           return Effect.succeed<SubagentRunResult>({
             childSessionId,
             agent: input.agent,
             status: "completed",
+            turnNumber,
+            startedAtMs,
             ok: false,
             error: errMsg,
             text: `Subagent error: ${errMsg}`,
             toolsExecuted: 0
           })
-        })
+        }),
+        Effect.ensuring(Effect.sync(markSubagentDone))
       )
     }
 
@@ -569,9 +658,18 @@ export const makeSubagentService = Effect.fn("PsionicEngine.SubagentService.make
       const bgTask = taskRuntime.launchEffectTask({
         kind: "local_agent",
         label,
+        turnNumber,
+        startedAtMs,
         subagentId: subId,
+        onStop: () => {
+          subagentAbort.abort("stopped")
+        },
         run: ({ appendOutput, signal }) =>
-          executeChildForeground(childSessionId, input, signal).pipe(
+          executeChildForeground(
+            childSessionId,
+            input,
+            combineWithSubagentAbort(signal)
+          ).pipe(
             Effect.map((done) => {
               appendOutput(done.text)
               return {
@@ -584,13 +682,17 @@ export const makeSubagentService = Effect.fn("PsionicEngine.SubagentService.make
                 ok: false,
                 error: err instanceof Error ? err.message : String(err)
               })
-            )
+            ),
+            Effect.ensuring(Effect.sync(markSubagentDone))
           )
       })
+      activeEntry.taskId = bgTask.id
       return {
         childSessionId,
         agent: input.agent,
         status: "backgrounded" as const,
+        turnNumber,
+        startedAtMs,
         text: `Subagent '${label}' launched in background (${bgTask.id}).`,
         taskId: bgTask.id,
         outputFile: bgTask.outputFile,
@@ -602,22 +704,39 @@ export const makeSubagentService = Effect.fn("PsionicEngine.SubagentService.make
     const promotedGate = yield* Deferred.make<SubagentRunResult>()
     const fgAbort = new AbortController()
     const combinedSig = input.signal
-      ? AbortSignal.any([input.signal, fgAbort.signal])
-      : fgAbort.signal
+      ? AbortSignal.any([input.signal, fgAbort.signal, subagentAbort.signal])
+      : AbortSignal.any([fgAbort.signal, subagentAbort.signal])
+    let wasPromoted = false
 
     const unregisterFg = taskRuntime.registerForegroundTask({
       id: `fg_agent_${childSessionId}`,
       kind: "local_agent",
       label,
+      turnNumber,
+      startedAtMs,
       ownerAgentId: makeAgentId(input.parentSessionId),
+      abort: () => {
+        subagentAbort.abort("retired_by_rewind")
+        fgAbort.abort("retired_by_rewind")
+      },
       promote: () => {
+        wasPromoted = true
         fgAbort.abort("promoted_to_background")
         const bgTask = taskRuntime.launchEffectTask({
           kind: "local_agent",
           label,
+          turnNumber,
+          startedAtMs,
           subagentId: makeAgentId(childSessionId),
+          onStop: () => {
+            subagentAbort.abort("stopped")
+          },
           run: ({ appendOutput, signal }) =>
-            executeChildForeground(childSessionId, input, signal).pipe(
+            executeChildForeground(
+              childSessionId,
+              input,
+              combineWithSubagentAbort(signal)
+            ).pipe(
               Effect.map((done) => {
                 appendOutput(done.text)
                 return { ok: true, output: done.text }
@@ -627,13 +746,17 @@ export const makeSubagentService = Effect.fn("PsionicEngine.SubagentService.make
                   ok: false,
                   error: err instanceof Error ? err.message : String(err)
                 })
-              )
+              ),
+              Effect.ensuring(Effect.sync(markSubagentDone))
             )
         })
+        activeEntry.taskId = bgTask.id
         const promotedRes: SubagentRunResult = {
           childSessionId,
           agent: input.agent,
           status: "backgrounded",
+          turnNumber,
+          startedAtMs,
           text: `Backgrounded subagent (${bgTask.id} · /tasks to inspect)`,
           taskId: bgTask.id,
           outputFile: bgTask.outputFile,
@@ -651,19 +774,33 @@ export const makeSubagentService = Effect.fn("PsionicEngine.SubagentService.make
     })
 
     return yield* executeChildForeground(childSessionId, input, combinedSig).pipe(
+      Effect.map((res) => ({
+        ...res,
+        turnNumber,
+        startedAtMs
+      })),
       Effect.catch((err) =>
-        fgAbort.signal.aborted
+        fgAbort.signal.aborted && wasPromoted
           ? Deferred.await(promotedGate)
           : Effect.succeed<SubagentRunResult>({
               childSessionId,
               agent: input.agent,
               status: "completed",
+              turnNumber,
+              startedAtMs,
               text: `Subagent error: ${err instanceof Error ? err.message : String(err)}`,
               toolsExecuted: 0
             })
       ),
       Effect.raceFirst(Deferred.await(promotedGate)),
-      Effect.ensuring(Effect.sync(unregisterFg))
+      Effect.ensuring(
+        Effect.sync(() => {
+          unregisterFg()
+          if (!wasPromoted) {
+            markSubagentDone()
+          }
+        })
+      )
     )
   })
 
@@ -698,9 +835,54 @@ export const makeSubagentService = Effect.fn("PsionicEngine.SubagentService.make
     }
   )
 
+  const listActiveSubagents = (parentSessionId?: string): ReadonlyArray<ActiveSubagentSummary> =>
+    [...activeSubagents.values()]
+      .filter((entry) => parentSessionId === undefined || entry.parentSessionId === parentSessionId)
+      .sort((a, b) => a.startedAtMs - b.startedAtMs)
+      .map((entry) => ({
+        childSessionId: entry.childSessionId,
+        parentSessionId: entry.parentSessionId,
+        agent: entry.agent,
+        turnNumber: entry.turnNumber,
+        startedAtMs: entry.startedAtMs,
+        ...(entry.taskId !== undefined ? { taskId: entry.taskId } : {})
+      }))
+
+  const retireAfterTurn = Effect.fn("PsionicEngine.SubagentService.retireAfterTurn")(function* (
+    parentSessionId: string,
+    targetTurn: number
+  ) {
+    const cutoff = Math.max(0, Math.floor(targetTurn))
+    const targets: Array<ActiveSubagentEntry> = []
+    for (const entry of activeSubagents.values()) {
+      if (entry.parentSessionId === parentSessionId && entry.turnNumber > cutoff) {
+        targets.push(entry)
+      }
+    }
+    for (const entry of targets) {
+      entry.abortController.abort("retired_by_rewind")
+    }
+    if (targets.length > 0) {
+      yield* Effect.forEach(
+        targets,
+        (entry) =>
+          Effect.gen(function* () {
+            if (entry.taskId) {
+              yield* taskRuntime.stopTask(entry.taskId).pipe(Effect.ignore)
+            }
+            yield* Deferred.await(entry.doneDeferred)
+          }),
+        { concurrency: "unbounded", discard: true }
+      )
+    }
+    return targets.map((t) => t.childSessionId)
+  })
+
   return SubagentService.of({
     runSubagent,
-    runParallelSubagents
+    runParallelSubagents,
+    listActiveSubagents,
+    retireAfterTurn
   })
 })
 

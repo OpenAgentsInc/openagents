@@ -191,7 +191,7 @@ import {
   type TurnToolSurface
 } from "../toolSurfaceAssembler.ts"
 import type { SessionTranscriptWriter } from "../transcript.ts"
-import type { TurnSnapshotStore } from "../turnSnapshots.ts"
+import { registerActiveCheckoutSession, type TurnSnapshotStore } from "../turnSnapshots.ts"
 export class ChatSessionBase {
   protected endpoint: ChatEndpoint
   protected readonly explicitSystemPrompt: string | undefined
@@ -280,6 +280,7 @@ export class ChatSessionBase {
   protected coordinatorMode: boolean
   protected readonly mailboxApprovalConfig: MailboxApprovalConfig | undefined
   protected readonly taskRuntime: TaskRuntime
+  protected unregisterCheckoutSession: (() => void) | undefined
   protected readonly cronScheduler: CronScheduler
   protected readonly sleepWakeupBus: SleepWakeupBus
   protected readonly workflowsDir: string
@@ -1062,6 +1063,20 @@ export class ChatSessionBase {
     this.staticExtraBuiltins = extraBuiltins
     this.tools = []
     this.rebuildTools()
+    this.refreshCheckoutSessionRegistration()
+  }
+  protected refreshCheckoutSessionRegistration(): void {
+    this.unregisterCheckoutSession?.()
+    this.unregisterCheckoutSession = undefined
+    if (this.depth > 0) return
+    this.unregisterCheckoutSession = registerActiveCheckoutSession({
+      sessionId: this.getSessionId(),
+      isSubagent: false,
+      getCwd: () => this.cwd,
+      getTurnSnapshots: () => this.turnSnapshots,
+      getFileStateCache: () => this.fileStateCache,
+      isActive: () => !this.taskRuntime.isDisposed()
+    })
   }
   protected computeConfiguredPermissionRules(
     cascade: SettingsCascadeResult

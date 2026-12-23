@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect"
 import { repairToolPairInvariants } from "./boundaries.ts"
 import {
   buildPostCompactionMessages,
@@ -79,42 +80,22 @@ export interface RewindResultLike<TMessage extends CompactionMessageLike = any> 
   readonly restoredFiles: ReadonlyArray<string>
   readonly removedFiles: ReadonlyArray<string>
 }
-export function executeSessionRewind<
-  TMessage extends CompactionMessageLike = any,
-  TRewindResult extends RewindResultLike<TMessage> = any,
-  TSelector = any,
-  TFileCache = any
->(input: {
-  readonly options: {
-    readonly selector?: TSelector | undefined
-    readonly mode?: "both" | "conversation-only" | "code-only" | undefined
+function applyPostRewindSessionMutations<
+  TMessage extends CompactionMessageLike,
+  TRewindResult extends RewindResultLike<TMessage>
+>(
+  result: TRewindResult,
+  mode: "both" | "conversation-only" | "code-only",
+  input: {
+    readonly history: ReadonlyArray<TMessage>
+    readonly turns: number
+    readonly transcript: CompactionTranscriptWriterLike | undefined
+    readonly setHistory: (next: Array<TMessage>) => void
+    readonly setTurns: (next: number) => void
+    readonly resetObservedAndWorkspaceContext: () => void
+    readonly clearDiagnosticCache: () => void
   }
-  readonly turnSnapshots: {
-    rewind(args: {
-      readonly selector: TSelector
-      readonly mode: "both" | "conversation-only" | "code-only"
-      readonly fileStateCache: TFileCache
-      readonly cwd: string
-    }): TRewindResult
-  }
-  readonly fileStateCache: TFileCache
-  readonly cwd: string
-  readonly history: ReadonlyArray<TMessage>
-  readonly turns: number
-  readonly transcript: CompactionTranscriptWriterLike | undefined
-  readonly setHistory: (next: Array<TMessage>) => void
-  readonly setTurns: (next: number) => void
-  readonly resetObservedAndWorkspaceContext: () => void
-  readonly clearDiagnosticCache: () => void
-}): TRewindResult {
-  const mode = input.options.mode ?? "both"
-  const selector = (input.options.selector ?? { kind: "steps", steps: 1 }) as TSelector
-  const result = input.turnSnapshots.rewind({
-    selector,
-    mode,
-    fileStateCache: input.fileStateCache,
-    cwd: input.cwd
-  })
+): TRewindResult {
   if (result.rewoundTurns > 0) {
     let nextTurns = input.turns
     if (mode === "both" || mode === "conversation-only") {
@@ -143,6 +124,98 @@ export function executeSessionRewind<
     })
   }
   return result
+}
+
+export function executeSessionRewind<
+  TMessage extends CompactionMessageLike = any,
+  TRewindResult extends RewindResultLike<TMessage> = any,
+  TSelector = any,
+  TFileCache = any
+>(input: {
+  readonly options: {
+    readonly selector?: TSelector | undefined
+    readonly mode?: "both" | "conversation-only" | "code-only" | undefined
+    readonly force?: boolean | undefined
+  }
+  readonly turnSnapshots: {
+    rewind(args: {
+      readonly selector: TSelector
+      readonly mode: "both" | "conversation-only" | "code-only"
+      readonly force?: boolean | undefined
+      readonly fileStateCache: TFileCache
+      readonly cwd: string
+      readonly beforeFileRestoreSync?: ((targetTurn: number) => void) | undefined
+    }): TRewindResult
+  }
+  readonly fileStateCache: TFileCache
+  readonly cwd: string
+  readonly history: ReadonlyArray<TMessage>
+  readonly turns: number
+  readonly transcript: CompactionTranscriptWriterLike | undefined
+  readonly setHistory: (next: Array<TMessage>) => void
+  readonly setTurns: (next: number) => void
+  readonly resetObservedAndWorkspaceContext: () => void
+  readonly clearDiagnosticCache: () => void
+  readonly beforeFileRestoreSync?: ((targetTurn: number) => void) | undefined
+}): TRewindResult {
+  const mode = input.options.mode ?? "both"
+  const selector = (input.options.selector ?? { kind: "steps", steps: 1 }) as TSelector
+  const result = input.turnSnapshots.rewind({
+    selector,
+    mode,
+    ...(input.options.force !== undefined ? { force: input.options.force } : {}),
+    fileStateCache: input.fileStateCache,
+    cwd: input.cwd,
+    ...(input.beforeFileRestoreSync ? { beforeFileRestoreSync: input.beforeFileRestoreSync } : {})
+  })
+  return applyPostRewindSessionMutations(result, mode, input)
+}
+
+export function executeSessionRewindEffect<
+  TMessage extends CompactionMessageLike = any,
+  TRewindResult extends RewindResultLike<TMessage> = any,
+  TSelector = any,
+  TFileCache = any,
+  TError = never
+>(input: {
+  readonly options: {
+    readonly selector?: TSelector | undefined
+    readonly mode?: "both" | "conversation-only" | "code-only" | undefined
+    readonly force?: boolean | undefined
+  }
+  readonly turnSnapshots: {
+    rewindEffect(args: {
+      readonly selector: TSelector
+      readonly mode: "both" | "conversation-only" | "code-only"
+      readonly force?: boolean | undefined
+      readonly fileStateCache: TFileCache
+      readonly cwd: string
+      readonly drainAfterTurn?: ((targetTurn: number) => Effect.Effect<void>) | undefined
+    }): Effect.Effect<TRewindResult, TError>
+  }
+  readonly fileStateCache: TFileCache
+  readonly cwd: string
+  readonly history: ReadonlyArray<TMessage>
+  readonly turns: number
+  readonly transcript: CompactionTranscriptWriterLike | undefined
+  readonly setHistory: (next: Array<TMessage>) => void
+  readonly setTurns: (next: number) => void
+  readonly resetObservedAndWorkspaceContext: () => void
+  readonly clearDiagnosticCache: () => void
+  readonly drainAfterTurn?: ((targetTurn: number) => Effect.Effect<void>) | undefined
+}): Effect.Effect<TRewindResult, TError> {
+  const mode = input.options.mode ?? "both"
+  const selector = (input.options.selector ?? { kind: "steps", steps: 1 }) as TSelector
+  return input.turnSnapshots
+    .rewindEffect({
+      selector,
+      mode,
+      ...(input.options.force !== undefined ? { force: input.options.force } : {}),
+      fileStateCache: input.fileStateCache,
+      cwd: input.cwd,
+      ...(input.drainAfterTurn ? { drainAfterTurn: input.drainAfterTurn } : {})
+    })
+    .pipe(Effect.map((result) => applyPostRewindSessionMutations(result, mode, input)))
 }
 export function prepareLoadedSessionRestore<TMessage extends CompactionMessageLike = any>(loaded: {
   readonly history: ReadonlyArray<TMessage>

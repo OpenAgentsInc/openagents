@@ -2,6 +2,7 @@
  * Pure session restore, transcript forking, rewind synchronization, and persisted inline-tool
  * JSON parsing helpers for `PsionicEngine` (`TC-03` / `#14956`).
  */
+import * as Effect from "effect/Effect"
 import type { FileStateCache } from "../../tools/fileStateCache.ts"
 import { toWireToolDefinitions } from "../../tools/workspaceTools.ts"
 import type { SessionId } from "../contracts.ts"
@@ -16,13 +17,20 @@ import type { GoalStore } from "../GoalService.ts"
 import type { ChatMessage } from "../providers/index.ts"
 import type { LoadedSession, SessionTranscriptWriter } from "../transcript/index.ts"
 import type {
+  DirtyCheckoutConflictError,
   RewindMode,
   RewindSelector,
+  SiblingCheckoutSessionDescriptor,
   TurnRewindResult,
   TurnSnapshotStore
 } from "../TurnSnapshotsService.ts"
+import type { SessionCatalogServiceShape } from "../sqlite/sessionCatalogCodec.ts"
 import type { MicroCompactState } from "./microCompact.ts"
-import { executeSessionRewind, prepareLoadedSessionRestore } from "./sessionHelpers.ts"
+import {
+  executeSessionRewind,
+  executeSessionRewindEffect,
+  prepareLoadedSessionRestore
+} from "./sessionHelpers.ts"
 import type { PsionicSpeculativeCompactionController } from "./speculative.ts"
 
 export function parsePersistedInlineToolsJson(
@@ -87,6 +95,7 @@ export function executeChatSessionRewindCore(input: {
   readonly options: {
     readonly selector?: RewindSelector | undefined
     readonly mode?: RewindMode | undefined
+    readonly force?: boolean | undefined
   }
   readonly turnSnapshots: TurnSnapshotStore<ChatMessage>
   readonly fileStateCache: FileStateCache
@@ -107,6 +116,7 @@ export function executeChatSessionRewindCore(input: {
     turnIndex: number
   ) => void
   readonly resyncContextDeltaTrackerWithHistory: () => void
+  readonly beforeFileRestoreSync?: ((targetTurn: number) => void) | undefined
 }): TurnRewindResult<ChatMessage> {
   const mode = input.options.mode ?? "both"
   const res = executeSessionRewind<
@@ -125,7 +135,8 @@ export function executeChatSessionRewindCore(input: {
     setHistory: input.setHistory,
     setTurns: input.setTurns,
     resetObservedAndWorkspaceContext: input.resetObservedAndWorkspaceContext,
-    clearDiagnosticCache: input.clearDiagnosticCache
+    clearDiagnosticCache: input.clearDiagnosticCache,
+    beforeFileRestoreSync: input.beforeFileRestoreSync
   })
   if (res.ok && res.rewoundTurns > 0 && (mode === "both" || mode === "conversation-only")) {
     input.syncMicroCompact()
@@ -135,6 +146,79 @@ export function executeChatSessionRewindCore(input: {
     input.resyncContextDeltaTrackerWithHistory()
   }
   return res
+}
+
+export function executeChatSessionRewindCoreEffect(input: {
+  readonly options: {
+    readonly selector?: RewindSelector | undefined
+    readonly mode?: RewindMode | undefined
+    readonly force?: boolean | undefined
+    readonly extraSiblingSessions?: ReadonlyArray<SiblingCheckoutSessionDescriptor> | undefined
+    readonly catalog?: SessionCatalogServiceShape | undefined
+    readonly sessionsDir?: string | undefined
+  }
+  readonly turnSnapshots: TurnSnapshotStore<ChatMessage>
+  readonly fileStateCache: FileStateCache
+  readonly cwd: string
+  readonly history: ReadonlyArray<ChatMessage>
+  readonly turns: number
+  readonly transcript: SessionTranscriptWriter | undefined
+  readonly setHistory: (next: Array<ChatMessage>) => void
+  readonly getHistory: () => ReadonlyArray<ChatMessage>
+  readonly setTurns: (next: number) => void
+  readonly getTurns: () => number
+  readonly resetObservedAndWorkspaceContext: () => void
+  readonly clearDiagnosticCache: () => void
+  readonly syncMicroCompact: () => void
+  readonly rebuildNestedInstructionTracker: (survivingHistory: ReadonlyArray<ChatMessage>) => void
+  readonly syncSkillCatalogWithSurvivingHistory: (
+    survivingHistory: ReadonlyArray<ChatMessage>,
+    turnIndex: number
+  ) => void
+  readonly resyncContextDeltaTrackerWithHistory: () => void
+  readonly drainAfterTurn?: ((targetTurn: number) => Effect.Effect<void>) | undefined
+}): Effect.Effect<TurnRewindResult<ChatMessage>, DirtyCheckoutConflictError> {
+  const mode = input.options.mode ?? "both"
+  return executeSessionRewindEffect<
+    ChatMessage,
+    TurnRewindResult<ChatMessage>,
+    RewindSelector,
+    FileStateCache,
+    DirtyCheckoutConflictError
+  >({
+    options: input.options,
+    turnSnapshots: {
+      rewindEffect: (args) =>
+        input.turnSnapshots.rewindEffect({
+          ...args,
+          extraSiblingSessions: input.options.extraSiblingSessions,
+          catalog: input.options.catalog,
+          sessionsDir: input.options.sessionsDir
+        })
+    },
+    fileStateCache: input.fileStateCache,
+    cwd: input.cwd,
+    history: input.history,
+    turns: input.turns,
+    transcript: input.transcript,
+    setHistory: input.setHistory,
+    setTurns: input.setTurns,
+    resetObservedAndWorkspaceContext: input.resetObservedAndWorkspaceContext,
+    clearDiagnosticCache: input.clearDiagnosticCache,
+    drainAfterTurn: input.drainAfterTurn
+  }).pipe(
+    Effect.tap((res) =>
+      Effect.sync(() => {
+        if (res.ok && res.rewoundTurns > 0 && (mode === "both" || mode === "conversation-only")) {
+          input.syncMicroCompact()
+          const currentHistory = input.getHistory()
+          input.rebuildNestedInstructionTracker(currentHistory)
+          input.syncSkillCatalogWithSurvivingHistory(currentHistory, input.getTurns())
+          input.resyncContextDeltaTrackerWithHistory()
+        }
+      })
+    )
+  )
 }
 
 export interface RestoreTodoStoreLike<TTodoId extends string = string> {

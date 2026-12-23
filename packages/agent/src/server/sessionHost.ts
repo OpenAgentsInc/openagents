@@ -1445,14 +1445,24 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
     const res = yield* runtime.instance.rewind(request)
     if (res.ok && res.rewoundTurns > 0) {
       entry.turns = Math.max(0, entry.turns - res.rewoundTurns)
+      yield* runtime.taskRuntime.retireTasksAfterTurnEffect(entry.turns)
       const nowMs = yield* Clock.currentTimeMillis
       yield* appendLog(entry, "session_rewound", { rewoundTurns: res.rewoundTurns }, nowMs)
+      const summary = toSummary(entry)
+      yield* feed.publish({
+        type: "session.updated",
+        directory: entry.cwd,
+        sessionID: entry.id,
+        data: summary as unknown as Record<string, unknown>
+      })
     }
     return {
       ok: res.ok,
       sessionID,
       rewoundTurns: res.rewoundTurns,
       message: res.message,
+      ...(res.restoredFiles !== undefined ? { restoredFiles: res.restoredFiles } : {}),
+      ...(res.removedFiles !== undefined ? { removedFiles: res.removedFiles } : {}),
       session: toSummary(entry)
     }
   })

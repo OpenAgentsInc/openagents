@@ -15,6 +15,7 @@ import * as Schema from "effect/Schema"
 import {
   ApprovalAlreadySettledError,
   ApprovalNotFoundError,
+  DirtyCheckoutConflictError,
   InvalidRequestError,
   ServerShuttingDownError,
   SessionBusyError,
@@ -241,6 +242,8 @@ export interface RewindSessionResponse {
   readonly sessionID: string
   readonly rewoundTurns: number
   readonly message: string
+  readonly restoredFiles?: ReadonlyArray<string> | undefined
+  readonly removedFiles?: ReadonlyArray<string> | undefined
   readonly session: SessionSummaryInfo
 }
 
@@ -249,6 +252,8 @@ export const RewindSessionResponse = Schema.Struct({
   sessionID: Schema.String,
   rewoundTurns: Schema.Int,
   message: Schema.String,
+  restoredFiles: Schema.optional(Schema.Array(Schema.String)),
+  removedFiles: Schema.optional(Schema.Array(Schema.String)),
   session: SessionSummaryInfo
 })
 
@@ -559,7 +564,12 @@ export const makeSessionGroup = <
         params: { sessionID: Schema.String },
         payload: RewindSessionRequest,
         success: RewindSessionResponse,
-        error: [SessionNotFoundError, SessionBusyError, InvalidRequestError]
+        error: [
+          SessionNotFoundError,
+          SessionBusyError,
+          DirtyCheckoutConflictError,
+          InvalidRequestError
+        ]
       })
     )
     .add(

@@ -820,6 +820,10 @@ export function createSessionTeamAndSubagentSubsystems(deps: {
       getParentTranscript: deps.getParentTranscript,
       getHomeDir: () => deps.homeDir,
       getSessionId: () => deps.sessionId,
+      getTurnNumber: () => {
+        const current = deps.taskRuntime.getCurrentTurnNumber()
+        return current > 0 ? current : undefined
+      },
       getParentForkSnapshot: () => ({
         provider: deps.getEndpoint().provider,
         model: deps.getEndpoint().model,

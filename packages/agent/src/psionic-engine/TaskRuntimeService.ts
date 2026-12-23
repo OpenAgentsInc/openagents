@@ -48,9 +48,12 @@ import {
   DEFAULT_NOTIFICATION_TAIL_BYTES,
   DEFAULT_PROCESS_GROUP_GRACE_MS,
   DEFAULT_READ_DELTA_MAX_BYTES,
+  forceKillProcessTree,
   formatTaskNotification,
   formatTaskNotificationsBlock,
   isProcessAlive,
+  isProcessGroupAlive,
+  isProcessOrGroupAlive,
   looksLikeInteractiveShellPrompt,
   OPEN_NOFOLLOW,
   openExclusiveTaskOutputFile,
@@ -88,6 +91,8 @@ export {
   formatTaskNotification,
   formatTaskNotificationsBlock,
   isProcessAlive,
+  isProcessGroupAlive,
+  isProcessOrGroupAlive,
   looksLikeInteractiveShellPrompt,
   resolveDefaultTasksDir,
   sendProcessGroupSignal,
@@ -146,8 +151,11 @@ export class TaskRuntime {
   private readonly tasks = new Map<TaskId, MutableTaskRecord>()
   private readonly pendingPromptStallWarnings: Array<TaskNotification> = []
   private readonly stopControls = new Map<TaskId, () => void>()
+  private readonly drainEffects = new Map<TaskId, () => Effect.Effect<void>>()
   private readonly activePids = new Map<TaskId, number>()
   private readonly foregroundHandles: Array<ForegroundTaskHandle> = []
+  private currentTurnNumber = 0
+  private promotingTurnOverride: number | undefined
   private seq = 0
   private disposed = false
   private disposePromise: Promise<void> | undefined
@@ -273,6 +281,16 @@ export class TaskRuntime {
     return this.sessionId
   }
 
+  setCurrentTurnNumber(turnNumber: number): void {
+    if (Number.isFinite(turnNumber) && turnNumber >= 0) {
+      this.currentTurnNumber = Math.floor(turnNumber)
+    }
+  }
+
+  getCurrentTurnNumber(): number {
+    return this.currentTurnNumber
+  }
+
   isDisposed(): boolean {
     return this.disposed || this.fiberMap.state._tag === "Closed"
   }
@@ -385,6 +403,8 @@ export class TaskRuntime {
     readonly kind: BackgroundTaskKind
     readonly label: string
     readonly ownerAgentId?: AgentId | string | undefined
+    readonly turnNumber?: number | undefined
+    readonly startedAtMs?: number | undefined
     readonly pid?: number | undefined
     readonly command?: string | undefined
     readonly cwd?: string | undefined
@@ -403,6 +423,18 @@ export class TaskRuntime {
       input.ownerAgentId !== undefined
         ? makeAgentId(String(input.ownerAgentId))
         : this.defaultOwnerAgentId
+    const nowMs =
+      input.startedAtMs !== undefined && Number.isFinite(input.startedAtMs)
+        ? Math.floor(input.startedAtMs)
+        : Date.now()
+    const resolvedTurnNumber =
+      input.turnNumber !== undefined && Number.isFinite(input.turnNumber) && input.turnNumber >= 0
+        ? Math.floor(input.turnNumber)
+        : this.promotingTurnOverride !== undefined
+          ? this.promotingTurnOverride
+          : this.currentTurnNumber > 0
+            ? this.currentTurnNumber
+            : undefined
     const record: MutableTaskRecord = {
       id,
       kind: input.kind,
@@ -411,7 +443,9 @@ export class TaskRuntime {
       ownerAgentId,
       outputFile,
       outputOffset: 0,
-      startedAt: Date.now(),
+      startedAt: nowMs,
+      startedAtMs: nowMs,
+      ...(resolvedTurnNumber !== undefined ? { turnNumber: resolvedTurnNumber } : {}),
       notified: input.suppressNotification === true,
       ...(input.pid !== undefined ? { pid: input.pid } : {}),
       ...(input.command !== undefined ? { command: input.command } : {}),
@@ -451,6 +485,7 @@ export class TaskRuntime {
     }
     this.activePids.delete(record.id)
     this.stopControls.delete(record.id)
+    this.drainEffects.delete(record.id)
     this.notifyUpdate(record)
   }
 
@@ -530,6 +565,7 @@ export class TaskRuntime {
       Effect.ensuring(
         Effect.sync(() => {
           this.stopControls.delete(taskId)
+          this.drainEffects.delete(taskId)
           this.activePids.delete(taskId)
         })
       )
@@ -544,6 +580,8 @@ export class TaskRuntime {
       kind: "local_bash",
       label,
       ownerAgentId: input.ownerAgentId,
+      turnNumber: input.turnNumber,
+      startedAtMs: input.startedAtMs,
       command: input.command,
       cwd: input.cwd
     })
@@ -727,6 +765,8 @@ export class TaskRuntime {
       kind: "local_bash",
       label: input.label,
       ownerAgentId: input.ownerAgentId,
+      turnNumber: input.turnNumber,
+      startedAtMs: input.startedAtMs,
       pid: input.pid,
       command: input.command,
       cwd: input.cwd
@@ -876,10 +916,13 @@ export class TaskRuntime {
     readonly kind: Exclude<BackgroundTaskKind, "local_bash">
     readonly label: string
     readonly ownerAgentId?: AgentId | string | undefined
+    readonly turnNumber?: number | undefined
+    readonly startedAtMs?: number | undefined
     readonly subagentId?: AgentId | undefined
     readonly serverName?: string | undefined
     readonly toolName?: string | undefined
     readonly onStop?: (() => void) | undefined
+    readonly onDrainEffect?: (() => Effect.Effect<void>) | undefined
     readonly run: (ctx: {
       readonly taskId: TaskId
       readonly outputFile: string
@@ -899,10 +942,15 @@ export class TaskRuntime {
       kind: input.kind,
       label: input.label,
       ownerAgentId: input.ownerAgentId,
+      turnNumber: input.turnNumber,
+      startedAtMs: input.startedAtMs,
       subagentId: input.subagentId,
       serverName: input.serverName,
       toolName: input.toolName
     })
+    if (input.onDrainEffect) {
+      this.drainEffects.set(record.id, input.onDrainEffect)
+    }
 
     let outFd: number | null = fd
     const abortController = new AbortController()
@@ -1003,6 +1051,7 @@ export class TaskRuntime {
     readonly ownerAgentId?: AgentId | string | undefined
     readonly status?: BackgroundTaskStatus | undefined
     readonly kind?: BackgroundTaskKind | undefined
+    readonly afterTurn?: number | undefined
   }): ReadonlyArray<TaskState> {
     const ownerFilter =
       filter?.ownerAgentId !== undefined ? makeAgentId(String(filter.ownerAgentId)) : undefined
@@ -1011,6 +1060,9 @@ export class TaskRuntime {
         if (ownerFilter !== undefined && t.ownerAgentId !== ownerFilter) return false
         if (filter?.status !== undefined && t.status !== filter.status) return false
         if (filter?.kind !== undefined && t.kind !== filter.kind) return false
+        if (filter?.afterTurn !== undefined && (t.turnNumber ?? 0) <= filter.afterTurn) {
+          return false
+        }
         return true
       })
       .sort((a, b) => a.startedAt - b.startedAt)
@@ -1095,7 +1147,34 @@ export class TaskRuntime {
 
   registerForegroundTask(handle: ForegroundTaskHandle): () => void {
     const wasEmpty = this.foregroundHandles.length === 0
-    this.foregroundHandles.push(handle)
+    const capturedTurn =
+      handle.turnNumber ?? (this.currentTurnNumber > 0 ? this.currentTurnNumber : undefined)
+    const capturedStartedAtMs = handle.startedAtMs ?? Date.now()
+    const enrichedHandle: ForegroundTaskHandle = {
+      ...handle,
+      ...(capturedTurn !== undefined ? { turnNumber: capturedTurn } : {}),
+      startedAtMs: capturedStartedAtMs,
+      promote: () => {
+        const prevOverride = this.promotingTurnOverride
+        this.promotingTurnOverride = capturedTurn
+        try {
+          const res = handle.promote()
+          if (res && typeof (res as Promise<unknown>).then === "function") {
+            return (res as Promise<PromotedForegroundTaskResult | undefined>).finally(() => {
+              if (this.promotingTurnOverride === capturedTurn) {
+                this.promotingTurnOverride = prevOverride
+              }
+            })
+          }
+          this.promotingTurnOverride = prevOverride
+          return res
+        } catch (err) {
+          this.promotingTurnOverride = prevOverride
+          throw err
+        }
+      }
+    }
+    this.foregroundHandles.push(enrichedHandle)
     if (wasEmpty) {
       try {
         this.onForegroundChange?.(true)
@@ -1267,6 +1346,7 @@ export class TaskRuntime {
 
       const pid = self.activePids.get(id) ?? rec.pid
       const stopControl = self.stopControls.get(id)
+      const drainEffect = self.drainEffects.get(id)
 
       self.markTerminal(rec, "stopped")
 
@@ -1281,15 +1361,182 @@ export class TaskRuntime {
       }
 
       yield* FiberMap.remove(self.fiberMap, id).pipe(Effect.ignore)
+      if (drainEffect) {
+        yield* drainEffect().pipe(Effect.ignore)
+      }
 
       self.activePids.delete(id)
       self.stopControls.delete(id)
+      self.drainEffects.delete(id)
 
       return {
         ok: true,
         task: snapshotTask(rec)
       }
     })
+  }
+
+  /**
+   * Atomically interrupts and fully drains (`SIGTERM -> SIGKILL` process groups + `FiberMap.remove`)
+   * every background task and foreground handle started in turns `> targetTurn` BEFORE `/rewind`
+   * restores workspace files on disk (`#15043`).
+   */
+  retireTasksAfterTurnEffect(targetTurn: number): Effect.Effect<ReadonlyArray<TaskState>> {
+    const self = this
+    return Effect.gen(function* () {
+      const cutoff = Math.max(0, Math.floor(targetTurn))
+
+      if (self.foregroundHandles.length > 0) {
+        const keptFg: Array<ForegroundTaskHandle> = []
+        const retiredFg: Array<ForegroundTaskHandle> = []
+        for (const handle of self.foregroundHandles) {
+          if ((handle.turnNumber ?? 0) > cutoff) {
+            retiredFg.push(handle)
+          } else {
+            keptFg.push(handle)
+          }
+        }
+        if (retiredFg.length > 0) {
+          self.foregroundHandles.length = 0
+          self.foregroundHandles.push(...keptFg)
+          if (keptFg.length === 0) {
+            try {
+              self.onForegroundChange?.(false)
+            } catch {
+              // Ignore observer error
+            }
+          }
+          for (const fg of retiredFg) {
+            try {
+              fg.abort?.()
+            } catch {
+              // Best-effort foreground abort
+            }
+          }
+        }
+      }
+
+      const postTargetIds = new Set<TaskId>()
+      const toDrain: Array<{
+        readonly rec: MutableTaskRecord
+        readonly pid: number | undefined
+        readonly stopControl: (() => void) | undefined
+        readonly drainEffect: (() => Effect.Effect<void>) | undefined
+      }> = []
+
+      for (const rec of self.tasks.values()) {
+        if ((rec.turnNumber ?? 0) <= cutoff) continue
+        postTargetIds.add(rec.id)
+        if (rec.status === "running") {
+          const pid = self.activePids.get(rec.id) ?? rec.pid
+          const stopControl = self.stopControls.get(rec.id)
+          const drainEffect = self.drainEffects.get(rec.id)
+          self.markTerminal(rec, "stopped", { suppressNotification: true })
+          toDrain.push({ rec, pid, stopControl, drainEffect })
+        } else {
+          rec.notified = true
+        }
+      }
+
+      if (postTargetIds.size > 0 && self.pendingPromptStallWarnings.length > 0) {
+        const keptWarnings = self.pendingPromptStallWarnings.filter(
+          (w) => !postTargetIds.has(w.taskId)
+        )
+        self.pendingPromptStallWarnings.length = 0
+        self.pendingPromptStallWarnings.push(...keptWarnings)
+      }
+
+      for (const item of toDrain) {
+        try {
+          item.stopControl?.()
+        } catch {
+          // Best-effort stop signal
+        }
+      }
+
+      if (toDrain.length > 0) {
+        yield* Effect.forEach(
+          toDrain,
+          (item) =>
+            Effect.gen(function* () {
+              if (item.pid !== undefined) {
+                yield* terminateProcessGroupEffect(item.pid, self.processGroupGraceMs)
+              }
+              yield* FiberMap.remove(self.fiberMap, item.rec.id).pipe(Effect.ignore)
+              if (item.drainEffect) {
+                yield* item.drainEffect().pipe(Effect.ignore)
+              }
+              self.activePids.delete(item.rec.id)
+              self.stopControls.delete(item.rec.id)
+              self.drainEffects.delete(item.rec.id)
+            }),
+          { concurrency: "unbounded", discard: true }
+        )
+      }
+
+      if (self.currentTurnNumber > cutoff) {
+        self.currentTurnNumber = cutoff
+      }
+
+      const retiredSnapshots: Array<TaskState> = []
+      for (const id of postTargetIds) {
+        const rec = self.tasks.get(id)
+        if (rec) {
+          retiredSnapshots.push(snapshotTask(rec))
+        }
+      }
+      return retiredSnapshots
+    })
+  }
+
+  /**
+   * Synchronous best-effort companion for legacy non-Effect `rewind()` callers.
+   * Immediately signals `SIGTERM` and force-kills surviving process trees for `turnNumber > targetTurn`.
+   */
+  retireTasksAfterTurnSync(targetTurn: number): ReadonlyArray<TaskState> {
+    const cutoff = Math.max(0, Math.floor(targetTurn))
+    const retired: Array<TaskState> = []
+    const postTargetIds = new Set<TaskId>()
+
+    for (const rec of this.tasks.values()) {
+      if ((rec.turnNumber ?? 0) <= cutoff) continue
+      postTargetIds.add(rec.id)
+      if (rec.status === "running") {
+        const pid = this.activePids.get(rec.id) ?? rec.pid
+        const stopControl = this.stopControls.get(rec.id)
+        this.markTerminal(rec, "stopped", { suppressNotification: true })
+        try {
+          stopControl?.()
+        } catch {
+          // Best-effort stop hook
+        }
+        if (pid !== undefined) {
+          sendProcessGroupSignal(pid, "SIGTERM")
+          if (isProcessOrGroupAlive(pid)) {
+            forceKillProcessTree(pid)
+          }
+        }
+        this.activePids.delete(rec.id)
+        this.stopControls.delete(rec.id)
+        this.drainEffects.delete(rec.id)
+      } else {
+        rec.notified = true
+      }
+      retired.push(snapshotTask(rec))
+    }
+
+    if (postTargetIds.size > 0 && this.pendingPromptStallWarnings.length > 0) {
+      const keptWarnings = this.pendingPromptStallWarnings.filter(
+        (w) => !postTargetIds.has(w.taskId)
+      )
+      this.pendingPromptStallWarnings.length = 0
+      this.pendingPromptStallWarnings.push(...keptWarnings)
+    }
+
+    if (this.currentTurnNumber > cutoff) {
+      this.currentTurnNumber = cutoff
+    }
+    return retired
   }
 
   waitForTaskEffect(

@@ -534,6 +534,8 @@ export class ChatSessionControlsBase extends ChatSessionBase {
     return this.workspaceCorpus.dispose()
   }
   async disposeTasks(): Promise<void> {
+    this.unregisterCheckoutSession?.()
+    this.unregisterCheckoutSession = undefined
     this.hooks.unregisterBridge()
     this.disposeSettingsWatcher()
     this.disposeSkillHotReloadWatcher()
@@ -552,6 +554,8 @@ export class ChatSessionControlsBase extends ChatSessionBase {
     return this.lspBridge
   }
   disposeLsp(): void {
+    this.unregisterCheckoutSession?.()
+    this.unregisterCheckoutSession = undefined
     this.hooks.scheduleSessionDispose()
     void this.credentialVault.dispose()
     this.pluginRuntime.disposeSync()

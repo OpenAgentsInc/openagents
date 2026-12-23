@@ -18,13 +18,47 @@ import { makeLocationNode } from "@openagentsinc/shared/effect"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
+import * as Option from "effect/Option"
 import {
   computeFileContentHash,
   normalizeFileStatePath,
   type FileStateCache
 } from "../tools/fileStateCache.ts"
 import type { EngineChatMessage } from "./contracts.ts"
+import {
+  DirtyCheckoutConflictError,
+  checkDirtyCheckoutConflictsEffect,
+  collectInProcessSiblingDescriptors,
+  evaluateDirtyCheckoutConflicts,
+  listRegisteredCheckoutSessions,
+  normalizeCheckoutRealpath,
+  registerActiveCheckoutSession,
+  type CheckDirtyCheckoutConflictsEffectInput,
+  type EvaluateDirtyCheckoutConflictsInput,
+  type RegisteredCheckoutSession,
+  type SiblingCheckoutSessionDescriptor,
+  type SnapshotFileEntryLike,
+  type SnapshotTurnSummaryLike
+} from "./rewindCheckoutSafety.ts"
 import { SessionEventBusConfig, SessionEventBusConfigNode } from "./SessionEventBus.ts"
+import type { SessionCatalogServiceShape } from "./sqlite/sessionCatalogCodec.ts"
+import { TaskRuntimeService } from "./TaskRuntimeService.ts"
+
+export {
+  DirtyCheckoutConflictError,
+  checkDirtyCheckoutConflictsEffect,
+  collectInProcessSiblingDescriptors,
+  evaluateDirtyCheckoutConflicts,
+  listRegisteredCheckoutSessions,
+  normalizeCheckoutRealpath,
+  registerActiveCheckoutSession,
+  type CheckDirtyCheckoutConflictsEffectInput,
+  type EvaluateDirtyCheckoutConflictsInput,
+  type RegisteredCheckoutSession,
+  type SiblingCheckoutSessionDescriptor,
+  type SnapshotFileEntryLike,
+  type SnapshotTurnSummaryLike
+}
 
 export const PSIONIC_TURN_SNAPSHOTS_SCHEMA = "psionic.turn-snapshots.v1" as const
 export const DEFAULT_MAX_TURN_SNAPSHOTS = 100
@@ -103,11 +137,13 @@ export type ParsedRewindCommand =
       readonly selector: RewindSelector
       readonly mode: RewindMode
       readonly explicitTarget: boolean
+      readonly force?: boolean | undefined
     }
   | {
       readonly kind: "checkpoint"
       readonly checkpointId: string
       readonly mode: RewindMode
+      readonly force?: boolean | undefined
     }
 
 export interface TurnRewindResult<TMessage = EngineChatMessage> {
@@ -122,6 +158,7 @@ export interface TurnRewindResult<TMessage = EngineChatMessage> {
   readonly rewoundTurns: number
   readonly restoredFiles: ReadonlyArray<string>
   readonly removedFiles: ReadonlyArray<string>
+  readonly conflictingFiles?: ReadonlyArray<string> | undefined
   readonly warnings: ReadonlyArray<string>
 }
 
@@ -307,12 +344,17 @@ export function parseRewindArgs(rawArgs: string): ParsedRewindCommand {
     .filter((token) => token.length > 0)
 
   let mode: RewindMode = "both"
+  let force = false
   const positional: Array<string> = []
 
   for (const token of tokens) {
     const lower = token.toLowerCase()
     if (lower === "--both") {
       mode = "both"
+      continue
+    }
+    if (lower === "--force" || lower === "-f") {
+      force = true
       continue
     }
     if (lower === "--code-only" || lower === "--code" || lower === "--files-only") {
@@ -337,12 +379,15 @@ export function parseRewindArgs(rawArgs: string): ParsedRewindCommand {
     positional.push(token)
   }
 
+  const forceProp = force ? { force: true as const } : {}
+
   if (positional.length === 0) {
     return {
       kind: "rewind",
       selector: { kind: "steps", steps: 1 },
       mode,
-      explicitTarget: false
+      explicitTarget: false,
+      ...forceProp
     }
   }
 
@@ -364,7 +409,8 @@ export function parseRewindArgs(rawArgs: string): ParsedRewindCommand {
         kind: "rewind",
         selector: { kind: "to-turn", turn: turnNum },
         mode,
-        explicitTarget: true
+        explicitTarget: true,
+        ...forceProp
       }
     }
     return {
@@ -387,14 +433,16 @@ export function parseRewindArgs(rawArgs: string): ParsedRewindCommand {
         kind: "rewind",
         selector: { kind: "to-turn", turn: 0 },
         mode,
-        explicitTarget: true
+        explicitTarget: true,
+        ...forceProp
       }
     }
     return {
       kind: "rewind",
       selector: { kind: "steps", steps: parsedNum },
       mode,
-      explicitTarget: true
+      explicitTarget: true,
+      ...forceProp
     }
   }
 
@@ -406,21 +454,24 @@ export function parseRewindArgs(rawArgs: string): ParsedRewindCommand {
         kind: "rewind",
         selector: { kind: "to-turn", turn: 0 },
         mode,
-        explicitTarget: true
+        explicitTarget: true,
+        ...forceProp
       }
     }
     return {
       kind: "rewind",
       selector: { kind: "turn-id", id: `turn-${turnNum}`, turn: turnNum },
       mode,
-      explicitTarget: true
+      explicitTarget: true,
+      ...forceProp
     }
   }
 
   return {
     kind: "checkpoint",
     checkpointId: first,
-    mode
+    mode,
+    ...forceProp
   }
 }
 
@@ -786,47 +837,30 @@ export class TurnSnapshotStore<TMessage = EngineChatMessage> {
     }
   }
 
-  rewind(options: {
-    readonly selector: RewindSelector
-    readonly mode: RewindMode
-    readonly fileStateCache?: FileStateCache | undefined
-    readonly cwd?: string | undefined
-  }): TurnRewindResult<TMessage> {
-    const { selector, mode, fileStateCache, cwd } = options
-    if (this.snapshots.length === 0) {
-      return {
-        ok: false,
-        mode,
-        message: "No turn snapshots available to rewind.",
-        rewoundTurns: 0,
-        restoredFiles: [],
-        removedFiles: [],
-        warnings: []
+  resolveRewindTarget(
+    selector: RewindSelector
+  ):
+    | {
+        readonly ok: true
+        readonly startIndex: number
+        readonly targetTurn: number
+        readonly rewoundTurns: number
+        readonly earliestStartedAt: string
+        readonly earliestFileSnapshots: ReadonlyMap<string, FilePreEditSnapshot>
       }
+    | { readonly ok: false; readonly message: string } {
+    if (this.snapshots.length === 0) {
+      return { ok: false, message: "No turn snapshots available to rewind." }
     }
-
     let startIndex = -1
     if (selector.kind === "steps") {
       if (selector.steps <= 0 || !Number.isFinite(selector.steps)) {
-        return {
-          ok: false,
-          mode,
-          message: `Invalid rewind step count: ${selector.steps}.`,
-          rewoundTurns: 0,
-          restoredFiles: [],
-          removedFiles: [],
-          warnings: []
-        }
+        return { ok: false, message: `Invalid rewind step count: ${selector.steps}.` }
       }
       if (selector.steps > this.snapshots.length) {
         return {
           ok: false,
-          mode,
-          message: `Cannot rewind ${selector.steps} turn(s); only ${this.snapshots.length} turn(s) available.`,
-          rewoundTurns: 0,
-          restoredFiles: [],
-          removedFiles: [],
-          warnings: []
+          message: `Cannot rewind ${selector.steps} turn(s); only ${this.snapshots.length} turn(s) available.`
         }
       }
       startIndex = this.snapshots.length - selector.steps
@@ -835,42 +869,27 @@ export class TurnSnapshotStore<TMessage = EngineChatMessage> {
       if (startIndex < 0) {
         return {
           ok: false,
-          mode,
-          message: `Turn snapshot '${selector.id}' not found. Run /rewind list to see available turns.`,
-          rewoundTurns: 0,
-          restoredFiles: [],
-          removedFiles: [],
-          warnings: []
+          message: `Turn snapshot '${selector.id}' not found. Run /rewind list to see available turns.`
         }
       }
+    } else if (selector.turn === 0) {
+      startIndex = 0
     } else {
-      if (selector.turn === 0) {
-        startIndex = 0
-      } else {
-        startIndex = this.snapshots.findIndex((s) => s.turn > selector.turn)
-        if (startIndex < 0) {
-          const latest = this.snapshots[this.snapshots.length - 1]
-          return {
-            ok: false,
-            mode,
-            message:
-              latest && selector.turn === latest.turn
-                ? `Already at turn ${selector.turn}; nothing to rewind.`
-                : `Turn ${selector.turn} not found. Run /rewind list to see available turns.`,
-            rewoundTurns: 0,
-            restoredFiles: [],
-            removedFiles: [],
-            warnings: []
-          }
+      startIndex = this.snapshots.findIndex((s) => s.turn > selector.turn)
+      if (startIndex < 0) {
+        const latest = this.snapshots[this.snapshots.length - 1]
+        return {
+          ok: false,
+          message:
+            latest && selector.turn === latest.turn
+              ? `Already at turn ${selector.turn}; nothing to rewind.`
+              : `Turn ${selector.turn} not found. Run /rewind list to see available turns.`
         }
       }
     }
 
     const turnsToUndo = this.snapshots.slice(startIndex)
     const earliest = turnsToUndo[0]!
-    const rewoundTurns = turnsToUndo.length
-    const targetTurn = earliest.turnsBefore
-
     const earliestFileSnapshots = new Map<string, FilePreEditSnapshot>()
     for (const snap of turnsToUndo) {
       for (const [filePath, fileSnap] of snap.files) {
@@ -879,6 +898,29 @@ export class TurnSnapshotStore<TMessage = EngineChatMessage> {
         }
       }
     }
+
+    return {
+      ok: true,
+      startIndex,
+      targetTurn: earliest.turnsBefore,
+      rewoundTurns: turnsToUndo.length,
+      earliestStartedAt: earliest.startedAt,
+      earliestFileSnapshots
+    }
+  }
+
+  private applyResolvedRewind(params: {
+    readonly startIndex: number
+    readonly mode: RewindMode
+    readonly fileStateCache?: FileStateCache | undefined
+    readonly cwd?: string | undefined
+    readonly earliestFileSnapshots: ReadonlyMap<string, FilePreEditSnapshot>
+  }): TurnRewindResult<TMessage> {
+    const { startIndex, mode, fileStateCache, cwd, earliestFileSnapshots } = params
+    const turnsToUndo = this.snapshots.slice(startIndex)
+    const earliest = turnsToUndo[0]!
+    const rewoundTurns = turnsToUndo.length
+    const targetTurn = earliest.turnsBefore
 
     const restoredFiles: Array<string> = []
     const removedFiles: Array<string> = []
@@ -1009,6 +1051,145 @@ export class TurnSnapshotStore<TMessage = EngineChatMessage> {
       removedFiles,
       warnings
     }
+  }
+
+  rewind(options: {
+    readonly selector: RewindSelector
+    readonly mode: RewindMode
+    readonly force?: boolean | undefined
+    readonly throwOnConflict?: boolean | undefined
+    readonly fileStateCache?: FileStateCache | undefined
+    readonly cwd?: string | undefined
+    readonly siblingSessions?: ReadonlyArray<SiblingCheckoutSessionDescriptor> | undefined
+    readonly beforeFileRestoreSync?: ((targetTurn: number) => void) | undefined
+  }): TurnRewindResult<TMessage> {
+    const { selector, mode, fileStateCache, cwd } = options
+    const resolved = this.resolveRewindTarget(selector)
+    if (!resolved.ok) {
+      return {
+        ok: false,
+        mode,
+        message: resolved.message,
+        rewoundTurns: 0,
+        restoredFiles: [],
+        removedFiles: [],
+        warnings: []
+      }
+    }
+
+    const shouldRestoreCode = mode === "both" || mode === "code-only"
+    if (shouldRestoreCode && options.force !== true && cwd && resolved.earliestFileSnapshots.size > 0) {
+      const conflict = evaluateDirtyCheckoutConflicts({
+        sessionId: this.sessionId,
+        cwd,
+        earliestSnapshotStartedAt: resolved.earliestStartedAt,
+        candidateFiles: resolved.earliestFileSnapshots,
+        ownFileStateCache: fileStateCache,
+        siblingSessions:
+          options.siblingSessions ?? collectInProcessSiblingDescriptors(this.sessionId),
+        homeDir: this.homeDir
+      })
+      if (conflict) {
+        if (options.throwOnConflict === true) {
+          throw conflict
+        }
+        return {
+          ok: false,
+          mode,
+          message: conflict.message,
+          rewoundTurns: 0,
+          restoredFiles: [],
+          removedFiles: [],
+          conflictingFiles: conflict.conflictingFiles,
+          warnings: [conflict.message]
+        }
+      }
+    }
+
+    options.beforeFileRestoreSync?.(resolved.targetTurn)
+
+    return this.applyResolvedRewind({
+      startIndex: resolved.startIndex,
+      mode,
+      fileStateCache,
+      cwd,
+      earliestFileSnapshots: resolved.earliestFileSnapshots
+    })
+  }
+
+  rewindEffect(options: {
+    readonly selector: RewindSelector
+    readonly mode: RewindMode
+    readonly force?: boolean | undefined
+    readonly fileStateCache?: FileStateCache | undefined
+    readonly cwd?: string | undefined
+    readonly extraSiblingSessions?: ReadonlyArray<SiblingCheckoutSessionDescriptor> | undefined
+    readonly catalog?: SessionCatalogServiceShape | undefined
+    readonly sessionsDir?: string | undefined
+    readonly drainAfterTurn?: ((targetTurn: number) => Effect.Effect<void>) | undefined
+  }): Effect.Effect<TurnRewindResult<TMessage>, DirtyCheckoutConflictError> {
+    const self = this
+    return Effect.gen(function* () {
+      const { selector, mode, fileStateCache, cwd } = options
+      const resolved = self.resolveRewindTarget(selector)
+      if (!resolved.ok) {
+        return {
+          ok: false,
+          mode,
+          message: resolved.message,
+          rewoundTurns: 0,
+          restoredFiles: [],
+          removedFiles: [],
+          warnings: []
+        }
+      }
+
+      const shouldRestoreCode = mode === "both" || mode === "code-only"
+      const runConflictCheck = () =>
+        shouldRestoreCode && options.force !== true && cwd && resolved.earliestFileSnapshots.size > 0
+          ? checkDirtyCheckoutConflictsEffect({
+              sessionId: self.sessionId,
+              cwd,
+              earliestSnapshotStartedAt: resolved.earliestStartedAt,
+              candidateFiles: resolved.earliestFileSnapshots,
+              ownFileStateCache: fileStateCache,
+              extraSiblingSessions: options.extraSiblingSessions,
+              catalog: options.catalog,
+              homeDir: self.homeDir,
+              sessionsDir: options.sessionsDir
+            })
+          : Effect.void
+
+      // 1. Refuse destructive overwrite BEFORE killing tasks if a sibling conflict already exists
+      yield* runConflictCheck()
+
+      // 2. Atomically interrupt & fully drain post-target tasks and subagents BEFORE file restore
+      if (options.drainAfterTurn) {
+        yield* options.drainAfterTurn(resolved.targetTurn)
+      } else {
+        const ambientTaskRt = yield* Effect.serviceOption(TaskRuntimeService)
+        if (
+          Option.isSome(ambientTaskRt) &&
+          String(ambientTaskRt.value.getSessionId()) === self.sessionId
+        ) {
+          yield* ambientTaskRt.value.retireTasksAfterTurnEffect(resolved.targetTurn)
+        }
+      }
+
+      // 3. Re-verify multi-session conflicts after task drain (closes any TOCTOU window)
+      yield* runConflictCheck()
+
+      // 4. Restore disk files and rewind snapshots atomically
+      return yield* Effect.sync(() =>
+        self.applyResolvedRewind({
+          startIndex: resolved.startIndex,
+          mode,
+          fileStateCache,
+          cwd,
+          earliestFileSnapshots: resolved.earliestFileSnapshots
+        })
+      )
+    })
   }
 
   getDiffStatsSinceTurn(
