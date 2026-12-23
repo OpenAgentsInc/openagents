@@ -87,6 +87,7 @@ import {
   copyCodeBlockFromClickTargetSync,
   engineFileDiffToUnifiedPatch,
   extractMobileFileDiffFromEvent,
+  isSyntheticImportedContextMessage,
   mendStreamingMarkdown,
   type MobileFileDiff,
   OTHER_OPTION_SENTINEL,
@@ -98,7 +99,8 @@ import {
   renderQuestionCardHeader,
   resolveApprovalCardKind,
   summarizeToolItem,
-  toggleQuestionSelection
+  toggleQuestionSelection,
+  truncateToolOutputMiddle
 } from "./workbenchHelpers.ts"
 import {
   cancelDiffReviewDraft,
@@ -120,7 +122,7 @@ import {
   updateDiffReviewDraftText
 } from "./diffReviewComments.ts"
 import {
-  groupToolCallsIntoBatches,
+  groupTurnWorkLog,
   isToolBatchExpanded,
   renderToolCallBatch,
   toggleToolBatchExpanded
@@ -2466,7 +2468,7 @@ const OpenCatalogSessionCommand = Command.make(
         const kind = String(ev["kind"] ?? "")
         const text = String(ev["text"] ?? "")
         const toolId = String(ev["toolId"] ?? "")
-        if (kind === "user_message" && text.trim()) {
+        if (kind === "user_message" && !isSyntheticImportedContextMessage(text)) {
           items.push({ id: `cat_u_${idx}`, kind: "user", text })
         } else if (kind === "text_delta" && text.trim()) {
           const prev = items[items.length - 1]
@@ -2493,7 +2495,7 @@ const OpenCatalogSessionCommand = Command.make(
             const existing = items[matchedIdx]!
             items[matchedIdx] = {
               ...existing,
-              ...(text.trim() ? { toolOutput: text.slice(0, 2_000) } : {}),
+              ...(text.trim() ? { toolOutput: truncateToolOutputMiddle(text, 2_000) } : {}),
               toolStatus: ev["failed"] === true ? "error" : "ok"
             }
           } else if (text.trim()) {
@@ -2508,7 +2510,7 @@ const OpenCatalogSessionCommand = Command.make(
             ) {
               items[prevIdx] = {
                 ...prevItem,
-                toolOutput: text.slice(0, 2_000),
+                toolOutput: truncateToolOutputMiddle(text, 2_000),
                 toolStatus: ev["failed"] === true ? "error" : "ok"
               }
             } else {
@@ -2517,7 +2519,7 @@ const OpenCatalogSessionCommand = Command.make(
                 kind: "tool",
                 text: String(ev["toolName"] ?? "result"),
                 toolName: String(ev["toolName"] ?? "result"),
-                toolOutput: text.slice(0, 2_000),
+                toolOutput: truncateToolOutputMiddle(text, 2_000),
                 toolStatus: ev["failed"] === true ? "error" : "ok"
               })
             }
@@ -8830,6 +8832,18 @@ export const PsionicMobileApp = Html.component({
                                 summary.description
                                   ? h.span.class("pm-tool-desc").children(summary.description)
                                   : null,
+                                !item.fileDiff &&
+                                  summary.diffAdds !== undefined &&
+                                  summary.diffDels !== undefined
+                                  ? h.span.class("pm-tool-diff-inline").children(
+                                      h.span
+                                        .class("pm-tool-diff-add")
+                                        .children(`+${summary.diffAdds}`),
+                                      h.span
+                                        .class("pm-tool-diff-del")
+                                        .children(`-${summary.diffDels}`)
+                                    )
+                                  : null,
                                 h.span
                                   .class("pm-tool-chevron")
                                   .attrs({ "aria-hidden": "true" })
@@ -8910,7 +8924,7 @@ export const PsionicMobileApp = Html.component({
 
                 const flushRun = () => {
                   if (runTools.length === 0) return
-                  const entries = groupToolCallsIntoBatches(runTools)
+                  const entries = groupTurnWorkLog(runTools)
                   for (const entry of entries) {
                     if (entry.kind === "batch") {
                       rendered.push(
@@ -8955,6 +8969,9 @@ export const PsionicMobileApp = Html.component({
                     })
                     continue
                   }
+                  if (item.kind === "user" && isSyntheticImportedContextMessage(item.text)) {
+                    continue
+                  }
                   flushRun()
                   if (item.kind === "user") {
                     const userBadges =
@@ -8971,7 +8988,6 @@ export const PsionicMobileApp = Html.component({
                         .class("pm-turn-user")
                         .attrs({ "data-testid": "turn-user" })
                         .children(
-                          RingGlyph(h, { state: "person", size: 10, decorative: true }),
                           h.div.class("pm-turn-user-stack").children(
                             h.span(item.text),
                             renderTranscriptAttachmentsRow(h, {
@@ -9157,7 +9173,12 @@ export const PsionicMobileApp = Html.component({
               }),
               renderMobileComposerBar(h, {
                 draft: model.composerDraft ?? "",
-                placeholder: "Ask anything",
+                placeholder:
+                  model.activeSelectionKind === "catalog"
+                    ? isCatalogObservedActive
+                      ? "Fork to continue…"
+                      : "Resume or fork…"
+                    : "Ask anything",
                 selectedModel: model.activeModel,
                 daemonModels: model.availableModels,
                 reasoningEffort: model.activeReasoningEffort,

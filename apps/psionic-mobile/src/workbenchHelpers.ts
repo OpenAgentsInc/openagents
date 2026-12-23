@@ -735,11 +735,34 @@ function compactOneLine(raw: string, maxLen = 72): string {
   return `${single.slice(0, maxLen - 1).trimEnd()}…`
 }
 
+export function isSyntheticImportedContextMessage(text: string): boolean {
+  const trimmed = text.trim()
+  if (trimmed.length === 0) return true
+  if (trimmed.toLowerCase() === "imported conversation context") return true
+  if (
+    trimmed.startsWith("The following is a <SYSTEM_MESSAGE>") ||
+    trimmed.startsWith("<SYSTEM_MESSAGE>")
+  ) {
+    return true
+  }
+  return false
+}
+
+export function truncateToolOutputMiddle(raw: string, maxChars = 2_000): string {
+  if (raw.length <= maxChars) return raw
+  const headChars = Math.min(600, Math.floor(maxChars * 0.3))
+  const tailChars = Math.max(200, maxChars - headChars - 40)
+  const omitted = raw.length - headChars - tailChars
+  return `${raw.slice(0, headChars).trimEnd()}\n… (${omitted} chars omitted) …\n${raw.slice(raw.length - tailChars).trimStart()}`
+}
+
 export interface CompactToolSummary {
   readonly primary: string
   readonly description?: string | undefined
   readonly cleanOutput?: string | undefined
   readonly language?: string | undefined
+  readonly diffAdds?: number | undefined
+  readonly diffDels?: number | undefined
 }
 
 export function summarizeToolItem(input: {
@@ -842,6 +865,12 @@ export function summarizeToolItem(input: {
     if (firstLine) description = compactOneLine(firstLine)
   }
 
+  const diffStatsMatch = cleanOutput
+    ? /\(\+(\d+)\/-(\d+)\s+lines?\)/i.exec(cleanOutput)
+    : null
+  const diffAdds = diffStatsMatch ? Number.parseInt(diffStatsMatch[1]!, 10) : undefined
+  const diffDels = diffStatsMatch ? Number.parseInt(diffStatsMatch[2]!, 10) : undefined
+
   const language =
     primary === "Run"
       ? "sh"
@@ -851,7 +880,8 @@ export function summarizeToolItem(input: {
     primary,
     ...(description ? { description } : {}),
     ...(cleanOutput ? { cleanOutput } : {}),
-    ...(language ? { language } : {})
+    ...(language ? { language } : {}),
+    ...(diffAdds !== undefined && diffDels !== undefined ? { diffAdds, diffDels } : {})
   }
 }
 

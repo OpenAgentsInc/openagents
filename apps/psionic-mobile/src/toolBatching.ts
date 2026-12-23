@@ -211,6 +211,134 @@ export function groupToolCallsIntoBatches<T extends ToolBatchItem>(
   return entries
 }
 
+function classifyWorkLogCategory(toolName: string): "read" | "edit" | "run" | "search" | "step" {
+  switch (toolName.trim().toLowerCase()) {
+    case "read":
+    case "read_file":
+    case "view_file":
+    case "view_file_outline":
+    case "view_code_item":
+      return "read"
+    case "edit":
+    case "edit_file":
+    case "replace_file_content":
+    case "multi_replace_file_content":
+    case "write":
+    case "write_file":
+    case "write_to_file":
+      return "edit"
+    case "bash":
+    case "shell":
+    case "exec":
+    case "run_command":
+    case "command_status":
+      return "run"
+    case "grep":
+    case "grep_search":
+    case "glob":
+    case "find_by_name":
+    case "ls":
+    case "list_dir":
+    case "websearch":
+    case "search_web":
+    case "readurl":
+    case "read_url_content":
+      return "search"
+    default:
+      return "step"
+  }
+}
+
+function buildWorkLogSummaryLabels<T extends ToolBatchItem>(
+  items: ReadonlyArray<T>,
+  status: "ok" | "running",
+  elapsedMs: number
+): { readonly primary: string; readonly muted: string } {
+  let reads = 0
+  let edits = 0
+  let runs = 0
+  let searches = 0
+  let steps = 0
+  for (const item of items) {
+    const cat = classifyWorkLogCategory(item.toolName)
+    if (cat === "read") reads += 1
+    else if (cat === "edit") edits += 1
+    else if (cat === "run") runs += 1
+    else if (cat === "search") searches += 1
+    else steps += 1
+  }
+  const parts: Array<string> = []
+  if (reads > 0) parts.push(`${reads} ${reads === 1 ? "read" : "reads"}`)
+  if (searches > 0) parts.push(`${searches} ${searches === 1 ? "search" : "searches"}`)
+  if (edits > 0) parts.push(`${edits} ${edits === 1 ? "edit" : "edits"}`)
+  if (runs > 0) parts.push(`${runs} ${runs === 1 ? "run" : "runs"}`)
+  if (steps > 0 && parts.length === 0) parts.push(`${steps} ${steps === 1 ? "step" : "steps"}`)
+  const primary = parts.length > 0 ? parts.slice(0, 3).join(", ") : `${items.length} steps`
+  const muted =
+    status === "running"
+      ? "Working"
+      : elapsedMs > 0
+        ? formatBatchElapsed(elapsedMs)
+        : "Worked"
+  return { primary, muted }
+}
+
+/**
+ * T3-style turn work-log grouping: collapses `>= 2` consecutive non-error,
+ * non-`fileDiff`, non-preview, non-approval tool calls (including mixed
+ * `Read`, `Search`, `Edit`, `Write`, `Run`, `Task` runs) into a single
+ * expandable summary row (`3 reads, 4 edits, 2 runs · Worked`).
+ */
+export function groupTurnWorkLog<T extends ToolBatchItem>(
+  items: ReadonlyArray<T>
+): ReadonlyArray<ToolBatchEntry<T>> {
+  const entries: Array<ToolBatchEntry<T>> = []
+  let run: Array<T> = []
+
+  const canFold = (item: T): boolean =>
+    (item.status === "ok" || item.status === "running") &&
+    item.fileDiff === undefined &&
+    item.hasPreview !== true &&
+    item.needsApproval !== true
+
+  const flushRun = (): void => {
+    if (run.length === 0) return
+    if (run.length === 1) {
+      entries.push({ kind: "single", item: run[0]! })
+    } else {
+      const batchItems = [...run]
+      const batchId = `worklog:${batchItems[0]!.id}`
+      const elapsedMs = batchItems.reduce((sum, item) => sum + resolveItemElapsedMs(item), 0)
+      const status: "ok" | "running" = batchItems.some((item) => item.status === "running")
+        ? "running"
+        : "ok"
+      const summary = buildWorkLogSummaryLabels(batchItems, status, elapsedMs)
+      entries.push({
+        kind: "batch",
+        batchId,
+        items: batchItems,
+        count: batchItems.length,
+        elapsedMs,
+        status,
+        summaryPrimary: summary.primary,
+        summaryMuted: summary.muted
+      })
+    }
+    run = []
+  }
+
+  for (const item of items) {
+    if (canFold(item)) {
+      run.push(item)
+    } else {
+      flushRun()
+      entries.push({ kind: "single", item })
+    }
+  }
+  flushRun()
+  return entries
+}
+
 export type ToolBatchExpandState = ReadonlyMap<string, boolean>
 
 export function createToolBatchState(): ToolBatchExpandState {

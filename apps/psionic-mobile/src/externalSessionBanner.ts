@@ -96,7 +96,14 @@ export function appendCatalogDeltaEvents(
     const text = String(ev["text"] ?? "")
     const itemIdx = baseIdx + idx
     if (kind === "user_message" && text.trim()) {
-      next.push({ id: `cat_live_u_${itemIdx}`, kind: "user", text })
+      const trimmed = text.trim()
+      if (
+        trimmed.toLowerCase() !== "imported conversation context" &&
+        !trimmed.startsWith("The following is a <SYSTEM_MESSAGE>") &&
+        !trimmed.startsWith("<SYSTEM_MESSAGE>")
+      ) {
+        next.push({ id: `cat_live_u_${itemIdx}`, kind: "user", text })
+      }
     } else if (kind === "text_delta" && text.trim()) {
       next.push({ id: `cat_live_a_${itemIdx}`, kind: "assistant", text })
     } else if (kind === "tool_call") {

@@ -218,8 +218,8 @@ body {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
-  gap: 14px;
-  padding: 14px 16px calc(env(safe-area-inset-bottom, 12px) + 146px) 16px;
+  gap: 12px;
+  padding: 12px 14px calc(env(safe-area-inset-bottom, 12px) + 108px) 14px;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior: contain;
@@ -234,22 +234,23 @@ body {
 
 .pm-turn-user {
   display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 10px 14px;
-  border: 1px solid var(--oa-arcade-separator);
-  border-radius: 10px;
-  background: var(--oa-arcade-wash);
+  align-self: flex-end;
+  max-width: 86%;
+  padding: 9px 13px;
+  border: 1px solid var(--oa-hairline-subtle);
+  border-radius: 16px 16px 4px 16px;
+  background: var(--oa-surface-2, #141519);
   color: var(--oa-ink-primary);
   font-size: var(--text-body, 14px);
-  line-height: 22px;
+  line-height: 21px;
+  word-break: break-word;
 }
 
 .pm-turn-assistant {
-  padding: 12px 14px;
-  border: 1px solid var(--oa-hairline-subtle);
-  border-radius: 10px;
-  background: var(--oa-arcade-wash-subtle);
+  padding: 2px 2px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   color: var(--oa-ink-body);
   font-size: var(--text-body, 14px);
   line-height: 22px;
@@ -325,6 +326,24 @@ body {
   font-size: 11px;
   color: var(--oa-ink-muted);
   opacity: 0.7;
+}
+
+.pm-tool-diff-inline {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.pm-tool-diff-add {
+  color: var(--oa-ok, #4ade80);
+}
+
+.pm-tool-diff-del {
+  color: var(--oa-alert, #f87171);
 }
 
 .pm-tool-detail {
@@ -620,7 +639,7 @@ body {
 }
 
 .pm-thread-floating-controls-above-composer {
-  transform: translate3d(0, -124px, 0);
+  transform: translate3d(0, -98px, 0);
 }
 
 .pm-mini-pill {

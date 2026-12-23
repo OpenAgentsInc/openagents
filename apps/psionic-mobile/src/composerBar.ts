@@ -88,12 +88,12 @@ export function formatModelEffortLabel(
  */
 export function computeComposerTextareaHeightPx(
   text: string,
-  minPx: number = 44,
-  maxPx: number = 160,
-  lineHeightPx: number = 22
+  minPx: number = 34,
+  maxPx: number = 140,
+  lineHeightPx: number = 20
 ): number {
   const lineCount = Math.max(1, text.split("\n").length)
-  const raw = Math.max(minPx, 20 + lineCount * lineHeightPx)
+  const raw = Math.max(minPx, 14 + lineCount * lineHeightPx)
   return Math.min(maxPx, raw)
 }
 
@@ -136,15 +136,15 @@ const TOOLBAR_BUTTON_STYLE = [
   "align-items:center",
   "justify-content:center",
   "gap:4px",
-  "min-height:44px",
-  "min-width:34px",
-  "padding:0 8px",
-  "border:1px solid var(--oa-hairline)",
-  "border-radius:10px",
-  "background:var(--oa-surface-1)",
-  "color:var(--oa-ink-primary)",
+  "height:30px",
+  "min-width:30px",
+  "padding:0 7px",
+  "border:1px solid var(--oa-hairline-subtle)",
+  "border-radius:8px",
+  "background:transparent",
+  "color:var(--oa-ink-secondary)",
   "font-family:var(--font-sans)",
-  "font-size:11px",
+  "font-size:12px",
   "font-weight:450",
   "line-height:1",
   "white-space:nowrap",
@@ -156,22 +156,41 @@ const COMPACT_CHIP_BUTTON_STYLE = [
   "display:inline-flex",
   "align-items:center",
   "gap:4px",
-  "min-height:44px",
+  "height:30px",
   "padding:0 8px",
-  "border:1px solid var(--oa-hairline)",
-  "border-radius:10px",
-  "background:var(--oa-surface-1)",
-  "color:var(--oa-ink-primary)",
+  "border:1px solid var(--oa-hairline-subtle)",
+  "border-radius:8px",
+  "background:transparent",
+  "color:var(--oa-ink-secondary)",
   "font-family:var(--font-sans)",
   "font-size:11px",
   "font-weight:450",
   "line-height:1",
   "white-space:nowrap",
   "cursor:pointer",
-  "max-width:116px",
+  "max-width:136px",
   "overflow:hidden",
   "text-overflow:ellipsis",
   "flex-shrink:1"
+].join(";")
+
+const CIRCLE_ACTION_BUTTON_STYLE = [
+  "display:inline-flex",
+  "align-items:center",
+  "justify-content:center",
+  "width:30px",
+  "height:30px",
+  "padding:0",
+  "border:1px solid var(--oa-hairline)",
+  "border-radius:999px",
+  "background:transparent",
+  "color:var(--oa-ink-primary)",
+  "font-family:var(--font-sans)",
+  "font-size:14px",
+  "font-weight:600",
+  "line-height:1",
+  "cursor:pointer",
+  "flex-shrink:0"
 ].join(";")
 
 /**
@@ -215,10 +234,10 @@ export const renderMobileComposerBar = <Msg>(
         "position:relative",
         "display:flex",
         "flex-direction:column",
-        "gap:8px",
-        "padding:10px 12px",
+        "gap:5px",
+        "padding:7px 9px",
         "border:1px solid var(--oa-hairline)",
-        "border-radius:18px",
+        "border-radius:16px",
         "background:var(--oa-surface-1)",
         "font-family:var(--font-sans)"
       ].join(";")
@@ -230,7 +249,7 @@ export const renderMobileComposerBar = <Msg>(
         .class("pm-composer-row-1")
         .attrs({
           "data-testid": `${rootTestId}-row-1`,
-          style: "display:flex;flex-direction:column;gap:8px;width:100%"
+          style: "display:flex;flex-direction:column;gap:6px;width:100%"
         })
         .children(
           opts.chips ?? null,
@@ -246,17 +265,17 @@ export const renderMobileComposerBar = <Msg>(
               "data-testid": inputTestId,
               style: [
                 "width:100%",
-                `min-height:44px`,
+                `min-height:34px`,
                 `height:${textareaHeight}px`,
-                "max-height:160px",
-                "padding:10px 12px",
+                "max-height:140px",
+                "padding:6px 8px",
                 "border:0",
-                "border-radius:12px",
+                "border-radius:10px",
                 "background:transparent",
                 "color:var(--oa-ink-primary)",
                 "font-family:var(--font-sans)",
                 "font-size:var(--text-body, 14px)",
-                "line-height:22px",
+                "line-height:20px",
                 "resize:none",
                 "outline:none",
                 "overflow-y:auto"
@@ -348,7 +367,7 @@ export const renderMobileComposerBar = <Msg>(
             ),
           h.div
             .attrs({
-              style: "display:inline-flex;flex-wrap:nowrap;align-items:center;gap:4px;flex-shrink:0"
+              style: "display:inline-flex;flex-wrap:nowrap;align-items:center;gap:6px;flex-shrink:0"
             })
             .children(
               h.button
@@ -358,17 +377,33 @@ export const renderMobileComposerBar = <Msg>(
                   "aria-pressed": opts.voiceActive ? "true" : "false",
                   "data-testid": voiceTestId,
                   style: [
-                    TOOLBAR_BUTTON_STYLE,
-                    opts.voiceActive ? "border-color:var(--oa-hairline-strong)" : ""
-                  ]
-                    .filter(Boolean)
-                    .join(";")
+                    CIRCLE_ACTION_BUTTON_STYLE,
+                    opts.voiceActive
+                      ? "border-color:var(--oa-arcade-separator);color:var(--oa-ink-primary)"
+                      : "color:var(--oa-ink-secondary)"
+                  ].join(";")
                 })
                 .on("click", () => opts.onToggleVoice)
                 .children(
                   opts.voiceActive
                     ? RingGlyph(h, { state: "working", size: 10, decorative: true })
-                    : "Voice"
+                    : h.svg
+                        .attrs({
+                          viewBox: "0 0 16 16",
+                          width: "14",
+                          height: "14",
+                          fill: "none",
+                          stroke: "currentColor",
+                          "stroke-width": "1.5",
+                          "stroke-linecap": "round",
+                          "stroke-linejoin": "round",
+                          "aria-hidden": "true"
+                        })
+                        .children(
+                          h.rect.attrs({ x: "5.5", y: "2", width: "5", height: "7.5", rx: "2.5" }),
+                          h.path.attrs({ d: "M3.5 7.8a4.5 4.5 0 0 0 9 0" }),
+                          h.line.attrs({ x1: "8", y1: "12.3", x2: "8", y2: "14.5" })
+                        )
                 ),
               opts.isStreaming
                 ? h.button
@@ -377,14 +412,15 @@ export const renderMobileComposerBar = <Msg>(
                     "aria-label": "Stop turn",
                     "data-testid": `${rootTestId}-stop`,
                     style: [
-                      TOOLBAR_BUTTON_STYLE,
+                      CIRCLE_ACTION_BUTTON_STYLE,
                       "background:var(--oa-ink-primary)",
                       "color:var(--oa-ink-inverse, var(--oa-void))",
-                      "border-color:var(--oa-ink-primary)"
+                      "border-color:var(--oa-ink-primary)",
+                      "font-size:11px"
                     ].join(";")
                   })
                   .on("click", () => opts.onStop)
-                  .children("Stop")
+                  .children("■")
                 : h.button
                   .attrs({
                     type: "button",
@@ -393,7 +429,7 @@ export const renderMobileComposerBar = <Msg>(
                     "data-testid": sendTestId,
                     "data-variant": sendVariant,
                     style: [
-                      TOOLBAR_BUTTON_STYLE,
+                      CIRCLE_ACTION_BUTTON_STYLE,
                       sendVariant === "solid"
                         ? "background:var(--oa-ink-primary);color:var(--oa-ink-inverse, var(--oa-void));border-color:var(--oa-ink-primary)"
                         : "opacity:0.45;cursor:default"
@@ -401,7 +437,7 @@ export const renderMobileComposerBar = <Msg>(
                   })
                   .prop("disabled", isSendDisabled)
                   .on("click", () => opts.onSend)
-                  .children("Send")
+                  .children("↑")
             )
         )
     )
