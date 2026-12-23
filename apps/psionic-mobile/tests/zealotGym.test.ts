@@ -2,7 +2,8 @@ import { Effect } from "effect"
 import { HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
-import { PsionicMobileApp } from "../src/App.ts"
+import { PsionicMobileApp, type MobileModel } from "../src/App.ts"
+import { findMobileScreenPreset } from "../src/screenAtlas.ts"
 import {
   computeMaxSpeedReceipt,
   ZEALOT_PLAYGROUND_PRESETS,
@@ -270,5 +271,89 @@ describe("On-Device Zealot Gym (`apps/psionic-mobile` #15059)", () => {
     expect(receipt.p99Ms).toBe(3)
     expect(receipt.backend).toBe("metal-w8a8")
     expect(receipt.completedAt).toBe("2026-12-23T22:00:00.000Z")
+  })
+
+  it("renders live benchmark progress stages, 1Hz timer, and rolling Max speed metrics while running", async () => {
+    const benchPreset = findMobileScreenPreset("zealot-gym-bench")
+    expect(benchPreset).toBeDefined()
+    const startedAtMs = Date.now() - 5_000
+
+    const runningBenchModel: MobileModel = {
+      ...benchPreset!.model,
+      zealotGym: {
+        ...(benchPreset!.model.zealotGym as Record<string, unknown>),
+        busy: true,
+        busyAction: "bench",
+        benchProgress: {
+          mode: "bench",
+          startedAtMs,
+          headline: "Running sweep",
+          detail: "Metal + NEON 128–4096 tok, ZQ8 parity, 64-case Rung -1",
+          progressPct: 66,
+          backend: "metal-w8a8",
+          steps: [
+            { id: "load", label: "Load weights", status: "done", detail: "Loaded" },
+            { id: "probe", label: "Preflight probe", status: "done", detail: "4.12ms, 42t" },
+            { id: "leak", label: "10x Leak drill", status: "done", detail: "10x pass (3.2s)" },
+            { id: "sweep", label: "Sweep & Rung -1", status: "running", detail: "Sweeping 128–4096 tok" }
+          ]
+        }
+      }
+    }
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(PsionicMobileApp, { presetModel: runningBenchModel })
+        yield* play.expect(Locator.testId("zealot-bench-progress-card")).toExist()
+        yield* play.expect(Locator.testId("zealot-bench-live-timer")).toHaveAttribute(
+          "data-live-since",
+          String(startedAtMs)
+        )
+        yield* play
+          .expect(Locator.testId("zealot-bench-status-text"))
+          .toHaveText(/Metal \+ NEON 128–4096 tok/)
+        yield* play.expect(Locator.testId("zealot-bench-progress-pct")).toHaveText("66%")
+        yield* play.expect(Locator.testId("zealot-bench-step-load")).toHaveText(/Loaded/)
+        yield* play.expect(Locator.testId("zealot-bench-step-probe")).toHaveText(/4\.12ms/)
+        yield* play.expect(Locator.testId("zealot-bench-step-leak")).toHaveText(/10x pass/)
+        yield* play.expect(Locator.testId("zealot-bench-step-sweep")).toHaveText(/Sweeping/)
+      }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
+    )
+
+    const runningMaxSpeedModel: MobileModel = {
+      ...benchPreset!.model,
+      zealotGym: {
+        ...(benchPreset!.model.zealotGym as Record<string, unknown>),
+        busy: true,
+        busyAction: "max_speed",
+        benchProgress: {
+          mode: "max_speed",
+          startedAtMs,
+          headline: "Max speed burst",
+          detail: "Streaming live burst (1.2s elapsed)",
+          progressPct: 54,
+          backend: "metal-w8a8",
+          completedRuns: 64,
+          targetRuns: 256,
+          liveRatePerSec: 184,
+          liveTokensPerSec: 38_400,
+          liveP50Ms: 5.42,
+          steps: [
+            { id: "load", label: "Load weights", status: "done", detail: "Loaded" },
+            { id: "warmup", label: "Warmup probe", status: "done", detail: "6.10ms, 42t" },
+            { id: "burst", label: "Sustained burst", status: "running", detail: "64/256 runs, p50 5.42ms" }
+          ]
+        }
+      }
+    }
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(PsionicMobileApp, { presetModel: runningMaxSpeedModel })
+        yield* play.expect(Locator.testId("zealot-bench-progress-card")).toExist()
+        yield* play.expect(Locator.testId("zealot-bench-live-metrics")).toHaveText(/64\/256 runs/)
+        yield* play.expect(Locator.testId("zealot-bench-live-metrics")).toHaveText(/p50 5\.42ms/)
+      }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
+    )
   })
 })

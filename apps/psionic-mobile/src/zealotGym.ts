@@ -270,12 +270,35 @@ export const ZEALOT_REDACT_PRESETS: ReadonlyArray<ZealotRedactPreset> = [
   }
 ]
 
+export interface ZealotBenchStepView {
+  readonly id: string
+  readonly label: string
+  readonly status: "pending" | "running" | "done" | "error"
+  readonly detail?: string | undefined
+}
+
+export interface ZealotBenchProgress {
+  readonly mode: "bench" | "max_speed" | "leak"
+  readonly startedAtMs: number
+  readonly headline: string
+  readonly detail: string
+  readonly progressPct?: number | undefined
+  readonly backend?: string | undefined
+  readonly completedRuns?: number | undefined
+  readonly targetRuns?: number | undefined
+  readonly liveRatePerSec?: number | undefined
+  readonly liveTokensPerSec?: number | undefined
+  readonly liveP50Ms?: number | undefined
+  readonly steps: ReadonlyArray<ZealotBenchStepView>
+}
+
 export interface ZealotGymState {
   readonly subView: ZealotGymSubView
   readonly busy: boolean
   readonly busyAction?: ZealotGymBusyAction | (string & {}) | undefined
   readonly status?: MobileZealotStatus | undefined
   readonly downloadProgress?: MobileZealotDownloadProgressEvent | undefined
+  readonly benchProgress?: ZealotBenchProgress | undefined
   readonly playgroundPresetId: string
   readonly playgroundInput: string
   readonly layer1Override: ZealotLayer1Override
@@ -801,17 +824,31 @@ function renderControlSubView<Msg>(h: Html.H<Msg>, props: RenderZealotGymProps<M
               testId: "zealot-leak-drill-btn",
               text: "Leak drill"
             }),
-            leak && leak.ran
-              ? h.code
-                  .class("pm-zealot-mono-pill")
-                  .attrs({ "data-testid": "zealot-leak-drill-result" })
+            gym.busyAction === "leak" && gym.benchProgress
+              ? h.div
+                  .class("pm-zealot-leak-live")
+                  .attrs({ "data-testid": "zealot-leak-drill-live" })
                   .children(
-                    `${leak.cycles}x ${leak.passed ? "pass" : "drift"} (${formatSignedBytesCompact(leak.rssDriftBytes)})`
+                    h.span.class("pm-zealot-mono-meta").children(gym.benchProgress.detail),
+                    h.code
+                      .class("pm-zealot-mono-pill")
+                      .attrs({
+                        "data-live-since": String(gym.benchProgress.startedAtMs),
+                        "data-testid": "zealot-leak-live-timer"
+                      })
+                      .children("0s")
                   )
-              : h.code
-                  .class("pm-zealot-mono-meta")
-                  .attrs({ "data-testid": "zealot-leak-drill-result" })
-                  .children("10x Load/Unload")
+              : leak && leak.ran
+                ? h.code
+                    .class("pm-zealot-mono-pill")
+                    .attrs({ "data-testid": "zealot-leak-drill-result" })
+                    .children(
+                      `${leak.cycles}x ${leak.passed ? "pass" : "drift"} (${formatSignedBytesCompact(leak.rssDriftBytes)})`
+                    )
+                : h.code
+                    .class("pm-zealot-mono-meta")
+                    .attrs({ "data-testid": "zealot-leak-drill-result" })
+                    .children("10x Load/Unload")
           )
         ]
       }),
@@ -1402,10 +1439,152 @@ function renderRedactSubView<Msg>(h: Html.H<Msg>, props: RenderZealotGymProps<Ms
     )
 }
 
+function renderBenchProgressCard<Msg>(
+  h: Html.H<Msg>,
+  progress: ZealotBenchProgress
+) {
+  const pct =
+    typeof progress.progressPct === "number" && Number.isFinite(progress.progressPct)
+      ? Math.max(4, Math.min(100, Math.round(progress.progressPct)))
+      : 18
+  const isIndeterminate = progress.progressPct === undefined
+  const elapsedSec = Math.max(0, Math.floor((Date.now() - progress.startedAtMs) / 1000))
+  const initialClock = `${elapsedSec}s`
+  const hasLiveMetrics =
+    typeof progress.completedRuns === "number" &&
+    progress.completedRuns > 0 &&
+    typeof progress.liveRatePerSec === "number"
+
+  return ArcadeFrame(h, {
+    key: "zealot-bench-progress-card",
+    alwaysShowBackground: true,
+    internalSquareSize: 12,
+    className: "pm-arcade-panel",
+    testId: "zealot-bench-progress-card",
+    children: [
+      h.div.class("pm-panel-head").children(
+        h.div.class("pm-zealot-title-cluster").children(
+          RingGlyph(h, {
+            state: "working",
+            size: 10
+          }),
+          InlinePair(h, {
+            primary: progress.headline,
+            muted: progress.backend ?? "on-device"
+          })
+        ),
+        h.code
+          .class("pm-zealot-mono-pill")
+          .attrs({
+            "data-live-since": String(progress.startedAtMs),
+            "data-testid": "zealot-bench-live-timer"
+          })
+          .children(initialClock)
+      ),
+      h.div
+        .class("pm-zealot-progress-box")
+        .attrs({
+          role: "status",
+          "aria-live": "polite",
+          "data-testid": "zealot-bench-progress-bar"
+        })
+        .children(
+          h.div.class("pm-zealot-progress-track").children(
+            h.div
+              .class(
+                isIndeterminate
+                  ? "pm-zealot-progress-fill pm-zealot-progress-fill-active"
+                  : "pm-zealot-progress-fill"
+              )
+              .style({ width: `${pct}%` })
+          ),
+          h.div.class("pm-zealot-progress-meta").children(
+            h.span
+              .class("pm-zealot-progress-status")
+              .attrs({ "data-testid": "zealot-bench-status-text" })
+              .children(progress.detail),
+            typeof progress.progressPct === "number"
+              ? h.code
+                  .class("pm-zealot-mono-meta")
+                  .attrs({ "data-testid": "zealot-bench-progress-pct" })
+                  .children(`${pct}%`)
+              : null
+          )
+        ),
+      hasLiveMetrics
+        ? h.div
+            .class("pm-zealot-live-metrics")
+            .attrs({ "data-testid": "zealot-bench-live-metrics" })
+            .children(
+              h.code.class("pm-zealot-mono-pill").children(
+                `${progress.completedRuns}${progress.targetRuns ? `/${progress.targetRuns}` : ""} runs`
+              ),
+              h.code.class("pm-zealot-mono-pill").children(
+                formatRatePerSec(progress.liveRatePerSec ?? 0)
+              ),
+              progress.liveTokensPerSec !== undefined
+                ? h.code.class("pm-zealot-mono-pill").children(
+                    `${formatTokPerSec(progress.liveTokensPerSec)}`
+                  )
+                : null,
+              progress.liveP50Ms !== undefined
+                ? h.code.class("pm-zealot-mono-pill").children(
+                    `p50 ${progress.liveP50Ms.toFixed(2)}ms`
+                  )
+                : null
+            )
+        : null,
+      progress.steps.length > 0
+        ? RowList(h, {
+            label: "Benchmark stages",
+            dividers: true,
+            testId: "zealot-bench-steps",
+            children: progress.steps.map((step) =>
+              Row(h, {
+                key: `bstep-${step.id}`,
+                size: "settings",
+                ring: {
+                  state:
+                    step.status === "running"
+                      ? "working"
+                      : step.status === "done" || step.status === "error"
+                        ? "semantic"
+                        : "idle",
+                  tone:
+                    step.status === "done"
+                      ? "ok"
+                      : step.status === "error"
+                        ? "alert"
+                        : undefined,
+                  size: 10
+                },
+                pair: {
+                  primary: step.label,
+                  muted:
+                    step.detail ??
+                    (step.status === "running"
+                      ? "Running"
+                      : step.status === "done"
+                        ? "Done"
+                        : "Queued")
+                },
+                testId: `zealot-bench-step-${step.id}`
+              })
+            )
+          })
+        : null
+    ]
+  })
+}
+
 function renderBenchSubView<Msg>(h: Html.H<Msg>, props: RenderZealotGymProps<Msg>) {
   const { gym } = props
   const bench = gym.benchReceipt
   const maxSpeed = gym.maxSpeedReceipt
+  const activeProgress =
+    gym.busy && (gym.busyAction === "bench" || gym.busyAction === "max_speed")
+      ? gym.benchProgress
+      : undefined
   const sweep = bench?.sweep ?? []
   const parity = bench?.parity
   const rung = bench?.rungMinus1
@@ -1441,11 +1620,13 @@ function renderBenchSubView<Msg>(h: Html.H<Msg>, props: RenderZealotGymProps<Msg
               }),
               InlinePair(h, {
                 primary: "Benchmark",
-                muted: bench
-                  ? `${(bench.elapsedMs / 1000).toFixed(2)}s`
-                  : maxSpeed
-                    ? formatRatePerSec(maxSpeed.kernelInferencesPerSec)
-                    : "Metal + NEON"
+                muted: activeProgress
+                  ? activeProgress.headline
+                  : bench
+                    ? `${(bench.elapsedMs / 1000).toFixed(2)}s`
+                    : maxSpeed
+                      ? formatRatePerSec(maxSpeed.kernelInferencesPerSec)
+                      : "Metal + NEON"
               })
             ),
             gym.shareNotice
@@ -1478,6 +1659,7 @@ function renderBenchSubView<Msg>(h: Html.H<Msg>, props: RenderZealotGymProps<Msg
           )
         ]
       }),
+      activeProgress ? renderBenchProgressCard(h, activeProgress) : null,
       maxSpeed
         ? ArcadeFrame(h, {
             key: "zealot-max-speed-card",

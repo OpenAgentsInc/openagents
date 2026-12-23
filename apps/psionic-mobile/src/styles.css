@@ -2815,6 +2815,43 @@ html[data-atlas="true"] #app {
   color: var(--oa-ink-secondary);
 }
 
+.pm-zealot-progress-status {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: var(--font-sans);
+  font-size: var(--text-micro, 12px);
+  line-height: 16px;
+  color: var(--oa-ink-secondary);
+}
+
+.pm-zealot-live-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.pm-zealot-leak-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+@keyframes pm-zealot-pulse {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.pm-zealot-progress-fill-active {
+  animation: pm-zealot-pulse 1.2s ease-in-out infinite;
+}
+
 /* ── Wave 3 parity: tool durations, plan checklist, message timestamps & user actions ── */
 .pm-tool-duration {
   margin-left: auto;

@@ -253,6 +253,8 @@ import {
   ZEALOT_REDACT_INPUT_ID,
   ZEALOT_REDACT_PRESETS,
   type MobileZealotMaxSpeedReceipt,
+  type ZealotBenchProgress,
+  type ZealotBenchStepView,
   type ZealotGymSubView,
   type ZealotLayer1Override
 } from "./zealotGym.ts"
@@ -934,6 +936,7 @@ export const MobileMsg = UiSchema.TaggedEnum({
   ZealotRunRedactRequested: {},
   ZealotRedactCompleted: { probe: Schema.Unknown, input: Schema.String },
   ZealotRunBenchRequested: {},
+  ZealotBenchProgressUpdated: { progress: Schema.Unknown },
   ZealotBenchCompleted: {
     receipt: Schema.Unknown,
     status: Schema.optional(Schema.Unknown),
@@ -1024,6 +1027,7 @@ const sessionAttachmentBadges = new Map<string, Array<TranscriptAttachmentBadge>
 const deliveredAttachmentsByMessageId = new Map<string, ReadonlyArray<TranscriptAttachmentBadge>>()
 const deliveredAttachmentsByPromptKey = new Map<string, ReadonlyArray<TranscriptAttachmentBadge>>()
 let notifyUiFromOutbox: (() => void) | undefined
+let notifyZealotBenchProgress: ((progress: ZealotBenchProgress) => void) | undefined
 
 function stripBulkyDataUrlWhenTicketed(
   badge: TranscriptAttachmentBadge
@@ -4949,6 +4953,9 @@ const bridgeRuntimeStream = (focusedStreamId: string | undefined): Stream.Stream
         notifyUiFromOutbox = () => {
           Queue.offerUnsafe(queue, MobileMsg.OutboxUpdated())
         }
+        notifyZealotBenchProgress = (progress) => {
+          Queue.offerUnsafe(queue, MobileMsg.ZealotBenchProgressUpdated({ progress }))
+        }
 
         const onVis = (): void => {
           if (typeof document !== "undefined") {
@@ -5070,6 +5077,7 @@ const bridgeRuntimeStream = (focusedStreamId: string | undefined): Stream.Stream
           unsubShare()
           unsubZealot()
           notifyUiFromOutbox = undefined
+          notifyZealotBenchProgress = undefined
           batcher.dispose()
           if (typeof document !== "undefined") {
             document.removeEventListener("visibilitychange", onVis)
@@ -5362,20 +5370,201 @@ const ZealotRunBenchCommand = Command.make(
   {
     args: {
       runLeakDrill: Schema.Boolean,
-      leakDrillOnly: Schema.Boolean
+      leakDrillOnly: Schema.Boolean,
+      ensureLoaded: Schema.optional(Schema.Boolean),
+      preferredBackend: Schema.optional(ZealotBackendModeSchema),
+      startedAtMs: Schema.optional(Schema.Number)
     },
     mode: "switch"
   },
-  ({ runLeakDrill, leakDrillOnly }) =>
+  ({ runLeakDrill, leakDrillOnly, ensureLoaded, preferredBackend, startedAtMs }) =>
     Effect.tryPromise(async () => {
-      const res = await invokeMobileBridgeRpc("zealot.runBench", {
-        runLeakDrill,
-        leakDrillOnly
+      const benchStartedAt = startedAtMs ?? Date.now()
+      const emit = (progress: ZealotBenchProgress): void => {
+        notifyZealotBenchProgress?.(progress)
+      }
+
+      if (leakDrillOnly) {
+        emit({
+          mode: "leak",
+          startedAtMs: benchStartedAt,
+          headline: "Leak drill",
+          detail: "Running 10x Load/Unload cycles",
+          backend: preferredBackend ?? "auto",
+          steps: [
+            {
+              id: "leak",
+              label: "10x Load/Unload",
+              status: "running",
+              detail: "Measuring dirty RSS drift"
+            }
+          ]
+        })
+        const res = await invokeMobileBridgeRpc("zealot.runBench", {
+          runLeakDrill: true,
+          leakDrillOnly: true
+        })
+        if (!res.zealotBench) throw new Error("Leak drill returned empty receipt")
+        return {
+          receipt: res.zealotBench,
+          status: res.zealotStatus
+        }
+      }
+
+      const steps: Array<ZealotBenchStepView> = [
+        {
+          id: "load",
+          label: "Load weights",
+          status: ensureLoaded ? "running" : "done",
+          detail: ensureLoaded ? "Mapping ZQ8 bundle" : "Loaded"
+        },
+        {
+          id: "probe",
+          label: "Preflight probe",
+          status: ensureLoaded ? "pending" : "running",
+          detail: ensureLoaded ? "Queued" : "Warming kernel"
+        },
+        ...(runLeakDrill
+          ? [
+              {
+                id: "leak",
+                label: "10x Leak drill",
+                status: "pending" as const,
+                detail: "Queued"
+              }
+            ]
+          : []),
+        {
+          id: "sweep",
+          label: "Sweep & Rung -1",
+          status: "pending",
+          detail: "128–4096 tok, parity, 64 cases"
+        }
+      ]
+
+      const setStep = (
+        id: string,
+        status: ZealotBenchStepView["status"],
+        detail?: string
+      ): void => {
+        const idx = steps.findIndex((s) => s.id === id)
+        if (idx >= 0) {
+          steps[idx] = { ...steps[idx]!, status, ...(detail !== undefined ? { detail } : {}) }
+        }
+      }
+
+      let activeBackend: string | undefined = preferredBackend
+      let latestStatus: MobileZealotStatus | undefined
+
+      if (ensureLoaded) {
+        emit({
+          mode: "bench",
+          startedAtMs: benchStartedAt,
+          headline: "Loading weights",
+          detail: "Mapping 95.4 MiB ZQ8 weights and shaders",
+          progressPct: 10,
+          backend: activeBackend,
+          steps: [...steps]
+        })
+        const loadT0 = performance.now()
+        const loadRes = await invokeMobileBridgeRpc(
+          "zealot.load",
+          preferredBackend ? { preferredBackend } : {}
+        )
+        latestStatus = loadRes.zealotStatus
+        activeBackend = loadRes.zealotStatus?.activeBackend ?? activeBackend
+        setStep("load", "done", `${((performance.now() - loadT0) / 1000).toFixed(2)}s`)
+      }
+
+      // Stage 2: Preflight single probe so user sees live hardware latency immediately
+      setStep("probe", "running", "Testing Metal / NEON kernel")
+      emit({
+        mode: "bench",
+        startedAtMs: benchStartedAt,
+        headline: "Preflight probe",
+        detail: "Running live hardware warmup probe",
+        progressPct: 22,
+        backend: activeBackend,
+        steps: [...steps]
       })
-      if (!res.zealotBench) throw new Error("Benchmark returned empty receipt")
+      const probeRes = await invokeMobileBridgeRpc("zealot.probe", {
+        text: ZEALOT_MAX_SPEED_PAYLOAD,
+        preset: "safe_git_test",
+        layer1Override: "auto",
+        ...(preferredBackend ? { backendOverride: preferredBackend } : {})
+      })
+      if (probeRes.zealotProbe) {
+        activeBackend = probeRes.zealotProbe.backend || activeBackend
+        setStep(
+          "probe",
+          "done",
+          `${probeRes.zealotProbe.latencyMs.toFixed(2)}ms, ${probeRes.zealotProbe.inputTokens}t`
+        )
+      } else {
+        setStep("probe", "done", "Ready")
+      }
+
+      // Stage 3: 10x Load/Unload leak drill (discrete RPC so progress updates when it finishes!)
+      let leakDrillReceipt: MobileZealotBenchReceipt["leakDrill"] | undefined
+      if (runLeakDrill) {
+        setStep("leak", "running", "Running 10x Load/Unload cycles")
+        emit({
+          mode: "bench",
+          startedAtMs: benchStartedAt,
+          headline: "10x Leak drill",
+          detail: "Cycling 10x full Load/Unload to check RSS drift",
+          progressPct: 38,
+          backend: activeBackend,
+          steps: [...steps]
+        })
+        const leakT0 = performance.now()
+        const leakRes = await invokeMobileBridgeRpc("zealot.runBench", {
+          runLeakDrill: true,
+          leakDrillOnly: true
+        })
+        if (leakRes.zealotStatus) {
+          latestStatus = leakRes.zealotStatus
+          activeBackend = leakRes.zealotStatus.activeBackend ?? activeBackend
+        }
+        leakDrillReceipt = leakRes.zealotBench?.leakDrill
+        const leakSecs = ((performance.now() - leakT0) / 1000).toFixed(1)
+        const leakLabel = leakDrillReceipt
+          ? `${leakDrillReceipt.cycles}x ${leakDrillReceipt.passed ? "pass" : "drift"} (${leakSecs}s)`
+          : `Done (${leakSecs}s)`
+        setStep(
+          "leak",
+          leakDrillReceipt && !leakDrillReceipt.passed ? "error" : "done",
+          leakLabel
+        )
+      }
+
+      // Stage 4: Full Metal + NEON sweep (128..4096 tok) + ZQ8 parity + 64-case Rung -1
+      setStep("sweep", "running", "Sweeping 128–4096 tok + parity + 64 cases")
+      emit({
+        mode: "bench",
+        startedAtMs: benchStartedAt,
+        headline: "Running sweep",
+        detail: "Metal + NEON 128–4096 tok, ZQ8 parity, 64-case Rung -1",
+        progressPct: runLeakDrill ? 66 : 48,
+        backend: activeBackend,
+        steps: [...steps]
+      })
+      const sweepRes = await invokeMobileBridgeRpc("zealot.runBench", {
+        runLeakDrill: false,
+        leakDrillOnly: false
+      })
+      if (!sweepRes.zealotBench) throw new Error("Benchmark returned empty receipt")
+      const mergedLeak = leakDrillReceipt ?? sweepRes.zealotBench.leakDrill
+      const mergedReceipt: MobileZealotBenchReceipt = {
+        ...sweepRes.zealotBench,
+        elapsedMs: Math.max(sweepRes.zealotBench.elapsedMs, Date.now() - benchStartedAt),
+        ...(mergedLeak ? { leakDrill: mergedLeak } : {}),
+        overallPassed:
+          sweepRes.zealotBench.overallPassed && (mergedLeak ? mergedLeak.passed : true)
+      }
       return {
-        receipt: res.zealotBench,
-        status: res.zealotStatus
+        receipt: mergedReceipt,
+        status: sweepRes.zealotStatus ?? latestStatus
       }
     }).pipe(
       Effect.match({
@@ -5398,20 +5587,79 @@ const ZealotRunMaxSpeedCommand = Command.make(
   {
     args: {
       preferredBackend: Schema.optional(ZealotBackendModeSchema),
-      ensureLoaded: Schema.Boolean
+      ensureLoaded: Schema.Boolean,
+      startedAtMs: Schema.optional(Schema.Number)
     },
     mode: "switch"
   },
-  ({ preferredBackend, ensureLoaded }) =>
+  ({ preferredBackend, ensureLoaded, startedAtMs }) =>
     Effect.tryPromise(async () => {
+      const benchStartedAt = startedAtMs ?? Date.now()
+      const emit = (progress: ZealotBenchProgress): void => {
+        notifyZealotBenchProgress?.(progress)
+      }
+      const steps: Array<ZealotBenchStepView> = [
+        {
+          id: "load",
+          label: "Load weights",
+          status: ensureLoaded ? "running" : "done",
+          detail: ensureLoaded ? "Mapping ZQ8 bundle" : "Loaded"
+        },
+        {
+          id: "warmup",
+          label: "Warmup probe",
+          status: ensureLoaded ? "pending" : "running",
+          detail: ensureLoaded ? "Queued" : "Compiling shader pipeline"
+        },
+        {
+          id: "burst",
+          label: "Sustained burst",
+          status: "pending",
+          detail: `Up to ${ZEALOT_MAX_SPEED_MAX_RUNS} runs`
+        }
+      ]
+      const setStep = (
+        id: string,
+        status: ZealotBenchStepView["status"],
+        detail?: string
+      ): void => {
+        const idx = steps.findIndex((s) => s.id === id)
+        if (idx >= 0) {
+          steps[idx] = { ...steps[idx]!, status, ...(detail !== undefined ? { detail } : {}) }
+        }
+      }
+
       let updatedStatus: MobileZealotStatus | undefined
+      let backend: string = preferredBackend ?? "auto"
       if (ensureLoaded) {
+        emit({
+          mode: "max_speed",
+          startedAtMs: benchStartedAt,
+          headline: "Loading weights",
+          detail: "Mapping ZQ8 weights and shaders",
+          progressPct: 6,
+          backend,
+          steps: [...steps]
+        })
+        const loadT0 = performance.now()
         const loadRes = await invokeMobileBridgeRpc(
           "zealot.load",
           preferredBackend ? { preferredBackend } : {}
         )
         updatedStatus = loadRes.zealotStatus
+        backend = loadRes.zealotStatus?.activeBackend ?? backend
+        setStep("load", "done", `${((performance.now() - loadT0) / 1000).toFixed(2)}s`)
       }
+      setStep("warmup", "running", "Warming kernel caches")
+      emit({
+        mode: "max_speed",
+        startedAtMs: benchStartedAt,
+        headline: "Warmup probe",
+        detail: "Running initial unmeasured warmup probe",
+        progressPct: 12,
+        backend,
+        steps: [...steps]
+      })
       const probeParams = {
         text: ZEALOT_MAX_SPEED_PAYLOAD,
         preset: "safe_git_test",
@@ -5422,10 +5670,25 @@ const ZealotRunMaxSpeedCommand = Command.make(
       if (!warmupRes.zealotProbe) {
         throw new Error("Max speed warmup probe returned empty result")
       }
-      let backend = warmupRes.zealotProbe.backend
+      backend = warmupRes.zealotProbe.backend
       let inputTokensPerRun = warmupRes.zealotProbe.inputTokens
+      setStep("warmup", "done", `${warmupRes.zealotProbe.latencyMs.toFixed(2)}ms, ${inputTokensPerRun}t`)
+      setStep("burst", "running", `0/${ZEALOT_MAX_SPEED_MAX_RUNS} runs`)
+      emit({
+        mode: "max_speed",
+        startedAtMs: benchStartedAt,
+        headline: "Max speed burst",
+        detail: `Measuring peak throughput on ${backend}`,
+        progressPct: 15,
+        backend,
+        completedRuns: 0,
+        targetRuns: ZEALOT_MAX_SPEED_MAX_RUNS,
+        steps: [...steps]
+      })
+
       const latenciesMs: Array<number> = []
       const t0 = performance.now()
+      let lastEmitAt = t0
       while (
         latenciesMs.length < ZEALOT_MAX_SPEED_MAX_RUNS &&
         (latenciesMs.length < ZEALOT_MAX_SPEED_MIN_RUNS ||
@@ -5439,6 +5702,45 @@ const ZealotRunMaxSpeedCommand = Command.make(
         backend = stepRes.zealotProbe.backend
         if (stepRes.zealotProbe.inputTokens > 0) {
           inputTokensPerRun = stepRes.zealotProbe.inputTokens
+        }
+        const nowPerf = performance.now()
+        if (latenciesMs.length === 1 || nowPerf - lastEmitAt >= 150) {
+          lastEmitAt = nowPerf
+          const wallMs = Math.max(0.01, nowPerf - t0)
+          const liveReceipt = computeMaxSpeedReceipt({
+            latenciesMs,
+            elapsedWallMs: wallMs,
+            inputTokensPerRun,
+            backend
+          })
+          const runFraction = latenciesMs.length / ZEALOT_MAX_SPEED_MAX_RUNS
+          const timeFraction =
+            latenciesMs.length >= ZEALOT_MAX_SPEED_MIN_RUNS
+              ? Math.min(1, wallMs / ZEALOT_MAX_SPEED_BURST_MS)
+              : runFraction
+          const burstPct = Math.round(15 + Math.max(runFraction, timeFraction) * 82)
+          setStep(
+            "burst",
+            "running",
+            `${latenciesMs.length}/${ZEALOT_MAX_SPEED_MAX_RUNS} runs, p50 ${liveReceipt.p50Ms.toFixed(2)}ms`
+          )
+          emit({
+            mode: "max_speed",
+            startedAtMs: benchStartedAt,
+            headline: "Max speed burst",
+            detail: `Streaming live burst (${(wallMs / 1000).toFixed(1)}s elapsed)`,
+            progressPct: Math.min(97, burstPct),
+            backend,
+            completedRuns: latenciesMs.length,
+            targetRuns: ZEALOT_MAX_SPEED_MAX_RUNS,
+            liveRatePerSec: liveReceipt.kernelInferencesPerSec,
+            liveTokensPerSec: liveReceipt.tokensPerSec,
+            liveP50Ms: liveReceipt.p50Ms,
+            steps: [...steps]
+          })
+          await new Promise<void>((resolve) => {
+            setTimeout(resolve, 0)
+          })
         }
       }
       const elapsedWallMs = Math.max(0.01, performance.now() - t0)
@@ -8810,16 +9112,36 @@ export const PsionicMobileApp = Html.component({
     },
     ZealotLeakDrillRequested: ($) => {
       const gym = asZealotGymState($.model.zealotGym)
+      const startedAtMs = Date.now()
       return $.set({
         ...$.model,
         zealotGym: {
           ...gym,
           busy: true,
           busyAction: "leak",
+          benchProgress: {
+            mode: "leak",
+            startedAtMs,
+            headline: "Leak drill",
+            detail: "Running 10x Load/Unload",
+            backend: gym.status?.activeBackend ?? gym.status?.preferredBackend ?? "auto",
+            steps: [
+              {
+                id: "leak",
+                label: "10x Load/Unload",
+                status: "running",
+                detail: "Measuring dirty RSS drift"
+              }
+            ]
+          },
           error: undefined
         }
       }).run(
-        ZealotRunBenchCommand.make({ runLeakDrill: true, leakDrillOnly: true })
+        ZealotRunBenchCommand.make({
+          runLeakDrill: true,
+          leakDrillOnly: true,
+          startedAtMs
+        })
       )
     },
     ZealotSelectPlaygroundPreset: ($, { presetId }) => {
@@ -8975,18 +9297,74 @@ export const PsionicMobileApp = Html.component({
     },
     ZealotRunBenchRequested: ($) => {
       const gym = asZealotGymState($.model.zealotGym)
+      const startedAtMs = Date.now()
+      const ensureLoaded = gym.status?.loaded !== true
+      const backend = gym.status?.activeBackend ?? gym.status?.preferredBackend ?? "auto"
       return $.set({
         ...$.model,
         zealotGym: {
           ...gym,
           busy: true,
           busyAction: "bench",
+          benchProgress: {
+            mode: "bench",
+            startedAtMs,
+            headline: ensureLoaded ? "Loading weights" : "Preflight probe",
+            detail: ensureLoaded
+              ? "Mapping 95.4 MiB ZQ8 weights and shaders"
+              : "Running live hardware warmup probe",
+            progressPct: ensureLoaded ? 8 : 20,
+            backend,
+            steps: [
+              {
+                id: "load",
+                label: "Load weights",
+                status: ensureLoaded ? "running" : "done",
+                detail: ensureLoaded ? "Mapping ZQ8 bundle" : "Loaded"
+              },
+              {
+                id: "probe",
+                label: "Preflight probe",
+                status: ensureLoaded ? "pending" : "running",
+                detail: ensureLoaded ? "Queued" : "Testing kernel"
+              },
+              {
+                id: "leak",
+                label: "10x Leak drill",
+                status: "pending",
+                detail: "Queued"
+              },
+              {
+                id: "sweep",
+                label: "Sweep & Rung -1",
+                status: "pending",
+                detail: "128–4096 tok, parity, 64 cases"
+              }
+            ]
+          },
           shareNotice: undefined,
           error: undefined
         }
       }).run(
-        ZealotRunBenchCommand.make({ runLeakDrill: true, leakDrillOnly: false })
+        ZealotRunBenchCommand.make({
+          runLeakDrill: true,
+          leakDrillOnly: false,
+          ensureLoaded,
+          preferredBackend: gym.status?.preferredBackend,
+          startedAtMs
+        })
       )
+    },
+    ZealotBenchProgressUpdated: ($, { progress }) => {
+      const gym = asZealotGymState($.model.zealotGym)
+      if (!gym.busy) return $.set($.model)
+      return $.set({
+        ...$.model,
+        zealotGym: {
+          ...gym,
+          benchProgress: progress as ZealotBenchProgress
+        }
+      })
     },
     ZealotBenchCompleted: ($, { receipt, status, leakOnly }) => {
       const gym = asZealotGymState($.model.zealotGym)
@@ -8997,6 +9375,7 @@ export const PsionicMobileApp = Html.component({
           ...gym,
           busy: false,
           busyAction: undefined,
+          benchProgress: undefined,
           status: status ? (status as MobileZealotStatus) : gym.status,
           benchReceipt: leakOnly ? gym.benchReceipt : typedReceipt,
           leakDrillReceipt: typedReceipt.leakDrill ?? gym.leakDrillReceipt,
@@ -9006,19 +9385,55 @@ export const PsionicMobileApp = Html.component({
     },
     ZealotRunMaxSpeedRequested: ($) => {
       const gym = asZealotGymState($.model.zealotGym)
+      const startedAtMs = Date.now()
+      const ensureLoaded = gym.status?.loaded !== true
+      const backend = gym.status?.activeBackend ?? gym.status?.preferredBackend ?? "auto"
       return $.set({
         ...$.model,
         zealotGym: {
           ...gym,
           busy: true,
           busyAction: "max_speed",
+          benchProgress: {
+            mode: "max_speed",
+            startedAtMs,
+            headline: ensureLoaded ? "Loading weights" : "Warmup probe",
+            detail: ensureLoaded
+              ? "Mapping ZQ8 weights and shaders"
+              : "Running initial warmup probe",
+            progressPct: ensureLoaded ? 6 : 12,
+            backend,
+            completedRuns: 0,
+            targetRuns: ZEALOT_MAX_SPEED_MAX_RUNS,
+            steps: [
+              {
+                id: "load",
+                label: "Load weights",
+                status: ensureLoaded ? "running" : "done",
+                detail: ensureLoaded ? "Mapping ZQ8 bundle" : "Loaded"
+              },
+              {
+                id: "warmup",
+                label: "Warmup probe",
+                status: ensureLoaded ? "pending" : "running",
+                detail: ensureLoaded ? "Queued" : "Compiling shader pipeline"
+              },
+              {
+                id: "burst",
+                label: "Sustained burst",
+                status: "pending",
+                detail: `Up to ${ZEALOT_MAX_SPEED_MAX_RUNS} runs`
+              }
+            ]
+          },
           shareNotice: undefined,
           error: undefined
         }
       }).run(
         ZealotRunMaxSpeedCommand.make({
           preferredBackend: gym.status?.preferredBackend,
-          ensureLoaded: gym.status?.loaded !== true
+          ensureLoaded,
+          startedAtMs
         })
       )
     },
@@ -9031,6 +9446,7 @@ export const PsionicMobileApp = Html.component({
           ...gym,
           busy: false,
           busyAction: undefined,
+          benchProgress: undefined,
           status: status ? (status as MobileZealotStatus) : gym.status,
           maxSpeedReceipt: typedReceipt,
           error: undefined
@@ -9080,6 +9496,7 @@ export const PsionicMobileApp = Html.component({
           ...gym,
           busy: false,
           busyAction: undefined,
+          benchProgress: undefined,
           error: message
         }
       })
