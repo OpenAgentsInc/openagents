@@ -256,15 +256,18 @@ export function encodeQrMatrix(text: string): ReadonlyArray<ReadonlyArray<boolea
     upward = !upward
   }
 
-  // Write Format bits for ECC-L (01) + Mask 0 (000) -> BCH(15,5) masked = 0x77c4
+  // Write Format bits for ECC-L (01) + Mask 0 (000) -> BCH(15,5) masked = 0x77c4 (ISO/IEC 18004 Fig. 25)
   const formatBits = 0x77c4
-  for (let i = 0; i <= 5; i += 1) setFunc(8, i, ((formatBits >>> i) & 1) !== 0)
-  setFunc(8, 7, ((formatBits >>> 6) & 1) !== 0)
-  setFunc(8, 8, ((formatBits >>> 7) & 1) !== 0)
-  setFunc(7, 8, ((formatBits >>> 8) & 1) !== 0)
-  for (let i = 9; i < 15; i += 1) setFunc(14 - i, 8, ((formatBits >>> i) & 1) !== 0)
-  for (let i = 0; i < 8; i += 1) setFunc(size - 1 - i, 8, ((formatBits >>> i) & 1) !== 0)
-  for (let i = 8; i < 15; i += 1) setFunc(8, size - 15 + i, ((formatBits >>> i) & 1) !== 0)
+  const fmtBit = (i: number): boolean => ((formatBits >>> i) & 1) !== 0
+  // Copy 1 (top-left): horizontal (8, 0..5, 7, 8) = MSB bits 14..7; vertical (0..5, 7, 8) = LSB bits 0..6
+  for (let i = 0; i <= 5; i += 1) setFunc(8, i, fmtBit(14 - i))
+  setFunc(8, 7, fmtBit(8))
+  setFunc(8, 8, fmtBit(7))
+  setFunc(7, 8, fmtBit(6))
+  for (let i = 9; i < 15; i += 1) setFunc(14 - i, 8, fmtBit(14 - i))
+  // Copy 2 (bottom-left vertical bits 14..8; top-right horizontal bits 7..0)
+  for (let i = 0; i < 7; i += 1) setFunc(size - 1 - i, 8, fmtBit(14 - i))
+  for (let i = 0; i < 8; i += 1) setFunc(8, size - 8 + i, fmtBit(7 - i))
   setFunc(size - 8, 8, true)
 
   return modules

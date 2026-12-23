@@ -339,7 +339,7 @@ export async function runPairMode(options: RunPairModeOptions = {}): Promise<num
     } else {
       const qrTarget =
         offer.pairUri.length <= 340 ? offer.pairUri : offer.webConnectUrl
-      const qrArt = renderQrUnicodeHalfBlocks(qrTarget, 1)
+      const qrArt = renderQrUnicodeHalfBlocks(qrTarget, 2)
       writeOut(`\nPsionic Code Mobile Pairing (${offer.hostName})\n\n`)
       writeOut(`${qrArt}\n\n`)
       writeOut(`  Verify code:  ${offer.confirmationCode}\n`)
