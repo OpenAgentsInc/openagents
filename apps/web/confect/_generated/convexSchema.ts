@@ -52,6 +52,7 @@ import providerAccounts from "./tables/providerAccounts";
 import publicProjects from "./tables/publicProjects";
 import referralStats from "./tables/referralStats";
 import revokedSessions from "./tables/revokedSessions";
+import sharedSessionSnapshots from "./tables/sharedSessionSnapshots";
 import streamDeltas from "./tables/streamDeltas";
 import syncOperations from "./tables/syncOperations";
 import teamInvitations from "./tables/teamInvitations";
@@ -114,6 +115,7 @@ export default $defineSchema({
   publicProjects: $Table.tableDefinition(publicProjects),
   referralStats: $Table.tableDefinition(referralStats),
   revokedSessions: $Table.tableDefinition(revokedSessions),
+  sharedSessionSnapshots: $Table.tableDefinition(sharedSessionSnapshots),
   streamDeltas: $Table.tableDefinition(streamDeltas),
   syncOperations: $Table.tableDefinition(syncOperations),
   teamInvitations: $Table.tableDefinition(teamInvitations),

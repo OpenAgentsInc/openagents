@@ -25,6 +25,10 @@ import {
   signDevSeedNip98Event
 } from "../../../packages/shared/src/dev-seed-fixture.ts"
 import {
+  encryptSharedSessionSnapshot,
+  SHARED_SESSION_ENCRYPTION_ALGO
+} from "../../../packages/shared/src/session-shares.ts"
+import {
   findFreePort,
   killProcessByPid,
   launchHeadlessChrome
@@ -877,6 +881,93 @@ const main = async () => {
     })
     await record("15e-explorer-actor-dave", "Transaction Explorer — Actor Dave")
 
+    // Seed an encrypted fragment-key session share (#15050) and verify live WebCrypto decrypt
+    const seededShareSnapshot = {
+      version: 1,
+      schemaVersion: "ATIF-v2.0",
+      title: "Fix epoch token prefix boundary check",
+      project: "harbor-auth",
+      gitBranch: "main",
+      modelNames: ["pq4a"],
+      stepCount: 2,
+      turnCount: 1,
+      toolCallCount: 1,
+      promptTokens: 640,
+      completionTokens: 280,
+      costUsdMicros: 0,
+      startedAt: "2026-12-23T02:10:00.000Z",
+      endedAt: "2026-12-23T02:10:08.000Z",
+      steps: [
+        {
+          stepId: 1,
+          source: "user",
+          message: "Guard `parseEpochPrefix` when the hex prefix is malformed or zero.",
+          toolBlocks: []
+        },
+        {
+          stepId: 2,
+          source: "agent",
+          modelName: "pq4a",
+          reasoning: "Check prefix length and positive integer range before returning the epoch.",
+          message:
+            "Updated `src/tokens.ts` to require a two-character hex prefix and clamp non-positive epochs to `1`:\n\n```ts\nif (!prefix || prefix.length !== 2) return 1\n```",
+          toolBlocks: [
+            {
+              callId: "call_edit_1",
+              toolName: "Edit",
+              summaryLabel: "src/tokens.ts",
+              argumentsJson: JSON.stringify(
+                { file_path: "src/tokens.ts", old_string: "const parsed = Number.parseInt(prefix ?? '', 16)", new_string: "if (!prefix || prefix.length !== 2) return 1" },
+                null,
+                2
+              ),
+              outputText: "Updated src/tokens.ts",
+              isError: false,
+              diff: {
+                filePath: "src/tokens.ts",
+                patch: [
+                  "--- a/src/tokens.ts",
+                  "+++ b/src/tokens.ts",
+                  "@@ -1,3 +1,4 @@",
+                  "-  const parsed = Number.parseInt(prefix ?? '', 16)",
+                  "-  return Number.isFinite(parsed) ? parsed : 1",
+                  "+  if (!prefix || prefix.length !== 2) return 1",
+                  "+  const parsed = Number.parseInt(prefix, 16)",
+                  "+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 1"
+                ].join("\n"),
+                additions: 3,
+                deletions: 2
+              }
+            }
+          ]
+        }
+      ],
+      canonicalAtifJsonl: '{"type":"meta","meta":{"schema_version":"ATIF-v2.0","document_type":"trajectories"}}\n'
+    }
+    const encryptedShare = await encryptSharedSessionSnapshot(seededShareSnapshot)
+    const createShareRes = await fetch(`${server.origin}/api/v1/shares`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        visibility: "e2ee",
+        encryptionAlg: SHARED_SESSION_ENCRYPTION_ALGO,
+        ivBase64Url: encryptedShare.ivBase64Url,
+        ciphertext: encryptedShare.ciphertextBase64Url,
+        byteLength: encryptedShare.byteLength,
+        ttlSeconds: 3600
+      })
+    })
+    if (!createShareRes.ok) {
+      throw new Error(`POST /api/v1/shares failed (${createShareRes.status})`)
+    }
+    const createdShare = await createShareRes.json()
+    const sharePermalinkPath = `/s/${createdShare.shareId}#${encryptedShare.fragmentKey}`
+    await driver.navigate(sharePermalinkPath, {
+      waitSelector: '[data-testid="shared-session-ready"]',
+      settleMs: 650
+    })
+    await record("15f-shared-session", "Shared Session — Fragment-Key E2EE")
+
     // 7. Phone-width pass (390px via CDP device emulation, never --window-size) of chat
     await driver.setViewport({ width: 390, height: 844, mobile: true, deviceScaleFactor: 2 })
     await driver.navigate(`/chat/${DEV_SEED_LONG_THREAD_ID}`, {
@@ -896,6 +987,12 @@ const main = async () => {
       settleMs: 650
     })
     await record("16c-explorer-mobile-390", "Transaction Explorer (390px mobile)", "390x844")
+
+    await driver.navigate(sharePermalinkPath, {
+      waitSelector: '[data-testid="shared-session-ready"]',
+      settleMs: 650
+    })
+    await record("16d-shared-session-mobile-390", "Shared Session (390px mobile)", "390x844")
 
     const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(1)
     const runMeta = {

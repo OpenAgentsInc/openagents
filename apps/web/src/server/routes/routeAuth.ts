@@ -1027,6 +1027,35 @@ export const EXPLORER_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.val
 )
 
 /**
+ * Registered static authorization policy for secret-scrubbed fragment-key `AES-256-GCM`
+ * read-only session permalinks (`src/server/routes/shareRoutes.ts`, `#15050`).
+ */
+export const SHARE_ROUTE_AUTH_SPECS = {
+  createShare: {
+    method: "POST",
+    path: "/api/v1/shares",
+    authScope: "public",
+    summary: "Upload a secret-scrubbed AES-256-GCM encrypted session snapshot and mint an unlisted permalink + revocation token"
+  },
+  getShare: {
+    method: "GET",
+    path: "/api/v1/shares/:shareId",
+    authScope: "public",
+    summary: "Fetch encrypted ciphertext or public snapshot for an active shared session permalink (404 when revoked or expired)"
+  },
+  revokeShare: {
+    method: "DELETE",
+    path: "/api/v1/shares/:shareId",
+    authScope: "public",
+    summary: "Immediately revoke a shared session permalink via owner revocation HMAC token or owner account authentication"
+  }
+} as const satisfies Record<string, DeclaredRouteSpec>
+
+export const SHARE_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.values(
+  SHARE_ROUTE_AUTH_SPECS
+)
+
+/**
  * Registered modular route policy groups enforced across `src/server/routes/*.ts`.
  */
 export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
@@ -1061,6 +1090,7 @@ export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
   "runtimeRoutes",
   "secretRoutes",
   "sessionControlRoutes",
+  "shareRoutes",
   "statusRoutes",
   "stripeCreditsRoutes",
   "syncPromoteRoutes",

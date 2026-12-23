@@ -1,5 +1,5 @@
 {
-  "routeCount": 337,
+  "routeCount": 340,
   "tags": [
     {
       "name": "Auth",
@@ -67,7 +67,7 @@
     },
     {
       "name": "Traces",
-      "count": 14
+      "count": 17
     },
     {
       "name": "Voice",
@@ -2454,6 +2454,30 @@
       "tag": "Platform",
       "summary": "OpenAI Responses API bridged directly to OpenAgents' live 4-plane inference gateway (buffered + SSE)",
       "source": "apps/web/src/server/routes/inferenceRoutes.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/shares",
+      "authScope": "public",
+      "tag": "Traces",
+      "summary": "Upload a secret-scrubbed AES-256-GCM encrypted session snapshot and mint an unlisted permalink + revocation token",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/v1/shares/{shareId}",
+      "authScope": "public",
+      "tag": "Traces",
+      "summary": "Immediately revoke a shared session permalink via owner revocation HMAC token or owner account authentication",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/shares/{shareId}",
+      "authScope": "public",
+      "tag": "Traces",
+      "summary": "Fetch encrypted ciphertext or public snapshot for an active shared session permalink (404 when revoked or expired)",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
     },
     {
       "method": "POST",

@@ -893,7 +893,21 @@ export const Handlers = Runtime.handlers(Commands, {
         ),
         whoami: routeHandler(["whoami"], async (p) =>
           (await import("./modes/authCli.ts")).runWhoamiCli({ json: p.json })
-        )
+        ),
+        share: routeHandler(["share"], async (p) => {
+          if (typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__) {
+            return (await import("./modes/shareMode.ts")).runShareCli({
+              selector: p.shareSelector,
+              revoke: p.shareRevoke,
+              ttl: p.shareTtl,
+              publicShare: p.sharePublic,
+              allowRedacted: p.shareAllowRedacted,
+              cwd: p.cwd,
+              json: p.json
+            })
+          }
+          return 2
+        })
       }
     : ({} as {
         readonly provider: DeadSubTree<"list" | "presets" | "add" | "remove" | "test">
@@ -913,6 +927,7 @@ export const Handlers = Runtime.handlers(Commands, {
         readonly login: DeadLoader
         readonly logout: DeadLoader
         readonly whoami: DeadLoader
+        readonly share: DeadLoader
       })),
   ...(typeof __PSIONIC_FEATURE_WALLET__ !== "undefined" && __PSIONIC_FEATURE_WALLET__
     ? {

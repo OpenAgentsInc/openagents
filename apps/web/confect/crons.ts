@@ -66,4 +66,12 @@ export default CronJobs.make()
       refs.internal.conversations.autoSettleInactiveInternal,
       {},
     ),
+  )
+  .add(
+    CronJob.make(
+      "cleanup expired shared session snapshots",
+      Cron.parseUnsafe("50 4 * * *"),
+      refs.internal.shares.cleanupExpiredSharesInternal,
+      {},
+    ),
   );

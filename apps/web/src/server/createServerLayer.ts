@@ -116,6 +116,7 @@ import { RemoteRuntimeRoutes } from "./routes/remoteRuntimeRoutes.ts"
 import { RuntimeRoutes } from "./routes/runtimeRoutes.ts"
 import { SecretRoutes } from "./routes/secretRoutes.ts"
 import { SessionControlRoutes } from "./routes/sessionControlRoutes.ts"
+import { ShareRoutes } from "./routes/shareRoutes.ts"
 import { TeamsRoutes } from "./routes/teamsRoutes.ts"
 import { ThreadHygieneRoutes } from "./routes/threadHygieneRoutes.ts"
 import { TraceRoutes } from "./routes/traceRoutes.ts"
@@ -138,6 +139,7 @@ import { SyncTokenService } from "./SyncTokenService.ts"
 import { TeamEmailService } from "./TeamEmailService.ts"
 import { TeamProjectStore } from "./TeamProjectStore.ts"
 import { DevSeedFixtureLayer } from "./devSeedFixtureHelpers.ts"
+import { SharedSessionStore } from "./SharedSessionStore.ts"
 import { TraceArchiveStore } from "./TraceArchiveStore.ts"
 import { UrlReaderService } from "./UrlReaderService.ts"
 import { WorkOSService } from "./WorkOSContract.ts"
@@ -212,6 +214,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     GitHubConnectionStoreLive,
     ExplorerLedgerServiceLive,
     ExplorerRelayIngestorLive,
+    SharedSessionStore.layerFromEnv,
     CreditLedgerServiceLive,
     AuthRateLimitStore.layerFromEnv,
     GitHubWebhookStateStore.layerFromEnv,
@@ -654,6 +657,63 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
       yield* router.add("GET", "/", renderAuthedSsrRequest)
       yield* router.add("GET", "/chat", renderAuthedSsrRequest)
       yield* router.add("GET", "/chat/:id", renderAuthedSsrRequest)
+
+      const sharedSessionStore = yield* SharedSessionStore
+      const escapeHtmlAttr = (raw: string): string =>
+        raw
+          .replaceAll("&", "&amp;")
+          .replaceAll("<", "&lt;")
+          .replaceAll(">", "&gt;")
+          .replaceAll('"', "&quot;")
+          .replaceAll("'", "&#39;")
+
+      yield* router.add("GET", "/s/:shareId", (request) =>
+        Effect.gen(function* () {
+          const params = yield* HttpRouter.params
+          const shareId = (params["shareId"] ?? "").trim()
+          const meta = yield* sharedSessionStore
+            .getShareMeta(shareId)
+            .pipe(Effect.orElseSucceed(() => null))
+
+          const rendered = yield* renderHome.pipe(
+            Effect.provide(Router.static({ routes: AppRoute, url: request.url })),
+            Effect.provideContext(baseServices)
+          )
+          const rawHtml = document(rendered)
+
+          if (!meta) {
+            const notFoundHead = `<meta name="robots" content="noindex, nofollow"/><title>Not found — OpenAgents</title>`
+            const notFoundHtml = rawHtml.includes("</head>")
+              ? rawHtml.replace("</head>", `${notFoundHead}</head>`)
+              : rawHtml
+            return HttpServerResponse.text(notFoundHtml, {
+              status: 404,
+              contentType: "text/html; charset=utf-8",
+              headers: {
+                "cache-control": "no-store",
+                "x-robots-tag": "noindex, nofollow"
+              }
+            })
+          }
+
+          const metaTags =
+            meta.visibility === "public" && meta.publicMeta
+              ? `<meta name="robots" content="noindex, nofollow"/><meta property="og:title" content="${escapeHtmlAttr(meta.publicMeta.title)}"/><meta property="og:description" content="${escapeHtmlAttr(`${meta.publicMeta.turnCount} ${meta.publicMeta.turnCount === 1 ? "turn" : "turns"} — OpenAgents`)}"/><title>${escapeHtmlAttr(meta.publicMeta.title)} — OpenAgents</title>`
+              : `<meta name="robots" content="noindex, nofollow"/><title>Shared session — OpenAgents</title>`
+          const enrichedHtml = rawHtml.includes("</head>")
+            ? rawHtml.replace("</head>", `${metaTags}</head>`)
+            : rawHtml
+
+          return HttpServerResponse.text(enrichedHtml, {
+            status: 200,
+            contentType: "text/html; charset=utf-8",
+            headers: {
+              "cache-control": "no-store",
+              "x-robots-tag": "noindex, nofollow"
+            }
+          })
+        })
+      )
     })
   ).pipe(Layer.provide([SessionStream.layerSsr, WorkspaceQueriesServer, SessionCommandsNoop]))
 
@@ -671,6 +731,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     GithubAuthRoutes,
     ConversationSyncRoutes,
     SessionControlRoutes,
+    ShareRoutes,
     TeamsRoutes,
     ProjectsRoutes,
     PublicProjectRoutes,

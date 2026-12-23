@@ -69,6 +69,7 @@ export const LOCAL_PSIONIC_DEFINE_ARGS: readonly string[] = [
 export const FORBIDDEN_MODULE_PATTERNS: readonly string[] = [
   "src/auth/openagentsAuth.ts",
   "src/modes/authCli.ts",
+  "src/modes/shareMode.ts",
   "src/modes/updateCli.ts",
   "src/remote/",
   "src/proxy/",
@@ -106,6 +107,7 @@ export const FORBIDDEN_BUNDLE_STRINGS: readonly string[] = [
   // OpenAgents Cloud / Auth / Updater
   "api.openagents.com",
   "openagents.com/api",
+  "openagents.com/s/",
   "staging.openagents.com",
   "releases.openagents.com",
   "api.workos.com",
@@ -158,6 +160,7 @@ export const FORBIDDEN_BUNDLE_STRINGS: readonly string[] = [
 
 const FORBIDDEN_HELP_TOKENS: readonly string[] = [
   "login",
+  "share",
   "--cloud",
   "update",
   "self-hosted-runner",

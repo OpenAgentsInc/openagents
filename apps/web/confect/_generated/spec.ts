@@ -21,6 +21,7 @@ import memory from "../memory.spec";
 import mesh from "../mesh.spec";
 import providerAccounts from "../providerAccounts.spec";
 import publicProjects from "../publicProjects.spec";
+import shares from "../shares.spec";
 import snapshots from "../snapshots.spec";
 import sync from "../sync.spec";
 import teams from "../teams.spec";
@@ -51,6 +52,7 @@ const spec: Spec.Spec<{
   readonly mesh: GroupSpec.NamedAt<typeof mesh, "mesh">;
   readonly providerAccounts: GroupSpec.NamedAt<typeof providerAccounts, "providerAccounts">;
   readonly publicProjects: GroupSpec.NamedAt<typeof publicProjects, "publicProjects">;
+  readonly shares: GroupSpec.NamedAt<typeof shares, "shares">;
   readonly snapshots: GroupSpec.NamedAt<typeof snapshots, "snapshots">;
   readonly sync: GroupSpec.NamedAt<typeof sync, "sync">;
   readonly teams: GroupSpec.NamedAt<typeof teams, "teams">;
@@ -80,6 +82,7 @@ const spec: Spec.Spec<{
   ["mesh"]: mesh,
   ["providerAccounts"]: providerAccounts,
   ["publicProjects"]: publicProjects,
+  ["shares"]: shares,
   ["snapshots"]: snapshots,
   ["sync"]: sync,
   ["teams"]: teams,

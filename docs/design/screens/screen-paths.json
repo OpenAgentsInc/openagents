@@ -10,7 +10,8 @@
     "mesh",
     "status",
     "public-projects",
-    "explorer"
+    "explorer",
+    "shared-session"
   ],
   "rules": [
     { "pattern": "apps/web/src/client/pages/HomePage.ts", "screens": ["home"] },
@@ -52,6 +53,7 @@
     { "pattern": "apps/web/src/styles/public-projects.css", "screens": ["public-projects"] },
     { "pattern": "apps/web/src/client/pages/ExplorerPage.ts", "screens": ["explorer"] },
     { "pattern": "packages/ui/src/explorer/**", "screens": ["explorer"] },
-    { "pattern": "apps/web/src/styles/explorer.css", "screens": ["explorer"] }
+    { "pattern": "apps/web/src/styles/explorer.css", "screens": ["explorer"] },
+    { "pattern": "apps/web/src/client/pages/SharedSessionPage.ts", "screens": ["shared-session"] }
   ]
 }

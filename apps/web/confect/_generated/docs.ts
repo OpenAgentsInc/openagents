@@ -52,6 +52,7 @@ export type ProviderAccountsDoc = Document.Document<typeof schemaDefinition, "pr
 export type PublicProjectsDoc = Document.Document<typeof schemaDefinition, "publicProjects">;
 export type ReferralStatsDoc = Document.Document<typeof schemaDefinition, "referralStats">;
 export type RevokedSessionsDoc = Document.Document<typeof schemaDefinition, "revokedSessions">;
+export type SharedSessionSnapshotsDoc = Document.Document<typeof schemaDefinition, "sharedSessionSnapshots">;
 export type StreamDeltasDoc = Document.Document<typeof schemaDefinition, "streamDeltas">;
 export type SyncOperationsDoc = Document.Document<typeof schemaDefinition, "syncOperations">;
 export type TeamInvitationsDoc = Document.Document<typeof schemaDefinition, "teamInvitations">;
@@ -114,6 +115,7 @@ export interface Docs {
   publicProjects: PublicProjectsDoc;
   referralStats: ReferralStatsDoc;
   revokedSessions: RevokedSessionsDoc;
+  sharedSessionSnapshots: SharedSessionSnapshotsDoc;
   streamDeltas: StreamDeltasDoc;
   syncOperations: SyncOperationsDoc;
   teamInvitations: TeamInvitationsDoc;

@@ -50,6 +50,7 @@ export const AppRoute = Route.union({
   ChatIndex: Route.make("/chat"),
   Conversation: Route.make("/chat/:id", { params: { id: Schema.String } }),
   LegacyConversation: Route.make("/c/:id", { params: { id: Schema.String } }),
+  SharedSession: Route.make("/s/:shareId", { params: { shareId: Schema.String } }),
   Inbox: Route.make("/inbox"),
   Teams: Route.make("/teams"),
   Environments: Route.make("/environments"),

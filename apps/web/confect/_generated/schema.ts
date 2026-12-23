@@ -51,6 +51,7 @@ import providerAccounts from "./tables/providerAccounts";
 import publicProjects from "./tables/publicProjects";
 import referralStats from "./tables/referralStats";
 import revokedSessions from "./tables/revokedSessions";
+import sharedSessionSnapshots from "./tables/sharedSessionSnapshots";
 import streamDeltas from "./tables/streamDeltas";
 import syncOperations from "./tables/syncOperations";
 import teamInvitations from "./tables/teamInvitations";
@@ -113,6 +114,7 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   readonly publicProjects: typeof publicProjects;
   readonly referralStats: typeof referralStats;
   readonly revokedSessions: typeof revokedSessions;
+  readonly sharedSessionSnapshots: typeof sharedSessionSnapshots;
   readonly streamDeltas: typeof streamDeltas;
   readonly syncOperations: typeof syncOperations;
   readonly teamInvitations: typeof teamInvitations;
@@ -174,6 +176,7 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   publicProjects,
   referralStats,
   revokedSessions,
+  sharedSessionSnapshots,
   streamDeltas,
   syncOperations,
   teamInvitations,

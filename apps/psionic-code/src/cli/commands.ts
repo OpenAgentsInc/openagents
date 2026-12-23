@@ -565,7 +565,8 @@ const SUBCOMMAND_RELEVANT_INHERITED_FLAGS: Readonly<Record<string, ReadonlyArray
         "cloud conversations": ["json"],
         "cloud use": ["json", "cwd"],
         "cloud unbind": ["json", "cwd"],
-        "cloud api": ["json"]
+        "cloud api": ["json"],
+        share: ["cwd", "json"]
       }
     : {}),
   ...(typeof __PSIONIC_FEATURE_WALLET__ !== "undefined" && __PSIONIC_FEATURE_WALLET__
@@ -877,6 +878,24 @@ export const Commands = Spec.make(PSIONIC_CODE_BIN, {
             examples: [
               { command: `${PSIONIC_CODE_BIN} whoami`, description: "Display active account and USD credit balance" },
               { command: `${PSIONIC_CODE_BIN} whoami --json`, description: "Emit machine-readable account status JSON" }
+            ]
+          }),
+          Spec.make("share", {
+            description: "Publish or revoke an encrypted read-only session link",
+            params: {
+              selector: Argument.String("id").pipe(
+                Argument.withDescription("Saved session ID, index, latest, or ATIF file path"),
+                Argument.optional
+              ),
+              revoke: CliFlag.trimmedOpt("revoke", "Revoke a previously published share ID or URL"),
+              ttl: CliFlag.trimmedOpt("ttl", "Optional expiration duration (e.g. 30m, 24h, 7d, 30d)"),
+              publicShare: CliFlag.boolDef("public", "Allow server-readable OpenGraph preview metadata"),
+              allowRedacted: CliFlag.boolDef("allow-redacted", "Upload after scrubbing detected secrets")
+            },
+            examples: [
+              { command: `${PSIONIC_CODE_BIN} share`, description: "Publish an encrypted permalink for the latest session" },
+              { command: `${PSIONIC_CODE_BIN} share --ttl 7d --allow-redacted`, description: "Scrub secrets and expire link after 7 days" },
+              { command: `${PSIONIC_CODE_BIN} share --revoke shr_0123456789abcdef`, description: "Revoke a shared session link immediately" }
             ]
           })
         ]

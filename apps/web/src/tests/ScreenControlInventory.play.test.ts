@@ -9,6 +9,7 @@ import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import { CANONICAL_SOVEREIGN_AGENTS, projectForPublicExplorer } from "@openagentsinc/shared/explorer.ts"
 import { App } from "../client/App.ts"
 import { ExplorerOverviewPage } from "../client/pages/ExplorerPage.ts"
+import { SharedSessionPage } from "../client/pages/SharedSessionPage.ts"
 import { writeWorkspaceContextHint } from "../client/services/LocalCache.ts"
 import { AppMessage } from "../client/slices/AppTypes.ts"
 import {
@@ -52,7 +53,8 @@ describe("ScreenControlInventory: every control on screen is in docs/design/scre
       "login",
       "mesh",
       "public-projects",
-      "explorer"
+      "explorer",
+      "shared-session"
     ]
     for (const name of names) {
       const inv = loadScreenInventory(name)
@@ -232,6 +234,68 @@ describe("ScreenControlInventory: every control on screen is in docs/design/scre
         })
     }).pipe(Effect.provide(makeScreenTestLayer({ url: "/explorer", signedIn: false })))
   })
+
+  it.effect("matches inventory on screen: shared-session (/s/:shareId)", () =>
+    verifyMountedScreenInventory({
+      screen: "shared-session",
+      inventories: ["shared-session"],
+      mount: () =>
+        Effect.gen(function* () {
+          const root = yield* TestHost.mount(SharedSessionPage, {
+            shareId: "shr_0123456789abcdef01234567",
+            initialVisibility: "e2ee",
+            initialSnapshot: {
+              version: 1,
+              schemaVersion: "ATIF-v2.0",
+              title: "Fix epoch token prefix boundary check",
+              project: "harbor-auth",
+              gitBranch: "main",
+              modelNames: ["pq4a"],
+              stepCount: 2,
+              turnCount: 1,
+              toolCallCount: 1,
+              promptTokens: 120,
+              completionTokens: 80,
+              costUsdMicros: 15_000,
+              steps: [
+                {
+                  stepId: 1,
+                  source: "user",
+                  message: "Inspect src/tokens.ts",
+                  toolBlocks: []
+                },
+                {
+                  stepId: 2,
+                  source: "agent",
+                  modelName: "pq4a",
+                  reasoning: "Check prefix bounds.",
+                  message: "```ts\nexport const ok = true\n```",
+                  toolBlocks: [
+                    {
+                      callId: "call_1",
+                      toolName: "Edit",
+                      summaryLabel: "src/tokens.ts",
+                      argumentsJson: '{"file_path":"src/tokens.ts"}',
+                      outputText: "Updated",
+                      isError: false,
+                      diff: {
+                        filePath: "src/tokens.ts",
+                        patch: "--- a/src/tokens.ts\n+++ b/src/tokens.ts\n@@ -1 +1 @@\n-old\n+new",
+                        additions: 1,
+                        deletions: 1
+                      }
+                    }
+                  ]
+                }
+              ],
+              canonicalAtifJsonl: '{"type":"meta","meta":{"schema_version":"ATIF-v2.0","document_type":"trajectories"}}\n'
+            }
+          })
+          yield* TestHost.settle
+          return root
+        })
+    }).pipe(Effect.provide(makeScreenTestLayer({ url: "/s/shr_0123456789abcdef01234567", signedIn: false })))
+  )
 
   it.effect("matches inventory on screen: mesh (logged out)", () =>
     verifyMountedScreenInventory({

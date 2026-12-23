@@ -20,6 +20,7 @@ import {
   PublicProjectsDirectoryPage,
   PublicTeamPage
 } from "../../pages/PublicProjectsPage.ts"
+import { SharedSessionPage } from "../../pages/SharedSessionPage.ts"
 import { StatusPage } from "../../pages/StatusPage.ts"
 import { SwarmShowcasePage } from "../../pages/SwarmShowcasePage.ts"
 
@@ -190,6 +191,17 @@ export const renderPublicRouteIfMatched = <Msg>(
             teamSlug: "openagents",
             projectSlug: route.params.projectSlug
           }
+        })
+      )
+
+    case "SharedSession":
+      return ThemeProvider(h, {
+        theme: "dark",
+        className: "fixed inset-0 h-dvh w-full overflow-y-auto overscroll-none bg-surface"
+      }).children(
+        SharedSessionPage(h, {
+          key: `shared-session-${route.params.shareId}`,
+          props: { shareId: route.params.shareId }
         })
       )
 

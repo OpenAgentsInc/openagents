@@ -63,7 +63,8 @@ const GATED_CLOUD_HASHES = new Set([
   "f25297859cf0a70af5c053a5464a5fa647a35ceee1d91397331903846d79ffc1",
   "5c4c1964340aca5b65393bbe9d3249cdd71be26665b3320ad694f034f2743283",
   "1e19bab29bc6432a45375515ae332f5fc9540db0100ac0b05c3ccb42923c189d",
-  "56681010b753e1abe52c449d0aab291b28f1808a3a91b6baeaa726883baad4b0"
+  "56681010b753e1abe52c449d0aab291b28f1808a3a91b6baeaa726883baad4b0",
+  "c3bc45ac352fe43ff8f0a1cc26d6cc29f71f536dc417906f8513ea44ed4bb161"
 ])
 const GATED_UPDATER_HASH = "2937013f2181810606b2a799b05bda2849f3e369a20982a4138f0e0a55984ce4"
 
@@ -191,6 +192,7 @@ export type CliMode =
   | "logout"
   | "whoami"
   | "cloud"
+  | "share"
   | "wallet"
   | "earn"
   | "export"
@@ -295,6 +297,11 @@ export interface ParsedCliArgs {
   readonly exportRedact?: boolean | undefined
   readonly exportForce?: boolean | undefined
   readonly exportUpgrade?: string | undefined
+  readonly shareSelector?: string | undefined
+  readonly shareRevoke?: string | undefined
+  readonly shareTtl?: string | undefined
+  readonly sharePublic?: boolean | undefined
+  readonly shareAllowRedacted?: boolean | undefined
   readonly themeName?: PreferenceThemeName | undefined
   readonly tuiScreenMode?: PreferenceTuiScreenMode | undefined
   readonly goal?: string | undefined
@@ -571,6 +578,17 @@ export function resolveCapturedInvocation(
       }
     }
     if (sub === "login" || sub === "logout" || sub === "whoami") return { ...base, mode: sub }
+    if (sub === "share") {
+      return {
+        ...base,
+        mode: "share",
+        shareSelector: opt(input["selector"] as Option.Option<string>),
+        shareRevoke: opt(input["revoke"] as Option.Option<string>),
+        shareTtl: opt(input["ttl"] as Option.Option<string>),
+        sharePublic: Boolean(input["publicShare"]) || undefined,
+        shareAllowRedacted: Boolean(input["allowRedacted"]) || undefined
+      }
+    }
   }
   if (
     typeof __PSIONIC_FEATURE_WALLET__ !== "undefined" &&
