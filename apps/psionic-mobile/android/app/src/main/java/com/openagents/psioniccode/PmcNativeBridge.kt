@@ -1,0 +1,67 @@
+package com.openagents.psioniccode
+
+/**
+ * JNI bindings to `#authority` Coax C11 (`runtime/local/mobile/psionic-mobile-core.coax` ->
+ * `libpsionic_mobile_core.so`). Strings cross JNI as exact UTF-8 byte slices so null bytes,
+ * ASCII controls, and 3/4-byte UTF-8 Bidi sequences match Coax byte-for-byte.
+ */
+object PmcNativeBridge {
+    init {
+        System.loadLibrary("psionic_mobile_core")
+    }
+
+    private external fun nativeSchemaId(): ByteArray
+    private external fun nativeAdmitRpc(methodUtf8: ByteArray): Boolean
+    private external fun nativeAdmitSchemePath(hostUtf8: ByteArray, relPathUtf8: ByteArray): Boolean
+    private external fun nativeAdmitDevOrigin(isDebug: Boolean, originUtf8: ByteArray): Boolean
+    private external fun nativePingAck(seq: Long): Long
+    private external fun nativeLabelIsClean(labelUtf8: ByteArray): Boolean
+    private external fun nativeAdmitCandidateUrl(urlUtf8: ByteArray): Boolean
+    private external fun nativeShouldReplaceWinner(
+        hasCurrent: Boolean,
+        curRttMs: Long,
+        candAuthed: Boolean,
+        candServerMatch: Boolean,
+        candRttMs: Long
+    ): Boolean
+    private external fun nativeCanInlineApprove(isTruncated: Boolean, hasApprovalId: Boolean): Boolean
+
+    fun schemaId(): String = nativeSchemaId().toString(Charsets.UTF_8)
+
+    fun admitRpc(method: String): Boolean =
+        nativeAdmitRpc(method.toByteArray(Charsets.UTF_8))
+
+    fun admitSchemePath(host: String, relPath: String): Boolean =
+        nativeAdmitSchemePath(
+            host.toByteArray(Charsets.UTF_8),
+            relPath.toByteArray(Charsets.UTF_8)
+        )
+
+    fun admitDevOrigin(isDebug: Boolean, origin: String): Boolean =
+        nativeAdmitDevOrigin(isDebug, origin.toByteArray(Charsets.UTF_8))
+
+    fun pingAck(seq: Long): Long = nativePingAck(seq)
+
+    fun labelIsClean(label: String): Boolean =
+        nativeLabelIsClean(label.toByteArray(Charsets.UTF_8))
+
+    fun admitCandidateUrl(url: String): Boolean =
+        nativeAdmitCandidateUrl(url.toByteArray(Charsets.UTF_8))
+
+    fun shouldReplaceWinner(
+        hasCurrent: Boolean,
+        curRttMs: Long,
+        candAuthed: Boolean,
+        candServerMatch: Boolean,
+        candRttMs: Long
+    ): Boolean = nativeShouldReplaceWinner(
+        hasCurrent = hasCurrent,
+        curRttMs = curRttMs,
+        candAuthed = candAuthed,
+        candServerMatch = candServerMatch,
+        candRttMs = candRttMs
+    )
+
+    fun canInlineApprove(isTruncated: Boolean, hasApprovalId: Boolean): Boolean =
+        nativeCanInlineApprove(isTruncated, hasApprovalId)
+}

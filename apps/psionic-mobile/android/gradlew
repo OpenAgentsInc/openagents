@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Zero-binary-jar Gradle 8.11.1 wrapper for Psionic Code Mobile (Android).
+set -euo pipefail
+
+APP_HOME="$(cd "$(dirname "$0")" && pwd -P)"
+
+# Ensure JDK 17 or 21 is selected for AGP 8.x / Kotlin 2.x compatibility
+# (overriding unsupported bleeding-edge JDK 25+ if inherited from shell env).
+if [ -n "${PSIONIC_JAVA_HOME:-}" ]; then
+  export JAVA_HOME="${PSIONIC_JAVA_HOME}"
+else
+  NEED_JDK_FALLBACK=0
+  if [ -z "${JAVA_HOME:-}" ] || [ ! -x "${JAVA_HOME}/bin/java" ]; then
+    NEED_JDK_FALLBACK=1
+  else
+    JAVA_VER_LINE="$("${JAVA_HOME}/bin/java" -version 2>&1 | head -n 1 || true)"
+    case "${JAVA_VER_LINE}" in
+      *'"17.'*|*'"21.'*|*' 17.'*|*' 21.'*) ;;
+      *) NEED_JDK_FALLBACK=1 ;;
+    esac
+  fi
+  if [ "${NEED_JDK_FALLBACK}" = "1" ]; then
+    if [ -d "/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home" ]; then
+      export JAVA_HOME="/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home"
+    elif [ -d "/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home" ]; then
+      export JAVA_HOME="/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home"
+    elif command -v /usr/libexec/java_home >/dev/null 2>&1; then
+      RESOLVED_JDK="$(/usr/libexec/java_home -v 21 2>/dev/null || /usr/libexec/java_home -v 17 2>/dev/null || true)"
+      if [ -n "${RESOLVED_JDK}" ]; then
+        export JAVA_HOME="${RESOLVED_JDK}"
+      fi
+    fi
+  fi
+fi
+
+if [ -z "${ANDROID_HOME:-}" ] && [ -d "${HOME}/Library/Android/sdk" ]; then
+  export ANDROID_HOME="${HOME}/Library/Android/sdk"
+fi
+if [ -n "${ANDROID_HOME:-}" ] && [ -z "${ANDROID_SDK_ROOT:-}" ]; then
+  export ANDROID_SDK_ROOT="${ANDROID_HOME}"
+fi
+
+GRADLE_VER="8.11.1"
+GRADLE_USER_DIR="${GRADLE_USER_HOME:-${HOME}/.gradle}"
+DIST_ROOT="${GRADLE_USER_DIR}/psionic-wrapper/gradle-${GRADLE_VER}"
+GRADLE_EXEC="${DIST_ROOT}/gradle-${GRADLE_VER}/bin/gradle"
+
+if [ ! -x "${GRADLE_EXEC}" ]; then
+  mkdir -p "${DIST_ROOT}"
+  TMP_ZIP="${DIST_ROOT}/gradle-${GRADLE_VER}-bin.zip.tmp.$$"
+  TMP_SHA="${DIST_ROOT}/gradle-${GRADLE_VER}-bin.zip.sha256.$$"
+  DIST_URL="https://services.gradle.org/distributions/gradle-${GRADLE_VER}-bin.zip"
+  echo "==> Downloading Gradle ${GRADLE_VER} distribution..." >&2
+  curl -fsSL --retry 3 --max-time 180 "${DIST_URL}.sha256" -o "${TMP_SHA}"
+  curl -fsSL --retry 3 --max-time 300 "${DIST_URL}" -o "${TMP_ZIP}"
+  EXPECTED_SHA="$(tr -d '[:space:]' < "${TMP_SHA}")"
+  if command -v shasum >/dev/null 2>&1; then
+    ACTUAL_SHA="$(shasum -a 256 "${TMP_ZIP}" | awk '{print $1}')"
+  else
+    ACTUAL_SHA="$(sha256sum "${TMP_ZIP}" | awk '{print $1}')"
+  fi
+  rm -f "${TMP_SHA}"
+  if [ "${EXPECTED_SHA}" != "${ACTUAL_SHA}" ]; then
+    rm -f "${TMP_ZIP}"
+    echo "ERROR: Gradle ${GRADLE_VER} SHA-256 mismatch (${ACTUAL_SHA} != ${EXPECTED_SHA})" >&2
+    exit 1
+  fi
+  unzip -q -o "${TMP_ZIP}" -d "${DIST_ROOT}"
+  rm -f "${TMP_ZIP}"
+fi
+
+exec "${GRADLE_EXEC}" -p "${APP_HOME}" "$@"

@@ -55,11 +55,16 @@ pmc_admit_rpc :: (method: string) -> bool #export_c #effects(reads, traps) {
 }
 
 pmc_admit_scheme_path :: (host: string, rel_path: string) -> bool #export_c #effects(reads, traps) {
-  return host == "app" && pmc_path_safe(rel_path) && !pmc_has_forbidden_ext(rel_path);
+  return (host == "app" || host == "appassets.psionic.openagents.com")
+    && pmc_path_safe(rel_path)
+    && !pmc_has_forbidden_ext(rel_path);
 }
 
 pmc_admit_dev_origin :: (is_debug: bool, origin: string) -> bool #export_c #effects(reads, traps) {
-  return is_debug && (origin == "http://127.0.0.1:5184" || origin == "http://localhost:5184");
+  return is_debug
+    && (origin == "http://127.0.0.1:5184"
+      || origin == "http://localhost:5184"
+      || origin == "http://10.0.2.2:5184");
 }
 
 pmc_ping_ack :: (seq: int) -> int #export_c #effects(traps) {
@@ -204,10 +209,15 @@ pmc_can_inline_approve :: (is_truncated: bool, has_approval_id: bool) -> bool #e
 
   #assert pmc_admit_scheme_path("app", "index.html");
   #assert pmc_admit_scheme_path("app", "assets/PsionicMono-Variable.woff2");
+  #assert pmc_admit_scheme_path("appassets.psionic.openagents.com", "index.html");
+  #assert pmc_admit_scheme_path("appassets.psionic.openagents.com", "assets/PsionicSans-Variable.woff2");
   #assert !pmc_admit_scheme_path("evil", "index.html");
+  #assert !pmc_admit_scheme_path("evil.psionic.openagents.com", "index.html");
   #assert !pmc_admit_scheme_path("", "index.html");
   #assert !pmc_admit_scheme_path("app", "../index.html");
+  #assert !pmc_admit_scheme_path("appassets.psionic.openagents.com", "../index.html");
   #assert !pmc_admit_scheme_path("app", "assets/mod.wasm");
+  #assert !pmc_admit_scheme_path("appassets.psionic.openagents.com", "assets/mod.wasm");
   #assert !pmc_admit_scheme_path("app", "assets/mod.dylib");
   #assert !pmc_admit_scheme_path("app", "assets/mod.so");
 }
@@ -215,8 +225,10 @@ pmc_can_inline_approve :: (is_truncated: bool, has_approval_id: bool) -> bool #e
 #test "pmc_admit_dev_origin and pmc_ping_ack enforce bounds" {
   #assert pmc_admit_dev_origin(true, "http://127.0.0.1:5184");
   #assert pmc_admit_dev_origin(true, "http://localhost:5184");
+  #assert pmc_admit_dev_origin(true, "http://10.0.2.2:5184");
   #assert !pmc_admit_dev_origin(false, "http://127.0.0.1:5184");
   #assert !pmc_admit_dev_origin(false, "http://localhost:5184");
+  #assert !pmc_admit_dev_origin(false, "http://10.0.2.2:5184");
   #assert !pmc_admit_dev_origin(true, "http://127.0.0.1:5173");
   #assert !pmc_admit_dev_origin(true, "https://evil.example:5184");
   #assert !pmc_admit_dev_origin(true, "");

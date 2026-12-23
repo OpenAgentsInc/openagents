@@ -1,0 +1,338 @@
+package com.openagents.psioniccode
+
+import android.annotation.SuppressLint
+import android.content.Intent
+import android.graphics.Color
+import android.net.Uri
+import android.os.Bundle
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.webkit.ScriptHandler
+import androidx.webkit.WebViewAssetLoader
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import java.io.ByteArrayInputStream
+import java.net.URI
+
+/**
+ * Fullscreen Darklit `#000000` Android host serving `assets/WebUI/` over HTTPS
+ * `https://appassets.psionic.openagents.com/` via `WebViewAssetLoader` (zero `file://` origins),
+ * gated on every asset load by `#authority` Coax `PmcNativeBridge.admitSchemePath`.
+ */
+class MainActivity : AppCompatActivity() {
+    private lateinit var webView: WebView
+    private lateinit var bridgeHost: MobileBridgeHost
+    private lateinit var serverLink: ServerLinkManager
+    private var docStartScriptHandler: ScriptHandler? = null
+
+    @SuppressLint("SetJavaScriptEnabled", "RequiresFeature")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(Color.BLACK),
+            navigationBarStyle = SystemBarStyle.dark(Color.BLACK)
+        )
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
+
+        val vault = KeystoreHostVault.getInstance(applicationContext)
+        if (shouldClearVaultOnBoot(intent)) {
+            vault.clearAll()
+        }
+
+        val (entryUrl, deliveryMode) = resolveEntryUrl(intent)
+        val initialPairUri = extractPairUri(intent)
+
+        serverLink = ServerLinkManager(vault = vault, context = applicationContext)
+        bridgeHost = MobileBridgeHost(
+            serverLink = serverLink,
+            appVersion = BuildConfig.VERSION_NAME,
+            buildNumber = BuildConfig.VERSION_CODE.toString(),
+            initialDelivery = deliveryMode,
+            initialPairUri = initialPairUri
+        )
+
+        val assetLoader = WebViewAssetLoader.Builder()
+            .setDomain(APP_ASSETS_DOMAIN)
+            .setHttpAllowed(false)
+            .addPathHandler("/") { rawPath -> serveGuardedWebAsset(rawPath) }
+            .build()
+
+        WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
+        val wv = WebView(this).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            setBackgroundColor(Color.BLACK)
+            overScrollMode = View.OVER_SCROLL_NEVER
+            isVerticalScrollBarEnabled = false
+            isHorizontalScrollBarEnabled = false
+
+            settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                allowFileAccess = false
+                allowContentAccess = false
+                mediaPlaybackRequiresUserGesture = false
+                cacheMode = WebSettings.LOAD_NO_CACHE
+                setSupportZoom(false)
+                builtInZoomControls = false
+                displayZoomControls = false
+            }
+
+            webViewClient = object : WebViewClient() {
+                override fun shouldInterceptRequest(
+                    view: WebView,
+                    request: WebResourceRequest
+                ): WebResourceResponse? = assetLoader.shouldInterceptRequest(request.url)
+
+                override fun shouldOverrideUrlLoading(
+                    view: WebView,
+                    request: WebResourceRequest
+                ): Boolean {
+                    val url = request.url ?: return false
+                    val scheme = (url.scheme ?: "").lowercase()
+                    if (scheme == "psioniccode" || scheme == "openagents") {
+                        bridgeHost.forwardIncomingDeepLink(url.toString())
+                        return true
+                    }
+                    val host = (url.host ?: "").lowercase()
+                    if (scheme == "https" && host == APP_ASSETS_DOMAIN) {
+                        return false
+                    }
+                    if (BuildConfig.DEBUG) {
+                        val origin = if (url.port > 0) "$scheme://$host:${url.port}" else "$scheme://$host"
+                        if (PmcNativeBridge.admitDevOrigin(true, origin)) {
+                            return false
+                        }
+                    }
+                    return true
+                }
+            }
+
+            addJavascriptInterface(bridgeHost, MobileBridgeHost.CHANNEL_NAME)
+        }
+
+        installInitSnapshotScript(wv)
+        bridgeHost.attach(this, wv)
+        webView = wv
+
+        val rootContainer = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            addView(wv)
+        }
+        setContentView(rootContainer)
+
+        ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { view, insets ->
+            val sysBars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            val bottomInset = maxOf(sysBars.bottom, ime.bottom)
+            if (view.paddingLeft != sysBars.left ||
+                view.paddingTop != sysBars.top ||
+                view.paddingRight != sysBars.right ||
+                view.paddingBottom != bottomInset
+            ) {
+                view.setPadding(sysBars.left, sysBars.top, sysBars.right, bottomInset)
+            }
+            WindowInsetsCompat.CONSUMED
+        }
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (webView.canGoBack()) {
+                    webView.goBack()
+                } else {
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                }
+            }
+        })
+
+        wv.loadUrl(entryUrl)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractPairUri(intent)?.let { uri ->
+            bridgeHost.forwardIncomingDeepLink(uri)
+            installInitSnapshotScript(webView)
+        }
+    }
+
+    override fun onDestroy() {
+        docStartScriptHandler?.remove()
+        docStartScriptHandler = null
+        if (::bridgeHost.isInitialized) {
+            bridgeHost.detach()
+        }
+        if (::serverLink.isInitialized) {
+            serverLink.shutdown()
+        }
+        if (::webView.isInitialized) {
+            webView.removeJavascriptInterface(MobileBridgeHost.CHANNEL_NAME)
+            webView.destroy()
+        }
+        super.onDestroy()
+    }
+
+    @SuppressLint("RequiresFeature")
+    private fun installInitSnapshotScript(wv: WebView) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+        docStartScriptHandler?.remove()
+        val snapJson = bridgeHost.makeInitSnapshot().toString()
+        val allowedOrigins = mutableSetOf("https://$APP_ASSETS_DOMAIN")
+        if (BuildConfig.DEBUG) {
+            allowedOrigins.add("http://127.0.0.1:5184")
+            allowedOrigins.add("http://localhost:5184")
+            allowedOrigins.add("http://10.0.2.2:5184")
+        }
+        docStartScriptHandler = WebViewCompat.addDocumentStartJavaScript(
+            wv,
+            "window.__PSIONIC_MOBILE_INIT__ = $snapJson;",
+            allowedOrigins
+        )
+    }
+
+    private fun serveGuardedWebAsset(rawPath: String): WebResourceResponse {
+        var relPath = rawPath.trimStart('/')
+        if (relPath.isEmpty()) {
+            relPath = "index.html"
+        }
+        if (!PmcNativeBridge.admitSchemePath(APP_ASSETS_DOMAIN, relPath)) {
+            return errorResponse(403, "Forbidden", "Forbidden")
+        }
+
+        val resolvedAssetPath = if (assetExists("WebUI/$relPath")) {
+            "WebUI/$relPath"
+        } else if (!relPath.substringAfterLast('/').contains('.')) {
+            "WebUI/index.html"
+        } else {
+            return errorResponse(404, "Not Found", "Not Found")
+        }
+
+        return try {
+            val stream = assets.open(resolvedAssetPath)
+            val ext = resolvedAssetPath.substringAfterLast('.', "").lowercase()
+            val mime = mimeTypeForExt(ext)
+            val charset = if (isTextMime(mime)) "UTF-8" else null
+            WebResourceResponse(
+                mime,
+                charset,
+                200,
+                "OK",
+                mapOf(
+                    "Cache-Control" to "no-cache",
+                    "Access-Control-Allow-Origin" to "https://$APP_ASSETS_DOMAIN"
+                ),
+                stream
+            )
+        } catch (_: Exception) {
+            errorResponse(404, "Not Found", "Not Found")
+        }
+    }
+
+    private fun assetExists(assetPath: String): Boolean =
+        try {
+            assets.open(assetPath).use { true }
+        } catch (_: Exception) {
+            false
+        }
+
+    private fun errorResponse(status: Int, reason: String, body: String): WebResourceResponse =
+        WebResourceResponse(
+            "text/plain",
+            "UTF-8",
+            status,
+            reason,
+            mapOf("Cache-Control" to "no-cache"),
+            ByteArrayInputStream(body.toByteArray(Charsets.UTF_8))
+        )
+
+    private fun resolveEntryUrl(intent: Intent?): Pair<String, String> {
+        if (BuildConfig.DEBUG) {
+            val rawDev = intent?.getStringExtra(EXTRA_DEV_HMR_URL)
+                ?: System.getenv(EXTRA_DEV_HMR_URL)
+            if (!rawDev.isNullOrBlank()) {
+                val parsed = runCatching { URI(rawDev.trim()) }.getOrNull()
+                val scheme = parsed?.scheme
+                val host = parsed?.host
+                if (!scheme.isNullOrEmpty() && !host.isNullOrEmpty()) {
+                    val origin = if (parsed.port > 0) "$scheme://$host:${parsed.port}" else "$scheme://$host"
+                    if (PmcNativeBridge.admitDevOrigin(true, origin)) {
+                        return rawDev.trim() to "hmr"
+                    }
+                }
+            }
+        }
+        return "https://$APP_ASSETS_DOMAIN/index.html" to "embedded"
+    }
+
+    private fun extractPairUri(intent: Intent?): String? {
+        if (intent == null) return null
+        val extra = intent.getStringExtra(EXTRA_INITIAL_PAIR_URI)?.trim()
+        if (!extra.isNullOrEmpty()) return extra
+        if (Intent.ACTION_VIEW == intent.action) {
+            val data: Uri? = intent.data
+            val str = data?.toString()?.trim()
+            if (!str.isNullOrEmpty()) return str
+        }
+        return null
+    }
+
+    private fun shouldClearVaultOnBoot(intent: Intent?): Boolean {
+        if (intent == null) return false
+        return intent.getStringExtra(EXTRA_CLEAR_KEYCHAIN_ON_BOOT) == "1" ||
+            intent.getBooleanExtra(EXTRA_CLEAR_KEYCHAIN_ON_BOOT, false)
+    }
+
+    companion object {
+        const val APP_ASSETS_DOMAIN = "appassets.psionic.openagents.com"
+        const val EXTRA_INITIAL_PAIR_URI = "PSIONIC_INITIAL_PAIR_URI"
+        const val EXTRA_CLEAR_KEYCHAIN_ON_BOOT = "PSIONIC_CLEAR_KEYCHAIN_ON_BOOT"
+        const val EXTRA_DEV_HMR_URL = "PSIONIC_DEV_HMR_URL"
+
+        private fun isTextMime(mime: String): Boolean =
+            mime.startsWith("text/") ||
+                mime == "application/javascript" ||
+                mime == "application/json" ||
+                mime == "image/svg+xml"
+
+        private fun mimeTypeForExt(ext: String): String = when (ext) {
+            "html", "htm" -> "text/html"
+            "js", "mjs" -> "application/javascript"
+            "css" -> "text/css"
+            "json" -> "application/json"
+            "woff2" -> "font/woff2"
+            "svg" -> "image/svg+xml"
+            "png" -> "image/png"
+            "webp" -> "image/webp"
+            else -> "application/octet-stream"
+        }
+    }
+}

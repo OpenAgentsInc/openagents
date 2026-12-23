@@ -1,0 +1,358 @@
+package com.openagents.psioniccode
+
+import android.os.Handler
+import android.os.Looper
+import android.view.HapticFeedbackConstants
+import android.webkit.JavascriptInterface
+import android.webkit.WebView
+import androidx.fragment.app.FragmentActivity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+import java.lang.ref.WeakReference
+import java.util.UUID
+
+/**
+ * Symmetric JSON-RPC `@JavascriptInterface` bridge (`oa.psionic.mobile.v1`) between
+ * `@openagentsinc/ui` in Android `WebView`, `#authority` Coax C11 JNI (`PmcNativeBridge`),
+ * `KeystoreHostVault`, `ServerLinkManager`, and `QrScannerSheet`.
+ */
+class MobileBridgeHost(
+    val serverLink: ServerLinkManager,
+    private val appVersion: String = "0.6.0",
+    private val buildNumber: String = "2",
+    initialDelivery: String = "embedded",
+    initialPairUri: String? = null,
+    private val customJsEvaluator: ((String) -> Unit)? = null
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
+
+    @Volatile
+    var deliveryMode: String = initialDelivery
+
+    @Volatile
+    var markedInteractive: Boolean = false
+        private set
+
+    @Volatile
+    var pendingPairUri: String? = initialPairUri?.trim()?.takeIf { it.isNotEmpty() }
+
+    private var webViewRef: WeakReference<WebView>? = null
+    private var activityRef: WeakReference<FragmentActivity>? = null
+
+    init {
+        serverLink.onSseFrame = { frame ->
+            emitWindowEvent("__psionicMobileSseFrame", frame)
+        }
+        serverLink.onNetworkChange = { info ->
+            emitWindowEvent("__psionicMobileNetworkChanged", info)
+        }
+    }
+
+    fun attach(activity: FragmentActivity, webView: WebView) {
+        this.activityRef = WeakReference(activity)
+        this.webViewRef = WeakReference(webView)
+    }
+
+    fun detach() {
+        this.activityRef = null
+        this.webViewRef = null
+    }
+
+    fun forwardIncomingDeepLink(urlString: String) {
+        val trimmed = urlString.trim()
+        if (trimmed.isEmpty()) return
+        pendingPairUri = trimmed
+        emitWindowEvent("__psionicMobileOpenPairUri", JSONObject().put("uri", trimmed))
+    }
+
+    fun makeInitSnapshot(
+        delivery: String = deliveryMode,
+        overridePendingPairUri: String? = pendingPairUri
+    ): JSONObject {
+        val snap = JSONObject()
+            .put("schema", PmcNativeBridge.schemaId())
+            .put("os", "android")
+            .put("appVersion", appVersion)
+            .put("buildNumber", buildNumber)
+            .put("delivery", delivery)
+            .put("initialSeq", 1)
+        val effectivePending = overridePendingPairUri?.trim()?.takeIf { it.isNotEmpty() }
+        if (effectivePending != null) {
+            snap.put("pendingPairUri", effectivePending)
+        }
+        return snap
+    }
+
+    @JavascriptInterface
+    fun getInitSnapshotJson(): String = makeInitSnapshot().toString()
+
+    @JavascriptInterface
+    fun postMessage(rawMessage: String) {
+        val envelope = try {
+            JSONObject(rawMessage)
+        } catch (_: Exception) {
+            return
+        }
+        val callId = envelope.optString("id", "")
+        val method = envelope.optString("method", "")
+        if (callId.isEmpty() || method.isEmpty()) return
+
+        if (!PmcNativeBridge.admitRpc(method)) {
+            sendReply(id = callId, ok = false, result = null, error = "Forbidden RPC method: $method")
+            return
+        }
+
+        val params = envelope.optJSONObject("params") ?: JSONObject()
+
+        when (method) {
+            "boot.getInitSnapshot" -> {
+                val snap = makeInitSnapshot()
+                pendingPairUri = null
+                sendReply(id = callId, ok = true, result = snap, error = null)
+            }
+
+            "boot.markInteractive" -> {
+                markedInteractive = true
+                sendReply(id = callId, ok = true, result = JSONObject().put("ok", true), error = null)
+            }
+
+            "core.ping" -> {
+                val rawSeq = params.optLong("seq", 0L)
+                val nextSeq = PmcNativeBridge.pingAck(rawSeq)
+                if (nextSeq < 0L) {
+                    sendReply(id = callId, ok = false, result = null, error = "Coax sequence out of bounds")
+                } else {
+                    sendReply(
+                        id = callId,
+                        ok = true,
+                        result = JSONObject().put("seq", nextSeq).put("source", "coax-c11"),
+                        error = null
+                    )
+                }
+            }
+
+            "device.haptic" -> {
+                val styleStr = params.optString("style", "light")
+                val constant = when (styleStr) {
+                    "heavy" -> HapticFeedbackConstants.LONG_PRESS
+                    "medium" -> HapticFeedbackConstants.KEYBOARD_TAP
+                    else -> HapticFeedbackConstants.CLOCK_TICK
+                }
+                if (customJsEvaluator == null) {
+                    mainHandler.post {
+                        webViewRef?.get()?.performHapticFeedback(constant)
+                    }
+                }
+                sendReply(id = callId, ok = true, result = JSONObject().put("ok", true), error = null)
+            }
+
+            "hosts.list" -> {
+                sendReply(
+                    id = callId,
+                    ok = true,
+                    result = JSONObject().put("hosts", serverLink.listHostSummaries()),
+                    error = null
+                )
+            }
+
+            "hosts.previewPair" -> {
+                val rawInput = params.optString("rawInput", "")
+                launchBridgeTask(callId) {
+                    val preview = serverLink.previewPairInput(rawInput)
+                    JSONObject().put("preview", preview)
+                }
+            }
+
+            "hosts.redeemPair" -> {
+                val rawInput = params.optString("rawInput", "")
+                val deviceName = params.optString("deviceName", "").takeIf { it.isNotEmpty() }
+                launchBridgeTask(callId) {
+                    val host = serverLink.redeemPair(rawInput = rawInput, deviceName = deviceName)
+                    JSONObject().put("host", host)
+                }
+            }
+
+            "hosts.remove" -> {
+                val hostId = params.optString("hostId", "")
+                serverLink.removeHost(hostId)
+                sendReply(
+                    id = callId,
+                    ok = true,
+                    result = JSONObject()
+                        .put("ok", true)
+                        .put("hosts", serverLink.listHostSummaries()),
+                    error = null
+                )
+            }
+
+            "hosts.race" -> {
+                val hostId = params.optString("hostId", "").takeIf { it.isNotEmpty() }
+                launchBridgeTask(callId) {
+                    val hosts = serverLink.raceHosts(targetHostId = hostId)
+                    JSONObject().put("hosts", hosts)
+                }
+            }
+
+            "hosts.diagnose" -> {
+                val hostId = params.optString("hostId", "")
+                launchBridgeTask(callId) {
+                    val report = serverLink.diagnoseHost(hostId = hostId)
+                    JSONObject().put("doctor", report)
+                }
+            }
+
+            "pair.scanQr" -> {
+                val act = activityRef?.get()
+                if (act == null || act.isFinishing || act.isDestroyed) {
+                    sendReply(id = callId, ok = false, result = null, error = "Scanner presenter unavailable")
+                    return
+                }
+                mainHandler.post {
+                    val sheet = QrScannerSheet().apply {
+                        onResult = { res ->
+                            res.fold(
+                                onSuccess = { uri ->
+                                    sendReply(
+                                        id = callId,
+                                        ok = true,
+                                        result = JSONObject().put("qrUri", uri),
+                                        error = null
+                                    )
+                                },
+                                onFailure = { err ->
+                                    sendReply(
+                                        id = callId,
+                                        ok = false,
+                                        result = null,
+                                        error = err.message ?: "Scan cancelled"
+                                    )
+                                }
+                            )
+                        }
+                    }
+                    sheet.show(act.supportFragmentManager, "psionic_qr_scanner")
+                }
+            }
+
+            "transport.request" -> {
+                val hostId = params.optString("hostId", "")
+                val httpMethod = params.optString("method", "GET")
+                val path = params.optString("path", "/api/health")
+                val query = jsonObjectToStringMap(params.optJSONObject("query"))
+                val reqBody = if (params.has("body") && !params.isNull("body")) {
+                    params.optString("body")
+                } else {
+                    null
+                }
+                val timeoutMs = if (params.has("timeoutMs") && !params.isNull("timeoutMs")) {
+                    params.optInt("timeoutMs", 15_000)
+                } else {
+                    null
+                }
+                launchBridgeTask(callId) {
+                    val (status, body) = serverLink.performAuthenticatedRequest(
+                        hostId = hostId,
+                        method = httpMethod,
+                        path = path,
+                        query = query,
+                        body = reqBody,
+                        timeoutMs = timeoutMs
+                    )
+                    JSONObject().put("status", status).put("body", body)
+                }
+            }
+
+            "transport.openSse" -> {
+                val streamId = params.optString("streamId", "").ifEmpty { UUID.randomUUID().toString() }
+                val hostId = params.optString("hostId", "")
+                val path = params.optString("path", "/api/event")
+                val query = jsonObjectToStringMap(params.optJSONObject("query"))
+                launchBridgeTask(callId) {
+                    serverLink.openSseStream(
+                        streamId = streamId,
+                        hostId = hostId,
+                        path = path,
+                        query = query
+                    )
+                    JSONObject().put("streamId", streamId)
+                }
+            }
+
+            "transport.closeSse" -> {
+                val streamId = params.optString("streamId", "")
+                serverLink.closeSseStream(streamId)
+                sendReply(id = callId, ok = true, result = JSONObject().put("ok", true), error = null)
+            }
+
+            else -> {
+                sendReply(id = callId, ok = false, result = null, error = "Unhandled RPC method: $method")
+            }
+        }
+    }
+
+    private fun launchBridgeTask(callId: String, block: suspend () -> JSONObject) {
+        val workScope = if (customJsEvaluator != null) {
+            CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        } else {
+            scope
+        }
+        workScope.launch {
+            try {
+                val res = block()
+                sendReply(id = callId, ok = true, result = res, error = null)
+            } catch (e: Exception) {
+                sendReply(
+                    id = callId,
+                    ok = false,
+                    result = null,
+                    error = e.message ?: "Native bridge operation failed"
+                )
+            }
+        }
+    }
+
+    private fun jsonObjectToStringMap(obj: JSONObject?): Map<String, String>? {
+        if (obj == null || obj.length() == 0) return null
+        val out = LinkedHashMap<String, String>(obj.length())
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            if (!obj.isNull(k)) {
+                out[k] = obj.optString(k, "")
+            }
+        }
+        return out
+    }
+
+    private fun emitWindowEvent(fnName: String, payload: JSONObject) {
+        evaluateJs("window.$fnName && window.$fnName($payload);")
+    }
+
+    private fun sendReply(id: String, ok: Boolean, result: JSONObject?, error: String?) {
+        val payload = JSONObject()
+            .put("id", id)
+            .put("ok", ok)
+        if (result != null) payload.put("result", result)
+        if (error != null) payload.put("error", error)
+        evaluateJs("window.__psionicMobileRecv && window.__psionicMobileRecv($payload);")
+    }
+
+    private fun evaluateJs(script: String) {
+        val evaluator = customJsEvaluator
+        if (evaluator != null) {
+            evaluator(script)
+            return
+        }
+        mainHandler.post {
+            webViewRef?.get()?.evaluateJavascript(script, null)
+        }
+    }
+
+    companion object {
+        const val CHANNEL_NAME = "psionicMobileAndroid"
+    }
+}

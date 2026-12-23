@@ -1,0 +1,15 @@
+.gradle/
+.cxx/
+build/
+app/build/
+app/.cxx/
+app/src/main/cpp/Generated/
+app/src/main/assets/WebUI/
+local.properties
+*.iml
+.idea/
+captures/
+*.apk
+*.aab
+*.keystore
+*.jks

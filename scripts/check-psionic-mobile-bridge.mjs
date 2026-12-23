@@ -1,8 +1,12 @@
 #!/usr/bin/env node
 /**
- * Verifies 1:1 literal RPC parity between `protocols/proto/mobile/mobile-bridge-rpc-v1.json`,
- * `packages/shared/src/mobile-bridge.ts`, `apps/psionic-mobile/src/bridge.ts`,
- * `#authority` `runtime/local/mobile/psionic-mobile-core.coax`, and `MobileBridgeHost.swift`.
+ * Verifies 1:1 literal RPC parity across all 6 mobile bridge targets:
+ * - `protocols/proto/mobile/mobile-bridge-rpc-v1.json`
+ * - `packages/shared/src/mobile-bridge.ts`
+ * - `apps/psionic-mobile/src/bridge.ts`
+ * - `#authority` `runtime/local/mobile/psionic-mobile-core.coax`
+ * - `apps/psionic-mobile/ios/Sources/MobileBridgeHost.swift`
+ * - `apps/psionic-mobile/android/app/src/main/java/com/openagents/psioniccode/MobileBridgeHost.kt`
  */
 import fs from "node:fs"
 import path from "node:path"
@@ -25,6 +29,13 @@ const swiftHost = fs.readFileSync(
   path.join(repoRoot, "apps/psionic-mobile/ios/Sources/MobileBridgeHost.swift"),
   "utf8"
 )
+const kotlinHost = fs.readFileSync(
+  path.join(
+    repoRoot,
+    "apps/psionic-mobile/android/app/src/main/java/com/openagents/psioniccode/MobileBridgeHost.kt"
+  ),
+  "utf8"
+)
 
 const REQUIRED_RPCS = protoJson.contracts?.[0]?.methods ?? []
 if (!Array.isArray(REQUIRED_RPCS) || REQUIRED_RPCS.length === 0) {
@@ -38,6 +49,7 @@ for (const rpc of REQUIRED_RPCS) {
   if (!tsBridge.includes(`"${rpc}"`)) missing.push(`TS bridge missing "${rpc}"`)
   if (!coaxCore.includes(`"${rpc}"`)) missing.push(`Coax #authority core missing "${rpc}"`)
   if (!swiftHost.includes(`"${rpc}"`)) missing.push(`Swift MobileBridgeHost missing "${rpc}"`)
+  if (!kotlinHost.includes(`"${rpc}"`)) missing.push(`Kotlin MobileBridgeHost missing "${rpc}"`)
 }
 
 if (missing.length > 0) {
@@ -46,5 +58,5 @@ if (missing.length > 0) {
 }
 
 console.log(
-  `[check-psionic-mobile-bridge] OK — ${REQUIRED_RPCS.length} mobile bridge RPCs locked across proto, shared, TS, Coax #authority, and Swift.`
+  `[check-psionic-mobile-bridge] OK — ${REQUIRED_RPCS.length} mobile bridge RPCs locked across proto, shared, TS, Coax #authority, Swift, and Kotlin.`
 )

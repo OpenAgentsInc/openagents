@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$(dirname "$0")"
+android_dir="$(pwd -P)"
+app_dir="$(cd .. && pwd -P)"
+repo_dir="$(cd ../../.. && pwd -P)"
+coax_bin="${COAX:-$repo_dir/vendor/coax/coax/bin/coax}"
+
+if [ -z "${ANDROID_HOME:-}" ] && [ -d "${HOME}/Library/Android/sdk" ]; then
+  export ANDROID_HOME="${HOME}/Library/Android/sdk"
+fi
+if [ -n "${ANDROID_HOME:-}" ]; then
+  export ANDROID_SDK_ROOT="${ANDROID_HOME}"
+  escaped_sdk="${ANDROID_HOME//\\/\\\\}"
+  escaped_sdk="${escaped_sdk//:/\\:}"
+  echo "sdk.dir=${escaped_sdk}" > "$android_dir/local.properties"
+fi
+
+echo "==> [1/4] Generating #authority Coax C11 library (app/src/main/cpp/Generated/psionic_mobile_core.{c,h})..."
+mkdir -p "$android_dir/app/src/main/cpp/Generated"
+"$coax_bin" c "$repo_dir/runtime/local/mobile/psionic-mobile-core.coax" \
+  --release --library \
+  --header "$android_dir/app/src/main/cpp/Generated/psionic_mobile_core.h" \
+  > "$android_dir/app/src/main/cpp/Generated/psionic_mobile_core.c"
+
+echo "==> [2/4] Building @openagentsinc/psionic-mobile Darklit WebUI bundle..."
+pnpm --dir "$app_dir" build
+rm -rf "$android_dir/app/src/main/assets/WebUI"
+mkdir -p "$android_dir/app/src/main/assets"
+cp -R "$app_dir/dist" "$android_dir/app/src/main/assets/WebUI"
+
+echo "==> [3/4] Verifying 6-target mobile bridge RPC lockstep..."
+node "$repo_dir/scripts/check-psionic-mobile-bridge.mjs"
+
+echo "==> [4/4] Building app-debug.apk (arm64-v8a + x86_64 JNI .so) and running testDebugUnitTest..."
+chmod +x "$android_dir/gradlew"
+"$android_dir/gradlew" assembleDebug testDebugUnitTest --console=plain

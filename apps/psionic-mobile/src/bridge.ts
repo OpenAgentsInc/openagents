@@ -52,6 +52,10 @@ interface PsionicMobileWindow extends Window {
       }
     }
   }
+  psionicMobileAndroid?: {
+    readonly postMessage?: (rawJson: string) => void
+    readonly getInitSnapshotJson?: () => string
+  }
 }
 
 const pendingCalls = new Map<
@@ -251,28 +255,57 @@ export const subscribeIncomingPairUris = (listener: (uri: string) => void): (() 
   }
 }
 
+export const isNativeIosBridgeAvailable = (): boolean =>
+  typeof window !== "undefined" &&
+  typeof (window as PsionicMobileWindow).webkit?.messageHandlers?.psionicMobile?.postMessage ===
+    "function"
+
+export const isNativeAndroidBridgeAvailable = (): boolean =>
+  typeof window !== "undefined" &&
+  typeof (window as PsionicMobileWindow).psionicMobileAndroid?.postMessage === "function"
+
+export const isNativeMobileBridgeAvailable = (): boolean =>
+  isNativeIosBridgeAvailable() || isNativeAndroidBridgeAvailable()
+
+function readAndroidSyncInitSnapshot(): Partial<MobileInitSnapshot> | undefined {
+  if (typeof window === "undefined") return undefined
+  const getter = (window as PsionicMobileWindow).psionicMobileAndroid?.getInitSnapshotJson
+  if (typeof getter !== "function") return undefined
+  try {
+    const parsed = JSON.parse(getter()) as unknown
+    return typeof parsed === "object" && parsed !== null
+      ? (parsed as Partial<MobileInitSnapshot>)
+      : undefined
+  } catch {
+    return undefined
+  }
+}
+
 export const readMobileInitSnapshot = (): MobileInitSnapshot => {
   const raw =
     typeof window !== "undefined"
-      ? (window as PsionicMobileWindow).__PSIONIC_MOBILE_INIT__
+      ? ((window as PsionicMobileWindow).__PSIONIC_MOBILE_INIT__ ?? readAndroidSyncInitSnapshot())
       : undefined
-  const hasIosHandler =
-    typeof window !== "undefined" &&
-    typeof (window as PsionicMobileWindow).webkit?.messageHandlers?.psionicMobile?.postMessage ===
-      "function"
+  const hasIosHandler = isNativeIosBridgeAvailable()
+  const hasAndroidHandler = isNativeAndroidBridgeAvailable()
   const hashPair =
     typeof window !== "undefined" && window.location.hash.startsWith("#pair=")
       ? `${window.location.origin}/auth/connect/${window.location.hash.slice("#pair=".length)}`
       : undefined
   return {
     schema: PSIONIC_MOBILE_BRIDGE_SCHEMA_V1,
-    os: raw?.os === "ios" || hasIosHandler ? "ios" : raw?.os === "android" ? "android" : "web",
+    os:
+      raw?.os === "ios" || hasIosHandler
+        ? "ios"
+        : raw?.os === "android" || hasAndroidHandler
+          ? "android"
+          : "web",
     appVersion: typeof raw?.appVersion === "string" ? raw.appVersion : "0.6.0",
     buildNumber: typeof raw?.buildNumber === "string" ? raw.buildNumber : "2",
     delivery:
       raw?.delivery === "embedded" || raw?.delivery === "hmr"
         ? raw.delivery
-        : hasIosHandler
+        : hasIosHandler || hasAndroidHandler
           ? "embedded"
           : "browser",
     initialSeq: typeof raw?.initialSeq === "number" ? raw.initialSeq : 1,
@@ -282,11 +315,6 @@ export const readMobileInitSnapshot = (): MobileInitSnapshot => {
         : hashPair
   }
 }
-
-export const isNativeIosBridgeAvailable = (): boolean =>
-  typeof window !== "undefined" &&
-  typeof (window as PsionicMobileWindow).webkit?.messageHandlers?.psionicMobile?.postMessage ===
-    "function"
 
 const parseBridgeRpcResult = (raw: unknown): MobileBridgeRpcResult => {
   if (typeof raw !== "object" || raw === null) return {}
@@ -509,7 +537,7 @@ async function runBrowserBridgeFallback(
       }
     }
     case "pair.scanQr":
-      throw new Error("Camera QR scan requires native iOS app")
+      throw new Error("Camera QR scan requires native iOS or Android app")
     case "transport.request": {
       const rec = loadBrowserFallbackHosts().find((h) => h.hostId === params.hostId)
       if (!rec) throw new Error("Paired host not found")
@@ -625,12 +653,13 @@ export const invokeMobileBridgeRpc = (
   params: MobileBridgeRpcParams = {}
 ): Promise<MobileBridgeRpcResult> => {
   ensureReceiverInstalled()
-  if (!isNativeIosBridgeAvailable()) {
+  const useIos = isNativeIosBridgeAvailable()
+  const useAndroid = !useIos && isNativeAndroidBridgeAvailable()
+  if (!useIos && !useAndroid) {
     return runBrowserBridgeFallback(method, params)
   }
 
   const w = window as PsionicMobileWindow
-  const handler = w.webkit?.messageHandlers?.psionicMobile
   const id = `pmc-${++nextCallCounter}`
   const timeoutMs =
     method === "pair.scanQr"
@@ -651,7 +680,11 @@ export const invokeMobileBridgeRpc = (
       timer
     })
 
-    handler?.postMessage({ id, method, params })
+    if (useIos) {
+      w.webkit?.messageHandlers?.psionicMobile?.postMessage({ id, method, params })
+    } else {
+      w.psionicMobileAndroid?.postMessage?.(JSON.stringify({ id, method, params }))
+    }
   })
 }
 

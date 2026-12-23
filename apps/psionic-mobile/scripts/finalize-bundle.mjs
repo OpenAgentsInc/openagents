@@ -7,15 +7,15 @@ const outDir = path.join(root, "dist")
 
 // Strict OpenAgents API-only CSP: zero direct Google/Vertex/third-party font endpoints.
 const PSIONIC_MOBILE_CSP = [
-  "default-src 'self' psionic:",
-  "script-src 'self' psionic:",
-  "style-src 'self' psionic: 'unsafe-inline'",
-  "img-src 'self' psionic: data: blob: https: http:",
-  "media-src 'self' psionic: data: blob: https: http:",
-  "font-src 'self' psionic: data:",
-  "connect-src 'self' psionic: psionic://app https://openagents.com wss://openagents.com https://staging.openagents.com wss://staging.openagents.com",
+  "default-src 'self' psionic: https://appassets.psionic.openagents.com",
+  "script-src 'self' psionic: https://appassets.psionic.openagents.com",
+  "style-src 'self' psionic: https://appassets.psionic.openagents.com 'unsafe-inline'",
+  "img-src 'self' psionic: https://appassets.psionic.openagents.com data: blob: https: http:",
+  "media-src 'self' psionic: https://appassets.psionic.openagents.com data: blob: https: http:",
+  "font-src 'self' psionic: https://appassets.psionic.openagents.com data:",
+  "connect-src 'self' psionic: psionic://app https://appassets.psionic.openagents.com https://openagents.com wss://openagents.com https://staging.openagents.com wss://staging.openagents.com",
   "object-src 'none'",
-  "base-uri 'self' psionic:",
+  "base-uri 'self' psionic: https://appassets.psionic.openagents.com",
   "form-action 'self'"
 ].join("; ")
 
