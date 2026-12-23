@@ -12,6 +12,55 @@
 
 export type ProfileTriggerMode = "scarce_autograb" | "queue_only"
 export type CapacityResourceKind = "gce_instance" | "tpu_queued_resource"
+export type CapacityProvisioningModel = "FLEX_START" | "SPOT"
+
+export interface DurationWaterfallTier {
+  readonly id: string
+  readonly label: string
+  readonly maxRunSeconds: number
+  readonly provisioningModel: CapacityProvisioningModel
+  readonly requestValidForSeconds: number
+}
+
+export const MAX_FLEX_START_RUN_SECONDS = 604_800 // 7 days (168h) GCP DWS Flex-Start max
+
+export const TPU7X_DURATION_WATERFALL: ReadonlyArray<DurationWaterfallTier> = [
+  {
+    id: "168h",
+    label: "7d (168h) FLEX_START",
+    maxRunSeconds: 604_800,
+    provisioningModel: "FLEX_START",
+    requestValidForSeconds: 780
+  },
+  {
+    id: "72h",
+    label: "3d (72h) FLEX_START",
+    maxRunSeconds: 259_200,
+    provisioningModel: "FLEX_START",
+    requestValidForSeconds: 780
+  },
+  {
+    id: "24h",
+    label: "24h FLEX_START",
+    maxRunSeconds: 86_400,
+    provisioningModel: "FLEX_START",
+    requestValidForSeconds: 780
+  },
+  {
+    id: "6h",
+    label: "6h FLEX_START",
+    maxRunSeconds: 21_600,
+    provisioningModel: "FLEX_START",
+    requestValidForSeconds: 780
+  },
+  {
+    id: "spot",
+    label: "6h SPOT (last resort)",
+    maxRunSeconds: 21_600,
+    provisioningModel: "SPOT",
+    requestValidForSeconds: 0
+  }
+]
 
 export interface CapacityProfile {
   readonly id: string
@@ -37,6 +86,8 @@ export interface CapacityProfile {
   readonly rsiObjective: string
   readonly triggerMode: ProfileTriggerMode
   readonly holdOnExit?: boolean
+  readonly cooldownHours?: number
+  readonly durationWaterfall?: ReadonlyArray<DurationWaterfallTier>
 }
 
 export interface QueuedRsiJob {
@@ -59,7 +110,10 @@ const TPU7X_IMAGE =
   "projects/ubuntu-os-accelerator-images/global/images/family/ubuntu-accel-2404-amd64-tpu-tpu7x"
 
 export const CAPACITY_PROFILES: ReadonlyArray<CapacityProfile> = [
-  // ---- 1. GCE Ironwood TPU7x Profiles (Empirically Verified Valid Zones) ----
+  // ---- 1. GCE Ironwood TPU7x Profiles (Empirically Verified Quota Zones: us-central1-c / us-central1-b) ----
+  // NOTE: us-east5 is excluded for TPU7x because TPUS_PER_TPU_FAMILY=0 for TPU7X in us-east5.
+  // All Ironwood TPU7x profiles cascade longest-first (168h -> 72h -> 24h -> 6h -> SPOT),
+  // keep holdOnExit=true (zero shutdown on script exit), and set cooldownHours=0 so v7s stay busy.
   {
     id: "tpu7x-1t-sarah-surgery",
     displayName: "Ironwood TPU7x 1-chip (us-central1-c, 192 GiB HBM3E)",
@@ -70,15 +124,17 @@ export const CAPACITY_PROFILES: ReadonlyArray<CapacityProfile> = [
     bootDiskSizeGb: 250,
     bootDiskType: "hyperdisk-balanced",
     sourceImage: TPU7X_IMAGE,
-    maxRunSeconds: 21_600,
-    requestValidForSeconds: 840,
+    maxRunSeconds: 604_800,
+    requestValidForSeconds: 780,
     estHourlyUsd: 5.0,
-    estMaxCostUsd: 30.0,
+    estMaxCostUsd: 840.0,
     rsiLoopId: "D6",
     rsiObjective:
-      "Sarah-Soul & org-specific 40-layer Qwen4-35B-A3B Bounded-IPO Surgical LoRA (zero-Python PJRT, var_keep=0.85)",
+      "Zealots/Dragoons & Sarah-Soul continual Ironwood training (run-tpu7x-next.sh, zero-Python PJRT)",
     triggerMode: "scarce_autograb",
-    holdOnExit: true
+    holdOnExit: true,
+    cooldownHours: 0,
+    durationWaterfall: TPU7X_DURATION_WATERFALL
   },
   {
     id: "tpu7x-1t-uc1b-surgery",
@@ -90,15 +146,17 @@ export const CAPACITY_PROFILES: ReadonlyArray<CapacityProfile> = [
     bootDiskSizeGb: 250,
     bootDiskType: "hyperdisk-balanced",
     sourceImage: TPU7X_IMAGE,
-    maxRunSeconds: 21_600,
-    requestValidForSeconds: 840,
+    maxRunSeconds: 604_800,
+    requestValidForSeconds: 780,
     estHourlyUsd: 5.0,
-    estMaxCostUsd: 30.0,
+    estMaxCostUsd: 840.0,
     rsiLoopId: "D6",
     rsiObjective:
-      "Sarah-Soul & org-specific 40-layer Qwen4-35B-A3B Bounded-IPO Surgical LoRA (us-central1-b expansion)",
+      "Zealots/Dragoons & Sarah-Soul continual Ironwood training (us-central1-b 64-chip quota zone)",
     triggerMode: "scarce_autograb",
-    holdOnExit: true
+    holdOnExit: true,
+    cooldownHours: 0,
+    durationWaterfall: TPU7X_DURATION_WATERFALL
   },
   {
     id: "tpu7x-1t-ue1b-surgery",
@@ -110,35 +168,17 @@ export const CAPACITY_PROFILES: ReadonlyArray<CapacityProfile> = [
     bootDiskSizeGb: 250,
     bootDiskType: "hyperdisk-balanced",
     sourceImage: TPU7X_IMAGE,
-    maxRunSeconds: 21_600,
-    requestValidForSeconds: 840,
+    maxRunSeconds: 604_800,
+    requestValidForSeconds: 780,
     estHourlyUsd: 5.0,
-    estMaxCostUsd: 30.0,
+    estMaxCostUsd: 840.0,
     rsiLoopId: "D6",
     rsiObjective:
-      "Sarah-Soul & org-specific 40-layer Qwen4-35B-A3B Bounded-IPO Surgical LoRA (us-east1-b expansion)",
-    triggerMode: "scarce_autograb",
-    holdOnExit: true
-  },
-  {
-    id: "tpu7x-1t-ue5a-surgery",
-    displayName: "Ironwood TPU7x 1-chip (us-east5-a, 192 GiB HBM3E)",
-    zone: "us-east5-a",
-    resourceKind: "gce_instance",
-    machineType: "tpu7x-standard-1t",
-    acceleratorSummary: "1x Ironwood TPU7x (2 PJRT cores, 192 GiB HBM3E)",
-    bootDiskSizeGb: 250,
-    bootDiskType: "hyperdisk-balanced",
-    sourceImage: TPU7X_IMAGE,
-    maxRunSeconds: 21_600,
-    requestValidForSeconds: 840,
-    estHourlyUsd: 5.0,
-    estMaxCostUsd: 30.0,
-    rsiLoopId: "D6",
-    rsiObjective:
-      "Sarah-Soul & org-specific 40-layer Qwen4-35B-A3B Bounded-IPO Surgical LoRA (us-east5-a expansion)",
-    triggerMode: "scarce_autograb",
-    holdOnExit: true
+      "Zealots/Dragoons & Sarah-Soul Ironwood training (us-east1-b queue-only expansion)",
+    triggerMode: "queue_only",
+    holdOnExit: true,
+    cooldownHours: 0,
+    durationWaterfall: TPU7X_DURATION_WATERFALL
   },
   {
     id: "tpu7x-1t-ew2a-surgery",
@@ -150,15 +190,17 @@ export const CAPACITY_PROFILES: ReadonlyArray<CapacityProfile> = [
     bootDiskSizeGb: 250,
     bootDiskType: "hyperdisk-balanced",
     sourceImage: TPU7X_IMAGE,
-    maxRunSeconds: 21_600,
-    requestValidForSeconds: 840,
+    maxRunSeconds: 604_800,
+    requestValidForSeconds: 780,
     estHourlyUsd: 5.5,
-    estMaxCostUsd: 33.0,
+    estMaxCostUsd: 924.0,
     rsiLoopId: "D6",
     rsiObjective:
-      "Sarah-Soul & org-specific 40-layer Qwen4-35B-A3B Bounded-IPO Surgical LoRA (europe-west2-a expansion)",
-    triggerMode: "scarce_autograb",
-    holdOnExit: true
+      "Zealots/Dragoons & Sarah-Soul Ironwood training (europe-west2-a queue-only expansion)",
+    triggerMode: "queue_only",
+    holdOnExit: true,
+    cooldownHours: 0,
+    durationWaterfall: TPU7X_DURATION_WATERFALL
   },
   {
     id: "tpu7x-4t-sarah-batch",
@@ -170,35 +212,17 @@ export const CAPACITY_PROFILES: ReadonlyArray<CapacityProfile> = [
     bootDiskSizeGb: 250,
     bootDiskType: "hyperdisk-balanced",
     sourceImage: TPU7X_IMAGE,
-    maxRunSeconds: 21_600,
-    requestValidForSeconds: 840,
+    maxRunSeconds: 604_800,
+    requestValidForSeconds: 780,
     estHourlyUsd: 18.0,
-    estMaxCostUsd: 108.0,
+    estMaxCostUsd: 3024.0,
     rsiLoopId: "D6",
     rsiObjective:
-      "EP8 long-context (seq_len=1024) Sarah-Soul + Qwen4-35B-A3B multi-cartridge Behavioral Surgery benchmark & LoRA sweep",
+      "EP8 Zealots/Dragoons & Qwen4-35B-A3B multi-cartridge Ironwood training (us-central1-c)",
     triggerMode: "scarce_autograb",
-    holdOnExit: true
-  },
-  {
-    id: "tpu7x-4t-ue5a-batch",
-    displayName: "Ironwood TPU7x 4-chip (us-east5-a, 768 GiB HBM3E)",
-    zone: "us-east5-a",
-    resourceKind: "gce_instance",
-    machineType: "tpu7x-standard-4t",
-    acceleratorSummary: "4x Ironwood TPU7x (8 PJRT cores, 768 GiB HBM3E)",
-    bootDiskSizeGb: 250,
-    bootDiskType: "hyperdisk-balanced",
-    sourceImage: TPU7X_IMAGE,
-    maxRunSeconds: 21_600,
-    requestValidForSeconds: 840,
-    estHourlyUsd: 18.0,
-    estMaxCostUsd: 108.0,
-    rsiLoopId: "D6",
-    rsiObjective:
-      "EP8 long-context (seq_len=1024) Sarah-Soul + Qwen4-35B-A3B multi-cartridge Behavioral Surgery (us-east5-a)",
-    triggerMode: "scarce_autograb",
-    holdOnExit: true
+    holdOnExit: true,
+    cooldownHours: 0,
+    durationWaterfall: TPU7X_DURATION_WATERFALL
   },
   {
     id: "tpu7x-4t-dq4a-deepseek-surgery",
@@ -210,15 +234,17 @@ export const CAPACITY_PROFILES: ReadonlyArray<CapacityProfile> = [
     bootDiskSizeGb: 350,
     bootDiskType: "hyperdisk-balanced",
     sourceImage: TPU7X_IMAGE,
-    maxRunSeconds: 21_600,
-    requestValidForSeconds: 840,
+    maxRunSeconds: 604_800,
+    requestValidForSeconds: 780,
     estHourlyUsd: 18.0,
-    estMaxCostUsd: 108.0,
+    estMaxCostUsd: 3024.0,
     rsiLoopId: "D6-dq4a",
     rsiObjective:
       "DQ4A DeepSeek-V4.1-Flash-1214 (8108c1f4) L15..L42 MLA Bounded-IPO Surgical LoRA (frozen 256+1 MoE & 202.8 GB Engram, DSpark MTP >= 0.72)",
     triggerMode: "queue_only",
-    holdOnExit: true
+    holdOnExit: true,
+    cooldownHours: 0,
+    durationWaterfall: TPU7X_DURATION_WATERFALL
   },
   {
     id: "tpu-v6e8-dq4a-deepseek-flex",
@@ -501,8 +527,7 @@ export function resolvePreferredSurgeryProfiles(modelFamily: string): ReadonlyAr
   }
   return [
     "tpu7x-1t-sarah-surgery",
-    "tpu7x-1t-uc1b-surgery",
-    "tpu7x-1t-ue5a-surgery"
+    "tpu7x-1t-uc1b-surgery"
   ]
 }
 
@@ -514,14 +539,39 @@ export function isHoldOnExitProfile(profile: CapacityProfile): boolean {
   return profile.holdOnExit ?? profile.machineType.startsWith("tpu7x-")
 }
 
+export function estimateTierMaxCostUsd(
+  profile: CapacityProfile,
+  maxRunSeconds: number
+): number {
+  return Number(((maxRunSeconds / 3600) * profile.estHourlyUsd).toFixed(2))
+}
+
+export function getProfileWaterfallTiers(
+  profile: CapacityProfile
+): ReadonlyArray<DurationWaterfallTier> {
+  if (profile.durationWaterfall && profile.durationWaterfall.length > 0) {
+    return profile.durationWaterfall
+  }
+  return [
+    {
+      id: `${Math.round(profile.maxRunSeconds / 3600)}h`,
+      label: `${(profile.maxRunSeconds / 3600).toFixed(1)}h FLEX_START`,
+      maxRunSeconds: profile.maxRunSeconds,
+      provisioningModel: "FLEX_START",
+      requestValidForSeconds: profile.requestValidForSeconds
+    }
+  ]
+}
+
 export function buildStartupScript(opts: {
   readonly profile: CapacityProfile
   readonly runId: string
   readonly bucket: string
   readonly prefix: string
   readonly job?: QueuedRsiJob
+  readonly tier?: DurationWaterfallTier
 }): string {
-  const { profile, runId, bucket, prefix, job } = opts
+  const { profile, runId, bucket, prefix, job, tier } = opts
   const runGcsDir = `gs://${bucket}/${prefix}/runs/${runId}`
   const customScriptUrl = job?.startupScriptUrl?.trim() ?? ""
   const extraEnvLines = Object.entries(job?.extraEnv ?? {})
@@ -644,6 +694,9 @@ export OA_RSI_PROFILE_ID=${JSON.stringify(profile.id)}
 export OA_RSI_LOOP_ID=${JSON.stringify(job?.loopId ?? profile.rsiLoopId)}
 export OA_RSI_OUT_GCS=${JSON.stringify(runGcsDir)}
 export OA_RSI_HOLD_ON_EXIT=${JSON.stringify(shouldHoldOnExit ? "true" : "false")}
+export OA_RSI_MAX_RUN_SECONDS=${JSON.stringify(String(profile.maxRunSeconds))}
+export OA_RSI_TIER_ID=${JSON.stringify(tier?.id ?? `${Math.round(profile.maxRunSeconds / 3600)}h`)}
+export OA_RSI_PROVISIONING_MODEL=${JSON.stringify(tier?.provisioningModel ?? "FLEX_START")}
 ${extraEnvLines}
 
 STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"

@@ -195,19 +195,20 @@ export function resolveHunterStageConfig(
 
   const notifyEmail = overrides.notifyEmail?.trim() || DEFAULT_NOTIFY_EMAIL
 
-  // Safe stage defaults: prod hunts up to 1 active VM within $300/mo; non-prod defaults to MAX_ACTIVE_VMS=0 dry-run safety.
+  // Safe stage defaults: prod hunts up to 1 active VM within $3,000/mo (supports 7d 1-chip TPU7x ~$840 grabs);
+  // non-prod defaults to MAX_ACTIVE_VMS=0 dry-run safety.
   const maxActiveVms =
     overrides.maxActiveVms !== undefined ? overrides.maxActiveVms : prod ? 1 : 0
   const maxMonthlyUsd =
-    overrides.maxMonthlyUsd !== undefined ? overrides.maxMonthlyUsd : prod ? 300 : 10
+    overrides.maxMonthlyUsd !== undefined ? overrides.maxMonthlyUsd : prod ? 3000 : 10
   const profileCooldownHours =
     overrides.profileCooldownHours !== undefined ? overrides.profileCooldownHours : 12
 
   if (!Number.isInteger(maxActiveVms) || maxActiveVms < 0 || maxActiveVms > 4) {
     throw new Error(`Invalid MAX_ACTIVE_VMS=${maxActiveVms} (expected integer in [0, 4])`)
   }
-  if (!Number.isFinite(maxMonthlyUsd) || maxMonthlyUsd < 0 || maxMonthlyUsd > 1500) {
-    throw new Error(`Invalid MAX_MONTHLY_USD=${maxMonthlyUsd} (expected number in [0, 1500])`)
+  if (!Number.isFinite(maxMonthlyUsd) || maxMonthlyUsd < 0 || maxMonthlyUsd > 10_000) {
+    throw new Error(`Invalid MAX_MONTHLY_USD=${maxMonthlyUsd} (expected number in [0, 10000])`)
   }
   if (!Number.isFinite(profileCooldownHours) || profileCooldownHours < 0) {
     throw new Error(`Invalid PROFILE_COOLDOWN_HOURS=${profileCooldownHours}`)

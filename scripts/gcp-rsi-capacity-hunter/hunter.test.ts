@@ -10,22 +10,28 @@ import {
   resolveHunterStageConfig
 } from "./alchemy.config.ts"
 import {
+  DEFAULT_MAX_MONTHLY_USD,
   buildFlexStartInstanceBody,
   buildGrabNotificationEmail,
   buildTpuQueuedResourceBody,
   evaluateProfileGuard,
+  executeCandidateWaterfall,
   loadConfigFromEnv,
   makeInitialState,
   reconcileCompletedGrabCooldown,
+  recordTierBackoff,
   rolloverMonthIfNeeded,
   selectCandidates
 } from "./hunter.ts"
 import {
   CAPACITY_PROFILES,
+  MAX_FLEX_START_RUN_SECONDS,
+  TPU7X_DURATION_WATERFALL,
   buildStartupScript,
   findProfile,
   isHoldOnExitProfile,
-  isTpuQueuedResourceProfile
+  isTpuQueuedResourceProfile,
+  resolvePreferredSurgeryProfiles
 } from "./profiles.ts"
 
 test("guard enforces MAX_ACTIVE_VMS across both running VMs and pending Flex-Start ops", () => {
@@ -75,28 +81,82 @@ test("guard enforces MAX_ACTIVE_VMS across both running VMs and pending Flex-Sta
   assert.equal(blockedByPending.allowed, false)
 })
 
-test("guard enforces monthly USD budget cap and rolls over cleanly on new month", () => {
+test("guard enforces monthly USD budget cap and allows 7d tpu7x-standard-1t ($840) under $3,000 default", () => {
   const dec = new Date("2026-12-10T20:00:00Z")
   const jan = new Date("2027-01-01T00:05:00Z")
+  const tpu1t = findProfile("tpu7x-1t-sarah-surgery")!
   const tpu4t = findProfile("tpu7x-4t-sarah-batch")!
-  const nearCap = {
-    ...makeInitialState(dec),
-    monthEstimatedSpendUsd: 280
-  }
 
-  const denied = evaluateProfileGuard({
-    state: nearCap,
-    profile: tpu4t, // $36 max -> $316 > $300
+  // Default $3,000/mo budget allows a full 7d (168h, $840) tpu7x-standard-1t grab even with $45 already spent
+  const defaultCfg = loadConfigFromEnv([], {})
+  assert.equal(defaultCfg.maxMonthlyUsd, DEFAULT_MAX_MONTHLY_USD)
+  assert.equal(defaultCfg.maxMonthlyUsd, 3000)
+
+  const stateWithSpend = { ...makeInitialState(dec), monthEstimatedSpendUsd: 45 }
+  const allowed7d = evaluateProfileGuard({
+    state: stateWithSpend,
+    profile: tpu1t,
     activeVmCount: 0,
     maxActiveVms: 1,
-    maxMonthlyUsd: 300,
+    maxMonthlyUsd: defaultCfg.maxMonthlyUsd,
     profileCooldownHours: 12,
     hasMatchingQueuedJob: false,
     forced: false,
+    estMaxCostUsdOverride: 840,
     now: dec
   })
-  assert.equal(denied.allowed, false)
-  assert.match(denied.reason, /monthly_budget_cap/)
+  assert.equal(allowed7d.allowed, true)
+
+  // Near cap: 7d ($840) is denied, but shorter tier (72h = $360) cascades cleanly
+  const nearCap = {
+    ...makeInitialState(dec),
+    monthEstimatedSpendUsd: 2500
+  }
+  const denied7d = evaluateProfileGuard({
+    state: nearCap,
+    profile: tpu1t,
+    activeVmCount: 0,
+    maxActiveVms: 1,
+    maxMonthlyUsd: 3000,
+    profileCooldownHours: 12,
+    hasMatchingQueuedJob: false,
+    forced: false,
+    estMaxCostUsdOverride: 840,
+    now: dec
+  })
+  assert.equal(denied7d.allowed, false)
+  assert.match(denied7d.reason, /monthly_budget_cap/)
+
+  const cascadedCandidates = selectCandidates({
+    state: nearCap,
+    queuedJobs: [],
+    activeVmCount: 0,
+    config: {
+      maxActiveVms: 1,
+      maxMonthlyUsd: 3000,
+      profileCooldownHours: 12,
+      forceProfileId: null
+    },
+    now: dec
+  })
+  assert.equal(cascadedCandidates[0]?.profile.id, "tpu7x-1t-sarah-surgery")
+  assert.equal(cascadedCandidates[0]?.tier.id, "72h")
+  assert.equal(cascadedCandidates[0]?.effectiveEstMaxCostUsd, 360)
+
+  const denied4t = evaluateProfileGuard({
+    state: { ...makeInitialState(dec), monthEstimatedSpendUsd: 2950 },
+    profile: tpu4t,
+    activeVmCount: 0,
+    maxActiveVms: 1,
+    maxMonthlyUsd: 3000,
+    profileCooldownHours: 12,
+    hasMatchingQueuedJob: false,
+    forced: false,
+    estMaxCostUsdOverride: 108,
+    now: dec
+  })
+  assert.equal(denied4t.allowed, false)
+  assert.match(denied4t.reason, /monthly_budget_cap/)
 
   const rolled = rolloverMonthIfNeeded(nearCap, jan)
   assert.equal(rolled.monthKey, "2027-01")
@@ -113,7 +173,7 @@ test("queue_only H100 profile skips when queue is empty and grabs when an org RS
     activeVmCount: 0,
     config: {
       maxActiveVms: 1,
-      maxMonthlyUsd: 300,
+      maxMonthlyUsd: 3000,
       profileCooldownHours: 12,
       forceProfileId: null
     },
@@ -121,6 +181,7 @@ test("queue_only H100 profile skips when queue is empty and grabs when an org RS
   })
   assert.ok(!noQueue.some((c) => c.profile.id === "h100-1g-voice-rsi"))
   assert.equal(noQueue[0]?.profile.id, "tpu7x-1t-sarah-surgery")
+  assert.equal(noQueue[0]?.tier.id, "168h")
 
   const withQueue = selectCandidates({
     state,
@@ -135,7 +196,7 @@ test("queue_only H100 profile skips when queue is empty and grabs when an org RS
     activeVmCount: 0,
     config: {
       maxActiveVms: 1,
-      maxMonthlyUsd: 300,
+      maxMonthlyUsd: 3000,
       profileCooldownHours: 12,
       forceProfileId: null
     },
@@ -145,13 +206,218 @@ test("queue_only H100 profile skips when queue is empty and grabs when an org RS
   assert.equal(withQueue[0]?.job?.jobId, "org-acme-voice-1")
 })
 
-test("Compute Engine Beta FLEX_START payload puts requestValidForDuration in params and hard auto-delete in scheduling", () => {
+test("Ironwood TPU7x duration waterfall cascades 168h -> 72h -> 24h -> 6h FLEX_START -> SPOT last resort across us-central1-c/b", () => {
+  const now = new Date("2026-12-24T02:05:00Z")
+  // Simulate our existing 6h VM finishing 6h after grab: tpu7x cooldownHours=0 must immediately re-hunt 168h!
+  const state = {
+    ...makeInitialState(now),
+    monthEstimatedSpendUsd: 45,
+    lastGrabByProfile: {
+      "tpu7x-1t-sarah-surgery": "2026-12-23T20:01:08.621Z"
+    }
+  }
+
+  const candidates = selectCandidates({
+    state,
+    queuedJobs: [],
+    activeVmCount: 0,
+    config: {
+      maxActiveVms: 1,
+      maxMonthlyUsd: 3000,
+      profileCooldownHours: 12,
+      forceProfileId: null
+    },
+    now
+  })
+
+  const tpu1tFlex = candidates.filter(
+    (c) => c.profile.machineType === "tpu7x-standard-1t" && c.tier.provisioningModel === "FLEX_START"
+  )
+  assert.deepEqual(
+    tpu1tFlex.map((c) => `${c.profile.zone}:${c.tier.id}:${c.effectiveMaxRunSeconds}`),
+    [
+      "us-central1-c:168h:604800",
+      "us-central1-b:168h:604800",
+      "us-central1-c:72h:259200",
+      "us-central1-b:72h:259200",
+      "us-central1-c:24h:86400",
+      "us-central1-b:24h:86400",
+      "us-central1-c:6h:21600",
+      "us-central1-b:6h:21600"
+    ]
+  )
+
+  // SPOT must appear strictly AFTER all FLEX_START durations for tpu7x
+  let lastFlexIdx = -1
+  for (let i = 0; i < candidates.length; i += 1) {
+    const c = candidates[i]!
+    if (c.profile.machineType.startsWith("tpu7x-") && c.tier.provisioningModel === "FLEX_START") {
+      lastFlexIdx = i
+    }
+  }
+  const firstSpotIdx = candidates.findIndex(
+    (c) => c.profile.machineType.startsWith("tpu7x-") && c.tier.provisioningModel === "SPOT"
+  )
+  assert.ok(lastFlexIdx >= 0 && firstSpotIdx > lastFlexIdx, "SPOT must be tried only after FLEX_START tiers")
+
+  // Inter-tick slow DWS queue expiry backoff: if 168h expires in us-central1-c, next tick skips it cleanly
+  const backedOffState = {
+    ...state,
+    tierBackoffUntil: recordTierBackoff(
+      recordTierBackoff({}, "tpu7x-1t-sarah-surgery", "168h", now),
+      "tpu7x-1t-uc1b-surgery",
+      "168h",
+      now
+    )
+  }
+  const afterBackoff = selectCandidates({
+    state: backedOffState,
+    queuedJobs: [],
+    activeVmCount: 0,
+    config: {
+      maxActiveVms: 1,
+      maxMonthlyUsd: 3000,
+      profileCooldownHours: 12,
+      forceProfileId: null
+    },
+    now: new Date(now.getTime() + 15 * 60_000)
+  })
+  assert.equal(afterBackoff[0]?.profile.id, "tpu7x-1t-sarah-surgery")
+  assert.equal(afterBackoff[0]?.tier.id, "72h")
+})
+
+test("executeCandidateWaterfall stops immediately after first successful grab or queued op (zero duplicate launches)", async () => {
+  const now = new Date("2026-12-24T02:05:00Z")
+  const candidates = selectCandidates({
+    state: makeInitialState(now),
+    queuedJobs: [],
+    activeVmCount: 0,
+    config: {
+      maxActiveVms: 1,
+      maxMonthlyUsd: 3000,
+      profileCooldownHours: 12,
+      forceProfileId: "tpu7x-1t-sarah-surgery"
+    },
+    now
+  })
+  assert.deepEqual(
+    candidates.map((c) => c.tier.id),
+    ["168h", "72h", "24h", "6h", "spot"]
+  )
+
+  // Case 1: 168h grabs immediately -> 72h, 24h, 6h, spot are NEVER attempted
+  const immediate168 = await executeCandidateWaterfall({
+    candidates,
+    stockoutCountsByProfile: {},
+    attemptCandidate: async (cand) => ({
+      status: "grabbed",
+      grab: {
+        vmName: `oa-rsi-${cand.tier.id}`,
+        runId: `run-${cand.tier.id}`,
+        profileId: cand.profile.id,
+        zone: cand.profile.zone,
+        tierId: cand.tier.id,
+        provisioningModel: cand.tier.provisioningModel,
+        machineType: cand.profile.machineType,
+        grabbedAtIso: now.toISOString(),
+        estMaxCostUsd: cand.effectiveEstMaxCostUsd,
+        maxRunSeconds: cand.effectiveMaxRunSeconds,
+        loopId: cand.profile.rsiLoopId,
+        outputGcs: "gs://bucket/run",
+        notifiedGrab: true
+      }
+    })
+  })
+  assert.equal(immediate168.outcome?.status, "grabbed")
+  assert.equal(immediate168.attempted.length, 1)
+  assert.equal(immediate168.attempted[0]?.tierId, "168h")
+  assert.equal(immediate168.attempted[0]?.maxRunSeconds, 604_800)
+
+  // Case 2: 168h & 72h stock out, 24h queues -> stops immediately at 24h, NEVER tries 6h or spot
+  const fallbackTo24 = await executeCandidateWaterfall({
+    candidates,
+    stockoutCountsByProfile: {},
+    attemptCandidate: async (cand) => {
+      if (cand.tier.id === "168h" || cand.tier.id === "72h") {
+        return { status: "stockout", errorCode: "ZONE_RESOURCE_POOL_EXHAUSTED" }
+      }
+      return {
+        status: "queued",
+        pending: {
+          opName: `op-${cand.tier.id}`,
+          vmName: `oa-rsi-${cand.tier.id}`,
+          runId: `run-${cand.tier.id}`,
+          profileId: cand.profile.id,
+          zone: cand.profile.zone,
+          tierId: cand.tier.id,
+          provisioningModel: cand.tier.provisioningModel,
+          maxRunSeconds: cand.effectiveMaxRunSeconds,
+          submittedAtIso: now.toISOString(),
+          estMaxCostUsd: cand.effectiveEstMaxCostUsd,
+          loopId: cand.profile.rsiLoopId
+        }
+      }
+    }
+  })
+  assert.equal(fallbackTo24.outcome?.status, "queued")
+  assert.deepEqual(
+    fallbackTo24.attempted.map((a) => `${a.tierId}:${a.status}`),
+    ["168h:stockout", "72h:stockout", "24h:queued"]
+  )
+  assert.equal(fallbackTo24.stockoutCountsByProfile["tpu7x-1t-sarah-surgery"], 2)
+
+  // Case 3: all FLEX_START tiers stock out -> falls back to SPOT last resort and stops
+  const fallbackToSpot = await executeCandidateWaterfall({
+    candidates,
+    stockoutCountsByProfile: {},
+    attemptCandidate: async (cand) => {
+      if (cand.tier.provisioningModel === "FLEX_START") {
+        return { status: "stockout", errorCode: "ZONE_RESOURCE_POOL_EXHAUSTED" }
+      }
+      return {
+        status: "grabbed",
+        grab: {
+          vmName: "oa-rsi-spot",
+          runId: "run-spot",
+          profileId: cand.profile.id,
+          zone: cand.profile.zone,
+          tierId: cand.tier.id,
+          provisioningModel: "SPOT",
+          machineType: cand.profile.machineType,
+          grabbedAtIso: now.toISOString(),
+          estMaxCostUsd: cand.effectiveEstMaxCostUsd,
+          maxRunSeconds: cand.effectiveMaxRunSeconds,
+          loopId: cand.profile.rsiLoopId,
+          outputGcs: "gs://bucket/run-spot",
+          notifiedGrab: true
+        }
+      }
+    }
+  })
+  assert.equal(fallbackToSpot.outcome?.status, "grabbed")
+  assert.deepEqual(
+    fallbackToSpot.attempted.map((a) => `${a.tierId}:${a.provisioningModel}:${a.status}`),
+    [
+      "168h:FLEX_START:stockout",
+      "72h:FLEX_START:stockout",
+      "24h:FLEX_START:stockout",
+      "6h:FLEX_START:stockout",
+      "spot:SPOT:grabbed"
+    ]
+  )
+})
+
+test("Compute Engine Beta FLEX_START (7d) and SPOT payloads set scheduling correctly and omit requestValidForDuration on SPOT", () => {
   const tpu1t = CAPACITY_PROFILES[0]!
+  const tier168h = TPU7X_DURATION_WATERFALL[0]!
+  const tierSpot = TPU7X_DURATION_WATERFALL[TPU7X_DURATION_WATERFALL.length - 1]!
+
   const body = buildFlexStartInstanceBody({
     project: "openagentsgemini",
-    vmName: "oa-rsi-tpu7x-test",
+    vmName: "oa-rsi-tpu7x-test-168h",
     runId: "run-123",
     profile: tpu1t,
+    tier: tier168h,
     serviceAccountEmail: "oa-mvp-automation@openagentsgemini.iam.gserviceaccount.com",
     bucket: "openagentsgemini-psionic-ergo-us",
     prefix: "rsi-capacity-hunter"
@@ -159,33 +425,59 @@ test("Compute Engine Beta FLEX_START payload puts requestValidForDuration in par
 
   assert.equal(
     (body["params"]?.["requestValidForDuration"] as { seconds: string })?.seconds,
-    String(tpu1t.requestValidForSeconds)
+    String(tier168h.requestValidForSeconds)
   )
   assert.equal(body["scheduling"]?.["provisioningModel"], "FLEX_START")
   assert.equal(body["scheduling"]?.["instanceTerminationAction"], "DELETE")
   assert.equal(
     (body["scheduling"]?.["maxRunDuration"] as { seconds: string })?.seconds,
-    String(tpu1t.maxRunSeconds)
+    String(MAX_FLEX_START_RUN_SECONDS)
   )
+  assert.equal(body["labels"]?.["rsi-tier"], "168h")
   const items = (body["metadata"]?.["items"] as Array<{ key: string; value: string }>) ?? []
   assert.equal(items[0]?.key, "startup-script")
   const script = items[0]?.value ?? ""
   assert.equal(tpu1t.holdOnExit, true)
-  assert.equal(tpu1t.maxRunSeconds, 21_600)
+  assert.equal(tpu1t.maxRunSeconds, 604_800)
   assert.match(script, /ready\.json/)
-  assert.match(script, /run-tpu7x-next\.sh/)
+  assert.match(script, /gs:\/\/openagentsgemini-psionic-ergo-us\/zealot-v1\/bootstrap\/run-tpu7x-next\.sh/)
   assert.match(script, /HOLD MODE ACTIVE/)
   assert.doesNotMatch(script, /sudo shutdown/)
   assert.doesNotMatch(script, /run-sarah-ironwood\.sh/)
+
+  const spotBody = buildFlexStartInstanceBody({
+    project: "openagentsgemini",
+    vmName: "oa-rsi-tpu7x-test-spot",
+    runId: "run-spot",
+    profile: tpu1t,
+    tier: tierSpot,
+    serviceAccountEmail: "oa-mvp-automation@openagentsgemini.iam.gserviceaccount.com",
+    bucket: "openagentsgemini-psionic-ergo-us",
+    prefix: "rsi-capacity-hunter"
+  }) as Record<string, Record<string, unknown>>
+  assert.equal(spotBody["params"], undefined, "SPOT payload must not include params.requestValidForDuration")
+  assert.equal(spotBody["scheduling"]?.["provisioningModel"], "SPOT")
+  assert.equal(spotBody["scheduling"]?.["instanceTerminationAction"], "DELETE")
+  assert.equal((spotBody["scheduling"]?.["maxRunDuration"] as { seconds: string })?.seconds, "21600")
+  assert.equal(spotBody["labels"]?.["rsi-tier"], "spot")
 })
 
-test("all tpu7x-* profiles default to holdOnExit=true (6h) with zero shutdown on exit and ready.json verification", () => {
+test("all tpu7x-* profiles default to holdOnExit=true (7d waterfall), exclude us-east5, and never shutdown on exit", () => {
   const tpu7xProfiles = CAPACITY_PROFILES.filter((p) => p.machineType.startsWith("tpu7x-"))
-  assert.ok(tpu7xProfiles.length >= 7)
+  assert.ok(tpu7xProfiles.length >= 4)
   for (const profile of tpu7xProfiles) {
+    assert.ok(
+      !profile.zone.startsWith("us-east5"),
+      `tpu7x profile ${profile.id} must not target us-east5 (TPUS_PER_TPU_FAMILY=0)`
+    )
     assert.equal(profile.holdOnExit, true, `expected holdOnExit=true on ${profile.id}`)
     assert.equal(isHoldOnExitProfile(profile), true)
-    assert.equal(profile.maxRunSeconds, 21_600, `expected 6h maxRunSeconds on ${profile.id}`)
+    assert.equal(profile.maxRunSeconds, 604_800, `expected 7d (168h) maxRunSeconds on ${profile.id}`)
+    assert.deepEqual(
+      profile.durationWaterfall?.map((t) => t.id),
+      ["168h", "72h", "24h", "6h", "spot"],
+      `expected 168h->72h->24h->6h->spot waterfall on ${profile.id}`
+    )
     const script = buildStartupScript({
       profile,
       runId: "test-run-hold",
@@ -195,10 +487,16 @@ test("all tpu7x-* profiles default to holdOnExit=true (6h) with zero shutdown on
     assert.doesNotMatch(script, /sudo shutdown/, `${profile.id} must never self-destruct on script exit`)
     assert.match(script, /lspci/)
     assert.match(script, /libtpu\.so/)
-    assert.match(script, /zealot-v1\/bootstrap\//)
+    assert.match(script, /zealot-v1\/bootstrap\/run-tpu7x-next\.sh/)
     assert.match(script, /ready\.json/)
     assert.match(script, /HOLD MODE ACTIVE/)
   }
+
+  // Also verify resolvePreferredSurgeryProfiles never returns removed us-east5 profiles
+  const surgeryProfiles = resolvePreferredSurgeryProfiles("qwen4")
+  assert.deepEqual(surgeryProfiles, ["tpu7x-1t-sarah-surgery", "tpu7x-1t-uc1b-surgery"])
+  assert.equal(findProfile("tpu7x-1t-ue5a-surgery"), undefined)
+  assert.equal(findProfile("tpu7x-4t-ue5a-batch"), undefined)
 })
 
 test("non-zero exitCode clears profile cooldown while exitCode=0 preserves 12h cooldown", () => {
@@ -223,7 +521,7 @@ test("non-zero exitCode clears profile cooldown while exitCode=0 preserves 12h c
     profile: tpu1t,
     activeVmCount: 0,
     maxActiveVms: 1,
-    maxMonthlyUsd: 300,
+    maxMonthlyUsd: 3000,
     profileCooldownHours: 12,
     hasMatchingQueuedJob: false,
     forced: false,
@@ -241,21 +539,23 @@ test("non-zero exitCode clears profile cooldown while exitCode=0 preserves 12h c
 
 test("Resend notification email contains VM, zone, loop, SSH command, and GCS output", () => {
   const tpu1t = CAPACITY_PROFILES[0]!
-  const state = { ...makeInitialState(), monthEstimatedSpendUsd: 15 }
+  const state = { ...makeInitialState(), monthEstimatedSpendUsd: 885 }
   const email = buildGrabNotificationEmail({
     project: "openagentsgemini",
     profile: tpu1t,
     state,
-    maxMonthlyUsd: 300,
+    maxMonthlyUsd: 3000,
     grab: {
-      vmName: "oa-rsi-tpu7x-abc",
+      vmName: "oa-rsi-tpu7x-168h-abc",
       runId: "run-abc",
       profileId: tpu1t.id,
       zone: tpu1t.zone,
+      tierId: "168h",
+      provisioningModel: "FLEX_START",
       machineType: tpu1t.machineType,
       grabbedAtIso: "2026-12-10T20:00:00Z",
-      estMaxCostUsd: 30,
-      maxRunSeconds: 21_600,
+      estMaxCostUsd: 840,
+      maxRunSeconds: 604_800,
       loopId: "D6",
       outputGcs: "gs://openagentsgemini-psionic-ergo-us/rsi-capacity-hunter/runs/run-abc",
       notifiedGrab: true
@@ -263,21 +563,25 @@ test("Resend notification email contains VM, zone, loop, SSH command, and GCS ou
   })
   assert.match(email.subject, /GRABBED/)
   assert.match(email.subject, /Ironwood TPU7x/)
-  assert.match(email.text, /HOLD MODE: VM stays alive up to 6\.0h \(no shutdown on script exit\)/)
-  assert.match(email.html, /HOLD MODE:/)
-  assert.match(email.text, /gcloud compute ssh oa-rsi-tpu7x-abc --zone=us-central1-c/)
+  assert.match(email.subject, /168h FLEX_START/)
+  assert.match(
+    email.text,
+    /HOLD MODE \(FLEX_START\): VM stays alive up to 168\.0h \(no shutdown on script exit\)/
+  )
+  assert.match(email.html, /HOLD MODE \(FLEX_START\):/)
+  assert.match(email.text, /gcloud compute ssh oa-rsi-tpu7x-168h-abc --zone=us-central1-c/)
   assert.match(email.html, /rsi-capacity-hunter\/runs\/run-abc/)
 })
 
-test("Cloud TPU v2alpha1 QueuedResource Flex-Start profiles and expanded tpu7x zones match empirical allowlist", () => {
+test("Cloud TPU v2alpha1 QueuedResource Flex-Start profiles and valid tpu7x zones match empirical allowlist", () => {
   const v5p = findProfile("tpu-v5p8-ue5a-flex")!
   assert.ok(v5p)
   assert.equal(isTpuQueuedResourceProfile(v5p), true)
 
   for (const requiredId of [
+    "tpu7x-1t-sarah-surgery",
     "tpu7x-1t-uc1b-surgery",
     "tpu7x-1t-ue1b-surgery",
-    "tpu7x-1t-ue5a-surgery",
     "tpu7x-1t-ew2a-surgery",
     "tpu-v5p8-ue5a-flex",
     "tpu-v6e8-uc1a-flex",
@@ -365,13 +669,13 @@ test("Alchemy stage config isolates dev vs prod resources and enforces MAX_ACTIV
   assert.equal(prod.schedulerAccountId, "oa-rsi-sched-prod")
   assert.equal(prod.manageRunnerSa, false)
   assert.equal(prod.maxActiveVms, 1)
-  assert.equal(prod.maxMonthlyUsd, 300)
+  assert.equal(prod.maxMonthlyUsd, 3000)
   assert.equal(prod.hunterGcsPrefix, "rsi-capacity-hunter")
 
   const prodEnv = buildHunterContainerEnv(prod, prod.resendSecretId)
   const prodEnvByName = new Map(prodEnv.map((entry) => [entry.name, entry]))
   assert.equal(prodEnvByName.get("MAX_ACTIVE_VMS")?.value, "1")
-  assert.equal(prodEnvByName.get("MAX_MONTHLY_USD")?.value, "300")
+  assert.equal(prodEnvByName.get("MAX_MONTHLY_USD")?.value, "3000")
   assert.equal(prodEnvByName.get("HUNTER_ENABLED")?.value, "true")
   assert.deepEqual(prodEnvByName.get("RESEND_API_KEY")?.valueSource, {
     secretKeyRef: {
@@ -392,7 +696,7 @@ test("Alchemy stage config isolates dev vs prod resources and enforces MAX_ACTIV
   assert.equal(parseHunterImageMode(undefined), "prebuilt")
   assert.equal(parseHunterImageMode("local"), "local")
   assert.throws(() => parseHunterImageMode("invalid"), /Invalid HUNTER_IMAGE_MODE/)
-  assert.throws(() => resolveHunterStageConfig("prod", { maxMonthlyUsd: 5000 }), /Invalid MAX_MONTHLY_USD/)
+  assert.throws(() => resolveHunterStageConfig("prod", { maxMonthlyUsd: 50_000 }), /Invalid MAX_MONTHLY_USD/)
   assert.throws(() => resolveHunterStageConfig("prod", { maxActiveVms: 9 }), /Invalid MAX_ACTIVE_VMS/)
 })
 

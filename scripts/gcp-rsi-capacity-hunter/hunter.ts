@@ -8,9 +8,10 @@
  *
  * Safety guardrails:
  *  - Hard MAX_ACTIVE_VMS ceiling (default 1) counting BOTH running hunter VMs and pending Flex-Start ops.
- *  - Hard MAX_MONTHLY_USD budget ceiling (default $300/mo inside the $1,500/mo project guard).
- *  - Hard hypervisor maxRunDuration + instanceTerminationAction=DELETE on every grabbed VM.
- *  - Profile cooldown (default 12h) + queue_only gating for always-available H100s so zero runaway burn.
+ *  - Hard MAX_MONTHLY_USD budget ceiling (default $3,000/mo, env-configurable, allowing 7d Ironwood grabs ~$840).
+ *  - Hard hypervisor maxRunDuration (up to 7d = 604,800s) + instanceTerminationAction=DELETE on every grabbed VM.
+ *  - Duration waterfall for Ironwood TPU7x: 168h (7d) -> 72h (3d) -> 24h -> 6h FLEX_START -> SPOT last resort.
+ *  - Profile cooldown (default 12h; 0h for holdOnExit/always-busy TPU7x) + queue_only gating for H100s.
  */
 import { execFileSync } from "node:child_process"
 import {
@@ -18,14 +19,22 @@ import {
   DEFAULT_FLEET_QUEUE_PREFIX,
   DEFAULT_GCS_BUCKET,
   DEFAULT_HUNTER_PREFIX,
+  MAX_FLEX_START_RUN_SECONDS,
   buildStartupScript,
+  estimateTierMaxCostUsd,
   findProfile,
+  getProfileWaterfallTiers,
   isHoldOnExitProfile,
   isTpuQueuedResourceProfile,
   type CapacityProfile,
+  type CapacityProvisioningModel,
   type CapacityResourceKind,
+  type DurationWaterfallTier,
   type QueuedRsiJob
 } from "./profiles.ts"
+
+export const DEFAULT_MAX_MONTHLY_USD = 3000
+export const DEFAULT_TIER_BACKOFF_MINUTES = 45
 
 export interface PendingFlexOp {
   readonly opName: string
@@ -34,6 +43,9 @@ export interface PendingFlexOp {
   readonly profileId: string
   readonly zone: string
   readonly resourceKind?: CapacityResourceKind
+  readonly tierId?: string
+  readonly provisioningModel?: CapacityProvisioningModel
+  readonly maxRunSeconds?: number
   readonly submittedAtIso: string
   readonly estMaxCostUsd: number
   readonly jobId?: string
@@ -47,6 +59,8 @@ export interface ActiveGrabRecord {
   readonly profileId: string
   readonly zone: string
   readonly resourceKind?: CapacityResourceKind
+  readonly tierId?: string
+  readonly provisioningModel?: CapacityProvisioningModel
   readonly machineType: string
   readonly grabbedAtIso: string
   readonly estMaxCostUsd: number
@@ -68,6 +82,7 @@ export interface HunterState {
   readonly activeGrabs: ReadonlyArray<ActiveGrabRecord>
   readonly lastGrabByProfile: Readonly<Record<string, string>>
   readonly stockoutCountsByProfile: Readonly<Record<string, number>>
+  readonly tierBackoffUntil?: Readonly<Record<string, string>>
   readonly totalGrabs: number
 }
 
@@ -95,8 +110,48 @@ export interface GuardDecision {
 
 export interface SelectedCandidate {
   readonly profile: CapacityProfile
+  readonly tier: DurationWaterfallTier
+  readonly effectiveMaxRunSeconds: number
+  readonly effectiveEstMaxCostUsd: number
   readonly job?: QueuedRsiJob
   readonly reason: string
+}
+
+export function tierBackoffKey(profileId: string, tierId: string): string {
+  return `${profileId}:${tierId}`
+}
+
+export function isTierBackedOff(
+  state: HunterState,
+  profileId: string,
+  tierId: string,
+  now = new Date()
+): boolean {
+  const untilIso = state.tierBackoffUntil?.[tierBackoffKey(profileId, tierId)]
+  if (!untilIso) return false
+  const untilMs = Date.parse(untilIso)
+  return Number.isFinite(untilMs) && untilMs > now.getTime()
+}
+
+export function recordTierBackoff(
+  current: Readonly<Record<string, string>> | undefined,
+  profileId: string,
+  tierId: string,
+  now = new Date(),
+  backoffMinutes = DEFAULT_TIER_BACKOFF_MINUTES
+): Record<string, string> {
+  const next: Record<string, string> = {}
+  const nowMs = now.getTime()
+  for (const [k, v] of Object.entries(current ?? {})) {
+    const ms = Date.parse(v)
+    if (Number.isFinite(ms) && ms > nowMs) {
+      next[k] = v
+    }
+  }
+  next[tierBackoffKey(profileId, tierId)] = new Date(
+    nowMs + backoffMinutes * 60_000
+  ).toISOString()
+  return next
 }
 
 export function currentMonthKey(now = new Date()): string {
@@ -114,6 +169,7 @@ export function makeInitialState(now = new Date()): HunterState {
     activeGrabs: [],
     lastGrabByProfile: {},
     stockoutCountsByProfile: {},
+    tierBackoffUntil: {},
     totalGrabs: 0
   }
 }
@@ -125,7 +181,8 @@ export function rolloverMonthIfNeeded(state: HunterState, now = new Date()): Hun
     ...state,
     monthKey: mk,
     monthEstimatedSpendUsd: 0,
-    stockoutCountsByProfile: {}
+    stockoutCountsByProfile: {},
+    tierBackoffUntil: {}
   }
 }
 
@@ -154,6 +211,7 @@ export function evaluateProfileGuard(opts: {
   readonly profileCooldownHours: number
   readonly hasMatchingQueuedJob: boolean
   readonly forced: boolean
+  readonly estMaxCostUsdOverride?: number
   readonly now?: Date
 }): GuardDecision {
   const now = opts.now ?? new Date()
@@ -167,28 +225,81 @@ export function evaluateProfileGuard(opts: {
       reason: `max_active_vms_reached (${inFlightTotal}/${opts.maxActiveVms})`
     }
   }
-  if (opts.state.monthEstimatedSpendUsd + opts.profile.estMaxCostUsd > opts.maxMonthlyUsd) {
+  const estCostUsd = opts.estMaxCostUsdOverride ?? opts.profile.estMaxCostUsd
+  if (opts.state.monthEstimatedSpendUsd + estCostUsd > opts.maxMonthlyUsd) {
     return {
       allowed: false,
-      reason: `monthly_budget_cap ($${opts.state.monthEstimatedSpendUsd.toFixed(2)} + $${opts.profile.estMaxCostUsd.toFixed(2)} > $${opts.maxMonthlyUsd.toFixed(2)})`
+      reason: `monthly_budget_cap ($${opts.state.monthEstimatedSpendUsd.toFixed(2)} + $${estCostUsd.toFixed(2)} > $${opts.maxMonthlyUsd.toFixed(2)})`
     }
   }
   if (opts.profile.triggerMode === "queue_only" && !opts.hasMatchingQueuedJob && !opts.forced) {
     return { allowed: false, reason: "queue_only_no_pending_job" }
   }
-  if (!opts.hasMatchingQueuedJob && !opts.forced) {
+  const effectiveCooldownHours = opts.profile.cooldownHours ?? opts.profileCooldownHours
+  if (!opts.hasMatchingQueuedJob && !opts.forced && effectiveCooldownHours > 0) {
     const lastIso = opts.state.lastGrabByProfile[opts.profile.id]
     if (lastIso) {
       const elapsedHrs = (now.getTime() - Date.parse(lastIso)) / 3_600_000
-      if (Number.isFinite(elapsedHrs) && elapsedHrs < opts.profileCooldownHours) {
+      if (Number.isFinite(elapsedHrs) && elapsedHrs < effectiveCooldownHours) {
         return {
           allowed: false,
-          reason: `cooldown_active (${elapsedHrs.toFixed(1)}h / ${opts.profileCooldownHours}h)`
+          reason: `cooldown_active (${elapsedHrs.toFixed(1)}h / ${effectiveCooldownHours}h)`
         }
       }
     }
   }
   return { allowed: true, reason: "ok" }
+}
+
+function buildCandidatesForProfileTier(opts: {
+  readonly state: HunterState
+  readonly profile: CapacityProfile
+  readonly tier: DurationWaterfallTier
+  readonly activeVmCount: number
+  readonly config: Pick<
+    HunterConfig,
+    "maxActiveVms" | "maxMonthlyUsd" | "profileCooldownHours"
+  >
+  readonly hasMatchingQueuedJob: boolean
+  readonly forced: boolean
+  readonly reason: string
+  readonly job?: QueuedRsiJob
+  readonly ignoreBackoff: boolean
+  readonly now: Date
+}): SelectedCandidate | null {
+  if (
+    !opts.forced &&
+    !opts.ignoreBackoff &&
+    isTierBackedOff(opts.state, opts.profile.id, opts.tier.id, opts.now)
+  ) {
+    return null
+  }
+  const effectiveMaxRunSeconds = Math.min(
+    opts.job?.maxRunSeconds ?? opts.tier.maxRunSeconds,
+    MAX_FLEX_START_RUN_SECONDS
+  )
+  const effectiveEstMaxCostUsd = estimateTierMaxCostUsd(opts.profile, effectiveMaxRunSeconds)
+  const g = evaluateProfileGuard({
+    state: opts.state,
+    profile: opts.profile,
+    activeVmCount: opts.activeVmCount,
+    maxActiveVms: opts.config.maxActiveVms,
+    maxMonthlyUsd: opts.config.maxMonthlyUsd,
+    profileCooldownHours: opts.config.profileCooldownHours,
+    hasMatchingQueuedJob: opts.hasMatchingQueuedJob,
+    forced: opts.forced,
+    estMaxCostUsdOverride: effectiveEstMaxCostUsd,
+    now: opts.now
+  })
+  if (!g.allowed) return null
+  return {
+    profile: opts.profile,
+    tier: opts.tier,
+    effectiveMaxRunSeconds,
+    effectiveEstMaxCostUsd,
+    ...(opts.job !== undefined ? { job: opts.job } : {}),
+    reason: opts.reason
+  }
 }
 
 export function selectCandidates(opts: {
@@ -202,71 +313,146 @@ export function selectCandidates(opts: {
   readonly now?: Date
 }): ReadonlyArray<SelectedCandidate> {
   const now = opts.now ?? new Date()
-  const out: Array<SelectedCandidate> = []
-  const seen = new Set<string>()
 
   if (opts.config.forceProfileId) {
     const forced = findProfile(opts.config.forceProfileId)
     if (!forced) return []
-    const g = evaluateProfileGuard({
-      state: opts.state,
-      profile: forced,
-      activeVmCount: opts.activeVmCount,
-      maxActiveVms: opts.config.maxActiveVms,
-      maxMonthlyUsd: opts.config.maxMonthlyUsd,
-      profileCooldownHours: opts.config.profileCooldownHours,
-      hasMatchingQueuedJob: false,
-      forced: true,
-      now
-    })
-    return g.allowed ? [{ profile: forced, reason: "forced_profile" }] : []
-  }
-
-  // 1. Prioritize explicitly queued RSI / org-specific LoRA jobs first.
-  for (const job of opts.queuedJobs) {
-    for (const pid of job.preferredProfiles) {
-      if (seen.has(pid)) continue
-      const profile = findProfile(pid)
-      if (!profile) continue
-      const g = evaluateProfileGuard({
+    const out: Array<SelectedCandidate> = []
+    for (const tier of getProfileWaterfallTiers(forced)) {
+      const cand = buildCandidatesForProfileTier({
         state: opts.state,
-        profile,
+        profile: forced,
+        tier,
         activeVmCount: opts.activeVmCount,
-        maxActiveVms: opts.config.maxActiveVms,
-        maxMonthlyUsd: opts.config.maxMonthlyUsd,
-        profileCooldownHours: opts.config.profileCooldownHours,
-        hasMatchingQueuedJob: true,
-        forced: false,
+        config: opts.config,
+        hasMatchingQueuedJob: false,
+        forced: true,
+        reason: "forced_profile",
+        ignoreBackoff: true,
         now
       })
-      if (g.allowed) {
-        seen.add(pid)
-        out.push({ profile, job, reason: `queued_job:${job.jobId}` })
+      if (cand) out.push(cand)
+    }
+    return out
+  }
+
+  const collect = (ignoreBackoff: boolean): ReadonlyArray<SelectedCandidate> => {
+    const out: Array<SelectedCandidate> = []
+    const seen = new Set<string>()
+    const pushIfUnique = (cand: SelectedCandidate | null) => {
+      if (!cand) return
+      const key = `${cand.profile.id}:${cand.tier.id}`
+      if (seen.has(key)) return
+      seen.add(key)
+      out.push(cand)
+    }
+
+    // 1. Prioritize explicitly queued RSI / org-specific LoRA jobs first, cascading longest-first per profile.
+    for (const job of opts.queuedJobs) {
+      for (const pid of job.preferredProfiles) {
+        const profile = findProfile(pid)
+        if (!profile) continue
+        for (const tier of getProfileWaterfallTiers(profile)) {
+          pushIfUnique(
+            buildCandidatesForProfileTier({
+              state: opts.state,
+              profile,
+              tier,
+              activeVmCount: opts.activeVmCount,
+              config: opts.config,
+              hasMatchingQueuedJob: true,
+              forced: false,
+              reason: `queued_job:${job.jobId}`,
+              job,
+              ignoreBackoff,
+              now
+            })
+          )
+        }
       }
     }
-  }
 
-  // 2. Then hunt scarce opportunistic profiles (tpu7x-1t, tpu7x-4t, g4-rtx6000) in priority order.
-  for (const profile of CAPACITY_PROFILES) {
-    if (seen.has(profile.id)) continue
-    const g = evaluateProfileGuard({
-      state: opts.state,
-      profile,
-      activeVmCount: opts.activeVmCount,
-      maxActiveVms: opts.config.maxActiveVms,
-      maxMonthlyUsd: opts.config.maxMonthlyUsd,
-      profileCooldownHours: opts.config.profileCooldownHours,
-      hasMatchingQueuedJob: false,
-      forced: false,
-      now
-    })
-    if (g.allowed) {
-      seen.add(profile.id)
-      out.push({ profile, reason: "scarce_autograb" })
+    // 2. Scarce opportunistic hunting:
+    //    - Ironwood TPU7x 1-chip FLEX_START duration waterfall across valid quota zones:
+    //      168h (7d) -> 72h (3d) -> 24h -> 6h (tries all 1t zones at each duration before dropping shorter)
+    //    - Ironwood TPU7x 4-chip FLEX_START duration waterfall: 168h -> 72h -> 24h -> 6h
+    //    - Ironwood TPU7x SPOT as last resort (1t then 4t)
+    //    - Remaining scarce GPU profiles (g4-rtx6000)
+    const scarceProfiles = CAPACITY_PROFILES.filter((p) => p.triggerMode === "scarce_autograb")
+    const tpu7x1t = scarceProfiles.filter((p) => p.machineType === "tpu7x-standard-1t")
+    const tpu7x4t = scarceProfiles.filter((p) => p.machineType === "tpu7x-standard-4t")
+    const otherScarce = scarceProfiles.filter((p) => !p.machineType.startsWith("tpu7x-"))
+
+    const addGroupWaterfall = (
+      profiles: ReadonlyArray<CapacityProfile>,
+      model: CapacityProvisioningModel
+    ) => {
+      if (profiles.length === 0) return
+      const tierIds: Array<string> = []
+      const tierSeen = new Set<string>()
+      for (const p of profiles) {
+        for (const t of getProfileWaterfallTiers(p)) {
+          if (t.provisioningModel !== model || tierSeen.has(t.id)) continue
+          tierSeen.add(t.id)
+          tierIds.push(t.id)
+        }
+      }
+      for (const tierId of tierIds) {
+        for (const profile of profiles) {
+          const tier = getProfileWaterfallTiers(profile).find(
+            (t) => t.id === tierId && t.provisioningModel === model
+          )
+          if (!tier) continue
+          pushIfUnique(
+            buildCandidatesForProfileTier({
+              state: opts.state,
+              profile,
+              tier,
+              activeVmCount: opts.activeVmCount,
+              config: opts.config,
+              hasMatchingQueuedJob: false,
+              forced: false,
+              reason: `scarce_autograb:${tier.id}`,
+              ignoreBackoff,
+              now
+            })
+          )
+        }
+      }
     }
+
+    addGroupWaterfall(tpu7x1t, "FLEX_START")
+    addGroupWaterfall(tpu7x4t, "FLEX_START")
+    addGroupWaterfall(tpu7x1t, "SPOT")
+    addGroupWaterfall(tpu7x4t, "SPOT")
+
+    for (const profile of otherScarce) {
+      for (const tier of getProfileWaterfallTiers(profile)) {
+        pushIfUnique(
+          buildCandidatesForProfileTier({
+            state: opts.state,
+            profile,
+            tier,
+            activeVmCount: opts.activeVmCount,
+            config: opts.config,
+            hasMatchingQueuedJob: false,
+            forced: false,
+            reason: "scarce_autograb",
+            ignoreBackoff,
+            now
+          })
+        )
+      }
+    }
+
+    return out
   }
 
-  return out
+  const primary = collect(false)
+  if (primary.length > 0) return primary
+  // If every otherwise-eligible tier is temporarily backed off after slow DWS expiries,
+  // fall back to ignoring backoff so we never sit idle with 0 active VMs.
+  return collect(true)
 }
 
 export function buildFlexStartInstanceBody(opts: {
@@ -278,18 +464,23 @@ export function buildFlexStartInstanceBody(opts: {
   readonly bucket: string
   readonly prefix: string
   readonly job?: QueuedRsiJob
+  readonly tier?: DurationWaterfallTier
 }): Record<string, unknown> {
-  const { project, vmName, runId, profile, serviceAccountEmail, bucket, prefix, job } = opts
+  const { project, vmName, runId, profile, serviceAccountEmail, bucket, prefix, job, tier } = opts
+  const provisioningModel: CapacityProvisioningModel = tier?.provisioningModel ?? "FLEX_START"
   const maxRunSec = Math.min(
-    job?.maxRunSeconds ?? profile.maxRunSeconds,
-    21_600 // hard safety ceiling: 6h max per hunter-grabbed VM
+    job?.maxRunSeconds ?? tier?.maxRunSeconds ?? profile.maxRunSeconds,
+    MAX_FLEX_START_RUN_SECONDS // 7d (168h) GCP DWS Flex-Start ceiling
   )
+  const requestValidForSec = tier?.requestValidForSeconds ?? profile.requestValidForSeconds
+  const tierId = tier?.id ?? `${Math.round(maxRunSec / 3600)}h`
   const startupScript = buildStartupScript({
     profile: { ...profile, maxRunSeconds: maxRunSec },
     runId,
     bucket,
     prefix,
-    ...(job !== undefined ? { job } : {})
+    ...(job !== undefined ? { job } : {}),
+    ...(tier !== undefined ? { tier } : {})
   })
 
   const sanitizeLabel = (s: string) =>
@@ -298,22 +489,27 @@ export function buildFlexStartInstanceBody(opts: {
       .replace(/[^a-z0-9_-]/g, "-")
       .slice(0, 60)
 
-  return {
+  const body: Record<string, unknown> = {
     name: vmName,
     machineType: `zones/${profile.zone}/machineTypes/${profile.machineType}`,
     labels: {
       "managed-by": "oa-rsi-capacity-hunter",
       "rsi-profile": sanitizeLabel(profile.id),
       "rsi-loop": sanitizeLabel(job?.loopId ?? profile.rsiLoopId),
-      "rsi-run-id": sanitizeLabel(runId)
+      "rsi-run-id": sanitizeLabel(runId),
+      "rsi-tier": sanitizeLabel(tierId)
     },
-    params: {
-      requestValidForDuration: {
-        seconds: String(profile.requestValidForSeconds)
-      }
-    },
+    ...(provisioningModel === "FLEX_START"
+      ? {
+          params: {
+            requestValidForDuration: {
+              seconds: String(requestValidForSec)
+            }
+          }
+        }
+      : {}),
     scheduling: {
-      provisioningModel: "FLEX_START",
+      provisioningModel,
       instanceTerminationAction: "DELETE",
       maxRunDuration: {
         seconds: String(maxRunSec)
@@ -354,6 +550,7 @@ export function buildFlexStartInstanceBody(opts: {
       ]
     }
   }
+  return body
 }
 
 export function buildTpuQueuedResourceBody(opts: {
@@ -366,9 +563,14 @@ export function buildTpuQueuedResourceBody(opts: {
   readonly bucket: string
   readonly prefix: string
   readonly job?: QueuedRsiJob
+  readonly tier?: DurationWaterfallTier
 }): Record<string, unknown> {
-  const { project, vmName, qrId, runId, profile, serviceAccountEmail, bucket, prefix, job } = opts
-  const maxRunSec = Math.min(job?.maxRunSeconds ?? profile.maxRunSeconds, 21_600)
+  const { project, vmName, qrId, runId, profile, serviceAccountEmail, bucket, prefix, job, tier } =
+    opts
+  const maxRunSec = Math.min(
+    job?.maxRunSeconds ?? tier?.maxRunSeconds ?? profile.maxRunSeconds,
+    MAX_FLEX_START_RUN_SECONDS
+  )
   const jobWithQrEnv: QueuedRsiJob = {
     jobId: job?.jobId ?? "",
     loopId: job?.loopId ?? profile.rsiLoopId,
@@ -455,14 +657,16 @@ export function buildGrabNotificationEmail(opts: {
     ? `${grab.jobTitle} (job ${grab.jobId}, loop ${grab.loopId})`
     : `${profile.rsiObjective} (loop ${grab.loopId})`
   const maxHrs = (grab.maxRunSeconds / 3600).toFixed(1)
+  const provisioningLabel = grab.provisioningModel ?? "FLEX_START"
+  const tierSuffix = grab.tierId ? ` [${grab.tierId} ${provisioningLabel}]` : ""
   const lifecycleLineText = holdOnExit
-    ? `Lifecycle:     HOLD MODE: VM stays alive up to ${maxHrs}h (no shutdown on script exit); hypervisor auto-delete at ${maxHrs}h`
-    : `Auto-Delete:   ${maxHrs}h hard hypervisor limit (instanceTerminationAction=DELETE)`
+    ? `Lifecycle:     HOLD MODE (${provisioningLabel}): VM stays alive up to ${maxHrs}h (no shutdown on script exit); hypervisor auto-delete at ${maxHrs}h`
+    : `Auto-Delete:   ${maxHrs}h hard hypervisor limit (${provisioningLabel}, instanceTerminationAction=DELETE)`
   const lifecycleCellHtml = holdOnExit
-    ? `<strong>HOLD MODE:</strong> VM stays alive up to ${maxHrs}h (no shutdown on script exit); hypervisor <code>DELETE</code> at ${maxHrs}h`
-    : `${maxHrs}h (<code>instanceTerminationAction=DELETE</code>)`
+    ? `<strong>HOLD MODE (${provisioningLabel}):</strong> VM stays alive up to ${maxHrs}h (no shutdown on script exit); hypervisor <code>DELETE</code> at ${maxHrs}h`
+    : `${maxHrs}h (<code>${provisioningLabel}</code>, <code>instanceTerminationAction=DELETE</code>)`
 
-  const subject = `[OpenAgents RSI] GRABBED ${profile.displayName} (${grab.zone}) — ${grab.loopId}`
+  const subject = `[OpenAgents RSI] GRABBED ${profile.displayName}${tierSuffix} (${grab.zone}) — ${grab.loopId}`
   const text = [
     `OpenAgents GCP RSI Capacity Hunter grabbed Flex-Start capacity!`,
     ``,
@@ -770,7 +974,7 @@ export function loadConfigFromEnv(
   const maxMonthlyUsd =
     Number.isFinite(parsedMaxMonthly) && parsedMaxMonthly >= 0
       ? parsedMaxMonthly
-      : 300
+      : DEFAULT_MAX_MONTHLY_USD
 
   const rawCooldown = env["PROFILE_COOLDOWN_HOURS"]
   const parsedCooldown =
@@ -804,6 +1008,81 @@ export function loadConfigFromEnv(
     profileCooldownHours,
     forceProfileId: flagVal("--force-profile") ?? (env["FORCE_PROFILE_ID"]?.trim() || null),
     sendTestEmail: hasFlag("--send-test-email") || env["SEND_TEST_EMAIL"] === "true"
+  }
+}
+
+export type WaterfallAttemptOutcome =
+  | {
+      readonly status: "grabbed"
+      readonly grab: ActiveGrabRecord
+    }
+  | {
+      readonly status: "queued"
+      readonly pending: PendingFlexOp
+    }
+  | {
+      readonly status: "stockout"
+      readonly errorCode?: string
+    }
+  | {
+      readonly status: "dry_run"
+    }
+
+export interface WaterfallExecutionResult {
+  readonly outcome: WaterfallAttemptOutcome | null
+  readonly attempted: ReadonlyArray<{
+    readonly profileId: string
+    readonly zone: string
+    readonly tierId: string
+    readonly maxRunSeconds: number
+    readonly provisioningModel: CapacityProvisioningModel
+    readonly status: WaterfallAttemptOutcome["status"]
+  }>
+  readonly stockoutCountsByProfile: Record<string, number>
+}
+
+export async function executeCandidateWaterfall(opts: {
+  readonly candidates: ReadonlyArray<SelectedCandidate>
+  readonly stockoutCountsByProfile: Readonly<Record<string, number>>
+  readonly attemptCandidate: (cand: SelectedCandidate) => Promise<WaterfallAttemptOutcome>
+}): Promise<WaterfallExecutionResult> {
+  const stockoutCountsByProfile: Record<string, number> = { ...opts.stockoutCountsByProfile }
+  const attempted: Array<{
+    readonly profileId: string
+    readonly zone: string
+    readonly tierId: string
+    readonly maxRunSeconds: number
+    readonly provisioningModel: CapacityProvisioningModel
+    readonly status: WaterfallAttemptOutcome["status"]
+  }> = []
+
+  for (const cand of opts.candidates) {
+    const res = await opts.attemptCandidate(cand)
+    attempted.push({
+      profileId: cand.profile.id,
+      zone: cand.profile.zone,
+      tierId: cand.tier.id,
+      maxRunSeconds: cand.effectiveMaxRunSeconds,
+      provisioningModel: cand.tier.provisioningModel,
+      status: res.status
+    })
+    if (res.status === "stockout") {
+      stockoutCountsByProfile[cand.profile.id] =
+        (stockoutCountsByProfile[cand.profile.id] ?? 0) + 1
+      continue
+    }
+    // Stop immediately on first grabbed, queued, or dry_run — NEVER launch shorter tiers after a grant/queue.
+    return {
+      outcome: res,
+      attempted,
+      stockoutCountsByProfile
+    }
+  }
+
+  return {
+    outcome: null,
+    attempted,
+    stockoutCountsByProfile
   }
 }
 
@@ -895,7 +1174,8 @@ export async function runHunterTick(config: HunterConfig): Promise<void> {
   const stillPending: Array<PendingFlexOp> = []
   let activeGrabs = [...state.activeGrabs]
   let lastGrabByProfile: Record<string, string> = { ...state.lastGrabByProfile }
-  const stockoutCountsByProfile = { ...state.stockoutCountsByProfile }
+  let stockoutCountsByProfile = { ...state.stockoutCountsByProfile }
+  let tierBackoffUntil: Record<string, string> = { ...(state.tierBackoffUntil ?? {}) }
   let monthEstimatedSpendUsd = state.monthEstimatedSpendUsd
   let totalGrabs = state.totalGrabs
 
@@ -918,14 +1198,17 @@ export async function runHunterTick(config: HunterConfig): Promise<void> {
     if (opStatus.status !== "DONE") {
       stillPending.push(op)
       console.log(
-        `[oa-rsi-capacity-hunter] Flex-Start op ${op.opName} (${op.profileId}) still ${opStatus.status}`
+        `[oa-rsi-capacity-hunter] Flex-Start op ${op.opName} (${op.profileId}${op.tierId ? `:${op.tierId}` : ""}) still ${opStatus.status}`
       )
       continue
     }
     if (opStatus.errorCode) {
       stockoutCountsByProfile[op.profileId] = (stockoutCountsByProfile[op.profileId] ?? 0) + 1
+      if (op.tierId) {
+        tierBackoffUntil = recordTierBackoff(tierBackoffUntil, op.profileId, op.tierId, now)
+      }
       console.log(
-        `[oa-rsi-capacity-hunter] Pending op ${op.opName} (${op.profileId}) ended with ${opStatus.errorCode}: ${opStatus.errorMessage ?? ""}`
+        `[oa-rsi-capacity-hunter] Pending op ${op.opName} (${op.profileId}${op.tierId ? `:${op.tierId}` : ""}) ended with ${opStatus.errorCode}: ${opStatus.errorMessage ?? ""}`
       )
       continue
     }
@@ -938,10 +1221,12 @@ export async function runHunterTick(config: HunterConfig): Promise<void> {
       profileId: op.profileId,
       zone: op.zone,
       resourceKind: op.resourceKind ?? "gce_instance",
+      ...(op.tierId ? { tierId: op.tierId } : {}),
+      ...(op.provisioningModel ? { provisioningModel: op.provisioningModel } : {}),
       machineType: profile.machineType,
       grabbedAtIso: now.toISOString(),
       estMaxCostUsd: op.estMaxCostUsd,
-      maxRunSeconds: profile.maxRunSeconds,
+      maxRunSeconds: op.maxRunSeconds ?? profile.maxRunSeconds,
       loopId: op.loopId,
       ...(op.jobId ? { jobId: op.jobId } : {}),
       ...(op.jobTitle ? { jobTitle: op.jobTitle } : {}),
@@ -950,6 +1235,7 @@ export async function runHunterTick(config: HunterConfig): Promise<void> {
     }
     activeGrabs.push(grab)
     lastGrabByProfile[op.profileId] = now.toISOString()
+    tierBackoffUntil = {}
     monthEstimatedSpendUsd += op.estMaxCostUsd
     totalGrabs += 1
 
@@ -972,7 +1258,7 @@ export async function runHunterTick(config: HunterConfig): Promise<void> {
       ...email
     })
     console.log(
-      `[oa-rsi-capacity-hunter] GRABBED ${op.vmName} (${op.profileId}); email=${JSON.stringify(emailRes)}`
+      `[oa-rsi-capacity-hunter] GRABBED ${op.vmName} (${op.profileId}${op.tierId ? `:${op.tierId}` : ""}); email=${JSON.stringify(emailRes)}`
     )
   }
 
@@ -1027,10 +1313,11 @@ export async function runHunterTick(config: HunterConfig): Promise<void> {
     pendingOps: stillPending,
     activeGrabs: stillActiveGrabs,
     lastGrabByProfile,
-    stockoutCountsByProfile
+    stockoutCountsByProfile,
+    tierBackoffUntil
   }
 
-  // 4. Load queued RSI jobs and pick eligible Flex-Start candidates.
+  // 4. Load queued RSI jobs and pick eligible duration-waterfall candidates.
   const queuedItems = await gcsListQueuedJobs(token, config.bucket, config.prefix)
   const candidates = selectCandidates({
     state,
@@ -1050,179 +1337,204 @@ export async function runHunterTick(config: HunterConfig): Promise<void> {
     return
   }
 
-  for (const cand of candidates) {
-    const runId = `${cand.profile.id.slice(0, 12)}-${now.toISOString().replace(/[-:T.Z]/g, "").slice(0, 14)}`
-    const vmName = `oa-rsi-${cand.profile.id.slice(0, 10)}-${now.getTime().toString(36)}`.slice(0, 62)
-    const isTpuQr = isTpuQueuedResourceProfile(cand.profile)
-    const body = isTpuQr
-      ? buildTpuQueuedResourceBody({
-          project: config.project,
+  const wfResult = await executeCandidateWaterfall({
+    candidates,
+    stockoutCountsByProfile,
+    attemptCandidate: async (cand): Promise<WaterfallAttemptOutcome> => {
+      const tierSlug = cand.tier.id.replace(/[^a-z0-9]/gi, "").toLowerCase()
+      const profileSlug = cand.profile.id.slice(0, 10).replace(/-+$/, "")
+      const runId = `${cand.profile.id.slice(0, 12)}-${tierSlug}-${now.toISOString().replace(/[-:T.Z]/g, "").slice(0, 14)}`
+      const vmName = `oa-rsi-${profileSlug}-${tierSlug}-${now.getTime().toString(36)}`
+        .slice(0, 62)
+        .replace(/-+$/, "")
+      const isTpuQr = isTpuQueuedResourceProfile(cand.profile)
+      const body = isTpuQr
+        ? buildTpuQueuedResourceBody({
+            project: config.project,
+            vmName,
+            qrId: vmName,
+            runId,
+            profile: cand.profile,
+            serviceAccountEmail: config.serviceAccountEmail,
+            bucket: config.bucket,
+            prefix: config.prefix,
+            tier: cand.tier,
+            ...(cand.job !== undefined ? { job: cand.job } : {})
+          })
+        : buildFlexStartInstanceBody({
+            project: config.project,
+            vmName,
+            runId,
+            profile: cand.profile,
+            serviceAccountEmail: config.serviceAccountEmail,
+            bucket: config.bucket,
+            prefix: config.prefix,
+            tier: cand.tier,
+            ...(cand.job !== undefined ? { job: cand.job } : {})
+          })
+
+      if (config.dryRun) {
+        console.log(
+          `[oa-rsi-capacity-hunter] [DRY-RUN] Would request ${cand.tier.provisioningModel} (${cand.tier.label}, ${isTpuQr ? "tpu.v2alpha1.queuedResources" : "compute.beta.instances"}) ${cand.profile.machineType} (${cand.profile.zone}) as ${vmName} for ${cand.reason} (est $${cand.effectiveEstMaxCostUsd})`
+        )
+        return { status: "dry_run" }
+      }
+
+      const createUrl = isTpuQr
+        ? `https://tpu.googleapis.com/v2alpha1/projects/${config.project}/locations/${cand.profile.zone}/queuedResources?queuedResourceId=${encodeURIComponent(vmName)}`
+        : `https://compute.googleapis.com/compute/beta/projects/${config.project}/zones/${cand.profile.zone}/instances`
+      const res = await fetch(createUrl, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify(body)
+      })
+      const resJson = (await res.json()) as {
+        name?: string
+        error?: { message?: string; code?: number }
+      }
+
+      if (!res.ok || !resJson.name) {
+        console.log(
+          `[oa-rsi-capacity-hunter] Immediate reject for ${cand.profile.id}:${cand.tier.id} (${cand.profile.zone}): HTTP ${res.status} ${resJson.error?.message ?? ""}`
+        )
+        return { status: "stockout", errorCode: `HTTP_${res.status}` }
+      }
+
+      if (isTpuQr) {
+        if (cand.job) {
+          const matchQueue = queuedItems.find((q) => q.job.jobId === cand.job?.jobId)
+          if (matchQueue) await gcsDeleteObject(token, config.bucket, matchQueue.objectName)
+        }
+        const pendingQr: PendingFlexOp = {
+          opName: vmName,
           vmName,
-          qrId: vmName,
           runId,
-          profile: cand.profile,
-          serviceAccountEmail: config.serviceAccountEmail,
-          bucket: config.bucket,
-          prefix: config.prefix,
-          ...(cand.job !== undefined ? { job: cand.job } : {})
-        })
-      : buildFlexStartInstanceBody({
-          project: config.project,
-          vmName,
-          runId,
-          profile: cand.profile,
-          serviceAccountEmail: config.serviceAccountEmail,
-          bucket: config.bucket,
-          prefix: config.prefix,
-          ...(cand.job !== undefined ? { job: cand.job } : {})
-        })
+          profileId: cand.profile.id,
+          zone: cand.profile.zone,
+          resourceKind: "tpu_queued_resource",
+          tierId: cand.tier.id,
+          provisioningModel: cand.tier.provisioningModel,
+          maxRunSeconds: cand.effectiveMaxRunSeconds,
+          submittedAtIso: now.toISOString(),
+          estMaxCostUsd: cand.effectiveEstMaxCostUsd,
+          ...(cand.job?.jobId ? { jobId: cand.job.jobId } : {}),
+          ...(cand.job?.title ? { jobTitle: cand.job.title } : {}),
+          loopId: cand.job?.loopId ?? cand.profile.rsiLoopId
+        }
+        console.log(
+          `[oa-rsi-capacity-hunter] Queued Cloud TPU v2alpha1 FLEX_START (${cand.tier.requestValidForSeconds}s window): qr=${vmName} profile=${cand.profile.id}:${cand.tier.id}`
+        )
+        return { status: "queued", pending: pendingQr }
+      }
 
-    if (config.dryRun) {
-      console.log(
-        `[oa-rsi-capacity-hunter] [DRY-RUN] Would request FLEX_START (${isTpuQr ? "tpu.v2alpha1.queuedResources" : "compute.beta.instances"}) ${cand.profile.machineType} (${cand.profile.zone}) as ${vmName} for ${cand.reason}`
-      )
-      break
-    }
+      // Brief 5s check: if it immediately stocks out, fall through to next waterfall tier; if grabbed or queued, stop!
+      await new Promise((r) => setTimeout(r, 5000))
+      const check = await getZoneOperation(token, config.project, cand.profile.zone, resJson.name)
+      if (check.status === "DONE" && check.errorCode) {
+        console.log(
+          `[oa-rsi-capacity-hunter] Quick stockout for ${cand.profile.id}:${cand.tier.id} (${cand.profile.zone}): ${check.errorCode}`
+        )
+        return { status: "stockout", errorCode: check.errorCode }
+      }
 
-    const createUrl = isTpuQr
-      ? `https://tpu.googleapis.com/v2alpha1/projects/${config.project}/locations/${cand.profile.zone}/queuedResources?queuedResourceId=${encodeURIComponent(vmName)}`
-      : `https://compute.googleapis.com/compute/beta/projects/${config.project}/zones/${cand.profile.zone}/instances`
-    const res = await fetch(createUrl, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify(body)
-    })
-    const resJson = (await res.json()) as {
-      name?: string
-      error?: { message?: string; code?: number }
-    }
-
-    if (!res.ok || !resJson.name) {
-      stockoutCountsByProfile[cand.profile.id] =
-        (stockoutCountsByProfile[cand.profile.id] ?? 0) + 1
-      console.log(
-        `[oa-rsi-capacity-hunter] Immediate reject for ${cand.profile.id} (${cand.profile.zone}): HTTP ${res.status} ${resJson.error?.message ?? ""}`
-      )
-      continue
-    }
-
-    if (isTpuQr) {
       if (cand.job) {
         const matchQueue = queuedItems.find((q) => q.job.jobId === cand.job?.jobId)
-        if (matchQueue) await gcsDeleteObject(token, config.bucket, matchQueue.objectName)
+        if (matchQueue) {
+          await gcsDeleteObject(token, config.bucket, matchQueue.objectName)
+        }
       }
-      const pendingQr: PendingFlexOp = {
-        opName: vmName,
+
+      if (check.status === "DONE" && !check.errorCode) {
+        const grab: ActiveGrabRecord = {
+          vmName,
+          runId,
+          profileId: cand.profile.id,
+          zone: cand.profile.zone,
+          tierId: cand.tier.id,
+          provisioningModel: cand.tier.provisioningModel,
+          machineType: cand.profile.machineType,
+          grabbedAtIso: now.toISOString(),
+          estMaxCostUsd: cand.effectiveEstMaxCostUsd,
+          maxRunSeconds: cand.effectiveMaxRunSeconds,
+          loopId: cand.job?.loopId ?? cand.profile.rsiLoopId,
+          ...(cand.job?.jobId ? { jobId: cand.job.jobId } : {}),
+          ...(cand.job?.title ? { jobTitle: cand.job.title } : {}),
+          outputGcs: `gs://${config.bucket}/${config.prefix}/runs/${runId}`,
+          notifiedGrab: true
+        }
+        const previewState: HunterState = {
+          ...state,
+          monthEstimatedSpendUsd: state.monthEstimatedSpendUsd + cand.effectiveEstMaxCostUsd,
+          totalGrabs: state.totalGrabs + 1
+        }
+        const email = buildGrabNotificationEmail({
+          project: config.project,
+          grab,
+          profile: cand.profile,
+          state: previewState,
+          maxMonthlyUsd: config.maxMonthlyUsd
+        })
+        const emailRes = await sendResendEmail({
+          apiKey: config.resendApiKey,
+          from: config.fromEmail,
+          to: cand.job?.notifyEmail ?? config.notifyEmail,
+          ...email
+        })
+        console.log(
+          `[oa-rsi-capacity-hunter] GRABBED IMMEDIATELY ${vmName} (${cand.profile.id}:${cand.tier.id} ${cand.tier.provisioningModel}); email=${JSON.stringify(emailRes)}`
+        )
+        return { status: "grabbed", grab }
+      }
+
+      // Queued in DWS Flex-Start! Track in state.pendingOps so next tick notifies on grant (or backs off tier on expiry).
+      const pending: PendingFlexOp = {
+        opName: resJson.name,
         vmName,
         runId,
         profileId: cand.profile.id,
         zone: cand.profile.zone,
-        resourceKind: "tpu_queued_resource",
+        tierId: cand.tier.id,
+        provisioningModel: cand.tier.provisioningModel,
+        maxRunSeconds: cand.effectiveMaxRunSeconds,
         submittedAtIso: now.toISOString(),
-        estMaxCostUsd: cand.profile.estMaxCostUsd,
+        estMaxCostUsd: cand.effectiveEstMaxCostUsd,
         ...(cand.job?.jobId ? { jobId: cand.job.jobId } : {}),
         ...(cand.job?.title ? { jobTitle: cand.job.title } : {}),
         loopId: cand.job?.loopId ?? cand.profile.rsiLoopId
       }
-      state = {
-        ...state,
-        pendingOps: [...state.pendingOps, pendingQr],
-        stockoutCountsByProfile
-      }
       console.log(
-        `[oa-rsi-capacity-hunter] Queued Cloud TPU v2alpha1 FLEX_START (${cand.profile.requestValidForSeconds}s window): qr=${vmName} profile=${cand.profile.id}`
+        `[oa-rsi-capacity-hunter] Queued in DWS ${cand.tier.provisioningModel} (${cand.tier.requestValidForSeconds}s window): op=${resJson.name} vm=${vmName} profile=${cand.profile.id}:${cand.tier.id}`
       )
-      break
+      return { status: "queued", pending }
     }
+  })
 
-    // Brief 6s check: if it immediately stocks out, fall through to next profile; if grabbed or queued, stop!
-    await new Promise((r) => setTimeout(r, 6000))
-    const check = await getZoneOperation(token, config.project, cand.profile.zone, resJson.name)
-    if (check.status === "DONE" && check.errorCode) {
-      stockoutCountsByProfile[cand.profile.id] =
-        (stockoutCountsByProfile[cand.profile.id] ?? 0) + 1
-      console.log(
-        `[oa-rsi-capacity-hunter] Quick stockout for ${cand.profile.id}: ${check.errorCode}`
-      )
-      continue
-    }
-
-    if (cand.job) {
-      const matchQueue = queuedItems.find((q) => q.job.jobId === cand.job?.jobId)
-      if (matchQueue) {
-        await gcsDeleteObject(token, config.bucket, matchQueue.objectName)
-      }
-    }
-
-    if (check.status === "DONE" && !check.errorCode) {
-      // Grabbed immediately (< 6s)!
-      const grab: ActiveGrabRecord = {
-        vmName,
-        runId,
-        profileId: cand.profile.id,
-        zone: cand.profile.zone,
-        machineType: cand.profile.machineType,
-        grabbedAtIso: now.toISOString(),
-        estMaxCostUsd: cand.profile.estMaxCostUsd,
-        maxRunSeconds: cand.job?.maxRunSeconds ?? cand.profile.maxRunSeconds,
-        loopId: cand.job?.loopId ?? cand.profile.rsiLoopId,
-        ...(cand.job?.jobId ? { jobId: cand.job.jobId } : {}),
-        ...(cand.job?.title ? { jobTitle: cand.job.title } : {}),
-        outputGcs: `gs://${config.bucket}/${config.prefix}/runs/${runId}`,
-        notifiedGrab: true
-      }
-      state = {
-        ...state,
-        monthEstimatedSpendUsd: state.monthEstimatedSpendUsd + cand.profile.estMaxCostUsd,
-        totalGrabs: state.totalGrabs + 1,
-        activeGrabs: [...state.activeGrabs, grab],
-        lastGrabByProfile: { ...state.lastGrabByProfile, [cand.profile.id]: now.toISOString() },
-        stockoutCountsByProfile
-      }
-      const email = buildGrabNotificationEmail({
-        project: config.project,
-        grab,
-        profile: cand.profile,
-        state,
-        maxMonthlyUsd: config.maxMonthlyUsd
-      })
-      const emailRes = await sendResendEmail({
-        apiKey: config.resendApiKey,
-        from: config.fromEmail,
-        to: cand.job?.notifyEmail ?? config.notifyEmail,
-        ...email
-      })
-      console.log(
-        `[oa-rsi-capacity-hunter] GRABBED IMMEDIATELY ${vmName} (${cand.profile.id}); email=${JSON.stringify(emailRes)}`
-      )
-      break
-    }
-
-    // Queued in DWS Flex-Start for the 14m window! Track in state.pendingOps so next tick notifies on grant.
-    const pending: PendingFlexOp = {
-      opName: resJson.name,
-      vmName,
-      runId,
-      profileId: cand.profile.id,
-      zone: cand.profile.zone,
-      submittedAtIso: now.toISOString(),
-      estMaxCostUsd: cand.profile.estMaxCostUsd,
-      ...(cand.job?.jobId ? { jobId: cand.job.jobId } : {}),
-      ...(cand.job?.title ? { jobTitle: cand.job.title } : {}),
-      loopId: cand.job?.loopId ?? cand.profile.rsiLoopId
-    }
+  stockoutCountsByProfile = wfResult.stockoutCountsByProfile
+  if (wfResult.outcome?.status === "grabbed") {
+    const { grab } = wfResult.outcome
     state = {
       ...state,
-      pendingOps: [...state.pendingOps, pending],
+      monthEstimatedSpendUsd: state.monthEstimatedSpendUsd + grab.estMaxCostUsd,
+      totalGrabs: state.totalGrabs + 1,
+      activeGrabs: [...state.activeGrabs, grab],
+      lastGrabByProfile: { ...state.lastGrabByProfile, [grab.profileId]: now.toISOString() },
+      stockoutCountsByProfile,
+      tierBackoffUntil: {}
+    }
+  } else if (wfResult.outcome?.status === "queued") {
+    state = {
+      ...state,
+      pendingOps: [...state.pendingOps, wfResult.outcome.pending],
       stockoutCountsByProfile
     }
-    console.log(
-      `[oa-rsi-capacity-hunter] Queued in DWS Flex-Start (${cand.profile.requestValidForSeconds}s window): op=${resJson.name} vm=${vmName} profile=${cand.profile.id}`
-    )
-    break
+  } else {
+    state = {
+      ...state,
+      stockoutCountsByProfile
+    }
   }
 
   if (!config.dryRun) {
