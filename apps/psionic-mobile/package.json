@@ -1,6 +1,6 @@
 {
   "name": "@openagentsinc/psionic-mobile",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "license": "SEE LICENSE IN LICENSE",
   "private": true,
   "type": "module",
@@ -9,7 +9,9 @@
     "dev": "vp dev --config vite.config.ts --port 5184 --strictPort",
     "build": "vp build --config vite.config.ts && node scripts/finalize-bundle.mjs",
     "check": "tsc --noEmit -p tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "ota:bundle": "node scripts/bundle-ota.mjs",
+    "ota:publish": "node scripts/publish-ota.mjs --gcs-bucket gs://openagentsgemini-cli-releases/psionic-mobile/ota"
   },
   "dependencies": {
     "@openagentsinc/shared": "workspace:*",

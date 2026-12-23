@@ -50,6 +50,7 @@ import {
 } from "../src/terminalVtSheet.ts"
 import {
   extractComposerTrigger,
+  filterMobileWorkspaces,
   uiPermissionToWire,
   wirePermissionToUi
 } from "../src/workspaceControls.ts"
@@ -399,6 +400,105 @@ describe("PsionicMobileApp New Thread worktree picker & Thread Controls drawer",
           yield* play.click(Locator.text("Git"))
           yield* Effect.promise(() => new Promise<void>((r) => setTimeout(r, 35)))
           yield* play.expect(Locator.testId("git-entry-0")).toExist()
+        }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
+      )
+    } finally {
+      await new Promise<void>((r) => server.close(() => r()))
+    }
+  })
+
+  it("bounds 18 worktrees in a scrollable container with workspace filter and sticky Start thread footer", async () => {
+    const manyWorkspaces = Array.from({ length: 18 }, (_, i) => ({
+      path: `/Users/chris/work/wt-${i + 1}`,
+      name: i === 14 ? "psionic-mobile-ota" : `openagents-wt-${i + 1}`,
+      branch: i === 14 ? "feat/ota-pill" : `feat/worktree-${i + 1}`,
+      isWorktree: i > 0,
+      updatedAt: "2026-12-23T04:00:00Z"
+    }))
+
+    expect(filterMobileWorkspaces(manyWorkspaces, "ota-pill")).toHaveLength(1)
+    expect(filterMobileWorkspaces(manyWorkspaces, "ota-pill")[0]?.originalIndex).toBe(14)
+
+    const server = http.createServer((req, res) => {
+      const urlObj = new URL(req.url ?? "/", "http://127.0.0.1")
+      res.setHeader("content-type", "application/json; charset=utf-8")
+      if (urlObj.pathname === "/api/session" && req.method === "GET") {
+        res.writeHead(200)
+        res.end(JSON.stringify({ sessions: [] }))
+        return
+      }
+      if (urlObj.pathname === "/api/catalog/session" && req.method === "GET") {
+        res.writeHead(200)
+        res.end(JSON.stringify({ sessions: [] }))
+        return
+      }
+      if (urlObj.pathname === "/api/workspace/recent" && req.method === "GET") {
+        res.writeHead(200)
+        res.end(
+          JSON.stringify({
+            defaultCwd: manyWorkspaces[0]!.path,
+            workspaces: manyWorkspaces
+          })
+        )
+        return
+      }
+      res.writeHead(404)
+      res.end(JSON.stringify({ message: "Not found" }))
+    })
+
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject)
+      server.listen(0, "127.0.0.1", () => resolve())
+    })
+    const port = (server.address() as net.AddressInfo).port
+    const origin = `http://127.0.0.1:${port}`
+
+    try {
+      Object.defineProperty(globalThis, "localStorage", {
+        value: createMemoryStorage({
+          oa_mobile_dev_hosts: JSON.stringify([
+            {
+              hostId: "srv_wt_many",
+              displayName: "Studio Mac",
+              authority: `127.0.0.1:${port}`,
+              platform: "darwin",
+              reachability: "connected",
+              activeRouteKind: "lan",
+              activeUrl: origin,
+              rttMs: 2,
+              candidateUrls: [{ kind: "lan", url: origin }],
+              token: "pss1.wt_many"
+            }
+          ])
+        }),
+        configurable: true
+      })
+      Object.defineProperty(globalThis, "window", {
+        value: {
+          innerWidth: 390,
+          location: { hash: "", origin: "http://127.0.0.1:5184" }
+        },
+        configurable: true
+      })
+
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const play = yield* HtmlPlay.make(PsionicMobileApp, {})
+          yield* Effect.promise(() => new Promise<void>((r) => setTimeout(r, 40)))
+
+          yield* play.click(Locator.testId("new-thread-btn"))
+          yield* Effect.promise(() => new Promise<void>((r) => setTimeout(r, 40)))
+
+          yield* play.expect(Locator.testId("new-thread-drawer")).toExist()
+          yield* play.expect(Locator.testId("new-thread-workspaces-scroll")).toExist()
+          yield* play.expect(Locator.testId("new-thread-workspace-filter")).toExist()
+          yield* play.expect(Locator.testId("new-thread-footer")).toExist()
+          yield* play.expect(Locator.testId("confirm-new-thread-btn")).toExist()
+          yield* play.expect(Locator.testId("select-workspace-17")).toExist()
+
+          yield* play.type(Locator.testId("new-thread-workspace-filter"), "ota-pill")
+          yield* play.expect(Locator.testId("select-workspace-14")).toExist()
+          yield* play.expect(Locator.testId("select-workspace-0")).toBeAbsent()
         }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
       )
     } finally {

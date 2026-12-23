@@ -364,6 +364,7 @@ const renderSheetActionBtn = <Msg>(
   h: Html.H<Msg>,
   opts: {
     readonly primary?: boolean | undefined
+    readonly block?: boolean | undefined
     readonly key?: string | undefined
     readonly size?: "xs" | "sm" | "md" | undefined
     readonly loading?: boolean | undefined
@@ -380,6 +381,7 @@ const renderSheetActionBtn = <Msg>(
     ? ArcadeArwesButton(h, {
         key: opts.key,
         size: opts.size === "xs" || opts.size === "sm" ? "sm" : opts.size,
+        block: opts.block,
         loading: opts.loading,
         disabled: opts.disabled,
         onClick: opts.onClick,
@@ -393,6 +395,7 @@ const renderSheetActionBtn = <Msg>(
         key: opts.key,
         preset: "hud",
         size: opts.size,
+        block: opts.block,
         loading: opts.loading,
         selected: opts.selected,
         disabled: opts.disabled,
@@ -417,6 +420,7 @@ export interface RenderNewThreadDrawerOptions<Msg> {
   readonly selectedHostId: string
   readonly workspaces: ReadonlyArray<MobileWorkspaceSummary>
   readonly selectedWorkspacePath: string
+  readonly workspaceFilter?: string | undefined
   readonly useWorktree: boolean
   readonly baseBranch?: string | undefined
   readonly availableBranches?: ReadonlyArray<string> | undefined
@@ -435,6 +439,7 @@ export interface RenderNewThreadDrawerOptions<Msg> {
   readonly onClose: Msg
   readonly onSelectHost: (hostId: string) => Msg
   readonly onSelectWorkspace: (workspacePath: string) => Msg
+  readonly onWorkspaceFilterChange?: ((query: string) => Msg) | undefined
   readonly onToggleWorktree: (checked: boolean) => Msg
   readonly onOpenModelPicker: Msg
   readonly onCloseModelPicker: Msg
@@ -443,189 +448,245 @@ export interface RenderNewThreadDrawerOptions<Msg> {
   readonly onStartThread: Msg
 }
 
+export function filterMobileWorkspaces(
+  workspaces: ReadonlyArray<MobileWorkspaceSummary>,
+  rawQuery: string | undefined
+): ReadonlyArray<{ readonly workspace: MobileWorkspaceSummary; readonly originalIndex: number }> {
+  const query = (rawQuery ?? "").trim().toLowerCase()
+  const indexed = workspaces.map((workspace, originalIndex) => ({ workspace, originalIndex }))
+  if (!query) return indexed
+  return indexed.filter(({ workspace }) => {
+    const haystack = `${workspace.name} ${workspace.branch ?? ""} ${workspace.path}`.toLowerCase()
+    return haystack.includes(query)
+  })
+}
+
 export const renderNewThreadDrawer = <Msg>(
   h: Html.H<Msg>,
   opts: RenderNewThreadDrawerOptions<Msg>
 ) => {
   const activeHost =
     opts.hosts.find((item) => item.hostId === opts.selectedHostId) ?? opts.hosts[0]
+  const workspaceFilter = opts.workspaceFilter ?? ""
+  const filteredWorkspaces = filterMobileWorkspaces(opts.workspaces, workspaceFilter)
+  const showWorkspaceFilter =
+    opts.onWorkspaceFilterChange !== undefined &&
+    (opts.workspaces.length >= 6 || workspaceFilter.length > 0)
+
   return Drawer(h, {
     key: "mobile-new-thread-drawer",
     open: opts.open,
     onClose: opts.onClose,
     title: "New thread",
     swipeDirection: "down",
-    className: "pm-diff-drawer",
+    className: "pm-diff-drawer pm-new-thread-drawer",
     testId: "new-thread-drawer",
-    children: h.div.class("pm-diff-drawer-stack").children(
-      opts.hosts.length > 1
-        ? h.div
-            .class("pm-actions-row")
-            .attrs({ "data-testid": "new-thread-host-switcher" })
-            .children(
-              ...opts.hosts.map((host) =>
-                renderSheetActionBtn(h, {
-                  key: `nt-host-${host.hostId}`,
-                  size: "xs",
-                  selected: host.hostId === activeHost?.hostId,
-                  onClick: opts.onSelectHost(host.hostId),
-                  label: host.displayName.split(" ").slice(0, 2).join(" ")
-                })
-              )
-            )
-        : activeHost
-          ? InlinePair(h, {
-              primary: "Host",
-              muted: activeHost.displayName
-            })
-          : null,
-      h.div.class("pm-sheet-row-between").children(
-        InlinePair(h, { primary: "Model", muted: "" }),
-        ModelPicker(h, {
-          key: "new-thread-model-picker",
-          props: {
-            open: opts.open && opts.modelPickerOpen,
-            selectedModel: opts.selectedModel,
-            models: [...opts.modelOptions],
-            favoriteModels: [...opts.favoriteModels],
-            recentModels: [...opts.recentModels],
-            testId: "new-thread-model-trigger"
-          },
-          onEmit: {
-            RequestedOpen: () => opts.onOpenModelPicker,
-            RequestedClose: () => opts.onCloseModelPicker,
-            SelectedModel: ({ modelId }) => opts.onSelectModel(modelId),
-            ToggledFavorite: ({ modelId }) => opts.onToggleFavoriteModel(modelId),
-            RequestedManage: () => opts.onCloseModelPicker,
-            RequestedDownloadLocal: () => undefined
-          }
-        })
-      ),
-      Switch(h, {
-        checked: opts.useWorktree,
-        label: "New worktree",
-        testId: "new-thread-worktree-switch",
-        onCheckedChange: opts.onToggleWorktree
-      }),
-      opts.useWorktree && (opts.branchesLoading || (opts.availableBranches && opts.availableBranches.length > 0))
-        ? h.div
-            .class("pm-sheet-section")
-            .attrs({ "data-testid": "new-thread-base-branch-picker" })
-            .children(
-              InlinePair(h, {
-                primary: "Base branch",
-                muted: opts.baseBranch || opts.availableBranches?.[0] || "main"
-              }),
-              opts.branchesLoading && (!opts.availableBranches || opts.availableBranches.length === 0)
-                ? h.div.class("pm-status-line").children(
-                    RingGlyph(h, { state: "working", size: 10, decorative: true }),
-                    h.span("Loading")
-                  )
-                : h.div.class("pm-actions-row").children(
-                    ...(opts.availableBranches ?? []).slice(0, 6).map((branch) => {
-                      const activeBranch = opts.baseBranch || opts.availableBranches?.[0]
-                      return renderSheetActionBtn(h, {
-                        key: `nt-branch-${branch}`,
-                        size: "xs",
-                        selected: branch === activeBranch,
-                        onClick: opts.onSelectBaseBranch ? opts.onSelectBaseBranch(branch) : undefined,
-                        testId: `new-thread-branch-${branch}`,
-                        label: branch
-                      })
-                    })
-                  )
-            )
-        : null,
-      opts.onChangeDraftPrompt
-        ? h.div
-            .class("pm-sheet-section")
-            .attrs({ "data-testid": "new-thread-draft-composer" })
-            .children(
-              opts.draftAttachments && opts.draftAttachments.length > 0
-                ? h.div
-                    .class("pm-actions-row")
-                    .attrs({ "data-testid": "new-thread-attachments" })
-                    .children(
-                      ...opts.draftAttachments.map((att) =>
-                        renderSheetActionBtn(h, {
-                          key: `nt-att-${att.id}`,
-                          size: "xs",
-                          onClick: opts.onRemoveDraftAttachment
-                            ? opts.onRemoveDraftAttachment(att.id)
-                            : undefined,
-                          testId: `new-thread-att-remove-${att.id}`,
-                          ariaLabel: `Remove ${att.name}`,
-                          label: `${att.name} ×`
-                        })
-                      )
-                    )
-                : null,
-              h.textarea
-                .class("pm-pair-input")
-                .attrs({
-                  id: "pm-new-thread-draft-input",
-                  rows: "3",
-                  value: opts.draftPrompt ?? "",
-                  placeholder: "First prompt",
-                  "aria-label": "First prompt",
-                  "data-testid": "new-thread-draft-prompt"
-                })
-                .on("input", (ev) => opts.onChangeDraftPrompt!(ev.value)),
-              opts.onAddDraftAttachment
-                ? h.div.class("pm-actions-row").children(
-                    renderSheetActionBtn(h, {
-                      size: "xs",
-                      onClick: opts.onAddDraftAttachment,
-                      testId: "new-thread-add-attachment-btn",
-                      label: "Attach"
-                    })
-                  )
-                : null
-            )
-        : null,
-      opts.loading && opts.workspaces.length === 0
-        ? h.div.class("pm-status-line").children(
-            RingGlyph(h, { state: "working", size: 10, decorative: true }),
-            h.span("Loading")
-          )
-        : opts.workspaces.length > 0
-          ? h.div.class("pm-hud-bay").children(
-              SciFiFrame(h, { variant: "corners", strokeWidth: 1, cornerLength: 10 }),
-              RowList(h, {
-                label: "Workspaces",
-                dividers: true,
-                testId: "new-thread-workspaces-list",
-                children: opts.workspaces.map((ws, idx) => {
-                  const isSelected = ws.path === opts.selectedWorkspacePath
-                  return Row(h, {
-                    key: `ws-${idx}-${ws.path}`,
-                    size: "settings",
-                    selected: isSelected,
-                    ring: {
-                      state: isSelected ? "semantic" : "idle",
-                      tone: isSelected ? "ok" : undefined,
-                      size: 10
-                    },
-                    pair: {
-                      primary: ws.name,
-                      muted: ws.branch ?? (ws.isWorktree ? "Worktree" : "Folder")
-                    },
-                    onSelect: opts.onSelectWorkspace(ws.path),
-                    mainTestId: `select-workspace-${idx}`
+    children: h.div.class("pm-new-thread-shell").children(
+      h.div.class("pm-new-thread-body").children(
+        opts.hosts.length > 1
+          ? h.div
+              .class("pm-actions-row")
+              .attrs({ "data-testid": "new-thread-host-switcher" })
+              .children(
+                ...opts.hosts.map((host) =>
+                  renderSheetActionBtn(h, {
+                    key: `nt-host-${host.hostId}`,
+                    size: "xs",
+                    selected: host.hostId === activeHost?.hostId,
+                    onClick: opts.onSelectHost(host.hostId),
+                    label: host.displayName.split(" ").slice(0, 2).join(" ")
                   })
-                })
+                )
+              )
+          : activeHost
+            ? InlinePair(h, {
+                primary: "Host",
+                muted: activeHost.displayName
               })
-            )
+            : null,
+        h.div.class("pm-sheet-row-between").children(
+          InlinePair(h, { primary: "Model", muted: "" }),
+          ModelPicker(h, {
+            key: "new-thread-model-picker",
+            props: {
+              open: opts.open && opts.modelPickerOpen,
+              selectedModel: opts.selectedModel,
+              models: [...opts.modelOptions],
+              favoriteModels: [...opts.favoriteModels],
+              recentModels: [...opts.recentModels],
+              testId: "new-thread-model-trigger"
+            },
+            onEmit: {
+              RequestedOpen: () => opts.onOpenModelPicker,
+              RequestedClose: () => opts.onCloseModelPicker,
+              SelectedModel: ({ modelId }) => opts.onSelectModel(modelId),
+              ToggledFavorite: ({ modelId }) => opts.onToggleFavoriteModel(modelId),
+              RequestedManage: () => opts.onCloseModelPicker,
+              RequestedDownloadLocal: () => undefined
+            }
+          })
+        ),
+        Switch(h, {
+          checked: opts.useWorktree,
+          label: "New worktree",
+          testId: "new-thread-worktree-switch",
+          onCheckedChange: opts.onToggleWorktree
+        }),
+        opts.useWorktree && (opts.branchesLoading || (opts.availableBranches && opts.availableBranches.length > 0))
+          ? h.div
+              .class("pm-sheet-section")
+              .attrs({ "data-testid": "new-thread-base-branch-picker" })
+              .children(
+                InlinePair(h, {
+                  primary: "Base branch",
+                  muted: opts.baseBranch || opts.availableBranches?.[0] || "main"
+                }),
+                opts.branchesLoading && (!opts.availableBranches || opts.availableBranches.length === 0)
+                  ? h.div.class("pm-status-line").children(
+                      RingGlyph(h, { state: "working", size: 10, decorative: true }),
+                      h.span("Loading")
+                    )
+                  : h.div.class("pm-actions-row").children(
+                      ...(opts.availableBranches ?? []).slice(0, 6).map((branch) => {
+                        const activeBranch = opts.baseBranch || opts.availableBranches?.[0]
+                        return renderSheetActionBtn(h, {
+                          key: `nt-branch-${branch}`,
+                          size: "xs",
+                          selected: branch === activeBranch,
+                          onClick: opts.onSelectBaseBranch ? opts.onSelectBaseBranch(branch) : undefined,
+                          testId: `new-thread-branch-${branch}`,
+                          label: branch
+                        })
+                      })
+                    )
+              )
           : null,
-      h.div.class("pm-actions-row").children(
-        renderSheetActionBtn(h, {
-          primary: !opts.modelPickerOpen,
-          loading: opts.creating,
-          onClick: opts.onStartThread,
-          testId: "confirm-new-thread-btn",
-          label: "Start thread"
-        })
-      )
+        opts.onChangeDraftPrompt
+          ? h.div
+              .class("pm-sheet-section")
+              .attrs({ "data-testid": "new-thread-draft-composer" })
+              .children(
+                opts.draftAttachments && opts.draftAttachments.length > 0
+                  ? h.div
+                      .class("pm-actions-row")
+                      .attrs({ "data-testid": "new-thread-attachments" })
+                      .children(
+                        ...opts.draftAttachments.map((att) =>
+                          renderSheetActionBtn(h, {
+                            key: `nt-att-${att.id}`,
+                            size: "xs",
+                            onClick: opts.onRemoveDraftAttachment
+                              ? opts.onRemoveDraftAttachment(att.id)
+                              : undefined,
+                            testId: `new-thread-att-remove-${att.id}`,
+                            ariaLabel: `Remove ${att.name}`,
+                            label: `${att.name} ×`
+                          })
+                        )
+                      )
+                  : null,
+                h.textarea
+                  .class("pm-pair-input")
+                  .attrs({
+                    id: "pm-new-thread-draft-input",
+                    rows: "3",
+                    value: opts.draftPrompt ?? "",
+                    placeholder: "First prompt",
+                    "aria-label": "First prompt",
+                    "data-testid": "new-thread-draft-prompt"
+                  })
+                  .on("input", (ev) => opts.onChangeDraftPrompt!(ev.value)),
+                opts.onAddDraftAttachment
+                  ? h.div.class("pm-actions-row").children(
+                      renderSheetActionBtn(h, {
+                        size: "xs",
+                        onClick: opts.onAddDraftAttachment,
+                        testId: "new-thread-add-attachment-btn",
+                        label: "Attach"
+                      })
+                    )
+                  : null
+              )
+          : null,
+        opts.loading && opts.workspaces.length === 0
+          ? h.div.class("pm-status-line").children(
+              RingGlyph(h, { state: "working", size: 10, decorative: true }),
+              h.span("Loading")
+            )
+          : opts.workspaces.length > 0
+            ? h.div.class("pm-new-thread-workspaces-block").children(
+                showWorkspaceFilter
+                  ? h.input
+                      .id("pm-new-thread-workspace-filter")
+                      .class("pm-pair-input pm-workspace-filter-input")
+                      .attrs({
+                        type: "search",
+                        value: workspaceFilter,
+                        placeholder: `Filter ${opts.workspaces.length} workspaces`,
+                        "aria-label": "Filter workspaces",
+                        "data-testid": "new-thread-workspace-filter",
+                        autocapitalize: "none",
+                        autocorrect: "off",
+                        spellcheck: "false"
+                      })
+                      .on("input", ({ value }) => opts.onWorkspaceFilterChange!(value))
+                  : null,
+                h.div.class("pm-hud-bay pm-workspace-list-bay").children(
+                  SciFiFrame(h, { variant: "corners", strokeWidth: 1, cornerLength: 10 }),
+                  h.div
+                    .class("pm-workspace-list-scroll")
+                    .attrs({ "data-testid": "new-thread-workspaces-scroll" })
+                    .children(
+                      filteredWorkspaces.length === 0
+                        ? h.div
+                            .class("pm-status-line pm-workspace-empty")
+                            .attrs({ "data-testid": "new-thread-workspaces-empty" })
+                            .children(
+                              RingGlyph(h, { state: "idle", size: 10, decorative: true }),
+                              h.span("No matching workspaces")
+                            )
+                        : RowList(h, {
+                            label: "Workspaces",
+                            dividers: true,
+                            testId: "new-thread-workspaces-list",
+                            children: filteredWorkspaces.map(({ workspace: ws, originalIndex }) => {
+                              const isSelected = ws.path === opts.selectedWorkspacePath
+                              return Row(h, {
+                                key: `ws-${originalIndex}-${ws.path}`,
+                                size: "settings",
+                                selected: isSelected,
+                                ring: {
+                                  state: isSelected ? "semantic" : "idle",
+                                  tone: isSelected ? "ok" : undefined,
+                                  size: 10
+                                },
+                                pair: {
+                                  primary: ws.name,
+                                  muted: ws.branch ?? (ws.isWorktree ? "Worktree" : "Folder")
+                                },
+                                onSelect: opts.onSelectWorkspace(ws.path),
+                                mainTestId: `select-workspace-${originalIndex}`
+                              })
+                            })
+                          })
+                    )
+                )
+              )
+            : null
+      ),
+      h.div
+        .class("pm-new-thread-footer")
+        .attrs({ "data-testid": "new-thread-footer" })
+        .children(
+          renderSheetActionBtn(h, {
+            primary: !opts.modelPickerOpen,
+            block: true,
+            loading: opts.creating,
+            onClick: opts.onStartThread,
+            testId: "confirm-new-thread-btn",
+            label: "Start thread"
+          })
+        )
     )
   })
 }

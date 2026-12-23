@@ -132,8 +132,14 @@ class OtaSupervisor(
     private val watchdogMs: Long = DEFAULT_WATCHDOG_MS,
     private val overrideTestPubkey32: ByteArray? = null,
     clearOnBoot: Boolean = false,
-    initialFeedUrl: String? = null
+    initialFeedUrl: String? = null,
+    channel: String = DEFAULT_CHANNEL,
+    defaultFeedUrl: String? = DEFAULT_PRODUCTION_FEED_URL,
+    private val enforceHttps: Boolean = !BuildConfig.DEBUG
 ) {
+    private class OtaHttpStatusException(val statusCode: Int, val url: String) :
+        IllegalStateException("OTA HTTP $statusCode fetching $url")
+
     private val lock = Any()
     private val slotsDir = File(storageRoot, "slots")
     private val casDir = File(storageRoot, "cas")
@@ -142,6 +148,7 @@ class OtaSupervisor(
         Thread(r, "psionic-ota-watchdog").apply { isDaemon = true }
     }
 
+    val channel: String = sanitizeChannel(channel)
     val embeddedGeneration: Long
     val runtimeFingerprint: String
     private val embeddedShaToRelPath: Map<String, String>
@@ -205,8 +212,19 @@ class OtaSupervisor(
         currentServingGen = embGen
 
         loadStateLocked()
-        if (!initialFeedUrl.isNullOrBlank()) {
-            feedUrl = initialFeedUrl.trim()
+        val trimmedInitial = initialFeedUrl?.trim().orEmpty()
+        if (trimmedInitial.isNotEmpty() && isAllowedFeedUrl(trimmedInitial, enforceHttps)) {
+            feedUrl = trimmedInitial
+            persistStateLocked()
+        } else if (feedUrl.isNullOrBlank()) {
+            val allowDefault = enforceHttps || overrideTestPubkey32 == null
+            val fallback = defaultFeedUrl?.trim()?.takeIf { it.isNotEmpty() }
+            if (allowDefault && fallback != null && isAllowedFeedUrl(fallback, enforceHttps)) {
+                feedUrl = fallback
+            }
+        }
+        if (enforceHttps && (feedUrl.isNullOrBlank() || !isAllowedFeedUrl(feedUrl!!, true))) {
+            feedUrl = DEFAULT_PRODUCTION_FEED_URL
             persistStateLocked()
         }
     }
@@ -294,11 +312,21 @@ class OtaSupervisor(
             val effectiveFeed = synchronized(lock) {
                 val clean = overrideFeedUrl?.trim().orEmpty()
                 if (clean.isNotEmpty()) {
+                    if (!isAllowedFeedUrl(clean, enforceHttps)) {
+                        throw IllegalArgumentException("Invalid PMU1 OTA feed URL: $clean")
+                    }
                     feedUrl = clean
                     persistStateLocked()
                     clean
                 } else {
-                    feedUrl ?: throw IllegalStateException("Missing PMU1 OTA feed URL")
+                    val saved = feedUrl?.trim().orEmpty()
+                    if (saved.isEmpty()) {
+                        throw IllegalStateException("Missing PMU1 OTA feed URL")
+                    }
+                    if (!isAllowedFeedUrl(saved, enforceHttps)) {
+                        throw IllegalArgumentException("Invalid PMU1 OTA feed URL: $saved")
+                    }
+                    saved
                 }
             }
             try {
@@ -321,11 +349,18 @@ class OtaSupervisor(
     }
 
     private fun performCheckAndStage(feedUrlStr: String): OtaStageModel {
-        val trimmed = feedUrlStr.trim()
-        val manifestUrl = if (trimmed.endsWith(".json")) trimmed else "${trimmed.trimEnd('/')}/latest.pmu1.json"
-        val casBaseUrl = manifestUrl.substringBeforeLast('/')
+        val resolved = resolveFeedUrls(
+            raw = feedUrlStr,
+            channel = channel,
+            runtimeFingerprint = runtimeFingerprint,
+            enforceHttps = enforceHttps
+        ) ?: throw IllegalArgumentException("Invalid PMU1 OTA feed URL: $feedUrlStr")
+        val casBaseUrl = resolved.casBaseUrl.trimEnd('/')
 
-        val manifestRaw = fetchBytes(manifestUrl).toString(Charsets.UTF_8)
+        val manifestRaw = fetchManifestBytes(
+            primaryUrl = resolved.primaryManifestUrl,
+            fallbackFlatUrl = resolved.fallbackFlatManifestUrl
+        ).toString(Charsets.UTF_8)
         val manifestObj = JSONObject(manifestRaw)
         val schema = manifestObj.optString("schema", "")
         val format = manifestObj.optString("format", "")
@@ -335,7 +370,13 @@ class OtaSupervisor(
         }
 
         val generation = manifestObj.optLong("generation", -1L)
+        if (generation <= 0L) {
+            throw IllegalArgumentException("Invalid PMU1 manifest generation=$generation")
+        }
         val manifestFp = manifestObj.optString("runtimeFingerprint", "")
+        if (manifestFp.length != 64 || manifestFp != runtimeFingerprint) {
+            throw SecurityException("PMU1 manifest runtimeFingerprint mismatch")
+        }
         val totalBytes = manifestObj.optLong("totalBytes", -1L)
         val sigB64Url = manifestObj.optString("ed25519Signature", "")
         val filesObj = manifestObj.optJSONObject("files")
@@ -343,6 +384,24 @@ class OtaSupervisor(
 
         val (activeGen, curStagedGen, qSnapshot) = synchronized(lock) {
             Triple(activeGeneration, stagedGeneration, quarantinedGenerations.toSet())
+        }
+
+        // Already up-to-date (embedded or active generation >= manifest generation) -> clean no-op
+        if (generation <= embeddedGeneration || generation <= activeGen) {
+            val snap = synchronized(lock) {
+                lastCheckedAt = Instant.now().toString()
+                lastError = null
+                persistStateLocked()
+                buildStatusLocked()
+            }
+            return OtaStageModel(
+                updated = false,
+                stagedGeneration = curStagedGen,
+                downloadedBlobs = 0,
+                reusedCachedBlobs = 0,
+                downloadedBytes = 0L,
+                status = snap
+            )
         }
 
         if (generation == curStagedGen && generation > activeGen && generation > embeddedGeneration) {
@@ -528,16 +587,37 @@ class OtaSupervisor(
         )
     }
 
-    private fun fetchBytes(urlOrFile: String): ByteArray {
+    private fun fetchManifestBytes(primaryUrl: String, fallbackFlatUrl: String?): ByteArray {
+        return try {
+            fetchBytes(primaryUrl, noCache = true)
+        } catch (e: OtaHttpStatusException) {
+            if (e.statusCode == 404 && fallbackFlatUrl != null) {
+                fetchBytes(fallbackFlatUrl, noCache = true)
+            } else {
+                throw e
+            }
+        } catch (e: IllegalArgumentException) {
+            if (primaryUrl.startsWith("file://") && fallbackFlatUrl != null) {
+                fetchBytes(fallbackFlatUrl, noCache = true)
+            } else {
+                throw e
+            }
+        }
+    }
+
+    private fun fetchBytes(urlOrFile: String, noCache: Boolean = false): ByteArray {
         if (urlOrFile.startsWith("file://")) {
             val f = File(java.net.URI(urlOrFile))
             if (!f.isFile) throw IllegalArgumentException("Missing file URL: $urlOrFile")
             return f.readBytes()
         }
-        val req = Request.Builder().url(urlOrFile).get().build()
-        httpClient.newCall(req).execute().use { resp ->
+        val builder = Request.Builder().url(urlOrFile).get()
+        if (noCache) {
+            builder.header("Cache-Control", "no-cache")
+        }
+        httpClient.newCall(builder.build()).execute().use { resp ->
             if (!resp.isSuccessful) {
-                throw IllegalStateException("OTA HTTP ${resp.code} fetching $urlOrFile")
+                throw OtaHttpStatusException(resp.code, urlOrFile)
             }
             return resp.body?.bytes() ?: ByteArray(0)
         }
@@ -711,11 +791,85 @@ class OtaSupervisor(
         tmp.renameTo(stateFile)
     }
 
+    data class ResolvedFeedUrls(
+        val primaryManifestUrl: String,
+        val fallbackFlatManifestUrl: String?,
+        val casBaseUrl: String
+    )
+
     companion object {
         val PMU1_SCHEMA_ID: String
             get() = PmcNativeBridge.pmuSchemaId()
+        const val DEFAULT_PRODUCTION_FEED_URL = "https://releases.openagents.com/psionic-mobile/ota"
+        const val DEFAULT_CHANNEL = "prod"
         const val DEFAULT_WATCHDOG_MS = 30_000L
         private const val MAX_BLOB_BYTES = 32L * 1024L * 1024L
+
+        fun sanitizeChannel(raw: String): String {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty() || trimmed.contains("..")) return DEFAULT_CHANNEL
+            val valid = trimmed.all { ch ->
+                ch in 'a'..'z' || ch in 'A'..'Z' || ch in '0'..'9' || ch == '-' || ch == '_' || ch == '.'
+            }
+            return if (valid) trimmed else DEFAULT_CHANNEL
+        }
+
+        fun isLoopbackUrl(raw: String): Boolean {
+            val trimmed = raw.trim()
+            if (trimmed.startsWith("file://")) return true
+            val host = runCatching { java.net.URI(trimmed).host?.lowercase() }.getOrNull() ?: return false
+            return host == "127.0.0.1" || host == "localhost" || host == "::1" || host == "10.0.2.2"
+        }
+
+        fun isAllowedFeedUrl(raw: String, enforceHttps: Boolean = !BuildConfig.DEBUG): Boolean {
+            val trimmed = raw.trim()
+            val uri = runCatching { java.net.URI(trimmed) }.getOrNull() ?: return false
+            val scheme = uri.scheme?.lowercase() ?: return false
+            if (enforceHttps) {
+                return scheme == "https" && !uri.host.isNullOrEmpty()
+            }
+            if (scheme == "https" || scheme == "http") {
+                return !uri.host.isNullOrEmpty()
+            }
+            return scheme == "file"
+        }
+
+        fun resolveFeedUrls(
+            raw: String,
+            channel: String,
+            runtimeFingerprint: String,
+            enforceHttps: Boolean = !BuildConfig.DEBUG
+        ): ResolvedFeedUrls? {
+            val trimmed = raw.trim()
+            if (!isAllowedFeedUrl(trimmed, enforceHttps)) return null
+            if (trimmed.endsWith(".json")) {
+                val parent = trimmed.substringBeforeLast('/')
+                val parentSeg = parent.substringAfterLast('/')
+                val isFpSeg = parentSeg.length == 64 && parentSeg.all {
+                    it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F'
+                }
+                val casBase = if (isFpSeg) {
+                    parent.substringBeforeLast('/').substringBeforeLast('/')
+                } else {
+                    parent
+                }
+                return ResolvedFeedUrls(
+                    primaryManifestUrl = trimmed,
+                    fallbackFlatManifestUrl = null,
+                    casBaseUrl = casBase
+                )
+            }
+            val base = trimmed.trimEnd('/')
+            val cleanChannel = sanitizeChannel(channel)
+            val primary = "$base/$cleanChannel/$runtimeFingerprint/latest.pmu1.json"
+            val allowFlatFallback = !enforceHttps || isLoopbackUrl(trimmed)
+            val fallback = if (allowFlatFallback) "$base/latest.pmu1.json" else null
+            return ResolvedFeedUrls(
+                primaryManifestUrl = primary,
+                fallbackFlatManifestUrl = fallback,
+                casBaseUrl = base
+            )
+        }
 
         private fun defaultHttpClient(): OkHttpClient =
             OkHttpClient.Builder()

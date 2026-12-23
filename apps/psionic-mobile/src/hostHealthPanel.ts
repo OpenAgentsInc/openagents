@@ -334,13 +334,13 @@ function renderMemoryCard<Msg>(h: Html.H<Msg>, props: HostHealthPanelProps<Msg>)
                   .children(
                     InlinePair(h, {
                       primary: "Workers",
-                      muted: `${res.parallelWorkerCap}`
+                      muted: `${res.parallelWorkerCap ?? 0}`
                     }),
                     InlinePair(h, {
                       primary: "Warm idle",
-                      muted: `${res.warmIdleCount}`
+                      muted: `${res.warmIdleCount ?? 0}`
                     }),
-                    ...(res.psiSomeAvg10 !== undefined
+                    ...(typeof res.psiSomeAvg10 === "number"
                       ? [
                           InlinePair(h, {
                             primary: "PSI avg10",
@@ -350,10 +350,10 @@ function renderMemoryCard<Msg>(h: Html.H<Msg>, props: HostHealthPanelProps<Msg>)
                       : []),
                     InlinePair(h, {
                       primary: "Processes",
-                      muted: `${res.processCount}`
+                      muted: `${res.processCount ?? (Array.isArray(res.processes) ? res.processes.length : 0)}`
                     })
                   ),
-                res.processes.length > 0
+                Array.isArray(res.processes) && res.processes.length > 0
                   ? RowList(h, {
                       label: "Top processes",
                       children: res.processes.slice(0, 6).map((proc) =>

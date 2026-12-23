@@ -9,6 +9,40 @@ import * as Effect from "effect/Effect"
 import * as Semaphore from "effect/Semaphore"
 
 export const PMU1_WIRE_SCHEMA = PSIONIC_MOBILE_PMU1_SCHEMA_V1
+export const DEFAULT_PRODUCTION_OTA_FEED_URL = "https://releases.openagents.com/psionic-mobile/ota"
+export const DEFAULT_OTA_CHANNEL = "prod"
+
+export function resolvePmu1ManifestUrl(options: {
+  readonly feedUrl: string
+  readonly runtimeFingerprint: string
+  readonly channel?: string | undefined
+}): string {
+  const trimmed = options.feedUrl.trim()
+  if (trimmed.endsWith(".json")) {
+    return trimmed
+  }
+  const base = trimmed.replace(/\/+$/, "")
+  const ch = (options.channel ?? DEFAULT_OTA_CHANNEL).trim() || DEFAULT_OTA_CHANNEL
+  return `${base}/${ch}/${options.runtimeFingerprint}/latest.pmu1.json`
+}
+
+export function resolvePmu1CasBlobUrl(feedUrl: string, sha256: string): string {
+  const trimmed = feedUrl.trim()
+  let base: string
+  if (trimmed.endsWith(".json")) {
+    const parent = trimmed.slice(0, trimmed.lastIndexOf("/"))
+    const parentSeg = parent.slice(parent.lastIndexOf("/") + 1)
+    if (/^[0-9a-f]{64}$/i.test(parentSeg)) {
+      const chDir = parent.slice(0, parent.lastIndexOf("/"))
+      base = chDir.slice(0, chDir.lastIndexOf("/"))
+    } else {
+      base = parent
+    }
+  } else {
+    base = trimmed.replace(/\/+$/, "")
+  }
+  return `${base}/cas/${sha256.toLowerCase()}.zst`
+}
 
 const FORBIDDEN_OTA_EXTS = [".wasm", ".dylib", ".so", ".dex", ".jar"] as const
 
@@ -332,17 +366,8 @@ export const makeOtaSupervisorEngine = (
           lastError = msg
           return yield* Effect.fail(new Error(msg))
         }
-        if (
-          !Number.isInteger(manifest.generation) ||
-          manifest.generation <= config.embeddedGeneration ||
-          manifest.generation <= activeGeneration
-        ) {
-          const msg = `Non-monotonic generation=${manifest.generation}`
-          lastError = msg
-          return yield* Effect.fail(new Error(msg))
-        }
-        if (quarantined.has(manifest.generation)) {
-          const msg = `Quarantined generation=${manifest.generation}`
+        if (!Number.isInteger(manifest.generation) || manifest.generation <= 0) {
+          const msg = `Invalid PMU1 generation=${manifest.generation}`
           lastError = msg
           return yield* Effect.fail(new Error(msg))
         }
@@ -354,8 +379,29 @@ export const makeOtaSupervisorEngine = (
           lastError = msg
           return yield* Effect.fail(new Error(msg))
         }
+        // Already up-to-date (embedded or active generation >= manifest generation) -> clean no-op
+        if (
+          manifest.generation <= config.embeddedGeneration ||
+          manifest.generation <= activeGeneration
+        ) {
+          lastError = undefined
+          return {
+            updated: false,
+            stagedGeneration,
+            downloadedBlobs: 0,
+            reusedCachedBlobs: 0,
+            downloadedBytes: 0,
+            status: snapshotLocked()
+          }
+        }
+        if (quarantined.has(manifest.generation)) {
+          const msg = `Quarantined generation=${manifest.generation}`
+          lastError = msg
+          return yield* Effect.fail(new Error(msg))
+        }
 
         if (manifest.generation === stagedGeneration && slotStore.has(stagedGeneration)) {
+          lastError = undefined
           return {
             updated: false,
             stagedGeneration,

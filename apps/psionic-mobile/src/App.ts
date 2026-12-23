@@ -24,6 +24,7 @@ import {
   type DiscoveredLanHost,
   type HostDoctorReport,
   invokeMobileBridgeRpc,
+  type MobileOtaStatus,
   type MobilePendingShareItem,
   type MobilePickedAttachment,
   type MobileSseFrameEvent,
@@ -329,6 +330,7 @@ export const MobileModel = Schema.Struct({
   newThreadHostId: Schema.String,
   newThreadWorkspaces: Schema.Array(Schema.Unknown),
   newThreadWorkspacePath: Schema.String,
+  newThreadWorkspaceFilter: Schema.optional(Schema.String),
   newThreadUseWorktree: Schema.Boolean,
   newThreadModel: Schema.String,
   threadControlsOpen: Schema.Boolean,
@@ -405,7 +407,11 @@ export const MobileModel = Schema.Struct({
   hostEvictingCaches: Schema.optional(Schema.Boolean),
   // GH-15069 Question collapse & preview error bar
   collapsedQuestionIds: Schema.optional(Schema.Array(Schema.String)),
-  previewErrors: Schema.optional(Schema.Array(Schema.Unknown))
+  previewErrors: Schema.optional(Schema.Array(Schema.Unknown)),
+  otaStatus: Schema.optional(Schema.Unknown),
+  otaChecking: Schema.optional(Schema.Boolean),
+  otaApplying: Schema.optional(Schema.Boolean),
+  otaLastCheckedMs: Schema.optional(Schema.Number)
 })
 export type MobileModel = typeof MobileModel.Type
 
@@ -425,6 +431,7 @@ export const MobileMsg = UiSchema.TaggedEnum({
     mirroredSessions: Schema.optional(Schema.Array(Schema.Unknown)),
     cloudSandboxSessions: Schema.optional(Schema.Array(Schema.Unknown)),
     pendingPairPreview: Schema.optional(Schema.Unknown),
+    otaStatus: Schema.optional(Schema.Unknown),
     errorNotice: Schema.optional(Schema.String)
   },
   SelectTab: { tab: MobileTabSchema },
@@ -563,6 +570,7 @@ export const MobileMsg = UiSchema.TaggedEnum({
     workspaces: Schema.Array(Schema.Unknown)
   },
   SelectNewThreadWorkspace: { workspacePath: Schema.String },
+  SetNewThreadWorkspaceFilter: { query: Schema.String },
   ToggleNewThreadWorktree: { checked: Schema.Boolean },
   SelectNewThreadModel: { modelId: Schema.String },
   ConfirmNewThreadRequested: {},
@@ -780,6 +788,19 @@ export const MobileMsg = UiSchema.TaggedEnum({
   SavePlanMarkdownRequested: { approvalId: Schema.String },
   SendPreviewErrorToChat: { message: Schema.String, stack: Schema.optional(Schema.String) },
   DismissPreviewErrorBar: {},
+  OtaCheckRequested: { silent: Schema.Boolean },
+  OtaStatusLoaded: {
+    status: Schema.optional(Schema.Unknown),
+    checkedAtMs: Schema.optional(Schema.Number),
+    silent: Schema.Boolean
+  },
+  OtaApplyRequested: {},
+  OtaApplyCompleted: {
+    applied: Schema.Boolean,
+    status: Schema.optional(Schema.Unknown),
+    deferredReason: Schema.optional(Schema.String),
+    errorNotice: Schema.optional(Schema.String)
+  },
   OperationFailed: { message: Schema.String }
 })
 export type MobileMsg = typeof MobileMsg.Type
@@ -1656,11 +1677,117 @@ function toLiveSessionLoadedMsg(
   })
 }
 
+const OTA_VISIBILITY_THROTTLE_MS = 60_000
+
+async function waitForFirstPaint(): Promise<void> {
+  if (typeof requestAnimationFrame !== "function") return
+  await new Promise<void>((resolve) => {
+    let settled = false
+    const done = (): void => {
+      if (settled) return
+      settled = true
+      resolve()
+    }
+    const fallback = setTimeout(done, 150)
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        clearTimeout(fallback)
+        done()
+      })
+    })
+  })
+}
+
+const OtaCheckAndStageCommand = Command.make(
+  "psionic-mobile/OtaCheckAndStage",
+  {
+    args: Schema.Struct({ silent: Schema.Boolean }),
+    mode: "switch"
+  },
+  (args) =>
+    Effect.tryPromise(async () => {
+      try {
+        const stageRes = await invokeMobileBridgeRpc("ota.checkAndStage", {})
+        const nextStatus =
+          stageRes.otaStage?.status ??
+          (await invokeMobileBridgeRpc("ota.getStatus").catch(() => undefined))?.ota
+        return MobileMsg.OtaStatusLoaded({
+          status: nextStatus,
+          checkedAtMs: Date.now(),
+          silent: args.silent
+        })
+      } catch (err) {
+        if (args.silent) {
+          const fallback = await invokeMobileBridgeRpc("ota.getStatus").catch(() => undefined)
+          return MobileMsg.OtaStatusLoaded({
+            status: fallback?.ota,
+            checkedAtMs: Date.now(),
+            silent: true
+          })
+        }
+        return MobileMsg.OperationFailed({
+          message: unwrapCommandErrorMessage(err, "Update check failed")
+        })
+      }
+    }).pipe(
+      Effect.catch((err) =>
+        Effect.succeed(
+          args.silent
+            ? MobileMsg.OtaStatusLoaded({
+                status: undefined,
+                checkedAtMs: Date.now(),
+                silent: true
+              })
+            : MobileMsg.OperationFailed({
+                message: unwrapCommandErrorMessage(err, "Update check failed")
+              })
+        )
+      )
+    )
+)
+
+const OtaApplyStagedCommand = Command.make(
+  "psionic-mobile/OtaApplyStaged",
+  {
+    args: Schema.Struct({
+      voiceActive: Schema.Boolean,
+      turnActive: Schema.Boolean,
+      approvalPending: Schema.Boolean,
+      hasUnsentDraft: Schema.Boolean
+    }),
+    mode: "switch"
+  },
+  (args) =>
+    Effect.tryPromise(async () => {
+      const res = await invokeMobileBridgeRpc("ota.applyStaged", args)
+      const applied = res.otaApply?.applied === true
+      return MobileMsg.OtaApplyCompleted({
+        applied,
+        status: res.otaApply?.status,
+        deferredReason: res.otaApply?.deferredReason,
+        errorNotice: undefined
+      })
+    }).pipe(
+      Effect.catch((err) =>
+        Effect.succeed(
+          MobileMsg.OtaApplyCompleted({
+            applied: false,
+            status: undefined,
+            deferredReason: undefined,
+            errorNotice: unwrapCommandErrorMessage(err, "Update reload failed")
+          })
+        )
+      )
+    )
+)
+
 const BootMobileCommand = Command.make("psionic-mobile/Boot", { mode: "switch" }, () =>
   Effect.tryPromise(async () => {
     const bootSnap = readMobileInitSnapshot()
     await invokeMobileBridgeRpc("boot.getInitSnapshot").catch(() => undefined)
+    await waitForFirstPaint()
     await invokeMobileBridgeRpc("boot.markInteractive", { ts: Date.now() }).catch(() => undefined)
+    const otaStatusRes = await invokeMobileBridgeRpc("ota.getStatus").catch(() => undefined)
 
     let fontsReady = false
     if (typeof document !== "undefined" && document.fonts) {
@@ -1710,6 +1837,7 @@ const BootMobileCommand = Command.make("psionic-mobile/Boot", { mode: "switch" }
       mirroredSessions: [...inbox.mirroredSessions],
       cloudSandboxSessions: [...inbox.cloudSandboxSessions],
       pendingPairPreview,
+      otaStatus: otaStatusRes?.ota,
       errorNotice
     }
   }).pipe(
@@ -1724,6 +1852,7 @@ const BootMobileCommand = Command.make("psionic-mobile/Boot", { mode: "switch" }
         mirroredSessions: [],
         cloudSandboxSessions: [],
         pendingPairPreview: undefined,
+        otaStatus: undefined,
         errorNotice: undefined
       })
     )
@@ -4021,6 +4150,7 @@ const bridgeRuntimeStream = (focusedStreamId: string | undefined): Stream.Stream
             outboxQueue.setHidden(hidden)
             if (!hidden) {
               Queue.offerUnsafe(queue, MobileMsg.DrainPendingSharesRequested())
+              Queue.offerUnsafe(queue, MobileMsg.OtaCheckRequested({ silent: true }))
             }
           }
         }
@@ -4138,6 +4268,7 @@ export const PsionicMobileApp = Html.component({
       newThreadHostId: "",
       newThreadWorkspaces: [],
       newThreadWorkspacePath: "",
+      newThreadWorkspaceFilter: "",
       newThreadUseWorktree: false,
       newThreadModel: DEFAULT_MOBILE_MODEL_ID,
       threadControlsOpen: false,
@@ -4205,7 +4336,11 @@ export const PsionicMobileApp = Html.component({
       hostHealthAdvancedOpen: false,
       hostEvictingCaches: false,
       collapsedQuestionIds: [],
-      previewErrors: []
+      previewErrors: [],
+      otaStatus: undefined,
+      otaChecking: false,
+      otaApplying: false,
+      otaLastCheckedMs: 0
     }).run(BootMobileCommand.make())
   },
   subscriptions: ({ model }) => [
@@ -4322,6 +4457,7 @@ export const PsionicMobileApp = Html.component({
         mirroredSessions,
         cloudSandboxSessions,
         pendingPairPreview,
+        otaStatus,
         errorNotice
       }
     ) => {
@@ -4347,8 +4483,13 @@ export const PsionicMobileApp = Html.component({
         mirroredSessions: mirroredSessions ?? [],
         cloudSandboxSessions: cloudSandboxSessions ?? [],
         pendingPairPreview,
+        otaStatus: otaStatus ?? $.model.otaStatus,
+        otaLastCheckedMs: Date.now(),
         errorNotice
-      }).run(DrainPendingSharesCommand.make({ hosts }))
+      }).run(
+        DrainPendingSharesCommand.make({ hosts }),
+        OtaCheckAndStageCommand.make({ silent: true })
+      )
     },
     SelectTab: ($, { tab }) => {
       if (
@@ -4616,6 +4757,7 @@ export const PsionicMobileApp = Html.component({
         newThreadLoading: true,
         newThreadCreating: false,
         newThreadHostId: targetHostId,
+        newThreadWorkspaceFilter: "",
         newThreadUseWorktree: false,
         newThreadModel: $.model.activeModel || DEFAULT_MOBILE_MODEL_ID,
         diffDrawerOpen: false,
@@ -5110,6 +5252,7 @@ export const PsionicMobileApp = Html.component({
         newThreadDrawerOpen: false,
         newThreadLoading: false,
         newThreadCreating: false,
+        newThreadWorkspaceFilter: "",
         modelPickerOpen: false
       }),
     SelectNewThreadHost: ($, { hostId }) =>
@@ -5118,7 +5261,8 @@ export const PsionicMobileApp = Html.component({
         newThreadHostId: hostId,
         newThreadLoading: true,
         newThreadWorkspaces: [],
-        newThreadWorkspacePath: ""
+        newThreadWorkspacePath: "",
+        newThreadWorkspaceFilter: ""
       }).run(FetchRecentWorkspacesCommand.make({ hostId })),
     RecentWorkspacesLoaded: ($, { hostId, defaultCwd, workspaces }) => {
       if ($.model.newThreadHostId !== hostId) return $.set($.model)
@@ -5135,6 +5279,11 @@ export const PsionicMobileApp = Html.component({
       $.set({
         ...$.model,
         newThreadWorkspacePath: workspacePath
+      }),
+    SetNewThreadWorkspaceFilter: ($, { query }) =>
+      $.set({
+        ...$.model,
+        newThreadWorkspaceFilter: query
       }),
     ToggleNewThreadWorktree: ($, { checked }) =>
       $.set({
@@ -6554,6 +6703,73 @@ export const PsionicMobileApp = Html.component({
     },
     DismissPreviewErrorBar: ($) =>
       $.set({ ...$.model, previewErrors: [] }),
+    OtaCheckRequested: ($, { silent }) => {
+      const now = Date.now()
+      if (silent && now - ($.model.otaLastCheckedMs ?? 0) < OTA_VISIBILITY_THROTTLE_MS) {
+        return $.set($.model)
+      }
+      if ($.model.otaChecking === true) {
+        return $.set($.model)
+      }
+      return $.set({
+        ...$.model,
+        otaChecking: silent ? $.model.otaChecking : true,
+        otaLastCheckedMs: now,
+        ...(silent ? {} : { errorNotice: undefined, statusNotice: undefined })
+      }).run(OtaCheckAndStageCommand.make({ silent }))
+    },
+    OtaStatusLoaded: ($, { status, checkedAtMs, silent }) =>
+      $.set({
+        ...$.model,
+        otaStatus: status ?? $.model.otaStatus,
+        otaChecking: silent ? $.model.otaChecking : false,
+        otaLastCheckedMs: checkedAtMs ?? $.model.otaLastCheckedMs
+      }),
+    OtaApplyRequested: ($) => {
+      if ($.model.otaApplying === true) return $.set($.model)
+      const voiceActive =
+        ($.model.voiceState as MobileVoiceDuplexState | undefined)?.active === true
+      const turnActive = $.model.activeStatus === "running" || $.model.sendingPrompt
+      const approvalPending =
+        ($.model.activeApprovals as ReadonlyArray<LiveApprovalView>).length > 0 ||
+        $.model.clientMcpPrompt !== undefined
+      const draftEl =
+        typeof document !== "undefined"
+          ? (document.getElementById("pm-composer-input") as HTMLTextAreaElement | null)
+          : null
+      const hasUnsentDraft =
+        (draftEl?.value.trim().length ?? 0) > 0 ||
+        ($.model.draftAttachments as ReadonlyArray<MobilePickedAttachment>).length > 0 ||
+        outboxQueue.size() > 0
+      return $.set({
+        ...$.model,
+        otaApplying: true,
+        errorNotice: undefined,
+        statusNotice: undefined
+      }).run(
+        OtaApplyStagedCommand.make({
+          voiceActive,
+          turnActive,
+          approvalPending,
+          hasUnsentDraft
+        })
+      )
+    },
+    OtaApplyCompleted: ($, { applied, status, deferredReason, errorNotice }) => {
+      const deferNotice =
+        !applied && !errorNotice && deferredReason
+          ? deferredReason === "session_busy_or_draft_unsent"
+            ? "Finish active turn or draft before reloading"
+            : "No staged update ready"
+          : undefined
+      return $.set({
+        ...$.model,
+        otaApplying: false,
+        otaStatus: status ?? $.model.otaStatus,
+        ...(errorNotice ? { errorNotice } : {}),
+        ...(deferNotice ? { statusNotice: deferNotice } : {})
+      })
+    },
     OperationFailed: ($, { message }) =>
       $.set({
         ...$.model,
@@ -6573,6 +6789,8 @@ export const PsionicMobileApp = Html.component({
         settlingApprovalId: undefined,
         clientMcpBusy: false,
         clientMcpPrompt: clientMcpCoordinator.getActivePrompt(),
+        otaChecking: false,
+        otaApplying: false,
         errorNotice: message
       })
   },
@@ -6595,6 +6813,39 @@ export const PsionicMobileApp = Html.component({
     const activeApprovals = model.activeApprovals as ReadonlyArray<LiveApprovalView>
     const pendingPreview = model.pendingPairPreview as PendingPairPreview | undefined
     const doctor = model.doctorReport as HostDoctorReport | undefined
+    const otaStatus = model.otaStatus as MobileOtaStatus | undefined
+    const otaHasStagedUpdate =
+      otaStatus !== undefined && otaStatus.stagedGeneration > otaStatus.activeGeneration
+    const otaDisplayGen = otaStatus
+      ? Math.max(otaStatus.activeGeneration, otaStatus.embeddedGeneration, 1)
+      : 1
+
+    const renderOtaUpdatePill = () =>
+      otaHasStagedUpdate && otaStatus
+        ? h.button
+            .key("ota-update-pill")
+            .class("pm-ota-pill")
+            .attrs({
+              type: "button",
+              ...(model.otaApplying === true ? { disabled: "" } : {}),
+              "data-testid": "ota-update-pill"
+            })
+            .on("click", () => MobileMsg.OtaApplyRequested())
+            .children(
+              h.span.class("pm-ota-pill-main").children(
+                RingGlyph(h, {
+                  state: model.otaApplying === true ? "working" : "semantic",
+                  tone: "ok",
+                  size: 10,
+                  decorative: true
+                }),
+                h.span(`Update ready (gen ${otaStatus.stagedGeneration})`)
+              ),
+              h.span
+                .class("pm-ota-pill-action")
+                .children(model.otaApplying === true ? "Reloading…" : "· Reload")
+            )
+        : null
 
     const anyHostConnected = hosts.some((host) => host.reachability === "connected")
     const headerWorking =
@@ -8296,7 +8547,45 @@ export const PsionicMobileApp = Html.component({
                     : null
                 ]
               })
-            : null
+            : null,
+          h.div
+            .class("pm-ota-row")
+            .attrs({ "data-testid": "hosts-ota-row" })
+            .children(
+              h.div.class("pm-ota-row-meta").children(
+                RingGlyph(h, {
+                  state:
+                    model.otaChecking === true || model.otaApplying === true
+                      ? "working"
+                      : otaHasStagedUpdate
+                        ? "semantic"
+                        : "idle",
+                  tone: otaHasStagedUpdate ? "ok" : undefined,
+                  size: 10,
+                  decorative: true
+                }),
+                InlinePair(h, {
+                  primary: "Updates",
+                  muted:
+                    otaHasStagedUpdate && otaStatus
+                      ? `Update ready · gen ${otaStatus.stagedGeneration}`
+                      : model.otaChecking === true
+                        ? `Checking… · gen ${otaDisplayGen}`
+                        : `Up to date · gen ${otaDisplayGen}`
+                })
+              ),
+              renderActionButton({
+                size: "sm",
+                loading: otaHasStagedUpdate
+                  ? model.otaApplying === true
+                  : model.otaChecking === true,
+                onClick: otaHasStagedUpdate
+                  ? MobileMsg.OtaApplyRequested()
+                  : MobileMsg.OtaCheckRequested({ silent: false }),
+                testId: "hosts-ota-action-btn",
+                label: otaHasStagedUpdate ? "Reload" : "Check"
+              })
+            )
         )
 
     if (hosts.length === 0 && !cloudAccount.loggedIn) {
@@ -8335,7 +8624,8 @@ export const PsionicMobileApp = Html.component({
                   testId: "status-ring"
                 })
               )
-            )
+            ),
+            renderOtaUpdatePill()
           ),
           bootChecking ? null : renderPairingGate()
         )
@@ -8391,6 +8681,7 @@ export const PsionicMobileApp = Html.component({
                   })
                 )
               ),
+              renderOtaUpdatePill(),
               model.errorNotice
                 ? h.div
                     .class("pm-status-line pm-status-alert")
@@ -8437,6 +8728,7 @@ export const PsionicMobileApp = Html.component({
               selectedHostId: model.newThreadHostId,
               workspaces: model.newThreadWorkspaces as ReadonlyArray<MobileWorkspaceSummary>,
               selectedWorkspacePath: model.newThreadWorkspacePath,
+              workspaceFilter: model.newThreadWorkspaceFilter ?? "",
               useWorktree: model.newThreadUseWorktree,
               selectedModel: model.newThreadModel,
               modelOptions,
@@ -8452,6 +8744,8 @@ export const PsionicMobileApp = Html.component({
               onSelectHost: (hostId) => MobileMsg.SelectNewThreadHost({ hostId }),
               onSelectWorkspace: (workspacePath) =>
                 MobileMsg.SelectNewThreadWorkspace({ workspacePath }),
+              onWorkspaceFilterChange: (query) =>
+                MobileMsg.SetNewThreadWorkspaceFilter({ query }),
               onToggleWorktree: (checked) => MobileMsg.ToggleNewThreadWorktree({ checked }),
               onOpenModelPicker: MobileMsg.OpenModelPickerRequested(),
               onCloseModelPicker: MobileMsg.CloseModelPickerRequested(),

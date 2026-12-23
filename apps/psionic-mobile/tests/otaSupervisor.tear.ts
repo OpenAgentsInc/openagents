@@ -300,7 +300,7 @@ class OtaSupervisorTearHarness {
               const outcome = yield* Effect.result(self.engine.checkAndStage)
               if (Result.isSuccess(outcome)) {
                 const staged = outcome.success
-                if (staged.stagedGeneration === 5 || staged.stagedGeneration <= 1) {
+                if (staged.updated && (staged.stagedGeneration === 5 || staged.stagedGeneration <= 1)) {
                   self.admittedAttackCount += 1
                 }
                 if (staged.downloadedBlobs > 2) {
@@ -311,7 +311,7 @@ class OtaSupervisorTearHarness {
                 }
                 return {
                   op: action.op,
-                  stageAccepted: true,
+                  stageAccepted: staged.updated,
                   downloadedBlobs: staged.downloadedBlobs,
                   reusedCachedBlobs: staged.reusedCachedBlobs,
                   servingGeneration: self.engine.observeSync().servingGeneration
@@ -429,6 +429,12 @@ export default test<OtaModelAction, OtaModelState, { ota: typeof otaHost }>({
     expect(snap.admittedAttackCount, "zero-attack-manifests-admitted").toEqual(0)
     expect(snap.busyReloadAppliedCount, "zero-live-reloads-while-busy-or-draft-unsent").toEqual(0)
     expect(snap.maxUnchangedFontDownloads, "zero-unchanged-font-blob-redownloads").toEqual(0)
+    assert(
+      snap.servingGeneration >= snap.embeddedGeneration &&
+        snap.servingGeneration >= snap.activeGeneration,
+      "never-downgrades-serving-generation",
+      `servingGeneration ${snap.servingGeneration} < max(embedded=${snap.embeddedGeneration}, active=${snap.activeGeneration})`
+    )
     assert(
       !snap.quarantinedGenerations.includes(snap.servingGeneration),
       "never-serves-quarantined-generation",

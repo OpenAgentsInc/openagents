@@ -6,6 +6,10 @@ final class MobileWebViewController: UIViewController, WKNavigationDelegate {
     let bridgeHost = MobileBridgeHost()
     private var otaSupervisor: OtaSupervisor?
     private var webView: WKWebView!
+    private var deliveryMode: String = "embedded"
+    private var lastBackgroundOtaPollAt: Date?
+
+    private static let otaForegroundPollCooldownSeconds: TimeInterval = 60.0
 
     override var preferredStatusBarStyle: UIStatusBarStyle {
         .lightContent
@@ -31,6 +35,7 @@ final class MobileWebViewController: UIViewController, WKNavigationDelegate {
         bridgeHost.otaSupervisor = ota
 
         let (entryURL, deliveryMode) = Self.resolveEntryURL()
+        self.deliveryMode = deliveryMode
         if deliveryMode == "embedded" {
             _ = ota.selectAndArmBootSlot()
         }
@@ -41,12 +46,17 @@ final class MobileWebViewController: UIViewController, WKNavigationDelegate {
             }
         }
         if deliveryMode == "embedded" {
-            ota.onBootInteractiveConfirmed = { [weak ota] in
-                guard let ota, ota.statusSnapshot().feedUrl != nil else { return }
-                Task.detached(priority: .utility) {
-                    _ = try? await ota.checkAndStage()
+            ota.onBootInteractiveConfirmed = { [weak self] in
+                Task { @MainActor in
+                    self?.triggerBackgroundOtaCheckIfEligible(respectCooldown: false)
                 }
             }
+            NotificationCenter.default.addObserver(
+                self,
+                selector: #selector(handleWillEnterForeground),
+                name: UIApplication.willEnterForegroundNotification,
+                object: nil
+            )
         }
         bridgeHost.onReloadWebUI = { [weak self] in
             self?.reloadEmbeddedSlot()
@@ -102,6 +112,35 @@ final class MobileWebViewController: UIViewController, WKNavigationDelegate {
         ])
 
         wv.load(URLRequest(url: entryURL))
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
+
+    @objc private func handleWillEnterForeground() {
+        guard bridgeHost.markedInteractive else { return }
+        triggerBackgroundOtaCheckIfEligible(respectCooldown: true)
+    }
+
+    private func triggerBackgroundOtaCheckIfEligible(respectCooldown: Bool) {
+        guard deliveryMode == "embedded",
+              let ota = otaSupervisor,
+              ota.statusSnapshot().feedUrl != nil
+        else {
+            return
+        }
+        let now = Date()
+        if respectCooldown,
+           let last = lastBackgroundOtaPollAt,
+           now.timeIntervalSince(last) < Self.otaForegroundPollCooldownSeconds
+        {
+            return
+        }
+        lastBackgroundOtaPollAt = now
+        Task.detached(priority: .utility) {
+            _ = try? await ota.checkAndStage()
+        }
     }
 
     private func reloadEmbeddedSlot() {

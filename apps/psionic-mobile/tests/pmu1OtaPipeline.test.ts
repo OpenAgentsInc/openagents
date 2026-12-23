@@ -11,9 +11,16 @@ import {
   computeMobileRuntimeFingerprint,
   verifyPmu1CanonicalPayload
 } from "../scripts/pmu1-format.mjs"
-import { publishPmu1Ota } from "../scripts/publish-ota.mjs"
 import {
+  DEFAULT_OTA_GCS_BUCKET,
+  publishPmu1Ota,
+  resolveNextGcsGeneration
+} from "../scripts/publish-ota.mjs"
+import {
+  DEFAULT_PRODUCTION_OTA_FEED_URL,
   makeOtaSupervisorEngine,
+  resolvePmu1CasBlobUrl,
+  resolvePmu1ManifestUrl,
   type Pmu1ManifestWire
 } from "../src/otaSupervisorEngine.ts"
 
@@ -170,6 +177,12 @@ describe("PMU1 Ed25519 content-addressed zstd OTA pipeline (#15041)", () => {
       expect(prom2.promotedGeneration).toBe(2)
       expect(prom2.status.activeGeneration).toBe(2)
 
+      // Polling again while already on Gen 2 is cleanly up-to-date (no false lastError!)
+      const upToDate = await Effect.runPromise(engine.checkAndStage)
+      expect(upToDate.updated).toBe(false)
+      expect(upToDate.downloadedBlobs).toBe(0)
+      expect(upToDate.status.lastError).toBeUndefined()
+
       // 4. Publish broken Gen 3 (never calls boot.markInteractive) -> 2 strikes rollback to Gen 2 & quarantine Gen 3!
       const distGen3 = path.join(tmpRoot, "dist-gen3")
       fs.mkdirSync(path.join(distGen3, "assets"), { recursive: true })
@@ -218,6 +231,127 @@ describe("PMU1 Ed25519 content-addressed zstd OTA pipeline (#15041)", () => {
       expect(bootAfterQuarantine.slot).toBe("active_ota")
       expect(bootAfterQuarantine.servingGeneration).toBe(2)
       await expect(Effect.runPromise(engine.checkAndStage)).rejects.toThrow(/Quarantined generation=3/)
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true })
+    }
+  })
+
+  it("resolves channel+runtime-scoped manifest URLs, CAS blob URLs, GCS gcloud uploads, and HTTP PUT mode", async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "pmu1-ota-gcs-test-"))
+    try {
+      const keys = makeEd25519TestJwkPair()
+      const fp = computeMobileRuntimeFingerprint(repoRoot)
+
+      expect(
+        resolvePmu1ManifestUrl({
+          feedUrl: DEFAULT_PRODUCTION_OTA_FEED_URL,
+          runtimeFingerprint: fp
+        })
+      ).toBe(`https://releases.openagents.com/psionic-mobile/ota/prod/${fp}/latest.pmu1.json`)
+      expect(
+        resolvePmu1CasBlobUrl(DEFAULT_PRODUCTION_OTA_FEED_URL, "a".repeat(64))
+      ).toBe(`https://releases.openagents.com/psionic-mobile/ota/cas/${"a".repeat(64)}.zst`)
+      expect(
+        resolvePmu1CasBlobUrl(
+          `https://releases.openagents.com/psionic-mobile/ota/prod/${fp}/latest.pmu1.json`,
+          "b".repeat(64)
+        )
+      ).toBe(`https://releases.openagents.com/psionic-mobile/ota/cas/${"b".repeat(64)}.zst`)
+
+      const distDir = path.join(tmpRoot, "dist")
+      fs.mkdirSync(path.join(distDir, "assets"), { recursive: true })
+      fs.writeFileSync(path.join(distDir, "index.html"), "<!doctype html><title>GCS Gen 2</title>")
+      fs.writeFileSync(path.join(distDir, "assets/index.js"), "window.__GEN__ = 2;")
+      const existingFont = crypto.randomBytes(8 * 1024)
+      fs.writeFileSync(path.join(distDir, "assets/PsionicSans-Variable.woff2"), existingFont)
+      const existingFontSha = crypto.createHash("sha256").update(existingFont).digest("hex")
+
+      const bundleDir = path.join(tmpRoot, "bundle")
+      bundlePmu1Ota({
+        repoRoot,
+        distDir,
+        outDir: bundleDir,
+        generation: 2,
+        privateJwkD: keys.privateJwkD,
+        publicJwkX: keys.publicJwkX
+      })
+
+      const gcloudCalls: Array<Array<string>> = []
+      const execGcloudMock = (args: Array<string>) => {
+        gcloudCalls.push(args)
+        if (args[0] === "storage" && args[1] === "ls") {
+          return `${DEFAULT_OTA_GCS_BUCKET}/cas/${existingFontSha}.zst\n`
+        }
+        if (args[0] === "storage" && args[1] === "cat") {
+          return JSON.stringify({ generation: 2 })
+        }
+        return ""
+      }
+
+      const gcsRes = await publishPmu1Ota({
+        bundleDir,
+        gcsBucket: DEFAULT_OTA_GCS_BUCKET,
+        channel: "prod",
+        publicJwkX: keys.publicJwkX,
+        execGcloudImpl: execGcloudMock
+      })
+
+      expect(gcsRes.generation).toBe(2)
+      expect(gcsRes.channel).toBe("prod")
+      expect(gcsRes.uploadedBlobs).toBe(2)
+      expect(gcsRes.skippedExistingBlobs).toBe(1)
+      expect(gcsRes.manifestUri).toBe(`${DEFAULT_OTA_GCS_BUCKET}/prod/${fp}/latest.pmu1.json`)
+
+      // Verify CAS upload flags + manifest no-cache flags + order (CAS before latest.pmu1.json)
+      const casCp = gcloudCalls.find(
+        (c) => c[0] === "storage" && c[1] === "cp" && c.at(-1) === `${DEFAULT_OTA_GCS_BUCKET}/cas/`
+      )
+      expect(casCp).toBeDefined()
+      expect(casCp).toContain("--cache-control=public, max-age=31536000, immutable")
+      expect(casCp).toContain("--content-type=application/zstd")
+
+      const latestCp = gcloudCalls.at(-1)
+      expect(latestCp).toEqual([
+        "storage",
+        "cp",
+        "--cache-control=no-cache, max-age=0",
+        "--content-type=application/json",
+        path.join(bundleDir, "manifest.pmu1.json"),
+        `${DEFAULT_OTA_GCS_BUCKET}/prod/${fp}/latest.pmu1.json`
+      ])
+
+      expect(
+        resolveNextGcsGeneration({
+          gcsBucket: DEFAULT_OTA_GCS_BUCKET,
+          channel: "prod",
+          runtimeFingerprint: fp,
+          execGcloudImpl: execGcloudMock
+        })
+      ).toBe(3)
+
+      // Verify HTTP PUT mode still works cleanly
+      const httpCalls: Array<{ method: string; url: string }> = []
+      const mockFetch = async (url: string, init?: { method?: string }) => {
+        const method = init?.method ?? "GET"
+        httpCalls.push({ method, url })
+        if (method === "HEAD") {
+          return { ok: url.endsWith(`${existingFontSha}.zst`), status: url.endsWith(`${existingFontSha}.zst`) ? 200 : 404 }
+        }
+        return { ok: true, status: 200 }
+      }
+      const httpRes = await publishPmu1Ota({
+        bundleDir,
+        targetUrl: "https://ota.example.test/psionic-mobile/ota",
+        authBearerToken: "test-token",
+        publicJwkX: keys.publicJwkX,
+        fetchImpl: mockFetch as unknown as typeof globalThis.fetch
+      })
+      expect(httpRes.uploadedBlobs).toBe(2)
+      expect(httpRes.skippedExistingBlobs).toBe(1)
+      expect(httpCalls.at(-1)).toEqual({
+        method: "PUT",
+        url: "https://ota.example.test/psionic-mobile/ota/latest.pmu1.json"
+      })
     } finally {
       fs.rmSync(tmpRoot, { recursive: true, force: true })
     }

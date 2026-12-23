@@ -49,6 +49,10 @@ class MainActivity : AppCompatActivity() {
     lateinit var otaSupervisor: OtaSupervisor
         private set
     private var docStartScriptHandler: ScriptHandler? = null
+    private var activeDeliveryMode: String = "embedded"
+    private var hasCompletedInitialResume: Boolean = false
+    @Volatile
+    private var lastBackgroundOtaPollElapsedMs: Long = 0L
 
     @SuppressLint("SetJavaScriptEnabled", "RequiresFeature")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -71,6 +75,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         val (entryUrl, deliveryMode) = resolveEntryUrl(intent)
+        activeDeliveryMode = deliveryMode
         val initialPairUri = extractPairUri(intent)
 
         val clearOta = BuildConfig.DEBUG && (
@@ -94,7 +99,13 @@ class MainActivity : AppCompatActivity() {
         val initialFeedUrl = if (BuildConfig.DEBUG) {
             intent?.getStringExtra(EXTRA_OTA_FEED_URL)?.trim()?.takeIf { it.isNotEmpty() }
         } else {
-            null
+            OtaSupervisor.DEFAULT_PRODUCTION_FEED_URL
+        }
+        val otaChannel = if (BuildConfig.DEBUG) {
+            intent?.getStringExtra(EXTRA_OTA_CHANNEL)?.trim()?.takeIf { it.isNotEmpty() }
+                ?: OtaSupervisor.DEFAULT_CHANNEL
+        } else {
+            OtaSupervisor.DEFAULT_CHANNEL
         }
 
         otaSupervisor = OtaSupervisor(
@@ -103,7 +114,8 @@ class MainActivity : AppCompatActivity() {
             watchdogMs = debugWatchdogMs,
             overrideTestPubkey32 = debugTestPubkey,
             clearOnBoot = clearOta,
-            initialFeedUrl = initialFeedUrl
+            initialFeedUrl = initialFeedUrl,
+            channel = otaChannel
         )
         if (deliveryMode == "embedded") {
             otaSupervisor.selectAndArmBootSlot()
@@ -129,11 +141,7 @@ class MainActivity : AppCompatActivity() {
         }
         if (deliveryMode == "embedded") {
             otaSupervisor.onBootInteractiveConfirmed = {
-                if (otaSupervisor.statusSnapshot().feedUrl != null) {
-                    CoroutineScope(Dispatchers.IO).launch {
-                        runCatching { otaSupervisor.checkAndStage() }
-                    }
-                }
+                triggerBackgroundOtaCheckIfEligible(respectCooldown = false)
             }
         }
 
@@ -243,6 +251,31 @@ class MainActivity : AppCompatActivity() {
 
         wv.loadUrl(entryUrl)
         handleIncomingShareIntentIfPresent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (hasCompletedInitialResume) {
+            triggerBackgroundOtaCheckIfEligible(respectCooldown = true)
+        } else {
+            hasCompletedInitialResume = true
+        }
+    }
+
+    private fun triggerBackgroundOtaCheckIfEligible(respectCooldown: Boolean) {
+        if (activeDeliveryMode != "embedded" || !::otaSupervisor.isInitialized) return
+        if (otaSupervisor.statusSnapshot().feedUrl == null) return
+        val nowMs = android.os.SystemClock.elapsedRealtime()
+        if (respectCooldown &&
+            lastBackgroundOtaPollElapsedMs > 0L &&
+            (nowMs - lastBackgroundOtaPollElapsedMs) < OTA_FOREGROUND_POLL_COOLDOWN_MS
+        ) {
+            return
+        }
+        lastBackgroundOtaPollElapsedMs = nowMs
+        CoroutineScope(Dispatchers.IO).launch {
+            runCatching { otaSupervisor.checkAndStage() }
+        }
     }
 
     private fun reloadEmbeddedSlot() {
@@ -492,8 +525,10 @@ class MainActivity : AppCompatActivity() {
         const val EXTRA_CLEAR_OTA_ON_BOOT = "PSIONIC_CLEAR_OTA_ON_BOOT"
         const val EXTRA_DEV_HMR_URL = "PSIONIC_DEV_HMR_URL"
         const val EXTRA_OTA_FEED_URL = "PSIONIC_OTA_FEED_URL"
+        const val EXTRA_OTA_CHANNEL = "PSIONIC_OTA_CHANNEL"
         const val EXTRA_OTA_WATCHDOG_MS = "PSIONIC_OTA_WATCHDOG_MS"
         const val EXTRA_OTA_TEST_PUBKEY_HEX = "PSIONIC_OTA_TEST_PUBKEY_HEX"
+        private const val OTA_FOREGROUND_POLL_COOLDOWN_MS = 60_000L
         const val EXTRA_TEST_SHARE_IMAGE_BYTES = "PSIONIC_TEST_SHARE_IMAGE_BYTES"
         const val EXTRA_TEST_SHARE_FILE_NAME = "PSIONIC_TEST_SHARE_FILE_NAME"
 

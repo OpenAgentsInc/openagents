@@ -143,8 +143,18 @@ enum OtaSupervisorError: LocalizedError {
 /// and automatic 2-strike rollback quarantine.
 final class OtaSupervisor: @unchecked Sendable {
     static var pmu1SchemaLiteral: String { String(cString: pmc_bridge_pmu_schema_id()) }
+    static let defaultProductionFeedUrl = "https://releases.openagents.com/psionic-mobile/ota"
+    static let defaultChannel = "prod"
     static let defaultWatchdogMs: Int = 30_000
     private static let maxBlobBytes: Int = 32 * 1024 * 1024
+
+    static var defaultEnforceHttps: Bool {
+        #if DEBUG || targetEnvironment(simulator)
+        return false
+        #else
+        return true
+        #endif
+    }
 
     private let lock = NSLock()
     private let embeddedWebRoot: URL
@@ -155,7 +165,9 @@ final class OtaSupervisor: @unchecked Sendable {
     private let urlSession: URLSession
     private let watchdogMs: Int
     private let overrideTestPubkey32: Data?
+    private let enforceHttps: Bool
 
+    let channel: String
     let embeddedGeneration: Int64
     let runtimeFingerprint: String
     private let embeddedShaToRelPath: [String: String]
@@ -174,7 +186,10 @@ final class OtaSupervisor: @unchecked Sendable {
         storageRoot: URL? = nil,
         urlSession: URLSession = .shared,
         watchdogMsOverride: Int? = nil,
-        testPubkey32Override: Data? = nil
+        testPubkey32Override: Data? = nil,
+        channelOverride: String? = nil,
+        defaultFeedUrl: String? = OtaSupervisor.defaultProductionFeedUrl,
+        enforceHttpsOverride: Bool? = nil
     ) {
         let stdEmbedded = embeddedWebRoot.standardizedFileURL
         self.embeddedWebRoot = stdEmbedded
@@ -240,6 +255,30 @@ final class OtaSupervisor: @unchecked Sendable {
         #endif
         self.watchdogMs = resolvedWatchdog
         self.overrideTestPubkey32 = resolvedTestKey
+        let resolvedEnforceHttps = enforceHttpsOverride ?? Self.defaultEnforceHttps
+        self.enforceHttps = resolvedEnforceHttps
+
+        let rawChannel: String = {
+            if let explicit = channelOverride?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !explicit.isEmpty
+            {
+                return explicit
+            }
+            #if DEBUG || targetEnvironment(simulator)
+            if let envCh = ProcessInfo.processInfo.environment["PSIONIC_OTA_CHANNEL"]?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+               !envCh.isEmpty
+            {
+                return envCh
+            }
+            #endif
+            if let plistCh = Bundle.main.infoDictionary?["PSIONIC_OTA_CHANNEL"] as? String {
+                let trimmed = plistCh.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty { return trimmed }
+            }
+            return Self.defaultChannel
+        }()
+        self.channel = Self.sanitizeChannel(rawChannel)
 
         if let data = try? Data(contentsOf: stateFile),
            let decoded = try? JSONDecoder().decode(PersistedOtaState.self, from: data)
@@ -255,8 +294,28 @@ final class OtaSupervisor: @unchecked Sendable {
            !envFeed.isEmpty
         {
             self.state.feedUrl = envFeed
+        } else if self.state.feedUrl?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false {
+            if resolvedTestKey == nil, let fallback = defaultFeedUrl?.trimmingCharacters(in: .whitespacesAndNewlines), !fallback.isEmpty {
+                self.state.feedUrl = fallback
+            }
+        }
+        #else
+        if let existing = self.state.feedUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !existing.isEmpty,
+           Self.isAllowedFeedUrl(existing, enforceHttps: resolvedEnforceHttps)
+        {
+            self.state.feedUrl = existing
+        } else {
+            self.state.feedUrl = defaultFeedUrl ?? Self.defaultProductionFeedUrl
         }
         #endif
+
+        if resolvedEnforceHttps,
+           let current = self.state.feedUrl,
+           !Self.isAllowedFeedUrl(current, enforceHttps: true)
+        {
+            self.state.feedUrl = Self.defaultProductionFeedUrl
+        }
     }
 
     func activeWebRootURL() -> URL {
@@ -375,12 +434,20 @@ final class OtaSupervisor: @unchecked Sendable {
             if let overrideFeedUrl {
                 let clean = overrideFeedUrl.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !clean.isEmpty {
+                    guard Self.isAllowedFeedUrl(clean, enforceHttps: enforceHttps) else {
+                        throw OtaSupervisorError.invalidFeedUrl
+                    }
                     state.feedUrl = clean
                     persistStateLocked()
                     return clean
                 }
             }
-            if let saved = state.feedUrl, !saved.isEmpty {
+            if let saved = state.feedUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !saved.isEmpty
+            {
+                guard Self.isAllowedFeedUrl(saved, enforceHttps: enforceHttps) else {
+                    throw OtaSupervisorError.invalidFeedUrl
+                }
                 return saved
             }
             throw OtaSupervisorError.missingFeedUrl
@@ -402,16 +469,20 @@ final class OtaSupervisor: @unchecked Sendable {
     // MARK: - Internal Manifest Verification, CAS Delta Download & Watchdog
 
     private func performCheckAndStage(feedUrlStr: String) async throws -> OtaStageOutcome {
-        guard let manifestUrl = Self.resolveManifestUrl(from: feedUrlStr),
-              let baseDirUrl = Self.resolveCasBaseUrl(from: manifestUrl)
-        else {
+        guard let resolved = Self.resolveFeedUrls(
+            from: feedUrlStr,
+            channel: channel,
+            runtimeFingerprint: runtimeFingerprint,
+            enforceHttps: enforceHttps
+        ) else {
             throw OtaSupervisorError.invalidFeedUrl
         }
+        let baseDirUrl = resolved.casBaseUrl
 
-        let (manifestData, manifestResp) = try await urlSession.data(from: manifestUrl)
-        if let http = manifestResp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-            throw OtaSupervisorError.httpError(http.statusCode, manifestUrl.absoluteString)
-        }
+        let manifestData = try await fetchManifestData(
+            primaryUrl: resolved.primaryManifestUrl,
+            fallbackFlatUrl: resolved.fallbackFlatManifestUrl
+        )
 
         let manifest: Pmu1WireManifest
         do {
@@ -421,8 +492,21 @@ final class OtaSupervisor: @unchecked Sendable {
         }
 
         let expectedSchema = String(cString: pmc_bridge_pmu_schema_id())
-        guard manifest.schema == expectedSchema, manifest.format == "PMU1" else {
-            throw OtaSupervisorError.malformedManifest("Unexpected schema \(manifest.schema) or format \(manifest.format)")
+        guard manifest.schema == expectedSchema,
+              manifest.format == "PMU1",
+              manifest.generation > 0
+        else {
+            throw OtaSupervisorError.malformedManifest(
+                "Unexpected schema \(manifest.schema), format \(manifest.format), or generation \(manifest.generation)"
+            )
+        }
+
+        guard manifest.runtimeFingerprint.count == 64,
+              manifest.runtimeFingerprint == runtimeFingerprint
+        else {
+            throw OtaSupervisorError.rejectedByAuthorityPolicy(
+                "gen=\(manifest.generation) fp=\(manifest.runtimeFingerprint.prefix(12))"
+            )
         }
 
         let (activeGen, currentStagedGen, quarantinedSet): (Int64, Int64, Set<Int64>) = {
@@ -431,24 +515,40 @@ final class OtaSupervisor: @unchecked Sendable {
             return (state.activeGeneration, state.stagedGeneration, Set(state.quarantinedGenerations))
         }()
 
-        // Already active or already staged at this generation -> idempotent no-op
-        if manifest.generation <= embeddedGeneration || manifest.generation <= activeGen || manifest.generation == currentStagedGen {
-            if manifest.generation == currentStagedGen && manifest.generation > activeGen {
-                lock.lock()
-                state.lastCheckedAt = ISO8601DateFormatter().string(from: Date())
-                state.lastError = nil
-                persistStateLocked()
-                let snap = buildStatusLocked()
-                lock.unlock()
-                return OtaStageOutcome(
-                    updated: false,
-                    stagedGeneration: currentStagedGen,
-                    downloadedBlobs: 0,
-                    reusedCachedBlobs: manifest.files.count,
-                    downloadedBytes: 0,
-                    status: snap
-                )
-            }
+        // Already up-to-date (embedded or active generation >= manifest generation) -> clean no-op
+        if manifest.generation <= embeddedGeneration || manifest.generation <= activeGen {
+            lock.lock()
+            state.lastCheckedAt = ISO8601DateFormatter().string(from: Date())
+            state.lastError = nil
+            persistStateLocked()
+            let snap = buildStatusLocked()
+            lock.unlock()
+            return OtaStageOutcome(
+                updated: false,
+                stagedGeneration: currentStagedGen,
+                downloadedBlobs: 0,
+                reusedCachedBlobs: 0,
+                downloadedBytes: 0,
+                status: snap
+            )
+        }
+
+        // Already staged at this generation -> idempotent no-op
+        if manifest.generation == currentStagedGen && currentStagedGen > activeGen && currentStagedGen > embeddedGeneration {
+            lock.lock()
+            state.lastCheckedAt = ISO8601DateFormatter().string(from: Date())
+            state.lastError = nil
+            persistStateLocked()
+            let snap = buildStatusLocked()
+            lock.unlock()
+            return OtaStageOutcome(
+                updated: false,
+                stagedGeneration: currentStagedGen,
+                downloadedBlobs: 0,
+                reusedCachedBlobs: manifest.files.count,
+                downloadedBytes: 0,
+                status: snap
+            )
         }
 
         let sortedPaths = manifest.files.keys.sorted()
@@ -525,7 +625,9 @@ final class OtaSupervisor: @unchecked Sendable {
                 rawAssetData = embData
                 reusedCachedBlobs += 1
             } else {
-                let zstUrl = baseDirUrl.appendingPathComponent("cas/\(expectedSha).zst")
+                let zstUrl = baseDirUrl
+                    .appendingPathComponent("cas", isDirectory: true)
+                    .appendingPathComponent("\(expectedSha).zst")
                 let (zstData, zstResp) = try await urlSession.data(from: zstUrl)
                 if let http = zstResp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
                     throw OtaSupervisorError.httpError(http.statusCode, zstUrl.absoluteString)
@@ -845,22 +947,121 @@ final class OtaSupervisor: @unchecked Sendable {
         return lines.joined(separator: "\n")
     }
 
-    private static func resolveManifestUrl(from raw: String) -> URL? {
+    private func fetchManifestData(primaryUrl: URL, fallbackFlatUrl: URL?) async throws -> Data {
+        func fetchOnce(_ url: URL) async throws -> (statusCode: Int, data: Data) {
+            if url.isFileURL {
+                let data = try Data(contentsOf: url)
+                return (200, data)
+            }
+            var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+            req.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
+            let (data, resp) = try await urlSession.data(for: req)
+            let code = (resp as? HTTPURLResponse)?.statusCode ?? 200
+            return (code, data)
+        }
+
+        do {
+            let first = try await fetchOnce(primaryUrl)
+            if (200...299).contains(first.statusCode) {
+                return first.data
+            }
+            if first.statusCode == 404, let fallbackFlatUrl {
+                let second = try await fetchOnce(fallbackFlatUrl)
+                if (200...299).contains(second.statusCode) {
+                    return second.data
+                }
+                throw OtaSupervisorError.httpError(second.statusCode, fallbackFlatUrl.absoluteString)
+            }
+            throw OtaSupervisorError.httpError(first.statusCode, primaryUrl.absoluteString)
+        } catch let err as CocoaError where err.code == .fileReadNoSuchFile && primaryUrl.isFileURL {
+            if let fallbackFlatUrl {
+                let second = try await fetchOnce(fallbackFlatUrl)
+                return second.data
+            }
+            throw err
+        }
+    }
+
+    struct ResolvedFeedUrls {
+        let primaryManifestUrl: URL
+        let fallbackFlatManifestUrl: URL?
+        let casBaseUrl: URL
+    }
+
+    static func sanitizeChannel(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              trimmed.allSatisfy({ ch in
+                  ch.isASCII && (ch.isLetter || ch.isNumber || ch == "-" || ch == "_" || ch == ".")
+              }),
+              !trimmed.contains("..")
+        else {
+            return defaultChannel
+        }
+        return trimmed
+    }
+
+    static func isLoopbackUrl(_ url: URL) -> Bool {
+        if url.isFileURL { return true }
+        guard let host = url.host?.lowercased() else { return false }
+        return host == "127.0.0.1" || host == "localhost" || host == "::1" || host == "10.0.2.2"
+    }
+
+    static func isAllowedFeedUrl(_ raw: String, enforceHttps: Bool = defaultEnforceHttps) -> Bool {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: trimmed),
-              let scheme = url.scheme?.lowercased(),
-              scheme == "https" || scheme == "http" || scheme == "file"
+              let scheme = url.scheme?.lowercased()
+        else {
+            return false
+        }
+        if enforceHttps {
+            return scheme == "https" && !(url.host ?? "").isEmpty
+        }
+        if scheme == "https" || scheme == "http" {
+            return !(url.host ?? "").isEmpty
+        }
+        return scheme == "file"
+    }
+
+    static func resolveFeedUrls(
+        from raw: String,
+        channel: String,
+        runtimeFingerprint: String,
+        enforceHttps: Bool = defaultEnforceHttps
+    ) -> ResolvedFeedUrls? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard isAllowedFeedUrl(trimmed, enforceHttps: enforceHttps),
+              let url = URL(string: trimmed)
         else {
             return nil
         }
         if url.lastPathComponent.hasSuffix(".json") {
-            return url
+            let parent = url.deletingLastPathComponent()
+            let parentComp = parent.lastPathComponent
+            let casBase: URL
+            if parentComp.count == 64 && parentComp.allSatisfy(\.isHexDigit) {
+                casBase = parent.deletingLastPathComponent().deletingLastPathComponent()
+            } else {
+                casBase = parent
+            }
+            return ResolvedFeedUrls(
+                primaryManifestUrl: url,
+                fallbackFlatManifestUrl: nil,
+                casBaseUrl: casBase
+            )
         }
-        return url.appendingPathComponent("latest.pmu1.json")
-    }
-
-    private static func resolveCasBaseUrl(from manifestUrl: URL) -> URL? {
-        manifestUrl.deletingLastPathComponent()
+        let cleanChannel = sanitizeChannel(channel)
+        let primary = url
+            .appendingPathComponent(cleanChannel, isDirectory: true)
+            .appendingPathComponent(runtimeFingerprint, isDirectory: true)
+            .appendingPathComponent("latest.pmu1.json")
+        let allowFlatFallback = !enforceHttps || isLoopbackUrl(url)
+        let fallback = allowFlatFallback ? url.appendingPathComponent("latest.pmu1.json") : nil
+        return ResolvedFeedUrls(
+            primaryManifestUrl: primary,
+            fallbackFlatManifestUrl: fallback,
+            casBaseUrl: url
+        )
     }
 
     private static func readVerifiedFile(url: URL, expectedSha256: String, expectedBytes: Int64) -> Data? {
