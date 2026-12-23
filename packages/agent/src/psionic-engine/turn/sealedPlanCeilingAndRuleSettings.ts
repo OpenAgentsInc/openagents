@@ -35,10 +35,11 @@ export const AgentPermissionMode = Schema.Literals([
   "manual",
   "acceptEdits",
   "dontAsk",
+  "plan",
   "bypassPermissions"
 ])
 export type AgentPermissionMode = typeof AgentPermissionMode.Type
-export type ExtendedAgentPermissionMode = AgentPermissionMode | "plan"
+export type ExtendedAgentPermissionMode = AgentPermissionMode
 export type ToolApprovalDecisionKind = "allow" | "allow-session" | "deny"
 export type ToolApprovalDecision = ToolApprovalDecisionKind
 
@@ -118,6 +119,8 @@ export function parseAgentPermissionMode(raw: string): AgentPermissionMode | und
     case "dont-ask":
     case "dont_ask":
       return "dontAsk"
+    case "plan":
+      return "plan"
     case "bypasspermissions":
     case "bypass-permissions":
     case "bypass_permissions":
@@ -129,8 +132,10 @@ export function parseAgentPermissionMode(raw: string): AgentPermissionMode | und
 
 export function toContractPermissionMode(
   mode: AgentPermissionMode
-): Exclude<AgentPermissionMode, "ask"> {
-  return mode === "ask" ? "manual" : mode
+): Exclude<AgentPermissionMode, "ask" | "plan"> {
+  if (mode === "ask") return "manual"
+  if (mode === "plan") return "dontAsk"
+  return mode
 }
 
 export function nextPermissionMode(current: AgentPermissionMode): AgentPermissionMode {
@@ -141,6 +146,7 @@ export function nextPermissionMode(current: AgentPermissionMode): AgentPermissio
     Match.when("manual", () => "bypassPermissions" as const),
     Match.when("acceptEdits", () => "ask" as const),
     Match.when("dontAsk", () => "bypassPermissions" as const),
+    Match.when("plan", () => "ask" as const),
     Match.exhaustive
   )
 }
@@ -152,6 +158,7 @@ export function formatPermissionModeLabel(mode: AgentPermissionMode): string {
     Match.when("manual", () => "manual (ask before edits)"),
     Match.when("acceptEdits", () => "acceptEdits (auto file edits)"),
     Match.when("dontAsk", () => "dontAsk (deny unapproved)"),
+    Match.when("plan", () => "plan (read-only)"),
     Match.when("bypassPermissions", () => "bypassPermissions (rules only)"),
     Match.exhaustive
   )
@@ -165,6 +172,7 @@ export function permissionModeRank(mode: AgentPermissionMode): number {
     Match.when("ask", () => 2),
     Match.when("manual", () => 2),
     Match.when("dontAsk", () => 3),
+    Match.when("plan", () => 4),
     Match.exhaustive
   )
 }

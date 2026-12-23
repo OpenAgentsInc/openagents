@@ -58,6 +58,7 @@ export const CLI_PERMISSION_MODE_VALUES: ReadonlyArray<AgentPermissionMode> = [
   "manual",
   "acceptEdits",
   "dontAsk",
+  "plan",
   "bypassPermissions"
 ]
 export const CLI_OUTPUT_FORMAT_VALUES: ReadonlyArray<HeadlessOutputFormat> = [
@@ -93,6 +94,7 @@ const PERM_MAP: Readonly<Record<string, AgentPermissionMode>> = {
   auto: "auto", ask: "ask", manual: "manual",
   acceptedits: "acceptEdits", "accept-edits": "acceptEdits", accept_edits: "acceptEdits",
   dontask: "dontAsk", "dont-ask": "dontAsk", dont_ask: "dontAsk",
+  plan: "plan",
   bypasspermissions: "bypassPermissions", "bypass-permissions": "bypassPermissions", bypass_permissions: "bypassPermissions"
 }
 const EFFORT_SET = new Set<ReasoningEffortProfile>(CLI_EFFORT_VALUES)
@@ -413,9 +415,9 @@ export const SharedFlags = {
   appendSystemPromptFile: CliFlag.trimmedOpt("append-system-prompt-file", "Append system prompt text loaded from file"),
   permissionMode: CliFlag.parsedOpt("permission-mode", (raw) => {
     const m = PERM_MAP[raw.trim().toLowerCase()]
-    if (!m) throw new Error("auto, ask, manual, acceptEdits, dontAsk, or bypassPermissions")
+    if (!m) throw new Error("auto, ask, manual, acceptEdits, dontAsk, plan, or bypassPermissions")
     return m
-  }, "Permission mode", "perm"),
+  }, "Permission mode (auto|ask|manual|acceptEdits|dontAsk|plan|bypassPermissions)", "perm"),
   allowedTools: CliFlag.trimmedList(
     "allowedTools",
     "Allow tool pattern(s), e.g. 'Bash(node:*)', 'Bash(npm test:*)', 'Edit', or 'mcp__server__*'",

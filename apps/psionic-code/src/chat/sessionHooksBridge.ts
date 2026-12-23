@@ -1007,7 +1007,8 @@ export function authorizeToolTarget(
       permDecision.behavior === "deny" ||
       !isMutatingCall ||
       deps.containerBinding !== null ||
-      deps.permissionMode === "bypassPermissions"
+      deps.permissionMode === "bypassPermissions" ||
+      deps.permissionMode === "plan"
         ? { action: "allow" as const, reason: "permission allowed" }
         : yield* evaluateToolSafetyDecision(
             deps.roundDecisionEndpoint,

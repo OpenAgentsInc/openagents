@@ -377,6 +377,14 @@ export interface StreamTurnOptions {
   readonly commitPartialOnAbort?: boolean | undefined
   readonly liveSteering?: LiveSteeringQueue | LiveSteeringChannel | undefined
   readonly structuredMentions?: ReadonlyArray<UserSkillMention> | undefined
+  /**
+   * Hard cap on model invocations (LLM round-trips) executed within this turn.
+   * When a round completes and would otherwise continue to another model call at
+   * `round + 1 >= hardMaxModelRounds`, the turn stops cleanly without issuing
+   * an extra synthesis call and invokes `onHardMaxModelRoundsReached`.
+   */
+  readonly hardMaxModelRounds?: number | undefined
+  readonly onHardMaxModelRoundsReached?: (() => void) | undefined
 }
 export interface TurnLoopHost {
   readonly depth: number

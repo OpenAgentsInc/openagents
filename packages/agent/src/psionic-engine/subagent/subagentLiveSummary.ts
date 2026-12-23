@@ -49,6 +49,7 @@ export type AgentPermissionModeLike =
   | "manual"
   | "acceptEdits"
   | "dontAsk"
+  | "plan"
   | "bypassPermissions"
 
 export type StructuredToolApprovalHandlerLike = (...args: Array<any>) => any

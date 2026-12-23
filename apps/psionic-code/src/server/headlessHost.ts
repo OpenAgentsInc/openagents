@@ -509,6 +509,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
     if (loadedSession) {
       session.restoreLoadedSession(loadedSession, transcript)
     }
+    const initialModelRounds = session.getExecutedModelRounds()
 
     const computeCostUsd = (inputTokens: number, outputTokens: number): number => {
       const activeModel = session.getEndpoint().model
@@ -670,9 +671,13 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
       options.goalBudget > 0
         ? Math.round(options.goalBudget)
         : undefined
+    const getExecutedModelRoundsThisRun = (): number =>
+      Math.max(0, session.getExecutedModelRounds() - initialModelRounds)
+    const getUsedTurnsForCap = (): number =>
+      Math.max(turnsExecuted, getExecutedModelRoundsThisRun())
     const getReportedTurns = (): number =>
-      options.goal || options.rsi
-        ? Math.max(turnsExecuted, session.getExecutedModelRounds())
+      options.goal || options.rsi || maxTurnsCap !== undefined
+        ? Math.max(turnsExecuted, getExecutedModelRoundsThisRun())
         : turnsExecuted
 
     const isTurnAbortError = (message: string): boolean =>
@@ -1033,12 +1038,13 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
         }
       ): number => {
         const { estimatedCostUsd } = getCurrentUsageAndCost()
+        const reportedTurns = getReportedTurns()
         const effectiveEstimateUsd = budgetMeta?.estimatedUsd ?? estimatedCostUsd
         const abortedAt = budgetMeta?.abortedAt
         const detail =
           budgetMeta?.detail ??
           (reason === "max_turns"
-            ? `Exceeded --max-turns limit (${turnsExecuted}/${maxTurnsCap}).`
+            ? `Exceeded --max-turns limit (${reportedTurns}/${maxTurnsCap}).`
             : abortedAt === "preflight"
               ? `Refused pre-flight: estimated turn cost ($${effectiveEstimateUsd.toFixed(6)}) exceeds --max-budget-usd limit ($${maxBudgetUsdCap!.toFixed(6)}). No model call made.`
               : abortedAt === "stream"
@@ -1059,7 +1065,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
             schemaVersion: HEADLESS_SCHEMA_VERSION,
             type: "budget_exceeded",
             reason,
-            turns: turnsExecuted,
+            turns: reportedTurns,
             ...(maxTurnsCap !== undefined ? { maxTurns: maxTurnsCap } : {}),
             estimatedCostUsd: effectiveEstimateUsd,
             ...(maxBudgetUsdCap !== undefined ? { maxBudgetUsd: maxBudgetUsdCap } : {}),
@@ -1261,7 +1267,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
           return emitEarlyError(1, deferredEndpointError, "error", "", options.model ?? "")
         }
 
-        if (maxTurnsCap !== undefined && turnsExecuted >= maxTurnsCap) {
+        if (maxTurnsCap !== undefined && getUsedTurnsForCap() >= maxTurnsCap) {
           return emitBudgetExceededAndReturn("max_turns")
         }
 
@@ -1330,6 +1336,9 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
         let streamedOutputChars = 0
         let streamBudgetAbort: { readonly estimatedUsd: number } | undefined
         let goalBudgetStreamAbort: { readonly usedTokens: number } | undefined
+        const remainingModelRounds =
+          maxTurnsCap !== undefined ? Math.max(1, maxTurnsCap - getUsedTurnsForCap()) : undefined
+        let hardMaxTurnsReached = false
         turnsExecuted += 1
         writeCliDebugLog("turn", `turn #${turnsExecuted} start`, {
           headless: true,
@@ -1352,7 +1361,15 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
               fetchImpl: turnFetch,
               signal: perTurnAbort.signal,
               commitPartialOnAbort: Boolean(options.goal || options.rsi),
-              onApprovalRequest: buildBidirectionalApprovalHandler(perTurnAbort.signal)
+              onApprovalRequest: buildBidirectionalApprovalHandler(perTurnAbort.signal),
+              ...(remainingModelRounds !== undefined
+                ? {
+                    hardMaxModelRounds: remainingModelRounds,
+                    onHardMaxModelRoundsReached: () => {
+                      hardMaxTurnsReached = true
+                    }
+                  }
+                : {})
             })
             .pipe(
               Stream.runForEach((event: ChatTurnEvent) =>
@@ -1564,6 +1581,10 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
           }
         }
 
+        if (hardMaxTurnsReached) {
+          return emitBudgetExceededAndReturn("max_turns")
+        }
+
         const statsAfter = session.getExportStats()
         const roundsInThisTurn = Math.max(1, session.getExecutedModelRounds() - modelRoundsBeforeTurn)
         const tokensDelta =
@@ -1580,7 +1601,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
         })
 
         if (nextStep.kind === "goal-continuation") {
-          if (maxTurnsCap !== undefined && turnsExecuted >= maxTurnsCap) {
+          if (maxTurnsCap !== undefined && getUsedTurnsForCap() >= maxTurnsCap) {
             return emitBudgetExceededAndReturn("max_turns")
           }
           if (isStreamJson) {
@@ -1622,7 +1643,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
         }
 
         if (nextStep.kind === "rsi-continuation") {
-          if (maxTurnsCap !== undefined && turnsExecuted >= maxTurnsCap) {
+          if (maxTurnsCap !== undefined && getUsedTurnsForCap() >= maxTurnsCap) {
             return emitBudgetExceededAndReturn("max_turns")
           }
           if (isStreamJson) {
@@ -1658,7 +1679,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
         }
 
         if (nextStep.kind === "persistent-followup") {
-          if (maxTurnsCap !== undefined && turnsExecuted >= maxTurnsCap) {
+          if (maxTurnsCap !== undefined && getUsedTurnsForCap() >= maxTurnsCap) {
             return emitBudgetExceededAndReturn("max_turns")
           }
           if (isStreamJson) {
@@ -1690,7 +1711,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
               })
             )
             if (verification.shouldRepair && verification.repairPrompt) {
-              if (maxTurnsCap !== undefined && turnsExecuted >= maxTurnsCap) {
+              if (maxTurnsCap !== undefined && getUsedTurnsForCap() >= maxTurnsCap) {
                 return emitBudgetExceededAndReturn("max_turns")
               }
               const failedReasons = verification.failedRequirements.map((r) =>
@@ -1744,7 +1765,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
                 }
               }
             } else if (schemaRepairAttempts < maxSchemaRetries) {
-              if (maxTurnsCap !== undefined && turnsExecuted >= maxTurnsCap) {
+              if (maxTurnsCap !== undefined && getUsedTurnsForCap() >= maxTurnsCap) {
                 return emitBudgetExceededAndReturn("max_turns")
               }
               schemaRepairAttempts += 1

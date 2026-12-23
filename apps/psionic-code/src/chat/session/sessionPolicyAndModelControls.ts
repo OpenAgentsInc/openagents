@@ -977,7 +977,7 @@ export class ChatSessionControlsBase extends ChatSessionBase {
       ? enforcePermissionFloor(this.permissionModeFloor, mode)
       : mode
     this.permissionMode = nextMode
-    this.pluginRuntime.getPolicyEngine().setMode(nextMode)
+    this.pluginRuntime.getPolicyEngine().setMode(nextMode === "plan" ? "dontAsk" : nextMode)
     if (nextMode !== "ask" && nextMode !== "manual") this.sessionAllowRules.length = 0
     if (prevMode !== nextMode) {
       this.hooks.scheduleConfigChange("permissionMode", prevMode, nextMode, "session")

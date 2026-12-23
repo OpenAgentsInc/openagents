@@ -49,6 +49,7 @@ export type AcpPermissionMode =
   | "manual"
   | "acceptEdits"
   | "dontAsk"
+  | "plan"
   | "bypassPermissions"
 
 const DEFAULT_PERMISSION_TIMEOUT_MS = 60_000
@@ -64,6 +65,7 @@ const AVAILABLE_PERMISSION_MODES: ReadonlyArray<{
   { id: "manual", name: "Manual", description: "Prompt before mutating tools or shell commands" },
   { id: "acceptEdits", name: "Accept Edits", description: "Auto-approve file edits; prompt for shell commands" },
   { id: "dontAsk", name: "Don't Ask", description: "Deny unapproved mutating tools" },
+  { id: "plan", name: "Plan", description: "Read-only planning mode; blocks mutating edits and writes" },
   { id: "bypassPermissions", name: "Bypass Permissions", description: "Skip mode prompts" }
 ]
 
@@ -86,6 +88,8 @@ export function parseAcpPermissionMode(raw: string): AcpPermissionMode | undefin
     case "dont-ask":
     case "dont_ask":
       return "dontAsk"
+    case "plan":
+      return "plan"
     case "bypasspermissions":
     case "bypass-permissions":
     case "bypass_permissions":

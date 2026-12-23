@@ -75,6 +75,7 @@ export const ALL_AGENT_PERMISSION_MODES: ReadonlyArray<AgentPermissionMode> = [
   "manual",
   "acceptEdits",
   "dontAsk",
+  "plan",
   "bypassPermissions"
 ]
 
@@ -443,6 +444,7 @@ const PERMISSION_MODE_DESCRIPTIONS: Readonly<Record<AgentPermissionMode, string>
   manual: "Explicit manual approval before edits and shell commands.",
   acceptEdits: "Auto-approve file edits and writes while asking before shell commands.",
   dontAsk: "Non-interactive strict mode — denies unapproved tools unless matched by allow rules.",
+  plan: "Read-only plan mode — allows read-only tools and blocks all mutating edits and shell writes.",
   bypassPermissions: "CAUTION: Bypasses interactive prompts (explicit deny/policy rules still apply)."
 }
 

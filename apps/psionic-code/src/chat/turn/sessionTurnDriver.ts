@@ -1353,6 +1353,13 @@ export function createChatSessionTurnDriver(
                 })
               }
 
+              const hardMaxRounds =
+                effectiveOptions.hardMaxModelRounds !== undefined &&
+                Number.isFinite(effectiveOptions.hardMaxModelRounds) &&
+                effectiveOptions.hardMaxModelRounds >= 1
+                  ? Math.floor(effectiveOptions.hardMaxModelRounds)
+                  : undefined
+
               if (ttsrStreamDecision && !effectiveOptions.signal?.aborted) {
                 const caughtTtsr = ttsrStreamDecision
                 ttsrStreamDecision = undefined
@@ -1381,10 +1388,20 @@ export function createChatSessionTurnDriver(
                     fallback: false
                   })
                 )
+                if (hardMaxRounds !== undefined && round + 1 >= hardMaxRounds) {
+                  effectiveOptions.onHardMaxModelRoundsReached?.()
+                  return makeDoneStep({
+                    finalText: state.lastNonEmptyText,
+                    reasoning: "",
+                    round,
+                    forcedSynthesis: false,
+                    schedulePostTurnWork: false
+                  })
+                }
                 return { kind: "continue", nextRound: round + 1, nextSynthesisMode: "normal" }
               }
 
-              return yield* completeDrivenModelRound({
+              const completedStep = yield* completeDrivenModelRound({
                 host,
                 services,
                 state,
@@ -1453,6 +1470,21 @@ export function createChatSessionTurnDriver(
                 emitChat,
                 makeDoneStep
               })
+              if (
+                completedStep.kind === "continue" &&
+                hardMaxRounds !== undefined &&
+                round + 1 >= hardMaxRounds
+              ) {
+                effectiveOptions.onHardMaxModelRoundsReached?.()
+                return makeDoneStep({
+                  finalText: state.lastNonEmptyText,
+                  reasoning: "",
+                  round,
+                  forcedSynthesis: false,
+                  schedulePostTurnWork: false
+                })
+              }
+              return completedStep
             })
           )
 

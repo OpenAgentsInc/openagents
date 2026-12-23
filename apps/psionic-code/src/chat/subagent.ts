@@ -787,7 +787,9 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
             reasoningEffort: activeEffort,
             permissionFloor: (childPermissionMode === "manual"
               ? "ask"
-              : childPermissionMode) as EnginePermissionMode,
+              : childPermissionMode === "plan"
+                ? "dontAsk"
+                : childPermissionMode) as EnginePermissionMode,
             tools: childTools,
             maxRounds: maxTurns,
             signal: runHooks.signal,
