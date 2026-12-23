@@ -4,28 +4,28 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Standalone electric-blue Greek Psi (Ψ), centered inside the 66dp adaptive-icon safe zone -->
+    <!-- Standalone solid electric-blue Greek Psi (Ψ), centered inside the 66dp adaptive-icon safe zone -->
     <group
         android:translateX="54"
         android:translateY="54">
         <group
-            android:scaleX="0.08408"
-            android:scaleY="0.08408">
+            android:scaleX="0.08434"
+            android:scaleY="0.08434">
             <group
                 android:translateX="-512"
                 android:translateY="-512">
                 <path
                     android:fillColor="#00000000"
                     android:pathData="M302,268V420A210,210 0 0,0 722,420V268"
-                    android:strokeColor="#7DD3FC"
+                    android:strokeColor="#38BDF8"
                     android:strokeLineCap="round"
-                    android:strokeWidth="66" />
+                    android:strokeWidth="72" />
                 <path
                     android:fillColor="#00000000"
                     android:pathData="M512,216V808"
-                    android:strokeColor="#FFFFFF"
+                    android:strokeColor="#38BDF8"
                     android:strokeLineCap="round"
-                    android:strokeWidth="74" />
+                    android:strokeWidth="72" />
             </group>
         </group>
     </group>
