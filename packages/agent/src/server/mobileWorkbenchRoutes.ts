@@ -29,10 +29,18 @@ const GIT_TIMEOUT_MS = 4_000
 
 export type SessionDiffScope = "all" | "uncommitted" | "turn"
 
+export interface SessionDiffTurnSummary {
+  readonly turn: number
+  readonly fileCount: number
+  readonly additions: number
+  readonly deletions: number
+}
+
 export interface SessionDiffResponse {
   readonly sessionID: string
   readonly branch?: string | undefined
   readonly diffs: ReadonlyArray<EngineFileDiff>
+  readonly availableTurns?: ReadonlyArray<SessionDiffTurnSummary> | undefined
 }
 
 export interface MobileWorkbenchRoutesOptions {
@@ -248,6 +256,69 @@ function parseTurnNumberFromId(turnId: unknown): number | undefined {
   return Number.isInteger(parsed) && parsed >= 0 ? parsed : undefined
 }
 
+export function extractAvailableDiffTurns(input: {
+  readonly cwd: string
+  readonly entries: ReadonlyArray<SessionLogEntry>
+  readonly fallbackLatestTurn: number
+}): ReadonlyArray<SessionDiffTurnSummary> {
+  let runningTurn = 0
+  const perTurnFiles = new Map<number, Map<string, EngineFileDiff>>()
+
+  for (const entry of input.entries) {
+    if (typeof entry.turnNumber === "number" && entry.turnNumber > 0) {
+      runningTurn = entry.turnNumber
+    }
+    if (entry.type !== "turn_event" || !entry.event || typeof entry.event !== "object") {
+      continue
+    }
+    const ev = entry.event as Record<string, unknown>
+    const evTurn = parseTurnNumberFromId(ev["turnId"]) ?? runningTurn
+    if (evTurn <= 0) continue
+
+    if (ev["_tag"] === "ToolCallResult" && ev["ok"] !== false) {
+      let extracted: EngineFileDiff | undefined
+      if (isEngineFileDiffLike(ev["fileDiff"])) {
+        const raw = ev["fileDiff"]
+        extracted = {
+          ...raw,
+          file: normalizeDisplayPath(input.cwd, raw.file)
+        }
+      } else if (ev["diff"] !== undefined) {
+        extracted = persistedDiffToEngineFileDiff(input.cwd, ev["diff"])
+      }
+      if (extracted) {
+        let bucket = perTurnFiles.get(evTurn)
+        if (!bucket) {
+          bucket = new Map<string, EngineFileDiff>()
+          perTurnFiles.set(evTurn, bucket)
+        }
+        bucket.set(extracted.file, extracted)
+      }
+    }
+  }
+
+  if (perTurnFiles.size === 0 && input.fallbackLatestTurn > 0) {
+    return []
+  }
+
+  return [...perTurnFiles.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([turn, files]) => {
+      let additions = 0
+      let deletions = 0
+      for (const d of files.values()) {
+        additions += d.additions
+        deletions += d.deletions
+      }
+      return {
+        turn,
+        fileCount: files.size,
+        additions,
+        deletions
+      }
+    })
+}
+
 export function extractLogAndPendingDiffs(input: {
   readonly cwd: string
   readonly entries: ReadonlyArray<SessionLogEntry>
@@ -457,12 +528,18 @@ export const computeSessionDiffsEffect = (input: {
     ).pipe(Effect.orElseSucceed((): ReadonlyArray<SessionLogEntry> => []))
 
     const gitInfo = yield* collectGitUncommittedDiffsEffect(input.session.cwd)
+    const availableTurns = extractAvailableDiffTurns({
+      cwd: input.session.cwd,
+      entries,
+      fallbackLatestTurn: input.session.turns
+    })
 
     if (input.scope === "uncommitted") {
       return {
         sessionID: input.session.id,
         ...(gitInfo.branch ? { branch: gitInfo.branch } : {}),
-        diffs: gitInfo.diffs
+        diffs: gitInfo.diffs,
+        availableTurns
       }
     }
 
@@ -479,7 +556,8 @@ export const computeSessionDiffsEffect = (input: {
       return {
         sessionID: input.session.id,
         ...(gitInfo.branch ? { branch: gitInfo.branch } : {}),
-        diffs: logAndPending
+        diffs: logAndPending,
+        availableTurns
       }
     }
 
@@ -504,7 +582,8 @@ export const computeSessionDiffsEffect = (input: {
     return {
       sessionID: input.session.id,
       ...(gitInfo.branch ? { branch: gitInfo.branch } : {}),
-      diffs: [...combined.values()]
+      diffs: [...combined.values()],
+      availableTurns
     }
   })
 
@@ -536,7 +615,9 @@ export const handleAuthenticatedMobileWorkbenchRoutesEffect = (
           { status: 400, headers: cors }
         )
       }
-      const rawTurn = urlObj.searchParams.get("turn")?.trim()
+      const rawTurn =
+        urlObj.searchParams.get("turn")?.trim() ?? urlObj.searchParams.get("turnIndex")?.trim()
+      const turnField = urlObj.searchParams.has("turn") ? "turn" : "turnIndex"
       let requestedTurn: number | undefined
       if (rawTurn !== undefined && rawTurn.length > 0) {
         const parsedTurn = Number.parseInt(rawTurn, 10)
@@ -544,8 +625,8 @@ export const handleAuthenticatedMobileWorkbenchRoutesEffect = (
           return HttpServerResponse.jsonUnsafe(
             {
               _tag: "InvalidRequestError",
-              field: "turn",
-              message: "Query parameter 'turn' must be a non-negative integer"
+              field: turnField,
+              message: `Query parameter '${turnField}' must be a non-negative integer`
             },
             { status: 400, headers: cors }
           )

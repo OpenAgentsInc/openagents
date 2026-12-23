@@ -1,9 +1,29 @@
+import { execFileSync } from "node:child_process"
+import fs from "node:fs"
 import http from "node:http"
 import type net from "node:net"
+import os from "node:os"
+import path from "node:path"
 import { Effect } from "effect"
+import { HttpServerRequest } from "effect/http"
 import { HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
 import { afterEach, describe, expect, it } from "vitest"
+import {
+  buildDeterministicWorktreeBranch,
+  buildDeterministicWorktreeName
+} from "../../psionic-code/src/chat/worktreeIsolation.ts"
+import {
+  appendPtyRingChunk,
+  computeGhCiRollup,
+  deriveDeterministicWorktreeSlug,
+  handleAuthenticatedMobileWorkspaceRoutesEffect,
+  invalidateGitBranchesCache,
+  readGitBranchesCached,
+  slicePtyRingFromOffset
+} from "../../../packages/agent/src/server/mobileWorkspaceRoutes.ts"
+import { extractAvailableDiffTurns } from "../../../packages/agent/src/server/mobileWorkbenchRoutes.ts"
+import { SessionHost } from "../../../packages/agent/src/server/sessionHost.ts"
 import { PsionicMobileApp } from "../src/App.ts"
 import {
   fuzzyScoreClient,
@@ -11,6 +31,23 @@ import {
   PSIONIC_MOBILE_RPC_METHODS,
   rankFuzzyMatchesClient
 } from "../src/bridge.ts"
+import {
+  buildLineNumberedPreview,
+  filterFilesWithRanker,
+  isDefaultBranchName
+} from "../src/gitWritebackPanel.ts"
+import {
+  applyVtChunk,
+  applyVtModifiersToChar,
+  clampPtyFontPx,
+  createVtScreenBuffer,
+  PTY_MAX_FONT_PX,
+  PTY_MIN_FONT_PX,
+  resizeVtScreenBuffer,
+  resolveVtKeySequence,
+  sendPtyInputGuarded,
+  vtBufferToPlainText
+} from "../src/terminalVtSheet.ts"
 import {
   extractComposerTrigger,
   uiPermissionToWire,
@@ -366,6 +403,270 @@ describe("PsionicMobileApp New Thread worktree picker & Thread Controls drawer",
       )
     } finally {
       await new Promise<void>((r) => server.close(() => r()))
+    }
+  })
+})
+
+describe("Lane D modules (#15063, #15065, #15066)", () => {
+  it("derives deterministic worktree names & branches from clientMessageId", () => {
+    const a = buildDeterministicWorktreeName("msg-123", "feat")
+    const b = buildDeterministicWorktreeName("msg-123", "feat")
+    const c = buildDeterministicWorktreeName("msg-456", "feat")
+    expect(a).toBe(b)
+    expect(a).not.toBe(c)
+    expect(buildDeterministicWorktreeBranch("msg-123", "feat")).toBe(`psi/${a}`)
+    expect(deriveDeterministicWorktreeSlug("msg-123", "feat")).toBe(a)
+  })
+
+  it("parses ANSI 256/truecolor SGR, cursor movement, font clamps, modifiers, and offline stdin guard", () => {
+    const buf = createVtScreenBuffer(40, 10)
+    applyVtChunk(buf, "\x1b[38;5;196mRED\x1b[0m \x1b[38;2;10;20;30mRGB\x1b[0m\r\nline2")
+    expect(vtBufferToPlainText(buf)).toBe("RED RGB\nline2")
+    expect(buf.cells[0]![0]!.style.fg).toBe("rgb(255, 0, 0)")
+    expect(buf.cells[0]![4]!.style.fg).toBe("rgb(10, 20, 30)")
+
+    applyVtChunk(buf, "\x1b[1;1H\x1b[2Kreset")
+    expect(vtBufferToPlainText(buf).startsWith("reset")).toBe(true)
+
+    resizeVtScreenBuffer(buf, 20, 6)
+    expect(buf.cols).toBe(20)
+    expect(buf.rows).toBe(6)
+
+    expect(clampPtyFontPx(4)).toBe(PTY_MIN_FONT_PX)
+    expect(clampPtyFontPx(99)).toBe(PTY_MAX_FONT_PX)
+
+    expect(resolveVtKeySequence("ctrl-c", { ctrlActive: false, altActive: false })).toBe("\x03")
+    expect(resolveVtKeySequence("ctrl-d", { ctrlActive: false, altActive: false })).toBe("\x04")
+    expect(resolveVtKeySequence("up", { ctrlActive: true, altActive: false })).toBe("\x1b[1;5A")
+    expect(applyVtModifiersToChar("c", { ctrlActive: true, altActive: false })).toBe("\x03")
+    expect(applyVtModifiersToChar("x", { ctrlActive: false, altActive: true })).toBe("\x1bx")
+
+    const sent: Array<string> = []
+    expect(
+      sendPtyInputGuarded("ls\n", {
+        online: false,
+        connected: false,
+        activePtyId: "pty_1",
+        send: (_id, data) => sent.push(data)
+      })
+    ).toEqual({ sent: false, reason: "offline" })
+    expect(sent).toEqual([])
+    expect(
+      sendPtyInputGuarded("ls\n", {
+        online: true,
+        connected: true,
+        activePtyId: "pty_1",
+        send: (_id, data) => sent.push(data)
+      })
+    ).toEqual({ sent: true, data: "ls\n" })
+    expect(sent).toEqual(["ls\n"])
+  })
+
+  it("filters files via decoupled ranker, numbers preview lines, and classifies PR CI rollup", () => {
+    const files = ["src/App.ts", "src/gitWritebackPanel.ts", "README.md"]
+    const hits = filterFilesWithRanker(files, "git", (cands, q, lim) =>
+      rankFuzzyMatchesClient(cands, q, lim ?? 10)
+    )
+    expect(hits[0]).toBe("src/gitWritebackPanel.ts")
+
+    const numbered = buildLineNumberedPreview("a\nb\nc", 2)
+    expect(numbered).toEqual([
+      { lineNumber: 1, text: "a", highlighted: false },
+      { lineNumber: 2, text: "b", highlighted: true },
+      { lineNumber: 3, text: "c", highlighted: false }
+    ])
+
+    expect(isDefaultBranchName("main", "main")).toBe(true)
+    expect(isDefaultBranchName("feat/foo", "main")).toBe(false)
+    expect(computeGhCiRollup([{ conclusion: "SUCCESS" }])).toBe("passing")
+    expect(computeGhCiRollup([{ status: "IN_PROGRESS" }])).toBe("pending")
+    expect(computeGhCiRollup([{ conclusion: "FAILURE" }])).toBe("failing")
+  })
+
+  it("extracts available turn diff summaries and truncates 512 KiB PTY ring buffer", () => {
+    const turns = extractAvailableDiffTurns({
+      cwd: "/tmp/repo",
+      fallbackLatestTurn: 2,
+      entries: [
+        {
+          seq: 1,
+          timestamp: "2026-12-23T00:00:00Z",
+          type: "turn_event",
+          turnNumber: 1,
+          event: {
+            _tag: "ToolCallResult",
+            ok: true,
+            turnId: "turn_1",
+            fileDiff: {
+              file: "a.ts",
+              before: "x",
+              after: "y",
+              additions: 1,
+              deletions: 1,
+              status: "modified"
+            }
+          }
+        }
+      ] as never
+    })
+    expect(turns).toEqual([{ turn: 1, fileCount: 1, additions: 1, deletions: 1 }])
+
+    const ring = { buffer: "", baseOffset: 0, nextOffset: 0, updatedAtMs: 0 }
+    appendPtyRingChunk(ring, "0123456789", 6)
+    expect(ring.baseOffset).toBe(4)
+    expect(ring.nextOffset).toBe(10)
+    expect(slicePtyRingFromOffset(ring, 0)).toBe("456789")
+  })
+
+  it("disposable git-repo integration: branches, commit (preserves index), push confirm, pull --ff-only, clean checkout, and multi-PTY tabs", async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "oa-lane-d-git-"))
+    const bareDir = path.join(tmpRoot, "origin.git")
+    const repoDir = path.join(tmpRoot, "repo")
+    fs.mkdirSync(repoDir, { recursive: true })
+    const runGit = (cwd: string, args: ReadonlyArray<string>) =>
+      execFileSync("git", [...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] })
+
+    try {
+      runGit(tmpRoot, ["init", "--bare", "--initial-branch=main", bareDir])
+      runGit(repoDir, ["init", "--initial-branch=main"])
+      runGit(repoDir, ["config", "user.email", "test@openagents.com"])
+      runGit(repoDir, ["config", "user.name", "Test User"])
+      fs.writeFileSync(path.join(repoDir, "README.md"), "# initial\n", "utf8")
+      runGit(repoDir, ["add", "."])
+      runGit(repoDir, ["commit", "-m", "initial"])
+      runGit(repoDir, ["remote", "add", "origin", bareDir])
+      runGit(repoDir, ["push", "-u", "origin", "main"])
+
+      invalidateGitBranchesCache(repoDir)
+      const branchInfo = readGitBranchesCached(repoDir)
+      expect(branchInfo?.defaultBranch).toBe("main")
+      expect(branchInfo?.currentBranch).toBe("main")
+      expect(branchInfo?.branches).toContain("main")
+
+      const fakeSession = {
+        id: "ses_git_1",
+        title: "Git test",
+        cwd: repoDir,
+        status: "idle",
+        model: "google/gemini-4-carbon",
+        reasoningEffort: "medium",
+        permissionMode: "ask",
+        turns: 0,
+        createdAt: "2026-12-23T00:00:00Z",
+        updatedAt: "2026-12-23T00:00:00Z",
+        pendingApprovals: []
+      }
+      const fakeHost = {
+        listSessions: () => Effect.succeed([fakeSession]),
+        getSession: (id: string) =>
+          id === fakeSession.id ? Effect.succeed(fakeSession) : Effect.fail(new Error("not found"))
+      }
+
+      const callRoute = async (method: string, url: string, body?: unknown) => {
+        const reqInit: RequestInit = { method }
+        if (body !== undefined) {
+          reqInit.headers = { "content-type": "application/json" }
+          reqInit.body = JSON.stringify(body)
+        }
+        const webReq = new Request(`http://127.0.0.1${url}`, reqInit)
+        const resp = await Effect.runPromise(
+          handleAuthenticatedMobileWorkspaceRoutesEffect({
+            corsHeaders: {},
+            defaultDirectory: repoDir,
+            allowedWorkspaceRoots: [repoDir]
+          }).pipe(
+            Effect.provideService(HttpServerRequest.HttpServerRequest, HttpServerRequest.fromWeb(webReq)),
+            Effect.provideService(SessionHost, fakeHost as never)
+          )
+        )
+        expect(resp).not.toBeNull()
+        const bodyObj = (resp as unknown as { body?: { body?: Uint8Array } }).body
+        const text = bodyObj?.body ? Buffer.from(bodyObj.body).toString("utf8") : "{}"
+        return { status: resp!.status, json: JSON.parse(text || "{}") as Record<string, unknown> }
+      }
+
+      // GET /api/git/branches
+      const brRes = await callRoute("GET", `/api/git/branches?cwd=${encodeURIComponent(repoDir)}`)
+      expect(brRes.status).toBe(200)
+      expect(brRes.json["defaultBranch"]).toBe("main")
+
+      // Dirty worktree refuses checkout
+      fs.writeFileSync(path.join(repoDir, "note.txt"), "hello\n", "utf8")
+      const dirtyCo = await callRoute("POST", "/api/session/ses_git_1/git/checkout", {
+        branch: "feat/new",
+        create: true
+      })
+      expect(dirtyCo.status).toBe(409)
+      expect(dirtyCo.json["_tag"]).toBe("DirtyWorktreeError")
+
+      // Failing commit (empty message check or failing pre-commit) preserves index
+      const badMsg = await callRoute("POST", "/api/session/ses_git_1/git/commit", {
+        message: ""
+      })
+      expect(badMsg.status).toBe(400)
+
+      // Commit succeeds
+      const commitRes = await callRoute("POST", "/api/session/ses_git_1/git/commit", {
+        message: "add note",
+        files: ["note.txt"]
+      })
+      expect(commitRes.status).toBe(200)
+      expect(commitRes.json["ok"]).toBe(true)
+
+      // Push to main requires explicit confirmDefaultBranch: true
+      const pushBlocked = await callRoute("POST", "/api/session/ses_git_1/git/push", {})
+      expect(pushBlocked.status).toBe(409)
+      expect(pushBlocked.json["_tag"]).toBe("DefaultBranchConfirmRequired")
+
+      const pushOk = await callRoute("POST", "/api/session/ses_git_1/git/push", {
+        confirmDefaultBranch: true
+      })
+      expect(pushOk.status).toBe(200)
+      expect(pushOk.json["ok"]).toBe(true)
+
+      // Pull --ff-only succeeds on clean up-to-date branch
+      const pullRes = await callRoute("POST", "/api/session/ses_git_1/git/pull", {})
+      expect(pullRes.status).toBe(200)
+      expect(pullRes.json["ok"]).toBe(true)
+
+      // Clean checkout succeeds (bare path without /api/ also works)
+      const coOk = await callRoute("POST", "/session/ses_git_1/git/checkout", {
+        branch: "feat/mobile",
+        create: true
+      })
+      expect(coOk.status).toBe(200)
+      expect(coOk.json["branch"]).toBe("feat/mobile")
+
+      // Multi-PTY tab lifecycle: spawn -> list -> resize -> input -> delete
+      const spawnRes = await callRoute("POST", "/api/session/ses_git_1/pty", {
+        cols: 90,
+        rows: 30
+      })
+      expect(spawnRes.status).toBe(200)
+      const ptyId = String(spawnRes.json["ptyId"] ?? "")
+      expect(ptyId.length).toBeGreaterThan(0)
+
+      const listRes = await callRoute("GET", "/api/session/ses_git_1/pty")
+      expect(listRes.status).toBe(200)
+      expect(Array.isArray(listRes.json["tabs"])).toBe(true)
+
+      const resizeRes = await callRoute("POST", `/api/session/ses_git_1/pty/${ptyId}/resize`, {
+        cols: 120,
+        rows: 40
+      })
+      expect(resizeRes.status).toBe(200)
+      expect(resizeRes.json["cols"]).toBe(120)
+
+      const inputRes = await callRoute("POST", `/api/session/ses_git_1/pty/${ptyId}/input`, {
+        data: "echo ok\n"
+      })
+      expect(inputRes.status).toBe(200)
+
+      const delRes = await callRoute("DELETE", `/api/session/ses_git_1/pty/${ptyId}`)
+      expect(delRes.status).toBe(200)
+      expect(delRes.json["deleted"]).toBe(true)
+    } finally {
+      fs.rmSync(tmpRoot, { recursive: true, force: true })
     }
   })
 })

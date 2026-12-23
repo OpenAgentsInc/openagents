@@ -403,6 +403,12 @@ const renderSheetActionBtn = <Msg>(
         text: opts.label
       })
 
+export interface NewThreadDraftAttachment {
+  readonly id: string
+  readonly name: string
+  readonly kind?: string | undefined
+}
+
 export interface RenderNewThreadDrawerOptions<Msg> {
   readonly open: boolean
   readonly loading: boolean
@@ -412,6 +418,15 @@ export interface RenderNewThreadDrawerOptions<Msg> {
   readonly workspaces: ReadonlyArray<MobileWorkspaceSummary>
   readonly selectedWorkspacePath: string
   readonly useWorktree: boolean
+  readonly baseBranch?: string | undefined
+  readonly availableBranches?: ReadonlyArray<string> | undefined
+  readonly branchesLoading?: boolean | undefined
+  readonly onSelectBaseBranch?: ((branch: string) => Msg) | undefined
+  readonly draftPrompt?: string | undefined
+  readonly onChangeDraftPrompt?: ((value: string) => Msg) | undefined
+  readonly draftAttachments?: ReadonlyArray<NewThreadDraftAttachment> | undefined
+  readonly onAddDraftAttachment?: Msg | undefined
+  readonly onRemoveDraftAttachment?: ((id: string) => Msg) | undefined
   readonly selectedModel: string
   readonly modelOptions: ReadonlyArray<ModelPickerOption>
   readonly favoriteModels: ReadonlyArray<string>
@@ -492,6 +507,82 @@ export const renderNewThreadDrawer = <Msg>(
         testId: "new-thread-worktree-switch",
         onCheckedChange: opts.onToggleWorktree
       }),
+      opts.useWorktree && (opts.branchesLoading || (opts.availableBranches && opts.availableBranches.length > 0))
+        ? h.div
+            .class("pm-sheet-section")
+            .attrs({ "data-testid": "new-thread-base-branch-picker" })
+            .children(
+              InlinePair(h, {
+                primary: "Base branch",
+                muted: opts.baseBranch || opts.availableBranches?.[0] || "main"
+              }),
+              opts.branchesLoading && (!opts.availableBranches || opts.availableBranches.length === 0)
+                ? h.div.class("pm-status-line").children(
+                    RingGlyph(h, { state: "working", size: 10, decorative: true }),
+                    h.span("Loading")
+                  )
+                : h.div.class("pm-actions-row").children(
+                    ...(opts.availableBranches ?? []).slice(0, 6).map((branch) => {
+                      const activeBranch = opts.baseBranch || opts.availableBranches?.[0]
+                      return renderSheetActionBtn(h, {
+                        key: `nt-branch-${branch}`,
+                        size: "xs",
+                        selected: branch === activeBranch,
+                        onClick: opts.onSelectBaseBranch ? opts.onSelectBaseBranch(branch) : undefined,
+                        testId: `new-thread-branch-${branch}`,
+                        label: branch
+                      })
+                    })
+                  )
+            )
+        : null,
+      opts.onChangeDraftPrompt
+        ? h.div
+            .class("pm-sheet-section")
+            .attrs({ "data-testid": "new-thread-draft-composer" })
+            .children(
+              opts.draftAttachments && opts.draftAttachments.length > 0
+                ? h.div
+                    .class("pm-actions-row")
+                    .attrs({ "data-testid": "new-thread-attachments" })
+                    .children(
+                      ...opts.draftAttachments.map((att) =>
+                        renderSheetActionBtn(h, {
+                          key: `nt-att-${att.id}`,
+                          size: "xs",
+                          onClick: opts.onRemoveDraftAttachment
+                            ? opts.onRemoveDraftAttachment(att.id)
+                            : undefined,
+                          testId: `new-thread-att-remove-${att.id}`,
+                          ariaLabel: `Remove ${att.name}`,
+                          label: `${att.name} ×`
+                        })
+                      )
+                    )
+                : null,
+              h.textarea
+                .class("pm-pair-input")
+                .attrs({
+                  id: "pm-new-thread-draft-input",
+                  rows: "3",
+                  value: opts.draftPrompt ?? "",
+                  placeholder: "First prompt",
+                  "aria-label": "First prompt",
+                  "data-testid": "new-thread-draft-prompt"
+                })
+                .on("input", (ev) => opts.onChangeDraftPrompt!(ev.value)),
+              opts.onAddDraftAttachment
+                ? h.div.class("pm-actions-row").children(
+                    renderSheetActionBtn(h, {
+                      size: "xs",
+                      onClick: opts.onAddDraftAttachment,
+                      testId: "new-thread-add-attachment-btn",
+                      label: "Attach"
+                    })
+                  )
+                : null
+            )
+        : null,
       opts.loading && opts.workspaces.length === 0
         ? h.div.class("pm-status-line").children(
             RingGlyph(h, { state: "working", size: 10, decorative: true }),
