@@ -25,6 +25,7 @@ import {
   WordSwitcher
 } from "@openagentsinc/ui"
 import {
+  type DiscoveredLanHost,
   type HostDoctorReport,
   invokeMobileBridgeRpc,
   isNativeIosBridgeAvailable,
@@ -57,6 +58,11 @@ import {
   renderTranscriptAttachmentsRow,
   type TranscriptAttachmentBadge
 } from "./attachmentHelpers.ts"
+import {
+  buildLanDiscoveryConnectUrl,
+  LAN_PAIR_CODE_INPUT_ID,
+  renderLanDiscoverySection
+} from "./lanDiscoveryRow.ts"
 import {
   type ApprovalCardKind,
   buildQuestionAnswersPayload,
@@ -269,7 +275,10 @@ export const MobileModel = Schema.Struct({
   autocompleteItems: Schema.Array(Schema.Unknown),
   autocompleteIndex: Schema.Number,
   draftAttachments: Schema.Array(Schema.Unknown),
-  attachSourceDrawerOpen: Schema.Boolean
+  attachSourceDrawerOpen: Schema.Boolean,
+  lanDiscoveredHosts: Schema.Array(Schema.Unknown),
+  lanScanning: Schema.Boolean,
+  lanSelectedServerId: Schema.optional(Schema.String)
 })
 export type MobileModel = typeof MobileModel.Type
 
@@ -326,6 +335,11 @@ export const MobileMsg = UiSchema.TaggedEnum({
   RaceHostsRequested: { hostId: Schema.optional(Schema.String) },
   DiagnoseHostRequested: { hostId: Schema.String },
   DoctorLoaded: { doctor: Schema.Unknown },
+  DiscoverLanRequested: {},
+  LanHostsDiscovered: { hosts: Schema.Array(Schema.Unknown) },
+  SelectDiscoveredLanHost: { serverId: Schema.String },
+  CancelDiscoveredLanHost: {},
+  SubmitDiscoveredLanCode: { url: Schema.String },
   RemoveHostRequested: { hostId: Schema.String },
   HostRemoved: { hosts: Schema.Array(Schema.Unknown), removedHostId: Schema.String },
   NewSessionRequested: {},
@@ -1538,6 +1552,57 @@ const ScanQrCommand = Command.make("psionic-mobile/ScanQr", { mode: "switch" }, 
         })
     })
   )
+)
+
+const unwrapCommandErrorMessage = (err: unknown, fallback: string): string => {
+  if (typeof err === "object" && err !== null && "cause" in err) {
+    const cause = (err as { readonly cause?: unknown }).cause
+    if (cause instanceof Error && cause.message) return cause.message
+  }
+  return err instanceof Error && err.message ? err.message : fallback
+}
+
+const DiscoverLanCommand = Command.make("psionic-mobile/DiscoverLan", { mode: "switch" }, () =>
+  Effect.tryPromise(async () => {
+    const res = await invokeMobileBridgeRpc("hosts.discoverLan", { timeoutMs: 800 })
+    return [...(res.discoveredHosts ?? [])]
+  }).pipe(
+    Effect.match({
+      onSuccess: (hosts) => MobileMsg.LanHostsDiscovered({ hosts }),
+      onFailure: (err) =>
+        MobileMsg.OperationFailed({
+          message: unwrapCommandErrorMessage(err, "Network scan failed")
+        })
+    })
+  )
+)
+
+const SubmitLanCodeCommand = Command.make(
+  "psionic-mobile/SubmitLanCode",
+  { args: { url: Schema.String }, mode: "switch" },
+  ({ url }) =>
+    Effect.tryPromise(async () => {
+      let rawCode = ""
+      if (typeof document !== "undefined") {
+        const el = document.getElementById(LAN_PAIR_CODE_INPUT_ID) as HTMLInputElement | null
+        rawCode = el?.value ?? ""
+      }
+      const connectUrl = buildLanDiscoveryConnectUrl({ url }, rawCode)
+      if (!connectUrl) {
+        throw new Error("Enter the 6-character pairing code")
+      }
+      const prevRes = await invokeMobileBridgeRpc("hosts.previewPair", { rawInput: connectUrl })
+      if (!prevRes.preview) throw new Error("Invalid pairing code")
+      return prevRes.preview
+    }).pipe(
+      Effect.match({
+        onSuccess: (preview) => MobileMsg.PairPreviewLoaded({ preview }),
+        onFailure: (err) =>
+          MobileMsg.OperationFailed({
+            message: unwrapCommandErrorMessage(err, "Pairing code failed")
+          })
+      })
+    )
 )
 
 const RedeemPairCommand = Command.make(
@@ -3214,7 +3279,10 @@ export const PsionicMobileApp = Html.component({
       autocompleteItems: [],
       autocompleteIndex: 0,
       draftAttachments: [],
-      attachSourceDrawerOpen: false
+      attachSourceDrawerOpen: false,
+      lanDiscoveredHosts: [],
+      lanScanning: false,
+      lanSelectedServerId: undefined
     }).run(BootMobileCommand.make())
   },
   subscriptions: ({ model }) => [
@@ -3438,6 +3506,7 @@ export const PsionicMobileApp = Html.component({
         ...$.model,
         pairingBusy: false,
         pendingPairPreview: undefined,
+        lanSelectedServerId: undefined,
         hosts,
         inspectedHostId: paired.hostId,
         liveSessions,
@@ -3467,6 +3536,39 @@ export const PsionicMobileApp = Html.component({
         ...$.model,
         doctorReport: doctor
       }),
+    DiscoverLanRequested: ($) =>
+      $.set({
+        ...$.model,
+        lanScanning: true,
+        errorNotice: undefined
+      }).run(DiscoverLanCommand.make()),
+    LanHostsDiscovered: ($, { hosts }) =>
+      $.set({
+        ...$.model,
+        lanScanning: false,
+        lanDiscoveredHosts: hosts,
+        lanSelectedServerId:
+          hosts.length === 1
+            ? (hosts[0] as DiscoveredLanHost).serverId
+            : $.model.lanSelectedServerId
+      }),
+    SelectDiscoveredLanHost: ($, { serverId }) =>
+      $.set({
+        ...$.model,
+        lanSelectedServerId: serverId,
+        errorNotice: undefined
+      }),
+    CancelDiscoveredLanHost: ($) =>
+      $.set({
+        ...$.model,
+        lanSelectedServerId: undefined
+      }),
+    SubmitDiscoveredLanCode: ($, { url }) =>
+      $.set({
+        ...$.model,
+        pairingBusy: true,
+        errorNotice: undefined
+      }).run(SubmitLanCodeCommand.make({ url })),
     RemoveHostRequested: ($, { hostId }) =>
       $.set({
         ...$.model,
@@ -4662,6 +4764,7 @@ export const PsionicMobileApp = Html.component({
         gitLoading: false,
         ptyRunning: false,
         pairingBusy: false,
+        lanScanning: false,
         cloudAuthBusy: false,
         continuingInCloud: false,
         sendingPrompt: false,
@@ -5927,6 +6030,18 @@ export const PsionicMobileApp = Html.component({
           })
         )
 
+    const renderLanSection = () =>
+      renderLanDiscoverySection(h, {
+        discoveredHosts: model.lanDiscoveredHosts as ReadonlyArray<DiscoveredLanHost>,
+        scanning: model.lanScanning,
+        pairingBusy: model.pairingBusy,
+        selectedServerId: model.lanSelectedServerId,
+        onScanRequested: MobileMsg.DiscoverLanRequested(),
+        onSelectHost: (serverId) => MobileMsg.SelectDiscoveredLanHost({ serverId }),
+        onCancelSelect: MobileMsg.CancelDiscoveredLanHost(),
+        onSubmitCode: (host) => MobileMsg.SubmitDiscoveredLanCode({ url: host.url })
+      })
+
     const renderPairingGate = () =>
       h.section
         .class("pm-gate-pane")
@@ -5968,6 +6083,7 @@ export const PsionicMobileApp = Html.component({
                       label: "Scan QR"
                     }),
                     renderDirectLinkForm(),
+                    renderLanSection(),
                     renderActionButton({
                       primary: false,
                       block: true,
@@ -6010,7 +6126,8 @@ export const PsionicMobileApp = Html.component({
                     testId: "scan-qr-btn",
                     label: "Scan QR"
                   }),
-                  renderDirectLinkForm()
+                  renderDirectLinkForm(),
+                  renderLanSection()
                 )
               }),
           renderCloudAccountSection(h, {

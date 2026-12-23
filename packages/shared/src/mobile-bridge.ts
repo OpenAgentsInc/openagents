@@ -12,6 +12,7 @@ export const PSIONIC_MOBILE_RPC_METHODS = [
   "hosts.remove",
   "hosts.race",
   "hosts.diagnose",
+  "hosts.discoverLan",
   "media.pickAttachments",
   "pair.scanQr",
   "search.fuzzyRank",
@@ -64,6 +65,15 @@ export interface PendingPairPreview {
   readonly candidateUrls: ReadonlyArray<CandidateRouteUrl>
   readonly redeemUrl: string
   readonly hostPublicKeySpki?: string | undefined
+}
+
+export interface DiscoveredLanHost {
+  readonly serverId: string
+  readonly hostName: string
+  readonly version: string
+  readonly host: string
+  readonly port: number
+  readonly url: string
 }
 
 export interface DoctorCheckProbe {
@@ -223,6 +233,7 @@ export interface MobileBridgeRpcResult {
   readonly preview?: PendingPairPreview | undefined
   readonly host?: PairedHostSummary | undefined
   readonly doctor?: HostDoctorReport | undefined
+  readonly discoveredHosts?: ReadonlyArray<DiscoveredLanHost> | undefined
   readonly qrUri?: string | undefined
   readonly status?: number | undefined
   readonly body?: string | undefined

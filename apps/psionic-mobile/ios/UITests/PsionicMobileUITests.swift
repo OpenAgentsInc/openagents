@@ -593,6 +593,110 @@ final class PsionicMobileUITests: XCTestCase {
     }
 
     @MainActor
+    func testMdnsLanDiscoveryCodeRedeemAndDhcpPortChangeRecovery() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let confirmCode = env["PSIONIC_E2E_MDNS_CONFIRM_CODE"],
+              let mdnsPorts = env["PSIONIC_E2E_MDNS_PORTS"],
+              let signalFile = env["PSIONIC_E2E_MDNS_SIGNAL_FILE"],
+              !confirmCode.isEmpty,
+              !mdnsPorts.isEmpty,
+              !signalFile.isEmpty
+        else {
+            throw XCTSkip("PSIONIC_E2E_MDNS_CONFIRM_CODE not set; skipping live mDNS E2E.")
+        }
+        let screenshotDir = env["PSIONIC_E2E_SHOT_DIR"]
+
+        let app = XCUIApplication()
+        app.launchEnvironment["PSIONIC_CLEAR_KEYCHAIN_ON_BOOT"] = "1"
+        app.launchEnvironment["PSIONIC_CLEAR_OTA_ON_BOOT"] = "1"
+        app.launchEnvironment["PSIONIC_SIM_MDNS_PORTS"] = mdnsPorts
+        app.launch()
+
+        // 1. Unpaired gate: tap "Scan network" -> real UDP _psionic._tcp PTR query discovers Bidi-cleaned StudioMac
+        XCTAssertTrue(app.staticTexts["Pair your computer"].waitForExistence(timeout: 12))
+        let scanNetBtn = app.buttons["Scan network"]
+        XCTAssertTrue(scanNetBtn.waitForExistence(timeout: 6))
+        scanNetBtn.tap()
+
+        let discoveredHost = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label CONTAINS 'StudioMac'")
+        ).firstMatch
+        let sawHost = discoveredHost.waitForExistence(timeout: 8)
+        if !sawHost {
+            saveShotIfRequested(dir: screenshotDir, name: "01-debug-after-scan.png")
+            print("[UITEST-15048-STEP1] Hierarchy:\n\(app.debugDescription)")
+        }
+        XCTAssertTrue(sawHost)
+        saveShotIfRequested(dir: screenshotDir, name: "01-ios-15048-lan-discovered.png")
+
+        // 2. Enter 6-char Verify code -> tap "Pair" -> Confirm host card -> tap "Pair host"
+        let codeField = app.textFields["Verify code"]
+        XCTAssertTrue(codeField.waitForExistence(timeout: 6))
+        codeField.tap()
+        codeField.typeText(confirmCode)
+
+        let submitCodeBtn = app.buttons["Pair"]
+        XCTAssertTrue(submitCodeBtn.waitForExistence(timeout: 5))
+        submitCodeBtn.tap()
+
+        XCTAssertTrue(app.staticTexts["Confirm host"].waitForExistence(timeout: 8))
+        saveShotIfRequested(dir: screenshotDir, name: "02-ios-15048-confirm-card.png")
+
+        let pairHostBtn = app.buttons["Pair host"]
+        XCTAssertTrue(pairHostBtn.waitForExistence(timeout: 6))
+        pairHostBtn.tap()
+
+        XCTAssertTrue(app.buttons["Inbox"].waitForExistence(timeout: 12))
+        let initialSession = app.buttons.containing(
+            NSPredicate(format: "label CONTAINS 'LAN initial session'")
+        ).firstMatch
+        let sawInitial = initialSession.waitForExistence(timeout: 8)
+        if !sawInitial {
+            saveShotIfRequested(dir: screenshotDir, name: "03-debug-after-pair.png")
+            print("[UITEST-15048-STEP2] Hierarchy:\n\(app.debugDescription)")
+        }
+        XCTAssertTrue(sawInitial)
+        saveShotIfRequested(dir: screenshotDir, name: "03-ios-15048-paired-inbox.png")
+
+        // 3. Stage A: host closes initial port (TTL=0 goodbye) & stands up ROGUE responder spoofing same sid!
+        try? "stage_rogue".write(toFile: signalFile, atomically: true, encoding: .utf8)
+        Thread.sleep(forTimeInterval: 1.0)
+
+        app.buttons["Hosts"].tap()
+        let raceBtn = app.buttons["Race routes"]
+        if raceBtn.waitForExistence(timeout: 6) {
+            raceBtn.tap()
+        }
+        Thread.sleep(forTimeInterval: 1.5)
+        // Rogue responder returning 401 MUST be rejected (never "Connected" to rogue URL, never "auth_expired"!)
+        let spoofBanner = app.descendants(matching: .any).containing(
+            NSPredicate(format: "label CONTAINS 'ROGUE_SPOOF_SESSION'")
+        ).firstMatch
+        XCTAssertFalse(spoofBanner.exists)
+
+        // 4. Stage B: real host rebinds on a brand-new DHCP/ephemeral port advertising _psionic._tcp!
+        try? "stage_dhcp_rebind".write(toFile: signalFile, atomically: true, encoding: .utf8)
+        Thread.sleep(forTimeInterval: 1.0)
+
+        app.buttons["Inbox"].tap()
+        let refreshBtn = app.buttons["Refresh"]
+        XCTAssertTrue(refreshBtn.waitForExistence(timeout: 6))
+        refreshBtn.tap()
+
+        let recoveredSession = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label CONTAINS 'DHCP recovered session'")
+        ).firstMatch
+        let recovered = recoveredSession.waitForExistence(timeout: 14)
+        if !recovered {
+            saveShotIfRequested(dir: screenshotDir, name: "04-debug-dhcp-recovery.png")
+            print("[UITEST-15048-DEBUG] Hierarchy:\n\(app.debugDescription)")
+        }
+        XCTAssertTrue(recovered, "Expected ServerLink to recover across DHCP port change via _psionic._tcp")
+        saveShotIfRequested(dir: screenshotDir, name: "04-ios-15048-dhcp-recovered.png")
+        app.terminate()
+    }
+
+    @MainActor
     private func saveShotIfRequested(dir: String?, name: String) {
         guard let dir, !dir.isEmpty else { return }
         let shot = XCUIScreen.main.screenshot()

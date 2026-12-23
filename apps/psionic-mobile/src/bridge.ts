@@ -1,6 +1,7 @@
 import {
   type CandidateRouteKind,
   type CandidateRouteUrl,
+  type DiscoveredLanHost,
   type DoctorCheckProbe,
   type HostDoctorReport,
   type MobileBridgeRpcMethod,
@@ -31,6 +32,7 @@ export {
   PSIONIC_MOBILE_RPC_METHODS,
   type CandidateRouteKind,
   type CandidateRouteUrl,
+  type DiscoveredLanHost,
   type DoctorCheckProbe,
   type HostDoctorReport,
   type MobileAttachmentSourceKind,
@@ -128,6 +130,15 @@ interface BrowserFallbackHostRecord extends PairedHostSummary {
 const DEV_STORAGE_KEY = "oa_mobile_dev_hosts"
 const DEV_CLOUD_VAULT_KEY = "oa_mobile_dev_cloud_vault"
 const browserFallbackStreams = new Map<string, AbortController>()
+let browserLanDiscoveryProvider:
+  | ((timeoutMs?: number) => Promise<ReadonlyArray<DiscoveredLanHost>>)
+  | undefined
+
+export const setBrowserLanDiscoveryProvider = (
+  provider: ((timeoutMs?: number) => Promise<ReadonlyArray<DiscoveredLanHost>>) | undefined
+): void => {
+  browserLanDiscoveryProvider = provider
+}
 
 function loadBrowserFallbackCloudVault(): MobileCloudVaultRecord | null {
   if (typeof localStorage === "undefined") return null
@@ -424,6 +435,9 @@ const parseBridgeRpcResult = (raw: unknown): MobileBridgeRpcResult => {
       typeof r["doctor"] === "object" && r["doctor"] !== null
         ? (r["doctor"] as HostDoctorReport)
         : undefined,
+    discoveredHosts: Array.isArray(r["discoveredHosts"])
+      ? (r["discoveredHosts"] as ReadonlyArray<DiscoveredLanHost>)
+      : undefined,
     qrUri: typeof r["qrUri"] === "string" ? r["qrUri"] : undefined,
     status: typeof r["status"] === "number" ? r["status"] : undefined,
     body: typeof r["body"] === "string" ? r["body"] : undefined,
@@ -685,17 +699,46 @@ async function runBrowserBridgeFallback(
               headers: { Authorization: `Bearer ${rec.token}` }
             })
             if (res.ok) {
-              won = { url: cand.url, kind: cand.kind, rttMs: Math.max(1, Date.now() - started) }
-              break
+              const healthJson = (await res.json().catch(() => ({}))) as { id?: string }
+              if (!healthJson.id || healthJson.id === rec.hostId) {
+                won = { url: cand.url, kind: cand.kind, rttMs: Math.max(1, Date.now() - started) }
+                break
+              }
             }
           } catch {
             // next candidate
+          }
+        }
+        let nextCandidateUrls = rec.candidateUrls
+        if (!won && browserLanDiscoveryProvider) {
+          const discovered = await browserLanDiscoveryProvider(params.timeoutMs).catch(() => [])
+          for (const lanHost of discovered) {
+            if (lanHost.serverId !== rec.hostId) continue
+            const cleanUrl = lanHost.url.trim().replace(/\/+$/, "")
+            if (!cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://")) continue
+            const started = Date.now()
+            try {
+              const res = await fetch(`${cleanUrl}/api/health`, {
+                headers: { Authorization: `Bearer ${rec.token}` }
+              })
+              if (!res.ok) continue
+              const healthJson = (await res.json().catch(() => ({}))) as { id?: string }
+              if (healthJson.id !== rec.hostId) continue
+              won = { url: cleanUrl, kind: "lan", rttMs: Math.max(1, Date.now() - started) }
+              if (!nextCandidateUrls.some((c) => c.url === cleanUrl)) {
+                nextCandidateUrls = [{ kind: "lan", url: cleanUrl }, ...nextCandidateUrls]
+              }
+              break
+            } catch {
+              // ignore unreachable or spoofed responder
+            }
           }
         }
         updated.push(
           won
             ? {
                 ...rec,
+                candidateUrls: nextCandidateUrls,
                 activeUrl: won.url,
                 activeRouteKind: won.kind,
                 rttMs: won.rttMs,
@@ -743,6 +786,16 @@ async function runBrowserBridgeFallback(
           probes
         }
       }
+    }
+    case "hosts.discoverLan": {
+      const found = browserLanDiscoveryProvider
+        ? await browserLanDiscoveryProvider(params.timeoutMs)
+        : []
+      const sanitized = found.map((h) => ({
+        ...h,
+        hostName: stripBidiControls(h.hostName)
+      }))
+      return { discoveredHosts: sanitized }
     }
     case "pair.scanQr":
       throw new Error("Camera QR scan requires native iOS or Android app")
@@ -1057,9 +1110,11 @@ export const invokeMobileBridgeRpc = (
     method === "media.pickAttachments" ||
     method === "auth.startOAuthPkce"
       ? 180_000
-      : method === "hosts.race" || method === "hosts.diagnose" || method === "hosts.redeemPair"
-        ? 15_000
-        : (params.timeoutMs ?? 12_000)
+      : method === "hosts.discoverLan"
+        ? Math.max(10_000, (params.timeoutMs ?? 1_500) + 3_000)
+        : method === "hosts.race" || method === "hosts.diagnose" || method === "hosts.redeemPair"
+          ? 15_000
+          : (params.timeoutMs ?? 12_000)
 
   return new Promise<MobileBridgeRpcResult>((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -1089,6 +1144,13 @@ export const pingCoaxNative = async (
   const source = typeof res.source === "string" ? res.source : "coax-c11"
   void invokeMobileBridgeRpc("device.haptic", { style: "light" }).catch(() => undefined)
   return { seq, source }
+}
+
+export const discoverLanHosts = async (
+  timeoutMs: number = 1_500
+): Promise<ReadonlyArray<DiscoveredLanHost>> => {
+  const res = await invokeMobileBridgeRpc("hosts.discoverLan", { timeoutMs })
+  return res.discoveredHosts ?? []
 }
 
 export async function requestHostJson<T>(

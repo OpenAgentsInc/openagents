@@ -39,6 +39,8 @@ export interface RunPairModeOptions {
   readonly hostName?: string | undefined
   readonly remote?: boolean | undefined
   readonly tunnelEndpoint?: RemoteTunnelEndpointConfig | undefined
+  readonly mdnsBindPort?: number | undefined
+  readonly mdnsMulticastIpv4?: string | undefined
   readonly fetchImpl?: typeof fetch | undefined
   readonly revokeDeviceId?: string | undefined
   readonly listDevices?: boolean | undefined
@@ -214,18 +216,46 @@ export async function runPairMode(options: RunPairModeOptions = {}): Promise<num
           const targetUrl = `${state.url}${parsed.pathname}${parsed.search}`
           return await fetch(new Request(targetUrl, request))
         })
+      let resolvedServerId: string | undefined
+      try {
+        const healthRes = await fetch(`${state.url}/api/health`, {
+          headers: { authorization: `Bearer ${state.token}` }
+        })
+        if (healthRes.ok) {
+          const healthJson = (await healthRes.json()) as { id?: string }
+          if (typeof healthJson.id === "string" && healthJson.id.trim().length > 0) {
+            resolvedServerId = healthJson.id.trim()
+          }
+        }
+      } catch {
+        // Optional mDNS serverId discovery
+      }
+      const mdnsOpts = resolvedServerId
+        ? {
+            serverId: resolvedServerId,
+            ...(options.hostName ? { hostName: options.hostName } : {}),
+            version: state.version,
+            ...(options.mdnsBindPort !== undefined ? { bindPort: options.mdnsBindPort } : {}),
+            ...(options.mdnsMulticastIpv4 !== undefined
+              ? { multicastIpv4: options.mdnsMulticastIpv4 }
+              : {})
+          }
+        : false
+
       try {
         gateway = await startPairedNetworkGateway({
           handler: forwardHandler,
           masterSecret: state.token,
-          port: desiredPort
+          port: desiredPort,
+          mdns: mdnsOpts
         })
         return gateway.port
       } catch {
         gateway = await startPairedNetworkGateway({
           handler: forwardHandler,
           masterSecret: state.token,
-          port: 0
+          port: 0,
+          mdns: mdnsOpts
         })
         return gateway.port
       }

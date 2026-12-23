@@ -244,6 +244,18 @@ class MobileBridgeHost(
                 }
             }
 
+            "hosts.discoverLan" -> {
+                val timeoutMs = params.optInt("timeoutMs", 1_500)
+                launchBridgeTask(callId) {
+                    val found = serverLink.discoverLanHosts(timeoutMs = timeoutMs)
+                    val arr = org.json.JSONArray()
+                    for (item in found) {
+                        arr.put(item.toJson())
+                    }
+                    JSONObject().put("discoveredHosts", arr)
+                }
+            }
+
             "pair.scanQr" -> {
                 val act = activityRef?.get()
                 if (act == null || act.isFinishing || act.isDestroyed) {

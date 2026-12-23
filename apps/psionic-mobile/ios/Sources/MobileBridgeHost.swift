@@ -186,6 +186,18 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
                 }
             }
 
+        case "hosts.discoverLan":
+            let timeoutMs = (params["timeoutMs"] as? NSNumber)?.intValue ?? 1500
+            Task { @MainActor in
+                let found = await self.serverLink.discoverLanHosts(timeoutMs: timeoutMs)
+                self.sendReply(
+                    id: callId,
+                    ok: true,
+                    result: ["discoveredHosts": found.map { $0.toDictionary() }],
+                    error: nil
+                )
+            }
+
         case "pair.scanQr":
             guard let presenter = presentingController else {
                 sendReply(id: callId, ok: false, result: nil, error: "Scanner presenter unavailable")

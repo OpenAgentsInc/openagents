@@ -51,6 +51,7 @@ pmc_admit_rpc :: (method: string) -> bool #export_c #effects(reads, traps) {
     || method == "hosts.remove"
     || method == "hosts.race"
     || method == "hosts.diagnose"
+    || method == "hosts.discoverLan"
     || method == "media.pickAttachments"
     || method == "pair.scanQr"
     || method == "search.fuzzyRank"
@@ -243,6 +244,7 @@ pmc_fuzzy_score :: (candidate: string, query: string) -> int #export_c #effects(
   #assert pmc_admit_rpc("hosts.remove");
   #assert pmc_admit_rpc("hosts.race");
   #assert pmc_admit_rpc("hosts.diagnose");
+  #assert pmc_admit_rpc("hosts.discoverLan");
   #assert pmc_admit_rpc("media.pickAttachments");
   #assert pmc_admit_rpc("pair.scanQr");
   #assert pmc_admit_rpc("search.fuzzyRank");

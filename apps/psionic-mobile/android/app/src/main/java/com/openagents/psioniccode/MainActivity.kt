@@ -44,7 +44,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var webView: WebView
     lateinit var bridgeHost: MobileBridgeHost
         private set
-    private lateinit var serverLink: ServerLinkManager
+    lateinit var serverLink: ServerLinkManager
+        private set
     lateinit var otaSupervisor: OtaSupervisor
         private set
     private var docStartScriptHandler: ScriptHandler? = null

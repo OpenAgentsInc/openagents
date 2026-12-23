@@ -367,12 +367,31 @@ export function readPersistedTunnelPublicUrlSync(
   }
 }
 
+function extractLocalMdnsHostLabel(rawHostname: string = os.hostname()): string | undefined {
+  let candidate = rawHostname.trim().replace(/\.+$/, "")
+  if (candidate.toLowerCase().endsWith(".local")) {
+    candidate = candidate.slice(0, -".local".length)
+  }
+  const firstLabel = candidate.split(".")[0]?.trim().toLowerCase() ?? ""
+  if (!firstLabel) return undefined
+  if (
+    firstLabel === "localhost" ||
+    firstLabel === "broadcasthost" ||
+    /^\d+$/.test(firstLabel) ||
+    !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(firstLabel)
+  ) {
+    return undefined
+  }
+  return firstLabel
+}
+
 export function discoverHostCandidateUrls(options: {
   readonly port: number
   readonly includeLoopbackFallback?: boolean | undefined
   readonly extraUrls?: ReadonlyArray<string | PairingCandidateUrl> | undefined
   readonly tunnelPublicUrl?: string | undefined
   readonly tunnelStateDir?: string | undefined
+  readonly hostnameOverride?: string | undefined
   readonly nowMs?: number | undefined
 }): ReadonlyArray<PairingCandidateUrl> {
   const seen = new Set<string>()
@@ -401,6 +420,10 @@ export function discoverHostCandidateUrls(options: {
 
   for (const ip of lanIps) {
     pushUrl("lan", `http://${ip}:${options.port}`)
+  }
+  const localLabel = extractLocalMdnsHostLabel(options.hostnameOverride ?? os.hostname())
+  if (localLabel && (lanIps.length > 0 || options.hostnameOverride !== undefined)) {
+    pushUrl("lan", `http://${localLabel}.local:${options.port}`)
   }
   for (const ip of tailscaleIps) {
     pushUrl("tailscale", `http://${ip}:${options.port}`)
@@ -657,8 +680,11 @@ interface PendingPairingSlot {
   consumed: boolean
 }
 
+const MAX_SHORT_CODE_FAILURES = 5
+
 export class HostPairingCoordinator {
   private readonly pendingCodes = new Map<string, PendingPairingSlot>()
+  private shortCodeFailureStrikes = 0
   private readonly pairedDevices = new Map<string, PairedDeviceRecord>()
   private readonly revokedDevices = new Set<string>()
   private readonly stateDir: string | undefined
@@ -808,13 +834,51 @@ export class HostPairingCoordinator {
       webConnectUrl: `${primaryUrl}/auth/connect/${encodeURIComponent(code)}`
     }
     this.pendingCodes.set(code, { offer, consumed: false })
+    this.shortCodeFailureStrikes = 0
     return offer
   }
 
+  private resolveSlotByCodeOrConfirmation(
+    rawInput: string,
+    nowMs: number,
+    recordFailureStrike: boolean
+  ): { readonly key: string; readonly slot: PendingPairingSlot } | undefined {
+    const trimmed = rawInput.trim()
+    if (!trimmed) return undefined
+    const direct = this.pendingCodes.get(trimmed)
+    if (direct) return { key: trimmed, slot: direct }
+
+    // Support 6-character Verify code (`confirmationCode`) printed by `psi pair` when
+    // connecting via zero-QR `_psionic._tcp` LAN discovery (`#15048`), guarded by a strict
+    // brute-force strike limit.
+    const compactUpper = trimmed.replace(/[\s-]+/g, "").toUpperCase()
+    if (compactUpper.length !== 6 || !/^[A-Z0-9]{6}$/.test(compactUpper)) {
+      return undefined
+    }
+    if (this.shortCodeFailureStrikes >= MAX_SHORT_CODE_FAILURES) {
+      return undefined
+    }
+    for (const [key, slot] of this.pendingCodes.entries()) {
+      if (
+        !slot.consumed &&
+        slot.offer.expiresAtMs > nowMs &&
+        constantTimeEqualStrings(slot.offer.confirmationCode, compactUpper)
+      ) {
+        return { key, slot }
+      }
+    }
+    if (recordFailureStrike) {
+      this.shortCodeFailureStrikes += 1
+    }
+    return undefined
+  }
+
   peekOffer(code: string, nowMs: number = Date.now()): MintedPairingOffer | undefined {
-    const slot = this.pendingCodes.get(code.trim())
-    if (!slot || slot.consumed || slot.offer.expiresAtMs <= nowMs) return undefined
-    return slot.offer
+    const resolved = this.resolveSlotByCodeOrConfirmation(code, nowMs, true)
+    if (!resolved || resolved.slot.consumed || resolved.slot.offer.expiresAtMs <= nowMs) {
+      return undefined
+    }
+    return resolved.slot.offer
   }
 
   redeemOffer(options: {
@@ -830,13 +894,13 @@ export class HostPairingCoordinator {
     | RedeemedPairingResult
     | { readonly ok: false; readonly status: 404 | 409 | 410; readonly message: string } {
     const nowMs = options.nowMs ?? Date.now()
-    const trimmedCode = options.code.trim()
-    const slot = this.pendingCodes.get(trimmedCode)
-    if (!slot) {
+    const resolved = this.resolveSlotByCodeOrConfirmation(options.code, nowMs, true)
+    if (!resolved) {
       return { ok: false, status: 404, message: "Unknown pairing code" }
     }
+    const { key: matchedCode, slot } = resolved
     if (slot.offer.expiresAtMs <= nowMs) {
-      this.pendingCodes.delete(trimmedCode)
+      this.pendingCodes.delete(matchedCode)
       return { ok: false, status: 410, message: "Pairing code has expired" }
     }
     if (slot.consumed) {

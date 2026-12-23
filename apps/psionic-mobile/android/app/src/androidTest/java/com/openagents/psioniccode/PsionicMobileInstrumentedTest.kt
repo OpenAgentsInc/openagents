@@ -2286,6 +2286,292 @@ class PsionicMobileInstrumentedTest {
         }
     }
 
+    @Test
+    fun mdnsLanDiscoveryCodePairingAndDhcpPortChangeRecoveryEndToEnd() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val vault = KeystoreHostVault.getInstance(context)
+        vault.clearAll()
+
+        val mdnsToken = "pss1.android_mdns_dhcp_400d_token"
+        val hostA = MockWebServer()
+        val rogueHost = MockWebServer()
+        val hostB = MockWebServer()
+
+        hostA.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val pathOnly = (request.path ?: "/").substringBefore('?')
+                val auth = request.getHeader("Authorization").orEmpty()
+                if (request.method == "GET" && pathOnly == "/auth/connect/ZX9012") {
+                    val base = "http://127.0.0.1:${hostA.port}"
+                    val cands = JSONArray().put(JSONObject().put("kind", "lan").put("url", base))
+                    return jsonResponse(
+                        200,
+                        JSONObject()
+                            .put("ok", true)
+                            .put("hostId", "srv_mdns_android_1")
+                            .put("hostName", "Studio\u202EMac")
+                            .put("confirmationCode", "ZX9012")
+                            .put("candidateUrls", cands)
+                    )
+                }
+                if (request.method == "POST" && pathOnly == "/api/pair/redeem") {
+                    val body = JSONObject(request.body.readUtf8().ifEmpty { "{}" })
+                    if (body.optString("code") != "ZX9012") {
+                        return jsonResponse(404, JSONObject().put("message", "Unknown pairing code"))
+                    }
+                    val base = "http://127.0.0.1:${hostA.port}"
+                    val cands = JSONArray().put(JSONObject().put("kind", "lan").put("url", base))
+                    return jsonResponse(
+                        200,
+                        JSONObject()
+                            .put("ok", true)
+                            .put("serverId", "srv_mdns_android_1")
+                            .put("hostName", "Studio\u202EMac")
+                            .put("platform", "darwin")
+                            .put("version", "0.6.0")
+                            .put("deviceId", "dev_pixel_mdns")
+                            .put("sessionToken", mdnsToken)
+                            .put("expiresAt", "2028-01-27T00:00:00Z")
+                            .put("candidateUrls", cands)
+                    )
+                }
+                if (auth != "Bearer $mdnsToken") {
+                    return jsonResponse(401, JSONObject().put("error", "unauthorized"))
+                }
+                if (pathOnly == "/api/health") {
+                    return jsonResponse(200, JSONObject().put("ok", true).put("id", "srv_mdns_android_1"))
+                }
+                if (pathOnly == "/api/session") {
+                    val arr = JSONArray().put(
+                        JSONObject()
+                            .put("id", "ses_lan_1")
+                            .put("title", "LAN initial session")
+                            .put("status", "idle")
+                            .put("model", "google/gemini-4-carbon")
+                            .put("cwd", "/Users/chris/openagents")
+                            .put("updatedAt", "2026-12-23T01:00:00Z")
+                            .put("turns", 1)
+                            .put("latestSeq", 1)
+                            .put("pendingApprovals", JSONArray())
+                    )
+                    return jsonResponse(200, JSONObject().put("sessions", arr))
+                }
+                if (pathOnly == "/api/catalog/session") {
+                    return jsonResponse(200, JSONObject().put("sessions", JSONArray()))
+                }
+                return jsonResponse(404, JSONObject().put("error", "not_found"))
+            }
+        }
+
+        rogueHost.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                jsonResponse(401, JSONObject().put("error", "spoofed_host_401"))
+        }
+
+        hostB.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val pathOnly = (request.path ?: "/").substringBefore('?')
+                val auth = request.getHeader("Authorization").orEmpty()
+                if (auth != "Bearer $mdnsToken") {
+                    return jsonResponse(401, JSONObject().put("error", "unauthorized"))
+                }
+                if (pathOnly == "/api/health") {
+                    return jsonResponse(200, JSONObject().put("ok", true).put("id", "srv_mdns_android_1"))
+                }
+                if (pathOnly == "/api/session") {
+                    val arr = JSONArray().put(
+                        JSONObject()
+                            .put("id", "ses_dhcp_2")
+                            .put("title", "DHCP recovered session")
+                            .put("status", "idle")
+                            .put("model", "google/gemini-4-carbon")
+                            .put("cwd", "/Users/chris/openagents")
+                            .put("updatedAt", "2026-12-23T01:05:00Z")
+                            .put("turns", 2)
+                            .put("latestSeq", 2)
+                            .put("pendingApprovals", JSONArray())
+                    )
+                    return jsonResponse(200, JSONObject().put("sessions", arr))
+                }
+                if (pathOnly == "/api/catalog/session") {
+                    return jsonResponse(200, JSONObject().put("sessions", JSONArray()))
+                }
+                return jsonResponse(404, JSONObject().put("error", "not_found"))
+            }
+        }
+
+        hostA.start()
+        rogueHost.start()
+        hostB.start()
+
+        val advertisedPort = AtomicInteger(hostA.port)
+        val advertisedTtl = AtomicInteger(120)
+        val udpSock = java.net.DatagramSocket(0, java.net.InetAddress.getByName("127.0.0.1"))
+        val udpResponderRunning = AtomicBoolean(true)
+        val udpThread = Thread {
+            val buf = ByteArray(1024)
+            while (udpResponderRunning.get() && !udpSock.isClosed) {
+                try {
+                    val pkt = java.net.DatagramPacket(buf, buf.size)
+                    udpSock.receive(pkt)
+                    val respBytes = buildSynthMdnsResponsePacket(
+                        sid = "srv_mdns_android_1",
+                        hostName = "Studio\u202EMac",
+                        port = advertisedPort.get(),
+                        ttl = advertisedTtl.get()
+                    )
+                    udpSock.send(java.net.DatagramPacket(respBytes, respBytes.size, pkt.address, pkt.port))
+                } catch (_: Exception) {
+                    break
+                }
+            }
+        }.apply { isDaemon = true; start() }
+
+        lateinit var act: MainActivity
+        try {
+            val intent = Intent(context, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                putExtra(MainActivity.EXTRA_CLEAR_KEYCHAIN_ON_BOOT, "1")
+                putExtra(MainActivity.EXTRA_CLEAR_OTA_ON_BOOT, "1")
+            }
+            act = InstrumentationRegistry.getInstrumentation().startActivitySync(intent) as MainActivity
+            act.serverLink.debugLoopbackMdnsPorts = listOf(udpSock.localPort)
+
+            waitForJsTruthy(act, "unpaired scan network button", """
+                Boolean(document.querySelector('[data-testid="discover-lan-btn"]'))
+            """.trimIndent())
+
+            // 1. Tap "Scan network" -> real UDP RFC 6762 query discovers Bidi-cleaned StudioMac!
+            tapDomElement(act, """document.querySelector('[data-testid="discover-lan-btn"]')""", "Scan network")
+            waitForJsTruthy(act, "discovered StudioMac row", """
+                (document.body?.innerText ?? '').includes('StudioMac') &&
+                !(document.body?.innerText ?? '').includes('\u202E') &&
+                Boolean(document.querySelector('[data-testid="lan-pair-code-input"]'))
+            """.trimIndent())
+
+            // 2. Enter 6-char Verify code ZX9012 -> tap "Pair" -> tap "Pair host"
+            evalJsSync(act, """
+                (() => {
+                  const el = document.querySelector('[data-testid="lan-pair-code-input"]');
+                  if (el) { el.value = 'zx9-012'; el.dispatchEvent(new Event('input', { bubbles: true })); }
+                  return true;
+                })()
+            """.trimIndent())
+            tapDomElement(act, """document.querySelector('[data-testid="lan-pair-submit-btn"]')""", "Pair")
+            waitForJsTruthy(act, "confirm host card", """
+                (document.body?.innerText ?? '').includes('Confirm host') &&
+                (document.body?.innerText ?? '').includes('ZX9012')
+            """.trimIndent())
+
+            tapDomElement(
+                act,
+                """Array.from(document.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Pair host')""",
+                "Pair host"
+            )
+            waitForJsTruthy(act, "LAN initial session in Inbox", """
+                (document.body?.innerText ?? '').includes('LAN initial session')
+            """.trimIndent())
+
+            // 3. Verify TTL=0 goodbye packet drops the host cleanly from UDP query
+            advertisedTtl.set(0)
+            val goodbyeScan = ServerLinkManager.queryMdnsUdpServices(
+                timeoutMs = 250,
+                targetPort = udpSock.localPort,
+                explicitTargetHosts = listOf("127.0.0.1")
+            )
+            assertTrue("TTL=0 goodbye must suppress discovered host", goodbyeScan.isEmpty())
+
+            // 4. Shut down hostA (simulate laptop sleep) & advertise ROGUE port spoofing same sid!
+            hostA.shutdown()
+            advertisedTtl.set(120)
+            advertisedPort.set(rogueHost.port)
+
+            val spoofState = kotlinx.coroutines.runBlocking {
+                act.serverLink.raceSingleHost(vault.getHost("srv_mdns_android_1")!!)
+            }
+            assertEquals("Rogue mDNS spoof must be rejected (offline, not auth_expired)", "offline", spoofState.reachability)
+            assertFalse(
+                "Rogue URL must never be written into candidateUrls",
+                vault.getHost("srv_mdns_android_1")!!.candidateUrls.any { it.url.endsWith(":${rogueHost.port}") }
+            )
+
+            // 5. Advertise real hostB on new DHCP port -> tap Refresh -> recovers & loads DHCP recovered session!
+            advertisedPort.set(hostB.port)
+            tapDomElement(
+                act,
+                """Array.from(document.querySelectorAll('button')).find(b => b.textContent?.trim() === 'Refresh')""",
+                "Refresh"
+            )
+            waitForJsTruthy(act, "DHCP recovered session", """
+                (document.body?.innerText ?? '').includes('DHCP recovered session')
+            """.trimIndent())
+            assertTrue(
+                "Recovered port must be persisted in KeystoreHostVault candidateUrls",
+                vault.getHost("srv_mdns_android_1")!!.candidateUrls.any { it.url.endsWith(":${hostB.port}") }
+            )
+        } finally {
+            udpResponderRunning.set(false)
+            runCatching { udpSock.close() }
+            runCatching { udpThread.join(500) }
+            runCatching { act.finish() }
+            runCatching { hostA.shutdown() }
+            runCatching { rogueHost.shutdown() }
+            runCatching { hostB.shutdown() }
+            runCatching { vault.clearAll() }
+        }
+    }
+
+    private fun buildSynthMdnsResponsePacket(
+        sid: String,
+        hostName: String,
+        port: Int,
+        ttl: Int
+    ): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        out.write(byteArrayOf(0x00, 0x00, 0x84.toByte(), 0x00, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x01))
+        fun writeName(s: java.io.ByteArrayOutputStream, fqdn: String) {
+            for (label in fqdn.split('.')) {
+                val b = label.toByteArray(Charsets.UTF_8)
+                s.write(b.size)
+                s.write(b)
+            }
+            s.write(0)
+        }
+        fun writeHdr(rtype: Int, rclass: Int, rdlen: Int) {
+            out.write((rtype shr 8) and 0xFF); out.write(rtype and 0xFF)
+            out.write((rclass shr 8) and 0xFF); out.write(rclass and 0xFF)
+            out.write((ttl shr 24) and 0xFF); out.write((ttl shr 16) and 0xFF)
+            out.write((ttl shr 8) and 0xFF); out.write(ttl and 0xFF)
+            out.write((rdlen shr 8) and 0xFF); out.write(rdlen and 0xFF)
+        }
+        val inst = "srv_1._psionic._tcp.local"
+        // PTR
+        writeName(out, "_psionic._tcp.local")
+        val ptrData = java.io.ByteArrayOutputStream().also { writeName(it, inst) }.toByteArray()
+        writeHdr(12, 1, ptrData.size); out.write(ptrData)
+        // SRV
+        writeName(out, inst)
+        val srvData = java.io.ByteArrayOutputStream().apply {
+            write(byteArrayOf(0, 0, 0, 0, ((port shr 8) and 0xFF).toByte(), (port and 0xFF).toByte()))
+            writeName(this, "mac.local")
+        }.toByteArray()
+        writeHdr(33, 0x8001, srvData.size); out.write(srvData)
+        // TXT (zero secrets!)
+        writeName(out, inst)
+        val txtData = java.io.ByteArrayOutputStream().apply {
+            for (kv in listOf("sid=$sid", "v=0.6.0", "name=$hostName")) {
+                val b = kv.toByteArray(Charsets.UTF_8)
+                write(b.size); write(b)
+            }
+        }.toByteArray()
+        writeHdr(16, 0x8001, txtData.size); out.write(txtData)
+        // Additional A: 127.0.0.1
+        writeName(out, "mac.local")
+        writeHdr(1, 0x8001, 4)
+        out.write(byteArrayOf(127, 0, 0, 1))
+        return out.toByteArray()
+    }
+
     private fun tapDomElement(activity: MainActivity, selectorJs: String, label: String) {
         val coordsRaw = evalJsSync(
             activity,

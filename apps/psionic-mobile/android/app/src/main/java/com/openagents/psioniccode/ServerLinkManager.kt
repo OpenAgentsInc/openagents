@@ -5,6 +5,8 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
 import android.os.Build
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -32,6 +34,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.io.InputStreamReader
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
 import java.net.NetworkInterface
 import java.net.SocketTimeoutException
 import java.net.URI
@@ -62,6 +67,23 @@ data class PushApprovalSettlement(
     val alreadySettled: Boolean,
     val status: Int
 )
+
+data class DiscoveredLanHostRecord(
+    val serverId: String,
+    val hostName: String,
+    val version: String,
+    val host: String,
+    val port: Int,
+    val url: String
+) {
+    fun toJson(): JSONObject = JSONObject()
+        .put("serverId", serverId)
+        .put("hostName", hostName)
+        .put("version", version)
+        .put("host", host)
+        .put("port", port)
+        .put("url", url)
+}
 
 /**
  * Native Android `ServerLink` multi-address racer (`3.5 s`), `TRANSPORT_VPN` / `tun*`-aware
@@ -95,10 +117,14 @@ class ServerLinkManager(
         .writeTimeout(15, TimeUnit.SECONDS)
         .build()
 
+    private val appContext: Context? = context?.applicationContext
     private val runtimeStates = ConcurrentHashMap<String, RuntimeHostState>()
     private val activeStreams = ConcurrentHashMap<String, ActiveSseStream>()
     private var connectivityManager: ConnectivityManager? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    var lanDiscoveryOverride: (suspend (Int) -> List<DiscoveredLanHostRecord>)? = null
+    @Volatile
+    var debugLoopbackMdnsPorts: List<Int>? = null
 
     @Volatile
     var networkType: String = "wifi"
@@ -576,74 +602,76 @@ class ServerLinkManager(
             .readTimeout(3_500, TimeUnit.MILLISECONDS)
             .build()
 
-        val probes = host.candidateUrls.map { cand ->
-            async(Dispatchers.IO) {
-                val healthUrl = "${cand.url}/api/health".toHttpUrlOrNull()
-                    ?: return@async ProbeOutcome(
+        suspend fun probeCandidate(cand: CandidateUrlRecord): ProbeOutcome {
+            val healthUrl = "${cand.url}/api/health".toHttpUrlOrNull()
+                ?: return ProbeOutcome(
+                    url = cand.url,
+                    kind = cand.kind,
+                    authed = false,
+                    serverMatches = false,
+                    rttMs = 9999,
+                    statusCode = 0,
+                    errorMessage = "Malformed URL"
+                )
+            val challenge = mintChallengeNonce()
+            val req = Request.Builder()
+                .url(healthUrl)
+                .get()
+                .header("Authorization", "Bearer ${host.sessionToken}")
+                .header("Accept", "application/json")
+                .header("X-Psionic-Challenge", challenge)
+                .build()
+            val t0 = System.nanoTime()
+            return try {
+                val (status, body, headers) = executeAwaitWithHeaders(probeClient, req)
+                val rtt = max(0, ((System.nanoTime() - t0) / 1_000_000L).toInt())
+                if (status == 200) {
+                    val remoteId = runCatching { JSONObject(body).optString("id", "") }.getOrDefault("")
+                    val proofOk = verifyHostProofHeader(
+                        routeKind = cand.kind,
+                        pinnedHostKey = host.pinnedHostKey,
+                        expectedServerId = host.hostId,
+                        actualServerId = remoteId,
+                        expectedChallenge = challenge,
+                        hostProofHeader = headers["X-Psionic-Host-Proof"]
+                    )
+                    ProbeOutcome(
                         url = cand.url,
                         kind = cand.kind,
-                        authed = false,
-                        serverMatches = false,
-                        rttMs = 9999,
-                        statusCode = 0,
-                        errorMessage = "Malformed URL"
+                        authed = remoteId.isNotEmpty() && proofOk,
+                        serverMatches = remoteId == host.hostId,
+                        rttMs = rtt,
+                        statusCode = 200,
+                        errorMessage = if (proofOk) null else "Host identity proof failed"
                     )
-                val challenge = mintChallengeNonce()
-                val req = Request.Builder()
-                    .url(healthUrl)
-                    .get()
-                    .header("Authorization", "Bearer ${host.sessionToken}")
-                    .header("Accept", "application/json")
-                    .header("X-Psionic-Challenge", challenge)
-                    .build()
-                val t0 = System.nanoTime()
-                try {
-                    val (status, body, headers) = executeAwaitWithHeaders(probeClient, req)
-                    val rtt = max(0, ((System.nanoTime() - t0) / 1_000_000L).toInt())
-                    if (status == 200) {
-                        val remoteId = runCatching { JSONObject(body).optString("id", "") }.getOrDefault("")
-                        val proofOk = verifyHostProofHeader(
-                            routeKind = cand.kind,
-                            pinnedHostKey = host.pinnedHostKey,
-                            expectedServerId = host.hostId,
-                            actualServerId = remoteId,
-                            expectedChallenge = challenge,
-                            hostProofHeader = headers["X-Psionic-Host-Proof"]
-                        )
-                        ProbeOutcome(
-                            url = cand.url,
-                            kind = cand.kind,
-                            authed = remoteId.isNotEmpty() && proofOk,
-                            serverMatches = remoteId == host.hostId,
-                            rttMs = rtt,
-                            statusCode = 200,
-                            errorMessage = if (proofOk) null else "Host identity proof failed"
-                        )
-                    } else {
-                        ProbeOutcome(
-                            url = cand.url,
-                            kind = cand.kind,
-                            authed = false,
-                            serverMatches = false,
-                            rttMs = rtt,
-                            statusCode = status,
-                            errorMessage = "HTTP $status"
-                        )
-                    }
-                } catch (e: Exception) {
-                    val rtt = max(0, ((System.nanoTime() - t0) / 1_000_000L).toInt())
+                } else {
                     ProbeOutcome(
                         url = cand.url,
                         kind = cand.kind,
                         authed = false,
                         serverMatches = false,
                         rttMs = rtt,
-                        statusCode = 0,
-                        errorMessage = e.message ?: "Unreachable"
+                        statusCode = status,
+                        errorMessage = "HTTP $status"
                     )
                 }
+            } catch (e: Exception) {
+                val rtt = max(0, ((System.nanoTime() - t0) / 1_000_000L).toInt())
+                ProbeOutcome(
+                    url = cand.url,
+                    kind = cand.kind,
+                    authed = false,
+                    serverMatches = false,
+                    rttMs = rtt,
+                    statusCode = 0,
+                    errorMessage = e.message ?: "Unreachable"
+                )
             }
-        }.awaitAll()
+        }
+
+        val probes = host.candidateUrls.map { cand ->
+            async(Dispatchers.IO) { probeCandidate(cand) }
+        }.awaitAll().toMutableList()
 
         var winner: ProbeOutcome? = null
         for (p in probes) {
@@ -659,13 +687,67 @@ class ServerLinkManager(
             }
         }
 
-        if (winner != null) {
-            val updated = host.copy(lastSeenAt = Instant.now().toString())
+        var recoveredMdnsUrl: String? = null
+        val initialAuthExpired = probes.any { it.statusCode == 401 || it.statusCode == 403 }
+        if (winner == null && !initialAuthExpired) {
+            // DHCP IP/port-change recovery (#15048): query `_psionic._tcp` for TXT `sid == host.hostId`,
+            // admit via `PmcNativeBridge.admitCandidateUrl`, and arbitrate strictly through
+            // `PmcNativeBridge.shouldReplaceWinner` (`candAuthed && candServerMatch`).
+            val discovered = runCatching { discoverLanHosts(timeoutMs = 900) }.getOrDefault(emptyList())
+            val matching = discovered.filter { item ->
+                item.serverId == host.hostId &&
+                    PmcNativeBridge.admitCandidateUrl(item.url) &&
+                    host.candidateUrls.none { it.url == item.url }
+            }
+            for (item in matching) {
+                val mdnsProbe = probeCandidate(CandidateUrlRecord(kind = "lan", url = item.url))
+                probes.add(mdnsProbe)
+                val shouldReplace = PmcNativeBridge.shouldReplaceWinner(
+                    hasCurrent = winner != null,
+                    curRttMs = (winner?.rttMs ?: 0).toLong(),
+                    candAuthed = mdnsProbe.authed,
+                    candServerMatch = mdnsProbe.serverMatches,
+                    candRttMs = mdnsProbe.rttMs.toLong()
+                )
+                if (shouldReplace) {
+                    winner = mdnsProbe
+                    recoveredMdnsUrl = item.url
+                }
+            }
+        }
+
+        val finalWinner = winner
+        if (finalWinner != null) {
+            val nextCandidates = if (recoveredMdnsUrl != null) {
+                val list = ArrayList<CandidateUrlRecord>()
+                list.add(CandidateUrlRecord(kind = "lan", url = recoveredMdnsUrl))
+                for (existing in host.candidateUrls) {
+                    if (existing.url != recoveredMdnsUrl && list.size < 8) {
+                        list.add(existing)
+                    }
+                }
+                list
+            } else {
+                host.candidateUrls
+            }
+            val nextAuthority = if (recoveredMdnsUrl != null) {
+                runCatching {
+                    val u = URI(recoveredMdnsUrl)
+                    if (u.port > 0) "${u.host}:${u.port}" else (u.host ?: host.authority)
+                }.getOrDefault(host.authority)
+            } else {
+                host.authority
+            }
+            val updated = host.copy(
+                authority = nextAuthority,
+                candidateUrls = nextCandidates,
+                lastSeenAt = Instant.now().toString()
+            )
             vault.upsertHost(updated)
             val state = RuntimeHostState(
-                activeUrl = winner.url,
-                activeRouteKind = winner.kind,
-                rttMs = winner.rttMs,
+                activeUrl = finalWinner.url,
+                activeRouteKind = finalWinner.kind,
+                rttMs = finalWinner.rttMs,
                 reachability = "connected",
                 lastError = null
             )
@@ -673,12 +755,11 @@ class ServerLinkManager(
             return@coroutineScope state
         }
 
-        val sawAuthExpired = probes.any { it.statusCode == 401 || it.statusCode == 403 }
         val state = RuntimeHostState(
             activeUrl = null,
             activeRouteKind = null,
             rttMs = null,
-            reachability = if (sawAuthExpired) "auth_expired" else "offline",
+            reachability = if (initialAuthExpired) "auth_expired" else "offline",
             lastError = probes.firstOrNull()?.errorMessage
         )
         runtimeStates[host.hostId] = state
@@ -1181,6 +1262,138 @@ class ServerLinkManager(
             })
         }
 
+    suspend fun discoverLanHosts(timeoutMs: Int = 1_500): List<DiscoveredLanHostRecord> =
+        coroutineScope {
+            val clampedMs = timeoutMs.coerceIn(120, 8_000)
+            val overrideFn = lanDiscoveryOverride
+            if (overrideFn != null) {
+                return@coroutineScope normalizeDiscoveredLanHosts(overrideFn(clampedMs))
+            }
+            val loopbackPorts = debugLoopbackMdnsPorts
+            if (BuildConfig.DEBUG && !loopbackPorts.isNullOrEmpty()) {
+                val merged = ArrayList<DiscoveredLanHostRecord>()
+                for (p in loopbackPorts) {
+                    if (p in 1..65535) {
+                        merged.addAll(
+                            withContext(Dispatchers.IO) {
+                                queryMdnsUdpServices(
+                                    timeoutMs = (clampedMs / loopbackPorts.size).coerceAtLeast(150),
+                                    targetPort = p,
+                                    explicitTargetHosts = listOf("127.0.0.1")
+                                )
+                            }
+                        )
+                    }
+                }
+                return@coroutineScope normalizeDiscoveredLanHosts(merged)
+            }
+
+            val nsdJob = async(Dispatchers.IO) {
+                browseNsdServices(clampedMs)
+            }
+            val udpJob = async(Dispatchers.IO) {
+                queryMdnsUdpServices(
+                    timeoutMs = clampedMs,
+                    includeEmulatorSlirpBridge = !isPhysicalDevice
+                )
+            }
+            normalizeDiscoveredLanHosts(nsdJob.await() + udpJob.await())
+        }
+
+    @Suppress("DEPRECATION")
+    private suspend fun browseNsdServices(timeoutMs: Int): List<DiscoveredLanHostRecord> {
+        val ctx = appContext ?: return emptyList()
+        val nsd = runCatching {
+            ctx.getSystemService(Context.NSD_SERVICE) as? NsdManager
+        }.getOrNull() ?: return emptyList()
+
+        val foundInfos = Collections.synchronizedList(ArrayList<NsdServiceInfo>())
+        val listener = object : NsdManager.DiscoveryListener {
+            override fun onDiscoveryStarted(regType: String) {}
+            override fun onServiceFound(service: NsdServiceInfo) {
+                foundInfos.add(service)
+            }
+            override fun onServiceLost(service: NsdServiceInfo) {}
+            override fun onDiscoveryStopped(serviceType: String) {}
+            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
+                runCatching { nsd.stopServiceDiscovery(this) }
+            }
+            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {}
+        }
+
+        val started = runCatching {
+            nsd.discoverServices("_psionic._tcp.", NsdManager.PROTOCOL_DNS_SD, listener)
+            true
+        }.getOrDefault(false)
+        if (!started) return emptyList()
+
+        try {
+            delay(max(100L, (timeoutMs - 300).toLong()))
+        } finally {
+            runCatching { nsd.stopServiceDiscovery(listener) }
+        }
+
+        val snapshot = synchronized(foundInfos) { ArrayList(foundInfos) }
+        val resolved = ArrayList<DiscoveredLanHostRecord>()
+        for (info in snapshot) {
+            val resolvedInfo = resolveSingleNsdService(nsd, info) ?: continue
+            val attrs = runCatching { resolvedInfo.attributes }.getOrNull() ?: emptyMap()
+            val sidBytes = attrs["sid"]
+            val sid = if (sidBytes != null) String(sidBytes, Charsets.UTF_8).trim() else ""
+            if (sid.isEmpty()) continue
+            val rawName = attrs["name"]?.let { String(it, Charsets.UTF_8) } ?: resolvedInfo.serviceName
+            val rawVer = attrs["v"]?.let { String(it, Charsets.UTF_8) } ?: "0.6.0"
+            val hostAddr = resolvedInfo.host?.hostAddress?.substringBefore('%').orEmpty()
+            val port = resolvedInfo.port
+            if (hostAddr.isNotEmpty() && port in 1..65535) {
+                val urlHost = if (hostAddr.contains(":") && !hostAddr.startsWith("[")) {
+                    "[$hostAddr]"
+                } else {
+                    hostAddr
+                }
+                resolved.add(
+                    DiscoveredLanHostRecord(
+                        serverId = sid,
+                        hostName = sanitizeHostLabel(rawName),
+                        version = rawVer,
+                        host = hostAddr,
+                        port = port,
+                        url = "http://$urlHost:$port"
+                    )
+                )
+            }
+        }
+        return resolved
+    }
+
+    @Suppress("DEPRECATION")
+    private suspend fun resolveSingleNsdService(
+        nsd: NsdManager,
+        info: NsdServiceInfo
+    ): NsdServiceInfo? = withContext(Dispatchers.IO) {
+        kotlinx.coroutines.withTimeoutOrNull(350L) {
+            suspendCancellableCoroutine { cont ->
+                val done = AtomicBoolean(false)
+                nsd.resolveService(
+                    info,
+                    object : NsdManager.ResolveListener {
+                        override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
+                            if (done.compareAndSet(false, true) && cont.isActive) {
+                                cont.resume(null)
+                            }
+                        }
+
+                        override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
+                            if (done.compareAndSet(false, true) && cont.isActive) {
+                                cont.resume(serviceInfo)
+                            }
+                        }
+                    }
+                )
+            }
+        }
+    }
+
     companion object {
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
         private val SECURE_RANDOM = SecureRandom()
@@ -1401,6 +1614,226 @@ class ServerLinkManager(
                 }
             }
             return out
+        }
+
+        fun normalizeDiscoveredLanHosts(
+            items: List<DiscoveredLanHostRecord>
+        ): List<DiscoveredLanHostRecord> {
+            val seen = HashSet<String>()
+            val out = ArrayList<DiscoveredLanHostRecord>()
+            for (item in items) {
+                val sid = item.serverId.trim()
+                if (sid.isEmpty() || item.port !in 1..65535 || !seen.add(sid)) continue
+                val cleanUrl = item.url.trim().trimEnd('/')
+                if (!PmcNativeBridge.admitCandidateUrl(cleanUrl)) {
+                    seen.remove(sid)
+                    continue
+                }
+                val cleanName = sanitizeHostLabel(item.hostName)
+                val cleanVer = item.version.trim().ifEmpty { "0.6.0" }.take(32)
+                out.add(
+                    DiscoveredLanHostRecord(
+                        serverId = sid,
+                        hostName = cleanName,
+                        version = cleanVer,
+                        host = item.host,
+                        port = item.port,
+                        url = cleanUrl
+                    )
+                )
+            }
+            return out
+        }
+
+        fun queryMdnsUdpServices(
+            timeoutMs: Int,
+            targetPort: Int = 5353,
+            explicitTargetHosts: List<String>? = null,
+            includeEmulatorSlirpBridge: Boolean = false
+        ): List<DiscoveredLanHostRecord> {
+            val queryBytes = byteArrayOf(
+                0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                0x08, 0x5F, 0x70, 0x73, 0x69, 0x6F, 0x6E, 0x69, 0x63, // _psionic
+                0x04, 0x5F, 0x74, 0x63, 0x70,                         // _tcp
+                0x05, 0x6C, 0x6F, 0x63, 0x61, 0x6C,                   // local
+                0x00,
+                0x00, 0x0C, // QTYPE = PTR (12)
+                0x80.toByte(), 0x01 // QCLASS = IN | QU
+            )
+
+            val targets = explicitTargetHosts ?: buildList {
+                add("224.0.0.251")
+                if (includeEmulatorSlirpBridge) {
+                    add("10.0.2.2")
+                }
+            }
+
+            val byServerId = LinkedHashMap<String, DiscoveredLanHostRecord>()
+            runCatching {
+                DatagramSocket().use { sock ->
+                    sock.reuseAddress = true
+                    for (hostStr in targets) {
+                        runCatching {
+                            val addr = InetAddress.getByName(hostStr)
+                            sock.send(DatagramPacket(queryBytes, queryBytes.size, addr, targetPort))
+                        }
+                    }
+
+                    val deadline = System.currentTimeMillis() + max(80, timeoutMs).toLong()
+                    val buf = ByteArray(2048)
+                    while (true) {
+                        val rem = (deadline - System.currentTimeMillis()).toInt()
+                        if (rem <= 0) break
+                        sock.soTimeout = rem
+                        val pkt = DatagramPacket(buf, buf.size)
+                        try {
+                            sock.receive(pkt)
+                        } catch (_: SocketTimeoutException) {
+                            break
+                        }
+                        val senderIp = pkt.address?.hostAddress?.substringBefore('%')
+                        val rawCopy = buf.copyOfRange(0, pkt.length)
+                        val parsed = parsePsionicMdnsPacket(rawCopy, senderIp) ?: continue
+                        if (parsed.first) {
+                            byServerId.remove(parsed.second.serverId)
+                        } else {
+                            byServerId[parsed.second.serverId] = parsed.second
+                        }
+                    }
+                }
+            }
+            return ArrayList(byServerId.values)
+        }
+
+        fun parsePsionicMdnsPacket(
+            bytes: ByteArray,
+            senderAddress: String?
+        ): Pair<Boolean, DiscoveredLanHostRecord>? {
+            if (bytes.size < 12) return null
+            val flags = ((bytes[2].toInt() and 0xFF) shl 8) or (bytes[3].toInt() and 0xFF)
+            if ((flags and 0x8000) == 0) return null
+            val qdCount = ((bytes[4].toInt() and 0xFF) shl 8) or (bytes[5].toInt() and 0xFF)
+            val anCount = ((bytes[6].toInt() and 0xFF) shl 8) or (bytes[7].toInt() and 0xFF)
+            val nsCount = ((bytes[8].toInt() and 0xFF) shl 8) or (bytes[9].toInt() and 0xFF)
+            val arCount = ((bytes[10].toInt() and 0xFF) shl 8) or (bytes[11].toInt() and 0xFF)
+            if (qdCount > 64 || anCount > 128 || nsCount > 64 || arCount > 128) return null
+
+            fun readName(start: Int): Pair<String, Int>? {
+                if (start < 0 || start >= bytes.size) return null
+                val labels = ArrayList<String>()
+                var idx = start
+                var nextAfterPtr = -1
+                var hops = 0
+                var totalLen = 0
+                while (idx < bytes.size) {
+                    val b = bytes[idx].toInt() and 0xFF
+                    if (b == 0) {
+                        return labels.joinToString(".") to (if (nextAfterPtr >= 0) nextAfterPtr else idx + 1)
+                    }
+                    if ((b and 0xC0) == 0xC0) {
+                        if (idx + 1 >= bytes.size || hops >= 16) return null
+                        hops += 1
+                        val ptr = ((b and 0x3F) shl 8) or (bytes[idx + 1].toInt() and 0xFF)
+                        if (ptr >= bytes.size || ptr == idx) return null
+                        if (nextAfterPtr < 0) nextAfterPtr = idx + 2
+                        idx = ptr
+                        continue
+                    }
+                    if ((b and 0xC0) != 0) return null
+                    if (idx + 1 + b > bytes.size) return null
+                    val label = String(bytes, idx + 1, b, Charsets.UTF_8)
+                    totalLen += label.length + 1
+                    if (totalLen > 255) return null
+                    labels.add(label)
+                    idx += 1 + b
+                }
+                return null
+            }
+
+            var offset = 12
+            repeat(qdCount) {
+                val (_, next) = readName(offset) ?: return null
+                if (next + 4 > bytes.size) return null
+                offset = next + 4
+            }
+
+            class RawRR(
+                val name: String,
+                val rtype: Int,
+                val ttl: Long,
+                val rdataOffset: Int,
+                val rdataLen: Int
+            )
+            val records = ArrayList<RawRR>()
+            repeat(anCount + nsCount + arCount) {
+                val (name, next) = readName(offset) ?: return null
+                if (next + 10 > bytes.size) return null
+                val rtype = ((bytes[next].toInt() and 0xFF) shl 8) or (bytes[next + 1].toInt() and 0xFF)
+                val ttl = ((bytes[next + 4].toLong() and 0xFF) shl 24) or
+                    ((bytes[next + 5].toLong() and 0xFF) shl 16) or
+                    ((bytes[next + 6].toLong() and 0xFF) shl 8) or
+                    (bytes[next + 7].toLong() and 0xFF)
+                val rdlen = ((bytes[next + 8].toInt() and 0xFF) shl 8) or (bytes[next + 9].toInt() and 0xFF)
+                val rdataStart = next + 10
+                if (rdataStart + rdlen > bytes.size) return null
+                records.add(RawRR(name.lowercase(), rtype, ttl, rdataStart, rdlen))
+                offset = rdataStart + rdlen
+            }
+
+            val ptr = records.firstOrNull { it.rtype == 12 && it.name == "_psionic._tcp.local" }
+                ?: return null
+            val ptrTarget = readName(ptr.rdataOffset)?.first?.lowercase() ?: return null
+            val srv = records.firstOrNull { it.rtype == 33 && it.name == ptrTarget } ?: return null
+            if (srv.rdataLen < 7) return null
+            val txt = records.firstOrNull { it.rtype == 16 && it.name == ptrTarget } ?: return null
+
+            val port = ((bytes[srv.rdataOffset + 4].toInt() and 0xFF) shl 8) or
+                (bytes[srv.rdataOffset + 5].toInt() and 0xFF)
+            val srvTarget = readName(srv.rdataOffset + 6)?.first?.lowercase().orEmpty()
+
+            val txtMap = HashMap<String, String>()
+            var tIdx = txt.rdataOffset
+            val tEnd = txt.rdataOffset + txt.rdataLen
+            while (tIdx < tEnd) {
+                val slen = bytes[tIdx].toInt() and 0xFF
+                tIdx += 1
+                if (slen == 0) continue
+                if (tIdx + slen > tEnd) break
+                val kv = String(bytes, tIdx, slen, Charsets.UTF_8)
+                val eq = kv.indexOf('=')
+                if (eq > 0) {
+                    txtMap[kv.substring(0, eq)] = kv.substring(eq + 1)
+                }
+                tIdx += slen
+            }
+
+            val sid = txtMap["sid"]?.trim().orEmpty()
+            if (sid.isEmpty() || port !in 1..65535) return null
+
+            val aRec = records.firstOrNull { it.rtype == 1 && it.name == srvTarget && it.rdataLen == 4 }
+            val resolvedIpv4 = if (aRec != null) {
+                val o = aRec.rdataOffset
+                "${bytes[o].toInt() and 0xFF}.${bytes[o + 1].toInt() and 0xFF}.${bytes[o + 2].toInt() and 0xFF}.${bytes[o + 3].toInt() and 0xFF}"
+            } else {
+                null
+            }
+
+            val effectiveHost = when (senderAddress) {
+                "10.0.2.2", "127.0.0.1" -> senderAddress
+                else -> resolvedIpv4 ?: senderAddress ?: srvTarget
+            }
+            if (effectiveHost.isEmpty()) return null
+
+            val goodbye = ptr.ttl == 0L || srv.ttl == 0L || txt.ttl == 0L
+            val url = "http://$effectiveHost:$port"
+            return goodbye to DiscoveredLanHostRecord(
+                serverId = sid,
+                hostName = sanitizeHostLabel(txtMap["name"] ?: sid),
+                version = txtMap["v"] ?: "0.6.0",
+                host = effectiveHost,
+                port = port,
+                url = url
+            )
         }
     }
 }

@@ -40,6 +40,7 @@ class PsionicMobileAndroidTest {
             "hosts.remove",
             "hosts.race",
             "hosts.diagnose",
+            "hosts.discoverLan",
             "media.pickAttachments",
             "pair.scanQr",
             "search.fuzzyRank",
@@ -705,6 +706,102 @@ class PsionicMobileAndroidTest {
             link.shutdown()
         } finally {
             tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun mdnsDhcpRecoveryUpdatesCandidateUrlsAndRejects100PercentOfSpoofedSidResponders() = runBlocking {
+        val dir = Files.createTempDirectory("psionic-mdns-dhcp-").toFile()
+        val keyGen = KeyGenerator.getInstance("AES").apply { init(256) }
+        val secretKey = keyGen.generateKey()
+        val vault = AesGcmFileVault(java.io.File(dir, "vault.enc")) { secretKey }
+
+        val rogueServer = MockWebServer()
+        val realNewIpServer = MockWebServer()
+        val validToken = "pss1.dhcp_test_token_400d"
+        try {
+            rogueServer.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse =
+                    MockResponse().setResponseCode(401).setBody("""{"error":"unauthorized"}""")
+            }
+            realNewIpServer.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    val auth = request.getHeader("Authorization").orEmpty()
+                    if (auth != "Bearer $validToken") {
+                        return MockResponse().setResponseCode(401).setBody("""{"error":"unauthorized"}""")
+                    }
+                    return MockResponse()
+                        .setResponseCode(200)
+                        .setHeader("Content-Type", "application/json")
+                        .setBody("""{"ok":true,"id":"srv_dhcp_laptop"}""")
+                }
+            }
+            rogueServer.start()
+            realNewIpServer.start()
+
+            val rogueUrl = rogueServer.url("/").toString().trimEnd('/')
+            val realNewUrl = realNewIpServer.url("/").toString().trimEnd('/')
+            val staleDeadUrl = "http://127.0.0.1:1"
+
+            vault.upsertHost(
+                StoredPairedHost(
+                    hostId = "srv_dhcp_laptop",
+                    displayName = "Studio Laptop",
+                    authority = "127.0.0.1:1",
+                    platform = "darwin",
+                    version = "0.6.0",
+                    deviceId = "dev_1",
+                    sessionToken = validToken,
+                    expiresAt = "2028-01-01T00:00:00Z",
+                    candidateUrls = listOf(CandidateUrlRecord("lan", staleDeadUrl))
+                )
+            )
+
+            // 1. Rogue mDNS advertisement with matching `sid = srv_dhcp_laptop` MUST be rejected 100% of the time
+            val manager = ServerLinkManager(vault = vault, isPhysicalDevice = true)
+            manager.lanDiscoveryOverride = {
+                listOf(
+                    DiscoveredLanHostRecord(
+                        serverId = "srv_dhcp_laptop",
+                        hostName = "Spoof\u202ELaptop",
+                        version = "0.6.0",
+                        host = "127.0.0.1",
+                        port = rogueServer.port,
+                        url = rogueUrl
+                    )
+                )
+            }
+            repeat(10) {
+                val spoofState = manager.raceSingleHost(vault.getHost("srv_dhcp_laptop")!!)
+                assertEquals("offline", spoofState.reachability)
+                assertNull(spoofState.activeUrl)
+            }
+            assertEquals(listOf(staleDeadUrl), vault.getHost("srv_dhcp_laptop")!!.candidateUrls.map { it.url })
+
+            // 2. Real laptop advertising new DHCP IP/port recovers automatically and updates vault candidateUrls!
+            manager.lanDiscoveryOverride = {
+                listOf(
+                    DiscoveredLanHostRecord(
+                        serverId = "srv_dhcp_laptop",
+                        hostName = "Studio Laptop",
+                        version = "0.6.0",
+                        host = "127.0.0.1",
+                        port = realNewIpServer.port,
+                        url = realNewUrl
+                    )
+                )
+            }
+            val recoveredState = manager.raceSingleHost(vault.getHost("srv_dhcp_laptop")!!)
+            assertEquals("connected", recoveredState.reachability)
+            assertEquals(realNewUrl, recoveredState.activeUrl)
+            assertEquals("lan", recoveredState.activeRouteKind)
+            assertEquals(realNewUrl, vault.getHost("srv_dhcp_laptop")!!.candidateUrls.first().url)
+
+            manager.shutdown()
+        } finally {
+            runCatching { rogueServer.shutdown() }
+            runCatching { realNewIpServer.shutdown() }
+            dir.deleteRecursively()
         }
     }
 }

@@ -8,13 +8,30 @@
  */
 import http from "node:http"
 import type net from "node:net"
+import {
+  startPsionicMdnsResponder,
+  type StartedPsionicMdnsResponder
+} from "./mdnsAdvertise.ts"
 import { DEFAULT_MAX_REQUEST_BODY_BYTES } from "./serverProcess.ts"
 import { resolveMaxRequestBodyBytes } from "./mobileAttachmentUpload.ts"
 import { getMobileCorsHeaders } from "./mobilePairingRoutes.ts"
 
+export interface PairedGatewayMdnsOptions {
+  readonly serverId: string
+  readonly hostName?: string | undefined
+  readonly version?: string | undefined
+  readonly hostLabel?: string | undefined
+  readonly bindPort?: number | undefined
+  readonly bindAddress?: string | undefined
+  readonly multicastIpv4?: string | undefined
+  readonly enableIpv6?: boolean | undefined
+  readonly ipv4Addresses?: ReadonlyArray<string> | undefined
+}
+
 export interface StartedPairedGateway {
   readonly host: string
   readonly port: number
+  readonly mdnsBoundPort?: number | undefined
   readonly close: () => Promise<void>
 }
 
@@ -23,6 +40,7 @@ export async function startPairedNetworkGateway(options: {
   readonly masterSecret: string
   readonly bindHost?: string | undefined
   readonly port?: number | undefined
+  readonly mdns?: false | PairedGatewayMdnsOptions | undefined
 }): Promise<StartedPairedGateway> {
   if (!options.masterSecret || options.masterSecret.trim().length === 0) {
     throw new Error("Refusing to start PairedNetworkGateway without a non-empty masterSecret")
@@ -167,10 +185,44 @@ export async function startPairedNetworkGateway(options: {
   })
 
   const addr = server.address() as net.AddressInfo
+  let mdnsHandle: StartedPsionicMdnsResponder | undefined
+  if (
+    options.mdns &&
+    (bindHost !== "127.0.0.1" || options.mdns.bindPort !== undefined)
+  ) {
+    try {
+      mdnsHandle = await startPsionicMdnsResponder({
+        serverId: options.mdns.serverId,
+        port: addr.port,
+        hostName: options.mdns.hostName,
+        version: options.mdns.version,
+        hostLabel: options.mdns.hostLabel,
+        bindPort: options.mdns.bindPort,
+        bindAddress: options.mdns.bindAddress,
+        multicastIpv4: options.mdns.multicastIpv4,
+        enableIpv6: options.mdns.enableIpv6,
+        ipv4Addresses: options.mdns.ipv4Addresses
+      })
+    } catch (err) {
+      if (options.mdns.bindPort !== undefined) {
+        await new Promise<void>((r) => server.close(() => r()))
+        throw err
+      }
+      // Best-effort if OS multicast port 5353 is restricted in container/CI
+      mdnsHandle = undefined
+    }
+  }
+
   return {
     host: bindHost,
     port: addr.port,
+    ...(mdnsHandle ? { mdnsBoundPort: mdnsHandle.boundPort } : {}),
     close: async () => {
+      if (mdnsHandle) {
+        const activeMdns = mdnsHandle
+        mdnsHandle = undefined
+        await activeMdns.close().catch(() => undefined)
+      }
       for (const s of activeSockets) {
         s.destroy()
       }

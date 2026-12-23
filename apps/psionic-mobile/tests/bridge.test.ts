@@ -17,8 +17,10 @@ import {
 
 describe("psionic-mobile Phase 1 bridge, outbox & batcher", () => {
   it("provides a deterministic init snapshot, exposes all bridge RPCs, and increments ping sequence", async () => {
-    expect(PSIONIC_MOBILE_RPC_METHODS.length).toBeGreaterThanOrEqual(23)
+    expect(PSIONIC_MOBILE_RPC_METHODS.length).toBeGreaterThanOrEqual(24)
     expect(PSIONIC_MOBILE_RPC_METHODS).toContain("boot.getInitSnapshot")
+    expect(PSIONIC_MOBILE_RPC_METHODS).toContain("hosts.discoverLan")
+    expect(PSIONIC_MOBILE_RPC_METHODS).toContain("media.pickAttachments")
     expect(PSIONIC_MOBILE_RPC_METHODS).toContain("search.fuzzyRank")
     expect(PSIONIC_MOBILE_RPC_METHODS).toContain("ota.getStatus")
     expect(PSIONIC_MOBILE_RPC_METHODS).toContain("ota.checkAndStage")

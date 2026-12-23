@@ -18,6 +18,7 @@ final class PsionicMobileCoreTests: XCTestCase {
         XCTAssertTrue(pmc_bridge_admit_rpc("hosts.remove"))
         XCTAssertTrue(pmc_bridge_admit_rpc("hosts.race"))
         XCTAssertTrue(pmc_bridge_admit_rpc("hosts.diagnose"))
+        XCTAssertTrue(pmc_bridge_admit_rpc("hosts.discoverLan"))
         XCTAssertTrue(pmc_bridge_admit_rpc("pair.scanQr"))
         XCTAssertTrue(pmc_bridge_admit_rpc("media.pickAttachments"))
         XCTAssertTrue(pmc_bridge_admit_rpc("search.fuzzyRank"))
@@ -312,5 +313,71 @@ final class PsionicMobileCoreTests: XCTestCase {
 
         let secondDrain = PendingShareQueueStore.drainPendingShares(overrideRoot: tmpRoot)
         XCTAssertTrue(secondDrain.isEmpty)
+    }
+
+    func testMdnsPacketParserRejectsGoodbyeAndSanitizesBidiHostLabel() {
+        // Minimal valid RFC 6762 mDNS response for _psionic._tcp.local -> srv1._psionic._tcp.local
+        var pkt = Data([
+            0x00, 0x00, 0x84, 0x00, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x01
+        ])
+        func appendName(_ fqdn: String) {
+            for label in fqdn.split(separator: ".") {
+                let utf = [UInt8](label.utf8)
+                pkt.append(UInt8(utf.count))
+                pkt.append(contentsOf: utf)
+            }
+            pkt.append(0)
+        }
+        func appendRRHeader(rtype: UInt16, rclass: UInt16, ttl: UInt32, rdlen: UInt16) {
+            pkt.append(UInt8(rtype >> 8)); pkt.append(UInt8(rtype & 0xFF))
+            pkt.append(UInt8(rclass >> 8)); pkt.append(UInt8(rclass & 0xFF))
+            pkt.append(UInt8((ttl >> 24) & 0xFF)); pkt.append(UInt8((ttl >> 16) & 0xFF))
+            pkt.append(UInt8((ttl >> 8) & 0xFF)); pkt.append(UInt8(ttl & 0xFF))
+            pkt.append(UInt8(rdlen >> 8)); pkt.append(UInt8(rdlen & 0xFF))
+        }
+
+        // 1. PTR: _psionic._tcp.local -> srv_1._psionic._tcp.local
+        appendName("_psionic._tcp.local")
+        var ptrRdata = Data()
+        for label in "srv_1._psionic._tcp.local".split(separator: ".") {
+            let utf = [UInt8](label.utf8)
+            ptrRdata.append(UInt8(utf.count)); ptrRdata.append(contentsOf: utf)
+        }
+        ptrRdata.append(0)
+        appendRRHeader(rtype: 12, rclass: 1, ttl: 120, rdlen: UInt16(ptrRdata.count))
+        pkt.append(ptrRdata)
+
+        // 2. SRV: srv_1._psionic._tcp.local -> port 49375, mac.local
+        appendName("srv_1._psionic._tcp.local")
+        var srvRdata = Data([0x00, 0x00, 0x00, 0x00, 0xC0, 0xDF])
+        for label in "mac.local".split(separator: ".") {
+            let utf = [UInt8](label.utf8)
+            srvRdata.append(UInt8(utf.count)); srvRdata.append(contentsOf: utf)
+        }
+        srvRdata.append(0)
+        appendRRHeader(rtype: 33, rclass: 0x8001, ttl: 120, rdlen: UInt16(srvRdata.count))
+        pkt.append(srvRdata)
+
+        // 3. TXT: sid=srv_1, v=0.6.0, name=Mac<RLO>Studio
+        appendName("srv_1._psionic._tcp.local")
+        var txtRdata = Data()
+        for entry in ["sid=srv_1", "v=0.6.0", "name=Mac\u{202E}Studio"] {
+            let utf = [UInt8](entry.utf8)
+            txtRdata.append(UInt8(utf.count)); txtRdata.append(contentsOf: utf)
+        }
+        appendRRHeader(rtype: 16, rclass: 0x8001, ttl: 120, rdlen: UInt16(txtRdata.count))
+        pkt.append(txtRdata)
+
+        // 4. Additional A: mac.local -> 192.168.1.88
+        appendName("mac.local")
+        appendRRHeader(rtype: 1, rclass: 0x8001, ttl: 120, rdlen: 4)
+        pkt.append(contentsOf: [192, 168, 1, 88])
+
+        let parsed = ServerLinkManager.parsePsionicMdnsPacket(pkt, senderAddress: "192.168.1.88")
+        XCTAssertNotNil(parsed)
+        XCTAssertEqual(parsed?.goodbye, false)
+        XCTAssertEqual(parsed?.record.serverId, "srv_1")
+        XCTAssertEqual(parsed?.record.hostName, "MacStudio")
+        XCTAssertEqual(parsed?.record.url, "http://192.168.1.88:49375")
     }
 }

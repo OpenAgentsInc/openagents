@@ -169,10 +169,31 @@ struct RuntimeHostState {
     var lastError: String?
 }
 
+struct DiscoveredLanHostRecord: Equatable, Sendable {
+    let serverId: String
+    let hostName: String
+    let version: String
+    let host: String
+    let port: Int
+    let url: String
+
+    func toDictionary() -> [String: Any] {
+        [
+            "serverId": serverId,
+            "hostName": hostName,
+            "version": version,
+            "host": host,
+            "port": port,
+            "url": url
+        ]
+    }
+}
+
 /// Native `ServerLink` multi-address racer (`3.5 s`), `utun*`-aware rotating `URLSession`
 /// pool (`finishTasksAndInvalidate`), SSE multiplexer, and 2-stage `ConnectionDoctor`.
 @MainActor
 final class ServerLinkManager {
+    private let vault: KeychainHostVault
     private let monitor = NWPathMonitor()
     private let monitorQueue = DispatchQueue(label: "com.openagents.psioniccode.netmonitor")
     private var urlSession: URLSession
@@ -185,12 +206,20 @@ final class ServerLinkManager {
 
     var onSseFrame: (([String: Any]) -> Void)?
     var onNetworkChange: (([String: Any]) -> Void)?
+    var lanDiscoveryOverride: (@Sendable (Int) async -> [DiscoveredLanHostRecord])?
 
-    init() {
-        self.urlSession = Self.makeRotatingSession(delegate: noRedirectDelegate)
+    init(
+        vault: KeychainHostVault = .shared,
+        customUrlSession: URLSession? = nil,
+        startMonitoring: Bool = true
+    ) {
+        self.vault = vault
+        self.urlSession = customUrlSession ?? Self.makeRotatingSession(delegate: noRedirectDelegate)
         self.lastUtunSignature = Self.scanUtunInterfacesSignature()
         self.vpnActive = !self.lastUtunSignature.isEmpty
-        startPathMonitoring()
+        if startMonitoring {
+            startPathMonitoring()
+        }
     }
 
     private static func makeRotatingSession(delegate: URLSessionTaskDelegate) -> URLSession {
@@ -270,7 +299,7 @@ final class ServerLinkManager {
         return names.sorted().joined(separator: ",")
     }
 
-    static func sanitizeHostLabel(_ raw: String) -> String {
+    nonisolated static func sanitizeHostLabel(_ raw: String) -> String {
         let strippedScalars = raw.unicodeScalars.filter { s in
             let v = s.value
             if v < 32 || (v >= 0x7F && v <= 0x9F) { return false }
@@ -418,7 +447,7 @@ final class ServerLinkManager {
     }
 
     func listHostSummaries() -> [[String: Any]] {
-        let stored = KeychainHostVault.shared.loadHosts()
+        let stored = vault.loadHosts()
         return stored.map { serializeSummary($0) }
     }
 
@@ -737,13 +766,13 @@ final class ServerLinkManager {
             lastSeenAt: ISO8601DateFormatter().string(from: Date()),
             pinnedHostKey: resolvedPinnedKey
         )
-        KeychainHostVault.shared.upsertHost(record)
+        vault.upsertHost(record)
         _ = await raceSingleHost(record)
-        return serializeSummary(KeychainHostVault.shared.getHost(id: serverId) ?? record)
+        return serializeSummary(vault.getHost(id: serverId) ?? record)
     }
 
     func removeHost(hostId: String) {
-        KeychainHostVault.shared.removeHost(id: hostId)
+        vault.removeHost(id: hostId)
         runtimeStates.removeValue(forKey: hostId)
         for (sid, entry) in activeStreams where entry.delegate.hostId == hostId {
             entry.delegate.cancelWatchdog()
@@ -754,7 +783,7 @@ final class ServerLinkManager {
     }
 
     func raceHosts(targetHostId: String?) async -> [[String: Any]] {
-        let all = KeychainHostVault.shared.loadHosts()
+        let all = vault.loadHosts()
         let targets = targetHostId.map { id in all.filter { $0.hostId == id } } ?? all
         await withTaskGroup(of: Void.self) { group in
             for host in targets {
@@ -780,86 +809,90 @@ final class ServerLinkManager {
             let errorMessage: String?
         }
 
-        let probes = await withTaskGroup(of: ProbeResult.self, returning: [ProbeResult].self) { group in
+        @Sendable func probeCandidate(_ cand: CandidateUrlRecord) async -> ProbeResult {
+            guard let healthUrl = URL(string: "\(cand.url)/api/health") else {
+                return ProbeResult(
+                    url: cand.url,
+                    kind: cand.kind,
+                    authed: false,
+                    serverMatches: false,
+                    rttMs: 9999,
+                    statusCode: 0,
+                    errorMessage: "Malformed URL"
+                )
+            }
+            let challenge = Self.mintChallengeNonce()
+            var req = URLRequest(url: healthUrl)
+            req.httpMethod = "GET"
+            req.timeoutInterval = 3.5
+            req.setValue("Bearer \(host.sessionToken)", forHTTPHeaderField: "Authorization")
+            req.setValue("application/json", forHTTPHeaderField: "Accept")
+            req.setValue(challenge, forHTTPHeaderField: "X-Psionic-Challenge")
+            let t0 = CFAbsoluteTimeGetCurrent()
+            do {
+                let (data, resp) = try await session.data(for: req)
+                let rtt = max(0, Int(((CFAbsoluteTimeGetCurrent() - t0) * 1000.0).rounded()))
+                guard let http = resp as? HTTPURLResponse else {
+                    return ProbeResult(
+                        url: cand.url,
+                        kind: cand.kind,
+                        authed: false,
+                        serverMatches: false,
+                        rttMs: rtt,
+                        statusCode: 0,
+                        errorMessage: "Non-HTTP response"
+                    )
+                }
+                if http.statusCode == 200,
+                   let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                   let remoteId = json["id"] as? String
+                {
+                    let proofHeader = http.value(forHTTPHeaderField: "X-Psionic-Host-Proof")
+                    let proofOk = Self.verifyHostProofHeader(
+                        routeKind: cand.kind,
+                        pinnedHostKey: host.pinnedHostKey,
+                        expectedServerId: host.hostId,
+                        actualServerId: remoteId,
+                        expectedChallenge: challenge,
+                        hostProofHeader: proofHeader
+                    )
+                    return ProbeResult(
+                        url: cand.url,
+                        kind: cand.kind,
+                        authed: !remoteId.isEmpty && proofOk,
+                        serverMatches: remoteId == host.hostId,
+                        rttMs: rtt,
+                        statusCode: 200,
+                        errorMessage: proofOk ? nil : "Host identity proof failed"
+                    )
+                }
+                return ProbeResult(
+                    url: cand.url,
+                    kind: cand.kind,
+                    authed: false,
+                    serverMatches: false,
+                    rttMs: rtt,
+                    statusCode: http.statusCode,
+                    errorMessage: "HTTP \(http.statusCode)"
+                )
+            } catch {
+                let rtt = max(0, Int(((CFAbsoluteTimeGetCurrent() - t0) * 1000.0).rounded()))
+                return ProbeResult(
+                    url: cand.url,
+                    kind: cand.kind,
+                    authed: false,
+                    serverMatches: false,
+                    rttMs: rtt,
+                    statusCode: 0,
+                    errorMessage: error.localizedDescription
+                )
+            }
+        }
+
+        var probes = await withTaskGroup(of: ProbeResult.self, returning: [ProbeResult].self) { group in
             for cand in host.candidateUrls {
                 group.addTask {
-                    guard let healthUrl = URL(string: "\(cand.url)/api/health") else {
-                        return ProbeResult(
-                            url: cand.url,
-                            kind: cand.kind,
-                            authed: false,
-                            serverMatches: false,
-                            rttMs: 9999,
-                            statusCode: 0,
-                            errorMessage: "Malformed URL"
-                        )
-                    }
-                    let challenge = Self.mintChallengeNonce()
-                    var req = URLRequest(url: healthUrl)
-                    req.httpMethod = "GET"
-                    req.timeoutInterval = 3.5
-                    req.setValue("Bearer \(host.sessionToken)", forHTTPHeaderField: "Authorization")
-                    req.setValue("application/json", forHTTPHeaderField: "Accept")
-                    req.setValue(challenge, forHTTPHeaderField: "X-Psionic-Challenge")
-                    let t0 = CFAbsoluteTimeGetCurrent()
-                    do {
-                        let (data, resp) = try await session.data(for: req)
-                        let rtt = max(0, Int(((CFAbsoluteTimeGetCurrent() - t0) * 1000.0).rounded()))
-                        guard let http = resp as? HTTPURLResponse else {
-                            return ProbeResult(
-                                url: cand.url,
-                                kind: cand.kind,
-                                authed: false,
-                                serverMatches: false,
-                                rttMs: rtt,
-                                statusCode: 0,
-                                errorMessage: "Non-HTTP response"
-                            )
-                        }
-                        if http.statusCode == 200,
-                           let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-                           let remoteId = json["id"] as? String
-                        {
-                            let proofHeader = http.value(forHTTPHeaderField: "X-Psionic-Host-Proof")
-                            let proofOk = Self.verifyHostProofHeader(
-                                routeKind: cand.kind,
-                                pinnedHostKey: host.pinnedHostKey,
-                                expectedServerId: host.hostId,
-                                actualServerId: remoteId,
-                                expectedChallenge: challenge,
-                                hostProofHeader: proofHeader
-                            )
-                            return ProbeResult(
-                                url: cand.url,
-                                kind: cand.kind,
-                                authed: !remoteId.isEmpty && proofOk,
-                                serverMatches: remoteId == host.hostId,
-                                rttMs: rtt,
-                                statusCode: 200,
-                                errorMessage: proofOk ? nil : "Host identity proof failed"
-                            )
-                        }
-                        return ProbeResult(
-                            url: cand.url,
-                            kind: cand.kind,
-                            authed: false,
-                            serverMatches: false,
-                            rttMs: rtt,
-                            statusCode: http.statusCode,
-                            errorMessage: "HTTP \(http.statusCode)"
-                        )
-                    } catch {
-                        let rtt = max(0, Int(((CFAbsoluteTimeGetCurrent() - t0) * 1000.0).rounded()))
-                        return ProbeResult(
-                            url: cand.url,
-                            kind: cand.kind,
-                            authed: false,
-                            serverMatches: false,
-                            rttMs: rtt,
-                            statusCode: 0,
-                            errorMessage: error.localizedDescription
-                        )
-                    }
+                    await probeCandidate(cand)
                 }
             }
             var collected: [ProbeResult] = []
@@ -883,10 +916,51 @@ final class ServerLinkManager {
             }
         }
 
+        var recoveredMdnsUrl: String?
+        let initialAuthExpired = probes.contains(where: { $0.statusCode == 401 || $0.statusCode == 403 })
+        if winner == nil && !initialAuthExpired {
+            // DHCP IP/port-change recovery (#15048): query `_psionic._tcp` for TXT `sid == host.hostId`,
+            // admit via `pmc_bridge_admit_candidate_url`, and enforce authenticated `/api/health`
+            // + `pmc_bridge_should_replace_winner` (`cand_authed && cand_server_match`).
+            let discovered = await discoverLanHosts(timeoutMs: 900)
+            let matching = discovered.filter { item in
+                item.serverId == host.hostId
+                    && item.url.withCString { pmc_bridge_admit_candidate_url($0) }
+                    && !host.candidateUrls.contains(where: { $0.url == item.url })
+            }
+            for item in matching {
+                let mdnsProbe = await probeCandidate(CandidateUrlRecord(kind: "lan", url: item.url))
+                probes.append(mdnsProbe)
+                let shouldReplace = pmc_bridge_should_replace_winner(
+                    winner != nil,
+                    Int64(winner?.rttMs ?? 0),
+                    mdnsProbe.authed,
+                    mdnsProbe.serverMatches,
+                    Int64(mdnsProbe.rttMs)
+                )
+                if shouldReplace {
+                    winner = mdnsProbe
+                    recoveredMdnsUrl = item.url
+                }
+            }
+        }
+
         if let win = winner {
             var updated = host
+            if let freshLan = recoveredMdnsUrl {
+                var nextCands = [CandidateUrlRecord(kind: "lan", url: freshLan)]
+                for existing in updated.candidateUrls where existing.url != freshLan {
+                    if nextCands.count < 8 {
+                        nextCands.append(existing)
+                    }
+                }
+                updated.candidateUrls = nextCands
+                if let u = URL(string: freshLan) {
+                    updated.authority = u.port.map { "\(u.host ?? ""):\($0)" } ?? (u.host ?? freshLan)
+                }
+            }
             updated.lastSeenAt = ISO8601DateFormatter().string(from: Date())
-            KeychainHostVault.shared.upsertHost(updated)
+            vault.upsertHost(updated)
             let state = RuntimeHostState(
                 activeUrl: win.url,
                 activeRouteKind: win.kind,
@@ -898,12 +972,11 @@ final class ServerLinkManager {
             return state
         }
 
-        let sawAuthExpired = probes.contains(where: { $0.statusCode == 401 || $0.statusCode == 403 })
         let state = RuntimeHostState(
             activeUrl: nil,
             activeRouteKind: nil,
             rttMs: nil,
-            reachability: sawAuthExpired ? "auth_expired" : "offline",
+            reachability: initialAuthExpired ? "auth_expired" : "offline",
             lastError: probes.first?.errorMessage
         )
         runtimeStates[host.hostId] = state
@@ -925,7 +998,7 @@ final class ServerLinkManager {
                     NSLocalizedDescriptionKey: "Cloud transport only permits /api/* paths."
                 ])
             }
-            let cloudVault = KeychainHostVault.shared.loadCloudVault()
+            let cloudVault = vault.loadCloudVault()
             let rawOrigin = cloudVault?.origin.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             let baseOrigin = (rawOrigin.isEmpty ? "https://openagents.com" : rawOrigin)
                 .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
@@ -971,7 +1044,7 @@ final class ServerLinkManager {
             return (status, String(data: data, encoding: .utf8) ?? "")
         }
 
-        guard let host = KeychainHostVault.shared.getHost(id: hostId) else {
+        guard let host = vault.getHost(id: hostId) else {
             throw NSError(domain: "PsionicTransport", code: 404, userInfo: [
                 NSLocalizedDescriptionKey: "Unknown paired computer '\(hostId)'."
             ])
@@ -1301,5 +1374,499 @@ final class ServerLinkManager {
             "networkType": networkType,
             "probes": probeRows
         ]
+    }
+
+    // MARK: - `_psionic._tcp` mDNS/Bonjour Discovery & DHCP Recovery (#15048)
+
+    func discoverLanHosts(timeoutMs: Int = 1500) async -> [DiscoveredLanHostRecord] {
+        let clampedMs = max(120, min(8_000, timeoutMs))
+        if let overrideFn = lanDiscoveryOverride {
+            let raw = await overrideFn(clampedMs)
+            return Self.normalizeDiscoveredLanHosts(raw)
+        }
+
+        #if targetEnvironment(simulator)
+        if let simPortsRaw = ProcessInfo.processInfo.environment["PSIONIC_SIM_MDNS_PORTS"],
+           !simPortsRaw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        {
+            let raw = await Task.detached(priority: .utility) {
+                Self.queryMdnsUdpServices(timeoutMs: clampedMs)
+            }.value
+            return Self.normalizeDiscoveredLanHosts(raw)
+        }
+        #endif
+
+        let combined = await withTaskGroup(
+            of: [DiscoveredLanHostRecord].self,
+            returning: [DiscoveredLanHostRecord].self
+        ) { group in
+            group.addTask {
+                await Self.browseBonjourServices(timeoutMs: clampedMs)
+            }
+            group.addTask {
+                await Task.detached(priority: .utility) {
+                    Self.queryMdnsUdpServices(timeoutMs: clampedMs)
+                }.value
+            }
+            var merged: [DiscoveredLanHostRecord] = []
+            for await batch in group {
+                merged.append(contentsOf: batch)
+            }
+            return merged
+        }
+        return Self.normalizeDiscoveredLanHosts(combined)
+    }
+
+    nonisolated static func normalizeDiscoveredLanHosts(
+        _ items: [DiscoveredLanHostRecord]
+    ) -> [DiscoveredLanHostRecord] {
+        var seen = Set<String>()
+        var out: [DiscoveredLanHostRecord] = []
+        for item in items {
+            let sid = item.serverId.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !sid.isEmpty, item.port > 0, item.port <= 65_535, !seen.contains(sid) else {
+                continue
+            }
+            let cleanUrl = item.url.trimmingCharacters(in: .whitespacesAndNewlines)
+                .replacingOccurrences(of: "/+$", with: "", options: .regularExpression)
+            guard cleanUrl.withCString({ pmc_bridge_admit_candidate_url($0) }) else {
+                continue
+            }
+            let cleanName = sanitizeHostLabel(item.hostName)
+            let cleanVer = item.version.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? "0.6.0"
+                : String(item.version.prefix(32))
+            seen.insert(sid)
+            out.append(
+                DiscoveredLanHostRecord(
+                    serverId: sid,
+                    hostName: cleanName,
+                    version: cleanVer,
+                    host: item.host,
+                    port: item.port,
+                    url: cleanUrl
+                )
+            )
+        }
+        return out
+    }
+
+    private nonisolated static func browseBonjourServices(
+        timeoutMs: Int
+    ) async -> [DiscoveredLanHostRecord] {
+        final class BrowseState: @unchecked Sendable {
+            let lock = NSLock()
+            var endpoints: [(name: String, type: String, domain: String, txt: [String: String])] = []
+            var resumed = false
+        }
+
+        let state = BrowseState()
+        let queue = DispatchQueue(label: "com.openagents.psioniccode.nwbrowser")
+        let browser = NWBrowser(
+            for: .bonjourWithTXTRecord(type: "_psionic._tcp", domain: nil),
+            using: .tcp
+        )
+
+        let discoveredEndpoints: [(name: String, type: String, domain: String, txt: [String: String])] =
+            await withCheckedContinuation { cont in
+                browser.browseResultsChangedHandler = { results, _ in
+                    state.lock.lock()
+                    defer { state.lock.unlock() }
+                    var list: [(String, String, String, [String: String])] = []
+                    for r in results {
+                        guard case let .service(name, type, domain, _) = r.endpoint else { continue }
+                        var txtDict: [String: String] = [:]
+                        if case let .bonjour(txtRecord) = r.metadata {
+                            txtDict = txtRecord.dictionary
+                        }
+                        list.append((name, type, domain, txtDict))
+                    }
+                    state.endpoints = list
+                }
+                browser.stateUpdateHandler = { newState in
+                    if case .failed = newState {
+                        state.lock.lock()
+                        let shouldResume = !state.resumed
+                        state.resumed = true
+                        let snapshot = state.endpoints
+                        state.lock.unlock()
+                        if shouldResume {
+                            browser.cancel()
+                            cont.resume(returning: snapshot)
+                        }
+                    }
+                }
+                browser.start(queue: queue)
+                queue.asyncAfter(deadline: .now() + .milliseconds(max(100, timeoutMs - 250))) {
+                    state.lock.lock()
+                    let shouldResume = !state.resumed
+                    state.resumed = true
+                    let snapshot = state.endpoints
+                    state.lock.unlock()
+                    if shouldResume {
+                        browser.cancel()
+                        cont.resume(returning: snapshot)
+                    }
+                }
+            }
+
+        var resolvedRecords: [DiscoveredLanHostRecord] = []
+        for ep in discoveredEndpoints {
+            let sid = (ep.txt["sid"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !sid.isEmpty else { continue }
+            if let hostPort = await resolveBonjourEndpoint(
+                name: ep.name,
+                type: ep.type,
+                domain: ep.domain,
+                timeoutMs: 350
+            ) {
+                let url = "http://\(hostPort.host):\(hostPort.port)"
+                resolvedRecords.append(
+                    DiscoveredLanHostRecord(
+                        serverId: sid,
+                        hostName: ep.txt["name"] ?? ep.name,
+                        version: ep.txt["v"] ?? "0.6.0",
+                        host: hostPort.host,
+                        port: hostPort.port,
+                        url: url
+                    )
+                )
+            }
+        }
+        return resolvedRecords
+    }
+
+    private nonisolated static func resolveBonjourEndpoint(
+        name: String,
+        type: String,
+        domain: String,
+        timeoutMs: Int
+    ) async -> (host: String, port: Int)? {
+        final class ResolveState: @unchecked Sendable {
+            let lock = NSLock()
+            var finished = false
+        }
+        let state = ResolveState()
+        let queue = DispatchQueue(label: "com.openagents.psioniccode.nwresolve")
+        let conn = NWConnection(
+            to: .service(name: name, type: type, domain: domain, interface: nil),
+            using: .tcp
+        )
+        return await withCheckedContinuation { cont in
+            conn.stateUpdateHandler = { newState in
+                switch newState {
+                case .ready:
+                    var resolved: (String, Int)?
+                    if let inner = conn.currentPath?.remoteEndpoint,
+                       case let .hostPort(host, port) = inner
+                    {
+                        var hostStr = "\(host)"
+                        if let pctIdx = hostStr.firstIndex(of: "%") {
+                            hostStr = String(hostStr[..<pctIdx])
+                        }
+                        if hostStr.contains(":") && !hostStr.hasPrefix("[") {
+                            hostStr = "[\(hostStr)]"
+                        }
+                        resolved = (hostStr, Int(port.rawValue))
+                    }
+                    state.lock.lock()
+                    let first = !state.finished
+                    state.finished = true
+                    state.lock.unlock()
+                    if first {
+                        conn.cancel()
+                        cont.resume(returning: resolved)
+                    }
+                case .failed, .cancelled:
+                    state.lock.lock()
+                    let first = !state.finished
+                    state.finished = true
+                    state.lock.unlock()
+                    if first {
+                        conn.cancel()
+                        cont.resume(returning: nil)
+                    }
+                default:
+                    break
+                }
+            }
+            conn.start(queue: queue)
+            queue.asyncAfter(deadline: .now() + .milliseconds(max(100, timeoutMs))) {
+                state.lock.lock()
+                let first = !state.finished
+                state.finished = true
+                state.lock.unlock()
+                if first {
+                    conn.cancel()
+                    cont.resume(returning: nil)
+                }
+            }
+        }
+    }
+
+    /// Sends an RFC 6762 PTR query for `_psionic._tcp.local.` with `QU` set and parses
+    /// bounds-checked DNS wire replies (`PTR` + `SRV` + `TXT` + `A`).
+    nonisolated static func queryMdnsUdpServices(
+        timeoutMs: Int,
+        explicitTargetPort: UInt16 = 5353
+    ) -> [DiscoveredLanHostRecord] {
+        let fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)
+        guard fd >= 0 else { return [] }
+        defer { close(fd) }
+
+        var reuse: Int32 = 1
+        _ = setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &reuse, socklen_t(MemoryLayout<Int32>.size))
+
+        var bindAddr = sockaddr_in()
+        bindAddr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        bindAddr.sin_family = sa_family_t(AF_INET)
+        bindAddr.sin_port = 0
+        bindAddr.sin_addr.s_addr = INADDR_ANY
+        let bindRes = withUnsafePointer(to: &bindAddr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        guard bindRes == 0 else { return [] }
+
+        let queryBytes: [UInt8] = [
+            0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x08, 0x5F, 0x70, 0x73, 0x69, 0x6F, 0x6E, 0x69, 0x63, // _psionic
+            0x04, 0x5F, 0x74, 0x63, 0x70,                         // _tcp
+            0x05, 0x6C, 0x6F, 0x63, 0x61, 0x6C,                   // local
+            0x00,
+            0x00, 0x0C, // QTYPE = PTR (12)
+            0x80, 0x01  // QCLASS = IN | QU
+        ]
+
+        var destPairs: [(String, UInt16)] = [("224.0.0.251", explicitTargetPort)]
+        #if targetEnvironment(simulator)
+        if let simPortsRaw = ProcessInfo.processInfo.environment["PSIONIC_SIM_MDNS_PORTS"],
+           !simPortsRaw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        {
+            let parsedPorts = simPortsRaw
+                .split(separator: ",")
+                .compactMap { UInt16($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+                .filter { $0 > 0 }
+            if !parsedPorts.isEmpty {
+                destPairs = parsedPorts.map { ("127.0.0.1", $0) }
+            }
+        } else {
+            destPairs.append(("127.0.0.1", explicitTargetPort))
+        }
+        #endif
+
+        for (ipStr, dstPort) in destPairs {
+            var dest = sockaddr_in()
+            dest.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+            dest.sin_family = sa_family_t(AF_INET)
+            dest.sin_port = dstPort.bigEndian
+            guard inet_pton(AF_INET, ipStr, &dest.sin_addr) == 1 else { continue }
+            queryBytes.withUnsafeBytes { rawBuf in
+                guard let base = rawBuf.baseAddress else { return }
+                _ = withUnsafePointer(to: &dest) {
+                    $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                        sendto(fd, base, queryBytes.count, 0, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+                    }
+                }
+            }
+        }
+
+        let deadline = CFAbsoluteTimeGetCurrent() + Double(max(80, timeoutMs)) / 1000.0
+        var byServerId: [String: DiscoveredLanHostRecord] = [:]
+        var recvBuf = [UInt8](repeating: 0, count: 2048)
+
+        while true {
+            let remainingSec = deadline - CFAbsoluteTimeGetCurrent()
+            if remainingSec <= 0 { break }
+            var tv = timeval(
+                tv_sec: Int(remainingSec),
+                tv_usec: __darwin_suseconds_t((remainingSec - floor(remainingSec)) * 1_000_000)
+            )
+            _ = setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+
+            var srcAddr = sockaddr_in()
+            var srcLen = socklen_t(MemoryLayout<sockaddr_in>.size)
+            let n = recvBuf.withUnsafeMutableBytes { rawBuf -> Int in
+                guard let base = rawBuf.baseAddress else { return -1 }
+                return withUnsafeMutablePointer(to: &srcAddr) {
+                    $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                        recvfrom(fd, base, rawBuf.count, 0, $0, &srcLen)
+                    }
+                }
+            }
+            if n <= 0 { break }
+
+            var ipCString = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+            var addrCopy = srcAddr.sin_addr
+            let senderIp: String? = inet_ntop(AF_INET, &addrCopy, &ipCString, socklen_t(INET_ADDRSTRLEN)) != nil
+                ? String(cString: ipCString)
+                : nil
+
+            if let parsed = parsePsionicMdnsPacket(Data(recvBuf.prefix(n)), senderAddress: senderIp) {
+                if parsed.goodbye {
+                    byServerId.removeValue(forKey: parsed.record.serverId)
+                } else {
+                    byServerId[parsed.record.serverId] = parsed.record
+                }
+            }
+        }
+        return Array(byServerId.values)
+    }
+
+    nonisolated static func parsePsionicMdnsPacket(
+        _ data: Data,
+        senderAddress: String?
+    ) -> (goodbye: Bool, record: DiscoveredLanHostRecord)? {
+        let bytes = [UInt8](data)
+        guard bytes.count >= 12 else { return nil }
+        let flags = (UInt16(bytes[2]) << 8) | UInt16(bytes[3])
+        guard (flags & 0x8000) != 0 else { return nil }
+        let qdCount = Int((UInt16(bytes[4]) << 8) | UInt16(bytes[5]))
+        let anCount = Int((UInt16(bytes[6]) << 8) | UInt16(bytes[7]))
+        let nsCount = Int((UInt16(bytes[8]) << 8) | UInt16(bytes[9]))
+        let arCount = Int((UInt16(bytes[10]) << 8) | UInt16(bytes[11]))
+        guard qdCount <= 64, anCount <= 128, nsCount <= 64, arCount <= 128 else { return nil }
+
+        func readName(at start: Int) -> (String, Int)? {
+            guard start >= 0, start < bytes.count else { return nil }
+            var labels: [String] = []
+            var idx = start
+            var nextAfterPtr = -1
+            var hops = 0
+            var totalLen = 0
+            while idx < bytes.count {
+                let b = bytes[idx]
+                if b == 0 {
+                    return (labels.joined(separator: "."), nextAfterPtr >= 0 ? nextAfterPtr : idx + 1)
+                }
+                if (b & 0xC0) == 0xC0 {
+                    guard idx + 1 < bytes.count, hops < 16 else { return nil }
+                    hops += 1
+                    let ptr = (Int(b & 0x3F) << 8) | Int(bytes[idx + 1])
+                    guard ptr < bytes.count, ptr != idx else { return nil }
+                    if nextAfterPtr < 0 { nextAfterPtr = idx + 2 }
+                    idx = ptr
+                    continue
+                }
+                guard (b & 0xC0) == 0 else { return nil }
+                let len = Int(b)
+                guard idx + 1 + len <= bytes.count else { return nil }
+                guard let label = String(bytes: bytes[(idx + 1)..<(idx + 1 + len)], encoding: .utf8) else {
+                    return nil
+                }
+                totalLen += label.count + 1
+                guard totalLen <= 255 else { return nil }
+                labels.append(label)
+                idx += 1 + len
+            }
+            return nil
+        }
+
+        var offset = 12
+        for _ in 0..<qdCount {
+            guard let (_, next) = readName(at: offset), next + 4 <= bytes.count else { return nil }
+            offset = next + 4
+        }
+
+        struct RawRR {
+            let name: String
+            let rtype: UInt16
+            let ttl: UInt32
+            let rdataOffset: Int
+            let rdataLen: Int
+        }
+        var records: [RawRR] = []
+        let totalRR = anCount + nsCount + arCount
+        for _ in 0..<totalRR {
+            guard let (name, next) = readName(at: offset), next + 10 <= bytes.count else { return nil }
+            let rtype = (UInt16(bytes[next]) << 8) | UInt16(bytes[next + 1])
+            let ttl = (UInt32(bytes[next + 4]) << 24)
+                | (UInt32(bytes[next + 5]) << 16)
+                | (UInt32(bytes[next + 6]) << 8)
+                | UInt32(bytes[next + 7])
+            let rdlen = Int((UInt16(bytes[next + 8]) << 8) | UInt16(bytes[next + 9]))
+            let rdataStart = next + 10
+            guard rdataStart + rdlen <= bytes.count else { return nil }
+            records.append(
+                RawRR(
+                    name: name.lowercased(),
+                    rtype: rtype,
+                    ttl: ttl,
+                    rdataOffset: rdataStart,
+                    rdataLen: rdlen
+                )
+            )
+            offset = rdataStart + rdlen
+        }
+
+        guard let ptr = records.first(where: { $0.rtype == 12 && $0.name == "_psionic._tcp.local" }),
+              let (ptrTargetRaw, _) = readName(at: ptr.rdataOffset)
+        else {
+            return nil
+        }
+        let ptrTarget = ptrTargetRaw.lowercased()
+        guard let srv = records.first(where: { $0.rtype == 33 && $0.name == ptrTarget }),
+              srv.rdataLen >= 7,
+              let txt = records.first(where: { $0.rtype == 16 && $0.name == ptrTarget })
+        else {
+            return nil
+        }
+
+        let port = Int((UInt16(bytes[srv.rdataOffset + 4]) << 8) | UInt16(bytes[srv.rdataOffset + 5]))
+        let srvTarget = readName(at: srv.rdataOffset + 6)?.0.lowercased() ?? ""
+
+        var txtMap: [String: String] = [:]
+        var tIdx = txt.rdataOffset
+        let tEnd = txt.rdataOffset + txt.rdataLen
+        while tIdx < tEnd {
+            let slen = Int(bytes[tIdx])
+            tIdx += 1
+            if slen == 0 { continue }
+            if tIdx + slen > tEnd { break }
+            if let kv = String(bytes: bytes[tIdx..<(tIdx + slen)], encoding: .utf8),
+               let eq = kv.firstIndex(of: "=")
+            {
+                let k = String(kv[..<eq])
+                let v = String(kv[kv.index(after: eq)...])
+                if !k.isEmpty { txtMap[k] = v }
+            }
+            tIdx += slen
+        }
+
+        let sid = (txtMap["sid"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !sid.isEmpty, port > 0, port <= 65_535 else { return nil }
+
+        var resolvedIpv4: String?
+        if let aRec = records.first(where: { $0.rtype == 1 && $0.name == srvTarget && $0.rdataLen == 4 }) {
+            let o = aRec.rdataOffset
+            resolvedIpv4 = "\(bytes[o]).\(bytes[o + 1]).\(bytes[o + 2]).\(bytes[o + 3])"
+        }
+
+        let effectiveHost: String
+        #if targetEnvironment(simulator)
+        if senderAddress == "127.0.0.1" {
+            effectiveHost = "127.0.0.1"
+        } else {
+            effectiveHost = resolvedIpv4 ?? senderAddress ?? srvTarget
+        }
+        #else
+        effectiveHost = resolvedIpv4 ?? senderAddress ?? srvTarget
+        #endif
+        guard !effectiveHost.isEmpty else { return nil }
+
+        let goodbye = ptr.ttl == 0 || srv.ttl == 0 || txt.ttl == 0
+        let url = "http://\(effectiveHost):\(port)"
+        return (
+            goodbye: goodbye,
+            record: DiscoveredLanHostRecord(
+                serverId: sid,
+                hostName: sanitizeHostLabel(txtMap["name"] ?? sid),
+                version: txtMap["v"] ?? "0.6.0",
+                host: effectiveHost,
+                port: port,
+                url: url
+            )
+        )
     }
 }
