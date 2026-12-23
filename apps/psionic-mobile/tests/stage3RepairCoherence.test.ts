@@ -911,11 +911,11 @@ describe("Stage-3 cross-feature coherence, deep-link routing, single primary but
           expect(mockTextarea.value).toBe("@apps/psionic-mobile/src/App.ts ")
           yield* play.expect(Locator.testId("composer-autocomplete")).toBeAbsent()
 
-          // 3. Tapping composer-shell-model visibly opens Thread Controls config drawer + ModelPicker
+          // 3. Tapping composer-shell-model visibly opens the unified OnePicker sheet
           yield* play.click(Locator.testId("composer-shell-model"))
-          yield* play.expect(Locator.testId("thread-controls-drawer")).toExist()
+          yield* play.expect(Locator.testId("one-picker-sheet")).toExist()
           yield* play.click(Locator.testId("oa-drawer-close-btn"))
-          yield* play.expect(Locator.testId("thread-controls-drawer")).toBeAbsent()
+          yield* play.expect(Locator.testId("one-picker-sheet")).toBeAbsent()
 
           // 4. Tapping composer-shell-mode cycles Ask -> Auto -> Plan and dispatches POST /api/session/:id/config
           yield* play.click(Locator.testId("composer-shell-mode"))

@@ -213,6 +213,9 @@ export interface MobileVoiceDuplexState {
   readonly lastBargeInLatencyMs?: number | undefined
   readonly endpoint?: string | undefined
   readonly lastError?: string | undefined
+  readonly startedAtMs?: number | undefined
+  readonly lastTranscript?: string | undefined
+  readonly transcriptInterim?: boolean | undefined
 }
 
 export class MobileVoiceDuplexController {
@@ -289,7 +292,10 @@ export class MobileVoiceDuplexController {
       aecEnabled: res.aecEnabled !== false,
       level: 0,
       bargeInCount: this.state.bargeInCount,
-      endpoint: admitted.normalizedUrl
+      endpoint: admitted.normalizedUrl,
+      startedAtMs: Date.now(),
+      lastTranscript: undefined,
+      transcriptInterim: false
     }
     return this.state
   }
@@ -304,7 +310,20 @@ export class MobileVoiceDuplexController {
       orbState: "idle",
       active: false,
       muted: false,
-      level: 0
+      level: 0,
+      startedAtMs: undefined,
+      transcriptInterim: false
+    }
+    return this.state
+  }
+
+  recordTranscript(text: string, interim: boolean = false): MobileVoiceDuplexState {
+    const clean = text.trim()
+    if (!clean) return this.state
+    this.state = {
+      ...this.state,
+      lastTranscript: clean,
+      transcriptInterim: interim
     }
     return this.state
   }
@@ -844,33 +863,117 @@ function summarizeClientMcpTarget(item: PendingClientMcpConsentItem): string {
 export interface VoiceSheetViewProps<Msg> {
   readonly open: boolean
   readonly voice: MobileVoiceDuplexState
+  readonly activeTitle?: string | undefined
+  readonly elapsedLabel?: string | undefined
+  readonly clientMcpPrompt?: PendingClientMcpConsentItem | undefined
+  readonly clientMcpBusy?: boolean | undefined
   readonly onClose: Msg
   readonly onToggleVoice: Msg
   readonly onToggleMute: Msg
+  readonly onQuickCamera?: Msg | undefined
+  readonly onApproveClientMcp?: ((callId: string) => Msg) | undefined
+  readonly onDenyClientMcp?: ((callId: string) => Msg) | undefined
 }
 
 /**
- * Darklit v2 full-duplex hardware-AEC voice sheet (`<= 35` words, `0` hex literals).
+ * Full-screen pure-OLED hands-free Voice Agent call sheet (`OVGAP-01`):
+ * audio-reactive cyan PresenceOrb, live AEC captions, inline Screen Request consent card,
+ * and tactile circular call dock (`0` hex literals).
  */
 export const renderMobileVoiceDuplexSheet = <Msg>(
   h: Html.H<Msg>,
   props: VoiceSheetViewProps<Msg>
-) =>
-  Drawer(h, {
+) => {
+  const statusSubtitle = props.voice.lastError
+    ? props.voice.lastError
+    : props.voice.muted
+      ? "Muted · Tap to speak"
+      : props.voice.orbState === "speaking"
+        ? "Speaking · Interrupt anytime"
+        : props.voice.orbState === "thinking"
+          ? "Thinking…"
+          : props.voice.active
+            ? props.voice.aecEnabled
+              ? "Listening · Hardware AEC active"
+              : "Listening"
+            : "Hands-free voice call"
+
+  const mcpPrompt = props.clientMcpPrompt
+
+  return Drawer(h, {
     key: "voice-duplex-drawer",
     open: props.open,
     onClose: props.onClose,
-    title: "Voice",
+    title: props.voice.active
+      ? `Voice${props.elapsedLabel ? ` · ${props.elapsedLabel}` : ""}`
+      : "Voice",
+    className: "pm-voice-fullscreen-drawer",
     testId: "pm-voice-duplex-sheet",
-    children: h.div.class("flex flex-col gap-4 py-2").children(
-      h.div.class("flex justify-center py-3").children(
-        PresenceOrb(h, {
-          state: props.voice.orbState,
-          level: props.voice.level,
-          size: 184,
-          testId: "pm-voice-orb"
-        })
+    children: h.div.class("pm-voice-call-stage").children(
+      props.activeTitle
+        ? h.div.class("pm-voice-thread-pill").children(props.activeTitle)
+        : null,
+      h.div.class("pm-voice-orb-stage").children(
+        h.div
+          .class(
+            props.voice.active && !props.voice.muted
+              ? "pm-voice-orb-halo is-live"
+              : "pm-voice-orb-halo"
+          )
+          .children(
+            PresenceOrb(h, {
+              state: props.voice.orbState,
+              level: props.voice.level,
+              size: 204,
+              testId: "pm-voice-orb"
+            })
+          )
       ),
+      h.div
+        .class("pm-voice-caption-box")
+        .attrs({ "data-testid": "pm-voice-captions" })
+        .children(
+          props.voice.lastTranscript
+            ? h.p
+                .class(
+                  props.voice.transcriptInterim
+                    ? "pm-voice-caption-text is-interim"
+                    : "pm-voice-caption-text"
+                )
+                .children(`“${props.voice.lastTranscript}”`)
+            : null,
+          h.span.class("pm-voice-caption-status").children(statusSubtitle)
+        ),
+      mcpPrompt && props.onApproveClientMcp && props.onDenyClientMcp
+        ? h.div
+            .class("pm-voice-screen-card")
+            .attrs({ "data-testid": "pm-voice-screen-request" })
+            .children(
+              h.div.class("pm-voice-screen-card-head").children(
+                h.span.class("pm-voice-screen-badge").children(describeClientMcpAction(mcpPrompt.toolName)),
+                h.span.class("pm-voice-screen-sub").children("Client tool")
+              ),
+              h.p.class("pm-voice-screen-body").children(summarizeClientMcpTarget(mcpPrompt)),
+              h.div.class("pm-voice-screen-actions").children(
+                Button(h, {
+                  variant: "ghost",
+                  color: "secondary",
+                  disabled: props.clientMcpBusy === true,
+                  onClick: () => props.onDenyClientMcp!(mcpPrompt.callId),
+                  attrs: { "data-testid": "pm-voice-mcp-deny-btn" },
+                  children: "Decline"
+                }),
+                Button(h, {
+                  variant: "solid",
+                  color: "primary",
+                  loading: props.clientMcpBusy === true,
+                  onClick: () => props.onApproveClientMcp!(mcpPrompt.callId),
+                  attrs: { "data-testid": "pm-voice-mcp-allow-btn" },
+                  children: "Share once"
+                })
+              )
+            )
+        : null,
       RowList(h, {
         label: "Voice status",
         children: [
@@ -885,7 +988,7 @@ export const renderMobileVoiceDuplexSheet = <Msg>(
           })
         ]
       }),
-      h.div.class("flex items-center justify-end gap-2 pt-1").children(
+      h.div.class("pm-voice-call-dock").children(
         props.voice.active
           ? Button(h, {
               variant: "ghost",
@@ -895,16 +998,29 @@ export const renderMobileVoiceDuplexSheet = <Msg>(
               children: props.voice.muted ? "Unmute" : "Mute"
             })
           : null,
+        props.onQuickCamera
+          ? Button(h, {
+              variant: "ghost",
+              color: "secondary",
+              onClick: props.onQuickCamera,
+              attrs: { "data-testid": "pm-voice-camera-btn" },
+              children: "Camera"
+            })
+          : null,
         Button(h, {
           variant: "solid",
           color: "primary",
           onClick: props.onToggleVoice,
-          attrs: { "data-testid": "pm-voice-toggle-btn" },
+          attrs: {
+            "data-testid": "pm-voice-toggle-btn",
+            "data-voice-active": props.voice.active ? "true" : "false"
+          },
           children: props.voice.active ? "End voice" : "Start voice"
         })
       )
     )
   })
+}
 
 export interface ClientMcpConsentSheetProps<Msg> {
   readonly prompt: PendingClientMcpConsentItem | undefined

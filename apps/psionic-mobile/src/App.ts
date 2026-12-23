@@ -200,6 +200,15 @@ import {
   type ScheduledTaskItemView
 } from "./hostHealthPanel.ts"
 import {
+  buildCatchUpQueue,
+  estimateThreadContextUsage,
+  renderActionableErrorCard,
+  renderCatchUpDeckModal,
+  renderContextBreakdownDrawer,
+  renderOnePickerSheet,
+  renderSessionContextRing
+} from "./productionUx.ts"
+import {
   appendCatalogDeltaEvents,
   type ExternalControlMode,
   normalizeExternalControlMode,
@@ -492,6 +501,15 @@ export const MobileModel = Schema.Struct({
   otaApplying: Schema.optional(Schema.Boolean),
   otaLastCheckedMs: Schema.optional(Schema.Number),
   otaAutoUpdateDev: Schema.optional(Schema.Boolean),
+  onePickerOpen: Schema.optional(Schema.Boolean),
+  onePickerSearch: Schema.optional(Schema.String),
+  contextDrawerOpen: Schema.optional(Schema.Boolean),
+  catchUpOpen: Schema.optional(Schema.Boolean),
+  catchUpIndex: Schema.optional(Schema.Number),
+  catchUpDismissedKeys: Schema.optional(Schema.Array(Schema.String)),
+  unreadBelowCount: Schema.optional(Schema.Number),
+  expandedErrorIds: Schema.optional(Schema.Array(Schema.String)),
+  dismissedErrorIds: Schema.optional(Schema.Array(Schema.String)),
   unpairedGymOpen: Schema.Boolean,
   zealotGym: Schema.Unknown
 })
@@ -868,6 +886,22 @@ export const MobileMsg = UiSchema.TaggedEnum({
   OpenSubagentDrawer: {},
   CloseSubagentDrawer: {},
   StopSubagentRequested: { taskId: Schema.String },
+  // Wave A production UX (OnePicker, ContextRing, CatchUp, Actionable Errors)
+  CloseOnePickerRequested: {},
+  OnePickerSearchChanged: { query: Schema.String },
+  OpenContextDrawerRequested: {},
+  CloseContextDrawerRequested: {},
+  CompactContextRequested: {},
+  OpenCatchUpRequested: {},
+  CloseCatchUpRequested: {},
+  CatchUpKeepItem: { rowKey: Schema.String },
+  CatchUpArchiveItem: { rowKey: Schema.String, title: Schema.String },
+  CatchUpOpenSession: { hostId: Schema.String, sessionId: Schema.String },
+  ToggleErrorDetails: { errorId: Schema.String },
+  DismissErrorItem: { errorId: Schema.String },
+  DismissErrorBanner: {},
+  RetryLastTurnRequested: {},
+  ArchiveActiveSessionRequested: {},
   SubagentStopCompleted: { taskId: Schema.String, notice: Schema.String },
   ToggleQueuedExpanded: {},
   EditQueuedFollowUp: { clientMessageId: Schema.String },
@@ -3595,6 +3629,19 @@ const SettleApprovalCommand = Command.make(
           }
         )
         body["answers"] = answers
+      } else if (cardKind === "permission" && decision === "deny" && typeof document !== "undefined") {
+        const denyEl = document.getElementById(`pm-deny-feedback-${approvalId}`) as
+          | HTMLInputElement
+          | HTMLTextAreaElement
+          | null
+        const denyFeedback = denyEl?.value.trim() ?? ""
+        if (denyFeedback.length > 0) {
+          body["feedback"] = denyFeedback
+          body["reason"] = denyFeedback
+        }
+        if (denyEl) {
+          denyEl.value = ""
+        }
       } else if (cardKind === "plan" && typeof document !== "undefined") {
         const fbEl = document.getElementById(`pm-plan-feedback-${approvalId}`) as
           | HTMLInputElement
@@ -3624,7 +3671,9 @@ const SettleApprovalCommand = Command.make(
       if (res.status < 200 || res.status >= 300) {
         throw new Error(`Approval failed (${res.status})`)
       }
-      void invokeMobileBridgeRpc("device.haptic", { style: "light" }).catch(() => undefined)
+      void invokeMobileBridgeRpc("device.haptic", {
+        style: decision === "deny" ? "heavy" : "medium"
+      }).catch(() => undefined)
       return { approvalId, alreadyHandled: false }
     }).pipe(
       Effect.match({
@@ -4941,6 +4990,9 @@ const bridgeRuntimeStream = (focusedStreamId: string | undefined): Stream.Stream
             }
             const res = voiceController.ingestMicFrame(ev.micRmsQ15)
             Queue.offerUnsafe(queue, MobileMsg.VoiceStateSynced({ state: res.state }))
+          } else if (ev.kind === "transcript" && typeof ev.text === "string" && ev.text.trim().length > 0) {
+            const nextVoice = voiceController.recordTranscript(ev.text, ev.interim === true)
+            Queue.offerUnsafe(queue, MobileMsg.VoiceStateSynced({ state: nextVoice }))
           } else if (ev.kind === "state" && ev.state === "idle") {
             Queue.offerUnsafe(
               queue,
@@ -5116,11 +5168,18 @@ const CLOSED_MODAL_SHEETS = {
   newThreadDrawerOpen: false,
   threadControlsOpen: false,
   modelPickerOpen: false,
+  onePickerOpen: false,
+  contextDrawerOpen: false,
+  catchUpOpen: false,
   attachSourceDrawerOpen: false,
   voiceSheetOpen: false,
   terminalVtOpen: false,
   subagentDrawerOpen: false
 } as const
+
+function triggerMobileHaptic(style: "light" | "medium" | "heavy"): void {
+  void invokeMobileBridgeRpc("device.haptic", { style }).catch(() => undefined)
+}
 
 function resolveSessionDeepLinkTarget(
   rawUri: string | undefined,
@@ -6278,11 +6337,13 @@ export const PsionicMobileApp = Html.component({
         ...$.model,
         selectedHostFilter: hostId
       }),
-    SelectInboxFilter: ($, { filter }) =>
-      $.set({
+    SelectInboxFilter: ($, { filter }) => {
+      triggerMobileHaptic("light")
+      return $.set({
         ...$.model,
         selectedInboxFilter: filter
-      }),
+      })
+    },
     InspectHost: ($, { hostId }) =>
       $.set({
         ...$.model,
@@ -6923,6 +6984,7 @@ export const PsionicMobileApp = Html.component({
       if (rawLiveDraft.length > 0) {
         writeLiveComposerDraft("")
       }
+      triggerMobileHaptic("medium")
       return $.set({
         ...$.model,
         sendingPrompt: true,
@@ -6962,6 +7024,7 @@ export const PsionicMobileApp = Html.component({
       }),
     AbortTurnRequested: ($) => {
       if (!$.model.activeHostId || !$.model.activeSessionId) return $.set($.model)
+      triggerMobileHaptic("heavy")
       return $.set($.model).run(
         AbortTurnCommand.make({
           hostId: $.model.activeHostId,
@@ -7200,6 +7263,11 @@ export const PsionicMobileApp = Html.component({
           })
         }
       }
+      const prevItemCount = ($.model.transcriptItems as ReadonlyArray<unknown>).length
+      const unreadDelta =
+        !scrollTracker.isFollowingTail && folded.items.length > prevItemCount
+          ? folded.items.length - prevItemCount
+          : 0
       const nextState = $.set({
         ...$.model,
         activeLastSeq: folded.lastSeq,
@@ -7207,6 +7275,9 @@ export const PsionicMobileApp = Html.component({
         transcriptItems: [...folded.items],
         activeApprovals: [...folded.approvals],
         sessionDiffs: [...mergedDiffMap.values()],
+        unreadBelowCount: scrollTracker.isFollowingTail
+          ? 0
+          : ($.model.unreadBelowCount ?? 0) + unreadDelta,
         outboxTick: $.model.outboxTick + 1
       })
       return scrollTracker.isFollowingTail ? nextState.run(ScrollThreadBottomCommand.make()) : nextState
@@ -7277,14 +7348,17 @@ export const PsionicMobileApp = Html.component({
         ...$.model,
         followingTail: next.isFollowingTail,
         composerCollapsed: nextCollapsed,
-        composerForceExpanded: nextForceExpanded
+        composerForceExpanded: nextForceExpanded,
+        ...(next.atBottom ? { unreadBelowCount: 0 } : {})
       })
     },
     JumpToLatestRequested: ($) => {
       scrollTracker.followTailNow()
+      triggerMobileHaptic("light")
       return $.set({
         ...$.model,
         followingTail: true,
+        unreadBelowCount: 0,
         composerCollapsed: false,
         composerForceExpanded: false
       }).run(ScrollThreadBottomCommand.make())
@@ -7463,8 +7537,9 @@ export const PsionicMobileApp = Html.component({
       }
       return next
     },
-    OpenModelPickerRequested: ($) =>
-      $.model.newThreadDrawerOpen || $.model.threadControlsOpen
+    OpenModelPickerRequested: ($) => {
+      triggerMobileHaptic("light")
+      return $.model.newThreadDrawerOpen || $.model.threadControlsOpen
         ? $.set({
             ...$.model,
             modelPickerOpen: true
@@ -7472,15 +7547,244 @@ export const PsionicMobileApp = Html.component({
         : $.set({
             ...$.model,
             ...CLOSED_MODAL_SHEETS,
-            threadControlsOpen: true,
-            threadControlsPanel: "config",
-            modelPickerOpen: true
-          }),
+            onePickerOpen: true,
+            onePickerSearch: ""
+          })
+    },
     CloseModelPickerRequested: ($) =>
       $.set({
         ...$.model,
-        modelPickerOpen: false
+        modelPickerOpen: false,
+        onePickerOpen: false
       }),
+    CloseOnePickerRequested: ($) =>
+      $.set({
+        ...$.model,
+        onePickerOpen: false,
+        onePickerSearch: ""
+      }),
+    OnePickerSearchChanged: ($, { query }) =>
+      $.set({
+        ...$.model,
+        onePickerSearch: query
+      }),
+    OpenContextDrawerRequested: ($) => {
+      triggerMobileHaptic("light")
+      return $.set({
+        ...$.model,
+        ...CLOSED_MODAL_SHEETS,
+        contextDrawerOpen: true
+      })
+    },
+    CloseContextDrawerRequested: ($) =>
+      $.set({
+        ...$.model,
+        contextDrawerOpen: false
+      }),
+    CompactContextRequested: ($) => {
+      triggerMobileHaptic("medium")
+      const closed = $.set({
+        ...$.model,
+        contextDrawerOpen: false,
+        statusNotice: "Compacting context…"
+      })
+      if ($.model.activeSelectionKind !== "live" || !$.model.activeHostId || !$.model.activeSessionId) {
+        return closed
+      }
+      return closed.run(
+        SubmitComposerCommand.make({
+          selectionKind: $.model.activeSelectionKind,
+          activeHostId: $.model.activeHostId,
+          activeSessionId: $.model.activeSessionId,
+          activeCatalogId: $.model.activeCatalogId,
+          activeOriginHostId: $.model.activeOriginHostId,
+          activeOriginSessionId: $.model.activeOriginSessionId,
+          activeCloudConversationId: $.model.activeCloudConversationId,
+          activeCloudCwd: $.model.activeCloudCwd,
+          activeTitle: $.model.activeTitle,
+          activeModel: $.model.activeModel,
+          activeReasoningEffort: $.model.activeReasoningEffort,
+          activePermissionMode: $.model.activePermissionMode,
+          priorItems: $.model.transcriptItems,
+          selectedHostFilter: $.model.selectedHostFilter,
+          hosts: $.model.hosts,
+          draftAttachments: [],
+          composerDraft: "/compact"
+        })
+      )
+    },
+    OpenCatchUpRequested: ($) => {
+      triggerMobileHaptic("light")
+      return $.set({
+        ...$.model,
+        ...CLOSED_MODAL_SHEETS,
+        catchUpOpen: true,
+        catchUpIndex: 0
+      })
+    },
+    CloseCatchUpRequested: ($) =>
+      $.set({
+        ...$.model,
+        catchUpOpen: false
+      }),
+    CatchUpKeepItem: ($, { rowKey }) => {
+      triggerMobileHaptic("medium")
+      const dismissed = new Set($.model.catchUpDismissedKeys ?? [])
+      dismissed.add(rowKey)
+      return $.set({
+        ...$.model,
+        catchUpDismissedKeys: [...dismissed]
+      })
+    },
+    CatchUpArchiveItem: ($, { rowKey, title }) => {
+      triggerMobileHaptic("medium")
+      const nowMs = Date.now()
+      const dismissed = new Set($.model.catchUpDismissedKeys ?? [])
+      dismissed.add(rowKey)
+      const prevOverrides = $.model.triageOverrides ?? {}
+      const sepIdx = rowKey.indexOf(":")
+      const hostPart = sepIdx >= 0 ? rowKey.slice(0, sepIdx) : ""
+      const sessionPart = sepIdx >= 0 ? rowKey.slice(sepIdx + 1) : rowKey
+      const undo: UndoTriageState = {
+        rowKey,
+        sessionId: sessionPart,
+        hostId: hostPart,
+        title: title.trim() || sessionPart,
+        action: "archive",
+        previousTriageState: (prevOverrides[rowKey] as InboxTriageState | undefined) ?? "active",
+        previousHadOverride: Object.prototype.hasOwnProperty.call(prevOverrides, rowKey),
+        previousSnoozedUntilMs: ($.model.snoozeUntilOverrides ?? {})[rowKey],
+        expiresAtMs: nowMs + 6_000
+      }
+      return $.set({
+        ...$.model,
+        catchUpDismissedKeys: [...dismissed],
+        triageOverrides: { ...prevOverrides, [rowKey]: "archived" },
+        undoTriage: undo
+      })
+    },
+    CatchUpOpenSession: ($, { hostId, sessionId }) => {
+      triggerMobileHaptic("medium")
+      scrollTracker.followTailNow()
+      const visitKey = rowStableKey({ hostId, sessionId })
+      return $.set({
+        ...$.model,
+        ...CLOSED_MODAL_SHEETS,
+        activeTab: "thread",
+        loadingInbox: true,
+        followingTail: true,
+        unreadBelowCount: 0,
+        errorNotice: undefined,
+        visitedSessionAtMs: {
+          ...($.model.visitedSessionAtMs ?? {}),
+          [visitKey]: Date.now()
+        }
+      }).run(
+        OpenLiveSessionCommand.make({
+          hostId,
+          sessionId,
+          prevStreamId: $.model.activeStreamId,
+          hosts: $.model.hosts
+        })
+      )
+    },
+    ToggleErrorDetails: ($, { errorId }) => {
+      const cur = new Set($.model.expandedErrorIds ?? [])
+      if (cur.has(errorId)) {
+        cur.delete(errorId)
+      } else {
+        cur.add(errorId)
+      }
+      return $.set({
+        ...$.model,
+        expandedErrorIds: [...cur]
+      })
+    },
+    DismissErrorItem: ($, { errorId }) => {
+      triggerMobileHaptic("light")
+      const cur = new Set($.model.dismissedErrorIds ?? [])
+      cur.add(errorId)
+      return $.set({
+        ...$.model,
+        dismissedErrorIds: [...cur]
+      })
+    },
+    DismissErrorBanner: ($) => {
+      triggerMobileHaptic("light")
+      return $.set({
+        ...$.model,
+        errorNotice: undefined
+      })
+    },
+    RetryLastTurnRequested: ($) => {
+      triggerMobileHaptic("medium")
+      const items = $.model.transcriptItems as ReadonlyArray<TranscriptItemView>
+      let lastUserPrompt = ""
+      for (let i = items.length - 1; i >= 0; i -= 1) {
+        if (items[i]?.kind === "user" && items[i]!.text.trim().length > 0) {
+          lastUserPrompt = items[i]!.text.trim()
+          break
+        }
+      }
+      const cleared = $.set({
+        ...$.model,
+        errorNotice: undefined,
+        sendingPrompt: lastUserPrompt.length > 0
+      })
+      if (!lastUserPrompt) {
+        return cleared
+      }
+      return cleared.run(
+        SubmitComposerCommand.make({
+          selectionKind: $.model.activeSelectionKind,
+          activeHostId: $.model.activeHostId,
+          activeSessionId: $.model.activeSessionId,
+          activeCatalogId: $.model.activeCatalogId,
+          activeOriginHostId: $.model.activeOriginHostId,
+          activeOriginSessionId: $.model.activeOriginSessionId,
+          activeCloudConversationId: $.model.activeCloudConversationId,
+          activeCloudCwd: $.model.activeCloudCwd,
+          activeTitle: $.model.activeTitle,
+          activeModel: $.model.activeModel,
+          activeReasoningEffort: $.model.activeReasoningEffort,
+          activePermissionMode: $.model.activePermissionMode,
+          priorItems: $.model.transcriptItems,
+          selectedHostFilter: $.model.selectedHostFilter,
+          hosts: $.model.hosts,
+          draftAttachments: [],
+          composerDraft: lastUserPrompt
+        })
+      )
+    },
+    ArchiveActiveSessionRequested: ($) => {
+      triggerMobileHaptic("medium")
+      if (!$.model.activeHostId || !$.model.activeSessionId) {
+        return $.set({ ...$.model, activeTab: "inbox", errorNotice: undefined })
+      }
+      const rowKey = rowStableKey({
+        hostId: $.model.activeHostId,
+        sessionId: $.model.activeSessionId
+      })
+      const prevOverrides = $.model.triageOverrides ?? {}
+      const undo: UndoTriageState = {
+        rowKey,
+        sessionId: $.model.activeSessionId,
+        hostId: $.model.activeHostId,
+        title: $.model.activeTitle || $.model.activeSessionId,
+        action: "archive",
+        previousTriageState: (prevOverrides[rowKey] as InboxTriageState | undefined) ?? "active",
+        previousHadOverride: Object.prototype.hasOwnProperty.call(prevOverrides, rowKey),
+        previousSnoozedUntilMs: ($.model.snoozeUntilOverrides ?? {})[rowKey],
+        expiresAtMs: Date.now() + 6_000
+      }
+      return $.set({
+        ...$.model,
+        activeTab: "inbox",
+        errorNotice: undefined,
+        triageOverrides: { ...prevOverrides, [rowKey]: "archived" },
+        undoTriage: undo
+      })
+    },
     ToggleFavoriteModel: ($, { modelId }) => {
       const exists = $.model.favoriteModels.includes(modelId)
       const nextFavs = exists
@@ -7492,6 +7796,7 @@ export const PsionicMobileApp = Html.component({
       })
     },
     ConfigureModelRequested: ($, { modelId }) => {
+      triggerMobileHaptic("light")
       const nextRecents = [modelId, ...$.model.recentModels.filter((m) => m !== modelId)].slice(
         0,
         4
@@ -7500,7 +7805,8 @@ export const PsionicMobileApp = Html.component({
         ...$.model,
         activeModel: modelId,
         recentModels: nextRecents,
-        modelPickerOpen: false
+        modelPickerOpen: false,
+        onePickerOpen: false
       })
       if ($.model.activeHostId && $.model.activeSessionId) {
         return next.run(
@@ -7517,6 +7823,7 @@ export const PsionicMobileApp = Html.component({
       return next
     },
     ConfigureEffortRequested: ($, { effort }) => {
+      triggerMobileHaptic("light")
       const next = $.set({
         ...$.model,
         activeReasoningEffort: effort
@@ -8069,6 +8376,7 @@ export const PsionicMobileApp = Html.component({
       }),
     ToggleVoiceDuplexRequested: ($) => {
       const cur = voiceController.getSnapshot()
+      triggerMobileHaptic(cur.active ? "heavy" : "medium")
       const typedHosts = $.model.hosts as ReadonlyArray<PairedHostSummary>
       const activeHost = typedHosts.find((h) => h.hostId === $.model.activeHostId) ?? typedHosts[0]
       const pairedUrls = activeHost ? activeHost.candidateUrls.map((c) => c.url) : []
@@ -8304,6 +8612,7 @@ export const PsionicMobileApp = Html.component({
       )
     },
     CycleComposerPermissionMode: ($, { nextUi }) => {
+      triggerMobileHaptic("light")
       const next = $.set({
         ...$.model,
         activePermissionMode: nextUi
@@ -8367,6 +8676,7 @@ export const PsionicMobileApp = Html.component({
         inboxShowArchived: !($.model.inboxShowArchived ?? false)
       }),
     TriageInboxRow: ($, { rowKey, action, title }) => {
+      triggerMobileHaptic("medium")
       const nowMs = Date.now()
       const prevOverrides = $.model.triageOverrides ?? {}
       const prevSnoozeOverrides = $.model.snoozeUntilOverrides ?? {}
@@ -9715,6 +10025,39 @@ export const PsionicMobileApp = Html.component({
       !showDiffModal &&
       !showTerminalVtModal &&
       (model.subagentDrawerOpen ?? false)
+    const showOnePickerModal =
+      !hasClientMcpModal &&
+      !showVoiceModal &&
+      !showNewThreadModal &&
+      !showThreadControlsModal &&
+      !showAttachModal &&
+      !showDiffModal &&
+      !showTerminalVtModal &&
+      !showSubagentModal &&
+      (model.onePickerOpen ?? false)
+    const showContextModal =
+      !hasClientMcpModal &&
+      !showVoiceModal &&
+      !showNewThreadModal &&
+      !showThreadControlsModal &&
+      !showAttachModal &&
+      !showDiffModal &&
+      !showTerminalVtModal &&
+      !showSubagentModal &&
+      !showOnePickerModal &&
+      (model.contextDrawerOpen ?? false)
+    const showCatchUpModal =
+      !hasClientMcpModal &&
+      !showVoiceModal &&
+      !showNewThreadModal &&
+      !showThreadControlsModal &&
+      !showAttachModal &&
+      !showDiffModal &&
+      !showTerminalVtModal &&
+      !showSubagentModal &&
+      !showOnePickerModal &&
+      !showContextModal &&
+      (model.catchUpOpen ?? false)
     const anyModalOpen =
       hasClientMcpModal ||
       showVoiceModal ||
@@ -9724,7 +10067,22 @@ export const PsionicMobileApp = Html.component({
       showDiffModal ||
       showTerminalVtModal ||
       showSubagentModal ||
+      showOnePickerModal ||
+      showContextModal ||
+      showCatchUpModal ||
       model.modelPickerOpen
+    const threadContextEstimate = estimateThreadContextUsage(transcriptItems, model.activeModel)
+    const voiceStateSnapshot =
+      (model.voiceState as MobileVoiceDuplexState | undefined) ?? voiceController.getSnapshot()
+    const voiceElapsedLabel =
+      voiceStateSnapshot.active && voiceStateSnapshot.startedAtMs
+        ? (() => {
+            const secs = Math.max(0, Math.floor((Date.now() - voiceStateSnapshot.startedAtMs!) / 1_000))
+            const mm = String(Math.floor(secs / 60)).padStart(2, "0")
+            const ss = String(secs % 60).padStart(2, "0")
+            return `${mm}:${ss}`
+          })()
+        : undefined
     const draftAttachments = model.draftAttachments as ReadonlyArray<MobilePickedAttachment>
     const autocompleteItems = model.autocompleteItems as ReadonlyArray<ComposerAutocompleteItem>
     const modelOptions = buildMobileModelOptions(
@@ -9999,6 +10357,8 @@ export const PsionicMobileApp = Html.component({
       shiftGuard: inboxShiftGuard
     })
     const archivedRows = inboxRowsTelemetry.filter((r) => r.triageState === "archived")
+    const catchUpDismissedSet = new Set(model.catchUpDismissedKeys ?? [])
+    const catchUpQueue = buildCatchUpQueue(inboxRowsTelemetry, catchUpDismissedSet)
     const hasNeedsInput = inboxShelves.some((s) => s.id === "needs_input" && s.rows.length > 0)
     const hasHistoryRows = inboxShelves.some(
       (s) => (s.id === "snoozed" || s.id === "settled") && s.rows.length > 0
@@ -10083,8 +10443,21 @@ export const PsionicMobileApp = Html.component({
             ? renderInboxHarnessFilterStrip(h, {
                 activeFilter: activeInboxFilter,
                 onSelectFilter: (filter) => MobileMsg.SelectInboxFilter({ filter }),
-                trailingChips:
-                  hosts.length > 1
+                trailingChips: [
+                  ...(catchUpQueue.length >= 2
+                    ? [
+                        h.button
+                          .key("inbox-catchup-pill")
+                          .class("pm-inbox-filter-chip pm-inbox-catchup-pill")
+                          .attrs({
+                            type: "button",
+                            "data-testid": "inbox-catchup-btn"
+                          })
+                          .on("click", MobileMsg.OpenCatchUpRequested())
+                          .children(`Catch Up · ${catchUpQueue.length}`)
+                      ]
+                    : []),
+                  ...(hosts.length > 1
                     ? [
                         h.button
                           .key("filter-host-all")
@@ -10113,7 +10486,8 @@ export const PsionicMobileApp = Html.component({
                             .children(host.displayName.split(" ").slice(0, 2).join(" "))
                         )
                       ]
-                    : undefined
+                    : [])
+                ]
               })
             : null,
           undoTriage && isUndoBannerVisible(undoTriage, inboxNowMs)
@@ -10730,7 +11104,18 @@ export const PsionicMobileApp = Html.component({
                   : undefined,
               testId: `approve-allow-session-${appr.approvalID}`,
               label: "Allow session"
-            }),
+            })
+          ),
+          h.div.class("pm-deny-feedback-row").children(
+            h.input
+              .id(`pm-deny-feedback-${appr.approvalID}`)
+              .class("pm-deny-feedback-input")
+              .attrs({
+                type: "text",
+                placeholder: "Tell it what to do instead…",
+                "aria-label": "Reason for denying",
+                "data-testid": `approve-deny-feedback-${appr.approvalID}`
+              }),
             renderActionButton({
               size: "sm",
               disabled: isSettling,
@@ -11010,6 +11395,12 @@ export const PsionicMobileApp = Html.component({
                 )
               ),
               h.div.class("pm-appbar-right").children(
+                model.activeSelectionKind === "live" && transcriptItems.length > 0
+                  ? renderSessionContextRing(h, {
+                      estimate: threadContextEstimate,
+                      onClick: MobileMsg.OpenContextDrawerRequested()
+                    })
+                  : null,
                 model.activeSelectionKind === "live" || effectiveDiffs.length > 0
                   ? h.button
                       .class(
@@ -11215,10 +11606,21 @@ export const PsionicMobileApp = Html.component({
             ),
           renderOtaUpdatePill(),
           model.errorNotice
-            ? h.div
-                .class("pm-status-line pm-status-alert pm-thread-notice")
-                .attrs({ "data-testid": "error-banner" })
-                .children(model.errorNotice)
+            ? h.div.class("pm-thread-notice").children(
+                renderActionableErrorCard(h, {
+                  key: "thread-error-banner",
+                  rawText: model.errorNotice,
+                  detailsExpanded: (model.expandedErrorIds ?? []).includes("thread-error-banner"),
+                  onToggleDetails: MobileMsg.ToggleErrorDetails({ errorId: "thread-error-banner" }),
+                  onRetry: MobileMsg.RetryLastTurnRequested(),
+                  onDismiss: MobileMsg.DismissErrorBanner(),
+                  onArchive:
+                    model.activeSelectionKind === "live"
+                      ? MobileMsg.ArchiveActiveSessionRequested()
+                      : undefined,
+                  testId: "error-banner"
+                })
+              )
             : model.statusNotice
               ? h.div
                   .class("pm-status-line pm-thread-notice")
@@ -11928,11 +12330,23 @@ export const PsionicMobileApp = Html.component({
                     continue
                   }
                   if (item.kind === "error") {
+                    if ((model.dismissedErrorIds ?? []).includes(item.id)) {
+                      continue
+                    }
                     rendered.push(
-                      h.div
-                        .key(item.id)
-                        .class("pm-status-line pm-status-alert")
-                        .children(item.text)
+                      renderActionableErrorCard(h, {
+                        key: item.id,
+                        rawText: item.text,
+                        detailsExpanded: (model.expandedErrorIds ?? []).includes(item.id),
+                        onToggleDetails: MobileMsg.ToggleErrorDetails({ errorId: item.id }),
+                        onRetry: MobileMsg.RetryLastTurnRequested(),
+                        onDismiss: MobileMsg.DismissErrorItem({ errorId: item.id }),
+                        onArchive:
+                          model.activeSelectionKind === "live"
+                            ? MobileMsg.ArchiveActiveSessionRequested()
+                            : undefined,
+                        testId: `turn-error-card-${item.id}`
+                      }) as unknown as ReturnType<typeof renderToolItem>
                     )
                     continue
                   }
@@ -12046,14 +12460,22 @@ export const PsionicMobileApp = Html.component({
                   !model.followingTail
                     ? h.button
                         .key("jump-latest-btn")
-                        .class("pm-mini-pill")
+                        .class(
+                          (model.unreadBelowCount ?? 0) > 0
+                            ? "pm-mini-pill pm-mini-pill-accent"
+                            : "pm-mini-pill"
+                        )
                         .attrs({
                           type: "button",
                           "data-testid": "jump-latest-btn",
                           "aria-label": "Jump to latest"
                         })
                         .on("click", MobileMsg.JumpToLatestRequested())
-                        .children("↓ Latest")
+                        .children(
+                          (model.unreadBelowCount ?? 0) > 0
+                            ? `↓ ${model.unreadBelowCount} new`
+                            : "↓ Latest"
+                        )
                     : null,
                   composerCollapsed
                     ? h.button
@@ -12971,12 +13393,53 @@ export const PsionicMobileApp = Html.component({
             }),
             renderMobileVoiceDuplexSheet(h, {
               open: showVoiceModal,
-              voice:
-                (model.voiceState as MobileVoiceDuplexState | undefined) ??
-                voiceController.getSnapshot(),
+              voice: voiceStateSnapshot,
+              activeTitle: model.activeSelectionKind !== "none" ? model.activeTitle : undefined,
+              elapsedLabel: voiceElapsedLabel,
               onClose: MobileMsg.CloseVoiceSheetRequested(),
               onToggleVoice: MobileMsg.ToggleVoiceDuplexRequested(),
-              onToggleMute: MobileMsg.ToggleVoiceMuteRequested()
+              onToggleMute: MobileMsg.ToggleVoiceMuteRequested(),
+              onQuickCamera: MobileMsg.PickAttachmentsRequested({ source: "camera" })
+            }),
+            renderOnePickerSheet(h, {
+              open: showOnePickerModal,
+              selectedModel: model.activeModel,
+              modelOptions,
+              favoriteModels: model.favoriteModels,
+              recentModels: model.recentModels,
+              reasoningEffort: model.activeReasoningEffort,
+              permissionMode: model.activePermissionMode,
+              searchQuery: model.onePickerSearch ?? "",
+              onClose: MobileMsg.CloseOnePickerRequested(),
+              onSearchChange: (query) => MobileMsg.OnePickerSearchChanged({ query }),
+              onSelectModel: (modelId) => MobileMsg.ConfigureModelRequested({ modelId }),
+              onToggleFavorite: (modelId) => MobileMsg.ToggleFavoriteModel({ modelId }),
+              onSelectEffort: (effort) => MobileMsg.ConfigureEffortRequested({ effort }),
+              onSelectPermissionMode: (nextUi) =>
+                MobileMsg.CycleComposerPermissionMode({ nextUi })
+            }),
+            renderContextBreakdownDrawer(h, {
+              open: showContextModal,
+              modelId: model.activeModel,
+              estimate: threadContextEstimate,
+              canCompact: model.activeSelectionKind === "live",
+              onClose: MobileMsg.CloseContextDrawerRequested(),
+              onCompactNow: MobileMsg.CompactContextRequested()
+            }),
+            renderCatchUpDeckModal(h, {
+              open: showCatchUpModal,
+              items: catchUpQueue,
+              index: model.catchUpIndex ?? 0,
+              nowMs: inboxNowMs,
+              onClose: MobileMsg.CloseCatchUpRequested(),
+              onArchive: (item) =>
+                MobileMsg.CatchUpArchiveItem({ rowKey: item.key, title: item.title }),
+              onKeep: (item) => MobileMsg.CatchUpKeepItem({ rowKey: item.key }),
+              onOpenSession: (item) =>
+                MobileMsg.CatchUpOpenSession({
+                  hostId: item.hostId,
+                  sessionId: item.sessionId
+                })
             }),
             renderClientMcpConsentSheet(h, {
               prompt: model.clientMcpPrompt as PendingClientMcpConsentItem | undefined,
