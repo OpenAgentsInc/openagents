@@ -113,6 +113,7 @@
     width: 100%;
     min-height: 26px;
     padding: 0 8px;
+    overflow: hidden;
     border: 0;
     border-radius: var(--_radius-control);
     background: transparent;
@@ -120,6 +121,8 @@
     font: inherit;
     text-align: left;
     text-decoration: none;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     cursor: pointer;
     transition: color var(--_fast) var(--_ease), background-color var(--_fast) var(--_ease);
   }
@@ -178,6 +181,10 @@
   .oa-lib-breadcrumb-item {
     display: inline-flex;
     align-items: center;
+    flex: none;
+  }
+  .oa-lib-breadcrumb-item:last-child {
+    flex: 0 1 auto;
     min-width: 0;
   }
   .oa-lib-breadcrumb-link {
@@ -185,11 +192,13 @@
     align-items: center;
     height: 24px;
     padding: 0 6px;
+    overflow: hidden;
     border-radius: var(--_radius-control);
     color: var(--_ink-muted);
     font-size: 13px;
     line-height: 18px;
     text-decoration: none;
+    text-overflow: ellipsis;
     white-space: nowrap;
     transition: color var(--_fast) var(--_ease), background-color var(--_fast) var(--_ease);
   }
@@ -242,7 +251,7 @@
     display: flex;
     flex: none;
     align-items: center;
-    gap: 16px;
+    gap: 10px;
   }
   .oa-lib-chip-group {
     display: flex;
@@ -628,6 +637,13 @@
       animation-duration: 1ms !important;
       animation-iteration-count: 1 !important;
       transition-duration: 1ms !important;
+    }
+  }
+
+  /* Medium desktop screens: collapse root "Library >" crumb so component/story names fit. */
+  @media (max-width: 1360px) {
+    .oa-lib-breadcrumb [data-crumb="root"] {
+      display: none;
     }
   }
 

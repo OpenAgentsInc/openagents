@@ -84,8 +84,10 @@ export interface ArcadeArwesButtonOptions<Msg, R = never> extends ArcadeFrameMou
 }
 
 /**
- * Port of `OpenAgentsInc/arcade` `ArwesButton`: accessible `<button>` wrapping
- * `ArcadeFrame` with instantaneous pointer/touch/keyboard highlight feedback.
+ * Pixel-faithful port of `OpenAgentsInc/arcade` `ArwesButton`:
+ * `200×60` (default) HUD button wrapping `ArcadeFrame` with outer `cyan400`
+ * L-brackets, `0.2 -> 0.7` cyan interior press flash (`200 ms`), and bold white
+ * typography (`size: "sm"` provides compact `36px` mobile action buttons).
  */
 export const ArcadeArwesButton = <Msg, R = never>(
   h: Html.H<Msg>,
@@ -114,7 +116,7 @@ export const ArcadeArwesButton = <Msg, R = never>(
   const isDisabled = Boolean(disabled || loading)
   const cls = className ? `oa-arcade-arwes-btn ${className}` : "oa-arcade-arwes-btn"
   const leadingSlot = loading
-    ? ArcadeActivityIndicator(h, { type: "small", size: 14, strokeWidth: 2 })
+    ? ArcadeActivityIndicator(h, { type: "small", size: 16, strokeWidth: 2 })
     : leftAccessory
 
   let btn = h.button
@@ -139,14 +141,14 @@ export const ArcadeArwesButton = <Msg, R = never>(
     .children(
       ArcadeFrame(h, {
         ...frameProps,
-        alwaysShowBackground: frameProps.alwaysShowBackground ?? true,
+        alwaysShowBackground: frameProps.alwaysShowBackground ?? false,
         alwaysShowBorder: frameProps.alwaysShowBorder ?? false
       }),
       h.span.class("oa-arcade-arwes-btn-inner").children(
         leadingSlot !== undefined
           ? h.span.class("oa-arcade-arwes-btn-accessory").children(leadingSlot)
           : null,
-        h.span.class("oa-arcade-arwes-btn-label").children(children ?? label ?? "Launch"),
+        h.span.class("oa-arcade-arwes-btn-label").children(children ?? label ?? "Arcade"),
         rightAccessory !== undefined
           ? h.span.class("oa-arcade-arwes-btn-accessory").children(rightAccessory)
           : null
@@ -158,4 +160,103 @@ export const ArcadeArwesButton = <Msg, R = never>(
   }
 
   return key !== undefined ? btn.key(key) : btn
+}
+
+export const AttachArcadeArwesTextInput = Mount.makeStream(
+  "openagents/AttachArcadeArwesTextInput",
+  { args: { disabled: Schema.optional(Schema.Boolean) } },
+  (hostEl: HTMLElement, props) =>
+    Stream.callback<never>(() =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          if (typeof window === "undefined") return () => {}
+          const frameEl = hostEl.querySelector<HTMLElement>(".oa-arcade-frame")
+
+          const setFocused = (focused: boolean) => {
+            const active = !props.disabled && focused
+            hostEl.setAttribute("data-focused", active ? "true" : "false")
+            frameEl?.setAttribute("data-visible", active ? "true" : "false")
+          }
+
+          const onFocusIn = () => setFocused(true)
+          const onFocusOut = () => setFocused(false)
+
+          hostEl.addEventListener("focusin", onFocusIn)
+          hostEl.addEventListener("focusout", onFocusOut)
+
+          return () => {
+            hostEl.removeEventListener("focusin", onFocusIn)
+            hostEl.removeEventListener("focusout", onFocusOut)
+          }
+        }),
+        (cleanup) => Effect.sync(cleanup)
+      )
+    )
+)
+
+export interface ArcadeArwesTextInputOptions<Msg> {
+  readonly key?: string | undefined
+  readonly value: string
+  readonly onInput?: ((value: string) => Msg | undefined) | undefined
+  readonly placeholder?: string | undefined
+  readonly ariaLabel?: string | undefined
+  readonly disabled?: boolean | undefined
+  readonly focused?: boolean | undefined
+  readonly internalSquareSize?: number | undefined
+  readonly className?: string | undefined
+  readonly testId?: string | undefined
+}
+
+/**
+ * Port of `OpenAgentsInc/arcade` `TextInput` (`app/components/TextInput/index.tsx`):
+ * `60px` high `ArcadeFrame` input with `alwaysShowBackground`, `alwaysShowBorder`,
+ * and `15px` outer `cyan400` corner L-brackets that snap out on focus (`visible={focused}`).
+ */
+export const ArcadeArwesTextInput = <Msg>(
+  h: Html.H<Msg>,
+  options: ArcadeArwesTextInputOptions<Msg>
+) => {
+  const isDisabled = Boolean(options.disabled)
+  const initialFocused = Boolean(options.focused)
+  const cls = options.className
+    ? `oa-arcade-arwes-input-wrap ${options.className}`
+    : "oa-arcade-arwes-input-wrap"
+
+  let inputEl = h.input
+    .class("oa-arcade-arwes-input")
+    .attrs({
+      type: "text",
+      placeholder: options.placeholder ?? "Enter text",
+      "aria-label": options.ariaLabel ?? options.placeholder ?? "Text input",
+      "data-testid": options.testId ? `${options.testId}-field` : undefined
+    })
+    .prop("disabled", isDisabled)
+    .value(options.value)
+
+  const onInput = options.onInput
+  if (onInput !== undefined && !isDisabled) {
+    inputEl = inputEl.on("input", ({ value }) => onInput(value))
+  }
+
+  const node = h.div
+    .class(cls)
+    .attrs({
+      "data-focused": initialFocused ? "true" : "false",
+      "data-disabled": isDisabled ? "true" : undefined,
+      "data-testid": options.testId
+    })
+    .onMount(
+      AttachArcadeArwesTextInput({ disabled: isDisabled }).pipe(Mount.map((never) => never))
+    )
+    .children(
+      ArcadeFrame(h, {
+        visible: initialFocused,
+        alwaysShowBackground: true,
+        alwaysShowBorder: true,
+        internalSquareSize: options.internalSquareSize ?? 15
+      }),
+      inputEl
+    )
+
+  return options.key !== undefined ? node.key(options.key) : node
 }

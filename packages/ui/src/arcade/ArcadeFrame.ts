@@ -228,15 +228,35 @@ export const AttachArcadeFrame = Mount.makeStream(
             return { edge, type, group, line }
           })
 
+          // Exact Skia `Frame.tsx:174-233` painter's order (back -> front):
+          //   1. 4 `FrameSquare`s at the corners
+          //   2. `AnimatedRectBorder` (4 edge lines)
+          //   3. Opaque `almostBlack` (`--oa-void`) interior rect — masks out the
+          //      inner half of every `FrameSquare`, leaving sleek outer `cyan400`
+          //      L-brackets (`┌ ┐ └ ┘`) with zero hollow squares inside!
+          //   4. Luminous `borderColor` (`--oa-arcade-border`) fill (`0.2` rest,
+          //      `0.7` highlighted, `0.1` `alwaysShowBackground` floor)
           svg.append(
-            bgRect,
-            glowRect,
             ...corners.map((c) => c.group),
-            ...edges.map((e) => e.group)
+            ...edges.map((e) => e.group),
+            bgRect,
+            glowRect
           )
           canvasEl.replaceChildren(svg)
 
           const animations: Array<Animation> = []
+          const readVisible = (): boolean => {
+            const attr = hostEl.getAttribute("data-visible")
+            if (attr === "false") return false
+            if (attr === "true") return true
+            return props.visible !== false
+          }
+          const readAlwaysBorder = (): boolean =>
+            props.alwaysShowBorder === true || hostEl.getAttribute("data-always-border") === "true"
+          const readAlwaysBg = (): boolean =>
+            props.alwaysShowBackground === true || hostEl.getAttribute("data-always-bg") === "true"
+
+          let prevVisible = readVisible()
           let hasRevealed = false
 
           const cancelAnimations = () => {
@@ -254,27 +274,71 @@ export const AttachArcadeFrame = Mount.makeStream(
               props.highlighted === true ||
               hostEl.getAttribute("data-highlighted") === "true" ||
               hostEl.closest("[data-highlighted='true']") !== null
-            const visible = props.visible !== false
-            const floor = props.alwaysShowBackground ? 0.1 : 0
-            const base = isHighlighted ? 0.45 : props.alwaysShowBackground ? 0.14 : 0.06
+            const visible = readVisible()
+            const alwaysBg = readAlwaysBg()
+            // Exact Skia `Frame.tsx:157-165`:
+            // highlightedProgress = isHighlighted ? 0.7 : 0.2
+            // backgroundOpacity = max(scale * highlightedProgress, alwaysShowBackground ? 0.1 : 0)
+            const floor = alwaysBg ? 0.1 : 0
+            const base = isHighlighted ? 0.7 : 0.2
             const targetOpacity = visible ? Math.max(base, floor) : floor
             glowRect.style.opacity = String(targetOpacity)
           }
 
+          const animateVisibility = (fromVisible: boolean, toVisible: boolean) => {
+            const finalScale = toVisible ? 1 : 0
+            const alwaysBorder = readAlwaysBorder()
+            const borderScale = alwaysBorder ? 1 : finalScale
+            for (const c of corners) {
+              c.group.style.transform = `scale(${finalScale})`
+            }
+            for (const e of edges) {
+              e.group.style.transform =
+                e.type === "scaleX" ? `scaleX(${borderScale})` : `scaleY(${borderScale})`
+            }
+            syncHighlight()
+
+            if (!isReducedMotion() && typeof svg.animate === "function") {
+              const duration = Math.max(100, props.durationMs ?? 200)
+              const fromS = fromVisible ? 1 : 0
+              const toS = toVisible ? 1 : 0
+              cancelAnimations()
+              for (const c of corners) {
+                animations.push(
+                  c.group.animate(
+                    [{ transform: `scale(${fromS})` }, { transform: `scale(${toS})` }],
+                    { duration, easing: FRAME_EASE, fill: "both" }
+                  )
+                )
+              }
+              if (!alwaysBorder) {
+                for (const e of edges) {
+                  const from = e.type === "scaleX" ? `scaleX(${fromS})` : `scaleY(${fromS})`
+                  const to = e.type === "scaleX" ? `scaleX(${toS})` : `scaleY(${toS})`
+                  animations.push(
+                    e.group.animate([{ transform: from }, { transform: to }], {
+                      duration,
+                      easing: FRAME_EASE,
+                      fill: "both"
+                    })
+                  )
+                }
+              }
+            }
+          }
+
           const layout = () => {
             const rect = hostEl.getBoundingClientRect()
-            const w = Math.max(16, Math.round(props.width ?? (rect.width || hostEl.clientWidth || 180)))
-            const h = Math.max(16, Math.round(props.height ?? (rect.height || hostEl.clientHeight || 48)))
+            const w = Math.max(16, Math.round(props.width ?? (rect.width || hostEl.clientWidth || 200)))
+            const h = Math.max(16, Math.round(props.height ?? (rect.height || hostEl.clientHeight || 60)))
             const sqBorder = props.internalSquareBorderWidth ?? 3
             const strokeWidth = props.strokeWidth ?? 1.5
             const containerW = Math.max(4, w - sqBorder * 2)
             const containerH = Math.max(4, h - sqBorder * 2)
             const ox = (w - containerW) / 2
             const oy = (h - containerH) / 2
-            const sqSize = Math.max(
-              6,
-              Math.min(Math.min(w, h) * 0.35, props.internalSquareSize ?? Math.round(w * 0.1))
-            )
+            const rawSqSize = props.internalSquareSize ?? w * 0.1
+            const sqSize = Math.max(6, Math.min(Math.min(w, h) * 0.45, rawSqSize))
 
             svg.setAttribute("viewBox", `0 0 ${w} ${h}`)
             svg.setAttribute("width", String(w))
@@ -297,7 +361,7 @@ export const AttachArcadeFrame = Mount.makeStream(
               bottomRight: { x: w - sqSize - ox / 2, y: h - sqSize - oy / 2, ox: w, oy: h }
             }
 
-            const visible = props.visible !== false
+            const visible = readVisible()
             const finalScale = visible ? 1 : 0
             for (const c of corners) {
               const coord = cornerCoords[c.corner]
@@ -310,7 +374,7 @@ export const AttachArcadeFrame = Mount.makeStream(
               c.group.style.transform = `scale(${finalScale})`
             }
 
-            const borderScale = props.alwaysShowBorder ? 1 : finalScale
+            const borderScale = readAlwaysBorder() ? 1 : finalScale
             const cx = ox + containerW / 2
             const cy = oy + containerH / 2
             const edgeSpecs = {
@@ -348,31 +412,11 @@ export const AttachArcadeFrame = Mount.makeStream(
 
             syncHighlight()
 
-            if (!hasRevealed && visible && !isReducedMotion() && typeof svg.animate === "function") {
+            if (!hasRevealed) {
               hasRevealed = true
-              const duration = Math.max(120, props.durationMs ?? 300)
-              cancelAnimations()
-              for (const c of corners) {
-                animations.push(
-                  c.group.animate([{ transform: "scale(0)" }, { transform: "scale(1)" }], {
-                    duration,
-                    easing: FRAME_EASE,
-                    fill: "both"
-                  })
-                )
-              }
-              if (!props.alwaysShowBorder) {
-                for (const e of edges) {
-                  const from = e.type === "scaleX" ? "scaleX(0)" : "scaleY(0)"
-                  const to = e.type === "scaleX" ? "scaleX(1)" : "scaleY(1)"
-                  animations.push(
-                    e.group.animate([{ transform: from }, { transform: to }], {
-                      duration,
-                      easing: FRAME_EASE,
-                      fill: "both"
-                    })
-                  )
-                }
+              prevVisible = visible
+              if (visible && !isReducedMotion() && typeof svg.animate === "function") {
+                animateVisibility(false, true)
               }
             }
           }
@@ -385,11 +429,20 @@ export const AttachArcadeFrame = Mount.makeStream(
 
           const attrObserver =
             typeof MutationObserver !== "undefined"
-              ? new MutationObserver(() => syncHighlight())
+              ? new MutationObserver(() => {
+                  const nextVisible = readVisible()
+                  if (nextVisible !== prevVisible) {
+                    const wasVisible = prevVisible
+                    prevVisible = nextVisible
+                    animateVisibility(wasVisible, nextVisible)
+                  } else {
+                    syncHighlight()
+                  }
+                })
               : null
           attrObserver?.observe(hostEl, {
             attributes: true,
-            attributeFilter: ["data-highlighted", "data-visible"]
+            attributeFilter: ["data-highlighted", "data-visible", "data-always-border", "data-always-bg"]
           })
           const parentButton = hostEl.closest("button")
           if (parentButton && parentButton !== hostEl) {
@@ -425,9 +478,10 @@ export interface ArcadeFrameOptions<Msg, R = never> extends ArcadeFrameMountInpu
 }
 
 /**
- * Port of `OpenAgentsInc/arcade` `Frame`: center-origin `scaleX` / `scaleY`
- * animated rectangular border (`300 ms`), 4 corner `FrameSquare` brackets,
- * live `ResizeObserver` geometry, and press-highlight fill.
+ * Pixel-faithful port of `OpenAgentsInc/arcade` `Frame`:
+ * 4 corner `FrameSquare`s + center-origin `AnimatedRectBorder` drawn behind the
+ * opaque `--oa-void` mask rect (producing outer `cyan400` L-brackets) and a
+ * `0.2 -> 0.7` `borderColor` HUD glow fill animated over `200 ms`.
  */
 export const ArcadeFrame = <Msg, R = never>(
   h: Html.H<Msg>,

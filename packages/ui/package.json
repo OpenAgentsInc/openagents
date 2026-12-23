@@ -56,6 +56,8 @@
     "./fonts/Protomolecule.otf": "./fonts/Protomolecule.otf",
     "./assets/city-cyan.png": "./assets/city-cyan.png",
     "./assets/arcade-splash-logo.png": "./assets/arcade-splash-logo.png",
+    "./assets/arcade-user-face.png": "./assets/arcade-user-face.png",
+    "./assets/arcade-faerie.png": "./assets/arcade-faerie.png",
     "./package.json": "./package.json"
   },
   "scripts": {

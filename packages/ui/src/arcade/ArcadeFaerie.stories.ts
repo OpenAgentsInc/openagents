@@ -20,7 +20,13 @@ export default defineStories({
   ],
   spec: "COMPONENT-LIBRARY.md",
   status: "stable",
-  tokens: ["--oa-arcade-wash", "--oa-arcade-tint", "--oa-arcade-faerie-bg", "--oa-arcade-cursor"],
+  tokens: [
+    "--oa-arcade-wash",
+    "--oa-arcade-tint",
+    "--oa-arcade-faerie-bg",
+    "--oa-arcade-send-bg",
+    "--oa-arcade-cursor"
+  ],
   args: {
     draft: control.text(""),
     recording: control.boolean(false),
@@ -30,7 +36,7 @@ export default defineStories({
     ArcadeSolidScreen(h, {
       testId: "story-faerie-screen",
       children: [
-        h.div.style({ display: "flex", flexDirection: "column", gap: "8px" }).children(
+        h.div.style({ display: "flex", flexDirection: "column" }).children(
           ArcadeFaerieMessage(h, {
             sender: "user",
             message: "Status check",

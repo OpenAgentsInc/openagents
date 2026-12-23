@@ -14,7 +14,8 @@ export const AttachArcadeAnimatedDonut = Mount.makeStream(
     args: {
       radius: Schema.Number,
       strokeWidth: Schema.Number,
-      percentageComplete: Schema.Number
+      percentageComplete: Schema.Number,
+      showTrack: Schema.Boolean
     }
   },
   (hostEl: HTMLElement, props) =>
@@ -29,16 +30,19 @@ export const AttachArcadeAnimatedDonut = Mount.makeStream(
           svg.setAttribute("class", "oa-arcade-donut-svg")
           svg.setAttribute("aria-hidden", "true")
 
-          const track = document.createElementNS(SVG_NS, "circle")
-          track.setAttribute("class", "oa-arcade-donut-track")
-          track.setAttribute("fill", "none")
+          const track = props.showTrack ? document.createElementNS(SVG_NS, "circle") : null
+          if (track) {
+            track.setAttribute("class", "oa-arcade-donut-track")
+            track.setAttribute("fill", "none")
+          }
 
           const arc = document.createElementNS(SVG_NS, "circle")
           arc.setAttribute("class", "oa-arcade-donut-arc")
           arc.setAttribute("fill", "none")
           arc.setAttribute("stroke-linecap", "round")
 
-          svg.append(track, arc)
+          if (track) svg.append(track, arc)
+          else svg.append(arc)
           hostEl.replaceChildren(svg)
 
           const radius = Math.max(8, props.radius)
@@ -65,17 +69,22 @@ export const AttachArcadeAnimatedDonut = Mount.makeStream(
             svg.setAttribute("width", String(w))
             svg.setAttribute("height", String(h))
 
-            for (const c of [track, arc]) {
+            const circles = track ? [track, arc] : [arc]
+            for (const c of circles) {
               c.setAttribute("cx", String(cx))
               c.setAttribute("cy", String(cy))
               c.setAttribute("r", String(innerR))
               c.setAttribute("stroke-width", String(sw))
             }
 
-            arc.style.strokeDasharray = `${circumference} ${circumference}`
-            arc.style.strokeDashoffset = String(circumference * (1 - displayed))
-            arc.style.transformOrigin = `${cx}px ${cy}px`
-            arc.style.transform = "rotate(-90deg)"
+            // Skia `path.addCircle(cx, cy, innerRadius)` starts at 0 rad (3 o'clock)
+            if (displayed <= 0.001) {
+              arc.style.opacity = "0"
+            } else {
+              arc.style.opacity = "1"
+              arc.style.strokeDasharray = `${circumference} ${circumference}`
+              arc.style.strokeDashoffset = String(circumference * (1 - displayed))
+            }
           }
 
           const step = () => {
@@ -137,23 +146,25 @@ export interface ArcadeAnimatedDonutOptions {
   readonly percentageComplete: number
   readonly radius?: number | undefined
   readonly strokeWidth?: number | undefined
+  readonly showTrack?: boolean | undefined
+  readonly tone?: "tint" | "swipe" | undefined
   readonly label?: string | undefined
   readonly className?: string | undefined
   readonly testId?: string | undefined
 }
 
 /**
- * Port of `OpenAgentsInc/arcade` `AnimatedDonut` / `DonutChart`: smooth
- * circular progress ring (`0..1`) with `ResizeObserver` centering and ARIA
- * `progressbar` semantics.
+ * Port of `OpenAgentsInc/arcade` `AnimatedDonut` / `DonutChart`: trackless
+ * round-cap `0..1` Skia circle trim starting at `0 rad` (3 o'clock).
  */
 export const ArcadeAnimatedDonut = <Msg>(
   h: Html.H<Msg>,
   options: ArcadeAnimatedDonutOptions
 ) => {
   const progress = clampProgress(options.percentageComplete)
-  const radius = options.radius ?? 22
-  const strokeWidth = options.strokeWidth ?? 3.5
+  const radius = options.radius ?? 24
+  const strokeWidth = options.strokeWidth ?? 4
+  const showTrack = options.showTrack ?? false
   const pct = Math.round(progress * 100)
   const size = radius * 2
   const cls = options.className ? `oa-arcade-donut ${options.className}` : "oa-arcade-donut"
@@ -168,13 +179,15 @@ export const ArcadeAnimatedDonut = <Msg>(
       "aria-valuemax": "100",
       "aria-valuenow": String(pct),
       "data-progress": progress.toFixed(4),
+      "data-tone": options.tone ?? "tint",
       "data-testid": options.testId
     })
     .onMount(
       AttachArcadeAnimatedDonut({
         radius,
         strokeWidth,
-        percentageComplete: progress
+        percentageComplete: progress,
+        showTrack
       }).pipe(Mount.map((never) => never))
     )
 

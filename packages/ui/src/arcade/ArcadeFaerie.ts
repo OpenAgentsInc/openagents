@@ -4,6 +4,23 @@ import type { Html } from "effect/ui/html"
 import { Icon } from "../Icon.ts"
 import { RingGlyph } from "../RingGlyph.ts"
 import type { UiSlot } from "../types.ts"
+import { ArcadeActivityIndicator } from "./ArcadeActivityIndicator.ts"
+
+const userAvatarAssetUrl = (() => {
+  try {
+    return new URL("../../assets/arcade-user-face.png", import.meta.url).href
+  } catch {
+    return ""
+  }
+})()
+
+const faerieAvatarAssetUrl = (() => {
+  try {
+    return new URL("../../assets/arcade-faerie.png", import.meta.url).href
+  } catch {
+    return ""
+  }
+})()
 
 export const AttachArcadeAnimatedTyping = Mount.makeStream(
   "openagents/AttachArcadeAnimatedTyping",
@@ -99,8 +116,7 @@ export interface ArcadeAnimatedTypingOptions<Msg> {
 
 /**
  * Port of `OpenAgentsInc/arcade` `Faerie/AnimatedTyping`: multi-message
- * streaming typewriter with `250 ms` blinking cursor and deterministic fiber/timer
- * teardown on unmount.
+ * streaming typewriter with `250 ms` `#8ea960` blinking cursor.
  */
 export const ArcadeAnimatedTyping = <Msg>(
   h: Html.H<Msg>,
@@ -187,7 +203,7 @@ export interface ArcadeCopyButtonOptions<Msg> {
 
 /**
  * Port of `OpenAgentsInc/arcade` `Faerie/CopyButton`: accessible clipboard copy
- * trigger with crisp icon feedback and zero modal alerts.
+ * trigger with crisp icon feedback.
  */
 export const ArcadeCopyButton = <Msg>(
   h: Html.H<Msg>,
@@ -226,6 +242,7 @@ export interface ArcadeFaerieMessageOptions<Msg> {
   readonly key?: string | undefined
   readonly sender: "user" | "faerie"
   readonly message: string
+  readonly avatarUrl?: string | undefined
   readonly timestamp?: string | undefined
   readonly loading?: boolean | undefined
   readonly streaming?: boolean | undefined
@@ -237,9 +254,10 @@ export interface ArcadeFaerieMessageOptions<Msg> {
 }
 
 /**
- * Port of `OpenAgentsInc/arcade` `Faerie/Message`: user vs. Faerie AI message
- * row with geometric identity badge, streaming typewriter or loading state, and
- * optional copy button.
+ * Pixel-faithful port of `OpenAgentsInc/arcade` `Faerie/Message`:
+ * full-width flat rows (`transparent` user, `#1c1c1d` Faerie), `30×30` original
+ * `face.png` / `faerie.png` avatars, `16px` white text, and `ArcadeActivityIndicator`
+ * loading state.
  */
 export const ArcadeFaerieMessage = <Msg>(
   h: Html.H<Msg>,
@@ -247,6 +265,8 @@ export const ArcadeFaerieMessage = <Msg>(
 ) => {
   const isFaerie = options.sender === "faerie"
   const isLoading = options.loading === true || options.message === "LOADING"
+  const resolvedAvatar =
+    options.avatarUrl ?? (isFaerie ? faerieAvatarAssetUrl : userAvatarAssetUrl)
   const cls = options.className
     ? `oa-arcade-faerie-msg ${options.className}`
     : "oa-arcade-faerie-msg"
@@ -255,16 +275,23 @@ export const ArcadeFaerieMessage = <Msg>(
     .class("oa-arcade-faerie-avatar")
     .attrs({ "aria-hidden": "true", "data-sender": options.sender })
     .children(
-      isFaerie
-        ? Icon(h, { name: "sparkles", size: 16 })
-        : RingGlyph(h, { state: "person", size: 12, decorative: true })
+      resolvedAvatar.length > 0
+        ? h.img.class("oa-arcade-faerie-avatar-img").attrs({
+            src: resolvedAvatar,
+            width: "30",
+            height: "30",
+            alt: ""
+          })
+        : isFaerie
+          ? Icon(h, { name: "sparkles", size: 16 })
+          : RingGlyph(h, { state: "person", size: 12, decorative: true })
     )
 
   const body = isLoading
     ? h.div
         .class("oa-arcade-faerie-loading")
         .attrs({ role: "status", "aria-label": "Thinking" })
-        .children(RingGlyph(h, { state: "working", size: 14, label: "Thinking" }))
+        .children(ArcadeActivityIndicator(h, { type: "small", size: 22, strokeWidth: 2.5, label: "Thinking" }))
     : options.streaming
       ? ArcadeAnimatedTyping(h, {
           messages: [options.message],
@@ -287,7 +314,7 @@ export const ArcadeFaerieMessage = <Msg>(
           ? h.div.class("oa-arcade-faerie-meta").children(
               options.timestamp
                 ? h.span.class("oa-arcade-faerie-time").children(options.timestamp)
-                : null,
+                : h.span,
               options.showCopy && !isLoading
                 ? ArcadeCopyButton(h, {
                     text: options.message,
@@ -317,9 +344,10 @@ export interface ArcadeFaerieComposerOptions<Msg> {
 }
 
 /**
- * Port of `OpenAgentsInc/arcade` `Faerie/MessageInput`: cyan-framed voice-mic
- * toggle + synchronous DOM text control (preserving cursor & IME composition) +
- * send trigger.
+ * Pixel-faithful port of `OpenAgentsInc/arcade` `Faerie/MessageInput`:
+ * flat full-width `overlay20` bar, `40×40` voice button, `40px` `overlay20` pill
+ * input (`placeholder: #06b6d4`), and `40×40` `#0891b2` (`cyan600`) circular send
+ * button with `#cffafe` (`cyan100`) `arrow-up` icon.
  */
 export const ArcadeFaerieComposer = <Msg>(
   h: Html.H<Msg>,
@@ -397,7 +425,7 @@ export const ArcadeFaerieComposer = <Msg>(
       "data-testid": `${testId}-send`
     })
     .prop("disabled", !canSend)
-    .children(Icon(h, { name: "arrow-up", size: 16 }))
+    .children(Icon(h, { name: "arrow-up", size: 20 }))
 
   if (canSend) {
     sendBtn = sendBtn.on("click", options.onSubmit)
@@ -424,8 +452,8 @@ export interface ArcadeSolidScreenOptions<Msg, R = never> {
 }
 
 /**
- * Port of `OpenAgentsInc/arcade` `Faerie/SolidScreen`: full-height obsidian
- * stage layout container.
+ * Port of `OpenAgentsInc/arcade` `Faerie/SolidScreen`: full-height `#030303`
+ * obsidian stage layout container.
  */
 export const ArcadeSolidScreen = <Msg, R = never>(
   h: Html.H<Msg>,

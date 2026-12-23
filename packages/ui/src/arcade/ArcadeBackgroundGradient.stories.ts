@@ -8,21 +8,30 @@ export default defineStories({
   covers: ["ArcadeBackgroundGradient"],
   spec: "COMPONENT-LIBRARY.md",
   status: "stable",
-  tokens: ["--oa-void", "--oa-arcade-separator", "--oa-ink-primary"],
+  tokens: ["--oa-void", "--oa-arcade-white"],
   args: {
     primary: control.text("Relay mesh"),
     muted: control.text("$12.00")
   },
   render: (h, args) =>
     ArcadeBackgroundGradient(h, {
-      width: 240,
-      height: 112,
+      width: 256,
+      height: 160,
       testId: "story-arcade-bg-gradient",
       children: InlinePair(h, { primary: args.primary, muted: args.muted })
     }),
   stories: {
     Default: {
       play: ({ play, Locator }) => play.expect(Locator.testId("story-arcade-bg-gradient")).toExist()
+    },
+    PureSlab: {
+      render: (h) =>
+        ArcadeBackgroundGradient(h, {
+          width: 256,
+          height: 160,
+          testId: "story-arcade-bg-gradient-slab"
+        }),
+      budget: { words: 0 }
     }
   },
   budget: { words: 4 }

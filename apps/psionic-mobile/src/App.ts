@@ -2536,7 +2536,6 @@ export const PsionicMobileApp = Html.component({
         const questions = parseQuestionApprovalSpec(appr)
         return ArcadeFrame(h, {
           key: `appr-${appr.approvalID}`,
-          highlighted: isPrimaryCard,
           alwaysShowBackground: true,
           internalSquareSize: 12,
           className: "pm-arcade-panel",
@@ -2673,7 +2672,6 @@ export const PsionicMobileApp = Html.component({
         const planMarkdown = parsePlanApprovalMarkdown(appr)
         return ArcadeFrame(h, {
           key: `appr-${appr.approvalID}`,
-          highlighted: isPrimaryCard,
           alwaysShowBackground: true,
           internalSquareSize: 12,
           className: "pm-arcade-panel",
@@ -2754,7 +2752,6 @@ export const PsionicMobileApp = Html.component({
 
       return ArcadeFrame(h, {
         key: `appr-${appr.approvalID}`,
-        highlighted: isPrimaryCard,
         alwaysShowBackground: true,
         internalSquareSize: 12,
         className: "pm-arcade-panel",
@@ -3148,7 +3145,6 @@ export const PsionicMobileApp = Html.component({
     const renderConfirmHostCard = (preview: PendingPairPreview) =>
       ArcadeFrame(h, {
         key: "confirm-host-frame",
-        highlighted: true,
         alwaysShowBackground: true,
         internalSquareSize: 14,
         className: "pm-arcade-panel",

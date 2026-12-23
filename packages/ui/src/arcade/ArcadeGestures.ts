@@ -49,11 +49,16 @@ export const AttachArcadeSwipeable = Mount.makeStream(
             hostEl.setAttribute("data-fully-swiped", swiped ? "true" : "false")
             donutHost?.setAttribute("data-progress", donutPct.toFixed(4))
             donutHost?.setAttribute("aria-valuenow", String(Math.round(donutPct * 100)))
+            if (donutHost) {
+              // Exact `SwipeableItem/index.tsx:101-116`: donut pops to scale(2) & fades at completion
+              donutHost.style.transform = swiped ? "scale(2)" : "scale(1)"
+              donutHost.style.opacity = swiped ? "0" : "1"
+            }
 
             if (revealEl) {
-              revealEl.style.opacity = progress > 0.25 ? "1" : "0"
-              const scale = swiped ? 1.35 : 1
-              revealEl.style.transform = `translate3d(${(tx / 10).toFixed(1)}px, 0, 0) scale(${scale})`
+              // Exact `SwipeableItem/index.tsx:78-97`: appears at `progress > 0.3`, translates `tx / 10`
+              revealEl.style.opacity = progress > 0.3 ? "1" : "0"
+              revealEl.style.transform = `translate3d(${(tx / 10).toFixed(1)}px, 0, 0)`
             }
           }
 
@@ -62,14 +67,17 @@ export const AttachArcadeSwipeable = Mount.makeStream(
               applyTranslation(0)
               return
             }
-            // Clamped spring return (`mass: 0.5, overshootClamping: true`)
             let velocity = 0
             const step = () => {
               const force = -220 * currentTx - 22 * velocity
               const accel = force / 0.5
               velocity += accel * (1 / 60)
               const next = currentTx + velocity * (1 / 60)
-              if ((currentTx > 0 && next <= 0) || (currentTx < 0 && next >= 0) || Math.abs(next) < 0.6) {
+              if (
+                (currentTx > 0 && next <= 0) ||
+                (currentTx < 0 && next >= 0) ||
+                Math.abs(next) < 0.6
+              ) {
                 applyTranslation(0)
                 snapRaf = null
                 return
@@ -97,7 +105,6 @@ export const AttachArcadeSwipeable = Mount.makeStream(
             if (activePointerId !== event.pointerId || props.disabled) return
             const dx = event.clientX - startX
             const dy = event.clientY - startY
-            // [-10, 10] deadzone so vertical scrolling never conflicts
             if (!dragging) {
               if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) {
                 activePointerId = null
@@ -160,8 +167,9 @@ export interface ArcadeSwipeableItemOptions<Msg, R = never> {
 
 /**
  * Port of `OpenAgentsInc/arcade` `SwipeableItem`: horizontal pan gesture with
- * `[-10, 10]` deadzone, live `ArcadeAnimatedDonut` progress reveal (`progress ** 2`),
- * clamped `mass: 0.5` spring snap-back, and accessible keyboard fallback button.
+ * `[-10, 10]` deadzone, `35×35` `cyan950` badge + `rgba(255,255,255,0.5)`
+ * `ArcadeAnimatedDonut` (`radius: 17.5, strokeWidth: 3`), clamped `mass: 0.5`
+ * spring snap-back, and accessible keyboard trigger.
  */
 export const ArcadeSwipeableItem = <Msg, R = never>(
   h: Html.H<Msg>,
@@ -223,13 +231,14 @@ export const ArcadeSwipeableItem = <Msg, R = never>(
           h.span.class("oa-arcade-swipe-badge").children(
             Icon(h, {
               name: direction === "left" ? "arrow-left" : "arrow-right",
-              size: 16
+              size: 14
             })
           ),
           ArcadeAnimatedDonut(h, {
             percentageComplete: 0,
-            radius: 18,
+            radius: 17.5,
             strokeWidth: 3,
+            tone: "swipe",
             label: actionLabel
           })
         ),
@@ -295,7 +304,7 @@ export interface ArcadeTouchableFeedbackOptions<Msg, R = never> {
 
 /**
  * Port of `OpenAgentsInc/arcade` `TouchableFeedback`: smooth `100 ms` press
- * wash + micro-scale wrapper for touch/pointer/keyboard surfaces.
+ * `rgba(69, 210, 255, 0.11)` wash wrapper for touch/pointer/keyboard surfaces.
  */
 export const ArcadeTouchableFeedback = <Msg, R = never>(
   h: Html.H<Msg>,

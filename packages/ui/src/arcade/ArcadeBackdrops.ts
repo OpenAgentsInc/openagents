@@ -12,6 +12,14 @@ const cityAssetUrl = (() => {
   }
 })()
 
+const splashLogoAssetUrl = (() => {
+  try {
+    return new URL("../../assets/arcade-splash-logo.png", import.meta.url).href
+  } catch {
+    return ""
+  }
+})()
+
 export const AttachArcadeSpotlight = Mount.makeStream(
   "openagents/AttachArcadeSpotlight",
   { args: {} },
@@ -30,7 +38,7 @@ export const AttachArcadeSpotlight = Mount.makeStream(
           const paint = () => {
             const rect = hostEl.getBoundingClientRect()
             const w = Math.max(80, Math.round(rect.width || 360))
-            const h = Math.max(80, Math.round(rect.height || 240))
+            const h = Math.max(80, Math.round(rect.height || 260))
             const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1))
             canvas.width = Math.round(w * dpr)
             canvas.height = Math.round(h * dpr)
@@ -44,6 +52,8 @@ export const AttachArcadeSpotlight = Mount.makeStream(
             ctx.fillStyle = ARCADE_TOKENS.black
             ctx.fillRect(0, 0, w, h)
 
+            // Exact `Spotlight.tsx`: center `(w / 2, h / 3.2)`, `r = Math.max(w / 2, h * 0.45)`,
+            // stops `rgba(0, 42, 59, 0.7)` -> `#000000`
             const r = Math.max(w / 2, h * 0.45)
             const cx = w / 2
             const cy = h / 3.2
@@ -113,9 +123,8 @@ export interface ArcadeCityBackgroundOptions<Msg, R = never> {
 }
 
 /**
- * Port of `OpenAgentsInc/arcade` `CityBackground`: cyberpunk cyan-city backdrop
- * (`city-cyan.png` + architectural vector horizon layer) behind an obsidian
- * `rgba(0, 0, 0, 0.75)` veil.
+ * Port of `OpenAgentsInc/arcade` `CityBackground`: original `city-cyan.png`
+ * cyberpunk skyline behind an obsidian `rgba(0, 0, 0, 0.75)` veil.
  */
 export const ArcadeCityBackground = <Msg, R = never>(
   h: Html.H<Msg>,
@@ -152,7 +161,6 @@ export const ArcadeCityBackground = <Msg, R = never>(
             src,
             alt: "",
             "aria-hidden": "true",
-            loading: "lazy",
             decoding: "async"
           })
         : null,
@@ -207,7 +215,7 @@ export const AttachArcadeSplashDissolve = Mount.makeStream(
             blur = Math.min(maxBlur, blur + stepPx)
             const ratio = blur / maxBlur
             emblem.style.filter = `blur(${blur.toFixed(1)}px)`
-            emblem.style.opacity = (1 - ratio * 0.92).toFixed(3)
+            emblem.style.opacity = (1 - ratio * 0.94).toFixed(3)
             hostEl.setAttribute("data-blur", String(Math.round(blur)))
             if (blur >= maxBlur) {
               hostEl.setAttribute("data-dissolve-state", "complete")
@@ -239,6 +247,7 @@ export interface ArcadeSplashDissolveOptions<Msg> {
   readonly maxBlurPx?: number | undefined
   readonly stepPx?: number | undefined
   readonly tickMs?: number | undefined
+  readonly logoUrl?: string | undefined
   readonly wordmark?: string | undefined
   readonly onComplete?: Msg | undefined
   readonly className?: string | undefined
@@ -246,9 +255,9 @@ export interface ArcadeSplashDissolveOptions<Msg> {
 }
 
 /**
- * Port of `OpenAgentsInc/arcade` `SplashScreen`: `500 ms` hold followed by a
- * progressive `0..300px` clamp-blur dissolve of the Arcade beacon emblem,
- * emitting optional `onComplete: Msg`.
+ * Port of `OpenAgentsInc/arcade` `SplashScreen` (`app/screens/SplashScreen/SplashScreen.tsx`):
+ * `212×212` `bootsplash_logo.png` (`arcade-splash-logo.png`) on `#000000`, `500 ms`
+ * hold followed by progressive `+2px / 20ms` Gaussian blur dissolve up to `300px`.
  */
 export const ArcadeSplashDissolve = <Msg>(
   h: Html.H<Msg>,
@@ -256,36 +265,35 @@ export const ArcadeSplashDissolve = <Msg>(
 ) => {
   const holdMs = options?.holdMs ?? 500
   const maxBlurPx = options?.maxBlurPx ?? 300
-  const stepPx = options?.stepPx ?? 6
+  const stepPx = options?.stepPx ?? 2
   const tickMs = options?.tickMs ?? 20
+  const src = options?.logoUrl ?? splashLogoAssetUrl
   const cls = options?.className
     ? `oa-arcade-splash ${options.className}`
     : "oa-arcade-splash"
 
-  // Vector rendition of the Arcade triangle-beacon emblem (matches bootsplash_logo.png)
-  const emblemSvg = h.svg
-    .class("oa-arcade-splash-svg")
-    .attrs({ viewBox: "0 0 212 212", width: "120", height: "120", "aria-hidden": "true" })
-    .children(
-      h.path.attrs({
-        class: "oa-arcade-splash-stroke",
-        d: "M 64 166 H 44 Q 26 166 35 150 L 95 48 Q 106 30 117 48 L 177 150 Q 186 166 168 166 H 148",
-        fill: "none",
-        "stroke-width": "14",
-        "stroke-linecap": "round",
-        "stroke-linejoin": "round"
-      }),
-      h.circle.attrs({
-        class: "oa-arcade-splash-fill",
-        cx: "106",
-        cy: "126",
-        r: "20"
-      }),
-      h.path.attrs({
-        class: "oa-arcade-splash-fill",
-        d: "M 95 138 L 106 174 L 117 138 Z"
-      })
-    )
+  const emblemVisual =
+    src.length > 0
+      ? h.img.class("oa-arcade-splash-img").attrs({
+          src,
+          width: "212",
+          height: "212",
+          alt: "",
+          "aria-hidden": "true"
+        })
+      : h.svg
+          .class("oa-arcade-splash-svg")
+          .attrs({ viewBox: "0 0 212 212", width: "212", height: "212", "aria-hidden": "true" })
+          .children(
+            h.circle.attrs({
+              class: "oa-arcade-splash-stroke",
+              cx: "106",
+              cy: "106",
+              r: "72",
+              fill: "none",
+              "stroke-width": "12"
+            })
+          )
 
   const node = h.div
     .class(cls)
@@ -305,7 +313,7 @@ export const ArcadeSplashDissolve = <Msg>(
     )
     .children(
       h.div.class("oa-arcade-splash-emblem").children(
-        emblemSvg,
+        emblemVisual,
         options?.wordmark
           ? h.span
               .class("oa-arcade-wordmark")

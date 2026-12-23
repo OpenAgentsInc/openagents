@@ -31,6 +31,15 @@
   --oa-arcade-cursor: var(--oa-ink-primary);
   --oa-arcade-faerie-bg: var(--oa-surface-1);
   --oa-arcade-veil: rgba(0, 0, 0, 0.75);
+  --oa-arcade-white: var(--oa-ink-primary);
+  --oa-arcade-btn-hud-bg: var(--oa-surface-1);
+  --oa-arcade-popup-bg: var(--oa-surface-2);
+  --oa-arcade-popup-fg: var(--oa-ink-primary);
+  --oa-arcade-popup-hover: rgba(255, 255, 255, 0.08);
+  --oa-arcade-popup-sep: var(--oa-hairline);
+  --oa-arcade-send-bg: var(--oa-surface-3);
+  --oa-arcade-send-fg: var(--oa-ink-primary);
+  --oa-arcade-donut-swipe: rgba(255, 255, 255, 0.5);
 
   /* Code content only. Chrome never uses these. */
   --codeblock-syntax-1: #e6b673;
@@ -108,6 +117,15 @@
   --oa-arcade-cursor: #8ea960;
   --oa-arcade-faerie-bg: #1c1c1d;
   --oa-arcade-veil: rgba(0, 0, 0, 0.75);
+  --oa-arcade-white: #ffffff;
+  --oa-arcade-btn-hud-bg: rgba(0, 0, 0, 0.5);
+  --oa-arcade-popup-bg: rgba(255, 255, 255, 0.78);
+  --oa-arcade-popup-fg: #030303;
+  --oa-arcade-popup-hover: rgba(6, 182, 212, 0.16);
+  --oa-arcade-popup-sep: rgba(3, 3, 3, 0.09);
+  --oa-arcade-send-bg: #0891b2;
+  --oa-arcade-send-fg: #cffafe;
+  --oa-arcade-donut-swipe: rgba(255, 255, 255, 0.5);
 
   --color-ring: var(--oa-hairline-strong);
   --color-background-primary-soft-alpha: rgba(69, 210, 255, 0.11);

@@ -1,7 +1,7 @@
 import { Effect, Schema, Stream } from "effect"
 import { Mount } from "effect/ui"
 import type { Html } from "effect/ui/html"
-import { ARCADE_TOKENS, subscribeColorThemeChanges } from "../Theme.ts"
+import { ARCADE_TOKENS, DARKLIT_TOKENS, getActiveColorTheme, subscribeColorThemeChanges } from "../Theme.ts"
 
 export interface DampedSpringState {
   readonly position: number
@@ -16,14 +16,13 @@ export interface DampedSpringConfig {
 
 export const ARCADE_OUTER_SPRING: DampedSpringConfig = {
   mass: 1.5,
-  stiffness: 180,
+  stiffness: 120,
   damping: 15
 }
 
 /**
  * Semi-implicit Euler step for Arcade's outer damped-spring loop
- * (`mass: 1.5, initial velocity: 100, damping: 15`). Loops back to `0` once
- * settled near `1` so the indicator pulses continuously like Skia `useSpring({ loop: true })`.
+ * (`useSpring({ to: 1, from: 0 }, { mass: 1.5, velocity: 100, damping: 15, loop: true })`).
  */
 export const stepDampedSpring = (
   state: DampedSpringState,
@@ -35,8 +34,8 @@ export const stepDampedSpring = (
   const accel = (-config.stiffness * displacement - config.damping * state.velocity) / config.mass
   const nextVelocity = state.velocity + accel * dt
   const nextPosition = state.position + nextVelocity * dt
-  if (Math.abs(1 - nextPosition) < 0.008 && Math.abs(nextVelocity) < 0.08) {
-    return { position: 0, velocity: 100 / 60 }
+  if (Math.abs(1 - nextPosition) < 0.006 && Math.abs(nextVelocity) < 0.06) {
+    return { position: 0, velocity: 2.2 }
   }
   return { position: nextPosition, velocity: nextVelocity }
 }
@@ -62,7 +61,7 @@ const quarterArcPath = (cx: number, cy: number, r: number, startDeg: number): st
 }
 
 /**
- * Declarative SVG dual-arc (`0..90°` and `180..270°`) primitive matching
+ * Declarative SVG dual-arc (`0..90°` and `180..270°`, butt caps) matching
  * `OpenAgentsInc/arcade` `AnimatedArc`.
  */
 export const ArcadeAnimatedArc = <Msg>(
@@ -86,8 +85,8 @@ export const ArcadeAnimatedArc = <Msg>(
       h.path.class("oa-arcade-arc-path").attrs({
         d,
         fill: "none",
-        "stroke-width": String(options.strokeWidth ?? 3),
-        "stroke-linecap": "round"
+        "stroke-width": String(options.strokeWidth ?? 6),
+        "stroke-linecap": "butt"
       })
     )
 }
@@ -98,7 +97,7 @@ export const AttachArcadeActivityIndicator = Mount.makeStream(
     args: {
       type: Schema.Literals(["small", "large"]),
       size: Schema.Number,
-      strokeWidth: Schema.Number
+      strokeWidth: Schema.optional(Schema.Number)
     }
   },
   (hostEl: HTMLElement, props) =>
@@ -114,7 +113,7 @@ export const AttachArcadeActivityIndicator = Mount.makeStream(
           hostEl.prepend(canvas)
 
           const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1))
-          const size = Math.max(20, props.size)
+          const size = Math.max(14, props.size)
           canvas.width = Math.round(size * dpr)
           canvas.height = Math.round(size * dpr)
           canvas.style.width = `${size}px`
@@ -127,66 +126,108 @@ export const AttachArcadeActivityIndicator = Mount.makeStream(
             }
           }
 
-          let tintColor: string = ARCADE_TOKENS.tint
-          const refreshThemeColor = () => {
-            if (typeof getComputedStyle === "function") {
-              const raw = getComputedStyle(hostEl).getPropertyValue("--oa-arcade-tint").trim()
-              if (raw.length > 0) tintColor = raw
-            }
+          const resolvePalette = (): { readonly tint: string; readonly core: string } => {
+            const inDarklit =
+              hostEl.closest("[data-color-theme='darklit']") !== null &&
+              hostEl.closest("[data-color-theme='arcade']") === null
+                ? true
+                : hostEl.closest("[data-color-theme='arcade']") !== null
+                  ? false
+                  : getActiveColorTheme() === "darklit"
+            return inDarklit
+              ? { tint: DARKLIT_TOKENS.inkPrimary, core: DARKLIT_TOKENS.void }
+              : { tint: ARCADE_TOKENS.tint, core: ARCADE_TOKENS.black }
           }
-          refreshThemeColor()
 
           const reducedMotion =
             typeof window.matchMedia === "function" &&
             window.matchMedia("(prefers-reduced-motion: reduce)").matches
 
-          const drawDualArc = (
-            radius: number,
+          // Exact Skia `ActivityIndicator/index.tsx` + `AnimatedArc.tsx` geometry:
+          // Reference size = 240, internalOffset = 30, strokeWidth = 10,
+          // internalRadius = (240/2 - 30)/2 = 45 (arc radius = 22.5, outer 1.8x = 40.5).
+          // For compact inline spinners (< 40px, e.g. buttons/headers), keep readable stroke/radii.
+          const compact = size < 40
+          const unit = size / 240
+          const sw =
+            props.strokeWidth ?? (compact ? Math.max(1.8, size * 0.12) : 10 * unit)
+          const innerInternalR = compact ? size * 0.48 : 45 * unit
+          const outerInternalR = compact ? size * 0.78 : 45 * 1.8 * unit
+
+          const drawSkiaAnimatedArc = (
+            internalRadius: number,
             rotationRad: number,
-            alpha: number,
-            lineWidth: number
+            tintColor: string,
+            coreColor: string
           ) => {
             const cx = size / 2
             const cy = size / 2
+            const arcR = internalRadius / 2
+            const discR = internalRadius / 2 + sw / 2
+            const blurSigma = Math.max(0.8, discR / 4)
+
             ctx.save()
             ctx.scale(dpr, dpr)
+
+            // 1. `<Circle cx cy r={r} color={color}><BlurMask style="solid" blur={r / 4} /></Circle>`
+            if (!compact) {
+              ctx.save()
+              ctx.fillStyle = tintColor
+              if (typeof ctx.filter === "string") {
+                ctx.filter = `blur(${(blurSigma * dpr).toFixed(2)}px)`
+              } else {
+                ctx.shadowColor = tintColor
+                ctx.shadowBlur = blurSigma * 2
+              }
+              ctx.beginPath()
+              ctx.arc(cx, cy, discR, 0, Math.PI * 2)
+              ctx.fill()
+              ctx.restore()
+
+              // 2. `<Circle cx cy r={r} />` (solid black interior cutout leaving outer halo)
+              ctx.save()
+              ctx.fillStyle = coreColor
+              ctx.beginPath()
+              ctx.arc(cx, cy, discR, 0, Math.PI * 2)
+              ctx.fill()
+              ctx.restore()
+            }
+
+            // 3. Two opposing 90° butt-cap arcs (`0..π/2` and `π..3π/2`) rotated around center
+            ctx.save()
             ctx.translate(cx, cy)
             ctx.rotate(rotationRad)
             ctx.strokeStyle = tintColor
-            ctx.lineWidth = lineWidth
-            ctx.lineCap = "round"
-            ctx.globalAlpha = alpha
-            ctx.shadowColor = tintColor
-            ctx.shadowBlur = Math.max(2, radius * 0.25)
+            ctx.lineWidth = sw
+            ctx.lineCap = "butt"
 
             ctx.beginPath()
-            ctx.arc(0, 0, radius, 0, Math.PI / 2)
+            ctx.arc(0, 0, arcR, 0, Math.PI / 2)
             ctx.stroke()
 
             ctx.beginPath()
-            ctx.arc(0, 0, radius, Math.PI, (3 * Math.PI) / 2)
+            ctx.arc(0, 0, arcR, Math.PI, (3 * Math.PI) / 2)
             ctx.stroke()
+            ctx.restore()
+
             ctx.restore()
           }
 
-          const innerR = size * 0.22
-          const outerR = size * 0.39
-          const sw = props.strokeWidth
-
           const renderFrame = (innerProg: number, outerProg: number) => {
+            const { tint, core } = resolvePalette()
             ctx.clearRect(0, 0, canvas.width, canvas.height)
+            // Outer ("large") draws first, counter-clockwise `0 -> -π`
             if (props.type === "large") {
-              const outerAlpha = 0.55 + 0.45 * Math.min(1, Math.max(0, outerProg))
-              drawDualArc(outerR, -outerProg * Math.PI, outerAlpha, sw)
+              drawSkiaAnimatedArc(outerInternalR, -outerProg * Math.PI, tint, core)
             }
-            drawDualArc(innerR, innerProg * Math.PI * 2, 0.95, sw)
+            // Inner draws on top, clockwise `0 -> +π` every 500ms
+            drawSkiaAnimatedArc(innerInternalR, innerProg * Math.PI, tint, core)
           }
 
           if (reducedMotion || typeof window.requestAnimationFrame !== "function") {
-            renderFrame(0.12, 0.5)
+            renderFrame(0.18, 0.45)
             const unsub = subscribeColorThemeChanges(() => {
-              refreshThemeColor()
-              renderFrame(0.12, 0.5)
+              renderFrame(0.18, 0.45)
             })
             return () => {
               unsub()
@@ -198,7 +239,7 @@ export const AttachArcadeActivityIndicator = Mount.makeStream(
           let visible = true
           let lastMs: number | null = null
           let innerElapsedMs = 0
-          let spring: DampedSpringState = { position: 0, velocity: 100 / 60 }
+          let spring: DampedSpringState = { position: 0, velocity: 2.2 }
 
           const tick = (nowMs: number) => {
             if (!visible) {
@@ -237,7 +278,6 @@ export const AttachArcadeActivityIndicator = Mount.makeStream(
           start()
 
           const unsubTheme = subscribeColorThemeChanges(() => {
-            refreshThemeColor()
             renderFrame(innerElapsedMs / 500, spring.position)
           })
 
@@ -267,16 +307,17 @@ export interface ArcadeActivityIndicatorOptions {
 }
 
 /**
- * Port of `OpenAgentsInc/arcade` `ActivityIndicator`: concentric dual-arc
- * Canvas2D `Mount` with outer damped-spring loop and inner `500 ms` linear loop.
+ * Pixel-faithful port of `OpenAgentsInc/arcade` `ActivityIndicator`:
+ * Skia `AnimatedArc` concentric HUD rings (`BlurMask(solid, r/4)` outer cyan
+ * glow + black core disc + butt-capped dual `90°` arcs; outer damped spring
+ * counter-clockwise + inner `500 ms` linear clockwise).
  */
 export const ArcadeActivityIndicator = <Msg>(
   h: Html.H<Msg>,
   options?: ArcadeActivityIndicatorOptions | undefined
 ) => {
   const type = options?.type ?? "small"
-  const size = options?.size ?? (type === "large" ? 72 : 36)
-  const strokeWidth = options?.strokeWidth ?? (type === "large" ? 3.5 : 2.5)
+  const size = options?.size ?? (type === "large" ? 200 : 120)
   const label = options?.label ?? "Loading"
   const cls = options?.className
     ? `oa-arcade-activity ${options.className}`
@@ -292,7 +333,11 @@ export const ArcadeActivityIndicator = <Msg>(
       "data-testid": options?.testId
     })
     .onMount(
-      AttachArcadeActivityIndicator({ type, size, strokeWidth }).pipe(Mount.map((never) => never))
+      AttachArcadeActivityIndicator({
+        type,
+        size,
+        strokeWidth: options?.strokeWidth
+      }).pipe(Mount.map((never) => never))
     )
     .children(h.span.class("sr-only oa-sr-only").children(label))
 

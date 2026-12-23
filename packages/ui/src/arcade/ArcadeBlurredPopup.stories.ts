@@ -11,7 +11,7 @@ export default defineStories({
   covers: ["ArcadeBlurredPopup", "ArcadeTouchablePopupHandler"],
   spec: "COMPONENT-LIBRARY.md",
   status: "stable",
-  tokens: ["--oa-surface-1", "--oa-arcade-border", "--oa-arcade-veil", "--oa-arcade-wash"],
+  tokens: ["--oa-arcade-popup-bg", "--oa-arcade-popup-fg", "--oa-arcade-border", "--oa-arcade-btn-hud-bg"],
   args: {
     open: control.boolean(false),
     maxBlur: control.number(10, { min: 2, max: 20, step: 2 }),

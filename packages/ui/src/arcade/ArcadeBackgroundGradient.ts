@@ -1,7 +1,7 @@
 import { Effect, Schema, Stream } from "effect"
 import { Mount } from "effect/ui"
 import type { Html } from "effect/ui/html"
-import { ARCADE_TOKENS, subscribeColorThemeChanges } from "../Theme.ts"
+import { ARCADE_TOKENS, DARKLIT_TOKENS, getActiveColorTheme, subscribeColorThemeChanges } from "../Theme.ts"
 import type { UiSlot } from "../types.ts"
 
 const roundedRectPath = (
@@ -44,7 +44,8 @@ export const AttachArcadeBackgroundGradient = Mount.makeStream(
           canvas.setAttribute("aria-hidden", "true")
           canvasHolder.replaceChildren(canvas)
 
-          const pad = props.padding ?? 28
+          // Exact `BackgroundGradient.tsx:18`: `canvasPadding = 40`
+          const pad = props.padding ?? 40
           const reducedMotion =
             typeof window.matchMedia === "function" &&
             window.matchMedia("(prefers-reduced-motion: reduce)").matches
@@ -52,16 +53,50 @@ export const AttachArcadeBackgroundGradient = Mount.makeStream(
           let rafId: number | null = null
           let visible = true
           let startMs: number | null = null
+          let currentBlurPx = 5
+
+          const resolveStops = (): readonly [string, string, string, string] => {
+            const inDarklit =
+              hostEl.closest("[data-color-theme='darklit']") !== null ||
+              (hostEl.closest("[data-color-theme='arcade']") === null &&
+                getActiveColorTheme() === "darklit")
+            if (inDarklit) {
+              return [
+                DARKLIT_TOKENS.inkPrimary,
+                DARKLIT_TOKENS.hairlineStrong,
+                DARKLIT_TOKENS.hairlineStrong,
+                DARKLIT_TOKENS.inkPrimary
+              ]
+            }
+            // Exact `BackgroundGradient.tsx:41`:
+            // colors={['cyan', 'rgb(0, 248, 248)', 'rgb(0, 248, 248)', 'cyan']}
+            return [
+              ARCADE_TOKENS.conicCyan,
+              ARCADE_TOKENS.conicAqua,
+              ARCADE_TOKENS.conicAqua,
+              ARCADE_TOKENS.conicCyan
+            ]
+          }
 
           const draw = (blurPx: number) => {
+            currentBlurPx = blurPx
             const rect = hostEl.getBoundingClientRect()
-            const innerW = Math.max(48, Math.round(props.width ?? (rect.width || 240)))
-            const innerH = Math.max(48, Math.round(props.height ?? (rect.height || 120)))
+            const innerW = Math.max(
+              48,
+              Math.round(props.width ?? Math.max(48, (rect.width || 296) - pad))
+            )
+            const innerH = Math.max(
+              48,
+              Math.round(props.height ?? Math.max(48, (rect.height || 200) - pad))
+            )
             const totalW = innerW + pad
             const totalH = innerH + pad
             const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1))
 
-            if (canvas.width !== Math.round(totalW * dpr) || canvas.height !== Math.round(totalH * dpr)) {
+            if (
+              canvas.width !== Math.round(totalW * dpr) ||
+              canvas.height !== Math.round(totalH * dpr)
+            ) {
               canvas.width = Math.round(totalW * dpr)
               canvas.height = Math.round(totalH * dpr)
               canvas.style.width = `${totalW}px`
@@ -76,30 +111,58 @@ export const AttachArcadeBackgroundGradient = Mount.makeStream(
 
             const cx = totalW / 2
             const cy = totalH / 2
+            const [c0, c1, c2, c3] = resolveStops()
+            let fillStyle: string | CanvasGradient = c0
             if (typeof ctx.createConicGradient === "function") {
               const grad = ctx.createConicGradient(0, cx, cy)
-              grad.addColorStop(0, ARCADE_TOKENS.conicCyan)
-              grad.addColorStop(0.35, ARCADE_TOKENS.conicAqua)
-              grad.addColorStop(0.7, ARCADE_TOKENS.cyan400)
-              grad.addColorStop(1, ARCADE_TOKENS.conicCyan)
-              ctx.fillStyle = grad
-            } else {
-              ctx.fillStyle = ARCADE_TOKENS.cyan400
+              grad.addColorStop(0, c0)
+              grad.addColorStop(1 / 3, c1)
+              grad.addColorStop(2 / 3, c2)
+              grad.addColorStop(1, c3)
+              fillStyle = grad
             }
 
-            ctx.shadowColor = ARCADE_TOKENS.conicAqua
-            ctx.shadowBlur = 6 + blurPx * 1.6
-            roundedRectPath(ctx, pad / 2, pad / 2, innerW, innerH, 20)
+            const rx = pad / 2
+            const ry = pad / 2
+
+            // Exact Skia `<BlurMask blur={skValue} style="solid" />` (`kSolid_SkBlurStyle`):
+            // Pass 1: Gaussian outer emission (`0..10px`)
+            if (blurPx > 0.08) {
+              ctx.save()
+              ctx.fillStyle = fillStyle
+              if (typeof ctx.filter === "string") {
+                ctx.filter = `blur(${(blurPx * dpr).toFixed(2)}px)`
+              } else {
+                ctx.shadowColor = c1
+                ctx.shadowBlur = blurPx * 2
+              }
+              roundedRectPath(ctx, rx, ry, innerW, innerH, 20)
+              ctx.fill()
+              ctx.restore()
+            }
+
+            // Pass 2: Unblurred solid crisp `RoundedRect(pad/2, pad/2, width, height, 20)`
+            ctx.save()
+            ctx.fillStyle = fillStyle
+            if (typeof ctx.filter === "string") {
+              ctx.filter = "none"
+            }
+            ctx.shadowBlur = 0
+            roundedRectPath(ctx, rx, ry, innerW, innerH, 20)
             ctx.fill()
+            ctx.restore()
+
             ctx.restore()
           }
 
           if (reducedMotion || typeof window.requestAnimationFrame !== "function") {
-            draw(4)
-            const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => draw(4)) : null
+            draw(5)
+            const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => draw(5)) : null
             ro?.observe(hostEl)
+            const unsub = subscribeColorThemeChanges(() => draw(5))
             return () => {
               ro?.disconnect()
+              unsub()
               canvasHolder.replaceChildren()
             }
           }
@@ -109,11 +172,12 @@ export const AttachArcadeBackgroundGradient = Mount.makeStream(
               rafId = null
               return
             }
-            if (startMs === null) startMs = nowMs
-            // 2000ms yoyo 0 -> 10 -> 0 matching `withRepeat(withTiming(10, { duration: 2000 }), -1, true)`
+            if (startMs === null) startMs = nowMs - 1200
+            // Exact `withRepeat(withTiming(10, { duration: 2000 }), -1, true)` ease-in-out yoyo
             const cycle = ((nowMs - startMs) % 4000) / 2000
-            const t = cycle <= 1 ? cycle : 2 - cycle
-            draw(t * 10)
+            const linearT = cycle <= 1 ? cycle : 2 - cycle
+            const easedT = 0.5 - 0.5 * Math.cos(Math.PI * linearT)
+            draw(easedT * 10)
             rafId = window.requestAnimationFrame(tick)
           }
 
@@ -123,7 +187,10 @@ export const AttachArcadeBackgroundGradient = Mount.makeStream(
             }
           }
 
-          const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(() => draw(5)) : null
+          const ro =
+            typeof ResizeObserver !== "undefined"
+              ? new ResizeObserver(() => draw(currentBlurPx))
+              : null
           ro?.observe(hostEl)
 
           const io =
@@ -142,7 +209,7 @@ export const AttachArcadeBackgroundGradient = Mount.makeStream(
           io?.observe(hostEl)
           start()
 
-          const unsubTheme = subscribeColorThemeChanges(() => draw(5))
+          const unsubTheme = subscribeColorThemeChanges(() => draw(currentBlurPx))
 
           return () => {
             visible = false
@@ -165,40 +232,61 @@ export interface ArcadeBackgroundGradientOptions<Msg, R = never> {
   readonly width?: number | undefined
   readonly height?: number | undefined
   readonly padding?: number | undefined
+  readonly borderInset?: number | undefined
   readonly children?: UiSlot<Msg, R> | undefined
   readonly className?: string | undefined
   readonly testId?: string | undefined
 }
 
 /**
- * Port of `OpenAgentsInc/arcade` `BackgroundGradient`: conic cyan/aqua sweep
- * gradient around a rounded card with a `2000 ms` yoyo pulsing `0..10px` halo.
+ * Pixel-faithful port of `OpenAgentsInc/arcade` `BackgroundGradient`
+ * (`app/components/BackgroundGradient.tsx`):
+ * `(width + 40) × (height + 40)` unclipped canvas drawing a `r = 20`
+ * `SweepGradient` (`#00ffff`, `rgb(0,248,248)`, `rgb(0,248,248)`, `#00ffff`)
+ * with 2-pass Skia `BlurMask(style="solid")` (`0 -> 10 -> 0` over `2000 ms`).
+ * When `children` is omitted, renders the pure glowing slab; when `children` is
+ * provided, insets a `--oa-void` rounded card leaving a crisp `4px` neon rim.
  */
 export const ArcadeBackgroundGradient = <Msg, R = never>(
   h: Html.H<Msg>,
   options: ArcadeBackgroundGradientOptions<Msg, R>
 ) => {
+  const width = options.width ?? 256
+  const height = options.height ?? 160
+  const padding = options.padding ?? 40
+  const inset = options.borderInset ?? 4
   const cls = options.className
     ? `oa-arcade-bg-gradient ${options.className}`
     : "oa-arcade-bg-gradient"
-  const styleObj: Record<string, string> = {}
-  if (options.width !== undefined) styleObj["width"] = `${options.width}px`
-  if (options.height !== undefined) styleObj["height"] = `${options.height}px`
 
   const node = h.div
     .class(cls)
-    .style(styleObj)
-    .attrs({ "data-testid": options.testId })
+    .style({
+      width: `${width + padding}px`,
+      height: `${height + padding}px`
+    })
+    .attrs({
+      "data-has-body": options.children !== undefined ? "true" : "false",
+      "data-testid": options.testId
+    })
     .onMount(
       AttachArcadeBackgroundGradient({
-        width: options.width,
-        height: options.height,
-        padding: options.padding
+        width,
+        height,
+        padding
       }).pipe(Mount.map((never) => never))
     )
     .children(
       h.span.class("oa-arcade-bg-gradient-canvas").attr("aria-hidden", "true"),
-      h.div.class("oa-arcade-bg-gradient-body").children(options.children ?? null)
+      options.children !== undefined
+        ? h.div
+            .class("oa-arcade-bg-gradient-body")
+            .style({
+              width: `${Math.max(32, width - inset * 2)}px`,
+              height: `${Math.max(32, height - inset * 2)}px`
+            })
+            .children(options.children)
+        : null
     )
 
   return options.key !== undefined ? node.key(options.key) : node

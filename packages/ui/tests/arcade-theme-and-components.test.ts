@@ -28,6 +28,7 @@ import {
   ArcadeAnimatedRectBorder,
   ArcadeAnimatedTyping,
   ArcadeArwesButton,
+  ArcadeArwesTextInput,
   ArcadeBackgroundGradient,
   ArcadeBlurredPopup,
   ArcadeButton,
@@ -178,6 +179,13 @@ describe("Arcade theme & full Effect UI component suite (#15052)", () => {
             ArcadeAnimatedArc(h, { cx: 20, cy: 20, radius: 12 })
           ),
           ArcadeArwesButton(h, { label: "Engage", onClick: "engage", testId: "arwes-btn" }),
+          ArcadeArwesTextInput(h, {
+            value: "psi",
+            placeholder: "Host",
+            focused: true,
+            onInput: () => "input",
+            testId: "arwes-input"
+          }),
           ArcadeActivityIndicator(h, { type: "large", testId: "activity" }),
           ArcadeAnimatedDonut(h, { percentageComplete: 0.75, testId: "donut" }),
           ArcadeDonutChart(h, { percentageComplete: 0.25, testId: "donut-alias" }),
@@ -246,6 +254,7 @@ describe("Arcade theme & full Effect UI component suite (#15052)", () => {
 
     const { html } = await Effect.runPromise(HtmlServer.renderToHtml(AllFamilies, {}))
     expect(html).toContain('data-testid="arwes-btn"')
+    expect(html).toContain('data-testid="arwes-input"')
     expect(html).toContain('aria-valuenow="75"')
     expect(html).toContain('role="menu"')
     expect(html).toContain("$32.00")
