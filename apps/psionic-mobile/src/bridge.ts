@@ -23,6 +23,7 @@ import {
   type MobileOtaStatus,
   type MobilePendingShareItem,
   type MobilePickedAttachment,
+  type MobileRecentPhotoThumb,
   type MobileAttachmentSourceKind,
   type MobileSessionDeepLink,
   type MobileSseFrameEvent,
@@ -85,6 +86,7 @@ export {
   type MobileOtaStatus,
   type MobilePendingShareItem,
   type MobilePickedAttachment,
+  type MobileRecentPhotoThumb,
   type MobileSessionDeepLink,
   type MobileSseFrameEvent,
   type MobileVoiceDuplexEvent,
@@ -153,6 +155,13 @@ const voiceEventListeners = new Set<(event: MobileVoiceDuplexEvent) => void>()
 const zealotProgressListeners = new Set<(event: MobileZealotDownloadProgressEvent) => void>()
 
 let browserMockPickedAttachments: ReadonlyArray<MobilePickedAttachment> | undefined
+let browserMockRecentPhotos:
+  | {
+      readonly permission: "authorized" | "limited" | "prompt" | "denied"
+      readonly photos: ReadonlyArray<MobileRecentPhotoThumb>
+      readonly pickByAssetId?: Readonly<Record<string, MobilePickedAttachment>> | undefined
+    }
+  | undefined
 const browserPendingSharesQueue: Array<MobilePendingShareItem> = []
 const DEV_PENDING_SHARES_KEY = "oa_mobile_dev_pending_shares"
 
@@ -160,6 +169,18 @@ export function setBrowserFallbackPickedAttachments(
   items: ReadonlyArray<MobilePickedAttachment> | undefined
 ): void {
   browserMockPickedAttachments = items ? [...items] : undefined
+}
+
+export function setBrowserFallbackRecentPhotos(
+  mock:
+    | {
+        readonly permission: "authorized" | "limited" | "prompt" | "denied"
+        readonly photos: ReadonlyArray<MobileRecentPhotoThumb>
+        readonly pickByAssetId?: Readonly<Record<string, MobilePickedAttachment>> | undefined
+      }
+    | undefined
+): void {
+  browserMockRecentPhotos = mock
 }
 
 export function stageBrowserFallbackPendingShare(item: MobilePendingShareItem): void {
@@ -1291,6 +1312,20 @@ async function runBrowserBridgeFallback(
     }
     case "pair.scanQr":
       throw new Error("Camera QR scan requires native iOS or Android app")
+    case "media.listRecentPhotos": {
+      if (browserMockRecentPhotos !== undefined) {
+        return {
+          photoPermission: browserMockRecentPhotos.permission,
+          recentPhotos: browserMockRecentPhotos.photos.slice(0, params.limit ?? 8)
+        }
+      }
+      return { photoPermission: "denied", recentPhotos: [] }
+    }
+    case "media.pickRecentPhoto": {
+      const assetId = params.assetId ?? ""
+      const picked = browserMockRecentPhotos?.pickByAssetId?.[assetId]
+      return { attachments: picked ? [picked] : [] }
+    }
     case "media.pickAttachments": {
       if (browserMockPickedAttachments !== undefined) {
         const next = [...browserMockPickedAttachments]

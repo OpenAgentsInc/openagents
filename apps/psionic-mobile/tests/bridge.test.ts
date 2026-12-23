@@ -20,13 +20,15 @@ import {
 } from "../src/outboxAndBatcher.ts"
 
 describe("psionic-mobile Phase 1 bridge, outbox & batcher", () => {
-  it("provides a deterministic init snapshot, exposes all 38 bridge RPCs, and increments ping sequence", async () => {
-    expect(PSIONIC_MOBILE_RPC_METHODS.length).toBe(38)
+  it("provides a deterministic init snapshot, exposes all 40 bridge RPCs, and increments ping sequence", async () => {
+    expect(PSIONIC_MOBILE_RPC_METHODS.length).toBe(40)
     expect(PSIONIC_MOBILE_RPC_METHODS).toEqual(
       expect.arrayContaining([
         "boot.getInitSnapshot",
         "hosts.discoverLan",
         "media.pickAttachments",
+        "media.listRecentPhotos",
+        "media.pickRecentPhoto",
         "search.fuzzyRank",
         "share.drainPending",
         "ota.getStatus",

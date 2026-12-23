@@ -325,6 +325,45 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
                 )
             }
 
+        case "media.listRecentPhotos":
+            let limit = (params["limit"] as? NSNumber)?.intValue ?? 8
+            let requestAccess = (params["requestAccess"] as? Bool) ?? false
+            Task { @MainActor [weak self] in
+                let res = await MediaPickerCoordinator.listRecentPhotos(
+                    limit: limit,
+                    requestAccess: requestAccess
+                )
+                self?.sendReply(
+                    id: callId,
+                    ok: true,
+                    result: [
+                        "photoPermission": res.permission,
+                        "recentPhotos": res.photos
+                    ],
+                    error: nil
+                )
+            }
+
+        case "media.pickRecentPhoto":
+            let assetId = (params["assetId"] as? String) ?? ""
+            Task { @MainActor [weak self] in
+                if let item = await MediaPickerCoordinator.pickRecentPhoto(assetId: assetId) {
+                    self?.sendReply(
+                        id: callId,
+                        ok: true,
+                        result: ["attachments": [item.toBridgeDict()]],
+                        error: nil
+                    )
+                } else {
+                    self?.sendReply(
+                        id: callId,
+                        ok: true,
+                        result: ["attachments": []],
+                        error: nil
+                    )
+                }
+            }
+
         case "share.drainPending":
             let shares = PendingShareQueueStore.drainPendingShares().map { $0.toBridgeDict() }
             sendReply(id: callId, ok: true, result: ["shares": shares], error: nil)

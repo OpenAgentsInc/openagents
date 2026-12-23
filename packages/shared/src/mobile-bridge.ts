@@ -15,6 +15,8 @@ export const PSIONIC_MOBILE_RPC_METHODS = [
   "hosts.diagnose",
   "hosts.discoverLan",
   "media.pickAttachments",
+  "media.listRecentPhotos",
+  "media.pickRecentPhoto",
   "pair.scanQr",
   "search.fuzzyRank",
   "share.drainPending",
@@ -186,6 +188,14 @@ export interface MobilePickedAttachment {
   readonly width?: number | undefined
   readonly height?: number | undefined
   readonly exifStripped?: boolean | undefined
+}
+
+export interface MobileRecentPhotoThumb {
+  readonly assetId: string
+  readonly thumbDataUrl: string
+  readonly width?: number | undefined
+  readonly height?: number | undefined
+  readonly createdAtMs?: number | undefined
 }
 
 export interface MobilePendingShareItem {
@@ -466,6 +476,8 @@ export interface MobileBridgeRpcParams {
   readonly hasUnsentDraft?: boolean | undefined
   readonly source?: MobileAttachmentSourceKind | undefined
   readonly maxItems?: number | undefined
+  readonly requestAccess?: boolean | undefined
+  readonly assetId?: string | undefined
   readonly authorizeUrl?: string | undefined
   readonly callbackScheme?: string | undefined
   readonly rpId?: string | undefined
@@ -527,6 +539,8 @@ export interface MobileBridgeRpcResult {
   readonly otaStage?: MobileOtaStageResult | undefined
   readonly otaApply?: MobileOtaApplyResult | undefined
   readonly attachments?: ReadonlyArray<MobilePickedAttachment> | undefined
+  readonly recentPhotos?: ReadonlyArray<MobileRecentPhotoThumb> | undefined
+  readonly photoPermission?: "authorized" | "limited" | "prompt" | "denied" | undefined
   readonly shares?: ReadonlyArray<MobilePendingShareItem> | undefined
   readonly callbackUrl?: string | undefined
   readonly prfOutputBase64Url?: string | undefined

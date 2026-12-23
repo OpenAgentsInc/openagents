@@ -15,6 +15,7 @@ import {
 import type {
   MobileAttachmentSourceKind,
   MobilePickedAttachment,
+  MobileRecentPhotoThumb,
   PairedHostSummary
 } from "@openagentsinc/shared/mobile-bridge.ts"
 
@@ -229,10 +230,15 @@ export function renderAttachmentSourceSheet<Msg>(
   h: Html.H<Msg>,
   opts: {
     readonly open: boolean
+    readonly recentPhotos?: ReadonlyArray<MobileRecentPhotoThumb> | undefined
+    readonly photoPermission?: "authorized" | "limited" | "prompt" | "denied" | undefined
     readonly onClose: Msg
     readonly onPickSource: (source: MobileAttachmentSourceKind) => Msg
+    readonly onRequestRecentPhotos?: Msg | undefined
+    readonly onPickRecentPhoto?: ((assetId: string) => Msg) | undefined
   }
 ) {
+  const recentPhotos = opts.recentPhotos ?? []
   return Drawer(h, {
     key: "mobile-attach-source-drawer",
     open: opts.open,
@@ -242,6 +248,46 @@ export function renderAttachmentSourceSheet<Msg>(
     className: "pm-diff-drawer",
     testId: "attach-source-drawer",
     children: h.div.class("pm-diff-drawer-stack").children(
+      recentPhotos.length > 0 && opts.onPickRecentPhoto
+        ? h.div
+            .class("pm-recent-photos-section")
+            .attrs({ "data-testid": "attach-recent-photos-section" })
+            .children(
+              h.span.class("pm-recent-photos-label").children("Recent photos · GPS stripped"),
+              h.div
+                .class("pm-recent-photos-strip")
+                .attrs({ "data-testid": "attach-recent-photos-strip" })
+                .children(
+                  ...recentPhotos.map((photo, idx) =>
+                    h.button
+                      .key(`recent-photo-${photo.assetId}`)
+                      .class("pm-recent-photo-tile")
+                      .attrs({
+                        type: "button",
+                        "aria-label": `Attach recent photo ${idx + 1}`,
+                        "data-testid": `attach-recent-photo-${idx}`
+                      })
+                      .on("click", opts.onPickRecentPhoto!(photo.assetId))
+                      .children(
+                        h.img.class("pm-recent-photo-img").attrs({
+                          src: photo.thumbDataUrl,
+                          alt: `Recent photo ${idx + 1}`,
+                          loading: "lazy"
+                        })
+                      )
+                  )
+                )
+            )
+        : opts.photoPermission === "prompt" && opts.onRequestRecentPhotos
+          ? h.button
+              .class("pm-recent-photo-enable-btn")
+              .attrs({
+                type: "button",
+                "data-testid": "attach-enable-recent-photos"
+              })
+              .on("click", opts.onRequestRecentPhotos)
+              .children("Show recent photos")
+          : null,
       h.div.class("pm-hud-bay").children(
         SciFiFrame(h, { variant: "corners", strokeWidth: 1, cornerLength: 10 }),
         RowList(h, {

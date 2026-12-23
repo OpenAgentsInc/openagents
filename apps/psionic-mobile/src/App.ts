@@ -28,6 +28,7 @@ import {
   type MobileOtaStatus,
   type MobilePendingShareItem,
   type MobilePickedAttachment,
+  type MobileRecentPhotoThumb,
   type MobileSseFrameEvent,
   type PairedHostSummary,
   parseSessionDeepLinkUri,
@@ -510,6 +511,8 @@ export const MobileModel = Schema.Struct({
   unreadBelowCount: Schema.optional(Schema.Number),
   expandedErrorIds: Schema.optional(Schema.Array(Schema.String)),
   dismissedErrorIds: Schema.optional(Schema.Array(Schema.String)),
+  recentPhotos: Schema.optional(Schema.Array(Schema.Unknown)),
+  photoPermission: Schema.optional(Schema.Literals(["authorized", "limited", "prompt", "denied"])),
   unpairedGymOpen: Schema.Boolean,
   zealotGym: Schema.Unknown
 })
@@ -743,6 +746,12 @@ export const MobileMsg = UiSchema.TaggedEnum({
   OpenAttachSheetRequested: {},
   CloseAttachSheetRequested: {},
   PickAttachmentsRequested: { source: Schema.Literals(["library", "camera", "files"]) },
+  RequestRecentPhotosAccess: {},
+  RecentPhotosLoaded: {
+    permission: Schema.Literals(["authorized", "limited", "prompt", "denied"]),
+    photos: Schema.Array(Schema.Unknown)
+  },
+  PickRecentPhotoRequested: { assetId: Schema.String },
   AttachmentsPicked: { items: Schema.Array(Schema.Unknown) },
   RemoveDraftAttachment: { attachmentId: Schema.String },
   DrainPendingSharesRequested: {},
@@ -4895,6 +4904,55 @@ const PickAttachmentsCommand = Command.make(
     )
 )
 
+const LoadRecentPhotosCommand = Command.make(
+  "psionic-mobile/LoadRecentPhotos",
+  {
+    args: {
+      requestAccess: Schema.Boolean
+    },
+    mode: "switch"
+  },
+  ({ requestAccess }) =>
+    Effect.tryPromise(async () => {
+      const res = await invokeMobileBridgeRpc("media.listRecentPhotos", {
+        limit: 8,
+        requestAccess
+      })
+      return {
+        permission: res.photoPermission ?? ("denied" as const),
+        photos: [...(res.recentPhotos ?? [])]
+      }
+    }).pipe(
+      Effect.match({
+        onSuccess: (r) => MobileMsg.RecentPhotosLoaded(r),
+        onFailure: () => MobileMsg.RecentPhotosLoaded({ permission: "denied", photos: [] })
+      })
+    )
+)
+
+const PickRecentPhotoCommand = Command.make(
+  "psionic-mobile/PickRecentPhoto",
+  {
+    args: {
+      assetId: Schema.String
+    },
+    mode: "switch"
+  },
+  ({ assetId }) =>
+    Effect.tryPromise(async () => {
+      const res = await invokeMobileBridgeRpc("media.pickRecentPhoto", { assetId })
+      return res.attachments ?? []
+    }).pipe(
+      Effect.match({
+        onSuccess: (items) => MobileMsg.AttachmentsPicked({ items: [...items] }),
+        onFailure: (err) =>
+          MobileMsg.OperationFailed({
+            message: unwrapCommandErrorMessage(err, "Could not attach photo")
+          })
+      })
+    )
+)
+
 const DrainPendingSharesCommand = Command.make(
   "psionic-mobile/DrainPendingShares",
   {
@@ -8081,18 +8139,37 @@ export const PsionicMobileApp = Html.component({
       ) {
         return $.set($.model)
       }
+      triggerMobileHaptic("light")
       return $.set({
         ...$.model,
         ...CLOSED_MODAL_SHEETS,
         attachSourceDrawerOpen: true,
         errorNotice: undefined
-      })
+      }).run(LoadRecentPhotosCommand.make({ requestAccess: false }))
     },
     CloseAttachSheetRequested: ($) =>
       $.set({
         ...$.model,
         attachSourceDrawerOpen: false
       }),
+    RequestRecentPhotosAccess: ($) => {
+      triggerMobileHaptic("light")
+      return $.set($.model).run(LoadRecentPhotosCommand.make({ requestAccess: true }))
+    },
+    RecentPhotosLoaded: ($, { permission, photos }) =>
+      $.set({
+        ...$.model,
+        photoPermission: permission,
+        recentPhotos: [...photos]
+      }),
+    PickRecentPhotoRequested: ($, { assetId }) => {
+      triggerMobileHaptic("medium")
+      return $.set({
+        ...$.model,
+        attachSourceDrawerOpen: false,
+        errorNotice: undefined
+      }).run(PickRecentPhotoCommand.make({ assetId }))
+    },
     PickAttachmentsRequested: ($, { source }) =>
       $.set({
         ...$.model,
@@ -13388,8 +13465,12 @@ export const PsionicMobileApp = Html.component({
             renderDiffDrawer(),
             renderAttachmentSourceSheet(h, {
               open: showAttachModal,
+              recentPhotos: (model.recentPhotos as ReadonlyArray<MobileRecentPhotoThumb> | undefined) ?? [],
+              photoPermission: model.photoPermission,
               onClose: MobileMsg.CloseAttachSheetRequested(),
-              onPickSource: (source) => MobileMsg.PickAttachmentsRequested({ source })
+              onPickSource: (source) => MobileMsg.PickAttachmentsRequested({ source }),
+              onRequestRecentPhotos: MobileMsg.RequestRecentPhotosAccess(),
+              onPickRecentPhoto: (assetId) => MobileMsg.PickRecentPhotoRequested({ assetId })
             }),
             renderMobileVoiceDuplexSheet(h, {
               open: showVoiceModal,

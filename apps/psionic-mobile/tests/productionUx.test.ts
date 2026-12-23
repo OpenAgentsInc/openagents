@@ -3,6 +3,7 @@ import { HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
 import { describe, expect, it } from "vitest"
 import { PsionicMobileApp, type MobileModel } from "../src/App.ts"
+import { setBrowserFallbackRecentPhotos } from "../src/bridge.ts"
 import {
   buildCatchUpQueue,
   estimateThreadContextUsage,
@@ -228,5 +229,44 @@ describe("Wave A Production Mobile UX (OpenCode + T3 synthesis)", () => {
         yield* play.expect(Locator.testId("jump-latest-btn")).toHaveText("↓ 3 new")
       }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
     )
+  })
+
+  it("renders RecentPhotoPeek inline strip inside + Attach and attaches photo in 1 tap", async () => {
+    const preset = findMobileScreenPreset("thread-streaming")
+    expect(preset).toBeDefined()
+    setBrowserFallbackRecentPhotos({
+      permission: "authorized",
+      photos: [
+        {
+          assetId: "asset_recent_1",
+          thumbDataUrl: "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q=="
+        }
+      ],
+      pickByAssetId: {
+        asset_recent_1: {
+          id: "att_recent_1",
+          fileName: "IMG_9001.jpg",
+          mediaType: "image/jpeg",
+          base64Data: "/9j/4AAQ",
+          byteLength: 6,
+          exifStripped: true
+        }
+      }
+    })
+    try {
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const play = yield* HtmlPlay.make(PsionicMobileApp, { presetModel: preset!.model })
+          yield* play.click(Locator.testId("composer-attach-btn"))
+          yield* Effect.promise(() => new Promise<void>((r) => setTimeout(r, 25)))
+          yield* play.expect(Locator.testId("attach-recent-photos-strip")).toExist()
+          yield* play.click(Locator.testId("attach-recent-photo-0"))
+          yield* Effect.promise(() => new Promise<void>((r) => setTimeout(r, 25)))
+          yield* play.expect(Locator.testId("composer-attachment-chip-0")).toHaveText(/IMG_9001\.jpg/)
+        }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
+      )
+    } finally {
+      setBrowserFallbackRecentPhotos(undefined)
+    }
   })
 })

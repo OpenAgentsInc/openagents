@@ -1,4 +1,5 @@
 import Foundation
+import Photos
 import PhotosUI
 import UIKit
 import UniformTypeIdentifiers
@@ -180,4 +181,110 @@ final class MediaPickerCoordinator: NSObject,
         return nil
     }
     #endif
+
+    // MARK: - RecentPhotoPeek (inline photo strip inside + Attach)
+
+    nonisolated static func listRecentPhotos(
+        limit: Int,
+        requestAccess: Bool
+    ) async -> (permission: String, photos: [[String: Any]]) {
+        var status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        if status == .notDetermined {
+            if !requestAccess {
+                return ("prompt", [])
+            }
+            status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+        }
+        guard status == .authorized || status == .limited else {
+            return ("denied", [])
+        }
+        let permissionLabel = status == .limited ? "limited" : "authorized"
+        let clampedLimit = max(1, min(12, limit))
+
+        let fetchOpts = PHFetchOptions()
+        fetchOpts.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        fetchOpts.fetchLimit = clampedLimit
+        let assets = PHAsset.fetchAssets(with: .image, options: fetchOpts)
+
+        let manager = PHImageManager.default()
+        let reqOpts = PHImageRequestOptions()
+        reqOpts.deliveryMode = .fastFormat
+        reqOpts.resizeMode = .fast
+        reqOpts.isNetworkAccessAllowed = true
+        reqOpts.isSynchronous = false
+        let targetSize = CGSize(width: 176, height: 176)
+
+        var results: [[String: Any]] = []
+        for idx in 0..<assets.count {
+            let asset = assets.object(at: idx)
+            if let thumbDataUrl = await requestThumbDataUrl(
+                manager: manager,
+                asset: asset,
+                targetSize: targetSize,
+                options: reqOpts
+            ) {
+                var entry: [String: Any] = [
+                    "assetId": asset.localIdentifier,
+                    "thumbDataUrl": thumbDataUrl,
+                    "width": asset.pixelWidth,
+                    "height": asset.pixelHeight
+                ]
+                if let created = asset.creationDate {
+                    entry["createdAtMs"] = Int64(created.timeIntervalSince1970 * 1000.0)
+                }
+                results.append(entry)
+            }
+        }
+        return (permissionLabel, results)
+    }
+
+    nonisolated static func pickRecentPhoto(assetId: String) async -> PickedAttachmentRecord? {
+        let trimmed = assetId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let fetched = PHAsset.fetchAssets(withLocalIdentifiers: [trimmed], options: nil)
+        guard let asset = fetched.firstObject else { return nil }
+
+        let reqOpts = PHImageRequestOptions()
+        reqOpts.deliveryMode = .highQualityFormat
+        reqOpts.isNetworkAccessAllowed = true
+        reqOpts.version = .current
+
+        let rawData: Data? = await withCheckedContinuation { cont in
+            var resumed = false
+            PHImageManager.default().requestImageDataAndOrientation(for: asset, options: reqOpts) { data, _, _, _ in
+                guard !resumed else { return }
+                resumed = true
+                cont.resume(returning: data)
+            }
+        }
+        guard let rawData else { return nil }
+        let resources = PHAssetResource.assetResources(for: asset)
+        let suggested = resources.first?.originalFilename ?? "recent-photo.jpg"
+        return AttachmentMediaNormalizer.normalizeImageData(rawData, fileName: suggested)
+    }
+
+    private nonisolated static func requestThumbDataUrl(
+        manager: PHImageManager,
+        asset: PHAsset,
+        targetSize: CGSize,
+        options: PHImageRequestOptions
+    ) async -> String? {
+        await withCheckedContinuation { cont in
+            var resumed = false
+            manager.requestImage(
+                for: asset,
+                targetSize: targetSize,
+                contentMode: .aspectFill,
+                options: options
+            ) { image, _ in
+                guard !resumed else { return }
+                resumed = true
+                guard let image, let jpeg = image.jpegData(compressionQuality: 0.68) else {
+                    cont.resume(returning: nil)
+                    return
+                }
+                cont.resume(returning: "data:image/jpeg;base64,\(jpeg.base64EncodedString())")
+            }
+        }
+    }
 }

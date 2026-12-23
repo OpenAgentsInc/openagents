@@ -3697,3 +3697,58 @@ button.pm-compaction-label {
   gap: 10px;
   padding-top: 4px;
 }
+
+/* RecentPhotoPeek inline strip inside + Attach */
+.pm-recent-photos-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pm-recent-photos-label {
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--oa-ink-muted);
+}
+
+.pm-recent-photos-strip {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.pm-recent-photo-tile {
+  flex: 0 0 76px;
+  width: 76px;
+  height: 76px;
+  padding: 0;
+  border: 1px solid var(--oa-hairline);
+  border-radius: 12px;
+  background: var(--oa-void);
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.pm-recent-photo-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.pm-recent-photo-enable-btn {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--oa-hairline);
+  border-radius: 10px;
+  background: var(--oa-arcade-wash-subtle);
+  color: var(--oa-ink-primary);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 550;
+  cursor: pointer;
+}

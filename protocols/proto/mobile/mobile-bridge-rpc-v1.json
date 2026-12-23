@@ -18,6 +18,8 @@
         "hosts.diagnose",
         "hosts.discoverLan",
         "media.pickAttachments",
+        "media.listRecentPhotos",
+        "media.pickRecentPhoto",
         "pair.scanQr",
         "search.fuzzyRank",
         "share.drainPending",

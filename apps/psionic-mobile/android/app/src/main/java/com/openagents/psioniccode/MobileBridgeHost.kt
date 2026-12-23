@@ -395,6 +395,26 @@ class MobileBridgeHost(
                 }
             }
 
+            "media.listRecentPhotos" -> {
+                sendReply(
+                    id = callId,
+                    ok = true,
+                    result = JSONObject()
+                        .put("photoPermission", "denied")
+                        .put("recentPhotos", JSONArray()),
+                    error = null
+                )
+            }
+
+            "media.pickRecentPhoto" -> {
+                sendReply(
+                    id = callId,
+                    ok = true,
+                    result = JSONObject().put("attachments", JSONArray()),
+                    error = null
+                )
+            }
+
             "media.pickAttachments" -> {
                 val mockOverride = MediaPickerFragment.testMockAttachmentsQueue
                 if (mockOverride != null) {
