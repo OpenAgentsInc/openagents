@@ -31,7 +31,7 @@ export interface CatalogLiveTailUpdate {
 
 export interface ExternalBannerTranscriptItem {
   readonly id: string
-  readonly kind: "user" | "assistant" | "tool" | "error"
+  readonly kind: "user" | "assistant" | "tool" | "error" | "thinking"
   readonly text: string
   readonly toolName?: string | undefined
   readonly toolArgs?: string | undefined
@@ -103,6 +103,13 @@ export function appendCatalogDeltaEvents(
         !trimmed.startsWith("<SYSTEM_MESSAGE>")
       ) {
         next.push({ id: `cat_live_u_${itemIdx}`, kind: "user", text })
+      }
+    } else if (kind === "thinking_delta" && text.trim()) {
+      const prev = next[next.length - 1]
+      if (prev && prev.kind === "thinking") {
+        next[next.length - 1] = { ...prev, text: `${prev.text}${text}` }
+      } else {
+        next.push({ id: `cat_live_th_${itemIdx}`, kind: "thinking", text })
       }
     } else if (kind === "text_delta" && text.trim()) {
       next.push({ id: `cat_live_a_${itemIdx}`, kind: "assistant", text })

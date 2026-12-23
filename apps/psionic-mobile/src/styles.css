@@ -23,11 +23,22 @@ body {
 
 #app {
   position: fixed;
-  inset: 0;
+  top: var(--pm-vv-top, 0px);
+  right: 0;
+  left: 0;
+  height: var(--pm-vv-height, 100dvh);
   display: flex;
   flex-direction: column;
   background: var(--oa-void);
   overflow: hidden;
+}
+
+html[data-kb-open="true"] .pm-composer-dock {
+  padding-bottom: 6px;
+}
+
+html[data-kb-open="true"] .pm-thread-floating-controls-bottom {
+  bottom: 10px;
 }
 
 .pm-shell {
@@ -259,6 +270,54 @@ body {
 
 .pm-turn-markdown .oa-codeblock [data-testid="oa-codeblock-copy"] {
   font-family: var(--font-mono);
+}
+
+.pm-turn-thinking {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pm-thinking-btn {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-width: 0;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--oa-ink-muted);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 18px;
+  font-style: italic;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pm-thinking-dot {
+  flex-shrink: 0;
+  color: var(--oa-ink-muted);
+  opacity: 0.7;
+}
+
+.pm-thinking-headline {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pm-thinking-body {
+  padding-left: 14px;
+  border-left: 1px solid var(--oa-hairline-subtle);
+  color: var(--oa-ink-muted);
+  font-size: 12px;
+  line-height: 19px;
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 
 .pm-tool-block {

@@ -756,6 +756,34 @@ export function truncateToolOutputMiddle(raw: string, maxChars = 2_000): string 
   return `${raw.slice(0, headChars).trimEnd()}\n… (${omitted} chars omitted) …\n${raw.slice(raw.length - tailChars).trimStart()}`
 }
 
+export function summarizeThinkingItem(raw: string): {
+  readonly headline: string
+  readonly body?: string | undefined
+} {
+  const cleaned = raw.trim()
+  if (!cleaned) return { headline: "Thinking" }
+  const boldHeading = /^\*\*([^*\n]{2,100})\*\*/.exec(cleaned)
+  if (boldHeading) {
+    const headline = boldHeading[1]!.trim()
+    const rest = cleaned.slice(boldHeading[0].length).trim()
+    return {
+      headline,
+      ...(rest.length > 0 ? { body: rest } : {})
+    }
+  }
+  const firstLine =
+    cleaned
+      .split(/\r?\n/)
+      .map((l) => l.replace(/^#+\s*/, "").replace(/\*\*/g, "").trim())
+      .find((l) => l.length > 0) ?? cleaned
+  const headline =
+    firstLine.length > 84 ? `${firstLine.slice(0, 83).trimEnd()}…` : firstLine
+  return {
+    headline,
+    ...(cleaned.length > headline.length ? { body: cleaned } : {})
+  }
+}
+
 export interface CompactToolSummary {
   readonly primary: string
   readonly description?: string | undefined

@@ -98,6 +98,7 @@ import {
   renderPlanCardActions,
   renderQuestionCardHeader,
   resolveApprovalCardKind,
+  summarizeThinkingItem,
   summarizeToolItem,
   toggleQuestionSelection,
   truncateToolOutputMiddle
@@ -275,7 +276,7 @@ export interface CatalogSessionRowView {
 
 export interface TranscriptItemView {
   readonly id: string
-  readonly kind: "user" | "assistant" | "tool" | "error"
+  readonly kind: "user" | "assistant" | "tool" | "error" | "thinking"
   readonly text: string
   readonly streaming?: boolean | undefined
   readonly toolName?: string | undefined
@@ -899,15 +900,17 @@ function mirrorItemsToTranscriptView(
 function transcriptViewToMirrorItems(
   items: ReadonlyArray<TranscriptItemView>
 ): ReadonlyArray<CloudMirrorTranscriptItem> {
-  return items.map((it) => ({
-    id: it.id,
-    kind: it.kind,
-    text: it.text,
-    ...(it.toolName ? { toolName: it.toolName } : {}),
-    ...(it.toolArgs ? { toolArgs: it.toolArgs } : {}),
-    ...(it.toolOutput ? { toolOutput: it.toolOutput } : {}),
-    ...(it.toolStatus ? { toolStatus: it.toolStatus } : {})
-  }))
+  return items
+    .filter((it) => it.kind !== "thinking")
+    .map((it) => ({
+      id: it.id,
+      kind: it.kind === "thinking" ? "assistant" : it.kind,
+      text: it.text,
+      ...(it.toolName ? { toolName: it.toolName } : {}),
+      ...(it.toolArgs ? { toolArgs: it.toolArgs } : {}),
+      ...(it.toolOutput ? { toolOutput: it.toolOutput } : {}),
+      ...(it.toolStatus ? { toolStatus: it.toolStatus } : {})
+    }))
 }
 
 export const MAX_ATTACHMENT_BADGE_CACHE_ENTRIES = 32
@@ -2470,6 +2473,13 @@ const OpenCatalogSessionCommand = Command.make(
         const toolId = String(ev["toolId"] ?? "")
         if (kind === "user_message" && !isSyntheticImportedContextMessage(text)) {
           items.push({ id: `cat_u_${idx}`, kind: "user", text })
+        } else if (kind === "thinking_delta" && text.trim()) {
+          const prev = items[items.length - 1]
+          if (prev && prev.kind === "thinking") {
+            items[items.length - 1] = { ...prev, text: `${prev.text}${text}` }
+          } else {
+            items.push({ id: `cat_th_${idx}`, kind: "thinking", text })
+          }
         } else if (kind === "text_delta" && text.trim()) {
           const prev = items[items.length - 1]
           if (prev && prev.kind === "assistant") {
@@ -4440,17 +4450,60 @@ const bridgeRuntimeStream = (focusedStreamId: string | undefined): Stream.Stream
         const onDocClick = (ev: Event): void => {
           copyCodeBlockFromClickTargetSync(ev.target)
         }
+        const syncVisualViewport = (): void => {
+          if (typeof window === "undefined" || typeof document === "undefined") return
+          const rootStyle = document.documentElement?.style
+          if (!rootStyle) return
+          const vv = window.visualViewport
+          if (vv && Number.isFinite(vv.height) && vv.height > 0) {
+            const topPx = Math.max(0, Math.round(vv.offsetTop))
+            const heightPx = Math.round(vv.height)
+            const kbOpen =
+              typeof window.innerHeight === "number" &&
+              window.innerHeight - heightPx > 120
+            rootStyle.setProperty("--pm-vv-top", `${topPx}px`)
+            rootStyle.setProperty("--pm-vv-height", `${heightPx}px`)
+            if (kbOpen) {
+              document.documentElement.setAttribute("data-kb-open", "true")
+            } else {
+              document.documentElement.removeAttribute("data-kb-open")
+            }
+            if (
+              typeof window.scrollTo === "function" &&
+              (window.scrollY !== 0 || document.documentElement.scrollTop !== 0)
+            ) {
+              window.scrollTo(0, 0)
+            }
+          }
+        }
         const onResize = (): void => {
+          syncVisualViewport()
           if (typeof window !== "undefined" && typeof window.innerWidth === "number") {
             Queue.offerUnsafe(queue, MobileMsg.ViewportResized({ width: window.innerWidth }))
           }
         }
+        const onWindowScroll = (): void => {
+          syncVisualViewport()
+        }
+        const onFocusInOut = (): void => {
+          syncVisualViewport()
+          if (typeof setTimeout === "function") {
+            setTimeout(syncVisualViewport, 60)
+            setTimeout(syncVisualViewport, 240)
+          }
+        }
+        syncVisualViewport()
         if (typeof document !== "undefined") {
           document.addEventListener("visibilitychange", onVis)
           document.addEventListener("click", onDocClick)
+          document.addEventListener("focusin", onFocusInOut)
+          document.addEventListener("focusout", onFocusInOut)
         }
         if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
           window.addEventListener("resize", onResize)
+          window.addEventListener("scroll", onWindowScroll, { passive: true })
+          window.visualViewport?.addEventListener("resize", syncVisualViewport)
+          window.visualViewport?.addEventListener("scroll", syncVisualViewport)
         }
         const devOtaTimer =
           typeof setInterval === "function"
@@ -4478,9 +4531,14 @@ const bridgeRuntimeStream = (focusedStreamId: string | undefined): Stream.Stream
           if (typeof document !== "undefined") {
             document.removeEventListener("visibilitychange", onVis)
             document.removeEventListener("click", onDocClick)
+            document.removeEventListener("focusin", onFocusInOut)
+            document.removeEventListener("focusout", onFocusInOut)
           }
           if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
             window.removeEventListener("resize", onResize)
+            window.removeEventListener("scroll", onWindowScroll)
+            window.visualViewport?.removeEventListener("resize", syncVisualViewport)
+            window.visualViewport?.removeEventListener("scroll", syncVisualViewport)
           }
         }
       }),
@@ -8922,15 +8980,27 @@ export const PsionicMobileApp = Html.component({
                   readonly source: TranscriptItemView
                 }> = []
 
-                const flushRun = () => {
+                const flushRun = (isFinalFlush: boolean) => {
                   if (runTools.length === 0) return
                   const entries = groupTurnWorkLog(runTools)
-                  for (const entry of entries) {
+                  const lastIdx = entries.length - 1
+                  for (const [entryIdx, entry] of entries.entries()) {
                     if (entry.kind === "batch") {
+                      const defaultOpen =
+                        isFinalFlush &&
+                        entryIdx === lastIdx &&
+                        (rendered.length === 0 ||
+                          model.activeStatus === "running" ||
+                          isCatalogObservedActive)
+                      const explicit = batchExpandMap.get(entry.batchId)
+                      const expanded =
+                        explicit !== undefined
+                          ? explicit
+                          : defaultOpen || isToolBatchExpanded(batchExpandMap, entry.batchId)
                       rendered.push(
                         renderToolCallBatch(h, {
                           entry,
-                          expanded: isToolBatchExpanded(batchExpandMap, entry.batchId),
+                          expanded,
                           onToggle: (batchId) => MobileMsg.ToggleToolBatch({ batchId }),
                           renderItem: (t) =>
                             renderToolItem(t.source) as unknown as Parameters<
@@ -8972,7 +9042,47 @@ export const PsionicMobileApp = Html.component({
                   if (item.kind === "user" && isSyntheticImportedContextMessage(item.text)) {
                     continue
                   }
-                  flushRun()
+                  flushRun(false)
+                  if (item.kind === "thinking") {
+                    const thought = summarizeThinkingItem(item.text)
+                    const thoughtKey = `thought:${item.id}`
+                    const isExpanded = Boolean(thought.body) && batchExpandMap.get(thoughtKey) === true
+                    rendered.push(
+                      h.div
+                        .key(item.id)
+                        .class("pm-turn-thinking")
+                        .attrs({ "data-testid": "turn-thinking" })
+                        .children(
+                          thought.body
+                            ? h.button
+                                .class("pm-thinking-btn")
+                                .attrs({
+                                  type: "button",
+                                  "aria-expanded": isExpanded ? "true" : "false"
+                                })
+                                .on(
+                                  "click",
+                                  MobileMsg.ToggleToolBatch({ batchId: thoughtKey })
+                                )
+                                .children(
+                                  h.span.class("pm-thinking-dot").attrs({ "aria-hidden": "true" }).children("◦"),
+                                  h.span.class("pm-thinking-headline").children(thought.headline),
+                                  h.span
+                                    .class("pm-tool-chevron")
+                                    .attrs({ "aria-hidden": "true" })
+                                    .children(isExpanded ? "▾" : "▸")
+                                )
+                            : h.div.class("pm-thinking-btn").children(
+                                h.span.class("pm-thinking-dot").attrs({ "aria-hidden": "true" }).children("◦"),
+                                h.span.class("pm-thinking-headline").children(thought.headline)
+                              ),
+                          isExpanded && thought.body
+                            ? h.div.class("pm-thinking-body").children(thought.body)
+                            : null
+                        )
+                    )
+                    continue
+                  }
                   if (item.kind === "user") {
                     const userBadges =
                       item.attachments ??
@@ -9043,7 +9153,7 @@ export const PsionicMobileApp = Html.component({
                       )
                   )
                 }
-                flushRun()
+                flushRun(true)
                 return rendered
               })(),
               ...queuedOutboxItems.map((q) => {
