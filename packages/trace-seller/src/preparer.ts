@@ -36,6 +36,69 @@ interface MutableRedactionCounts {
   headersScrubbed: number
   tokensScrubbed: number
   pathsScrubbed: number
+  zealotBioSpansScrubbed?: number | undefined
+}
+
+export type ZealotBioRedactTag =
+  | "O"
+  | "B-SECRET"
+  | "I-SECRET"
+  | "B-PII"
+  | "I-PII"
+  | "B-CORP_ID"
+  | "I-CORP_ID"
+
+export interface ZealotBioRedactionSpan {
+  readonly startChar: number
+  readonly endChar: number
+  readonly tag: Exclude<ZealotBioRedactTag, "O">
+  readonly category: "SECRET" | "PII" | "CORP_ID"
+}
+
+const ZEALOT_BIO_SECRET_RE =
+  /(?:\b(?:npm_[A-Za-z0-9]{24,}|pypi-[A-Za-z0-9_-]{32,}|whsec_[A-Za-z0-9_-]{20,}|(?:rk|pk)_live_[A-Za-z0-9]{20,}|hf_[A-Za-z0-9]{24,}|databricks_pat_[A-Za-z0-9_-]{20,})\b|\b(?:redis|rediss|postgres|postgresql|mysql|mongodb(?:\+srv)?):\/\/:[^@\s"']+@)/g
+const ZEALOT_BIO_PII_SSN_RE = /\b(?!000|666|9\d\d)\d{3}-(?!00)\d{2}-(?!0000)\d{4}\b/g
+const ZEALOT_BIO_CORP_ID_RE =
+  /\b(?:CORP-[A-Z0-9]{4,}-[0-9]{3,}|EMP-[0-9]{5,10}|[A-Za-z0-9-]+(?:\.corp|\.internal)\.[A-Za-z0-9.-]+)\b/g
+
+/**
+ * Co-resident `Zealot-Redact` 7-tag BIO (`O`, `B-SECRET`, `I-SECRET`, `B-PII`, `I-PII`,
+ * `B-CORP_ID`, `I-CORP_ID`) span detector for `trace-seller` ATIF-v2.0 preparation.
+ */
+export function detectZealotBioRedactionSpans(
+  input: string,
+  visibility: TraceVisibility = "public"
+): ReadonlyArray<ZealotBioRedactionSpan> {
+  const spans: Array<ZealotBioRedactionSpan> = []
+  const collect = (
+    re: RegExp,
+    tag: Exclude<ZealotBioRedactTag, "O">,
+    category: "SECRET" | "PII" | "CORP_ID"
+  ) => {
+    re.lastIndex = 0
+    let m: RegExpExecArray | null
+    while ((m = re.exec(input)) !== null) {
+      spans.push({
+        startChar: m.index,
+        endChar: m.index + m[0].length,
+        tag,
+        category
+      })
+    }
+  }
+  collect(ZEALOT_BIO_SECRET_RE, "B-SECRET", "SECRET")
+  collect(ZEALOT_BIO_PII_SSN_RE, "B-PII", "PII")
+  if (visibility === "public") {
+    collect(ZEALOT_BIO_CORP_ID_RE, "B-CORP_ID", "CORP_ID")
+  }
+  spans.sort((a, b) => a.startChar - b.startChar || b.endChar - a.endChar)
+  const merged: Array<ZealotBioRedactionSpan> = []
+  for (const sp of spans) {
+    const prev = merged[merged.length - 1]
+    if (prev && sp.startChar < prev.endChar) continue
+    merged.push(sp)
+  }
+  return merged
 }
 
 const SECRET_SUBSTRINGS: ReadonlyArray<{ readonly label: string; readonly re: RegExp }> = [
@@ -174,6 +237,35 @@ const scrubStringValue = (
     return "[REDACTED:email]"
   })
 
+  // Co-resident 7-tag BIO (`Zealot-Redact`) span pass before Tripwires #1 & #2
+  const bioSpans = detectZealotBioRedactionSpans(text, visibility)
+  if (bioSpans.length > 0) {
+    let cursor = 0
+    let out = ""
+    for (const sp of bioSpans) {
+      out += text.slice(cursor, sp.startChar)
+      const matched = text.slice(sp.startChar, sp.endChar)
+      if (sp.category === "SECRET") {
+        counts.tokensScrubbed += 1
+        counts.zealotBioSpansScrubbed = (counts.zealotBioSpansScrubbed ?? 0) + 1
+        out += matched.includes("://:")
+          ? `${matched.slice(0, matched.indexOf("://:") + 3)}[REDACTED:zealot_secret]@`
+          : "[REDACTED:zealot_secret]"
+      } else if (sp.category === "PII") {
+        counts.emailsScrubbed += 1
+        counts.zealotBioSpansScrubbed = (counts.zealotBioSpansScrubbed ?? 0) + 1
+        out += "[REDACTED:zealot_pii]"
+      } else {
+        counts.pathsScrubbed += 1
+        counts.zealotBioSpansScrubbed = (counts.zealotBioSpansScrubbed ?? 0) + 1
+        out += "[REDACTED:zealot_corp]"
+      }
+      cursor = sp.endChar
+    }
+    out += text.slice(cursor)
+    text = out
+  }
+
   return text
 }
 
@@ -291,6 +383,14 @@ export const prepareTraceForSale = Effect.fn("TraceSeller.prepareTraceForSale")(
           reason: "pii",
           code: `trace_seller_prepare:${options.visibility}`,
           count: piiHits
+        })
+      }
+      if ((counts.zealotBioSpansScrubbed ?? 0) > 0) {
+        redactions.push({
+          strategy: "masked",
+          reason: "bio_span",
+          code: "zealot_redact_bio_v1",
+          count: counts.zealotBioSpansScrubbed
         })
       }
       for (let i = 0; i < parsedScrubbedObjects.length; i += 1) {

@@ -225,16 +225,12 @@ const ALL_BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
     description: "Switch TUI screen mode (fullscreen alternate-screen or classic split-footer)",
     argumentHint: "[fullscreen|classic|split-footer]"
   },
-  ...(cloudCapabilities.cloudEnabled
-    ? [
-        {
-          name: "decision",
-          kind: "local" as const,
-          description: "Inspect or configure Nemotron-3.5-Decision safety & routing gate",
-          argumentHint: "status|on|off|layout|url|receipts|trace|manifest"
-        }
-      ]
-    : []),
+  {
+    name: "decision",
+    kind: "local",
+    description: "Inspect, probe, or configure Zealot-Gate safety, watchdog & routing gate",
+    argumentHint: "probe|status|save|on|off|layout|url|receipts|trace|manifest"
+  },
   {
     name: "module",
     kind: "local",

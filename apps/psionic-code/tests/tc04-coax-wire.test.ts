@@ -738,7 +738,7 @@ describe("Issue #14957 (TC-04) — Coax Fast Plane Cutover: PsionicWire v2, tool
   })
 
   it("4. graduates <200ms local Jev/Olmicro shortlisting when local sidecar + plugins exist, keeps 100% Turn-0 KV prefix byte-identity, and issues 0 extra calls on stock single-turn CLI", async () => {
-    expect(DEFAULT_DECISION_GATE_SETTINGS.enabled).toBe(false)
+    expect(DEFAULT_DECISION_GATE_SETTINGS.enabled).toBe(true)
     expect(DEFAULT_DECISION_GATE_SETTINGS.autoLocalShortlist).toBe(true)
     expect(DEFAULT_DECISION_GATE_SETTINGS.allowCloudFallback).toBe(false)
 
@@ -990,8 +990,8 @@ describe("Issue #14957 (TC-04) — Coax Fast Plane Cutover: PsionicWire v2, tool
       preExplicitOffGetCount
     )
 
-    // Default ChatSession starts with autoLocalShortlist=true; `/decision off` -> false; `/decision on` -> true!
-    expect(stockSession.getDecisionSettings().enabled).toBe(false)
+    // Default ChatSession starts with enabled=true & autoLocalShortlist=true; `/decision off` -> false; `/decision on` -> true!
+    expect(stockSession.getDecisionSettings().enabled).toBe(true)
     expect(stockSession.getDecisionSettings().autoLocalShortlist).toBe(true)
 
     stockSession.setDecisionSettings({ enabled: false })

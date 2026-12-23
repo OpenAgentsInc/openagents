@@ -35,7 +35,7 @@ import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import { cloudCapabilities } from "#capabilities/cloud"
 import {
-  NEMOTRON_3_5_DECISION_8B_BF16_MODEL_ID,
+  ZEALOT_GATE_96M_Q8_V1_MODEL_ID,
   isChoiceAnswer,
   isNoulAnswer,
   requestSystemOneDecision,
@@ -481,7 +481,7 @@ export const routeTaskExecution = (
       kind: "task_route",
       model: profile.fallback
         ? "heuristic-fallback"
-        : (settings.model ?? decisionEndpoint?.model ?? NEMOTRON_3_5_DECISION_8B_BF16_MODEL_ID),
+        : (settings.model ?? decisionEndpoint?.model ?? ZEALOT_GATE_96M_Q8_V1_MODEL_ID),
       layout: "state_sees_no_questions",
       latencyMs: profile.latencyMs,
       fallback: profile.fallback,
@@ -725,12 +725,12 @@ export const routeTurnCapabilityShortlist = (
     let effectiveEndpoint: DecisionEndpoint | undefined
     if (decisionEndpoint) {
       if (
-        settings.enabled ||
+        (settings.enabled && settings.autoLocalShortlist !== false) ||
         (decisionEndpoint.source === "local" && autoLocalAllowed)
       ) {
         effectiveEndpoint = decisionEndpoint
       }
-    } else if (settings.enabled || autoLocalAllowed) {
+    } else if (autoLocalAllowed) {
       const remainingForProbeMs = Math.max(
         20,
         Math.min(80, Math.floor((totalBudgetMs - (performance.now() - startedMs)) / 3))
@@ -818,6 +818,6 @@ export const routeTurnCapabilityShortlist = (
     return buildFinalDecision(
       reranked,
       false,
-      res.model ?? settings.model ?? effectiveEndpoint.model ?? NEMOTRON_3_5_DECISION_8B_BF16_MODEL_ID
+      res.model ?? settings.model ?? effectiveEndpoint.model ?? ZEALOT_GATE_96M_Q8_V1_MODEL_ID
     )
   })

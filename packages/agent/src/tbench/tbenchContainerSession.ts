@@ -245,6 +245,10 @@ export const startTBenchTaskContainer = async (options: {
       if (upRes.exitCode !== 0 && /unknown flag.*--wait/i.test(upRes.combined)) {
         upRes = await runComposeUp(false)
       }
+      if (upRes.exitCode !== 0 && /already exists/i.test(upRes.combined)) {
+        await new Promise((resolve) => setTimeout(resolve, 2_000))
+        upRes = await runComposeUp(composeCommand.version === "v2")
+      }
       if (upRes.exitCode !== 0 && isDockerDiskExhaustionError(upRes.combined)) {
         await reclaimDockerBuildDiskSpace(runtime.dockerBin, dockerEnv, progress, stepId, task.slug)
         upRes = await runComposeUp(composeCommand.version === "v2")

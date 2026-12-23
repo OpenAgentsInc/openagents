@@ -7,7 +7,10 @@ import {
   persistAbortedTurnTranscript,
   runSessionContainerHybridDiagnosis
 } from "@openagentsinc/agent/psionic-engine/turn/abortedTurnAndContainerDiag.ts"
-import type { DecisionEndpoint } from "@openagentsinc/agent/providers/systemOneDecision.ts"
+import {
+  ZEALOT_GATE_96M_Q8_V1_MODEL_ID,
+  type DecisionEndpoint
+} from "@openagentsinc/agent/providers/systemOneDecision.ts"
 import {
   CORE_PLUGIN_IDS,
   isBundledCorePluginId
@@ -128,8 +131,13 @@ export function prepareSystemOnePreTurn(
       timeoutMs: Math.min(decisionSettings.timeoutMs, TURN_ONE_INLINE_BUDGET_MS)
     }
     const sessionEndpoint = host.getEndpoint()
+    const isZeroGasZealotSidecar =
+      endpoint?.model === ZEALOT_GATE_96M_Q8_V1_MODEL_ID ||
+      endpoint?.backend === "metal-w8a8" ||
+      endpoint?.backend === "zealot-q8-simd-v1"
     const sharesLocalGpuWithDecision =
       endpoint?.source === "local" &&
+      !isZeroGasZealotSidecar &&
       (sessionEndpoint.provider.startsWith("psionic-") || sessionEndpoint.provider === "local")
     const turnOneEndpoint = sharesLocalGpuWithDecision ? undefined : endpoint
     const route = yield* routeTaskExecution(
@@ -145,7 +153,8 @@ export function prepareSystemOnePreTurn(
       host.decisionStore
     )
     host.setLastTaskRoute(route)
-    if (route.blockedCloudEgress) {
+    const isContainerSession = (host.getContainerBinding?.() ?? null) !== null
+    if (!isContainerSession && route.blockedCloudEgress) {
       return {
         blockedError: new ChatProviderError({
           message: route.reason,
@@ -157,7 +166,8 @@ export function prepareSystemOnePreTurn(
         preEvents
       }
     }
-    const allowAutoEndpointSwap = route.localOnlyWall || sessionEndpoint.model === "openagents"
+    const allowAutoEndpointSwap =
+      (!isContainerSession && route.localOnlyWall) || sessionEndpoint.model === "openagents"
     let activeTurnEndpoint: ChatEndpoint = sessionEndpoint
     if (allowAutoEndpointSwap) {
       const chosen = route.selectedEndpoint

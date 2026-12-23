@@ -28,7 +28,7 @@ import {
   type ToolSafetyDecision
 } from "@openagentsinc/agent/psionic-engine/turn/decisionGatePolicies.ts"
 import {
-  buildDefaultPolicyManifest,
+  buildZealotPolicyManifest,
   extractActiveCartridgeDigests,
   getComponentPin,
   nextTraceSpanId,
@@ -71,7 +71,7 @@ export class DecisionAuditStore implements DecisionAuditStoreLike {
 
   constructor(maxReceipts: number = 128, manifest?: PolicyManifest) {
     this.maxReceipts = maxReceipts
-    this.manifest = manifest ?? buildDefaultPolicyManifest()
+    this.manifest = manifest ?? buildZealotPolicyManifest()
   }
 
   getManifest(): PolicyManifest {

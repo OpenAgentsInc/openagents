@@ -383,7 +383,11 @@ export function processToolBatchResults(
         lastToolErrorSummary = `${r.call.name}(${r.summary}): ${r.preview}`.slice(0, 140)
         if (consecutiveToolErrors >= 2) {
           resultContent += TWO_CONSECUTIVE_TOOL_ERRORS_NOTE
-          if (decisionSettings.enabled && input.activeDecisionEndpoint) {
+          if (
+            decisionSettings.enabled &&
+            input.activeDecisionEndpoint &&
+            (host.getContainerBinding?.() ?? null) === null
+          ) {
             const safeRecentToolError =
               input.activeDecisionEndpoint.source === "local"
                 ? resultContent

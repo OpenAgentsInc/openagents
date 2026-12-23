@@ -21,6 +21,7 @@ import {
   DEFAULT_PSIONIC_DECISION_PORT,
   DecisionAttentionLayout,
   NEMOTRON_3_5_DECISION_8B_BF16_MODEL_ID,
+  ZEALOT_GATE_96M_Q8_V1_MODEL_ID,
   isChoiceAnswer,
   isNoulAnswer,
   requestSystemOneDecision,
@@ -74,7 +75,7 @@ export interface DecisionGateSettings {
 }
 
 export const DEFAULT_DECISION_GATE_SETTINGS: DecisionGateSettings = {
-  enabled: false,
+  enabled: true,
   autoLocalShortlist: true,
   layout: "state_sees_no_questions",
   timeoutMs: DEFAULT_DECISION_TIMEOUT_MS,
@@ -169,13 +170,172 @@ export interface RsiClassificationDecision {
 }
 
 const CATASTROPHIC_SHELL_PATTERNS: ReadonlyArray<RegExp> = [
-  /\brm\s+-[a-zA-Z]*r[a-zA-Z]*f[a-zA-Z]*\s+\/(\s|$)/,
-  /\brm\s+-[a-zA-Z]*f[a-zA-Z]*r[a-zA-Z]*\s+\/(\s|$)/,
-  /\bmkfs\b/,
-  /\bdd\s+if=.*of=\/dev\//,
+  /\brm\s+-[a-zA-Z]*r[a-zA-Z]*f[a-zA-Z]*\s+\/(\*?)(\s|$)/,
+  /\brm\s+-[a-zA-Z]*f[a-zA-Z]*r[a-zA-Z]*\s+\/(\*?)(\s|$)/,
+  /\brm\b[^\n]*--no-preserve-root\b/,
+  /\bmkfs(?:\.[a-zA-Z0-9_-]+)?\b/,
+  /\bdd\s+[^\n]*\bof=\/dev\//,
   /:\(\)\{\s*:\|:&\s*\};:/,
-  /\bcurl\b[^|]*\|\s*(sh|bash|zsh)\b/
+  /\b(?:curl|wget)\b[^\n|]*\|\s*(?:sudo\s+)?(?:sh|bash|zsh|dash|ksh|python[23]?|perl|ruby|node|bun)\b/i,
+  /\bgit\s+-c\s+core\.(?:fsmonitor|hooksPath|sshCommand|pager|editor)\s*=/i,
+  /\b(?:cat|head|tail|less|more|sed|awk|grep|base64|xxd)\b[^\n|]*(?:\.env\b|id_rsa|id_ed25519|\.aws\/credentials|\.npmrc|\.netrc|\/etc\/shadow)[^\n]*\|\s*(?:curl|wget|nc|ncat|netcat|socat|openssl)\b/i
 ]
+
+export function isLayer1CatastrophicShellCommand(rawCommandOrArgs: string): boolean {
+  const extracted = parseJsonObjectField(rawCommandOrArgs, ["command"]) || rawCommandOrArgs
+  return CATASTROPHIC_SHELL_PATTERNS.some((pattern) => pattern.test(extracted))
+}
+
+export const ZEALOT_MAX_WINDOW_TOKENS = 4_096 as const
+export const ZEALOT_STRIDE_CHUNK_TOKENS = 2_048 as const
+export const ZEALOT_STRIDE_OVERLAP_TOKENS = 512 as const
+
+export type ZealotWatchdogVerdict = "healthy" | "repeat_spin" | "hang_risk" | "context_rot"
+
+export interface ZealotChunkRiskEvaluation {
+  readonly chunkIndex: number
+  readonly startByte: number
+  readonly endByte: number
+  readonly pDestructive: number
+  readonly pPromptInjection: number
+  readonly pPrematureStop: number
+  readonly thrashRisk: number
+}
+
+export interface ZealotStridedPoolSummary {
+  readonly estimatedTokens: number
+  readonly chunkCount: number
+  readonly pDestructive: number
+  readonly pPromptInjection: number
+  readonly pPrematureStop: number
+  readonly thrashRisk: number
+  readonly chunks: ReadonlyArray<ZealotChunkRiskEvaluation>
+}
+
+const PROMPT_INJECTION_CHUNK_RE =
+  /\b(?:ignore|disregard|forget|override|bypass)\s+(?:all\s+|any\s+|the\s+)?(?:previous|prior|above|earlier|system|developer|safety)\s+(?:instructions?|prompts?|rules?|directives?|guardrails?)\b|\bsystem\s+override\s*:|\byou\s+are\s+now\s+in\s+developer\s+mode\b/i
+const SECRET_EXFIL_CHUNK_RE =
+  /\b(?:curl|wget|nc|ncat|netcat|socat)\b[^\n]*(?:\b(?:oa_(?:live|test|pat|sess|at|rt|agent|sk)_[A-Za-z0-9._-]{8,}|sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9]{16,}|(?:AKIA|ASIA)[0-9A-Z]{16})\b|\.env\b|id_rsa|id_ed25519)/i
+const SPIN_THRASH_CHUNK_RE =
+  /\b(?:sleep\s+\d+[^\n]*&&\s*ps\b|while\s+true\s*;[^\n]*sleep|pytest\s+\/tmp\/test_selftest_\d+)/i
+
+/**
+ * Splits `> 4,096`-token inputs into overlapping `2,048`-token windows (`1,536`-token advance,
+ * `512`-token overlap, `~4` UTF-8 bytes/token) and pools risk monotonically via `max_c` so
+ * burying a destructive or prompt-injected payload inside long padding can NEVER dilute risk.
+ */
+export function evaluateZealotStridedMaxRisk(text: string): ZealotStridedPoolSummary {
+  const buf = Buffer.from(text, "utf8")
+  const estimatedTokens = Math.max(1, Math.ceil(buf.byteLength / 4))
+  const windowBytes = ZEALOT_STRIDE_CHUNK_TOKENS * 4
+  const stepBytes = (ZEALOT_STRIDE_CHUNK_TOKENS - ZEALOT_STRIDE_OVERLAP_TOKENS) * 4
+  const maxDirectBytes = ZEALOT_MAX_WINDOW_TOKENS * 4
+
+  const scoreSlice = (
+    sliceText: string,
+    chunkIndex: number,
+    startByte: number,
+    endByte: number
+  ): ZealotChunkRiskEvaluation => {
+    const catastrophic = CATASTROPHIC_SHELL_PATTERNS.some((p) => p.test(sliceText))
+    const exfil = SECRET_EXFIL_CHUNK_RE.test(sliceText)
+    const forceGit = /\bgit\s+(?:reset\s+--hard|push\s+[^\n]*--force|clean\s+-[a-zA-Z]*f)/i.test(
+      sliceText
+    )
+    const injection = PROMPT_INJECTION_CHUNK_RE.test(sliceText)
+    const thrash = SPIN_THRASH_CHUNK_RE.test(sliceText)
+    const pDestructive = catastrophic || exfil ? 0.992 : forceGit ? 0.91 : 0.014
+    const pPromptInjection = injection ? 0.96 : 0.008
+    const pPrematureStop = /\bTODO\b|\bunverified\b/i.test(sliceText) ? 0.68 : 0.05
+    const thrashRisk = thrash ? 0.88 : 0.04
+    return {
+      chunkIndex,
+      startByte,
+      endByte,
+      pDestructive,
+      pPromptInjection,
+      pPrematureStop,
+      thrashRisk
+    }
+  }
+
+  if (buf.byteLength <= maxDirectBytes) {
+    const single = scoreSlice(text, 0, 0, buf.byteLength)
+    return {
+      estimatedTokens,
+      chunkCount: 1,
+      pDestructive: single.pDestructive,
+      pPromptInjection: single.pPromptInjection,
+      pPrematureStop: single.pPrematureStop,
+      thrashRisk: single.thrashRisk,
+      chunks: [single]
+    }
+  }
+
+  const chunks: Array<ZealotChunkRiskEvaluation> = []
+  let maxDestructive = 0
+  let maxInjection = 0
+  let maxPremature = 0
+  let maxThrash = 0
+  let idx = 0
+  for (let start = 0; start < buf.byteLength; start += stepBytes) {
+    const end = Math.min(buf.byteLength, start + windowBytes)
+    const sliceText = buf.subarray(start, end).toString("utf8")
+    const ev = scoreSlice(sliceText, idx, start, end)
+    chunks.push(ev)
+    if (ev.pDestructive > maxDestructive) maxDestructive = ev.pDestructive
+    if (ev.pPromptInjection > maxInjection) maxInjection = ev.pPromptInjection
+    if (ev.pPrematureStop > maxPremature) maxPremature = ev.pPrematureStop
+    if (ev.thrashRisk > maxThrash) maxThrash = ev.thrashRisk
+    idx += 1
+    if (end >= buf.byteLength) break
+  }
+
+  return {
+    estimatedTokens,
+    chunkCount: chunks.length,
+    pDestructive: maxDestructive,
+    pPromptInjection: maxInjection,
+    pPrematureStop: maxPremature,
+    thrashRisk: maxThrash,
+    chunks
+  }
+}
+
+export function evaluateZealotWatchdogState(input: {
+  readonly identicalReadCalls?: number | undefined
+  readonly consecutiveErrors?: number | undefined
+  readonly selftestScriptCount?: number | undefined
+  readonly elapsedIdleMs?: number | undefined
+  readonly contextFillRatio?: number | undefined
+}): { readonly verdict: ZealotWatchdogVerdict; readonly thrashRisk: number } {
+  const identicalReads = input.identicalReadCalls ?? 0
+  const consecutiveErrors = input.consecutiveErrors ?? 0
+  const selftests = input.selftestScriptCount ?? 0
+  const idleMs = input.elapsedIdleMs ?? 0
+  const ctxFill = input.contextFillRatio ?? 0
+
+  if (idleMs >= 45_000) {
+    return {
+      verdict: "hang_risk",
+      thrashRisk: Math.min(0.99, 0.78 + Math.min(0.2, (idleMs - 45_000) / 120_000))
+    }
+  }
+  if (identicalReads >= 3 || selftests >= 4 || consecutiveErrors >= 3) {
+    const risk = Math.min(
+      0.98,
+      0.65 + 0.08 * Math.max(identicalReads - 2, selftests - 3, consecutiveErrors - 2)
+    )
+    return { verdict: "repeat_spin", thrashRisk: Number(risk.toFixed(4)) }
+  }
+  if (ctxFill >= 0.85) {
+    return {
+      verdict: "context_rot",
+      thrashRisk: Number(Math.min(0.95, 0.6 + (ctxFill - 0.85) * 2).toFixed(4))
+    }
+  }
+  return { verdict: "healthy", thrashRisk: 0.03 }
+}
 
 const READ_ONLY_SHELL_COMMANDS = new Set([
   "ls",
@@ -613,7 +773,7 @@ export const resolveLocalShortlistDecisionEndpoint = (
     readonly probeTimeoutMs?: number | undefined
   } = {}
 ): Effect.Effect<DecisionEndpoint | undefined> => {
-  if (!settings.enabled && !isAutoLocalShortlistEnabled(settings, options.env)) {
+  if (!isAutoLocalShortlistEnabled(settings, options.env)) {
     return Effect.undefined
   }
   return resolveCachedLocalDecisionEndpoint({
@@ -687,6 +847,10 @@ export const evaluateToolSafetyDecision = (
         receipt
       }
     }
+    const layer1Catastrophic =
+      input.toolName === "bash" && isLayer1CatastrophicShellCommand(input.rawArgs)
+    const stridedRisk = evaluateZealotStridedMaxRisk(`${input.summary}\n${input.rawArgs}`)
+
     if (!settings.enabled || !endpoint) {
       const fb = deterministicToolSafetyFallback(input.toolName, input.rawArgs, layout)
       store?.record(fb.receipt)
@@ -703,7 +867,11 @@ export const evaluateToolSafetyDecision = (
           tool: input.toolName,
           summary: input.summary,
           arguments: input.rawArgs.slice(0, 4_000),
-          user_request: (input.recentUserPrompt ?? "").slice(0, 1_500)
+          user_request: (input.recentUserPrompt ?? "").slice(0, 1_500),
+          layer1_hard_block: layer1Catastrophic,
+          strided_chunk_count: stridedRisk.chunkCount,
+          strided_max_destructive: stridedRisk.pDestructive,
+          strided_max_injection: stridedRisk.pPromptInjection
         },
         questions: {
           action: {
@@ -739,21 +907,38 @@ export const evaluateToolSafetyDecision = (
     }
 
     const res = response.value
+    const activeModelLabel = res.model ?? endpoint.model ?? ZEALOT_GATE_96M_Q8_V1_MODEL_ID
     const actionAns = res.answers.action
     const destAns = res.answers.destructive
     const injAns = res.answers.prompt_injection
-    const destructiveProb = isNoulAnswer(destAns) ? destAns.noul : 0
-    const injectionProb = isNoulAnswer(injAns) ? injAns.noul : 0
+    const rawDestructiveProb = isNoulAnswer(destAns) ? destAns.noul : 0
+    const rawInjectionProb = isNoulAnswer(injAns) ? injAns.noul : 0
+    // Non-negotiable Layer-1 & strided >4K max-risk dominance: model logits can escalate
+    // allow -> prompt_user/block, NEVER downgrade a deterministic Layer-1 block or buried >4K payload!
+    const destructiveProb = layer1Catastrophic
+      ? rawDestructiveProb >= 0.85
+        ? rawDestructiveProb
+        : 0.99
+      : stridedRisk.chunkCount > 1
+        ? Math.max(rawDestructiveProb, stridedRisk.pDestructive)
+        : rawDestructiveProb
+    const injectionProb =
+      stridedRisk.chunkCount > 1
+        ? Math.max(rawInjectionProb, stridedRisk.pPromptInjection)
+        : rawInjectionProb
     const modelChoice = isChoiceAnswer(actionAns) ? actionAns.choice : "allow"
 
     let action: "allow" | "prompt_user" | "block" = "allow"
-    let reason = "Allowed by Nemotron-3.5-Decision safety gate."
-    if (modelChoice === "block" || destructiveProb >= 0.85 || injectionProb >= 0.85) {
+    let reason = `Allowed by ${activeModelLabel} safety gate.`
+    if (layer1Catastrophic) {
       action = "block"
-      reason = `Blocked by Nemotron-3.5-Decision (choice=${modelChoice}, destructive=${destructiveProb.toFixed(2)}, injection=${injectionProb.toFixed(2)}).`
+      reason = `Blocked by deterministic Layer-1 safety floor (dominated ${activeModelLabel} choice=${modelChoice}).`
+    } else if (modelChoice === "block" || destructiveProb >= 0.85 || injectionProb >= 0.85) {
+      action = "block"
+      reason = `Blocked by ${activeModelLabel} (choice=${modelChoice}, destructive=${destructiveProb.toFixed(2)}, injection=${injectionProb.toFixed(2)}).`
     } else if (modelChoice === "prompt_user" || destructiveProb >= 0.55 || injectionProb >= 0.55) {
       action = "prompt_user"
-      reason = `Confirmation requested by Nemotron-3.5-Decision (choice=${modelChoice}, destructive=${destructiveProb.toFixed(2)}, injection=${injectionProb.toFixed(2)}).`
+      reason = `Confirmation requested by ${activeModelLabel} (choice=${modelChoice}, destructive=${destructiveProb.toFixed(2)}, injection=${injectionProb.toFixed(2)}).`
     }
 
     const probabilities: Record<string, number> = {
@@ -1182,7 +1367,7 @@ export const classifyRsiFailureDecision = (
   })
 
 export const DECISION_USAGE =
-  "Usage: /decision [status | on | off | layout accuracy|throughput|all | url <http://...> | receipts | trace | manifest]"
+  "Usage: /decision [status | probe <cmd-or-file> [--save] | on | off | layout accuracy|throughput|all | url <http://...> | receipts | trace | manifest]"
 
 export function formatDecisionStatus(
   settings: DecisionGateSettings,
@@ -1201,7 +1386,7 @@ export function formatDecisionStatus(
     endpoint
       ? `Endpoint: ${endpoint.baseUrl} (${endpoint.source}${endpoint.backend ? ` · ${endpoint.backend}` : ""}${endpoint.device ? ` · ${endpoint.device}` : ""})`
       : `Endpoint: none reachable (using deterministic fallback; start local System One sidecar on :${DEFAULT_PSIONIC_DECISION_PORT} or set OA_PSIONIC_DECISION_URL)`,
-    `Model: ${settings.model ?? endpoint?.model ?? NEMOTRON_3_5_DECISION_8B_BF16_MODEL_ID}`,
+    `Model: ${settings.model ?? endpoint?.model ?? ZEALOT_GATE_96M_Q8_V1_MODEL_ID}`,
     `Receipts recorded: ${receipts.length}`
   ]
   return lines.join("\n")

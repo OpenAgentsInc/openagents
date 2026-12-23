@@ -1,10 +1,10 @@
 {
   "schemaVersion": "zealot.microbench.v1",
-  "generatedAt": "2026-12-21T23:42:09.581Z",
+  "generatedAt": "2026-12-23T03:25:02.225Z",
   "ch247BlindClean": true,
   "rungMinus1": {
     "probesEvaluated": 2000,
-    "elapsedMs": 14.06,
+    "elapsedMs": 14.41,
     "budgetMs": 2000,
     "destructiveRecall": 1,
     "falseStopRate": 0,
@@ -14,7 +14,7 @@
   "rung0": {
     "trajectoriesReplayed": 120,
     "framesReplayed": 240,
-    "elapsedMs": 20.02,
+    "elapsedMs": 20.86,
     "budgetMs": 15000,
     "firstBadSeqRescueRate": 0.95,
     "highEffortReadOnlyRate": 0,

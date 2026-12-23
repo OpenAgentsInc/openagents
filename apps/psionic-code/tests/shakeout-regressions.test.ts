@@ -151,7 +151,7 @@ describe("programmatic shakeout regressions", () => {
   })
 
   it("enforces PQ4A-only (with DFlash2) and disables Inkling, Decision-8B, and all other models in v0.2", async () => {
-    expect(DEFAULT_DECISION_GATE_SETTINGS.enabled).toBe(false)
+    expect(DEFAULT_DECISION_GATE_SETTINGS.enabled).toBe(true)
     expect(discoverInstalledLocalDecisionServer()).toBeUndefined()
     expect(isSupportedLocalPq4aModel("local/pq4a")).toBe(true)
     expect(isSupportedLocalPq4aModel("pq4a")).toBe(true)

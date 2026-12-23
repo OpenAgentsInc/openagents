@@ -223,7 +223,11 @@ function resolveSafeImmediatePolicyForCommand(commandName: string): SafeImmediat
   }
   if (name === "decision") {
     return (rest) =>
-      rest.length === 0 || (rest.length === 1 && DECISION_READONLY_SUBCOMMANDS.has(rest[0]!))
+      rest.length === 0 ||
+      (rest.length === 1 && DECISION_READONLY_SUBCOMMANDS.has(rest[0]!)) ||
+      (rest[0] === "probe" &&
+        !rest.includes("--save") &&
+        !rest.includes("--save-fixture"))
   }
   if (name === "module" || name === "modules") {
     return (rest) =>

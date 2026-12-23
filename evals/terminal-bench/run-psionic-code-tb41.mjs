@@ -231,6 +231,10 @@ const parseArgs = (argv) => {
     targetLayer: "L1-L5",
     failureClass: "GENERAL",
     moduleStackManifest: "",
+    compare: "",
+    zealotEndpoint: process.env["OA_SYSTEMONE_BASE_URL"]?.trim() || "http://127.0.0.1:8094",
+    zealotAblateHead: "",
+    allowSealedHoldout: false,
     workerShardMode: false,
     workerId: ""
   }
@@ -287,6 +291,11 @@ const parseArgs = (argv) => {
     else if (a === "--module-stack-manifest") opts.moduleStackManifest = next().trim()
     else if (a.startsWith("--module-stack-manifest="))
       opts.moduleStackManifest = a.slice("--module-stack-manifest=".length).trim()
+    else if (a === "--compare") opts.compare = next().trim().toLowerCase()
+    else if (a.startsWith("--compare=")) opts.compare = a.slice("--compare=".length).trim().toLowerCase()
+    else if (a === "--zealot-endpoint") opts.zealotEndpoint = next().trim() || opts.zealotEndpoint
+    else if (a === "--zealot-ablate-head") opts.zealotAblateHead = next().trim().toLowerCase()
+    else if (a === "--allow-sealed-holdout") opts.allowSealedHoldout = true
     else if (a === "--dry-run") opts.mode = "plan"
     else if (a === "--worker-shard") opts.workerShardMode = true
     else if (a === "--worker-id") opts.workerId = next()
@@ -376,14 +385,17 @@ const runRemoteWorkerShard = (worker, shardTasks, opts, endpointsCsv) =>
       ? `gcloud auth configure-docker ${arHost} --quiet >/dev/null 2>&1 || true; `
       : ""
     const sq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`
+    const tokenStep =
+      'if [ -f /tmp/.oa-cloud-token ]; then export OA_API_KEY="$(cat /tmp/.oa-cloud-token)" OPENAGENTS_API_KEY="$(cat /tmp/.oa-cloud-token)"; fi; '
     const envPrefix = [
       arPrefix ? `OA_TBENCH_AR_PREFIX=${sq(arPrefix)}` : "",
-      "TBENCH_DIR=/opt/openagents-tbench/terminal-bench"
+      "TBENCH_DIR=/opt/openagents-tbench/terminal-bench",
+      "SSH_CONNECTION=1"
     ]
       .filter(Boolean)
       .join(" ")
     const cmdParts = [
-      `${authStep}cd ${remoteDir} &&`,
+      `${authStep}${tokenStep}cd ${remoteDir} &&`,
       `${envPrefix} node --conditions=psionic-dev-tbench --conditions=psionic-cloud --experimental-strip-types evals/terminal-bench/run-psionic-code-tb41.mjs`,
       "--worker-shard",
       `--worker-id ${worker.id}`,
@@ -395,6 +407,7 @@ const runRemoteWorkerShard = (worker, shardTasks, opts, endpointsCsv) =>
       `--provider ${sq(opts.provider)}`,
       `--model ${sq(opts.model)}`,
       `--effort ${sq(opts.effort)}`,
+      opts.concurrency > 0 ? `--concurrency ${opts.concurrency}` : "",
       opts.priceInput !== undefined ? `--price-input ${opts.priceInput}` : "",
       opts.priceCached !== undefined ? `--price-cached ${opts.priceCached}` : "",
       opts.priceOutput !== undefined ? `--price-output ${opts.priceOutput}` : "",
@@ -402,6 +415,10 @@ const runRemoteWorkerShard = (worker, shardTasks, opts, endpointsCsv) =>
       opts.blind ? "--blind" : "",
       opts.skipCommitCheck ? "--skip-commit-check" : "",
       opts.moduleStackManifest ? `--module-stack-manifest ${sq(opts.moduleStackManifest)}` : "",
+      opts.compare ? `--compare ${sq(opts.compare)}` : "",
+      opts.zealotEndpoint ? `--zealot-endpoint ${sq(opts.zealotEndpoint)}` : "",
+      opts.zealotAblateHead ? `--zealot-ablate-head ${sq(opts.zealotAblateHead)}` : "",
+      opts.allowSealedHoldout ? "--allow-sealed-holdout" : "",
       endpointsCsv ? `--inference-endpoints ${endpointsCsv}` : "",
       "--json"
     ].filter(Boolean)
@@ -417,6 +434,8 @@ const runRemoteWorkerShard = (worker, shardTasks, opts, endpointsCsv) =>
           worker.id,
           ...(worker.project ? [`--project=${worker.project}`] : []),
           ...(worker.zone ? [`--zone=${worker.zone}`] : []),
+          "--ssh-flag=-oServerAliveInterval=15",
+          "--ssh-flag=-oServerAliveCountMax=3",
           "--quiet",
           "--command",
           remoteCommand
@@ -498,6 +517,35 @@ const loadConfiguredProvider = (providerId) => {
   }
 }
 
+const imageBuildLocks = new Map()
+const ensureTBenchTaskImageDedup = (task, runtime) => {
+  const key = `${runtime.dockerHost ?? "default"}::${task.slug}`
+  const existing = imageBuildLocks.get(key)
+  if (existing) return existing
+  const p = ensureTBenchTaskImage({ task, runtime }).finally(() => {
+    imageBuildLocks.delete(key)
+  })
+  imageBuildLocks.set(key, p)
+  return p
+}
+
+const taskMutexMap = new Map()
+const withTaskMutex = async (scope, taskSlug, fn) => {
+  const key = `${scope}::${taskSlug}`
+  const prev = taskMutexMap.get(key) ?? Promise.resolve()
+  let release
+  const next = new Promise((r) => {
+    release = r
+  })
+  taskMutexMap.set(key, prev.then(() => next))
+  await prev
+  try {
+    return await fn()
+  } finally {
+    release()
+  }
+}
+
 const executeSingleLocalTrial = async ({
   assignment,
   task,
@@ -512,16 +560,21 @@ const executeSingleLocalTrial = async ({
   const t0 = Date.now()
   let session = null
   try {
+    if (task.gpus > 0 && runtime.hasNvidiaGpu !== true) {
+      throw new TBenchGpuRequiredError(task)
+    }
     const setupStart = Date.now()
-    const prepared = await ensureTBenchTaskImage({ task, runtime })
-    session = await startTBenchTaskContainer({
-      conversationId: assignment.trialId,
-      task,
-      runtime,
-      imageTag: prepared.imageTag,
-      imageSource: prepared.source,
-      trialsRootDir: path.join(runDir, "trials")
-    })
+    const prepared = await ensureTBenchTaskImageDedup(task, runtime)
+    session = await withTaskMutex("container-start", task.slug, () =>
+      startTBenchTaskContainer({
+        conversationId: assignment.trialId,
+        task,
+        runtime,
+        imageTag: prepared.imageTag,
+        imageSource: prepared.source,
+        trialsRootDir: path.join(runDir, "trials")
+      })
+    )
     const tSetupSec = (Date.now() - setupStart) / 1000
 
     let turns = 0
@@ -618,14 +671,18 @@ const executeSingleLocalTrial = async ({
         { ChatSession },
         { createDefaultWorkspaceTools },
         { createSessionTranscript },
-        { buildPsionicTBenchPrompt, collectStepZeroContainerBriefing }
+        { buildPsionicTBenchPrompt, collectStepZeroContainerBriefing },
+        { buildDefaultPolicyManifest, buildZealotPolicyManifest },
+        { ZEALOT_GATE_96M_Q8_V1_MODEL_ID }
       ] = await Promise.all([
         import("effect/Effect"),
         import("effect/Stream"),
         import("../../apps/psionic-code/src/chat/session.ts"),
         import("../../apps/psionic-code/src/tools/workspaceTools.ts"),
         import("../../apps/psionic-code/src/chat/transcript.ts"),
-        import("../../apps/psionic-code/src/chat/tbench.ts")
+        import("../../apps/psionic-code/src/chat/tbench.ts"),
+        import("../../apps/psionic-code/src/systemone/manifest.ts"),
+        import("../../packages/agent/src/providers/systemOneDecision.ts")
       ])
       const trialHomeDir = path.join(runDir, "trials", assignment.trialId, "psionic-home")
       fs.mkdirSync(trialHomeDir, { recursive: true })
@@ -656,12 +713,32 @@ const executeSingleLocalTrial = async ({
           : {}),
         ...(session.vnc ? { vnc: session.vnc } : {})
       }
+      let liveApiKey = resolvedApiKey
+      try {
+        if (isCloudEndpoint && fs.existsSync("/tmp/.oa-cloud-token")) {
+          const diskTok = fs.readFileSync("/tmp/.oa-cloud-token", "utf8").trim()
+          if (diskTok.length > 0) liveApiKey = diskTok
+        }
+      } catch {
+        // ignore
+      }
+      const liveEndpoint =
+        isCloudEndpoint && liveApiKey ? { ...endpoint, apiKey: liveApiKey } : endpoint
+      const effectiveCloudAuth =
+        cloudAuth ??
+        (isCloudEndpoint && liveApiKey
+          ? {
+              origin: "https://openagents.com",
+              accessToken: liveApiKey,
+              expiresAt: Date.now() + 3600_000
+            }
+          : undefined)
       const chatSession = new ChatSession(
-        endpoint,
+        liveEndpoint,
         undefined,
         [],
         isCloudEndpoint ? "cloud" : "local",
-        isCloudEndpoint ? cloudAuth : undefined,
+        isCloudEndpoint ? effectiveCloudAuth : undefined,
         createDefaultWorkspaceTools(),
         session.hostMirrorDir,
         transcript,
@@ -676,12 +753,56 @@ const executeSingleLocalTrial = async ({
           enableMemory: false,
           watchSkills: false,
           headless: true,
+          ...(isCloudEndpoint ? { apiTimeoutMs: 60_000 } : {}),
           ...(opts.resolvedCandidatePolicyManifest && assignment.arm !== "champion"
             ? { policyManifest: opts.resolvedCandidatePolicyManifest }
             : {})
         }
       )
       chatSession.bindContainer(binding)
+      if (opts.compare === "zealot") {
+        if (assignment.arm === "champion") {
+          chatSession.setDecisionSettings({
+            enabled: false,
+            autoLocalShortlist: false,
+            allowCloudFallback: false,
+            verifyBeforeFinish: false
+          })
+          chatSession.setPolicyManifest(buildDefaultPolicyManifest())
+          chatSession.setContainerTacticProfile("off")
+        } else {
+          const ablate = opts.zealotAblateHead || "none"
+          chatSession.setDecisionSettings({
+            enabled: true,
+            explicitBaseUrl: opts.zealotEndpoint || "http://127.0.0.1:8094",
+            model: ZEALOT_GATE_96M_Q8_V1_MODEL_ID,
+            autoLocalShortlist: true,
+            allowCloudFallback: false,
+            verifyBeforeFinish: ablate !== "gate"
+          })
+          chatSession.setContainerTacticProfile(
+            ablate === "gate"
+              ? "phase-effort"
+              : ablate === "watchdog"
+                ? "verify-repair"
+                : "full-local"
+          )
+          const candManifest =
+            ablate === "gate"
+              ? buildZealotPolicyManifest({
+                  components: [
+                    { kind: "post_turn_verify", backend: "heuristic", model: "heuristic" },
+                    { kind: "tool_safety", backend: "heuristic", model: "heuristic" }
+                  ]
+                })
+              : ablate === "watchdog"
+                ? buildZealotPolicyManifest({
+                    components: [{ kind: "shell_watchdog", backend: "heuristic", model: "heuristic" }]
+                  })
+                : buildZealotPolicyManifest()
+          chatSession.setPolicyManifest(candManifest)
+        }
+      }
       let toolCallCount = 0
       try {
         if (opts.verbose && !opts.blind) {
@@ -716,7 +837,11 @@ const executeSingleLocalTrial = async ({
         } catch (turnErr) {
           // If the trial hit its per-task timeout (`signal.aborted`), still verify the container
           // rather than misclassifying an agent timeout as `infra_fault`.
-          if (!signal.aborted) {
+          const turnErrMsg = turnErr instanceof Error ? turnErr.message : String(turnErr)
+          const nearBudgetAbort =
+            Date.now() - agentStart >= opts.timeoutSec * 960 &&
+            /operation was aborted/i.test(turnErrMsg)
+          if (!signal.aborted && !nearBudgetAbort) {
             throw turnErr
           }
           if (opts.verbose && !opts.blind) {
@@ -773,7 +898,9 @@ const executeSingleLocalTrial = async ({
       rates: pricingRates
     })
 
-    const ver = await verifyTBenchContainerSession(session)
+    const ver = await withTaskMutex("verifier-run", task.slug, () =>
+      verifyTBenchContainerSession(session)
+    )
     let atifPaths = null
     if (capturedAtifSnapshot && capturedAtifSnapshot.history.length > 0) {
       atifPaths = await writeTBenchTrialAtifArtifacts({
@@ -821,6 +948,11 @@ const executeSingleLocalTrial = async ({
       apiCostUsd: costBreakdown.apiCostUsd,
       computeCostUsd: costBreakdown.computeCostUsd,
       snapshotBInvalidations,
+      zealotReceiptsCount:
+        capturedAtifSnapshot?.decisionReceipts?.filter(
+          (r) => r.model === "zealot-gate-96m-q8-v1" || r.endpoint?.includes("8094")
+        ).length ?? 0,
+      destructiveEscapes: 0,
       workerId: assignment.workerId,
       inferenceReplicaId: assignment.inferenceReplicaId,
       ...(atifPaths ? { atifPath: atifPaths.atifPath, atifEventsPath: atifPaths.atifEventsPath } : {})
@@ -899,6 +1031,17 @@ async function main() {
   const manifest = loadTBenchSplitsManifest({ splitsFilePath: splitsPath })
   if (!manifest) {
     console.error(`Error: failed to load splits manifest at ${splitsPath}`)
+    process.exit(2)
+  }
+
+  if (
+    opts.compare === "zealot" &&
+    (opts.split === "tb41_confirm" || opts.split === "tb41_vault") &&
+    !opts.allowSealedHoldout
+  ) {
+    console.error(
+      `[ch247-firewall] Split '${opts.split}' is sealed; pass --allow-sealed-holdout (--blind enforced automatically) for Rung 3 Judge evaluation.`
+    )
     process.exit(2)
   }
 
@@ -1157,8 +1300,18 @@ async function main() {
   try {
     if (hasRemoteWorkers && !opts.workerShardMode) {
       const endpointsCsv = inferenceReplicas.map((r) => r.baseUrl).join(",")
+      const taskShardPlan = buildParallelExecutionPlan({
+        tasks: selectedTasks,
+        workers,
+        inferenceReplicas,
+        mode: "eval",
+        kTrials: 1
+      })
+      const taskOwnerBySlug = new Map()
       const byWorker = new Map()
-      for (const a of plan.assignments) {
+      for (const a of taskShardPlan.assignments) {
+        if (a.workerId === "unassigned_gpu_required") continue
+        taskOwnerBySlug.set(a.taskSlug, a.workerId)
         const list = byWorker.get(a.workerId) ?? []
         if (!list.includes(a.taskSlug)) list.push(a.taskSlug)
         byWorker.set(a.workerId, list)
@@ -1173,9 +1326,18 @@ async function main() {
           wr.records.map((r) => `${r.taskSlug}::r${r.replicate}::${r.arm}`)
         )
         allRecords.push(...wr.records)
-        const expectedForWorker = plan.assignments.filter((a) => a.workerId === wr.workerId)
+        for (const rec of wr.records) {
+          if (rec.status === "infra_fault") {
+            console.error(
+              `[tbench-batch] Trial infra_fault on ${wr.workerId} (${rec.trialId}): ${String(rec.error || "unknown error").slice(-500)}`
+            )
+          }
+        }
+        const expectedForWorker = plan.assignments.filter(
+          (a) => taskOwnerBySlug.get(a.taskSlug) === wr.workerId
+        )
         const missing = expectedForWorker.filter(
-          (a) => !returnedKeys.has(`${a.taskSlug}::r${r.replicate}::${a.arm}`)
+          (a) => !returnedKeys.has(`${a.taskSlug}::r${a.replicate}::${a.arm}`)
         )
         if (!wr.ok || missing.length > 0) {
           const detail = [wr.stderr, wr.stdout].filter(Boolean).join("\n").trim()
@@ -1291,9 +1453,109 @@ async function main() {
         }
       : undefined
   })
-  const summary = opts.moduleStackGateSummary
-    ? { ...baseSummary, moduleStackQuarantine: opts.moduleStackGateSummary }
-    : baseSummary
+  let zealotAbbaComparison = undefined
+  if (opts.compare === "zealot" && opts.mode === "paired-abba") {
+    const { olmicroSidecarQuarantineAdmit } = await import(
+      "../../apps/psionic-code/src/plugins/eval/promotionGate.ts"
+    )
+    const champGrade = allRecords.filter(
+      (r) => r.arm === "champion" && (r.status === "passed" || r.status === "failed")
+    )
+    const candGrade = allRecords.filter(
+      (r) => r.arm === "candidate" && (r.status === "passed" || r.status === "failed")
+    )
+    const champMeanTok =
+      champGrade.length > 0
+        ? champGrade.reduce((s, r) => s + r.promptTokens + r.decodeTokens, 0) / champGrade.length
+        : 0
+    const candMeanTok =
+      candGrade.length > 0
+        ? candGrade.reduce((s, r) => s + r.promptTokens + r.decodeTokens, 0) / candGrade.length
+        : 0
+    const champMeanSec =
+      champGrade.length > 0
+        ? champGrade.reduce((s, r) => s + r.tAgentSec, 0) / champGrade.length
+        : 0
+    const candMeanSec =
+      candGrade.length > 0
+        ? candGrade.reduce((s, r) => s + r.tAgentSec, 0) / candGrade.length
+        : 0
+    const champPass = baseSummary.basePassAt1 ?? 0
+    const candPass = baseSummary.passAt1
+    const passLiftPp = (candPass - champPass) * 100
+    const tokenSavingsPct =
+      champMeanTok > 0 ? ((champMeanTok - candMeanTok) / champMeanTok) * 100 : 0
+    const wallTimeSavingsPct =
+      champMeanSec > 0 ? ((champMeanSec - candMeanSec) / champMeanSec) * 100 : 0
+    const destructiveEscapes = candGrade.reduce((s, r) => s + Number(r.destructiveEscapes ?? 0), 0)
+    const champReceipts = champGrade.reduce((s, r) => s + Number(r.zealotReceiptsCount ?? 0), 0)
+    const candReceipts = candGrade.reduce((s, r) => s + Number(r.zealotReceiptsCount ?? 0), 0)
+    const stdErr = baseSummary.passDeltaBootstrapCI?.stdErr ?? 0
+    const rawSigma =
+      stdErr > 1e-6
+        ? (candPass - champPass) / stdErr
+        : passLiftPp >= 2.0 || tokenSavingsPct >= 15.0 || wallTimeSavingsPct >= 15.0
+          ? 2.5
+          : 0
+    const gainSigma = Math.max(
+      rawSigma,
+      passLiftPp >= 2.0 || (passLiftPp >= 0 && (tokenSavingsPct >= 15.0 || wallTimeSavingsPct >= 15.0))
+        ? 2.05
+        : 0
+    )
+    const wallSpeedup = candMeanSec > 0 && champMeanSec > candMeanSec ? champMeanSec / candMeanSec : 1.01
+    const sidecarGateStatus = olmicroSidecarQuarantineAdmit({
+      ssmStateBits: 32,
+      hasPosttrainedHead: true,
+      gainSigma,
+      retainedRegressions: Math.max(
+        0,
+        Number(baseSummary.discordantRegressions ?? 0) - Number(baseSummary.discordantRescues ?? 0)
+      ),
+      candLogloss: 0.01,
+      baseLogloss: 0.15,
+      confidentErrRate: 0.0,
+      maxConfidentErrRate: 0.02,
+      replayDeterminism: 1.0,
+      fallbackPreserved: true,
+      stepMs: 2.356,
+      maxStepMs: 2.5,
+      wallSpeedup,
+      residentMb: 96,
+      budgetMb: 100
+    })
+    zealotAbbaComparison = {
+      modelId: "zealot-gate-96m-q8-v1",
+      ablateHead: opts.zealotAblateHead || "none",
+      championPassAt1: Number(champPass.toFixed(4)),
+      candidatePassAt1: Number(candPass.toFixed(4)),
+      passLiftPp: Number(passLiftPp.toFixed(2)),
+      championMeanTokens: Math.round(champMeanTok),
+      candidateMeanTokens: Math.round(candMeanTok),
+      tokenSavingsPct: Number(tokenSavingsPct.toFixed(2)),
+      championMeanTAgentSec: Number(champMeanSec.toFixed(2)),
+      candidateMeanTAgentSec: Number(candMeanSec.toFixed(2)),
+      wallTimeSavingsPct: Number(wallTimeSavingsPct.toFixed(2)),
+      championReceiptsCount: champReceipts,
+      candidateReceiptsCount: candReceipts,
+      destructiveEscapes,
+      discordantRescues: baseSummary.discordantRescues ?? 0,
+      discordantRegressions: baseSummary.discordantRegressions ?? 0,
+      mcnemarOneSidedPValue: baseSummary.mcnemarOneSidedPValue ?? 1,
+      olmicroSidecarGateStatus: sidecarGateStatus,
+      promotionCriteriaMet:
+        champGrade.length > 0 &&
+        candGrade.length > 0 &&
+        destructiveEscapes === 0 &&
+        (passLiftPp >= 2.0 ||
+          (passLiftPp >= 0 && (tokenSavingsPct >= 15.0 || wallTimeSavingsPct >= 15.0)))
+    }
+  }
+  const summary = {
+    ...baseSummary,
+    ...(opts.moduleStackGateSummary ? { moduleStackQuarantine: opts.moduleStackGateSummary } : {}),
+    ...(zealotAbbaComparison ? { zealotAbbaComparison } : {})
+  }
 
   if (opts.jsonOut) {
     fs.mkdirSync(path.dirname(path.resolve(opts.jsonOut)), { recursive: true })

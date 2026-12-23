@@ -680,6 +680,20 @@ export const ensureTBenchTaskImage = async (options: {
       }
     })
   let buildRes = await runTaskBuild()
+  if (buildRes.exitCode !== 0 && /already exists/i.test(buildRes.combined)) {
+    for (let checkIdx = 0; checkIdx < 6; checkIdx += 1) {
+      if (await imageExistsLocally(runtime, builtTag)) {
+        progress?.onStepFinish?.(stepId, {
+          commandLabel: buildLabel,
+          exitCode: 0,
+          timedOut: false,
+          output: `Image ${builtTag} built concurrently by sibling worker; using cached image.`
+        })
+        return { imageTag: builtTag, source: "cached" }
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1_000))
+    }
+  }
   if (buildRes.exitCode !== 0 && isDockerDiskExhaustionError(buildRes.combined)) {
     await reclaimDockerBuildDiskSpace(runtime.dockerBin, dockerEnv, progress, stepId, task.slug)
     buildRes = await runTaskBuild()

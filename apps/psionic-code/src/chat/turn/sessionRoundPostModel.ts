@@ -1191,6 +1191,9 @@ export function completeDrivenModelRound(ctx: {
     if (tacticsRes.markSuppressTmpSelftest) {
       selftestTelemetry.markSuppressTmpSelftestUntilAppEdit()
     }
+    if (tacticsRes.requestFinalizeNotice && nextSynthesisMode === "normal") {
+      nextSynthesisMode = "notice"
+    }
 
     const postBatch = yield* runPostBatchCorpusWatchdogAndSteeringEffect({
       host,

@@ -10,7 +10,7 @@ import {
   USE_CAPABILITY_TOOL_NAME
 } from "@openagentsinc/agent/plugin/dynamicCapabilityDisclosure.ts"
 import {
-  NEMOTRON_3_5_DECISION_8B_BF16_MODEL_ID,
+  ZEALOT_GATE_96M_Q8_V1_MODEL_ID,
   isNoulAnswer,
   requestSystemOneDecision,
   type DecisionEndpoint,
@@ -685,6 +685,13 @@ export const selectDynamicToolsDecision = (
     }
 
     const promptLower = input.userPrompt.toLowerCase()
+    const wordCount = promptLower.trim().split(/\s+/).filter(Boolean).length
+    if (
+      wordCount <= 3 &&
+      allCandidates.every((tool) => lexicalToolMatchScore(tool, promptLower) <= 0.05)
+    ) {
+      return { selectedTools: [], selectedNames: [], fallback: false, latencyMs: 0 }
+    }
     const candidates =
       allCandidates.length <= NEMOTRON_TOOL_SELECT_MAX_QUESTIONS
         ? allCandidates
@@ -734,13 +741,20 @@ export const selectDynamicToolsDecision = (
     const latencyMs = res.latency_ms ?? Date.now() - started
     const probabilities: Record<string, number> = {}
     const ranked: Array<{ readonly tool: WorkspaceTool; readonly prob: number }> = []
+    let minProb = Number.POSITIVE_INFINITY
+    let maxProb = Number.NEGATIVE_INFINITY
     for (let i = 0; i < candidates.length; i++) {
       const tool = candidates[i]
       if (!tool) continue
       const ans = res.answers[`tool_${i}`]
       const prob = isNoulAnswer(ans) ? ans.noul : 0
+      if (prob < minProb) minProb = prob
+      if (prob > maxProb) maxProb = prob
       probabilities[tool.name] = prob
       ranked.push({ tool, prob })
+    }
+    if (candidates.length >= 2 && maxProb - minProb < 1e-4) {
+      return runFallback()
     }
     ranked.sort((a, b) => b.prob - a.prob)
     const selectedTools = ranked
@@ -752,7 +766,7 @@ export const selectDynamicToolsDecision = (
     const receipt: DecisionAuditReceipt = {
       id: `dec_${crypto.randomBytes(4).toString("hex")}`,
       kind: "tool_select",
-      model: res.model ?? endpoint.model ?? NEMOTRON_3_5_DECISION_8B_BF16_MODEL_ID,
+      model: res.model ?? endpoint.model ?? ZEALOT_GATE_96M_Q8_V1_MODEL_ID,
       layout: "state_sees_no_questions",
       latencyMs,
       fallback: false,

@@ -444,7 +444,7 @@ describe("TC-01 (#14954) — Thin-Core Anti-Bloat CI Guardrails", () => {
   })
 
   it("issues === 1 LLM API request on a stock single-turn headless `psi -p \"hello\"` turn with 0 background LLM loops", async () => {
-    expect(DEFAULT_DECISION_GATE_SETTINGS.enabled).toBe(false)
+    expect(DEFAULT_DECISION_GATE_SETTINGS.enabled).toBe(true)
 
     const wsDir = makeShortTempDir("oa-1req-w-")
     const homeDir = makeShortTempDir("oa-1req-h-")

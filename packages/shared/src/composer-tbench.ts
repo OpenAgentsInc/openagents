@@ -15,6 +15,8 @@ export type TBenchSlashSubcommand =
 
 export type TBenchSuiteFilter = "auto" | "tb4" | "tb2"
 
+export type TBenchCompareMode = "zealot"
+
 export interface ParsedTBenchSlashCommand {
   readonly rawCommand: string
   readonly subcommand: TBenchSlashSubcommand
@@ -26,6 +28,7 @@ export interface ParsedTBenchSlashCommand {
   readonly rebuild: boolean
   readonly pullImage: boolean
   readonly allowSealedHoldout: boolean
+  readonly compareMode?: TBenchCompareMode | undefined
   readonly extraPrompt: string
 }
 
@@ -102,11 +105,24 @@ export const parseTBenchSlashCommand = (prompt: string): ParsedTBenchSlashComman
   let rebuild = false
   let pullImage = false
   let allowSealedHoldout = false
+  let compareMode: TBenchCompareMode | undefined
   const positional: Array<string> = []
 
   for (let i = 0; i < rawTokens.length; i += 1) {
     const tok = rawTokens[i]!
     const lower = tok.toLowerCase()
+    if (lower === "--compare=zealot" || lower === "--ab-zealot") {
+      compareMode = "zealot"
+      continue
+    }
+    if (lower === "--compare" && i + 1 < rawTokens.length) {
+      const nextCmp = rawTokens[i + 1]!.trim().toLowerCase()
+      if (nextCmp === "zealot" || nextCmp === "zealot-gate" || nextCmp === "zealot-gate-96m-q8-v1") {
+        compareMode = "zealot"
+        i += 1
+        continue
+      }
+    }
     if (lower === "--load-only" || lower === "--no-run" || lower === "--container-only") {
       loadOnly = true
       continue
@@ -309,6 +325,7 @@ export const parseTBenchSlashCommand = (prompt: string): ParsedTBenchSlashComman
       rebuild,
       pullImage,
       allowSealedHoldout,
+      ...(compareMode !== undefined ? { compareMode } : {}),
       extraPrompt: combinedExtra
     }
   }
@@ -343,6 +360,7 @@ export const parseTBenchSlashCommand = (prompt: string): ParsedTBenchSlashComman
     rebuild,
     pullImage,
     allowSealedHoldout,
+    ...(compareMode !== undefined ? { compareMode } : {}),
     extraPrompt: combinedExtra
   }
 }

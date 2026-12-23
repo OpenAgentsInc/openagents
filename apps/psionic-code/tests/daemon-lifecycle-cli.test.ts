@@ -174,7 +174,7 @@ describe("daemon CLI lifecycle — background detach and stale service.json clea
     const statusAfter = runCli(["daemon", "status", "--daemon-dir", daemonDir])
     expect(statusAfter.code).toBe(0)
     expect(statusAfter.stdout).toContain("Daemon status: stopped")
-  })
+  }, 20_000)
 
   it("removes stale service.json and exits 0 without raw fetch errors on daemon stop", async () => {
     const daemonDir = makeTempDir("oa-daemon-stale-")

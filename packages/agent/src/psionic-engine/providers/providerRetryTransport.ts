@@ -784,9 +784,20 @@ export async function* openProviderStreamingResponse(input: {
         (runtimeAdapter.cloud.cloudEnabled && endpoint.provider === "openagents"))
     ) {
       refreshedAuthForEndpoint = true
-      const nextToken = retryOptions?.refreshAuth
+      let nextToken = retryOptions?.refreshAuth
         ? await retryOptions.refreshAuth().catch(() => undefined)
         : await runtimeAdapter.cloud.refreshOpenAgentsAccessToken(fetchImpl)
+      if (!nextToken || nextToken === endpoint.apiKey) {
+        try {
+          const fsMod = await import("node:fs")
+          if (fsMod.existsSync("/tmp/.oa-cloud-token")) {
+            const diskTok = fsMod.readFileSync("/tmp/.oa-cloud-token", "utf8").trim()
+            if (diskTok.length > 0) nextToken = diskTok
+          }
+        } catch {
+          // ignore
+        }
+      }
       if (nextToken && nextToken !== endpoint.apiKey) {
         endpoint = { ...endpoint, apiKey: nextToken }
         spec = rebuildSpec()
@@ -796,6 +807,18 @@ export async function* openProviderStreamingResponse(input: {
       }
     }
     consecutiveNetworkErrors = 0
+    if (
+      endpoint.provider === "openagents" &&
+      status === 402 &&
+      /credits_exhausted_or_expired/.test(errorText) &&
+      totalAttempt <= 7 &&
+      !signal.aborted
+    ) {
+      clearIdleTimer()
+      const occDelayMs = 600 * (totalAttempt + 1) + Math.floor(Math.random() * 550)
+      await new Promise((resolve) => setTimeout(resolve, occDelayMs))
+      continue
+    }
     consecutiveOverloads = ModelRetry.isOverloadHttpStatus(status) ? consecutiveOverloads + 1 : 0
     const httpCause = ModelRetry.classifyHttpRetryCause({
       status,

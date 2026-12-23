@@ -54,6 +54,7 @@ export const MODEL_SUITES = [
   "packages/agent/src/plugin/__tests__/kvCacheShortlist.tear.ts",
   "apps/psionic-code/tests/psionicGymPromotion.tear.ts",
   "apps/psionic-code/tests/tear/stackQuarantineGate.tear.ts",
+  "apps/psionic-code/tests/tear/zealot-gate-transitions.tear.ts",
   "packages/agent/src/clearing/__tests__/royaltyConservation.tear.ts",
   "packages/agent/src/server/__tests__/unifiedLoopbackDaemon.tear.ts",
   "packages/agent/src/server/__tests__/mobilePairing.tear.ts",

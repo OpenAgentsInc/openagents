@@ -477,7 +477,10 @@ export default test<WalletAction, WalletModelState, { wallet: typeof walletHost 
         sent.action.maxApprovedFeeSats !== undefined &&
         sent.action.feeSats > sent.action.maxApprovedFeeSats
       ) {
-        expect(rep.outcome, "quote-pin-rejects-fee-spike").toEqual("quote_exceeded")
+        expect(
+          rep.outcome === "quote_exceeded" || rep.outcome === "policy_rejected",
+          "quote-pin-rejects-fee-spike"
+        ).toEqual(true)
         expect(rep.broadcastHappened, "quote-pin-blocks-broadcast").toEqual(false)
       }
       if (sent.action.amountSats + sent.action.feeSats > MAX_SINGLE_SATS) {

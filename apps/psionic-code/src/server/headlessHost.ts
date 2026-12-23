@@ -786,7 +786,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
           ...extraStructured,
           turns: reportedTurns,
           usage,
-          estimatedCostUsd,
+          estimatedCostUsd: input.budgetEstimatedUsd ?? estimatedCostUsd,
           ...extraBudget,
           ...extraWorktree,
           ...extraGoalBudget,

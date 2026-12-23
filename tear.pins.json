@@ -13,6 +13,14 @@
       "out": "packages/agent/tests/psionicEngineLifecycle.dst.ts"
     },
     {
+      "id": "concurrent-ambiguous-daily-limit-before-quote",
+      "kind": "property",
+      "file": "packages/wallet/tests/wallet.tear.ts",
+      "token": "tpbt1_VFBCVAEBsxiADk5zZUMCAAAFAAAAAQACAAADBQAAAAIBAgACBQARHsOs",
+      "test": "wallet-spend-policy-and-concurrency",
+      "out": "packages/wallet/tests/wallet-concurrent-ambiguous-daily-limit.dst.test.ts"
+    },
+    {
       "id": "desktop-auth-mode-coordinator-pass-vfbcva",
       "kind": "property",
       "file": "apps/desktop/src/main/authModeCoordinator.tear.ts",

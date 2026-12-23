@@ -298,7 +298,7 @@ describe("Nemotron-3.5-Decision-8B integration in @openagentsinc/agent & Psionic
       resolveDecisionEndpoint({ explicitBaseUrl: baseUrl })
     )
     expect(endpoint?.backend).toBe("metal")
-    expect(DEFAULT_DECISION_GATE_SETTINGS.enabled).toBe(false)
+    expect(DEFAULT_DECISION_GATE_SETTINGS.enabled).toBe(true)
     const enabledSettings = { ...DEFAULT_DECISION_GATE_SETTINGS, enabled: true }
     const store = new DecisionAuditStore()
 

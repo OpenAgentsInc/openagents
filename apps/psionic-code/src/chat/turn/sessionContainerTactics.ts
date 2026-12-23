@@ -135,6 +135,7 @@ export interface ContainerInLoopTacticsResult {
   readonly containerVerifyRepairPasses: number
   readonly hybridEscalated: boolean
   readonly markSuppressTmpSelftest: boolean
+  readonly requestFinalizeNotice?: boolean | undefined
 }
 
 export function runContainerInLoopTacticsAndAudit(
@@ -193,6 +194,7 @@ export function runContainerInLoopTacticsAndAudit(
     let containerVerifyRepairPasses = input.containerVerifyRepairPasses
     let hybridEscalated = input.hybridEscalated
     let markSuppressTmpSelftest = false
+    let requestFinalizeNotice = false
     const elapsedFraction = tbenchCapabilities.computeElapsedFraction({
       elapsedMs: Date.now() - input.turnStartedAtMs,
       turnBudgetMs: input.effectiveTurnBudgetMs,
@@ -221,7 +223,9 @@ export function runContainerInLoopTacticsAndAudit(
     const cooldownReady = input.round - lastPhaseTacticRound >= 4
     const wrapUpCooldownReady = detWrapUp.selftestThrash && input.round - lastPhaseTacticRound >= 2
     const selftestThrashCandidate =
-      input.telemetrySnap.filesEdited.length > 0 &&
+      (input.telemetrySnap.filesEdited.length > 0 ||
+        input.containerFileWrites > 0 ||
+        input.telemetrySnap.hasRunSelfTest) &&
       (detWrapUp.selftestThrash ||
         (input.telemetrySnap.selftestScriptsWritten >= 2 &&
           input.telemetrySnap.roundsSinceLastAppEdit >= 3) ||
@@ -236,6 +240,7 @@ export function runContainerInLoopTacticsAndAudit(
           ((input.containerFileWrites === 0 && input.consecutiveReadOnlyRounds >= 4) ||
             (maxSingleFileEdits >= 3 && !input.telemetrySnap.hasRunSelfTest) ||
             selftestThrashCandidate ||
+            (elapsedFraction >= 0.65 && input.round + 1 >= 14) ||
             input.roundBashFailed ||
             (input.round + 1) % 6 === 0)))
     let tacticDecision: ContainerPhaseDecision | undefined
@@ -302,8 +307,7 @@ export function runContainerInLoopTacticsAndAudit(
       containerVerifyRepairPasses < 2 &&
       input.turnMessagesLength > 0 &&
       (phaseWrapUpTriggered ||
-        (!midTurnAuditDone && elapsedFraction >= 0.65) ||
-        (!midTurnAuditDone && input.totalToolsExecuted >= 12))
+        (!midTurnAuditDone && elapsedFraction >= 0.70 && input.telemetrySnap.hasRunSelfTest))
     if (tacticDecision?.deterministicCue && !(tacticDecision.selftestThrash && inLoopAuditDue)) {
       input.appendToLastToolMsg(tacticDecision.deterministicCue)
     }
@@ -364,7 +368,12 @@ export function runContainerInLoopTacticsAndAudit(
         if (!judge.allSatisfied && judge.repairPrompt) {
           containerVerifyRepairPasses += 1
           markSuppressTmpSelftest = true
-          nemotronEffortOverride = "medium"
+          if (
+            input.consecutiveToolErrors >= 2 ||
+            input.telemetrySnap.consecutiveIdenticalSelftestFailures >= 2
+          ) {
+            nemotronEffortOverride = "medium"
+          }
           let auditNote = judge.repairPrompt
           if (
             cloudCapabilities.cloudEnabled &&
@@ -410,7 +419,27 @@ export function runContainerInLoopTacticsAndAudit(
               : tbenchCapabilities.CONTAINER_FINALIZE_CUE
           )
         }
+        if (
+          decisionSettings.enabled &&
+          phaseWrapUpTriggered &&
+          elapsedFraction >= 0.80 &&
+          (input.telemetrySnap.consecutiveIdenticalSelftestFailures >= 3 ||
+            (input.telemetrySnap.roundsSinceLastAppEdit >= 4 && input.round + 1 >= 16))
+        ) {
+          requestFinalizeNotice = true
+        }
       }
+    } else if (
+      decisionSettings.enabled &&
+      phaseWrapUpTriggered &&
+      !tbenchCapabilities.tacticEnablesVerifyRepair(containerTacticProfile) &&
+      tacticDecision?.selftestThrash === true &&
+      !tacticDecision.fallback &&
+      elapsedFraction >= 0.78 &&
+      input.telemetrySnap.roundsSinceLastAppEdit >= 4 &&
+      input.round + 1 >= 16
+    ) {
+      requestFinalizeNotice = true
     } else if (
       input.currentContainerBinding !== null &&
       input.roundTelemetry.roundWroteTmpSelftest &&
@@ -427,7 +456,8 @@ export function runContainerInLoopTacticsAndAudit(
       midTurnAuditDone,
       containerVerifyRepairPasses,
       hybridEscalated,
-      markSuppressTmpSelftest
+      markSuppressTmpSelftest,
+      requestFinalizeNotice
     }
   })
 }

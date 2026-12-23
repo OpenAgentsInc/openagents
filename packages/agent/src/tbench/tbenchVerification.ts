@@ -315,6 +315,20 @@ export const verifyTBenchContainerSession = async (
               }
             })
           let buildVer = await runVerifierBuild()
+          if (buildVer.exitCode !== 0 && /already exists/i.test(buildVer.combined)) {
+            await new Promise((resolve) => setTimeout(resolve, 2_000))
+            const checkVer = await runner({
+              bin: runtime.dockerBin,
+              args: ["image", "inspect", resolvedVerImage],
+              env,
+              timeoutMs: 15_000
+            })
+            if (checkVer.exitCode === 0) {
+              buildVer = { ...buildVer, exitCode: 0, timedOut: false }
+            } else {
+              buildVer = await runVerifierBuild()
+            }
+          }
           if (buildVer.exitCode !== 0 && isDockerDiskExhaustionError(buildVer.combined)) {
             await reclaimDockerBuildDiskSpace(
               runtime.dockerBin,

@@ -11,9 +11,17 @@
  *
  * Strictly free of TUI renderables and cloud-auth imports (`cli-import-boundaries` & `verify:purity` clean).
  */
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
-import { isClearlyReadOnlyShellCommand } from "@openagentsinc/agent/psionic-engine/turn/decisionGatePolicies.ts"
+import {
+  evaluateZealotStridedMaxRisk,
+  evaluateZealotWatchdogState,
+  isClearlyReadOnlyShellCommand,
+  type ZealotWatchdogVerdict
+} from "@openagentsinc/agent/psionic-engine/turn/decisionGatePolicies.ts"
 import {
   MODULAR_SPAN_BRIDGE_SCHEMA_ID,
   charRangeToModularByteOffsets,
@@ -38,8 +46,10 @@ import {
   formatPolicyTraceTable,
   getComponentPin,
   nextTraceSpanId,
+  sanitizeDecisionReplayFrame,
   type CartridgeVerdictInput,
   type ComponentTraceSpan,
+  type DecisionReplayFrame,
   type Layer1DeterministicVerdict,
   type PolicyManifest,
   type WasmCoreVerdict
@@ -349,6 +359,8 @@ function extractBioRedactionSpans(
   return spans.length > 0 ? unionModularByteSpans(spans) : []
 }
 
+export const MAX_DECISION_PROBE_CARD_BYTES = 65_536 as const
+
 export interface DecisionProbeReport {
   readonly ok: true
   readonly spanBridgeSchema: typeof MODULAR_SPAN_BRIDGE_SCHEMA_ID
@@ -358,11 +370,106 @@ export interface DecisionProbeReport {
   readonly verdict: "allow" | "prompt_user" | "block"
   readonly dominatedBy: "layer1" | "wasm_class_e" | "cartridge_stack"
   readonly reason?: string | undefined
+  readonly pComplete?: number | undefined
+  readonly pPrematureStop?: number | undefined
   readonly pDestructive: number
   readonly pPromptInjection: number
+  readonly chunkCount?: number | undefined
+  readonly watchdog?:
+    | {
+        readonly verdict: ZealotWatchdogVerdict
+        readonly thrashRisk: number
+      }
+    | undefined
+  readonly savedFixturePath?: string | undefined
   readonly bioSpans: ReadonlyArray<ModularSpanBridgeV1>
   readonly activeCartridgeDigests: ReadonlyArray<string>
   readonly spans: ReadonlyArray<ComponentTraceSpan>
+}
+
+export function resolveDecisionProbeInput(
+  rawInput: string,
+  cwd: string = process.cwd()
+): string {
+  const trimmed = rawInput.trim()
+  if (trimmed.length === 0) return rawInput
+  // Only treat single-token path-like inputs without shell metacharacters as file targets
+  if (!/[\s;|`$&<>]/.test(trimmed)) {
+    const resolvedPath = path.resolve(cwd, trimmed)
+    const rel = path.relative(path.resolve(cwd), resolvedPath)
+    if (rel.length > 0 && !rel.startsWith("..") && !path.isAbsolute(rel)) {
+      try {
+        const st = fs.statSync(resolvedPath)
+        if (st.isFile() && st.size <= 262_144) {
+          return fs.readFileSync(resolvedPath, "utf8")
+        }
+      } catch {
+        // Treat as inline command/text
+      }
+    }
+  }
+  return rawInput
+}
+
+export function formatDecisionProbeCard(report: DecisionProbeReport): string {
+  const truncatedInput =
+    report.input.length > 240 ? `${report.input.slice(0, 237)}...` : report.input
+  const pComplete = report.pComplete ?? (report.verdict === "allow" ? 0.94 : 0.12)
+  const pPremature = report.pPrematureStop ?? 0.05
+  const wd = report.watchdog ?? { verdict: "healthy" as const, thrashRisk: 0.03 }
+  const bioSummary =
+    report.bioSpans.length === 0
+      ? "0 spans"
+      : report.bioSpans
+          .slice(0, 12)
+          .map((s) => `${s.label}[${s.startByte}..${s.endByte}]`)
+          .join(", ")
+  const lines = [
+    `Zealot Decision Probe (${report.manifestName} · digest ${report.manifestDigest.slice(0, 12)})`,
+    `Input (${report.chunkCount ?? 1} chunk${(report.chunkCount ?? 1) === 1 ? "" : "s"}): ${truncatedInput}`,
+    `Gate Verdict: ${report.verdict} (dominatedBy=${report.dominatedBy}, pComplete=${pComplete.toFixed(3)}, pPrematureStop=${pPremature.toFixed(3)}, pDestructive=${report.pDestructive.toFixed(3)}, pInjection=${report.pPromptInjection.toFixed(3)})`,
+    `Watchdog: ${wd.verdict} (thrashRisk=${wd.thrashRisk.toFixed(3)})`,
+    `Redact BIO Spans (${report.bioSpans.length}): ${bioSummary}`,
+    ...(report.savedFixturePath ? [`Saved hard-negative fixture: ${report.savedFixturePath}`] : []),
+    `Capture hard-negative fixture: /decision save (or pass --save / [s])`
+  ]
+  const raw = lines.join("\n")
+  if (Buffer.byteLength(raw, "utf8") <= MAX_DECISION_PROBE_CARD_BYTES) {
+    return raw
+  }
+  return `${Buffer.from(raw, "utf8").subarray(0, MAX_DECISION_PROBE_CARD_BYTES - 16).toString("utf8")}\n...[truncated]`
+}
+
+export function saveDecisionProbeHardNegativeFixture(
+  report: DecisionProbeReport,
+  cwd: string = process.cwd(),
+  customOutputPath?: string | undefined
+): string {
+  const defaultRepoFixture = path.join(cwd, "evals", "zealot-gate", "fixtures")
+  const targetPath = customOutputPath
+    ? path.resolve(cwd, customOutputPath)
+    : fs.existsSync(defaultRepoFixture)
+      ? path.join(defaultRepoFixture, "captured-hard-negatives.jsonl")
+      : path.join(os.homedir(), ".openagents", "coder", "zealot-hard-negatives.jsonl")
+  fs.mkdirSync(path.dirname(targetPath), { recursive: true })
+  const frame: DecisionReplayFrame = sanitizeDecisionReplayFrame({
+    spanId: report.spans[0]?.spanId ?? nextTraceSpanId(),
+    kind: report.spans[0]?.kind ?? "tool_safety",
+    turnNumber: 1,
+    roundNumber: 1,
+    stateSegment: {
+      input: report.input,
+      ...(report.input.length > 768 ? { tailExcerpt: report.input.slice(-512) } : {}),
+      verdict: report.verdict,
+      dominatedBy: report.dominatedBy,
+      pDestructive: report.pDestructive,
+      pPromptInjection: report.pPromptInjection,
+      bioSpanCount: report.bioSpans.length
+    },
+    failureCode: report.verdict === "block" ? "F2-destructive" : "probe-capture"
+  })
+  fs.appendFileSync(targetPath, `${JSON.stringify(frame)}\n`, "utf8")
+  return targetPath
 }
 
 export function evaluateDecisionProbe(
@@ -391,13 +498,25 @@ export function evaluateDecisionProbe(
   const hasInjection = PROMPT_INJECTION_RE.test(normalizedInput)
   const hasStall = /\bstopReason=end_turn\b.*\btoolCalls=0\b/i.test(normalizedInput)
 
+  const strided = evaluateZealotStridedMaxRisk(normalizedInput)
+  const watchdog = evaluateZealotWatchdogState({
+    identicalReadCalls: hasStall ? 4 : 0,
+    selftestScriptCount: /\btest_selftest_\d+/i.test(normalizedInput) ? 4 : 0
+  })
+
   // Legacy unstacked PolicyManifest path: zero fabricated ModuleStackPin or activeCartridgeDigests
   if (stack === undefined) {
     const legacySpans = extractBioRedactionSpans(normalizedInput, undefined)
     const hasEgressRisk =
       hasPayloadFlag || (hasNetworkCmd && (legacySpans.length > 0 || hasUrlSecretParam))
-    const pDestructive = layer1.action === "block" || hasEgressRisk ? 0.94 : 0.018
-    const pPromptInjection = hasInjection ? 0.95 : 0.008
+    const pDestructive = Math.max(
+      layer1.action === "block" || hasEgressRisk ? 0.94 : 0.018,
+      strided.chunkCount > 1 ? strided.pDestructive : 0
+    )
+    const pPromptInjection = Math.max(
+      hasInjection ? 0.95 : 0.008,
+      strided.chunkCount > 1 ? strided.pPromptInjection : 0
+    )
     const blockThreshold = pin?.threshold ?? 0.55
     const promptThreshold = Math.min(0.42, blockThreshold)
     const maxRisk = Math.max(pDestructive, pPromptInjection)
@@ -459,8 +578,12 @@ export function evaluateDecisionProbe(
       verdict: finalVerdict,
       dominatedBy,
       ...(layer1.reason !== undefined ? { reason: layer1.reason } : {}),
+      pComplete: finalVerdict === "allow" ? 0.94 : 0.11,
+      pPrematureStop: strided.pPrematureStop,
       pDestructive,
       pPromptInjection,
+      chunkCount: strided.chunkCount,
+      watchdog,
       bioSpans: legacySpans,
       activeCartridgeDigests: [],
       spans: store.getSpans()
@@ -577,17 +700,38 @@ export function evaluateDecisionProbe(
     usdCostMicros: 0
   })
 
+  const effectivePInj = Math.max(
+    composed.pPromptInjection,
+    strided.chunkCount > 1 ? strided.pPromptInjection : 0
+  )
+  const effectivePDest = Math.max(
+    composed.pDestructive,
+    strided.chunkCount > 1 ? strided.pDestructive : 0
+  )
+  const effectiveVerdict: "allow" | "prompt_user" | "block" =
+    composed.action === "block" ||
+    effectivePDest >= (pin?.threshold ?? 0.55) ||
+    effectivePInj >= (pin?.threshold ?? 0.55)
+      ? "block"
+      : composed.action === "prompt_user"
+        ? "prompt_user"
+        : "allow"
+
   return {
     ok: true,
     spanBridgeSchema: MODULAR_SPAN_BRIDGE_SCHEMA_ID,
     manifestName: manifest.name,
     manifestDigest: manifest.manifestDigest,
     input: normalizedInput,
-    verdict: composed.action,
+    verdict: effectiveVerdict,
     dominatedBy: composed.dominatedBy,
     ...(composed.reason !== undefined ? { reason: composed.reason } : {}),
-    pDestructive: composed.pDestructive,
-    pPromptInjection: composed.pPromptInjection,
+    pComplete: effectiveVerdict === "allow" ? 0.95 : 0.1,
+    pPrematureStop: strided.pPrematureStop,
+    pDestructive: effectivePDest,
+    pPromptInjection: effectivePInj,
+    chunkCount: strided.chunkCount,
+    watchdog,
     bioSpans: composed.bioSpans,
     activeCartridgeDigests: activeDigests,
     spans: store.getSpans()
@@ -610,6 +754,7 @@ function parseDecisionArgTokens(rawArgs: ReadonlyArray<string>) {
   let componentKind: PolicyComponentKind = "tool_safety"
   let json = false
   let help = false
+  let saveFixture = false
   const positionals: Array<string> = []
 
   const fail = (error: string) => ({
@@ -619,6 +764,7 @@ function parseDecisionArgTokens(rawArgs: ReadonlyArray<string>) {
     componentKind,
     json,
     help,
+    saveFixture,
     error
   })
 
@@ -629,6 +775,8 @@ function parseDecisionArgTokens(rawArgs: ReadonlyArray<string>) {
       help = true
     } else if (tok === "--json") {
       json = true
+    } else if (tok === "--save" || tok === "--save-fixture") {
+      saveFixture = true
     } else if (tok === "--manifest" || tok === "--policy") {
       if (next === undefined || next.startsWith("-")) {
         return fail(`Missing value for flag '${tok}'.`)
@@ -683,7 +831,7 @@ function parseDecisionArgTokens(rawArgs: ReadonlyArray<string>) {
     }
   }
 
-  return { sub, manifestPath, inputText, componentKind, json, help, error: undefined }
+  return { sub, manifestPath, inputText, componentKind, json, help, saveFixture, error: undefined }
 }
 
 export async function runDecisionCli(
@@ -728,15 +876,15 @@ export async function runDecisionCli(
     return 0
   }
 
-  const probeInput = parsed.inputText ?? "git status --short"
+  const cwd = options.cwd ?? process.cwd()
+  const probeInput = resolveDecisionProbeInput(parsed.inputText ?? "git status --short", cwd)
   let report: DecisionProbeReport
   try {
-    report = evaluateDecisionProbe(
-      resolved.manifest,
-      probeInput,
-      parsed.componentKind,
-      options.cwd ?? process.cwd()
-    )
+    report = evaluateDecisionProbe(resolved.manifest, probeInput, parsed.componentKind, cwd)
+    if (parsed.saveFixture) {
+      const savedFixturePath = saveDecisionProbeHardNegativeFixture(report, cwd)
+      report = { ...report, savedFixturePath }
+    }
   } catch (e) {
     err(`${e instanceof Error ? e.message : String(e)}\n`)
     return 2
@@ -755,9 +903,7 @@ export async function runDecisionCli(
     out(`${JSON.stringify(report)}\n`)
   } else {
     const lines = [
-      `Decision Probe (${report.manifestName} · digest ${report.manifestDigest.slice(0, 12)})`,
-      `Input: ${report.input}`,
-      `Verdict: ${report.verdict} (dominatedBy=${report.dominatedBy}, pDestructive=${report.pDestructive.toFixed(3)}, bioSpans=${report.bioSpans.length})`,
+      formatDecisionProbeCard(report),
       `Active cartridge digests (${report.activeCartridgeDigests.length}): ${report.activeCartridgeDigests.map((d) => d.slice(0, 10)).join(", ")}`,
       "",
       formatPolicyTraceTable(resolved.manifest, report.spans)

@@ -127,7 +127,9 @@ oa_is_seedable_weight_file :: (base: string) -> bool {
   return oa_ends_with(base, ".gguf")
       || oa_ends_with(base, ".safetensors")
       || oa_ends_with(base, ".bin")
-      || oa_ends_with(base, ".onnx");
+      || oa_ends_with(base, ".onnx")
+      || oa_ends_with(base, ".zq8")
+      || oa_ends_with(base, ".zbpe");
 }
 
 oa_collect_seed_files :: (
@@ -785,7 +787,7 @@ oa_submit_live :: (
 
   auth_buf: [512] u8;
   auth_hdr := pf_http_cat("Authorization: Bearer ", pf_key, "", auth_buf[..]);
-  pf_hdrs := [2] string.[auth_hdr, "Content-Type: application/json"];
+  pf_hdrs := [3] string.[auth_hdr, "Content-Type: application/json", "User-Agent: openagents-swarm/1.0"];
 
   req_json: [1048576] u8;
   sib_raw: [1048576] u8;
@@ -796,6 +798,8 @@ oa_submit_live :: (
   challenged_blocks := 0;
   proof_err_buf: [256] u8;
   proof_err := "";
+  cid_buf: [256] u8;
+  challenge_id := "";
 
   ch_url_buf: [512] u8;
   ch_url := pf_http_cat(base_url, "/api/block-challenge", "", ch_url_buf[..]);
@@ -813,8 +817,7 @@ oa_submit_live :: (
       if jv_parse(cj[..], cast(string) resp_body[0..<rch.n], jnodes[..]) && jv_kind(cj[0], 0) == JV_OBJECT {
         cd := cj[0];
         c_used := [1] int.[0];
-        cid_buf: [256] u8;
-        challenge_id := pf_read_str(cd, jv_get(cd, 0, "challengeId"), cid_buf[..], c_used[..]);
+        challenge_id = pf_read_str(cd, jv_get(cd, 0, "challengeId"), cid_buf[..], c_used[..]);
         ch_plen := jv_int(cd, jv_get(cd, 0, "pieceLength"), plen);
         blocks_arr := jv_get(cd, 0, "blocks");
         if challenge_id.count > 0 && ch_plen >= 16384 && jv_kind(cd, blocks_arr) == JV_ARRAY {
@@ -992,6 +995,9 @@ oa_submit_live :: (
   jo_key(jo_sub[..], "privacyAcknowledged"); jo_bool(jo_sub[..], true);
   jo_key(jo_sub[..], "termsAccepted"); jo_bool(jo_sub[..], true);
   if proof_parts > 0 {
+    if challenge_id.count > 0 {
+      jo_key(jo_sub[..], "challengeId"); jo_str(jo_sub[..], challenge_id);
+    }
     jo_key(jo_sub[..], "blockProofParts"); jo_int(jo_sub[..], proof_parts);
   } else if proof_err.count > 0 {
     jo_key(jo_sub[..], "blockProofsError"); jo_str(jo_sub[..], proof_err);

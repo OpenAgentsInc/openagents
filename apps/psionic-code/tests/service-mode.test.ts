@@ -225,7 +225,9 @@ describe("Issue #15042 — psi service installer & shared service.json attachmen
         // Create session in TUI -> immediately visible in Desktop attachment AND Mobile gateway!
         const createdInTui = await tuiBridge.ensureSession({
           sessionID: "ses_shared_3surface",
-          cwd: workspaceDir
+          cwd: workspaceDir,
+          baseUrl: "http://127.0.0.1:18093/v1",
+          model: "local/pq4a"
         })
         expect(createdInTui.id).toBe("ses_shared_3surface")
 

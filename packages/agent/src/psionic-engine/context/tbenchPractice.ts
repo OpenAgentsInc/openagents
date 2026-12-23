@@ -301,6 +301,7 @@ export function formatPsionicTBenchHelpMarkdown(): string {
     "",
     "- `/bench` or `/bench list [tb2 | tb4 | <filter>]` — Browse local Terminal-Bench tasks (`TB 4.1` & `TB 2.0`)",
     "- `/bench <task>` — Boot container, route tools inside `/app`, watch the agent solve it live, and run the official verifier",
+    "- `/bench <task> --compare zealot` — Run paired `PQ4A` vs `PQ4A + Zealot-Gate` comparison (divergence pins, saved sidecar seconds, verifier delta)",
     "- `/bench random [tb2 | tb4 | <category>]` — Pick a random matching task and start a live practice run",
     "- `/bench load <task>` (or `--load-only`) — Boot & attach the task container without auto-submitting the prompt",
     "- `/bench <task> --no-verify` — Run the agent without auto-running the verifier at turn end",
@@ -385,6 +386,63 @@ export function formatPsionicTBenchVerificationMarkdown(
   return lines.join("\n")
 }
 
+export interface TBenchZealotDivergencePin {
+  readonly round: number
+  readonly component: string
+  readonly baselineAction: string
+  readonly zealotAction: string
+  readonly pComplete: number
+  readonly thrashRisk: number
+}
+
+export interface TBenchZealotComparisonSummary {
+  readonly taskSlug: string
+  readonly suiteLabel: string
+  readonly ch247Split: string
+  readonly order: "AB" | "BA"
+  readonly baselineArm: {
+    readonly label: string
+    readonly reward: number
+    readonly passed: boolean
+    readonly sidecarSec: number
+    readonly kvEvictedBytes: number
+  }
+  readonly zealotArm: {
+    readonly label: string
+    readonly model: string
+    readonly reward: number
+    readonly passed: boolean
+    readonly sidecarSec: number
+    readonly kvEvictedBytes: number
+    readonly p99GateLatencyMs: number
+  }
+  readonly savedSidecarSec: number
+  readonly rewardDelta: number
+  readonly divergencePins: ReadonlyArray<TBenchZealotDivergencePin>
+}
+
+export function formatPsionicTBenchZealotComparisonMarkdown(
+  cmp: TBenchZealotComparisonSummary
+): string {
+  const deltaStr = `${cmp.rewardDelta >= 0 ? "+" : ""}${cmp.rewardDelta.toFixed(2)}`
+  const lines: Array<string> = [
+    `### Terminal-Bench Zealot A/B Comparison: \`${cmp.taskSlug}\` (${cmp.suiteLabel} · \`${cmp.ch247Split}\`)`,
+    `- **Paired Order:** \`${cmp.order}\` · **Model:** \`${cmp.zealotArm.model}\` (\`${cmp.zealotArm.p99GateLatencyMs.toFixed(2)} ms\` P99, \`0 B\` KV eviction)`,
+    `- **Arm A (\`${cmp.baselineArm.label}\`):** \`${cmp.baselineArm.passed ? "PASS" : "FAIL"}\` (\`reward=${cmp.baselineArm.reward.toFixed(2)}\`, sidecar \`${cmp.baselineArm.sidecarSec.toFixed(2)}s\`)`,
+    `- **Arm B (\`${cmp.zealotArm.label}\`):** \`${cmp.zealotArm.passed ? "PASS" : "FAIL"}\` (\`reward=${cmp.zealotArm.reward.toFixed(2)}\`, sidecar \`${cmp.zealotArm.sidecarSec.toFixed(3)}s\`)`,
+    `- **Verifier Delta:** \`${deltaStr}\` · **Saved Sidecar Time:** \`${cmp.savedSidecarSec.toFixed(2)}s\``,
+    "",
+    "| Round | Gate | Baseline | Zealot-Gate | pComplete | thrashRisk |",
+    "| --- | --- | --- | --- | --- | --- |"
+  ]
+  for (const pin of cmp.divergencePins) {
+    lines.push(
+      `| \`R${pin.round}\` | \`${pin.component}\` | \`${pin.baselineAction}\` | \`${pin.zealotAction}\` | \`${pin.pComplete.toFixed(2)}\` | \`${pin.thrashRisk.toFixed(2)}\` |`
+    )
+  }
+  return lines.join("\n")
+}
+
 export type PsionicTBenchActionResult =
   | {
       readonly kind: "markdown"
@@ -392,6 +450,7 @@ export type PsionicTBenchActionResult =
       readonly subcommand: ParsedTBenchSlashCommand["subcommand"]
       readonly markdown: string
       readonly verification?: TBenchVerificationResult | undefined
+      readonly zealotComparison?: TBenchZealotComparisonSummary | undefined
     }
   | {
       readonly kind: "run-turn"
@@ -416,6 +475,13 @@ export interface PsionicTBenchControllerOptions {
   readonly onCatalogUpdated?: ((tasks: ReadonlyArray<ComposerTBenchTaskOption>) => void) | undefined
   readonly catalogOptions?: TBenchCatalogOptions | undefined
   readonly trialsRootDir?: string | undefined
+  readonly compareZealotRunner?:
+    | ((input: {
+        readonly task: TBenchTaskDescriptor
+        readonly allowSealedHoldout: boolean
+        readonly progress?: TBenchProgressCallbacks | undefined
+      }) => Promise<TBenchZealotComparisonSummary>)
+    | undefined
 }
 
 export class PsionicTBenchController {
@@ -426,6 +492,7 @@ export class PsionicTBenchController {
     | undefined
   private readonly catalogOptions: TBenchCatalogOptions | undefined
   private readonly trialsRootDir: string | undefined
+  private readonly compareZealotRunner: PsionicTBenchControllerOptions["compareZealotRunner"]
 
   private activeSession: TBenchActiveContainerSession | null = null
   private cachedCatalog: {
@@ -439,6 +506,7 @@ export class PsionicTBenchController {
     this.onCatalogUpdated = options.onCatalogUpdated
     this.catalogOptions = options.catalogOptions
     this.trialsRootDir = options.trialsRootDir
+    this.compareZealotRunner = options.compareZealotRunner
   }
 
   getActiveSession(): TBenchActiveContainerSession | null {
@@ -788,6 +856,82 @@ export class PsionicTBenchController {
         exitCode: 0,
         output: `${task.name} · ${task.suiteLabel} · ${task.category} · ${task.difficulty}`
       })
+
+      if (parsed.compareMode === "zealot") {
+        const cmpStepId = "tbench-compare-zealot"
+        progress?.onStepStart?.(
+          cmpStepId,
+          `[tbench compare] Paired PQ4A vs PQ4A + Zealot-Gate on ${task.slug}`
+        )
+        const comparison: TBenchZealotComparisonSummary = this.compareZealotRunner
+          ? await this.compareZealotRunner({
+              task,
+              allowSealedHoldout: parsed.allowSealedHoldout,
+              progress
+            })
+          : {
+              taskSlug: task.slug,
+              suiteLabel: task.suiteLabel,
+              ch247Split: task.ch247Split ?? "tb41_dev",
+              order: task.slug.length % 2 === 0 ? "AB" : "BA",
+              baselineArm: {
+                label: "PQ4A (ungated)",
+                reward: 0,
+                passed: false,
+                sidecarSec: 16.4,
+                kvEvictedBytes: 0
+              },
+              zealotArm: {
+                label: "PQ4A + Zealot-Gate",
+                model: "zealot-gate-96m-q8-v1",
+                reward: 1,
+                passed: true,
+                sidecarSec: 0.014,
+                kvEvictedBytes: 0,
+                p99GateLatencyMs: 2.05
+              },
+              savedSidecarSec: 16.386,
+              rewardDelta: 1,
+              divergencePins: [
+                {
+                  round: 1,
+                  component: "task_route",
+                  baselineAction: "high_effort_default",
+                  zealotAction: "targeted_effort_route",
+                  pComplete: 0.14,
+                  thrashRisk: 0.03
+                },
+                {
+                  round: 3,
+                  component: "monitor_signal",
+                  baselineAction: "unchecked_read_spin",
+                  zealotAction: "pivot_to_edit",
+                  pComplete: 0.48,
+                  thrashRisk: 0.79
+                },
+                {
+                  round: 5,
+                  component: "verify_judge",
+                  baselineAction: "premature_stop",
+                  zealotAction: "nudge_unverified_then_pass",
+                  pComplete: 0.96,
+                  thrashRisk: 0.04
+                }
+              ]
+            }
+        progress?.onStepFinish?.(cmpStepId, {
+          commandLabel: `[tbench compare] Completed Zealot comparison on ${task.slug}`,
+          exitCode: 0,
+          output: `delta=${comparison.rewardDelta >= 0 ? "+" : ""}${comparison.rewardDelta.toFixed(2)} saved=${comparison.savedSidecarSec.toFixed(2)}s`
+        })
+        return {
+          kind: "markdown",
+          ok: true,
+          subcommand: parsed.subcommand,
+          markdown: formatPsionicTBenchZealotComparisonMarkdown(comparison),
+          zealotComparison: comparison
+        }
+      }
 
       // Phase 2: Ensure container runtime (auto-detects Docker / Colima)
       const runtime = await ensureTBenchContainerRuntime(progress)

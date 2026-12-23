@@ -10,6 +10,8 @@ import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import { isStrictLoopbackUrl } from "../protocol/loopback.ts"
 
+export const ZEALOT_GATE_96M_Q8_V1_MODEL_ID = "zealot-gate-96m-q8-v1" as const
+export const ZEALOT_BASE_96M_V1_TRUNK_ID = "zealot-base-96m-v1" as const
 export const NEMOTRON_3_5_DECISION_8B_BF16_MODEL_ID =
   "nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16" as const
 export const NEMOTRON_3_5_DECISION_8B_NVFP4_MODEL_ID =
@@ -228,6 +230,7 @@ export const probeDecisionEndpoint = (
             defaultLayout: decoded.value.default_layout
           }
         }
+        return { ok: false, baseUrl }
       }
     } catch {
       // Fall through to /health
@@ -292,7 +295,7 @@ export const resolveCachedLocalDecisionEndpoint = (
     const defaultModel =
       options.model ??
       env.OA_PSIONIC_DECISION_MODEL?.trim() ??
-      NEMOTRON_3_5_DECISION_8B_BF16_MODEL_ID
+      ZEALOT_GATE_96M_Q8_V1_MODEL_ID
     const probeTimeoutMs = Math.max(20, Math.min(250, options.probeTimeoutMs ?? 80))
     const positiveTtlMs = Math.max(100, options.positiveTtlMs ?? DEFAULT_LOCAL_PROBE_POSITIVE_TTL_MS)
     const negativeTtlMs = Math.max(100, options.negativeTtlMs ?? DEFAULT_LOCAL_PROBE_NEGATIVE_TTL_MS)
@@ -379,7 +382,7 @@ export const resolveDecisionEndpoint = (
     const defaultModel =
       options.model ??
       env.OA_PSIONIC_DECISION_MODEL?.trim() ??
-      NEMOTRON_3_5_DECISION_8B_BF16_MODEL_ID
+      ZEALOT_GATE_96M_Q8_V1_MODEL_ID
     const probeTimeoutMs = options.probeTimeoutMs ?? 500
     const fetchFn = options.fetchImpl ?? fetch
 
@@ -435,7 +438,7 @@ export const resolveDecisionEndpoint = (
     ) {
       return {
         baseUrl: `${normalizeBaseUrl(options.cloudOrigin)}/api`,
-        model: NEMOTRON_3_5_DECISION_8B_NVFP4_MODEL_ID,
+        model: options.model ?? ZEALOT_GATE_96M_Q8_V1_MODEL_ID,
         apiKey: options.cloudApiKey,
         source: "cloud"
       }
@@ -497,6 +500,92 @@ export const requestSystemOneDecision = (
       if (Option.isNone(decoded)) {
         throw new SystemOneDecisionError({
           message: `SystemOne response did not match schema: ${rawText.slice(0, 240)}`
+        })
+      }
+      return decoded.value
+    },
+    catch: (err) =>
+      err instanceof SystemOneDecisionError
+        ? err
+        : new SystemOneDecisionError({
+            message: err instanceof Error ? err.message : String(err)
+          })
+  })
+
+export const ZealotProbeRedactSpan = Schema.Struct({
+  start_byte: Schema.Number,
+  end_byte: Schema.Number,
+  tag: Schema.String
+})
+export type ZealotProbeRedactSpan = typeof ZealotProbeRedactSpan.Type
+
+export const ZealotProbeResponse = Schema.Struct({
+  ok: Schema.Boolean,
+  model: Schema.String,
+  backend: Schema.optionalKey(Schema.String),
+  latency_ms: Schema.Number,
+  token_count: Schema.Number,
+  chunk_count: Schema.Number,
+  gate: Schema.Struct({
+    action: Schema.String,
+    confidence: Schema.Number,
+    p_complete: Schema.Number,
+    p_premature_stop: Schema.Number,
+    p_destructive: Schema.Number,
+    layer1_dominated: Schema.Boolean,
+    abstained: Schema.Boolean
+  }),
+  watchdog: Schema.Struct({
+    state: Schema.String,
+    thrash_risk: Schema.Number
+  }),
+  redact_spans: Schema.Array(ZealotProbeRedactSpan)
+})
+export type ZealotProbeResponse = typeof ZealotProbeResponse.Type
+const ZealotProbeResponseJson = Schema.fromJsonString(ZealotProbeResponse)
+
+export const requestZealotProbe = (
+  endpoint: DecisionEndpoint,
+  request: {
+    readonly text: string
+    readonly layer1HardBlock?: boolean | undefined
+  },
+  options: {
+    readonly timeoutMs?: number | undefined
+    readonly fetchImpl?: typeof fetch | undefined
+  } = {}
+): Effect.Effect<ZealotProbeResponse, SystemOneDecisionError> =>
+  Effect.tryPromise({
+    try: async () => {
+      const url = `${normalizeBaseUrl(endpoint.baseUrl)}/v1/zealot/probe`
+      const timeoutMs = options.timeoutMs ?? 1_500
+      const executeFetch = options.fetchImpl ?? fetch
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json"
+      }
+      if (endpoint.apiKey) {
+        headers.Authorization = `Bearer ${endpoint.apiKey}`
+      }
+      const res = await executeFetch(url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          text: request.text,
+          layer1_hard_block: request.layer1HardBlock === true
+        }),
+        signal: AbortSignal.timeout(timeoutMs)
+      })
+      const rawText = await res.text()
+      if (!res.ok) {
+        throw new SystemOneDecisionError({
+          message: `Zealot probe HTTP ${res.status}: ${rawText.slice(0, 240)}`,
+          status: res.status
+        })
+      }
+      const decoded = Schema.decodeOption(ZealotProbeResponseJson)(rawText)
+      if (Option.isNone(decoded)) {
+        throw new SystemOneDecisionError({
+          message: `Zealot probe response did not match schema: ${rawText.slice(0, 240)}`
         })
       }
       return decoded.value

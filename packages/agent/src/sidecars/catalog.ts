@@ -1431,7 +1431,7 @@ export interface PsionicDecisionModelSpec {
   readonly name: string;
   readonly modelId: string;
   readonly revision: string;
-  readonly precision: "BF16" | "NVFP4";
+  readonly precision: "BF16" | "NVFP4" | "FP32" | "FeQ8";
   readonly architecture: string;
   readonly license: string;
   readonly totalBytes: number;
@@ -1442,9 +1442,13 @@ export interface PsionicDecisionModelSpec {
     readonly name: string;
     readonly bytes: number;
     readonly sha256: string;
+    readonly swarm?: SwarmLocator;
   }>;
   readonly tokenizerSha256: string;
   readonly sourceURL: string;
+  readonly repoBtih?: string;
+  readonly repoBtmh?: string;
+  readonly nostrEventId?: string;
 }
 
 export const NEMOTRON_3_5_DECISION_8B_BF16_SPEC: PsionicDecisionModelSpec = {
@@ -1506,6 +1510,80 @@ export const NEMOTRON_3_5_DECISION_8B_NVFP4_SPEC: PsionicDecisionModelSpec = {
   ],
   tokenizerSha256: "623c34567aebb18582765289fbe23d901c62704d6518d71866e0e58db892b5b7",
   sourceURL: "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Decision-8B-NVFP4",
+};
+
+export const ZEALOT_BASE_96M_V1_SPEC: PsionicDecisionModelSpec = {
+  id: "zealot-base-96m-v1",
+  name: "Psionic Zealot Base 96M v1 (4K Bidirectional Trunk)",
+  modelId: "OpenAgents/zealot-base-96m-v1",
+  revision: "4704af6ade3bcb3c05fb269bd84a7c53760a3d59",
+  precision: "FP32",
+  architecture:
+    "Psionic FastEncoder 96.0M (V=32,768, d=768, L=16, d_ff=1,280, QK-RMSNorm, Sigmoid Output Gate, x0 Value Skip, 4K RoPE 50k)",
+  license: "Apache-2.0",
+  totalBytes: 239_448_408,
+  minRamGB: 4,
+  minVramGB: 0,
+  defaultPort: 8094,
+  shards: [
+    {
+      name: "model.safetensors",
+      bytes: 239_448_408,
+      sha256: "c5bbcae6cd3148f782cea409f0b858e7cf692dc2ff4230203e07fc3874a618f5",
+      swarm: {
+        piecesRoot: "899cc02f0ceb7b3ecc67f1a1af168abaff7bb87cbf6faf18264109153eafb6c9",
+        infohashV2: "b5a88fa0c893fb0e95d64e6ff221a2e76e2eb7427e94b7099aa6a6758b8cd45a",
+        repoInfohashV1: "9dae0b7d67eed551caff11fa1ac7e6f9b2b5dee7",
+      },
+    },
+  ],
+  tokenizerSha256: "ada48017a9beaa5f03a521d2d35fb98757dd5f2d67aa332298a3398312244e99",
+  sourceURL: "https://huggingface.co/OpenAgents/zealot-base-96m-v1",
+  repoBtih: "9dae0b7d67eed551caff11fa1ac7e6f9b2b5dee7",
+  repoBtmh: "b5cee3da755b91c42f0c2ae245d2fc7838d7cb79066a5cafa5749a10b353a409",
+  nostrEventId: "41c117da4b9f6601a341a3a9438606d3f79b3a761b32aaf065dc48aad715eb0c",
+};
+
+export const ZEALOT_GATE_96M_Q8_V1_SPEC: PsionicDecisionModelSpec = {
+  id: "zealot-gate-96m-q8-v1",
+  name: "Psionic Zealot Gate 96M Q8 v1 (FeQ8 Int8 + Watchdog + Redact)",
+  modelId: "OpenAgents/zealot-gate-96m-q8-v1",
+  revision: "0b4c4cc7e6cb688a3055836390137ed3709bea98",
+  precision: "FeQ8",
+  architecture:
+    "Psionic FastEncoder 96.0M Symmetric Zero-Safe FeQ8 Int8 + state_sees_no_questions <|cand|> + Zealot-Watchdog + 7-tag BIO Zealot-Redact",
+  license: "Apache-2.0",
+  totalBytes: 95_301_464,
+  minRamGB: 1,
+  minVramGB: 0,
+  defaultPort: 8094,
+  shards: [
+    {
+      name: "zealot-gate-96m-q8-v1.zq8",
+      bytes: 95_171_520,
+      sha256: "a7674c0e1f7d33844ad6161131f23ac942355454107e077626edfc9f8b1e7a88",
+      swarm: {
+        piecesRoot: "0e196fc6ba748846e831e7e81b55cacf48f9ad3cc0fcec1b00786edbbe8ebef6",
+        infohashV2: "ef0aea4a33c5e4efd67ea9a8330fec46afbe7705152c6ab99c856c80e2b479e4",
+        repoInfohashV1: "ffaf7e1ba7e2c3d21ab2d42b86a6a21cd7caa56b",
+      },
+    },
+    {
+      name: "zealot-bpe-32k.zbpe",
+      bytes: 129_944,
+      sha256: "ada48017a9beaa5f03a521d2d35fb98757dd5f2d67aa332298a3398312244e99",
+      swarm: {
+        piecesRoot: "c467df7054e61a4810c130265d8fd398135e00463650c8ac8eef9a1e1a241d19",
+        infohashV2: "42567fe267667ff93d3450a34dcf99fa467aa636e4a0003279a27fc363a253f6",
+        repoInfohashV1: "ffaf7e1ba7e2c3d21ab2d42b86a6a21cd7caa56b",
+      },
+    },
+  ],
+  tokenizerSha256: "ada48017a9beaa5f03a521d2d35fb98757dd5f2d67aa332298a3398312244e99",
+  sourceURL: "https://huggingface.co/OpenAgents/zealot-gate-96m-q8-v1",
+  repoBtih: "ffaf7e1ba7e2c3d21ab2d42b86a6a21cd7caa56b",
+  repoBtmh: "8b62ce02b24ea758de7282afec1e77f621b425f70260e45b40801765cee3a27f",
+  nostrEventId: "fff18b480f0e266892873a459284a2bc7240d0ed0861e580beee0c582d05b121",
 };
 
 

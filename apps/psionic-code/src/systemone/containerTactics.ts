@@ -25,12 +25,16 @@ import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import {
-  NEMOTRON_3_5_DECISION_8B_BF16_MODEL_ID,
+  ZEALOT_GATE_96M_Q8_V1_MODEL_ID,
   isNoulAnswer,
   requestSystemOneDecision,
   type DecisionEndpoint,
   type SystemOneQuestion
 } from "@openagentsinc/agent/providers/systemOneDecision.ts"
+import {
+  evaluateZealotWatchdogState,
+  type ZealotWatchdogVerdict
+} from "@openagentsinc/agent/psionic-engine/turn/decisionGatePolicies.ts"
 import {
   execDockerPipe as execInContainer,
   type SessionContainerBinding
@@ -88,7 +92,7 @@ export const DEFAULT_ESCALATE_DIAGNOSE_THRESHOLD = 0.55
 export const PERSISTENT_FAILURE_ESCALATE_DIAGNOSE_THRESHOLD = 0.35
 
 export const CONTAINER_FINALIZE_CUE =
-  "[System One Wrap-Up] All core requirements verified and self-tests pass. Do not write additional /tmp test scripts — stop tool calls and present your concise summary now."
+  "[System One / Zealot-Watchdog Wrap-Up] Core verification / budget threshold reached. Do NOT run further exploratory reads or write additional /tmp test scripts — stop tool calls immediately and output your concise final summary now (or apply at most ONE final targeted edit if /app is still missing a deliverable, then stop)."
 
 export const CONTAINER_SUPPRESS_TMP_SELFTEST_CUE =
   "Do not write additional /tmp test scripts until you have edited the target file(s) under /app to fix the missing requirement(s) above; then re-run ONE existing /tmp test script to verify."
@@ -330,6 +334,9 @@ export class ContainerSelftestTelemetryTracker {
           if (appTarget) {
             this.editedFilesSet.add(appTarget)
             this.editCountsByFile[appTarget] = (this.editCountsByFile[appTarget] ?? 0) + 1
+          } else if (this.editedFilesSet.size === 0) {
+            this.editedFilesSet.add("/app")
+            this.editCountsByFile["/app"] = (this.editCountsByFile["/app"] ?? 0) + 1
           }
           resetPostAppEditCounters()
         }
@@ -474,7 +481,7 @@ export const evaluateContainerPhaseTactic = (
         ? {
             id: `dec_${crypto.randomBytes(4).toString("hex")}`,
             kind: "monitor_signal",
-            model: settings.model ?? NEMOTRON_3_5_DECISION_8B_BF16_MODEL_ID,
+            model: settings.model ?? ZEALOT_GATE_96M_Q8_V1_MODEL_ID,
             layout: "state_sees_no_questions",
             latencyMs: 0,
             fallback: true,
@@ -573,7 +580,7 @@ export const evaluateContainerPhaseTactic = (
         ? {
             id: `dec_${crypto.randomBytes(4).toString("hex")}`,
             kind: "monitor_signal",
-            model: settings.model ?? endpoint.model ?? NEMOTRON_3_5_DECISION_8B_BF16_MODEL_ID,
+            model: settings.model ?? endpoint.model ?? ZEALOT_GATE_96M_Q8_V1_MODEL_ID,
             layout: "state_sees_no_questions",
             latencyMs: elapsedLatency,
             fallback: true,
@@ -630,14 +637,16 @@ export const evaluateContainerPhaseTactic = (
     const pivotToEdit =
       state.filesEdited.length === 0 && pivotP >= 0.65 && state.consecutiveReadOnlyRounds >= 4
     const editThrash = maxSingleFileEdits >= 3 && thrashP >= 0.68
+    const hasProgressOrHorizon =
+      state.filesEdited.length > 0 || state.hasRunSelfTest || state.round >= 12
     const nemotronWrapUp =
-      state.filesEdited.length > 0 &&
+      hasProgressOrHorizon &&
       selftestThrashP >= SELFTEST_THRASH_PROBABILITY_THRESHOLD &&
       (state.hasRunSelfTest ||
         selftestPasses > 0 ||
         selftestScriptsWritten > 0 ||
         consecutiveIdenticalFailures >= 2 ||
-        elapsedFraction >= 0.65)
+        elapsedFraction >= 0.56)
     const selftestThrash = nemotronWrapUp || detWrapUp.selftestThrash
     const readyToFinalize = selftestThrash
     const wrapUpTrigger: ContainerWrapUpTrigger = detWrapUp.selftestThrash
@@ -670,7 +679,7 @@ export const evaluateContainerPhaseTactic = (
     const receipt: DecisionAuditReceipt = {
       id: `dec_${crypto.randomBytes(4).toString("hex")}`,
       kind: "monitor_signal",
-      model: res.model ?? endpoint.model ?? NEMOTRON_3_5_DECISION_8B_BF16_MODEL_ID,
+      model: res.model ?? endpoint.model ?? ZEALOT_GATE_96M_Q8_V1_MODEL_ID,
       layout: "state_sees_no_questions",
       latencyMs,
       fallback: false,
@@ -1044,7 +1053,7 @@ export const judgeContainerRequirementsDecision = (
     const receipt: DecisionAuditReceipt = {
       id: `dec_${crypto.randomBytes(4).toString("hex")}`,
       kind: "verify_judge",
-      model: res.model ?? endpoint.model ?? NEMOTRON_3_5_DECISION_8B_BF16_MODEL_ID,
+      model: res.model ?? endpoint.model ?? ZEALOT_GATE_96M_Q8_V1_MODEL_ID,
       layout: "state_sees_no_questions",
       latencyMs,
       fallback: false,
@@ -1069,6 +1078,8 @@ export const judgeContainerRequirementsDecision = (
       receipt
     }
   })
+
+export { evaluateZealotWatchdogState, type ZealotWatchdogVerdict }
 
 export const judgeContainerRequirementsWithDedup = (
   endpoint: DecisionEndpoint | undefined,

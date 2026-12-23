@@ -20,7 +20,7 @@ import path from "node:path"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import {
-  NEMOTRON_3_5_DECISION_8B_BF16_MODEL_ID,
+  ZEALOT_GATE_96M_Q8_V1_MODEL_ID,
   isNoulAnswer,
   requestSystemOneDecision,
   type DecisionEndpoint,
@@ -367,7 +367,7 @@ export const judgeRequirementsDecision = (
         const res = resOpt.value
         fallback = false
         latencyMs = res.latency_ms ?? Date.now() - started
-        usedModel = res.model ?? endpoint.model ?? NEMOTRON_3_5_DECISION_8B_BF16_MODEL_ID
+        usedModel = res.model ?? endpoint.model ?? ZEALOT_GATE_96M_Q8_V1_MODEL_ID
         for (const req of requirements) {
           const ans = res.answers[req.id]
           if (isNoulAnswer(ans)) {
