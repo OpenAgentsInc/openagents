@@ -4,56 +4,29 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Arwes chamfered HUD frame + canonical OpenAgents power symbol (docs/design/mark/openagents-mark-glyph.svg) -->
-    <!-- Scaled cleanly to fit inside the 66dp adaptive-icon safe zone centered at (54, 54) -->
+    <!-- Canonical OpenAgents power symbol (docs/design/mark/openagents-mark-glyph.svg) -->
+    <!-- Borderless, solid electric blue (#38BDF8), centered at (54, 54) at 52dp height inside the 66dp safe zone -->
     <group
         android:translateX="54"
         android:translateY="54">
         <group
-            android:scaleX="0.068"
-            android:scaleY="0.068">
+            android:scaleX="1.13126"
+            android:scaleY="1.13126">
             <group
-                android:translateX="-512"
-                android:translateY="-512">
-                <!-- Chamfered octagon hairline -->
+                android:translateX="-32"
+                android:translateY="-30.483">
                 <path
                     android:fillColor="#00000000"
-                    android:pathData="M156,104H868L920,156V868L868,920H156L104,868V156Z"
-                    android:strokeAlpha="0.85"
-                    android:strokeColor="#1E5686"
-                    android:strokeWidth="5" />
-                <!-- Opposing Arwes Nefrex chamfered rails -->
-                <path
-                    android:fillColor="#00000000"
-                    android:pathData="M104,252V156L156,104H316M920,772V868L868,920H708"
+                    android:pathData="M22,18a18,18 0 1,0 20,0"
                     android:strokeColor="#38BDF8"
-                    android:strokeLineCap="square"
-                    android:strokeWidth="12" />
-                <!-- Canonical OpenAgents power symbol centered at (512, 512) -->
-                <group
-                    android:translateX="512"
-                    android:translateY="512">
-                    <group
-                        android:scaleX="11.8347"
-                        android:scaleY="11.8347">
-                        <group
-                            android:translateX="-32"
-                            android:translateY="-30.483">
-                            <path
-                                android:fillColor="#00000000"
-                                android:pathData="M22,18a18,18 0 1,0 20,0"
-                                android:strokeColor="#38BDF8"
-                                android:strokeLineCap="round"
-                                android:strokeWidth="5" />
-                            <path
-                                android:fillColor="#00000000"
-                                android:pathData="M32,10v22"
-                                android:strokeColor="#38BDF8"
-                                android:strokeLineCap="round"
-                                android:strokeWidth="5" />
-                        </group>
-                    </group>
-                </group>
+                    android:strokeLineCap="round"
+                    android:strokeWidth="5" />
+                <path
+                    android:fillColor="#00000000"
+                    android:pathData="M32,10v22"
+                    android:strokeColor="#38BDF8"
+                    android:strokeLineCap="round"
+                    android:strokeWidth="5" />
             </group>
         </group>
     </group>
