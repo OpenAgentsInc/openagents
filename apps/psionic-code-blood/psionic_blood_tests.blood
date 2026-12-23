@@ -1,5 +1,5 @@
-/// Unit, service-injected (`std.sys.MemFs`), `pkg/tui` frame-audit, `@budget`, and `std.Tape`
-/// property tests for `psionic_code_blood`.
+/// Unit, `std.sys.MemFs`, `pkg/bsqlite` WAL catalog, strict-loopback security, interactive
+/// Darklit v2 `pkg/tui` reducer/frame/warm-alloc, and `std.Tape` property tests for `psi-blood`.
 namespace psionic_code_blood
 
 test "session_dag_reconstructs_active_rewind_branch_over_memfs" {
@@ -16,7 +16,6 @@ test "session_dag_reconstructs_active_rewind_branch_over_memfs" {
         let loaded: LoadedSession = load_session_file(resolved)?
         assert loaded.summary.session_id == "sess-rewind"
         assert loaded.summary.turns == 1u64
-        // Active DAG branch u0 -> u1 -> u3 skips abandoned sibling u2!
         assert loaded.raw_records == 4u64
         assert loaded.active_records == 3u64
         assert loaded.entries.len() == 2u64
@@ -26,6 +25,148 @@ test "session_dag_reconstructs_active_rewind_branch_over_memfs" {
         assert loaded.summary.output_tokens == 40u64
         assert loaded.summary.cached_tokens == 80u64
     }
+}
+
+test "bsqlite_wal_catalog_and_history_jsonl_roundtrip_with_punctuation_queries" {
+    provide { std.sys.MemFs } {
+        let home: str = "/memcat"
+        let (spath, leaf_u) = write_local_turn_session_jsonl(LocalTurnWriteSpec {
+            home_dir: home.clone(),
+            session_id: "sess-sql-1",
+            cwd: "/work/openagents",
+            provider: "local",
+            model: "local/muse-glimmer-1.5",
+            base_url: "http://127.0.0.1:8096/v1",
+            ts_rfc3339: "2026-12-22T21:00:00.000Z",
+            prev_uuid: "",
+            prompt: "Optimize c++ kernel & tui/transcriptController.ts",
+            reasoning: "Checking SIMD alignment.",
+            reply: "Updated Fenwick VList height index.",
+            metrics: LocalTurnMetrics {
+                turn_num: 1u64,
+                in_tokens: 140u64,
+                out_tokens: 60u64,
+            },
+        })?
+        assert leaf_u == "sess-sql-1-t1-a"
+        append_prompt_history_record(PromptHistoryWrite {
+            home_dir: home.clone(),
+            display: "Optimize c++ kernel",
+            project: "/work/openagents",
+            session_id: "sess-sql-1",
+            ts_ms: 1798000001000u64,
+        })?
+        let hpath: str = history_jsonl_path_for_home(home)
+        assert std.sys.Fs.exists(hpath)?
+        let hbytes: Vec<u8> = std.sys.Fs.read(hpath)?
+        let hcur: std.json.Cursor = std.json.Cursor.new(hbytes.view_of())
+        assert hcur.str_or("display", "")? == "Optimize c++ kernel"
+        assert hcur.str_or("mode", "")? == "prompt"
+
+        let loaded: LoadedSession = load_session_file(spath)?
+        assert loaded.summary.cwd == "/work/openagents"
+        let atif_buf: std.bytes.Bytes = std.bytes.Bytes.new()
+        export_session_atif_v2(loaded, mut atif_buf)
+        assert count_jsonl_lines_fast(atif_buf.view_of()) == 6u64
+
+        let db_path: str = catalog_db_path_for_home(home)
+        upsert_session_into_catalog_sql(db_path, loaded, 1798000001000.0)?
+
+        let listed: Vec<SessionSummary> = list_catalog_sessions_sql(db_path, "/work/openagents", 10u64)?
+        assert listed.len() == 1u64
+        assert listed[0].session_id == "sess-sql-1"
+        assert listed[0].model == "local/muse-glimmer-1.5"
+        assert listed[0].turns == 1u64
+
+        // Punctuation-bearing queries (`c++` and `tui/transcriptController.ts`) must never trip FTS5 syntax errors!
+        let cpp_hits: Vec<CatalogSearchHit> = search_catalog_sessions_sql(db_path, "c++", "/work/openagents", 10u64)?
+        assert !cpp_hits.is_empty()
+        assert cpp_hits[0].session_id == "sess-sql-1"
+
+        let path_hits: Vec<CatalogSearchHit> = search_catalog_sessions_sql(db_path, "tui/transcriptController.ts", "", 10u64)?
+        assert !path_hits.is_empty()
+    }
+}
+
+test "strict_loopback_guard_blocks_https_and_wan_hosts" {
+    let ok1: Result<(u16, str), LoopbackError> = try { parse_strict_loopback_url("http://127.0.0.1:8096/v1")? }
+    assert ok1 is .Ok((8096u16, "/v1"))
+
+    let ok2: Result<(u16, str), LoopbackError> = try { parse_strict_loopback_url("http://localhost:49374/")? }
+    assert ok2 is .Ok((49374u16, ""))
+
+    let bad_https: Result<(u16, str), LoopbackError> = try { parse_strict_loopback_url("https://openagents.com/api/v1")? }
+    assert bad_https is .Err(LoopbackError.NonLoopbackBlocked { .. })
+
+    let bad_wan: Result<(u16, str), LoopbackError> = try { parse_strict_loopback_url("http://192.168.1.10:8093")? }
+    assert bad_wan is .Err(LoopbackError.NonLoopbackBlocked { .. })
+}
+
+test "interactive_tui_reducer_drives_approval_steer_autocomplete_and_zero_layout_issues" {
+    let init_sess: LoadedSession = parse_session_bytes("interactive.jsonl", b"")
+    let files: Vec<str> = generate_synthetic_repo_paths(32u64)
+    let st: TuiAppState = new_tui_app_state(move init_sess, 110u16, 32u16, move files)
+
+    // 1. Type `@tui/trans` and accept autocomplete.
+    let _ = st.input.insert("@tui/transcript")
+    refresh_composer_autocomplete(mut st)
+    assert st.autocomplete_open && !st.autocomplete_items.is_empty()
+    let _ = handle_terminal_event(mut st, terminal.Event.Key { code: terminal.KEY_TAB, mods: 0u8, kind: terminal.KEY_PRESS }, b"")
+    assert !st.autocomplete_open
+    assert st.input.text().contains("@apps/psionic-code/src/tui/transcriptController_0.ts")
+
+    // 2. Press Enter -> submits initial prompt (`Idle` -> `Streaming`).
+    let _ = handle_terminal_event(mut st, terminal.Event.Key { code: terminal.KEY_ENTER, mods: 0u8, kind: terminal.KEY_PRESS }, b"")
+    assert st.phase is .Streaming
+    assert st.outbox.len() == 1u64
+    st.outbox.clear()
+
+    // 3. Receive SSE `turn_start` + `text_delta` + `approval_required`.
+    let e1: Option<DaemonWireEvent> = decode_daemon_log_entry(b"{\"seq\":1,\"type\":\"turn_start\",\"turnNumber\":1,\"prompt\":\"Inspect controller\"}")
+    assert e1.is_some()
+    if e1 is .Some(w1) { apply_daemon_wire_event(mut st, move w1) }
+
+    let e2: Option<DaemonWireEvent> = decode_daemon_log_entry(b"{\"seq\":2,\"type\":\"approval_required\",\"approval\":{\"approvalID\":\"ap-1\",\"sessionID\":\"s1\",\"toolName\":\"bash\",\"summary\":\"Run unit suite\",\"rawArgs\":\"{}\"}}")
+    assert e2.is_some()
+    if e2 is .Some(w2) { apply_daemon_wire_event(mut st, move w2) }
+    assert st.phase is .ApprovalPending
+
+    // Render interactive frame with active approval card & verify zero layout/overlap issues!
+    let app: tui.TestApp<UiMsg> = tui.TestApp.new<UiMsg>(110u16, 32u16)
+    let _ = app.draw() { v => draw_interactive_screen(mut st, mut v) }
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+    assert tui.audit_frame(app.rt.view.decl, app.rt.laid, app.rt.grid).len() == 0u64
+    assert app.contains("Tool approval") && app.contains("[y] Allow")
+
+    // 4. Queue a mid-turn steer while approval is pending, then press `y` to approve!
+    st.input.set_text("Also run lint after tests")
+    let _ = handle_terminal_event(mut st, terminal.Event.Key { code: terminal.KEY_ENTER, mods: 0u8, kind: terminal.KEY_PRESS }, b"")
+    assert st.queued_steer == "Also run lint after tests"
+    let _ = handle_terminal_event(mut st, terminal.Event.Key { code: 'y', mods: 0u8, kind: terminal.KEY_PRESS }, b"")
+    assert st.phase is .SteerQueued
+    assert st.pending_approval.is_none()
+    assert st.outbox.len() == 2u64
+}
+
+test "darklit_v2_warm_frame_allocates_zero_heap_blocks_and_sanitizes_ansi" {
+    assert measure_warm_frame_alloc_delta() == 0u64
+
+    let malicious: str = "{\"type\":\"session_start\",\"uuid\":\"u0\",\"parentUuid\":null,\"sessionId\":\"s-tui\",\"cwd\":\"/work/oa\",\"provider\":\"local\",\"model\":\"local/pq4a\"}\n{\"type\":\"user_prompt\",\"uuid\":\"u1\",\"parentUuid\":\"u0\",\"turn\":1,\"prompt\":\"Check escape safety\"}\n{\"type\":\"assistant_turn\",\"uuid\":\"u2\",\"parentUuid\":\"u1\",\"turn\":1,\"text\":\"Untrusted payload: \\u001b]52;c;cGF3bmVk\\u0007 and \\u001b[31mred\\u001b[0m\"}\n"
+    let bytes: Vec<u8> = std.bytes.of_str(malicious)
+    let loaded: LoadedSession = parse_session_bytes("s-tui.jsonl", bytes.view_of())
+
+    let frame: RenderedFrame = render_session_frame(loaded, 100u16, 28u16, RenderOptions { plain_text: false, run_audits: true })
+    assert frame.ansi_bytes > 0u64
+    assert frame.following_tail
+    assert frame.layout_issues == 0u64
+    assert frame.audit_issues == 0u64
+    assert !frame.output.contains("\u{1b}]52;")
+
+    let plain: RenderedFrame = render_session_frame(loaded, 100u16, 28u16, RenderOptions { plain_text: true, run_audits: false })
+    assert plain.output.contains("Psionic Code")
+    assert plain.output.contains("$0.00 local")
+    assert plain.output.contains("Ready")
+    assert !plain.output.contains("■")
 }
 
 test "atif_v2_and_markdown_exports_preserve_escaped_payloads" {
@@ -48,26 +189,6 @@ test "atif_v2_and_markdown_exports_preserve_escaped_payloads" {
     let md_text: str = md_buf.to_str()?
     assert md_text.contains("# Psionic Code Session — s-esc")
     assert md_text.contains("Patched foo.ts")
-}
-
-test "darklit_v2_tui_frame_passes_layout_and_overlap_audits_and_sanitizes_ansi" {
-    let malicious: str = "{\"type\":\"session_start\",\"uuid\":\"u0\",\"parentUuid\":null,\"sessionId\":\"s-tui\",\"cwd\":\"/work/oa\",\"provider\":\"local\",\"model\":\"local/pq4a\"}\n{\"type\":\"user_prompt\",\"uuid\":\"u1\",\"parentUuid\":\"u0\",\"turn\":1,\"prompt\":\"Check escape safety\"}\n{\"type\":\"assistant_turn\",\"uuid\":\"u2\",\"parentUuid\":\"u1\",\"turn\":1,\"text\":\"Untrusted payload: \\u001b]52;c;cGF3bmVk\\u0007 and \\u001b[31mred\\u001b[0m\"}\n"
-    let bytes: Vec<u8> = std.bytes.of_str(malicious)
-    let loaded: LoadedSession = parse_session_bytes("s-tui.jsonl", bytes.view_of())
-
-    let frame: RenderedFrame = render_session_frame(loaded, 100u16, 28u16, RenderOptions { plain_text: false, run_audits: true })
-    assert frame.ansi_bytes > 0u64
-    assert frame.following_tail
-    assert frame.layout_issues == 0u64
-    assert frame.audit_issues == 0u64
-    // OSC 52 clipboard injection payload must never pass through raw into the terminal stream.
-    assert !frame.output.contains("\u{1b}]52;")
-
-    let plain: RenderedFrame = render_session_frame(loaded, 100u16, 28u16, RenderOptions { plain_text: true, run_audits: false })
-    assert plain.output.contains("Psionic Code")
-    assert plain.output.contains("$0.00 local")
-    assert plain.output.contains("Ready")
-    assert !plain.output.contains("■")
 }
 
 test "fuzzy_file_picker_ranks_target_controller_first" {

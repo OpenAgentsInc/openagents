@@ -1,0 +1,299 @@
+/// Exhaustive `pkg/verify` finite-state model checker and 6-mutant break-gate proof for the
+/// `psi-blood` hybrid client state machine (`Idle <-> Streaming <-> ApprovalPending <-> SteerQueued <-> Reconnecting`).
+namespace psionic_code_blood
+
+@derive(Copy, Eq, Hash, Show)
+pub enum ModelBug {
+    None,
+    AllowApproveWithoutPending,
+    DropSteerOnApproval,
+    SilentStaleSeqReplay,
+    OrphanStreamAfterDisconnect,
+    DoubleSettleApproval,
+    UnfencedReconnectTurnReset,
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub struct ProtoState {
+    pub phase: ClientPhase,
+    pub active_stream: bool,
+    pub has_approval: bool,
+    pub approval_settled_count: u8,
+    pub has_steer: bool,
+    pub last_seq: u8,
+    pub applied_events: u8,
+    pub epoch: u8,
+    pub prev_epoch: u8,
+    pub illegal_approve: bool,
+    pub lost_steer: bool,
+    pub duplicate_seq_applied: bool,
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum ProtoAction {
+    SubmitPrompt,
+    QueueSteer,
+    ReceiveDelta { seq: u8 },
+    RequireApproval { seq: u8 },
+    SettleApproval,
+    CompleteTurn { seq: u8 },
+    Disconnect,
+    Reconnect,
+}
+
+@derive(Copy)
+pub struct PsionicClientModel {
+    pub bug: ModelBug = .None,
+}
+
+impl verify.Named<ProtoAction> for PsionicClientModel {
+    fn action_name(_m: PsionicClientModel, a: ProtoAction) -> str {
+        match a {
+            .SubmitPrompt => "submit_prompt"
+            .QueueSteer => "queue_steer"
+            .ReceiveDelta { .. } => "receive_delta"
+            .RequireApproval { .. } => "require_approval"
+            .SettleApproval => "settle_approval"
+            .CompleteTurn { .. } => "complete_turn"
+            .Disconnect => "disconnect"
+            .Reconnect => "reconnect"
+        }
+    }
+}
+
+impl verify.Model<ProtoState, ProtoAction> for PsionicClientModel {
+    fn init(_m: PsionicClientModel, mut out: Vec<ProtoState>) {
+        out.push(ProtoState {
+            phase: .Idle,
+            active_stream: false,
+            has_approval: false,
+            approval_settled_count: 0u8,
+            has_steer: false,
+            last_seq: 0u8,
+            applied_events: 0u8,
+            epoch: 1u8,
+            prev_epoch: 1u8,
+            illegal_approve: false,
+            lost_steer: false,
+            duplicate_seq_applied: false,
+        })
+    }
+
+    fn actions(m: PsionicClientModel, s: ProtoState, mut out: Vec<ProtoAction>) {
+        if s.epoch >= 3u8 || s.last_seq >= 4u8 {
+            return
+        }
+        match s.phase {
+            .Idle => {
+                out.push(.SubmitPrompt)
+                if m.bug is .AllowApproveWithoutPending {
+                    out.push(.SettleApproval)
+                }
+            }
+            .Streaming => {
+                if !s.has_steer {
+                    out.push(.QueueSteer)
+                }
+                let next_s: u8 = s.last_seq + 1u8
+                out.push(.ReceiveDelta { seq: next_s })
+                if s.last_seq > 0u8 {
+                    // Replay duplicate/stale SSE sequence on reconnect or peer retry.
+                    out.push(.ReceiveDelta { seq: s.last_seq })
+                }
+                if s.approval_settled_count == 0u8 {
+                    out.push(.RequireApproval { seq: next_s })
+                }
+                out.push(.CompleteTurn { seq: next_s })
+                out.push(.Disconnect)
+            }
+            .SteerQueued => {
+                let next_s: u8 = s.last_seq + 1u8
+                out.push(.ReceiveDelta { seq: next_s })
+                if s.approval_settled_count == 0u8 {
+                    out.push(.RequireApproval { seq: next_s })
+                }
+                out.push(.CompleteTurn { seq: next_s })
+                out.push(.Disconnect)
+            }
+            .ApprovalPending => {
+                out.push(.SettleApproval)
+                if !s.has_steer {
+                    out.push(.QueueSteer)
+                }
+                out.push(.Disconnect)
+            }
+            .Reconnecting => {
+                out.push(.Reconnect)
+            }
+        }
+        if m.bug is .DoubleSettleApproval && s.approval_settled_count == 1u8 && !(s.phase is .Reconnecting) {
+            out.push(.SettleApproval)
+        }
+    }
+
+    fn step(m: PsionicClientModel, s: ProtoState, a: ProtoAction) -> Option<ProtoState> {
+        match a {
+            .SubmitPrompt => {
+                if !(s.phase is .Idle) { return .None }
+                .Some(ProtoState {
+                    phase: .Streaming,
+                    active_stream: true,
+                    has_approval: false,
+                    approval_settled_count: 0u8,
+                    has_steer: false,
+                    ..s
+                })
+            }
+            .QueueSteer => {
+                let next_phase: ClientPhase = if s.phase is .ApprovalPending {
+                    .ApprovalPending
+                } else {
+                    .SteerQueued
+                }
+                .Some(ProtoState {
+                    phase: next_phase,
+                    has_steer: true,
+                    ..s
+                })
+            }
+            .ReceiveDelta { seq } => {
+                if seq <= s.last_seq {
+                    if m.bug is .SilentStaleSeqReplay {
+                        return .Some(ProtoState {
+                            applied_events: s.applied_events + 1u8,
+                            duplicate_seq_applied: true,
+                            ..s
+                        })
+                    }
+                    // Correct behavior: fence out stale/replayed SSE sequence numbers.
+                    return .Some(s)
+                }
+                .Some(ProtoState {
+                    last_seq: seq,
+                    applied_events: s.applied_events + 1u8,
+                    ..s
+                })
+            }
+            .RequireApproval { seq } => {
+                if seq <= s.last_seq { return .Some(s) }
+                let kept_steer: bool = if m.bug is .DropSteerOnApproval { false } else { s.has_steer }
+                let lost: bool = s.has_steer && !kept_steer
+                .Some(ProtoState {
+                    phase: .ApprovalPending,
+                    has_approval: true,
+                    has_steer: kept_steer,
+                    lost_steer: s.lost_steer || lost,
+                    last_seq: seq,
+                    ..s
+                })
+            }
+            .SettleApproval => {
+                if !s.has_approval {
+                    if m.bug is .AllowApproveWithoutPending || m.bug is .DoubleSettleApproval {
+                        return .Some(ProtoState {
+                            approval_settled_count: s.approval_settled_count + 1u8,
+                            illegal_approve: true,
+                            ..s
+                        })
+                    }
+                    return .None
+                }
+                let next_p: ClientPhase = if s.has_steer { .SteerQueued } else { .Streaming }
+                .Some(ProtoState {
+                    phase: next_p,
+                    has_approval: false,
+                    approval_settled_count: s.approval_settled_count + 1u8,
+                    ..s
+                })
+            }
+            .CompleteTurn { seq } => {
+                if seq <= s.last_seq { return .Some(s) }
+                .Some(ProtoState {
+                    phase: .Idle,
+                    active_stream: false,
+                    has_approval: false,
+                    has_steer: false,
+                    last_seq: seq,
+                    ..s
+                })
+            }
+            .Disconnect => {
+                let keep_stream: bool = if m.bug is .OrphanStreamAfterDisconnect { true } else { false }
+                .Some(ProtoState {
+                    phase: .Reconnecting,
+                    active_stream: keep_stream,
+                    ..s
+                })
+            }
+            .Reconnect => {
+                if !(s.phase is .Reconnecting) { return .None }
+                let next_ep: u8 = if m.bug is .UnfencedReconnectTurnReset { 0u8 } else { s.epoch + 1u8 }
+                let next_p: ClientPhase = if s.has_approval {
+                    .ApprovalPending
+                } else if s.has_steer {
+                    .SteerQueued
+                } else {
+                    .Idle
+                }
+                let resumed_stream: bool = !(next_p is .Idle)
+                .Some(ProtoState {
+                    phase: next_p,
+                    active_stream: resumed_stream,
+                    prev_epoch: s.epoch,
+                    epoch: next_ep,
+                    ..s
+                })
+            }
+        }
+    }
+
+    fn check(_m: PsionicClientModel, s: ProtoState, mut broken: Vec<verify.FailureId>) {
+        if s.illegal_approve || s.approval_settled_count > 1u8 {
+            broken.push(verify.FailureId.invariant("approval_authority", .Custom("approval_authority")))
+        }
+        if s.lost_steer {
+            broken.push(verify.FailureId.invariant("steer_preserved_across_approval", .Custom("steer_preserved_across_approval")))
+        }
+        if s.duplicate_seq_applied {
+            broken.push(verify.FailureId.invariant("monotonic_sse_seq_fence", .Custom("monotonic_sse_seq_fence")))
+        }
+        if (s.phase is .Reconnecting) && s.active_stream {
+            broken.push(verify.FailureId.invariant("no_orphan_stream_while_reconnecting", .Custom("no_orphan_stream_while_reconnecting")))
+        }
+        if s.epoch < s.prev_epoch {
+            broken.push(verify.FailureId.invariant("monotonic_reconnect_epoch", .Custom("monotonic_reconnect_epoch")))
+        }
+        if (s.phase is .ApprovalPending) && !s.has_approval {
+            broken.push(verify.FailureId.invariant("approval_phase_has_request", .Custom("approval_phase_has_request")))
+        }
+    }
+}
+
+priv fn run_model_proof(bug: ModelBug) -> verify.Proof<ProtoAction> {
+    let sp = verify.spec<PsionicClientModel, ProtoState, ProtoAction>(PsionicClientModel { bug })
+    let explored = sp.try_explore(verify.ExploreOptions {
+        name: "psionic_client_state_machine",
+        max_states: .Some(20_000u64),
+    })
+    explored.verdict
+}
+
+test "verify_psionic_client_state_machine_proves_clean_and_catches_all_6_mutants" {
+    let clean_sp = verify.spec<PsionicClientModel, ProtoState, ProtoAction>(PsionicClientModel { bug: .None })
+    let space = clean_sp.explore(verify.ExploreOptions {
+        name: "psionic_client_clean",
+        max_states: .Some(20_000u64),
+    })
+    assert space.is_exhausted()
+    assert space.states_len() > 25u64
+
+    let checks: Vec<verify.BreakVerdict> = [
+        verify.breaks("AllowApproveWithoutPending", run_model_proof(.AllowApproveWithoutPending), verify.BreakOptions {}),
+        verify.breaks("DropSteerOnApproval", run_model_proof(.DropSteerOnApproval), verify.BreakOptions {}),
+        verify.breaks("SilentStaleSeqReplay", run_model_proof(.SilentStaleSeqReplay), verify.BreakOptions {}),
+        verify.breaks("OrphanStreamAfterDisconnect", run_model_proof(.OrphanStreamAfterDisconnect), verify.BreakOptions {}),
+        verify.breaks("DoubleSettleApproval", run_model_proof(.DoubleSettleApproval), verify.BreakOptions {}),
+        verify.breaks("UnfencedReconnectTurnReset", run_model_proof(.UnfencedReconnectTurnReset), verify.BreakOptions {}),
+    ]
+    verify.assert_all_break(checks)
+}

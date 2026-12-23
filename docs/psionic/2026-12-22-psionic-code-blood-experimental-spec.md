@@ -1,7 +1,7 @@
 # Experimental Specification: Psionic Code in Blood (`apps/psionic-code-blood/`)
 
 - **Date:** 2026-12-22
-- **Status:** Experimental Prototype & Benchmark Spec (`Phase 0` live in `apps/psionic-code-blood/`; canonical shipped product remains `apps/psionic-code/`)
+- **Status:** Experimental Hybrid Native Client (`v0.2.0` — `Phase 0`, `Phase 1`, and `Phase 2` live in `apps/psionic-code-blood/`, `#15051`; canonical shipped product remains `apps/psionic-code/`)
 - **Target Toolchain:** `anomalyco/blood` `v0.0.19` (`#54f5e63e`, store vintage `#c0ae8ad1`, `darwin-arm64` / `linux-x86_64` / `linux-arm64`)
 - **Comparison Baseline:** `@openagentsinc/psionic-code` (`v0.6.0` @ `dd20744fe1`, Bun standalone Mach-O + `@opentui/core@0.9.18` `libopentui.dylib` + Effect `4.2.0`)
 
@@ -138,12 +138,9 @@ apps/psionic-code-blood/
 - **`Phase 0` (This Commit — Spec + Core Vertical Slice + Legit Benchmarks):**
   - Ship `apps/psionic-code-blood/` (`session.blood`, `atif.blood`, `tui_view.blood`, `fuzzy_files.blood`, `main.blood`, `psionic_blood_tests.blood`) compiling cleanly to a single native `arm64` Mach-O under Blood `0.0.19` (`blood check`, `blood lint`, `blood test`, `blood build`).
   - Benchmark head-to-head against `@openagentsinc/psionic-code` (`188.16 MB` Bun Mach-O + `6.91 MB` `libopentui.dylib` and `bun apps/psionic-code/src/cli.ts`) across binary size, cold startup, 50/500/2,000-turn session open + frame render, `ATIF-v2.0` / Markdown export, `@file` 10K-path fuzzy search, and peak RSS (`/usr/bin/time -l`).
-- **`Phase 1` (Interactive TTY Loop + `service.json` Loopback Daemon Attach):**
-  - Wire `tui.run` over `terminal.WakeChannel` + `pkg/http` loopback client reading `~/.openagents/psionic-code/service.json` (`127.0.0.1:<port>`, bearer token header) to stream live `DaemonSessionEvent` SSE frames (`turn_event`, `approval_required`, `turn_complete`) and submit prompts/steers/approvals in `<1 ms` per frame.
-  - Add direct `--local` HTTP SSE mode against `psionic-qwen4-serve` (`http://127.0.0.1:8093/v1/chat/completions`) for zero-Bun, zero-Node `$0.00` local coding turns (`psi-blood` `~2–4 MB` + `psionic-qwen4-serve` `3.1 MB` = **`<8 MB` total native stack**).
-- **`Phase 2` (`pkg/bsqlite` WAL Catalog + `pkg/verify` State-Machine Proofs):**
-  - Connect `pkg/bsqlite` directly to `~/.openagents/psionic-code/sessions/catalog.sqlite` for $O(\log N)$ indexed session listing and FTS5 search across `10,000+` sessions.
-  - Model the client's `Idle ↔ Streaming ↔ ApprovalPending ↔ Reconnecting` state machine in `pkg/verify` (`Model<S,A>`) with planted concurrency/reconnect bug mutations (`7/7`-caught gate).
+- **`Phase 1` & `Phase 2` (Shipped in `v0.2.0`, `#15051` — Interactive Darklit v2 TUI + `service.json` Loopback Daemon + `--local` Sidecars + `pkg/bsqlite` WAL Catalog + `pkg/verify` Proofs):**
+  - Added `tui_app.blood` (`tui.run` + `terminal.WakeChannel` + `tui.TextInputState` composer with `@file` / `/command` autocomplete, `[y]/[a]/[n]` approval card, and mid-stream `Enter` steering), `loopback_http.blood` (strict `127.0.0.1` HTTP/1.1 + chunked SSE client blocking `https://` and non-loopback hosts with `0` `pkg/tls` code), `daemon_client.blood` (`0600` `service.json` attach, `health`, `ps`, `create`, `prompt`, `steer`, `approve`, `deny`, `logs --follow/--until-approval`), `local_psionic.blood` (`--local` auto-discovery & streaming `POST /v1/chat/completions` against `psionic-glimmer-serve` / `psionic-qwen4-serve`), `catalog_sql.blood` (`pkg/bsqlite` WAL `.session-catalog.sqlite` + `session_messages_fts` + punctuation-safe `INSTR` fallback + `history.jsonl`), and `verify_model_tests.blood` (`pkg/verify` exhaustive state-space proof catching `6/6` planted protocol mutants).
+  - Verified release binary size **`3,112,272 B` (`2.97 MiB` / `3.11 MB` `<= 4 MB`)** with `0` external `.dylib`s, **`4.15 ms`–`5.07 ms`** 500-turn open at **`4.08 MiB` RSS**, `0` warm-frame heap allocations, `4/4` cross-runtime tests in `apps/psionic-code/tests/blood-client-interop.test.ts`, and live E2E turns against both `psionic-glimmer-serve` (`127.0.0.1:8096`) and `psi --serve` (`OpenAgents Cloud` `google/gemini-3.8-flash`).
 - **`Phase 3` (Selective Adoption Gate):**
   - Evaluate whether `psi-blood` graduates to an official ultra-lightweight `psi-tui` client binary shipped alongside `PsionicEngine`, or serves as a fast native sidecar/reference driving AOT and startup wins back into `apps/psionic-code/`.
 

@@ -2,69 +2,105 @@
 namespace psionic_code_blood
 
 priv fn push_json_str(mut out: std.bytes.Bytes, s: str) {
-    out.push_byte('"')
     std.json.push_str_with(mut out, s, std.json.PutStrOptions {})
-    out.push_byte('"')
 }
 
 pub fn export_session_atif_v2(session: LoadedSession, mut out: std.bytes.Bytes) {
     out.clear()
-    out.push_str("{\"type\":\"meta\",\"schema_version\":\"ATIF-v2.0\",\"document_type\":\"trajectories\"}\n")
+    out.push_str("{\"type\":\"meta\",\"meta\":{\"schema_version\":\"ATIF-v2.0\",\"document_type\":\"trajectories\"}}\n")
+
+    let started: str = if session.summary.started_at.is_empty() {
+        "2026-12-22T00:00:00Z"
+    } else {
+        session.summary.started_at.clone()
+    }
+    let cwd_s: str = if session.summary.cwd.is_empty() { "." } else { session.summary.cwd.clone() }
+    let tot_tok: u64 = session.summary.input_tokens + session.summary.output_tokens
 
     out.push_str("{\"type\":\"session\",\"session_id\":")
     push_json_str(mut out, session.summary.session_id)
-    out.push_str(",\"started_at\":")
-    push_json_str(mut out, if session.summary.started_at.is_empty() { "2026-12-22T00:00:00Z" } else { session.summary.started_at })
-    out.push_str(",\"extensions\":{\"com.openagents.psionic-code\":{\"cwd\":")
-    push_json_str(mut out, session.summary.cwd)
+    out.push_str(",\"session\":{\"start_time\":")
+    push_json_str(mut out, started)
+    out.push_str(",\"final_metrics\":{\"prompt_tokens\":")
+    out.push_u64(session.summary.input_tokens)
+    out.push_str(",\"completion_tokens\":")
+    out.push_u64(session.summary.output_tokens)
+    out.push_str(",\"cached_tokens\":")
+    out.push_u64(session.summary.cached_tokens)
+    out.push_str(",\"total_tokens\":")
+    out.push_u64(tot_tok)
+    out.push_str("},\"extensions\":{\"com.openagents.psionic-code\":{\"cwd\":")
+    push_json_str(mut out, cwd_s)
     out.push_str(",\"provider\":")
     push_json_str(mut out, session.summary.provider)
     out.push_str(",\"model\":")
     push_json_str(mut out, session.summary.model)
     out.push_str(",\"turns\":")
     out.push_u64(session.summary.turns)
-    out.push_str(",\"input_tokens\":")
-    out.push_u64(session.summary.input_tokens)
-    out.push_str(",\"output_tokens\":")
-    out.push_u64(session.summary.output_tokens)
-    out.push_str(",\"cached_input_tokens\":")
-    out.push_u64(session.summary.cached_tokens)
-    out.push_str("}}}\n")
+    out.push_str("}}}}\n")
 
     let traj_id: str = "${session.summary.session_id}:main"
-    out.push_str("{\"type\":\"trajectory\",\"trajectory_id\":")
-    push_json_str(mut out, traj_id)
-    out.push_str(",\"session_id\":")
+    let step_count: u64 = session.entries.len()
+    out.push_str("{\"type\":\"trajectory\",\"session_id\":")
     push_json_str(mut out, session.summary.session_id)
-    out.push_str(",\"agent\":{\"name\":\"psionic-code\",\"model\":")
+    out.push_str(",\"trajectory_id\":")
+    push_json_str(mut out, traj_id)
+    out.push_str(",\"trajectory\":{\"status\":\"completed\",\"first_step_id\":1,\"step_count\":")
+    out.push_u64(step_count)
+    out.push_str(",\"start_time\":")
+    push_json_str(mut out, started)
+    out.push_str(",\"agent\":{\"name\":\"psionic-code\",\"model\":{\"name\":")
     push_json_str(mut out, session.summary.model)
-    out.push_str("}}\n")
+    out.push_str(",\"provider\":")
+    push_json_str(mut out, session.summary.provider)
+    out.push_str("}},\"environments\":[{\"name\":\"host\",\"cwd\":")
+    push_json_str(mut out, cwd_s)
+    out.push_str("}]}}\n")
 
-    for i in 0..session.entries.len() {
+    for i in 0..step_count {
         let e: view TranscriptEntry = session.entries[i]
-        let role: str = match e.kind {
+        let src: str = match e.kind {
             .UserPrompt => "user"
-            .AssistantThinking => "assistant_reasoning"
-            .ToolCall => "tool"
-            .AssistantTurn => "assistant"
-            .Compaction => "system_compaction"
-            .TurnError => "error"
+            .Compaction => "system"
+            _ => "agent"
         }
-        out.push_str("{\"type\":\"step\",\"trajectory_id\":")
+        let step_id: u64 = i + 1u64
+        out.push_str("{\"type\":\"step\",\"session_id\":")
+        push_json_str(mut out, session.summary.session_id)
+        out.push_str(",\"trajectory_id\":")
         push_json_str(mut out, traj_id)
-        out.push_str(",\"step_index\":")
-        out.push_u64(i)
-        out.push_str(",\"turn\":")
-        out.push_u64(e.turn)
-        out.push_str(",\"role\":")
-        push_json_str(mut out, role)
-        out.push_str(",\"title\":")
-        push_json_str(mut out, e.title)
-        out.push_str(",\"ok\":")
-        out.push_str(if e.ok { "true" } else { "false" })
-        out.push_str(",\"content\":[{\"type\":\"text\",\"text\":")
-        push_json_str(mut out, e.body)
-        out.push_str("}]}\n")
+        out.push_str(",\"step\":{\"step_id\":")
+        out.push_u64(step_id)
+        out.push_str(",\"source\":")
+        push_json_str(mut out, src)
+        if e.kind is .AssistantThinking {
+            out.push_str(",\"content\":[{\"type\":\"reasoning\",\"reasoning\":{\"text\":")
+            push_json_str(mut out, e.body)
+            out.push_str("}}]}}\n")
+        } else if e.kind is .ToolCall {
+            let aid: str = "act_${step_id}"
+            let err_s: str = if e.ok { "false" } else { "true" }
+            out.push_str(",\"content\":[{\"type\":\"action\",\"action_id\":")
+            push_json_str(mut out, aid)
+            out.push_str("}],\"actions\":[{\"action_id\":")
+            push_json_str(mut out, aid)
+            out.push_str(",\"type\":\"tool\",\"name\":")
+            push_json_str(mut out, e.title)
+            out.push_str(",\"errored\":")
+            out.push_str(err_s)
+            out.push_str(",\"output\":[{\"type\":\"text\",\"text\":")
+            push_json_str(mut out, e.body)
+            out.push_str("}]}]}}\n")
+        } else {
+            if !e.ok {
+                out.push_str(",\"stop_reason\":\"errored\",\"error\":{\"message\":")
+                push_json_str(mut out, e.body)
+                out.push_str("}")
+            }
+            out.push_str(",\"content\":[{\"type\":\"text\",\"text\":")
+            push_json_str(mut out, e.body)
+            out.push_str("}]}}\n")
+        }
     }
 }
 

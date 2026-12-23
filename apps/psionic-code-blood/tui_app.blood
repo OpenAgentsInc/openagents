@@ -1,0 +1,665 @@
+/// Interactive Darklit v2 `pkg/tui` client state machine, key/paste/autocomplete/approval/steer
+/// reducer, and `tui.run` + `terminal.WakeChannel` TTY host loop.
+namespace psionic_code_blood
+
+@derive(Copy, Eq, Hash, Show)
+pub enum ClientPhase {
+    Idle,
+    Streaming,
+    ApprovalPending,
+    SteerQueued,
+    Reconnecting,
+}
+
+pub enum OutboundCommand {
+    SendPrompt { prompt: str, steer: bool },
+    SettleApproval { approval_id: str, decision: str },
+    AbortTurn,
+}
+
+pub enum UiMsg {
+    Noop,
+    ApproveAllow,
+    ApproveSession,
+    ApproveDeny,
+    ToggleThinking,
+    SubmitComposer,
+    AcceptAutocomplete { index: u64 },
+    Wire { ev: DaemonWireEvent },
+    LocalChunk { is_reasoning: bool, text: str },
+    LocalDone { reply: str, in_tok: u64, out_tok: u64 },
+    ConnectionLost { msg: str },
+    Reconnected { epoch: u64 },
+}
+
+pub struct TuiAppState {
+    pub session: LoadedSession,
+    pub vlist: tui.VList,
+    pub input: tui.TextInputState,
+    pub phase: ClientPhase,
+    pub epoch: u64,
+    pub last_seq: u64,
+    pub pending_approval: Option<PendingApprovalView>,
+    pub queued_steer: str,
+    pub live_reasoning: str,
+    pub live_reply: str,
+    pub show_thinking: bool,
+    pub autocomplete_open: bool,
+    pub autocomplete_is_cmd: bool,
+    pub autocomplete_items: Vec<str>,
+    pub autocomplete_selected: u64,
+    pub workspace_files: Vec<str>,
+    pub outbox: Vec<OutboundCommand>,
+    pub status_note: str,
+    pub cols: u16,
+    pub rows: u16,
+}
+
+priv fn slash_commands_catalog() -> Vec<str> {
+    [
+        "/model — Switch active model",
+        "/sessions — Browse saved sessions",
+        "/diff — Inspect workspace git diff",
+        "/export — Export ATIF-v2.0 or Markdown",
+        "/compact — Compact session context",
+        "/clear — Clear current draft",
+        "/quit — Exit Psionic Code",
+    ]
+}
+
+pub fn new_tui_app_state(
+    move session: LoadedSession,
+    cols: u16,
+    rows: u16,
+    move workspace_files: Vec<str>,
+) -> TuiAppState {
+    let safe_cols: u16 = if cols < 40u16 { 40u16 } else { cols }
+    let safe_rows: u16 = if rows < 12u16 { 12u16 } else { rows }
+    let vh: i64 = (safe_rows - 6u16).to_i64()
+    let vlist: tui.VList = build_session_vlist(session, safe_cols, vh)
+    TuiAppState {
+        session: move session,
+        vlist: move vlist,
+        input: tui.TextInputState.single_line(),
+        phase: .Idle,
+        epoch: 1u64,
+        last_seq: 0u64,
+        pending_approval: .None,
+        queued_steer: "",
+        live_reasoning: "",
+        live_reply: "",
+        show_thinking: true,
+        autocomplete_open: false,
+        autocomplete_is_cmd: false,
+        autocomplete_items: [],
+        autocomplete_selected: 0u64,
+        workspace_files: move workspace_files,
+        outbox: [],
+        status_note: "Ready",
+        cols: safe_cols,
+        rows: safe_rows,
+    }
+}
+
+priv fn push_transcript_entry(mut s: TuiAppState, move entry: TranscriptEntry) {
+    let vh: i64 = if s.rows > 6u16 { (s.rows - 6u16).to_i64() } else { 6i64 }
+    let was_following: bool = s.vlist.is_following_tail()
+    let row_h: i64 = estimate_transcript_entry_rows(entry, s.cols)
+    s.session.entries.push(move entry)
+    let _ = s.vlist.push(row_h)
+    if was_following {
+        s.vlist.set_follow_tail(true, vh)
+    }
+}
+
+pub fn refresh_composer_autocomplete(mut s: TuiAppState) {
+    let txt: str = s.input.text()
+    let trimmed: str = txt.trim_start()
+    s.autocomplete_items.clear()
+    s.autocomplete_selected = 0u64
+
+    if trimmed.starts_with("/") && !trimmed.contains(" ") {
+        let q: view str = trimmed[1..trimmed.len()]
+        let cmds: Vec<str> = slash_commands_catalog()
+        let hits: Vec<FileHit> = if q.len() == 0u64 {
+            let all: Vec<FileHit> = Vec.with_capacity<FileHit>(cmds.len())
+            for i in 0..cmds.len() {
+                all.push(FileHit { path: cmds[i].clone(), score: 100i64 })
+            }
+            all
+        } else {
+            rank_workspace_files(q.to_owned(), cmds.view_of(), 6u64)
+        }
+        for k in 0..hits.len() {
+            s.autocomplete_items.push(hits[k].path.clone())
+        }
+        s.autocomplete_is_cmd = true
+        s.autocomplete_open = !s.autocomplete_items.is_empty()
+        return
+    }
+
+    // Check trailing `@query` token for workspace `@file` fuzzy completion.
+    let at_pos: Option<u64> = Option.None
+    let i: u64 = txt.len()
+    while i > 0u64 {
+        i -= 1u64
+        let b: u8 = txt.byte(i)
+        if b == ' ' || b == '\t' || b == '\n' { break }
+        if b == '@' && (i == 0u64 || txt.byte(i - 1u64) == ' ') {
+            at_pos = .Some(i)
+            break
+        }
+    }
+    if at_pos is .Some(apos) {
+        let q_slice: view str = txt[(apos + 1u64)..txt.len()]
+        let q_str: str = q_slice.to_owned()
+        let hits: Vec<FileHit> = if q_str.is_empty() {
+            let top: Vec<FileHit> = Vec.new<FileHit>()
+            let lim: u64 = if s.workspace_files.len() < 6u64 { s.workspace_files.len() } else { 6u64 }
+            for fi in 0..lim {
+                top.push(FileHit { path: s.workspace_files[fi].clone(), score: 100i64 })
+            }
+            top
+        } else {
+            rank_workspace_files(q_str, s.workspace_files.view_of(), 6u64)
+        }
+        for k in 0..hits.len() {
+            s.autocomplete_items.push(hits[k].path.clone())
+        }
+        s.autocomplete_is_cmd = false
+        s.autocomplete_open = !s.autocomplete_items.is_empty()
+        return
+    }
+
+    s.autocomplete_open = false
+}
+
+pub fn apply_selected_autocomplete(mut s: TuiAppState) {
+    if !s.autocomplete_open || s.autocomplete_items.is_empty() { return }
+    let idx: u64 = if s.autocomplete_selected < s.autocomplete_items.len() {
+        s.autocomplete_selected
+    } else {
+        0u64
+    }
+    let chosen: str = s.autocomplete_items[idx].clone()
+    if s.autocomplete_is_cmd {
+        let sp: u64 = match (try chosen.find(" ")).ok() {
+            .Some(ix) => ix
+            .None => chosen.len()
+        }
+        let cmd_word: view str = chosen[0..sp]
+        s.input.set_text("${cmd_word.to_owned()} ")
+    } else {
+        let txt: str = s.input.text()
+        let i: u64 = txt.len()
+        let apos: u64 = 0u64
+        while i > 0u64 {
+            i -= 1u64
+            if txt.byte(i) == '@' {
+                apos = i
+                break
+            }
+        }
+        let prefix: view str = txt[0..apos]
+        s.input.set_text("${prefix.to_owned()}@${chosen} ")
+    }
+    s.autocomplete_open = false
+    s.autocomplete_items.clear()
+}
+
+pub fn apply_daemon_wire_event(mut s: TuiAppState, move ev: DaemonWireEvent) {
+    match move ev {
+        .SessionCreated { seq, session_id } => {
+            if seq > 0u64 && seq <= s.last_seq { return }
+            if seq > 0u64 { s.last_seq = seq }
+            if !session_id.is_empty() { s.session.summary.session_id = session_id }
+        }
+        .TurnStart { seq, turn_number, prompt } => {
+            if seq > 0u64 && seq <= s.last_seq { return }
+            if seq > 0u64 { s.last_seq = seq }
+            if turn_number > s.session.summary.turns {
+                s.session.summary.turns = turn_number
+            }
+            s.live_reasoning = ""
+            s.live_reply = ""
+            s.phase = .Streaming
+            s.status_note = "Streaming turn ${turn_number}"
+            if !prompt.is_empty() {
+                push_transcript_entry(mut s, TranscriptEntry {
+                    kind: .UserPrompt,
+                    turn: turn_number,
+                    title: "You",
+                    body: prompt,
+                    meta: "Turn ${turn_number}",
+                    ok: true,
+                })
+            }
+        }
+        .ReasoningDelta { seq, delta } => {
+            if seq > 0u64 && seq <= s.last_seq { return }
+            if seq > 0u64 { s.last_seq = seq }
+            s.live_reasoning.push(delta)
+        }
+        .TextDelta { seq, delta } => {
+            if seq > 0u64 && seq <= s.last_seq { return }
+            if seq > 0u64 { s.last_seq = seq }
+            s.live_reply.push(delta)
+        }
+        .ToolStart { seq, tool_name, summary } => {
+            if seq > 0u64 && seq <= s.last_seq { return }
+            if seq > 0u64 { s.last_seq = seq }
+            s.status_note = "Running ${tool_name}"
+            let _ = summary
+        }
+        .ToolEnd { seq, tool_name, summary, ok } => {
+            if seq > 0u64 && seq <= s.last_seq { return }
+            if seq > 0u64 { s.last_seq = seq }
+            s.session.summary.tool_calls += 1u64
+            let body_s: str = if summary.is_empty() { "Completed ${tool_name}" } else { summary }
+            push_transcript_entry(mut s, TranscriptEntry {
+                kind: .ToolCall,
+                turn: s.session.summary.turns,
+                title: tool_name,
+                body: body_s,
+                meta: if ok { "ok" } else { "failed" },
+                ok,
+            })
+        }
+        .ApprovalRequired { seq, approval } => {
+            if seq > 0u64 && seq <= s.last_seq { return }
+            if seq > 0u64 { s.last_seq = seq }
+            s.status_note = "Approval required · ${approval.tool_name}"
+            s.pending_approval = .Some(approval)
+            s.phase = .ApprovalPending
+        }
+        .ApprovalResolved { seq, approval_id, decision } => {
+            if seq > 0u64 && seq <= s.last_seq { return }
+            if seq > 0u64 { s.last_seq = seq }
+            if s.pending_approval is .Some(cur) {
+                if cur.approval_id == approval_id {
+                    s.pending_approval = .None
+                }
+            }
+            s.phase = if !s.queued_steer.is_empty() { .SteerQueued } else { .Streaming }
+            s.status_note = "Approval ${decision}"
+        }
+        .TurnComplete { seq, turn_number } => {
+            if seq > 0u64 && seq <= s.last_seq { return }
+            if seq > 0u64 { s.last_seq = seq }
+            if !s.live_reasoning.is_empty() {
+                let r_body: str = std.mem.replace(mut s.live_reasoning, "")
+                push_transcript_entry(mut s, TranscriptEntry {
+                    kind: .AssistantThinking,
+                    turn: turn_number,
+                    title: "Thinking",
+                    body: r_body,
+                    meta: "Turn ${turn_number}",
+                    ok: true,
+                })
+            }
+            if !s.live_reply.is_empty() {
+                let a_body: str = std.mem.replace(mut s.live_reply, "")
+                push_transcript_entry(mut s, TranscriptEntry {
+                    kind: .AssistantTurn,
+                    turn: turn_number,
+                    title: "Assistant",
+                    body: a_body,
+                    meta: "Turn ${turn_number}",
+                    ok: true,
+                })
+            }
+            s.pending_approval = .None
+            if !s.queued_steer.is_empty() {
+                s.queued_steer = ""
+            }
+            s.phase = .Idle
+            s.status_note = "Ready"
+        }
+        .TurnAborted { seq } => {
+            if seq > 0u64 && seq <= s.last_seq { return }
+            if seq > 0u64 { s.last_seq = seq }
+            s.live_reasoning = ""
+            s.live_reply = ""
+            s.pending_approval = .None
+            s.queued_steer = ""
+            s.phase = .Idle
+            s.status_note = "Turn interrupted"
+        }
+        .TurnError { seq, error } => {
+            if seq > 0u64 && seq <= s.last_seq { return }
+            if seq > 0u64 { s.last_seq = seq }
+            s.live_reasoning = ""
+            s.live_reply = ""
+            s.pending_approval = .None
+            s.phase = .Idle
+            s.status_note = "Turn error"
+            push_transcript_entry(mut s, TranscriptEntry {
+                kind: .TurnError,
+                turn: s.session.summary.turns,
+                title: "Turn error",
+                body: error,
+                meta: "Error",
+                ok: false,
+            })
+        }
+        .Other { seq, kind } => {
+            if seq > 0u64 && seq > s.last_seq { s.last_seq = seq }
+            let _ = kind
+        }
+    }
+}
+
+priv fn settle_pending_approval(mut s: TuiAppState, decision: str) -> tui.Action {
+    let .Some(ap) = s.pending_approval.clone() else {
+        return .None
+    }
+    s.pending_approval = .None
+    s.outbox.push(OutboundCommand.SettleApproval {
+        approval_id: ap.approval_id,
+        decision: decision.clone(),
+    })
+    s.phase = if !s.queued_steer.is_empty() { .SteerQueued } else { .Streaming }
+    s.status_note = "Sent approval (${decision})"
+    .Redraw
+}
+
+priv fn submit_composer_text(mut s: TuiAppState) -> tui.Action {
+    let raw: str = s.input.text()
+    let trimmed: str = raw.trim()
+    if trimmed.is_empty() { return .None }
+    if trimmed == "/quit" || trimmed == "/exit" {
+        s.input.clear()
+        return .Quit
+    }
+    if trimmed == "/clear" {
+        s.input.clear()
+        s.autocomplete_open = false
+        return .Redraw
+    }
+    s.input.clear()
+    s.autocomplete_open = false
+
+    let is_steer: bool = match s.phase {
+        .Streaming => true
+        .ApprovalPending => true
+        .SteerQueued => true
+        .Idle => false
+        .Reconnecting => false
+    }
+    if is_steer {
+        s.queued_steer = trimmed.clone()
+        if s.phase is .Streaming {
+            s.phase = .SteerQueued
+        }
+        s.status_note = "Steer sent"
+    } else {
+        s.phase = .Streaming
+        s.status_note = "Submitted prompt"
+    }
+    s.outbox.push(OutboundCommand.SendPrompt {
+        prompt: trimmed,
+        steer: is_steer,
+    })
+    .Redraw
+}
+
+pub fn handle_ui_msg(mut s: TuiAppState, move msg: UiMsg) -> tui.Action {
+    match move msg {
+        .Noop => .None
+        .ApproveAllow => settle_pending_approval(mut s, "allow")
+        .ApproveSession => settle_pending_approval(mut s, "allow-session")
+        .ApproveDeny => settle_pending_approval(mut s, "deny")
+        .ToggleThinking => {
+            s.show_thinking = !s.show_thinking
+            .Redraw
+        }
+        .SubmitComposer => submit_composer_text(mut s)
+        .AcceptAutocomplete { index } => {
+            s.autocomplete_selected = index
+            apply_selected_autocomplete(mut s)
+            .Redraw
+        }
+        .Wire { ev } => {
+            apply_daemon_wire_event(mut s, move ev)
+            .Redraw
+        }
+        .LocalChunk { is_reasoning, text } => {
+            if is_reasoning {
+                s.live_reasoning.push(text)
+            } else {
+                s.live_reply.push(text)
+            }
+            s.phase = .Streaming
+            .Redraw
+        }
+        .LocalDone { reply, in_tok, out_tok } => {
+            s.session.summary.turns += 1u64
+            let tnum: u64 = s.session.summary.turns
+            s.session.summary.input_tokens += in_tok
+            s.session.summary.output_tokens += out_tok
+            if !s.live_reasoning.is_empty() {
+                let rb: str = std.mem.replace(mut s.live_reasoning, "")
+                push_transcript_entry(mut s, TranscriptEntry {
+                    kind: .AssistantThinking,
+                    turn: tnum,
+                    title: "Thinking",
+                    body: rb,
+                    meta: "Turn ${tnum}",
+                    ok: true,
+                })
+            }
+            let final_text: str = if !reply.is_empty() { reply } else { std.mem.replace(mut s.live_reply, "") }
+            s.live_reply = ""
+            push_transcript_entry(mut s, TranscriptEntry {
+                kind: .AssistantTurn,
+                turn: tnum,
+                title: "Assistant",
+                body: final_text,
+                meta: "in ${in_tok} · out ${out_tok}",
+                ok: true,
+            })
+            s.phase = .Idle
+            s.status_note = "Ready"
+            .Redraw
+        }
+        .ConnectionLost { msg: reason } => {
+            s.phase = .Reconnecting
+            s.status_note = "Reconnecting (${reason})"
+            .Redraw
+        }
+        .Reconnected { epoch } => {
+            if epoch > s.epoch { s.epoch = epoch }
+            s.phase = if s.pending_approval.is_some() { .ApprovalPending } else { .Idle }
+            s.status_note = "Connected"
+            .Redraw
+        }
+    }
+}
+
+pub fn handle_terminal_event(mut s: TuiAppState, ev: terminal.Event, rx_buf: [u8]) -> tui.Action {
+    let vh: i64 = if s.rows > 6u16 { (s.rows - 6u16).to_i64() } else { 6i64 }
+    match ev {
+        .Resize { cols, rows, .. } => {
+            if cols > 0u32 && rows > 0u32 {
+                s.cols = cols.to_u16()
+                s.rows = rows.to_u16()
+            }
+            .Redraw
+        }
+        .Paste { span } => {
+            if span.off + span.len <= rx_buf.len() {
+                let pasted: str = std.text.from_utf8_lossy(rx_buf[span.off..(span.off + span.len)])
+                let _ = s.input.paste(pasted)
+                refresh_composer_autocomplete(mut s)
+                return .Redraw
+            }
+            .None
+        }
+        .Mouse { kind, .. } => {
+            if kind == terminal.MOUSE_SCROLL_UP {
+                s.vlist.set_follow_tail(false, vh)
+                s.vlist.scroll_by(-3i64, vh)
+                return .Redraw
+            }
+            if kind == terminal.MOUSE_SCROLL_DOWN {
+                s.vlist.scroll_by(3i64, vh)
+                let vr: tui.VisibleRange = s.vlist.visible_range(vh, 1u64)
+                if vr.at_bottom {
+                    s.vlist.set_follow_tail(true, vh)
+                }
+                return .Redraw
+            }
+            .None
+        }
+        .Key { code, mods, kind, .. } => {
+            if kind == terminal.KEY_RELEASE { return .None }
+
+            // Ctrl+C / Ctrl+Q: abort active turn or quit when idle.
+            if (mods & terminal.MOD_CTRL) != 0u8 {
+                if code == 'q' || code == 'd' {
+                    return .Quit
+                }
+                if code == 'c' {
+                    if s.phase is .Idle {
+                        return .Quit
+                    }
+                    s.outbox.push(OutboundCommand.AbortTurn)
+                    s.status_note = "Aborting turn..."
+                    return .Redraw
+                }
+                if code == 'o' {
+                    s.show_thinking = !s.show_thinking
+                    return .Redraw
+                }
+            }
+
+            // Single-keystroke `[y]` / `[a]` / `[n]` shortcuts when composer is empty & approval is pending.
+            if s.pending_approval.is_some() && s.input.is_empty() && mods == 0u8 {
+                if code == 'y' { return settle_pending_approval(mut s, "allow") }
+                if code == 'a' { return settle_pending_approval(mut s, "allow-session") }
+                if code == 'n' { return settle_pending_approval(mut s, "deny") }
+            }
+
+            // Autocomplete navigation (`Tab`, `Up`, `Down`, `Escape`).
+            if s.autocomplete_open && !s.autocomplete_items.is_empty() {
+                if code == terminal.KEY_TAB {
+                    apply_selected_autocomplete(mut s)
+                    return .Redraw
+                }
+                if code == terminal.KEY_ESCAPE {
+                    s.autocomplete_open = false
+                    return .Redraw
+                }
+                if code == terminal.KEY_DOWN {
+                    s.autocomplete_selected = (s.autocomplete_selected + 1u64) % s.autocomplete_items.len()
+                    return .Redraw
+                }
+                if code == terminal.KEY_UP {
+                    s.autocomplete_selected = if s.autocomplete_selected == 0u64 {
+                        s.autocomplete_items.len() - 1u64
+                    } else {
+                        s.autocomplete_selected - 1u64
+                    }
+                    return .Redraw
+                }
+            }
+
+            if code == terminal.KEY_PAGE_UP {
+                s.vlist.set_follow_tail(false, vh)
+                s.vlist.scroll_by(-10i64, vh)
+                return .Redraw
+            }
+            if code == terminal.KEY_PAGE_DOWN {
+                s.vlist.scroll_by(10i64, vh)
+                let vr: tui.VisibleRange = s.vlist.visible_range(vh, 1u64)
+                if vr.at_bottom { s.vlist.set_follow_tail(true, vh) }
+                return .Redraw
+            }
+            if code == terminal.KEY_ENTER && (mods & terminal.MOD_SHIFT) == 0u8 {
+                if s.autocomplete_open && s.input.text().starts_with("@") {
+                    apply_selected_autocomplete(mut s)
+                    return .Redraw
+                }
+                return submit_composer_text(mut s)
+            }
+
+            let _ = s.input.handle_key(tui.KeyEvent { code, mods, kind })
+            refresh_composer_autocomplete(mut s)
+            .Redraw
+        }
+        _ => .None
+    }
+}
+
+priv fn drain_outbox_to_daemon(mut s: TuiAppState, reg_opt: Option<DaemonRegistration>) needs { std.sys.Net } {
+    if s.outbox.is_empty() { return }
+    let .Some(reg) = reg_opt else {
+        s.outbox.clear()
+        return
+    }
+    let sid: str = s.session.summary.session_id.clone()
+    let cwd: str = s.session.summary.cwd.clone()
+    for i in 0..s.outbox.len() {
+        match s.outbox[i] {
+            .SendPrompt { prompt, steer } => {
+                if (try daemon_send_prompt(reg, sid, cwd, prompt, steer)).is_err() {
+                    s.status_note = "Daemon prompt send failed"
+                }
+            }
+            .SettleApproval { approval_id, decision } => {
+                if (try daemon_settle_approval(reg, sid, approval_id, decision)).is_err() {
+                    s.status_note = "Daemon approval send failed"
+                }
+            }
+            .AbortTurn => {
+                if (try daemon_abort_session(reg, sid)).is_err() {
+                    s.status_note = "Daemon abort send failed"
+                }
+            }
+        }
+    }
+    s.outbox.clear()
+}
+
+pub fn run_interactive_tui(
+    move initial_session: LoadedSession,
+    daemon_reg: Option<DaemonRegistration>,
+    move workspace_files: Vec<str>,
+) -> u8 needs { std.sys.Env, std.sys.Net, terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup } {
+    let caps: terminal.Caps = terminal.caps_from_env()
+    let cfg: tui.RunConfig = tui.RunConfig {
+        alt_screen: true,
+        mouse: true,
+        kitty: true,
+        probes: true,
+        tick_ms: 100u64,
+        title: "Psionic Code",
+    }
+    let rt: tui.Runtime<UiMsg> = tui.Runtime.new<UiMsg>(120u16, 36u16, .Dark, caps, cfg)
+    let state: TuiAppState = new_tui_app_state(move initial_session, 120u16, 36u16, move workspace_files)
+    let wch: terminal.WakeChannel = terminal.WakeChannel.open()
+    let rx_ch: std.sync.Channel<UiMsg> = std.sync.Channel.unbounded<UiMsg>()
+
+    let rc: i32 = tui.run(
+        mut rt,
+        mut state,
+        cfg,
+        wch,
+        rx_ch,
+        { mut st, mut v => draw_interactive_screen(mut st, mut v) },
+        { mut st, move msg =>
+            let act: tui.Action = handle_ui_msg(mut st, move msg)
+            drain_outbox_to_daemon(mut st, daemon_reg.clone())
+            act
+        },
+        { mut st, ev, rx =>
+            let act: tui.Action = handle_terminal_event(mut st, ev, rx)
+            drain_outbox_to_daemon(mut st, daemon_reg.clone())
+            act
+        },
+    )
+
+    std.sync.Channel.release(move rx_ch)
+    terminal.WakeChannel.close(move wch)
+    if rc == 0i32 { 0u8 } else { 1u8 }
+}

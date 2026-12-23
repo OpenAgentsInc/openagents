@@ -1,0 +1,453 @@
+/// Strict `127.0.0.1`-only HTTP/1.1 & Server-Sent Events (`SSE`) transport over `std.sys.Net`.
+///
+/// Architectural safety guarantee:
+/// - Refuses `https://` and every non-loopback hostname/IP (`NonLoopbackBlocked`) before opening a socket.
+/// - Links zero `pkg/tls` or WAN networking code inside `psi-blood`.
+/// - Decodes both raw and `Transfer-Encoding: chunked` HTTP/1.1 bodies and SSE streams.
+namespace psionic_code_blood
+
+pub enum LoopbackError {
+    NonLoopbackBlocked { url: str },
+    InvalidUrl { url: str },
+    Io { msg: str },
+    MalformedHttp { msg: str },
+    HttpStatus { status: u16, body: str },
+}
+
+@derive(Copy)
+pub struct LoopbackEndpoint {
+    pub port: u16,
+    pub path_start: u64,
+}
+
+pub struct HttpRequestSpec {
+    pub method: str,
+    pub base_url: str,
+    pub path_and_query: str,
+    pub bearer_token: str = "",
+    pub directory_header: str = "",
+    pub body_json: str = "",
+}
+
+pub struct LoopbackResponse {
+    pub status: u16,
+    pub body: str,
+}
+
+/// Parses and enforces strict IPv4 loopback (`http://127.0.0.1:<port>[/base]` or `http://localhost:<port>[/base]`).
+pub fn parse_strict_loopback_url(url: str) -> (u16, str) fails { LoopbackError } {
+    let trimmed: str = url.trim()
+    if !trimmed.starts_with("http://") {
+        if trimmed.starts_with("https://") {
+            fail LoopbackError.NonLoopbackBlocked { url: trimmed }
+        }
+        fail LoopbackError.InvalidUrl { url: trimmed }
+    }
+    let rest: view str = trimmed[7..trimmed.len()]
+    let slash_idx: u64 = match (try rest.find("/")).ok() {
+        .Some(ix) => ix
+        .None => rest.len()
+    }
+    let authority: view str = rest[0..slash_idx]
+    let base_path: view str = rest[slash_idx..rest.len()]
+
+    let colon_idx: u64 = match (try authority.find(":")).ok() {
+        .Some(ix) => ix
+        .None => fail LoopbackError.InvalidUrl { url: trimmed }
+    }
+    let host: view str = authority[0..colon_idx]
+    let port_str: view str = authority[(colon_idx + 1)..authority.len()]
+
+    if host != "127.0.0.1" && host != "localhost" && host != "[::1]" {
+        fail LoopbackError.NonLoopbackBlocked { url: trimmed }
+    }
+    let port_u64: u64 = try { std.num.parse_u64(port_str.to_owned())? } catch {
+        std.Malformed { .. } => fail LoopbackError.InvalidUrl { url: trimmed },
+        std.Overflow { .. } => fail LoopbackError.InvalidUrl { url: trimmed },
+    }
+    if port_u64 == 0u64 || port_u64 > 65_535u64 {
+        fail LoopbackError.InvalidUrl { url: trimmed }
+    }
+
+    let clean_base: str = if base_path.len() > 1 && base_path.ends_with("/") {
+        let cut: view str = base_path[0..(base_path.len() - 1)]
+        cut.to_owned()
+    } else if base_path == "/" {
+        ""
+    } else {
+        base_path.to_owned()
+    }
+    (port_u64.to_u16(), clean_base)
+}
+
+priv fn join_url_path(base_path: str, path_and_query: str) -> str {
+    if path_and_query.is_empty() {
+        if base_path.is_empty() { return "/" }
+        return base_path.clone()
+    }
+    let pq: str = if path_and_query.starts_with("/") {
+        path_and_query.clone()
+    } else {
+        "/${path_and_query}"
+    }
+    if base_path.is_empty() {
+        return pq
+    }
+    "${base_path}${pq}"
+}
+
+priv fn build_http_wire(req: HttpRequestSpec, port: u16, full_path: str, accept_sse: bool) -> std.bytes.Bytes {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(req.body_json.len() + 512u64)
+    out.push_str(req.method)
+    out.push_byte(' ')
+    out.push_str(full_path)
+    out.push_str(" HTTP/1.1\r\nHost: 127.0.0.1:")
+    out.push_u64(port.to_u64())
+    out.push_str("\r\nConnection: close\r\nAccept: ")
+    out.push_str(if accept_sse { "text/event-stream" } else { "application/json" })
+    out.push_str("\r\n")
+    if !req.bearer_token.is_empty() {
+        out.push_str("Authorization: Bearer ")
+        out.push_str(req.bearer_token)
+        out.push_str("\r\n")
+    }
+    if !req.directory_header.is_empty() {
+        out.push_str("x-psionic-directory: ")
+        out.push_str(req.directory_header)
+        out.push_str("\r\n")
+    }
+    if !req.body_json.is_empty() || req.method == "POST" || req.method == "PUT" {
+        out.push_str("Content-Type: application/json\r\nContent-Length: ")
+        out.push_u64(req.body_json.len())
+        out.push_str("\r\n")
+    }
+    out.push_str("\r\n")
+    if !req.body_json.is_empty() {
+        out.push_str(req.body_json)
+    }
+    out
+}
+
+priv fn find_header_end(raw: [u8]) -> Option<u64> {
+    if raw.len() < 4u64 { return .None }
+    let i: u64 = 0
+    while i + 3u64 < raw.len() {
+        if raw[i] == '\r' && raw[i + 1] == '\n' && raw[i + 2] == '\r' && raw[i + 3] == '\n' {
+            return .Some(i + 4u64)
+        }
+        i += 1
+    }
+    .None
+}
+
+priv fn parse_status_and_chunked(hdr_bytes: [u8]) -> (u16, bool) fails { LoopbackError } {
+    let hdr_text: str = std.text.from_utf8_lossy(hdr_bytes)
+    let lines: Vec<str> = hdr_text.lines()
+    if lines.is_empty() {
+        fail LoopbackError.MalformedHttp { msg: "empty HTTP response" }
+    }
+    let status_line: str = lines[0].trim()
+    let sp1: u64 = match (try status_line.find(" ")).ok() {
+        .Some(ix) => ix
+        .None => fail LoopbackError.MalformedHttp { msg: status_line }
+    }
+    let after_sp: view str = status_line[(sp1 + 1)..status_line.len()]
+    let code_end: u64 = match (try after_sp.find(" ")).ok() {
+        .Some(ix) => ix
+        .None => after_sp.len()
+    }
+    let code_slice: view str = after_sp[0..code_end]
+    let status_u64: u64 = try { std.num.parse_u64(code_slice.to_owned())? } catch {
+        std.Malformed { .. } => fail LoopbackError.MalformedHttp { msg: status_line },
+        std.Overflow { .. } => fail LoopbackError.MalformedHttp { msg: status_line },
+    }
+    let is_chunked: bool = false
+    for k in 1..lines.len() {
+        let ln: str = lines[k].trim()
+        if ln.len() >= 19u64 {
+            // ASCII case-insensitive check for `transfer-encoding:` + `chunked`
+            let low: std.bytes.Bytes = std.bytes.Bytes.with_capacity(ln.len())
+            for bi in 0..ln.len() {
+                let c: u8 = ln.byte(bi)
+                low.push_byte(if c >= 'A' && c <= 'Z' { c + 32u8 } else { c })
+            }
+            let low_s: str = std.text.from_utf8_lossy(low.view_of())
+            if low_s.starts_with("transfer-encoding:") && low_s.contains("chunked") {
+                is_chunked = true
+            }
+        }
+    }
+    (status_u64.to_u16(), is_chunked)
+}
+
+priv fn parse_hex_u64(raw: [u8]) -> Option<u64> {
+    if raw.is_empty() { return .None }
+    let acc: u64 = 0
+    let digits: u64 = 0
+    let i: u64 = 0
+    while i < raw.len() {
+        let b: u8 = raw[i]
+        if b == ';' || b == ' ' || b == '\t' || b == '\r' { break }
+        let d: u64 = if b >= '0' && b <= '9' {
+            (b - '0').to_u64()
+        } else if b >= 'a' && b <= 'f' {
+            (b - 'a' + 10u8).to_u64()
+        } else if b >= 'A' && b <= 'F' {
+            (b - 'A' + 10u8).to_u64()
+        } else {
+            return .None
+        }
+        acc = acc * 16u64 + d
+        digits += 1
+        i += 1
+    }
+    if digits == 0u64 { .None } else { .Some(acc) }
+}
+
+priv fn decode_chunked_body(raw: [u8], mut out: std.bytes.Bytes) {
+    out.clear()
+    let pos: u64 = 0
+    let n: u64 = raw.len()
+    while pos < n {
+        let crlf: Option<u64> = Option.None
+        let j: u64 = pos
+        while j + 1u64 < n {
+            if raw[j] == '\r' && raw[j + 1] == '\n' {
+                crlf = .Some(j)
+                break
+            }
+            j += 1
+        }
+        let .Some(line_end) = crlf else { break }
+        let .Some(chunk_len) = parse_hex_u64(raw[pos..line_end]) else { break }
+        pos = line_end + 2u64
+        if chunk_len == 0u64 { break }
+        if pos + chunk_len > n {
+            out.push_bytes(raw[pos..n])
+            break
+        }
+        out.push_bytes(raw[pos..(pos + chunk_len)])
+        pos = pos + chunk_len
+        if pos + 2u64 <= n && raw[pos] == '\r' && raw[pos + 1] == '\n' {
+            pos += 2u64
+        }
+    }
+}
+
+pub fn loopback_http_request(
+    req: HttpRequestSpec,
+) -> LoopbackResponse needs { std.sys.Net } fails { LoopbackError } {
+    let (port, base_path) = parse_strict_loopback_url(req.base_url)?
+    let full_path: str = join_url_path(base_path, req.path_and_query)
+    let wire: std.bytes.Bytes = build_http_wire(req, port, full_path, false)
+
+    let addr: std.sys.SocketAddr = std.sys.SocketAddr.V4 {
+        ip: std.sys.Ipv4Addr.LOCALHOST,
+        port,
+    }
+    let fd: std.os.Fd = try { std.sys.Net.connect(addr, Option.None)? } catch {
+        std.sys.IoError { .. } => fail LoopbackError.Io { msg: "connect failed: 127.0.0.1:${port}" }
+    }
+    defer {
+        match (try std.sys.Net.close(move fd)) {
+            .Ok(_) | .Err(_) => {}
+        }
+    }
+
+    let send_ok: Result<(), std.sys.IoError> = try { std.sys.Net.send(fd, wire.view_of())? }
+    if send_ok.is_err() {
+        fail LoopbackError.Io { msg: "send failed: ${full_path}" }
+    }
+
+    let rx: std.bytes.Bytes = std.bytes.Bytes.with_capacity(8192)
+    while true {
+        let got_res: Result<u64, std.sys.IoError> = try { std.sys.Net.recv_upto(fd, mut rx, 16_384u64)? }
+        match move got_res {
+            .Ok(n_read) => {
+                if n_read == 0u64 { break }
+            }
+            .Err(_) => {
+                fail LoopbackError.Io { msg: "recv failed: ${full_path}" }
+            }
+        }
+    }
+
+    let view_rx: [u8] = rx.view_of()
+    let .Some(body_off) = find_header_end(view_rx) else {
+        fail LoopbackError.MalformedHttp { msg: "incomplete HTTP response headers" }
+    }
+    let (status, is_chunked) = parse_status_and_chunked(view_rx[0..body_off])?
+    let raw_body: [u8] = view_rx[body_off..view_rx.len()]
+    let body_text: str = if is_chunked {
+        let unchunked: std.bytes.Bytes = std.bytes.Bytes.with_capacity(raw_body.len())
+        decode_chunked_body(raw_body, mut unchunked)
+        std.text.from_utf8_lossy(unchunked.view_of())
+    } else {
+        std.text.from_utf8_lossy(raw_body)
+    }
+    LoopbackResponse { status, body: body_text }
+}
+
+/// Streams SSE events (`event:` + `data:` blocks) incrementally over `127.0.0.1:<port>`,
+/// handling both unchunked and `Transfer-Encoding: chunked` HTTP/1.1 streams.
+/// `on_event(event_name, data_bytes)` returns `true` to keep streaming or `false` to close early.
+pub fn loopback_sse_stream(
+    req: HttpRequestSpec,
+    on_event: |str, [u8]| -> bool,
+) needs { std.sys.Net } fails { LoopbackError } {
+    let (port, base_path) = parse_strict_loopback_url(req.base_url)?
+    let full_path: str = join_url_path(base_path, req.path_and_query)
+    let wire: std.bytes.Bytes = build_http_wire(req, port, full_path, true)
+
+    let addr: std.sys.SocketAddr = std.sys.SocketAddr.V4 {
+        ip: std.sys.Ipv4Addr.LOCALHOST,
+        port,
+    }
+    let fd: std.os.Fd = try { std.sys.Net.connect(addr, Option.None)? } catch {
+        std.sys.IoError { .. } => fail LoopbackError.Io { msg: "SSE connect failed: 127.0.0.1:${port}" }
+    }
+    defer {
+        match (try std.sys.Net.close(move fd)) {
+            .Ok(_) | .Err(_) => {}
+        }
+    }
+
+    let send_ok: Result<(), std.sys.IoError> = try { std.sys.Net.send(fd, wire.view_of())? }
+    if send_ok.is_err() {
+        fail LoopbackError.Io { msg: "SSE send failed: ${full_path}" }
+    }
+
+    let raw_rx: std.bytes.Bytes = std.bytes.Bytes.with_capacity(8192)
+    let header_parsed: bool = false
+    let is_chunked: bool = false
+    let sse_buf: std.bytes.Bytes = std.bytes.Bytes.with_capacity(8192)
+    let chunk_cursor: u64 = 0
+
+    let cur_event: str = "message"
+    let cur_data: std.bytes.Bytes = std.bytes.Bytes.with_capacity(1024)
+    let stop_requested: bool = false
+    let eof_reached: bool = false
+
+    while !stop_requested && !eof_reached {
+        let got_res: Result<u64, std.sys.IoError> = try { std.sys.Net.recv_upto(fd, mut raw_rx, 8_192u64)? }
+        let n_read: u64 = match move got_res {
+            .Ok(n) => n
+            .Err(_) => 0u64
+        }
+        if n_read == 0u64 && header_parsed {
+            eof_reached = true
+        }
+        if !header_parsed {
+            let rx_v: [u8] = raw_rx.view_of()
+            match find_header_end(rx_v) {
+                .Some(body_off) => {
+                    let (st, ch) = parse_status_and_chunked(rx_v[0..body_off])?
+                    if st >= 400u16 {
+                        let err_b: str = std.text.from_utf8_lossy(rx_v[body_off..rx_v.len()])
+                        fail LoopbackError.HttpStatus { status: st, body: err_b }
+                    }
+                    header_parsed = true
+                    is_chunked = ch
+                    chunk_cursor = body_off
+                }
+                .None => {
+                    if n_read == 0u64 { break }
+                    continue
+                }
+            }
+        }
+
+        // Move newly decoded payload bytes from `raw_rx[chunk_cursor..]` into `sse_buf`.
+        let rx_all: [u8] = raw_rx.view_of()
+        if !is_chunked {
+            if chunk_cursor < rx_all.len() {
+                sse_buf.push_bytes(rx_all[chunk_cursor..rx_all.len()])
+                raw_rx.clear()
+                chunk_cursor = 0u64
+            }
+        } else {
+            while chunk_cursor < rx_all.len() {
+                let crlf_opt: Option<u64> = Option.None
+                let j: u64 = chunk_cursor
+                while j + 1u64 < rx_all.len() {
+                    if rx_all[j] == '\r' && rx_all[j + 1] == '\n' {
+                        crlf_opt = .Some(j)
+                        break
+                    }
+                    j += 1
+                }
+                let .Some(le) = crlf_opt else { break }
+                let .Some(clen) = parse_hex_u64(rx_all[chunk_cursor..le]) else {
+                    eof_reached = true
+                    break
+                }
+                if clen == 0u64 {
+                    eof_reached = true
+                    break
+                }
+                if le + 2u64 + clen + 2u64 > rx_all.len() {
+                    // Wait for rest of HTTP chunk.
+                    break
+                }
+                sse_buf.push_bytes(rx_all[(le + 2u64)..(le + 2u64 + clen)])
+                chunk_cursor = le + 2u64 + clen + 2u64
+            }
+            if chunk_cursor > 0u64 && chunk_cursor == raw_rx.len() {
+                raw_rx.clear()
+                chunk_cursor = 0u64
+            }
+        }
+
+        // Drain complete lines from `sse_buf` even if `eof_reached` became true on `0\r\n\r\n`!
+        let consumed: u64 = 0
+        let sb: [u8] = sse_buf.view_of()
+        let p: u64 = 0
+        while p < sb.len() && !stop_requested {
+            if sb[p] == '\n' {
+                let line_end: u64 = if p > consumed && sb[p - 1] == '\r' { p - 1 } else { p }
+                let line: [u8] = sb[consumed..line_end]
+                consumed = p + 1u64
+
+                if line.is_empty() {
+                    // Blank line dispatches accumulated SSE event!
+                    if !cur_data.is_empty() {
+                        let data_slice: [u8] = cur_data.view_of()
+                        if std.bytes.eq(data_slice, b"[DONE]") {
+                            cur_data.clear()
+                            stop_requested = true
+                            break
+                        }
+                        let cont: bool = on_event(cur_event, data_slice)
+                        cur_data.clear()
+                        cur_event = "message"
+                        if !cont {
+                            stop_requested = true
+                            break
+                        }
+                    }
+                } else if line[0] == ':' {
+                    // SSE heartbeat comment (`: heartbeat`), ignore.
+                } else if line.len() >= 6u64 && std.bytes.eq(line[0..6], b"event:") {
+                    let v_start: u64 = if line.len() > 6u64 && line[6] == ' ' { 7u64 } else { 6u64 }
+                    cur_event = std.text.from_utf8_lossy(line[v_start..line.len()])
+                } else if line.len() >= 5u64 && std.bytes.eq(line[0..5], b"data:") {
+                    let v_start: u64 = if line.len() > 5u64 && line[5] == ' ' { 6u64 } else { 5u64 }
+                    if !cur_data.is_empty() { cur_data.push_byte('\n') }
+                    cur_data.push_bytes(line[v_start..line.len()])
+                }
+            }
+            p += 1
+        }
+        if consumed > 0u64 {
+            if consumed >= sse_buf.len() {
+                sse_buf.clear()
+            } else {
+                let rem: Vec<u8> = Vec.with_capacity<u8>(sse_buf.len() - consumed)
+                let sv: [u8] = sse_buf.view_of()
+                for ri in consumed..sv.len() { rem.push(sv[ri]) }
+                sse_buf.clear()
+                sse_buf.push_bytes(rem.view_of())
+            }
+        }
+    }
+}

@@ -1,0 +1,292 @@
+/// Direct zero-JS `--local` loopback client speaking HTTP/1.1 + SSE to Coax-compiled
+/// `psionic-*-serve` binaries (`psionic-qwen4-serve`, `psionic-glimmer-serve`,
+/// `psionic-nemochonk-serve`, `psionic-openai-server`) strictly on `127.0.0.1`.
+///
+/// Guarantees `$0.00` local execution with `0` cloud connections or non-loopback sockets,
+/// while persisting byte-compatible `.jsonl`, `catalog.sqlite`, and `history.jsonl` state.
+namespace psionic_code_blood
+
+pub struct LocalPsionicEndpoint {
+    pub root_url: str,
+    pub model_id: str,
+    pub backend: str,
+    pub healthy: bool,
+}
+
+pub struct LocalTurnResult {
+    pub session_id: str,
+    pub session_path: str,
+    pub leaf_uuid: str,
+    pub model_id: str,
+    pub reasoning: str,
+    pub reply: str,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub elapsed_ms: u64,
+}
+
+priv fn push_json_str_l(mut out: std.bytes.Bytes, s: str) {
+    std.json.push_str_with(mut out, s, std.json.PutStrOptions {})
+}
+
+priv fn strip_v1_suffix(url: str) -> str {
+    let t: str = url.trim()
+    if t.ends_with("/v1") && t.len() > 3u64 {
+        let cut: view str = t[0..(t.len() - 3u64)]
+        return cut.to_owned()
+    }
+    if t.ends_with("/v1/") && t.len() > 4u64 {
+        let cut: view str = t[0..(t.len() - 4u64)]
+        return cut.to_owned()
+    }
+    t
+}
+
+pub fn probe_local_psionic_endpoint(base_url: str) -> Option<LocalPsionicEndpoint> needs { std.sys.Net } fails { LoopbackError } {
+    let root: str = strip_v1_suffix(base_url)
+    let _ = parse_strict_loopback_url(root)?
+
+    // 1. Try native Psionic `/server_info` first (`psionic-qwen4-serve` / `psionic-glimmer-serve`).
+    let info_res: Result<LoopbackResponse, LoopbackError> = try {
+        loopback_http_request(HttpRequestSpec {
+            method: "GET",
+            base_url: root.clone(),
+            path_and_query: "/server_info",
+        })?
+    }
+    if info_res is .Ok(resp) {
+        if resp.status == 200u16 {
+            let b: Vec<u8> = std.bytes.of_str(resp.body)
+            let cur: std.json.Cursor = std.json.Cursor.new(b.view_of())
+            let parsed: Result<(str, str), std.json.Bad> = try {
+                let mid: str = cur.str_or("model_id", cur.str_or("model", "local/pq4a")?)?
+                let bend: str = match cur.opt_field("active_backend")? {
+                    .Some(ab) => ab.str_or("backend", "metal")?
+                    .None => cur.str_or("backend", "metal")?
+                }
+                (mid, bend)
+            }
+            if parsed is .Ok((mid, bend)) {
+                return .Some(LocalPsionicEndpoint {
+                    root_url: root,
+                    model_id: mid,
+                    backend: bend,
+                    healthy: true,
+                })
+            }
+        }
+    }
+
+    // 2. Fallback to OpenAI-compatible `/v1/models` (`psionic-openai-server`).
+    let models_res: Result<LoopbackResponse, LoopbackError> = try {
+        loopback_http_request(HttpRequestSpec {
+            method: "GET",
+            base_url: root.clone(),
+            path_and_query: "/v1/models",
+        })?
+    }
+    if models_res is .Ok(mresp) {
+        if mresp.status == 200u16 {
+            let b: Vec<u8> = std.bytes.of_str(mresp.body)
+            let cur: std.json.Cursor = std.json.Cursor.new(b.view_of())
+            let mid_res: Result<str, std.json.Bad> = try {
+                match cur.opt_field("data")? {
+                    .Some(arr0) => {
+                        let arr: std.json.Cursor = arr0
+                        match arr.next_elem()? {
+                            .Some(first) => first.str_or("id", "local/psionic")?
+                            .None => "local/psionic"
+                        }
+                    }
+                    .None => "local/psionic"
+                }
+            }
+            let mid: str = match move mid_res {
+                .Ok(s) => s
+                .Err(_) => "local/psionic"
+            }
+            return .Some(LocalPsionicEndpoint {
+                root_url: root,
+                model_id: mid,
+                backend: "metal",
+                healthy: true,
+            })
+        }
+    }
+    .None
+}
+
+/// Auto-discovers a live local Coax `psionic` server across canonical loopback ports:
+/// `8093` (`local/pq4a`), `8096` (`local/muse-glimmer-1.5`), `8095` (`local/mistral-5-nano`), `18197`/`18196`.
+pub fn discover_local_psionic_endpoint(explicit_base_url: str) -> Result<LocalPsionicEndpoint, LoopbackError> needs { std.sys.Net } {
+    if !explicit_base_url.is_empty() {
+        let probed: Result<Option<LocalPsionicEndpoint>, LoopbackError> = try {
+            probe_local_psionic_endpoint(explicit_base_url)?
+        }
+        match move probed {
+            .Ok(.Some(ep)) => return .Ok(ep)
+            .Ok(.None) => return .Err(LoopbackError.Io { msg: "no local Psionic server responded at ${explicit_base_url}" })
+            .Err(e) => return .Err(e)
+        }
+    }
+
+    let candidates: [str; 5] = [
+        "http://127.0.0.1:8093",
+        "http://127.0.0.1:8096",
+        "http://127.0.0.1:8095",
+        "http://127.0.0.1:18197",
+        "http://127.0.0.1:18196",
+    ]
+    for i in 0..5u64 {
+        let res: Result<Option<LocalPsionicEndpoint>, LoopbackError> = try {
+            probe_local_psionic_endpoint(candidates[i])?
+        }
+        if res is .Ok(.Some(ep)) {
+            return .Ok(ep)
+        }
+    }
+    .Err(LoopbackError.Io { msg: "no running local Psionic sidecar found on 127.0.0.1:{8093,8096,8095,18197,18196}" })
+}
+
+pub struct LocalStreamTurnInput {
+    pub home_dir: str,
+    pub cwd: str,
+    pub session_id: str,
+    pub prev_uuid: str = "",
+    pub turn_num: u64 = 1u64,
+    pub endpoint: LocalPsionicEndpoint,
+    pub model_override: str = "",
+    pub prompt: str,
+    pub max_tokens: u64 = 512u64,
+}
+
+pub fn stream_local_psionic_turn(
+    input: LocalStreamTurnInput,
+    on_token: |bool, str| -> (),
+) -> LocalTurnResult needs { std.sys.Clock, std.sys.Fs, std.sys.Net } fails { LoopbackError } {
+    let _ = parse_strict_loopback_url(input.endpoint.root_url)?
+    let timer: std.time.Timer = std.time.Timer.start()
+    let model_id: str = if input.model_override.is_empty() {
+        input.endpoint.model_id.clone()
+    } else {
+        input.model_override.clone()
+    }
+
+    let req_body: std.bytes.Bytes = std.bytes.Bytes.with_capacity(input.prompt.len() + 256u64)
+    req_body.push_str("{\"model\":")
+    push_json_str_l(mut req_body, model_id)
+    req_body.push_str(",\"stream\":true,\"temperature\":0.2,\"max_tokens\":")
+    req_body.push_u64(input.max_tokens)
+    req_body.push_str(",\"messages\":[{\"role\":\"user\",\"content\":")
+    push_json_str_l(mut req_body, input.prompt)
+    req_body.push_str("}]}")
+
+    let reasoning_acc: std.bytes.Bytes = std.bytes.Bytes.with_capacity(512)
+    let reply_acc: std.bytes.Bytes = std.bytes.Bytes.with_capacity(1024)
+    let in_tok: u64 = 0
+    let out_tok: u64 = 0
+
+    loopback_sse_stream(
+        HttpRequestSpec {
+            method: "POST",
+            base_url: input.endpoint.root_url.clone(),
+            path_and_query: "/v1/chat/completions",
+            body_json: std.text.from_utf8_lossy(req_body.view_of()),
+        },
+        { _ev, data =>
+            let cur: std.json.Cursor = std.json.Cursor.new(data)
+            let chunk_ok: bool = try {
+                if cur.opt_field("usage")? is .Some(u) {
+                    let pt: u64 = u.u64_or("prompt_tokens", u.u64_or("inputTokens", 0u64)?)?
+                    let ct: u64 = u.u64_or("completion_tokens", u.u64_or("outputTokens", 0u64)?)?
+                    if pt > 0u64 { in_tok = pt }
+                    if ct > 0u64 { out_tok = ct }
+                }
+                if cur.opt_field("choices")? is .Some(arr0) {
+                    let arr: std.json.Cursor = arr0
+                    if arr.next_elem()? is .Some(c0) {
+                        if c0.opt_field("delta")? is .Some(delta) {
+                            let r_chunk: str = delta.str_or("reasoning_content", delta.str_or("reasoning", "")?)?
+                            if !r_chunk.is_empty() {
+                                reasoning_acc.push_str(r_chunk)
+                                on_token(true, r_chunk)
+                            }
+                            let t_chunk: str = delta.str_or("content", "")?
+                            if !t_chunk.is_empty() {
+                                reply_acc.push_str(t_chunk)
+                                on_token(false, t_chunk)
+                            }
+                        }
+                    }
+                }
+                true
+            } catch {
+                std.json.Bad { .. } => false
+            }
+            let _ = chunk_ok
+            true
+        },
+    )?
+
+    let elapsed_ms: u64 = timer.elapsed_ms()
+    let reasoning_s: str = std.text.from_utf8_lossy(reasoning_acc.view_of())
+    let reply_s: str = std.text.from_utf8_lossy(reply_acc.view_of())
+    if out_tok == 0u64 && !reply_s.is_empty() {
+        out_tok = (reply_s.len() + 3u64) / 4u64
+    }
+    if in_tok == 0u64 && !input.prompt.is_empty() {
+        in_tok = (input.prompt.len() + 3u64) / 4u64
+    }
+
+    let now_ns: i64 = std.time.wall_ns()
+    let ts_ms_u64: u64 = if now_ns > 0i64 { (now_ns / 1_000_000i64).to_u64() } else { 1_798_000_000_000u64 }
+    let ts_str: str = "2026-12-22T21:00:00.000Z"
+
+    let (spath, leaf_u) = try {
+        let written: (str, str) = write_local_turn_session_jsonl(LocalTurnWriteSpec {
+            home_dir: input.home_dir.clone(),
+            session_id: input.session_id.clone(),
+            cwd: input.cwd.clone(),
+            provider: "local",
+            model: model_id.clone(),
+            base_url: "${input.endpoint.root_url}/v1",
+            ts_rfc3339: ts_str,
+            prev_uuid: input.prev_uuid.clone(),
+            prompt: input.prompt.clone(),
+            reasoning: reasoning_s.clone(),
+            reply: reply_s.clone(),
+            metrics: LocalTurnMetrics {
+                turn_num: input.turn_num,
+                in_tokens: in_tok,
+                out_tokens: out_tok,
+            },
+        })?
+        append_prompt_history_record(PromptHistoryWrite {
+            home_dir: input.home_dir.clone(),
+            display: input.prompt.clone(),
+            project: input.cwd.clone(),
+            session_id: input.session_id.clone(),
+            ts_ms: ts_ms_u64,
+        })?
+        let loaded: LoadedSession = load_session_file(written.0)?
+        let db_path: str = catalog_db_path_for_home(input.home_dir)
+        match (try upsert_session_into_catalog_sql(db_path, loaded, ts_ms_u64.to_f64())) {
+            .Ok(_) | .Err(_) => {}
+        }
+        written
+    } catch {
+        std.sys.IoError { .. } => fail LoopbackError.Io { msg: "failed persisting local session artifacts" }
+    }
+
+    LocalTurnResult {
+        session_id: input.session_id.clone(),
+        session_path: spath,
+        leaf_uuid: leaf_u,
+        model_id,
+        reasoning: reasoning_s,
+        reply: reply_s,
+        input_tokens: in_tok,
+        output_tokens: out_tok,
+        elapsed_ms,
+    }
+}

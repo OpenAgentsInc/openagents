@@ -1,10 +1,12 @@
 Package {
     name: "psionic_code_blood"
-    version: "0.1.0"
+    version: "0.2.0"
     entry: "psionic_code_blood.main"
+    ffi: Ffi {}
     deps: [
         Dep { name: "tui", source: .Blood, caps: [.Env], allow_ffi: true }
         Dep { name: "terminal", source: .Blood, caps: [.Env], allow_ffi: true }
+        Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] }
         Dep { name: "fuzzy", source: .Blood }
         Dep { name: "ui.tokens", source: .Blood }
     ]

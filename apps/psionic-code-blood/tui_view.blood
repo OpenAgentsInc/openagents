@@ -1,7 +1,14 @@
-/// Darklit v2 (`#000000` ground) retained-frame `pkg/tui` session renderer over Fenwick `tui.VList`.
-/// Enforces zero ALL-CAPS chrome headers/badges, zero `■` bullets, USD `$` display, and
-/// zero-allocation `v.text_untrusted` terminal escape neutralization.
+/// Darklit v2 (`#000000` ground) retained-frame `pkg/tui` session & interactive TUI renderer
+/// over Fenwick `tui.VList`.
+/// Enforces zero ALL-CAPS chrome headers/badges, zero `■` bullets, USD `$` display,
+/// zero-allocation `v.text_untrusted` terminal escape neutralization, and warm-frame zero heap allocs.
 namespace psionic_code_blood
+
+@derive(Copy)
+pub struct RenderOptions {
+    pub plain_text: bool = false,
+    pub run_audits: bool = false,
+}
 
 pub struct RenderedFrame {
     pub ansi_bytes: u64,
@@ -13,7 +20,7 @@ pub struct RenderedFrame {
     pub output: str,
 }
 
-priv fn estimate_entry_rows(e: view TranscriptEntry, inner_cols: u16) -> i64 {
+pub fn estimate_transcript_entry_rows(e: view TranscriptEntry, inner_cols: u16) -> i64 {
     let cols_u64: u64 = if inner_cols > 8u16 { (inner_cols - 4u16).to_u64() } else { 8u64 }
     let body_lines: u64 = if e.body.is_empty() {
         1u64
@@ -21,7 +28,6 @@ priv fn estimate_entry_rows(e: view TranscriptEntry, inner_cols: u16) -> i64 {
         (e.body.len() + cols_u64 - 1u64) / cols_u64
     }
     let clamped: u64 = if body_lines > 6u64 { 6u64 } else if body_lines == 0u64 { 1u64 } else { body_lines }
-    // 1 header row + body rows + 1 spacing row
     (clamped + 2u64).to_i64()
 }
 
@@ -29,15 +35,26 @@ pub fn build_session_vlist(session: LoadedSession, cols: u16, viewport_h: i64) -
     let cap: u64 = if session.entries.len() > 16u64 { session.entries.len() } else { 16u64 }
     let vlist: tui.VList = tui.VList.new(cap)
     for i in 0..session.entries.len() {
-        let h: i64 = estimate_entry_rows(session.entries[i], cols)
+        let h: i64 = estimate_transcript_entry_rows(session.entries[i], cols)
         let _ = vlist.push(h)
     }
     vlist.set_follow_tail(true, viewport_h)
     vlist
 }
 
-pub fn draw_session_screen(
-    mut v: tui.View<u32>,
+priv fn format_usd_cost(provider: str, input_tokens: u64, output_tokens: u64) -> str {
+    if provider == "local" {
+        return "$0.00 local"
+    }
+    let est_cents: u64 = (input_tokens + output_tokens * 4u64) / 25_000u64
+    let dollars: u64 = est_cents / 100u64
+    let rem_c: u64 = est_cents % 100u64
+    let pad: str = if rem_c < 10u64 { "0" } else { "" }
+    "$$${dollars}.${pad}${rem_c}"
+}
+
+pub fn draw_session_screen<Msg>(
+    mut v: tui.View<Msg>,
     session: LoadedSession,
     vr: tui.VisibleRange,
     following_tail: bool,
@@ -52,21 +69,12 @@ pub fn draw_session_screen(
     let ink_amber: tui.Color = tui.Color.rgb(245, 166, 35)
     let ink_red: tui.Color = tui.Color.rgb(248, 113, 113)
 
-    let cost_label: str = if session.summary.provider == "local" {
-        "$0.00 local"
-    } else {
-        let est_cents: u64 = (session.summary.input_tokens + session.summary.output_tokens * 4u64) / 25_000u64
-        let dollars: u64 = est_cents / 100u64
-        let rem_c: u64 = est_cents % 100u64
-        let pad: str = if rem_c < 10u64 { "0" } else { "" }
-        "$$${dollars}.${pad}${rem_c}"
-    }
+    let cost_label: str = format_usd_cost(session.summary.provider, session.summary.input_tokens, session.summary.output_tokens)
     let header_right: str = "${session.summary.model} · ${session.summary.turns} turns · ${cost_label}"
     let scroll_state: str = if following_tail { "Live tail" } else { "Paused" }
     let footer_right: str = "+${session.summary.added_lines} -${session.summary.removed_lines} · ${scroll_state}"
 
     v.col_keyed("root", width: .Fill, height: .Fill, background: ground) { v =>
-        // Header bar (Darklit v2: sentence/title case only, zero ALL-CAPS badges, zero `■` glyphs)
         v.row_keyed("header", width: .Fill, height: .fixed(1), background: surface, padding: .x(1), gap: 1) { v =>
             v.text("○ Psionic Code", foreground: ink_accent, bold: true)
             v.text_untrusted(session.summary.session_id, foreground: ink_muted)
@@ -74,7 +82,6 @@ pub fn draw_session_screen(
             v.text_untrusted(header_right, foreground: ink_muted)
         }
 
-        // Fenwick-virtualized transcript viewport (`vr.first..vr.end`)
         v.scroll("transcript", width: .Fill, height: .Fill, background: ground, padding: .x(1), focusable: true) { v =>
             if session.entries.is_empty() {
                 v.text("No turns recorded yet. Type a prompt below to begin.", foreground: ink_muted)
@@ -112,7 +119,6 @@ pub fn draw_session_screen(
             }
         }
 
-        // Composer frame
         v.row_keyed(
             "composer",
             width: .Fill,
@@ -128,7 +134,6 @@ pub fn draw_session_screen(
             v.text("/ commands · @ files", foreground: ink_muted)
         }
 
-        // Bottom status bar
         v.row_keyed("status", width: .Fill, height: .fixed(1), background: ground, padding: .x(1), gap: 1) { v =>
             v.text("● Ready", foreground: ink_green)
             v.text_untrusted(if session.summary.cwd.is_empty() { "." } else { session.summary.cwd }, foreground: ink_muted)
@@ -138,10 +143,168 @@ pub fn draw_session_screen(
     }
 }
 
-@derive(Copy)
-pub struct RenderOptions {
-    pub plain_text: bool = false,
-    pub run_audits: bool = false,
+/// Interactive Darklit v2 frame builder supporting live streaming chunks, interactive
+/// `[y] Allow / [a] Allow session / [n] Deny` approval banners, `/` & `@file` autocomplete,
+/// and `ui.doc`-backed `tui.text_input`.
+pub fn draw_interactive_screen(mut s: TuiAppState, mut v: tui.View<UiMsg>) {
+    let ground: tui.Color = tui.Color.rgb(0, 0, 0)
+    let surface: tui.Color = tui.Color.rgb(12, 13, 16)
+    let card_bg: tui.Color = tui.Color.rgb(18, 20, 26)
+    let border: tui.Color = tui.Color.rgb(34, 37, 44)
+    let ink_primary: tui.Color = tui.Color.rgb(242, 244, 248)
+    let ink_muted: tui.Color = tui.Color.rgb(138, 143, 152)
+    let ink_accent: tui.Color = tui.Color.rgb(94, 158, 255)
+    let ink_green: tui.Color = tui.Color.rgb(52, 211, 153)
+    let ink_amber: tui.Color = tui.Color.rgb(245, 166, 35)
+    let ink_red: tui.Color = tui.Color.rgb(248, 113, 113)
+
+    let vh: i64 = if s.rows > 6u16 { (s.rows - 6u16).to_i64() } else { 6i64 }
+    let vr: tui.VisibleRange = s.vlist.visible_range(vh, 2u64)
+    let following: bool = s.vlist.is_following_tail()
+    let cost_label: str = format_usd_cost(
+        s.session.summary.provider,
+        s.session.summary.input_tokens,
+        s.session.summary.output_tokens,
+    )
+    let header_right: str = "${s.session.summary.model} · ${s.session.summary.turns} turns · ${cost_label}"
+    let tail_label: str = if following { "Live tail" } else { "Paused" }
+
+    v.col_keyed("root", width: .Fill, height: .Fill, background: ground) { v =>
+        v.row_keyed("header", width: .Fill, height: .fixed(1), background: surface, padding: .x(1), gap: 1) { v =>
+            v.text("○ Psionic Code", foreground: ink_accent, bold: true)
+            v.text_untrusted(s.session.summary.session_id, foreground: ink_muted)
+            v.spacer(.Fill, .fixed(1))
+            v.text_untrusted(header_right, foreground: ink_muted)
+        }
+
+        v.scroll("transcript", width: .Fill, height: .Fill, background: ground, padding: .x(1), focusable: true) { v =>
+            let idx: u64 = vr.first
+            while idx < vr.end && idx < s.session.entries.len() {
+                let e: view TranscriptEntry = s.session.entries[idx]
+                if !(e.kind is .AssistantThinking && !s.show_thinking) {
+                    let glyph_fg: tui.Color = match e.kind {
+                        .UserPrompt => ink_accent
+                        .AssistantThinking => ink_muted
+                        .ToolCall => if e.ok { ink_green } else { ink_red }
+                        .AssistantTurn => ink_primary
+                        .Compaction => ink_amber
+                        .TurnError => ink_red
+                    }
+                    let glyph: str = match e.kind {
+                        .UserPrompt => "● "
+                        .AssistantThinking => "◌ "
+                        .ToolCall => if e.ok { "○ " } else { "✕ " }
+                        .AssistantTurn => "◆ "
+                        .Compaction => "◇ "
+                        .TurnError => "! "
+                    }
+                    v.indexed(idx) { v =>
+                        v.col(width: .Fill, gap: 0) { v =>
+                            v.row(width: .Fill, height: .fixed(1), gap: 1) { v =>
+                                v.text_with_suffix(glyph, e.title, foreground: glyph_fg, bold: true)
+                                v.text_untrusted(e.meta, foreground: ink_muted)
+                            }
+                            v.text_untrusted(e.body, width: .Fill, foreground: if e.kind is .AssistantThinking { ink_muted } else { ink_primary })
+                        }
+                    }
+                }
+                idx += 1
+            }
+
+            if s.show_thinking && !s.live_reasoning.is_empty() {
+                v.col_keyed("live_thinking", width: .Fill) { v =>
+                    v.text("◌ Thinking...", foreground: ink_muted, bold: true)
+                    v.text_untrusted(s.live_reasoning, width: .Fill, foreground: ink_muted)
+                }
+            }
+            if !s.live_reply.is_empty() {
+                v.col_keyed("live_reply", width: .Fill) { v =>
+                    v.text("◆ Streaming", foreground: ink_accent, bold: true)
+                    v.text_untrusted(s.live_reply, width: .Fill, foreground: ink_primary)
+                }
+            }
+        }
+
+        if s.pending_approval is .Some(ap) {
+            v.col_keyed(
+                "approval_banner",
+                width: .Fill,
+                background: card_bg,
+                border: .Rounded,
+                border_color: ink_amber,
+                padding: .x(1),
+                gap: 0,
+            ) { v =>
+                v.row(width: .Fill, height: .fixed(1), gap: 1) { v =>
+                    v.text("○ Tool approval", foreground: ink_amber, bold: true)
+                    v.text_untrusted(ap.tool_name, foreground: ink_primary, bold: true)
+                    v.text_untrusted(ap.summary, foreground: ink_muted)
+                }
+                v.row(width: .Fill, height: .fixed(1), gap: 2) { v =>
+                    v.button("btn_allow", "[y] Allow", UiMsg.ApproveAllow, foreground: ink_green)
+                    v.button("btn_session", "[a] Allow session", UiMsg.ApproveSession, foreground: ink_accent)
+                    v.button("btn_deny", "[n] Deny", UiMsg.ApproveDeny, foreground: ink_red)
+                }
+            }
+        }
+
+        if s.autocomplete_open && !s.autocomplete_items.is_empty() {
+            v.col_keyed(
+                "autocomplete_box",
+                width: .Fill,
+                background: card_bg,
+                border: .Single,
+                border_color: border,
+                padding: .x(1),
+            ) { v =>
+                for ai in 0..s.autocomplete_items.len() {
+                    let prefix_glyph: str = if ai == s.autocomplete_selected { "› " } else { "  " }
+                    let fg: tui.Color = if ai == s.autocomplete_selected { ink_accent } else { ink_muted }
+                    v.indexed(ai) { v =>
+                        v.text_with_suffix(prefix_glyph, s.autocomplete_items[ai], foreground: fg)
+                    }
+                }
+            }
+        }
+
+        v.row_keyed(
+            "composer_box",
+            width: .Fill,
+            height: .fixed(3),
+            background: surface,
+            border: .Rounded,
+            border_color: if s.phase is .Streaming || s.phase is .SteerQueued { ink_accent } else { border },
+            padding: .x(1),
+            gap: 1,
+        ) { v =>
+            tui.text_input(
+                mut v,
+                "composer_input",
+                mut s.input,
+                "Ask anything... (Enter to send/steer · / commands · @ files)",
+                tui.TextInputOptions {
+                    width: .Fill,
+                    foreground: ink_primary,
+                    background: surface,
+                    placeholder_color: ink_muted,
+                },
+            )
+        }
+
+        let phase_fg: tui.Color = match s.phase {
+            .Idle => ink_green
+            .Streaming => ink_accent
+            .ApprovalPending => ink_amber
+            .SteerQueued => ink_accent
+            .Reconnecting => ink_red
+        }
+        v.row_keyed("status", width: .Fill, height: .fixed(1), background: ground, padding: .x(1), gap: 1) { v =>
+            v.text_with_suffix("● ", s.status_note, foreground: phase_fg)
+            v.text_untrusted(if s.session.summary.cwd.is_empty() { "." } else { s.session.summary.cwd }, foreground: ink_muted)
+            v.spacer(.Fill, .fixed(1))
+            v.text(tail_label, foreground: ink_muted)
+        }
+    }
 }
 
 pub fn render_session_frame(
@@ -182,4 +345,50 @@ pub fn render_session_frame(
         audit_issues: a_issues,
         output: move out_str,
     }
+}
+
+/// Static Darklit v2 chrome painter used to verify warm-frame `@budget(max_heap_allocs: 0)`
+/// (`std.perf.heap_allocs()` delta == 0 after two warmup frames).
+priv fn draw_warm_static_darklit(mut v: tui.View<u32>, entry_title: str, entry_body: str) {
+    let ground: tui.Color = tui.Color.rgb(0, 0, 0)
+    let surface: tui.Color = tui.Color.rgb(12, 13, 16)
+    let ink_primary: tui.Color = tui.Color.rgb(242, 244, 248)
+    let ink_muted: tui.Color = tui.Color.rgb(138, 143, 152)
+    let ink_accent: tui.Color = tui.Color.rgb(94, 158, 255)
+    let ink_green: tui.Color = tui.Color.rgb(52, 211, 153)
+
+    v.col_keyed("root", width: .Fill, height: .Fill, background: ground) { v =>
+        v.row_keyed("hdr", width: .Fill, height: .fixed(1), background: surface, padding: .x(1), gap: 1) { v =>
+            v.text("○ Psionic Code", foreground: ink_accent, bold: true)
+            v.spacer(.Fill, .fixed(1))
+            v.text("local/pq4a · $0.00 local", foreground: ink_muted)
+        }
+        v.scroll("sc", width: .Fill, height: .Fill, background: ground, padding: .x(1), focusable: true) { v =>
+            v.text_with_suffix("◆ ", entry_title, foreground: ink_primary, bold: true)
+            v.text_untrusted(entry_body, width: .Fill, foreground: ink_primary)
+        }
+        v.row_keyed("ftr", width: .Fill, height: .fixed(1), background: ground, padding: .x(1), gap: 1) { v =>
+            v.text("● Ready", foreground: ink_green)
+        }
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn run_one_warm_draw(mut app: tui.TestApp<u32>, title: str, body: str) -> u64 {
+    app.rt.mark_dirty()
+    app.draw() { v => draw_warm_static_darklit(mut v, title, body) }
+}
+
+pub fn measure_warm_frame_alloc_delta() -> u64 {
+    let app: tui.TestApp<u32> = tui.TestApp.new<u32>(100u16, 28u16)
+    let title: str = "Assistant"
+    let body: str = "Warm frame allocation check on Darklit v2 slab rasterizer."
+    // Warm up slab, layout, and paint scratch buffers twice.
+    let _ = app.draw() { v => draw_warm_static_darklit(mut v, title, body) }
+    app.rt.mark_dirty()
+    let _ = app.draw() { v => draw_warm_static_darklit(mut v, title, body) }
+
+    let before: u64 = std.perf.heap_allocs()
+    let _ = run_one_warm_draw(mut app, title, body)
+    std.perf.heap_allocs() - before
 }

@@ -1,0 +1,528 @@
+/// Pure-Blood `pkg/bsqlite` WAL catalog reader/writer (`catalog.sqlite`), lock-safe
+/// `history.jsonl` appender, and canonical `.jsonl` session turn writer for `psi-blood`.
+namespace psionic_code_blood
+
+pub struct CatalogSearchHit {
+    pub session_id: str,
+    pub cwd: str,
+    pub model: str,
+    pub turns: u64,
+    pub turn_number: u64,
+    pub entry_kind: str,
+    pub preview: str,
+}
+
+pub fn catalog_db_path_for_home(home_dir: str) -> str {
+    std.path.join(sessions_dir_for_home(home_dir), ".session-catalog.sqlite")
+}
+
+pub fn history_jsonl_path_for_home(home_dir: str) -> str {
+    let oa: str = std.path.join(home_dir, ".openagents")
+    let pc: str = std.path.join(oa, "psionic-code")
+    std.path.join(pc, "history.jsonl")
+}
+
+priv fn sql_val_str(r: bsqlite.RowSet, row: u64, col: u64) -> str {
+    match r.cell(row, col) {
+        .Some(v) => v.as_str() ?? ""
+        .None => ""
+    }
+}
+
+priv fn sql_val_u64(r: bsqlite.RowSet, row: u64, col: u64) -> u64 {
+    match r.cell(row, col) {
+        .Some(v) => {
+            let iv: i64 = v.as_i64() ?? 0i64
+            if iv > 0i64 { iv.to_u64() } else { 0u64 }
+        }
+        .None => 0u64
+    }
+}
+
+pub fn ensure_catalog_schema_sql(mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsqlite.Error } {
+    db.set_busy_timeout(std.time.millis(5_000i64))
+    let empty_p: [bsqlite.OwnedVal; 0] = []
+    let _ = db.exec_params("PRAGMA journal_mode = WAL", empty_p)?
+    let _ = db.exec_params("PRAGMA synchronous = NORMAL", empty_p)?
+    let _ = db.exec_params("PRAGMA foreign_keys = ON", empty_p)?
+    let _ = db.exec_params("CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY NOT NULL, name TEXT NOT NULL, applied_at_ms INTEGER NOT NULL)", empty_p)?
+    let _ = db.exec_params("INSERT OR IGNORE INTO schema_migrations(version, name, applied_at_ms) VALUES (1, 'initial_session_catalog', 1798000000000)", empty_p)?
+    let _ = db.exec_params("CREATE TABLE IF NOT EXISTS sessions (session_id TEXT PRIMARY KEY NOT NULL, file_path TEXT NOT NULL UNIQUE, file_name TEXT NOT NULL, cwd TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, started_at TEXT NOT NULL, updated_at TEXT NOT NULL, sort_ts_ms REAL NOT NULL, turns INTEGER NOT NULL DEFAULT 0, first_prompt TEXT NOT NULL DEFAULT '', session_name TEXT, tags_json TEXT NOT NULL DEFAULT '[]', total_tokens INTEGER NOT NULL DEFAULT 0, parent_session_id TEXT, is_subagent INTEGER NOT NULL DEFAULT 0, file_mtime_ms REAL NOT NULL DEFAULT 0, file_size_bytes INTEGER NOT NULL DEFAULT 0, fts_indexed INTEGER NOT NULL DEFAULT 0)", empty_p)?
+    let _ = db.exec_params("CREATE INDEX IF NOT EXISTS idx_sessions_sort ON sessions(is_subagent, sort_ts_ms DESC, file_name DESC)", empty_p)?
+    let _ = db.exec_params("CREATE INDEX IF NOT EXISTS idx_sessions_cwd_sort ON sessions(is_subagent, cwd, sort_ts_ms DESC, file_name DESC)", empty_p)?
+    let _ = db.exec_params("CREATE TABLE IF NOT EXISTS session_fts_entries (rowid INTEGER PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE, source_key TEXT NOT NULL UNIQUE, turn_number INTEGER NOT NULL DEFAULT 0, entry_kind TEXT NOT NULL, preview TEXT NOT NULL DEFAULT '')", empty_p)?
+    let _ = db.exec_params("CREATE INDEX IF NOT EXISTS idx_session_fts_entries_session_turn ON session_fts_entries(session_id, turn_number)", empty_p)?
+    let _ = db.exec_params("CREATE VIRTUAL TABLE IF NOT EXISTS session_messages_fts USING fts5(title, tags, user_text, assistant_text, summary_text, content = '', contentless_delete = 1, tokenize = 'porter unicode61 remove_diacritics 2')", empty_p)?
+    let _ = db.exec_params("CREATE TRIGGER IF NOT EXISTS trg_sessions_cleanup_fts BEFORE DELETE ON sessions BEGIN DELETE FROM session_messages_fts WHERE rowid IN (SELECT rowid FROM session_fts_entries WHERE session_id = OLD.session_id); END", empty_p)?
+    let _ = db.exec_params("CREATE TABLE IF NOT EXISTS session_claims (session_id TEXT PRIMARY KEY NOT NULL, holder_id TEXT NOT NULL, pid INTEGER NOT NULL, claimed_at_ms INTEGER NOT NULL, heartbeat_at_ms INTEGER NOT NULL, status TEXT NOT NULL CHECK (status IN ('active', 'draining', 'released')))", empty_p)?
+}
+
+pub fn list_catalog_sessions_sql(
+    db_path: str,
+    cwd_filter: str,
+    limit: u64,
+) -> Vec<SessionSummary> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db: bsqlite.Database = bsqlite.Database.open(db_path)?
+    defer bsqlite.Database.close(move db)
+    db.set_busy_timeout(std.time.millis(5_000i64))
+
+    let cap: i64 = if limit == 0u64 { 50i64 } else { limit.to_i64() }
+    let rows: bsqlite.RowSet = if cwd_filter.is_empty() {
+        let params: [bsqlite.OwnedVal; 1] = [bsqlite.OwnedVal.Int(cap)]
+        db.returning_params(
+            "SELECT session_id, file_path, cwd, provider, model, started_at, updated_at, first_prompt, turns, total_tokens, file_size_bytes FROM sessions WHERE is_subagent = 0 ORDER BY sort_ts_ms DESC, file_name DESC LIMIT ?1",
+            params,
+        )?
+    } else {
+        let params: [bsqlite.OwnedVal; 2] = [
+            bsqlite.OwnedVal.text(cwd_filter),
+            bsqlite.OwnedVal.Int(cap),
+        ]
+        db.returning_params(
+            "SELECT session_id, file_path, cwd, provider, model, started_at, updated_at, first_prompt, turns, total_tokens, file_size_bytes FROM sessions WHERE is_subagent = 0 AND cwd = ?1 ORDER BY sort_ts_ms DESC, file_name DESC LIMIT ?2",
+            params,
+        )?
+    }
+
+    let out: Vec<SessionSummary> = Vec.with_capacity<SessionSummary>(rows.len())
+    for i in 0..rows.len() {
+        out.push(SessionSummary {
+            session_id: sql_val_str(rows, i, 0u64),
+            path: sql_val_str(rows, i, 1u64),
+            cwd: sql_val_str(rows, i, 2u64),
+            provider: sql_val_str(rows, i, 3u64),
+            model: sql_val_str(rows, i, 4u64),
+            started_at: sql_val_str(rows, i, 5u64),
+            updated_at: sql_val_str(rows, i, 6u64),
+            first_prompt: sql_val_str(rows, i, 7u64),
+            turns: sql_val_u64(rows, i, 8u64),
+            tool_calls: 0u64,
+            input_tokens: sql_val_u64(rows, i, 9u64),
+            output_tokens: 0u64,
+            cached_tokens: 0u64,
+            added_lines: 0u64,
+            removed_lines: 0u64,
+            byte_len: sql_val_u64(rows, i, 10u64),
+        })
+    }
+    out
+}
+
+priv fn is_simple_fts_word(q: str) -> bool {
+    if q.is_empty() { return false }
+    let i: u64 = 0
+    while i < q.len() {
+        let b: u8 = q.byte(i)
+        let ok: bool = (b >= 'a' && b <= 'z')
+            || (b >= 'A' && b <= 'Z')
+            || (b >= '0' && b <= '9')
+            || b == '_'
+            || b == ' '
+        if !ok { return false }
+        i += 1
+    }
+    true
+}
+
+pub fn search_catalog_sessions_sql(
+    db_path: str,
+    query_text: str,
+    cwd_filter: str,
+    limit: u64,
+) -> Vec<CatalogSearchHit> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let trimmed: str = query_text.trim()
+    if trimmed.is_empty() { return [] }
+
+    let db: bsqlite.Database = bsqlite.Database.open(db_path)?
+    defer bsqlite.Database.close(move db)
+    db.set_busy_timeout(std.time.millis(5_000i64))
+    let cap: i64 = if limit == 0u64 { 20i64 } else { limit.to_i64() }
+
+    // Try FTS5 index first when `session_messages_fts` exists and query has no punctuation traps (`c++`, paths);
+    // otherwise query `session_fts_entries` + `sessions` directly via exact substring `INSTR` (zero wildcard injection).
+    let hits: Vec<CatalogSearchHit> = Vec.new<CatalogSearchHit>()
+    if is_simple_fts_word(trimmed) {
+        let fts_q: str = "\"${trimmed}\"*"
+        let fts_res: Result<bsqlite.RowSet, bsqlite.Error> = try {
+            if cwd_filter.is_empty() {
+                let p: [bsqlite.OwnedVal; 2] = [bsqlite.OwnedVal.text(fts_q), bsqlite.OwnedVal.Int(cap)]
+                db.returning_params(
+                    "SELECT s.session_id, s.cwd, s.model, s.turns, e.turn_number, e.entry_kind, e.preview FROM session_messages_fts f JOIN session_fts_entries e ON e.rowid = f.rowid JOIN sessions s ON s.session_id = e.session_id WHERE session_messages_fts MATCH ?1 ORDER BY s.sort_ts_ms DESC LIMIT ?2",
+                    p,
+                )?
+            } else {
+                let p: [bsqlite.OwnedVal; 3] = [
+                    bsqlite.OwnedVal.text(fts_q),
+                    bsqlite.OwnedVal.text(cwd_filter),
+                    bsqlite.OwnedVal.Int(cap),
+                ]
+                db.returning_params(
+                    "SELECT s.session_id, s.cwd, s.model, s.turns, e.turn_number, e.entry_kind, e.preview FROM session_messages_fts f JOIN session_fts_entries e ON e.rowid = f.rowid JOIN sessions s ON s.session_id = e.session_id WHERE session_messages_fts MATCH ?1 AND s.cwd = ?2 ORDER BY s.sort_ts_ms DESC LIMIT ?3",
+                    p,
+                )?
+            }
+        }
+        if fts_res is .Ok(rows) {
+            for i in 0..rows.len() {
+                hits.push(CatalogSearchHit {
+                    session_id: sql_val_str(rows, i, 0u64),
+                    cwd: sql_val_str(rows, i, 1u64),
+                    model: sql_val_str(rows, i, 2u64),
+                    turns: sql_val_u64(rows, i, 3u64),
+                    turn_number: sql_val_u64(rows, i, 4u64),
+                    entry_kind: sql_val_str(rows, i, 5u64),
+                    preview: sql_val_str(rows, i, 6u64),
+                })
+            }
+            if !hits.is_empty() {
+                return hits
+            }
+        }
+    }
+
+    let rows: bsqlite.RowSet = if cwd_filter.is_empty() {
+        let p: [bsqlite.OwnedVal; 2] = [bsqlite.OwnedVal.text(trimmed), bsqlite.OwnedVal.Int(cap)]
+        db.returning_params(
+            "SELECT s.session_id, s.cwd, s.model, s.turns, e.turn_number, e.entry_kind, e.preview FROM session_fts_entries e JOIN sessions s ON s.session_id = e.session_id WHERE INSTR(LOWER(e.preview), LOWER(?1)) > 0 OR INSTR(LOWER(s.first_prompt), LOWER(?1)) > 0 ORDER BY s.sort_ts_ms DESC, e.turn_number DESC LIMIT ?2",
+            p,
+        )?
+    } else {
+        let p: [bsqlite.OwnedVal; 3] = [
+            bsqlite.OwnedVal.text(trimmed),
+            bsqlite.OwnedVal.text(cwd_filter),
+            bsqlite.OwnedVal.Int(cap),
+        ]
+        db.returning_params(
+            "SELECT s.session_id, s.cwd, s.model, s.turns, e.turn_number, e.entry_kind, e.preview FROM session_fts_entries e JOIN sessions s ON s.session_id = e.session_id WHERE (INSTR(LOWER(e.preview), LOWER(?1)) > 0 OR INSTR(LOWER(s.first_prompt), LOWER(?1)) > 0) AND s.cwd = ?2 ORDER BY s.sort_ts_ms DESC, e.turn_number DESC LIMIT ?3",
+            p,
+        )?
+    }
+
+    for i in 0..rows.len() {
+        hits.push(CatalogSearchHit {
+            session_id: sql_val_str(rows, i, 0u64),
+            cwd: sql_val_str(rows, i, 1u64),
+            model: sql_val_str(rows, i, 2u64),
+            turns: sql_val_u64(rows, i, 3u64),
+            turn_number: sql_val_u64(rows, i, 4u64),
+            entry_kind: sql_val_str(rows, i, 5u64),
+            preview: sql_val_str(rows, i, 6u64),
+        })
+    }
+    hits
+}
+
+priv fn ascii_lower_str(s: str) -> str {
+    let b: std.bytes.Bytes = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let ch: u8 = s.byte(i)
+        b.push_byte(if ch >= 'A' && ch <= 'Z' { ch + 32u8 } else { ch })
+    }
+    std.text.from_utf8_lossy(b.view_of())
+}
+
+/// Fast streaming `.jsonl` fallback search used when `.session-catalog.sqlite` does not exist yet
+/// or contains SQLite virtual-table options (`prefix = '2 3'`) outside `pkg/bsqlite` v0.0.19's subset.
+pub fn search_sessions_in_dir(
+    sessions_dir: str,
+    query_text: str,
+    cwd_filter: str,
+    limit: u64,
+) -> Vec<CatalogSearchHit> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let needle: str = ascii_lower_str(query_text.trim())
+    if needle.is_empty() { return [] }
+    let cap: u64 = if limit == 0u64 { 20u64 } else { limit }
+    let summaries: Vec<SessionSummary> = list_sessions_in_dir(sessions_dir, cwd_filter, 250u64)?
+    let out: Vec<CatalogSearchHit> = Vec.new<CatalogSearchHit>()
+
+    for i in 0..summaries.len() {
+        if out.len() >= cap { break }
+        let loaded: LoadedSession = load_session_file(summaries[i].path)?
+        for j in 0..loaded.entries.len() {
+            let e: view TranscriptEntry = loaded.entries[j]
+            if ascii_lower_str(e.body).contains(needle) {
+                let kind_s: str = match e.kind {
+                    .UserPrompt => "user"
+                    .AssistantTurn => "assistant"
+                    .ToolCall => "tool"
+                    .AssistantThinking => "reasoning"
+                    .Compaction => "summary"
+                    .TurnError => "error"
+                }
+                let prev_len: u64 = loaded.entries[j].body.floor_char_boundary(
+                    if loaded.entries[j].body.len() < 160u64 { loaded.entries[j].body.len() } else { 160u64 }
+                )
+                let prev_view: view str = loaded.entries[j].body[0..prev_len]
+                out.push(CatalogSearchHit {
+                    session_id: loaded.summary.session_id.clone(),
+                    cwd: loaded.summary.cwd.clone(),
+                    model: loaded.summary.model.clone(),
+                    turns: loaded.summary.turns,
+                    turn_number: e.turn,
+                    entry_kind: kind_s,
+                    preview: prev_view.to_owned(),
+                })
+                break
+            }
+        }
+    }
+    out
+}
+
+priv fn file_basename(path: str) -> str {
+    let n: u64 = path.len()
+    let slash: u64 = 0
+    let i: u64 = 0
+    while i < n {
+        let b: u8 = path.byte(i)
+        if b == '/' || b == '\\' { slash = i + 1 }
+        i += 1
+    }
+    let tail: view str = path[slash..n]
+    tail.to_owned()
+}
+
+pub fn upsert_session_into_catalog_sql(
+    db_path: str,
+    loaded: LoadedSession,
+    sort_ts_ms: f64,
+) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db: bsqlite.Database = bsqlite.Database.open_rw_trusted(db_path)?
+    defer bsqlite.Database.close(move db)
+    ensure_catalog_schema_sql(mut db)?
+
+    let s: view SessionSummary = loaded.summary
+    let fname: str = file_basename(s.path)
+    let tot_tok: i64 = (s.input_tokens + s.output_tokens).to_i64()
+    let started: str = if s.started_at.is_empty() { "2026-12-22T00:00:00.000Z" } else { s.started_at.clone() }
+    let updated: str = if s.updated_at.is_empty() { started.clone() } else { s.updated_at.clone() }
+
+    let params: [bsqlite.OwnedVal; 13] = [
+        bsqlite.OwnedVal.text(s.session_id),
+        bsqlite.OwnedVal.text(s.path),
+        bsqlite.OwnedVal.text(fname),
+        bsqlite.OwnedVal.text(s.cwd),
+        bsqlite.OwnedVal.text(s.provider),
+        bsqlite.OwnedVal.text(s.model),
+        bsqlite.OwnedVal.text(started),
+        bsqlite.OwnedVal.text(updated),
+        bsqlite.OwnedVal.Real(sort_ts_ms),
+        bsqlite.OwnedVal.Int(s.turns.to_i64()),
+        bsqlite.OwnedVal.text(s.first_prompt),
+        bsqlite.OwnedVal.Int(tot_tok),
+        bsqlite.OwnedVal.Int(s.byte_len.to_i64()),
+    ]
+    let _ = db.exec_params(
+        "INSERT INTO sessions (session_id, file_path, file_name, cwd, provider, model, started_at, updated_at, sort_ts_ms, turns, first_prompt, total_tokens, file_mtime_ms, file_size_bytes, fts_indexed) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?9, ?13, 1) ON CONFLICT(session_id) DO UPDATE SET file_path = excluded.file_path, cwd = excluded.cwd, provider = excluded.provider, model = excluded.model, updated_at = excluded.updated_at, sort_ts_ms = excluded.sort_ts_ms, turns = excluded.turns, first_prompt = excluded.first_prompt, total_tokens = excluded.total_tokens, file_mtime_ms = excluded.file_mtime_ms, file_size_bytes = excluded.file_size_bytes, fts_indexed = 1",
+        params,
+    )?
+
+    let del_p: [bsqlite.OwnedVal; 1] = [bsqlite.OwnedVal.text(s.session_id)]
+    match (try db.exec_params(
+        "DELETE FROM session_messages_fts WHERE rowid IN (SELECT rowid FROM session_fts_entries WHERE session_id = ?1)",
+        del_p,
+    )) {
+        .Ok(_) | .Err(_) => {}
+    }
+    let del_p2: [bsqlite.OwnedVal; 1] = [bsqlite.OwnedVal.text(s.session_id)]
+    let _ = db.exec_params("DELETE FROM session_fts_entries WHERE session_id = ?1", del_p2)?
+
+    for i in 0..loaded.entries.len() {
+        let e: view TranscriptEntry = loaded.entries[i]
+        let kind_s: str = match e.kind {
+            .UserPrompt => "user"
+            .AssistantTurn => "assistant"
+            .ToolCall => "tool"
+            .AssistantThinking => "reasoning"
+            .Compaction => "summary"
+            .TurnError => "error"
+        }
+        let src_key: str = "${s.session_id}:${i}:${kind_s}"
+        let ep: [bsqlite.OwnedVal; 5] = [
+            bsqlite.OwnedVal.text(s.session_id),
+            bsqlite.OwnedVal.text(src_key),
+            bsqlite.OwnedVal.Int(e.turn.to_i64()),
+            bsqlite.OwnedVal.text(kind_s),
+            bsqlite.OwnedVal.text(e.body),
+        ]
+        let _ = db.exec_params(
+            "INSERT INTO session_fts_entries (session_id, source_key, turn_number, entry_kind, preview) VALUES (?1, ?2, ?3, ?4, ?5)",
+            ep,
+        )?
+        let row_id: i64 = db.last_insert_rowid()
+        let u_txt: str = if e.kind is .UserPrompt { e.body.clone() } else { "" }
+        let a_txt: str = if !(e.kind is .UserPrompt) { e.body.clone() } else { "" }
+        let fp: [bsqlite.OwnedVal; 4] = [
+            bsqlite.OwnedVal.Int(row_id),
+            bsqlite.OwnedVal.text(s.first_prompt),
+            bsqlite.OwnedVal.text(u_txt),
+            bsqlite.OwnedVal.text(a_txt),
+        ]
+        match (try db.exec_params(
+            "INSERT INTO session_messages_fts (rowid, title, tags, user_text, assistant_text, summary_text) VALUES (?1, ?2, '', ?3, ?4, '')",
+            fp,
+        )) {
+            .Ok(_) | .Err(_) => {}
+        }
+    }
+    let no_p: [bsqlite.OwnedVal; 0] = []
+    match (try db.exec_params("PRAGMA wal_checkpoint(PASSIVE)", no_p)) {
+        .Ok(_) | .Err(_) => {}
+    }
+}
+
+priv fn push_json_str_hist(mut out: std.bytes.Bytes, s: str) {
+    std.json.push_str_with(mut out, s, std.json.PutStrOptions {})
+}
+
+pub struct PromptHistoryWrite {
+    pub home_dir: str,
+    pub display: str,
+    pub project: str,
+    pub session_id: str,
+    pub ts_ms: u64,
+}
+
+pub fn append_prompt_history_record(
+    entry: PromptHistoryWrite,
+) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let trimmed: str = entry.display.trim()
+    if trimmed.is_empty() { return }
+    let hpath: str = history_jsonl_path_for_home(entry.home_dir)
+    let parent_dir: str = try { std.path.parent(hpath)? } catch { NotFound { .. } => "." }
+    std.sys.Fs.make_dir_all(parent_dir)?
+
+    let mode: str = if trimmed.starts_with("!") {
+        "bash"
+    } else if trimmed.starts_with("/") {
+        "command"
+    } else {
+        "prompt"
+    }
+
+    let line: std.bytes.Bytes = std.bytes.Bytes.with_capacity(entry.display.len() + 160u64)
+    if std.sys.Fs.exists(hpath)? {
+        let existing: Vec<u8> = std.sys.Fs.read(hpath)?
+        line.push_bytes(existing.view_of())
+        if !line.is_empty() && line.view_of()[line.len() - 1] != '\n' {
+            line.push_byte('\n')
+        }
+    }
+    line.push_str("{\"display\":")
+    push_json_str_hist(mut line, entry.display)
+    line.push_str(",\"timestamp\":")
+    line.push_u64(entry.ts_ms)
+    if !entry.project.is_empty() {
+        line.push_str(",\"project\":")
+        push_json_str_hist(mut line, entry.project)
+    }
+    if !entry.session_id.is_empty() {
+        line.push_str(",\"sessionId\":")
+        push_json_str_hist(mut line, entry.session_id)
+    }
+    line.push_str(",\"mode\":")
+    push_json_str_hist(mut line, mode)
+    line.push_str("}\n")
+    std.sys.Fs.write(hpath, std.bytes.Bytes.into_vec(move line))?
+}
+
+@derive(Copy)
+pub struct LocalTurnMetrics {
+    pub turn_num: u64,
+    pub in_tokens: u64,
+    pub out_tokens: u64,
+}
+
+pub struct LocalTurnWriteSpec {
+    pub home_dir: str,
+    pub session_id: str,
+    pub cwd: str,
+    pub provider: str,
+    pub model: str,
+    pub base_url: str,
+    pub ts_rfc3339: str,
+    pub prev_uuid: str,
+    pub prompt: str,
+    pub reasoning: str,
+    pub reply: str,
+    pub metrics: LocalTurnMetrics,
+}
+
+/// Appends a canonical Psionic Code v0.6.0 `session_start` (when creating a new file) plus
+/// DAG-linked `user_prompt` and `assistant_turn` records into `<home>/.openagents/psionic-code/sessions/<id>.jsonl`.
+pub fn write_local_turn_session_jsonl(
+    spec: LocalTurnWriteSpec,
+) -> (str, str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let sdir: str = sessions_dir_for_home(spec.home_dir)
+    std.sys.Fs.make_dir_all(sdir)?
+    let spath: str = std.path.join(sdir, "${spec.session_id}.jsonl")
+
+    let buf: std.bytes.Bytes = std.bytes.Bytes.with_capacity(spec.prompt.len() + spec.reply.len() + 1024u64)
+    let parent_u: str = spec.prev_uuid.clone()
+    if std.sys.Fs.exists(spath)? {
+        let existing: Vec<u8> = std.sys.Fs.read(spath)?
+        buf.push_bytes(existing.view_of())
+        if !buf.is_empty() && buf.view_of()[buf.len() - 1] != '\n' {
+            buf.push_byte('\n')
+        }
+    } else {
+        parent_u = "${spec.session_id}-u0"
+        buf.push_str("{\"type\":\"session_start\",\"uuid\":")
+        push_json_str_hist(mut buf, parent_u)
+        buf.push_str(",\"parentUuid\":null,\"ts\":")
+        push_json_str_hist(mut buf, spec.ts_rfc3339)
+        buf.push_str(",\"sessionId\":")
+        push_json_str_hist(mut buf, spec.session_id)
+        buf.push_str(",\"cwd\":")
+        push_json_str_hist(mut buf, spec.cwd)
+        buf.push_str(",\"provider\":")
+        push_json_str_hist(mut buf, spec.provider)
+        buf.push_str(",\"model\":")
+        push_json_str_hist(mut buf, spec.model)
+        buf.push_str(",\"baseUrl\":")
+        push_json_str_hist(mut buf, spec.base_url)
+        buf.push_str("}\n")
+    }
+
+    let u_user: str = "${spec.session_id}-t${spec.metrics.turn_num}-u"
+    let u_asst: str = "${spec.session_id}-t${spec.metrics.turn_num}-a"
+
+    buf.push_str("{\"type\":\"user_prompt\",\"uuid\":")
+    push_json_str_hist(mut buf, u_user)
+    buf.push_str(",\"parentUuid\":")
+    if parent_u.is_empty() {
+        buf.push_str("null")
+    } else {
+        push_json_str_hist(mut buf, parent_u)
+    }
+    buf.push_str(",\"ts\":")
+    push_json_str_hist(mut buf, spec.ts_rfc3339)
+    buf.push_str(",\"turn\":")
+    buf.push_u64(spec.metrics.turn_num)
+    buf.push_str(",\"prompt\":")
+    push_json_str_hist(mut buf, spec.prompt)
+    buf.push_str("}\n")
+
+    buf.push_str("{\"type\":\"assistant_turn\",\"uuid\":")
+    push_json_str_hist(mut buf, u_asst)
+    buf.push_str(",\"parentUuid\":")
+    push_json_str_hist(mut buf, u_user)
+    buf.push_str(",\"ts\":")
+    push_json_str_hist(mut buf, spec.ts_rfc3339)
+    buf.push_str(",\"turn\":")
+    buf.push_u64(spec.metrics.turn_num)
+    buf.push_str(",\"text\":")
+    push_json_str_hist(mut buf, spec.reply)
+    if !spec.reasoning.is_empty() {
+        buf.push_str(",\"reasoning\":")
+        push_json_str_hist(mut buf, spec.reasoning)
+    }
+    buf.push_str(",\"usage\":{\"inputTokens\":")
+    buf.push_u64(spec.metrics.in_tokens)
+    buf.push_str(",\"outputTokens\":")
+    buf.push_u64(spec.metrics.out_tokens)
+    buf.push_str("}}\n")
+
+    std.sys.Fs.write(spath, std.bytes.Bytes.into_vec(move buf))?
+    (spath, u_asst)
+}
