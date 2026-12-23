@@ -16,6 +16,7 @@ import fs from "node:fs"
 import fsp from "node:fs/promises"
 import path from "node:path"
 import * as Deferred from "effect/Deferred"
+import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
@@ -24,21 +25,42 @@ import * as Stream from "effect/Stream"
 import {
   AcpProtocolError,
   type AcpClientRequestHandlers,
+  type AcpMcpServer,
   type AcpSessionUpdateEnvelope
 } from "@openagentsinc/effect-acp"
 import { isSafeWorktreeConfinedApproval } from "@openagentsinc/agent/delegates/worktreeConfinement.ts"
 import {
-  buildElicitationResponseFromAnswer,
   encodeAcpChoiceValue,
   extractAntigravitySecurityWarning,
   isDefaultAcpModelSentinel,
   mapPermissionModeToAntigravityMode,
   normalizeAntigravityPlanUpdate,
   normalizeAntigravityToolInvocation,
-  parseElicitationCreateQuestion,
   stripAntigravityToolOutputNoise,
   synthesizeUnifiedDiffFromSnapshots
 } from "@openagentsinc/shared/antigravity-acp-helpers.ts"
+import {
+  sanitizeSubagentMcpEnv,
+  type McpManager,
+  type SubagentMcpProxySession
+} from "../mcp/client.ts"
+import type { AskUserQuestionHandler } from "../tools/askUserQuestionTool.ts"
+import {
+  AcpTurnSteerController,
+  SUPERSEDED_BY_STEER_REASON,
+  disambiguateAcpQuestionOptions,
+  executePreparedAcpAskQuestion,
+  prepareElicitationAskQuestionPrompt,
+  preparePermissionAskQuestionPrompt,
+  resolveElicitationAskQuestionResponse,
+  resolvePermissionAskQuestionResponse,
+  type DisambiguatedAcpQuestionOption,
+  type PreparedAcpAskQuestionPrompt,
+  type PreparedAcpQuestionField,
+  type RawAcpQuestionOption,
+  type ResolveAcpAskQuestionInput,
+  type StructuredFieldAnswerInput
+} from "./acpAskQuestionBridge.ts"
 import {
   classifyProviderUsageLimit,
   type ProviderUsageLimit,
@@ -100,9 +122,12 @@ import {
 } from "./antigravityHarnessHelpers.ts"
 
 export {
+  AcpTurnSteerController,
+  SUPERSEDED_BY_STEER_REASON,
   classifySoftEndTurnUsageLimit,
   DEFAULT_AGY_PROMPT_TIMEOUT_MS,
   DEFAULT_MAX_ACP_HANDOFF_CHARS,
+  disambiguateAcpQuestionOptions,
   escapeConversationHandoffTags,
   isSensitiveAcpProtectedPath,
   isWithinAllowedWorkspaceRoots,
@@ -111,10 +136,20 @@ export {
   MAX_ACP_TERMINAL_PREVIEW_CHARS,
   MAX_AGY_FS_READ_BYTES,
   MAX_SOFT_QUOTA_BANNER_CHARS,
+  prepareElicitationAskQuestionPrompt,
+  preparePermissionAskQuestionPrompt,
   projectChatMessagesToHandoffTurns,
   resolveCanonicalPathSafe,
+  resolveElicitationAskQuestionResponse,
+  resolvePermissionAskQuestionResponse,
   stripAcpModeUpdateNoise,
   synthesizePriorConversationHandoff,
+  type DisambiguatedAcpQuestionOption,
+  type PreparedAcpAskQuestionPrompt,
+  type PreparedAcpQuestionField,
+  type RawAcpQuestionOption,
+  type ResolveAcpAskQuestionInput,
+  type StructuredFieldAnswerInput,
   type SubagentTurnStreamFailure,
   type SubagentTurnStreamFailureKind,
   type SynthesizeConversationHandoffInput,
@@ -186,6 +221,11 @@ export interface ConfinedAcpClientHandlersOptions {
   readonly getActiveSessionId?: (() => string | undefined) | undefined
   readonly onFileWritten?: ((canonicalPath: string) => void) | undefined
   readonly getApprovalHandler: () => StructuredToolApprovalHandler | undefined
+  readonly getAskUserQuestionHandler?: (() => AskUserQuestionHandler | undefined) | undefined
+  readonly steerController?: AcpTurnSteerController | undefined
+  readonly onQuestionSupersededBySteer?:
+    | ((info: { readonly message: string; readonly steerPrompt: string }) => void)
+    | undefined
 }
 /**
  * Build workspace-confined ACP client callback handlers (`fs/read_text_file`,
@@ -394,6 +434,29 @@ export function buildConfinedAcpClientHandlers(
           return { outcome: { outcome: "cancelled" } }
         }
         const obj = asObj(params)
+        const permissionQuestion = preparePermissionAskQuestionPrompt(obj)
+        if (permissionQuestion) {
+          const answerInput = await executePreparedAcpAskQuestion({
+            prompt: permissionQuestion,
+            getAskUserQuestionHandler: options.getAskUserQuestionHandler,
+            getApprovalHandler: options.getApprovalHandler,
+            steerController: options.steerController,
+            turnSignal: options.signal,
+            onSupersededBySteer: options.onQuestionSupersededBySteer
+          })
+          if (answerInput.cancelReason !== SUPERSEDED_BY_STEER_REASON) {
+            try {
+              assertTurnCurrent()
+            } catch {
+              return { outcome: { outcome: "cancelled" } }
+            }
+          }
+          return resolvePermissionAskQuestionResponse(permissionQuestion, answerInput) as {
+            readonly outcome:
+              | { readonly outcome: "cancelled" }
+              | { readonly outcome: "selected"; readonly optionId: string }
+          }
+        }
         const toolCall = asObj(obj["toolCall"])
         const title = asStr(toolCall["title"] ?? obj["title"] ?? "Antigravity tool permission")
         const rawInput = asObj(toolCall["rawInput"])
@@ -491,31 +554,23 @@ export function buildConfinedAcpClientHandlers(
         } catch {
           return { action: "decline" }
         }
-        const parsed = parseElicitationCreateQuestion(asObj(params))
-        const handler = options.getApprovalHandler()
-        if (!parsed || !handler) {
-          return { action: "decline" }
-        }
-        const rawDecision = await handler({
-          toolName: "antigravity_question",
-          summary: parsed.message,
-          rawArgs: JSON.stringify({
-            fields: parsed.fields.map((f) => ({ key: f.key, label: f.label, options: f.options }))
-          }),
-          reason: "Antigravity subagent requested clarification."
+        const prepared = prepareElicitationAskQuestionPrompt(asObj(params))
+        const answerInput = await executePreparedAcpAskQuestion({
+          prompt: prepared,
+          getAskUserQuestionHandler: options.getAskUserQuestionHandler,
+          getApprovalHandler: options.getApprovalHandler,
+          steerController: options.steerController,
+          turnSignal: options.signal,
+          onSupersededBySteer: options.onQuestionSupersededBySteer
         })
-        try {
-          assertTurnCurrent()
-        } catch {
-          return { action: "decline" }
+        if (answerInput.cancelReason !== SUPERSEDED_BY_STEER_REASON) {
+          try {
+            assertTurnCurrent()
+          } catch {
+            return { action: "decline" }
+          }
         }
-        const normalized = normalizeToolApprovalDecision(rawDecision)
-        if (normalized.kind === "deny") {
-          return { action: "decline" }
-        }
-        const answerText =
-          normalized.feedback?.trim() || parsed.flatOptions[0] || "Proceed with best judgment."
-        return buildElicitationResponseFromAnswer(parsed, { approved: true, freeText: answerText })
+        return resolveElicitationAskQuestionResponse(prepared, answerInput)
       })
   }
 }
@@ -541,6 +596,11 @@ export interface AcpPromptTurnStreamOptions {
   readonly worktreeRoot?: string | undefined
   readonly permissionMode: AgentPermissionMode
   readonly readOnly: boolean
+  readonly mcpServers?: ReadonlyArray<AcpMcpServer> | undefined
+  readonly mcpManager?: McpManager | undefined
+  readonly allowedMcpServerNames?: ReadonlyArray<string> | undefined
+  readonly onAskUserQuestion?: AskUserQuestionHandler | undefined
+  readonly steerCancelGraceMs?: number | undefined
   readonly resumeSessionId?: string | undefined
   readonly fallbackHandoffContext?: string | undefined
   readonly priorTurns?: ReadonlyArray<PriorConversationHandoffTurn> | undefined
@@ -555,6 +615,9 @@ export interface AcpPromptTurnStreamOptions {
     | ((resetsAtMs: number | null, usageLimit: ProviderUsageLimit) => void)
     | undefined
   readonly onHandoffFallback?: ((info: AcpHandoffFallbackInfo) => void) | undefined
+  readonly onQuestionSupersededBySteer?:
+    | ((info: { readonly message: string; readonly steerPrompt: string }) => void)
+    | undefined
   readonly onTurnCompleted?:
     | ((summary: {
         readonly sessionId: string
@@ -565,13 +628,24 @@ export interface AcpPromptTurnStreamOptions {
       }) => void)
     | undefined
 }
+
 /**
  * Reusable Effect `SubagentSessionLike` backed by any ACP v1/v2 stdio subprocess.
  * Shared by Official Google Antigravity (`antigravity-acp`) and Phase 4 Generic ACP Harnesses.
  */
 export function createAcpSubagentSession(options: AcpPromptTurnStreamOptions): SubagentSessionLike {
   let turnGenerationSeq = 0
+  let activeTurnSteerController: AcpTurnSteerController | undefined
+  const bufferedPreTurnSteers: Array<string> = []
+
   return {
+    steer: (prompt: string) => {
+      if (activeTurnSteerController) {
+        activeTurnSteerController.enqueueSteer(prompt)
+      } else if (prompt.trim().length > 0) {
+        bufferedPreTurnSteers.push(prompt.trim())
+      }
+    },
     streamTurn: (userPrompt, turnOptions) =>
       Stream.callback<ChatTurnEvent, { readonly message: string }>((queue) =>
         Effect.gen(function* () {
@@ -581,7 +655,13 @@ export function createAcpSubagentSession(options: AcpPromptTurnStreamOptions): S
           let turnActive = true
           let activeSessionId: string | undefined
           let fsWriteCount = 0
+          let questionSupersededInRound = false
           const writtenFiles = new Set<string>()
+          const steerController = new AcpTurnSteerController()
+          activeTurnSteerController = steerController
+          for (const s of bufferedPreTurnSteers.splice(0, bufferedPreTurnSteers.length)) {
+            steerController.enqueueSteer(s)
+          }
           const clientHandlers = buildConfinedAcpClientHandlers({
             allowedRoots,
             cwd: options.cwd,
@@ -597,14 +677,52 @@ export function createAcpSubagentSession(options: AcpPromptTurnStreamOptions): S
               fsWriteCount += 1
               writtenFiles.add(canonPath)
             },
-            getApprovalHandler: () => turnOptions?.onApprovalRequest
+            getApprovalHandler: () => turnOptions?.onApprovalRequest,
+            getAskUserQuestionHandler: () => options.onAskUserQuestion,
+            steerController,
+            onQuestionSupersededBySteer: (info) => {
+              questionSupersededInRound = true
+              options.onQuestionSupersededBySteer?.(info)
+              Queue.offerUnsafe(queue, {
+                _tag: "SystemOneNotice",
+                component: "steer",
+                summary: `Pending question declined (${SUPERSEDED_BY_STEER_REASON}); delivering steering prompt.`,
+                latencyMs: 0,
+                fallback: false
+              })
+            }
           })
           const runFiber = Effect.gen(function* () {
+            let proxySession: SubagentMcpProxySession | undefined
+            if (options.mcpManager) {
+              proxySession = yield* Effect.promise(() =>
+                options.mcpManager!.mintSubagentMcpProxySession({
+                  allowedServerNames: options.allowedMcpServerNames
+                })
+              )
+            }
+            const sanitizedEnv = proxySession
+              ? proxySession.sanitizeChildEnv(options.launchSpec.env)
+              : sanitizeSubagentMcpEnv(options.launchSpec.env, { homeDir: options.homeDir })
+            const effectiveMcpServers: ReadonlyArray<AcpMcpServer> | undefined =
+              options.mcpServers ??
+              (proxySession && proxySession.acpMcpServers.length > 0
+                ? proxySession.acpMcpServers
+                : undefined)
+
             const leaseResult = yield* Effect.result(
-              options.pool.acquire({ ...options.launchSpec, clientHandlers })
+              options.pool.acquire({
+                ...options.launchSpec,
+                env: sanitizedEnv,
+                clientHandlers
+              })
             )
             if (leaseResult._tag === "Failure") {
+              proxySession?.revoke()
               turnActive = false
+              if (activeTurnSteerController === steerController) {
+                activeTurnSteerController = undefined
+              }
               yield* Queue.fail(
                 queue,
                 makeSubagentTurnStreamFailure({
@@ -813,7 +931,8 @@ export function createAcpSubagentSession(options: AcpPromptTurnStreamOptions): S
                   const loadRes = yield* Effect.result(
                     lease.client.session.load({
                       sessionId: options.resumeSessionId,
-                      cwd: sessionCwd
+                      cwd: sessionCwd,
+                      ...(effectiveMcpServers ? { mcpServers: effectiveMcpServers } : {})
                     })
                   )
                   if (loadRes._tag === "Success") {
@@ -825,7 +944,10 @@ export function createAcpSubagentSession(options: AcpPromptTurnStreamOptions): S
               }
               if (!activeSessionId) {
                 const createdRes = yield* Effect.result(
-                  lease.client.session.new({ cwd: sessionCwd })
+                  lease.client.session.new({
+                    cwd: sessionCwd,
+                    ...(effectiveMcpServers ? { mcpServers: effectiveMcpServers } : {})
+                  })
                 )
                 if (createdRes._tag === "Failure") {
                   hadError = true
@@ -935,12 +1057,47 @@ export function createAcpSubagentSession(options: AcpPromptTurnStreamOptions): S
                   })
                 )
               }
-              const promptRes = yield* Effect.result(
-                lease.client.session.prompt(
-                  { sessionId: sid, prompt: promptBlocks },
-                  { timeoutMs: DEFAULT_AGY_PROMPT_TIMEOUT_MS }
-                )
-              )
+              const steerGraceMs = Math.max(20, options.steerCancelGraceMs ?? 150)
+              const runPromptWithSteerLoop = Effect.gen(function* () {
+                let currentBlocks = promptBlocks
+                for (;;) {
+                  questionSupersededInRound = false
+                  const steerFiredGate = yield* Deferred.make<void>()
+                  const unsubSteer = steerController.onSteer(() => {
+                    Deferred.doneUnsafe(steerFiredGate, Exit.void)
+                  })
+                  const graceCancelFiber = yield* Deferred.await(steerFiredGate).pipe(
+                    Effect.andThen(Effect.sleep(Duration.millis(steerGraceMs))),
+                    Effect.andThen(
+                      lease.client.session.cancel({ sessionId: sid }).pipe(Effect.ignore)
+                    ),
+                    Effect.forkChild
+                  )
+                  const res = yield* Effect.result(
+                    lease.client.session.prompt(
+                      { sessionId: sid, prompt: currentBlocks },
+                      { timeoutMs: DEFAULT_AGY_PROMPT_TIMEOUT_MS }
+                    )
+                  ).pipe(
+                    Effect.ensuring(
+                      Effect.sync(() => {
+                        unsubSteer()
+                      }).pipe(Effect.andThen(Fiber.interrupt(graceCancelFiber)))
+                    )
+                  )
+
+                  const steered = steerController.drainPendingSteerPrompts()
+                  if (steered.length > 0 && turnActive && !turnOptions?.signal?.aborted) {
+                    if (questionSupersededInRound) {
+                      finalText = ""
+                    }
+                    currentBlocks = [{ type: "text", text: steered.join("\n\n") }]
+                    continue
+                  }
+                  return res
+                }
+              })
+              const promptRes = yield* runPromptWithSteerLoop
               const effectiveToolCount = toolCallsCount + fsWriteCount
               if (promptRes._tag === "Failure") {
                 hadError = true
@@ -1037,6 +1194,10 @@ export function createAcpSubagentSession(options: AcpPromptTurnStreamOptions): S
               Queue.endUnsafe(queue)
             } finally {
               turnActive = false
+              if (activeTurnSteerController === steerController) {
+                activeTurnSteerController = undefined
+              }
+              proxySession?.revoke()
               unregisterUpdate()
               if (turnOptions?.signal) {
                 turnOptions.signal.removeEventListener("abort", onAbort)
@@ -1067,6 +1228,10 @@ export interface AcpExtendedDispatchInput extends SubagentHarnessDispatchInput {
   readonly priorTurns?: ReadonlyArray<PriorConversationHandoffTurn> | undefined
   readonly modifiedFiles?: ReadonlyArray<string> | undefined
   readonly maxHandoffChars?: number | undefined
+  readonly mcpServers?: ReadonlyArray<AcpMcpServer> | undefined
+  readonly mcpManager?: McpManager | undefined
+  readonly allowedMcpServerNames?: ReadonlyArray<string> | undefined
+  readonly onAskUserQuestion?: AskUserQuestionHandler | undefined
 }
 export interface AcpExtendedSessionHandle {
   readonly getResumedViaHandoffFallback?: (() => boolean) | undefined
@@ -1275,6 +1440,10 @@ export function createAntigravityHarnessController(
           worktreeRoot: input.worktreePath,
           permissionMode: input.permissionMode,
           readOnly,
+          mcpServers: extInput.mcpServers,
+          mcpManager: extInput.mcpManager,
+          allowedMcpServerNames: extInput.allowedMcpServerNames,
+          onAskUserQuestion: extInput.onAskUserQuestion,
           resumeSessionId: input.resumeExternalSessionId,
           fallbackHandoffContext: extInput.fallbackHandoffContext,
           priorTurns: extInput.priorTurns ?? rememberedTurns,

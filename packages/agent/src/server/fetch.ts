@@ -38,7 +38,11 @@ import {
   SessionHost,
   makeSessionHostLayer
 } from "./sessionHost.ts"
-import { handleLoopbackMcpHttpEffect } from "./loopbackMcpHttp.ts"
+import {
+  UpstreamMcpProxyRegistry,
+  handleLoopbackMcpHttpEffect,
+  handleLoopbackMcpUpstreamProxyEffect
+} from "./loopbackMcpHttp.ts"
 import {
   createLoopbackWebServeController,
   isMutatingHttpMethod,
@@ -94,6 +98,8 @@ export interface ServerFetchOptions extends SessionHostOptions {
   readonly pushViewedClearGraceMs?: number | undefined
   readonly pushFocusSuppressWindowMs?: number | undefined
   readonly getLastLocalActivityAtMs?: (() => number | undefined) | undefined
+  /** Optional last-hop loopback `/mcp/up/<serverKey>` subagent OAuth proxy registry (`#15045`). */
+  readonly mcpUpstreamProxy?: UpstreamMcpProxyRegistry | undefined
 }
 
 export interface ServerFetchHandle {
@@ -102,6 +108,7 @@ export interface ServerFetchHandle {
   readonly host: SessionHostShape
   readonly feed: EventFeedShape
   readonly pushWatcher: SessionPushWatcherHandle
+  readonly mcpUpstreamProxy: UpstreamMcpProxyRegistry
 }
 
 function decodeHeaderComponent(raw: string): string {
@@ -529,6 +536,7 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
     options.defaultDirectory ?? (typeof process === "object" ? process.cwd() : "/")
   const heartbeatMs = Math.max(25, options.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS)
   const webController = createLoopbackWebServeController(options.token, options.webServe)
+  const mcpUpstreamProxy = options.mcpUpstreamProxy ?? new UpstreamMcpProxyRegistry()
   const pairingCoordinator =
     options.pairingCoordinator ??
     new HostPairingCoordinator({ stateDir: options.pairingStateDir })
@@ -612,6 +620,11 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
     }
 
     const req = yield* HttpServerRequest.HttpServerRequest
+    const preAuthPathname = new URL(req.url, "http://127.0.0.1").pathname
+    if (preAuthPathname === "/mcp/up" || preAuthPathname.startsWith("/mcp/up/")) {
+      return yield* handleLoopbackMcpUpstreamProxyEffect(mcpUpstreamProxy)
+    }
+
     const cors = getMobileCorsHeaders(req.headers["origin"])
     const isMobileCorsOrigin = Object.keys(cors).length > 0
     const hostCheck =
@@ -762,6 +775,8 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
       pathname !== "/favicon.ico" &&
       pathname !== "/auth/session" &&
       pathname !== "/mcp" &&
+      pathname !== "/mcp/up" &&
+      !pathname.startsWith("/mcp/up/") &&
       !isPublicMobileBootstrapRoute(pathname, request.method)
     ) {
       const authReject = authorizeWebRequestSync(
@@ -784,7 +799,8 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
     context,
     host,
     feed,
-    pushWatcher
+    pushWatcher,
+    mcpUpstreamProxy
   } satisfies ServerFetchHandle
 })
 

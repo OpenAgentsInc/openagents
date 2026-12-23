@@ -906,6 +906,9 @@ export class ChatSessionControlsBase extends ChatSessionBase {
           : `Switched output style to '${match.name}' [${match.source}] (injected below dynamic boundary; static prompt cache preserved).`
     }
   }
+  getMcpManager(): McpManager | undefined {
+    return this.mcpManager
+  }
   attachMcpManager(manager: McpManager | undefined): void {
     this.mcpManager = manager
     if (manager && this.enterprisePolicy?.allowManagedMcpServersOnly) {

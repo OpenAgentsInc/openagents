@@ -605,6 +605,7 @@ export interface SubagentSessionFactoryInput {
 }
 
 export interface SubagentSessionLike {
+  readonly steer?: ((prompt: string) => void) | undefined
   streamTurn(
     userPrompt: string,
     options?: {

@@ -12,9 +12,14 @@
  *   two terminals in the same repository never double-fire the same scheduled task slot.
  * - Missed-task detection and surfacing on startup.
  */
+import { spawn } from "node:child_process"
 import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
+import {
+  captureProcessIdentity,
+  killVerifiedProcessGroup
+} from "@openagentsinc/shared/node/processIdentity.ts"
 import { isProcessAlive } from "./taskRuntime.ts"
 import { withFileLockSync } from "./trust.ts"
 
@@ -23,6 +28,8 @@ export type ScheduledTaskScope = "session" | "durable"
 export const DEFAULT_DURABLE_CRON_REL_PATH = path.join(".openagents", "scheduled_tasks.json")
 export const DEFAULT_CRON_STALE_LEASE_MS = 5 * 60 * 1_000
 export const DEFAULT_CRON_POLL_INTERVAL_MS = 15_000
+export const DEFAULT_CRON_GATE_TIMEOUT_MS = 15_000
+const MAX_GATE_AUDIT_ENTRIES = 128
 
 const OPEN_NOFOLLOW = fs.constants.O_NOFOLLOW ?? 0
 const MAX_CRON_SCAN_MINUTES = 4 * 366 * 24 * 60 // 4 years (covers leap day Feb 29)
@@ -83,6 +90,8 @@ export interface ScheduledCronTask {
   readonly expression: string
   readonly prompt: string
   readonly label?: string | undefined
+  readonly gateCommand?: string | undefined
+  readonly gateTimeoutMs?: number | undefined
   readonly scope: ScheduledTaskScope
   readonly enabled: boolean
   readonly createdAtMs: number
@@ -98,10 +107,30 @@ export interface CreateCronTaskInput {
   readonly prompt: string
   readonly scope?: ScheduledTaskScope | undefined
   readonly label?: string | undefined
+  readonly gateCommand?: string | undefined
+  readonly gateTimeoutMs?: number | undefined
   readonly maxJitterMs?: number | undefined
   readonly id?: string | undefined
   readonly enabled?: boolean | undefined
   readonly nowMs?: number | undefined
+}
+
+export interface CronGateExecutionResult {
+  readonly exitCode: number | null
+  readonly timedOut: boolean
+  readonly outputSummary: string
+}
+
+export interface CronGateAuditEntry {
+  readonly taskId: string
+  readonly label?: string | undefined
+  readonly slotMs: number
+  readonly evaluatedAtMs: number
+  readonly gateCommand: string
+  readonly outcome: "passed" | "skipped_nonzero" | "skipped_timeout"
+  readonly exitCode: number | null
+  readonly durationMs: number
+  readonly summary: string
 }
 
 export interface MissedCronTaskRecord {
@@ -168,7 +197,14 @@ export interface CronSchedulerOptions {
   readonly staleLeaseMs?: number | undefined
   readonly now?: (() => number) | undefined
   readonly isPidAlive?: ((pid: number) => boolean) | undefined
+  readonly runGateCommand?:
+    | ((
+        command: string,
+        options: { readonly cwd: string; readonly timeoutMs: number }
+      ) => Promise<CronGateExecutionResult>)
+    | undefined
   readonly onFire?: ((event: CronFireEvent) => void | Promise<void>) | undefined
+  readonly onGateSkipped?: ((entry: CronGateAuditEntry) => void) | undefined
   readonly onPreWakeupWarmCacheCheck?:
     | ((event: PreWakeupWarmCacheCheckEvent) => unknown)
     | undefined
@@ -615,6 +651,14 @@ function readDurableTasksFromFile(filePath: string): Array<ScheduledCronTask> {
           expression: t["expression"],
           prompt: t["prompt"],
           ...(typeof t["label"] === "string" ? { label: t["label"] } : {}),
+          ...(typeof t["gateCommand"] === "string" && t["gateCommand"].trim().length > 0
+            ? { gateCommand: t["gateCommand"].trim() }
+            : {}),
+          ...(typeof t["gateTimeoutMs"] === "number" &&
+          Number.isFinite(t["gateTimeoutMs"]) &&
+          t["gateTimeoutMs"] > 0
+            ? { gateTimeoutMs: Math.floor(t["gateTimeoutMs"]) }
+            : {}),
           scope: "durable",
           enabled: t["enabled"] !== false,
           createdAtMs: t["createdAtMs"],
@@ -652,6 +696,74 @@ function writeDurableTasksAtomic(filePath: string, tasks: ReadonlyArray<Schedule
   fs.renameSync(tmpPath, filePath)
 }
 
+export async function executeDefaultCronGateCommand(
+  command: string,
+  options: { readonly cwd: string; readonly timeoutMs: number }
+): Promise<CronGateExecutionResult> {
+  const timeoutMs = Math.max(50, Math.floor(options.timeoutMs))
+  const isWin = process.platform === "win32"
+  const shellBin = isWin ? "cmd.exe" : "/bin/sh"
+  const shellArgs = isWin ? ["/d", "/s", "/c", command] : ["-c", command]
+
+  return new Promise<CronGateExecutionResult>((resolve) => {
+    let settled = false
+    let timedOut = false
+    let chunks = ""
+    const appendChunk = (buf: Buffer | string): void => {
+      if (chunks.length >= 4_096) return
+      const str = typeof buf === "string" ? buf : buf.toString("utf8")
+      chunks += str.slice(0, 4_096 - chunks.length)
+    }
+
+    const child = spawn(shellBin, shellArgs, {
+      cwd: options.cwd,
+      detached: !isWin,
+      stdio: ["ignore", "pipe", "pipe"],
+      env: {
+        ...process.env,
+        SSH_CONNECTION: "1",
+        GIT_TERMINAL_PROMPT: "0"
+      }
+    })
+    const identity = child.pid !== undefined ? captureProcessIdentity(child.pid) : undefined
+
+    const finish = (exitCode: number | null): void => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      const oneLine = chunks.replace(/\s+/g, " ").trim().slice(0, 200)
+      resolve({
+        exitCode,
+        timedOut,
+        outputSummary: oneLine
+      })
+    }
+
+    const timer = setTimeout(() => {
+      timedOut = true
+      if (identity) {
+        killVerifiedProcessGroup(identity, "SIGTERM")
+        const killTimer = setTimeout(() => {
+          killVerifiedProcessGroup(identity, "SIGKILL")
+        }, 250)
+        killTimer.unref?.()
+      } else {
+        try {
+          child.kill("SIGKILL")
+        } catch {
+          // ignore
+        }
+      }
+    }, timeoutMs)
+    timer.unref?.()
+
+    child.stdout?.on("data", appendChunk)
+    child.stderr?.on("data", appendChunk)
+    child.once("error", () => finish(127))
+    child.once("close", (code) => finish(code))
+  })
+}
+
 /**
  * Local cron scheduler managing both session-scoped and durable workspace tasks
  * with multi-session `O_EXCL` lease locking and startup missed-task detection.
@@ -666,9 +778,15 @@ export class CronScheduler {
   private readonly staleLeaseMs: number
   private readonly now: () => number
   private readonly isPidAlive: (pid: number) => boolean
+  private readonly runGateCommand: (
+    command: string,
+    options: { readonly cwd: string; readonly timeoutMs: number }
+  ) => Promise<CronGateExecutionResult>
   private readonly onFire: ((event: CronFireEvent) => void | Promise<void>) | undefined
+  private readonly onGateSkipped: ((entry: CronGateAuditEntry) => void) | undefined
 
   private readonly sessionTasks = new Map<string, ScheduledCronTask>()
+  private readonly gateAuditLog: Array<CronGateAuditEntry> = []
   private readonly disposeHooks = new Set<() => void>()
   private preWakeupWarmCacheCheck:
     | ((event: PreWakeupWarmCacheCheckEvent) => unknown)
@@ -691,7 +809,9 @@ export class CronScheduler {
     this.staleLeaseMs = Math.max(100, options.staleLeaseMs ?? DEFAULT_CRON_STALE_LEASE_MS)
     this.now = options.now ?? (() => Date.now())
     this.isPidAlive = options.isPidAlive ?? isProcessAlive
+    this.runGateCommand = options.runGateCommand ?? executeDefaultCronGateCommand
     this.onFire = options.onFire
+    this.onGateSkipped = options.onGateSkipped
     this.preWakeupWarmCacheCheck = options.onPreWakeupWarmCacheCheck
 
     this.checkMissedTasks(this.now())
@@ -770,6 +890,16 @@ export class CronScheduler {
     const nowMs = input.nowMs ?? this.now()
     const id = input.id?.trim() || `cron_${crypto.randomBytes(4).toString("hex")}`
     const maxJitterMs = Math.max(0, Math.floor(input.maxJitterMs ?? this.defaultMaxJitterMs))
+    const gateCommand =
+      typeof input.gateCommand === "string" && input.gateCommand.trim().length > 0
+        ? input.gateCommand.trim()
+        : undefined
+    const gateTimeoutMs =
+      typeof input.gateTimeoutMs === "number" &&
+      Number.isFinite(input.gateTimeoutMs) &&
+      input.gateTimeoutMs > 0
+        ? Math.floor(input.gateTimeoutMs)
+        : undefined
     const nextSlotMs = nextCronSlotTime(parsed, nowMs)
     const jitterMs = computeCronJitterMs(id, maxJitterMs)
     const task: ScheduledCronTask = {
@@ -777,6 +907,8 @@ export class CronScheduler {
       expression: parsed.normalized,
       prompt,
       ...(input.label && input.label.trim().length > 0 ? { label: input.label.trim() } : {}),
+      ...(gateCommand !== undefined ? { gateCommand } : {}),
+      ...(gateTimeoutMs !== undefined ? { gateTimeoutMs } : {}),
       scope,
       enabled: input.enabled !== false,
       createdAtMs: nowMs,
@@ -904,6 +1036,80 @@ export class CronScheduler {
     return [...this.missedTasks]
   }
 
+  getGateAuditLog(): ReadonlyArray<CronGateAuditEntry> {
+    return [...this.gateAuditLog]
+  }
+
+  private recordGateAuditEntry(entry: CronGateAuditEntry, scope: ScheduledTaskScope): void {
+    this.gateAuditLog.push(entry)
+    if (this.gateAuditLog.length > MAX_GATE_AUDIT_ENTRIES) {
+      this.gateAuditLog.splice(0, this.gateAuditLog.length - MAX_GATE_AUDIT_ENTRIES)
+    }
+    if (scope === "durable") {
+      try {
+        const dir = path.dirname(this.durableStorePath)
+        fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+        const auditPath = path.join(dir, "cron_gate_audit.jsonl")
+        fs.appendFileSync(auditPath, `${JSON.stringify(entry)}\n`, {
+          encoding: "utf8",
+          mode: 0o600
+        })
+      } catch {
+        // non-fatal audit write
+      }
+    }
+  }
+
+  private async evaluateTaskGate(
+    task: ScheduledCronTask,
+    slotMs: number,
+    evaluatedAtMs: number
+  ): Promise<boolean> {
+    const gateCmd = task.gateCommand?.trim()
+    if (!gateCmd) return true
+    const timeoutMs =
+      task.gateTimeoutMs !== undefined && task.gateTimeoutMs > 0
+        ? task.gateTimeoutMs
+        : DEFAULT_CRON_GATE_TIMEOUT_MS
+    const startedAt = Date.now()
+    const res = await this.runGateCommand(gateCmd, {
+      cwd: this.cwd,
+      timeoutMs
+    })
+    const durationMs = Math.max(0, Date.now() - startedAt)
+    const passed = !res.timedOut && res.exitCode === 0
+    const outcome: CronGateAuditEntry["outcome"] = passed
+      ? "passed"
+      : res.timedOut
+        ? "skipped_timeout"
+        : "skipped_nonzero"
+    const summary = passed
+      ? `cron gate passed (${durationMs}ms)`
+      : res.timedOut
+        ? `cron gate timed out after ${timeoutMs}ms (0 LLM calls)`
+        : `cron gate exited ${String(res.exitCode)} (0 LLM calls)${res.outputSummary ? `: ${res.outputSummary}` : ""}`
+    const auditEntry: CronGateAuditEntry = {
+      taskId: task.id,
+      ...(task.label ? { label: task.label } : {}),
+      slotMs,
+      evaluatedAtMs,
+      gateCommand: gateCmd,
+      outcome,
+      exitCode: res.exitCode,
+      durationMs,
+      summary
+    }
+    this.recordGateAuditEntry(auditEntry, task.scope)
+    if (!passed) {
+      try {
+        this.onGateSkipped?.(auditEntry)
+      } catch {
+        // ignore observer errors
+      }
+    }
+    return passed
+  }
+
   /**
    * Evaluates all enabled session & durable tasks due at `<= nowMs`.
    * Durable tasks acquire a multi-session `O_EXCL` slot lease before firing so two
@@ -922,14 +1128,17 @@ export class CronScheduler {
       const slotMs = task.nextSlotMs
       const nextSlotMs = nextCronSlotTime(parsed.parsed, Math.max(nowMs, slotMs))
       const jitterMs = computeCronJitterMs(task.id, task.maxJitterMs)
+      const gatePassed = await this.evaluateTaskGate(task, slotMs, nowMs)
+      if (this.disposed) return fired
       const updated: ScheduledCronTask = {
         ...task,
-        lastFiredAtMs: nowMs,
+        ...(gatePassed ? { lastFiredAtMs: nowMs } : {}),
         lastScheduledSlotMs: slotMs,
         nextSlotMs,
         nextFireAtMs: nextSlotMs + jitterMs
       }
       this.sessionTasks.set(task.id, updated)
+      if (!gatePassed) continue
 
       const event: CronFireEvent = {
         task: updated,
@@ -967,9 +1176,10 @@ export class CronScheduler {
       try {
         const nextSlotMs = nextCronSlotTime(parsed.parsed, Math.max(nowMs, slotMs))
         const jitterMs = computeCronJitterMs(task.id, task.maxJitterMs)
+        const gatePassed = await this.evaluateTaskGate(task, slotMs, nowMs)
         let updatedTask: ScheduledCronTask = {
           ...task,
-          lastFiredAtMs: nowMs,
+          ...(gatePassed ? { lastFiredAtMs: nowMs } : {}),
           lastScheduledSlotMs: slotMs,
           nextSlotMs,
           nextFireAtMs: nextSlotMs + jitterMs
@@ -980,7 +1190,7 @@ export class CronScheduler {
           if (idx >= 0) {
             updatedTask = {
               ...all[idx]!,
-              lastFiredAtMs: nowMs,
+              ...(gatePassed ? { lastFiredAtMs: nowMs } : {}),
               lastScheduledSlotMs: slotMs,
               nextSlotMs,
               nextFireAtMs: nextSlotMs + jitterMs
@@ -991,6 +1201,7 @@ export class CronScheduler {
 
         lease.markCompleted()
         this.missedTasks = this.missedTasks.filter((m) => m.taskId !== task.id)
+        if (!gatePassed) continue
 
         const event: CronFireEvent = {
           task: updatedTask,

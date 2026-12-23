@@ -21,6 +21,25 @@ import { EventFeed } from "./eventFeed.ts"
 import { SessionHost } from "./sessionHost.ts"
 import type { SessionHostShape } from "./sessionTypes.ts"
 
+export {
+  DEFAULT_SUBAGENT_MCP_PROXY_TTL_MS,
+  MCP_UPSTREAM_PROXY_PREFIX,
+  UpstreamMcpProxyRegistry,
+  extractMcpUpstreamServerKeyFromPath,
+  handleLoopbackMcpUpstreamProxyEffect,
+  handleLoopbackMcpUpstreamProxyWebRequest,
+  isLoopbackAuthorityHost,
+  isLoopbackSocketAddress,
+  normalizeUpstreamMcpServerKey,
+  startStandaloneLoopbackMcpUpstreamProxy,
+  type IssueSubagentMcpProxyTokenOptions,
+  type IssuedSubagentMcpProxyToken,
+  type ProxyTokenVerificationResult,
+  type StartedStandaloneMcpUpstreamProxy,
+  type UpstreamMcpResolver,
+  type UpstreamMcpServerTarget
+} from "./mcpUpstreamProxy.ts"
+
 export const MCP_STREAMABLE_HTTP_PROTOCOL_VERSION = "2025-03-26" as const
 export const MCP_LEGACY_PROTOCOL_VERSION = "2024-11-05" as const
 

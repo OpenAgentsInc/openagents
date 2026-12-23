@@ -281,7 +281,7 @@ export const DEFAULT_FIRST_PARTY_PLUGIN_SPECS: ReadonlyArray<FirstPartyPluginCat
   {
     pluginId: "psionic/oa-scheduler",
     dirName: "oa-scheduler",
-    releaseDigest: "6b637c342912c32cbbe9a46324204c71450d843de241da9d3d4a78824e9bc270",
+    releaseDigest: "a916b30a62763f398fbca64ff77a45003db8ec3e517ccf59047ee04f6b1c2f19",
     tools: [CRON_CREATE_TOOL_NAME, CRON_LIST_TOOL_NAME, CRON_DELETE_TOOL_NAME, SLEEP_TOOL_NAME]
   },
   {

@@ -27,7 +27,7 @@
       {
         "id": "scheduler-mod",
         "entry": "mods/index.js",
-        "sha256": "087883bce39e5cc74dafd8d6475040e293c605232ee4cd6731deffa30647b0c4"
+        "sha256": "656c30d87b4c9c8d19ff5a6e0f924fa51b8291a511010aa983444ad01bbfb07d"
       }
     ],
     "evalSuites": [

@@ -353,6 +353,8 @@ export function buildAdmittedFirstPartySessionTools(
               prompt: { type: "string" },
               scope: { type: "string", enum: ["session", "durable"] },
               label: { type: "string" },
+              gateCommand: { type: "string" },
+              gateTimeoutMs: { type: "number" },
               maxJitterMs: { type: "number" }
             },
             required: ["expression", "prompt"]

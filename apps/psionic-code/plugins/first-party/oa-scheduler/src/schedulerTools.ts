@@ -42,6 +42,10 @@ const CronCreateSchema = Schema.Struct({
   prompt: Schema.optionalKey(Schema.String),
   scope: Schema.optionalKey(Schema.Literals(["session", "durable"])),
   label: Schema.optionalKey(Schema.String),
+  gateCommand: Schema.optionalKey(Schema.String),
+  gate_command: Schema.optionalKey(Schema.String),
+  gateTimeoutMs: Schema.optionalKey(Schema.Number),
+  gate_timeout_ms: Schema.optionalKey(Schema.Number),
   maxJitterMs: Schema.optionalKey(Schema.Number),
   max_jitter_ms: Schema.optionalKey(Schema.Number)
 })
@@ -188,6 +192,8 @@ export function createCronTools(
         prompt: { type: "string" },
         scope: { type: "string", enum: ["session", "durable"] },
         label: { type: "string" },
+        gateCommand: { type: "string" },
+        gateTimeoutMs: { type: "number" },
         maxJitterMs: { type: "number" }
       },
       required: ["expression", "prompt"]
@@ -245,6 +251,8 @@ export function createCronTools(
         }
         const scope = (d.value.scope ?? "session") as ScheduledTaskScope
         const maxJitterMs = d.value.maxJitterMs ?? d.value.max_jitter_ms
+        const gateCommand = (d.value.gateCommand ?? d.value.gate_command)?.trim() || undefined
+        const gateTimeoutMs = d.value.gateTimeoutMs ?? d.value.gate_timeout_ms
 
         let created: ScheduledCronTask
         if (hooks?.invokeViaModWorker) {
@@ -258,6 +266,8 @@ export function createCronTools(
                 prompt,
                 scope,
                 ...(d.value.label ? { label: d.value.label } : {}),
+                ...(gateCommand ? { gateCommand } : {}),
+                ...(gateTimeoutMs !== undefined ? { gateTimeoutMs } : {}),
                 ...(maxJitterMs !== undefined ? { maxJitterMs } : {})
               }
             })
@@ -283,6 +293,8 @@ export function createCronTools(
                     prompt,
                     scope,
                     label: d.value.label,
+                    gateCommand,
+                    gateTimeoutMs,
                     maxJitterMs
                   }),
                 catch: (err) => (err instanceof Error ? err.message : String(err))
@@ -306,6 +318,8 @@ export function createCronTools(
                   prompt,
                   scope,
                   label: d.value.label,
+                  gateCommand,
+                  gateTimeoutMs,
                   maxJitterMs
                 }),
               catch: (err) => (err instanceof Error ? err.message : String(err))

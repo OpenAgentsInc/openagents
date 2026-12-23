@@ -18,7 +18,8 @@ import {
   type CreateSessionDriverContext,
   type PsionicSessionDriver,
   type PsionicSessionInstance,
-  type SessionDriverTurnContext
+  type SessionDriverTurnContext,
+  type UpstreamMcpProxyRegistry
 } from "@openagentsinc/agent/server/index.ts"
 import { cloudCapabilities } from "#capabilities/cloud"
 import { resolveModelContextWindowTokens } from "../contracts/sessionView.ts"
@@ -104,6 +105,8 @@ export interface ChatSessionDriverOptions {
   readonly defaultSessionOptions?: ChatSessionOptions | undefined
   readonly defaultTools?: ReadonlyArray<WorkspaceTool> | undefined
   readonly sessionFactory?: DaemonSessionFactory | undefined
+  readonly mcpUpstreamProxy?: UpstreamMcpProxyRegistry | undefined
+  readonly getDaemonBaseUrl?: (() => string | undefined) | undefined
 }
 
 function toTaskSummary(task: TaskState): SessionTaskSummary {
@@ -537,6 +540,13 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
               refreshSystemPrompt
             })
           }
+        }
+
+        if (options.mcpUpstreamProxy && options.getDaemonBaseUrl) {
+          session.getMcpManager()?.bindDaemonUpstreamProxy(
+            options.mcpUpstreamProxy,
+            options.getDaemonBaseUrl
+          )
         }
 
         const flushTranscriptSync = (): void => {

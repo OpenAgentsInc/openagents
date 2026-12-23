@@ -34,6 +34,25 @@ export async function startPairedNetworkGateway(options: {
       const method = req.method ?? "GET"
       const rawUrl = req.url ?? "/"
       const pathnameOnly = rawUrl.split("?")[0] ?? "/"
+      if (pathnameOnly === "/mcp" || pathnameOnly.startsWith("/mcp/")) {
+        const cors = getMobileCorsHeaders(
+          typeof req.headers.origin === "string" ? req.headers.origin : undefined
+        )
+        res.writeHead(403, {
+          "content-type": "application/json",
+          "cache-control": "no-store",
+          ...cors
+        })
+        res.end(
+          JSON.stringify({
+            _tag: "NonLoopbackForbiddenError",
+            url: rawUrl,
+            message:
+              "Loopback MCP endpoints (/mcp, /mcp/up/*) are forbidden on network gateways"
+          })
+        )
+        return
+      }
       const isWebSurfaceRoute =
         pathnameOnly === "/" || pathnameOnly === "/favicon.ico" || pathnameOnly === "/auth/session"
       const activeAddr = server.address()

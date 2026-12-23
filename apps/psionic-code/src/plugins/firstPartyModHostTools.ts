@@ -244,6 +244,12 @@ export function buildFirstPartyModHostTools(
                 prompt,
                 scope,
                 ...(typeof rec["label"] === "string" ? { label: rec["label"] } : {}),
+                ...(typeof rec["gateCommand"] === "string"
+                  ? { gateCommand: rec["gateCommand"] }
+                  : {}),
+                ...(typeof rec["gateTimeoutMs"] === "number"
+                  ? { gateTimeoutMs: rec["gateTimeoutMs"] }
+                  : {}),
                 ...(typeof rec["maxJitterMs"] === "number"
                   ? { maxJitterMs: rec["maxJitterMs"] }
                   : {})

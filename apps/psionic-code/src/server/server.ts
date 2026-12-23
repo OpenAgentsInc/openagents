@@ -24,6 +24,7 @@ import {
 import {
   SERVICE_SCHEMA_VERSION,
   ServerProcess,
+  UpstreamMcpProxyRegistry,
   readServiceRegistrationSync,
   resolveDefaultPsionicServiceDir,
   resolveServiceFilePath,
@@ -102,6 +103,7 @@ export interface PsionicDaemonServerOptions {
   readonly managedSettingsPath?: string | null | undefined
   readonly skillsDebounceMs?: number | undefined
   readonly watchSkillsFs?: boolean | undefined
+  readonly mcpUpstreamProxy?: UpstreamMcpProxyRegistry | undefined
 }
 
 export function resolveDefaultDaemonDir(homeDir: string = os.homedir()): string {
@@ -262,6 +264,7 @@ interface DaemonSkillsSseSubscriber {
 export class PsionicDaemonServer {
   private readonly options: PsionicDaemonServerOptions
   private readonly serviceFile: string
+  private readonly mcpUpstreamProxy: UpstreamMcpProxyRegistry
   private scope: Scope.Closeable | undefined
   private started: StartedServerProcess | undefined
   private releaseParentBinding: (() => void) | undefined
@@ -276,6 +279,12 @@ export class PsionicDaemonServer {
   constructor(options: PsionicDaemonServerOptions = {}) {
     this.options = options
     this.serviceFile = getDaemonStateFilePath(options.daemonDir)
+    this.mcpUpstreamProxy =
+      options.mcpUpstreamProxy ?? new UpstreamMcpProxyRegistry({ fetchImpl: options.fetchImpl })
+  }
+
+  getMcpUpstreamProxy(): UpstreamMcpProxyRegistry {
+    return this.mcpUpstreamProxy
   }
 
   get host(): "127.0.0.1" {
@@ -372,12 +381,15 @@ export class PsionicDaemonServer {
           sessionFactory: self.options.sessionFactory,
           defaultEndpoint: self.options.defaultEndpoint,
           defaultSessionOptions: self.options.defaultSessionOptions,
-          defaultTools: self.options.defaultTools
+          defaultTools: self.options.defaultTools,
+          mcpUpstreamProxy: self.mcpUpstreamProxy,
+          getDaemonBaseUrl: () => (self.started ? `http://127.0.0.1:${self.port}` : undefined)
         })
         const proc = yield* ServerProcess.start({
           hostname: "127.0.0.1",
           port: self.options.port ?? 0,
           token: self.options.token,
+          mcpUpstreamProxy: self.mcpUpstreamProxy,
           webServe: self.options.webServe,
           stdinLease: self.options.stdinLease,
           stdin: self.options.stdin,

@@ -65,7 +65,14 @@ import { buildQuarantineMarkerFile } from "../plugins/manifest.ts"
 import { isCapabilityQuarantined, listPendingQuarantineMarkerFiles } from "../plugins/quarantine.ts"
 import type { TaskRuntime } from "../runtime/taskRuntime.ts"
 import type { WorkspaceTool, WorkspaceToolContext } from "../tools/workspaceTools.ts"
-import { PSIONIC_CODE_VERSION } from "../version.ts"
+import {
+  McpManagerSubagentProxyCoordinator,
+  sanitizeSubagentMcpEnv,
+  type MintSubagentMcpProxyOptions,
+  type ProxiedAcpHttpMcpServer,
+  type SubagentMcpProxySession
+} from "./subagentProxyBridge.ts"
+import type { UpstreamMcpProxyRegistry } from "@openagentsinc/agent/server/mcpUpstreamProxy.ts"
 import {
   authenticateMcpServerOAuth,
   collectStoredMcpOAuthSecrets,
@@ -180,6 +187,14 @@ export type {
   StoredMcpOAuthGrant
 }
 
+import { PSIONIC_CODE_VERSION } from "../version.ts"
+export {
+  sanitizeSubagentMcpEnv,
+  type MintSubagentMcpProxyOptions,
+  type ProxiedAcpHttpMcpServer,
+  type SubagentMcpProxySession
+}
+
 const resolveEnvPairs = resolveDiscoveredMcpVariables
 
 export interface McpManagerOptions {
@@ -239,6 +254,7 @@ export class McpManager {
   private elicitationHandler?: McpElicitationHandler | undefined
   private ownedLoopbackHost: SessionMcpHost | undefined
   private activeLoopbackBinding: ScopedMcpGatewayBinding | undefined
+  private readonly subagentProxyCoordinator: McpManagerSubagentProxyCoordinator
   private readonly pluginRegistrations = new Map<string, PluginMcpServerRegistration>()
   private readonly pluginAccountProfiles = new Map<string, string>()
   private readonly states = new Map<string, McpServerState>()
@@ -280,6 +296,14 @@ export class McpManager {
       if (reg.accountProfile)
         this.pluginAccountProfiles.set(reg.pluginId.trim().toLowerCase(), reg.accountProfile)
     }
+    this.subagentProxyCoordinator = new McpManagerSubagentProxyCoordinator({
+      getHomeDir: () => this.homeDir,
+      getEnv: () => this.env,
+      getFetchImpl: () => this.fetchImpl,
+      getSessionId: () => this.sessionId,
+      getStates: () => this.states,
+      getExtraScrubSecrets: () => this.scrubSecrets
+    })
     this.refreshDiscovery()
   }
 
@@ -633,11 +657,25 @@ export class McpManager {
     return host.revokeScopedMcpBinding(credId)
   }
 
+  bindDaemonUpstreamProxy(
+    registry: UpstreamMcpProxyRegistry,
+    getDaemonBaseUrl: () => string | undefined
+  ): void {
+    this.subagentProxyCoordinator.bindDaemonProxy(registry, getDaemonBaseUrl)
+  }
+
+  mintSubagentMcpProxySession(
+    options: MintSubagentMcpProxyOptions = {}
+  ): Promise<SubagentMcpProxySession> {
+    return this.subagentProxyCoordinator.mintSubagentSession(options)
+  }
+
   async closeLoopbackBroker(): Promise<void> {
     this.revokeLoopbackBrokerBinding()
     const owned = this.ownedLoopbackHost
     this.ownedLoopbackHost = undefined
     if (owned) await owned.close()
+    await this.subagentProxyCoordinator.close()
   }
 
   private async ensureLoopbackBrokerEndpoint(

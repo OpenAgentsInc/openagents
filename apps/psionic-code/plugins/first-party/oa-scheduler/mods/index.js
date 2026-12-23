@@ -82,12 +82,16 @@ export default function activate($) {
       if (scope !== "session" && scope !== "durable") {
         throw new Error("cron_create 'scope' must be 'session' or 'durable'.");
       }
+      const gateCmd = args.gateCommand ?? args.gate_command;
+      const gateTo = args.gateTimeoutMs ?? args.gate_timeout_ms;
       if ($.tools.psionic_host && typeof $.tools.psionic_host.cron_create === "function") {
         return await $.tools.psionic_host.cron_create({
           expression: clean,
           prompt,
           scope,
           ...(typeof args.label === "string" ? { label: args.label } : {}),
+          ...(typeof gateCmd === "string" && gateCmd.trim() ? { gateCommand: gateCmd.trim() } : {}),
+          ...(typeof gateTo === "number" ? { gateTimeoutMs: gateTo } : {}),
           ...(typeof (args.maxJitterMs ?? args.max_jitter_ms) === "number"
             ? { maxJitterMs: args.maxJitterMs ?? args.max_jitter_ms }
             : {})
@@ -101,7 +105,9 @@ export default function activate($) {
           expandedExpression: expanded,
           prompt,
           scope,
-          ...(typeof args.label === "string" ? { label: args.label } : {})
+          ...(typeof args.label === "string" ? { label: args.label } : {}),
+          ...(typeof gateCmd === "string" && gateCmd.trim() ? { gateCommand: gateCmd.trim() } : {}),
+          ...(typeof gateTo === "number" ? { gateTimeoutMs: gateTo } : {})
         }
       };
     }
