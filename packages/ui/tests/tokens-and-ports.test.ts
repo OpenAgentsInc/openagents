@@ -24,8 +24,8 @@ import {
 } from "../src/tokens/index.ts"
 
 describe("@openagentsinc/ui tokens & dom ports", () => {
-  it("builds Darklit themed HTML documents and style tags", () => {
-    expect(UI_COLOR_THEMES.map((theme) => theme.id)).toEqual(["darklit"])
+  it("builds Darklit and Arcade themed HTML documents and style tags", () => {
+    expect(UI_COLOR_THEMES.map((theme) => theme.id)).toEqual(["darklit", "arcade"])
     const tokens = getThemedHtmlTokens(DEFAULT_COLOR_THEME_ID)
     expect(tokens.surface).toBe("#000000")
     expect(tokens.ink).toBe("#f5f5f7")
@@ -33,6 +33,21 @@ describe("@openagentsinc/ui tokens & dom ports", () => {
     expect(tokens.colorScheme).toBe("dark")
     // A retired theme id still yields Darklit.
     expect(getThemedHtmlTokens("light")).toEqual(tokens)
+
+    const arcadeTokens = getThemedHtmlTokens("arcade")
+    expect(arcadeTokens.themeId).toBe("arcade")
+    expect(arcadeTokens.surface).toBe("#030303")
+    expect(arcadeTokens.ink).toBe("#f4f2f1")
+    expect(arcadeTokens.colorScheme).toBe("dark")
+
+    const arcadeDoc = buildThemedHtmlDocument({
+      title: "Arcade HUD",
+      bodyHtml: "<main>hud</main>",
+      themeId: "arcade"
+    })
+    expect(arcadeDoc).toContain('data-theme="dark" data-color-theme="arcade"')
+    expect(arcadeDoc).toContain('<meta name="theme-color" content="#030303" />')
+    expect(arcadeDoc).toContain("--oa-void:#030303")
 
     const styleTag = buildThemedBaseStyleTag({ bodyPadding: "12px" })
     expect(styleTag).toContain("--oa-void:#000000")

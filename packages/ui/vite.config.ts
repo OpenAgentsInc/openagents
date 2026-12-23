@@ -13,6 +13,7 @@ export default {
     lib: {
       entry: {
         index: path.resolve(here, "src/index.ts"),
+        arcade: path.resolve(here, "src/arcade/index.ts"),
         contracts: path.resolve(here, "src/contracts/index.ts"),
         tokens: path.resolve(here, "src/tokens/index.ts"),
         icons: path.resolve(here, "src/icons/index.ts"),

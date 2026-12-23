@@ -2491,7 +2491,7 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
     }
   })
 
-  it("stores only the Darklit theme id in DesktopStore and resolves every retired id to Darklit window chrome", () => {
+  it("stores Darklit and Arcade theme ids in DesktopStore and resolves every retired id to Darklit window chrome", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-desktop-themes-"))
     const store = createDesktopStore(path.join(tmp, "desktop.db"))
     try {
@@ -2503,8 +2503,18 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
         backgroundColor: "#000000",
         symbolColor: "#f5f5f7"
       }
+      const arcade = {
+        id: "arcade",
+        polarity: "dark",
+        backgroundColor: "#030303",
+        symbolColor: "#f4f2f1"
+      }
       expect(resolveDesktopThemeWindowColors()).toEqual(darklit)
+      expect(resolveDesktopThemeWindowColors("arcade")).toEqual(arcade)
       expect(isValidDesktopColorTheme("darklit")).toBe(true)
+      expect(isValidDesktopColorTheme("arcade")).toBe(true)
+      expect(store.savePrefs({ colorTheme: "arcade" }).colorTheme).toBe("arcade")
+      expect(store.getPrefs().colorTheme).toBe("arcade")
       expect(store.savePrefs({ colorTheme: "darklit" }).colorTheme).toBe("darklit")
 
       // Darklit is the only theme. A retired id is no longer valid: it is never stored and it

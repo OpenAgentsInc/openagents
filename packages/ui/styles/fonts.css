@@ -1,7 +1,8 @@
-/* Psionic Sans & Psionic Mono, self-hosted variable fonts (SIL OFL 1.1).
- * The bundler copies the woff2 files next to the stylesheet, so no font comes
- * from a third-party host. Each face is `font-display: swap` and spans weights
- * 100–900. "Psionic Sans" is first in --font-sans; "Psionic Mono" is first in --font-mono. */
+/* Psionic Sans & Psionic Mono, self-hosted variable fonts (SIL OFL 1.1), plus
+ * Protomolecule self-hosted display accent face for occasional Arcade HUD wordmarks.
+ * The bundler copies font files next to the stylesheet, so no font comes from a
+ * third-party host. "Psionic Sans" is first in --font-sans; "Psionic Mono" is
+ * first in --font-mono; "Protomolecule" is bound only to --oa-font-accent in Arcade. */
 @font-face {
   font-family: "Psionic Sans";
   font-style: normal;
@@ -16,4 +17,12 @@
   font-display: swap;
   font-weight: 100 900;
   src: url("../fonts/PsionicMono-Variable.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Protomolecule";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url("../fonts/Protomolecule.otf") format("opentype");
 }

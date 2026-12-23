@@ -1,5 +1,7 @@
 export * from "./types.ts"
 export * from "./Theme.ts"
+export * from "./ThemeSwitcher.ts"
+export * from "./arcade/index.ts"
 export * from "./Icon.ts"
 export * from "./Surface.ts"
 export * from "./Alert.ts"

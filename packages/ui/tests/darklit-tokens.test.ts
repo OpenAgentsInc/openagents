@@ -6,6 +6,8 @@ import { DARKLIT_SYNTAX_CSS, tokenizeCodeLine } from "@openagentsinc/shared/synt
 import {
   applyColorTheme,
   applyTheme,
+  ARCADE_THEME,
+  ARCADE_TOKENS,
   DARKLIT_TOKENS,
   getColorThemeSpec,
   isUiColorThemeId,
@@ -51,7 +53,7 @@ const RETIRED_THEME_IDS = [
   42
 ]
 
-describe("Darklit tokens", () => {
+describe("Darklit & Arcade tokens", () => {
   const reference = oaTokens(referenceCss)
   const semantic = oaTokens(readStyle("variables-semantic.css"))
   const standalone = oaTokens(readStyle("tokens-standalone.css"))
@@ -150,7 +152,6 @@ describe("Darklit tokens", () => {
     expect(composerCss).toContain("color: var(--oa-syn-fn);")
     expect(composerCss).toContain("color: var(--oa-syn-variable);")
 
-    // Lossless invariant across TS, Python, JSON, Shell, and HTTP
     const samples: ReadonlyArray<readonly [string, string]> = [
       ['const client = new OpenAI({ baseURL: "https://openagents.com/api/v1", timeout: 30 }) // init', "ts"],
       ['curl -sN https://openagents.com/api/v1/chat/completions -H "Authorization: Bearer $OPENAGENTS_API_KEY"', "sh"],
@@ -165,7 +166,7 @@ describe("Darklit tokens", () => {
     }
   })
 
-  it("puts Psionic Sans and Psionic Mono exclusively in font stacks, self-hosted via fonts.css", () => {
+  it("puts Psionic Sans and Psionic Mono in chrome/code stacks and self-hosts Protomolecule for Arcade accents", () => {
     const css = readStyle("variables-semantic.css")
     expect(css).toContain('--font-sans: "Psionic Sans", sans-serif;')
     expect(css).toContain('--font-mono: "Psionic Mono", monospace;')
@@ -173,9 +174,14 @@ describe("Darklit tokens", () => {
     const fontsCss = readStyle("fonts.css")
     expect(fontsCss).toContain('font-family: "Psionic Sans";')
     expect(fontsCss).toContain('font-family: "Psionic Mono";')
+    expect(fontsCss).toContain('font-family: "Protomolecule";')
     expect(fontsCss).not.toContain("@fontsource")
+    expect(fontsCss).not.toContain("Space Grotesk")
+    const themesCss = readStyle("color-themes.css")
+    expect(themesCss).toContain('--oa-font-accent: "Protomolecule", "Psionic Sans", sans-serif;')
     for (const entry of ["index.css", "app.css", "mobile.css"]) {
       expect(readStyle(entry), entry).toContain('@import "./fonts.css";')
+      expect(readStyle(entry), entry).toContain('@import "./arcade.css";')
     }
     for (const step of ["display", "title", "heading", "body", "ui", "micro", "code"]) {
       expect(css, step).toMatch(new RegExp(`--text-${step}: [0-9.]+rem;`))
@@ -184,16 +190,19 @@ describe("Darklit tokens", () => {
   })
 
   it("has no light theme, system mode or retired theme selector in any kit stylesheet", () => {
+    const allowedThemes = new Set(["darklit", "arcade"])
     for (const name of readdirSync(stylesDir).filter((file) => file.endsWith(".css"))) {
       const css = readStyle(name).replace(/\/\*[\s\S]*?\*\//g, "")
       expect(css, name).not.toMatch(/prefers-color-scheme/)
       expect(css, name).not.toMatch(/data-theme=["']?light/)
       expect(css, name).not.toMatch(/color-scheme:\s*light/)
-      expect(css, name).not.toMatch(/data-color-theme[\^$*~|]?=/)
+      for (const m of css.matchAll(/data-color-theme\s*[\^$*~|]?=\s*["']?([a-z0-9-]+)["']?/gi)) {
+        expect(allowedThemes.has(m[1]!), `${name}: unexpected data-color-theme="${m[1]}"`).toBe(true)
+      }
     }
   })
 
-  it("resolves every stored or retired theme value to Darklit without throwing", () => {
+  it("resolves retired theme values to Darklit without throwing and honors Arcade", () => {
     for (const raw of RETIRED_THEME_IDS) {
       expect(normalizeColorThemeId(raw)).toBe("darklit")
       expect(getColorThemeSpec(raw).id).toBe("darklit")
@@ -203,5 +212,10 @@ describe("Darklit tokens", () => {
       expect(isUiColorThemeId(raw)).toBe(false)
     }
     expect(isUiColorThemeId("darklit")).toBe(true)
+    expect(isUiColorThemeId("arcade")).toBe(true)
+    expect(normalizeColorThemeId("arcade")).toBe("arcade")
+    expect(getColorThemeSpec("arcade")).toEqual(ARCADE_THEME)
+    expect(applyColorTheme("arcade", { persist: false }).windowBackgroundHex).toBe(ARCADE_TOKENS.void)
+    applyColorTheme("darklit", { persist: false })
   })
 })

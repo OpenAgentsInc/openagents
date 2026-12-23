@@ -8,6 +8,8 @@
  * color literal of its own.
  */
 
+@import "./arcade.css";
+
 @layer oa.workbench {
   .oa-lib-root {
     --_void: var(--oa-void, black);

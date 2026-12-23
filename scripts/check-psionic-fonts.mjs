@@ -23,7 +23,7 @@ import { fileURLToPath } from "node:url"
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 export const DEFAULT_ROOT = path.resolve(__dirname, "..")
 
-const ALLOWED_FONT_BINARY_RE = /^Psionic(?:Sans|Mono)(?:-[A-Za-z0-9._-]+)?\.(?:woff2|ttf)$/
+const ALLOWED_FONT_BINARY_RE = /^(?:Psionic(?:Sans|Mono)(?:-[A-Za-z0-9._-]+)?\.(?:woff2|ttf)|Protomolecule\.otf)$/
 const FONT_EXT_RE = /\.(?:woff2?|ttf|otf|eot|ttc)$/i
 const CODE_EXT_RE = /\.(?:ts|tsx|js|mjs|cjs|css|html|svg)$/i
 
@@ -39,7 +39,7 @@ export const BANNED_NAMED_FONT_RE =
 const FONT_DECL_RE =
   /(?:(?<![\w-])(?:font-family|--(?:active-|dk-)?font-(?:sans|mono|prose)|--mono)\s*:\s*([^;}{"\n]+|"[^"]*"[^;}{\n]*|'[^']*'[^;}{\n]*)|(?:\bfontFamily|\bfontStack)\s*:\s*(["'`][^"'`\n]+["'`])|\bfont-family=(["'][^"'\n]+["'])|\bctx\.font\s*=\s*(["'`][^"'`\n]+["'`])|(?<![\w-])font\s*:\s*([^;}{\n]+))/gi
 
-const ALLOWED_FONT_FACE_FAMILY_RE = /^["']?Psionic (?:Sans|Mono)["']?$/
+const ALLOWED_FONT_FACE_FAMILY_RE = /^["']?(?:Psionic (?:Sans|Mono)|Protomolecule)["']?$/
 
 const SKIP_PREFIXES = [
   "vendor/",

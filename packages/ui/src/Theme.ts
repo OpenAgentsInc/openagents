@@ -1,18 +1,15 @@
 import { getUiStorage } from "./dom/storageAdapter.ts"
-import { Command, Component } from "effect/ui"
+import { Command, Component, Subscription } from "effect/ui"
 import type { Html } from "effect/ui/html"
-import { Effect, Schema } from "effect"
+import { Effect, Queue, Schema, Stream } from "effect"
 import { type ResolvedUiTheme, UiColorThemeId, UiThemeMode } from "./types.ts"
 
 export type UiTheme = UiThemeMode
 
 const THEME_STORAGE_KEY = "oa.theme.mode.v1"
 export const COLOR_THEME_STORAGE_KEY = "oa.color.theme.v1"
+export const COLOR_THEME_CHANGE_EVENT = "oa:color-theme-change"
 
-/**
- * Darklit is the only OpenAgents theme. There is no light mode, no "system"
- * mode and no theme picker (docs/design/DESIGN-SYSTEM.md §2.5).
- */
 export const DEFAULT_COLOR_THEME_ID: UiColorThemeId = "darklit"
 
 /**
@@ -56,6 +53,80 @@ export const DARKLIT_TOKENS = {
   durRingMs: 1100,
   fontSans: '"Psionic Sans", sans-serif',
   fontMono: '"Psionic Mono", monospace',
+  fontAccent: '"Psionic Sans", sans-serif',
+  fontFeatureSettings: '"kern" 1'
+} as const
+
+/**
+ * Arcade HUD token values ported from `OpenAgentsInc/arcade/app/theme/colors.ts`.
+ * Uses `Psionic Sans` for all chrome, `Psionic Mono` strictly for code/terminals,
+ * and self-hosted `Protomolecule` exclusively for occasional display/wordmark accents.
+ */
+export const ARCADE_TOKENS = {
+  void: "#030303",
+  black: "#000000",
+  surface0: "#07141a",
+  surface1: "#0a2029",
+  surface2: "#0e2c38",
+  surface3: "#164e63",
+  hairlineSubtle: "rgba(69, 210, 255, 0.11)",
+  hairline: "#164e63",
+  hairlineStrong: "#5bc6e0",
+  inkPrimary: "#f4f2f1",
+  inkWhite: "#ffffff",
+  inkBody: "#d7cec9",
+  /** `neutral500` (`#978f8a`, 6.5:1 contrast on `#030303`) passes WCAG AA. */
+  inkMuted: "#978f8a",
+  inkGray: "#7b7c7f",
+  inkFaint: "#564e4a",
+  inkInverse: "#030303",
+  semOk: "#22d3ee",
+  semAlert: "#f06458",
+  semInfo: "#5bc6e0",
+  semWarn: "#ffbb50",
+  tint: "#5bc6e0",
+  cyan100: "#cffafe",
+  cyan200: "#a5f3fc",
+  cyan300: "#67e8f9",
+  cyan400: "#22d3ee",
+  cyan500: "#06b6d4",
+  cyan600: "#0891b2",
+  cyan700: "#0e7490",
+  cyan800: "#155e75",
+  cyan900: "#164e63",
+  cyan950: "#083344",
+  terracotta: "#c76542",
+  amber: "#ffbb50",
+  angry100: "#f2d6cd",
+  angry500: "#c03403",
+  neutral800: "#191015",
+  neutral700: "#3c3836",
+  secondary500: "#41476e",
+  overlay20: "rgba(69, 210, 255, 0.11)",
+  overlay50: "rgba(69, 210, 255, 0.05)",
+  overlay75: "rgba(0, 0, 0, 0.75)",
+  spotlightCore: "rgba(0, 42, 59, 0.7)",
+  conicCyan: "#00ffff",
+  conicAqua: "rgb(0, 248, 248)",
+  typingCursor: "#8ea960",
+  faerieBubble: "#1c1c1d",
+  synKeyword: "#67e8f9",
+  synString: "#86d4a4",
+  synNumber: "#ffbb50",
+  synType: "#22d3ee",
+  synFn: "#5bc6e0",
+  synProperty: "#f4f2f1",
+  synVariable: "#c76542",
+  synOperator: "#978f8a",
+  synComment: "#7b7c7f",
+  ease: "cubic-bezier(0.22, 1, 0.36, 1)",
+  durFastMs: 140,
+  durBaseMs: 220,
+  durQuickMs: 300,
+  durRingMs: 1100,
+  fontSans: '"Psionic Sans", sans-serif',
+  fontMono: '"Psionic Mono", monospace',
+  fontAccent: '"Protomolecule", "Psionic Sans", sans-serif',
   fontFeatureSettings: '"kern" 1'
 } as const
 
@@ -113,23 +184,52 @@ export const DARKLIT_THEME: UiColorThemeSpec = {
   }
 }
 
-/** The theme list has one entry. It stays a list so existing callers keep working. */
-export const UI_COLOR_THEMES: ReadonlyArray<UiColorThemeSpec> = [DARKLIT_THEME]
+export const ARCADE_THEME: UiColorThemeSpec = {
+  id: "arcade",
+  label: "Arcade",
+  polarity: "dark",
+  description: "Cyan HUD on black.",
+  windowBackgroundHex: ARCADE_TOKENS.void,
+  windowSymbolHex: ARCADE_TOKENS.inkPrimary,
+  swatch: {
+    canvasBg: ARCADE_TOKENS.void,
+    sidebarBg: ARCADE_TOKENS.surface0,
+    fg: ARCADE_TOKENS.inkPrimary,
+    mutedFg: ARCADE_TOKENS.inkMuted,
+    border: ARCADE_TOKENS.hairline,
+    accentBg: ARCADE_TOKENS.tint,
+    accentFg: ARCADE_TOKENS.inkInverse,
+    syntax1: ARCADE_TOKENS.synNumber,
+    syntax2: ARCADE_TOKENS.synType,
+    syntax3: ARCADE_TOKENS.synFn,
+    syntax4: ARCADE_TOKENS.synVariable,
+    diffAddedBg: "#22d3ee24",
+    diffAddedFg: ARCADE_TOKENS.semOk,
+    diffRemovedBg: "#f0645824",
+    diffRemovedFg: ARCADE_TOKENS.semAlert
+  }
+}
 
-export const isUiColorThemeId = (raw: unknown): raw is UiColorThemeId => raw === "darklit"
+export const UI_COLOR_THEMES: ReadonlyArray<UiColorThemeSpec> = [DARKLIT_THEME, ARCADE_THEME]
+
+export const isUiColorThemeId = (raw: unknown): raw is UiColorThemeId =>
+  raw === "darklit" || raw === "arcade"
 
 /**
- * Every value resolves to Darklit, including the ids of retired themes
- * (`institute-noir`, `light`, `dark-midnight`, ...) that may still be stored.
+ * Valid theme ids (`darklit` and `arcade`) stay intact; retired or unknown
+ * values (`institute-noir`, `light`, `dark-midnight`, `system`, ...) normalize
+ * safely to `darklit` without throwing.
  */
-export const normalizeColorThemeId = (_raw?: unknown): UiColorThemeId => DEFAULT_COLOR_THEME_ID
+export const normalizeColorThemeId = (raw?: unknown): UiColorThemeId =>
+  raw === "arcade" ? "arcade" : DEFAULT_COLOR_THEME_ID
 
-export const getColorThemeSpec = (_themeId?: unknown): UiColorThemeSpec => DARKLIT_THEME
+export const getColorThemeSpec = (themeId?: unknown): UiColorThemeSpec =>
+  normalizeColorThemeId(themeId) === "arcade" ? ARCADE_THEME : DARKLIT_THEME
 
-/** Darklit is dark. `light` and `system` are retired and resolve to dark. */
+/** Both Darklit and Arcade are dark. `light` and `system` resolve to dark. */
 export const resolveTheme = (_theme?: unknown): ResolvedUiTheme => "dark"
 
-/** Any stored mode, including the retired `light` and `system`, reads back as `dark`. */
+/** Any stored mode, including retired `light` and `system`, reads back as `dark`. */
 export const readStoredThemeMode = (): UiTheme | null => {
   if (typeof window === "undefined") return null
   try {
@@ -140,12 +240,13 @@ export const readStoredThemeMode = (): UiTheme | null => {
   return null
 }
 
-/** Any stored theme id, including a retired one, reads back as Darklit. */
+/** Reads stored color theme (`darklit` or `arcade`), normalizing retired ids to `darklit`. */
 export const readStoredColorTheme = (): UiColorThemeId | null => {
   if (typeof window === "undefined") return null
   try {
     const storage = getUiStorage()
-    if (storage?.getItem(COLOR_THEME_STORAGE_KEY) != null) return DEFAULT_COLOR_THEME_ID
+    const rawColor = storage?.getItem(COLOR_THEME_STORAGE_KEY)
+    if (rawColor != null) return normalizeColorThemeId(rawColor)
     if (storage?.getItem(THEME_STORAGE_KEY) != null) return DEFAULT_COLOR_THEME_ID
   } catch {
     // ignore storage access errors
@@ -153,40 +254,58 @@ export const readStoredColorTheme = (): UiColorThemeId | null => {
   return null
 }
 
-export const getActiveColorTheme = (): UiColorThemeId => DEFAULT_COLOR_THEME_ID
+export const getActiveColorTheme = (): UiColorThemeId => {
+  if (typeof document !== "undefined" && document.documentElement) {
+    const attr = document.documentElement.getAttribute("data-color-theme")
+    if (isUiColorThemeId(attr)) return attr
+  }
+  return readStoredColorTheme() ?? DEFAULT_COLOR_THEME_ID
+}
 
 export const getTheme = (): UiTheme => "dark"
 
-const syncDocumentThemeMeta = (): void => {
+const syncDocumentThemeMeta = (spec: UiColorThemeSpec): void => {
   if (typeof document === "undefined") return
   document
     .querySelector?.('meta[name="theme-color"]')
-    ?.setAttribute("content", DARKLIT_THEME.windowBackgroundHex)
+    ?.setAttribute("content", spec.windowBackgroundHex)
   document.querySelector?.('meta[name="color-scheme"]')?.setAttribute("content", "dark")
 }
 
-const applyDarklitToDocument = (): void => {
+const applySpecToDocument = (spec: UiColorThemeSpec): void => {
   if (typeof document === "undefined" || !document.documentElement) return
   const root = document.documentElement
   root.setAttribute("data-theme", "dark")
   root.setAttribute("data-theme-mode", "dark")
-  root.setAttribute("data-color-theme", DARKLIT_THEME.id)
+  root.setAttribute("data-color-theme", spec.id)
   root.style.colorScheme = "dark"
-  syncDocumentThemeMeta()
+  syncDocumentThemeMeta(spec)
+}
+
+const dispatchColorThemeChangeEvent = (spec: UiColorThemeSpec): void => {
+  if (typeof window === "undefined" || typeof window.dispatchEvent !== "function") return
+  try {
+    if (typeof CustomEvent === "function") {
+      window.dispatchEvent(new CustomEvent(COLOR_THEME_CHANGE_EVENT, { detail: spec }))
+    }
+  } catch {
+    // ignore environments without CustomEvent dispatch support
+  }
 }
 
 /**
- * Applies Darklit to the document. The argument is accepted for callers that
- * still pass a stored id; whatever it is, the result is Darklit. With `persist`
- * the stored preference is rewritten to `darklit`, which migrates old values.
+ * Applies `darklit` or `arcade` to the document (normalizing retired ids to
+ * `darklit`), updates `<meta name="theme-color">`, persists to storage when
+ * `persist !== false`, notifies Desktop window chrome, and dispatches
+ * `oa:color-theme-change` for live Effect `Mount` animations.
  */
 export const applyColorTheme = (
-  _themeId?: unknown,
+  themeId?: unknown,
   options?: { readonly persist?: boolean | undefined }
 ): UiColorThemeSpec => {
-  const spec = DARKLIT_THEME
+  const spec = getColorThemeSpec(themeId)
   const persist = options?.persist !== false
-  applyDarklitToDocument()
+  applySpecToDocument(spec)
   if (persist && typeof window !== "undefined") {
     try {
       getUiStorage()?.setItem(COLOR_THEME_STORAGE_KEY, spec.id)
@@ -219,22 +338,67 @@ export const applyColorTheme = (
       // ignore desktop bridge errors
     }
   }
+  dispatchColorThemeChangeEvent(spec)
   return spec
 }
 
-/** Applies Darklit. `light` and `system` are retired, so the mode is always stored as `dark`. */
-export const applyTheme = (_theme?: unknown): void => {
+/** Applies dark polarity while preserving `arcade` if passed or active, migrating retired modes to `dark`. */
+export const applyTheme = (theme?: unknown): void => {
   if (typeof document === "undefined") return
-  applyDarklitToDocument()
+  const colorId = isUiColorThemeId(theme) ? theme : getActiveColorTheme()
+  const spec = getColorThemeSpec(colorId)
+  applySpecToDocument(spec)
   if (typeof window !== "undefined") {
     try {
       getUiStorage()?.setItem(THEME_STORAGE_KEY, "dark")
-      getUiStorage()?.setItem(COLOR_THEME_STORAGE_KEY, DARKLIT_THEME.id)
+      getUiStorage()?.setItem(COLOR_THEME_STORAGE_KEY, spec.id)
     } catch {
       // ignore storage quota / privacy errors
     }
   }
+  dispatchColorThemeChangeEvent(spec)
 }
+
+/**
+ * Imperative DOM listener helper for Canvas2D / SVG `Mount` animations that
+ * re-read CSS variables on live theme switches.
+ */
+export const subscribeColorThemeChanges = (
+  listener: (spec: UiColorThemeSpec) => void
+): (() => void) => {
+  if (typeof window === "undefined" || typeof window.addEventListener !== "function") {
+    return () => {}
+  }
+  const handler = (event: Event) => {
+    const detail = (event as CustomEvent<UiColorThemeSpec | undefined>).detail
+    listener(detail ?? getColorThemeSpec(getActiveColorTheme()))
+  }
+  window.addEventListener(COLOR_THEME_CHANGE_EVENT, handler)
+  return () => {
+    window.removeEventListener(COLOR_THEME_CHANGE_EVENT, handler)
+  }
+}
+
+/**
+ * Effect UI `Subscription` emitting whenever `applyColorTheme` switches between
+ * `darklit` and `arcade`.
+ */
+export const ColorThemeSubscription = <Msg>(
+  onChange: (spec: UiColorThemeSpec) => Msg
+) =>
+  Subscription.make(
+    "ui/ColorThemeSubscription",
+    Stream.callback<Msg>((queue) =>
+      Effect.acquireRelease(
+        Effect.sync(() =>
+          subscribeColorThemeChanges((spec) => {
+            Queue.offerUnsafe(queue, onChange(spec))
+          })
+        ),
+        (unsubscribe) => Effect.sync(unsubscribe)
+      )
+    )
+  )
 
 export const ApplyThemeCommand = Command.make(
   "ui/ApplyTheme",
@@ -266,12 +430,17 @@ export const ThemeProvider = <Msg>(
   h: Html.H<Msg>,
   options: {
     readonly theme: UiTheme
+    readonly colorTheme?: UiColorThemeId | undefined
     readonly className?: string | undefined
   }
 ) => {
-  const el = h.div
+  const colorTheme = options.colorTheme ? normalizeColorThemeId(options.colorTheme) : undefined
+  let el = h.div
     .class(options.className ? `oa-surface ${options.className}` : "oa-surface")
     .attr("data-theme", "dark")
     .attr("data-theme-mode", "dark")
+  if (colorTheme !== undefined) {
+    el = el.attr("data-color-theme", colorTheme)
+  }
   return el
 }

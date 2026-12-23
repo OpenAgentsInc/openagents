@@ -40,8 +40,8 @@ const DESKTOP_THEME_WINDOW_COLORS: Record<DesktopColorThemeId, DesktopThemeWindo
       {
         id: spec.id,
         polarity: "dark" as const,
-        backgroundColor: DARKLIT_GROUND,
-        symbolColor: DARKLIT_SYMBOL
+        backgroundColor: spec.windowBackgroundHex,
+        symbolColor: spec.windowSymbolHex
       }
     ])
   ) as Record<DesktopColorThemeId, DesktopThemeWindowColors>

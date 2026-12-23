@@ -18,9 +18,14 @@ test("accepts Psionic Sans and Psionic Mono @font-face and CSS variables", () =>
       font-family: "Psionic Mono";
       src: url("/fonts/PsionicMono-Variable.woff2") format("woff2");
     }
+    @font-face {
+      font-family: "Protomolecule";
+      src: url("/fonts/Protomolecule.otf") format("opentype");
+    }
     :root {
       --font-sans: "Psionic Sans", sans-serif;
       --font-mono: "Psionic Mono", monospace;
+      --oa-font-accent: "Protomolecule", "Psionic Sans", sans-serif;
     }
     body { font-family: var(--font-sans); }
     code { font-family: var(--font-mono); }

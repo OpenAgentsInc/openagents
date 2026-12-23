@@ -78,6 +78,7 @@ export const BROWSER_SUITES = [
   "packages/ui/tests/AuthScreen.tear.tsx",
   "packages/ui/tests/ZealotEvalWorkbench.tear.tsx",
   "packages/ui/tests/ZealotTrainingExplorer.tear.tsx",
+  "packages/ui/tests/ArcadeSuite.tear.tsx",
   "apps/web/src/tests/tear/chatWorkspace.tear.tsx",
   "apps/web/src/client/pages/__tests__/ExplorerPage.tear.tsx"
 ]
@@ -89,7 +90,7 @@ function runTear(args, opts = {}) {
     cwd: ROOT,
     stdio: opts.capture ? ["ignore", "pipe", "pipe"] : "inherit",
     encoding: "utf8",
-    timeout: opts.timeoutMs ?? 180_000,
+    timeout: opts.timeoutMs ?? (Number(process.env.TEAR_TIMEOUT_MS) || 300_000),
     env: { ...process.env, ...(opts.env ?? {}) }
   })
   if (res.error) {

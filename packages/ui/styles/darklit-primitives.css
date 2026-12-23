@@ -8072,6 +8072,10 @@
 
   /* Arwes-adapted SVG sci-fi frame overlay primitive (`SciFiFrame`). */
   .oa-frame {
+    --_frame-bg: var(--oa-frame-bg, var(--oa-void));
+    --_frame-bg-stroke: var(--oa-frame-bg-stroke, var(--oa-hairline));
+    --_frame-line: var(--oa-frame-line, var(--oa-hairline-strong));
+    --_frame-deco: var(--oa-frame-deco, var(--oa-ink-primary));
     position: absolute;
     inset: 0;
     z-index: 0;

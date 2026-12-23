@@ -4,12 +4,8 @@
  * Left: a tree of groups, components and stories. The mark at the top left
  * toggles it. Center: one story, or its matrix, on the void. Right: an
  * inspector with the controls generated from the story's args, the tokens the
- * component reads and its word count. Top right: viewport, ground and reduced
- * motion.
- *
- * The page never scrolls. Darklit is the only theme, so there is no theme
- * switch. At rest the shell's own words are the component name and nothing
- * else: every other piece of text is a value.
+ * component reads and its word count. Top right: theme switcher (Darklit /
+ * Arcade), viewport, ground and reduced motion.
  */
 import { Effect, Schema, Stream } from "effect"
 import { Subscription, UiSchema } from "effect/ui"
@@ -18,6 +14,15 @@ import { Button } from "../Button.ts"
 import { Icon } from "../Icon.ts"
 import { OpenAgentsMark } from "../icons/brand-marks.ts"
 import { RingGlyph } from "../RingGlyph.ts"
+import {
+  ApplyColorThemeCommand,
+  ColorThemeSubscription,
+  DEFAULT_COLOR_THEME_ID,
+  getActiveColorTheme,
+  isUiColorThemeId
+} from "../Theme.ts"
+import { ThemeSwitcher } from "../ThemeSwitcher.ts"
+import { UiColorThemeId } from "../types.ts"
 import { LibraryCanvas, libraryFrameAttribute } from "./Canvas.ts"
 import { ControlsPanel } from "./Controls.ts"
 import { libraryPath, resolveStory, storyTree } from "./registry.ts"
@@ -55,6 +60,7 @@ const LibraryShellModel = Schema.Struct({
       open: Schema.Record(Schema.String, Schema.Boolean)
     })
   ),
+  colorTheme: UiColorThemeId,
   viewport: ViewportValue,
   ground: GroundValue,
   reducedMotion: Schema.Boolean,
@@ -73,9 +79,15 @@ export const LibraryShellMessage = UiSchema.TaggedEnum({
   StoryArgChanged: { name: Schema.String, value: ArgValue },
   StoryActionLogged: { name: Schema.String, detail: Schema.String },
   ToggledNav: {},
-  /** Sent once in the browser: what the URL and the window ask for. */
-  Mounted: { viewport: Schema.NullOr(ViewportValue), narrow: Schema.Boolean },
+  /** Sent once in the browser: what the URL, active theme and window ask for. */
+  Mounted: {
+    viewport: Schema.NullOr(ViewportValue),
+    narrow: Schema.Boolean,
+    colorTheme: UiColorThemeId
+  },
   ToggledGroup: { slug: Schema.String, activeGroup: Schema.String },
+  PickedColorTheme: { colorTheme: UiColorThemeId },
+  SyncedColorTheme: { colorTheme: UiColorThemeId },
   PickedViewport: { viewport: ViewportValue },
   PickedGround: { ground: GroundValue },
   ToggledReducedMotion: {},
@@ -100,35 +112,48 @@ const narrowWidth = 900
 const phoneWidth = 480
 
 /**
- * Reads `?viewport=390` and the window width once the shell is in a browser.
- * The server can't know either, so it renders 1440 and lets CSS place the tree.
+ * Reads `?viewport=390`, `?theme=arcade` (or active document theme) and window
+ * width once the shell is in a browser.
  */
 const readLocation = Subscription.make(
   "library/location",
   Stream.fromEffect(
     Effect.sync(() => {
-      const raw = typeof window === "undefined"
-        ? Number.NaN
-        : Number(new URLSearchParams(window.location.search).get("viewport"))
-      // A phone can't show a wider frame, so it starts on the 390 frame.
+      const search = typeof window === "undefined"
+        ? null
+        : new URLSearchParams(window.location.search)
+      const rawViewport = search === null ? Number.NaN : Number(search.get("viewport"))
+      const queryTheme = search?.get("theme")
+      const colorTheme: UiColorThemeId = isUiColorThemeId(queryTheme)
+        ? queryTheme
+        : getActiveColorTheme()
       const phone = typeof window !== "undefined" && window.innerWidth <= phoneWidth
       return LibraryShellMessage.Mounted({
-        viewport: viewports.find((viewport) => viewport === raw) ?? (phone ? 390 : null),
-        narrow: typeof window !== "undefined" && window.innerWidth < narrowWidth
+        viewport: viewports.find((viewport) => viewport === rawViewport) ?? (phone ? 390 : null),
+        narrow: typeof window !== "undefined" && window.innerWidth < narrowWidth,
+        colorTheme
       })
     })
   )
 )
 
+const watchColorTheme = ColorThemeSubscription((spec) =>
+  LibraryShellMessage.SyncedColorTheme({ colorTheme: spec.id })
+)
+
 const storyKey = (file: StoryFile, story: Story): string => `${file.id}/${story.slug}`
 
-const measureKey = (id: string, args: StoryArgs, viewport: Viewport): string =>
-  `${id}?${JSON.stringify(args)}&${viewport}`
+const measureKey = (
+  id: string,
+  args: StoryArgs,
+  viewport: Viewport,
+  colorTheme: UiColorThemeId
+): string => `${id}?${JSON.stringify(args)}&${viewport}&${colorTheme}`
 
 /**
  * Reads the rendered canvas after the frame paints: the story's word count,
- * and the computed values of the design tokens. Keyed on the story and its
- * args, so it runs again whenever either changes. It never runs on the server.
+ * and the computed values of the design tokens. Keyed on the story, its args,
+ * viewport and active color theme, so it runs again whenever any changes.
  */
 const measureCanvas = (key: string) =>
   Subscription.make("library/measure", key, (measured) =>
@@ -173,6 +198,7 @@ export const LibraryShell = Html.component({
   init: () => ({
     nav: "auto" as "auto" | "open" | "closed",
     groupToggles: null,
+    colorTheme: DEFAULT_COLOR_THEME_ID,
     viewport: 1440 as Viewport,
     ground: "void" as Ground,
     reducedMotion: false,
@@ -183,9 +209,15 @@ export const LibraryShell = Html.component({
 
   subscriptions: ({ props, model }) => {
     const resolved = resolveStory(props.group ?? undefined, props.component ?? undefined, props.story ?? undefined)
-    if (resolved === undefined) return [readLocation]
+    if (resolved === undefined) return [readLocation, watchColorTheme]
     const id = storyKey(resolved.file, resolved.story)
-    return [readLocation, measureCanvas(measureKey(id, { ...resolved.story.args, ...model.edits[id] }, model.viewport))]
+    return [
+      readLocation,
+      watchColorTheme,
+      measureCanvas(
+        measureKey(id, { ...resolved.story.args, ...model.edits[id] }, model.viewport, model.colorTheme)
+      )
+    ]
   },
 
   update: {
@@ -201,11 +233,12 @@ export const LibraryShell = Html.component({
     },
     StoryActionLogged: ($) => $.model,
     ToggledNav: ($) => $.evolve({ nav: $.model.nav === "closed" ? "open" : "closed" }),
-    Mounted: ($, { viewport, narrow }) =>
+    Mounted: ($, { viewport, narrow, colorTheme }) =>
       $.evolve({
         nav: $.model.nav === "auto" ? (narrow ? "closed" : "open") : $.model.nav,
-        viewport: viewport ?? $.model.viewport
-      }),
+        viewport: viewport ?? $.model.viewport,
+        colorTheme
+      }).run(ApplyColorThemeCommand.make({ themeId: colorTheme, persist: false })),
     ToggledGroup: ($, { slug, activeGroup }) => {
       const base =
         $.model.groupToggles !== null && $.model.groupToggles.activeGroup === activeGroup
@@ -219,6 +252,12 @@ export const LibraryShell = Html.component({
         }
       })
     },
+    PickedColorTheme: ($, { colorTheme }) =>
+      $.evolve({ colorTheme }).run(
+        ApplyColorThemeCommand.make({ themeId: colorTheme, persist: true })
+      ),
+    SyncedColorTheme: ($, { colorTheme }) =>
+      $.model.colorTheme === colorTheme ? $.model : $.evolve({ colorTheme }),
     PickedViewport: ($, { viewport }) => $.evolve({ viewport }),
     PickedGround: ($, { ground }) => $.evolve({ ground }),
     ToggledReducedMotion: ($) => $.evolve({ reducedMotion: !$.model.reducedMotion }),
@@ -253,7 +292,8 @@ export const LibraryShell = Html.component({
       model.groupToggles !== null && model.groupToggles.activeGroup === file.groupSlug
         ? model.groupToggles.open
         : {}
-    const measured = model.words !== null && model.words.key === measureKey(id, args, model.viewport)
+    const currentMeasureKey = measureKey(id, args, model.viewport, model.colorTheme)
+    const measured = model.words !== null && model.words.key === currentMeasureKey
       ? model.words.count
       : undefined
     const over = measured !== undefined && story.budget !== undefined && measured > story.budget
@@ -330,6 +370,13 @@ export const LibraryShell = Html.component({
     )
 
     const chips = h.div.class("oa-lib-chips").children(
+      ThemeSwitcher(h, {
+        key: "library-color-theme",
+        value: model.colorTheme,
+        size: "sm",
+        testId: "library-color-theme",
+        onChange: (colorTheme) => LibraryShellMessage.PickedColorTheme({ colorTheme })
+      }),
       h.div.class("oa-lib-chip-group").attrs({ role: "group", "aria-label": "Viewport" }).children(
         viewports.map((viewport) =>
           h.button
@@ -502,7 +549,8 @@ export const LibraryShell = Html.component({
       .attrs({
         "data-testid": "library-shell",
         "data-story": id,
-        "data-theme": "darklit"
+        "data-theme": "dark",
+        "data-color-theme": model.colorTheme
       })
       .children(
         h.nav

@@ -161,7 +161,7 @@ export function countHexLiterals(text) {
 
 const MONO_VALUE_RE = /mono|courier|menlo|consolas/i
 const FONT_FACE_BLOCK_RE = /@font-face\s*\{[^}]*\}/gi
-const ALLOWED_FONT_FACE_RE = /font-family\s*:\s*["']?Psionic (?:Sans|Mono)["']?/i
+const ALLOWED_FONT_FACE_RE = /font-family\s*:\s*["']?(?:Psionic (?:Sans|Mono)|Protomolecule)["']?/i
 const BANNED_FONT_FAMILY_TOKEN_RE =
   /(?:(?<![A-Za-z0-9_-])(?:-apple-system|BlinkMacSystemFont|ui-sans-serif|ui-monospace|system-ui|SFMono(?:-Regular)?)(?![A-Za-z0-9_-])|\b(?:Inter(?:\s+Variable|\s+var)?|Geist(?:\s*Mono|\s*Sans)?|JetBrains\s*Mono|Berkeley\s*Mono|Fira\s*Code|IBM\s*Plex|Space\s*Grotesk|Plus\s*Jakarta|Monaspace|Roboto|SF\s*(?:Mono|Pro)|Menlo|Monaco|Consolas|Courier|Liberation\s*Mono|DejaVu|Segoe\s*UI|Helvetica|Arial)\b)/i
 

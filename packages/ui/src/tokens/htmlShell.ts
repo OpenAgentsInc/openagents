@@ -1,41 +1,101 @@
-import { DARKLIT_THEME, DARKLIT_TOKENS, DEFAULT_COLOR_THEME_ID } from "../Theme.ts"
+import {
+  ARCADE_THEME,
+  ARCADE_TOKENS,
+  DARKLIT_THEME,
+  DARKLIT_TOKENS,
+  DEFAULT_COLOR_THEME_ID,
+  normalizeColorThemeId
+} from "../Theme.ts"
 import type { UiColorThemeId } from "../types.ts"
 
 export interface ThemedHtmlTokens {
   readonly themeId: UiColorThemeId
   readonly colorScheme: "dark"
   readonly surface: string
+  readonly surface0: string
   readonly surfaceElevated: string
+  readonly surface2: string
+  readonly surface3: string
+  readonly borderSubtle: string
   readonly ink: string
   readonly inkBody: string
   readonly inkMuted: string
+  readonly inkFaint: string
+  readonly inkInverse: string
   readonly border: string
   readonly borderStrong: string
+  readonly semOk: string
+  readonly semAlert: string
+  readonly semInfo: string
+  readonly semWarn: string
   readonly accentBg: string
   readonly accentFg: string
   readonly fontSans: string
   readonly fontMono: string
+  readonly fontAccent: string
 }
 
 /**
- * Darklit values for self-contained HTML documents. The argument is accepted
- * for older callers. Whatever it is, the result is Darklit.
+ * Resolves self-contained HTML document tokens for `darklit` (default) or
+ * `arcade`. Retired or unknown theme ids safely resolve to `darklit`.
  */
-export const getThemedHtmlTokens = (_themeId?: unknown): ThemedHtmlTokens => ({
-  themeId: DARKLIT_THEME.id,
-  colorScheme: "dark",
-  surface: DARKLIT_TOKENS.void,
-  surfaceElevated: DARKLIT_TOKENS.surface1,
-  ink: DARKLIT_TOKENS.inkPrimary,
-  inkBody: DARKLIT_TOKENS.inkBody,
-  inkMuted: DARKLIT_TOKENS.inkMuted,
-  border: DARKLIT_TOKENS.hairline,
-  borderStrong: DARKLIT_TOKENS.hairlineStrong,
-  accentBg: DARKLIT_TOKENS.inkPrimary,
-  accentFg: DARKLIT_TOKENS.inkInverse,
-  fontSans: DARKLIT_TOKENS.fontSans,
-  fontMono: DARKLIT_TOKENS.fontMono
-})
+export const getThemedHtmlTokens = (themeId?: unknown): ThemedHtmlTokens => {
+  const normalized = normalizeColorThemeId(themeId)
+  if (normalized === "arcade") {
+    return {
+      themeId: ARCADE_THEME.id,
+      colorScheme: "dark",
+      surface: ARCADE_TOKENS.void,
+      surface0: ARCADE_TOKENS.surface0,
+      surfaceElevated: ARCADE_TOKENS.surface1,
+      surface2: ARCADE_TOKENS.surface2,
+      surface3: ARCADE_TOKENS.surface3,
+      borderSubtle: ARCADE_TOKENS.hairlineSubtle,
+      ink: ARCADE_TOKENS.inkPrimary,
+      inkBody: ARCADE_TOKENS.inkBody,
+      inkMuted: ARCADE_TOKENS.inkMuted,
+      inkFaint: ARCADE_TOKENS.inkFaint,
+      inkInverse: ARCADE_TOKENS.inkInverse,
+      border: ARCADE_TOKENS.hairline,
+      borderStrong: ARCADE_TOKENS.hairlineStrong,
+      semOk: ARCADE_TOKENS.semOk,
+      semAlert: ARCADE_TOKENS.semAlert,
+      semInfo: ARCADE_TOKENS.semInfo,
+      semWarn: ARCADE_TOKENS.semWarn,
+      accentBg: ARCADE_TOKENS.tint,
+      accentFg: ARCADE_TOKENS.inkInverse,
+      fontSans: ARCADE_TOKENS.fontSans,
+      fontMono: ARCADE_TOKENS.fontMono,
+      fontAccent: ARCADE_TOKENS.fontAccent
+    }
+  }
+  return {
+    themeId: DARKLIT_THEME.id,
+    colorScheme: "dark",
+    surface: DARKLIT_TOKENS.void,
+    surface0: DARKLIT_TOKENS.surface0,
+    surfaceElevated: DARKLIT_TOKENS.surface1,
+    surface2: DARKLIT_TOKENS.surface2,
+    surface3: DARKLIT_TOKENS.surface3,
+    borderSubtle: DARKLIT_TOKENS.hairlineSubtle,
+    ink: DARKLIT_TOKENS.inkPrimary,
+    inkBody: DARKLIT_TOKENS.inkBody,
+    inkMuted: DARKLIT_TOKENS.inkMuted,
+    inkFaint: DARKLIT_TOKENS.inkFaint,
+    inkInverse: DARKLIT_TOKENS.inkInverse,
+    border: DARKLIT_TOKENS.hairline,
+    borderStrong: DARKLIT_TOKENS.hairlineStrong,
+    semOk: DARKLIT_TOKENS.semOk,
+    semAlert: DARKLIT_TOKENS.semAlert,
+    semInfo: DARKLIT_TOKENS.semInfo,
+    semWarn: DARKLIT_TOKENS.semWarn,
+    accentBg: DARKLIT_TOKENS.inkPrimary,
+    accentFg: DARKLIT_TOKENS.inkInverse,
+    fontSans: DARKLIT_TOKENS.fontSans,
+    fontMono: DARKLIT_TOKENS.fontMono,
+    fontAccent: DARKLIT_TOKENS.fontAccent
+  }
+}
 
 export const DEFAULT_UI_SURFACE_TOKENS: ThemedHtmlTokens = getThemedHtmlTokens(DEFAULT_COLOR_THEME_ID)
 
@@ -46,31 +106,32 @@ const escapeHtmlText = (value: string): string =>
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
 
-const darklitRootCss = (tokens: ThemedHtmlTokens): string =>
+const themedRootCss = (tokens: ThemedHtmlTokens): string =>
   [
     `color-scheme:${tokens.colorScheme}`,
-    `--oa-void:${DARKLIT_TOKENS.void}`,
-    `--oa-surface-0:${DARKLIT_TOKENS.surface0}`,
-    `--oa-surface-1:${DARKLIT_TOKENS.surface1}`,
-    `--oa-surface-2:${DARKLIT_TOKENS.surface2}`,
-    `--oa-surface-3:${DARKLIT_TOKENS.surface3}`,
-    `--oa-hairline-subtle:${DARKLIT_TOKENS.hairlineSubtle}`,
-    `--oa-hairline:${DARKLIT_TOKENS.hairline}`,
-    `--oa-hairline-strong:${DARKLIT_TOKENS.hairlineStrong}`,
-    `--oa-ink-primary:${DARKLIT_TOKENS.inkPrimary}`,
-    `--oa-ink-body:${DARKLIT_TOKENS.inkBody}`,
-    `--oa-ink-muted:${DARKLIT_TOKENS.inkMuted}`,
-    `--oa-ink-faint:${DARKLIT_TOKENS.inkFaint}`,
-    `--oa-ink-inverse:${DARKLIT_TOKENS.inkInverse}`,
-    `--oa-sem-ok:${DARKLIT_TOKENS.semOk}`,
-    `--oa-sem-alert:${DARKLIT_TOKENS.semAlert}`,
-    `--oa-sem-info:${DARKLIT_TOKENS.semInfo}`,
-    `--oa-sem-warn:${DARKLIT_TOKENS.semWarn}`,
+    `--oa-void:${tokens.surface}`,
+    `--oa-surface-0:${tokens.surface0}`,
+    `--oa-surface-1:${tokens.surfaceElevated}`,
+    `--oa-surface-2:${tokens.surface2}`,
+    `--oa-surface-3:${tokens.surface3}`,
+    `--oa-hairline-subtle:${tokens.borderSubtle}`,
+    `--oa-hairline:${tokens.border}`,
+    `--oa-hairline-strong:${tokens.borderStrong}`,
+    `--oa-ink-primary:${tokens.ink}`,
+    `--oa-ink-body:${tokens.inkBody}`,
+    `--oa-ink-muted:${tokens.inkMuted}`,
+    `--oa-ink-faint:${tokens.inkFaint}`,
+    `--oa-ink-inverse:${tokens.inkInverse}`,
+    `--oa-sem-ok:${tokens.semOk}`,
+    `--oa-sem-alert:${tokens.semAlert}`,
+    `--oa-sem-info:${tokens.semInfo}`,
+    `--oa-sem-warn:${tokens.semWarn}`,
     `--oa-ease:${DARKLIT_TOKENS.ease}`,
     `--oa-dur-fast:${DARKLIT_TOKENS.durFastMs}ms`,
     `--oa-dur-base:${DARKLIT_TOKENS.durBaseMs}ms`,
     `--font-sans:${tokens.fontSans}`,
     `--font-mono:${tokens.fontMono}`,
+    `--oa-font-accent:${tokens.fontAccent}`,
     "--color-surface:var(--oa-void)",
     "--color-surface-secondary:var(--oa-surface-0)",
     "--color-surface-elevated:var(--oa-surface-1)",
@@ -81,8 +142,8 @@ const darklitRootCss = (tokens: ThemedHtmlTokens): string =>
     "--color-border:var(--oa-hairline)",
     "--color-border-strong:var(--oa-hairline-strong)",
     "--color-ring:var(--oa-hairline-strong)",
-    "--color-accent:var(--oa-ink-primary)",
-    "--color-accent-ink:var(--oa-ink-inverse)",
+    `--color-accent:${tokens.accentBg}`,
+    `--color-accent-ink:${tokens.accentFg}`,
     "font-family:var(--font-sans)",
     `font-feature-settings:${DARKLIT_TOKENS.fontFeatureSettings}`,
     "-webkit-font-smoothing:antialiased",
@@ -91,19 +152,9 @@ const darklitRootCss = (tokens: ThemedHtmlTokens): string =>
   ].join(";")
 
 /**
- * Generates a canonical inline `<style>` tag seeded with the Darklit
- * `@openagentsinc/ui` tokens (`--oa-*` plus the `--color-*` names) for sandboxed
- * iframe / protocol / OAuth callback documents.
- *
- * These documents are self-contained, so they can't load the bundled Psionic Sans
- * file. They name Psionic Sans first and fall back to the system face.
- *
- * `fixedViewport` applies the no-page-bounce rule: `html` never scrolls and
- * `body` is the one fixed, full-size scroll container. It is on for documents
- * this package writes in full (`buildThemedHtmlDocument`). It is off by default
- * here, because this tag is also injected into third-party artifact and MCP
- * frames whose scripts may rely on the document scrolling. Those frames still
- * get a black ground and no overscroll.
+ * Generates a canonical inline `<style>` tag seeded with `@openagentsinc/ui`
+ * tokens (`--oa-*` plus `--color-*`) for sandboxed iframe / protocol / OAuth
+ * callback documents.
  */
 export const buildThemedBaseStyleTag = (options?: {
   readonly themeId?: UiColorThemeId | undefined
@@ -111,13 +162,13 @@ export const buildThemedBaseStyleTag = (options?: {
   readonly extraCss?: string | undefined
   readonly fixedViewport?: boolean | undefined
 }): string => {
-  const tokens = getThemedHtmlTokens()
+  const tokens = getThemedHtmlTokens(options?.themeId)
   const padding = options?.bodyPadding ?? "16px"
   const extra = options?.extraCss ? options.extraCss : ""
   const viewport = options?.fixedViewport
     ? "html{height:100%;overflow:hidden;overscroll-behavior:none;}body{position:fixed;inset:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:none;}"
     : "html{overscroll-behavior:none;}"
-  return `<style>:root{${darklitRootCss(tokens)};}*{box-sizing:border-box;}${viewport}body{margin:0;padding:${padding};background:var(--oa-void);color:var(--color-text);}code,kbd,samp,pre{font-family:var(--font-mono);font-feature-settings:normal;}:focus-visible{outline:1px solid var(--color-ring);outline-offset:2px;}${extra}</style>`
+  return `<style>:root{${themedRootCss(tokens)};}*{box-sizing:border-box;}${viewport}body{margin:0;padding:${padding};background:var(--oa-void);color:var(--color-text);}code,kbd,samp,pre{font-family:var(--font-mono);font-feature-settings:normal;}:focus-visible{outline:1px solid var(--color-ring);outline-offset:2px;}${extra}</style>`
 }
 
 export interface ThemedHtmlDocumentOptions {
@@ -130,14 +181,13 @@ export interface ThemedHtmlDocumentOptions {
 }
 
 /**
- * Builds a complete, self-contained HTML5 document styled with the Darklit
- * `@openagentsinc/ui` tokens (used for OAuth return pages, sandboxed MCP
- * panels, and offline artifact views). The page itself never scrolls or
- * bounces: `body` is the one fixed scroll container.
+ * Builds a complete, self-contained HTML5 document styled with `@openagentsinc/ui`
+ * tokens (`darklit` or `arcade`).
  */
 export const buildThemedHtmlDocument = (options: ThemedHtmlDocumentOptions): string => {
-  const tokens = getThemedHtmlTokens()
+  const tokens = getThemedHtmlTokens(options.themeId)
   const styleTag = buildThemedBaseStyleTag({
+    themeId: options.themeId,
     bodyPadding: options.bodyPadding,
     extraCss: options.extraCss,
     fixedViewport: true

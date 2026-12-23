@@ -8,7 +8,6 @@
 [data-theme] {
   --oa-layout-ground: var(--oa-void);
   --oa-sidebar-bg: var(--oa-surface-0);
-  --oa-frame-bg: var(--oa-void);
   --oa-thin-pixel: 1px;
   --oa-tint-tertiary: rgb(255 255 255 / 3.5%);
   --oa-tint-secondary: rgb(255 255 255 / 6.5%);
@@ -875,7 +874,6 @@
 :root:is([data-mobile-os="ios"], [data-mobile-os="android"]) {
   --oa-layout-ground: var(--oa-void);
   --oa-sidebar-bg: var(--oa-surface-0);
-  --oa-frame-bg: var(--oa-void);
 }
 
 :root:is([data-mobile-os="ios"], [data-mobile-os="android"]) {

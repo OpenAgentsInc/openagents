@@ -71,6 +71,7 @@ export const SHEET_TIER = {
   "globals.css": "reset",
   "components.css": "primitives",
   "darklit-primitives.css": "primitives",
+  "arcade.css": "primitives",
   "library.css": "components",
   "ai-elements.css": "components",
   "oa-composer.css": "components",

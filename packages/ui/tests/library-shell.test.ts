@@ -44,12 +44,12 @@ describe("component library: shell (#14429)", () => {
   it("keeps its own chrome to the breadcrumb trail, tree labels and values", async () => {
     const { html } = await Effect.runPromise(HtmlServer.renderToHtml(LibraryShell, badge))
     const bar = html.slice(html.indexOf("<header"), html.indexOf("</header>"))
-    // Breadcrumb (Library > Primitives > Badge), three viewports, three grounds.
+    // Breadcrumb (Library > Primitives > Badge), Darklit/Arcade theme switcher, three viewports, three grounds.
     // The reduced-motion control and breadcrumb chevrons are glyphs.
     expect(bar).toContain('data-testid="library-breadcrumb"')
     expect(bar).toContain('href="/library"')
     expect(bar).toContain('href="/library/primitives"')
-    expect(countWords(bar)).toBe(9)
+    expect(countWords(bar)).toBe(11)
 
     const matrix = await Effect.runPromise(
       HtmlServer.renderToHtml(LibraryShell, { ...badge, story: "matrix" })
@@ -100,6 +100,17 @@ describe("component library: shell (#14429)", () => {
           "true"
         )
         yield* play.expect(Locator.testId("library-reduced-motion")).toHaveAttribute("aria-pressed", "true")
+
+        yield* play.click(Locator.testId("library-color-theme-arcade"))
+        yield* play.expect(Locator.testId("library-shell")).toHaveAttribute(
+          "data-color-theme",
+          "arcade"
+        )
+        yield* play.click(Locator.testId("library-color-theme-darklit"))
+        yield* play.expect(Locator.testId("library-shell")).toHaveAttribute(
+          "data-color-theme",
+          "darklit"
+        )
 
         yield* play.click(Locator.testId("library-nav-toggle"))
         yield* play.expect(Locator.testId("library-nav-toggle")).toHaveAttribute("aria-expanded", "false")

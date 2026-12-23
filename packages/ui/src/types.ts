@@ -79,6 +79,6 @@ export type ResolvedUiTheme = typeof ResolvedUiTheme.Type
 export const UiThemeMode = Schema.Literals(["system", "light", "dark"])
 export type UiThemeMode = typeof UiThemeMode.Type
 
-/** The one theme id. Retired ids are normalized to it by `normalizeColorThemeId`. */
-export const UiColorThemeId = Schema.Literals(["darklit"])
+/** Supported color theme ids (`darklit` default + `arcade`). Retired ids normalize to `darklit`. */
+export const UiColorThemeId = Schema.Literals(["darklit", "arcade"])
 export type UiColorThemeId = typeof UiColorThemeId.Type

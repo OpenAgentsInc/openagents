@@ -17,6 +17,7 @@ import {
 } from "@openagentsinc/shared/openagents-mode.ts"
 import type { WindowState } from "./windows/window-state.ts"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
+import type { UiColorThemeId } from "@openagentsinc/ui/contracts"
 
 export type DesktopPanelTab = "files" | "review" | "context"
 export type LocalModelReasoningEffort = "low" | "medium" | "high"
@@ -36,8 +37,8 @@ export interface LocalModelLastVerifiedSelection {
   readonly activeLoraId?: string | null | undefined
 }
 
-/** Darklit is the only theme. A prefs file that names a retired theme id loads as Darklit. */
-export type DesktopColorThemePref = "darklit"
+/** Supported dark-polarity color themes (`"darklit"` default, `"arcade"`). Retired IDs load as Darklit. */
+export type DesktopColorThemePref = UiColorThemeId
 
 export interface DesktopSecretCipher {
   readonly isEncryptionAvailable: () => boolean
@@ -166,7 +167,7 @@ const VALID_ENTRY_REASONING_EFFORTS = new Set<LocalModelEntryReasoningEffort>([
   "high",
   "xhigh"
 ])
-const VALID_COLOR_THEMES = new Set<DesktopColorThemePref>(["darklit"])
+const VALID_COLOR_THEMES = new Set<DesktopColorThemePref>(["darklit", "arcade"])
 
 function isQwen4ModelKey(rawKey: string): boolean {
   const k = rawKey.trim().toLowerCase()

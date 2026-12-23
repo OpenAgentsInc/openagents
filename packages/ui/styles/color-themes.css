@@ -1,19 +1,37 @@
 @layer oa.themes {
 /* ==========================================================================
-   Darklit: the only OpenAgents theme (theme id "darklit").
-   There is no light mode, no system mode and no theme picker. Don't add
-   [data-theme="light"] rules or prefers-color-scheme branches (DESIGN-SYSTEM §2.5).
-
-   The --oa-* tokens and the --color-* semantic mapping live in
-   variables-semantic.css. This file holds the theme-level color literals that
-   aren't tokens: code syntax and diff tints.
-
-   The selectors don't depend on an attribute value, so a document that still
-   carries a retired data-color-theme or data-theme value renders Darklit.
+   Color themes for @openagentsinc/ui: "darklit" (default) and "arcade".
+   Both themes are dark. There is no light mode and no prefers-color-scheme
+   branch. Retired data-color-theme values fall through to the base Darklit
+   rules cleanly.
    ========================================================================== */
 
 :root,
-:where([data-theme]) {
+:where([data-theme]),
+:where([data-color-theme="darklit"]) {
+  /* Display accent stack: Psionic Sans in Darklit; Protomolecule in Arcade. */
+  --oa-font-accent: "Psionic Sans", sans-serif;
+
+  /* SciFiFrame & HUD frame defaults (Darklit monochrome hairlines). */
+  --oa-frame-bg: var(--oa-void);
+  --oa-frame-bg-stroke: var(--oa-hairline);
+  --oa-frame-line: var(--oa-hairline-strong);
+  --oa-frame-deco: var(--oa-ink-primary);
+
+  /* Arcade primitive tokens in Darklit mode (monochrome obsidian + crisp white). */
+  --oa-arcade-tint: var(--oa-ink-primary);
+  --oa-arcade-border: var(--oa-hairline-strong);
+  --oa-arcade-corner: var(--oa-ink-primary);
+  --oa-arcade-separator: var(--oa-hairline);
+  --oa-arcade-wash: rgba(255, 255, 255, 0.06);
+  --oa-arcade-wash-subtle: rgba(255, 255, 255, 0.03);
+  --oa-arcade-chip-bg: var(--oa-surface-2);
+  --oa-arcade-accent-warm: var(--oa-sem-warn);
+  --oa-arcade-terracotta: var(--oa-sem-alert);
+  --oa-arcade-cursor: var(--oa-ink-primary);
+  --oa-arcade-faerie-bg: var(--oa-surface-1);
+  --oa-arcade-veil: rgba(0, 0, 0, 0.75);
+
   /* Code content only. Chrome never uses these. */
   --codeblock-syntax-1: #e6b673;
   --codeblock-syntax-2: #7aa2c4;
@@ -24,6 +42,88 @@
   --oa-diff-added-line: #4ade8024;
   --oa-diff-added-text: #4ade8047;
   --oa-diff-added-fg: #4ade80;
+  --oa-diff-removed-line: #f0645824;
+  --oa-diff-removed-text: #f0645852;
+  --oa-diff-removed-fg: #f06458;
+}
+
+:root[data-color-theme="arcade"],
+[data-color-theme="arcade"] {
+  color-scheme: dark;
+
+  /* Arcade surface & HUD hairline ladder (OpenAgentsInc/arcade colors.ts). */
+  --oa-void: #030303;
+  --oa-surface-0: #07141a;
+  --oa-surface-1: #0a2029;
+  --oa-surface-2: #0e2c38;
+  --oa-surface-3: #164e63;
+
+  --oa-hairline-subtle: rgba(69, 210, 255, 0.11);
+  --oa-hairline: #164e63;
+  --oa-hairline-strong: #5bc6e0;
+
+  /* Arcade ink ladder (WCAG AA contrast >= 4.5:1 on #030303). */
+  --oa-ink-primary: #f4f2f1;
+  --oa-ink-body: #d7cec9;
+  --oa-ink-muted: #978f8a;
+  --oa-ink-faint: #564e4a;
+  --oa-ink-inverse: #030303;
+
+  /* Arcade semantic strokes. */
+  --oa-sem-ok: #22d3ee;
+  --oa-sem-alert: #f06458;
+  --oa-sem-info: #5bc6e0;
+  --oa-sem-warn: #ffbb50;
+
+  /* Arcade syntax highlighting. */
+  --oa-syn-keyword: #67e8f9;
+  --oa-syn-string: #86d4a4;
+  --oa-syn-number: #ffbb50;
+  --oa-syn-type: #22d3ee;
+  --oa-syn-fn: #5bc6e0;
+  --oa-syn-property: #f4f2f1;
+  --oa-syn-variable: #c76542;
+  --oa-syn-operator: #978f8a;
+  --oa-syn-comment: #7b7c7f;
+
+  /* Occasional display wordmark accent font. */
+  --oa-font-accent: "Protomolecule", "Psionic Sans", sans-serif;
+
+  /* SciFiFrame adopts electric cyan HUD automatically under Arcade. */
+  --oa-frame-bg: rgba(69, 210, 255, 0.05);
+  --oa-frame-bg-stroke: #164e63;
+  --oa-frame-line: #06b6d4;
+  --oa-frame-deco: #22d3ee;
+
+  /* Arcade primitive HUD tokens. */
+  --oa-arcade-tint: #5bc6e0;
+  --oa-arcade-border: #06b6d4;
+  --oa-arcade-corner: #22d3ee;
+  --oa-arcade-separator: #164e63;
+  --oa-arcade-wash: rgba(69, 210, 255, 0.11);
+  --oa-arcade-wash-subtle: rgba(69, 210, 255, 0.05);
+  --oa-arcade-chip-bg: #083344;
+  --oa-arcade-accent-warm: #ffbb50;
+  --oa-arcade-terracotta: #c76542;
+  --oa-arcade-cursor: #8ea960;
+  --oa-arcade-faerie-bg: #1c1c1d;
+  --oa-arcade-veil: rgba(0, 0, 0, 0.75);
+
+  --color-ring: var(--oa-hairline-strong);
+  --color-background-primary-soft-alpha: rgba(69, 210, 255, 0.11);
+  --color-background-primary-soft-alpha-hover: rgba(69, 210, 255, 0.18);
+  --color-background-primary-soft-alpha-active: rgba(69, 210, 255, 0.24);
+  --color-background-primary-surface: rgba(69, 210, 255, 0.05);
+
+  --codeblock-syntax-1: #ffbb50;
+  --codeblock-syntax-2: #22d3ee;
+  --codeblock-syntax-3: #5bc6e0;
+  --codeblock-syntax-4: #c76542;
+  --codeblock-syntax-5: #67e8f9;
+
+  --oa-diff-added-line: #22d3ee24;
+  --oa-diff-added-text: #22d3ee47;
+  --oa-diff-added-fg: #22d3ee;
   --oa-diff-removed-line: #f0645824;
   --oa-diff-removed-text: #f0645852;
   --oa-diff-removed-fg: #f06458;

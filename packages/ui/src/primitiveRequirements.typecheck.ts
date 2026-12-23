@@ -28,6 +28,22 @@ import { Row, RowList } from "./Row.ts"
 import { RingGlyph } from "./RingGlyph.ts"
 import { SiteFooter } from "./SiteFooter.ts"
 import { OpenAgentsMark } from "./icons/brand-marks.ts"
+import { ThemeSwitcher } from "./ThemeSwitcher.ts"
+import {
+  ArcadeActivityIndicator,
+  ArcadeAnimatedDonut,
+  ArcadeArwesButton,
+  ArcadeBackgroundGradient,
+  ArcadeBlurredPopup,
+  ArcadeCityBackground,
+  ArcadeFaerieComposer,
+  ArcadeFrame,
+  ArcadeListingCard,
+  ArcadeSplashDissolve,
+  ArcadeSpotlight,
+  ArcadeSwipeableItem,
+  ArcadeToggle
+} from "./arcade/index.ts"
 import { LiveVoiceTranscript, VoiceActionRail } from "./voice/VoiceStagePrimitives.ts"
 import { VoicePanel, VoiceStage } from "./voice/VoiceStage.ts"
 
@@ -80,3 +96,25 @@ export const z: "ok" = ok(
     aside: AuthShowcasePanel(h, { nodes: [{ label: "Local" }], statusRows: [{ label: "Psionic", meta: "ready", tone: "ok" }] })
   })
 )
+export const aa: "ok" = ok(ThemeSwitcher(h, { value: "darklit", onChange: () => "m" }))
+export const ab: "ok" = ok(ArcadeFrame(h, { children: h.span("x") }))
+export const ac: "ok" = ok(ArcadeArwesButton(h, { label: "Go", onClick: "m" }))
+export const ad: "ok" = ok(ArcadeActivityIndicator(h, { type: "large" }))
+export const ae: "ok" = ok(ArcadeAnimatedDonut(h, { percentageComplete: 0.5 }))
+export const af: "ok" = ok(ArcadeBackgroundGradient(h, { children: h.span("x") }))
+export const ag: "ok" = ok(ArcadeSpotlight(h, { children: h.span("x") }))
+export const ah: "ok" = ok(ArcadeCityBackground(h, { children: h.span("x") }))
+export const ai: "ok" = ok(ArcadeSplashDissolve(h, { onComplete: "m" }))
+export const aj: "ok" = ok(
+  ArcadeBlurredPopup(h, {
+    open: false,
+    onOpenChange: () => "m",
+    options: [{ id: "a", label: "Act", onSelect: "m" }]
+  })
+)
+export const ak: "ok" = ok(ArcadeSwipeableItem(h, { onSwipeComplete: "m", children: h.span("x") }))
+export const al: "ok" = ok(
+  ArcadeFaerieComposer(h, { value: "", onInput: () => "m", onSubmit: "m" })
+)
+export const am: "ok" = ok(ArcadeToggle(h, { value: true, onChange: () => "m" }))
+export const an: "ok" = ok(ArcadeListingCard(h, { action: "Buy", item: "GPU", priceUsd: 500 }))
