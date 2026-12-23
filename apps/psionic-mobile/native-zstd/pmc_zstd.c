@@ -406,7 +406,7 @@ static bool huf_read_tree(
   if (hdr >= 128U) {
     num_weights = (uint32_t)hdr - 127U;
     size_t packed_bytes = (num_weights + 1U) >> 1;
-    if (1U + packed_bytes > src_len || num_weights >= 256U) return false;
+    if (packed_bytes > src_len - 1U || num_weights >= 256U) return false;
     for (uint32_t i = 0; i < num_weights; i++) {
       uint8_t b = src[1U + (i >> 1)];
       ws->weights[i] = (i & 1U) == 0 ? (uint8_t)(b >> 4) : (uint8_t)(b & 0x0FU);
@@ -414,7 +414,7 @@ static bool huf_read_tree(
     used = 1U + packed_bytes;
   } else {
     size_t comp_size = (size_t)hdr;
-    if (comp_size == 0 || 1U + comp_size > src_len) return false;
+    if (comp_size == 0 || comp_size > src_len - 1U) return false;
     const uint8_t *body = src + 1;
     size_t fse_hdr_bytes = 0;
     if (!fse_read_ncount_and_build(
@@ -434,14 +434,16 @@ static bool huf_read_tree(
       return false;
     }
     uint32_t tlog = ws->fse_weights.table_log;
-    uint32_t st1 = (uint32_t)rev_bits_read(&rb, tlog, true);
-    uint32_t st2 = (uint32_t)rev_bits_read(&rb, tlog, true);
+    uint32_t st1 = (uint32_t)rev_bits_read(&rb, tlog, false);
+    uint32_t st2 = (uint32_t)rev_bits_read(&rb, tlog, false);
+    if (rb.bit_pos < 0) return false;
 
     while (num_weights < 255U) {
       const zstd_fse_entry *e1 = &ws->fse_weights.entries[st1];
       ws->weights[num_weights++] = e1->symbol;
       if (rb.bit_pos < 0) break;
       if (rb.bit_pos < (int64_t)e1->num_bits) {
+        if (num_weights >= 255U) return false;
         ws->weights[num_weights++] = ws->fse_weights.entries[st2].symbol;
         break;
       }
@@ -480,6 +482,7 @@ static bool huf_read_tree(
     return false;
   }
   uint8_t last_weight = (uint8_t)(highbit32(left_over) + 1U);
+  if (num_weights >= 256U) return false;
   ws->weights[num_weights] = last_weight;
   ws->weight_rank_count[last_weight]++;
   uint32_t num_symbols = num_weights + 1U;
@@ -773,7 +776,7 @@ static pmc_zstd_status decode_compressed_block(
   uint32_t num_seq = 0;
   if (seq_b0 == 0) {
     if (p != end) return PMC_ZSTD_ERR_CORRUPT;
-    if (*out_pos + regen_size > max_out_bytes) return PMC_ZSTD_ERR_TOO_LARGE;
+    if (regen_size > max_out_bytes - *out_pos) return PMC_ZSTD_ERR_TOO_LARGE;
     if (!ensure_out_cap(out_buf, out_cap, *out_pos + regen_size, max_out_bytes)) {
       return PMC_ZSTD_ERR_OOM;
     }
@@ -883,11 +886,12 @@ static pmc_zstd_status decode_compressed_block(
       }
     }
 
-    if (lit_pos + lit_len > regen_size) return PMC_ZSTD_ERR_CORRUPT;
+    if (lit_len > regen_size - lit_pos) return PMC_ZSTD_ERR_CORRUPT;
+    if (match_len > ZSTD_BLOCK_MAX_SIZE - lit_len) return PMC_ZSTD_ERR_CORRUPT;
     size_t step_bytes = lit_len + match_len;
+    if (step_bytes > ZSTD_BLOCK_MAX_SIZE - block_produced) return PMC_ZSTD_ERR_CORRUPT;
     block_produced += step_bytes;
-    if (block_produced > ZSTD_BLOCK_MAX_SIZE) return PMC_ZSTD_ERR_CORRUPT;
-    if (*out_pos + step_bytes > max_out_bytes) return PMC_ZSTD_ERR_TOO_LARGE;
+    if (step_bytes > max_out_bytes - *out_pos) return PMC_ZSTD_ERR_TOO_LARGE;
     if (!ensure_out_cap(out_buf, out_cap, *out_pos + step_bytes, max_out_bytes)) {
       return PMC_ZSTD_ERR_OOM;
     }
@@ -915,9 +919,9 @@ static pmc_zstd_status decode_compressed_block(
   // Copy trailing literals
   size_t tail_lit = regen_size - lit_pos;
   if (tail_lit > 0) {
+    if (tail_lit > ZSTD_BLOCK_MAX_SIZE - block_produced) return PMC_ZSTD_ERR_CORRUPT;
     block_produced += tail_lit;
-    if (block_produced > ZSTD_BLOCK_MAX_SIZE) return PMC_ZSTD_ERR_CORRUPT;
-    if (*out_pos + tail_lit > max_out_bytes) return PMC_ZSTD_ERR_TOO_LARGE;
+    if (tail_lit > max_out_bytes - *out_pos) return PMC_ZSTD_ERR_TOO_LARGE;
     if (!ensure_out_cap(out_buf, out_cap, *out_pos + tail_lit, max_out_bytes)) {
       return PMC_ZSTD_ERR_OOM;
     }
@@ -942,18 +946,18 @@ pmc_zstd_status pmc_zstd_decompress(
 
   size_t pos = 0;
   // Skip leading skippable frames if any
-  while (pos + 8U <= src_len) {
+  while (src_len - pos >= 8U) {
     uint32_t magic = rd_le32(src + pos);
     if ((magic & ZSTD_MAGIC_SKIP_MASK) == ZSTD_MAGIC_SKIP_BASE) {
       uint32_t skip_len = rd_le32(src + pos + 4U);
-      if (pos + 8U + (size_t)skip_len > src_len) return PMC_ZSTD_ERR_CORRUPT;
+      if (src_len - pos < 8U || (size_t)skip_len > src_len - pos - 8U) return PMC_ZSTD_ERR_CORRUPT;
       pos += 8U + (size_t)skip_len;
     } else {
       break;
     }
   }
 
-  if (pos + 5U > src_len) return PMC_ZSTD_ERR_MAGIC;
+  if (src_len - pos < 5U) return PMC_ZSTD_ERR_MAGIC;
   if (rd_le32(src + pos) != ZSTD_MAGIC_FRAME) return PMC_ZSTD_ERR_MAGIC;
   pos += 4U;
 
@@ -989,17 +993,17 @@ pmc_zstd_status pmc_zstd_decompress(
       has_fcs = true;
     }
   } else if (fcs_flag == 1) {
-    if (pos + 2U > src_len) return PMC_ZSTD_ERR_HEADER;
+    if (src_len - pos < 2U) return PMC_ZSTD_ERR_HEADER;
     fcs = (uint64_t)rd_le16(src + pos) + 256ULL;
     pos += 2U;
     has_fcs = true;
   } else if (fcs_flag == 2) {
-    if (pos + 4U > src_len) return PMC_ZSTD_ERR_HEADER;
+    if (src_len - pos < 4U) return PMC_ZSTD_ERR_HEADER;
     fcs = rd_le32(src + pos);
     pos += 4U;
     has_fcs = true;
   } else {
-    if (pos + 8U > src_len) return PMC_ZSTD_ERR_HEADER;
+    if (src_len - pos < 8U) return PMC_ZSTD_ERR_HEADER;
     fcs = rd_le64(src + pos);
     pos += 8U;
     has_fcs = true;
@@ -1018,7 +1022,10 @@ pmc_zstd_status pmc_zstd_decompress(
   ws->rep[1] = 4;
   ws->rep[2] = 8;
 
-  size_t init_cap = has_fcs ? (size_t)(fcs > 0 ? fcs : 1U) : 4096U;
+  size_t init_cap = has_fcs
+      ? (fcs > 0 ? (fcs > 65536ULL ? 65536U : (size_t)fcs) : 1U)
+      : 4096U;
+  if (init_cap > 65536U) init_cap = 65536U;
   if (init_cap > max_out_bytes) init_cap = max_out_bytes;
   uint8_t *buf = (uint8_t *)malloc(init_cap);
   if (!buf) {
@@ -1031,7 +1038,7 @@ pmc_zstd_status pmc_zstd_decompress(
 
   bool last_block = false;
   while (!last_block) {
-    if (pos + 3U > src_len) {
+    if (src_len - pos < 3U) {
       st = PMC_ZSTD_ERR_CORRUPT;
       break;
     }
@@ -1047,11 +1054,11 @@ pmc_zstd_status pmc_zstd_decompress(
     }
 
     if (btype == 0U) { // Raw_Block
-      if (pos + bsize > src_len) {
+      if (bsize > src_len - pos) {
         st = PMC_ZSTD_ERR_CORRUPT;
         break;
       }
-      if (produced + bsize > max_out_bytes) {
+      if (bsize > max_out_bytes - produced) {
         st = PMC_ZSTD_ERR_TOO_LARGE;
         break;
       }
@@ -1065,12 +1072,12 @@ pmc_zstd_status pmc_zstd_decompress(
       }
       pos += bsize;
     } else if (btype == 1U) { // RLE_Block
-      if (pos + 1U > src_len) {
+      if (src_len - pos < 1U) {
         st = PMC_ZSTD_ERR_CORRUPT;
         break;
       }
       uint8_t rle_b = src[pos++];
-      if (produced + bsize > max_out_bytes) {
+      if (bsize > max_out_bytes - produced) {
         st = PMC_ZSTD_ERR_TOO_LARGE;
         break;
       }
@@ -1083,7 +1090,7 @@ pmc_zstd_status pmc_zstd_decompress(
         produced += bsize;
       }
     } else { // Compressed_Block
-      if (pos + bsize > src_len) {
+      if (bsize > src_len - pos) {
         st = PMC_ZSTD_ERR_CORRUPT;
         break;
       }
@@ -1107,7 +1114,7 @@ pmc_zstd_status pmc_zstd_decompress(
   }
 
   if (st == PMC_ZSTD_OK && has_checksum) {
-    if (pos + 4U > src_len) {
+    if (src_len - pos < 4U) {
       st = PMC_ZSTD_ERR_CORRUPT;
     } else {
       uint32_t expected = rd_le32(src + pos);
@@ -1123,7 +1130,7 @@ pmc_zstd_status pmc_zstd_decompress(
 
   // Allow trailing skippable frames only; reject trailing garbage
   while (st == PMC_ZSTD_OK && pos < src_len) {
-    if (pos + 8U > src_len) {
+    if (src_len - pos < 8U) {
       st = PMC_ZSTD_ERR_CORRUPT;
       break;
     }
@@ -1133,7 +1140,7 @@ pmc_zstd_status pmc_zstd_decompress(
       break;
     }
     uint32_t skip_len = rd_le32(src + pos + 4U);
-    if (pos + 8U + (size_t)skip_len > src_len) {
+    if (src_len - pos < 8U || (size_t)skip_len > src_len - pos - 8U) {
       st = PMC_ZSTD_ERR_CORRUPT;
       break;
     }

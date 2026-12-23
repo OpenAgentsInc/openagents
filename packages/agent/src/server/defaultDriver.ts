@@ -39,6 +39,7 @@ import {
   type CreateWorkspaceToolsOptions,
   type WorkspaceTool
 } from "../tools/workspaceTools.ts"
+import type { MobileClientMcpBroker, MobileClientMcpToolName } from "./mobileClientMcp.ts"
 import type {
   CreateSessionDriverContext,
   PsionicSessionDriver,
@@ -83,6 +84,10 @@ export interface PsionicEngineSessionDriverOptions {
     | ((input: string | URL | Request, init?: RequestInit) => Promise<Response>)
     | undefined
   readonly listPersistedSessions?: PsionicSessionDriver["listPersistedSessions"]
+  readonly clientMcp?:
+    | MobileClientMcpBroker
+    | (() => MobileClientMcpBroker | undefined)
+    | undefined
 }
 
 function toEngineImageAttachment(value: unknown): EngineImageAttachment | undefined {
@@ -491,6 +496,159 @@ export function makePsionicEngineSessionDriver(
           }
         ]
 
+        const resolveClientMcp = (): MobileClientMcpBroker | undefined =>
+          typeof options.clientMcp === "function" ? options.clientMcp() : options.clientMcp
+
+        const makeMobileClientMcpTool = (
+          toolName: MobileClientMcpToolName,
+          description: string,
+          parameters: WorkspaceTool["parameters"],
+          summarize: (rawArgs: string) => string
+        ): WorkspaceTool => ({
+          name: toolName,
+          description,
+          origin: "builtin",
+          parameters,
+          readOnly: false,
+          concurrencySafe: false,
+          destructive: false,
+          isEnabled: () => resolveClientMcp() !== undefined,
+          isConcurrencySafe: () => false,
+          isReadOnly: () => false,
+          isDestructive: () => false,
+          summarizeArgs: summarize,
+          executeRaw: (rawArgs) =>
+            Effect.gen(function* () {
+              const broker = resolveClientMcp()
+              if (!broker) {
+                return {
+                  ok: false,
+                  preview: "mobile client MCP unavailable",
+                  content: JSON.stringify({
+                    ok: false,
+                    approved: false,
+                    error: "No paired mobile client MCP broker is bound to this SessionHost."
+                  })
+                }
+              }
+              let parsedArgs: Record<string, unknown> = {}
+              try {
+                const raw = JSON.parse(rawArgs || "{}") as unknown
+                if (typeof raw === "object" && raw !== null && !Array.isArray(raw)) {
+                  parsedArgs = raw as Record<string, unknown>
+                } else {
+                  return {
+                    ok: false,
+                    preview: "invalid json args",
+                    content: JSON.stringify({
+                      ok: false,
+                      approved: false,
+                      error: `${toolName} arguments must be a JSON object.`
+                    })
+                  }
+                }
+              } catch {
+                return {
+                  ok: false,
+                  preview: "invalid json",
+                  content: JSON.stringify({
+                    ok: false,
+                    approved: false,
+                    error: `Invalid JSON arguments for ${toolName}.`
+                  })
+                }
+              }
+              const timeoutMs =
+                typeof parsedArgs["timeoutMs"] === "number" &&
+                Number.isFinite(parsedArgs["timeoutMs"])
+                  ? Math.trunc(parsedArgs["timeoutMs"])
+                  : undefined
+              const resolution = yield* broker.requestToolEffect({
+                sessionID: ctx.sessionID,
+                toolName,
+                args: parsedArgs,
+                timeoutMs
+              })
+              return {
+                ok: resolution.approved,
+                preview: resolution.approved
+                  ? `${toolName} approved`
+                  : resolution.timedOut
+                    ? `${toolName} timed out`
+                    : `${toolName} denied`,
+                content: JSON.stringify({
+                  ok: resolution.approved,
+                  ...resolution
+                })
+              }
+            })
+        })
+
+        const mobileClientMcpTools: ReadonlyArray<WorkspaceTool> =
+          options.clientMcp !== undefined
+            ? [
+                makeMobileClientMcpTool(
+                  "mobile.capture_photo",
+                  "Request explicit on-device user consent on a paired Psionic Code Mobile device to capture or attach a photo.",
+                  {
+                    type: "object",
+                    properties: {
+                      prompt: {
+                        type: "string",
+                        description: "Optional capture guidance displayed on the consent sheet."
+                      },
+                      preferCamera: {
+                        type: "boolean",
+                        description: "Prefer camera over photo library (default: true)."
+                      }
+                    }
+                  },
+                  () => "Capture photo on paired mobile device"
+                ),
+                makeMobileClientMcpTool(
+                  "mobile.open_url",
+                  "Request explicit on-device user consent on a paired Psionic Code Mobile device to open an http(s) URL.",
+                  {
+                    type: "object",
+                    properties: {
+                      url: {
+                        type: "string",
+                        description: "HTTP or HTTPS URL to open after user confirmation."
+                      }
+                    },
+                    required: ["url"]
+                  },
+                  (rawArgs) => {
+                    try {
+                      const p = JSON.parse(rawArgs || "{}") as { url?: string }
+                      return typeof p.url === "string" && p.url.trim()
+                        ? `Open ${p.url.trim().slice(0, 64)}`
+                        : "Open URL on mobile"
+                    } catch {
+                      return "Open URL on mobile"
+                    }
+                  }
+                ),
+                makeMobileClientMcpTool(
+                  "mobile.share_file",
+                  "Request explicit on-device user consent on a paired Psionic Code Mobile device to open the native share sheet.",
+                  {
+                    type: "object",
+                    properties: {
+                      title: { type: "string" },
+                      text: { type: "string" },
+                      filePath: { type: "string" },
+                      url: { type: "string" },
+                      mediaType: { type: "string" },
+                      fileName: { type: "string" },
+                      base64Data: { type: "string" }
+                    }
+                  },
+                  () => "Share content on paired mobile device"
+                )
+              ]
+            : []
+
         const baseWorkspaceTools = createWorkspaceTools(options.workspaceToolsOptions)
         const resolvedExtraTools =
           typeof options.extraTools === "function"
@@ -502,6 +660,9 @@ export function makePsionicEngineSessionDriver(
         }
         for (const todoTool of builtinTodoTools) {
           mergedByName.set(todoTool.name, todoTool)
+        }
+        for (const mcpTool of mobileClientMcpTools) {
+          mergedByName.set(mcpTool.name, mcpTool)
         }
         for (const extra of resolvedExtraTools) {
           mergedByName.set(extra.name, extra)

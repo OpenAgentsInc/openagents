@@ -6,6 +6,11 @@ import * as Exit from "effect/Exit"
 import * as Scope from "effect/Scope"
 import { describe, expect, it } from "vitest"
 import { ServerFetch } from "../fetch.ts"
+import {
+  MOBILE_CLIENT_MCP_TOOL_NAMES,
+  SESSION_HOST_MCP_TOOLS,
+  createMobileClientMcpBroker
+} from "../index.ts"
 import { HostPairingCoordinator } from "../pairingAuth.ts"
 
 describe("Consent-Gated Reverse Mobile MCP Broker & Routes (#15047)", () => {
@@ -267,6 +272,182 @@ describe("Consent-Gated Reverse Mobile MCP Broker & Routes (#15047)", () => {
 
       sseAbort.abort()
       await sseLoop
+    } finally {
+      await Effect.runPromise(Scope.close(scope, Exit.void))
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  it("rejects SSRF pushNotifyUrl on redeemOffer without burning pairing code, cancels pending MCP on session.removed, and dispatches via /mcp", async () => {
+    expect(typeof createMobileClientMcpBroker).toBe("function")
+    expect(MOBILE_CLIENT_MCP_TOOL_NAMES).toEqual([
+      "mobile.capture_photo",
+      "mobile.open_url",
+      "mobile.share_file"
+    ])
+    expect(SESSION_HOST_MCP_TOOLS.map((t) => t.name)).toEqual(
+      expect.arrayContaining(["mobile.capture_photo", "mobile.open_url", "mobile.share_file"])
+    )
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-client-mcp-stage3-"))
+    const scope = Effect.runSync(Scope.make())
+    try {
+      const masterToken = "mcp_owner_secret_stage3"
+      const coordinator = new HostPairingCoordinator({ stateDir: path.join(tmpDir, "pairing") })
+      const built = await Effect.runPromise(
+        ServerFetch.makeWithContext({
+          token: masterToken,
+          defaultDirectory: tmpDir,
+          pairingCoordinator: coordinator,
+          clientMcpDefaultTimeoutMs: 5_000
+        }).pipe(Effect.provideService(Scope.Scope, scope))
+      )
+
+      // 1. Mint offer -> SSRF pushNotifyUrl fails 400 WITHOUT burning the pairing code!
+      const pairRes = await built.handler(
+        new Request("http://127.0.0.1/api/pair", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${masterToken}`,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({ hostName: "Workstation", port: 49375 })
+        })
+      )
+      const { code } = (await pairRes.json()) as { code: string }
+
+      const ssrfRedeem = await built.handler(
+        new Request("http://127.0.0.1/api/pair/redeem", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            code,
+            deviceName: "Attacker",
+            pushNotifyUrl: "http://169.254.169.254/v2/notify/metadata",
+            pushPublicKey: "invalid"
+          })
+        })
+      )
+      expect(ssrfRedeem.status).toBe(400)
+
+      // Same code STILL redeems cleanly when valid!
+      const goodRedeem = await built.handler(
+        new Request("http://127.0.0.1/api/pair/redeem", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ code, deviceName: "Legit iPhone" })
+        })
+      )
+      expect(goodRedeem.status).toBe(200)
+      const { sessionToken: phoneToken } = (await goodRedeem.json()) as { sessionToken: string }
+
+      // 2. Create session & dispatch mobile.open_url via Streamable HTTP POST /mcp!
+      const createRes = await built.handler(
+        new Request("http://127.0.0.1/api/session", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${masterToken}`,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({ title: "MCP Loopback Dispatch", cwd: tmpDir })
+        })
+      )
+      const { id: sessionID } = (await createRes.json()) as { id: string }
+
+      const mcpCallPromise = built.handler(
+        new Request("http://127.0.0.1/mcp", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${masterToken}`,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 77,
+            method: "tools/call",
+            params: {
+              name: "mobile.open_url",
+              arguments: {
+                sessionID,
+                url: "https://openagents.com/docs",
+                timeoutMs: 5_000
+              }
+            }
+          })
+        })
+      )
+
+      // Wait until pending request is registered, then settle from paired mobile token
+      let pendingCallId = ""
+      for (let attempt = 0; attempt < 40 && !pendingCallId; attempt++) {
+        const pendingList = built.clientMcp.listPending(sessionID)
+        if (pendingList.length > 0) {
+          pendingCallId = pendingList[0]!.callId
+          break
+        }
+        await new Promise((r) => setTimeout(r, 15))
+      }
+      expect(pendingCallId.length).toBeGreaterThan(0)
+
+      const replyRes = await built.handler(
+        new Request(`http://127.0.0.1/api/session/${sessionID}/client-mcp/reply`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${phoneToken}`,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            callId: pendingCallId,
+            approved: true,
+            result: { openedUrl: "https://openagents.com/docs" }
+          })
+        })
+      )
+      expect(replyRes.status).toBe(200)
+
+      const mcpCallRes = await mcpCallPromise
+      expect(mcpCallRes.status).toBe(200)
+      const mcpJson = (await mcpCallRes.json()) as {
+        result: { isError?: boolean; structuredContent: { approved: boolean } }
+      }
+      expect(mcpJson.result.isError).toBeUndefined()
+      expect(mcpJson.result.structuredContent.approved).toBe(true)
+
+      // 3. Removing session cancels any in-flight client_mcp request immediately
+      const doomedPromise = built.handler(
+        new Request(`http://127.0.0.1/api/session/${sessionID}/client-mcp/request`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${masterToken}`,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            toolName: "mobile.open_url",
+            args: { url: "https://openagents.com" },
+            timeoutMs: 30_000
+          })
+        })
+      )
+      while (built.clientMcp.listPending(sessionID).length === 0) {
+        await new Promise((r) => setTimeout(r, 10))
+      }
+      const delRes = await built.handler(
+        new Request(`http://127.0.0.1/api/session/${sessionID}`, {
+          method: "DELETE",
+          headers: { Authorization: `Bearer ${masterToken}` }
+        })
+      )
+      expect(delRes.status).toBe(200)
+      const doomedRes = await doomedPromise
+      expect(doomedRes.status).toBe(200)
+      const doomedJson = (await doomedRes.json()) as {
+        ok: boolean
+        approved: boolean
+        error?: string
+      }
+      expect(doomedJson.approved).toBe(false)
+      expect(doomedJson.error).toBeDefined()
+      expect(built.clientMcp.listPending(sessionID)).toHaveLength(0)
     } finally {
       await Effect.runPromise(Scope.close(scope, Exit.void))
       fs.rmSync(tmpDir, { recursive: true, force: true })

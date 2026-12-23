@@ -1,5 +1,6 @@
 package com.openagents.psioniccode
 
+import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -635,10 +636,22 @@ class MobileBridgeHost(
                 val echoTailMs = params.optInt("echoTailMs", 180)
                 val noiseFloorRms = params.optInt("noiseFloorRms", 492)
                 launchBridgeTask(callId) {
+                    val act = activityRef?.get()
+                    if (act != null && !act.isFinishing && !act.isDestroyed) {
+                        val granted = MicPermissionFragment.ensureMicPermission(act)
+                        if (!granted) {
+                            throw SecurityException("Microphone permission is required for hands-free voice")
+                        }
+                    }
                     val pairedUrls = extractCandidateUrls(serverLink.listHostSummaries(), hostId)
+                    val resolvedAuthToken = hostId?.let { serverLink.vault.getHost(it)?.sessionToken }
+                        ?: serverLink.vault.loadCloudVaultJson()?.let { raw ->
+                            runCatching { JSONObject(raw).optString("accessToken", "") }.getOrNull()
+                        }?.takeIf { it.isNotEmpty() }
                     audioDuplexHost.startDuplex(
                         gatewayUrl = gatewayUrl,
                         pairedCandidateUrls = pairedUrls,
+                        authToken = resolvedAuthToken,
                         echoTailMs = echoTailMs,
                         noiseFloorRms = noiseFloorRms
                     )
@@ -716,9 +729,9 @@ class MobileBridgeHost(
                 } else {
                     sendReply(
                         id = callId,
-                        ok = true,
-                        result = JSONObject().put("ok", true).put("openedUrl", rawUrl),
-                        error = null
+                        ok = false,
+                        result = null,
+                        error = "External browser presenter unavailable"
                     )
                 }
             }
@@ -744,9 +757,19 @@ class MobileBridgeHost(
                                 if (b64.isNotEmpty()) {
                                     val bytes = Base64.getMimeDecoder().decode(b64)
                                     val safeName = params.optString("fileName", "psionic-share.bin")
-                                        .replace("/", "_")
-                                    val outFile = File(act.cacheDir, safeName)
+                                        .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                                        .ifBlank { "psionic-share.bin" }
+                                    val shareDir = File(act.cacheDir, "shared").apply { mkdirs() }
+                                    val outFile = File(shareDir, safeName)
                                     outFile.writeBytes(bytes)
+                                    val contentUri = FileProvider.getUriForFile(
+                                        act,
+                                        "${act.packageName}.fileprovider",
+                                        outFile
+                                    )
+                                    putExtra(Intent.EXTRA_STREAM, contentUri)
+                                    clipData = ClipData.newRawUri(safeName, contentUri)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                                 }
                             }
                             act.startActivity(Intent.createChooser(sendIntent, title ?: "Share"))
@@ -768,9 +791,9 @@ class MobileBridgeHost(
                 } else {
                     sendReply(
                         id = callId,
-                        ok = true,
-                        result = JSONObject().put("ok", true).put("shared", true),
-                        error = null
+                        ok = false,
+                        result = null,
+                        error = "Share presenter unavailable"
                     )
                 }
             }

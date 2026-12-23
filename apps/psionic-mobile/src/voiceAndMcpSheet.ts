@@ -54,6 +54,25 @@ const FORBIDDEN_DIRECT_UPSTREAM_HOSTS = [
   "api.deepgram.com"
 ] as const
 
+export function isAdmittedVoiceEndpointUrl(
+  rawUrl: string,
+  pairedHostCandidateUrls: ReadonlyArray<string> = []
+): boolean {
+  return admitVoiceGatewayEndpoint(rawUrl, pairedHostCandidateUrls).ok
+}
+
+export function isSafeExternalHttpUrl(rawUrl: unknown): rawUrl is string {
+  if (typeof rawUrl !== "string") return false
+  const trimmed = rawUrl.trim()
+  if (!trimmed || trimmed.length > 2048) return false
+  try {
+    const parsed = new URL(trimmed)
+    return parsed.protocol === "http:" || parsed.protocol === "https:"
+  } catch {
+    return false
+  }
+}
+
 /**
  * Enforces `AGENTS.md` 100% OpenAgents API / paired-host voice routing:
  * every voice turn MUST route strictly through `https://openagents.com/api/v1`
@@ -430,6 +449,13 @@ export function parseClientMcpSseFrame(
     typeof data["args"] === "object" && data["args"] !== null && !Array.isArray(data["args"])
       ? (data["args"] as Record<string, unknown>)
       : {}
+  if (toolName === "mobile.open_url" && !isSafeExternalHttpUrl(args["url"])) {
+    return null
+  }
+  const normalizedArgs =
+    toolName === "mobile.open_url" && typeof args["url"] === "string"
+      ? { ...args, url: args["url"].trim() }
+      : args
   const expiresAtMs =
     typeof data["expiresAtMs"] === "number" && Number.isFinite(data["expiresAtMs"])
       ? data["expiresAtMs"]
@@ -441,7 +467,7 @@ export function parseClientMcpSseFrame(
       hostId: frame.hostId,
       sessionID,
       toolName,
-      args,
+      args: normalizedArgs,
       expiresAtMs
     }
   }
@@ -522,7 +548,37 @@ export class MobileClientMcpConsentCoordinator {
 
   ingestSseFrame(frame: MobileSseFrameEvent): PendingClientMcpConsentItem | undefined {
     const parsed = parseClientMcpSseFrame(frame)
-    if (!parsed) return undefined
+    if (!parsed) {
+      if (frame.kind === "event" && frame.data) {
+        try {
+          const raw = JSON.parse(frame.data) as Record<string, unknown>
+          const evType = frame.eventType ?? (typeof raw["type"] === "string" ? raw["type"] : "")
+          const d =
+            typeof raw["data"] === "object" && raw["data"] !== null
+              ? (raw["data"] as Record<string, unknown>)
+              : raw
+          const callId = typeof d["callId"] === "string" ? d["callId"].trim() : ""
+          const sessionID = typeof d["sessionID"] === "string" ? d["sessionID"].trim() : ""
+          if (
+            evType === "client_mcp.request" &&
+            callId &&
+            sessionID &&
+            d["toolName"] === "mobile.open_url"
+          ) {
+            void this.postReply({
+              hostId: frame.hostId,
+              sessionID,
+              callId,
+              approved: false,
+              error: "Only http and https URLs are permitted"
+            }).catch(() => undefined)
+          }
+        } catch {
+          // Ignore malformed SSE payload
+        }
+      }
+      return undefined
+    }
     if (parsed.kind === "settled") {
       const idx = this.queue.findIndex((item) => item.callId === parsed.callId)
       if (idx >= 0) this.queue.splice(idx, 1)
@@ -545,6 +601,9 @@ export class MobileClientMcpConsentCoordinator {
       let toolResult: unknown
       if (item.toolName === "mobile.open_url") {
         const url = typeof item.args["url"] === "string" ? item.args["url"].trim() : ""
+        if (!isSafeExternalHttpUrl(url)) {
+          throw new Error("Only http and https URLs are permitted")
+        }
         const rpcRes = await this.invokeRpc("device.openExternalUrl", { url })
         toolResult = { openedUrl: rpcRes.openedUrl ?? url }
       } else if (item.toolName === "mobile.share_file") {

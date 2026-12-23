@@ -78,7 +78,23 @@ final class PsionicPushDelegate: NSObject, UIApplicationDelegate, UNUserNotifica
         #if targetEnvironment(simulator)
         configureSimulatorPushEnvHooksIfPresent()
         #endif
+        Self.requestRemotePushRegistrationIfOptedIn()
         return true
+    }
+
+    static func requestRemotePushRegistrationIfOptedIn() {
+        guard let optInOrigin = KeychainHostVault.shared.getPushOptInRelayOrigin()?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+              !optInOrigin.isEmpty
+        else {
+            return
+        }
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
+            guard granted else { return }
+            DispatchQueue.main.async {
+                UIApplication.shared.registerForRemoteNotifications()
+            }
+        }
     }
 
     func application(

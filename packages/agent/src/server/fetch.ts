@@ -43,6 +43,7 @@ import {
   makeEventFeedLayer,
   type EventFeedShape
 } from "./eventFeed.ts"
+import { makePsionicEngineSessionDriver } from "./defaultDriver.ts"
 import {
   DEFAULT_SHUTDOWN_DEADLINE_MS,
   SessionHost,
@@ -784,9 +785,19 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
   const scope = yield* Scope.Scope
   const memoMap = yield* Layer.makeMemoMap
   let pushWatcherRef: SessionPushWatcherHandle | undefined
+  let clientMcpRef: MobileClientMcpBroker | undefined
   let viewerSeq = 0
+  const effectiveRoutesOptions: ServerFetchOptions =
+    options.driver !== undefined
+      ? options
+      : {
+          ...options,
+          driver: makePsionicEngineSessionDriver({
+            clientMcp: () => clientMcpRef
+          })
+        }
   const routesLayer = makePsionicRoutesLayer(
-    options,
+    effectiveRoutesOptions,
     webController,
     () => pairingCoordinator.getRevokedDeviceIds(),
     {
@@ -826,6 +837,28 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
     feed,
     defaultTimeoutMs: options.clientMcpDefaultTimeoutMs
   })
+  clientMcpRef = clientMcp
+  const feedSub = yield* feed.subscribe()
+  yield* Effect.forkIn(
+    feedSub.events.pipe(
+      Stream.catchTag("SubscriberOverflowError", () => Stream.empty),
+      Stream.runForEach((ev) =>
+        Effect.sync(() => {
+          if (ev.type === "session.removed") {
+            const removedId =
+              ev.sessionID ??
+              (typeof (ev.data as { sessionID?: unknown } | undefined)?.sessionID === "string"
+                ? (ev.data as { sessionID: string }).sessionID
+                : undefined)
+            if (removedId) {
+              clientMcp.cancelSessionPending(removedId)
+            }
+          }
+        })
+      )
+    ),
+    scope
+  )
   const pairingRouteConfig = {
     masterSecret: options.token,
     coordinator: pairingCoordinator,
@@ -1609,7 +1642,8 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
     if (pathname === "/mcp") {
       return yield* handleLoopbackMcpHttpEffect({
         defaultDirectory,
-        heartbeatIntervalMs: heartbeatMs
+        heartbeatIntervalMs: heartbeatMs,
+        clientMcp
       })
     }
 

@@ -17,7 +17,11 @@ export const PINNED_RELEASE_PUBKEY_JWK_X = "P9steasTKRx6gr9QQlbah4kXm17aAh2wLHLA
 export const FORBIDDEN_OTA_EXTENSIONS = [".wasm", ".dylib", ".so", ".dex", ".jar"]
 
 export function hasForbiddenOtaExtension(relPath) {
-  return FORBIDDEN_OTA_EXTENSIONS.some((ext) => relPath.endsWith(ext))
+  const normalized = String(relPath ?? "")
+    .trim()
+    .replace(/[/\\.]+$/, "")
+    .toLowerCase()
+  return FORBIDDEN_OTA_EXTENSIONS.some((ext) => normalized.endsWith(ext))
 }
 
 /**

@@ -323,14 +323,40 @@ function utf8Bytes(value: unknown): number {
   return utf8ByteLength(JSON.stringify(value))
 }
 
+function stripLoneSurrogates(input: string): string {
+  let out = ""
+  for (let i = 0; i < input.length; i++) {
+    const code = input.charCodeAt(i)
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = i + 1 < input.length ? input.charCodeAt(i + 1) : 0
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        out += input.slice(i, i + 2)
+        i += 1
+      } else {
+        out += "\ufffd"
+      }
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      out += "\ufffd"
+    } else {
+      out += input[i]!
+    }
+  }
+  return out
+}
+
 function clipUtf8String(input: string, maxChars: number): string {
-  if (input.length <= maxChars) return input
-  return `${input.slice(0, Math.max(0, maxChars - 1))}…`
+  const clean = stripLoneSurrogates(input)
+  if (maxChars <= 0) return ""
+  const codePoints = Array.from(clean)
+  if (codePoints.length <= maxChars) return clean
+  if (maxChars === 1) return "…"
+  return `${codePoints.slice(0, maxChars - 1).join("")}…`
 }
 
 /**
  * 7-step deterministic byte-budget truncator (`<= 2,600 B` UTF-8).
- * Sets `truncated: true` whenever semantic approval/preview fields are shortened.
+ * Codepoint-safe (never splits surrogate pairs like `"🚀"`) and sets `truncated: true`
+ * whenever semantic approval/preview fields are shortened.
  */
 export function truncatePushPayloadV2(
   raw: Omit<PushNotificationPayloadV2, "truncated"> & { readonly truncated?: boolean | undefined },
@@ -338,12 +364,24 @@ export function truncatePushPayloadV2(
 ): PushNotificationPayloadV2 {
   let current: PushNotificationPayloadV2 = {
     ...raw,
+    hostId: stripLoneSurrogates(raw.hostId),
+    hostName: stripLoneSurrogates(raw.hostName),
+    sessionId: stripLoneSurrogates(raw.sessionId),
+    ...(raw.approvalId !== undefined ? { approvalId: stripLoneSurrogates(raw.approvalId) } : {}),
+    ...(raw.collapseId !== undefined ? { collapseId: stripLoneSurrogates(raw.collapseId) } : {}),
+    ...(raw.title !== undefined ? { title: stripLoneSurrogates(raw.title) } : {}),
+    ...(raw.summary !== undefined ? { summary: stripLoneSurrogates(raw.summary) } : {}),
+    ...(raw.toolName !== undefined ? { toolName: stripLoneSurrogates(raw.toolName) } : {}),
+    ...(raw.commandPreview !== undefined
+      ? { commandPreview: stripLoneSurrogates(raw.commandPreview) }
+      : {}),
+    ...(raw.diffPreview !== undefined ? { diffPreview: stripLoneSurrogates(raw.diffPreview) } : {}),
     truncated: raw.truncated === true
   }
   if (utf8Bytes(current) <= maxBytes) return current
 
   const steps: ReadonlyArray<(p: PushNotificationPayloadV2) => PushNotificationPayloadV2> = [
-    // Step 1: Drop diffPreview to 400 chars
+    // Step 1: Drop diffPreview to 400 codepoints
     (p) => (p.diffPreview ? { ...p, diffPreview: clipUtf8String(p.diffPreview, 400), truncated: true } : p),
     // Step 2: Drop diffPreview completely
     (p) => {
@@ -351,19 +389,19 @@ export function truncatePushPayloadV2(
       const { diffPreview: _d, ...rest } = p
       return { ...rest, truncated: true }
     },
-    // Step 3: Clip commandPreview to 512 chars
+    // Step 3: Clip commandPreview to 512 codepoints
     (p) =>
       p.commandPreview
         ? { ...p, commandPreview: clipUtf8String(p.commandPreview, 512), truncated: true }
         : p,
-    // Step 4: Clip commandPreview to 160 chars
+    // Step 4: Clip commandPreview to 160 codepoints
     (p) =>
       p.commandPreview
         ? { ...p, commandPreview: clipUtf8String(p.commandPreview, 160), truncated: true }
         : p,
-    // Step 5: Clip summary to 240 chars
+    // Step 5: Clip summary to 240 codepoints
     (p) => (p.summary ? { ...p, summary: clipUtf8String(p.summary, 240), truncated: true } : p),
-    // Step 6: Drop commandPreview completely & clip summary to 96 chars
+    // Step 6: Drop commandPreview completely & clip summary to 96 codepoints
     (p) => {
       const { commandPreview: _c, ...rest } = p
       return {
@@ -372,13 +410,38 @@ export function truncatePushPayloadV2(
         truncated: true
       }
     },
-    // Step 7: Minimal envelope (title <= 48 chars, hostName <= 32 chars, no summary)
+    // Step 7: Minimal bounded envelope (bounds all remaining string fields strictly <= 2,600 B)
     (p) => {
       const { summary: _s, commandPreview: _c, diffPreview: _d, ...rest } = p
       return {
         ...rest,
+        hostId: clipUtf8String(rest.hostId, 64),
         hostName: clipUtf8String(rest.hostName, 32),
+        sessionId: clipUtf8String(rest.sessionId, 96),
+        ...(rest.approvalId ? { approvalId: clipUtf8String(rest.approvalId, 96) } : {}),
+        ...(rest.collapseId ? { collapseId: clipUtf8String(rest.collapseId, 64) } : {}),
+        ...(rest.toolName ? { toolName: clipUtf8String(rest.toolName, 64) } : {}),
         ...(rest.title ? { title: clipUtf8String(rest.title, 48) } : {}),
+        truncated: true
+      }
+    },
+    // Step 8: Emergency squeeze for custom caller budgets < 2,600 B
+    (p) => {
+      const {
+        summary: _s,
+        commandPreview: _c,
+        diffPreview: _d,
+        title: _t,
+        toolName: _tn,
+        collapseId: _cid,
+        ...rest
+      } = p
+      return {
+        ...rest,
+        hostId: clipUtf8String(rest.hostId, 32),
+        hostName: clipUtf8String(rest.hostName, 16),
+        sessionId: clipUtf8String(rest.sessionId, 48),
+        ...(rest.approvalId ? { approvalId: clipUtf8String(rest.approvalId, 48) } : {}),
         truncated: true
       }
     }

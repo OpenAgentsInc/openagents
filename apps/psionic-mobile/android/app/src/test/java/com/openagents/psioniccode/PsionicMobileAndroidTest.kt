@@ -898,5 +898,20 @@ class PsionicMobileAndroidTest {
             nowUptimeMs = 10_400L
         )
         assertTrue(u2.getBoolean("throttled"))
+
+        // 4. Challenger 04 42-byte zstd ASan OOB reproducer + 32-bit skippable frame + uppercase/slash .WASM guards
+        val challengerRepro = OtaSupervisor.decodeHex(
+            "28b52ffd20040d01004240071bc0e501ae07bf72d47fa7d42feff2724635310cf94ba3baabad05dc0100"
+        )!!
+        assertNull(PmcNativeBridge.zstdDecompress(challengerRepro, 1024 * 1024))
+        val skipOvf = OtaSupervisor.decodeHex("502a4d18ffffffff00000000")!!
+        assertNull(PmcNativeBridge.zstdDecompress(skipOvf, 1024 * 1024))
+
+        assertFalse(PmcNativeBridge.admitSchemePath("appassets.psionic.openagents.com", "assets/kern.WASM"))
+        assertFalse(PmcNativeBridge.admitSchemePath("appassets.psionic.openagents.com", "assets/kern.wasm/"))
+        assertFalse(PmcNativeBridge.admitSchemePath("appassets.psionic.openagents.com", "assets/kern.wasm/."))
+        assertFalse(PmcNativeBridge.pmuAdmitAssetPath("assets/kern.WASM"))
+        assertFalse(PmcNativeBridge.pmuAdmitAssetPath("assets/classes.DEX"))
+        assertFalse(PmcNativeBridge.pmuAdmitAssetPath("assets/plugin.JAR"))
     }
 }

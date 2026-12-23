@@ -1142,15 +1142,19 @@ async function runBrowserBridgeFallback(
     }
     case "voice.startDuplex": {
       const endpoint = (params.gatewayUrl ?? "https://openagents.com/api/v1").trim()
-      const parsed = new URL(endpoint)
-      const host = parsed.hostname.toLowerCase()
-      const allowedCloud =
-        (parsed.protocol === "https:" &&
-          (host === "openagents.com" || host === "staging.openagents.com") &&
-          parsed.pathname.startsWith("/api/v1")) ||
-        Boolean(params.hostId)
-      if (!allowedCloud) {
-        throw new Error("Voice endpoint must route through https://openagents.com/api/v1 or a paired host")
+      const matchedHost = params.hostId
+        ? loadBrowserFallbackHosts().find((h) => h.hostId === params.hostId)
+        : undefined
+      const pairedUrls = matchedHost
+        ? [
+            ...(matchedHost.activeUrl ? [matchedHost.activeUrl] : []),
+            ...matchedHost.candidateUrls.map((c) => c.url)
+          ]
+        : []
+      if (!isAdmittedVoiceBridgeEndpointUrl(endpoint, pairedUrls)) {
+        throw new Error(
+          "Voice endpoint must route through https://openagents.com/api/v1 or an active paired host"
+        )
       }
       return {
         ok: true,
@@ -1191,6 +1195,80 @@ async function runBrowserBridgeFallback(
   }
 }
 
+const FORBIDDEN_DIRECT_VOICE_UPSTREAM_HOSTS = [
+  "generativelanguage.googleapis.com",
+  "aiplatform.googleapis.com",
+  "googleapis.com",
+  "api.openai.com",
+  "api.elevenlabs.io",
+  "api.deepgram.com"
+] as const
+
+function toCanonicalHttpOrigin(rawUrl: string): string | undefined {
+  try {
+    const parsed = new URL(rawUrl.trim())
+    const proto =
+      parsed.protocol === "wss:"
+        ? "https:"
+        : parsed.protocol === "ws:"
+          ? "http:"
+          : parsed.protocol
+    if (proto !== "https:" && proto !== "http:") return undefined
+    const host = parsed.hostname.toLowerCase()
+    const port = parsed.port ? `:${parsed.port}` : ""
+    return `${proto}//${host}${port}`
+  } catch {
+    return undefined
+  }
+}
+
+export function isAdmittedVoiceBridgeEndpointUrl(
+  rawUrl: string,
+  pairedCandidateUrls: ReadonlyArray<string> = [],
+  allowLoopback = false
+): boolean {
+  const trimmed = rawUrl.trim()
+  if (!trimmed || trimmed.length > 2048) return false
+  let parsed: URL
+  try {
+    parsed = new URL(trimmed)
+  } catch {
+    return false
+  }
+  const proto = parsed.protocol.toLowerCase()
+  if (proto !== "https:" && proto !== "http:" && proto !== "wss:" && proto !== "ws:") {
+    return false
+  }
+  const host = parsed.hostname.toLowerCase()
+  for (const forbidden of FORBIDDEN_DIRECT_VOICE_UPSTREAM_HOSTS) {
+    if (host === forbidden || host.endsWith(`.${forbidden}`)) {
+      return false
+    }
+  }
+  if (
+    (proto === "https:" || proto === "wss:") &&
+    (host === "openagents.com" || host === "staging.openagents.com") &&
+    (parsed.pathname === "/api/v1" || parsed.pathname.startsWith("/api/v1/"))
+  ) {
+    return true
+  }
+  if (
+    allowLoopback &&
+    (host === "127.0.0.1" || host === "localhost" || host === "[::1]" || host === "::1")
+  ) {
+    return true
+  }
+  const targetOrigin = toCanonicalHttpOrigin(trimmed)
+  if (!targetOrigin) return false
+  for (const cand of pairedCandidateUrls) {
+    const candOrigin = toCanonicalHttpOrigin(cand)
+    if (candOrigin && candOrigin === targetOrigin) {
+      return true
+    }
+  }
+  return false
+}
+
 export const invokeMobileBridgeRpc = (
   method: MobileBridgeRpcMethod,
   params: MobileBridgeRpcParams = {}
@@ -1200,6 +1278,35 @@ export const invokeMobileBridgeRpc = (
   const useAndroid = !useIos && isNativeAndroidBridgeAvailable()
   if (!useIos && !useAndroid) {
     return runBrowserBridgeFallback(method, params)
+  }
+
+  if (method === "voice.startDuplex" && params.gatewayUrl !== undefined) {
+    const rawGw = params.gatewayUrl.trim()
+    let parsedGw: URL | undefined
+    try {
+      parsedGw = new URL(rawGw)
+    } catch {
+      return Promise.reject(new Error("Malformed voice gatewayUrl"))
+    }
+    const gwProto = parsedGw.protocol.toLowerCase()
+    const gwHost = parsedGw.hostname.toLowerCase()
+    if (gwProto !== "https:" && gwProto !== "http:" && gwProto !== "wss:" && gwProto !== "ws:") {
+      return Promise.reject(new Error(`Unsupported voice protocol: ${gwProto}`))
+    }
+    for (const forbidden of FORBIDDEN_DIRECT_VOICE_UPSTREAM_HOSTS) {
+      if (gwHost === forbidden || gwHost.endsWith(`.${forbidden}`)) {
+        return Promise.reject(
+          new Error(
+            `Direct upstream host '${gwHost}' is forbidden; route via https://openagents.com/api/v1`
+          )
+        )
+      }
+    }
+    if (!params.hostId && !isAdmittedVoiceBridgeEndpointUrl(rawGw, [], true)) {
+      return Promise.reject(
+        new Error("Voice endpoint must route through https://openagents.com/api/v1 or a paired host")
+      )
+    }
   }
 
   const w = window as PsionicMobileWindow
@@ -1310,4 +1417,25 @@ export async function openRemotePreviewSheet(options: {
 
 export async function closeRemotePreviewSheet(): Promise<void> {
   await invokeMobileBridgeRpc("preview.close", {})
+}
+
+export async function startVoiceSession(options: {
+  readonly hostId?: string | undefined
+  readonly gatewayUrl?: string | undefined
+  readonly pairedCandidateUrls?: ReadonlyArray<string> | undefined
+  readonly echoTailMs?: number | undefined
+  readonly noiseFloorRms?: number | undefined
+}): Promise<MobileBridgeRpcResult> {
+  const endpoint = (options.gatewayUrl ?? "https://openagents.com/api/v1").trim()
+  if (!isAdmittedVoiceBridgeEndpointUrl(endpoint, options.pairedCandidateUrls ?? [], true)) {
+    throw new Error(
+      "Voice endpoint must route through https://openagents.com/api/v1 or an active paired host"
+    )
+  }
+  return await invokeMobileBridgeRpc("voice.startDuplex", {
+    ...(options.hostId ? { hostId: options.hostId } : {}),
+    gatewayUrl: endpoint,
+    ...(options.echoTailMs !== undefined ? { echoTailMs: options.echoTailMs } : {}),
+    ...(options.noiseFloorRms !== undefined ? { noiseFloorRms: options.noiseFloorRms } : {})
+  })
 }

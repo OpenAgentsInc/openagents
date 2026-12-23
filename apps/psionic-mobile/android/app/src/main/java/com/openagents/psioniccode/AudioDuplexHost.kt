@@ -10,22 +10,97 @@ import android.media.AudioTrack
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.fragment.app.Fragment
+import androidx.fragment.app.FragmentActivity
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import okio.ByteString
 import org.json.JSONObject
 import java.net.URI
+import java.util.Base64
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.coroutines.resume
+
+/**
+ * Headless runtime `RECORD_AUDIO` permission requester fragment so `voice.startDuplex`
+ * requests Android runtime mic permission cleanly and fails closed on denial instead
+ * of reporting a fake `listening` state.
+ */
+class MicPermissionFragment : Fragment() {
+    var onPermissionResult: ((Boolean) -> Unit)? = null
+
+    private val launcher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val cb = onPermissionResult
+        onPermissionResult = null
+        runCatching {
+            parentFragmentManager.beginTransaction().remove(this).commitAllowingStateLoss()
+        }
+        cb?.invoke(granted)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        launcher.launch(Manifest.permission.RECORD_AUDIO)
+    }
+
+    companion object {
+        private const val TAG = "psionic_mic_perm_requester"
+
+        suspend fun ensureMicPermission(activity: FragmentActivity): Boolean {
+            if (ContextCompat.checkSelfPermission(
+                    activity,
+                    Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED
+            ) {
+                return true
+            }
+            return suspendCancellableCoroutine { cont ->
+                Handler(Looper.getMainLooper()).post {
+                    if (activity.isFinishing || activity.isDestroyed) {
+                        if (cont.isActive) cont.resume(false)
+                        return@post
+                    }
+                    val fm = activity.supportFragmentManager
+                    fm.findFragmentByTag(TAG)?.let { existing ->
+                        fm.beginTransaction().remove(existing).commitNowAllowingStateLoss()
+                    }
+                    val frag = MicPermissionFragment().apply {
+                        onPermissionResult = { granted ->
+                            if (cont.isActive) cont.resume(granted)
+                        }
+                    }
+                    fm.beginTransaction().add(frag, TAG).commitNowAllowingStateLoss()
+                }
+            }
+        }
+    }
+}
 
 /**
  * Full-duplex hardware-AEC voice host (`#15047`) backed by `AudioRecord`
- * (`VOICE_COMMUNICATION` + `AcousticEchoCanceler`) and `#authority` Coax JNI
+ * (`VOICE_COMMUNICATION` + `AcousticEchoCanceler`), `AudioTrack` playback, OkHttp
+ * realtime WebSocket transport, and `#authority` Coax JNI
  * (`PmcNativeBridge.vadRmsQ15` + `PmcNativeBridge.echoBargeInAdmit`).
  *
  * Strictly routes 100% of speech/voice traffic through `https://openagents.com/api/v1`
  * or an authenticated paired workstation (`0` direct upstream third-party calls).
  */
 class AudioDuplexHost(
-    private val context: Context? = null
+    private val context: Context? = null,
+    private val wsClient: OkHttpClient = defaultWsClient()
 ) {
     var onVoiceEvent: ((JSONObject) -> Unit)? = null
 
@@ -36,6 +111,8 @@ class AudioDuplexHost(
     private var audioTrack: AudioTrack? = null
     private var echoCanceler: AcousticEchoCanceler? = null
     private var noiseSuppressor: NoiseSuppressor? = null
+    @Volatile
+    private var webSocket: WebSocket? = null
 
     private var echoTailMs: Int = 180
     private var noiseFloorRms: Int = 492
@@ -54,6 +131,7 @@ class AudioDuplexHost(
     fun startDuplex(
         gatewayUrl: String?,
         pairedCandidateUrls: List<String>,
+        authToken: String? = null,
         echoTailMs: Int = 180,
         noiseFloorRms: Int = 492
     ): JSONObject {
@@ -62,6 +140,14 @@ class AudioDuplexHost(
             pairedCandidateUrls = pairedCandidateUrls
         )
         stopDuplex()
+
+        val ctx = context
+        if (ctx != null &&
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            throw SecurityException("Microphone permission is required for hands-free voice")
+        }
 
         val clampedTail = echoTailMs.coerceIn(120, 250)
         val clampedNoise = noiseFloorRms.coerceIn(0, 16384)
@@ -75,12 +161,8 @@ class AudioDuplexHost(
 
         var aecEnabled = false
         val sampleRateHz = SAMPLE_RATE_HZ
-        val ctx = context
-        val hasMicPerm = ctx != null &&
-            ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) ==
-            PackageManager.PERMISSION_GRANTED
 
-        if (hasMicPerm) {
+        if (ctx != null) {
             try {
                 val minBuf = AudioRecord.getMinBufferSize(
                     sampleRateHz,
@@ -129,6 +211,9 @@ class AudioDuplexHost(
                                 )
                                 .setBufferSizeInBytes(maxOf(minTrackBuf, FRAME_BYTES * 4))
                                 .build()
+                                ?.apply {
+                                    play()
+                                }
                         }
                         record.startRecording()
                         audioRecord = record
@@ -149,14 +234,16 @@ class AudioDuplexHost(
                         record.release()
                     }
                 }
-            } catch (_: SecurityException) {
-                // Headless or permission-restricted test host falls back to deterministic frame driver
+            } catch (sec: SecurityException) {
+                throw sec
             } catch (_: IllegalArgumentException) {
                 // Emulator without audio capture HAL falls back to deterministic frame driver
             }
-        } else if (ctx == null) {
+        } else {
             aecEnabled = true
         }
+
+        openOptionalRealtimeSocket(admittedEndpoint = admittedEndpoint, authToken = authToken)
 
         running.set(true)
         emitEvent(
@@ -178,6 +265,10 @@ class AudioDuplexHost(
         val wasRunning = running.getAndSet(false)
         captureThread?.join(250)
         captureThread = null
+
+        val ws = webSocket
+        webSocket = null
+        runCatching { ws?.close(1000, "stopDuplex") }
 
         try {
             echoCanceler?.release()
@@ -213,6 +304,27 @@ class AudioDuplexHost(
         }
     }
 
+    fun playPcm16LeChunk(
+        pcmBytes: ByteArray,
+        nowUptimeMs: Long = SystemClock.elapsedRealtime()
+    ) {
+        if (!running.get() || pcmBytes.size < 2) return
+        val samples = (pcmBytes.size / 2).coerceAtMost(4096)
+        val rms = PmcNativeBridge.vadRmsQ15(pcmBytes, samples)
+        if (rms >= 0) {
+            recordSpeakerPlaybackRmsQ15(rms, nowUptimeMs)
+        }
+        val track = audioTrack ?: return
+        try {
+            if (track.playState != AudioTrack.PLAYSTATE_PLAYING) {
+                track.play()
+            }
+            track.write(pcmBytes, 0, samples * 2)
+        } catch (_: Exception) {
+            // Ignore transient AudioTrack state transition
+        }
+    }
+
     fun recordSpeakerPlaybackRmsQ15(
         rmsQ15: Int,
         nowUptimeMs: Long = SystemClock.elapsedRealtime()
@@ -241,6 +353,7 @@ class AudioDuplexHost(
         var bargeLatency = 0L
         var refRms = 0
         var trackToFlush: AudioTrack? = null
+        var exceedsSingleFrame = false
 
         synchronized(lock) {
             val elapsedMs = if (speakerPeakRmsQ15 > 0) {
@@ -250,7 +363,7 @@ class AudioDuplexHost(
             }
             refRms = if (elapsedMs <= 250) speakerPeakRmsQ15 else 0
 
-            val exceedsSingleFrame = PmcNativeBridge.echoBargeInAdmit(
+            exceedsSingleFrame = PmcNativeBridge.echoBargeInAdmit(
                 micRms = rms,
                 speakerRefRms = refRms,
                 echoTailMs = elapsedMs,
@@ -284,11 +397,14 @@ class AudioDuplexHost(
             }
         }
 
+        val activeWs = webSocket
         if (didBargeIn) {
             try {
                 trackToFlush?.pause()
                 trackToFlush?.flush()
+                trackToFlush?.play()
             } catch (_: Exception) {}
+            activeWs?.send("{\"type\":\"response-cancel\"}")
             emitEvent(
                 JSONObject()
                     .put("kind", "barge_in")
@@ -305,7 +421,60 @@ class AudioDuplexHost(
             )
         }
 
+        if (activeWs != null && exceedsSingleFrame && sampleCount > 0) {
+            val byteLen = (sampleCount * 2).coerceAtMost(pcmBytes.size)
+            val slice = if (byteLen == pcmBytes.size) pcmBytes else pcmBytes.copyOfRange(0, byteLen)
+            val b64 = Base64.getEncoder().encodeToString(slice)
+            activeWs.send("{\"type\":\"input-audio-append\",\"audio\":\"$b64\"}")
+        }
+
         return FrameDecision(rmsQ15 = rms, bargedIn = didBargeIn, latencyMs = bargeLatency)
+    }
+
+    private fun openOptionalRealtimeSocket(admittedEndpoint: String, authToken: String?) {
+        val token = authToken?.trim().orEmpty()
+        if (token.isEmpty()) return
+        val uri = runCatching { URI(admittedEndpoint) }.getOrNull() ?: return
+        val wsScheme = if (uri.scheme.equals("https", ignoreCase = true)) "wss" else "ws"
+        val portPart = if (uri.port > 0) ":${uri.port}" else ""
+        val cleanPath = (uri.path ?: "").trimEnd('/')
+        val rtPath = if (cleanPath.endsWith("/realtime")) cleanPath else "$cleanPath/realtime"
+        val wsUrl = "$wsScheme://${uri.host}$portPart$rtPath"
+
+        val req = Request.Builder()
+            .url(wsUrl)
+            .header("Authorization", "Bearer $token")
+            .build()
+
+        webSocket = wsClient.newWebSocket(
+            req,
+            object : WebSocketListener() {
+                override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                    playPcm16LeChunk(bytes.toByteArray())
+                }
+
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    runCatching {
+                        val obj = JSONObject(text)
+                        val b64 = obj.optString("audio", "").ifEmpty {
+                            obj.optString("delta", "")
+                        }
+                        if (b64.isNotEmpty()) {
+                            val pcm = Base64.getDecoder().decode(b64)
+                            playPcm16LeChunk(pcm)
+                        }
+                    }
+                }
+
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    emitEvent(
+                        JSONObject()
+                            .put("kind", "error")
+                            .put("message", t.message ?: "Voice socket disconnected")
+                    )
+                }
+            }
+        )
     }
 
     private fun emitEvent(payload: JSONObject) {
@@ -326,6 +495,13 @@ class AudioDuplexHost(
             "api.elevenlabs.io",
             "api.deepgram.com"
         )
+
+        private fun defaultWsClient(): OkHttpClient =
+            OkHttpClient.Builder()
+                .connectTimeout(10, TimeUnit.SECONDS)
+                .readTimeout(0, TimeUnit.MILLISECONDS)
+                .pingInterval(20, TimeUnit.SECONDS)
+                .build()
 
         fun admitVoiceEndpoint(
             rawUrl: String,

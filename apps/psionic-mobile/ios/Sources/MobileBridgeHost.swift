@@ -448,6 +448,8 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
             let action = (params["vaultAction"] as? String) ?? "get"
             if action == "clear" {
                 KeychainHostVault.shared.clearCloudVault()
+                KeychainHostVault.shared.setPushOptInRelayOrigin(nil)
+                UIApplication.shared.unregisterForRemoteNotifications()
                 sendReply(id: callId, ok: true, result: ["ok": true, "cloudVault": NSNull()], error: nil)
                 return
             }
@@ -459,6 +461,15 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
                     return
                 }
                 KeychainHostVault.shared.saveCloudVault(parsed)
+                let pushOptIn = (rawVault["pushOptIn"] as? Bool) ?? true
+                if pushOptIn {
+                    let relayOrigin = (rawVault["pushRelayOrigin"] as? String)?
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    KeychainHostVault.shared.setPushOptInRelayOrigin(
+                        (relayOrigin?.isEmpty == false) ? relayOrigin : "https://notify.openagents.com"
+                    )
+                    PsionicPushDelegate.requestRemotePushRegistrationIfOptedIn()
+                }
                 sendReply(
                     id: callId,
                     ok: true,

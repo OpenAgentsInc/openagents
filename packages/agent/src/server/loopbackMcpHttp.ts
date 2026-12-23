@@ -18,6 +18,7 @@ import { PSIONIC_DIRECTORY_HEADER } from "../protocol/api.ts"
 import { InvalidRequestError, type PsionicProtocolError } from "../protocol/errors.ts"
 import type { ApprovalDecision, ApprovalRequestSnapshot } from "../protocol/events.ts"
 import { EventFeed } from "./eventFeed.ts"
+import type { MobileClientMcpBroker } from "./mobileClientMcp.ts"
 import { SessionHost } from "./sessionHost.ts"
 import type { SessionHostShape } from "./sessionTypes.ts"
 
@@ -71,6 +72,9 @@ export interface LoopbackMcpToolDescriptor {
     | "session_prompt"
     | "session_approvals"
     | "session_settle_approval"
+    | "mobile.capture_photo"
+    | "mobile.open_url"
+    | "mobile.share_file"
   readonly description: string
   readonly inputSchema: {
     readonly type: "object"
@@ -88,6 +92,7 @@ export interface LoopbackMcpToolDescriptor {
 export interface LoopbackMcpHttpOptions {
   readonly defaultDirectory: string
   readonly heartbeatIntervalMs: number
+  readonly clientMcp?: MobileClientMcpBroker | undefined
 }
 
 const MCP_SSE_HEADERS = {
@@ -231,6 +236,61 @@ export const SESSION_HOST_MCP_TOOLS: ReadonlyArray<LoopbackMcpToolDescriptor> = 
       additionalProperties: false
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false }
+  },
+  {
+    name: "mobile.capture_photo",
+    description:
+      "Request an explicit consent-gated photo capture from a paired Psionic Code Mobile device.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        sessionID: { type: "string", description: "Target session ID." },
+        prompt: { type: "string", description: "Optional user-facing capture prompt." },
+        preferCamera: { type: "boolean", description: "Prefer camera over library (default: true)." },
+        timeoutMs: { type: "integer", minimum: 100, maximum: 180000 }
+      },
+      required: ["sessionID"],
+      additionalProperties: false
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false }
+  },
+  {
+    name: "mobile.open_url",
+    description:
+      "Request explicit user consent on a paired Psionic Code Mobile device to open an http(s) URL.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        sessionID: { type: "string", description: "Target session ID." },
+        url: { type: "string", description: "HTTP or HTTPS URL to open after user confirmation." },
+        timeoutMs: { type: "integer", minimum: 100, maximum: 180000 }
+      },
+      required: ["sessionID", "url"],
+      additionalProperties: false
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false }
+  },
+  {
+    name: "mobile.share_file",
+    description:
+      "Request explicit user consent on a paired Psionic Code Mobile device to present the native share sheet.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        sessionID: { type: "string", description: "Target session ID." },
+        title: { type: "string" },
+        text: { type: "string" },
+        filePath: { type: "string" },
+        url: { type: "string" },
+        mediaType: { type: "string" },
+        fileName: { type: "string" },
+        base64Data: { type: "string" },
+        timeoutMs: { type: "integer", minimum: 100, maximum: 180000 }
+      },
+      required: ["sessionID"],
+      additionalProperties: false
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false }
   }
 ]
 
@@ -292,7 +352,8 @@ function callSessionHostTool(
   host: SessionHostShape,
   toolName: string,
   args: Readonly<Record<string, unknown>>,
-  requestDefaultDirectory: string
+  requestDefaultDirectory: string,
+  clientMcp?: MobileClientMcpBroker | undefined
 ): Effect.Effect<
   | { readonly kind: "ok"; readonly value: ReturnType<typeof makeToolResult> }
   | { readonly kind: "rpc_error"; readonly code: number; readonly message: string }
@@ -562,6 +623,72 @@ function callSessionHostTool(
         )
     }
 
+    case "mobile.capture_photo":
+    case "mobile.open_url":
+    case "mobile.share_file": {
+      const sessionID = optTrimmedString(args, "sessionID")
+      if (!sessionID) {
+        return Effect.succeed({
+          kind: "ok" as const,
+          value: makeToolResult(
+            {
+              ok: false,
+              error: "InvalidRequestError",
+              message: `'sessionID' is required for '${toolName}'`
+            },
+            true
+          )
+        })
+      }
+      if (!clientMcp) {
+        return Effect.succeed({
+          kind: "ok" as const,
+          value: makeToolResult(
+            {
+              ok: false,
+              error: "ClientMcpUnavailableError",
+              message: "No mobile client MCP broker is bound on this SessionHost"
+            },
+            true
+          )
+        })
+      }
+      const timeoutMs =
+        typeof args["timeoutMs"] === "number" && Number.isFinite(args["timeoutMs"])
+          ? Math.trunc(args["timeoutMs"])
+          : undefined
+      const { sessionID: _sid, timeoutMs: _tm, ...toolArgs } = args
+      return host.getSession(sessionID).pipe(
+        Effect.matchEffect({
+          onFailure: (err) =>
+            Effect.succeed({
+              kind: "ok" as const,
+              value: formatProtocolToolError(err)
+            }),
+          onSuccess: () =>
+            clientMcp
+              .requestToolEffect({
+                sessionID,
+                toolName,
+                args: toolArgs,
+                timeoutMs
+              })
+              .pipe(
+                Effect.map((resolution) => ({
+                  kind: "ok" as const,
+                  value: makeToolResult(
+                    {
+                      ok: resolution.approved,
+                      ...resolution
+                    },
+                    !resolution.approved
+                  )
+                }))
+              )
+        })
+      )
+    }
+
     default:
       return Effect.succeed({
         kind: "rpc_error" as const,
@@ -574,7 +701,8 @@ function callSessionHostTool(
 function dispatchSingleJsonRpcMessage(
   host: SessionHostShape,
   rawMsg: unknown,
-  requestDefaultDirectory: string
+  requestDefaultDirectory: string,
+  clientMcp?: MobileClientMcpBroker | undefined
 ): Effect.Effect<LoopbackMcpJsonRpcResponse | undefined> {
   const rec = asRecord(rawMsg)
   if (!rec || rec["jsonrpc"] !== "2.0" || typeof rec["method"] !== "string") {
@@ -662,7 +790,8 @@ function dispatchSingleJsonRpcMessage(
         host,
         toolName,
         asRecord(rawArgs) ?? {},
-        requestDefaultDirectory
+        requestDefaultDirectory,
+        clientMcp
       ).pipe(
         Effect.map((outcome): LoopbackMcpJsonRpcResponse =>
           outcome.kind === "ok"
@@ -851,7 +980,12 @@ export const handleLoopbackMcpHttpEffect = (
       }
       const batchResponses: Array<LoopbackMcpJsonRpcResponse> = []
       for (const item of payload) {
-        const res = yield* dispatchSingleJsonRpcMessage(host, item, requestDefaultDirectory)
+        const res = yield* dispatchSingleJsonRpcMessage(
+          host,
+          item,
+          requestDefaultDirectory,
+          options.clientMcp
+        )
         if (res !== undefined) {
           batchResponses.push(res)
         }
@@ -875,7 +1009,8 @@ export const handleLoopbackMcpHttpEffect = (
     const singleResponse = yield* dispatchSingleJsonRpcMessage(
       host,
       payload,
-      requestDefaultDirectory
+      requestDefaultDirectory,
+      options.clientMcp
     )
     if (singleResponse === undefined) {
       return HttpServerResponse.empty({ status: 202, headers: baseHeaders })

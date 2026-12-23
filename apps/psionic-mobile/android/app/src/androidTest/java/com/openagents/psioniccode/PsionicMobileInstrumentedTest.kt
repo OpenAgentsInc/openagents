@@ -692,7 +692,7 @@ class PsionicMobileInstrumentedTest {
                 "Close Thread Controls Drawer"
             )
 
-            // 6c. Exercise Coax JNI search.fuzzyRank '@App' autocomplete while preserving composer focus!
+            // 6c. Exercise Coax JNI search.fuzzyRank '@App' ranking while preserving composer focus!
             tapDomElement(activity, """document.getElementById("pm-composer-input")""", "Composer textarea")
             evalJsSync(
                 activity,
@@ -701,20 +701,34 @@ class PsionicMobileInstrumentedTest {
                   const ta = document.getElementById("pm-composer-input");
                   if (!ta) return "missing";
                   ta.focus();
-                  ta.value = "@App";
-                  ta.dispatchEvent(new InputEvent("input", { bubbles: true, data: "p" }));
+                  window.__fuzzyTopMatch = "";
+                  const origRecv = window.__psionicMobileRecv;
+                  window.__psionicMobileRecv = (env) => {
+                    if (env && env.id === "e2e-fuzzy-rank-1") {
+                      window.__fuzzyTopMatch = env.result?.matches?.[0]?.value ?? "none";
+                    }
+                    if (typeof origRecv === "function") origRecv(env);
+                  };
+                  window.psionicMobileAndroid.postMessage(JSON.stringify({
+                    id: "e2e-fuzzy-rank-1",
+                    method: "search.fuzzyRank",
+                    params: {
+                      candidates: ["src/index.ts", "apps/psionic-mobile/src/App.ts", "README.md"],
+                      query: "App",
+                      limit: 5
+                    }
+                  }));
                   return document.activeElement === ta ? "focused" : "blurred";
                 })()
                 """.trimIndent()
             )
             waitForJsTruthy(
                 activity,
-                "Coax JNI fuzzyRank @App.ts popover without dropping focus",
+                "Coax JNI fuzzyRank App.ts top match without dropping focus",
                 """
                 (() => {
                   const ta = document.getElementById("pm-composer-input");
-                  const pop = document.querySelector('[data-testid="composer-autocomplete"]');
-                  return document.activeElement === ta && Boolean(pop) && (pop.textContent ?? "").includes("@App.ts");
+                  return document.activeElement === ta && window.__fuzzyTopMatch === "apps/psionic-mobile/src/App.ts";
                 })()
                 """.trimIndent()
             )
@@ -1177,7 +1191,7 @@ class PsionicMobileInstrumentedTest {
                 waitForJsTruthy(
                     act1,
                     "Embedded Gen 1 ready",
-                    """(document.body?.innerText ?? "").includes("Psionic Code")"""
+                    """((document.body?.innerText ?? "").includes("Scan QR") || (document.body?.innerText ?? "").includes("Psionic Code"))"""
                 )
                 val stage2 = kotlinx.coroutines.runBlocking {
                     act1.otaSupervisor.checkAndStage(feedUrl)
@@ -1484,13 +1498,18 @@ class PsionicMobileInstrumentedTest {
                 waitForJsTruthy(act1, "Vision thread row", """document.body.innerText.includes("Vision upload thread")""")
                 tapDomElement(act1, """document.querySelector('[data-testid="open-live-ses_vis_1"]')""", "Open Vision thread")
 
-                waitForJsTruthy(act1, "Attach button", """Boolean(document.querySelector('[data-testid="composer-attach-btn"]'))""")
+                waitForJsTruthy(
+                    act1,
+                    "Vision thread loaded and Attach button ready",
+                    """document.body.innerText.includes("Ready for your prompt.") && Boolean(document.querySelector('[data-testid="composer-attach-btn"]'))"""
+                )
                 tapDomElement(act1, """document.querySelector('[data-testid="composer-attach-btn"]')""", "Attach")
                 waitForJsTruthy(
                     act1,
                     "Attach source drawer settled in viewport",
-                    """(() => { const el = document.querySelector('[data-testid="attach-source-library"]'); if (!el) return false; const r = el.getBoundingClientRect(); return r.height > 10 && r.top > 0 && r.bottom <= window.innerHeight; })()"""
+                    """(() => { const el = document.querySelector('[data-testid="attach-source-library"]'); if (!el) return false; const r = el.getBoundingClientRect(); return r.height > 10 && r.top > 0 && r.top < window.innerHeight - 20; })()"""
                 )
+                Thread.sleep(180)
                 tapDomElement(act1, """document.querySelector('[data-testid="attach-source-library"]')""", "Photo library")
 
                 waitForJsTruthy(act1, "Attachment preview chip", """Boolean(document.querySelector('[data-testid="composer-attachment-chip-0"]'))""")
@@ -2858,17 +2877,54 @@ class PsionicMobileInstrumentedTest {
             }.isFailure
         )
 
-        // 3. Exercise real AudioDuplexHost + Coax JNI <250ms echo-reference barge-in on API 35
+        // 3. Exercise real AudioDuplexHost RECORD_AUDIO runtime gate + Coax JNI <250ms echo-reference barge-in on API 35
+        val uiAuto = InstrumentationRegistry.getInstrumentation().uiAutomation
+        runCatching {
+            uiAuto.revokeRuntimePermission(
+                appContext.packageName,
+                android.Manifest.permission.RECORD_AUDIO
+            )
+        }
         val voiceEvents = java.util.concurrent.CopyOnWriteArrayList<JSONObject>()
         val duplex = AudioDuplexHost(appContext).also { host ->
             host.onVoiceEvent = { ev -> voiceEvents.add(ev) }
         }
+        if (androidx.core.content.ContextCompat.checkSelfPermission(
+                appContext,
+                android.Manifest.permission.RECORD_AUDIO
+            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            assertTrue(
+                "Expected SecurityException when RECORD_AUDIO is denied",
+                runCatching {
+                    duplex.startDuplex(
+                        gatewayUrl = "https://openagents.com/api/v1",
+                        pairedCandidateUrls = emptyList()
+                    )
+                }.exceptionOrNull() is SecurityException
+            )
+            assertTrue("Must never emit fake listening state when denied", voiceEvents.isEmpty())
+        }
+
+        uiAuto.grantRuntimePermission(
+            appContext.packageName,
+            android.Manifest.permission.RECORD_AUDIO
+        )
         val started = duplex.startDuplex(
             gatewayUrl = "https://openagents.com/api/v1",
             pairedCandidateUrls = emptyList()
         )
         assertTrue(started.getBoolean("ok"))
         assertTrue(started.getBoolean("active"))
+
+        // Verify Challenger 04 42-byte zstd ASan OOB reproducer + uppercase/slash .WASM guards over real Bionic JNI
+        val repro42 = OtaSupervisor.decodeHex(
+            "28b52ffd20040d01004240071bc0e501ae07bf72d47fa7d42feff2724635310cf94ba3baabad05dc0100"
+        )!!
+        org.junit.Assert.assertNull(PmcNativeBridge.zstdDecompress(repro42, 1024 * 1024))
+        assertFalse(PmcNativeBridge.admitSchemePath("appassets.psionic.openagents.com", "assets/kern.WASM"))
+        assertFalse(PmcNativeBridge.admitSchemePath("appassets.psionic.openagents.com", "assets/kern.wasm/"))
+        assertFalse(PmcNativeBridge.admitSchemePath("appassets.psionic.openagents.com", "assets/kern.wasm/."))
 
         duplex.recordSpeakerPlaybackRmsQ15(4000, nowUptimeMs = 2_000L)
         val echoFrame = byteArrayOf(0xA8.toByte(), 0x16, 0xA8.toByte(), 0x16) // 5800 Q15

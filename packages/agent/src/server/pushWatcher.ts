@@ -16,6 +16,7 @@ import {
   encryptPushPayloadV2,
   shouldEmitViewedClearTombstone,
   shouldSuppressRemoteNotification,
+  validateDevicePushPublicKey,
   VIEWED_AFTER_CLEAR_GRACE_MS,
   type PushEnvelopeWireKind,
   type PushNotificationPayloadV2,
@@ -31,6 +32,7 @@ import * as Stream from "effect/Stream"
 import type { ApprovalRequestSnapshot, SessionLogEntry } from "../protocol/events.ts"
 import type { EventFeedShape } from "./eventFeed.ts"
 import {
+  isAdmittedPushNotifyUrl,
   sanitizePairingHostName,
   type HostPairingCoordinator,
   type PairedDeviceRecord
@@ -142,7 +144,10 @@ export const startSessionPushWatcher = Effect.fn("PsionicServer.PushWatcher.star
         ): d is PairedDeviceRecord & {
           readonly pushNotifyUrl: string
           readonly pushPublicKey: string
-        } => Boolean(d.pushNotifyUrl && d.pushPublicKey)
+        } =>
+          Boolean(d.pushNotifyUrl && d.pushPublicKey) &&
+          isAdmittedPushNotifyUrl(d.pushNotifyUrl!) &&
+          validateDevicePushPublicKey(d.pushPublicKey!)
       )
 
   const addUnreadCollapseId = (sessionID: string, collapseId: string): void => {
@@ -188,6 +193,9 @@ export const startSessionPushWatcher = Effect.fn("PsionicServer.PushWatcher.star
         (device) =>
           Effect.tryPromise({
             try: async () => {
+              if (!isAdmittedPushNotifyUrl(device.pushNotifyUrl)) {
+                return
+              }
               const encrypted = encryptPushPayloadV2({
                 recipientPublicKeySpkiBase64Url: device.pushPublicKey,
                 payload: input.payload,
@@ -197,6 +205,7 @@ export const startSessionPushWatcher = Effect.fn("PsionicServer.PushWatcher.star
               })
               const res = await fetchFn(device.pushNotifyUrl, {
                 method: "POST",
+                redirect: "manual",
                 headers: { "content-type": "application/json" },
                 body: JSON.stringify(encrypted.envelope),
                 signal: AbortSignal.timeout(timeoutMs)

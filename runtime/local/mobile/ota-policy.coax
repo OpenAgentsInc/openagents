@@ -22,17 +22,18 @@ pmu_schema_id :: () -> string #export_c #pure {
 
 pmu_has_forbidden_ext :: (path: string) -> bool #effects(reads, traps) {
   return pmc_has_forbidden_ext(path)
-    || pmc_ends_with(path, ".dex")
-    || pmc_ends_with(path, ".jar");
+    || pmc_ends_with_ci(path, ".dex")
+    || pmc_ends_with_ci(path, ".jar");
 }
 
 pmu_admit_asset_path :: (rel_path: string) -> bool #export_c #effects(reads, traps) {
+  if rel_path.count <= 0 { return false; } // mutant: equivalent // pmc_path_safe also rejects <= 0; guards direct C coax_string callers
   return pmc_path_safe(rel_path)
-    && rel_path[0] != '/'
     && !pmu_has_forbidden_ext(rel_path);
 }
 
 pmu_admit_manifest_paths :: (paths_newline_sep: string) -> bool #export_c #effects(reads, traps) {
+  if paths_newline_sep.count <= 0 { return false; } // mutant: equivalent // empty string also fails tail pmu_admit_asset_path; guards negative C count
   has_index := false;
   line_start := 0;
   for i: 0..<paths_newline_sep.count { // mutant: equivalent // leading '\n' at i=0 fails empty seg or fails pmc_path_safe(c <= 32) in next slice
@@ -61,7 +62,7 @@ pmu_verify_and_admit_manifest_with_key :: (
   quarantined_gen: int,
   paths_newline_sep: string
 ) -> bool #export_c #effects(all) {
-  if canonical_msg.count == 0 { return false; }
+  if canonical_msg.count <= 0 { return false; } // mutant: equivalent // safe Coax slices always have count >= 0; <= 0 guards raw C coax_slice callers
   if embedded_gen < 0 || active_gen < 0 { return false; }
   if generation <= embedded_gen || generation <= active_gen { return false; }
   if generation == quarantined_gen { return false; }
@@ -138,11 +139,16 @@ pmu_can_apply_live_reload :: (
   #assert pmu_schema_id() == "oa.psionic.mobile.pmu1.v1";
 
   #assert pmu_has_forbidden_ext("a.wasm");
+  #assert pmu_has_forbidden_ext("a.WASM");
   #assert pmu_has_forbidden_ext("a.dylib");
+  #assert pmu_has_forbidden_ext("a.DYLIB");
   #assert pmu_has_forbidden_ext("a.so");
+  #assert pmu_has_forbidden_ext("a.SO");
   #assert pmu_has_forbidden_ext("classes.dex");
+  #assert pmu_has_forbidden_ext("classes.DEX");
   #assert pmu_has_forbidden_ext(".dex");
   #assert pmu_has_forbidden_ext("payload.jar");
+  #assert pmu_has_forbidden_ext("payload.JAR");
   #assert pmu_has_forbidden_ext(".jar");
   #assert !pmu_has_forbidden_ext("index.html");
   #assert !pmu_has_forbidden_ext("assets/index.js");
@@ -151,12 +157,23 @@ pmu_can_apply_live_reload :: (
   #assert pmu_admit_asset_path("assets/PsionicSans-Variable.woff2");
   #assert !pmu_admit_asset_path("");
   #assert !pmu_admit_asset_path("/index.html");
+  #assert !pmu_admit_asset_path("index.html/");
+  #assert !pmu_admit_asset_path("assets/kern.wasm/");
+  #assert !pmu_admit_asset_path("assets/kern.wasm/.");
+  #assert !pmu_admit_asset_path("./index.html");
+  #assert !pmu_admit_asset_path("assets/./index.html");
+  #assert !pmu_admit_asset_path("assets//index.html");
   #assert !pmu_admit_asset_path("../index.html");
   #assert !pmu_admit_asset_path("assets/kern.wasm");
+  #assert !pmu_admit_asset_path("assets/kern.WASM");
   #assert !pmu_admit_asset_path("assets/lib.dylib");
+  #assert !pmu_admit_asset_path("assets/lib.DYLIB");
   #assert !pmu_admit_asset_path("assets/lib.so");
+  #assert !pmu_admit_asset_path("assets/lib.SO");
   #assert !pmu_admit_asset_path("assets/classes.dex");
+  #assert !pmu_admit_asset_path("assets/classes.DEX");
   #assert !pmu_admit_asset_path("assets/plugin.jar");
+  #assert !pmu_admit_asset_path("assets/plugin.JAR");
 
   #assert !pmu_admit_manifest_paths("");
   #assert pmu_admit_manifest_paths("index.html");

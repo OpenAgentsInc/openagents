@@ -177,5 +177,20 @@ describe("psionic-mobile Phase 1 bridge, outbox & batcher", () => {
     await expect(
       withHostSwitchDeadline(new Promise(() => undefined), 25)
     ).rejects.toThrow("Host switch timed out")
+
+    const { invokeMobileBridgeRpc, startVoiceSession } = await import("../src/bridge.ts")
+    await expect(
+      invokeMobileBridgeRpc("voice.startDuplex", {
+        hostId: "srv_spoofed",
+        gatewayUrl: "https://generativelanguage.googleapis.com/v1beta"
+      })
+    ).rejects.toThrow(/openagents\.com\/api\/v1|paired host/i)
+    await expect(
+      startVoiceSession({
+        hostId: "srv_spoofed",
+        gatewayUrl: "wss://evil.example/realtime",
+        pairedCandidateUrls: ["http://192.168.1.42:4096"]
+      })
+    ).rejects.toThrow(/openagents\.com\/api\/v1|paired host/i)
   })
 })

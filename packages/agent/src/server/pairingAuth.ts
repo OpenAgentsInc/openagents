@@ -285,11 +285,12 @@ export function isAdmittedPushNotifyUrl(rawUrl: string): boolean {
   } catch {
     return false
   }
-  if (parsed.username || parsed.password) return false
+  if (parsed.username || parsed.password || parsed.search || parsed.hash) return false
   if (!parsed.pathname.startsWith("/v2/notify/") || parsed.pathname.length <= "/v2/notify/".length) {
     return false
   }
   const host = parsed.hostname.toLowerCase()
+  const bareIpv6 = host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : undefined
   const isLoopback = host === "127.0.0.1" || host === "localhost" || host === "[::1]" || host === "::1"
   if (parsed.protocol === "http:") {
     return isLoopback
@@ -298,10 +299,26 @@ export function isAdmittedPushNotifyUrl(rawUrl: string): boolean {
     return false
   }
   if (isLoopback) return true
+  if (bareIpv6 !== undefined) {
+    if (
+      bareIpv6 === "::" ||
+      bareIpv6.startsWith("fe8") ||
+      bareIpv6.startsWith("fe9") ||
+      bareIpv6.startsWith("fea") ||
+      bareIpv6.startsWith("feb") ||
+      bareIpv6.startsWith("fc") ||
+      bareIpv6.startsWith("fd") ||
+      bareIpv6.startsWith("::ffff:")
+    ) {
+      return false
+    }
+  }
   if (
     host === "0.0.0.0" ||
+    host === "metadata.google.internal" ||
     host.startsWith("169.254.") ||
     host.endsWith(".local") ||
+    host.endsWith(".internal") ||
     isPrivateLanIpv4(host) ||
     isTailscaleCgnatIpv4(host)
   ) {
@@ -743,8 +760,20 @@ export class HostPairingCoordinator {
               entry !== null &&
               typeof (entry as PairedDeviceRecord).deviceId === "string"
             ) {
-              const rec = entry as PairedDeviceRecord
-              this.pairedDevices.set(rec.deviceId, rec)
+              const rawRec = entry as PairedDeviceRecord
+              const notifyUrl =
+                typeof rawRec.pushNotifyUrl === "string" ? rawRec.pushNotifyUrl.trim() : undefined
+              const pubKey =
+                typeof rawRec.pushPublicKey === "string" ? rawRec.pushPublicKey.trim() : undefined
+              const validPush =
+                Boolean(notifyUrl && pubKey) &&
+                isAdmittedPushNotifyUrl(notifyUrl!) &&
+                validateDevicePushPublicKey(pubKey!)
+              const { pushNotifyUrl: _u, pushPublicKey: _k, ...rest } = rawRec
+              const sanitized: PairedDeviceRecord = validPush
+                ? { ...rest, pushNotifyUrl: notifyUrl!, pushPublicKey: pubKey! }
+                : rest
+              this.pairedDevices.set(sanitized.deviceId, sanitized)
             }
           }
         }
@@ -892,7 +921,31 @@ export class HostPairingCoordinator {
     readonly nowMs?: number | undefined
   }):
     | RedeemedPairingResult
-    | { readonly ok: false; readonly status: 404 | 409 | 410; readonly message: string } {
+    | { readonly ok: false; readonly status: 400 | 404 | 409 | 410; readonly message: string } {
+    const notifyUrl = options.pushNotifyUrl?.trim() || undefined
+    const pubKey = options.pushPublicKey?.trim() || undefined
+    if ((notifyUrl && !pubKey) || (!notifyUrl && pubKey)) {
+      return {
+        ok: false,
+        status: 400,
+        message: "Both pushNotifyUrl and pushPublicKey are required when registering push"
+      }
+    }
+    if (notifyUrl && !isAdmittedPushNotifyUrl(notifyUrl)) {
+      return {
+        ok: false,
+        status: 400,
+        message: "Invalid pushNotifyUrl: expected an HTTPS (or loopback) /v2/notify/<sealed> URL"
+      }
+    }
+    if (pubKey && !validateDevicePushPublicKey(pubKey)) {
+      return {
+        ok: false,
+        status: 400,
+        message: "Invalid pushPublicKey: expected base64url P-256 SPKI DER public key"
+      }
+    }
+
     const nowMs = options.nowMs ?? Date.now()
     const resolved = this.resolveSlotByCodeOrConfirmation(options.code, nowMs, true)
     if (!resolved) {
@@ -921,8 +974,7 @@ export class HostPairingCoordinator {
       deviceName,
       pairedAt: new Date(nowMs).toISOString(),
       expiresAt: issued.expiresAt,
-      ...(options.pushNotifyUrl ? { pushNotifyUrl: options.pushNotifyUrl } : {}),
-      ...(options.pushPublicKey ? { pushPublicKey: options.pushPublicKey } : {})
+      ...(notifyUrl && pubKey ? { pushNotifyUrl: notifyUrl, pushPublicKey: pubKey } : {})
     }
     this.pairedDevices.set(deviceId, record)
     this.persistState()

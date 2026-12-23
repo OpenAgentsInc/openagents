@@ -15,27 +15,47 @@ pmc_schema_id :: () -> string #export_c #pure {
   return "oa.psionic.mobile.v1";
 }
 
+pmc_ascii_lower :: (c: u8) -> u8 #effects(traps) {
+  if c >= 'A' && c <= 'Z' { return c + 32; }
+  return c;
+}
+
 pmc_starts_with :: (s: string, prefix: string) -> bool #effects(reads, traps) {
   if s.count < prefix.count { return false; }
   return s[0..<prefix.count] == prefix;
 }
 
-pmc_ends_with :: (s: string, suffix: string) -> bool #effects(reads, traps) {
-  if s.count < suffix.count { return false; }
-  start := s.count - suffix.count;
-  return s[start..<s.count] == suffix;
+pmc_ends_with_ci :: (s: string, lower_suffix: string) -> bool #effects(reads, traps) {
+  if s.count < lower_suffix.count { return false; }
+  start := s.count - lower_suffix.count;
+  for i: 0..<lower_suffix.count {
+    if pmc_ascii_lower(s[start + i]) != lower_suffix[i] { return false; }
+  }
+  return true;
 }
 
 pmc_has_forbidden_ext :: (path: string) -> bool #effects(reads, traps) {
-  return pmc_ends_with(path, ".wasm") || pmc_ends_with(path, ".dylib") || pmc_ends_with(path, ".so");
+  return pmc_ends_with_ci(path, ".wasm")
+    || pmc_ends_with_ci(path, ".dylib")
+    || pmc_ends_with_ci(path, ".so");
 }
 
-pmc_path_safe :: (path: string) -> bool #effects(reads, traps) {
-  if path.count == 0 || path.count > 512 { return false; }
+pmc_path_safe :: (path: string) -> bool #export_c #effects(reads, traps) {
+  if path.count <= 0 || path.count > 512 { return false; } // mutant: equivalent // safe Coax string slices always have count >= 0; <= 0 guards raw C coax_string callers
   for c: path {
     if c <= 32 || c >= 127 || c == '\\' || c == '%' { return false; }
   }
-  for i: 0..<path.count - 1 {
+  if path[path.count - 1] == '.' { return false; }
+  seg_start := 0;
+  for i: 0..<path.count {
+    if path[i] == '/' {
+      seg := path[seg_start..<i];
+      if seg.count == 0 || seg == "." { return false; }
+      seg_start = i + 1;
+    }
+  }
+  if seg_start == path.count { return false; }
+  for i: 0..<path.count - 1 { // mutant: equivalent // i = path.count - 2 requires path[path.count - 1] == '.', already rejected above
     if path[i] == '.' && path[i + 1] == '.' { return false; }
   }
   return true;
@@ -97,7 +117,7 @@ pmc_ping_ack :: (seq: int) -> int #export_c #effects(traps) {
 // (U+061C ALM = D8 9C; U+200E..200F = E2 80 8E..8F; U+202A..202E = E2 80 AA..AE;
 // U+2066..2069 = E2 81 A6..A9) so pairing dialogs never render spoofed host names.
 pmc_label_is_clean :: (label: string) -> bool #export_c #effects(reads, traps) {
-  if label.count == 0 || label.count > 64 { return false; }
+  if label.count <= 0 || label.count > 64 { return false; } // mutant: equivalent // safe Coax string slices always have count >= 0; <= 0 guards raw C coax_string callers
   for c: label {
     if c < 32 || c == 127 { return false; }
   }
@@ -176,11 +196,6 @@ pmc_verify_host_proof :: (
   return ed25519_verify(sig64, msg_bytes, pinned_pk32);
 }
 
-pmc_ascii_lower :: (c: u8) -> u8 #effects(traps) {
-  if c >= 'A' && c <= 'Z' { return c + 32; }
-  return c;
-}
-
 pmc_is_word_sep :: (c: u8) -> bool #pure {
   return c == '/' || c == '_' || c == '-' || c == '.';
 }
@@ -228,8 +243,8 @@ pmc_fuzzy_scan_from :: (
 // Returns < 0 on non-match or invalid bounds, 0 on empty query, and > 0 on match
 // with basename, prefix, separator ('/', '_', '-', '.'), camelCase, and consecutive bonuses.
 pmc_fuzzy_score :: (candidate: string, query: string) -> int #export_c #effects(reads, traps) {
-  if candidate.count == 0 || candidate.count > 1024 || query.count > 256 { return -1; }
-  if query.count == 0 { return 0; }
+  if candidate.count <= 0 || candidate.count > 1024 || query.count > 256 { return -1; } // mutant: equivalent // safe Coax string slices always have count >= 0; <= 0 guards raw C coax_string callers
+  if query.count <= 0 { return 0; } // mutant: equivalent // safe Coax string slices always have count >= 0; <= 0 guards raw C coax_string callers
   if query.count > candidate.count { return -1; }
   basename_start := 0;
   for i: 0..<candidate.count {
@@ -279,36 +294,56 @@ pmc_fuzzy_score :: (candidate: string, query: string) -> int #export_c #effects(
   #assert !pmc_admit_rpc("shell.exec");
 }
 
-#test "pmc_starts_with, pmc_ends_with, and pmc_has_forbidden_ext enforce exact slice boundaries" {
+#test "pmc_starts_with, pmc_ends_with_ci, and pmc_has_forbidden_ext enforce case-insensitive slice boundaries" {
   #assert pmc_starts_with("https://", "https://");
   #assert pmc_starts_with("https://a", "https://");
   #assert !pmc_starts_with("https:/", "https://");
   #assert !pmc_starts_with("http://a", "https://");
-  #assert !pmc_ends_with("", ".wasm");
-  #assert !pmc_ends_with(".was", ".wasm");
-  #assert pmc_ends_with(".wasm", ".wasm");
-  #assert pmc_ends_with("a.wasm", ".wasm");
-  #assert !pmc_ends_with("wasm", ".wasm");
+  #assert !pmc_ends_with_ci("", ".wasm");
+  #assert !pmc_ends_with_ci(".was", ".wasm");
+  #assert pmc_ends_with_ci(".wasm", ".wasm");
+  #assert pmc_ends_with_ci(".WASM", ".wasm");
+  #assert pmc_ends_with_ci("a.Wasm", ".wasm");
+  #assert !pmc_ends_with_ci("wasm", ".wasm");
+  #assert !pmc_ends_with_ci("xwasm", ".wasm");
+  #assert !pmc_ends_with_ci(".wasx", ".wasm");
   #assert pmc_has_forbidden_ext(".wasm");
   #assert pmc_has_forbidden_ext("assets/kern.wasm");
+  #assert pmc_has_forbidden_ext("assets/kern.WASM");
+  #assert pmc_has_forbidden_ext("assets/kern.WaSm");
   #assert pmc_has_forbidden_ext(".dylib");
   #assert pmc_has_forbidden_ext("libfoo.dylib");
+  #assert pmc_has_forbidden_ext("libfoo.DYLIB");
   #assert pmc_has_forbidden_ext(".so");
   #assert pmc_has_forbidden_ext("libfoo.so");
+  #assert pmc_has_forbidden_ext("libfoo.SO");
   #assert !pmc_has_forbidden_ext("index.html");
   #assert !pmc_has_forbidden_ext("assets/PsionicSans-Variable.woff2");
 }
 
-#test "pmc_path_safe and pmc_admit_scheme_path enforce host, length, ASCII, traversal, and extension rules" {
+#test "pmc_path_safe and pmc_admit_scheme_path enforce host, length, ASCII, slash/dot normalization, traversal, and extension rules" {
   #assert !pmc_path_safe("");
   #assert pmc_path_safe("a");
-  #assert pmc_path_safe(".");
+  #assert pmc_path_safe("ab");
   #assert pmc_path_safe("a.b");
-  #assert pmc_path_safe("a.");
   #assert pmc_path_safe(".a");
+  #assert pmc_path_safe("assets/.well-known/config.json");
+  #assert !pmc_path_safe(".");
+  #assert !pmc_path_safe("a.");
+  #assert !pmc_path_safe("/");
+  #assert !pmc_path_safe("/index.html");
+  #assert !pmc_path_safe("index.html/");
+  #assert !pmc_path_safe("assets/kern.wasm/");
+  #assert !pmc_path_safe("assets/kern.wasm/.");
+  #assert !pmc_path_safe("./index.html");
+  #assert !pmc_path_safe("assets/./index.html");
+  #assert !pmc_path_safe("a/./b");
+  #assert !pmc_path_safe("assets//index.html");
   #assert !pmc_path_safe("..");
   #assert !pmc_path_safe("../index.html");
   #assert !pmc_path_safe("assets/..");
+  #assert !pmc_path_safe("assets/../index.html");
+  #assert !pmc_path_safe("a..b");
   #assert !pmc_path_safe("a\\b");
   #assert !pmc_path_safe("a%2fb");
 
@@ -338,9 +373,15 @@ pmc_fuzzy_score :: (candidate: string, query: string) -> int #export_c #effects(
   #assert !pmc_admit_scheme_path("app", "../index.html");
   #assert !pmc_admit_scheme_path("appassets.psionic.openagents.com", "../index.html");
   #assert !pmc_admit_scheme_path("app", "assets/mod.wasm");
+  #assert !pmc_admit_scheme_path("app", "assets/mod.WASM");
+  #assert !pmc_admit_scheme_path("app", "assets/mod.wasm/");
+  #assert !pmc_admit_scheme_path("app", "assets/mod.wasm/.");
   #assert !pmc_admit_scheme_path("appassets.psionic.openagents.com", "assets/mod.wasm");
+  #assert !pmc_admit_scheme_path("appassets.psionic.openagents.com", "assets/mod.Wasm");
   #assert !pmc_admit_scheme_path("app", "assets/mod.dylib");
+  #assert !pmc_admit_scheme_path("app", "assets/mod.DYLIB");
   #assert !pmc_admit_scheme_path("app", "assets/mod.so");
+  #assert !pmc_admit_scheme_path("app", "assets/mod.SO");
 }
 
 #test "pmc_admit_dev_origin and pmc_ping_ack enforce bounds" {

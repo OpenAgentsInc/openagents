@@ -203,8 +203,8 @@ if grep -q "LiveActivityExtension:" "$ios_dir/project.yml" && [[ ! -d "$out/Psio
   echo "Missing embedded LiveActivityExtension.appex in archive" >&2
   exit 1
 fi
-if find "$out/PsionicMobile.xcarchive/Products/Applications/PsionicMobile.app" -type f -name '*.wasm' | grep -q .; then
-  echo "Forbidden .wasm artifact found in archive" >&2
+if find "$out/PsionicMobile.xcarchive/Products/Applications/PsionicMobile.app" -type f \( -iname '*.wasm' -o -iname '*.dylib' -o -iname '*.so' \) | grep -q .; then
+  echo "Forbidden .wasm/.dylib/.so artifact found in archive" >&2
   exit 1
 fi
 

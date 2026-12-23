@@ -17,7 +17,8 @@ import {
   evaluateEchoBargeInQ15,
   LiveActivityThrottleController,
   MobileClientMcpConsentCoordinator,
-  MobileVoiceDuplexController
+  MobileVoiceDuplexController,
+  parseClientMcpSseFrame
 } from "../src/voiceAndMcpSheet.ts"
 
 describe("Full-Duplex Voice, Consent-Gated Mobile MCP & Live Activity Throttle (#15047)", () => {
@@ -498,5 +499,41 @@ describe("Full-Duplex Voice, Consent-Gated Mobile MCP & Live Activity Throttle (
       server.closeAllConnections()
       await new Promise<void>((r) => server.close(() => r()))
     }
+  })
+
+  it("auto-rejects unsafe mobile.open_url schemes (javascript:, file:, data:) before entering consent queue", async () => {
+    const replies: Array<{ callId: string; approved: boolean; error?: string }> = []
+    const coordinator = new MobileClientMcpConsentCoordinator({
+      postReply: async (r) => {
+        replies.push({ callId: r.callId, approved: r.approved, ...(r.error ? { error: r.error } : {}) })
+        return { status: 200 }
+      }
+    })
+
+    for (const [idx, badUrl] of [
+      "javascript:alert(1)",
+      "file:///etc/passwd",
+      "data:text/html,<script>alert(1)</script>"
+    ].entries()) {
+      const frame = {
+        streamId: "sse_bad",
+        hostId: "srv_1",
+        kind: "event" as const,
+        eventType: "client_mcp.request",
+        data: JSON.stringify({
+          callId: `cmcp_bad_${idx}`,
+          sessionID: "ses_1",
+          toolName: "mobile.open_url",
+          args: { url: badUrl }
+        })
+      }
+      expect(parseClientMcpSseFrame(frame)).toBeNull()
+      expect(coordinator.ingestSseFrame(frame)).toBeUndefined()
+    }
+
+    expect(coordinator.getPendingQueue()).toHaveLength(0)
+    await new Promise((r) => setTimeout(r, 10))
+    expect(replies).toHaveLength(3)
+    expect(replies.every((r) => r.approved === false)).toBe(true)
   })
 })

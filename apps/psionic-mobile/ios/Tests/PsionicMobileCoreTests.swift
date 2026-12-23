@@ -478,5 +478,27 @@ final class PsionicMobileCoreTests: XCTestCase {
             LiveActivityCoordinator.makeDeepLink(sessionID: "ses_live_1", hostId: "srv_mac_1"),
             "psioniccode://session?sessionID=ses_live_1&hostId=srv_mac_1"
         )
+
+        // 4. Challenger 04 42-byte zstd ASan OOB reproducer + uppercase/slash .WASM guards
+        let reproHex = "28b52ffd20040d01004240071bc0e501ae07bf72d47fa7d42feff2724635310cf94ba3baabad05dc0100"
+        var reproBytes: [UInt8] = []
+        var idx = reproHex.startIndex
+        while idx < reproHex.endIndex {
+            let next = reproHex.index(idx, offsetBy: 2)
+            reproBytes.append(UInt8(reproHex[idx ..< next], radix: 16)!)
+            idx = next
+        }
+        reproBytes.withUnsafeBufferPointer { ptr in
+            var outPtr: UnsafeMutablePointer<UInt8>?
+            var outLen: Int = 99
+            let st = pmc_zstd_decompress(ptr.baseAddress, ptr.count, 1024 * 1024, &outPtr, &outLen)
+            XCTAssertEqual(st, PMC_ZSTD_ERR_CORRUPT)
+            XCTAssertNil(outPtr)
+            XCTAssertEqual(outLen, 0)
+        }
+        XCTAssertFalse(pmc_bridge_admit_scheme_path("app", "assets/kern.WASM"))
+        XCTAssertFalse(pmc_bridge_admit_scheme_path("app", "assets/kern.wasm/"))
+        XCTAssertFalse(pmc_bridge_admit_scheme_path("app", "assets/kern.wasm/."))
+        XCTAssertFalse(pmc_bridge_pmu_admit_asset_path("assets/kern.WASM"))
     }
 }

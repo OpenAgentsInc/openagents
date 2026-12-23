@@ -8,6 +8,10 @@ import os from "node:os"
 import path from "node:path"
 import { describe, expect, it } from "vitest"
 import {
+  MAX_PUSH_PLAIN_UTF8_BYTES,
+  truncatePushPayloadV2
+} from "../src/notify-relay.ts"
+import {
   createApnsHttp2Dispatcher,
   createStatelessNotifyRelayFromEnv,
   decryptPushPayloadV2,
@@ -405,5 +409,32 @@ describe("notify-relay RFC 7519 ES256 APNs HTTP/2, FCM HTTP v1, plaintext reject
     } finally {
       await new Promise<void>((resolve) => fcmServer.close(() => resolve()))
     }
+  })
+
+  it("truncates surrogate-pair emojis without lone surrogates and enforces <= 2,600 B even on oversized metadata", () => {
+    const truncated = truncatePushPayloadV2({
+      v: 2,
+      kind: "approval",
+      hostId: `srv_${"🚀".repeat(500)}`,
+      hostName: `Mac_${"🚀".repeat(500)}\ud83d`,
+      sessionId: `ses_${"x".repeat(4_000)}`,
+      approvalId: `apr_${"y".repeat(4_000)}`,
+      collapseId: `col_${"z".repeat(4_000)}`,
+      title: `Title_${"🔥".repeat(500)}`,
+      summary: `Summary_${"🚀".repeat(1_000)}`,
+      toolName: `Tool_${"w".repeat(6_000)}`,
+      commandPreview: `cmd_${"🚀".repeat(1_000)}`,
+      diffPreview: `diff_${"🚀".repeat(2_000)}`,
+      createdAtMs: 1_700_000_000_000
+    })
+
+    expect(truncated.truncated).toBe(true)
+    const serialized = JSON.stringify(truncated)
+    expect(Buffer.byteLength(serialized, "utf8")).toBeLessThanOrEqual(MAX_PUSH_PLAIN_UTF8_BYTES)
+    // Zero unpaired UTF-16 surrogates (which would crash Apple JSONSerialization)
+    expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(truncated.hostName)).toBe(
+      false
+    )
+    expect(/\\ud[89a-f][0-9a-f]{2}/i.test(serialized)).toBe(false)
   })
 })
