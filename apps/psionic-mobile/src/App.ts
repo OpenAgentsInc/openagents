@@ -8612,17 +8612,16 @@ export const PsionicMobileApp = Html.component({
                 gateWorking
                   ? ArcadeActivityIndicator(h, {
                       type: "small",
-                      size: 18,
-                      strokeWidth: 2,
+                      size: 24,
+                      strokeWidth: 2.5,
                       testId: "header-arcade-spinner"
                     })
-                  : null,
-                RingGlyph(h, {
-                  state: gateWorking ? "working" : "idle",
-                  size: 10,
-                  label: gateWorking ? "Working" : "Idle",
-                  testId: "status-ring"
-                })
+                  : RingGlyph(h, {
+                      state: "idle",
+                      size: 10,
+                      label: "Idle",
+                      testId: "status-ring"
+                    })
               )
             ),
             renderOtaUpdatePill()
@@ -8667,18 +8666,17 @@ export const PsionicMobileApp = Html.component({
                   headerWorking
                     ? ArcadeActivityIndicator(h, {
                         type: "small",
-                        size: 18,
-                        strokeWidth: 2,
+                        size: 24,
+                        strokeWidth: 2.5,
                         testId: "header-arcade-spinner"
                       })
-                    : null,
-                  RingGlyph(h, {
-                    state: headerWorking ? "working" : anyHostConnected ? "semantic" : "idle",
-                    tone: anyHostConnected ? "ok" : undefined,
-                    size: 10,
-                    label: headerWorking ? "Working" : anyHostConnected ? "Connected" : "Idle",
-                    testId: "status-ring"
-                  })
+                    : RingGlyph(h, {
+                        state: anyHostConnected ? "semantic" : "idle",
+                        tone: anyHostConnected ? "ok" : undefined,
+                        size: 10,
+                        label: anyHostConnected ? "Connected" : "Idle",
+                        testId: "status-ring"
+                      })
                 )
               ),
               renderOtaUpdatePill(),
