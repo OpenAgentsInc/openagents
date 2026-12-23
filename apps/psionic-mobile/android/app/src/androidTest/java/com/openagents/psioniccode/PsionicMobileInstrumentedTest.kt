@@ -1899,9 +1899,9 @@ class PsionicMobileInstrumentedTest {
 
         val replies = java.util.concurrent.CopyOnWriteArrayList<JSONObject>()
         val host = MobileBridgeHost(
-            serverLink = ServerLinkManager(appCtx, vault),
+            serverLink = ServerLinkManager(vault, appCtx),
             customJsEvaluator = { js ->
-                val prefix = "window.__psionicMobileReceive("
+                val prefix = "window.__psionicMobileRecv("
                 val idx = js.indexOf(prefix)
                 if (idx >= 0) {
                     val jsonPart = js.substring(idx + prefix.length, js.lastIndexOf(')'))
@@ -1983,6 +1983,307 @@ class PsionicMobileInstrumentedTest {
         assertTrue(clearReply.getBoolean("ok"))
         assertTrue(clearReply.getJSONObject("result").isNull("cloudVault"))
         assertFalse(cloudEncFile.exists())
+    }
+
+    @Test
+    fun cloudSyncWebViewDedupeLidClosedDecryptAndContinueInCloud() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val appCtx = ApplicationProvider.getApplicationContext<Context>()
+        val vault = KeystoreHostVault.getInstance(appCtx)
+        vault.clearAll()
+
+        val laptopOnline = AtomicBoolean(true)
+        val laptopServer = MockWebServer()
+        laptopServer.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (!laptopOnline.get()) {
+                    return MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_AT_START)
+                }
+                val p = request.path ?: "/"
+                return when {
+                    p.startsWith("/auth/connect/") -> jsonResponse(
+                        200,
+                        JSONObject()
+                            .put("hostName", "Studio Mac")
+                            .put("confirmationCode", "654321")
+                            .put(
+                                "candidateUrls",
+                                JSONArray().put(
+                                    JSONObject()
+                                        .put("kind", "lan")
+                                        .put("url", laptopServer.url("/").toString().trimEnd('/'))
+                                )
+                            )
+                    )
+                    p == "/api/pair/redeem" -> jsonResponse(
+                        200,
+                        JSONObject()
+                            .put("serverId", "srv_android_15046")
+                            .put("hostName", "Studio Mac")
+                            .put("platform", "darwin")
+                            .put("version", "0.6.0")
+                            .put("deviceId", "dev_pixel_api35")
+                            .put("sessionToken", "pss1.tok_android_15046")
+                            .put("expiresAt", "2028-01-27T00:00:00Z")
+                            .put(
+                                "candidateUrls",
+                                JSONArray().put(
+                                    JSONObject()
+                                        .put("kind", "lan")
+                                        .put("url", laptopServer.url("/").toString().trimEnd('/'))
+                                )
+                            )
+                    )
+                    p.startsWith("/api/health") -> jsonResponse(
+                        200,
+                        JSONObject().put("ok", true).put("id", "srv_android_15046")
+                    )
+                    p == "/api/session" -> jsonResponse(
+                        200,
+                        JSONObject().put(
+                            "sessions",
+                            JSONArray().put(
+                                JSONObject()
+                                    .put("id", "ses_android_15046")
+                                    .put("title", "Android Hybrid Sync")
+                                    .put("status", "idle")
+                                    .put("model", "openagents/pq4a")
+                                    .put("cwd", "~/repo")
+                                    .put("updatedAt", "2026-12-23T12:00:01.000Z")
+                                    .put("turns", 1)
+                                    .put("latestSeq", 2)
+                                    .put("pendingApprovals", JSONArray())
+                            )
+                        )
+                    )
+                    p.startsWith("/api/catalog/session") -> jsonResponse(
+                        200,
+                        JSONObject().put("sessions", JSONArray())
+                    )
+                    p.startsWith("/api/event") -> sseResponse(
+                        sseLine(1, "server.connected", JSONObject().put("serverId", "srv_android_15046"))
+                    )
+                    else -> jsonResponse(404, JSONObject().put("error", "not found"))
+                }
+            }
+        }
+        laptopServer.start()
+
+        val oa3eSumWire = "T0EzRQMCAAEAAAAAAAAAAdokxrbhMFRuJZzTOyxsi6Q-mmM3cCcLzQMn1y_r4ztn-tUeLIbrwJGnHaLX18KVj68uFJBpnr9ybuJEYZVgV3_7ji7jSfhvnE2TfUZnnMQfjRReDMqOEBd5iKMqsx5PChavRAp3T3lZrfX3WfLjiUswB1yBuOnNoxIrcaGCWgwqrKh39B9F4TzfePW9rjZ_wpRwpYvHkFwN0zg6uNhhZzoONaQnrCZgNeYwP7iuvd-LbsWjdDbiheLsi7lNX0cUk_7Rtglpvej4YCLX2Q"
+        val oa3eTrWire = "T0EzRQMCAAEAAAAAAAAAAhs627mv6RGODHezvb6B2505dQsxreSovGimwaBcf_v8XvS6xcClv1myvU8joBQRp7pmARoNby-20fDVVAT0P-j6VEDMQ-zJhAu7HdBRPEfH8c4AAK-DFXObK5IbQRdklyUcpF3hPjUzqtomDQy1hRu5K0PRfqJDA3ef_xZ3hHTQouovDbwHQ1c7nYOHIA0rhcVtcBe6mjB6G7ut7lFMpyvFoASWfbJcVT0Q10qWG0J-sWtAd0Wx1UUNFqzLUOMuVI3h8sKww02bgOZBnhTgx0WJz7aoAJlloO39uQlr3Vesw2inaIz3Z1vbWHdhprgfIgjgb1BOliGx-vsInHMjN_wG-86Chei7IJ8rk_UJFSDhcf0us0Zbf3oXkWlJ_IyUlJA45hqPlqbhHPwMT20ZmJ3PxfOMzRG9PxBkaDSAk3JmUq18ncQxEC8j2haSYjfC0tkQhJFUh0sJ_kKwvJtlUxc18Cqt3KADpq4wcVLelfZk-C27hZWdhCybqSNj6cKWJF24tjMzTB5JT3cXdi-xn2pmB27-2DIzUvWu-8MWDsF61VEZEKKKMYseXhW71v5SITF058zjQbTlKx2eP-RjkLSjXR8-5dNbxV6EBZT4SvBzQVF6BWysxghYhnJ-oRLJ7DZM73axT9ZY1xH8S3hGDhCBaZCSoz31rGB6F6JTsrUrZLd4vbyKLj19Vx-oIS6HSPMjXfE_fRqO"
+        val chatRequestsCount = AtomicReference(0)
+
+        val cloudServer = MockWebServer()
+        cloudServer.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val p = request.path ?: "/"
+                return when {
+                    p.startsWith("/api/auth/me") -> jsonResponse(
+                        200,
+                        JSONObject()
+                            .put("authenticated", true)
+                            .put(
+                                "principal",
+                                JSONObject()
+                                    .put("accountId", "wos_android_e2e")
+                                    .put("email", "android@openagents.com")
+                                    .put("label", "Android Dev")
+                            )
+                            .put("credits", JSONObject().put("balanceUsdMicros", 25_000_000))
+                    )
+                    p.startsWith("/api/v1/cloud-mirror/sessions/srv_android_15046/ses_android_15046") -> jsonResponse(
+                        200,
+                        JSONObject()
+                            .put("ok", true)
+                            .put(
+                                "session",
+                                JSONObject()
+                                    .put("originHostId", "srv_android_15046")
+                                    .put("originSessionId", "ses_android_15046")
+                                    .put("hostName", "Studio Mac")
+                                    .put("platform", "darwin")
+                                    .put("harness", "psionic-code")
+                                    .put("keyEpoch", 1)
+                                    .put("latestSeq", 2)
+                                    .put("updatedAtMs", 1798027200000L)
+                                    .put("oa3eSummaryWire", oa3eSumWire)
+                                    .put("oa3eTranscriptWire", oa3eTrWire)
+                            )
+                    )
+                    p.startsWith("/api/v1/cloud-mirror/sessions") -> jsonResponse(
+                        200,
+                        JSONObject()
+                            .put("ok", true)
+                            .put(
+                                "sessions",
+                                JSONArray().put(
+                                    JSONObject()
+                                        .put("originHostId", "srv_android_15046")
+                                        .put("originSessionId", "ses_android_15046")
+                                        .put("hostName", "Studio Mac")
+                                        .put("platform", "darwin")
+                                        .put("harness", "psionic-code")
+                                        .put("keyEpoch", 1)
+                                        .put("latestSeq", 2)
+                                        .put("updatedAtMs", 1798027200000L)
+                                        .put("oa3eSummaryWire", oa3eSumWire)
+                                )
+                            )
+                    )
+                    p.startsWith("/api/v1/conversations") -> jsonResponse(
+                        200,
+                        JSONObject().put("conversations", JSONArray())
+                    )
+                    p.startsWith("/api/v1/cloud-mirror/continue") -> jsonResponse(
+                        201,
+                        JSONObject()
+                            .put("ok", true)
+                            .put("conversationId", "conv_android_sandbox_1")
+                            .put("originHostId", "srv_android_15046")
+                            .put("originSessionId", "ses_android_15046")
+                            .put("sandboxImage", "oa-sandbox:trixie-coax")
+                            .put("hydratedTurns", 1)
+                            .put("status", "idle")
+                    )
+                    p.startsWith("/api/v1/chat/completions") -> {
+                        chatRequestsCount.set(chatRequestsCount.get() + 1)
+                        jsonResponse(
+                            200,
+                            JSONObject().put(
+                                "choices",
+                                JSONArray().put(
+                                    JSONObject().put(
+                                        "message",
+                                        JSONObject()
+                                            .put("role", "assistant")
+                                            .put("content", "ANDROID_CLOUD_SANDBOX_LIVE_OK")
+                                    )
+                                )
+                            )
+                        )
+                    }
+                    p.startsWith("/api/v1/sync") -> jsonResponse(200, JSONObject().put("ok", true))
+                    else -> jsonResponse(404, JSONObject().put("error", "not found"))
+                }
+            }
+        }
+        cloudServer.start()
+
+        val cloudOrigin = cloudServer.url("/").toString().trimEnd('/')
+        vault.saveCloudVaultJson(
+            JSONObject()
+                .put("accountId", "wos_android_e2e")
+                .put("email", "android@openagents.com")
+                .put("label", "Android Dev")
+                .put("origin", cloudOrigin)
+                .put("accessToken", "oa_at_android_e2e_1")
+                .put("mirrorKeyBase64Url", "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA")
+                .put("keyEpoch", 1)
+                .put("balanceUsdMicros", 25_000_000)
+                .toString()
+        )
+
+        val laptopBase = laptopServer.url("/").toString().trimEnd('/')
+        val pairUri = "psioniccode://pair?c=hyb15046&u=" + URLEncoder.encode(laptopBase, "UTF-8")
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(pairUri)).apply {
+            setClass(appCtx, MainActivity::class.java)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            putExtra(MainActivity.EXTRA_CLEAR_OTA_ON_BOOT, "1")
+        }
+
+        val act = instrumentation.startActivitySync(intent) as MainActivity
+        try {
+            // 1. Pair Studio Mac while online -> verify 1 deduplicated Inbox row (0 duplicates!)
+            waitForJsTruthy(act, "Confirm host card", """document.body.innerText.includes("Confirm host")""")
+            tapDomElement(
+                act,
+                """Array.from(document.querySelectorAll("button")).find(b => b.textContent?.trim() === "Pair host")""",
+                "Pair host"
+            )
+            waitForJsTruthy(
+                act,
+                "Single deduplicated Android Hybrid Sync row while online",
+                """Array.from(document.querySelectorAll("button")).filter(b => b.textContent?.includes("Android Hybrid Sync")).length === 1"""
+            )
+
+            // 2. Hosts tab -> verify $25.00 USD credits & "Log out" (zero "Sign in")
+            tapDomElement(
+                act,
+                """Array.from(document.querySelectorAll("button")).find(b => b.textContent?.trim() === "Hosts")""",
+                "Hosts tab"
+            )
+            waitForJsTruthy(
+                act,
+                "Cloud account card with USD credits & Log out",
+                """document.body.innerText.includes("$25.00") && document.body.innerText.includes("Log out") && !document.body.innerText.includes("Sign in")"""
+            )
+
+            // 3. Stop laptopServer (lid closed) -> Refresh Inbox -> verify Sleeping row -> open decrypted OA3E v3 thread
+            laptopOnline.set(false)
+            tapDomElement(
+                act,
+                """Array.from(document.querySelectorAll("button")).find(b => b.textContent?.trim() === "Inbox")""",
+                "Inbox tab"
+            )
+            tapDomElement(
+                act,
+                """Array.from(document.querySelectorAll("button")).find(b => b.textContent?.trim() === "Refresh")""",
+                "Refresh"
+            )
+            waitForJsTruthy(
+                act,
+                "Sleeping mirrored row in Inbox",
+                """Array.from(document.querySelectorAll("button")).filter(b => b.textContent?.includes("Android Hybrid Sync") && b.textContent?.includes("Sleeping")).length === 1"""
+            )
+            tapDomElement(
+                act,
+                """Array.from(document.querySelectorAll("button")).find(b => b.textContent?.includes("Android Hybrid Sync") && b.textContent?.includes("Sleeping"))""",
+                "Open sleeping mirrored session"
+            )
+            waitForJsTruthy(
+                act,
+                "Decrypted OA3E v3 assistant turn + Continue in Cloud button",
+                """document.body.innerText.includes("Android OA3E v3 decrypted cleanly.") && Boolean(document.querySelector('[data-testid="pm-continue-in-cloud-button"]'))"""
+            )
+
+            // 4. Tap Continue in Cloud -> type prompt -> Send -> verify Cloud Sandbox reply!
+            tapDomElement(
+                act,
+                """document.querySelector('[data-testid="pm-continue-in-cloud-button"]')""",
+                "Continue in Cloud"
+            )
+            waitForJsTruthy(
+                act,
+                "Cloud sandbox active subtitle",
+                """document.body.innerText.includes("Cloud sandbox")"""
+            )
+            evalJsSync(
+                act,
+                """
+                (() => {
+                  const ta = document.getElementById("pm-composer-input");
+                  if (ta) { ta.value = "Ping Android Cloud Sandbox"; ta.dispatchEvent(new Event("input", { bubbles: true })); }
+                  return Boolean(ta);
+                })()
+                """.trimIndent()
+            )
+            tapDomElement(
+                act,
+                """Array.from(document.querySelectorAll("button")).find(b => b.textContent?.trim() === "Send")""",
+                "Send"
+            )
+            waitForJsTruthy(
+                act,
+                "Cloud sandbox live reply rendered",
+                """document.body.innerText.includes("ANDROID_CLOUD_SANDBOX_LIVE_OK")"""
+            )
+            assertEquals(1, chatRequestsCount.get())
+        } finally {
+            runCatching { act.finish() }
+            runCatching { laptopServer.shutdown() }
+            runCatching { cloudServer.shutdown() }
+            runCatching { vault.clearAll() }
+        }
     }
 
     private fun tapDomElement(activity: MainActivity, selectorJs: String, label: String) {

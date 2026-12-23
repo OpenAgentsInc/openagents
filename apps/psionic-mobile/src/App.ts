@@ -1899,6 +1899,22 @@ const ContinueCatalogCommand = Command.make(
     )
 )
 
+function extractCommandErrorMessage(err: unknown, fallback: string): string {
+  if (typeof err === "object" && err !== null && "cause" in err) {
+    const cause = (err as { readonly cause?: unknown }).cause
+    if (cause instanceof Error && cause.message) {
+      return cause.message
+    }
+    if (typeof cause === "string" && cause.length > 0) {
+      return cause
+    }
+  }
+  if (err instanceof Error && err.message && err.message !== "An error occurred in Effect.tryPromise") {
+    return err.message
+  }
+  return fallback
+}
+
 const CloudLoginCommand = Command.make("psionic-mobile/CloudLogin", { mode: "switch" }, () =>
   Effect.tryPromise(async () => {
     const cloudAccount = await cloudAccountSource.loginWithWorkosPkce()
@@ -1916,7 +1932,7 @@ const CloudLoginCommand = Command.make("psionic-mobile/CloudLogin", { mode: "swi
       onSuccess: (r) => MobileMsg.CloudAccountUpdated(r),
       onFailure: (err) =>
         MobileMsg.OperationFailed({
-          message: err instanceof Error ? err.message : "Login failed"
+          message: extractCommandErrorMessage(err, "Log in failed")
         })
     })
   )
@@ -1939,7 +1955,7 @@ const CloudLogoutCommand = Command.make("psionic-mobile/CloudLogout", { mode: "s
       onSuccess: (r) => MobileMsg.CloudAccountUpdated(r),
       onFailure: (err) =>
         MobileMsg.OperationFailed({
-          message: err instanceof Error ? err.message : "Log out failed"
+          message: extractCommandErrorMessage(err, "Log out failed")
         })
     })
   )
@@ -1981,7 +1997,7 @@ const OpenMirroredSessionCommand = Command.make(
         onSuccess: (r) => MobileMsg.MirroredSessionLoaded(r),
         onFailure: (err) =>
           MobileMsg.OperationFailed({
-            message: err instanceof Error ? err.message : "Could not load mirrored thread"
+            message: extractCommandErrorMessage(err, "Could not load mirrored thread")
           })
       })
     )
@@ -2034,7 +2050,7 @@ const ContinueInCloudCommand = Command.make(
         onSuccess: (r) => MobileMsg.CloudSandboxLoaded(r),
         onFailure: (err) =>
           MobileMsg.OperationFailed({
-            message: err instanceof Error ? err.message : "Continue in Cloud failed"
+            message: extractCommandErrorMessage(err, "Continue in Cloud failed")
           })
       })
     )
@@ -2281,7 +2297,7 @@ const SubmitComposerCommand = Command.make(
     }).pipe(
       Effect.orElseSucceed((err) =>
         MobileMsg.OperationFailed({
-          message: err instanceof Error ? err.message : "Could not send message"
+          message: extractCommandErrorMessage(err, "Could not send message")
         })
       )
     )

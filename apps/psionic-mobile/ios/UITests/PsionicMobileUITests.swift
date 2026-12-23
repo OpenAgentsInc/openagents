@@ -470,6 +470,129 @@ final class PsionicMobileUITests: XCTestCase {
     }
 
     @MainActor
+    func testMode2CloudSyncOnlineDedupeAndLidClosedContinueInCloud() throws {
+        let env = ProcessInfo.processInfo.environment
+        var pairUri = env["PSIONIC_E2E_15046_PAIR_URI"] ?? ""
+        var cloudVaultJson = env["PSIONIC_E2E_15046_CLOUD_VAULT_JSON"] ?? ""
+        var stageSignalFile = env["PSIONIC_E2E_15046_STAGE_FILE"] ?? ""
+        var screenshotDir = env["PSIONIC_E2E_SHOT_DIR"]
+        var sessionTitle = "Hybrid Cloud Sync Live"
+
+        if let cfgPath = env["PSIONIC_E2E_15046_CONFIG_FILE"], !cfgPath.isEmpty {
+            let cfgData = try Data(contentsOf: URL(fileURLWithPath: cfgPath))
+            if let cfg = try JSONSerialization.jsonObject(with: cfgData) as? [String: String] {
+                pairUri = cfg["pairUri"] ?? pairUri
+                cloudVaultJson = cfg["cloudVaultJson"] ?? cloudVaultJson
+                stageSignalFile = cfg["stageFile"] ?? stageSignalFile
+                screenshotDir = cfg["shotDir"] ?? screenshotDir
+                sessionTitle = cfg["sessionTitle"] ?? sessionTitle
+            }
+        }
+
+        guard !pairUri.isEmpty, !cloudVaultJson.isEmpty, !stageSignalFile.isEmpty else {
+            throw XCTSkip("PSIONIC_E2E_15046_CONFIG_FILE not set; skipping #15046 live Cloud Sync E2E.")
+        }
+
+        let app = XCUIApplication()
+        app.launchEnvironment["PSIONIC_CLEAR_KEYCHAIN_ON_BOOT"] = "1"
+        app.launchEnvironment["PSIONIC_CLEAR_OTA_ON_BOOT"] = "1"
+        app.launchEnvironment["PSIONIC_INITIAL_PAIR_URI"] = pairUri
+        app.launchEnvironment["PSIONIC_INITIAL_CLOUD_VAULT_JSON"] = cloudVaultJson
+        app.launch()
+
+        // 1. Confirm paired host -> verify online computer + Mode-2 Cloud Sync produces ZERO duplicate Inbox rows!
+        let confirmBtn = app.buttons["Pair host"]
+        XCTAssertTrue(confirmBtn.waitForExistence(timeout: 12))
+        confirmBtn.tap()
+
+        XCTAssertTrue(app.buttons["Inbox"].waitForExistence(timeout: 12))
+        let sessionButtons = app.buttons.matching(
+            NSPredicate(format: "label CONTAINS %@", sessionTitle)
+        )
+        XCTAssertTrue(sessionButtons.firstMatch.waitForExistence(timeout: 12))
+        XCTAssertEqual(sessionButtons.count, 1, "Expected 1 deduplicated Inbox row while laptop is online")
+        saveShotIfRequested(dir: screenshotDir, name: "01-ios-15046-online-deduped-inbox.png")
+
+        // 2. Inspect Hosts tab -> verify Cloud account card with USD credits & "Log out" (zero "Sign in")
+        app.buttons["Hosts"].tap()
+        let logoutBtn = app.buttons["Log out"]
+        XCTAssertTrue(logoutBtn.waitForExistence(timeout: 8))
+        let usdLabel = app.descendants(matching: .any).containing(
+            NSPredicate(format: "label CONTAINS '$'")
+        ).firstMatch
+        XCTAssertTrue(usdLabel.waitForExistence(timeout: 6))
+        saveShotIfRequested(dir: screenshotDir, name: "02-ios-15046-hosts-cloud-account.png")
+
+        // 3. Signal harness to stop local PsionicDaemonServer (laptop lid closed), return to Inbox & Refresh
+        try? "stop_daemon".write(toFile: stageSignalFile, atomically: true, encoding: .utf8)
+        Thread.sleep(forTimeInterval: 1.5)
+
+        app.buttons["Inbox"].tap()
+        let refreshBtn = app.buttons["Refresh"]
+        XCTAssertTrue(refreshBtn.waitForExistence(timeout: 8))
+        refreshBtn.tap()
+
+        let sleepingRow = app.buttons.containing(
+            NSPredicate(format: "label CONTAINS %@ AND label CONTAINS 'Sleeping'", sessionTitle)
+        ).firstMatch
+        XCTAssertTrue(sleepingRow.waitForExistence(timeout: 15))
+        XCTAssertEqual(
+            app.buttons.matching(NSPredicate(format: "label CONTAINS %@", sessionTitle)).count,
+            1,
+            "Expected 1 mirrored Inbox row after laptop lid closed"
+        )
+        saveShotIfRequested(dir: screenshotDir, name: "03-ios-15046-offline-mirrored-inbox.png")
+
+        // 4. Open mirrored session -> verify decrypted OA3E v3 transcript + "Continue in Cloud" banner
+        sleepingRow.tap()
+        let decryptedText = app.descendants(matching: .any).containing(
+            NSPredicate(format: "label CONTAINS 'Local turn mirrored via OA3E v3'")
+        ).firstMatch
+        let sawDecrypted = decryptedText.waitForExistence(timeout: 15)
+        if !sawDecrypted {
+            saveShotIfRequested(dir: screenshotDir, name: "04-debug-decrypted-mirror.png")
+            print("[UITEST-15046-STEP4-DEBUG] Hierarchy:\n\(app.debugDescription)")
+        }
+        XCTAssertTrue(sawDecrypted, "Expected decrypted OA3E v3 assistant message in mirrored thread")
+        let continueCloudBtn = app.buttons["Continue in Cloud"]
+        XCTAssertTrue(continueCloudBtn.waitForExistence(timeout: 8))
+        saveShotIfRequested(dir: screenshotDir, name: "04-ios-15046-decrypted-mirror-banner.png")
+
+        // 5. Tap "Continue in Cloud" and run a live turn through https://openagents.com/api/v1!
+        continueCloudBtn.tap()
+        let cloudSandboxSub = app.descendants(matching: .any).containing(
+            NSPredicate(format: "label CONTAINS 'Cloud sandbox'")
+        ).firstMatch
+        let sawSandbox = cloudSandboxSub.waitForExistence(timeout: 12)
+        if !sawSandbox {
+            saveShotIfRequested(dir: screenshotDir, name: "05a-debug-after-continue.png")
+            print("[UITEST-15046-STEP5A-DEBUG] Hierarchy:\n\(app.debugDescription)")
+        }
+        XCTAssertTrue(sawSandbox, "Expected Cloud sandbox subtitle after tapping Continue in Cloud")
+
+        let composer = app.textViews["Prompt"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 8))
+        composer.tap()
+        composer.typeText("Reply with exact token CLOUD_SANDBOX_LIVE_OK only.")
+
+        let sendBtn = app.buttons["Send"]
+        XCTAssertTrue(sendBtn.waitForExistence(timeout: 5))
+        sendBtn.tap()
+
+        let liveCloudReply = app.descendants(matching: .any).containing(
+            NSPredicate(format: "label CONTAINS 'CLOUD_SANDBOX_LIVE_OK'")
+        ).firstMatch
+        let gotReply = liveCloudReply.waitForExistence(timeout: 35)
+        if !gotReply {
+            saveShotIfRequested(dir: screenshotDir, name: "05-debug-cloud-reply.png")
+            print("[UITEST-15046-DEBUG] Hierarchy:\n\(app.debugDescription)")
+        }
+        XCTAssertTrue(gotReply, "Expected live /api/v1 Cloud Sandbox reply")
+        saveShotIfRequested(dir: screenshotDir, name: "05-ios-15046-continued-in-cloud-live-reply.png")
+        app.terminate()
+    }
+
+    @MainActor
     private func saveShotIfRequested(dir: String?, name: String) {
         guard let dir, !dir.isEmpty else { return }
         let shot = XCUIScreen.main.screenshot()

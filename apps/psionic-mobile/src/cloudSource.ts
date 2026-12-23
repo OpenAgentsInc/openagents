@@ -33,6 +33,7 @@ import {
 } from "@openagentsinc/shared/cloud-mirror.ts"
 import {
   invokeMobileBridgeRpc,
+  isNativeMobileBridgeAvailable,
   type MobileBridgeRpcMethod,
   type MobileBridgeRpcParams,
   type MobileBridgeRpcResult,
@@ -41,7 +42,7 @@ import {
 } from "./bridge.ts"
 
 export const DEFAULT_CLOUD_ORIGIN = "https://openagents.com" as const
-export const DEFAULT_CLOUD_MODEL = "psionic/inkling-mini" as const
+export const DEFAULT_CLOUD_MODEL = "openagents/pq4a" as const
 const WORKOS_AUTHORIZE_URL = "https://api.workos.com/user_management/authorize" as const
 
 export {
@@ -76,6 +77,14 @@ export interface CloudSourceDeps {
   readonly defaultOrigin?: string | undefined
 }
 
+export function resolveCloudSandboxModel(raw: string | undefined): string {
+  const clean = (raw ?? "").trim()
+  if (!clean || clean.startsWith("local/") || !clean.includes("/")) {
+    return DEFAULT_CLOUD_MODEL
+  }
+  return clean
+}
+
 function normalizeOrigin(raw: string | undefined): string {
   const clean = (raw ?? DEFAULT_CLOUD_ORIGIN).trim().replace(/\/+$/, "")
   return clean.length > 0 ? clean : DEFAULT_CLOUD_ORIGIN
@@ -104,9 +113,52 @@ export class CloudAccountSource {
   private cachedSandboxes: ReadonlyArray<CloudSandboxSessionInput> = []
 
   constructor(deps: CloudSourceDeps = {}) {
-    this.fetchFn = deps.fetchImpl ?? ((input, init) => globalThis.fetch(input, init))
     this.rpc = deps.invokeRpc ?? invokeMobileBridgeRpc
     this.defaultOrigin = normalizeOrigin(deps.defaultOrigin)
+    this.fetchFn =
+      deps.fetchImpl ??
+      (async (input, init) => {
+        if (!isNativeMobileBridgeAvailable()) {
+          return globalThis.fetch(input, init)
+        }
+        const rawUrl =
+          typeof input === "string"
+            ? input
+            : input instanceof URL
+              ? input.toString()
+              : input.url
+        const parsed = new URL(rawUrl)
+        const headers = new Headers(init?.headers)
+        const authHeader = headers.get("authorization") ?? ""
+        const bearerOverride = authHeader.toLowerCase().startsWith("bearer ")
+          ? authHeader.slice(7).trim()
+          : undefined
+        const queryObj: Record<string, string> = {}
+        parsed.searchParams.forEach((v, k) => {
+          queryObj[k] = v
+        })
+        if (bearerOverride) {
+          queryObj["__bearerOverride"] = bearerOverride
+        }
+        const rawUpper = (init?.method ?? "GET").toUpperCase()
+        const rpcMethod: "GET" | "POST" | "PUT" | "DELETE" =
+          rawUpper === "POST" || rawUpper === "PUT" || rawUpper === "DELETE" ? rawUpper : "GET"
+        const res = await this.rpc("transport.request", {
+          hostId: "__cloud__",
+          method: rpcMethod,
+          path: parsed.pathname,
+          ...(Object.keys(queryObj).length > 0 ? { query: queryObj } : {}),
+          ...(typeof init?.body === "string" ? { body: init.body } : {}),
+          timeoutMs: 45_000
+        })
+        const rawStatus = res.status ?? 502
+        const safeStatus = rawStatus >= 200 && rawStatus <= 599 ? rawStatus : 502
+        const nullBodyStatus = safeStatus === 204 || safeStatus === 205 || safeStatus === 304
+        return new Response(nullBodyStatus ? null : (res.body ?? ""), {
+          status: safeStatus,
+          headers: { "content-type": "application/json" }
+        })
+      })
   }
 
   getVaultSnapshot(): MobileCloudVaultRecord | null {
@@ -671,8 +723,7 @@ export class CloudAccountSource {
       detail = await this.loadMirroredSessionDetail(input.originHostId, input.originSessionId)
     }
 
-    const model =
-      input.model && !input.model.startsWith("local/") ? input.model : DEFAULT_CLOUD_MODEL
+    const model = resolveCloudSandboxModel(input.model)
     const contRes = await this.fetchFn(`${vault.origin}/api/v1/cloud-mirror/continue`, {
       method: "POST",
       headers: {
@@ -742,8 +793,7 @@ export class CloudAccountSource {
     if (!vault) {
       throw new Error("Log in to OpenAgents Cloud to send Cloud Sandbox prompts.")
     }
-    const model =
-      input.model && !input.model.startsWith("local/") ? input.model : DEFAULT_CLOUD_MODEL
+    let model = resolveCloudSandboxModel(input.model)
     const messages: Array<{ readonly role: "system" | "user" | "assistant"; readonly content: string }> = [
       {
         role: "system",
@@ -759,19 +809,29 @@ export class CloudAccountSource {
     }
     messages.push({ role: "user", content: input.prompt })
 
-    const completionRes = await this.fetchFn(`${vault.origin}/api/v1/chat/completions`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        accept: "application/json",
-        authorization: `Bearer ${vault.accessToken}`
-      },
-      body: JSON.stringify({
-        model,
-        stream: false,
-        messages
+    const postCompletion = (targetModel: string) =>
+      this.fetchFn(`${vault.origin}/api/v1/chat/completions`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json",
+          authorization: `Bearer ${vault.accessToken}`
+        },
+        body: JSON.stringify({
+          model: targetModel,
+          stream: false,
+          messages
+        })
       })
-    })
+
+    let completionRes = await postCompletion(model)
+    if (
+      (completionRes.status === 400 || completionRes.status === 404) &&
+      model !== DEFAULT_CLOUD_MODEL
+    ) {
+      model = DEFAULT_CLOUD_MODEL
+      completionRes = await postCompletion(model)
+    }
     const completionRaw = await completionRes.text()
     if (!completionRes.ok) {
       throw new Error(

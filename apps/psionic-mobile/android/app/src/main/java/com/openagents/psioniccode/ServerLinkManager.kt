@@ -693,6 +693,48 @@ class ServerLinkManager(
         body: String?,
         timeoutMs: Int?
     ): Pair<Int, String> = withContext(Dispatchers.IO) {
+        if (hostId == "__cloud__") {
+            val normalizedPath = if (path.startsWith("/")) path else "/$path"
+            require(normalizedPath.startsWith("/api/")) {
+                "Cloud transport only permits /api/* paths."
+            }
+            val cloudObj = vault.loadCloudVaultJson()?.let {
+                runCatching { JSONObject(it) }.getOrNull()
+            }
+            val rawOrigin = cloudObj?.optString("origin", "")?.trim().orEmpty()
+            val baseOrigin = (if (rawOrigin.isEmpty()) "https://openagents.com" else rawOrigin).trimEnd('/')
+            val urlBuilder = "$baseOrigin$normalizedPath".toHttpUrlOrNull()?.newBuilder()
+                ?: throw IllegalArgumentException("Invalid Cloud request URL.")
+            var bearerOverride: String? = null
+            query?.forEach { (k, v) ->
+                if (k == "__bearerOverride") {
+                    bearerOverride = v
+                } else {
+                    urlBuilder.addQueryParameter(k, v)
+                }
+            }
+            val timeout = max(2_000L, (timeoutMs ?: 30_000).toLong())
+            val callClient = httpClient.newBuilder()
+                .callTimeout(timeout, TimeUnit.MILLISECONDS)
+                .readTimeout(timeout, TimeUnit.MILLISECONDS)
+                .build()
+            val upperMethod = method.uppercase()
+            val reqBody = when {
+                body != null -> body.toRequestBody(JSON_MEDIA_TYPE)
+                upperMethod == "POST" -> "".toRequestBody(JSON_MEDIA_TYPE)
+                else -> null
+            }
+            val effectiveToken = (bearerOverride ?: cloudObj?.optString("accessToken", "")).orEmpty().trim()
+            val reqBuilder = Request.Builder()
+                .url(urlBuilder.build())
+                .method(upperMethod, reqBody)
+                .header("Accept", "application/json")
+            if (effectiveToken.isNotEmpty()) {
+                reqBuilder.header("Authorization", "Bearer $effectiveToken")
+            }
+            return@withContext executeAwait(callClient, reqBuilder.build())
+        }
+
         val host = vault.getHost(hostId)
             ?: throw IOException("Unknown paired computer '$hostId'.")
 

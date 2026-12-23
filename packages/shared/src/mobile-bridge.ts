@@ -188,7 +188,7 @@ export interface MobileBridgeRpcParams {
   readonly rawInput?: string | undefined
   readonly deviceName?: string | undefined
   readonly hostId?: string | undefined
-  readonly method?: "GET" | "POST" | "DELETE" | undefined
+  readonly method?: "GET" | "POST" | "PUT" | "DELETE" | undefined
   readonly path?: string | undefined
   readonly query?: Readonly<Record<string, string>> | string | undefined
   readonly body?: string | undefined

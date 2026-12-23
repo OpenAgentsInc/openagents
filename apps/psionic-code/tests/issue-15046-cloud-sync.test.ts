@@ -213,7 +213,15 @@ describe("Issue #15046 — Mode-1 zero-cloud isolation, psi cloud sync, and OA3E
                     getProvider: () => "psionic",
                     getBaseUrl: () => "http://127.0.0.1:8093/v1",
                     getPermissionMode: () => "ask",
-                    runTurn: () => Effect.succeed({ text: "Scrubbed token and verified." })
+                    runTurn: ({ emitTurnEvent }) =>
+                      Effect.gen(function* () {
+                        yield* emitTurnEvent({
+                          _tag: "Delta",
+                          turnId: "turn_1",
+                          text: `Scrubbed ${fakeSecret} and verified.`
+                        })
+                        return { text: "Scrubbed token and verified." }
+                      })
                   })
               }
             }).pipe(Effect.provideService(EventFeed, feed))
@@ -265,6 +273,11 @@ describe("Issue #15046 — Mode-1 zero-cloud isolation, psi cloud sync, and OA3E
       })
       expect(summaryDec.title).toContain("[REDACTED")
       expect(JSON.stringify(transcriptDec)).not.toContain("ShouldBeRedacted")
+      expect(
+        transcriptDec.items.some(
+          (i) => i.kind === "assistant" && i.text.includes("Scrubbed") && i.text.includes("[REDACTED")
+        )
+      ).toBe(true)
 
       // 5. `psi cloud sync disable` stops future uploads immediately
       let disableOut = ""

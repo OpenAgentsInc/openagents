@@ -918,6 +918,59 @@ final class ServerLinkManager {
         body: String?,
         timeoutMs: Int?
     ) async throws -> (status: Int, body: String) {
+        if hostId == "__cloud__" {
+            let normalizedPath = path.hasPrefix("/") ? path : "/\(path)"
+            guard normalizedPath.hasPrefix("/api/") else {
+                throw NSError(domain: "PsionicTransport", code: 400, userInfo: [
+                    NSLocalizedDescriptionKey: "Cloud transport only permits /api/* paths."
+                ])
+            }
+            let cloudVault = KeychainHostVault.shared.loadCloudVault()
+            let rawOrigin = cloudVault?.origin.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let baseOrigin = (rawOrigin.isEmpty ? "https://openagents.com" : rawOrigin)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            guard var comps = URLComponents(string: "\(baseOrigin)\(normalizedPath)") else {
+                throw NSError(domain: "PsionicTransport", code: 400, userInfo: [
+                    NSLocalizedDescriptionKey: "Invalid Cloud request path."
+                ])
+            }
+            var bearerOverride: String?
+            if let query, !query.isEmpty {
+                var items: [URLQueryItem] = []
+                for (k, v) in query {
+                    if k == "__bearerOverride" {
+                        bearerOverride = v
+                    } else {
+                        items.append(URLQueryItem(name: k, value: v))
+                    }
+                }
+                if !items.isEmpty {
+                    comps.queryItems = items
+                }
+            }
+            guard let finalUrl = comps.url else {
+                throw NSError(domain: "PsionicTransport", code: 400, userInfo: [
+                    NSLocalizedDescriptionKey: "Malformed Cloud request URL."
+                ])
+            }
+            var req = URLRequest(url: finalUrl)
+            req.httpMethod = method
+            req.timeoutInterval = Double(max(2_000, timeoutMs ?? 30_000)) / 1000.0
+            req.setValue("application/json", forHTTPHeaderField: "Accept")
+            let effectiveToken = (bearerOverride ?? cloudVault?.accessToken ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !effectiveToken.isEmpty {
+                req.setValue("Bearer \(effectiveToken)", forHTTPHeaderField: "Authorization")
+            }
+            if let body {
+                req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                req.httpBody = Data(body.utf8)
+            }
+            let (data, resp) = try await self.urlSession.data(for: req)
+            let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+            return (status, String(data: data, encoding: .utf8) ?? "")
+        }
+
         guard let host = KeychainHostVault.shared.getHost(id: hostId) else {
             throw NSError(domain: "PsionicTransport", code: 404, userInfo: [
                 NSLocalizedDescriptionKey: "Unknown paired computer '\(hostId)'."

@@ -130,8 +130,14 @@ export function foldSessionLogEntriesToMirrorItems(
 
     if (entry.type === "turn_event" && entry.event && typeof entry.event === "object") {
       const ev = entry.event as Record<string, unknown>
+      const evTag = typeof ev["_tag"] === "string" ? ev["_tag"] : ""
       const evType = typeof ev["type"] === "string" ? ev["type"] : ""
-      if (evType === "text_delta" || evType === "assistant_delta" || evType === "text") {
+      if (
+        evTag === "Delta" ||
+        evType === "text_delta" ||
+        evType === "assistant_delta" ||
+        evType === "text"
+      ) {
         const delta =
           typeof ev["delta"] === "string"
             ? ev["delta"]
@@ -155,7 +161,25 @@ export function foldSessionLogEntriesToMirrorItems(
             })
           }
         }
-      } else if (evType === "tool_call" || evType === "tool_start") {
+      } else if (evTag === "Done") {
+        const fullText = typeof ev["text"] === "string" ? ev["text"] : ""
+        if (fullText.length > 0) {
+          if (activeAssistantIndex >= 0 && items[activeAssistantIndex]?.kind === "assistant") {
+            items[activeAssistantIndex] = {
+              ...items[activeAssistantIndex]!,
+              text: redactAtifContent(fullText)
+            }
+          } else {
+            activeAssistantIndex = items.length
+            items.push({
+              id: `a_${entry.seq}`,
+              kind: "assistant",
+              text: redactAtifContent(fullText),
+              createdAt: entry.timestamp
+            })
+          }
+        }
+      } else if (evTag === "ToolCallStart" || evType === "tool_call" || evType === "tool_start") {
         activeAssistantIndex = -1
         const toolName =
           typeof ev["toolName"] === "string"
@@ -163,29 +187,39 @@ export function foldSessionLogEntriesToMirrorItems(
             : typeof ev["name"] === "string"
               ? ev["name"]
               : "tool"
+        const summaryLabel =
+          typeof ev["summary"] === "string" && ev["summary"].trim().length > 0
+            ? ev["summary"]
+            : toolName
         const rawArgs =
-          typeof ev["args"] === "string"
-            ? ev["args"]
-            : ev["args"] !== undefined
-              ? JSON.stringify(ev["args"])
-              : ""
+          typeof ev["rawArgs"] === "string"
+            ? ev["rawArgs"]
+            : typeof ev["args"] === "string"
+              ? ev["args"]
+              : ev["args"] !== undefined
+                ? JSON.stringify(ev["args"])
+                : ""
         items.push({
           id: `t_${entry.seq}`,
           kind: "tool",
-          text: toolName,
+          text: redactAtifContent(summaryLabel),
           toolName,
           toolArgs: redactAtifContent(rawArgs.slice(0, 8_000)),
           toolStatus: "running",
           createdAt: entry.timestamp
         })
-      } else if (evType === "tool_result" || evType === "tool_end") {
+      } else if (evTag === "ToolCallResult" || evType === "tool_result" || evType === "tool_end") {
         const output =
-          typeof ev["output"] === "string"
-            ? ev["output"]
-            : typeof ev["result"] === "string"
-              ? ev["result"]
-              : ""
-        const isError = ev["isError"] === true || ev["failed"] === true
+          typeof ev["content"] === "string"
+            ? ev["content"]
+            : typeof ev["preview"] === "string"
+              ? ev["preview"]
+              : typeof ev["output"] === "string"
+                ? ev["output"]
+                : typeof ev["result"] === "string"
+                  ? ev["result"]
+                  : ""
+        const isError = ev["ok"] === false || ev["isError"] === true || ev["failed"] === true
         let matched = false
         for (let i = items.length - 1; i >= 0; i -= 1) {
           if (items[i]!.kind === "tool" && items[i]!.toolStatus === "running") {
@@ -366,14 +400,20 @@ export const startSessionHostCloudMirrorEffect = (
 
         return yield* Effect.tryPromise({
           try: async () => {
-            const res = await fetchFn(`${baseUrl}/api/v1/cloud-mirror/sessions`, {
-              method: "POST",
-              headers: {
-                "content-type": "application/json",
-                authorization: `Bearer ${token}`
-              },
-              body: JSON.stringify(wireBody)
-            })
+            const postOnce = () =>
+              fetchFn(`${baseUrl}/api/v1/cloud-mirror/sessions`, {
+                method: "POST",
+                headers: {
+                  "content-type": "application/json",
+                  authorization: `Bearer ${token}`
+                },
+                body: JSON.stringify(wireBody)
+              })
+            let res = await postOnce()
+            if (res.status >= 500) {
+              await new Promise((r) => setTimeout(r, 150))
+              res = await postOnce()
+            }
             return res.ok
           },
           catch: () => false

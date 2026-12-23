@@ -252,24 +252,26 @@ export function renderContinueInCloudBanner<Msg>(
             muted: "Sleeping"
           })
         ),
-      allowPrimary
-        ? ArcadeArwesButton(h, {
-            size: "sm",
-            loading: props.continuing,
-            onClick: props.onContinueInCloud,
-            testId: "pm-continue-in-cloud-button",
-            internalSquareSize: 8,
-            attrs: { "data-variant": "solid" },
-            label: props.continuing ? "Starting" : "Continue in Cloud"
-          })
-        : ArcadeButton(h, {
-            preset: "hud",
-            size: "sm",
-            loading: props.continuing,
-            onClick: props.onContinueInCloud,
-            testId: "pm-continue-in-cloud-button",
-            attrs: { "data-variant": "ghost" },
-            text: props.continuing ? "Starting" : "Continue in Cloud"
-          })
+      h.div.style({ flexShrink: "0" }).children(
+        allowPrimary
+          ? ArcadeArwesButton(h, {
+              size: "sm",
+              loading: props.continuing,
+              onClick: props.onContinueInCloud,
+              testId: "pm-continue-in-cloud-button",
+              internalSquareSize: 8,
+              attrs: { "data-variant": "solid" },
+              label: props.continuing ? "Starting" : "Continue in Cloud"
+            })
+          : ArcadeButton(h, {
+              preset: "hud",
+              size: "sm",
+              loading: props.continuing,
+              onClick: props.onContinueInCloud,
+              testId: "pm-continue-in-cloud-button",
+              attrs: { "data-variant": "ghost" },
+              text: props.continuing ? "Starting" : "Continue in Cloud"
+            })
+      )
     )
 }

@@ -988,7 +988,7 @@ export const cloudCapabilities: CloudCapabilities = {
       const syncOriginUrl = cfg.origin || resolveOpenAgentsOrigin(process.env)
       return yield* startSessionHostCloudMirrorEffect({
         enabled: true,
-        originHostId: cfg.originHostId || input.originHostIdFallback,
+        originHostId: input.originHostIdFallback || cfg.originHostId,
         hostName: cfg.hostName,
         syncOriginUrl,
         getBearerToken: () =>
