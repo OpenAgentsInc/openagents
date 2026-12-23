@@ -11,11 +11,20 @@ export type ExplorationToolName = "Read" | "Grep" | "Glob" | "LS" | "WebSearch" 
 
 export const EXPLORATION_TOOL_NAMES: ReadonlySet<string> = new Set<string>([
   "read",
+  "read_file",
+  "view_file",
+  "view_file_outline",
+  "view_code_item",
   "grep",
+  "grep_search",
   "glob",
+  "find_by_name",
   "ls",
+  "list_dir",
   "websearch",
-  "readurl"
+  "search_web",
+  "readurl",
+  "read_url_content"
 ])
 
 export type ToolCallStatus = "ok" | "running" | "error" | "pending" | "approval"
@@ -79,16 +88,25 @@ export function isCollapsibleExplorationTool(item: ToolBatchItem): boolean {
 function normalizeExplorationNoun(toolName: string): string {
   switch (toolName.trim().toLowerCase()) {
     case "read":
+    case "read_file":
+    case "view_file":
+    case "view_file_outline":
+    case "view_code_item":
       return "read"
     case "grep":
+    case "grep_search":
       return "search"
     case "glob":
+    case "find_by_name":
       return "glob"
     case "ls":
+    case "list_dir":
       return "list"
     case "websearch":
+    case "search_web":
       return "web search"
     case "readurl":
+    case "read_url_content":
       return "fetch"
     default:
       return "call"

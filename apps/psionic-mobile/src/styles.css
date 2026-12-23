@@ -263,27 +263,74 @@ body {
 .pm-tool-block {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding-left: 12px;
-  border-left: 1px solid var(--oa-hairline);
+  gap: 6px;
+  padding-left: 10px;
+  border-left: 1px solid var(--oa-hairline-subtle);
+}
+
+.pm-tool-block-expanded {
+  border-left-color: var(--oa-hairline);
 }
 
 .pm-tool-head {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: var(--text-ui, 13px);
+  min-width: 0;
+  font-size: 12px;
   line-height: 18px;
   color: var(--oa-ink-muted);
 }
 
-.pm-tool-head-main {
+.pm-tool-head-main,
+.pm-tool-row-btn {
   display: flex;
+  flex: 1 1 auto;
   min-width: 0;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
+  min-height: 26px;
+}
+
+.pm-tool-row-btn {
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pm-tool-verb {
+  flex-shrink: 0;
+  font-weight: 500;
+  color: var(--oa-ink-secondary);
+}
+
+.pm-tool-desc {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--oa-ink-muted);
+}
+
+.pm-tool-chevron {
+  flex-shrink: 0;
+  font-size: 11px;
+  color: var(--oa-ink-muted);
+  opacity: 0.7;
+}
+
+.pm-tool-detail {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
 }
 
 .pm-diff-chip {

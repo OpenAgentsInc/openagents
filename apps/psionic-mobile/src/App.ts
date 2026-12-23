@@ -87,7 +87,6 @@ import {
   copyCodeBlockFromClickTargetSync,
   engineFileDiffToUnifiedPatch,
   extractMobileFileDiffFromEvent,
-  formatToolHeaderMuted,
   mendStreamingMarkdown,
   type MobileFileDiff,
   OTHER_OPTION_SENTINEL,
@@ -98,7 +97,7 @@ import {
   renderPlanCardActions,
   renderQuestionCardHeader,
   resolveApprovalCardKind,
-  resolveToolOutputLanguage,
+  summarizeToolItem,
   toggleQuestionSelection
 } from "./workbenchHelpers.ts"
 import {
@@ -2498,14 +2497,30 @@ const OpenCatalogSessionCommand = Command.make(
               toolStatus: ev["failed"] === true ? "error" : "ok"
             }
           } else if (text.trim()) {
-            items.push({
-              id: `cat_tr_${idx}`,
-              kind: "tool",
-              text: String(ev["toolName"] ?? "result"),
-              toolName: String(ev["toolName"] ?? "result"),
-              toolOutput: text.slice(0, 2_000),
-              toolStatus: ev["failed"] === true ? "error" : "ok"
-            })
+            const prevIdx = items.length - 1
+            const prevItem = prevIdx >= 0 ? items[prevIdx] : undefined
+            const rawResName = String(ev["toolName"] ?? "result").trim().toLowerCase()
+            if (
+              prevItem &&
+              prevItem.kind === "tool" &&
+              !prevItem.toolOutput &&
+              (rawResName === "tool" || rawResName === "result")
+            ) {
+              items[prevIdx] = {
+                ...prevItem,
+                toolOutput: text.slice(0, 2_000),
+                toolStatus: ev["failed"] === true ? "error" : "ok"
+              }
+            } else {
+              items.push({
+                id: `cat_tr_${idx}`,
+                kind: "tool",
+                text: String(ev["toolName"] ?? "result"),
+                toolName: String(ev["toolName"] ?? "result"),
+                toolOutput: text.slice(0, 2_000),
+                toolStatus: ev["failed"] === true ? "error" : "ok"
+              })
+            }
           }
         }
       }
@@ -8766,25 +8781,72 @@ export const PsionicMobileApp = Html.component({
                     (model.toolBatchExpand as Record<string, boolean> | undefined) ?? {}
                   )
                 )
-                const renderToolItem = (item: TranscriptItemView) =>
-                  h.div
+                const renderToolItem = (item: TranscriptItemView) => {
+                  const summary = summarizeToolItem({
+                    toolName: item.toolName,
+                    text: item.text,
+                    toolArgs: item.toolArgs,
+                    toolOutput: item.toolOutput
+                  })
+                  const expandKey = `tool:${item.id}`
+                  const hasDetails = Boolean(
+                    summary.cleanOutput || (item.toolArgs && item.toolArgs.trim().length > 0)
+                  )
+                  const isExpanded = hasDetails && batchExpandMap.get(expandKey) === true
+                  const detailCode =
+                    summary.cleanOutput ??
+                    (item.toolArgs && item.toolArgs.trim().length > 0
+                      ? item.toolArgs.trim()
+                      : undefined)
+                  return h.div
                     .key(item.id)
-                    .class("pm-tool-block")
-                    .attrs({ "data-testid": "turn-tool" })
+                    .class(isExpanded ? "pm-tool-block pm-tool-block-expanded" : "pm-tool-block")
+                    .attrs({
+                      "data-testid": "turn-tool",
+                      "data-expanded": isExpanded ? "true" : "false"
+                    })
                     .children(
                       h.div.class("pm-tool-head").children(
-                        h.div.class("pm-tool-head-main").children(
-                          RingGlyph(h, {
-                            state: item.toolStatus === "running" ? "working" : "semantic",
-                            tone: item.toolStatus === "error" ? "alert" : "ok",
-                            size: 10,
-                            decorative: true
-                          }),
-                          InlinePair(h, {
-                            primary: item.toolName ?? "Tool",
-                            muted: formatToolHeaderMuted(item.toolName, item.text)
-                          })
-                        ),
+                        hasDetails
+                          ? h.button
+                              .class("pm-tool-row-btn")
+                              .attrs({
+                                type: "button",
+                                "aria-expanded": isExpanded ? "true" : "false",
+                                "data-testid": `tool-toggle-${item.id}`
+                              })
+                              .on(
+                                "click",
+                                MobileMsg.ToggleToolBatch({ batchId: expandKey })
+                              )
+                              .children(
+                                RingGlyph(h, {
+                                  state: item.toolStatus === "running" ? "working" : "semantic",
+                                  tone: item.toolStatus === "error" ? "alert" : "ok",
+                                  size: 10,
+                                  decorative: true
+                                }),
+                                h.span.class("pm-tool-verb").children(summary.primary),
+                                summary.description
+                                  ? h.span.class("pm-tool-desc").children(summary.description)
+                                  : null,
+                                h.span
+                                  .class("pm-tool-chevron")
+                                  .attrs({ "aria-hidden": "true" })
+                                  .children(isExpanded ? "▾" : "▸")
+                              )
+                          : h.div.class("pm-tool-head-main").children(
+                              RingGlyph(h, {
+                                state: item.toolStatus === "running" ? "working" : "semantic",
+                                tone: item.toolStatus === "error" ? "alert" : "ok",
+                                size: 10,
+                                decorative: true
+                              }),
+                              h.span.class("pm-tool-verb").children(summary.primary),
+                              summary.description
+                                ? h.span.class("pm-tool-desc").children(summary.description)
+                                : null
+                            ),
                         item.fileDiff
                           ? renderActionButton({
                               size: "xs",
@@ -8799,16 +8861,14 @@ export const PsionicMobileApp = Html.component({
                             })
                           : null
                       ),
-                      item.toolOutput
+                      isExpanded && detailCode
                         ? h.div
-                            .attrs({ style: "min-width: 0; max-width: 100%; overflow-x: auto;" })
+                            .class("pm-tool-detail")
+                            .attrs({ "data-testid": `tool-detail-${item.id}` })
                             .children(
                               CodeBlock(h, {
-                                language: resolveToolOutputLanguage(
-                                  item.toolName,
-                                  item.toolOutput
-                                ),
-                                code: item.toolOutput,
+                                language: summary.language,
+                                code: detailCode,
                                 showCopyButton: false,
                                 className: "pm-code"
                               })
@@ -8836,6 +8896,7 @@ export const PsionicMobileApp = Html.component({
                           })
                         : null
                     )
+                }
 
                 const rendered: Array<ReturnType<typeof renderToolItem>> = []
                 let runTools: Array<{
@@ -8883,7 +8944,12 @@ export const PsionicMobileApp = Html.component({
                           : item.toolStatus === "error"
                             ? "error"
                             : "ok",
-                      label: formatToolHeaderMuted(item.toolName, item.text),
+                      label: summarizeToolItem({
+                        toolName: item.toolName,
+                        text: item.text,
+                        toolArgs: item.toolArgs,
+                        toolOutput: item.toolOutput
+                      }).description,
                       fileDiff: item.fileDiff,
                       source: item
                     })

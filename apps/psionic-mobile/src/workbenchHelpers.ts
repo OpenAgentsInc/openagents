@@ -667,10 +667,192 @@ export function resolveToolOutputLanguage(
   if (output && (output.includes("\n@@ ") || output.startsWith("@@ ") || output.startsWith("--- "))) {
     return "diff"
   }
-  if (normalized.length > 0) {
+  if (normalized.length > 0 && normalized !== "tool" && normalized !== "result") {
     return normalized
   }
   return undefined
+}
+
+const TOOL_VERB_MAP: Readonly<Record<string, string>> = {
+  read: "Read",
+  read_file: "Read",
+  view_file: "Read",
+  view_file_outline: "Read",
+  view_code_item: "Read",
+  edit: "Edit",
+  edit_file: "Edit",
+  replace_file_content: "Edit",
+  multi_replace_file_content: "Edit",
+  write: "Write",
+  write_file: "Write",
+  write_to_file: "Write",
+  bash: "Run",
+  shell: "Run",
+  exec: "Run",
+  run_command: "Run",
+  command_status: "Run",
+  grep: "Search",
+  grep_search: "Search",
+  glob: "Find",
+  find_by_name: "Find",
+  ls: "List",
+  list_dir: "List",
+  websearch: "Web",
+  search_web: "Web",
+  readurl: "Fetch",
+  read_url_content: "Fetch",
+  manage_task: "Task",
+  invoke_subagent: "Agent",
+  send_message: "Message",
+  update_steps: "Plan",
+  update_focus: "Focus"
+}
+
+function stripAntigravityToolTimestamps(raw: string): string {
+  const lines = raw.split(/\r?\n/)
+  let idx = 0
+  while (
+    idx < lines.length &&
+    (/^(Created At|Completed At):\s+/i.test(lines[idx]!.trim()) || lines[idx]!.trim().length === 0)
+  ) {
+    idx += 1
+  }
+  const cleaned = lines.slice(idx).join("\n").trim()
+  return cleaned.length > 0 ? cleaned : raw.trim()
+}
+
+function extractBasenameFromPath(raw: string): string | undefined {
+  const match = /(?:^|[\s"'`])((?:\/|~\/)[^\s"'`,):]+)/.exec(raw)
+  if (!match) return undefined
+  const cleaned = match[1]!.replace(/[.,;:]+$/, "")
+  const parts = cleaned.split("/").filter((p) => p.length > 0)
+  return parts[parts.length - 1]
+}
+
+function compactOneLine(raw: string, maxLen = 72): string {
+  const single = raw.replace(/\s+/g, " ").trim()
+  if (single.length <= maxLen) return single
+  return `${single.slice(0, maxLen - 1).trimEnd()}…`
+}
+
+export interface CompactToolSummary {
+  readonly primary: string
+  readonly description?: string | undefined
+  readonly cleanOutput?: string | undefined
+  readonly language?: string | undefined
+}
+
+export function summarizeToolItem(input: {
+  readonly toolName?: string | undefined
+  readonly text?: string | undefined
+  readonly toolArgs?: string | undefined
+  readonly toolOutput?: string | undefined
+}): CompactToolSummary {
+  const rawName = (input.toolName ?? "").trim()
+  const lower = rawName.toLowerCase()
+  const rawOutput = (input.toolOutput ?? "").trim()
+  const cleanOutput = rawOutput.length > 0 ? stripAntigravityToolTimestamps(rawOutput) : undefined
+  const rawArgs = (input.toolArgs ?? "").trim()
+  const rawText = (input.text ?? "").trim()
+
+  const isGeneric = lower.length === 0 || lower === "tool" || lower === "result"
+  let primary = !isGeneric ? (TOOL_VERB_MAP[lower] ?? rawName) : "Tool"
+  let description: string | undefined
+
+  const showingLines = cleanOutput
+    ? /^Showing lines\s+(\d+-\d+)(?:\s+of\s+\d+)?/i.exec(cleanOutput)
+    : null
+  const editMatch = cleanOutput
+    ? /^(?:Made\s+(\d+)\s+replacement(?:s)?|Applied\s+(\d+)\s+edit(?:s)?)\b[^\n]*?\bin\s+([^\s\n]+)/i.exec(
+        cleanOutput
+      )
+    : null
+  const exitMatch = cleanOutput ? /^Command exited with code\s+(\d+)\./im.exec(cleanOutput) : null
+  const bgTaskMatch = cleanOutput
+    ? /^Tool is running as a background task/i.test(cleanOutput)
+    : false
+  const taskStatusMatch = cleanOutput ? /^Status:\s*(\S+)/im.exec(cleanOutput) : null
+
+  if (isGeneric && cleanOutput) {
+    if (showingLines) {
+      primary = "Read"
+      description = `lines ${showingLines[1]}`
+    } else if (editMatch) {
+      primary = "Edit"
+      const count = editMatch[1] ?? editMatch[2] ?? "1"
+      const base = editMatch[3]!.split("/").filter(Boolean).pop() ?? editMatch[3]!
+      description = `${base} · ${count} edit${count === "1" ? "" : "s"}`
+    } else if (/^Created file\b/i.test(cleanOutput)) {
+      primary = "Write"
+      description = "created file"
+    } else if (bgTaskMatch) {
+      primary = "Run"
+      const descLine = /^Task Description:\s*(.+)$/im.exec(cleanOutput)?.[1]
+      description = descLine ? compactOneLine(descLine) : "background task"
+    } else if (exitMatch) {
+      primary = "Run"
+      const code = exitMatch[1]!
+      description = code === "0" ? "exit 0" : `exit ${code}`
+    } else if (taskStatusMatch) {
+      primary = "Task"
+      description = taskStatusMatch[1]!.toLowerCase()
+    }
+  }
+
+  if (!description) {
+    if (primary === "Read") {
+      const base = extractBasenameFromPath(rawArgs) ?? extractBasenameFromPath(rawText)
+      const linesSuffix = showingLines ? `lines ${showingLines[1]}` : undefined
+      if (base && linesSuffix) description = `${base} · ${linesSuffix}`
+      else if (base) description = base
+      else if (linesSuffix) description = linesSuffix
+    } else if (primary === "Edit" || primary === "Write") {
+      const base =
+        (editMatch ? editMatch[3]!.split("/").filter(Boolean).pop() : undefined) ??
+        extractBasenameFromPath(rawArgs) ??
+        extractBasenameFromPath(rawText)
+      if (base && editMatch) {
+        const count = editMatch[1] ?? editMatch[2] ?? "1"
+        description = `${base} · ${count} edit${count === "1" ? "" : "s"}`
+      } else if (base) {
+        description = base
+      }
+    } else if (primary === "Run") {
+      if (rawArgs.length > 0) {
+        // Strip leading `cd <dir> && ` so the actual command is visible in 1 line
+        const strippedCmd = rawArgs.replace(/^cd\s+[^\s;&|]+\s*&&\s*/i, "")
+        description = compactOneLine(strippedCmd)
+      } else if (exitMatch) {
+        description = `exit ${exitMatch[1]}`
+      }
+    }
+  }
+
+  if (!description && rawArgs.length > 0 && rawArgs.toLowerCase() !== lower) {
+    description = compactOneLine(rawArgs)
+  }
+  if (!description && rawText.length > 0 && rawText.toLowerCase() !== lower && rawText.toLowerCase() !== primary.toLowerCase()) {
+    description = compactOneLine(rawText)
+  }
+  if (!description && cleanOutput) {
+    const firstLine = cleanOutput
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .find((l) => l.length > 0)
+    if (firstLine) description = compactOneLine(firstLine)
+  }
+
+  const language =
+    primary === "Run"
+      ? "sh"
+      : resolveToolOutputLanguage(isGeneric ? undefined : rawName, cleanOutput)
+
+  return {
+    primary,
+    ...(description ? { description } : {}),
+    ...(cleanOutput ? { cleanOutput } : {}),
+    ...(language ? { language } : {})
+  }
 }
 
 export function formatToolHeaderMuted(
