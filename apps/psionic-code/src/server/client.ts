@@ -2,6 +2,10 @@
  * Thin-Client RPC & SSE Attacher (`PsionicDaemonClient`) + CLI `daemon|ps|attach|logs|stop|respawn|rm`
  * subcommand handlers over `@openagentsinc/agent/client` (`PsionicClient`).
  */
+import { spawn } from "node:child_process"
+import fs from "node:fs"
+import path from "node:path"
+import { fileURLToPath } from "node:url"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
@@ -13,7 +17,10 @@ import {
   type PsionicClientShape
 } from "@openagentsinc/agent/client/index.ts"
 import { PSIONIC_DIRECTORY_HEADER } from "@openagentsinc/agent/protocol/index.ts"
-import { waitForStdinClose } from "@openagentsinc/agent/server/index.ts"
+import {
+  removeServiceRegistrationIfOwnedSync,
+  waitForStdinClose
+} from "@openagentsinc/agent/server/index.ts"
 import {
   SkillsChangedNotificationSchema,
   SkillsConfigWriteResponseSchema,
@@ -25,6 +32,7 @@ import { assertLocalPsionicEndpointUrl } from "../runtime/localInferenceGuard.ts
 import type { WalletRuntimeSnapshot } from "../wallet/walletRuntime.ts"
 import {
   PsionicDaemonServer,
+  getDaemonStateFilePath,
   readDaemonStateFile,
   resolveDefaultDaemonDir,
   toDaemonSessionEvent,
@@ -791,6 +799,83 @@ export class PsionicDaemonClient {
   }
 }
 
+export interface DaemonSpawnCommand {
+  readonly command: string
+  readonly argsPrefix?: ReadonlyArray<string> | undefined
+}
+
+function isProcessAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException | undefined)?.code
+    return code === "EPERM"
+  }
+}
+
+function removeStaleDaemonStateFileSync(daemonDir: string, expectedToken?: string): void {
+  const statePath = getDaemonStateFilePath(daemonDir)
+  if (expectedToken) {
+    removeServiceRegistrationIfOwnedSync(statePath, expectedToken)
+    return
+  }
+  try {
+    fs.rmSync(statePath, { force: true })
+  } catch {
+    // Best-effort stale state file cleanup
+  }
+}
+
+export function resolveDaemonSelfSpawnCommand(
+  options: {
+    readonly execPath?: string | undefined
+    readonly execArgv?: ReadonlyArray<string> | undefined
+    readonly argv?: ReadonlyArray<string> | undefined
+    readonly fileExists?: ((filePath: string) => boolean) | undefined
+  } = {}
+): DaemonSpawnCommand {
+  const execPath = options.execPath ?? process.execPath
+  const execArgv = options.execArgv ?? process.execArgv
+  const argv = options.argv ?? process.argv
+  const entryArg = argv[1]
+  const fileExists = options.fileExists ?? ((p: string) => fs.existsSync(p))
+
+  // Bun compiled standalone binaries expose virtual `$bunfs` / `~BUN` argv[1]
+  // and `process.execPath` IS the standalone `psionic-code` executable.
+  if (
+    entryArg &&
+    (entryArg.includes("/$bunfs/") ||
+      entryArg.includes("\\$bunfs\\") ||
+      entryArg.includes("~BUN"))
+  ) {
+    return { command: execPath, argsPrefix: [] }
+  }
+
+  const execBase = path.basename(execPath).toLowerCase()
+  const isRuntimeInterpreter =
+    execBase === "bun" ||
+    execBase === "bun.exe" ||
+    execBase === "node" ||
+    execBase === "node.exe"
+
+  if (!isRuntimeInterpreter) {
+    return { command: execPath, argsPrefix: [] }
+  }
+
+  if (entryArg && fileExists(entryArg)) {
+    return { command: execPath, argsPrefix: [...execArgv, entryArg] }
+  }
+
+  const fallbackCliPath = fileURLToPath(new URL("../cli.ts", import.meta.url))
+  if (fileExists(fallbackCliPath)) {
+    return { command: execPath, argsPrefix: [...execArgv, fallbackCliPath] }
+  }
+
+  return { command: execPath, argsPrefix: [] }
+}
+
 export async function runDaemonCliCommand(options: {
   readonly action:
     | "start"
@@ -808,14 +893,20 @@ export async function runDaemonCliCommand(options: {
   readonly sinceSeq?: number | undefined
   readonly limit?: number | undefined
   readonly json?: boolean | undefined
+  readonly foreground?: boolean | undefined
   readonly stdinLease?: boolean | undefined
+  readonly startupTimeoutMs?: number | undefined
+  readonly spawnCommand?: DaemonSpawnCommand | undefined
 }): Promise<number> {
   const daemonDir = options.daemonDir ?? resolveDefaultDaemonDir()
 
   if (options.action === "start") {
     if (!options.stdinLease) {
-      const existing = PsionicDaemonClient.fromStateFile(daemonDir)
-      if (existing) {
+      const existingState = readDaemonStateFile(daemonDir)
+      const existing = existingState
+        ? new PsionicDaemonClient({ url: existingState.url, token: existingState.token })
+        : undefined
+      if (existing && existingState) {
         try {
           const health = await existing.health()
           if (options.json) {
@@ -829,9 +920,108 @@ export async function runDaemonCliCommand(options: {
           }
           return 0
         } catch {
-          // Stale service.json; start fresh
+          // Stale service.json; remove dead state file before starting fresh
+          if (!isProcessAlive(existingState.pid)) {
+            removeStaleDaemonStateFileSync(daemonDir, existingState.token)
+          }
         }
       }
+    }
+
+    if (!options.foreground && !options.stdinLease) {
+      fs.mkdirSync(daemonDir, { recursive: true, mode: 0o700 })
+      const logPath = path.join(daemonDir, "daemon.log")
+      const stateFilePath = getDaemonStateFilePath(daemonDir)
+      const spawnSpec = options.spawnCommand ?? resolveDaemonSelfSpawnCommand()
+      const childArgs: Array<string> = [
+        ...(spawnSpec.argsPrefix ?? []),
+        "daemon",
+        "start",
+        "--foreground",
+        "--daemon-dir",
+        daemonDir
+      ]
+      if (options.port !== undefined && options.port > 0) {
+        childArgs.push("--port", String(options.port))
+      }
+
+      const logFd = fs.openSync(logPath, "a", 0o600)
+      let spawnError: Error | undefined
+      let earlyExit: { readonly code: number | null; readonly signal: NodeJS.Signals | null } | undefined
+      let child: ReturnType<typeof spawn> | undefined
+      try {
+        child = spawn(spawnSpec.command, childArgs, {
+          detached: true,
+          stdio: ["ignore", logFd, logFd],
+          env: process.env
+        })
+      } finally {
+        try {
+          fs.closeSync(logFd)
+        } catch {
+          // Ignore close errors
+        }
+      }
+
+      child.once("error", (err) => {
+        spawnError = err
+      })
+      child.once("exit", (code, signal) => {
+        earlyExit = { code, signal }
+      })
+      child.unref()
+
+      const timeoutMs = Math.max(250, options.startupTimeoutMs ?? 5_000)
+      const deadline = Date.now() + timeoutMs
+      try {
+        while (Date.now() < deadline) {
+          if (spawnError) {
+            process.stderr.write(
+              `Failed to start Psionic Code daemon: ${spawnError.message}\n`
+            )
+            return 1
+          }
+          if (earlyExit !== undefined) {
+            process.stderr.write(
+              `Psionic Code daemon exited prematurely (code=${earlyExit.code ?? "null"}, signal=${earlyExit.signal ?? "null"}). Check ${logPath}\n`
+            )
+            return 1
+          }
+          const candidate = PsionicDaemonClient.fromStateFile(daemonDir)
+          if (candidate) {
+            try {
+              const health = await candidate.health()
+              if (options.json) {
+                process.stdout.write(
+                  `${JSON.stringify({
+                    started: true,
+                    url: candidate.url,
+                    pid: health.pid,
+                    stateFile: stateFilePath,
+                    logFile: logPath
+                  })}\n`
+                )
+              } else {
+                process.stdout.write(
+                  `Psionic Code daemon started on ${candidate.url} (pid ${health.pid}, state: ${stateFilePath}).\n`
+                )
+              }
+              return 0
+            } catch {
+              // Daemon is still initializing
+            }
+          }
+          await new Promise((r) => setTimeout(r, 50))
+        }
+      } finally {
+        child.removeAllListeners("error")
+        child.removeAllListeners("exit")
+      }
+
+      process.stderr.write(
+        `Timed out waiting for Psionic Code daemon to start (state dir: ${daemonDir}, log: ${logPath}).\n`
+      )
+      return 1
     }
 
     const server = new PsionicDaemonServer({
@@ -921,9 +1111,26 @@ export async function runDaemonCliCommand(options: {
     return 1
   }
 
-  const client = PsionicDaemonClient.fromStateFile(daemonDir)
-  if (!client) {
+  const stateFile = readDaemonStateFile(daemonDir)
+  const client = stateFile
+    ? new PsionicDaemonClient({ url: stateFile.url, token: stateFile.token })
+    : undefined
+  if (!client || !stateFile) {
     return emitIdleStatus(false)
+  }
+
+  const emitStaleStateRemoved = (): number => {
+    removeStaleDaemonStateFileSync(daemonDir, stateFile.token)
+    if (options.json) {
+      process.stdout.write(
+        `${JSON.stringify({ stopped: true, staleStateFileRemoved: true, url: stateFile.url })}\n`
+      )
+    } else {
+      process.stdout.write(
+        "Psionic Code daemon is not running (removed stale state file).\n"
+      )
+    }
+    return 0
   }
 
   try {
@@ -942,7 +1149,24 @@ export async function runDaemonCliCommand(options: {
     }
 
     if (options.action === "stop") {
-      await client.shutdown()
+      if (!isProcessAlive(stateFile.pid)) {
+        return emitStaleStateRemoved()
+      }
+      try {
+        await client.shutdown()
+      } catch (stopErr) {
+        const latestState = readDaemonStateFile(daemonDir)
+        if (!latestState || !isProcessAlive(latestState.pid)) {
+          return emitStaleStateRemoved()
+        }
+        throw stopErr
+      }
+      const stopDeadline = Date.now() + 2_000
+      while (Date.now() < stopDeadline) {
+        const latestState = readDaemonStateFile(daemonDir)
+        if (!latestState || latestState.token !== stateFile.token) break
+        await new Promise((r) => setTimeout(r, 25))
+      }
       if (options.json) {
         process.stdout.write(`${JSON.stringify({ stopped: true, url: client.url })}\n`)
       } else {

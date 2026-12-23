@@ -171,12 +171,13 @@ describe("Wave 4A — Thin `-p`, `acp`, and TUI `ServerConnection.resolve` seam"
       await standaloneBridge.close()
     }
 
-    // 3. `runDaemonCliCommand({ action: "start" })` exits cleanly with code 0 when `action: "stop"` is invoked!
+    // 3. `runDaemonCliCommand({ action: "start", foreground: true })` exits cleanly with code 0 when `action: "stop"` is invoked!
     const cliStopDaemonDir = path.join(tmpDir, "cli-stop-daemon")
     const { runDaemonCliCommand } = await import("../src/server/client.ts")
     const startPromise = runDaemonCliCommand({
       action: "start",
       daemonDir: cliStopDaemonDir,
+      foreground: true,
       json: true
     })
     const deadline = Date.now() + 5_000

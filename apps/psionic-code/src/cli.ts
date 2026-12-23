@@ -700,6 +700,7 @@ const daemonActionHandler = (
       sinceSeq: p.sinceSeq,
       limit: p.logsLimit,
       json: p.json,
+      foreground: p.daemonForeground,
       stdinLease: p.daemonStdioLease
     })
   )
