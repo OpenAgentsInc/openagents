@@ -352,6 +352,7 @@ function parseCliArgs(argv) {
       opts.generation = raw === "auto" ? "auto" : Number.parseInt(raw, 10)
     } else if (a === "--key-env-file") opts.keyEnvFile = path.resolve(argv[++i] ?? "")
     else if (a === "--public-jwk-x") opts.publicJwkX = argv[++i] ?? ""
+    else if (a === "--runtime-fingerprint") opts.runtimeFingerprint = (argv[++i] ?? "").trim().toLowerCase()
     else if (a === "--skip-build") opts.skipBuild = true
     else if (a === "--dry-run") opts.dryRun = true
     else throw new Error(`Unknown argument: ${a}`)
@@ -373,7 +374,7 @@ if (isMain) {
 
   if (!opts.targetDir && !opts.targetUrl && !opts.gcsBucket) {
     console.error(
-      "Usage: publish-ota.mjs [--bundle-dir <DIR> | --generation <N|auto>] [--target-dir <DIR>] [--target-url <URL>] [--gcs | --gcs-bucket <gs://bucket/prefix>] [--channel <prod|beta|canary>] [--skip-build] [--key-env-file <FILE>] [--dry-run]"
+      "Usage: publish-ota.mjs [--bundle-dir <DIR> | --generation <N|auto>] [--runtime-fingerprint <64-hex>] [--target-dir <DIR>] [--target-url <URL>] [--gcs | --gcs-bucket <gs://bucket/prefix>] [--channel <prod|beta|canary>] [--skip-build] [--key-env-file <FILE>] [--dry-run]"
     )
     process.exit(2)
   }
@@ -388,7 +389,10 @@ if (isMain) {
         execFileSync("pnpm", ["--dir", appDir, "build"], { stdio: "inherit" })
       }
       const distDir = opts.distDir ?? path.join(appDir, "dist")
-      const runtimeFingerprint = computeMobileRuntimeFingerprint(repoRoot)
+      const runtimeFingerprint = opts.runtimeFingerprint || computeMobileRuntimeFingerprint(repoRoot)
+      if (!/^[0-9a-f]{64}$/.test(runtimeFingerprint)) {
+        throw new Error(`Invalid 64-hex --runtime-fingerprint: ${runtimeFingerprint}`)
+      }
 
       let generation = opts.generation
       if (!generation || generation === "auto") {
@@ -426,7 +430,8 @@ if (isMain) {
         generation,
         privateJwkD,
         publicJwkX,
-        keyId
+        keyId,
+        runtimeFingerprintOverride: runtimeFingerprint
       })
       console.log(
         `[publish-ota] Bundled & signed PMU1 gen=${bundled.manifest.generation} (${Object.keys(bundled.manifest.files).length} files, raw=${(bundled.manifest.totalBytes / 1024).toFixed(1)} KiB, zstd=${(bundled.manifest.totalZstdBytes / 1024).toFixed(1)} KiB, fp=${bundled.manifest.runtimeFingerprint.slice(0, 12)}…)`
