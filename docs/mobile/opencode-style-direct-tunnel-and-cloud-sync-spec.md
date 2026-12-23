@@ -188,8 +188,14 @@ OpenAgents already built the core OpenCode-inspired `PsionicApi` (`packages/agen
    - `~/.openagents/psionic-code/service.json` (`0600`) stores a 256-bit random `token` (master host secret).
    - **Tier A — Local Owner (`callerKind = "local_owner"`):** Local `psi` CLI and `apps/desktop` read `service.json` directly from disk and send `Authorization: Bearer <master-secret>`. Only `local_owner` callers may invoke `POST /api/pair`, `POST /api/shutdown`, or mutate daemon tunnel/revocation settings.
    - **Tier B — Paired Remote Device (`callerKind = "paired_remote"`):** Redeeming a pairing code issues a **stateless 400-day HMAC-SHA256 session token** (`OPC-18`):
-     $$\text{macKey} = \text{HMAC-SHA256}(\text{masterSecret},\; \texttt{"psionic-session-v1"})$$
-     $$\text{token} = \texttt{"pss1."} \;\|\; \text{expiresUnixSec} \;\|\; \texttt{"."} \;\|\; \text{deviceId} \;\|\; \texttt{"."} \;\|\; \text{base64url}\big(\text{HMAC-SHA256}(\text{macKey},\; \text{expiresUnixSec} \;\|\; \texttt{":"} \;\|\; \text{deviceId})\big)$$
+
+     $$
+     \mathrm{macKey} = \mathrm{HMAC\text{-}SHA256}(\mathrm{masterSecret},\ \text{"psionic-session-v1"})
+     $$
+
+     $$
+     \mathrm{token} = \text{"pss1."} \mathbin{\Vert} \mathrm{expiresUnixSec} \mathbin{\Vert} \text{"."} \mathbin{\Vert} \mathrm{deviceId} \mathbin{\Vert} \text{"."} \mathbin{\Vert} \mathrm{base64url}\bigl(\mathrm{HMAC\text{-}SHA256}(\mathrm{macKey},\ \mathrm{expiresUnixSec} \mathbin{\Vert} \text{":"} \mathbin{\Vert} \mathrm{deviceId})\bigr)
+     $$
      - **Zero-DB Instant Revocation:** Rotating `masterSecret` (`psi pair --revoke-all`) invalidates every paired mobile token and file ticket immediately; revoking one phone (`psi pair --revoke <deviceId>`) appends `deviceId` to `~/.openagents/psionic-code/revoked-devices.json` (`0600`).
      - **`pairedRequest` Policy Gate (`OPC-16`):** `ServerAuthMiddleware` (`packages/agent/src/server/fetch.ts`) attaches `RequestPrincipal { callerKind, deviceId }` to the Effect context so workspace/server policies (e.g. `server.pair = "deny"` or read-only guest mode) enforce cleanly even when the TCP peer is `127.0.0.1`.
    - **Tier C — 1-Hour Exact-Path Media Tickets (`"psionic-file-v1"`, `OPC-18`):** For inline screenshots, PDFs, and `<video>` `Range` streaming inside `WKWebView` / Android `WebView` (where `<img>` tags cannot attach `Authorization` headers), `GET /api/session/:id/file-ticket?path=...` issues a 1-hour HMAC ticket scoped strictly to `${expiresUnixSec}\n${sessionId}\n${canonicalRealPath}` so the 400-day bearer token never appears in query strings.

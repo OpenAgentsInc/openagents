@@ -2,7 +2,7 @@
 
 - **Status:** Canonical Framework Specification (`2026-12-23`)
 - **Baselines:**
-  - `OpenAgentsInc/openagents` `origin/main` (`apps/psionic-mobile` `v0.6.0` shipped on iOS TestFlight build `4` & Android `10+` NDK JNI; `apps/psionic-code` `v0.6.0`; `packages/ui` Darklit v2)
+  - `OpenAgentsInc/openagents` `origin/main` (`apps/psionic-mobile` `v0.6.0` shipped on iOS TestFlight build `4` & Android `10+` NDK JNI; `apps/psionic-code` `v0.6.0`; `packages/ui` multi-theme `@openagentsinc/ui` — `Darklit` + `Arcade`)
   - `OpenAgentsInc/coax` (`vendor/coax` `v0.54.2` @ `6cd98be39c`: `coax c`, `coax wgsl`, `coax metal`, `coax metal-compute`, `coax spirv`, `coax cuda`, `coax/lib/gpu/*`)
   - `OpenAgentsInc/psionic` (`vendor/psionic` / `~/work/psionic`: `psionic/platform/metal-host.h`, `parakeet-metal.h`, `olmicro-metal.c`, `inkling-metal.c`, `qwen4-metal.c`, `psionic/lib/{inkling-budget,tensor-device-host,voice-pipeline,conformer,tdt,apple-fm}.coax`, `psionic/lib/qwen4/{hw-policy,memory-budget,ple,vision}.coax`, `psionic/lib/whisper/*`, `FeZealotQ8`)
 - **Lineage & Companion Docs:** Synthesizes and generalizes [README.md](README.md), [psionic-code-mobile-spec.md](psionic-code-mobile-spec.md), [opencode-style-direct-tunnel-and-cloud-sync-spec.md](opencode-style-direct-tunnel-and-cloud-sync-spec.md), [blood-language-mobile-and-effect-coax-assessment.md](blood-language-mobile-and-effect-coax-assessment.md), [effect-native-audit.md](effect-native-audit.md), and [coax-native-audit.md](coax-native-audit.md).
@@ -20,10 +20,10 @@ Between `2023-11` and `2026-12`, OpenAgents built **24 mobile apps** and tested 
 
 | Pillar | Canonical Owner | What It Owns Exclusively | What It Must NEVER Own |
 | :--- | :--- | :--- | :--- |
-| **1. Reactive UI, Layout, Accessibility & OTA** | **Effect v4 + `@openagentsinc/ui`** (`effect/ui/html`, `@ui-sdk/web`, Darklit v2 CSS, `Psionic Sans` & `Psionic Mono`) inside WebKit `WKWebView` (OS-JIT `JavaScriptCore`), Blink `WebView` (`V8`), Electron, or Browser | MVU state (`SubscriptionRef`, `Stream`), typography, IME text editing, ARIA/VoiceOver, Darklit `<= 35w` inspectors, `< 50 ms` Vite HMR, **`GpuCanvas` mount orchestration**, and **`PMU1` signed JS/CSS/WGSL OTA updates** | Raw key storage, unchecked URL/path routing, JSON-base64 copying of megabyte tensors, or re-implementing crypto/DSP on the JS thread |
+| **1. Reactive UI, Multi-Theme Chrome, Accessibility & OTA** | **Effect v4 + `@openagentsinc/ui`** (`effect/ui/html`, `@ui-sdk/web`, multi-theme `Theme.ts` [`Darklit`, `Arcade`, ...], `SciFiFrame`) inside WebKit `WKWebView` (OS-JIT `JavaScriptCore`), Blink `WebView` (`V8`), Electron, or Browser | MVU state (`SubscriptionRef`, `Stream`), theme-tokenized CSS & typography, IME text editing, ARIA/VoiceOver, `< 50 ms` Vite HMR, **`GpuCanvas` mount orchestration**, and **`PMU1` signed JS/CSS/WGSL OTA updates** | Raw key storage, unchecked URL/path routing, JSON-base64 copying of megabyte tensors, or re-implementing crypto/DSP on the JS thread |
 | **2. Authority Kernel, Crypto, Codecs & Shaders** | **Coax (`vendor/coax`)** (`#authority;` + `0` surviving mutants, compiled via `coax c`, `coax wgsl`, `coax metal`, `coax metal-compute`, `coax spirv`) | `OA3E` v3 PQ E2EE (`X25519 + ML-KEM-768`), `PMU1` Ed25519 OTA admission & 2-strike rollback, RPC/path confinement, secret scrubbing, fuzzy ranking, real-time VAD, GPU frame/upload admission (`coax/lib/gpu/*`), and **single-source visual/compute shaders** | General DOM/text/form UI (`#14260`), unbounded heap allocations on audio/NSE threads, or platform-specific UIKit/Compose widget trees |
 | **3. Unified ML, Speech, Vision & Decision Engine** | **Psionic (`vendor/psionic`)** (`@psionic/*` Coax libraries + `psionic/platform/*` Metal 3/4, Vulkan, CoreML/SIMD, CUDA, TPU backends) | **On-device mobile `FeZealotQ8` 96M specialists**, Whisper / Parakeet Conformer-TDT ASR + `vp-pipeline-v1` voice turn machine, local embeddings/vision cache, compact offline `PQ4A`/`IQ4_NL` edge decoders, mobile Jetsam/thermal budgets, and seamless routing to Paired Workstation (`Mode 1`) or OpenAgents Cloud `/api/v1` (`Mode 2`) | Calling `generativelanguage.googleapis.com` / `GEMINI_API_KEY` directly, holding dirty wired GPU buffers when backgrounded on iOS, or overriding Layer-1 deterministic blocks |
-| **4. Thin Hardware & Compositor Host** | **Native OS Shell** (`Swift 6` on iOS `18+`, `Kotlin 2` + NDK C11 on Android `10+`, Electron/C-ObjC on Desktop; `<= 3,000` LOC/OS) | Zero-port asset & shared-memory schemes, Secure Enclave / StrongBox non-exportable keys, FaceID / BiometricPrompt, Passkeys (`PRF`), Camera QR/vision capture, `NSE`/FCM push wake, Live Activities, hardware-AEC audio I/O, and **zero-copy `CAMetalLayer` / Vulkan `SurfaceView` GPU underlays** | Product business logic, session reducers, duplicated per-OS security policy, or stock UIKit/Material chrome (`#13580` / Darklit v2) |
+| **4. Thin Hardware & Compositor Host** | **Native OS Shell** (`Swift 6` on iOS `18+`, `Kotlin 2` + NDK C11 on Android `10+`, Electron/C-ObjC on Desktop; `<= 3,000` LOC/OS) | Zero-port asset & shared-memory schemes, Secure Enclave / StrongBox non-exportable keys, FaceID / BiometricPrompt, Passkeys (`PRF`), Camera QR/vision capture, `NSE`/FCM push wake, Live Activities, hardware-AEC audio I/O, and **zero-copy `CAMetalLayer` / Vulkan `SurfaceView` GPU underlays** | Product business logic, session reducers, duplicated per-OS security policy, or un-themed stock UIKit/Material controls (`#13580`) |
 
 ---
 
@@ -32,9 +32,9 @@ Between `2023-11` and `2026-12`, OpenAgents built **24 mobile apps** and tested 
 ```mermaid
 flowchart TB
   subgraph Surface["Layer 1: Effect v4 + @openagentsinc/ui Surface (WKWebView JSC JIT / Blink V8 / Browser)"]
-    DOM["Darklit v2 DOM Chrome (RowList, InspectorCard, DiffView, Markdown, <=35w)"]
+    DOM["Multi-Theme @openagentsinc/ui DOM Chrome (Darklit | Arcade | ..., RowList, InspectorCard, SciFiFrame, DiffView)"]
     GPU_DOM["GpuCanvas Component (packages/ui/src/GpuCanvas.ts: WebGPU <canvas> OR Transparent Native Cutout)"]
-    EFF["Effect v4 Runtime (CoalesceHostPort, PsionicService, GpuDeviceService, SubscriptionRef)"]
+    EFF["Effect v4 Runtime (CoalesceHostPort, ThemeService, PsionicService, GpuDeviceService, SubscriptionRef)"]
     DOM <--> EFF
     GPU_DOM <--> EFF
   end
@@ -94,6 +94,19 @@ Incorporating the proven compiler and runtime mechanisms audited in [blood-langu
 - **Root-Only Transitive Capability Grants (`Grant { via: [...] }`):** Coalesce plugins and sub-surfaces cannot silently request sensitive native capabilities (`camera`, `biometrics`, `psionic.weights.download`, `gpu.nativeUnderlay`). Only the root app manifest declares explicit `grants` chains, enforced by both Effect `Layer` construction and Coax `bridge-admit`.
 - **Compile-Time Stack & Zero-Alloc Proofs (`coax deps --stack` & `#budget`):** Every Coax C11 entrypoint invoked from real-time audio taps (`AVAudioEngine` / `AudioRecord`), Android Critical JNI, or iOS `NotificationServiceExtension` (`24 MB` process cap) is verified via `./vendor/coax/coax/bin/coax deps FILE.coax --stack --release` (`coax.stack.v1`) and `-Werror=frame-larger-than=262144` (`<= 256 KiB` total call-DAG stack, `0` heap allocations).
 - **`"PSB1"`-Style Data-Only State Handoff Across HMR & `PMU1` OTA:** Both `< 50 ms` Vite `import.meta.hot` reloads and production `PMU1` safe-boundary OTA bundle swaps serialize strictly pure, schema-versioned `SubscriptionRef` state + `runtimeFingerprint` watermarks—re-mounting fresh Effect fibers and `<GpuCanvas>` pipelines cleanly without closure skew or dropped composer drafts.
+
+### 2.3 Multi-Theme `@openagentsinc/ui` Architecture (`Darklit`, `Arcade`, and Future Themes)
+
+Coalesce separates **structural Effect UI behavior** from **visual theme skinning** so multiple distinct OpenAgents aesthetics coexist cleanly inside `packages/ui` (`@openagentsinc/ui`) without duplicating a single component or reducer:
+
+- **100% Shared Effect v4 MVU & Accessibility Substrate:** Every theme mounts the exact same `Html.H<Msg>` components (`RowList`, `InspectorCard`, `Drawer`, `DiffView`, `Markdown`, `SplineGraph`, `DataflowGraph`, `PresenceOrb`, `SciFiFrame`, `GpuCanvas`), `@ui-sdk/web` ARIA/keyboard primitives, `SubscriptionRef` state machines, and `@anomaly/tear-browser` model tests.
+- **Registry-Driven Theme Switching (`packages/ui/src/Theme.ts`):** `UI_COLOR_THEMES` (`UiColorThemeId`: `"darklit" | "arcade" | ...`) sets `document.documentElement.dataset.colorTheme` (`[data-color-theme="darklit"]`, `[data-color-theme="arcade"]`), swaps `--oa-*` and `--oa-frame-*` CSS custom properties, updates `<GpuCanvas>` uniform buffers (`ThemeGpuGlobals`), and notifies the native host (`windowBackgroundHex`, `windowSymbolHex`, status-bar style) in a single synchronous frame:
+
+| Theme ID | Visual Lineage & Palette (`--oa-*`) | Typography (`--oa-font-*`) | Frame, Motion & `<GpuCanvas>` Character |
+| :--- | :--- | :--- | :--- |
+| **`darklit`** *(Default)* | Pure `#000000` void ground (`--oa-void`), `#09090B`–`#1C1C21` surfaces, `5–16%` white hairlines, `#F5F5F7` / `#A1A1A6` luminance hierarchy, semantic ring strokes only (`#4ADE80`, `#F06458`, `#F59E0B`, `#7AA2C4`) | `Psionic Sans` (`PsionicSans-Variable.woff2`) chrome + `Psionic Mono` (`PsionicMono-Variable.woff2`) code/diffs | Austere `1px` hairlines (`SciFiFrame` dormant/minimal), `140–220 ms` `cubic-bezier(0.22, 1, 0.36, 1)`, monochrome liquid-obsidian `PresenceOrb`. |
+| **`arcade`** *(From `OpenAgentsInc/arcade`)* | `#000000` / `#030303` (`almostBlack`) ground, electric cyan HUD strokes (`#5BC6E0` tint, `cyan400` `#22d3ee`, `cyan500` `#06b6d4`, `cyan900` `#164e63` separators), translucent tactical fills (`rgba(69, 210, 255, 0.11)` / `0.05`), `#FFBB50` amber & `#C76542` warm accents, `#FFFFFF` / `#F4F2F1` ink | `Space Grotesk` (`300`–`700`) chrome + `Protomolecule` sci-fi display headers + `Psionic Mono` code/diffs | Crisp `0px` tactical geometry activating `@openagentsinc/ui`'s **`SciFiFrame`** (`kranox`, `octagon`, `nefrex`, `nero`, `corners`, `lines` via `--oa-frame-*`) + `OpenAgentsInc/arcade` `FrameSquare` corner brackets & `300 ms` center-origin `scaleX`/`scaleY` border reveals, paired with cyan/amber HUD `<GpuCanvas>` `PresenceOrb` / `Faerie` shaders. |
+| **Future Themes** | Registered in `UI_COLOR_THEMES` (`UiColorThemeSpec`) and CSS `@layer themes` token maps (`0` hardcoded hex values in components or shaders) | Tokenized via `--oa-font-sans`, `--oa-font-display`, `--oa-font-mono` (bundled in CAS `PMU1` slots) | Opts declaratively into `RingGlyph` / `SciFiFrame` / `<GpuCanvas>` `ThemeGpuGlobals` parameters without forking component trees. |
 
 ---
 
@@ -160,8 +173,12 @@ stateDiagram-v2
 
 1. **Pre-Allocation Jetsam Headroom Gate (`mhp_admit_model_load`):**
    - Before allocating any KV cache (`kv_cache_gpu_bytes`), SSM state (`recurrent_gpu_bytes`), or scratchpad (`scratchpad_gpu_bytes`), the native host samples iOS `os_proc_available_memory()` (or Android `ActivityManager.MemoryInfo.availMem`) and passes `(available_bytes, working_set_bytes, model_spec)` into `#authority mhp_admit_model_load`:
-   $$\text{planned\_dirty\_bytes} \le \min\big(\text{working\_set\_bytes},\; \lfloor 0.45 \times \text{available\_jetsam\_bytes} \rfloor\big) - 256\text{ MiB}$$
-   - If capacity is insufficient, `mhp_admit_model_load` returns `MobileMemVerdict.refused` with `max_safe_ctx` (mirroring `inkling_vram_plan` in `psionic/lib/inkling-budget.coax`) and `PsionicService` transparently routes generation to `PairedHost` or `CloudGateway`—**never crashing the app**.
+
+     $$
+     B_{\text{dirty}} \le \min\bigl(B_{\text{workingSet}},\ \lfloor 0.45 \cdot B_{\text{jetsam}} \rfloor\bigr) - 256\ \text{MiB}
+     $$
+
+   - Here $B_{\text{dirty}}$ is `planned_dirty_bytes`, $B_{\text{workingSet}}$ is Metal/Vulkan `working_set_bytes`, and $B_{\text{jetsam}}$ is real-time `os_proc_available_memory()`. If capacity is insufficient, `mhp_admit_model_load` returns `MobileMemVerdict.refused` with `max_safe_ctx` (mirroring `inkling_vram_plan` in `psionic/lib/inkling-budget.coax`) and `PsionicService` transparently routes generation to `PairedHost` or `CloudGateway`—**never crashing the app**.
 2. **Clean-Page `mmap` Invariant for Model Weights:**
    - Model `.safetensors` / `.gguf` / `.pq4a` / `.feq8` files are **never** `malloc`+`fread` copied into dirty anonymous RAM on mobile. They are `mmap(..., PROT_READ, MAP_PRIVATE, fd, 0)`ed and wrapped via `pm_wrap` + `pm_mark_readonly` (`psionic/platform/metal-host.h:76-78`) with `POSIX_FADV_RANDOM` / `madvise(MADV_FREE_REUSABLE)` on scratch arenas so XNU/Linux can reclaim clean weight pages instantaneously under OS memory pressure.
 3. **Mandatory iOS Background GPU Drain (`0xdead10cc` / `gpusReturnNotPermittedKillClient` Immunity):**
@@ -180,9 +197,9 @@ A central design question for Coalesce is: **when `@openagentsinc/ui` wants to d
 
 Coalesce draws a crisp, permanent line inside **`packages/ui` (`@openagentsinc/ui`)**:
 
-- **Never render text inputs, buttons, prose, diffs, or inspectors inside a GPU canvas:** Typography (`Psionic Sans` & `Psionic Mono`), `RowList`, `InspectorCard`, `Drawer`, `DiffView`, `Markdown`, IME composition, selection handles, and VoiceOver/TalkBack remain 100% standard `@openagentsinc/ui` HTML/CSS elements audited by `pnpm audit:wordiness:check && pnpm design:lint:check`.
+- **Never render text inputs, buttons, prose, diffs, or inspectors inside a GPU canvas:** Typography (`--oa-font-sans`, `--oa-font-display`, `--oa-font-mono`), `RowList`, `InspectorCard`, `Drawer`, `DiffView`, `Markdown`, `SciFiFrame` HUD chrome, IME composition, selection handles, and VoiceOver/TalkBack remain 100% standard `@openagentsinc/ui` HTML/CSS/SVG elements across every theme (`darklit`, `arcade`, etc.).
 - **Use `<GpuCanvas>` (`packages/ui/src/GpuCanvas.ts`) as a composable slot *inside* `@openagentsinc/ui` whenever DOM/CSS/SVG hits a visual or throughput ceiling:**
-  1. **Procedural & Audio-Reactive Presence (`PresenceOrb` 2.0):** Upgrades `packages/ui/src/PresenceOrb.ts` from 3 CSS blurred `<span>` blobs to an optional 120 Hz raymarched obsidian SDF + harmonic voice-level rim shader on `#000000` void ground, while keeping the exact same `<button>` wrapper, `aria-live="polite"` status node, and `prefers-reduced-motion` static ring fallback!
+  1. **Procedural & Audio-Reactive Presence (`PresenceOrb` 2.0 & `Arcade` `Faerie`):** Upgrades `packages/ui/src/PresenceOrb.ts` from 3 CSS blurred `<span>` blobs to an optional 120 Hz raymarched SDF + harmonic voice-level rim shader driven by `ThemeGpuGlobals` (rendering liquid monochrome obsidian under `darklit` and cyan/amber holographic `Faerie`/HUD energy fields under `arcade`), while keeping the exact same `<button>` wrapper, `aria-live="polite"` status node, and `prefers-reduced-motion` static fallback!
   2. **Large-Scale Topologies (`SplineGraph`, `DataflowGraph`, `EnvironmentsTopologyMap` at `250`–`50,000` Nodes):** Below `~200` nodes, `SplineGraph.ts` and `DataflowGraph.ts` render crisp `<svg>` paths. Above `200` nodes (multi-agent `/teamwork` swarms, memory/citation graphs, compiler dependency DAGs), `<GpuCanvas>` renders instanced analytic anti-aliased cubic Béziers and SDF rings in `< 0.4 ms`/frame while projecting focused/hovered node labels and ARIA keyboard focus (`splineGraphKey` / `dataflowGraphKey`) as a synchronized DOM overlay.
   3. **Live Voice & Signal Telemetry (`VoiceWaveformCanvas`, Token-Entropy & Calibration Scatterfields):** `60/120 Hz` scrolling VAD/AEC waveforms fed from Coax `voice-vad` binary slots and `ZealotEvalWorkbench` / `ZealotTrainingExplorer` million-point loss/calibration plots.
   4. **Zero-Copy Psionic Vision, Tensor & 3D Viewports (`mode: "native-underlay"`):** Live camera + `qwen4-vision` feature heatmaps, articulated robotics kinematics (`psionic/examples/panda-kinematics.coax`), and embedded 3D `OpenAgentsInc/worlds` scenes sharing `MTLBuffer` / `IOSurface` / `AHardwareBuffer` memory directly with native Coax & Psionic.
@@ -193,7 +210,7 @@ Every piece of the GPU stack has **one canonical home** within the 8-root-direct
 
 | Concern | Canonical Location | Why It Belongs Here |
 | :--- | :--- | :--- |
-| **`<GpuCanvas>` Component, `GpuDeviceService` & Built-In Visuals** | `packages/ui/src/GpuCanvas.ts` & `packages/ui/src/gpu/{GpuDeviceService.ts,DarklitUniforms.ts,GpuGraphLayer.ts,OrbShader.ts}` | Lives alongside `SciFiFrame.ts`, `PresenceOrb.ts`, and `SplineGraph.ts` so **Web, Desktop, and Mobile consume one identical `@openagentsinc/ui` component API** with Effect `Scope` resource safety and `@anomaly/tear-browser` testability. |
+| **`<GpuCanvas>` Component, `GpuDeviceService` & Built-In Visuals** | `packages/ui/src/GpuCanvas.ts` & `packages/ui/src/gpu/{GpuDeviceService.ts,ThemeUniforms.ts,GpuGraphLayer.ts,OrbShader.ts}` | Lives alongside `Theme.ts`, `SciFiFrame.ts`, `PresenceOrb.ts`, and `SplineGraph.ts` so **Web, Desktop, and Mobile consume one identical, multi-theme `@openagentsinc/ui` component API** with Effect `Scope` resource safety and `@anomaly/tear-browser` testability. |
 | **Single-Source Checked Shaders & Frame Admission** | `vendor/coax/coax/lib/gpu/{types,frame,formats,registry}.coax` + `packages/ui/src/gpu/shaders/*.coax` | Coax `0.54.2+` **already compiles one `.coax` shader/kernel file to WebGPU WGSL (`coax wgsl`), Metal (`coax metal` / `coax metal-compute`), and Vulkan SPIR-V (`coax spirv`)**—allowing SDF/curve/color math to pass CPU `#test`/`#forall` NaN & bounds proofs before lowering to GPU bytecode! |
 | **Zero-Copy Native Underlay Compositor (Tier 2)** | `apps/<app>/ios/Sources/CoalesceGpuCompositor.swift` (`CAMetalLayer` + `IOSurface`) & `apps/<app>/android/.../CoalesceGpuCompositor.kt` + JNI (`SurfaceView` + `AHardwareBuffer` Vulkan) | Only the native OS window server can composite a zero-copy `MTLTexture` / `VkImage` produced by in-process **Psionic** (`metal-host.m` / `vulkan-host.c`) or Camera hardware without copying pixels through WebKit/Blink IPC. |
 | **GPU-Resident ML Tensors & Compute Kernels** | `vendor/psionic/psionic/{lib,kernels,platform}/` | Keeps ML tensor lifetimes, `PmBuffer` unified-memory wrapping, and compute dispatches owned cleanly by Psionic, exporting read-only `GpuTextureHandle` / `CoalesceShmSlot` descriptors to Coalesce. |
@@ -215,7 +232,7 @@ flowchart LR
   end
 
   subgraph Tier2["Tier 2: Zero-Copy Native Underlay (For GPU-Resident Psionic Tensors, Camera & 3D Worlds)"]
-    CUTOUT["Transparent DOM Cutout (background: transparent; webView.isOpaque = false on #000000 Window)"]
+    CUTOUT["Transparent DOM Cutout (background: transparent; webView.isOpaque = false over Theme Window Ground)"]
     SYNC["ResizeObserver + Scroll Clip -> gpu.surface.syncRect ({id, rect, clipRect, dpr, visible})"]
     METAL_VK["Native CAMetalLayer (IOSurface / PmBuffer) on iOS/macOS & SurfaceView (AHardwareBuffer Vulkan) on Android"]
     CUTOUT --> SYNC --> METAL_VK
@@ -232,9 +249,9 @@ flowchart LR
 
 #### Tier 2: Zero-Copy Native GPU Underlay (`mode: "native-underlay"`)
 - **When to Use It:** Whenever pixel/vertex data **already resides in native device memory** (`PmBuffer` / `MTLTexture` in `psionic/platform/metal-host.m`, `CVPixelBuffer` from `AVCaptureSession`, `AHardwareBuffer` from Android `CameraX`/Vulkan, or a compiled native `OpenAgentsInc/worlds` 3D scene) where copying `3840×2160×4` bytes (`33 MB`/frame = `4 GB/s` at `120 Hz`) into WebView JS memory would be physically prohibitive.
-- **How Punch-Through Compositing Works Cleanly on Darklit `#000000`:**
-  1. Because Darklit v2's universal ground is pure `#000000` (`--oa-void`), the native OS root window sits at `#000000`, `CoalesceGpuCompositor` renders `CAMetalLayer` / `SurfaceView` views directly above the root window, and `WKWebView` (`isOpaque = false`, `underPageBackgroundColor = .clear`) / Android `WebView` (`Color.TRANSPARENT`) sits above the GPU layer.
-  2. `<GpuCanvas mode="native-underlay">` marks its bounding box with `data-coalesce-underlay="<surfaceId>"` and transparent CSS background while rendering any optional `overlay` slot (`RingGlyph`, `InspectorCard`, `Psionic Sans` axis ticks, accessible `<button>` hit regions) directly in crisp HTML **above** the live native GPU pixels!
+- **How Punch-Through Compositing Works Cleanly Across Themes (`Darklit`, `Arcade`, ...):**
+  1. The native OS root window background tracks `UiColorThemeSpec.windowBackgroundHex` (`#000000` in `darklit`, `#030303`/`#000000` in `arcade`), `CoalesceGpuCompositor` renders `CAMetalLayer` / `SurfaceView` views directly above the root window, and `WKWebView` (`isOpaque = false`, `underPageBackgroundColor = .clear`) / Android `WebView` (`Color.TRANSPARENT`) sits above the GPU layer.
+  2. `<GpuCanvas mode="native-underlay">` marks its bounding box with `data-coalesce-underlay="<surfaceId>"` and transparent CSS background while rendering any optional `overlay` slot (`RingGlyph`, `SciFiFrame` HUD brackets, `InspectorCard`, axis ticks, accessible `<button>` hit regions) directly in crisp HTML **above** the live native GPU pixels!
   3. On mount, resize, and scroll, `GpuSurfaceController` posts `{ surfaceId, x, y, width, height, clipX, clipY, clipW, clipH, dpr, visible }` to `CoalesceGpuCompositor`, which updates the native layer's `frame` and Metal/Vulkan scissor rect in lockstep and automatically halts rendering whenever `visible == false` or `gpuSubmissionGate == CLOSED` (backgrounded).
 
 ### 4.4 Concrete TypeScript + Coax `<GpuCanvas>` API Contract
@@ -245,21 +262,27 @@ Following the exact `Mount`-based component pattern of `packages/ui/src/SciFiFra
 // packages/ui/src/GpuCanvas.ts (@openagentsinc/ui)
 import type { Stream } from "effect"
 import type { Html } from "effect/ui/html"
-import type { UiSlot } from "./types.ts"
+import type { UiColorThemeId, UiSlot } from "./types.ts"
 
 export type GpuCanvasMode = "webgpu" | "native-underlay" | "auto"
 export type GpuRedrawPolicy = "on-change" | "animated"
 
-export interface DarklitGpuGlobals {
+export interface ThemeGpuGlobals {
   readonly widthPhysical: number
   readonly heightPhysical: number
   readonly dpr: number
   readonly timeSec: number
   readonly deltaSec: number
   readonly reducedMotion: boolean
-  /** Resolved RGBA [0..1] values from live Darklit CSS custom properties. */
+  readonly themeId: UiColorThemeId
+  /** Numeric shader discriminant (0 = darklit, 1 = arcade, ...). */
+  readonly themeCode: number
+  /** Resolved RGBA [0..1] values from active theme CSS custom properties (--oa-* & --oa-frame-*). */
+  readonly canvasGround: readonly [number, number, number, number]
   readonly inkPrimary: readonly [number, number, number, number]
   readonly inkMuted: readonly [number, number, number, number]
+  readonly accentTint: readonly [number, number, number, number]
+  readonly frameLine: readonly [number, number, number, number]
   readonly semOk: readonly [number, number, number, number]
   readonly semAlert: readonly [number, number, number, number]
   readonly semWarn: readonly [number, number, number, number]
@@ -298,14 +321,14 @@ export interface GpuCanvasOptions<Msg, U = Uint8Array, R = never> {
   readonly shader?: CoaxWgslArtifact | undefined
   /** Packed uniform payload or Effect Stream of high-frequency uniform/instance updates. */
   readonly uniforms?: U | Stream.Stream<U> | undefined
-  readonly packUniforms?: ((u: U, globals: DarklitGpuGlobals, out: DataView) => void) | undefined
+  readonly packUniforms?: ((u: U, globals: ThemeGpuGlobals, out: DataView) => void) | undefined
   /** Optional zero-JSON Coalesce binary slot (`psionic://shm/<slot>`) bound as a storage buffer. */
   readonly binarySlotId?: string | undefined
   /** Tier 2 native surface identifier (e.g. `"psionic.visionPreview"`, `"worlds.viewport"`). */
   readonly nativeSurfaceKind?: string | undefined
-  /** Mandatory Darklit v2 fallback rendered when WebGPU is unavailable or `prefers-reduced-motion` demands a static DOM glyph. */
+  /** Mandatory theme-aware DOM fallback rendered when WebGPU is unavailable or `prefers-reduced-motion` demands a static glyph. */
   readonly fallback: UiSlot<Msg, R>
-  /** Crisp HTML/ARIA overlay rendered directly above the canvas (labels, RingGlyphs, InspectorCards). */
+  /** Crisp HTML/ARIA overlay rendered directly above the canvas (labels, RingGlyphs, SciFiFrames, InspectorCards). */
   readonly overlay?: UiSlot<Msg, R> | undefined
   readonly onPointerSelect?: ((hit: GpuCanvasPointerHit) => Msg) | undefined
   readonly className?: string | undefined
@@ -336,10 +359,10 @@ And the matching **single-source `.coax` shader workflow** compiled at build/HMR
   --vertex orb_vs --fragment orb_fs -o runtime/local/coalesce/generated/presence-orb.spv
 ```
 
-### 4.5 Darklit v2, Power Efficiency & `@anomaly/tear` Verification Rules for `<GpuCanvas>`
+### 4.5 Multi-Theme Token Sync, Power Efficiency & `@anomaly/tear` Verification Rules for `<GpuCanvas>`
 
-1. **Zero Idle Battery Drain:** `redraw: "on-change"` is the default—a static `SplineGraph` or `TensorHeatmapCanvas` draws **exactly 1 frame** on data/resize change and then consumes `0%` CPU/GPU. Even `redraw: "animated"` (`PresenceOrb` while `listening`/`thinking`/`speaking`) automatically pauses its `requestAnimationFrame` / `CADisplayLink` loop within `1` frame whenever `IntersectionObserver` reports `isIntersecting == false` or `document.visibilityState == "hidden"`.
-2. **Darklit Token Fidelity (`0` Hardcoded Shader Colors):** `GpuSurfaceController` reads live computed Darklit CSS custom properties (`--oa-ink-primary`, `--oa-sem-ok`, `--oa-sem-alert`, `--oa-sem-warn`, `--oa-sem-info`) into `DarklitGpuGlobals` at mount time and enforces `#000000` (`rgba(0, 0, 0, 0)`) clear color—preserving `DESIGN-BIBLE.md` §3.1 (`no glows, no arbitrary fills, luminance hierarchy`).
+1. **Zero Idle Battery Drain:** `redraw: "on-change"` is the default—a static `SplineGraph` or `TensorHeatmapCanvas` draws **exactly 1 frame** on data/theme/resize change and then consumes `0%` CPU/GPU. Even `redraw: "animated"` (`PresenceOrb` while `listening`/`thinking`/`speaking`) automatically pauses its `requestAnimationFrame` / `CADisplayLink` loop within `1` frame whenever `IntersectionObserver` reports `isIntersecting == false` or `document.visibilityState == "hidden"`.
+2. **Live Multi-Theme Token Fidelity (`0` Hardcoded Shader Colors):** `GpuSurfaceController` subscribes to `Theme.ts` (`data-color-theme` changes across `darklit`, `arcade`, and future themes) and resolves live CSS custom properties (`--oa-void`, `--oa-ink-primary`, `--oa-frame-line`, `--oa-sem-*`) into `ThemeGpuGlobals`—so switching between `Darklit` and `Arcade` updates every mounted WebGPU and native-underlay surface instantaneously with zero hardcoded hex literals in `.coax` / `.wgsl` shaders.
 3. **Deterministic Headless Testing (`@anomaly/tear-browser`):** Under Vitest and `*.tear.tsx` model tests, `GpuDeviceTestLayer` records every lifecycle transition (`mounted`, `resized`, `uniformSeq`, `binarySlotRead`, `pausedOffscreen`, `deviceLostRecovered`, `reducedMotionFallbackActive`) and runs the `.coax` shader reference functions on CPU so CI verifies visual state invariants without requiring physical GPU drivers.
 
 ---
@@ -350,13 +373,14 @@ Coalesce introduces **zero new root directories** (`#14812` 8-root-directory inv
 
 ```text
 packages/
-  ui/                                    # @openagentsinc/ui — Universal Darklit v2 UI + GPU Canvas
+  ui/                                    # @openagentsinc/ui — Multi-theme Effect UI (Darklit + Arcade + ...) & GPU Canvas
     src/
+      Theme.ts                           # Pluggable UiColorThemeSpec registry (darklit, arcade, ...) & CSS/host sync
       GpuCanvas.ts                       # Declarative Tier 1 (WebGPU) + Tier 2 (Native Underlay) component
       gpu/
         GpuDeviceService.ts              # Scope-managed singleton GPUDevice + device-lost recovery
         GpuSurfaceController.ts          # DPR ResizeObserver, IntersectionObserver 0-watt pause, underlay sync
-        DarklitUniforms.ts               # Resolves --oa-* CSS tokens into typed GPU uniform buffers
+        ThemeUniforms.ts                 # Resolves active theme --oa-* & --oa-frame-* tokens into GPU uniforms
         shaders/                         # Checked .coax visual/compute shaders -> generated/*.wgsl
   coalesce/                              # @openagentsinc/coalesce — Cross-platform Effect v4 host & ML SDK
     src/
