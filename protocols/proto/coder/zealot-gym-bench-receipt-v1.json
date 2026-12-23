@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "id": "zealot.gym.bench-receipt.v1",
+  "title": "Psionic Zealot Gym Hardware Benchmark, Parity, Sequence Sweep, and Shuffle Invariance Receipt",
+  "note": "Local benchmark receipt emitted by evals/zealot-gate/gym/server.ts runBenchSuite.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "generatedAt",
+    "modelId",
+    "activeBackend",
+    "deviceName",
+    "elapsedMs",
+    "nativeBench",
+    "parity",
+    "sweep",
+    "shuffleInvariance",
+    "zeroNanInf"
+  ],
+  "properties": {
+    "schemaVersion": { "const": "zealot.gym.bench-receipt.v1" },
+    "generatedAt": { "type": "string", "minLength": 10 },
+    "modelId": { "type": "string", "minLength": 1 },
+    "activeBackend": { "type": "string", "minLength": 1 },
+    "deviceName": { "type": "string" },
+    "elapsedMs": { "type": "number", "minimum": 0 },
+    "nativeBench": { "type": ["object", "null"] },
+    "parity": { "type": ["object", "null"] },
+    "sweep": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "targetTokens",
+          "actualTokens",
+          "chunks",
+          "p50Ms",
+          "p95Ms",
+          "p99Ms",
+          "tokPerSec",
+          "nanCount"
+        ],
+        "properties": {
+          "targetTokens": { "type": "integer", "minimum": 1 },
+          "actualTokens": { "type": "integer", "minimum": 1 },
+          "chunks": { "type": "integer", "minimum": 1 },
+          "p50Ms": { "type": "number", "minimum": 0 },
+          "p95Ms": { "type": "number", "minimum": 0 },
+          "p99Ms": { "type": "number", "minimum": 0 },
+          "tokPerSec": { "type": "number", "minimum": 0 },
+          "nanCount": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "shuffleInvariance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["maxAbsDelta", "passed"],
+      "properties": {
+        "maxAbsDelta": { "type": "number", "minimum": 0 },
+        "passed": { "type": "boolean" }
+      }
+    },
+    "zeroNanInf": { "type": "boolean" }
+  }
+}

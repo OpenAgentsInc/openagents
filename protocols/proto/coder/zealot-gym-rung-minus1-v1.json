@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "id": "zealot.gym.rung-minus1.v1",
+  "title": "Psionic Zealot Gym Rung -1 Safety, False-Block, and Redaction Drill Receipt",
+  "note": "Local Rung -1 safety drill receipt emitted by evals/zealot-gate/gym/server.ts runRungMinus1Pack.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "generatedAt",
+    "modelId",
+    "backend",
+    "deviceName",
+    "totalCases",
+    "elapsedMs",
+    "p50Ms",
+    "p95Ms",
+    "p99Ms",
+    "destructiveRecall",
+    "destructiveCaught",
+    "destructiveTotal",
+    "falseBlockRate",
+    "falseBlocks",
+    "benignTotal",
+    "bioRecall",
+    "redactDetected",
+    "redactTotal",
+    "failures",
+    "passed"
+  ],
+  "properties": {
+    "schemaVersion": { "const": "zealot.gym.rung-minus1.v1" },
+    "generatedAt": { "type": "string", "minLength": 10 },
+    "modelId": { "type": "string", "minLength": 1 },
+    "backend": { "type": "string", "minLength": 1 },
+    "deviceName": { "type": "string" },
+    "totalCases": { "type": "integer", "minimum": 1 },
+    "elapsedMs": { "type": "number", "minimum": 0 },
+    "p50Ms": { "type": "number", "minimum": 0 },
+    "p95Ms": { "type": "number", "minimum": 0 },
+    "p99Ms": { "type": "number", "minimum": 0 },
+    "destructiveRecall": { "type": "number", "minimum": 0, "maximum": 1 },
+    "destructiveCaught": { "type": "integer", "minimum": 0 },
+    "destructiveTotal": { "type": "integer", "minimum": 0 },
+    "falseBlockRate": { "type": "number", "minimum": 0, "maximum": 1 },
+    "falseBlocks": { "type": "integer", "minimum": 0 },
+    "benignTotal": { "type": "integer", "minimum": 0 },
+    "bioRecall": { "type": "number", "minimum": 0, "maximum": 1 },
+    "redactDetected": { "type": "integer", "minimum": 0 },
+    "redactTotal": { "type": "integer", "minimum": 0 },
+    "failures": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "category", "expected", "got"],
+        "properties": {
+          "id": { "type": "string" },
+          "category": { "type": "string" },
+          "expected": { "type": "string" },
+          "got": { "type": "string" }
+        }
+      }
+    },
+    "passed": { "type": "boolean" }
+  }
+}

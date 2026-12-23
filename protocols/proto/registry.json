@@ -3117,6 +3117,38 @@
         "apps/psionic-mobile/android/app/src/test/java/com/openagents/psioniccode/PsionicMobileAndroidTest.kt"
       ],
       "note": "Ed25519-signed, runtimeFingerprint-pinned, content-addressed zstd WebUI OTA manifest and 2-strike rollback quarantine (#15041)."
+    },
+    {
+      "id": "zealot.gym.bench-receipt.v1",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/coder/zealot-gym-bench-receipt-v1.json",
+      "codec": "protocols/proto/coder/zealot-gym-bench-receipt-v1.json",
+      "check": "test -f protocols/proto/coder/zealot-gym-bench-receipt-v1.json",
+      "step": "new",
+      "files": [
+        "evals/zealot-gate/gym/server.ts"
+      ],
+      "tests": [
+        "evals/zealot-gate/gym/server.test.ts"
+      ],
+      "note": "Local Zealot Gym hardware benchmark, parity, sequence-length sweep, and candidate permutation invariance receipt."
+    },
+    {
+      "id": "zealot.gym.rung-minus1.v1",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/coder/zealot-gym-rung-minus1-v1.json",
+      "codec": "protocols/proto/coder/zealot-gym-rung-minus1-v1.json",
+      "check": "test -f protocols/proto/coder/zealot-gym-rung-minus1-v1.json",
+      "step": "new",
+      "files": [
+        "evals/zealot-gate/gym/server.ts"
+      ],
+      "tests": [
+        "evals/zealot-gate/gym/server.test.ts"
+      ],
+      "note": "Local Zealot Gym Rung -1 destructive recall, false-block rate, and span redaction drill receipt."
     }
   ]
 }

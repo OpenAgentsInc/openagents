@@ -19,6 +19,21 @@ import { promisify } from "node:util"
 
 const execFileAsync = promisify(execFile)
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const PROTO_CODER_DIR = path.resolve(__dirname, "../../../protocols/proto/coder")
+const BENCH_RECEIPT_SCHEMA_ID = String(
+  (
+    JSON.parse(
+      fs.readFileSync(path.join(PROTO_CODER_DIR, "zealot-gym-bench-receipt-v1.json"), "utf8")
+    ) as { readonly id: string }
+  ).id
+)
+const RUNG_MINUS1_SCHEMA_ID = String(
+  (
+    JSON.parse(
+      fs.readFileSync(path.join(PROTO_CODER_DIR, "zealot-gym-rung-minus1-v1.json"), "utf8")
+    ) as { readonly id: string }
+  ).id
+)
 
 // ---------------------------------------------------------------------------
 // Canonical ZL-04 SHA-256 Pins (zl04-zealot-gate-96m-q8-v1-receipt.json)
@@ -1236,7 +1251,7 @@ class ZealotDaemonController {
       )
 
       return {
-        schemaVersion: "zealot.gym.bench-receipt.v1",
+        schemaVersion: BENCH_RECEIPT_SCHEMA_ID,
         generatedAt: new Date().toISOString(),
         modelId: ZEALOT_MODEL_ID,
         activeBackend,
@@ -1418,7 +1433,7 @@ class ZealotDaemonController {
       const bioRecall = redactTotal > 0 ? redactDetected / redactTotal : 1
 
       return {
-        schemaVersion: "zealot.gym.rung-minus1.v1",
+        schemaVersion: RUNG_MINUS1_SCHEMA_ID,
         generatedAt: new Date().toISOString(),
         modelId: ZEALOT_MODEL_ID,
         backend: this.activeBackend ?? "unknown",
