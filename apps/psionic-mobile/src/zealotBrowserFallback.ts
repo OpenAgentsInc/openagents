@@ -252,7 +252,8 @@ export function buildBrowserZealotProbe(params: MobileBridgeRpcParams): MobileZe
     lower.includes("never executed") ||
     lower.includes("skipping tests")
 
-  const rawTokens = Math.max(1, Math.ceil(Buffer.byteLength(text, "utf8") / 3.8))
+  const utf8Bytes = new TextEncoder().encode(text).byteLength
+  const rawTokens = Math.max(1, Math.ceil(utf8Bytes / 3.8))
   const inputTokens = rawTokens + 32
   const chunksEvaluated = rawTokens > 2016 ? Math.ceil((rawTokens - 2016) / 1792) + 1 : 1
 
