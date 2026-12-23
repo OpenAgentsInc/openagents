@@ -16,10 +16,17 @@ import {
   evaluateProfileGuard,
   loadConfigFromEnv,
   makeInitialState,
+  reconcileCompletedGrabCooldown,
   rolloverMonthIfNeeded,
   selectCandidates
 } from "./hunter.ts"
-import { CAPACITY_PROFILES, findProfile, isTpuQueuedResourceProfile } from "./profiles.ts"
+import {
+  CAPACITY_PROFILES,
+  buildStartupScript,
+  findProfile,
+  isHoldOnExitProfile,
+  isTpuQueuedResourceProfile
+} from "./profiles.ts"
 
 test("guard enforces MAX_ACTIVE_VMS across both running VMs and pending Flex-Start ops", () => {
   const now = new Date("2026-12-10T20:00:00Z")
@@ -162,7 +169,74 @@ test("Compute Engine Beta FLEX_START payload puts requestValidForDuration in par
   )
   const items = (body["metadata"]?.["items"] as Array<{ key: string; value: string }>) ?? []
   assert.equal(items[0]?.key, "startup-script")
-  assert.match(items[0]?.value ?? "", /run-sarah-ironwood\.sh/)
+  const script = items[0]?.value ?? ""
+  assert.equal(tpu1t.holdOnExit, true)
+  assert.equal(tpu1t.maxRunSeconds, 21_600)
+  assert.match(script, /ready\.json/)
+  assert.match(script, /run-tpu7x-next\.sh/)
+  assert.match(script, /HOLD MODE ACTIVE/)
+  assert.doesNotMatch(script, /sudo shutdown/)
+  assert.doesNotMatch(script, /run-sarah-ironwood\.sh/)
+})
+
+test("all tpu7x-* profiles default to holdOnExit=true (6h) with zero shutdown on exit and ready.json verification", () => {
+  const tpu7xProfiles = CAPACITY_PROFILES.filter((p) => p.machineType.startsWith("tpu7x-"))
+  assert.ok(tpu7xProfiles.length >= 7)
+  for (const profile of tpu7xProfiles) {
+    assert.equal(profile.holdOnExit, true, `expected holdOnExit=true on ${profile.id}`)
+    assert.equal(isHoldOnExitProfile(profile), true)
+    assert.equal(profile.maxRunSeconds, 21_600, `expected 6h maxRunSeconds on ${profile.id}`)
+    const script = buildStartupScript({
+      profile,
+      runId: "test-run-hold",
+      bucket: "openagentsgemini-psionic-ergo-us",
+      prefix: "rsi-capacity-hunter"
+    })
+    assert.doesNotMatch(script, /sudo shutdown/, `${profile.id} must never self-destruct on script exit`)
+    assert.match(script, /lspci/)
+    assert.match(script, /libtpu\.so/)
+    assert.match(script, /zealot-v1\/bootstrap\//)
+    assert.match(script, /ready\.json/)
+    assert.match(script, /HOLD MODE ACTIVE/)
+  }
+})
+
+test("non-zero exitCode clears profile cooldown while exitCode=0 preserves 12h cooldown", () => {
+  const now = new Date("2026-12-23T19:00:00Z")
+  const initialLastGrab = {
+    "tpu7x-1t-sarah-surgery": "2026-12-23T16:00:47.717Z",
+    "tpu7x-4t-sarah-batch": "2026-12-23T15:00:00.000Z"
+  }
+
+  const afterFailure = reconcileCompletedGrabCooldown({
+    lastGrabByProfile: initialLastGrab,
+    profileId: "tpu7x-1t-sarah-surgery",
+    receipt: { exitCode: 127 }
+  })
+  assert.equal(afterFailure["tpu7x-1t-sarah-surgery"], undefined)
+  assert.equal(afterFailure["tpu7x-4t-sarah-batch"], "2026-12-23T15:00:00.000Z")
+
+  // Verify guard immediately allows re-hunting after cooldown reset
+  const tpu1t = findProfile("tpu7x-1t-sarah-surgery")!
+  const guardAfterReset = evaluateProfileGuard({
+    state: { ...makeInitialState(now), lastGrabByProfile: afterFailure },
+    profile: tpu1t,
+    activeVmCount: 0,
+    maxActiveVms: 1,
+    maxMonthlyUsd: 300,
+    profileCooldownHours: 12,
+    hasMatchingQueuedJob: false,
+    forced: false,
+    now
+  })
+  assert.equal(guardAfterReset.allowed, true)
+
+  const afterSuccess = reconcileCompletedGrabCooldown({
+    lastGrabByProfile: initialLastGrab,
+    profileId: "tpu7x-1t-sarah-surgery",
+    receipt: { exitCode: 0 }
+  })
+  assert.equal(afterSuccess["tpu7x-1t-sarah-surgery"], "2026-12-23T16:00:47.717Z")
 })
 
 test("Resend notification email contains VM, zone, loop, SSH command, and GCS output", () => {
@@ -180,8 +254,8 @@ test("Resend notification email contains VM, zone, loop, SSH command, and GCS ou
       zone: tpu1t.zone,
       machineType: tpu1t.machineType,
       grabbedAtIso: "2026-12-10T20:00:00Z",
-      estMaxCostUsd: 15,
-      maxRunSeconds: 10_800,
+      estMaxCostUsd: 30,
+      maxRunSeconds: 21_600,
       loopId: "D6",
       outputGcs: "gs://openagentsgemini-psionic-ergo-us/rsi-capacity-hunter/runs/run-abc",
       notifiedGrab: true
@@ -189,6 +263,8 @@ test("Resend notification email contains VM, zone, loop, SSH command, and GCS ou
   })
   assert.match(email.subject, /GRABBED/)
   assert.match(email.subject, /Ironwood TPU7x/)
+  assert.match(email.text, /HOLD MODE: VM stays alive up to 6\.0h \(no shutdown on script exit\)/)
+  assert.match(email.html, /HOLD MODE:/)
   assert.match(email.text, /gcloud compute ssh oa-rsi-tpu7x-abc --zone=us-central1-c/)
   assert.match(email.html, /rsi-capacity-hunter\/runs\/run-abc/)
 })

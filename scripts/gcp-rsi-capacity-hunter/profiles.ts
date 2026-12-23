@@ -36,6 +36,7 @@ export interface CapacityProfile {
   readonly rsiLoopId: string
   readonly rsiObjective: string
   readonly triggerMode: ProfileTriggerMode
+  readonly holdOnExit?: boolean
 }
 
 export interface QueuedRsiJob {
@@ -69,14 +70,15 @@ export const CAPACITY_PROFILES: ReadonlyArray<CapacityProfile> = [
     bootDiskSizeGb: 250,
     bootDiskType: "hyperdisk-balanced",
     sourceImage: TPU7X_IMAGE,
-    maxRunSeconds: 10_800,
+    maxRunSeconds: 21_600,
     requestValidForSeconds: 840,
     estHourlyUsd: 5.0,
-    estMaxCostUsd: 15.0,
+    estMaxCostUsd: 30.0,
     rsiLoopId: "D6",
     rsiObjective:
       "Sarah-Soul & org-specific 40-layer Qwen4-35B-A3B Bounded-IPO Surgical LoRA (zero-Python PJRT, var_keep=0.85)",
-    triggerMode: "scarce_autograb"
+    triggerMode: "scarce_autograb",
+    holdOnExit: true
   },
   {
     id: "tpu7x-1t-uc1b-surgery",
@@ -88,14 +90,15 @@ export const CAPACITY_PROFILES: ReadonlyArray<CapacityProfile> = [
     bootDiskSizeGb: 250,
     bootDiskType: "hyperdisk-balanced",
     sourceImage: TPU7X_IMAGE,
-    maxRunSeconds: 10_800,
+    maxRunSeconds: 21_600,
     requestValidForSeconds: 840,
     estHourlyUsd: 5.0,
-    estMaxCostUsd: 15.0,
+    estMaxCostUsd: 30.0,
     rsiLoopId: "D6",
     rsiObjective:
       "Sarah-Soul & org-specific 40-layer Qwen4-35B-A3B Bounded-IPO Surgical LoRA (us-central1-b expansion)",
-    triggerMode: "scarce_autograb"
+    triggerMode: "scarce_autograb",
+    holdOnExit: true
   },
   {
     id: "tpu7x-1t-ue1b-surgery",
@@ -107,14 +110,15 @@ export const CAPACITY_PROFILES: ReadonlyArray<CapacityProfile> = [
     bootDiskSizeGb: 250,
     bootDiskType: "hyperdisk-balanced",
     sourceImage: TPU7X_IMAGE,
-    maxRunSeconds: 10_800,
+    maxRunSeconds: 21_600,
     requestValidForSeconds: 840,
     estHourlyUsd: 5.0,
-    estMaxCostUsd: 15.0,
+    estMaxCostUsd: 30.0,
     rsiLoopId: "D6",
     rsiObjective:
       "Sarah-Soul & org-specific 40-layer Qwen4-35B-A3B Bounded-IPO Surgical LoRA (us-east1-b expansion)",
-    triggerMode: "scarce_autograb"
+    triggerMode: "scarce_autograb",
+    holdOnExit: true
   },
   {
     id: "tpu7x-1t-ue5a-surgery",
@@ -126,14 +130,15 @@ export const CAPACITY_PROFILES: ReadonlyArray<CapacityProfile> = [
     bootDiskSizeGb: 250,
     bootDiskType: "hyperdisk-balanced",
     sourceImage: TPU7X_IMAGE,
-    maxRunSeconds: 10_800,
+    maxRunSeconds: 21_600,
     requestValidForSeconds: 840,
     estHourlyUsd: 5.0,
-    estMaxCostUsd: 15.0,
+    estMaxCostUsd: 30.0,
     rsiLoopId: "D6",
     rsiObjective:
       "Sarah-Soul & org-specific 40-layer Qwen4-35B-A3B Bounded-IPO Surgical LoRA (us-east5-a expansion)",
-    triggerMode: "scarce_autograb"
+    triggerMode: "scarce_autograb",
+    holdOnExit: true
   },
   {
     id: "tpu7x-1t-ew2a-surgery",
@@ -145,14 +150,15 @@ export const CAPACITY_PROFILES: ReadonlyArray<CapacityProfile> = [
     bootDiskSizeGb: 250,
     bootDiskType: "hyperdisk-balanced",
     sourceImage: TPU7X_IMAGE,
-    maxRunSeconds: 10_800,
+    maxRunSeconds: 21_600,
     requestValidForSeconds: 840,
     estHourlyUsd: 5.5,
-    estMaxCostUsd: 16.5,
+    estMaxCostUsd: 33.0,
     rsiLoopId: "D6",
     rsiObjective:
       "Sarah-Soul & org-specific 40-layer Qwen4-35B-A3B Bounded-IPO Surgical LoRA (europe-west2-a expansion)",
-    triggerMode: "scarce_autograb"
+    triggerMode: "scarce_autograb",
+    holdOnExit: true
   },
   {
     id: "tpu7x-4t-sarah-batch",
@@ -164,14 +170,15 @@ export const CAPACITY_PROFILES: ReadonlyArray<CapacityProfile> = [
     bootDiskSizeGb: 250,
     bootDiskType: "hyperdisk-balanced",
     sourceImage: TPU7X_IMAGE,
-    maxRunSeconds: 7_200,
+    maxRunSeconds: 21_600,
     requestValidForSeconds: 840,
     estHourlyUsd: 18.0,
-    estMaxCostUsd: 36.0,
+    estMaxCostUsd: 108.0,
     rsiLoopId: "D6",
     rsiObjective:
       "EP8 long-context (seq_len=1024) Sarah-Soul + Qwen4-35B-A3B multi-cartridge Behavioral Surgery benchmark & LoRA sweep",
-    triggerMode: "scarce_autograb"
+    triggerMode: "scarce_autograb",
+    holdOnExit: true
   },
   {
     id: "tpu7x-4t-ue5a-batch",
@@ -183,14 +190,15 @@ export const CAPACITY_PROFILES: ReadonlyArray<CapacityProfile> = [
     bootDiskSizeGb: 250,
     bootDiskType: "hyperdisk-balanced",
     sourceImage: TPU7X_IMAGE,
-    maxRunSeconds: 7_200,
+    maxRunSeconds: 21_600,
     requestValidForSeconds: 840,
     estHourlyUsd: 18.0,
-    estMaxCostUsd: 36.0,
+    estMaxCostUsd: 108.0,
     rsiLoopId: "D6",
     rsiObjective:
       "EP8 long-context (seq_len=1024) Sarah-Soul + Qwen4-35B-A3B multi-cartridge Behavioral Surgery (us-east5-a)",
-    triggerMode: "scarce_autograb"
+    triggerMode: "scarce_autograb",
+    holdOnExit: true
   },
   {
     id: "tpu7x-4t-dq4a-deepseek-surgery",
@@ -202,14 +210,15 @@ export const CAPACITY_PROFILES: ReadonlyArray<CapacityProfile> = [
     bootDiskSizeGb: 350,
     bootDiskType: "hyperdisk-balanced",
     sourceImage: TPU7X_IMAGE,
-    maxRunSeconds: 10_800,
+    maxRunSeconds: 21_600,
     requestValidForSeconds: 840,
     estHourlyUsd: 18.0,
-    estMaxCostUsd: 54.0,
+    estMaxCostUsd: 108.0,
     rsiLoopId: "D6-dq4a",
     rsiObjective:
       "DQ4A DeepSeek-V4.1-Flash-1214 (8108c1f4) L15..L42 MLA Bounded-IPO Surgical LoRA (frozen 256+1 MoE & 202.8 GB Engram, DSpark MTP >= 0.72)",
-    triggerMode: "queue_only"
+    triggerMode: "queue_only",
+    holdOnExit: true
   },
   {
     id: "tpu-v6e8-dq4a-deepseek-flex",
@@ -501,6 +510,10 @@ export function isTpuQueuedResourceProfile(profile: CapacityProfile): boolean {
   return profile.resourceKind === "tpu_queued_resource"
 }
 
+export function isHoldOnExitProfile(profile: CapacityProfile): boolean {
+  return profile.holdOnExit ?? profile.machineType.startsWith("tpu7x-")
+}
+
 export function buildStartupScript(opts: {
   readonly profile: CapacityProfile
   readonly runId: string
@@ -519,45 +532,109 @@ export function buildStartupScript(opts: {
   const isIronwood = profile.machineType.startsWith("tpu7x-")
   const isTpuQr = isTpuQueuedResourceProfile(profile)
   const isAnyTpu = isIronwood || isTpuQr
+  const shouldHoldOnExit = isHoldOnExitProfile(profile)
+  const maxHrs = (profile.maxRunSeconds / 3600).toFixed(1)
+  const sshCmdHint = isTpuQr
+    ? `gcloud compute tpus tpu-vm ssh $VM_HOSTNAME --zone=${profile.zone} --project=$PROJECT_ID`
+    : `gcloud compute ssh $VM_HOSTNAME --zone=${profile.zone} --project=$PROJECT_ID`
+
+  const bootVerifyBlock = isAnyTpu
+    ? `
+echo "[hunter] Running hardware + PJRT + GCS bootstrap verification..." | tee -a /tmp/oa-rsi-run.log
+UNAME_INFO="$(uname -a 2>&1 || true)"
+echo "[hunter] uname: $UNAME_INFO" | tee -a /tmp/oa-rsi-run.log
+PCI_GOOGLE="$(lspci 2>/dev/null | grep -i google || true)"
+echo "[hunter] lspci(google): \${PCI_GOOGLE:-none}" | tee -a /tmp/oa-rsi-run.log
+LIBTPU_PATH="$(find /usr/lib /usr/local/lib /lib /opt -maxdepth 4 -name 'libtpu.so*' 2>/dev/null | head -n 5 | tr '\\n' ' ' | sed 's/[[:space:]]*$//' || true)"
+if [ -z "$LIBTPU_PATH" ]; then
+  LIBTPU_PATH="$(ldconfig -p 2>/dev/null | grep -i libtpu | head -n 3 | tr '\\n' ' ' | sed 's/[[:space:]]*$//' || true)"
+fi
+echo "[hunter] libtpu.so: \${LIBTPU_PATH:-not-found}" | tee -a /tmp/oa-rsi-run.log
+BOOTSTRAP_GCS="gs://${bucket}/zealot-v1/bootstrap/"
+BOOTSTRAP_LISTING="$(gcloud storage ls "$BOOTSTRAP_GCS" 2>&1 || true)"
+echo "[hunter] bootstrap ($BOOTSTRAP_GCS):" | tee -a /tmp/oa-rsi-run.log
+echo "$BOOTSTRAP_LISTING" | tee -a /tmp/oa-rsi-run.log
+
+READY_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+PCI_COUNT="$(printf '%s\\n' "$PCI_GOOGLE" | grep -c -i google || true)"
+[ -n "$PCI_COUNT" ] || PCI_COUNT=0
+LIBTPU_FOUND="false"
+if [ -n "$LIBTPU_PATH" ]; then LIBTPU_FOUND="true"; fi
+BOOTSTRAP_OK="false"
+if printf '%s' "$BOOTSTRAP_LISTING" | grep -q "$BOOTSTRAP_GCS"; then BOOTSTRAP_OK="true"; fi
+
+cat > /tmp/oa-rsi-ready.json <<EOF
+{
+  "runId": "${runId}",
+  "profileId": "${profile.id}",
+  "machineType": "${profile.machineType}",
+  "zone": "${profile.zone}",
+  "hostname": "$VM_HOSTNAME",
+  "loopId": "${job?.loopId ?? profile.rsiLoopId}",
+  "holdOnExit": ${shouldHoldOnExit ? "true" : "false"},
+  "maxRunSeconds": ${profile.maxRunSeconds},
+  "readyAt": "$READY_AT",
+  "googlePciDeviceCount": $PCI_COUNT,
+  "libtpuFound": $LIBTPU_FOUND,
+  "bootstrapGcsReachable": $BOOTSTRAP_OK,
+  "sshCommand": "${sshCmdHint}"
+}
+EOF
+gcloud storage cp /tmp/oa-rsi-ready.json "${runGcsDir}/ready.json" || true
+`
+    : ""
 
   const workloadBody = customScriptUrl
     ? `
-echo "[hunter] Fetching queued RSI job script: ${customScriptUrl}"
-gcloud storage cp ${JSON.stringify(customScriptUrl)} /tmp/oa-rsi-job.sh
-chmod +x /tmp/oa-rsi-job.sh
-bash /tmp/oa-rsi-job.sh 2>&1 | tee /tmp/oa-rsi-run.log
+echo "[hunter] Fetching queued RSI job script: ${customScriptUrl}" | tee -a /tmp/oa-rsi-run.log
+if gcloud storage cp ${JSON.stringify(customScriptUrl)} /tmp/oa-rsi-job.sh; then
+  chmod +x /tmp/oa-rsi-job.sh
+  bash /tmp/oa-rsi-job.sh 2>&1 | tee -a /tmp/oa-rsi-run.log
+else
+  echo "[hunter] ERROR: failed to fetch queued job script ${customScriptUrl}" | tee -a /tmp/oa-rsi-run.log
+  false
+fi
 `
     : isAnyTpu
       ? `
-echo "[hunter] Running staged zero-Python Psionic TPU Surgical LoRA / Eval (Loop ${profile.rsiLoopId}, ${profile.machineType})..."
-gcloud storage cp gs://${bucket}/qwen4-post-train/sarah-v1/run-sarah-ironwood.sh /tmp/run-sarah-ironwood.sh
-chmod +x /tmp/run-sarah-ironwood.sh
-bash /tmp/run-sarah-ironwood.sh 2>&1 | tee /tmp/oa-rsi-run.log
+NEXT_SCRIPT_GCS="gs://${bucket}/zealot-v1/bootstrap/run-tpu7x-next.sh"
+echo "[hunter] Checking staged next-run script: $NEXT_SCRIPT_GCS" | tee -a /tmp/oa-rsi-run.log
+if gcloud storage ls "$NEXT_SCRIPT_GCS" >/dev/null 2>&1 && gcloud storage cp "$NEXT_SCRIPT_GCS" /tmp/run-tpu7x-next.sh; then
+  echo "[hunter] Running staged script $NEXT_SCRIPT_GCS (Loop ${profile.rsiLoopId}, ${profile.machineType})..." | tee -a /tmp/oa-rsi-run.log
+  chmod +x /tmp/run-tpu7x-next.sh
+  bash /tmp/run-tpu7x-next.sh 2>&1 | tee -a /tmp/oa-rsi-run.log
+else
+  echo "[hunter] No staged run-tpu7x-next.sh found in gs://${bucket}/zealot-v1/bootstrap/; TPU node is verified and ready for SSH / chained training." | tee -a /tmp/oa-rsi-run.log
+fi
 `
       : `
-echo "[hunter] Booted GPU node (${profile.machineType}) for ${profile.rsiLoopId}: ${profile.rsiObjective}"
-nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv | tee /tmp/oa-rsi-run.log || true
+echo "[hunter] Booted GPU node (${profile.machineType}) for ${profile.rsiLoopId}: ${profile.rsiObjective}" | tee -a /tmp/oa-rsi-run.log
+nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv | tee -a /tmp/oa-rsi-run.log || true
 echo "[hunter] Staging Qwen4 + Sarah artifacts check..." | tee -a /tmp/oa-rsi-run.log
 gcloud storage ls gs://${bucket}/qwen4-post-train/ | tee -a /tmp/oa-rsi-run.log || true
 echo "[hunter] Node ready for live SSH/RSI harness execution until hypervisor maxRunDuration (${profile.maxRunSeconds}s)." | tee -a /tmp/oa-rsi-run.log
 `
 
-  const autoShutdown = isIronwood || (!isTpuQr && Boolean(customScriptUrl))
+  const autoShutdown = shouldHoldOnExit
     ? `
-echo "[hunter] Workload finished with status=$RC; shutting down GCE VM cleanly..."
+echo "[hunter] HOLD MODE ACTIVE (holdOnExit=true, exitCode=$RC): keeping VM alive up to ${maxHrs}h (${profile.maxRunSeconds}s hypervisor maxRunDuration)." | tee -a /tmp/oa-rsi-run.log
+echo "[hunter] SSH: ${sshCmdHint}" | tee -a /tmp/oa-rsi-run.log
+`
+    : !isTpuQr && Boolean(customScriptUrl)
+      ? `
+echo "[hunter] Workload finished with status=$RC; shutting down GCE VM cleanly..." | tee -a /tmp/oa-rsi-run.log
 sudo shutdown -h now || true
 `
-    : isTpuQr
-      ? `
-echo "[hunter] TPU QueuedResource workload finished with status=$RC; deleting QueuedResource cleanly..."
+      : isTpuQr
+        ? `
+echo "[hunter] TPU QueuedResource workload finished with status=$RC; deleting QueuedResource cleanly..." | tee -a /tmp/oa-rsi-run.log
 TOKEN="$(curl -sf -H 'Metadata-Flavor: Google' http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token | sed -n 's/.*"access_token":"\\([^"]*\\)".*/\\1/p')"
-PROJECT_ID="$(curl -sf -H 'Metadata-Flavor: Google' http://metadata.google.internal/computeMetadata/v1/project/project-id)"
 if [ -n "$TOKEN" ] && [ -n "$PROJECT_ID" ]; then
   curl -sf -X DELETE -H "Authorization: Bearer $TOKEN" "https://tpu.googleapis.com/v2alpha1/projects/$PROJECT_ID/locations/${profile.zone}/queuedResources/$OA_RSI_QR_ID?force=true" || true
 fi
 `
-      : `
-echo "[hunter] Interactive GPU node stays online until maxRunDuration (${profile.maxRunSeconds}s) auto-delete."
+        : `
+echo "[hunter] Interactive GPU node stays online until maxRunDuration (${profile.maxRunSeconds}s) auto-delete." | tee -a /tmp/oa-rsi-run.log
 `
 
   return `#!/usr/bin/env bash
@@ -566,11 +643,14 @@ export OA_RSI_RUN_ID=${JSON.stringify(runId)}
 export OA_RSI_PROFILE_ID=${JSON.stringify(profile.id)}
 export OA_RSI_LOOP_ID=${JSON.stringify(job?.loopId ?? profile.rsiLoopId)}
 export OA_RSI_OUT_GCS=${JSON.stringify(runGcsDir)}
+export OA_RSI_HOLD_ON_EXIT=${JSON.stringify(shouldHoldOnExit ? "true" : "false")}
 ${extraEnvLines}
 
 STARTED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-echo "[hunter] Starting run $OA_RSI_RUN_ID on $(hostname) (${profile.machineType} / ${profile.zone}) at $STARTED_AT"
-
+VM_HOSTNAME="$(hostname)"
+PROJECT_ID="$(curl -sf -H 'Metadata-Flavor: Google' http://metadata.google.internal/computeMetadata/v1/project/project-id || echo openagentsgemini)"
+echo "[hunter] Starting run $OA_RSI_RUN_ID on $VM_HOSTNAME (${profile.machineType} / ${profile.zone}) at $STARTED_AT (holdOnExit=${shouldHoldOnExit})" | tee /tmp/oa-rsi-run.log
+${bootVerifyBlock}
 set +e
 ${workloadBody}
 RC=$?
@@ -585,6 +665,7 @@ cat > /tmp/oa-rsi-receipt.json <<EOF
   "zone": "${profile.zone}",
   "loopId": "${job?.loopId ?? profile.rsiLoopId}",
   "jobId": "${job?.jobId ?? ""}",
+  "holdOnExit": ${shouldHoldOnExit ? "true" : "false"},
   "startedAt": "$STARTED_AT",
   "endedAt": "$ENDED_AT",
   "exitCode": $RC,

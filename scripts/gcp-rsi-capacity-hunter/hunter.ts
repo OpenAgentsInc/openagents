@@ -20,6 +20,7 @@ import {
   DEFAULT_HUNTER_PREFIX,
   buildStartupScript,
   findProfile,
+  isHoldOnExitProfile,
   isTpuQueuedResourceProfile,
   type CapacityProfile,
   type CapacityResourceKind,
@@ -126,6 +127,22 @@ export function rolloverMonthIfNeeded(state: HunterState, now = new Date()): Hun
     monthEstimatedSpendUsd: 0,
     stockoutCountsByProfile: {}
   }
+}
+
+export function reconcileCompletedGrabCooldown(opts: {
+  readonly lastGrabByProfile: Readonly<Record<string, string>>
+  readonly profileId: string
+  readonly receipt: Readonly<Record<string, unknown>> | null
+}): Record<string, string> {
+  const next = { ...opts.lastGrabByProfile }
+  if (!opts.receipt || opts.receipt["exitCode"] === undefined) {
+    return next
+  }
+  const numericExit = Number(opts.receipt["exitCode"])
+  if (!Number.isFinite(numericExit) || numericExit !== 0) {
+    delete next[opts.profileId]
+  }
+  return next
 }
 
 export function evaluateProfileGuard(opts: {
@@ -427,6 +444,7 @@ export function buildGrabNotificationEmail(opts: {
 }): { readonly subject: string; readonly text: string; readonly html: string } {
   const { project, grab, profile, state, maxMonthlyUsd } = opts
   const isTpuQr = isTpuQueuedResourceProfile(profile) || grab.resourceKind === "tpu_queued_resource"
+  const holdOnExit = isHoldOnExitProfile(profile)
   const sshCmd = isTpuQr
     ? `gcloud compute tpus tpu-vm ssh ${grab.vmName} --zone=${grab.zone} --project=${project}`
     : `gcloud compute ssh ${grab.vmName} --zone=${grab.zone} --project=${project}`
@@ -437,6 +455,12 @@ export function buildGrabNotificationEmail(opts: {
     ? `${grab.jobTitle} (job ${grab.jobId}, loop ${grab.loopId})`
     : `${profile.rsiObjective} (loop ${grab.loopId})`
   const maxHrs = (grab.maxRunSeconds / 3600).toFixed(1)
+  const lifecycleLineText = holdOnExit
+    ? `Lifecycle:     HOLD MODE: VM stays alive up to ${maxHrs}h (no shutdown on script exit); hypervisor auto-delete at ${maxHrs}h`
+    : `Auto-Delete:   ${maxHrs}h hard hypervisor limit (instanceTerminationAction=DELETE)`
+  const lifecycleCellHtml = holdOnExit
+    ? `<strong>HOLD MODE:</strong> VM stays alive up to ${maxHrs}h (no shutdown on script exit); hypervisor <code>DELETE</code> at ${maxHrs}h`
+    : `${maxHrs}h (<code>instanceTerminationAction=DELETE</code>)`
 
   const subject = `[OpenAgents RSI] GRABBED ${profile.displayName} (${grab.zone}) — ${grab.loopId}`
   const text = [
@@ -447,7 +471,7 @@ export function buildGrabNotificationEmail(opts: {
     `Zone / VM:     ${grab.zone} / ${grab.vmName}`,
     `RSI Loop:      ${grab.loopId}`,
     `Workload:      ${workload}`,
-    `Auto-Delete:   ${maxHrs}h hard hypervisor limit (instanceTerminationAction=DELETE)`,
+    lifecycleLineText,
     `Est. Max Cost: $${grab.estMaxCostUsd.toFixed(2)} (Month total: $${state.monthEstimatedSpendUsd.toFixed(2)} / $${maxMonthlyUsd.toFixed(2)})`,
     `GCS Output:    ${grab.outputGcs}`,
     ``,
@@ -466,7 +490,7 @@ export function buildGrabNotificationEmail(opts: {
     <tr><td style="padding:6px 8px;border-bottom:1px solid #eee;color:#666;">VM / Machine</td><td style="padding:6px 8px;border-bottom:1px solid #eee;"><code>${grab.vmName}</code> (<code>${grab.machineType}</code>)</td></tr>
     <tr><td style="padding:6px 8px;border-bottom:1px solid #eee;color:#666;">Accelerator</td><td style="padding:6px 8px;border-bottom:1px solid #eee;">${profile.acceleratorSummary}</td></tr>
     <tr><td style="padding:6px 8px;border-bottom:1px solid #eee;color:#666;">RSI Loop & Workload</td><td style="padding:6px 8px;border-bottom:1px solid #eee;"><strong>${grab.loopId}</strong> — ${workload}</td></tr>
-    <tr><td style="padding:6px 8px;border-bottom:1px solid #eee;color:#666;">Hard Auto-Delete</td><td style="padding:6px 8px;border-bottom:1px solid #eee;">${maxHrs}h (<code>instanceTerminationAction=DELETE</code>)</td></tr>
+    <tr><td style="padding:6px 8px;border-bottom:1px solid #eee;color:#666;">Lifecycle</td><td style="padding:6px 8px;border-bottom:1px solid #eee;">${lifecycleCellHtml}</td></tr>
     <tr><td style="padding:6px 8px;border-bottom:1px solid #eee;color:#666;">Budget Guard</td><td style="padding:6px 8px;border-bottom:1px solid #eee;">~$${grab.estMaxCostUsd.toFixed(2)} max · Month: $${state.monthEstimatedSpendUsd.toFixed(2)} / $${maxMonthlyUsd.toFixed(2)}</td></tr>
     <tr><td style="padding:6px 8px;border-bottom:1px solid #eee;color:#666;">GCS Artifacts</td><td style="padding:6px 8px;border-bottom:1px solid #eee;"><code>${grab.outputGcs}</code></td></tr>
   </table>
@@ -870,7 +894,7 @@ export async function runHunterTick(config: HunterConfig): Promise<void> {
   // 2. Reconcile pending Flex-Start operations from previous ticks.
   const stillPending: Array<PendingFlexOp> = []
   let activeGrabs = [...state.activeGrabs]
-  const lastGrabByProfile = { ...state.lastGrabByProfile }
+  let lastGrabByProfile: Record<string, string> = { ...state.lastGrabByProfile }
   const stockoutCountsByProfile = { ...state.stockoutCountsByProfile }
   let monthEstimatedSpendUsd = state.monthEstimatedSpendUsd
   let totalGrabs = state.totalGrabs
@@ -963,6 +987,17 @@ export async function runHunterTick(config: HunterConfig): Promise<void> {
     const receiptPath = `${config.prefix}/runs/${grab.runId}/receipt.json`
     const receipt = await gcsReadJson<Record<string, unknown>>(token, config.bucket, receiptPath)
     const exitCode = receipt?.["exitCode"] ?? "unknown"
+    const hadCooldown = Boolean(lastGrabByProfile[grab.profileId])
+    lastGrabByProfile = reconcileCompletedGrabCooldown({
+      lastGrabByProfile,
+      profileId: grab.profileId,
+      receipt
+    })
+    if (hadCooldown && !lastGrabByProfile[grab.profileId]) {
+      console.log(
+        `[oa-rsi-capacity-hunter] Cleared 12h cooldown for ${grab.profileId} after failed run ${grab.runId} (exitCode=${String(exitCode)})`
+      )
+    }
     await sendResendEmail({
       apiKey: config.resendApiKey,
       from: config.fromEmail,
