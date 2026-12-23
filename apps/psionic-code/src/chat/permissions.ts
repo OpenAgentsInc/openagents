@@ -158,6 +158,7 @@ export interface ToolApprovalRequest {
   readonly reason?: string | undefined
   readonly workerId?: string | undefined
   readonly workerName?: string | undefined
+  readonly signal?: AbortSignal | undefined
   readonly trustedSkills?: ReadonlyArray<TrustedSkillProvenance> | undefined
   readonly matchedTrustedSkill?: TrustedSkillProvenance | undefined
 }

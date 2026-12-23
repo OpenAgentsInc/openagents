@@ -16,6 +16,10 @@ import {
 } from "@openagentsinc/agent/client/index.ts"
 import type { SessionSummaryInfo } from "@openagentsinc/agent/protocol/index.ts"
 import { waitForStdinClose } from "@openagentsinc/agent/server/index.ts"
+import {
+  getSharedHostMemoryGuard,
+  makeHostMemoryGuardScoped
+} from "../runtime/hostMemoryGuard.ts"
 import { PSIONIC_CODE_VERSION } from "../version.ts"
 import { getDaemonStateFilePath, resolveDefaultDaemonDir } from "./server.ts"
 import { makeChatSessionDriver, type ChatSessionDriverOptions } from "./sessionDriver.ts"
@@ -111,6 +115,13 @@ export async function resolveTuiServerConnection(
           ),
           scope
         )
+      }
+
+      if (resolved.inProcess && !getSharedHostMemoryGuard()) {
+        yield* makeHostMemoryGuardScoped({
+          homeDir: options.homeDir,
+          bindGlobalPolicies: true
+        }).pipe(Scope.provide(scope))
       }
 
       const getRawSession =

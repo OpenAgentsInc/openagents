@@ -694,7 +694,11 @@ export function createAcpSubagentSession(options: AcpPromptTurnStreamOptions): S
           })
           const runFiber = Effect.gen(function* () {
             let proxySession: SubagentMcpProxySession | undefined
-            if (options.mcpManager) {
+            if (
+              options.mcpManager &&
+              (typeof options.mcpManager.hasProxyableHttpServers !== "function" ||
+                options.mcpManager.hasProxyableHttpServers(options.allowedMcpServerNames))
+            ) {
               proxySession = yield* Effect.promise(() =>
                 options.mcpManager!.mintSubagentMcpProxySession({
                   allowedServerNames: options.allowedMcpServerNames

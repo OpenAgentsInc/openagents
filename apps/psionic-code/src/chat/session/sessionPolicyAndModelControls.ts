@@ -458,6 +458,12 @@ export class ChatSessionControlsBase extends ChatSessionBase {
   interruptActiveTurn(reason: SessionInterruptReason = "user"): Effect.Effect<boolean> {
     return this.engineRunner.interrupt(this.getSessionId(), reason)
   }
+  steerActiveForegroundSubagents(prompt: string): number {
+    return this.subagents.steerActiveForeground(prompt)
+  }
+  runEffectInSessionScope<A, E>(eff: Effect.Effect<A, E>): Promise<A> {
+    return this.runEngineEffectPromise(eff)
+  }
   enqueueFollowUpPrompt(
     prompt: string,
     metadata?: Readonly<Record<string, unknown>>
@@ -512,6 +518,7 @@ export class ChatSessionControlsBase extends ChatSessionBase {
     void this.credentialVault.dispose()
     this.pluginRuntime.disposeSync()
     void this.hookRunner.dispose()
+    this.mcpManager?.disconnectAll()
     this.lspBridge.dispose()
     this.disposeSandboxWatchdog()
     this.disposeSettingsWatcher()

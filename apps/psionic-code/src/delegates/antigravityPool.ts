@@ -332,10 +332,7 @@ export class AcpWarmProcessPool {
     this.shouldRetainIdleWorkers = options.shouldRetainIdleWorkers
     this.selfRef = new WeakRef(this)
     activeAcpWarmPools.add(this.selfRef)
-    this.unregisterMemoryGuard = registerWarmPoolEvictionTarget({
-      evictIdle: () => this.evictIdle(),
-      getIdleCount: () => this.getIdleCount()
-    })
+    this.unregisterMemoryGuard = registerWarmPoolEvictionTarget(this)
   }
 
   private canKeepIdleWorker(): boolean {

@@ -45,6 +45,10 @@ import { walletCapabilities } from "#capabilities/wallet"
 import type { AgentPermissionMode, ToolApprovalRequest } from "../chat/permissions.ts"
 import type { ChatEndpoint, ChatTurnEvent } from "../chat/provider.ts"
 import type { ChatSessionOptions } from "../chat/session.ts"
+import {
+  getSharedHostMemoryGuard,
+  makeHostMemoryGuardScoped
+} from "../runtime/hostMemoryGuard.ts"
 import { acquireLocalPsionicParentBinding } from "../runtime/parentBinding.ts"
 import { getCuratedBundledSkills, type DiscoveredSkillEntry } from "../skills/discovery.ts"
 import type { WorkspaceTool } from "../tools/workspaceTools.ts"
@@ -109,6 +113,7 @@ export interface PsionicDaemonServerOptions {
   readonly externalCatalogRoots?: ReadonlyArray<ExternalCatalogRoot> | undefined
   readonly externalCatalogDbPath?: string | false | undefined
   readonly externalCatalogWatch?: boolean | undefined
+  readonly enableMemoryGuard?: boolean | undefined
 }
 
 export function resolveDefaultDaemonDir(homeDir: string = os.homedir()): string {
@@ -449,6 +454,14 @@ export class PsionicDaemonServer {
             }).pipe(Effect.andThen(Scope.close(scope, Exit.void)), Effect.ignore)
           )
         )
+        if (self.options.enableMemoryGuard !== false && !getSharedHostMemoryGuard()) {
+          yield* makeHostMemoryGuardScoped({
+            homeDir:
+              self.options.homeDir ??
+              (isCustomDaemonDir ? (self.options.daemonDir ?? daemonStateDir) : undefined),
+            bindGlobalPolicies: true
+          }).pipe(Scope.provide(scope))
+        }
         if (
           typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" &&
           __PSIONIC_FEATURE_CLOUD__ &&

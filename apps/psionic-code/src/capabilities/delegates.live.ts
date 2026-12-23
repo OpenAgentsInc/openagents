@@ -572,6 +572,12 @@ function makeSessionDelegationHost(
             : undefined) ??
           hostSessionTurnHistory.get(request.subagentId)
 
+        const effectiveMcpManager = request.mcpManager ?? options.getMcpManager?.()
+        const effectiveAllowedMcpServerNames =
+          request.allowedMcpServerNames ?? request.customProfile?.mcpServers
+        const effectiveAskUserQuestion =
+          request.onAskUserQuestion ?? options.getAskUserQuestionHandler?.()
+
         const buildDispatchInput = (
           target: SubagentHarnessTarget = route.selected,
           effectiveMaxSpendUsd: number | undefined = route.effectiveMaxSpendUsd
@@ -595,7 +601,12 @@ function makeSessionDelegationHost(
           priorTurns: rememberedPriorTurns,
           modifiedFiles: request.modifiedFiles,
           maxSpendUsd: effectiveMaxSpendUsd,
-          sidechainWriter: request.sidechainWriter
+          sidechainWriter: request.sidechainWriter,
+          ...(effectiveMcpManager ? { mcpManager: effectiveMcpManager } : {}),
+          ...(effectiveAllowedMcpServerNames
+            ? { allowedMcpServerNames: effectiveAllowedMcpServerNames }
+            : {}),
+          ...(effectiveAskUserQuestion ? { onAskUserQuestion: effectiveAskUserQuestion } : {})
         })
 
         const failedHarnesses = new Map<string, string>()

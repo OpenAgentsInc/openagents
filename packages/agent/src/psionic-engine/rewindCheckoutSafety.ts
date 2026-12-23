@@ -85,11 +85,14 @@ export function registerActiveCheckoutSession(entry: RegisteredCheckoutSession):
     return () => {}
   }
   pruneDeadRegistrations()
+  let keepAlive: RegisteredCheckoutSession | undefined = entry
   const weakRef = new WeakRef(entry)
   activeCheckoutSessions.set(id, weakRef)
   return () => {
+    const retained = keepAlive
+    keepAlive = undefined
     const cur = activeCheckoutSessions.get(id)
-    if (cur === weakRef || cur?.deref() === entry) {
+    if (cur === weakRef || (retained !== undefined && cur?.deref() === retained)) {
       activeCheckoutSessions.delete(id)
     }
   }

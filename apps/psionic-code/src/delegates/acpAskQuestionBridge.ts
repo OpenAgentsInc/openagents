@@ -419,22 +419,44 @@ export function preparePermissionAskQuestionPrompt(
 }
 
 export function toAskUserQuestionItems(
-  prompt: PreparedAcpAskQuestionPrompt
+  prompt: PreparedAcpAskQuestionPrompt,
+  options?: { readonly includeScalarFallbacks?: boolean | undefined }
 ): ReadonlyArray<AskUserQuestionItem> {
-  return prompt.fields
-    .filter((f) => f.options.length >= 2)
-    .map((f) => ({
-      header: f.header,
-      question: f.question,
-      options: f.options
-        .filter((o) => !o.isOther)
-        .map((o) => ({
-          label: o.displayLabel,
-          ...(o.description ? { description: o.description } : {})
-        })),
-      ...(f.multiSelect ? { multiSelect: true } : {})
-    }))
-    .filter((item) => item.options.length >= 2)
+  const out: Array<AskUserQuestionItem> = []
+  for (const f of prompt.fields) {
+    if (f.options.length >= 2) {
+      const nonOther = f.options.filter((o) => !o.isOther)
+      const visibleOptions = nonOther.length >= 2 ? nonOther : f.options
+      if (visibleOptions.length >= 2) {
+        out.push({
+          header: f.header,
+          question: f.question,
+          options: visibleOptions.map((o) => ({
+            label: o.displayLabel,
+            ...(o.description ? { description: o.description } : {})
+          })),
+          ...(f.multiSelect ? { multiSelect: true } : {})
+        })
+      }
+      continue
+    }
+    if (options?.includeScalarFallbacks === true) {
+      out.push({
+        header: f.header,
+        question: f.question,
+        options: f.required
+          ? [
+              { label: "Other", description: `Enter ${f.kind} value` },
+              { label: "Cancel", description: "Decline prompt" }
+            ]
+          : [
+              { label: "Skip", description: "Leave optional field unset" },
+              { label: "Other", description: `Enter ${f.kind} value` }
+            ]
+      })
+    }
+  }
+  return out
 }
 
 function matchSingleOption(
@@ -524,6 +546,21 @@ export function resolveElicitationAskQuestionResponse(
       const nonOtherSelected = detail.selectedLabels.filter((l) => !isOtherLabelOrValue(l))
       const otherExplicitlySelected =
         hasCustom || detail.selectedLabels.some((l) => isOtherLabelOrValue(l))
+
+      if (
+        targetField.kind === "text" ||
+        targetField.kind === "integer" ||
+        targetField.kind === "number"
+      ) {
+        if (hasCustom) {
+          fieldMap[targetField.key] = detail.customText
+        } else if (detail.value === "Skip" && !targetField.required) {
+          // Leave optional scalar field unset
+        } else if (detail.value !== "Cancel") {
+          fieldMap[targetField.key] = detail.value
+        }
+        continue
+      }
 
       if (targetField.multiSelect) {
         fieldMap[targetField.key] = {
@@ -933,10 +970,17 @@ export async function executePreparedAcpAskQuestion(params: {
   }
 
   const runPrompt = async (questionSignal: AbortSignal): Promise<ResolveAcpAskQuestionInput> => {
-    const items = toAskUserQuestionItems(params.prompt)
-    if (askHandler && items.length > 0) {
+    const choiceItems = toAskUserQuestionItems(params.prompt)
+    const allFieldsAreChoices =
+      params.prompt.fields.length > 0 && choiceItems.length === params.prompt.fields.length
+    const itemsForAskHandler = allFieldsAreChoices
+      ? choiceItems
+      : !approvalHandler
+        ? toAskUserQuestionItems(params.prompt, { includeScalarFallbacks: true })
+        : []
+    if (askHandler && itemsForAskHandler.length > 0 && itemsForAskHandler.length === params.prompt.fields.length) {
       const res = await askHandler({
-        questions: items,
+        questions: itemsForAskHandler,
         ...(questionSignal ? { signal: questionSignal } : {})
       } as Parameters<AskUserQuestionHandler>[0])
       if (res.status !== "submitted") {
@@ -960,6 +1004,9 @@ export async function executePreparedAcpAskQuestion(params: {
         fields: params.prompt.fields.map((f) => ({
           key: f.key,
           label: f.question,
+          kind: f.kind,
+          required: f.required,
+          allowsEmpty: f.allowsEmpty,
           options: f.options.map((o) => o.displayLabel),
           optionMetadata: f.options.map((o) => ({
             index: o.index,
@@ -968,6 +1015,8 @@ export async function executePreparedAcpAskQuestion(params: {
             isOther: o.isOther
           })),
           ...(f.companionOtherKey ? { companionOtherKey: f.companionOtherKey } : {}),
+          ...(f.minItems !== undefined ? { minItems: f.minItems } : {}),
+          ...(f.maxItems !== undefined ? { maxItems: f.maxItems } : {}),
           multiSelect: f.multiSelect
         }))
       }),
@@ -980,7 +1029,13 @@ export async function executePreparedAcpAskQuestion(params: {
       return { approved: false }
     }
     const rawDecisionRec = asObj(rawDecision)
-    const explicitAnswers = asObj(rawDecisionRec?.["answers"]) ?? undefined
+    const updatedInputRec = asObj(normalized.updatedInput)
+    const explicitAnswers =
+      asObj(updatedInputRec?.["answers"]) ??
+      updatedInputRec ??
+      asObj(rawDecisionRec?.["answers"]) ??
+      asObj(rawDecisionRec?.["updatedInput"]) ??
+      undefined
     return {
       approved: true,
       ...(explicitAnswers ? { answersByField: explicitAnswers } : {}),

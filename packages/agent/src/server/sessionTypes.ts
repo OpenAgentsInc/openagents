@@ -59,6 +59,7 @@ export interface ApprovalPromptInput {
   readonly rawArgs: string
   readonly reason?: string | undefined
   readonly kind?: "permission" | "question" | "plan" | undefined
+  readonly signal?: AbortSignal | undefined
 }
 
 export interface ApprovalSettlementResult {
@@ -116,6 +117,7 @@ export interface PsionicSessionInstance {
   readonly getHasForegroundTask?: () => boolean
   readonly getRunningBackgroundBashCount?: () => number
   readonly getRunningTaskCount?: () => number
+  readonly steerActiveSubagents?: (prompt: string) => number
   readonly getTranscriptPath?: () => string | undefined
   readonly getDriverKind?: () => string | undefined
   readonly getDriverMeta?: () => Readonly<Record<string, unknown>> | undefined

@@ -41,6 +41,8 @@ import type {
   DelegationPolicyStore
 } from "../chat/delegationPolicy.ts"
 import type { SessionTranscriptWriter } from "../chat/transcript.ts"
+import type { McpManager } from "../mcp/client.ts"
+import type { AskUserQuestionHandler } from "../tools/askUserQuestionTool.ts"
 import type { WorkspaceTool } from "../tools/workspaceTools.ts"
 
 export interface PriorConversationHandoffTurn {
@@ -102,6 +104,9 @@ export interface SessionDelegationDispatchRequest {
   readonly evidenceBriefing?: string | undefined
   readonly sidechainWriter?: SessionTranscriptWriter | undefined
   readonly onApprovalRequest?: StructuredToolApprovalHandler | undefined
+  readonly onAskUserQuestion?: AskUserQuestionHandler | undefined
+  readonly mcpManager?: McpManager | undefined
+  readonly allowedMcpServerNames?: ReadonlyArray<string> | undefined
   readonly createLocalChildSession: (input: {
     readonly endpoint: ChatEndpoint
     readonly effort: ReasoningEffortProfile
@@ -179,6 +184,8 @@ export interface CreateSessionDelegationHostOptions {
   readonly getDefaultSubagentEffort: () => ReasoningEffortProfile | undefined
   readonly getManagedCeiling?: (() => DelegationManagedCeiling | undefined) | undefined
   readonly getActiveApprovalHandler?: (() => StructuredToolApprovalHandler | undefined) | undefined
+  readonly getAskUserQuestionHandler?: (() => AskUserQuestionHandler | undefined) | undefined
+  readonly getMcpManager?: (() => McpManager | undefined) | undefined
   readonly createChildSession?: ((input: SubagentSessionFactoryInput) => SubagentSessionLike) | undefined
   readonly fetchImpl?: typeof fetch | undefined
   readonly getFetchImpl?: (() => typeof fetch | undefined) | undefined

@@ -930,6 +930,8 @@ export class ChatSessionBase {
       getDefaultSubagentEffort: () => this.subagentEffort,
       getManagedCeiling: () => this.enterprisePolicy?.delegation,
       getActiveApprovalHandler: () => this.activeTurnApprovalHandler,
+      getAskUserQuestionHandler: () => this.askUserQuestionHandler,
+      getMcpManager: () => this.mcpManager,
       getFetchImpl: () => this.activeTurnFetchImpl,
       createChildSession: createManagedChildSession
     })
@@ -991,6 +993,8 @@ export class ChatSessionBase {
       evaluateToolPermission: (toolName, opts) => this.evaluateToolPermission(toolName, opts),
       createChildSession: createManagedChildSession,
       delegationHost: this.delegationHost,
+      getMcpManager: () => this.mcpManager,
+      getAskUserQuestionHandler: () => this.askUserQuestionHandler,
       traceSellerHost: this.traceSellerHost,
       getSubagentServiceEffect: () => this.engineBridge.getSubagentServiceEffect(),
       forkBackgroundEffect: (label, effect) => {
@@ -1023,7 +1027,12 @@ export class ChatSessionBase {
       isActive: () => !this.taskRuntime.isDisposed(),
       isActiveForegroundTurn: () =>
         this.activeTurnFetchImpl !== undefined || this.taskRuntime.hasForegroundTask(),
-      evictIdleHelpers: () => (this.lspBridge.dispose(), 1)
+      evictIdleHelpers: () => {
+        const hadActive =
+          this.lspBridge.isInitialized() || this.lspBridge.getActiveServiceCount() > 0
+        this.lspBridge.dispose()
+        return hadActive ? 1 : 0
+      }
     })
   }
   protected computeConfiguredPermissionRules(

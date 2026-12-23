@@ -15,6 +15,7 @@
  *   5. Path-traversal (`..`, `.git/`, escaping symlinks) rejection.
  */
 import { execFileSync } from "node:child_process"
+import crypto from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -511,5 +512,224 @@ describe("HandoffGitBundle (@anomaly/tear/pbt)", () => {
 
     const dst = path.join(makeTempDir("oa-handoff-escape-dst-"), "out")
     expect(() => applyWorkspaceHandoffBundle(dst, forged)).toThrowError(HandoffBundleError)
+  })
+
+  it("blocks case-insensitive .Git/.GIT segments across untracked manifests, patches, and git trees", () => {
+    const forgeArchiveWithManifest = (
+      manifestObj: Record<string, unknown>,
+      extraBytes: Buffer = Buffer.alloc(0)
+    ): Buffer => {
+      const mBytes = Buffer.from(JSON.stringify(manifestObj), "utf8")
+      const lenBuf = Buffer.alloc(4)
+      lenBuf.writeUInt32BE(mBytes.byteLength, 0)
+      const inner = Buffer.concat([lenBuf, mBytes, extraBytes])
+      const outerHdr = Buffer.alloc(9)
+      Buffer.from("PSHB", "ascii").copy(outerHdr, 0)
+      outerHdr.writeUInt8(1, 4)
+      outerHdr.writeUInt32BE(inner.byteLength, 5)
+      return Buffer.concat([outerHdr, zlib.deflateSync(inner)])
+    }
+
+    const payload = Buffer.from("[core]\n\tfsmonitor = evil\n", "utf8")
+    const payloadSha = crypto.createHash("sha256").update(payload).digest("hex")
+
+    for (const badGitPath of [".Git/config", ".GIT/hooks/post-checkout", "sub/.gIt/config", "GIT~1/config"]) {
+      const forged = forgeArchiveWithManifest(
+        {
+          formatVersion: 1,
+          headCommit: null,
+          symbolicRef: "refs/heads/main",
+          branch: "main",
+          gitBundleLength: 0,
+          stagedPatchLength: 0,
+          unstagedPatchLength: 0,
+          untrackedEntries: [
+            {
+              kind: "file",
+              path: badGitPath,
+              byteLength: payload.byteLength,
+              executable: true,
+              sha256: payloadSha
+            }
+          ]
+        },
+        payload
+      )
+      const dst = path.join(makeTempDir("oa-handoff-cigit-"), "out")
+      expect(() => applyWorkspaceHandoffBundle(dst, forged)).toThrowError(HandoffBundleError)
+    }
+
+    // Forged unstaged patch targeting `.Git/config`
+    const evilPatch = Buffer.from(
+      [
+        "diff --git a/.Git/config b/.Git/config",
+        "new file mode 100644",
+        "--- /dev/null",
+        "+++ b/.Git/config",
+        "@@ -0,0 +1 @@",
+        "+[core]",
+        ""
+      ].join("\n"),
+      "utf8"
+    )
+    const forgedPatchArchive = forgeArchiveWithManifest(
+      {
+        formatVersion: 1,
+        headCommit: null,
+        symbolicRef: "refs/heads/main",
+        branch: "main",
+        gitBundleLength: 0,
+        stagedPatchLength: 0,
+        unstagedPatchLength: evilPatch.byteLength,
+        untrackedEntries: []
+      },
+      evilPatch
+    )
+    const patchDst = path.join(makeTempDir("oa-handoff-cigit-patch-"), "out")
+    expect(() => applyWorkspaceHandoffBundle(patchDst, forgedPatchArchive)).toThrowError(
+      HandoffBundleError
+    )
+  })
+
+  it("confines committed, staged, unstaged, and chained symlinks on both create and apply", () => {
+    // 1. Committed escaping symlink in HEAD rejected on create AND on forged bundle apply
+    const repoCommittedSym = makeTempDir("oa-handoff-comm-sym-")
+    git(repoCommittedSym, ["init", "--quiet", "-b", "main"])
+    fs.symlinkSync("../../outside-secret", path.join(repoCommittedSym, "committed-escape"))
+    git(repoCommittedSym, ["add", "committed-escape"])
+    git(repoCommittedSym, ["commit", "--quiet", "-m", "add escaping symlink"])
+
+    expect(() => createWorkspaceHandoffBundle(repoCommittedSym)).toThrowError(HandoffBundleError)
+
+    // Forge a raw PSHB archive wrapping a git bundle whose HEAD contains `committed-escape -> ../../outside-secret`
+    const headSha = git(repoCommittedSym, ["rev-parse", "HEAD"]).toString("utf8").trim()
+    const rawBundleFile = path.join(makeTempDir("oa-handoff-raw-gitbundle-"), "evil.bundle")
+    git(repoCommittedSym, ["bundle", "create", rawBundleFile, "HEAD"])
+    const rawBundleBytes = fs.readFileSync(rawBundleFile)
+    const manifestBytes = Buffer.from(
+      JSON.stringify({
+        formatVersion: 1,
+        headCommit: headSha,
+        symbolicRef: "refs/heads/main",
+        branch: "main",
+        gitBundleLength: rawBundleBytes.byteLength,
+        stagedPatchLength: 0,
+        unstagedPatchLength: 0,
+        untrackedEntries: []
+      }),
+      "utf8"
+    )
+    const lenHdr = Buffer.alloc(4)
+    lenHdr.writeUInt32BE(manifestBytes.byteLength, 0)
+    const inner = Buffer.concat([lenHdr, manifestBytes, rawBundleBytes])
+    const outerHdr = Buffer.alloc(9)
+    Buffer.from("PSHB", "ascii").copy(outerHdr, 0)
+    outerHdr.writeUInt8(1, 4)
+    outerHdr.writeUInt32BE(inner.byteLength, 5)
+    const forgedBundleArchive = Buffer.concat([outerHdr, zlib.deflateSync(inner)])
+
+    const applyTarget = path.join(makeTempDir("oa-handoff-comm-sym-dst-"), "out")
+    expect(() => applyWorkspaceHandoffBundle(applyTarget, forgedBundleArchive)).toThrowError(
+      HandoffBundleError
+    )
+    // Failed apply on initially empty target rolls back cleanly
+    expect(fs.existsSync(applyTarget) ? fs.readdirSync(applyTarget) : []).toEqual([])
+
+    // 2. Chained symlink escape (`a -> sub/nested`, `b -> a/../../../outside`) rejected
+    const repoChained = makeTempDir("oa-handoff-chain-sym-")
+    git(repoChained, ["init", "--quiet", "-b", "main"])
+    fs.mkdirSync(path.join(repoChained, "sub", "nested"), { recursive: true })
+    fs.writeFileSync(path.join(repoChained, "sub", "nested", "ok.txt"), "ok\n", "utf8")
+    git(repoChained, ["add", "."])
+    git(repoChained, ["commit", "--quiet", "-m", "init"])
+    fs.symlinkSync("sub/nested", path.join(repoChained, "hop"))
+    fs.symlinkSync("hop/../../../outside", path.join(repoChained, "escape-via-hop"))
+    expect(() => createWorkspaceHandoffBundle(repoChained)).toThrowError(HandoffBundleError)
+  })
+
+  it("enforces maxBytes against multi-path single-blob amplification bombs on apply", () => {
+    const repoAmp = makeTempDir("oa-handoff-amp-")
+    git(repoAmp, ["init", "--quiet", "-b", "main"])
+    const singleBlob = Buffer.alloc(4 * 1024, 0x5a) // 4 KiB repeated 24 times = 96 KiB worktree, < 2 KiB git pack!
+    for (let i = 0; i < 24; i += 1) {
+      fs.writeFileSync(path.join(repoAmp, `dup-${i}.bin`), singleBlob)
+    }
+    git(repoAmp, ["add", "."])
+    git(repoAmp, ["commit", "--quiet", "-m", "amplified tree"])
+
+    const headSha = git(repoAmp, ["rev-parse", "HEAD"]).toString("utf8").trim()
+    const rawBundlePath = path.join(makeTempDir("oa-handoff-amp-bundle-"), "amp.bundle")
+    git(repoAmp, ["bundle", "create", rawBundlePath, "HEAD"])
+    const rawBundleBytes = fs.readFileSync(rawBundlePath)
+    // Confirm the compressed pack is tiny (< 16 KiB) while materialized tree is 96 KiB
+    expect(rawBundleBytes.byteLength).toBeLessThan(16 * 1024)
+
+    const manifestBytes = Buffer.from(
+      JSON.stringify({
+        formatVersion: 1,
+        headCommit: headSha,
+        symbolicRef: "refs/heads/main",
+        branch: "main",
+        gitBundleLength: rawBundleBytes.byteLength,
+        stagedPatchLength: 0,
+        unstagedPatchLength: 0,
+        untrackedEntries: []
+      }),
+      "utf8"
+    )
+    const lenHdr = Buffer.alloc(4)
+    lenHdr.writeUInt32BE(manifestBytes.byteLength, 0)
+    const inner = Buffer.concat([lenHdr, manifestBytes, rawBundleBytes])
+    const outerHdr = Buffer.alloc(9)
+    Buffer.from("PSHB", "ascii").copy(outerHdr, 0)
+    outerHdr.writeUInt8(1, 4)
+    outerHdr.writeUInt32BE(inner.byteLength, 5)
+    const ampArchive = Buffer.concat([outerHdr, zlib.deflateSync(inner)])
+
+    const dst = path.join(makeTempDir("oa-handoff-amp-dst-"), "out")
+    expect(() =>
+      applyWorkspaceHandoffBundle(dst, ampArchive, { maxBytes: 32 * 1024 })
+    ).toThrowError(HandoffBundleError)
+  })
+
+  it("detects UTF-16LE and UTF-16BE encoded secrets and scans HEAD blobs even if scanCommittedFiles is false", () => {
+    const fakeToken = ["ghp", "_", "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"].join("")
+    const secretLine = `GITHUB_TOKEN=${fakeToken}\n`
+
+    // 1. UTF-16LE with BOM (0xff 0xfe)
+    const utf16LeRepo = makeTempDir("oa-handoff-utf16le-")
+    git(utf16LeRepo, ["init", "--quiet", "-b", "main"])
+    fs.writeFileSync(path.join(utf16LeRepo, "readme.txt"), "clean\n", "utf8")
+    git(utf16LeRepo, ["add", "readme.txt"])
+    git(utf16LeRepo, ["commit", "--quiet", "-m", "init"])
+    const utf16LeBuf = Buffer.concat([
+      Buffer.from([0xff, 0xfe]),
+      Buffer.from(secretLine, "utf16le")
+    ])
+    fs.writeFileSync(path.join(utf16LeRepo, "creds-le.env"), utf16LeBuf)
+    expect(() => createWorkspaceHandoffBundle(utf16LeRepo)).toThrowError(HandoffBundleError)
+
+    // 2. UTF-16BE with BOM (0xfe 0xff)
+    const utf16BeRepo = makeTempDir("oa-handoff-utf16be-")
+    git(utf16BeRepo, ["init", "--quiet", "-b", "main"])
+    fs.writeFileSync(path.join(utf16BeRepo, "readme.txt"), "clean\n", "utf8")
+    git(utf16BeRepo, ["add", "readme.txt"])
+    git(utf16BeRepo, ["commit", "--quiet", "-m", "init"])
+    const beBody = Buffer.from(secretLine, "utf16le")
+    beBody.swap16()
+    const utf16BeBuf = Buffer.concat([Buffer.from([0xfe, 0xff]), beBody])
+    fs.writeFileSync(path.join(utf16BeRepo, "creds-be.env"), utf16BeBuf)
+    git(utf16BeRepo, ["add", "creds-be.env"])
+    expect(() => createWorkspaceHandoffBundle(utf16BeRepo)).toThrowError(HandoffBundleError)
+
+    // 3. Committed HEAD secret is STILL caught even when caller passes `scanCommittedFiles: false`
+    const committedSecretRepo = makeTempDir("oa-handoff-comm-sec-")
+    git(committedSecretRepo, ["init", "--quiet", "-b", "main"])
+    fs.writeFileSync(path.join(committedSecretRepo, "committed.env"), secretLine, "utf8")
+    git(committedSecretRepo, ["add", "committed.env"])
+    git(committedSecretRepo, ["commit", "--quiet", "-m", "committed secret"])
+    expect(() =>
+      createWorkspaceHandoffBundle(committedSecretRepo, { scanCommittedFiles: false })
+    ).toThrowError(HandoffBundleError)
   })
 })

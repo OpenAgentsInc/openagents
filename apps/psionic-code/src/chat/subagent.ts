@@ -57,9 +57,11 @@ import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
 import type { SessionDelegationHost } from "../capabilities/delegates.types.ts"
 import { makeAgentId, type AgentId } from "../contracts/ids.ts"
 import { assembleToolPool } from "../contracts/tool.ts"
+import { McpManager, type SubagentMcpProxySession } from "../mcp/client.ts"
 import type { TaskRuntime } from "../runtime/taskRuntime.ts"
 import { discoverAllSkills, type DiscoveredSkillEntry } from "../skills/discovery.ts"
 import { partitionToolSurface, type ToolSurfaceMode } from "../systemone/toolSurface.ts"
+import type { AskUserQuestionHandler } from "../tools/askUserQuestionTool.ts"
 import {
   toWireToolDefinitions,
   type WorkspaceTool,
@@ -133,6 +135,8 @@ export interface SubagentToolDeps {
   readonly registry?: SubagentRegistry | undefined
   readonly taskRuntime?: TaskRuntime | undefined
   readonly delegationHost?: SessionDelegationHost | undefined
+  readonly getMcpManager?: (() => McpManager | undefined) | undefined
+  readonly getAskUserQuestionHandler?: (() => AskUserQuestionHandler | undefined) | undefined
   readonly getSubagentServiceEffect?: (() => Effect.Effect<SubagentServiceShape>) | undefined
   readonly forkBackgroundEffect?:
     | (<A, E>(label: string, effect: Effect.Effect<A, E>) => void)
@@ -399,6 +403,22 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
       const inheritedSkills =
         deps.getSkills?.() ?? discoverAllSkills(effectiveCwd, { homeDir: deps.getHomeDir?.() })
       const sessionsDir = resolveSessionsDir(deps.getHomeDir?.())
+      const parentMcpManager = deps.getMcpManager?.()
+      const parentAskHandler = deps.getAskUserQuestionHandler?.()
+      let localChildProxySession: SubagentMcpProxySession | undefined
+      let localChildMcpManager: McpManager | undefined
+      if (
+        parentMcpManager &&
+        parentMcpManager.hasProxyableHttpServers(customProfile?.mcpServers)
+      ) {
+        localChildProxySession = yield* Effect.promise(() =>
+          parentMcpManager.mintSubagentMcpProxySession({
+            sessionId: deps.getSessionId?.(),
+            subagentId,
+            allowedServerNames: customProfile?.mcpServers
+          })
+        )
+      }
 
       const buildChildSessionForEndpoint = (
         targetEndpoint: ChatEndpoint,
@@ -504,6 +524,23 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
           maxToolRounds: maxTurns,
           depth: deps.getDepth() + 1
         })
+        if (localChildProxySession && localChildProxySession.childEphemeralServers.length > 0) {
+          localChildMcpManager = new McpManager({
+            cwd: effectiveCwd,
+            homeDir: deps.getHomeDir?.(),
+            env: localChildProxySession.sanitizeChildEnv(process.env),
+            ephemeralServers: localChildProxySession.childEphemeralServers,
+            strictMcpConfig: true
+          })
+          ;(session as { attachMcpManager?: (m: McpManager) => void }).attachMcpManager?.(
+            localChildMcpManager
+          )
+        }
+        if (parentAskHandler) {
+          ;(
+            session as { setAskUserQuestionHandler?: (h: AskUserQuestionHandler) => void }
+          ).setAskUserQuestionHandler?.(parentAskHandler)
+        }
         return { session, forkMode: fm, childPrompt: cp, sidechain: sc, systemPrompt: sp }
       }
 
@@ -557,6 +594,9 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
           forkTurns: args.fork_turns,
           evidenceBriefing: deps.getEvidenceBriefing?.(),
           onApprovalRequest: hooks.onApprovalRequest,
+          onAskUserQuestion: parentAskHandler,
+          mcpManager: parentMcpManager,
+          allowedMcpServerNames: customProfile?.mcpServers,
           createLocalChildSession: ({ endpoint, effort }) => {
             const built = buildChildSessionForEndpoint(endpoint, effort)
             forkMode = built.forkMode
@@ -582,6 +622,8 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
           if (worktreeHandle) {
             finalizeIsolatedWorktree(worktreeHandle)
           }
+          localChildMcpManager?.disconnectAll()
+          localChildProxySession?.revoke()
           return { ok: false, preview: "delegation unavailable", content: dispatched.error }
         }
         childSession = dispatched.session
@@ -706,6 +748,8 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
           }
 
       const drainChildSessionResourcesEffect = (): Effect.Effect<void> => {
+        localChildMcpManager?.disconnectAll()
+        localChildProxySession?.revoke()
         const childTaskRt = (
           childSession as {
             readonly getTaskRuntime?: () => { readonly disposeEffect?: () => Effect.Effect<void> }
@@ -885,6 +929,8 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
         if (releaseHarness) {
           yield* releaseHarness().pipe(Effect.catchCause(() => Effect.void))
         }
+        localChildMcpManager?.disconnectAll()
+        localChildProxySession?.revoke()
         sidechain?.writer.flushSync()
         if (deps.onSubagentStop) {
           yield* deps

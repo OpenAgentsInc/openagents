@@ -63,12 +63,15 @@ import {
   type LoadedSession,
   type SessionTranscriptWriter
 } from "../chat/transcript.ts"
+import { McpManager } from "../mcp/client.ts"
 import type { TaskState } from "../runtime/taskRuntime.ts"
 import { resolveWorkspaceTrustGate } from "../runtime/trust.ts"
 import {
   ASK_USER_QUESTION_TOOL_NAME,
   createAskUserQuestionTool,
-  type AskUserQuestionAnswer
+  type AskUserQuestionAnswer,
+  type AskUserQuestionRequest,
+  type AskUserQuestionResponse
 } from "../tools/askUserQuestionTool.ts"
 import { createDefaultWorkspaceTools, type WorkspaceTool } from "../tools/workspaceTools.ts"
 import type { CreateManagedSessionInput } from "./types.ts"
@@ -184,6 +187,10 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
 
         let session: ChatSession
         let transcript: SessionTranscriptWriter | undefined
+        let ownedMcpManager: McpManager | undefined
+        let bridgedAskEffect:
+          | ((qReq: AskUserQuestionRequest) => Effect.Effect<AskUserQuestionResponse>)
+          | undefined
         if (options.sessionFactory) {
           session = yield* Effect.tryPromise({
             try: () =>
@@ -314,77 +321,92 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
             ? [...options.defaultTools]
             : [...createDefaultWorkspaceTools()]
 
+          const askUserQuestionEffect = (
+            qReq: AskUserQuestionRequest
+          ): Effect.Effect<AskUserQuestionResponse> =>
+            Effect.gen(function* () {
+              const turnCtx = activeTurnCtx
+              if (!turnCtx || turnCtx.signal.aborted || qReq.signal?.aborted) {
+                return {
+                  status: "cancelled" as const,
+                  answers: {},
+                  details: []
+                }
+              }
+              const headers = qReq.questions.map((q) => q.header).join(", ")
+              const summary = `${qReq.questions.length} question${qReq.questions.length === 1 ? "" : "s"}${headers ? ` (${headers})` : ""}`
+              const settled = yield* turnCtx.requestApproval({
+                toolName: ASK_USER_QUESTION_TOOL_NAME,
+                summary,
+                rawArgs: JSON.stringify({ questions: qReq.questions }),
+                kind: "question",
+                signal: qReq.signal
+              })
+              if (settled.decision === "deny") {
+                return {
+                  status: "cancelled" as const,
+                  answers: {},
+                  details: [],
+                  ...(settled.feedback ? { note: settled.feedback } : {})
+                }
+              }
+              const rawAnswers = settled.answers ?? {}
+              const answerMap: Record<string, string> = {}
+              const details: Array<AskUserQuestionAnswer> = []
+              const inlineFeedback =
+                typeof settled.feedback === "string" && settled.feedback.trim().length > 0
+                  ? settled.feedback.trim()
+                  : undefined
+              for (const [idx, q] of qReq.questions.entries()) {
+                const rawVal =
+                  rawAnswers[q.question] ??
+                  rawAnswers[q.header] ??
+                  rawAnswers[`q${idx}`] ??
+                  (qReq.questions.length === 1
+                    ? (rawAnswers["option"] ?? rawAnswers["reply"] ?? inlineFeedback)
+                    : undefined)
+                const strVal = Array.isArray(rawVal)
+                  ? rawVal.map(String).join(", ")
+                  : typeof rawVal === "string"
+                    ? rawVal
+                    : q.options[0]?.label ?? ""
+                const customOtherRaw =
+                  rawAnswers[`${q.header}_other`] ??
+                  rawAnswers[`q${idx + 1}_other`] ??
+                  rawAnswers["other"]
+                const customText =
+                  typeof customOtherRaw === "string" && customOtherRaw.length > 0
+                    ? customOtherRaw
+                    : undefined
+                answerMap[q.question] = strVal
+                const chosenParts = strVal
+                  .split(",")
+                  .map((s) => s.trim())
+                  .filter(Boolean)
+                details.push({
+                  question: q.question,
+                  header: q.header,
+                  selectedLabels: chosenParts,
+                  value: strVal,
+                  ...(customText !== undefined ? { customText } : {})
+                })
+              }
+              return {
+                status: "submitted" as const,
+                answers: answerMap,
+                details,
+                ...(settled.feedback ? { note: settled.feedback } : {})
+              }
+            })
+          bridgedAskEffect = askUserQuestionEffect
+
           if (
             !options.defaultSessionOptions?.onAskUserQuestion &&
             !tools.some((t) => t.name === ASK_USER_QUESTION_TOOL_NAME)
           ) {
             tools.push(
               createAskUserQuestionTool({
-                onAskUserQuestionEffect: (qReq) =>
-                  Effect.gen(function* () {
-                    const turnCtx = activeTurnCtx
-                    if (!turnCtx || turnCtx.signal.aborted) {
-                      return {
-                        status: "cancelled" as const,
-                        answers: {},
-                        details: []
-                      }
-                    }
-                    const headers = qReq.questions.map((q) => q.header).join(", ")
-                    const summary = `${qReq.questions.length} question${qReq.questions.length === 1 ? "" : "s"}${headers ? ` (${headers})` : ""}`
-                    const settled = yield* turnCtx.requestApproval({
-                      toolName: ASK_USER_QUESTION_TOOL_NAME,
-                      summary,
-                      rawArgs: JSON.stringify({ questions: qReq.questions }),
-                      kind: "question"
-                    })
-                    if (settled.decision === "deny") {
-                      return {
-                        status: "cancelled" as const,
-                        answers: {},
-                        details: [],
-                        ...(settled.feedback ? { note: settled.feedback } : {})
-                      }
-                    }
-                    const rawAnswers = settled.answers ?? {}
-                    const answerMap: Record<string, string> = {}
-                    const details: Array<AskUserQuestionAnswer> = []
-                    const inlineFeedback =
-                      typeof settled.feedback === "string" && settled.feedback.trim().length > 0
-                        ? settled.feedback.trim()
-                        : undefined
-                    for (const [idx, q] of qReq.questions.entries()) {
-                      const rawVal =
-                        rawAnswers[q.question] ??
-                        rawAnswers[q.header] ??
-                        rawAnswers[`q${idx}`] ??
-                        (qReq.questions.length === 1
-                          ? (rawAnswers["option"] ?? rawAnswers["reply"] ?? inlineFeedback)
-                          : undefined)
-                      const strVal = Array.isArray(rawVal)
-                        ? rawVal.map(String).join(", ")
-                        : typeof rawVal === "string"
-                          ? rawVal
-                          : q.options[0]?.label ?? ""
-                      answerMap[q.question] = strVal
-                      const chosenParts = strVal
-                        .split(",")
-                        .map((s) => s.trim())
-                        .filter(Boolean)
-                      details.push({
-                        question: q.question,
-                        header: q.header,
-                        selectedLabels: chosenParts,
-                        value: strVal
-                      })
-                    }
-                    return {
-                      status: "submitted" as const,
-                      answers: answerMap,
-                      details,
-                      ...(settled.feedback ? { note: settled.feedback } : {})
-                    }
-                  })
+                onAskUserQuestionEffect: askUserQuestionEffect
               })
             )
           }
@@ -456,11 +478,29 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
             })
           }
 
+          if (!options.defaultSessionOptions?.mcpManager && options.defaultSessionOptions?.bare !== true) {
+            const mcpHomeDir =
+              effectiveHomeDir ??
+              (effectiveSessionsDir ? path.dirname(path.resolve(effectiveSessionsDir)) : undefined)
+            const candidateMcp = new McpManager({
+              cwd,
+              homeDir: mcpHomeDir,
+              trustedWorkspace: trustGate.trusted,
+              sessionId: ctx.sessionID
+            })
+            if (candidateMcp.listServers().length > 0) {
+              ownedMcpManager = candidateMcp
+            } else {
+              candidateMcp.disconnectAll()
+            }
+          }
+
           const mergedOpts: ChatSessionOptions = {
             reasoningEffort: effort,
             homeDir: effectiveHomeDir,
             decisionSettings: options.decisionSettings,
             trustedWorkspace: trustGate.trusted,
+            ...(ownedMcpManager ? { mcpManager: ownedMcpManager } : {}),
             ...options.defaultSessionOptions,
             headless: ctx.request.headless ?? options.defaultSessionOptions?.headless ?? true,
             ...(requestedPerm !== undefined ? { permissionMode: requestedPerm } : {}),
@@ -540,6 +580,13 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
             transcript,
             mergedOpts
           )
+
+          if (!options.defaultSessionOptions?.onAskUserQuestion && bridgedAskEffect) {
+            const askEff = bridgedAskEffect
+            session.setAskUserQuestionHandler((qReq) =>
+              session.runEffectInSessionScope(askEff(qReq))
+            )
+          }
 
           if (loadedSession) {
             session.restoreLoadedSession(loadedSession, transcript, {
@@ -688,6 +735,7 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
           getHasForegroundTask: () => session.getTaskRuntime().hasForegroundTask(),
           getRunningBackgroundBashCount: () =>
             session.getTaskRuntime().getRunningBackgroundBashCount(),
+          steerActiveSubagents: (prompt) => session.steerActiveForegroundSubagents(prompt),
           getTranscriptPath: () => transcript?.filePath,
           getDriverKind: () => ctx.driverKind ?? "psionic",
           promoteForegroundTasks: () =>
@@ -865,7 +913,9 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
                 }
                 const lowerName = req.toolName.trim().toLowerCase()
                 const approvalKind =
-                  lowerName === ASK_USER_QUESTION_TOOL_NAME || lowerName === "question"
+                  lowerName === ASK_USER_QUESTION_TOOL_NAME ||
+                  lowerName === "question" ||
+                  lowerName === "antigravity_question"
                     ? ("question" as const)
                     : lowerName === "exit_plan_mode"
                       ? ("plan" as const)
@@ -876,7 +926,8 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
                     summary: req.summary,
                     rawArgs: req.rawArgs,
                     reason: req.reason,
-                    kind: approvalKind
+                    kind: approvalKind,
+                    signal: req.signal
                   })
                   .pipe(
                     Effect.map((settled) => ({
@@ -983,6 +1034,9 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
               Effect.ignore,
               Effect.andThen(
                 Effect.sync(() => {
+                  options.mcpUpstreamProxy?.revokeSessionTokens(ctx.sessionID)
+                  options.mcpUpstreamProxy?.unregisterSessionResolver(ctx.sessionID)
+                  ownedMcpManager?.disconnectAll()
                   flushTranscriptSync()
                   try {
                     session.disposeLsp()

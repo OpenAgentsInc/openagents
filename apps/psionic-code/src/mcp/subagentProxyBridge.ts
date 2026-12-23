@@ -112,6 +112,8 @@ export class McpManagerSubagentProxyCoordinator {
   private readonly deps: McpManagerSubagentProxyDeps
   private boundRegistry: UpstreamMcpProxyRegistry | undefined
   private getBoundBaseUrl: (() => string | undefined) | undefined
+  private unregisterDaemonResolver: (() => void) | undefined
+  private readonly extraSessionUnregisters = new Set<() => void>()
   private standaloneProxy: StartedStandaloneMcpUpstreamProxy | undefined
   private standaloneInitPromise: Promise<StartedStandaloneMcpUpstreamProxy> | undefined
 
@@ -161,39 +163,96 @@ export class McpManagerSubagentProxyCoordinator {
     }
   }
 
+  hasProxyableHttpServers(allowedServerNames?: ReadonlyArray<string>): boolean {
+    const explicitFilter =
+      allowedServerNames !== undefined
+        ? new Set(allowedServerNames.map((n) => normalizeServerKey(n)))
+        : undefined
+    for (const [key, st] of this.deps.getStates().entries()) {
+      if (st.spec.disabled) continue
+      if ((st.spec.transport !== "http" && st.spec.unsupported !== "sse") || !st.spec.url) {
+        continue
+      }
+      if (explicitFilter && !explicitFilter.has(key)) {
+        continue
+      }
+      return true
+    }
+    return false
+  }
+
   bindDaemonProxy(
     registry: UpstreamMcpProxyRegistry,
     getDaemonBaseUrl: () => string | undefined
   ): void {
-    registry.setDynamicResolver(this.resolveUpstreamTarget)
+    this.unregisterDaemonResolver?.()
+    this.unregisterDaemonResolver = registry.registerSessionResolver(
+      this.deps.getSessionId(),
+      this.resolveUpstreamTarget
+    )
     registry.setFetchImpl(this.deps.getFetchImpl())
     this.boundRegistry = registry
     this.getBoundBaseUrl = getDaemonBaseUrl
   }
 
   private async ensureActiveProxy(
+    effectiveSessionId: string,
     overrideRegistry?: UpstreamMcpProxyRegistry,
     overrideBaseUrl?: string
-  ): Promise<{ readonly registry: UpstreamMcpProxyRegistry; readonly baseUrl: string }> {
+  ): Promise<{
+    readonly registry: UpstreamMcpProxyRegistry
+    readonly baseUrl: string
+    readonly unregisterAlias?: (() => void) | undefined
+  }> {
     if (overrideRegistry && overrideBaseUrl) {
-      overrideRegistry.setDynamicResolver(this.resolveUpstreamTarget)
+      const unreg = overrideRegistry.registerSessionResolver(
+        effectiveSessionId,
+        this.resolveUpstreamTarget
+      )
+      this.extraSessionUnregisters.add(unreg)
       overrideRegistry.setFetchImpl(this.deps.getFetchImpl())
       return {
         registry: overrideRegistry,
-        baseUrl: overrideBaseUrl.replace(/\/+$/, "")
+        baseUrl: overrideBaseUrl.replace(/\/+$/, ""),
+        unregisterAlias: () => {
+          this.extraSessionUnregisters.delete(unreg)
+          unreg()
+        }
       }
     }
     const boundUrl = this.getBoundBaseUrl?.()?.trim()
     if (this.boundRegistry && boundUrl) {
+      let unregisterAlias: (() => void) | undefined
+      if (effectiveSessionId !== this.deps.getSessionId()) {
+        const unreg = this.boundRegistry.registerSessionResolver(
+          effectiveSessionId,
+          this.resolveUpstreamTarget
+        )
+        this.extraSessionUnregisters.add(unreg)
+        unregisterAlias = () => {
+          this.extraSessionUnregisters.delete(unreg)
+          unreg()
+        }
+      }
       return {
         registry: this.boundRegistry,
-        baseUrl: boundUrl.replace(/\/+$/, "")
+        baseUrl: boundUrl.replace(/\/+$/, ""),
+        unregisterAlias
       }
     }
     if (this.standaloneProxy) {
+      const unreg = this.standaloneProxy.registry.registerSessionResolver(
+        effectiveSessionId,
+        this.resolveUpstreamTarget
+      )
+      this.extraSessionUnregisters.add(unreg)
       return {
         registry: this.standaloneProxy.registry,
-        baseUrl: this.standaloneProxy.baseUrl
+        baseUrl: this.standaloneProxy.baseUrl,
+        unregisterAlias: () => {
+          this.extraSessionUnregisters.delete(unreg)
+          unreg()
+        }
       }
     }
     if (!this.standaloneInitPromise) {
@@ -211,9 +270,18 @@ export class McpManagerSubagentProxyCoordinator {
         })
     }
     const started = await this.standaloneInitPromise
+    const unreg = started.registry.registerSessionResolver(
+      effectiveSessionId,
+      this.resolveUpstreamTarget
+    )
+    this.extraSessionUnregisters.add(unreg)
     return {
       registry: started.registry,
-      baseUrl: started.baseUrl
+      baseUrl: started.baseUrl,
+      unregisterAlias: () => {
+        this.extraSessionUnregisters.delete(unreg)
+        unreg()
+      }
     }
   }
 
@@ -247,13 +315,15 @@ export class McpManagerSubagentProxyCoordinator {
       }
     }
 
-    const { registry, baseUrl } = await this.ensureActiveProxy(
+    const effectiveSessionId = options.sessionId?.trim() || this.deps.getSessionId()
+    const { registry, baseUrl, unregisterAlias } = await this.ensureActiveProxy(
+      effectiveSessionId,
       options.registry,
       options.daemonBaseUrl
     )
     const allowedServerKeys = eligibleStates.map(([k]) => normalizeUpstreamMcpServerKey(k))
     const issued = registry.issueToken({
-      sessionId: options.sessionId ?? this.deps.getSessionId(),
+      sessionId: effectiveSessionId,
       subagentId: options.subagentId,
       allowedServerKeys,
       ttlMs: options.ttlMs,
@@ -312,11 +382,18 @@ export class McpManagerSubagentProxyCoordinator {
       },
       revoke: () => {
         issued.revoke()
+        unregisterAlias?.()
       }
     }
   }
 
   async close(): Promise<void> {
+    this.unregisterDaemonResolver?.()
+    this.unregisterDaemonResolver = undefined
+    for (const unreg of [...this.extraSessionUnregisters]) {
+      unreg()
+    }
+    this.extraSessionUnregisters.clear()
     const standalone = this.standaloneProxy
     this.standaloneProxy = undefined
     if (standalone) {

@@ -556,6 +556,7 @@ export interface TuiSessionController {
   setAskUserQuestionHandler?(
     handler: ((req: AskUserQuestionRequest) => Promise<AskUserQuestionResponse>) | undefined
   ): void
+  steerActiveForegroundSubagents?(prompt: string): number | Promise<number>
   appendBashEscapeContext?(entry: {
     readonly command: string
     readonly stdout: string

@@ -608,6 +608,9 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
               if (!pendingSlot.settled) {
                 pendingSlot.settled = true
                 entry.pendingApprovals.delete(approvalID)
+                if (entry.status === "waiting_approval" && entry.pendingApprovals.size === 0) {
+                  entry.status = "running"
+                }
                 const abortSettlement: ApprovalSettlementResult = {
                   approvalID,
                   decision: "deny",
@@ -618,15 +621,17 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
                 Deferred.doneUnsafe(deferred, Exit.succeed(abortSettlement))
               }
             }
-            if (slot.abortController.signal.aborted) {
+            if (slot.abortController.signal.aborted || approvalReq.signal?.aborted) {
               onSignalAbort()
             } else {
               slot.abortController.signal.addEventListener("abort", onSignalAbort, { once: true })
+              approvalReq.signal?.addEventListener("abort", onSignalAbort, { once: true })
             }
             const settled = yield* Deferred.await(deferred).pipe(
               Effect.ensuring(
                 Effect.sync(() => {
                   slot.abortController.signal.removeEventListener("abort", onSignalAbort)
+                  approvalReq.signal?.removeEventListener("abort", onSignalAbort)
                 })
               )
             )
@@ -851,7 +856,10 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
             request.delivery === "steer" &&
             (entry.status === "running" || entry.status === "waiting_approval")
           ) {
-            yield* runtime.runner.enqueuePrompt(sessionID, request.prompt, request.metadata)
+            const steeredSubagents = runtime.instance.steerActiveSubagents?.(request.prompt) ?? 0
+            if (steeredSubagents === 0) {
+              yield* runtime.runner.enqueuePrompt(sessionID, request.prompt, request.metadata)
+            }
             const startSeq = Math.max(0, entry.nextSeq - 1)
             if (enforceDedup && clientMessageId !== undefined) {
               const steerNowMs = yield* Clock.currentTimeMillis

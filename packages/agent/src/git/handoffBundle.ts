@@ -31,6 +31,8 @@ const HERMETIC_GIT_CONFIG_ARGS: ReadonlyArray<string> = [
   "-c",
   "core.autocrlf=false",
   "-c",
+  "core.symlinks=true",
+  "-c",
   "core.quotepath=false",
   "-c",
   "diff.noprefix=false",
@@ -180,6 +182,53 @@ function runGitBuffer(
   }
 }
 
+function readGitBlobsBatch(
+  cwd: string,
+  shas: ReadonlyArray<string>,
+  timeoutMs?: number
+): ReadonlyMap<string, Buffer> {
+  const unique = [...new Set(shas.filter((s) => s.length > 0))]
+  const out = new Map<string, Buffer>()
+  if (unique.length === 0) return out
+  const inputBuf = Buffer.from(`${unique.join("\n")}\n`, "utf8")
+  let stdout: Buffer
+  try {
+    const raw = execFileSync("git", [...HERMETIC_GIT_CONFIG_ARGS, "cat-file", "--batch"], {
+      cwd,
+      input: inputBuf,
+      stdio: ["pipe", "pipe", "pipe"],
+      maxBuffer: 128 * 1024 * 1024,
+      timeout: timeoutMs ?? 30_000
+    })
+    stdout = Buffer.isBuffer(raw) ? raw : Buffer.from(raw)
+  } catch {
+    return out
+  }
+  let offset = 0
+  while (offset < stdout.byteLength) {
+    const nlIdx = stdout.indexOf(0x0a, offset)
+    if (nlIdx < 0) break
+    const header = stdout.subarray(offset, nlIdx).toString("utf8")
+    offset = nlIdx + 1
+    const parts = header.trim().split(" ")
+    const sha = parts[0] ?? ""
+    const kind = parts[1] ?? ""
+    const size = Number.parseInt(parts[2] ?? "0", 10)
+    if (!sha || kind === "missing" || !Number.isFinite(size) || size < 0) {
+      continue
+    }
+    if (offset + size > stdout.byteLength) break
+    if (kind === "blob") {
+      out.set(sha, stdout.subarray(offset, offset + size))
+    }
+    offset += size
+    if (offset < stdout.byteLength && stdout[offset] === 0x0a) {
+      offset += 1
+    }
+  }
+  return out
+}
+
 function splitNullDelimitedPaths(buf: Buffer): Array<string> {
   const out: Array<string> = []
   let start = 0
@@ -204,7 +253,12 @@ function validateSafeRelativeRepoPath(relPath: string): string {
       message: "Archive entry path must be a non-empty relative path."
     })
   }
-  if (relPath.includes("\0") || relPath.startsWith("/") || relPath.startsWith("\\")) {
+  if (
+    relPath.includes("\0") ||
+    relPath.startsWith("/") ||
+    relPath.startsWith("\\") ||
+    /^[a-zA-Z]:/.test(relPath)
+  ) {
     throw new HandoffBundleError({
       reason: "path_traversal",
       message: `Invalid archive entry path '${relPath}'.`
@@ -213,7 +267,14 @@ function validateSafeRelativeRepoPath(relPath: string): string {
   const normalized = relPath.replaceAll("\\", "/")
   const segments = normalized.split("/")
   for (const seg of segments) {
-    if (seg.length === 0 || seg === "." || seg === ".." || seg === ".git") {
+    const lowerSeg = seg.toLowerCase()
+    if (
+      seg.length === 0 ||
+      seg === "." ||
+      seg === ".." ||
+      lowerSeg === ".git" ||
+      /^git~\d+$/i.test(seg)
+    ) {
       throw new HandoffBundleError({
         reason: "path_traversal",
         message: `Unsafe path segment '${seg}' in archive entry '${relPath}'.`
@@ -221,6 +282,230 @@ function validateSafeRelativeRepoPath(relPath: string): string {
     }
   }
   return normalized
+}
+
+function unquoteGitDiffPath(raw: string): string {
+  const trimmed = raw.trim()
+  if (!(trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2)) {
+    return trimmed
+  }
+  const inner = trimmed.slice(1, -1)
+  const bytes: Array<number> = []
+  for (let i = 0; i < inner.length; i += 1) {
+    const ch = inner[i]!
+    if (ch !== "\\") {
+      bytes.push(...Buffer.from(ch, "utf8"))
+      continue
+    }
+    i += 1
+    if (i >= inner.length) break
+    const next = inner[i]!
+    if (next >= "0" && next <= "7") {
+      let oct = next
+      if (i + 1 < inner.length && inner[i + 1]! >= "0" && inner[i + 1]! <= "7") {
+        oct += inner[++i]!
+      }
+      if (i + 1 < inner.length && inner[i + 1]! >= "0" && inner[i + 1]! <= "7") {
+        oct += inner[++i]!
+      }
+      bytes.push(Number.parseInt(oct, 8) & 0xff)
+    } else if (next === "n") bytes.push(0x0a)
+    else if (next === "r") bytes.push(0x0d)
+    else if (next === "t") bytes.push(0x09)
+    else if (next === "\\") bytes.push(0x5c)
+    else if (next === '"') bytes.push(0x22)
+    else bytes.push(...Buffer.from(next, "utf8"))
+  }
+  return Buffer.from(bytes).toString("utf8")
+}
+
+function assertLexicalLinkTargetConfined(
+  relSymlinkPath: string,
+  linkTarget: string,
+  label: string
+): void {
+  if (
+    typeof linkTarget !== "string" ||
+    linkTarget.length === 0 ||
+    linkTarget.includes("\0") ||
+    path.isAbsolute(linkTarget) ||
+    linkTarget.startsWith("/") ||
+    linkTarget.startsWith("\\") ||
+    /^[a-zA-Z]:/.test(linkTarget)
+  ) {
+    throw new HandoffBundleError({
+      reason: "path_traversal",
+      message: `Symlink '${label}' has unsafe or absolute target '${linkTarget}'.`
+    })
+  }
+  const virtualRoot = "/__handoff_root__"
+  const normalizedRel = validateSafeRelativeRepoPath(relSymlinkPath)
+  const virtualParent = path.posix.join(virtualRoot, path.posix.dirname(normalizedRel))
+  const resolved = path.posix.resolve(virtualParent, linkTarget.replaceAll("\\", "/"))
+  if (resolved !== virtualRoot && !resolved.startsWith(`${virtualRoot}/`)) {
+    throw new HandoffBundleError({
+      reason: "path_traversal",
+      message: `Symlink '${label}' -> '${linkTarget}' escapes repository root.`
+    })
+  }
+  const suffix = resolved.slice(virtualRoot.length).replace(/^\/+/, "")
+  if (suffix.length > 0) {
+    for (const seg of suffix.split("/")) {
+      if (seg.toLowerCase() === ".git" || /^git~\d+$/i.test(seg)) {
+        throw new HandoffBundleError({
+          reason: "path_traversal",
+          message: `Symlink '${label}' -> '${linkTarget}' targets protected .git directory.`
+        })
+      }
+    }
+  }
+}
+
+function isRealSubpathOrEqual(rootReal: string, candidatePath: string): boolean {
+  const rel = path.relative(rootReal, candidatePath)
+  if (rel === "") return true
+  if (rel.startsWith("..") || path.isAbsolute(rel)) return false
+  for (const seg of rel.replaceAll("\\", "/").split("/")) {
+    if (seg.toLowerCase() === ".git" || /^git~\d+$/i.test(seg)) {
+      return false
+    }
+  }
+  return true
+}
+
+function resolveDeepestExistingRealpath(candidateAbsPath: string): string {
+  let current = path.resolve(candidateAbsPath)
+  const trailingSegments: Array<string> = []
+  for (;;) {
+    let existsOrBrokenLink = false
+    let isBrokenLink = false
+    try {
+      const lst = fs.lstatSync(current)
+      existsOrBrokenLink = true
+      if (lst.isSymbolicLink()) {
+        try {
+          const real = fs.realpathSync(current)
+          return trailingSegments.length > 0
+            ? path.join(real, ...trailingSegments.reverse())
+            : real
+        } catch (err) {
+          const code = (err as NodeJS.ErrnoException | undefined)?.code
+          if (code === "ELOOP") {
+            throw new HandoffBundleError({
+              reason: "path_traversal",
+              message: `Symlink loop detected while resolving '${candidateAbsPath}'.`
+            })
+          }
+          isBrokenLink = true
+        }
+      } else {
+        const real = fs.realpathSync(current)
+        return trailingSegments.length > 0
+          ? path.join(real, ...trailingSegments.reverse())
+          : real
+      }
+    } catch (err) {
+      if (err instanceof HandoffBundleError) throw err
+    }
+    if (existsOrBrokenLink && isBrokenLink) {
+      const linkTarget = fs.readlinkSync(current)
+      if (path.isAbsolute(linkTarget) || /^[a-zA-Z]:/.test(linkTarget)) {
+        return path.resolve(linkTarget, ...trailingSegments.reverse())
+      }
+      current = path.resolve(path.dirname(current), linkTarget.replaceAll("\\", "/"))
+      continue
+    }
+    const parent = path.dirname(current)
+    if (parent === current) {
+      return path.join(current, ...trailingSegments.reverse())
+    }
+    trailingSegments.push(path.basename(current))
+    current = parent
+  }
+}
+
+function assertRealDiskSymlinkConfined(
+  rootReal: string,
+  absSymlinkPath: string,
+  relSymlinkPath: string,
+  linkTarget: string,
+  label: string
+): void {
+  assertLexicalLinkTargetConfined(relSymlinkPath, linkTarget, label)
+  const parentDir = path.dirname(absSymlinkPath)
+  if (fs.existsSync(parentDir)) {
+    const parentReal = fs.realpathSync(parentDir)
+    if (!isRealSubpathOrEqual(rootReal, parentReal)) {
+      throw new HandoffBundleError({
+        reason: "path_traversal",
+        message: `Symlink '${label}' parent directory escapes '${rootReal}'.`
+      })
+    }
+    const candidateTarget = path.resolve(parentReal, linkTarget.replaceAll("\\", "/"))
+    if (!isRealSubpathOrEqual(rootReal, candidateTarget)) {
+      throw new HandoffBundleError({
+        reason: "path_traversal",
+        message: `Symlink '${label}' -> '${linkTarget}' escapes '${rootReal}'.`
+      })
+    }
+    const deepResolved = resolveDeepestExistingRealpath(candidateTarget)
+    if (!isRealSubpathOrEqual(rootReal, deepResolved)) {
+      throw new HandoffBundleError({
+        reason: "path_traversal",
+        message: `Symlink '${label}' -> '${linkTarget}' resolves outside '${rootReal}'.`
+      })
+    }
+  }
+}
+
+function assertSafeGitPatchPaths(patchBuf: Buffer, label: string): void {
+  if (patchBuf.byteLength === 0) return
+  const text = patchBuf.toString("utf8")
+  const lines = text.split("\n")
+  let currentPath: string | undefined
+  let inSymlinkMode = false
+
+  for (const rawLine of lines) {
+    const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine
+    if (line.startsWith("diff --git ")) {
+      inSymlinkMode = false
+      currentPath = undefined
+      const rest = line.slice("diff --git ".length).trim()
+      const bIdx = rest.lastIndexOf(" b/")
+      if (bIdx > 0) {
+        const rawA = unquoteGitDiffPath(rest.slice(0, bIdx))
+        const rawB = unquoteGitDiffPath(rest.slice(bIdx + 1))
+        if (rawA.startsWith("a/")) validateSafeRelativeRepoPath(rawA.slice(2))
+        if (rawB.startsWith("b/")) {
+          currentPath = validateSafeRelativeRepoPath(rawB.slice(2))
+        }
+      }
+      continue
+    }
+    if (
+      line.startsWith("new file mode 120000") ||
+      line.startsWith("old mode 120000") ||
+      line.startsWith("new mode 120000") ||
+      (line.startsWith("index ") && inSymlinkMode)
+    ) {
+      if (line.includes("120000")) inSymlinkMode = true
+      continue
+    }
+    if (line.startsWith("--- ") || line.startsWith("+++ ")) {
+      const rawSide = unquoteGitDiffPath(line.slice(4).split("\t")[0] ?? "")
+      if (rawSide === "/dev/null" || rawSide === "") continue
+      const stripped =
+        rawSide.startsWith("a/") || rawSide.startsWith("b/") ? rawSide.slice(2) : rawSide
+      currentPath = validateSafeRelativeRepoPath(stripped)
+      continue
+    }
+    if (inSymlinkMode && currentPath && line.startsWith("+") && !line.startsWith("+++")) {
+      const targetCandidate = line.slice(1)
+      if (targetCandidate.length > 0) {
+        assertLexicalLinkTargetConfined(currentPath, targetCandidate, `${label}:${currentPath}`)
+      }
+    }
+  }
 }
 
 function assertBufferWithinSizeCap(byteLength: number, maxBytes: number, context: string): void {
@@ -245,6 +530,41 @@ function assertCleanSecrets(rawText: string, sourceLabel: string): void {
       secretLine: verdict.line,
       message: `Refusing to create workspace handoff bundle: unredacted credential (${verdict.rule}) detected in '${sourceLabel}' on line ${verdict.line}.`
     })
+  }
+}
+
+function scanBufferForSecrets(buf: Buffer, sourceLabel: string): void {
+  if (buf.byteLength === 0) return
+  assertCleanSecrets(buf.toString("utf8"), sourceLabel)
+
+  if (buf.byteLength >= 2 && buf[0] === 0xff && buf[1] === 0xfe) {
+    const bodyLen = (buf.byteLength - 2) & ~1
+    if (bodyLen > 0) {
+      assertCleanSecrets(buf.subarray(2, 2 + bodyLen).toString("utf16le"), sourceLabel)
+    }
+  }
+  if (buf.byteLength >= 2 && buf[0] === 0xfe && buf[1] === 0xff) {
+    const bodyLen = (buf.byteLength - 2) & ~1
+    if (bodyLen > 0) {
+      const swapped = Buffer.from(buf.subarray(2, 2 + bodyLen))
+      swapped.swap16()
+      assertCleanSecrets(swapped.toString("utf16le"), sourceLabel)
+    }
+  }
+  if (buf.includes(0x00) && buf.byteLength >= 4) {
+    const evenLen = buf.byteLength & ~1
+    assertCleanSecrets(buf.subarray(0, evenLen).toString("utf16le"), sourceLabel)
+    const evenSwapped = Buffer.from(buf.subarray(0, evenLen))
+    evenSwapped.swap16()
+    assertCleanSecrets(evenSwapped.toString("utf16le"), sourceLabel)
+
+    if (buf.byteLength >= 5) {
+      const oddLen = (buf.byteLength - 1) & ~1
+      assertCleanSecrets(buf.subarray(1, 1 + oddLen).toString("utf16le"), sourceLabel)
+      const oddSwapped = Buffer.from(buf.subarray(1, 1 + oddLen))
+      oddSwapped.swap16()
+      assertCleanSecrets(oddSwapped.toString("utf16le"), sourceLabel)
+    }
   }
 }
 
@@ -279,13 +599,96 @@ function ensureRealParentConfined(targetRootReal: string, absDest: string): void
   const parentDir = path.dirname(absDest)
   fs.mkdirSync(parentDir, { recursive: true })
   const parentReal = fs.realpathSync(parentDir)
-  const rel = path.relative(targetRootReal, parentReal)
-  if (rel.startsWith("..") || path.isAbsolute(rel)) {
+  if (!isRealSubpathOrEqual(targetRootReal, parentReal)) {
     throw new HandoffBundleError({
       reason: "path_traversal",
       message: `Archive entry destination '${absDest}' escapes target directory '${targetRootReal}'.`
     })
   }
+}
+
+function parseNullDelimitedLsTree(
+  buf: Buffer
+): ReadonlyArray<{
+  readonly mode: string
+  readonly objectType: string
+  readonly sha: string
+  readonly size: number
+  readonly path: string
+}> {
+  const entries: Array<{
+    readonly mode: string
+    readonly objectType: string
+    readonly sha: string
+    readonly size: number
+    readonly path: string
+  }> = []
+  for (const rawItem of splitNullDelimitedPaths(buf)) {
+    const tabIdx = rawItem.indexOf("\t")
+    if (tabIdx < 0) continue
+    const meta = rawItem.slice(0, tabIdx).trim().split(/\s+/)
+    const entryPath = rawItem.slice(tabIdx + 1)
+    const mode = meta[0] ?? ""
+    const objectType = meta[1] ?? ""
+    const sha = meta[2] ?? ""
+    const rawSize = meta[3]
+    const parsedSize = rawSize && rawSize !== "-" ? Number.parseInt(rawSize, 10) : 0
+    entries.push({
+      mode,
+      objectType,
+      sha,
+      size: Number.isFinite(parsedSize) && parsedSize > 0 ? parsedSize : 0,
+      path: entryPath
+    })
+  }
+  return entries
+}
+
+function auditMaterializedWorkingTree(rootReal: string, maxBytes: number): number {
+  let cumulativeBytes = 0
+  const walk = (dirAbs: string, isRoot: boolean): void => {
+    const dirents = fs.readdirSync(dirAbs, { withFileTypes: true })
+    for (const dirent of dirents) {
+      const name = dirent.name
+      if (isRoot && name === ".git") {
+        continue
+      }
+      if (name.toLowerCase() === ".git" || /^git~\d+$/i.test(name)) {
+        throw new HandoffBundleError({
+          reason: "path_traversal",
+          message: `Extracted working tree contains forbidden Git metadata segment '${name}'.`
+        })
+      }
+      const entryAbs = path.join(dirAbs, name)
+      const relPath = validateSafeRelativeRepoPath(
+        path.relative(rootReal, entryAbs).replaceAll("\\", "/")
+      )
+      const lst = fs.lstatSync(entryAbs)
+      if (lst.isSymbolicLink()) {
+        const linkTarget = fs.readlinkSync(entryAbs)
+        assertRealDiskSymlinkConfined(
+          rootReal,
+          entryAbs,
+          relPath,
+          linkTarget,
+          `worktree:${relPath}`
+        )
+        cumulativeBytes += Buffer.byteLength(linkTarget, "utf8")
+        assertBufferWithinSizeCap(cumulativeBytes, maxBytes, "extracted working tree")
+        continue
+      }
+      if (lst.isDirectory()) {
+        walk(entryAbs, false)
+        continue
+      }
+      if (lst.isFile()) {
+        cumulativeBytes += lst.size
+        assertBufferWithinSizeCap(cumulativeBytes, maxBytes, "extracted working tree")
+      }
+    }
+  }
+  walk(rootReal, true)
+  return cumulativeBytes
 }
 
 /**
@@ -300,10 +703,12 @@ export function createWorkspaceHandoffBundle(
     options?.maxBytes !== undefined && Number.isFinite(options.maxBytes) && options.maxBytes > 0
       ? Math.floor(options.maxBytes)
       : DEFAULT_MAX_HANDOFF_BUNDLE_BYTES
-  const scanCommittedFiles = options?.scanCommittedFiles !== false
   const timeoutMs = options?.gitTimeoutMs
 
   const repoRoot = resolveRepoRoot(cwd, timeoutMs)
+
+  // Verify working-tree symlinks & forbidden case-variant `.Git` segments upfront
+  auditMaterializedWorkingTree(repoRoot, maxBytes)
 
   const headRes = runGitBuffer(repoRoot, ["rev-parse", "--verify", "HEAD"], {
     allowNonZero: true,
@@ -327,18 +732,65 @@ export function createWorkspaceHandoffBundle(
   let gitBundleBytes: Buffer = Buffer.alloc(0)
 
   if (headCommit !== null) {
-    if (scanCommittedFiles) {
-      const committedPaths = splitNullDelimitedPaths(
-        runGitBuffer(repoRoot, ["ls-tree", "-r", "--name-only", "-z", "HEAD"], { timeoutMs }).stdout
-      ).sort(compareUtf8Lexicographic)
-      for (const relPath of committedPaths) {
-        const blob = runGitBuffer(repoRoot, ["cat-file", "blob", `HEAD:${relPath}`], {
-          allowNonZero: true,
-          timeoutMs
-        })
-        if (blob.status === 0 && blob.stdout.byteLength > 0) {
-          assertCleanSecrets(blob.stdout.toString("utf8"), `HEAD:${relPath}`)
-        }
+    // Always inspect and secret-scan all HEAD tree entries & reachable bundle blobs whenever
+    // `head.bundle` is packaged (`scanCommittedFiles: false` cannot bypass HEAD secret scanning).
+    const headTreeEntries = parseNullDelimitedLsTree(
+      runGitBuffer(repoRoot, ["ls-tree", "-r", "-l", "-z", "HEAD"], { timeoutMs }).stdout
+    )
+    let headTreeBytes = 0
+    for (const item of headTreeEntries) {
+      validateSafeRelativeRepoPath(item.path)
+      headTreeBytes += item.size
+      assertBufferWithinSizeCap(headTreeBytes, maxBytes, "HEAD working tree")
+    }
+
+    const revObjectsText = runGitBuffer(
+      repoRoot,
+      ["rev-list", "--objects", "HEAD"],
+      { allowNonZero: true, timeoutMs }
+    ).stdout.toString("utf8")
+    const revObjectLabelBySha = new Map<string, string>()
+    for (const line of revObjectsText.split("\n")) {
+      const trimmed = line.trim()
+      if (!trimmed) continue
+      const spaceIdx = trimmed.indexOf(" ")
+      if (spaceIdx <= 0) continue
+      const objSha = trimmed.slice(0, spaceIdx)
+      const objPath = trimmed.slice(spaceIdx + 1)
+      if (objPath && !revObjectLabelBySha.has(objSha)) {
+        revObjectLabelBySha.set(objSha, objPath)
+      }
+    }
+
+    const allCommitBlobShas = [
+      ...headTreeEntries.map((e) => e.sha),
+      ...revObjectLabelBySha.keys()
+    ]
+    const blobMap = readGitBlobsBatch(repoRoot, allCommitBlobShas, timeoutMs)
+    const scannedBlobShas = new Set<string>()
+
+    for (const item of headTreeEntries) {
+      const cleanRel = validateSafeRelativeRepoPath(item.path)
+      const blobBuf = blobMap.get(item.sha)
+      if (item.mode === "120000") {
+        const linkTarget = (blobBuf ?? Buffer.alloc(0)).toString("utf8")
+        assertLexicalLinkTargetConfined(cleanRel, linkTarget, `HEAD:${cleanRel}`)
+        assertCleanSecrets(linkTarget, `HEAD:${cleanRel}`)
+        scannedBlobShas.add(item.sha)
+        continue
+      }
+      if (blobBuf && blobBuf.byteLength > 0) {
+        scanBufferForSecrets(blobBuf, `HEAD:${cleanRel}`)
+        scannedBlobShas.add(item.sha)
+      }
+    }
+
+    for (const [objSha, objPath] of revObjectLabelBySha.entries()) {
+      if (scannedBlobShas.has(objSha)) continue
+      const blobBuf = blobMap.get(objSha)
+      if (blobBuf && blobBuf.byteLength > 0) {
+        scannedBlobShas.add(objSha)
+        scanBufferForSecrets(blobBuf, `commit-history:${objPath}`)
       }
     }
 
@@ -380,7 +832,23 @@ export function createWorkspaceHandoffBundle(
   ).stdout
   runningUncompressedBytes += stagedPatch.byteLength
   assertBufferWithinSizeCap(runningUncompressedBytes, maxBytes, "staged diff")
-  assertCleanSecrets(stagedPatch.toString("utf8"), "staged-diff")
+  assertSafeGitPatchPaths(stagedPatch, "staged-diff")
+  scanBufferForSecrets(stagedPatch, "staged-diff")
+
+  // Validate all staged index entries (including mode 120000 staged symlinks) & batch-scan staged blobs
+  const indexStageLines = splitNullDelimitedPaths(
+    runGitBuffer(repoRoot, ["ls-files", "-s", "-z"], { timeoutMs }).stdout
+  )
+  const stagedIndexMetaByPath = new Map<string, { readonly mode: string; readonly sha: string }>()
+  for (const stageItem of indexStageLines) {
+    const tabIdx = stageItem.indexOf("\t")
+    if (tabIdx < 0) continue
+    const meta = stageItem.slice(0, tabIdx).trim().split(/\s+/)
+    const mode = meta[0] ?? ""
+    const sha = meta[1] ?? ""
+    const relPath = validateSafeRelativeRepoPath(stageItem.slice(tabIdx + 1))
+    stagedIndexMetaByPath.set(relPath, { mode, sha })
+  }
 
   const stagedFilePaths = splitNullDelimitedPaths(
     runGitBuffer(
@@ -390,14 +858,31 @@ export function createWorkspaceHandoffBundle(
     ).stdout
   ).sort(compareUtf8Lexicographic)
 
+  const indexShasToRead = new Set<string>()
+  for (const [relPath, info] of stagedIndexMetaByPath.entries()) {
+    if (info.mode === "120000" && info.sha) {
+      indexShasToRead.add(info.sha)
+    } else if (stagedFilePaths.includes(relPath) && info.sha) {
+      indexShasToRead.add(info.sha)
+    }
+  }
+  const indexBlobMap = readGitBlobsBatch(repoRoot, [...indexShasToRead], timeoutMs)
+
+  for (const [relPath, info] of stagedIndexMetaByPath.entries()) {
+    if (info.mode === "120000" && info.sha) {
+      const linkBuf = indexBlobMap.get(info.sha)
+      if (linkBuf) {
+        assertLexicalLinkTargetConfined(relPath, linkBuf.toString("utf8"), `staged:${relPath}`)
+      }
+    }
+  }
+
   for (const relPath of stagedFilePaths) {
     validateSafeRelativeRepoPath(relPath)
-    const indexBlob = runGitBuffer(repoRoot, ["cat-file", "blob", `:${relPath}`], {
-      allowNonZero: true,
-      timeoutMs
-    })
-    if (indexBlob.status === 0 && indexBlob.stdout.byteLength > 0) {
-      assertCleanSecrets(indexBlob.stdout.toString("utf8"), `staged:${relPath}`)
+    const info = stagedIndexMetaByPath.get(relPath)
+    const indexBlob = info?.sha ? indexBlobMap.get(info.sha) : undefined
+    if (indexBlob && indexBlob.byteLength > 0) {
+      scanBufferForSecrets(indexBlob, `staged:${relPath}`)
     }
   }
 
@@ -415,20 +900,29 @@ export function createWorkspaceHandoffBundle(
   ).stdout
   runningUncompressedBytes += unstagedPatch.byteLength
   assertBufferWithinSizeCap(runningUncompressedBytes, maxBytes, "unstaged diff")
-  assertCleanSecrets(unstagedPatch.toString("utf8"), "unstaged-diff")
+  assertSafeGitPatchPaths(unstagedPatch, "unstaged-diff")
+  scanBufferForSecrets(unstagedPatch, "unstaged-diff")
 
   const unstagedFilePaths = splitNullDelimitedPaths(
     runGitBuffer(repoRoot, ["diff", "--name-only", "--no-renames", "-z"], { timeoutMs }).stdout
   ).sort(compareUtf8Lexicographic)
 
   for (const relPath of unstagedFilePaths) {
-    validateSafeRelativeRepoPath(relPath)
-    const absPath = path.join(repoRoot, relPath)
+    const cleanRel = validateSafeRelativeRepoPath(relPath)
+    const absPath = path.join(repoRoot, cleanRel)
     try {
       const st = fs.lstatSync(absPath)
-      if (st.isFile() && st.size > 0 && st.size <= maxBytes) {
+      if (st.isSymbolicLink()) {
+        assertRealDiskSymlinkConfined(
+          repoRoot,
+          absPath,
+          cleanRel,
+          fs.readlinkSync(absPath),
+          `worktree:${cleanRel}`
+        )
+      } else if (st.isFile() && st.size > 0 && st.size <= maxBytes) {
         const buf = fs.readFileSync(absPath)
-        assertCleanSecrets(buf.toString("utf8"), `worktree:${relPath}`)
+        scanBufferForSecrets(buf, `worktree:${cleanRel}`)
       }
     } catch (err) {
       if (err instanceof HandoffBundleError) throw err
@@ -456,20 +950,13 @@ export function createWorkspaceHandoffBundle(
 
     if (st.isSymbolicLink()) {
       const linkTarget = fs.readlinkSync(absPath)
-      if (path.isAbsolute(linkTarget)) {
-        throw new HandoffBundleError({
-          reason: "path_traversal",
-          message: `Untracked symlink '${cleanRel}' points to absolute path '${linkTarget}' outside workspace.`
-        })
-      }
-      const resolvedLinkDest = path.resolve(path.dirname(absPath), linkTarget)
-      const relToRoot = path.relative(repoRoot, resolvedLinkDest)
-      if (relToRoot.startsWith("..") || path.isAbsolute(relToRoot)) {
-        throw new HandoffBundleError({
-          reason: "path_traversal",
-          message: `Untracked symlink '${cleanRel}' -> '${linkTarget}' escapes repository root.`
-        })
-      }
+      assertRealDiskSymlinkConfined(
+        repoRoot,
+        absPath,
+        cleanRel,
+        linkTarget,
+        `untracked-symlink:${cleanRel}`
+      )
       assertCleanSecrets(linkTarget, `untracked-symlink:${cleanRel}`)
       untrackedManifests.push({
         kind: "symlink",
@@ -487,7 +974,7 @@ export function createWorkspaceHandoffBundle(
     runningUncompressedBytes += st.size
     assertBufferWithinSizeCap(runningUncompressedBytes, maxBytes, `untracked file '${cleanRel}'`)
     const fileBuf = fs.readFileSync(absPath)
-    assertCleanSecrets(fileBuf.toString("utf8"), cleanRel)
+    scanBufferForSecrets(fileBuf, cleanRel)
     const executable = (st.mode & 0o111) !== 0
     untrackedManifests.push({
       kind: "file",
@@ -713,6 +1200,8 @@ function unpackHandoffArchive(
   const gitBundleBytes = takeSlice(manifest.gitBundleLength, "gitBundle")
   const stagedPatch = takeSlice(manifest.stagedPatchLength, "stagedPatch")
   const unstagedPatch = takeSlice(manifest.unstagedPatchLength, "unstagedPatch")
+  assertSafeGitPatchPaths(stagedPatch, "stagedPatch")
+  assertSafeGitPatchPaths(unstagedPatch, "unstagedPatch")
 
   const untrackedPayloads: Array<UnpackedHandoffArchive["untrackedPayloads"][number]> = []
   for (const entry of manifest.untrackedEntries) {
@@ -724,12 +1213,7 @@ function unpackHandoffArchive(
           message: `Invalid symlink target for '${safePath}'.`
         })
       }
-      if (path.isAbsolute(entry.linkTarget)) {
-        throw new HandoffBundleError({
-          reason: "path_traversal",
-          message: `Archive symlink '${safePath}' targets absolute path '${entry.linkTarget}'.`
-        })
-      }
+      assertLexicalLinkTargetConfined(safePath, entry.linkTarget, `untracked:${safePath}`)
       untrackedPayloads.push({
         kind: "symlink",
         path: safePath,
@@ -811,15 +1295,14 @@ export function applyWorkspaceHandoffBundle(
   const resolvedTarget = path.resolve(targetDir)
   fs.mkdirSync(resolvedTarget, { recursive: true })
 
-  if (options?.allowNonEmptyTarget !== true) {
-    const existingEntries = fs.readdirSync(resolvedTarget)
-    if (existingEntries.length > 0) {
-      throw new HandoffBundleError({
-        reason: "non_empty_target",
-        message: `Target directory '${resolvedTarget}' is not empty.`
-      })
-    }
+  const existingBeforeApply = fs.readdirSync(resolvedTarget)
+  if (options?.allowNonEmptyTarget !== true && existingBeforeApply.length > 0) {
+    throw new HandoffBundleError({
+      reason: "non_empty_target",
+      message: `Target directory '${resolvedTarget}' is not empty.`
+    })
   }
+  const targetStartedEmpty = existingBeforeApply.length === 0
 
   const targetRootReal = fs.realpathSync(resolvedTarget)
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-handoff-apply-"))
@@ -837,6 +1320,36 @@ export function applyWorkspaceHandoffBundle(
       const bundlePath = path.join(tmpDir, "source.bundle")
       fs.writeFileSync(bundlePath, unpacked.gitBundleBytes, { mode: 0o600 })
       runGitBuffer(targetRootReal, ["fetch", "--quiet", bundlePath, "HEAD"], { timeoutMs })
+
+      // Audit FETCH_HEAD tree BEFORE `git checkout` writes any working-tree files or symlinks
+      const fetchHeadEntries = parseNullDelimitedLsTree(
+        runGitBuffer(targetRootReal, ["ls-tree", "-r", "-l", "-z", "FETCH_HEAD"], { timeoutMs })
+          .stdout
+      )
+      let predictedCommittedBytes = 0
+      for (const item of fetchHeadEntries) {
+        const safeTreePath = validateSafeRelativeRepoPath(item.path)
+        predictedCommittedBytes += item.size
+        assertBufferWithinSizeCap(
+          predictedCommittedBytes,
+          maxBytes,
+          "extracted committed working tree"
+        )
+        if (item.mode === "120000") {
+          const linkBlob = runGitBuffer(targetRootReal, ["cat-file", "blob", item.sha], {
+            allowNonZero: true,
+            timeoutMs
+          })
+          if (linkBlob.status === 0) {
+            assertLexicalLinkTargetConfined(
+              safeTreePath,
+              linkBlob.stdout.toString("utf8"),
+              `FETCH_HEAD:${safeTreePath}`
+            )
+          }
+        }
+      }
+
       if (unpacked.manifest.branch !== null) {
         runGitBuffer(
           targetRootReal,
@@ -859,6 +1372,7 @@ export function applyWorkspaceHandoffBundle(
           message: `Restored HEAD '${actualHead}' did not match expected '${unpacked.manifest.headCommit}'.`
         })
       }
+      auditMaterializedWorkingTree(targetRootReal, maxBytes)
     } else if (unpacked.manifest.symbolicRef && unpacked.manifest.symbolicRef.startsWith("refs/heads/")) {
       runGitBuffer(targetRootReal, ["symbolic-ref", "HEAD", unpacked.manifest.symbolicRef], {
         timeoutMs
@@ -875,6 +1389,7 @@ export function applyWorkspaceHandoffBundle(
         { timeoutMs }
       )
       appliedStagedPatch = true
+      auditMaterializedWorkingTree(targetRootReal, maxBytes)
     }
 
     let appliedUnstagedPatch = false
@@ -887,13 +1402,13 @@ export function applyWorkspaceHandoffBundle(
         { timeoutMs }
       )
       appliedUnstagedPatch = true
+      auditMaterializedWorkingTree(targetRootReal, maxBytes)
     }
 
     const restoredUntrackedFiles: Array<string> = []
     for (const entry of unpacked.untrackedPayloads) {
       const absDest = path.join(targetRootReal, entry.path)
-      const relCheck = path.relative(targetRootReal, absDest)
-      if (relCheck.startsWith("..") || path.isAbsolute(relCheck)) {
+      if (!isRealSubpathOrEqual(targetRootReal, absDest)) {
         throw new HandoffBundleError({
           reason: "path_traversal",
           message: `Untracked entry '${entry.path}' escapes target directory.`
@@ -911,15 +1426,21 @@ export function applyWorkspaceHandoffBundle(
       }
 
       if (entry.kind === "symlink") {
-        const resolvedLinkTarget = path.resolve(path.dirname(absDest), entry.linkTarget)
-        const targetRel = path.relative(targetRootReal, resolvedLinkTarget)
-        if (targetRel.startsWith("..") || path.isAbsolute(targetRel)) {
-          throw new HandoffBundleError({
-            reason: "path_traversal",
-            message: `Untracked symlink '${entry.path}' -> '${entry.linkTarget}' escapes target directory.`
-          })
-        }
+        assertRealDiskSymlinkConfined(
+          targetRootReal,
+          absDest,
+          entry.path,
+          entry.linkTarget,
+          `untracked:${entry.path}`
+        )
         fs.symlinkSync(entry.linkTarget, absDest)
+        assertRealDiskSymlinkConfined(
+          targetRootReal,
+          absDest,
+          entry.path,
+          entry.linkTarget,
+          `untracked:${entry.path}`
+        )
         restoredUntrackedFiles.push(entry.path)
         continue
       }
@@ -933,6 +1454,9 @@ export function applyWorkspaceHandoffBundle(
       restoredUntrackedFiles.push(entry.path)
     }
 
+    // Final full working-tree symlink confinement + cumulative extracted byte cap verification
+    auditMaterializedWorkingTree(targetRootReal, maxBytes)
+
     return {
       targetDir: targetRootReal,
       headCommit: unpacked.manifest.headCommit,
@@ -941,6 +1465,17 @@ export function applyWorkspaceHandoffBundle(
       appliedUnstagedPatch,
       restoredUntrackedFiles
     }
+  } catch (err) {
+    if (targetStartedEmpty) {
+      try {
+        for (const child of fs.readdirSync(targetRootReal)) {
+          fs.rmSync(path.join(targetRootReal, child), { recursive: true, force: true })
+        }
+      } catch {
+        // Best-effort rollback on failed apply
+      }
+    }
+    throw err
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true })
   }

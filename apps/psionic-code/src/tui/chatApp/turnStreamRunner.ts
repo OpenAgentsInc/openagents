@@ -1351,6 +1351,20 @@ export function createChatAppTurnAndSelectionController(
         ctx.refreshPromptQueueBar()
         return
       }
+      const activeSession = ctx.getSession()
+      if (activeSession?.steerActiveForegroundSubagents) {
+        const steeredCount = await activeSession.steerActiveForegroundSubagents(trimmed)
+        if (steeredCount > 0) {
+          if (opts?.displayUserText !== false) {
+            transcript.appendUserMessage(
+              typeof opts?.displayUserText === "string" ? opts.displayUserText : trimmed
+            )
+          }
+          chrome.startSpinner("Steering subagent…", true)
+          renderer.requestRender()
+          return
+        }
+      }
       steerController.stage({
         text: trimmed,
         displayUserText: opts?.displayUserText,

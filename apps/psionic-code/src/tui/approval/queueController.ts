@@ -275,11 +275,33 @@ export class ApprovalQueueController {
     this.lastNotice = undefined
   }
 
+  private removeAbortedEntry(
+    entry: QueuedApprovalEntry,
+    reason?: string
+  ): void {
+    const idx = this.queue.indexOf(entry)
+    if (idx === -1) return
+    const wasHead = idx === 0
+    this.queue.splice(idx, 1)
+    if (wasHead) {
+      this.resetSubModesForNextHead()
+    }
+    entry.resolve("deny")
+    entry.resolveStructured?.({
+      kind: "deny",
+      ...(reason ? { feedback: reason } : {})
+    })
+    this.onChange?.()
+  }
+
   /**
    * Enqueue a tool approval request in FIFO order and return a Promise that resolves
    * with the legacy string `ToolApprovalDecision` for THIS specific request.
    */
   enqueue(request: ToolApprovalRequest, nowMs?: number): Promise<ToolApprovalDecision> {
+    if (request.signal?.aborted) {
+      return Promise.resolve("deny")
+    }
     return new Promise<ToolApprovalDecision>((resolve) => {
       this.nextSeq += 1
       const entry: QueuedApprovalEntry = {
@@ -292,6 +314,22 @@ export class ApprovalQueueController {
       this.queue.push(entry)
       if (wasEmpty) {
         this.resetSubModesForNextHead()
+      }
+      if (request.signal) {
+        request.signal.addEventListener(
+          "abort",
+          () => {
+            const rawReason = request.signal?.reason
+            const reasonText =
+              rawReason instanceof Error
+                ? rawReason.message
+                : typeof rawReason === "string"
+                  ? rawReason
+                  : undefined
+            this.removeAbortedEntry(entry, reasonText)
+          },
+          { once: true }
+        )
       }
       this.onChange?.()
     })
@@ -306,6 +344,9 @@ export class ApprovalQueueController {
     request: ToolApprovalRequest,
     nowMs?: number
   ): Promise<StructuredToolApprovalDecision> {
+    if (request.signal?.aborted) {
+      return Promise.resolve({ kind: "deny" })
+    }
     return new Promise<StructuredToolApprovalDecision>((resolveStructured) => {
       this.nextSeq += 1
       const entry: QueuedApprovalEntry = {
@@ -321,6 +362,22 @@ export class ApprovalQueueController {
       this.queue.push(entry)
       if (wasEmpty) {
         this.resetSubModesForNextHead()
+      }
+      if (request.signal) {
+        request.signal.addEventListener(
+          "abort",
+          () => {
+            const rawReason = request.signal?.reason
+            const reasonText =
+              rawReason instanceof Error
+                ? rawReason.message
+                : typeof rawReason === "string"
+                  ? rawReason
+                  : undefined
+            this.removeAbortedEntry(entry, reasonText)
+          },
+          { once: true }
+        )
       }
       this.onChange?.()
     })

@@ -611,6 +611,7 @@ export class ChatSession extends ChatSessionControlsBase {
       },
       getTranscript: () => this.transcript
     })
+    this.refreshCheckoutSessionRegistration()
   }
 
   applyCompaction(
@@ -846,7 +847,16 @@ export class ChatSession extends ChatSessionControlsBase {
         enrichedSandbox !== baseToolContext.sandbox
           ? { ...baseToolContext, sandbox: enrichedSandbox }
           : baseToolContext
-      this.activeTurnApprovalHandler = options.onApprovalRequest
+      const effectiveApprovalHandler: StreamTurnOptions["onApprovalRequest"] =
+        options.onApprovalRequest ??
+        (options.onApprovalRequestEffect
+          ? (req) => this.runEngineEffectPromise(options.onApprovalRequestEffect!(req))
+          : undefined)
+      const effectiveTurnOptions: StreamTurnOptions =
+        effectiveApprovalHandler && !options.onApprovalRequest
+          ? { ...options, onApprovalRequest: effectiveApprovalHandler }
+          : options
+      this.activeTurnApprovalHandler = effectiveApprovalHandler
       const selfEnsureEngineCtx = () => this.ensureEngineContextEffect()
       const selfHost = this.createTurnLoopHost()
       return Stream.unwrap(
@@ -861,7 +871,7 @@ export class ChatSession extends ChatSessionControlsBase {
               deferredCandidatePool,
               toolMap,
               toolContext,
-              options
+              options: effectiveTurnOptions
             }),
             Context.merge(callerCtx, engineCtx)
           )

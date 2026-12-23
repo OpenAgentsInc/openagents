@@ -30,6 +30,7 @@ import {
 import { writeCliDebugLog } from "../cliArgs.ts"
 import { McpManager } from "../mcp/client.ts"
 import { listAutoConnectablePluginMcpServerNames } from "../plugins/mcpLoader.ts"
+import { acquireStandaloneHostMemoryGuardEffect } from "../runtime/hostMemoryGuard.ts"
 import { SIGNAL_EXIT_CODES, ShutdownCoordinator, type ShutdownSignal } from "../runtime/shutdown.ts"
 import { resolveWorkspaceTrustGate } from "../runtime/trust.ts"
 import { loadPolicyManifestFile, type PolicyManifest } from "../systemone/manifest.ts"
@@ -254,6 +255,11 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
         return daemonOutcome.exitCode
       }
     }
+
+    const releaseStandaloneMemGuard = await runHeadlessBoundary(
+      acquireStandaloneHostMemoryGuardEffect({ homeDir: options.homeDir })
+    )
+    try {
 
     let loadedJsonSchema:
       | { readonly schema: Record<string, unknown>; readonly rawSchemaJson: string }
@@ -1919,6 +1925,9 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
       }
       removeSignalHandlers?.()
       options.signal?.removeEventListener("abort", onExternalAbort)
+    }
+    } finally {
+      await runHeadlessBoundary(releaseStandaloneMemGuard)
     }
   } finally {
     stdoutGuard?.restore()

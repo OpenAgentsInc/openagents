@@ -657,6 +657,10 @@ export class McpManager {
     return host.revokeScopedMcpBinding(credId)
   }
 
+  hasProxyableHttpServers(allowedServerNames?: ReadonlyArray<string>): boolean {
+    return this.subagentProxyCoordinator.hasProxyableHttpServers(allowedServerNames)
+  }
+
   bindDaemonUpstreamProxy(
     registry: UpstreamMcpProxyRegistry,
     getDaemonBaseUrl: () => string | undefined
@@ -1234,6 +1238,7 @@ export class McpManager {
   }
   disconnectAll(): void {
     this.revokeLoopbackBrokerBinding()
+    void this.subagentProxyCoordinator.close()
     for (const [key, conn] of this.connections) {
       conn.close()
       this.connections.delete(key)

@@ -1395,6 +1395,22 @@ export async function connectTuiClientSession(
     setAskUserQuestionHandler: (handler) => {
       getRawHost()?.setAskUserQuestionHandler?.(handler)
     },
+    steerActiveForegroundSubagents: async (prompt) => {
+      const rawHost = getRawHost() as
+        | { steerActiveForegroundSubagents?: (p: string) => number }
+        | undefined
+      if (rawHost?.steerActiveForegroundSubagents) {
+        return rawHost.steerActiveForegroundSubagents(prompt)
+      }
+      if (!subagentRegistryView.hasRunning()) {
+        return 0
+      }
+      const res = await uiEffectRunner.run(
+        "tui.steerActiveSubagents",
+        client.prompt(serverSessionId, { prompt, delivery: "steer" }).pipe(Effect.option)
+      )
+      return res._tag === "Some" ? 1 : 0
+    },
     appendBashEscapeContext: (entry) => {
       history.push({
         role: "user",

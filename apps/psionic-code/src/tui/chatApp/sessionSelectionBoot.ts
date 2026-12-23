@@ -11,6 +11,10 @@ import {
   openExistingSessionTranscript,
   type LoadedSession
 } from "../../chat/transcript.ts"
+import {
+  getSharedHostMemoryGuard,
+  makeHostMemoryGuardScoped
+} from "../../runtime/hostMemoryGuard.ts"
 import { connectTuiClientSession } from "../clientSession.ts"
 import { renderSubagentChat } from "../subagentView.ts"
 import type { ChatAppActionHandlers } from "./slashAndBashActions.ts"
@@ -56,6 +60,15 @@ export function createChatAppSelectionBootstrapper(
   let showingIdlePrewarmSpinner = false
   let appliedInitialResume = false
   let appliedInitialGoal = false
+
+  if (!ctx.getActiveServerBridge() && !options.resolveServerBridge && !getSharedHostMemoryGuard()) {
+    uiEffectRunner.runFireAndForget(
+      "tui.hostMemoryGuard",
+      Effect.scoped(
+        makeHostMemoryGuardScoped({ bindGlobalPolicies: true }).pipe(Effect.andThen(Effect.never))
+      )
+    )
+  }
 
   const clearIdlePrewarmTimers = (stopIfOwned = false): void => {
     if (idlePrewarmDelayTimer !== undefined) {

@@ -712,6 +712,10 @@ export function createSessionTeamAndSubagentSubsystems(deps: {
     input: SubagentSessionFactoryInput
   ) => import("./subagent.ts").SubagentSessionLike
   readonly delegationHost?: SessionDelegationHost | undefined
+  readonly getMcpManager?: (() => import("../mcp/client.ts").McpManager | undefined) | undefined
+  readonly getAskUserQuestionHandler?:
+    | (() => import("../tools/askUserQuestionTool.ts").AskUserQuestionHandler | undefined)
+    | undefined
   readonly traceSellerHost?: SessionTraceSellerHost | undefined
   readonly getSubagentServiceEffect?:
     | (() => Effect.Effect<
@@ -847,6 +851,8 @@ export function createSessionTeamAndSubagentSubsystems(deps: {
       registry: deps.subagents,
       taskRuntime: deps.taskRuntime,
       delegationHost: deps.delegationHost,
+      getMcpManager: deps.getMcpManager,
+      getAskUserQuestionHandler: deps.getAskUserQuestionHandler,
       getSubagentServiceEffect: deps.getSubagentServiceEffect,
       forkBackgroundEffect: deps.forkBackgroundEffect,
       wrapApprovalHandler: ({ workerId, workerName, leaderHandler, signal }) => {

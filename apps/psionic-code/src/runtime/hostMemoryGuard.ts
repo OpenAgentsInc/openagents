@@ -26,6 +26,7 @@ import os from "node:os"
 import path from "node:path"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
+import * as Exit from "effect/Exit"
 import * as Scope from "effect/Scope"
 import {
   listActiveLocalPsionicPids,
@@ -127,9 +128,13 @@ const warmPoolTargets = new Set<WeakRef<WarmPoolEvictionTarget>>()
 let globalWarmWorkerRetentionPolicy: (() => boolean) | undefined
 
 export function registerWarmPoolEvictionTarget(target: WarmPoolEvictionTarget): () => void {
+  let keepAlive: WarmPoolEvictionTarget | undefined = target
   const ref = new WeakRef(target)
   warmPoolTargets.add(ref)
   return () => {
+    if (keepAlive !== undefined) {
+      keepAlive = undefined
+    }
     warmPoolTargets.delete(ref)
   }
 }
@@ -186,9 +191,13 @@ export interface IdleHelperEvictionTarget {
 const idleHelperTargets = new Set<WeakRef<IdleHelperEvictionTarget>>()
 
 export function registerIdleHelperEvictionTarget(target: IdleHelperEvictionTarget): () => void {
+  let keepAlive: IdleHelperEvictionTarget | undefined = target
   const ref = new WeakRef(target)
   idleHelperTargets.add(ref)
   return () => {
+    if (keepAlive !== undefined) {
+      keepAlive = undefined
+    }
     idleHelperTargets.delete(ref)
   }
 }
@@ -1176,6 +1185,25 @@ export const makeHostMemoryGuardScoped = (
       ).pipe(Effect.forkScoped)
     }
     return guard
+  })
+
+/**
+ * Starts a standalone in-process `HostMemoryGuard` inside an owned Effect `Scope` when no
+ * daemon/shared guard is active, returning the pure `Effect` finalizer that closes the scope.
+ */
+export const acquireStandaloneHostMemoryGuardEffect = (
+  options: HostMemoryGuardOptions = {}
+): Effect.Effect<Effect.Effect<void>> =>
+  Effect.gen(function* () {
+    if (sharedHostMemoryGuard !== undefined) {
+      return Effect.void
+    }
+    const scope = yield* Scope.make()
+    yield* makeHostMemoryGuardScoped({
+      ...options,
+      bindGlobalPolicies: options.bindGlobalPolicies ?? true
+    }).pipe(Scope.provide(scope))
+    return Scope.close(scope, Exit.void)
   })
 
 function formatMemoryBytesCompact(bytes: number): string {

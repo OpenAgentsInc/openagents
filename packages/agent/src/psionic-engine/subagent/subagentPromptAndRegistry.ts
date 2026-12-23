@@ -100,6 +100,24 @@ export class SubagentRegistry {
     return false
   }
 
+  steerActiveForeground(prompt: string): number {
+    const trimmed = prompt.trim()
+    if (trimmed.length === 0) return 0
+    let steered = 0
+    for (const record of this.records.values()) {
+      if (
+        !record.dismissed &&
+        record.status === "running" &&
+        record.taskId === undefined &&
+        typeof record.session?.steer === "function"
+      ) {
+        record.session.steer(trimmed)
+        steered += 1
+      }
+    }
+    return steered
+  }
+
   stopOrDismiss(id: AgentId | string): "stopped" | "dismissed" | "missing" {
     const record = this.get(id)
     if (!record) return "missing"

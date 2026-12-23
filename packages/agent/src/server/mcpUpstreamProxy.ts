@@ -15,7 +15,10 @@ import type net from "node:net"
 import * as Clock from "effect/Clock"
 import * as Effect from "effect/Effect"
 import { HttpServerRequest, HttpServerResponse } from "effect/http"
-import { scrubMcpOutputAndErrorFrame } from "../sandbox/secretScrubber.ts"
+import {
+  createStreamingSecretMask,
+  scrubMcpOutputAndErrorFrame
+} from "../sandbox/secretScrubber.ts"
 
 export const DEFAULT_SUBAGENT_MCP_PROXY_TTL_MS = 15 * 60 * 1_000
 export const MCP_UPSTREAM_PROXY_PREFIX = "/mcp/up/" as const
@@ -166,6 +169,7 @@ export interface UpstreamMcpProxyRegistryOptions {
 export class UpstreamMcpProxyRegistry {
   private readonly grants = new Map<string, InternalSubagentProxyGrant>()
   private readonly staticTargets = new Map<string, UpstreamMcpServerTarget>()
+  private readonly sessionResolvers = new Map<string, UpstreamMcpResolver>()
   private dynamicResolver: UpstreamMcpResolver | undefined
   private fetchImpl: typeof fetch
 
@@ -176,6 +180,28 @@ export class UpstreamMcpProxyRegistry {
 
   setDynamicResolver(resolver: UpstreamMcpResolver | undefined): void {
     this.dynamicResolver = resolver
+  }
+
+  registerSessionResolver(sessionId: string, resolver: UpstreamMcpResolver): () => void {
+    const cleanId = sessionId.trim()
+    if (cleanId.length === 0) {
+      this.dynamicResolver = resolver
+      return () => {
+        if (this.dynamicResolver === resolver) {
+          this.dynamicResolver = undefined
+        }
+      }
+    }
+    this.sessionResolvers.set(cleanId, resolver)
+    return () => {
+      if (this.sessionResolvers.get(cleanId) === resolver) {
+        this.sessionResolvers.delete(cleanId)
+      }
+    }
+  }
+
+  unregisterSessionResolver(sessionId: string): boolean {
+    return this.sessionResolvers.delete(sessionId.trim())
   }
 
   setFetchImpl(fetchImpl: typeof fetch): void {
@@ -201,12 +227,31 @@ export class UpstreamMcpProxyRegistry {
     return this.staticTargets.delete(normalizeUpstreamMcpServerKey(serverKey))
   }
 
-  async resolveUpstream(serverKey: string): Promise<UpstreamMcpServerTarget | undefined> {
+  async resolveUpstream(
+    serverKey: string,
+    sessionId?: string
+  ): Promise<UpstreamMcpServerTarget | undefined> {
     const key = normalizeUpstreamMcpServerKey(serverKey)
     const direct = this.staticTargets.get(key)
     if (direct) return direct
+    const cleanSessionId = sessionId?.trim()
+    if (cleanSessionId) {
+      const sessionResolver = this.sessionResolvers.get(cleanSessionId)
+      if (sessionResolver) {
+        return await sessionResolver(key)
+      }
+      if (this.dynamicResolver) {
+        return await this.dynamicResolver(key)
+      }
+      return undefined
+    }
     if (this.dynamicResolver) {
-      return await this.dynamicResolver(key)
+      const resolved = await this.dynamicResolver(key)
+      if (resolved) return resolved
+    }
+    for (const resolver of this.sessionResolvers.values()) {
+      const resolved = await resolver(key)
+      if (resolved) return resolved
     }
     return undefined
   }
@@ -398,6 +443,7 @@ export async function handleLoopbackMcpUpstreamProxyWebRequest(
     !isLoopbackAuthorityHost(hostHeader) ||
     !isLoopbackSocketAddress(options.remoteAddress) ||
     request.headers.get("x-psionic-remote-gateway") === "1" ||
+    Boolean(request.headers.get("x-psionic-gateway-port")?.trim()) ||
     Boolean(request.headers.get("x-forwarded-for")?.trim()) ||
     Boolean(request.headers.get("forwarded")?.trim())
   ) {
@@ -454,8 +500,8 @@ export async function handleLoopbackMcpUpstreamProxyWebRequest(
     )
   }
 
-  // 3. Resolve upstream server strictly inside parent daemon
-  const target = await registry.resolveUpstream(serverKey)
+  // 3. Resolve upstream server strictly inside parent daemon (scoped to grant.sessionId)
+  const target = await registry.resolveUpstream(serverKey, verified.grant.sessionId)
   if (!target) {
     return makeJsonResponse(
       {
@@ -544,6 +590,18 @@ export async function handleLoopbackMcpUpstreamProxyWebRequest(
   const fetchImpl = registry.getFetchImpl()
   let activeAccessToken = await target.getAccessToken?.()
 
+  const collectSecretsToScrub = (): Array<string> => {
+    const secrets: Array<string> = [...(target.getScrubSecrets?.() ?? [])]
+    if (activeAccessToken && activeAccessToken.length >= 6) {
+      secrets.push(activeAccessToken)
+    }
+    for (const v of Object.values(staticHeaders)) {
+      const stripped = v.replace(/^Bearer\s+/i, "").trim()
+      if (stripped.length >= 6) secrets.push(stripped)
+    }
+    return secrets
+  }
+
   const dispatchOnce = async (token: string | undefined | null): Promise<Response> =>
     fetchImpl(upstreamUrlObj.toString(), {
       method,
@@ -576,21 +634,37 @@ export async function handleLoopbackMcpUpstreamProxyWebRequest(
       }
     })
 
+    const secretsToScrub = collectSecretsToScrub()
     const contentType = (upstreamRes.headers.get("content-type") ?? "").toLowerCase()
     const isEventStream = contentType.includes("text/event-stream")
 
     if (isEventStream && upstreamRes.body) {
       const upstreamReader = upstreamRes.body.getReader()
+      const streamScrubber = createStreamingSecretMask(secretsToScrub, {
+        detectEncodedSecrets: true,
+        flushAtWhitespace: true
+      })
+      const sseOutEncoder = new TextEncoder()
       const stream = new ReadableStream<Uint8Array>({
         async pull(controller) {
           try {
-            const chunk = await upstreamReader.read()
-            if (chunk.done) {
-              cleanupRelay()
-              controller.close()
-              return
+            for (;;) {
+              const chunk = await upstreamReader.read()
+              if (chunk.done) {
+                const tail = streamScrubber.flush()
+                if (tail.length > 0) {
+                  controller.enqueue(sseOutEncoder.encode(tail))
+                }
+                cleanupRelay()
+                controller.close()
+                return
+              }
+              const masked = streamScrubber.push(chunk.value)
+              if (masked.length > 0) {
+                controller.enqueue(sseOutEncoder.encode(masked))
+                return
+              }
             }
-            controller.enqueue(chunk.value)
           } catch (err) {
             cleanupRelay()
             controller.error(err)
@@ -610,25 +684,13 @@ export async function handleLoopbackMcpUpstreamProxyWebRequest(
     const rawText = await upstreamRes.text()
     cleanupRelay()
 
-    // Scrub any upstream OAuth secrets from error payloads so tokens never leak via error messages
-    const secretsToScrub: Array<string> = [...(target.getScrubSecrets?.() ?? [])]
-    if (activeAccessToken && activeAccessToken.length >= 6) {
-      secretsToScrub.push(activeAccessToken)
-    }
-    for (const v of Object.values(staticHeaders)) {
-      const stripped = v.replace(/^Bearer\s+/i, "").trim()
-      if (stripped.length >= 6) secretsToScrub.push(stripped)
-    }
-
-    const shouldScrub =
-      secretsToScrub.length > 0 &&
-      (upstreamRes.status >= 400 || rawText.includes('"isError":true') || rawText.includes('"error"'))
-    const finalText = shouldScrub
-      ? scrubMcpOutputAndErrorFrame(rawText, {
-          secrets: secretsToScrub,
-          detectEncodedSecrets: true
-        }).value
-      : rawText
+    const finalText =
+      rawText.length > 0
+        ? scrubMcpOutputAndErrorFrame(rawText, {
+            secrets: secretsToScrub,
+            detectEncodedSecrets: true
+          }).value
+        : rawText
 
     return new Response(finalText, {
       status: upstreamRes.status,
@@ -636,14 +698,18 @@ export async function handleLoopbackMcpUpstreamProxyWebRequest(
     })
   } catch (err) {
     cleanupRelay()
-    const message = err instanceof Error ? err.message : String(err)
+    const rawMessage = err instanceof Error ? err.message : String(err)
+    const safeMessage = scrubMcpOutputAndErrorFrame(rawMessage, {
+      secrets: collectSecretsToScrub(),
+      detectEncodedSecrets: true
+    }).value
     return makeJsonResponse(
       {
         jsonrpc: "2.0",
         id: null,
         error: {
           code: -32002,
-          message: `Upstream MCP proxy request failed for '${serverKey}': ${message}`
+          message: `Upstream MCP proxy request failed for '${serverKey}': ${safeMessage}`
         }
       },
       502

@@ -58,6 +58,7 @@ export interface AskUserQuestionResponse {
 
 export interface AskUserQuestionRequest {
   readonly questions: ReadonlyArray<AskUserQuestionItem>
+  readonly signal?: AbortSignal | undefined
 }
 
 export type AskUserQuestionHandler = (
