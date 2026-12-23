@@ -771,6 +771,11 @@ const earnSubHandler = (subPath: ReadonlyArray<string>) =>
               }).pipe(Effect.provide(WalletRuntimeDefaultLayer), Effect.ignore)
             }
           }
+          if (typeof __PSIONIC_FEATURE_EARN__ === "undefined") {
+            return yield* Effect.promise(async () =>
+              (await import("./modes/earnCli.ts")).runEarnCli(p.earnArgs ?? [])
+            )
+          }
           return yield* Effect.promise(async () =>
             (await import("#capabilities/earn")).earnCapabilities.runEarnCli(p.earnArgs ?? [])
           )
@@ -928,7 +933,7 @@ export const Handlers = Runtime.handlers(Commands, {
           "status" | "create" | "import" | "receive" | "send" | "history" | "deposits" | "policy"
         >
       })),
-  ...(typeof __PSIONIC_FEATURE_EARN__ !== "undefined" && __PSIONIC_FEATURE_EARN__
+  ...(typeof __PSIONIC_FEATURE_EARN__ === "undefined" || __PSIONIC_FEATURE_EARN__
     ? {
         earn: {
           $: earnSubHandler(["earn"]),
@@ -938,6 +943,7 @@ export const Handlers = Runtime.handlers(Commands, {
           scan: earnSubHandler(["earn", "scan"]),
           import: earnSubHandler(["earn", "import"]),
           sell: earnSubHandler(["earn", "sell"]),
+          compute: earnSubHandler(["earn", "compute"]),
           refund: earnSubHandler(["earn", "refund"]),
           history: earnSubHandler(["earn", "history"]),
           ask: earnSubHandler(["earn", "ask"])
@@ -945,7 +951,16 @@ export const Handlers = Runtime.handlers(Commands, {
       }
     : ({} as {
         readonly earn: DeadSubTree<
-          "status" | "on" | "off" | "scan" | "import" | "sell" | "refund" | "history" | "ask"
+          | "status"
+          | "on"
+          | "off"
+          | "scan"
+          | "import"
+          | "sell"
+          | "compute"
+          | "refund"
+          | "history"
+          | "ask"
         >
       })),
   resume: routeEffectHandler(["resume"], (p, s, ctx) =>
@@ -1036,7 +1051,9 @@ export const Handlers = Runtime.handlers(Commands, {
     inspect: moduleSubHandler(["module", "inspect"]),
     mount: moduleSubHandler(["module", "mount"]),
     unmount: moduleSubHandler(["module", "unmount"]),
-    eval: moduleSubHandler(["module", "eval"])
+    eval: moduleSubHandler(["module", "eval"]),
+    publish: moduleSubHandler(["module", "publish"]),
+    install: moduleSubHandler(["module", "install"])
   },
   decision: {
     $: decisionSubHandler(["decision"]),

@@ -585,15 +585,16 @@ export function resolveCapturedInvocation(
     }
   }
   if (
-    typeof __PSIONIC_FEATURE_EARN__ !== "undefined" &&
-    __PSIONIC_FEATURE_EARN__ &&
+    (typeof __PSIONIC_FEATURE_EARN__ === "undefined" || __PSIONIC_FEATURE_EARN__) &&
     sub === "earn"
   ) {
     const rawArgs = (input["args"] as ReadonlyArray<string> | undefined) ?? []
+    const earnArgs = subChild ? [subChild, ...rawArgs] : [...rawArgs]
     return {
       ...base,
       mode: "earn",
-      earnArgs: subChild ? [subChild, ...rawArgs] : [...rawArgs]
+      earnArgs,
+      json: base.json || earnArgs.includes("--json")
     }
   }
   if (

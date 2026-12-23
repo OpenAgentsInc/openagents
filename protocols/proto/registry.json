@@ -2990,6 +2990,30 @@
       "note": "Compositional <20s 3-Stage StackQuarantineGate (Stage A static #authority & Null(U) cross-talk <= 0.02, Stage B SO-09 counterfactual replay + DEAD-TB-009 guard, Stage C LOCO & Shapley 10,000-bps attribution into NIP-EVAL kind:3189; #15009)."
     },
     {
+      "id": "openagents.executor.modular-manifest.v1",
+      "kind": "profile",
+      "owner": "psionic",
+      "schema": "protocols/proto/coder/modular-manifest-v1.json",
+      "codec": "vendor/psionic/psionic/lib/peer/module-registry.coax",
+      "check": "test -f protocols/proto/coder/modular-manifest-v1.json",
+      "step": "new",
+      "files": [
+        "vendor/psionic/psionic/lib/peer/module-registry.coax",
+        "packages/shared/src/modular-span-bridge.ts",
+        "packages/agent/src/plugin/swarmFetcher.ts",
+        "packages/agent/src/plugin/revocationSubscriber.ts"
+      ],
+      "tests": [
+        "protocols/proto/coder/modular-manifest-v1.json",
+        "vendor/psionic/psionic/tests/mm06-modular-registry-checks.coax",
+        "packages/shared/src/modular-span-bridge.pbt.test.ts",
+        "packages/agent/src/clearing/__tests__/royaltyConservation.tear.ts",
+        "packages/agent/src/plugin/__tests__/modularSwarmRevocation.test.ts",
+        "apps/psionic-code/tests/mm06-cartridge-diloco-royalty.dst.test.ts"
+      ],
+      "note": "Closed 3-class RFC 8785 JCS module manifest contract (Class-E exact Wasm [12 keys], Class-C calibrated_cartridge ZCT1 [18 keys], Class-M memory_engram ZEG1 [12 keys]) bound to Nostr kind:30212 (t = oa:module-manifest:v1), BEP-52 BitTorrent v2 btmh_sha256, and kind:3185 revocation (#15010, MM-06)."
+    },
+    {
       "id": "openagents.explorer.tx.v1",
       "kind": "profile",
       "owner": "protocol",

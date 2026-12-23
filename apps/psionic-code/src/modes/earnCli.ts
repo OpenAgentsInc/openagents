@@ -14,6 +14,7 @@ import {
   EARN_CONCIERGE_SURFACE_VALUE,
   mergeEarnAndTraceSellerReceipts
 } from "@openagentsinc/shared/earn-concierge.ts"
+import { isValidModularModuleId } from "@openagentsinc/shared/modular-span-bridge.ts"
 import type { TraceAttribution, TraceVisibility } from "@openagentsinc/shared/trace-broker.ts"
 import {
   importForeignConversationsToDir,
@@ -34,13 +35,18 @@ import {
   computeEarnLocalOverview,
   DEFAULT_EARN_SCAN_LIMIT,
   EarnToolController,
+  runEarnComputeCartridgeDiloco,
   scanEarnUnsoldTraces
 } from "../earn/earnTools.ts"
+import type { CartridgeSparkSettlementDriver } from "../earn/cartridgeDiloco.ts"
 import { executeDaveRefund, prepareDaveRefund } from "../earn/earnRefund.ts"
 
 export interface EarnCliDependencies extends EarnConciergeSessionOptions {
   readonly stdout?: ((chunk: string) => void) | undefined
   readonly stderr?: ((chunk: string) => void) | undefined
+  readonly writeStdout?: ((chunk: string) => void) | undefined
+  readonly writeStderr?: ((chunk: string) => void) | undefined
+  readonly sparkSettlementDriver?: CartridgeSparkSettlementDriver | undefined
 }
 
 const HELP_TEXT = [
@@ -54,6 +60,8 @@ const HELP_TEXT = [
   "  import  <file-or-dir> [--out <dir>]  Convert ChatGPT/Claude/Hermes/any conversation export to canonical ATIF-v2.0 locally",
   "  sell    [--visibility private|public] [--attribution npub|anonymous|none] [--limit N] [--dry-run] [--yes] [--json]",
   "                                       Scrub eligible traces via Coax Wasm, negotiate with Dave, and settle 0-fee Spark L2 sats",
+  "  compute --role train --target cartridge:<slug> [--peers N] [--byzantine N] [--rounds K] [--json]",
+  "                                       Run Owner-First (<5ms abort, #14688, AC-only, <=80C) W5 ZCT1 Cartridge DiLoCo",
   "  refund  [--amount N] [--dry-run] [--yes] [--json]",
   "                                       Return sats back to Sovereign Agent #4 (Dave) over 0-fee Spark L2 (auto-discovers Dave)",
   "  history [--limit N] [--json]         List settled Sovereign Agent #4 (Dave) Spark L2 payouts & refunds",
@@ -187,12 +195,177 @@ function formatSatsEstimateRange(minSats: number, maxSats: number, prefix = "~�
   return minSats === maxSats ? `${prefix}${minStr} sats` : `${prefix}${minStr}–${maxStr} sats`
 }
 
+interface ParsedEarnComputeArgs {
+  readonly ok: true
+  readonly help: boolean
+  readonly json: boolean
+  readonly role: "train"
+  readonly target: string
+  readonly peers: number
+  readonly byzantine: number
+  readonly rounds: number
+  readonly metalLockPath?: string | undefined
+  readonly onlyOnAc?: boolean | undefined
+  readonly onBattery?: boolean | undefined
+  readonly gpuTempC?: number | undefined
+  readonly maxGpuTempC?: number | undefined
+}
+
+import { checkCh247Blindness } from "../systemone/stackQuarantineGate.ts"
+
+function parseEarnComputeArgs(
+  rawArgv: ReadonlyArray<string>
+): ParsedEarnComputeArgs | { readonly ok: false; readonly json: boolean; readonly error: string } {
+  let help = false
+  let json = false
+  let role: string | undefined
+  let target: string | undefined
+  let peers = 4
+  let byzantine = 1
+  let rounds = 3
+  let metalLockPath: string | undefined
+  let onlyOnAc: boolean | undefined
+  let onBattery: boolean | undefined
+  let gpuTempC: number | undefined
+  let maxGpuTempC: number | undefined
+  let skippedSub = false
+
+  const fail = (error: string) => ({ ok: false as const, json, error })
+  const takeVal = (_flag: string, idx: number): { readonly val: string; readonly next: number } | undefined => {
+    const nxt = rawArgv[idx + 1]
+    if (nxt === undefined || (nxt.startsWith("-") && !/^-\d/.test(nxt))) return undefined
+    return { val: nxt, next: idx + 1 }
+  }
+  const parseStrictInt = (raw: string): number | undefined => {
+    const trimmed = raw.trim()
+    if (!/^-?\d+$/.test(trimmed)) return undefined
+    const n = Number.parseInt(trimmed, 10)
+    return Number.isSafeInteger(n) ? n : undefined
+  }
+
+  for (let i = 0; i < rawArgv.length; i += 1) {
+    const tok = rawArgv[i]!
+    if (!skippedSub && tok.trim().toLowerCase() === "compute") {
+      skippedSub = true
+      continue
+    }
+    if (tok === "-h" || tok === "--help") {
+      help = true
+      continue
+    }
+    if (tok === "--json") {
+      json = true
+      continue
+    }
+    if (tok === "--on-battery") {
+      onBattery = true
+      continue
+    }
+    if (tok === "--allow-battery") {
+      onlyOnAc = false
+      continue
+    }
+    const eqIdx = tok.indexOf("=")
+    const flagName = eqIdx > 0 ? tok.slice(0, eqIdx) : tok
+    const inlineVal = eqIdx > 0 ? tok.slice(eqIdx + 1) : undefined
+
+    if (
+      flagName === "--role" ||
+      flagName === "--target" ||
+      flagName === "--peers" ||
+      flagName === "--byzantine" ||
+      flagName === "--rounds" ||
+      flagName === "--metal-lock-path" ||
+      flagName === "--only-on-ac" ||
+      flagName === "--max-gpu-temp-c" ||
+      flagName === "--gpu-temp-c"
+    ) {
+      let rawVal = inlineVal
+      if (rawVal === undefined) {
+        const taken = takeVal(flagName, i)
+        if (!taken) return fail(`Missing value for '${flagName}' in 'psionic-code earn compute'.`)
+        rawVal = taken.val
+        i = taken.next
+      }
+      const val = rawVal.trim()
+      if (!val) return fail(`Empty value for '${flagName}' in 'psionic-code earn compute'.`)
+      if (flagName === "--role") role = val
+      else if (flagName === "--target") target = val
+      else if (flagName === "--metal-lock-path") metalLockPath = val
+      else if (flagName === "--only-on-ac") {
+        const lower = val.toLowerCase()
+        if (lower !== "true" && lower !== "false" && lower !== "1" && lower !== "0") {
+          return fail(`Invalid --only-on-ac '${val}': expected true or false.`)
+        }
+        onlyOnAc = lower === "true" || lower === "1"
+      } else if (flagName === "--peers") {
+        const n = parseStrictInt(val)
+        if (n === undefined || n < 1 || n > 32) return fail(`Invalid --peers '${val}': expected integer 1..32.`)
+        peers = n
+      } else if (flagName === "--byzantine") {
+        const n = parseStrictInt(val)
+        if (n === undefined || n < 0 || n > 10) return fail(`Invalid --byzantine '${val}': expected integer >= 0.`)
+        byzantine = n
+      } else if (flagName === "--rounds") {
+        const n = parseStrictInt(val)
+        if (n === undefined || n < 1 || n > 64) return fail(`Invalid --rounds '${val}': expected integer 1..64.`)
+        rounds = n
+      } else if (flagName === "--max-gpu-temp-c" || flagName === "--gpu-temp-c") {
+        const n = Number(val)
+        if (!Number.isFinite(n) || n <= 0 || n > 150) return fail(`Invalid ${flagName} '${val}': expected temperature in °C.`)
+        if (flagName === "--max-gpu-temp-c") maxGpuTempC = n
+        else gpuTempC = n
+      }
+      continue
+    }
+    if (tok.startsWith("-")) {
+      return fail(`Unrecognized flag '${tok}' in 'psionic-code earn compute'.`)
+    }
+    return fail(`Unexpected positional argument '${tok}' in 'psionic-code earn compute'.`)
+  }
+
+  if (help) {
+    return { ok: true, help: true, json, role: "train", target: "cartridge:zealot-gate", peers, byzantine, rounds }
+  }
+  if (role !== "train") {
+    return fail(`Invalid or missing --role '${role ?? ""}': 'psionic-code earn compute' requires '--role train'.`)
+  }
+  if (!target || !target.startsWith("cartridge:")) {
+    return fail(`Invalid or missing --target '${target ?? ""}': expected 'cartridge:<slug>'.`)
+  }
+  const rawSlug = target.slice("cartridge:".length)
+  if (!checkCh247Blindness(rawSlug).clean) {
+    return fail(`Refused --target '${target}': Ch. 247 confirm/vault split token is forbidden.`)
+  }
+  if (!isValidModularModuleId(rawSlug)) {
+    return fail(`Invalid --target '${target}': slug must satisfy modular module_id grammar ([a-z0-9][a-z0-9._:-]{0,63}, <= 64 chars, lowercase).`)
+  }
+  if (3 * byzantine >= peers) {
+    return fail(`Byzantine quorum violated: --byzantine (${byzantine}) must satisfy 3 * byzantine < --peers (${peers}).`)
+  }
+  return {
+    ok: true,
+    help: false,
+    json,
+    role: "train",
+    target,
+    peers,
+    byzantine,
+    rounds,
+    metalLockPath,
+    onlyOnAc,
+    onBattery,
+    gpuTempC,
+    maxGpuTempC
+  }
+}
+
 export async function runEarnCli(
   argv: ReadonlyArray<string>,
   deps: EarnCliDependencies = {}
 ): Promise<number> {
-  const out = deps.stdout ?? ((chunk: string) => process.stdout.write(chunk))
-  const err = deps.stderr ?? ((chunk: string) => process.stderr.write(chunk))
+  const out = deps.stdout ?? deps.writeStdout ?? ((chunk: string) => process.stdout.write(chunk))
+  const err = deps.stderr ?? deps.writeStderr ?? ((chunk: string) => process.stderr.write(chunk))
   const parsed = parseEarnCliArgs(argv)
 
   if (parsed.help || parsed.sub === "help") {
@@ -630,6 +803,52 @@ export async function runEarnCli(
         }
       }
       return 0
+    }
+
+    if (parsed.sub === "compute") {
+      const comp = parseEarnComputeArgs(argv)
+      if (!comp.ok) {
+        if (comp.json || parsed.json) {
+          err(`${JSON.stringify({ ok: false, code: "invalid_compute_args", error: comp.error })}\n`)
+        } else {
+          err(`${comp.error}\n`)
+        }
+        return 2
+      }
+      if (comp.help) {
+        out(HELP_TEXT)
+        return 0
+      }
+      const receipt = await runEarnComputeCartridgeDiloco({
+        homeDir: deps.homeDir,
+        targetCartridgeSlug: comp.target,
+        peersCount: comp.peers,
+        byzantineCount: comp.byzantine,
+        rounds: comp.rounds,
+        sparkSettlementDriver: deps.sparkSettlementDriver,
+        governorConfig: {
+          metalLockPath: comp.metalLockPath,
+          onlyOnAc: comp.onlyOnAc,
+          onBattery: comp.onBattery,
+          gpuTempC: comp.gpuTempC,
+          maxGpuTempC: comp.maxGpuTempC
+        }
+      })
+      if (comp.json || parsed.json) {
+        out(`${JSON.stringify(receipt, null, 2)}\n`)
+      } else {
+        out(
+          [
+            `Psionic Code Earn Compute · W5 Cartridge DiLoCo (${receipt.target})`,
+            `  Status:     ${receipt.status} (ok=${String(receipt.ok)})`,
+            `  Governor:   ${receipt.admission.status} (priority=${receipt.admission.priority}, lock=${receipt.admission.metalLockPath})`,
+            `  Bandwidth:  ~${(receipt.meanWorkerDeltaBytes / (1024 * 1024)).toFixed(2)} MiB ZCT1 delta vs ${(receipt.trunkBytes / (1024 * 1024)).toFixed(1)} MiB trunk (${receipt.bandwidthReductionRatio}x smaller)`,
+            `  Survival:   ${receipt.consecutiveSurvivedSteps}/${receipt.kSurvivalRequired} consecutive outer steps (escrowUnlocked=${String(receipt.escrowUnlocked)})`,
+            `  Reason:     ${receipt.reason}`
+          ].join("\n") + "\n"
+        )
+      }
+      return receipt.ok ? 0 : 1
     }
 
     err(`Unknown earn subcommand '${parsed.sub}'.\n\n${HELP_TEXT}`)

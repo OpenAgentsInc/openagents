@@ -15,6 +15,7 @@
  *   5. `real_bitcoin_moved === true` permitted ONLY when `settled_at > 0` AND `settlement_commitment`
  *      is a verified non-zero 64-hex preimage/txid (`settled_at === 0 && settlement_commitment === ""` otherwise).
  */
+import { type ModularModuleClass } from "@openagentsinc/shared/modular-span-bridge.ts"
 import {
   AUTHOR_ROYALTY_V1_SCHEMA,
   CAPABILITY_PAYOUT_V1_SCHEMA,
@@ -26,6 +27,7 @@ import {
   assertXpNonConvertibleToMoney,
   encodeAuthorRoyaltyV1Jcs,
   encodeCapabilityPayoutV1Jcs,
+  formatUsdMicrosExact,
   isNonZeroLowerHex64,
   isSafeNonNegativeInt,
   isSafePositiveInt,
@@ -59,12 +61,95 @@ export class AuthorRoyaltySweeperError extends Schema.TaggedError<AuthorRoyaltyS
       "invalid_verdict_digest",
       "untruthful_settlement_commitment",
       "settlement_driver_failed",
-      "receipt_already_swept"
+      "receipt_already_swept",
+      "invalid_loco_attribution_bps",
+      "cyclic_dependency_dag",
+      "invalid_modular_stack_split"
     ]),
     authorPubkey: Schema.optionalKey(Schema.String),
     message: Schema.String
   }
 ) {}
+
+export type ModularDagContributorRole =
+  | "cartridge_author"
+  | "trunk_diloco_contributor"
+  | "atif_trace_contributor"
+  | "upstream_module"
+
+export interface ModularDagDependencyEdge {
+  readonly nodeId: string
+  readonly releaseDigest: string
+  readonly authorPubkey: string
+  readonly weightBps: number
+  readonly role?: ModularDagContributorRole | undefined
+}
+
+export interface ModularCartridgeRoyaltyInput {
+  readonly cartridgeId: string
+  readonly moduleClass?: ModularModuleClass | undefined
+  readonly weightSha256: string
+  readonly authorPubkey: string
+  readonly attributionShareBps?: number | undefined
+  readonly quarantined?: boolean | undefined
+  readonly depShareBps?: number | undefined
+  readonly dependencies?: ReadonlyArray<ModularDagDependencyEdge> | undefined
+}
+
+export interface ComputeLocoWeightedDagSplitsInput {
+  readonly priceMsat: number
+  readonly priceUsdMicros?: number | undefined
+  readonly platformShareBps?: number | undefined
+  readonly cartridges: ReadonlyArray<ModularCartridgeRoyaltyInput>
+  readonly attributionShareBps?: Readonly<Record<string, number>> | undefined
+  readonly dependencyGraph?: ReadonlyMap<string, ReadonlyArray<ModularDagDependencyEdge>> | undefined
+  readonly fallbackAuthorPubkey?: string | undefined
+  readonly rejectCycles?: boolean | undefined
+}
+
+export interface ModularRoyaltyUiSummary {
+  readonly totalFormattedUsd: string
+  readonly authorPoolFormattedUsd: string
+  readonly upstreamDagFormattedUsd: string
+  readonly platformFormattedUsd: string
+  readonly cartridgeShares: ReadonlyArray<{
+    readonly cartridgeId: string
+    readonly attributionShareBps: number
+    readonly formattedUsd: string
+    readonly quarantined: boolean
+  }>
+}
+
+export interface ModularUpstreamRoyaltyLeg {
+  readonly nodeId: string
+  readonly releaseDigest: string
+  readonly authorPubkey: string
+  readonly role: ModularDagContributorRole
+  readonly hopDepth: number
+  readonly allocatedMsat: number
+}
+
+export interface CartridgeRoyaltyAllocation {
+  readonly cartridgeId: string
+  readonly weightSha256: string
+  readonly authorPubkey: string
+  readonly attributionShareBps: number
+  readonly quarantined: boolean
+  readonly poolMsat: number
+  readonly directAuthorMsat: number
+  readonly upstreamDepMsat: number
+  readonly upstreamLegs: ReadonlyArray<ModularUpstreamRoyaltyLeg>
+}
+
+export interface LocoWeightedDagSplitResult {
+  readonly priceMsat: number
+  readonly authorMsat: number
+  readonly depMsat: number
+  readonly platformMsat: number
+  readonly cartridgeAllocations: ReadonlyArray<CartridgeRoyaltyAllocation>
+  readonly msatByAuthorPubkey: ReadonlyMap<string, number>
+  readonly uiSummary: ModularRoyaltyUiSummary
+}
 
 export interface TransitiveDependencyLeg {
   readonly pluginId: string
@@ -1007,6 +1092,114 @@ export class AuthorRoyaltySweeper {
       }
     })
   }
+
+  accrueModularStackRoyalties(
+    input: ComputeLocoWeightedDagSplitsInput & {
+      readonly turnReceiptId: string
+      readonly settledAtUnixSec?: number | undefined
+      readonly outcome?: CapabilityReceiptV1["outcome"] | undefined
+    }
+  ): {
+    readonly turnReceiptId: string
+    readonly turnDigest: string
+    readonly duplicate: boolean
+    readonly outcome: CapabilityReceiptV1["outcome"]
+    readonly split: LocoWeightedDagSplitResult
+    readonly uiSummary: ModularRoyaltyUiSummary
+  } {
+    const cleanTurnId = input.turnReceiptId.trim()
+    if (!cleanTurnId || SECRET_COMMITMENT_PREFIX_RE.test(cleanTurnId)) {
+      throw new AuthorRoyaltySweeperError({
+        code: "invalid_modular_stack_split",
+        message: "turnReceiptId must be a non-empty non-secret identifier."
+      })
+    }
+    const outcome: CapabilityReceiptV1["outcome"] = input.outcome ?? "served"
+    const settledAt =
+      input.settledAtUnixSec !== undefined && isSafePositiveInt(input.settledAtUnixSec)
+        ? input.settledAtUnixSec
+        : MIN_COAX_PERIOD_UNIX_SECONDS
+    const turnDigest = sha256HexJcs({
+      domain: "openagents.modular.stack-royalty-turn.v1",
+      turnReceiptId: cleanTurnId
+    })
+
+    if (outcome !== "served") {
+      const zeroSplit = computeLocoWeightedDagSplits({
+        ...input,
+        priceMsat: 0,
+        priceUsdMicros: 0
+      })
+      return {
+        turnReceiptId: cleanTurnId,
+        turnDigest,
+        duplicate: this.ingestedReceiptDigests.has(turnDigest),
+        outcome,
+        split: zeroSplit,
+        uiSummary: zeroSplit.uiSummary
+      }
+    }
+
+    const split = computeLocoWeightedDagSplits(input)
+    if (
+      this.ingestedReceiptDigests.has(turnDigest) ||
+      this.accruedReceiptsByKey.has(cleanTurnId)
+    ) {
+      return {
+        turnReceiptId: cleanTurnId,
+        turnDigest,
+        duplicate: true,
+        outcome,
+        split,
+        uiSummary: split.uiSummary
+      }
+    }
+
+    this.ingestedReceiptDigests.add(turnDigest)
+    const deltas = new Map<string, number>()
+    for (const [pubkey, deltaMsat] of split.msatByAuthorPubkey.entries()) {
+      if (deltaMsat <= 0) continue
+      const cleanPub = pubkey.trim().toLowerCase()
+      deltas.set(cleanPub, (deltas.get(cleanPub) ?? 0) + deltaMsat)
+      let bucket = this.authorBuckets.get(cleanPub)
+      if (!bucket) {
+        bucket = { accruedMsat: 0, pendingReceiptDigests: new Set(), latestSettledAt: settledAt }
+        this.authorBuckets.set(cleanPub, bucket)
+      }
+      bucket.accruedMsat += deltaMsat
+      bucket.pendingReceiptDigests.add(turnDigest)
+      if (settledAt > bucket.latestSettledAt) {
+        bucket.latestSettledAt = settledAt
+      }
+    }
+
+    const rec: AccruedReceiptRecord = {
+      receiptId: cleanTurnId,
+      receiptDigest: turnDigest,
+      authorDeltasMsat: new Map(deltas),
+      reversed: false
+    }
+    this.accruedReceiptsByKey.set(cleanTurnId, rec)
+    this.accruedReceiptsByKey.set(turnDigest, rec)
+
+    return {
+      turnReceiptId: cleanTurnId,
+      turnDigest,
+      duplicate: false,
+      outcome,
+      split,
+      uiSummary: split.uiSummary
+    }
+  }
+
+  sweepModularStackRoyaltiesEffect(
+    input: SweepModularStackRoyaltiesInput
+  ): Effect.Effect<
+    SweepModularStackRoyaltiesResult,
+    AuthorRoyaltySweeperError | ConservationViolationError | PluginWireValidationError | NonConvertibleXpError
+  > {
+    return sweepModularStackRoyaltiesEffect(this, input)
+  }
 }
 
 function invokeSettlementDriverEffect(
@@ -1035,3 +1228,589 @@ function invokeSettlementDriverEffect(
     }
   })
 }
+
+// ============================================================================
+// MM-06 (`openagents#15010`): LOCO-Weighted Multi-Cartridge & Transitive DAG
+// Royalties (`BigInt` Hamilton Largest-Remainder, `0`-Dust, Two-Rail USD/Spark)
+// ============================================================================
+
+export type SweepModularStackRoyaltiesInput = ComputeLocoWeightedDagSplitsInput &
+  SweepSettledRoyaltiesOptions & {
+    readonly turnReceiptId: string
+    readonly settledAtUnixSec?: number | undefined
+    readonly outcome?: CapabilityReceiptV1["outcome"] | undefined
+  }
+
+export interface SweepModularStackRoyaltiesResult {
+  readonly turnReceiptId: string
+  readonly duplicate: boolean
+  readonly outcome: CapabilityReceiptV1["outcome"]
+  readonly split: LocoWeightedDagSplitResult
+  readonly uiSummary: ModularRoyaltyUiSummary
+  readonly sweep: SweepSettledRoyaltiesResult
+}
+
+const MODULAR_NODE_ID_RE = /^[a-z0-9][a-z0-9._:/-]{0,127}$/
+
+function isValidModularNodeId(id: string): boolean {
+  return (
+    typeof id === "string" &&
+    MODULAR_NODE_ID_RE.test(id) &&
+    !id.includes("..") &&
+    !SECRET_COMMITMENT_PREFIX_RE.test(id)
+  )
+}
+
+function splitWeightedBigIntItems<T extends { readonly tieId: string; readonly tiePubkey: string; readonly weightBps: number }>(
+  poolAmount: number,
+  items: ReadonlyArray<T>
+): ReadonlyArray<{ readonly item: T; readonly allocated: number }> {
+  if (poolAmount <= 0 || items.length === 0) {
+    return items.map((item) => ({ item, allocated: 0 }))
+  }
+  const rawWeightSum = items.reduce((acc, it) => acc + BigInt(Math.max(0, it.weightBps)), 0n)
+  const useEqual = rawWeightSum === 0n
+  const totalWeight = useEqual ? BigInt(items.length) : rawWeightSum
+  const poolBig = BigInt(poolAmount)
+
+  const quotients: Array<bigint> = []
+  const rems: Array<{
+    readonly index: number
+    readonly rem: bigint
+    readonly weightBps: number
+    readonly tiePubkey: string
+    readonly tieId: string
+  }> = []
+  let qSum = 0n
+  for (let i = 0; i < items.length; i += 1) {
+    const it = items[i]!
+    const w = useEqual ? 1n : BigInt(Math.max(0, it.weightBps))
+    const prod = poolBig * w
+    const q = prod / totalWeight
+    const r = prod % totalWeight
+    quotients.push(q)
+    qSum += q
+    rems.push({ index: i, rem: r, weightBps: it.weightBps, tiePubkey: it.tiePubkey, tieId: it.tieId })
+  }
+  const leftover = Number(poolBig - qSum)
+  rems.sort((a, b) => {
+    if (b.rem !== a.rem) return b.rem > a.rem ? 1 : -1
+    if (b.weightBps !== a.weightBps) return b.weightBps - a.weightBps
+    if (a.tiePubkey !== b.tiePubkey) return a.tiePubkey < b.tiePubkey ? -1 : 1
+    return a.tieId < b.tieId ? -1 : a.tieId > b.tieId ? 1 : 0
+  })
+  for (let k = 0; k < leftover; k += 1) {
+    const w = rems[k]
+    if (w) quotients[w.index] = (quotients[w.index] ?? 0n) + 1n
+  }
+  return items.map((item, idx) => ({ item, allocated: Number(quotients[idx] ?? 0n) }))
+}
+
+function validateModularEdges(
+  edges: ReadonlyArray<ModularDagDependencyEdge>,
+  parentNodeId: string,
+  rejectSelfLoop: boolean
+): ReadonlyArray<ModularDagDependencyEdge> {
+  let sumBps = 0
+  const seen = new Set<string>()
+  for (const edge of edges) {
+    if (!isValidModularNodeId(edge.nodeId)) {
+      throw new AuthorRoyaltySweeperError({ code: "invalid_modular_stack_split", message: `Invalid DAG nodeId "${String(edge.nodeId)}".` })
+    }
+    if (rejectSelfLoop && edge.nodeId === parentNodeId) {
+      throw new AuthorRoyaltySweeperError({ code: "cyclic_dependency_dag", message: `Self-dependency on "${edge.nodeId}".` })
+    }
+    if (seen.has(edge.nodeId)) {
+      throw new AuthorRoyaltySweeperError({ code: "invalid_modular_stack_split", message: `Duplicate dependency "${edge.nodeId}".` })
+    }
+    seen.add(edge.nodeId)
+    if (!isNonZeroLowerHex64(edge.releaseDigest) || !isNonZeroLowerHex64(edge.authorPubkey)) {
+      throw new AuthorRoyaltySweeperError({ code: "invalid_modular_stack_split", message: "DAG edge requires non-zero 64-hex digest and pubkey." })
+    }
+    if (!isSafeNonNegativeInt(edge.weightBps, PLUGIN_MAX_BPS)) {
+      throw new AuthorRoyaltySweeperError({ code: "invalid_modular_stack_split", message: "Invalid DAG edge weightBps." })
+    }
+    sumBps += edge.weightBps
+  }
+  if (sumBps > PLUGIN_MAX_BPS) {
+    throw new AuthorRoyaltySweeperError({ code: "invalid_modular_stack_split", message: "DAG edge weightBps sum exceeds 10000." })
+  }
+  return edges
+}
+function buildCombinedModularDependencyGraph(
+  cartridges: ReadonlyArray<ModularCartridgeRoyaltyInput>,
+  graph: ReadonlyMap<string, ReadonlyArray<ModularDagDependencyEdge>> | undefined
+): ReadonlyMap<string, ReadonlyArray<ModularDagDependencyEdge>> {
+  const combined = new Map<string, ReadonlyArray<ModularDagDependencyEdge>>()
+  if (graph) {
+    for (const [k, v] of graph.entries()) {
+      combined.set(k, v)
+    }
+  }
+  for (const c of cartridges) {
+    if (!c.dependencies || c.dependencies.length === 0) continue
+    const vKey = makeNodeKey(c.cartridgeId, c.weightSha256)
+    if (!combined.has(vKey)) {
+      combined.set(vKey, c.dependencies)
+    }
+    if (!combined.has(c.cartridgeId)) {
+      combined.set(c.cartridgeId, c.dependencies)
+    }
+  }
+  return combined
+}
+
+function lookupGraphChildren(
+  graph: ReadonlyMap<string, ReadonlyArray<ModularDagDependencyEdge>> | undefined,
+  nodeId: string,
+  releaseDigest: string
+): ReadonlyArray<ModularDagDependencyEdge> {
+  if (!graph) return []
+  return graph.get(makeNodeKey(nodeId, releaseDigest)) ?? graph.get(nodeId) ?? []
+}
+
+function assertAcyclicModularDag(
+  cartridges: ReadonlyArray<ModularCartridgeRoyaltyInput>,
+  graph: ReadonlyMap<string, ReadonlyArray<ModularDagDependencyEdge>>
+): void {
+  const memoReachable = new Map<string, ReadonlySet<string>>()
+  const visitingKeys = new Set<string>()
+  const visitingIds = new Set<string>()
+
+  const visit = (
+    nodeId: string,
+    releaseDigest: string,
+    edges: ReadonlyArray<ModularDagDependencyEdge>
+  ): ReadonlySet<string> => {
+    const vKey = makeNodeKey(nodeId, releaseDigest)
+    const validEdges = validateModularEdges(edges, nodeId, true)
+    const reachableIds = new Set<string>()
+
+    for (const edge of validEdges) {
+      const cKey = makeNodeKey(edge.nodeId, edge.releaseDigest)
+      if (visitingKeys.has(cKey) || visitingIds.has(edge.nodeId)) {
+        throw new AuthorRoyaltySweeperError({
+          code: "cyclic_dependency_dag",
+          message: `Cycle detected in modular royalty DAG at "${edge.nodeId}".`
+        })
+      }
+      const cached = memoReachable.get(cKey)
+      if (cached !== undefined) {
+        for (const rId of cached) {
+          if (visitingIds.has(rId)) {
+            throw new AuthorRoyaltySweeperError({
+              code: "cyclic_dependency_dag",
+              message: `Cycle detected in modular royalty DAG at "${rId}".`
+            })
+          }
+          reachableIds.add(rId)
+        }
+        reachableIds.add(edge.nodeId)
+        continue
+      }
+      visitingKeys.add(cKey)
+      visitingIds.add(edge.nodeId)
+      const childReach = visit(
+        edge.nodeId,
+        edge.releaseDigest,
+        lookupGraphChildren(graph, edge.nodeId, edge.releaseDigest)
+      )
+      visitingKeys.delete(cKey)
+      visitingIds.delete(edge.nodeId)
+      reachableIds.add(edge.nodeId)
+      for (const rId of childReach) {
+        reachableIds.add(rId)
+      }
+    }
+
+    memoReachable.set(vKey, reachableIds)
+    return reachableIds
+  }
+
+  for (const c of cartridges) {
+    if (!c.dependencies || c.dependencies.length === 0) continue
+    const rootKey = makeNodeKey(c.cartridgeId, c.weightSha256)
+    visitingKeys.clear()
+    visitingIds.clear()
+    visitingKeys.add(rootKey)
+    visitingIds.add(c.cartridgeId)
+    visit(c.cartridgeId, c.weightSha256, c.dependencies)
+  }
+}
+
+function fanOutModularEdgesMsat(input: {
+  readonly depMsat: number
+  readonly rootNodeId: string
+  readonly rootReleaseDigest: string
+  readonly dependencies: ReadonlyArray<ModularDagDependencyEdge>
+  readonly dependencyGraph: ReadonlyMap<string, ReadonlyArray<ModularDagDependencyEdge>> | undefined
+  readonly rejectCycles: boolean
+}): ReadonlyArray<ModularUpstreamRoyaltyLeg> {
+  if (input.depMsat <= 0) return []
+  const validatedRoot = validateModularEdges(input.dependencies, input.rootNodeId, input.rejectCycles)
+  const acyclicRoot = validatedRoot.filter((e) => e.nodeId !== input.rootNodeId)
+  if (acyclicRoot.length === 0) {
+    throw new AuthorRoyaltySweeperError({
+      code: "missing_dependencies_for_nonzero_dep_msat",
+      message: `Cartridge "${input.rootNodeId}" has depMsat=${input.depMsat} > 0 with empty dependencies.`
+    })
+  }
+
+  interface QueueItem {
+    readonly edge: ModularDagDependencyEdge
+    readonly hopDepth: number
+    readonly poolMsat: number
+    readonly visited: ReadonlySet<string>
+  }
+
+  const rootVisited = new Set<string>([
+    input.rootNodeId,
+    makeNodeKey(input.rootNodeId, input.rootReleaseDigest)
+  ])
+  const firstSplits = splitWeightedBigIntItems(
+    input.depMsat,
+    acyclicRoot.map((edge) => ({ edge, tieId: edge.nodeId, tiePubkey: edge.authorPubkey, weightBps: edge.weightBps }))
+  )
+  const queue: Array<QueueItem> = []
+  for (const sp of firstSplits) {
+    if (sp.allocated <= 0) continue
+    const nextVis = new Set(rootVisited)
+    nextVis.add(sp.item.edge.nodeId)
+    nextVis.add(makeNodeKey(sp.item.edge.nodeId, sp.item.edge.releaseDigest))
+    queue.push({ edge: sp.item.edge, hopDepth: 1, poolMsat: sp.allocated, visited: nextVis })
+  }
+
+  const legs: Array<ModularUpstreamRoyaltyLeg> = []
+  let head = 0
+  while (head < queue.length) {
+    const cur = queue[head]!
+    head += 1
+    const rawChildren = lookupGraphChildren(input.dependencyGraph, cur.edge.nodeId, cur.edge.releaseDigest)
+    const validChildren =
+      rawChildren.length > 0 ? validateModularEdges(rawChildren, cur.edge.nodeId, input.rejectCycles) : []
+    const acyclicChildren: Array<ModularDagDependencyEdge> = []
+    for (const ch of validChildren) {
+      const chKey = makeNodeKey(ch.nodeId, ch.releaseDigest)
+      if (cur.visited.has(ch.nodeId) || cur.visited.has(chKey)) {
+        if (input.rejectCycles) {
+          throw new AuthorRoyaltySweeperError({ code: "cyclic_dependency_dag", message: `Cycle at "${ch.nodeId}".` })
+        }
+        continue
+      }
+      acyclicChildren.push(ch)
+    }
+    const fwdBps = Math.min(PLUGIN_MAX_BPS, acyclicChildren.reduce((a, c) => a + Math.max(0, c.weightBps), 0))
+    if (acyclicChildren.length === 0 || fwdBps <= 0) {
+      legs.push({
+        nodeId: cur.edge.nodeId,
+        releaseDigest: cur.edge.releaseDigest,
+        authorPubkey: cur.edge.authorPubkey,
+        role: cur.edge.role ?? "upstream_module",
+        hopDepth: cur.hopDepth,
+        allocatedMsat: cur.poolMsat
+      })
+      continue
+    }
+    const forwardedMsat = Number((BigInt(cur.poolMsat) * BigInt(fwdBps)) / 10_000n)
+    const retainedMsat = cur.poolMsat - forwardedMsat
+    if (retainedMsat > 0) {
+      legs.push({
+        nodeId: cur.edge.nodeId,
+        releaseDigest: cur.edge.releaseDigest,
+        authorPubkey: cur.edge.authorPubkey,
+        role: cur.edge.role ?? "upstream_module",
+        hopDepth: cur.hopDepth,
+        allocatedMsat: retainedMsat
+      })
+    }
+    if (forwardedMsat > 0) {
+      const chSplits = splitWeightedBigIntItems(
+        forwardedMsat,
+        acyclicChildren.map((edge) => ({ edge, tieId: edge.nodeId, tiePubkey: edge.authorPubkey, weightBps: edge.weightBps }))
+      )
+      for (const cs of chSplits) {
+        if (cs.allocated <= 0) continue
+        const cv = new Set(cur.visited)
+        cv.add(cs.item.edge.nodeId)
+        cv.add(makeNodeKey(cs.item.edge.nodeId, cs.item.edge.releaseDigest))
+        queue.push({ edge: cs.item.edge, hopDepth: cur.hopDepth + 1, poolMsat: cs.allocated, visited: cv })
+      }
+    }
+  }
+  return legs
+}
+/**
+ * Builds the Two-Rail v1.0 UI-facing summary (`$X.XX` USD credits ONLY — zero `sats`,
+ * `Bitcoin`, `Lightning`, `Spark`, or `Wallet` strings).
+ */
+export function buildModularRoyaltyUiSummary(
+  split: Omit<LocoWeightedDagSplitResult, "uiSummary">,
+  priceUsdMicros?: number | undefined
+): ModularRoyaltyUiSummary {
+  const safeTotalUsdMicros =
+    priceUsdMicros !== undefined && isSafeNonNegativeInt(priceUsdMicros)
+      ? priceUsdMicros
+      : split.priceMsat <= 0
+        ? 0
+        : Math.floor(split.priceMsat / 1_000)
+
+  let platformUsdMicros = 0
+  let depUsdMicros = 0
+  let authorUsdMicros = 0
+  if (safeTotalUsdMicros > 0 && split.priceMsat > 0) {
+    const legSplits = splitWeightedBigIntItems(safeTotalUsdMicros, [
+      { key: "author" as const, tieId: "author", tiePubkey: "1", weightBps: split.authorMsat },
+      { key: "dep" as const, tieId: "dep", tiePubkey: "2", weightBps: split.depMsat },
+      { key: "platform" as const, tieId: "platform", tiePubkey: "3", weightBps: split.platformMsat }
+    ])
+    authorUsdMicros = legSplits[0]?.allocated ?? 0
+    depUsdMicros = legSplits[1]?.allocated ?? 0
+    platformUsdMicros = legSplits[2]?.allocated ?? 0
+  }
+
+  const distributableUsdMicros = authorUsdMicros + depUsdMicros
+  const positiveCarts = split.cartridgeAllocations.filter((c) => !c.quarantined && c.attributionShareBps > 0)
+  const cartUsdById = new Map<string, number>()
+  if (distributableUsdMicros > 0 && positiveCarts.length > 0) {
+    const cSplits = splitWeightedBigIntItems(
+      distributableUsdMicros,
+      positiveCarts.map((c) => ({
+        cartridgeId: c.cartridgeId,
+        tieId: c.cartridgeId,
+        tiePubkey: c.authorPubkey,
+        weightBps: c.attributionShareBps
+      }))
+    )
+    for (const cs of cSplits) {
+      cartUsdById.set(cs.item.cartridgeId, cs.allocated)
+    }
+  }
+
+  return {
+    totalFormattedUsd: formatUsdMicrosExact(safeTotalUsdMicros),
+    authorPoolFormattedUsd: formatUsdMicrosExact(authorUsdMicros),
+    upstreamDagFormattedUsd: formatUsdMicrosExact(depUsdMicros),
+    platformFormattedUsd: formatUsdMicrosExact(platformUsdMicros),
+    cartridgeShares: split.cartridgeAllocations.map((c) => ({
+      cartridgeId: c.cartridgeId,
+      attributionShareBps: c.attributionShareBps,
+      formattedUsd: formatUsdMicrosExact(c.quarantined ? 0 : (cartUsdById.get(c.cartridgeId) ?? 0)),
+      quarantined: c.quarantined
+    }))
+  }
+}
+
+export function computeLocoWeightedDagSplits(
+  input: ComputeLocoWeightedDagSplitsInput
+): LocoWeightedDagSplitResult {
+  if (!isSafeNonNegativeInt(input.priceMsat, PLUGIN_MAX_MSAT)) {
+    throw new ConservationViolationError({
+      reason: "invalid_price_msat",
+      priceMsat: input.priceMsat,
+      computedMsat: 0,
+      message: `Invalid priceMsat: ${String(input.priceMsat)}`
+    })
+  }
+  const platformShareBps = input.platformShareBps ?? 0
+  if (!isSafeNonNegativeInt(platformShareBps, PLUGIN_MAX_BPS)) {
+    throw new AuthorRoyaltySweeperError({ code: "invalid_modular_stack_split", message: "Invalid platformShareBps." })
+  }
+
+  const rejectCycles = input.rejectCycles !== false
+  const seenCartIds = new Set<string>()
+  const normalizedCarts = input.cartridges.map((c) => {
+    if (!isValidModularNodeId(c.cartridgeId) || seenCartIds.has(c.cartridgeId)) {
+      throw new AuthorRoyaltySweeperError({ code: "invalid_modular_stack_split", message: `Invalid or duplicate cartridgeId "${c.cartridgeId}".` })
+    }
+    seenCartIds.add(c.cartridgeId)
+    if (!isNonZeroLowerHex64(c.weightSha256) || !isNonZeroLowerHex64(c.authorPubkey)) {
+      throw new AuthorRoyaltySweeperError({ code: "invalid_modular_stack_split", message: "Cartridge requires non-zero 64-hex weightSha256 and authorPubkey." })
+    }
+    const quarantined = Boolean(c.quarantined)
+    const rawBps = c.attributionShareBps ?? input.attributionShareBps?.[c.cartridgeId] ?? 0
+    if (!isSafeNonNegativeInt(rawBps, PLUGIN_MAX_BPS) || (quarantined && rawBps > 0)) {
+      throw new AuthorRoyaltySweeperError({ code: "invalid_loco_attribution_bps", message: `Invalid attributionShareBps (${String(rawBps)}) on "${c.cartridgeId}".` })
+    }
+    const depShareBps = c.depShareBps ?? 0
+    if (!isSafeNonNegativeInt(depShareBps, PLUGIN_MAX_BPS)) {
+      throw new AuthorRoyaltySweeperError({ code: "invalid_modular_stack_split", message: "Invalid cartridge depShareBps." })
+    }
+    return { raw: c, quarantined, bps: quarantined ? 0 : rawBps, depShareBps }
+  })
+
+  const positiveCarts = normalizedCarts.filter((c) => c.bps > 0)
+  const totalPositiveBps = positiveCarts.reduce((acc, c) => acc + c.bps, 0)
+  if (positiveCarts.length > 0 && totalPositiveBps !== PLUGIN_MAX_BPS) {
+    throw new AuthorRoyaltySweeperError({
+      code: "invalid_loco_attribution_bps",
+      message: `Surviving LOCO attributionShareBps sum (${totalPositiveBps}) must equal 10000.`
+    })
+  }
+  const combinedGraph = buildCombinedModularDependencyGraph(input.cartridges, input.dependencyGraph)
+  if (rejectCycles) {
+    assertAcyclicModularDag(input.cartridges, combinedGraph)
+  }
+
+  return finishComputeLocoDagSplit(
+    input,
+    normalizedCarts,
+    positiveCarts,
+    platformShareBps,
+    rejectCycles,
+    combinedGraph
+  )
+}
+function finishComputeLocoDagSplit(
+  input: ComputeLocoWeightedDagSplitsInput,
+  normalizedCarts: ReadonlyArray<{
+    readonly raw: ModularCartridgeRoyaltyInput
+    readonly quarantined: boolean
+    readonly bps: number
+    readonly depShareBps: number
+  }>,
+  positiveCarts: ReadonlyArray<{
+    readonly raw: ModularCartridgeRoyaltyInput
+    readonly quarantined: boolean
+    readonly bps: number
+    readonly depShareBps: number
+  }>,
+  platformShareBps: number,
+  rejectCycles: boolean,
+  combinedGraph: ReadonlyMap<string, ReadonlyArray<ModularDagDependencyEdge>>
+): LocoWeightedDagSplitResult {
+  const platformMsat = Number((BigInt(input.priceMsat) * BigInt(platformShareBps)) / 10_000n)
+  const distributableMsat = input.priceMsat - platformMsat
+
+  const poolByCartId = new Map<string, number>()
+  let fallbackDirectMsat = 0
+  if (distributableMsat > 0) {
+    if (positiveCarts.length > 0) {
+      const topSplits = splitWeightedBigIntItems(
+        distributableMsat,
+        positiveCarts.map((c) => ({
+          cartridgeId: c.raw.cartridgeId,
+          tieId: c.raw.cartridgeId,
+          tiePubkey: c.raw.authorPubkey,
+          weightBps: c.bps
+        }))
+      )
+      for (const ts of topSplits) {
+        poolByCartId.set(ts.item.cartridgeId, ts.allocated)
+      }
+    } else if (isNonZeroLowerHex64(input.fallbackAuthorPubkey)) {
+      fallbackDirectMsat = distributableMsat
+    } else {
+      throw new AuthorRoyaltySweeperError({
+        code: "invalid_loco_attribution_bps",
+        message: "distributableMsat > 0 but zero lift-positive cartridges and no fallbackAuthorPubkey."
+      })
+    }
+  }
+
+  const msatByAuthor = new Map<string, number>()
+  const credit = (pubkey: string, amount: number): void => {
+    if (amount <= 0) return
+    const clean = pubkey.trim().toLowerCase()
+    msatByAuthor.set(clean, (msatByAuthor.get(clean) ?? 0) + amount)
+  }
+
+  if (fallbackDirectMsat > 0 && input.fallbackAuthorPubkey) {
+    credit(input.fallbackAuthorPubkey, fallbackDirectMsat)
+  }
+
+  let authorMsat = fallbackDirectMsat
+  let depMsat = 0
+  const cartridgeAllocations: Array<CartridgeRoyaltyAllocation> = []
+
+  for (const c of normalizedCarts) {
+    const poolMsat = c.quarantined ? 0 : (poolByCartId.get(c.raw.cartridgeId) ?? 0)
+    const upstreamDepMsat =
+      poolMsat > 0 ? Number((BigInt(poolMsat) * BigInt(c.depShareBps)) / 10_000n) : 0
+    const directAuthorMsat = poolMsat - upstreamDepMsat
+    const upstreamLegs =
+      upstreamDepMsat > 0
+        ? fanOutModularEdgesMsat({
+            depMsat: upstreamDepMsat,
+            rootNodeId: c.raw.cartridgeId,
+            rootReleaseDigest: c.raw.weightSha256,
+            dependencies: c.raw.dependencies ?? [],
+            dependencyGraph: combinedGraph,
+            rejectCycles
+          })
+        : []
+
+    credit(c.raw.authorPubkey, directAuthorMsat)
+    for (const leg of upstreamLegs) {
+      credit(leg.authorPubkey, leg.allocatedMsat)
+    }
+    authorMsat += directAuthorMsat
+    depMsat += upstreamDepMsat
+    cartridgeAllocations.push({
+      cartridgeId: c.raw.cartridgeId,
+      weightSha256: c.raw.weightSha256.trim().toLowerCase(),
+      authorPubkey: c.raw.authorPubkey.trim().toLowerCase(),
+      attributionShareBps: c.bps,
+      quarantined: c.quarantined,
+      poolMsat,
+      directAuthorMsat,
+      upstreamDepMsat,
+      upstreamLegs
+    })
+  }
+
+  let totalByAuthor = 0
+  for (const v of msatByAuthor.values()) totalByAuthor += v
+  if (
+    authorMsat + depMsat + platformMsat !== input.priceMsat ||
+    totalByAuthor !== authorMsat + depMsat
+  ) {
+    throw new ConservationViolationError({
+      reason: "modular_loco_dag_conservation_violation",
+      priceMsat: input.priceMsat,
+      computedMsat: authorMsat + depMsat + platformMsat,
+      message: "LOCO + DAG split failed exact msat conservation."
+    })
+  }
+
+  const baseResult = {
+    priceMsat: input.priceMsat,
+    authorMsat,
+    depMsat,
+    platformMsat,
+    cartridgeAllocations,
+    msatByAuthorPubkey: msatByAuthor
+  }
+  return {
+    ...baseResult,
+    uiSummary: buildModularRoyaltyUiSummary(baseResult, input.priceUsdMicros)
+  }
+}
+
+export const sweepModularStackRoyaltiesEffect = (
+  sweeper: AuthorRoyaltySweeper,
+  input: SweepModularStackRoyaltiesInput
+): Effect.Effect<
+  SweepModularStackRoyaltiesResult,
+  AuthorRoyaltySweeperError | ConservationViolationError | PluginWireValidationError | NonConvertibleXpError
+> =>
+  Effect.gen(function* () {
+    const accrued = yield* Effect.try({
+      try: () => sweeper.accrueModularStackRoyalties(input),
+      catch: (err) =>
+        err instanceof AuthorRoyaltySweeperError ||
+        err instanceof ConservationViolationError ||
+        err instanceof PluginWireValidationError ||
+        err instanceof NonConvertibleXpError
+          ? err
+          : new AuthorRoyaltySweeperError({ code: "invalid_modular_stack_split", message: String(err) })
+    })
+    const sweep = yield* sweeper.sweepSettledRoyaltiesEffect(input)
+    return {
+      turnReceiptId: accrued.turnReceiptId,
+      duplicate: accrued.duplicate,
+      outcome: accrued.outcome,
+      split: accrued.split,
+      uiSummary: accrued.uiSummary,
+      sweep
+    }
+  })

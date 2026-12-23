@@ -1,0 +1,200 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "id": "openagents.executor.modular-manifest.v1",
+  "title": "OpenAgents 3-Class Modular Registry Manifest (kind:30212 + BEP-52 btmh)",
+  "note": "Closed RFC 8785 JCS contract shared byte-for-byte between vendor/psionic/psionic/lib/peer/module-registry.coax (mr_write_modular_manifest / mr_read_modular_manifest / mr_build_modular_tags) and packages/shared/src/modular-span-bridge.ts across Class-E Wasm cores (exact, 12 keys), Class-C ZCT1 neural cartridges (calibrated_cartridge, 18 keys), and Class-M ZEG1 Engram overlays (memory_engram, 12 keys) (#15010, MM-06).",
+  "$defs": {
+    "nonZeroHex64": {
+      "type": "string",
+      "pattern": "^(?!0{64}$)[0-9a-f]{64}$"
+    },
+    "moduleId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^(?!lnbc|lntb|lnsb|nsec1|xprv|tprv)[a-z0-9][a-z0-9._:-]{0,63}$"
+    },
+    "versionId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 32,
+      "pattern": "^(?!lnbc|lntb|lnsb|lnbcrt|nsec1|xprv|tprv)[a-z0-9][a-z0-9._-]{0,31}$"
+    },
+    "permissiveSpdx": {
+      "type": "string",
+      "enum": ["Apache-2.0", "MIT"]
+    }
+  },
+  "oneOf": [
+    {
+      "title": "ExactModularManifestV1 (Class-E Deterministic Wasm Core, 12 Keys)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "btmh_sha256",
+        "compiler_hash",
+        "conformance_passed",
+        "conformance_total",
+        "license_spdx",
+        "module_class",
+        "module_id",
+        "replay_verified",
+        "schema",
+        "version",
+        "weight_bytes",
+        "weight_sha256"
+      ],
+      "properties": {
+        "btmh_sha256": { "$ref": "#/$defs/nonZeroHex64" },
+        "compiler_hash": { "$ref": "#/$defs/nonZeroHex64" },
+        "conformance_passed": { "type": "integer", "minimum": 20, "maximum": 9007199254740991 },
+        "conformance_total": { "type": "integer", "minimum": 20, "maximum": 9007199254740991 },
+        "license_spdx": { "$ref": "#/$defs/permissiveSpdx" },
+        "module_class": { "const": "exact" },
+        "module_id": { "$ref": "#/$defs/moduleId" },
+        "replay_verified": { "const": true },
+        "schema": { "const": "openagents.executor.modular-manifest.v1" },
+        "version": { "$ref": "#/$defs/versionId" },
+        "weight_bytes": { "type": "integer", "minimum": 1, "maximum": 16777216 },
+        "weight_sha256": { "$ref": "#/$defs/nonZeroHex64" }
+      }
+    },
+    {
+      "title": "CalibratedCartridgeManifestV1 (Class-C ZCT1 Neural Cartridge, 18 Keys)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "bpe_sha256",
+        "btmh_sha256",
+        "ece_bps",
+        "exposure_ledger_sha256",
+        "high_effort_ro_bps",
+        "license_spdx",
+        "loco_ci95_lower_bps",
+        "module_class",
+        "module_id",
+        "nullspace_resid_ppb",
+        "parent_trunk_sha256",
+        "restraint_spurious",
+        "retained_drop_bps",
+        "schema",
+        "teacher_fence_clean",
+        "version",
+        "weight_bytes",
+        "weight_sha256"
+      ],
+      "properties": {
+        "bpe_sha256": { "$ref": "#/$defs/nonZeroHex64" },
+        "btmh_sha256": { "$ref": "#/$defs/nonZeroHex64" },
+        "ece_bps": { "type": "integer", "minimum": 0, "maximum": 150 },
+        "exposure_ledger_sha256": { "$ref": "#/$defs/nonZeroHex64" },
+        "high_effort_ro_bps": { "type": "integer", "minimum": 0, "maximum": 2500 },
+        "license_spdx": { "$ref": "#/$defs/permissiveSpdx" },
+        "loco_ci95_lower_bps": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+        "module_class": { "const": "calibrated_cartridge" },
+        "module_id": { "$ref": "#/$defs/moduleId" },
+        "nullspace_resid_ppb": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "parent_trunk_sha256": { "$ref": "#/$defs/nonZeroHex64" },
+        "restraint_spurious": { "const": 0 },
+        "retained_drop_bps": { "const": 0 },
+        "schema": { "const": "openagents.executor.modular-manifest.v1" },
+        "teacher_fence_clean": { "const": true },
+        "version": { "$ref": "#/$defs/versionId" },
+        "weight_bytes": { "type": "integer", "minimum": 1, "maximum": 16777216 },
+        "weight_sha256": { "$ref": "#/$defs/nonZeroHex64" }
+      }
+    },
+    {
+      "title": "MemoryEngramManifestV1 (Class-M ZEG1 0-VRAM Engram Overlay, 12 Keys)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "bpe_sha256",
+        "btmh_sha256",
+        "cross_cand_bleed_ppb",
+        "exposure_ledger_sha256",
+        "license_spdx",
+        "module_class",
+        "module_id",
+        "recall_or_bpb_lift_bps",
+        "schema",
+        "version",
+        "weight_bytes",
+        "weight_sha256"
+      ],
+      "properties": {
+        "bpe_sha256": { "$ref": "#/$defs/nonZeroHex64" },
+        "btmh_sha256": { "$ref": "#/$defs/nonZeroHex64" },
+        "cross_cand_bleed_ppb": { "const": 0 },
+        "exposure_ledger_sha256": { "$ref": "#/$defs/nonZeroHex64" },
+        "license_spdx": { "$ref": "#/$defs/permissiveSpdx" },
+        "module_class": { "const": "memory_engram" },
+        "module_id": { "$ref": "#/$defs/moduleId" },
+        "recall_or_bpb_lift_bps": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+        "schema": { "const": "openagents.executor.modular-manifest.v1" },
+        "version": { "$ref": "#/$defs/versionId" },
+        "weight_bytes": { "type": "integer", "minimum": 1, "maximum": 67108864 },
+        "weight_sha256": { "$ref": "#/$defs/nonZeroHex64" }
+      }
+    }
+  ],
+  "goldens": {
+    "exact": {
+      "btmh_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+      "compiler_hash": "3333333333333333333333333333333333333333333333333333333333333333",
+      "conformance_passed": 23,
+      "conformance_total": 23,
+      "license_spdx": "Apache-2.0",
+      "module_class": "exact",
+      "module_id": "oa.wasm.ast-delim-balance.v1",
+      "replay_verified": true,
+      "schema": "openagents.executor.modular-manifest.v1",
+      "version": "1.0.0",
+      "weight_bytes": 8192,
+      "weight_sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+    },
+    "calibrated_cartridge": {
+      "bpe_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+      "btmh_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+      "ece_bps": 90,
+      "exposure_ledger_sha256": "5555555555555555555555555555555555555555555555555555555555555555",
+      "high_effort_ro_bps": 1500,
+      "license_spdx": "Apache-2.0",
+      "loco_ci95_lower_bps": 9007199254740991,
+      "module_class": "calibrated_cartridge",
+      "module_id": "oa.zealot.select.v1",
+      "nullspace_resid_ppb": 42,
+      "parent_trunk_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+      "restraint_spurious": 0,
+      "retained_drop_bps": 0,
+      "schema": "openagents.executor.modular-manifest.v1",
+      "teacher_fence_clean": true,
+      "version": "1.0.0",
+      "weight_bytes": 4194304,
+      "weight_sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+    },
+    "memory_engram": {
+      "bpe_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+      "btmh_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+      "cross_cand_bleed_ppb": 0,
+      "exposure_ledger_sha256": "5555555555555555555555555555555555555555555555555555555555555555",
+      "license_spdx": "MIT",
+      "module_class": "memory_engram",
+      "module_id": "oa.engram.workspace.v1",
+      "recall_or_bpb_lift_bps": 180,
+      "schema": "openagents.executor.modular-manifest.v1",
+      "version": "1.2.0",
+      "weight_bytes": 33554432,
+      "weight_sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+    }
+  },
+  "kind30212TagGoldens": {
+    "exact": [
+      ["d", "oa.wasm.ast-delim-balance.v1"],
+      ["t", "oa:module-manifest:v1"],
+      ["class", "exact"],
+      ["x", "1111111111111111111111111111111111111111111111111111111111111111"],
+      ["btmh", "2222222222222222222222222222222222222222222222222222222222222222"]
+    ]
+  }
+}

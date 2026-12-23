@@ -40,13 +40,18 @@ import {
   type PolicyComponentPin,
   type PolicyManifest
 } from "../systemone/manifest.ts"
+import {
+  installModularArtifactFlow,
+  parsePublishModuleClass,
+  publishModularCartridgeFlow
+} from "./modulePublishFlow.ts"
 
 const HEX64_NONZERO_RE = /^(?!0{64}$)[0-9a-f]{64}$/
 export const MODULE_NULLSPACE_MAX_CROSS_TALK_BOUND = 0.02 as const
 export const ZTR1_TRUNK_MMAP_BYTES = 99_614_720 as const
 
 export const MODULE_CLI_USAGE = [
-  "Usage: psionic-code module <ls|inspect|mount|unmount|eval> [options]",
+  "Usage: psionic-code module <ls|inspect|mount|unmount|eval|publish|install> [options]",
   "",
   "Subcommands:",
   "  ls [--manifest <path>] [--json]                 List shared ZTR1 trunk residency, cartridges, Null(U) cross-talk & latency",
@@ -54,9 +59,15 @@ export const MODULE_CLI_USAGE = [
   "  mount <id> [--manifest <path>] [options]        Mount a ZCT1 cartridge, ZEG1 overlay, or Class-E Wasm core",
   "  unmount <id> [--manifest <path>] [--json]       Unmount a mounted cartridge, overlay, or Wasm core",
   "  eval [target] [--manifest <path>] [--json]      Run 3-stage <20s StackQuarantineGate + LOCO 10,000-bps attribution",
+  "  publish <id-or-path> [--class C|M|E] [--price-msat N] [--manifest <path>] [--json]",
+  "                                                  Sign kind:30212 + BEP-52 btmh, verify SwarmFetcher + Quarantine & sweep 0-dust royalties",
+  "  install <id-or-event> [--manifest <path>] [--json]  Verify & mount a kind:30212 + BEP-52 modular artifact",
   "",
-  "Mount options:",
-  "  --cartridge-kind <zct1_head|zct1_lora_head|engram|wasm>  Artifact class (alias: --class; default: zct1_head)",
+  "Mount & Publish options:",
+  "  --cartridge-kind <zct1_head|zct1_lora_head|engram|wasm>  Artifact class (default: zct1_head)",
+  "  --class <C|M|E|zct1_head|zct1_lora_head|engram|wasm>     Registry verification class (C, M, or E)",
+  "  --price-msat <n>                                Royalty settlement pool in msat for publish (default: 10000)",
+  "  --version <semver>                              Module version for publish (default: 1.0.0)",
   "  --sha256 <64-hex>                               Explicit non-zero SHA-256 weight digest",
   "  --priority <number>                             Deterministic evaluation priority (default: 60)",
   "  --matformer-width <640|1280>                    Set nested MatFormer FFN slice width on ZTR1 trunk",
@@ -701,8 +712,13 @@ interface ParsedModuleCliTokens {
   readonly priority?: number | undefined
   readonly matformerWidth?: 640 | 1280 | undefined
   readonly artifactClass?: "zct1_head" | "zct1_lora_head" | "engram" | "wasm" | undefined
+  readonly explicitCartridgeKind?: "zct1_head" | "zct1_lora_head" | undefined
+  readonly publishClass?: "calibrated_cartridge" | "memory_engram" | "exact" | undefined
+  readonly priceMsat?: number | undefined
+  readonly moduleVersion?: string | undefined
   readonly componentKind?: PolicyComponentKind | undefined
   readonly tracesPath?: string | undefined
+  readonly artifactPath?: string | undefined
   readonly autoStripQuarantined?: boolean | undefined
   readonly json: boolean
   readonly help: boolean
@@ -727,8 +743,13 @@ function parseModuleArgTokens(rawArgs: ReadonlyArray<string>): ParsedModuleCliTo
   let priority: number | undefined
   let matformerWidth: 640 | 1280 | undefined
   let artifactClass: "zct1_head" | "zct1_lora_head" | "engram" | "wasm" | undefined
+  let explicitCartridgeKind: "zct1_head" | "zct1_lora_head" | undefined
+  let publishClass: "calibrated_cartridge" | "memory_engram" | "exact" | undefined
+  let priceMsat: number | undefined
+  let moduleVersion: string | undefined
   let componentKind: PolicyComponentKind | undefined
   let tracesPath: string | undefined
+  let artifactPath: string | undefined
   let autoStripQuarantined: boolean | undefined
   let json = false
   let help = false
@@ -809,7 +830,7 @@ function parseModuleArgTokens(rawArgs: ReadonlyArray<string>): ParsedModuleCliTo
         return fail(`Invalid --matformer-width '${rawVal}': expected 640 or 1280.`)
       }
       matformerWidth = w
-    } else if (tok === "--cartridge-kind" || tok === "--class") {
+    } else if (tok === "--cartridge-kind") {
       const v = takeFlagValue(tok, i)
       if (!v.ok) return fail(v.error)
       const parsedKind = parseArtifactClassValue(v.value)
@@ -819,18 +840,72 @@ function parseModuleArgTokens(rawArgs: ReadonlyArray<string>): ParsedModuleCliTo
         )
       }
       artifactClass = parsedKind
+      if (parsedKind === "zct1_head" || parsedKind === "zct1_lora_head") explicitCartridgeKind = parsedKind
       i = v.nextIdx
-    } else if (tok.startsWith("--cartridge-kind=") || tok.startsWith("--class=")) {
-      const eqIdx = tok.indexOf("=")
-      const flagName = tok.slice(0, eqIdx)
-      const rawVal = tok.slice(eqIdx + 1)
+    } else if (tok.startsWith("--cartridge-kind=")) {
+      const rawVal = tok.slice("--cartridge-kind=".length)
       const parsedKind = parseArtifactClassValue(rawVal)
       if (!parsedKind) {
         return fail(
-          `Invalid ${flagName} '${rawVal}': expected zct1_head, zct1_lora_head, engram, or wasm.`
+          `Invalid --cartridge-kind '${rawVal}': expected zct1_head, zct1_lora_head, engram, or wasm.`
         )
       }
       artifactClass = parsedKind
+      if (parsedKind === "zct1_head" || parsedKind === "zct1_lora_head") explicitCartridgeKind = parsedKind
+    } else if (tok === "--class" || tok.startsWith("--class=")) {
+      let rawVal: string
+      if (tok === "--class") {
+        const v = takeFlagValue(tok, i)
+        if (!v.ok) return fail(v.error)
+        rawVal = v.value
+        i = v.nextIdx
+      } else {
+        rawVal = tok.slice("--class=".length)
+      }
+      const parsedMount = parseArtifactClassValue(rawVal)
+      const parsedPub = parsePublishModuleClass(rawVal)
+      if (!parsedMount && !parsedPub) {
+        return fail(
+          `Invalid --class '${rawVal}': expected C, M, E, zct1_head, zct1_lora_head, engram, or wasm.`
+        )
+      }
+      publishClass = parsedPub
+      if (parsedMount === "zct1_head" || parsedMount === "zct1_lora_head") explicitCartridgeKind = parsedMount
+      artifactClass =
+        parsedMount ??
+        (parsedPub === "memory_engram"
+          ? "engram"
+          : parsedPub === "exact"
+            ? "wasm"
+            : artifactClass === "zct1_lora_head"
+              ? "zct1_lora_head"
+              : "zct1_head")
+    } else if (tok === "--price-msat" || tok.startsWith("--price-msat=")) {
+      let rawVal: string
+      if (tok === "--price-msat") {
+        const v = takeFlagValue(tok, i)
+        if (!v.ok) return fail(v.error)
+        rawVal = v.value.trim()
+        i = v.nextIdx
+      } else {
+        rawVal = tok.slice("--price-msat=".length).trim()
+      }
+      if (!/^\d+$/.test(rawVal)) {
+        return fail(`Invalid --price-msat '${rawVal}': expected non-negative integer.`)
+      }
+      priceMsat = Number.parseInt(rawVal, 10)
+    } else if (tok === "--version" || tok.startsWith("--version=")) {
+      let rawVal: string
+      if (tok === "--version") {
+        const v = takeFlagValue(tok, i)
+        if (!v.ok) return fail(v.error)
+        rawVal = v.value.trim()
+        i = v.nextIdx
+      } else {
+        rawVal = tok.slice("--version=".length).trim()
+      }
+      if (!rawVal) return fail("Empty value for flag '--version'.")
+      moduleVersion = rawVal
     } else if (tok === "--kind") {
       const v = takeFlagValue(tok, i)
       if (!v.ok) return fail(v.error)
@@ -859,6 +934,18 @@ function parseModuleArgTokens(rawArgs: ReadonlyArray<string>): ParsedModuleCliTo
       const rawVal = tok.slice("--traces=".length).trim()
       if (!rawVal) return fail("Empty value for flag '--traces'.")
       tracesPath = rawVal
+    } else if (tok === "--artifact" || tok.startsWith("--artifact=")) {
+      let rawVal: string
+      if (tok === "--artifact") {
+        const v = takeFlagValue(tok, i)
+        if (!v.ok) return fail(v.error)
+        rawVal = v.value.trim()
+        i = v.nextIdx
+      } else {
+        rawVal = tok.slice("--artifact=".length).trim()
+      }
+      if (!rawVal) return fail("Empty value for flag '--artifact'.")
+      artifactPath = rawVal
     } else if (tok.startsWith("-")) {
       return fail(`Unrecognized flag '${tok}' in 'psionic-code module'.`)
     } else {
@@ -883,6 +970,12 @@ function parseModuleArgTokens(rawArgs: ReadonlyArray<string>): ParsedModuleCliTo
     } else if (first === "eval" || first === "quarantine") {
       sub = "eval"
       targetId = positionals[1]
+    } else if (first === "publish") {
+      sub = "publish"
+      targetId = positionals[1]
+    } else if (first === "install") {
+      sub = "install"
+      targetId = positionals[1]
     } else {
       sub = first
       targetId = positionals[1]
@@ -897,8 +990,13 @@ function parseModuleArgTokens(rawArgs: ReadonlyArray<string>): ParsedModuleCliTo
     priority,
     matformerWidth,
     artifactClass,
+    explicitCartridgeKind,
+    publishClass,
+    priceMsat,
+    moduleVersion,
     componentKind,
     tracesPath,
+    artifactPath,
     autoStripQuarantined,
     json,
     help
@@ -949,17 +1047,91 @@ export async function runModuleCli(
     parsed.sub !== "inspect" &&
     parsed.sub !== "mount" &&
     parsed.sub !== "unmount" &&
-    parsed.sub !== "eval"
+    parsed.sub !== "eval" &&
+    parsed.sub !== "publish" &&
+    parsed.sub !== "install"
   ) {
     err(`Unknown module subcommand '${parsed.sub}'.\n${MODULE_CLI_USAGE}\n`)
     return 2
   }
 
-  const mode = parsed.sub === "mount" || parsed.sub === "unmount" ? "mutate" : "read"
+  const mode =
+    parsed.sub === "mount" ||
+    parsed.sub === "unmount" ||
+    parsed.sub === "publish" ||
+    parsed.sub === "install"
+      ? "mutate"
+      : "read"
+  if (parsed.manifestPath !== undefined && !checkCh247Blindness(parsed.manifestPath).clean) {
+    const msg = "Refused --manifest: Ch. 247 confirm/vault split path is forbidden."
+    err(useJson ? `${JSON.stringify({ ok: false, error: msg })}\n` : `${msg}\n`)
+    return 2
+  }
   const resolved = resolveActiveModularManifest(parsed.manifestPath, options, mode)
   if (!resolved.ok) {
     err(`${resolved.error}\n`)
     return 2
+  }
+
+  if (parsed.sub === "publish" || parsed.sub === "install") {
+    if (!parsed.targetId) {
+      err(
+        `Usage: psionic-code module ${parsed.sub} <id-or-path> [--class C|M|E] [--cartridge-kind zct1_head|zct1_lora_head] [--price-msat N] [--manifest <path>] [--json]\n`
+      )
+      return 2
+    }
+    const inferredPubClass =
+      parsed.publishClass ??
+      (parsed.artifactClass === "engram"
+        ? "memory_engram"
+        : parsed.artifactClass === "wasm"
+          ? "exact"
+          : undefined)
+    const cartridgeKind = parsed.explicitCartridgeKind
+    const runner = parsed.sub === "publish" ? publishModularCartridgeFlow : installModularArtifactFlow
+    const res = runner({
+      targetIdOrPath: parsed.targetId,
+      moduleClass: inferredPubClass,
+      cartridgeKind,
+      artifactPath: parsed.artifactPath,
+      version: parsed.moduleVersion,
+      priceMsat: parsed.priceMsat,
+      cwd: options.cwd,
+      baseManifest: resolved.manifest,
+      mountIntoManifestFn: (m, opts) =>
+        mountModuleIntoManifest(m, {
+          id: opts.id,
+          artifactClass: opts.artifactClass,
+          sha256: opts.sha256,
+          priority: parsed.priority,
+          matformerWidth: parsed.matformerWidth,
+          componentKind: parsed.componentKind
+        }),
+      persistManifestPath: resolved.persistPath
+    })
+    if (!res.ok) {
+      if (useJson) {
+        err(`${JSON.stringify({ ok: false, error: res.error })}\n`)
+      } else {
+        err(`${res.error}\n`)
+      }
+      return 2
+    }
+    if (useJson) {
+      out(`${JSON.stringify(res.receipt, null, 2)}\n`)
+    } else {
+      const r = res.receipt
+      out(
+        [
+          `Published & mounted '${r.moduleId}' (${r.moduleClass} · v${r.version}) -> kind:${r.kind} (${r.schema})`,
+          `  Weight SHA-256: ${r.weightSha256} (${r.weightBytes} B)`,
+          `  BEP-52 btmh:    btmh:1220${r.btmhSha256}`,
+          `  Quarantine:     ${r.quarantineEvaluation.status} (elapsed=${r.quarantineEvaluation.elapsedMs.toFixed(2)}ms, p99=${r.quarantineEvaluation.stageA.combinedLatencyP99Ms.toFixed(2)}ms)`,
+          `  Royalties:      price=${r.royaltyConservation.price_msat} msat == author=${r.royaltyConservation.author_msat} + dep=${r.royaltyConservation.dep_msat} + platform=${r.royaltyConservation.platform_msat} msat (0 dust)`
+        ].join("\n") + "\n"
+      )
+    }
+    return 0
   }
 
   if (parsed.sub === "ls") {
@@ -1004,7 +1176,14 @@ export async function runModuleCli(
           target: targetLabel,
           manifestName: evalManifest.name,
           manifestDigest: evalManifest.manifestDigest,
-          evaluation
+          evaluation: {
+            ...evaluation,
+            totalElapsedMs: evaluation.elapsedMs,
+            stageA: {
+              ...evaluation.stageA,
+              combinedP99LatencyMs: evaluation.stageA.combinedLatencyP99Ms
+            }
+          }
         })}\n`
       )
     } else {

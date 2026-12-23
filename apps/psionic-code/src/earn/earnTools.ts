@@ -66,6 +66,13 @@ import {
   subscribeEarnStateChanges,
   updateEarnModeStateSync
 } from "./earnState.ts"
+import {
+  checkComputeGovernorAdmission,
+  runCartridgeDilocoCampaign,
+  type CartridgeDilocoCampaignInput,
+  type CartridgeDilocoCampaignReceipt,
+  type ComputeGovernorConfig
+} from "./cartridgeDiloco.ts"
 
 export interface ScannedEarnTraceSummary {
   readonly sessionId: string
@@ -334,9 +341,9 @@ function buildEarnLocalOverviewFromParts(input: {
       },
       {
         id: "compute",
-        label: "Spare Compute (Pylon OACI & BEP-52)",
-        availability: "coming_soon",
-        summary: `Owner-first (<5ms abort, AC-only=${String(state.lanes.compute.onlyOnAc)}, <=${state.lanes.compute.maxGpuTempC}C) · pre-configurable now`
+        label: "Spare Compute (W5 Cartridge DiLoCo & BEP-52)",
+        availability: "live",
+        summary: `Owner-first (<5ms abort, AC-only=${String(state.lanes.compute.onlyOnAc)}, <=${state.lanes.compute.maxGpuTempC}C) · psi earn compute --role train --target cartridge:<slug>`
       },
       {
         id: "github_issues",
@@ -1335,10 +1342,14 @@ export class EarnToolController {
             },
             upcomingLanes: {
               compute: {
-                status: "coming_soon",
+                status: "live",
                 eligible: (isAppleSilicon && ramGib >= 16) || process.platform === "linux",
                 optInWhenLive: state.lanes.compute.optInWhenLive,
-                governors: state.lanes.compute
+                governors: state.lanes.compute,
+                governorAdmission: checkComputeGovernorAdmission({
+                  onlyOnAc: state.lanes.compute.onlyOnAc,
+                  maxGpuTempC: state.lanes.compute.maxGpuTempC
+                })
               },
               githubIssues: {
                 status: "coming_soon",
@@ -1378,4 +1389,44 @@ export class EarnToolController {
       })
     }
   }
+}
+
+export interface RunEarnComputeOptions extends Omit<CartridgeDilocoCampaignInput, "governorConfig"> {
+  readonly homeDir?: string | undefined
+  readonly governorConfig?: ComputeGovernorConfig | undefined
+}
+
+export async function runEarnComputeCartridgeDiloco(
+  options: RunEarnComputeOptions
+): Promise<CartridgeDilocoCampaignReceipt> {
+  const state = readEarnModeStateSync(options.homeDir ?? os.homedir())
+  const mergedGovernorConfig: ComputeGovernorConfig = {
+    onlyOnAc: options.governorConfig?.onlyOnAc ?? state.lanes.compute.onlyOnAc,
+    maxGpuTempC: options.governorConfig?.maxGpuTempC ?? state.lanes.compute.maxGpuTempC,
+    ...options.governorConfig
+  }
+  const receipt = await runCartridgeDilocoCampaign({
+    ...options,
+    governorConfig: mergedGovernorConfig
+  })
+  if (receipt.ok && receipt.real_bitcoin_moved && receipt.totalAllocatedMsat >= 1_000) {
+    recordEarnReceiptSync(
+      {
+        purchaseId: `w5_${receipt.cartridgeId}_${receipt.settled_at}`,
+        quoteId: `diloco_r${receipt.roundsCompleted}`,
+        lane: "compute",
+        kind: "sale",
+        visibility: "public",
+        acceptedCount: receipt.roundsCompleted,
+        settledSats: Math.floor(receipt.totalAllocatedMsat / 1_000),
+        agreementEventId: receipt.settlement_commitment,
+        sparkTransferId: receipt.settlement_commitment,
+        buyerLabel: "W5 Cartridge DiLoCo Coordinator",
+        settledAtMs: receipt.settled_at * 1_000
+      },
+      options.homeDir
+    )
+    notifyEarnStateChanged()
+  }
+  return receipt
 }

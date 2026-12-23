@@ -36,6 +36,27 @@ import {
   type NipExtExtensionManifestV1,
   type PluginTrustTier
 } from "@openagentsinc/shared/plugin-vnext.ts"
+import {
+  MODULAR_MANIFEST_KIND,
+  MODULAR_MANIFEST_SCHEMA_ID,
+  MODULAR_MAX_CARTRIDGE_BYTES,
+  MODULAR_MAX_ENGRAM_BYTES,
+  MODULAR_MAX_EXACT_BYTES,
+  ModularManifestWireError,
+  buildModularKind30212Tags,
+  decodeModularManifestEvent,
+  encodeModularManifestJcs,
+  packMinimalZct1BinaryCore,
+  packZeg1BinaryCore,
+  validateModularManifest,
+  verifyZct1BinaryCore,
+  verifyZeg1BinaryCore,
+  type CalibratedCartridgeManifestV1,
+  type ExactModularManifestV1,
+  type MemoryEngramManifestV1,
+  type ModularManifestV1,
+  type ModularModuleClass
+} from "@openagentsinc/shared/modular-span-bridge.ts"
 import { bytesToHex, sha256Bytes, sha256Hex } from "@openagentsinc/shared/sha256.ts"
 import * as Effect from "effect/Effect"
 import { HttpClient, HttpClientRequest } from "effect/http"
@@ -72,6 +93,11 @@ export class SwarmPluginFetchError extends Schema.TaggedError<SwarmPluginFetchEr
       "digest_mismatch",
       "bep52_merkle_mismatch",
       "ed25519_signature_invalid",
+      "invalid_modular_blob",
+      "trunk_pin_mismatch",
+      "bpe_pin_mismatch",
+      "exposure_seal_invalid",
+      "disallowed_license",
       "all_sources_exhausted",
       "cache_staging_failed",
       "seeding_failed"
@@ -1171,5 +1197,676 @@ export const seedPluginArchiveToSwarmEffect = (
       })
     }
 
+    return prepared
+  })
+
+// ============================================================================
+// MM-06 (`openagents#15010`): 3-Class (`Class-C` `ZCT1`, `Class-M` `ZEG1`,
+// `Class-E` `Wasm`) Binary Verification & BEP-52 Swarm Distribution
+// ============================================================================
+
+export const ZCT1_MAGIC_BYTES = new Uint8Array([0x5a, 0x43, 0x54, 0x31, 0, 0, 0, 0])
+export const ZEG1_MAGIC_BYTES = new Uint8Array([0x5a, 0x45, 0x47, 0x31, 0, 0, 0, 0])
+export const WASM_MAGIC_BYTES = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 1, 0, 0, 0])
+
+export interface Zct1TrunkSpec {
+  readonly vocabSize: number
+  readonly dModel: number
+  readonly nLayers: number
+  readonly nHeads: number
+  readonly nKvHeads: number
+  readonly dHead: number
+}
+
+export const DEFAULT_ZEALOT_96M_TRUNK_SPEC: Zct1TrunkSpec = {
+  vocabSize: 32_768,
+  dModel: 768,
+  nLayers: 16,
+  nHeads: 12,
+  nKvHeads: 2,
+  dHead: 64
+}
+
+export interface VerifiedZct1CartridgeHeader {
+  readonly cartridgeId: string
+  readonly parentTrunkSha256: string
+  readonly bpeSha256: string
+  readonly exposureLedgerSha256: string
+  readonly licenseSpdx: "Apache-2.0" | "MIT"
+  readonly dModel: number
+  readonly vocabSize: number
+  readonly kPrefix: number
+  readonly nLoraSlices: number
+  readonly headKind: number
+  readonly headRows: number
+  readonly tCal: number
+  readonly qAlpha: number
+  readonly maxReadonlyHighEffortRate: number
+  readonly totalBytes: number
+  readonly weightSha256: string
+}
+
+export interface VerifyZct1BlobOptions {
+  readonly manifest?: ModularManifestV1 | undefined
+  readonly expectedWeightSha256?: string | undefined
+  readonly expectedTrunkSha256?: string | undefined
+  readonly expectedBpeSha256?: string | undefined
+  readonly expectedExposureLedgerSha256?: string | undefined
+  readonly expectedModuleId?: string | undefined
+  readonly expectedLicenseSpdx?: "Apache-2.0" | "MIT" | undefined
+  readonly trunkSpec?: Zct1TrunkSpec | undefined
+  readonly maxBytes?: number | undefined
+}
+
+export interface VerifiedZeg1EngramHeader {
+  readonly bpeSha256: string
+  readonly exposureLedgerSha256: string
+  readonly nHeads: number
+  readonly dEmb: number
+  readonly nRows: number
+  readonly moduli: ReadonlyArray<number>
+  readonly payloadBytes: number
+  readonly totalBytes: number
+  readonly weightSha256: string
+}
+
+export interface VerifyZeg1BlobOptions {
+  readonly manifest?: ModularManifestV1 | undefined
+  readonly expectedWeightSha256?: string | undefined
+  readonly expectedBpeSha256?: string | undefined
+  readonly expectedExposureLedgerSha256?: string | undefined
+  readonly maxBytes?: number | undefined
+}
+
+const makeBlobErr = (
+  code: SwarmPluginFetchError["code"],
+  message: string,
+  releaseDigest?: string
+): SwarmPluginFetchError =>
+  new SwarmPluginFetchError({
+    code,
+    ...(releaseDigest !== undefined ? { releaseDigest } : {}),
+    message
+  })
+
+function mapModularBinErr(err: unknown, releaseDigest?: string): SwarmPluginFetchError {
+  if (err instanceof SwarmPluginFetchError) return err
+  if (err instanceof ModularManifestWireError) {
+    const code: SwarmPluginFetchError["code"] =
+      err.status === "bad_size"
+        ? "archive_too_large"
+        : err.status === "digest_mismatch"
+          ? "digest_mismatch"
+          : err.status === "bad_trunk_pin"
+            ? "trunk_pin_mismatch"
+            : err.status === "bad_bpe_pin"
+              ? "bpe_pin_mismatch"
+              : err.status === "bad_exposure_seal"
+                ? "exposure_seal_invalid"
+                : err.status === "bad_license"
+                  ? "disallowed_license"
+                  : "invalid_modular_blob"
+    return makeBlobErr(code, err.message, releaseDigest)
+  }
+  return makeBlobErr("invalid_modular_blob", err instanceof Error ? err.message : String(err), releaseDigest)
+}
+
+export function verifyZct1CartridgeBlob(
+  blob: Uint8Array,
+  options: VerifyZct1BlobOptions = {}
+): VerifiedZct1CartridgeHeader {
+  try {
+    return verifyZct1BinaryCore(blob, options)
+  } catch (err) {
+    throw mapModularBinErr(err, options.expectedWeightSha256 ?? options.manifest?.weight_sha256)
+  }
+}
+/** Packs a deterministic Coax-identical `ZCT1` binary blob (`zc_pack_cartridge` layout). */
+export function packMinimalZct1CartridgeBlob(input: {
+  readonly cartridgeId: string
+  readonly parentTrunkSha256: string
+  readonly bpeSha256: string
+  readonly exposureLedgerSha256: string
+  readonly licenseSpdx: "Apache-2.0" | "MIT"
+  readonly trunkSpec?: Zct1TrunkSpec | undefined
+  readonly kPrefix?: number | undefined
+  readonly headKind?: 0 | 1 | 2 | 3 | 4 | undefined
+  readonly headRows?: number | undefined
+  readonly tCal?: number | undefined
+  readonly qAlpha?: number | undefined
+  readonly maxReadonlyHighEffortRate?: number | undefined
+  readonly f32Payload?: ReadonlyArray<number> | undefined
+  readonly s8Payload?: ReadonlyArray<number> | undefined
+}): Uint8Array {
+  try {
+    return packMinimalZct1BinaryCore(input)
+  } catch (err) {
+    throw mapModularBinErr(err)
+  }
+}
+
+/**
+ * Full binary header + Q8 payload admission for `Class-M` `ZEG1` (`<= 64 MiB`),
+ * matching Coax `mr_verify_zeg1_modular_blob` & `zeg_admit_header`.
+ */
+export function verifyZeg1EngramBlob(
+  blob: Uint8Array,
+  options: VerifyZeg1BlobOptions = {}
+): VerifiedZeg1EngramHeader {
+  try {
+    return verifyZeg1BinaryCore(blob, options)
+  } catch (err) {
+    throw mapModularBinErr(err, options.expectedWeightSha256 ?? options.manifest?.weight_sha256)
+  }
+}
+
+/** Packs a deterministic Coax-identical `ZEG1` binary blob (`zeg_encode_binary` layout). */
+export function packZeg1EngramBlob(input: {
+  readonly bpeSha256: string
+  readonly exposureLedgerSha256: string
+  readonly nHeads: number
+  readonly dEmb: number
+  readonly nRows: number
+  readonly moduli: ReadonlyArray<number>
+  readonly payloadBytes?: number | undefined
+  readonly scales?: ReadonlyArray<number> | undefined
+  readonly codes?: ReadonlyArray<number> | undefined
+}): Uint8Array {
+  try {
+    return packZeg1BinaryCore(input)
+  } catch (err) {
+    throw mapModularBinErr(err)
+  }
+}
+export interface FetchModularArtifactInput {
+  readonly manifest: ModularManifestV1
+  readonly signedKind30212Event?: SignedNostrEvent | undefined
+  readonly expectedTrunkSha256?: string | undefined
+  readonly expectedBpeSha256?: string | undefined
+  readonly trunkSpec?: Zct1TrunkSpec | undefined
+  readonly blossomUrls?: ReadonlyArray<string> | undefined
+  readonly blossomMirrorBaseUrls?: ReadonlyArray<string> | undefined
+  readonly preferSwarmFirst?: boolean | undefined
+  readonly expectedEd25519SignerPubkey?: string | null | undefined
+  readonly signatureEd25519?: string | null | undefined
+  readonly pinnedSwarmLocator?: SwarmLocator | undefined
+  readonly pirateFaceClient?: PirateFaceClient | undefined
+  readonly nostrFaceOptions?: NostrFaceLookupOptions | undefined
+  readonly swarmPeerDriver?: SwarmBep52PeerTransferDriver | undefined
+  readonly verifyExactCore?: ((blob: Uint8Array, manifest: ExactModularManifestV1) => boolean) | undefined
+  readonly blobCacheDir?: string | undefined
+}
+
+export interface VerifiedModularArtifactResult {
+  readonly moduleId: string
+  readonly moduleClass: ModularModuleClass
+  readonly weightSha256: string
+  readonly btmhSha256: string
+  readonly bytes: Uint8Array
+  readonly byteLength: number
+  readonly sourceKind: VerifiedArchiveSourceKind
+  readonly sourceDescriptor: string
+  readonly ed25519Verified: boolean
+  readonly stagedCachePath: string | null
+  readonly attemptedSources: ReadonlyArray<string>
+  readonly zct1Header: VerifiedZct1CartridgeHeader | null
+  readonly zeg1Header: VerifiedZeg1EngramHeader | null
+}
+
+function maxBytesForModularClass(cls: ModularModuleClass): number {
+  if (cls === "memory_engram") return MODULAR_MAX_ENGRAM_BYTES
+  if (cls === "calibrated_cartridge") return MODULAR_MAX_CARTRIDGE_BYTES
+  return MODULAR_MAX_EXACT_BYTES
+}
+
+function extForModularClass(cls: ModularModuleClass): string {
+  if (cls === "calibrated_cartridge") return "zct1"
+  if (cls === "memory_engram") return "zeg1"
+  return "wasm"
+}
+
+const stageVerifiedModularBlobEffect = (
+  blobCacheDir: string,
+  weightSha256: string,
+  cls: ModularModuleClass,
+  bytes: Uint8Array
+): Effect.Effect<string, SwarmPluginFetchError> =>
+  Effect.tryPromise({
+    try: async () => {
+      await fsp.mkdir(blobCacheDir, { recursive: true, mode: 0o700 })
+      const finalPath = path.join(blobCacheDir, `${weightSha256}.${extForModularClass(cls)}`)
+      const tmpPath = `${finalPath}.tmp.${process.pid}.${crypto.randomBytes(6).toString("hex")}`
+      await fsp.writeFile(tmpPath, bytes, { mode: 0o600 })
+      await fsp.rename(tmpPath, finalPath)
+      return finalPath
+    },
+    catch: (err) =>
+      makeBlobErr(
+        "cache_staging_failed",
+        `Failed staging modular artifact to ${blobCacheDir}: ${err instanceof Error ? err.message : String(err)}`,
+        weightSha256
+      )
+  })
+const CRYPTO_TAMPER_CODES: ReadonlySet<SwarmPluginFetchError["code"]> = new Set([
+  "digest_mismatch",
+  "bep52_merkle_mismatch",
+  "ed25519_signature_invalid",
+  "invalid_modular_blob",
+  "trunk_pin_mismatch",
+  "bpe_pin_mismatch",
+  "exposure_seal_invalid",
+  "disallowed_license",
+  "archive_too_large"
+])
+
+export const fetchModularArtifactEffect = (
+  input: FetchModularArtifactInput
+): Effect.Effect<
+  VerifiedModularArtifactResult,
+  SwarmPluginFetchError | ModularManifestWireError,
+  HttpClient.HttpClient
+> =>
+  Effect.gen(function* () {
+    const validManifest = yield* Effect.try({
+      try: () => validateModularManifest(input.manifest),
+      catch: (err) =>
+        err instanceof ModularManifestWireError
+          ? err
+          : new ModularManifestWireError({ status: "bad_schema", message: String(err) })
+    })
+
+    if (input.signedKind30212Event !== undefined) {
+      const sigRes = verifyNostrEvent(input.signedKind30212Event)
+      if (!sigRes.ok || input.signedKind30212Event.kind !== MODULAR_MANIFEST_KIND) {
+        return yield* makeBlobErr(
+          "nostr_event_invalid",
+          sigRes.ok ? `Expected kind:${MODULAR_MANIFEST_KIND}.` : sigRes.reason,
+          validManifest.weight_sha256
+        )
+      }
+      const eventManifest = yield* Effect.try({
+        try: () =>
+          decodeModularManifestEvent({
+            kind: input.signedKind30212Event!.kind,
+            pubkey: input.signedKind30212Event!.pubkey,
+            tags: input.signedKind30212Event!.tags,
+            content: input.signedKind30212Event!.content
+          }),
+        catch: (err) =>
+          err instanceof ModularManifestWireError
+            ? err
+            : new ModularManifestWireError({ status: "bad_schema", message: String(err) })
+      })
+      if (encodeModularManifestJcs(eventManifest) !== encodeModularManifestJcs(validManifest)) {
+        return yield* makeBlobErr("invalid_manifest", "Signed kind:30212 content !== manifest.", validManifest.weight_sha256)
+      }
+    }
+
+    if (
+      validManifest.module_class === "calibrated_cartridge" &&
+      input.expectedTrunkSha256 !== undefined &&
+      validManifest.parent_trunk_sha256 !== input.expectedTrunkSha256.trim().toLowerCase()
+    ) {
+      return yield* makeBlobErr(
+        "trunk_pin_mismatch",
+        "Manifest parent_trunk_sha256 disagrees with expectedTrunkSha256.",
+        validManifest.weight_sha256
+      )
+    }
+    if (
+      (validManifest.module_class === "calibrated_cartridge" ||
+        validManifest.module_class === "memory_engram") &&
+      input.expectedBpeSha256 !== undefined &&
+      validManifest.bpe_sha256 !== input.expectedBpeSha256.trim().toLowerCase()
+    ) {
+      return yield* makeBlobErr(
+        "bpe_pin_mismatch",
+        "Manifest bpe_sha256 disagrees with expectedBpeSha256.",
+        validManifest.weight_sha256
+      )
+    }
+
+    const classMaxBytes = maxBytesForModularClass(validManifest.module_class)
+    const attemptedSources: Array<string> = []
+    let lastError: SwarmPluginFetchError | undefined
+
+    const tryAccept = (
+      candidateBytes: Uint8Array,
+      sourceKind: VerifiedArchiveSourceKind,
+      sourceDescriptor: string
+    ): Effect.Effect<VerifiedModularArtifactResult, SwarmPluginFetchError> =>
+      Effect.gen(function* () {
+        const verified = yield* Effect.try({
+          try: () => {
+            const base = verifyFetchedPluginArchiveBytes({
+              bytes: candidateBytes,
+              expectedReleaseDigest: validManifest.weight_sha256,
+              sourceDescriptor,
+              expectedBep52PiecesRoot: validManifest.btmh_sha256,
+              expectedEd25519SignerPubkey: input.expectedEd25519SignerPubkey,
+              signatureEd25519: input.signatureEd25519,
+              maxArchiveBytes: classMaxBytes
+            })
+            if (candidateBytes.byteLength !== validManifest.weight_bytes) {
+              throw makeBlobErr("invalid_modular_blob", "Blob byteLength !== manifest.weight_bytes.", validManifest.weight_sha256)
+            }
+            let zct1Header: VerifiedZct1CartridgeHeader | null = null
+            let zeg1Header: VerifiedZeg1EngramHeader | null = null
+            if (validManifest.module_class === "calibrated_cartridge") {
+              zct1Header = verifyZct1CartridgeBlob(candidateBytes, {
+                manifest: validManifest,
+                expectedTrunkSha256: input.expectedTrunkSha256,
+                expectedBpeSha256: input.expectedBpeSha256,
+                trunkSpec: input.trunkSpec,
+                maxBytes: classMaxBytes
+              })
+            } else if (validManifest.module_class === "memory_engram") {
+              zeg1Header = verifyZeg1EngramBlob(candidateBytes, {
+                manifest: validManifest,
+                expectedBpeSha256: input.expectedBpeSha256,
+                maxBytes: classMaxBytes
+              })
+            } else if (input.verifyExactCore && !input.verifyExactCore(candidateBytes, validManifest)) {
+              throw makeBlobErr("invalid_modular_blob", "Class-E exact core verification callback rejected blob.", validManifest.weight_sha256)
+            }
+            return { base, zct1Header, zeg1Header }
+          },
+          catch: (err) =>
+            err instanceof SwarmPluginFetchError
+              ? err
+              : makeBlobErr("invalid_modular_blob", String(err), validManifest.weight_sha256)
+        })
+
+        const stagedCachePath = input.blobCacheDir
+          ? yield* stageVerifiedModularBlobEffect(
+              input.blobCacheDir,
+              validManifest.weight_sha256,
+              validManifest.module_class,
+              candidateBytes
+            )
+          : null
+
+        return {
+          moduleId: validManifest.module_id,
+          moduleClass: validManifest.module_class,
+          weightSha256: verified.base.releaseDigest,
+          btmhSha256: verified.base.bep52PiecesRoot,
+          bytes: candidateBytes,
+          byteLength: candidateBytes.byteLength,
+          sourceKind,
+          sourceDescriptor,
+          ed25519Verified: verified.base.ed25519Verified,
+          stagedCachePath,
+          attemptedSources: [...attemptedSources],
+          zct1Header: verified.zct1Header,
+          zeg1Header: verified.zeg1Header
+        }
+      })
+
+    return yield* runModularTransferTiersEffect(input, validManifest, classMaxBytes, attemptedSources, tryAccept, (e) => {
+      if (!lastError || CRYPTO_TAMPER_CODES.has(e.code)) lastError = e
+    }, () => lastError)
+  })
+const runModularTransferTiersEffect = (
+  input: FetchModularArtifactInput,
+  validManifest: ModularManifestV1,
+  classMaxBytes: number,
+  attemptedSources: Array<string>,
+  tryAccept: (
+    bytes: Uint8Array,
+    sourceKind: VerifiedArchiveSourceKind,
+    sourceDescriptor: string
+  ) => Effect.Effect<VerifiedModularArtifactResult, SwarmPluginFetchError>,
+  recordErr: (err: SwarmPluginFetchError) => void,
+  getLastErr: () => SwarmPluginFetchError | undefined
+): Effect.Effect<VerifiedModularArtifactResult, SwarmPluginFetchError, HttpClient.HttpClient> =>
+  Effect.gen(function* () {
+    const trySwarmTier = Effect.gen(function* () {
+      const resolved = yield* resolvePluginSwarmLocatorEffect({
+        releaseDigest: validManifest.weight_sha256,
+        pinnedLocator: input.pinnedSwarmLocator,
+        pirateFaceClient: input.pirateFaceClient,
+        nostrFaceOptions: input.nostrFaceOptions
+      })
+      const locator: SwarmLocator = resolved.locator ?? {
+        piecesRoot: validManifest.btmh_sha256,
+        infohashV2: validManifest.btmh_sha256
+      }
+      const trackers =
+        resolved.trackers.length > 0 ? resolved.trackers : [...DEFAULT_NOSTRFACE_TRACKERS]
+
+      if (input.swarmPeerDriver) {
+        const peerDesc = `bep52:${locator.piecesRoot}`
+        attemptedSources.push(peerDesc)
+        const peerRes = yield* Effect.result(
+          invokeSwarmPeerDriverEffect(input.swarmPeerDriver, {
+            releaseDigest: validManifest.weight_sha256,
+            locator,
+            expectedBep52PiecesRoot: validManifest.btmh_sha256,
+            trackers
+          })
+        )
+        if (peerRes._tag === "Failure") {
+          recordErr(peerRes.failure)
+        } else {
+          const acc = yield* Effect.result(tryAccept(peerRes.success, "bep52_swarm_peer", peerDesc))
+          if (acc._tag === "Success") return acc.success
+          recordErr(acc.failure)
+        }
+      }
+
+      for (const wsUrl of resolved.webSeeds) {
+        attemptedSources.push(`webseed:${wsUrl}`)
+        const wsRes = yield* Effect.result(downloadHttpBytesEffect(wsUrl, classMaxBytes))
+        if (wsRes._tag === "Failure") {
+          recordErr(wsRes.failure)
+          continue
+        }
+        const acc = yield* Effect.result(tryAccept(wsRes.success, "pirateface_webseed", wsUrl))
+        if (acc._tag === "Success") return acc.success
+        recordErr(acc.failure)
+      }
+      return null
+    })
+
+    const tryBlossomTier = Effect.gen(function* () {
+      const blossomUrls = normalizeBlossomCandidateUrls(
+        validManifest.weight_sha256,
+        input.blossomUrls ?? [],
+        input.blossomMirrorBaseUrls ?? []
+      )
+      for (const url of blossomUrls) {
+        attemptedSources.push(`blossom:${url}`)
+        const httpRes = yield* Effect.result(downloadHttpBytesEffect(url, classMaxBytes))
+        if (httpRes._tag === "Failure") {
+          recordErr(httpRes.failure)
+          continue
+        }
+        const acc = yield* Effect.result(tryAccept(httpRes.success, "blossom_http", url))
+        if (acc._tag === "Success") return acc.success
+        recordErr(acc.failure)
+      }
+      return null
+    })
+
+    const preferSwarm = input.preferSwarmFirst !== false
+    const first = yield* preferSwarm ? trySwarmTier : tryBlossomTier
+    if (first !== null) return first
+    const second = yield* preferSwarm ? tryBlossomTier : trySwarmTier
+    if (second !== null) return second
+
+    const lastError = getLastErr()
+    if (lastError && CRYPTO_TAMPER_CODES.has(lastError.code)) {
+      return yield* lastError
+    }
+    return yield* makeBlobErr(
+      "all_sources_exhausted",
+      lastError?.message ??
+        `Exhausted BEP-52 swarm and Blossom sources (${attemptedSources.length} tried) for ${validManifest.module_id}.`,
+      validManifest.weight_sha256
+    )
+  })
+export type PrepareModularManifestDraft =
+  | Omit<ExactModularManifestV1, "weight_bytes" | "weight_sha256" | "btmh_sha256" | "schema">
+  | Omit<CalibratedCartridgeManifestV1, "weight_bytes" | "weight_sha256" | "btmh_sha256" | "schema">
+  | Omit<MemoryEngramManifestV1, "weight_bytes" | "weight_sha256" | "btmh_sha256" | "schema">
+  | ModularManifestV1
+
+export interface PrepareModularSwarmSeedInput {
+  readonly manifest: PrepareModularManifestDraft
+  readonly blobBytes: Uint8Array
+  readonly trunkSpec?: Zct1TrunkSpec | undefined
+  readonly fileName?: string | undefined
+  readonly trackers?: ReadonlyArray<string> | undefined
+  readonly nostrPrivateKeyHex: string
+  readonly ed25519PrivateSeedHex?: string | undefined
+  readonly createdAt: number
+}
+
+export interface PreparedModularSwarmSeedBundle {
+  readonly manifest: ModularManifestV1
+  readonly manifestJcs: string
+  readonly kind30212Tags: ReadonlyArray<readonly [string, string]>
+  readonly signedKind30212Event: SignedNostrEvent
+  readonly nip35TorrentEvent: SignedNostrEvent
+  readonly nip35ParsedListing: NostrFaceModelListing
+  readonly weightSha256: string
+  readonly btmhSha256: string
+  readonly signatureEd25519: string | null
+}
+
+export interface ModularSwarmSeederDriver {
+  readonly announceAndSeedModularArtifact: (
+    bundle: PreparedModularSwarmSeedBundle & {
+      readonly blobBytes: Uint8Array
+      readonly fileName: string
+    }
+  ) => Effect.Effect<void, SwarmPluginFetchError> | Promise<void> | void
+}
+
+export function prepareModularSwarmSeedBundle(
+  input: PrepareModularSwarmSeedInput
+): PreparedModularSwarmSeedBundle {
+  const weightSha256 = sha256Hex(input.blobBytes)
+  const btmhSha256 = computeBep52PiecesRootHex(input.blobBytes)
+  const hydrated = validateModularManifest({
+    ...input.manifest,
+    schema: MODULAR_MANIFEST_SCHEMA_ID,
+    weight_bytes: input.blobBytes.byteLength,
+    weight_sha256: weightSha256,
+    btmh_sha256: btmhSha256
+  })
+
+  if (hydrated.module_class === "calibrated_cartridge") {
+    verifyZct1CartridgeBlob(input.blobBytes, { manifest: hydrated, trunkSpec: input.trunkSpec })
+  } else if (hydrated.module_class === "memory_engram") {
+    verifyZeg1EngramBlob(input.blobBytes, { manifest: hydrated })
+  }
+
+  const manifestJcs = encodeModularManifestJcs(hydrated)
+  const kind30212Tags = buildModularKind30212Tags(hydrated)
+  const pubkey = getPublicKeyHex(input.nostrPrivateKeyHex)
+  const signedKind30212Event = signNostrEvent(
+    {
+      pubkey,
+      created_at: input.createdAt,
+      kind: MODULAR_MANIFEST_KIND,
+      tags: kind30212Tags.map(([k, v]) => [k, v]),
+      content: manifestJcs
+    },
+    input.nostrPrivateKeyHex
+  )
+
+  const safeSlug = hydrated.module_id.replace(/:/g, "_")
+  const nip35RepoId = `openagents/${safeSlug}`
+  const fileName = (
+    input.fileName ?? `${safeSlug}-${hydrated.version}.${extForModularClass(hydrated.module_class)}`
+  ).replace(/:/g, "_")
+  const trackers =
+    input.trackers && input.trackers.length > 0 ? input.trackers : [...DEFAULT_NOSTRFACE_TRACKERS]
+  const btihV1Hex40 = sha256Hex(
+    Buffer.from(`openagents.nip35.modular.v1:${hydrated.module_id}:${weightSha256}`, "utf8")
+  ).slice(0, 40)
+
+  const nip35TorrentEvent = signNostrEvent(
+    {
+      pubkey,
+      created_at: input.createdAt,
+      kind: NOSTRFACE_MODEL_KIND,
+      tags: [
+        ["d", nip35RepoId],
+        ["title", `${hydrated.module_id}@${hydrated.version}`],
+        ["x", btihV1Hex40],
+        ["i", `btmh:1220${btmhSha256}`],
+        ["size", String(input.blobBytes.byteLength)],
+        ["file", fileName, String(input.blobBytes.byteLength), btmhSha256],
+        ["sha256", fileName, weightSha256],
+        ...trackers.map((tr) => ["tracker", tr])
+      ],
+      content: `OpenAgents ${hydrated.module_class} ${hydrated.module_id}@${hydrated.version}`
+    },
+    input.nostrPrivateKeyHex
+  )
+  const parsedListing = parseNostrFaceKind2003Event(nip35TorrentEvent)
+  if (!parsedListing) {
+    throw makeBlobErr("seeding_failed", "Generated NIP-35 kind:2003 modular event failed self-check.", weightSha256)
+  }
+
+  const signatureEd25519 = input.ed25519PrivateSeedHex
+    ? signSwarmReleaseDigestEd25519(weightSha256, input.ed25519PrivateSeedHex)
+    : null
+
+  return {
+    manifest: hydrated,
+    manifestJcs,
+    kind30212Tags,
+    signedKind30212Event,
+    nip35TorrentEvent,
+    nip35ParsedListing: parsedListing,
+    weightSha256,
+    btmhSha256,
+    signatureEd25519
+  }
+}
+
+export const seedModularArtifactToSwarmEffect = (
+  input: PrepareModularSwarmSeedInput,
+  seederDriver?: ModularSwarmSeederDriver | undefined
+): Effect.Effect<PreparedModularSwarmSeedBundle, SwarmPluginFetchError | ModularManifestWireError> =>
+  Effect.gen(function* () {
+    const prepared = yield* Effect.try({
+      try: () => prepareModularSwarmSeedBundle(input),
+      catch: (err) =>
+        err instanceof SwarmPluginFetchError || err instanceof ModularManifestWireError
+          ? err
+          : makeBlobErr("seeding_failed", err instanceof Error ? err.message : String(err))
+    })
+    if (seederDriver) {
+      const safeSlug = prepared.manifest.module_id.replace(/:/g, "_")
+      const fileName =
+        prepared.nip35ParsedListing.files[0]?.path ??
+        (
+          input.fileName ??
+          `${safeSlug}-${prepared.manifest.version}.${extForModularClass(prepared.manifest.module_class)}`
+        ).replace(/:/g, "_")
+      const toSeedErr = (err: unknown): SwarmPluginFetchError =>
+        err instanceof SwarmPluginFetchError
+          ? err
+          : makeBlobErr("seeding_failed", err instanceof Error ? err.message : String(err), prepared.weightSha256)
+      yield* Effect.suspend(() => {
+        try {
+          const out = seederDriver.announceAndSeedModularArtifact({
+            ...prepared,
+            blobBytes: input.blobBytes,
+            fileName
+          })
+          if (Effect.isEffect(out)) return out
+          if (out instanceof Promise) return Effect.tryPromise({ try: () => out, catch: toSeedErr })
+          return Effect.void
+        } catch (err) {
+          return Effect.fail(toSeedErr(err))
+        }
+      })
+    }
     return prepared
   })

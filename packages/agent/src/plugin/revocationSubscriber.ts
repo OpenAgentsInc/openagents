@@ -38,6 +38,12 @@ import {
   type NipExtStatusEventV1,
   type ResolvedPluginSnapshot
 } from "@openagentsinc/shared/plugin-vnext.ts"
+import {
+  MODULAR_MANIFEST_TOPIC_TAG,
+  MODULAR_REVOCATION_KIND,
+  isValidModularModuleId,
+  type ModularModuleClass
+} from "@openagentsinc/shared/modular-span-bridge.ts"
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import { HttpClient, HttpClientRequest } from "effect/http"
@@ -58,6 +64,9 @@ export class PluginRevocationError extends Schema.TaggedError<PluginRevocationEr
       "unauthorized_author",
       "unauthorized_curator",
       "invalid_policy_slug",
+      "invalid_revocation_tags",
+      "invalid_module_id",
+      "invalid_weight_digest",
       "eviction_callback_failed",
       "etag_push_failed",
       "audit_write_failed"
@@ -67,6 +76,49 @@ export class PluginRevocationError extends Schema.TaggedError<PluginRevocationEr
     message: Schema.String
   }
 ) {}
+
+export interface ModularRevocationRecord {
+  readonly kind: typeof MODULAR_REVOCATION_KIND
+  readonly eventId: string
+  readonly createdAt: number
+  readonly signerPubkey: string
+  readonly authorityRole: "author" | "curator"
+  readonly policySlug: string | null
+  readonly moduleId: string
+  readonly weightSha256: string
+  readonly status: "quarantined" | "revoked"
+  readonly reason: string
+}
+
+export type VerifiedModularRevocation = ModularRevocationRecord
+
+export interface MountedModularArtifactRef {
+  readonly moduleId: string
+  readonly moduleClass: ModularModuleClass
+  readonly weightSha256: string
+  readonly authorPubkey: string
+  readonly mounted: boolean
+}
+
+export interface RegisteredModularArtifactAuthority {
+  readonly moduleId: string
+  readonly moduleClass: ModularModuleClass
+  readonly weightSha256: string
+  readonly authorPubkey: string
+  readonly mounted?: boolean | undefined
+}
+
+export type EvictModularArtifactCallback = (
+  target: MountedModularArtifactRef,
+  reason: string,
+  status: "quarantined" | "revoked"
+) => Effect.Effect<unknown, unknown> | Promise<unknown> | void
+
+export interface ModularRevocationResult {
+  readonly revocation: ModularRevocationRecord
+  readonly unmountedArtifacts: ReadonlyArray<MountedModularArtifactRef>
+  readonly auditEntries: ReadonlyArray<RevocationForensicAuditEntry>
+}
 
 export type EvictPluginCallback = (
   pluginId: string,
@@ -130,6 +182,7 @@ export interface PluginRevocationSubscriberOptions {
   readonly trustedCuratorPubkeys?: ReadonlyArray<string> | undefined
   readonly spendTracker?: X402TurnSpendTracker | undefined
   readonly onEvictPlugin?: EvictPluginCallback | undefined
+  readonly onUnmountModularArtifact?: EvictModularArtifactCallback | undefined
   readonly onRevokeGrant?: RevokeGrantCallback | undefined
   readonly onRemoveExecutableBlob?: RemoveExecutableBlobCallback | undefined
   readonly auditLogFilePath?: string | undefined
@@ -366,6 +419,7 @@ export const forceRemoveDeletedPluginsEffect = (input: {
   readonly snapshot?: ResolvedPluginSnapshot | undefined
   readonly spendTracker?: X402TurnSpendTracker | undefined
   readonly onEvictPlugin?: EvictPluginCallback | undefined
+  readonly onUnmountModularArtifact?: EvictModularArtifactCallback | undefined
   readonly onRevokeGrant?: RevokeGrantCallback | undefined
   readonly onRemoveExecutableBlob?: RemoveExecutableBlobCallback | undefined
   readonly auditLogFilePath?: string | undefined
@@ -440,6 +494,248 @@ function extractAuthorPubkeyFromNipExtCoord(coord: string | null | undefined): s
   return null
 }
 
+export function buildSignedModularRevocationEvent(input: {
+  readonly signerPrivateKeyHex: string
+  readonly createdAt: number
+  readonly moduleId?: string | undefined
+  readonly weightSha256?: string | undefined
+  readonly status?: "quarantined" | "revoked" | undefined
+  readonly reason?: string | undefined
+  readonly authorityRole?: "author" | "curator" | undefined
+  readonly policySlug?: string | null | undefined
+}): {
+  readonly revocation: ModularRevocationRecord
+  readonly nostrEvent: SignedNostrEvent
+} {
+  const moduleId = input.moduleId ?? ""
+  const weightSha256 = input.weightSha256 ? input.weightSha256.trim().toLowerCase() : ""
+  if (moduleId !== "" && !isValidModularModuleId(moduleId)) {
+    throw new PluginRevocationError({ code: "invalid_module_id", message: `Invalid moduleId "${moduleId}".` })
+  }
+  if (weightSha256 !== "" && !isNonZeroLowerHex64(weightSha256)) {
+    throw new PluginRevocationError({ code: "invalid_weight_digest", message: "Invalid weightSha256." })
+  }
+  if (moduleId === "" && weightSha256 === "") {
+    throw new PluginRevocationError({ code: "invalid_revocation_tags", message: "Requires moduleId (d) or weightSha256 (x)." })
+  }
+  const status = input.status ?? "revoked"
+  const authorityRole = input.authorityRole ?? "author"
+  const policySlug =
+    authorityRole === "curator"
+      ? (input.policySlug ?? PSIONIC_DEFAULTS_POLICY_SLUG)
+      : (input.policySlug ?? null)
+  const reason = input.reason?.trim() || `Modular ${status}`
+  const pubkey = getPublicKeyHex(input.signerPrivateKeyHex)
+  const tags: Array<Array<string>> = [
+    ...(moduleId ? [["d", moduleId]] : []),
+    ...(weightSha256 ? [["x", weightSha256]] : []),
+    ["t", MODULAR_MANIFEST_TOPIC_TAG],
+    ["status", status],
+    ["role", authorityRole],
+    ...(policySlug ? [["policy", policySlug]] : []),
+    ["reason", reason]
+  ]
+  const nostrEvent = signNostrEvent(
+    { pubkey, created_at: input.createdAt, kind: MODULAR_REVOCATION_KIND, tags, content: reason },
+    input.signerPrivateKeyHex
+  )
+  return {
+    revocation: {
+      kind: MODULAR_REVOCATION_KIND,
+      eventId: nostrEvent.id,
+      createdAt: input.createdAt,
+      signerPubkey: pubkey,
+      authorityRole,
+      policySlug,
+      moduleId,
+      weightSha256,
+      status,
+      reason
+    },
+    nostrEvent
+  }
+}
+
+export function verifySignedModularRevocationEvent(input: {
+  readonly nostrEvent: SignedNostrEvent
+  readonly rawEventJson?: string | undefined
+  readonly expectedAuthorPubkeysByModuleId: ReadonlyMap<string, ReadonlySet<string>>
+  readonly expectedAuthorPubkeysByWeightSha256: ReadonlyMap<string, ReadonlySet<string>>
+  readonly trustedCuratorPubkeys: ReadonlySet<string>
+}): ModularRevocationRecord {
+  if (input.nostrEvent.kind !== MODULAR_REVOCATION_KIND) {
+    throw new PluginRevocationError({ code: "wrong_event_kind", message: `Expected kind:${MODULAR_REVOCATION_KIND}.` })
+  }
+  let effectiveTags: ReadonlyArray<unknown> = input.nostrEvent.tags
+  if (input.rawEventJson !== undefined) {
+    if (input.rawEventJson.length > 65_536 || input.rawEventJson.includes("\u0000")) {
+      throw new PluginRevocationError({ code: "invalid_revocation_tags", message: "Invalid raw revocation JSON." })
+    }
+    let parsedRaw: unknown
+    try {
+      parsedRaw = JSON.parse(input.rawEventJson)
+    } catch {
+      throw new PluginRevocationError({ code: "invalid_revocation_tags", message: "Malformed raw revocation JSON." })
+    }
+    if (typeof parsedRaw !== "object" || parsedRaw === null || !Array.isArray((parsedRaw as { tags?: unknown }).tags)) {
+      throw new PluginRevocationError({ code: "invalid_revocation_tags", message: "Missing tags array in raw JSON." })
+    }
+    effectiveTags = (parsedRaw as { readonly tags: ReadonlyArray<unknown> }).tags
+  }
+  const sigRes = verifyNostrEvent({ ...input.nostrEvent, tags: effectiveTags as Array<Array<string>> })
+  if (!sigRes.ok) {
+    throw new PluginRevocationError({ code: "invalid_nostr_signature", message: sigRes.reason })
+  }
+  return validateModularRevocationTagsAndAuthority(input, effectiveTags)
+}
+function validateModularRevocationTagsAndAuthority(
+  input: {
+    readonly nostrEvent: SignedNostrEvent
+    readonly expectedAuthorPubkeysByModuleId: ReadonlyMap<string, ReadonlySet<string>>
+    readonly expectedAuthorPubkeysByWeightSha256: ReadonlyMap<string, ReadonlySet<string>>
+    readonly trustedCuratorPubkeys: ReadonlySet<string>
+  },
+  tags: ReadonlyArray<unknown>
+): ModularRevocationRecord {
+  const signerPubkey = input.nostrEvent.pubkey.trim().toLowerCase()
+  if (!isNonZeroLowerHex64(signerPubkey)) {
+    throw new PluginRevocationError({ code: "unauthorized_author", message: "Invalid signer pubkey." })
+  }
+
+  let dCount = 0
+  let xCount = 0
+  let moduleId = ""
+  let weightSha256 = ""
+  let status: "quarantined" | "revoked" = "revoked"
+  let roleHint: "author" | "curator" | null = null
+  let policySlug: string | null = null
+  let reasonTag: string | null = null
+
+  for (const row of tags) {
+    if (!Array.isArray(row) || row.length < 2 || typeof row[0] !== "string") continue
+    const key = row[0]
+    const val = row[1]
+    if (key === "d") {
+      dCount += 1
+      if (dCount > 1 || typeof val !== "string") {
+        throw new PluginRevocationError({ code: "invalid_revocation_tags", message: "Duplicate or invalid d tag." })
+      }
+      moduleId = val
+    } else if (key === "x") {
+      xCount += 1
+      if (xCount > 1 || typeof val !== "string") {
+        throw new PluginRevocationError({ code: "invalid_revocation_tags", message: "Duplicate or invalid x tag." })
+      }
+      weightSha256 = val
+    } else if (key === "status" && typeof val === "string") {
+      if (val !== "quarantined" && val !== "revoked") {
+        throw new PluginRevocationError({ code: "invalid_revocation_tags", message: `Invalid status "${val}".` })
+      }
+      status = val
+    } else if (key === "role" && (val === "author" || val === "curator")) {
+      roleHint = val
+    } else if (key === "policy" && typeof val === "string") {
+      policySlug = val
+    } else if (key === "reason" && typeof val === "string") {
+      reasonTag = val
+    }
+  }
+
+  if (dCount === 0 && xCount === 0) {
+    throw new PluginRevocationError({ code: "invalid_revocation_tags", message: "Missing both d and x tags." })
+  }
+  if (dCount > 0 && !isValidModularModuleId(moduleId)) {
+    throw new PluginRevocationError({ code: "invalid_module_id", message: `Invalid module_id "${moduleId}".` })
+  }
+  if (xCount > 0 && !isNonZeroLowerHex64(weightSha256)) {
+    throw new PluginRevocationError({ code: "invalid_weight_digest", message: "Invalid weight_sha256 x tag." })
+  }
+
+  const byCurator = input.trustedCuratorPubkeys.has(signerPubkey)
+  const modAuthors = moduleId ? input.expectedAuthorPubkeysByModuleId.get(moduleId) : undefined
+  const shaAuthors = weightSha256 ? input.expectedAuthorPubkeysByWeightSha256.get(weightSha256) : undefined
+  const ownsModSolely = Boolean(modAuthors && modAuthors.size === 1 && modAuthors.has(signerPubkey))
+  const ownsShaSolely = Boolean(shaAuthors && shaAuthors.size === 1 && shaAuthors.has(signerPubkey))
+  const byAuthor =
+    (!moduleId || ownsModSolely) &&
+    (!weightSha256 || ownsShaSolely) &&
+    Boolean(moduleId || weightSha256)
+
+  let authorityRole: "author" | "curator"
+  if (roleHint === "curator" || (!byAuthor && byCurator)) {
+    if (policySlug !== null && policySlug !== PSIONIC_DEFAULTS_POLICY_SLUG) {
+      throw new PluginRevocationError({ code: "invalid_policy_slug", message: `Invalid policySlug "${policySlug}".` })
+    }
+    if (!byCurator) {
+      throw new PluginRevocationError({ code: "unauthorized_curator", message: "Untrusted curator pubkey." })
+    }
+    authorityRole = "curator"
+    policySlug = policySlug ?? PSIONIC_DEFAULTS_POLICY_SLUG
+  } else {
+    if (!byAuthor) {
+      throw new PluginRevocationError({ code: "unauthorized_author", message: "Unauthorized module author pubkey." })
+    }
+    authorityRole = "author"
+  }
+
+  const reason = reasonTag?.trim() || input.nostrEvent.content.trim() || `Modular ${status}`
+  return {
+    kind: MODULAR_REVOCATION_KIND,
+    eventId: input.nostrEvent.id,
+    createdAt: input.nostrEvent.created_at,
+    signerPubkey,
+    authorityRole,
+    policySlug,
+    moduleId,
+    weightSha256,
+    status,
+    reason
+  }
+}
+
+/** Exact parity with Coax `mr_revocation_matches` (`module-registry.coax`). */
+export function modularRevocationMatches(
+  artifact: { readonly moduleId: string; readonly weightSha256: string },
+  revocation: { readonly kind: number; readonly moduleId: string; readonly weightSha256: string }
+): boolean {
+  if (revocation.kind !== MODULAR_REVOCATION_KIND) return false
+  if (isValidModularModuleId(revocation.moduleId) && revocation.moduleId === artifact.moduleId) {
+    return true
+  }
+  const revSha = revocation.weightSha256.trim().toLowerCase()
+  const artSha = artifact.weightSha256.trim().toLowerCase()
+  if (isNonZeroLowerHex64(revSha) && isNonZeroLowerHex64(artSha) && revSha === artSha) {
+    return true
+  }
+  return false
+}
+
+function runModularUnmountCallbackEffect(
+  fn: EvictModularArtifactCallback | undefined,
+  target: MountedModularArtifactRef,
+  reason: string,
+  status: "quarantined" | "revoked"
+): Effect.Effect<boolean, PluginRevocationError> {
+  if (!fn) return Effect.succeed(false)
+  const toErr = (err: unknown): PluginRevocationError =>
+    new PluginRevocationError({
+      code: "eviction_callback_failed",
+      pluginId: target.moduleId,
+      releaseDigest: target.weightSha256,
+      message: err instanceof Error ? err.message : String(err)
+    })
+  return Effect.suspend(() => {
+    try {
+      const out = fn(target, reason, status)
+      if (Effect.isEffect(out)) return out.pipe(Effect.mapError(toErr), Effect.as(true))
+      if (out instanceof Promise) return Effect.tryPromise({ try: () => out, catch: toErr }).pipe(Effect.as(true))
+      return Effect.succeed(true)
+    } catch (err) {
+      return Effect.fail(toErr(err))
+    }
+  })
+}
+
 /**
  * Push-only `NIP-EXT` (`kind:3185`) revocation subscriber.
  *
@@ -449,6 +745,21 @@ export class PluginRevocationSubscriber {
   private readonly options: PluginRevocationSubscriberOptions
   private readonly trustedCurators = new Set<string>()
   private readonly authorPubkeysByPlugin = new Map<string, Set<string>>()
+  private readonly authorPubkeysByModuleId = new Map<string, Set<string>>()
+  private readonly authorPubkeysByWeightSha256 = new Map<string, Set<string>>()
+  private readonly modularArtifactsByKey = new Map<
+    string,
+    {
+      readonly moduleId: string
+      readonly moduleClass: ModularModuleClass
+      readonly weightSha256: string
+      readonly authorPubkey: string
+      mounted: boolean
+    }
+  >()
+  private readonly blockedModularModuleIds = new Map<string, "quarantined" | "revoked">()
+  private readonly blockedModularWeightDigests = new Map<string, "quarantined" | "revoked">()
+  private readonly queuedModularPushEvents: Array<SignedNostrEvent> = []
   private readonly snapshotsByKey = new Map<string, ResolvedPluginSnapshot>()
   private readonly statusByKey = new Map<
     string,
@@ -637,8 +948,15 @@ export class PluginRevocationSubscriber {
       const applied: Array<ForceRemoveDeletedPluginsResult> = []
       for (const rawEv of rawEvents) {
         if (typeof rawEv !== "object" || rawEv === null) continue
+        const candidate = rawEv as SignedNostrEvent
+        if (this.isModularRevocationFrame(candidate)) {
+          await runRevocationBoundary(
+            Effect.result(this.ingestSignedModularRevocationEventEffect(candidate))
+          )
+          continue
+        }
         const out = await runRevocationBoundary(
-          Effect.result(this.ingestSignedStatusEventEffect(rawEv as SignedNostrEvent))
+          Effect.result(this.ingestSignedStatusEventEffect(candidate))
         )
         if (out._tag === "Success" && out.success !== null) {
           applied.push(out.success)
@@ -707,7 +1025,25 @@ export class PluginRevocationSubscriber {
         )
       }
     } catch {
-      this.rejectedEventsCount += 1
+      try {
+        const modRev = verifySignedModularRevocationEvent({
+          nostrEvent: event,
+          expectedAuthorPubkeysByModuleId: this.authorPubkeysByModuleId,
+          expectedAuthorPubkeysByWeightSha256: this.authorPubkeysByWeightSha256,
+          trustedCuratorPubkeys: this.trustedCurators
+        })
+        this.applyModularBlockMemoryOnly(modRev)
+        this.queuedModularPushEvents.push(event)
+        if (this.autoDrainActive || this.options.autoDrainPushEvents === true) {
+          void runRevocationBoundary(Effect.result(this.drainQueuedPushEventsEffect())).catch(
+            (err) => {
+              recordNonFatalError("revocationSubscriber.drainModularPushEvents", err)
+            }
+          )
+        }
+      } catch {
+        this.rejectedEventsCount += 1
+      }
     }
   }
 
@@ -722,12 +1058,16 @@ export class PluginRevocationSubscriber {
     const self = this
     return Effect.gen(function* () {
       const batch = self.queuedPushEvents.splice(0, self.queuedPushEvents.length)
+      const modBatch = self.queuedModularPushEvents.splice(0, self.queuedModularPushEvents.length)
       const results: Array<ForceRemoveDeletedPluginsResult> = []
       for (const ev of batch) {
         const applied = yield* self.ingestSignedStatusEventEffect(ev)
         if (applied !== null) {
           results.push(applied)
         }
+      }
+      for (const modEv of modBatch) {
+        yield* self.ingestSignedModularRevocationEventEffect(modEv)
       }
       return results
     })
@@ -895,9 +1235,24 @@ export class PluginRevocationSubscriber {
       const applied: Array<ForceRemoveDeletedPluginsResult> = []
       for (const rawEv of eventsArray) {
         if (typeof rawEv === "object" && rawEv !== null) {
-          const outcome = yield* Effect.result(
-            self.ingestSignedStatusEventEffect(rawEv as SignedNostrEvent)
-          )
+          const candidate = rawEv as SignedNostrEvent
+          if (self.isModularRevocationFrame(candidate)) {
+            const modOut = yield* Effect.result(self.ingestSignedModularRevocationEventEffect(candidate))
+            if (modOut._tag === "Failure") {
+              const err = modOut.failure
+              if (
+                err.code !== "eviction_callback_failed" &&
+                err.code !== "audit_write_failed" &&
+                err.code !== "etag_push_failed"
+              ) {
+                recordNonFatalError("revocationSubscriber.etagPushSkipRejectedModularEvent", err)
+                continue
+              }
+              return yield* err
+            }
+            continue
+          }
+          const outcome = yield* Effect.result(self.ingestSignedStatusEventEffect(candidate))
           if (outcome._tag === "Success") {
             if (outcome.success !== null) {
               applied.push(outcome.success)
@@ -948,5 +1303,303 @@ export class PluginRevocationSubscriber {
 
   getRejectedEventsCount(): number {
     return this.rejectedEventsCount
+  }
+
+  private isModularRevocationFrame(ev: SignedNostrEvent): boolean {
+    if (ev.kind !== MODULAR_REVOCATION_KIND || !Array.isArray(ev.tags)) return false
+    if (typeof ev.content === "string" && ev.content.includes(NIP_EXT_V1_SCHEMA)) return false
+    return ev.tags.some(
+      (row) => Array.isArray(row) && row.length >= 2 && (row[0] === "d" || row[0] === "x")
+    )
+  }
+
+  private applyModularBlockMemoryOnly(rev: ModularRevocationRecord): void {
+    const mergeStatus = (
+      prev: "quarantined" | "revoked" | undefined,
+      next: "quarantined" | "revoked"
+    ): "quarantined" | "revoked" => (prev === "revoked" ? "revoked" : next)
+    if (rev.moduleId) {
+      this.blockedModularModuleIds.set(
+        rev.moduleId,
+        mergeStatus(this.blockedModularModuleIds.get(rev.moduleId), rev.status)
+      )
+    }
+    if (rev.weightSha256) {
+      this.blockedModularWeightDigests.set(
+        rev.weightSha256,
+        mergeStatus(this.blockedModularWeightDigests.get(rev.weightSha256), rev.status)
+      )
+    }
+    for (const art of this.modularArtifactsByKey.values()) {
+      if (!modularRevocationMatches(art, rev)) continue
+      if (rev.authorityRole !== "curator" && art.authorPubkey !== rev.signerPubkey) continue
+      const shaOwners = this.authorPubkeysByWeightSha256.get(art.weightSha256)
+      if (
+        rev.authorityRole === "curator" ||
+        Boolean(shaOwners && shaOwners.size === 1 && shaOwners.has(rev.signerPubkey))
+      ) {
+        this.blockedModularWeightDigests.set(
+          art.weightSha256,
+          mergeStatus(this.blockedModularWeightDigests.get(art.weightSha256), rev.status)
+        )
+      }
+    }
+  }
+
+  registerModularArtifact(reg: RegisteredModularArtifactAuthority): void {
+    const cleanModuleId = reg.moduleId.trim()
+    const cleanWeightSha = reg.weightSha256.trim().toLowerCase()
+    const cleanAuthor = reg.authorPubkey.trim().toLowerCase()
+    if (!isValidModularModuleId(cleanModuleId) || !isNonZeroLowerHex64(cleanWeightSha)) {
+      return
+    }
+    if (isNonZeroLowerHex64(cleanAuthor)) {
+      let modSet = this.authorPubkeysByModuleId.get(cleanModuleId)
+      if (!modSet) {
+        modSet = new Set([cleanAuthor])
+        this.authorPubkeysByModuleId.set(cleanModuleId, modSet)
+      } else if (!modSet.has(cleanAuthor)) {
+        // First registered owner retains sole author authority over `moduleId`; reject slug hijack.
+        return
+      }
+      let shaSet = this.authorPubkeysByWeightSha256.get(cleanWeightSha)
+      if (!shaSet) {
+        shaSet = new Set([cleanAuthor])
+        this.authorPubkeysByWeightSha256.set(cleanWeightSha, shaSet)
+      } else if (shaSet.size === 0) {
+        shaSet.add(cleanAuthor)
+      }
+      // If a distinct second author registers the same weightSha256 under a different slug,
+      // add to `shaSet` so `shaSet.size > 1` prevents unilateral cross-author `x`-tag takedowns
+      // while scoping `d`-tag evictions strictly to each author's own artifacts.
+      else if (!shaSet.has(cleanAuthor)) {
+        shaSet.add(cleanAuthor)
+      }
+    }
+    const alreadyBlocked = this.isModularArtifactBlocked({
+      moduleId: cleanModuleId,
+      weightSha256: cleanWeightSha
+    })
+    this.modularArtifactsByKey.set(`${cleanModuleId}@${cleanWeightSha}`, {
+      moduleId: cleanModuleId,
+      moduleClass: reg.moduleClass,
+      weightSha256: cleanWeightSha,
+      authorPubkey: cleanAuthor,
+      mounted: alreadyBlocked ? false : Boolean(reg.mounted)
+    })
+  }
+
+  ingestSignedModularRevocationEventSync(
+    rawEvent: unknown,
+    rawEventJson?: string | undefined
+  ): VerifiedModularRevocation {
+    if (
+      typeof rawEvent !== "object" ||
+      rawEvent === null ||
+      typeof (rawEvent as SignedNostrEvent).id !== "string" ||
+      typeof (rawEvent as SignedNostrEvent).pubkey !== "string" ||
+      typeof (rawEvent as SignedNostrEvent).sig !== "string" ||
+      typeof (rawEvent as SignedNostrEvent).kind !== "number" ||
+      typeof (rawEvent as SignedNostrEvent).created_at !== "number" ||
+      typeof (rawEvent as SignedNostrEvent).content !== "string" ||
+      !Array.isArray((rawEvent as SignedNostrEvent).tags)
+    ) {
+      this.rejectedEventsCount += 1
+      throw new PluginRevocationError({
+        code: "invalid_nostr_signature",
+        message: "Malformed Nostr revocation event object."
+      })
+    }
+    let rev: VerifiedModularRevocation
+    try {
+      rev = verifySignedModularRevocationEvent({
+        nostrEvent: rawEvent as SignedNostrEvent,
+        rawEventJson,
+        expectedAuthorPubkeysByModuleId: this.authorPubkeysByModuleId,
+        expectedAuthorPubkeysByWeightSha256: this.authorPubkeysByWeightSha256,
+        trustedCuratorPubkeys: this.trustedCurators
+      })
+    } catch (err) {
+      this.rejectedEventsCount += 1
+      if (err instanceof PluginRevocationError) throw err
+      throw new PluginRevocationError({ code: "invalid_nostr_signature", message: String(err) })
+    }
+    this.applyModularBlockMemoryOnly(rev)
+    for (const art of this.modularArtifactsByKey.values()) {
+      if (!modularRevocationMatches(art, rev)) continue
+      if (rev.authorityRole !== "curator" && art.authorPubkey !== rev.signerPubkey) continue
+      const wasMounted = art.mounted
+      art.mounted = false
+      const evicted =
+        wasMounted && Boolean(this.options.onUnmountModularArtifact || this.options.onEvictPlugin)
+      if (wasMounted) {
+        const ref: MountedModularArtifactRef = {
+          moduleId: art.moduleId,
+          moduleClass: art.moduleClass,
+          weightSha256: art.weightSha256,
+          authorPubkey: art.authorPubkey,
+          mounted: false
+        }
+        if (this.options.onUnmountModularArtifact) {
+          void runRevocationBoundary(
+            Effect.result(
+              runModularUnmountCallbackEffect(
+                this.options.onUnmountModularArtifact,
+                ref,
+                rev.reason,
+                rev.status
+              )
+            )
+          ).then((res) => {
+            if (res._tag === "Failure") {
+              recordNonFatalError("revocationSubscriber.syncUnmountCallback", res.failure)
+            }
+          })
+        }
+        if (this.options.onEvictPlugin) {
+          void runRevocationBoundary(
+            Effect.result(
+              runOptionalCallbackEffect(this.options.onEvictPlugin, art.moduleId, art.weightSha256)
+            )
+          ).then((res) => {
+            if (res._tag === "Failure") {
+              recordNonFatalError("revocationSubscriber.syncEvictPluginCallback", res.failure)
+            }
+          })
+        }
+      }
+      const entry: RevocationForensicAuditEntry = {
+        recordedAtMs: this.options.nowMs ? this.options.nowMs() : Date.now(),
+        eventId: rev.eventId,
+        signerPubkey: rev.signerPubkey,
+        authorityRole: rev.authorityRole,
+        policySlug: rev.policySlug,
+        pluginId: art.moduleId,
+        releaseDigest: art.weightSha256,
+        status: rev.status,
+        reason: rev.reason,
+        grantsRevoked: false,
+        workerEvicted: evicted
+      }
+      this.auditTrail.push(entry)
+      if (this.options.auditLogFilePath) {
+        const auditPath = this.options.auditLogFilePath
+        void runRevocationBoundary(
+          Effect.result(appendForensicAuditLineEffect(auditPath, entry))
+        ).then((res) => {
+          if (res._tag === "Failure") {
+            recordNonFatalError("revocationSubscriber.syncAuditWrite", res.failure)
+          }
+        })
+      }
+    }
+    return rev
+  }
+
+  ingestSignedModularRevocationEventEffect(
+    nostrEvent: SignedNostrEvent,
+    rawEventJson?: string | undefined
+  ): Effect.Effect<ModularRevocationResult, PluginRevocationError> {
+    const self = this
+    return Effect.gen(function* () {
+      const rev = yield* Effect.try({
+        try: () =>
+          verifySignedModularRevocationEvent({
+            nostrEvent,
+            rawEventJson,
+            expectedAuthorPubkeysByModuleId: self.authorPubkeysByModuleId,
+            expectedAuthorPubkeysByWeightSha256: self.authorPubkeysByWeightSha256,
+            trustedCuratorPubkeys: self.trustedCurators
+          }),
+        catch: (err) => {
+          self.rejectedEventsCount += 1
+          return err instanceof PluginRevocationError
+            ? err
+            : new PluginRevocationError({ code: "invalid_nostr_signature", message: String(err) })
+        }
+      })
+
+      self.applyModularBlockMemoryOnly(rev)
+      const unmountedArtifacts: Array<MountedModularArtifactRef> = []
+      const auditEntries: Array<RevocationForensicAuditEntry> = []
+
+      for (const art of self.modularArtifactsByKey.values()) {
+        if (!modularRevocationMatches(art, rev)) continue
+        if (rev.authorityRole !== "curator" && art.authorPubkey !== rev.signerPubkey) continue
+        const wasMounted = art.mounted
+        art.mounted = false
+        const ref: MountedModularArtifactRef = {
+          moduleId: art.moduleId,
+          moduleClass: art.moduleClass,
+          weightSha256: art.weightSha256,
+          authorPubkey: art.authorPubkey,
+          mounted: false
+        }
+        let evicted = false
+        if (wasMounted) {
+          unmountedArtifacts.push(ref)
+          const cbRan = yield* runModularUnmountCallbackEffect(
+            self.options.onUnmountModularArtifact,
+            ref,
+            rev.reason,
+            rev.status
+          )
+          const pluginEvicted = yield* runOptionalCallbackEffect(
+            self.options.onEvictPlugin,
+            art.moduleId,
+            art.weightSha256
+          )
+          evicted = cbRan || pluginEvicted
+        }
+        const entry: RevocationForensicAuditEntry = {
+          recordedAtMs: self.options.nowMs ? self.options.nowMs() : Date.now(),
+          eventId: rev.eventId,
+          signerPubkey: rev.signerPubkey,
+          authorityRole: rev.authorityRole,
+          policySlug: rev.policySlug,
+          pluginId: art.moduleId,
+          releaseDigest: art.weightSha256,
+          status: rev.status,
+          reason: rev.reason,
+          grantsRevoked: false,
+          workerEvicted: evicted
+        }
+        if (self.options.auditLogFilePath) {
+          yield* appendForensicAuditLineEffect(self.options.auditLogFilePath, entry)
+        }
+        self.auditTrail.push(entry)
+        auditEntries.push(entry)
+      }
+      return { revocation: rev, unmountedArtifacts, auditEntries }
+    })
+  }
+
+  isModularArtifactBlocked(query: {
+    readonly moduleId?: string | undefined
+    readonly weightSha256?: string | undefined
+  }): boolean {
+    if (query.moduleId && this.blockedModularModuleIds.has(query.moduleId.trim())) {
+      return true
+    }
+    if (query.weightSha256 && this.blockedModularWeightDigests.has(query.weightSha256.trim().toLowerCase())) {
+      return true
+    }
+    return false
+  }
+
+  getMountedModularArtifacts(): ReadonlyArray<MountedModularArtifactRef> {
+    const out: Array<MountedModularArtifactRef> = []
+    for (const art of this.modularArtifactsByKey.values()) {
+      if (art.mounted) {
+        out.push({
+          moduleId: art.moduleId,
+          moduleClass: art.moduleClass,
+          weightSha256: art.weightSha256,
+          authorPubkey: art.authorPubkey,
+          mounted: true
+        })
+      }
+    }
+    return out
   }
 }

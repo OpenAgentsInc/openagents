@@ -27,7 +27,9 @@ import { assert, choice, expect, host, test, type Choice } from "@anomaly/tear/m
 import { EffectHostScheduler, labelTask } from "@anomaly/tear/host/effect"
 import { generateNostrKeypair } from "@openagentsinc/shared/nip-schnorr.ts"
 import {
+  AUTHOR_ROYALTY_V1_SCHEMA,
   PSIONIC_DEFAULTS_POLICY_SLUG,
+  isNonZeroLowerHex64,
   type PluginDependencyRef
 } from "@openagentsinc/shared/plugin-vnext.ts"
 import { sha256Hex } from "@openagentsinc/shared/sha256.ts"
@@ -36,7 +38,14 @@ import {
   buildSignedNipExtStatusEvent,
   PluginRevocationSubscriber
 } from "../../plugin/revocationSubscriber.ts"
-import { AuthorRoyaltySweeper } from "../authorRoyaltySweeper.ts"
+import {
+  AuthorRoyaltySweeper,
+  AuthorRoyaltySweeperError,
+  computeLocoWeightedDagSplits,
+  sweepModularStackRoyaltiesEffect,
+  type ModularCartridgeRoyaltyInput,
+  type ModularDagDependencyEdge
+} from "../authorRoyaltySweeper.ts"
 import {
   emitCapabilityReceipt,
   reconcileBuyerUsdCreditForReceipt
@@ -53,6 +62,8 @@ export type ClearingTearAction =
   | { readonly op: "probeLyingZeroCommitment" }
   | { readonly op: "replaySettledSweeps" }
   | { readonly op: "pushCuratorRevocation" }
+  | { readonly op: "serveModularLocoStackCall"; readonly priceMsat: number; readonly dryRun: boolean }
+  | { readonly op: "probeModularDagCycleRejection" }
   | { readonly op: "runEmbeddedPbtBatch" }
 
 export interface ClearingTearReply {
@@ -68,6 +79,8 @@ export interface ClearingTearSnapshot {
   readonly doublePayoutViolations: number
   readonly untruthfulBitcoinViolations: number
   readonly startupHttpPollingViolations: number
+  readonly modularLocoDagViolations: number
+  readonly jcsParityViolations: number
   readonly settledSweepCount: number
   readonly pluginRevoked: boolean
 }
@@ -83,6 +96,135 @@ const DEP_AUTHOR_1 = "b1".repeat(32)
 const DEP_AUTHOR_2 = "b2".repeat(32)
 const ATIF_TRACE_AUTHOR = "c3".repeat(32)
 const ZERO_HEX64 = "0".repeat(64)
+const TRUNK_DILOCO_AUTHOR_1 = "d4".repeat(32)
+const TRUNK_DILOCO_AUTHOR_2 = "d5".repeat(32)
+const PARENT_CARTRIDGE_AUTHOR = "e6".repeat(32)
+const QUARANTINED_ROGUE_AUTHOR = "f7".repeat(32)
+const AUTHOR_ROYALTY_COAX_11_KEYS = [
+  "amount_sat",
+  "author_pubkey",
+  "leg",
+  "network",
+  "period_id",
+  "real_bitcoin_moved",
+  "receipt_digest",
+  "schema",
+  "settled_at",
+  "settlement_commitment",
+  "verdict_digest"
+] as const
+const FORBIDDEN_V1_CRYPTO_UI_TERMS_RE = /\b(sats?|bitcoin|lightning|wallet)\b/i
+
+const MODULAR_UPSTREAM_DAG = new Map<string, ReadonlyArray<ModularDagDependencyEdge>>([
+  [
+    "cartridge/parent-lora-v1",
+    [
+      {
+        nodeId: "trunk/zealot-base-96m-pool-a",
+        releaseDigest: "12".repeat(32),
+        authorPubkey: TRUNK_DILOCO_AUTHOR_1,
+        weightBps: 3_500,
+        role: "trunk_diloco_contributor"
+      },
+      {
+        nodeId: "atif/kind3198-trace-pack-a",
+        releaseDigest: "13".repeat(32),
+        authorPubkey: ATIF_TRACE_AUTHOR,
+        weightBps: 2_500,
+        role: "atif_trace_contributor"
+      }
+    ]
+  ]
+])
+
+const MODULAR_MOUNTED_CARTRIDGES: ReadonlyArray<ModularCartridgeRoyaltyInput> = [
+  {
+    cartridgeId: "oa.zealot.gate.v1",
+    moduleClass: "calibrated_cartridge",
+    weightSha256: "21".repeat(32),
+    authorPubkey: DIRECT_AUTHOR,
+    attributionShareBps: 4_500,
+    quarantined: false,
+    depShareBps: 4_000,
+    dependencies: [
+      {
+        nodeId: "trunk/zealot-base-96m-pool-a",
+        releaseDigest: "12".repeat(32),
+        authorPubkey: TRUNK_DILOCO_AUTHOR_1,
+        weightBps: 6_000,
+        role: "trunk_diloco_contributor"
+      },
+      {
+        nodeId: "atif/kind3198-trace-pack-a",
+        releaseDigest: "13".repeat(32),
+        authorPubkey: ATIF_TRACE_AUTHOR,
+        weightBps: 4_000,
+        role: "atif_trace_contributor"
+      }
+    ]
+  },
+  {
+    cartridgeId: "oa.zealot.select.v1",
+    moduleClass: "calibrated_cartridge",
+    weightSha256: "22".repeat(32),
+    authorPubkey: DEP_AUTHOR_1,
+    attributionShareBps: 3_500,
+    quarantined: false,
+    depShareBps: 5_000,
+    dependencies: [
+      {
+        nodeId: "cartridge/parent-lora-v1",
+        releaseDigest: "14".repeat(32),
+        authorPubkey: PARENT_CARTRIDGE_AUTHOR,
+        weightBps: 7_000,
+        role: "upstream_module"
+      },
+      {
+        nodeId: "trunk/zealot-base-96m-pool-b",
+        releaseDigest: "15".repeat(32),
+        authorPubkey: TRUNK_DILOCO_AUTHOR_2,
+        weightBps: 3_000,
+        role: "trunk_diloco_contributor"
+      }
+    ]
+  },
+  {
+    cartridgeId: "oa.engram.repo-docs.v1",
+    moduleClass: "memory_engram",
+    weightSha256: "23".repeat(32),
+    authorPubkey: DEP_AUTHOR_2,
+    attributionShareBps: 2_000,
+    quarantined: false,
+    depShareBps: 2_500,
+    dependencies: [
+      {
+        nodeId: "atif/kind3198-trace-pack-b",
+        releaseDigest: "16".repeat(32),
+        authorPubkey: ATIF_TRACE_AUTHOR,
+        weightBps: 10_000,
+        role: "atif_trace_contributor"
+      }
+    ]
+  },
+  {
+    cartridgeId: "oa.zealot.bloat-rogue.v1",
+    moduleClass: "calibrated_cartridge",
+    weightSha256: "24".repeat(32),
+    authorPubkey: QUARANTINED_ROGUE_AUTHOR,
+    attributionShareBps: 0,
+    quarantined: true,
+    depShareBps: 5_000,
+    dependencies: [
+      {
+        nodeId: "trunk/zealot-base-96m-pool-a",
+        releaseDigest: "12".repeat(32),
+        authorPubkey: TRUNK_DILOCO_AUTHOR_1,
+        weightBps: 10_000,
+        role: "trunk_diloco_contributor"
+      }
+    ]
+  }
+]
 
 const ROOT_DEPS: ReadonlyArray<PluginDependencyRef> = [
   {
@@ -135,6 +277,7 @@ class RoyaltyConservationTearHarness {
   readonly sched: EffectHostScheduler
   private readonly plantBug: boolean
   private readonly sweeper = new AuthorRoyaltySweeper()
+  private readonly modularSweeper = new AuthorRoyaltySweeper()
   private readonly curatorKey = generateNostrKeypair()
   private readonly authorKey = generateNostrKeypair()
   private readonly revocationSubscriber: PluginRevocationSubscriber
@@ -148,8 +291,11 @@ class RoyaltyConservationTearHarness {
   private doublePayoutViolations = 0
   private untruthfulBitcoinViolations = 0
   private startupHttpPollingViolations = 0
+  private modularLocoDagViolations = 0
+  private jcsParityViolations = 0
 
   private readonly driverInvocationsByKey = new Map<string, number>()
+  private readonly modularDriverInvocationsByKey = new Map<string, number>()
 
   constructor(seed: bigint, plantBug: boolean) {
     this.plantBug = plantBug
@@ -182,22 +328,206 @@ class RoyaltyConservationTearHarness {
     if (this.startupHttpRequests !== 0) {
       this.startupHttpPollingViolations += 1
     }
+    if (!this.plantBug && !this.verifyAllModularCycleRejections()) {
+      this.modularLocoDagViolations += 1
+    }
   }
 
-  private computeAccountedMsat(): number {
+  private assertThrowsCyclicDag(fn: () => unknown): boolean {
+    try {
+      fn()
+      return false
+    } catch (err) {
+      return err instanceof AuthorRoyaltySweeperError && err.code === "cyclic_dependency_dag"
+    }
+  }
+
+  private verifyAllModularCycleRejections(): boolean {
+    const h1 = "11".repeat(32)
+    const h2 = "22".repeat(32)
+    const h3 = "33".repeat(32)
+    const h4 = "44".repeat(32)
+    const h9 = "99".repeat(32)
+
+    // 1. Upstream dependencyGraph mutual cycle
+    const cyclicGraph = new Map<string, ReadonlyArray<ModularDagDependencyEdge>>([
+      [
+        "cartridge/cycle-a",
+        [
+          {
+            nodeId: "cartridge/cycle-b",
+            releaseDigest: "31".repeat(32),
+            authorPubkey: DEP_AUTHOR_1,
+            weightBps: 5_000,
+            role: "upstream_module"
+          }
+        ]
+      ],
+      [
+        "cartridge/cycle-b",
+        [
+          {
+            nodeId: "cartridge/cycle-a",
+            releaseDigest: "32".repeat(32),
+            authorPubkey: DEP_AUTHOR_2,
+            weightBps: 5_000,
+            role: "upstream_module"
+          }
+        ]
+      ]
+    ])
+    const cyclicCartridges: ReadonlyArray<ModularCartridgeRoyaltyInput> = [
+      {
+        cartridgeId: "oa.zealot.cyclic-leaf.v1",
+        moduleClass: "calibrated_cartridge",
+        weightSha256: "33".repeat(32),
+        authorPubkey: DIRECT_AUTHOR,
+        attributionShareBps: 10_000,
+        depShareBps: 5_000,
+        dependencies: [
+          {
+            nodeId: "cartridge/cycle-a",
+            releaseDigest: "32".repeat(32),
+            authorPubkey: DEP_AUTHOR_2,
+            weightBps: 10_000,
+            role: "upstream_module"
+          }
+        ]
+      }
+    ]
+    const upstreamRejected = this.assertThrowsCyclicDag(() =>
+      computeLocoWeightedDagSplits({
+        priceMsat: 9_973,
+        platformShareBps: 500,
+        cartridges: cyclicCartridges,
+        dependencyGraph: cyclicGraph,
+        rejectCycles: true
+      })
+    )
+    const cycleSafeSplit = computeLocoWeightedDagSplits({
+      priceMsat: 9_973,
+      platformShareBps: 500,
+      cartridges: cyclicCartridges,
+      dependencyGraph: cyclicGraph,
+      rejectCycles: false
+    })
+
+    // 2. Gate 2 Finding 6a: Cross-cartridge mutual cycle (oa.cart.a -> oa.cart.b -> oa.cart.a)
+    const crossCartRejected = this.assertThrowsCyclicDag(() =>
+      computeLocoWeightedDagSplits({
+        priceMsat: 10_000,
+        cartridges: [
+          {
+            cartridgeId: "oa.cart.a",
+            weightSha256: h1,
+            authorPubkey: DIRECT_AUTHOR,
+            attributionShareBps: 5_000,
+            depShareBps: 5_000,
+            dependencies: [
+              {
+                nodeId: "oa.cart.b",
+                releaseDigest: h2,
+                authorPubkey: DEP_AUTHOR_1,
+                weightBps: 5_000
+              }
+            ]
+          },
+          {
+            cartridgeId: "oa.cart.b",
+            weightSha256: h2,
+            authorPubkey: DEP_AUTHOR_1,
+            attributionShareBps: 5_000,
+            depShareBps: 5_000,
+            dependencies: [
+              {
+                nodeId: "oa.cart.a",
+                releaseDigest: h1,
+                authorPubkey: DIRECT_AUTHOR,
+                weightBps: 5_000
+              }
+            ]
+          }
+        ],
+        rejectCycles: true
+      })
+    )
+
+    // 3. Gate 2 Finding 6b: Version-masked cycle (node.b@h1 leaf + node.b@h2 -> node.d -> node.b@h2 at priceMsat: 1)
+    const versionMaskedRejected = this.assertThrowsCyclicDag(() =>
+      computeLocoWeightedDagSplits({
+        priceMsat: 1,
+        dependencyGraph: new Map<string, ReadonlyArray<ModularDagDependencyEdge>>([
+          [
+            "node.c",
+            [{ nodeId: "node.b", releaseDigest: h1, authorPubkey: DEP_AUTHOR_1, weightBps: 5_000 }]
+          ],
+          [`node.b@${h1}`, []],
+          [
+            "node.d",
+            [{ nodeId: "node.b", releaseDigest: h2, authorPubkey: DEP_AUTHOR_1, weightBps: 5_000 }]
+          ],
+          [
+            `node.b@${h2}`,
+            [{ nodeId: "node.d", releaseDigest: h4, authorPubkey: DEP_AUTHOR_2, weightBps: 5_000 }]
+          ]
+        ]),
+        cartridges: [
+          {
+            cartridgeId: "node.a",
+            weightSha256: h9,
+            authorPubkey: DIRECT_AUTHOR,
+            attributionShareBps: 10_000,
+            depShareBps: 3_000,
+            dependencies: [
+              {
+                nodeId: "node.c",
+                releaseDigest: h3,
+                authorPubkey: ATIF_TRACE_AUTHOR,
+                weightBps: 5_000
+              },
+              {
+                nodeId: "node.d",
+                releaseDigest: h4,
+                authorPubkey: DEP_AUTHOR_2,
+                weightBps: 5_000
+              }
+            ]
+          }
+        ],
+        rejectCycles: true
+      })
+    )
+
+    return (
+      upstreamRejected &&
+      crossCartRejected &&
+      versionMaskedRejected &&
+      cycleSafeSplit.authorMsat + cycleSafeSplit.depMsat + cycleSafeSplit.platformMsat === 9_973
+    )
+  }
+
+  private computeSweeperAccountedMsat(target: AuthorRoyaltySweeper): number {
     let settledMsat = 0
-    for (const payout of this.sweeper.getCapabilityPayoutRecords()) {
+    for (const payout of target.getCapabilityPayoutRecords()) {
       settledMsat += payout.amount_sat * 1_000
     }
     let heldMsat = 0
-    for (const msat of this.sweeper.getAllHeldMsatByAuthor().values()) {
+    for (const msat of target.getAllHeldMsatByAuthor().values()) {
       heldMsat += msat
     }
     let inFlightMsat = 0
-    for (const msat of this.sweeper.getInFlightReservedMsatByAuthor().values()) {
+    for (const msat of target.getInFlightReservedMsatByAuthor().values()) {
       inFlightMsat += msat
     }
-    return settledMsat + heldMsat + inFlightMsat + this.plantedShadowLeakMsat
+    return settledMsat + heldMsat + inFlightMsat
+  }
+
+  private computeAccountedMsat(): number {
+    return (
+      this.computeSweeperAccountedMsat(this.sweeper) +
+      this.computeSweeperAccountedMsat(this.modularSweeper) +
+      this.plantedShadowLeakMsat
+    )
   }
 
   act(action: ClearingTearAction): Promise<ClearingTearReply> {
@@ -550,6 +880,138 @@ class RoyaltyConservationTearHarness {
               return { op: action.op, ok: true }
             }
 
+            case "serveModularLocoStackCall": {
+              self.callCounter += 1
+              const seq = self.callCounter
+              const res = yield* sweepModularStackRoyaltiesEffect(self.modularSweeper, {
+                turnReceiptId: `mm06-turn-${seq}`,
+                settledAtUnixSec: 1_795_201_000 + seq,
+                outcome: "served",
+                priceMsat: action.priceMsat,
+                priceUsdMicros: Math.max(100, action.priceMsat),
+                platformShareBps: 500,
+                cartridges: MODULAR_MOUNTED_CARTRIDGES,
+                dependencyGraph: MODULAR_UPSTREAM_DAG,
+                network: action.dryRun ? "regtest" : "bitcoin",
+                periodId: "2026-12-22",
+                verdictDigest: "cc".repeat(32),
+                settlementDriver: {
+                  settleAuthorPayout: (req) =>
+                    Effect.gen(function* () {
+                      yield* Effect.yieldNow
+                      const key = `${req.receiptsDigest}:${req.authorPubkey}`
+                      const nextCount = (self.modularDriverInvocationsByKey.get(key) ?? 0) + 1
+                      self.modularDriverInvocationsByKey.set(key, nextCount)
+                      if (nextCount > 1) {
+                        self.doublePayoutViolations += 1
+                      }
+                      if (action.dryRun) {
+                        return {
+                          realBitcoinMoved: false,
+                          settledAt: 0,
+                          settlementCommitment: ""
+                        }
+                      }
+                      return {
+                        realBitcoinMoved: true,
+                        settledAt: 1_795_201_500 + seq,
+                        settlementCommitment: sha256Hex(
+                          Buffer.from(`mm06-spark:${req.payoutId}`, "utf8")
+                        )
+                      }
+                    })
+                }
+              })
+
+              const split = res.split
+              if (split.authorMsat + split.depMsat + split.platformMsat !== action.priceMsat) {
+                self.conservationViolations += 1
+              }
+              let allocatedByPubkeySum = 0
+              for (const msat of split.msatByAuthorPubkey.values()) {
+                allocatedByPubkeySum += msat
+              }
+              if (allocatedByPubkeySum !== split.authorMsat + split.depMsat) {
+                self.modularLocoDagViolations += 1
+              }
+
+              const activeShareSum = split.cartridgeAllocations
+                .filter((c) => !c.quarantined)
+                .reduce((acc, c) => acc + c.attributionShareBps, 0)
+              const rogueAlloc = split.cartridgeAllocations.find(
+                (c) => c.cartridgeId === "oa.zealot.bloat-rogue.v1"
+              )
+              if (
+                activeShareSum !== 10_000 ||
+                !rogueAlloc ||
+                !rogueAlloc.quarantined ||
+                rogueAlloc.poolMsat !== 0 ||
+                rogueAlloc.directAuthorMsat !== 0 ||
+                rogueAlloc.upstreamDepMsat !== 0 ||
+                (split.msatByAuthorPubkey.get(QUARANTINED_ROGUE_AUTHOR) ?? 0) !== 0
+              ) {
+                self.modularLocoDagViolations += 1
+              }
+
+              // v1.0 UI summary must be strictly USD credits only (zero crypto terms)
+              const uiTexts = [
+                res.uiSummary.totalFormattedUsd,
+                res.uiSummary.authorPoolFormattedUsd,
+                res.uiSummary.upstreamDagFormattedUsd,
+                res.uiSummary.platformFormattedUsd,
+                ...res.uiSummary.cartridgeShares.map((s) => s.formattedUsd)
+              ]
+              if (
+                uiTexts.some(
+                  (t) => !t.startsWith("$") || FORBIDDEN_V1_CRYPTO_UI_TERMS_RE.test(t)
+                )
+              ) {
+                self.jcsParityViolations += 1
+              }
+
+              // 11-key RFC 8785 JCS parity with author-royalty-wire.coax & Two-Rail truth
+              for (const entry of res.sweep.entries) {
+                const parsed = JSON.parse(entry.authorRoyaltyJcs) as Record<string, unknown>
+                const keys = Object.keys(parsed)
+                const exact11Keys =
+                  keys.length === AUTHOR_ROYALTY_COAX_11_KEYS.length &&
+                  keys.every((k, i) => k === AUTHOR_ROYALTY_COAX_11_KEYS[i])
+                if (
+                  !exact11Keys ||
+                  parsed.leg !== "author" ||
+                  parsed.schema !== AUTHOR_ROYALTY_V1_SCHEMA ||
+                  JSON.stringify(parsed) !== entry.authorRoyaltyJcs
+                ) {
+                  self.jcsParityViolations += 1
+                }
+                const ar = entry.authorRoyalty
+                const wantMoved =
+                  ar.settled_at > 0 && isNonZeroLowerHex64(ar.settlement_commitment)
+                if (ar.real_bitcoin_moved !== wantMoved) {
+                  self.untruthfulBitcoinViolations += 1
+                }
+                if (action.dryRun && ar.real_bitcoin_moved) {
+                  self.untruthfulBitcoinViolations += 1
+                }
+                if (!action.dryRun && !entry.replayed && !ar.real_bitcoin_moved) {
+                  self.untruthfulBitcoinViolations += 1
+                }
+              }
+
+              if (!res.duplicate) {
+                self.expectedServedAuthorAndDepMsat += split.authorMsat + split.depMsat
+              }
+              return { op: action.op, ok: true }
+            }
+
+            case "probeModularDagCycleRejection": {
+              const allOk = self.verifyAllModularCycleRejections()
+              if (!allOk) {
+                self.modularLocoDagViolations += 1
+              }
+              return { op: action.op, ok: allOk }
+            }
+
             case "runEmbeddedPbtBatch": {
               checkProperty(
                 { maxRuns: 12 },
@@ -573,6 +1035,52 @@ class RoyaltyConservationTearHarness {
                   }
                 }
               )
+
+              // MM-06 (#15010): 1 msat, prime numbers, and large pools across 3-cartridge LOCO + quarantine + DAG
+              for (const edgeMsat of [1, 2, 3, 7, 997, 1_009, 1_000_003, 99_999_989]) {
+                const split = computeLocoWeightedDagSplits({
+                  priceMsat: edgeMsat,
+                  platformShareBps: 333,
+                  cartridges: MODULAR_MOUNTED_CARTRIDGES,
+                  dependencyGraph: MODULAR_UPSTREAM_DAG
+                })
+                let sumByAuthor = 0
+                for (const msat of split.msatByAuthorPubkey.values()) {
+                  sumByAuthor += msat
+                }
+                if (
+                  split.authorMsat + split.depMsat + split.platformMsat !== edgeMsat ||
+                  sumByAuthor !== split.authorMsat + split.depMsat ||
+                  (split.msatByAuthorPubkey.get(QUARANTINED_ROGUE_AUTHOR) ?? 0) !== 0
+                ) {
+                  self.modularLocoDagViolations += 1
+                }
+              }
+
+              checkProperty(
+                { maxRuns: 12 },
+                gen.int({ min: 1, max: 250_000 }),
+                gen.int({ min: 0, max: 2_500 }),
+                (priceMsat, platBps) => {
+                  const split = computeLocoWeightedDagSplits({
+                    priceMsat,
+                    platformShareBps: platBps,
+                    cartridges: MODULAR_MOUNTED_CARTRIDGES,
+                    dependencyGraph: MODULAR_UPSTREAM_DAG
+                  })
+                  let sumByAuthor = 0
+                  for (const msat of split.msatByAuthorPubkey.values()) {
+                    sumByAuthor += msat
+                  }
+                  if (
+                    split.authorMsat + split.depMsat + split.platformMsat !== priceMsat ||
+                    sumByAuthor !== split.authorMsat + split.depMsat ||
+                    (split.msatByAuthorPubkey.get(QUARANTINED_ROGUE_AUTHOR) ?? 0) !== 0
+                  ) {
+                    self.modularLocoDagViolations += 1
+                  }
+                }
+              )
               return { op: action.op, ok: true }
             }
           }
@@ -593,7 +1101,11 @@ class RoyaltyConservationTearHarness {
       doublePayoutViolations: this.doublePayoutViolations,
       untruthfulBitcoinViolations: this.untruthfulBitcoinViolations,
       startupHttpPollingViolations: this.startupHttpPollingViolations,
-      settledSweepCount: this.sweeper.getCapabilityPayoutRecords().length,
+      modularLocoDagViolations: this.modularLocoDagViolations,
+      jcsParityViolations: this.jcsParityViolations,
+      settledSweepCount:
+        this.sweeper.getCapabilityPayoutRecords().length +
+        this.modularSweeper.getCapabilityPayoutRecords().length,
       pluginRevoked: this.revocationSubscriber.isPluginReleaseBlocked(PLUGIN_ID, RELEASE_DIGEST)
     }
   }
@@ -645,6 +1157,10 @@ export default test<ClearingTearAction, ClearingTearModelState, { clearing: type
       choice({ op: "sweepDryRun" }, 4),
       choice({ op: "sweepVerifiedBitcoin" }, 5),
       choice({ op: "probeLyingZeroCommitment" }, 6),
+      choice({ op: "serveModularLocoStackCall", priceMsat: 1, dryRun: true }, 4),
+      choice({ op: "serveModularLocoStackCall", priceMsat: 1_009, dryRun: false }, 5),
+      choice({ op: "serveModularLocoStackCall", priceMsat: 17_389, dryRun: false }, 5),
+      choice({ op: "probeModularDagCycleRejection" }, 3),
       choice({ op: "runEmbeddedPbtBatch" }, 2)
     ]
     if (snap.settledSweepCount > 0) {
@@ -681,5 +1197,13 @@ export default test<ClearingTearAction, ClearingTearModelState, { clearing: type
       snap.startupHttpPollingViolations === 0,
       "revocation-subscriber-issues-zero-startup-http-polls"
     )
+    expect(
+      snap.modularLocoDagViolations,
+      "loco-10000bps-quarantined-zero-and-transitive-dag-0-dust-conservation"
+    ).toEqual(0)
+    expect(
+      snap.jcsParityViolations,
+      "author-royalty-11-key-rfc8785-jcs-parity-and-usd-only-ui-summary"
+    ).toEqual(0)
   }
 })

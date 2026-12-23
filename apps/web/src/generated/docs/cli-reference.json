@@ -40,7 +40,7 @@
         },
         {
           "name": "earn",
-          "summary": "Open zero-cost Gemini Helium Earn Mode (sell traces, preview upcoming lanes)"
+          "summary": "Open zero-cost Gemini Helium Earn Mode (sell traces, train W5 ZCT1 cartridges, settle 0-fee Spark sats)"
         },
         {
           "name": "resume",
@@ -56,7 +56,7 @@
         },
         {
           "name": "module",
-          "summary": "Inspect, mount, or unmount shared ZTR1 trunk, ZCT1 cartridges, ZEG1 overlays & Wasm cores"
+          "summary": "Inspect, mount, unmount, evaluate, or publish shared ZTR1 trunk, ZCT1 cartridges, ZEG1 overlays & Wasm cores"
         },
         {
           "name": "decision",

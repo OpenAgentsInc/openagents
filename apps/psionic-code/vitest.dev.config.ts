@@ -38,6 +38,7 @@ export default defineConfig({
     exclude: [
       "**/node_modules/**",
       "**/dist/**",
+      "**/*.dst.test.ts",
       "tests/auth.test.ts",
       "tests/custom-providers.test.ts",
       "tests/daemon-remote-proxy-p3.test.ts",

@@ -124,7 +124,9 @@ const MODULE_SUB_ALIAS: Readonly<Record<string, string>> = {
   inspect: "inspect", get: "inspect", show: "inspect",
   mount: "mount", add: "mount",
   unmount: "unmount", remove: "unmount", rm: "unmount",
-  eval: "eval", quarantine: "eval"
+  eval: "eval", quarantine: "eval",
+  publish: "publish",
+  install: "install"
 }
 const DECISION_SUB_ALIAS: Readonly<Record<string, string>> = {
   probe: "probe",
@@ -154,7 +156,7 @@ const WALLET_SUB_ALIAS: Readonly<Record<string, string>> =
       }
     : {}
 const EARN_SUB_ALIAS: Readonly<Record<string, string>> =
-  typeof __PSIONIC_FEATURE_EARN__ !== "undefined" && __PSIONIC_FEATURE_EARN__
+  typeof __PSIONIC_FEATURE_EARN__ === "undefined" || __PSIONIC_FEATURE_EARN__
     ? {
         status: "status",
         on: "on",
@@ -162,6 +164,7 @@ const EARN_SUB_ALIAS: Readonly<Record<string, string>> =
         scan: "scan",
         import: "import",
         sell: "sell",
+        compute: "compute",
         refund: "refund",
         history: "history",
         ask: "ask"
@@ -242,7 +245,7 @@ export function normalizeCliArgv(argv: ReadonlyArray<string>): ReadonlyArray<str
   if (typeof __PSIONIC_FEATURE_WALLET__ !== "undefined" && __PSIONIC_FEATURE_WALLET__ && first === "wallet") {
     return normalizeSubcommandGroup("wallet", args.slice(1), WALLET_SUB_ALIAS, true)
   }
-  if (typeof __PSIONIC_FEATURE_EARN__ !== "undefined" && __PSIONIC_FEATURE_EARN__ && first === "earn") {
+  if ((typeof __PSIONIC_FEATURE_EARN__ === "undefined" || __PSIONIC_FEATURE_EARN__) && first === "earn") {
     return normalizeSubcommandGroup("earn", args.slice(1), EARN_SUB_ALIAS, true)
   }
   if (first === "completion" || first === "completions") {
@@ -533,7 +536,9 @@ const moduleSubcommands = [
   mcpSub("inspect", "Inspect a trunk, ZCT1 cartridge, ZEG1 overlay, or Class-E Wasm core (<id> [--manifest PATH] [--json])"),
   mcpSub("mount", "Mount a ZCT1 cartridge, ZEG1 overlay, or Class-E Wasm core (<id> [--manifest PATH] [--sha256 HEX] [--cartridge-kind KIND] [--json])"),
   mcpSub("unmount", "Unmount a mounted cartridge, overlay, or Wasm core (<id> [--manifest PATH] [--json])"),
-  mcpSub("eval", "Run <20s 3-stage StackQuarantineGate, LOCO 10,000-bps Shapley attribution & ext-eval-v2 Restraint check ([target] [--manifest PATH] [--json])")
+  mcpSub("eval", "Run <20s 3-stage StackQuarantineGate, LOCO 10,000-bps Shapley attribution & ext-eval-v2 Restraint check ([target] [--manifest PATH] [--json])"),
+  mcpSub("publish", "Sign & publish Class-C/M/E modular manifest (kind:30212 + BEP-52 btmh), pass StackQuarantineGate & sweep 0-dust royalties (<id-or-path> [--class C|M|E] [--price-msat N] [--json])"),
+  mcpSub("install", "Verify & mount a kind:30212 + BEP-52 modular artifact (<id-or-event> [--manifest PATH] [--json])")
 ] as const
 const decisionSubcommands = [
   mcpSub("probe", "Evaluate Layer-1 + Class-E Wasm + mounted ZCT1 cartridges and emit ComponentTraceSpans ([--manifest PATH] [--input TEXT] [--json])"),
@@ -576,7 +581,7 @@ const SUBCOMMAND_RELEVANT_INHERITED_FLAGS: Readonly<Record<string, ReadonlyArray
         "wallet policy": ["json"]
       }
     : {}),
-  ...(typeof __PSIONIC_FEATURE_EARN__ !== "undefined" && __PSIONIC_FEATURE_EARN__
+  ...(typeof __PSIONIC_FEATURE_EARN__ === "undefined" || __PSIONIC_FEATURE_EARN__
     ? {
         earn: ["json"],
         "earn status": ["json"],
@@ -585,6 +590,7 @@ const SUBCOMMAND_RELEVANT_INHERITED_FLAGS: Readonly<Record<string, ReadonlyArray
         "earn scan": ["json"],
         "earn import": ["json"],
         "earn sell": ["json"],
+        "earn compute": ["json"],
         "earn refund": ["json"],
         "earn history": ["json"],
         "earn ask": ["json"]
@@ -606,6 +612,8 @@ const SUBCOMMAND_RELEVANT_INHERITED_FLAGS: Readonly<Record<string, ReadonlyArray
   "module mount": ["policy", "json", "cwd"],
   "module unmount": ["policy", "json", "cwd"],
   "module eval": ["policy", "json", "cwd"],
+  "module publish": ["policy", "json", "cwd"],
+  "module install": ["policy", "json", "cwd"],
   decision: ["policy", "json", "cwd"],
   "decision probe": ["policy", "json", "cwd"],
   "decision manifest": ["policy", "json", "cwd"],
@@ -896,10 +904,10 @@ export const Commands = Spec.make(PSIONIC_CODE_BIN, {
           })
         ]
       : []),
-    ...(typeof __PSIONIC_FEATURE_EARN__ !== "undefined" && __PSIONIC_FEATURE_EARN__
+    ...(typeof __PSIONIC_FEATURE_EARN__ === "undefined" || __PSIONIC_FEATURE_EARN__
       ? [
           Spec.make("earn", {
-            description: "Open zero-cost Gemini Helium Earn Mode (sell traces, preview upcoming lanes)",
+            description: "Open zero-cost Gemini Helium Earn Mode (sell traces, train W5 ZCT1 cartridges, settle 0-fee Spark sats)",
             params: { args: Argument.String("args").pipe(Argument.variadic()) },
             commands: [
               mcpSub("status", "Show Earn Mode status, wallet balance, unsold traces, and 5 lanes [--json]"),
@@ -908,12 +916,14 @@ export const Commands = Spec.make(PSIONIC_CODE_BIN, {
               mcpSub("scan", "Scan local & foreign coding sessions and estimate sats ([--limit N] [--json])"),
               mcpSub("import", "Convert conversation export to canonical ATIF-v2.0 locally (<file-or-dir> [--out <dir>] [--json])"),
               mcpSub("sell", "Scrub eligible traces, negotiate with Dave, and settle 0-fee Spark sats ([--visibility private|public] [--attribution npub|anonymous|none] [--limit N] [--dry-run] [--yes] [--json])"),
+              mcpSub("compute", "Run Owner-First (<5ms abort, #14688, AC-only, <=80C) W5 ZCT1 Cartridge DiLoCo (--role train --target cartridge:<slug> [--peers N] [--byzantine N] [--rounds K] [--json])"),
               mcpSub("refund", "Send test/earned sats back to Sovereign Agent #4 (Dave) over 0-fee Spark L2 ([--amount N] [--dry-run] [--yes] [--json])"),
               mcpSub("history", "List settled trace-sale Spark L2 payouts ([--limit N] [--json])"),
               mcpSub("ask", "Ask the $0.00 Cloud Gemini Helium Earn Concierge (<prompt...> [--json])")
             ],
             examples: [
               { command: `${PSIONIC_CODE_BIN} earn status --json`, description: "Show Earn Mode status and 5-lane overview" },
+              { command: `${PSIONIC_CODE_BIN} earn compute --role train --target cartridge:zealot-gate-watchdog --peers 4 --byzantine 1 --rounds 3 --json`, description: "Run 4-peer Byzantine-resilient W5 ZCT1 Cartridge DiLoCo under the Owner-First Compute Governor" },
               { command: `${PSIONIC_CODE_BIN} earn scan --limit 10`, description: "Estimate sats for recent unsold local traces" },
               { command: `${PSIONIC_CODE_BIN} earn ask "how many unsold traces do I have?"`, description: "Query the $0.00 Gemini Helium Earn Concierge" }
             ]
@@ -925,14 +935,15 @@ export const Commands = Spec.make(PSIONIC_CODE_BIN, {
     Spec.make("replay-policy", { description: "Replay ATIF-v2.0 traces under a PolicyManifest or Zealot checkpoint ($0 executor)", params: { traces: CliFlag.rawOpt("traces", "Path to ATIF trace file or directory"), zealot: CliFlag.rawOpt("zealot", "Counterfactual Zealot checkpoint path or profile (SO-09)"), exportLora: CliFlag.rawOpt("export-lora", "Write calibration LoRA JSONL rows"), exportNipOpt: CliFlag.rawOpt("export-nip-opt", "Write signed NIP-OPT JSON record") } }),
     Spec.make("module", {
       aliases: ["modules"],
-      description: "Inspect, mount, or unmount shared ZTR1 trunk, ZCT1 cartridges, ZEG1 overlays & Wasm cores",
+      description: "Inspect, mount, unmount, evaluate, or publish shared ZTR1 trunk, ZCT1 cartridges, ZEG1 overlays & Wasm cores",
       params: { args: Argument.String("args").pipe(Argument.variadic()) },
       commands: moduleSubcommands,
       examples: [
         { command: `${PSIONIC_CODE_BIN} module ls --json`, description: "Inspect shared ZTR1 mmap residency, mounted cartridges, Null(U) cross-talk & p99 latency" },
         { command: `${PSIONIC_CODE_BIN} module inspect zealot-redact-bio`, description: "Inspect a mounted ZCT1 cartridge pin" },
         { command: `${PSIONIC_CODE_BIN} module mount zealot-select --manifest ./policy.json`, description: "Mount a cartridge into a PolicyManifest" },
-        { command: `${PSIONIC_CODE_BIN} module eval default-stack --json`, description: "Run 3-stage <20s StackQuarantineGate & 10,000-bps LOCO attribution" }
+        { command: `${PSIONIC_CODE_BIN} module eval default-stack --json`, description: "Run 3-stage <20s StackQuarantineGate & 10,000-bps LOCO attribution" },
+        { command: `${PSIONIC_CODE_BIN} module publish oa.zealot.gate-watchdog.v1 --class C --price-msat 10000 --json`, description: "Sign kind:30212 + BEP-52 Class-C ZCT1 manifest, verify StackQuarantineGate & sweep 0-dust royalties" }
       ]
     }),
     Spec.make("decision", {

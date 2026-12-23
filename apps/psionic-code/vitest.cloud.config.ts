@@ -35,7 +35,7 @@ export default defineConfig({
     maxWorkers: 4,
     setupFiles: ["./tests/setup-registry-guard.ts"],
     include: ["tests/**/*.test.ts"],
-    exclude: ["**/node_modules/**", "**/dist/**", "tests/v04-*.test.ts"],
+    exclude: ["**/node_modules/**", "**/dist/**", "**/*.dst.test.ts", "tests/v04-*.test.ts"],
     environment: "node"
   }
 })

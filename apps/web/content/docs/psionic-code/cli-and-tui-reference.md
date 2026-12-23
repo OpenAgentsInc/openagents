@@ -21,14 +21,14 @@ Usage:
   psionic-code resume [id|file.atif.jsonl]    Resume a saved session or import an ATIF trajectory
   psionic-code export [id] [options]          Export a saved session as ATIF-v2.0 (--atif|--jsonl|--events|--md|--upgrade)
   psi plugin <list|inspect|install|enable|disable|approve|remove|validate|test|eval>
-  psi module <ls|inspect|mount|unmount|eval> [--manifest PATH] [--json]
+  psi module <ls|inspect|mount|unmount|eval|publish|install> [--manifest PATH] [--json]
   psi decision <probe|manifest|trace|status> [--manifest PATH] [--input TEXT] [--json]
   psi cap <list|schema|namespace fn>          Invoke or inspect admitted plugin capabilities
   psionic-code login [--email ADDR]           Log in to OpenAgents Cloud (browser or email code)
   psionic-code logout                         Log out of OpenAgents Cloud
   psionic-code whoami [--json]                Show logged-in OpenAgents account & credits
   psi cloud <whoami|status|teams|team|envs|env|hosts|conversations|use|unbind|api>
-  psi earn <status|on|off|scan|import|sell|refund|history|ask> [--json]  Zero-cost Gemini Helium Earn Mode, Dave trace sales & refunds
+  psi earn <status|on|off|scan|import|sell|compute|refund|history|ask> [--json]  Zero-cost Gemini Helium Earn Mode, W5 Cartridge DiLoCo, Dave trace sales & refunds
   psionic-code -p "your prompt" [--json]      Run headless streaming chat turn
 ```
 
