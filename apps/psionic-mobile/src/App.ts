@@ -1121,6 +1121,7 @@ const outboxQueue = new PromptOutboxQueue(
           body: {
             sessionID: item.sessionId,
             title: item.sessionTitle ?? (item.prompt.slice(0, 48) || "Shared item"),
+            ...(item.model ? { model: item.model } : {}),
             ...(item.permissionMode ? { permissionMode: item.permissionMode } : {}),
             ...(item.reasoningEffort ? { reasoningEffort: item.reasoningEffort } : {})
           },
@@ -2788,13 +2789,14 @@ const ContinueCatalogCommand = Command.make(
       catalogId: Schema.String,
       prompt: Schema.optional(Schema.String),
       mode: Schema.optional(Schema.Literals(["native_resume", "psionic_fork"])),
+      model: Schema.optional(Schema.String),
       prevStreamId: Schema.optional(Schema.String),
       priorItems: Schema.Array(Schema.Unknown),
       hosts: Schema.Array(Schema.Unknown)
     },
     mode: "switch"
   },
-  ({ hostId, catalogId, prompt, mode, prevStreamId, priorItems, hosts }) =>
+  ({ hostId, catalogId, prompt, mode, model, prevStreamId, priorItems, hosts }) =>
     Effect.tryPromise(async () => {
       if (prevStreamId) {
         await invokeMobileBridgeRpc("transport.closeSse", { streamId: prevStreamId }).catch(
@@ -2807,6 +2809,9 @@ const ContinueCatalogCommand = Command.make(
       }
       if (mode) {
         reqBody["mode"] = mode
+      }
+      if (model && model.trim()) {
+        reqBody["model"] = model.trim()
       }
       const contRes = await requestHostJson<{
         session?: { id?: string }
@@ -3209,6 +3214,10 @@ const SubmitComposerCommand = Command.make(
       }
 
       if (selectionKind === "catalog" && activeCatalogId) {
+        const continueBody: Record<string, unknown> = {
+          ...(pickedAttachments.length === 0 && prompt ? { prompt } : {}),
+          ...(activeModel && activeModel.trim().length > 0 ? { model: activeModel.trim() } : {})
+        }
         const contRes = await requestHostJson<{
           session?: { id?: string }
           message?: string
@@ -3218,7 +3227,7 @@ const SubmitComposerCommand = Command.make(
           "POST",
           `/api/catalog/session/${encodeURIComponent(activeCatalogId)}/continue`,
           {
-            body: pickedAttachments.length === 0 && prompt ? { prompt } : {},
+            body: continueBody,
             timeoutMs: 10_000
           }
         )
@@ -3288,7 +3297,13 @@ const SubmitComposerCommand = Command.make(
         attachments: pickedAttachments,
         permissionMode: wirePermissionMode,
         reasoningEffort: activeReasoningEffort,
-        ...(deferSessionCreate ? { isNewSession: true, sessionTitle } : {})
+        ...(deferSessionCreate
+          ? {
+              isNewSession: true,
+              sessionTitle,
+              ...(activeModel.trim().length > 0 ? { model: activeModel.trim() } : {})
+            }
+          : {})
       })
 
       if (openedFresh) {
@@ -6254,6 +6269,7 @@ export const PsionicMobileApp = Html.component({
           catalogId: $.model.activeCatalogId,
           prompt,
           mode,
+          model: $.model.activeModel,
           prevStreamId: $.model.activeStreamId,
           priorItems: $.model.transcriptItems,
           hosts: $.model.hosts

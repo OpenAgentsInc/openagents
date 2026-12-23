@@ -58,6 +58,7 @@ export interface OutboxPromptItem {
   readonly attachments: ReadonlyArray<MobilePickedAttachment>
   readonly isNewSession?: boolean | undefined
   readonly sessionTitle?: string | undefined
+  readonly model?: string | undefined
   readonly worktreeName?: string | undefined
   readonly baseBranch?: string | undefined
   readonly useWorktree?: boolean | undefined
@@ -132,6 +133,7 @@ export class PromptOutboxQueue {
     readonly attachments?: ReadonlyArray<MobilePickedAttachment> | undefined
     readonly isNewSession?: boolean | undefined
     readonly sessionTitle?: string | undefined
+    readonly model?: string | undefined
     readonly worktreeName?: string | undefined
     readonly baseBranch?: string | undefined
     readonly useWorktree?: boolean | undefined
@@ -152,6 +154,7 @@ export class PromptOutboxQueue {
         attachments: input.attachments ? [...input.attachments] : [],
         ...(input.isNewSession ? { isNewSession: true } : {}),
         ...(input.sessionTitle ? { sessionTitle: input.sessionTitle } : {}),
+        ...(input.model ? { model: input.model } : {}),
         ...(input.worktreeName !== undefined ? { worktreeName: input.worktreeName } : {}),
         ...(input.baseBranch !== undefined ? { baseBranch: input.baseBranch } : {}),
         ...(input.useWorktree !== undefined ? { useWorktree: input.useWorktree } : {}),
@@ -173,6 +176,7 @@ export class PromptOutboxQueue {
       attachments: input.attachments ? [...input.attachments] : [],
       ...(input.isNewSession ? { isNewSession: true } : {}),
       ...(input.sessionTitle ? { sessionTitle: input.sessionTitle } : {}),
+      ...(input.model ? { model: input.model } : {}),
       ...(input.worktreeName !== undefined ? { worktreeName: input.worktreeName } : {}),
       ...(input.baseBranch !== undefined ? { baseBranch: input.baseBranch } : {}),
       ...(input.useWorktree !== undefined ? { useWorktree: input.useWorktree } : {}),

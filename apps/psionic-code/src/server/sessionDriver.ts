@@ -149,6 +149,66 @@ function normalizeWireProtocol(raw: string | undefined, fallback: ChatWireProtoc
   return fallback
 }
 
+function normalizeTurnImagesToChatAttachments(
+  rawImages?: ReadonlyArray<unknown> | undefined
+): ReadonlyArray<ChatImageAttachment> | undefined {
+  if (!rawImages || rawImages.length === 0) return undefined
+  const out: Array<ChatImageAttachment> = []
+  for (const raw of rawImages) {
+    if (typeof raw !== "object" || raw === null) continue
+    const rec = raw as Record<string, unknown>
+    const mediaType =
+      typeof rec["mediaType"] === "string" && rec["mediaType"].trim().length > 0
+        ? rec["mediaType"].trim()
+        : typeof rec["mimeType"] === "string" && rec["mimeType"].trim().length > 0
+          ? rec["mimeType"].trim()
+          : undefined
+    const rawB64 =
+      typeof rec["dataBase64"] === "string" && rec["dataBase64"].trim().length > 0
+        ? rec["dataBase64"]
+        : typeof rec["base64Data"] === "string" && rec["base64Data"].trim().length > 0
+          ? rec["base64Data"]
+          : typeof rec["data"] === "string" && rec["data"].trim().length > 0
+            ? rec["data"]
+            : undefined
+    if (!mediaType || !rawB64) continue
+    const trimmed = rawB64.trim()
+    const commaIdx = trimmed.indexOf(",")
+    const dataBase64 =
+      trimmed.startsWith("data:") && commaIdx >= 0 && trimmed.slice(0, commaIdx).includes(";base64")
+        ? trimmed.slice(commaIdx + 1).replace(/\s+/g, "")
+        : trimmed.replace(/\s+/g, "")
+    if (!dataBase64) continue
+    const label =
+      typeof rec["label"] === "string" && rec["label"].trim().length > 0
+        ? rec["label"].trim()
+        : typeof rec["name"] === "string" && rec["name"].trim().length > 0
+          ? rec["name"].trim()
+          : undefined
+    const sourcePath =
+      typeof rec["sourcePath"] === "string" && rec["sourcePath"].trim().length > 0
+        ? rec["sourcePath"].trim()
+        : undefined
+    const width =
+      typeof rec["width"] === "number" && Number.isFinite(rec["width"]) && rec["width"] > 0
+        ? rec["width"]
+        : undefined
+    const height =
+      typeof rec["height"] === "number" && Number.isFinite(rec["height"]) && rec["height"] > 0
+        ? rec["height"]
+        : undefined
+    out.push({
+      mediaType,
+      dataBase64,
+      ...(label !== undefined ? { label } : {}),
+      ...(sourcePath !== undefined ? { sourcePath } : {}),
+      ...(width !== undefined ? { width } : {}),
+      ...(height !== undefined ? { height } : {})
+    })
+  }
+  return out.length > 0 ? out : undefined
+}
+
 function isLocalPsionicProvider(raw: string | undefined): boolean {
   if (!raw) return false
   const lower = raw.trim().toLowerCase()
@@ -1111,13 +1171,12 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
 
               session.refreshRegisteredTools()
 
+              const normalizedTurnImages = normalizeTurnImagesToChatAttachments(turnCtx.images)
               const stream = session.streamTurn(turnCtx.prompt, {
                 signal: turnCtx.signal,
                 fetchImpl: options.fetchImpl,
                 onApprovalRequestEffect,
-                ...(turnCtx.images && turnCtx.images.length > 0
-                  ? { images: turnCtx.images as ReadonlyArray<ChatImageAttachment> }
-                  : {})
+                ...(normalizedTurnImages ? { images: normalizedTurnImages } : {})
               })
 
               yield* Stream.runForEach(stream, (ev) =>
