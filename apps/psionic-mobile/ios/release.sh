@@ -47,7 +47,32 @@ echo "==> [2/6] Building @openagentsinc/psionic-mobile Darklit WebUI bundle..."
 node "$repo_dir/scripts/check-psionic-mobile-bridge.mjs"
 pnpm --dir "$app_dir" check
 pnpm --dir "$app_dir" test
-PSIONIC_EMBEDDED_GENERATION="${PSIONIC_EMBEDDED_GENERATION:-1}" pnpm --dir "$app_dir" build
+if [[ -z "${PSIONIC_EMBEDDED_GENERATION:-}" ]]; then
+  PSIONIC_EMBEDDED_GENERATION="$(node --input-type=module -e '
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+const repoDir = process.argv[1];
+const { computeMobileRuntimeFingerprint } = await import(
+  pathToFileURL(path.join(repoDir, "apps/psionic-mobile/scripts/pmu1-format.mjs")).href
+);
+const fp = computeMobileRuntimeFingerprint(repoDir);
+const feed = (process.env.PSIONIC_OTA_FEED_URL || "https://releases.openagents.com/psionic-mobile/ota").replace(/\/+$/, "");
+const channel = process.env.PSIONIC_OTA_CHANNEL || "prod";
+let nextGen = 1;
+try {
+  const res = await fetch(`${feed}/${channel}/${fp}/latest.pmu1.json`, { signal: AbortSignal.timeout(3000) });
+  if (res.ok) {
+    const json = await res.json();
+    if (Number.isInteger(json?.generation) && json.generation >= 1) {
+      nextGen = json.generation + 1;
+    }
+  }
+} catch {}
+process.stdout.write(String(nextGen));
+' "$repo_dir" 2>/dev/null || echo 1)"
+fi
+echo "    Using PSIONIC_EMBEDDED_GENERATION=${PSIONIC_EMBEDDED_GENERATION}"
+PSIONIC_EMBEDDED_GENERATION="${PSIONIC_EMBEDDED_GENERATION}" pnpm --dir "$app_dir" build
 rm -rf "$ios_dir/Generated/WebUI"
 cp -R "$app_dir/dist" "$ios_dir/Generated/WebUI"
 node -e '

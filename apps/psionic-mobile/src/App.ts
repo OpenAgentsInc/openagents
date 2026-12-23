@@ -1466,7 +1466,7 @@ async function fetchAllHostsInboxData(): Promise<{
                 host.hostId,
                 "GET",
                 "/api/catalog/session",
-                { query: { limit: "30" }, timeoutMs: 6_000 }
+                { query: { limit: "50" }, timeoutMs: 6_000 }
               )
             ]),
             8_000
@@ -2429,31 +2429,51 @@ const OpenCatalogSessionCommand = Command.make(
         throw new Error("Transcript not found")
       }
       const items: Array<TranscriptItemView> = []
+      const toolIndexById = new Map<string, number>()
       for (const [idx, ev] of (res.data.events ?? []).entries()) {
         const kind = String(ev["kind"] ?? "")
         const text = String(ev["text"] ?? "")
+        const toolId = String(ev["toolId"] ?? "")
         if (kind === "user_message" && text.trim()) {
           items.push({ id: `cat_u_${idx}`, kind: "user", text })
         } else if (kind === "text_delta" && text.trim()) {
-          items.push({ id: `cat_a_${idx}`, kind: "assistant", text })
+          const prev = items[items.length - 1]
+          if (prev && prev.kind === "assistant") {
+            items[items.length - 1] = { ...prev, text: `${prev.text}${text}` }
+          } else {
+            items.push({ id: `cat_a_${idx}`, kind: "assistant", text })
+          }
         } else if (kind === "tool_call") {
+          const toolName = String(ev["toolName"] ?? "tool")
+          const itemIdx = items.length
           items.push({
             id: `cat_tc_${idx}`,
             kind: "tool",
-            text: String(ev["toolName"] ?? "tool"),
-            toolName: String(ev["toolName"] ?? "tool"),
+            text: toolName,
+            toolName,
             toolArgs: String(ev["toolArgs"] ?? ""),
             toolStatus: "ok"
           })
-        } else if (kind === "tool_result" && text.trim()) {
-          items.push({
-            id: `cat_tr_${idx}`,
-            kind: "tool",
-            text: String(ev["toolName"] ?? "result"),
-            toolName: String(ev["toolName"] ?? "result"),
-            toolOutput: text.slice(0, 2_000),
-            toolStatus: ev["failed"] === true ? "error" : "ok"
-          })
+          if (toolId) toolIndexById.set(toolId, itemIdx)
+        } else if (kind === "tool_result") {
+          const matchedIdx = toolId ? toolIndexById.get(toolId) : undefined
+          if (matchedIdx !== undefined && items[matchedIdx]?.kind === "tool") {
+            const existing = items[matchedIdx]!
+            items[matchedIdx] = {
+              ...existing,
+              ...(text.trim() ? { toolOutput: text.slice(0, 2_000) } : {}),
+              toolStatus: ev["failed"] === true ? "error" : "ok"
+            }
+          } else if (text.trim()) {
+            items.push({
+              id: `cat_tr_${idx}`,
+              kind: "tool",
+              text: String(ev["toolName"] ?? "result"),
+              toolName: String(ev["toolName"] ?? "result"),
+              toolOutput: text.slice(0, 2_000),
+              toolStatus: ev["failed"] === true ? "error" : "ok"
+            })
+          }
         }
       }
       const harnessLabel = formatHarnessLabel(String(res.data.harness ?? "psionic-code"))
@@ -7439,14 +7459,14 @@ export const PsionicMobileApp = Html.component({
       readonly originSessionId: string
     }
 
-    const activeCatalogCutoffMs = inboxNowMs - 30 * 60 * 1_000
+    const settledCatalogCutoffMs = inboxNowMs - 24 * 60 * 60 * 1_000
     const promotedCatalogIds = new Set<string>()
     const promotedExternalRows: Array<MobileInboxRow> = []
     for (const c of filteredCatalog) {
-      const isLiveExternal =
-        c.controlMode === "observed_active" ||
-        (c.updatedAtMs > 0 && c.updatedAtMs >= activeCatalogCutoffMs)
-      if (!isLiveExternal) continue
+      const isObservedActive = c.controlMode === "observed_active"
+      const isRecentSettled =
+        !isObservedActive && c.updatedAtMs > 0 && c.updatedAtMs >= settledCatalogCutoffMs
+      if (!isObservedActive && !isRecentSettled) continue
       const stableKey = rowStableKey({ hostId: c.hostId, sessionId: c.catalogId })
       promotedCatalogIds.add(`${c.hostId}:${c.catalogId}`)
       const rawOverride = triageOverrides[stableKey]
@@ -7462,7 +7482,7 @@ export const PsionicMobileApp = Html.component({
         hostName: c.hostName,
         sessionId: c.catalogId,
         title: c.title,
-        status: c.controlMode === "observed_active" ? "running" : "idle",
+        status: isObservedActive ? "running" : "idle",
         model: c.model,
         cwd: c.cwd,
         updatedAt: c.updatedAt,
@@ -7474,11 +7494,10 @@ export const PsionicMobileApp = Html.component({
         sourceKind: "external_catalog",
         originHostId: c.hostId,
         originSessionId: c.catalogId,
-        runStartedAtMs:
-          c.controlMode === "observed_active" && c.updatedAtMs > 0 ? c.updatedAtMs : undefined,
+        runStartedAtMs: isObservedActive && c.updatedAtMs > 0 ? c.updatedAtMs : undefined,
         lastVisitedAtMs: visitedSessionAtMs[stableKey],
-        settledAtMs: settledAtOverrides[stableKey],
-        triageState: override ?? "active",
+        settledAtMs: settledAtOverrides[stableKey] ?? (isRecentSettled ? c.updatedAtMs : undefined),
+        triageState: override ?? (isObservedActive ? "active" : "settled"),
         snoozedUntilMs: snoozeUntilOverrides[stableKey]
       })
     }
@@ -7896,7 +7915,7 @@ export const PsionicMobileApp = Html.component({
                     : null
                 )
             }),
-          (hosts.length > 0 || cloudAccount.loggedIn) && mergedHybridRows.length === 0
+          (hosts.length > 0 || cloudAccount.loggedIn) && inboxRowsTelemetry.length === 0
             ? renderHudSection(
                 "Live threads",
                 RowList(h, {
