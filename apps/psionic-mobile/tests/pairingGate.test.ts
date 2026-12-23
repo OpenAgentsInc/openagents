@@ -108,48 +108,19 @@ afterEach(() => {
   }
 })
 
-describe("psionic-mobile 1-screen pairing gate", () => {
-  it("renders quiet boot header without flashing the pairing gate before BootCompleted", async () => {
+describe("psionic-mobile pure Arcade 1-screen pairing gate", () => {
+  it("renders quiet Arcade boot header without flashing the pairing gate before BootCompleted", async () => {
     const { html } = await Effect.runPromise(HtmlServer.renderToHtml(PsionicMobileApp, {}))
     expect(html).toContain("Psionic Code")
+    expect(html).toContain('data-color-theme="arcade"')
     expect(html).toContain('data-testid="brand-mark"')
     expect(html).toContain('data-testid="status-ring"')
     expect(html).toContain('data-state="working"')
-    expect(html).not.toContain("Pair your computer")
+    expect(html).not.toContain('data-testid="pairing-gate"')
     expect(html).not.toContain('data-testid="mobile-nav"')
   })
 
-  it("locks unpaired users onto the 1-screen Darklit v2 gate with a single solid button and working Coax ping", async () => {
-    Object.defineProperty(globalThis, "localStorage", {
-      value: createMemoryStorage(),
-      configurable: true
-    })
-
-    await Effect.runPromise(
-      Effect.gen(function* () {
-        const play = yield* HtmlPlay.make(PsionicMobileApp, {})
-        yield* play.expect(Locator.testId("pairing-gate")).toHaveText(/Pair your computer/)
-        yield* play.expect(Locator.testId("pair-cmd-block")).toHaveText(/psi pair/)
-        yield* play.expect(Locator.testId("scan-qr-btn")).toHaveText("Scan QR")
-        yield* play.expect(Locator.testId("scan-qr-btn")).toHaveAttribute("data-variant", "solid")
-        yield* play.expect(Locator.testId("preview-pair-btn")).toHaveText("Connect")
-        yield* play
-          .expect(Locator.testId("preview-pair-btn"))
-          .toHaveAttribute("data-variant", "ghost")
-        yield* play
-          .expect(Locator.testId("pair-uri-input"))
-          .toHaveAttribute("placeholder", "Paste pair link")
-        yield* play.expect(Locator.testId("mobile-nav")).toBeAbsent()
-        yield* play.expect(Locator.attr("data-variant", "solid")).toHaveText("Scan QR")
-
-        yield* play.click(Locator.className("oa-advanced-trigger"))
-        yield* play.click(Locator.testId("ping-coax-btn"))
-        yield* play.expect(Locator.testId("coax-seq-value")).toHaveText("2")
-      }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
-    )
-  })
-
-  it("defaults to Arcade UI with ArcadeSpotlight, ArcadeFrame, ArcadeArwesButton, Protomolecule header accent, and live ThemeSwitcher", async () => {
+  it("renders ONLY pure Arcade pairing basics (Pair, psi pair, Scan QR, Paste pair link + Connect) with zero theme switcher or debug clutter", async () => {
     Object.defineProperty(globalThis, "localStorage", {
       value: createMemoryStorage(),
       configurable: true
@@ -163,27 +134,30 @@ describe("psionic-mobile 1-screen pairing gate", () => {
           .toHaveAttribute("data-color-theme", "arcade")
         yield* play.expect(Locator.testId("mobile-arcade-spotlight")).toExist()
         yield* play.expect(Locator.testId("pairing-gate-frame")).toExist()
+        yield* play.expect(Locator.testId("pairing-gate")).toHaveText(/Pair/)
+        yield* play.expect(Locator.testId("pair-cmd-block")).toHaveText(/psi pair/)
+        yield* play.expect(Locator.testId("copy-pair-cmd-btn")).toExist()
+        yield* play.expect(Locator.testId("scan-qr-btn")).toHaveText("Scan QR")
         yield* play
           .expect(Locator.testId("scan-qr-btn"))
           .toHaveAttribute("class", /oa-arcade-arwes-btn/)
+        yield* play.expect(Locator.testId("scan-qr-btn")).toHaveAttribute("data-variant", "solid")
+        yield* play.expect(Locator.testId("preview-pair-btn")).toHaveText("Connect")
         yield* play
           .expect(Locator.testId("preview-pair-btn"))
           .toHaveAttribute("data-preset", "hud")
+        yield* play
+          .expect(Locator.testId("pair-uri-input"))
+          .toHaveAttribute("placeholder", "Paste pair link")
         yield* play.expect(Locator.attr("data-accent-font", "true")).toHaveText("Psionic Code")
 
-        // Open Advanced and verify live ThemeSwitcher toggles Arcade -> Darklit -> Arcade
-        yield* play.click(Locator.className("oa-advanced-trigger"))
-        yield* play
-          .expect(Locator.testId("mobile-theme-switcher"))
-          .toHaveAttribute("data-active-theme", "arcade")
-        yield* play.click(Locator.testId("mobile-theme-switcher-darklit"))
-        yield* play
-          .expect(Locator.testId("psionic-mobile-root"))
-          .toHaveAttribute("data-color-theme", "darklit")
-        yield* play.click(Locator.testId("mobile-theme-switcher-arcade"))
-        yield* play
-          .expect(Locator.testId("psionic-mobile-root"))
-          .toHaveAttribute("data-color-theme", "arcade")
+        // Strict minimalism: NO nav, NO theme switcher, NO cloud login, NO runtime debug clutter
+        yield* play.expect(Locator.testId("mobile-nav")).toBeAbsent()
+        yield* play.expect(Locator.testId("mobile-theme-switcher")).toBeAbsent()
+        yield* play.expect(Locator.testId("pm-cloud-login-button")).toBeAbsent()
+        yield* play.expect(Locator.testId("runtime-advanced")).toBeAbsent()
+        yield* play.expect(Locator.testId("ping-coax-btn")).toBeAbsent()
+        yield* play.expect(Locator.attr("data-variant", "solid")).toHaveText("Scan QR")
       }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
     )
   })
@@ -232,7 +206,7 @@ describe("psionic-mobile 1-screen pairing gate", () => {
           yield* play.click("Hosts")
           yield* play.expect(Locator.testId("hosts-pane")).toHaveText(/Paired computers/)
           yield* play.click(Locator.testId("remove-host-btn"))
-          yield* play.expect(Locator.testId("pairing-gate")).toHaveText(/Pair your computer/)
+          yield* play.expect(Locator.testId("pairing-gate")).toHaveText(/Pair/)
           yield* play.expect(Locator.testId("mobile-nav")).toBeAbsent()
         }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
       )

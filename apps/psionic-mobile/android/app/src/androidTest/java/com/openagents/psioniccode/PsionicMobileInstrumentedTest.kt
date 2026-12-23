@@ -472,7 +472,8 @@ class PsionicMobileInstrumentedTest {
                     .some(b => ["Inbox", "Thread", "Hosts"].includes(b.textContent?.trim() ?? ""));
                   return window.location.href === "https://appassets.psionic.openagents.com/index.html"
                     && ["rgb(0, 0, 0)", "rgb(3, 3, 3)"].includes(getComputedStyle(document.body).backgroundColor)
-                    && text.includes("Pair your computer")
+                    && text.includes("Pair")
+                    && text.includes("psi pair")
                     && tabsLocked
                     && sans && mono;
                 })()
@@ -492,15 +493,21 @@ class PsionicMobileInstrumentedTest {
             )
             waitForJsTruthy(activity, "403 on forbidden.wasm", "window.__wasmCheckStatus === 403")
 
-            // 2. Real MotionEvent taps on 1-screen gate: Advanced -> Ping Coax -> verify seq=2 via JNI!
-            tapDomElement(activity, """Array.from(document.querySelectorAll("button, summary")).find(b => b.textContent?.includes("Advanced"))""", "Advanced")
-            waitForJsTruthy(activity, "Ping Coax visible", """document.body.innerText.includes("Ping Coax")""")
-
-            tapDomElement(activity, """Array.from(document.querySelectorAll("button")).find(b => b.textContent?.trim() === "Ping Coax")""", "Ping Coax")
+            // 2. Verify Coax JNI bridge responds directly (`coax.ping` seq 1 -> 2) with zero debug UI clutter!
+            evalJsSync(
+                activity,
+                """
+                window.__jniPingSeq = 0;
+                Promise.resolve(window.PsionicMobileBridge.invoke("coax.ping", JSON.stringify({ seq: 1 })))
+                  .then(raw => { const p = typeof raw === "string" ? JSON.parse(raw) : raw; window.__jniPingSeq = p?.seq ?? -1; })
+                  .catch(() => { window.__jniPingSeq = -1; });
+                true
+                """.trimIndent()
+            )
             waitForJsTruthy(
                 activity,
                 "Coax JNI sequence incremented to 2",
-                """document.querySelector('[data-testid="coax-seq-value"]')?.textContent?.trim() === "2""""
+                "window.__jniPingSeq === 2"
             )
 
             // 3. Real Android Intent.ACTION_VIEW deep link (`psioniccode://pair?...`) routed via singleTask -> onNewIntent!
@@ -852,7 +859,7 @@ class PsionicMobileInstrumentedTest {
             waitForJsTruthy(
                 activity,
                 "Unpaired 1-screen gate ready",
-                """(document.body?.innerText ?? "").includes("Pair your computer")"""
+                """(document.body?.innerText ?? "").includes("psi pair")"""
             )
 
             activity.runOnUiThread {

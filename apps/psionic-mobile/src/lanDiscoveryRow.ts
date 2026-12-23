@@ -84,15 +84,15 @@ export function renderLanDiscoverySection<Msg>(
     .attrs({ "data-testid": "lan-discovery-section" })
     .children(
       h.div.class("pm-actions-row").children(
-        InlinePair(h, {
-          primary: "Nearby computers",
-          muted:
-            props.discoveredHosts.length > 0
-              ? `${props.discoveredHosts.length} online`
-              : props.scanning
-                ? "Scanning"
-                : "Local network"
-        }),
+        props.discoveredHosts.length > 0 || props.scanning
+          ? InlinePair(h, {
+              primary: "Nearby",
+              muted:
+                props.discoveredHosts.length > 0
+                  ? `${props.discoveredHosts.length} online`
+                  : "Scanning"
+            })
+          : null,
         ArcadeButton(h, {
           preset: "hud",
           size: "sm",

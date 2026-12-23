@@ -2,39 +2,33 @@ import { Effect, Queue, Schema, Stream } from "effect"
 import { Command, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import {
-  Advanced,
   ArcadeActivityIndicator,
   ArcadeArwesButton,
   ArcadeButton,
+  ArcadeCopyButton,
   ArcadeFrame,
   ArcadeSpotlight,
   CodeBlock,
-  ColorThemeSubscription,
   DiffView,
   Drawer,
   DrawerProvider,
   InlinePair,
   MarkdownView,
-  readStoredColorTheme,
   RingGlyph,
   Row,
   RowList,
   SciFiFrame,
-  ThemeSwitcher,
-  UiColorThemeId,
   WordSwitcher
 } from "@openagentsinc/ui"
 import {
   type DiscoveredLanHost,
   type HostDoctorReport,
   invokeMobileBridgeRpc,
-  isNativeIosBridgeAvailable,
   type MobilePendingShareItem,
   type MobilePickedAttachment,
   type MobileSseFrameEvent,
   type PairedHostSummary,
   type PendingPairPreview,
-  pingCoaxNative,
   rankFuzzyCandidates,
   readMobileInitSnapshot,
   requestHostJson,
@@ -191,15 +185,9 @@ const MobileReasoningEffortSchema = Schema.Literals(["low", "medium", "high"])
 const MobileUiPermissionModeSchema = Schema.Literals(["ask", "auto-edit", "plan"])
 
 export const MobileModel = Schema.Struct({
-  colorTheme: UiColorThemeId,
   activeTab: MobileTabSchema,
-  hostLabel: Schema.String,
-  bridgeSource: Schema.String,
-  pingSeq: Schema.Number,
-  pinging: Schema.Boolean,
   interactiveMarked: Schema.Boolean,
   fontsReady: Schema.Boolean,
-  advancedOpen: Schema.Boolean,
   loadingInbox: Schema.Boolean,
   pairingBusy: Schema.Boolean,
   sendingPrompt: Schema.Boolean,
@@ -308,11 +296,6 @@ export const MobileMsg = UiSchema.TaggedEnum({
   SelectTab: { tab: MobileTabSchema },
   SelectHostFilter: { hostId: Schema.String },
   InspectHost: { hostId: Schema.String },
-  ToggleAdvanced: { open: Schema.Boolean },
-  SetColorTheme: { themeId: UiColorThemeId },
-  PingRequested: {},
-  PingResolved: { seq: Schema.Number, source: Schema.String },
-  PingFailed: {},
   RefreshInboxRequested: {},
   InboxRefreshed: {
     hosts: Schema.Array(Schema.Unknown),
@@ -1478,16 +1461,6 @@ const BootMobileCommand = Command.make("psionic-mobile/Boot", { mode: "switch" }
       })
     )
   )
-)
-
-const PingCoaxCommand = Command.make(
-  "psionic-mobile/PingCoax",
-  { args: { seq: Schema.Number }, mode: "switch" },
-  ({ seq }) =>
-    Effect.tryPromise(() => pingCoaxNative(seq)).pipe(
-      Effect.map(({ seq: nextSeq, source }) => MobileMsg.PingResolved({ seq: nextSeq, source })),
-      Effect.orElseSucceed(() => MobileMsg.PingFailed())
-    )
 )
 
 const RefreshInboxCommand = Command.make("psionic-mobile/RefreshInbox", { mode: "switch" }, () =>
@@ -3219,20 +3192,12 @@ export const PsionicMobileApp = Html.component({
 }).make({
   init: ($) => {
     const snap = readMobileInitSnapshot()
-    const nativeIos = isNativeIosBridgeAvailable()
     const initialSeq = $.props.restoredPingSeq ?? snap.initialSeq
     lastObservedPingSeq = initialSeq
-    const initialColorTheme = readStoredColorTheme() ?? "arcade"
     return $.set({
-      colorTheme: initialColorTheme,
       activeTab: "inbox",
-      hostLabel: nativeIos ? "iOS WKWebView" : "Vite HMR",
-      bridgeSource: nativeIos ? "coax-c11" : "ts-dev",
-      pingSeq: initialSeq,
-      pinging: false,
       interactiveMarked: false,
       fontsReady: false,
-      advancedOpen: false,
       loadingInbox: true,
       pairingBusy: false,
       sendingPrompt: false,
@@ -3359,8 +3324,7 @@ export const PsionicMobileApp = Html.component({
           Stream.filter((m): m is MobileMsg => m !== undefined)
         )
       }
-    ),
-    ColorThemeSubscription((spec) => MobileMsg.SetColorTheme({ themeId: spec.id }))
+    )
   ],
   update: {
     BootCompleted: (
@@ -3426,35 +3390,6 @@ export const PsionicMobileApp = Html.component({
         ...$.model,
         inspectedHostId: hostId,
         doctorReport: undefined
-      }),
-    ToggleAdvanced: ($, { open }) =>
-      $.set({
-        ...$.model,
-        advancedOpen: open
-      }),
-    SetColorTheme: ($, { themeId }) =>
-      $.set({
-        ...$.model,
-        colorTheme: themeId
-      }),
-    PingRequested: ($) =>
-      $.set({
-        ...$.model,
-        pinging: true
-      }).run(PingCoaxCommand.make({ seq: $.model.pingSeq })),
-    PingResolved: ($, { seq, source }) => {
-      lastObservedPingSeq = seq
-      return $.set({
-        ...$.model,
-        pingSeq: seq,
-        bridgeSource: source,
-        pinging: false
-      })
-    },
-    PingFailed: ($) =>
-      $.set({
-        ...$.model,
-        pinging: false
       }),
     RefreshInboxRequested: ($) =>
       $.set({
@@ -5962,8 +5897,7 @@ export const PsionicMobileApp = Html.component({
     const renderConfirmHostCard = (preview: PendingPairPreview) =>
       ArcadeFrame(h, {
         key: "confirm-host-frame",
-        alwaysShowBackground: true,
-        internalSquareSize: 14,
+        internalSquareSize: 16,
         className: "pm-arcade-panel",
         testId: "pair-confirm-card",
         children: [
@@ -5991,27 +5925,13 @@ export const PsionicMobileApp = Html.component({
                       key: "p-code",
                       size: "settings",
                       pair: {
-                        primary: "Verify code",
+                        primary: "Code",
                         muted: preview.confirmationCode
                       }
                     })
                   ]
-                : []),
-              Row(h, {
-                key: "p-routes",
-                size: "settings",
-                pair: {
-                  primary: "Routes",
-                  muted: `${preview.candidateUrls.length} ready`
-                }
-              })
+                : [])
             ]
-          }),
-          CodeBlock(h, {
-            language: "sh",
-            code: preview.redeemUrl,
-            showCopyButton: false,
-            className: "pm-code"
           }),
           h.div.class("pm-actions-row").children(
             renderActionButton({
@@ -6029,75 +5949,6 @@ export const PsionicMobileApp = Html.component({
             })
           )
         ]
-      })
-
-    const renderRuntimeAdvanced = () =>
-      Advanced(h, {
-        key: "runtime-advanced",
-        label: "Advanced",
-        open: model.advancedOpen,
-        onOpenChange: (open) => MobileMsg.ToggleAdvanced({ open }),
-        testId: "runtime-advanced",
-        children: h.div.class("pm-pair-bar").children(
-          h.div.class("pm-theme-bar").children(
-            InlinePair(h, {
-              primary: "Theme",
-              muted: model.colorTheme === "arcade" ? "Arcade" : "Darklit"
-            }),
-            ThemeSwitcher(h, {
-              value: model.colorTheme,
-              onChange: (themeId) => MobileMsg.SetColorTheme({ themeId }),
-              syncDocument: true,
-              persist: true,
-              size: "sm",
-              testId: "mobile-theme-switcher"
-            })
-          ),
-          RowList(h, {
-            label: "Runtime",
-            dividers: true,
-            testId: "runtime-rows",
-            children: [
-              Row(h, {
-                key: "host",
-                size: "settings",
-                ring: { state: "active", size: 10 },
-                pair: { primary: "Host", muted: model.hostLabel }
-              }),
-              Row(h, {
-                key: "fonts",
-                size: "settings",
-                ring: { state: "idle", settled: model.fontsReady, size: 10 },
-                pair: {
-                  primary: "Typefaces",
-                  muted: model.fontsReady ? "Psionic Sans + Mono" : "Loading"
-                }
-              }),
-              Row(h, {
-                key: "seq",
-                size: "settings",
-                ring: {
-                  state: model.pinging ? "working" : "idle",
-                  settled: model.pingSeq > 0,
-                  size: 10
-                },
-                pair: {
-                  primary: "Coax sequence",
-                  muted: String(model.pingSeq),
-                  mutedTestId: "coax-seq-value"
-                },
-                testId: "coax-seq-row"
-              })
-            ]
-          }),
-          renderActionButton({
-            size: "sm",
-            loading: model.pinging,
-            onClick: MobileMsg.PingRequested(),
-            testId: "ping-coax-btn",
-            label: "Ping Coax"
-          })
-        )
       })
 
     const renderDirectLinkForm = () =>
@@ -6153,22 +6004,23 @@ export const PsionicMobileApp = Html.component({
                         .children(model.errorNotice)
                     : null
                 )
-              : ArcadeFrame(h, {
-                  key: "gate-card-frame",
-                  alwaysShowBackground: true,
-                  internalSquareSize: 14,
-                  className: "pm-arcade-panel",
-                  testId: "pairing-gate-frame",
-                  children: h.div.class("pm-gate-stack").children(
-                    h.h2.class("pm-gate-heading").children("Pair your computer"),
-                    CodeBlock(h, {
-                      language: "sh",
-                      code: "psi pair",
-                      showCopyButton: true,
-                      keyPrefix: "gate-pair-cmd",
-                      className: "pm-code",
-                      testId: "pair-cmd-block"
-                    }),
+              : h.div
+                  .key("gate-card-frame")
+                  .class("pm-gate-stack")
+                  .attrs({ "data-testid": "pairing-gate-frame" })
+                  .children(
+                    h.h2.class("pm-gate-heading").children("Pair"),
+                    h.div
+                      .class("pm-pair-cmd-row")
+                      .attrs({ "data-testid": "pair-cmd-block" })
+                      .children(
+                        h.code.class("pm-pair-cmd-code").children("psi pair"),
+                        ArcadeCopyButton(h, {
+                          text: "psi pair",
+                          ariaLabel: "Copy command",
+                          testId: "copy-pair-cmd-btn"
+                        })
+                      ),
                     renderActionButton({
                       primary: true,
                       block: true,
@@ -6179,14 +6031,6 @@ export const PsionicMobileApp = Html.component({
                     }),
                     renderDirectLinkForm(),
                     renderLanSection(),
-                    renderActionButton({
-                      primary: false,
-                      block: true,
-                      loading: model.cloudAuthBusy,
-                      onClick: MobileMsg.CloudLoginRequested(),
-                      testId: "pm-cloud-login-button",
-                      label: "Log in"
-                    }),
                     model.errorNotice
                       ? h.div
                           .class("pm-status-line pm-status-alert")
@@ -6194,9 +6038,7 @@ export const PsionicMobileApp = Html.component({
                           .children(model.errorNotice)
                       : null
                   )
-                })
-          ),
-          h.div.class("pm-gate-footer").children(renderRuntimeAdvanced())
+          )
         )
 
     const renderHosts = () =>
@@ -6338,17 +6180,16 @@ export const PsionicMobileApp = Html.component({
                     : null
                 ]
               })
-            : null,
-          renderRuntimeAdvanced()
+            : null
         )
 
     if (hosts.length === 0 && !cloudAccount.loggedIn) {
       const bootChecking = !model.interactiveMarked && model.loadingInbox
-      const gateWorking = bootChecking || model.pairingBusy || model.cloudAuthBusy || model.pinging
+      const gateWorking = bootChecking || model.pairingBusy
       return h.main
         .class("pm-shell")
         .attrs({
-          "data-color-theme": model.colorTheme,
+          "data-color-theme": "arcade",
           "data-testid": "psionic-mobile-root"
         })
         .children(
@@ -6395,7 +6236,7 @@ export const PsionicMobileApp = Html.component({
         h.main
           .class("pm-shell")
           .attrs({
-            "data-color-theme": model.colorTheme,
+            "data-color-theme": "arcade",
             "data-testid": "psionic-mobile-root"
           })
           .children(
@@ -6414,7 +6255,7 @@ export const PsionicMobileApp = Html.component({
                     .children("Psionic Code")
                 ),
                 h.div.class("pm-status-cluster").children(
-                  headerWorking || model.pinging
+                  headerWorking
                     ? ArcadeActivityIndicator(h, {
                         type: "small",
                         size: 18,

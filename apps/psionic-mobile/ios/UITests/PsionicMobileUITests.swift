@@ -15,28 +15,19 @@ final class PsionicMobileUITests: XCTestCase {
         app.launch()
 
         XCTAssertTrue(app.staticTexts["Psionic Code"].waitForExistence(timeout: 12))
-        XCTAssertTrue(app.staticTexts["Pair your computer"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Pair"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["psi pair"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Scan QR"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["Connect"].waitForExistence(timeout: 5))
 
-        // Strict 1-screen pairing gate: Inbox / Thread / Hosts navigation does NOT exist before pairing.
+        // Strict minimal Arcade 1-screen pairing gate: zero tabs, zero theme switcher, zero debug clutter.
         XCTAssertEqual(app.buttons["Inbox"].exists, false)
         XCTAssertEqual(app.buttons["Thread"].exists, false)
         XCTAssertEqual(app.buttons["Hosts"].exists, false)
+        XCTAssertEqual(app.buttons["Advanced"].exists, false)
+        XCTAssertEqual(app.buttons["Darklit"].exists, false)
+        XCTAssertEqual(app.buttons["Log in"].exists, false)
         saveShotIfRequested(dir: screenshotDir, name: "00-unpaired-gate.png")
-
-        let advancedTrigger = app.buttons["Advanced"]
-        XCTAssertTrue(advancedTrigger.waitForExistence(timeout: 5))
-        advancedTrigger.tap()
-
-        XCTAssertTrue(app.staticTexts["Psionic Sans + Mono"].waitForExistence(timeout: 5))
-        let pingButton = app.buttons["Ping Coax"]
-        XCTAssertTrue(pingButton.waitForExistence(timeout: 5))
-        pingButton.tap()
-
-        let updatedAck = app.staticTexts.containing(NSPredicate(format: "label CONTAINS '2'")).firstMatch
-        XCTAssertTrue(updatedAck.waitForExistence(timeout: 5))
-        saveShotIfRequested(dir: screenshotDir, name: "00b-unpaired-gate-advanced.png")
     }
 
     @MainActor
@@ -613,7 +604,7 @@ final class PsionicMobileUITests: XCTestCase {
         app.launch()
 
         // 1. Unpaired gate: tap "Scan network" -> real UDP _psionic._tcp PTR query discovers Bidi-cleaned StudioMac
-        XCTAssertTrue(app.staticTexts["Pair your computer"].waitForExistence(timeout: 12))
+        XCTAssertTrue(app.staticTexts["Pair"].waitForExistence(timeout: 12))
         let scanNetBtn = app.buttons["Scan network"]
         XCTAssertTrue(scanNetBtn.waitForExistence(timeout: 6))
         scanNetBtn.tap()
