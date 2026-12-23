@@ -42,6 +42,7 @@ import { parseJsonArgsStrict, resolvePermissionTarget } from "../toolSurfaceAsse
 import type { PersistedToolDiffMetadata } from "../transcript.ts"
 import { hasProbedExternalCorpusCapability } from "../workspaceCorpusManager.ts"
 import { checkWorktreeToolConfinement } from "../worktreeIsolation.ts"
+import { isLocalEndpoint, redactSecretsOrPii } from "../../systemone/secretRedaction.ts"
 
 export interface ExecutedToolCallRecord {
   readonly call: ChatToolCall
@@ -383,13 +384,17 @@ export function processToolBatchResults(
         if (consecutiveToolErrors >= 2) {
           resultContent += TWO_CONSECUTIVE_TOOL_ERRORS_NOTE
           if (decisionSettings.enabled && input.activeDecisionEndpoint) {
+            const safeRecentToolError =
+              input.activeDecisionEndpoint.source === "local"
+                ? resultContent
+                : redactSecretsOrPii(resultContent).text
             const escDecision = yield* evaluateEscalationDecision(
               input.activeDecisionEndpoint,
               {
                 consecutiveErrors: consecutiveToolErrors,
                 currentEffort: input.currentEffortForGate,
                 recentToolName: r.call.name,
-                recentToolError: resultContent,
+                recentToolError: safeRecentToolError,
                 userPrompt: input.userPrompt
               },
               decisionSettings,
@@ -454,9 +459,12 @@ export function processToolBatchResults(
               ...(img.label !== undefined ? { label: img.label } : {})
             }))
           : undefined
+      const modelToolContent = isLocalEndpoint(input.activeTurnEndpoint)
+        ? resultContent
+        : redactSecretsOrPii(resultContent).text
       const toolMsg: ChatMessage = {
         role: "tool",
-        content: resultContent,
+        content: modelToolContent,
         toolCallId: r.call.id,
         toolName: r.call.name,
         ...(r.taintedUntrustedExternal ? { provenance: "UntrustedExternal" } : {}),

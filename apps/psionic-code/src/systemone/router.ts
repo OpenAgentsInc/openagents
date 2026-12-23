@@ -57,6 +57,21 @@ import {
   type ExecutionMode,
   type ReasoningEffortProfile
 } from "../chat/provider.ts"
+import {
+  detectSecretsOrPii,
+  isLocalEndpoint,
+  redactSecretsOrPii,
+  sanitizeMessagesForCloudEgress,
+  type RedactSecretsResult
+} from "./secretRedaction.ts"
+
+export {
+  detectSecretsOrPii,
+  isLocalEndpoint,
+  redactSecretsOrPii,
+  sanitizeMessagesForCloudEgress,
+  type RedactSecretsResult
+}
 
 export const TaskComplexity = Schema.Literals([
   "trivial",
@@ -111,61 +126,6 @@ export interface TaskRouteDecision {
   readonly effectiveCostUsd: number
   readonly reason: string
   readonly receipt: DecisionAuditReceipt
-}
-
-const SECRET_DETECTORS: ReadonlyArray<{ readonly kind: string; readonly pattern: RegExp }> = [
-  { kind: "private_key_pem", pattern: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/ },
-  { kind: "openai_key", pattern: /\bsk-(?:proj-|live-|test-)?[A-Za-z0-9_-]{20,}\b/ },
-  { kind: "anthropic_key", pattern: /\bsk-ant-[A-Za-z0-9_-]{20,}\b/ },
-  {
-    kind: "github_token",
-    pattern: /\b(?:(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9_]{20,}|github_pat_[A-Za-z0-9_]{20,})\b/
-  },
-  { kind: "aws_access_key", pattern: /\bAKIA[0-9A-Z]{16}\b/ },
-  { kind: "slack_token", pattern: /\bxox[baprs]-[A-Za-z0-9-]{16,}\b/ },
-  { kind: "openagents_key", pattern: /\boa_(?:live|secret|key)_[A-Za-z0-9_-]{16,}\b/ },
-  {
-    kind: "env_secret_assignment",
-    pattern: /\b(?:API_KEY|SECRET_KEY|ACCESS_TOKEN|PRIVATE_KEY|DATABASE_URL|DB_PASSWORD)\s*=\s*['"]?[A-Za-z0-9_:/@.+=-]{12,}/
-  },
-  { kind: "ssn_pii", pattern: /\b\d{3}-\d{2}-\d{4}\b/ }
-]
-
-export function detectSecretsOrPii(text: string): ReadonlyArray<string> {
-  const hits: Array<string> = []
-  for (const detector of SECRET_DETECTORS) {
-    if (detector.pattern.test(text)) {
-      hits.push(detector.kind)
-    }
-  }
-  return hits
-}
-
-export function isLocalEndpoint(endpoint: {
-  readonly provider: string
-  readonly baseUrl: string
-}): boolean {
-  const providerLow = endpoint.provider.trim().toLowerCase()
-  if (
-    providerLow === "openagents" ||
-    providerLow === "anthropic" ||
-    providerLow === "openai" ||
-    providerLow === "openrouter" ||
-    providerLow === "fireworks"
-  ) {
-    return false
-  }
-  if (providerLow.startsWith("psionic-") || providerLow === "local") return true
-  try {
-    const parsed = new URL(endpoint.baseUrl)
-    return (
-      parsed.hostname === "127.0.0.1" ||
-      parsed.hostname === "localhost" ||
-      parsed.hostname === "::1"
-    )
-  } catch {
-    return false
-  }
 }
 
 function heuristicTaskProfile(userPrompt: string, secretHits: ReadonlyArray<string>): TaskProfile {

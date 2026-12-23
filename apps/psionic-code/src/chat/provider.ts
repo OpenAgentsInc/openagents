@@ -46,6 +46,10 @@ import {
 } from "./localPsionic.ts"
 import { readStoredPreferences } from "./preferences.ts"
 import { probeServerInfoEndpoints } from "./responsesWire.ts"
+import {
+  sanitizeMessagesForCloudEgress,
+  sanitizeWorkspaceSnippetsForCloudEgress
+} from "../systemone/secretRedaction.ts"
 
 export const psionicCodeProviderRuntime: ProviderRuntimeAdapter =
   Object.freeze<ProviderRuntimeAdapter>({
@@ -99,19 +103,110 @@ export const {
   isPsionicStrictToolsOptedOut,
   supportsStrictToolsEndpoint,
   supportsStructuralTagEndpoint,
-  buildProviderRequestSpec,
   buildPsionicPrewarmKey,
   markPsionicPrefixWarmed,
-  requestNonStreamingChatTurnAsync,
-  requestNonStreamingChatTurn,
-  iterateSseEvents,
-  streamChatTurn,
   waitForActiveAgentToolStreamEnd,
   isPsionicPrefixWarmed,
   supportsMaxNewTokensZeroPrefixSeed,
   seedPsionicPromptPrefix,
   prewarmPsionicQwen4Prefix
 } = boundProviderRuntime
+
+export const buildProviderRequestSpec: typeof boundProviderRuntime.buildProviderRequestSpec = (
+  endpoint,
+  messages,
+  tools,
+  toolChoice,
+  reasoningEffort,
+  workspaceSnippets,
+  stream,
+  sessionId,
+  recoveryMode,
+  maxOutputTokens,
+  extraOptions
+) =>
+  boundProviderRuntime.buildProviderRequestSpec(
+    endpoint,
+    sanitizeMessagesForCloudEgress(endpoint, messages),
+    tools,
+    toolChoice,
+    reasoningEffort,
+    sanitizeWorkspaceSnippetsForCloudEgress(endpoint, workspaceSnippets),
+    stream,
+    sessionId,
+    recoveryMode,
+    maxOutputTokens,
+    extraOptions
+  )
+
+export const requestNonStreamingChatTurnAsync: typeof boundProviderRuntime.requestNonStreamingChatTurnAsync =
+  (endpoint, messages, options) =>
+    boundProviderRuntime.requestNonStreamingChatTurnAsync(
+      endpoint,
+      sanitizeMessagesForCloudEgress(endpoint, messages),
+      options
+    )
+
+export const requestNonStreamingChatTurn: typeof boundProviderRuntime.requestNonStreamingChatTurn = (
+  endpoint,
+  messages,
+  options
+) =>
+  boundProviderRuntime.requestNonStreamingChatTurn(
+    endpoint,
+    sanitizeMessagesForCloudEgress(endpoint, messages),
+    options
+  )
+
+export const iterateSseEvents: typeof boundProviderRuntime.iterateSseEvents = (
+  initialEndpoint,
+  messages,
+  tools,
+  toolChoice,
+  reasoningEffort,
+  workspaceSnippets,
+  signal,
+  fetchImpl,
+  retryOptions,
+  sessionId,
+  runEffect,
+  recoveryMode,
+  extraSpecOptions
+) =>
+  boundProviderRuntime.iterateSseEvents(
+    initialEndpoint,
+    sanitizeMessagesForCloudEgress(initialEndpoint, messages),
+    tools,
+    toolChoice,
+    reasoningEffort,
+    sanitizeWorkspaceSnippetsForCloudEgress(initialEndpoint, workspaceSnippets),
+    signal,
+    fetchImpl,
+    retryOptions,
+    sessionId,
+    runEffect,
+    recoveryMode,
+    extraSpecOptions
+  )
+
+export const streamChatTurn: typeof boundProviderRuntime.streamChatTurn = (
+  endpoint,
+  messages,
+  options
+) =>
+  boundProviderRuntime.streamChatTurn(
+    endpoint,
+    sanitizeMessagesForCloudEgress(endpoint, messages),
+    options?.workspaceSnippets !== undefined
+      ? {
+          ...options,
+          workspaceSnippets: sanitizeWorkspaceSnippetsForCloudEgress(
+            endpoint,
+            options.workspaceSnippets
+          )
+        }
+      : options
+  )
 
 export * from "@openagentsinc/agent/psionic-engine/providers/index.ts"
 export { probeServerInfoEndpoints }

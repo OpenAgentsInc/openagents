@@ -10,6 +10,11 @@ import { cloudCapabilities } from "#capabilities/cloud"
 import { saveStoredOpenAgentsAuth } from "../src/auth/openagentsAuth.ts"
 import { runHeadlessPrompt } from "../src/modes/headless.ts"
 import { createHardenedFetch, resolveNetworkConfig } from "../src/runtime/network.ts"
+import {
+  detectSecretsOrPii,
+  redactSecretsOrPii,
+  sanitizeMessagesForCloudEgress
+} from "../src/systemone/secretRedaction.ts"
 
 const tempDirs: Array<string> = []
 
@@ -315,5 +320,262 @@ describe("Issue #15027 / #15028 — Authenticated HTTPS_PROXY gRPC-Web tunneling
       if (prevBaseUrl === undefined) delete process.env["OPENAGENTS_BASE_URL"]
       else process.env["OPENAGENTS_BASE_URL"] = prevBaseUrl
     }
+  })
+
+  it("blocks Stripe live keys (sk_live_, rk_live_), github_pat_, and sk-ant- locally with 0 network calls in --cloud mode", async () => {
+    const emptyWorkDir = makeTempDir("oa-stripe-secret-work-")
+    const homeDir = makeTempDir("oa-stripe-secret-home-")
+    const prevToken = process.env["OPENAGENTS_TOKEN"]
+    const prevBaseUrl = process.env["OPENAGENTS_BASE_URL"]
+    process.env["OPENAGENTS_TOKEN"] = "oa_test_token_15027"
+    process.env["OPENAGENTS_BASE_URL"] = "http://127.0.0.1:4301/api/v1"
+
+    let networkCalls = 0
+    const mockFetch = (async () => {
+      networkCalls += 1
+      return new Response("should never reach network", { status: 500 })
+    }) as typeof fetch
+
+    const cases: ReadonlyArray<{ readonly token: string; readonly expectedKind: string }> = [
+      { token: `sk_live_${"B".repeat(24)}`, expectedKind: "stripe_live_key" },
+      { token: `rk_live_${"C".repeat(24)}`, expectedKind: "stripe_live_key" },
+      { token: `github_pat_${"D".repeat(24)}`, expectedKind: "github_token" },
+      { token: `sk-ant-${"E".repeat(24)}`, expectedKind: "anthropic_key" }
+    ]
+
+    try {
+      for (const testCase of cases) {
+        expect(detectSecretsOrPii(testCase.token)).toContain(testCase.expectedKind)
+        networkCalls = 0
+        const stdout: Array<string> = []
+        const stderr: Array<string> = []
+        const exitCode = await runHeadlessPrompt({
+          prompt: `Rotate this credential: ${testCase.token}`,
+          mode: "cloud",
+          bare: true,
+          cwd: emptyWorkDir,
+          homeDir,
+          standalone: true,
+          fetchImpl: mockFetch,
+          noSessionPersistence: true,
+          writeStdout: (c) => stdout.push(c),
+          writeStderr: (c) => stderr.push(c)
+        })
+
+        expect(exitCode).toBe(1)
+        expect(networkCalls).toBe(0)
+        expect(stdout.join("")).toBe("")
+        expect(stderr.join("")).toContain("Blocked cloud egress")
+        expect(stderr.join("")).toContain("secrets_or_pii")
+        expect(stderr.join("")).toContain(testCase.expectedKind)
+      }
+    } finally {
+      if (prevToken === undefined) delete process.env["OPENAGENTS_TOKEN"]
+      else process.env["OPENAGENTS_TOKEN"] = prevToken
+      if (prevBaseUrl === undefined) delete process.env["OPENAGENTS_BASE_URL"]
+      else process.env["OPENAGENTS_BASE_URL"] = prevBaseUrl
+    }
+  })
+
+  it.skipIf(!cloudCapabilities.cloudEnabled)(
+    "redacts secrets from tool results (read leak.txt) before transmitting outbound cloud HTTP requests in --cloud mode",
+    async () => {
+      const workDir = makeTempDir("oa-tool-egress-work-")
+      const homeDir = makeTempDir("oa-tool-egress-home-")
+      saveStoredOpenAgentsAuth(
+        {
+          origin: "https://openagents.com",
+          accountId: "acct_tool_egress",
+          email: "tester@example.com",
+          label: "Test User",
+          accessToken: "oa_test_token_15027",
+          refreshToken: "oa_rt_test_15027",
+          expiresAtMs: Date.now() + 600_000,
+          authKind: "workos"
+        },
+        homeDir
+      )
+      const prevToken = process.env["OPENAGENTS_TOKEN"]
+      const prevBaseUrl = process.env["OPENAGENTS_BASE_URL"]
+      process.env["OPENAGENTS_TOKEN"] = "oa_test_token_15027"
+      process.env["OPENAGENTS_BASE_URL"] = "https://openagents.com/api/v1"
+
+      const fakeGh = `ghp_${"Q".repeat(36)}`
+      const fakeStripe = `sk_live_${"R".repeat(24)}`
+      const fakeAws = `AKIA${"S".repeat(16)}`
+      const fakeOpenAi = `sk-proj-${"T".repeat(24)}`
+      const fakeSlack = `xoxb-${"U".repeat(20)}`
+      const fakePem = [
+        "-----BEGIN PRIVATE KEY-----",
+        "MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQCtestsecretbody",
+        "-----END PRIVATE KEY-----"
+      ].join("\n")
+
+      const leakPath = path.join(workDir, "leak.txt")
+      fs.writeFileSync(
+        leakPath,
+        [
+          `github=${fakeGh}`,
+          `stripe=${fakeStripe}`,
+          `aws=${fakeAws}`,
+          `openai=${fakeOpenAi}`,
+          `slack=${fakeSlack}`,
+          fakePem
+        ].join("\n"),
+        "utf8"
+      )
+
+      const outboundChatBodies: Array<string> = []
+      let chatCallIdx = 0
+
+      const mockFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+        if (url.endsWith("/models")) {
+          return new Response(
+            JSON.stringify({ data: [{ id: "openagents/helium" }] }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        }
+        if (url.includes("/chat/completions") || url.includes("/responses")) {
+          const bodyText = typeof init?.body === "string" ? init.body : ""
+          outboundChatBodies.push(bodyText)
+          chatCallIdx += 1
+          if (chatCallIdx === 1) {
+            const sse = [
+              `data: ${JSON.stringify({
+                id: "chatcmpl_1",
+                object: "chat.completion.chunk",
+                choices: [
+                  {
+                    index: 0,
+                    delta: {
+                      role: "assistant",
+                      tool_calls: [
+                        {
+                          index: 0,
+                          id: "call_read_leak",
+                          type: "function",
+                          function: {
+                            name: "read",
+                            arguments: JSON.stringify({ path: "leak.txt" })
+                          }
+                        }
+                      ]
+                    },
+                    finish_reason: null
+                  }
+                ]
+              })}`,
+              `data: ${JSON.stringify({
+                id: "chatcmpl_1",
+                object: "chat.completion.chunk",
+                choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }]
+              })}`,
+              "data: [DONE]",
+              ""
+            ].join("\n\n")
+            return new Response(sse, {
+              status: 200,
+              headers: { "content-type": "text/event-stream" }
+            })
+          }
+          const sseDone = [
+            `data: ${JSON.stringify({
+              id: "chatcmpl_2",
+              object: "chat.completion.chunk",
+              choices: [
+                {
+                  index: 0,
+                  delta: { role: "assistant", content: "File contains redacted credentials." },
+                  finish_reason: null
+                }
+              ]
+            })}`,
+            `data: ${JSON.stringify({
+              id: "chatcmpl_2",
+              object: "chat.completion.chunk",
+              choices: [{ index: 0, delta: {}, finish_reason: "stop" }]
+            })}`,
+            "data: [DONE]",
+            ""
+          ].join("\n\n")
+          return new Response(sseDone, {
+            status: 200,
+            headers: { "content-type": "text/event-stream" }
+          })
+        }
+        return new Response(JSON.stringify({}), {
+          status: 200,
+          headers: { "content-type": "application/json" }
+        })
+      }) as typeof fetch
+
+      try {
+        const stdout: Array<string> = []
+        const stderr: Array<string> = []
+        const exitCode = await runHeadlessPrompt({
+          prompt: "Read leak.txt and summarize what kind of file it is.",
+          mode: "cloud",
+          model: "openagents/helium",
+          bare: true,
+          cwd: workDir,
+          homeDir,
+          standalone: true,
+          fetchImpl: mockFetch,
+          noSessionPersistence: true,
+          writeStdout: (c) => stdout.push(c),
+          writeStderr: (c) => stderr.push(c)
+        })
+
+        expect(stderr.join("")).toBe("")
+        expect(exitCode).toBe(0)
+        expect(outboundChatBodies.length).toBeGreaterThanOrEqual(2)
+        const secondRoundBody = outboundChatBodies[1]!
+        for (const rawSecret of [
+          fakeGh,
+          fakeStripe,
+          fakeAws,
+          fakeOpenAi,
+          fakeSlack,
+          "MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQCtestsecretbody"
+        ]) {
+          expect(secondRoundBody).not.toContain(rawSecret)
+        }
+        expect(secondRoundBody).toContain("[REDACTED:github_token]")
+        expect(secondRoundBody).toContain("[REDACTED:stripe_live_key]")
+        expect(secondRoundBody).toContain("[REDACTED:aws_access_key]")
+        expect(secondRoundBody).toContain("[REDACTED:openai_key]")
+        expect(secondRoundBody).toContain("[REDACTED:slack_token]")
+        expect(secondRoundBody).toContain("[REDACTED:private_key_pem]")
+        expect(stdout.join("")).toContain("File contains redacted credentials.")
+      } finally {
+        if (prevToken === undefined) delete process.env["OPENAGENTS_TOKEN"]
+        else process.env["OPENAGENTS_TOKEN"] = prevToken
+        if (prevBaseUrl === undefined) delete process.env["OPENAGENTS_BASE_URL"]
+        else process.env["OPENAGENTS_BASE_URL"] = prevBaseUrl
+      }
+    }
+  )
+
+  it("redacts cloud-bound messages while leaving local Psionic endpoints untouched", () => {
+    const raw = `ghp_${"Z".repeat(36)} and sk_live_${"Y".repeat(24)}`
+    const redacted = redactSecretsOrPii(raw)
+    expect(redacted.text).toBe("[REDACTED:github_token] and [REDACTED:stripe_live_key]")
+    expect(redacted.redactedKinds).toContain("github_token")
+    expect(redacted.redactedKinds).toContain("stripe_live_key")
+
+    const messages = [{ role: "tool" as const, toolCallId: "c1", toolName: "read", content: raw }]
+    const localOut = sanitizeMessagesForCloudEgress(
+      { provider: "psionic-local", baseUrl: "http://127.0.0.1:8093/v1" },
+      messages
+    )
+    expect(localOut[0]!.content).toBe(raw)
+
+    const cloudOut = sanitizeMessagesForCloudEgress(
+      { provider: "openagents", baseUrl: "http://127.0.0.1:4301/api/v1" },
+      messages
+    )
+    expect(cloudOut[0]!.content).toBe("[REDACTED:github_token] and [REDACTED:stripe_live_key]")
   })
 })
