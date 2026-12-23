@@ -131,9 +131,11 @@ import {
 } from "./diffReviewComments.ts"
 import {
   formatBatchElapsed,
+  formatLiveElapsedFromStart,
   groupTurnWorkLog,
   isToolBatchExpanded,
   renderToolCallBatch,
+  tickLiveElapsedElements,
   toggleToolBatchExpanded
 } from "./toolBatching.ts"
 import {
@@ -142,9 +144,12 @@ import {
 } from "./composerBar.ts"
 import {
   DEFAULT_SNOOZE_DURATION_MS,
+  filterInboxRowsByHarness,
   filterInboxRowsByQuery,
+  filterLocalHarnessesByHarness,
   getSwipeTriageActions,
   type InboxApprovalSummary,
+  type InboxHarnessFilter,
   type InboxRowTelemetry,
   type InboxSearchHit,
   type InboxTriageState,
@@ -155,6 +160,7 @@ import {
   renderArchivedBulkBar,
   renderCompactSettledRow,
   renderCompactSnoozedRow,
+  renderInboxHarnessFilterStrip,
   renderInboxSearchBar,
   renderInboxShelfHeader,
   renderSettledShowMoreButton,
@@ -304,9 +310,10 @@ export interface CatalogSessionRowView {
 
 export interface TranscriptItemView {
   readonly id: string
-  readonly kind: "user" | "assistant" | "tool" | "error" | "thinking"
+  readonly kind: "user" | "assistant" | "tool" | "error" | "thinking" | "system"
   readonly text: string
   readonly createdAtMs?: number | undefined
+  readonly startedAtMs?: number | undefined
   readonly durationMs?: number | undefined
   readonly streaming?: boolean | undefined
   readonly toolName?: string | undefined
@@ -316,9 +323,12 @@ export interface TranscriptItemView {
   readonly fileDiff?: MobileFileDiff | undefined
   readonly attachments?: ReadonlyArray<TranscriptAttachmentBadge> | undefined
   readonly queued?: boolean | undefined
+  readonly systemKind?: "compaction" | "notice" | undefined
+  readonly detailText?: string | undefined
 }
 
 const MobileTabSchema = Schema.Literals(["inbox", "thread", "hosts", "gym"])
+const InboxHarnessFilterSchema = Schema.Literals(["all", "active", "antigravity", "psionic"])
 const ZealotSubViewSchema = Schema.Literals(["control", "playground", "redact", "bench"])
 const ZealotBackendModeSchema = Schema.Literals(["auto", "metal", "neon"])
 const ZealotLayer1OverrideSchema = Schema.Literals(["auto", "allow", "prompt", "block"])
@@ -341,6 +351,7 @@ export const MobileModel = Schema.Struct({
   errorNotice: Schema.optional(Schema.String),
   hosts: Schema.Array(Schema.Unknown),
   selectedHostFilter: Schema.String,
+  selectedInboxFilter: Schema.optional(InboxHarnessFilterSchema),
   inspectedHostId: Schema.optional(Schema.String),
   pendingPairPreview: Schema.optional(Schema.Unknown),
   doctorReport: Schema.optional(Schema.Unknown),
@@ -507,6 +518,7 @@ export const MobileMsg = UiSchema.TaggedEnum({
   },
   SelectTab: { tab: MobileTabSchema },
   SelectHostFilter: { hostId: Schema.String },
+  SelectInboxFilter: { filter: InboxHarnessFilterSchema },
   InspectHost: { hostId: Schema.String },
   RefreshInboxRequested: {},
   SilentRefreshInboxRequested: { skipRace: Schema.optional(Schema.Boolean) },
@@ -994,10 +1006,10 @@ function transcriptViewToMirrorItems(
   items: ReadonlyArray<TranscriptItemView>
 ): ReadonlyArray<CloudMirrorTranscriptItem> {
   return items
-    .filter((it) => it.kind !== "thinking")
+    .filter((it) => it.kind !== "thinking" && it.kind !== "system")
     .map((it) => ({
       id: it.id,
-      kind: it.kind === "thinking" ? "assistant" : it.kind,
+      kind: it.kind === "thinking" || it.kind === "system" ? "assistant" : it.kind,
       text: it.text,
       ...(it.toolName ? { toolName: it.toolName } : {}),
       ...(it.toolArgs ? { toolArgs: it.toolArgs } : {}),
@@ -1394,14 +1406,23 @@ function foldLogEntriesIntoTranscript(
     const idx = items.findIndex((it) => it.id === id)
     if (idx >= 0) {
       const cur = items[idx]!
+      const nextStatus = patch.toolStatus ?? cur.toolStatus
+      const resolvedStartedAtMs = cur.startedAtMs ?? patch.startedAtMs
+      const computedDur =
+        patch.durationMs ??
+        cur.durationMs ??
+        (nextStatus !== "running" && resolvedStartedAtMs !== undefined
+          ? Math.max(0, Date.now() - resolvedStartedAtMs)
+          : undefined)
       items[idx] = {
         ...cur,
         text: patch.text ?? cur.text,
         toolName: patch.toolName,
         toolArgs: patch.toolArgs ?? cur.toolArgs,
         toolOutput: patch.toolOutput ?? cur.toolOutput,
-        toolStatus: patch.toolStatus ?? cur.toolStatus,
-        durationMs: patch.durationMs ?? cur.durationMs,
+        toolStatus: nextStatus,
+        startedAtMs: resolvedStartedAtMs,
+        durationMs: computedDur,
         fileDiff: patch.fileDiff ?? cur.fileDiff,
         attachments: patch.attachments ?? cur.attachments
       }
@@ -1414,11 +1435,55 @@ function foldLogEntriesIntoTranscript(
         toolArgs: patch.toolArgs,
         toolOutput: patch.toolOutput,
         toolStatus: patch.toolStatus ?? "running",
+        startedAtMs: patch.startedAtMs,
         durationMs: patch.durationMs,
         fileDiff: patch.fileDiff,
         attachments: patch.attachments
       })
     }
+  }
+
+  const resolveEventTimestampMs = (
+    entryObj: Record<string, unknown>,
+    innerObj?: Record<string, unknown>
+  ): number => {
+    const candidates = [
+      innerObj?.["startedAtMs"],
+      innerObj?.["timestampMs"],
+      entryObj["timestampMs"],
+      entryObj["createdAtMs"]
+    ]
+    for (const c of candidates) {
+      if (typeof c === "number" && Number.isFinite(c) && c > 0) return c
+    }
+    const isoCandidates = [innerObj?.["timestamp"], entryObj["timestamp"], entryObj["createdAt"]]
+    for (const iso of isoCandidates) {
+      if (typeof iso === "string" && iso.trim().length > 0) {
+        const parsed = Date.parse(iso)
+        if (Number.isFinite(parsed) && parsed > 0) return parsed
+      }
+    }
+    return Date.now()
+  }
+
+  const pushCompactionDivider = (
+    idSuffix: string,
+    rawLabel: string,
+    detail?: string,
+    createdAtMs?: number
+  ): void => {
+    const cleanLabel = rawLabel.trim() || "Context compacted"
+    const cleanDetail = detail && detail.trim().length > 0 && detail.trim() !== cleanLabel
+      ? detail.trim()
+      : undefined
+    items.push({
+      id: `sys_${idSuffix}`,
+      kind: "system",
+      systemKind: "compaction",
+      text: cleanLabel,
+      ...(cleanDetail ? { detailText: cleanDetail } : {}),
+      ...(createdAtMs !== undefined ? { createdAtMs } : {})
+    })
   }
 
   for (const entry of entries) {
@@ -1488,8 +1553,32 @@ function foldLogEntriesIntoTranscript(
           text: summary,
           toolArgs: rawArgs,
           toolStatus: "running",
+          startedAtMs: resolveEventTimestampMs(entry, ev),
           fileDiff: rawArgs ? previewApprovalFileDiff(name, rawArgs) : undefined
         })
+      } else if (tag === "Compaction" || tag === "ContextCompacted" || tag === "SystemNotice") {
+        const summaryText =
+          typeof ev["summary"] === "string"
+            ? ev["summary"]
+            : typeof ev["text"] === "string"
+              ? ev["text"]
+              : typeof ev["message"] === "string"
+                ? ev["message"]
+                : "Context compacted"
+        const beforeTok = typeof ev["beforeTokens"] === "number" ? ev["beforeTokens"] : undefined
+        const afterTok = typeof ev["afterTokens"] === "number" ? ev["afterTokens"] : undefined
+        const label =
+          beforeTok !== undefined && afterTok !== undefined
+            ? `Context compacted · ${Math.round(beforeTok / 1000)}k -> ${Math.round(afterTok / 1000)}k`
+            : tag === "SystemNotice"
+              ? summaryText
+              : "Context compacted"
+        pushCompactionDivider(
+          `${seq || Date.now()}`,
+          label,
+          summaryText,
+          resolveEventTimestampMs(entry, ev)
+        )
       } else if (tag === "ToolCallResult") {
         const callId = typeof ev["id"] === "string" ? ev["id"] : `c_${seq}`
         const name = typeof ev["name"] === "string" ? ev["name"] : "tool"
@@ -1550,6 +1639,35 @@ function foldLogEntriesIntoTranscript(
       const endStatus = typeof entry["status"] === "string" ? entry["status"].toLowerCase() : ""
       latestStatus = endStatus === "error" || endStatus === "failed" ? "error" : "idle"
       settleStreamingTurns()
+    } else if (
+      type === "compaction" ||
+      type === "session_compacted" ||
+      type === "context_compacted" ||
+      (type === "slash_result" && entry["kind"] === "compact") ||
+      type === "system"
+    ) {
+      const rawText =
+        typeof entry["summary"] === "string"
+          ? entry["summary"]
+          : typeof entry["text"] === "string"
+            ? entry["text"]
+            : typeof entry["message"] === "string"
+              ? entry["message"]
+              : "Context compacted"
+      const beforeTok = typeof entry["beforeTokens"] === "number" ? entry["beforeTokens"] : undefined
+      const afterTok = typeof entry["afterTokens"] === "number" ? entry["afterTokens"] : undefined
+      const label =
+        beforeTok !== undefined && afterTok !== undefined
+          ? `Context compacted · ${Math.round(beforeTok / 1000)}k -> ${Math.round(afterTok / 1000)}k`
+          : type === "system"
+            ? rawText
+            : "Context compacted"
+      pushCompactionDivider(
+        `${seq || Date.now()}`,
+        label,
+        rawText,
+        resolveEventTimestampMs(entry)
+      )
     } else if (type === "turn_error") {
       latestStatus = "error"
       settleStreamingTurns()
@@ -2642,6 +2760,8 @@ const OpenCatalogSessionCommand = Command.make(
       }
       const items: Array<TranscriptItemView> = []
       const toolIndexById = new Map<string, number>()
+      const unresolvedToolIndices = new Set<number>()
+      const resolvedControlMode = normalizeExternalControlMode(res.data.controlMode)
       for (const [idx, ev] of (res.data.events ?? []).entries()) {
         const kind = String(ev["kind"] ?? "")
         const text = String(ev["text"] ?? "")
@@ -2656,7 +2776,20 @@ const OpenCatalogSessionCommand = Command.make(
           typeof rawDur === "number" && Number.isFinite(rawDur) && rawDur >= 0
             ? rawDur
             : undefined
-        if (kind === "user_message" && !isSyntheticImportedContextMessage(text)) {
+        if (kind === "compaction" || kind === "system") {
+          const cleanText = text.trim()
+          const isCompaction = kind === "compaction" || /compact/i.test(cleanText)
+          items.push({
+            id: `cat_sys_${idx}`,
+            kind: "system",
+            systemKind: isCompaction ? "compaction" : "notice",
+            text: isCompaction ? "Context compacted" : cleanText || "System note",
+            ...(cleanText && isCompaction && cleanText !== "Context compacted"
+              ? { detailText: cleanText }
+              : {}),
+            ...(createdAtMs !== undefined ? { createdAtMs } : {})
+          })
+        } else if (kind === "user_message" && !isSyntheticImportedContextMessage(text)) {
           items.push({
             id: `cat_u_${idx}`,
             kind: "user",
@@ -2698,10 +2831,11 @@ const OpenCatalogSessionCommand = Command.make(
             toolName,
             toolArgs: String(ev["toolArgs"] ?? ""),
             toolStatus: "ok",
-            ...(createdAtMs !== undefined ? { createdAtMs } : {}),
+            ...(createdAtMs !== undefined ? { createdAtMs, startedAtMs: createdAtMs } : {}),
             ...(explicitDurationMs !== undefined ? { durationMs: explicitDurationMs } : {}),
             ...(fileDiff ? { fileDiff } : {})
           })
+          unresolvedToolIndices.add(itemIdx)
           if (toolId) toolIndexById.set(toolId, itemIdx)
         } else if (kind === "tool_result") {
           const fileDiff = extractMobileFileDiffFromEvent(ev)
@@ -2709,6 +2843,7 @@ const OpenCatalogSessionCommand = Command.make(
           const matchedIdx = toolId ? toolIndexById.get(toolId) : undefined
           if (matchedIdx !== undefined && items[matchedIdx]?.kind === "tool") {
             const existing = items[matchedIdx]!
+            unresolvedToolIndices.delete(matchedIdx)
             items[matchedIdx] = {
               ...existing,
               ...(text.trim() ? { toolOutput: truncateToolOutputMiddle(text, 2_000) } : {}),
@@ -2726,6 +2861,7 @@ const OpenCatalogSessionCommand = Command.make(
               !prevItem.toolOutput &&
               (rawResName === "tool" || rawResName === "result")
             ) {
+              unresolvedToolIndices.delete(prevIdx)
               items[prevIdx] = {
                 ...prevItem,
                 ...(text.trim() ? { toolOutput: truncateToolOutputMiddle(text, 2_000) } : {}),
@@ -2749,8 +2885,19 @@ const OpenCatalogSessionCommand = Command.make(
           }
         }
       }
+      if (resolvedControlMode === "observed_active" && items.length > 0) {
+        const lastIdx = items.length - 1
+        const lastItem = items[lastIdx]
+        if (lastItem && lastItem.kind === "tool" && unresolvedToolIndices.has(lastIdx)) {
+          items[lastIdx] = {
+            ...lastItem,
+            toolStatus: "running",
+            startedAtMs: lastItem.startedAtMs ?? lastItem.createdAtMs ?? Date.now()
+          }
+        }
+      }
       const harnessLabel = formatHarnessLabel(String(res.data.harness ?? "psionic-code"))
-      const controlMode = normalizeExternalControlMode(res.data.controlMode)
+      const controlMode = resolvedControlMode
       const streamId = mintClientSortableId("sse")
       const openedStream = await invokeMobileBridgeRpc("transport.openSse", {
         streamId,
@@ -4897,12 +5044,23 @@ const bridgeRuntimeStream = (focusedStreamId: string | undefined): Stream.Stream
               }, 8_000)
             : undefined
 
+        const liveElapsedTimer =
+          typeof setInterval === "function" && typeof document !== "undefined"
+            ? setInterval(() => {
+                if (document.visibilityState === "hidden") return
+                tickLiveElapsedElements(document, Date.now())
+              }, 1_000)
+            : undefined
+
         return () => {
           if (devOtaTimer !== undefined && typeof clearInterval === "function") {
             clearInterval(devOtaTimer)
           }
           if (liveInboxTimer !== undefined && typeof clearInterval === "function") {
             clearInterval(liveInboxTimer)
+          }
+          if (liveElapsedTimer !== undefined && typeof clearInterval === "function") {
+            clearInterval(liveElapsedTimer)
           }
           unsubSse()
           unsubVoice()
@@ -5726,6 +5884,11 @@ export const PsionicMobileApp = Html.component({
       $.set({
         ...$.model,
         selectedHostFilter: hostId
+      }),
+    SelectInboxFilter: ($, { filter }) =>
+      $.set({
+        ...$.model,
+        selectedInboxFilter: filter
       }),
     InspectHost: ($, { hostId }) =>
       $.set({
@@ -9301,10 +9464,18 @@ export const PsionicMobileApp = Html.component({
       (c) => !promotedCatalogIds.has(`${c.hostId}:${c.catalogId}`)
     )
 
-    const filteredInboxRows = filterInboxRowsByQuery(inboxRowsTelemetry, inboxSearchQuery)
+    const activeInboxFilter: InboxHarnessFilter = model.selectedInboxFilter ?? "all"
+    const harnessFilteredInboxRows = inboxShowArchived
+      ? inboxRowsTelemetry
+      : filterInboxRowsByHarness(inboxRowsTelemetry, activeInboxFilter, inboxNowMs)
+    const harnessFilteredCatalog = inboxShowArchived
+      ? remainingCatalog
+      : filterLocalHarnessesByHarness(remainingCatalog, activeInboxFilter)
+
+    const filteredInboxRows = filterInboxRowsByQuery(harnessFilteredInboxRows, inboxSearchQuery)
     const filteredCatalogMatches =
       inboxSearchQuery.trim().length > 0
-        ? remainingCatalog.filter((c) => {
+        ? harnessFilteredCatalog.filter((c) => {
             const q = inboxSearchQuery.trim().toLowerCase()
             return (
               c.title.toLowerCase().includes(q) ||
@@ -9312,7 +9483,7 @@ export const PsionicMobileApp = Html.component({
               c.cwd.toLowerCase().includes(q)
             )
           })
-        : remainingCatalog
+        : harnessFilteredCatalog
 
     const inboxShelves = partitionInboxShelves(filteredInboxRows, filteredCatalogMatches, {
       showArchived: inboxShowArchived,
@@ -9400,25 +9571,42 @@ export const PsionicMobileApp = Html.component({
                 onToggleArchived: MobileMsg.ToggleInboxShowArchived()
               })
             : null,
-          hosts.length > 1 && !inboxShowArchived
-            ? h.div.class("pm-inbox-filter-strip").children(
-                renderActionButton({
-                  key: "filter-all",
-                  size: "xs",
-                  selected: model.selectedHostFilter === "all",
-                  onClick: MobileMsg.SelectHostFilter({ hostId: "all" }),
-                  label: "All"
-                }),
-                ...hosts.map((host) =>
-                  renderActionButton({
-                    key: `filter-${host.hostId}`,
-                    size: "xs",
-                    selected: model.selectedHostFilter === host.hostId,
-                    onClick: MobileMsg.SelectHostFilter({ hostId: host.hostId }),
-                    label: host.displayName.split(" ").slice(0, 2).join(" ")
-                  })
-                )
-              )
+          (hosts.length > 0 || cloudAccount.loggedIn) && !inboxShowArchived
+            ? renderInboxHarnessFilterStrip(h, {
+                activeFilter: activeInboxFilter,
+                onSelectFilter: (filter) => MobileMsg.SelectInboxFilter({ filter }),
+                trailingChips:
+                  hosts.length > 1
+                    ? [
+                        h.button
+                          .key("filter-host-all")
+                          .class("pm-inbox-filter-chip")
+                          .attrs({
+                            type: "button",
+                            "aria-pressed": model.selectedHostFilter === "all" ? "true" : "false",
+                            "data-active": model.selectedHostFilter === "all" ? "true" : "false",
+                            "data-testid": "inbox-host-filter-all"
+                          })
+                          .on("click", MobileMsg.SelectHostFilter({ hostId: "all" }))
+                          .children("All hosts"),
+                        ...hosts.map((host) =>
+                          h.button
+                            .key(`filter-host-${host.hostId}`)
+                            .class("pm-inbox-filter-chip")
+                            .attrs({
+                              type: "button",
+                              "aria-pressed":
+                                model.selectedHostFilter === host.hostId ? "true" : "false",
+                              "data-active":
+                                model.selectedHostFilter === host.hostId ? "true" : "false",
+                              "data-testid": `inbox-host-filter-${host.hostId}`
+                            })
+                            .on("click", MobileMsg.SelectHostFilter({ hostId: host.hostId }))
+                            .children(host.displayName.split(" ").slice(0, 2).join(" "))
+                        )
+                      ]
+                    : undefined
+              })
             : null,
           undoTriage && isUndoBannerVisible(undoTriage, inboxNowMs)
             ? renderUndoTriageBanner(
@@ -9629,6 +9817,33 @@ export const PsionicMobileApp = Html.component({
                     : null
                 )
             }),
+          (hosts.length > 0 || cloudAccount.loggedIn) &&
+          !inboxShowArchived &&
+          activeInboxFilter !== "all" &&
+          inboxRowsTelemetry.length > 0 &&
+          filteredInboxRows.length === 0 &&
+          filteredCatalogMatches.length === 0
+            ? h.div
+                .class("pm-inbox-filter-empty")
+                .attrs({ "data-testid": "inbox-filter-empty" })
+                .children(
+                  h.span(
+                    activeInboxFilter === "active"
+                      ? "No active threads"
+                      : activeInboxFilter === "antigravity"
+                        ? "No Antigravity threads"
+                        : "No Psionic threads"
+                  ),
+                  h.button
+                    .class("pm-inbox-filter-chip")
+                    .attrs({
+                      type: "button",
+                      "data-testid": "inbox-filter-reset-btn"
+                    })
+                    .on("click", MobileMsg.SelectInboxFilter({ filter: "all" }))
+                    .children("Show all")
+                )
+            : null,
           (hosts.length > 0 || cloudAccount.loggedIn) && inboxRowsTelemetry.length === 0
             ? renderHudSection(
                 "Live threads",
@@ -10802,10 +11017,33 @@ export const PsionicMobileApp = Html.component({
                       ? item.toolArgs.trim()
                       : undefined)
                   const itemDurationMs = item.durationMs ?? summary.durationMs
+                  const isRunningTool = item.toolStatus === "running"
+                  const liveSinceMs = isRunningTool
+                    ? (item.startedAtMs ?? item.createdAtMs)
+                    : undefined
                   const durationLabel =
-                    typeof itemDurationMs === "number" && itemDurationMs > 0
-                      ? formatBatchElapsed(itemDurationMs)
-                      : undefined
+                    isRunningTool && liveSinceMs !== undefined
+                      ? formatLiveElapsedFromStart(liveSinceMs, transcriptNowMs)
+                      : typeof itemDurationMs === "number" && itemDurationMs > 0
+                        ? formatBatchElapsed(itemDurationMs)
+                        : undefined
+                  const durationNode = durationLabel
+                    ? h.span
+                        .class(
+                          isRunningTool && liveSinceMs !== undefined
+                            ? "pm-tool-duration pm-tool-duration-live"
+                            : "pm-tool-duration"
+                        )
+                        .attrs({
+                          ...(isRunningTool && liveSinceMs !== undefined
+                            ? {
+                                "data-live-since": String(liveSinceMs),
+                                "data-testid": `tool-live-timer-${item.id}`
+                              }
+                            : {})
+                        })
+                        .children(durationLabel)
+                    : null
                   return h.div
                     .key(item.id)
                     .class(isExpanded ? "pm-tool-block pm-tool-block-expanded" : "pm-tool-block")
@@ -10845,9 +11083,7 @@ export const PsionicMobileApp = Html.component({
                                         .children(`-${summary.diffDels}`)
                                     )
                                   : null,
-                                durationLabel
-                                  ? h.span.class("pm-tool-duration").children(durationLabel)
-                                  : null,
+                                durationNode,
                                 h.span
                                   .class("pm-tool-chevron")
                                   .attrs({ "aria-hidden": "true" })
@@ -10859,9 +11095,7 @@ export const PsionicMobileApp = Html.component({
                               summary.description
                                 ? h.span.class("pm-tool-desc").children(summary.description)
                                 : null,
-                              durationLabel
-                                ? h.span.class("pm-tool-duration").children(durationLabel)
-                                : null
+                              durationNode
                             ),
                         item.fileDiff
                           ? renderActionButton({
@@ -10926,11 +11160,13 @@ export const PsionicMobileApp = Html.component({
                     )
                 }
 
+                const transcriptNowMs = Date.now()
                 const rendered: Array<ReturnType<typeof renderToolItem>> = []
                 let runTools: Array<{
                   readonly id: string
                   readonly toolName: string
                   readonly status: "ok" | "running" | "error" | "pending" | "approval"
+                  readonly startedAtMs?: number | undefined
                   readonly durationMs?: number | undefined
                   readonly label?: string | undefined
                   readonly fileDiff?: unknown | undefined
@@ -10944,7 +11180,7 @@ export const PsionicMobileApp = Html.component({
 
                 const flushRun = (isFinalFlush: boolean) => {
                   if (runTools.length === 0) return
-                  const entries = groupTurnWorkLog(runTools)
+                  const entries = groupTurnWorkLog(runTools, transcriptNowMs)
                   const lastIdx = entries.length - 1
                   for (const [entryIdx, entry] of entries.entries()) {
                     if (entry.kind === "batch") {
@@ -11030,6 +11266,7 @@ export const PsionicMobileApp = Html.component({
                           : item.toolStatus === "error"
                             ? "error"
                             : "ok",
+                      startedAtMs: item.startedAtMs ?? item.createdAtMs,
                       durationMs: item.durationMs ?? toolSum.durationMs,
                       label: toolSum.description,
                       fileDiff: item.fileDiff,
@@ -11125,6 +11362,58 @@ export const PsionicMobileApp = Html.component({
                                     )
                                     .children("Reuse")
                                 )
+                            : null
+                        ) as unknown as ReturnType<typeof renderToolItem>
+                    )
+                    continue
+                  }
+                  if (item.kind === "system") {
+                    const sysExpandKey = `sys:${item.id}`
+                    const hasDetail =
+                      typeof item.detailText === "string" && item.detailText.trim().length > 0
+                    const detailOpen = hasDetail && batchExpandMap.get(sysExpandKey) === true
+                    const labelText =
+                      item.text.trim() ||
+                      (item.systemKind === "compaction" ? "Context compacted" : "System")
+                    rendered.push(
+                      h.div
+                        .key(item.id)
+                        .class("pm-compaction-wrap")
+                        .attrs({
+                          "data-testid":
+                            item.systemKind === "compaction" ? "turn-compaction" : "turn-system",
+                          "data-system-kind": item.systemKind ?? "notice"
+                        })
+                        .children(
+                          h.div
+                            .class("pm-compaction-divider")
+                            .attrs({ role: "separator", "aria-label": labelText })
+                            .children(
+                              h.span.class("pm-compaction-line").attrs({ "aria-hidden": "true" }),
+                              hasDetail
+                                ? h.button
+                                    .class("pm-compaction-label")
+                                    .attrs({
+                                      type: "button",
+                                      "aria-expanded": detailOpen ? "true" : "false",
+                                      "data-testid": `compaction-toggle-${item.id}`
+                                    })
+                                    .on("click", MobileMsg.ToggleToolBatch({ batchId: sysExpandKey }))
+                                    .children(
+                                      h.span(labelText),
+                                      h.span
+                                        .class("pm-tool-chevron")
+                                        .attrs({ "aria-hidden": "true" })
+                                        .children(detailOpen ? "▾" : "▸")
+                                    )
+                                : h.span.class("pm-compaction-label").children(labelText),
+                              h.span.class("pm-compaction-line").attrs({ "aria-hidden": "true" })
+                            ),
+                          detailOpen && item.detailText
+                            ? h.div
+                                .class("pm-compaction-detail")
+                                .attrs({ "data-testid": `compaction-detail-${item.id}` })
+                                .children(item.detailText)
                             : null
                         ) as unknown as ReturnType<typeof renderToolItem>
                     )

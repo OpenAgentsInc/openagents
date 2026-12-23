@@ -27,6 +27,18 @@ import {
 
 export type InboxTriageState = "active" | "snoozed" | "settled" | "archived"
 
+export type InboxHarnessFilter = "all" | "active" | "antigravity" | "psionic"
+
+export const INBOX_HARNESS_FILTER_OPTIONS: ReadonlyArray<{
+  readonly id: InboxHarnessFilter
+  readonly label: string
+}> = [
+  { id: "all", label: "All" },
+  { id: "active", label: "Active" },
+  { id: "antigravity", label: "Antigravity" },
+  { id: "psionic", label: "Psionic" }
+]
+
 export type InboxSessionStatus =
   | "idle"
   | "running"
@@ -259,6 +271,64 @@ export function filterInboxRowsByQuery<TRow extends InboxRowTelemetry>(
       .join(" ")
       .toLowerCase()
     return terms.every((t) => haystack.includes(t))
+  })
+}
+
+export function matchesInboxHarnessFilter(
+  row: Pick<
+    InboxRowTelemetry,
+    | "harness"
+    | "sourceKind"
+    | "triageState"
+    | "status"
+    | "pendingApprovals"
+    | "updatedAt"
+    | "updatedAtMs"
+    | "turns"
+    | "lastVisitedAtMs"
+  >,
+  filter: InboxHarnessFilter,
+  nowMs = Date.now()
+): boolean {
+  if (filter === "all") return true
+  if (filter === "active") {
+    return effectiveTriageState(row, nowMs) === "active"
+  }
+  const normalized = (row.harness ?? "").trim().toLowerCase()
+  if (filter === "antigravity") {
+    return normalized.includes("antigravity") || normalized === "agy"
+  }
+  if (filter === "psionic") {
+    if (normalized.length === 0) return true
+    return normalized.includes("psionic") || normalized.includes("openagents")
+  }
+  return true
+}
+
+export function filterInboxRowsByHarness<TRow extends InboxRowTelemetry>(
+  rows: ReadonlyArray<TRow>,
+  filter: InboxHarnessFilter,
+  nowMs = Date.now()
+): ReadonlyArray<TRow> {
+  if (filter === "all") return rows
+  return rows.filter((row) => matchesInboxHarnessFilter(row, filter, nowMs))
+}
+
+export function filterLocalHarnessesByHarness(
+  rows: ReadonlyArray<LocalHarnessRowView>,
+  filter: InboxHarnessFilter
+): ReadonlyArray<LocalHarnessRowView> {
+  if (filter === "all") return rows
+  if (filter === "active") return []
+  return rows.filter((row) => {
+    const normalized = row.harness.trim().toLowerCase()
+    if (filter === "antigravity") {
+      return normalized.includes("antigravity") || normalized === "agy"
+    }
+    if (filter === "psionic") {
+      return normalized.includes("psionic") || normalized.includes("openagents")
+    }
+    return true
   })
 }
 
@@ -1672,6 +1742,47 @@ export function renderInboxSearchBar<Msg, R = never>(
           })
         : null,
       options.trailingAction ?? null
+    )
+}
+
+export interface InboxHarnessFilterStripOptions<Msg, R = never> {
+  readonly activeFilter: InboxHarnessFilter
+  readonly onSelectFilter: (filter: InboxHarnessFilter) => Msg
+  readonly trailingChips?: ReadonlyArray<UiSlot<Msg, R>> | undefined
+}
+
+export function renderInboxHarnessFilterStrip<Msg, R = never>(
+  h: Html.H<Msg>,
+  options: InboxHarnessFilterStripOptions<Msg, R>
+) {
+  const hasTrailing = (options.trailingChips?.length ?? 0) > 0
+  return h.div
+    .class("pm-inbox-filter-strip")
+    .attrs({
+      role: "tablist",
+      "aria-label": "Filter threads",
+      "data-testid": "inbox-harness-filter-strip"
+    })
+    .children(
+      ...INBOX_HARNESS_FILTER_OPTIONS.map((opt) => {
+        const isActive = options.activeFilter === opt.id
+        return h.button
+          .key(`harness-filter-${opt.id}`)
+          .class("pm-inbox-filter-chip")
+          .attrs({
+            type: "button",
+            role: "tab",
+            "aria-selected": isActive ? "true" : "false",
+            "data-active": isActive ? "true" : "false",
+            "data-testid": `inbox-filter-chip-${opt.id}`
+          })
+          .on("click", () => options.onSelectFilter(opt.id))
+          .children(opt.label)
+      }),
+      hasTrailing
+        ? h.span.class("pm-inbox-filter-sep").attrs({ "aria-hidden": "true" })
+        : null,
+      ...(options.trailingChips ?? [])
     )
 }
 

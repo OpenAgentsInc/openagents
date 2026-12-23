@@ -57,6 +57,7 @@ export interface ToolBatchGroupEntry<T extends ToolBatchItem> {
   readonly items: ReadonlyArray<T>
   readonly count: number
   readonly elapsedMs: number
+  readonly runningStartedAtMs?: number | undefined
   readonly status: "ok" | "running"
   readonly summaryPrimary: string
   readonly summaryMuted: string
@@ -129,7 +130,45 @@ export function formatBatchElapsed(elapsedMs: number): string {
   return remSecs > 0 ? `${mins}m ${remSecs}s` : `${mins}m`
 }
 
-function resolveItemElapsedMs(item: ToolBatchItem): number {
+export function formatLiveElapsedFromStart(
+  startedAtMs: number,
+  nowMs = Date.now()
+): string {
+  if (!Number.isFinite(startedAtMs) || startedAtMs <= 0) return ""
+  const elapsedMs = Math.max(0, nowMs - startedAtMs)
+  return formatBatchElapsed(elapsedMs)
+}
+
+/**
+ * Lightweight 1Hz DOM ticker for running tool rows and running work-log headers.
+ * Mutates only leaf text nodes carrying `data-live-since="<epochMs>"`, avoiding
+ * full transcript re-renders or scroll-position jitter.
+ */
+export function tickLiveElapsedElements(
+  root: ParentNode | null | undefined,
+  nowMs = Date.now()
+): number {
+  if (!root || typeof root.querySelectorAll !== "function") return 0
+  const nodes = root.querySelectorAll("[data-live-since]")
+  let updated = 0
+  for (let i = 0; i < nodes.length; i += 1) {
+    const el = nodes[i]
+    if (!el) continue
+    const rawSince = el.getAttribute("data-live-since")
+    if (!rawSince) continue
+    const sinceMs = Number(rawSince)
+    if (!Number.isFinite(sinceMs) || sinceMs <= 0) continue
+    const prefix = el.getAttribute("data-live-prefix") ?? ""
+    const nextText = `${prefix}${formatLiveElapsedFromStart(sinceMs, nowMs)}`
+    if (el.textContent !== nextText) {
+      el.textContent = nextText
+      updated += 1
+    }
+  }
+  return updated
+}
+
+function resolveItemElapsedMs(item: ToolBatchItem, nowMs?: number): number {
   if (typeof item.durationMs === "number" && Number.isFinite(item.durationMs) && item.durationMs >= 0) {
     return item.durationMs
   }
@@ -140,13 +179,42 @@ function resolveItemElapsedMs(item: ToolBatchItem): number {
   ) {
     return item.completedAtMs - item.startedAtMs
   }
+  if (
+    item.status === "running" &&
+    typeof item.startedAtMs === "number" &&
+    Number.isFinite(item.startedAtMs) &&
+    item.startedAtMs > 0 &&
+    nowMs !== undefined &&
+    Number.isFinite(nowMs)
+  ) {
+    return Math.max(0, nowMs - item.startedAtMs)
+  }
   return 0
+}
+
+function resolveEarliestRunningStartMs<T extends ToolBatchItem>(
+  items: ReadonlyArray<T>
+): number | undefined {
+  let earliestRunning: number | undefined
+  for (const item of items) {
+    if (
+      item.status === "running" &&
+      typeof item.startedAtMs === "number" &&
+      Number.isFinite(item.startedAtMs) &&
+      item.startedAtMs > 0
+    ) {
+      earliestRunning =
+        earliestRunning === undefined ? item.startedAtMs : Math.min(earliestRunning, item.startedAtMs)
+    }
+  }
+  return earliestRunning
 }
 
 function buildBatchSummaryLabels<T extends ToolBatchItem>(
   items: ReadonlyArray<T>,
   status: "ok" | "running",
-  elapsedMs: number
+  elapsedMs: number,
+  hasLiveRunningClock = false
 ): { readonly primary: string; readonly muted: string } {
   const count = items.length
   const firstNoun = normalizeExplorationNoun(items[0]?.toolName ?? "call")
@@ -160,7 +228,14 @@ function buildBatchSummaryLabels<T extends ToolBatchItem>(
           ? "fetches"
           : `${firstNoun}s`
   const primary = allSame ? `${count} ${nounPlural}` : `${count} calls`
-  const muted = status === "running" ? "Running" : elapsedMs > 0 ? formatBatchElapsed(elapsedMs) : "Done"
+  const muted =
+    status === "running"
+      ? hasLiveRunningClock && elapsedMs > 0
+        ? `Running ${formatBatchElapsed(elapsedMs)}`
+        : "Running"
+      : elapsedMs > 0
+        ? formatBatchElapsed(elapsedMs)
+        : "Done"
   return { primary, muted }
 }
 
@@ -170,7 +245,8 @@ function buildBatchSummaryLabels<T extends ToolBatchItem>(
  * previews, approvals, and mutating commands always remain standalone entries.
  */
 export function groupToolCallsIntoBatches<T extends ToolBatchItem>(
-  items: ReadonlyArray<T>
+  items: ReadonlyArray<T>,
+  nowMs?: number
 ): ReadonlyArray<ToolBatchEntry<T>> {
   const entries: Array<ToolBatchEntry<T>> = []
   let run: Array<T> = []
@@ -182,17 +258,24 @@ export function groupToolCallsIntoBatches<T extends ToolBatchItem>(
     } else {
       const batchItems = [...run]
       const batchId = `batch:${batchItems[0]!.id}`
-      const elapsedMs = batchItems.reduce((sum, item) => sum + resolveItemElapsedMs(item), 0)
+      const elapsedMs = batchItems.reduce((sum, item) => sum + resolveItemElapsedMs(item, nowMs), 0)
       const status: "ok" | "running" = batchItems.some((item) => item.status === "running")
         ? "running"
         : "ok"
-      const summary = buildBatchSummaryLabels(batchItems, status, elapsedMs)
+      const runningStartedAtMs = status === "running" ? resolveEarliestRunningStartMs(batchItems) : undefined
+      const summary = buildBatchSummaryLabels(
+        batchItems,
+        status,
+        elapsedMs,
+        runningStartedAtMs !== undefined && nowMs !== undefined
+      )
       entries.push({
         kind: "batch",
         batchId,
         items: batchItems,
         count: batchItems.length,
         elapsedMs,
+        ...(runningStartedAtMs !== undefined ? { runningStartedAtMs } : {}),
         status,
         summaryPrimary: summary.primary,
         summaryMuted: summary.muted
@@ -259,7 +342,8 @@ function classifyWorkLogCategory(
 function buildWorkLogSummaryLabels<T extends ToolBatchItem>(
   items: ReadonlyArray<T>,
   status: "ok" | "running",
-  elapsedMs: number
+  elapsedMs: number,
+  hasLiveRunningClock = false
 ): { readonly primary: string; readonly muted: string } {
   let reads = 0
   let edits = 0
@@ -284,7 +368,9 @@ function buildWorkLogSummaryLabels<T extends ToolBatchItem>(
   const primary = parts.length > 0 ? parts.slice(0, 3).join(", ") : `${items.length} steps`
   const muted =
     status === "running"
-      ? "Working"
+      ? hasLiveRunningClock && elapsedMs > 0
+        ? `Working ${formatBatchElapsed(elapsedMs)}`
+        : "Working"
       : elapsedMs > 0
         ? `Worked ${formatBatchElapsed(elapsedMs)}`
         : "Worked"
@@ -298,7 +384,8 @@ function buildWorkLogSummaryLabels<T extends ToolBatchItem>(
  * into a single expandable summary row (`3 reads, 4 edits, 2 runs · Worked 14s`).
  */
 export function groupTurnWorkLog<T extends ToolBatchItem>(
-  items: ReadonlyArray<T>
+  items: ReadonlyArray<T>,
+  nowMs?: number
 ): ReadonlyArray<ToolBatchEntry<T>> {
   const entries: Array<ToolBatchEntry<T>> = []
   let run: Array<T> = []
@@ -320,17 +407,24 @@ export function groupTurnWorkLog<T extends ToolBatchItem>(
     } else {
       const batchItems = [...run]
       const batchId = `worklog:${batchItems[0]!.id}`
-      const elapsedMs = batchItems.reduce((sum, item) => sum + resolveItemElapsedMs(item), 0)
+      const elapsedMs = batchItems.reduce((sum, item) => sum + resolveItemElapsedMs(item, nowMs), 0)
       const status: "ok" | "running" = batchItems.some((item) => item.status === "running")
         ? "running"
         : "ok"
-      const summary = buildWorkLogSummaryLabels(batchItems, status, elapsedMs)
+      const runningStartedAtMs = status === "running" ? resolveEarliestRunningStartMs(batchItems) : undefined
+      const summary = buildWorkLogSummaryLabels(
+        batchItems,
+        status,
+        elapsedMs,
+        runningStartedAtMs !== undefined && nowMs !== undefined
+      )
       entries.push({
         kind: "batch",
         batchId,
         items: batchItems,
         count: batchItems.length,
         elapsedMs,
+        ...(runningStartedAtMs !== undefined ? { runningStartedAtMs } : {}),
         status,
         summaryPrimary: summary.primary,
         summaryMuted: summary.muted
@@ -530,12 +624,40 @@ export const renderToolCallBatch = <Msg, T extends ToolBatchItem>(
                 size: 10,
                 decorative: true
               }),
-              InlinePair(h, {
-                primary: entry.summaryPrimary,
-                muted: entry.summaryMuted,
-                separator: "·",
-                size: "ui"
-              })
+              entry.status === "running" && entry.runningStartedAtMs !== undefined
+                ? h.span
+                    .attrs({
+                      style:
+                        "display:inline-flex;align-items:center;gap:6px;min-width:0;font-variant-numeric:tabular-nums"
+                    })
+                    .children(
+                      h.span
+                        .attrs({ style: "color:var(--oa-ink-primary)" })
+                        .children(entry.summaryPrimary),
+                      h.span
+                        .attrs({
+                          "aria-hidden": "true",
+                          style: "color:var(--oa-ink-muted)"
+                        })
+                        .children("·"),
+                      h.span
+                        .class("pm-tool-duration-live")
+                        .attrs({
+                          "data-live-since": String(entry.runningStartedAtMs),
+                          "data-live-prefix": entry.batchId.startsWith("worklog:")
+                            ? "Working "
+                            : "Running ",
+                          "data-testid": `${opts.testIdPrefix ?? "tool-batch"}-live-timer-${entry.batchId}`,
+                          style: "color:var(--oa-ink-muted)"
+                        })
+                        .children(entry.summaryMuted)
+                    )
+                : InlinePair(h, {
+                    primary: entry.summaryPrimary,
+                    muted: entry.summaryMuted,
+                    separator: "·",
+                    size: "ui"
+                  })
             ),
           h.span
             .attrs({

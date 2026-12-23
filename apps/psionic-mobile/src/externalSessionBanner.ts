@@ -37,15 +37,18 @@ export interface CatalogLiveTailUpdate {
 
 export interface ExternalBannerTranscriptItem {
   readonly id: string
-  readonly kind: "user" | "assistant" | "tool" | "error" | "thinking"
+  readonly kind: "user" | "assistant" | "tool" | "error" | "thinking" | "system"
   readonly text: string
   readonly createdAtMs?: number | undefined
+  readonly startedAtMs?: number | undefined
   readonly durationMs?: number | undefined
   readonly toolName?: string | undefined
   readonly toolArgs?: string | undefined
   readonly toolOutput?: string | undefined
   readonly toolStatus?: "running" | "ok" | "error" | undefined
   readonly fileDiff?: MobileFileDiff | undefined
+  readonly systemKind?: "compaction" | "notice" | undefined
+  readonly detailText?: string | undefined
 }
 
 export function normalizeExternalControlMode(value: unknown): ExternalControlMode {
@@ -114,7 +117,20 @@ export function appendCatalogDeltaEvents(
         ? rawDuration
         : undefined
     const itemIdx = baseIdx + idx
-    if (kind === "user_message" && text.trim()) {
+    if (kind === "compaction" || kind === "system") {
+      const cleanText = text.trim()
+      const isCompaction = kind === "compaction" || /compact/i.test(cleanText)
+      next.push({
+        id: `cat_live_sys_${itemIdx}`,
+        kind: "system",
+        systemKind: isCompaction ? "compaction" : "notice",
+        text: isCompaction ? "Context compacted" : cleanText || "System note",
+        ...(cleanText && isCompaction && cleanText !== "Context compacted"
+          ? { detailText: cleanText }
+          : {}),
+        ...(createdAtMs !== undefined ? { createdAtMs } : {})
+      })
+    } else if (kind === "user_message" && text.trim()) {
       const trimmed = text.trim()
       if (
         trimmed.toLowerCase() !== "imported conversation context" &&
@@ -155,13 +171,15 @@ export function appendCatalogDeltaEvents(
     } else if (kind === "tool_call") {
       const toolName = String(ev["toolName"] ?? "tool")
       const fileDiff = extractMobileFileDiffFromEvent(ev)
+      const startedAt = createdAtMs ?? Date.now()
       next.push({
         id: `cat_live_tc_${itemIdx}`,
         kind: "tool",
         text: toolName,
         toolName,
         toolArgs: String(ev["toolArgs"] ?? ""),
-        toolStatus: "ok",
+        toolStatus: "running",
+        startedAtMs: startedAt,
         ...(createdAtMs !== undefined ? { createdAtMs } : {}),
         ...(explicitDurationMs !== undefined ? { durationMs: explicitDurationMs } : {}),
         ...(fileDiff ? { fileDiff } : {})

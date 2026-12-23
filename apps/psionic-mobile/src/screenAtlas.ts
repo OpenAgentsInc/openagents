@@ -92,7 +92,7 @@ const STUDIO_HOST: PairedHostSummary = {
   displayName: "Studio Mac",
   authority: "192.168.1.42:4096",
   platform: "darwin-arm64",
-  version: "0.6.0",
+  version: "0.7.0",
   deviceId: "dev_iphone_1",
   expiresAt: "2028-01-01T00:00:00Z",
   activeUrl: "http://192.168.1.42:4096",
@@ -110,7 +110,7 @@ const WORKSTATION_HOST: PairedHostSummary = {
   displayName: "Workstation",
   authority: "100.88.14.22:4096",
   platform: "linux-x64",
-  version: "0.6.0",
+  version: "0.7.0",
   deviceId: "dev_iphone_1",
   expiresAt: "2028-01-01T00:00:00Z",
   activeUrl: "http://100.88.14.22:4096",
@@ -125,7 +125,7 @@ const OFFLINE_HOST: PairedHostSummary = {
   displayName: "Travel Air",
   authority: "192.168.1.91:4096",
   platform: "darwin-arm64",
-  version: "0.6.0",
+  version: "0.7.0",
   deviceId: "dev_iphone_1",
   expiresAt: "2028-01-01T00:00:00Z",
   reachability: "offline",
@@ -427,7 +427,7 @@ const SAMPLE_LAN_HOSTS: ReadonlyArray<DiscoveredLanHost> = [
   {
     serverId: "srv_studio",
     hostName: "Studio Mac",
-    version: "0.6.0",
+    version: "0.7.0",
     host: "192.168.1.42",
     port: 4096,
     url: "http://192.168.1.42:4096"
@@ -435,7 +435,7 @@ const SAMPLE_LAN_HOSTS: ReadonlyArray<DiscoveredLanHost> = [
   {
     serverId: "srv_mbp",
     hostName: "MacBook Pro",
-    version: "0.6.0",
+    version: "0.7.0",
     host: "192.168.1.88",
     port: 4096,
     url: "http://192.168.1.88:4096"
@@ -749,7 +749,7 @@ export const MOBILE_SCREEN_PRESETS: ReadonlyArray<MobileScreenPreset> = [
       activeSubtitle: "Studio Mac · input needed",
       activeStatus: "waiting_approval",
       transcriptItems: [
-        { id: "uq1", kind: "user", text: "Prepare 0.6.0 build 6 release" }
+        { id: "uq1", kind: "user", text: "Prepare 0.7.0 build 7 release" }
       ],
       activeApprovals: [SAMPLE_QUESTION_APPROVAL],
       questionSelections: {
@@ -985,9 +985,24 @@ export const MOBILE_SCREEN_PRESETS: ReadonlyArray<MobileScreenPreset> = [
       hosts: [STUDIO_HOST],
       transcriptItems: [
         { id: "u1", kind: "user", text: "Inspect the UI kit and tighten padding." },
-        { id: "tc1", kind: "tool", toolName: "Read", toolStatus: "ok", text: "packages/ui/src/arcade/ArcadeFrame.ts" },
-        { id: "tc2", kind: "tool", toolName: "Grep", toolStatus: "ok", text: "glowRect in packages/ui" },
-        { id: "tc3", kind: "tool", toolName: "Read", toolStatus: "ok", text: "apps/psionic-mobile/src/styles.css" }
+        { id: "tc1", kind: "tool", toolName: "Read", toolStatus: "ok", durationMs: 420, text: "packages/ui/src/arcade/ArcadeFrame.ts" },
+        { id: "tc2", kind: "tool", toolName: "Grep", toolStatus: "ok", durationMs: 680, text: "glowRect in packages/ui" },
+        { id: "tc3", kind: "tool", toolName: "Read", toolStatus: "ok", durationMs: 310, text: "apps/psionic-mobile/src/styles.css" },
+        {
+          id: "sys_cmp_1",
+          kind: "system",
+          systemKind: "compaction",
+          text: "Context compacted · 128k -> 34k",
+          detailText: "Summarized 18 earlier exploration steps to keep prompt cache warm."
+        },
+        {
+          id: "tc4",
+          kind: "tool",
+          toolName: "Run",
+          toolStatus: "running",
+          startedAtMs: Date.now() - 14_000,
+          text: "pnpm --dir apps/psionic-mobile test"
+        }
       ],
       composerDraft: "Also check mobile hit targets"
     })
