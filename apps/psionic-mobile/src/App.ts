@@ -184,11 +184,9 @@ import {
 } from "./hostHealthPanel.ts"
 import {
   appendCatalogDeltaEvents,
-  type CatalogContinuationMode,
   type ExternalControlMode,
   normalizeExternalControlMode,
-  parseCatalogUpdatedSsePayload,
-  renderExternalSessionBanner
+  parseCatalogUpdatedSsePayload
 } from "./externalSessionBanner.ts"
 import {
   CloudAccountSource,
@@ -199,10 +197,7 @@ import {
   type DecryptedMirroredSessionView,
   mergeHybridWorkspaceInbox
 } from "./cloudSource.ts"
-import {
-  renderCloudAccountSection,
-  renderContinueInCloudBanner
-} from "./cloudSyncUi.ts"
+import { renderCloudAccountSection } from "./cloudSyncUi.ts"
 import {
   applyAutocompleteToTextareaSync,
   buildMobileModelOptions,
@@ -341,6 +336,8 @@ export const MobileModel = Schema.Struct({
   transcriptItems: Schema.Array(Schema.Unknown),
   activeApprovals: Schema.Array(Schema.Unknown),
   followingTail: Schema.Boolean,
+  composerCollapsed: Schema.optional(Schema.Boolean),
+  composerForceExpanded: Schema.optional(Schema.Boolean),
   outboxTick: Schema.Number,
   viewportWidth: Schema.Number,
   diffDrawerOpen: Schema.Boolean,
@@ -596,6 +593,8 @@ export const MobileMsg = UiSchema.TaggedEnum({
     clientHeight: Schema.Number
   },
   JumpToLatestRequested: {},
+  ExpandComposerRequested: {},
+  CollapseComposerRequested: {},
   CloseNewThreadDrawerRequested: {},
   SelectNewThreadHost: { hostId: Schema.String },
   RecentWorkspacesLoaded: {
@@ -4513,6 +4512,8 @@ export const PsionicMobileApp = Html.component({
       transcriptItems: [],
       activeApprovals: [],
       followingTail: true,
+      composerCollapsed: false,
+      composerForceExpanded: false,
       outboxTick: 0,
       viewportWidth:
         typeof window !== "undefined" &&
@@ -5196,6 +5197,8 @@ export const PsionicMobileApp = Html.component({
         questionSelections: {},
         settlingApprovalId: undefined,
         followingTail: true,
+        composerCollapsed: false,
+        composerForceExpanded: false,
         errorNotice: undefined
       }).run(ScrollThreadBottomCommand.make())
     },
@@ -5206,6 +5209,8 @@ export const PsionicMobileApp = Html.component({
         activeTab: "thread",
         loadingInbox: true,
         followingTail: true,
+        composerCollapsed: false,
+        composerForceExpanded: false,
         errorNotice: undefined
       }).run(
         OpenCatalogSessionCommand.make({
@@ -5244,6 +5249,8 @@ export const PsionicMobileApp = Html.component({
         questionSelections: {},
         settlingApprovalId: undefined,
         followingTail: true,
+        composerCollapsed: false,
+        composerForceExpanded: false,
         errorNotice: undefined
       }).run(ScrollThreadBottomCommand.make()),
     CatalogControlModePolled: ($, { catalogId, controlMode }) => {
@@ -5577,19 +5584,64 @@ export const PsionicMobileApp = Html.component({
       if (!next.isFollowingTail) {
         threadTailScroller.cancelSettle()
       }
-      if (next.isFollowingTail === $.model.followingTail) return $.set($.model)
+      const hasDraft =
+        ($.model.composerDraft ?? "").trim().length > 0 ||
+        (($.model.draftAttachments as ReadonlyArray<unknown> | undefined)?.length ?? 0) > 0
+      const voiceActive = Boolean(
+        ($.model.voiceState as MobileVoiceDuplexState | undefined)?.active
+      )
+      const composerFocused =
+        typeof document !== "undefined" &&
+        document.activeElement?.id === "pm-composer-input"
+      const keepExpanded = hasDraft || voiceActive || composerFocused
+      let nextCollapsed = $.model.composerCollapsed === true
+      let nextForceExpanded = $.model.composerForceExpanded === true
+      if (next.atBottom || keepExpanded) {
+        nextCollapsed = false
+        nextForceExpanded = false
+      } else if (!scrollTracker.isProgrammaticScrollHeld) {
+        if (next.scrollDirection === "down") {
+          nextCollapsed = true
+          nextForceExpanded = false
+        } else if (next.scrollDirection === "up" && !nextForceExpanded) {
+          nextCollapsed = true
+        }
+      }
+      if (
+        next.isFollowingTail === $.model.followingTail &&
+        nextCollapsed === ($.model.composerCollapsed === true) &&
+        nextForceExpanded === ($.model.composerForceExpanded === true)
+      ) {
+        return $.set($.model)
+      }
       return $.set({
         ...$.model,
-        followingTail: next.isFollowingTail
+        followingTail: next.isFollowingTail,
+        composerCollapsed: nextCollapsed,
+        composerForceExpanded: nextForceExpanded
       })
     },
     JumpToLatestRequested: ($) => {
       scrollTracker.followTailNow()
       return $.set({
         ...$.model,
-        followingTail: true
+        followingTail: true,
+        composerCollapsed: false,
+        composerForceExpanded: false
       }).run(ScrollThreadBottomCommand.make())
     },
+    ExpandComposerRequested: ($) =>
+      $.set({
+        ...$.model,
+        composerCollapsed: false,
+        composerForceExpanded: true
+      }),
+    CollapseComposerRequested: ($) =>
+      $.set({
+        ...$.model,
+        composerCollapsed: true,
+        composerForceExpanded: false
+      }),
     CloseNewThreadDrawerRequested: ($) =>
       $.set({
         ...$.model,
@@ -8448,139 +8500,153 @@ export const PsionicMobileApp = Html.component({
         )
       })
 
-    const renderThread = () =>
-      h.section
+    const renderThread = () => {
+      const isCatalogObservedActive =
+        model.activeSelectionKind === "catalog" &&
+        model.activeCatalogControlMode === "observed_active"
+      const composerCollapsed =
+        model.composerCollapsed === true &&
+        model.composerForceExpanded !== true &&
+        (model.composerDraft ?? "").trim().length === 0 &&
+        draftAttachments.length === 0 &&
+        !Boolean((model.voiceState as MobileVoiceDuplexState | undefined)?.active)
+      return h.section
         .class("pm-thread-layout")
         .attrs({ "data-testid": "thread-pane" })
         .children(
-          h.div.class("pm-thread-bar").children(
-            h.div.class("pm-thread-meta").children(
-              RingGlyph(h, {
-                state:
-                  model.activeStatus === "running"
-                    ? "working"
-                    : model.activeStatus === "waiting_approval"
-                      ? "semantic"
-                      : model.activeSelectionKind === "none"
-                        ? "idle"
-                        : "semantic",
-                tone:
-                  model.activeStatus === "waiting_approval"
-                    ? "warn"
-                    : model.activeStatus === "error"
-                      ? "alert"
-                      : "ok",
-                size: 10,
-                decorative: true
-              }),
-              InlinePair(h, {
-                primary: model.activeTitle,
-                muted: model.activeSubtitle
-              })
-            ),
-            h.div.class("pm-thread-bar-actions").children(
-              model.activeSelectionKind === "live" || effectiveDiffs.length > 0
-                ? renderActionButton({
-                    size: "sm",
-                    className: "pm-diff-chip",
-                    onClick: MobileMsg.OpenDiffDrawerRequested({
-                      focusFile: undefined,
-                      scope: "all"
-                    }),
-                    ariaLabel: "Inspect changes",
-                    testId: "thread-diff-chip",
-                    label:
-                      effectiveDiffs.length > 0
-                        ? `+${totalDiffAdds} -${totalDiffDels}`
-                        : "Changes"
-                  })
-                : null,
-              model.activeSelectionKind === "live"
-                ? renderActionButton({
-                    size: "sm",
-                    onClick: MobileMsg.OpenTerminalVtSheet(),
-                    ariaLabel: "Open terminal",
-                    testId: "thread-terminal-btn",
-                    label: "Terminal"
-                  })
-                : null,
-              model.activeSelectionKind === "live"
-                ? renderActionButton({
-                    size: "sm",
-                    onClick: MobileMsg.OpenThreadControlsRequested({ panel: undefined }),
-                    ariaLabel: "Thread options",
-                    testId: "thread-controls-btn",
-                    label: "Options"
-                  })
-                : null,
+          h.div
+            .class("pm-thread-bar")
+            .attrs(
               model.activeSelectionKind === "catalog"
-                ? renderActionButton({
-                    primary: false,
-                    size: "sm",
-                    loading: model.continuingCatalog,
-                    onClick: MobileMsg.ContinueCatalogRequested({
-                      prompt: undefined,
-                      mode: undefined
-                    }),
-                    testId: "continue-catalog-btn",
-                    label: "Continue here"
-                  })
-                : model.activeStatus === "running"
-                  ? renderActionButton({
-                      size: "sm",
-                      onClick: MobileMsg.AbortTurnRequested(),
-                      testId: "stop-turn-btn",
-                      label: "Stop"
-                    })
-                  : renderActionButton({
-                      size: "sm",
-                      onClick: MobileMsg.NewSessionRequested(),
-                      testId: "thread-new-btn",
-                      label: "New thread"
-                    })
+                ? {
+                    "data-testid": "external-session-banner",
+                    "data-control-mode": model.activeCatalogControlMode ?? "handoff_ready"
+                  }
+                : {}
             )
-          ),
-          model.activeSelectionKind === "catalog"
-            ? renderExternalSessionBanner(h, {
-                controlMode:
-                  (model.activeCatalogControlMode as CatalogContinuationMode extends never
-                    ? never
-                    : ExternalControlMode | undefined) ?? "handoff_ready",
-                harnessLabel: model.activeCatalogHarnessLabel ?? "Psionic",
-                loading: model.continuingCatalog,
-                suppressPrimary: anyModalOpen,
-                onResumeNative: MobileMsg.ContinueCatalogRequested({
-                  prompt: undefined,
-                  mode: "native_resume"
+            .children(
+              h.div.class("pm-thread-meta").children(
+                RingGlyph(h, {
+                  state:
+                    model.activeStatus === "running" || isCatalogObservedActive
+                      ? "working"
+                      : model.activeStatus === "waiting_approval"
+                        ? "semantic"
+                        : model.activeSelectionKind === "none"
+                          ? "idle"
+                          : "semantic",
+                  tone:
+                    model.activeStatus === "waiting_approval"
+                      ? "warn"
+                      : model.activeStatus === "error"
+                        ? "alert"
+                        : "ok",
+                  size: 10,
+                  decorative: true
                 }),
-                onForkPsionic: MobileMsg.ContinueCatalogRequested({
-                  prompt: undefined,
-                  mode: "psionic_fork"
-                })
-              })
-            : model.activeSelectionKind === "cloud_mirror" &&
-                model.activeOriginHostId &&
-                model.activeOriginSessionId
-              ? renderContinueInCloudBanner(h, {
-                  hostName: model.activeSubtitle.replace(/ · Sleeping$/, ""),
-                  continuing: model.continuingInCloud,
-                  suppressPrimary: anyModalOpen,
-                  continuedConversationId: model.activeContinuedConversationId,
-                  onContinueInCloud: MobileMsg.ContinueInCloudRequested({
-                    originHostId: model.activeOriginHostId,
-                    originSessionId: model.activeOriginSessionId
-                  }),
-                  onOpenCloudThread: model.activeContinuedConversationId
-                    ? MobileMsg.OpenCloudSandbox({
-                        conversationId: model.activeContinuedConversationId,
-                        title: model.activeTitle,
-                        cwd: model.activeCloudCwd ?? "cloud-sandbox",
-                        model: model.activeModel || DEFAULT_CLOUD_MODEL,
-                        seedItems: model.transcriptItems
+                h.span.class("pm-thread-title-compact").children(model.activeTitle),
+                model.activeSelectionKind === "cloud_sandbox"
+                  ? h.span.class("pm-thread-subtitle-compact").children("Cloud sandbox")
+                  : null
+              ),
+              h.div.class("pm-thread-bar-actions").children(
+                model.activeSelectionKind === "live" || effectiveDiffs.length > 0
+                  ? renderActionButton({
+                      size: "xs",
+                      className: "pm-diff-chip",
+                      onClick: MobileMsg.OpenDiffDrawerRequested({
+                        focusFile: undefined,
+                        scope: "all"
+                      }),
+                      ariaLabel: "Inspect changes",
+                      testId: "thread-diff-chip",
+                      label:
+                        effectiveDiffs.length > 0
+                          ? `+${totalDiffAdds} -${totalDiffDels}`
+                          : "Changes"
+                    })
+                  : null,
+                model.activeSelectionKind === "live"
+                  ? renderActionButton({
+                      size: "xs",
+                      onClick: MobileMsg.OpenTerminalVtSheet(),
+                      ariaLabel: "Open terminal",
+                      testId: "thread-terminal-btn",
+                      label: "Term"
+                    })
+                  : null,
+                model.activeSelectionKind === "live"
+                  ? renderActionButton({
+                      size: "xs",
+                      onClick: MobileMsg.OpenThreadControlsRequested({ panel: undefined }),
+                      ariaLabel: "Thread options",
+                      testId: "thread-controls-btn",
+                      label: "Options"
+                    })
+                  : null,
+                model.activeSelectionKind === "catalog"
+                  ? renderActionButton({
+                      size: "xs",
+                      disabled: isCatalogObservedActive || model.continuingCatalog,
+                      onClick: MobileMsg.ContinueCatalogRequested({
+                        prompt: undefined,
+                        mode: "native_resume"
+                      }),
+                      testId: "external-resume-btn",
+                      label: "Resume"
+                    })
+                  : null,
+                model.activeSelectionKind === "catalog"
+                  ? renderActionButton({
+                      primary: !anyModalOpen,
+                      size: "xs",
+                      loading: model.continuingCatalog,
+                      onClick: MobileMsg.ContinueCatalogRequested({
+                        prompt: undefined,
+                        mode: "psionic_fork"
+                      }),
+                      testId: "external-fork-btn",
+                      label: "Fork"
+                    })
+                  : model.activeSelectionKind === "cloud_mirror" &&
+                      model.activeOriginHostId &&
+                      model.activeOriginSessionId
+                    ? renderActionButton({
+                        primary: !anyModalOpen,
+                        size: "xs",
+                        loading: model.continuingInCloud,
+                        onClick: model.activeContinuedConversationId
+                          ? MobileMsg.OpenCloudSandbox({
+                              conversationId: model.activeContinuedConversationId,
+                              title: model.activeTitle,
+                              cwd: model.activeCloudCwd ?? "cloud-sandbox",
+                              model: model.activeModel || DEFAULT_CLOUD_MODEL,
+                              seedItems: model.transcriptItems
+                            })
+                          : MobileMsg.ContinueInCloudRequested({
+                              originHostId: model.activeOriginHostId,
+                              originSessionId: model.activeOriginSessionId
+                            }),
+                        testId: "pm-continue-in-cloud-button",
+                        label: model.activeContinuedConversationId
+                          ? "Open Cloud"
+                          : "Continue in Cloud"
                       })
-                    : undefined
-                })
-              : null,
+                    : model.activeStatus === "running"
+                      ? renderActionButton({
+                          size: "xs",
+                          onClick: MobileMsg.AbortTurnRequested(),
+                          testId: "stop-turn-btn",
+                          label: "Stop"
+                        })
+                      : renderActionButton({
+                          size: "xs",
+                          onClick: MobileMsg.NewSessionRequested(),
+                          testId: "thread-new-btn",
+                          label: "New"
+                        })
+              )
+            ),
           h.div
             .id("pm-thread-scroll")
             .class("pm-thread-scroll")
@@ -8842,9 +8908,52 @@ export const PsionicMobileApp = Html.component({
                   )
                 : null
             ),
+          !model.followingTail || composerCollapsed
+            ? h.div
+                .key("thread-floating-controls")
+                .class(
+                  composerCollapsed
+                    ? "pm-thread-floating-controls pm-thread-floating-controls-bottom"
+                    : "pm-thread-floating-controls pm-thread-floating-controls-above-composer"
+                )
+                .children(
+                  !model.followingTail
+                    ? h.button
+                        .key("jump-latest-btn")
+                        .class("pm-mini-pill")
+                        .attrs({
+                          type: "button",
+                          "data-testid": "jump-latest-btn",
+                          "aria-label": "Jump to latest"
+                        })
+                        .on("click", MobileMsg.JumpToLatestRequested())
+                        .children("↓ Latest")
+                    : null,
+                  composerCollapsed
+                    ? h.button
+                        .key("expand-composer-btn")
+                        .class("pm-mini-pill pm-mini-pill-accent")
+                        .attrs({
+                          type: "button",
+                          "data-testid": "expand-composer-btn",
+                          "aria-label": "Expand message input"
+                        })
+                        .on("click", MobileMsg.ExpandComposerRequested())
+                        .children("+")
+                    : null
+                )
+            : null,
           h.div
             .key("composer-dock")
-            .class("pm-composer-dock")
+            .class(
+              composerCollapsed
+                ? "pm-composer-dock pm-composer-dock-collapsed"
+                : "pm-composer-dock"
+            )
+            .attrs({
+              "data-testid": "composer-dock",
+              "data-collapsed": composerCollapsed ? "true" : "false"
+            })
             .children(
               renderSubagentStatusBar(h, {
                 tasks: (model.subagents as ReadonlyArray<SubagentTaskSummary> | undefined) ?? [],
@@ -8885,21 +8994,6 @@ export const PsionicMobileApp = Html.component({
                 onEdit: (commentId) => MobileMsg.EditDiffReviewCommentRequested({ commentId }),
                 onSendReview: () => MobileMsg.SendDiffReviewRequested()
               }),
-              h.div
-                .key("composer-jump-slot")
-                .children(
-                  !model.followingTail
-                    ? h.div.class("pm-actions-row").children(
-                        renderActionButton({
-                          key: "jump-latest-btn",
-                          size: "sm",
-                          onClick: MobileMsg.JumpToLatestRequested(),
-                          testId: "jump-latest-btn",
-                          label: "Latest"
-                        })
-                      )
-                    : null
-                ),
               renderMobileComposerBar(h, {
                 draft: model.composerDraft ?? "",
                 placeholder: "Ask anything",
@@ -8983,6 +9077,7 @@ export const PsionicMobileApp = Html.component({
               })
             )
         )
+    }
 
     const inspectedHost =
       hosts.find((host) => host.hostId === model.inspectedHostId) ?? hosts[0]

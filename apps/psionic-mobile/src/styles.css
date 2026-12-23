@@ -85,16 +85,16 @@ body {
 }
 
 .pm-top-chrome-compact {
-  gap: 8px;
-  padding-top: calc(env(safe-area-inset-top, 12px) + 10px);
-  padding-right: 16px;
-  padding-bottom: 10px;
-  padding-left: 16px;
+  gap: 6px;
+  padding-top: calc(env(safe-area-inset-top, 10px) + 6px);
+  padding-right: 14px;
+  padding-bottom: 6px;
+  padding-left: 14px;
 }
 
 .pm-header-compact {
-  gap: 12px;
-  min-height: 32px;
+  gap: 10px;
+  min-height: 28px;
 }
 
 .pm-brand {
@@ -182,8 +182,8 @@ body {
   flex-shrink: 0;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 10px 16px;
+  gap: 8px;
+  padding: 6px 14px;
   border-bottom: 1px solid var(--oa-hairline-subtle);
 }
 
@@ -192,8 +192,19 @@ body {
   min-width: 0;
   flex: 1 1 auto;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   overflow: hidden;
+}
+
+.pm-thread-title-compact {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+  color: var(--oa-ink-primary);
 }
 
 .pm-thread-bar-actions {
@@ -518,13 +529,66 @@ body {
   display: flex;
   flex-shrink: 0;
   flex-direction: column;
-  gap: 8px;
-  padding-top: 8px;
-  padding-right: 16px;
-  padding-bottom: calc(env(safe-area-inset-bottom, 12px) + 10px);
-  padding-left: 16px;
+  gap: 6px;
+  padding-top: 6px;
+  padding-right: 12px;
+  padding-bottom: calc(env(safe-area-inset-bottom, 8px) + 6px);
+  padding-left: 12px;
   border-top: 1px solid var(--oa-hairline-subtle);
   background: var(--oa-void);
+}
+
+.pm-composer-dock-collapsed {
+  display: none;
+}
+
+.pm-thread-floating-controls {
+  position: absolute;
+  right: 12px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.pm-thread-floating-controls-bottom {
+  bottom: calc(env(safe-area-inset-bottom, 8px) + 10px);
+}
+
+.pm-thread-floating-controls-above-composer {
+  bottom: calc(env(safe-area-inset-bottom, 8px) + 114px);
+}
+
+.pm-mini-pill {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--oa-hairline);
+  border-radius: 999px;
+  background: rgba(8, 9, 12, 0.88);
+  color: var(--oa-ink-secondary);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  line-height: 1;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  cursor: pointer;
+}
+
+.pm-mini-pill-accent {
+  width: 28px;
+  padding: 0;
+  border-color: var(--oa-arcade-separator);
+  color: var(--oa-ink-primary);
+  font-size: 16px;
+  font-weight: 400;
 }
 
 .pm-composer-shell {
