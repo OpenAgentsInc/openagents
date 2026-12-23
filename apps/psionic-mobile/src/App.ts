@@ -472,6 +472,8 @@ export const MobileMsg = UiSchema.TaggedEnum({
   SelectHostFilter: { hostId: Schema.String },
   InspectHost: { hostId: Schema.String },
   RefreshInboxRequested: {},
+  SilentRefreshInboxRequested: { skipRace: Schema.optional(Schema.Boolean) },
+  SilentRefreshInboxSkipped: {},
   InboxRefreshed: {
     hosts: Schema.Array(Schema.Unknown),
     liveSessions: Schema.Array(Schema.Unknown),
@@ -1479,7 +1481,7 @@ function foldLogEntriesIntoTranscript(
   }
 }
 
-async function fetchAllHostsInboxData(): Promise<{
+async function fetchAllHostsInboxData(opts?: { readonly skipRace?: boolean | undefined }): Promise<{
   readonly hosts: ReadonlyArray<PairedHostSummary>
   readonly liveSessions: ReadonlyArray<LiveSessionRowView>
   readonly catalogSessions: ReadonlyArray<CatalogSessionRowView>
@@ -1492,7 +1494,8 @@ async function fetchAllHostsInboxData(): Promise<{
     cloudAccountSource.hydrateFromVault().catch(() => cloudAccountSource.getAccountSummary())
   ])
   let hosts = listRes.hosts ?? []
-  if (hosts.length > 0) {
+  const hasConnectedHost = hosts.some((h) => h.reachability === "connected")
+  if (hosts.length > 0 && (!opts?.skipRace || !hasConnectedHost)) {
     const raced = await invokeMobileBridgeRpc("hosts.race").catch(() => undefined)
     if (raced?.hosts && raced.hosts.length > 0) hosts = raced.hosts
   }
@@ -2117,6 +2120,40 @@ const RefreshInboxCommand = Command.make("psionic-mobile/RefreshInbox", { mode: 
         })
     })
   )
+)
+
+const SilentRefreshInboxCommand = Command.make(
+  "psionic-mobile/SilentRefreshInbox",
+  {
+    args: Schema.Struct({ skipRace: Schema.Boolean }),
+    mode: "switch"
+  },
+  ({ skipRace }) =>
+    Effect.tryPromise(() => fetchAllHostsInboxData({ skipRace })).pipe(
+      Effect.match({
+        onSuccess: (r) => {
+          const anyOnline = r.hosts.some((h) => h.reachability !== "offline")
+          const hasData =
+            r.liveSessions.length > 0 ||
+            r.catalogSessions.length > 0 ||
+            r.mirroredSessions.length > 0 ||
+            r.cloudSandboxSessions.length > 0
+          if (!anyOnline && !hasData && r.hosts.length > 0) {
+            return MobileMsg.SilentRefreshInboxSkipped()
+          }
+          return MobileMsg.InboxRefreshed({
+            hosts: [...r.hosts],
+            liveSessions: [...r.liveSessions],
+            catalogSessions: [...r.catalogSessions],
+            cloudAccount: r.cloudAccount,
+            mirroredSessions: [...r.mirroredSessions],
+            cloudSandboxSessions: [...r.cloudSandboxSessions],
+            errorNotice: undefined
+          })
+        },
+        onFailure: () => MobileMsg.SilentRefreshInboxSkipped()
+      })
+    )
 )
 
 const PreviewPairCommand = Command.make(
@@ -4565,6 +4602,7 @@ const bridgeRuntimeStream = (focusedStreamId: string | undefined): Stream.Stream
             if (!hidden) {
               Queue.offerUnsafe(queue, MobileMsg.DrainPendingSharesRequested())
               Queue.offerUnsafe(queue, MobileMsg.OtaCheckRequested({ silent: true }))
+              Queue.offerUnsafe(queue, MobileMsg.SilentRefreshInboxRequested({ skipRace: false }))
             }
           }
         }
@@ -4637,9 +4675,25 @@ const bridgeRuntimeStream = (focusedStreamId: string | undefined): Stream.Stream
               }, OTA_DEV_POLL_INTERVAL_MS)
             : undefined
 
+        const liveInboxTimer =
+          typeof setInterval === "function" &&
+          typeof window !== "undefined" &&
+          (window as unknown as { readonly __PSIONIC_MOBILE_INIT__?: unknown })
+            .__PSIONIC_MOBILE_INIT__ !== undefined
+            ? setInterval(() => {
+                if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+                  return
+                }
+                Queue.offerUnsafe(queue, MobileMsg.SilentRefreshInboxRequested({ skipRace: true }))
+              }, 8_000)
+            : undefined
+
         return () => {
           if (devOtaTimer !== undefined && typeof clearInterval === "function") {
             clearInterval(devOtaTimer)
+          }
+          if (liveInboxTimer !== undefined && typeof clearInterval === "function") {
+            clearInterval(liveInboxTimer)
           }
           unsubSse()
           unsubVoice()
@@ -5030,6 +5084,9 @@ export const PsionicMobileApp = Html.component({
       if (tab === "thread" && scrollTracker.isFollowingTail) {
         return next.run(ScrollThreadBottomCommand.make())
       }
+      if (tab === "inbox") {
+        return next.run(SilentRefreshInboxCommand.make({ skipRace: true }))
+      }
       if (tab === "hosts") {
         const hosts = $.model.hosts as ReadonlyArray<PairedHostSummary>
         const targetHostId =
@@ -5057,6 +5114,15 @@ export const PsionicMobileApp = Html.component({
         loadingInbox: true,
         errorNotice: undefined
       }).run(RefreshInboxCommand.make()),
+    SilentRefreshInboxRequested: ($, { skipRace }) => {
+      const hasAnySource =
+        ($.model.hosts as ReadonlyArray<PairedHostSummary>).length > 0 ||
+        isCloudAccountLoggedIn($.model.cloudAccount)
+      if (!hasAnySource) return $.set($.model)
+      if (skipRace && $.model.activeTab !== "inbox") return $.set($.model)
+      return $.set($.model).run(SilentRefreshInboxCommand.make({ skipRace: Boolean(skipRace) }))
+    },
+    SilentRefreshInboxSkipped: ($) => $.set($.model),
     InboxRefreshed: (
       $,
       {
