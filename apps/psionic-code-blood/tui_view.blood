@@ -1,7 +1,6 @@
-/// Darklit v2 (`#000000` ground) retained-frame `pkg/tui` session & interactive TUI renderer
-/// over Fenwick `tui.VList`.
-/// Enforces zero ALL-CAPS chrome headers/badges, zero `■` bullets, USD `$` display,
-/// zero-allocation `v.text_untrusted` terminal escape neutralization, and warm-frame zero heap allocs.
+/// Darklit v2 (`PSIONIC_DARK_THEME`, `#000000` ground) retained-frame `pkg/tui` renderer
+/// matching main `apps/psionic-code` (`WelcomeCard` `Ψ` emblem, strict 2-column gutter,
+/// top/bottom single-rule `❯ Ask anything…` composer, live Psionic spinner row, and HUD footer).
 namespace psionic_code_blood
 
 @derive(Copy)
@@ -20,15 +19,52 @@ pub struct RenderedFrame {
     pub output: str,
 }
 
-pub fn estimate_transcript_entry_rows(e: view TranscriptEntry, inner_cols: u16) -> i64 {
-    let cols_u64: u64 = if inner_cols > 8u16 { (inner_cols - 4u16).to_u64() } else { 8u64 }
-    let body_lines: u64 = if e.body.is_empty() {
-        1u64
-    } else {
-        (e.body.len() + cols_u64 - 1u64) / cols_u64
+pub fn estimate_wrapped_lines(text: str, wrap_cols: u64) -> i64 {
+    if text.is_empty() {
+        return 1i64
     }
-    let clamped: u64 = if body_lines > 6u64 { 6u64 } else if body_lines == 0u64 { 1u64 } else { body_lines }
-    (clamped + 2u64).to_i64()
+    let cols: u64 = if wrap_cols < 8u64 { 8u64 } else { wrap_cols }
+    let total_lines: u64 = 0u64
+    let n: u64 = text.len()
+    let line_start: u64 = 0u64
+    let i: u64 = 0u64
+    while i <= n {
+        if i == n || text.byte(i) == '\n' {
+            let seg_len: u64 = i - line_start
+            let wrapped: u64 = if seg_len == 0u64 {
+                1u64
+            } else {
+                (seg_len + cols - 1u64) / cols
+            }
+            total_lines += wrapped
+            line_start = i + 1u64
+        }
+        i += 1u64
+    }
+    if total_lines == 0u64 { 1i64 } else { total_lines.to_i64() }
+}
+
+pub fn estimate_transcript_entry_rows(e: view TranscriptEntry, inner_cols: u16) -> i64 {
+    let prose_cols: u64 = if inner_cols > 6u16 { (inner_cols - 4u16).to_u64() } else { 8u64 }
+    let user_cols: u64 = if inner_cols > 8u16 { (inner_cols - 6u16).to_u64() } else { 8u64 }
+    let tool_cols: u64 = if inner_cols > 9u16 { (inner_cols - 7u16).to_u64() } else { 8u64 }
+    match e.kind {
+        .UserPrompt => estimate_wrapped_lines(e.body, user_cols)
+        .AssistantThinking => estimate_wrapped_lines(e.body, prose_cols)
+        .ToolCall => if e.body.is_empty() { 1i64 } else { 1i64 + estimate_wrapped_lines(e.body, tool_cols) }
+        .AssistantTurn => {
+            let b: i64 = estimate_wrapped_lines(e.body, prose_cols)
+            if e.meta.starts_with("Worked ") { b + 1i64 } else { b }
+        }
+        .Compaction => {
+            if e.title == "Context compacted" {
+                if e.body.is_empty() { 1i64 } else { 1i64 + estimate_wrapped_lines(e.body, prose_cols) }
+            } else {
+                estimate_wrapped_lines(e.body, prose_cols)
+            }
+        }
+        .TurnError => estimate_wrapped_lines(e.body, prose_cols)
+    }
 }
 
 pub fn build_session_vlist(session: LoadedSession, cols: u16, viewport_h: i64) -> tui.VList {
@@ -42,15 +78,224 @@ pub fn build_session_vlist(session: LoadedSession, cols: u16, viewport_h: i64) -
     vlist
 }
 
-priv fn format_usd_cost(provider: str, input_tokens: u64, output_tokens: u64) -> str {
-    if provider == "local" {
-        return "$0.00 local"
+priv fn is_local_provider_or_model(provider: str, model: str) -> bool {
+    provider == "local"
+        || provider.starts_with("psionic-")
+        || model.starts_with("local/")
+}
+
+priv struct WelcomeCardSpec {
+    priv model: str,
+    priv provider: str,
+    priv display_cwd: str,
+    priv git_branch: str,
+}
+
+priv fn draw_welcome_card<Msg>(
+    mut v: tui.View<Msg>,
+    cols: u16,
+    spec: WelcomeCardSpec,
+) {
+    let ground: tui.Color = tui.Color.rgb(0, 0, 0)
+    let border_subtle: tui.Color = tui.Color.rgb(52, 52, 62)
+    let text_primary: tui.Color = tui.Color.rgb(244, 244, 246)
+    let text_muted: tui.Color = tui.Color.rgb(122, 122, 136)
+    let text_accent: tui.Color = tui.Color.rgb(96, 165, 250)
+
+    let model_disp: str = format_model_display_name(spec.model)
+    let backend_disp: str = format_endpoint_backend(spec.provider, spec.model)
+    let cost_suffix: str = if is_local_provider_or_model(spec.provider, spec.model) { " · $0.00 local" } else { "" }
+    let model_meta_tail: str = " · ${backend_disp}${cost_suffix}"
+    let ws_line: str = if spec.git_branch.is_empty() {
+        spec.display_cwd
+    } else {
+        "${spec.display_cwd} · ⎇ ${spec.git_branch}"
     }
-    let est_cents: u64 = (input_tokens + output_tokens * 4u64) / 25_000u64
-    let dollars: u64 = est_cents / 100u64
-    let rem_c: u64 = est_cents % 100u64
-    let pad: str = if rem_c < 10u64 { "0" } else { "" }
-    "$$${dollars}.${pad}${rem_c}"
+
+    if cols >= 80u16 {
+        v.row_keyed(
+            "welcome_card",
+            width: .Fill,
+            background: ground,
+            border: .Single,
+            border_color: border_subtle,
+            padding: .x(2),
+            gap: 2,
+        ) { v =>
+            v.col(width: .fixed(7), gap: 0) { v =>
+                v.text("▐▌ █ ▐▌", width: .fixed(7), foreground: text_accent)
+                v.text("▝▜███▛▘", width: .fixed(7), foreground: text_accent)
+                v.text("   █   ", width: .fixed(7), foreground: text_accent)
+            }
+            v.col(width: .Fill, gap: 0) { v =>
+                v.rich(width: .Fill) { v =>
+                    v.span("Psionic Code", foreground: text_primary, bold: true)
+                    v.span(" v${PSIONIC_DISPLAY_VERSION}", foreground: text_muted)
+                }
+                v.rich(width: .Fill) { v =>
+                    v.span(model_disp, foreground: text_accent, bold: true)
+                    v.span(model_meta_tail, foreground: text_muted)
+                }
+                v.text_untrusted(ws_line, width: .Fill, foreground: text_muted)
+            }
+        }
+    } else {
+        v.col_keyed(
+            "welcome_card",
+            width: .Fill,
+            background: ground,
+            border: .Single,
+            border_color: border_subtle,
+            padding: .x(1),
+            gap: 0,
+        ) { v =>
+            v.rich(width: .Fill) { v =>
+                v.span("Psionic Code", foreground: text_primary, bold: true)
+                v.span(" v${PSIONIC_DISPLAY_VERSION}", foreground: text_muted)
+            }
+            v.rich(width: .Fill) { v =>
+                v.span(model_disp, foreground: text_accent, bold: true)
+                v.span(model_meta_tail, foreground: text_muted)
+            }
+            v.text_untrusted(ws_line, width: .Fill, foreground: text_muted)
+        }
+    }
+}
+
+priv fn draw_markdown_prose_lines<Msg>(mut v: tui.View<Msg>, body: str) {
+    let text_primary: tui.Color = tui.Color.rgb(244, 244, 246)
+    let text_heading: tui.Color = tui.Color.rgb(255, 255, 255)
+    let text_muted: tui.Color = tui.Color.rgb(122, 122, 136)
+    let code_fg: tui.Color = tui.Color.rgb(134, 239, 172)
+    let code_bg: tui.Color = tui.Color.rgb(24, 24, 32)
+
+    if !body.contains("\n") && !body.starts_with("#") && !body.starts_with("```") {
+        v.text_untrusted(body, width: .Fill, foreground: text_primary, wrap: true)
+        return
+    }
+
+    let lines: Vec<str> = body.lines()
+    if lines.is_empty() {
+        v.text_untrusted(body, width: .Fill, foreground: text_primary, wrap: true)
+        return
+    }
+
+    let in_fence: bool = false
+    for li in 0..lines.len() {
+        let ln: str = lines[li].clone()
+        let trimmed: str = ln.trim_start()
+        if trimmed.starts_with("```") {
+            in_fence = !in_fence
+            if trimmed.len() > 3u64 {
+                let lang: view str = trimmed[3..trimmed.len()]
+                v.text_untrusted("  ${lang.to_owned()}", width: .Fill, foreground: text_muted)
+            }
+            continue
+        }
+        if in_fence {
+            v.text_untrusted("  ${ln}", width: .Fill, foreground: code_fg, background: code_bg, wrap: true)
+        } else if trimmed.starts_with("# ") || trimmed.starts_with("## ") || trimmed.starts_with("### ") {
+            v.text_untrusted(trimmed, width: .Fill, foreground: text_heading, bold: true, wrap: true)
+        } else if ln.is_empty() {
+            v.spacer(.Fill, .fixed(1))
+        } else {
+            v.text_untrusted(ln, width: .Fill, foreground: text_primary, wrap: true)
+        }
+    }
+}
+
+priv fn draw_transcript_entry<Msg>(
+    mut v: tui.View<Msg>,
+    e: view TranscriptEntry,
+    show_thinking: bool,
+) {
+    let user_bg: tui.Color = tui.Color.rgb(31, 31, 36)
+    let text_user: tui.Color = tui.Color.rgb(255, 255, 255)
+    let text_secondary: tui.Color = tui.Color.rgb(164, 164, 178)
+    let text_muted: tui.Color = tui.Color.rgb(122, 122, 136)
+    let text_subtle: tui.Color = tui.Color.rgb(88, 88, 102)
+    let text_accent: tui.Color = tui.Color.rgb(96, 165, 250)
+    let feedback_ok: tui.Color = tui.Color.rgb(52, 211, 153)
+    let feedback_err: tui.Color = tui.Color.rgb(248, 113, 113)
+
+    match e.kind {
+        .UserPrompt => {
+            v.row(width: .Fill, background: user_bg, padding: .x(1), gap: 0) { v =>
+                v.text("❯ ", width: .fixed(2), foreground: text_user, bold: true)
+                v.text_untrusted(e.body, width: .Fill, foreground: text_user, wrap: true)
+            }
+        }
+        .AssistantThinking => {
+            if show_thinking {
+                v.row(width: .Fill, gap: 0) { v =>
+                    v.text("· ", width: .fixed(2), foreground: text_muted)
+                    v.text_untrusted(e.body, width: .Fill, foreground: text_muted, italic: true, wrap: true)
+                }
+            }
+        }
+        .ToolCall => {
+            let dot_fg: tui.Color = if e.ok { feedback_ok } else { feedback_err }
+            v.col(width: .Fill, gap: 0) { v =>
+                v.row(width: .Fill, gap: 0) { v =>
+                    v.text("● ", width: .fixed(2), foreground: dot_fg, bold: true)
+                    v.text_untrusted(e.title, foreground: text_secondary, bold: true)
+                    if !e.meta.is_empty() && e.meta != "ok" {
+                        v.text_with_suffix("  ", e.meta, foreground: text_muted)
+                    }
+                }
+                if !e.body.is_empty() {
+                    v.row(width: .Fill, gap: 0) { v =>
+                        v.text("  └  ", width: .fixed(5), foreground: text_subtle)
+                        v.text_untrusted(e.body, width: .Fill, foreground: text_muted, wrap: true)
+                    }
+                }
+            }
+        }
+        .AssistantTurn => {
+            v.col(width: .Fill, gap: 0) { v =>
+                v.row(width: .Fill, gap: 0) { v =>
+                    v.text("● ", width: .fixed(2), foreground: text_accent, bold: true)
+                    v.col(width: .Fill, gap: 0) { v =>
+                        draw_markdown_prose_lines(mut v, e.body)
+                    }
+                }
+                if !e.meta.is_empty() && e.meta.starts_with("Worked ") {
+                    v.text_with_suffix("● ", e.meta, foreground: text_muted)
+                }
+            }
+        }
+        .Compaction => {
+            if e.title == "Context compacted" {
+                v.col(width: .Fill, gap: 0) { v =>
+                    v.text("─── Context compacted ───", foreground: text_muted)
+                    if !e.body.is_empty() {
+                        v.text_untrusted(e.body, width: .Fill, foreground: text_muted, wrap: true)
+                    }
+                }
+            } else {
+                v.row(width: .Fill, gap: 0) { v =>
+                    v.text("● ", width: .fixed(2), foreground: text_accent)
+                    v.text_untrusted(e.body, width: .Fill, foreground: text_secondary, wrap: true)
+                }
+            }
+        }
+        .TurnError => {
+            v.row(width: .Fill, gap: 0) { v =>
+                v.text("● ", width: .fixed(2), foreground: feedback_err, bold: true)
+                v.text_untrusted(e.body, width: .Fill, foreground: feedback_err, wrap: true)
+            }
+        }
+    }
+}
+
+priv fn spinner_glyph_for_frame(now_ns: u64) -> str {
+    let step: u64 = (now_ns / 120_000_000u64) % 6u64
+    if step == 0u64 { "· " }
+    else if step == 1u64 { "◇ " }
+    else if step == 2u64 { "◈ " }
+    else if step == 3u64 { "● " }
+    else if step == 4u64 { "◈ " }
+    else { "◇ " }
 }
 
 pub fn draw_session_screen<Msg>(
@@ -60,168 +305,249 @@ pub fn draw_session_screen<Msg>(
     following_tail: bool,
 ) {
     let ground: tui.Color = tui.Color.rgb(0, 0, 0)
-    let surface: tui.Color = tui.Color.rgb(12, 13, 16)
-    let border: tui.Color = tui.Color.rgb(34, 37, 44)
-    let ink_primary: tui.Color = tui.Color.rgb(242, 244, 248)
-    let ink_muted: tui.Color = tui.Color.rgb(138, 143, 152)
-    let ink_accent: tui.Color = tui.Color.rgb(94, 158, 255)
-    let ink_green: tui.Color = tui.Color.rgb(52, 211, 153)
-    let ink_amber: tui.Color = tui.Color.rgb(245, 166, 35)
-    let ink_red: tui.Color = tui.Color.rgb(248, 113, 113)
+    let border_prompt: tui.Color = tui.Color.rgb(122, 122, 136)
+    let text_primary: tui.Color = tui.Color.rgb(244, 244, 246)
+    let text_secondary: tui.Color = tui.Color.rgb(164, 164, 178)
+    let text_muted: tui.Color = tui.Color.rgb(122, 122, 136)
+    let text_subtle: tui.Color = tui.Color.rgb(88, 88, 102)
+    let faint_yellow: tui.Color = tui.Color.rgb(183, 155, 88)
 
-    let cost_label: str = format_usd_cost(session.summary.provider, session.summary.input_tokens, session.summary.output_tokens)
-    let header_right: str = "${session.summary.model} · ${session.summary.turns} turns · ${cost_label}"
-    let scroll_state: str = if following_tail { "Live tail" } else { "Paused" }
-    let footer_right: str = "+${session.summary.added_lines} -${session.summary.removed_lines} · ${scroll_state}"
+    let cols: u16 = v.width()
+    let disp_cwd: str = if session.summary.cwd.is_empty() { "." } else { session.summary.cwd.clone() }
+    let model_disp: str = format_model_display_name(session.summary.model)
+    let right_hint: str = if following_tail { "ctrl+c ×2 exit" } else { "↓ paused · ctrl+c ×2 exit" }
 
     v.col_keyed("root", width: .Fill, height: .Fill, background: ground) { v =>
-        v.row_keyed("header", width: .Fill, height: .fixed(1), background: surface, padding: .x(1), gap: 1) { v =>
-            v.text("○ Psionic Code", foreground: ink_accent, bold: true)
-            v.text_untrusted(session.summary.session_id, foreground: ink_muted)
-            v.spacer(.Fill, .fixed(1))
-            v.text_untrusted(header_right, foreground: ink_muted)
-        }
-
-        v.scroll("transcript", width: .Fill, height: .Fill, background: ground, padding: .x(1), focusable: true) { v =>
-            if session.entries.is_empty() {
-                v.text("No turns recorded yet. Type a prompt below to begin.", foreground: ink_muted)
-            } else {
-                let idx: u64 = vr.first
-                while idx < vr.end && idx < session.entries.len() {
-                    let e: view TranscriptEntry = session.entries[idx]
-                    let glyph_fg: tui.Color = match e.kind {
-                        .UserPrompt => ink_accent
-                        .AssistantThinking => ink_muted
-                        .ToolCall => if e.ok { ink_green } else { ink_red }
-                        .AssistantTurn => ink_primary
-                        .Compaction => ink_amber
-                        .TurnError => ink_red
-                    }
-                    let glyph: str = match e.kind {
-                        .UserPrompt => "● "
-                        .AssistantThinking => "◌ "
-                        .ToolCall => if e.ok { "○ " } else { "✕ " }
-                        .AssistantTurn => "◆ "
-                        .Compaction => "◇ "
-                        .TurnError => "! "
-                    }
-                    v.indexed(idx) { v =>
-                        v.col(width: .Fill, gap: 0) { v =>
-                            v.row(width: .Fill, height: .fixed(1), gap: 1) { v =>
-                                v.text_with_suffix(glyph, e.title, foreground: glyph_fg, bold: true)
-                                v.text_untrusted(e.meta, foreground: ink_muted)
-                            }
-                            v.text_untrusted(e.body, width: .Fill, foreground: if e.kind is .AssistantThinking { ink_muted } else { ink_primary })
-                        }
-                    }
-                    idx += 1
+        v.scroll("transcript", width: .Fill, height: .Fill, background: ground, padding: .x(1), gap: 1, focusable: false) { v =>
+            if vr.first == 0u64 || session.entries.is_empty() {
+                draw_welcome_card(mut v, cols, WelcomeCardSpec {
+                    model: session.summary.model.clone(),
+                    provider: session.summary.provider.clone(),
+                    display_cwd: disp_cwd,
+                    git_branch: "",
+                })
+            }
+            let idx: u64 = vr.first
+            while idx < vr.end && idx < session.entries.len() {
+                let e: view TranscriptEntry = session.entries[idx]
+                v.indexed(idx) { v =>
+                    draw_transcript_entry(mut v, e, true)
                 }
+                idx += 1u64
             }
         }
 
-        v.row_keyed(
-            "composer",
-            width: .Fill,
-            height: .fixed(3),
-            background: surface,
-            border: .Rounded,
-            border_color: border,
-            padding: .x(1),
-            gap: 1,
-        ) { v =>
-            v.text("› Ask anything...", foreground: ink_muted)
-            v.spacer(.Fill, .fixed(1))
-            v.text("/ commands · @ files", foreground: ink_muted)
+        v.row_keyed("spinner_row", width: .Fill, height: .fixed(1), background: ground, padding: .x(1)) { v =>
+            if session.summary.turns > 0u64 {
+                let tok_total: u64 = session.summary.input_tokens + session.summary.output_tokens
+                v.text("Ready · ${session.summary.turns} turns · ${format_compact_tokens(tok_total)} tok", foreground: text_muted)
+            } else {
+                v.text("Ready", foreground: text_muted)
+            }
         }
 
-        v.row_keyed("status", width: .Fill, height: .fixed(1), background: ground, padding: .x(1), gap: 1) { v =>
-            v.text("● Ready", foreground: ink_green)
-            v.text_untrusted(if session.summary.cwd.is_empty() { "." } else { session.summary.cwd }, foreground: ink_muted)
+        v.divider(foreground: border_prompt)
+        v.row_keyed("composer", width: .Fill, height: .fixed(1), background: ground, padding: .x(1), gap: 0) { v =>
+            v.text("❯ ", width: .fixed(2), foreground: text_primary, bold: true)
+            v.text("Ask anything…", foreground: text_muted)
+        }
+        v.divider(foreground: border_prompt)
+
+        v.row_keyed("footer", width: .Fill, height: .fixed(1), background: ground, padding: .x(2), gap: 1) { v =>
+            v.rich() { v =>
+                v.span(model_disp, foreground: text_primary)
+                v.span(" · ", foreground: text_subtle)
+                v.span("bypassing permissions", foreground: faint_yellow)
+                if session.summary.added_lines > 0u64 || session.summary.removed_lines > 0u64 {
+                    v.span(" · ", foreground: text_subtle)
+                    v.span("+${session.summary.added_lines} -${session.summary.removed_lines}", foreground: text_secondary)
+                }
+            }
             v.spacer(.Fill, .fixed(1))
-            v.text_untrusted(footer_right, foreground: ink_muted)
+            v.text(right_hint, foreground: text_muted)
         }
     }
 }
 
-/// Interactive Darklit v2 frame builder supporting live streaming chunks, interactive
-/// `[y] Allow / [a] Allow session / [n] Deny` approval banners, `/` & `@file` autocomplete,
-/// and `ui.doc`-backed `tui.text_input`.
+/// Interactive main-parity TUI screen (`WelcomeCard` + 2-column gutter + live streaming +
+/// Psionic spinner + tool approvals + `/model` & `/resume` pickers + `/` & `@file` autocomplete +
+/// top/bottom single-rule `❯ Ask anything…` composer + HUD footer).
 pub fn draw_interactive_screen(mut s: TuiAppState, mut v: tui.View<UiMsg>) {
     let ground: tui.Color = tui.Color.rgb(0, 0, 0)
-    let surface: tui.Color = tui.Color.rgb(12, 13, 16)
-    let card_bg: tui.Color = tui.Color.rgb(18, 20, 26)
-    let border: tui.Color = tui.Color.rgb(34, 37, 44)
-    let ink_primary: tui.Color = tui.Color.rgb(242, 244, 248)
-    let ink_muted: tui.Color = tui.Color.rgb(138, 143, 152)
-    let ink_accent: tui.Color = tui.Color.rgb(94, 158, 255)
-    let ink_green: tui.Color = tui.Color.rgb(52, 211, 153)
-    let ink_amber: tui.Color = tui.Color.rgb(245, 166, 35)
-    let ink_red: tui.Color = tui.Color.rgb(248, 113, 113)
+    let dialog_bg: tui.Color = tui.Color.rgb(14, 14, 17)
+    let border_subtle: tui.Color = tui.Color.rgb(52, 52, 62)
+    let border_prompt: tui.Color = tui.Color.rgb(122, 122, 136)
+    let border_active: tui.Color = tui.Color.rgb(152, 152, 168)
+    let text_primary: tui.Color = tui.Color.rgb(244, 244, 246)
+    let text_secondary: tui.Color = tui.Color.rgb(164, 164, 178)
+    let text_muted: tui.Color = tui.Color.rgb(122, 122, 136)
+    let text_subtle: tui.Color = tui.Color.rgb(88, 88, 102)
+    let text_accent: tui.Color = tui.Color.rgb(96, 165, 250)
+    let text_user: tui.Color = tui.Color.rgb(255, 255, 255)
+    let feedback_ok: tui.Color = tui.Color.rgb(52, 211, 153)
+    let feedback_warn: tui.Color = tui.Color.rgb(251, 191, 36)
+    let faint_yellow: tui.Color = tui.Color.rgb(183, 155, 88)
+    let feedback_err: tui.Color = tui.Color.rgb(248, 113, 113)
 
-    let vh: i64 = if s.rows > 6u16 { (s.rows - 6u16).to_i64() } else { 6i64 }
-    let vr: tui.VisibleRange = s.vlist.visible_range(vh, 2u64)
+    let view_cols: u16 = v.width()
+    let view_rows: u16 = v.height()
+    if view_cols > 0u16 { s.cols = view_cols }
+    if view_rows > 0u16 { s.rows = view_rows }
+
+    let dock_extra: u16 = if !(s.picker_mode is .None) {
+        8u16
+    } else if s.pending_approval.is_some() {
+        4u16
+    } else if s.autocomplete_open {
+        6u16
+    } else {
+        0u16
+    }
+    let chrome_rows: u16 = 5u16 + dock_extra
+    let vh: i64 = if s.rows > chrome_rows + 4u16 { (s.rows - chrome_rows).to_i64() } else { 4i64 }
+    let vr: tui.VisibleRange = s.vlist.visible_range(vh, 4u64)
     let following: bool = s.vlist.is_following_tail()
-    let cost_label: str = format_usd_cost(
-        s.session.summary.provider,
-        s.session.summary.input_tokens,
-        s.session.summary.output_tokens,
+
+    let wrap_w: u64 = if s.cols > 6u16 { (s.cols - 4u16).to_u64() } else { 8u64 }
+    let rendered_rows: i64 = 0i64
+    let child_count: i64 = 0i64
+    if vr.first == 0u64 || s.session.entries.is_empty() {
+        rendered_rows += 5i64
+        child_count += 1i64
+    }
+    let r_idx: u64 = vr.first
+    while r_idx < vr.end && r_idx < s.session.entries.len() {
+        if !(s.session.entries[r_idx].kind is .AssistantThinking && !s.show_thinking) {
+            rendered_rows += estimate_transcript_entry_rows(s.session.entries[r_idx], s.cols)
+            child_count += 1i64
+        }
+        r_idx += 1u64
+    }
+    if !s.live_tool_name.is_empty() {
+        rendered_rows += if s.live_tool_detail.is_empty() { 1i64 } else { 2i64 }
+        child_count += 1i64
+    }
+    if s.show_thinking && !s.live_reasoning.is_empty() {
+        rendered_rows += estimate_wrapped_lines(s.live_reasoning, wrap_w)
+        child_count += 1i64
+    }
+    if !s.live_reply.is_empty() {
+        rendered_rows += estimate_wrapped_lines(s.live_reply, wrap_w)
+        child_count += 1i64
+    }
+    if child_count > 1i64 {
+        rendered_rows += child_count - 1i64
+    }
+    let scroll_off_y: u32 = if following && rendered_rows > vh {
+        (rendered_rows - vh).to_u32()
+    } else if vr.offset_y > vr.first_y {
+        (vr.offset_y - vr.first_y).to_u32()
+    } else {
+        0u32
+    }
+
+    let disp_cwd: str = format_display_path(
+        if s.session.summary.cwd.is_empty() { "." } else { s.session.summary.cwd.clone() },
+        s.home_dir,
+        52u64,
     )
-    let header_right: str = "${s.session.summary.model} · ${s.session.summary.turns} turns · ${cost_label}"
-    let tail_label: str = if following { "Live tail" } else { "Paused" }
+    let is_bash_mode: bool = s.input.text().trim_start().starts_with("!")
+    let is_active_turn: bool = (s.phase is .Streaming) || (s.phase is .SteerQueued)
 
     v.col_keyed("root", width: .Fill, height: .Fill, background: ground) { v =>
-        v.row_keyed("header", width: .Fill, height: .fixed(1), background: surface, padding: .x(1), gap: 1) { v =>
-            v.text("○ Psionic Code", foreground: ink_accent, bold: true)
-            v.text_untrusted(s.session.summary.session_id, foreground: ink_muted)
-            v.spacer(.Fill, .fixed(1))
-            v.text_untrusted(header_right, foreground: ink_muted)
-        }
+        v.scroll(
+            "transcript",
+            width: .Fill,
+            height: .Fill,
+            background: ground,
+            padding: .x(1),
+            gap: 1,
+            offset_y: scroll_off_y,
+            scrollbar: false,
+            focusable: false,
+        ) { v =>
+            if vr.first == 0u64 || s.session.entries.is_empty() {
+                draw_welcome_card(
+                    mut v,
+                    s.cols,
+                    WelcomeCardSpec {
+                        model: s.session.summary.model.clone(),
+                        provider: s.session.summary.provider.clone(),
+                        display_cwd: disp_cwd,
+                        git_branch: s.git_branch.clone(),
+                    },
+                )
+            }
 
-        v.scroll("transcript", width: .Fill, height: .Fill, background: ground, padding: .x(1), focusable: true) { v =>
             let idx: u64 = vr.first
             while idx < vr.end && idx < s.session.entries.len() {
                 let e: view TranscriptEntry = s.session.entries[idx]
                 if !(e.kind is .AssistantThinking && !s.show_thinking) {
-                    let glyph_fg: tui.Color = match e.kind {
-                        .UserPrompt => ink_accent
-                        .AssistantThinking => ink_muted
-                        .ToolCall => if e.ok { ink_green } else { ink_red }
-                        .AssistantTurn => ink_primary
-                        .Compaction => ink_amber
-                        .TurnError => ink_red
-                    }
-                    let glyph: str = match e.kind {
-                        .UserPrompt => "● "
-                        .AssistantThinking => "◌ "
-                        .ToolCall => if e.ok { "○ " } else { "✕ " }
-                        .AssistantTurn => "◆ "
-                        .Compaction => "◇ "
-                        .TurnError => "! "
-                    }
                     v.indexed(idx) { v =>
-                        v.col(width: .Fill, gap: 0) { v =>
-                            v.row(width: .Fill, height: .fixed(1), gap: 1) { v =>
-                                v.text_with_suffix(glyph, e.title, foreground: glyph_fg, bold: true)
-                                v.text_untrusted(e.meta, foreground: ink_muted)
-                            }
-                            v.text_untrusted(e.body, width: .Fill, foreground: if e.kind is .AssistantThinking { ink_muted } else { ink_primary })
+                        draw_transcript_entry(mut v, e, s.show_thinking)
+                    }
+                }
+                idx += 1u64
+            }
+
+            if !s.live_tool_name.is_empty() {
+                v.col_keyed("live_tool", width: .Fill, gap: 0) { v =>
+                    v.row(width: .Fill, gap: 0) { v =>
+                        v.text("● ", width: .fixed(2), foreground: text_accent, bold: true)
+                        v.text_untrusted(s.live_tool_name, foreground: text_secondary, bold: true)
+                    }
+                    if !s.live_tool_detail.is_empty() {
+                        v.row(width: .Fill, gap: 0) { v =>
+                            v.text("  └  ", width: .fixed(5), foreground: text_subtle)
+                            v.text_untrusted(s.live_tool_detail, width: .Fill, foreground: text_muted, wrap: true)
                         }
                     }
                 }
-                idx += 1
             }
 
             if s.show_thinking && !s.live_reasoning.is_empty() {
-                v.col_keyed("live_thinking", width: .Fill) { v =>
-                    v.text("◌ Thinking...", foreground: ink_muted, bold: true)
-                    v.text_untrusted(s.live_reasoning, width: .Fill, foreground: ink_muted)
+                v.row_keyed("live_thinking", width: .Fill, gap: 0) { v =>
+                    v.text("· ", width: .fixed(2), foreground: text_muted)
+                    v.text_untrusted(s.live_reasoning, width: .Fill, foreground: text_muted, italic: true, wrap: true)
                 }
             }
+
             if !s.live_reply.is_empty() {
-                v.col_keyed("live_reply", width: .Fill) { v =>
-                    v.text("◆ Streaming", foreground: ink_accent, bold: true)
-                    v.text_untrusted(s.live_reply, width: .Fill, foreground: ink_primary)
+                v.row_keyed("live_reply", width: .Fill, gap: 0) { v =>
+                    v.text("● ", width: .fixed(2), foreground: text_accent, bold: true)
+                    v.col(width: .Fill, gap: 0) { v =>
+                        draw_markdown_prose_lines(mut v, s.live_reply)
+                    }
                 }
+            }
+        }
+
+        // Live Psionic spinner / transient notice row (`height: 1`, directly above dock/composer)
+        let now_ns: u64 = v.now()
+        v.row_keyed("spinner_row", width: .Fill, height: .fixed(1), background: ground, padding: .x(1), gap: 0) { v =>
+            if is_active_turn {
+                let glyph: str = spinner_glyph_for_frame(now_ns)
+                let verb: str = if s.spinner_verb.is_empty() { "Working…" } else { s.spinner_verb.clone() }
+                let elapsed_ms: u64 = if s.turn_started_ns > 0i64 && now_ns.to_i64() > s.turn_started_ns {
+                    ((now_ns.to_i64() - s.turn_started_ns) / 1_000_000i64).to_u64()
+                } else {
+                    100u64
+                }
+                let stream_tok: u64 = (s.live_reasoning.len() + s.live_reply.len() + 3u64) / 4u64
+                let tok_seg: str = if stream_tok > 0u64 { " · ↓ ${format_compact_tokens(stream_tok)} tok" } else { "" }
+                let steer_seg: str = if s.phase is .SteerQueued { " · steer queued" } else { "" }
+                let hint_tail: str = " (${format_duration_human(elapsed_ms)}${tok_seg}${steer_seg} · esc to interrupt)"
+                v.rich(width: .Fill) { v =>
+                    v.span(glyph, foreground: text_accent, bold: true)
+                    v.span(verb, foreground: text_secondary)
+                    v.span(hint_tail, foreground: text_muted)
+                }
+            } else if s.phase is .Reconnecting {
+                v.text_with_suffix("◇ ", s.status_note, foreground: feedback_warn)
+            } else if !s.status_note.is_empty() && s.status_note != "Ready" && s.status_note != "Connected" {
+                v.text_untrusted(s.status_note, width: .Fill, foreground: text_muted)
+            } else if !following {
+                v.text("↓ Scroll paused (PageDown to resume live tail)", foreground: text_accent)
             }
         }
 
@@ -229,80 +555,159 @@ pub fn draw_interactive_screen(mut s: TuiAppState, mut v: tui.View<UiMsg>) {
             v.col_keyed(
                 "approval_banner",
                 width: .Fill,
-                background: card_bg,
-                border: .Rounded,
-                border_color: ink_amber,
+                background: dialog_bg,
+                border: .Single,
+                border_color: feedback_warn,
                 padding: .x(1),
                 gap: 0,
             ) { v =>
                 v.row(width: .Fill, height: .fixed(1), gap: 1) { v =>
-                    v.text("○ Tool approval", foreground: ink_amber, bold: true)
-                    v.text_untrusted(ap.tool_name, foreground: ink_primary, bold: true)
-                    v.text_untrusted(ap.summary, foreground: ink_muted)
+                    v.text("● Tool approval", foreground: feedback_warn, bold: true)
+                    v.text_untrusted(ap.tool_name, foreground: text_primary, bold: true)
+                    v.text_untrusted(ap.summary, foreground: text_muted)
                 }
                 v.row(width: .Fill, height: .fixed(1), gap: 2) { v =>
-                    v.button("btn_allow", "[y] Allow", UiMsg.ApproveAllow, foreground: ink_green)
-                    v.button("btn_session", "[a] Allow session", UiMsg.ApproveSession, foreground: ink_accent)
-                    v.button("btn_deny", "[n] Deny", UiMsg.ApproveDeny, foreground: ink_red)
+                    v.button("btn_allow", "[y] Allow", UiMsg.ApproveAllow, foreground: feedback_ok)
+                    v.button("btn_session", "[a] Allow session", UiMsg.ApproveSession, foreground: text_accent)
+                    v.button("btn_deny", "[n] Deny", UiMsg.ApproveDeny, foreground: feedback_err)
                 }
             }
         }
 
-        if s.autocomplete_open && !s.autocomplete_items.is_empty() {
+        if !(s.picker_mode is .None) && !s.picker_labels.is_empty() {
+            let picker_title: str = match s.picker_mode {
+                .Model => "Select model (↑/↓ navigate · Enter switch · Esc cancel)"
+                .Resume => "Resume saved session (↑/↓ navigate · Enter open · Esc cancel)"
+                .None => ""
+            }
+            v.col_keyed(
+                "picker_modal",
+                width: .Fill,
+                background: dialog_bg,
+                border: .Single,
+                border_color: border_active,
+                padding: .x(1),
+                gap: 0,
+            ) { v =>
+                v.text(picker_title, foreground: text_primary, bold: true)
+                let max_vis: u64 = 6u64
+                let total_p: u64 = s.picker_labels.len()
+                let start_p: u64 = if s.picker_selected >= max_vis { s.picker_selected - max_vis + 1u64 } else { 0u64 }
+                let end_p: u64 = if start_p + max_vis < total_p { start_p + max_vis } else { total_p }
+                for pi in start_p..end_p {
+                    let is_sel: bool = pi == s.picker_selected
+                    let pfx: str = if is_sel { "❯ " } else { "  " }
+                    let pfg: tui.Color = if is_sel { text_accent } else { text_secondary }
+                    v.indexed(pi) { v =>
+                        v.text_with_suffix(pfx, s.picker_labels[pi], width: .Fill, foreground: pfg, bold: is_sel)
+                    }
+                }
+            }
+        } else if s.autocomplete_open && !s.autocomplete_items.is_empty() {
             v.col_keyed(
                 "autocomplete_box",
                 width: .Fill,
-                background: card_bg,
+                background: dialog_bg,
                 border: .Single,
-                border_color: border,
+                border_color: border_subtle,
                 padding: .x(1),
+                gap: 0,
             ) { v =>
                 for ai in 0..s.autocomplete_items.len() {
-                    let prefix_glyph: str = if ai == s.autocomplete_selected { "› " } else { "  " }
-                    let fg: tui.Color = if ai == s.autocomplete_selected { ink_accent } else { ink_muted }
+                    let is_sel: bool = ai == s.autocomplete_selected
+                    let prefix_glyph: str = if is_sel { "❯ " } else { "  " }
+                    let fg: tui.Color = if is_sel { text_accent } else { text_secondary }
                     v.indexed(ai) { v =>
-                        v.text_with_suffix(prefix_glyph, s.autocomplete_items[ai], foreground: fg)
+                        v.text_with_suffix(prefix_glyph, s.autocomplete_items[ai], width: .Fill, foreground: fg, bold: is_sel)
                     }
                 }
             }
         }
 
+        // Top & bottom horizontal single-line composer (`psionic-input-box`)
+        let rule_color: tui.Color = if is_bash_mode {
+            feedback_warn
+        } else if is_active_turn || !s.input.is_empty() {
+            border_active
+        } else {
+            border_prompt
+        }
+        let glyph_str: str = if is_bash_mode { "! " } else { "❯ " }
+        let glyph_fg: tui.Color = if is_bash_mode { feedback_warn } else { text_user }
+        let placeholder_s: str = if is_bash_mode {
+            "Run shell command (output added to context)…"
+        } else if is_active_turn {
+            "Steer the active turn… (Enter to steer · Esc to interrupt)"
+        } else {
+            "Ask anything…"
+        }
+
+        v.divider(foreground: rule_color)
         v.row_keyed(
             "composer_box",
             width: .Fill,
-            height: .fixed(3),
-            background: surface,
-            border: .Rounded,
-            border_color: if s.phase is .Streaming || s.phase is .SteerQueued { ink_accent } else { border },
+            height: .fixed(1),
+            background: ground,
             padding: .x(1),
-            gap: 1,
+            gap: 0,
         ) { v =>
+            v.text(glyph_str, width: .fixed(2), foreground: glyph_fg, bold: true)
             tui.text_input(
                 mut v,
                 "composer_input",
                 mut s.input,
-                "Ask anything... (Enter to send/steer · / commands · @ files)",
+                placeholder_s,
                 tui.TextInputOptions {
                     width: .Fill,
-                    foreground: ink_primary,
-                    background: surface,
-                    placeholder_color: ink_muted,
+                    foreground: text_primary,
+                    background: ground,
+                    placeholder_color: text_muted,
                 },
             )
         }
+        v.divider(foreground: rule_color)
 
-        let phase_fg: tui.Color = match s.phase {
-            .Idle => ink_green
-            .Streaming => ink_accent
-            .ApprovalPending => ink_amber
-            .SteerQueued => ink_accent
-            .Reconnecting => ink_red
+        // HUD Footer Bar (`paddingLeft: 2, paddingRight: 2`)
+        let model_disp: str = format_model_display_name(s.session.summary.model)
+        let perm_is_bypass: bool = s.permission_mode == "bypassPermissions" || s.permission_mode == "bypass"
+        let perm_label: str = if perm_is_bypass { "bypassing permissions" } else { "asking permissions" }
+        let perm_fg: tui.Color = if perm_is_bypass { faint_yellow } else { text_secondary }
+        let ctx_win: u64 = context_window_for_model(s.session.summary.model)
+        let ctx_pct: u64 = if s.context_tokens > 0u64 && ctx_win > 0u64 {
+            let p: u64 = (s.context_tokens * 100u64) / ctx_win
+            if p == 0u64 { 1u64 } else if p > 100u64 { 100u64 } else { p }
+        } else {
+            0u64
         }
-        v.row_keyed("status", width: .Fill, height: .fixed(1), background: ground, padding: .x(1), gap: 1) { v =>
-            v.text_with_suffix("● ", s.status_note, foreground: phase_fg)
-            v.text_untrusted(if s.session.summary.cwd.is_empty() { "." } else { s.session.summary.cwd }, foreground: ink_muted)
+        let footer_right: str = if !(s.picker_mode is .None) {
+            "↑/↓ select · enter confirm · esc cancel"
+        } else if is_active_turn {
+            "enter steer · esc interrupt"
+        } else if s.phase is .ApprovalPending {
+            "y allow · a session · n deny · esc interrupt"
+        } else {
+            "ctrl+c ×2 exit"
+        }
+
+        v.row_keyed("status", width: .Fill, height: .fixed(1), background: ground, padding: .x(2), gap: 1) { v =>
+            v.rich() { v =>
+                v.span(model_disp, foreground: text_primary)
+                if !s.reasoning_effort.is_empty() && s.reasoning_effort != "off" {
+                    v.span(" (${s.reasoning_effort})", foreground: text_muted)
+                }
+                v.span(" · ", foreground: text_subtle)
+                v.span(perm_label, foreground: perm_fg)
+                if !s.git_branch.is_empty() {
+                    v.span(" · ", foreground: text_subtle)
+                    v.span("⎇ ${s.git_branch}", foreground: text_secondary)
+                }
+                if ctx_pct > 0u64 {
+                    v.span(" · ", foreground: text_subtle)
+                    v.span("ctx ${ctx_pct}%", foreground: text_muted)
+                }
+            }
             v.spacer(.Fill, .fixed(1))
-            v.text(tail_label, foreground: ink_muted)
+            v.text(footer_right, foreground: text_muted)
         }
     }
 }
@@ -314,7 +719,7 @@ pub fn render_session_frame(
     opts: RenderOptions,
 ) -> RenderedFrame {
     let safe_cols: u16 = if cols < 40u16 { 40u16 } else { cols }
-    let safe_rows: u16 = if rows < 10u16 { 10u16 } else { rows }
+    let safe_rows: u16 = if rows < 12u16 { 12u16 } else { rows }
     let viewport_h: i64 = (safe_rows - 5u16).to_i64()
     let vlist: tui.VList = build_session_vlist(session, safe_cols, viewport_h)
     let vr: tui.VisibleRange = vlist.visible_range(viewport_h, 2u64)
@@ -351,24 +756,29 @@ pub fn render_session_frame(
 /// (`std.perf.heap_allocs()` delta == 0 after two warmup frames).
 priv fn draw_warm_static_darklit(mut v: tui.View<u32>, entry_title: str, entry_body: str) {
     let ground: tui.Color = tui.Color.rgb(0, 0, 0)
-    let surface: tui.Color = tui.Color.rgb(12, 13, 16)
-    let ink_primary: tui.Color = tui.Color.rgb(242, 244, 248)
-    let ink_muted: tui.Color = tui.Color.rgb(138, 143, 152)
-    let ink_accent: tui.Color = tui.Color.rgb(94, 158, 255)
-    let ink_green: tui.Color = tui.Color.rgb(52, 211, 153)
+    let border_prompt: tui.Color = tui.Color.rgb(122, 122, 136)
+    let ink_primary: tui.Color = tui.Color.rgb(244, 244, 246)
+    let ink_muted: tui.Color = tui.Color.rgb(122, 122, 136)
+    let ink_accent: tui.Color = tui.Color.rgb(96, 165, 250)
 
+    let _ = entry_title
     v.col_keyed("root", width: .Fill, height: .Fill, background: ground) { v =>
-        v.row_keyed("hdr", width: .Fill, height: .fixed(1), background: surface, padding: .x(1), gap: 1) { v =>
-            v.text("○ Psionic Code", foreground: ink_accent, bold: true)
+        v.scroll("sc", width: .Fill, height: .Fill, background: ground, padding: .x(1), focusable: false) { v =>
+            v.row(width: .Fill, gap: 0) { v =>
+                v.text("● ", width: .fixed(2), foreground: ink_accent, bold: true)
+                v.text_untrusted(entry_body, width: .Fill, foreground: ink_primary, wrap: true)
+            }
+        }
+        v.divider(foreground: border_prompt)
+        v.row_keyed("cmp", width: .Fill, height: .fixed(1), background: ground, padding: .x(1), gap: 0) { v =>
+            v.text("❯ ", width: .fixed(2), foreground: ink_primary, bold: true)
+            v.text("Ask anything…", foreground: ink_muted)
+        }
+        v.divider(foreground: border_prompt)
+        v.row_keyed("ftr", width: .Fill, height: .fixed(1), background: ground, padding: .x(2)) { v =>
+            v.text("Muse Glimmer 1.5 · bypassing permissions", foreground: ink_muted)
             v.spacer(.Fill, .fixed(1))
-            v.text("local/pq4a · $0.00 local", foreground: ink_muted)
-        }
-        v.scroll("sc", width: .Fill, height: .Fill, background: ground, padding: .x(1), focusable: true) { v =>
-            v.text_with_suffix("◆ ", entry_title, foreground: ink_primary, bold: true)
-            v.text_untrusted(entry_body, width: .Fill, foreground: ink_primary)
-        }
-        v.row_keyed("ftr", width: .Fill, height: .fixed(1), background: ground, padding: .x(1), gap: 1) { v =>
-            v.text("● Ready", foreground: ink_green)
+            v.text("ctrl+c ×2 exit", foreground: ink_muted)
         }
     }
 }
@@ -383,7 +793,6 @@ pub fn measure_warm_frame_alloc_delta() -> u64 {
     let app: tui.TestApp<u32> = tui.TestApp.new<u32>(100u16, 28u16)
     let title: str = "Assistant"
     let body: str = "Warm frame allocation check on Darklit v2 slab rasterizer."
-    // Warm up slab, layout, and paint scratch buffers twice.
     let _ = app.draw() { v => draw_warm_static_darklit(mut v, title, body) }
     app.rt.mark_dirty()
     let _ = app.draw() { v => draw_warm_static_darklit(mut v, title, body) }

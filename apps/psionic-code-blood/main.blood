@@ -3,10 +3,10 @@
 /// sidecar runner, `pkg/bsqlite` WAL catalog reader, `ATIF-v2.0` exporter, and benchmark CLI.
 namespace psionic_code_blood
 
-pub const PSI_BLOOD_VERSION: str = "0.2.0-exp.1"
+pub const PSI_BLOOD_VERSION: str = "0.6.0-blood.1"
 
 priv fn usage_text() -> str {
-    "Psionic Code (Blood Hybrid Native Client) ${PSI_BLOOD_VERSION}\n\nUSAGE\n  psi-blood [subcommand] [flags]\n\nSUBCOMMANDS\n  tui / attach [session]        Launch interactive Darklit v2 TUI (attaches to service.json daemon)\n  sessions [flags]              List or search saved sessions via catalog.sqlite (pkg/bsqlite) or .jsonl\n  open [session] [flags]        Open a saved session and render its Darklit v2 TUI frame\n  export [session] [flags]      Export a saved session to ATIF-v2.0 (.atif.jsonl) or Markdown (.md)\n  daemon <sub> [flags]          Interact with PsionicEngine loopback daemon (health|ps|create|prompt|steer|approve|deny|logs)\n  fuzzy <query> [file] [flags]  Rank workspace @file candidates with pkg/fuzzy\n  bench [flags]                 Run deterministic session-open, TUI-render, ATIF & fuzzy benchmarks\n\nDIRECT LOCAL MODE ($0.00, 0 Cloud Bytes)\n  psi-blood --local -p \"<prompt>\" [--base-url http://127.0.0.1:8096] [-m <model>] [--session-id <id>] [--json]\n\nCOMMON FLAGS\n  --home <dir>                  Override HOME directory (reads <home>/.openagents/psionic-code)\n  --cwd <dir>                   Workspace directory filter / context\n  --search <query>              Full-text / substring search in `sessions` (via pkg/bsqlite)\n  --cols <n> / --rows <n>       Terminal viewport dimensions for `open` (default: 120x36)\n  --plain / --ansi / --json     Output mode for `open`, `sessions`, `export`, `--local`, `daemon`, `bench`\n  -f, --format <atif|md>        Export format for `export` (default: atif)\n  -o, --output <path>           Output file path for `export` (default: stdout)\n  -h, --help                    Show help information\n  -V, -v, --version             Show version information\n"
+    "Psionic Code (Blood Native Client) ${PSI_BLOOD_VERSION}\n\nUSAGE\n  psi-blood [flags]             Launch fresh interactive Darklit v2 TUI (same UX as `psi`)\n  psi-blood -c / --continue     Resume latest session in current workspace\n  psi-blood -r <id>             Resume a specific saved session\n  psi-blood [subcommand] [flags]\n\nSUBCOMMANDS\n  tui / attach [flags]          Launch interactive Darklit v2 TUI (attaches to service.json daemon)\n  sessions [flags]              List or search saved sessions via .session-catalog.sqlite or .jsonl\n  open [session] [flags]        Open a saved session and render its Darklit v2 TUI frame\n  export [session] [flags]      Export a saved session to ATIF-v2.0 (.atif.jsonl) or Markdown (.md)\n  daemon <sub> [flags]          Interact with PsionicEngine loopback daemon (health|ps|create|prompt|steer|approve|deny|logs)\n  fuzzy <query> [file] [flags]  Rank workspace @file candidates with pkg/fuzzy\n  bench [flags]                 Run deterministic session-open, TUI-render, ATIF & fuzzy benchmarks\n\nDIRECT LOCAL MODE ($0.00, 0 Cloud Bytes)\n  psi-blood --local -p \"<prompt>\" [--base-url http://127.0.0.1:8096] [-m <model>] [--session-id <id>] [--json]\n\nCOMMON FLAGS\n  -c, --continue                Resume most recent session in workspace\n  -r, --resume <session>        Resume a saved session by ID\n  -m, --model <model>           Override active model (e.g. local/muse-glimmer-1.5, local/pq4a)\n  --effort <level>              Reasoning effort (off|low|medium|high|xhigh)\n  --bypass                      Start with bypassing permissions enabled\n  --home <dir>                  Override HOME directory (reads <home>/.openagents/psionic-code)\n  --cwd <dir>                   Workspace directory filter / context\n  --search <query>              Full-text / substring search in `sessions` (via pkg/bsqlite)\n  --cols <n> / --rows <n>       Terminal viewport dimensions for `open` (default: 120x36)\n  --plain / --ansi / --json     Output mode for `open`, `sessions`, `export`, `--local`, `daemon`, `bench`\n  -f, --format <atif|md>        Export format for `export` (default: atif)\n  -o, --output <path>           Output file path for `export` (default: stdout)\n  -h, --help                    Show help information\n  -V, -v, --version             Show version information\n"
 }
 
 priv fn home_from_env() -> str needs { std.sys.Env } {
@@ -692,12 +692,24 @@ priv fn run_daemon_cmd(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.s
             std.sys.Stdio.eprintln("psi-blood daemon logs requires --session-id <id>")
             return 2u8
         }
+        let init_s: LoadedSession = parse_session_bytes("${session_id}.jsonl", b"")
+        let prefs: UserPreferences = read_user_preferences(home_dir)
+        init_s.summary.cwd = cwd.clone()
+        init_s.summary.model = prefs.model
+        init_s.summary.provider = prefs.provider
         let state: TuiAppState = new_tui_app_state(
-            parse_session_bytes("${session_id}.jsonl", b""),
+            move init_s,
             120u16,
             36u16,
             [],
         )
+        apply_boot_config(mut state, TuiBootConfig {
+            home_dir: home_dir.clone(),
+            git_branch: detect_git_branch(cwd),
+            base_url: prefs.base_url,
+            reasoning_effort: prefs.reasoning_effort,
+            permission_mode: prefs.permission_mode,
+        })
         let saw_terminal: bool = false
         let res: Result<(), LoopbackError> = try {
             daemon_follow_session_log(reg, session_id.clone(), after_seq, follow) { ev =>
@@ -745,6 +757,17 @@ priv fn run_daemon_cmd(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.s
             }
             out.push_str(",\"entries\":")
             out.push_u64(state.session.entries.len())
+            let last_reply: str = ""
+            let ei: u64 = state.session.entries.len()
+            while ei > 0u64 {
+                ei -= 1u64
+                if state.session.entries[ei].kind is .AssistantTurn {
+                    last_reply = state.session.entries[ei].body.clone()
+                    break
+                }
+            }
+            out.push_str(",\"lastAssistantReply\":")
+            push_json_escaped(mut out, last_reply)
             out.push_str("}\n")
             std.sys.Stdio.write_out(out.view_of())?
         } else {
@@ -938,17 +961,44 @@ priv fn run_bench_cmd(args: [str]) -> u8 needs { std.sys.Clock, std.sys.Stdio } 
 priv fn run_tui_cmd(args: [str]) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup } fails { std.sys.IoError } {
     let home_dir: str = home_from_env()
     let cwd: str = cwd_from_env()
-    let selector: str = "latest"
+    // Like main `psi`, bare launch starts a fresh empty session (`WelcomeCard`);
+    // `-c`/`--continue` or `-r <id>`/`--resume <id>` explicitly resumes a saved session.
+    let selector: str = "new"
     let daemon_dir: str = ""
+    let model_override: str = ""
+    let effort_override: str = ""
+    let perm_override: str = ""
     let i: u64 = 0
     while i < args.len() {
         let a: str = args[i]
         if a == "--home" && i + 1 < args.len() { home_dir = args[i + 1].clone(); i += 2; continue }
         if a == "--cwd" && i + 1 < args.len() { cwd = args[i + 1].clone(); i += 2; continue }
         if a == "--daemon-dir" && i + 1 < args.len() { daemon_dir = args[i + 1].clone(); i += 2; continue }
+        if (a == "-m" || a == "--model") && i + 1 < args.len() { model_override = args[i + 1].clone(); i += 2; continue }
+        if a == "--effort" && i + 1 < args.len() { effort_override = args[i + 1].clone(); i += 2; continue }
+        if a == "--permission-mode" && i + 1 < args.len() { perm_override = args[i + 1].clone(); i += 2; continue }
+        if a == "--bypass" || a == "--dangerously-skip-permissions" { perm_override = "bypassPermissions"; i += 1; continue }
+        if a == "-c" || a == "--continue" { selector = "latest"; i += 1; continue }
+        if (a == "-r" || a == "--resume") && i + 1 < args.len() { selector = args[i + 1].clone(); i += 2; continue }
         if a == "--new" || a == "new" { selector = "new"; i += 1; continue }
         if a.len() > 0 && a.byte(0) != '-' { selector = a.clone() }
         i += 1
+    }
+
+    let prefs: UserPreferences = read_user_preferences(home_dir)
+    if !model_override.is_empty() {
+        let mp: ModelPreset = resolve_model_preset(model_override)
+        prefs.model = mp.id
+        prefs.provider = mp.provider
+        if !mp.base_url.is_empty() {
+            prefs.base_url = mp.base_url
+        }
+    }
+    if !effort_override.is_empty() {
+        prefs.reasoning_effort = effort_override
+    }
+    if !perm_override.is_empty() {
+        prefs.permission_mode = perm_override
     }
 
     let loaded: LoadedSession = if selector == "new" {
@@ -960,16 +1010,31 @@ priv fn run_tui_cmd(args: [str]) -> u8 needs { std.sys.Clock, std.sys.Env, std.s
         }
     }
     if loaded.summary.cwd.is_empty() {
-        loaded.summary.cwd = cwd
+        loaded.summary.cwd = cwd.clone()
     }
+    if selector == "new" || loaded.summary.model == "local/pq4a" && loaded.entries.is_empty() {
+        loaded.summary.model = prefs.model.clone()
+        loaded.summary.provider = prefs.provider.clone()
+    }
+
     let svc_path: str = if !daemon_dir.is_empty() {
         std.path.join(daemon_dir, "service.json")
     } else {
         daemon_service_file_for_home(home_dir)
     }
     let reg: Option<DaemonRegistration> = read_daemon_service_file(svc_path)?
-    let files: Vec<str> = generate_synthetic_repo_paths(128u64)
-    run_interactive_tui(move loaded, reg, move files)
+    let git_branch: str = detect_git_branch(cwd)
+    let files: Vec<str> = scan_workspace_files(cwd, 4_000u64)
+    let hist: Vec<str> = load_recent_prompt_history(home_dir, 200u64)
+    let boot: TuiBootConfig = TuiBootConfig {
+        home_dir,
+        git_branch,
+        base_url: prefs.base_url,
+        reasoning_effort: prefs.reasoning_effort,
+        permission_mode: prefs.permission_mode,
+        prompt_history: move hist,
+    }
+    run_interactive_tui(move loaded, reg, move files, move boot)
 }
 
 priv fn dispatch_cli() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Stdio, terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup } fails { std.sys.IoError } {
@@ -984,12 +1049,16 @@ priv fn dispatch_cli() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std
     }
     let first: str = argv[0].clone()
     if first == "--version" || first == "-V" || first == "-v" || first == "version" {
-        std.sys.Stdio.write_out("${PSI_BLOOD_VERSION} (Psionic Code Blood Hybrid Client)\n")?
+        std.sys.Stdio.write_out("${PSI_BLOOD_VERSION} (Psionic Code Blood Native Client)\n")?
         return 0u8
     }
     if first == "--help" || first == "-h" || first == "help" {
         std.sys.Stdio.write_out(usage_text())?
         return 0u8
+    }
+    // Top-level TUI flags (`-c`, `--continue`, `-r`, `--resume`, `--cwd`, `-m`, `--model`, `--bypass`)
+    if first.starts_with("-") {
+        return run_tui_cmd(argv.view_of())?
     }
     let rest: [str] = argv.view_of()[1..argv.len()]
     if first == "tui" || first == "attach" {

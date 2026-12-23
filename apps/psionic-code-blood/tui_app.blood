@@ -1,5 +1,5 @@
-/// Interactive Darklit v2 `pkg/tui` client state machine, key/paste/autocomplete/approval/steer
-/// reducer, and `tui.run` + `terminal.WakeChannel` TTY host loop.
+/// Interactive Darklit v2 `pkg/tui` client state machine, slash-command router, interactive
+/// `/model` & `/resume` pickers, `EngineTurnEvent` stream reducer, and TTY host loop.
 namespace psionic_code_blood
 
 @derive(Copy, Eq, Hash, Show)
@@ -11,10 +11,29 @@ pub enum ClientPhase {
     Reconnecting,
 }
 
+@derive(Copy, Eq, Show)
+pub enum PickerMode {
+    None,
+    Model,
+    Resume,
+}
+
 pub enum OutboundCommand {
     SendPrompt { prompt: str, steer: bool },
     SettleApproval { approval_id: str, decision: str },
     AbortTurn,
+    ConfigureSession {
+        model: str,
+        provider: str,
+        base_url: str,
+        permission_mode: str,
+        reasoning_effort: str,
+    },
+    DaemonCommand { command: str },
+    RewindTurns { turns: u64 },
+    StartFreshSession,
+    ResumeSavedSession { selector: str },
+    ExportSession { output_path: str },
 }
 
 pub enum UiMsg {
@@ -32,6 +51,15 @@ pub enum UiMsg {
     Reconnected { epoch: u64 },
 }
 
+pub struct TuiBootConfig {
+    pub home_dir: str = "",
+    pub git_branch: str = "",
+    pub base_url: str = "",
+    pub reasoning_effort: str = "high",
+    pub permission_mode: str = "bypassPermissions",
+    pub prompt_history: Vec<str> = [],
+}
+
 pub struct TuiAppState {
     pub session: LoadedSession,
     pub vlist: tui.VList,
@@ -41,14 +69,36 @@ pub struct TuiAppState {
     pub last_seq: u64,
     pub pending_approval: Option<PendingApprovalView>,
     pub queued_steer: str,
+    pub pending_echo_prompt: str = "",
     pub live_reasoning: str,
     pub live_reply: str,
+    pub live_tool_name: str = "",
+    pub live_tool_detail: str = "",
+    pub spinner_verb: str = "",
+    pub turn_started_ns: i64 = 0i64,
+    pub last_turn_elapsed_ms: u64 = 0u64,
+    pub last_turn_tps_tenths: u64 = 0u64,
+    pub last_turn_out_tokens: u64 = 0u64,
+    pub context_tokens: u64 = 0u64,
     pub show_thinking: bool,
     pub autocomplete_open: bool,
     pub autocomplete_is_cmd: bool,
     pub autocomplete_items: Vec<str>,
     pub autocomplete_selected: u64,
+    pub picker_mode: PickerMode = .None,
+    pub picker_ids: Vec<str> = [],
+    pub picker_labels: Vec<str> = [],
+    pub picker_selected: u64 = 0u64,
     pub workspace_files: Vec<str>,
+    pub prompt_history: Vec<str> = [],
+    pub history_cursor: u64 = 0u64,
+    pub history_draft: str = "",
+    pub home_dir: str = "",
+    pub git_branch: str = "",
+    pub base_url: str = "",
+    pub reasoning_effort: str = "high",
+    pub permission_mode: str = "bypassPermissions",
+    pub ctrl_c_armed_ns: i64 = 0i64,
     pub outbox: Vec<OutboundCommand>,
     pub status_note: str,
     pub cols: u16,
@@ -59,12 +109,18 @@ pub struct TuiAppState {
 
 priv fn slash_commands_catalog() -> Vec<str> {
     [
-        "/model — Switch active model",
-        "/sessions — Browse saved sessions",
-        "/diff — Inspect workspace git diff",
-        "/export — Export ATIF-v2.0 or Markdown",
+        "/model — Switch active model or open model picker",
+        "/resume — Resume a saved session",
+        "/new — Start a fresh conversation",
+        "/clear — Clear conversation history",
+        "/bypass — Toggle bypassing / asking permissions",
+        "/effort — Set reasoning effort (low|medium|high|xhigh)",
         "/compact — Compact session context",
-        "/clear — Clear current draft",
+        "/diff — Inspect workspace git diff",
+        "/rewind — Rewind conversation & workspace turns",
+        "/export — Export session to ATIF-v2.0 or Markdown",
+        "/status — Show session & endpoint status",
+        "/help — Show keyboard shortcuts & slash commands",
         "/quit — Exit Psionic Code",
     ]
 }
@@ -77,7 +133,8 @@ pub fn new_tui_app_state(
 ) -> TuiAppState {
     let safe_cols: u16 = if cols < 40u16 { 40u16 } else { cols }
     let safe_rows: u16 = if rows < 12u16 { 12u16 } else { rows }
-    let vh: i64 = (safe_rows - 6u16).to_i64()
+    let vh: i64 = (safe_rows - 5u16).to_i64()
+    let init_ctx: u64 = session.summary.input_tokens + session.summary.output_tokens
     let vlist: tui.VList = build_session_vlist(session, safe_cols, vh)
     TuiAppState {
         session: move session,
@@ -90,6 +147,7 @@ pub fn new_tui_app_state(
         queued_steer: "",
         live_reasoning: "",
         live_reply: "",
+        context_tokens: init_ctx,
         show_thinking: true,
         autocomplete_open: false,
         autocomplete_is_cmd: false,
@@ -103,8 +161,23 @@ pub fn new_tui_app_state(
     }
 }
 
+pub fn apply_boot_config(mut s: TuiAppState, move boot: TuiBootConfig) {
+    s.home_dir = boot.home_dir
+    s.git_branch = boot.git_branch
+    s.base_url = boot.base_url
+    if !boot.reasoning_effort.is_empty() {
+        s.reasoning_effort = boot.reasoning_effort
+    }
+    if !boot.permission_mode.is_empty() {
+        s.permission_mode = boot.permission_mode
+    }
+    let hlen: u64 = boot.prompt_history.len()
+    s.prompt_history = boot.prompt_history
+    s.history_cursor = hlen
+}
+
 priv fn push_transcript_entry(mut s: TuiAppState, move entry: TranscriptEntry) {
-    let vh: i64 = if s.rows > 6u16 { (s.rows - 6u16).to_i64() } else { 6i64 }
+    let vh: i64 = if s.rows > 6u16 { (s.rows - 5u16).to_i64() } else { 6i64 }
     let was_following: bool = s.vlist.is_following_tail()
     let row_h: i64 = estimate_transcript_entry_rows(entry, s.cols)
     s.session.entries.push(move entry)
@@ -112,6 +185,84 @@ priv fn push_transcript_entry(mut s: TuiAppState, move entry: TranscriptEntry) {
     if was_following {
         s.vlist.set_follow_tail(true, vh)
     }
+}
+
+priv fn push_info_notice(mut s: TuiAppState, text: str) {
+    push_transcript_entry(mut s, TranscriptEntry {
+        kind: .Compaction,
+        turn: s.session.summary.turns,
+        title: "Notice",
+        body: text.clone(),
+        meta: "",
+        ok: true,
+    })
+}
+
+priv fn reset_local_transcript(mut s: TuiAppState) {
+    s.session.entries.clear()
+    s.session.summary.turns = 0u64
+    s.session.summary.tool_calls = 0u64
+    s.session.summary.input_tokens = 0u64
+    s.session.summary.output_tokens = 0u64
+    s.session.summary.cached_tokens = 0u64
+    s.context_tokens = 0u64
+    s.live_reasoning = ""
+    s.live_reply = ""
+    s.live_tool_name = ""
+    s.live_tool_detail = ""
+    s.spinner_verb = ""
+    s.pending_echo_prompt = ""
+    s.pending_approval = .None
+    s.queued_steer = ""
+    let vh: i64 = if s.rows > 6u16 { (s.rows - 5u16).to_i64() } else { 6i64 }
+    s.vlist = build_session_vlist(s.session, s.cols, vh)
+}
+
+priv fn open_model_picker(mut s: TuiAppState) {
+    let presets: Vec<ModelPreset> = builtin_model_presets()
+    s.picker_ids.clear()
+    s.picker_labels.clear()
+    let sel: u64 = 0u64
+    for i in 0..presets.len() {
+        if presets[i].id == s.session.summary.model {
+            sel = i
+        }
+        s.picker_ids.push(presets[i].id.clone())
+        s.picker_labels.push(presets[i].label.clone())
+    }
+    s.picker_selected = sel
+    s.picker_mode = .Model
+    s.autocomplete_open = false
+}
+
+priv fn apply_model_switch(mut s: TuiAppState, query: str) {
+    let preset: ModelPreset = resolve_model_preset(query)
+    s.session.summary.model = preset.id.clone()
+    s.session.summary.provider = preset.provider.clone()
+    s.base_url = preset.base_url.clone()
+    let disp: str = format_model_display_name(preset.id)
+    let back: str = format_endpoint_backend(preset.provider, preset.id)
+    s.status_note = "Model: ${disp} · ${back}"
+    s.outbox.push(OutboundCommand.ConfigureSession {
+        model: preset.id,
+        provider: preset.provider,
+        base_url: preset.base_url,
+        permission_mode: s.permission_mode.clone(),
+        reasoning_effort: s.reasoning_effort.clone(),
+    })
+}
+
+priv fn cycle_primary_model(mut s: TuiAppState) {
+    let presets: Vec<ModelPreset> = builtin_model_presets()
+    if presets.is_empty() { return }
+    let next_idx: u64 = for i in 0..presets.len() {
+        if presets[i].id == s.session.summary.model {
+            break (i + 1u64) % presets.len()
+        }
+    } else {
+        0u64
+    }
+    apply_model_switch(mut s, presets[next_idx].id)
 }
 
 pub fn refresh_composer_autocomplete(mut s: TuiAppState) {
@@ -130,7 +281,7 @@ pub fn refresh_composer_autocomplete(mut s: TuiAppState) {
             }
             all
         } else {
-            rank_workspace_files(q.to_owned(), cmds.view_of(), 6u64)
+            rank_workspace_files(q.to_owned(), cmds.view_of(), 8u64)
         }
         for k in 0..hits.len() {
             s.autocomplete_items.push(hits[k].path.clone())
@@ -157,13 +308,13 @@ pub fn refresh_composer_autocomplete(mut s: TuiAppState) {
         let q_str: str = q_slice.to_owned()
         let hits: Vec<FileHit> = if q_str.is_empty() {
             let top: Vec<FileHit> = Vec.new<FileHit>()
-            let lim: u64 = if s.workspace_files.len() < 6u64 { s.workspace_files.len() } else { 6u64 }
+            let lim: u64 = if s.workspace_files.len() < 8u64 { s.workspace_files.len() } else { 8u64 }
             for fi in 0..lim {
                 top.push(FileHit { path: s.workspace_files[fi].clone(), score: 100i64 })
             }
             top
         } else {
-            rank_workspace_files(q_str, s.workspace_files.view_of(), 6u64)
+            rank_workspace_files(q_str, s.workspace_files.view_of(), 8u64)
         }
         for k in 0..hits.len() {
             s.autocomplete_items.push(hits[k].path.clone())
@@ -209,6 +360,22 @@ pub fn apply_selected_autocomplete(mut s: TuiAppState) {
     s.autocomplete_items.clear()
 }
 
+priv fn format_worked_summary(elapsed_ms: u64, tps_tenths: u64, out_tokens: u64) -> str {
+    if elapsed_ms == 0u64 && out_tokens == 0u64 {
+        return ""
+    }
+    let dur_s: str = format_duration_human(if elapsed_ms > 0u64 { elapsed_ms } else { 100u64 })
+    if tps_tenths > 0u64 && out_tokens > 0u64 {
+        let tps_w: u64 = tps_tenths / 10u64
+        let tps_r: u64 = tps_tenths % 10u64
+        return "Worked for ${dur_s} · ${tps_w}.${tps_r} tok/s · ${out_tokens} tok"
+    }
+    if out_tokens > 0u64 {
+        return "Worked for ${dur_s} · ${out_tokens} tok"
+    }
+    "Worked for ${dur_s}"
+}
+
 pub fn apply_daemon_wire_event(mut s: TuiAppState, move ev: DaemonWireEvent) {
     match move ev {
         .SessionCreated { seq, session_id } => {
@@ -224,48 +391,151 @@ pub fn apply_daemon_wire_event(mut s: TuiAppState, move ev: DaemonWireEvent) {
             }
             s.live_reasoning = ""
             s.live_reply = ""
+            s.live_tool_name = ""
+            s.live_tool_detail = ""
+            s.last_turn_elapsed_ms = 0u64
+            s.last_turn_tps_tenths = 0u64
+            s.last_turn_out_tokens = 0u64
             s.phase = .Streaming
-            s.status_note = "Streaming turn ${turn_number}"
+            s.spinner_verb = "Thinking…"
+            s.status_note = ""
             if !prompt.is_empty() {
-                push_transcript_entry(mut s, TranscriptEntry {
-                    kind: .UserPrompt,
-                    turn: turn_number,
-                    title: "You",
-                    body: prompt,
-                    meta: "Turn ${turn_number}",
-                    ok: true,
-                })
+                if !s.pending_echo_prompt.is_empty() && s.pending_echo_prompt == prompt {
+                    // Already rendered optimistically when the user pressed Enter!
+                    s.pending_echo_prompt = ""
+                } else {
+                    s.pending_echo_prompt = ""
+                    push_transcript_entry(mut s, TranscriptEntry {
+                        kind: .UserPrompt,
+                        turn: turn_number,
+                        title: "You",
+                        body: prompt,
+                        meta: "",
+                        ok: true,
+                    })
+                }
+            }
+        }
+        .StatusNotice { seq, summary } => {
+            if seq > 0u64 && seq <= s.last_seq { return }
+            if seq > 0u64 { s.last_seq = seq }
+            if !summary.is_empty() {
+                s.spinner_verb = summary
             }
         }
         .ReasoningDelta { seq, delta } => {
             if seq > 0u64 && seq <= s.last_seq { return }
             if seq > 0u64 { s.last_seq = seq }
             s.live_reasoning.push(delta)
+            s.spinner_verb = "Thinking…"
         }
         .TextDelta { seq, delta } => {
             if seq > 0u64 && seq <= s.last_seq { return }
             if seq > 0u64 { s.last_seq = seq }
             s.live_reply.push(delta)
+            s.spinner_verb = "Responding…"
         }
         .ToolStart { seq, tool_name, summary } => {
             if seq > 0u64 && seq <= s.last_seq { return }
             if seq > 0u64 { s.last_seq = seq }
-            s.status_note = "Running ${tool_name}"
-            let _ = summary
+            // Flush any pre-tool reasoning/text before showing tool progress
+            if !s.live_reasoning.is_empty() {
+                let r_body: str = std.mem.replace(mut s.live_reasoning, "")
+                push_transcript_entry(mut s, TranscriptEntry {
+                    kind: .AssistantThinking,
+                    turn: s.session.summary.turns,
+                    title: "Thinking",
+                    body: r_body,
+                    meta: "",
+                    ok: true,
+                })
+            }
+            if !s.live_reply.is_empty() {
+                let a_body: str = std.mem.replace(mut s.live_reply, "")
+                push_transcript_entry(mut s, TranscriptEntry {
+                    kind: .AssistantTurn,
+                    turn: s.session.summary.turns,
+                    title: "Assistant",
+                    body: a_body,
+                    meta: "",
+                    ok: true,
+                })
+            }
+            s.live_tool_name = if summary.is_empty() {
+                tool_name.clone()
+            } else {
+                "${tool_name}(${summary})"
+            }
+            s.live_tool_detail = ""
+            s.spinner_verb = "Running ${tool_name}…"
         }
-        .ToolEnd { seq, tool_name, summary, ok } => {
+        .ToolProgress { seq, tool_name, detail } => {
+            if seq > 0u64 && seq <= s.last_seq { return }
+            if seq > 0u64 { s.last_seq = seq }
+            if s.live_tool_name.is_empty() {
+                s.live_tool_name = tool_name
+            }
+            if !detail.is_empty() {
+                s.live_tool_detail = detail
+            }
+        }
+        .ToolEnd { seq, tool_name, summary, ok, added_lines, removed_lines } => {
             if seq > 0u64 && seq <= s.last_seq { return }
             if seq > 0u64 { s.last_seq = seq }
             s.session.summary.tool_calls += 1u64
-            let body_s: str = if summary.is_empty() { "Completed ${tool_name}" } else { summary }
+            s.session.summary.added_lines += added_lines
+            s.session.summary.removed_lines += removed_lines
+            let header_title: str = if !s.live_tool_name.is_empty() {
+                std.mem.replace(mut s.live_tool_name, "")
+            } else {
+                tool_name.clone()
+            }
+            s.live_tool_detail = ""
+            let diff_meta: str = if added_lines > 0u64 || removed_lines > 0u64 {
+                "+${added_lines} -${removed_lines}"
+            } else if ok {
+                "ok"
+            } else {
+                "error"
+            }
             push_transcript_entry(mut s, TranscriptEntry {
                 kind: .ToolCall,
                 turn: s.session.summary.turns,
-                title: tool_name,
-                body: body_s,
-                meta: if ok { "ok" } else { "failed" },
+                title: header_title,
+                body: summary,
+                meta: diff_meta,
                 ok,
             })
+            s.spinner_verb = "Thinking…"
+        }
+        .RoundDone { seq, done } => {
+            if seq > 0u64 && seq <= s.last_seq { return }
+            if seq > 0u64 { s.last_seq = seq }
+            if s.live_reasoning.is_empty() && !done.reasoning.is_empty() {
+                s.live_reasoning = done.reasoning
+            }
+            if s.live_reply.is_empty() && !done.text.is_empty() {
+                s.live_reply = done.text
+            }
+            if done.input_tokens > 0u64 {
+                s.session.summary.input_tokens += done.input_tokens
+            }
+            if done.output_tokens > 0u64 {
+                s.session.summary.output_tokens += done.output_tokens
+                s.last_turn_out_tokens = done.output_tokens
+            }
+            if done.cached_tokens > 0u64 {
+                s.session.summary.cached_tokens += done.cached_tokens
+            }
+            if done.input_tokens + done.output_tokens > 0u64 {
+                s.context_tokens = done.input_tokens + done.output_tokens
+            }
+            if done.elapsed_ms > 0u64 {
+                s.last_turn_elapsed_ms = done.elapsed_ms
+            }
+            if done.tok_per_sec_tenths > 0u64 {
+                s.last_turn_tps_tenths = done.tok_per_sec_tenths
+            }
         }
         .ApprovalRequired { seq, approval } => {
             if seq > 0u64 && seq <= s.last_seq { return }
@@ -283,7 +553,12 @@ pub fn apply_daemon_wire_event(mut s: TuiAppState, move ev: DaemonWireEvent) {
                 }
             }
             s.phase = if !s.queued_steer.is_empty() { .SteerQueued } else { .Streaming }
-            s.status_note = "Approval ${decision}"
+            s.spinner_verb = "Approval ${decision} · continuing…"
+        }
+        .SessionRewound { seq, rewound_turns } => {
+            if seq > 0u64 && seq <= s.last_seq { return }
+            if seq > 0u64 { s.last_seq = seq }
+            push_info_notice(mut s, "Rewound ${rewound_turns} turn(s).")
         }
         .TurnComplete { seq, turn_number } => {
             if seq > 0u64 && seq <= s.last_seq { return }
@@ -295,10 +570,15 @@ pub fn apply_daemon_wire_event(mut s: TuiAppState, move ev: DaemonWireEvent) {
                     turn: turn_number,
                     title: "Thinking",
                     body: r_body,
-                    meta: "Turn ${turn_number}",
+                    meta: "",
                     ok: true,
                 })
             }
+            let worked_meta: str = format_worked_summary(
+                s.last_turn_elapsed_ms,
+                s.last_turn_tps_tenths,
+                s.last_turn_out_tokens,
+            )
             if !s.live_reply.is_empty() {
                 let a_body: str = std.mem.replace(mut s.live_reply, "")
                 push_transcript_entry(mut s, TranscriptEntry {
@@ -306,32 +586,54 @@ pub fn apply_daemon_wire_event(mut s: TuiAppState, move ev: DaemonWireEvent) {
                     turn: turn_number,
                     title: "Assistant",
                     body: a_body,
-                    meta: "Turn ${turn_number}",
+                    meta: worked_meta,
                     ok: true,
                 })
+            } else if !worked_meta.is_empty() {
+                push_info_notice(mut s, worked_meta)
             }
+            s.live_tool_name = ""
+            s.live_tool_detail = ""
+            s.spinner_verb = ""
+            s.pending_echo_prompt = ""
             s.pending_approval = .None
-            if !s.queued_steer.is_empty() {
-                s.queued_steer = ""
-            }
+            s.queued_steer = ""
             s.phase = .Idle
             s.status_note = "Ready"
         }
         .TurnAborted { seq } => {
             if seq > 0u64 && seq <= s.last_seq { return }
             if seq > 0u64 { s.last_seq = seq }
+            if !s.live_reply.is_empty() {
+                let partial: str = std.mem.replace(mut s.live_reply, "")
+                push_transcript_entry(mut s, TranscriptEntry {
+                    kind: .AssistantTurn,
+                    turn: s.session.summary.turns,
+                    title: "Assistant",
+                    body: partial,
+                    meta: "Worked · interrupted",
+                    ok: true,
+                })
+            }
             s.live_reasoning = ""
-            s.live_reply = ""
+            s.live_tool_name = ""
+            s.live_tool_detail = ""
+            s.spinner_verb = ""
+            s.pending_echo_prompt = ""
             s.pending_approval = .None
             s.queued_steer = ""
             s.phase = .Idle
-            s.status_note = "Turn interrupted"
+            s.status_note = "Interrupted"
         }
         .TurnError { seq, error } => {
             if seq > 0u64 && seq <= s.last_seq { return }
             if seq > 0u64 { s.last_seq = seq }
             s.live_reasoning = ""
             s.live_reply = ""
+            s.live_tool_name = ""
+            s.live_tool_detail = ""
+            s.spinner_verb = ""
+            s.pending_echo_prompt = ""
             s.pending_approval = .None
             s.phase = .Idle
             s.status_note = "Turn error"
@@ -361,25 +663,191 @@ priv fn settle_pending_approval(mut s: TuiAppState, decision: str) -> tui.Action
         decision: decision.clone(),
     })
     s.phase = if !s.queued_steer.is_empty() { .SteerQueued } else { .Streaming }
-    s.status_note = "Sent approval (${decision})"
+    s.spinner_verb = "Sent approval (${decision})…"
     .Redraw
+}
+
+priv fn split_slash_cmd(trimmed: str) -> (str, str) {
+    let without_slash: view str = trimmed[1..trimmed.len()]
+    match (try without_slash.find(" ")).ok() {
+        .Some(sp) => {
+            let name_v: view str = without_slash[0..sp]
+            let rest_v: view str = without_slash[(sp + 1u64)..without_slash.len()]
+            (name_v.to_owned(), rest_v.trim())
+        }
+        .None => (without_slash.to_owned(), "")
+    }
+}
+
+priv fn handle_slash_submission(mut s: TuiAppState, trimmed: str) -> Option<tui.Action> {
+    if trimmed == "?" {
+        s.input.clear()
+        s.autocomplete_open = false
+        push_info_notice(
+            mut s,
+            "Shortcuts: Enter send/steer · Shift+Tab cycle model · Ctrl+O toggle thinking · Up/Down prompt history · Esc interrupt · Ctrl+C ×2 exit\nCommands: /model · /resume · /new · /clear · /bypass · /effort <low|medium|high|xhigh> · /compact · /diff · /rewind · /export · /status · /quit",
+        )
+        return .Some(.Redraw)
+    }
+    if !trimmed.starts_with("/") {
+        return .None
+    }
+    let (cmd, arg) = split_slash_cmd(trimmed)
+    if cmd == "quit" || cmd == "exit" || cmd == "q" {
+        s.input.clear()
+        return .Some(.Quit)
+    }
+    if cmd == "help" || cmd == "?" || cmd == "keys" || cmd == "shortcuts" {
+        s.input.clear()
+        s.autocomplete_open = false
+        push_info_notice(
+            mut s,
+            "Psionic Code Commands:\n  /model [name]      Switch model or open model picker (Shift+Tab cycles)\n  /resume [id]       Browse & resume saved sessions\n  /new, /clear       Start a fresh session / clear conversation\n  /bypass [on|off]   Toggle bypassing permissions vs asking permissions\n  /effort <level>    Set reasoning effort (off | low | medium | high | xhigh)\n  /compact [focus]   Compact conversation context\n  /diff              Inspect workspace git diff\n  /rewind [turns]    Rewind conversation and workspace edits\n  /export [path]     Export session to ATIF-v2.0 or Markdown\n  /status            Show active model, endpoint, session ID & token totals\n  /quit              Exit Psionic Code",
+        )
+        return .Some(.Redraw)
+    }
+    if cmd == "new" || cmd == "reset" {
+        s.input.clear()
+        s.autocomplete_open = false
+        reset_local_transcript(mut s)
+        s.outbox.push(OutboundCommand.StartFreshSession)
+        s.status_note = "Started new session"
+        return .Some(.Redraw)
+    }
+    if cmd == "clear" {
+        s.input.clear()
+        s.autocomplete_open = false
+        reset_local_transcript(mut s)
+        s.outbox.push(OutboundCommand.DaemonCommand { command: "/clear" })
+        s.status_note = "Cleared conversation history"
+        return .Some(.Redraw)
+    }
+    if cmd == "model" || cmd == "models" {
+        s.input.clear()
+        s.autocomplete_open = false
+        if arg.is_empty() {
+            open_model_picker(mut s)
+        } else {
+            apply_model_switch(mut s, arg)
+            let disp: str = format_model_display_name(s.session.summary.model)
+            let back: str = format_endpoint_backend(s.session.summary.provider, s.session.summary.model)
+            push_info_notice(mut s, "Switched model to ${disp} (${back}).")
+        }
+        return .Some(.Redraw)
+    }
+    if cmd == "effort" {
+        s.input.clear()
+        s.autocomplete_open = false
+        if arg == "off" || arg == "low" || arg == "medium" || arg == "high" || arg == "xhigh" || arg == "auto" {
+            s.reasoning_effort = arg.clone()
+            s.outbox.push(OutboundCommand.ConfigureSession {
+                model: s.session.summary.model.clone(),
+                provider: s.session.summary.provider.clone(),
+                base_url: s.base_url.clone(),
+                permission_mode: s.permission_mode.clone(),
+                reasoning_effort: s.reasoning_effort.clone(),
+            })
+            push_info_notice(mut s, "Reasoning effort set to ${arg}.")
+        } else {
+            push_info_notice(mut s, "Current reasoning effort: ${s.reasoning_effort}. Usage: /effort <off|low|medium|high|xhigh>")
+        }
+        return .Some(.Redraw)
+    }
+    if cmd == "bypass" || cmd == "permissions" || cmd == "perm" {
+        s.input.clear()
+        s.autocomplete_open = false
+        let next_pm: str = if arg == "off" || arg == "ask" || arg == "false" {
+            "ask"
+        } else if arg == "on" || arg == "true" || arg == "bypass" {
+            "bypassPermissions"
+        } else if s.permission_mode == "bypassPermissions" {
+            "ask"
+        } else {
+            "bypassPermissions"
+        }
+        s.permission_mode = next_pm.clone()
+        s.outbox.push(OutboundCommand.ConfigureSession {
+            model: s.session.summary.model.clone(),
+            provider: s.session.summary.provider.clone(),
+            base_url: s.base_url.clone(),
+            permission_mode: next_pm.clone(),
+            reasoning_effort: s.reasoning_effort.clone(),
+        })
+        let label: str = if next_pm == "bypassPermissions" {
+            "Bypass permissions enabled (bypassing permissions)."
+        } else {
+            "Permission prompts enabled (asking permissions)."
+        }
+        push_info_notice(mut s, label)
+        return .Some(.Redraw)
+    }
+    if cmd == "resume" || cmd == "continue" || cmd == "sessions" {
+        s.input.clear()
+        s.autocomplete_open = false
+        s.outbox.push(OutboundCommand.ResumeSavedSession { selector: arg })
+        return .Some(.Redraw)
+    }
+    if cmd == "export" {
+        s.input.clear()
+        s.autocomplete_open = false
+        s.outbox.push(OutboundCommand.ExportSession { output_path: arg })
+        return .Some(.Redraw)
+    }
+    if cmd == "rewind" || cmd == "undo" {
+        s.input.clear()
+        s.autocomplete_open = false
+        let n_turns: u64 = if arg.is_empty() {
+            1u64
+        } else {
+            try { std.num.parse_u64(arg)? } catch {
+                std.Malformed { .. } => 1u64,
+                std.Overflow { .. } => 1u64,
+            }
+        }
+        s.outbox.push(OutboundCommand.RewindTurns { turns: n_turns })
+        return .Some(.Redraw)
+    }
+    if cmd == "status" {
+        s.input.clear()
+        s.autocomplete_open = false
+        let disp: str = format_model_display_name(s.session.summary.model)
+        let back: str = format_endpoint_backend(s.session.summary.provider, s.session.summary.model)
+        let conn: str = if s.daemon_attached { "attached to Psionic daemon" } else { "local direct mode" }
+        push_info_notice(
+            mut s,
+            "Session: ${s.session.summary.session_id} (${conn})\nModel: ${disp} · ${back} (${s.reasoning_effort})\nPermissions: ${s.permission_mode}\nTurns: ${s.session.summary.turns} · Tokens: ${s.session.summary.input_tokens} in / ${s.session.summary.output_tokens} out (${s.session.summary.cached_tokens} cached)",
+        )
+        return .Some(.Redraw)
+    }
+    if cmd == "compact" || cmd == "diff" || cmd == "context" || cmd == "doctor" || cmd == "todos" || cmd == "todo" || cmd == "skills" || cmd == "memory" {
+        s.input.clear()
+        s.autocomplete_open = false
+        s.outbox.push(OutboundCommand.DaemonCommand { command: trimmed.clone() })
+        s.status_note = "Running ${trimmed}…"
+        return .Some(.Redraw)
+    }
+    .None
 }
 
 priv fn submit_composer_text(mut s: TuiAppState) -> tui.Action {
     let raw: str = s.input.text()
     let trimmed: str = raw.trim()
     if trimmed.is_empty() { return .None }
-    if trimmed == "/quit" || trimmed == "/exit" {
-        s.input.clear()
-        return .Quit
+
+    if handle_slash_submission(mut s, trimmed) is .Some(act) {
+        return act
     }
-    if trimmed == "/clear" {
-        s.input.clear()
-        s.autocomplete_open = false
-        return .Redraw
-    }
+
     s.input.clear()
     s.autocomplete_open = false
+    s.ctrl_c_armed_ns = 0i64
+
+    // Record in composer Up/Down recall ring
+    if s.prompt_history.is_empty() || s.prompt_history[s.prompt_history.len() - 1u64] != trimmed {
+        s.prompt_history.push(trimmed.clone())
+    }
+    s.history_cursor = s.prompt_history.len()
+    s.history_draft = ""
 
     let is_steer: bool = match s.phase {
         .Streaming => true
@@ -393,10 +861,21 @@ priv fn submit_composer_text(mut s: TuiAppState) -> tui.Action {
         if s.phase is .Streaming {
             s.phase = .SteerQueued
         }
-        s.status_note = "Steer sent"
+        s.spinner_verb = "Steer sent…"
     } else {
         s.phase = .Streaming
-        s.status_note = "Submitted prompt"
+        s.spinner_verb = "Preparing ${format_model_display_name(s.session.summary.model)}…"
+        s.status_note = ""
+        s.pending_echo_prompt = trimmed.clone()
+        s.session.summary.turns += 1u64
+        push_transcript_entry(mut s, TranscriptEntry {
+            kind: .UserPrompt,
+            turn: s.session.summary.turns,
+            title: "You",
+            body: trimmed.clone(),
+            meta: "",
+            ok: true,
+        })
     }
     s.outbox.push(OutboundCommand.SendPrompt {
         prompt: trimmed,
@@ -428,17 +907,19 @@ pub fn handle_ui_msg(mut s: TuiAppState, move msg: UiMsg) -> tui.Action {
         .LocalChunk { is_reasoning, text } => {
             if is_reasoning {
                 s.live_reasoning.push(text)
+                s.spinner_verb = "Thinking…"
             } else {
                 s.live_reply.push(text)
+                s.spinner_verb = "Responding…"
             }
             s.phase = .Streaming
             .Redraw
         }
         .LocalDone { reply, in_tok, out_tok } => {
-            s.session.summary.turns += 1u64
             let tnum: u64 = s.session.summary.turns
             s.session.summary.input_tokens += in_tok
             s.session.summary.output_tokens += out_tok
+            s.context_tokens = in_tok + out_tok
             if !s.live_reasoning.is_empty() {
                 let rb: str = std.mem.replace(mut s.live_reasoning, "")
                 push_transcript_entry(mut s, TranscriptEntry {
@@ -446,21 +927,23 @@ pub fn handle_ui_msg(mut s: TuiAppState, move msg: UiMsg) -> tui.Action {
                     turn: tnum,
                     title: "Thinking",
                     body: rb,
-                    meta: "Turn ${tnum}",
+                    meta: "",
                     ok: true,
                 })
             }
             let final_text: str = if !reply.is_empty() { reply } else { std.mem.replace(mut s.live_reply, "") }
             s.live_reply = ""
+            s.pending_echo_prompt = ""
             push_transcript_entry(mut s, TranscriptEntry {
                 kind: .AssistantTurn,
                 turn: tnum,
                 title: "Assistant",
                 body: final_text,
-                meta: "in ${in_tok} · out ${out_tok}",
+                meta: "Worked · ${out_tok} tok",
                 ok: true,
             })
             s.phase = .Idle
+            s.spinner_verb = ""
             s.status_note = "Ready"
             .Redraw
         }
@@ -479,7 +962,7 @@ pub fn handle_ui_msg(mut s: TuiAppState, move msg: UiMsg) -> tui.Action {
 }
 
 pub fn handle_terminal_event(mut s: TuiAppState, ev: terminal.Event, rx_buf: [u8]) -> tui.Action {
-    let vh: i64 = if s.rows > 6u16 { (s.rows - 6u16).to_i64() } else { 6i64 }
+    let vh: i64 = if s.rows > 6u16 { (s.rows - 5u16).to_i64() } else { 6i64 }
     match ev {
         .Resize { cols, rows, .. } => {
             if cols > 0u32 && rows > 0u32 {
@@ -516,33 +999,88 @@ pub fn handle_terminal_event(mut s: TuiAppState, ev: terminal.Event, rx_buf: [u8
         .Key { code, mods, kind, .. } => {
             if kind == terminal.KEY_RELEASE { return .None }
 
-            // Ctrl+C / Ctrl+Q: abort active turn or quit when idle.
+            // Interactive `/model` or `/resume` picker modal navigation
+            if !(s.picker_mode is .None) {
+                if code == terminal.KEY_ESCAPE {
+                    s.picker_mode = .None
+                    return .Redraw
+                }
+                if code == terminal.KEY_DOWN && !s.picker_ids.is_empty() {
+                    s.picker_selected = (s.picker_selected + 1u64) % s.picker_ids.len()
+                    return .Redraw
+                }
+                if code == terminal.KEY_UP && !s.picker_ids.is_empty() {
+                    s.picker_selected = if s.picker_selected == 0u64 {
+                        s.picker_ids.len() - 1u64
+                    } else {
+                        s.picker_selected - 1u64
+                    }
+                    return .Redraw
+                }
+                if code == terminal.KEY_ENTER && !s.picker_ids.is_empty() {
+                    let chosen_id: str = s.picker_ids[s.picker_selected].clone()
+                    let mode_was: PickerMode = s.picker_mode
+                    s.picker_mode = .None
+                    if mode_was is .Model {
+                        apply_model_switch(mut s, chosen_id)
+                        let disp: str = format_model_display_name(s.session.summary.model)
+                        let back: str = format_endpoint_backend(s.session.summary.provider, s.session.summary.model)
+                        push_info_notice(mut s, "Switched model to ${disp} (${back}).")
+                    } else if mode_was is .Resume {
+                        s.outbox.push(OutboundCommand.ResumeSavedSession { selector: chosen_id })
+                    }
+                    return .Redraw
+                }
+                return .None
+            }
+
+            // Ctrl shortcuts (`Ctrl+C ×2` exit / abort, `Ctrl+Q` / `Ctrl+D` quit, `Ctrl+O` toggle thinking)
             if (mods & terminal.MOD_CTRL) != 0u8 {
-                if code == 'q' || code == 'd' {
+                if code == 'q' || (code == 'd' && s.input.is_empty()) {
                     return .Quit
                 }
                 if code == 'c' {
-                    if s.phase is .Idle {
+                    if !(s.phase is .Idle) {
+                        s.outbox.push(OutboundCommand.AbortTurn)
+                        s.spinner_verb = "Interrupting…"
+                        return .Redraw
+                    }
+                    if !s.input.is_empty() {
+                        s.input.clear()
+                        s.autocomplete_open = false
+                        s.status_note = "Cleared draft"
+                        return .Redraw
+                    }
+                    if s.ctrl_c_armed_ns > 0i64 {
                         return .Quit
                     }
-                    s.outbox.push(OutboundCommand.AbortTurn)
-                    s.status_note = "Aborting turn..."
+                    s.ctrl_c_armed_ns = 1i64
+                    s.status_note = "Press Ctrl+C again to exit"
                     return .Redraw
                 }
                 if code == 'o' {
                     s.show_thinking = !s.show_thinking
+                    s.status_note = if s.show_thinking { "Thinking visible" } else { "Thinking hidden" }
                     return .Redraw
                 }
             }
 
-            // Single-keystroke `[y]` / `[a]` / `[n]` shortcuts when composer is empty & approval is pending.
+            s.ctrl_c_armed_ns = 0i64
+
+            // Shift+Tab cycles primary models (matches main `psi`)
+            if code == terminal.KEY_TAB && (mods & terminal.MOD_SHIFT) != 0u8 {
+                cycle_primary_model(mut s)
+                return .Redraw
+            }
+
+            // Single-keystroke `[y]` / `[a]` / `[n]` shortcuts when composer is empty & approval is pending
             if s.pending_approval.is_some() && s.input.is_empty() && mods == 0u8 {
                 if code == 'y' { return settle_pending_approval(mut s, "allow") }
                 if code == 'a' { return settle_pending_approval(mut s, "allow-session") }
                 if code == 'n' { return settle_pending_approval(mut s, "deny") }
             }
 
-            // Autocomplete navigation (`Tab`, `Up`, `Down`, `Escape`).
+            // Autocomplete navigation (`Tab`, `Up`, `Down`, `Escape`)
             if s.autocomplete_open && !s.autocomplete_items.is_empty() {
                 if code == terminal.KEY_TAB {
                     apply_selected_autocomplete(mut s)
@@ -566,6 +1104,41 @@ pub fn handle_terminal_event(mut s: TuiAppState, ev: terminal.Event, rx_buf: [u8
                 }
             }
 
+            // `Esc` interrupts an active turn or clears composer draft
+            if code == terminal.KEY_ESCAPE {
+                if !(s.phase is .Idle) {
+                    s.outbox.push(OutboundCommand.AbortTurn)
+                    s.spinner_verb = "Interrupting…"
+                    return .Redraw
+                }
+                if !s.input.is_empty() {
+                    s.input.clear()
+                    return .Redraw
+                }
+                return .None
+            }
+
+            // Prompt history recall (`Up` / `Down`) when autocomplete is closed
+            if code == terminal.KEY_UP && !s.prompt_history.is_empty() {
+                if s.history_cursor == s.prompt_history.len() {
+                    s.history_draft = s.input.text()
+                }
+                if s.history_cursor > 0u64 {
+                    s.history_cursor -= 1u64
+                    s.input.set_text(s.prompt_history[s.history_cursor].clone())
+                }
+                return .Redraw
+            }
+            if code == terminal.KEY_DOWN && s.history_cursor < s.prompt_history.len() {
+                s.history_cursor += 1u64
+                if s.history_cursor == s.prompt_history.len() {
+                    s.input.set_text(s.history_draft.clone())
+                } else {
+                    s.input.set_text(s.prompt_history[s.history_cursor].clone())
+                }
+                return .Redraw
+            }
+
             if code == terminal.KEY_PAGE_UP {
                 s.vlist.set_follow_tail(false, vh)
                 s.vlist.scroll_by(-10i64, vh)
@@ -578,7 +1151,7 @@ pub fn handle_terminal_event(mut s: TuiAppState, ev: terminal.Event, rx_buf: [u8
                 return .Redraw
             }
             if code == terminal.KEY_ENTER && (mods & terminal.MOD_SHIFT) == 0u8 {
-                if s.autocomplete_open && s.input.text().starts_with("@") {
+                if s.autocomplete_open && s.input.text().contains("@") && !s.autocomplete_is_cmd {
                     apply_selected_autocomplete(mut s)
                     return .Redraw
                 }
@@ -595,6 +1168,7 @@ pub fn handle_terminal_event(mut s: TuiAppState, ev: terminal.Event, rx_buf: [u8
 
 priv fn ensure_daemon_session_attached(mut s: TuiAppState, reg: DaemonRegistration) -> bool needs { std.sys.Net } {
     if s.daemon_attached { return true }
+    if !daemon_health(reg) { return false }
     let cwd_s: str = if s.session.summary.cwd.is_empty() { "." } else { s.session.summary.cwd.clone() }
     let cur_sid: str = s.session.summary.session_id.clone()
     let resume_id: str = if cur_sid.is_empty() || cur_sid == "new-session" || cur_sid == "interactive" {
@@ -602,18 +1176,31 @@ priv fn ensure_daemon_session_attached(mut s: TuiAppState, reg: DaemonRegistrati
     } else {
         cur_sid
     }
+    let opts: CreateDaemonSessionOpts = CreateDaemonSessionOpts {
+        cwd: cwd_s.clone(),
+        model: s.session.summary.model.clone(),
+        provider: s.session.summary.provider.clone(),
+        base_url: s.base_url.clone(),
+        permission_mode: s.permission_mode.clone(),
+        reasoning_effort: s.reasoning_effort.clone(),
+        resume_session_id: resume_id.clone(),
+    }
     let first_try: Result<DaemonSessionSummary, LoopbackError> = try {
-        daemon_create_session(reg, CreateDaemonSessionOpts {
-            cwd: cwd_s.clone(),
-            resume_session_id: resume_id.clone(),
-        })?
+        daemon_create_session(reg, opts)?
     }
     let resolved: Result<DaemonSessionSummary, LoopbackError> = match move first_try {
         .Ok(created) => .Ok(created)
         .Err(e) => {
             if !resume_id.is_empty() {
                 try {
-                    daemon_create_session(reg, CreateDaemonSessionOpts { cwd: cwd_s })?
+                    daemon_create_session(reg, CreateDaemonSessionOpts {
+                        cwd: cwd_s,
+                        model: s.session.summary.model.clone(),
+                        provider: s.session.summary.provider.clone(),
+                        base_url: s.base_url.clone(),
+                        permission_mode: s.permission_mode.clone(),
+                        reasoning_effort: s.reasoning_effort.clone(),
+                    })?
                 }
             } else {
                 .Err(e)
@@ -626,13 +1213,17 @@ priv fn ensure_daemon_session_attached(mut s: TuiAppState, reg: DaemonRegistrati
             if !created.model.is_empty() {
                 s.session.summary.model = created.model
             }
+            if !created.provider.is_empty() {
+                s.session.summary.provider = created.provider
+            }
+            if !created.permission_mode.is_empty() {
+                s.permission_mode = created.permission_mode
+            }
+            s.last_seq = created.latest_seq
             s.daemon_attached = true
             true
         }
-        .Err(_) => {
-            s.status_note = "Daemon session attach failed"
-            false
-        }
+        .Err(_) => false
     }
 }
 
@@ -640,7 +1231,7 @@ priv fn poll_live_daemon_events(mut s: TuiAppState, reg_opt: Option<DaemonRegist
     if !s.daemon_attached || (s.phase is .Idle) { return }
     let .Some(reg) = reg_opt else { return }
     let now_ns: i64 = std.time.wall_ns()
-    if s.last_poll_ns > 0i64 && now_ns > s.last_poll_ns && (now_ns - s.last_poll_ns) < 50_000_000i64 {
+    if s.last_poll_ns > 0i64 && now_ns > s.last_poll_ns && (now_ns - s.last_poll_ns) < 40_000_000i64 {
         return
     }
     s.last_poll_ns = now_ns
@@ -654,61 +1245,348 @@ priv fn poll_live_daemon_events(mut s: TuiAppState, reg_opt: Option<DaemonRegist
     }
 }
 
-priv fn drain_outbox_to_daemon(mut s: TuiAppState, reg_opt: Option<DaemonRegistration>) needs { std.sys.Net } {
-    if s.outbox.is_empty() { return }
-    let .Some(reg) = reg_opt else {
-        s.outbox.clear()
-        s.phase = .Idle
-        s.status_note = "No running daemon (start `psi --serve` or use `--local`)"
-        return
-    }
-    if !ensure_daemon_session_attached(mut s, reg) {
-        s.outbox.clear()
-        s.phase = .Idle
-        return
-    }
-    let sid: str = s.session.summary.session_id.clone()
+priv fn open_resume_picker_from_disk(mut s: TuiAppState) needs { std.sys.Fs } {
+    let home: str = if s.home_dir.is_empty() { "." } else { s.home_dir.clone() }
     let cwd: str = s.session.summary.cwd.clone()
-    for i in 0..s.outbox.len() {
-        match s.outbox[i] {
-            .SendPrompt { prompt, steer } => {
-                // Note user prompt in transcript immediately when starting a fresh turn.
-                if !steer {
-                    s.session.summary.turns += 1u64
-                    push_transcript_entry(mut s, TranscriptEntry {
-                        kind: .UserPrompt,
-                        turn: s.session.summary.turns,
-                        title: "You",
-                        body: prompt.clone(),
-                        meta: "Turn ${s.session.summary.turns}",
-                        ok: true,
-                    })
+    let db_path: str = catalog_db_path_for_home(home)
+    let sdir: str = sessions_dir_for_home(home)
+    let rows: Vec<SessionSummary> = if (try std.sys.Fs.exists(db_path)) is .Ok(true) {
+        match (try list_catalog_sessions_sql(db_path, cwd, 12u64)) {
+            .Ok(r) => if !r.is_empty() { r } else {
+                match (try list_sessions_in_dir(sdir, cwd, 12u64)) {
+                    .Ok(f) => f, .Err(_) => []
                 }
-                if (try daemon_send_prompt(reg, sid, cwd, prompt, steer)).is_err() {
-                    s.phase = .Idle
-                    s.status_note = "Daemon prompt send failed"
+            }
+            .Err(_) => match (try list_sessions_in_dir(sdir, cwd, 12u64)) {
+                .Ok(f) => f, .Err(_) => []
+            }
+        }
+    } else {
+        match (try list_sessions_in_dir(sdir, cwd, 12u64)) {
+            .Ok(f) => f, .Err(_) => []
+        }
+    }
+    if rows.is_empty() {
+        push_info_notice(mut s, "No saved sessions found for this workspace yet.")
+        return
+    }
+    s.picker_ids.clear()
+    s.picker_labels.clear()
+    for i in 0..rows.len() {
+        let r: view SessionSummary = rows[i]
+        let prev: str = if r.first_prompt.is_empty() { "(empty prompt)" } else { r.first_prompt.clone() }
+        let mdisp: str = format_model_display_name(r.model)
+        s.picker_ids.push(r.session_id.clone())
+        s.picker_labels.push("${r.session_id} · ${mdisp} · ${r.turns} turns · ${prev}")
+    }
+    s.picker_selected = 0u64
+    s.picker_mode = .Resume
+}
+
+priv fn load_and_attach_saved_session(
+    mut s: TuiAppState,
+    selector: str,
+    reg_opt: Option<DaemonRegistration>,
+) needs { std.sys.Fs, std.sys.Net } {
+    let home: str = if s.home_dir.is_empty() { "." } else { s.home_dir.clone() }
+    let cwd: str = s.session.summary.cwd.clone()
+    let path_opt: Option<str> = match (try resolve_session_path(selector, home, cwd)) {
+        .Ok(p) => p
+        .Err(_) => .None
+    }
+    let .Some(spath) = path_opt else {
+        push_info_notice(mut s, "No saved session matched '${selector}'.")
+        return
+    }
+    let loaded_res: Result<LoadedSession, std.sys.IoError> = try { load_session_file(spath)? }
+    let .Ok(loaded) = move loaded_res else {
+        push_info_notice(mut s, "Failed reading session file.")
+        return
+    }
+    let vh: i64 = if s.rows > 6u16 { (s.rows - 5u16).to_i64() } else { 6i64 }
+    s.context_tokens = loaded.summary.input_tokens + loaded.summary.output_tokens
+    s.vlist = build_session_vlist(loaded, s.cols, vh)
+    s.session = move loaded
+    s.daemon_attached = false
+    s.last_seq = 0u64
+    if reg_opt is .Some(reg) {
+        let _ = ensure_daemon_session_attached(mut s, reg)
+    }
+    s.status_note = "Resumed ${s.session.summary.session_id}"
+}
+
+priv fn run_fallback_local_turn(mut s: TuiAppState, prompt: str) needs { std.sys.Clock, std.sys.Fs, std.sys.Net } {
+    let ep_res: Result<LocalPsionicEndpoint, LoopbackError> = discover_local_psionic_endpoint(s.base_url)
+    let .Ok(ep) = move ep_res else {
+        s.phase = .Idle
+        s.spinner_verb = ""
+        push_transcript_entry(mut s, TranscriptEntry {
+            kind: .TurnError,
+            turn: s.session.summary.turns,
+            title: "Connection error",
+            body: "No running Psionic daemon (`service.json`) or local Psionic server found on 127.0.0.1.",
+            meta: "Error",
+            ok: false,
+        })
+        return
+    }
+    let home: str = if s.home_dir.is_empty() { "." } else { s.home_dir.clone() }
+    let sid: str = if s.session.summary.session_id.is_empty() || s.session.summary.session_id == "new-session" {
+        "local-blood-session"
+    } else {
+        s.session.summary.session_id.clone()
+    }
+    s.session.summary.session_id = sid.clone()
+    let prev_u: str = if s.session.summary.turns > 1u64 {
+        "${sid}-t${s.session.summary.turns - 1u64}-a"
+    } else {
+        ""
+    }
+    let turn_res: Result<LocalTurnResult, LoopbackError> = try {
+        stream_local_psionic_turn(
+            LocalStreamTurnInput {
+                home_dir: home,
+                cwd: s.session.summary.cwd.clone(),
+                session_id: sid,
+                prev_uuid: prev_u,
+                turn_num: s.session.summary.turns,
+                endpoint: ep,
+                model_override: s.session.summary.model.clone(),
+                prompt: prompt.clone(),
+                max_tokens: 1024u64,
+            },
+            { is_r, chunk =>
+                if is_r { s.live_reasoning.push(chunk) } else { s.live_reply.push(chunk) }
+            },
+        )?
+    }
+    match move turn_res {
+        .Ok(done) => {
+            s.session.summary.input_tokens += done.input_tokens
+            s.session.summary.output_tokens += done.output_tokens
+            s.context_tokens = done.input_tokens + done.output_tokens
+            if !done.reasoning.is_empty() {
+                s.live_reasoning = ""
+                push_transcript_entry(mut s, TranscriptEntry {
+                    kind: .AssistantThinking,
+                    turn: s.session.summary.turns,
+                    title: "Thinking",
+                    body: done.reasoning,
+                    meta: "",
+                    ok: true,
+                })
+            }
+            s.live_reply = ""
+            s.pending_echo_prompt = ""
+            let tps_tenths: u64 = if done.elapsed_ms > 0u64 {
+                (done.output_tokens * 10_000u64) / done.elapsed_ms
+            } else {
+                0u64
+            }
+            push_transcript_entry(mut s, TranscriptEntry {
+                kind: .AssistantTurn,
+                turn: s.session.summary.turns,
+                title: "Assistant",
+                body: done.reply,
+                meta: format_worked_summary(done.elapsed_ms, tps_tenths, done.output_tokens),
+                ok: true,
+            })
+            s.phase = .Idle
+            s.spinner_verb = ""
+            s.status_note = "Ready"
+        }
+        .Err(e) => {
+            s.phase = .Idle
+            s.spinner_verb = ""
+            s.live_reasoning = ""
+            s.live_reply = ""
+            let emsg: str = match e {
+                .Io { msg } => msg.clone()
+                .HttpStatus { status, body } => "HTTP ${status}: ${body}"
+                _ => "Local sidecar stream failed"
+            }
+            push_transcript_entry(mut s, TranscriptEntry {
+                kind: .TurnError,
+                turn: s.session.summary.turns,
+                title: "Turn error",
+                body: emsg,
+                meta: "Error",
+                ok: false,
+            })
+        }
+    }
+}
+
+priv fn drain_outbox_to_daemon(
+    mut s: TuiAppState,
+    reg_opt: Option<DaemonRegistration>,
+) needs { std.sys.Clock, std.sys.Fs, std.sys.Net } {
+    if s.outbox.is_empty() { return }
+    let cmds: Vec<OutboundCommand> = std.mem.replace(mut s.outbox, [])
+
+    for i in 0..cmds.len() {
+        match cmds[i] {
+            .ResumeSavedSession { selector } => {
+                if selector.is_empty() {
+                    open_resume_picker_from_disk(mut s)
+                } else {
+                    load_and_attach_saved_session(mut s, selector, reg_opt)
+                }
+            }
+            .ExportSession { output_path } => {
+                let out_p: str = if output_path.is_empty() {
+                    std.path.join(
+                        if s.session.summary.cwd.is_empty() { "." } else { s.session.summary.cwd.clone() },
+                        "${s.session.summary.session_id}.atif.jsonl",
+                    )
+                } else {
+                    output_path.clone()
+                }
+                let buf: std.bytes.Bytes = std.bytes.Bytes.with_capacity(2048)
+                if out_p.ends_with(".md") {
+                    export_session_markdown(s.session, mut buf)
+                } else {
+                    export_session_atif_v2(s.session, mut buf)
+                }
+                let n_written: u64 = buf.len()
+                match (try std.sys.Fs.write(out_p, std.bytes.Bytes.into_vec(move buf))) {
+                    .Ok(_) => push_info_notice(mut s, "Exported ${n_written} bytes -> ${out_p}")
+                    .Err(_) => push_info_notice(mut s, "Failed writing export to ${out_p}")
+                }
+            }
+            .StartFreshSession => {
+                s.session.summary.session_id = "new-session"
+                s.daemon_attached = false
+                s.last_seq = 0u64
+                if reg_opt is .Some(reg) {
+                    let _ = ensure_daemon_session_attached(mut s, reg)
+                }
+            }
+            .ConfigureSession { model, provider, base_url, permission_mode, reasoning_effort } => {
+                if reg_opt is .Some(reg) {
+                    if ensure_daemon_session_attached(mut s, reg) {
+                        let sid: str = s.session.summary.session_id.clone()
+                        let cwd: str = s.session.summary.cwd.clone()
+                        match (try daemon_configure_session(reg, sid, cwd, ConfigureDaemonSessionOpts {
+                            model: model.clone(),
+                            provider: provider.clone(),
+                            base_url: base_url.clone(),
+                            permission_mode: permission_mode.clone(),
+                            reasoning_effort: reasoning_effort.clone(),
+                        })) {
+                            .Ok(_) | .Err(_) => {}
+                        }
+                    }
+                }
+            }
+            .DaemonCommand { command } => {
+                if reg_opt is .Some(reg) {
+                    if ensure_daemon_session_attached(mut s, reg) {
+                        let sid: str = s.session.summary.session_id.clone()
+                        let cwd: str = s.session.summary.cwd.clone()
+                        match (try daemon_execute_command(reg, sid, cwd, command)) {
+                            .Ok(out_txt) => {
+                                if !out_txt.trim().is_empty() {
+                                    push_info_notice(mut s, out_txt.trim())
+                                }
+                                s.status_note = "Ready"
+                            }
+                            .Err(_) => {
+                                s.status_note = "Command failed"
+                            }
+                        }
+                    }
+                }
+            }
+            .RewindTurns { turns } => {
+                if reg_opt is .Some(reg) {
+                    if ensure_daemon_session_attached(mut s, reg) {
+                        let sid: str = s.session.summary.session_id.clone()
+                        let cwd: str = s.session.summary.cwd.clone()
+                        match (try daemon_rewind_session(reg, sid, cwd, turns)) {
+                            .Ok(msg) => push_info_notice(mut s, msg)
+                            .Err(_) => push_info_notice(mut s, "Rewind failed.")
+                        }
+                    }
+                }
+            }
+            .SendPrompt { prompt, steer } => {
+                let now_ns: i64 = std.time.wall_ns()
+                if !steer {
+                    s.turn_started_ns = now_ns
+                    if !s.home_dir.is_empty() {
+                        let ts_ms: u64 = if now_ns > 0i64 { (now_ns / 1_000_000i64).to_u64() } else { 1_798_000_000_000u64 }
+                        match (try append_prompt_history_record(PromptHistoryWrite {
+                            home_dir: s.home_dir.clone(),
+                            display: prompt.clone(),
+                            project: s.session.summary.cwd.clone(),
+                            session_id: s.session.summary.session_id.clone(),
+                            ts_ms,
+                        })) {
+                            .Ok(_) | .Err(_) => {}
+                        }
+                    }
+                }
+
+                let sent_via_daemon: bool = if reg_opt is .Some(reg) {
+                    if ensure_daemon_session_attached(mut s, reg) {
+                        let sid: str = s.session.summary.session_id.clone()
+                        let cwd: str = s.session.summary.cwd.clone()
+                        match (try daemon_send_prompt(reg, sid, cwd, prompt, steer)) {
+                            .Ok(_) => true
+                            .Err(_) => false
+                        }
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
+
+                if !sent_via_daemon && !steer {
+                    run_fallback_local_turn(mut s, prompt)
+                } else if !sent_via_daemon && steer {
+                    s.status_note = "Steer failed (daemon unreachable)"
                 }
             }
             .SettleApproval { approval_id, decision } => {
-                if (try daemon_settle_approval(reg, sid, approval_id, decision)).is_err() {
-                    s.status_note = "Daemon approval send failed"
+                if reg_opt is .Some(reg) {
+                    let sid: str = s.session.summary.session_id.clone()
+                    if (try daemon_settle_approval(reg, sid, approval_id, decision)).is_err() {
+                        s.status_note = "Approval send failed"
+                    }
                 }
             }
             .AbortTurn => {
-                if (try daemon_abort_session(reg, sid)).is_err() {
-                    s.status_note = "Daemon abort send failed"
+                if reg_opt is .Some(reg) {
+                    if s.daemon_attached {
+                        let sid: str = s.session.summary.session_id.clone()
+                        if (try daemon_abort_session(reg, sid)).is_err() {
+                            s.phase = .Idle
+                            s.spinner_verb = ""
+                            s.status_note = "Interrupted"
+                        }
+                    } else {
+                        s.phase = .Idle
+                        s.spinner_verb = ""
+                        s.status_note = "Interrupted"
+                    }
+                } else {
+                    s.phase = .Idle
+                    s.spinner_verb = ""
+                    s.status_note = "Interrupted"
                 }
             }
         }
     }
-    s.outbox.clear()
 }
 
 pub fn run_interactive_tui(
     move initial_session: LoadedSession,
     daemon_reg: Option<DaemonRegistration>,
     move workspace_files: Vec<str>,
-) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Net, terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup } {
+    move boot: TuiBootConfig,
+) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup } {
     let caps: terminal.Caps = terminal.caps_from_env()
     let cfg: tui.RunConfig = tui.RunConfig {
         alt_screen: true,
@@ -720,6 +1598,7 @@ pub fn run_interactive_tui(
     }
     let rt: tui.Runtime<UiMsg> = tui.Runtime.new<UiMsg>(120u16, 36u16, .Dark, caps, cfg)
     let state: TuiAppState = new_tui_app_state(move initial_session, 120u16, 36u16, move workspace_files)
+    apply_boot_config(mut state, move boot)
     if daemon_reg is .Some(reg0) {
         let _ = ensure_daemon_session_attached(mut state, reg0)
     }

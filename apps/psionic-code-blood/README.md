@@ -24,8 +24,12 @@ blood build psionic_code_blood.main --release --opt=z --lto=full --strip-blame -
 ## CLI Usage
 
 ```sh
-# Launch interactive Darklit v2 TUI (auto-attaches to ~/.openagents/psionic-code/service.json if live)
-./psi-blood tui
+# Launch a fresh interactive Darklit v2 TUI (reads ~/.openagents/psionic-code/preferences.json & service.json)
+./psi-blood
+
+# Resume most recent workspace session (`-c`) or a specific session (`-r <id>`)
+./psi-blood -c
+./psi-blood -r <session-id>
 
 # Stream a $0.00 local turn directly against a loopback Psionic sidecar (e.g. psionic-glimmer-serve :8096)
 ./psi-blood --local --base-url http://127.0.0.1:8096 -p "Summarize Fenwick tree prefix sums"

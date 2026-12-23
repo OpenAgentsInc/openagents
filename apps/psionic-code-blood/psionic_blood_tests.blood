@@ -1,5 +1,6 @@
-/// Unit, `std.sys.MemFs`, `pkg/bsqlite` WAL catalog, strict-loopback security, interactive
-/// Darklit v2 `pkg/tui` reducer/frame/warm-alloc, and `std.Tape` property tests for `psi-blood`.
+/// Unit, `std.sys.MemFs`, `pkg/bsqlite` WAL catalog, strict-loopback security, real PascalCase
+/// `EngineTurnEvent` SSE decoding, interactive Darklit v2 `WelcomeCard` / slash-command / picker
+/// frame audits, and `std.Tape` property tests for `psi-blood`.
 namespace psionic_code_blood
 
 test "session_dag_reconstructs_active_rewind_branch_over_memfs" {
@@ -78,13 +79,47 @@ test "bsqlite_wal_catalog_and_history_jsonl_roundtrip_with_punctuation_queries" 
         assert listed[0].model == "local/muse-glimmer-1.5"
         assert listed[0].turns == 1u64
 
-        // Punctuation-bearing queries (`c++` and `tui/transcriptController.ts`) must never trip FTS5 syntax errors!
         let cpp_hits: Vec<CatalogSearchHit> = search_catalog_sessions_sql(db_path, "c++", "/work/openagents", 10u64)?
         assert !cpp_hits.is_empty()
         assert cpp_hits[0].session_id == "sess-sql-1"
 
         let path_hits: Vec<CatalogSearchHit> = search_catalog_sessions_sql(db_path, "tui/transcriptController.ts", "", 10u64)?
         assert !path_hits.is_empty()
+    }
+}
+
+test "preferences_git_branch_and_real_workspace_scanner_over_memfs" {
+    provide { std.sys.MemFs } {
+        let home: str = "/Users/dev"
+        let pc_dir: str = std.path.join(std.path.join(home, ".openagents"), "psionic-code")
+        std.sys.Fs.make_dir_all(pc_dir)?
+        std.sys.write_text(
+            std.path.join(pc_dir, "preferences.json"),
+            "{\"model\":\"local/muse-glimmer-1.5\",\"provider\":\"psionic-glimmer\",\"baseUrl\":\"http://127.0.0.1:8096/v1\",\"reasoningEffort\":\"xhigh\",\"theme\":\"dark\"}",
+        )?
+        let prefs: UserPreferences = read_user_preferences(home)
+        assert prefs.model == "local/muse-glimmer-1.5"
+        assert prefs.provider == "psionic-glimmer"
+        assert prefs.base_url == "http://127.0.0.1:8096/v1"
+        assert prefs.reasoning_effort == "xhigh"
+        assert format_model_display_name(prefs.model) == "Muse Glimmer 1.5"
+        assert format_endpoint_backend(prefs.provider, prefs.model) == "Local Metal"
+
+        let repo: str = "/Users/dev/work/openagents"
+        std.sys.Fs.make_dir_all(std.path.join(repo, ".git"))?
+        std.sys.write_text(std.path.join(std.path.join(repo, ".git"), "HEAD"), "ref: refs/heads/main\n")?
+        std.sys.Fs.make_dir_all(std.path.join(repo, "apps/psionic-code/src/tui"))?
+        std.sys.write_text(std.path.join(repo, "apps/psionic-code/src/tui/welcomeCard.ts"), "export const x = 1\n")?
+        std.sys.Fs.make_dir_all(std.path.join(repo, "node_modules/ignored-pkg"))?
+        std.sys.write_text(std.path.join(repo, "node_modules/ignored-pkg/index.js"), "ignored\n")?
+
+        assert detect_git_branch(repo) == "main"
+        assert detect_git_branch(std.path.join(repo, "apps/psionic-code")) == "main"
+        assert format_display_path(repo, home, 50u64) == "~/work/openagents"
+
+        let walked: Vec<str> = scan_workspace_files(repo, 100u64)
+        assert walked.len() == 1u64
+        assert walked[0] == "apps/psionic-code/src/tui/welcomeCard.ts"
     }
 }
 
@@ -102,10 +137,114 @@ test "strict_loopback_guard_blocks_https_and_wan_hosts" {
     assert bad_wan is .Err(LoopbackError.NonLoopbackBlocked { .. })
 }
 
-test "interactive_tui_reducer_drives_approval_steer_autocomplete_and_zero_layout_issues" {
+test "pascal_case_engine_turn_events_decode_cleanly_without_duplicate_user_prompt" {
+    let init_sess: LoadedSession = parse_session_bytes("new-session.jsonl", b"")
+    init_sess.summary.cwd = "/Users/dev/work/openagents"
+    init_sess.summary.model = "local/muse-glimmer-1.5"
+    init_sess.summary.provider = "psionic-glimmer"
+    let st: TuiAppState = new_tui_app_state(move init_sess, 110u16, 32u16, [])
+    apply_boot_config(mut st, TuiBootConfig {
+        home_dir: "/Users/dev",
+        git_branch: "main",
+        base_url: "http://127.0.0.1:8096/v1",
+        reasoning_effort: "xhigh",
+        permission_mode: "bypassPermissions",
+    })
+
+    // User submits prompt -> optimistic `UserPrompt` entry pushed immediately.
+    st.input.set_text("Explain Fenwick VList")
+    let _ = handle_terminal_event(mut st, terminal.Event.Key { code: terminal.KEY_ENTER, mods: 0u8, kind: terminal.KEY_PRESS }, b"")
+    assert st.phase is .Streaming
+    assert st.session.entries.len() == 1u64
+    st.outbox.clear()
+
+    // Daemon SSE `turn_start` echoes the exact same prompt -> must NOT create a duplicate `UserPrompt`!
+    let w_start: Option<DaemonWireEvent> = decode_daemon_log_entry(
+        b"{\"seq\":1,\"type\":\"turn_start\",\"turnNumber\":1,\"prompt\":\"Explain Fenwick VList\"}"
+    )
+    if w_start is .Some(ev1) { apply_daemon_wire_event(mut st, move ev1) }
+    assert st.session.entries.len() == 1u64
+
+    // PascalCase `EngineTurnEvent` stream (`SystemOneNotice` -> `ReasoningDelta` -> `ToolCallStart` -> `ToolCallResult` -> `Delta` -> `Done` -> `turn_complete`)
+    let w_sys: Option<DaemonWireEvent> = decode_daemon_log_entry(
+        b"{\"seq\":2,\"type\":\"turn_event\",\"event\":{\"_tag\":\"SystemOneNotice\",\"component\":\"engine_status\",\"summary\":\"Reading new context \\u00b7 52%\",\"latencyMs\":4,\"fallback\":false}}"
+    )
+    if w_sys is .Some(ev2) { apply_daemon_wire_event(mut st, move ev2) }
+    assert st.spinner_verb.contains("Reading new context")
+
+    let w_rsn: Option<DaemonWireEvent> = decode_daemon_log_entry(
+        b"{\"seq\":3,\"type\":\"turn_event\",\"event\":{\"_tag\":\"ReasoningDelta\",\"text\":\"Inspecting prefix sums.\"}}"
+    )
+    if w_rsn is .Some(ev3) { apply_daemon_wire_event(mut st, move ev3) }
+    assert st.live_reasoning == "Inspecting prefix sums."
+
+    let w_ts: Option<DaemonWireEvent> = decode_daemon_log_entry(
+        b"{\"seq\":4,\"type\":\"turn_event\",\"event\":{\"_tag\":\"ToolCallStart\",\"id\":\"c1\",\"name\":\"Read\",\"summary\":\"tui_view.blood\"}}"
+    )
+    if w_ts is .Some(ev4) { apply_daemon_wire_event(mut st, move ev4) }
+
+    let w_tr: Option<DaemonWireEvent> = decode_daemon_log_entry(
+        b"{\"seq\":5,\"type\":\"turn_event\",\"event\":{\"_tag\":\"ToolCallResult\",\"id\":\"c1\",\"name\":\"Read\",\"ok\":true,\"preview\":\"Read 380 lines\",\"fileDiff\":{\"file\":\"tui_view.blood\",\"before\":\"\",\"after\":\"\",\"additions\":4,\"deletions\":1,\"status\":\"modified\"}}}"
+    )
+    if w_tr is .Some(ev5) { apply_daemon_wire_event(mut st, move ev5) }
+
+    let w_d1: Option<DaemonWireEvent> = decode_daemon_log_entry(
+        b"{\"seq\":6,\"type\":\"turn_event\",\"event\":{\"_tag\":\"Delta\",\"text\":\"Fenwick VList updates heights in O(log n).\"}}"
+    )
+    if w_d1 is .Some(ev6) { apply_daemon_wire_event(mut st, move ev6) }
+    assert st.live_reply == "Fenwick VList updates heights in O(log n)."
+
+    let w_done: Option<DaemonWireEvent> = decode_daemon_log_entry(
+        b"{\"seq\":7,\"type\":\"turn_event\",\"event\":{\"_tag\":\"Done\",\"text\":\"Fenwick VList updates heights in O(log n).\",\"usage\":{\"inputTokens\":5120,\"outputTokens\":47,\"cachedInputTokens\":4096},\"metrics\":{\"totalMs\":975,\"outputTokPerSec\":53.7}}}"
+    )
+    if w_done is .Some(ev7) { apply_daemon_wire_event(mut st, move ev7) }
+
+    let w_end: Option<DaemonWireEvent> = decode_daemon_log_entry(
+        b"{\"seq\":8,\"type\":\"turn_complete\",\"turnNumber\":1}"
+    )
+    if w_end is .Some(ev8) { apply_daemon_wire_event(mut st, move ev8) }
+
+    assert st.phase is .Idle
+    // 1 UserPrompt + 1 AssistantThinking + 1 ToolCall + 1 AssistantTurn = 4 entries (zero duplicate user prompts!)
+    assert st.session.entries.len() == 4u64
+    assert st.session.entries[0].kind is .UserPrompt
+    assert st.session.entries[1].kind is .AssistantThinking
+    assert st.session.entries[2].kind is .ToolCall
+    assert st.session.entries[3].kind is .AssistantTurn
+    assert st.session.entries[3].body == "Fenwick VList updates heights in O(log n)."
+    assert st.session.entries[3].meta.contains("53.7 tok/s")
+
+    // Render interactive frame & verify WelcomeCard + HUD footer + zero layout/audit issues!
+    let app: tui.TestApp<UiMsg> = tui.TestApp.new<UiMsg>(110u16, 34u16)
+    let _ = app.draw() { v => draw_interactive_screen(mut st, mut v) }
+    assert tui.lint_layout(app.rt.view.decl, app.rt.laid).len() == 0u64
+    assert tui.audit_frame(app.rt.view.decl, app.rt.laid, app.rt.grid).len() == 0u64
+    assert app.contains("Psionic Code v0.6.0")
+    assert app.contains("Muse Glimmer 1.5")
+    assert app.contains("Local Metal")
+    assert app.contains("~/work/openagents")
+    assert app.contains("bypassing permissions")
+    assert app.contains("ctrl+c ×2 exit")
+    assert app.contains("Fenwick VList updates heights in O(log n).")
+}
+
+test "interactive_tui_reducer_drives_approval_steer_slash_commands_and_zero_layout_issues" {
     let init_sess: LoadedSession = parse_session_bytes("interactive.jsonl", b"")
     let files: Vec<str> = generate_synthetic_repo_paths(32u64)
     let st: TuiAppState = new_tui_app_state(move init_sess, 110u16, 32u16, move files)
+
+    // Slash commands (`/bypass`, `/effort xhigh`, `/model`) execute locally without sending LLM prompts!
+    st.input.set_text("/bypass")
+    let _ = handle_terminal_event(mut st, terminal.Event.Key { code: terminal.KEY_ENTER, mods: 0u8, kind: terminal.KEY_PRESS }, b"")
+    assert st.permission_mode == "ask"
+    assert st.phase is .Idle
+    st.outbox.clear()
+
+    st.input.set_text("/model")
+    let _ = handle_terminal_event(mut st, terminal.Event.Key { code: terminal.KEY_ENTER, mods: 0u8, kind: terminal.KEY_PRESS }, b"")
+    assert st.picker_mode is .Model
+    let _ = handle_terminal_event(mut st, terminal.Event.Key { code: terminal.KEY_ESCAPE, mods: 0u8, kind: terminal.KEY_PRESS }, b"")
+    assert st.picker_mode is .None
 
     // 1. Type `@tui/trans` and accept autocomplete.
     let _ = st.input.insert("@tui/transcript")
@@ -121,7 +260,7 @@ test "interactive_tui_reducer_drives_approval_steer_autocomplete_and_zero_layout
     assert st.outbox.len() == 1u64
     st.outbox.clear()
 
-    // 3. Receive SSE `turn_start` + `text_delta` + `approval_required`.
+    // 3. Receive SSE `turn_start` + `approval_required`.
     let e1: Option<DaemonWireEvent> = decode_daemon_log_entry(b"{\"seq\":1,\"type\":\"turn_start\",\"turnNumber\":1,\"prompt\":\"Inspect controller\"}")
     assert e1.is_some()
     if e1 is .Some(w1) { apply_daemon_wire_event(mut st, move w1) }
@@ -166,6 +305,7 @@ test "darklit_v2_warm_frame_allocates_zero_heap_blocks_and_sanitizes_ansi" {
     assert plain.output.contains("Psionic Code")
     assert plain.output.contains("$0.00 local")
     assert plain.output.contains("Ready")
+    assert plain.output.contains("ctrl+c ×2 exit")
     assert !plain.output.contains("■")
 }
 

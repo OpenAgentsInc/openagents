@@ -754,8 +754,12 @@ describeIfBlood("Blood Native Client Interoperability (`apps/psionic-code-blood`
     const completeSnap = JSON.parse(followCompleteOut) as {
       readonly phase: string
       readonly lastSeq: number
+      readonly entries: number
+      readonly lastAssistantReply: string
     }
     expect(completeSnap.phase).toBe("idle")
+    expect(completeSnap.entries).toBeGreaterThanOrEqual(2)
+    expect(completeSnap.lastAssistantReply).toContain("Multi-tool turn complete")
     expect(deployRuns).toBe(1)
     expect(seenPrompts.some((p) => p.includes("STEER_CHECKSUM_NOTE"))).toBe(true)
 

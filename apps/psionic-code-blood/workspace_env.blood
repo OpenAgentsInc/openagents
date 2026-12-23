@@ -1,0 +1,473 @@
+/// User preferences (`~/.openagents/psionic-code/preferences.json`), Git branch discovery,
+/// real workspace `@file` walker, `history.jsonl` recall loader, and main-TUI display formatters.
+namespace psionic_code_blood
+
+pub const PSIONIC_DISPLAY_VERSION: str = "0.6.0"
+
+pub struct UserPreferences {
+    pub model: str,
+    pub provider: str,
+    pub base_url: str,
+    pub reasoning_effort: str,
+    pub permission_mode: str,
+    pub theme: str,
+}
+
+pub struct ModelPreset {
+    pub id: str,
+    pub label: str,
+    pub provider: str,
+    pub base_url: str,
+    pub context_window: u64,
+}
+
+pub fn default_user_preferences() -> UserPreferences {
+    UserPreferences {
+        model: "local/muse-glimmer-1.5",
+        provider: "psionic-glimmer",
+        base_url: "http://127.0.0.1:8096/v1",
+        reasoning_effort: "high",
+        permission_mode: "bypassPermissions",
+        theme: "dark",
+    }
+}
+
+pub fn preferences_path_for_home(home_dir: str) -> str {
+    let oa: str = std.path.join(home_dir, ".openagents")
+    let pc: str = std.path.join(oa, "psionic-code")
+    std.path.join(pc, "preferences.json")
+}
+
+pub fn read_user_preferences(home_dir: str) -> UserPreferences needs { std.sys.Fs } {
+    let fallback: UserPreferences = default_user_preferences()
+    let ppath: str = preferences_path_for_home(home_dir)
+    let exists_ok: bool = match (try std.sys.Fs.exists(ppath)) {
+        .Ok(b) => b
+        .Err(_) => false
+    }
+    if !exists_ok {
+        return fallback
+    }
+    let raw: Vec<u8> = match (try std.sys.Fs.read(ppath)) {
+        .Ok(b) => b
+        .Err(_) => return fallback
+    }
+    let cur: std.json.Cursor = std.json.Cursor.new(raw.view_of())
+    let parsed: Result<UserPreferences, std.json.Bad> = try {
+        let m: str = cur.str_or("model", fallback.model)?
+        let p: str = cur.str_or("provider", fallback.provider)?
+        let bu: str = cur.str_or("baseUrl", fallback.base_url)?
+        let eff: str = cur.str_or("reasoningEffort", fallback.reasoning_effort)?
+        let pm: str = cur.str_or("permissionMode", fallback.permission_mode)?
+        let th: str = cur.str_or("theme", fallback.theme)?
+        UserPreferences {
+            model: if m.is_empty() { fallback.model.clone() } else { m },
+            provider: if p.is_empty() { fallback.provider.clone() } else { p },
+            base_url: bu,
+            reasoning_effort: if eff.is_empty() { fallback.reasoning_effort.clone() } else { eff },
+            permission_mode: if pm.is_empty() { fallback.permission_mode.clone() } else { pm },
+            theme: if th.is_empty() { fallback.theme.clone() } else { th },
+        }
+    }
+    match move parsed {
+        .Ok(prefs) => prefs
+        .Err(_) => fallback
+    }
+}
+
+pub fn builtin_model_presets() -> Vec<ModelPreset> {
+    [
+        ModelPreset {
+            id: "local/muse-glimmer-1.5",
+            label: "Muse Glimmer 1.5 · Local Metal ($0.00)",
+            provider: "psionic-glimmer",
+            base_url: "http://127.0.0.1:8096/v1",
+            context_window: 131_072u64,
+        },
+        ModelPreset {
+            id: "local/pq4a",
+            label: "PQ4A · Local Metal ($0.00)",
+            provider: "psionic-pq4a",
+            base_url: "http://127.0.0.1:8093/v1",
+            context_window: 131_072u64,
+        },
+        ModelPreset {
+            id: "local/mistral-5-nano",
+            label: "Mistral 5 Nano · Local Metal ($0.00)",
+            provider: "psionic-nemochonk",
+            base_url: "http://127.0.0.1:8095/v1",
+            context_window: 65_536u64,
+        },
+        ModelPreset {
+            id: "google/gemini-4-neon",
+            label: "Gemini 4 Neon · OpenAgents Cloud",
+            provider: "openagents",
+            base_url: "",
+            context_window: 1_000_000u64,
+        },
+        ModelPreset {
+            id: "google/gemini-3.8-flash",
+            label: "Gemini 3.8 Flash · OpenAgents Cloud",
+            provider: "openagents",
+            base_url: "",
+            context_window: 1_000_000u64,
+        },
+        ModelPreset {
+            id: "google/gemini-helium",
+            label: "Gemini Helium · OpenAgents Cloud",
+            provider: "openagents",
+            base_url: "",
+            context_window: 1_000_000u64,
+        },
+    ]
+}
+
+priv fn env_lower_ascii(s: str) -> str {
+    let out: std.bytes.Bytes = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let b: u8 = s.byte(i)
+        out.push_byte(if b >= 'A' && b <= 'Z' { b + 32u8 } else { b })
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+pub fn resolve_model_preset(query: str) -> ModelPreset {
+    let q: str = env_lower_ascii(query.trim())
+    let presets: Vec<ModelPreset> = builtin_model_presets()
+    for i in 0..presets.len() {
+        let pid: str = env_lower_ascii(presets[i].id)
+        if q == pid {
+            return presets[i].clone()
+        }
+    }
+    if q == "glimmer" || q == "muse-glimmer" || q == "muse-glimmer-1.5" || q == "glimmer-1.5" {
+        return presets[0].clone()
+    }
+    if q == "pq4a" || q == "openagents/pq4a" {
+        return presets[1].clone()
+    }
+    if q == "mistral-5-nano" || q == "nemochonk" || q == "nano" {
+        return presets[2].clone()
+    }
+    if q == "neon" || q == "gemini-4-neon" {
+        return presets[3].clone()
+    }
+    if q == "flash" || q == "gemini-3.8-flash" {
+        return presets[4].clone()
+    }
+    if q == "helium" || q == "gemini-helium" {
+        return presets[5].clone()
+    }
+    for i in 0..presets.len() {
+        let pid: str = env_lower_ascii(presets[i].id)
+        if pid.contains(q) {
+            return presets[i].clone()
+        }
+    }
+    let is_local: bool = q.starts_with("local/")
+    ModelPreset {
+        id: query.trim(),
+        label: query.trim(),
+        provider: if is_local { "psionic-local" } else { "openagents" },
+        base_url: if is_local { "http://127.0.0.1:8093/v1" } else { "" },
+        context_window: if is_local { 131_072u64 } else { 200_000u64 },
+    }
+}
+
+pub fn context_window_for_model(model: str) -> u64 {
+    let preset: ModelPreset = resolve_model_preset(model)
+    if preset.context_window > 0u64 { preset.context_window } else { 131_072u64 }
+}
+
+pub fn format_model_display_name(model: str) -> str {
+    let raw: str = model.trim()
+    if raw.is_empty() { return "Connecting…" }
+    let low: str = env_lower_ascii(raw)
+    if low == "local/muse-glimmer-1.5" || low == "muse-glimmer-1.5" || low == "muse-glimmer" || low == "glimmer-1.5" || low == "glimmer" {
+        return "Muse Glimmer 1.5"
+    }
+    if low == "local/pq4a" || low == "openagents/pq4a" || low == "pq4a" {
+        return "PQ4A"
+    }
+    if low == "openagents/pq4a-confidential" || low == "pq4a-confidential" {
+        return "PQ4A Confidential"
+    }
+    if low == "local/mistral-5-nano" || low == "mistral-5-nano" || low == "nemochonk-nano" {
+        return "Mistral 5 Nano"
+    }
+    if low == "google/gemini-4-neon" || low == "gemini-4-neon" || low == "neon" {
+        return "Gemini 4 Neon"
+    }
+    if low == "google/gemini-4-carbon" || low == "gemini-4-carbon" || low == "carbon" {
+        return "Gemini 4 Carbon"
+    }
+    if low == "google/gemini-4-hydrogen" || low == "gemini-4-hydrogen" || low == "hydrogen" {
+        return "Gemini 4 Hydrogen"
+    }
+    if low == "google/gemini-helium" || low == "gemini-helium" || low == "helium" {
+        return "Gemini Helium"
+    }
+    if low == "google/gemini-3.8-flash" || low == "gemini-3.8-flash" {
+        return "Gemini 3.8 Flash"
+    }
+    if low.starts_with("local/") && raw.len() > 6u64 {
+        let rest: view str = raw[6..raw.len()]
+        return rest.to_owned()
+    }
+    if low.starts_with("openagents/") && raw.len() > 11u64 {
+        let rest: view str = raw[11..raw.len()]
+        return rest.to_owned()
+    }
+    if low.starts_with("google/") && raw.len() > 7u64 {
+        let rest: view str = raw[7..raw.len()]
+        return rest.to_owned()
+    }
+    raw
+}
+
+pub fn format_endpoint_backend(provider: str, model: str) -> str {
+    let low_p: str = env_lower_ascii(provider.trim())
+    let low_m: str = env_lower_ascii(model.trim())
+    if low_p == "psionic-glimmer" || low_p == "psionic-pq4a" || low_p == "psionic-qwen4" || low_p == "psionic-nemochonk" || low_p == "psionic-local" {
+        return "Local Metal"
+    }
+    if low_p == "openagents" || low_m.starts_with("google/") || low_m.starts_with("openagents/") {
+        return "OpenAgents Cloud"
+    }
+    if low_p == "local" || low_m.starts_with("local/") {
+        return "Local Metal"
+    }
+    if low_p.is_empty() {
+        return "Local Metal"
+    }
+    provider.trim()
+}
+
+pub fn format_display_path(cwd: str, home_dir: str, max_len: u64) -> str {
+    let disp: str = cwd.trim()
+    if !home_dir.is_empty() && disp.starts_with(home_dir) {
+        if disp.len() == home_dir.len() {
+            disp = "~"
+        } else if disp.byte(home_dir.len()) == '/' {
+            let tail: view str = disp[home_dir.len()..disp.len()]
+            disp = "~${tail.to_owned()}"
+        }
+    }
+    if disp.len() <= max_len || max_len < 12u64 {
+        return disp
+    }
+    let keep: u64 = max_len - 3u64
+    let start_b: u64 = disp.floor_char_boundary(disp.len() - keep)
+    let kept: view str = disp[start_b..disp.len()]
+    "…${kept.to_owned()}"
+}
+
+pub fn format_duration_human(ms: u64) -> str {
+    if ms < 10_000u64 {
+        let tenths_total: u64 = if ms < 100u64 { 1u64 } else { (ms + 50u64) / 100u64 }
+        let secs: u64 = tenths_total / 10u64
+        let rem: u64 = tenths_total % 10u64
+        return "${secs}.${rem}s"
+    }
+    let total_s: u64 = ms / 1000u64
+    if total_s < 60u64 {
+        return "${total_s}s"
+    }
+    let mins: u64 = total_s / 60u64
+    let rem_s: u64 = total_s % 60u64
+    if mins < 60u64 {
+        return "${mins}m ${rem_s}s"
+    }
+    let hrs: u64 = mins / 60u64
+    let rem_m: u64 = mins % 60u64
+    "${hrs}h ${rem_m}m ${rem_s}s"
+}
+
+pub fn format_compact_tokens(tokens: u64) -> str {
+    if tokens < 1_000u64 {
+        return "${tokens}"
+    }
+    if tokens < 10_000u64 {
+        let tenths: u64 = (tokens + 50u64) / 100u64
+        let k_whole: u64 = tenths / 10u64
+        let k_rem: u64 = tenths % 10u64
+        return "${k_whole}.${k_rem}k"
+    }
+    if tokens < 1_000_000u64 {
+        let k_round: u64 = (tokens + 500u64) / 1_000u64
+        return "${k_round}k"
+    }
+    let m_tenths: u64 = (tokens + 50_000u64) / 100_000u64
+    "${m_tenths / 10u64}.${m_tenths % 10u64}M"
+}
+
+priv fn parse_git_head_content(raw_text: str) -> str {
+    let trimmed: str = raw_text.trim()
+    if trimmed.is_empty() { return "" }
+    if trimmed.starts_with("ref: refs/heads/") && trimmed.len() > 16u64 {
+        let br: view str = trimmed[16..trimmed.len()]
+        return br.to_owned()
+    }
+    if trimmed.starts_with("ref: ") && trimmed.len() > 5u64 {
+        let rest: view str = trimmed[5..trimmed.len()]
+        return rest.to_owned()
+    }
+    if trimmed.len() >= 7u64 {
+        let sha7: view str = trimmed[0..7]
+        return sha7.to_owned()
+    }
+    trimmed
+}
+
+priv fn parent_dir_path(p: str) -> str {
+    let n: u64 = p.len()
+    if n <= 1u64 { return "" }
+    let end: u64 = if p.byte(n - 1u64) == '/' { n - 1u64 } else { n }
+    let i: u64 = end
+    while i > 0u64 {
+        i -= 1u64
+        if p.byte(i) == '/' {
+            if i == 0u64 { return "/" }
+            let par: view str = p[0..i]
+            return par.to_owned()
+        }
+    }
+    ""
+}
+
+pub fn detect_git_branch(cwd: str) -> str needs { std.sys.Fs } {
+    let cur_dir: str = cwd.trim()
+    let depth: u64 = 0u64
+    while !cur_dir.is_empty() && depth < 8u64 {
+        let dot_git: str = std.path.join(cur_dir, ".git")
+        let head_direct: str = std.path.join(dot_git, "HEAD")
+        if (try std.sys.Fs.exists(head_direct)) is .Ok(true) {
+            if (try std.sys.Fs.read(head_direct)) is .Ok(bytes) {
+                return parse_git_head_content(std.text.from_utf8_lossy(bytes.view_of()))
+            }
+        }
+        // Linked git worktrees store `.git` as a text file: `gitdir: /path/to/.git/worktrees/foo`
+        if (try std.sys.Fs.exists(dot_git)) is .Ok(true) {
+            if (try std.sys.Fs.read(dot_git)) is .Ok(gbytes) {
+                let gtxt: str = std.text.from_utf8_lossy(gbytes.view_of()).trim()
+                if gtxt.starts_with("gitdir:") && gtxt.len() > 7u64 {
+                    let gpath_raw: view str = gtxt[7..gtxt.len()]
+                    let gdir: str = gpath_raw.trim()
+                    let wt_head: str = std.path.join(gdir, "HEAD")
+                    if (try std.sys.Fs.read(wt_head)) is .Ok(hbytes) {
+                        return parse_git_head_content(std.text.from_utf8_lossy(hbytes.view_of()))
+                    }
+                }
+            }
+        }
+        if cur_dir == "/" { break }
+        cur_dir = parent_dir_path(cur_dir)
+        depth += 1u64
+    }
+    ""
+}
+
+priv fn should_skip_walk_dir(name: str) -> bool {
+    name.is_empty()
+        || name == ".git"
+        || name == "node_modules"
+        || name == ".blood"
+        || name == "dist"
+        || name == "target"
+        || name == ".next"
+        || name == ".turbo"
+        || name == ".cache"
+        || name == "coverage"
+        || name == ".DS_Store"
+        || name == ".idea"
+        || name == ".vscode"
+}
+
+/// Bounded breadth-first workspace scanner returning real relative file paths for `@file` completion.
+pub fn scan_workspace_files(cwd: str, max_files: u64) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = Vec.new<str>()
+    if cwd.is_empty() || max_files == 0u64 {
+        return out
+    }
+    let queue_abs: Vec<str> = [cwd.clone()]
+    let queue_rel: Vec<str> = [""]
+    let q_idx: u64 = 0u64
+
+    while q_idx < queue_abs.len() && out.len() < max_files && queue_abs.len() < 2_048u64 {
+        let dir_abs: str = queue_abs[q_idx].clone()
+        let dir_rel: str = queue_rel[q_idx].clone()
+        q_idx += 1u64
+
+        let listing: Vec<std.sys.DirEntry> = match (try std.sys.Fs.list(dir_abs)) {
+            .Ok(entries) => entries
+            .Err(_) => continue
+        }
+        for i in 0..listing.len() {
+            if out.len() >= max_files { break }
+            let nm: str = listing[i].name.clone()
+            if should_skip_walk_dir(nm) { continue }
+            let rel: str = if dir_rel.is_empty() { nm.clone() } else { "${dir_rel}/${nm}" }
+            let abs: str = std.path.join(dir_abs, nm)
+            match listing[i].kind {
+                .Dir => {
+                    if queue_abs.len() < 2_048u64 {
+                        queue_abs.push(move abs)
+                        queue_rel.push(move rel)
+                    }
+                }
+                .File => {
+                    out.push(move rel)
+                }
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+/// Loads recent prompt history strings from `~/.openagents/psionic-code/history.jsonl`
+/// for `Up`/`Down` composer recall.
+pub fn load_recent_prompt_history(home_dir: str, max_entries: u64) -> Vec<str> needs { std.sys.Fs } {
+    let hpath: str = history_jsonl_path_for_home(home_dir)
+    if !((try std.sys.Fs.exists(hpath)) is .Ok(true)) {
+        return []
+    }
+    let raw: Vec<u8> = match (try std.sys.Fs.read(hpath)) {
+        .Ok(b) => b
+        .Err(_) => return []
+    }
+    let all: Vec<str> = Vec.new<str>()
+    let slice: [u8] = raw.view_of()
+    let n: u64 = slice.len()
+    let line_start: u64 = 0u64
+    let pos: u64 = 0u64
+    while pos <= n {
+        if pos == n || slice[pos] == '\n' {
+            if pos > line_start {
+                let line: [u8] = slice[line_start..pos]
+                let cur: std.json.Cursor = std.json.Cursor.new(line)
+                let disp_res: Result<str, std.json.Bad> = try { cur.str_or("display", "")? }
+                if disp_res is .Ok(disp) {
+                    let trimmed: str = disp.trim()
+                    if !trimmed.is_empty() {
+                        let dup: bool = if all.is_empty() { false } else { all[all.len() - 1u64] == trimmed }
+                        if !dup {
+                            all.push(move trimmed)
+                        }
+                    }
+                }
+            }
+            line_start = pos + 1u64
+        }
+        pos += 1u64
+    }
+    if all.len() <= max_entries {
+        return all
+    }
+    let tail: Vec<str> = Vec.with_capacity<str>(max_entries)
+    let start_i: u64 = all.len() - max_entries
+    for k in start_i..all.len() {
+        tail.push(all[k].clone())
+    }
+    tail
+}

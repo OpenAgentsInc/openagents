@@ -1,5 +1,6 @@
 /// `PsionicEngine` loopback daemon client (`~/.openagents/psionic-code/service.json`)
-/// speaking `GET /api/health`, `GET|POST /api/session`, `POST /api/session/:id/prompt`
+/// speaking `GET /api/health`, `GET|POST /api/session`, `POST /api/session/:id/config`,
+/// `POST /api/session/:id/command`, `POST /api/session/:id/rewind`, `POST /api/session/:id/prompt`
 /// (`delivery: "prompt" | "steer"`), `POST /api/session/:id/approval/:approvalID`,
 /// `POST /api/session/:id/abort`, and `GET /api/session/:id/log?after=<seq>&follow=true` SSE.
 namespace psionic_code_blood
@@ -18,6 +19,8 @@ pub struct DaemonSessionSummary {
     pub cwd: str,
     pub model: str,
     pub provider: str,
+    pub base_url: str,
+    pub permission_mode: str,
     pub turns: u64,
     pub latest_seq: u64,
 }
@@ -30,15 +33,29 @@ pub struct PendingApprovalView {
     pub raw_args: str,
 }
 
+pub struct RoundDoneSummary {
+    pub text: str,
+    pub reasoning: str,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cached_tokens: u64,
+    pub elapsed_ms: u64,
+    pub tok_per_sec_tenths: u64,
+}
+
 pub enum DaemonWireEvent {
     SessionCreated { seq: u64, session_id: str },
     TurnStart { seq: u64, turn_number: u64, prompt: str },
+    StatusNotice { seq: u64, summary: str },
     TextDelta { seq: u64, delta: str },
     ReasoningDelta { seq: u64, delta: str },
     ToolStart { seq: u64, tool_name: str, summary: str },
-    ToolEnd { seq: u64, tool_name: str, summary: str, ok: bool },
+    ToolProgress { seq: u64, tool_name: str, detail: str },
+    ToolEnd { seq: u64, tool_name: str, summary: str, ok: bool, added_lines: u64, removed_lines: u64 },
+    RoundDone { seq: u64, done: RoundDoneSummary },
     ApprovalRequired { seq: u64, approval: PendingApprovalView },
     ApprovalResolved { seq: u64, approval_id: str, decision: str },
+    SessionRewound { seq: u64, rewound_turns: u64 },
     TurnComplete { seq: u64, turn_number: u64 },
     TurnAborted { seq: u64 },
     TurnError { seq: u64, error: str },
@@ -109,6 +126,8 @@ priv fn parse_session_summary_cursor(c: std.json.Cursor) -> Result<DaemonSession
             cwd: c.str_or("cwd", "")?,
             model: c.str_or("model", "")?,
             provider: c.str_or("provider", "")?,
+            base_url: c.str_or("baseUrl", "")?,
+            permission_mode: c.str_or("permissionMode", "bypassPermissions")?,
             turns: c.u64_or("turns", 0u64)?,
             latest_seq: c.u64_or("latestSeq", 0u64)?,
         }
@@ -122,7 +141,7 @@ pub fn daemon_list_sessions(
     let resp: LoopbackResponse = loopback_http_request(HttpRequestSpec {
         method: "GET",
         base_url: reg.url.clone(),
-        path_and_query: "/api/session",
+        path_and_query: "/api/session?includeCatalog=true",
         bearer_token: reg.token.clone(),
         directory_header: cwd.clone(),
     })?
@@ -157,7 +176,9 @@ pub struct CreateDaemonSessionOpts {
     pub cwd: str,
     pub model: str = "",
     pub provider: str = "",
+    pub base_url: str = "",
     pub permission_mode: str = "",
+    pub reasoning_effort: str = "",
     pub resume_session_id: str = "",
 }
 
@@ -165,7 +186,7 @@ pub fn daemon_create_session(
     reg: DaemonRegistration,
     opts: CreateDaemonSessionOpts,
 ) -> DaemonSessionSummary needs { std.sys.Net } fails { LoopbackError } {
-    let body: std.bytes.Bytes = std.bytes.Bytes.with_capacity(256)
+    let body: std.bytes.Bytes = std.bytes.Bytes.with_capacity(384)
     body.push_str("{\"cwd\":")
     push_json_str_d(mut body, opts.cwd)
     if !opts.model.is_empty() {
@@ -176,9 +197,17 @@ pub fn daemon_create_session(
         body.push_str(",\"provider\":")
         push_json_str_d(mut body, opts.provider)
     }
+    if !opts.base_url.is_empty() {
+        body.push_str(",\"baseUrl\":")
+        push_json_str_d(mut body, opts.base_url)
+    }
     if !opts.permission_mode.is_empty() {
         body.push_str(",\"permissionMode\":")
         push_json_str_d(mut body, opts.permission_mode)
+    }
+    if !opts.reasoning_effort.is_empty() {
+        body.push_str(",\"reasoningEffort\":")
+        push_json_str_d(mut body, opts.reasoning_effort)
     }
     if !opts.resume_session_id.is_empty() {
         body.push_str(",\"resumeSessionID\":")
@@ -202,6 +231,134 @@ pub fn daemon_create_session(
     match parse_session_summary_cursor(cur) {
         .Ok(s) => s
         .Err(_) => fail LoopbackError.MalformedHttp { msg: resp.body }
+    }
+}
+
+pub struct ConfigureDaemonSessionOpts {
+    pub model: str = "",
+    pub provider: str = "",
+    pub base_url: str = "",
+    pub permission_mode: str = "",
+    pub reasoning_effort: str = "",
+}
+
+pub fn daemon_configure_session(
+    reg: DaemonRegistration,
+    session_id: str,
+    cwd: str,
+    opts: ConfigureDaemonSessionOpts,
+) -> DaemonSessionSummary needs { std.sys.Net } fails { LoopbackError } {
+    let body: std.bytes.Bytes = std.bytes.Bytes.with_capacity(256)
+    body.push_byte('{')
+    let wrote_any: bool = false
+    if !opts.model.is_empty() {
+        body.push_str("\"model\":")
+        push_json_str_d(mut body, opts.model)
+        wrote_any = true
+    }
+    if !opts.provider.is_empty() {
+        if wrote_any { body.push_byte(',') }
+        body.push_str("\"provider\":")
+        push_json_str_d(mut body, opts.provider)
+        wrote_any = true
+    }
+    if !opts.base_url.is_empty() {
+        if wrote_any { body.push_byte(',') }
+        body.push_str("\"baseUrl\":")
+        push_json_str_d(mut body, opts.base_url)
+        wrote_any = true
+    }
+    if !opts.permission_mode.is_empty() {
+        if wrote_any { body.push_byte(',') }
+        body.push_str("\"permissionMode\":")
+        push_json_str_d(mut body, opts.permission_mode)
+        wrote_any = true
+    }
+    if !opts.reasoning_effort.is_empty() {
+        if wrote_any { body.push_byte(',') }
+        body.push_str("\"reasoningEffort\":")
+        push_json_str_d(mut body, opts.reasoning_effort)
+    }
+    body.push_byte('}')
+
+    let resp: LoopbackResponse = loopback_http_request(HttpRequestSpec {
+        method: "POST",
+        base_url: reg.url.clone(),
+        path_and_query: "/api/session/${session_id}/config",
+        bearer_token: reg.token.clone(),
+        directory_header: cwd.clone(),
+        body_json: std.text.from_utf8_lossy(body.view_of()),
+    })?
+    if resp.status >= 400u16 {
+        fail LoopbackError.HttpStatus { status: resp.status, body: resp.body }
+    }
+    let rbytes: Vec<u8> = std.bytes.of_str(resp.body)
+    let cur: std.json.Cursor = std.json.Cursor.new(rbytes.view_of())
+    match parse_session_summary_cursor(cur) {
+        .Ok(s) => s
+        .Err(_) => fail LoopbackError.MalformedHttp { msg: resp.body }
+    }
+}
+
+pub fn daemon_execute_command(
+    reg: DaemonRegistration,
+    session_id: str,
+    cwd: str,
+    command: str,
+) -> str needs { std.sys.Net } fails { LoopbackError } {
+    let body: std.bytes.Bytes = std.bytes.Bytes.with_capacity(command.len() + 32u64)
+    body.push_str("{\"command\":")
+    push_json_str_d(mut body, command)
+    body.push_byte('}')
+
+    let resp: LoopbackResponse = loopback_http_request(HttpRequestSpec {
+        method: "POST",
+        base_url: reg.url.clone(),
+        path_and_query: "/api/session/${session_id}/command",
+        bearer_token: reg.token.clone(),
+        directory_header: cwd.clone(),
+        body_json: std.text.from_utf8_lossy(body.view_of()),
+    })?
+    if resp.status >= 400u16 {
+        fail LoopbackError.HttpStatus { status: resp.status, body: resp.body }
+    }
+    let rbytes: Vec<u8> = std.bytes.of_str(resp.body)
+    let cur: std.json.Cursor = std.json.Cursor.new(rbytes.view_of())
+    let out_res: Result<str, std.json.Bad> = try { cur.str_or("output", "")? }
+    match move out_res {
+        .Ok(s) => s
+        .Err(_) => ""
+    }
+}
+
+pub fn daemon_rewind_session(
+    reg: DaemonRegistration,
+    session_id: str,
+    cwd: str,
+    turns: u64,
+) -> str needs { std.sys.Net } fails { LoopbackError } {
+    let body: std.bytes.Bytes = std.bytes.Bytes.with_capacity(64)
+    body.push_str("{\"turns\":")
+    body.push_u64(if turns == 0u64 { 1u64 } else { turns })
+    body.push_str(",\"mode\":\"both\"}")
+
+    let resp: LoopbackResponse = loopback_http_request(HttpRequestSpec {
+        method: "POST",
+        base_url: reg.url.clone(),
+        path_and_query: "/api/session/${session_id}/rewind",
+        bearer_token: reg.token.clone(),
+        directory_header: cwd.clone(),
+        body_json: std.text.from_utf8_lossy(body.view_of()),
+    })?
+    if resp.status >= 400u16 {
+        fail LoopbackError.HttpStatus { status: resp.status, body: resp.body }
+    }
+    let rbytes: Vec<u8> = std.bytes.of_str(resp.body)
+    let cur: std.json.Cursor = std.json.Cursor.new(rbytes.view_of())
+    let msg_res: Result<str, std.json.Bad> = try { cur.str_or("message", "Rewound session.")? }
+    match move msg_res {
+        .Ok(s) => s
+        .Err(_) => "Rewound session."
     }
 }
 
@@ -278,6 +435,77 @@ pub fn daemon_abort_session(
     }
 }
 
+priv fn cursor_number_u64(c: std.json.Cursor, key: str) -> u64 {
+    let direct: Result<u64, std.json.Bad> = try {
+        match c.opt_field(key)? {
+            .Some(fc) => {
+                let u_try: Result<u64, std.json.Bad> = try { fc.as_u64()? }
+                match move u_try {
+                    .Ok(n) => n
+                    .Err(_) => {
+                        let f_val: f64 = fc.as_f64()?
+                        if f_val > 0.0 { f_val.to_u64() } else { 0u64 }
+                    }
+                }
+            }
+            .None => 0u64
+        }
+    }
+    match move direct {
+        .Ok(n) => n
+        .Err(_) => 0u64
+    }
+}
+
+priv fn cursor_tenths_u64(c: std.json.Cursor, key: str) -> u64 {
+    let res: Result<u64, std.json.Bad> = try {
+        match c.opt_field(key)? {
+            .Some(fc) => {
+                let f_val: f64 = fc.as_f64()?
+                if f_val > 0.0 { (f_val * 10.0 + 0.5).to_u64() } else { 0u64 }
+            }
+            .None => 0u64
+        }
+    }
+    match move res {
+        .Ok(n) => n
+        .Err(_) => 0u64
+    }
+}
+
+priv fn decode_round_done_cursor(ev: std.json.Cursor) -> RoundDoneSummary {
+    let txt: str = match (try { ev.str_or("text", "")? }) { .Ok(s) => s, .Err(_) => "" }
+    let rsn: str = match (try { ev.str_or("reasoningText", ev.str_or("reasoning", "")?)? }) {
+        .Ok(s) => s
+        .Err(_) => ""
+    }
+    let in_t: u64 = 0u64
+    let out_t: u64 = 0u64
+    let cache_t: u64 = 0u64
+    if (try ev.opt_field("usage")) is .Ok(.Some(u)) {
+        in_t = cursor_number_u64(u, "inputTokens")
+        out_t = cursor_number_u64(u, "outputTokens")
+        cache_t = cursor_number_u64(u, "cachedInputTokens")
+    }
+    let elapsed: u64 = 0u64
+    let tps_tenths: u64 = 0u64
+    if (try ev.opt_field("metrics")) is .Ok(.Some(m)) {
+        let t_ms: u64 = cursor_number_u64(m, "totalMs")
+        elapsed = if t_ms > 0u64 { t_ms } else { cursor_number_u64(m, "elapsedMs") }
+        let tps1: u64 = cursor_tenths_u64(m, "outputTokPerSec")
+        tps_tenths = if tps1 > 0u64 { tps1 } else { cursor_tenths_u64(m, "tokensPerSecond") }
+    }
+    RoundDoneSummary {
+        text: txt,
+        reasoning: rsn,
+        input_tokens: in_t,
+        output_tokens: out_t,
+        cached_tokens: cache_t,
+        elapsed_ms: elapsed,
+        tok_per_sec_tenths: tps_tenths,
+    }
+}
+
 pub fn decode_daemon_log_entry(data: [u8]) -> Option<DaemonWireEvent> {
     let cur: std.json.Cursor = std.json.Cursor.new(data)
     let res: Result<DaemonWireEvent, std.json.Bad> = try {
@@ -290,6 +518,9 @@ pub fn decode_daemon_log_entry(data: [u8]) -> Option<DaemonWireEvent> {
             let tn: u64 = cur.u64_or("turnNumber", 0u64)?
             let pr: str = cur.str_or("prompt", "")?
             DaemonWireEvent.TurnStart { seq, turn_number: tn, prompt: pr }
+        } else if etype == "session_rewound" {
+            let rw: u64 = cur.u64_or("rewoundTurns", 1u64)?
+            DaemonWireEvent.SessionRewound { seq, rewound_turns: rw }
         } else if etype == "approval_required" {
             match cur.opt_field("approval")? {
                 .Some(ap) => {
@@ -326,22 +557,58 @@ pub fn decode_daemon_log_entry(data: [u8]) -> Option<DaemonWireEvent> {
         } else if etype == "turn_event" {
             match cur.opt_field("event")? {
                 .Some(ev) => {
-                    let sub: str = ev.str_or("type", ev.str_or("_tag", "")?)?
-                    if sub == "text_delta" || sub == "text" || sub == "assistant_delta" {
-                        let d: str = ev.str_or("delta", ev.str_or("text", "")?)?
+                    // `EngineTurnEvent` is an Effect `Schema.TaggedUnion` keyed by PascalCase `_tag`;
+                    // we also support snake_case `type` for backward compatibility.
+                    let sub: str = ev.str_or("_tag", ev.str_or("type", "")?)?
+                    if sub == "Delta" || sub == "text_delta" || sub == "text" || sub == "assistant_delta" {
+                        let d: str = ev.str_or("text", ev.str_or("delta", "")?)?
                         DaemonWireEvent.TextDelta { seq, delta: d }
-                    } else if sub == "reasoning_delta" || sub == "thinking_delta" || sub == "reasoning" {
-                        let d: str = ev.str_or("delta", ev.str_or("text", "")?)?
+                    } else if sub == "ReasoningDelta" || sub == "reasoning_delta" || sub == "thinking_delta" || sub == "reasoning" {
+                        let d: str = ev.str_or("text", ev.str_or("delta", "")?)?
                         DaemonWireEvent.ReasoningDelta { seq, delta: d }
-                    } else if sub == "tool_start" || sub == "tool_call_start" || sub == "tool_use_start" {
-                        let nm: str = ev.str_or("toolName", ev.str_or("name", "tool")?)?
+                    } else if sub == "SystemOneNotice" || sub == "status" || sub == "phase" {
+                        let sm: str = ev.str_or("summary", ev.str_or("detail", "")?)?
+                        DaemonWireEvent.StatusNotice { seq, summary: sm }
+                    } else if sub == "ToolCallDraft" {
+                        let nm: str = ev.str_or("name", "tool")?
+                        DaemonWireEvent.StatusNotice { seq, summary: "Preparing ${nm}…" }
+                    } else if sub == "ToolCallReady" {
+                        let nm: str = match ev.opt_field("call")? {
+                            .Some(call_c) => call_c.str_or("name", "tool")?
+                            .None => "tool"
+                        }
+                        DaemonWireEvent.StatusNotice { seq, summary: "Running ${nm}…" }
+                    } else if sub == "ToolCallStart" || sub == "tool_start" || sub == "tool_call_start" || sub == "tool_use_start" {
+                        let nm: str = ev.str_or("name", ev.str_or("toolName", "tool")?)?
                         let sm: str = ev.str_or("summary", "")?
                         DaemonWireEvent.ToolStart { seq, tool_name: nm, summary: sm }
-                    } else if sub == "tool_end" || sub == "tool_call_end" || sub == "tool_result" {
-                        let nm: str = ev.str_or("toolName", ev.str_or("name", "tool")?)?
-                        let sm: str = ev.str_or("summary", ev.str_or("preview", "")?)?
+                    } else if sub == "ToolCallProgress" {
+                        let nm: str = ev.str_or("name", "tool")?
+                        let dt: str = ev.str_or("detail", "")?
+                        DaemonWireEvent.ToolProgress { seq, tool_name: nm, detail: dt }
+                    } else if sub == "ToolCallResult" || sub == "tool_end" || sub == "tool_call_end" || sub == "tool_result" {
+                        let nm: str = ev.str_or("name", ev.str_or("toolName", "tool")?)?
+                        let sm: str = ev.str_or("preview", ev.str_or("summary", "")?)?
                         let ok_b: bool = ev.bool_or("ok", !ev.bool_or("isError", false)?)?
-                        DaemonWireEvent.ToolEnd { seq, tool_name: nm, summary: sm, ok: ok_b }
+                        let add_l: u64 = 0u64
+                        let rem_l: u64 = 0u64
+                        if ev.opt_field("fileDiff")? is .Some(fd) {
+                            add_l = cursor_number_u64(fd, "additions")
+                            rem_l = cursor_number_u64(fd, "deletions")
+                        }
+                        DaemonWireEvent.ToolEnd {
+                            seq,
+                            tool_name: nm,
+                            summary: sm,
+                            ok: ok_b,
+                            added_lines: add_l,
+                            removed_lines: rem_l,
+                        }
+                    } else if sub == "Done" || sub == "TurnCompleted" {
+                        DaemonWireEvent.RoundDone {
+                            seq,
+                            done: decode_round_done_cursor(ev),
+                        }
                     } else {
                         DaemonWireEvent.Other { seq, kind: sub }
                     }
