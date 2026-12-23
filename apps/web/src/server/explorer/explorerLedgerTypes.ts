@@ -118,6 +118,7 @@ export interface ExplorerLedgerServiceOptions {
   readonly seedGenesis?: boolean | undefined
   readonly blindSaltSecret?: string | undefined
   readonly sealEncryptionSecret?: string | undefined
+  readonly convexSyncTtlMs?: number | undefined
 }
 
 export interface ExplorerTransactionsQuery {
@@ -261,6 +262,13 @@ export interface ExplorerLedgerServiceApi {
   readonly subscribeEvents: (
     listener: (ev: ExplorerSseEvent) => void
   ) => () => void
+  readonly hydratePublicTransaction: (
+    tx: ExplorerTransactionV1,
+    meta?: {
+      readonly updatedAtMs?: number | undefined
+      readonly ingestionSources?: ReadonlyArray<string> | undefined
+    }
+  ) => void
   readonly exportDurableStateSnapshot: () => string
   readonly hydrateDurableStateSnapshot: (serialized: string) => void
 }

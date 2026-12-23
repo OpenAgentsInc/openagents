@@ -13,7 +13,10 @@ import {
   type ExplorerSealedMetaRecord,
   type ExplorerStatsSnapshot,
   type ExplorerTransactionLeg,
-  type ExplorerTransactionV1
+  type ExplorerTransactionV1,
+  type ExplorerVerificationTier,
+  type RawExplorerTransactionInput,
+  type RawExplorerTransactionLegInput
 } from "@openagentsinc/shared/explorer.ts"
 import { pubkeyHexToNpub } from "@openagentsinc/shared/nip-schnorr.ts"
 import {
@@ -23,6 +26,8 @@ import {
 } from "./explorerGraphAndMarkdown.ts"
 import {
   decryptSealedPayload,
+  extractPubkeyFromActorKey,
+  isRailProofPresent,
   type ExplorerActorDetail,
   type ExplorerTransactionsPage,
   type ExplorerTransactionsQuery,
@@ -463,4 +468,196 @@ export const queryExplorerOwnerTransactions = (input: {
     })
   }
   return out
+}
+
+const VERIFICATION_TIER_RANK: Readonly<Record<ExplorerVerificationTier, number>> = {
+  tier_0_quarantined: 0,
+  tier_1_unilateral_signed_claim: 1,
+  tier_2_bilateral_or_gateway_verified: 2,
+  tier_3_rail_or_share2_verified: 3
+}
+
+export const hydrateExplorerPublicTransaction = (input: {
+  readonly tx: ExplorerTransactionV1
+  readonly meta?:
+    | {
+        readonly updatedAtMs?: number | undefined
+        readonly ingestionSources?: ReadonlyArray<string> | undefined
+      }
+    | undefined
+  readonly byTxId: Map<string, StoredEnvelopeState>
+  readonly byAnchor: Map<string, StoredEnvelopeState>
+  readonly ensureActor: (actorKey: string, atMs: number) => MutableActorRecord
+  readonly applyActorKpiDelta: (pubTx: ExplorerTransactionV1) => void
+  readonly applyRollupDelta: (
+    pubTx: ExplorerTransactionV1,
+    rawConservation: RawExplorerTransactionInput["conservation"],
+    sign: 1 | -1
+  ) => void
+}): void => {
+  const { applyActorKpiDelta, applyRollupDelta, byAnchor, byTxId, ensureActor, meta, tx } = input
+  const incomingUpdatedAtMs = meta?.updatedAtMs ?? tx.settledAtMs
+  const existing = byTxId.get(tx.txId) ?? byAnchor.get(tx.settlementAnchorKey)
+
+  if (existing) {
+    const existingTx = existing.projected.publicTx
+    const existingRank = VERIFICATION_TIER_RANK[existingTx.verificationTier]
+    const incomingRank = VERIFICATION_TIER_RANK[tx.verificationTier]
+    if (incomingRank < existingRank) return
+    if (incomingRank === existingRank) {
+      if (incomingUpdatedAtMs < existing.updatedAtMs) return
+      const unchanged =
+        incomingUpdatedAtMs === existing.updatedAtMs &&
+        existingTx.disclosureLevel === tx.disclosureLevel &&
+        existingTx.status === tx.status &&
+        existingTx.isPublicRowVisible === tx.isPublicRowVisible &&
+        existingTx.summary === tx.summary &&
+        existingTx.proofs.length === tx.proofs.length &&
+        existingTx.legs.length === tx.legs.length &&
+        existingTx.legs.every(
+          (l, idx) =>
+            l.legDisclosureLevel === tx.legs[idx]?.legDisclosureLevel &&
+            l.actorKey === tx.legs[idx]?.actorKey &&
+            l.amountSats === tx.legs[idx]?.amountSats
+        )
+      if (unchanged) return
+    }
+  }
+
+  const sumMsat = (ls: ReadonlyArray<ExplorerTransactionLeg>): number =>
+    ls.reduce(
+      (acc, l) => acc + (l.amountMsat ?? (l.amountSats !== null ? l.amountSats * 1000 : 0)),
+      0
+    )
+  const sumUsd = (ls: ReadonlyArray<ExplorerTransactionLeg>): number =>
+    ls.reduce((acc, l) => acc + (l.amountUsdMicros ?? 0), 0)
+
+  const debitLegs = tx.legs.filter((l) => l.direction === "debit")
+  const creditLegs = tx.legs.filter((l) => l.direction === "credit")
+  const feeLegs = tx.legs.filter((l) => l.direction === "fee")
+  const refundLegs = tx.legs.filter((l) => l.direction === "refund")
+  const grossInMsat = sumMsat(debitLegs)
+  const settledPayeesMsat = sumMsat(creditLegs)
+  const feeMsat = sumMsat(feeLegs)
+  const buyerRefundMsat = sumMsat(refundLegs)
+
+  const rawConservation =
+    tx.conservation ??
+    existing?.raw.conservation ?? {
+      grossInMsat,
+      settledPayeesMsat,
+      feeMsat,
+      buyerRefundMsat,
+      carriedForwardMsat: Math.max(0, grossInMsat - settledPayeesMsat - feeMsat - buyerRefundMsat),
+      grossInUsdMicros: sumUsd(debitLegs),
+      settledPayeesUsdMicros: sumUsd(creditLegs),
+      feeUsdMicros: sumUsd(feeLegs),
+      buyerRefundUsdMicros: sumUsd(refundLegs),
+      conserved: tx.conservationVerified
+    }
+
+  const rawLegs: ReadonlyArray<RawExplorerTransactionLegInput> = tx.legs.map((leg) => ({
+    direction: leg.direction,
+    actorKey: leg.actorKey,
+    counterpartyActorKey: leg.counterpartyActorKey,
+    legDisclosureLevel: leg.legDisclosureLevel,
+    role: leg.role,
+    shareBps: leg.shareBps,
+    amountMsat: leg.amountMsat ?? (leg.amountSats !== null ? leg.amountSats * 1000 : 0),
+    amountSats:
+      leg.amountSats ?? (leg.amountMsat !== null ? Math.floor(leg.amountMsat / 1000) : 0),
+    amountUsdMicros: leg.amountUsdMicros ?? 0,
+    status: leg.status,
+    workKind: leg.workKind,
+    artifactKey: leg.artifactKey,
+    memo: leg.memo
+  }))
+
+  const hydratedRaw: RawExplorerTransactionInput = {
+    settlementAnchorKey: tx.settlementAnchorKey,
+    parentTxId: tx.parentTxId,
+    txKind: tx.txKind,
+    status: tx.status,
+    rail: tx.rail,
+    primaryUnit: tx.primaryUnit,
+    realBitcoinMoved: tx.realBitcoinMoved,
+    verificationTier: tx.verificationTier,
+    disclosureLevel: tx.disclosureLevel,
+    createdAtMs: tx.createdAtMs,
+    settledAtMs: tx.settledAtMs,
+    summary: tx.summary,
+    conservation: rawConservation,
+    work: tx.work ?? {
+      workKind: "transfer",
+      primaryArtifactKey: null,
+      artifactLabel: null
+    },
+    legs: rawLegs,
+    proofs: tx.proofs
+  }
+
+  const ownerPubkeys = new Set<string>(existing?.ownerPubkeys ?? [])
+  for (const leg of tx.legs) {
+    const pk = extractPubkeyFromActorKey(leg.actorKey)
+    if (pk) ownerPubkeys.add(pk.toLowerCase())
+  }
+
+  const isVerifiedTier =
+    tx.verificationTier === "tier_2_bilateral_or_gateway_verified" ||
+    tx.verificationTier === "tier_3_rail_or_share2_verified"
+  const wasCounted = existing?.countedInKpis ?? false
+
+  const sources = new Set<string>(existing?.ingestionSources ?? [])
+  for (const src of meta?.ingestionSources ?? []) {
+    if (src) sources.add(src)
+  }
+  if (sources.size === 0) sources.add("convex_hydrated")
+
+  const state: StoredEnvelopeState = {
+    raw: existing
+      ? {
+          ...existing.raw,
+          status: tx.status,
+          realBitcoinMoved: existing.raw.realBitcoinMoved || tx.realBitcoinMoved,
+          verificationTier: tx.verificationTier,
+          disclosureLevel: tx.disclosureLevel,
+          settledAtMs: Math.max(existing.raw.settledAtMs, tx.settledAtMs),
+          proofs: tx.proofs.length >= existing.raw.proofs.length ? tx.proofs : existing.raw.proofs
+        }
+      : hydratedRaw,
+    projected: {
+      publicTx: tx,
+      sealedMeta: existing?.projected.sealedMeta ?? null,
+      isPrivateRollupOnly: tx.disclosureLevel === "L3_aggregate_only"
+    },
+    ownerAccountIds: new Set<string>(existing?.ownerAccountIds ?? []),
+    ownerPubkeys,
+    senderSigs: new Set<string>(existing?.senderSigs ?? []),
+    recipientSigs: new Set<string>(existing?.recipientSigs ?? []),
+    hasRailOrShare2Proof:
+      Boolean(existing?.hasRailOrShare2Proof) || isRailProofPresent(tx.proofs),
+    isGatewayAcid: Boolean(existing?.isGatewayAcid),
+    countedInKpis: wasCounted || isVerifiedTier,
+    ingestionSources: sources,
+    sealedCiphertextsByOwner: new Map<string, string>(existing?.sealedCiphertextsByOwner ?? []),
+    updatedAtMs: Math.max(existing?.updatedAtMs ?? 0, incomingUpdatedAtMs)
+  }
+
+  byAnchor.set(tx.settlementAnchorKey, state)
+  byTxId.set(tx.txId, state)
+
+  if (!wasCounted && isVerifiedTier) {
+    applyActorKpiDelta(tx)
+    applyRollupDelta(tx, state.raw.conservation, 1)
+  } else if (wasCounted && isVerifiedTier && existing) {
+    if (existing.projected.publicTx.disclosureLevel !== tx.disclosureLevel) {
+      applyRollupDelta(existing.projected.publicTx, existing.raw.conservation, -1)
+      applyRollupDelta(tx, state.raw.conservation, 1)
+    }
+    for (const leg of tx.legs) {
+      if (leg.actorKey !== "redacted" && !leg.actorKey.startsWith("anon_")) {
+        ensureActor(leg.actorKey, tx.settledAtMs)
+      }
+    }
+  }
 }

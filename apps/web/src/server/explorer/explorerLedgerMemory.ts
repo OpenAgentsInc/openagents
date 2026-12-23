@@ -28,6 +28,7 @@ import * as Effect from "effect/Effect"
 import { shortActorLabel } from "./explorerGraphAndMarkdown.ts"
 import {
   computeExplorerStatsSnapshot,
+  hydrateExplorerPublicTransaction,
   queryExplorerActorDetail,
   queryExplorerArtifactSummary,
   queryExplorerGraph,
@@ -1285,6 +1286,17 @@ export const makeExplorerLedgerMemory = (
         listeners.delete(listener)
       }
     },
+
+    hydratePublicTransaction: (tx, meta) =>
+      hydrateExplorerPublicTransaction({
+        tx,
+        meta,
+        byTxId,
+        byAnchor,
+        ensureActor,
+        applyActorKpiDelta,
+        applyRollupDelta
+      }),
 
     exportDurableStateSnapshot: () =>
       JSON.stringify({
