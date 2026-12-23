@@ -393,7 +393,99 @@ const renderDiffCounts = <Msg>(
     : null
 ]
 
-export interface DiffViewOptions {
+export interface DiffLineRange {
+  readonly file: string
+  readonly side: "old" | "new"
+  readonly startLine: number
+  readonly endLine: number
+}
+
+export interface DiffLineSelection {
+  readonly file: string
+  readonly side: "old" | "new"
+  readonly line: number
+  readonly extend?: boolean | undefined
+}
+
+export interface DiffLineComment {
+  readonly id: string
+  readonly file: string
+  readonly side: "old" | "new"
+  readonly startLine: number
+  readonly endLine: number
+  readonly text: string
+}
+
+function resolveDiffLineTarget(
+  line: ParsedDiffLine
+): { readonly side: "old" | "new"; readonly line: number } | undefined {
+  if (line.kind === "hunk" || line.kind === "meta") return undefined
+  if (line.kind === "del" && line.oldNum !== null) {
+    return { side: "old", line: line.oldNum }
+  }
+  if (line.newNum !== null) {
+    return { side: "new", line: line.newNum }
+  }
+  if (line.oldNum !== null) {
+    return { side: "old", line: line.oldNum }
+  }
+  return undefined
+}
+
+function isDiffLineInRange(
+  range: DiffLineRange | undefined,
+  file: string,
+  target: { readonly side: "old" | "new"; readonly line: number } | undefined
+): boolean {
+  if (!range || !target) return false
+  if (range.file !== file || range.side !== target.side) return false
+  const lo = Math.min(range.startLine, range.endLine)
+  const hi = Math.max(range.startLine, range.endLine)
+  return target.line >= lo && target.line <= hi
+}
+
+function isDiffLineRangeAnchor(
+  range: DiffLineRange | undefined,
+  file: string,
+  target: { readonly side: "old" | "new"; readonly line: number } | undefined
+): boolean {
+  if (!range || !target) return false
+  if (range.file !== file || range.side !== target.side) return false
+  return target.line === Math.max(range.startLine, range.endLine)
+}
+
+function renderInlineDiffComments<Msg>(
+  h: Html.H<Msg>,
+  comments: ReadonlyArray<DiffLineComment>,
+  keyPrefix: string
+) {
+  return comments.map((comment) =>
+    h.div
+      .key(`${keyPrefix}-comment-${comment.id}`)
+      .class("oa-diff-inline-comment")
+      .attrs({
+        "data-testid": `diff-inline-comment-${comment.id}`,
+        "data-comment-file": comment.file,
+        "data-comment-side": comment.side,
+        "data-comment-lines":
+          comment.startLine === comment.endLine
+            ? String(comment.startLine)
+            : `${Math.min(comment.startLine, comment.endLine)}-${Math.max(comment.startLine, comment.endLine)}`
+      })
+      .children(
+        h.span
+          .class("oa-diff-inline-comment-range")
+          .children(
+            comment.startLine === comment.endLine
+              ? `L${comment.startLine}`
+              : `L${Math.min(comment.startLine, comment.endLine)}–L${Math.max(comment.startLine, comment.endLine)}`
+          ),
+        h.span.class("oa-diff-inline-comment-text").children(comment.text)
+      )
+  )
+}
+
+export interface DiffViewOptions<Msg = never> {
   readonly path: string
   readonly status?: string | undefined
   readonly additions: number
@@ -405,15 +497,33 @@ export interface DiffViewOptions {
   readonly viewportHeightPx?: number | undefined
   readonly keyPrefix?: string | undefined
   readonly testId?: string | undefined
+  readonly selectableLines?: boolean | undefined
+  readonly selectedRange?: DiffLineRange | undefined
+  readonly comments?: ReadonlyArray<DiffLineComment> | undefined
+  readonly onSelectLine?: ((selection: DiffLineSelection) => Msg) | undefined
+  readonly renderDraftComposer?: ((range: DiffLineRange) => UiSlot<Msg>) | undefined
 }
 
-export const DiffView = <Msg>(h: Html.H<Msg>, options: DiffViewOptions) => {
+export const DiffView = <Msg>(h: Html.H<Msg>, options: DiffViewOptions<Msg>) => {
   const lines = parseUnifiedDiffLines(options.patch)
   const layout = options.layout ?? "unified"
-  const isVirtualized = layout === "unified" && lines.length > VIRTUAL_DIFF_ACTIVATION_THRESHOLD
+  const isInteractiveReview =
+    options.selectableLines === true ||
+    options.selectedRange !== undefined ||
+    (options.comments !== undefined && options.comments.length > 0) ||
+    options.renderDraftComposer !== undefined
+  const isVirtualized =
+    layout === "unified" &&
+    !isInteractiveReview &&
+    lines.length > VIRTUAL_DIFF_ACTIVATION_THRESHOLD
   const copyKey = options.keyPrefix ? `${options.keyPrefix}-copy` : `diff-copy-${options.path}`
   const bodyKey = options.keyPrefix ? `${options.keyPrefix}-body` : `diff-body-${options.path}`
   const showHeader = options.showHeader !== false
+  const fileComments = (options.comments ?? []).filter((c) => c.file === options.path)
+  const activeRange =
+    options.selectedRange && options.selectedRange.file === options.path
+      ? options.selectedRange
+      : undefined
 
   return h.div
     .class("oa-diff")
@@ -516,24 +626,139 @@ export const DiffView = <Msg>(h: Html.H<Msg>, options: DiffViewOptions) => {
               })()
             : (() => {
               const tokenMap = precomputeDiffSyntaxTokens(lines, options.path)
-              return h.div
-                .class("oa-diff-body")
-                .attrs({ "data-words": "skip" })
-                .children(
-                  ...lines.map((line, idx) =>
+              const bodyNodes: Array<UiSlot<Msg>> = []
+              for (let idx = 0; idx < lines.length; idx += 1) {
+                const line = lines[idx]!
+                const target = resolveDiffLineTarget(line)
+                const isSelected = isDiffLineInRange(activeRange, options.path, target)
+                const isRangeAnchor = isDiffLineRangeAnchor(activeRange, options.path, target)
+                const isSelectable =
+                  options.selectableLines === true && target !== undefined && options.onSelectLine !== undefined
+                const lineComments = target
+                  ? fileComments.filter(
+                      (c) =>
+                        c.side === target.side &&
+                        Math.max(c.startLine, c.endLine) === target.line
+                    )
+                  : []
+                const rowClass = isSelectable
+                  ? isSelected
+                    ? "oa-diff-line oa-diff-line-selectable oa-diff-line-selected"
+                    : "oa-diff-line oa-diff-line-selectable"
+                  : isSelected
+                    ? "oa-diff-line oa-diff-line-selected"
+                    : "oa-diff-line"
+                const lineAttrs: Record<string, string | undefined> = {
+                  "data-kind": line.kind,
+                  ...(target
+                    ? {
+                        "data-line-side": target.side,
+                        "data-line-num": String(target.line)
+                      }
+                    : {}),
+                  ...(isSelectable ? { "data-selectable": "true", "data-touch-target": "44" } : {}),
+                  ...(isSelected ? { "data-selected": "true" } : {})
+                }
+                const oldText = line.oldNum !== null ? String(line.oldNum) : ""
+                const newText = line.newNum !== null ? String(line.newNum) : ""
+                const onSelectLine = options.onSelectLine
+                const codeSpan = h.span
+                  .class("oa-diff-code")
+                  .children(...renderHighlightedDiffLine(h, line, options.path, tokenMap))
+
+                if (isSelectable && target && onSelectLine) {
+                  bodyNodes.push(
                     h.div
                       .key(`${idx}-${line.kind}`)
-                      .class("oa-diff-line")
-                      .attrs({ "data-kind": line.kind })
+                      .class(rowClass)
+                      .attrs(lineAttrs)
+                      .style({ minHeight: "44px", alignItems: "center" })
                       .children(
-                        h.span.class("oa-diff-ln").children(line.oldNum !== null ? String(line.oldNum) : ""),
-                        h.span.class("oa-diff-ln").children(line.newNum !== null ? String(line.newNum) : ""),
-                        h.span
-                          .class("oa-diff-code")
-                          .children(...renderHighlightedDiffLine(h, line, options.path, tokenMap))
-                      )
+                        h.button
+                          .key(`sel-${idx}`)
+                          .class("oa-diff-ln-btn")
+                          .attrs({
+                            type: "button",
+                            "aria-label": `Select line ${target.line} (${target.side})`,
+                            "aria-pressed": isSelected ? "true" : "false",
+                            "data-testid": `diff-line-select-${target.side}-${target.line}`,
+                            "data-touch-target": "44"
+                          })
+                          .style({
+                            minHeight: "44px",
+                            minWidth: "44px",
+                            display: "inline-flex",
+                            alignItems: "center",
+                            justifyContent: "flex-end",
+                            gap: "4px",
+                            background: "transparent",
+                            border: "0",
+                            padding: "0 6px",
+                            color: "inherit",
+                            font: "inherit",
+                            cursor: "pointer"
+                          })
+                          .on("click", () =>
+                            onSelectLine({
+                              file: options.path,
+                              side: target.side,
+                              line: target.line
+                            })
+                          )
+                          .children(
+                            h.span.class("oa-diff-ln").children(oldText),
+                            h.span.class("oa-diff-ln").children(newText)
+                          ),
+                        codeSpan
+                      ) as unknown as UiSlot<Msg>
                   )
+                } else {
+                  bodyNodes.push(
+                    h.div
+                      .key(`${idx}-${line.kind}`)
+                      .class(rowClass)
+                      .attrs(lineAttrs)
+                      .children(
+                        h.span.class("oa-diff-ln").children(oldText),
+                        h.span.class("oa-diff-ln").children(newText),
+                        codeSpan
+                      ) as unknown as UiSlot<Msg>
+                  )
+                }
+
+                if (lineComments.length > 0) {
+                  bodyNodes.push(
+                    ...renderInlineDiffComments(h, lineComments, `${bodyKey}-${idx}`)
+                  )
+                }
+
+                if (isRangeAnchor && activeRange && options.renderDraftComposer) {
+                  bodyNodes.push(
+                    h.div
+                      .key(`${bodyKey}-composer-${idx}`)
+                      .class("oa-diff-inline-composer-slot")
+                      .attrs({
+                        "data-testid": "diff-inline-composer-slot",
+                        "data-composer-file": activeRange.file,
+                        "data-composer-side": activeRange.side,
+                        "data-composer-range": `${Math.min(activeRange.startLine, activeRange.endLine)}-${Math.max(activeRange.startLine, activeRange.endLine)}`
+                      })
+                      .children(options.renderDraftComposer(activeRange))
+                  )
+                }
+              }
+
+              return h.div
+                .class(
+                  options.selectableLines === true
+                    ? "oa-diff-body oa-diff-body-selectable"
+                    : "oa-diff-body"
                 )
+                .attrs({
+                  "data-words": "skip",
+                  ...(options.selectableLines === true ? { "data-selectable-lines": "true" } : {})
+                })
+                .children(...bodyNodes)
             })()
     )
 }

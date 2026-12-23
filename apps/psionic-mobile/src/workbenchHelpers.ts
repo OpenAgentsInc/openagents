@@ -1,4 +1,5 @@
-import { computeMyersWordDiff } from "@openagentsinc/ui"
+import type { Html } from "effect/ui/html"
+import { ArcadeButton, ArcadeCopyButton, computeMyersWordDiff } from "@openagentsinc/ui"
 
 export type ApprovalCardKind = "permission" | "question" | "plan"
 
@@ -727,4 +728,295 @@ export function copyCodeBlockFromClickTargetSync(target: EventTarget | null): bo
     ta.remove()
     prevActive?.focus({ preventScroll: true })
   }
+}
+
+// ---- #15069 Approval / Question / Plan Card Ergonomics ----
+
+export const DEFAULT_APPROVAL_ARGS_MAX_HEIGHT_PX = 180
+export const DEFAULT_APPROVAL_ARGS_MAX_CHARS = 1_200
+
+export interface TailAnchoredTruncationResult {
+  readonly text: string
+  readonly truncated: boolean
+  readonly omittedChars: number
+  readonly maxHeightPx: number
+}
+
+/**
+ * Middle-truncates long command/args text anchored to the tail (`fromEnd`)
+ * so trailing flags, file paths, and destructive targets remain visible
+ * inside a `max-height: 180px` scrollbox.
+ */
+export function middleTruncateTailAnchored(
+  text: string,
+  maxChars = DEFAULT_APPROVAL_ARGS_MAX_CHARS,
+  tailRatio = 0.65
+): TailAnchoredTruncationResult {
+  const safeMax = Math.max(64, Math.floor(maxChars))
+  if (text.length <= safeMax) {
+    return {
+      text,
+      truncated: false,
+      omittedChars: 0,
+      maxHeightPx: DEFAULT_APPROVAL_ARGS_MAX_HEIGHT_PX
+    }
+  }
+  const clampedRatio = Math.min(0.85, Math.max(0.5, tailRatio))
+  const placeholderReserve = 28
+  const budget = Math.max(24, safeMax - placeholderReserve)
+  const tailLen = Math.max(16, Math.floor(budget * clampedRatio))
+  const headLen = Math.max(8, budget - tailLen)
+  const omittedChars = text.length - headLen - tailLen
+  const head = text.slice(0, headLen)
+  const tail = text.slice(text.length - tailLen)
+  return {
+    text: `${head}\n… ${omittedChars} chars omitted …\n${tail}`,
+    truncated: true,
+    omittedChars,
+    maxHeightPx: DEFAULT_APPROVAL_ARGS_MAX_HEIGHT_PX
+  }
+}
+
+export type ApprovalRuleScope = "once" | "workspace"
+
+export interface ApprovalRuleOption {
+  readonly scope: ApprovalRuleScope
+  readonly label: string
+  readonly toolName: string
+  readonly rulePattern: string
+}
+
+export function buildApprovalRuleOption(
+  toolName: string,
+  rawArgs: string,
+  scope: ApprovalRuleScope
+): ApprovalRuleOption {
+  const normalizedTool = toolName.trim() || "tool"
+  let rulePattern = normalizedTool
+  if (scope === "workspace") {
+    try {
+      const parsed: unknown = JSON.parse(rawArgs)
+      if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+        const rec = parsed as Record<string, unknown>
+        const cmd =
+          (typeof rec["command"] === "string" ? rec["command"] : undefined) ??
+          (typeof rec["CommandLine"] === "string" ? rec["CommandLine"] : undefined)
+        if (cmd && cmd.trim().length > 0) {
+          const headToken = cmd.trim().split(/\s+/)[0]
+          if (headToken) {
+            rulePattern = `${normalizedTool}:${headToken}`
+          }
+        }
+      }
+    } catch {
+      // Keep tool-level workspace pattern
+    }
+  }
+  return {
+    scope,
+    label: scope === "workspace" ? "Allow in workspace" : "Allow once",
+    toolName: normalizedTool,
+    rulePattern
+  }
+}
+
+export function renderPermissionArgsScrollbox<Msg>(
+  h: Html.H<Msg>,
+  rawArgs: string,
+  options?: {
+    readonly maxChars?: number | undefined
+    readonly maxHeightPx?: number | undefined
+    readonly testId?: string | undefined
+  }
+) {
+  const formatted = formatApprovalRawArgs(rawArgs)
+  const result = middleTruncateTailAnchored(formatted, options?.maxChars ?? DEFAULT_APPROVAL_ARGS_MAX_CHARS)
+  const maxHeightPx = options?.maxHeightPx ?? DEFAULT_APPROVAL_ARGS_MAX_HEIGHT_PX
+  return h.pre
+    .class("pm-permission-args-scrollbox")
+    .attrs({
+      "data-testid": options?.testId ?? "permission-args-scrollbox",
+      "data-truncated": result.truncated ? "true" : "false",
+      "data-omitted-chars": String(result.omittedChars),
+      "data-anchor": "fromEnd"
+    })
+    .style({
+      maxHeight: `${maxHeightPx}px`,
+      overflowY: "auto",
+      overflowX: "auto",
+      margin: "0",
+      padding: "10px",
+      borderRadius: "8px",
+      border: "1px solid var(--oa-hairline)",
+      background: "var(--oa-void)",
+      color: "var(--oa-ink-primary)",
+      fontFamily: "var(--oa-font-mono, 'Psionic Mono', monospace)",
+      fontSize: "12.5px",
+      lineHeight: "18px",
+      whiteSpace: "pre-wrap",
+      wordBreak: "break-word"
+    })
+    .children(result.text)
+}
+
+export interface QuestionCardCollapseState {
+  readonly collapsed: boolean
+  readonly currentIndex: number
+  readonly selectionsByKey: Readonly<Record<string, ReadonlyArray<string>>>
+  readonly otherTextByIndex: Readonly<Record<number, string>>
+}
+
+export function createQuestionCardCollapseState(
+  initial?: Partial<QuestionCardCollapseState>
+): QuestionCardCollapseState {
+  return {
+    collapsed: initial?.collapsed ?? false,
+    currentIndex: Math.max(0, initial?.currentIndex ?? 0),
+    selectionsByKey: initial?.selectionsByKey ?? {},
+    otherTextByIndex: initial?.otherTextByIndex ?? {}
+  }
+}
+
+export function toggleQuestionCardCollapsed(
+  state: QuestionCardCollapseState
+): QuestionCardCollapseState {
+  return {
+    ...state,
+    collapsed: !state.collapsed
+  }
+}
+
+export function formatQuestionStepHeader(currentIndex: number, total: number): string {
+  const safeTotal = Math.max(0, Math.floor(total))
+  if (safeTotal === 0) return "0 / 0"
+  const clamped = Math.min(Math.max(0, Math.floor(currentIndex)), safeTotal - 1)
+  return `${clamped + 1} / ${safeTotal}`
+}
+
+export function formatCollapsedQuestionBarLabel(
+  currentIndex: number,
+  total: number,
+  answeredCount: number
+): string {
+  const step = formatQuestionStepHeader(currentIndex, total)
+  if (answeredCount > 0) {
+    return `Question ${step} (${answeredCount} answered)`
+  }
+  return `Question ${step}`
+}
+
+export function renderQuestionCardHeader<Msg>(
+  h: Html.H<Msg>,
+  props: {
+    readonly currentIndex: number
+    readonly total: number
+    readonly collapsed: boolean
+    readonly answeredCount?: number | undefined
+    readonly onToggleCollapse: Msg
+  }
+) {
+  const stepLabel = formatQuestionStepHeader(props.currentIndex, props.total)
+  const titleText = props.collapsed
+    ? formatCollapsedQuestionBarLabel(props.currentIndex, props.total, props.answeredCount ?? 0)
+    : `Question ${stepLabel}`
+
+  return h.div
+    .class(
+      props.collapsed
+        ? "pm-question-header pm-question-header-collapsed"
+        : "pm-question-header"
+    )
+    .attrs({
+      "data-testid": props.collapsed ? "question-collapsed-bar" : "question-step-header",
+      "data-collapsed": props.collapsed ? "true" : "false",
+      "data-step": stepLabel
+    })
+    .style({
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "space-between",
+      gap: "8px",
+      minHeight: "40px",
+      padding: "6px 10px",
+      borderRadius: "8px",
+      background: "var(--oa-surface-1)",
+      border: "1px solid var(--oa-hairline)"
+    })
+    .children(
+      h.span
+        .attrs({
+          "data-testid": "question-step-indicator",
+          style:
+            "font-size:13px;line-height:18px;font-weight:500;color:var(--oa-ink-primary);font-variant-numeric:tabular-nums"
+        })
+        .children(titleText),
+      ArcadeButton(h, {
+        key: "question-collapse-toggle",
+        preset: "hud",
+        size: "sm",
+        onClick: props.onToggleCollapse,
+        testId: "question-collapse-toggle",
+        attrs: {
+          "aria-expanded": props.collapsed ? "false" : "true",
+          "data-variant": "ghost"
+        },
+        text: props.collapsed ? "Expand" : "Collapse"
+      })
+    )
+}
+
+export interface PlanMarkdownDownloadMeta {
+  readonly filename: string
+  readonly content: string
+  readonly mimeType: string
+}
+
+export function buildPlanMarkdownDownloadMeta(
+  planMarkdown: string,
+  filename = "plan.md"
+): PlanMarkdownDownloadMeta {
+  const safeName = filename.trim().endsWith(".md") ? filename.trim() : "plan.md"
+  return {
+    filename: safeName,
+    content: planMarkdown,
+    mimeType: "text/markdown;charset=utf-8"
+  }
+}
+
+export function renderPlanCardActions<Msg>(
+  h: Html.H<Msg>,
+  props: {
+    readonly planMarkdown: string
+    readonly copied?: boolean | undefined
+    readonly onCopy?: Msg | undefined
+    readonly onSavePlan: Msg
+  }
+) {
+  return h.div
+    .class("pm-plan-card-actions")
+    .attrs({ "data-testid": "plan-card-actions" })
+    .style({
+      display: "inline-flex",
+      alignItems: "center",
+      gap: "8px"
+    })
+    .children(
+      ArcadeCopyButton(h, {
+        key: "plan-copy-btn",
+        text: props.planMarkdown,
+        copied: props.copied,
+        ariaLabel: "Copy plan markdown",
+        onCopy: props.onCopy,
+        testId: "plan-copy-btn"
+      }),
+      ArcadeButton(h, {
+        key: "plan-save-md-btn",
+        preset: "hud",
+        size: "sm",
+        onClick: props.onSavePlan,
+        testId: "plan-save-md-btn",
+        attrs: { "data-variant": "ghost" },
+        text: "Save plan.md"
+      })
+    )
 }

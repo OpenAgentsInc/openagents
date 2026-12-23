@@ -16,11 +16,19 @@ import {
 } from "../../../packages/agent/src/server/mobileWorkbenchRoutes.ts"
 import { PsionicMobileApp } from "../src/App.ts"
 import {
+  buildApprovalRuleOption,
+  buildPlanMarkdownDownloadMeta,
   buildQuestionAnswersPayload,
+  createQuestionCardCollapseState,
+  DEFAULT_APPROVAL_ARGS_MAX_HEIGHT_PX,
   engineFileDiffToUnifiedPatch,
+  formatCollapsedQuestionBarLabel,
+  formatQuestionStepHeader,
   mendStreamingMarkdown,
+  middleTruncateTailAnchored,
   parsePlanApprovalMarkdown,
-  parseQuestionApprovalSpec
+  parseQuestionApprovalSpec,
+  toggleQuestionCardCollapsed
 } from "../src/workbenchHelpers.ts"
 
 interface MemoryStorage {
@@ -142,6 +150,41 @@ describe("workbenchHelpers syntactic-safe streaming Markdown & diff/approval par
       })
     })
     expect(planMd).toContain("## Rollout Plan")
+  })
+
+  it("supports tail-anchored command truncation, workspace rule scope, question collapse, and plan.md export (#15069)", () => {
+    const longCommand = `echo start ${"x".repeat(1500)} --danger-target=/tmp/out`
+    const trunc = middleTruncateTailAnchored(longCommand, 240, 0.65)
+    expect(trunc.truncated).toBe(true)
+    expect(trunc.maxHeightPx).toBe(DEFAULT_APPROVAL_ARGS_MAX_HEIGHT_PX)
+    expect(trunc.text).toContain("chars omitted")
+    expect(trunc.text).toContain("--danger-target=/tmp/out")
+
+    const shortTrunc = middleTruncateTailAnchored("ls -la", 240)
+    expect(shortTrunc.truncated).toBe(false)
+    expect(shortTrunc.omittedChars).toBe(0)
+
+    const onceRule = buildApprovalRuleOption("bash", JSON.stringify({ command: "pnpm test" }), "once")
+    expect(onceRule.label).toBe("Allow once")
+    const wsRule = buildApprovalRuleOption("bash", JSON.stringify({ command: "pnpm test" }), "workspace")
+    expect(wsRule.label).toBe("Allow in workspace")
+    expect(wsRule.rulePattern).toBe("bash:pnpm")
+
+    expect(formatQuestionStepHeader(0, 3)).toBe("1 / 3")
+    expect(formatCollapsedQuestionBarLabel(1, 3, 1)).toBe("Question 2 / 3 (1 answered)")
+    const qState = createQuestionCardCollapseState({
+      currentIndex: 1,
+      selectionsByKey: { "q1:0": ["SQLite WAL"] },
+      otherTextByIndex: { 1: "Custom" }
+    })
+    const collapsed = toggleQuestionCardCollapsed(qState)
+    expect(collapsed.collapsed).toBe(true)
+    expect(collapsed.selectionsByKey["q1:0"]).toEqual(["SQLite WAL"])
+    expect(collapsed.otherTextByIndex[1]).toBe("Custom")
+
+    const planMeta = buildPlanMarkdownDownloadMeta("# Plan\n\n- Step 1", "release-plan")
+    expect(planMeta.filename).toBe("plan.md")
+    expect(planMeta.content).toContain("# Plan")
   })
 })
 
