@@ -158,5 +158,9 @@ export const cloudCapabilities: CloudCapabilities = {
       error:
         "Cloud image generation is not included in local-only mode. Run a cloud-enabled Psionic Code build and authenticate to generate images."
     }
+  },
+
+  resolveRemoteTunnelEndpoint() {
+    return undefined
   }
 }

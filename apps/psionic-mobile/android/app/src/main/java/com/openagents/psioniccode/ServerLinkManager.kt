@@ -21,6 +21,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.ConnectionPool
+import okhttp3.Headers
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -36,7 +37,9 @@ import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
+import java.security.SecureRandom
 import java.time.Instant
+import java.util.Base64
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -145,13 +148,24 @@ class ServerLinkManager(
             stream.cancel()
         }
         activeStreams.clear()
-        connectionPool.evictAll()
+        evictPoolOffMainThread(connectionPool)
     }
 
     private fun rotateSocketPool() {
         // OPC-20 invariant: evict idle sockets so newly raced connections bind the new
         // Wi-Fi / Cellular / Tailscale interface without canceling in-flight requests!
-        httpClient.connectionPool.evictAll()
+        evictPoolOffMainThread(httpClient.connectionPool)
+    }
+
+    private fun evictPoolOffMainThread(pool: ConnectionPool) {
+        val onMain = runCatching {
+            android.os.Looper.myLooper() == android.os.Looper.getMainLooper()
+        }.getOrDefault(false)
+        if (onMain) {
+            Thread { runCatching { pool.evictAll() } }.start()
+        } else {
+            runCatching { pool.evictAll() }
+        }
     }
 
     private fun startNetworkMonitoring(appContext: Context) {
@@ -260,6 +274,10 @@ class ServerLinkManager(
             val queryItems = parseQueryItems(parsed.rawQuery)
             val code = firstQueryValue(queryItems, "c", "code")?.let { decodePercentOnly(it).trim() }.orEmpty()
             val confirm = firstQueryValue(queryItems, "cc", "confirm")?.let { decodePercentOnly(it).trim() }
+            val uriHostKey = firstQueryValue(queryItems, "hk", "hostKey")?.let { decodePercentOnly(it).trim() }
+            if (!uriHostKey.isNullOrEmpty() && extractEd25519Raw32(uriHostKey) == null) {
+                throw IllegalArgumentException("Invalid host identity public key in pairing link.")
+            }
             val rawName = firstQueryValue(queryItems, "n", "name")
                 ?.let { URLDecoder.decode(it, "UTF-8") }
                 ?: "Psionic Host"
@@ -284,6 +302,7 @@ class ServerLinkManager(
             val authority = formatAuthority(primaryParsed)
             var sanitizedName = sanitizeHostLabel(rawName)
             var confirmationCode = confirm?.takeIf { it.isNotEmpty() }
+            var hostPublicKeySpki = uriHostKey?.takeIf { it.isNotEmpty() }
             var candList = admittedUrls.map { CandidateUrlRecord(classifyRouteKind(it), it) }
 
             // Optional non-consuming metadata probe (`X-Psionic-Redeem: 1`)
@@ -293,6 +312,14 @@ class ServerLinkManager(
                 }
                 probed.optString("confirmationCode", "").takeIf { it.isNotEmpty() }?.let {
                     confirmationCode = it
+                }
+                probed.optString("hostPublicKeySpki", "").trim().takeIf { it.isNotEmpty() }?.let { probedKey ->
+                    if (!uriHostKey.isNullOrEmpty() && uriHostKey != probedKey) {
+                        throw IllegalArgumentException("Host identity key mismatch during pairing preview.")
+                    }
+                    if (hostPublicKeySpki == null && extractEd25519Raw32(probedKey) != null) {
+                        hostPublicKeySpki = probedKey
+                    }
                 }
                 parseAdmittedServerCandidates(probed.optJSONArray("candidateUrls")).takeIf { it.isNotEmpty() }?.let {
                     candList = it
@@ -313,6 +340,9 @@ class ServerLinkManager(
                 .apply {
                     if (!confirmationCode.isNullOrEmpty()) {
                         put("confirmationCode", confirmationCode)
+                    }
+                    if (!hostPublicKeySpki.isNullOrEmpty()) {
+                        put("hostPublicKeySpki", hostPublicKeySpki)
                     }
                 }
         }
@@ -343,6 +373,7 @@ class ServerLinkManager(
             var sanitizedName = sanitizeHostLabel(host)
             var candList = listOf(CandidateUrlRecord(classifyRouteKind(baseOrigin), baseOrigin))
             var confirmationCode: String? = null
+            var hostPublicKeySpki: String? = null
 
             probeRedeemPreview(baseOrigin, code)?.let { probed ->
                 probed.optString("hostName", "").takeIf { it.isNotEmpty() }?.let {
@@ -350,6 +381,11 @@ class ServerLinkManager(
                 }
                 probed.optString("confirmationCode", "").takeIf { it.isNotEmpty() }?.let {
                     confirmationCode = it
+                }
+                probed.optString("hostPublicKeySpki", "").trim().takeIf {
+                    it.isNotEmpty() && extractEd25519Raw32(it) != null
+                }?.let {
+                    hostPublicKeySpki = it
                 }
                 parseAdmittedServerCandidates(probed.optJSONArray("candidateUrls")).takeIf { it.isNotEmpty() }?.let {
                     candList = it
@@ -370,6 +406,9 @@ class ServerLinkManager(
                 .apply {
                     if (!confirmationCode.isNullOrEmpty()) {
                         put("confirmationCode", confirmationCode)
+                    }
+                    if (!hostPublicKeySpki.isNullOrEmpty()) {
+                        put("hostPublicKeySpki", hostPublicKeySpki)
                     }
                 }
         }
@@ -465,6 +504,22 @@ class ServerLinkManager(
             savedCands.add(0, CandidateUrlRecord(classifyRouteKind(winningRedeemBase), winningRedeemBase))
         }
 
+        val uriPinnedKey = preview.optString("hostPublicKeySpki", "").trim().takeIf { it.isNotEmpty() }
+        val serverHostKey = json.optString("hostPublicKeySpki", "").trim().takeIf { it.isNotEmpty() }
+        if (uriPinnedKey != null && serverHostKey != null && uriPinnedKey != serverHostKey) {
+            throw IOException("Host identity key mismatch during pairing.")
+        }
+        val resolvedPinnedKey = when {
+            uriPinnedKey != null -> uriPinnedKey
+            serverHostKey != null -> {
+                if (extractEd25519Raw32(serverHostKey) == null) {
+                    throw IOException("Host returned an invalid identity public key.")
+                }
+                serverHostKey
+            }
+            else -> null
+        }
+
         val authority = runCatching { formatAuthority(URI(winningRedeemBase)) }.getOrDefault(winningRedeemBase)
         val record = StoredPairedHost(
             hostId = serverId,
@@ -476,7 +531,8 @@ class ServerLinkManager(
             sessionToken = sessionToken,
             expiresAt = expiresAt,
             candidateUrls = savedCands,
-            lastSeenAt = Instant.now().toString()
+            lastSeenAt = Instant.now().toString(),
+            pinnedHostKey = resolvedPinnedKey
         )
         vault.upsertHost(record)
         raceSingleHost(record)
@@ -532,26 +588,36 @@ class ServerLinkManager(
                         statusCode = 0,
                         errorMessage = "Malformed URL"
                     )
+                val challenge = mintChallengeNonce()
                 val req = Request.Builder()
                     .url(healthUrl)
                     .get()
                     .header("Authorization", "Bearer ${host.sessionToken}")
                     .header("Accept", "application/json")
+                    .header("X-Psionic-Challenge", challenge)
                     .build()
                 val t0 = System.nanoTime()
                 try {
-                    val (status, body) = executeAwait(probeClient, req)
+                    val (status, body, headers) = executeAwaitWithHeaders(probeClient, req)
                     val rtt = max(0, ((System.nanoTime() - t0) / 1_000_000L).toInt())
                     if (status == 200) {
                         val remoteId = runCatching { JSONObject(body).optString("id", "") }.getOrDefault("")
+                        val proofOk = verifyHostProofHeader(
+                            routeKind = cand.kind,
+                            pinnedHostKey = host.pinnedHostKey,
+                            expectedServerId = host.hostId,
+                            actualServerId = remoteId,
+                            expectedChallenge = challenge,
+                            hostProofHeader = headers["X-Psionic-Host-Proof"]
+                        )
                         ProbeOutcome(
                             url = cand.url,
                             kind = cand.kind,
-                            authed = remoteId.isNotEmpty(),
+                            authed = remoteId.isNotEmpty() && proofOk,
                             serverMatches = remoteId == host.hostId,
                             rttMs = rtt,
                             statusCode = 200,
-                            errorMessage = null
+                            errorMessage = if (proofOk) null else "Host identity proof failed"
                         )
                     } else {
                         ProbeOutcome(
@@ -958,24 +1024,49 @@ class ServerLinkManager(
         val probeRows = JSONArray()
         for (cand in host.candidateUrls) {
             val healthUrl = "${cand.url}/api/health".toHttpUrlOrNull() ?: continue
+            val challenge = mintChallengeNonce()
             val req = Request.Builder()
                 .url(healthUrl)
                 .get()
                 .header("Authorization", "Bearer ${host.sessionToken}")
+                .header("Accept", "application/json")
+                .header("X-Psionic-Challenge", challenge)
                 .build()
             val t0 = System.nanoTime()
             try {
-                val (code, _) = executeAwait(probeClient, req)
+                val (code, body, headers) = executeAwaitWithHeaders(probeClient, req)
                 val rtt = max(0, ((System.nanoTime() - t0) / 1_000_000L).toInt())
                 when {
-                    code == 200 -> probeRows.put(
-                        JSONObject()
-                            .put("url", cand.url)
-                            .put("kind", cand.kind)
-                            .put("status", "ok")
-                            .put("rttMs", rtt)
-                            .put("detail", "Healthy ($rtt ms)")
-                    )
+                    code == 200 -> {
+                        val remoteId = runCatching { JSONObject(body).optString("id", "") }.getOrDefault("")
+                        val proofOk = verifyHostProofHeader(
+                            routeKind = cand.kind,
+                            pinnedHostKey = host.pinnedHostKey,
+                            expectedServerId = host.hostId,
+                            actualServerId = remoteId,
+                            expectedChallenge = challenge,
+                            hostProofHeader = headers["X-Psionic-Host-Proof"]
+                        )
+                        if (proofOk) {
+                            probeRows.put(
+                                JSONObject()
+                                    .put("url", cand.url)
+                                    .put("kind", cand.kind)
+                                    .put("status", "ok")
+                                    .put("rttMs", rtt)
+                                    .put("detail", "Healthy ($rtt ms)")
+                            )
+                        } else {
+                            probeRows.put(
+                                JSONObject()
+                                    .put("url", cand.url)
+                                    .put("kind", cand.kind)
+                                    .put("status", "auth_failed")
+                                    .put("rttMs", rtt)
+                                    .put("detail", "Host identity proof rejected")
+                            )
+                        }
+                    }
                     code == 401 || code == 403 -> probeRows.put(
                         JSONObject()
                             .put("url", cand.url)
@@ -1022,7 +1113,15 @@ class ServerLinkManager(
             .put("probes", probeRows)
     }
 
-    private suspend fun executeAwait(client: OkHttpClient, request: Request): Pair<Int, String> =
+    private suspend fun executeAwait(client: OkHttpClient, request: Request): Pair<Int, String> {
+        val (code, text, _) = executeAwaitWithHeaders(client, request)
+        return code to text
+    }
+
+    private suspend fun executeAwaitWithHeaders(
+        client: OkHttpClient,
+        request: Request
+    ): Triple<Int, String, Headers> =
         suspendCancellableCoroutine { cont ->
             val call = client.newCall(request)
             cont.invokeOnCancellation { call.cancel() }
@@ -1034,7 +1133,7 @@ class ServerLinkManager(
                 override fun onResponse(call: Call, response: Response) {
                     response.use { resp ->
                         val text = runCatching { resp.body?.string().orEmpty() }.getOrDefault("")
-                        if (cont.isActive) cont.resume(resp.code to text)
+                        if (cont.isActive) cont.resume(Triple(resp.code, text, resp.headers))
                     }
                 }
             })
@@ -1042,6 +1141,109 @@ class ServerLinkManager(
 
     companion object {
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+        private val SECURE_RANDOM = SecureRandom()
+        private val ED25519_SPKI_PREFIX = byteArrayOf(
+            0x30, 0x2A, 0x30, 0x05, 0x06, 0x03, 0x2B, 0x65, 0x70, 0x03, 0x21, 0x00
+        )
+
+        fun mintChallengeNonce(): String {
+            val buf = ByteArray(18)
+            SECURE_RANDOM.nextBytes(buf)
+            return Base64.getUrlEncoder().withoutPadding().encodeToString(buf)
+        }
+
+        fun decodeBase64Url(raw: String): ByteArray? {
+            val trimmed = raw.trim().trimEnd('=')
+            if (trimmed.isEmpty() || trimmed.length % 4 == 1) return null
+            for (ch in trimmed) {
+                val ok = (ch in '0'..'9') || (ch in 'A'..'Z') || (ch in 'a'..'z') || ch == '-' || ch == '_'
+                if (!ok) return null
+            }
+            return try {
+                Base64.getUrlDecoder().decode(trimmed)
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        fun extractEd25519Raw32(spkiOrRawB64Url: String): ByteArray? {
+            val bytes = decodeBase64Url(spkiOrRawB64Url) ?: return null
+            if (bytes.size == 44) {
+                for (i in ED25519_SPKI_PREFIX.indices) {
+                    if (bytes[i] != ED25519_SPKI_PREFIX[i]) return null
+                }
+                return bytes.copyOfRange(12, 44)
+            }
+            if (bytes.size == 32) {
+                return bytes
+            }
+            return null
+        }
+
+        fun verifyHostProofHeader(
+            routeKind: String,
+            pinnedHostKey: String?,
+            expectedServerId: String,
+            actualServerId: String,
+            expectedChallenge: String,
+            hostProofHeader: String?,
+            nowUnixSec: Long = System.currentTimeMillis() / 1_000L
+        ): Boolean {
+            val routeIsRemote = (routeKind == "blind_tunnel" || routeKind == "custom")
+            val serverMatches = expectedServerId.isNotEmpty() && actualServerId == expectedServerId
+            val trimmedPinned = pinnedHostKey?.trim().orEmpty()
+            val hasPinnedKey = trimmedPinned.isNotEmpty()
+            if (!routeIsRemote && !hasPinnedKey) {
+                return PmcNativeBridge.verifyHostProof(
+                    routeIsRemote = false,
+                    hasPinnedKey = false,
+                    pinnedPk32 = ByteArray(0),
+                    msgBytes = ByteArray(0),
+                    sig64 = ByteArray(0),
+                    serverIdMatch = serverMatches,
+                    proofAgeSec = 0L
+                )
+            }
+            val pkBytes = if (hasPinnedKey) (extractEd25519Raw32(trimmedPinned) ?: ByteArray(0)) else ByteArray(0)
+            val rawProof = hostProofHeader?.trim().orEmpty()
+            val parts = rawProof.split(".")
+            if (parts.size != 3 || parts[1] != expectedChallenge) {
+                return PmcNativeBridge.verifyHostProof(
+                    routeIsRemote = routeIsRemote,
+                    hasPinnedKey = hasPinnedKey,
+                    pinnedPk32 = pkBytes,
+                    msgBytes = ByteArray(0),
+                    sig64 = ByteArray(0),
+                    serverIdMatch = serverMatches,
+                    proofAgeSec = 0L
+                )
+            }
+            val tsSec = parts[0].toLongOrNull()
+            val sigBytes = decodeBase64Url(parts[2])
+            if (tsSec == null || sigBytes == null) {
+                return PmcNativeBridge.verifyHostProof(
+                    routeIsRemote = routeIsRemote,
+                    hasPinnedKey = hasPinnedKey,
+                    pinnedPk32 = pkBytes,
+                    msgBytes = ByteArray(0),
+                    sig64 = ByteArray(0),
+                    serverIdMatch = serverMatches,
+                    proofAgeSec = 0L
+                )
+            }
+            val proofAgeSec = nowUnixSec - tsSec
+            val msgBytes = "psionic-host-proof-v1:$actualServerId:$tsSec:$expectedChallenge"
+                .toByteArray(Charsets.UTF_8)
+            return PmcNativeBridge.verifyHostProof(
+                routeIsRemote = routeIsRemote,
+                hasPinnedKey = hasPinnedKey,
+                pinnedPk32 = pkBytes,
+                msgBytes = msgBytes,
+                sig64 = sigBytes,
+                serverIdMatch = serverMatches,
+                proofAgeSec = proofAgeSec
+            )
+        }
 
         fun sanitizeHostLabel(raw: String): String {
             val sb = StringBuilder(raw.length)

@@ -8,7 +8,10 @@ import type {
   InferenceProviderRegistryShape
 } from "@openagentsinc/agent/psionic-engine/index.ts"
 import type { ModWorkerSupervisor } from "@openagentsinc/agent/plugin/modWorker.ts"
-import type { PsionicSessionDriver } from "@openagentsinc/agent/server/index.ts"
+import type {
+  PsionicSessionDriver,
+  RemoteTunnelEndpointConfig
+} from "@openagentsinc/agent/server/index.ts"
 import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
 import type { SessionCredentialVaultManager } from "../plugins/sessionCredentialVault.ts"
 import type { ReasoningEffortProfile } from "../chat/preferences.ts"
@@ -223,6 +226,9 @@ export interface CloudCapabilities {
   readonly prepareImageGenLastHop: (
     input: PrepareImageGenLastHopInput
   ) => Promise<PrepareImageGenLastHopResult>
+  readonly resolveRemoteTunnelEndpoint: (
+    env?: Readonly<Record<string, string | undefined>>
+  ) => RemoteTunnelEndpointConfig | undefined
 }
 
 export interface AcpSessionDriverFactoryInput {

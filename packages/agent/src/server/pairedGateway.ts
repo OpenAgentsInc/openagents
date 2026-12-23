@@ -32,12 +32,28 @@ export async function startPairedNetworkGateway(options: {
   const server = http.createServer((req, res) => {
     void (async () => {
       const method = req.method ?? "GET"
-      const hostHeader = req.headers.host ?? `127.0.0.1:${options.port ?? 0}`
-      const url = `http://${hostHeader}${req.url ?? "/"}`
+      const rawUrl = req.url ?? "/"
+      const pathnameOnly = rawUrl.split("?")[0] ?? "/"
+      const isWebSurfaceRoute =
+        pathnameOnly === "/" || pathnameOnly === "/favicon.ico" || pathnameOnly === "/auth/session"
+      const activeAddr = server.address()
+      const boundPort =
+        (typeof activeAddr === "object" && activeAddr !== null ? activeAddr.port : 0) ||
+        options.port ||
+        49375
+      const loopbackAuthority = `127.0.0.1:${boundPort}`
+      const hostHeader = isWebSurfaceRoute
+        ? (req.headers.host ?? loopbackAuthority)
+        : loopbackAuthority
+      const url = `http://${hostHeader}${rawUrl}`
       const headers = new Headers()
       for (const [key, val] of Object.entries(req.headers)) {
+        if (!isWebSurfaceRoute && key.toLowerCase() === "host") continue
         if (typeof val === "string") headers.set(key, val)
         else if (Array.isArray(val)) headers.set(key, val.join(", "))
+      }
+      if (!isWebSurfaceRoute) {
+        headers.set("host", loopbackAuthority)
       }
 
       let bodyBytes: Uint8Array | undefined

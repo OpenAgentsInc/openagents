@@ -42,7 +42,8 @@ export function getMobileCorsHeaders(originHeader: string | undefined): Record<s
     "access-control-allow-origin": origin,
     "access-control-allow-methods": "GET, HEAD, POST, DELETE, OPTIONS",
     "access-control-allow-headers":
-      "authorization, content-type, accept, x-psionic-directory, x-psionic-redeem, range",
+      "authorization, content-type, accept, x-psionic-directory, x-psionic-redeem, x-psionic-challenge, range",
+    "access-control-expose-headers": "x-psionic-host-key, x-psionic-host-proof",
     "access-control-max-age": "86400",
     vary: "Origin"
   }
@@ -98,6 +99,7 @@ export interface MobilePairingRouteConfig {
   readonly catalog: ExternalHarnessCatalog
   readonly defaultPort?: number | undefined
   readonly extraCandidateUrls?: ReadonlyArray<PairingCandidateUrl> | undefined
+  readonly pairingStateDir?: string | undefined
 }
 
 export const handlePublicMobileRoutesEffect = (
@@ -150,6 +152,7 @@ export const handlePublicMobileRoutesEffect = (
           ok: true,
           hostId: offer.hostId,
           hostName: offer.hostName,
+          hostPublicKeySpki: offer.hostPublicKeySpki,
           confirmationCode: offer.confirmationCode,
           expiresAt: offer.expiresAt,
           candidateUrls: offer.candidateUrls
@@ -427,9 +430,17 @@ export const handleAuthenticatedMobileRoutesEffect = (
         typeof body["port"] === "number" && Number.isInteger(body["port"]) && body["port"] > 0
           ? body["port"]
           : (cfg.defaultPort ?? resolveDefaultServicePort())
+      const includePersistedTunnel = body["includePersistedTunnel"] === true
+      const tunnelPublicUrl =
+        typeof body["tunnelPublicUrl"] === "string" ? body["tunnelPublicUrl"] : undefined
       const candidateUrls = discoverHostCandidateUrls({
         port,
-        extraUrls: [...(cfg.extraCandidateUrls ?? []), ...reqUrls]
+        extraUrls: [...(cfg.extraCandidateUrls ?? []), ...reqUrls],
+        tunnelPublicUrl,
+        ...(includePersistedTunnel && cfg.pairingStateDir
+          ? { tunnelStateDir: cfg.pairingStateDir }
+          : {}),
+        nowMs
       })
       const offer = cfg.coordinator.mintOffer({
         hostId: host.serverId,

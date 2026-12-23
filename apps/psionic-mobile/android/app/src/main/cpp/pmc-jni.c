@@ -37,6 +37,14 @@ static coax_string pmc_as_coax_str(pmc_utf8_pin pin) {
   return (coax_string){(const char *)pin.elems, (int64_t)pin.len};
 }
 
+static coax_v_u8 pmc_as_coax_u8(pmc_utf8_pin pin) {
+  static uint8_t empty = 0;
+  if (pin.elems == NULL || pin.len <= 0) {
+    return (coax_v_u8){&empty, 0};
+  }
+  return (coax_v_u8){(uint8_t *)pin.elems, (int64_t)pin.len};
+}
+
 JNIEXPORT jbyteArray JNICALL
 Java_com_openagents_psioniccode_PmcNativeBridge_nativeSchemaId(JNIEnv *env, jobject thiz) {
   (void)thiz;
@@ -163,4 +171,35 @@ Java_com_openagents_psioniccode_PmcNativeBridge_nativeCanInlineApprove(
   return pmc_can_inline_approve(isTruncated == JNI_TRUE, hasApprovalId == JNI_TRUE)
       ? JNI_TRUE
       : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeVerifyHostProof(
+    JNIEnv *env,
+    jobject thiz,
+    jboolean routeIsRemote,
+    jboolean hasPinnedKey,
+    jbyteArray pinnedPk32,
+    jbyteArray msgBytes,
+    jbyteArray sig64,
+    jboolean serverIdMatch,
+    jlong proofAgeSec
+) {
+  (void)thiz;
+  pmc_utf8_pin pkPin = pmc_pin_bytes(env, pinnedPk32);
+  pmc_utf8_pin msgPin = pmc_pin_bytes(env, msgBytes);
+  pmc_utf8_pin sigPin = pmc_pin_bytes(env, sig64);
+  bool ok = pmc_verify_host_proof(
+      routeIsRemote == JNI_TRUE,
+      hasPinnedKey == JNI_TRUE,
+      pmc_as_coax_u8(pkPin),
+      pmc_as_coax_u8(msgPin),
+      pmc_as_coax_u8(sigPin),
+      serverIdMatch == JNI_TRUE,
+      (int64_t)proofAgeSec
+  );
+  pmc_unpin_bytes(env, sig64, sigPin);
+  pmc_unpin_bytes(env, msgBytes, msgPin);
+  pmc_unpin_bytes(env, pinnedPk32, pkPin);
+  return ok ? JNI_TRUE : JNI_FALSE;
 }

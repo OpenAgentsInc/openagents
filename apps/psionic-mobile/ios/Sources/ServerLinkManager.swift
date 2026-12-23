@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import Network
+import Security
 import UIKit
 
 private final class NoRedirectSessionDelegate: NSObject, URLSessionTaskDelegate {
@@ -307,6 +308,115 @@ final class ServerLinkManager {
         return "custom"
     }
 
+    private static let ed25519SpkiPrefix: [UInt8] = [
+        0x30, 0x2A, 0x30, 0x05, 0x06, 0x03, 0x2B, 0x65, 0x70, 0x03, 0x21, 0x00
+    ]
+
+    nonisolated static func decodeBase64Url(_ raw: String) -> Data? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              trimmed.unicodeScalars.allSatisfy({
+                  ($0.value >= 0x30 && $0.value <= 0x39)
+                      || ($0.value >= 0x41 && $0.value <= 0x5A)
+                      || ($0.value >= 0x61 && $0.value <= 0x7A)
+                      || $0.value == 0x2D || $0.value == 0x5F || $0.value == 0x3D
+              })
+        else { return nil }
+        var b64 = trimmed
+            .replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+            .replacingOccurrences(of: "=", with: "")
+        let rem = b64.count % 4
+        if rem == 1 { return nil }
+        if rem > 0 {
+            b64 += String(repeating: "=", count: 4 - rem)
+        }
+        return Data(base64Encoded: b64)
+    }
+
+    nonisolated static func extractEd25519Raw32(_ spkiOrRawB64Url: String) -> [UInt8]? {
+        guard let data = decodeBase64Url(spkiOrRawB64Url) else { return nil }
+        let bytes = [UInt8](data)
+        if bytes.count == 44 && Array(bytes.prefix(12)) == ed25519SpkiPrefix {
+            return Array(bytes[12..<44])
+        }
+        if bytes.count == 32 {
+            return bytes
+        }
+        return nil
+    }
+
+    nonisolated static func mintChallengeNonce() -> String {
+        var bytes = [UInt8](repeating: 0, count: 18)
+        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        return Data(bytes).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+
+    nonisolated static func verifyHostProofHeader(
+        routeKind: String,
+        pinnedHostKey: String?,
+        expectedServerId: String,
+        actualServerId: String,
+        expectedChallenge: String,
+        hostProofHeader: String?,
+        nowUnixSec: Int64 = Int64(Date().timeIntervalSince1970)
+    ) -> Bool {
+        let routeIsRemote = (routeKind == "blind_tunnel" || routeKind == "custom")
+        let serverMatches = !expectedServerId.isEmpty && actualServerId == expectedServerId
+        let trimmedPinned = pinnedHostKey?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let hasPinnedKey = !trimmedPinned.isEmpty
+        if !routeIsRemote && !hasPinnedKey {
+            return pmc_bridge_verify_host_proof(false, false, nil, 0, nil, 0, nil, 0, serverMatches, 0)
+        }
+        let pkBytes = hasPinnedKey ? (extractEd25519Raw32(trimmedPinned) ?? []) : []
+        let rawProof = hostProofHeader?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let parts = rawProof.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 3,
+              let tsSec = Int64(parts[0]),
+              parts[1] == expectedChallenge,
+              let sigData = decodeBase64Url(parts[2])
+        else {
+            return pkBytes.withUnsafeBufferPointer { pkPtr in
+                pmc_bridge_verify_host_proof(
+                    routeIsRemote,
+                    hasPinnedKey,
+                    pkPtr.baseAddress,
+                    Int64(pkBytes.count),
+                    nil,
+                    0,
+                    nil,
+                    0,
+                    serverMatches,
+                    0
+                )
+            }
+        }
+        let proofAgeSec = nowUnixSec - tsSec
+        let msgBytes = [UInt8]("psionic-host-proof-v1:\(actualServerId):\(tsSec):\(expectedChallenge)".utf8)
+        let sigBytes = [UInt8](sigData)
+        return pkBytes.withUnsafeBufferPointer { pkPtr in
+            msgBytes.withUnsafeBufferPointer { msgPtr in
+                sigBytes.withUnsafeBufferPointer { sigPtr in
+                    pmc_bridge_verify_host_proof(
+                        routeIsRemote,
+                        hasPinnedKey,
+                        pkPtr.baseAddress,
+                        Int64(pkBytes.count),
+                        msgPtr.baseAddress,
+                        Int64(msgBytes.count),
+                        sigPtr.baseAddress,
+                        Int64(sigBytes.count),
+                        serverMatches,
+                        proofAgeSec
+                    )
+                }
+            }
+        }
+    }
+
     func listHostSummaries() -> [[String: Any]] {
         let stored = KeychainHostVault.shared.loadHosts()
         return stored.map { serializeSummary($0) }
@@ -356,6 +466,13 @@ final class ServerLinkManager {
             let items = parsed.queryItems ?? []
             let code = items.first(where: { $0.name == "c" || $0.name == "code" })?.value ?? ""
             let confirm = items.first(where: { $0.name == "cc" || $0.name == "confirm" })?.value
+            let rawHostKey = items.first(where: { $0.name == "hk" || $0.name == "hostKey" })?.value?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if let rawHostKey, !rawHostKey.isEmpty, Self.extractEd25519Raw32(rawHostKey) == nil {
+                throw NSError(domain: "PsionicPair", code: 400, userInfo: [
+                    NSLocalizedDescriptionKey: "Invalid host identity public key in pairing link."
+                ])
+            }
             let rawName = (items.first(where: { $0.name == "n" || $0.name == "name" })?.value ?? "Psionic Host")
                 .replacingOccurrences(of: "+", with: " ")
             var rawUrls = items.filter {
@@ -387,6 +504,9 @@ final class ServerLinkManager {
             ]
             if let confirm, !confirm.isEmpty {
                 out["confirmationCode"] = confirm
+            }
+            if let rawHostKey, !rawHostKey.isEmpty {
+                out["hostPublicKeySpki"] = rawHostKey
             }
             return out
         }
@@ -424,6 +544,7 @@ final class ServerLinkManager {
                 ["kind": Self.classifyRouteKind(baseOrigin), "url": baseOrigin]
             ]
             var confirmationCode: String?
+            var hostPublicKeySpki: String?
 
             // Non-consuming JSON preview probe (`X-Psionic-Redeem: 1`)
             if let probeUrl = URL(string: "\(baseOrigin)/auth/connect/\(code.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? code)") {
@@ -442,6 +563,13 @@ final class ServerLinkManager {
                     }
                     if let cc = json["confirmationCode"] as? String {
                         confirmationCode = cc
+                    }
+                    if let hk = (json["hostPublicKeySpki"] as? String)?
+                        .trimmingCharacters(in: .whitespacesAndNewlines),
+                       !hk.isEmpty,
+                       Self.extractEd25519Raw32(hk) != nil
+                    {
+                        hostPublicKeySpki = hk
                     }
                     if let cands = json["candidateUrls"] as? [[String: Any]] {
                         let parsedCands: [[String: String]] = cands.compactMap { c in
@@ -468,6 +596,9 @@ final class ServerLinkManager {
             ]
             if let confirmationCode {
                 out["confirmationCode"] = confirmationCode
+            }
+            if let hostPublicKeySpki {
+                out["hostPublicKeySpki"] = hostPublicKeySpki
             }
             return out
         }
@@ -563,6 +694,32 @@ final class ServerLinkManager {
             )
         }
 
+        let uriPinnedKey = (preview["hostPublicKeySpki"] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let serverHostKey = (json["hostPublicKeySpki"] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if let uriPinnedKey, !uriPinnedKey.isEmpty,
+           let serverHostKey, !serverHostKey.isEmpty,
+           uriPinnedKey != serverHostKey
+        {
+            throw NSError(domain: "PsionicPair", code: 403, userInfo: [
+                NSLocalizedDescriptionKey: "Host identity key mismatch during pairing."
+            ])
+        }
+        let resolvedPinnedKey: String?
+        if let uriPinnedKey, !uriPinnedKey.isEmpty {
+            resolvedPinnedKey = uriPinnedKey
+        } else if let serverHostKey, !serverHostKey.isEmpty {
+            guard Self.extractEd25519Raw32(serverHostKey) != nil else {
+                throw NSError(domain: "PsionicPair", code: 400, userInfo: [
+                    NSLocalizedDescriptionKey: "Host returned an invalid identity public key."
+                ])
+            }
+            resolvedPinnedKey = serverHostKey
+        } else {
+            resolvedPinnedKey = nil
+        }
+
         let authorityUrl = URL(string: winningRedeemBase)
         let authority = authorityUrl?.port.map { "\(authorityUrl?.host ?? ""):\($0)" }
             ?? (authorityUrl?.host ?? winningRedeemBase)
@@ -577,7 +734,8 @@ final class ServerLinkManager {
             sessionToken: sessionToken,
             expiresAt: expiresAt,
             candidateUrls: savedCands,
-            lastSeenAt: ISO8601DateFormatter().string(from: Date())
+            lastSeenAt: ISO8601DateFormatter().string(from: Date()),
+            pinnedHostKey: resolvedPinnedKey
         )
         KeychainHostVault.shared.upsertHost(record)
         _ = await raceSingleHost(record)
@@ -636,11 +794,13 @@ final class ServerLinkManager {
                             errorMessage: "Malformed URL"
                         )
                     }
+                    let challenge = Self.mintChallengeNonce()
                     var req = URLRequest(url: healthUrl)
                     req.httpMethod = "GET"
                     req.timeoutInterval = 3.5
                     req.setValue("Bearer \(host.sessionToken)", forHTTPHeaderField: "Authorization")
                     req.setValue("application/json", forHTTPHeaderField: "Accept")
+                    req.setValue(challenge, forHTTPHeaderField: "X-Psionic-Challenge")
                     let t0 = CFAbsoluteTimeGetCurrent()
                     do {
                         let (data, resp) = try await session.data(for: req)
@@ -660,14 +820,23 @@ final class ServerLinkManager {
                            let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
                            let remoteId = json["id"] as? String
                         {
+                            let proofHeader = http.value(forHTTPHeaderField: "X-Psionic-Host-Proof")
+                            let proofOk = Self.verifyHostProofHeader(
+                                routeKind: cand.kind,
+                                pinnedHostKey: host.pinnedHostKey,
+                                expectedServerId: host.hostId,
+                                actualServerId: remoteId,
+                                expectedChallenge: challenge,
+                                hostProofHeader: proofHeader
+                            )
                             return ProbeResult(
                                 url: cand.url,
                                 kind: cand.kind,
-                                authed: true,
+                                authed: !remoteId.isEmpty && proofOk,
                                 serverMatches: remoteId == host.hostId,
                                 rttMs: rtt,
                                 statusCode: 200,
-                                errorMessage: nil
+                                errorMessage: proofOk ? nil : "Host identity proof failed"
                             )
                         }
                         return ProbeResult(
@@ -991,23 +1160,47 @@ final class ServerLinkManager {
         var probeRows: [[String: Any]] = []
         for cand in host.candidateUrls {
             guard let url = URL(string: "\(cand.url)/api/health") else { continue }
+            let challenge = Self.mintChallengeNonce()
             var req = URLRequest(url: url)
             req.httpMethod = "GET"
             req.timeoutInterval = 3.5
             req.setValue("Bearer \(host.sessionToken)", forHTTPHeaderField: "Authorization")
+            req.setValue("application/json", forHTTPHeaderField: "Accept")
+            req.setValue(challenge, forHTTPHeaderField: "X-Psionic-Challenge")
             let t0 = CFAbsoluteTimeGetCurrent()
             do {
-                let (_, resp) = try await urlSession.data(for: req)
+                let (data, resp) = try await urlSession.data(for: req)
                 let rtt = max(0, Int(((CFAbsoluteTimeGetCurrent() - t0) * 1000.0).rounded()))
-                let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                let http = resp as? HTTPURLResponse
+                let code = http?.statusCode ?? 0
                 if code == 200 {
-                    probeRows.append([
-                        "url": cand.url,
-                        "kind": cand.kind,
-                        "status": "ok",
-                        "rttMs": rtt,
-                        "detail": "Healthy (\(rtt) ms)"
-                    ])
+                    let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+                    let remoteId = (json?["id"] as? String) ?? ""
+                    let proofOk = Self.verifyHostProofHeader(
+                        routeKind: cand.kind,
+                        pinnedHostKey: host.pinnedHostKey,
+                        expectedServerId: host.hostId,
+                        actualServerId: remoteId,
+                        expectedChallenge: challenge,
+                        hostProofHeader: http?.value(forHTTPHeaderField: "X-Psionic-Host-Proof")
+                    )
+                    if proofOk {
+                        probeRows.append([
+                            "url": cand.url,
+                            "kind": cand.kind,
+                            "status": "ok",
+                            "rttMs": rtt,
+                            "detail": "Healthy (\(rtt) ms)"
+                        ])
+                    } else {
+                        probeRows.append([
+                            "url": cand.url,
+                            "kind": cand.kind,
+                            "status": "auth_failed",
+                            "rttMs": rtt,
+                            "detail": "Host identity proof rejected"
+                        ])
+                    }
                 } else if code == 401 || code == 403 {
                     probeRows.append([
                         "url": cand.url,

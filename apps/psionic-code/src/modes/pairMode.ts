@@ -12,10 +12,14 @@ import path from "node:path"
 import { spawn, type ChildProcess } from "node:child_process"
 import {
   DEFAULT_SERVICE_PORT_POSIX,
+  provisionOrReuseRemoteTunnel,
   resolveDefaultServicePort,
+  startManagedRemoteTunnel,
   startPairedNetworkGateway,
+  type ManagedRemoteTunnelHandle,
   type MintedPairingOffer,
   type PairedDeviceRecord,
+  type RemoteTunnelEndpointConfig,
   type StartedPairedGateway
 } from "@openagentsinc/agent/server/index.ts"
 import { renderQrUnicodeHalfBlocks } from "@openagentsinc/shared/qr-unicode.ts"
@@ -32,6 +36,9 @@ export interface RunPairModeOptions {
   readonly port?: number | undefined
   readonly extraUrls?: ReadonlyArray<string> | undefined
   readonly hostName?: string | undefined
+  readonly remote?: boolean | undefined
+  readonly tunnelEndpoint?: RemoteTunnelEndpointConfig | undefined
+  readonly fetchImpl?: typeof fetch | undefined
   readonly revokeDeviceId?: string | undefined
   readonly listDevices?: boolean | undefined
   readonly keepAwake?: boolean | undefined
@@ -50,11 +57,16 @@ export async function runPairMode(options: RunPairModeOptions = {}): Promise<num
 
   let ownedServer: PsionicDaemonServer | undefined
   let gateway: StartedPairedGateway | undefined
+  let managedTunnel: ManagedRemoteTunnelHandle | undefined
   let keepAwakeProc: ChildProcess | undefined
 
   const cleanup = async (): Promise<void> => {
     if (keepAwakeProc && !keepAwakeProc.killed) {
       keepAwakeProc.kill("SIGTERM")
+    }
+    if (managedTunnel) {
+      await managedTunnel.close().catch(() => undefined)
+      managedTunnel = undefined
     }
     if (gateway) {
       await gateway.close().catch(() => undefined)
@@ -79,6 +91,33 @@ export async function runPairMode(options: RunPairModeOptions = {}): Promise<num
       }
     }
 
+    let resolvedTunnelEndpoint: RemoteTunnelEndpointConfig | undefined
+    let provisionedTunnelHost: string | undefined
+    let provisionedTunnelUrl: string | undefined
+
+    if (options.remote === true) {
+      resolvedTunnelEndpoint = options.tunnelEndpoint
+      if (
+        !resolvedTunnelEndpoint &&
+        typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" &&
+        __PSIONIC_FEATURE_CLOUD__
+      ) {
+        const { cloudCapabilities } = await import("#capabilities/cloud")
+        resolvedTunnelEndpoint = cloudCapabilities.resolveRemoteTunnelEndpoint(process.env)
+      }
+      if (!resolvedTunnelEndpoint) {
+        writeErr("Remote blind TLS tunnel is not available in local-only mode.\n")
+        return 2
+      }
+      const provisioned = await provisionOrReuseRemoteTunnel({
+        stateDir: daemonDir,
+        endpoint: resolvedTunnelEndpoint,
+        fetchImpl: options.fetchImpl
+      })
+      provisionedTunnelHost = provisioned.record.routeHostname
+      provisionedTunnelUrl = provisioned.record.publicUrl
+    }
+
     const desiredPort = options.port ?? resolveDefaultServicePort()
     const startFreshOwnedServer = async (targetDir: string) => {
       ownedServer = new PsionicDaemonServer({
@@ -86,7 +125,10 @@ export async function runPairMode(options: RunPairModeOptions = {}): Promise<num
         port: 0,
         defaultCwd: cwd,
         homeDir: options.homeDir,
-        webServe: { enabled: true }
+        webServe: {
+          enabled: true,
+          ...(provisionedTunnelHost ? { allowHosts: [provisionedTunnelHost] } : {})
+        }
       })
       return await ownedServer.start()
     }
@@ -176,20 +218,29 @@ export async function runPairMode(options: RunPairModeOptions = {}): Promise<num
 
     let gatewayPort = await bindGatewayForCurrentState()
 
-    let pairRes = await fetch(`${activeState.url}/api/pair`, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${activeState.token}`,
-        "content-type": "application/json"
-      },
-      body: JSON.stringify({
-        port: gatewayPort || DEFAULT_SERVICE_PORT_POSIX,
-        ...(options.hostName ? { hostName: options.hostName } : {}),
-        ...(options.extraUrls && options.extraUrls.length > 0
-          ? { extraUrls: options.extraUrls }
-          : {})
+    const mergedExtraUrls = [
+      ...(options.remote === false ? [] : provisionedTunnelUrl ? [provisionedTunnelUrl] : []),
+      ...(options.extraUrls ?? [])
+    ]
+
+    const requestPairOffer = async (portNum: number) =>
+      await fetch(`${activeState!.url}/api/pair`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${activeState!.token}`,
+          "content-type": "application/json"
+        },
+        body: JSON.stringify({
+          port: portNum || DEFAULT_SERVICE_PORT_POSIX,
+          ...(options.hostName ? { hostName: options.hostName } : {}),
+          ...(provisionedTunnelUrl && options.remote !== false
+            ? { tunnelPublicUrl: provisionedTunnelUrl }
+            : {}),
+          ...(mergedExtraUrls.length > 0 ? { extraUrls: mergedExtraUrls } : {})
+        })
       })
-    })
+
+    let pairRes = await requestPairOffer(gatewayPort)
     if (pairRes.status === 404 && !ownedServer) {
       // Existing daemon predates Phase-1 `/api/pair` routes; launch a dedicated pairable host!
       if (gateway) {
@@ -198,20 +249,7 @@ export async function runPairMode(options: RunPairModeOptions = {}): Promise<num
       }
       activeState = await startFreshOwnedServer(path.join(daemonDir, "pair-host"))
       gatewayPort = await bindGatewayForCurrentState()
-      pairRes = await fetch(`${activeState.url}/api/pair`, {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${activeState.token}`,
-          "content-type": "application/json"
-        },
-        body: JSON.stringify({
-          port: gatewayPort || DEFAULT_SERVICE_PORT_POSIX,
-          ...(options.hostName ? { hostName: options.hostName } : {}),
-          ...(options.extraUrls && options.extraUrls.length > 0
-            ? { extraUrls: options.extraUrls }
-            : {})
-        })
-      })
+      pairRes = await requestPairOffer(gatewayPort)
     }
     if (!pairRes.ok) {
       writeErr(`Failed to mint pairing code (HTTP ${pairRes.status})\n`)
@@ -219,6 +257,23 @@ export async function runPairMode(options: RunPairModeOptions = {}): Promise<num
       return 1
     }
     const offer = (await pairRes.json()) as MintedPairingOffer
+
+    if (options.remote === true && resolvedTunnelEndpoint && !options.once) {
+      managedTunnel = await startManagedRemoteTunnel({
+        stateDir: daemonDir,
+        localTargetPort: gatewayPort,
+        endpoint: resolvedTunnelEndpoint,
+        fetchImpl: options.fetchImpl
+      })
+    } else if (options.remote === true && resolvedTunnelEndpoint && options.once) {
+      // Verify live bridge connectivity once before printing QR & exiting cleanly
+      managedTunnel = await startManagedRemoteTunnel({
+        stateDir: daemonDir,
+        localTargetPort: gatewayPort,
+        endpoint: resolvedTunnelEndpoint,
+        fetchImpl: options.fetchImpl
+      })
+    }
 
     if (options.keepAwake && process.platform === "darwin") {
       try {
@@ -233,7 +288,7 @@ export async function runPairMode(options: RunPairModeOptions = {}): Promise<num
       writeOut(`${JSON.stringify({ ok: true, gatewayPort, ...offer }, null, 2)}\n`)
     } else {
       const qrTarget =
-        offer.pairUri.length <= 240 ? offer.pairUri : offer.webConnectUrl
+        offer.pairUri.length <= 340 ? offer.pairUri : offer.webConnectUrl
       const qrArt = renderQrUnicodeHalfBlocks(qrTarget, 1)
       writeOut(`\nPsionic Code Mobile Pairing (${offer.hostName})\n\n`)
       writeOut(`${qrArt}\n\n`)

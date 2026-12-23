@@ -77,6 +77,7 @@ let receiverInstalled = false
 // Browser/Vitest dev-mode fallback state (never used inside native WKWebView Keychain).
 interface BrowserFallbackHostRecord extends PairedHostSummary {
   readonly token: string
+  readonly pinnedHostKey?: string | undefined
 }
 
 const DEV_STORAGE_KEY = "oa_mobile_dev_hosts"
@@ -162,6 +163,8 @@ export function parsePairInputClient(rawInput: string): PendingPairPreview {
       kind: classifyCandidateUrl(url),
       url
     }))
+    const hostPublicKeySpki =
+      (parsed.searchParams.get("hk") ?? parsed.searchParams.get("hostKey"))?.trim() || undefined
     return {
       rawInput: trimmed,
       authority: primary.host,
@@ -172,7 +175,8 @@ export function parsePairInputClient(rawInput: string): PendingPairPreview {
       confirmationCode:
         parsed.searchParams.get("cc") ?? parsed.searchParams.get("confirm") ?? undefined,
       candidateUrls: candidates,
-      redeemUrl: rawUrls[0]!
+      redeemUrl: rawUrls[0]!,
+      ...(hostPublicKeySpki ? { hostPublicKeySpki } : {})
     }
   }
   if (scheme === "http" || scheme === "https") {
@@ -389,7 +393,10 @@ async function runBrowserBridgeFallback(
               confirmationCode:
                 typeof json["confirmationCode"] === "string"
                   ? json["confirmationCode"]
-                  : preview.confirmationCode
+                  : preview.confirmationCode,
+              ...(typeof json["hostPublicKeySpki"] === "string" && !preview.hostPublicKeySpki
+                ? { hostPublicKeySpki: json["hostPublicKeySpki"] }
+                : {})
             }
           }
         }
@@ -429,6 +436,14 @@ async function runBrowserBridgeFallback(
       const candidateUrls = Array.isArray(json["candidateUrls"])
         ? (json["candidateUrls"] as ReadonlyArray<CandidateRouteUrl>)
         : preview.candidateUrls
+      const serverHostKey =
+        typeof json["hostPublicKeySpki"] === "string" && json["hostPublicKeySpki"].trim().length > 0
+          ? json["hostPublicKeySpki"].trim()
+          : undefined
+      if (preview.hostPublicKeySpki && serverHostKey && preview.hostPublicKeySpki !== serverHostKey) {
+        throw new Error("Host identity key mismatch during pairing")
+      }
+      const pinnedHostKey = preview.hostPublicKeySpki ?? serverHostKey
       const record: BrowserFallbackHostRecord = {
         hostId,
         displayName: stripBidiControls(
@@ -445,12 +460,13 @@ async function runBrowserBridgeFallback(
         rttMs: 4,
         reachability: "connected",
         lastSeenAt: new Date().toISOString(),
-        token
+        token,
+        ...(pinnedHostKey ? { pinnedHostKey } : {})
       }
       const existing = loadBrowserFallbackHosts().filter((h) => h.hostId !== hostId)
       existing.push(record)
       saveBrowserFallbackHosts(existing)
-      const { token: _omit, ...summary } = record
+      const { token: _omit, pinnedHostKey: _pk, ...summary } = record
       return { host: summary }
     }
     case "hosts.remove": {

@@ -19,6 +19,11 @@ export const PAIRING_CODE_TTL_MS = 5 * 60 * 1000 // 5 minutes
 
 const SESSION_HMAC_LABEL = "psionic-session-v1"
 const FILE_TICKET_HMAC_LABEL = "psionic-file-v1"
+const HOST_PROOF_PREFIX = "psionic-host-proof-v1"
+const HOST_PROOF_CHALLENGE_RE = /^[A-Za-z0-9_-]{16,64}$/
+const ED25519_SPKI_DER_PREFIX = Buffer.from([
+  0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00
+])
 const HUMAN_CONFIRM_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 const COMPARE_KEY = crypto.randomBytes(32)
 
@@ -52,6 +57,7 @@ export interface MintedPairingOffer {
   readonly confirmationCode: string
   readonly hostId: string
   readonly hostName: string
+  readonly hostPublicKeySpki: string
   readonly expiresAtMs: number
   readonly expiresAt: string
   readonly candidateUrls: ReadonlyArray<PairingCandidateUrl>
@@ -72,12 +78,28 @@ export interface RedeemedPairingResult {
   readonly ok: true
   readonly serverId: string
   readonly hostName: string
+  readonly hostPublicKeySpki: string
   readonly platform: string
   readonly version: string
   readonly deviceId: string
   readonly sessionToken: string
   readonly expiresAt: string
   readonly candidateUrls: ReadonlyArray<PairingCandidateUrl>
+}
+
+export interface PersistedHostIdentity {
+  readonly schemaVersion: 1
+  readonly algorithm: "Ed25519"
+  readonly publicKeySpkiBase64Url: string
+  readonly privateKeyPem: string
+  readonly createdAt: string
+}
+
+export interface HostIdentityKeyPair {
+  readonly publicKeySpkiBase64Url: string
+  readonly publicKeyRaw32: Buffer
+  readonly privateKeyPem: string
+  readonly privateKey: crypto.KeyObject
 }
 
 export function resolveDefaultServicePort(platform: NodeJS.Platform = process.platform): number {
@@ -308,10 +330,50 @@ export function classifyCandidateUrlKind(rawUrl: string): PairingCandidateRouteK
   }
 }
 
+export function readPersistedTunnelPublicUrlSync(
+  stateDir: string,
+  nowMs: number = Date.now()
+): string | undefined {
+  try {
+    const tunnelJsonPath = path.join(path.resolve(stateDir), "tunnel.json")
+    if (!fs.existsSync(tunnelJsonPath)) return undefined
+    const raw = JSON.parse(fs.readFileSync(tunnelJsonPath, "utf8")) as Record<string, unknown>
+    if (typeof raw["expiresAt"] === "string" && raw["expiresAt"].trim().length > 0) {
+      const expMs = Date.parse(raw["expiresAt"])
+      if (Number.isFinite(expMs) && expMs <= nowMs) return undefined
+    }
+    if (typeof raw["publicUrl"] === "string" && raw["publicUrl"].trim().startsWith("https://")) {
+      return raw["publicUrl"].trim().replace(/\/+$/, "")
+    }
+    if (
+      typeof raw["routeHostname"] === "string" &&
+      /^[a-z0-9.-]+$/.test(raw["routeHostname"].trim().toLowerCase())
+    ) {
+      return `https://${raw["routeHostname"].trim().toLowerCase()}`
+    }
+    if (
+      typeof raw["subId"] === "string" &&
+      typeof raw["routeId"] === "string" &&
+      typeof raw["baseDomain"] === "string" &&
+      raw["subId"].trim().length > 0 &&
+      raw["routeId"].trim().length > 0 &&
+      raw["baseDomain"].trim().length > 0
+    ) {
+      return `https://${raw["subId"].trim().toLowerCase()}.${raw["routeId"].trim().toLowerCase()}.${raw["baseDomain"].trim().toLowerCase()}`
+    }
+    return undefined
+  } catch {
+    return undefined
+  }
+}
+
 export function discoverHostCandidateUrls(options: {
   readonly port: number
   readonly includeLoopbackFallback?: boolean | undefined
   readonly extraUrls?: ReadonlyArray<string | PairingCandidateUrl> | undefined
+  readonly tunnelPublicUrl?: string | undefined
+  readonly tunnelStateDir?: string | undefined
+  readonly nowMs?: number | undefined
 }): ReadonlyArray<PairingCandidateUrl> {
   const seen = new Set<string>()
   const result: Array<PairingCandidateUrl> = []
@@ -342,6 +404,14 @@ export function discoverHostCandidateUrls(options: {
   }
   for (const ip of tailscaleIps) {
     pushUrl("tailscale", `http://${ip}:${options.port}`)
+  }
+  const explicitTunnelUrl =
+    options.tunnelPublicUrl?.trim() ||
+    (options.tunnelStateDir
+      ? readPersistedTunnelPublicUrlSync(options.tunnelStateDir, options.nowMs)
+      : undefined)
+  if (explicitTunnelUrl) {
+    pushUrl("blind_tunnel", explicitTunnelUrl)
   }
   for (const extra of options.extraUrls ?? []) {
     if (typeof extra === "string") {
@@ -376,18 +446,193 @@ export function shouldRedirectConnectPreview(
   return true
 }
 
+export function extractEd25519PublicKeyRaw32(spkiOrRawBase64Url: string): Buffer | undefined {
+  const trimmed = spkiOrRawBase64Url.trim()
+  if (!trimmed || !/^[A-Za-z0-9_-]+={0,2}$/.test(trimmed)) return undefined
+  try {
+    const decoded = Buffer.from(trimmed, "base64url")
+    if (
+      decoded.byteLength === 44 &&
+      decoded.subarray(0, 12).equals(ED25519_SPKI_DER_PREFIX)
+    ) {
+      return Buffer.from(decoded.subarray(12, 44))
+    }
+    if (decoded.byteLength === 32) {
+      return Buffer.from(decoded)
+    }
+    return undefined
+  } catch {
+    return undefined
+  }
+}
+
+export function generateEphemeralHostIdentity(): HostIdentityKeyPair {
+  const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519")
+  const spkiDer = Buffer.from(publicKey.export({ type: "spki", format: "der" }))
+  const privateKeyPem = privateKey.export({ type: "pkcs8", format: "pem" }).toString()
+  const publicKeySpkiBase64Url = spkiDer.toString("base64url")
+  const raw32 = extractEd25519PublicKeyRaw32(publicKeySpkiBase64Url)
+  if (!raw32) {
+    throw new Error("Unexpected Ed25519 SPKI DER layout")
+  }
+  return {
+    publicKeySpkiBase64Url,
+    publicKeyRaw32: raw32,
+    privateKeyPem,
+    privateKey
+  }
+}
+
+export function loadOrCreateHostIdentitySync(stateDir?: string): HostIdentityKeyPair {
+  if (!stateDir || stateDir.trim().length === 0) {
+    return generateEphemeralHostIdentity()
+  }
+  const resolvedDir = path.resolve(stateDir)
+  const identityPath = path.join(resolvedDir, "host-identity.json")
+  try {
+    if (fs.existsSync(identityPath)) {
+      const parsed = JSON.parse(fs.readFileSync(identityPath, "utf8")) as Partial<PersistedHostIdentity>
+      if (
+        typeof parsed.privateKeyPem === "string" &&
+        typeof parsed.publicKeySpkiBase64Url === "string"
+      ) {
+        const priv = crypto.createPrivateKey(parsed.privateKeyPem)
+        if (priv.asymmetricKeyType === "ed25519") {
+          const derivedPub = crypto.createPublicKey(priv)
+          const derivedSpki = Buffer.from(
+            derivedPub.export({ type: "spki", format: "der" })
+          ).toString("base64url")
+          const raw32 = extractEd25519PublicKeyRaw32(derivedSpki)
+          if (derivedSpki === parsed.publicKeySpkiBase64Url && raw32) {
+            try {
+              fs.chmodSync(identityPath, 0o600)
+            } catch {
+              // Ignore on non-POSIX
+            }
+            return {
+              publicKeySpkiBase64Url: derivedSpki,
+              publicKeyRaw32: raw32,
+              privateKeyPem: parsed.privateKeyPem,
+              privateKey: priv
+            }
+          }
+        }
+      }
+    }
+  } catch {
+    // Regenerate cleanly if unreadable or malformed
+  }
+
+  const fresh = generateEphemeralHostIdentity()
+  try {
+    const record: PersistedHostIdentity = {
+      schemaVersion: 1,
+      algorithm: "Ed25519",
+      publicKeySpkiBase64Url: fresh.publicKeySpkiBase64Url,
+      privateKeyPem: fresh.privateKeyPem,
+      createdAt: new Date().toISOString()
+    }
+    writeJsonAtomic0600(identityPath, record)
+  } catch {
+    // Best-effort persistence if stateDir is read-only
+  }
+  return fresh
+}
+
+export function mintHostProofChallengeNonce(): string {
+  return crypto.randomBytes(18).toString("base64url")
+}
+
+export function createHostProofHeaders(options: {
+  readonly identity: HostIdentityKeyPair
+  readonly serverId: string
+  readonly challengeHeader?: string | undefined
+  readonly nowMs?: number | undefined
+}): {
+  readonly "x-psionic-host-key": string
+  readonly "x-psionic-host-proof": string
+} {
+  const rawChallenge = options.challengeHeader?.trim() ?? ""
+  const nonce = HOST_PROOF_CHALLENGE_RE.test(rawChallenge)
+    ? rawChallenge
+    : mintHostProofChallengeNonce()
+  const tsUnixSec = Math.floor((options.nowMs ?? Date.now()) / 1000)
+  const msg = `${HOST_PROOF_PREFIX}:${options.serverId}:${tsUnixSec}:${nonce}`
+  const sig = crypto.sign(null, Buffer.from(msg, "utf8"), options.identity.privateKey)
+  return {
+    "x-psionic-host-key": options.identity.publicKeySpkiBase64Url,
+    "x-psionic-host-proof": `${tsUnixSec}.${nonce}.${sig.toString("base64url")}`
+  }
+}
+
+export function verifyHostProofHeaders(options: {
+  readonly routeIsRemote: boolean
+  readonly pinnedHostKeySpki?: string | undefined
+  readonly expectedServerId: string
+  readonly actualServerId: string
+  readonly expectedChallengeNonce?: string | undefined
+  readonly hostProofHeader?: string | undefined
+  readonly nowMs?: number | undefined
+}): boolean {
+  if (!options.expectedServerId || options.actualServerId !== options.expectedServerId) {
+    return false
+  }
+  const hasPinnedKey = Boolean(
+    options.pinnedHostKeySpki && options.pinnedHostKeySpki.trim().length > 0
+  )
+  if (!options.routeIsRemote && !hasPinnedKey) {
+    return true
+  }
+  if (!hasPinnedKey) {
+    return false
+  }
+  const rawPk32 = extractEd25519PublicKeyRaw32(options.pinnedHostKeySpki!)
+  if (!rawPk32) return false
+  const rawProof = options.hostProofHeader?.trim() ?? ""
+  const parts = rawProof.split(".")
+  if (parts.length !== 3) return false
+  const [tsStr, echoedNonce, sigB64] = parts as [string, string, string]
+  if (!/^-?\d+$/.test(tsStr) || !HOST_PROOF_CHALLENGE_RE.test(echoedNonce) || !sigB64) {
+    return false
+  }
+  if (
+    options.expectedChallengeNonce !== undefined &&
+    echoedNonce !== options.expectedChallengeNonce
+  ) {
+    return false
+  }
+  const tsUnixSec = Number.parseInt(tsStr, 10)
+  if (!Number.isSafeInteger(tsUnixSec)) return false
+  const nowUnixSec = Math.floor((options.nowMs ?? Date.now()) / 1000)
+  const proofAgeSec = nowUnixSec - tsUnixSec
+  if (proofAgeSec < -30 || proofAgeSec > 120) return false
+  const sigBytes = Buffer.from(sigB64, "base64url")
+  if (sigBytes.byteLength !== 64) return false
+  const spkiDer = Buffer.concat([ED25519_SPKI_DER_PREFIX, rawPk32])
+  const pubKey = crypto.createPublicKey({ key: spkiDer, format: "der", type: "spki" })
+  const msg = Buffer.from(
+    `${HOST_PROOF_PREFIX}:${options.actualServerId}:${tsUnixSec}:${echoedNonce}`,
+    "utf8"
+  )
+  return crypto.verify(null, msg, pubKey, sigBytes)
+}
+
 export function buildPairingDeepLinkUri(input: {
   readonly code: string
   readonly confirmationCode: string
   readonly hostId: string
   readonly hostName: string
   readonly candidateUrls: ReadonlyArray<PairingCandidateUrl>
+  readonly hostPublicKeySpki?: string | undefined
 }): string {
   const params = new URLSearchParams()
   params.set("c", input.code)
   params.set("cc", input.confirmationCode)
   params.set("sid", input.hostId)
   params.set("n", sanitizePairingHostName(input.hostName))
+  if (input.hostPublicKeySpki && input.hostPublicKeySpki.trim().length > 0) {
+    params.set("hk", input.hostPublicKeySpki.trim())
+  }
   for (const cand of input.candidateUrls) {
     params.append("u", cand.url)
   }
@@ -417,10 +662,35 @@ export class HostPairingCoordinator {
   private readonly pairedDevices = new Map<string, PairedDeviceRecord>()
   private readonly revokedDevices = new Set<string>()
   private readonly stateDir: string | undefined
+  private readonly hostIdentity: HostIdentityKeyPair
 
-  constructor(options?: { readonly stateDir?: string | undefined }) {
+  constructor(options?: {
+    readonly stateDir?: string | undefined
+    readonly hostIdentity?: HostIdentityKeyPair | undefined
+  }) {
     this.stateDir = options?.stateDir ? path.resolve(options.stateDir) : undefined
+    this.hostIdentity = options?.hostIdentity ?? loadOrCreateHostIdentitySync(this.stateDir)
     this.loadPersistedState()
+  }
+
+  getHostIdentity(): HostIdentityKeyPair {
+    return this.hostIdentity
+  }
+
+  createHealthProofHeaders(options: {
+    readonly serverId: string
+    readonly challengeHeader?: string | undefined
+    readonly nowMs?: number | undefined
+  }): {
+    readonly "x-psionic-host-key": string
+    readonly "x-psionic-host-proof": string
+  } {
+    return createHostProofHeaders({
+      identity: this.hostIdentity,
+      serverId: options.serverId,
+      challengeHeader: options.challengeHeader,
+      nowMs: options.nowMs
+    })
   }
 
   private loadPersistedState(): void {
@@ -516,18 +786,21 @@ export class HostPairingCoordinator {
       candidateUrls.find((c) => c.kind === "blind_tunnel")?.url ??
       candidateUrls.find((c) => c.kind === "tailscale")?.url ??
       candidateUrls[0]!.url
+    const hostPublicKeySpki = this.hostIdentity.publicKeySpkiBase64Url
     const pairUri = buildPairingDeepLinkUri({
       code,
       confirmationCode,
       hostId: options.hostId,
       hostName,
-      candidateUrls
+      candidateUrls,
+      hostPublicKeySpki
     })
     const offer: MintedPairingOffer = {
       code,
       confirmationCode,
       hostId: options.hostId,
       hostName,
+      hostPublicKeySpki,
       expiresAtMs,
       expiresAt,
       candidateUrls,
@@ -594,6 +867,7 @@ export class HostPairingCoordinator {
       ok: true,
       serverId: options.serverId,
       hostName: slot.offer.hostName,
+      hostPublicKeySpki: slot.offer.hostPublicKeySpki,
       platform: process.platform,
       version: options.version,
       deviceId,

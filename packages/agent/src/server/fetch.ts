@@ -543,7 +543,8 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
     coordinator: pairingCoordinator,
     catalog: externalCatalog,
     defaultPort: options.pairingPort,
-    extraCandidateUrls: options.pairingCandidateUrls
+    extraCandidateUrls: options.pairingCandidateUrls,
+    pairingStateDir: options.pairingStateDir
   }
   const scope = yield* Scope.Scope
   const memoMap = yield* Layer.makeMemoMap
@@ -725,11 +726,33 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
       })
     }
 
-    const routedRes = yield* router.asHttpEffect()
+    let routedRes = yield* router.asHttpEffect()
+    if (pathname === "/api/health" && (req.method === "GET" || req.method === "HEAD")) {
+      const nowMs = yield* Clock.currentTimeMillis
+      const proofHeaders = pairingCoordinator.createHealthProofHeaders({
+        serverId: host.serverId,
+        challengeHeader: req.headers["x-psionic-challenge"],
+        nowMs
+      })
+      routedRes = HttpServerResponse.setHeaders(routedRes, proofHeaders)
+    }
     return isMobileCorsOrigin ? HttpServerResponse.setHeaders(routedRes, cors) : routedRes
   })
 
   const coreHandler = appEffect.pipe(Effect.interruptible, HttpEffect.toWebHandlerWith(context))
+  const isPublicMobileBootstrapRoute = (pathname: string, method: string): boolean => {
+    if (method === "OPTIONS") return true
+    if (pathname.startsWith("/auth/connect/") && (method === "GET" || method === "HEAD")) {
+      return true
+    }
+    if ((pathname === "/api/pair/redeem" || pathname === "/pair/redeem") && method === "POST") {
+      return true
+    }
+    if (/^\/(?:api\/)?session\/[^/]+\/file$/.test(pathname) && (method === "GET" || method === "HEAD")) {
+      return true
+    }
+    return false
+  }
   const handler = async (request: Request): Promise<Response> => {
     const pathname = new URL(request.url, "http://127.0.0.1").pathname
     if (
@@ -737,7 +760,8 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
       pathname !== "/" &&
       pathname !== "/favicon.ico" &&
       pathname !== "/auth/session" &&
-      pathname !== "/mcp"
+      pathname !== "/mcp" &&
+      !isPublicMobileBootstrapRoute(pathname, request.method)
     ) {
       const authReject = authorizeWebRequestSync(
         request,

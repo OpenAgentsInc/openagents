@@ -7,6 +7,14 @@ static coax_string pmc_s(const char *s) {
   return (coax_string){s ? s : "", s ? (int64_t)strlen(s) : 0};
 }
 
+static coax_v_u8 pmc_u8(const uint8_t *ptr, int64_t len) {
+  static uint8_t empty = 0;
+  if (!ptr || len <= 0) {
+    return (coax_v_u8){&empty, 0};
+  }
+  return (coax_v_u8){(uint8_t *)(uintptr_t)ptr, len};
+}
+
 const char *pmc_bridge_schema_id(void) {
   return pmc_schema_id().data;
 }
@@ -53,4 +61,27 @@ bool pmc_bridge_should_replace_winner(
 
 bool pmc_bridge_can_inline_approve(bool is_truncated, bool has_approval_id) {
   return pmc_can_inline_approve(is_truncated, has_approval_id);
+}
+
+bool pmc_bridge_verify_host_proof(
+    bool route_is_remote,
+    bool has_pinned_key,
+    const uint8_t *pinned_pk32,
+    int64_t pinned_pk32_len,
+    const uint8_t *msg_bytes,
+    int64_t msg_bytes_len,
+    const uint8_t *sig64,
+    int64_t sig64_len,
+    bool server_id_match,
+    int64_t proof_age_sec
+) {
+  return pmc_verify_host_proof(
+      route_is_remote,
+      has_pinned_key,
+      pmc_u8(pinned_pk32, pinned_pk32_len),
+      pmc_u8(msg_bytes, msg_bytes_len),
+      pmc_u8(sig64, sig64_len),
+      server_id_match,
+      proof_age_sec
+  );
 }

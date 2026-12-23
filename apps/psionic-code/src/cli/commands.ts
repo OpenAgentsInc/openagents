@@ -1041,6 +1041,16 @@ export const Commands = Spec.make(PSIONIC_CODE_BIN, {
       params: {
         url: CliFlag.trimmedList("url", "Additional HTTPS/tunnel candidate URL(s)"),
         hostName: CliFlag.trimmedOpt("host-name", "Display name shown on paired mobile devices"),
+        ...(typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__
+          ? {
+              remote: Flag.Boolean("remote").pipe(
+                Flag.withDescription(
+                  "Provision a blind TLS SNI passthrough tunnel for cellular access (negatable with --no-remote)"
+                ),
+                Flag.optional
+              )
+            }
+          : {}),
         revoke: CliFlag.trimmedOpt("revoke", "Revoke a paired mobile device ID"),
         devices: CliFlag.boolDef("devices", "List paired mobile devices"),
         keepAwake: CliFlag.boolDef("keep-awake", "Prevent computer sleep while paired"),
@@ -1048,6 +1058,14 @@ export const Commands = Spec.make(PSIONIC_CODE_BIN, {
       },
       examples: [
         { command: `${PSIONIC_CODE_BIN} pair`, description: "Start paired host gateway and display QR code for Psionic Code Mobile" },
+        ...(typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__
+          ? [
+              {
+                command: `${PSIONIC_CODE_BIN} pair --remote`,
+                description: "Pair with automatic blind TLS SNI passthrough tunnel for cellular access"
+              }
+            ]
+          : []),
         { command: `${PSIONIC_CODE_BIN} pair --devices --json`, description: "List paired mobile devices as JSON" },
         { command: `${PSIONIC_CODE_BIN} pair --revoke dev_0123456789abcdef`, description: "Revoke a paired mobile device immediately" }
       ]

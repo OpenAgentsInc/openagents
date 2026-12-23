@@ -24,6 +24,18 @@ bool pmc_bridge_should_replace_winner(
     int64_t cand_rtt_ms
 );
 bool pmc_bridge_can_inline_approve(bool is_truncated, bool has_approval_id);
+bool pmc_bridge_verify_host_proof(
+    bool route_is_remote,
+    bool has_pinned_key,
+    const uint8_t *pinned_pk32,
+    int64_t pinned_pk32_len,
+    const uint8_t *msg_bytes,
+    int64_t msg_bytes_len,
+    const uint8_t *sig64,
+    int64_t sig64_len,
+    bool server_id_match,
+    int64_t proof_age_sec
+);
 
 #ifdef __cplusplus
 }

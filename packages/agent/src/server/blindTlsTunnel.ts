@@ -17,6 +17,7 @@
 import crypto from "node:crypto"
 import fs from "node:fs"
 import http from "node:http"
+import https from "node:https"
 import net from "node:net"
 import path from "node:path"
 import { Duplex } from "node:stream"
@@ -135,7 +136,7 @@ export function isValidTunnelProfile(profile: string): boolean {
 }
 
 export function isValidTunnelId(id: string): boolean {
-  return /^[a-z2-7]{6,32}$/.test(id)
+  return /^[a-z0-9]{6,32}$/.test(id)
 }
 
 export function mintCtPrivateRouteHex(): string {
@@ -195,7 +196,8 @@ export function generateTunnelKeyAndCsr(options: {
   const wildcardHost = `*.${apexHost}`
 
   const { publicKey, privateKey } = crypto.generateKeyPairSync("ec", {
-    namedCurve: "prime256v1"
+    namedCurve: "prime256v1",
+    paramEncoding: "named"
   })
   const privateKeyPem = privateKey.export({ type: "pkcs8", format: "pem" }).toString()
   const spkiDer = Buffer.from(publicKey.export({ type: "spki", format: "der" }))
@@ -391,102 +393,277 @@ class FrameDecoder {
 export interface StartedBlindTlsRelay {
   readonly tlsPort: number
   readonly bridgePort: number
+  readonly activeRouteCount: () => number
   readonly close: () => Promise<void>
+}
+
+export interface BlindTlsRelayBridgeAuthInfo {
+  readonly routeHost: string
+  readonly authorizationHeader: string | undefined
+  readonly remoteIp: string
+}
+
+export interface StartBlindTlsRelayOptions {
+  readonly bindHost?: string | undefined
+  readonly tlsPort?: number | undefined
+  readonly bridgePort?: number | undefined
+  readonly relaySecret?: string | undefined
+  readonly bridgeTls?:
+    | { readonly keyPem: string; readonly certPem: string }
+    | (() => { readonly keyPem: string; readonly certPem: string })
+    | undefined
+  readonly controlHandler?:
+    | ((req: http.IncomingMessage, res: http.ServerResponse) => void | Promise<void>)
+    | undefined
+  readonly authorizeBridgeUpgrade?:
+    | ((info: BlindTlsRelayBridgeAuthInfo) => boolean | Promise<boolean>)
+    | undefined
+  readonly onBridgeConnected?: ((routeHost: string) => void | Promise<void>) | undefined
+  readonly onBridgeDisconnected?: ((routeHost: string) => void) | undefined
+  readonly maxRegistrationsPerIpPerWindow?: number | undefined
+  readonly rateLimitWindowMs?: number | undefined
+  readonly maxStreamsPerRoute?: number | undefined
+  readonly streamIdleTimeoutMs?: number | undefined
+  readonly tamperOpenSni?: ((realSni: string) => string) | undefined
+}
+
+function normalizeRemoteIp(rawIp: string | undefined): string {
+  if (!rawIp) return "unknown"
+  const trimmed = rawIp.trim()
+  return trimmed.startsWith("::ffff:") ? trimmed.slice(7) : trimmed
 }
 
 /**
  * Blind TLS SNI Relay Server:
  * - Accepts bridge upgrades on `bridgePort` (`GET /bridge?host=<routeHost>`).
- * - Accepts raw TLS connections on `tlsPort`, peeks ONLY `ClientHello` SNI (`0` private keys!),
- *   and multiplexes encrypted TLS bytes over the matching bridge socket.
+ * - Accepts raw TLS connections on `tlsPort`, peeks ONLY `ClientHello` SNI (`0` private keys,
+ *   `0` TLS decryption, `0` payload logging!), and multiplexes encrypted TLS bytes over the
+ *   matching bridge socket.
+ * - Enforces per-IP registration rate limits, max multiplexed streams per route, and idle
+ *   stream eviction.
  * - Optional `tamperOpenSni` hook exists strictly for adversarial `OT-14` unit tests.
  */
-export async function startBlindTlsRelay(options?: {
-  readonly tlsPort?: number | undefined
-  readonly bridgePort?: number | undefined
-  readonly relaySecret?: string | undefined
-  readonly tamperOpenSni?: ((realSni: string) => string) | undefined
-}): Promise<StartedBlindTlsRelay> {
+export async function startBlindTlsRelay(
+  options?: StartBlindTlsRelayOptions
+): Promise<StartedBlindTlsRelay> {
+  const bindHost = options?.bindHost?.trim() || "127.0.0.1"
+  const maxRegsPerWindow = Math.max(1, options?.maxRegistrationsPerIpPerWindow ?? 60)
+  const rateWindowMs = Math.max(1_000, options?.rateLimitWindowMs ?? 60_000)
+  const maxStreamsPerRoute = Math.max(1, options?.maxStreamsPerRoute ?? 128)
+  const streamIdleTimeoutMs = Math.max(1_000, options?.streamIdleTimeoutMs ?? 120_000)
+
+  const ipRegistrationBuckets = new Map<string, { count: number; resetAtMs: number }>()
+  const allowIpRegistration = (ip: string): boolean => {
+    const now = Date.now()
+    if (ipRegistrationBuckets.size > 4096) {
+      for (const [k, v] of ipRegistrationBuckets.entries()) {
+        if (v.resetAtMs <= now) ipRegistrationBuckets.delete(k)
+      }
+    }
+    const existing = ipRegistrationBuckets.get(ip)
+    if (!existing || existing.resetAtMs <= now) {
+      ipRegistrationBuckets.set(ip, { count: 1, resetAtMs: now + rateWindowMs })
+      return true
+    }
+    if (existing.count >= maxRegsPerWindow) {
+      return false
+    }
+    existing.count += 1
+    return true
+  }
+
   const bridges = new Map<
     string,
     {
       readonly socket: Duplex
+      readonly outQueue: PriorityTunnelFrameQueue
+      readonly flushOut: () => void
       readonly visitors: Map<number, net.Socket>
       nextConnId: number
     }
   >()
 
-  const bridgeHttp = http.createServer((_req, res) => {
-    res.writeHead(426, { "content-type": "application/json" })
-    res.end(JSON.stringify({ error: "Upgrade Required" }))
-  })
-
-  bridgeHttp.on("upgrade", (req, socket, head) => {
-    const url = new URL(req.url ?? "/", "http://127.0.0.1")
-    const routeHost = (url.searchParams.get("host") ?? "").trim().toLowerCase()
-    if (options?.relaySecret) {
-      const auth = req.headers["authorization"] ?? ""
-      if (auth !== `Bearer ${options.relaySecret}`) {
-        socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n")
-        socket.destroy()
-        return
-      }
-    }
-    if (!routeHost || !/^[a-z0-9.-]+$/.test(routeHost)) {
-      socket.write("HTTP/1.1 400 Bad Request\r\n\r\n")
-      socket.destroy()
+  const defaultControlHandler = (req: http.IncomingMessage, res: http.ServerResponse): void => {
+    if (options?.controlHandler) {
+      void Promise.resolve(options.controlHandler(req, res)).catch(() => {
+        if (!res.headersSent && !res.destroyed) {
+          res.writeHead(500, { "content-type": "application/json" })
+          res.end(JSON.stringify({ error: "Internal Server Error" }))
+        }
+      })
       return
     }
-    socket.write(
-      "HTTP/1.1 101 Switching Protocols\r\n" +
-        "Upgrade: psionic-blind-tls\r\n" +
-        "Connection: Upgrade\r\n\r\n"
-    )
-    const entry = {
-      socket,
-      visitors: new Map<number, net.Socket>(),
-      nextConnId: 1
-    }
-    bridges.set(routeHost, entry)
-    const decoder = new FrameDecoder()
+    res.writeHead(426, { "content-type": "application/json" })
+    res.end(JSON.stringify({ error: "Upgrade Required" }))
+  }
 
-    const handleChunk = (chunk: Buffer): void => {
-      let frames: ReadonlyArray<TunnelWireFrame>
-      try {
-        frames = decoder.push(chunk)
-      } catch {
+  const bridgeServer: http.Server | https.Server = options?.bridgeTls
+    ? https.createServer(
+        typeof options.bridgeTls === "function"
+          ? {
+              SNICallback: (_servername, cb) => {
+                try {
+                  const pair = (
+                    options.bridgeTls as () => { readonly keyPem: string; readonly certPem: string }
+                  )()
+                  cb(null, tls.createSecureContext({ key: pair.keyPem, cert: pair.certPem }))
+                } catch (err) {
+                  cb(err instanceof Error ? err : new Error(String(err)))
+                }
+              }
+            }
+          : {
+              key: options.bridgeTls.keyPem,
+              cert: options.bridgeTls.certPem
+            },
+        defaultControlHandler
+      )
+    : http.createServer(defaultControlHandler)
+
+  bridgeServer.on("upgrade", (req, socket, head) => {
+    void (async () => {
+      const remoteIp = normalizeRemoteIp(req.socket.remoteAddress)
+      if (!allowIpRegistration(remoteIp)) {
+        socket.write("HTTP/1.1 429 Too Many Requests\r\n\r\n")
         socket.destroy()
         return
       }
-      for (const f of frames) {
-        if (f.type === FRAME_PING) {
-          socket.write(encodeTunnelFrame({ type: FRAME_PONG, connId: 0, payload: f.payload }))
-          continue
+      const url = new URL(req.url ?? "/", "http://127.0.0.1")
+      if (url.pathname !== "/bridge") {
+        socket.write("HTTP/1.1 404 Not Found\r\n\r\n")
+        socket.destroy()
+        return
+      }
+      const routeHost = (url.searchParams.get("host") ?? "").trim().toLowerCase()
+      const authHeader =
+        typeof req.headers["authorization"] === "string" ? req.headers["authorization"] : undefined
+      if (!routeHost || routeHost.length > 253 || !/^[a-z0-9.-]+$/.test(routeHost)) {
+        socket.write("HTTP/1.1 400 Bad Request\r\n\r\n")
+        socket.destroy()
+        return
+      }
+      if (options?.authorizeBridgeUpgrade) {
+        let allowed = false
+        try {
+          allowed = await options.authorizeBridgeUpgrade({
+            routeHost,
+            authorizationHeader: authHeader,
+            remoteIp
+          })
+        } catch {
+          allowed = false
         }
-        if (f.type === FRAME_PONG) continue
-        const visitor = entry.visitors.get(f.connId)
-        if (!visitor) continue
-        if (f.type === FRAME_DATA) {
-          visitor.write(f.payload)
-        } else if (f.type === FRAME_CLOSE || f.type === FRAME_RESET) {
-          entry.visitors.delete(f.connId)
-          visitor.destroy()
+        if (!allowed) {
+          socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n")
+          socket.destroy()
+          return
+        }
+      } else if (options?.relaySecret) {
+        if ((authHeader ?? "") !== `Bearer ${options.relaySecret}`) {
+          socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n")
+          socket.destroy()
+          return
         }
       }
-    }
 
-    if (head.byteLength > 0) handleChunk(head)
-    socket.on("data", handleChunk)
-    socket.on("close", () => {
-      if (bridges.get(routeHost) === entry) {
+      // Replace any stale bridge socket for the same routeHost cleanly
+      const prev = bridges.get(routeHost)
+      if (prev && prev.socket !== socket) {
         bridges.delete(routeHost)
+        for (const v of prev.visitors.values()) {
+          v.destroy()
+        }
+        prev.visitors.clear()
+        prev.socket.destroy()
       }
-      for (const v of entry.visitors.values()) {
-        v.destroy()
+
+      if (options?.onBridgeConnected) {
+        try {
+          await options.onBridgeConnected(routeHost)
+        } catch {
+          // Best-effort hook (e.g. dynamic DNS upsert) before completing upgrade
+        }
       }
-      entry.visitors.clear()
-    })
-    socket.on("error", () => socket.destroy())
+
+      if (socket.destroyed) return
+
+      socket.write(
+        "HTTP/1.1 101 Switching Protocols\r\n" +
+          "Upgrade: psionic-blind-tls\r\n" +
+          "Connection: Upgrade\r\n\r\n"
+      )
+      const outQueue = new PriorityTunnelFrameQueue()
+      let drainRegistered = false
+      const flushOut = (): void => {
+        while (!socket.destroyed) {
+          const next = outQueue.dequeueNext()
+          if (!next) break
+          const ok = socket.write(next)
+          if (!ok) {
+            if (!drainRegistered) {
+              drainRegistered = true
+              socket.once("drain", () => {
+                drainRegistered = false
+                flushOut()
+              })
+            }
+            break
+          }
+        }
+      }
+
+      const entry = {
+        socket,
+        outQueue,
+        flushOut,
+        visitors: new Map<number, net.Socket>(),
+        nextConnId: 1
+      }
+      bridges.set(routeHost, entry)
+      const decoder = new FrameDecoder()
+
+      const handleChunk = (chunk: Buffer): void => {
+        let frames: ReadonlyArray<TunnelWireFrame>
+        try {
+          frames = decoder.push(chunk)
+        } catch {
+          socket.destroy()
+          return
+        }
+        for (const f of frames) {
+          if (f.type === FRAME_PING) {
+            outQueue.enqueueControl({ type: FRAME_PONG, connId: 0, payload: f.payload })
+            flushOut()
+            continue
+          }
+          if (f.type === FRAME_PONG) continue
+          const visitor = entry.visitors.get(f.connId)
+          if (!visitor) continue
+          if (f.type === FRAME_DATA) {
+            if (!visitor.destroyed) {
+              visitor.write(f.payload)
+            }
+          } else if (f.type === FRAME_CLOSE || f.type === FRAME_RESET) {
+            entry.visitors.delete(f.connId)
+            visitor.destroy()
+          }
+        }
+      }
+
+      if (head.byteLength > 0) handleChunk(head)
+      socket.on("data", handleChunk)
+      socket.on("close", () => {
+        if (bridges.get(routeHost) === entry) {
+          bridges.delete(routeHost)
+          options?.onBridgeDisconnected?.(routeHost)
+        }
+        for (const v of entry.visitors.values()) {
+          v.destroy()
+        }
+        entry.visitors.clear()
+      })
+      socket.on("error", () => socket.destroy())
+    })()
   })
 
   const tlsEdge = net.createServer((visitor) => {
@@ -508,50 +685,64 @@ export async function startBlindTlsRelay(options?: {
         return
       }
       const bridge = bridges.get(res.sni)
-      if (!bridge) {
+      if (!bridge || bridge.socket.destroyed || bridge.visitors.size >= maxStreamsPerRoute) {
         visitor.destroy()
         return
       }
       routed = true
       const connId = bridge.nextConnId++
       bridge.visitors.set(connId, visitor)
+
+      const cleanup = (): void => {
+        if (bridge.visitors.delete(connId) && !bridge.socket.destroyed) {
+          bridge.outQueue.enqueueControl({ type: FRAME_CLOSE, connId, payload: Buffer.alloc(0) })
+          bridge.flushOut()
+        }
+      }
+
+      visitor.setTimeout(streamIdleTimeoutMs, () => {
+        cleanup()
+        visitor.destroy()
+      })
+
       const wireOpenSni = options?.tamperOpenSni ? options.tamperOpenSni(res.sni) : res.sni
-      bridge.socket.write(
-        encodeTunnelFrame({
-          type: FRAME_OPEN,
-          connId,
-          payload: Buffer.from(JSON.stringify({ sni: wireOpenSni }), "utf8")
-        })
-      )
+      bridge.outQueue.enqueueControl({
+        type: FRAME_OPEN,
+        connId,
+        payload: Buffer.from(JSON.stringify({ sni: wireOpenSni }), "utf8")
+      })
       for (let off = 0; off < peekBuf.byteLength; off += MAX_TUNNEL_DATA_CHUNK_BYTES) {
-        bridge.socket.write(
-          encodeTunnelFrame({
+        if (
+          !bridge.outQueue.enqueueData({
             type: FRAME_DATA,
             connId,
             payload: peekBuf.subarray(off, off + MAX_TUNNEL_DATA_CHUNK_BYTES)
           })
-        )
+        ) {
+          cleanup()
+          visitor.destroy()
+          return
+        }
       }
       peekBuf = Buffer.alloc(0)
+      bridge.flushOut()
 
       visitor.on("data", (c: Buffer) => {
         for (let off = 0; off < c.byteLength; off += MAX_TUNNEL_DATA_CHUNK_BYTES) {
-          bridge.socket.write(
-            encodeTunnelFrame({
+          if (
+            !bridge.outQueue.enqueueData({
               type: FRAME_DATA,
               connId,
               payload: c.subarray(off, off + MAX_TUNNEL_DATA_CHUNK_BYTES)
             })
-          )
+          ) {
+            cleanup()
+            visitor.destroy()
+            return
+          }
         }
+        bridge.flushOut()
       })
-      const cleanup = (): void => {
-        if (bridge.visitors.delete(connId)) {
-          bridge.socket.write(
-            encodeTunnelFrame({ type: FRAME_CLOSE, connId, payload: Buffer.alloc(0) })
-          )
-        }
-      }
       visitor.on("close", cleanup)
       visitor.on("error", () => {
         cleanup()
@@ -564,27 +755,32 @@ export async function startBlindTlsRelay(options?: {
   })
 
   await new Promise<void>((resolve, reject) => {
-    bridgeHttp.once("error", reject)
-    bridgeHttp.listen(options?.bridgePort ?? 0, "127.0.0.1", () => resolve())
+    bridgeServer.once("error", reject)
+    bridgeServer.listen(options?.bridgePort ?? 0, bindHost, () => resolve())
   })
   await new Promise<void>((resolve, reject) => {
     tlsEdge.once("error", reject)
-    tlsEdge.listen(options?.tlsPort ?? 0, "127.0.0.1", () => resolve())
+    tlsEdge.listen(options?.tlsPort ?? 0, bindHost, () => resolve())
   })
 
-  const bridgeAddr = bridgeHttp.address() as net.AddressInfo
+  const bridgeAddr = bridgeServer.address() as net.AddressInfo
   const tlsAddr = tlsEdge.address() as net.AddressInfo
 
   return {
     tlsPort: tlsAddr.port,
     bridgePort: bridgeAddr.port,
+    activeRouteCount: () => bridges.size,
     close: async () => {
       for (const b of bridges.values()) {
+        for (const v of b.visitors.values()) {
+          v.destroy()
+        }
+        b.visitors.clear()
         b.socket.destroy()
       }
       bridges.clear()
       await Promise.all([
-        new Promise<void>((r) => bridgeHttp.close(() => r())),
+        new Promise<void>((r) => bridgeServer.close(() => r())),
         new Promise<void>((r) => tlsEdge.close(() => r()))
       ])
     }
@@ -611,23 +807,44 @@ export async function connectBlindTlsTunnelClient(options: {
   readonly privateKeyPem: string
   readonly certificatePem: string
   readonly relaySecret?: string | undefined
+  readonly bridgeTls?: boolean | undefined
+  readonly bridgeServername?: string | undefined
+  readonly bridgeCaPem?: string | undefined
+  readonly pingIntervalMs?: number | undefined
+  readonly onDisconnect?: ((error?: Error) => void) | undefined
 }): Promise<ConnectedBlindTlsTunnel> {
   const expectedHost = options.routeHostname.trim().toLowerCase()
   const outQueue = new PriorityTunnelFrameQueue()
   let sniMismatchRejections = 0
+  let closedExplicitly = false
 
   const bridgeSock = await new Promise<net.Socket>((resolve, reject) => {
-    const req = http.request({
-      host: options.bridgeHost,
-      port: options.bridgePort,
-      path: `/bridge?host=${encodeURIComponent(expectedHost)}`,
-      headers: {
-        Connection: "Upgrade",
-        Upgrade: "psionic-blind-tls",
-        ...(options.relaySecret ? { Authorization: `Bearer ${options.relaySecret}` } : {})
-      }
+    const reqHeaders: Record<string, string> = {
+      Connection: "Upgrade",
+      Upgrade: "psionic-blind-tls",
+      ...(options.relaySecret ? { Authorization: `Bearer ${options.relaySecret}` } : {})
+    }
+    const req = options.bridgeTls
+      ? https.request({
+          host: options.bridgeHost,
+          port: options.bridgePort,
+          servername: options.bridgeServername ?? options.bridgeHost,
+          ...(options.bridgeCaPem ? { ca: options.bridgeCaPem } : {}),
+          path: `/bridge?host=${encodeURIComponent(expectedHost)}`,
+          headers: reqHeaders
+        })
+      : http.request({
+          host: options.bridgeHost,
+          port: options.bridgePort,
+          path: `/bridge?host=${encodeURIComponent(expectedHost)}`,
+          headers: reqHeaders
+        })
+    req.setTimeout(15_000, () => {
+      req.destroy(new Error("Bridge upgrade timed out"))
     })
     req.once("upgrade", (_res, sock, head) => {
+      req.setTimeout(0)
+      sock.setKeepAlive(true, 15_000)
       if (head.byteLength > 0) sock.unshift(head)
       resolve(sock)
     })
@@ -657,6 +874,23 @@ export async function connectBlindTlsTunnelClient(options: {
     cert: options.certificatePem
   })
 
+  let lastPongAtMs = Date.now()
+  const pingIntervalMs = Math.max(1_000, options.pingIntervalMs ?? 25_000)
+  const pingTimer = setInterval(() => {
+    if (bridgeSock.destroyed) return
+    if (Date.now() - lastPongAtMs > pingIntervalMs * 3) {
+      bridgeSock.destroy(new Error("Blind TLS bridge ping timeout"))
+      return
+    }
+    outQueue.enqueueControl({
+      type: FRAME_PING,
+      connId: 0,
+      payload: Buffer.from(String(Date.now()), "ascii")
+    })
+    flushOut()
+  }, pingIntervalMs)
+  pingTimer.unref()
+
   bridgeSock.on("data", (chunk: Buffer) => {
     let frames: ReadonlyArray<TunnelWireFrame>
     try {
@@ -667,8 +901,13 @@ export async function connectBlindTlsTunnelClient(options: {
     }
     for (const f of frames) {
       if (f.type === FRAME_PING) {
+        lastPongAtMs = Date.now()
         outQueue.enqueueControl({ type: FRAME_PONG, connId: 0, payload: f.payload })
         flushOut()
+        continue
+      }
+      if (f.type === FRAME_PONG) {
+        lastPongAtMs = Date.now()
         continue
       }
       if (f.type === FRAME_OPEN) {
@@ -757,15 +996,453 @@ export async function connectBlindTlsTunnelClient(options: {
     }
   })
 
+  let disconnectNotified = false
+  const notifyDisconnect = (err?: Error): void => {
+    clearInterval(pingTimer)
+    if (closedExplicitly || disconnectNotified) return
+    disconnectNotified = true
+    for (const s of streams.values()) {
+      s.destroy()
+    }
+    streams.clear()
+    options.onDisconnect?.(err)
+  }
+  bridgeSock.once("error", (err) => notifyDisconnect(err))
+  bridgeSock.once("close", () => notifyDisconnect())
+
   return {
     routeHostname: expectedHost,
     rejectedSniMismatchCount: () => sniMismatchRejections,
     close: async () => {
+      closedExplicitly = true
+      clearInterval(pingTimer)
       for (const s of streams.values()) {
         s.destroy()
       }
       streams.clear()
       bridgeSock.destroy()
+    }
+  }
+}
+
+export const DEFAULT_TUNNEL_RENEWAL_LEAD_MS = 14 * 24 * 60 * 60 * 1000 // 14 days
+
+export interface PersistedRemoteTunnelRecord {
+  readonly schemaVersion: 1
+  readonly routeId: string
+  readonly subId: string
+  readonly baseDomain: string
+  readonly apexHostname: string
+  readonly routeHostname: string
+  readonly publicUrl: string
+  readonly controlOrigin: string
+  readonly bridgeHost: string
+  readonly bridgePort: number
+  readonly bridgeTls: boolean
+  readonly relayToken: string
+  readonly privateKeyPem: string
+  readonly certificatePem: string
+  readonly issuedAt: string
+  readonly expiresAt: string
+}
+
+export interface RemoteTunnelEndpointConfig {
+  readonly baseDomain: string
+  readonly controlOrigin: string
+  readonly bridgeHost: string
+  readonly bridgePort: number
+  readonly bridgeTls: boolean
+  readonly bridgeCaPem?: string | undefined
+}
+
+export function loadPersistedRemoteTunnelSync(
+  stateDir: string
+): PersistedRemoteTunnelRecord | undefined {
+  try {
+    const filePath = path.join(path.resolve(stateDir), "tunnel.json")
+    if (!fs.existsSync(filePath)) return undefined
+    const parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as Partial<PersistedRemoteTunnelRecord>
+    if (
+      parsed.schemaVersion !== 1 ||
+      typeof parsed.routeId !== "string" ||
+      typeof parsed.subId !== "string" ||
+      typeof parsed.baseDomain !== "string" ||
+      typeof parsed.routeHostname !== "string" ||
+      typeof parsed.publicUrl !== "string" ||
+      typeof parsed.relayToken !== "string" ||
+      typeof parsed.privateKeyPem !== "string" ||
+      typeof parsed.certificatePem !== "string" ||
+      typeof parsed.expiresAt !== "string"
+    ) {
+      return undefined
+    }
+    const privKey = crypto.createPrivateKey(parsed.privateKeyPem)
+    const x509 = new crypto.X509Certificate(parsed.certificatePem)
+    if (!x509.checkPrivateKey(privKey)) {
+      return undefined
+    }
+    try {
+      fs.chmodSync(filePath, 0o600)
+    } catch {
+      // Ignore on non-POSIX
+    }
+    return parsed as PersistedRemoteTunnelRecord
+  } catch {
+    return undefined
+  }
+}
+
+export function savePersistedRemoteTunnelSync(
+  stateDir: string,
+  record: PersistedRemoteTunnelRecord
+): string {
+  const resolvedDir = path.resolve(stateDir)
+  fs.mkdirSync(resolvedDir, { recursive: true, mode: 0o700 })
+  try {
+    fs.chmodSync(resolvedDir, 0o700)
+  } catch {
+    // Ignore on non-POSIX
+  }
+  const targetPath = path.join(resolvedDir, "tunnel.json")
+  writeAtomic0600Sync(targetPath, `${JSON.stringify(record, null, 2)}\n`)
+  return targetPath
+}
+
+export function shouldRenewRemoteTunnelRecord(
+  record: PersistedRemoteTunnelRecord,
+  options?: {
+    readonly expectedBaseDomain?: string | undefined
+    readonly nowMs?: number | undefined
+    readonly renewalLeadMs?: number | undefined
+  }
+): boolean {
+  if (
+    options?.expectedBaseDomain &&
+    record.baseDomain.toLowerCase() !== options.expectedBaseDomain.toLowerCase()
+  ) {
+    return true
+  }
+  const nowMs = options?.nowMs ?? Date.now()
+  const leadMs = options?.renewalLeadMs ?? DEFAULT_TUNNEL_RENEWAL_LEAD_MS
+  let expMs = Date.parse(record.expiresAt)
+  if (!Number.isFinite(expMs)) {
+    try {
+      expMs = Date.parse(new crypto.X509Certificate(record.certificatePem).validTo)
+    } catch {
+      return true
+    }
+  }
+  return !Number.isFinite(expMs) || expMs - nowMs <= leadMs
+}
+
+export async function provisionOrReuseRemoteTunnel(options: {
+  readonly stateDir: string
+  readonly endpoint: RemoteTunnelEndpointConfig
+  readonly fetchImpl?: typeof fetch | undefined
+  readonly nowMs?: number | undefined
+  readonly renewalLeadMs?: number | undefined
+  readonly forceRenew?: boolean | undefined
+}): Promise<{
+  readonly record: PersistedRemoteTunnelRecord
+  readonly provisionedFresh: boolean
+}> {
+  const existing = loadPersistedRemoteTunnelSync(options.stateDir)
+  if (
+    existing &&
+    !options.forceRenew &&
+    !shouldRenewRemoteTunnelRecord(existing, {
+      expectedBaseDomain: options.endpoint.baseDomain,
+      nowMs: options.nowMs,
+      renewalLeadMs: options.renewalLeadMs
+    })
+  ) {
+    // Refresh endpoint coordinates if bridge host/port changed on same baseDomain
+    if (
+      existing.bridgeHost !== options.endpoint.bridgeHost ||
+      existing.bridgePort !== options.endpoint.bridgePort ||
+      existing.bridgeTls !== options.endpoint.bridgeTls ||
+      existing.controlOrigin !== options.endpoint.controlOrigin
+    ) {
+      const updated: PersistedRemoteTunnelRecord = {
+        ...existing,
+        controlOrigin: options.endpoint.controlOrigin,
+        bridgeHost: options.endpoint.bridgeHost,
+        bridgePort: options.endpoint.bridgePort,
+        bridgeTls: options.endpoint.bridgeTls
+      }
+      savePersistedRemoteTunnelSync(options.stateDir, updated)
+      return { record: updated, provisionedFresh: false }
+    }
+    return { record: existing, provisionedFresh: false }
+  }
+
+  const baseDomain = options.endpoint.baseDomain.trim().toLowerCase()
+  const sameDomainExisting =
+    existing && existing.baseDomain.toLowerCase() === baseDomain ? existing : undefined
+  const routeId = sameDomainExisting?.routeId ?? mintCtPrivateRouteHex()
+  const subId = sameDomainExisting?.subId ?? mintCtPrivateRouteHex()
+  const apexHostname = `${routeId}.${baseDomain}`
+  const routeHostname = `${subId}.${apexHostname}`
+  const publicUrl = `https://${routeHostname}`
+
+  const csrBundle = generateTunnelKeyAndCsr({
+    tunnelId: routeId,
+    baseDomain
+  })
+
+  const fetchFn = options.fetchImpl ?? fetch
+  const provisionUrl = `${options.endpoint.controlOrigin.replace(/\/+$/, "")}/v1/tunnel/provision`
+  const headers: Record<string, string> = {
+    "content-type": "application/json",
+    accept: "application/json"
+  }
+  if (sameDomainExisting?.relayToken) {
+    headers["authorization"] = `Bearer ${sameDomainExisting.relayToken}`
+  }
+
+  const resp = await fetchFn(provisionUrl, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      tunnelId: routeId,
+      subId,
+      csrPem: csrBundle.csrPem,
+      ...(sameDomainExisting?.relayToken ? { relayToken: sameDomainExisting.relayToken } : {})
+    })
+  })
+  const rawText = await resp.text()
+  let parsed: Record<string, unknown> = {}
+  try {
+    parsed = JSON.parse(rawText) as Record<string, unknown>
+  } catch {
+    // Handled below
+  }
+  if (!resp.ok) {
+    const errMsg =
+      typeof parsed["error"] === "string"
+        ? parsed["error"]
+        : `HTTP ${resp.status}: ${rawText.slice(0, 200)}`
+    throw new Error(`Blind TLS tunnel provisioning failed: ${errMsg}`)
+  }
+
+  const certificatePem =
+    typeof parsed["certificatePem"] === "string" ? parsed["certificatePem"].trim() : ""
+  const relayToken =
+    typeof parsed["relayToken"] === "string"
+      ? parsed["relayToken"].trim()
+      : (sameDomainExisting?.relayToken ?? "")
+  if (!certificatePem || !relayToken) {
+    throw new Error("Tunnel edge returned incomplete certificate or relay capability")
+  }
+
+  const privKey = crypto.createPrivateKey(csrBundle.privateKeyPem)
+  const leafCert = new crypto.X509Certificate(certificatePem)
+  if (!leafCert.checkPrivateKey(privKey)) {
+    throw new Error("Issued tunnel certificate does not match local ECDSA P-256 private key")
+  }
+  const certExpiresMs = Date.parse(leafCert.validTo)
+  const expiresAt = Number.isFinite(certExpiresMs)
+    ? new Date(certExpiresMs).toISOString()
+    : typeof parsed["expiresAt"] === "string"
+      ? parsed["expiresAt"]
+      : new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString()
+
+  const record: PersistedRemoteTunnelRecord = {
+    schemaVersion: 1,
+    routeId,
+    subId,
+    baseDomain,
+    apexHostname,
+    routeHostname,
+    publicUrl,
+    controlOrigin: options.endpoint.controlOrigin,
+    bridgeHost: options.endpoint.bridgeHost,
+    bridgePort: options.endpoint.bridgePort,
+    bridgeTls: options.endpoint.bridgeTls,
+    relayToken,
+    privateKeyPem: csrBundle.privateKeyPem,
+    certificatePem: `${certificatePem}\n`,
+    issuedAt: new Date(options.nowMs ?? Date.now()).toISOString(),
+    expiresAt
+  }
+  savePersistedRemoteTunnelSync(options.stateDir, record)
+  return { record, provisionedFresh: true }
+}
+
+export interface ManagedRemoteTunnelHandle {
+  readonly record: () => PersistedRemoteTunnelRecord
+  readonly publicUrl: string
+  readonly routeHostname: string
+  readonly reconnectCount: () => number
+  readonly renewalCount: () => number
+  readonly close: () => Promise<void>
+}
+
+export function computeReconnectBackoffMs(
+  attempt: number,
+  options?: {
+    readonly baseDelayMs?: number | undefined
+    readonly maxDelayMs?: number | undefined
+    readonly jitterRatio?: number | undefined
+  }
+): number {
+  const base = Math.max(50, options?.baseDelayMs ?? 500)
+  const max = Math.max(base, options?.maxDelayMs ?? 30_000)
+  const exp = Math.min(max, base * Math.pow(2, Math.max(0, Math.min(16, attempt))))
+  const jitterRatio = Math.max(0, Math.min(0.5, options?.jitterRatio ?? 0.2))
+  if (jitterRatio === 0) return Math.round(exp)
+  const rand = (crypto.randomBytes(2).readUInt16BE(0) / 65535) * 2 - 1 // [-1, 1]
+  return Math.max(base, Math.min(max, Math.round(exp * (1 + rand * jitterRatio))))
+}
+
+/**
+ * Managed host-side blind TLS tunnel lifecycle (`psi pair --remote`):
+ * - Provisions or reuses `0600` `tunnel.json`
+ * - Maintains outbound multiplexed bridge connection to edge relay
+ * - Automatically reconnects with exponential backoff on drop
+ * - Automatically renews certificate pre-expiry (`< 14d` remaining) and hot-swaps bridge
+ */
+export async function startManagedRemoteTunnel(options: {
+  readonly stateDir: string
+  readonly localTargetPort: number
+  readonly endpoint: RemoteTunnelEndpointConfig
+  readonly fetchImpl?: typeof fetch | undefined
+  readonly renewalLeadMs?: number | undefined
+  readonly renewalCheckIntervalMs?: number | undefined
+  readonly reconnectBaseDelayMs?: number | undefined
+  readonly reconnectMaxDelayMs?: number | undefined
+  readonly pingIntervalMs?: number | undefined
+}): Promise<ManagedRemoteTunnelHandle> {
+  const initial = await provisionOrReuseRemoteTunnel({
+    stateDir: options.stateDir,
+    endpoint: options.endpoint,
+    fetchImpl: options.fetchImpl,
+    renewalLeadMs: options.renewalLeadMs
+  })
+  let activeRecord = initial.record
+  let activeConn: ConnectedBlindTlsTunnel | undefined
+  let stopped = false
+  let reconnects = 0
+  let renewals = 0
+  let reconnectTimer: ReturnType<typeof setTimeout> | undefined
+  let connectingPromise: Promise<void> | undefined
+
+  const connectOnce = async (record: PersistedRemoteTunnelRecord): Promise<ConnectedBlindTlsTunnel> =>
+    await connectBlindTlsTunnelClient({
+      bridgeHost: record.bridgeHost,
+      bridgePort: record.bridgePort,
+      routeHostname: record.routeHostname,
+      localTargetPort: options.localTargetPort,
+      privateKeyPem: record.privateKeyPem,
+      certificatePem: record.certificatePem,
+      relaySecret: record.relayToken,
+      bridgeTls: record.bridgeTls,
+      bridgeCaPem: options.endpoint.bridgeCaPem,
+      pingIntervalMs: options.pingIntervalMs,
+      onDisconnect: () => {
+        if (!stopped) {
+          scheduleReconnect(0)
+        }
+      }
+    })
+
+  const scheduleReconnect = (attempt: number): void => {
+    if (stopped || reconnectTimer || connectingPromise) return
+    const delayMs = computeReconnectBackoffMs(attempt, {
+      baseDelayMs: options.reconnectBaseDelayMs,
+      maxDelayMs: options.reconnectMaxDelayMs
+    })
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = undefined
+      if (stopped) return
+      connectingPromise = (async () => {
+        try {
+          if (
+            shouldRenewRemoteTunnelRecord(activeRecord, {
+              expectedBaseDomain: options.endpoint.baseDomain,
+              renewalLeadMs: options.renewalLeadMs
+            })
+          ) {
+            const renewed = await provisionOrReuseRemoteTunnel({
+              stateDir: options.stateDir,
+              endpoint: options.endpoint,
+              fetchImpl: options.fetchImpl,
+              renewalLeadMs: options.renewalLeadMs,
+              forceRenew: true
+            })
+            activeRecord = renewed.record
+            if (renewed.provisionedFresh) renewals += 1
+          }
+          const nextConn = await connectOnce(activeRecord)
+          const prev = activeConn
+          activeConn = nextConn
+          reconnects += 1
+          if (prev) await prev.close().catch(() => undefined)
+        } catch {
+          connectingPromise = undefined
+          scheduleReconnect(attempt + 1)
+          return
+        }
+        connectingPromise = undefined
+      })()
+    }, delayMs)
+    reconnectTimer.unref()
+  }
+
+  activeConn = await connectOnce(activeRecord)
+
+  const checkEveryMs = Math.max(250, options.renewalCheckIntervalMs ?? 6 * 60 * 60 * 1000)
+  const renewalTimer = setInterval(() => {
+    if (stopped || connectingPromise) return
+    if (
+      !shouldRenewRemoteTunnelRecord(activeRecord, {
+        expectedBaseDomain: options.endpoint.baseDomain,
+        renewalLeadMs: options.renewalLeadMs
+      })
+    ) {
+      return
+    }
+    void (async () => {
+      try {
+        const renewed = await provisionOrReuseRemoteTunnel({
+          stateDir: options.stateDir,
+          endpoint: options.endpoint,
+          fetchImpl: options.fetchImpl,
+          renewalLeadMs: options.renewalLeadMs,
+          forceRenew: true
+        })
+        if (stopped) return
+        activeRecord = renewed.record
+        if (renewed.provisionedFresh) renewals += 1
+        const nextConn = await connectOnce(activeRecord)
+        const prev = activeConn
+        activeConn = nextConn
+        if (prev) await prev.close().catch(() => undefined)
+      } catch {
+        // Will retry on next check interval
+      }
+    })()
+  }, checkEveryMs)
+  renewalTimer.unref()
+
+  return {
+    record: () => activeRecord,
+    publicUrl: activeRecord.publicUrl,
+    routeHostname: activeRecord.routeHostname,
+    reconnectCount: () => reconnects,
+    renewalCount: () => renewals,
+    close: async () => {
+      stopped = true
+      clearInterval(renewalTimer)
+      if (reconnectTimer) {
+        clearTimeout(reconnectTimer)
+        reconnectTimer = undefined
+      }
+      if (activeConn) {
+        const cur = activeConn
+        activeConn = undefined
+        await cur.close().catch(() => undefined)
+      }
     }
   }
 }

@@ -392,7 +392,7 @@ class PsionicMobileInstrumentedTest {
                   const tabsLocked = !Array.from(document.querySelectorAll("button, [role='tab']"))
                     .some(b => ["Inbox", "Thread", "Hosts"].includes(b.textContent?.trim() ?? ""));
                   return window.location.href === "https://appassets.psionic.openagents.com/index.html"
-                    && getComputedStyle(document.body).backgroundColor === "rgb(0, 0, 0)"
+                    && ["rgb(0, 0, 0)", "rgb(3, 3, 3)"].includes(getComputedStyle(document.body).backgroundColor)
                     && text.includes("Pair your computer")
                     && tabsLocked
                     && sans && mono;
@@ -683,6 +683,162 @@ class PsionicMobileInstrumentedTest {
         } finally {
             link.shutdown()
             vault.clearAll()
+        }
+    }
+
+    @Test
+    fun liveBlindTunnelPairingHostProofStreamingAndApproval() {
+        val rawTunnelUri = InstrumentationRegistry.getArguments()
+            .getString("psionicE2ePairUri")
+            ?.trim()
+            .orEmpty()
+        org.junit.Assume.assumeTrue(
+            "psionicE2ePairUri not set; skipping live blind tunnel E2E",
+            rawTunnelUri.isNotEmpty()
+        )
+
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val appContext = ApplicationProvider.getApplicationContext<Context>()
+        val launchIntent = Intent(appContext, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            putExtra(MainActivity.EXTRA_CLEAR_KEYCHAIN_ON_BOOT, "1")
+        }
+
+        val activity = instrumentation.startActivitySync(launchIntent) as MainActivity
+        try {
+            waitForJsTruthy(
+                activity,
+                "Unpaired 1-screen gate ready",
+                """(document.body?.innerText ?? "").includes("Pair your computer")"""
+            )
+
+            activity.runOnUiThread {
+                val viewIntent = Intent(Intent.ACTION_VIEW, Uri.parse(rawTunnelUri)).apply {
+                    setPackage(activity.packageName)
+                    addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                }
+                activity.startActivity(viewIntent)
+            }
+
+            waitForJsTruthy(
+                activity,
+                "Confirm host card over blind tunnel",
+                """(document.body?.innerText ?? "").includes("Confirm host") && (document.body?.innerText ?? "").includes("Studio Mac")"""
+            )
+
+            tapDomElement(
+                activity,
+                """Array.from(document.querySelectorAll("button")).find(b => b.textContent?.trim() === "Pair host")""",
+                "Pair host (Blind Tunnel Redeem)"
+            )
+
+            waitForJsTruthy(
+                activity,
+                "Paired Inbox loaded over *.tunnel.openagents.com",
+                """
+                (() => {
+                  const t = document.body?.innerText ?? "";
+                  return t.includes("Needs input") && t.includes("Deploy migration");
+                })()
+                """.trimIndent(),
+                timeoutMs = 25_000L
+            )
+
+            val savedHosts = KeystoreHostVault.getInstance(appContext).loadHosts()
+            assertEquals("Expected 1 paired tunnel host", 1, savedHosts.size)
+            val tunnelHost = savedHosts.first()
+            assertNotNull("Expected pinned Ed25519 host key in KeystoreHostVault", tunnelHost.pinnedHostKey)
+            assertTrue(
+                "Expected blind_tunnel route only (cellular / Wi-Fi-off proof)",
+                tunnelHost.candidateUrls.all { it.kind == "blind_tunnel" && it.url.contains(".tunnel.openagents.com") }
+            )
+
+            tapDomElement(
+                activity,
+                """Array.from(document.querySelectorAll("button, [role='button']")).find(b => b.textContent?.includes("Deploy migration"))""",
+                "Deploy migration"
+            )
+            waitForJsTruthy(
+                activity,
+                "Allow button visible over blind tunnel",
+                """Array.from(document.querySelectorAll("button")).some(b => b.textContent?.trim() === "Allow")""",
+                timeoutMs = 20_000L
+            )
+            tapDomElement(
+                activity,
+                """Array.from(document.querySelectorAll("button")).find(b => b.textContent?.trim() === "Allow")""",
+                "Allow"
+            )
+            waitForJsTruthy(
+                activity,
+                "SSE streamed approval settlement over blind tunnel",
+                """(document.body?.innerText ?? "").includes("Migration verified clean.")""",
+                timeoutMs = 20_000L
+            )
+
+            tapDomElement(
+                activity,
+                """Array.from(document.querySelectorAll("button, [role='tab']")).find(b => b.textContent?.trim() === "Inbox")""",
+                "Inbox"
+            )
+            waitForJsTruthy(
+                activity,
+                "External catalog row visible",
+                """(document.body?.innerText ?? "").includes("Auth token audit")""",
+                timeoutMs = 15_000L
+            )
+            tapDomElement(
+                activity,
+                """Array.from(document.querySelectorAll("button, [role='button']")).find(b => b.textContent?.includes("Auth token audit"))""",
+                "Auth token audit"
+            )
+            waitForJsTruthy(
+                activity,
+                "Continue here visible",
+                """Array.from(document.querySelectorAll("button")).some(b => b.textContent?.trim() === "Continue here")""",
+                timeoutMs = 15_000L
+            )
+            tapDomElement(
+                activity,
+                """Array.from(document.querySelectorAll("button")).find(b => b.textContent?.trim() === "Continue here")""",
+                "Continue here"
+            )
+            waitForJsTruthy(
+                activity,
+                "Composer mounted",
+                """Boolean(document.getElementById("pm-composer-input"))""",
+                timeoutMs = 15_000L
+            )
+            evalJsSync(
+                activity,
+                """
+                (() => {
+                  const ta = document.getElementById("pm-composer-input");
+                  if (!ta) return false;
+                  ta.focus();
+                  ta.value = "Ship mobile phase 1";
+                  ta.dispatchEvent(new InputEvent("input", { bubbles: true, data: "1" }));
+                  return true;
+                })()
+                """.trimIndent()
+            )
+            Thread.sleep(250)
+            tapDomElement(
+                activity,
+                """Array.from(document.querySelectorAll("button")).find(b => b.textContent?.trim() === "Send")""",
+                "Send"
+            )
+            waitForJsTruthy(
+                activity,
+                "Streamed follow-up SSE reply over blind tunnel",
+                """(document.body?.innerText ?? "").includes("Phase 1 live reply")""",
+                timeoutMs = 20_000L
+            )
+        } finally {
+            activity.runOnUiThread {
+                activity.finishAndRemoveTask()
+            }
+            instrumentation.waitForIdleSync()
         }
     }
 

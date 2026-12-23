@@ -1206,6 +1206,7 @@ export const Handlers = Runtime.handlers(Commands, {
       port: p.daemonPort,
       extraUrls: p.pairExtraUrls,
       hostName: p.pairHostName,
+      remote: p.pairRemote,
       revokeDeviceId: p.pairRevokeDeviceId,
       listDevices: p.pairListDevices,
       keepAwake: p.pairKeepAwake,

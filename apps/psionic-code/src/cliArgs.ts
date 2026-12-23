@@ -236,6 +236,7 @@ export interface ParsedCliArgs {
   readonly daemonPort?: number | undefined
   readonly pairExtraUrls?: ReadonlyArray<string> | undefined
   readonly pairHostName?: string | undefined
+  readonly pairRemote?: boolean | undefined
   readonly pairRevokeDeviceId?: string | undefined
   readonly pairListDevices?: boolean | undefined
   readonly pairKeepAwake?: boolean | undefined
@@ -730,6 +731,10 @@ export function resolveCapturedInvocation(
       mode: "pair",
       pairExtraUrls: splitCommaEntries((input["url"] as ReadonlyArray<string> | undefined) ?? []),
       pairHostName: opt(input["hostName"] as Option.Option<string>) ?? base.sessionName,
+      pairRemote:
+        typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__
+          ? opt(input["remote"] as Option.Option<boolean>)
+          : undefined,
       pairRevokeDeviceId: opt(input["revoke"] as Option.Option<string>),
       pairListDevices: Boolean(input["devices"]) || undefined,
       pairKeepAwake: Boolean(input["keepAwake"]) || undefined,

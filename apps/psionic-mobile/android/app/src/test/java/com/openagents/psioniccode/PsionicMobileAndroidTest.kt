@@ -14,6 +14,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.file.Files
+import java.security.KeyPairGenerator
+import java.security.Signature
+import java.util.Base64
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -91,6 +94,64 @@ class PsionicMobileAndroidTest {
         assertFalse(PmcNativeBridge.shouldReplaceWinner(false, 0L, true, false, 2L))
         assertTrue(PmcNativeBridge.canInlineApprove(false, true))
         assertFalse(PmcNativeBridge.canInlineApprove(true, true))
+
+        // Coax #authority Ed25519 X-Psionic-Host-Proof pinning
+        val kp = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
+        val spkiB64Url = Base64.getUrlEncoder().withoutPadding().encodeToString(kp.public.encoded)
+        val challenge = "ch_0123456789abcdefABCDEF"
+        val tsSec = 1_700_000_000L
+        val msg = "psionic-host-proof-v1:srv_studio_1:$tsSec:$challenge"
+        val signer = Signature.getInstance("Ed25519").apply {
+            initSign(kp.private)
+            update(msg.toByteArray(Charsets.UTF_8))
+        }
+        val sigB64Url = Base64.getUrlEncoder().withoutPadding().encodeToString(signer.sign())
+        val proofHeader = "$tsSec.$challenge.$sigB64Url"
+
+        assertTrue(
+            ServerLinkManager.verifyHostProofHeader(
+                routeKind = "blind_tunnel",
+                pinnedHostKey = spkiB64Url,
+                expectedServerId = "srv_studio_1",
+                actualServerId = "srv_studio_1",
+                expectedChallenge = challenge,
+                hostProofHeader = proofHeader,
+                nowUnixSec = tsSec + 4L
+            )
+        )
+        assertFalse(
+            ServerLinkManager.verifyHostProofHeader(
+                routeKind = "blind_tunnel",
+                pinnedHostKey = null,
+                expectedServerId = "srv_studio_1",
+                actualServerId = "srv_studio_1",
+                expectedChallenge = challenge,
+                hostProofHeader = proofHeader,
+                nowUnixSec = tsSec + 4L
+            )
+        )
+        assertFalse(
+            ServerLinkManager.verifyHostProofHeader(
+                routeKind = "blind_tunnel",
+                pinnedHostKey = spkiB64Url,
+                expectedServerId = "srv_studio_1",
+                actualServerId = "srv_studio_1",
+                expectedChallenge = "ch_wrong_challenge_123456",
+                hostProofHeader = proofHeader,
+                nowUnixSec = tsSec + 4L
+            )
+        )
+        assertFalse(
+            ServerLinkManager.verifyHostProofHeader(
+                routeKind = "blind_tunnel",
+                pinnedHostKey = spkiB64Url,
+                expectedServerId = "srv_studio_1",
+                actualServerId = "srv_studio_1",
+                expectedChallenge = challenge,
+                hostProofHeader = proofHeader,
+                nowUnixSec = tsSec + 121L
+            )
+        )
     }
 
     @Test

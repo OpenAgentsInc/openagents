@@ -933,5 +933,31 @@ export const cloudCapabilities: CloudCapabilities = {
     defaultModel ??= input.model ?? catalog[0]?.id ?? "local/pq4a"
     const availableModels = Array.from(new Set([defaultModel, ...catalog.map((m) => m.id)]))
     return { model: defaultModel, availableModels }
+  },
+
+  resolveRemoteTunnelEndpoint(env = process.env) {
+    const baseDomain = normalizeBaseUrl(
+      readEnv(env, "PSIONIC_TUNNEL_BASE_DOMAIN") ?? "tunnel.openagents.com"
+    )
+      .replace(/^https?:\/\//i, "")
+      .toLowerCase()
+    const bridgeHost = (readEnv(env, "PSIONIC_TUNNEL_BRIDGE_HOST") ?? baseDomain).toLowerCase()
+    const rawPort = readEnv(env, "PSIONIC_TUNNEL_BRIDGE_PORT")
+    const parsedPort = rawPort ? Number.parseInt(rawPort, 10) : Number.NaN
+    const bridgePort =
+      Number.isInteger(parsedPort) && parsedPort > 0 && parsedPort <= 65535 ? parsedPort : 8443
+    const rawTls = readEnv(env, "PSIONIC_TUNNEL_BRIDGE_TLS")?.toLowerCase()
+    const bridgeTls = rawTls ? rawTls !== "0" && rawTls !== "false" : true
+    const controlOrigin = normalizeBaseUrl(
+      readEnv(env, "PSIONIC_TUNNEL_CONTROL_ORIGIN") ??
+        `${bridgeTls ? "https" : "http"}://${bridgeHost}:${bridgePort}`
+    )
+    return {
+      baseDomain,
+      controlOrigin,
+      bridgeHost,
+      bridgePort,
+      bridgeTls
+    }
   }
 }

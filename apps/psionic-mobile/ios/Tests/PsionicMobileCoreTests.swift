@@ -1,3 +1,4 @@
+import CryptoKit
 import UserNotifications
 import XCTest
 @testable import PsionicMobile
@@ -90,5 +91,75 @@ final class PsionicMobileCoreTests: XCTestCase {
         )
         XCTAssertEqual(mutatedTrunc.categoryIdentifier, PsionicPushCategory.openOnly)
         XCTAssertTrue(mutatedTrunc.body.contains("Open in Psionic Code"))
+    }
+
+    func testCoaxEd25519HostProofPinning() throws {
+        let priv = Curve25519.Signing.PrivateKey()
+        let rawPk = [UInt8](priv.publicKey.rawRepresentation)
+        let spkiPrefix: [UInt8] = [0x30, 0x2A, 0x30, 0x05, 0x06, 0x03, 0x2B, 0x65, 0x70, 0x03, 0x21, 0x00]
+        let spkiB64Url = Data(spkiPrefix + rawPk).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+
+        let challenge = "ch_0123456789abcdefABCDEF"
+        let tsSec: Int64 = 1_700_000_000
+        let msg = "psionic-host-proof-v1:srv_studio_1:\(tsSec):\(challenge)"
+        let sig = try priv.signature(for: Data(msg.utf8))
+        let sigB64Url = sig.base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+        let proofHeader = "\(tsSec).\(challenge).\(sigB64Url)"
+
+        // Valid remote blind_tunnel proof passes
+        XCTAssertTrue(
+            ServerLinkManager.verifyHostProofHeader(
+                routeKind: "blind_tunnel",
+                pinnedHostKey: spkiB64Url,
+                expectedServerId: "srv_studio_1",
+                actualServerId: "srv_studio_1",
+                expectedChallenge: challenge,
+                hostProofHeader: proofHeader,
+                nowUnixSec: tsSec + 5
+            )
+        )
+
+        // Remote blind_tunnel without pinnedHostKey MUST fail closed
+        XCTAssertFalse(
+            ServerLinkManager.verifyHostProofHeader(
+                routeKind: "blind_tunnel",
+                pinnedHostKey: nil,
+                expectedServerId: "srv_studio_1",
+                actualServerId: "srv_studio_1",
+                expectedChallenge: challenge,
+                hostProofHeader: proofHeader,
+                nowUnixSec: tsSec + 5
+            )
+        )
+
+        // Wrong challenge nonce or expired timestamp MUST fail closed
+        XCTAssertFalse(
+            ServerLinkManager.verifyHostProofHeader(
+                routeKind: "blind_tunnel",
+                pinnedHostKey: spkiB64Url,
+                expectedServerId: "srv_studio_1",
+                actualServerId: "srv_studio_1",
+                expectedChallenge: "ch_wrong_challenge_123456",
+                hostProofHeader: proofHeader,
+                nowUnixSec: tsSec + 5
+            )
+        )
+        XCTAssertFalse(
+            ServerLinkManager.verifyHostProofHeader(
+                routeKind: "blind_tunnel",
+                pinnedHostKey: spkiB64Url,
+                expectedServerId: "srv_studio_1",
+                actualServerId: "srv_studio_1",
+                expectedChallenge: challenge,
+                hostProofHeader: proofHeader,
+                nowUnixSec: tsSec + 121
+            )
+        )
     }
 }

@@ -25,6 +25,15 @@ object PmcNativeBridge {
         candRttMs: Long
     ): Boolean
     private external fun nativeCanInlineApprove(isTruncated: Boolean, hasApprovalId: Boolean): Boolean
+    private external fun nativeVerifyHostProof(
+        routeIsRemote: Boolean,
+        hasPinnedKey: Boolean,
+        pinnedPk32: ByteArray,
+        msgBytes: ByteArray,
+        sig64: ByteArray,
+        serverIdMatch: Boolean,
+        proofAgeSec: Long
+    ): Boolean
 
     fun schemaId(): String = nativeSchemaId().toString(Charsets.UTF_8)
 
@@ -64,4 +73,22 @@ object PmcNativeBridge {
 
     fun canInlineApprove(isTruncated: Boolean, hasApprovalId: Boolean): Boolean =
         nativeCanInlineApprove(isTruncated, hasApprovalId)
+
+    fun verifyHostProof(
+        routeIsRemote: Boolean,
+        hasPinnedKey: Boolean,
+        pinnedPk32: ByteArray,
+        msgBytes: ByteArray,
+        sig64: ByteArray,
+        serverIdMatch: Boolean,
+        proofAgeSec: Long
+    ): Boolean = nativeVerifyHostProof(
+        routeIsRemote = routeIsRemote,
+        hasPinnedKey = hasPinnedKey,
+        pinnedPk32 = pinnedPk32,
+        msgBytes = msgBytes,
+        sig64 = sig64,
+        serverIdMatch = serverIdMatch,
+        proofAgeSec = proofAgeSec
+    )
 }
