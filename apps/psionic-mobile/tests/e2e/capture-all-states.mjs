@@ -583,6 +583,7 @@ const DIFFS_SETTLED = [
 ]
 
 function buildBaseScenario(overrides = {}) {
+  const nowMs = Date.now()
   return {
     hosts: [PAIRED_HOST],
     cloudVault: CLOUD_VAULT,
@@ -606,9 +607,41 @@ function buildBaseScenario(overrides = {}) {
         status: "running",
         model: "google/gemini-4-carbon",
         cwd: "/Users/dev/openagents",
-        updatedAt: "2026-12-23T14:38:00Z",
+        gitBranch: "feat/inbox-v2",
+        diffAdditions: 42,
+        diffDeletions: 8,
+        runStartedAtMs: nowMs - 48_000,
+        updatedAt: new Date(nowMs - 48_000).toISOString(),
         turns: 1,
         latestSeq: 2,
+        pendingApprovals: []
+      },
+      {
+        id: "ses_ready_1",
+        title: "Pure OLED token verification",
+        status: "idle",
+        model: "google/gemini-4-neon",
+        cwd: "/Users/dev/openagents",
+        gitBranch: "feat/psionic-oled",
+        diffAdditions: 19,
+        diffDeletions: 4,
+        updatedAt: new Date(nowMs - 4 * 60 * 1_000).toISOString(),
+        turns: 3,
+        latestSeq: 9,
+        pendingApprovals: []
+      },
+      {
+        id: "ses_snoozed_1",
+        title: "Investigate iOS Keychain rotation",
+        status: "idle",
+        model: "google/gemini-4-carbon",
+        cwd: "/Users/dev/openagents",
+        gitBranch: "fix/keychain-sync",
+        updatedAt: new Date(nowMs - 32 * 60 * 1_000).toISOString(),
+        turns: 2,
+        latestSeq: 7,
+        triageState: "snoozed",
+        snoozedUntilMs: nowMs + 42 * 60 * 1_000,
         pendingApprovals: []
       },
       {
@@ -617,9 +650,22 @@ function buildBaseScenario(overrides = {}) {
         status: "idle",
         model: "google/gemini-4-neon",
         cwd: "/Users/dev/openagents",
-        updatedAt: "2026-12-23T14:20:00Z",
+        gitBranch: "main",
+        updatedAt: new Date(nowMs - 54 * 60 * 1_000).toISOString(),
         turns: 2,
         latestSeq: 6,
+        pendingApprovals: []
+      },
+      {
+        id: "ses_settled_2",
+        title: "Fix OTA delta zstd framing",
+        status: "idle",
+        model: "google/gemini-4-carbon",
+        cwd: "/Users/dev/re",
+        gitBranch: "main",
+        updatedAt: new Date(nowMs - 3 * 60 * 60 * 1_000).toISOString(),
+        turns: 4,
+        latestSeq: 14,
         pendingApprovals: []
       },
       {
@@ -628,7 +674,10 @@ function buildBaseScenario(overrides = {}) {
         status: "waiting_approval",
         model: "google/gemini-4-carbon",
         cwd: "/Users/dev/openagents",
-        updatedAt: "2026-12-23T14:35:00Z",
+        gitBranch: "feat/bridge-retry",
+        diffAdditions: 14,
+        diffDeletions: 3,
+        updatedAt: new Date(nowMs - 3 * 60 * 1_000).toISOString(),
         turns: 1,
         latestSeq: 4,
         pendingApprovals: [
@@ -652,7 +701,8 @@ function buildBaseScenario(overrides = {}) {
         status: "waiting_approval",
         model: "google/gemini-4-carbon",
         cwd: "/Users/dev/openagents",
-        updatedAt: "2026-12-23T14:32:00Z",
+        gitBranch: "feat/token-store",
+        updatedAt: new Date(nowMs - 6 * 60 * 1_000).toISOString(),
         turns: 1,
         latestSeq: 3,
         pendingApprovals: [
@@ -1028,17 +1078,56 @@ async function main() {
       }
     )
 
-    // 03 Inbox populated (local + cloud + LAN discovery)
+    // 03 Inbox populated (T3 Sidebar V2 hierarchy: Needs input + Active + Snoozed + Settled)
     await runContext(buildBaseScenario(), async (page, capture) => {
       await page.getByTestId("inbox-pane").waitFor({ state: "visible", timeout: 5000 })
-      // Trigger LAN discovery so the LAN discovery row is visible in the inbox/hosts UI
-      const discoverBtn = page.getByTestId("discover-lan-btn")
-      if (await discoverBtn.count()) {
-        await discoverBtn.first().click()
-        await page.waitForTimeout(250)
-      }
-      await capture("03-inbox-populated.png", "Populated Inbox with local, cloud & LAN discovery")
+      await capture("03-inbox-populated.png", "Populated Inbox with Needs input, Active, Snoozed & Settled hierarchy")
     })
+
+    // 03b Full T3 hierarchy with Error tag, expanded Snoozed + Wake, and paginated Settled
+    const hierarchyNowMs = Date.now()
+    const extraSettled = Array.from({ length: 11 }, (_, idx) => ({
+      id: `ses_hist_${idx + 1}`,
+      title: `Settled thread #${idx + 1}`,
+      status: "idle",
+      model: "google/gemini-4-carbon",
+      cwd: idx % 2 === 0 ? "/Users/dev/openagents" : "/Users/dev/re",
+      updatedAt: new Date(hierarchyNowMs - (idx + 2) * 45 * 60 * 1_000).toISOString(),
+      turns: 2,
+      latestSeq: 6,
+      pendingApprovals: []
+    }))
+    const baseHierarchy = buildBaseScenario()
+    await runContext(
+      buildBaseScenario({
+        sessions: [
+          ...baseHierarchy.sessions,
+          {
+            id: "ses_err_1",
+            title: "Build failed on arm64 target",
+            status: "error",
+            model: "google/gemini-4-carbon",
+            cwd: "/Users/dev/openagents",
+            gitBranch: "fix/coax-arm64",
+            updatedAt: new Date(hierarchyNowMs - 2 * 60 * 1_000).toISOString(),
+            turns: 2,
+            latestSeq: 5,
+            pendingApprovals: []
+          },
+          ...extraSettled
+        ]
+      }),
+      async (page, capture) => {
+        await page.getByTestId("inbox-pane").waitFor({ state: "visible", timeout: 5000 })
+        // Expand Snoozed shelf so Needs input + Active + expanded Snoozed + Settled are all visible
+        await page.getByTestId("inbox-shelf-header-snoozed").click()
+        await page.waitForTimeout(180)
+        await capture(
+          "03b-inbox-hierarchy-shelves.png",
+          "Inbox full hierarchy: Needs input (Approval/Question/Error) + Active + expanded Snoozed + paginated Settled"
+        )
+      }
+    )
 
     // 04 Thread streaming mid-flight (chunk-by-chunk SSE Deltas + running tool)
     await runContext(buildBaseScenario(), async (page, capture) => {

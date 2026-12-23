@@ -1,20 +1,25 @@
 /**
- * Inbox row telemetry, ShiftGuard spatial stability, Snoozed/Settled/Archived shelves,
- * ArcadeSwipeableItem swipe-to-triage actions + Undo banner (#15062), and parallel
- * full-text transcript search + Mode-2 local mirror filtering (#15064).
+ * Inbox row telemetry, ShiftGuard spatial stability, T3 Code Sidebar V2 three-form
+ * hierarchy (Needs input + Active rich 2-line cards, collapsed Snoozed shelf,
+ * compact Settled history shelf with pagination), ArcadeSwipeableItem swipe-to-triage
+ * actions + Undo banner (#15062), and parallel full-text transcript search + Mode-2
+ * local mirror filtering (#15064).
  *
- * Darklit v2 discipline: zero hex literals, zero ALL-CAPS chrome labels, zero rest
- * descriptions, Psionic Sans chrome, Psionic Mono strictly for `+adds/-dels`,
- * `RingGlyph` + `InlinePair` primitives, `Button <= 3w`, `Placeholder <= 5w`.
+ * Pure OLED `psionic` / Darklit v2 discipline: zero hex literals, zero ALL-CAPS chrome
+ * labels, zero rest descriptions, Psionic Sans chrome, Psionic Mono strictly for
+ * `+adds/-dels`, `RingGlyph` + `InlinePair` primitives, `Button <= 3w`, `Placeholder <= 5w`.
  */
 import type { Html } from "effect/ui/html"
 import {
+  ArcadeActivityIndicator,
   ArcadeButton,
   ArcadeSwipeableItem,
   InlinePair,
   RingGlyph,
+  SciFiFrame,
   type RingGlyphState,
-  type RingGlyphTone
+  type RingGlyphTone,
+  type UiSlot
 } from "@openagentsinc/ui"
 
 // ---------------------------------------------------------------------------
@@ -30,9 +35,13 @@ export type InboxSessionStatus =
   | "stopped"
   | "error"
 
+export type InboxNeedsInputTag = "Approval" | "Question" | "Plan" | "Error"
+
 export interface InboxApprovalSummary {
   readonly approvalId?: string | undefined
   readonly summary?: string | undefined
+  readonly toolName?: string | undefined
+  readonly kind?: "permission" | "question" | "plan" | undefined
 }
 
 export interface InboxRowTelemetry {
@@ -44,13 +53,22 @@ export interface InboxRowTelemetry {
   readonly model: string
   readonly cwd: string
   readonly updatedAt: string
+  readonly updatedAtMs?: number | undefined
+  readonly createdAt?: string | undefined
+  readonly createdAtMs?: number | undefined
   readonly turns: number
   readonly latestSeq: number
   readonly pendingApprovals: ReadonlyArray<InboxApprovalSummary>
   readonly gitBranch?: string | undefined
+  readonly repoName?: string | undefined
+  readonly isWorktree?: boolean | undefined
+  readonly harness?: string | undefined
+  readonly sourceKind?: "paired_host" | "cloud_mirror" | "cloud_sandbox" | undefined
   readonly diffAdditions?: number | undefined
   readonly diffDeletions?: number | undefined
   readonly runStartedAtMs?: number | undefined
+  readonly lastVisitedAtMs?: number | undefined
+  readonly settledAtMs?: number | undefined
   readonly triageState?: InboxTriageState | undefined
   readonly snoozedUntilMs?: number | undefined
 }
@@ -92,19 +110,157 @@ export interface InboxShelf<TRow extends InboxRowTelemetry = InboxRowTelemetry> 
 
 export const SHIFT_GUARD_COOLDOWN_MS = 1_500
 export const DEFAULT_SNOOZE_DURATION_MS = 60 * 60 * 1_000
+export const DEFAULT_AUTO_SETTLE_IDLE_MS = 15 * 60 * 1_000
 export const DEFAULT_SEARCH_DEADLINE_MS = 3_500
+export const SETTLED_INITIAL_PAGE_SIZE = 10
+export const SETTLED_PAGE_INCREMENT = 25
 export const INBOX_SEARCH_INPUT_ID = "pm-inbox-search-input" as const
+
+const AUTO_WORKTREE_BRANCH_RE = /^(?:coder|psi)\/[0-9a-f-]{8,}$/i
 
 export function rowStableKey(row: Pick<InboxRowTelemetry, "hostId" | "sessionId">): string {
   return `${row.hostId}:${row.sessionId}`
 }
 
-export function isNeedsInputRow(row: Pick<InboxRowTelemetry, "status" | "pendingApprovals">): boolean {
-  return row.status === "waiting_approval" || row.pendingApprovals.length > 0
+export function isNeedsInputRow(
+  row: Pick<InboxRowTelemetry, "status" | "pendingApprovals">
+): boolean {
+  return (
+    row.status === "waiting_approval" ||
+    row.pendingApprovals.length > 0 ||
+    row.status === "error"
+  )
 }
 
-export function effectiveTriageState(row: Pick<InboxRowTelemetry, "triageState">): InboxTriageState {
-  return row.triageState ?? "active"
+export function resolveNeedsInputTag(
+  row: Pick<InboxRowTelemetry, "status" | "pendingApprovals">
+): InboxNeedsInputTag | null {
+  for (const appr of row.pendingApprovals) {
+    if (
+      appr.kind === "question" ||
+      (typeof appr.toolName === "string" && /question/i.test(appr.toolName))
+    ) {
+      return "Question"
+    }
+  }
+  for (const appr of row.pendingApprovals) {
+    if (
+      appr.kind === "plan" ||
+      appr.toolName === "ExitPlanMode" ||
+      appr.toolName === "exit_plan_mode"
+    ) {
+      return "Plan"
+    }
+  }
+  if (row.status === "waiting_approval" || row.pendingApprovals.length > 0) {
+    return "Approval"
+  }
+  if (row.status === "error") {
+    return "Error"
+  }
+  return null
+}
+
+export function resolveRowUpdatedAtMs(
+  row: Pick<InboxRowTelemetry, "updatedAt" | "updatedAtMs">
+): number {
+  if (
+    typeof row.updatedAtMs === "number" &&
+    Number.isFinite(row.updatedAtMs) &&
+    row.updatedAtMs > 0
+  ) {
+    return row.updatedAtMs
+  }
+  if (typeof row.updatedAt === "string" && row.updatedAt.trim().length > 0) {
+    const parsed = Date.parse(row.updatedAt)
+    if (Number.isFinite(parsed) && parsed > 0) return parsed
+  }
+  return 0
+}
+
+/**
+ * Pure Active vs. Snoozed vs. Settled vs. Archived classifier (T3 Sidebar V2 model):
+ * - Explicit `triageState` overrides (`archived`, `snoozed`, `settled`, `active`) win.
+ * - Without an explicit override:
+ *   1. `running` and `needs_input` (`waiting_approval`, pending approvals, `error`) -> `"active"`
+ *   2. `stopped` or offline `cloud_mirror` snapshots -> `"settled"`
+ *   3. `idle` reviewed (`lastVisitedAtMs >= updatedAtMs`) -> `"settled"`
+ *   4. `idle` completed recently (`<= autoSettleIdleMs`, default 15m) & unreviewed -> `"active"`
+ *   5. Brand-new `idle` thread (`turns === 0` with no stale timestamp) -> `"active"`
+ *   6. All other completed/historical `idle` threads -> `"settled"`
+ */
+export function effectiveTriageState(
+  row: Pick<
+    InboxRowTelemetry,
+    | "triageState"
+    | "status"
+    | "pendingApprovals"
+    | "updatedAt"
+    | "updatedAtMs"
+    | "turns"
+    | "lastVisitedAtMs"
+    | "sourceKind"
+  >,
+  nowMs = Date.now(),
+  autoSettleIdleMs = DEFAULT_AUTO_SETTLE_IDLE_MS
+): InboxTriageState {
+  if (row.triageState !== undefined) {
+    return row.triageState
+  }
+  if (isNeedsInputRow(row) || row.status === "running") {
+    return "active"
+  }
+  if (row.status === "stopped" || row.sourceKind === "cloud_mirror") {
+    return "settled"
+  }
+  const updatedAtMs = resolveRowUpdatedAtMs(row)
+  if (
+    row.lastVisitedAtMs !== undefined &&
+    Number.isFinite(row.lastVisitedAtMs) &&
+    (updatedAtMs === 0 || row.lastVisitedAtMs >= updatedAtMs)
+  ) {
+    return "settled"
+  }
+  if (updatedAtMs > 0) {
+    const ageMs = Math.max(0, nowMs - updatedAtMs)
+    return ageMs <= autoSettleIdleMs ? "active" : "settled"
+  }
+  if (row.turns === 0) {
+    return "active"
+  }
+  return "settled"
+}
+
+export function isShelfCollapsed<TRow extends InboxRowTelemetry>(
+  shelf: Pick<InboxShelf<TRow>, "id" | "collapsible" | "defaultCollapsed">,
+  overrides?: Readonly<Record<string, boolean>> | undefined
+): boolean {
+  if (!shelf.collapsible) return false
+  const explicit = overrides?.[shelf.id]
+  return explicit !== undefined ? explicit : shelf.defaultCollapsed
+}
+
+export function filterInboxRowsByQuery<TRow extends InboxRowTelemetry>(
+  rows: ReadonlyArray<TRow>,
+  query: string
+): ReadonlyArray<TRow> {
+  const trimmed = query.trim().toLowerCase()
+  if (trimmed.length === 0) return rows
+  const terms = trimmed.split(/\s+/).filter((t) => t.length > 0)
+  return rows.filter((row) => {
+    const haystack = [
+      row.title,
+      row.hostName,
+      row.cwd,
+      row.repoName ?? "",
+      row.gitBranch ?? "",
+      row.harness ?? "",
+      row.model
+    ]
+      .join(" ")
+      .toLowerCase()
+    return terms.every((t) => haystack.includes(t))
+  })
 }
 
 // ---------------------------------------------------------------------------
@@ -124,8 +280,8 @@ export interface ShiftGuardSnapshot {
  * `1,500ms` post-release cooldown so streaming SSE updates never jump rows
  * under the user's finger.
  *
- * High-signal exception: rows entering `Needs input` (`waiting_approval` or
- * non-empty `pendingApprovals`) surface immediately ahead of locked rows.
+ * High-signal exception: rows entering `Needs input` (`waiting_approval`,
+ * non-empty `pendingApprovals`, or `error`) surface immediately ahead of locked rows.
  */
 export class ShiftGuard {
   private readonly cooldownMs: number
@@ -301,7 +457,7 @@ export interface SnoozeWakeResult<TRow extends InboxRowTelemetry> {
 /**
  * Automatically wakes `snoozed` rows back to `active` when:
  * 1. `snoozedUntilMs` has elapsed (`nowMs >= snoozedUntilMs`), or
- * 2. an incoming approval / `Needs input` event arrives on that session.
+ * 2. an incoming approval / `Needs input` / error event arrives on that session.
  */
 export function applySnoozeAutoWake<TRow extends InboxRowTelemetry>(
   rows: ReadonlyArray<TRow>,
@@ -311,7 +467,7 @@ export function applySnoozeAutoWake<TRow extends InboxRowTelemetry>(
   let changed = false
 
   const nextRows = rows.map((row) => {
-    if (effectiveTriageState(row) !== "snoozed") return row
+    if (effectiveTriageState(row, nowMs) !== "snoozed") return row
     const timerExpired = row.snoozedUntilMs !== undefined && nowMs >= row.snoozedUntilMs
     const needsInputArrived = isNeedsInputRow(row)
     if (!timerExpired && !needsInputArrived) return row
@@ -332,12 +488,23 @@ export function applySnoozeAutoWake<TRow extends InboxRowTelemetry>(
 }
 
 // ---------------------------------------------------------------------------
-// #15062 — Shelf Partitioning
+// #15062 — Shelf Partitioning (T3 Sidebar V2 3-Form Hierarchy)
 // ---------------------------------------------------------------------------
 
 export interface PartitionInboxShelvesOptions {
   readonly showArchived?: boolean | undefined
   readonly nowMs?: number | undefined
+  readonly autoSettleIdleMs?: number | undefined
+  readonly shiftGuard?: ShiftGuard | undefined
+}
+
+function needsInputPriority(row: InboxRowTelemetry): number {
+  const tag = resolveNeedsInputTag(row)
+  if (tag === "Approval") return 0
+  if (tag === "Question") return 1
+  if (tag === "Plan") return 2
+  if (tag === "Error") return 3
+  return 4
 }
 
 export function partitionInboxShelves<TRow extends InboxRowTelemetry>(
@@ -346,6 +513,7 @@ export function partitionInboxShelves<TRow extends InboxRowTelemetry>(
   options: PartitionInboxShelvesOptions = {}
 ): ReadonlyArray<InboxShelf<TRow>> {
   const nowMs = options.nowMs ?? Date.now()
+  const autoSettleIdleMs = options.autoSettleIdleMs ?? DEFAULT_AUTO_SETTLE_IDLE_MS
   const { rows: awakeRows } = applySnoozeAutoWake(rows, nowMs)
 
   const needsInput: Array<TRow> = []
@@ -355,7 +523,7 @@ export function partitionInboxShelves<TRow extends InboxRowTelemetry>(
   const archived: Array<TRow> = []
 
   for (const row of awakeRows) {
-    const state = effectiveTriageState(row)
+    const state = effectiveTriageState(row, nowMs, autoSettleIdleMs)
     if (state === "archived") {
       archived.push(row)
       continue
@@ -372,6 +540,31 @@ export function partitionInboxShelves<TRow extends InboxRowTelemetry>(
       active.push(row)
     }
   }
+
+  needsInput.sort(
+    (a, b) =>
+      needsInputPriority(a) - needsInputPriority(b) ||
+      resolveRowUpdatedAtMs(b) - resolveRowUpdatedAtMs(a) ||
+      rowStableKey(a).localeCompare(rowStableKey(b))
+  )
+
+  const orderedActive = options.shiftGuard
+    ? options.shiftGuard.orderRows(active, nowMs)
+    : active
+
+  snoozed.sort(
+    (a, b) =>
+      (a.snoozedUntilMs ?? Number.MAX_SAFE_INTEGER) -
+        (b.snoozedUntilMs ?? Number.MAX_SAFE_INTEGER) ||
+      rowStableKey(a).localeCompare(rowStableKey(b))
+  )
+
+  settled.sort(
+    (a, b) =>
+      (b.settledAtMs ?? resolveRowUpdatedAtMs(b)) -
+        (a.settledAtMs ?? resolveRowUpdatedAtMs(a)) ||
+      rowStableKey(a).localeCompare(rowStableKey(b))
+  )
 
   const shelves: Array<InboxShelf<TRow>> = []
 
@@ -394,7 +587,9 @@ export function partitionInboxShelves<TRow extends InboxRowTelemetry>(
       id: "needs_input",
       title: "Needs input",
       ringState: "semantic",
-      ringTone: "warn",
+      ringTone: needsInput.some((r) => r.status === "error" && r.pendingApprovals.length === 0)
+        ? "alert"
+        : "warn",
       rows: needsInput,
       localHarnesses: [],
       count: needsInput.length,
@@ -406,10 +601,11 @@ export function partitionInboxShelves<TRow extends InboxRowTelemetry>(
   shelves.push({
     id: "active",
     title: "Active",
-    ringState: "working",
-    rows: active,
+    ringState: orderedActive.some((r) => r.status === "running") ? "working" : "semantic",
+    ringTone: orderedActive.some((r) => r.status === "running") ? undefined : "info",
+    rows: orderedActive,
     localHarnesses: [],
-    count: active.length,
+    count: orderedActive.length,
     collapsible: false,
     defaultCollapsed: false
   })
@@ -432,13 +628,12 @@ export function partitionInboxShelves<TRow extends InboxRowTelemetry>(
     shelves.push({
       id: "settled",
       title: "Settled",
-      ringState: "semantic",
-      ringTone: "ok",
+      ringState: "idle",
       rows: settled,
       localHarnesses: [],
       count: settled.length,
       collapsible: true,
-      defaultCollapsed: true
+      defaultCollapsed: false
     })
   }
 
@@ -452,7 +647,7 @@ export function partitionInboxShelves<TRow extends InboxRowTelemetry>(
       localHarnesses: visibleHarnesses,
       count: visibleHarnesses.length,
       collapsible: true,
-      defaultCollapsed: false
+      defaultCollapsed: true
     })
   }
 
@@ -488,15 +683,15 @@ export function getSwipeTriageActions(
   if (triageState === "settled") {
     return [
       {
-        kind: "archive",
-        label: "Archive",
-        swipeDirection: "left",
-        maxScrollableAmount: 96
-      },
-      {
         kind: "restore",
         label: "Active",
         swipeDirection: "right",
+        maxScrollableAmount: 96
+      },
+      {
+        kind: "archive",
+        label: "Archive",
+        swipeDirection: "left",
         maxScrollableAmount: 96
       }
     ]
@@ -504,15 +699,15 @@ export function getSwipeTriageActions(
   if (triageState === "snoozed") {
     return [
       {
-        kind: "archive",
-        label: "Archive",
-        swipeDirection: "left",
-        maxScrollableAmount: 96
-      },
-      {
         kind: "restore",
         label: "Wake",
         swipeDirection: "right",
+        maxScrollableAmount: 96
+      },
+      {
+        kind: "archive",
+        label: "Archive",
+        swipeDirection: "left",
         maxScrollableAmount: 96
       }
     ]
@@ -546,6 +741,7 @@ export interface UndoTriageState {
   readonly title: string
   readonly action: SwipeTriageActionKind
   readonly previousTriageState: InboxTriageState
+  readonly previousHadOverride?: boolean | undefined
   readonly previousSnoozedUntilMs?: number | undefined
   readonly expiresAtMs: number
 }
@@ -570,14 +766,17 @@ export function applyTriageAction<TRow extends InboxRowTelemetry>(
     const key = rowStableKey(row)
     if (key !== targetKey) return row
 
-    const prevState = effectiveTriageState(row)
+    const prevState = effectiveTriageState(row, nowMs)
+    const prevHadOverride = row.triageState !== undefined
     const prevSnoozed = row.snoozedUntilMs
 
     let nextState: InboxTriageState = "active"
     let nextSnoozed: number | undefined
+    let nextSettledAtMs: number | undefined = row.settledAtMs
 
     if (action === "settle") {
       nextState = "settled"
+      nextSettledAtMs = nowMs
     } else if (action === "snooze") {
       nextState = "snoozed"
       nextSnoozed = nowMs + Math.max(1_000, snoozeDurationMs)
@@ -585,6 +784,7 @@ export function applyTriageAction<TRow extends InboxRowTelemetry>(
       nextState = "archived"
     } else {
       nextState = "active"
+      nextSettledAtMs = undefined
     }
 
     undoState = {
@@ -594,6 +794,7 @@ export function applyTriageAction<TRow extends InboxRowTelemetry>(
       title: row.title,
       action,
       previousTriageState: prevState,
+      previousHadOverride: prevHadOverride,
       previousSnoozedUntilMs: prevSnoozed,
       expiresAtMs: nowMs + UNDO_BANNER_TTL_MS
     }
@@ -601,7 +802,8 @@ export function applyTriageAction<TRow extends InboxRowTelemetry>(
     return {
       ...row,
       triageState: nextState,
-      snoozedUntilMs: nextSnoozed
+      snoozedUntilMs: nextSnoozed,
+      settledAtMs: nextSettledAtMs
     }
   })
 
@@ -620,7 +822,8 @@ export function undoLastTriage<TRow extends InboxRowTelemetry>(
     if (rowStableKey(row) !== undoState.rowKey) return row
     return {
       ...row,
-      triageState: undoState.previousTriageState,
+      triageState:
+        undoState.previousHadOverride === false ? undefined : undoState.previousTriageState,
       snoozedUntilMs: undoState.previousSnoozedUntilMs
     }
   })
@@ -922,7 +1125,77 @@ export function formatElapsedCompact(startedAtMs: number | undefined, nowMs = Da
   const mins = Math.floor(elapsedSec / 60)
   if (mins < 60) return `${mins}m`
   const hours = Math.floor(mins / 60)
-  return `${hours}h`
+  if (hours < 24) return `${hours}h`
+  const days = Math.floor(hours / 24)
+  return `${days}d`
+}
+
+export function formatRelativeAgeCompact(
+  row: Pick<InboxRowTelemetry, "updatedAt" | "updatedAtMs">,
+  nowMs = Date.now()
+): string {
+  const ts = resolveRowUpdatedAtMs(row)
+  if (ts > 0) {
+    const diffSec = Math.max(0, Math.floor((nowMs - ts) / 1_000))
+    if (diffSec < 60) return `${diffSec}s`
+    const mins = Math.floor(diffSec / 60)
+    if (mins < 60) return `${mins}m`
+    const hours = Math.floor(mins / 60)
+    if (hours < 24) return `${hours}h`
+    const days = Math.floor(hours / 24)
+    return `${days}d`
+  }
+  const raw = row.updatedAt.trim()
+  if (!raw) return ""
+  if (/^just now$/i.test(raw)) return "now"
+  if (/^\d+[smhd]$/.test(raw)) return raw
+  return ""
+}
+
+export function formatWakeTimeCompact(
+  snoozedUntilMs: number | undefined,
+  nowMs = Date.now()
+): string {
+  if (snoozedUntilMs === undefined || !Number.isFinite(snoozedUntilMs)) return ""
+  const remSec = Math.max(0, Math.ceil((snoozedUntilMs - nowMs) / 1_000))
+  if (remSec < 60) return "soon"
+  const mins = Math.ceil(remSec / 60)
+  if (mins < 60) return `${mins}m`
+  const hours = Math.round(mins / 60)
+  if (hours < 24) return `${hours}h`
+  const days = Math.round(hours / 24)
+  return `${days}d`
+}
+
+export function extractRepoLabel(cwd: string, repoName?: string | undefined): string {
+  const explicit = repoName?.trim()
+  if (explicit) return explicit
+  const clean = cwd.trim().replace(/[\\/]+$/, "")
+  if (!clean || clean === "cloud-sandbox") return ""
+  const parts = clean.split(/[\\/]/).filter((p) => p.length > 0)
+  return parts[parts.length - 1] ?? ""
+}
+
+export function formatVisibleBranch(gitBranch: string | undefined): string {
+  const clean = gitBranch?.trim() ?? ""
+  if (!clean) return ""
+  if (AUTO_WORKTREE_BRANCH_RE.test(clean)) return ""
+  return clean
+}
+
+export function formatRowHostBadge(
+  row: Pick<InboxRowTelemetry, "hostName" | "sourceKind" | "harness">
+): string {
+  if (row.sourceKind === "cloud_mirror") {
+    return `${row.hostName} · Sleeping`
+  }
+  if (row.sourceKind === "cloud_sandbox") {
+    return "Cloud"
+  }
+  if (row.harness && row.harness.trim().length > 0 && row.harness !== "psionic-code") {
+    return row.harness.trim()
+  }
+  return row.hostName
 }
 
 function undoActionLabel(action: SwipeTriageActionKind): string {
@@ -933,7 +1206,7 @@ function undoActionLabel(action: SwipeTriageActionKind): string {
 }
 
 // ---------------------------------------------------------------------------
-// Pure-Token UI Rendering Helpers (Darklit v2)
+// Pure-Token UI Rendering Helpers (Psionic Pure-OLED / Darklit v2)
 // ---------------------------------------------------------------------------
 
 /**
@@ -949,8 +1222,10 @@ export function renderInboxRowMeta<Msg>(
   const dels = row.diffDeletions ?? 0
   const hasDiff = adds > 0 || dels > 0
   const elapsed =
-    row.status === "running" ? formatElapsedCompact(row.runStartedAtMs, nowMs) : ""
-  const branch = row.gitBranch?.trim() ?? ""
+    row.status === "running"
+      ? formatElapsedCompact(row.runStartedAtMs ?? resolveRowUpdatedAtMs(row), nowMs)
+      : ""
+  const branch = formatVisibleBranch(row.gitBranch)
 
   if (!branch && !hasDiff && !elapsed) return null
 
@@ -958,12 +1233,8 @@ export function renderInboxRowMeta<Msg>(
     .class("pm-inbox-row-meta")
     .attrs({ "data-testid": `inbox-row-meta-${row.sessionId}` })
     .children(
-      branch
-        ? h.span.class("pm-inbox-branch").children(branch)
-        : null,
-      elapsed
-        ? h.span.class("pm-inbox-elapsed").children(elapsed)
-        : null,
+      branch ? h.span.class("pm-inbox-branch").children(branch) : null,
+      elapsed ? h.span.class("pm-inbox-elapsed").children(elapsed) : null,
       hasDiff
         ? h.span
             .class("pm-mono-diff")
@@ -974,6 +1245,232 @@ export function renderInboxRowMeta<Msg>(
               dels > 0 ? h.span.class("pm-diff-del").children(`-${dels}`) : null
             )
         : null
+    )
+}
+
+export interface ActiveInboxCardOptions<Msg> {
+  readonly row: InboxRowTelemetry
+  readonly onSelect: Msg
+  readonly mainTestId: string
+  readonly selected?: boolean | undefined
+  readonly nowMs?: number | undefined
+}
+
+/**
+ * Form 1 (T3 Sidebar V2): Rich, scannable 2-line card for `Needs input` and `Active` rows.
+ * - Line 1: status indicator (cyan spinner when running, amber ring when waiting, alert ring
+ *   on error, green ring when ready to review) + Title + right-aligned action tag & timer/age.
+ * - Line 2: repo / worktree or branch + subtle host/harness label + Psionic Mono `+adds -dels`.
+ */
+export function renderActiveInboxCard<Msg>(
+  h: Html.H<Msg>,
+  options: ActiveInboxCardOptions<Msg>
+) {
+  const { row } = options
+  const nowMs = options.nowMs ?? Date.now()
+  const needsInputTag = resolveNeedsInputTag(row)
+  const isError = needsInputTag === "Error"
+  const isRunning = row.status === "running" && needsInputTag === null
+  const repo = extractRepoLabel(row.cwd, row.repoName)
+  const branch = formatVisibleBranch(row.gitBranch)
+  const hostBadge = formatRowHostBadge(row)
+  const adds = row.diffAdditions ?? 0
+  const dels = row.diffDeletions ?? 0
+  const hasDiff = adds > 0 || dels > 0
+
+  const timeLabel = isRunning
+    ? formatElapsedCompact(row.runStartedAtMs ?? resolveRowUpdatedAtMs(row), nowMs)
+    : formatRelativeAgeCompact(row, nowMs)
+
+  const statusIndicator = isRunning
+    ? ArcadeActivityIndicator(h, {
+        type: "small",
+        size: 16,
+        strokeWidth: 2,
+        label: "Working",
+        testId: `inbox-row-spinner-${row.sessionId}`
+      })
+    : RingGlyph(h, {
+        state: "semantic",
+        tone: isError ? "alert" : needsInputTag !== null ? "warn" : "ok",
+        size: 12,
+        decorative: true
+      })
+
+  const cardClasses = [
+    "pm-inbox-card",
+    needsInputTag !== null ? "pm-inbox-card-attention" : "",
+    isError ? "pm-inbox-card-error" : "",
+    isRunning ? "pm-inbox-card-running" : ""
+  ]
+    .filter((c) => c.length > 0)
+    .join(" ")
+
+  return h.div
+    .class("pm-inbox-card-shell")
+    .attrs({
+      "data-card-state": needsInputTag !== null ? "attention" : isRunning ? "running" : "ready",
+      "data-selected": options.selected ? "true" : undefined
+    })
+    .children(
+      isRunning || needsInputTag !== null
+        ? SciFiFrame(h, { variant: "corners", strokeWidth: 1, cornerLength: 7 })
+        : null,
+      h.button
+        .class(cardClasses)
+        .attrs({
+          type: "button",
+          "data-testid": options.mainTestId
+        })
+        .on("click", options.onSelect)
+        .children(
+          h.div.class("pm-inbox-card-line1").children(
+            h.span.class("pm-inbox-status-slot").children(statusIndicator),
+            h.span.class("pm-inbox-card-title").children(row.title),
+            h.span.class("pm-inbox-card-right").children(
+              needsInputTag !== null
+                ? h.span
+                    .class("pm-inbox-action-tag")
+                    .attrs({
+                      "data-tone": isError ? "alert" : "warn",
+                      "data-testid": `inbox-row-tag-${row.sessionId}`
+                    })
+                    .children(needsInputTag)
+                : null,
+              timeLabel
+                ? h.span
+                    .class("pm-inbox-card-time")
+                    .attrs({ "data-running": isRunning ? "true" : undefined })
+                    .children(timeLabel)
+                : null
+            )
+          ),
+          h.div.class("pm-inbox-card-line2").children(
+            h.span.class("pm-inbox-card-meta-left").children(
+              repo ? h.span.class("pm-inbox-repo").children(repo) : null,
+              branch
+                ? h.span
+                    .class("pm-inbox-branch")
+                    .attrs({ "data-worktree": row.isWorktree ? "true" : undefined })
+                    .children(branch)
+                : null,
+              hostBadge ? h.span.class("pm-inbox-host-badge").children(hostBadge) : null
+            ),
+            hasDiff
+              ? h.span
+                  .class("pm-mono-diff pm-inbox-card-diff")
+                  .attrs({ "data-testid": `inbox-row-diff-${row.sessionId}` })
+                  .children(
+                    adds > 0 ? h.span.class("pm-diff-add").children(`+${adds}`) : null,
+                    adds > 0 && dels > 0 ? " " : null,
+                    dels > 0 ? h.span.class("pm-diff-del").children(`-${dels}`) : null
+                  )
+              : null
+          )
+        )
+    )
+}
+
+export interface CompactSnoozedRowOptions<Msg> {
+  readonly row: InboxRowTelemetry
+  readonly onSelect: Msg
+  readonly onWake: Msg
+  readonly mainTestId: string
+  readonly nowMs?: number | undefined
+}
+
+/**
+ * Form 2 (T3 Sidebar V2): Compact single-line Snoozed row with wake time, host,
+ * and 1-tap `Wake` action (in addition to swipe-to-wake).
+ */
+export function renderCompactSnoozedRow<Msg>(
+  h: Html.H<Msg>,
+  options: CompactSnoozedRowOptions<Msg>
+) {
+  const { row } = options
+  const nowMs = options.nowMs ?? Date.now()
+  const wakeLabel = formatWakeTimeCompact(row.snoozedUntilMs, nowMs)
+  const hostBadge = formatRowHostBadge(row)
+
+  return h.div
+    .class("pm-inbox-compact-row pm-inbox-compact-snoozed")
+    .attrs({ "data-testid": `inbox-snoozed-row-${row.sessionId}` })
+    .children(
+      h.button
+        .class("pm-inbox-compact-main")
+        .attrs({
+          type: "button",
+          "data-testid": options.mainTestId
+        })
+        .on("click", options.onSelect)
+        .children(
+          RingGlyph(h, { state: "semantic", tone: "info", size: 10, decorative: true }),
+          h.span.class("pm-inbox-compact-title").children(row.title),
+          h.span.class("pm-inbox-compact-meta").children(
+            wakeLabel ? h.span.class("pm-inbox-wake-time").children(wakeLabel) : null,
+            hostBadge ? h.span.class("pm-inbox-compact-secondary").children(hostBadge) : null
+          )
+        ),
+      ArcadeButton(h, {
+        preset: "hud",
+        size: "xs",
+        onClick: options.onWake,
+        testId: `wake-snoozed-${row.sessionId}`,
+        attrs: { "data-variant": "ghost" },
+        text: "Wake"
+      })
+    )
+}
+
+export interface CompactSettledRowOptions<Msg> {
+  readonly row: InboxRowTelemetry
+  readonly onSelect: Msg
+  readonly mainTestId: string
+  readonly selected?: boolean | undefined
+  readonly nowMs?: number | undefined
+}
+
+/**
+ * Form 3 (T3 Sidebar V2): Compact, lower-contrast 1-line Settled / Archived row
+ * (`title + muted repo/status + relative age`) so active cards stand out unmistakably.
+ */
+export function renderCompactSettledRow<Msg>(
+  h: Html.H<Msg>,
+  options: CompactSettledRowOptions<Msg>
+) {
+  const { row } = options
+  const nowMs = options.nowMs ?? Date.now()
+  const repo = extractRepoLabel(row.cwd, row.repoName)
+  const secondary =
+    row.sourceKind === "cloud_mirror"
+      ? `${row.hostName} · Sleeping`
+      : row.sourceKind === "cloud_sandbox"
+        ? "Cloud"
+        : repo || row.hostName
+  const ageLabel = formatRelativeAgeCompact(row, nowMs)
+
+  return h.div
+    .class("pm-inbox-compact-row pm-inbox-compact-settled")
+    .attrs({
+      "data-selected": options.selected ? "true" : undefined,
+      "data-testid": `inbox-settled-row-${row.sessionId}`
+    })
+    .children(
+      h.button
+        .class("pm-inbox-compact-main")
+        .attrs({
+          type: "button",
+          "data-testid": options.mainTestId
+        })
+        .on("click", options.onSelect)
+        .children(
+          RingGlyph(h, { state: "idle", settled: true, size: 10, decorative: true }),
+          h.span.class("pm-inbox-compact-title").children(row.title),
+          h.span.class("pm-inbox-compact-meta").children(
+            secondary ? h.span.class("pm-inbox-compact-secondary").children(secondary) : null,
+            ageLabel ? h.span.class("pm-inbox-compact-age").children(ageLabel) : null
+          )
+        )
     )
 }
 
@@ -992,6 +1489,8 @@ export function renderInboxShelfHeader<Msg, TRow extends InboxRowTelemetry>(
       state: shelf.ringState,
       tone: shelf.ringTone,
       size: 10,
+      settled: shelf.id === "settled",
+      className: shelf.id === "active" ? "pm-ring-cyan" : undefined,
       decorative: true
     }),
     InlinePair(h, {
@@ -1002,10 +1501,12 @@ export function renderInboxShelfHeader<Msg, TRow extends InboxRowTelemetry>(
 
   if (shelf.collapsible && options.onToggle !== undefined) {
     return h.button
-      .class("pm-inbox-shelf-header")
+      .class("pm-inbox-shelf-header pm-inbox-shelf-toggle")
       .attrs({
         type: "button",
         "aria-expanded": options.collapsed ? "false" : "true",
+        "data-shelf-id": shelf.id,
+        "data-collapsed": options.collapsed ? "true" : "false",
         "data-testid": `inbox-shelf-header-${shelf.id}`
       })
       .on("click", options.onToggle)
@@ -1020,8 +1521,32 @@ export function renderInboxShelfHeader<Msg, TRow extends InboxRowTelemetry>(
 
   return h.div
     .class("pm-inbox-shelf-header")
-    .attrs({ "data-testid": `inbox-shelf-header-${shelf.id}` })
+    .attrs({
+      "data-shelf-id": shelf.id,
+      "data-testid": `inbox-shelf-header-${shelf.id}`
+    })
     .children(headerContent)
+}
+
+export function renderSettledShowMoreButton<Msg>(
+  h: Html.H<Msg>,
+  remainingCount: number,
+  onShowMore: Msg
+) {
+  if (remainingCount <= 0) return null
+  return h.button
+    .class("pm-inbox-show-more")
+    .attrs({
+      type: "button",
+      "data-testid": "inbox-settled-show-more-btn"
+    })
+    .on("click", onShowMore)
+    .children(
+      InlinePair(h, {
+        primary: "Show more",
+        muted: String(remainingCount)
+      })
+    )
 }
 
 export function renderUndoTriageBanner<Msg>(
@@ -1064,19 +1589,23 @@ export function renderUndoTriageBanner<Msg>(
     )
 }
 
-export interface InboxSearchBarOptions<Msg> {
+export interface InboxSearchBarOptions<Msg, R = never> {
   readonly query: string
   readonly searching?: boolean | undefined
   readonly showArchived?: boolean | undefined
+  readonly showArchivedButton?: boolean | undefined
+  readonly trailingAction?: UiSlot<Msg, R> | undefined
   readonly onInput: (value: string) => Msg
   readonly onClear: Msg
   readonly onToggleArchived: Msg
 }
 
-export function renderInboxSearchBar<Msg>(
+export function renderInboxSearchBar<Msg, R = never>(
   h: Html.H<Msg>,
-  options: InboxSearchBarOptions<Msg>
+  options: InboxSearchBarOptions<Msg, R>
 ) {
+  const showArchivedBtn =
+    options.showArchivedButton ?? (options.trailingAction === undefined || options.showArchived === true)
   return h.div
     .class("pm-inbox-search-bar")
     .attrs({ "data-testid": "inbox-search-bar" })
@@ -1102,18 +1631,21 @@ export function renderInboxSearchBar<Msg>(
             text: "Clear"
           })
         : null,
-      ArcadeButton(h, {
-        preset: "hud",
-        size: "sm",
-        loading: options.searching,
-        onClick: options.onToggleArchived,
-        testId: "inbox-archived-toggle-btn",
-        attrs: {
-          "data-variant": options.showArchived ? "solid" : "ghost",
-          "aria-pressed": options.showArchived ? "true" : "false"
-        },
-        text: "Archived"
-      })
+      showArchivedBtn
+        ? ArcadeButton(h, {
+            preset: "hud",
+            size: "sm",
+            loading: options.searching,
+            onClick: options.onToggleArchived,
+            testId: "inbox-archived-toggle-btn",
+            attrs: {
+              "data-variant": options.showArchived ? "solid" : "ghost",
+              "aria-pressed": options.showArchived ? "true" : "false"
+            },
+            text: options.showArchived ? "Inbox" : "Archived"
+          })
+        : null,
+      options.trailingAction ?? null
     )
 }
 
@@ -1127,9 +1659,7 @@ export function renderSearchSnippet<Msg>(
     .attrs({ "data-testid": testId })
     .children(
       snippet.before,
-      snippet.match
-        ? h.mark.class("pm-search-match").children(snippet.match)
-        : null,
+      snippet.match ? h.mark.class("pm-search-match").children(snippet.match) : null,
       snippet.after
     )
 }
@@ -1185,6 +1715,7 @@ export interface SwipeableInboxRowOptions<Msg> {
   readonly action: SwipeTriageActionDescriptor
   readonly onSwipeComplete: Msg
   readonly disabled?: boolean | undefined
+  readonly className?: string | undefined
   readonly children: Parameters<typeof ArcadeSwipeableItem<Msg>>[1]["children"]
 }
 
@@ -1192,8 +1723,10 @@ export function renderSwipeableInboxRow<Msg>(
   h: Html.H<Msg>,
   options: SwipeableInboxRowOptions<Msg>
 ) {
+  const cls = options.className ? `pm-inbox-swipe ${options.className}` : "pm-inbox-swipe"
   return ArcadeSwipeableItem(h, {
     key: options.key,
+    className: cls,
     swipeDirection: options.action.swipeDirection,
     maxScrollableAmount: options.action.maxScrollableAmount,
     actionLabel: options.action.label,

@@ -126,16 +126,29 @@ import {
   renderMobileComposerBar
 } from "./composerBar.ts"
 import {
+  DEFAULT_SNOOZE_DURATION_MS,
+  filterInboxRowsByQuery,
   getSwipeTriageActions,
+  type InboxApprovalSummary,
+  type InboxRowTelemetry,
   type InboxSearchHit,
   type InboxTriageState,
+  isShelfCollapsed,
   isUndoBannerVisible,
   partitionInboxShelves,
+  renderActiveInboxCard,
   renderArchivedBulkBar,
+  renderCompactSettledRow,
+  renderCompactSnoozedRow,
   renderInboxSearchBar,
   renderInboxShelfHeader,
+  renderSettledShowMoreButton,
   renderSwipeableInboxRow,
   renderUndoTriageBanner,
+  rowStableKey,
+  SETTLED_INITIAL_PAGE_SIZE,
+  SETTLED_PAGE_INCREMENT,
+  ShiftGuard,
   toggleArchivedSelection,
   type UndoTriageState
 } from "./inboxShelves.ts"
@@ -231,9 +244,18 @@ export interface LiveSessionRowView {
   readonly model: string
   readonly cwd: string
   readonly updatedAt: string
+  readonly createdAt?: string | undefined
   readonly turns: number
   readonly latestSeq: number
   readonly pendingApprovals: ReadonlyArray<LiveApprovalView>
+  readonly gitBranch?: string | undefined
+  readonly isWorktree?: boolean | undefined
+  readonly harness?: string | undefined
+  readonly diffAdditions?: number | undefined
+  readonly diffDeletions?: number | undefined
+  readonly runStartedAtMs?: number | undefined
+  readonly triageState?: InboxTriageState | undefined
+  readonly snoozedUntilMs?: number | undefined
 }
 
 export interface CatalogSessionRowView {
@@ -381,7 +403,12 @@ export const MobileModel = Schema.Struct({
   selectedArchivedIds: Schema.optional(Schema.Array(Schema.String)),
   undoTriage: Schema.optional(Schema.Unknown),
   triageOverrides: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  snoozeUntilOverrides: Schema.optional(Schema.Record(Schema.String, Schema.Number)),
+  settledAtOverrides: Schema.optional(Schema.Record(Schema.String, Schema.Number)),
+  visitedSessionAtMs: Schema.optional(Schema.Record(Schema.String, Schema.Number)),
   collapsedShelves: Schema.optional(Schema.Array(Schema.String)),
+  shelfCollapseOverrides: Schema.optional(Schema.Record(Schema.String, Schema.Boolean)),
+  settledVisibleCount: Schema.optional(Schema.Number),
   // GH-15063 New thread draft controls
   newThreadBaseBranch: Schema.optional(Schema.String),
   newThreadDraftPrompt: Schema.optional(Schema.String),
@@ -709,8 +736,13 @@ export const MobileMsg = UiSchema.TaggedEnum({
   InboxSearchChanged: { query: Schema.String },
   ClearInboxSearch: {},
   ToggleInboxShelf: { shelfId: Schema.String },
+  ShowMoreSettled: {},
   ToggleInboxShowArchived: {},
-  TriageInboxRow: { rowKey: Schema.String, action: Schema.Literals(["settle", "snooze", "archive", "restore"]) },
+  TriageInboxRow: {
+    rowKey: Schema.String,
+    action: Schema.Literals(["settle", "snooze", "archive", "restore"]),
+    title: Schema.optional(Schema.String)
+  },
   UndoTriageRequested: {},
   DismissUndoTriage: {},
   ToggleArchivedSelection: { rowKey: Schema.String },
@@ -809,6 +841,7 @@ let lastObservedPingSeq = 1
 export const getLastObservedPingSeq = (): number => lastObservedPingSeq
 
 const scrollTracker = new ScrollIntentTracker()
+const inboxShiftGuard = new ShiftGuard()
 const voiceController = new MobileVoiceDuplexController()
 const liveActivityController = new LiveActivityThrottleController()
 const clientMcpCoordinator = new MobileClientMcpConsentCoordinator({
@@ -1367,6 +1400,26 @@ async function fetchAllHostsInboxData(): Promise<{
               const rawApprovals = Array.isArray(raw["pendingApprovals"])
                 ? (raw["pendingApprovals"] as ReadonlyArray<Record<string, unknown>>)
                 : []
+              const rawTriage = raw["triageState"]
+              const parsedTriage: InboxTriageState | undefined =
+                rawTriage === "active" ||
+                rawTriage === "snoozed" ||
+                rawTriage === "settled" ||
+                rawTriage === "archived"
+                  ? rawTriage
+                  : undefined
+              const rawBranch =
+                typeof raw["gitBranch"] === "string"
+                  ? raw["gitBranch"]
+                  : typeof raw["branch"] === "string"
+                    ? raw["branch"]
+                    : undefined
+              const rawRunStartedAtMs =
+                typeof raw["runStartedAtMs"] === "number"
+                  ? raw["runStartedAtMs"]
+                  : typeof raw["runStartedAt"] === "string" && Number.isFinite(Date.parse(raw["runStartedAt"]))
+                    ? Date.parse(raw["runStartedAt"])
+                    : undefined
               liveSessions.push({
                 hostId: host.hostId,
                 hostName: host.displayName,
@@ -1376,8 +1429,17 @@ async function fetchAllHostsInboxData(): Promise<{
                 model: String(raw["model"] ?? ""),
                 cwd: String(raw["cwd"] ?? ""),
                 updatedAt: String(raw["updatedAt"] ?? ""),
+                ...(typeof raw["createdAt"] === "string" ? { createdAt: raw["createdAt"] } : {}),
                 turns: typeof raw["turns"] === "number" ? raw["turns"] : 0,
                 latestSeq: typeof raw["latestSeq"] === "number" ? raw["latestSeq"] : 0,
+                ...(rawBranch ? { gitBranch: rawBranch } : {}),
+                ...(typeof raw["isWorktree"] === "boolean" ? { isWorktree: raw["isWorktree"] } : {}),
+                ...(typeof raw["harness"] === "string" ? { harness: raw["harness"] } : {}),
+                ...(typeof raw["diffAdditions"] === "number" ? { diffAdditions: raw["diffAdditions"] } : {}),
+                ...(typeof raw["diffDeletions"] === "number" ? { diffDeletions: raw["diffDeletions"] } : {}),
+                ...(rawRunStartedAtMs !== undefined ? { runStartedAtMs: rawRunStartedAtMs } : {}),
+                ...(parsedTriage !== undefined ? { triageState: parsedTriage } : {}),
+                ...(typeof raw["snoozedUntilMs"] === "number" ? { snoozedUntilMs: raw["snoozedUntilMs"] } : {}),
                 pendingApprovals: rawApprovals.map((a) => {
                   const rawKind = a["kind"]
                   return {
@@ -4316,7 +4378,12 @@ export const PsionicMobileApp = Html.component({
       selectedArchivedIds: [],
       undoTriage: undefined,
       triageOverrides: {},
+      snoozeUntilOverrides: {},
+      settledAtOverrides: {},
+      visitedSessionAtMs: {},
       collapsedShelves: [],
+      shelfCollapseOverrides: {},
+      settledVisibleCount: SETTLED_INITIAL_PAGE_SIZE,
       newThreadBaseBranch: "main",
       newThreadDraftPrompt: "",
       terminalVtOpen: false,
@@ -4768,12 +4835,17 @@ export const PsionicMobileApp = Html.component({
     },
     OpenLiveSession: ($, { hostId, sessionId }) => {
       scrollTracker.followTailNow()
+      const visitKey = rowStableKey({ hostId, sessionId })
       return $.set({
         ...$.model,
         activeTab: "thread",
         loadingInbox: true,
         followingTail: true,
-        errorNotice: undefined
+        errorNotice: undefined,
+        visitedSessionAtMs: {
+          ...($.model.visitedSessionAtMs ?? {}),
+          [visitKey]: Date.now()
+        }
       }).run(
         OpenLiveSessionCommand.make({
           hostId,
@@ -5808,12 +5880,17 @@ export const PsionicMobileApp = Html.component({
       }),
     OpenMirroredSession: ($, { originHostId, originSessionId }) => {
       scrollTracker.followTailNow()
+      const visitKey = rowStableKey({ hostId: originHostId, sessionId: originSessionId })
       return $.set({
         ...$.model,
         activeTab: "thread",
         loadingInbox: true,
         followingTail: true,
-        errorNotice: undefined
+        errorNotice: undefined,
+        visitedSessionAtMs: {
+          ...($.model.visitedSessionAtMs ?? {}),
+          [visitKey]: Date.now()
+        }
       }).run(
         OpenMirroredSessionCommand.make({
           originHostId,
@@ -5878,12 +5955,17 @@ export const PsionicMobileApp = Html.component({
       ),
     OpenCloudSandbox: ($, { conversationId, title, cwd, model: sessionModel, seedItems }) => {
       scrollTracker.followTailNow()
+      const visitKey = rowStableKey({ hostId: "cloud_sandbox", sessionId: conversationId })
       return $.set({
         ...$.model,
         activeTab: "thread",
         loadingInbox: true,
         followingTail: true,
-        errorNotice: undefined
+        errorNotice: undefined,
+        visitedSessionAtMs: {
+          ...($.model.visitedSessionAtMs ?? {}),
+          [visitKey]: Date.now()
+        }
       }).run(
         OpenCloudSandboxCommand.make({
           conversationId,
@@ -6122,21 +6204,41 @@ export const PsionicMobileApp = Html.component({
         inboxSearchHits: []
       }),
     ToggleInboxShelf: ($, { shelfId }) => {
-      const cur = $.model.collapsedShelves ?? []
-      const next = cur.includes(shelfId) ? cur.filter((s) => s !== shelfId) : [...cur, shelfId]
+      const prevOverrides = $.model.shelfCollapseOverrides ?? {}
+      const defaultCollapsed = shelfId === "snoozed" || shelfId === "local_harnesses"
+      const curCollapsed = prevOverrides[shelfId] ?? defaultCollapsed
+      const nextCollapsed = !curCollapsed
+      const curLegacy = $.model.collapsedShelves ?? []
+      const nextLegacy = nextCollapsed
+        ? curLegacy.includes(shelfId)
+          ? curLegacy
+          : [...curLegacy, shelfId]
+        : curLegacy.filter((s) => s !== shelfId)
       return $.set({
         ...$.model,
-        collapsedShelves: next
+        shelfCollapseOverrides: { ...prevOverrides, [shelfId]: nextCollapsed },
+        collapsedShelves: nextLegacy
       })
     },
+    ShowMoreSettled: ($) =>
+      $.set({
+        ...$.model,
+        settledVisibleCount:
+          ($.model.settledVisibleCount ?? SETTLED_INITIAL_PAGE_SIZE) + SETTLED_PAGE_INCREMENT
+      }),
     ToggleInboxShowArchived: ($) =>
       $.set({
         ...$.model,
         inboxShowArchived: !($.model.inboxShowArchived ?? false)
       }),
-    TriageInboxRow: ($, { rowKey, action }) => {
+    TriageInboxRow: ($, { rowKey, action, title }) => {
+      const nowMs = Date.now()
       const prevOverrides = $.model.triageOverrides ?? {}
+      const prevSnoozeOverrides = $.model.snoozeUntilOverrides ?? {}
+      const prevSettledOverrides = $.model.settledAtOverrides ?? {}
+      const prevHadOverride = Object.prototype.hasOwnProperty.call(prevOverrides, rowKey)
       const prevState = (prevOverrides[rowKey] as InboxTriageState | undefined) ?? "active"
+      const prevSnoozedUntilMs = prevSnoozeOverrides[rowKey]
       const nextState: InboxTriageState =
         action === "restore"
           ? "active"
@@ -6145,30 +6247,59 @@ export const PsionicMobileApp = Html.component({
             : action === "snooze"
               ? "snoozed"
               : "settled"
-      const [hostPart = "", sessionPart = rowKey] = rowKey.split("::")
+      const sepIdx = rowKey.indexOf(":")
+      const hostPart = sepIdx >= 0 ? rowKey.slice(0, sepIdx) : ""
+      const sessionPart = sepIdx >= 0 ? rowKey.slice(sepIdx + 1) : rowKey
+      const nextSnoozeOverrides = { ...prevSnoozeOverrides }
+      const nextSettledOverrides = { ...prevSettledOverrides }
+      if (action === "snooze") {
+        nextSnoozeOverrides[rowKey] = nowMs + DEFAULT_SNOOZE_DURATION_MS
+      } else {
+        delete nextSnoozeOverrides[rowKey]
+      }
+      if (action === "settle") {
+        nextSettledOverrides[rowKey] = nowMs
+      } else if (action === "restore") {
+        delete nextSettledOverrides[rowKey]
+      }
       const undo: UndoTriageState = {
         rowKey,
         sessionId: sessionPart,
         hostId: hostPart,
-        title: sessionPart,
+        title: title?.trim() || sessionPart,
         action,
         previousTriageState: prevState,
-        previousSnoozedUntilMs: undefined,
-        expiresAtMs: Date.now() + 5_000
+        previousHadOverride: prevHadOverride,
+        previousSnoozedUntilMs: prevSnoozedUntilMs,
+        expiresAtMs: nowMs + 6_000
       }
       return $.set({
         ...$.model,
         triageOverrides: { ...prevOverrides, [rowKey]: nextState },
+        snoozeUntilOverrides: nextSnoozeOverrides,
+        settledAtOverrides: nextSettledOverrides,
         undoTriage: undo
       })
     },
     UndoTriageRequested: ($) => {
       const undo = $.model.undoTriage as UndoTriageState | undefined
       if (!undo) return $.set($.model)
-      const prevOverrides = $.model.triageOverrides ?? {}
+      const nextOverrides = { ...($.model.triageOverrides ?? {}) }
+      if (undo.previousHadOverride === false) {
+        delete nextOverrides[undo.rowKey]
+      } else {
+        nextOverrides[undo.rowKey] = undo.previousTriageState
+      }
+      const nextSnoozeOverrides = { ...($.model.snoozeUntilOverrides ?? {}) }
+      if (undo.previousSnoozedUntilMs !== undefined) {
+        nextSnoozeOverrides[undo.rowKey] = undo.previousSnoozedUntilMs
+      } else {
+        delete nextSnoozeOverrides[undo.rowKey]
+      }
       return $.set({
         ...$.model,
-        triageOverrides: { ...prevOverrides, [undo.rowKey]: undo.previousTriageState },
+        triageOverrides: nextOverrides,
+        snoozeUntilOverrides: nextSnoozeOverrides,
         undoTriage: undefined
       })
     },
@@ -6890,10 +7021,6 @@ export const PsionicMobileApp = Html.component({
       cloudSandboxSessions: model.selectedHostFilter === "all" ? cloudSandboxSessions : []
     })
 
-    const needsInputRows = filteredLive.filter(
-      (s) => s.status === "waiting_approval" || s.pendingApprovals.length > 0
-    )
-
     const queuedOutboxItems =
       model.activeSelectionKind === "live" && model.activeHostId && model.activeSessionId
         ? outboxQueue.listForSession(model.activeHostId, model.activeSessionId)
@@ -6964,20 +7091,42 @@ export const PsionicMobileApp = Html.component({
     const selectedArchivedIds = new Set(model.selectedArchivedIds ?? [])
     const undoTriage = model.undoTriage as UndoTriageState | undefined
     const triageOverrides = model.triageOverrides ?? {}
-    const collapsedShelves = new Set(model.collapsedShelves ?? [])
+    const snoozeUntilOverrides = model.snoozeUntilOverrides ?? {}
+    const settledAtOverrides = model.settledAtOverrides ?? {}
+    const visitedSessionAtMs = model.visitedSessionAtMs ?? {}
+    const shelfCollapseOverrides = model.shelfCollapseOverrides ?? {}
+    const settledVisibleCount = model.settledVisibleCount ?? SETTLED_INITIAL_PAGE_SIZE
     const inboxSearchHits =
       (model.inboxSearchHits as ReadonlyArray<InboxSearchHit> | undefined) ?? []
 
-    const inboxRowsTelemetry = mergedHybridRows.map((row) => {
+    const liveByStableKey = new Map<string, LiveSessionRowView>()
+    for (const s of filteredLive) {
+      liveByStableKey.set(rowStableKey({ hostId: s.hostId, sessionId: s.sessionId }), s)
+    }
+    const mirrorByStableKey = new Map<string, DecryptedMirroredSessionView>()
+    for (const m of filteredMirrored) {
+      mirrorByStableKey.set(
+        rowStableKey({ hostId: m.originHostId, sessionId: m.originSessionId }),
+        m
+      )
+    }
+
+    const inboxNowMs = Date.now()
+
+    type MobileInboxRow = InboxRowTelemetry & {
+      readonly sourceKind: "paired_host" | "cloud_mirror" | "cloud_sandbox"
+      readonly originHostId: string
+      readonly originSessionId: string
+    }
+
+    const inboxRowsTelemetry: ReadonlyArray<MobileInboxRow> = mergedHybridRows.map((row) => {
       const hostId = row.hostId ?? row.originHostId ?? "cloud"
-      const stableKey = `${hostId}::${row.sessionId}`
+      const stableKey = rowStableKey({ hostId, sessionId: row.sessionId })
+      const liveMeta = liveByStableKey.get(stableKey)
+      const mirrorMeta = mirrorByStableKey.get(stableKey)
       const override = triageOverrides[stableKey] as InboxTriageState | undefined
-      return {
-        hostId,
-        hostName: row.hostName,
-        sessionId: row.sessionId,
-        title: row.title,
-        status: (row.sourceKind === "cloud_mirror"
+      const effectiveStatus: InboxRowTelemetry["status"] =
+        row.sourceKind === "cloud_mirror"
           ? "idle"
           : row.status === "waiting_approval"
             ? "waiting_approval"
@@ -6985,28 +7134,120 @@ export const PsionicMobileApp = Html.component({
               ? "running"
               : row.status === "error"
                 ? "error"
-                : "idle") as "idle" | "running" | "waiting_approval" | "stopped" | "error",
-        triageState: override ?? "active",
-        pendingApprovals: [],
-        updatedAt: "",
-        turns: 0,
-        latestSeq: 0,
+                : row.status === "stopped"
+                  ? "stopped"
+                  : "idle"
+      const pendingApprovals: ReadonlyArray<InboxApprovalSummary> =
+        liveMeta?.pendingApprovals.map((a) => ({
+          approvalId: a.approvalID,
+          summary: a.summary,
+          toolName: a.toolName,
+          kind: a.kind
+        })) ?? []
+      return {
+        hostId,
+        hostName: row.hostName,
+        sessionId: row.sessionId,
+        title: row.title,
+        status: effectiveStatus,
+        model: row.model,
+        cwd: row.cwd,
+        updatedAt: row.updatedAt,
+        updatedAtMs: row.updatedAtMs > 0 ? row.updatedAtMs : undefined,
+        createdAt: liveMeta?.createdAt,
+        turns: row.turns,
+        latestSeq: row.latestSeq,
+        pendingApprovals,
+        gitBranch: liveMeta?.gitBranch ?? mirrorMeta?.gitBranch,
+        isWorktree: liveMeta?.isWorktree,
+        harness: liveMeta?.harness ?? mirrorMeta?.harness,
         sourceKind: row.sourceKind,
         originHostId: row.originHostId,
         originSessionId: row.originSessionId,
-        cwd: row.cwd,
-        model: row.model
+        diffAdditions: liveMeta?.diffAdditions,
+        diffDeletions: liveMeta?.diffDeletions,
+        runStartedAtMs:
+          liveMeta?.runStartedAtMs ??
+          (effectiveStatus === "running" && row.updatedAtMs > 0 ? row.updatedAtMs : undefined),
+        lastVisitedAtMs: visitedSessionAtMs[stableKey],
+        settledAtMs: settledAtOverrides[stableKey],
+        triageState: override ?? liveMeta?.triageState,
+        snoozedUntilMs: snoozeUntilOverrides[stableKey] ?? liveMeta?.snoozedUntilMs
       }
     })
-    const inboxShelves = partitionInboxShelves(inboxRowsTelemetry, [], {
-      showArchived: inboxShowArchived
+
+    const filteredInboxRows = filterInboxRowsByQuery(inboxRowsTelemetry, inboxSearchQuery)
+    const filteredCatalogMatches =
+      inboxSearchQuery.trim().length > 0
+        ? filteredCatalog.filter((c) => {
+            const q = inboxSearchQuery.trim().toLowerCase()
+            return (
+              c.title.toLowerCase().includes(q) ||
+              c.harness.toLowerCase().includes(q) ||
+              c.cwd.toLowerCase().includes(q)
+            )
+          })
+        : filteredCatalog
+
+    const inboxShelves = partitionInboxShelves(filteredInboxRows, filteredCatalogMatches, {
+      showArchived: inboxShowArchived,
+      nowMs: inboxNowMs,
+      shiftGuard: inboxShiftGuard
     })
     const archivedRows = inboxRowsTelemetry.filter((r) => r.triageState === "archived")
+    const hasNeedsInput = inboxShelves.some((s) => s.id === "needs_input" && s.rows.length > 0)
+    const hasHistoryRows = inboxShelves.some(
+      (s) => (s.id === "snoozed" || s.id === "settled") && s.rows.length > 0
+    )
+
+    const resolveInboxRowSelect = (row: MobileInboxRow): MobileMsg =>
+      row.sourceKind === "cloud_mirror"
+        ? MobileMsg.OpenMirroredSession({
+            originHostId: row.originHostId,
+            originSessionId: row.originSessionId
+          })
+        : row.sourceKind === "cloud_sandbox"
+          ? MobileMsg.OpenCloudSandbox({
+              conversationId: row.sessionId,
+              title: row.title,
+              cwd: row.cwd || "cloud-sandbox",
+              model: row.model || DEFAULT_CLOUD_MODEL,
+              seedItems: undefined
+            })
+          : MobileMsg.OpenLiveSession({
+              hostId: row.hostId,
+              sessionId: row.sessionId
+            })
+
+    const resolveInboxRowTestId = (row: MobileInboxRow, shelfId: string): string => {
+      if (shelfId === "needs_input") {
+        return `open-attn-${row.sessionId}`
+      }
+      if (row.sourceKind === "cloud_mirror") {
+        return `open-mirrored-${row.originSessionId || row.sessionId}`
+      }
+      if (row.sourceKind === "cloud_sandbox") {
+        return `open-cloud-${row.sessionId}`
+      }
+      return `open-live-${row.sessionId}`
+    }
 
     const renderInbox = () =>
       h.section
         .class("pm-pane")
         .attrs({ "data-testid": "inbox-pane" })
+        .on("pointerdown", () => {
+          inboxShiftGuard.beginInteraction(Date.now())
+          return undefined
+        })
+        .on("pointerup", () => {
+          inboxShiftGuard.endInteraction(Date.now())
+          return undefined
+        })
+        .on("pointercancel", () => {
+          inboxShiftGuard.endInteraction(Date.now())
+          return undefined
+        })
         .children(
           hostResources && (hostResources.level === "WARN" || hostResources.level === "CRITICAL")
             ? renderHostPressureWarningPill(h, {
@@ -7020,17 +7261,51 @@ export const PsionicMobileApp = Html.component({
                 query: inboxSearchQuery,
                 searching: false,
                 showArchived: inboxShowArchived,
+                showArchivedButton: inboxShowArchived,
                 onInput: (query) => MobileMsg.InboxSearchChanged({ query }),
                 onClear: MobileMsg.ClearInboxSearch(),
-                onToggleArchived: MobileMsg.ToggleInboxShowArchived()
+                onToggleArchived: MobileMsg.ToggleInboxShowArchived(),
+                trailingAction:
+                  hosts.length > 0 && !inboxShowArchived
+                    ? renderActionButton({
+                        primary: !anyModalOpen,
+                        size: "sm",
+                        loading: model.loadingInbox,
+                        onClick: MobileMsg.NewSessionRequested(),
+                        testId: "new-thread-btn",
+                        className: "pm-inbox-toolbar-cta",
+                        label: "New thread"
+                      })
+                    : undefined
               })
             : null,
-          undoTriage && isUndoBannerVisible(undoTriage)
+          hosts.length > 1 && !inboxShowArchived
+            ? h.div.class("pm-inbox-filter-strip").children(
+                renderActionButton({
+                  key: "filter-all",
+                  size: "xs",
+                  selected: model.selectedHostFilter === "all",
+                  onClick: MobileMsg.SelectHostFilter({ hostId: "all" }),
+                  label: "All"
+                }),
+                ...hosts.map((host) =>
+                  renderActionButton({
+                    key: `filter-${host.hostId}`,
+                    size: "xs",
+                    selected: model.selectedHostFilter === host.hostId,
+                    onClick: MobileMsg.SelectHostFilter({ hostId: host.hostId }),
+                    label: host.displayName.split(" ").slice(0, 2).join(" ")
+                  })
+                )
+              )
+            : null,
+          undoTriage && isUndoBannerVisible(undoTriage, inboxNowMs)
             ? renderUndoTriageBanner(
                 h,
                 undoTriage,
                 MobileMsg.UndoTriageRequested(),
-                MobileMsg.DismissUndoTriage()
+                MobileMsg.DismissUndoTriage(),
+                inboxNowMs
               )
             : null,
           inboxShowArchived && archivedRows.length > 0
@@ -7065,159 +7340,174 @@ export const PsionicMobileApp = Html.component({
                 })
               )
             : null,
-          hosts.length > 0 || cloudAccount.loggedIn
-            ? h.div.class("pm-actions-row").children(
-                hosts.length > 0
-                  ? renderActionButton({
-                      primary: !anyModalOpen,
-                      size: "sm",
-                      loading: model.loadingInbox,
-                      onClick: MobileMsg.NewSessionRequested(),
-                      testId: "new-thread-btn",
-                      label: "New thread"
-                    })
-                  : null,
-                renderActionButton({
-                  primary: hosts.length === 0 && !anyModalOpen,
-                  size: "sm",
-                  disabled: model.loadingInbox,
-                  onClick: MobileMsg.RefreshInboxRequested(),
-                  testId: "refresh-inbox-btn",
-                  label: "Refresh"
-                }),
-                ...(hosts.length > 1
-                  ? [
-                      renderActionButton({
-                        key: "filter-all",
-                        size: "sm",
-                        selected: model.selectedHostFilter === "all",
-                        onClick: MobileMsg.SelectHostFilter({ hostId: "all" }),
-                        label: "All"
-                      }),
-                      ...hosts.map((host) =>
-                        renderActionButton({
-                          key: `filter-${host.hostId}`,
-                          size: "sm",
-                          selected: model.selectedHostFilter === host.hostId,
-                          onClick: MobileMsg.SelectHostFilter({ hostId: host.hostId }),
-                          label: host.displayName.split(" ").slice(0, 2).join(" ")
-                        })
-                      )
-                    ]
-                  : [])
-              )
-            : null,
           ...inboxShelves
-            .filter((s) => s.rows.length > 0)
+            .filter((shelf) => {
+              if (shelf.id === "local_harnesses") return shelf.localHarnesses.length > 0
+              if (shelf.id === "active") {
+                return shelf.rows.length > 0 || (!hasNeedsInput && hasHistoryRows)
+              }
+              return shelf.rows.length > 0
+            })
             .map((shelf) => {
-              const isCollapsed = collapsedShelves.has(shelf.id)
+              const collapsed = isShelfCollapsed(shelf, shelfCollapseOverrides)
+
+              if (shelf.id === "local_harnesses") {
+                return h.div
+                  .key(`shelf-${shelf.id}`)
+                  .class("pm-inbox-shelf-section")
+                  .children(
+                    renderInboxShelfHeader(h, shelf, {
+                      collapsed,
+                      onToggle: MobileMsg.ToggleInboxShelf({ shelfId: shelf.id })
+                    }),
+                    !collapsed
+                      ? h.div
+                          .class("pm-inbox-compact-list")
+                          .attrs({
+                            role: "list",
+                            "aria-label": shelf.title,
+                            "data-testid": "catalog-sessions-list"
+                          })
+                          .children(
+                            ...shelf.localHarnesses.map((c) =>
+                              h.div
+                                .key(`cat-${c.hostId}-${c.catalogId}`)
+                                .class("pm-inbox-compact-row pm-inbox-compact-settled")
+                                .children(
+                                  h.button
+                                    .class("pm-inbox-compact-main")
+                                    .attrs({
+                                      type: "button",
+                                      "data-testid": `open-catalog-${c.catalogId}`
+                                    })
+                                    .on(
+                                      "click",
+                                      MobileMsg.OpenCatalogSession({
+                                        hostId: c.hostId,
+                                        catalogId: c.catalogId
+                                      })
+                                    )
+                                    .children(
+                                      RingGlyph(h, {
+                                        state: "semantic",
+                                        tone: "info",
+                                        size: 10,
+                                        decorative: true
+                                      }),
+                                      h.span.class("pm-inbox-compact-title").children(c.title),
+                                      h.span.class("pm-inbox-compact-meta").children(
+                                        h.span
+                                          .class("pm-inbox-compact-secondary")
+                                          .children(formatHarnessLabel(c.harness))
+                                      )
+                                    )
+                                )
+                            )
+                          )
+                      : null
+                  )
+              }
+
+              const isRichCardShelf = shelf.id === "needs_input" || shelf.id === "active"
+              const shelfTriageState: InboxTriageState =
+                shelf.id === "snoozed"
+                  ? "snoozed"
+                  : shelf.id === "settled"
+                    ? "settled"
+                    : shelf.id === "archived"
+                      ? "archived"
+                      : "active"
+              const swipeActions = getSwipeTriageActions(shelfTriageState)
+              const primarySwipe = swipeActions[0]!
+              const visibleRows =
+                shelf.id === "settled" ? shelf.rows.slice(0, settledVisibleCount) : shelf.rows
+              const remainingSettled =
+                shelf.id === "settled" ? Math.max(0, shelf.rows.length - visibleRows.length) : 0
+
               return h.div
                 .key(`shelf-${shelf.id}`)
-                .class("pm-hud-section")
+                .class("pm-inbox-shelf-section")
                 .children(
                   renderInboxShelfHeader(h, shelf, {
-                    collapsed: isCollapsed,
-                    onToggle: MobileMsg.ToggleInboxShelf({ shelfId: shelf.id })
+                    collapsed,
+                    onToggle: shelf.collapsible
+                      ? MobileMsg.ToggleInboxShelf({ shelfId: shelf.id })
+                      : undefined
                   }),
-                  !isCollapsed
-                    ? h.div.class("pm-hud-bay").children(
-                        SciFiFrame(h, { variant: "corners", strokeWidth: 1, cornerLength: 10 }),
-                        RowList(h, {
-                          label: shelf.title,
-                          dividers: true,
-                          testId: `shelf-list-${shelf.id}`,
-                          children: shelf.rows.map((row) => {
-                            const rowKey = `${row.hostId}::${row.sessionId}`
-                            const onSelect =
-                              row.sourceKind === "cloud_mirror"
-                                ? MobileMsg.OpenMirroredSession({
-                                    originHostId: row.originHostId ?? "",
-                                    originSessionId: row.originSessionId ?? row.sessionId
-                                  })
-                                : row.sourceKind === "cloud_sandbox"
-                                  ? MobileMsg.OpenCloudSandbox({
-                                      conversationId: row.sessionId,
-                                      title: row.title,
-                                      cwd: row.cwd ?? "cloud-sandbox",
-                                      model: row.model ?? DEFAULT_CLOUD_MODEL,
-                                      seedItems: undefined
-                                    })
-                                  : MobileMsg.OpenLiveSession({
-                                      hostId: row.hostId,
-                                      sessionId: row.sessionId
-                                    })
-                            const swipeActions = getSwipeTriageActions(row.triageState)
-                            const primarySwipe = swipeActions[0]!
-                            return renderSwipeableInboxRow(h, {
-                              key: `sw-${rowKey}`,
-                              row,
-                              action: primarySwipe,
-                              onSwipeComplete: MobileMsg.TriageInboxRow({
-                                rowKey,
-                                action: primarySwipe.kind
-                              }),
-                              children: Row(h, {
-                                key: `sr-${rowKey}`,
-                                size: "settings",
-                                selected: selectedArchivedIds.has(rowKey),
-                                ring:
-                                  row.status === "running"
-                                    ? { state: "working", size: 10 }
-                                    : row.status === "waiting_approval"
-                                      ? { state: "semantic", tone: "warn", size: 10 }
-                                      : row.status === "error"
-                                        ? { state: "semantic", tone: "alert", size: 10 }
-                                        : { state: "semantic", tone: "ok", size: 10 },
-                                pair: {
-                                  primary: row.title,
-                                  muted:
-                                    row.sourceKind === "cloud_mirror"
-                                      ? `${row.hostName} · Sleeping`
-                                      : row.sourceKind === "cloud_sandbox"
-                                        ? "Cloud"
-                                        : row.hostName
-                                },
-                                onSelect,
-                                mainTestId:
-                                  row.sourceKind === "cloud_mirror"
-                                    ? `open-mirrored-${row.originSessionId ?? row.sessionId}`
-                                    : row.sourceKind === "cloud_sandbox"
-                                      ? `open-cloud-${row.sessionId}`
-                                      : `open-live-${row.sessionId}`
-                              })
-                            })
+                  !collapsed
+                    ? shelf.id === "active" && shelf.rows.length === 0
+                      ? h.div
+                          .class("pm-inbox-empty-active")
+                          .attrs({ "data-testid": "inbox-active-caught-up" })
+                          .children(
+                            RingGlyph(h, { state: "idle", size: 10, decorative: true }),
+                            h.span.children("All caught up")
+                          )
+                      : h.div
+                          .class(isRichCardShelf ? "pm-inbox-card-list" : "pm-inbox-compact-list")
+                          .attrs({
+                            role: "list",
+                            "aria-label": shelf.title,
+                            "data-testid":
+                              shelf.id === "needs_input"
+                                ? "needs-input-list"
+                                : `shelf-list-${shelf.id}`
                           })
-                        })
-                      )
+                          .children(
+                            ...visibleRows.map((row) => {
+                              const rowKey = rowStableKey(row)
+                              const onSelect = resolveInboxRowSelect(row)
+                              const mainTestId = resolveInboxRowTestId(row, shelf.id)
+                              const rowNode = isRichCardShelf
+                                ? renderActiveInboxCard(h, {
+                                    row,
+                                    onSelect,
+                                    mainTestId,
+                                    selected: selectedArchivedIds.has(rowKey),
+                                    nowMs: inboxNowMs
+                                  })
+                                : shelf.id === "snoozed"
+                                  ? renderCompactSnoozedRow(h, {
+                                      row,
+                                      onSelect,
+                                      onWake: MobileMsg.TriageInboxRow({
+                                        rowKey,
+                                        action: "restore",
+                                        title: row.title
+                                      }),
+                                      mainTestId,
+                                      nowMs: inboxNowMs
+                                    })
+                                  : renderCompactSettledRow(h, {
+                                      row,
+                                      onSelect,
+                                      mainTestId,
+                                      selected: selectedArchivedIds.has(rowKey),
+                                      nowMs: inboxNowMs
+                                    })
+                              return renderSwipeableInboxRow(h, {
+                                key: `sw-${shelf.id}-${rowKey}`,
+                                row,
+                                action: primarySwipe,
+                                onSwipeComplete: MobileMsg.TriageInboxRow({
+                                  rowKey,
+                                  action: primarySwipe.kind,
+                                  title: row.title
+                                }),
+                                children: rowNode
+                              })
+                            }),
+                            remainingSettled > 0
+                              ? renderSettledShowMoreButton(
+                                  h,
+                                  remainingSettled,
+                                  MobileMsg.ShowMoreSettled()
+                                )
+                              : null
+                          )
                     : null
                 )
             }),
-          needsInputRows.length > 0
-            ? renderHudSection(
-                "Needs input",
-                RowList(h, {
-                  label: "Needs input",
-                  dividers: true,
-                  testId: "needs-input-list",
-                  children: needsInputRows.map((s) =>
-                    Row(h, {
-                      key: `attn-${s.hostId}-${s.sessionId}`,
-                      size: "settings",
-                      ring: { state: "semantic", tone: "warn", size: 10 },
-                      pair: {
-                        primary: s.title,
-                        muted: s.pendingApprovals[0]?.toolName ?? s.hostName
-                      },
-                      onSelect: MobileMsg.OpenLiveSession({
-                        hostId: s.hostId,
-                        sessionId: s.sessionId
-                      }),
-                      mainTestId: `open-attn-${s.sessionId}`
-                    })
-                  )
-                })
-              )
-            : null,
           (hosts.length > 0 || cloudAccount.loggedIn) && mergedHybridRows.length === 0
             ? renderHudSection(
                 "Live threads",
@@ -7234,26 +7524,27 @@ export const PsionicMobileApp = Html.component({
                 })
               )
             : null,
-          filteredCatalog.length > 0
-            ? renderHudSection(
-                "Local harnesses",
-                RowList(h, {
-                  label: "Local harnesses",
-                  dividers: true,
-                  testId: "catalog-sessions-list",
-                  children: filteredCatalog.map((c) =>
-                    Row(h, {
-                      key: `cat-${c.hostId}-${c.catalogId}`,
-                      size: "settings",
-                      ring: { state: "semantic", tone: "info", size: 10 },
-                      pair: { primary: c.title, muted: formatHarnessLabel(c.harness) },
-                      onSelect: MobileMsg.OpenCatalogSession({
-                        hostId: c.hostId,
-                        catalogId: c.catalogId
-                      }),
-                      mainTestId: `open-catalog-${c.catalogId}`
-                    })
-                  )
+          hosts.length > 0 || cloudAccount.loggedIn
+            ? h.div.class("pm-inbox-footer-bar").children(
+                renderActionButton({
+                  primary: hosts.length === 0 && !anyModalOpen,
+                  size: "xs",
+                  disabled: model.loadingInbox,
+                  onClick: MobileMsg.RefreshInboxRequested(),
+                  testId: "refresh-inbox-btn",
+                  label: "Refresh"
+                }),
+                renderActionButton({
+                  size: "xs",
+                  selected: inboxShowArchived,
+                  onClick: MobileMsg.ToggleInboxShowArchived(),
+                  testId: "inbox-archived-toggle-btn",
+                  label:
+                    inboxShowArchived
+                      ? "Inbox"
+                      : archivedRows.length > 0
+                        ? `Archived ${archivedRows.length}`
+                        : "Archived"
                 })
               )
             : null
