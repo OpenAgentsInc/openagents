@@ -1266,6 +1266,7 @@ const outboxQueue = new PromptOutboxQueue(
       {
         body: {
           prompt: effectivePrompt,
+          clientMessageId: item.clientMessageId,
           ...(images.length > 0 ? { images } : {}),
           metadata: {
             clientMessageId: item.clientMessageId,
@@ -1276,6 +1277,10 @@ const outboxQueue = new PromptOutboxQueue(
         timeoutMs: 12_000
       }
     )
+    if (res.status === 404 || res.status === 410) {
+      // Session no longer exists on the host — drop the stale outbox entry instead of looping forever.
+      return true
+    }
     return res.status >= 200 && res.status < 300
   },
   () => {
@@ -4500,25 +4505,31 @@ const SteerQueuedFollowUpCommand = Command.make(
           `/api/session/${encodeURIComponent(sessionId)}/prompt`,
           {
             body: {
-              text: prompt,
               prompt,
               clientMessageId,
-              interrupt: steerReq.interrupt,
-              steer: true
+              delivery: "steer",
+              metadata: {
+                clientMessageId,
+                source: "psionic-mobile"
+              }
             },
             timeoutMs: 12_000
           }
         )
+        if (res.status === 404 || res.status === 410) {
+          return { ok: false as const, drop: true as const, message: "Session no longer exists on host" }
+        }
         if (res.status < 200 || res.status >= 300) {
           throw new Error(
             res.data?.message ?? res.data?.error ?? `Could not steer follow-up (${res.status})`
           )
         }
-        return { ok: true as const }
+        return { ok: true as const, drop: false as const }
       }).pipe(
         Effect.catch((err) =>
           Effect.succeed({
             ok: false as const,
+            drop: false as const,
             message: unwrapCommandErrorMessage(err, "Could not steer follow-up")
           })
         )
@@ -4531,6 +4542,9 @@ const SteerQueuedFollowUpCommand = Command.make(
         })
         outboxQueue.markSteered(clientMessageId)
         return MobileMsg.OutboxUpdated()
+      }
+      if (outcome.drop) {
+        outboxQueue.remove(clientMessageId)
       }
       yield* resolvePendingSteerRequest(steerReq, {
         kind: "queued",
