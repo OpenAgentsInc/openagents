@@ -10,6 +10,7 @@
  * - Bounds-checked DNS wire parser (RFC 1035 §4.1.4 pointer compression with strict hop cap)
  *   immune to malformed LAN packets and pointer loops.
  */
+import { spawn, type ChildProcess } from "node:child_process"
 import dgram from "node:dgram"
 import os from "node:os"
 import { sanitizePairingHostName } from "./pairingAuth.ts"
@@ -351,7 +352,16 @@ function encodeResourceRecord(input: {
 
 export function encodePsionicMdnsResponsePacket(
   adv: PsionicMdnsServiceAdvertisement,
-  options?: { readonly includeMetaDnsSdPtr?: boolean | undefined }
+  options?: {
+    readonly includeMetaDnsSdPtr?: boolean | undefined
+    /**
+     * Whether to include `A` / `AAAA` address records for `hostFqdn`.
+     * MUST be `false` on live multicast port `5353` so this responder NEVER collides
+     * with the OS mDNS daemon (`mDNSResponder` / `avahi-daemon` / `dnscache`) or
+     * triggers an RFC 6762 §9 hostname rename.
+     */
+    readonly includeAddressRecords?: boolean | undefined
+  }
 ): Buffer {
   if (!Number.isInteger(adv.port) || adv.port <= 0 || adv.port > 65535) {
     throw new Error(`Invalid mDNS service port '${adv.port}'`)
@@ -424,8 +434,8 @@ export function encodePsionicMdnsResponsePacket(
     })
   )
 
-  // Address records in Additional section (when ttl > 0)
-  if (ttl > 0) {
+  // Address records in Additional section (when ttl > 0 and explicitly allowed — NEVER on live multicast 5353)
+  if (ttl > 0 && options?.includeAddressRecords !== false) {
     for (const ip of adv.ipv4Addresses ?? []) {
       const rdata = encodeIpv4Rdata(ip)
       if (rdata) {
@@ -648,6 +658,69 @@ export async function startPsionicMdnsResponder(options: {
   const bindAddress = options.bindAddress ?? "0.0.0.0"
   const mcastV4 = options.multicastIpv4 ?? MDNS_MULTICAST_IPV4
   const isMulticastV4 = mcastV4.startsWith("224.") || mcastV4.startsWith("239.")
+  const isLiveMulticast5353 = bindPort === MDNS_PORT && isMulticastV4
+
+  // On macOS, NEVER bind raw UDP 5353 or broadcast A/AAAA records for `<hostname>.local`:
+  // macOS's built-in `mDNSResponder` exclusively owns `<hostname>.local`, and any competing
+  // raw UDP responder triggers RFC 6762 §9 conflict resolution ("hostname already in use -> -N.local").
+  // Register `_psionic._tcp` strictly via native `/usr/bin/dns-sd -R`.
+  if (process.platform === "darwin" && isLiveMulticast5353) {
+    let closed = false
+    let child: ChildProcess | undefined
+    try {
+      child = spawn(
+        "/usr/bin/dns-sd",
+        ["-R", instanceLabel, "_psionic._tcp", "local", String(options.port), ...txtEntries],
+        { stdio: "ignore" }
+      )
+      child.on("error", () => undefined)
+      child.unref()
+    } catch {
+      child = undefined
+    }
+    return {
+      instanceFqdn,
+      hostFqdn,
+      boundPort: MDNS_PORT,
+      txtEntries,
+      sendAnnouncement: async () => undefined,
+      close: async () => {
+        if (closed) return
+        closed = true
+        const proc = child
+        child = undefined
+        if (!proc || proc.exitCode !== null || proc.killed) return
+        await new Promise<void>((resolve) => {
+          let done = false
+          const finish = (): void => {
+            if (done) return
+            done = true
+            clearTimeout(killTimer)
+            resolve()
+          }
+          proc.once("exit", finish)
+          const killTimer = setTimeout(() => {
+            try {
+              proc.kill("SIGKILL")
+            } catch {
+              // ignore
+            }
+            finish()
+          }, 250)
+          killTimer.unref()
+          try {
+            proc.kill("SIGTERM")
+          } catch {
+            finish()
+          }
+        })
+      }
+    }
+  }
+
+  // On non-macOS live multicast 5353 (e.g. Linux Avahi / Windows dnscache), NEVER emit
+  // A/AAAA records for the OS `<hostname>.local` or answer A/AAAA queries for it.
+  const allowHostAddressRecords = !isLiveMulticast5353
 
   const buildPacket = (ttlSeconds: number, includeMeta = false): Buffer =>
     encodePsionicMdnsResponsePacket(
@@ -661,7 +734,10 @@ export async function startPsionicMdnsResponder(options: {
         ipv6Addresses: ipv6List,
         ttlSeconds
       },
-      { includeMetaDnsSdPtr: includeMeta }
+      {
+        includeMetaDnsSdPtr: includeMeta,
+        includeAddressRecords: allowHostAddressRecords
+      }
     )
 
   const sock4 = dgram.createSocket({ type: "udp4", reuseAddr: true })
@@ -693,6 +769,7 @@ export async function startPsionicMdnsResponder(options: {
         answer = true
         if (q.unicastResponse) unicastOnly = true
       } else if (
+        allowHostAddressRecords &&
         q.name === hostFqdn &&
         (q.qtype === DNS_TYPE_A || q.qtype === DNS_TYPE_AAAA || q.qtype === DNS_TYPE_ANY)
       ) {

@@ -13,9 +13,13 @@ import { describe, expect, it } from "vitest"
 import {
   HostPairingCoordinator,
   ServerProcess,
+  DNS_TYPE_A,
+  DNS_TYPE_AAAA,
   buildSafePsionicMdnsTxtEntries,
+  decodeMdnsPacket,
   discoverHostCandidateUrls,
   discoverPsionicLanHostsViaMdns,
+  encodePsionicMdnsResponsePacket,
   extractPsionicServiceFromPacket,
   startPairedNetworkGateway,
   startPsionicMdnsResponder
@@ -332,5 +336,27 @@ describe("_psionic._tcp mDNS advertisement, zero-QR 6-char pairing & DHCP recove
         Scope.close(scope2, { _tag: "Success", value: undefined } as never)
       ).catch(() => undefined)
     }
+  })
+
+  it("never emits OS hostname A/AAAA records when includeAddressRecords is false (prevents RFC 6762 §9 hostname rename)", () => {
+    const pkt = encodePsionicMdnsResponsePacket(
+      {
+        serverId: "srv_no_host_conflict",
+        version: "0.6.0",
+        hostName: "Studio Mac",
+        port: 49375,
+        hostLabel: "studio-mac",
+        ipv4Addresses: ["192.168.1.42", "100.127.107.31"],
+        ipv6Addresses: ["fe80::1"]
+      },
+      { includeAddressRecords: false }
+    )
+    const decoded = decodeMdnsPacket(pkt)
+    expect(decoded?.isResponse).toBe(true)
+    const allRecords = [...(decoded?.answers ?? []), ...(decoded?.additionals ?? [])]
+    expect(allRecords.some((r) => r.rtype === DNS_TYPE_A || r.rtype === DNS_TYPE_AAAA)).toBe(false)
+    // PTR + SRV + TXT must still be intact
+    expect(decoded?.answers.length).toBe(3)
+    expect(decoded?.additionals.length).toBe(0)
   })
 })
