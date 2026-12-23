@@ -845,6 +845,19 @@ export const SHRINCS_MODE_STATELESS = 0x02 as const
 export const SHRINCS_XMSS_LEAVES = 16 as const
 export const SHRINCS_STATEFUL_SIG_BYTES = 659 as const
 export const SHRINCS_STATELESS_SIG_BYTES = 4_321 as const
+/**
+ * Maximum stateless fallback signatures permitted under one static SHRINCS key
+ * (`h = 18, d = 3, k = 16, a = 8`) before multi-hit FORS bin occupancy reduces
+ * classical security below 127 bits (`q_s <= 256`, `mu = 2^-10`; `shrincs.coax`).
+ */
+export const SHRINCS_MAX_STATELESS_SIGS = 256 as const
+
+/**
+ * Canonical nonzero NUMS XMSS root (`SHA256("SHRINCS.closed.xmss.v1")[0..16]`)
+ * permanently closing `mode = 0x01` stateful signing for stateless-only backup
+ * and HSM keys (`shrincs.coax`).
+ */
+export const SHRINCS_CLOSED_XMSS_ROOT: Uint8Array = sha256Bytes(utf8Encode("SHRINCS.closed.xmss.v1")).slice(0, 16)
 
 const SHRINCS_XMSS_LAYER = 0x5348_5201, SHRINCS_ADRS_DUAL_ROOT = 7
 const SHRINCS_XMSS_PARAMS: SlhDsaParamSpec = {
@@ -860,16 +873,26 @@ export interface ShrincsSigningState {
   initialized: boolean
   tainted: boolean
   nextLeaf: number
+  statelessUsed: number
 }
 
-export const createFreshShrincsState = (): ShrincsSigningState => ({ initialized: true, tainted: false, nextLeaf: 0 })
+export const createFreshShrincsState = (): ShrincsSigningState => ({
+  initialized: true,
+  tainted: false,
+  nextLeaf: 0,
+  statelessUsed: 0
+})
 
 export const markRestoredShrincsState = (state: ShrincsSigningState): ShrincsSigningState => {
   state.initialized = true
   state.tainted = true
   state.nextLeaf = SHRINCS_XMSS_LEAVES
+  state.statelessUsed = 0
   return state
 }
+
+export const shrincsIsClosedXmssRoot = (root16: Uint8Array): boolean =>
+  root16.length === 16 && constantTimeEqual(root16, SHRINCS_CLOSED_XMSS_ROOT)
 
 const shrincsDualRoot = (pkSeed16: Uint8Array, rootXmss16: Uint8Array, rootSlh16: Uint8Array): Uint8Array => {
   const adrs = new Uint8Array(32)
@@ -896,6 +919,30 @@ export const shrincsKeygen = (seed48?: Uint8Array): { readonly publicKey: Uint8A
   }
 }
 
+export const shrincsKeygenStatelessOnly = (
+  seed48?: Uint8Array
+): { readonly publicKey: Uint8Array; readonly secretKey: Uint8Array } => {
+  const seed = seed48 ? new Uint8Array(seed48) : randomBytes(SHRINCS_SEED_BYTES)
+  if (seed.length !== SHRINCS_SEED_BYTES) throw new RangeError("SHRINCS seed must be 48 bytes")
+  try {
+    const pkSeed = seed.subarray(32, 48)
+    const slhKp = slhKeygenP(SHRINCS_STATELESS_PARAMS, seed)
+    zeroizeBytes(slhKp.secretKey)
+    const rootSlh = slhKp.publicKey.subarray(16, 32)
+    return {
+      publicKey: concatBytes(pkSeed, shrincsDualRoot(pkSeed, SHRINCS_CLOSED_XMSS_ROOT, rootSlh)),
+      secretKey: concatBytes(seed, SHRINCS_CLOSED_XMSS_ROOT, rootSlh)
+    }
+  } finally {
+    if (!seed48) zeroizeBytes(seed)
+  }
+}
+
+export const shrincsPkIsStatelessOnly = (pk32: Uint8Array, rootSlh16: Uint8Array): boolean =>
+  pk32.length === SHRINCS_PK_BYTES &&
+  rootSlh16.length === 16 &&
+  constantTimeEqual(shrincsDualRoot(pk32.subarray(0, 16), SHRINCS_CLOSED_XMSS_ROOT, rootSlh16), pk32.subarray(16, 32))
+
 export const shrincsSignStateful = (
   state: ShrincsSigningState, sk80: Uint8Array, msg: Uint8Array, ctx: Uint8Array = new Uint8Array(0)
 ): Uint8Array => {
@@ -903,9 +950,13 @@ export const shrincsSignStateful = (
   if (!state.initialized || state.tainted || state.nextLeaf >= SHRINCS_XMSS_LEAVES) {
     throw new Error("SHRINCS stateful signing refused: uninitialized, tainted, or leaf-exhausted state")
   }
+  const rootXmss = sk80.subarray(48, 64)
+  if (shrincsIsClosedXmssRoot(rootXmss)) {
+    throw new Error("SHRINCS stateful signing refused: key is stateless-only (SHRINCS_CLOSED_XMSS_ROOT)")
+  }
   const prefix = slhBuildPrefix(ctx), leafIdx = state.nextLeaf++
   const skSeed = sk80.subarray(0, 16), skPrf = sk80.subarray(16, 32), pkSeed = sk80.subarray(32, 48)
-  const rootXmss = sk80.subarray(48, 64), rootSlh = sk80.subarray(64, 80)
+  const rootSlh = sk80.subarray(64, 80)
   const pk32 = concatBytes(pkSeed, shrincsDualRoot(pkSeed, rootXmss, rootSlh)), optRand = new Uint8Array(pkSeed)
   optRand[0] = optRand[0]! ^ (leafIdx & 0xff)
   const r16 = slhPrfMsg(SHRINCS_XMSS_PARAMS, skPrf, optRand, prefix, msg)
@@ -919,6 +970,11 @@ export const shrincsSignStateful = (
   return concatBytes(new Uint8Array([SHRINCS_MODE_STATEFUL, 0, leafIdx & 0xff]), r16, rootSlh, wotsSig, auth)
 }
 
+/**
+ * Low-level stateless SLH-DSA fallback signer (`4,321 B`). Callers without
+ * `ShrincsSigningState` MUST enforce `<= SHRINCS_MAX_STATELESS_SIGS` (`256`)
+ * signatures per key; stateful/enclave callers should prefer `shrincsSignStatelessBounded` or `shrincsSignAuto`.
+ */
 export const shrincsSignStateless = (sk80: Uint8Array, msg: Uint8Array, ctx: Uint8Array = new Uint8Array(0)): Uint8Array => {
   if (sk80.length !== SHRINCS_SK_BYTES) throw new RangeError("SHRINCS sk must be 80 bytes")
   const skSlh = concatBytes(sk80.subarray(0, 48), sk80.subarray(64, 80))
@@ -932,12 +988,32 @@ export const shrincsSignStateless = (sk80: Uint8Array, msg: Uint8Array, ctx: Uin
   }
 }
 
+export const shrincsSignStatelessBounded = (
+  state: ShrincsSigningState, sk80: Uint8Array, msg: Uint8Array, ctx: Uint8Array = new Uint8Array(0)
+): Uint8Array => {
+  if (!state.initialized) {
+    throw new Error("SHRINCS stateless signing refused: ShrincsSigningState is uninitialized")
+  }
+  if (!Number.isInteger(state.statelessUsed) || state.statelessUsed < 0 || state.statelessUsed >= SHRINCS_MAX_STATELESS_SIGS) {
+    throw new Error(
+      `SHRINCS stateless signing refused: key reached SHRINCS_MAX_STATELESS_SIGS (${SHRINCS_MAX_STATELESS_SIGS}); rotate key`
+    )
+  }
+  state.statelessUsed += 1
+  return shrincsSignStateless(sk80, msg, ctx)
+}
+
 export const shrincsSignAuto = (
   state: ShrincsSigningState, sk80: Uint8Array, msg: Uint8Array, ctx: Uint8Array = new Uint8Array(0)
-): Uint8Array =>
-  state.initialized && !state.tainted && state.nextLeaf < SHRINCS_XMSS_LEAVES
+): Uint8Array => {
+  if (!state.initialized) {
+    throw new Error("SHRINCS signing refused: ShrincsSigningState is uninitialized")
+  }
+  if (sk80.length !== SHRINCS_SK_BYTES) throw new RangeError("SHRINCS sk must be 80 bytes")
+  return !state.tainted && state.nextLeaf < SHRINCS_XMSS_LEAVES && !shrincsIsClosedXmssRoot(sk80.subarray(48, 64))
     ? shrincsSignStateful(state, sk80, msg, ctx)
-    : shrincsSignStateless(sk80, msg, ctx)
+    : shrincsSignStatelessBounded(state, sk80, msg, ctx)
+}
 
 export const shrincsVerify = (pk32: Uint8Array, msg: Uint8Array, sig: Uint8Array, ctx: Uint8Array = new Uint8Array(0)): boolean => {
   if (pk32.length !== SHRINCS_PK_BYTES || sig.length < 1 || ctx.length > 255) return false
@@ -945,6 +1021,7 @@ export const shrincsVerify = (pk32: Uint8Array, msg: Uint8Array, sig: Uint8Array
     if (sig.length !== SHRINCS_STATEFUL_SIG_BYTES || sig[1] !== 0 || sig[2]! >= SHRINCS_XMSS_LEAVES) return false
     const leafIdx = sig[2]!, m16 = shrincsStatefulMsg16(sig.subarray(3, 19), pk32, leafIdx, slhBuildPrefix(ctx), msg)
     const candXmss = slhXmssPkFromSig(makeSlhHashCtx(SHRINCS_XMSS_PARAMS, pk32.subarray(0, 16)), SHRINCS_XMSS_LAYER, 0n, leafIdx, sig.subarray(35, 659), m16)
+    if (shrincsIsClosedXmssRoot(candXmss)) return false
     return constantTimeEqual(shrincsDualRoot(pk32.subarray(0, 16), candXmss, sig.subarray(19, 35)), pk32.subarray(16, 32))
   }
   if (sig[0] === SHRINCS_MODE_STATELESS) {
@@ -1017,6 +1094,11 @@ export const signP256EcdsaDigest = (secretKey32: Uint8Array, digest32: Uint8Arra
 
 export const OACI_SIG_P256_LEGACY = 0x00 as const
 export const OACI_SIG_HASH_SLHDSA_256S = 0x01 as const
+/**
+ * Dual-mode SHRINCS signature (`shrincs.coax`): bounded to `<= 16` stateful (`659 B`)
+ * plus `<= SHRINCS_MAX_STATELESS_SIGS` (`256`) stateless (`4,321 B`) signatures per
+ * enclave epoch key; rotate epoch keys before exhaustion or use `OACI_SIG_HYBRID_P256_MLDSA87` / `OACI_SIG_HASH_SLHDSA_256S` for unbounded per-request receipts.
+ */
 export const OACI_SIG_HASH_SHRINCS = 0x02 as const
 export const OACI_SIG_HYBRID_P256_MLDSA87 = 0x03 as const
 export const OACI_HYBRID_MLDSA87_SIG_BYTES = 4_691 as const

@@ -26,6 +26,7 @@ import {
   OACI_SIG_HYBRID_P256_MLDSA87,
   OACI_SIG_P256_LEGACY,
   OACI_USAGE_CTX_BYTES,
+  SHRINCS_MAX_STATELESS_SIGS,
   SHRINCS_STATEFUL_SIG_BYTES,
   SHRINCS_STATELESS_SIG_BYTES,
   SLH_ALG_SHA2_128F,
@@ -59,6 +60,8 @@ import {
   sealOaciResponseChunk,
   sha3_256,
   shrincsKeygen,
+  shrincsKeygenStatelessOnly,
+  shrincsPkIsStatelessOnly,
   shrincsVerify,
   signOaciDigest,
   signP256EcdsaDigest,
@@ -173,7 +176,31 @@ describe("OACI PQ2 (psionic#1214) & PQ3 (psionic#1215) Primitives, Policy Floor 
       shrincsSecretKey80: shKp.secretKey
     })
     expect(sigStateless.length).toBe(SHRINCS_STATELESS_SIG_BYTES)
+    expect(shState.statelessUsed).toBe(1)
     expect(shrincsVerify(shKp.publicKey, dig32, sigStateless, OACI_USAGE_CTX_BYTES)).toBe(true)
+
+    // OACI_SIG_HASH_SHRINCS enforces the 256-stateless-signature FORS security horizon & closed-root stateless-only keys
+    shState.statelessUsed = SHRINCS_MAX_STATELESS_SIGS
+    expect(() =>
+      signOaciDigest(dig32, OACI_USAGE_CTX_BYTES, {
+        sigAlg: OACI_SIG_HASH_SHRINCS,
+        shrincsState: shState,
+        shrincsSecretKey80: shKp.secretKey
+      })
+    ).toThrow(/SHRINCS_MAX_STATELESS_SIGS/)
+
+    const shStatelessOnly = shrincsKeygenStatelessOnly(shSeed)
+    expect(shrincsPkIsStatelessOnly(shStatelessOnly.publicKey, shStatelessOnly.secretKey.subarray(64, 80))).toBe(true)
+    const freshSoState = createFreshShrincsState()
+    const sigSo = signOaciDigest(dig32, OACI_ATT_V2_CTX_BYTES, {
+      sigAlg: OACI_SIG_HASH_SHRINCS,
+      shrincsState: freshSoState,
+      shrincsSecretKey80: shStatelessOnly.secretKey
+    })
+    expect(sigSo.length).toBe(SHRINCS_STATELESS_SIG_BYTES)
+    expect(freshSoState.nextLeaf).toBe(0)
+    expect(freshSoState.statelessUsed).toBe(1)
+    expect(shrincsVerify(shStatelessOnly.publicKey, dig32, sigSo, OACI_ATT_V2_CTX_BYTES)).toBe(true)
 
     // 3. RFC 6979 A.2.5 deterministic ECDSA P-256 vector
     const pSk = hexToBytes("c9afa9d845ba75166b5c215767b1d6934e50c3db36e89b127b8a622b120f6721")

@@ -31,6 +31,10 @@ import {
   OA3E_SUITE_MLKEM768_AES256GCM,
   OA3E_SUITE_MLKEM768_XCHACHA20,
   OA3E_SUITE_ORTHOGONAL_XCP,
+  SHRINCS_CLOSED_XMSS_ROOT,
+  SHRINCS_MAX_STATELESS_SIGS,
+  SHRINCS_MODE_STATELESS,
+  SHRINCS_STATELESS_SIG_BYTES,
   admitCryptoFamily,
   admitOa3eSuite,
   aes256GcmOpen,
@@ -45,12 +49,14 @@ import {
   chacha20Poly1305Seal,
   computeOa3eCommitTag,
   computeOa3eHeaderHash,
+  createFreshShrincsState,
   deriveConversationDek,
   deriveOa3eChunkKey,
   deriveOa3eOrthoWrapKey,
   encodeOa3eHeader,
   getRecommendedOa3eSuite,
   inspectOa3eHeader,
+  markRestoredShrincsState,
   multiKemCombine,
   multiKemTranscriptHash,
   openOa3e,
@@ -58,7 +64,15 @@ import {
   randomBytes,
   sealOa3e,
   sealOa3eChunk,
-  sha3_256
+  sha3_256,
+  shrincsIsClosedXmssRoot,
+  shrincsKeygen,
+  shrincsKeygenStatelessOnly,
+  shrincsPkIsStatelessOnly,
+  shrincsSignAuto,
+  shrincsSignStateful,
+  shrincsSignStatelessBounded,
+  shrincsVerify
 } from "../src/e2ee-v3.ts"
 import {
   encodeDeviceApprovalQrPayload,
@@ -1485,5 +1499,55 @@ describe("RFC-003 P1 Orthogonal PQ Suites (0x0301 / 0xF003), Hash Roots, OOB PSK
         provider: nodeOa3eCryptoProvider
       })
     ).toThrow(/missing required RFC-003 hash-based root anchor/i)
+  })
+
+  it("enforces SHRINCS 256-stateless-signature horizon, SHRINCS_CLOSED_XMSS_ROOT parity, and HSM half-key audit", () => {
+    const expectedClosedHex = nodeCrypto
+      .createHash("sha256")
+      .update("SHRINCS.closed.xmss.v1", "utf8")
+      .digest("hex")
+      .slice(0, 32)
+    expect(bytesToHex(SHRINCS_CLOSED_XMSS_ROOT)).toBe(expectedClosedHex)
+    expect(shrincsIsClosedXmssRoot(SHRINCS_CLOSED_XMSS_ROOT)).toBe(true)
+    expect(shrincsIsClosedXmssRoot(new Uint8Array(16))).toBe(false)
+
+    const seed48 = Uint8Array.from({ length: 48 }, (_, i) => (i * 7 + 3) & 0xff)
+    const dualKp = shrincsKeygen(seed48)
+    const slOnlyKp = shrincsKeygenStatelessOnly(seed48)
+    expect(bytesToHex(slOnlyKp.secretKey.subarray(48, 64))).toBe(expectedClosedHex)
+    expect(bytesToHex(slOnlyKp.secretKey.subarray(64, 80))).toBe(bytesToHex(dualKp.secretKey.subarray(64, 80)))
+    expect(bytesToHex(slOnlyKp.publicKey)).not.toBe(bytesToHex(dualKp.publicKey))
+
+    // HSM half-key audit: stateless-only pk passes; dual-mode pk (planted stateful tree) is rejected
+    expect(shrincsPkIsStatelessOnly(slOnlyKp.publicKey, slOnlyKp.secretKey.subarray(64, 80))).toBe(true)
+    expect(shrincsPkIsStatelessOnly(dualKp.publicKey, dualKp.secretKey.subarray(64, 80))).toBe(false)
+
+    const msg = utf8Encode("000011-shrincs-guardrails")
+    const fresh = createFreshShrincsState()
+    // Closed-root key refuses stateful signing without incrementing nextLeaf, and auto-dispatches to bounded stateless!
+    expect(() => shrincsSignStateful(fresh, slOnlyKp.secretKey, msg)).toThrow(/SHRINCS_CLOSED_XMSS_ROOT/)
+    expect(fresh.nextLeaf).toBe(0)
+
+    const autoSlSig = shrincsSignAuto(fresh, slOnlyKp.secretKey, msg)
+    expect(autoSlSig.length).toBe(SHRINCS_STATELESS_SIG_BYTES)
+    expect(autoSlSig[0]).toBe(SHRINCS_MODE_STATELESS)
+    expect(fresh.nextLeaf).toBe(0)
+    expect(fresh.statelessUsed).toBe(1)
+    expect(shrincsVerify(slOnlyKp.publicKey, msg, autoSlSig)).toBe(true)
+
+    // Uninitialized state is refused before emitting any signature
+    const uninit = { initialized: false, tainted: true, nextLeaf: 16, statelessUsed: 0 }
+    expect(() => shrincsSignAuto(uninit, slOnlyKp.secretKey, msg)).toThrow(/uninitialized/i)
+    expect(() => shrincsSignStatelessBounded(uninit, slOnlyKp.secretKey, msg)).toThrow(/uninitialized/i)
+
+    // Exact SHRINCS_MAX_STATELESS_SIGS (256) boundary
+    const restored = markRestoredShrincsState(createFreshShrincsState())
+    restored.statelessUsed = SHRINCS_MAX_STATELESS_SIGS - 1
+    const sig256 = shrincsSignAuto(restored, dualKp.secretKey, msg)
+    expect(sig256.length).toBe(SHRINCS_STATELESS_SIG_BYTES)
+    expect(restored.statelessUsed).toBe(SHRINCS_MAX_STATELESS_SIGS)
+    expect(shrincsVerify(dualKp.publicKey, msg, sig256)).toBe(true)
+    expect(() => shrincsSignAuto(restored, dualKp.secretKey, msg)).toThrow(/SHRINCS_MAX_STATELESS_SIGS/)
+    expect(() => shrincsSignStatelessBounded(restored, dualKp.secretKey, msg)).toThrow(/SHRINCS_MAX_STATELESS_SIGS/)
   })
 })
