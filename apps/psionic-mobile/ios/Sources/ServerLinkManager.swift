@@ -4,7 +4,7 @@ import Network
 import Security
 import UIKit
 
-private final class NoRedirectSessionDelegate: NSObject, URLSessionTaskDelegate {
+private final class NoRedirectSessionDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     func urlSession(
         _ session: URLSession,
         task: URLSessionTask,
@@ -13,6 +13,96 @@ private final class NoRedirectSessionDelegate: NSObject, URLSessionTaskDelegate 
         completionHandler: @escaping (URLRequest?) -> Void
     ) {
         completionHandler(nil)
+    }
+}
+
+/// Thread-safe rotating `URLSession` pool (`OPC-20`) that creates every `URLSessionDataTask`
+/// while holding the same lock that guards `finishTasksAndInvalidate()`.
+///
+/// This makes it structurally impossible for a detached probe or concurrent request to invoke
+/// `dataTask(with:)` on an already-invalidated `URLSession` (which throws an uncaught ObjC
+/// `NSGenericException` inside `-[__NSURLSessionLocal taskForClassInfo:]` → `SIGABRT`).
+final class RotatingUrlSessionPool: @unchecked Sendable {
+    private final class TaskCancellationBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private var task: URLSessionDataTask?
+        private var cancelled = false
+
+        func attach(_ task: URLSessionDataTask) {
+            lock.lock()
+            self.task = task
+            let shouldCancel = cancelled
+            lock.unlock()
+            if shouldCancel {
+                task.cancel()
+            }
+        }
+
+        func cancel() {
+            lock.lock()
+            cancelled = true
+            let currentTask = task
+            lock.unlock()
+            currentTask?.cancel()
+        }
+    }
+
+    private let lock = NSLock()
+    private let factory: @Sendable () -> URLSession
+    private let rotatable: Bool
+    private var current: URLSession
+
+    init(
+        fixedSession: URLSession? = nil,
+        factory: @escaping @Sendable () -> URLSession
+    ) {
+        self.factory = factory
+        if let fixedSession {
+            self.rotatable = false
+            self.current = fixedSession
+        } else {
+            self.rotatable = true
+            self.current = factory()
+        }
+    }
+
+    func rotate() {
+        guard rotatable else { return }
+        lock.lock()
+        let old = current
+        current = factory()
+        lock.unlock()
+        // Crucial OPC-20 invariant: drain already-created in-flight tasks gracefully;
+        // because every `dataTask(with:)` is created under `lock` before swap, no caller
+        // can ever create a new task on `old` after `finishTasksAndInvalidate()`.
+        old.finishTasksAndInvalidate()
+    }
+
+    func data(for request: URLRequest) async throws -> (Data, URLResponse) {
+        if Task.isCancelled {
+            throw CancellationError()
+        }
+        let box = TaskCancellationBox()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                self.lock.lock()
+                let session = self.current
+                let task = session.dataTask(with: request) { data, response, error in
+                    if let error {
+                        continuation.resume(throwing: error)
+                    } else if let response {
+                        continuation.resume(returning: (data ?? Data(), response))
+                    } else {
+                        continuation.resume(throwing: URLError(.unknown))
+                    }
+                }
+                self.lock.unlock()
+                box.attach(task)
+                task.resume()
+            }
+        } onCancel: {
+            box.cancel()
+        }
     }
 }
 
@@ -196,7 +286,7 @@ final class ServerLinkManager {
     private let vault: KeychainHostVault
     private let monitor = NWPathMonitor()
     private let monitorQueue = DispatchQueue(label: "com.openagents.psioniccode.netmonitor")
-    private var urlSession: URLSession
+    private let sessionPool: RotatingUrlSessionPool
     private let noRedirectDelegate = NoRedirectSessionDelegate()
     private var runtimeStates: [String: RuntimeHostState] = [:]
     private var activeStreams: [String: (session: URLSession, delegate: SseStreamDelegate, task: URLSessionDataTask)] = [:]
@@ -214,7 +304,10 @@ final class ServerLinkManager {
         startMonitoring: Bool = true
     ) {
         self.vault = vault
-        self.urlSession = customUrlSession ?? Self.makeRotatingSession(delegate: noRedirectDelegate)
+        let delegate = noRedirectDelegate
+        self.sessionPool = RotatingUrlSessionPool(fixedSession: customUrlSession) {
+            Self.makeRotatingSession(delegate: delegate)
+        }
         self.lastUtunSignature = Self.scanUtunInterfacesSignature()
         self.vpnActive = !self.lastUtunSignature.isEmpty
         if startMonitoring {
@@ -222,7 +315,7 @@ final class ServerLinkManager {
         }
     }
 
-    private static func makeRotatingSession(delegate: URLSessionTaskDelegate) -> URLSession {
+    private nonisolated static func makeRotatingSession(delegate: URLSessionTaskDelegate) -> URLSession {
         let cfg = URLSessionConfiguration.ephemeral
         cfg.timeoutIntervalForRequest = 12.0
         cfg.timeoutIntervalForResource = 300.0
@@ -232,10 +325,7 @@ final class ServerLinkManager {
     }
 
     private func rotateSocketPool() {
-        let old = urlSession
-        urlSession = Self.makeRotatingSession(delegate: noRedirectDelegate)
-        // Crucial OPC-20 invariant: drain in-flight tasks gracefully; never invalidateAndCancel!
-        old.finishTasksAndInvalidate()
+        sessionPool.rotate()
     }
 
     private func startPathMonitoring() {
@@ -586,7 +676,7 @@ final class ServerLinkManager {
                 req.timeoutInterval = 3.5
                 req.setValue("application/json", forHTTPHeaderField: "Accept")
                 req.setValue("1", forHTTPHeaderField: "X-Psionic-Redeem")
-                if let (data, resp) = try? await urlSession.data(for: req),
+                if let (data, resp) = try? await sessionPool.data(for: req),
                    let http = resp as? HTTPURLResponse,
                    http.statusCode == 200,
                    let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
@@ -672,7 +762,7 @@ final class ServerLinkManager {
             ]
             req.httpBody = try? JSONSerialization.data(withJSONObject: bodyObj)
             do {
-                let (data, resp) = try await urlSession.data(for: req)
+                let (data, resp) = try await sessionPool.data(for: req)
                 guard let http = resp as? HTTPURLResponse else { continue }
                 let parsed = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
                 if http.statusCode == 200, let parsed {
@@ -811,7 +901,7 @@ final class ServerLinkManager {
     /// Concurrent `3.5 s` multi-address race (`ServerLink.race`), arbitrated by
     /// `#authority` Coax `pmc_bridge_should_replace_winner`.
     func raceSingleHost(_ host: StoredPairedHost) async -> RuntimeHostState {
-        let session = self.urlSession
+        let pool = self.sessionPool
         struct ProbeResult: Sendable {
             let url: String
             let kind: String
@@ -858,7 +948,7 @@ final class ServerLinkManager {
                 preflightReq.setValue("application/json", forHTTPHeaderField: "Accept")
                 preflightReq.setValue(preflightChallenge, forHTTPHeaderField: "X-Psionic-Challenge")
                 do {
-                    let (preData, preResp) = try await session.data(for: preflightReq)
+                    let (preData, preResp) = try await pool.data(for: preflightReq)
                     let preRtt = max(0, Int(((CFAbsoluteTimeGetCurrent() - t0) * 1000.0).rounded()))
                     guard let preHttp = preResp as? HTTPURLResponse else {
                         return ProbeResult(
@@ -921,7 +1011,7 @@ final class ServerLinkManager {
             req.setValue("application/json", forHTTPHeaderField: "Accept")
             req.setValue(challenge, forHTTPHeaderField: "X-Psionic-Challenge")
             do {
-                let (data, resp) = try await session.data(for: req)
+                let (data, resp) = try await pool.data(for: req)
                 let rtt = max(0, Int(((CFAbsoluteTimeGetCurrent() - t0) * 1000.0).rounded()))
                 guard let http = resp as? HTTPURLResponse else {
                     return ProbeResult(
@@ -1235,7 +1325,7 @@ final class ServerLinkManager {
                 req.setValue("application/json", forHTTPHeaderField: "Content-Type")
                 req.httpBody = Data(body.utf8)
             }
-            let (data, resp) = try await self.urlSession.data(for: req)
+            let (data, resp) = try await self.sessionPool.data(for: req)
             let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
             return (status, String(data: data, encoding: .utf8) ?? "")
         }
@@ -1281,7 +1371,7 @@ final class ServerLinkManager {
                 req.setValue("application/json", forHTTPHeaderField: "Content-Type")
                 req.httpBody = Data(body.utf8)
             }
-            let (data, resp) = try await self.urlSession.data(for: req)
+            let (data, resp) = try await self.sessionPool.data(for: req)
             let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
             return (status, String(data: data, encoding: .utf8) ?? "")
         }
@@ -1368,7 +1458,7 @@ final class ServerLinkManager {
         ]
         sealReq.httpBody = try? JSONSerialization.data(withJSONObject: sealBody)
 
-        guard let (data, resp) = try? await urlSession.data(for: sealReq),
+        guard let (data, resp) = try? await sessionPool.data(for: sealReq),
               let http = resp as? HTTPURLResponse,
               http.statusCode == 200,
               let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
@@ -1506,7 +1596,7 @@ final class ServerLinkManager {
                 preReq.setValue("application/json", forHTTPHeaderField: "Accept")
                 preReq.setValue(preChallenge, forHTTPHeaderField: "X-Psionic-Challenge")
                 do {
-                    let (preData, preResp) = try await urlSession.data(for: preReq)
+                    let (preData, preResp) = try await sessionPool.data(for: preReq)
                     let preRtt = max(0, Int(((CFAbsoluteTimeGetCurrent() - t0) * 1000.0).rounded()))
                     let preHttp = preResp as? HTTPURLResponse
                     let headerSid = preHttp?.value(forHTTPHeaderField: "X-Psionic-Server-Id")?
@@ -1555,7 +1645,7 @@ final class ServerLinkManager {
             req.setValue("application/json", forHTTPHeaderField: "Accept")
             req.setValue(challenge, forHTTPHeaderField: "X-Psionic-Challenge")
             do {
-                let (data, resp) = try await urlSession.data(for: req)
+                let (data, resp) = try await sessionPool.data(for: req)
                 let rtt = max(0, Int(((CFAbsoluteTimeGetCurrent() - t0) * 1000.0).rounded()))
                 let http = resp as? HTTPURLResponse
                 let code = http?.statusCode ?? 0

@@ -11,6 +11,10 @@ import {
   ArcadeButton,
   RingGlyph
 } from "@openagentsinc/ui"
+import {
+  extractMobileFileDiffFromEvent,
+  type MobileFileDiff
+} from "./workbenchHelpers.ts"
 
 export type ExternalControlMode = "observed_active" | "handoff_ready"
 export type CatalogContinuationMode = "native_resume" | "psionic_fork"
@@ -37,6 +41,7 @@ export interface ExternalBannerTranscriptItem {
   readonly toolArgs?: string | undefined
   readonly toolOutput?: string | undefined
   readonly toolStatus?: "running" | "ok" | "error" | undefined
+  readonly fileDiff?: MobileFileDiff | undefined
 }
 
 export function normalizeExternalControlMode(value: unknown): ExternalControlMode {
@@ -115,24 +120,46 @@ export function appendCatalogDeltaEvents(
       next.push({ id: `cat_live_a_${itemIdx}`, kind: "assistant", text })
     } else if (kind === "tool_call") {
       const toolName = String(ev["toolName"] ?? "tool")
+      const fileDiff = extractMobileFileDiffFromEvent(ev)
       next.push({
         id: `cat_live_tc_${itemIdx}`,
         kind: "tool",
         text: toolName,
         toolName,
         toolArgs: String(ev["toolArgs"] ?? ""),
-        toolStatus: "ok"
+        toolStatus: "ok",
+        ...(fileDiff ? { fileDiff } : {})
       })
-    } else if (kind === "tool_result" && text.trim()) {
+    } else if (kind === "tool_result") {
       const toolName = String(ev["toolName"] ?? "result")
-      next.push({
-        id: `cat_live_tr_${itemIdx}`,
-        kind: "tool",
-        text: toolName,
-        toolName,
-        toolOutput: text.slice(0, 2_000),
-        toolStatus: ev["failed"] === true ? "error" : "ok"
-      })
+      const fileDiff = extractMobileFileDiffFromEvent(ev)
+      const prevIdx = next.length - 1
+      const prevItem = prevIdx >= 0 ? next[prevIdx] : undefined
+      if (
+        prevItem &&
+        prevItem.kind === "tool" &&
+        !prevItem.toolOutput &&
+        (prevItem.toolName === toolName ||
+          toolName.trim().toLowerCase() === "tool" ||
+          toolName.trim().toLowerCase() === "result")
+      ) {
+        next[prevIdx] = {
+          ...prevItem,
+          ...(text.trim() ? { toolOutput: text.slice(0, 2_000) } : {}),
+          ...(fileDiff ? { fileDiff } : {}),
+          toolStatus: ev["failed"] === true ? "error" : "ok"
+        }
+      } else if (text.trim() || fileDiff) {
+        next.push({
+          id: `cat_live_tr_${itemIdx}`,
+          kind: "tool",
+          text: toolName,
+          toolName,
+          ...(text.trim() ? { toolOutput: text.slice(0, 2_000) } : {}),
+          ...(fileDiff ? { fileDiff } : {}),
+          toolStatus: ev["failed"] === true ? "error" : "ok"
+        })
+      }
     }
   }
   return next

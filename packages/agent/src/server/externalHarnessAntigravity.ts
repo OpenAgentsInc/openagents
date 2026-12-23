@@ -35,6 +35,126 @@ const MAX_VISITED_DIRS_PER_ROOT = 1_000
 const MAX_TRANSCRIPT_FILE_BYTES = 64 * 1024 * 1024 // 64 MiB incremental tailing cap
 const MAX_FTS_SNIPPET_CHARS = 16_000
 
+const ANTIGRAVITY_DIFF_TOOL_NAMES = new Set([
+  "edit",
+  "edit_file",
+  "replace_file_content",
+  "multi_replace_file_content",
+  "str_replace_editor",
+  "write",
+  "write_file",
+  "write_to_file",
+  "apply_patch"
+])
+
+/**
+ * Antigravity's compact `transcript.jsonl` truncates large `tool_calls` payloads
+ * (marking `"truncated_fields": ["tool_calls"]`) while writing untruncated args
+ * (`Target`, `Replacement`, `Edits`, `Content`) to sibling `transcript_full.jsonl`.
+ *
+ * Selectively hydrates ONLY lines whose truncated `tool_calls` contain file edit/write
+ * calls so unified diffs are available without inflating catalog ingestion cost.
+ */
+export function hydrateAntigravityTruncatedToolCalls(
+  jsonlSlice: string,
+  transcriptPath: string
+): string {
+  if (!jsonlSlice.includes("truncated_fields") || !jsonlSlice.includes("tool_calls")) {
+    return jsonlSlice
+  }
+  if (path.basename(transcriptPath).toLowerCase() !== "transcript.jsonl") {
+    return jsonlSlice
+  }
+  const fullPath = path.join(path.dirname(transcriptPath), "transcript_full.jsonl")
+  let fullStat: fs.Stats
+  try {
+    fullStat = fs.statSync(fullPath)
+  } catch {
+    return jsonlSlice
+  }
+  if (!fullStat.isFile() || fullStat.size <= 16 || fullStat.size > MAX_TRANSCRIPT_FILE_BYTES) {
+    return jsonlSlice
+  }
+
+  const lines = jsonlSlice.split(/\r?\n/)
+  const neededStepIndices = new Set<number>()
+  const parsedByLine = new Map<number, Record<string, unknown>>()
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const raw = lines[i]!
+    if (!raw.includes("truncated_fields") || !raw.includes("tool_calls")) continue
+    let obj: unknown
+    try {
+      obj = JSON.parse(raw)
+    } catch {
+      continue
+    }
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) continue
+    const rec = obj as Record<string, unknown>
+    const trunc = rec["truncated_fields"]
+    const stepIndex = rec["step_index"]
+    const calls = rec["tool_calls"]
+    if (
+      !Array.isArray(trunc) ||
+      !trunc.includes("tool_calls") ||
+      typeof stepIndex !== "number" ||
+      !Array.isArray(calls)
+    ) {
+      continue
+    }
+    const hasDiffTool = calls.some((tc) => {
+      if (!tc || typeof tc !== "object") return false
+      const name = String((tc as Record<string, unknown>)["name"] ?? "").trim().toLowerCase()
+      return ANTIGRAVITY_DIFF_TOOL_NAMES.has(name)
+    })
+    if (hasDiffTool) {
+      neededStepIndices.add(stepIndex)
+      parsedByLine.set(i, rec)
+    }
+  }
+
+  if (neededStepIndices.size === 0) return jsonlSlice
+
+  let fullRaw: string
+  try {
+    fullRaw = fs.readFileSync(fullPath, "utf8")
+  } catch {
+    return jsonlSlice
+  }
+
+  const fullCallsByStep = new Map<number, unknown>()
+  for (const fullLine of fullRaw.split(/\r?\n/)) {
+    if (fullCallsByStep.size >= neededStepIndices.size) break
+    if (!fullLine.includes('"tool_calls"')) continue
+    let obj: unknown
+    try {
+      obj = JSON.parse(fullLine)
+    } catch {
+      continue
+    }
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) continue
+    const rec = obj as Record<string, unknown>
+    const stepIndex = rec["step_index"]
+    if (typeof stepIndex === "number" && neededStepIndices.has(stepIndex) && Array.isArray(rec["tool_calls"])) {
+      fullCallsByStep.set(stepIndex, rec["tool_calls"])
+    }
+  }
+
+  if (fullCallsByStep.size === 0) return jsonlSlice
+
+  for (const [lineIdx, rec] of parsedByLine) {
+    const stepIndex = rec["step_index"] as number
+    const fullCalls = fullCallsByStep.get(stepIndex)
+    if (fullCalls !== undefined) {
+      lines[lineIdx] = JSON.stringify({
+        ...rec,
+        tool_calls: fullCalls
+      })
+    }
+  }
+  return lines.join("\n")
+}
+
 export function classifySourceFile(
   name: string,
   harness: ExternalHarnessName

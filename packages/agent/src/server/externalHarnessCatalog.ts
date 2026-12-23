@@ -27,6 +27,7 @@ import {
   computeControlMode,
   extractExternalSessionIdFromJsonl,
   hasActiveAntigravityPresenceLock,
+  hydrateAntigravityTruncatedToolCalls,
   isSqliteBusyError,
   loadAntigravityConversationMetaMap,
   makeSyntheticTurnEvent,
@@ -231,6 +232,13 @@ function openCatalogSqliteDatabase(dbPath: string): DatabaseSync {
       prefix = '2 3'
     );
   `)
+  // Bump catalog user_version when event payload extraction gains new fields (e.g. unified edit diffs)
+  // so existing cached transcripts automatically re-index once on startup.
+  const CATALOG_SCHEMA_VERSION = 2
+  const verRow = db.prepare("PRAGMA user_version;").get() as { user_version?: number } | undefined
+  if ((verRow?.user_version ?? 0) < CATALOG_SCHEMA_VERSION) {
+    db.exec(`DELETE FROM catalog_sources; PRAGMA user_version = ${CATALOG_SCHEMA_VERSION};`)
+  }
   hardenCatalogSqlitePermissions(dbPath)
   return db
 }
@@ -647,7 +655,11 @@ export class ExternalHarnessCatalog {
       }
 
       const prevEvents = this.toDetail(prevSession, nowMs, agyMetaMap).events
-      const convertedDelta = convertConversationImport(slice.text, {
+      const effectiveDeltaText =
+        source.harness === "antigravity"
+          ? hydrateAntigravityTruncatedToolCalls(slice.text, source.filePath)
+          : slice.text
+      const convertedDelta = convertConversationImport(effectiveDeltaText, {
         source: source.harness,
         redact: true,
         nowMs: Math.floor(source.mtimeMs)
@@ -737,7 +749,11 @@ export class ExternalHarnessCatalog {
       }
     }
 
-    const converted = convertConversationImport(rawContent, {
+    const effectiveRawContent =
+      source.harness === "antigravity"
+        ? hydrateAntigravityTruncatedToolCalls(rawContent, source.filePath)
+        : rawContent
+    const converted = convertConversationImport(effectiveRawContent, {
       source: source.harness,
       redact: true,
       nowMs: Math.floor(source.mtimeMs)

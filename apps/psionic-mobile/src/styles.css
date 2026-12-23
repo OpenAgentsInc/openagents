@@ -411,6 +411,13 @@ html[data-kb-open="true"] .pm-thread-floating-controls-bottom {
   overflow-x: auto;
 }
 
+.pm-tool-detail .oa-diff {
+  margin-top: 4px;
+  max-height: 46vh;
+  overflow: auto;
+  border-radius: 8px;
+}
+
 .pm-diff-chip {
   font-variant-numeric: tabular-nums;
 }

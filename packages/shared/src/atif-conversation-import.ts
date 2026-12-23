@@ -436,6 +436,240 @@ const formatToolArgsForCloudEvent = (toolName: string, args: unknown): string =>
   return boundText(stringifyUnknown(unwrapped), MAX_IMPORT_TOOL_ARGS_CHARS)
 }
 
+const MAX_IMPORT_DIFF_CHARS = 24_000
+
+const EDIT_DIFF_TOOLS = new Set([
+  "edit",
+  "edit_file",
+  "replace_file_content",
+  "multi_replace_file_content",
+  "str_replace_editor"
+])
+
+const WRITE_DIFF_TOOLS = new Set(["write", "write_file", "write_to_file"])
+
+const splitLinesNormalized = (text: string): ReadonlyArray<string> =>
+  text.length === 0 ? [] : text.replace(/\r\n/g, "\n").split("\n")
+
+const buildUnifiedDiffHunksFromPair = (
+  oldText: string,
+  newText: string,
+  baseStartLine: number,
+  contextRadius = 3
+): string => {
+  const oldLines = splitLinesNormalized(oldText)
+  const newLines = splitLinesNormalized(newText)
+  if (oldLines.length === 0 && newLines.length === 0) return ""
+
+  // Trim identical leading/trailing lines while preserving up to `contextRadius` lines of context.
+  let prefix = 0
+  const minLen = Math.min(oldLines.length, newLines.length)
+  while (prefix < minLen && oldLines[prefix] === newLines[prefix]) {
+    prefix += 1
+  }
+  let suffix = 0
+  while (
+    suffix < oldLines.length - prefix &&
+    suffix < newLines.length - prefix &&
+    oldLines[oldLines.length - 1 - suffix] === newLines[newLines.length - 1 - suffix]
+  ) {
+    suffix += 1
+  }
+  if (prefix === oldLines.length && prefix === newLines.length) return ""
+
+  const leadCtxStart = Math.max(0, prefix - contextRadius)
+  const trailCtxEndOld = Math.min(oldLines.length, oldLines.length - suffix + contextRadius)
+  const trailCtxEndNew = Math.min(newLines.length, newLines.length - suffix + contextRadius)
+
+  const midOld = oldLines.slice(prefix, oldLines.length - suffix)
+  const midNew = newLines.slice(prefix, newLines.length - suffix)
+
+  type DiffOp = { readonly kind: "ctx" | "del" | "add"; readonly line: string }
+  const ops: Array<DiffOp> = []
+  for (let i = leadCtxStart; i < prefix; i += 1) {
+    ops.push({ kind: "ctx", line: oldLines[i]! })
+  }
+
+  // Exact LCS line diff for reasonable middle spans; direct del/add hunk for massive rewrites.
+  if (midOld.length > 0 && midNew.length > 0 && midOld.length * midNew.length <= 200_000) {
+    const m = midOld.length
+    const n = midNew.length
+    const dp = new Int32Array((m + 1) * (n + 1))
+    const stride = n + 1
+    for (let i = m - 1; i >= 0; i -= 1) {
+      const a = midOld[i]!
+      const row = i * stride
+      const nextRow = (i + 1) * stride
+      for (let j = n - 1; j >= 0; j -= 1) {
+        if (a === midNew[j]) {
+          dp[row + j] = dp[nextRow + j + 1]! + 1
+        } else {
+          const down = dp[nextRow + j]!
+          const right = dp[row + j + 1]!
+          dp[row + j] = down >= right ? down : right
+        }
+      }
+    }
+    let i = 0
+    let j = 0
+    while (i < m && j < n) {
+      if (midOld[i] === midNew[j]) {
+        ops.push({ kind: "ctx", line: midOld[i]! })
+        i += 1
+        j += 1
+      } else if (dp[(i + 1) * stride + j]! >= dp[i * stride + j + 1]!) {
+        ops.push({ kind: "del", line: midOld[i]! })
+        i += 1
+      } else {
+        ops.push({ kind: "add", line: midNew[j]! })
+        j += 1
+      }
+    }
+    while (i < m) {
+      ops.push({ kind: "del", line: midOld[i]! })
+      i += 1
+    }
+    while (j < n) {
+      ops.push({ kind: "add", line: midNew[j]! })
+      j += 1
+    }
+  } else {
+    for (const line of midOld) ops.push({ kind: "del", line })
+    for (const line of midNew) ops.push({ kind: "add", line })
+  }
+
+  for (let i = oldLines.length - suffix; i < trailCtxEndOld; i += 1) {
+    ops.push({ kind: "ctx", line: oldLines[i]! })
+  }
+
+  const oldStart = Math.max(1, baseStartLine + leadCtxStart)
+  const oldCount = trailCtxEndOld - leadCtxStart
+  const newStart = Math.max(1, baseStartLine + leadCtxStart)
+  const newCount = trailCtxEndNew - leadCtxStart
+
+  const out: Array<string> = [`@@ -${oldStart},${oldCount} +${newStart},${newCount} @@`]
+  for (const op of ops) {
+    const prefixChar = op.kind === "add" ? "+" : op.kind === "del" ? "-" : " "
+    out.push(`${prefixChar}${op.line}`)
+  }
+  return out.join("\n")
+}
+
+const parseStartLineFromObservation = (obsText?: string): number => {
+  if (!obsText) return 1
+  const match = /\bstarting at line\s+(\d+)\b/i.exec(obsText)
+  if (!match) return 1
+  const parsed = Number.parseInt(match[1]!, 10)
+  return Number.isFinite(parsed) && parsed >= 1 ? parsed : 1
+}
+
+const extractUnifiedDiffFromToolCall = (
+  toolName: string,
+  args: unknown,
+  obsText?: string
+): string => {
+  const lower = toolName.trim().toLowerCase()
+  const unwrapped = unwrapToolArgs(args)
+  if (!isRecord(unwrapped)) return ""
+
+  if (lower === "apply_patch") {
+    const rawPatch = pickStringField(unwrapped, ["patch", "input", "diff"])
+    return rawPatch ? boundText(rawPatch, MAX_IMPORT_DIFF_CHARS) : ""
+  }
+
+  if (WRITE_DIFF_TOOLS.has(lower)) {
+    const content =
+      typeof unwrapped["Content"] === "string"
+        ? unwrapped["Content"]
+        : typeof unwrapped["content"] === "string"
+          ? unwrapped["content"]
+          : typeof unwrapped["CodeContent"] === "string"
+            ? unwrapped["CodeContent"]
+            : undefined
+    if (content === undefined || content.length === 0) return ""
+    const lines = splitLinesNormalized(content)
+    const patch = [`@@ -0,0 +1,${lines.length} @@`, ...lines.map((l) => `+${l}`)].join("\n")
+    return boundText(patch, MAX_IMPORT_DIFF_CHARS)
+  }
+
+  if (EDIT_DIFF_TOOLS.has(lower)) {
+    const startLineFromArgs = asFiniteNumber(unwrapped["StartLine"])
+    const baseStartLine =
+      startLineFromArgs !== undefined && startLineFromArgs >= 1
+        ? Math.floor(startLineFromArgs)
+        : parseStartLineFromObservation(obsText)
+
+    const pairs: Array<{ readonly oldStr: string; readonly newStr: string; readonly startLine: number }> = []
+    const multi = unwrapped["Edits"] ?? unwrapped["edits"] ?? unwrapped["ReplacementChunks"]
+    if (Array.isArray(multi)) {
+      for (const entry of multi) {
+        if (!isRecord(entry)) continue
+        const oldStr =
+          typeof entry["Target"] === "string"
+            ? entry["Target"]
+            : typeof entry["old_string"] === "string"
+              ? entry["old_string"]
+              : typeof entry["oldString"] === "string"
+                ? entry["oldString"]
+                : typeof entry["TargetContent"] === "string"
+                  ? entry["TargetContent"]
+                  : undefined
+        const newStr =
+          typeof entry["Replacement"] === "string"
+            ? entry["Replacement"]
+            : typeof entry["new_string"] === "string"
+              ? entry["new_string"]
+              : typeof entry["newString"] === "string"
+                ? entry["newString"]
+                : typeof entry["ReplacementContent"] === "string"
+                  ? entry["ReplacementContent"]
+                  : undefined
+        if (oldStr !== undefined && newStr !== undefined && oldStr !== newStr) {
+          const entryStart = asFiniteNumber(entry["StartLine"])
+          pairs.push({
+            oldStr,
+            newStr,
+            startLine: entryStart !== undefined && entryStart >= 1 ? Math.floor(entryStart) : baseStartLine
+          })
+        }
+      }
+    } else {
+      const oldStr =
+        typeof unwrapped["Target"] === "string"
+          ? unwrapped["Target"]
+          : typeof unwrapped["old_string"] === "string"
+            ? unwrapped["old_string"]
+            : typeof unwrapped["oldString"] === "string"
+              ? unwrapped["oldString"]
+              : typeof unwrapped["TargetContent"] === "string"
+                ? unwrapped["TargetContent"]
+                : undefined
+      const newStr =
+        typeof unwrapped["Replacement"] === "string"
+          ? unwrapped["Replacement"]
+          : typeof unwrapped["new_string"] === "string"
+            ? unwrapped["new_string"]
+            : typeof unwrapped["newString"] === "string"
+              ? unwrapped["newString"]
+              : typeof unwrapped["ReplacementContent"] === "string"
+                ? unwrapped["ReplacementContent"]
+                : undefined
+      if (oldStr !== undefined && newStr !== undefined && oldStr !== newStr) {
+        pairs.push({ oldStr, newStr, startLine: baseStartLine })
+      }
+    }
+
+    if (pairs.length === 0) return ""
+    const hunks = pairs
+      .map((p) => buildUnifiedDiffHunksFromPair(p.oldStr, p.newStr, p.startLine))
+      .filter((h) => h.length > 0)
+    if (hunks.length === 0) return ""
+    return boundText(hunks.join("\n"), MAX_IMPORT_DIFF_CHARS)
+  }
+
+  return ""
+}
+
 const isObservationError = (obs: RawAtifObservationResult): boolean => {
   if (obs.is_error === true) return true
   const trimmed = obs.content.trimStart()
@@ -615,6 +849,12 @@ const mapAtifStepsToCloudEvents = (opts: {
 
     for (const tc of step.tool_calls ?? []) {
       const formattedArgs = formatToolArgsForCloudEvent(tc.function_name, tc.arguments)
+      const matched = obsByCallId.get(tc.tool_call_id)
+      const synthesizedDiff = extractUnifiedDiffFromToolCall(
+        tc.function_name,
+        tc.arguments,
+        matched?.content
+      )
       pushEvent({
         turn: currentTurnId,
         kind: "tool_call",
@@ -622,7 +862,7 @@ const mapAtifStepsToCloudEvents = (opts: {
         toolId: tc.tool_call_id,
         toolName: tc.function_name,
         toolArgs: formattedArgs,
-        diff: "",
+        diff: synthesizedDiff,
         failed: false,
         approvalStatus: "",
         compute: "cloud",
@@ -635,7 +875,6 @@ const mapAtifStepsToCloudEvents = (opts: {
         createdAtMs: tsMs
       })
 
-      const matched = obsByCallId.get(tc.tool_call_id)
       if (matched) {
         obsByCallId.delete(tc.tool_call_id)
         const failed = isObservationError(matched)
@@ -646,7 +885,7 @@ const mapAtifStepsToCloudEvents = (opts: {
           toolId: tc.tool_call_id,
           toolName: tc.function_name,
           toolArgs: formattedArgs,
-          diff: "",
+          diff: synthesizedDiff,
           failed,
           approvalStatus: "",
           compute: "cloud",
@@ -667,7 +906,7 @@ const mapAtifStepsToCloudEvents = (opts: {
           toolId: tc.tool_call_id,
           toolName: tc.function_name,
           toolArgs: formattedArgs,
-          diff: "",
+          diff: synthesizedDiff,
           failed: false,
           approvalStatus: "",
           compute: "cloud",

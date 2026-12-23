@@ -998,4 +998,38 @@ final class PsionicMobileCoreTests: XCTestCase {
         )
         XCTAssertEqual((parsedPushBody?["pushPublicKey"] as? String)?.isEmpty, false)
     }
+
+    func testRotatingUrlSessionPoolConcurrentRotateAndRequestsNeverCrashes() async {
+        // Regression test for TestFlight 0.7.0 (2) SIGABRT in ServerLinkManager.raceSingleHost:
+        // rotating URLSession via `finishTasksAndInvalidate()` concurrently with detached probes
+        // must never invoke `dataTask(with:)` on an invalidated session.
+        let pool = RotatingUrlSessionPool {
+            let cfg = URLSessionConfiguration.ephemeral
+            cfg.timeoutIntervalForRequest = 0.25
+            cfg.timeoutIntervalForResource = 0.5
+            cfg.waitsForConnectivity = false
+            return URLSession(configuration: cfg)
+        }
+        let targetUrl = URL(string: "http://127.0.0.1:1/api/health")!
+        await withTaskGroup(of: Void.self) { group in
+            for _ in 0..<8 {
+                group.addTask {
+                    for _ in 0..<25 {
+                        pool.rotate()
+                        try? await Task.sleep(nanoseconds: 500_000)
+                    }
+                }
+            }
+            for _ in 0..<40 {
+                group.addTask {
+                    var req = URLRequest(url: targetUrl)
+                    req.timeoutInterval = 0.25
+                    _ = try? await pool.data(for: req)
+                }
+            }
+        }
+        // Surviving without NSGenericException ("Task created in a session that has been invalidated")
+        // proves lock-synchronized task creation + rotation is race-free.
+        XCTAssertTrue(true)
+    }
 }

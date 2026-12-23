@@ -2529,6 +2529,7 @@ const OpenCatalogSessionCommand = Command.make(
           }
         } else if (kind === "tool_call") {
           const toolName = String(ev["toolName"] ?? "tool")
+          const fileDiff = extractMobileFileDiffFromEvent(ev)
           const itemIdx = items.length
           items.push({
             id: `cat_tc_${idx}`,
@@ -2536,19 +2537,22 @@ const OpenCatalogSessionCommand = Command.make(
             text: toolName,
             toolName,
             toolArgs: String(ev["toolArgs"] ?? ""),
-            toolStatus: "ok"
+            toolStatus: "ok",
+            ...(fileDiff ? { fileDiff } : {})
           })
           if (toolId) toolIndexById.set(toolId, itemIdx)
         } else if (kind === "tool_result") {
+          const fileDiff = extractMobileFileDiffFromEvent(ev)
           const matchedIdx = toolId ? toolIndexById.get(toolId) : undefined
           if (matchedIdx !== undefined && items[matchedIdx]?.kind === "tool") {
             const existing = items[matchedIdx]!
             items[matchedIdx] = {
               ...existing,
               ...(text.trim() ? { toolOutput: truncateToolOutputMiddle(text, 2_000) } : {}),
+              ...(fileDiff ? { fileDiff } : {}),
               toolStatus: ev["failed"] === true ? "error" : "ok"
             }
-          } else if (text.trim()) {
+          } else if (text.trim() || fileDiff) {
             const prevIdx = items.length - 1
             const prevItem = prevIdx >= 0 ? items[prevIdx] : undefined
             const rawResName = String(ev["toolName"] ?? "result").trim().toLowerCase()
@@ -2560,7 +2564,8 @@ const OpenCatalogSessionCommand = Command.make(
             ) {
               items[prevIdx] = {
                 ...prevItem,
-                toolOutput: truncateToolOutputMiddle(text, 2_000),
+                ...(text.trim() ? { toolOutput: truncateToolOutputMiddle(text, 2_000) } : {}),
+                ...(fileDiff ? { fileDiff } : {}),
                 toolStatus: ev["failed"] === true ? "error" : "ok"
               }
             } else {
@@ -2569,7 +2574,8 @@ const OpenCatalogSessionCommand = Command.make(
                 kind: "tool",
                 text: String(ev["toolName"] ?? "result"),
                 toolName: String(ev["toolName"] ?? "result"),
-                toolOutput: truncateToolOutputMiddle(text, 2_000),
+                ...(text.trim() ? { toolOutput: truncateToolOutputMiddle(text, 2_000) } : {}),
+                ...(fileDiff ? { fileDiff } : {}),
                 toolStatus: ev["failed"] === true ? "error" : "ok"
               })
             }
@@ -5477,7 +5483,10 @@ export const PsionicMobileApp = Html.component({
         diffDrawerLoading: false,
         diffFocusFile: undefined,
         diffBranch: undefined,
-        sessionDiffs: [],
+        sessionDiffs: collectLocalFallbackDiffs(
+          items as ReadonlyArray<TranscriptItemView>,
+          []
+        ),
         questionSelections: {},
         settlingApprovalId: undefined,
         followingTail: true,
@@ -9042,8 +9051,14 @@ export const PsionicMobileApp = Html.component({
                     toolOutput: item.toolOutput
                   })
                   const expandKey = `tool:${item.id}`
+                  const inlineDiffPatch = item.fileDiff
+                    ? engineFileDiffToUnifiedPatch(item.fileDiff)
+                    : ""
+                  const hasInlineDiff = inlineDiffPatch.trim().length > 0
                   const hasDetails = Boolean(
-                    summary.cleanOutput || (item.toolArgs && item.toolArgs.trim().length > 0)
+                    hasInlineDiff ||
+                      summary.cleanOutput ||
+                      (item.toolArgs && item.toolArgs.trim().length > 0)
                   )
                   const isExpanded = hasDetails && batchExpandMap.get(expandKey) === true
                   const detailCode =
@@ -9126,17 +9141,29 @@ export const PsionicMobileApp = Html.component({
                             })
                           : null
                       ),
-                      isExpanded && detailCode
+                      isExpanded && (hasInlineDiff || detailCode)
                         ? h.div
                             .class("pm-tool-detail")
                             .attrs({ "data-testid": `tool-detail-${item.id}` })
                             .children(
-                              CodeBlock(h, {
-                                language: summary.language,
-                                code: detailCode,
-                                showCopyButton: false,
-                                className: "pm-code"
-                              })
+                              hasInlineDiff && item.fileDiff
+                                ? DiffView(h, {
+                                    path: item.fileDiff.file,
+                                    status: item.fileDiff.status,
+                                    additions: item.fileDiff.additions,
+                                    deletions: item.fileDiff.deletions,
+                                    patch: inlineDiffPatch,
+                                    layout: "unified",
+                                    showHeader: false,
+                                    keyPrefix: `tool-inline-diff-${item.id}`,
+                                    testId: `tool-diff-${item.id}`
+                                  })
+                                : CodeBlock(h, {
+                                    language: summary.language,
+                                    code: detailCode ?? "",
+                                    showCopyButton: false,
+                                    className: "pm-code"
+                                  })
                             )
                         : null,
                       renderTranscriptAttachmentsRow(h, {

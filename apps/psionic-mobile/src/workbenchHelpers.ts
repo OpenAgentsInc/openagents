@@ -10,6 +10,7 @@ export interface MobileFileDiff {
   readonly additions: number
   readonly deletions: number
   readonly status: "added" | "modified" | "deleted"
+  readonly patch?: string | undefined
 }
 
 export interface ParsedQuestionOption {
@@ -307,6 +308,48 @@ export function extractMobileFileDiffFromEvent(
     }
   }
 
+  if (typeof persisted === "string" && persisted.trim().length > 0) {
+    const patch = persisted.trim()
+    const rawArgs = typeof ev["toolArgs"] === "string" ? ev["toolArgs"].trim() : ""
+    const toolName =
+      typeof ev["toolName"] === "string" ? ev["toolName"].trim().toLowerCase() : ""
+    let file: string | undefined
+    const argPathMatch = /^(?:Edit|Write|Read)\s+(.+)$/i.exec(rawArgs)
+    if (argPathMatch && argPathMatch[1]?.trim()) {
+      file = argPathMatch[1].trim()
+    } else if (rawArgs.includes("/") && !rawArgs.includes("\n")) {
+      file = rawArgs
+    }
+    if (!file) {
+      const hdrMatch = /^\+\+\+\s+(?:b\/)?([^\n\t]+)/m.exec(patch)
+      if (hdrMatch && hdrMatch[1]?.trim()) {
+        file = hdrMatch[1].trim()
+      }
+    }
+    let additions = 0
+    let deletions = 0
+    for (const line of patch.split(/\r?\n/)) {
+      if (line.startsWith("+++") || line.startsWith("---") || line.startsWith("@@")) continue
+      if (line.startsWith("+")) additions += 1
+      else if (line.startsWith("-")) deletions += 1
+    }
+    if (additions > 0 || deletions > 0) {
+      return {
+        file: file ?? "file",
+        before: "",
+        after: "",
+        additions,
+        deletions,
+        status:
+          (toolName === "write" || toolName === "write_file" || toolName === "write_to_file") &&
+          deletions === 0
+            ? "added"
+            : "modified",
+        patch
+      }
+    }
+  }
+
   return undefined
 }
 
@@ -377,6 +420,9 @@ export function previewApprovalFileDiff(
 }
 
 export function engineFileDiffToUnifiedPatch(diff: MobileFileDiff, contextRadius = 3): string {
+  if (typeof diff.patch === "string" && diff.patch.trim().length > 0) {
+    return diff.patch
+  }
   const oldLines =
     diff.before.length === 0 ? [] : diff.before.replace(/\r\n/g, "\n").split("\n")
   const newLines =
@@ -670,6 +716,7 @@ export function resolveToolOutputLanguage(
   if (normalized.length > 0 && normalized !== "tool" && normalized !== "result") {
     return normalized
   }
+
   return undefined
 }
 
