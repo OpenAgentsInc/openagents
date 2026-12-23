@@ -31,6 +31,10 @@ import {
 } from "./pairingAuth.ts"
 import { SessionHost } from "./sessionHost.ts"
 import { confineSessionFileOrUploadPath } from "./mobileAttachmentUpload.ts"
+import {
+  validateMobileClientMcpInvocation,
+  type MobileClientMcpBroker
+} from "./mobileClientMcp.ts"
 import { handleAuthenticatedMobileWorkbenchRoutesEffect } from "./mobileWorkbenchRoutes.ts"
 
 const MOBILE_ALLOWED_ORIGINS = new Set([
@@ -88,6 +92,7 @@ export interface MobilePairingRouteConfig {
   readonly catalog: ExternalHarnessCatalog
   readonly previewCoordinator?: BrowserPreviewTunnelCoordinator | undefined
   readonly getForbiddenPreviewPorts?: (() => Iterable<number>) | undefined
+  readonly clientMcp?: MobileClientMcpBroker | undefined
   readonly defaultPort?: number | undefined
   readonly defaultDirectory?: string | undefined
   readonly extraCandidateUrls?: ReadonlyArray<PairingCandidateUrl> | undefined
@@ -689,6 +694,190 @@ export const handleAuthenticatedMobileRoutesEffect = (
         status: 200,
         headers: { "cache-control": "no-store", ...cors }
       })
+    }
+
+    // 3c. Consent-gated Reverse Mobile MCP (`#15047`):
+    // - `POST /api/session/:id/client-mcp/reply` (`paired_remote` only)
+    // - `POST /api/session/:id/client-mcp/request` (`local_owner` only)
+    // - `GET /api/session/:id/client-mcp/pending` (`local_owner` or `paired_remote`)
+    const clientMcpMatch = /^\/(?:api\/)?session\/([^/]+)\/client-mcp\/(reply|request|pending)$/.exec(
+      pathname
+    )
+    if (clientMcpMatch) {
+      const sessionId = decodeURIComponent(clientMcpMatch[1]!)
+      const action = clientMcpMatch[2]!
+
+      if (action === "pending" && req.method === "GET") {
+        const sessionOpt = yield* host.getSession(sessionId).pipe(Effect.option)
+        if (sessionOpt._tag === "None") {
+          return HttpServerResponse.jsonUnsafe(
+            { _tag: "SessionNotFoundError", sessionID: sessionId, message: "Session not found" },
+            { status: 404, headers: { "cache-control": "no-store", ...cors } }
+          )
+        }
+        return HttpServerResponse.jsonUnsafe(
+          {
+            sessionID: sessionId,
+            requests: cfg.clientMcp ? cfg.clientMcp.listPending(sessionId, nowMs) : []
+          },
+          { status: 200, headers: { "cache-control": "no-store", ...cors } }
+        )
+      }
+
+      if (action === "reply" && req.method === "POST") {
+        if (callerKind !== "paired_remote" || !pairedPrincipal) {
+          return HttpServerResponse.jsonUnsafe(
+            {
+              _tag: "NonLoopbackForbiddenError",
+              url: req.url,
+              message: "POST /api/session/:id/client-mcp/reply requires a paired_remote session token"
+            },
+            { status: 403, headers: { "cache-control": "no-store", ...cors } }
+          )
+        }
+        if (!cfg.clientMcp) {
+          return HttpServerResponse.jsonUnsafe(
+            { _tag: "InvalidRequestError", message: "Client MCP broker is unavailable" },
+            { status: 501, headers: { "cache-control": "no-store", ...cors } }
+          )
+        }
+        const sessionOpt = yield* host.getSession(sessionId).pipe(Effect.option)
+        if (sessionOpt._tag === "None") {
+          return HttpServerResponse.jsonUnsafe(
+            { _tag: "SessionNotFoundError", sessionID: sessionId, message: "Session not found" },
+            { status: 404, headers: { "cache-control": "no-store", ...cors } }
+          )
+        }
+        const abOpt = yield* req.arrayBuffer.pipe(Effect.option)
+        if (abOpt._tag === "None" || abOpt.value.byteLength === 0) {
+          return HttpServerResponse.jsonUnsafe(
+            { _tag: "InvalidRequestError", message: "Expected JSON body" },
+            { status: 400, headers: { "cache-control": "no-store", ...cors } }
+          )
+        }
+        let body: Record<string, unknown>
+        try {
+          body = JSON.parse(Buffer.from(abOpt.value).toString("utf8")) as Record<string, unknown>
+        } catch {
+          return HttpServerResponse.jsonUnsafe(
+            { _tag: "InvalidRequestError", message: "Malformed JSON body" },
+            { status: 400, headers: { "cache-control": "no-store", ...cors } }
+          )
+        }
+        if (typeof body !== "object" || body === null || Array.isArray(body)) {
+          return HttpServerResponse.jsonUnsafe(
+            { _tag: "InvalidRequestError", message: "Expected JSON object body" },
+            { status: 400, headers: { "cache-control": "no-store", ...cors } }
+          )
+        }
+        const callId = typeof body["callId"] === "string" ? body["callId"] : ""
+        const approved = body["approved"]
+        if (!callId.trim() || typeof approved !== "boolean") {
+          return HttpServerResponse.jsonUnsafe(
+            {
+              _tag: "InvalidRequestError",
+              message: "callId (non-empty string) and approved (boolean) are required"
+            },
+            { status: 400, headers: { "cache-control": "no-store", ...cors } }
+          )
+        }
+        const settled = cfg.clientMcp.settleReply({
+          sessionID: sessionId,
+          callId,
+          deviceId: pairedPrincipal.deviceId,
+          approved,
+          result: body["result"],
+          error: typeof body["error"] === "string" ? body["error"] : undefined,
+          nowMs
+        })
+        if (!settled.ok) {
+          return HttpServerResponse.jsonUnsafe(
+            { _tag: settled.tag, message: settled.message },
+            { status: settled.status, headers: { "cache-control": "no-store", ...cors } }
+          )
+        }
+        return HttpServerResponse.jsonUnsafe(
+          {
+            ok: true,
+            callId: settled.resolution.callId,
+            sessionID: settled.resolution.sessionID,
+            toolName: settled.resolution.toolName,
+            approved: settled.resolution.approved,
+            settledByDeviceId: settled.resolution.settledByDeviceId,
+            settledAtMs: settled.resolution.settledAtMs
+          },
+          { status: 200, headers: { "cache-control": "no-store", ...cors } }
+        )
+      }
+
+      if (action === "request" && req.method === "POST") {
+        if (callerKind !== "local_owner") {
+          return HttpServerResponse.jsonUnsafe(
+            {
+              _tag: "NonLoopbackForbiddenError",
+              url: req.url,
+              message: "POST /api/session/:id/client-mcp/request requires local_owner authentication"
+            },
+            { status: 403, headers: { "cache-control": "no-store", ...cors } }
+          )
+        }
+        if (!cfg.clientMcp) {
+          return HttpServerResponse.jsonUnsafe(
+            { _tag: "InvalidRequestError", message: "Client MCP broker is unavailable" },
+            { status: 501, headers: { "cache-control": "no-store", ...cors } }
+          )
+        }
+        const sessionOpt = yield* host.getSession(sessionId).pipe(Effect.option)
+        if (sessionOpt._tag === "None") {
+          return HttpServerResponse.jsonUnsafe(
+            { _tag: "SessionNotFoundError", sessionID: sessionId, message: "Session not found" },
+            { status: 404, headers: { "cache-control": "no-store", ...cors } }
+          )
+        }
+        const abOpt = yield* req.arrayBuffer.pipe(Effect.option)
+        if (abOpt._tag === "None" || abOpt.value.byteLength === 0) {
+          return HttpServerResponse.jsonUnsafe(
+            { _tag: "InvalidRequestError", message: "Expected JSON body" },
+            { status: 400, headers: { "cache-control": "no-store", ...cors } }
+          )
+        }
+        let body: Record<string, unknown>
+        try {
+          body = JSON.parse(Buffer.from(abOpt.value).toString("utf8")) as Record<string, unknown>
+        } catch {
+          return HttpServerResponse.jsonUnsafe(
+            { _tag: "InvalidRequestError", message: "Malformed JSON body" },
+            { status: 400, headers: { "cache-control": "no-store", ...cors } }
+          )
+        }
+        const validated = validateMobileClientMcpInvocation(body["toolName"], body["args"])
+        if (!validated.ok) {
+          return HttpServerResponse.jsonUnsafe(
+            { _tag: "InvalidRequestError", message: validated.message },
+            { status: 400, headers: { "cache-control": "no-store", ...cors } }
+          )
+        }
+        const timeoutMs =
+          typeof body["timeoutMs"] === "number" && Number.isFinite(body["timeoutMs"])
+            ? Math.floor(body["timeoutMs"])
+            : undefined
+        const resolution = yield* cfg.clientMcp.requestToolEffect({
+          sessionID: sessionId,
+          toolName: validated.toolName,
+          args: validated.args,
+          timeoutMs
+        })
+        return HttpServerResponse.jsonUnsafe(
+          {
+            ok: !resolution.timedOut,
+            ...resolution
+          },
+          {
+            status: resolution.timedOut ? 408 : 200,
+            headers: { "cache-control": "no-store", ...cors }
+          }
+        )
+      }
     }
 
     // 4. Local Computer Multi-Harness Catalog (`/api/catalog/session*`)

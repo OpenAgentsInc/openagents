@@ -4,6 +4,7 @@ import {
   type DiscoveredLanHost,
   type DoctorCheckProbe,
   type HostDoctorReport,
+  type LiveActivityTurnPhase,
   type MobileBridgeRpcMethod,
   type MobileBridgeRpcParams,
   type MobileBridgeRpcResult,
@@ -18,6 +19,7 @@ import {
   type MobilePickedAttachment,
   type MobileAttachmentSourceKind,
   type MobileSseFrameEvent,
+  type MobileVoiceDuplexEvent,
   type PairedHostSummary,
   type PendingPairPreview,
   PSIONIC_MOBILE_BRIDGE_SCHEMA_V1,
@@ -35,6 +37,7 @@ export {
   type DiscoveredLanHost,
   type DoctorCheckProbe,
   type HostDoctorReport,
+  type LiveActivityTurnPhase,
   type MobileAttachmentSourceKind,
   type MobileBridgeRpcMethod,
   type MobileBridgeRpcParams,
@@ -49,6 +52,7 @@ export {
   type MobilePendingShareItem,
   type MobilePickedAttachment,
   type MobileSseFrameEvent,
+  type MobileVoiceDuplexEvent,
   type PairedHostSummary,
   type PendingPairPreview
 }
@@ -67,6 +71,7 @@ interface PsionicMobileWindow extends Window {
   __psionicMobileNetworkChanged?: (payload: MobileNetworkChangeEvent) => void
   __psionicMobileOpenPairUri?: (payload: { readonly uri?: string }) => void
   __psionicMobilePendingShare?: () => void
+  __psionicMobileVoiceEvent?: (payload: MobileVoiceDuplexEvent) => void
   webkit?: {
     readonly messageHandlers?: {
       readonly psionicMobile?: {
@@ -93,6 +98,7 @@ const sseListeners = new Set<(frame: MobileSseFrameEvent) => void>()
 const networkListeners = new Set<(event: MobileNetworkChangeEvent) => void>()
 const pairUriListeners = new Set<(uri: string) => void>()
 const pendingShareListeners = new Set<() => void>()
+const voiceEventListeners = new Set<(event: MobileVoiceDuplexEvent) => void>()
 
 let browserMockPickedAttachments: ReadonlyArray<MobilePickedAttachment> | undefined
 const browserPendingSharesQueue: Array<MobilePendingShareItem> = []
@@ -319,6 +325,9 @@ const ensureReceiverInstalled = (): void => {
   w.__psionicMobilePendingShare = () => {
     for (const fn of pendingShareListeners) fn()
   }
+  w.__psionicMobileVoiceEvent = (ev: MobileVoiceDuplexEvent) => {
+    for (const fn of voiceEventListeners) fn(ev)
+  }
   receiverInstalled = true
 }
 
@@ -355,6 +364,16 @@ export const subscribePendingSharesAvailable = (listener: () => void): (() => vo
   pendingShareListeners.add(listener)
   return () => {
     pendingShareListeners.delete(listener)
+  }
+}
+
+export const subscribeMobileVoiceEvents = (
+  listener: (event: MobileVoiceDuplexEvent) => void
+): (() => void) => {
+  ensureReceiverInstalled()
+  voiceEventListeners.add(listener)
+  return () => {
+    voiceEventListeners.delete(listener)
   }
 }
 
@@ -476,7 +495,15 @@ const parseBridgeRpcResult = (raw: unknown): MobileBridgeRpcResult => {
         ? null
         : typeof r["cloudVault"] === "object" && r["cloudVault"] !== null
           ? (r["cloudVault"] as MobileCloudVaultRecord)
-          : undefined
+          : undefined,
+    active: typeof r["active"] === "boolean" ? r["active"] : undefined,
+    aecEnabled: typeof r["aecEnabled"] === "boolean" ? r["aecEnabled"] : undefined,
+    sampleRateHz: typeof r["sampleRateHz"] === "number" ? r["sampleRateHz"] : undefined,
+    endpoint: typeof r["endpoint"] === "string" ? r["endpoint"] : undefined,
+    activityActive: typeof r["activityActive"] === "boolean" ? r["activityActive"] : undefined,
+    throttled: typeof r["throttled"] === "boolean" ? r["throttled"] : undefined,
+    openedUrl: typeof r["openedUrl"] === "string" ? r["openedUrl"] : undefined,
+    shared: typeof r["shared"] === "boolean" ? r["shared"] : undefined
   }
 }
 
@@ -1112,6 +1139,54 @@ async function runBrowserBridgeFallback(
     case "preview.close": {
       lastBrowserPreviewUrl = undefined
       return { ok: true }
+    }
+    case "voice.startDuplex": {
+      const endpoint = (params.gatewayUrl ?? "https://openagents.com/api/v1").trim()
+      const parsed = new URL(endpoint)
+      const host = parsed.hostname.toLowerCase()
+      const allowedCloud =
+        (parsed.protocol === "https:" &&
+          (host === "openagents.com" || host === "staging.openagents.com") &&
+          parsed.pathname.startsWith("/api/v1")) ||
+        Boolean(params.hostId)
+      if (!allowedCloud) {
+        throw new Error("Voice endpoint must route through https://openagents.com/api/v1 or a paired host")
+      }
+      return {
+        ok: true,
+        active: true,
+        aecEnabled: true,
+        sampleRateHz: 16_000,
+        endpoint
+      }
+    }
+    case "voice.stopDuplex":
+      return { ok: true, active: false }
+    case "liveActivity.update":
+      return {
+        ok: true,
+        activityActive: params.phase !== "dismiss"
+      }
+    case "device.openExternalUrl": {
+      const rawUrl = (params.url ?? "").trim()
+      const parsed = new URL(rawUrl)
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+        throw new Error("Only http and https URLs may be opened externally")
+      }
+      if (typeof window !== "undefined" && typeof window.open === "function") {
+        window.open(rawUrl, "_blank", "noopener,noreferrer")
+      }
+      return { ok: true, openedUrl: rawUrl }
+    }
+    case "device.shareFile": {
+      if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
+        await navigator.share({
+          ...(params.title ? { title: params.title } : {}),
+          ...(params.text ? { text: params.text } : {}),
+          ...(params.url ? { url: params.url } : {})
+        })
+      }
+      return { ok: true, shared: true }
     }
   }
 }

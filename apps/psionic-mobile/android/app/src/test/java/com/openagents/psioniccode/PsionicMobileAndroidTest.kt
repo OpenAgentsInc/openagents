@@ -55,7 +55,12 @@ class PsionicMobileAndroidTest {
             "auth.passkeyPrf",
             "auth.cloudVault",
             "preview.open",
-            "preview.close"
+            "preview.close",
+            "voice.startDuplex",
+            "voice.stopDuplex",
+            "liveActivity.update",
+            "device.openExternalUrl",
+            "device.shareFile"
         )
         for (rpc in validRpcs) {
             assertTrue("Expected $rpc to be admitted", PmcNativeBridge.admitRpc(rpc))
@@ -808,5 +813,90 @@ class PsionicMobileAndroidTest {
             runCatching { realNewIpServer.shutdown() }
             dir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun voiceVadEchoBargeInGatewayConfinementAndTurnProgress() {
+        // 1. OpenAgents gateway confinement
+        assertEquals(
+            "https://openagents.com/api/v1",
+            AudioDuplexHost.admitVoiceEndpoint("https://openagents.com/api/v1/", emptyList())
+        )
+        assertEquals(
+            "http://192.168.1.25:49375/api/voice",
+            AudioDuplexHost.admitVoiceEndpoint(
+                "http://192.168.1.25:49375/api/voice",
+                listOf("http://192.168.1.25:49375")
+            )
+        )
+        assertTrue(
+            runCatching {
+                AudioDuplexHost.admitVoiceEndpoint(
+                    "https://generativelanguage.googleapis.com/v1beta",
+                    emptyList()
+                )
+            }.isFailure
+        )
+        assertTrue(
+            runCatching {
+                AudioDuplexHost.admitVoiceEndpoint("https://api.openai.com/v1/realtime", emptyList())
+            }.isFailure
+        )
+
+        // 2. #authority Coax JNI VAD + <250ms echo-reference barge-in
+        val duplex = AudioDuplexHost(null)
+        duplex.startDuplex(
+            gatewayUrl = "https://openagents.com/api/v1",
+            pairedCandidateUrls = emptyList()
+        )
+        duplex.recordSpeakerPlaybackRmsQ15(4000, nowUptimeMs = 1_000L)
+
+        // Echo frame at 5800 Q15 (0x16A8 LE) is suppressed
+        val echoPcm = byteArrayOf(0xA8.toByte(), 0x16, 0xA8.toByte(), 0x16)
+        val e1 = duplex.processPcm16LeFrame(echoPcm, sampleCount = 2, nowUptimeMs = 1_040L)
+        assertEquals(5800, e1.rmsQ15)
+        assertFalse(e1.bargedIn)
+        assertFalse(duplex.processPcm16LeFrame(echoPcm, sampleCount = 2, nowUptimeMs = 1_060L).bargedIn)
+
+        // Human voice interruption at 7200 Q15 (0x1C20 LE) barges in within 20ms (<250ms!)
+        val humanPcm = byteArrayOf(0x20, 0x1C, 0x20, 0x1C)
+        assertFalse(duplex.processPcm16LeFrame(humanPcm, sampleCount = 2, nowUptimeMs = 1_080L).bargedIn)
+        val barged = duplex.processPcm16LeFrame(humanPcm, sampleCount = 2, nowUptimeMs = 1_100L)
+        assertTrue(barged.bargedIn)
+        assertTrue(barged.latencyMs < 250L)
+        duplex.stopDuplex()
+
+        assertEquals(
+            23,
+            PmcNativeBridge.nextTtsSentenceEnd("Version 0.6.0 is live. Deploying now.", 10, false)
+        )
+
+        // 3. TurnProgressNotifier enforces 1.5s running throttle
+        val notifier = TurnProgressNotifier(null)
+        val u1 = notifier.update(
+            sessionID = "ses_prog_1",
+            hostId = "srv_1",
+            title = "Ship voice",
+            phase = "running",
+            stepLabel = "Step 1",
+            stepNumber = 1,
+            totalSteps = 3,
+            deepLinkUrl = null,
+            nowUptimeMs = 10_000L
+        )
+        assertFalse(u1.getBoolean("throttled"))
+
+        val u2 = notifier.update(
+            sessionID = "ses_prog_1",
+            hostId = "srv_1",
+            title = "Ship voice",
+            phase = "running",
+            stepLabel = "Step 2",
+            stepNumber = 2,
+            totalSteps = 3,
+            deepLinkUrl = null,
+            nowUptimeMs = 10_400L
+        )
+        assertTrue(u2.getBoolean("throttled"))
     }
 }

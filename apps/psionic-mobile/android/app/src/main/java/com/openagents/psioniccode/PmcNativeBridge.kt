@@ -82,6 +82,19 @@ object PmcNativeBridge {
     private external fun nativeZstdDecompress(zstdBytes: ByteArray, maxOutBytes: Long): ByteArray?
     private external fun nativeEd25519PublicKey(seed32: ByteArray): ByteArray?
     private external fun nativeEd25519Sign(seed32: ByteArray, msgBytes: ByteArray): ByteArray?
+    private external fun nativeVadRmsQ15(pcmI16Le: ByteArray, sampleCount: Long): Long
+    private external fun nativeEchoBargeInAdmit(
+        micRms: Long,
+        speakerRefRms: Long,
+        echoTailMs: Long,
+        noiseFloorRms: Long,
+        consecutiveSpeechFrames: Long
+    ): Boolean
+    private external fun nativeNextTtsSentenceEnd(
+        textUtf8: ByteArray,
+        minChars: Long,
+        allowEndOfBuffer: Boolean
+    ): Long
 
     fun schemaId(): String = nativeSchemaId().toString(Charsets.UTF_8)
     fun pmuSchemaId(): String = nativePmuSchemaId().toString(Charsets.UTF_8)
@@ -242,4 +255,31 @@ object PmcNativeBridge {
 
     fun ed25519Sign(seed32: ByteArray, msgBytes: ByteArray): ByteArray? =
         nativeEd25519Sign(seed32, msgBytes)
+
+    fun vadRmsQ15(pcmI16Le: ByteArray, sampleCount: Int): Int =
+        nativeVadRmsQ15(pcmI16Le, sampleCount.toLong()).toInt()
+
+    fun echoBargeInAdmit(
+        micRms: Int,
+        speakerRefRms: Int,
+        echoTailMs: Int,
+        noiseFloorRms: Int,
+        consecutiveSpeechFrames: Int
+    ): Boolean = nativeEchoBargeInAdmit(
+        micRms = micRms.toLong(),
+        speakerRefRms = speakerRefRms.toLong(),
+        echoTailMs = echoTailMs.toLong(),
+        noiseFloorRms = noiseFloorRms.toLong(),
+        consecutiveSpeechFrames = consecutiveSpeechFrames.toLong()
+    )
+
+    fun nextTtsSentenceEnd(
+        text: String,
+        minChars: Int,
+        allowEndOfBuffer: Boolean
+    ): Int = nativeNextTtsSentenceEnd(
+        textUtf8 = text.toByteArray(Charsets.UTF_8),
+        minChars = minChars.toLong(),
+        allowEndOfBuffer = allowEndOfBuffer
+    ).toInt()
 }

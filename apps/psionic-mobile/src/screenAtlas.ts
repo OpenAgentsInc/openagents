@@ -529,6 +529,17 @@ function basePresetModel(overrides: Partial<MobileModel>): MobileModel {
     lanScanning: false,
     lanSelectedServerId: undefined,
     openingPreviewPort: undefined,
+    voiceSheetOpen: false,
+    voiceState: {
+      orbState: "idle",
+      active: false,
+      muted: false,
+      aecEnabled: false,
+      level: 0,
+      bargeInCount: 0
+    },
+    clientMcpPrompt: undefined,
+    clientMcpBusy: false,
     ...overrides
   }
 }

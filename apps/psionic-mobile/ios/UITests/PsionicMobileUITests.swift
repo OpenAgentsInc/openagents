@@ -761,6 +761,74 @@ final class PsionicMobileUITests: XCTestCase {
     }
 
     @MainActor
+    func testVoiceDuplexSheetAndClientMcpConsentZeroSilentExecution() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let pairUri = env["PSIONIC_E2E_15047_PAIR_URI"],
+              !pairUri.isEmpty
+        else {
+            throw XCTSkip("PSIONIC_E2E_15047_PAIR_URI not set; skipping #15047 live voice & client MCP E2E.")
+        }
+        let screenshotDir = env["PSIONIC_E2E_SHOT_DIR"]
+
+        let app = XCUIApplication()
+        app.launchEnvironment["PSIONIC_CLEAR_KEYCHAIN_ON_BOOT"] = "1"
+        app.launchEnvironment["PSIONIC_CLEAR_OTA_ON_BOOT"] = "1"
+        app.launchEnvironment["PSIONIC_INITIAL_PAIR_URI"] = pairUri
+        app.launch()
+
+        // 1. Confirm host pairing -> open live session "Voice & MCP live"
+        XCTAssertTrue(app.staticTexts["Confirm host"].waitForExistence(timeout: 8))
+        app.buttons["Pair host"].tap()
+
+        let sessionRow = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label CONTAINS 'Voice & MCP live'")
+        ).firstMatch
+        if !sessionRow.waitForExistence(timeout: 12) {
+            saveShotIfRequested(dir: screenshotDir, name: "00-debug-inbox-15047.png")
+            print("[UITEST-15047-INBOX] Hierarchy:\n\(app.debugDescription)")
+            XCTFail("Expected live session 'Voice & MCP live' in Inbox")
+            return
+        }
+        sessionRow.tap()
+
+        // 2. Pending reverse mobile MCP request ("mobile.open_url") renders Device access consent sheet
+        //    with ZERO silent execution prior to explicit user tap!
+        let allowOnceBtn = app.buttons["Allow once"]
+        let denyBtn = app.buttons["Deny"]
+        if !allowOnceBtn.waitForExistence(timeout: 10) {
+            saveShotIfRequested(dir: screenshotDir, name: "01-debug-thread-15047.png")
+            print("[UITEST-15047-THREAD] Hierarchy:\n\(app.debugDescription)")
+            XCTFail("Expected Device access 'Allow once' consent button")
+            return
+        }
+        XCTAssertTrue(denyBtn.exists)
+        saveShotIfRequested(dir: screenshotDir, name: "01-ios-15047-client-mcp-consent-sheet.png")
+
+        // Hold 1.0s before tapping so harness confirms zero premature /client-mcp/reply settlements
+        Thread.sleep(forTimeInterval: 1.0)
+        allowOnceBtn.tap()
+
+        // Bring PsionicMobile back to foreground after UIApplication.shared.open launches Safari
+        Thread.sleep(forTimeInterval: 1.2)
+        app.activate()
+
+        // 3. Open full-duplex hardware-AEC Voice sheet from composer ("Voice" button)
+        let voiceBtn = app.buttons["Voice"]
+        XCTAssertTrue(voiceBtn.waitForExistence(timeout: 10))
+        voiceBtn.tap()
+
+        let startVoiceBtn = app.buttons["Start voice"]
+        XCTAssertTrue(startVoiceBtn.waitForExistence(timeout: 8))
+        let echoGuardLabel = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label CONTAINS 'Echo guard'")
+        ).firstMatch
+        XCTAssertTrue(echoGuardLabel.exists)
+        saveShotIfRequested(dir: screenshotDir, name: "02-ios-15047-voice-duplex-sheet.png")
+
+        app.terminate()
+    }
+
+    @MainActor
     private func saveShotIfRequested(dir: String?, name: String) {
         guard let dir, !dir.isEmpty else { return }
         let shot = XCUIScreen.main.screenshot()

@@ -35,8 +35,19 @@ import {
   subscribeIncomingPairUris,
   subscribeMobileNetworkChanges,
   subscribeMobileSseFrames,
+  subscribeMobileVoiceEvents,
   subscribePendingSharesAvailable
 } from "./bridge.ts"
+import {
+  LiveActivityThrottleController,
+  MobileClientMcpConsentCoordinator,
+  MobileVoiceDuplexController,
+  type MobileVoiceDuplexState,
+  parseClientMcpSseFrame,
+  type PendingClientMcpConsentItem,
+  renderClientMcpConsentSheet,
+  renderMobileVoiceDuplexSheet
+} from "./voiceAndMcpSheet.ts"
 import {
   FocusAwareEventBatcher,
   mintClientSortableId,
@@ -272,7 +283,11 @@ export const MobileModel = Schema.Struct({
   lanDiscoveredHosts: Schema.Array(Schema.Unknown),
   lanScanning: Schema.Boolean,
   lanSelectedServerId: Schema.optional(Schema.String),
-  openingPreviewPort: Schema.optional(Schema.Number)
+  openingPreviewPort: Schema.optional(Schema.Number),
+  voiceSheetOpen: Schema.Boolean,
+  voiceState: Schema.Unknown,
+  clientMcpPrompt: Schema.optional(Schema.Unknown),
+  clientMcpBusy: Schema.Boolean
 })
 export type MobileModel = typeof MobileModel.Type
 
@@ -540,6 +555,15 @@ export const MobileMsg = UiSchema.TaggedEnum({
     model: Schema.String,
     items: Schema.Array(Schema.Unknown)
   },
+  OpenVoiceSheetRequested: {},
+  CloseVoiceSheetRequested: {},
+  ToggleVoiceDuplexRequested: {},
+  ToggleVoiceMuteRequested: {},
+  VoiceStateSynced: { state: Schema.Unknown },
+  ClientMcpQueueUpdated: {},
+  ConfirmClientMcpRequested: { callId: Schema.String },
+  DenyClientMcpRequested: { callId: Schema.String },
+  ClientMcpSettled: {},
   OperationFailed: { message: Schema.String }
 })
 export type MobileMsg = typeof MobileMsg.Type
@@ -548,6 +572,19 @@ let lastObservedPingSeq = 1
 export const getLastObservedPingSeq = (): number => lastObservedPingSeq
 
 const scrollTracker = new ScrollIntentTracker()
+const voiceController = new MobileVoiceDuplexController()
+const liveActivityController = new LiveActivityThrottleController()
+const clientMcpCoordinator = new MobileClientMcpConsentCoordinator({
+  capturePhoto: async () => {
+    const res = await invokeMobileBridgeRpc("media.pickAttachments", {
+      source: "camera",
+      maxItems: 1
+    })
+    return { attachments: res.attachments ?? [] }
+  }
+})
+export const getMobileClientMcpCoordinator = (): MobileClientMcpConsentCoordinator =>
+  clientMcpCoordinator
 
 let cloudAccountSource = new CloudAccountSource()
 export const getMobileCloudAccountSource = (): CloudAccountSource => cloudAccountSource
@@ -3032,6 +3069,68 @@ const MentionFileInComposerCommand = Command.make(
     })
 )
 
+const ToggleVoiceDuplexCommand = Command.make(
+  "psionic-mobile/ToggleVoiceDuplex",
+  {
+    args: {
+      stopActive: Schema.Boolean,
+      hostId: Schema.optional(Schema.String),
+      sessionID: Schema.optional(Schema.String),
+      pairedUrls: Schema.Array(Schema.String)
+    },
+    mode: "switch"
+  },
+  ({ stopActive, hostId, sessionID, pairedUrls }) =>
+    Effect.tryPromise(async () => {
+      const nextState = stopActive
+        ? await voiceController.stop("user_stopped")
+        : await voiceController.start({
+            hostId,
+            sessionID,
+            pairedHostUrls: pairedUrls
+          })
+      return MobileMsg.VoiceStateSynced({ state: nextState })
+    }).pipe(
+      Effect.catch((err) =>
+        Effect.succeed(
+          MobileMsg.OperationFailed({
+            message: err instanceof Error ? err.message : "Voice duplex failed"
+          })
+        )
+      )
+    )
+)
+
+const SettleClientMcpCommand = Command.make(
+  "psionic-mobile/SettleClientMcp",
+  {
+    args: {
+      callId: Schema.String,
+      approve: Schema.Boolean
+    },
+    mode: "switch"
+  },
+  ({ callId, approve }) =>
+    Effect.tryPromise(async () => {
+      if (approve) {
+        await clientMcpCoordinator.confirmCall(callId)
+      } else {
+        await clientMcpCoordinator.denyCall(callId)
+      }
+      return MobileMsg.ClientMcpSettled()
+    }).pipe(
+      Effect.catch((err) =>
+        Effect.succeed(
+          approve
+            ? MobileMsg.OperationFailed({
+                message: err instanceof Error ? err.message : "Device action failed"
+              })
+            : MobileMsg.ClientMcpSettled()
+        )
+      )
+    )
+)
+
 const PickAttachmentsCommand = Command.make(
   "psionic-mobile/PickAttachments",
   {
@@ -3123,7 +3222,26 @@ const bridgeRuntimeStream = (focusedStreamId: string | undefined): Stream.Stream
         batcher.setFocusedStreamId(focusedStreamId)
 
         const unsubSse = subscribeMobileSseFrames((frame) => {
+          if (parseClientMcpSseFrame(frame) !== null) {
+            clientMcpCoordinator.ingestSseFrame(frame)
+            Queue.offerUnsafe(queue, MobileMsg.ClientMcpQueueUpdated())
+            return
+          }
           batcher.push(frame)
+        })
+        const unsubVoice = subscribeMobileVoiceEvents((ev) => {
+          if (ev.kind === "vad" && typeof ev.micRmsQ15 === "number") {
+            if (typeof ev.speakerRefRmsQ15 === "number" && ev.speakerRefRmsQ15 > 0) {
+              voiceController.recordSpeakerPlaybackFrame(ev.speakerRefRmsQ15)
+            }
+            const res = voiceController.ingestMicFrame(ev.micRmsQ15)
+            Queue.offerUnsafe(queue, MobileMsg.VoiceStateSynced({ state: res.state }))
+          } else if (ev.kind === "state" && ev.state === "idle") {
+            Queue.offerUnsafe(
+              queue,
+              MobileMsg.VoiceStateSynced({ state: voiceController.getSnapshot() })
+            )
+          }
         })
         const unsubNet = subscribeMobileNetworkChanges(() => {
           outboxQueue.notifyServerContact()
@@ -3166,6 +3284,7 @@ const bridgeRuntimeStream = (focusedStreamId: string | undefined): Stream.Stream
 
         return () => {
           unsubSse()
+          unsubVoice()
           unsubNet()
           unsubPair()
           unsubShare()
@@ -3291,7 +3410,11 @@ export const PsionicMobileApp = Html.component({
       lanDiscoveredHosts: [],
       lanScanning: false,
       lanSelectedServerId: undefined,
-      openingPreviewPort: undefined
+      openingPreviewPort: undefined,
+      voiceSheetOpen: false,
+      voiceState: voiceController.getSnapshot(),
+      clientMcpPrompt: undefined,
+      clientMcpBusy: false
     }).run(BootMobileCommand.make())
   },
   subscriptions: ({ model }) => [
@@ -3326,6 +3449,72 @@ export const PsionicMobileApp = Html.component({
             }).pipe(Effect.orElseSucceed((): MobileMsg | undefined => undefined))
           ),
           Stream.filter((m): m is MobileMsg => m !== undefined)
+        )
+      }
+    ),
+    Subscription.make(
+      "client-mcp-events",
+      model.activeSelectionKind === "live" && model.activeHostId && model.activeSessionId
+        ? `${model.activeHostId}::${model.activeSessionId}`
+        : "off",
+      (key): Stream.Stream<MobileMsg> => {
+        if (key === "off") return Stream.empty
+        const [hostId, sessionId] = key.split("::")
+        if (!hostId || !sessionId) return Stream.empty
+        return Stream.callback<MobileMsg>((queue) =>
+          Effect.acquireRelease(
+            Effect.sync(() => {
+              const mcpStreamId = mintClientSortableId("sse")
+              let closed = false
+              void (async () => {
+                const pendingRes = await requestHostJson<{
+                  readonly requests?: ReadonlyArray<{
+                    readonly callId?: string
+                    readonly sessionID?: string
+                    readonly toolName?: string
+                    readonly args?: Record<string, unknown>
+                    readonly expiresAtMs?: number
+                  }>
+                }>(
+                  hostId,
+                  "GET",
+                  `/api/session/${encodeURIComponent(sessionId)}/client-mcp/pending`,
+                  { timeoutMs: 4_000 }
+                ).catch(() => undefined)
+                if (!closed && pendingRes?.status === 200 && Array.isArray(pendingRes.data?.requests)) {
+                  let added = false
+                  for (const req of pendingRes.data.requests) {
+                    const ingested = clientMcpCoordinator.ingestSseFrame({
+                      streamId: mcpStreamId,
+                      hostId,
+                      kind: "event",
+                      eventType: "client_mcp.request",
+                      data: JSON.stringify(req)
+                    })
+                    if (ingested) added = true
+                  }
+                  if (added) {
+                    Queue.offerUnsafe(queue, MobileMsg.ClientMcpQueueUpdated())
+                  }
+                }
+                if (!closed) {
+                  await invokeMobileBridgeRpc("transport.openSse", {
+                    streamId: mcpStreamId,
+                    hostId,
+                    path: "/api/event",
+                    query: { types: "client_mcp.request,client_mcp.settled" }
+                  }).catch(() => undefined)
+                }
+              })()
+              return () => {
+                closed = true
+                void invokeMobileBridgeRpc("transport.closeSse", {
+                  streamId: mcpStreamId
+                }).catch(() => undefined)
+              }
+            }),
+            (cleanup) => Effect.sync(() => cleanup())
+          )
         )
       }
     )
@@ -4058,10 +4247,31 @@ export const PsionicMobileApp = Html.component({
       for (const local of collectLocalFallbackDiffs(folded.items, folded.approvals)) {
         mergedDiffMap.set(local.file, local)
       }
+      const nextStatus = folded.latestStatus ?? $.model.activeStatus
+      if ($.model.activeSessionId) {
+        const phase =
+          folded.approvals.length > 0
+            ? ("waiting_approval" as const)
+            : nextStatus === "running"
+              ? ("running" as const)
+              : nextStatus === "error"
+                ? ("error" as const)
+                : nextStatus === "idle" && $.model.activeStatus !== "idle"
+                  ? ("completed" as const)
+                  : undefined
+        if (phase) {
+          liveActivityController.pushUpdate({
+            sessionID: $.model.activeSessionId,
+            hostId: $.model.activeHostId,
+            title: $.model.activeTitle,
+            phase
+          })
+        }
+      }
       const nextState = $.set({
         ...$.model,
         activeLastSeq: folded.lastSeq,
-        activeStatus: folded.latestStatus ?? $.model.activeStatus,
+        activeStatus: nextStatus,
         transcriptItems: [...folded.items],
         activeApprovals: [...folded.approvals],
         sessionDiffs: [...mergedDiffMap.values()],
@@ -4760,6 +4970,72 @@ export const PsionicMobileApp = Html.component({
         followingTail: true,
         errorNotice: undefined
       }).run(ScrollThreadBottomCommand.make()),
+    OpenVoiceSheetRequested: ($) =>
+      $.set({
+        ...$.model,
+        voiceSheetOpen: true,
+        voiceState: voiceController.getSnapshot(),
+        attachSourceDrawerOpen: false,
+        diffDrawerOpen: false,
+        newThreadDrawerOpen: false,
+        threadControlsOpen: false,
+        modelPickerOpen: false,
+        errorNotice: undefined
+      }),
+    CloseVoiceSheetRequested: ($) =>
+      $.set({
+        ...$.model,
+        voiceSheetOpen: false
+      }),
+    ToggleVoiceDuplexRequested: ($) => {
+      const cur = voiceController.getSnapshot()
+      const typedHosts = $.model.hosts as ReadonlyArray<PairedHostSummary>
+      const activeHost = typedHosts.find((h) => h.hostId === $.model.activeHostId) ?? typedHosts[0]
+      const pairedUrls = activeHost ? activeHost.candidateUrls.map((c) => c.url) : []
+      return $.set({ ...$.model, errorNotice: undefined }).run(
+        ToggleVoiceDuplexCommand.make({
+          stopActive: cur.active,
+          hostId: activeHost?.hostId,
+          sessionID: $.model.activeSessionId,
+          pairedUrls
+        })
+      )
+    },
+    ToggleVoiceMuteRequested: ($) => {
+      const cur = voiceController.getSnapshot()
+      const nextState = voiceController.setMuted(!cur.muted)
+      return $.set({
+        ...$.model,
+        voiceState: nextState
+      })
+    },
+    VoiceStateSynced: ($, { state }) =>
+      $.set({
+        ...$.model,
+        voiceState: state
+      }),
+    ClientMcpQueueUpdated: ($) =>
+      $.set({
+        ...$.model,
+        clientMcpPrompt: clientMcpCoordinator.getActivePrompt()
+      }),
+    ConfirmClientMcpRequested: ($, { callId }) =>
+      $.set({
+        ...$.model,
+        clientMcpBusy: true,
+        errorNotice: undefined
+      }).run(SettleClientMcpCommand.make({ callId, approve: true })),
+    DenyClientMcpRequested: ($, { callId }) =>
+      $.set({
+        ...$.model,
+        clientMcpBusy: true
+      }).run(SettleClientMcpCommand.make({ callId, approve: false })),
+    ClientMcpSettled: ($) =>
+      $.set({
+        ...$.model,
+        clientMcpBusy: false,
+        clientMcpPrompt: clientMcpCoordinator.getActivePrompt()
+      }),
     OperationFailed: ($, { message }) =>
       $.set({
         ...$.model,
@@ -4777,6 +5053,8 @@ export const PsionicMobileApp = Html.component({
         sendingPrompt: false,
         continuingCatalog: false,
         settlingApprovalId: undefined,
+        clientMcpBusy: false,
+        clientMcpPrompt: clientMcpCoordinator.getActivePrompt(),
         errorNotice: message
       })
   },
@@ -4813,7 +5091,9 @@ export const PsionicMobileApp = Html.component({
       model.newThreadDrawerOpen ||
       model.threadControlsOpen ||
       model.modelPickerOpen ||
-      model.attachSourceDrawerOpen
+      model.attachSourceDrawerOpen ||
+      model.voiceSheetOpen ||
+      model.clientMcpPrompt !== undefined
     const draftAttachments = model.draftAttachments as ReadonlyArray<MobilePickedAttachment>
     const autocompleteItems = model.autocompleteItems as ReadonlyArray<ComposerAutocompleteItem>
     const modelOptions = buildMobileModelOptions(
@@ -5837,6 +6117,16 @@ export const PsionicMobileApp = Html.component({
                     testId: "composer-attach-btn",
                     label: "Attach"
                   }),
+                  renderActionButton({
+                    key: "composer-voice-btn",
+                    size: "xs",
+                    onClick: MobileMsg.OpenVoiceSheetRequested(),
+                    ariaLabel: "Voice",
+                    testId: "composer-voice-btn",
+                    label: (model.voiceState as MobileVoiceDuplexState | undefined)?.active
+                      ? "Live"
+                      : "Voice"
+                  }),
                   h.textarea
                     .key("composer-textarea")
                     .id("pm-composer-input")
@@ -6312,6 +6602,21 @@ export const PsionicMobileApp = Html.component({
               open: model.attachSourceDrawerOpen,
               onClose: MobileMsg.CloseAttachSheetRequested(),
               onPickSource: (source) => MobileMsg.PickAttachmentsRequested({ source })
+            }),
+            renderMobileVoiceDuplexSheet(h, {
+              open: model.voiceSheetOpen,
+              voice:
+                (model.voiceState as MobileVoiceDuplexState | undefined) ??
+                voiceController.getSnapshot(),
+              onClose: MobileMsg.CloseVoiceSheetRequested(),
+              onToggleVoice: MobileMsg.ToggleVoiceDuplexRequested(),
+              onToggleMute: MobileMsg.ToggleVoiceMuteRequested()
+            }),
+            renderClientMcpConsentSheet(h, {
+              prompt: model.clientMcpPrompt as PendingClientMcpConsentItem | undefined,
+              busy: model.clientMcpBusy,
+              onApprove: (callId) => MobileMsg.ConfirmClientMcpRequested({ callId }),
+              onDeny: (callId) => MobileMsg.DenyClientMcpRequested({ callId })
             }),
             renderNewThreadDrawer(h, {
               open: model.newThreadDrawerOpen,

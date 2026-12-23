@@ -511,3 +511,58 @@ Java_com_openagents_psioniccode_PmcNativeBridge_nativeEd25519Sign(
   }
   return out;
 }
+
+JNIEXPORT jlong JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeVadRmsQ15(
+    JNIEnv *env,
+    jobject thiz,
+    jbyteArray pcmI16Le,
+    jlong sampleCount
+) {
+  (void)thiz;
+  pmc_utf8_pin pin = pmc_pin_bytes(env, pcmI16Le);
+  int64_t rms = pmc_vad_rms_q15(pmc_as_coax_u8(pin), (int64_t)sampleCount);
+  pmc_unpin_bytes(env, pcmI16Le, pin);
+  return (jlong)rms;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeEchoBargeInAdmit(
+    JNIEnv *env,
+    jobject thiz,
+    jlong micRms,
+    jlong speakerRefRms,
+    jlong echoTailMs,
+    jlong noiseFloorRms,
+    jlong consecutiveSpeechFrames
+) {
+  (void)env;
+  (void)thiz;
+  bool ok = pmc_echo_barge_in_admit(
+      (int64_t)micRms,
+      (int64_t)speakerRefRms,
+      (int64_t)echoTailMs,
+      (int64_t)noiseFloorRms,
+      (int64_t)consecutiveSpeechFrames
+  );
+  return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeNextTtsSentenceEnd(
+    JNIEnv *env,
+    jobject thiz,
+    jbyteArray textUtf8,
+    jlong minChars,
+    jboolean allowEndOfBuffer
+) {
+  (void)thiz;
+  pmc_utf8_pin pin = pmc_pin_bytes(env, textUtf8);
+  int64_t endIdx = pmc_next_tts_sentence_end(
+      pmc_as_coax_str(pin),
+      (int64_t)minChars,
+      allowEndOfBuffer == JNI_TRUE
+  );
+  pmc_unpin_bytes(env, textUtf8, pin);
+  return (jlong)endIdx;
+}

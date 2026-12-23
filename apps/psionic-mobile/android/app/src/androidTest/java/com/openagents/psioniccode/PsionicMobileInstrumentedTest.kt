@@ -497,11 +497,22 @@ class PsionicMobileInstrumentedTest {
             evalJsSync(
                 activity,
                 """
-                window.__jniPingSeq = 0;
-                Promise.resolve(window.PsionicMobileBridge.invoke("coax.ping", JSON.stringify({ seq: 1 })))
-                  .then(raw => { const p = typeof raw === "string" ? JSON.parse(raw) : raw; window.__jniPingSeq = p?.seq ?? -1; })
-                  .catch(() => { window.__jniPingSeq = -1; });
-                true
+                (() => {
+                  window.__jniPingSeq = 0;
+                  const origRecv = window.__psionicMobileRecv;
+                  window.__psionicMobileRecv = (env) => {
+                    if (env && env.id === "e2e-jni-ping-1") {
+                      window.__jniPingSeq = env.result?.ackSeq ?? env.result?.seq ?? -1;
+                    }
+                    if (typeof origRecv === "function") origRecv(env);
+                  };
+                  window.psionicMobileAndroid.postMessage(JSON.stringify({
+                    id: "e2e-jni-ping-1",
+                    method: "core.ping",
+                    params: { seq: 1 }
+                  }));
+                  return true;
+                })()
                 """.trimIndent()
             )
             waitForJsTruthy(
@@ -1475,7 +1486,11 @@ class PsionicMobileInstrumentedTest {
 
                 waitForJsTruthy(act1, "Attach button", """Boolean(document.querySelector('[data-testid="composer-attach-btn"]'))""")
                 tapDomElement(act1, """document.querySelector('[data-testid="composer-attach-btn"]')""", "Attach")
-                waitForJsTruthy(act1, "Attach source drawer", """Boolean(document.querySelector('[data-testid="attach-source-library"]'))""")
+                waitForJsTruthy(
+                    act1,
+                    "Attach source drawer settled in viewport",
+                    """(() => { const el = document.querySelector('[data-testid="attach-source-library"]'); if (!el) return false; const r = el.getBoundingClientRect(); return r.height > 10 && r.top > 0 && r.bottom <= window.innerHeight; })()"""
+                )
                 tapDomElement(act1, """document.querySelector('[data-testid="attach-source-library"]')""", "Photo library")
 
                 waitForJsTruthy(act1, "Attachment preview chip", """Boolean(document.querySelector('[data-testid="composer-attachment-chip-0"]'))""")
@@ -2232,6 +2247,11 @@ class PsionicMobileInstrumentedTest {
                 """Array.from(document.querySelectorAll("button")).find(b => b.textContent?.trim() === "Inbox")""",
                 "Inbox tab"
             )
+            waitForJsTruthy(
+                act,
+                "Refresh button visible on Inbox tab",
+                """Array.from(document.querySelectorAll("button")).some(b => b.textContent?.trim() === "Refresh")"""
+            )
             tapDomElement(
                 act,
                 """Array.from(document.querySelectorAll("button")).find(b => b.textContent?.trim() === "Refresh")""",
@@ -2807,6 +2827,99 @@ class PsionicMobileInstrumentedTest {
             }
         }
         return null
+    }
+
+    @Test
+    fun voiceVadEchoBargeInGatewayConfinementAndTurnProgressOnApi35() {
+        val appContext = ApplicationProvider.getApplicationContext<Context>()
+
+        // 1. Verify all 5 #15047 RPCs are admitted by #authority Coax JNI on API 35
+        for (rpc in listOf(
+            "voice.startDuplex",
+            "voice.stopDuplex",
+            "liveActivity.update",
+            "device.openExternalUrl",
+            "device.shareFile"
+        )) {
+            assertTrue("Expected $rpc admitted on API 35", PmcNativeBridge.admitRpc(rpc))
+        }
+
+        // 2. Enforce OpenAgents /api/v1 & paired-host voice endpoint confinement on device
+        assertEquals(
+            "https://openagents.com/api/v1",
+            AudioDuplexHost.admitVoiceEndpoint("https://openagents.com/api/v1/", emptyList())
+        )
+        assertTrue(
+            runCatching {
+                AudioDuplexHost.admitVoiceEndpoint(
+                    "https://generativelanguage.googleapis.com/v1beta/models",
+                    emptyList()
+                )
+            }.isFailure
+        )
+
+        // 3. Exercise real AudioDuplexHost + Coax JNI <250ms echo-reference barge-in on API 35
+        val voiceEvents = java.util.concurrent.CopyOnWriteArrayList<JSONObject>()
+        val duplex = AudioDuplexHost(appContext).also { host ->
+            host.onVoiceEvent = { ev -> voiceEvents.add(ev) }
+        }
+        val started = duplex.startDuplex(
+            gatewayUrl = "https://openagents.com/api/v1",
+            pairedCandidateUrls = emptyList()
+        )
+        assertTrue(started.getBoolean("ok"))
+        assertTrue(started.getBoolean("active"))
+
+        duplex.recordSpeakerPlaybackRmsQ15(4000, nowUptimeMs = 2_000L)
+        val echoFrame = byteArrayOf(0xA8.toByte(), 0x16, 0xA8.toByte(), 0x16) // 5800 Q15
+        assertFalse(duplex.processPcm16LeFrame(echoFrame, 2, 2_040L).bargedIn)
+        assertFalse(duplex.processPcm16LeFrame(echoFrame, 2, 2_060L).bargedIn)
+
+        val speechFrame = byteArrayOf(0x20, 0x1C, 0x20, 0x1C) // 7200 Q15
+        assertFalse(duplex.processPcm16LeFrame(speechFrame, 2, 2_080L).bargedIn)
+        val barge = duplex.processPcm16LeFrame(speechFrame, 2, 2_100L)
+        assertTrue(barge.bargedIn)
+        assertTrue("Expected <250ms barge-in latency, got ${barge.latencyMs}", barge.latencyMs < 250L)
+        assertTrue(voiceEvents.any { it.optString("kind") == "barge_in" })
+        duplex.stopDuplex()
+
+        // 4. Exercise TurnProgressNotifier ongoing notification + 1.5s throttle on API 35
+        val notifier = TurnProgressNotifier(appContext)
+        val first = notifier.update(
+            sessionID = "ses_api35_live",
+            hostId = "srv_studio_android_e2e",
+            title = "Voice & MCP E2E",
+            phase = "running",
+            stepLabel = "Running Coax checks",
+            stepNumber = 1,
+            totalSteps = 2,
+            deepLinkUrl = null,
+            nowUptimeMs = 5_000L
+        )
+        assertFalse(first.getBoolean("throttled"))
+        val second = notifier.update(
+            sessionID = "ses_api35_live",
+            hostId = "srv_studio_android_e2e",
+            title = "Voice & MCP E2E",
+            phase = "running",
+            stepLabel = "Rapid update",
+            stepNumber = 2,
+            totalSteps = 2,
+            deepLinkUrl = null,
+            nowUptimeMs = 5_300L
+        )
+        assertTrue(second.getBoolean("throttled"))
+        notifier.update(
+            sessionID = "ses_api35_live",
+            hostId = "srv_studio_android_e2e",
+            title = "Voice & MCP E2E",
+            phase = "dismiss",
+            stepLabel = null,
+            stepNumber = 2,
+            totalSteps = 2,
+            deepLinkUrl = null,
+            nowUptimeMs = 7_000L
+        )
     }
 
     private fun jsonResponse(code: Int, obj: JSONObject): MockResponse =

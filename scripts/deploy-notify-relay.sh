@@ -17,7 +17,7 @@ trap 'rm -rf "$WORK_DIR"' EXIT
 
 cat > "$WORK_DIR/entry.ts" <<EOF
 import http from "node:http"
-import { createStatelessNotifyRelayFromEnv } from "${REPO_ROOT}/packages/shared/src/notify-relay.ts"
+import { createStatelessNotifyRelayFromEnv } from "${REPO_ROOT}/packages/shared/src/node/notify-relay-node.ts"
 
 const MAX_BODY_BYTES = 64 * 1024
 const port = Number.parseInt(process.env["PORT"] ?? "8080", 10)

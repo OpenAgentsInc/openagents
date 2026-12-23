@@ -34,6 +34,11 @@ final class PsionicMobileCoreTests: XCTestCase {
         XCTAssertTrue(pmc_bridge_admit_rpc("auth.cloudVault"))
         XCTAssertTrue(pmc_bridge_admit_rpc("preview.open"))
         XCTAssertTrue(pmc_bridge_admit_rpc("preview.close"))
+        XCTAssertTrue(pmc_bridge_admit_rpc("voice.startDuplex"))
+        XCTAssertTrue(pmc_bridge_admit_rpc("voice.stopDuplex"))
+        XCTAssertTrue(pmc_bridge_admit_rpc("liveActivity.update"))
+        XCTAssertTrue(pmc_bridge_admit_rpc("device.openExternalUrl"))
+        XCTAssertTrue(pmc_bridge_admit_rpc("device.shareFile"))
         XCTAssertFalse(pmc_bridge_admit_rpc("shell.exec"))
         XCTAssertFalse(pmc_bridge_admit_rpc(""))
     }
@@ -384,5 +389,94 @@ final class PsionicMobileCoreTests: XCTestCase {
         XCTAssertEqual(parsed?.record.serverId, "srv_1")
         XCTAssertEqual(parsed?.record.hostName, "MacStudio")
         XCTAssertEqual(parsed?.record.url, "http://192.168.1.88:49375")
+    }
+
+    @MainActor
+    func testVoiceVadEchoBargeInGatewayConfinementAndLiveActivityThrottle() async throws {
+        // 1. OpenAgents gateway confinement: admits /api/v1 & paired host; blocks direct upstream
+        XCTAssertNotNil(
+            try? AudioDuplexHost.admitVoiceEndpoint(
+                rawUrl: "https://openagents.com/api/v1",
+                pairedCandidateUrls: []
+            )
+        )
+        XCTAssertNotNil(
+            try? AudioDuplexHost.admitVoiceEndpoint(
+                rawUrl: "http://192.168.1.40:49375/api/voice",
+                pairedCandidateUrls: ["http://192.168.1.40:49375"]
+            )
+        )
+        XCTAssertNil(
+            try? AudioDuplexHost.admitVoiceEndpoint(
+                rawUrl: "https://generativelanguage.googleapis.com/v1beta/models",
+                pairedCandidateUrls: []
+            )
+        )
+        XCTAssertNil(
+            try? AudioDuplexHost.admitVoiceEndpoint(
+                rawUrl: "https://api.openai.com/v1/realtime",
+                pairedCandidateUrls: []
+            )
+        )
+
+        // 2. #authority Coax VAD + <250ms echo-reference barge-in via AudioDuplexHost
+        let duplex = AudioDuplexHost()
+        duplex.recordSpeakerPlaybackRmsQ15(4000, nowUptimeMs: 1_000)
+
+        // Echo frame at 5800 Q15 (0x16A8 LE = 0xA8, 0x16) is suppressed as speaker echo
+        let echoPcm: [UInt8] = [0xA8, 0x16, 0xA8, 0x16]
+        echoPcm.withUnsafeBufferPointer { ptr in
+            let f1 = duplex.processPcm16LeFrame(ptr, sampleCount: 2, nowUptimeMs: 1_040)
+            XCTAssertEqual(f1.rmsQ15, 5800)
+            XCTAssertFalse(f1.bargedIn)
+            let f2 = duplex.processPcm16LeFrame(ptr, sampleCount: 2, nowUptimeMs: 1_060)
+            XCTAssertFalse(f2.bargedIn)
+        }
+
+        // Human voice interruption at 7200 Q15 (0x1C20 LE = 0x20, 0x1C) barges in within 20ms (<250ms!)
+        let humanPcm: [UInt8] = [0x20, 0x1C, 0x20, 0x1C]
+        humanPcm.withUnsafeBufferPointer { ptr in
+            let first = duplex.processPcm16LeFrame(ptr, sampleCount: 2, nowUptimeMs: 1_080)
+            XCTAssertFalse(first.bargedIn)
+            let second = duplex.processPcm16LeFrame(ptr, sampleCount: 2, nowUptimeMs: 1_100)
+            XCTAssertTrue(second.bargedIn)
+            XCTAssertLessThan(second.latencyMs, 250)
+        }
+
+        // Sentence boundary framing skips decimal points
+        XCTAssertEqual(
+            pmc_bridge_next_tts_sentence_end("Version 0.6.0 is live. Deploying now.", 10, false),
+            23
+        )
+
+        // 3. LiveActivityCoordinator enforces 1.5s running throttle and thread deep link
+        let live = LiveActivityCoordinator()
+        let firstUpdate = await live.update(
+            sessionID: "ses_live_1",
+            hostId: "srv_mac_1",
+            title: "Ship voice mode",
+            phase: "running",
+            stepLabel: "Compiling Coax",
+            stepNumber: 1,
+            totalSteps: 3,
+            deepLinkUrl: nil
+        )
+        XCTAssertEqual(firstUpdate["throttled"] as? Bool, false)
+
+        let rapidSecond = await live.update(
+            sessionID: "ses_live_1",
+            hostId: "srv_mac_1",
+            title: "Ship voice mode",
+            phase: "running",
+            stepLabel: "Running tests",
+            stepNumber: 2,
+            totalSteps: 3,
+            deepLinkUrl: nil
+        )
+        XCTAssertEqual(rapidSecond["throttled"] as? Bool, true)
+        XCTAssertEqual(
+            LiveActivityCoordinator.makeDeepLink(sessionID: "ses_live_1", hostId: "srv_mac_1"),
+            "psioniccode://session?sessionID=ses_live_1&hostId=srv_mac_1"
+        )
     }
 }

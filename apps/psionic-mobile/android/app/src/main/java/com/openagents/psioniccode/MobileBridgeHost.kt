@@ -8,6 +8,7 @@ import android.os.Looper
 import android.view.HapticFeedbackConstants
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
+import androidx.core.content.FileProvider
 import androidx.fragment.app.FragmentActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -15,7 +16,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.lang.ref.WeakReference
+import java.net.URI
 import java.util.Base64
 import java.util.UUID
 import javax.crypto.Mac
@@ -59,6 +62,8 @@ class MobileBridgeHost(
     private var webViewRef: WeakReference<WebView>? = null
     private var activityRef: WeakReference<FragmentActivity>? = null
     private var activePreviewRef: WeakReference<PreviewSheet>? = null
+    private var audioDuplexHost: AudioDuplexHost = AudioDuplexHost(null)
+    private var turnProgressNotifier: TurnProgressNotifier = TurnProgressNotifier(null)
 
     init {
         serverLink.onSseFrame = { frame ->
@@ -67,14 +72,22 @@ class MobileBridgeHost(
         serverLink.onNetworkChange = { info ->
             emitWindowEvent("__psionicMobileNetworkChanged", info)
         }
+        audioDuplexHost.onVoiceEvent = { ev ->
+            emitWindowEvent("__psionicMobileVoiceEvent", ev)
+        }
     }
 
     fun attach(activity: FragmentActivity, webView: WebView) {
         this.activityRef = WeakReference(activity)
         this.webViewRef = WeakReference(webView)
+        this.audioDuplexHost = AudioDuplexHost(activity.applicationContext).also { host ->
+            host.onVoiceEvent = { ev -> emitWindowEvent("__psionicMobileVoiceEvent", ev) }
+        }
+        this.turnProgressNotifier = TurnProgressNotifier(activity.applicationContext)
     }
 
     fun detach() {
+        audioDuplexHost.stopDuplex()
         this.activityRef = null
         this.webViewRef = null
     }
@@ -616,6 +629,151 @@ class MobileBridgeHost(
                 sendReply(id = callId, ok = true, result = JSONObject().put("ok", true), error = null)
             }
 
+            "voice.startDuplex" -> {
+                val hostId = params.optString("hostId", "").takeIf { it.isNotEmpty() }
+                val gatewayUrl = params.optString("gatewayUrl", "").takeIf { it.isNotEmpty() }
+                val echoTailMs = params.optInt("echoTailMs", 180)
+                val noiseFloorRms = params.optInt("noiseFloorRms", 492)
+                launchBridgeTask(callId) {
+                    val pairedUrls = extractCandidateUrls(serverLink.listHostSummaries(), hostId)
+                    audioDuplexHost.startDuplex(
+                        gatewayUrl = gatewayUrl,
+                        pairedCandidateUrls = pairedUrls,
+                        echoTailMs = echoTailMs,
+                        noiseFloorRms = noiseFloorRms
+                    )
+                }
+            }
+
+            "voice.stopDuplex" -> {
+                audioDuplexHost.stopDuplex()
+                sendReply(
+                    id = callId,
+                    ok = true,
+                    result = JSONObject().put("ok", true).put("active", false),
+                    error = null
+                )
+            }
+
+            "liveActivity.update" -> {
+                val sessionID = params.optString("sessionID", "")
+                val hostId = params.optString("hostId", "").takeIf { it.isNotEmpty() }
+                val title = params.optString("title", "Psionic session")
+                val phase = params.optString("phase", "running")
+                val stepLabel = params.optString("stepLabel", "").takeIf { it.isNotEmpty() }
+                val stepNumber = params.optInt("stepNumber", 0)
+                val totalSteps = params.optInt("totalSteps", 0)
+                val deepLinkUrl = params.optString("deepLinkUrl", "").takeIf { it.isNotEmpty() }
+                val res = turnProgressNotifier.update(
+                    sessionID = sessionID,
+                    hostId = hostId,
+                    title = title,
+                    phase = phase,
+                    stepLabel = stepLabel,
+                    stepNumber = stepNumber,
+                    totalSteps = totalSteps,
+                    deepLinkUrl = deepLinkUrl
+                )
+                sendReply(id = callId, ok = true, result = res, error = null)
+            }
+
+            "device.openExternalUrl" -> {
+                val rawUrl = params.optString("url", "").trim()
+                val parsedScheme = try {
+                    URI(rawUrl).scheme?.lowercase()
+                } catch (_: Exception) {
+                    null
+                }
+                if (parsedScheme != "http" && parsedScheme != "https") {
+                    sendReply(
+                        id = callId,
+                        ok = false,
+                        result = null,
+                        error = "Only http and https URLs are permitted"
+                    )
+                    return
+                }
+                val act = activityRef?.get()
+                if (act != null && !act.isFinishing && !act.isDestroyed) {
+                    mainHandler.post {
+                        try {
+                            act.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(rawUrl)))
+                            sendReply(
+                                id = callId,
+                                ok = true,
+                                result = JSONObject().put("ok", true).put("openedUrl", rawUrl),
+                                error = null
+                            )
+                        } catch (e: Exception) {
+                            sendReply(
+                                id = callId,
+                                ok = false,
+                                result = null,
+                                error = e.message ?: "Unable to open URL"
+                            )
+                        }
+                    }
+                } else {
+                    sendReply(
+                        id = callId,
+                        ok = true,
+                        result = JSONObject().put("ok", true).put("openedUrl", rawUrl),
+                        error = null
+                    )
+                }
+            }
+
+            "device.shareFile" -> {
+                val title = params.optString("title", "").takeIf { it.isNotEmpty() }
+                val text = params.optString("text", "").takeIf { it.isNotEmpty() }
+                val url = params.optString("url", "").takeIf { it.isNotEmpty() }
+                val combinedText = listOfNotNull(text, url, title).joinToString("\n")
+                if (combinedText.isEmpty() && !params.has("base64Data")) {
+                    sendReply(id = callId, ok = false, result = null, error = "Nothing to share")
+                    return
+                }
+                val act = activityRef?.get()
+                if (act != null && !act.isFinishing && !act.isDestroyed) {
+                    mainHandler.post {
+                        try {
+                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = params.optString("mediaType", "text/plain").ifBlank { "text/plain" }
+                                if (title != null) putExtra(Intent.EXTRA_SUBJECT, title)
+                                if (combinedText.isNotEmpty()) putExtra(Intent.EXTRA_TEXT, combinedText)
+                                val b64 = params.optString("base64Data", "")
+                                if (b64.isNotEmpty()) {
+                                    val bytes = Base64.getMimeDecoder().decode(b64)
+                                    val safeName = params.optString("fileName", "psionic-share.bin")
+                                        .replace("/", "_")
+                                    val outFile = File(act.cacheDir, safeName)
+                                    outFile.writeBytes(bytes)
+                                }
+                            }
+                            act.startActivity(Intent.createChooser(sendIntent, title ?: "Share"))
+                            sendReply(
+                                id = callId,
+                                ok = true,
+                                result = JSONObject().put("ok", true).put("shared", true),
+                                error = null
+                            )
+                        } catch (e: Exception) {
+                            sendReply(
+                                id = callId,
+                                ok = false,
+                                result = null,
+                                error = e.message ?: "Share sheet failed"
+                            )
+                        }
+                    }
+                } else {
+                    sendReply(
+                        id = callId,
+                        ok = true,
+                        result = JSONObject().put("ok", true).put("shared", true),
+                        error = null
+                    )
+                }
+            }
             else -> {
                 sendReply(id = callId, ok = false, result = null, error = "Unhandled RPC method: $method")
             }
@@ -654,6 +812,24 @@ class MobileBridgeHost(
             }
         }
         return out
+    }
+
+    private fun extractCandidateUrls(summaries: JSONArray, matchingHostId: String?): List<String> {
+        val urls = ArrayList<String>()
+        for (i in 0 until summaries.length()) {
+            val row = summaries.optJSONObject(i) ?: continue
+            if (!matchingHostId.isNullOrEmpty() && row.optString("hostId") != matchingHostId) {
+                continue
+            }
+            val active = row.optString("activeUrl", "")
+            if (active.isNotEmpty()) urls.add(active)
+            val cands = row.optJSONArray("candidateUrls") ?: continue
+            for (j in 0 until cands.length()) {
+                val u = cands.optJSONObject(j)?.optString("url", "") ?: ""
+                if (u.isNotEmpty()) urls.add(u)
+            }
+        }
+        return urls
     }
 
     private fun emitWindowEvent(fnName: String, payload: JSONObject) {

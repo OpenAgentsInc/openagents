@@ -27,7 +27,12 @@ export const PSIONIC_MOBILE_RPC_METHODS = [
   "auth.passkeyPrf",
   "auth.cloudVault",
   "preview.open",
-  "preview.close"
+  "preview.close",
+  "voice.startDuplex",
+  "voice.stopDuplex",
+  "liveActivity.update",
+  "device.openExternalUrl",
+  "device.shareFile"
 ] as const
 
 export type MobileBridgeRpcMethod = (typeof PSIONIC_MOBILE_RPC_METHODS)[number]
@@ -193,6 +198,24 @@ export interface MobileCloudVaultRecord {
   readonly balanceUsdMicros?: number | undefined
 }
 
+export type LiveActivityTurnPhase =
+  | "running"
+  | "waiting_approval"
+  | "completed"
+  | "error"
+  | "dismiss"
+
+export interface MobileVoiceDuplexEvent {
+  readonly kind: "state" | "vad" | "barge_in" | "transcript" | "audio_out" | "error"
+  readonly state?: "idle" | "listening" | "thinking" | "speaking" | "muted" | undefined
+  readonly micRmsQ15?: number | undefined
+  readonly speakerRefRmsQ15?: number | undefined
+  readonly latencyMs?: number | undefined
+  readonly text?: string | undefined
+  readonly interim?: boolean | undefined
+  readonly error?: string | undefined
+}
+
 export interface MobileBridgeRpcParams {
   readonly ts?: number | undefined
   readonly seq?: number | undefined
@@ -226,7 +249,23 @@ export interface MobileBridgeRpcParams {
   readonly vaultAction?: "get" | "set" | "clear" | undefined
   readonly cloudVault?: MobileCloudVaultRecord | undefined
   readonly ticketUrl?: string | undefined
+  readonly sessionID?: string | undefined
+  readonly gatewayUrl?: string | undefined
+  readonly voiceName?: string | undefined
+  readonly echoTailMs?: number | undefined
+  readonly noiseFloorRms?: number | undefined
+  readonly reason?: string | undefined
   readonly title?: string | undefined
+  readonly phase?: LiveActivityTurnPhase | undefined
+  readonly stepLabel?: string | undefined
+  readonly stepNumber?: number | undefined
+  readonly totalSteps?: number | undefined
+  readonly deepLinkUrl?: string | undefined
+  readonly url?: string | undefined
+  readonly text?: string | undefined
+  readonly fileName?: string | undefined
+  readonly base64Data?: string | undefined
+  readonly mediaType?: string | undefined
 }
 
 export interface MobileBridgeRpcResult {
@@ -252,4 +291,12 @@ export interface MobileBridgeRpcResult {
   readonly prfOutputBase64Url?: string | undefined
   readonly credentialId?: string | undefined
   readonly cloudVault?: MobileCloudVaultRecord | null | undefined
+  readonly active?: boolean | undefined
+  readonly aecEnabled?: boolean | undefined
+  readonly sampleRateHz?: number | undefined
+  readonly endpoint?: string | undefined
+  readonly activityActive?: boolean | undefined
+  readonly throttled?: boolean | undefined
+  readonly openedUrl?: string | undefined
+  readonly shared?: boolean | undefined
 }

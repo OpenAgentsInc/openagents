@@ -79,6 +79,10 @@ import {
   startSessionPushWatcher,
   type SessionPushWatcherHandle
 } from "./pushWatcher.ts"
+import {
+  createMobileClientMcpBroker,
+  type MobileClientMcpBroker
+} from "./mobileClientMcp.ts"
 import type { SessionHostOptions, SessionHostShape } from "./sessionTypes.ts"
 
 export const DEFAULT_HEARTBEAT_INTERVAL_MS = 15_000
@@ -130,6 +134,8 @@ export interface ServerFetchOptions extends SessionHostOptions {
   /** Optional localhost dev-server preview tunnel coordinator & forbidden daemon ports (`#15049`). */
   readonly previewCoordinator?: BrowserPreviewTunnelCoordinator | undefined
   readonly forbiddenPreviewPorts?: ReadonlyArray<number> | undefined
+  /** Optional reverse mobile client MCP timeout override (`#15047`). */
+  readonly clientMcpDefaultTimeoutMs?: number | undefined
 }
 
 export interface ServerFetchHandle {
@@ -145,6 +151,7 @@ export interface ServerFetchHandle {
   readonly feed: EventFeedShape
   readonly pushWatcher: SessionPushWatcherHandle
   readonly mcpUpstreamProxy: UpstreamMcpProxyRegistry
+  readonly clientMcp: MobileClientMcpBroker
 }
 
 function decodeHeaderComponent(raw: string): string {
@@ -591,19 +598,6 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
   if (options.pairingPort && options.pairingPort > 0) {
     forbiddenPreviewPorts.add(options.pairingPort)
   }
-  const pairingRouteConfig = {
-    masterSecret: options.token,
-    coordinator: pairingCoordinator,
-    catalog: externalCatalog,
-    previewCoordinator,
-    getForbiddenPreviewPorts: () => forbiddenPreviewPorts,
-    defaultPort: options.pairingPort,
-    defaultDirectory,
-    extraCandidateUrls: options.pairingCandidateUrls,
-    pairingStateDir: options.pairingStateDir,
-    uploadsRoot: options.uploadsRoot,
-    driverCommandOverrides: options.driverCommandOverrides
-  }
   const scope = yield* Scope.Scope
   const memoMap = yield* Layer.makeMemoMap
   let pushWatcherRef: SessionPushWatcherHandle | undefined
@@ -645,6 +639,24 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
   const router = Context.get(context, HttpRouter.HttpRouter)
   const host = Context.get(context, SessionHost)
   const feed = Context.get(context, EventFeed)
+  const clientMcp = createMobileClientMcpBroker({
+    feed,
+    defaultTimeoutMs: options.clientMcpDefaultTimeoutMs
+  })
+  const pairingRouteConfig = {
+    masterSecret: options.token,
+    coordinator: pairingCoordinator,
+    catalog: externalCatalog,
+    previewCoordinator,
+    getForbiddenPreviewPorts: () => forbiddenPreviewPorts,
+    clientMcp,
+    defaultPort: options.pairingPort,
+    defaultDirectory,
+    extraCandidateUrls: options.pairingCandidateUrls,
+    pairingStateDir: options.pairingStateDir,
+    uploadsRoot: options.uploadsRoot,
+    driverCommandOverrides: options.driverCommandOverrides
+  }
   const pushWatcher = yield* startSessionPushWatcher({
     host,
     feed,
@@ -945,7 +957,8 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
     host,
     feed,
     pushWatcher,
-    mcpUpstreamProxy
+    mcpUpstreamProxy,
+    clientMcp
   } satisfies ServerFetchHandle
 })
 

@@ -31,7 +31,12 @@
         "auth.passkeyPrf",
         "auth.cloudVault",
         "preview.open",
-        "preview.close"
+        "preview.close",
+        "voice.startDuplex",
+        "voice.stopDuplex",
+        "liveActivity.update",
+        "device.openExternalUrl",
+        "device.shareFile"
       ],
       "init_snapshot_fields": {
         "schema": "oa.psionic.mobile.v1",

@@ -12,9 +12,11 @@ settings:
     PSIONIC_APP_PROVISIONING_PROFILE: ""
     PSIONIC_NOTIFY_EXT_PROVISIONING_PROFILE: ""
     PSIONIC_SHARE_EXT_PROVISIONING_PROFILE: ""
+    PSIONIC_LIVE_ACTIVITY_PROVISIONING_PROFILE: ""
     PSIONIC_APP_ENTITLEMENTS: PsionicMobile.entitlements
     PSIONIC_NOTIFY_EXT_ENTITLEMENTS: NotificationExtension/NotificationExtension.entitlements
     PSIONIC_SHARE_EXT_ENTITLEMENTS: ShareExtension/ShareExtension.entitlements
+    PSIONIC_LIVE_ACTIVITY_ENTITLEMENTS: LiveActivityExtension/LiveActivityExtension.entitlements
     SWIFT_VERSION: "5.0"
     IPHONEOS_DEPLOYMENT_TARGET: "18.0"
     TARGETED_DEVICE_FAMILY: "1,2"
@@ -42,6 +44,8 @@ targets:
         embed: true
       - target: ShareExtension
         embed: true
+      - target: LiveActivityExtension
+        embed: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: "$(PSIONIC_IOS_BUNDLE_ID)"
@@ -54,7 +58,9 @@ targets:
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
         INFOPLIST_KEY_NSCameraUsageDescription: "Scan pairing QR codes and capture photos for coding threads."
         INFOPLIST_KEY_NSPhotoLibraryUsageDescription: "Attach screenshots and photos from your library to coding threads."
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: "Speak hands-free with Psionic Code using hardware echo cancellation."
         INFOPLIST_KEY_NSLocalNetworkUsageDescription: "Connect directly to Psionic Code running on your computers over Wi-Fi or Tailscale."
+        INFOPLIST_KEY_NSSupportsLiveActivities: YES
         INFOPLIST_KEY_CFBundleDisplayName: "Psionic Code"
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UIStatusBarStyle: UIStatusBarStyleLightContent
@@ -131,6 +137,29 @@ targets:
         OTHER_CFLAGS: ["$(inherited)", "-Wframe-larger-than=262144", "-Werror=frame-larger-than"]
         DEAD_CODE_STRIPPING: YES
         ENABLE_DEBUG_DYLIB: NO
+  LiveActivityExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: LiveActivityExtension
+        excludes:
+          - "*.entitlements"
+          - "Info.plist"
+      - Sources/PsionicTurnActivityAttributes.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: "$(PSIONIC_IOS_BUNDLE_ID).LiveActivity"
+        PRODUCT_NAME: LiveActivityExtension
+        PROVISIONING_PROFILE_SPECIFIER: "$(PSIONIC_LIVE_ACTIVITY_PROVISIONING_PROFILE)"
+        CODE_SIGN_ENTITLEMENTS: "$(PSIONIC_LIVE_ACTIVITY_ENTITLEMENTS)"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_FILE: LiveActivityExtension/Info.plist
+        INFOPLIST_KEY_CFBundleDisplayName: "Psionic Code Live Activity"
+        INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
+        SKIP_INSTALL: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+        DEAD_CODE_STRIPPING: YES
+        ENABLE_DEBUG_DYLIB: NO
   PsionicMobileTests:
     type: bundle.unit-test
     platform: iOS
@@ -162,6 +191,7 @@ schemes:
         PsionicMobile: all
         NotificationExtension: all
         ShareExtension: all
+        LiveActivityExtension: all
     test:
       targets:
         - PsionicMobileTests
@@ -171,6 +201,7 @@ schemes:
         PsionicMobile: all
         NotificationExtension: all
         ShareExtension: all
+        LiveActivityExtension: all
         PsionicMobileTests: [test]
     test:
       targets:
@@ -181,6 +212,7 @@ schemes:
         PsionicMobile: all
         NotificationExtension: all
         ShareExtension: all
+        LiveActivityExtension: all
         PsionicMobileUITests: [test]
     test:
       targets:

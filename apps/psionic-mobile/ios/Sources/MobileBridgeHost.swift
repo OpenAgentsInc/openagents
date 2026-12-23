@@ -17,6 +17,8 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
     var otaSupervisor: OtaSupervisor?
     var onReloadWebUI: (() -> Void)?
     private var activeMediaPicker: MediaPickerCoordinator?
+    let audioDuplex = AudioDuplexHost()
+    let liveActivity = LiveActivityCoordinator()
     private(set) var markedInteractive = false
     var pendingPairUri: String?
     private var activeWebAuthSession: ASWebAuthenticationSession?
@@ -46,6 +48,11 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
         }
         serverLink.onNetworkChange = { [weak self] info in
             self?.emitWindowEvent(fnName: "__psionicMobileNetworkChanged", payload: info)
+        }
+        audioDuplex.onVoiceEvent = { [weak self] ev in
+            Task { @MainActor in
+                self?.emitWindowEvent(fnName: "__psionicMobileVoiceEvent", payload: ev)
+            }
         }
     }
 
@@ -507,6 +514,133 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
             activePreviewSheet = nil
             sendReply(id: callId, ok: true, result: ["ok": true], error: nil)
 
+        case "voice.startDuplex":
+            let hostId = params["hostId"] as? String
+            let gatewayUrl = params["gatewayUrl"] as? String
+            let echoTailMs = (params["echoTailMs"] as? NSNumber)?.int64Value ?? 180
+            let noiseFloorRms = (params["noiseFloorRms"] as? NSNumber)?.int64Value ?? 492
+            let pairedUrls = Self.extractCandidateUrls(
+                from: serverLink.listHostSummaries(),
+                matchingHostId: hostId
+            )
+            let token = hostId.flatMap { KeychainHostVault.shared.getHost(id: $0)?.sessionToken }
+            Task { @MainActor in
+                do {
+                    let res = try await self.audioDuplex.startDuplex(
+                        gatewayUrl: gatewayUrl,
+                        pairedCandidateUrls: pairedUrls,
+                        authToken: token,
+                        echoTailMs: echoTailMs,
+                        noiseFloorRms: noiseFloorRms
+                    )
+                    self.sendReply(id: callId, ok: true, result: res, error: nil)
+                } catch {
+                    self.sendReply(id: callId, ok: false, result: nil, error: error.localizedDescription)
+                }
+            }
+
+        case "voice.stopDuplex":
+            audioDuplex.stopDuplex()
+            sendReply(id: callId, ok: true, result: ["ok": true, "active": false], error: nil)
+
+        case "liveActivity.update":
+            let sessionID = (params["sessionID"] as? String) ?? ""
+            let hostId = params["hostId"] as? String
+            let title = (params["title"] as? String) ?? "Psionic session"
+            let phase = (params["phase"] as? String) ?? "running"
+            let stepLabel = params["stepLabel"] as? String
+            let stepNumber = (params["stepNumber"] as? NSNumber)?.intValue ?? 0
+            let totalSteps = (params["totalSteps"] as? NSNumber)?.intValue ?? 0
+            let deepLinkUrl = params["deepLinkUrl"] as? String
+            Task { @MainActor in
+                let res = await self.liveActivity.update(
+                    sessionID: sessionID,
+                    hostId: hostId,
+                    title: title,
+                    phase: phase,
+                    stepLabel: stepLabel,
+                    stepNumber: stepNumber,
+                    totalSteps: totalSteps,
+                    deepLinkUrl: deepLinkUrl
+                )
+                self.sendReply(id: callId, ok: true, result: res, error: nil)
+            }
+
+        case "device.openExternalUrl":
+            let rawUrl = ((params["url"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let url = URL(string: rawUrl),
+                  let scheme = url.scheme?.lowercased(),
+                  scheme == "http" || scheme == "https"
+            else {
+                sendReply(id: callId, ok: false, result: nil, error: "Only http and https URLs are permitted")
+                return
+            }
+            UIApplication.shared.open(url, options: [:]) { [weak self] opened in
+                Task { @MainActor in
+                    if opened {
+                        self?.sendReply(
+                            id: callId,
+                            ok: true,
+                            result: ["ok": true, "openedUrl": rawUrl],
+                            error: nil
+                        )
+                    } else {
+                        self?.sendReply(id: callId, ok: false, result: nil, error: "Unable to open URL")
+                    }
+                }
+            }
+
+        case "device.shareFile":
+            guard let presenter = presentingController else {
+                sendReply(id: callId, ok: false, result: nil, error: "Share sheet presenter unavailable")
+                return
+            }
+            var items: [Any] = []
+            if let text = params["text"] as? String, !text.isEmpty {
+                items.append(text)
+            }
+            if let urlStr = params["url"] as? String, let u = URL(string: urlStr) {
+                items.append(u)
+            }
+            if let b64 = params["base64Data"] as? String,
+               let fileData = Data(base64Encoded: b64)
+            {
+                let safeName = ((params["fileName"] as? String) ?? "psionic-share.txt")
+                    .replacingOccurrences(of: "/", with: "_")
+                let tmpUrl = FileManager.default.temporaryDirectory.appendingPathComponent(safeName)
+                try? fileData.write(to: tmpUrl, options: .atomic)
+                items.append(tmpUrl)
+            }
+            if items.isEmpty, let title = params["title"] as? String, !title.isEmpty {
+                items.append(title)
+            }
+            guard !items.isEmpty else {
+                sendReply(id: callId, ok: false, result: nil, error: "Nothing to share")
+                return
+            }
+            let activityVC = UIActivityViewController(activityItems: items, applicationActivities: nil)
+            activityVC.popoverPresentationController?.sourceView = presenter.view
+            activityVC.completionWithItemsHandler = { [weak self] _, completed, _, activityErr in
+                Task { @MainActor in
+                    if let activityErr {
+                        self?.sendReply(
+                            id: callId,
+                            ok: false,
+                            result: nil,
+                            error: activityErr.localizedDescription
+                        )
+                    } else {
+                        self?.sendReply(
+                            id: callId,
+                            ok: true,
+                            result: ["ok": true, "shared": completed],
+                            error: nil
+                        )
+                    }
+                }
+            }
+            presenter.present(activityVC, animated: true)
+
         default:
             sendReply(id: callId, ok: false, result: nil, error: "Unhandled RPC method: \(method)")
         }
@@ -534,6 +668,31 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
             snap["pendingPairUri"] = effectivePending
         }
         return snap
+    }
+
+    private static func extractCandidateUrls(
+        from summaries: [[String: Any]],
+        matchingHostId: String?
+    ) -> [String] {
+        var urls: [String] = []
+        for summary in summaries {
+            if let target = matchingHostId, !target.isEmpty,
+               (summary["hostId"] as? String) != target
+            {
+                continue
+            }
+            if let active = summary["activeUrl"] as? String, !active.isEmpty {
+                urls.append(active)
+            }
+            if let cands = summary["candidateUrls"] as? [[String: Any]] {
+                for cand in cands {
+                    if let u = cand["url"] as? String, !u.isEmpty {
+                        urls.append(u)
+                    }
+                }
+            }
+        }
+        return urls
     }
 
     private func emitWindowEvent(fnName: String, payload: [String: Any]) {

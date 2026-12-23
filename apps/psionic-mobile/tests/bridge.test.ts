@@ -16,20 +16,30 @@ import {
 } from "../src/outboxAndBatcher.ts"
 
 describe("psionic-mobile Phase 1 bridge, outbox & batcher", () => {
-  it("provides a deterministic init snapshot, exposes all bridge RPCs, and increments ping sequence", async () => {
-    expect(PSIONIC_MOBILE_RPC_METHODS.length).toBeGreaterThanOrEqual(26)
-    expect(PSIONIC_MOBILE_RPC_METHODS).toContain("boot.getInitSnapshot")
-    expect(PSIONIC_MOBILE_RPC_METHODS).toContain("hosts.discoverLan")
-    expect(PSIONIC_MOBILE_RPC_METHODS).toContain("media.pickAttachments")
-    expect(PSIONIC_MOBILE_RPC_METHODS).toContain("search.fuzzyRank")
-    expect(PSIONIC_MOBILE_RPC_METHODS).toContain("ota.getStatus")
-    expect(PSIONIC_MOBILE_RPC_METHODS).toContain("ota.checkAndStage")
-    expect(PSIONIC_MOBILE_RPC_METHODS).toContain("ota.applyStaged")
-    expect(PSIONIC_MOBILE_RPC_METHODS).toContain("auth.startOAuthPkce")
-    expect(PSIONIC_MOBILE_RPC_METHODS).toContain("auth.passkeyPrf")
-    expect(PSIONIC_MOBILE_RPC_METHODS).toContain("auth.cloudVault")
-    expect(PSIONIC_MOBILE_RPC_METHODS).toContain("preview.open")
-    expect(PSIONIC_MOBILE_RPC_METHODS).toContain("preview.close")
+  it("provides a deterministic init snapshot, exposes all 31 bridge RPCs, and increments ping sequence", async () => {
+    expect(PSIONIC_MOBILE_RPC_METHODS.length).toBe(31)
+    expect(PSIONIC_MOBILE_RPC_METHODS).toEqual(
+      expect.arrayContaining([
+        "boot.getInitSnapshot",
+        "hosts.discoverLan",
+        "media.pickAttachments",
+        "search.fuzzyRank",
+        "share.drainPending",
+        "ota.getStatus",
+        "ota.checkAndStage",
+        "ota.applyStaged",
+        "auth.startOAuthPkce",
+        "auth.passkeyPrf",
+        "auth.cloudVault",
+        "preview.open",
+        "preview.close",
+        "voice.startDuplex",
+        "voice.stopDuplex",
+        "liveActivity.update",
+        "device.openExternalUrl",
+        "device.shareFile"
+      ])
+    )
     const snap = readMobileInitSnapshot()
     expect(snap.schema).toBe("oa.psionic.mobile.v1")
     expect(snap.initialSeq).toBe(1)

@@ -1,0 +1,261 @@
+// Lock-free, zero-malloc #authority voice VAD, 120-250ms speaker-echo barge-in
+// admission, and streaming TTS sentence-boundary framing (#15047).
+// Loaded into single-unit runtime/local/mobile/psionic-mobile-core.coax.
+
+pmc_decode_pcm16_le :: (lo: u8, hi: u8) -> int #effects(traps) {
+  unsigned_val := cast(int) lo + cast(int) hi * 256;
+  if unsigned_val >= 32768 {
+    return unsigned_val - 65536;
+  }
+  return unsigned_val;
+}
+
+pmc_isqrt_q15 :: (n: int) -> int #effects(traps) {
+  if n < 0 { return -1; }
+  if n >= 1073741824 { return 32768; }
+  res := 0;
+  for shift_idx: 0..<15 {
+    bit := 1 << (14 - shift_idx);
+    cand := res + bit;
+    if cand * cand <= n {
+      res = cand;
+    }
+  }
+  return res;
+}
+
+// Computes integer Q15 [0..32768] RMS energy across `sample_count` little-endian
+// signed 16-bit PCM samples (`pcm_i16_le`). Returns -1 on invalid bounds.
+pmc_vad_rms_q15 :: (pcm_i16_le: [] u8, sample_count: int) -> int #export_c #effects(reads, traps) {
+  if sample_count <= 0 || sample_count > 4096 { return -1; }
+  byte_len := sample_count * 2;
+  if pcm_i16_le.count < byte_len { return -1; }
+  sum_sq := 0;
+  for i: 0..<sample_count {
+    s := pmc_decode_pcm16_le(pcm_i16_le[i * 2], pcm_i16_le[i * 2 + 1]);
+    sum_sq += s * s;
+  }
+  mean_sq := sum_sq / sample_count;
+  return pmc_isqrt_q15(mean_sq);
+}
+
+// Evaluates whether microphone RMS energy (`mic_rms` in Q15 [0..32768]) should
+// trigger <250ms full-duplex barge-in against reverse-stream speaker playback
+// (`speaker_ref_rms` in Q15 [0..32768], `echo_tail_ms` elapsed since speaker peak):
+//   - [0..120] ms direct/early-reflection tail: 1.5x speaker margin + noise floor
+//   - (120..250] ms room-reverb tail: 1.25x speaker margin + noise floor
+//   - >250 ms or silent speaker: base threshold (1638 Q15 ~= 0.05) + noise floor
+//   - Clamps dynamic threshold to 28836 Q15 (~= 0.88) and requires >=2 consecutive frames.
+pmc_echo_barge_in_admit :: (
+  mic_rms: int,
+  speaker_ref_rms: int,
+  echo_tail_ms: int,
+  noise_floor_rms: int,
+  consecutive_speech_frames: int
+) -> bool #export_c #effects(traps) {
+  if mic_rms > 32768 { return false; }
+  if speaker_ref_rms < 0 || speaker_ref_rms > 32768 { return false; }
+  if echo_tail_ms < 0 { return false; }
+  if noise_floor_rms < 0 || noise_floor_rms > 16384 { return false; }
+  if consecutive_speech_frames < 2 { return false; }
+
+  effective_thr := 1638 + noise_floor_rms;
+  if echo_tail_ms <= 250 {
+    echo_thr := ifx echo_tail_ms <= 120
+      then (speaker_ref_rms * 3) / 2 + noise_floor_rms
+      else (speaker_ref_rms * 5) / 4 + noise_floor_rms;
+    if echo_thr > effective_thr { // mutant: equivalent // max(a, b): assigning equal echo_thr leaves effective_thr unchanged
+      effective_thr = echo_thr;
+    }
+  }
+  if effective_thr > 28836 { // mutant: equivalent // min(a, 28836): clamping 28836 to 28836 leaves effective_thr unchanged
+    effective_thr = 28836;
+  }
+  return mic_rms >= effective_thr;
+}
+
+pmc_is_tts_ws :: (b: u8) -> bool #pure {
+  return b == ' ' || b == '\t' || b == '\n' || b == '\r';
+}
+
+// Finds the earliest streaming TTS sentence split offset (>= min_chars) at newline
+// or sentence-ending `.`/`!`/`?` (optionally followed by `"` or `)`), avoiding
+// mid-token decimal splits such as `3.14` or `v0.6.0`. Returns -1 when incomplete.
+pmc_next_tts_sentence_end :: (
+  text: string,
+  min_chars: int,
+  allow_end_of_buffer: bool
+) -> int #export_c #effects(reads, traps) {
+  if min_chars <= 0 || text.count < min_chars { return -1; }
+  for i: (min_chars - 1)..<text.count {
+    ch := text[i];
+    if ch == '\n' {
+      return i + 1;
+    }
+    if ch == '.' || ch == '!' || ch == '?' {
+      next_idx := i + 1;
+      if next_idx < text.count && (text[next_idx] == '"' || text[next_idx] == ')') {
+        next_idx += 1;
+      }
+      if next_idx == text.count {
+        if allow_end_of_buffer {
+          return next_idx;
+        }
+      } else if pmc_is_tts_ws(text[next_idx]) {
+        return next_idx + 1;
+      }
+    }
+  }
+  return -1;
+}
+
+#test "pmc_decode_pcm16_le and pmc_isqrt_q15 enforce exact Q15 signed PCM and integer sqrt boundaries" {
+  #assert pmc_decode_pcm16_le(0x00, 0x00) == 0;
+  #assert pmc_decode_pcm16_le(0x01, 0x00) == 1;
+  #assert pmc_decode_pcm16_le(0xFF, 0x7F) == 32767;
+  #assert pmc_decode_pcm16_le(0x00, 0x80) == -32768;
+  #assert pmc_decode_pcm16_le(0xFF, 0xFF) == -1;
+  #assert pmc_decode_pcm16_le(0x34, 0x12) == 4660;
+
+  #assert pmc_isqrt_q15(-1) == -1;
+  #assert pmc_isqrt_q15(0) == 0;
+  #assert pmc_isqrt_q15(1) == 1;
+  #assert pmc_isqrt_q15(3) == 1;
+  #assert pmc_isqrt_q15(4) == 2;
+  #assert pmc_isqrt_q15(8) == 2;
+  #assert pmc_isqrt_q15(9) == 3;
+  #assert pmc_isqrt_q15(268435455) == 16383;
+  #assert pmc_isqrt_q15(268435456) == 16384;
+  #assert pmc_isqrt_q15(1073741823) == 32767;
+  #assert pmc_isqrt_q15(1073741824) == 32768;
+  #assert pmc_isqrt_q15(1073741825) == 32768;
+}
+
+#test "pmc_vad_rms_q15 computes deterministic Q15 RMS and rejects invalid sample bounds" {
+  empty_pcm: [2] u8;
+  #assert pmc_vad_rms_q15(empty_pcm[0..<0], 0) == -1;
+  #assert pmc_vad_rms_q15(empty_pcm[..], 0) == -1;
+  #assert pmc_vad_rms_q15(empty_pcm[..], -1) == -1;
+  #assert pmc_vad_rms_q15(empty_pcm[..], 4097) == -1;
+  #assert pmc_vad_rms_q15(empty_pcm[0..<1], 1) == -1;
+  #assert pmc_vad_rms_q15(empty_pcm[..], 2) == -1;
+
+  // Silence -> 0 (both 1-sample and 2-sample)
+  silence := [4] u8.[0, 0, 0, 0];
+  #assert pmc_vad_rms_q15(silence[0..<2], 1) == 0;
+  #assert pmc_vad_rms_q15(silence[..], 2) == 0;
+
+  // Full-scale negative -32768 (0x8000 LE = 0x00, 0x80) -> 32768 Q15
+  full_neg := [4] u8.[0x00, 0x80, 0x00, 0x80];
+  #assert pmc_vad_rms_q15(full_neg[..], 2) == 32768;
+
+  // Symmetric +/- 4000 (4000 = 0x0FA0 LE = 0xA0, 0x0F; -4000 = 0xF060 LE = 0x60, 0xF0) -> 4000
+  sym := [4] u8.[0xA0, 0x0F, 0x60, 0xF0];
+  #assert pmc_vad_rms_q15(sym[0..<2], 1) == 4000;
+  #assert pmc_vad_rms_q15(sym[..], 2) == 4000;
+  // Extra trailing byte beyond sample_count*2 is ignored safely
+  sym_extra := [5] u8.[0xA0, 0x0F, 0x60, 0xF0, 0xFF];
+  #assert pmc_vad_rms_q15(sym_extra[..], 2) == 4000;
+
+  // Mixed [3000, 4000]: mean_sq = (9_000_000 + 16_000_000) / 2 = 12_500_000 -> isqrt = 3535
+  mixed := [4] u8.[0xB8, 0x0B, 0xA0, 0x0F];
+  #assert pmc_vad_rms_q15(mixed[..], 2) == 3535;
+}
+
+#test "pmc_vad_rms_q15 accepts exact 4096-sample upper bound" #steps 10000000 {
+  // Verify exact 4096 boundary (8192 bytes) vs 4097 rejection with full 8194-byte backing slice
+  big_buf: [8194] u8;
+  for i: 0..<8194 { big_buf[i] = 0; }
+  big_buf[0] = 0x00;
+  big_buf[1] = 0x80;
+  // sum_sq = 1073741824, mean_sq = 1073741824 / 4096 = 262144, isqrt(262144) = 512
+  #assert pmc_vad_rms_q15(big_buf[0..<8192], 4096) == 512;
+  #assert pmc_vad_rms_q15(big_buf[0..<8191], 4096) == -1;
+  #assert pmc_vad_rms_q15(big_buf[..], 4097) == -1;
+}
+
+#test "pmc_echo_barge_in_admit enforces 120-250ms echo reference margins, frame continuity, and bounds" {
+  // Parameter domain validation
+  #assert !pmc_echo_barge_in_admit(-1, 0, 0, 500, 2);
+  #assert !pmc_echo_barge_in_admit(32769, 0, 0, 500, 2);
+  #assert pmc_echo_barge_in_admit(32768, 20000, 50, 500, 2);
+  #assert !pmc_echo_barge_in_admit(0, 0, 0, 0, 2);
+  #assert !pmc_echo_barge_in_admit(5000, -1, 0, 500, 2);
+  #assert !pmc_echo_barge_in_admit(30000, 32769, 50, 500, 2);
+  #assert pmc_echo_barge_in_admit(30000, 32768, 50, 500, 2);
+  #assert !pmc_echo_barge_in_admit(5000, 0, -1, 500, 2);
+  #assert !pmc_echo_barge_in_admit(5000, 0, 0, -1, 2);
+  #assert !pmc_echo_barge_in_admit(1637, 0, 0, 0, 2);
+  #assert pmc_echo_barge_in_admit(1638, 0, 0, 0, 2);
+  #assert !pmc_echo_barge_in_admit(20000, 0, 0, 16385, 2);
+  #assert pmc_echo_barge_in_admit(18022, 0, 0, 16384, 2);
+
+  // Consecutive frame requirement (>= 2)
+  #assert !pmc_echo_barge_in_admit(4000, 0, 0, 500, 0);
+  #assert !pmc_echo_barge_in_admit(4000, 0, 0, 500, 1);
+  #assert pmc_echo_barge_in_admit(4000, 0, 0, 500, 2);
+
+  // Silent speaker (`speaker_ref_rms == 0`): threshold = 1638 + 500 = 2138
+  #assert !pmc_echo_barge_in_admit(2137, 0, 0, 500, 2);
+  #assert pmc_echo_barge_in_admit(2138, 0, 0, 500, 2);
+  #assert pmc_echo_barge_in_admit(2138, 0, 0, 500, 3);
+
+  // Direct echo window [0..120] ms: speaker=4000, noise=500 -> thr = (4000*3)/2 + 500 = 6500
+  #assert !pmc_echo_barge_in_admit(6499, 4000, 0, 500, 2);
+  #assert pmc_echo_barge_in_admit(6500, 4000, 0, 500, 2);
+  #assert !pmc_echo_barge_in_admit(6499, 4000, 120, 500, 2);
+  #assert pmc_echo_barge_in_admit(6500, 4000, 120, 500, 2);
+
+  // Late reverb tail (120..250] ms: speaker=4000, noise=500 -> thr = (4000*5)/4 + 500 = 5500
+  #assert !pmc_echo_barge_in_admit(5499, 4000, 121, 500, 2);
+  #assert pmc_echo_barge_in_admit(5500, 4000, 121, 500, 2);
+  #assert !pmc_echo_barge_in_admit(5499, 4000, 250, 500, 2);
+  #assert pmc_echo_barge_in_admit(5500, 4000, 250, 500, 2);
+
+  // Expired echo tail (> 250 ms): reverts to base_thr = 1638 + 500 = 2138
+  #assert !pmc_echo_barge_in_admit(2137, 4000, 251, 500, 2);
+  #assert pmc_echo_barge_in_admit(2138, 4000, 251, 500, 2);
+
+  // Tiny speaker_ref_rms where echo_thr < base_thr keeps base_thr (speaker=100 -> echo_thr=650 < 2138)
+  #assert !pmc_echo_barge_in_admit(2137, 100, 50, 500, 2);
+  #assert pmc_echo_barge_in_admit(2138, 100, 50, 500, 2);
+
+  // Very loud speaker playback clamps effective threshold at exact 28836 (~0.88 Q15):
+  // speaker=19000, noise=337 -> unclamped echo_thr = 28500 + 337 = 28837 -> clamped to 28836
+  #assert !pmc_echo_barge_in_admit(28835, 19000, 50, 337, 2);
+  #assert pmc_echo_barge_in_admit(28836, 19000, 50, 337, 2);
+}
+
+#test "pmc_is_tts_ws and pmc_next_tts_sentence_end split sentences cleanly without breaking decimals" {
+  #assert pmc_is_tts_ws(' ');
+  #assert pmc_is_tts_ws('\t');
+  #assert pmc_is_tts_ws('\n');
+  #assert pmc_is_tts_ws('\r');
+  #assert !pmc_is_tts_ws('a');
+  #assert !pmc_is_tts_ws(0);
+
+  #assert pmc_next_tts_sentence_end("Hello.", 0, true) == -1;
+  #assert pmc_next_tts_sentence_end("Hello.", -1, true) == -1;
+  #assert pmc_next_tts_sentence_end("Hi", 3, true) == -1;
+  #assert pmc_next_tts_sentence_end("Hi.", 3, true) == 3;
+  #assert pmc_next_tts_sentence_end("Hi.", 3, false) == -1;
+  #assert pmc_next_tts_sentence_end("A.", 1, true) == 2;
+  #assert pmc_next_tts_sentence_end("\nA", 2, true) == -1;
+  #assert pmc_next_tts_sentence_end("A\n", 2, false) == 2;
+
+  // Punctuation + trailing whitespace (` `, `\t`, `\r`, `\n`)
+  #assert pmc_next_tts_sentence_end("Build passed. Starting tests.", 8, false) == 14;
+  #assert pmc_next_tts_sentence_end("Ship it! Next wave.", 5, false) == 9;
+  #assert pmc_next_tts_sentence_end("Ready?\tYes", 5, false) == 7;
+  #assert pmc_next_tts_sentence_end("Ready?\rYes", 5, false) == 7;
+
+  // Closing quote / paren after terminal punctuation
+  #assert pmc_next_tts_sentence_end("He said \"done.\" Next step.", 8, false) == 16;
+  #assert pmc_next_tts_sentence_end("Check (v1.) Next step.", 8, false) == 12;
+  #assert pmc_next_tts_sentence_end("He said \"done.\"", 8, true) == 15;
+  #assert pmc_next_tts_sentence_end("He said \"done.\"", 8, false) == -1;
+
+  // Decimals and version numbers are NOT split prematurely
+  #assert pmc_next_tts_sentence_end("Version 0.6.0 is live. Deploying now.", 10, false) == 23;
+  #assert pmc_next_tts_sentence_end("Pi is 3.14159", 5, false) == -1;
+}

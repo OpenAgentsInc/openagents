@@ -15,7 +15,7 @@ import {
   generateDevicePushKeyPair,
   handleStatelessNotifyRelayRequest,
   sealNotifyRouteCapability
-} from "../notify-relay.ts"
+} from "../src/node/notify-relay-node.ts"
 
 function generateSelfSignedTlsCert(): { readonly keyPem: string; readonly certPem: string } {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-apns-tls-"))

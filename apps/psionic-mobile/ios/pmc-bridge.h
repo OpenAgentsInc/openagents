@@ -84,6 +84,24 @@ bool pmc_bridge_pmu_can_apply_live_reload(
     bool has_unsent_draft
 );
 
+int64_t pmc_bridge_vad_rms_q15(
+    const uint8_t *pcm_i16_le,
+    int64_t byte_len,
+    int64_t sample_count
+);
+bool pmc_bridge_echo_barge_in_admit(
+    int64_t mic_rms,
+    int64_t speaker_ref_rms,
+    int64_t echo_tail_ms,
+    int64_t noise_floor_rms,
+    int64_t consecutive_speech_frames
+);
+int64_t pmc_bridge_next_tts_sentence_end(
+    const char *text,
+    int64_t min_chars,
+    bool allow_end_of_buffer
+);
+
 #ifdef __cplusplus
 }
 #endif
