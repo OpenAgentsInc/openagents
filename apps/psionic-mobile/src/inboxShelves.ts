@@ -1636,10 +1636,11 @@ export function renderInboxSearchBar<Msg, R = never>(
             preset: "hud",
             size: "sm",
             loading: options.searching,
+            selected: options.showArchived,
             onClick: options.onToggleArchived,
             testId: "inbox-archived-toggle-btn",
             attrs: {
-              "data-variant": options.showArchived ? "solid" : "ghost",
+              "data-variant": "ghost",
               "aria-pressed": options.showArchived ? "true" : "false"
             },
             text: options.showArchived ? "Inbox" : "Archived"

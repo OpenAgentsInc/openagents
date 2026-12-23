@@ -129,6 +129,7 @@ import {
   toggleToolBatchExpanded
 } from "./toolBatching.ts"
 import {
+  computeComposerTextareaHeightPx,
   renderMobileComposerBar
 } from "./composerBar.ts"
 import {
@@ -661,6 +662,8 @@ export const MobileMsg = UiSchema.TaggedEnum({
   MoveAutocompleteSelection: { delta: Schema.Number },
   ApplyAutocompleteSelection: { index: Schema.Number },
   DismissAutocomplete: {},
+  ComposerAutocompleteApplied: { draft: Schema.String },
+  FileMentionApplied: { draft: Schema.String },
   SlashCommandCompleted: { notice: Schema.String },
   OpenAttachSheetRequested: {},
   CloseAttachSheetRequested: {},
@@ -845,7 +848,10 @@ export const MobileMsg = UiSchema.TaggedEnum({
     errorNotice: Schema.optional(Schema.String)
   },
   ToggleDevAutoOtaRequested: {},
-  OperationFailed: { message: Schema.String }
+  OperationFailed: {
+    message: Schema.String,
+    restoredDraft: Schema.optional(Schema.String)
+  }
 })
 export type MobileMsg = typeof MobileMsg.Type
 
@@ -999,6 +1005,34 @@ export function clearAttachmentBadgeCachesForTest(): void {
 
 export const getMobileOutboxQueue = (): PromptOutboxQueue => outboxQueue
 
+function readLiveComposerDraft(fallbackDraft: string | undefined): string {
+  if (typeof document !== "undefined") {
+    const ta = document.getElementById("pm-composer-input") as HTMLTextAreaElement | null
+    if (ta && typeof ta.value === "string") {
+      return ta.value
+    }
+  }
+  return fallbackDraft ?? ""
+}
+
+function writeLiveComposerDraft(nextValue: string, focusTextarea: boolean = false): void {
+  if (typeof document === "undefined") return
+  const ta = document.getElementById("pm-composer-input") as HTMLTextAreaElement | null
+  if (!ta) return
+  ta.value = nextValue
+  if (ta.style) {
+    ta.style.height = `${computeComposerTextareaHeightPx(nextValue)}px`
+  }
+  if (focusTextarea && typeof ta.focus === "function") {
+    ta.focus()
+    try {
+      ta.setSelectionRange?.(nextValue.length, nextValue.length)
+    } catch {
+      // Ignore synthetic environments without selection range support
+    }
+  }
+}
+
 const outboxQueue = new PromptOutboxQueue(
   async (item) => {
     if (item.isNewSession && !item.sessionEnsured) {
@@ -1009,7 +1043,9 @@ const outboxQueue = new PromptOutboxQueue(
         {
           body: {
             sessionID: item.sessionId,
-            title: item.sessionTitle ?? (item.prompt.slice(0, 48) || "Shared item")
+            title: item.sessionTitle ?? (item.prompt.slice(0, 48) || "Shared item"),
+            ...(item.permissionMode ? { permissionMode: item.permissionMode } : {}),
+            ...(item.reasoningEffort ? { reasoningEffort: item.reasoningEffort } : {})
           },
           timeoutMs: 8_000
         }
@@ -1127,7 +1163,11 @@ const outboxQueue = new PromptOutboxQueue(
         body: {
           prompt: effectivePrompt,
           ...(images.length > 0 ? { images } : {}),
-          metadata: { clientMessageId: item.clientMessageId, source: "psionic-mobile" }
+          metadata: {
+            clientMessageId: item.clientMessageId,
+            source: "psionic-mobile",
+            ...(item.permissionMode ? { permissionMode: item.permissionMode } : {})
+          }
         },
         timeoutMs: 12_000
       }
@@ -2843,6 +2883,8 @@ const SubmitComposerCommand = Command.make(
       activeCloudCwd: Schema.optional(Schema.String),
       activeTitle: Schema.String,
       activeModel: Schema.String,
+      activeReasoningEffort: Schema.String,
+      activePermissionMode: Schema.String,
       priorItems: Schema.Array(Schema.Unknown),
       selectedHostFilter: Schema.String,
       hosts: Schema.Array(Schema.Unknown),
@@ -2862,33 +2904,49 @@ const SubmitComposerCommand = Command.make(
     activeCloudCwd,
     activeTitle,
     activeModel,
+    activeReasoningEffort,
+    activePermissionMode,
     priorItems,
     selectedHostFilter,
     hosts,
     draftAttachments,
     composerDraft
-  }) =>
-    Effect.tryPromise(async () => {
-      // Read and clear the uncontrolled DOM textarea synchronously so focus/IME never glitches.
-      let prompt = ""
-      let rawTextareaValue = ""
-      let textareaEl: HTMLTextAreaElement | null = null
-      if (typeof document !== "undefined") {
-        textareaEl = document.getElementById("pm-composer-input") as HTMLTextAreaElement | null
+  }) => {
+    let restoredDraftOnError: string | undefined
+    return Effect.tryPromise(async () => {
+      // Uncontrolled DOM textarea was already captured & cleared synchronously in SubmitComposerRequested.
+      let rawTextareaValue = composerDraft ?? ""
+      if (!rawTextareaValue && typeof document !== "undefined") {
+        const textareaEl = document.getElementById("pm-composer-input") as HTMLTextAreaElement | null
         rawTextareaValue = textareaEl?.value ?? ""
-        prompt = rawTextareaValue.trim()
-        if (textareaEl && prompt.length > 0) {
+        if (textareaEl && rawTextareaValue.trim().length > 0) {
           textareaEl.value = ""
+          if (textareaEl.style) {
+            textareaEl.style.height = `${computeComposerTextareaHeightPx("")}px`
+          }
         }
       }
-      if (!prompt && composerDraft) {
-        prompt = composerDraft.trim()
-      }
+      const prompt = rawTextareaValue.trim()
       const restoreDraftText = (): void => {
-        if (textareaEl && textareaEl.value === "" && rawTextareaValue.length > 0) {
-          textareaEl.value = rawTextareaValue
+        if (rawTextareaValue.length === 0) return
+        restoredDraftOnError = rawTextareaValue
+        if (typeof document !== "undefined") {
+          const textareaEl = document.getElementById("pm-composer-input") as HTMLTextAreaElement | null
+          if (textareaEl) {
+            const typedSinceSubmit = textareaEl.value ?? ""
+            const merged =
+              typedSinceSubmit.trim().length > 0
+                ? `${rawTextareaValue}\n${typedSinceSubmit}`
+                : rawTextareaValue
+            textareaEl.value = merged
+            if (textareaEl.style) {
+              textareaEl.style.height = `${computeComposerTextareaHeightPx(merged)}px`
+            }
+            restoredDraftOnError = merged
+          }
         }
       }
+      const wirePermissionMode = uiPermissionToWire(wirePermissionToUi(activePermissionMode))
       const pickedAttachments = draftAttachments as ReadonlyArray<MobilePickedAttachment>
       if (!prompt && pickedAttachments.length === 0) {
         return MobileMsg.PromptQueued()
@@ -2949,6 +3007,7 @@ const SubmitComposerCommand = Command.make(
         typedHosts.find((h) => h.reachability === "connected")?.hostId ??
         typedHosts[0]?.hostId
       if (!targetHostId) {
+        restoreDraftText()
         throw new Error("Pair a computer first")
       }
 
@@ -3017,7 +3076,9 @@ const SubmitComposerCommand = Command.make(
             hostId: targetHostId,
             sessionId: newSessionId,
             prompt,
-            attachments: pickedAttachments
+            attachments: pickedAttachments,
+            permissionMode: wirePermissionMode,
+            reasoningEffort: activeReasoningEffort
           })
         }
         const loaded = await openLiveSessionView(targetHostId, newSessionId, typedHosts)
@@ -3038,7 +3099,13 @@ const SubmitComposerCommand = Command.make(
           "POST",
           "/api/session",
           {
-            body: { sessionID: mintedId, title: sessionTitle },
+            body: {
+              sessionID: mintedId,
+              title: sessionTitle,
+              model: activeModel,
+              reasoningEffort: activeReasoningEffort,
+              permissionMode: wirePermissionMode
+            },
             timeoutMs: 8_000
           }
         ).catch(() => ({ status: 0, data: undefined, rawBody: "" }))
@@ -3057,6 +3124,8 @@ const SubmitComposerCommand = Command.make(
         sessionId,
         prompt,
         attachments: pickedAttachments,
+        permissionMode: wirePermissionMode,
+        reasoningEffort: activeReasoningEffort,
         ...(deferSessionCreate ? { isNewSession: true, sessionTitle } : {})
       })
 
@@ -3068,10 +3137,12 @@ const SubmitComposerCommand = Command.make(
     }).pipe(
       Effect.orElseSucceed((err) =>
         MobileMsg.OperationFailed({
-          message: extractCommandErrorMessage(err, "Could not send message")
+          message: extractCommandErrorMessage(err, "Could not send message"),
+          ...(restoredDraftOnError !== undefined ? { restoredDraft: restoredDraftOnError } : {})
         })
       )
     )
+  }
 )
 
 const AbortTurnCommand = Command.make(
@@ -3604,21 +3675,24 @@ const UpdateComposerAutocompleteCommand = Command.make(
       activeHostId: Schema.optional(Schema.String),
       activeSessionId: Schema.optional(Schema.String),
       cachedFiles: Schema.Array(Schema.String),
-      cachedSessionId: Schema.optional(Schema.String)
+      cachedSessionId: Schema.optional(Schema.String),
+      inputValue: Schema.optional(Schema.String),
+      cursorOffset: Schema.optional(Schema.Number)
     },
     mode: "switch"
   },
-  ({ activeHostId, activeSessionId, cachedFiles, cachedSessionId }) =>
+  ({ activeHostId, activeSessionId, cachedFiles, cachedSessionId, inputValue, cursorOffset }) =>
     Effect.tryPromise(async () => {
-      if (typeof document === "undefined") {
-        return { items: [], workspaceFiles: undefined, workspaceFilesSessionId: undefined }
-      }
-      const ta = document.getElementById("pm-composer-input") as HTMLTextAreaElement | null
-      if (!ta) {
-        return { items: [], workspaceFiles: undefined, workspaceFilesSessionId: undefined }
-      }
-      const cursor = typeof ta.selectionStart === "number" ? ta.selectionStart : ta.value.length
-      const trigger = extractComposerTrigger(ta.value, cursor)
+      const ta =
+        typeof document !== "undefined"
+          ? (document.getElementById("pm-composer-input") as HTMLTextAreaElement | null)
+          : null
+      const resolvedValue = ta && typeof ta.value === "string" ? ta.value : (inputValue ?? "")
+      const resolvedCursor =
+        ta && typeof ta.selectionStart === "number"
+          ? ta.selectionStart
+          : (cursorOffset ?? resolvedValue.length)
+      const trigger = extractComposerTrigger(resolvedValue, resolvedCursor)
       if (!trigger) {
         return { items: [], workspaceFiles: undefined, workspaceFilesSessionId: undefined }
       }
@@ -4204,29 +4278,66 @@ const ApplyComposerAutocompleteCommand = Command.make(
   "psionic-mobile/ApplyComposerAutocomplete",
   {
     args: {
-      item: Schema.Unknown
+      item: Schema.Unknown,
+      currentDraft: Schema.String
     },
     mode: "switch"
   },
-  ({ item }) =>
+  ({ item, currentDraft }) =>
     Effect.sync(() => {
-      if (typeof document !== "undefined" && item && typeof item === "object") {
-        const ta = document.getElementById("pm-composer-input") as HTMLTextAreaElement | null
+      let nextDraft = currentDraft
+      if (item && typeof item === "object") {
+        const typedItem = item as ComposerAutocompleteItem
+        const ta =
+          typeof document !== "undefined"
+            ? (document.getElementById("pm-composer-input") as HTMLTextAreaElement | null)
+            : null
         if (ta) {
-          applyAutocompleteToTextareaSync(ta, item as ComposerAutocompleteItem)
+          applyAutocompleteToTextareaSync(ta, typedItem)
+          nextDraft = ta.value
+          if (ta.style) {
+            ta.style.height = `${computeComposerTextareaHeightPx(nextDraft)}px`
+          }
+        } else {
+          const tokenText = typedItem.kind === "slash" ? `${typedItem.value} ` : `@${typedItem.value} `
+          const trigger = extractComposerTrigger(currentDraft, currentDraft.length)
+          if (trigger) {
+            const before = currentDraft.slice(0, trigger.replaceStart)
+            const after = currentDraft.slice(trigger.replaceEnd).replace(/^ /, "")
+            nextDraft = `${before}${tokenText}${after}`
+          } else {
+            const sep = currentDraft.length > 0 && !currentDraft.endsWith(" ") ? " " : ""
+            nextDraft = `${currentDraft}${sep}${tokenText}`
+          }
         }
       }
-      return MobileMsg.DismissAutocomplete()
+      return MobileMsg.ComposerAutocompleteApplied({ draft: nextDraft })
     })
 )
 
 const MentionFileInComposerCommand = Command.make(
   "psionic-mobile/MentionFileInComposer",
-  { args: { path: Schema.String }, mode: "switch" },
-  ({ path: relPath }) =>
+  { args: { path: Schema.String, currentDraft: Schema.String }, mode: "switch" },
+  ({ path: relPath, currentDraft }) =>
     Effect.sync(() => {
-      insertFileMentionIntoComposerSync(relPath)
-      return MobileMsg.CloseThreadControlsRequested()
+      const ta =
+        typeof document !== "undefined"
+          ? (document.getElementById("pm-composer-input") as HTMLTextAreaElement | null)
+          : null
+      let nextDraft = currentDraft
+      if (ta) {
+        insertFileMentionIntoComposerSync(relPath)
+        nextDraft = ta.value
+        if (ta.style) {
+          ta.style.height = `${computeComposerTextareaHeightPx(nextDraft)}px`
+        }
+      } else {
+        const mention = `@${relPath} `
+        const prefix =
+          currentDraft.length > 0 && !currentDraft.endsWith(" ") ? `${currentDraft} ` : currentDraft
+        nextDraft = `${prefix}${mention}`
+      }
+      return MobileMsg.FileMentionApplied({ draft: nextDraft })
     })
 )
 
@@ -5404,10 +5515,23 @@ export const PsionicMobileApp = Html.component({
         })
       )
     },
-    SubmitComposerRequested: ($) =>
-      $.set({
+    SubmitComposerRequested: ($) => {
+      const rawLiveDraft = readLiveComposerDraft($.model.composerDraft)
+      const trimmedPrompt = rawLiveDraft.trim()
+      const hasAttachments =
+        ($.model.draftAttachments as ReadonlyArray<MobilePickedAttachment>).length > 0
+      if (trimmedPrompt.length === 0 && !hasAttachments) {
+        return $.set($.model)
+      }
+      // Synchronously clear the uncontrolled DOM textarea on submit capture so text typed
+      // while the turn is in flight is NEVER wiped when PromptQueued resolves asynchronously.
+      if (rawLiveDraft.length > 0) {
+        writeLiveComposerDraft("")
+      }
+      return $.set({
         ...$.model,
         sendingPrompt: true,
+        composerDraft: "",
         autocompleteItems: [],
         autocompleteIndex: 0,
         attachSourceDrawerOpen: false,
@@ -5424,18 +5548,20 @@ export const PsionicMobileApp = Html.component({
           activeCloudCwd: $.model.activeCloudCwd,
           activeTitle: $.model.activeTitle,
           activeModel: $.model.activeModel,
+          activeReasoningEffort: $.model.activeReasoningEffort,
+          activePermissionMode: $.model.activePermissionMode,
           priorItems: $.model.transcriptItems,
           selectedHostFilter: $.model.selectedHostFilter,
           hosts: $.model.hosts,
           draftAttachments: $.model.draftAttachments,
-          composerDraft: $.model.composerDraft
+          composerDraft: rawLiveDraft
         })
-      ),
+      )
+    },
     PromptQueued: ($) =>
       $.set({
         ...$.model,
         sendingPrompt: false,
-        composerDraft: "",
         draftAttachments: [],
         outboxTick: $.model.outboxTick + 1
       }),
@@ -5929,10 +6055,18 @@ export const PsionicMobileApp = Html.component({
       return next
     },
     OpenModelPickerRequested: ($) =>
-      $.set({
-        ...$.model,
-        modelPickerOpen: true
-      }),
+      $.model.newThreadDrawerOpen || $.model.threadControlsOpen
+        ? $.set({
+            ...$.model,
+            modelPickerOpen: true
+          })
+        : $.set({
+            ...$.model,
+            ...CLOSED_MODAL_SHEETS,
+            threadControlsOpen: true,
+            threadControlsPanel: "config",
+            modelPickerOpen: true
+          }),
     CloseModelPickerRequested: ($) =>
       $.set({
         ...$.model,
@@ -6076,7 +6210,12 @@ export const PsionicMobileApp = Html.component({
         activeFileRead: undefined
       }),
     MentionFileRequested: ($, { path: relPath }) =>
-      $.set($.model).run(MentionFileInComposerCommand.make({ path: relPath })),
+      $.set($.model).run(
+        MentionFileInComposerCommand.make({
+          path: relPath,
+          currentDraft: readLiveComposerDraft($.model.composerDraft)
+        })
+      ),
     RefreshGitStatusRequested: ($) => {
       if (!$.model.activeHostId || !$.model.activeSessionId) return $.set($.model)
       return $.set({
@@ -6185,13 +6324,32 @@ export const PsionicMobileApp = Html.component({
           autocompleteIndex: 0
         })
       }
-      return $.set($.model).run(ApplyComposerAutocompleteCommand.make({ item: target }))
+      return $.set($.model).run(
+        ApplyComposerAutocompleteCommand.make({
+          item: target,
+          currentDraft: readLiveComposerDraft($.model.composerDraft)
+        })
+      )
     },
     DismissAutocomplete: ($) =>
       $.set({
         ...$.model,
         autocompleteItems: [],
         autocompleteIndex: 0
+      }),
+    ComposerAutocompleteApplied: ($, { draft }) =>
+      $.set({
+        ...$.model,
+        composerDraft: draft,
+        autocompleteItems: [],
+        autocompleteIndex: 0
+      }),
+    FileMentionApplied: ($, { draft }) =>
+      $.set({
+        ...$.model,
+        composerDraft: draft,
+        threadControlsOpen: false,
+        modelPickerOpen: false
       }),
     SlashCommandCompleted: ($, { notice }) =>
       $.set({
@@ -6619,12 +6777,9 @@ export const PsionicMobileApp = Html.component({
       const cur = ($.model.diffReview as DiffReviewDraftState | undefined) ?? createDiffReviewDraftState()
       const serialized = serializeDiffReviewForPrompt(cur.comments)
       if (!serialized) return $.set($.model)
-      const prevDraft = $.model.composerDraft ?? ""
+      const prevDraft = readLiveComposerDraft($.model.composerDraft)
       const nextDraft = prevDraft.trim().length > 0 ? `${prevDraft.trimEnd()}\n\n${serialized}` : serialized
-      if (typeof document !== "undefined") {
-        const ta = document.getElementById("pm-composer-input") as HTMLTextAreaElement | null
-        if (ta) ta.value = nextDraft
-      }
+      writeLiveComposerDraft(nextDraft, true)
       return $.set({
         ...$.model,
         composerDraft: nextDraft,
@@ -6644,33 +6799,72 @@ export const PsionicMobileApp = Html.component({
         toolBatchExpand: Object.fromEntries(next.entries())
       })
     },
-    ComposerDraftUpdated: ($, { value }) => {
-      if (typeof document !== "undefined") {
-        const ta = document.getElementById("pm-composer-input") as HTMLTextAreaElement | null
-        if (ta && ta.value !== value) ta.value = value
+    ComposerDraftUpdated: ($, { value, cursorOffset }) => {
+      const trigger = extractComposerTrigger(value, cursorOffset)
+      if (trigger) {
+        return $.set({
+          ...$.model,
+          composerDraft: value
+        }).run(
+          UpdateComposerAutocompleteCommand.make({
+            activeHostId: $.model.activeHostId,
+            activeSessionId: $.model.activeSessionId,
+            cachedFiles: $.model.workspaceFilesCache,
+            cachedSessionId: $.model.workspaceFilesSessionId,
+            inputValue: value,
+            cursorOffset
+          })
+        )
       }
       return $.set({
         ...$.model,
-        composerDraft: value
+        composerDraft: value,
+        ...(($.model.autocompleteItems as ReadonlyArray<unknown>).length > 0
+          ? { autocompleteItems: [], autocompleteIndex: 0 }
+          : {})
       })
     },
     ComposerMentionTriggered: ($) => {
-      const prev = $.model.composerDraft ?? ""
+      const prev = readLiveComposerDraft($.model.composerDraft)
       const next = prev.endsWith("@") || prev.length === 0 ? `${prev}@` : `${prev} @`
-      if (typeof document !== "undefined") {
-        const ta = document.getElementById("pm-composer-input") as HTMLTextAreaElement | null
-        if (ta) {
-          ta.value = next
-          ta.focus()
-        }
-      }
-      return $.set({ ...$.model, composerDraft: next })
+      writeLiveComposerDraft(next, true)
+      return $.set({
+        ...$.model,
+        composerDraft: next
+      }).run(
+        UpdateComposerAutocompleteCommand.make({
+          activeHostId: $.model.activeHostId,
+          activeSessionId: $.model.activeSessionId,
+          cachedFiles: $.model.workspaceFilesCache,
+          cachedSessionId: $.model.workspaceFilesSessionId,
+          inputValue: next,
+          cursorOffset: next.length
+        })
+      )
     },
-    CycleComposerPermissionMode: ($, { nextUi }) =>
-      $.set({
+    CycleComposerPermissionMode: ($, { nextUi }) => {
+      const next = $.set({
         ...$.model,
         activePermissionMode: nextUi
-      }),
+      })
+      if (
+        $.model.activeSelectionKind === "live" &&
+        $.model.activeHostId &&
+        $.model.activeSessionId
+      ) {
+        return next.run(
+          ConfigureSessionCommand.make({
+            hostId: $.model.activeHostId,
+            sessionId: $.model.activeSessionId,
+            permissionMode: nextUi,
+            fallbackModel: $.model.activeModel,
+            fallbackEffort: $.model.activeReasoningEffort,
+            fallbackMode: nextUi
+          })
+        )
+      }
+      return next
+    },
     // GH-15062 & GH-15064 Inbox shelves, search, triage & archived bulk actions
     InboxSearchChanged: ($, { query }) =>
       $.set({
@@ -7151,6 +7345,7 @@ export const PsionicMobileApp = Html.component({
     EditQueuedFollowUp: ($, { clientMessageId }) => {
       const pulled = outboxQueue.pullForEdit(clientMessageId)
       if (!pulled) return $.set($.model)
+      writeLiveComposerDraft(pulled.prompt, true)
       const restoredAttachments: ReadonlyArray<MobilePickedAttachment> = pulled.attachments.map(
         (att) => ({
           id: att.id,
@@ -7300,12 +7495,9 @@ export const PsionicMobileApp = Html.component({
     },
     SendPreviewErrorToChat: ($, { message, stack }) => {
       const snippet = stack ? `${message}\n\n${stack}` : message
-      const prev = $.model.composerDraft ?? ""
+      const prev = readLiveComposerDraft($.model.composerDraft)
       const next = prev.trim().length > 0 ? `${prev.trimEnd()}\n\n${snippet}` : snippet
-      if (typeof document !== "undefined") {
-        const ta = document.getElementById("pm-composer-input") as HTMLTextAreaElement | null
-        if (ta) ta.value = next
-      }
+      writeLiveComposerDraft(next, true)
       return $.set({
         ...$.model,
         composerDraft: next,
@@ -7428,7 +7620,7 @@ export const PsionicMobileApp = Html.component({
         ...(deferNotice ? { statusNotice: deferNotice } : {})
       })
     },
-    OperationFailed: ($, { message }) =>
+    OperationFailed: ($, { message, restoredDraft }) =>
       $.set({
         ...$.model,
         loadingInbox: false,
@@ -7449,6 +7641,7 @@ export const PsionicMobileApp = Html.component({
         clientMcpPrompt: clientMcpCoordinator.getActivePrompt(),
         otaChecking: false,
         otaApplying: false,
+        ...(restoredDraft !== undefined ? { composerDraft: restoredDraft } : {}),
         errorNotice: message
       })
   },

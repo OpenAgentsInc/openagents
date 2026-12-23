@@ -772,6 +772,15 @@ final class ServerLinkManager {
         )
         vault.upsertHost(record)
         _ = await raceSingleHost(record)
+        if let optInOrigin = vault.getPushOptInRelayOrigin()?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !optInOrigin.isEmpty,
+           let cached = vault.getCachedPushDeviceToken()
+        {
+            await rotatePushDeviceTokenIfOptedIn(
+                apnsDeviceTokenHex: cached.tokenHex,
+                apnsEnv: cached.env
+            )
+        }
         return serializeSummary(vault.getHost(id: serverId) ?? record)
     }
 
@@ -1334,7 +1343,11 @@ final class ServerLinkManager {
     /// Mode-1 Zero-Cloud Guard (`#15036` / `#15046`): ONLY contacts `notifyOrigin/v2/seal` and
     /// rotates `POST /api/pair/push` when the user has explicitly opted into push notifications.
     func rotatePushDeviceTokenIfOptedIn(apnsDeviceTokenHex: String, apnsEnv: String) async {
-        guard let rawRelayOrigin = KeychainHostVault.shared.getPushOptInRelayOrigin()?
+        let trimmedToken = apnsDeviceTokenHex.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedToken.isEmpty else { return }
+        vault.setCachedPushDeviceToken(tokenHex: trimmedToken, env: apnsEnv)
+
+        guard let rawRelayOrigin = vault.getPushOptInRelayOrigin()?
             .trimmingCharacters(in: .whitespacesAndNewlines),
               !rawRelayOrigin.isEmpty
         else {
@@ -1350,7 +1363,7 @@ final class ServerLinkManager {
         sealReq.setValue("application/json", forHTTPHeaderField: "Accept")
         let sealBody: [String: Any] = [
             "platform": "apns",
-            "deviceToken": apnsDeviceTokenHex,
+            "deviceToken": trimmedToken,
             "apnsEnv": apnsEnv
         ]
         sealReq.httpBody = try? JSONSerialization.data(withJSONObject: sealBody)
@@ -1366,8 +1379,8 @@ final class ServerLinkManager {
         }
 
         let fullNotifyUrl = "\(relayOrigin)\(notifyPath)"
-        KeychainHostVault.shared.setSealedPushNotifyUrl(fullNotifyUrl)
-        let keyPair = KeychainHostVault.shared.getOrCreatePushKeyPair()
+        vault.setSealedPushNotifyUrl(fullNotifyUrl)
+        let keyPair = vault.getOrCreatePushKeyPair()
         let regPayload: [String: Any] = [
             "pushNotifyUrl": fullNotifyUrl,
             "pushPublicKey": keyPair.publicKeySpkiBase64Url
@@ -1378,7 +1391,7 @@ final class ServerLinkManager {
             return
         }
 
-        for host in KeychainHostVault.shared.loadHosts() {
+        for host in vault.loadHosts() {
             _ = try? await performAuthenticatedRequest(
                 hostId: host.hostId,
                 method: "POST",

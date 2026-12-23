@@ -211,7 +211,6 @@ export const renderMobileComposerBar = <Msg>(
     opts.daemonModels ?? []
   )
   const modeLabel = formatComposerModeLabel(modeUi)
-  const textareaHeight = computeComposerTextareaHeightPx(opts.draft)
   const canSend = opts.canSend ?? opts.draft.trim().length > 0
   const textareaId = opts.textareaId ?? "pm-composer-input"
   const rootTestId = opts.testId ?? "mobile-composer-bar"
@@ -223,6 +222,8 @@ export const renderMobileComposerBar = <Msg>(
   const isSendDisabled = Boolean(!canSend || opts.disabled)
   const sendVariant: "solid" | "ghost" =
     opts.sendVariant ?? (canSend && !opts.disabled ? "solid" : "ghost")
+  const stopVariant: "solid" | "ghost" =
+    opts.sendVariant ?? (opts.disabled ? "ghost" : "solid")
 
   return h.div
     .class("pm-composer-bar")
@@ -254,19 +255,19 @@ export const renderMobileComposerBar = <Msg>(
         .children(
           opts.chips ?? null,
           h.textarea
+            .key(textareaId)
             .class("pm-composer-textarea")
             .attrs({
               id: textareaId,
               rows: "1",
-              value: opts.draft,
               placeholder: opts.placeholder ?? "Ask anything",
               "aria-label": "Message composer",
-              disabled: opts.disabled ? "true" : undefined,
+              "aria-disabled": opts.disabled ? "true" : undefined,
               "data-testid": inputTestId,
               style: [
                 "width:100%",
-                `min-height:34px`,
-                `height:${textareaHeight}px`,
+                "min-height:34px",
+                "height:34px",
                 "max-height:140px",
                 "padding:6px 8px",
                 "border:0",
@@ -281,16 +282,36 @@ export const renderMobileComposerBar = <Msg>(
                 "overflow-y:auto"
               ].join(";")
             })
+            .prop("disabled", Boolean(opts.disabled))
             .on("input", (payload) => {
               const value = payload.value
               let cursor = value.length
+              let liveDomTextarea = false
               if (typeof document !== "undefined") {
                 const el = document.getElementById(textareaId) as HTMLTextAreaElement | null
-                if (el && typeof el.selectionStart === "number") {
-                  cursor = el.selectionStart
+                if (el) {
+                  liveDomTextarea = true
+                  if (el.style) {
+                    el.style.height = `${computeComposerTextareaHeightPx(value)}px`
+                  }
+                  if (typeof el.selectionStart === "number") {
+                    cursor = el.selectionStart
+                  }
                 }
               }
-              return opts.onInput(value, cursor)
+              const prevHasDraft = opts.draft.trim().length > 0
+              const nextHasDraft = value.trim().length > 0
+              const triggerActive = extractComposerTrigger(value, cursor) !== undefined
+              const autocompleteOpen = Boolean(opts.autocompletePopover)
+              if (
+                !liveDomTextarea ||
+                prevHasDraft !== nextHasDraft ||
+                triggerActive ||
+                autocompleteOpen
+              ) {
+                return opts.onInput(value, cursor)
+              }
+              return undefined
             })
             .on(
               "keydown",
@@ -411,13 +432,16 @@ export const renderMobileComposerBar = <Msg>(
                     type: "button",
                     "aria-label": "Stop turn",
                     "data-testid": `${rootTestId}-stop`,
+                    "data-variant": stopVariant,
                     style: [
                       CIRCLE_ACTION_BUTTON_STYLE,
-                      "background:var(--oa-ink-primary)",
-                      "color:var(--oa-ink-inverse, var(--oa-void))",
-                      "border-color:var(--oa-ink-primary)",
+                      stopVariant === "solid"
+                        ? "background:var(--oa-ink-primary);color:var(--oa-ink-inverse, var(--oa-void));border-color:var(--oa-ink-primary)"
+                        : "",
                       "font-size:11px"
-                    ].join(";")
+                    ]
+                      .filter(Boolean)
+                      .join(";")
                   })
                   .on("click", () => opts.onStop)
                   .children("■")

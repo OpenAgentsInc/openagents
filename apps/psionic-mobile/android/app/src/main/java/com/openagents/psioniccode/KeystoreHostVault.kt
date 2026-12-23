@@ -51,6 +51,8 @@ interface HostCredentialVault {
     fun setPushOptInRelayOrigin(origin: String?)
     fun getSealedPushNotifyUrl(): String?
     fun setSealedPushNotifyUrl(url: String?)
+    fun getCachedPushDeviceToken(): String? = null
+    fun setCachedPushDeviceToken(token: String?) {}
     fun loadCloudVaultJson(): String? = null
     fun saveCloudVaultJson(rawJson: String) {}
     fun clearCloudVault() {}
@@ -220,6 +222,26 @@ class AesGcmFileVault(
             cur.remove("sealedNotifyUrl")
         } else {
             cur.put("sealedNotifyUrl", clean)
+        }
+        writePushPrefsLocked(cur)
+    }
+
+    override fun getCachedPushDeviceToken(): String? = lock.withLock {
+        readPushPrefsLocked()?.optString("cachedFcmToken", "")?.takeIf { it.isNotEmpty() }
+    }
+
+    override fun setCachedPushDeviceToken(token: String?) = lock.withLock {
+        val clean = token?.trim().orEmpty()
+        val cur = readPushPrefsLocked() ?: run {
+            val generated = PushE2eeCrypto.generateKeyPair()
+            JSONObject()
+                .put("publicKeySpkiBase64Url", generated.publicKeySpkiBase64Url)
+                .put("privateKeyPkcs8Base64Url", generated.privateKeyPkcs8Base64Url)
+        }
+        if (clean.isEmpty()) {
+            cur.remove("cachedFcmToken")
+        } else {
+            cur.put("cachedFcmToken", clean)
         }
         writePushPrefsLocked(cur)
     }
@@ -434,6 +456,8 @@ class KeystoreHostVault private constructor(appContext: Context) : HostCredentia
     override fun setPushOptInRelayOrigin(origin: String?) = delegate.setPushOptInRelayOrigin(origin)
     override fun getSealedPushNotifyUrl(): String? = delegate.getSealedPushNotifyUrl()
     override fun setSealedPushNotifyUrl(url: String?) = delegate.setSealedPushNotifyUrl(url)
+    override fun getCachedPushDeviceToken(): String? = delegate.getCachedPushDeviceToken()
+    override fun setCachedPushDeviceToken(token: String?) = delegate.setCachedPushDeviceToken(token)
     override fun loadCloudVaultJson(): String? = delegate.loadCloudVaultJson()
     override fun saveCloudVaultJson(rawJson: String) = delegate.saveCloudVaultJson(rawJson)
     override fun clearCloudVault() = delegate.clearCloudVault()

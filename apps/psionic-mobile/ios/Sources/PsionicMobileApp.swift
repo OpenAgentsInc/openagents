@@ -107,6 +107,7 @@ final class PsionicPushDelegate: NSObject, UIApplicationDelegate, UNUserNotifica
         #else
         let apnsEnv = "production"
         #endif
+        KeychainHostVault.shared.setCachedPushDeviceToken(tokenHex: hexToken, env: apnsEnv)
         Task { @MainActor in
             await self.backgroundServerLink.rotatePushDeviceTokenIfOptedIn(
                 apnsDeviceTokenHex: hexToken,

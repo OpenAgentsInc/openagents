@@ -1,20 +1,28 @@
 package com.openagents.psioniccode
 
+import android.Manifest
 import android.content.ClipData
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.HapticFeedbackConstants
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.credentials.CredentialManager
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.GetPublicKeyCredentialOption
 import androidx.credentials.PublicKeyCredential
+import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentActivity
+import com.google.android.gms.tasks.Tasks
+import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -27,8 +35,60 @@ import java.net.URI
 import java.security.SecureRandom
 import java.util.Base64
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
+
+/**
+ * Headless runtime `POST_NOTIFICATIONS` permission requester fragment on Android 13+ (`API >= 33`),
+ * invoked non-blockingly and fail-soft when push opt-in is enabled.
+ */
+class NotificationPermissionFragment : Fragment() {
+    private val launcher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        runCatching {
+            parentFragmentManager.beginTransaction().remove(this).commitAllowingStateLoss()
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            runCatching {
+                parentFragmentManager.beginTransaction().remove(this).commitAllowingStateLoss()
+            }
+        }
+    }
+
+    companion object {
+        private const val TAG = "psionic_notif_perm_requester"
+
+        fun requestIfNeeded(activity: FragmentActivity) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+            if (ContextCompat.checkSelfPermission(
+                    activity,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+            ) {
+                return
+            }
+            Handler(Looper.getMainLooper()).post {
+                if (activity.isFinishing || activity.isDestroyed) return@post
+                runCatching {
+                    val fm = activity.supportFragmentManager
+                    if (fm.findFragmentByTag(TAG) == null) {
+                        fm.beginTransaction()
+                            .add(NotificationPermissionFragment(), TAG)
+                            .commitAllowingStateLoss()
+                    }
+                }
+            }
+        }
+    }
+}
 
 /**
  * Symmetric JSON-RPC `@JavascriptInterface` bridge (`oa.psionic.mobile.v1`) between
@@ -45,9 +105,11 @@ class MobileBridgeHost(
     val otaSupervisor: OtaSupervisor? = null,
     private val onReloadWebUI: (() -> Unit)? = null,
     private val pendingSharesDir: java.io.File? = null,
+    private val fcmTokenProvider: (() -> String?)? = null,
     private val customJsEvaluator: ((String) -> Unit)? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 
     @Volatile
@@ -657,6 +719,7 @@ class MobileBridgeHost(
                 val action = params.optString("vaultAction", "get")
                 if (action == "clear") {
                     serverLink.vault.clearCloudVault()
+                    serverLink.vault.setPushOptInRelayOrigin(null)
                     memoryCloudVaultFallback = null
                     sendReply(
                         id = callId,
@@ -685,6 +748,37 @@ class MobileBridgeHost(
                         memoryCloudVaultFallback = JSONObject(rawVault.toString())
                     } else {
                         memoryCloudVaultFallback = null
+                    }
+                    val pushOptIn = if (rawVault.has("pushOptIn")) {
+                        rawVault.optBoolean("pushOptIn", true)
+                    } else {
+                        true
+                    }
+                    if (pushOptIn) {
+                        val relayOrigin = rawVault.optString("pushRelayOrigin", "")
+                            .trim()
+                            .ifEmpty { "https://notify.openagents.com" }
+                        serverLink.vault.setPushOptInRelayOrigin(relayOrigin)
+                        val act = activityRef?.get()
+                        if (act != null && !act.isFinishing && !act.isDestroyed) {
+                            runCatching { NotificationPermissionFragment.requestIfNeeded(act) }
+                        }
+                        ioScope.launch {
+                            val resolvedToken = runCatching {
+                                fcmTokenProvider?.invoke()?.trim()
+                                    ?: Tasks.await(
+                                        FirebaseMessaging.getInstance().token,
+                                        5,
+                                        TimeUnit.SECONDS
+                                    )?.trim()
+                            }.getOrNull()?.takeIf { it.isNotEmpty() }
+                                ?: serverLink.vault.getCachedPushDeviceToken()
+                            if (!resolvedToken.isNullOrEmpty()) {
+                                runCatching { serverLink.rotatePushDeviceTokenIfOptedIn(resolvedToken) }
+                            }
+                        }
+                    } else {
+                        serverLink.vault.setPushOptInRelayOrigin(null)
                     }
                     sendReply(
                         id = callId,

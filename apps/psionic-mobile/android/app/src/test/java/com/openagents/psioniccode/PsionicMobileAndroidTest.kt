@@ -1089,4 +1089,179 @@ class PsionicMobileAndroidTest {
             tmpDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun cloudVaultPersistsPushOptInAndPostOptInRedeemPairRegistersPushImmediately() = runBlocking {
+        val tmpDir = Files.createTempDirectory("pm-push-optin-redeem-test").toFile()
+        val relayServer = MockWebServer()
+        val hostServer = MockWebServer()
+        val sealCount = AtomicInteger(0)
+        val pairPushBodies = CopyOnWriteArrayList<String>()
+        val pairPushLatch = CountDownLatch(1)
+
+        try {
+            relayServer.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    if (request.method == "POST" && request.path == "/v2/seal") {
+                        sealCount.incrementAndGet()
+                        return MockResponse()
+                            .setResponseCode(200)
+                            .setHeader("Content-Type", "application/json")
+                            .setBody("""{"ok":true,"notifyPath":"/v2/notify/sealed_android_post_optin"}""")
+                    }
+                    return MockResponse().setResponseCode(404)
+                }
+            }
+            relayServer.start()
+
+            hostServer.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    val p = request.path.orEmpty()
+                    return when {
+                        request.method == "GET" && p.startsWith("/auth/connect/") -> {
+                            val base = hostServer.url("/").toString().trimEnd('/')
+                            MockResponse()
+                                .setResponseCode(200)
+                                .setHeader("Content-Type", "application/json")
+                                .setBody("""{"hostName":"Linux Box","confirmationCode":"987654","candidateUrls":[{"kind":"lan","url":"$base"}]}""")
+                        }
+                        request.method == "POST" && p == "/api/pair/redeem" -> {
+                            val base = hostServer.url("/").toString().trimEnd('/')
+                            MockResponse()
+                                .setResponseCode(200)
+                                .setHeader("Content-Type", "application/json")
+                                .setBody("""{"serverId":"srv_post_optin_kt","hostName":"Linux Box","platform":"linux","version":"0.6.0","deviceId":"dev_pixel_9","sessionToken":"pss1.kt_post_optin_tok","expiresAt":"2028-01-27T00:00:00Z","candidateUrls":[{"kind":"lan","url":"$base"}]}""")
+                        }
+                        request.method == "GET" && p == "/api/health" ->
+                            MockResponse()
+                                .setResponseCode(200)
+                                .setHeader("Content-Type", "application/json")
+                                .setBody("""{"ok":true,"id":"srv_post_optin_kt"}""")
+                        request.method == "POST" && p == "/api/pair/push" -> {
+                            if (request.getHeader("Authorization") != "Bearer pss1.kt_post_optin_tok") {
+                                return MockResponse().setResponseCode(401)
+                            }
+                            pairPushBodies.add(request.body.readUtf8())
+                            pairPushLatch.countDown()
+                            MockResponse()
+                                .setResponseCode(200)
+                                .setHeader("Content-Type", "application/json")
+                                .setBody("""{"ok":true}""")
+                        }
+                        else -> MockResponse().setResponseCode(404)
+                    }
+                }
+            }
+            hostServer.start()
+
+            val secretKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+            val vault = AesGcmFileVault(java.io.File(tmpDir, "vault.enc")) { secretKey }
+            val manager = ServerLinkManager(vault = vault, context = null, isPhysicalDevice = false)
+            val relayOrigin = relayServer.url("/").toString().trimEnd('/')
+            val replies = CopyOnWriteArrayList<String>()
+
+            // 1. Default fail-soft when FirebaseApp is unconfigured on headless JVM AND pushOptIn persists relayOrigin!
+            val failSoftBridge = MobileBridgeHost(
+                serverLink = manager,
+                customJsEvaluator = { replies.add(it) }
+            )
+            failSoftBridge.postMessage(
+                JSONObject()
+                    .put("id", "cv-optin-failsoft")
+                    .put("method", "auth.cloudVault")
+                    .put(
+                        "params",
+                        JSONObject()
+                            .put("vaultAction", "set")
+                            .put(
+                                "cloudVault",
+                                JSONObject()
+                                    .put("accountId", "wos_1")
+                                    .put("accessToken", "oa_tok_1")
+                                    .put("pushOptIn", true)
+                                    .put("pushRelayOrigin", relayOrigin)
+                            )
+                    )
+                    .toString()
+            )
+            assertEquals(relayOrigin, vault.getPushOptInRelayOrigin())
+
+            // 2. Providing FCM token on auth.cloudVault caches token; subsequent redeemPair rotates /api/pair/push immediately!
+            val bridgeWithToken = MobileBridgeHost(
+                serverLink = manager,
+                fcmTokenProvider = { "fcm_tok_cached_before_pair" },
+                customJsEvaluator = { replies.add(it) }
+            )
+            bridgeWithToken.postMessage(
+                JSONObject()
+                    .put("id", "cv-optin-token")
+                    .put("method", "auth.cloudVault")
+                    .put(
+                        "params",
+                        JSONObject()
+                            .put("vaultAction", "set")
+                            .put(
+                                "cloudVault",
+                                JSONObject()
+                                    .put("accountId", "wos_1")
+                                    .put("accessToken", "oa_tok_1")
+                                    .put("pushOptIn", true)
+                                    .put("pushRelayOrigin", relayOrigin)
+                            )
+                    )
+                    .toString()
+            )
+            // Wait briefly for background ioScope to cache & seal token (0 hosts paired yet)
+            val deadline = System.currentTimeMillis() + 3_000
+            while (vault.getCachedPushDeviceToken() == null && System.currentTimeMillis() < deadline) {
+                Thread.sleep(20)
+            }
+            assertEquals("fcm_tok_cached_before_pair", vault.getCachedPushDeviceToken())
+
+            val hostBase = hostServer.url("/").toString().trimEnd('/')
+            val encodedHost = java.net.URLEncoder.encode(hostBase, "UTF-8")
+            val summary = manager.redeemPair("psioniccode://pair?c=ktpair1&u=$encodedHost", "Pixel 9")
+            assertEquals("srv_post_optin_kt", summary.getString("hostId"))
+            assertTrue(pairPushLatch.await(3, TimeUnit.SECONDS))
+            assertEquals(1, pairPushBodies.size)
+            assertTrue(pairPushBodies[0].contains("/v2/notify/sealed_android_post_optin"))
+            assertTrue(sealCount.get() >= 2)
+
+            // 3. Disabling via pushOptIn=false and vaultAction=clear both clear pushOptInRelayOrigin
+            bridgeWithToken.postMessage(
+                JSONObject()
+                    .put("id", "cv-optout")
+                    .put("method", "auth.cloudVault")
+                    .put(
+                        "params",
+                        JSONObject()
+                            .put("vaultAction", "set")
+                            .put(
+                                "cloudVault",
+                                JSONObject()
+                                    .put("accountId", "wos_1")
+                                    .put("accessToken", "oa_tok_1")
+                                    .put("pushOptIn", false)
+                            )
+                    )
+                    .toString()
+            )
+            assertNull(vault.getPushOptInRelayOrigin())
+
+            vault.setPushOptInRelayOrigin(relayOrigin)
+            bridgeWithToken.postMessage(
+                JSONObject()
+                    .put("id", "cv-clear")
+                    .put("method", "auth.cloudVault")
+                    .put("params", JSONObject().put("vaultAction", "clear"))
+                    .toString()
+            )
+            assertNull(vault.getPushOptInRelayOrigin())
+            manager.shutdown()
+        } finally {
+            runCatching { relayServer.shutdown() }
+            runCatching { hostServer.shutdown() }
+            tmpDir.deleteRecursively()
+        }
+    }
 }

@@ -801,4 +801,201 @@ final class PsionicMobileCoreTests: XCTestCase {
         ).map(\.lastPathComponent)
         XCTAssertTrue(jsFiles.contains("index-DgUMOVlz.js"), "Expected new gen=4 bundle index-DgUMOVlz.js, got \(jsFiles)")
     }
+
+    func testShareExtensionHostProofVerifierRejectsInt64MinWithoutOverflow() throws {
+        let priv = Curve25519.Signing.PrivateKey()
+        let rawPk = [UInt8](priv.publicKey.rawRepresentation)
+        let spkiPrefix: [UInt8] = [0x30, 0x2A, 0x30, 0x05, 0x06, 0x03, 0x2B, 0x65, 0x70, 0x03, 0x21, 0x00]
+        let spkiB64Url = Data(spkiPrefix + rawPk).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+        let challenge = "ch_int64_min_guard_012345"
+        let tsSec: Int64 = 1_700_000_000
+
+        // 1. Int64.min (-9223372036854775808) MUST return false cleanly with zero SIGTRAP!
+        let int64MinHeader = "-9223372036854775808.\(challenge).AA"
+        XCTAssertFalse(
+            HostProofVerifier.verifyHostProofHeader(
+                routeKind: "blind_tunnel",
+                pinnedHostKey: spkiB64Url,
+                expectedServerId: "srv_share_1",
+                actualServerId: "srv_share_1",
+                expectedChallenge: challenge,
+                hostProofHeader: int64MinHeader,
+                nowUnixSec: tsSec
+            )
+        )
+        XCTAssertFalse(
+            ServerLinkManager.verifyHostProofHeader(
+                routeKind: "blind_tunnel",
+                pinnedHostKey: spkiB64Url,
+                expectedServerId: "srv_share_1",
+                actualServerId: "srv_share_1",
+                expectedChallenge: challenge,
+                hostProofHeader: int64MinHeader,
+                nowUnixSec: tsSec
+            )
+        )
+
+        // 2. Zero/negative timestamps & non-ASCII base64url MUST return false cleanly
+        XCTAssertFalse(
+            HostProofVerifier.verifyHostProofHeader(
+                routeKind: "blind_tunnel",
+                pinnedHostKey: spkiB64Url,
+                expectedServerId: "srv_share_1",
+                actualServerId: "srv_share_1",
+                expectedChallenge: challenge,
+                hostProofHeader: "0.\(challenge).AA",
+                nowUnixSec: tsSec
+            )
+        )
+        XCTAssertNil(HostProofVerifier.decodeBase64Url("ab\u{00E9}d"))
+        XCTAssertNil(HostProofVerifier.decodeBase64Url("a"))
+
+        // 3. Valid Ed25519 proof succeeds in HostProofVerifier
+        let msg = "psionic-host-proof-v1:srv_share_1:\(tsSec):\(challenge)"
+        let sig = try priv.signature(for: Data(msg.utf8))
+        let sigB64Url = sig.base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+        XCTAssertTrue(
+            HostProofVerifier.verifyHostProofHeader(
+                routeKind: "blind_tunnel",
+                pinnedHostKey: spkiB64Url,
+                expectedServerId: "srv_share_1",
+                actualServerId: "srv_share_1",
+                expectedChallenge: challenge,
+                hostProofHeader: "\(tsSec).\(challenge).\(sigB64Url)",
+                nowUnixSec: tsSec + 3
+            )
+        )
+    }
+
+    @MainActor
+    func testPostOptInRedeemPairRotatesPushRegistrationImmediately() async throws {
+        final class PostOptInRedeemProtocol: URLProtocol {
+            nonisolated(unsafe) static var sealHits = 0
+            nonisolated(unsafe) static var pairPushBodies: [String] = []
+            nonisolated(unsafe) static var pairPushAuths: [String] = []
+
+            override class func canInit(with request: URLRequest) -> Bool { true }
+            override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+            override func startLoading() {
+                let url = request.url!
+                let path = url.path
+                let bodyText: String = {
+                    if let body = request.httpBody {
+                        return String(data: body, encoding: .utf8) ?? ""
+                    }
+                    if let stream = request.httpBodyStream {
+                        stream.open()
+                        defer { stream.close() }
+                        var buf = [UInt8](repeating: 0, count: 4096)
+                        let n = stream.read(&buf, maxLength: buf.count)
+                        if n > 0 { return String(bytes: buf.prefix(n), encoding: .utf8) ?? "" }
+                    }
+                    return ""
+                }()
+
+                let status: Int
+                let respDict: [String: Any]
+                if path.hasPrefix("/auth/connect/") {
+                    status = 200
+                    respDict = [
+                        "hostName": "Studio Mac",
+                        "confirmationCode": "424242",
+                        "candidateUrls": [
+                            ["kind": "lan", "url": "http://192.168.1.77:49375"]
+                        ]
+                    ]
+                } else if path == "/api/pair/redeem" {
+                    status = 200
+                    respDict = [
+                        "serverId": "srv_post_optin_1",
+                        "hostName": "Studio Mac",
+                        "platform": "darwin",
+                        "version": "0.6.0",
+                        "deviceId": "dev_iphone_16",
+                        "sessionToken": "pss1.post_optin_session_token",
+                        "expiresAt": "2028-01-27T00:00:00Z",
+                        "candidateUrls": [
+                            ["kind": "lan", "url": "http://192.168.1.77:49375"]
+                        ]
+                    ]
+                } else if path == "/api/health" {
+                    status = 200
+                    respDict = ["ok": true, "id": "srv_post_optin_1"]
+                } else if path == "/v2/seal" {
+                    Self.sealHits += 1
+                    status = 200
+                    respDict = ["ok": true, "notifyPath": "/v2/notify/sealed_ios_post_optin_cap"]
+                } else if path == "/api/pair/push" {
+                    Self.pairPushBodies.append(bodyText)
+                    Self.pairPushAuths.append(request.value(forHTTPHeaderField: "Authorization") ?? "")
+                    status = 200
+                    respDict = ["ok": true]
+                } else {
+                    status = 404
+                    respDict = ["error": "not found"]
+                }
+
+                let data = (try? JSONSerialization.data(withJSONObject: respDict)) ?? Data()
+                let httpResp = HTTPURLResponse(
+                    url: url,
+                    statusCode: status,
+                    httpVersion: "HTTP/1.1",
+                    headerFields: ["Content-Type": "application/json"]
+                )!
+                client?.urlProtocol(self, didReceive: httpResp, cacheStoragePolicy: .notAllowed)
+                client?.urlProtocol(self, didLoad: data)
+                client?.urlProtocolDidFinishLoading(self)
+            }
+
+            override func stopLoading() {}
+        }
+
+        PostOptInRedeemProtocol.sealHits = 0
+        PostOptInRedeemProtocol.pairPushBodies = []
+        PostOptInRedeemProtocol.pairPushAuths = []
+
+        let vault = KeychainHostVault(explicitAccessGroup: "HQWSG26L43.com.openagents.psioniccode")
+        vault.clearAll()
+        defer { vault.clearAll() }
+
+        // User opts in to push & APNs token is cached BEFORE pairing a workstation
+        vault.setPushOptInRelayOrigin("https://notify.openagents.com")
+        vault.setCachedPushDeviceToken(tokenHex: "deadbeefcafebabe0123456789abcdef", env: "sandbox")
+
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.protocolClasses = [PostOptInRedeemProtocol.self]
+        let mockSession = URLSession(configuration: cfg)
+        let manager = ServerLinkManager(
+            vault: vault,
+            customUrlSession: mockSession,
+            startMonitoring: false
+        )
+
+        let summary = try await manager.redeemPair(
+            rawInput: "psioniccode://pair?c=paircode123&u=http%3A%2F%2F192.168.1.77%3A49375",
+            deviceName: "Chris iPhone"
+        )
+        XCTAssertEqual(summary["hostId"] as? String, "srv_post_optin_1")
+        XCTAssertEqual(PostOptInRedeemProtocol.sealHits, 1)
+        XCTAssertEqual(PostOptInRedeemProtocol.pairPushBodies.count, 1)
+        XCTAssertEqual(
+            PostOptInRedeemProtocol.pairPushAuths.first,
+            "Bearer pss1.post_optin_session_token"
+        )
+        let parsedPushBody = (try? JSONSerialization.jsonObject(
+            with: Data((PostOptInRedeemProtocol.pairPushBodies.first ?? "{}").utf8)
+        )) as? [String: Any]
+        XCTAssertEqual(
+            parsedPushBody?["pushNotifyUrl"] as? String,
+            "https://notify.openagents.com/v2/notify/sealed_ios_post_optin_cap"
+        )
+        XCTAssertEqual((parsedPushBody?["pushPublicKey"] as? String)?.isEmpty, false)
+    }
 }

@@ -337,31 +337,12 @@ final class ShareViewController: UIViewController {
         }
     }
 
-    private nonisolated static let ed25519SpkiPrefix: [UInt8] = [
-        0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00
-    ]
-
     private nonisolated static func decodeBase64Url(_ input: String) -> Data? {
-        var b64 = input
-            .replacingOccurrences(of: "-", with: "+")
-            .replacingOccurrences(of: "_", with: "/")
-        let rem = b64.count % 4
-        if rem > 0 {
-            b64 += String(repeating: "=", count: 4 - rem)
-        }
-        return Data(base64Encoded: b64)
+        HostProofVerifier.decodeBase64Url(input)
     }
 
     private nonisolated static func extractEd25519Raw32(_ spkiOrRawB64Url: String) -> [UInt8]? {
-        guard let data = decodeBase64Url(spkiOrRawB64Url) else { return nil }
-        let bytes = [UInt8](data)
-        if bytes.count == 44 && Array(bytes.prefix(12)) == ed25519SpkiPrefix {
-            return Array(bytes[12..<44])
-        }
-        if bytes.count == 32 {
-            return bytes
-        }
-        return nil
+        HostProofVerifier.extractEd25519Raw32(spkiOrRawB64Url)
     }
 
     private nonisolated static func mintChallengeNonce() -> String {
@@ -382,57 +363,15 @@ final class ShareViewController: UIViewController {
         hostProofHeader: String?,
         nowUnixSec: Int64 = Int64(Date().timeIntervalSince1970)
     ) -> Bool {
-        let routeIsRemote = (routeKind == "blind_tunnel" || routeKind == "custom")
-        let serverMatches = !expectedServerId.isEmpty && actualServerId == expectedServerId
-        let trimmedPinned = pinnedHostKey?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let hasPinnedKey = !trimmedPinned.isEmpty
-        if !routeIsRemote && !hasPinnedKey {
-            return pmc_bridge_verify_host_proof(false, false, nil, 0, nil, 0, nil, 0, serverMatches, 0)
-        }
-        let pkBytes = hasPinnedKey ? (extractEd25519Raw32(trimmedPinned) ?? []) : []
-        let rawProof = hostProofHeader?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let parts = rawProof.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
-        guard parts.count == 3,
-              let tsSec = Int64(parts[0]),
-              parts[1] == expectedChallenge,
-              let sigData = decodeBase64Url(parts[2])
-        else {
-            return pkBytes.withUnsafeBufferPointer { pkPtr in
-                pmc_bridge_verify_host_proof(
-                    routeIsRemote,
-                    hasPinnedKey,
-                    pkPtr.baseAddress,
-                    Int64(pkBytes.count),
-                    nil,
-                    0,
-                    nil,
-                    0,
-                    serverMatches,
-                    0
-                )
-            }
-        }
-        let proofAgeSec = nowUnixSec - tsSec
-        let msgBytes = [UInt8]("psionic-host-proof-v1:\(actualServerId):\(tsSec):\(expectedChallenge)".utf8)
-        let sigBytes = [UInt8](sigData)
-        return pkBytes.withUnsafeBufferPointer { pkPtr in
-            msgBytes.withUnsafeBufferPointer { msgPtr in
-                sigBytes.withUnsafeBufferPointer { sigPtr in
-                    pmc_bridge_verify_host_proof(
-                        routeIsRemote,
-                        hasPinnedKey,
-                        pkPtr.baseAddress,
-                        Int64(pkBytes.count),
-                        msgPtr.baseAddress,
-                        Int64(msgBytes.count),
-                        sigPtr.baseAddress,
-                        Int64(sigBytes.count),
-                        serverMatches,
-                        proofAgeSec
-                    )
-                }
-            }
-        }
+        HostProofVerifier.verifyHostProofHeader(
+            routeKind: routeKind,
+            pinnedHostKey: pinnedHostKey,
+            expectedServerId: expectedServerId,
+            actualServerId: actualServerId,
+            expectedChallenge: expectedChallenge,
+            hostProofHeader: hostProofHeader,
+            nowUnixSec: nowUnixSec
+        )
     }
 
     private nonisolated static func verifyCandidateHostProof(

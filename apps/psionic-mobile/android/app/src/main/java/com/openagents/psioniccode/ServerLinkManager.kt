@@ -562,6 +562,11 @@ class ServerLinkManager(
         )
         vault.upsertHost(record)
         raceSingleHost(record)
+        val optInOrigin = vault.getPushOptInRelayOrigin()?.trim().orEmpty()
+        val cachedToken = vault.getCachedPushDeviceToken()?.trim().orEmpty()
+        if (optInOrigin.isNotEmpty() && cachedToken.isNotEmpty()) {
+            runCatching { rotatePushDeviceTokenIfOptedIn(cachedToken) }
+        }
         serializeSummary(vault.getHost(serverId) ?: record)
     }
 
@@ -1159,15 +1164,20 @@ class ServerLinkManager(
      * rotates `POST /api/pair/push` when the user has explicitly opted into push notifications.
      */
     suspend fun rotatePushDeviceTokenIfOptedIn(fcmToken: String): Boolean = withContext(Dispatchers.IO) {
+        val trimmedToken = fcmToken.trim()
+        if (trimmedToken.isEmpty()) {
+            return@withContext false
+        }
+        vault.setCachedPushDeviceToken(trimmedToken)
         val rawOrigin = vault.getPushOptInRelayOrigin()?.trim().orEmpty()
-        if (rawOrigin.isEmpty() || fcmToken.isBlank()) {
+        if (rawOrigin.isEmpty()) {
             return@withContext false
         }
         val relayOrigin = rawOrigin.trimEnd('/')
         val sealUrl = "$relayOrigin/v2/seal".toHttpUrlOrNull() ?: return@withContext false
         val sealBody = JSONObject()
             .put("platform", "fcm")
-            .put("deviceToken", fcmToken.trim())
+            .put("deviceToken", trimmedToken)
             .toString()
             .toRequestBody(JSON_MEDIA_TYPE)
         val sealReq = Request.Builder()

@@ -641,11 +641,12 @@ export function renderChangesToolbar<Msg>(
             key: "toggle-hide-tests",
             preset: "hud",
             size: "sm",
+            selected: props.hideTests,
             onClick: props.onToggleHideTests,
             testId: "changes-hide-tests",
             attrs: {
               "aria-pressed": props.hideTests ? "true" : "false",
-              "data-variant": props.hideTests ? "solid" : "ghost"
+              "data-variant": "ghost"
             },
             text: hideLabel
           }),

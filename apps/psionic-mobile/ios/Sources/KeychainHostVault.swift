@@ -25,6 +25,8 @@ private struct StoredPushPreferences: Codable, Equatable {
     var keyPair: PushKeyPairRecord
     var optInRelayOrigin: String?
     var sealedNotifyUrl: String?
+    var cachedApnsTokenHex: String? = nil
+    var cachedApnsEnv: String? = nil
 }
 
 struct StoredCloudVault: Codable, Equatable {
@@ -435,6 +437,34 @@ final class KeychainHostVault {
             sealedNotifyUrl: nil
         )
         cur.sealedNotifyUrl = (clean?.isEmpty == false) ? clean : nil
+        writePushPrefsLocked(cur)
+    }
+
+    func getCachedPushDeviceToken() -> (tokenHex: String, env: String)? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let prefs = readPushPrefsLocked(),
+              let tokenHex = prefs.cachedApnsTokenHex?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !tokenHex.isEmpty
+        else {
+            return nil
+        }
+        let env = prefs.cachedApnsEnv?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (tokenHex, (env?.isEmpty == false) ? env! : "sandbox")
+    }
+
+    func setCachedPushDeviceToken(tokenHex: String?, env: String?) {
+        lock.lock()
+        defer { lock.unlock() }
+        let cleanToken = tokenHex?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanEnv = env?.trimmingCharacters(in: .whitespacesAndNewlines)
+        var cur = readPushPrefsLocked() ?? StoredPushPreferences(
+            keyPair: PushE2eeCrypto.generateKeyPair(),
+            optInRelayOrigin: nil,
+            sealedNotifyUrl: nil
+        )
+        cur.cachedApnsTokenHex = (cleanToken?.isEmpty == false) ? cleanToken : nil
+        cur.cachedApnsEnv = (cleanEnv?.isEmpty == false) ? cleanEnv : nil
         writePushPrefsLocked(cur)
     }
 

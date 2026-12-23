@@ -60,6 +60,7 @@ class PsionicMessagingService : FirebaseMessagingService() {
         val appCtx = applicationContext
         serviceScope.launch {
             val vault = KeystoreHostVault.getInstance(appCtx)
+            vault.setCachedPushDeviceToken(token)
             val link = ServerLinkManager(vault = vault, context = appCtx)
             try {
                 link.rotatePushDeviceTokenIfOptedIn(token)

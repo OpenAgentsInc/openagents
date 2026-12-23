@@ -555,6 +555,17 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
                         (relayOrigin?.isEmpty == false) ? relayOrigin : "https://notify.openagents.com"
                     )
                     PsionicPushDelegate.requestRemotePushRegistrationIfOptedIn()
+                    if let cached = KeychainHostVault.shared.getCachedPushDeviceToken() {
+                        Task { @MainActor in
+                            await self.serverLink.rotatePushDeviceTokenIfOptedIn(
+                                apnsDeviceTokenHex: cached.tokenHex,
+                                apnsEnv: cached.env
+                            )
+                        }
+                    }
+                } else {
+                    KeychainHostVault.shared.setPushOptInRelayOrigin(nil)
+                    UIApplication.shared.unregisterForRemoteNotifications()
                 }
                 sendReply(
                     id: callId,

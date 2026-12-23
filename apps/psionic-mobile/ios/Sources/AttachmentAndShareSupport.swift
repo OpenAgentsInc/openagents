@@ -339,3 +339,112 @@ enum PendingShareQueueStore {
         }
     }
 }
+
+/// Shared Ed25519 `X-Psionic-Host-Proof` verifier compiled into `PsionicMobile`,
+/// `ShareExtension`, and `PsionicMobileTests` so zero-bearer `/api/health` preflight
+/// uses identical overflow-safe timestamp & strict ASCII base64url parsing everywhere.
+enum HostProofVerifier {
+    private static let ed25519SpkiPrefix: [UInt8] = [
+        0x30, 0x2A, 0x30, 0x05, 0x06, 0x03, 0x2B, 0x65, 0x70, 0x03, 0x21, 0x00
+    ]
+
+    static func decodeBase64Url(_ raw: String) -> Data? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              trimmed.unicodeScalars.allSatisfy({
+                  ($0.value >= 0x30 && $0.value <= 0x39)
+                      || ($0.value >= 0x41 && $0.value <= 0x5A)
+                      || ($0.value >= 0x61 && $0.value <= 0x7A)
+                      || $0.value == 0x2D || $0.value == 0x5F || $0.value == 0x3D
+              })
+        else { return nil }
+        var b64 = trimmed
+            .replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+            .replacingOccurrences(of: "=", with: "")
+        let rem = b64.count % 4
+        if rem == 1 { return nil }
+        if rem > 0 {
+            b64 += String(repeating: "=", count: 4 - rem)
+        }
+        return Data(base64Encoded: b64)
+    }
+
+    static func extractEd25519Raw32(_ spkiOrRawB64Url: String) -> [UInt8]? {
+        guard let data = decodeBase64Url(spkiOrRawB64Url) else { return nil }
+        let bytes = [UInt8](data)
+        if bytes.count == 44 && Array(bytes.prefix(12)) == ed25519SpkiPrefix {
+            return Array(bytes[12..<44])
+        }
+        if bytes.count == 32 {
+            return bytes
+        }
+        return nil
+    }
+
+    static func verifyHostProofHeader(
+        routeKind: String,
+        pinnedHostKey: String?,
+        expectedServerId: String,
+        actualServerId: String,
+        expectedChallenge: String,
+        hostProofHeader: String?,
+        nowUnixSec: Int64 = Int64(Date().timeIntervalSince1970)
+    ) -> Bool {
+        let routeIsRemote = (routeKind == "blind_tunnel" || routeKind == "custom")
+        let serverMatches = !expectedServerId.isEmpty && actualServerId == expectedServerId
+        let trimmedPinned = pinnedHostKey?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let hasPinnedKey = !trimmedPinned.isEmpty
+        if !routeIsRemote && !hasPinnedKey {
+            return pmc_bridge_verify_host_proof(false, false, nil, 0, nil, 0, nil, 0, serverMatches, 0)
+        }
+        let pkBytes = hasPinnedKey ? (extractEd25519Raw32(trimmedPinned) ?? []) : []
+        let rawProof = hostProofHeader?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let parts = rawProof.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 3,
+              let tsSec = Int64(parts[0]),
+              tsSec > 0,
+              parts[1] == expectedChallenge,
+              let sigData = decodeBase64Url(parts[2])
+        else {
+            return pkBytes.withUnsafeBufferPointer { pkPtr in
+                pmc_bridge_verify_host_proof(
+                    routeIsRemote,
+                    hasPinnedKey,
+                    pkPtr.baseAddress,
+                    Int64(pkBytes.count),
+                    nil,
+                    0,
+                    nil,
+                    0,
+                    serverMatches,
+                    0
+                )
+            }
+        }
+        let (proofAgeSec, overflow) = nowUnixSec.subtractingReportingOverflow(tsSec)
+        guard !overflow else {
+            return false
+        }
+        let msgBytes = [UInt8]("psionic-host-proof-v1:\(actualServerId):\(tsSec):\(expectedChallenge)".utf8)
+        let sigBytes = [UInt8](sigData)
+        return pkBytes.withUnsafeBufferPointer { pkPtr in
+            msgBytes.withUnsafeBufferPointer { msgPtr in
+                sigBytes.withUnsafeBufferPointer { sigPtr in
+                    pmc_bridge_verify_host_proof(
+                        routeIsRemote,
+                        hasPinnedKey,
+                        pkPtr.baseAddress,
+                        Int64(pkBytes.count),
+                        msgPtr.baseAddress,
+                        Int64(msgBytes.count),
+                        sigPtr.baseAddress,
+                        Int64(sigBytes.count),
+                        serverMatches,
+                        proofAgeSec
+                    )
+                }
+            }
+        }
+    }
+}

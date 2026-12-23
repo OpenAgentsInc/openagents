@@ -53,6 +53,16 @@ class PsionicMobileInstrumentedTest {
 
     @Before
     fun setUp() {
+        val appCtxForSetup = ApplicationProvider.getApplicationContext<Context>()
+        runCatching { File(appCtxForSetup.filesDir, "PsionicOTA").deleteRecursively() }
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            runCatching {
+                InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(
+                    appCtxForSetup.packageName,
+                    android.Manifest.permission.POST_NOTIFICATIONS
+                )
+            }
+        }
         daemonServer = MockWebServer()
         daemonServer.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
@@ -146,7 +156,7 @@ class PsionicMobileInstrumentedTest {
                             .put("cwd", "/Users/chris/openagents")
                             .put("model", "sonnet")
                             .put("updatedAt", "2026-12-23T00:20:00Z")
-                            .put("updatedAtMs", 1798000000000L)
+                            .put("updatedAtMs", System.currentTimeMillis() - 3_600_000L)
                             .put("turnCount", 3)
                             .put("messageCount", 6)
                     )
@@ -551,7 +561,7 @@ class PsionicMobileInstrumentedTest {
                 """
                 (() => {
                   const t = document.body.innerText;
-                  return t.includes("Needs input") && t.includes("Deploy migration") && t.includes("Local harnesses") && t.includes("Claude Code");
+                  return t.includes("Needs input") && t.includes("Deploy migration") && t.includes("Settled") && t.includes("Auth token audit");
                 })()
                 """.trimIndent()
             )
@@ -692,7 +702,7 @@ class PsionicMobileInstrumentedTest {
                 "Close Thread Controls Drawer"
             )
 
-            // 6c. Exercise Coax JNI search.fuzzyRank '@App' ranking while preserving composer focus!
+            // 6c. Exercise live '@App' composer autocomplete + Coax JNI search.fuzzyRank while preserving composer focus!
             tapDomElement(activity, """document.getElementById("pm-composer-input")""", "Composer textarea")
             evalJsSync(
                 activity,
@@ -701,6 +711,9 @@ class PsionicMobileInstrumentedTest {
                   const ta = document.getElementById("pm-composer-input");
                   if (!ta) return "missing";
                   ta.focus();
+                  ta.value = "@App";
+                  try { ta.setSelectionRange(4, 4); } catch (_) {}
+                  ta.dispatchEvent(new Event("input", { bubbles: true }));
                   window.__fuzzyTopMatch = "";
                   const origRecv = window.__psionicMobileRecv;
                   window.__psionicMobileRecv = (env) => {
@@ -724,11 +737,15 @@ class PsionicMobileInstrumentedTest {
             )
             waitForJsTruthy(
                 activity,
-                "Coax JNI fuzzyRank App.ts top match without dropping focus",
+                "Live '@App' composer-autocomplete popover + Coax JNI fuzzyRank without dropping focus",
                 """
                 (() => {
                   const ta = document.getElementById("pm-composer-input");
-                  return document.activeElement === ta && window.__fuzzyTopMatch === "apps/psionic-mobile/src/App.ts";
+                  const pop = document.querySelector('[data-testid="composer-autocomplete"]');
+                  return document.activeElement === ta &&
+                    Boolean(pop) &&
+                    (pop.textContent || "").includes("@App.ts") &&
+                    window.__fuzzyTopMatch === "apps/psionic-mobile/src/App.ts";
                 })()
                 """.trimIndent()
             )
@@ -756,7 +773,7 @@ class PsionicMobileInstrumentedTest {
 
             tapDomElement(
                 activity,
-                """Array.from(document.querySelectorAll("button")).find(b => b.textContent?.trim() === "Send")""",
+                """document.querySelector('[data-testid="composer-send-btn"]')""",
                 "Send"
             )
             waitForJsTruthy(
@@ -1000,7 +1017,7 @@ class PsionicMobileInstrumentedTest {
             Thread.sleep(250)
             tapDomElement(
                 activity,
-                """Array.from(document.querySelectorAll("button")).find(b => b.textContent?.trim() === "Send")""",
+                """document.querySelector('[data-testid="composer-send-btn"]')""",
                 "Send"
             )
             waitForJsTruthy(

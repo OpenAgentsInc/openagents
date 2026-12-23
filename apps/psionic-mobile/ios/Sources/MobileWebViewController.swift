@@ -30,7 +30,12 @@ final class MobileWebViewController: UIViewController, WKNavigationDelegate {
         let config = WKWebViewConfiguration()
         let webRoot = Bundle.main.resourceURL?.appendingPathComponent("WebUI")
             ?? Bundle.main.bundleURL.appendingPathComponent("WebUI")
-        let ota = OtaSupervisor(embeddedWebRoot: webRoot)
+        #if DEBUG
+        let defaultOtaFeed: String? = ProcessInfo.processInfo.environment["PSIONIC_OTA_FEED_URL"]
+        #else
+        let defaultOtaFeed: String? = OtaSupervisor.defaultProductionFeedUrl
+        #endif
+        let ota = OtaSupervisor(embeddedWebRoot: webRoot, defaultFeedUrl: defaultOtaFeed)
         self.otaSupervisor = ota
         bridgeHost.otaSupervisor = ota
 

@@ -250,7 +250,7 @@ html[data-kb-open="true"] .pm-thread-floating-controls-bottom {
   padding: 9px 13px;
   border: 1px solid var(--oa-hairline-subtle);
   border-radius: 16px 16px 4px 16px;
-  background: var(--oa-surface-2, #141519);
+  background: var(--oa-surface-2);
   color: var(--oa-ink-primary);
   font-size: var(--text-body, 14px);
   line-height: 21px;
@@ -398,11 +398,11 @@ html[data-kb-open="true"] .pm-thread-floating-controls-bottom {
 }
 
 .pm-tool-diff-add {
-  color: var(--oa-ok, #4ade80);
+  color: var(--oa-ok);
 }
 
 .pm-tool-diff-del {
-  color: var(--oa-alert, #f87171);
+  color: var(--oa-alert);
 }
 
 .pm-tool-detail {

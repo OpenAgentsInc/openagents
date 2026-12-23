@@ -117,7 +117,8 @@ class MainActivity : AppCompatActivity() {
             overrideTestPubkey32 = debugTestPubkey,
             clearOnBoot = clearOta,
             initialFeedUrl = initialFeedUrl,
-            channel = otaChannel
+            channel = otaChannel,
+            defaultFeedUrl = if (BuildConfig.DEBUG) null else OtaSupervisor.DEFAULT_PRODUCTION_FEED_URL
         )
         if (deliveryMode == "embedded") {
             otaSupervisor.selectAndArmBootSlot()

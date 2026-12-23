@@ -686,4 +686,338 @@ describe("Stage-3 cross-feature coherence, deep-link routing, single primary but
     const stageRes = await otaCheckAndStage()
     expect(stageRes?.updated).toBe(false)
   })
+
+  it("keeps #pm-composer-input uncontrolled, restores / and @file autocomplete, syncs EditQueuedFollowUp DOM draft, and preserves text typed during in-flight submit", async () => {
+    let promptGateResolve: (() => void) | undefined
+    const promptBodies: Array<Record<string, unknown>> = []
+    const configBodies: Array<Record<string, unknown>> = []
+
+    const server = http.createServer((req, res) => {
+      const urlObj = new URL(req.url ?? "/", "http://127.0.0.1")
+      const pathname = urlObj.pathname
+      res.setHeader("content-type", "application/json; charset=utf-8")
+
+      if (pathname === "/api/health") {
+        res.writeHead(200)
+        res.end(JSON.stringify({ ok: true }))
+        return
+      }
+      if (pathname === "/api/session" && req.method === "GET") {
+        res.writeHead(200)
+        res.end(
+          JSON.stringify({
+            sessions: [
+              {
+                id: "ses_live_ac_1",
+                title: "Live workbench thread",
+                status: "idle",
+                model: "google/gemini-4-carbon",
+                cwd: "/Users/chris/work/openagents",
+                updatedAt: "2026-12-23T09:00:00Z",
+                turns: 1,
+                latestSeq: 1,
+                pendingApprovals: []
+              }
+            ]
+          })
+        )
+        return
+      }
+      if (pathname === "/api/catalog/session") {
+        res.writeHead(200)
+        res.end(JSON.stringify({ sessions: [] }))
+        return
+      }
+      if (pathname === "/api/session/ses_live_ac_1" && req.method === "GET") {
+        res.writeHead(200)
+        res.end(
+          JSON.stringify({
+            id: "ses_live_ac_1",
+            title: "Live workbench thread",
+            status: "idle",
+            model: "google/gemini-4-carbon",
+            reasoningEffort: "medium",
+            permissionMode: "ask",
+            availableModels: ["google/gemini-4-carbon", "google/gemini-3.8-flash"],
+            pendingApprovals: []
+          })
+        )
+        return
+      }
+      if (pathname === "/api/session/ses_live_ac_1/fs/list") {
+        res.writeHead(200)
+        res.end(
+          JSON.stringify({
+            sessionID: "ses_live_ac_1",
+            files: [
+              "apps/psionic-mobile/src/App.ts",
+              "apps/psionic-mobile/src/composerBar.ts",
+              "README.md"
+            ],
+            truncated: false
+          })
+        )
+        return
+      }
+      if (pathname === "/api/session/ses_live_ac_1/config" && req.method === "POST") {
+        const chunks: Array<Buffer> = []
+        req.on("data", (c: Buffer) => chunks.push(c))
+        req.on("end", () => {
+          const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}") as Record<
+            string,
+            unknown
+          >
+          configBodies.push(parsed)
+          res.writeHead(200)
+          res.end(
+            JSON.stringify({
+              model: parsed["model"] ?? "google/gemini-4-carbon",
+              reasoningEffort: parsed["reasoningEffort"] ?? "medium",
+              permissionMode: parsed["permissionMode"] ?? "ask"
+            })
+          )
+        })
+        return
+      }
+      if (pathname === "/api/session/ses_live_ac_1/prompt" && req.method === "POST") {
+        const chunks: Array<Buffer> = []
+        req.on("data", (c: Buffer) => chunks.push(c))
+        req.on("end", () => {
+          const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}") as Record<
+            string,
+            unknown
+          >
+          const finish = () => {
+            if (res.headersSent) return
+            promptBodies.push(parsed)
+            res.writeHead(200)
+            res.end(JSON.stringify({ accepted: true }))
+          }
+          if (promptGateResolve === undefined) {
+            promptGateResolve = finish
+          } else {
+            finish()
+          }
+        })
+        return
+      }
+      if (pathname.endsWith("/log")) {
+        res.setHeader("content-type", "text/event-stream")
+        res.writeHead(200)
+        res.end(": heartbeat\n\n")
+        return
+      }
+      if (pathname.endsWith("/diff")) {
+        res.writeHead(200)
+        res.end(JSON.stringify({ diffs: [] }))
+        return
+      }
+      if (pathname.endsWith("/upload")) {
+        res.writeHead(200)
+        res.end(JSON.stringify({ uploads: [] }))
+        return
+      }
+      res.writeHead(404)
+      res.end(JSON.stringify({ message: "Not found" }))
+    })
+
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject)
+      server.listen(0, "127.0.0.1", () => resolve())
+    })
+    const port = (server.address() as net.AddressInfo).port
+    const origin = `http://127.0.0.1:${port}`
+
+    const mockTextarea = {
+      value: "",
+      selectionStart: 0,
+      selectionEnd: 0,
+      style: { height: "44px" },
+      focus: () => undefined,
+      setSelectionRange: (start: number, end: number) => {
+        mockTextarea.selectionStart = start
+        mockTextarea.selectionEnd = end
+      }
+    }
+    Object.defineProperty(globalThis, "document", {
+      value: {
+        getElementById: (id: string) => (id === "pm-composer-input" ? mockTextarea : null),
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+        visibilityState: "visible"
+      },
+      configurable: true
+    })
+
+    try {
+      Object.defineProperty(globalThis, "localStorage", {
+        value: createMemoryStorage({
+          oa_mobile_dev_hosts: JSON.stringify([
+            {
+              hostId: "srv_ac_1",
+              displayName: "Studio Mac",
+              authority: `127.0.0.1:${port}`,
+              platform: "darwin",
+              reachability: "connected",
+              activeRouteKind: "lan",
+              activeUrl: origin,
+              rttMs: 2,
+              candidateUrls: [{ kind: "lan", url: origin }],
+              token: "pss1.ac_tok"
+            }
+          ])
+        }),
+        configurable: true
+      })
+      Object.defineProperty(globalThis, "window", {
+        value: {
+          innerWidth: 390,
+          location: { hash: "", origin: "http://127.0.0.1:5184" }
+        },
+        configurable: true
+      })
+
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const play = yield* HtmlPlay.make(PsionicMobileApp, {})
+          yield* Effect.promise(() => new Promise<void>((r) => setTimeout(r, 45)))
+
+          yield* play.click(Locator.testId("open-live-ses_live_ac_1"))
+          yield* Effect.promise(() => new Promise<void>((r) => setTimeout(r, 45)))
+
+          // 1. Leading '/di' opens slash autocomplete popover
+          mockTextarea.value = "/di"
+          mockTextarea.selectionStart = 3
+          yield* play.type(Locator.testId("composer-input"), "/di")
+          yield* Effect.promise(() => new Promise<void>((r) => setTimeout(r, 30)))
+          yield* play.expect(Locator.testId("composer-autocomplete")).toExist()
+          yield* play.expect(Locator.testId("autocomplete-option-0")).toHaveText(/\/diff/)
+
+          // 2. Tapping '@' mention button or typing '@App' opens fuzzy-ranked workspace file autocomplete
+          mockTextarea.value = ""
+          mockTextarea.selectionStart = 0
+          yield* play.click(Locator.testId("composer-shell-mention"))
+          yield* Effect.promise(() => new Promise<void>((r) => setTimeout(r, 50)))
+          expect(mockTextarea.value).toBe("@")
+          yield* play.expect(Locator.testId("composer-autocomplete")).toExist()
+
+          mockTextarea.value = "@App"
+          mockTextarea.selectionStart = 4
+          yield* play.type(Locator.testId("composer-input"), "@App")
+          yield* Effect.promise(() => new Promise<void>((r) => setTimeout(r, 35)))
+          yield* play.expect(Locator.testId("autocomplete-option-0")).toHaveText(/@App\.ts/)
+          yield* play.click(Locator.testId("autocomplete-option-0"))
+          yield* Effect.promise(() => new Promise<void>((r) => setTimeout(r, 25)))
+          expect(mockTextarea.value).toBe("@apps/psionic-mobile/src/App.ts ")
+          yield* play.expect(Locator.testId("composer-autocomplete")).toBeAbsent()
+
+          // 3. Tapping composer-shell-model visibly opens Thread Controls config drawer + ModelPicker
+          yield* play.click(Locator.testId("composer-shell-model"))
+          yield* play.expect(Locator.testId("thread-controls-drawer")).toExist()
+          yield* play.click(Locator.testId("oa-drawer-close-btn"))
+          yield* play.expect(Locator.testId("thread-controls-drawer")).toBeAbsent()
+
+          // 4. Tapping composer-shell-mode cycles Ask -> Auto -> Plan and dispatches POST /api/session/:id/config
+          yield* play.click(Locator.testId("composer-shell-mode"))
+          yield* Effect.promise(() => new Promise<void>((r) => setTimeout(r, 35)))
+          expect(configBodies).toHaveLength(1)
+          expect(configBodies[0]?.["permissionMode"]).toBe("acceptEdits")
+          yield* play.expect(Locator.testId("composer-shell-mode")).toHaveText("Auto")
+
+          // 5. Mid-sentence prose typing dispatches ZERO Elm updates (expectIgnored!) while auto-growing DOM height;
+          //    submitting clears DOM textarea synchronously (never wiping text typed while outbox/submit is in flight)
+          //    and EditQueuedFollowUp restores prompt directly into uncontrolled DOM textarea!
+          mockTextarea.value = "First queued message\nLine two"
+          yield* play.type(Locator.testId("composer-input"), mockTextarea.value)
+          yield* play.expectIgnored()
+          expect(mockTextarea.style.height).toBe("54px")
+
+          yield* play.click(Locator.testId("composer-send-btn"))
+          // Cleared synchronously on submit capture; simulate user immediately typing next thought while first request is gated
+          expect(mockTextarea.value).toBe("")
+          mockTextarea.value = "Typed while turn in flight"
+          yield* Effect.promise(() => new Promise<void>((r) => setTimeout(r, 35)))
+          expect(mockTextarea.value).toBe("Typed while turn in flight")
+
+          // Pull queued message for edit while gated -> writes pulled prompt directly into DOM textarea!
+          const queuedItems = getMobileOutboxQueue().listForSession("srv_ac_1", "ses_live_ac_1")
+          expect(queuedItems).toHaveLength(1)
+          expect(queuedItems[0]?.permissionMode).toBe("acceptEdits")
+          yield* play.click(Locator.testId("queued-followups-strip-toggle"))
+          yield* play.click(
+            Locator.testId(`queued-followups-strip-edit-${queuedItems[0]!.clientMessageId}`)
+          )
+          expect(mockTextarea.value).toBe("First queued message\nLine two")
+
+          promptGateResolve?.()
+        }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
+      )
+    } finally {
+      promptGateResolve?.()
+      await new Promise<void>((r) => server.close(() => r()))
+    }
+  })
+
+  it("enforces <= 1 solid button when streaming Stop coexists with approvals/modals and keeps filter toggles ghost", async () => {
+    const approvalPreset = findMobileScreenPreset("thread-permission")
+    expect(approvalPreset).toBeDefined()
+
+    // 1. Streaming turn + pending approval card + non-empty composerDraft:
+    //    - #pm-composer-input carries NO controlled value attribute!
+    //    - Stop demotes to ghost so Allow is the sole solid button!
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(PsionicMobileApp, {
+          presetModel: {
+            ...approvalPreset!.model,
+            activeStatus: "running",
+            composerDraft: "uncontrolled-draft-sentinel"
+          }
+        })
+        yield* play.expect(Locator.attr("value", "uncontrolled-draft-sentinel")).toBeAbsent()
+        yield* play.expect(Locator.testId("composer-shell-stop")).toHaveAttribute("data-variant", "ghost")
+        yield* play.expect(Locator.attr("data-variant", "solid")).toHaveText("Allow")
+      }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
+    )
+
+    // 2. Inbox inboxShowArchived toggle and Diff hideTests toggle stay ghost (never solid)
+    const inboxPreset = findMobileScreenPreset("inbox-populated")
+    expect(inboxPreset).toBeDefined()
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(PsionicMobileApp, {
+          presetModel: {
+            ...inboxPreset!.model,
+            inboxShowArchived: true
+          }
+        })
+        const searchBarArchivedBtn = Locator.inside(
+          Locator.testId("inbox-search-bar"),
+          Locator.testId("inbox-archived-toggle-btn")
+        )
+        yield* play.expect(searchBarArchivedBtn).toHaveAttribute("data-variant", "ghost")
+        yield* play.expect(searchBarArchivedBtn).toHaveAttribute("aria-pressed", "true")
+        yield* play.expect(Locator.attr("data-variant", "solid")).toBeAbsent()
+      }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
+    )
+
+    const diffPreset = findMobileScreenPreset("sheet-diff-drawer")
+    expect(diffPreset).toBeDefined()
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(PsionicMobileApp, {
+          presetModel: {
+            ...diffPreset!.model,
+            diffHideTests: true
+          }
+        })
+        yield* play
+          .expect(Locator.testId("changes-hide-tests"))
+          .toHaveAttribute("data-variant", "ghost")
+        yield* play
+          .expect(Locator.testId("changes-hide-tests"))
+          .toHaveAttribute("aria-pressed", "true")
+      }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
+    )
+  })
 })
