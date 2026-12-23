@@ -25,6 +25,7 @@ import {
   type PairingCandidateUrl
 } from "./pairingAuth.ts"
 import { SessionHost } from "./sessionHost.ts"
+import { handleAuthenticatedMobileWorkbenchRoutesEffect } from "./mobileWorkbenchRoutes.ts"
 
 const MOBILE_ALLOWED_ORIGINS = new Set([
   "psionic://app",
@@ -528,6 +529,13 @@ export const handleAuthenticatedMobileRoutesEffect = (
         },
         { status: 200, headers: { "cache-control": "no-store", ...cors } }
       )
+    }
+
+    const workbenchRes = yield* handleAuthenticatedMobileWorkbenchRoutesEffect({
+      corsHeaders: cors
+    })
+    if (workbenchRes !== null) {
+      return workbenchRes
     }
 
     return null

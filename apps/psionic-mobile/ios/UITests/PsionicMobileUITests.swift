@@ -89,21 +89,36 @@ final class PsionicMobileUITests: XCTestCase {
         XCTAssertTrue(claudeItem.waitForExistence(timeout: 8))
         saveShotIfRequested(dir: screenshotDir, name: "02-paired-inbox.png")
 
-        // 3. Open the waiting_approval session, inspect approval card, and tap Allow
+        // 3. Open the waiting_approval session, inspect approval card, DiffView bottom Drawer, and tap Allow session
         let attnRow = app.buttons.containing(NSPredicate(format: "label CONTAINS 'Deploy migration'")).firstMatch
         XCTAssertTrue(attnRow.waitForExistence(timeout: 5))
         attnRow.tap()
 
         let allowBtn = app.buttons["Allow"]
         XCTAssertTrue(allowBtn.waitForExistence(timeout: 8))
+        let allowSessionBtn = app.buttons["Allow session"]
+        XCTAssertTrue(allowSessionBtn.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Deny"].exists)
         saveShotIfRequested(dir: screenshotDir, name: "03-thread-approval.png")
-        allowBtn.tap()
 
-        // Streamed assistant output after single-winner approval settlement!
+        // Open DiffView bottom Drawer via thread diff trigger chip
+        let diffChip = app.buttons["Inspect changes"]
+        XCTAssertTrue(diffChip.waitForExistence(timeout: 5))
+        diffChip.tap()
+        XCTAssertTrue(app.staticTexts["Changes"].waitForExistence(timeout: 5))
+        saveShotIfRequested(dir: screenshotDir, name: "03b-diff-drawer.png")
+        let closeDrawerBtn = app.buttons["Close sheet"]
+        XCTAssertTrue(closeDrawerBtn.waitForExistence(timeout: 5))
+        closeDrawerBtn.tap()
+
+        allowSessionBtn.tap()
+
+        // Streamed assistant Markdown + Psionic Mono fenced code block + Copy button after approval settlement!
         let settledReply = app.staticTexts.containing(
             NSPredicate(format: "label CONTAINS 'Migration verified clean.'")
         ).firstMatch
         XCTAssertTrue(settledReply.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["Copy code"].waitForExistence(timeout: 5))
         saveShotIfRequested(dir: screenshotDir, name: "04-thread-settled-stream.png")
 
         // 4. Return to Inbox, open external Claude Code transcript, tap Continue here, and send a follow-up prompt!

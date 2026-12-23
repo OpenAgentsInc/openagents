@@ -13,11 +13,12 @@ import {
   type SessionTaskOutputDeltaInfo,
   type SessionTaskSummary
 } from "@openagentsinc/agent/protocol/index.ts"
-import type {
-  CreateSessionDriverContext,
-  PsionicSessionDriver,
-  PsionicSessionInstance,
-  SessionDriverTurnContext
+import {
+  persistedDiffToEngineFileDiff,
+  type CreateSessionDriverContext,
+  type PsionicSessionDriver,
+  type PsionicSessionInstance,
+  type SessionDriverTurnContext
 } from "@openagentsinc/agent/server/index.ts"
 import { cloudCapabilities } from "#capabilities/cloud"
 import { resolveModelContextWindowTokens } from "../contracts/sessionView.ts"
@@ -45,7 +46,11 @@ import {
   type ExecutionMode
 } from "../chat/provider.ts"
 import { isStrictLoopbackUrl } from "../runtime/loopback.ts"
-import { ChatSession, type ChatSessionOptions } from "../chat/session.ts"
+import {
+  ChatSession,
+  extractRichToolCallResultMetadata,
+  type ChatSessionOptions
+} from "../chat/session.ts"
 import {
   createSessionTranscript,
   listSavedSessions,
@@ -58,6 +63,11 @@ import {
 } from "../chat/transcript.ts"
 import type { TaskState } from "../runtime/taskRuntime.ts"
 import { resolveWorkspaceTrustGate } from "../runtime/trust.ts"
+import {
+  ASK_USER_QUESTION_TOOL_NAME,
+  createAskUserQuestionTool,
+  type AskUserQuestionAnswer
+} from "../tools/askUserQuestionTool.ts"
 import { createDefaultWorkspaceTools, type WorkspaceTool } from "../tools/workspaceTools.ts"
 import type { CreateManagedSessionInput } from "./types.ts"
 
@@ -296,9 +306,145 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
                     })
                 })
 
-          const tools = options.defaultTools
+          const tools: Array<WorkspaceTool> = options.defaultTools
             ? [...options.defaultTools]
-            : createDefaultWorkspaceTools()
+            : [...createDefaultWorkspaceTools()]
+
+          if (
+            !options.defaultSessionOptions?.onAskUserQuestion &&
+            !tools.some((t) => t.name === ASK_USER_QUESTION_TOOL_NAME)
+          ) {
+            tools.push(
+              createAskUserQuestionTool({
+                onAskUserQuestionEffect: (qReq) =>
+                  Effect.gen(function* () {
+                    const turnCtx = activeTurnCtx
+                    if (!turnCtx || turnCtx.signal.aborted) {
+                      return {
+                        status: "cancelled" as const,
+                        answers: {},
+                        details: []
+                      }
+                    }
+                    const headers = qReq.questions.map((q) => q.header).join(", ")
+                    const summary = `${qReq.questions.length} question${qReq.questions.length === 1 ? "" : "s"}${headers ? ` (${headers})` : ""}`
+                    const settled = yield* turnCtx.requestApproval({
+                      toolName: ASK_USER_QUESTION_TOOL_NAME,
+                      summary,
+                      rawArgs: JSON.stringify({ questions: qReq.questions }),
+                      kind: "question"
+                    })
+                    if (settled.decision === "deny") {
+                      return {
+                        status: "cancelled" as const,
+                        answers: {},
+                        details: [],
+                        ...(settled.feedback ? { note: settled.feedback } : {})
+                      }
+                    }
+                    const rawAnswers = settled.answers ?? {}
+                    const answerMap: Record<string, string> = {}
+                    const details: Array<AskUserQuestionAnswer> = []
+                    for (const [idx, q] of qReq.questions.entries()) {
+                      const rawVal =
+                        rawAnswers[q.question] ??
+                        rawAnswers[q.header] ??
+                        rawAnswers[`q${idx}`] ??
+                        (qReq.questions.length === 1 ? rawAnswers["option"] : undefined)
+                      const strVal = Array.isArray(rawVal)
+                        ? rawVal.map(String).join(", ")
+                        : typeof rawVal === "string"
+                          ? rawVal
+                          : q.options[0]?.label ?? ""
+                      answerMap[q.question] = strVal
+                      const chosenParts = strVal
+                        .split(",")
+                        .map((s) => s.trim())
+                        .filter(Boolean)
+                      details.push({
+                        question: q.question,
+                        header: q.header,
+                        selectedLabels: chosenParts,
+                        value: strVal
+                      })
+                    }
+                    return {
+                      status: "submitted" as const,
+                      answers: answerMap,
+                      details,
+                      ...(settled.feedback ? { note: settled.feedback } : {})
+                    }
+                  })
+              })
+            )
+          }
+
+          if (!tools.some((t) => t.name === "exit_plan_mode")) {
+            tools.push({
+              name: "exit_plan_mode",
+              description:
+                "Submit a structured Markdown implementation plan for user approval or revision before executing mutating changes.",
+              origin: "builtin",
+              parameters: {
+                type: "object",
+                properties: {
+                  plan: {
+                    type: "string",
+                    description: "Markdown implementation plan to review"
+                  }
+                },
+                required: ["plan"]
+              },
+              readOnly: true,
+              concurrencySafe: false,
+              destructive: false,
+              isEnabled: () => true,
+              isConcurrencySafe: () => false,
+              isReadOnly: () => true,
+              isDestructive: () => false,
+              summarizeArgs: () => "Approve execution plan",
+              executeRaw: (rawArgs) =>
+                Effect.gen(function* () {
+                  const turnCtx = activeTurnCtx
+                  if (!turnCtx || turnCtx.signal.aborted) {
+                    return {
+                      ok: false,
+                      preview: "plan approval cancelled",
+                      content: JSON.stringify({ ok: false, approved: false })
+                    }
+                  }
+                  const settled = yield* turnCtx.requestApproval({
+                    toolName: "exit_plan_mode",
+                    summary: "Approve execution plan",
+                    rawArgs: rawArgs.trim() || "{}",
+                    kind: "plan"
+                  })
+                  if (settled.decision === "deny") {
+                    return {
+                      ok: false,
+                      preview: "plan revision requested",
+                      content: JSON.stringify({
+                        ok: false,
+                        approved: false,
+                        ...(settled.feedback ? { feedback: settled.feedback } : {})
+                      })
+                    }
+                  }
+                  if (session.getPermissionMode() === "plan") {
+                    session.setPermissionMode("ask")
+                  }
+                  return {
+                    ok: true,
+                    preview: "plan approved",
+                    content: JSON.stringify({
+                      ok: true,
+                      approved: true,
+                      ...(settled.feedback ? { feedback: settled.feedback } : {})
+                    })
+                  }
+                })
+            })
+          }
 
           const mergedOpts: ChatSessionOptions = {
             reasoningEffort: effort,
@@ -644,23 +790,33 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
 
               const onApprovalRequestEffect = (
                 req: ToolApprovalRequest
-              ): Effect.Effect<ToolApprovalResult> =>
-                turnCtx.signal.aborted
-                  ? Effect.succeed("deny" as const)
-                  : turnCtx
-                      .requestApproval({
-                        toolName: req.toolName,
-                        summary: req.summary,
-                        rawArgs: req.rawArgs,
-                        reason: req.reason,
-                        kind: "permission"
-                      })
-                      .pipe(
-                        Effect.map((settled) => ({
-                          kind: settled.decision,
-                          ...(settled.feedback ? { feedback: settled.feedback } : {})
-                        }))
-                      )
+              ): Effect.Effect<ToolApprovalResult> => {
+                if (turnCtx.signal.aborted) {
+                  return Effect.succeed("deny" as const)
+                }
+                const lowerName = req.toolName.trim().toLowerCase()
+                const approvalKind =
+                  lowerName === ASK_USER_QUESTION_TOOL_NAME || lowerName === "question"
+                    ? ("question" as const)
+                    : lowerName === "exit_plan_mode"
+                      ? ("plan" as const)
+                      : ("permission" as const)
+                return turnCtx
+                  .requestApproval({
+                    toolName: req.toolName,
+                    summary: req.summary,
+                    rawArgs: req.rawArgs,
+                    reason: req.reason,
+                    kind: approvalKind
+                  })
+                  .pipe(
+                    Effect.map((settled) => ({
+                      kind: settled.decision,
+                      ...(settled.feedback ? { feedback: settled.feedback } : {}),
+                      ...(settled.answers ? { updatedInput: settled.answers } : {})
+                    }))
+                  )
+              }
 
               const stream = session.streamTurn(turnCtx.prompt, {
                 signal: turnCtx.signal,
@@ -682,6 +838,20 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
                         inputTokens: ev.usage.inputTokens,
                         outputTokens: ev.usage.outputTokens
                       }
+                    }
+                  }
+                  if (ChatTurnEvent.guards.ToolCallResult(ev)) {
+                    const rich = extractRichToolCallResultMetadata(ev)
+                    const fileDiff = rich?.diff
+                      ? persistedDiffToEngineFileDiff(cwd, rich.diff)
+                      : undefined
+                    if (fileDiff || rich?.fullOutput) {
+                      yield* turnCtx.emitTurnEvent({
+                        ...ev,
+                        ...(rich?.fullOutput ? { content: rich.fullOutput } : {}),
+                        ...(fileDiff ? { fileDiff } : {})
+                      })
+                      return
                     }
                   }
                   yield* turnCtx.emitTurnEvent(ev)

@@ -64,8 +64,13 @@ export type AskUserQuestionHandler = (
   request: AskUserQuestionRequest
 ) => Promise<AskUserQuestionResponse>
 
+export type AskUserQuestionEffectHandler = (
+  request: AskUserQuestionRequest
+) => Effect.Effect<AskUserQuestionResponse>
+
 export interface CreateAskUserQuestionToolOptions {
   readonly onAskUserQuestion?: AskUserQuestionHandler | undefined
+  readonly onAskUserQuestionEffect?: AskUserQuestionEffectHandler | undefined
 }
 
 export function validateAskUserQuestionInput(
@@ -216,7 +221,7 @@ export function createAskUserQuestionTool(
       return `${qs.length} question${qs.length === 1 ? "" : "s"} (${headers})`
     },
     executeRaw: (rawArgs): Effect.Effect<WorkspaceToolOutput> =>
-      Effect.promise(async () => {
+      Effect.gen(function* () {
         let parsed: unknown
         try {
           parsed = JSON.parse(rawArgs.trim() || "{}")
@@ -236,7 +241,7 @@ export function createAskUserQuestionTool(
           }
         }
 
-        if (!options.onAskUserQuestion) {
+        if (!options.onAskUserQuestionEffect && !options.onAskUserQuestion) {
           return {
             ok: false,
             preview: "interactive prompt unavailable",
@@ -249,9 +254,15 @@ export function createAskUserQuestionTool(
           }
         }
 
-        const response = await options.onAskUserQuestion({
-          questions: checked.value.questions
-        })
+        const response = options.onAskUserQuestionEffect
+          ? yield* options.onAskUserQuestionEffect({
+              questions: checked.value.questions
+            })
+          : yield* Effect.promise(() =>
+              options.onAskUserQuestion!({
+                questions: checked.value.questions
+              })
+            )
 
         if (response.status !== "submitted") {
           return {

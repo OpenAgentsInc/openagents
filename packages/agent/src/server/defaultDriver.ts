@@ -40,7 +40,8 @@ import {
 import type {
   CreateSessionDriverContext,
   PsionicSessionDriver,
-  PsionicSessionInstance
+  PsionicSessionInstance,
+  SessionDriverTurnContext
 } from "./sessionTypes.ts"
 
 export const DEFAULT_LOCAL_PSIONIC_BASE_URL = "http://127.0.0.1:8093/v1"
@@ -169,6 +170,7 @@ export function makePsionicEngineSessionDriver(
 
         let history: Array<EngineChatMessage> = []
         let lastSessionTurnProvenance: ReadonlyArray<CapabilityProvenanceItem> | undefined
+        let activeTurnCtx: SessionDriverTurnContext | undefined
         const fileStateCache = new FileStateCache()
         const shellWatchdog = new ShellOutputWatchdog({
           pollIntervalMs: 50,
@@ -306,6 +308,171 @@ export function makePsionicEngineSessionDriver(
                 preview: `${sessionTodos.length} todo(s)`,
                 content: JSON.stringify(sessionTodos)
               }))
+          },
+          {
+            name: "ask_user_question",
+            description:
+              "Ask the user 1 to 4 structured multiple-choice clarification questions (single-select or multi-select, with optional Other free-text).",
+            origin: "builtin",
+            parameters: {
+              type: "object",
+              properties: {
+                questions: {
+                  type: "array",
+                  items: {
+                    type: "object",
+                    properties: {
+                      question: { type: "string" },
+                      header: { type: "string" },
+                      multiSelect: { type: "boolean" },
+                      options: {
+                        type: "array",
+                        items: {
+                          type: "object",
+                          properties: {
+                            label: { type: "string" },
+                            description: { type: "string" }
+                          },
+                          required: ["label"]
+                        }
+                      }
+                    },
+                    required: ["question", "header", "options"]
+                  }
+                }
+              },
+              required: ["questions"]
+            },
+            readOnly: true,
+            concurrencySafe: false,
+            destructive: false,
+            isEnabled: () => true,
+            isConcurrencySafe: () => false,
+            isReadOnly: () => true,
+            isDestructive: () => false,
+            summarizeArgs: (rawArgs) => {
+              try {
+                const parsed = JSON.parse(rawArgs || "{}") as { questions?: ReadonlyArray<unknown> }
+                const count = Array.isArray(parsed.questions) ? parsed.questions.length : 0
+                return count > 0 ? `${count} question${count === 1 ? "" : "s"}` : "question"
+              } catch {
+                return "question"
+              }
+            },
+            executeRaw: (rawArgs) =>
+              Effect.gen(function* () {
+                const turnCtx = activeTurnCtx
+                if (!turnCtx) {
+                  return {
+                    ok: false,
+                    preview: "interactive prompt unavailable",
+                    content: JSON.stringify({
+                      ok: false,
+                      status: "cancelled",
+                      error: "No active turn approval context available."
+                    })
+                  }
+                }
+                const settled = yield* turnCtx.requestApproval({
+                  toolName: "ask_user_question",
+                  summary: "Clarification requested",
+                  rawArgs: rawArgs.trim() || "{}",
+                  kind: "question"
+                })
+                if (settled.decision === "deny") {
+                  return {
+                    ok: false,
+                    preview: "questions cancelled",
+                    content: JSON.stringify({
+                      ok: false,
+                      status: "cancelled",
+                      answers: settled.answers ?? {},
+                      ...(settled.feedback ? { note: settled.feedback } : {})
+                    })
+                  }
+                }
+                const answers = settled.answers ?? {}
+                const count = Object.keys(answers).length
+                return {
+                  ok: true,
+                  preview: `answered ${count || 1} question${count === 1 || count === 0 ? "" : "s"}`,
+                  content: JSON.stringify({
+                    ok: true,
+                    status: "submitted",
+                    answers,
+                    ...(settled.feedback ? { note: settled.feedback } : {})
+                  })
+                }
+              })
+          },
+          {
+            name: "exit_plan_mode",
+            description:
+              "Submit a structured Markdown implementation plan for user approval or revision before executing mutating changes.",
+            origin: "builtin",
+            parameters: {
+              type: "object",
+              properties: {
+                plan: {
+                  type: "string",
+                  description: "Markdown implementation plan to review"
+                }
+              },
+              required: ["plan"]
+            },
+            readOnly: true,
+            concurrencySafe: false,
+            destructive: false,
+            isEnabled: () => true,
+            isConcurrencySafe: () => false,
+            isReadOnly: () => true,
+            isDestructive: () => false,
+            summarizeArgs: () => "Approve execution plan",
+            executeRaw: (rawArgs) =>
+              Effect.gen(function* () {
+                const turnCtx = activeTurnCtx
+                if (!turnCtx) {
+                  return {
+                    ok: false,
+                    preview: "plan approval unavailable",
+                    content: JSON.stringify({
+                      ok: false,
+                      approved: false,
+                      error: "No active turn approval context available."
+                    })
+                  }
+                }
+                const settled = yield* turnCtx.requestApproval({
+                  toolName: "exit_plan_mode",
+                  summary: "Approve execution plan",
+                  rawArgs: rawArgs.trim() || "{}",
+                  kind: "plan"
+                })
+                if (settled.decision === "deny") {
+                  return {
+                    ok: false,
+                    preview: "plan revision requested",
+                    content: JSON.stringify({
+                      ok: false,
+                      approved: false,
+                      ...(settled.feedback ? { feedback: settled.feedback } : {})
+                    })
+                  }
+                }
+                if (permissionMode === "plan") {
+                  permissionMode = "default"
+                  permissions.setMode("ask")
+                }
+                return {
+                  ok: true,
+                  preview: "plan approved",
+                  content: JSON.stringify({
+                    ok: true,
+                    approved: true,
+                    ...(settled.feedback ? { feedback: settled.feedback } : {})
+                  })
+                }
+              })
           }
         ]
 
@@ -390,6 +557,7 @@ export function makePsionicEngineSessionDriver(
               if (turnCtx.signal.aborted) {
                 return { text: "" }
               }
+              activeTurnCtx = turnCtx
               const parsedImages = turnCtx.images
                 ?.map(toEngineImageAttachment)
                 .filter((x): x is EngineImageAttachment => x !== undefined)
@@ -436,14 +604,22 @@ export function makePsionicEngineSessionDriver(
                 signal: turnCtx.signal,
                 ...(options.fetchImpl !== undefined ? { fetchImpl: options.fetchImpl } : {}),
                 acquireSlot: false,
-                requestApproval: (approvalReq) =>
-                  turnCtx
+                requestApproval: (approvalReq) => {
+                  const lowerName = approvalReq.toolName.trim().toLowerCase()
+                  const resolvedKind =
+                    approvalReq.kind ??
+                    (lowerName === "ask_user_question" || lowerName === "question"
+                      ? "question"
+                      : lowerName === "exit_plan_mode"
+                        ? "plan"
+                        : "permission")
+                  return turnCtx
                     .requestApproval({
                       toolName: approvalReq.toolName,
                       summary: approvalReq.summary,
                       rawArgs: approvalReq.rawArgs,
                       ...(approvalReq.reason !== undefined ? { reason: approvalReq.reason } : {}),
-                      kind: "permission"
+                      kind: resolvedKind
                     })
                     .pipe(
                       Effect.map((settled): EngineApprovalDecision => ({
@@ -453,9 +629,13 @@ export function makePsionicEngineSessionDriver(
                             : settled.decision === "allow-session"
                               ? "allow-session"
                               : "allow",
-                        ...(settled.feedback !== undefined ? { feedback: settled.feedback } : {})
+                        ...(settled.feedback !== undefined ? { feedback: settled.feedback } : {}),
+                        ...(settled.answers !== undefined
+                          ? { updatedInput: settled.answers }
+                          : {})
                       }))
                     )
+                }
               })
 
               yield* Stream.runForEach(turnStream, (ev) =>
@@ -481,6 +661,14 @@ export function makePsionicEngineSessionDriver(
                   }
                   yield* turnCtx.emitTurnEvent(ev)
                 })
+              ).pipe(
+                Effect.ensuring(
+                  Effect.sync(() => {
+                    if (activeTurnCtx === turnCtx) {
+                      activeTurnCtx = undefined
+                    }
+                  })
+                )
               )
 
               return {

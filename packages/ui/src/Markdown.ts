@@ -24,6 +24,12 @@ export interface MarkdownViewOptions {
    * Defaults to `true`.
    */
   readonly showCopyButton?: boolean | undefined
+  /**
+   * Optional visible label (`<= 3` words, e.g. `"Copy"`) for fenced code copy controls.
+   * When omitted, renders the compact icon-only copy control.
+   */
+  readonly copyLabel?: string | undefined
+  readonly copiedLabel?: string | undefined
 }
 
 export interface HighlightCursor {
@@ -515,10 +521,12 @@ export const MarkdownView = <Msg>(h: Html.H<Msg>, options: MarkdownViewOptions) 
           key: `${copyKeyPrefix}-code-${index}`,
           props: {
             copyValue: value,
+            ...(options.copyLabel !== undefined ? { label: options.copyLabel } : {}),
+            ...(options.copiedLabel !== undefined ? { copiedLabel: options.copiedLabel } : {}),
             size: "2xs",
             variant: "ghost",
             color: "secondary",
-            uniform: true,
+            uniform: options.copyLabel === undefined,
             ariaLabel: langLabel === "markdown" ? "Copy markdown" : "Copy code",
             testId: "oa-codeblock-copy"
           }

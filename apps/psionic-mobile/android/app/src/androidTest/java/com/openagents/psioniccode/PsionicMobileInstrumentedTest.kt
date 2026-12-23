@@ -46,6 +46,7 @@ class PsionicMobileInstrumentedTest {
     private lateinit var daemonServer: MockWebServer
     private val validToken = "pss1.android_instrumented_hmac_400d_secret"
     private val approvalSettled = AtomicBoolean(false)
+    private val approvalDecision = AtomicReference("")
     private val continuedCreated = AtomicBoolean(false)
     private val latestPrompt = AtomicReference("")
     private val seqCounter = AtomicInteger(3)
@@ -206,6 +207,25 @@ class PsionicMobileInstrumentedTest {
                     )
                 }
 
+                if (request.method == "GET" && pathOnly == "/api/session/ses_deploy_1/diff") {
+                    val diffs = JSONArray().put(
+                        JSONObject()
+                            .put("file", "src/migrate.ts")
+                            .put("before", "export const batchSize = 50\n")
+                            .put("after", "export const batchSize = 200\nexport const safeLock = true\n")
+                            .put("additions", 2)
+                            .put("deletions", 1)
+                            .put("status", "modified")
+                    )
+                    return jsonResponse(
+                        200,
+                        JSONObject()
+                            .put("sessionID", "ses_deploy_1")
+                            .put("branch", "main")
+                            .put("diffs", diffs)
+                    )
+                }
+
                 if (request.method == "GET" && pathOnly == "/api/session/ses_deploy_1/log") {
                     val follow = queryStr.contains("follow=true")
                     if (!follow) {
@@ -254,7 +274,16 @@ class PsionicMobileInstrumentedTest {
                                     .put("seq", 4)
                                     .put("type", "turn_event")
                                     .put("turnNumber", 1)
-                                    .put("event", JSONObject().put("_tag", "Delta").put("turnId", "1").put("text", "Migration verified clean."))
+                                    .put(
+                                        "event",
+                                        JSONObject()
+                                            .put("_tag", "Delta")
+                                            .put("turnId", "1")
+                                            .put(
+                                                "text",
+                                                "### Migration Summary\n\nMigration verified clean.\n\n```sql\nSELECT 1;\n```"
+                                            )
+                                    )
                             )
                         )
                         sb.append(sseLine(5, "turn_complete", JSONObject().put("seq", 5).put("type", "turn_complete").put("turnNumber", 1)))
@@ -263,8 +292,11 @@ class PsionicMobileInstrumentedTest {
                 }
 
                 if (request.method == "POST" && pathOnly == "/api/session/ses_deploy_1/approval/appr_mig_1") {
+                    val bodyStr = request.body.readUtf8()
+                    val dec = runCatching { JSONObject(bodyStr).optString("decision", "") }.getOrDefault("")
+                    approvalDecision.set(dec)
                     approvalSettled.set(true)
-                    return jsonResponse(200, JSONObject().put("settled", true))
+                    return jsonResponse(200, JSONObject().put("settled", true).put("decision", dec))
                 }
 
                 if (request.method == "GET" && pathOnly == "/api/session/ses_continued_1/log") {
@@ -437,24 +469,67 @@ class PsionicMobileInstrumentedTest {
             val localStorageRaw = evalJsSync(activity, "JSON.stringify(window.localStorage)")
             assertFalse("Session token must never touch WebView localStorage", localStorageRaw.contains("pss1."))
 
-            // 5. Tap Deploy migration -> tap Allow -> verify live OkHttp SSE stream delivers settled output!
+            // 5. Tap Deploy migration -> inspect DiffView Drawer -> tap Allow session -> verify Markdown + Copy button!
             tapDomElement(
                 activity,
                 """Array.from(document.querySelectorAll("button, [role='button']")).find(b => b.textContent?.includes("Deploy migration"))""",
                 "Deploy migration"
             )
-            waitForJsTruthy(activity, "Allow button visible", """Array.from(document.querySelectorAll("button")).some(b => b.textContent?.trim() === "Allow")""")
+            waitForJsTruthy(
+                activity,
+                "Allow + Allow session buttons & single solid primary invariant",
+                """
+                (() => {
+                  const buttons = Array.from(document.querySelectorAll("button"));
+                  const hasAllow = buttons.some(b => b.textContent?.trim() === "Allow");
+                  const hasAllowSession = buttons.some(b => b.textContent?.trim() === "Allow session");
+                  const solidCount = document.querySelectorAll('[data-variant="solid"]').length;
+                  return hasAllow && hasAllowSession && solidCount === 1;
+                })()
+                """.trimIndent()
+            )
 
+            // Open DiffView inside bottom Drawer via thread diff chip (+2 -1)
             tapDomElement(
                 activity,
-                """Array.from(document.querySelectorAll("button")).find(b => b.textContent?.trim() === "Allow")""",
-                "Allow"
+                """document.querySelector('[data-testid="thread-diff-chip"]')""",
+                "Thread diff chip"
             )
             waitForJsTruthy(
                 activity,
-                "SSE streamed approval settlement",
-                """document.body.innerText.includes("Migration verified clean.")"""
+                "DiffView bottom Drawer open with src/migrate.ts",
+                """
+                (() => {
+                  const drawer = document.querySelector('[data-testid="diff-drawer"]');
+                  return Boolean(drawer) && (drawer.textContent ?? "").includes("migrate.ts");
+                })()
+                """.trimIndent()
             )
+            tapDomElement(
+                activity,
+                """document.querySelector('[data-testid="oa-drawer-close-btn"]')""",
+                "Close Diff Drawer"
+            )
+
+            tapDomElement(
+                activity,
+                """document.querySelector('[data-testid="approve-allow-session-appr_mig_1"]')""",
+                "Allow session"
+            )
+            waitForJsTruthy(
+                activity,
+                "SSE streamed Markdown + Psionic Mono code block + Copy button",
+                """
+                (() => {
+                  const text = document.body.innerText;
+                  const copyBtn = document.querySelector('[data-testid="oa-codeblock-copy"]');
+                  return text.includes("Migration verified clean.")
+                    && text.includes("SELECT 1;")
+                    && Boolean(copyBtn);
+                })()
+                """.trimIndent()
+            )
+            assertEquals("allow-session", approvalDecision.get())
 
             // 6. Return to Inbox -> open Claude Code transcript -> Continue here -> rapid typing focus retention -> Send!
             tapDomElement(

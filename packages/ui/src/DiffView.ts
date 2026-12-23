@@ -399,6 +399,7 @@ export interface DiffViewOptions {
   readonly additions: number
   readonly deletions: number
   readonly patch: string
+  readonly layout?: "unified" | "split" | undefined
   readonly showHeader?: boolean | undefined
   readonly scrollTopPx?: number | undefined
   readonly viewportHeightPx?: number | undefined
@@ -408,14 +409,15 @@ export interface DiffViewOptions {
 
 export const DiffView = <Msg>(h: Html.H<Msg>, options: DiffViewOptions) => {
   const lines = parseUnifiedDiffLines(options.patch)
-  const isVirtualized = lines.length > VIRTUAL_DIFF_ACTIVATION_THRESHOLD
+  const layout = options.layout ?? "unified"
+  const isVirtualized = layout === "unified" && lines.length > VIRTUAL_DIFF_ACTIVATION_THRESHOLD
   const copyKey = options.keyPrefix ? `${options.keyPrefix}-copy` : `diff-copy-${options.path}`
   const bodyKey = options.keyPrefix ? `${options.keyPrefix}-body` : `diff-body-${options.path}`
   const showHeader = options.showHeader !== false
 
   return h.div
     .class("oa-diff")
-    .attrs({ "data-testid": options.testId })
+    .attrs({ "data-testid": options.testId, "data-diff-layout": layout })
     .children(
       showHeader
         ? h.div.class("oa-diff-header").children(
@@ -458,7 +460,61 @@ export const DiffView = <Msg>(h: Html.H<Msg>, options: DiffViewOptions) => {
                   : {})
               }
             })
-          : (() => {
+          : layout === "split"
+            ? (() => {
+                const tokenMap = precomputeDiffSyntaxTokens(lines, options.path)
+                const splitRows = buildSplitDiffRowsFromLines(lines)
+                return h.div
+                  .class("oa-diff-body oa-diff-split-body")
+                  .attrs({ "data-testid": "diff-split-view", "data-words": "skip" })
+                  .children(
+                    ...splitRows.map((row, rIdx) => {
+                      if (row.kind === "hunk" || row.kind === "meta") {
+                        return h.div
+                          .key(`sh-${rIdx}`)
+                          .class("oa-diff-line oa-diff-split-full")
+                          .attrs({ "data-kind": row.kind })
+                          .children(h.span.class("oa-diff-code").children(row.text ?? ""))
+                      }
+                      const left = row.left
+                      const right = row.right
+                      const leftNum = left?.oldNum ?? null
+                      const rightNum = right?.newNum ?? null
+                      return h.div
+                        .key(`sr-${rIdx}`)
+                        .class("oa-diff-split-row")
+                        .children(
+                          h.div
+                            .class("oa-diff-split-cell")
+                            .attrs({ "data-kind": left?.kind ?? "empty" })
+                            .children(
+                              h.span
+                                .class("oa-diff-ln")
+                                .children(leftNum !== null ? String(leftNum) : ""),
+                              h.span.class("oa-diff-code").children(
+                                ...(left
+                                  ? renderHighlightedDiffLine(h, left, options.path, tokenMap)
+                                  : [""])
+                              )
+                            ),
+                          h.div
+                            .class("oa-diff-split-cell")
+                            .attrs({ "data-kind": right?.kind ?? "empty" })
+                            .children(
+                              h.span
+                                .class("oa-diff-ln")
+                                .children(rightNum !== null ? String(rightNum) : ""),
+                              h.span.class("oa-diff-code").children(
+                                ...(right
+                                  ? renderHighlightedDiffLine(h, right, options.path, tokenMap)
+                                  : [""])
+                              )
+                            )
+                        )
+                    })
+                  )
+              })()
+            : (() => {
               const tokenMap = precomputeDiffSyntaxTokens(lines, options.path)
               return h.div
                 .class("oa-diff-body")

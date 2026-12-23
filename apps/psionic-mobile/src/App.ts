@@ -5,7 +5,11 @@ import {
   Advanced,
   Button,
   CodeBlock,
+  DiffView,
+  Drawer,
+  DrawerProvider,
   InlinePair,
+  MarkdownView,
   RingGlyph,
   Row,
   RowList,
@@ -32,8 +36,24 @@ import {
   ScrollIntentTracker,
   withHostSwitchDeadline
 } from "./outboxAndBatcher.ts"
+import {
+  type ApprovalCardKind,
+  buildQuestionAnswersPayload,
+  copyCodeBlockFromClickTargetSync,
+  engineFileDiffToUnifiedPatch,
+  extractMobileFileDiffFromEvent,
+  mendStreamingMarkdown,
+  type MobileFileDiff,
+  OTHER_OPTION_SENTINEL,
+  parsePlanApprovalMarkdown,
+  parseQuestionApprovalSpec,
+  previewApprovalFileDiff,
+  resolveApprovalCardKind,
+  toggleQuestionSelection
+} from "./workbenchHelpers.ts"
 
 export type MobileTab = "inbox" | "thread" | "hosts"
+export type MobileDiffScope = "all" | "uncommitted" | "turn"
 
 export interface LiveApprovalView {
   readonly approvalID: string
@@ -41,6 +61,8 @@ export interface LiveApprovalView {
   readonly toolName: string
   readonly summary: string
   readonly rawArgs: string
+  readonly reason?: string | undefined
+  readonly kind?: ApprovalCardKind | undefined
 }
 
 export interface LiveSessionRowView {
@@ -75,14 +97,19 @@ export interface TranscriptItemView {
   readonly id: string
   readonly kind: "user" | "assistant" | "tool" | "error"
   readonly text: string
+  readonly streaming?: boolean | undefined
   readonly toolName?: string | undefined
   readonly toolArgs?: string | undefined
   readonly toolOutput?: string | undefined
   readonly toolStatus?: "running" | "ok" | "error" | undefined
+  readonly fileDiff?: MobileFileDiff | undefined
   readonly queued?: boolean | undefined
 }
 
 const MobileTabSchema = Schema.Literals(["inbox", "thread", "hosts"])
+const MobileDiffScopeSchema = Schema.Literals(["all", "uncommitted", "turn"])
+const ApprovalDecisionChoiceSchema = Schema.Literals(["allow", "allow-session", "deny"])
+const ApprovalCardKindSchema = Schema.Literals(["permission", "question", "plan"])
 
 export const MobileModel = Schema.Struct({
   activeTab: MobileTabSchema,
@@ -118,7 +145,16 @@ export const MobileModel = Schema.Struct({
   transcriptItems: Schema.Array(Schema.Unknown),
   activeApprovals: Schema.Array(Schema.Unknown),
   followingTail: Schema.Boolean,
-  outboxTick: Schema.Number
+  outboxTick: Schema.Number,
+  viewportWidth: Schema.Number,
+  diffDrawerOpen: Schema.Boolean,
+  diffDrawerLoading: Schema.Boolean,
+  diffScope: MobileDiffScopeSchema,
+  diffFocusFile: Schema.optional(Schema.String),
+  diffBranch: Schema.optional(Schema.String),
+  sessionDiffs: Schema.Array(Schema.Unknown),
+  questionSelections: Schema.Record(Schema.String, Schema.Array(Schema.String)),
+  settlingApprovalId: Schema.optional(Schema.String)
 })
 export type MobileModel = typeof MobileModel.Type
 
@@ -178,6 +214,8 @@ export const MobileMsg = UiSchema.TaggedEnum({
     lastSeq: Schema.Number,
     items: Schema.Array(Schema.Unknown),
     approvals: Schema.Array(Schema.Unknown),
+    diffs: Schema.Array(Schema.Unknown),
+    diffBranch: Schema.optional(Schema.String),
     streamId: Schema.String
   },
   OpenCatalogSession: { hostId: Schema.String, catalogId: Schema.String },
@@ -196,11 +234,39 @@ export const MobileMsg = UiSchema.TaggedEnum({
     hostId: Schema.String,
     sessionId: Schema.String,
     approvalId: Schema.String,
-    decision: Schema.Literals(["allow", "deny"])
+    decision: ApprovalDecisionChoiceSchema,
+    cardKind: Schema.optional(ApprovalCardKindSchema)
   },
   ApprovalSettled: {
     approvalId: Schema.String,
     alreadyHandled: Schema.Boolean
+  },
+  ToggleQuestionOption: {
+    approvalId: Schema.String,
+    questionIndex: Schema.Number,
+    optionValue: Schema.String,
+    multiSelect: Schema.Boolean
+  },
+  SelectQuestionOther: {
+    approvalId: Schema.String,
+    questionIndex: Schema.Number,
+    multiSelect: Schema.Boolean
+  },
+  OpenDiffDrawerRequested: {
+    focusFile: Schema.optional(Schema.String),
+    scope: Schema.optional(MobileDiffScopeSchema)
+  },
+  CloseDiffDrawerRequested: {},
+  SelectDiffScopeRequested: {
+    scope: MobileDiffScopeSchema
+  },
+  SessionDiffsLoaded: {
+    sessionId: Schema.String,
+    branch: Schema.optional(Schema.String),
+    diffs: Schema.Array(Schema.Unknown)
+  },
+  ViewportResized: {
+    width: Schema.Number
   },
   SseBatchArrived: { frames: Schema.Array(Schema.Unknown) },
   NetworkChanged: {},
@@ -319,19 +385,34 @@ function foldLogEntriesIntoTranscript(
   let lastSeq = existingLastSeq
   let latestStatus: "idle" | "running" | "waiting_approval" | "stopped" | "error" | undefined
 
-  const upsertAssistantTurn = (turnKey: string, appendDelta: string, fullText?: string): void => {
+  const upsertAssistantTurn = (
+    turnKey: string,
+    appendDelta: string,
+    fullText?: string,
+    streaming?: boolean
+  ): void => {
     const id = `asst_${turnKey}`
     const idx = items.findIndex((it) => it.id === id)
     if (idx >= 0) {
       const cur = items[idx]!
       items[idx] = {
         ...cur,
-        text: fullText !== undefined && fullText.length > 0 ? fullText : `${cur.text}${appendDelta}`
+        text: fullText !== undefined && fullText.length > 0 ? fullText : `${cur.text}${appendDelta}`,
+        streaming: streaming ?? cur.streaming
       }
     } else {
       const text = fullText ?? appendDelta
       if (text.length > 0) {
-        items.push({ id, kind: "assistant", text })
+        items.push({ id, kind: "assistant", text, streaming })
+      }
+    }
+  }
+
+  const settleStreamingTurns = (): void => {
+    for (let idx = 0; idx < items.length; idx += 1) {
+      const cur = items[idx]!
+      if (cur.kind === "assistant" && cur.streaming) {
+        items[idx] = { ...cur, streaming: false }
       }
     }
   }
@@ -350,7 +431,8 @@ function foldLogEntriesIntoTranscript(
         toolName: patch.toolName,
         toolArgs: patch.toolArgs ?? cur.toolArgs,
         toolOutput: patch.toolOutput ?? cur.toolOutput,
-        toolStatus: patch.toolStatus ?? cur.toolStatus
+        toolStatus: patch.toolStatus ?? cur.toolStatus,
+        fileDiff: patch.fileDiff ?? cur.fileDiff
       }
     } else {
       items.push({
@@ -360,7 +442,8 @@ function foldLogEntriesIntoTranscript(
         toolName: patch.toolName,
         toolArgs: patch.toolArgs,
         toolOutput: patch.toolOutput,
-        toolStatus: patch.toolStatus ?? "running"
+        toolStatus: patch.toolStatus ?? "running",
+        fileDiff: patch.fileDiff
       })
     }
   }
@@ -375,6 +458,7 @@ function foldLogEntriesIntoTranscript(
 
     if (type === "turn_start") {
       latestStatus = "running"
+      settleStreamingTurns()
       const prompt = typeof entry["prompt"] === "string" ? entry["prompt"] : ""
       if (prompt.length > 0) {
         items.push({
@@ -394,10 +478,14 @@ function foldLogEntriesIntoTranscript(
       if (tag === "Delta") {
         latestStatus = "running"
         const delta = typeof ev["text"] === "string" ? ev["text"] : ""
-        if (delta) upsertAssistantTurn(turnKey, delta)
+        if (delta) upsertAssistantTurn(turnKey, delta, undefined, true)
       } else if (tag === "Done") {
         const text = typeof ev["text"] === "string" ? ev["text"] : ""
-        if (text) upsertAssistantTurn(turnKey, "", text)
+        if (text) {
+          upsertAssistantTurn(turnKey, "", text, false)
+        } else {
+          settleStreamingTurns()
+        }
       } else if (tag === "ToolCallStart") {
         const callId = typeof ev["id"] === "string" ? ev["id"] : `c_${seq}`
         const name = typeof ev["name"] === "string" ? ev["name"] : "tool"
@@ -407,7 +495,8 @@ function foldLogEntriesIntoTranscript(
           toolName: name,
           text: summary,
           toolArgs: rawArgs,
-          toolStatus: "running"
+          toolStatus: "running",
+          fileDiff: rawArgs ? previewApprovalFileDiff(name, rawArgs) : undefined
         })
       } else if (tag === "ToolCallResult") {
         const callId = typeof ev["id"] === "string" ? ev["id"] : `c_${seq}`
@@ -415,11 +504,13 @@ function foldLogEntriesIntoTranscript(
         const ok = ev["ok"] !== false
         const preview = typeof ev["preview"] === "string" ? ev["preview"] : name
         const content = typeof ev["content"] === "string" ? ev["content"] : preview
+        const fileDiff = extractMobileFileDiffFromEvent(ev)
         upsertToolBlock(callId, {
           toolName: name,
           text: preview,
           toolOutput: content.slice(0, 4_000),
-          toolStatus: ok ? "ok" : "error"
+          toolStatus: ok ? "ok" : "error",
+          ...(fileDiff ? { fileDiff } : {})
         })
       }
     } else if (type === "approval_required") {
@@ -429,12 +520,17 @@ function foldLogEntriesIntoTranscript(
           ? (entry["approval"] as Record<string, unknown>)
           : undefined
       if (appr && typeof appr["approvalID"] === "string") {
+        const rawKind = appr["kind"]
         approvalMap.set(appr["approvalID"], {
           approvalID: appr["approvalID"],
           sessionID: typeof appr["sessionID"] === "string" ? appr["sessionID"] : "",
           toolName: typeof appr["toolName"] === "string" ? appr["toolName"] : "tool",
           summary: typeof appr["summary"] === "string" ? appr["summary"] : "Permission requested",
-          rawArgs: typeof appr["rawArgs"] === "string" ? appr["rawArgs"] : "{}"
+          rawArgs: typeof appr["rawArgs"] === "string" ? appr["rawArgs"] : "{}",
+          ...(typeof appr["reason"] === "string" ? { reason: appr["reason"] } : {}),
+          ...(rawKind === "permission" || rawKind === "question" || rawKind === "plan"
+            ? { kind: rawKind }
+            : {})
         })
       }
     } else if (type === "approval_resolved") {
@@ -443,8 +539,10 @@ function foldLogEntriesIntoTranscript(
       if (aid) approvalMap.delete(aid)
     } else if (type === "turn_complete" || type === "turn_aborted") {
       latestStatus = "idle"
+      settleStreamingTurns()
     } else if (type === "turn_error") {
       latestStatus = "error"
+      settleStreamingTurns()
       const errMsg = typeof entry["error"] === "string" ? entry["error"] : "Turn failed"
       items.push({
         id: `err_${seq || Date.now()}`,
@@ -516,13 +614,20 @@ async function fetchAllHostsInboxData(): Promise<{
               updatedAt: String(raw["updatedAt"] ?? ""),
               turns: typeof raw["turns"] === "number" ? raw["turns"] : 0,
               latestSeq: typeof raw["latestSeq"] === "number" ? raw["latestSeq"] : 0,
-              pendingApprovals: rawApprovals.map((a) => ({
-                approvalID: String(a["approvalID"] ?? ""),
-                sessionID: String(a["sessionID"] ?? ""),
-                toolName: String(a["toolName"] ?? "tool"),
-                summary: String(a["summary"] ?? "Permission requested"),
-                rawArgs: String(a["rawArgs"] ?? "{}")
-              }))
+              pendingApprovals: rawApprovals.map((a) => {
+                const rawKind = a["kind"]
+                return {
+                  approvalID: String(a["approvalID"] ?? ""),
+                  sessionID: String(a["sessionID"] ?? ""),
+                  toolName: String(a["toolName"] ?? "tool"),
+                  summary: String(a["summary"] ?? "Permission requested"),
+                  rawArgs: String(a["rawArgs"] ?? "{}"),
+                  ...(typeof a["reason"] === "string" ? { reason: a["reason"] } : {}),
+                  ...(rawKind === "permission" || rawKind === "question" || rawKind === "plan"
+                    ? { kind: rawKind }
+                    : {})
+                }
+              })
             })
           }
         }
@@ -555,6 +660,52 @@ async function fetchAllHostsInboxData(): Promise<{
   return { hosts, liveSessions, catalogSessions }
 }
 
+function collectLocalFallbackDiffs(
+  items: ReadonlyArray<TranscriptItemView>,
+  approvals: ReadonlyArray<LiveApprovalView>
+): ReadonlyArray<MobileFileDiff> {
+  const byFile = new Map<string, MobileFileDiff>()
+  for (const item of items) {
+    if (item.kind === "tool" && item.fileDiff) {
+      byFile.set(item.fileDiff.file, item.fileDiff)
+    }
+  }
+  for (const appr of approvals) {
+    const preview = previewApprovalFileDiff(appr.toolName, appr.rawArgs, appr.kind)
+    if (preview) {
+      byFile.set(preview.file, preview)
+    }
+  }
+  return [...byFile.values()]
+}
+
+function parseDiffsArray(raw: unknown): ReadonlyArray<MobileFileDiff> {
+  if (!Array.isArray(raw)) return []
+  const out: Array<MobileFileDiff> = []
+  for (const item of raw) {
+    if (typeof item !== "object" || item === null) continue
+    const rec = item as Record<string, unknown>
+    if (
+      typeof rec["file"] === "string" &&
+      typeof rec["before"] === "string" &&
+      typeof rec["after"] === "string" &&
+      typeof rec["additions"] === "number" &&
+      typeof rec["deletions"] === "number"
+    ) {
+      const st = rec["status"]
+      out.push({
+        file: rec["file"],
+        before: rec["before"],
+        after: rec["after"],
+        additions: rec["additions"],
+        deletions: rec["deletions"],
+        status: st === "added" || st === "deleted" ? st : "modified"
+      })
+    }
+  }
+  return out
+}
+
 async function openLiveSessionView(
   hostId: string,
   sessionId: string,
@@ -568,10 +719,12 @@ async function openLiveSessionView(
   readonly lastSeq: number
   readonly items: ReadonlyArray<TranscriptItemView>
   readonly approvals: ReadonlyArray<LiveApprovalView>
+  readonly diffs: ReadonlyArray<MobileFileDiff>
+  readonly diffBranch?: string | undefined
   readonly streamId: string
 }> {
   const hostName = hosts.find((h) => h.hostId === hostId)?.displayName ?? "Computer"
-  const [metaRes, logRes] = await withHostSwitchDeadline(
+  const [metaRes, logRes, diffRes] = await withHostSwitchDeadline(
     Promise.all([
       requestHostJson<Record<string, unknown>>(
         hostId,
@@ -584,7 +737,13 @@ async function openLiveSessionView(
         "GET",
         `/api/session/${encodeURIComponent(sessionId)}/log`,
         { query: { after: "0", follow: "false" }, timeoutMs: 6_000 }
-      )
+      ),
+      requestHostJson<{ branch?: string; diffs?: unknown }>(
+        hostId,
+        "GET",
+        `/api/session/${encodeURIComponent(sessionId)}/diff`,
+        { query: { scope: "all" }, timeoutMs: 6_000 }
+      ).catch(() => ({ status: 0, data: undefined, rawBody: "" }))
     ]),
     8_000
   )
@@ -596,16 +755,31 @@ async function openLiveSessionView(
   const rawApprovals = Array.isArray(meta["pendingApprovals"])
     ? (meta["pendingApprovals"] as ReadonlyArray<Record<string, unknown>>)
     : []
-  const initialApprovals: Array<LiveApprovalView> = rawApprovals.map((a) => ({
-    approvalID: String(a["approvalID"] ?? ""),
-    sessionID: String(a["sessionID"] ?? sessionId),
-    toolName: String(a["toolName"] ?? "tool"),
-    summary: String(a["summary"] ?? "Permission requested"),
-    rawArgs: String(a["rawArgs"] ?? "{}")
-  }))
+  const initialApprovals: Array<LiveApprovalView> = rawApprovals.map((a) => {
+    const rawKind = a["kind"]
+    return {
+      approvalID: String(a["approvalID"] ?? ""),
+      sessionID: String(a["sessionID"] ?? sessionId),
+      toolName: String(a["toolName"] ?? "tool"),
+      summary: String(a["summary"] ?? "Permission requested"),
+      rawArgs: String(a["rawArgs"] ?? "{}"),
+      ...(typeof a["reason"] === "string" ? { reason: a["reason"] } : {}),
+      ...(rawKind === "permission" || rawKind === "question" || rawKind === "plan"
+        ? { kind: rawKind }
+        : {})
+    }
+  })
 
   const entries = parseSseEntriesFromBody(logRes.rawBody)
   const folded = foldLogEntriesIntoTranscript([], initialApprovals, 0, entries)
+  const fallbackDiffs = collectLocalFallbackDiffs(folded.items, folded.approvals)
+  const remoteDiffs =
+    diffRes.status === 200 ? parseDiffsArray(diffRes.data?.diffs) : []
+  const diffs = remoteDiffs.length > 0 ? remoteDiffs : fallbackDiffs
+  const diffBranch =
+    diffRes.status === 200 && typeof diffRes.data?.branch === "string"
+      ? diffRes.data.branch
+      : undefined
 
   const streamId = mintClientSortableId("sse")
   await invokeMobileBridgeRpc("transport.openSse", {
@@ -624,6 +798,8 @@ async function openLiveSessionView(
     lastSeq: folded.lastSeq,
     items: folded.items,
     approvals: folded.approvals,
+    diffs,
+    diffBranch,
     streamId
   }
 }
@@ -894,6 +1070,8 @@ const OpenLiveSessionCommand = Command.make(
             lastSeq: loaded.lastSeq,
             items: [...loaded.items],
             approvals: [...loaded.approvals],
+            diffs: [...loaded.diffs],
+            diffBranch: loaded.diffBranch,
             streamId: loaded.streamId
           }),
         onFailure: (err) =>
@@ -940,6 +1118,8 @@ const CreateLiveSessionCommand = Command.make(
             lastSeq: loaded.lastSeq,
             items: [...loaded.items],
             approvals: [...loaded.approvals],
+            diffs: [...loaded.diffs],
+            diffBranch: loaded.diffBranch,
             streamId: loaded.streamId
           }),
         onFailure: (err) =>
@@ -1077,6 +1257,8 @@ const ContinueCatalogCommand = Command.make(
             lastSeq: loaded.lastSeq,
             items: [...loaded.items],
             approvals: [...loaded.approvals],
+            diffs: [...loaded.diffs],
+            diffBranch: loaded.diffBranch,
             streamId: loaded.streamId
           }),
         onFailure: (err) =>
@@ -1151,6 +1333,8 @@ const SubmitComposerCommand = Command.make(
           lastSeq: loaded.lastSeq,
           items: [...loaded.items],
           approvals: [...loaded.approvals],
+          diffs: [...loaded.diffs],
+          diffBranch: loaded.diffBranch,
           streamId: loaded.streamId
         })
       }
@@ -1190,6 +1374,8 @@ const SubmitComposerCommand = Command.make(
           lastSeq: loaded.lastSeq,
           items: [...loaded.items],
           approvals: [...loaded.approvals],
+          diffs: [...loaded.diffs],
+          diffBranch: loaded.diffBranch,
           streamId: loaded.streamId
         })
       }
@@ -1225,6 +1411,54 @@ const AbortTurnCommand = Command.make(
     )
 )
 
+const FetchSessionDiffsCommand = Command.make(
+  "psionic-mobile/FetchSessionDiffs",
+  {
+    args: {
+      hostId: Schema.String,
+      sessionId: Schema.String,
+      scope: MobileDiffScopeSchema,
+      fallbackDiffs: Schema.Array(Schema.Unknown)
+    },
+    mode: "switch"
+  },
+  ({ hostId, sessionId, scope, fallbackDiffs }) =>
+    Effect.tryPromise(async () => {
+      const res = await requestHostJson<{ branch?: string; diffs?: unknown }>(
+        hostId,
+        "GET",
+        `/api/session/${encodeURIComponent(sessionId)}/diff`,
+        {
+          query: { scope },
+          timeoutMs: 6_000
+        }
+      )
+      if (res.status === 200) {
+        const parsed = parseDiffsArray(res.data?.diffs)
+        return {
+          sessionId,
+          branch: typeof res.data?.branch === "string" ? res.data.branch : undefined,
+          diffs: parsed.length > 0 || scope === "uncommitted" ? [...parsed] : [...fallbackDiffs]
+        }
+      }
+      return {
+        sessionId,
+        branch: undefined,
+        diffs: scope === "uncommitted" ? [] : [...fallbackDiffs]
+      }
+    }).pipe(
+      Effect.match({
+        onSuccess: (r) => MobileMsg.SessionDiffsLoaded(r),
+        onFailure: () =>
+          MobileMsg.SessionDiffsLoaded({
+            sessionId,
+            branch: undefined,
+            diffs: scope === "uncommitted" ? [] : [...fallbackDiffs]
+          })
+      })
+    )
+)
+
 const SettleApprovalCommand = Command.make(
   "psionic-mobile/SettleApproval",
   {
@@ -1232,18 +1466,56 @@ const SettleApprovalCommand = Command.make(
       hostId: Schema.String,
       sessionId: Schema.String,
       approvalId: Schema.String,
-      decision: Schema.Literals(["allow", "deny"])
+      decision: ApprovalDecisionChoiceSchema,
+      cardKind: ApprovalCardKindSchema,
+      approval: Schema.optional(Schema.Unknown),
+      questionSelections: Schema.Record(Schema.String, Schema.Array(Schema.String))
     },
     mode: "switch"
   },
-  ({ hostId, sessionId, approvalId, decision }) =>
+  ({ hostId, sessionId, approvalId, decision, cardKind, approval, questionSelections }) =>
     Effect.tryPromise(async () => {
+      const body: Record<string, unknown> = {
+        decision,
+        source: "psionic-mobile"
+      }
+
+      if (cardKind === "question" && decision === "allow" && approval !== undefined) {
+        const apprView = approval as LiveApprovalView
+        const questions = parseQuestionApprovalSpec(apprView)
+        const answers = buildQuestionAnswersPayload(
+          approvalId,
+          questions,
+          questionSelections,
+          (qIdx) => {
+            if (typeof document === "undefined") return ""
+            const inputEl = document.getElementById(
+              `pm-question-other-${approvalId}-${qIdx}`
+            ) as HTMLInputElement | null
+            return inputEl?.value ?? ""
+          }
+        )
+        body["answers"] = answers
+      } else if (cardKind === "plan" && typeof document !== "undefined") {
+        const fbEl = document.getElementById(`pm-plan-feedback-${approvalId}`) as
+          | HTMLInputElement
+          | HTMLTextAreaElement
+          | null
+        const feedback = fbEl?.value.trim() ?? ""
+        if (feedback.length > 0) {
+          body["feedback"] = feedback
+        }
+        if (fbEl) {
+          fbEl.value = ""
+        }
+      }
+
       const res = await requestHostJson(
         hostId,
         "POST",
         `/api/session/${encodeURIComponent(sessionId)}/approval/${encodeURIComponent(approvalId)}`,
         {
-          body: { decision, source: "psionic-mobile" },
+          body,
           timeoutMs: 6_000
         }
       )
@@ -1306,8 +1578,20 @@ const bridgeRuntimeStream = (focusedStreamId: string | undefined): Stream.Stream
             outboxQueue.setHidden(document.visibilityState === "hidden")
           }
         }
+        const onDocClick = (ev: Event): void => {
+          copyCodeBlockFromClickTargetSync(ev.target)
+        }
+        const onResize = (): void => {
+          if (typeof window !== "undefined" && typeof window.innerWidth === "number") {
+            Queue.offerUnsafe(queue, MobileMsg.ViewportResized({ width: window.innerWidth }))
+          }
+        }
         if (typeof document !== "undefined") {
           document.addEventListener("visibilitychange", onVis)
+          document.addEventListener("click", onDocClick)
+        }
+        if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+          window.addEventListener("resize", onResize)
         }
 
         return () => {
@@ -1317,6 +1601,10 @@ const bridgeRuntimeStream = (focusedStreamId: string | undefined): Stream.Stream
           batcher.dispose()
           if (typeof document !== "undefined") {
             document.removeEventListener("visibilitychange", onVis)
+            document.removeEventListener("click", onDocClick)
+          }
+          if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+            window.removeEventListener("resize", onResize)
           }
         }
       }),
@@ -1370,7 +1658,21 @@ export const PsionicMobileApp = Html.component({
       transcriptItems: [],
       activeApprovals: [],
       followingTail: true,
-      outboxTick: 0
+      outboxTick: 0,
+      viewportWidth:
+        typeof window !== "undefined" &&
+        typeof window.innerWidth === "number" &&
+        window.innerWidth > 0
+          ? window.innerWidth
+          : 390,
+      diffDrawerOpen: false,
+      diffDrawerLoading: false,
+      diffScope: "all",
+      diffFocusFile: undefined,
+      diffBranch: undefined,
+      sessionDiffs: [],
+      questionSelections: {},
+      settlingApprovalId: undefined
     }).run(BootMobileCommand.make())
   },
   subscriptions: ({ model }) => [
@@ -1616,7 +1918,19 @@ export const PsionicMobileApp = Html.component({
     },
     LiveSessionLoaded: (
       $,
-      { hostId, sessionId, title, hostName, status, lastSeq, items, approvals, streamId }
+      {
+        hostId,
+        sessionId,
+        title,
+        hostName,
+        status,
+        lastSeq,
+        items,
+        approvals,
+        diffs,
+        diffBranch,
+        streamId
+      }
     ) =>
       $.set({
         ...$.model,
@@ -1635,6 +1949,14 @@ export const PsionicMobileApp = Html.component({
         activeStreamId: streamId,
         transcriptItems: items,
         activeApprovals: approvals,
+        diffDrawerOpen: false,
+        diffDrawerLoading: false,
+        diffScope: "all",
+        diffFocusFile: undefined,
+        diffBranch,
+        sessionDiffs: diffs,
+        questionSelections: {},
+        settlingApprovalId: undefined,
         followingTail: true,
         errorNotice: undefined
       }).run(ScrollThreadBottomCommand.make()),
@@ -1670,6 +1992,13 @@ export const PsionicMobileApp = Html.component({
         activeStreamId: undefined,
         transcriptItems: items,
         activeApprovals: [],
+        diffDrawerOpen: false,
+        diffDrawerLoading: false,
+        diffFocusFile: undefined,
+        diffBranch: undefined,
+        sessionDiffs: [],
+        questionSelections: {},
+        settlingApprovalId: undefined,
         followingTail: true,
         errorNotice: undefined
       }).run(ScrollThreadBottomCommand.make()),
@@ -1718,23 +2047,151 @@ export const PsionicMobileApp = Html.component({
         })
       )
     },
-    SettleApprovalRequested: ($, { hostId, sessionId, approvalId, decision }) =>
-      $.set($.model).run(
+    SettleApprovalRequested: ($, { hostId, sessionId, approvalId, decision, cardKind }) => {
+      const targetApproval = ($.model.activeApprovals as ReadonlyArray<LiveApprovalView>).find(
+        (a) => a.approvalID === approvalId
+      )
+      const resolvedKind: ApprovalCardKind =
+        cardKind ?? (targetApproval ? resolveApprovalCardKind(targetApproval) : "permission")
+      return $.set({
+        ...$.model,
+        settlingApprovalId: approvalId,
+        errorNotice: undefined
+      }).run(
         SettleApprovalCommand.make({
           hostId,
           sessionId,
           approvalId,
-          decision
+          decision,
+          cardKind: resolvedKind,
+          approval: targetApproval,
+          questionSelections: $.model.questionSelections
         })
-      ),
-    ApprovalSettled: ($, { approvalId, alreadyHandled }) =>
+      )
+    },
+    ApprovalSettled: ($, { approvalId, alreadyHandled }) => {
+      const remainingApprovals = (
+        $.model.activeApprovals as ReadonlyArray<LiveApprovalView>
+      ).filter((a) => a.approvalID !== approvalId)
+      const nextSelections: Record<string, ReadonlyArray<string>> = {}
+      for (const [k, v] of Object.entries($.model.questionSelections)) {
+        if (!k.startsWith(`${approvalId}:`)) {
+          nextSelections[k] = v
+        }
+      }
+      return $.set({
+        ...$.model,
+        settlingApprovalId:
+          $.model.settlingApprovalId === approvalId ? undefined : $.model.settlingApprovalId,
+        activeApprovals: remainingApprovals,
+        activeStatus:
+          remainingApprovals.length === 0 && $.model.activeStatus === "waiting_approval"
+            ? "running"
+            : $.model.activeStatus,
+        questionSelections: nextSelections,
+        statusNotice: alreadyHandled ? "Handled elsewhere" : undefined,
+        errorNotice: undefined
+      })
+    },
+    ToggleQuestionOption: ($, { approvalId, questionIndex, optionValue, multiSelect }) => {
+      const key = `${approvalId}:${questionIndex}`
+      const current = $.model.questionSelections[key] ?? []
+      const updated = toggleQuestionSelection(current, optionValue, multiSelect)
+      return $.set({
+        ...$.model,
+        questionSelections: {
+          ...$.model.questionSelections,
+          [key]: [...updated]
+        }
+      })
+    },
+    SelectQuestionOther: ($, { approvalId, questionIndex, multiSelect }) => {
+      const key = `${approvalId}:${questionIndex}`
+      const current = $.model.questionSelections[key] ?? []
+      if (current.includes(OTHER_OPTION_SENTINEL)) {
+        return $.set($.model)
+      }
+      const updated = multiSelect ? [...current, OTHER_OPTION_SENTINEL] : [OTHER_OPTION_SENTINEL]
+      return $.set({
+        ...$.model,
+        questionSelections: {
+          ...$.model.questionSelections,
+          [key]: updated
+        }
+      })
+    },
+    OpenDiffDrawerRequested: ($, { focusFile, scope }) => {
+      const nextScope: MobileDiffScope = scope ?? $.model.diffScope
+      const fallback = collectLocalFallbackDiffs(
+        $.model.transcriptItems as ReadonlyArray<TranscriptItemView>,
+        $.model.activeApprovals as ReadonlyArray<LiveApprovalView>
+      )
+      const seededDiffs =
+        $.model.sessionDiffs.length > 0 ? $.model.sessionDiffs : [...fallback]
+      const nextState = $.set({
+        ...$.model,
+        diffDrawerOpen: true,
+        diffDrawerLoading: Boolean($.model.activeHostId && $.model.activeSessionId),
+        diffScope: nextScope,
+        diffFocusFile: focusFile,
+        sessionDiffs: seededDiffs
+      })
+      if ($.model.activeHostId && $.model.activeSessionId) {
+        return nextState.run(
+          FetchSessionDiffsCommand.make({
+            hostId: $.model.activeHostId,
+            sessionId: $.model.activeSessionId,
+            scope: nextScope,
+            fallbackDiffs: [...fallback]
+          })
+        )
+      }
+      return nextState
+    },
+    CloseDiffDrawerRequested: ($) =>
       $.set({
         ...$.model,
-        activeApprovals: ($.model.activeApprovals as ReadonlyArray<LiveApprovalView>).filter(
-          (a) => a.approvalID !== approvalId
-        ),
-        statusNotice: alreadyHandled ? "Handled elsewhere" : undefined
+        diffDrawerOpen: false,
+        diffFocusFile: undefined
       }),
+    SelectDiffScopeRequested: ($, { scope }) => {
+      const fallback = collectLocalFallbackDiffs(
+        $.model.transcriptItems as ReadonlyArray<TranscriptItemView>,
+        $.model.activeApprovals as ReadonlyArray<LiveApprovalView>
+      )
+      const nextState = $.set({
+        ...$.model,
+        diffScope: scope,
+        diffDrawerLoading: Boolean($.model.activeHostId && $.model.activeSessionId)
+      })
+      if ($.model.activeHostId && $.model.activeSessionId) {
+        return nextState.run(
+          FetchSessionDiffsCommand.make({
+            hostId: $.model.activeHostId,
+            sessionId: $.model.activeSessionId,
+            scope,
+            fallbackDiffs: [...fallback]
+          })
+        )
+      }
+      return nextState
+    },
+    SessionDiffsLoaded: ($, { sessionId, branch, diffs }) => {
+      if ($.model.activeSessionId !== sessionId) return $.set($.model)
+      return $.set({
+        ...$.model,
+        diffDrawerLoading: false,
+        diffBranch: branch ?? $.model.diffBranch,
+        sessionDiffs: diffs
+      })
+    },
+    ViewportResized: ($, { width }) => {
+      if (width <= 0 || width === $.model.viewportWidth) return $.set($.model)
+      return $.set({
+        ...$.model,
+        viewportWidth: width
+      })
+    },
     SseBatchArrived: ($, { frames }) => {
       const typedFrames = frames as ReadonlyArray<MobileSseFrameEvent>
       const parsedEntries: Array<Record<string, unknown>> = []
@@ -1756,12 +2213,20 @@ export const PsionicMobileApp = Html.component({
         $.model.activeLastSeq,
         parsedEntries
       )
+      const mergedDiffMap = new Map<string, MobileFileDiff>()
+      for (const existing of $.model.sessionDiffs as ReadonlyArray<MobileFileDiff>) {
+        mergedDiffMap.set(existing.file, existing)
+      }
+      for (const local of collectLocalFallbackDiffs(folded.items, folded.approvals)) {
+        mergedDiffMap.set(local.file, local)
+      }
       const nextState = $.set({
         ...$.model,
         activeLastSeq: folded.lastSeq,
         activeStatus: folded.latestStatus ?? $.model.activeStatus,
         transcriptItems: [...folded.items],
         activeApprovals: [...folded.approvals],
+        sessionDiffs: [...mergedDiffMap.values()],
         outboxTick: $.model.outboxTick + 1
       })
       return scrollTracker.isFollowingTail ? nextState.run(ScrollThreadBottomCommand.make()) : nextState
@@ -1798,6 +2263,7 @@ export const PsionicMobileApp = Html.component({
         pairingBusy: false,
         sendingPrompt: false,
         continuingCatalog: false,
+        settlingApprovalId: undefined,
         errorNotice: message
       })
   },
@@ -1971,6 +2437,403 @@ export const PsionicMobileApp = Html.component({
             : null
         )
 
+    const sessionDiffs = model.sessionDiffs as ReadonlyArray<MobileFileDiff>
+    const localDiffs = collectLocalFallbackDiffs(transcriptItems, activeApprovals)
+    const effectiveDiffs = sessionDiffs.length > 0 ? sessionDiffs : localDiffs
+    const totalDiffAdds = effectiveDiffs.reduce((sum, d) => sum + d.additions, 0)
+    const totalDiffDels = effectiveDiffs.reduce((sum, d) => sum + d.deletions, 0)
+    const diffLayout: "unified" | "split" = model.viewportWidth >= 600 ? "split" : "unified"
+
+    const orderedDrawerDiffs = model.diffFocusFile
+      ? [
+          ...effectiveDiffs.filter((d) => d.file === model.diffFocusFile),
+          ...effectiveDiffs.filter((d) => d.file !== model.diffFocusFile)
+        ]
+      : effectiveDiffs
+
+    const renderApprovalCard = (appr: LiveApprovalView, apprIdx: number) => {
+      const cardKind = resolveApprovalCardKind(appr)
+      const isPrimaryCard =
+        apprIdx === 0 && !model.diffDrawerOpen && model.activeSelectionKind !== "catalog"
+      const isSettling = model.settlingApprovalId === appr.approvalID
+      const previewDiff = previewApprovalFileDiff(appr.toolName, appr.rawArgs, cardKind)
+
+      if (cardKind === "question") {
+        const questions = parseQuestionApprovalSpec(appr)
+        return h.div
+          .key(`appr-${appr.approvalID}`)
+          .class("pm-surface-panel")
+          .attrs({
+            "data-testid": `approval-card-${appr.approvalID}`,
+            "data-approval-kind": "question"
+          })
+          .children(
+            h.div.class("pm-panel-head").children(
+              InlinePair(h, {
+                primary: questions[0]?.header ?? "Question",
+                muted: questions.length > 1 ? `${questions.length} items` : "Input needed"
+              }),
+              RingGlyph(h, {
+                state: "semantic",
+                tone: "warn",
+                size: 10,
+                decorative: true
+              })
+            ),
+            ...questions.map((q) => {
+              const selKey = `${appr.approvalID}:${q.index}`
+              const selected = model.questionSelections[selKey] ?? []
+              const otherSelected = selected.includes(OTHER_OPTION_SENTINEL)
+              return h.div
+                .key(`q-${appr.approvalID}-${q.index}`)
+                .class("pm-question-group")
+                .attrs({ "data-testid": `question-group-${appr.approvalID}-${q.index}` })
+                .children(
+                  h.p.class("pm-question-prompt").children(q.question),
+                  RowList(h, {
+                    label: q.header,
+                    dividers: true,
+                    testId: `question-options-${appr.approvalID}-${q.index}`,
+                    children: [
+                      ...q.options.map((opt, optIdx) => {
+                        const isOptSelected = selected.includes(opt.label)
+                        return Row(h, {
+                          key: `opt-${optIdx}-${opt.label}`,
+                          size: "settings",
+                          selected: isOptSelected,
+                          ring: {
+                            state: isOptSelected ? "active" : "idle",
+                            size: 10
+                          },
+                          pair: {
+                            primary: opt.label,
+                            ...(opt.description ? { muted: opt.description } : {})
+                          },
+                          onSelect: MobileMsg.ToggleQuestionOption({
+                            approvalId: appr.approvalID,
+                            questionIndex: q.index,
+                            optionValue: opt.label,
+                            multiSelect: q.multiSelect
+                          }),
+                          mainTestId: `question-opt-${appr.approvalID}-${q.index}-${optIdx}`
+                        })
+                      }),
+                      Row(h, {
+                        key: "opt-other",
+                        size: "settings",
+                        selected: otherSelected,
+                        ring: {
+                          state: otherSelected ? "active" : "idle",
+                          size: 10
+                        },
+                        pair: { primary: "Other" },
+                        onSelect: MobileMsg.ToggleQuestionOption({
+                          approvalId: appr.approvalID,
+                          questionIndex: q.index,
+                          optionValue: OTHER_OPTION_SENTINEL,
+                          multiSelect: q.multiSelect
+                        }),
+                        mainTestId: `question-opt-other-${appr.approvalID}-${q.index}`
+                      })
+                    ]
+                  }),
+                  h.input
+                    .id(`pm-question-other-${appr.approvalID}-${q.index}`)
+                    .class("pm-pair-input")
+                    .attrs({
+                      type: "text",
+                      placeholder: "Other response",
+                      "aria-label": "Other response",
+                      "data-testid": `question-other-${appr.approvalID}-${q.index}`
+                    })
+                    .on("focus", () =>
+                      MobileMsg.SelectQuestionOther({
+                        approvalId: appr.approvalID,
+                        questionIndex: q.index,
+                        multiSelect: q.multiSelect
+                      })
+                    )
+                )
+            }),
+            h.div.class("pm-actions-row").children(
+              Button(h, {
+                size: "sm",
+                variant: isPrimaryCard ? "solid" : "ghost",
+                loading: isSettling,
+                onClick:
+                  model.activeHostId && model.activeSessionId
+                    ? MobileMsg.SettleApprovalRequested({
+                        hostId: model.activeHostId,
+                        sessionId: model.activeSessionId,
+                        approvalId: appr.approvalID,
+                        decision: "allow",
+                        cardKind: "question"
+                      })
+                    : undefined,
+                attrs: { "data-testid": `question-submit-${appr.approvalID}` },
+                children: "Submit"
+              }),
+              Button(h, {
+                size: "sm",
+                variant: "ghost",
+                disabled: isSettling,
+                onClick:
+                  model.activeHostId && model.activeSessionId
+                    ? MobileMsg.SettleApprovalRequested({
+                        hostId: model.activeHostId,
+                        sessionId: model.activeSessionId,
+                        approvalId: appr.approvalID,
+                        decision: "deny",
+                        cardKind: "question"
+                      })
+                    : undefined,
+                attrs: { "data-testid": `approve-deny-${appr.approvalID}` },
+                children: "Deny"
+              })
+            )
+          )
+      }
+
+      if (cardKind === "plan") {
+        const planMarkdown = parsePlanApprovalMarkdown(appr)
+        return h.div
+          .key(`appr-${appr.approvalID}`)
+          .class("pm-surface-panel")
+          .attrs({
+            "data-testid": `approval-card-${appr.approvalID}`,
+            "data-approval-kind": "plan"
+          })
+          .children(
+            h.div.class("pm-panel-head").children(
+              InlinePair(h, {
+                primary: "Plan",
+                muted: "Review required"
+              }),
+              RingGlyph(h, {
+                state: "semantic",
+                tone: "warn",
+                size: 10,
+                decorative: true
+              })
+            ),
+            h.div
+              .class("pm-plan-preview")
+              .attrs({ "data-testid": `plan-preview-${appr.approvalID}` })
+              .children(
+                MarkdownView(h, {
+                  content: planMarkdown,
+                  className: "oa-ai-prose pm-turn-markdown",
+                  copyKey: `plan-${appr.approvalID}`,
+                  copyLabel: "Copy",
+                  copiedLabel: "Copied"
+                })
+              ),
+            h.input
+              .id(`pm-plan-feedback-${appr.approvalID}`)
+              .class("pm-pair-input")
+              .attrs({
+                type: "text",
+                placeholder: "Revision notes",
+                "aria-label": "Revision notes",
+                "data-testid": `plan-feedback-${appr.approvalID}`
+              }),
+            h.div.class("pm-actions-row").children(
+              Button(h, {
+                size: "sm",
+                variant: isPrimaryCard ? "solid" : "ghost",
+                loading: isSettling,
+                onClick:
+                  model.activeHostId && model.activeSessionId
+                    ? MobileMsg.SettleApprovalRequested({
+                        hostId: model.activeHostId,
+                        sessionId: model.activeSessionId,
+                        approvalId: appr.approvalID,
+                        decision: "allow",
+                        cardKind: "plan"
+                      })
+                    : undefined,
+                attrs: { "data-testid": `plan-approve-${appr.approvalID}` },
+                children: "Approve plan"
+              }),
+              Button(h, {
+                size: "sm",
+                variant: "ghost",
+                disabled: isSettling,
+                onClick:
+                  model.activeHostId && model.activeSessionId
+                    ? MobileMsg.SettleApprovalRequested({
+                        hostId: model.activeHostId,
+                        sessionId: model.activeSessionId,
+                        approvalId: appr.approvalID,
+                        decision: "deny",
+                        cardKind: "plan"
+                      })
+                    : undefined,
+                attrs: { "data-testid": `plan-revise-${appr.approvalID}` },
+                children: "Revise"
+              })
+            )
+          )
+      }
+
+      return h.div
+        .key(`appr-${appr.approvalID}`)
+        .class("pm-surface-panel")
+        .attrs({
+          "data-testid": `approval-card-${appr.approvalID}`,
+          "data-approval-kind": "permission"
+        })
+        .children(
+          h.div.class("pm-panel-head").children(
+            InlinePair(h, {
+              primary: appr.toolName,
+              muted: appr.summary
+            }),
+            h.div.class("pm-actions-row").children(
+              previewDiff
+                ? Button(h, {
+                    size: "2xs",
+                    variant: "ghost",
+                    className: "pm-diff-chip",
+                    onClick: MobileMsg.OpenDiffDrawerRequested({
+                      focusFile: previewDiff.file,
+                      scope: "all"
+                    }),
+                    attrs: {
+                      "aria-label": "Inspect file diff",
+                      "data-testid": `approval-diff-chip-${appr.approvalID}`
+                    },
+                    children: `+${previewDiff.additions} -${previewDiff.deletions}`
+                  })
+                : null,
+              RingGlyph(h, {
+                state: "semantic",
+                tone: "warn",
+                size: 10,
+                decorative: true
+              })
+            )
+          ),
+          CodeBlock(h, {
+            language: "json",
+            code: appr.rawArgs,
+            showCopyButton: false,
+            className: "pm-code"
+          }),
+          h.div.class("pm-actions-row").children(
+            Button(h, {
+              size: "sm",
+              variant: isPrimaryCard ? "solid" : "ghost",
+              loading: isSettling,
+              onClick:
+                model.activeHostId && model.activeSessionId
+                  ? MobileMsg.SettleApprovalRequested({
+                      hostId: model.activeHostId,
+                      sessionId: model.activeSessionId,
+                      approvalId: appr.approvalID,
+                      decision: "allow",
+                      cardKind: "permission"
+                    })
+                  : undefined,
+              attrs: { "data-testid": `approve-allow-${appr.approvalID}` },
+              children: "Allow"
+            }),
+            Button(h, {
+              size: "sm",
+              variant: "ghost",
+              disabled: isSettling,
+              onClick:
+                model.activeHostId && model.activeSessionId
+                  ? MobileMsg.SettleApprovalRequested({
+                      hostId: model.activeHostId,
+                      sessionId: model.activeSessionId,
+                      approvalId: appr.approvalID,
+                      decision: "allow-session",
+                      cardKind: "permission"
+                    })
+                  : undefined,
+              attrs: { "data-testid": `approve-allow-session-${appr.approvalID}` },
+              children: "Allow session"
+            }),
+            Button(h, {
+              size: "sm",
+              variant: "ghost",
+              disabled: isSettling,
+              onClick:
+                model.activeHostId && model.activeSessionId
+                  ? MobileMsg.SettleApprovalRequested({
+                      hostId: model.activeHostId,
+                      sessionId: model.activeSessionId,
+                      approvalId: appr.approvalID,
+                      decision: "deny",
+                      cardKind: "permission"
+                    })
+                  : undefined,
+              attrs: { "data-testid": `approve-deny-${appr.approvalID}` },
+              children: "Deny"
+            })
+          )
+        )
+    }
+
+    const renderDiffDrawer = () =>
+      Drawer(h, {
+        key: "mobile-diff-drawer",
+        open: model.diffDrawerOpen,
+        onClose: MobileMsg.CloseDiffDrawerRequested(),
+        title: "Changes",
+        swipeDirection: "down",
+        className: "pm-diff-drawer",
+        testId: "diff-drawer",
+        children: h.div.class("pm-diff-drawer-stack").children(
+          h.div.class("pm-diff-drawer-header-bar").children(
+            WordSwitcher(h, {
+              label: "Diff scope",
+              words: [
+                { value: "all", word: "All" },
+                { value: "uncommitted", word: "Uncommitted" },
+                { value: "turn", word: "Turn" }
+              ],
+              value: model.diffScope,
+              onSelect: (scope) => MobileMsg.SelectDiffScopeRequested({ scope }),
+              testId: "diff-scope-switcher"
+            }),
+            model.diffBranch
+              ? InlinePair(h, {
+                  primary: "Branch",
+                  muted: model.diffBranch
+                })
+              : null
+          ),
+          orderedDrawerDiffs.length === 0
+            ? h.div
+                .class("pm-status-line")
+                .attrs({ "data-testid": "diff-drawer-empty" })
+                .children(
+                  RingGlyph(h, {
+                    state: model.diffDrawerLoading ? "working" : "idle",
+                    size: 10,
+                    decorative: true
+                  }),
+                  h.span(model.diffDrawerLoading ? "Loading" : "No changes")
+                )
+            : h.div.class("pm-diff-drawer-list").children(
+                ...orderedDrawerDiffs.map((diff, idx) =>
+                  DiffView(h, {
+                    path: diff.file,
+                    status: diff.status,
+                    additions: diff.additions,
+                    deletions: diff.deletions,
+                    patch: engineFileDiffToUnifiedPatch(diff),
+                    layout: diffLayout,
+                    keyPrefix: `mob-diff-${idx}`,
+                    testId: `diff-view-${idx}`
+                  })
+                )
+              )
+        )
+      })
+
     const renderThread = () =>
       h.section
         .class("pm-thread-layout")
@@ -2001,30 +2864,51 @@ export const PsionicMobileApp = Html.component({
                 muted: model.activeSubtitle
               })
             ),
-            model.activeSelectionKind === "catalog"
-              ? Button(h, {
-                  size: "sm",
-                  variant: "solid",
-                  loading: model.continuingCatalog,
-                  onClick: MobileMsg.ContinueCatalogRequested({ prompt: undefined }),
-                  attrs: { "data-testid": "continue-catalog-btn" },
-                  children: "Continue here"
-                })
-              : model.activeStatus === "running"
+            h.div.class("pm-thread-bar-actions").children(
+              model.activeSelectionKind === "live" || effectiveDiffs.length > 0
                 ? Button(h, {
                     size: "sm",
                     variant: "ghost",
-                    onClick: MobileMsg.AbortTurnRequested(),
-                    attrs: { "data-testid": "stop-turn-btn" },
-                    children: "Stop"
+                    className: "pm-diff-chip",
+                    onClick: MobileMsg.OpenDiffDrawerRequested({
+                      focusFile: undefined,
+                      scope: "all"
+                    }),
+                    attrs: {
+                      "aria-label": "Inspect changes",
+                      "data-testid": "thread-diff-chip"
+                    },
+                    children:
+                      effectiveDiffs.length > 0
+                        ? `+${totalDiffAdds} -${totalDiffDels}`
+                        : "Changes"
                   })
-                : Button(h, {
+                : null,
+              model.activeSelectionKind === "catalog"
+                ? Button(h, {
                     size: "sm",
-                    variant: "ghost",
-                    onClick: MobileMsg.NewSessionRequested(),
-                    attrs: { "data-testid": "thread-new-btn" },
-                    children: "New thread"
+                    variant: model.diffDrawerOpen ? "ghost" : "solid",
+                    loading: model.continuingCatalog,
+                    onClick: MobileMsg.ContinueCatalogRequested({ prompt: undefined }),
+                    attrs: { "data-testid": "continue-catalog-btn" },
+                    children: "Continue here"
                   })
+                : model.activeStatus === "running"
+                  ? Button(h, {
+                      size: "sm",
+                      variant: "ghost",
+                      onClick: MobileMsg.AbortTurnRequested(),
+                      attrs: { "data-testid": "stop-turn-btn" },
+                      children: "Stop"
+                    })
+                  : Button(h, {
+                      size: "sm",
+                      variant: "ghost",
+                      onClick: MobileMsg.NewSessionRequested(),
+                      attrs: { "data-testid": "thread-new-btn" },
+                      children: "New thread"
+                    })
+            )
           ),
           h.div
             .id("pm-thread-scroll")
@@ -2043,64 +2927,7 @@ export const PsionicMobileApp = Html.component({
               })
             })
             .children(
-              ...activeApprovals.map((appr) =>
-                h.div
-                  .key(`appr-${appr.approvalID}`)
-                  .class("pm-surface-panel")
-                  .attrs({ "data-testid": `approval-card-${appr.approvalID}` })
-                  .children(
-                    h.div.class("pm-panel-head").children(
-                      InlinePair(h, {
-                        primary: appr.toolName,
-                        muted: appr.summary
-                      }),
-                      RingGlyph(h, {
-                        state: "semantic",
-                        tone: "warn",
-                        size: 10,
-                        decorative: true
-                      })
-                    ),
-                    CodeBlock(h, {
-                      language: "json",
-                      code: appr.rawArgs,
-                      showCopyButton: false,
-                      className: "pm-code"
-                    }),
-                    h.div.class("pm-actions-row").children(
-                      Button(h, {
-                        size: "sm",
-                        variant: "solid",
-                        onClick:
-                          model.activeHostId && model.activeSessionId
-                            ? MobileMsg.SettleApprovalRequested({
-                                hostId: model.activeHostId,
-                                sessionId: model.activeSessionId,
-                                approvalId: appr.approvalID,
-                                decision: "allow"
-                              })
-                            : undefined,
-                        attrs: { "data-testid": `approve-allow-${appr.approvalID}` },
-                        children: "Allow"
-                      }),
-                      Button(h, {
-                        size: "sm",
-                        variant: "ghost",
-                        onClick:
-                          model.activeHostId && model.activeSessionId
-                            ? MobileMsg.SettleApprovalRequested({
-                                hostId: model.activeHostId,
-                                sessionId: model.activeSessionId,
-                                approvalId: appr.approvalID,
-                                decision: "deny"
-                              })
-                            : undefined,
-                        attrs: { "data-testid": `approve-deny-${appr.approvalID}` },
-                        children: "Deny"
-                      })
-                    )
-                  )
-              ),
+              ...activeApprovals.map((appr, apprIdx) => renderApprovalCard(appr, apprIdx)),
               ...transcriptItems.map((item) => {
                 if (item.kind === "user") {
                   return h.div
@@ -2119,16 +2946,34 @@ export const PsionicMobileApp = Html.component({
                     .attrs({ "data-testid": "turn-tool" })
                     .children(
                       h.div.class("pm-tool-head").children(
-                        RingGlyph(h, {
-                          state: item.toolStatus === "running" ? "working" : "semantic",
-                          tone: item.toolStatus === "error" ? "alert" : "ok",
-                          size: 10,
-                          decorative: true
-                        }),
-                        InlinePair(h, {
-                          primary: item.toolName ?? "Tool",
-                          muted: item.text
-                        })
+                        h.div.class("pm-tool-head-main").children(
+                          RingGlyph(h, {
+                            state: item.toolStatus === "running" ? "working" : "semantic",
+                            tone: item.toolStatus === "error" ? "alert" : "ok",
+                            size: 10,
+                            decorative: true
+                          }),
+                          InlinePair(h, {
+                            primary: item.toolName ?? "Tool",
+                            muted: item.text
+                          })
+                        ),
+                        item.fileDiff
+                          ? Button(h, {
+                              size: "2xs",
+                              variant: "ghost",
+                              className: "pm-diff-chip",
+                              onClick: MobileMsg.OpenDiffDrawerRequested({
+                                focusFile: item.fileDiff.file,
+                                scope: "all"
+                              }),
+                              attrs: {
+                                "aria-label": "Inspect file diff",
+                                "data-testid": `tool-diff-chip-${item.id}`
+                              },
+                              children: `+${item.fileDiff.additions} -${item.fileDiff.deletions}`
+                            })
+                          : null
                       ),
                       item.toolOutput
                         ? CodeBlock(h, {
@@ -2150,7 +2995,16 @@ export const PsionicMobileApp = Html.component({
                   .key(item.id)
                   .class("pm-turn-assistant")
                   .attrs({ "data-testid": "turn-assistant" })
-                  .children(item.text)
+                  .children(
+                    MarkdownView(h, {
+                      content: mendStreamingMarkdown(item.text, item.streaming === true),
+                      className: "oa-ai-prose pm-turn-markdown",
+                      streaming: item.streaming === true,
+                      copyKey: item.id,
+                      copyLabel: "Copy",
+                      copiedLabel: "Copied"
+                    })
+                  )
               }),
               ...queuedOutboxItems.map((q) =>
                 h.div
@@ -2204,7 +3058,9 @@ export const PsionicMobileApp = Html.component({
               Button(h, {
                 size: "sm",
                 variant:
-                  activeApprovals.length > 0 || model.activeSelectionKind === "catalog"
+                  activeApprovals.length > 0 ||
+                  model.activeSelectionKind === "catalog" ||
+                  model.diffDrawerOpen
                     ? "ghost"
                     : "solid",
                 loading: model.sendingPrompt,
@@ -2570,56 +3426,62 @@ export const PsionicMobileApp = Html.component({
         )
     }
 
-    return h.main
-      .class("pm-shell")
-      .attrs({ "data-testid": "psionic-mobile-root" })
-      .children(
-        h.div.class("pm-top-chrome").children(
-          h.header.class("pm-header").children(
-            h.div
-              .class("pm-brand")
-              .children(
-                RingGlyph(h, { state: "mark", size: 14, testId: "brand-mark" }),
-                h.h1.class("pm-title").children("Psionic Code")
+    return DrawerProvider(h, {
+      key: "mobile-drawer-provider",
+      props: {},
+      view: () =>
+        h.main
+          .class("pm-shell")
+          .attrs({ "data-testid": "psionic-mobile-root" })
+          .children(
+            h.div.class("pm-top-chrome").children(
+              h.header.class("pm-header").children(
+                h.div
+                  .class("pm-brand")
+                  .children(
+                    RingGlyph(h, { state: "mark", size: 14, testId: "brand-mark" }),
+                    h.h1.class("pm-title").children("Psionic Code")
+                  ),
+                RingGlyph(h, {
+                  state: headerWorking ? "working" : anyHostConnected ? "semantic" : "idle",
+                  tone: anyHostConnected ? "ok" : undefined,
+                  size: 10,
+                  label: headerWorking ? "Working" : anyHostConnected ? "Connected" : "Idle",
+                  testId: "status-ring"
+                })
               ),
-            RingGlyph(h, {
-              state: headerWorking ? "working" : anyHostConnected ? "semantic" : "idle",
-              tone: anyHostConnected ? "ok" : undefined,
-              size: 10,
-              label: headerWorking ? "Working" : anyHostConnected ? "Connected" : "Idle",
-              testId: "status-ring"
-            })
-          ),
-          h.div.class("pm-nav-row").children(
-            WordSwitcher(h, {
-              label: "Surface",
-              words: [
-                { value: "inbox", word: "Inbox" },
-                { value: "thread", word: "Thread" },
-                { value: "hosts", word: "Hosts" }
-              ],
-              value: model.activeTab,
-              onSelect: (tab) => MobileMsg.SelectTab({ tab }),
-              testId: "mobile-nav"
-            })
-          ),
-          model.errorNotice
-            ? h.div
-                .class("pm-status-line pm-status-alert")
-                .attrs({ "data-testid": "error-banner" })
-                .children(model.errorNotice)
-            : model.statusNotice
-              ? h.div
-                  .class("pm-status-line")
-                  .attrs({ "data-testid": "status-banner" })
-                  .children(model.statusNotice)
-              : null
-        ),
-        model.activeTab === "inbox"
-          ? renderInbox()
-          : model.activeTab === "thread"
-            ? renderThread()
-            : renderHosts()
-      )
+              h.div.class("pm-nav-row").children(
+                WordSwitcher(h, {
+                  label: "Surface",
+                  words: [
+                    { value: "inbox", word: "Inbox" },
+                    { value: "thread", word: "Thread" },
+                    { value: "hosts", word: "Hosts" }
+                  ],
+                  value: model.activeTab,
+                  onSelect: (tab) => MobileMsg.SelectTab({ tab }),
+                  testId: "mobile-nav"
+                })
+              ),
+              model.errorNotice
+                ? h.div
+                    .class("pm-status-line pm-status-alert")
+                    .attrs({ "data-testid": "error-banner" })
+                    .children(model.errorNotice)
+                : model.statusNotice
+                  ? h.div
+                      .class("pm-status-line")
+                      .attrs({ "data-testid": "status-banner" })
+                      .children(model.statusNotice)
+                  : null
+            ),
+            model.activeTab === "inbox"
+              ? renderInbox()
+              : model.activeTab === "thread"
+                ? renderThread()
+                : renderHosts(),
+            renderDiffDrawer()
+          )
+    })
   }
 })
