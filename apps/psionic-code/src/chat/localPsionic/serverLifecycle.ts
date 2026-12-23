@@ -8,7 +8,20 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { promisify } from "node:util"
-import type { GracefulStopSidecarResult } from "@openagentsinc/agent/sidecars/HttpSidecarSupervisor.ts"
+import {
+  forgetManagedPsionicChild,
+  isLocalPsionicSidecarPinned,
+  listActiveLocalPsionicPids,
+  pinLocalPsionicSidecar,
+  registerManagedPsionicChild,
+  stopLocalPsionicServerOnPort,
+  stopManagedPsionicServers,
+  terminateManagedPsionicChildAttempt,
+  unloadIdleUnpinnedLocalPsionicSidecars,
+  unpinLocalPsionicSidecar,
+  type UnloadIdleLocalSidecarsOptions,
+  type UnloadIdleLocalSidecarsResult
+} from "../../runtime/localPsionicProcessControl.ts"
 import {
   PSIONIC_CUDA_KERNEL_ASSETS,
   ensurePsionicCudaKernel,
@@ -42,12 +55,22 @@ import {
   probeListeningProcessExecutable,
   stopExistingPsionicOnPort,
   type ListeningProcessInfo,
-  type LocalPsionicProcessProbeDeps,
-  type StopExistingPsionicOnPortOptions
+  type LocalPsionicProcessProbeDeps
 } from "./processHygieneAndStop.ts"
 
 const execFileAsync = promisify(execFile)
-const managedChildren = new Map<string, ChildProcess>()
+
+export {
+  isLocalPsionicSidecarPinned,
+  listActiveLocalPsionicPids,
+  pinLocalPsionicSidecar,
+  stopLocalPsionicServerOnPort,
+  stopManagedPsionicServers,
+  unloadIdleUnpinnedLocalPsionicSidecars,
+  unpinLocalPsionicSidecar,
+  type UnloadIdleLocalSidecarsOptions,
+  type UnloadIdleLocalSidecarsResult
+}
 
 function normalizeOptionalPath(value: string | undefined): string | undefined {
   if (!value || value.trim().length === 0) return undefined
@@ -648,16 +671,14 @@ export async function ensureLocalPsionicServer(
     } finally {
       fs.closeSync(logFd)
     }
-    managedChildren.set(spec.id, child)
-    if (child.pid !== undefined) {
-      try {
-        fs.writeFileSync(path.join(pidDir, `port-${spec.port}.pid`), `${child.pid}\n`, {
-          mode: 0o600
-        })
-      } catch {
-        // non-fatal
-      }
-    }
+    const childIdentity = registerManagedPsionicChild({
+      modelId: spec.id,
+      child,
+      pidDir,
+      homeDir,
+      port: spec.port,
+      binaryPath: spec.binaryPath
+    })
 
     let exitedEarly = false
     const spawnStartedAt = Date.now()
@@ -665,13 +686,13 @@ export async function ensureLocalPsionicServer(
     const gpuAccelLabel = process.platform === "darwin" ? "Metal" : "GPU"
     while (Date.now() < deadline) {
       if (spawnError) {
-        managedChildren.delete(spec.id)
+        forgetManagedPsionicChild(spec.id)
         throw new Error(
           `Failed to launch ${displayLabel} (${spec.binaryPath}): ${spawnError.message}`
         )
       }
       if (child.exitCode !== null) {
-        managedChildren.delete(spec.id)
+        forgetManagedPsionicChild(spec.id)
         const rawLog = readFullLog()
         if (
           gpuMemRetries < maxGpuMemRetries &&
@@ -727,52 +748,9 @@ export async function ensureLocalPsionicServer(
       continue
     }
 
-    child.kill("SIGTERM")
-    managedChildren.delete(spec.id)
+    terminateManagedPsionicChildAttempt(spec.id, child, childIdentity)
     throw new Error(`Timed out waiting for ${displayLabel} on 127.0.0.1:${spec.port}`)
   }
 
   throw new Error(`Failed to start ${displayLabel} on 127.0.0.1:${spec.port}`)
-}
-
-export async function stopLocalPsionicServerOnPort(
-  port: number,
-  homeDir: string = os.homedir(),
-  fetchImpl: typeof fetch = fetch,
-  options: StopExistingPsionicOnPortOptions = {}
-): Promise<GracefulStopSidecarResult> {
-  const managedPids: Array<number> = []
-  for (const [key, child] of managedChildren.entries()) {
-    if (
-      (port === 8093 && key === "local/pq4a") ||
-      (port === 8095 && key === "local/mistral-5-nano") ||
-      (port === 8096 && key === "local/muse-glimmer-1.5")
-    ) {
-      if (child.exitCode === null && child.pid !== undefined) {
-        managedPids.push(child.pid)
-      }
-      managedChildren.delete(key)
-    }
-  }
-  const extraPids = [...(options.extraPids ?? []), ...managedPids]
-  const res = await stopExistingPsionicOnPort(port, homeDir, fetchImpl, {
-    ...options,
-    ...(extraPids.length > 0 ? { extraPids } : {})
-  })
-  const pidFile = path.join(homeDir, ".openagents", "psionic-code", "pids", `port-${port}.pid`)
-  try {
-    fs.unlinkSync(pidFile)
-  } catch {
-    // ignore missing pid file
-  }
-  return res
-}
-
-export function stopManagedPsionicServers(): void {
-  for (const child of managedChildren.values()) {
-    if (child.exitCode === null) {
-      child.kill("SIGTERM")
-    }
-  }
-  managedChildren.clear()
 }

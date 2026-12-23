@@ -21,10 +21,44 @@ import {
 } from "@openagentsinc/effect-acp"
 import { makeAcpStdioTransport } from "@openagentsinc/effect-acp/transports"
 import { computeAcpLaunchFingerprint } from "@openagentsinc/shared/antigravity-acp-helpers.ts"
+import {
+  registerWarmPoolEvictionTarget,
+  shouldRetainIdleWarmWorkers
+} from "../runtime/hostMemoryGuard.ts"
 
 export const DEFAULT_ACP_POOL_IDLE_TTL_MS = 5 * 60 * 1000
 export const DEFAULT_ACP_CONTROL_TIMEOUT_MS = 15_000
 export const DEFAULT_ACP_SLOT_COOLDOWN_MS = 15 * 60 * 1000
+
+const activeAcpWarmPools = new Set<WeakRef<AcpWarmProcessPool>>()
+let globalRetainIdleWorkersPolicy: (() => boolean) | undefined
+
+export function setGlobalAcpRetainIdleWorkersPolicy(
+  policy: (() => boolean) | undefined
+): void {
+  globalRetainIdleWorkersPolicy = policy
+}
+
+export function listRegisteredAcpWarmPools(): ReadonlyArray<AcpWarmProcessPool> {
+  const out: Array<AcpWarmProcessPool> = []
+  for (const ref of activeAcpWarmPools) {
+    const pool = ref.deref()
+    if (!pool) {
+      activeAcpWarmPools.delete(ref)
+      continue
+    }
+    out.push(pool)
+  }
+  return out
+}
+
+export function evictAllIdleAcpWarmPoolsEffect(): Effect.Effect<number> {
+  const pools = listRegisteredAcpWarmPools()
+  if (pools.length === 0) return Effect.succeed(0)
+  return Effect.forEach(pools, (pool) => pool.evictIdle(), {
+    concurrency: "unbounded"
+  }).pipe(Effect.map((counts) => counts.reduce((acc, n) => acc + n, 0)))
+}
 
 export interface AcpExecutableIdentity {
   readonly path: string
@@ -280,17 +314,38 @@ export class AcpWarmProcessPool {
   private readonly idleTtlMs: number
   private readonly maxEntries: number
   private readonly nowMs: () => number
+  private readonly shouldRetainIdleWorkers: (() => boolean) | undefined
+  private readonly selfRef: WeakRef<AcpWarmProcessPool>
+  private readonly unregisterMemoryGuard: () => void
 
   constructor(
     options: {
       readonly idleTtlMs?: number | undefined
       readonly maxEntries?: number | undefined
       readonly nowMs?: (() => number) | undefined
+      readonly shouldRetainIdleWorkers?: (() => boolean) | undefined
     } = {}
   ) {
     this.idleTtlMs = Math.max(1_000, options.idleTtlMs ?? DEFAULT_ACP_POOL_IDLE_TTL_MS)
     this.maxEntries = Math.max(1, options.maxEntries ?? 4)
     this.nowMs = options.nowMs ?? (() => Date.now())
+    this.shouldRetainIdleWorkers = options.shouldRetainIdleWorkers
+    this.selfRef = new WeakRef(this)
+    activeAcpWarmPools.add(this.selfRef)
+    this.unregisterMemoryGuard = registerWarmPoolEvictionTarget({
+      evictIdle: () => this.evictIdle(),
+      getIdleCount: () => this.getIdleCount()
+    })
+  }
+
+  private canKeepIdleWorker(): boolean {
+    if (this.shouldRetainIdleWorkers) {
+      return this.shouldRetainIdleWorkers()
+    }
+    if (globalRetainIdleWorkersPolicy) {
+      return globalRetainIdleWorkersPolicy()
+    }
+    return shouldRetainIdleWarmWorkers()
   }
 
   private closeEntry(entry: PooledAcpEntry): Effect.Effect<void> {
@@ -350,6 +405,26 @@ export class AcpWarmProcessPool {
     return Effect.forEach(expired, (entry) => this.closeEntry(entry), {
       concurrency: "unbounded"
     }).pipe(Effect.as(expired.length))
+  }
+
+  /**
+   * Immediately evict all warm idle (`!inUse`) worker processes under host memory pressure (`#15044`),
+   * leaving all active `inUse` foreground/delegate leases untouched.
+   */
+  evictIdle(): Effect.Effect<number> {
+    const idle = this.entries.filter((e) => !e.inUse && !e.closed)
+    if (idle.length === 0) return Effect.succeed(0)
+    return Effect.forEach(idle, (entry) => this.closeEntry(entry), {
+      concurrency: "unbounded"
+    }).pipe(Effect.as(idle.length))
+  }
+
+  getIdleCount(): number {
+    return this.entries.filter((e) => !e.inUse && !e.closed).length
+  }
+
+  getInUseCount(): number {
+    return this.entries.filter((e) => e.inUse && !e.closed).length
   }
 
   private resolveTargetSlotAndEnv(
@@ -432,10 +507,14 @@ export class AcpWarmProcessPool {
           accountSlot: reusable.accountSlot,
           executableIdentity: reusable.executableIdentity,
           release: () =>
-            Effect.sync(() => {
+            Effect.suspend(() => {
               reusable.activeHandlers = undefined
               reusable.inUse = false
               reusable.lastUsedAtMs = self.nowMs()
+              if (!self.canKeepIdleWorker()) {
+                return self.closeEntry(reusable)
+              }
+              return Effect.void
             }),
           invalidate: () => self.closeEntry(reusable),
           markCooldown: (resetsAtMs) => self.markQuotaCooldown(cooldownKey, resetsAtMs)
@@ -522,10 +601,14 @@ export class AcpWarmProcessPool {
         accountSlot: selectedSlot,
         executableIdentity: currentIdentity,
         release: () =>
-          Effect.sync(() => {
+          Effect.suspend(() => {
             entry.activeHandlers = undefined
             entry.inUse = false
             entry.lastUsedAtMs = self.nowMs()
+            if (!self.canKeepIdleWorker()) {
+              return self.closeEntry(entry)
+            }
+            return Effect.void
           }),
         invalidate: () => self.closeEntry(entry),
         markCooldown: (resetsAtMs) => self.markQuotaCooldown(cooldownKey, resetsAtMs)
@@ -538,6 +621,8 @@ export class AcpWarmProcessPool {
   }
 
   disposeAll(): Effect.Effect<void> {
+    activeAcpWarmPools.delete(this.selfRef)
+    this.unregisterMemoryGuard()
     const snapshot = [...this.entries]
     return Effect.forEach(snapshot, (entry) => this.closeEntry(entry), {
       concurrency: "unbounded"

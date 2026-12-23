@@ -43,6 +43,7 @@ import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
 import * as Match from "effect/Match"
+import { isBackgroundSubagentAdmissionPaused } from "../runtime/hostMemoryGuard.ts"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import { cloudCapabilities } from "#capabilities/cloud"
@@ -288,6 +289,14 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
           ok: false,
           preview: "fork recursion blocked",
           content: `Subagent fork recursion blocked: current session already carries ${FORK_CHILD_LINEAGE_TAG}. Complete the task directly without spawning another forked subagent.`
+        }
+      }
+      if (args.run_in_background === true && isBackgroundSubagentAdmissionPaused()) {
+        return {
+          ok: false,
+          preview: "paused (CRITICAL memory pressure)",
+          content:
+            "Background subagent admission is temporarily paused because host unified-memory pressure is CRITICAL. Wait for active background tasks to finish or run the task in the foreground."
         }
       }
       const delegationHost = delegatesCapabilities.delegatesEnabled

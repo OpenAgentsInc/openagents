@@ -50,6 +50,11 @@ import {
   resolvePsionicConfigDir,
   type SettingsLayerName
 } from "../runtime/settingsCascade.ts"
+import {
+  formatHostMemoryStatusLine,
+  inspectHostMemoryStatusSnapshot,
+  type HostMemoryGuardSnapshot
+} from "../runtime/hostMemoryGuard.ts"
 import { loadUserKeybindings } from "../tui/keymap.ts"
 import { PSIONIC_CODE_VERSION } from "../version.ts"
 
@@ -86,6 +91,7 @@ export interface DoctorReport {
   readonly durationMs: number
   readonly counts: DoctorReportCounts
   readonly checks: ReadonlyArray<DoctorCheckResult>
+  readonly memoryPressure?: HostMemoryGuardSnapshot | undefined
 }
 
 export interface DoctorExecResult {
@@ -1146,6 +1152,8 @@ export async function runDoctorChecks(options: RunDoctorChecksOptions = {}): Pro
     else fail += 1
   }
 
+  const memoryPressure = inspectHostMemoryStatusSnapshot({ homeDir })
+
   return {
     ok: fail === 0,
     version: PSIONIC_CODE_VERSION,
@@ -1153,7 +1161,8 @@ export async function runDoctorChecks(options: RunDoctorChecksOptions = {}): Pro
     generatedAt: new Date().toISOString(),
     durationMs: Date.now() - startedAt,
     counts: { pass, warn, fail, total: checks.length },
-    checks
+    checks,
+    memoryPressure
   }
 }
 
@@ -1168,6 +1177,9 @@ export function formatDoctorReport(
   const lines: Array<string> = [
     `Psionic Code v${report.version} — Local Health Diagnostics (/doctor)`,
     `Workspace: ${report.cwd}`,
+    ...(report.memoryPressure
+      ? [`Memory:    ${formatHostMemoryStatusLine(report.memoryPressure)}`]
+      : []),
     ""
   ]
 

@@ -1084,6 +1084,7 @@ export class TurnSnapshotStore<TMessage = EngineChatMessage> {
         cwd,
         earliestSnapshotStartedAt: resolved.earliestStartedAt,
         candidateFiles: resolved.earliestFileSnapshots,
+        ownTurnSnapshots: this,
         ownFileStateCache: fileStateCache,
         siblingSessions:
           options.siblingSessions ?? collectInProcessSiblingDescriptors(this.sessionId),
@@ -1152,6 +1153,7 @@ export class TurnSnapshotStore<TMessage = EngineChatMessage> {
               cwd,
               earliestSnapshotStartedAt: resolved.earliestStartedAt,
               candidateFiles: resolved.earliestFileSnapshots,
+              ownTurnSnapshots: self,
               ownFileStateCache: fileStateCache,
               extraSiblingSessions: options.extraSiblingSessions,
               catalog: options.catalog,

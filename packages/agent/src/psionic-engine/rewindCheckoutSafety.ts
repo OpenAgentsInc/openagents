@@ -65,6 +65,7 @@ export interface SiblingCheckoutSessionDescriptor {
   readonly isCrossProcess?: boolean | undefined
   readonly lastActiveAtMs?: number | undefined
   readonly turns?: ReadonlyArray<SnapshotTurnSummaryLike> | undefined
+  readonly turnSnapshotsRef?: unknown
   readonly fileStateCache?: FileStateCache | undefined
 }
 
@@ -200,6 +201,7 @@ export interface EvaluateDirtyCheckoutConflictsInput {
   readonly cwd: string
   readonly earliestSnapshotStartedAt: string
   readonly candidateFiles: ReadonlyMap<string, SnapshotFileEntryLike>
+  readonly ownTurnSnapshots?: unknown
   readonly ownFileStateCache?: FileStateCache | undefined
   readonly siblingSessions: ReadonlyArray<SiblingCheckoutSessionDescriptor>
   readonly homeDir?: string | undefined
@@ -217,6 +219,20 @@ export function evaluateDirtyCheckoutConflicts(
 
   const matchingSiblings = input.siblingSessions.filter((sib) => {
     if (!sib.sessionId || sib.sessionId === input.sessionId) return false
+    if (
+      input.ownTurnSnapshots !== undefined &&
+      sib.turnSnapshotsRef !== undefined &&
+      sib.turnSnapshotsRef === input.ownTurnSnapshots
+    ) {
+      return false
+    }
+    if (
+      input.ownFileStateCache !== undefined &&
+      sib.fileStateCache !== undefined &&
+      sib.fileStateCache === input.ownFileStateCache
+    ) {
+      return false
+    }
     if (sib.isSubagent) return false
     if (sib.parentSessionId && sib.parentSessionId === input.sessionId) return false
     if (sib.sessionId.startsWith(`${input.sessionId}:sub_`)) return false
@@ -349,7 +365,7 @@ export function collectInProcessSiblingDescriptors(
       cwd,
       isSubagent: reg.isSubagent,
       parentSessionId: reg.parentSessionId,
-      ...(snapshots ? { turns: snapshots.listTurns() } : {}),
+      ...(snapshots ? { turns: snapshots.listTurns(), turnSnapshotsRef: snapshots } : {}),
       ...(reg.getFileStateCache ? { fileStateCache: reg.getFileStateCache() } : {})
     })
   }
@@ -361,6 +377,7 @@ export interface CheckDirtyCheckoutConflictsEffectInput {
   readonly cwd: string
   readonly earliestSnapshotStartedAt: string
   readonly candidateFiles: ReadonlyMap<string, SnapshotFileEntryLike>
+  readonly ownTurnSnapshots?: unknown
   readonly ownFileStateCache?: FileStateCache | undefined
   readonly extraSiblingSessions?: ReadonlyArray<SiblingCheckoutSessionDescriptor> | undefined
   readonly catalog?: SessionCatalogServiceShape | undefined
@@ -415,6 +432,7 @@ export const checkDirtyCheckoutConflictsEffect = Effect.fn(
     cwd: input.cwd,
     earliestSnapshotStartedAt: input.earliestSnapshotStartedAt,
     candidateFiles: input.candidateFiles,
+    ownTurnSnapshots: input.ownTurnSnapshots,
     ownFileStateCache: input.ownFileStateCache,
     siblingSessions: [...bySessionId.values()],
     homeDir: input.homeDir,

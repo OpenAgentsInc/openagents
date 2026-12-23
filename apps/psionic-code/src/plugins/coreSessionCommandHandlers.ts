@@ -26,6 +26,10 @@ import {
   type DoctorReport,
   type RunDoctorChecksOptions
 } from "../modes/doctorCli.ts"
+import {
+  formatHostMemoryStatusLine,
+  inspectHostMemoryStatusSnapshot
+} from "../runtime/hostMemoryGuard.ts"
 import { executeVoiceSlashCommand } from "../modes/voiceCommands.ts"
 import { executeNotesSlashCommand } from "../chat/contextNotes.ts"
 import { parseExportArgs } from "../chat/atif.ts"
@@ -275,7 +279,8 @@ function formatStatusReportText(
     `Subagents:   ${subModel ? `${subModel}` : `inherit (${ep.model})`}${subEffort ? ` · effort: ${subEffort}` : ""}`,
     `Effort:      ${ctx.getReasoningEffort()}`,
     `Catalog:     ${ctx.getCatalog().length} chat model(s) (/model)`,
-    `Messages:    ${ctx.getHistoryLength()}`
+    `Messages:    ${ctx.getHistoryLength()}`,
+    `Memory:      ${formatHostMemoryStatusLine(inspectHostMemoryStatusSnapshot())}`
   ]
   if (extra.serverInfo) {
     lines.push(...formatServerInfoLines(extra.serverInfo))

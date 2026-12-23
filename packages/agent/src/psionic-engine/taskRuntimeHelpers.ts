@@ -2,6 +2,15 @@ import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import {
+  captureProcessIdentity,
+  doesProcessIdentityMatch,
+  isVerifiedProcessAlive,
+  killVerifiedProcess,
+  killVerifiedProcessGroup,
+  type ProcessIdentity,
+  type ProcessIdentityProbeDeps
+} from "@openagentsinc/shared/node/processIdentity.ts"
 import * as Clock from "effect/Clock"
 import * as Context from "effect/Context"
 import * as Duration from "effect/Duration"
@@ -42,6 +51,7 @@ interface TaskStateBase {
   readonly error?: string | undefined
   readonly notified: boolean
   readonly pid?: number | undefined
+  readonly processIdentity?: ProcessIdentity | undefined
 }
 
 export interface LocalBashTaskState extends TaskStateBase {
@@ -185,6 +195,10 @@ export interface TaskRuntimeOptions {
   readonly processGroupGraceMs?: number | undefined
   /** Zero-growth stall window before checking for interactive prompt tail (default `45_000`ms; `0` disables). */
   readonly interactivePromptStallMs?: number | undefined
+  /** Optional host memory guard callback returning the active parallel background worker cap (`1..4`). */
+  readonly resolveParallelWorkerCap?: (() => number | undefined) | undefined
+  /** Optional `(pid, startTime)` probe overrides for testing / custom platforms. */
+  readonly processIdentityDeps?: ProcessIdentityProbeDeps | undefined
   readonly onTaskUpdate?: ((task: TaskState) => void) | undefined
   readonly onForegroundChange?: ((hasForeground: boolean) => void) | undefined
   readonly ambientContext?: Context.Context<never> | undefined
@@ -342,6 +356,164 @@ export function terminateProcessGroup(
   })
 }
 
+export function isVerifiedProcessOrGroupAlive(
+  pid: number,
+  identity: ProcessIdentity | undefined,
+  deps: ProcessIdentityProbeDeps = {}
+): boolean {
+  if (!Number.isFinite(pid) || pid <= 1) return false
+  if (!identity) {
+    return isProcessOrGroupAlive(pid)
+  }
+  const liveLeader = captureProcessIdentity(identity.pgid, deps)
+  if (liveLeader) {
+    if (identity.pgid === identity.pid) {
+      return doesProcessIdentityMatch(identity, liveLeader)
+    }
+    return isVerifiedProcessAlive(identity, deps)
+  }
+  if ((deps.platform ?? process.platform) === "win32") {
+    return false
+  }
+  if (deps.kill) {
+    try {
+      deps.kill(-identity.pgid, 0)
+      return true
+    } catch (err) {
+      return (err as NodeJS.ErrnoException | undefined)?.code === "EPERM"
+    }
+  }
+  return isProcessGroupAlive(identity.pgid)
+}
+
+export function sendVerifiedProcessGroupSignal(
+  pid: number,
+  identity: ProcessIdentity | undefined,
+  signal: NodeJS.Signals,
+  deps: ProcessIdentityProbeDeps = {}
+): { readonly sent: boolean; readonly pidReused: boolean } {
+  if (!Number.isFinite(pid) || pid <= 1) return { sent: false, pidReused: false }
+  if (!identity) {
+    return { sent: sendProcessGroupSignal(pid, signal), pidReused: false }
+  }
+  const groupRes = killVerifiedProcessGroup(identity, signal, deps)
+  if (groupRes.reason === "pid_reused") {
+    return { sent: false, pidReused: true }
+  }
+  if (groupRes.sent) {
+    return { sent: true, pidReused: false }
+  }
+  const procRes = killVerifiedProcess(identity, signal, deps)
+  return {
+    sent: procRes.sent,
+    pidReused: procRes.reason === "pid_reused"
+  }
+}
+
+export function forceKillVerifiedProcessTree(
+  pid: number,
+  identity: ProcessIdentity | undefined,
+  deps: ProcessIdentityProbeDeps = {}
+): { readonly pidReused: boolean } {
+  if (!Number.isFinite(pid) || pid <= 1) return { pidReused: false }
+  if (!identity) {
+    forceKillProcessTree(pid)
+    return { pidReused: false }
+  }
+  const liveProc = captureProcessIdentity(identity.pid, deps)
+  if (liveProc && !doesProcessIdentityMatch(identity, liveProc)) {
+    return { pidReused: true }
+  }
+  if (liveProc && (deps.platform ?? process.platform) !== "win32" && !deps.kill) {
+    try {
+      execFileSync("pkill", ["-KILL", "-P", String(identity.pid)], {
+        stdio: "ignore",
+        timeout: 800
+      })
+    } catch {
+      // Best-effort child cleanup
+    }
+  }
+  const groupRes = killVerifiedProcessGroup(identity, "SIGKILL", deps)
+  if (groupRes.reason === "pid_reused") {
+    return { pidReused: true }
+  }
+  const procRes = killVerifiedProcess(identity, "SIGKILL", deps)
+  return { pidReused: procRes.reason === "pid_reused" }
+}
+
+export const terminateVerifiedProcessGroupEffect = (
+  pid: number,
+  identity: ProcessIdentity | undefined,
+  graceMs: number = DEFAULT_PROCESS_GROUP_GRACE_MS,
+  deps: ProcessIdentityProbeDeps = {}
+): Effect.Effect<void> =>
+  Effect.gen(function* () {
+    if (!Number.isFinite(pid) || pid <= 1) return
+    if (!identity) {
+      yield* terminateProcessGroupEffect(pid, graceMs)
+      return
+    }
+    if (!isVerifiedProcessOrGroupAlive(pid, identity, deps)) return
+
+    const termRes = sendVerifiedProcessGroupSignal(pid, identity, "SIGTERM", deps)
+    if (termRes.pidReused) return
+
+    const startMs = yield* Clock.currentTimeMillis
+    const deadline = startMs + Math.max(20, graceMs)
+    while ((yield* Clock.currentTimeMillis) < deadline) {
+      if (!isVerifiedProcessOrGroupAlive(pid, identity, deps)) return
+      yield* Effect.sleep(Duration.millis(20))
+    }
+
+    if (!isVerifiedProcessOrGroupAlive(pid, identity, deps)) return
+    const killRes = forceKillVerifiedProcessTree(pid, identity, deps)
+    if (killRes.pidReused) return
+
+    const killStart = yield* Clock.currentTimeMillis
+    const killDeadline = killStart + 250
+    while ((yield* Clock.currentTimeMillis) < killDeadline) {
+      if (!isVerifiedProcessOrGroupAlive(pid, identity, deps)) return
+      yield* Effect.sleep(Duration.millis(15))
+    }
+  })
+
+let globalParallelWorkerCapResolver: (() => number | undefined) | undefined
+
+export function setGlobalTaskParallelWorkerCapResolver(
+  resolver: (() => number | undefined) | undefined
+): void {
+  globalParallelWorkerCapResolver = resolver
+}
+
+export function getGlobalTaskParallelWorkerCap(): number | undefined {
+  return globalParallelWorkerCapResolver?.()
+}
+
+export function applyParallelWorkerCapToEnv(
+  baseEnv: Readonly<Record<string, string | undefined>>,
+  workerCap: number | undefined
+): NodeJS.ProcessEnv {
+  if (workerCap === undefined || !Number.isFinite(workerCap) || workerCap <= 0) {
+    return baseEnv as NodeJS.ProcessEnv
+  }
+  const clamped = Math.max(1, Math.floor(workerCap))
+  const out: Record<string, string | undefined> = {
+    ...baseEnv,
+    OA_PARALLEL_WORKER_CAP: String(clamped)
+  }
+  if (clamped < 4) {
+    const strCap = String(clamped)
+    if (!out["VITEST_MAX_THREADS"]) out["VITEST_MAX_THREADS"] = strCap
+    if (!out["RAYON_NUM_THREADS"]) out["RAYON_NUM_THREADS"] = strCap
+    if (!out["CARGO_BUILD_JOBS"]) out["CARGO_BUILD_JOBS"] = strCap
+    if (!out["CMAKE_BUILD_PARALLEL_LEVEL"]) out["CMAKE_BUILD_PARALLEL_LEVEL"] = strCap
+  }
+  return out
+}
+
+export { captureProcessIdentity, type ProcessIdentity, type ProcessIdentityProbeDeps }
+
 export function openExclusiveTaskOutputFile(filePath: string): number {
   const dir = path.dirname(filePath)
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
@@ -432,6 +604,7 @@ export interface MutableTaskRecord {
   notified: boolean
   promptStallNotified?: boolean | undefined
   pid?: number | undefined
+  processIdentity?: ProcessIdentity | undefined
   command?: string | undefined
   cwd?: string | undefined
   subagentId?: AgentId | undefined
@@ -455,7 +628,8 @@ export function snapshotTask(rec: MutableTaskRecord): TaskState {
     ...(rec.exitCode !== undefined ? { exitCode: rec.exitCode } : {}),
     ...(rec.error !== undefined ? { error: rec.error } : {}),
     notified: rec.notified,
-    ...(rec.pid !== undefined ? { pid: rec.pid } : {})
+    ...(rec.pid !== undefined ? { pid: rec.pid } : {}),
+    ...(rec.processIdentity !== undefined ? { processIdentity: rec.processIdentity } : {})
   }
   switch (rec.kind) {
     case "local_bash":

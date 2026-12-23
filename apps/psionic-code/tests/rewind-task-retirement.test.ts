@@ -389,7 +389,6 @@ describe("#15043 Real OS Process-Group Drain & Multi-Session ChatSession Rewind"
       homeDir,
       defaultCwd: wsDir,
       port: 0,
-      trustWorkspace: true,
       defaultEndpoint: {
         provider: "openai-compatible",
         protocol: "openai",

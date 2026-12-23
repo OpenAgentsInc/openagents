@@ -94,6 +94,7 @@ export {
 export {
   isEphemeralTempPath,
   probeListeningProcessExecutable,
+  resolvePsionicPortIdentityPath,
   isStaleOrEphemeralServerBinary,
   stopExistingPsionicOnPort,
   type ListeningProcessInfo,
@@ -110,10 +111,17 @@ export {
   computeLoraPoolVramMb,
   formatProcessFailureLog,
   ensureLocalPsionicServer,
+  pinLocalPsionicSidecar,
+  unpinLocalPsionicSidecar,
+  isLocalPsionicSidecarPinned,
+  listActiveLocalPsionicPids,
+  unloadIdleUnpinnedLocalPsionicSidecars,
   stopLocalPsionicServerOnPort,
   stopManagedPsionicServers,
   type LocalPsionicLaunchPlan,
-  type BuildLocalPsionicLaunchPlanOptions
+  type BuildLocalPsionicLaunchPlanOptions,
+  type UnloadIdleLocalSidecarsOptions,
+  type UnloadIdleLocalSidecarsResult
 } from "./localPsionic/serverLifecycle.ts"
 
 export {

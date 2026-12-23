@@ -7,20 +7,8 @@
  * outer turn loop).
  */
 import type { DecisionEndpoint } from "@openagentsinc/agent/providers/systemOneDecision.ts"
-import {
-  classifyEngineInterruptSource,
-  type EngineDrivenRoundStepResult,
-  type EngineRoundSynthesisMode,
-  type EngineSessionTurnDriver,
-  type EngineTurnError,
-  type EngineTurnEvent
-} from "@openagentsinc/agent/psionic-engine/index.ts"
-import {
-  TurnEventSideMetadataStore,
-  buildEngineDoneStepFromChatState,
-  emitChatEventThroughEngine,
-  toEngineProviderError
-} from "@openagentsinc/agent/psionic-engine/turn/chatTurnEventProjection.ts"
+import { classifyEngineInterruptSource, type EngineDrivenRoundStepResult, type EngineRoundSynthesisMode, type EngineSessionTurnDriver, type EngineTurnError, type EngineTurnEvent } from "@openagentsinc/agent/psionic-engine/index.ts"
+import { TurnEventSideMetadataStore, buildEngineDoneStepFromChatState, emitChatEventThroughEngine, toEngineProviderError } from "@openagentsinc/agent/psionic-engine/turn/chatTurnEventProjection.ts"
 import { allocateSessionUniqueToolCallId } from "@openagentsinc/agent/psionic-engine/turn/turnHelpers.ts"
 import * as Effect from "effect/Effect"
 import * as Fiber from "effect/Fiber"
@@ -32,67 +20,22 @@ import { makeToolCallId, type TurnId } from "../../contracts/ids.ts"
 import type { ToolExecutionContext } from "../../contracts/tool.ts"
 import { isStrictLoopbackUrl } from "../../runtime/loopback.ts"
 import type { VerifyJudgeDedupState } from "../../systemone/containerTactics.ts"
-import {
-  toWireToolDefinitions,
-  type WorkspaceTool,
-  type WorkspaceToolContext
-} from "../../tools/workspaceTools.ts"
+import { toWireToolDefinitions, type WorkspaceTool, type WorkspaceToolContext } from "../../tools/workspaceTools.ts"
 import { evaluateRoundCompactionPlan, type TurnCompactionMutableState } from "../compaction.ts"
-import {
-  LiveSteeringChannel,
-  isLiveSteeringChannel,
-  type ConsumedLiveSteeringMessage
-} from "../liveSteering.ts"
+import { LiveSteeringChannel, isLiveSteeringChannel, type ConsumedLiveSteeringMessage } from "../liveSteering.ts"
 import { getCachedPsionicServerInfo } from "../localPsionic.ts"
-import {
-  ChatProviderError,
-  ChatTurnEvent,
-  PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY,
-  getCachedEndpointServerInfo,
-  hasNegativeEndpointServerInfoCache,
-  isInterruptedStreamError,
-  isLocalPsionicGlimmerEndpoint,
-  isLocalPsionicMetalEndpoint,
-  isLocalPsionicNemochonkEndpoint,
-  isLocalPsionicQwen4Endpoint,
-  probeEndpointServerInfo,
-  streamChatTurn,
-  type ChatMessage,
-  type ChatToolCall,
-  type ReasoningEffortProfile
-} from "../provider.ts"
+import { ChatProviderError, ChatTurnEvent, PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY, getCachedEndpointServerInfo, hasNegativeEndpointServerInfoCache, isInterruptedStreamError, isLocalPsionicGlimmerEndpoint, isLocalPsionicMetalEndpoint, isLocalPsionicNemochonkEndpoint, isLocalPsionicQwen4Endpoint, probeEndpointServerInfo, streamChatTurn, type ChatMessage, type ChatToolCall, type ReasoningEffortProfile } from "../provider.ts"
 import { resolveRoundReasoningEffort, type StreamTurnOptions } from "../sessionTypes.ts"
 import { StallWatchdog } from "../stallWatchdog.ts"
-import {
-  StreamingToolExecutor,
-  type StreamingToolExecutionInput,
-  type StreamingToolExecutionOutcome
-} from "../streamingToolExecutor.ts"
+import { StreamingToolExecutor, type StreamingToolExecutionInput, type StreamingToolExecutionOutcome } from "../streamingToolExecutor.ts"
 import type { PsionicParentForkSnapshot } from "../subagent.ts"
 import { MAX_TOOL_CONCURRENCY } from "../toolOutputSpill.ts"
 import { TtsrCoordinator, type TtsrEvaluationDecision } from "../ttsrRules.ts"
-import {
-  finalizeAbortedTurnCleanup,
-  initializeTurnContext,
-  type PrefixAwareTurnLoopHost
-} from "../turnSystemOne.ts"
-import {
-  classifyToolCallForExecutor,
-  executeSingleToolCall,
-  type ExecutedToolCallRecord,
-  type RepeatedToolCallEntry
-} from "../turnToolExecutor.ts"
+import { finalizeAbortedTurnCleanup, initializeTurnContext, type PrefixAwareTurnLoopHost } from "../turnSystemOne.ts"
+import { classifyToolCallForExecutor, executeSingleToolCall, type ExecutedToolCallRecord, type RepeatedToolCallEntry } from "../turnToolExecutor.ts"
 import { upsertOrPrependLeadingSystemBlock } from "../zeroCoreWireHelpers.ts"
-import {
-  completeDrivenModelRound,
-  finalizeDrivenTurnDoneEvent,
-  type RoundModelDonePayload,
-  type SessionDrivenTurnMutableState
-} from "./sessionRoundPostModel.ts"
-import {
-  handleDrivenRoundStreamError,
-  runRoundCompactionPreflightEffect
-} from "./sessionRoundRecovery.ts"
+import { completeDrivenModelRound, finalizeDrivenTurnDoneEvent, type RoundModelDonePayload, type SessionDrivenTurnMutableState } from "./sessionRoundPostModel.ts"
+import { handleDrivenRoundStreamError, runRoundCompactionPreflightEffect } from "./sessionRoundRecovery.ts"
 import { executeSessionTurnPreflightHooksAndSystemOne } from "./sessionTurnPreflight.ts"
 
 const STREAM_INTERRUPTION_RECOVERY_NUDGE =

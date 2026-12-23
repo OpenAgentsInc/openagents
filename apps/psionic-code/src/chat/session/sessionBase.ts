@@ -1,14 +1,5 @@
-import {
-  type PsionicEngineServices,
-  type SessionEventBusShape,
-  type SessionRunnerShape
-} from "@openagentsinc/agent/psionic-engine/index.ts"
-import {
-  createLazySessionEngineBridge,
-  initSessionPluginRuntimeSubsystems,
-  recordInvokedSkillForSession,
-  type LazySessionEngineBridge
-} from "./sessionEngineAndPluginBridge.ts"
+import { type PsionicEngineServices, type SessionEventBusShape, type SessionRunnerShape } from "@openagentsinc/agent/psionic-engine/index.ts"
+import { createLazySessionEngineBridge, initSessionPluginRuntimeSubsystems, recordInvokedSkillForSession, type LazySessionEngineBridge } from "./sessionEngineAndPluginBridge.ts"
 import type { DecisionEndpoint } from "@openagentsinc/agent/providers/systemOneDecision.ts"
 import { createQwen4WorkspaceContextTracker } from "@openagentsinc/agent/providers/qwen4WorkspaceContext.ts"
 import { WorkspaceCorpusManager } from "../workspaceCorpusManager.ts"
@@ -31,46 +22,17 @@ import { type AgentId, type SessionId, type TurnId } from "../../contracts/ids.t
 import { assembleToolPool } from "../../contracts/tool.ts"
 import { HookRunner, type HookDispatchResult } from "../../hooks/index.ts"
 import type { McpManager } from "../../mcp/client.ts"
-import {
-  type LegacyMemoryEntry,
-  type LocalLlmMemoryCaller,
-  type MemoryConsolidator
-} from "../../memory/index.ts"
+import { type LegacyMemoryEntry, type LocalLlmMemoryCaller, type MemoryConsolidator } from "../../memory/index.ts"
 import { type DoctorReport } from "../../modes/doctorCli.ts"
 import { findOutputStyle, type OutputStyleDefinition } from "../../outputStyles/loader.ts"
-import {
-  extractManagedHooks,
-  extractManagedMcpServerNames,
-  filterPermissionRulesForPolicy,
-  type EnterpriseManagedPolicy
-} from "../../policy/managedPolicy.ts"
+import { extractManagedHooks, extractManagedMcpServerNames, filterPermissionRulesForPolicy, type EnterpriseManagedPolicy } from "../../policy/managedPolicy.ts"
 import type { RemoteControlBridge } from "../../remote/remoteControl.ts"
 import type { CronScheduler } from "../../runtime/scheduler.ts"
-import {
-  watchSettingsCascade,
-  type PsionicSettings,
-  type SettingsCascadeResult,
-  type SettingsCascadeWatcherHandle
-} from "../../runtime/settingsCascade.ts"
+import { watchSettingsCascade, type PsionicSettings, type SettingsCascadeResult, type SettingsCascadeWatcherHandle } from "../../runtime/settingsCascade.ts"
 import type { TaskRuntime } from "../../runtime/taskRuntime.ts"
 import type { SkillsWatcher } from "@openagentsinc/agent/skills/index.ts"
-import {
-  type DiscoveredCustomCommand,
-  type DiscoveredSkillEntry,
-  type InvokedSkillRecord,
-  type InvokedSkillSource
-} from "../../skills/discovery.ts"
-import {
-  createSkillCatalogSessionTracker,
-  discoverCascadeAwareSessionSkills,
-  syncSkillCatalogTrackerWithHistory,
-  type CatalogDeltaResult,
-  type SkillCatalogSessionTracker,
-  type SkillInvocationTelemetryEvent,
-  type SkillInvocationTrigger,
-  type SkillMcpOnboardingResult,
-  type TrustedSkillProvenance
-} from "../turnSkillsPipeline.ts"
+import { type DiscoveredCustomCommand, type DiscoveredSkillEntry, type InvokedSkillRecord, type InvokedSkillSource } from "../../skills/discovery.ts"
+import { createSkillCatalogSessionTracker, discoverCascadeAwareSessionSkills, syncSkillCatalogTrackerWithHistory, type CatalogDeltaResult, type SkillCatalogSessionTracker, type SkillInvocationTelemetryEvent, type SkillInvocationTrigger, type SkillMcpOnboardingResult, type TrustedSkillProvenance } from "../turnSkillsPipeline.ts"
 import type { ContainerTacticProfile } from "../../systemone/containerTactics.ts"
 import type { TaskRouteDecision } from "../../systemone/router.ts"
 import type { DiscoveredGotchaFile, ToolSurfaceMode } from "../../systemone/toolSurface.ts"
@@ -79,35 +41,20 @@ import type { PromptCacheTracker } from "../../telemetry/cacheForensics.ts"
 import type { CostLedger } from "../../telemetry/costLedger.ts"
 import type { AskUserQuestionHandler } from "../../tools/askUserQuestionTool.ts"
 import type { SessionAccentColor } from "../../tools/configTool.ts"
-import {
-  isCodeModeEnvEnabled,
-  type ExecuteBatchWorkspaceTool
-} from "../../tools/executeBatchTool.ts"
+import { isCodeModeEnvEnabled, type ExecuteBatchWorkspaceTool } from "../../tools/executeBatchTool.ts"
 import type { TodoStore, WebFetchDnsLookup } from "../../tools/extraTools.ts"
 import { LSP_TOOL_NAME, SessionLspBridge } from "../../tools/lspTools.ts"
 import type { CreateReadPdfToolOptions } from "@openagentsinc/agent/tools/readPdf.ts"
 import type { SleepWakeupBus } from "../../runtime/sleepWakeupBus.ts"
+import { bindChatSessionLifecycleTargets } from "../../runtime/sessionLifecycleRegistry.ts"
 import type { SyntheticOutputWorkspaceTool, TaskDagStore } from "../../tools/taskDagTools.ts"
 import type { CreateWebSearchToolOptions } from "../../tools/webSearchTool.ts"
-import {
-  createDefaultWorkspaceTools,
-  toWireToolDefinitions,
-  type FileStateCache,
-  type WorkspaceTool
-} from "../../tools/workspaceTools.ts"
+import { createDefaultWorkspaceTools, toWireToolDefinitions, type FileStateCache, type WorkspaceTool } from "../../tools/workspaceTools.ts"
 import type { MainSessionWorktreeManager } from "../../tools/worktreeTools.ts"
-import {
-  SessionCredentialVaultManager,
-  type SessionCredentialVaultOptions
-} from "../../plugins/sessionCredentialVault.ts"
+import { SessionCredentialVaultManager, type SessionCredentialVaultOptions } from "../../plugins/sessionCredentialVault.ts"
 import { TurnAttachmentTracker, type TurnStartAttachmentResult } from "../attachments.ts"
 import { CommandRegistry } from "../commandRegistry.ts"
-import {
-  MicroCompactState,
-  type MicroCompactResult,
-  type MidTurnCompactionOptions,
-  type ModelSwitchRecalibrationResult
-} from "../compaction.ts"
+import { MicroCompactState, type MicroCompactResult, type MidTurnCompactionOptions, type ModelSwitchRecalibrationResult } from "../compaction.ts"
 import { ContextNotesStore } from "../contextNotes.ts"
 import { type DecisionAuditStore, type DecisionGateSettings } from "../decisionGate.ts"
 import type { GoalStore } from "../goalMode.ts"
@@ -191,7 +138,7 @@ import {
   type TurnToolSurface
 } from "../toolSurfaceAssembler.ts"
 import type { SessionTranscriptWriter } from "../transcript.ts"
-import { registerActiveCheckoutSession, type TurnSnapshotStore } from "../turnSnapshots.ts"
+import type { TurnSnapshotStore } from "../turnSnapshots.ts"
 export class ChatSessionBase {
   protected endpoint: ChatEndpoint
   protected readonly explicitSystemPrompt: string | undefined
@@ -280,7 +227,7 @@ export class ChatSessionBase {
   protected coordinatorMode: boolean
   protected readonly mailboxApprovalConfig: MailboxApprovalConfig | undefined
   protected readonly taskRuntime: TaskRuntime
-  protected unregisterCheckoutSession: (() => void) | undefined
+  protected disposeLifecycleRegistrations: (() => void) | undefined
   protected readonly cronScheduler: CronScheduler
   protected readonly sleepWakeupBus: SleepWakeupBus
   protected readonly workflowsDir: string
@@ -1066,16 +1013,17 @@ export class ChatSessionBase {
     this.refreshCheckoutSessionRegistration()
   }
   protected refreshCheckoutSessionRegistration(): void {
-    this.unregisterCheckoutSession?.()
-    this.unregisterCheckoutSession = undefined
-    if (this.depth > 0) return
-    this.unregisterCheckoutSession = registerActiveCheckoutSession({
-      sessionId: this.getSessionId(),
-      isSubagent: false,
+    this.disposeLifecycleRegistrations?.()
+    this.disposeLifecycleRegistrations = bindChatSessionLifecycleTargets({
+      sessionId: this.transcript?.sessionId ?? this.spillSessionId,
+      depth: this.depth,
       getCwd: () => this.cwd,
       getTurnSnapshots: () => this.turnSnapshots,
       getFileStateCache: () => this.fileStateCache,
-      isActive: () => !this.taskRuntime.isDisposed()
+      isActive: () => !this.taskRuntime.isDisposed(),
+      isActiveForegroundTurn: () =>
+        this.activeTurnFetchImpl !== undefined || this.taskRuntime.hasForegroundTask(),
+      evictIdleHelpers: () => (this.lspBridge.dispose(), 1)
     })
   }
   protected computeConfiguredPermissionRules(

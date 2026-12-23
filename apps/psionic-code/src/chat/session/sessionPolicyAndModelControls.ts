@@ -3,14 +3,7 @@
  * owning policy/trust/settings, output-style/MCP, model/prefix/effort, context-breakdown/doctor,
  * skill/memory/task, and plugin-provenance controls (`TC-03` / `#14956`).
  */
-import type {
-  PsionicEngineServices,
-  QueuedSessionPrompt,
-  SessionBusEnvelope,
-  SessionEventBusShape,
-  SessionInterruptReason,
-  SessionRunnerShape
-} from "@openagentsinc/agent/psionic-engine/index.ts"
+import type { PsionicEngineServices, QueuedSessionPrompt, SessionBusEnvelope, SessionEventBusShape, SessionInterruptReason, SessionRunnerShape } from "@openagentsinc/agent/psionic-engine/index.ts"
 import type { SessionContainerBinding } from "@openagentsinc/agent/sandbox/containerToolRouter.ts"
 import type { ShellOutputWatchdog } from "@openagentsinc/agent/sandbox/shellOutputWatchdog.ts"
 import * as Context from "effect/Context"
@@ -19,10 +12,7 @@ import type * as Scope from "effect/Scope"
 import type * as Stream from "effect/Stream"
 import { cloudCapabilities } from "#capabilities/cloud"
 import { tbenchCapabilities } from "#capabilities/tbench"
-import {
-  discoverCustomAgentProfiles,
-  type CustomAgentProfile
-} from "../../agents/customProfiles.ts"
+import { discoverCustomAgentProfiles, type CustomAgentProfile } from "../../agents/customProfiles.ts"
 import type { ImplicitTeamManager } from "../../agents/team.ts"
 import type { OpenAgentsStoredAuth } from "../../auth/openagentsAuth.ts"
 import type { CloudOtelExporterLike } from "../../capabilities/cloud.types.ts"
@@ -31,57 +21,19 @@ import type { SessionTraceSellerHost } from "../../capabilities/traceSeller.type
 import type { CommandModalId } from "../../contracts/command.ts"
 import type { AgentId, SessionId, TurnId } from "../../contracts/ids.ts"
 import { assembleToolPool } from "../../contracts/tool.ts"
-import type {
-  HookDefinition,
-  HookDispatchResult,
-  HookReloadResult,
-  HookRunner
-} from "../../hooks/index.ts"
+import type { HookDefinition, HookDispatchResult, HookReloadResult, HookRunner } from "../../hooks/index.ts"
 import type { McpManager } from "../../mcp/client.ts"
-import {
-  planLocalLlmMemoryConsolidation,
-  type LegacyMemoryEntry,
-  type MemoryConsolidator,
-  type PlanLocalLlmConsolidationOutcome
-} from "../../memory/index.ts"
-import {
-  formatDoctorReport,
-  runDoctorChecks,
-  type DoctorReport,
-  type RunDoctorChecksOptions
-} from "../../modes/doctorCli.ts"
+import { planLocalLlmMemoryConsolidation, type LegacyMemoryEntry, type MemoryConsolidator, type PlanLocalLlmConsolidationOutcome } from "../../memory/index.ts"
+import { formatDoctorReport, runDoctorChecks, type DoctorReport, type RunDoctorChecksOptions } from "../../modes/doctorCli.ts"
 import { findOutputStyle, type OutputStyleDefinition } from "../../outputStyles/loader.ts"
 import { extractPluginMcpRegistrations } from "../../plugins/mcpLoader.ts"
-import {
-  EnterprisePolicyError,
-  checkModelAllowed,
-  evaluateEnterprisePolicyConstraints,
-  extractManagedMcpServerNames,
-  type EnterpriseManagedPolicy,
-  type EnterprisePolicyEvaluation,
-  type ModelGovernanceCheckResult
-} from "../../policy/managedPolicy.ts"
+import { EnterprisePolicyError, checkModelAllowed, evaluateEnterprisePolicyConstraints, extractManagedMcpServerNames, type EnterpriseManagedPolicy, type EnterprisePolicyEvaluation, type ModelGovernanceCheckResult } from "../../policy/managedPolicy.ts"
 import type { CronScheduler } from "../../runtime/scheduler.ts"
-import {
-  getActiveCliSettingsContext,
-  loadSettingsCascade,
-  type BareIsolationPolicy,
-  type PsionicSettings,
-  type SettingsCascadeResult,
-  type SettingsWarning
-} from "../../runtime/settingsCascade.ts"
+import { getActiveCliSettingsContext, loadSettingsCascade, type BareIsolationPolicy, type PsionicSettings, type SettingsCascadeResult, type SettingsWarning } from "../../runtime/settingsCascade.ts"
 import type { SleepWakeupBus } from "../../runtime/sleepWakeupBus.ts"
 import type { PromotedForegroundTaskResult, TaskRuntime } from "../../runtime/taskRuntime.ts"
-import {
-  canonicalizeWorkspacePath,
-  revokeWorkspaceTrust as revokeWorkspaceTrustStore,
-  trustWorkspace as trustWorkspaceStore
-} from "../../runtime/trust.ts"
-import {
-  buildDynamicSlashDescriptors,
-  type DiscoveredSkillEntry,
-  type InvokedSkillRecord
-} from "../../skills/discovery.ts"
+import { canonicalizeWorkspacePath, revokeWorkspaceTrust as revokeWorkspaceTrustStore, trustWorkspace as trustWorkspaceStore } from "../../runtime/trust.ts"
+import { buildDynamicSlashDescriptors, type DiscoveredSkillEntry, type InvokedSkillRecord } from "../../skills/discovery.ts"
 import type { ContainerTacticProfile } from "../../systemone/containerTactics.ts"
 import type { ComponentTraceSpan, PolicyManifest } from "../../systemone/manifest.ts"
 import type { TaskRouteDecision } from "../../systemone/router.ts"
@@ -534,8 +486,8 @@ export class ChatSessionControlsBase extends ChatSessionBase {
     return this.workspaceCorpus.dispose()
   }
   async disposeTasks(): Promise<void> {
-    this.unregisterCheckoutSession?.()
-    this.unregisterCheckoutSession = undefined
+    this.disposeLifecycleRegistrations?.()
+    this.disposeLifecycleRegistrations = undefined
     this.hooks.unregisterBridge()
     this.disposeSettingsWatcher()
     this.disposeSkillHotReloadWatcher()
@@ -554,8 +506,8 @@ export class ChatSessionControlsBase extends ChatSessionBase {
     return this.lspBridge
   }
   disposeLsp(): void {
-    this.unregisterCheckoutSession?.()
-    this.unregisterCheckoutSession = undefined
+    this.disposeLifecycleRegistrations?.()
+    this.disposeLifecycleRegistrations = undefined
     this.hooks.scheduleSessionDispose()
     void this.credentialVault.dispose()
     this.pluginRuntime.disposeSync()

@@ -48,21 +48,28 @@ import {
   DEFAULT_NOTIFICATION_TAIL_BYTES,
   DEFAULT_PROCESS_GROUP_GRACE_MS,
   DEFAULT_READ_DELTA_MAX_BYTES,
-  forceKillProcessTree,
+  applyParallelWorkerCapToEnv,
+  captureProcessIdentity,
+  forceKillVerifiedProcessTree,
   formatTaskNotification,
   formatTaskNotificationsBlock,
+  getGlobalTaskParallelWorkerCap,
   isProcessAlive,
   isProcessGroupAlive,
   isProcessOrGroupAlive,
+  isVerifiedProcessOrGroupAlive,
   looksLikeInteractiveShellPrompt,
   OPEN_NOFOLLOW,
   openExclusiveTaskOutputFile,
   readTailSafe,
   resolveDefaultTasksDir,
   sendProcessGroupSignal,
+  sendVerifiedProcessGroupSignal,
+  setGlobalTaskParallelWorkerCapResolver,
   snapshotTask,
   terminateProcessGroup,
   terminateProcessGroupEffect,
+  terminateVerifiedProcessGroupEffect,
   type AttachedPromotedBashHandle,
   type AttachPromotedBashInput,
   type BackgroundTaskKind,
@@ -75,6 +82,8 @@ import {
   type LocalWorkflowTaskState,
   type McpTaskState,
   type MutableTaskRecord,
+  type ProcessIdentity,
+  type ProcessIdentityProbeDeps,
   type PromotedForegroundTaskResult,
   type StopTaskResult,
   type SystemOneReviewTaskState,
@@ -88,16 +97,22 @@ import {
 
 export {
   DEFAULT_INTERACTIVE_PROMPT_STALL_MS,
+  applyParallelWorkerCapToEnv,
   formatTaskNotification,
   formatTaskNotificationsBlock,
+  getGlobalTaskParallelWorkerCap,
   isProcessAlive,
   isProcessGroupAlive,
   isProcessOrGroupAlive,
+  isVerifiedProcessOrGroupAlive,
   looksLikeInteractiveShellPrompt,
   resolveDefaultTasksDir,
   sendProcessGroupSignal,
+  sendVerifiedProcessGroupSignal,
+  setGlobalTaskParallelWorkerCapResolver,
   terminateProcessGroup,
   terminateProcessGroupEffect,
+  terminateVerifiedProcessGroupEffect,
   type AttachedPromotedBashHandle,
   type AttachPromotedBashInput,
   type BackgroundTaskKind,
@@ -108,6 +123,8 @@ export {
   type LocalBashTaskState,
   type LocalWorkflowTaskState,
   type McpTaskState,
+  type ProcessIdentity,
+  type ProcessIdentityProbeDeps,
   type PromotedForegroundTaskResult,
   type StopTaskResult,
   type SystemOneReviewTaskState,
@@ -139,6 +156,8 @@ export class TaskRuntime {
   private ownedWatchdog: ShellOutputWatchdog | undefined
   private readonly processGroupGraceMs: number
   private readonly interactivePromptStallMs: number
+  private readonly resolveParallelWorkerCap: (() => number | undefined) | undefined
+  private readonly processIdentityDeps: ProcessIdentityProbeDeps | undefined
   private readonly onTaskUpdate: ((task: TaskState) => void) | undefined
   private readonly onForegroundChange: ((hasForeground: boolean) => void) | undefined
 
@@ -153,6 +172,7 @@ export class TaskRuntime {
   private readonly stopControls = new Map<TaskId, () => void>()
   private readonly drainEffects = new Map<TaskId, () => Effect.Effect<void>>()
   private readonly activePids = new Map<TaskId, number>()
+  private readonly activeIdentities = new Map<TaskId, ProcessIdentity>()
   private readonly foregroundHandles: Array<ForegroundTaskHandle> = []
   private currentTurnNumber = 0
   private promotingTurnOverride: number | undefined
@@ -174,6 +194,8 @@ export class TaskRuntime {
       options.interactivePromptStallMs !== undefined
         ? Math.max(0, Math.floor(options.interactivePromptStallMs))
         : DEFAULT_INTERACTIVE_PROMPT_STALL_MS
+    this.resolveParallelWorkerCap = options.resolveParallelWorkerCap
+    this.processIdentityDeps = options.processIdentityDeps
     this.onTaskUpdate = options.onTaskUpdate
     this.onForegroundChange = options.onForegroundChange
     this.ambientContext = options.ambientContext ?? Context.empty()
@@ -198,18 +220,30 @@ export class TaskRuntime {
       yield* Scope.addFinalizer(
         scope,
         Effect.gen(function* () {
-          const pids = new Set<number>(self.activePids.values())
+          const targets = new Map<number, ProcessIdentity | undefined>()
+          for (const [taskId, pid] of self.activePids.entries()) {
+            targets.set(pid, self.activeIdentities.get(taskId))
+          }
           for (const rec of self.tasks.values()) {
             if (rec.status === "running") {
-              if (rec.pid !== undefined) pids.add(rec.pid)
+              if (rec.pid !== undefined && !targets.has(rec.pid)) {
+                targets.set(rec.pid, rec.processIdentity)
+              }
               self.markTerminal(rec, "stopped")
             }
           }
           self.activePids.clear()
-          if (pids.size > 0) {
+          self.activeIdentities.clear()
+          if (targets.size > 0) {
             yield* Effect.forEach(
-              [...pids],
-              (pid) => terminateProcessGroupEffect(pid, self.processGroupGraceMs),
+              [...targets.entries()],
+              ([pid, identity]) =>
+                terminateVerifiedProcessGroupEffect(
+                  pid,
+                  identity,
+                  self.processGroupGraceMs,
+                  self.processIdentityDeps
+                ),
               { concurrency: "unbounded", discard: true }
             )
           }
@@ -549,13 +583,14 @@ export class TaskRuntime {
         Effect.sync(() => {
           const rec = this.tasks.get(taskId)
           const pid = this.activePids.get(taskId) ?? rec?.pid
+          const identity = this.activeIdentities.get(taskId) ?? rec?.processIdentity
           try {
             onStop?.()
           } catch {
             // Best-effort stop hook
           }
           if (pid !== undefined) {
-            sendProcessGroupSignal(pid, "SIGTERM")
+            sendVerifiedProcessGroupSignal(pid, identity, "SIGTERM", this.processIdentityDeps)
           }
           if (rec && rec.status === "running") {
             this.markTerminal(rec, "stopped")
@@ -567,6 +602,7 @@ export class TaskRuntime {
           this.stopControls.delete(taskId)
           this.drainEffects.delete(taskId)
           this.activePids.delete(taskId)
+          this.activeIdentities.delete(taskId)
         })
       )
     )
@@ -632,16 +668,24 @@ export class TaskRuntime {
       input.shellArgs && input.shellArgs.length > 0
         ? [...input.shellArgs, input.command]
         : [input.shellFlag, input.command]
+    const workerCap = this.resolveParallelWorkerCap?.() ?? getGlobalTaskParallelWorkerCap()
+    const effectiveEnv = applyParallelWorkerCapToEnv(input.env ?? process.env, workerCap)
     const child = spawn(input.shell, spawnArgs, {
       cwd: input.cwd,
-      env: input.env ?? process.env,
+      env: effectiveEnv,
       detached: useProcessGroup,
       stdio: ["ignore", "pipe", "pipe"]
     })
 
+    let childIdentity: ProcessIdentity | undefined
     if (child.pid !== undefined) {
       childPid = child.pid
       record.pid = child.pid
+      childIdentity = captureProcessIdentity(child.pid, this.processIdentityDeps)
+      if (childIdentity) {
+        record.processIdentity = childIdentity
+        this.activeIdentities.set(record.id, childIdentity)
+      }
       this.activePids.set(record.id, child.pid)
       watchdog.registerOutputFile(record.outputFile, child.pid, (ev) => {
         watchdogTriggered = true
@@ -673,7 +717,12 @@ export class TaskRuntime {
     const requestStop = (): void => {
       stopRequested = true
       if (childPid !== undefined) {
-        sendProcessGroupSignal(childPid, "SIGTERM")
+        sendVerifiedProcessGroupSignal(
+          childPid,
+          childIdentity ?? record.processIdentity,
+          "SIGTERM",
+          this.processIdentityDeps
+        )
       } else {
         try {
           child.kill("SIGTERM")
@@ -814,6 +863,11 @@ export class TaskRuntime {
     }
 
     if (input.pid !== undefined) {
+      const promotedIdentity = captureProcessIdentity(input.pid, this.processIdentityDeps)
+      if (promotedIdentity) {
+        record.processIdentity = promotedIdentity
+        this.activeIdentities.set(record.id, promotedIdentity)
+      }
       watchdog.registerOutputFile(record.outputFile, input.pid, (ev) => {
         watchdogTriggered = true
         watchdogBytesObserved = ev.bytesObserved
@@ -826,8 +880,9 @@ export class TaskRuntime {
       stopRequested = true
       terminateFn?.()
       const pid = this.activePids.get(record.id) ?? record.pid
+      const identity = this.activeIdentities.get(record.id) ?? record.processIdentity
       if (pid !== undefined) {
-        sendProcessGroupSignal(pid, "SIGTERM")
+        sendVerifiedProcessGroupSignal(pid, identity, "SIGTERM", this.processIdentityDeps)
       }
     }
 
@@ -898,6 +953,11 @@ export class TaskRuntime {
         terminateFn = control.terminate
         if (control.pid !== undefined) {
           record.pid = control.pid
+          const ctrlIdentity = captureProcessIdentity(control.pid, this.processIdentityDeps)
+          if (ctrlIdentity) {
+            record.processIdentity = ctrlIdentity
+            this.activeIdentities.set(record.id, ctrlIdentity)
+          }
           this.activePids.set(record.id, control.pid)
           watchdog.registerOutputFile(record.outputFile, control.pid, (ev) => {
             watchdogTriggered = true
@@ -1345,6 +1405,7 @@ export class TaskRuntime {
       }
 
       const pid = self.activePids.get(id) ?? rec.pid
+      const identity = self.activeIdentities.get(id) ?? rec.processIdentity
       const stopControl = self.stopControls.get(id)
       const drainEffect = self.drainEffects.get(id)
 
@@ -1357,7 +1418,12 @@ export class TaskRuntime {
       }
 
       if (pid !== undefined) {
-        yield* terminateProcessGroupEffect(pid, self.processGroupGraceMs)
+        yield* terminateVerifiedProcessGroupEffect(
+          pid,
+          identity,
+          self.processGroupGraceMs,
+          self.processIdentityDeps
+        )
       }
 
       yield* FiberMap.remove(self.fiberMap, id).pipe(Effect.ignore)
@@ -1366,6 +1432,7 @@ export class TaskRuntime {
       }
 
       self.activePids.delete(id)
+      self.activeIdentities.delete(id)
       self.stopControls.delete(id)
       self.drainEffects.delete(id)
 
@@ -1420,6 +1487,7 @@ export class TaskRuntime {
       const toDrain: Array<{
         readonly rec: MutableTaskRecord
         readonly pid: number | undefined
+        readonly identity: ProcessIdentity | undefined
         readonly stopControl: (() => void) | undefined
         readonly drainEffect: (() => Effect.Effect<void>) | undefined
       }> = []
@@ -1429,10 +1497,11 @@ export class TaskRuntime {
         postTargetIds.add(rec.id)
         if (rec.status === "running") {
           const pid = self.activePids.get(rec.id) ?? rec.pid
+          const identity = self.activeIdentities.get(rec.id) ?? rec.processIdentity
           const stopControl = self.stopControls.get(rec.id)
           const drainEffect = self.drainEffects.get(rec.id)
           self.markTerminal(rec, "stopped", { suppressNotification: true })
-          toDrain.push({ rec, pid, stopControl, drainEffect })
+          toDrain.push({ rec, pid, identity, stopControl, drainEffect })
         } else {
           rec.notified = true
         }
@@ -1460,13 +1529,19 @@ export class TaskRuntime {
           (item) =>
             Effect.gen(function* () {
               if (item.pid !== undefined) {
-                yield* terminateProcessGroupEffect(item.pid, self.processGroupGraceMs)
+                yield* terminateVerifiedProcessGroupEffect(
+                  item.pid,
+                  item.identity,
+                  self.processGroupGraceMs,
+                  self.processIdentityDeps
+                )
               }
               yield* FiberMap.remove(self.fiberMap, item.rec.id).pipe(Effect.ignore)
               if (item.drainEffect) {
                 yield* item.drainEffect().pipe(Effect.ignore)
               }
               self.activePids.delete(item.rec.id)
+              self.activeIdentities.delete(item.rec.id)
               self.stopControls.delete(item.rec.id)
               self.drainEffects.delete(item.rec.id)
             }),
@@ -1503,6 +1578,7 @@ export class TaskRuntime {
       postTargetIds.add(rec.id)
       if (rec.status === "running") {
         const pid = this.activePids.get(rec.id) ?? rec.pid
+        const identity = this.activeIdentities.get(rec.id) ?? rec.processIdentity
         const stopControl = this.stopControls.get(rec.id)
         this.markTerminal(rec, "stopped", { suppressNotification: true })
         try {
@@ -1511,12 +1587,18 @@ export class TaskRuntime {
           // Best-effort stop hook
         }
         if (pid !== undefined) {
-          sendProcessGroupSignal(pid, "SIGTERM")
-          if (isProcessOrGroupAlive(pid)) {
-            forceKillProcessTree(pid)
+          const termRes = sendVerifiedProcessGroupSignal(
+            pid,
+            identity,
+            "SIGTERM",
+            this.processIdentityDeps
+          )
+          if (!termRes.pidReused && isVerifiedProcessOrGroupAlive(pid, identity, this.processIdentityDeps)) {
+            forceKillVerifiedProcessTree(pid, identity, this.processIdentityDeps)
           }
         }
         this.activePids.delete(rec.id)
+        this.activeIdentities.delete(rec.id)
         this.stopControls.delete(rec.id)
         this.drainEffects.delete(rec.id)
       } else {
@@ -1623,8 +1705,13 @@ export class TaskRuntime {
         // Ignore stop errors during synchronous teardown
       }
     }
-    for (const pid of [...this.activePids.values()]) {
-      sendProcessGroupSignal(pid, "SIGTERM")
+    for (const [taskId, pid] of [...this.activePids.entries()]) {
+      sendVerifiedProcessGroupSignal(
+        pid,
+        this.activeIdentities.get(taskId),
+        "SIGTERM",
+        this.processIdentityDeps
+      )
     }
     for (const rec of this.tasks.values()) {
       if (rec.status === "running") {
