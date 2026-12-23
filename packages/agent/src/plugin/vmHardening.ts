@@ -1184,8 +1184,12 @@ export function buildVmCompartmentHardeningBootstrapSource(
     const v = LOCKED_GLOBAL_ENTRIES[i][1];
     try {
       objDefineProperty(globalThis, k, {
-        value: v,
-        writable: false,
+        get: function lockedGlobalGetter() {
+          return v;
+        },
+        set: function lockedGlobalSetter() {
+          throw new TypeErrorCtor("Cannot assign to read only property '" + k + "' of object '[object global]'");
+        },
         configurable: false,
         enumerable: false
       });

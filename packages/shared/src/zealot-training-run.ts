@@ -172,26 +172,41 @@ export const ZEALOT_STAGE1_EVALS: ReadonlyArray<ZealotStage1EvalPoint> = [
 
 export const ZEALOT_STAGE2_DEFAULT_STEPS: ReadonlyArray<ZealotTrainingStepPoint> = [
   { step: 1, tokensBillion: 0.0021, loss: 0.64599, emaLoss: 0.64599, gradNorm: 1.451115, lrMuon: 0.019764, stepMs: 4898.91, tokensPerSec: 428086, skippedSteps: 0 },
-  { step: 50, tokensBillion: 0.1049, loss: 0.43964, emaLoss: 0.515212, gradNorm: 0.046478, lrMuon: 0.018328, stepMs: 4256.82, tokensPerSec: 492657, skippedSteps: 0 },
-  { step: 100, tokensBillion: 0.2097, loss: 0.399179, emaLoss: 0.449908, gradNorm: 0.065493, lrMuon: 0.017635, stepMs: 4343.59, tokensPerSec: 482816, skippedSteps: 0 },
-  { step: 150, tokensBillion: 0.3146, loss: 0.40883, emaLoss: 0.416944, gradNorm: 0.081523, lrMuon: 0.017104, stepMs: 4343.79, tokensPerSec: 482793, skippedSteps: 0 },
   { step: 200, tokensBillion: 0.4194, loss: 0.406382, emaLoss: 0.403419, gradNorm: 0.089507, lrMuon: 0.016656, stepMs: 4343.69, tokensPerSec: 482804, skippedSteps: 0 },
-  { step: 250, tokensBillion: 0.5243, loss: 0.38792, emaLoss: 0.394243, gradNorm: 0.051655, lrMuon: 0.016261, stepMs: 4343.79, tokensPerSec: 482794, skippedSteps: 0 },
-  { step: 300, tokensBillion: 0.6291, loss: 0.377692, emaLoss: 0.38566, gradNorm: 0.062133, lrMuon: 0.015904, stepMs: 4343.6, tokensPerSec: 482814, skippedSteps: 0 },
-  { step: 350, tokensBillion: 0.734, loss: 0.390576, emaLoss: 0.382341, gradNorm: 0.094836, lrMuon: 0.015576, stepMs: 4343.8, tokensPerSec: 482792, skippedSteps: 0 },
   { step: 400, tokensBillion: 0.8389, loss: 0.379106, emaLoss: 0.37659, gradNorm: 0.049701, lrMuon: 0.01527, stepMs: 4343.67, tokensPerSec: 482807, skippedSteps: 0 },
-  { step: 450, tokensBillion: 0.9437, loss: 0.366958, emaLoss: 0.373765, gradNorm: 0.063908, lrMuon: 0.014984, stepMs: 4343.68, tokensPerSec: 482805, skippedSteps: 0 },
-  { step: 500, tokensBillion: 1.0486, loss: 0.396275, emaLoss: 0.372447, gradNorm: 0.065543, lrMuon: 0.014712, stepMs: 4343.61, tokensPerSec: 482813, skippedSteps: 0 },
-  { step: 550, tokensBillion: 1.1534, loss: 0.375447, emaLoss: 0.366896, gradNorm: 0.068195, lrMuon: 0.014454, stepMs: 4343.74, tokensPerSec: 482798, skippedSteps: 0 },
   { step: 600, tokensBillion: 1.2583, loss: 0.358593, emaLoss: 0.364826, gradNorm: 0.062465, lrMuon: 0.014208, stepMs: 4343.59, tokensPerSec: 482815, skippedSteps: 0 },
-  { step: 650, tokensBillion: 1.3631, loss: 0.352798, emaLoss: 0.36176, gradNorm: 0.058254, lrMuon: 0.013971, stepMs: 4343.61, tokensPerSec: 482813, skippedSteps: 0 },
-  { step: 700, tokensBillion: 1.468, loss: 0.370461, emaLoss: 0.358519, gradNorm: 0.074444, lrMuon: 0.013743, stepMs: 4343.61, tokensPerSec: 482814, skippedSteps: 0 },
-  { step: 750, tokensBillion: 1.5729, loss: 0.33869, emaLoss: 0.356317, gradNorm: 0.058328, lrMuon: 0.013524, stepMs: 4343.47, tokensPerSec: 482828, skippedSteps: 0 },
   { step: 800, tokensBillion: 1.6777, loss: 0.349236, emaLoss: 0.35318, gradNorm: 0.089691, lrMuon: 0.013311, stepMs: 4343.64, tokensPerSec: 482810, skippedSteps: 0 },
-  { step: 850, tokensBillion: 1.7826, loss: 0.34521, emaLoss: 0.351931, gradNorm: 0.061676, lrMuon: 0.013106, stepMs: 4343.77, tokensPerSec: 482795, skippedSteps: 0 },
-  { step: 900, tokensBillion: 1.8874, loss: 0.330885, emaLoss: 0.350381, gradNorm: 0.061938, lrMuon: 0.012906, stepMs: 4344.07, tokensPerSec: 482762, skippedSteps: 0 },
-  { step: 950, tokensBillion: 1.9923, loss: 0.351626, emaLoss: 0.345696, gradNorm: 0.052937, lrMuon: 0.012711, stepMs: 4343.77, tokensPerSec: 482795, skippedSteps: 0 },
-  { step: 1000, tokensBillion: 2.0972, loss: 0.345158, emaLoss: 0.344991, gradNorm: 0.073966, lrMuon: 0.012522, stepMs: 4343.8, tokensPerSec: 482792, skippedSteps: 0 }
+  { step: 1050, tokensBillion: 2.202, loss: 0.33456, emaLoss: 0.343497, gradNorm: 0.099943, lrMuon: 0.012337, stepMs: 4744.69, tokensPerSec: 442000, skippedSteps: 0 },
+  { step: 1250, tokensBillion: 2.6214, loss: 0.314635, emaLoss: 0.335215, gradNorm: 0.058787, lrMuon: 0.011639, stepMs: 4344.0, tokensPerSec: 482769, skippedSteps: 0 },
+  { step: 1450, tokensBillion: 3.0409, loss: 0.316278, emaLoss: 0.328123, gradNorm: 0.063925, lrMuon: 0.010995, stepMs: 4343.86, tokensPerSec: 482786, skippedSteps: 0 },
+  { step: 1650, tokensBillion: 3.4603, loss: 0.327736, emaLoss: 0.324532, gradNorm: 0.063878, lrMuon: 0.010394, stepMs: 4343.76, tokensPerSec: 482797, skippedSteps: 0 },
+  { step: 1850, tokensBillion: 3.8797, loss: 0.311508, emaLoss: 0.316512, gradNorm: 0.065095, lrMuon: 0.009829, stepMs: 4343.7, tokensPerSec: 482803, skippedSteps: 0 },
+  { step: 2050, tokensBillion: 4.2992, loss: 0.308224, emaLoss: 0.313169, gradNorm: 0.068087, lrMuon: 0.009293, stepMs: 4796.62, tokensPerSec: 437215, skippedSteps: 0 },
+  { step: 2250, tokensBillion: 4.7186, loss: 0.315635, emaLoss: 0.306015, gradNorm: 0.058897, lrMuon: 0.008783, stepMs: 4343.6, tokensPerSec: 482814, skippedSteps: 0 },
+  { step: 2450, tokensBillion: 5.138, loss: 0.310848, emaLoss: 0.300558, gradNorm: 0.057751, lrMuon: 0.008295, stepMs: 4343.7, tokensPerSec: 482804, skippedSteps: 0 },
+  { step: 2650, tokensBillion: 5.5575, loss: 0.30143, emaLoss: 0.295734, gradNorm: 0.071651, lrMuon: 0.007827, stepMs: 4343.73, tokensPerSec: 482800, skippedSteps: 0 },
+  { step: 2900, tokensBillion: 6.0817, loss: 0.291631, emaLoss: 0.290203, gradNorm: 0.066905, lrMuon: 0.007265, stepMs: 4343.58, tokensPerSec: 482817, skippedSteps: 0 },
+  { step: 3100, tokensBillion: 6.5012, loss: 0.27493, emaLoss: 0.285301, gradNorm: 0.065632, lrMuon: 0.006834, stepMs: 4343.63, tokensPerSec: 482811, skippedSteps: 0 },
+  { step: 3300, tokensBillion: 6.9206, loss: 0.277487, emaLoss: 0.282056, gradNorm: 0.069289, lrMuon: 0.006416, stepMs: 4343.73, tokensPerSec: 482800, skippedSteps: 0 },
+  { step: 3500, tokensBillion: 7.34, loss: 0.276377, emaLoss: 0.278596, gradNorm: 0.067958, lrMuon: 0.00601, stepMs: 4343.68, tokensPerSec: 482806, skippedSteps: 0 },
+  { step: 3700, tokensBillion: 7.7595, loss: 0.273654, emaLoss: 0.274479, gradNorm: 0.051333, lrMuon: 0.005616, stepMs: 4343.59, tokensPerSec: 482816, skippedSteps: 0 },
+  { step: 3900, tokensBillion: 8.1789, loss: 0.266913, emaLoss: 0.270775, gradNorm: 0.069646, lrMuon: 0.005232, stepMs: 4343.59, tokensPerSec: 482815, skippedSteps: 0 },
+  { step: 4100, tokensBillion: 8.5983, loss: 0.273944, emaLoss: 0.268057, gradNorm: 0.111608, lrMuon: 0.004858, stepMs: 4343.53, tokensPerSec: 482822, skippedSteps: 0 },
+  { step: 4300, tokensBillion: 9.0178, loss: 0.265639, emaLoss: 0.264296, gradNorm: 0.055977, lrMuon: 0.004493, stepMs: 4343.68, tokensPerSec: 482806, skippedSteps: 0 },
+  { step: 4550, tokensBillion: 9.542, loss: 0.26969, emaLoss: 0.259642, gradNorm: 0.064311, lrMuon: 0.004049, stepMs: 4343.63, tokensPerSec: 482811, skippedSteps: 0 },
+  { step: 4750, tokensBillion: 9.9615, loss: 0.268651, emaLoss: 0.257821, gradNorm: 0.047665, lrMuon: 0.003702, stepMs: 4343.66, tokensPerSec: 482807, skippedSteps: 0 },
+  { step: 4950, tokensBillion: 10.3809, loss: 0.240046, emaLoss: 0.253199, gradNorm: 0.072692, lrMuon: 0.003362, stepMs: 4343.67, tokensPerSec: 482806, skippedSteps: 0 },
+  { step: 5150, tokensBillion: 10.8003, loss: 0.251627, emaLoss: 0.250469, gradNorm: 0.061008, lrMuon: 0.00303, stepMs: 4343.78, tokensPerSec: 482794, skippedSteps: 0 },
+  { step: 5350, tokensBillion: 11.2198, loss: 0.241499, emaLoss: 0.24801, gradNorm: 0.046396, lrMuon: 0.002703, stepMs: 4343.66, tokensPerSec: 482808, skippedSteps: 0 },
+  { step: 5550, tokensBillion: 11.6392, loss: 0.2369, emaLoss: 0.244497, gradNorm: 0.052686, lrMuon: 0.002383, stepMs: 4343.72, tokensPerSec: 482801, skippedSteps: 0 },
+  { step: 5750, tokensBillion: 12.0586, loss: 0.238849, emaLoss: 0.243356, gradNorm: 0.077146, lrMuon: 0.002068, stepMs: 4343.63, tokensPerSec: 482811, skippedSteps: 0 },
+  { step: 5950, tokensBillion: 12.4781, loss: 0.257077, emaLoss: 0.241163, gradNorm: 0.052813, lrMuon: 0.001759, stepMs: 4343.93, tokensPerSec: 482778, skippedSteps: 0 },
+  { step: 6150, tokensBillion: 12.8975, loss: 0.23286, emaLoss: 0.237299, gradNorm: 0.058234, lrMuon: 0.001455, stepMs: 4343.8, tokensPerSec: 482792, skippedSteps: 0 },
+  { step: 6400, tokensBillion: 13.4218, loss: 0.230764, emaLoss: 0.236014, gradNorm: 0.059371, lrMuon: 0.001082, stepMs: 4343.8, tokensPerSec: 482792, skippedSteps: 0 },
+  { step: 6600, tokensBillion: 13.8412, loss: 0.229491, emaLoss: 0.233612, gradNorm: 0.049352, lrMuon: 0.000789, stepMs: 4343.82, tokensPerSec: 482790, skippedSteps: 0 },
+  { step: 6800, tokensBillion: 14.2606, loss: 0.223746, emaLoss: 0.232154, gradNorm: 0.056323, lrMuon: 0.0005, stepMs: 4344.33, tokensPerSec: 482733, skippedSteps: 0 },
+  { step: 7000, tokensBillion: 14.6801, loss: 0.233211, emaLoss: 0.232326, gradNorm: 0.055763, lrMuon: 0.000215, stepMs: 4343.83, tokensPerSec: 482788, skippedSteps: 0 },
+  { step: 7153, tokensBillion: 15.0009, loss: 0.22746, emaLoss: 0.231499, gradNorm: 0.069628, lrMuon: 0.0, stepMs: 260.62, tokensPerSec: 8046915, skippedSteps: 0 }
 ]
 
 export const ZEALOT_CONTEXT_BASELINES: ReadonlyArray<ZealotContextEvalBaseline> = [
@@ -315,34 +330,50 @@ export const ZEALOT_DEFAULT_CHECKPOINTS: ReadonlyArray<ZealotCheckpointReceipt> 
   {
     id: "stage2-latest",
     stage: "stage2",
-    title: "Mid-train step 1,000",
-    status: "active",
-    step: 1000,
-    tokensBillion: 2.0972,
-    emaLoss: 0.344991,
+    title: "Mid-train step 7,153",
+    status: "completed",
+    step: 7153,
+    tokensBillion: 15.0009,
+    emaLoss: 0.231499,
     sizeLabel: "1.53 GiB",
-    sha256: "ce09f644045fe51a581db85d38625cc97aa7d9aca5e7b1abb5e3719c7e3016fe",
-    gcsPath: "gs://openagentsgemini-psionic-ergo-us/zealot-v1/stage2/step-001000/",
+    sha256: "7ca8472e89c783fc8dd07f0327e665bf01d9da5dad2ba87c54db04a833c24dae",
+    gcsPath: "gs://openagentsgemini-psionic-ergo-us/zealot-v1/stage2/step-007153/",
     inspectorName: "4K mid-training",
-    bullets: ["2.10B/15.0B 4K tokens", "EMA loss 0.3450", "RoPE 50k (W=512)", "0.48M tok/s"],
-    summary: "Live 32-chip v5p WSD decay toward zealot-base-96m-v1.",
+    bullets: ["15.00B/15.0B 4K tokens", "EMA loss 0.2315", "4K PPL 1.2539", "0 skipped steps"],
+    summary: "Completed 15B 4K WSD decay.",
     issueUrl: "https://github.com/OpenAgentsInc/psionic/issues/1294"
   },
   {
     id: "zealot-base-v1",
     stage: "distill",
     title: "zealot-base-96m-v1 trunk",
-    status: "planned",
+    status: "completed",
     step: 7153,
-    tokensBillion: 15.0,
-    emaLoss: 0.28,
-    sizeLabel: "189 MB BF16",
-    sha256: "pending-step-007153-freeze",
+    tokensBillion: 15.0009,
+    emaLoss: 0.231499,
+    sizeLabel: "239.4 MB BF16",
+    sha256: "c5bbcae6cd3148f782cea409f0b858e7cf692dc2ff4230203e07fc3874a618f5",
     gcsPath: "gs://openagentsgemini-psionic-ergo-us/zealot-v1/zealot-base-96m-v1/",
     inspectorName: "Frozen v1 trunk",
-    bullets: ["94.57M GQA 12:2", "95.19 MB FeQ8 target", "2.05M M3 labels ready", "< 2.5 ms Mac P99"],
-    summary: "Shared trunk feeding M4 multi-head FeQ8 QAT.",
-    issueUrl: "https://github.com/OpenAgentsInc/psionic/issues/1295"
+    bullets: ["94.57M GQA 12:2", "98.55% exit-code acc", "98.65% diag acc", "HF + BEP-52 live"],
+    summary: "Apache-2.0 trunk frozen on HF.",
+    issueUrl: "https://github.com/OpenAgentsInc/psionic/issues/1294"
+  },
+  {
+    id: "zealot-gate-q8-v1",
+    stage: "distill",
+    title: "zealot-gate-96m-q8-v1",
+    status: "completed",
+    step: 2000,
+    tokensBillion: 15.0009,
+    emaLoss: 0.488388,
+    sizeLabel: "95.30 MB FeQ8",
+    sha256: "a7674c0e1f7d33844ad6161131f23ac942355454107e077626edfc9f8b1e7a88",
+    gcsPath: "gs://openagentsgemini-psionic-ergo-us/zealot-v1/zealot-gate-96m-q8-v1/",
+    inspectorName: "Shipped FeQ8 gate",
+    bullets: ["95.30 MB symmetric Q8", "2.36 ms M5 Max P99", "ECE 0.0000 (50k)", "-25.66% TB4.1 tok"],
+    summary: "Default-on reflex in Psionic Code.",
+    issueUrl: "https://github.com/OpenAgentsInc/openagents/issues/15000"
   }
 ]
 
@@ -496,43 +527,45 @@ export const buildZealotDataflowNodeDetails = (input: {
     {
       unitId: "zealot-base-v1",
       inspectorName: "zealot-base-96m-v1",
-      bullets: ["189 MB BF16 trunk", "4,096 bidirectional ctx", "97.1% exit-code acc", "Apache-2.0 weights"],
-      summary: "Clean-room trunk for 5 castes.",
+      bullets: ["239.4 MB BF16 trunk", "4,096 bidirectional ctx", "98.55% exit-code acc", "Apache-2.0 weights"],
+      summary: "Clean-room trunk on HF & BEP-52.",
       details: [
-        { label: "GCS target", value: "gs://openagentsgemini-psionic-ergo-us/zealot-v1/zealot-base-96m-v1/", copy: true }
+        { label: "Hugging Face", value: "OpenAgents/zealot-base-96m-v1@4704af6ade3b", copy: true },
+        { label: "BEP-52 btmh", value: "urn:btmh:1220b5cee3da755b91c42f0c2ae245d2fc7838d7cb79066a5cafa5749a10b353a409", copy: true }
       ],
-      href: "https://github.com/OpenAgentsInc/psionic/issues/1294",
-      hrefLabel: "Issue"
+      href: "https://huggingface.co/OpenAgents/zealot-base-96m-v1",
+      hrefLabel: "Weights"
     },
     {
       unitId: "zealot-gate-q8",
       inspectorName: "zealot-gate-96m-q8",
-      bullets: ["95.19 MB symmetric Q8", "Sub-2.5ms Apple Silicon", "Gate, Watchdog, Redact", "ECE <= 0.015"],
-      summary: "Local reflex; 0B KV eviction.",
+      bullets: ["95.30 MB symmetric Q8", "2.36 ms M5 Max P99", "+8.33 pp TB 2.0 lift", "-25.66% TB 4.1 tok"],
+      summary: "Default-on reflex; 0B KV eviction.",
       details: [
-        { label: "Distillation", value: "0.6*KL + 0.3*OutcomeBCE + 0.1*Brier (psionic#1295)" }
+        { label: "Hugging Face", value: "OpenAgents/zealot-gate-96m-q8-v1@0b4c4cc7e6cb", copy: true },
+        { label: "BEP-52 btmh", value: "urn:btmh:12208b62ce02b24ea758de7282afec1e77f621b425f70260e45b40801765cee3a27f", copy: true }
       ],
-      href: "https://github.com/OpenAgentsInc/psionic/issues/1295",
-      hrefLabel: "Issue"
+      href: "https://huggingface.co/OpenAgents/zealot-gate-96m-q8-v1",
+      hrefLabel: "Weights"
     }
   ]
 }
 
 export const CANONICAL_ZEALOT_TRAINING_RUN: ZealotTrainingRunSnapshot = {
   schemaVersion: ZEALOT_TRAINING_RUN_SCHEMA_VERSION,
-  status: "stage2_active",
-  liveGcsSynced: false,
-  updatedAtIso: "2026-12-22T19:20:00Z",
-  podSlice: "zealot-zl01-pod · v5p-64 (32 chips, 3,063 GiB HBM2e)",
+  status: "trunk_frozen",
+  liveGcsSynced: true,
+  updatedAtIso: "2026-12-23T14:55:00Z",
+  podSlice: "6/6 Shipped · zealot-gate-96m-q8-v1 Live (HF + BEP-52 + TB 4.1 Promoted)",
   stage1TotalSteps: 47684,
   stage1CompletedSteps: 47684,
   stage1TokensBillion: 100.0006,
   stage2TotalSteps: 7153,
-  stage2CurrentStep: 1000,
-  stage2TokensBillion: 2.0972,
+  stage2CurrentStep: 7153,
+  stage2TokensBillion: 15.0009,
   stage2TargetTokensBillion: 15.0,
-  stage2LatestEmaLoss: 0.344991,
-  stage2LatestLoss: 0.345158,
+  stage2LatestEmaLoss: 0.231499,
+  stage2LatestLoss: 0.22746,
   stage2StepMs: 4343.8,
   stage2TokensPerSec: 482792,
   totalSkippedSteps: 0,
@@ -545,13 +578,13 @@ export const CANONICAL_ZEALOT_TRAINING_RUN: ZealotTrainingRunSnapshot = {
   uncensoredArtifacts: [...ZEALOT_UNCENSORED_ARTIFACTS],
   nodeDetails: [
     ...buildZealotDataflowNodeDetails({
-      stage2Step: 1000,
+      stage2Step: 7153,
       stage2TotalSteps: 7153,
-      stage2TokensBillion: 2.0972,
-      stage2EmaLoss: 0.344991,
+      stage2TokensBillion: 15.0009,
+      stage2EmaLoss: 0.231499,
       stage2TokPerSec: 482792,
-      stage2LatestSha: "ce09f644045fe51a581db85d38625cc97aa7d9aca5e7b1abb5e3719c7e3016fe",
-      trunkFrozen: false
+      stage2LatestSha: "c5bbcae6cd3148f782cea409f0b858e7cf692dc2ff4230203e07fc3874a618f5",
+      trunkFrozen: true
     })
   ]
 }

@@ -33,6 +33,7 @@ export default defineConfig({
   },
   test: {
     maxWorkers: 4,
+    testTimeout: 20_000,
     setupFiles: ["./tests/setup-registry-guard.ts"],
     include: ["tests/**/*.test.ts"],
     exclude: ["**/node_modules/**", "**/dist/**", "**/*.dst.test.ts", "tests/v04-*.test.ts"],

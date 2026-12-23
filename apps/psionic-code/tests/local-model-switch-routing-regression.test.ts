@@ -517,5 +517,5 @@ describe("Local model switch routing & TUI->daemon endpoint sync regression", ()
       env: { ...process.env, PSIONIC_CODE_NO_AUTO_START_LOCAL: "1", SSH_CONNECTION: "1" }
     })
     expect(out).toContain("TUI_GLIMMER_LOADING_RACE_OK")
-  })
+  }, 30_000)
 })

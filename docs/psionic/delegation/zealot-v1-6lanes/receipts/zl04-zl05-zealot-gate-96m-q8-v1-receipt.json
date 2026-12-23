@@ -76,7 +76,7 @@
       "btih": "9dae0b7d67eed551caff11fa1ac7e6f9b2b5dee7",
       "btmh": "b5cee3da755b91c42f0c2ae245d2fc7838d7cb79066a5cafa5749a10b353a409",
       "safetensorsPiecesRoot": "899cc02f0ceb7b3ecc67f1a1af168abaff7bb87cbf6faf18264109153eafb6c9",
-      "nostrNip35EventId": "41c117da4b9f6601a341a3a94348606d3f79b3a761b32aaf065dc48aad715eb0c",
+      "nostrNip35EventId": "41c117da4b9f6601a341a3a9438606d3f79b3a761b32aaf065dc48aad715eb0c",
       "pirateFaceStatus": "approved"
     },
     "zealotGate96mQ8V1": {
@@ -89,6 +89,7 @@
       "zbpePiecesRoot": "c467df7054e61a4810c130265d8fd398135e00463650c8ac8eef9a1e1a241d19",
       "nostrNip35EventId": "fff18b480f0e266892873a459284a2bc7240d0ed0861e580beee0c582d05b121",
       "pirateFaceStatus": "approved",
+      "pirateFaceListingId": "c77db486-9134-47c8-ab3f-e30a029b2951",
       "bep52SwarmSeedStatus": "ok"
     }
   },

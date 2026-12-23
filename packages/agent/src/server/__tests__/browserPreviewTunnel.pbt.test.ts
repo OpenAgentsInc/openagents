@@ -210,7 +210,7 @@ describe("browserPreviewTunnel SSRF guard, 30s single-use tickets & WS proxy (#1
             ticket: minted.ticket,
             masterSecret,
             forbiddenPorts: [port + 1],
-            nowMs: mintNowMs + elapsedMs + 1
+            nowMs: mintNowMs + elapsedMs
           })
           expect(replay.ok).toBe(false)
           if (!replay.ok) {

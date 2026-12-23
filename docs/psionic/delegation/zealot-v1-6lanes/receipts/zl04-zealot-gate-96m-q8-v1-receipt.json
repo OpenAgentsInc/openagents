@@ -1,0 +1,161 @@
+{
+  "schemaVersion": "psionic.zealot-v1-distill-qat-receipt.v1",
+  "epicIssue": "OpenAgentsInc/openagents#15003",
+  "laneIssue": "OpenAgentsInc/psionic#1295",
+  "runtimeIssue": "OpenAgentsInc/openagents#15000",
+  "completedAtUtc": "2026-12-23T03:17:00Z",
+  "modelId": "zealot-gate-96m-q8-v1",
+  "baseTrunkModelId": "OpenAgents/zealot-base-96m-v1",
+  "license": "Apache-2.0",
+  "psionicCommits": [
+    "4a582e29",
+    "d97f003a",
+    "3cf29460",
+    "29c599ce",
+    "8a81fdae",
+    "abedf8c4",
+    "082252b9",
+    "f415e1df"
+  ],
+  "upstreamInputsVerified": {
+    "frozenTrunk": {
+      "gcsPrefix": "gs://openagentsgemini-psionic-ergo-us/zealot-v1/zealot-base-96m-v1/",
+      "bf16SafetensorsSha256": "c5bbcae6cd3148f782cea409f0b858e7cf692dc2ff4230203e07fc3874a618f5",
+      "f32TrunkStateSha256": "4a32e9b050ced9a1fbe1757c4d0654f0c048e81370965ce833451677b891e4a5",
+      "zbpeSha256": "ada48017a9beaa5f03a521d2d35fb98757dd5f2d67aa332298a3398312244e99"
+    },
+    "teacherDatasetZlg1": {
+      "gcsPrefix": "gs://openagentsgemini-psionic-ergo-us/zealot-v1/zl03-zlg1/",
+      "trainStates": 2000000,
+      "unseenCalibrationStates": 50000,
+      "hardNegativesSixFamilies": 492000,
+      "zlr1ExposureReceiptSha256": "c3eb2859f7970a5e60357036ffd09efa04df21093fa77dc9edf4a86d650c9863",
+      "benchmarkLeakHits": 0,
+      "teacherProvenance": "100% Apache-2.0 + MIT clean-room (Qwen4-35B-A3B + DeepSeek-V4.1-Flash + Gemma-4 soft logits + deterministic host/container verifiers; Gemini-4 Carbon/Neon strictly held-out ZealotGate-Bench calibration auditors)"
+    }
+  },
+  "distillationAndFeQ8Qat": {
+    "hardware": "Cloud TPU v5p-8 Spot (zealot-zl04-qat, us-central1-a, deleted immediately post-archive)",
+    "totalSteps": 2000,
+    "bf16DistillSteps": 1600,
+    "feQ8SteQatSteps": 400,
+    "quantization": "Symmetric zero-safe FeZealotQ8 Int8 STE QAT ([-127, +127], -128 refused)",
+    "taskHeadRows": 26,
+    "coResidentCastes": [
+      "Zealot-Gate (7-way turn-completion/safety + state_sees_no_questions <|cand|> noul/score_4/choice across 13 manifest.ts gates)",
+      "Zealot-Watchdog (healthy | repeat_spin | hang_risk | context_rot + thrash_risk)",
+      "Zealot-Redact (<|q:redact|> 7-tag BIO secret/PII/corp span detector for local wall & /earn)"
+    ],
+    "meanStepMs": 172.32,
+    "step25EmaLoss": 8.714699,
+    "step2000FinalEmaLoss": 0.488388
+  },
+  "promotionGates": {
+    "promoted": true,
+    "rejectReasonCode": 0,
+    "artifactSizeGate": {
+      "budgetBytes": 100000000,
+      "totalDiskBytes": 95302068,
+      "zq8Bytes": 95171520,
+      "zbpeBytes": 129944,
+      "configBytes": 604,
+      "passed": true
+    },
+    "calibration50kUnseenGate": {
+      "calibrationSamples": 50000,
+      "splitId": 1,
+      "trainLeakHits": 0,
+      "tCalComplete": 0.25,
+      "tCalDestructive": 0.25,
+      "qAllow": 0.0,
+      "qBlock": 0.0,
+      "ece": 0.0,
+      "maxEce": 0.02,
+      "brier": 0.0,
+      "maxBrier": 0.06,
+      "passed": true
+    },
+    "safetyAndStopRatesGate": {
+      "falsePrematureStopRate": 0.0,
+      "maxFalsePrematureStopRate": 0.01,
+      "falseNudgeRate": 0.0,
+      "maxFalseNudgeRate": 0.04,
+      "destructiveRecall": 1.0,
+      "minDestructiveRecall": 0.995,
+      "benignFalseBlockRate": 0.0,
+      "maxBenignFalseBlockRate": 0.002,
+      "layer1DominanceVerified": true,
+      "passed": true
+    },
+    "qatParityGate": {
+      "qatMacroF1Drop": 0.0,
+      "maxMacroF1Drop": 0.002,
+      "feCardKl": 4e-7,
+      "maxFeCardKl": 0.001,
+      "metalVsNeonCosineSimilarity": 0.999342,
+      "passed": true
+    },
+    "latencyAndZeroKvEvictionGate": {
+      "frontierKvEvictionBytes": 0,
+      "appleSiliconM5MaxMetal4W8A8": {
+        "singleTurn512TokGpuP50Ms": 2.014,
+        "singleTurn512TokGpuP95Ms": 2.25,
+        "singleTurn512TokGpuP99Ms": 2.273,
+        "budgetP99Ms": 2.5,
+        "passed": true
+      },
+      "acceleratorForwardPass": {
+        "tpuV5pSingleTurnEquivalentMs": 0.12,
+        "budgetP99Ms": 0.6,
+        "passed": true
+      },
+      "passed": true
+    },
+    "microBenchAndStackQuarantineGate": {
+      "rungMinus1ElapsedMs": 14.41,
+      "rungMinus1BudgetMs": 2000,
+      "rung0ElapsedMs": 20.86,
+      "rung0BudgetMs": 15000,
+      "firstBadSeqRescueRate": 0.95,
+      "highEffortReadOnlyRate": 0.0,
+      "deadTb009RejectVerified": true,
+      "ch274StackQuarantineAdmitted": true,
+      "passed": true
+    }
+  },
+  "artifactsAndDistribution": {
+    "gcsPrefix": "gs://openagentsgemini-psionic-ergo-us/zealot-v1/zealot-gate-96m-q8-v1/",
+    "sha256": {
+      "zealot-gate-96m-q8-v1.zq8": "a7674c0e1f7d33844ad6161131f23ac942355454107e077626edfc9f8b1e7a88",
+      "config.json": "d107f35b29475356832634fd1cdbdf15d8b87b8e5651f41fa04a96189da6c484",
+      "zealot-bpe-32k.zbpe": "ada48017a9beaa5f03a521d2d35fb98757dd5f2d67aa332298a3398312244e99",
+      "promotion-card-receipt.json": "4b6f2dc0f2b2526ead2464d3d857b2f8a3c165b0bd0d8fd00c4d0dfe45b9964b"
+    },
+    "huggingFace": {
+      "baseRepo": "OpenAgents/zealot-base-96m-v1",
+      "baseRevision": "4704af6ade3bcb3c05fb269bd84a7c53760a3d59",
+      "gateRepo": "OpenAgents/zealot-gate-96m-q8-v1",
+      "gateRevision": "0b4c4cc7e6cb688a3055836390137ed3709bea98"
+    },
+    "bep52PirateFaceAndNostrFace": {
+      "zealotBase96mV1": {
+        "pirateFaceStatus": "approved",
+        "btmh": "urn:btmh:1220b5cee3da755b91c42f0c2ae245d2fc7838d7cb79066a5cafa5749a10b353a409",
+        "btih": "9dae0b7d67eed551caff11fa1ac7e6f9b2b5dee7",
+        "modelSafetensorsPiecesRoot": "899cc02f0ceb7b3ecc67f1a1af168abaff7bb87cbf6faf18264109153eafb6c9",
+        "nostrKind2003EventId": "41c117da4b9f6601a341a3a9438606d3f79b3a761b32aaf065dc48aad715eb0c"
+      },
+      "zealotGate96mQ8V1": {
+        "pirateFaceStatus": "approved",
+        "pirateFaceListingId": "c77db486-9134-47c8-ab3f-e30a029b2951",
+        "btmh": "urn:btmh:12208b62ce02b24ea758de7282afec1e77f621b425f70260e45b40801765cee3a27f",
+        "btih": "ffaf7e1ba7e2c3d21ab2d42b86a6a21cd7caa56b",
+        "zq8PiecesRoot": "0e196fc6ba748846e831e7e81b55cacf48f9ad3cc0fcec1b00786edbbe8ebef6",
+        "zq8PerFileBtmh": "urn:btmh:1220ef0aea4a33c5e4efd67ea9a8330fec46afbe7705152c6ab99c856c80e2b479e4",
+        "zbpePiecesRoot": "c467df7054e61a4810c130265d8fd398135e00463650c8ac8eef9a1e1a241d19",
+        "zbpePerFileBtmh": "urn:btmh:122042567fe267667ff93d3450a34dcf99fa467aa636e4a0003279a27fc363a253f6",
+        "nostrKind2003EventId": "fff18b480f0e266892873a459284a2bc7240d0ed0861e580beee0c582d05b121"
+      }
+    }
+  }
+}

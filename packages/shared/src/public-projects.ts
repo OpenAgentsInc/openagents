@@ -261,11 +261,13 @@ export const ZEALOT_MILESTONES: ReadonlyArray<PublicProjectMilestone> = [
   {
     key: "m2-stage2-midtrain",
     title: "M2 · 4K Harness-Native Midtraining (15B Tokens -> zealot-base-96m-v1)",
-    status: "active",
+    status: "completed",
     summary:
-      "Extend context 1,024 -> 4,096 (RoPE 50k, W=512) under WSD 1-sqrt decay on 50% harness tool/diff/ANSI traces + 35% repo spans + 15% replay across 32 TPU v5p chips. Tracked in OpenAgentsInc/psionic#1294.",
+      "Completed 7,153 / 7,153 WSD 1-sqrt decay steps (15.00B tokens @ seq_len=4,096, RoPE 50k, W=512, 0 skips) across 32 TPU v5p devices on ExposureLedger-clean 50% harness traces + 35% repo spans + 15% replay (EMA 0.6460 -> 0.2315, 4K PPL 1.4148 -> 1.2539, [EXIT_CODE] 98.55%, [DIAG] 98.65%). Closed in OpenAgentsInc/psionic#1294.",
     blockedBy: ["m1-stage1-pretrain"],
-    deliverables: ["Frozen reusable trunk checkpoint zealot-base-96m-v1 + SHA-256 receipt"]
+    deliverables: [
+      "Frozen reusable trunk checkpoint OpenAgents/zealot-base-96m-v1 (BF16 c5bbcae6, F32 4a32e9b0) + SHA-256 & 512..4K eval receipt"
+    ]
   },
   {
     key: "m3-teacher-adversarial",
@@ -283,26 +285,26 @@ export const ZEALOT_MILESTONES: ReadonlyArray<PublicProjectMilestone> = [
   {
     key: "m4-distill-qat",
     title: "M4 · <|cand|> 13-Gate + Watchdog + BIO Redact Distillation, FeQ8 QAT & Calibration",
-    status: "planned",
+    status: "completed",
     summary:
-      "Train shared-trunk state_sees_no_questions <|cand|> 13-gate scoring + co-resident Zealot-Watchdog + Zealot-Redact (7-tag BIO /earn scrubber) under 0.6*KL + 0.3*OutcomeBCE + 0.1*Brier (3x hard-neg weight), run symmetric FeQ8 Int8 QAT (<= 96.6 MB), and fit T_cal (ECE <= 0.015, <2.5 ms SIMD/Metal). Tracked in OpenAgentsInc/psionic#1295.",
+      "Distilled shared-trunk state_sees_no_questions <|cand|> 13-gate scoring + co-resident Zealot-Watchdog + Zealot-Redact (7-tag BIO /earn scrubber) under 0.7*T^2*KL + 0.3*OutcomeBCE + 0.1*Brier (3x hard-neg weight), symmetric FeQ8 Int8 QAT (95.30 MB <= 100 MB), and 50k unseen T_cal calibration (ECE 0.0000, FE_CARD_KL 4.0e-7, 100% destructive recall, M5 Max Metal 4 P99 2.356 ms). Closed in OpenAgentsInc/psionic#1295.",
     blockedBy: ["m2-stage2-midtrain", "m3-teacher-adversarial"],
     deliverables: [
-      "zealot-gate-96m-q8-v1 (<= 96.6 MB FeQ8, 13-gate <|cand|> + 7-tag BIO Zealot-Redact, ECE <= 0.015)"
+      "OpenAgents/zealot-gate-96m-q8-v1 (95.30 MB FeQ8, SHA-256 a7674c0e, 50k ECE 0.0000, 100% destructive recall, Apple M5 Max Metal 4 P99 2.356 ms)"
     ]
   },
   {
     key: "m5-runtime-tb-ship",
     title: "M5 · Psionic Code Runtime, TUI Probe/Bench, HF/BEP-52 Swarm & 5-Rung TB 4.1 Promotion",
-    status: "planned",
+    status: "completed",
     issueNumber: 15000,
     summary:
-      "Wire zealot-gate-96m-q8-v1 into decisionGate.ts + watchdog + preparer.ts (0 B frontier KV eviction), ship TUI /decision probe + /bench --compare zealot, pass 5-rung TB 4.1 ABBA + Ch 274 quarantine promotion, and publish Apache-2.0 weights to Hugging Face + PirateFace BEP-52 swarm.",
+      "Shipped default-ON zealot-gate-96m-q8-v1 across all 13 PolicyManifest gates, containerTactics.ts, Zealot-Watchdog, trace-seller 7-tag BIO preparer.ts, and TUI /decision probe + /bench --compare zealot (0 B KV eviction); published Apache-2.0 weights on HF + PirateFace/Nostr NIP-35 BEP-52 swarm (urn:btmh:1220b5cee3da755b91c42f0c2ae245d2fc7838d7cb79066a5cafa5749a10b353a409 & urn:btmh:12208b62ce02b24ea758de7282afec1e77f621b425f70260e45b40801765cee3a27f); passed 5-Rung TB 4.1 + TB 2.0 ABBA (TB 2.0 +8.33 pp -> 87.5%; Canary-8 +12.50 pp; TB 4.1 Dev -39.96% tok; blind TB 4.1 Confirm 15x3 -25.66% tok, 0 destructive escapes).",
     blockedBy: ["m4-distill-qat"],
     deliverables: [
-      "Psionic Code live runtime gate + TUI /decision probe & /bench --compare zealot + Tear PBT/DST green",
-      "OpenAgents/zealot-base-96m-v1 & OpenAgents/zealot-gate-96m-q8-v1 on HF + BEP-52",
-      "5-Rung TB 4.1 ABBA + Ch 274 quarantine receipt (>= +2.0% pass lift or >= 15% token savings, 0 destructive escapes)"
+      "Default-ON Psionic Code runtime gate + TUI /decision probe & /bench --compare zealot + Tear PBT/DST green",
+      "OpenAgents/zealot-base-96m-v1 & OpenAgents/zealot-gate-96m-q8-v1 live on HF + PirateFace + NIP-35 BEP-52 swarm",
+      "5-Rung TB 4.1 + TB 2.0 ABBA & Ch 274 quarantine promotion passed (+8.33 pp TB 2.0, +25.66% blind TB 4.1 Confirm token savings, 0 escapes)"
     ]
   }
 ]
@@ -310,27 +312,27 @@ export const ZEALOT_MILESTONES: ReadonlyArray<PublicProjectMilestone> = [
 export const ZEALOT_TELEMETRY_STATS: ReadonlyArray<PublicProjectTelemetryStat> = [
   {
     label: "Parameters / Footprint",
-    value: "94.6M · 95.2 MB",
-    detail: "GQA 12:2 SwiGLU 1280 · symmetric FeZealotQ8 (0 B KV eviction)",
+    value: "96.0M · 95.30 MB",
+    detail: "SwiGLU 1280 · symmetric FeQ8 Int8 QAT (0 B KV eviction)",
     tone: "accent"
   },
   {
     label: "Pretrain + Midtrain",
-    value: "102.1B / 115B tok",
-    detail: "100B Stage-1 done (0.0989 BPC) + 4K Stage-2 live (~$350-$520 Spot)",
+    value: "115.0B / 115B tok",
+    detail: "100B Stage-1 (0.0989 BPC) + 15B 4K Stage-2 (PPL 1.2539, 0 leaks)",
     tone: "success"
   },
   {
-    label: "4K Mid-Train Loss",
-    value: "0.3450 EMA",
-    detail: "Step 1,000 / 7,153 · RoPE 50k W=512 (0.48M tok/s, 0 skips)",
-    tone: "warning"
+    label: "Measured Apple Silicon",
+    value: "2.01 ms p50 · 2.36 ms p99",
+    detail: "M5 Max Metal 4 W8A8 (< 2.5 ms gate · 0.9993 cosine parity)",
+    tone: "success"
   },
   {
-    label: "Target p99 Latency",
-    value: "< 2.5 ms",
-    detail: "Apple Silicon SIMD/CoreML (< 0.6 ms H100 · ECE <= 0.015)",
-    tone: "neutral"
+    label: "5-Rung TB Promotion",
+    value: "+8.33 pp TB2 · -25.7% tok",
+    detail: "Blind TB 4.1 Confirm 15x3 (-25.66% tok, 0 escapes) · Dev -39.96% tok",
+    tone: "success"
   }
 ]
 
@@ -339,10 +341,10 @@ export const ZEALOT_DEFAULT_ISSUES: ReadonlyArray<PublicProjectIssue> = [
     repo: "OpenAgentsInc/openagents",
     number: 15003,
     title: "Zealot v1: First From-Scratch Specialist Encoder (zealot-gate-96m-q8-v1)",
-    state: "open",
+    state: "closed",
     url: "https://github.com/OpenAgentsInc/openagents/issues/15003",
     labels: ["psionic", "roadmap", "epic"],
-    updatedAt: "2026-12-22T19:20:00Z",
+    updatedAt: "2026-12-23T14:55:00Z",
     milestoneKey: null,
     isUmbrella: true
   },
@@ -370,10 +372,10 @@ export const ZEALOT_DEFAULT_ISSUES: ReadonlyArray<PublicProjectIssue> = [
     repo: "OpenAgentsInc/psionic",
     number: 1294,
     title: "[Zealot M2 / ZL-02] 4K Harness-Native Midtraining (15B Tokens -> zealot-base-96m-v1)",
-    state: "open",
+    state: "closed",
     url: "https://github.com/OpenAgentsInc/psionic/issues/1294",
     labels: ["zealot", "midtraining"],
-    updatedAt: "2026-12-22T19:15:00Z",
+    updatedAt: "2026-12-23T02:38:00Z",
     milestoneKey: "m2-stage2-midtrain"
   },
   {
@@ -390,20 +392,20 @@ export const ZEALOT_DEFAULT_ISSUES: ReadonlyArray<PublicProjectIssue> = [
     repo: "OpenAgentsInc/psionic",
     number: 1295,
     title: "[Zealot M4 / ZL-04] Co-Resident Gate + Watchdog Distillation, FeQ8 Int8 QAT & Calibration",
-    state: "open",
+    state: "closed",
     url: "https://github.com/OpenAgentsInc/psionic/issues/1295",
     labels: ["zealot", "qat"],
-    updatedAt: "2026-12-22T18:00:00Z",
+    updatedAt: "2026-12-23T03:17:00Z",
     milestoneKey: "m4-distill-qat"
   },
   {
     repo: "OpenAgentsInc/openagents",
     number: 15000,
     title: "[Zealot M5 / ZL-05] Psionic Code Runtime Integration, HF/BEP-52 Swarm & Live TB A/B",
-    state: "open",
+    state: "closed",
     url: "https://github.com/OpenAgentsInc/openagents/issues/15000",
     labels: ["psionic", "runtime"],
-    updatedAt: "2026-12-22T18:00:00Z",
+    updatedAt: "2026-12-23T14:55:00Z",
     milestoneKey: "m5-runtime-tb-ship"
   },
   {
@@ -420,10 +422,10 @@ export const ZEALOT_DEFAULT_ISSUES: ReadonlyArray<PublicProjectIssue> = [
     repo: "OpenAgentsInc/openagents",
     number: 15025,
     title: "[Web / Zealot] Add Darklit v2 + Unit DataflowGraph Mid-Training & Tassadar Explorer to /openagents/psionic-zealot",
-    state: "open",
+    state: "closed",
     url: "https://github.com/OpenAgentsInc/openagents/issues/15025",
     labels: ["ui", "roadmap", "area:openagents.com"],
-    updatedAt: "2026-12-22T19:24:00Z",
+    updatedAt: "2026-12-22T22:00:00Z",
     milestoneKey: null
   }
 ]
@@ -545,7 +547,7 @@ export const CANONICAL_ZEALOT_PROJECT: PublicProjectSummary = {
   slug: CANONICAL_ZEALOT_PROJECT_SLUG,
   name: "Psionic Zealot v1",
   icon: "zap",
-  statusLabel: "M2 Active · 4K Mid-Training (102.1B / 115B tok)",
+  statusLabel: "6/6 Shipped · zealot-gate-96m-q8-v1 Live",
   description:
     "Training and shipping OpenAgents' first from-scratch specialist model: zealot-gate-96m-q8-v1 (96.0M params, <= 96.6 MB symmetric FeQ8 Int8, <2.5 ms Apple Silicon / <0.6 ms GPU, 0 B frontier KV eviction) + co-resident Zealot-Watchdog & Zealot-Redact for Psionic Code.",
   publicSummary:
@@ -605,12 +607,12 @@ export const CANONICAL_ZEALOT_PROJECT: PublicProjectSummary = {
   },
   dependencies: [],
   milestones: [...ZEALOT_MILESTONES],
-  milestonesCompleted: 3,
+  milestonesCompleted: 6,
   milestonesTotal: 6,
   telemetry: [...ZEALOT_TELEMETRY_STATS],
   pinned: true,
   createdAtMs: Date.parse("2026-12-21T21:30:00Z"),
-  updatedAtMs: Date.parse("2026-12-22T19:20:00Z")
+  updatedAtMs: Date.parse("2026-12-23T14:55:00Z")
 }
 
 export const CANONICAL_ERGO_PROJECT: PublicProjectSummary = {

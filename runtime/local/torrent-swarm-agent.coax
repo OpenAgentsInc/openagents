@@ -1011,6 +1011,40 @@ oa_submit_live :: (
   sub_url_buf: [512] u8;
   sub_url := pf_http_cat(base_url, "/api/community-torrents", "", sub_url_buf[..]);
   rsub := http_do(hw[..], "POST", sub_url, pf_hdrs[..], jo_text(jo_sub[..]), 120000, 0, resp_body[..]);
+  if rsub.error == HTTP_OK && rsub.code == 422 && proof_parts > 0 {
+    // PirateFace block proofs are optional (`pirateface/seed/proofs.py`); retry once without
+    // `blockProofParts` if edge storage has not replicated the uploaded proof part yet.
+    jo_retry: [1] Jo;
+    jo_start(jo_retry[..], req_json[..]);
+    jo_obj(jo_retry[..]);
+    jo_key(jo_retry[..], "repoId"); jo_str(jo_retry[..], repo);
+    jo_key(jo_retry[..], "revision"); jo_str(jo_retry[..], rev);
+    jo_key(jo_retry[..], "magnet"); jo_str(jo_retry[..], magnet);
+    jo_key(jo_retry[..], "license"); jo_str(jo_retry[..], lic);
+    jo_key(jo_retry[..], "evidence"); jo_str(jo_retry[..], evidence);
+    jo_key(jo_retry[..], "manifest"); jo_arr(jo_retry[..]);
+    for fi: 0..<summaries.count {
+      jo_obj(jo_retry[..]);
+      jo_key(jo_retry[..], "path"); jo_str(jo_retry[..], summaries[fi].rel_path);
+      jo_key(jo_retry[..], "sha256"); jo_str(jo_retry[..], cast(string) summaries[fi].sha256_hex[..]);
+      jo_end(jo_retry[..]);
+    }
+    jo_end(jo_retry[..]);
+    jo_key(jo_retry[..], "torrent"); jo_str(jo_retry[..], torrent_b64);
+    jo_key(jo_retry[..], "submissionTermsVersion"); jo_str(jo_retry[..], OA_PF_TERMS_VERSION);
+    jo_key(jo_retry[..], "redistributionConfirmed"); jo_bool(jo_retry[..], true);
+    jo_key(jo_retry[..], "accuracyConfirmed"); jo_bool(jo_retry[..], true);
+    jo_key(jo_retry[..], "reviewAcknowledged"); jo_bool(jo_retry[..], true);
+    jo_key(jo_retry[..], "privacyAcknowledged"); jo_bool(jo_retry[..], true);
+    jo_key(jo_retry[..], "termsAccepted"); jo_bool(jo_retry[..], true);
+    jo_end(jo_retry[..]);
+    if !jo_retry[0].bad {
+      rsub = http_do(hw[..], "POST", sub_url, pf_hdrs[..], jo_text(jo_retry[..]), 120000, 0, resp_body[..]);
+      if rsub.error == HTTP_OK && (rsub.code == 200 || rsub.code == 409) {
+        proof_parts = 0;
+      }
+    }
+  }
   if rsub.error != HTTP_OK {
     tool_err("openagents-swarm submit: community-torrents transport failed: ");
     tool_errln(http_error_text(rsub.error));
@@ -1889,7 +1923,7 @@ oa_cmd_search :: (a: [] Args) -> int #effects(all) {
 
   hw: [1] HttpWork;
   pf_client: [1] PfHttpClient;
-  pf_client[0] = PfHttpClient.{base_url = base_url};
+  pf_client[0] = PfHttpClient.{base_url = base_url, user_agent = "User-Agent: openagents-swarm/1.0"};
 
   body_buf: [262144] u8;
   jnodes: [4096] JvNode;

@@ -12,7 +12,7 @@
   "parentProjectSlug": null,
   "slug": "psionic-zealot",
   "name": "Psionic Zealot v1",
-  "statusLabel": "Completed · Shipped Default-ON in Psionic Code (6/6 Milestones · HF + BEP-52 Live)",
+  "statusLabel": "6/6 Shipped · zealot-gate-96m-q8-v1 Live",
   "description": "Training and shipping OpenAgents' first from-scratch specialist model: zealot-gate-96m-q8-v1 (96.0M params, <= 96.6 MB symmetric FeQ8 Int8, <2.5 ms Apple Silicon / <0.6 ms GPU, 0 B frontier KV eviction) + co-resident Zealot-Watchdog & Zealot-Redact for Psionic Code.",
   "publicSummary": "From-scratch 96.0M-parameter bidirectional specialist encoder (zealot-base-96m -> zealot-gate-96m-q8-v1) trained in zero-Python Coax + TPU StableHLO Dion3 on 115B decontaminated code, diff, and CLI tokens (~$350-$520 Spot compute) with Apache-2.0 teacher KL, <|cand|> packing, 7-tag BIO /earn redaction, and 6-family adversarial hard negatives.",
   "goal": "Ship calibrated <2.5 ms turn-completion, premature-stop, destructive-command, and thrash/hang classification in Psionic Code with zero frontier KV cache eviction and >= +2.0% Terminal-Bench pass lift (or >= 15% frontier token savings).",
