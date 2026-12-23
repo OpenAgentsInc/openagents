@@ -4,35 +4,28 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Centered canonical PSIONIC_MARK geometry (packages/ui/src/icons/psionic-code-mark.ts) -->
-    <!-- Scaled to 54dp height inside the 66dp adaptive-icon safe zone; ink center (32, 30.483) -> (54, 54) -->
+    <!-- Standalone electric-blue Greek Psi (Ψ), centered inside the 66dp adaptive-icon safe zone -->
     <group
         android:translateX="54"
         android:translateY="54">
         <group
-            android:scaleX="1.1748"
-            android:scaleY="1.1748">
+            android:scaleX="0.08408"
+            android:scaleY="0.08408">
             <group
-                android:translateX="-32"
-                android:translateY="-30.483">
+                android:translateX="-512"
+                android:translateY="-512">
                 <path
                     android:fillColor="#00000000"
-                    android:pathData="M15.622,25.5a18,18 0 1,0 32.757,0"
-                    android:strokeColor="#FFFFFF"
-                    android:strokeLineCap="round"
-                    android:strokeWidth="5" />
-                <path
-                    android:fillColor="#00000000"
-                    android:pathData="M23.5,13v8a8.5,8.5 0 0,0 17,0v-8"
+                    android:pathData="M302,268V420A210,210 0 0,0 722,420V268"
                     android:strokeColor="#7DD3FC"
                     android:strokeLineCap="round"
-                    android:strokeWidth="4.5" />
+                    android:strokeWidth="66" />
                 <path
                     android:fillColor="#00000000"
-                    android:pathData="M32,10v29"
+                    android:pathData="M512,216V808"
                     android:strokeColor="#FFFFFF"
                     android:strokeLineCap="round"
-                    android:strokeWidth="5" />
+                    android:strokeWidth="74" />
             </group>
         </group>
     </group>
