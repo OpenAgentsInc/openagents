@@ -354,13 +354,22 @@ describe("SWUI-04: Unified Public Top Nav, /swarm Showcase & /models/:slug BEP 5
     "renders Psionic Zealot 96M model card (/models/zealot and aliases) with FeQ8 checkpoint strip, 16-layer diagram, ABBA benchmark chart, 5-rung table, and 4 stream/seed guides",
     () =>
       Effect.gen(function*() {
+        for (const m of modelsContent.models) {
+          assert.isTrue(
+            m.primaryId === "openagents" || m.primaryId.startsWith("openagents/"),
+            `Model ${m.slug} primaryId "${m.primaryId}" must carry the openagents/ prefix`
+          )
+        }
+        assert.notInclude(JSON.stringify(modelsContent), "local/")
+
         for (const alias of [
           "zealot",
+          "openagents/zealot",
           "zealot-gate-96m-q8-v1",
           "zealot-gate",
           "zealot-base-96m-v1",
           "psionic-zealot",
-          "local/zealot-gate-96m-q8-v1"
+          "openagents/zealot-gate-96m-q8-v1"
         ]) {
           const resolved = findModelBySlug(alias)
           assert.isNotNull(resolved, `Expected Zealot entry for alias "${alias}"`)

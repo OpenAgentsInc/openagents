@@ -28,7 +28,7 @@ Psionic Qwen 4 Abliterated ([`/models/pq4a`]({{origin}}/models/pq4a)) is a 35B-A
 | --- | --- | --- | --- |
 | `openagents/pq4a-confidential` | Intel TDX + NVIDIA H100 CC | 1,000,000 tokens | 111.6 tok/s |
 | `openagents/pq4a` | Cloud TPU v6e-8 | 1,000,000 tokens | 3,238 tok/s |
-| `psionic-qwen4-35b-a3b` | Local Apple Silicon / CUDA | 262,144–1M tokens | 60.5 tok/s (M-series) |
+| `openagents/pq4a` (Local) | Local Apple Silicon / CUDA | 262,144–1M tokens | 60.5 tok/s (M-series) |
 
 ## Python SDK
 

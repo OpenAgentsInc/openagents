@@ -1,6 +1,6 @@
 # Invariants — docs/INVARIANTS-CROSS-CUTTING.md
 
-> Scope: Cross-cutting & general repository invariants (10 invariants). Indexed from root [INVARIANTS.md](../INVARIANTS.md).
+> Scope: Cross-cutting & general repository invariants (11 invariants). Indexed from root [INVARIANTS.md](../INVARIANTS.md).
 
 ## OpenAgents v1.0 UI is USD credits only — zero Bitcoin, Lightning, or sats in v1 UI
 
@@ -41,3 +41,7 @@ All local Apple Silicon Metal engines (`vendor/psionic/psionic/platform/metal-ho
 ## 10. 100% of Google / Gemini inference routes strictly through the OpenAgents API
 
 Every client, app (`apps/psionic-code/`, `apps/desktop/`, `apps/web/` client), subagent harness, Terminal-Bench eval, benchmark runner, script, and smoke test calling any Google/Gemini model (`google/gemini-4-neon`, `google/gemini-4-carbon`, `google/gemini-4-hydrogen`, `google/gemini-3.8-flash`, or any other Google model) MUST route exclusively through the OpenAgents API (`https://openagents.com/api/v1`, or `https://staging.openagents.com/api/v1` / local `apps/web` dev server when verifying gateway changes). Direct calls to `generativelanguage.googleapis.com`, direct Vertex AI endpoints, direct `GEMINI_API_KEY` usage, or in-process `fetchImpl` shims bypassing `/api/v1` are strictly forbidden everywhere outside the OpenAgents server-side gateway implementation itself. Missing OpenAgents Cloud credentials must be reported as a blocker rather than worked around with direct Google keys.
+
+## 11. Canonical `openagents/` prefix for all OpenAgents / Psionic model IDs
+
+Every first-party OpenAgents / Psionic model ID presented in model catalogs (`/models`), model cards (`/models/:slug`), `/swarm`, public documentation (`/docs/models/*`), `site-next`, `app-next`, and `/api/v1/models` MUST carry the `openagents/` prefix (e.g. `openagents/pq4a-confidential`, `openagents/pq4a`, `openagents/zealot-gate-96m-q8-v1`, `openagents/zealot-base-96m-v1`, `openagents/inkling-2-mini`, `openagents/inkling-2-mini-base`, `openagents/muse-glimmer-1.5`, `openagents/parakeet-tdt-0.6b-v3`). Never display `local/`, `psionic/`, or bare unprefixed strings as the canonical model ID of an OpenAgents model.

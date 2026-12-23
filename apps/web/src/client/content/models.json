@@ -110,7 +110,7 @@
       "specs": [
         { "label": "Primary API ID", "value": "openagents/pq4a-confidential", "mono": true },
         { "label": "Fleet API ID", "value": "openagents/pq4a", "mono": true },
-        { "label": "Local model ID", "value": "psionic/qwen4-35b-a3b", "mono": true },
+        { "label": "Weights repo ID", "value": "OpenAgents/psionic-qwen4-abliterated", "mono": true },
         { "label": "Surgical checkpoint", "value": "v35_L11_24 (sha256: 8872c9f5cadfda57)", "mono": true },
         { "label": "Architecture", "value": "35B total / 3B active MoE (30 GDN + 10 QSA + PLE, 40 layers)" },
         { "label": "Context window", "value": "1,000,000 tokens (256K kv_q8 default locally)" },
@@ -173,25 +173,27 @@
           ["v35_L11_24", "Surgical LoRA (.tar.gz)", "49.2 MB · 86.3 MB safetensors", "L11–L24 PEFT adapter (sha256: 8872c9f5)"],
           ["openagents/pq4a-confidential", "Intel TDX + H100 CC", "Hosted", "Hardware attestation + VRAM zeroing"],
           ["openagents/pq4a", "Cloud TPU v6e-8", "Hosted", "Up to 3,239 tok/s fleet throughput"],
-          ["qwen4-35b-a3b-q4km", "Local Mac / CUDA", "32.9 GB · 36 GB Mac / 24 GB CUDA", "256K kv_q8 default; 1M on 64 GB Mac"],
-          ["qwen4-35b-a3b-iq2xs", "Local Mac / CUDA", "13.0 GB · 16 GB Mac / 12 GB CUDA", "Compact 2-bit split GGUF"],
-          ["qwen4-mtp-q4km", "Companion drafter", "Optional MTP head", "Speculative decoding acceleration"],
-          ["qwen4-mmproj-bf16", "Companion vision", "Optional projector", "Multimodal image input support"]
+          ["openagents/pq4a-q4km", "Local Mac / CUDA", "32.9 GB · 36 GB Mac / 24 GB CUDA", "256K kv_q8 default; 1M on 64 GB Mac"],
+          ["openagents/pq4a-iq2xs", "Local Mac / CUDA", "13.0 GB · 16 GB Mac / 12 GB CUDA", "Compact 2-bit split GGUF"],
+          ["openagents/pq4a-mtp-q4km", "Companion drafter", "Optional MTP head", "Speculative decoding acceleration"],
+          ["openagents/pq4a-mmproj-bf16", "Companion vision", "Optional projector", "Multimodal image input support"]
         ]
       }
     },
     {
       "slug": "zealot",
       "aliases": [
+        "openagents/zealot-gate-96m-q8-v1",
+        "openagents/zealot-base-96m-v1",
+        "openagents/zealot",
         "zealot-gate-96m-q8-v1",
         "zealot-gate",
         "zealot-base-96m-v1",
-        "psionic-zealot",
-        "local/zealot-gate-96m-q8-v1"
+        "psionic-zealot"
       ],
       "name": "Psionic Zealot 96M",
       "category": "Harness specialist · Open weights",
-      "primaryId": "local/zealot-gate-96m-q8-v1",
+      "primaryId": "openagents/zealot-gate-96m-q8-v1",
       "tagline": "96M from-scratch bidirectional harness encoder in 95.2 MB FeQ8 Int8 with 2.27 ms Metal 4 p99 latency, 0 B KV eviction, and 25.7% frontier token savings.",
       "summary": "Pretrained on 115B clean-room tokens (zealot-base-96m-v1) and distilled on 2.00M ZLG1 states with 492k counterfactual hard negatives, Zealot co-hosts a 7-way turn gate, 13 candidate-isolated policy gates, a 4-way trajectory watchdog, and a 7-tag BIO secret redactor.",
       "checkpoint": {
@@ -269,8 +271,13 @@
       ],
       "specs": [
         {
-          "label": "Local model ID",
-          "value": "local/zealot-gate-96m-q8-v1",
+          "label": "Primary model ID",
+          "value": "openagents/zealot-gate-96m-q8-v1",
+          "mono": true
+        },
+        {
+          "label": "Base trunk ID",
+          "value": "openagents/zealot-base-96m-v1",
           "mono": true
         },
         {
@@ -430,7 +437,7 @@
         ],
         "rows": [
           [
-            "zealot-gate-96m-q8-v1.zq8",
+            "openagents/zealot-gate-96m-q8-v1",
             "ZQ8V0001 FeQ8 Int8",
             "95.2 MB",
             "Co-resident 13-Gate + Watchdog + 7-BIO Redact (sha256: a7674c0e)"
@@ -442,7 +449,7 @@
             "Harness-native BPE tokenizer + caste tokens (sha256: ada48017)"
           ],
           [
-            "OpenAgents/zealot-base-96m-v1",
+            "openagents/zealot-base-96m-v1",
             "BF16 Safetensors",
             "192.0 MB",
             "Frozen 115B Stage-1+2 pretrained trunk (sha256: c5bbcae6)"
@@ -565,9 +572,10 @@
     },
     {
       "slug": "inkling-2-mini",
+      "aliases": ["openagents/inkling-2-mini", "openagents/inkling-2-mini-64k", "openagents/inkling-2-mini-1m", "inkling-2-mini-64k"],
       "name": "Inkling 2 Mini",
       "category": "Local coding · Open weights",
-      "primaryId": "inkling-2-mini",
+      "primaryId": "openagents/inkling-2-mini",
       "tagline": "26.4B MoE / 3.4B active 3x looped coding model tuned for fast, zero-auth local execution on 12 GB–32 GB Macs and 8 GB CUDA GPUs.",
       "summary": "Inkling 2 Mini powers local Agent Q out of the box inside OpenAgents Desktop with hardware-matched quantization, optional DSpark MTP speculative drafting (+640 MB), and uncensored LoRA or Maple Attention overlays.",
       "swarm": {
@@ -576,7 +584,7 @@
         "sha256": "cbdf3fa9dc50a4124977980f37da4f1fa764b0cfe800d275cd43d26ce2a81af4",
         "fileName": "Inkling-2-Mini-IQ4_NL.gguf",
         "sizeLabel": "17.6 GB · IQ4_NL",
-        "playgroundHref": "/playground?model=inkling-2-mini-64k",
+        "playgroundHref": "/playground?model=openagents%2Finkling-2-mini-64k",
         "seedHref": "openagents://swarm/seed?btmh=urn:btmh:1220d42ed89f2fcc53c10eb110b9f240b3a651f45c0ecf316181e31a040a73744727&name=Inkling-2-Mini"
       },
       "highlights": [
@@ -585,13 +593,13 @@
         { "label": "Local cost", "value": "$0.00 offline" }
       ],
       "actions": [
-        { "label": "Try in Playground", "href": "/playground?model=inkling-2-mini-64k", "primary": true },
+        { "label": "Try in Playground", "href": "/playground?model=openagents%2Finkling-2-mini-64k", "primary": true },
         { "label": "Download Desktop", "href": "/download" },
         { "label": "Desktop & CLI docs", "href": "/docs/desktop", "native": true },
         { "label": "Weights on Hugging Face", "href": "https://huggingface.co/ggml-org/Inkling-2-Mini-GGUF", "external": true }
       ],
       "specs": [
-        { "label": "Default variant ID", "value": "inkling-2-mini", "mono": true },
+        { "label": "Primary model ID", "value": "openagents/inkling-2-mini", "mono": true },
         { "label": "Architecture", "value": "26.4B MoE / 3.4B active, 3x looped transformer" },
         { "label": "Speculative drafter", "value": "DSpark MTP companion (+640 MB, optional)" },
         { "label": "Overlays", "value": "Uncensored LoRA (+44 MB) · Maple Attention (+2.3 GB)" },
@@ -605,20 +613,21 @@
       "variants": {
         "columns": ["Variant", "Quantization", "Size", "Recommended hardware"],
         "rows": [
-          ["inkling-2-mini", "IQ4_NL", "17.6 GB", "32 GB+ Mac / 8 GB CUDA"],
-          ["inkling-2-mini-uncensored-q4k", "AD-Q4_K", "16.5 GB", "24 GB Mac / 8 GB CUDA"],
-          ["inkling-2-mini-uncensored-iq3s", "AD-IQ3_S", "13.3 GB", "16 GB Mac / 8 GB CUDA"],
-          ["inkling-2-mini-uncensored-iq2m", "AD-IQ2_M", "8.7 GB", "12 GB Mac / 8 GB CUDA"],
-          ["inkling-2-mini-uncensored-lora", "IQ4_NL + LoRA", "+44 MB", "Overlay on base IQ4_NL"],
-          ["inkling-2-mini-uncensored-maple", "IQ4_NL + Maple", "+2.3 GB", "Attention overlay on base IQ4_NL"]
+          ["openagents/inkling-2-mini", "IQ4_NL", "17.6 GB", "32 GB+ Mac / 8 GB CUDA"],
+          ["openagents/inkling-2-mini-uncensored-q4k", "AD-Q4_K", "16.5 GB", "24 GB Mac / 8 GB CUDA"],
+          ["openagents/inkling-2-mini-uncensored-iq3s", "AD-IQ3_S", "13.3 GB", "16 GB Mac / 8 GB CUDA"],
+          ["openagents/inkling-2-mini-uncensored-iq2m", "AD-IQ2_M", "8.7 GB", "12 GB Mac / 8 GB CUDA"],
+          ["openagents/inkling-2-mini-uncensored-lora", "IQ4_NL + LoRA", "+44 MB", "Overlay on base IQ4_NL"],
+          ["openagents/inkling-2-mini-uncensored-maple", "IQ4_NL + Maple", "+2.3 GB", "Attention overlay on base IQ4_NL"]
         ]
       }
     },
     {
       "slug": "inkling-2-mini-base",
+      "aliases": ["openagents/inkling-2-mini-base"],
       "name": "Inkling 2 Mini Base",
       "category": "Completions · Open weights",
-      "primaryId": "inkling-2-mini-base",
+      "primaryId": "openagents/inkling-2-mini-base",
       "tagline": "Raw 512K base-model completions with token logprobs, stop sequences, and BEP 52 verified weights for research and LoRA forging.",
       "summary": "Inkling 2 Mini Base exposes the un-chat-formatted 26.4B MoE / 3.4B active 3x looped checkpoint on /v1/completions and local Metal/CUDA runtimes for fill-in-the-middle, logprob inspection, and Surgical LoRA training.",
       "swarm": {
@@ -627,7 +636,7 @@
         "sha256": "36e99f1f56ca33cb356f19d7e3822938f65af1cde978ad13170238928d4c955f",
         "fileName": "Inkling-2-Mini-Uncensored-AD-Q4_K.gguf",
         "sizeLabel": "16.5 GB · AD-Q4_K",
-        "playgroundHref": "/playground?model=inkling-2-mini-base",
+        "playgroundHref": "/playground?model=openagents%2Finkling-2-mini-base",
         "seedHref": "openagents://swarm/seed?btmh=urn:btmh:12207bd0deeda4cb5707672b8e696c427e10c8322bae8c56b416ff1fd32b68335351&name=Inkling-2-Mini-Base"
       },
       "highlights": [
@@ -636,12 +645,12 @@
         { "label": "Endpoint", "value": "/v1/completions" }
       ],
       "actions": [
-        { "label": "Try in Playground", "href": "/playground?model=inkling-2-mini-base", "primary": true },
+        { "label": "Try in Playground", "href": "/playground?model=openagents%2Finkling-2-mini-base", "primary": true },
         { "label": "Download Desktop", "href": "/download" },
         { "label": "Explore Swarm", "href": "/swarm" }
       ],
       "specs": [
-        { "label": "API model ID", "value": "inkling-2-mini-base", "mono": true },
+        { "label": "API model ID", "value": "openagents/inkling-2-mini-base", "mono": true },
         { "label": "Endpoint", "value": "POST https://openagents.com/api/v1/completions", "mono": true },
         { "label": "Architecture", "value": "26.4B MoE / 3.4B active, 3x looped base checkpoint" },
         { "label": "Context window", "value": "512,000 tokens with top-5 token logprobs" },
@@ -649,20 +658,20 @@
       ],
       "usage": {
         "language": "sh",
-        "code": "curl -sS https://openagents.com/api/v1/completions \\\n  -H \"Authorization: Bearer $OPENAGENTS_API_KEY\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\n    \"model\": \"inkling-2-mini-base\",\n    \"prompt\": \"fn verify_merkle_root(\",\n    \"max_tokens\": 128,\n    \"logprobs\": 5\n  }'"
+        "code": "curl -sS https://openagents.com/api/v1/completions \\\n  -H \"Authorization: Bearer $OPENAGENTS_API_KEY\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\n    \"model\": \"openagents/inkling-2-mini-base\",\n    \"prompt\": \"fn verify_merkle_root(\",\n    \"max_tokens\": 128,\n    \"logprobs\": 5\n  }'"
       },
       "variants": {
         "columns": ["Variant", "Mode", "Size", "Notes"],
         "rows": [
-          ["inkling-2-mini-base", "Hosted /v1/completions", "512K context", "Token logprobs and custom stop sequences"],
-          ["inkling-2-mini-uncensored-q4k", "Local AD-Q4_K", "16.5 GB", "BEP 52 Merkle-verified GGUF"],
-          ["inkling-2-mini-uncensored-lora", "Surgical LoRA overlay", "+44 MB", "Hot-swappable SGMV adapter"]
+          ["openagents/inkling-2-mini-base", "Hosted /v1/completions", "512K context", "Token logprobs and custom stop sequences"],
+          ["openagents/inkling-2-mini-uncensored-q4k", "Local AD-Q4_K", "16.5 GB", "BEP 52 Merkle-verified GGUF"],
+          ["openagents/inkling-2-mini-uncensored-lora", "Surgical LoRA overlay", "+44 MB", "Hot-swappable SGMV adapter"]
         ]
       }
     },
     {
       "slug": "muse-glimmer-1.5",
-      "aliases": ["openagents/muse-glimmer-1.5", "openagents/muse-glimmer-1.5-confidential", "muse-glimmer", "local/muse-glimmer-1.5"],
+      "aliases": ["openagents/muse-glimmer-1.5", "openagents/muse-glimmer-1.5-confidential", "muse-glimmer"],
       "name": "Muse Glimmer 1.5",
       "category": "Multimodal · Open weights",
       "primaryId": "openagents/muse-glimmer-1.5",
@@ -679,7 +688,7 @@
       ],
       "specs": [
         { "label": "Primary API ID", "value": "openagents/muse-glimmer-1.5", "mono": true },
-        { "label": "Local model ID", "value": "local/muse-glimmer-1.5", "mono": true },
+        { "label": "Confidential ID", "value": "openagents/muse-glimmer-1.5-confidential", "mono": true },
         { "label": "Architecture", "value": "30B dense (39 SWA-2048 + 13 global layers) + 5-layer DFlash-2 + ViT-G/14" },
         { "label": "Context window", "value": "32,768 tokens with hybrid NVFP4 / FQ4 global KV" },
         { "label": "License", "value": "Apache-2.0 weights; MITNC-1.0 runtime" }
@@ -692,15 +701,16 @@
         "columns": ["Variant", "Target", "Memory / Size", "Notes"],
         "rows": [
           ["openagents/muse-glimmer-1.5", "AMD SEV + RTX PRO 6000 CC", "Hosted", "Blackwell NVFP4 + DFlash-2 (--zdr)"],
-          ["local/muse-glimmer-1.5", "Local Mac / CUDA", "19.2 GB Q4_K / 16.0 GB INT4", "Metal 4 & CUDA + ViT-G/14 mmproj ($0.00)"]
+          ["openagents/muse-glimmer-1.5-confidential", "Local Mac / CUDA & TEE", "19.2 GB Q4_K / 16.0 GB INT4", "Metal 4 & CUDA + ViT-G/14 mmproj ($0.00)"]
         ]
       }
     },
     {
       "slug": "parakeet-tdt",
+      "aliases": ["openagents/parakeet-tdt-0.6b-v3", "parakeet-tdt-0.6b-v3"],
       "name": "Parakeet TDT 0.6B v3",
       "category": "Voice · On-device",
-      "primaryId": "parakeet-tdt-0.6b-v3",
+      "primaryId": "openagents/parakeet-tdt-0.6b-v3",
       "tagline": "Low-latency on-device speech-to-text for local dictation and voice turns with zero audio leaving your machine.",
       "summary": "Parakeet TDT 0.6B v3 runs locally inside OpenAgents Desktop so dictation, push-to-talk prompts, and meeting transcripts stay private, low-latency, and free of per-minute cloud fees.",
       "highlights": [
@@ -713,7 +723,7 @@
         { "label": "Desktop & CLI docs", "href": "/docs/desktop", "native": true }
       ],
       "specs": [
-        { "label": "Model ID", "value": "parakeet-tdt-0.6b-v3", "mono": true },
+        { "label": "Primary model ID", "value": "openagents/parakeet-tdt-0.6b-v3", "mono": true },
         { "label": "Architecture", "value": "0.6B FastConformer Token-and-Duration Transducer" },
         { "label": "Disk footprint", "value": "2.5 GB verified artifact" },
         { "label": "Mode", "value": "Local streaming dictation and voice-to-prompt" },
@@ -726,7 +736,7 @@
       "variants": {
         "columns": ["Artifact", "Category", "Size", "Mode"],
         "rows": [
-          ["parakeet-tdt-0.6b-v3", "Voice transcription", "2.5 GB", "On-device streaming STT"]
+          ["openagents/parakeet-tdt-0.6b-v3", "Voice transcription", "2.5 GB", "On-device streaming STT"]
         ]
       }
     },

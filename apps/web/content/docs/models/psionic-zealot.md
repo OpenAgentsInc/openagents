@@ -27,7 +27,8 @@ Psionic Zealot ([`/models/zealot`]({{origin}}/models/zealot)) is a `96.0M`-param
 
 | Artifact / ID | Format | Size | Role |
 | --- | --- | --- | --- |
-| `local/zealot-gate-96m-q8-v1` | `ZQ8V0001` FeQ8 Int8 | `95.2 MB` | Co-resident 7-way Gate + 13 `<\|cand\|>` Policy Gates + Watchdog + 7-tag BIO Redact |
+| `openagents/zealot-gate-96m-q8-v1` | `ZQ8V0001` FeQ8 Int8 | `95.2 MB` | Co-resident 7-way Gate + 13 `<\|cand\|>` Policy Gates + Watchdog + 7-tag BIO Redact |
+| `openagents/zealot-base-96m-v1` | BF16 / FP32 `ZCKP0001` | `192 MB` / `384 MB` | Pretrained 115B bidirectional encoder trunk |
 | `OpenAgents/zealot-gate-96m-q8-v1` | Hugging Face / BEP 52 | `95.3 MB` | Full quantized runtime bundle (`.zq8` + `config.json` + `zealot-bpe-32k.zbpe`) |
 | `OpenAgents/zealot-base-96m-v1` | BF16 Safetensors + FP32 `ZCKP0001` | `192 MB` / `384 MB` | Frozen 115B Stage-1 (`100B`) + Stage-2 (`15B` 4K) encoder trunk for `ZCT1` cartridges |
 

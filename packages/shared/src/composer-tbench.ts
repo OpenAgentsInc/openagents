@@ -117,7 +117,7 @@ export const parseTBenchSlashCommand = (prompt: string): ParsedTBenchSlashComman
     }
     if (lower === "--compare" && i + 1 < rawTokens.length) {
       const nextCmp = rawTokens[i + 1]!.trim().toLowerCase()
-      if (nextCmp === "zealot" || nextCmp === "zealot-gate" || nextCmp === "zealot-gate-96m-q8-v1") {
+      if (nextCmp === "zealot" || nextCmp === "zealot-gate" || nextCmp === "zealot-gate-96m-q8-v1" || nextCmp === "openagents/zealot" || nextCmp === "openagents/zealot-gate-96m-q8-v1") {
         compareMode = "zealot"
         i += 1
         continue
