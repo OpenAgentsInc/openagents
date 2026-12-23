@@ -1020,4 +1020,136 @@ describe("Stage-3 cross-feature coherence, deep-link routing, single primary but
       }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
     )
   })
+
+  it("resets diffFileJumpIndex to 0 when focusing a diff file or switching scope, and collapses composer on downward scroll without redundant frames", async () => {
+    const baseThread = findMobileScreenPreset("thread-streaming")
+    expect(baseThread).toBeDefined()
+
+    const mockScrollEl = {
+      scrollHeight: 1200,
+      clientHeight: 400,
+      scrollTop: 0
+    }
+    Object.defineProperty(globalThis, "document", {
+      value: {
+        getElementById: (id: string) => (id === "pm-thread-scroll" ? mockScrollEl : null),
+        activeElement: null,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+        visibilityState: "visible"
+      },
+      configurable: true
+    })
+
+    const twoFileDiffs = [
+      {
+        file: "src/first.ts",
+        before: "export const a = 1\n",
+        after: "export const a = 2\n",
+        additions: 1,
+        deletions: 1
+      },
+      {
+        file: "src/second.ts",
+        before: "export const b = 1\n",
+        after: "export const b = 2\n",
+        additions: 1,
+        deletions: 1
+      }
+    ]
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(PsionicMobileApp, {
+          presetModel: {
+            ...baseThread!.model,
+            activeSelectionKind: "live",
+            activeHostId: undefined,
+            activeSessionId: "ses_jump_scroll_1",
+            activeStatus: "idle",
+            activeApprovals: [],
+            composerDraft: "",
+            followingTail: true,
+            composerCollapsed: false,
+            composerForceExpanded: false,
+            sessionDiffs: twoFileDiffs,
+            transcriptItems: [
+              {
+                id: "tc_edit_second",
+                kind: "tool",
+                text: "Edit src/second.ts",
+                toolName: "Edit",
+                toolStatus: "ok",
+                fileDiff: twoFileDiffs[1]
+              }
+            ],
+            gitStatus: {
+              branch: "main",
+              ahead: 0,
+              behind: 0,
+              entries: [
+                {
+                  path: "src/second.ts",
+                  indexStatus: ".",
+                  worktreeStatus: "M"
+                }
+              ]
+            }
+          }
+        })
+
+        // 1. Open diff drawer -> step to file 2 (diffFileJumpIndex = 1) -> close & tap tool diff chip for src/second.ts:
+        //    orderedDrawerDiffs puts src/second.ts at index 0, AND diffFileJumpIndex resets to 0 so src/second.ts renders!
+        yield* play.click(Locator.testId("thread-diff-chip"))
+        yield* play.expect(Locator.testId("changes-file-jump-label")).toHaveText("1 / 2 files")
+        yield* play.expect(Locator.testId("diff-drawer")).toHaveText(/src\/first\.ts/)
+
+        yield* play.click(Locator.testId("changes-next-file"))
+        yield* play.expect(Locator.testId("changes-file-jump-label")).toHaveText("2 / 2 files")
+        yield* play.expect(Locator.testId("diff-drawer")).toHaveText(/src\/second\.ts/)
+
+        // Switching scope inside the open drawer also resets diffFileJumpIndex to 0 ("1 / 2 files")
+        yield* play.click(Locator.text("Uncommitted"))
+        yield* play.expect(Locator.testId("changes-file-jump-label")).toHaveText("1 / 2 files")
+
+        // Step to index 1 again, then open Thread Options -> Git -> tap src/second.ts (OpenGitFileDiffRequested):
+        // resets diffFileJumpIndex to 0 and focuses src/second.ts at index 0!
+        yield* play.click(Locator.testId("changes-next-file"))
+        yield* play.expect(Locator.testId("changes-file-jump-label")).toHaveText("2 / 2 files")
+        yield* play.click(Locator.testId("thread-controls-btn"))
+        yield* play.click(Locator.testId("thread-panel-tab-git"))
+        yield* play.click(Locator.testId("git-entry-0"))
+        yield* play.expect(Locator.testId("changes-file-jump-label")).toHaveText("1 / 2 files")
+        yield* play.expect(Locator.testId("diff-drawer")).toHaveText(/src\/second\.ts/)
+
+        // Step to index 1 ("src/first.ts" when src/second.ts is focused first), close drawer, and tap tool diff chip for src/second.ts:
+        yield* play.click(Locator.testId("changes-next-file"))
+        yield* play.expect(Locator.testId("changes-file-jump-label")).toHaveText("2 / 2 files")
+        yield* play.expect(Locator.testId("diff-drawer")).toHaveText(/src\/first\.ts/)
+        yield* play.click(Locator.testId("oa-drawer-close-btn"))
+        yield* play.click(Locator.testId("tool-diff-chip-tc_edit_second"))
+        yield* play.expect(Locator.testId("changes-file-jump-label")).toHaveText("1 / 2 files")
+        yield* play.expect(Locator.testId("diff-drawer")).toHaveText(/src\/second\.ts/)
+        yield* play.click(Locator.testId("oa-drawer-close-btn"))
+
+        // 2. Downward scroll away from bottom (distanceFromBottom = 1200 - 100 - 400 = 700 > 120):
+        //    evaluates scrollTracker.onScroll ONCE, collapsing composer-dock cleanly!
+        yield* play.expect(Locator.testId("composer-dock")).toHaveAttribute("data-collapsed", "false")
+        mockScrollEl.scrollTop = 100
+        yield* play.fire(Locator.testId("thread-scroll"), "scroll", { top: 100, left: 0 })
+        yield* play.expect(Locator.testId("composer-dock")).toHaveAttribute("data-collapsed", "true")
+        yield* play.expect(Locator.testId("expand-composer-btn")).toExist()
+
+        // Subsequent downward scroll frame produces ZERO redundant ThreadScrolled state updates!
+        mockScrollEl.scrollTop = 180
+        yield* play.fire(Locator.testId("thread-scroll"), "scroll", { top: 180, left: 0 })
+        yield* play.expectIgnored()
+
+        // Reaching bottom (distanceFromBottom = 1200 - 780 - 400 = 20 <= 36) auto-expands composer-dock!
+        mockScrollEl.scrollTop = 780
+        yield* play.fire(Locator.testId("thread-scroll"), "scroll", { top: 780, left: 0 })
+        yield* play.expect(Locator.testId("composer-dock")).toHaveAttribute("data-collapsed", "false")
+      }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
+    )
+  })
 })

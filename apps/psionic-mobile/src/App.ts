@@ -594,7 +594,11 @@ export const MobileMsg = UiSchema.TaggedEnum({
   ThreadScrolled: {
     scrollTop: Schema.Number,
     scrollHeight: Schema.Number,
-    clientHeight: Schema.Number
+    clientHeight: Schema.Number,
+    evaluatedFollowingTail: Schema.optional(Schema.Boolean),
+    evaluatedAtBottom: Schema.optional(Schema.Boolean),
+    evaluatedDistanceFromBottom: Schema.optional(Schema.Number),
+    evaluatedScrollDirection: Schema.optional(Schema.Literals(["up", "down", "none"]))
   },
   JumpToLatestRequested: {},
   ExpandComposerRequested: {},
@@ -5407,6 +5411,7 @@ export const PsionicMobileApp = Html.component({
         diffDrawerLoading: false,
         diffScope: "all",
         diffFocusFile: undefined,
+        diffFileJumpIndex: 0,
         diffBranch,
         sessionDiffs: diffs,
         activeModel: sessionModel,
@@ -5482,6 +5487,7 @@ export const PsionicMobileApp = Html.component({
         diffDrawerOpen: false,
         diffDrawerLoading: false,
         diffFocusFile: undefined,
+        diffFileJumpIndex: 0,
         diffBranch: undefined,
         sessionDiffs: collectLocalFallbackDiffs(
           items as ReadonlyArray<TranscriptItemView>,
@@ -5671,6 +5677,7 @@ export const PsionicMobileApp = Html.component({
         diffDrawerLoading: Boolean($.model.activeHostId && $.model.activeSessionId),
         diffScope: nextScope,
         diffFocusFile: focusFile,
+        diffFileJumpIndex: 0,
         sessionDiffs: seededDiffs
       })
       if ($.model.activeHostId && $.model.activeSessionId) {
@@ -5689,7 +5696,8 @@ export const PsionicMobileApp = Html.component({
       $.set({
         ...$.model,
         diffDrawerOpen: false,
-        diffFocusFile: undefined
+        diffFocusFile: undefined,
+        diffFileJumpIndex: 0
       }),
     SelectDiffScopeRequested: ($, { scope }) => {
       const fallback = collectLocalFallbackDiffs(
@@ -5699,6 +5707,7 @@ export const PsionicMobileApp = Html.component({
       const nextState = $.set({
         ...$.model,
         diffScope: scope,
+        diffFileJumpIndex: 0,
         diffDrawerLoading: Boolean($.model.activeHostId && $.model.activeSessionId)
       })
       if ($.model.activeHostId && $.model.activeSessionId) {
@@ -5836,12 +5845,23 @@ export const PsionicMobileApp = Html.component({
       if (typeof document !== "undefined") {
         threadTailScroller.attach(document.getElementById("pm-thread-scroll"))
       }
-      const next = scrollTracker.onScroll(metrics)
+      const next =
+        metrics.evaluatedScrollDirection !== undefined &&
+        metrics.evaluatedFollowingTail !== undefined &&
+        metrics.evaluatedAtBottom !== undefined &&
+        metrics.evaluatedDistanceFromBottom !== undefined
+          ? {
+              isFollowingTail: metrics.evaluatedFollowingTail,
+              atBottom: metrics.evaluatedAtBottom,
+              distanceFromBottom: metrics.evaluatedDistanceFromBottom,
+              scrollDirection: metrics.evaluatedScrollDirection
+            }
+          : scrollTracker.onScroll(metrics)
       if (!next.isFollowingTail) {
         threadTailScroller.cancelSettle()
       }
       const hasDraft =
-        ($.model.composerDraft ?? "").trim().length > 0 ||
+        readLiveComposerDraft($.model.composerDraft).trim().length > 0 ||
         (($.model.draftAttachments as ReadonlyArray<unknown> | undefined)?.length ?? 0) > 0
       const voiceActive = Boolean(
         ($.model.voiceState as MobileVoiceDuplexState | undefined)?.active
@@ -6257,7 +6277,8 @@ export const PsionicMobileApp = Html.component({
         diffDrawerOpen: true,
         diffDrawerLoading: Boolean($.model.activeHostId && $.model.activeSessionId),
         diffScope: "all",
-        diffFocusFile: filePath
+        diffFocusFile: filePath,
+        diffFileJumpIndex: 0
       })
       if ($.model.activeHostId && $.model.activeSessionId) {
         return next.run(
@@ -6771,14 +6792,19 @@ export const PsionicMobileApp = Html.component({
         diffFileJumpIndex: 0
       }),
     StepDiffFileJump: ($, { delta }) => {
-      const diffs = $.model.sessionDiffs as ReadonlyArray<MobileFileDiff>
-      const visible = filterDiffFilesByTests(diffs, $.model.diffHideTests ?? false)
+      const fallback = collectLocalFallbackDiffs(
+        $.model.transcriptItems as ReadonlyArray<TranscriptItemView>,
+        $.model.activeApprovals as ReadonlyArray<LiveApprovalView>
+      )
+      const rawDiffs = $.model.sessionDiffs as ReadonlyArray<MobileFileDiff>
+      const effectiveDiffs = rawDiffs.length > 0 ? rawDiffs : fallback
+      const visible = filterDiffFilesByTests(effectiveDiffs, $.model.diffHideTests ?? false)
       return $.set({
         ...$.model,
         diffFileJumpIndex: stepFileJumpIndex(
           $.model.diffFileJumpIndex ?? 0,
-          delta,
-          visible.length
+          visible.length,
+          delta
         )
       })
     },
@@ -9052,7 +9078,7 @@ export const PsionicMobileApp = Html.component({
                 threadTailScroller.cancelSettle()
               }
               const hasDraft =
-                (model.composerDraft ?? "").trim().length > 0 ||
+                readLiveComposerDraft(model.composerDraft).trim().length > 0 ||
                 ((model.draftAttachments as ReadonlyArray<unknown> | undefined)?.length ?? 0) > 0
               const voiceActive = Boolean(
                 (model.voiceState as MobileVoiceDuplexState | undefined)?.active
@@ -9084,7 +9110,11 @@ export const PsionicMobileApp = Html.component({
               return MobileMsg.ThreadScrolled({
                 scrollTop: ev.top,
                 scrollHeight,
-                clientHeight
+                clientHeight,
+                evaluatedFollowingTail: next.isFollowingTail,
+                evaluatedAtBottom: next.atBottom,
+                evaluatedDistanceFromBottom: next.distanceFromBottom,
+                evaluatedScrollDirection: next.scrollDirection
               })
             })
             .children(

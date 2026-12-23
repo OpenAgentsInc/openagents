@@ -535,7 +535,7 @@ export class ScrollIntentTracker {
     this.bottom = false
   }
 
-  onScroll(metrics: {
+  peekScroll(metrics: {
     readonly scrollTop: number
     readonly scrollHeight: number
     readonly clientHeight: number
@@ -544,6 +544,7 @@ export class ScrollIntentTracker {
     readonly atBottom: boolean
     readonly distanceFromBottom: number
     readonly scrollDirection: "up" | "down" | "none"
+    readonly clampedTop: number
   } {
     const distanceFromBottom = Math.max(
       0,
@@ -557,20 +558,42 @@ export class ScrollIntentTracker {
         : clampedTop < this.lastScrollTop - 6
           ? "up"
           : "none"
+    let nextFollowingTail = this.followingTail
     if (this.programmaticHolds === 0) {
       if (scrollDirection === "up" && !nowAtBottom) {
-        this.followingTail = false
+        nextFollowingTail = false
       } else if (nowAtBottom) {
-        this.followingTail = true
+        nextFollowingTail = true
       }
     }
-    this.bottom = nowAtBottom
-    this.lastScrollTop = clampedTop
     return {
-      isFollowingTail: this.followingTail,
-      atBottom: this.bottom,
+      isFollowingTail: nextFollowingTail,
+      atBottom: nowAtBottom,
       distanceFromBottom,
-      scrollDirection
+      scrollDirection,
+      clampedTop
+    }
+  }
+
+  onScroll(metrics: {
+    readonly scrollTop: number
+    readonly scrollHeight: number
+    readonly clientHeight: number
+  }): {
+    readonly isFollowingTail: boolean
+    readonly atBottom: boolean
+    readonly distanceFromBottom: number
+    readonly scrollDirection: "up" | "down" | "none"
+  } {
+    const evaluated = this.peekScroll(metrics)
+    this.followingTail = evaluated.isFollowingTail
+    this.bottom = evaluated.atBottom
+    this.lastScrollTop = evaluated.clampedTop
+    return {
+      isFollowingTail: evaluated.isFollowingTail,
+      atBottom: evaluated.atBottom,
+      distanceFromBottom: evaluated.distanceFromBottom,
+      scrollDirection: evaluated.scrollDirection
     }
   }
 
