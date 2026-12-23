@@ -4,7 +4,7 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Arwes chamfered HUD frame + unified sharp electric-blue Greek Psi (Ψ) -->
+    <!-- Arwes chamfered HUD frame + canonical OpenAgents power symbol (docs/design/mark/openagents-mark-glyph.svg) -->
     <!-- Scaled cleanly to fit inside the 66dp adaptive-icon safe zone centered at (54, 54) -->
     <group
         android:translateX="54"
@@ -29,10 +29,31 @@
                     android:strokeColor="#38BDF8"
                     android:strokeLineCap="square"
                     android:strokeWidth="12" />
-                <!-- Unified sharp electric-blue Greek Psi (Ψ) -->
-                <path
-                    android:fillColor="#38BDF8"
-                    android:pathData="M498,236H526L538,248V555C628,552 694,504 694,424V286H728L746,304V428C746,538 656,604 538,611V776L526,788H498L486,776V611C368,604 278,538 278,428V304L296,286H330V424C330,504 396,552 486,555V248Z" />
+                <!-- Canonical OpenAgents power symbol centered at (512, 512) -->
+                <group
+                    android:translateX="512"
+                    android:translateY="512">
+                    <group
+                        android:scaleX="11.8347"
+                        android:scaleY="11.8347">
+                        <group
+                            android:translateX="-32"
+                            android:translateY="-30.483">
+                            <path
+                                android:fillColor="#00000000"
+                                android:pathData="M22,18a18,18 0 1,0 20,0"
+                                android:strokeColor="#38BDF8"
+                                android:strokeLineCap="round"
+                                android:strokeWidth="5" />
+                            <path
+                                android:fillColor="#00000000"
+                                android:pathData="M32,10v22"
+                                android:strokeColor="#38BDF8"
+                                android:strokeLineCap="round"
+                                android:strokeWidth="5" />
+                        </group>
+                    </group>
+                </group>
             </group>
         </group>
     </group>
