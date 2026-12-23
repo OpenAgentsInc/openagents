@@ -16,7 +16,6 @@ import {
   ArcadeSwipeableItem,
   InlinePair,
   RingGlyph,
-  SciFiFrame,
   type RingGlyphState,
   type RingGlyphTone,
   type UiSlot
@@ -1186,8 +1185,9 @@ export function formatVisibleBranch(gitBranch: string | undefined): string {
 export function formatRowHostBadge(
   row: Pick<InboxRowTelemetry, "hostName" | "sourceKind" | "harness">
 ): string {
+  const cleanHost = row.hostName.replace(/\.local$/i, "").trim()
   if (row.sourceKind === "cloud_mirror") {
-    return `${row.hostName} · Sleeping`
+    return `${cleanHost} · Sleeping`
   }
   if (row.sourceKind === "cloud_sandbox") {
     return "Cloud"
@@ -1195,7 +1195,7 @@ export function formatRowHostBadge(
   if (row.harness && row.harness.trim().length > 0 && row.harness !== "psionic-code") {
     return row.harness.trim()
   }
-  return row.hostName
+  return cleanHost
 }
 
 function undoActionLabel(action: SwipeTriageActionKind): string {
@@ -1306,16 +1306,19 @@ export function renderActiveInboxCard<Msg>(
     .filter((c) => c.length > 0)
     .join(" ")
 
+  const metaParts: Array<string> = []
+  if (repo) metaParts.push(repo)
+  if (hostBadge) metaParts.push(hostBadge)
+  if (branch) metaParts.push(branch)
+
   return h.div
     .class("pm-inbox-card-shell")
     .attrs({
-      "data-card-state": needsInputTag !== null ? "attention" : isRunning ? "running" : "ready",
+      "data-card-state":
+        isError ? "error" : needsInputTag !== null ? "attention" : isRunning ? "running" : "ready",
       "data-selected": options.selected ? "true" : undefined
     })
     .children(
-      isRunning || needsInputTag !== null
-        ? SciFiFrame(h, { variant: "corners", strokeWidth: 1, cornerLength: 7 })
-        : null,
       h.button
         .class(cardClasses)
         .attrs({
@@ -1347,14 +1350,25 @@ export function renderActiveInboxCard<Msg>(
           ),
           h.div.class("pm-inbox-card-line2").children(
             h.span.class("pm-inbox-card-meta-left").children(
-              repo ? h.span.class("pm-inbox-repo").children(repo) : null,
-              branch
-                ? h.span
-                    .class("pm-inbox-branch")
-                    .attrs({ "data-worktree": row.isWorktree ? "true" : undefined })
-                    .children(branch)
-                : null,
-              hostBadge ? h.span.class("pm-inbox-host-badge").children(hostBadge) : null
+              ...metaParts.flatMap((part, idx) => {
+                const nodes = []
+                if (idx > 0) {
+                  nodes.push(
+                    h.span
+                      .key(`sep-${idx}`)
+                      .class("pm-inbox-meta-sep")
+                      .attrs({ "aria-hidden": "true" })
+                      .children("·")
+                  )
+                }
+                nodes.push(
+                  h.span
+                    .key(`part-${idx}`)
+                    .class(idx === 0 && repo ? "pm-inbox-repo" : "pm-inbox-meta-part")
+                    .children(part)
+                )
+                return nodes
+              })
             ),
             hasDiff
               ? h.span
@@ -1464,7 +1478,6 @@ export function renderCompactSettledRow<Msg>(
         })
         .on("click", options.onSelect)
         .children(
-          RingGlyph(h, { state: "idle", settled: true, size: 10, decorative: true }),
           h.span.class("pm-inbox-compact-title").children(row.title),
           h.span.class("pm-inbox-compact-meta").children(
             secondary ? h.span.class("pm-inbox-compact-secondary").children(secondary) : null,
@@ -1485,18 +1498,16 @@ export function renderInboxShelfHeader<Msg, TRow extends InboxRowTelemetry>(
   options: InboxShelfHeaderOptions<Msg> = {}
 ) {
   const headerContent = h.div.class("pm-inbox-shelf-title").children(
-    RingGlyph(h, {
-      state: shelf.ringState,
-      tone: shelf.ringTone,
-      size: 10,
-      settled: shelf.id === "settled",
-      className: shelf.id === "active" ? "pm-ring-cyan" : undefined,
-      decorative: true
-    }),
-    InlinePair(h, {
-      primary: shelf.title,
-      muted: String(shelf.count)
-    })
+    h.span.class("pm-inbox-shelf-label").children(shelf.title)
+  )
+  const rightMeta = h.span.class("pm-inbox-shelf-right").children(
+    h.span.class("pm-inbox-shelf-count").children(String(shelf.count)),
+    shelf.collapsible && options.onToggle !== undefined
+      ? h.span
+          .class("pm-inbox-shelf-chevron")
+          .attrs({ "aria-hidden": "true" })
+          .children(options.collapsed ? "▸" : "▾")
+      : null
   )
 
   if (shelf.collapsible && options.onToggle !== undefined) {
@@ -1510,13 +1521,7 @@ export function renderInboxShelfHeader<Msg, TRow extends InboxRowTelemetry>(
         "data-testid": `inbox-shelf-header-${shelf.id}`
       })
       .on("click", options.onToggle)
-      .children(
-        headerContent,
-        h.span
-          .class("pm-inbox-shelf-chevron")
-          .attrs({ "aria-hidden": "true" })
-          .children(options.collapsed ? "+" : "−")
-      )
+      .children(headerContent, rightMeta)
   }
 
   return h.div
@@ -1525,7 +1530,7 @@ export function renderInboxShelfHeader<Msg, TRow extends InboxRowTelemetry>(
       "data-shelf-id": shelf.id,
       "data-testid": `inbox-shelf-header-${shelf.id}`
     })
-    .children(headerContent)
+    .children(headerContent, rightMeta)
 }
 
 export function renderSettledShowMoreButton<Msg>(
@@ -1610,17 +1615,37 @@ export function renderInboxSearchBar<Msg, R = never>(
     .class("pm-inbox-search-bar")
     .attrs({ "data-testid": "inbox-search-bar" })
     .children(
-      h.input
-        .class("pm-inbox-search-input")
-        .attrs({
-          id: INBOX_SEARCH_INPUT_ID,
-          type: "search",
-          value: options.query,
-          placeholder: "Search threads",
-          "aria-label": "Search threads",
-          "data-testid": "inbox-search-input"
-        })
-        .on("input", (event) => options.onInput(event.value)),
+      h.div.class("pm-inbox-search-field").children(
+        h.span.class("pm-inbox-search-icon").attrs({ "aria-hidden": "true" }).children(
+          h.svg
+            .attrs({
+              width: "14",
+              height: "14",
+              viewBox: "0 0 24 24",
+              fill: "none",
+              stroke: "currentColor",
+              "stroke-width": "2",
+              "stroke-linecap": "round",
+              "stroke-linejoin": "round",
+              "aria-hidden": "true"
+            })
+            .children(
+              h.circle.attrs({ cx: "11", cy: "11", r: "7" }),
+              h.path.attrs({ d: "m21 21-4.3-4.3" })
+            )
+        ),
+        h.input
+          .class("pm-inbox-search-input")
+          .attrs({
+            id: INBOX_SEARCH_INPUT_ID,
+            type: "search",
+            value: options.query,
+            placeholder: "Search threads",
+            "aria-label": "Search threads",
+            "data-testid": "inbox-search-input"
+          })
+          .on("input", (event) => options.onInput(event.value))
+      ),
       options.query.length > 0
         ? ArcadeButton(h, {
             preset: "hud",

@@ -123,7 +123,85 @@ html[data-kb-open="true"] .pm-thread-floating-controls-bottom {
 }
 
 .pm-appbar-home {
+  min-height: 52px;
+  padding: calc(env(safe-area-inset-top, 10px) + 6px) 14px 8px 14px;
   border-bottom-color: transparent;
+}
+
+.pm-appbar-home-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.pm-appbar-home-title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.pm-appbar-home-title {
+  font-family: var(--font-sans);
+  font-size: 17px;
+  line-height: 22px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--oa-ink-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pm-appbar-home-sub {
+  font-family: var(--font-sans);
+  font-size: var(--text-micro, 12px);
+  line-height: 16px;
+  color: var(--oa-ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* T3-style pure-OLED Bottom Tab Dock (shown on Inbox / Hosts / Gym, hidden inside Thread) */
+.pm-bottom-dock {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  flex-shrink: 0;
+  align-items: center;
+  padding: 6px 8px calc(env(safe-area-inset-bottom, 10px) + 6px) 8px;
+  background: var(--oa-void);
+  border-top: 1px solid var(--oa-hairline-subtle);
+}
+
+.pm-dock-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 44px;
+  padding: 4px 2px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--oa-ink-muted);
+  font-family: var(--font-sans);
+  cursor: pointer;
+}
+
+.pm-dock-btn.is-active {
+  color: var(--oa-ink-primary);
+}
+
+.pm-dock-label {
+  font-size: var(--text-micro, 12px);
+  line-height: 14px;
+  font-weight: 500;
 }
 
 .pm-appbar-left,
@@ -1601,26 +1679,45 @@ html[data-atlas="true"] #app {
   font-size: var(--text-body, 14px);
 }
 
-/* GH-15062 & GH-15064 Inbox shelves (3-form hierarchy), search, undo & archived */
+/* GH-15062 & GH-15064 Inbox shelves (T3-style hierarchy), pill search, cards & slim rows */
 .pm-inbox-search-bar {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 40px;
+  min-height: 36px;
+}
+
+.pm-inbox-search-field {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  min-width: 0;
+}
+
+.pm-inbox-search-icon {
+  position: absolute;
+  left: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--oa-ink-muted);
+  pointer-events: none;
 }
 
 .pm-inbox-search-input {
   flex: 1 1 auto;
+  width: 100%;
   min-width: 0;
-  min-height: 40px;
-  padding: 6px 12px;
-  border: 1px solid var(--oa-hairline);
-  border-radius: var(--oa-radius-control, 8px);
+  min-height: 36px;
+  padding: 6px 12px 6px 34px;
+  border: 1px solid var(--oa-hairline-subtle);
+  border-radius: 999px;
   background: var(--oa-surface-1);
   color: var(--oa-ink-primary);
   font-family: var(--font-sans);
-  font-size: var(--text-body, 14px);
-  line-height: 20px;
+  font-size: var(--text-ui, 13px);
+  line-height: 18px;
   outline: none;
   transition: border-color var(--oa-dur-fast, 140ms) var(--oa-ease, ease);
 }
@@ -1630,7 +1727,7 @@ html[data-atlas="true"] #app {
 }
 
 .pm-inbox-search-input:focus {
-  border-color: var(--oa-arcade-corner);
+  border-color: var(--oa-hairline-strong);
 }
 
 .pm-inbox-toolbar-cta {
@@ -1650,7 +1747,7 @@ html[data-atlas="true"] #app {
 .pm-inbox-shelf-section {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 7px;
 }
 
 .pm-inbox-shelf-header {
@@ -1659,32 +1756,49 @@ html[data-atlas="true"] #app {
   justify-content: space-between;
   gap: 8px;
   width: 100%;
-  min-height: 28px;
-  padding: 2px 2px;
+  min-height: 24px;
+  padding: 4px 4px 0 4px;
   border: 0;
   background: transparent;
-  color: var(--oa-ink-primary);
+  color: var(--oa-ink-muted);
   font-family: var(--font-sans);
   text-align: left;
 }
 
 .pm-inbox-shelf-toggle {
-  min-height: 36px;
-  padding: 6px 2px;
-  border-top: 1px solid var(--oa-hairline-subtle);
+  min-height: 30px;
+  padding: 6px 4px 2px 4px;
   cursor: pointer;
 }
 
 .pm-inbox-shelf-title {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   margin: 0;
+}
+
+.pm-inbox-shelf-label {
   font-family: var(--font-sans);
   font-size: var(--text-micro, 12px);
   line-height: 16px;
-  font-weight: 500;
+  font-weight: 600;
+  letter-spacing: 0.02em;
   color: var(--oa-ink-muted);
+}
+
+.pm-inbox-shelf-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--text-micro, 12px);
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  color: var(--oa-ink-faint);
+}
+
+.pm-inbox-shelf-count {
+  font-weight: 500;
 }
 
 .pm-ring-cyan.oa-ring[data-state="working"] {
@@ -1696,10 +1810,8 @@ html[data-atlas="true"] #app {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
-  font-size: var(--text-ui, 13px);
-  color: var(--oa-ink-muted);
+  font-size: var(--text-micro, 12px);
+  color: var(--oa-ink-faint);
 }
 
 /* Strip nested ArcadeSwipeableItem chrome so cards/rows own exact Darklit surfaces */
@@ -1709,7 +1821,7 @@ html[data-atlas="true"] #app {
   min-height: 0;
   padding: 0;
   border: 0;
-  border-radius: var(--oa-radius-control, 8px);
+  border-radius: 12px;
   background: transparent;
   overflow: hidden;
 }
@@ -1746,7 +1858,7 @@ html[data-atlas="true"] #app {
   color: var(--oa-arcade-corner);
 }
 
-/* Form 1: Rich 2-line Active & Needs Input cards */
+/* Form 1: T3-style rounded 2-line Active & Needs Input cards */
 .pm-inbox-card-list {
   display: flex;
   flex-direction: column;
@@ -1755,8 +1867,8 @@ html[data-atlas="true"] #app {
 
 .pm-inbox-card-shell {
   position: relative;
-  border: 1px solid var(--oa-hairline);
-  border-radius: var(--oa-radius-control, 8px);
+  border: 1px solid var(--oa-hairline-subtle);
+  border-radius: 12px;
   background: var(--oa-surface-1);
   overflow: hidden;
   transition: border-color var(--oa-dur-fast, 140ms) var(--oa-ease, ease),
@@ -1764,16 +1876,17 @@ html[data-atlas="true"] #app {
 }
 
 .pm-inbox-card-shell[data-card-state="running"] {
-  border-color: var(--oa-arcade-border);
+  border-color: var(--oa-hairline);
 }
 
 .pm-inbox-card-shell[data-card-state="attention"] {
-  border-color: var(--oa-hairline-strong);
+  border-color: color-mix(in srgb, var(--oa-sem-warn) 42%, transparent);
+  background: color-mix(in srgb, var(--oa-sem-warn) 6%, var(--oa-surface-1));
 }
 
-.pm-inbox-card-shell > :not(.oa-frame) {
-  position: relative;
-  z-index: 1;
+.pm-inbox-card-shell[data-card-state="error"] {
+  border-color: color-mix(in srgb, var(--oa-sem-alert) 44%, transparent);
+  background: color-mix(in srgb, var(--oa-sem-alert) 6%, var(--oa-surface-1));
 }
 
 .pm-inbox-card {
@@ -1781,7 +1894,7 @@ html[data-atlas="true"] #app {
   flex-direction: column;
   gap: 5px;
   width: 100%;
-  padding: 11px 12px;
+  padding: 11px 13px;
   border: 0;
   background: transparent;
   color: var(--oa-ink-primary);
@@ -1791,7 +1904,7 @@ html[data-atlas="true"] #app {
 }
 
 .pm-inbox-card:active {
-  background: var(--oa-arcade-wash);
+  background: var(--oa-surface-2);
 }
 
 .pm-inbox-card-line1 {
@@ -1818,7 +1931,7 @@ html[data-atlas="true"] #app {
   white-space: nowrap;
   font-size: var(--text-body, 14px);
   line-height: 20px;
-  font-weight: 500;
+  font-weight: 600;
   color: var(--oa-ink-primary);
 }
 
@@ -1832,18 +1945,19 @@ html[data-atlas="true"] #app {
 .pm-inbox-action-tag {
   display: inline-flex;
   align-items: center;
-  padding: 1px 7px;
-  border: 1px solid var(--oa-sem-warn);
+  padding: 1px 8px;
+  border: 0;
   border-radius: 999px;
+  background: color-mix(in srgb, var(--oa-sem-warn) 16%, transparent);
   font-family: var(--font-sans);
   font-size: var(--text-micro, 12px);
   line-height: 16px;
-  font-weight: 500;
+  font-weight: 600;
   color: var(--oa-sem-warn);
 }
 
 .pm-inbox-action-tag[data-tone="alert"] {
-  border-color: var(--oa-sem-alert);
+  background: color-mix(in srgb, var(--oa-sem-alert) 16%, transparent);
   color: var(--oa-sem-alert);
 }
 
@@ -1857,7 +1971,7 @@ html[data-atlas="true"] #app {
 
 .pm-inbox-card-time[data-running="true"] {
   color: var(--oa-arcade-corner);
-  font-weight: 500;
+  font-weight: 600;
 }
 
 .pm-inbox-card-line2 {
@@ -1877,7 +1991,7 @@ html[data-atlas="true"] #app {
   display: inline-flex;
   flex: 1 1 auto;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   min-width: 0;
   overflow: hidden;
 }
@@ -1888,9 +2002,15 @@ html[data-atlas="true"] #app {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--oa-ink-body);
+  color: var(--oa-ink-secondary);
 }
 
+.pm-inbox-meta-sep {
+  flex: 0 0 auto;
+  color: var(--oa-ink-faint);
+}
+
+.pm-inbox-meta-part,
 .pm-inbox-branch {
   flex: 0 1 auto;
   min-width: 0;
@@ -1902,18 +2022,6 @@ html[data-atlas="true"] #app {
   color: var(--oa-ink-muted);
 }
 
-.pm-inbox-host-badge {
-  flex: 0 0 auto;
-  padding: 0 6px;
-  border: 1px solid var(--oa-hairline-subtle);
-  border-radius: 999px;
-  background: var(--oa-surface-2);
-  font-size: var(--text-micro, 12px);
-  line-height: 16px;
-  color: var(--oa-ink-muted);
-  white-space: nowrap;
-}
-
 .pm-inbox-card-diff {
   flex: 0 0 auto;
   font-size: var(--text-micro, 12px);
@@ -1921,17 +2029,16 @@ html[data-atlas="true"] #app {
   white-space: nowrap;
 }
 
-/* Forms 2 & 3: Compact 1-line Snoozed, Settled, Local Harnesses & Archived rows */
+/* Forms 2 & 3: T3-style slim rounded Settled / Snoozed rows */
 .pm-inbox-compact-list {
   display: flex;
   flex-direction: column;
-  border-top: 1px solid var(--oa-hairline-subtle);
+  gap: 5px;
 }
 
 .pm-inbox-compact-list > .pm-inbox-swipe,
 .pm-inbox-compact-list > .pm-inbox-compact-row {
-  border-bottom: 1px solid var(--oa-hairline-subtle);
-  border-radius: 0;
+  border-radius: 12px;
 }
 
 .pm-inbox-compact-row {
@@ -1939,23 +2046,27 @@ html[data-atlas="true"] #app {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  min-height: 40px;
-  padding: 0 2px;
-  background: transparent;
+  min-height: 38px;
+  padding: 0 11px;
+  border: 1px solid var(--oa-hairline-subtle);
+  border-radius: 12px;
+  background: var(--oa-surface-0);
 }
 
 .pm-inbox-compact-row[data-selected="true"] {
-  background: var(--oa-arcade-wash);
+  background: var(--oa-surface-1);
+  border-color: var(--oa-hairline);
 }
 
 .pm-inbox-compact-main {
   display: flex;
   flex: 1 1 auto;
   align-items: center;
-  gap: 8px;
+  justify-content: space-between;
+  gap: 10px;
   min-width: 0;
-  min-height: 40px;
-  padding: 6px 2px;
+  min-height: 38px;
+  padding: 7px 0;
   border: 0;
   background: transparent;
   color: var(--oa-ink-body);
@@ -1976,7 +2087,7 @@ html[data-atlas="true"] #app {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-weight: 400;
+  font-weight: 500;
   color: var(--oa-ink-body);
 }
 
@@ -1988,7 +2099,7 @@ html[data-atlas="true"] #app {
   display: inline-flex;
   flex: 0 0 auto;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   font-size: var(--text-micro, 12px);
   line-height: 16px;
   color: var(--oa-ink-muted);
@@ -1996,7 +2107,7 @@ html[data-atlas="true"] #app {
 }
 
 .pm-inbox-compact-secondary {
-  max-width: 112px;
+  max-width: 104px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2020,8 +2131,8 @@ html[data-atlas="true"] #app {
   width: 100%;
   min-height: 36px;
   padding: 6px 8px;
-  border: 0;
-  border-radius: 8px;
+  border: 1px solid var(--oa-hairline-subtle);
+  border-radius: 999px;
   background: transparent;
   color: var(--oa-ink-muted);
   font-family: var(--font-sans);
@@ -2031,17 +2142,38 @@ html[data-atlas="true"] #app {
 }
 
 .pm-inbox-show-more:hover {
-  background: var(--oa-arcade-wash-subtle);
+  background: var(--oa-surface-1);
   color: var(--oa-ink-primary);
 }
 
 .pm-inbox-footer-bar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: center;
   gap: 8px;
-  padding-top: 8px;
-  border-top: 1px solid var(--oa-hairline-subtle);
+  padding: 6px 0 8px 0;
+}
+
+.pm-inbox-footer-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  padding: 4px 14px;
+  border: 1px solid var(--oa-hairline-subtle);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--oa-ink-muted);
+  font-family: var(--font-sans);
+  font-size: var(--text-micro, 12px);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.pm-inbox-footer-pill.is-active {
+  background: var(--oa-surface-1);
+  border-color: var(--oa-hairline);
+  color: var(--oa-ink-primary);
 }
 
 .pm-inbox-empty-active {

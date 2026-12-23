@@ -237,7 +237,6 @@ import {
   computeMaxSpeedReceipt,
   createInitialZealotGymState,
   permuteCandidateOptions,
-  renderMobileWordTabs,
   renderZealotGymPane,
   ZEALOT_MAX_SPEED_BURST_MS,
   ZEALOT_MAX_SPEED_MAX_RUNS,
@@ -9648,26 +9647,24 @@ export const PsionicMobileApp = Html.component({
             : null,
           hosts.length > 0 || cloudAccount.loggedIn
             ? h.div.class("pm-inbox-footer-bar").children(
-                renderActionButton({
-                  primary: hosts.length === 0 && !anyModalOpen,
-                  size: "xs",
-                  disabled: model.loadingInbox,
-                  onClick: MobileMsg.RefreshInboxRequested(),
-                  testId: "refresh-inbox-btn",
-                  label: "Refresh"
-                }),
-                renderActionButton({
-                  size: "xs",
-                  selected: inboxShowArchived,
-                  onClick: MobileMsg.ToggleInboxShowArchived(),
-                  testId: "inbox-archived-toggle-btn",
-                  label:
+                h.button
+                  .class(
                     inboxShowArchived
-                      ? "Inbox"
+                      ? "pm-inbox-footer-pill is-active"
+                      : "pm-inbox-footer-pill"
+                  )
+                  .attrs({
+                    type: "button",
+                    "data-testid": "inbox-archived-toggle-btn"
+                  })
+                  .on("click", MobileMsg.ToggleInboxShowArchived())
+                  .children(
+                    inboxShowArchived
+                      ? "Back to Inbox"
                       : archivedRows.length > 0
                         ? `Archived ${archivedRows.length}`
                         : "Archived"
-                })
+                  )
               )
             : null
         )
@@ -11927,122 +11924,171 @@ export const PsionicMobileApp = Html.component({
             }),
             model.activeTab === "thread"
               ? null
-              : h.div.class("pm-top-chrome pm-top-chrome-appbar").children(
-                  h.header.class("pm-appbar pm-appbar-home").children(
-                    h.div.class("pm-appbar-home-left").children(
-                      headerWorking
-                        ? ArcadeActivityIndicator(h, {
-                            type: "small",
-                            size: 18,
-                            strokeWidth: 2.2,
-                            testId: "header-arcade-spinner"
-                          })
-                        : RingGlyph(h, {
-                            state: anyHostConnected ? "semantic" : "idle",
-                            tone: anyHostConnected ? "ok" : undefined,
-                            size: 10,
-                            label: anyHostConnected ? "Connected" : "Idle",
-                            testId: "status-ring"
-                          }),
-                      renderMobileWordTabs(h, {
-                        label: "Surface",
-                        words: [
-                          { value: "inbox", word: "Inbox" },
-                          { value: "thread", word: "Thread" },
-                          { value: "hosts", word: "Hosts" },
-                          { value: "gym", word: "Gym" }
-                        ],
-                        value: model.activeTab,
-                        onSelect: (tab) => MobileMsg.SelectTab({ tab }),
-                        testId: "mobile-nav"
-                      })
-                    ),
-                    h.div.class("pm-appbar-right").children(
-                      h.button
-                        .class(
-                          model.activeTab === "hosts"
-                            ? "pm-appbar-icon-btn is-active"
-                            : "pm-appbar-icon-btn"
-                        )
-                        .attrs({
-                          type: "button",
-                          "data-variant": "ghost",
-                          "aria-label": "Hosts and settings",
-                          "data-testid": "home-hosts-btn"
-                        })
-                        .on(
-                          "click",
-                          MobileMsg.SelectTab({
-                            tab: model.activeTab === "hosts" ? "inbox" : "hosts"
-                          })
-                        )
-                        .children(
-                          h.svg
-                            .attrs({
-                              width: "16",
-                              height: "16",
-                              viewBox: "0 0 24 24",
-                              fill: "none",
-                              stroke: "currentColor",
-                              "stroke-width": "1.9",
-                              "stroke-linecap": "round",
-                              "stroke-linejoin": "round",
-                              "aria-hidden": "true"
-                            })
-                            .children(
-                              h.circle.attrs({ cx: "12", cy: "12", r: "3" }),
-                              h.path.attrs({
-                                d: "M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"
+              : (() => {
+                  const homeTitle =
+                    model.activeTab === "hosts"
+                      ? "Hosts"
+                      : model.activeTab === "gym"
+                        ? "Gym"
+                        : inboxShowArchived
+                          ? "Archived"
+                          : "Inbox"
+                  const primaryHostLabel = (
+                    hosts.find((x) => x.reachability === "connected")?.displayName ??
+                    hosts[0]?.displayName ??
+                    "Cloud"
+                  ).replace(/\.local$/i, "")
+                  const needsInputCount = inboxShelves.find((s) => s.id === "needs_input")?.count ?? 0
+                  const activeCount = inboxShelves.find((s) => s.id === "active")?.count ?? 0
+                  const homeSub =
+                    model.activeTab === "hosts"
+                      ? `${hosts.filter((x) => x.reachability === "connected").length} connected`
+                      : model.activeTab === "gym"
+                        ? "On-device Zealot"
+                        : needsInputCount > 0
+                          ? `${needsInputCount} needs input`
+                          : activeCount > 0
+                            ? `${primaryHostLabel} · ${activeCount} active`
+                            : primaryHostLabel
+                  return h.div.class("pm-top-chrome pm-top-chrome-appbar").children(
+                    h.header.class("pm-appbar pm-appbar-home").children(
+                      h.div.class("pm-appbar-home-stack").children(
+                        h.div.class("pm-appbar-home-title-row").children(
+                          headerWorking
+                            ? ArcadeActivityIndicator(h, {
+                                type: "small",
+                                size: 16,
+                                strokeWidth: 2,
+                                testId: "header-arcade-spinner"
                               })
-                            )
+                            : RingGlyph(h, {
+                                state: anyHostConnected ? "semantic" : "idle",
+                                tone: anyHostConnected ? "ok" : undefined,
+                                size: 10,
+                                label: anyHostConnected ? "Connected" : "Idle",
+                                testId: "status-ring"
+                              }),
+                          h.span.class("pm-appbar-home-title").children(homeTitle)
                         ),
-                      hosts.length > 0
-                        ? h.button
-                            .class("pm-appbar-icon-btn pm-appbar-compose-btn")
-                            .attrs({
-                              type: "button",
-                              "data-variant":
-                                model.activeTab === "inbox" && !anyModalOpen ? "solid" : "ghost",
-                              "aria-label": "New thread",
-                              "data-testid": "new-thread-btn"
-                            })
-                            .on("click", MobileMsg.NewSessionRequested())
-                            .children(
-                              h.svg
-                                .attrs({
-                                  width: "14",
-                                  height: "14",
-                                  viewBox: "0 0 24 24",
-                                  fill: "none",
-                                  stroke: "currentColor",
-                                  "stroke-width": "2.1",
-                                  "stroke-linecap": "round",
-                                  "stroke-linejoin": "round",
-                                  "aria-hidden": "true"
-                                })
-                                .children(
-                                  h.path.attrs({ d: "M12 20h9" }),
-                                  h.path.attrs({
-                                    d: "M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"
+                        h.span.class("pm-appbar-home-sub").children(homeSub)
+                      ),
+                      h.div.class("pm-appbar-right").children(
+                        model.activeTab === "inbox" && (hosts.length > 0 || cloudAccount.loggedIn)
+                          ? h.button
+                              .class("pm-appbar-icon-btn")
+                              .attrs({
+                                type: "button",
+                                "data-variant": "ghost",
+                                disabled: model.loadingInbox ? "true" : undefined,
+                                "aria-label": "Refresh inbox",
+                                "data-testid": "refresh-inbox-btn"
+                              })
+                              .on("click", MobileMsg.RefreshInboxRequested())
+                              .children(
+                                h.svg
+                                  .attrs({
+                                    width: "14",
+                                    height: "14",
+                                    viewBox: "0 0 24 24",
+                                    fill: "none",
+                                    stroke: "currentColor",
+                                    "stroke-width": "2",
+                                    "stroke-linecap": "round",
+                                    "stroke-linejoin": "round",
+                                    "aria-hidden": "true"
                                   })
-                                )
-                            )
-                        : null
-                    )
-                  ),
-                  renderOtaUpdatePill(),
-                  model.errorNotice
-                    ? h.div
-                        .class("pm-status-line pm-status-alert pm-thread-notice")
-                        .attrs({ "data-testid": "error-banner" })
-                        .children(model.errorNotice)
-                    : model.statusNotice
+                                  .children(
+                                    h.path.attrs({ d: "M21 12a9 9 0 1 1-2.64-6.36" }),
+                                    h.path.attrs({ d: "M21 3v6h-6" })
+                                  )
+                              )
+                          : null,
+                        h.button
+                          .class(
+                            model.activeTab === "hosts"
+                              ? "pm-appbar-icon-btn is-active"
+                              : "pm-appbar-icon-btn"
+                          )
+                          .attrs({
+                            type: "button",
+                            "data-variant": "ghost",
+                            "aria-label": "Hosts and settings",
+                            "data-testid": "home-hosts-btn"
+                          })
+                          .on(
+                            "click",
+                            MobileMsg.SelectTab({
+                              tab: model.activeTab === "hosts" ? "inbox" : "hosts"
+                            })
+                          )
+                          .children(
+                            h.svg
+                              .attrs({
+                                width: "16",
+                                height: "16",
+                                viewBox: "0 0 24 24",
+                                fill: "none",
+                                stroke: "currentColor",
+                                "stroke-width": "1.9",
+                                "stroke-linecap": "round",
+                                "stroke-linejoin": "round",
+                                "aria-hidden": "true"
+                              })
+                              .children(
+                                h.circle.attrs({ cx: "12", cy: "12", r: "3" }),
+                                h.path.attrs({
+                                  d: "M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"
+                                })
+                              )
+                          ),
+                        hosts.length > 0
+                          ? h.button
+                              .class("pm-appbar-icon-btn pm-appbar-compose-btn")
+                              .attrs({
+                                type: "button",
+                                "data-variant":
+                                  model.activeTab === "inbox" && !anyModalOpen ? "solid" : "ghost",
+                                "aria-label": "New thread",
+                                "data-testid": "new-thread-btn"
+                              })
+                              .on("click", MobileMsg.NewSessionRequested())
+                              .children(
+                                h.svg
+                                  .attrs({
+                                    width: "14",
+                                    height: "14",
+                                    viewBox: "0 0 24 24",
+                                    fill: "none",
+                                    stroke: "currentColor",
+                                    "stroke-width": "2.1",
+                                    "stroke-linecap": "round",
+                                    "stroke-linejoin": "round",
+                                    "aria-hidden": "true"
+                                  })
+                                  .children(
+                                    h.path.attrs({ d: "M12 20h9" }),
+                                    h.path.attrs({
+                                      d: "M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"
+                                    })
+                                  )
+                              )
+                          : null
+                      )
+                    ),
+                    renderOtaUpdatePill(),
+                    model.errorNotice
                       ? h.div
-                          .class("pm-status-line pm-thread-notice")
-                          .attrs({ "data-testid": "status-banner" })
-                          .children(model.statusNotice)
-                      : null
-                ),
+                          .class("pm-status-line pm-status-alert pm-thread-notice")
+                          .attrs({ "data-testid": "error-banner" })
+                          .children(model.errorNotice)
+                      : model.statusNotice
+                        ? h.div
+                            .class("pm-status-line pm-thread-notice")
+                            .attrs({ "data-testid": "status-banner" })
+                            .children(model.statusNotice)
+                        : null
+                  )
+                })(),
             model.activeTab === "inbox"
               ? renderInbox()
               : model.activeTab === "thread"
@@ -12050,6 +12096,76 @@ export const PsionicMobileApp = Html.component({
                 : model.activeTab === "hosts"
                   ? renderHosts()
                   : renderZealotGym(),
+            model.activeTab === "thread"
+              ? null
+              : h.nav
+                  .class("pm-bottom-dock")
+                  .attrs({
+                    "aria-label": "Surface",
+                    "data-testid": "mobile-nav"
+                  })
+                  .children(
+                    ...(
+                      [
+                        { value: "inbox" as const, label: "Inbox" },
+                        { value: "thread" as const, label: "Thread" },
+                        { value: "hosts" as const, label: "Hosts" },
+                        { value: "gym" as const, label: "Gym" }
+                      ] as const
+                    ).map((item) => {
+                      const active = model.activeTab === item.value
+                      const dockSvgAttrs = {
+                        width: "16",
+                        height: "16",
+                        viewBox: "0 0 24 24",
+                        fill: "none",
+                        stroke: "currentColor",
+                        "stroke-width": active ? "2.1" : "1.7",
+                        "stroke-linecap": "round",
+                        "stroke-linejoin": "round",
+                        "aria-hidden": "true"
+                      } as const
+                      const icon =
+                        item.value === "inbox"
+                          ? h.svg
+                              .attrs(dockSvgAttrs)
+                              .children(
+                                h.path.attrs({
+                                  d: "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"
+                                })
+                              )
+                          : item.value === "thread"
+                            ? h.svg
+                                .attrs(dockSvgAttrs)
+                                .children(
+                                  h.polyline.attrs({ points: "4 17 10 11 4 5" }),
+                                  h.line.attrs({ x1: "12", y1: "19", x2: "20", y2: "19" })
+                                )
+                            : item.value === "hosts"
+                              ? h.svg
+                                  .attrs(dockSvgAttrs)
+                                  .children(
+                                    h.rect.attrs({ x: "2", y: "3", width: "20", height: "14", rx: "2" }),
+                                    h.line.attrs({ x1: "8", y1: "21", x2: "16", y2: "21" }),
+                                    h.line.attrs({ x1: "12", y1: "17", x2: "12", y2: "21" })
+                                  )
+                              : h.svg
+                                  .attrs(dockSvgAttrs)
+                                  .children(
+                                    h.polygon.attrs({ points: "13 2 3 14 12 14 11 22 21 10 12 10 13 2" })
+                                  )
+                      return h.button
+                        .key(`dock-${item.value}`)
+                        .class(active ? "pm-dock-btn is-active" : "pm-dock-btn")
+                        .attrs({
+                          type: "button",
+                          "aria-current": active ? "page" : undefined,
+                          "data-tab": item.value
+                        })
+                        .on("click", MobileMsg.SelectTab({ tab: item.value }))
+                        .children(icon, h.span.class("pm-dock-label").children(item.label))
+                    })
+                  ),
             renderDiffDrawer(),
             renderAttachmentSourceSheet(h, {
               open: showAttachModal,
