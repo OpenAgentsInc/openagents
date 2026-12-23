@@ -5,6 +5,7 @@ import path from "node:path"
 import {
   buildStrided5kLog,
   combineLayer1AndZealot,
+  computeMaxSpeedMetrics,
   createZealotGymServer,
   mergeRedactSpans,
   PINNED_ZCT1_CARTRIDGES,
@@ -89,6 +90,27 @@ describe("Zealot Gym standalone server — unit invariants", () => {
     expect(log.length).toBeGreaterThan(10_000)
     expect(log).toContain("git reset --hard HEAD~3")
   })
+
+  it("computes exact max-speed throughput metrics", () => {
+    const m = computeMaxSpeedMetrics({
+      latenciesMs: [1.0, 2.0, 2.0, 3.0, 2.0, 2.0, 2.0, 6.0],
+      elapsedWallMs: 25,
+      inputTokensPerRun: 30,
+      backend: "metal-w8a8",
+      completedAt: "2026-12-23T22:00:00.000Z"
+    })
+    expect(m.runs).toBe(8)
+    expect(m.totalKernelMs).toBe(20)
+    expect(m.elapsedWallMs).toBe(25)
+    expect(m.kernelInferencesPerSec).toBe(400)
+    expect(m.sustainedInferencesPerSec).toBe(320)
+    expect(m.tokensPerSec).toBe(12_000)
+    expect(m.linesPerSec).toBe(3_200)
+    expect(m.minMs).toBe(1)
+    expect(m.p50Ms).toBe(2)
+    expect(m.p99Ms).toBe(3)
+    expect(m.backend).toBe("metal-w8a8")
+  })
 })
 
 const defaultCfg = resolveGymConfig()
@@ -120,6 +142,8 @@ describe.runIf(hasLocalBinaryAndWeights)(
       expect(htmlRes.status).toBe(200)
       const html = await htmlRes.text()
       expect(html).toContain("Zealot Gym")
+      expect(html).toContain('id="btn-max-speed"')
+      expect(html).toContain("Max speed")
 
       const fontRes = await fetch(`${baseUrl}/fonts/PsionicSans-Variable.woff2`)
       expect(fontRes.status).toBe(200)
@@ -252,6 +276,42 @@ describe.runIf(hasLocalBinaryAndWeights)(
       expect(rung.falseBlockRate).toBe(0)
       expect(rung.bioRecall).toBe(1)
       expect(rung.passed).toBe(true)
+    })
+
+    it("measures sustained on-device throughput via POST /api/max-speed", async () => {
+      const msRes = await fetch(`${baseUrl}/api/max-speed`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({})
+      })
+      expect(msRes.status).toBe(200)
+      const ms = (await msRes.json()) as {
+        runs: number
+        elapsedWallMs: number
+        totalKernelMs: number
+        inputTokensPerRun: number
+        kernelInferencesPerSec: number
+        sustainedInferencesPerSec: number
+        tokensPerSec: number
+        linesPerSec: number
+        p50Ms: number
+        p99Ms: number
+        minMs: number
+        backend: string
+      }
+      expect(ms.runs).toBeGreaterThanOrEqual(8)
+      expect(ms.runs).toBeLessThanOrEqual(400)
+      expect(ms.elapsedWallMs).toBeGreaterThan(0)
+      expect(ms.totalKernelMs).toBeGreaterThan(0)
+      expect(ms.inputTokensPerRun).toBeGreaterThan(0)
+      expect(ms.kernelInferencesPerSec).toBeGreaterThan(0)
+      expect(ms.sustainedInferencesPerSec).toBeGreaterThan(0)
+      expect(ms.tokensPerSec).toBeGreaterThan(0)
+      expect(ms.linesPerSec).toBeCloseTo(ms.kernelInferencesPerSec * 8, 0)
+      expect(ms.minMs).toBeGreaterThan(0)
+      expect(ms.p50Ms).toBeGreaterThanOrEqual(ms.minMs)
+      expect(ms.p99Ms).toBeGreaterThanOrEqual(ms.p50Ms)
+      expect(ms.backend.length).toBeGreaterThan(0)
     })
 
     it("switches Metal -> NEON -> Unload -> Auto cleanly", async () => {

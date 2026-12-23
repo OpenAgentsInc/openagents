@@ -4,6 +4,7 @@ import { Locator, TestHost } from "effect/ui/testing"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { PsionicMobileApp } from "../src/App.ts"
 import {
+  computeMaxSpeedReceipt,
   ZEALOT_PLAYGROUND_PRESETS,
   ZEALOT_ZCT1_CARTRIDGES
 } from "../src/zealotGym.ts"
@@ -217,9 +218,25 @@ describe("On-Device Zealot Gym (`apps/psionic-mobile` #15059)", () => {
           .expect(Locator.testId("zealot-redact-scrubbed"))
           .toHaveText(/\[REDACTED:CORP\]/)
 
-        // 4. Bench: Sweep + Parity + Rung -1 + Export receipt
+        // 4. Bench: Max speed + Sweep + Parity + Rung -1 + Export receipt
         yield* play.click("Bench")
         yield* play.expect(Locator.testId("zealot-bench-view")).toExist()
+        yield* play.expect(Locator.testId("zealot-max-speed-btn")).toHaveText("Max speed")
+        yield* play
+          .expect(Locator.testId("zealot-max-speed-btn"))
+          .toHaveAttribute("data-variant", "ghost")
+        yield* play.click(Locator.testId("zealot-max-speed-btn"))
+        yield* play.expect(Locator.testId("zealot-max-speed-card")).toExist()
+        yield* play.expect(Locator.testId("zealot-max-speed-card")).toHaveText(/Max speed/)
+        yield* play.expect(Locator.testId("zealot-max-speed-card")).toHaveText(/metal-w8a8/)
+        yield* play.expect(Locator.testId("zealot-max-speed-kernel")).toHaveText(/\/s/)
+        yield* play.expect(Locator.testId("zealot-max-speed-sustained")).toHaveText(/\/s/)
+        yield* play.expect(Locator.testId("zealot-max-speed-tokens")).toHaveText(/\/s/)
+        yield* play.expect(Locator.testId("zealot-max-speed-lines")).toHaveText(/\/s/)
+        yield* play.expect(Locator.testId("zealot-max-speed-latency")).toHaveText(/ms/)
+        yield* play.expect(Locator.testId("zealot-max-speed-runs")).toHaveText(/256 in /)
+        yield* play.expect(Locator.testId("zealot-copy-max-speed-btn")).toExist()
+
         yield* play.click(Locator.testId("zealot-run-bench-btn"))
         yield* play.expect(Locator.testId("zealot-bench-sweep-card")).toExist()
         yield* play.expect(Locator.testId("zealot-sweep-4096")).toHaveText(/4096 \(2K stride\)/)
@@ -229,5 +246,29 @@ describe("On-Device Zealot Gym (`apps/psionic-mobile` #15059)", () => {
         yield* play.expect(Locator.testId("zealot-bench-actions")).toHaveText(/JSON/)
       }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
     )
+  })
+
+  it("computes exact Max speed throughput and latency percentiles via computeMaxSpeedReceipt", () => {
+    const receipt = computeMaxSpeedReceipt({
+      latenciesMs: [2.0, 2.5, 2.0, 3.0, 2.5, 2.0, 2.0, 4.0],
+      elapsedWallMs: 25,
+      inputTokensPerRun: 32,
+      backend: "metal-w8a8",
+      completedAt: "2026-12-23T22:00:00.000Z"
+    })
+    // Sorted: [2.0, 2.0, 2.0, 2.0, 2.5, 2.5, 3.0, 4.0], sum = 20.0ms -> 400.0 kernel inf/s
+    expect(receipt.runs).toBe(8)
+    expect(receipt.totalKernelMs).toBe(20)
+    expect(receipt.elapsedWallMs).toBe(25)
+    expect(receipt.inputTokensPerRun).toBe(32)
+    expect(receipt.kernelInferencesPerSec).toBe(400)
+    expect(receipt.sustainedInferencesPerSec).toBe(320)
+    expect(receipt.tokensPerSec).toBe(12_800)
+    expect(receipt.linesPerSec).toBe(3_200)
+    expect(receipt.minMs).toBe(2)
+    expect(receipt.p50Ms).toBe(2)
+    expect(receipt.p99Ms).toBe(3)
+    expect(receipt.backend).toBe("metal-w8a8")
+    expect(receipt.completedAt).toBe("2026-12-23T22:00:00.000Z")
   })
 })

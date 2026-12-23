@@ -907,12 +907,24 @@
 
           <div class="btn-row">
             <button id="btn-run-bench" class="btn solid">Run Metal vs NEON bench</button>
+            <button id="btn-max-speed" class="btn">Max speed</button>
             <button id="btn-run-parity" class="btn">Parity check</button>
             <button id="btn-run-rung" class="btn">Run 64-case Rung -1</button>
             <button id="btn-export-receipt" class="btn ghost" disabled>Export receipt</button>
           </div>
 
           <div class="metrics-grid" id="bench-summary" style="display:none;"></div>
+        </div>
+
+        <div class="section" id="max-speed-section" style="display:none;">
+          <div class="section-head">
+            <h2 class="section-title">Max speed</h2>
+            <div class="btn-row">
+              <span id="max-speed-backend" class="mono muted">—</span>
+              <button id="btn-copy-max-speed" class="btn ghost">Copy JSON</button>
+            </div>
+          </div>
+          <div class="metrics-grid" id="max-speed-metrics"></div>
         </div>
 
         <div class="section" id="bench-sweep-section" style="display:none;">
@@ -964,6 +976,7 @@
       lastShuffle: null,
       lastRedact: null,
       lastBench: null,
+      lastMaxSpeed: null,
       lastParity: null,
       lastRung: null
     };
@@ -1398,9 +1411,16 @@
       }
     });
 
+    function fmtRate(rate) {
+      if (!Number.isFinite(rate) || rate <= 0) return "—";
+      if (rate >= 10000) return (rate / 1000).toFixed(1) + "k/s";
+      if (rate >= 1000) return (rate / 1000).toFixed(2) + "k/s";
+      return rate.toFixed(1) + "/s";
+    }
+
     // Bench Lab
     function enableExportIfReady() {
-      $("btn-export-receipt").disabled = !(state.lastBench || state.lastParity || state.lastRung);
+      $("btn-export-receipt").disabled = !(state.lastBench || state.lastMaxSpeed || state.lastParity || state.lastRung);
     }
 
     function renderBenchSummary() {
@@ -1437,6 +1457,45 @@
       }
       enableExportIfReady();
     }
+
+    $("btn-max-speed").addEventListener("click", async () => {
+      $("btn-max-speed").disabled = true;
+      $("bench-status").textContent = "Running 2s max-speed burst…";
+      $("hdr-ring").className = "ring busy";
+      try {
+        const res = await api("POST", "/api/max-speed", {});
+        state.lastMaxSpeed = res;
+        enableExportIfReady();
+        $("max-speed-section").style.display = "flex";
+        $("max-speed-backend").textContent = res.backend || "unknown";
+        $("max-speed-metrics").innerHTML = `
+          <div class="metric"><span class="metric-label">Kernel /s</span><span class="metric-val mono">${fmtRate(res.kernelInferencesPerSec)}</span></div>
+          <div class="metric"><span class="metric-label">Sustained /s</span><span class="metric-val mono">${fmtRate(res.sustainedInferencesPerSec)}</span></div>
+          <div class="metric"><span class="metric-label">Tokens /s</span><span class="metric-val mono">${fmtRate(res.tokensPerSec)}</span></div>
+          <div class="metric"><span class="metric-label">Lines /s</span><span class="metric-val mono">${fmtRate(res.linesPerSec)}</span></div>
+          <div class="metric"><span class="metric-label">Latency</span><span class="metric-val mono">${res.p50Ms.toFixed(2)} / ${res.p99Ms.toFixed(2)} ms</span></div>
+          <div class="metric"><span class="metric-label">Runs</span><span class="metric-val mono">${res.runs} in ${(res.elapsedWallMs / 1000).toFixed(2)}s</span></div>
+        `;
+        $("bench-status").textContent = `Max speed ${fmtRate(res.kernelInferencesPerSec)} (${res.runs} runs)`;
+        toast("Max speed complete");
+      } catch (err) {
+        $("bench-status").textContent = err.message;
+        toast(err.message);
+      } finally {
+        $("btn-max-speed").disabled = false;
+        refreshStatus();
+      }
+    });
+
+    $("btn-copy-max-speed").addEventListener("click", async () => {
+      if (!state.lastMaxSpeed) return;
+      try {
+        await navigator.clipboard.writeText(JSON.stringify(state.lastMaxSpeed));
+        toast("Max speed JSON copied");
+      } catch {
+        toast("Copy failed");
+      }
+    });
 
     $("btn-run-parity").addEventListener("click", async () => {
       $("btn-run-parity").disabled = true;
@@ -1532,6 +1591,7 @@
         status: state.status,
         parity: state.lastParity,
         bench: state.lastBench,
+        maxSpeed: state.lastMaxSpeed,
         rungMinus1: state.lastRung
       };
       const blob = new Blob([JSON.stringify(receipt, null, 2)], { type: "application/json" });

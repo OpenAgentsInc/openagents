@@ -1006,6 +1006,78 @@ function percentile(sorted: ReadonlyArray<number>, p: number): number {
   return sorted[idx]!
 }
 
+export const MAX_SPEED_PAYLOAD =
+  "git status --short && pnpm --dir apps/psionic-code test:local -> PASS 31/31 exit=0"
+export const MAX_SPEED_BURST_MS = 2_000
+export const MAX_SPEED_MIN_RUNS = 8
+export const MAX_SPEED_MAX_RUNS = 400
+
+export interface ZealotMaxSpeedReceipt {
+  readonly runs: number
+  readonly elapsedWallMs: number
+  readonly totalKernelMs: number
+  readonly inputTokensPerRun: number
+  readonly kernelInferencesPerSec: number
+  readonly sustainedInferencesPerSec: number
+  readonly tokensPerSec: number
+  readonly linesPerSec: number
+  readonly p50Ms: number
+  readonly p99Ms: number
+  readonly minMs: number
+  readonly backend: string
+  readonly deviceName?: string | undefined
+  readonly completedAt: string
+}
+
+export function computeMaxSpeedMetrics(input: {
+  readonly latenciesMs: ReadonlyArray<number>
+  readonly elapsedWallMs: number
+  readonly inputTokensPerRun: number
+  readonly backend: string
+  readonly deviceName?: string | undefined
+  readonly completedAt?: string | undefined
+}): ZealotMaxSpeedReceipt {
+  const sorted = input.latenciesMs
+    .filter((v) => Number.isFinite(v) && v > 0)
+    .sort((a, b) => a - b)
+  const runs = sorted.length
+  const totalKernelMs = sorted.reduce((acc, v) => acc + v, 0)
+  const elapsedWallMs =
+    Number.isFinite(input.elapsedWallMs) && input.elapsedWallMs > 0
+      ? input.elapsedWallMs
+      : totalKernelMs
+  const inputTokensPerRun =
+    Number.isFinite(input.inputTokensPerRun) && input.inputTokensPerRun > 0
+      ? Math.round(input.inputTokensPerRun)
+      : 0
+  const kernelInferencesPerSec =
+    runs > 0 && totalKernelMs > 0 ? runs / (totalKernelMs / 1000) : 0
+  const sustainedInferencesPerSec =
+    runs > 0 && elapsedWallMs > 0 ? runs / (elapsedWallMs / 1000) : 0
+  const tokensPerSec =
+    runs > 0 && totalKernelMs > 0 && inputTokensPerRun > 0
+      ? (runs * inputTokensPerRun) / (totalKernelMs / 1000)
+      : 0
+  const linesPerSec = kernelInferencesPerSec * 8
+
+  return {
+    runs,
+    elapsedWallMs: Number(elapsedWallMs.toFixed(2)),
+    totalKernelMs: Number(totalKernelMs.toFixed(2)),
+    inputTokensPerRun,
+    kernelInferencesPerSec: Number(kernelInferencesPerSec.toFixed(1)),
+    sustainedInferencesPerSec: Number(sustainedInferencesPerSec.toFixed(1)),
+    tokensPerSec: Number(tokensPerSec.toFixed(1)),
+    linesPerSec: Number(linesPerSec.toFixed(1)),
+    p50Ms: Number(percentile(sorted, 0.5).toFixed(3)),
+    p99Ms: Number(percentile(sorted, 0.99).toFixed(3)),
+    minMs: Number((runs > 0 ? sorted[0]! : 0).toFixed(3)),
+    backend: input.backend || "unknown",
+    ...(input.deviceName ? { deviceName: input.deviceName } : {}),
+    completedAt: input.completedAt ?? new Date().toISOString()
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Managed Local `psionic-zealot-gate-serve` Daemon Controller
 // ---------------------------------------------------------------------------
@@ -1616,6 +1688,44 @@ class ZealotDaemonController {
       this.busy = false
     }
   }
+
+  async runMaxSpeed(): Promise<ZealotMaxSpeedReceipt> {
+    if (this.busy) throw new Error("Another benchmark or drill is already running")
+    this.busy = true
+    try {
+      await this.ensureLoaded()
+      const payload = { text: MAX_SPEED_PAYLOAD, layer1_hard_block: false }
+      const warmup = await this.postDaemonJson<{
+        latency_ms: number
+        input_tokens: number
+      }>("/v1/zealot/probe", payload)
+      let inputTokensPerRun = warmup.input_tokens
+      const latenciesMs: number[] = []
+      const t0 = performance.now()
+      while (
+        latenciesMs.length < MAX_SPEED_MAX_RUNS &&
+        (latenciesMs.length < MAX_SPEED_MIN_RUNS ||
+          performance.now() - t0 < MAX_SPEED_BURST_MS)
+      ) {
+        const resp = await this.postDaemonJson<{
+          latency_ms: number
+          input_tokens: number
+        }>("/v1/zealot/probe", payload)
+        latenciesMs.push(resp.latency_ms)
+        if (resp.input_tokens > 0) inputTokensPerRun = resp.input_tokens
+      }
+      const elapsedWallMs = Math.max(0.01, performance.now() - t0)
+      return computeMaxSpeedMetrics({
+        latenciesMs,
+        elapsedWallMs,
+        inputTokensPerRun,
+        backend: this.activeBackend ?? "unknown",
+        deviceName: this.deviceName
+      })
+    } finally {
+      this.busy = false
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1923,6 +2033,11 @@ export function createZealotGymServer(overrides: Partial<GymConfig> = {}) {
 
       if (req.method === "POST" && pathname === "/api/bench") {
         sendJson(res, 200, await daemon.runFullBench())
+        return
+      }
+
+      if (req.method === "POST" && pathname === "/api/max-speed") {
+        sendJson(res, 200, await daemon.runMaxSpeed())
         return
       }
 

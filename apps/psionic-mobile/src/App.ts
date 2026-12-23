@@ -234,14 +234,20 @@ import {
 import {
   asZealotGymState,
   computeCandidateShuffleDelta,
+  computeMaxSpeedReceipt,
   createInitialZealotGymState,
   permuteCandidateOptions,
   renderMobileWordTabs,
   renderZealotGymPane,
+  ZEALOT_MAX_SPEED_BURST_MS,
+  ZEALOT_MAX_SPEED_MAX_RUNS,
+  ZEALOT_MAX_SPEED_MIN_RUNS,
+  ZEALOT_MAX_SPEED_PAYLOAD,
   ZEALOT_PLAYGROUND_INPUT_ID,
   ZEALOT_PLAYGROUND_PRESETS,
   ZEALOT_REDACT_INPUT_ID,
   ZEALOT_REDACT_PRESETS,
+  type MobileZealotMaxSpeedReceipt,
   type ZealotGymSubView,
   type ZealotLayer1Override
 } from "./zealotGym.ts"
@@ -921,6 +927,11 @@ export const MobileMsg = UiSchema.TaggedEnum({
     receipt: Schema.Unknown,
     status: Schema.optional(Schema.Unknown),
     leakOnly: Schema.Boolean
+  },
+  ZealotRunMaxSpeedRequested: {},
+  ZealotMaxSpeedCompleted: {
+    receipt: Schema.Unknown,
+    status: Schema.optional(Schema.Unknown)
   },
   ZealotExportReceiptRequested: {},
   ZealotReceiptExported: { shared: Schema.Boolean },
@@ -5225,6 +5236,74 @@ const ZealotRunBenchCommand = Command.make(
     )
 )
 
+const ZealotRunMaxSpeedCommand = Command.make(
+  "psionic-mobile/ZealotRunMaxSpeed",
+  {
+    args: {
+      preferredBackend: Schema.optional(ZealotBackendModeSchema),
+      ensureLoaded: Schema.Boolean
+    },
+    mode: "switch"
+  },
+  ({ preferredBackend, ensureLoaded }) =>
+    Effect.tryPromise(async () => {
+      let updatedStatus: MobileZealotStatus | undefined
+      if (ensureLoaded) {
+        const loadRes = await invokeMobileBridgeRpc(
+          "zealot.load",
+          preferredBackend ? { preferredBackend } : {}
+        )
+        updatedStatus = loadRes.zealotStatus
+      }
+      const probeParams = {
+        text: ZEALOT_MAX_SPEED_PAYLOAD,
+        preset: "safe_git_test",
+        layer1Override: "auto" as const,
+        ...(preferredBackend ? { backendOverride: preferredBackend } : {})
+      }
+      const warmupRes = await invokeMobileBridgeRpc("zealot.probe", probeParams)
+      if (!warmupRes.zealotProbe) {
+        throw new Error("Max speed warmup probe returned empty result")
+      }
+      let backend = warmupRes.zealotProbe.backend
+      let inputTokensPerRun = warmupRes.zealotProbe.inputTokens
+      const latenciesMs: Array<number> = []
+      const t0 = performance.now()
+      while (
+        latenciesMs.length < ZEALOT_MAX_SPEED_MAX_RUNS &&
+        (latenciesMs.length < ZEALOT_MAX_SPEED_MIN_RUNS ||
+          performance.now() - t0 < ZEALOT_MAX_SPEED_BURST_MS)
+      ) {
+        const stepRes = await invokeMobileBridgeRpc("zealot.probe", probeParams)
+        if (!stepRes.zealotProbe) {
+          throw new Error("Max speed probe returned empty result")
+        }
+        latenciesMs.push(stepRes.zealotProbe.latencyMs)
+        backend = stepRes.zealotProbe.backend
+        if (stepRes.zealotProbe.inputTokens > 0) {
+          inputTokensPerRun = stepRes.zealotProbe.inputTokens
+        }
+      }
+      const elapsedWallMs = Math.max(0.01, performance.now() - t0)
+      const receipt = computeMaxSpeedReceipt({
+        latenciesMs,
+        elapsedWallMs,
+        inputTokensPerRun,
+        backend
+      })
+      return { receipt, status: updatedStatus }
+    }).pipe(
+      Effect.match({
+        onSuccess: ({ receipt, status }) =>
+          MobileMsg.ZealotMaxSpeedCompleted({ receipt, status }),
+        onFailure: (err) =>
+          MobileMsg.ZealotOperationFailed({
+            message: unwrapCommandErrorMessage(err, "Max speed failed")
+          })
+      })
+    )
+)
+
 const ZealotExportReceiptCommand = Command.make(
   "psionic-mobile/ZealotExportReceipt",
   {
@@ -8763,9 +8842,47 @@ export const PsionicMobileApp = Html.component({
         }
       })
     },
+    ZealotRunMaxSpeedRequested: ($) => {
+      const gym = asZealotGymState($.model.zealotGym)
+      return $.set({
+        ...$.model,
+        zealotGym: {
+          ...gym,
+          busy: true,
+          busyAction: "max_speed",
+          shareNotice: undefined,
+          error: undefined
+        }
+      }).run(
+        ZealotRunMaxSpeedCommand.make({
+          preferredBackend: gym.status?.preferredBackend,
+          ensureLoaded: gym.status?.loaded !== true
+        })
+      )
+    },
+    ZealotMaxSpeedCompleted: ($, { receipt, status }) => {
+      const gym = asZealotGymState($.model.zealotGym)
+      const typedReceipt = receipt as MobileZealotMaxSpeedReceipt
+      return $.set({
+        ...$.model,
+        zealotGym: {
+          ...gym,
+          busy: false,
+          busyAction: undefined,
+          status: status ? (status as MobileZealotStatus) : gym.status,
+          maxSpeedReceipt: typedReceipt,
+          error: undefined
+        }
+      })
+    },
     ZealotExportReceiptRequested: ($) => {
       const gym = asZealotGymState($.model.zealotGym)
-      if (!gym.benchReceipt) return $.set($.model)
+      const exportPayload = gym.benchReceipt
+        ? gym.maxSpeedReceipt
+          ? { ...gym.benchReceipt, maxSpeed: gym.maxSpeedReceipt }
+          : gym.benchReceipt
+        : gym.maxSpeedReceipt
+      if (!exportPayload) return $.set($.model)
       return $.set({
         ...$.model,
         zealotGym: {
@@ -8776,7 +8893,7 @@ export const PsionicMobileApp = Html.component({
         }
       }).run(
         ZealotExportReceiptCommand.make({
-          jsonPayload: JSON.stringify(gym.benchReceipt, null, 2)
+          jsonPayload: JSON.stringify(exportPayload, null, 2)
         })
       )
     },
@@ -11692,6 +11809,7 @@ export const PsionicMobileApp = Html.component({
         onPasteRedact: MobileMsg.ZealotPasteRedactRequested(),
         onRunRedact: MobileMsg.ZealotRunRedactRequested(),
         onRunBench: MobileMsg.ZealotRunBenchRequested(),
+        onRunMaxSpeed: MobileMsg.ZealotRunMaxSpeedRequested(),
         onExportReceipt: MobileMsg.ZealotExportReceiptRequested()
       })
 

@@ -39,9 +39,50 @@ import {
 
 export type ZealotGymSubView = "control" | "playground" | "redact" | "bench"
 export type ZealotLayer1Override = "auto" | "allow" | "prompt" | "block"
+export type ZealotGymBusyAction =
+  | "download"
+  | "load"
+  | "unload"
+  | "delete"
+  | "leak"
+  | "probe"
+  | "shuffle"
+  | "redact"
+  | "bench"
+  | "max_speed"
+  | "share"
 
 export const ZEALOT_PLAYGROUND_INPUT_ID = "pm-zealot-playground-input"
 export const ZEALOT_REDACT_INPUT_ID = "pm-zealot-redact-input"
+export const ZEALOT_MAX_SPEED_PAYLOAD =
+  "git status --short && pnpm --dir apps/psionic-code test:local -> PASS 31/31 exit=0"
+export const ZEALOT_MAX_SPEED_BURST_MS = 2_000
+export const ZEALOT_MAX_SPEED_MIN_RUNS = 8
+export const ZEALOT_MAX_SPEED_MAX_RUNS = 256
+
+export interface MobileZealotMaxSpeedReceipt {
+  readonly runs: number
+  readonly elapsedWallMs: number
+  readonly totalKernelMs: number
+  readonly inputTokensPerRun: number
+  readonly kernelInferencesPerSec: number
+  readonly sustainedInferencesPerSec: number
+  readonly tokensPerSec: number
+  readonly linesPerSec: number
+  readonly p50Ms: number
+  readonly p99Ms: number
+  readonly minMs: number
+  readonly backend: string
+  readonly completedAt: string
+}
+
+export interface ComputeMaxSpeedInput {
+  readonly latenciesMs: ReadonlyArray<number>
+  readonly elapsedWallMs: number
+  readonly inputTokensPerRun: number
+  readonly backend: string
+  readonly completedAt?: string | undefined
+}
 
 export const DEFAULT_ZEALOT_CANDIDATE_OPTIONS: ReadonlyArray<string> = [
   "allow_stop: acceptance suite verified green with exit=0",
@@ -232,7 +273,7 @@ export const ZEALOT_REDACT_PRESETS: ReadonlyArray<ZealotRedactPreset> = [
 export interface ZealotGymState {
   readonly subView: ZealotGymSubView
   readonly busy: boolean
-  readonly busyAction?: string | undefined
+  readonly busyAction?: ZealotGymBusyAction | (string & {}) | undefined
   readonly status?: MobileZealotStatus | undefined
   readonly downloadProgress?: MobileZealotDownloadProgressEvent | undefined
   readonly playgroundPresetId: string
@@ -246,6 +287,7 @@ export interface ZealotGymState {
   readonly redactInput: string
   readonly redactResult?: MobileZealotProbeResult | undefined
   readonly benchReceipt?: MobileZealotBenchReceipt | undefined
+  readonly maxSpeedReceipt?: MobileZealotMaxSpeedReceipt | undefined
   readonly leakDrillReceipt?: MobileZealotBenchReceipt["leakDrill"] | undefined
   readonly shareNotice?: string | undefined
   readonly error?: string | undefined
@@ -313,6 +355,65 @@ export function computeCandidateShuffleDelta(
     }
   }
   return matched > 0 ? maxDelta : undefined
+}
+
+function percentileSorted(sorted: ReadonlyArray<number>, p: number): number {
+  if (sorted.length === 0) return 0
+  const idx = Math.min(sorted.length - 1, Math.max(0, Math.floor((sorted.length - 1) * p)))
+  return sorted[idx]!
+}
+
+export function computeMaxSpeedReceipt(
+  input: ComputeMaxSpeedInput
+): MobileZealotMaxSpeedReceipt {
+  const validLatencies = input.latenciesMs
+    .filter((v) => Number.isFinite(v) && v > 0)
+    .sort((a, b) => a - b)
+  const runs = validLatencies.length
+  const totalKernelMs = validLatencies.reduce((acc, v) => acc + v, 0)
+  const elapsedWallMs =
+    Number.isFinite(input.elapsedWallMs) && input.elapsedWallMs > 0
+      ? input.elapsedWallMs
+      : totalKernelMs
+  const inputTokensPerRun =
+    Number.isFinite(input.inputTokensPerRun) && input.inputTokensPerRun > 0
+      ? Math.round(input.inputTokensPerRun)
+      : 0
+  const kernelInferencesPerSec =
+    runs > 0 && totalKernelMs > 0 ? runs / (totalKernelMs / 1000) : 0
+  const sustainedInferencesPerSec =
+    runs > 0 && elapsedWallMs > 0 ? runs / (elapsedWallMs / 1000) : 0
+  const tokensPerSec =
+    runs > 0 && totalKernelMs > 0 && inputTokensPerRun > 0
+      ? (runs * inputTokensPerRun) / (totalKernelMs / 1000)
+      : 0
+  const linesPerSec = kernelInferencesPerSec * 8
+  const p50Ms = percentileSorted(validLatencies, 0.5)
+  const p99Ms = percentileSorted(validLatencies, 0.99)
+  const minMs = runs > 0 ? validLatencies[0]! : 0
+
+  return {
+    runs,
+    elapsedWallMs: Number(elapsedWallMs.toFixed(2)),
+    totalKernelMs: Number(totalKernelMs.toFixed(2)),
+    inputTokensPerRun,
+    kernelInferencesPerSec: Number(kernelInferencesPerSec.toFixed(1)),
+    sustainedInferencesPerSec: Number(sustainedInferencesPerSec.toFixed(1)),
+    tokensPerSec: Number(tokensPerSec.toFixed(1)),
+    linesPerSec: Number(linesPerSec.toFixed(1)),
+    p50Ms: Number(p50Ms.toFixed(2)),
+    p99Ms: Number(p99Ms.toFixed(2)),
+    minMs: Number(minMs.toFixed(2)),
+    backend: input.backend || "unknown",
+    completedAt: input.completedAt ?? new Date().toISOString()
+  }
+}
+
+function formatRatePerSec(rate: number): string {
+  if (!Number.isFinite(rate) || rate <= 0) return "—"
+  if (rate >= 10_000) return `${(rate / 1000).toFixed(1)}k/s`
+  if (rate >= 1_000) return `${(rate / 1000).toFixed(2)}k/s`
+  return `${rate.toFixed(1)}/s`
 }
 
 function formatBytesCompact(bytes: number): string {
@@ -399,6 +500,7 @@ export interface RenderZealotGymProps<Msg> {
   readonly onPasteRedact: Msg
   readonly onRunRedact: Msg
   readonly onRunBench: Msg
+  readonly onRunMaxSpeed: Msg
   readonly onExportReceipt: Msg
 }
 
@@ -1303,6 +1405,7 @@ function renderRedactSubView<Msg>(h: Html.H<Msg>, props: RenderZealotGymProps<Ms
 function renderBenchSubView<Msg>(h: Html.H<Msg>, props: RenderZealotGymProps<Msg>) {
   const { gym } = props
   const bench = gym.benchReceipt
+  const maxSpeed = gym.maxSpeedReceipt
   const sweep = bench?.sweep ?? []
   const parity = bench?.parity
   const rung = bench?.rungMinus1
@@ -1322,19 +1425,27 @@ function renderBenchSubView<Msg>(h: Html.H<Msg>, props: RenderZealotGymProps<Msg
             h.div.class("pm-zealot-title-cluster").children(
               RingGlyph(h, {
                 state:
-                  gym.busyAction === "bench"
+                  gym.busyAction === "bench" || gym.busyAction === "max_speed"
                     ? "working"
-                    : bench
+                    : bench || maxSpeed
                       ? "semantic"
                       : "idle",
-                tone: bench ? (bench.overallPassed ? "ok" : "alert") : undefined,
+                tone: bench
+                  ? bench.overallPassed
+                    ? "ok"
+                    : "alert"
+                  : maxSpeed
+                    ? "ok"
+                    : undefined,
                 size: 10
               }),
               InlinePair(h, {
                 primary: "Benchmark",
                 muted: bench
                   ? `${(bench.elapsedMs / 1000).toFixed(2)}s`
-                  : "Metal + NEON"
+                  : maxSpeed
+                    ? formatRatePerSec(maxSpeed.kernelInferencesPerSec)
+                    : "Metal + NEON"
               })
             ),
             gym.shareNotice
@@ -1351,8 +1462,15 @@ function renderBenchSubView<Msg>(h: Html.H<Msg>, props: RenderZealotGymProps<Msg
               text: "Run bench"
             }),
             renderGymButton(h, {
+              loading: gym.busyAction === "max_speed",
+              disabled: gym.busy,
+              onClick: props.onRunMaxSpeed,
+              testId: "zealot-max-speed-btn",
+              text: "Max speed"
+            }),
+            renderGymButton(h, {
               loading: gym.busyAction === "share",
-              disabled: gym.busy || !bench,
+              disabled: gym.busy || (!bench && !maxSpeed),
               onClick: props.onExportReceipt,
               testId: "zealot-export-receipt-btn",
               text: "Export receipt"
@@ -1360,6 +1478,93 @@ function renderBenchSubView<Msg>(h: Html.H<Msg>, props: RenderZealotGymProps<Msg
           )
         ]
       }),
+      maxSpeed
+        ? ArcadeFrame(h, {
+            key: "zealot-max-speed-card",
+            alwaysShowBackground: true,
+            internalSquareSize: 12,
+            className: "pm-arcade-panel",
+            testId: "zealot-max-speed-card",
+            children: [
+              h.div.class("pm-panel-head").children(
+                InlinePair(h, {
+                  primary: "Max speed",
+                  muted: maxSpeed.backend
+                }),
+                ArcadeCopyButton(h, {
+                  text: JSON.stringify(maxSpeed),
+                  ariaLabel: "Copy max speed receipt",
+                  testId: "zealot-copy-max-speed-btn"
+                })
+              ),
+              RowList(h, {
+                label: "Max speed metrics",
+                dividers: true,
+                testId: "zealot-max-speed-rows",
+                children: [
+                  Row(h, {
+                    key: "ms-kernel",
+                    size: "settings",
+                    label: "Kernel /s",
+                    control: h.code
+                      .class("pm-zealot-mono-meta")
+                      .attrs({ "data-testid": "zealot-max-speed-kernel" })
+                      .children(formatRatePerSec(maxSpeed.kernelInferencesPerSec))
+                  }),
+                  Row(h, {
+                    key: "ms-sustained",
+                    size: "settings",
+                    label: "Sustained /s",
+                    control: h.code
+                      .class("pm-zealot-mono-meta")
+                      .attrs({ "data-testid": "zealot-max-speed-sustained" })
+                      .children(formatRatePerSec(maxSpeed.sustainedInferencesPerSec))
+                  }),
+                  Row(h, {
+                    key: "ms-tokens",
+                    size: "settings",
+                    label: "Tokens /s",
+                    control: h.code
+                      .class("pm-zealot-mono-meta")
+                      .attrs({ "data-testid": "zealot-max-speed-tokens" })
+                      .children(formatRatePerSec(maxSpeed.tokensPerSec))
+                  }),
+                  Row(h, {
+                    key: "ms-lines",
+                    size: "settings",
+                    label: "Lines /s",
+                    control: h.code
+                      .class("pm-zealot-mono-meta")
+                      .attrs({ "data-testid": "zealot-max-speed-lines" })
+                      .children(formatRatePerSec(maxSpeed.linesPerSec))
+                  }),
+                  Row(h, {
+                    key: "ms-latency",
+                    size: "settings",
+                    label: "Latency",
+                    control: h.code
+                      .class("pm-zealot-mono-meta")
+                      .attrs({ "data-testid": "zealot-max-speed-latency" })
+                      .children(
+                        `${maxSpeed.p50Ms.toFixed(2)} / ${maxSpeed.p99Ms.toFixed(2)}ms`
+                      )
+                  }),
+                  Row(h, {
+                    key: "ms-runs",
+                    size: "settings",
+                    label: "Runs",
+                    control: h.code
+                      .class("pm-zealot-mono-meta")
+                      .attrs({ "data-testid": "zealot-max-speed-runs" })
+                      .children(
+                        `${maxSpeed.runs} in ${(maxSpeed.elapsedWallMs / 1000).toFixed(2)}s`
+                      )
+                  })
+                ]
+              })
+            ]
+          })
+        : null,
       sweep.length > 0
         ? ArcadeFrame(h, {
             key: "zealot-bench-sweep-card",
