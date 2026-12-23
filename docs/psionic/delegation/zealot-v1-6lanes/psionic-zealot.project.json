@@ -12,7 +12,7 @@
   "parentProjectSlug": null,
   "slug": "psionic-zealot",
   "name": "Psionic Zealot v1",
-  "statusLabel": "M2 Active · 4K Mid-Training (102.1B / 115B tok)",
+  "statusLabel": "M0–M3 Shipped · zealot-base-96m-v1 Frozen (115.0B tok, M4 QAT Ready)",
   "description": "Training and shipping OpenAgents' first from-scratch specialist model: zealot-gate-96m-q8-v1 (96.0M params, <= 96.6 MB symmetric FeQ8 Int8, <2.5 ms Apple Silicon / <0.6 ms GPU, 0 B frontier KV eviction) + co-resident Zealot-Watchdog & Zealot-Redact for Psionic Code.",
   "publicSummary": "From-scratch 96.0M-parameter bidirectional specialist encoder (zealot-base-96m -> zealot-gate-96m-q8-v1) trained in zero-Python Coax + TPU StableHLO Dion3 on 115B decontaminated code, diff, and CLI tokens (~$350-$520 Spot compute) with Apache-2.0 teacher KL, <|cand|> packing, 7-tag BIO /earn redaction, and 6-family adversarial hard negatives.",
   "goal": "Ship calibrated <2.5 ms turn-completion, premature-stop, destructive-command, and thrash/hang classification in Psionic Code with zero frontier KV cache eviction and >= +2.0% Terminal-Bench pass lift (or >= 15% frontier token savings).",
@@ -106,13 +106,13 @@
     {
       "key": "m2-stage2-midtrain",
       "title": "M2 · 4K Harness-Native Midtraining (15B Tokens -> zealot-base-96m-v1)",
-      "status": "active",
-      "summary": "Extend context 1,024 -> 4,096 (RoPE 50k, W=512) under WSD 1-sqrt decay on 50% harness tool/diff/ANSI traces + 35% repo spans + 15% replay across 32 TPU v5p chips. Tracked in OpenAgentsInc/psionic#1294.",
+      "status": "completed",
+      "summary": "Completed 7,153 / 7,153 WSD 1-sqrt decay steps (15.00B tokens @ seq_len=4,096, RoPE 50k, W=512, 0 skips) from step-040000 across 32 TPU v5p devices on ExposureLedger-clean 50% harness traces + 35% repo spans + 15% replay (EMA 0.6460 -> 0.2315, 4K PPL 1.4148 -> 1.2539, [EXIT_CODE] 98.55%, [DIAG] 98.65%, Code 1K -13.74% NLL). Archived frozen zealot-base-96m-v1 (BF16 c5bbcae6, F32 4a32e9b0) and tore down Spot TPU pod. Closed in OpenAgentsInc/psionic#1294.",
       "blockedBy": [
         "m1-stage1-pretrain"
       ],
       "deliverables": [
-        "Frozen reusable trunk checkpoint zealot-base-96m-v1 + SHA-256 receipt"
+        "Frozen reusable trunk checkpoint zealot-base-96m-v1 (BF16 c5bbcae6, F32 4a32e9b0) + SHA-256 & 512..4K eval receipt"
       ]
     },
     {
@@ -158,7 +158,7 @@
       ]
     }
   ],
-  "milestonesCompleted": 3,
+  "milestonesCompleted": 4,
   "milestonesTotal": 6,
   "telemetry": [
     {
@@ -169,15 +169,15 @@
     },
     {
       "label": "Pretrain + Midtrain",
-      "value": "102.1B / 115B tok",
-      "detail": "100B Stage-1 done (0.0989 BPC) + 4K Stage-2 live (~$350-$520 Spot)",
+      "value": "115.0B / 115B tok",
+      "detail": "100B Stage-1 (0.0989 BPC) + 15B 4K Stage-2 done (0 leaks, 0 pods left)",
       "tone": "success"
     },
     {
       "label": "4K Mid-Train Loss",
-      "value": "0.3450 EMA",
-      "detail": "Step 1,000 / 7,153 · RoPE 50k W=512 (0.48M tok/s, 0 skips)",
-      "tone": "warning"
+      "value": "0.2315 EMA",
+      "detail": "Step 7,153 / 7,153 · 4K PPL 1.2539 · [EXIT_CODE] 98.6% · [DIAG] 98.7%",
+      "tone": "success"
     },
     {
       "label": "Target p99 Latency",

@@ -1,0 +1,214 @@
+{
+  "schemaVersion": "psionic.zealot-v1-trunk-receipt.v1",
+  "epicIssue": "OpenAgentsInc/openagents#15003",
+  "stage1Issue": "OpenAgentsInc/psionic#1293",
+  "stage2Issue": "OpenAgentsInc/psionic#1294",
+  "completedAtUtc": "2026-12-23T02:38:00Z",
+  "modelId": "zealot-base-96m-v1",
+  "license": "Apache-2.0",
+  "psionicCommits": [
+    "1c07aaad",
+    "34bba6aa",
+    "f30871c9",
+    "54c162ac"
+  ],
+  "architecture": {
+    "parametersTotal": 94571296,
+    "feZealotQ8FootprintMB": 95.19,
+    "vocabSize": 32768,
+    "hiddenSize": 768,
+    "numHiddenLayers": 16,
+    "numAttentionHeads": 12,
+    "numKeyValueHeads": 2,
+    "headDim": 64,
+    "intermediateSize": 1280,
+    "globalLayers": [3, 7, 11, 15],
+    "stage1SlidingWindow": 256,
+    "stage2SlidingWindow": 512,
+    "stage1RopeTheta": 10000,
+    "stage2RopeTheta": 50000,
+    "attnOutputGate": "sigmoid",
+    "x0ValueSkip": true,
+    "optimizer": "Per-Head Muon / Dion3 (t=3 Gram Newton-Schulz in f16/f32, never bf16) + AdamW (wd=0 on ndim<2) + Cautious WD + SkipStep"
+  },
+  "ch325PreflightGate": {
+    "gcsUri": "gs://openagentsgemini-psionic-ergo-us/zealot-v1/stage1/preflight-gate-receipt.json",
+    "passed": true,
+    "step0Loss": 10.394404,
+    "expectedLnVocab": 10.397208,
+    "docIsolationMaxDiff": 0.0,
+    "gradNormDpRelErr": 0.0,
+    "resumeMaxDiff": 0.0,
+    "wdNdim1Max": 0.0,
+    "emaStep0Beta": 0.1,
+    "dpRanksDistinctData": true,
+    "ropePos8192Distinct": true,
+    "unmaskedPadTargets": 0,
+    "crlfRemaining": 0
+  },
+  "decontamination": {
+    "zbpeSha256": "ada48017a9beaa5f03a521d2d35fb98757dd5f2d67aa332298a3398312244e99",
+    "exposureIndexSha256": "b1a537783e6a6ad5c13fd69491d04396b99d72a3899eaef132f60495d5f4341f",
+    "stage1": {
+      "gcsUri": "gs://openagentsgemini-psionic-ergo-us/zealot-v1/stage1-shards/exposure-shard-receipt.json",
+      "seqLen": 1024,
+      "trainBins": 262144,
+      "documentsScanned": 46162,
+      "documentsRejected": 0,
+      "leakedDocuments": 0,
+      "crlfRemaining": 0,
+      "zlr1ReceiptSha256": "a48be5b57b302a071adf571c6049b3deb9a9025a995cf0fbbe909d233d7a792e"
+    },
+    "stage2": {
+      "gcsUri": "gs://openagentsgemini-psionic-ergo-us/zealot-v1/stage2-shards/exposure-shard-receipt.json",
+      "seqLen": 4096,
+      "trainBins": 65536,
+      "documentsScanned": 84503,
+      "documentsRejected": 0,
+      "leakedDocuments": 0,
+      "crlfRemaining": 0,
+      "zlr1ReceiptSha256": "2dc867445a8bc36b0731bf8e389c6f39ad7fb258180f86fe18a8bcd866bc2605"
+    }
+  },
+  "stage1Pretraining": {
+    "hardware": "v5p-64 Spot (us-central1-a, 8 hosts x 4 TPU v5p MegaCore devices = 32 global PJRT devices, 2x4x4 torus)",
+    "seqLen": 1024,
+    "tokensPerStep": 2097152,
+    "warmupSteps": 2000,
+    "stableSteps": 38000,
+    "decaySteps": 7684,
+    "completedSteps": 47684,
+    "tokensProcessedBillion": 100.0006,
+    "skippedSteps": 0,
+    "spotPreemptions": 0,
+    "meanStepMs": 614.0,
+    "tokensPerSec": 3415500,
+    "step1Loss": 10.39828,
+    "step40000EmaLoss": 0.423021,
+    "step47684EmaLoss": 0.293398,
+    "bestValCode1kNll": 0.236617,
+    "bestValCode1kBpc": 0.098947,
+    "finalValCode1kNll": 0.237817,
+    "finalValCode1kBpc": 0.099449,
+    "checkpoints": {
+      "step40000PreDecay": {
+        "gcsUri": "gs://openagentsgemini-psionic-ergo-us/zealot-v1/stage1/step-040000/",
+        "stateBytes": 1637986888,
+        "stateSha256": "e6c2043a4d459f13c3fbb354c3c09b93dd1964f80704bd32d76ad5ded29bde6d"
+      },
+      "step47684Final": {
+        "gcsUri": "gs://openagentsgemini-psionic-ergo-us/zealot-v1/stage1/step-047684/",
+        "stateBytes": 1637986888,
+        "stateSha256": "ad83c515844e8ec351d91d29907757120e5be1205f10febbd1b8b729163fe066"
+      }
+    }
+  },
+  "stage2Midtraining": {
+    "hardware": "v5p-64 Spot (us-central1-a, 32 global TPU v5p PJRT devices)",
+    "initializedFromStep40000Sha256": "e6c2043a4d459f13c3fbb354c3c09b93dd1964f80704bd32d76ad5ded29bde6d",
+    "seqLen": 4096,
+    "slidingWindow": 512,
+    "ropeTheta": 50000,
+    "tokensPerStep": 2097152,
+    "schedule": "WSD 1 - sqrt(progress) decay",
+    "completedSteps": 7153,
+    "tokensProcessedBillion": 15.0009,
+    "domainMix": {
+      "harnessAgentTrajectories": 0.5,
+      "longMultiFileRepoSpans": 0.35,
+      "stage1CodeCliReplay": 0.15
+    },
+    "skippedSteps": 0,
+    "spotPreemptions": 0,
+    "meanStepMs": 4343.8,
+    "tokensPerSec": 482792,
+    "step1Loss": 0.64599,
+    "step2000EmaLoss": 0.311026,
+    "step4000EmaLoss": 0.268112,
+    "step6000EmaLoss": 0.238822,
+    "step7153FinalLoss": 0.2275,
+    "step7153FinalEmaLoss": 0.231499,
+    "step7153Checkpoint": {
+      "gcsUri": "gs://openagentsgemini-psionic-ergo-us/zealot-v1/stage2/step-007153/",
+      "stateBytes": 1637986888,
+      "stateSha256": "7ca8472e89c783fc8dd07f0327e665bf01d9da5dad2ba87c54db04a833c24dae"
+    }
+  },
+  "heldOutContextEvaluation": {
+    "stage1Step40000ZeroShot4k_w512_theta50k": {
+      "code1k_nll": 0.245293,
+      "h512_nll": 0.343216,
+      "h1k_nll": 0.367052,
+      "h2k_nll": 0.38889,
+      "h4k_nll": 0.347016,
+      "h4k_ppl": 1.4148,
+      "exit_code_acc": 0.9275,
+      "diag_acc": 0.5274
+    },
+    "stage1Step40000Native1k_w256_theta10k": {
+      "code1k_nll": 0.172921,
+      "h512_nll": 0.191343,
+      "h1k_nll": 0.184795,
+      "h2k_nll": 0.204593,
+      "h4k_nll": 0.178238,
+      "h4k_ppl": 1.1951,
+      "exit_code_acc": 0.971,
+      "diag_acc": 0.9492
+    },
+    "frozenZealotBase96mV1_w512_theta50k": {
+      "code1k_nll": 0.211588,
+      "h512_nll": 0.247702,
+      "h1k_nll": 0.237477,
+      "h2k_nll": 0.266142,
+      "h4k_nll": 0.226292,
+      "h4k_ppl": 1.2539,
+      "exit_code_acc": 0.9855,
+      "diag_acc": 0.9865
+    },
+    "deltaVsStep40000At4kGeometry_w512_theta50k": {
+      "code1k_nll_rel_pct": -13.74,
+      "h512_nll_rel_pct": -27.83,
+      "h1k_nll_rel_pct": -35.3,
+      "h2k_nll_rel_pct": -31.56,
+      "h4k_nll_rel_pct": -34.79,
+      "h4k_ppl_rel_pct": -11.37,
+      "exit_code_acc_pp": 5.8,
+      "diag_acc_pp": 45.91
+    }
+  },
+  "frozenTrunkArchive": {
+    "gcsPrefix": "gs://openagentsgemini-psionic-ergo-us/zealot-v1/zealot-base-96m-v1/",
+    "sha256Verified": true,
+    "artifacts": {
+      "model.safetensors": {
+        "bytes": 239448408,
+        "dtype": "BF16",
+        "sha256": "c5bbcae6cd3148f782cea409f0b858e7cf692dc2ff4230203e07fc3874a618f5"
+      },
+      "config.json": {
+        "bytes": 489,
+        "sha256": "320e320c195d8ed511759021f844ca78f68b03df5d5329b6be555189fb7d7f13"
+      },
+      "zealot-bpe-32k.zbpe": {
+        "bytes": 129944,
+        "sha256": "ada48017a9beaa5f03a521d2d35fb98757dd5f2d67aa332298a3398312244e99"
+      },
+      "f32-trunk/zealot-state.bin": {
+        "bytes": 957700424,
+        "dtype": "FP32",
+        "sha256": "4a32e9b050ced9a1fbe1757c4d0654f0c048e81370965ce833451677b891e4a5"
+      }
+    }
+  },
+  "computeTeardownVerification": {
+    "deletedPodSlice": "zealot-zl01-pod",
+    "deletedZone": "us-central1-a",
+    "lingeringNonProdTpus": {
+      "us-central1-a": 0,
+      "europe-west4-a": 0,
+      "us-east5-a": 0,
+      "us-east5-b": 0
+    },
+    "prodInferenceUnitsUntouched": true
+  }
+}
