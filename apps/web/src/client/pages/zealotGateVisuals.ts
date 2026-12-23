@@ -415,3 +415,120 @@ export const renderZealotRungTable = <Msg>(
         )
     )
 }
+
+const shortCartridgeSha = (sha: string): string =>
+  sha.length > 20 ? `${sha.slice(0, 12)}...${sha.slice(-6)}` : sha
+
+export const renderZealotCartridgesTable = <Msg>(
+  h: Html.H<Msg>,
+  testId: string = "zealot-cartridges-table"
+) => {
+  const { cartridgesCaption, cartridgesColumns, cartridgesRows } = zealotGateCard
+  return h.div
+    .class("oa-blog-table-wrap")
+    .attrs({ "data-testid": testId })
+    .children(
+      h.table
+        .class("oa-blog-table")
+        .attrs({ style: "font-size: 12.5px; line-height: 18px" })
+        .children(
+          h.caption.class("sr-only").children(cartridgesCaption),
+          h.thead.children(
+            h.tr.children(
+              ...cartridgesColumns.map((col, idx) =>
+                h.th
+                  .key(String(idx))
+                  .attrs({
+                    scope: "col",
+                    "data-align": "align" in col && col.align === "right" ? "right" : "left",
+                    style:
+                      idx > 0
+                        ? "padding-left: 10px; font-size: 12px; line-height: 16px; white-space: nowrap; vertical-align: bottom"
+                        : "font-size: 12px; line-height: 16px; white-space: nowrap; vertical-align: bottom"
+                  })
+                  .children(col.label)
+              )
+            )
+          ),
+          h.tbody.children(
+            ...cartridgesRows.map((row, rowIdx) =>
+              h.tr.key(row.id).attrs({ "data-cartridge-row": String(rowIdx) }).children(
+                h.td
+                  .attrs({
+                    "data-align": "left",
+                    style: "white-space: nowrap; vertical-align: top"
+                  })
+                  .children(
+                    h.div.children(h.code.class("oa-models-code-pill").children(row.id)),
+                    h.div
+                      .attrs({
+                        title: `sha256: ${row.sha256}`,
+                        "data-sha256": row.sha256,
+                        style:
+                          "color: var(--oa-ink-muted); font-size: 12px; font-weight: 400; line-height: 16px; margin-top: 2px"
+                      })
+                      .children(`sha256: ${shortCartridgeSha(row.sha256)}`)
+                  ),
+                h.td
+                  .attrs({
+                    "data-align": "left",
+                    style: "padding-left: 10px; vertical-align: top"
+                  })
+                  .children(
+                    h.div(row.role),
+                    h.div
+                      .attrs({
+                        style:
+                          "color: var(--oa-ink-muted); font-size: 12px; font-weight: 400; line-height: 16px"
+                      })
+                      .children(row.roleMeta)
+                  ),
+                h.td
+                  .attrs({
+                    "data-align": "left",
+                    style: "padding-left: 10px; vertical-align: top"
+                  })
+                  .children(
+                    h.div(row.result),
+                    h.div
+                      .attrs({
+                        style:
+                          "color: var(--oa-ink-muted); font-size: 12px; font-weight: 400; line-height: 16px"
+                      })
+                      .children(row.resultMeta)
+                  ),
+                h.td
+                  .attrs({
+                    "data-align": "right",
+                    "data-highlight": rowIdx < 4 ? "true" : undefined,
+                    style: "padding-left: 10px; white-space: nowrap; vertical-align: top"
+                  })
+                  .children(
+                    h.div(row.stacked),
+                    h.div
+                      .attrs({
+                        style:
+                          "color: var(--oa-ink-muted); font-size: 12px; font-weight: 400; line-height: 16px"
+                      })
+                      .children(row.stackedMeta)
+                  ),
+                h.td
+                  .attrs({
+                    "data-align": "right",
+                    style: "padding-left: 10px; white-space: nowrap; vertical-align: top"
+                  })
+                  .children(
+                    h.div(row.nullResidual),
+                    h.div
+                      .attrs({
+                        style:
+                          "color: var(--oa-ink-muted); font-size: 12px; font-weight: 400; line-height: 16px"
+                      })
+                      .children("~1.9 MB")
+                  )
+              )
+            )
+          )
+        )
+    )
+}

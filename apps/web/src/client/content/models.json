@@ -459,6 +459,12 @@
             "ZCKP0001 FP32",
             "384.0 MB",
             "Exact FP32 trunk for ZCT1 specialist distillation (sha256: 4a32e9b0)"
+          ],
+          [
+            "oa.zealot.{route,flag-sec,meta-attn,verify,evidence}.v1",
+            "ZCT1 Rank-16 LoRA",
+            "~1.9 MB each",
+            "Wave 1 stackable L04–L14 Null(U_benign) upgrade cartridges (cos -0.0008..+0.0169)"
           ]
         ]
       }

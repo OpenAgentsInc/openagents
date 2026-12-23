@@ -22,6 +22,7 @@ import {
 import {
   renderZealotArchitectureDiagram,
   renderZealotBenchmarkChart,
+  renderZealotCartridgesTable,
   renderZealotRungTable,
   zealotGateCard
 } from "./zealotGateVisuals.ts"
@@ -753,6 +754,40 @@ export const ModelDetailPage = Html.component({
                       .attrs({ style: "margin: 0 0 20px" })
                       .children(zealotGateCard.rungsIntro),
                     renderZealotRungTable(h, "zealot-rungs-table")
+                  )
+              : null,
+            isZealot
+              ? h.section
+                  .class("oa-models-section")
+                  .attrs({ id: "cartridges", "data-testid": "zealot-cartridges-section" })
+                  .children(
+                    h.h2
+                      .class("oa-models-section-heading")
+                      .children(zealotGateCard.cartridgesHeading),
+                    h.p
+                      .class("oa-models-detail-body")
+                      .attrs({ style: "margin: 0 0 20px" })
+                      .children(zealotGateCard.cartridgesIntro),
+                    renderZealotCartridgesTable(h, "zealot-cartridges-table"),
+                    h.p
+                      .class("oa-models-detail-body")
+                      .attrs({ style: "margin: 20px 0 0" })
+                      .children(
+                        h.strong
+                          .attrs({ style: "color: var(--oa-ink-primary); font-weight: 500" })
+                          .children(`${zealotGateCard.cartridgesSuperpositionLead} `),
+                        zealotGateCard.cartridgesSuperpositionBody
+                      ),
+                    h.div.class("oa-models-actions").children(
+                      ...zealotGateCard.cartridgesLinks.map((link) =>
+                        ExternalLink(h, {
+                          key: link.label,
+                          href: link.href,
+                          className: "oa-landing-btn-secondary",
+                          children: link.label
+                        })
+                      )
+                    )
                   )
               : null,
             swarm !== null && resolvedBtmh !== null

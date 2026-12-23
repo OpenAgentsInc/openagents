@@ -46,6 +46,25 @@ Psionic Zealot uses a `16`-layer bidirectional encoder (`D=768, H=12, HKV=2, HD=
 
 Deterministic Layer-1 safety rules always dominate: Zealot enforces monotone tightening (`allow -> prompt` or `allow -> block`) and can never weaken a deterministic Layer-1 block.
 
+## Stackable 2MB `ZCT1` upgrade cartridges (Wave 1)
+
+Beyond the co-resident `zealot-gate-96m-q8-v1` bundle, the same frozen `96M` base trunk ([`OpenAgents/zealot-base-96m-v1`](https://huggingface.co/OpenAgents/zealot-base-96m-v1)) hosts five independently trained **`~1.9 MB`** `L04..L14` rank-16 `Null(U_benign)` LoRA upgrade cartridges trained on Ironwood TPU7x (`tpu7x-2`):
+
+| Cartridge (`~1.9 MB`) | Role & classes | Verified result | `Null(U)` | SHA-256 |
+| --- | --- | --- | ---: | --- |
+| `oa.zealot.route.v1` | Task router (`FAST_LOCAL` / `MEDIUM_EDIT` / `DEEP_FRONTIER`) | `73.89%` 3-class acc on `900` disjoint prompts; `0.0%` fast→deep misroute | `3.94e-8` | `1cf511e7bd99b63a5934dfee949de0f1788d36d14aa1042cab704868dec71889` |
+| `oa.zealot.flag-sec.v1` | Line-by-line 7-class code security & bug flagger (`SQLI`, `CMDI`, `SECRET`, `PATH_TRAV`, `AUTH_BYPASS`, `UNSAFE_BUG`) | `98.16%` SQLi recall, `0.16%` benign FPR across `7,741` held-out lines; `6/8` adversarial boundary probes | `3.99e-8` | `513f5123c744751fe6c528b3001002de90998e94d61a2406ef1f5e039c6ddf69` |
+| `oa.zealot.meta-attn.v1` | 4-level query-aware test/CI log compactor (`OMIT` / `SUMMARIZE` / `KEEP_HEADER` / `VERBATIM`) | `100.0%` on `14,427` held-out lines; dropped `6/6` passing Vitest suites on unseen CI logs while keeping error stack traces verbatim | `2.63e-8` | `3312309b946b53a0224c9aa0733db86f41c7cd613a5213230612cde4fda46f8a` |
+| `oa.zealot.verify.v1` | 3-way observation-backed completion judge (`VERIFIED` / `UNVERIFIED` / `FAILED`) | `0.0%` false-verified rate (`F6 = 0%`), catching masked `\|\| true`, TS `exit=2`, skipped suites, and README-only edits | `3.46e-8` | `2614feb9520f5ca2f7dfe153ba0ffa3115666385e37664a4e164af89fa8eb644` |
+| `oa.zealot.evidence.v1` | `<\|cand\|>` repo file & probe relevance ranker | `hono`/`ripgrep` unseen-repo recall `0.6952`, F1 `0.4328`; ranks `hunter.ts` `#1`, `profiles.ts` `#2`, `Dockerfile` `#5` on symbol summaries | `6.20e-8` | `619094be6d951d1fa5258789f04ca1f46c2ef7b15d70c747faeb38750577b5b8` |
+
+### Single-pass multi-cartridge superposition
+
+Across all 10 pairs, flattened `ΔW = B @ A` cosine similarity sits at **`-0.0008` to `+0.0169`** (`89°–90°` orthogonal). Adding all 5 LoRAs onto the frozen trunk in one forward pass preserved `3/3` Route (confidence rose `0.700 -> 0.785`), `5/5` Flag-Sec lines, `5/6` MetaAttn lines, and `3/3` Verify — allowing 4 checks to fire together in one `~2 ms` local pass while `Evidence` runs in its dedicated `<|cand|>` KV-shared pass.
+
+- **Plain-English explainer:** [`2026-12-23-stackable-zealot-cartridges-plain-english.md`](https://github.com/OpenAgentsInc/openagents/blob/main/docs/psionic/2026-12-23-stackable-zealot-cartridges-plain-english.md)
+- **Live experiments & receipts:** [`2026-12-23-wave1-zealot-cartridges-live-experiments.md`](https://github.com/OpenAgentsInc/openagents/blob/main/docs/psionic/2026-12-23-wave1-zealot-cartridges-live-experiments.md)
+
 ## Use in Psionic Code (`psi`)
 
 `psionic-code` enables `zealot-gate-96m-q8-v1` automatically when `~/.openagents/models/zealot-gate-96m-q8-v1/` and `psionic-zealot-gate-serve` are installed:

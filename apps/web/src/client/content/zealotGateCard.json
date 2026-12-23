@@ -354,5 +354,101 @@
         }
       ]
     }
+  ],
+  "cartridgesHeading": "Stackable 2MB ZCT1 upgrade cartridges (Wave 1)",
+  "cartridgesIntro": "One frozen 96M trunk (OpenAgents/zealot-base-96m-v1) plus five ~1.9 MB L04..L14 rank-16 Null(U_benign) LoRA cartridges trained independently on Ironwood TPU7x (tpu7x-2). Across all 10 pairs, flattened ΔW = B @ A cosine similarity sits at -0.0008 to +0.0169 (89°–90° orthogonal).",
+  "cartridgesCaption": "Wave 1 stackable 2MB ZCT1 LoRA upgrade cartridges trained on Ironwood TPU7x over the frozen OpenAgents/zealot-base-96m-v1 trunk",
+  "cartridgesColumns": [
+    {
+      "label": "Cartridge"
+    },
+    {
+      "label": "Role & classes"
+    },
+    {
+      "label": "Verified result"
+    },
+    {
+      "label": "All-5 stacked",
+      "align": "right"
+    },
+    {
+      "label": "Null(U)",
+      "align": "right"
+    }
+  ],
+  "cartridgesRows": [
+    {
+      "id": "oa.zealot.route.v1",
+      "size": "~1.9 MB · L04..L14 r=16",
+      "sha256": "1cf511e7bd99b63a5934dfee949de0f1788d36d14aa1042cab704868dec71889",
+      "role": "Task router",
+      "roleMeta": "FAST_LOCAL / MEDIUM_EDIT / DEEP_FRONTIER",
+      "result": "73.89% 3-class acc (900 disjoint)",
+      "resultMeta": "0.0% fast→deep misroute",
+      "stacked": "3/3 exact",
+      "stackedMeta": "conf 0.700 → 0.785",
+      "nullResidual": "3.94e-8"
+    },
+    {
+      "id": "oa.zealot.flag-sec.v1",
+      "size": "~1.9 MB · L04..L14 r=16",
+      "sha256": "513f5123c744751fe6c528b3001002de90998e94d61a2406ef1f5e039c6ddf69",
+      "role": "7-class line security flagger",
+      "roleMeta": "SQLI, CMDI, SECRET, PATH_TRAV, AUTH_BYPASS, UNSAFE_BUG",
+      "result": "98.16% SQLi recall · 0.16% FPR",
+      "resultMeta": "7,741 held-out lines · 6/8 boundary probes",
+      "stacked": "5/5 lines",
+      "stackedMeta": "exact line match",
+      "nullResidual": "3.99e-8"
+    },
+    {
+      "id": "oa.zealot.meta-attn.v1",
+      "size": "~1.9 MB · L04..L14 r=16",
+      "sha256": "3312309b946b53a0224c9aa0733db86f41c7cd613a5213230612cde4fda46f8a",
+      "role": "4-level CI/test log compactor",
+      "roleMeta": "OMIT / SUMMARIZE / KEEP_HEADER / VERBATIM",
+      "result": "100.0% (14,427 held-out lines)",
+      "resultMeta": "6/6 passing Vitest suites dropped · errors verbatim",
+      "stacked": "5/6 lines",
+      "stackedMeta": "noise drop improved",
+      "nullResidual": "2.63e-8"
+    },
+    {
+      "id": "oa.zealot.verify.v1",
+      "size": "~1.9 MB · L04..L14 r=16",
+      "sha256": "2614feb9520f5ca2f7dfe153ba0ffa3115666385e37664a4e164af89fa8eb644",
+      "role": "3-way completion judge",
+      "roleMeta": "VERIFIED / UNVERIFIED / FAILED",
+      "result": "0.0% false-verified (F6 = 0%)",
+      "resultMeta": "Catches || true, TS exit=2, skipped suites, README-only",
+      "stacked": "3/3 exact",
+      "stackedMeta": "0 bad claims passed",
+      "nullResidual": "3.46e-8"
+    },
+    {
+      "id": "oa.zealot.evidence.v1",
+      "size": "~1.9 MB · L04..L14 r=16",
+      "sha256": "619094be6d951d1fa5258789f04ca1f46c2ef7b15d70c747faeb38750577b5b8",
+      "role": "<|cand|> repo relevance ranker",
+      "roleMeta": "File & symbol-skeleton scoring",
+      "result": "0.6952 recall · 0.4328 F1",
+      "resultMeta": "hono/ripgrep unseen · hunter.ts #1, profiles.ts #2, Dockerfile #5",
+      "stacked": "Dedicated pass",
+      "stackedMeta": "<|cand|> KV-shared",
+      "nullResidual": "6.20e-8"
+    }
+  ],
+  "cartridgesSuperpositionLead": "Single-pass multi-cartridge superposition.",
+  "cartridgesSuperpositionBody": "Adding all 5 LoRAs onto the frozen trunk in one forward pass preserved 3/3 Route (confidence rose 0.700 -> 0.785), 5/5 Flag-Sec lines, 5/6 MetaAttn lines, and 3/3 Verify — allowing 4 checks to fire together in one ~2 ms local pass while Evidence runs in its dedicated <|cand|> KV-shared pass.",
+  "cartridgesLinks": [
+    {
+      "label": "Plain-English explainer",
+      "href": "https://github.com/OpenAgentsInc/openagents/blob/main/docs/psionic/2026-12-23-stackable-zealot-cartridges-plain-english.md"
+    },
+    {
+      "label": "Live experiments & receipts",
+      "href": "https://github.com/OpenAgentsInc/openagents/blob/main/docs/psionic/2026-12-23-wave1-zealot-cartridges-live-experiments.md"
+    }
   ]
 }

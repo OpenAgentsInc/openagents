@@ -399,6 +399,17 @@ describe("SWUI-04: Unified Public Top Nav, /swarm Showcase & /models/:slug BEP 5
           yield* play.expect(Locator.testId("zealot-benchmarks-chart")).toExist()
           yield* play.expect(Locator.testId("zealot-rungs-section")).toExist()
           yield* play.expect(Locator.testId("zealot-rungs-table")).toExist()
+          yield* play.expect(Locator.testId("zealot-cartridges-section")).toExist()
+          yield* play.expect(Locator.testId("zealot-cartridges-table")).toExist()
+          for (const id of [
+            "oa.zealot.route.v1",
+            "oa.zealot.flag-sec.v1",
+            "oa.zealot.meta-attn.v1",
+            "oa.zealot.verify.v1",
+            "oa.zealot.evidence.v1"
+          ]) {
+            yield* play.expect(Locator.testId("zealot-cartridges-table")).toHaveText(new RegExp(id.replace(/\./g, "\\.")))
+          }
           yield* play.expect(Locator.testId("model-pirateface-strip")).toExist()
           yield* play
             .expect(Locator.testId("model-bep52-btmh"))
