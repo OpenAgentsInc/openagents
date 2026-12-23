@@ -36,6 +36,8 @@ export interface VtScreenBuffer {
   cells: Array<Array<VtCell>>
   style: VtStyle
   pendingEsc: string
+  inOsc?: boolean
+  oscEscSeen?: boolean
 }
 
 export interface VtTabViewModel {
@@ -116,7 +118,9 @@ export function createVtScreenBuffer(cols = 80, rows = 24): VtScreenBuffer {
     cursorCol: 0,
     cells: Array.from({ length: safeRows }, () => makeEmptyRow(safeCols)),
     style: { ...DEFAULT_STYLE },
-    pendingEsc: ""
+    pendingEsc: "",
+    inOsc: false,
+    oscEscSeen: false
   }
 }
 
@@ -299,6 +303,22 @@ export function applyVtChunk(buf: VtScreenBuffer, chunk: string): VtScreenBuffer
   let i = 0
   while (i < input.length) {
     const ch = input[i]!
+    if (buf.inOsc) {
+      if (buf.oscEscSeen) {
+        if (ch === "\\") {
+          buf.inOsc = false
+          buf.oscEscSeen = false
+        } else if (ch !== "\x1b") {
+          buf.oscEscSeen = false
+        }
+      } else if (ch === "\x07") {
+        buf.inOsc = false
+      } else if (ch === "\x1b") {
+        buf.oscEscSeen = true
+      }
+      i += 1
+      continue
+    }
     if (ch === "\x1b") {
       if (i + 1 >= input.length) {
         buf.pendingEsc = input.slice(i)
@@ -316,6 +336,12 @@ export function applyVtChunk(buf: VtScreenBuffer, chunk: string): VtScreenBuffer
         }
         applyCsiSequence(buf, input.slice(i + 2, j), input[j]!)
         i = j + 1
+        continue
+      }
+      if (next === "]") {
+        buf.inOsc = true
+        buf.oscEscSeen = false
+        i += 2
         continue
       }
       i += 2

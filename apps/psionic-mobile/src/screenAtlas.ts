@@ -850,10 +850,15 @@ export const MOBILE_SCREEN_PRESETS: ReadonlyArray<MobileScreenPreset> = [
       hostScheduledTasks: [
         {
           id: "task-nightly-audit",
-          name: "Nightly audit",
-          schedule: "0 3 * * *",
+          expression: "0 3 * * *",
+          label: "Nightly audit",
+          prompt: "Run nightly audit checks",
+          scope: "durable",
           enabled: true,
-          approvalStatus: "approved"
+          gated: true,
+          zeroTokenGated: true,
+          approvalStatus: "approved",
+          nextFireAtMs: Date.now() + 3_600_000
         }
       ],
       hostHealthAdvancedOpen: true

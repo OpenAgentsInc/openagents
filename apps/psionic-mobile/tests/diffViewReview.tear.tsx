@@ -5,7 +5,7 @@
  */
 import { Effect, Layer, Schema } from "effect"
 import { BrowserHost, Html } from "effect/ui/html"
-import { choice, expect, test, type Choice } from "@anomaly/tear/mbt"
+import { assert, choice, expect, test, type Choice } from "@anomaly/tear/mbt"
 import { browser, type MountContext } from "@anomaly/tear-browser"
 import { DiffView } from "@openagentsinc/ui"
 import {
@@ -273,64 +273,137 @@ export function mount(root: HTMLElement, ctx: MountContext): void {
     }
   })
 
-  void Effect.runPromise(
-    BrowserHost.mount(root, Demo, undefined).pipe(
-      Effect.provide(Layer.empty)
-    )
-  )
+  Layer.launch(BrowserHost.mount(Demo, {}, root, { head: false })).pipe(Effect.runFork)
 }
 
-interface ReviewState {
+export type DiffReviewUiAction =
+  | { readonly op: "toggleDrawer" }
+  | { readonly op: "addCommentAlpha" }
+  | { readonly op: "toggleHideTests" }
+  | { readonly op: "stepFile"; readonly delta: -1 | 1 }
+  | { readonly op: "sendReview" }
+
+export interface DiffReviewUiSnapshot {
+  readonly drawerOpen: boolean
+  readonly commentCount: number
+  readonly lastPrompt: string
+  readonly jumpLabel: string
+}
+
+export interface DiffReviewModelState {
   drawerOpen: boolean
   commentCount: number
-  savedPrompt: string
+  hideTests: boolean
+  activeFileIndex: number
 }
 
-const model = {
-  init: (): ReviewState => ({
+const uiHost = browser<void, DiffReviewUiAction, DiffReviewUiSnapshot>({
+  viewport: { width: 960, height: 640 },
+  act: async (page, action) => {
+    if (action.op === "toggleDrawer") {
+      await page.getByTestId("toggle-drawer-btn").click()
+      return { ok: true }
+    }
+    if (action.op === "addCommentAlpha") {
+      await page.getByTestId("diff-line-select-new-2").click()
+      await page.getByTestId("diff-line-select-new-3").click()
+      await page.getByTestId("diff-comment-input").fill("Guard edge case")
+      await page.getByTestId("diff-comment-save").click()
+      return { ok: true }
+    }
+    if (action.op === "toggleHideTests") {
+      await page.getByTestId("changes-hide-tests").click()
+      return { ok: true }
+    }
+    if (action.op === "stepFile") {
+      const btnId = action.delta < 0 ? "changes-prev-file" : "changes-next-file"
+      const btn = page.getByTestId(btnId)
+      if (await btn.isEnabled()) {
+        await btn.click()
+      }
+      return { ok: true }
+    }
+    await page.getByTestId("diff-send-review-btn").click()
+    return { ok: true }
+  },
+  observe: async (page) =>
+    page.evaluate(() => {
+      const root = document.querySelector('[data-testid="tear-diff-review-root"]')
+      const jump = document.querySelector('[data-testid="changes-file-jump-label"]')
+      return {
+        drawerOpen: root?.getAttribute("data-drawer-open") === "1",
+        commentCount: Number(root?.getAttribute("data-comment-count") ?? "0"),
+        lastPrompt: root?.getAttribute("data-last-prompt") ?? "",
+        jumpLabel: jump?.textContent ?? ""
+      }
+    })
+})
+
+export type DiffReviewSystemAction = { readonly ui: DiffReviewUiAction }
+
+export default test<DiffReviewSystemAction, DiffReviewModelState, { ui: typeof uiHost }>({
+  id: "mobile-diff-view-review",
+  description: "DiffView tap-to-comment persists drafts across drawer close/reopen",
+  bug: "drop-review-draft-on-drawer-close",
+  maxSteps: 8,
+  hosts: { ui: uiHost },
+
+  state: () => ({
     drawerOpen: true,
     commentCount: 0,
-    savedPrompt: ""
+    hideTests: false,
+    activeFileIndex: 0
   }),
-  choices: (s: ReviewState): ReadonlyArray<Choice<ReviewState>> => [
-    choice("toggle-drawer", async (page) => {
-      await page.getByTestId("toggle-drawer-btn").click()
-      return { ...s, drawerOpen: !s.drawerOpen }
-    }),
-    ...(s.drawerOpen
-      ? [
-          choice("add-comment-alpha", async (page) => {
-            await page.getByTestId("diff-line-select-new-2").click()
-            await page.getByTestId("diff-line-select-new-3").click()
-            await page.getByTestId("diff-comment-input").fill("Guard edge case")
-            await page.getByTestId("diff-comment-save").click()
-            return { ...s, commentCount: s.commentCount + 1 }
-          }),
-          choice("send-review", async (page) => {
-            if (s.commentCount > 0) {
-              await page.getByTestId("diff-send-review-btn").click()
-              const prompt = await page.getByTestId("tear-diff-review-root").getAttribute("data-last-prompt")
-              expect(prompt ?? "").toContain("src/alpha.ts")
-              expect(prompt ?? "").toContain("L2-L3")
-              return { ...s, savedPrompt: prompt ?? "" }
-            }
-            return s
-          })
-        ]
-      : [])
-  ],
-  invariants: async (page, s: ReviewState) => {
-    const countAttr = await page.getByTestId("tear-diff-review-root").getAttribute("data-comment-count")
-    expect(Number(countAttr ?? "0")).toBe(s.commentCount)
-  }
-}
 
-test(
-  "DiffView tap-to-comment persists drafts across drawer close/reopen",
-  browser({
-    entry: import.meta.url,
-    model,
-    steps: 6,
-    bug: "drop-review-draft-on-drawer-close"
-  })
-)
+  choices(w): Choice<DiffReviewSystemAction>[] {
+    const s = w.state
+    const out: Choice<DiffReviewSystemAction>[] = [
+      choice({ ui: { op: "toggleDrawer" } }, 3)
+    ]
+    if (s.drawerOpen) {
+      out.push(choice({ ui: { op: "toggleHideTests" } }, 1))
+      out.push(choice({ ui: { op: "stepFile", delta: 1 } }, 1))
+      out.push(choice({ ui: { op: "stepFile", delta: -1 } }, 1))
+      if (s.activeFileIndex === 0) {
+        out.push(choice({ ui: { op: "addCommentAlpha" } }, 3))
+      }
+      if (s.commentCount > 0) {
+        out.push(choice({ ui: { op: "sendReview" } }, 2))
+      }
+    }
+    return out
+  },
+
+  reply(w, sent) {
+    const raw = sent.action as unknown as DiffReviewUiAction | DiffReviewSystemAction
+    const op = "ui" in raw ? raw.ui : raw
+    if (op.op === "toggleDrawer") {
+      w.state.drawerOpen = !w.state.drawerOpen
+    } else if (op.op === "addCommentAlpha") {
+      w.state.commentCount += 1
+    } else if (op.op === "toggleHideTests") {
+      w.state.hideTests = !w.state.hideTests
+      w.state.activeFileIndex = 0
+    } else if (op.op === "stepFile") {
+      const visibleCount = w.state.hideTests ? 1 : FILES.length
+      w.state.activeFileIndex = stepFileJumpIndex(w.state.activeFileIndex, visibleCount, op.delta)
+    }
+  },
+
+  check(w) {
+    const snap = w.snapshots.ui
+    expect(snap.drawerOpen, "drawer-open-matches-model").toEqual(w.state.drawerOpen)
+    assert(
+      snap.commentCount === w.state.commentCount,
+      "review-drafts-persist-across-drawer-toggle",
+      `expected ${w.state.commentCount} review comments, observed ${snap.commentCount}`
+    )
+    if (snap.lastPrompt.length > 0) {
+      assert(
+        snap.lastPrompt.includes("src/alpha.ts") && snap.lastPrompt.includes("L2-L3"),
+        "review-prompt-contains-range",
+        `serialized prompt missing expected file/range: ${snap.lastPrompt}`
+      )
+    }
+  }
+})

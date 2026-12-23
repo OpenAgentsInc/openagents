@@ -11,8 +11,8 @@ import {
 } from "../src/screenAtlas.ts"
 
 describe("PsionicMobileScreenAtlas (`/?atlas=1` & `/?preset=<id>`)", () => {
-  it("renders all 17 major mobile screens and states cleanly via PsionicMobileApp presetModel", async () => {
-    expect(MOBILE_SCREEN_PRESETS.length).toBe(17)
+  it("renders all 24 major mobile screens and states cleanly via PsionicMobileApp presetModel", async () => {
+    expect(MOBILE_SCREEN_PRESETS.length).toBe(24)
 
     for (const preset of MOBILE_SCREEN_PRESETS) {
       expect(findMobileScreenPreset(preset.id)?.title).toBe(preset.title)

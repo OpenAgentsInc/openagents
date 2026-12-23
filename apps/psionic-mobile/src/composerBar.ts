@@ -120,6 +120,10 @@ export interface MobileComposerBarOptions<Msg> {
   readonly onStop: Msg
   readonly textareaId?: string | undefined
   readonly testId?: string | undefined
+  readonly sendTestId?: string | undefined
+  readonly sendVariant?: "solid" | "ghost" | undefined
+  readonly attachTestId?: string | undefined
+  readonly voiceTestId?: string | undefined
 }
 
 const TOOLBAR_BUTTON_STYLE = [
@@ -187,6 +191,11 @@ export const renderMobileComposerBar = <Msg>(
   const canSend = opts.canSend ?? opts.draft.trim().length > 0
   const textareaId = opts.textareaId ?? "pm-composer-input"
   const rootTestId = opts.testId ?? "mobile-composer-bar"
+  const sendTestId = opts.sendTestId ?? `${rootTestId}-send`
+  const attachTestId = opts.attachTestId ?? `${rootTestId}-attach`
+  const voiceTestId = opts.voiceTestId ?? `${rootTestId}-voice`
+  const sendVariant: "solid" | "ghost" =
+    opts.sendVariant ?? (canSend && !opts.disabled ? "solid" : "ghost")
 
   return h.div
     .class("pm-composer-bar")
@@ -283,7 +292,7 @@ export const renderMobileComposerBar = <Msg>(
                 .attrs({
                   type: "button",
                   "aria-label": "Attach file",
-                  "data-testid": `${rootTestId}-attach`,
+                  "data-testid": attachTestId,
                   style: TOOLBAR_BUTTON_STYLE
                 })
                 .on("click", () => opts.onAttach)
@@ -326,7 +335,7 @@ export const renderMobileComposerBar = <Msg>(
                   type: "button",
                   "aria-label": opts.voiceActive ? "Stop voice" : "Voice input",
                   "aria-pressed": opts.voiceActive ? "true" : "false",
-                  "data-testid": `${rootTestId}-voice`,
+                  "data-testid": voiceTestId,
                   style: [
                     TOOLBAR_BUTTON_STYLE,
                     opts.voiceActive ? "border-color:var(--oa-hairline-strong)" : ""
@@ -360,10 +369,11 @@ export const renderMobileComposerBar = <Msg>(
                     type: "button",
                     "aria-label": "Send message",
                     disabled: !canSend || opts.disabled ? "true" : undefined,
-                    "data-testid": `${rootTestId}-send`,
+                    "data-testid": sendTestId,
+                    "data-variant": sendVariant,
                     style: [
                       TOOLBAR_BUTTON_STYLE,
-                      canSend && !opts.disabled
+                      sendVariant === "solid"
                         ? "background:var(--oa-ink-primary);color:var(--oa-ink-inverse, var(--oa-void));border-color:var(--oa-ink-primary)"
                         : "opacity:0.45;cursor:default"
                     ].join(";")

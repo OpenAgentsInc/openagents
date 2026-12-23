@@ -151,9 +151,11 @@ import {
   renderGitWritebackPanel
 } from "./gitWritebackPanel.ts"
 import {
+  makePendingSteerRequest,
   renderQueuedFollowUpsStrip,
   renderSubagentInspectorDrawer,
   renderSubagentStatusBar,
+  resolvePendingSteerRequest,
   type SubagentTaskSummary
 } from "./subagentsAndQueue.ts"
 import {
@@ -362,14 +364,14 @@ export const MobileModel = Schema.Struct({
   voiceState: Schema.Unknown,
   clientMcpPrompt: Schema.optional(Schema.Unknown),
   clientMcpBusy: Schema.Boolean,
-  // #15060 Inline diff review
+  // GH-15060 Inline diff review
   diffReview: Schema.optional(Schema.Unknown),
   diffHideTests: Schema.optional(Schema.Boolean),
   diffFileJumpIndex: Schema.optional(Schema.Number),
-  // #15061 Exploration tool batching
+  // GH-15061 Exploration tool batching
   toolBatchExpand: Schema.optional(Schema.Unknown),
   composerDraft: Schema.optional(Schema.String),
-  // #15062 & #15064 Inbox shelves, search, undo triage & archived bulk actions
+  // GH-15062 & GH-15064 Inbox shelves, search, undo triage & archived bulk actions
   shiftGuard: Schema.optional(Schema.Unknown),
   inboxSearchQuery: Schema.optional(Schema.String),
   inboxSearchHits: Schema.optional(Schema.Array(Schema.Unknown)),
@@ -378,13 +380,13 @@ export const MobileModel = Schema.Struct({
   undoTriage: Schema.optional(Schema.Unknown),
   triageOverrides: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   collapsedShelves: Schema.optional(Schema.Array(Schema.String)),
-  // #15063 New thread draft controls
+  // GH-15063 New thread draft controls
   newThreadBaseBranch: Schema.optional(Schema.String),
   newThreadDraftPrompt: Schema.optional(Schema.String),
-  // #15065 Terminal VT sheet
+  // GH-15065 Terminal VT sheet
   terminalVtOpen: Schema.optional(Schema.Boolean),
   terminalVtState: Schema.optional(Schema.Unknown),
-  // #15066 Git writeback & fuzzy file filter
+  // GH-15066 Git writeback & fuzzy file filter
   gitCommitMessage: Schema.optional(Schema.String),
   gitConfirmDefaultPush: Schema.optional(Schema.Boolean),
   gitPr: Schema.optional(Schema.Unknown),
@@ -392,16 +394,16 @@ export const MobileModel = Schema.Struct({
   filesFuzzyQuery: Schema.optional(Schema.String),
   fileJumpLineInput: Schema.optional(Schema.String),
   fileActiveLine: Schema.optional(Schema.Number),
-  // #15067 Subagents & queued follow-ups
+  // GH-15067 Subagents & queued follow-ups
   subagents: Schema.optional(Schema.Array(Schema.Unknown)),
   subagentDrawerOpen: Schema.optional(Schema.Boolean),
   queuedExpanded: Schema.optional(Schema.Boolean),
-  // #15068 Host health & scheduled tasks
+  // GH-15068 Host health & scheduled tasks
   hostResources: Schema.optional(Schema.Unknown),
   hostScheduledTasks: Schema.optional(Schema.Array(Schema.Unknown)),
   hostHealthAdvancedOpen: Schema.optional(Schema.Boolean),
   hostEvictingCaches: Schema.optional(Schema.Boolean),
-  // #15069 Question collapse & preview error bar
+  // GH-15069 Question collapse & preview error bar
   collapsedQuestionIds: Schema.optional(Schema.Array(Schema.String)),
   previewErrors: Schema.optional(Schema.Array(Schema.Unknown))
 })
@@ -680,7 +682,7 @@ export const MobileMsg = UiSchema.TaggedEnum({
   ConfirmClientMcpRequested: { callId: Schema.String },
   DenyClientMcpRequested: { callId: Schema.String },
   ClientMcpSettled: {},
-  // #15060 Inline diff review
+  // GH-15060 Inline diff review
   SelectDiffLine: { file: Schema.String, side: Schema.Literals(["old", "new"]), line: Schema.Number, extend: Schema.optional(Schema.Boolean) },
   DiffReviewDraftChanged: { text: Schema.String },
   SaveDiffReviewCommentRequested: {},
@@ -690,12 +692,12 @@ export const MobileMsg = UiSchema.TaggedEnum({
   ToggleDiffHideTests: {},
   StepDiffFileJump: { delta: Schema.Number },
   SendDiffReviewRequested: {},
-  // #15061 Tool batching & 2-row composer
+  // GH-15061 Tool batching & 2-row composer
   ToggleToolBatch: { batchId: Schema.String },
   ComposerDraftUpdated: { value: Schema.String, cursorOffset: Schema.Number },
   ComposerMentionTriggered: {},
   CycleComposerPermissionMode: { nextUi: MobileUiPermissionModeSchema },
-  // #15062 & #15064 Inbox shelves, search, triage & archived bulk actions
+  // GH-15062 & GH-15064 Inbox shelves, search, triage & archived bulk actions
   InboxSearchChanged: { query: Schema.String },
   ClearInboxSearch: {},
   ToggleInboxShelf: { shelfId: Schema.String },
@@ -707,41 +709,73 @@ export const MobileMsg = UiSchema.TaggedEnum({
   SelectAllArchivedRequested: {},
   ClearArchivedSelectionRequested: {},
   BulkUnarchiveRequested: {},
-  // #15063 New thread draft
+  BulkUnarchiveCompleted: { ids: Schema.Array(Schema.String) },
+  // GH-15063 New thread draft
   NewThreadBaseBranchChanged: { branch: Schema.String },
   NewThreadDraftPromptChanged: { prompt: Schema.String },
-  // #15065 Terminal VT sheet
+  // GH-15065 Terminal VT sheet
   OpenTerminalVtSheet: {},
   CloseTerminalVtSheet: {},
   TerminalVtSelectTab: { ptyId: Schema.String },
   TerminalVtNewTab: {},
+  TerminalVtTabCreated: {
+    ptyId: Schema.String,
+    cols: Schema.Number,
+    rows: Schema.Number,
+    label: Schema.optional(Schema.String)
+  },
   TerminalVtCloseTab: { ptyId: Schema.String },
+  TerminalVtTabClosed: { ptyId: Schema.String },
   TerminalVtAdjustFont: { delta: Schema.Number },
   TerminalVtSpecialKey: { key: Schema.String },
   TerminalVtSendInput: { text: Schema.String },
-  // #15066 Git writeback & fuzzy file filter
+  TerminalVtInputResult: { ok: Schema.Boolean, message: Schema.optional(Schema.String) },
+  // GH-15066 Git writeback & fuzzy file filter
   GitCommitMessageChanged: { value: Schema.String },
   GitCommitRequested: {},
   GitPushRequested: { confirmDefaultBranch: Schema.Boolean },
   GitPullRequested: {},
   GitCheckoutBranchRequested: { branch: Schema.String },
+  GitWritebackSucceeded: {
+    action: Schema.Literals(["commit", "push", "pull", "checkout"]),
+    branch: Schema.optional(Schema.String),
+    notice: Schema.String
+  },
+  GitWritebackFailed: {
+    message: Schema.String,
+    confirmDefaultBranch: Schema.optional(Schema.Boolean)
+  },
   FilesFuzzyQueryChanged: { query: Schema.String },
   FileJumpLineInputChanged: { value: Schema.String },
   FileJumpToLineRequested: {},
-  // #15067 Subagents & queued follow-ups
+  // GH-15067 Subagents & queued follow-ups
   OpenSubagentDrawer: {},
   CloseSubagentDrawer: {},
   StopSubagentRequested: { taskId: Schema.String },
+  SubagentStopCompleted: { taskId: Schema.String, notice: Schema.String },
   ToggleQueuedExpanded: {},
+  EditQueuedFollowUp: { clientMessageId: Schema.String },
+  SteerQueuedFollowUp: { clientMessageId: Schema.String },
   RemoveQueuedFollowUp: { clientMessageId: Schema.String },
   ReorderQueuedFollowUps: { orderedIds: Schema.Array(Schema.String) },
-  // #15068 Host health & scheduled tasks
+  // GH-15068 Host health & scheduled tasks
   EvictHostIdleCachesRequested: {},
   ToggleHostHealthAdvanced: { open: Schema.Boolean },
+  HostHealthLoaded: {
+    hostId: Schema.String,
+    resources: Schema.optional(Schema.Unknown),
+    scheduledTasks: Schema.optional(Schema.Array(Schema.Unknown))
+  },
   ToggleScheduledTask: { taskId: Schema.String },
   RunScheduledTask: { taskId: Schema.String },
   ApproveScheduledTask: { taskId: Schema.String },
-  // #15069 Question collapse, plan save & preview error bar
+  ScheduledTaskActionCompleted: {
+    taskId: Schema.String,
+    action: Schema.Literals(["toggle", "run", "approve"]),
+    task: Schema.optional(Schema.Unknown),
+    notice: Schema.String
+  },
+  // GH-15069 Question collapse, plan save & preview error bar
   ToggleQuestionCollapsed: { approvalId: Schema.String },
   SavePlanMarkdownRequested: { approvalId: Schema.String },
   SendPreviewErrorToChat: { message: Schema.String, stack: Schema.optional(Schema.String) },
@@ -3255,6 +3289,514 @@ const UpdateComposerAutocompleteCommand = Command.make(
     )
 )
 
+const BulkUnarchiveCommand = Command.make(
+  "psionic-mobile/BulkUnarchive",
+  { args: { rowKeys: Schema.Array(Schema.String) }, mode: "switch" },
+  ({ rowKeys }) =>
+    Effect.tryPromise(async () => {
+      const byHost = new Map<string, Array<string>>()
+      for (const rk of rowKeys) {
+        const sep = rk.indexOf("::")
+        if (sep <= 0) continue
+        const hostId = rk.slice(0, sep)
+        const sessionId = rk.slice(sep + 2)
+        if (!hostId || !sessionId) continue
+        const list = byHost.get(hostId) ?? []
+        list.push(sessionId)
+        byHost.set(hostId, list)
+      }
+      if (byHost.size === 0) {
+        throw new Error("No archived sessions selected")
+      }
+      for (const [hostId, ids] of byHost.entries()) {
+        const res = await requestHostJson<{ message?: string; error?: string }>(
+          hostId,
+          "POST",
+          "/api/session/archive/bulk",
+          { body: { ids, sessionIds: ids, archived: false }, timeoutMs: 8_000 }
+        )
+        if (res.status < 200 || res.status >= 300) {
+          throw new Error(
+            res.data?.message ?? res.data?.error ?? `Could not restore sessions (${res.status})`
+          )
+        }
+      }
+      return [...rowKeys]
+    }).pipe(
+      Effect.match({
+        onSuccess: (ids) => MobileMsg.BulkUnarchiveCompleted({ ids }),
+        onFailure: (err) =>
+          MobileMsg.OperationFailed({
+            message: unwrapCommandErrorMessage(err, "Could not restore archived sessions")
+          })
+      })
+    )
+)
+
+const TerminalVtNewTabCommand = Command.make(
+  "psionic-mobile/TerminalVtNewTab",
+  {
+    args: {
+      hostId: Schema.String,
+      sessionId: Schema.String,
+      cols: Schema.Number,
+      rows: Schema.Number
+    },
+    mode: "switch"
+  },
+  ({ hostId, sessionId, cols, rows }) =>
+    Effect.tryPromise(async () => {
+      const res = await requestHostJson<{
+        ptyId?: string
+        id?: string
+        cols?: number
+        rows?: number
+        label?: string
+        message?: string
+        error?: string
+      }>(hostId, "POST", `/api/session/${encodeURIComponent(sessionId)}/pty`, {
+        body: { cols, rows },
+        timeoutMs: 8_000
+      })
+      if (res.status < 200 || res.status >= 300) {
+        throw new Error(
+          res.data?.message ?? res.data?.error ?? `Could not create terminal (${res.status})`
+        )
+      }
+      const ptyId = res.data?.ptyId ?? res.data?.id
+      if (typeof ptyId !== "string" || ptyId.length === 0) {
+        throw new Error("Host did not return a terminal ptyId")
+      }
+      return {
+        ptyId,
+        cols: typeof res.data?.cols === "number" ? res.data.cols : cols,
+        rows: typeof res.data?.rows === "number" ? res.data.rows : rows,
+        label: typeof res.data?.label === "string" ? res.data.label : undefined
+      }
+    }).pipe(
+      Effect.match({
+        onSuccess: (r) => MobileMsg.TerminalVtTabCreated(r),
+        onFailure: (err) =>
+          MobileMsg.OperationFailed({
+            message: unwrapCommandErrorMessage(err, "Could not create terminal tab")
+          })
+      })
+    )
+)
+
+const TerminalVtCloseTabCommand = Command.make(
+  "psionic-mobile/TerminalVtCloseTab",
+  {
+    args: {
+      hostId: Schema.String,
+      sessionId: Schema.String,
+      ptyId: Schema.String
+    },
+    mode: "switch"
+  },
+  ({ hostId, sessionId, ptyId }) =>
+    Effect.tryPromise(async () => {
+      const res = await requestHostJson<{ message?: string; error?: string }>(
+        hostId,
+        "DELETE",
+        `/api/session/${encodeURIComponent(sessionId)}/pty/${encodeURIComponent(ptyId)}`,
+        { timeoutMs: 6_000 }
+      )
+      if (res.status < 200 || res.status >= 300) {
+        throw new Error(
+          res.data?.message ?? res.data?.error ?? `Could not close terminal (${res.status})`
+        )
+      }
+      return ptyId
+    }).pipe(
+      Effect.match({
+        onSuccess: (closedId) => MobileMsg.TerminalVtTabClosed({ ptyId: closedId }),
+        onFailure: (err) =>
+          MobileMsg.OperationFailed({
+            message: unwrapCommandErrorMessage(err, "Could not close terminal tab")
+          })
+      })
+    )
+)
+
+const TerminalVtSendInputCommand = Command.make(
+  "psionic-mobile/TerminalVtSendInput",
+  {
+    args: {
+      hostId: Schema.String,
+      sessionId: Schema.String,
+      ptyId: Schema.String,
+      data: Schema.String
+    },
+    mode: "switch"
+  },
+  ({ hostId, sessionId, ptyId, data }) =>
+    Effect.tryPromise(async () => {
+      if (!data) {
+        return { ok: false, message: "No terminal input" }
+      }
+      const res = await requestHostJson<{ message?: string; error?: string }>(
+        hostId,
+        "POST",
+        `/api/session/${encodeURIComponent(sessionId)}/pty/${encodeURIComponent(ptyId)}/input`,
+        { body: { data }, timeoutMs: 6_000 }
+      )
+      if (res.status < 200 || res.status >= 300) {
+        return {
+          ok: false,
+          message: res.data?.message ?? res.data?.error ?? `Terminal input failed (${res.status})`
+        }
+      }
+      return { ok: true }
+    }).pipe(
+      Effect.match({
+        onSuccess: (r) => MobileMsg.TerminalVtInputResult(r),
+        onFailure: (err) =>
+          MobileMsg.TerminalVtInputResult({
+            ok: false,
+            message: unwrapCommandErrorMessage(err, "Terminal offline; input dropped")
+          })
+      })
+    )
+)
+
+function encodeTerminalSpecialKeyBytes(
+  key: string,
+  ctrlActive: boolean,
+  altActive: boolean
+): string | undefined {
+  let bytes: string | undefined
+  switch (key) {
+    case "esc":
+      bytes = "\x1b"
+      break
+    case "tab":
+      bytes = "\t"
+      break
+    case "enter":
+      bytes = "\r"
+      break
+    case "up":
+      bytes = "\x1b[A"
+      break
+    case "down":
+      bytes = "\x1b[B"
+      break
+    case "right":
+      bytes = "\x1b[C"
+      break
+    case "left":
+      bytes = "\x1b[D"
+      break
+    case "ctrl-c":
+      bytes = "\x03"
+      break
+    case "ctrl-d":
+      bytes = "\x04"
+      break
+    case "ctrl-z":
+      bytes = "\x1a"
+      break
+    default:
+      if (key.length === 1 && ctrlActive) {
+        const code = key.toUpperCase().charCodeAt(0)
+        if (code >= 64 && code <= 95) bytes = String.fromCharCode(code - 64)
+      }
+      break
+  }
+  if (!bytes) return undefined
+  return altActive ? `\x1b${bytes}` : bytes
+}
+
+const GitWritebackCommand = Command.make(
+  "psionic-mobile/GitWriteback",
+  {
+    args: {
+      hostId: Schema.String,
+      sessionId: Schema.String,
+      action: Schema.Literals(["commit", "push", "pull", "checkout"]),
+      message: Schema.optional(Schema.String),
+      confirmDefaultBranch: Schema.optional(Schema.Boolean),
+      branch: Schema.optional(Schema.String)
+    },
+    mode: "switch"
+  },
+  ({ hostId, sessionId, action, message, confirmDefaultBranch, branch }) =>
+    Effect.tryPromise(async () => {
+      const path = `/api/session/${encodeURIComponent(sessionId)}/git/${action}`
+      const body =
+        action === "commit"
+          ? { message: message ?? "" }
+          : action === "push"
+            ? { confirmDefaultBranch: Boolean(confirmDefaultBranch) }
+            : action === "checkout"
+              ? { branch: branch ?? "" }
+              : {}
+      const res = await requestHostJson<{
+        ok?: boolean
+        branch?: string
+        commit?: string
+        sha?: string
+        message?: string
+        error?: string
+        requiresConfirmation?: boolean
+      }>(hostId, "POST", path, { body, timeoutMs: 20_000 })
+      if (res.status === 409 && action === "push") {
+        return {
+          ok: false as const,
+          confirmDefaultBranch: true,
+          message:
+            res.data?.message ??
+            res.data?.error ??
+            "Confirm push to default branch"
+        }
+      }
+      if (res.status < 200 || res.status >= 300) {
+        return {
+          ok: false as const,
+          confirmDefaultBranch: false,
+          message:
+            res.data?.message ??
+            res.data?.error ??
+            `Git ${action} failed (${res.status})`
+        }
+      }
+      const notice =
+        res.data?.message ??
+        (action === "commit"
+          ? res.data?.sha
+            ? `Committed ${String(res.data.sha).slice(0, 7)}`
+            : "Committed"
+          : action === "push"
+            ? "Pushed"
+            : action === "pull"
+              ? "Pulled"
+              : `Branch ${res.data?.branch ?? branch ?? ""}`.trim())
+      return {
+        ok: true as const,
+        action,
+        branch: typeof res.data?.branch === "string" ? res.data.branch : branch,
+        notice
+      }
+    }).pipe(
+      Effect.match({
+        onSuccess: (r) =>
+          r.ok
+            ? MobileMsg.GitWritebackSucceeded({
+                action: r.action,
+                branch: r.branch,
+                notice: r.notice
+              })
+            : MobileMsg.GitWritebackFailed({
+                message: r.message,
+                confirmDefaultBranch: r.confirmDefaultBranch
+              }),
+        onFailure: (err) =>
+          MobileMsg.GitWritebackFailed({
+            message: unwrapCommandErrorMessage(err, `Git ${action} failed`)
+          })
+      })
+    )
+)
+
+const SteerQueuedFollowUpCommand = Command.make(
+  "psionic-mobile/SteerQueuedFollowUp",
+  {
+    args: {
+      clientMessageId: Schema.String,
+      hostId: Schema.String,
+      sessionId: Schema.String,
+      prompt: Schema.String
+    },
+    mode: "switch"
+  },
+  ({ clientMessageId, hostId, sessionId, prompt }) =>
+    Effect.gen(function* () {
+      const steerReq = yield* makePendingSteerRequest(clientMessageId, prompt)
+      const outcome = yield* Effect.tryPromise(async () => {
+        const res = await requestHostJson<{ message?: string; error?: string }>(
+          hostId,
+          "POST",
+          `/api/session/${encodeURIComponent(sessionId)}/prompt`,
+          {
+            body: {
+              text: prompt,
+              prompt,
+              clientMessageId,
+              interrupt: steerReq.interrupt,
+              steer: true
+            },
+            timeoutMs: 12_000
+          }
+        )
+        if (res.status < 200 || res.status >= 300) {
+          throw new Error(
+            res.data?.message ?? res.data?.error ?? `Could not steer follow-up (${res.status})`
+          )
+        }
+        return { ok: true as const }
+      }).pipe(
+        Effect.catch((err) =>
+          Effect.succeed({
+            ok: false as const,
+            message: unwrapCommandErrorMessage(err, "Could not steer follow-up")
+          })
+        )
+      )
+      if (outcome.ok) {
+        yield* resolvePendingSteerRequest(steerReq, {
+          kind: "steered",
+          clientMessageId,
+          interrupt: false
+        })
+        outboxQueue.markSteered(clientMessageId)
+        return MobileMsg.OutboxUpdated()
+      }
+      yield* resolvePendingSteerRequest(steerReq, {
+        kind: "queued",
+        clientMessageId,
+        reason: outcome.message
+      })
+      return MobileMsg.OperationFailed({ message: outcome.message })
+    })
+)
+
+const StopSubagentCommand = Command.make(
+  "psionic-mobile/StopSubagent",
+  {
+    args: {
+      hostId: Schema.String,
+      sessionId: Schema.String,
+      taskId: Schema.String
+    },
+    mode: "switch"
+  },
+  ({ hostId, sessionId, taskId }) =>
+    Effect.tryPromise(async () => {
+      const res = await requestHostJson<{ message?: string; error?: string }>(
+        hostId,
+        "POST",
+        `/api/session/${encodeURIComponent(sessionId)}/subagents/${encodeURIComponent(taskId)}/stop`,
+        { body: { taskId, reason: "Stopped from mobile" }, timeoutMs: 8_000 }
+      )
+      if (res.status < 200 || res.status >= 300) {
+        throw new Error(
+          res.data?.message ??
+            res.data?.error ??
+            (res.status === 404
+              ? "Host does not support stopping this subagent"
+              : `Could not stop subagent (${res.status})`)
+        )
+      }
+      return { taskId, notice: res.data?.message ?? "Subagent stopped" }
+    }).pipe(
+      Effect.match({
+        onSuccess: (r) => MobileMsg.SubagentStopCompleted(r),
+        onFailure: (err) =>
+          MobileMsg.OperationFailed({
+            message: unwrapCommandErrorMessage(err, "Could not stop subagent")
+          })
+      })
+    )
+)
+
+const FetchHostHealthCommand = Command.make(
+  "psionic-mobile/FetchHostHealth",
+  { args: { hostId: Schema.String }, mode: "switch" },
+  ({ hostId }) =>
+    Effect.tryPromise(async () => {
+      const [resourcesRes, tasksRes] = await Promise.allSettled([
+        requestHostJson<Record<string, unknown>>(hostId, "GET", "/api/host/resources", {
+          timeoutMs: 6_000
+        }),
+        requestHostJson<{ tasks?: ReadonlyArray<unknown> } | ReadonlyArray<unknown>>(
+          hostId,
+          "GET",
+          "/api/scheduled-tasks",
+          { timeoutMs: 6_000 }
+        )
+      ])
+      const resources =
+        resourcesRes.status === "fulfilled" &&
+        resourcesRes.value.status >= 200 &&
+        resourcesRes.value.status < 300
+          ? resourcesRes.value.data
+          : undefined
+      const rawTasks =
+        tasksRes.status === "fulfilled" &&
+        tasksRes.value.status >= 200 &&
+        tasksRes.value.status < 300
+          ? tasksRes.value.data
+          : undefined
+      const scheduledTasks = Array.isArray(rawTasks)
+        ? rawTasks
+        : rawTasks &&
+            typeof rawTasks === "object" &&
+            "tasks" in rawTasks &&
+            Array.isArray(rawTasks.tasks)
+          ? rawTasks.tasks
+          : undefined
+      return { hostId, resources, scheduledTasks }
+    }).pipe(
+      Effect.match({
+        onSuccess: (r) => MobileMsg.HostHealthLoaded(r),
+        onFailure: () => MobileMsg.HostHealthLoaded({ hostId })
+      })
+    )
+)
+
+const ScheduledTaskActionCommand = Command.make(
+  "psionic-mobile/ScheduledTaskAction",
+  {
+    args: {
+      hostId: Schema.String,
+      taskId: Schema.String,
+      action: Schema.Literals(["toggle", "run", "approve"])
+    },
+    mode: "switch"
+  },
+  ({ hostId, taskId, action }) =>
+    Effect.tryPromise(async () => {
+      const res = await requestHostJson<{
+        task?: unknown
+        message?: string
+        error?: string
+      }>(
+        hostId,
+        "POST",
+        `/api/scheduled-tasks/${encodeURIComponent(taskId)}/${action}`,
+        { body: {}, timeoutMs: 10_000 }
+      )
+      if (res.status < 200 || res.status >= 300) {
+        throw new Error(
+          res.data?.message ??
+            res.data?.error ??
+            `Scheduled task ${action} failed (${res.status})`
+        )
+      }
+      return {
+        taskId,
+        action,
+        task: res.data?.task,
+        notice:
+          res.data?.message ??
+          (action === "run"
+            ? `Ran ${taskId}`
+            : action === "approve"
+              ? `Approved ${taskId}`
+              : `Updated ${taskId}`)
+      }
+    }).pipe(
+      Effect.match({
+        onSuccess: (r) => MobileMsg.ScheduledTaskActionCompleted(r),
+        onFailure: (err) =>
+          MobileMsg.OperationFailed({
+            message: unwrapCommandErrorMessage(err, `Scheduled task ${action} failed`)
+          })
+      })
+    )
+)
+
 const ApplyComposerAutocompleteCommand = Command.make(
   "psionic-mobile/ApplyComposerAutocomplete",
   {
@@ -3815,12 +4357,21 @@ export const PsionicMobileApp = Html.component({
       ) {
         return $.set($.model)
       }
-      return $.set({
+      const next = $.set({
         ...$.model,
         activeTab: tab,
         errorNotice: undefined,
         statusNotice: undefined
       })
+      if (tab === "hosts") {
+        const hosts = $.model.hosts as ReadonlyArray<PairedHostSummary>
+        const targetHostId =
+          hosts.find((h) => h.hostId === $.model.inspectedHostId)?.hostId ?? hosts[0]?.hostId
+        if (targetHostId) {
+          return next.run(FetchHostHealthCommand.make({ hostId: targetHostId }))
+        }
+      }
+      return next
     },
     SelectHostFilter: ($, { hostId }) =>
       $.set({
@@ -3832,7 +4383,7 @@ export const PsionicMobileApp = Html.component({
         ...$.model,
         inspectedHostId: hostId,
         doctorReport: undefined
-      }),
+      }).run(FetchHostHealthCommand.make({ hostId })),
     RefreshInboxRequested: ($) =>
       $.set({
         ...$.model,
@@ -5285,7 +5836,7 @@ export const PsionicMobileApp = Html.component({
         clientMcpBusy: false,
         clientMcpPrompt: clientMcpCoordinator.getActivePrompt()
       }),
-    // #15060 Inline diff review
+    // GH-15060 Inline diff review
     SelectDiffLine: ($, { file, side, line, extend }) => {
       const cur = ($.model.diffReview as DiffReviewDraftState | undefined) ?? createDiffReviewDraftState()
       return $.set({
@@ -5371,7 +5922,7 @@ export const PsionicMobileApp = Html.component({
         statusNotice: `Attached ${cur.comments.length} review comment${cur.comments.length === 1 ? "" : "s"}`
       })
     },
-    // #15061 Tool batching & 2-row composer
+    // GH-15061 Tool batching & 2-row composer
     ToggleToolBatch: ($, { batchId }) => {
       const cur = new Map<string, boolean>(
         Object.entries(($.model.toolBatchExpand as Record<string, boolean> | undefined) ?? {})
@@ -5409,7 +5960,7 @@ export const PsionicMobileApp = Html.component({
         ...$.model,
         activePermissionMode: nextUi
       }),
-    // #15062 & #15064 Inbox shelves, search, triage & archived bulk actions
+    // GH-15062 & GH-15064 Inbox shelves, search, triage & archived bulk actions
     InboxSearchChanged: ($, { query }) =>
       $.set({
         ...$.model,
@@ -5500,17 +6051,25 @@ export const PsionicMobileApp = Html.component({
         selectedArchivedIds: []
       }),
     BulkUnarchiveRequested: ($) => {
-      const selected = new Set($.model.selectedArchivedIds ?? [])
+      const selected = [...($.model.selectedArchivedIds ?? [])]
+      if (selected.length === 0) return $.set($.model)
+      return $.set({
+        ...$.model,
+        errorNotice: undefined,
+        statusNotice: "Restoring..."
+      }).run(BulkUnarchiveCommand.make({ rowKeys: selected }))
+    },
+    BulkUnarchiveCompleted: ($, { ids }) => {
       const nextOverrides = { ...($.model.triageOverrides ?? {}) }
-      for (const id of selected) nextOverrides[id] = "active"
+      for (const id of ids) nextOverrides[id] = "active"
       return $.set({
         ...$.model,
         triageOverrides: nextOverrides,
         selectedArchivedIds: [],
-        statusNotice: `Restored ${selected.size}`
-      })
+        statusNotice: `Restored ${ids.length}`
+      }).run(RefreshInboxCommand.make())
     },
-    // #15063 New thread draft
+    // GH-15063 New thread draft
     NewThreadBaseBranchChanged: ($, { branch }) =>
       $.set({
         ...$.model,
@@ -5521,7 +6080,7 @@ export const PsionicMobileApp = Html.component({
         ...$.model,
         newThreadDraftPrompt: prompt
       }),
-    // #15065 Terminal VT sheet
+    // GH-15065 Terminal VT sheet
     OpenTerminalVtSheet: ($) => {
       const existing = $.model.terminalVtState as
         | { tabs: ReadonlyArray<VtTabViewModel>; activePtyId?: string; fontPx: number; ctrlActive: boolean; altActive: boolean }
@@ -5568,24 +6127,39 @@ export const PsionicMobileApp = Html.component({
       })
     },
     TerminalVtNewTab: ($) => {
+      const hostId = $.model.activeHostId
+      const sessionId = $.model.activeSessionId
+      const online = ($.model.hosts as ReadonlyArray<PairedHostSummary>).some(
+        (h) => h.hostId === hostId && h.reachability !== "offline"
+      )
+      if (!hostId || !sessionId || !online) {
+        return $.set({
+          ...$.model,
+          errorNotice: "Connect to host to open a terminal tab"
+        })
+      }
+      return $.set({ ...$.model, errorNotice: undefined }).run(
+        TerminalVtNewTabCommand.make({ hostId, sessionId, cols: 80, rows: 24 })
+      )
+    },
+    TerminalVtTabCreated: ($, { ptyId, cols, rows, label }) => {
       const st = $.model.terminalVtState as
         | { tabs: ReadonlyArray<VtTabViewModel>; activePtyId?: string; fontPx: number; ctrlActive: boolean; altActive: boolean }
         | undefined
       const tabs = st?.tabs ?? []
-      const nextId = `pty-${tabs.length + 1}`
       const nextTab: VtTabViewModel = {
-        ptyId: nextId,
-        label: `Shell ${tabs.length + 1}`,
-        buffer: applyVtChunk(createVtScreenBuffer(80, 24), "$ \r\n"),
-        cols: 80,
-        rows: 24,
+        ptyId,
+        label: label ?? `Shell ${tabs.length + 1}`,
+        buffer: createVtScreenBuffer(cols, rows),
+        cols,
+        rows,
         running: true
       }
       return $.set({
         ...$.model,
         terminalVtState: {
           tabs: [...tabs, nextTab],
-          activePtyId: nextId,
+          activePtyId: ptyId,
           fontPx: st?.fontPx ?? PTY_DEFAULT_FONT_PX,
           ctrlActive: false,
           altActive: false
@@ -5593,6 +6167,22 @@ export const PsionicMobileApp = Html.component({
       })
     },
     TerminalVtCloseTab: ($, { ptyId }) => {
+      const hostId = $.model.activeHostId
+      const sessionId = $.model.activeSessionId
+      const online = ($.model.hosts as ReadonlyArray<PairedHostSummary>).some(
+        (h) => h.hostId === hostId && h.reachability !== "offline"
+      )
+      if (!hostId || !sessionId || !online) {
+        return $.set({
+          ...$.model,
+          errorNotice: "Connect to host to close terminal tab"
+        })
+      }
+      return $.set({ ...$.model, errorNotice: undefined }).run(
+        TerminalVtCloseTabCommand.make({ hostId, sessionId, ptyId })
+      )
+    },
+    TerminalVtTabClosed: ($, { ptyId }) => {
       const st = $.model.terminalVtState as
         | { tabs: ReadonlyArray<VtTabViewModel>; activePtyId?: string; fontPx: number; ctrlActive: boolean; altActive: boolean }
         | undefined
@@ -5628,43 +6218,133 @@ export const PsionicMobileApp = Html.component({
       if (key === "alt") {
         return $.set({ ...$.model, terminalVtState: { ...st, altActive: !st.altActive } })
       }
-      return $.set({ ...$.model, terminalVtState: { ...st, ctrlActive: false, altActive: false } })
+      const nextState = { ...st, ctrlActive: false, altActive: false }
+      const bytes = encodeTerminalSpecialKeyBytes(key, st.ctrlActive, st.altActive)
+      const hostId = $.model.activeHostId
+      const sessionId = $.model.activeSessionId
+      const online = ($.model.hosts as ReadonlyArray<PairedHostSummary>).some(
+        (h) => h.hostId === hostId && h.reachability !== "offline"
+      )
+      if (!bytes || !st.activePtyId || !hostId || !sessionId || !online) {
+        return $.set({
+          ...$.model,
+          terminalVtState: nextState,
+          ...(bytes && !online ? { errorNotice: "Offline; terminal input dropped" } : {})
+        })
+      }
+      return $.set({ ...$.model, terminalVtState: nextState }).run(
+        TerminalVtSendInputCommand.make({ hostId, sessionId, ptyId: st.activePtyId, data: bytes })
+      )
     },
     TerminalVtSendInput: ($, { text }) => {
       const st = $.model.terminalVtState as
         | { tabs: ReadonlyArray<VtTabViewModel>; activePtyId?: string; fontPx: number; ctrlActive: boolean; altActive: boolean }
         | undefined
       if (!st || !st.activePtyId) return $.set($.model)
-      const nextTabs = st.tabs.map((t) =>
-        t.ptyId === st.activePtyId
-          ? { ...t, buffer: applyVtChunk(t.buffer, text) }
-          : t
+      const nextState = { ...st, ctrlActive: false, altActive: false }
+      const hostId = $.model.activeHostId
+      const sessionId = $.model.activeSessionId
+      const online = ($.model.hosts as ReadonlyArray<PairedHostSummary>).some(
+        (h) => h.hostId === hostId && h.reachability !== "offline"
       )
-      return $.set({
-        ...$.model,
-        terminalVtState: { ...st, tabs: nextTabs, ctrlActive: false, altActive: false }
-      })
+      if (!hostId || !sessionId || !online) {
+        return $.set({
+          ...$.model,
+          terminalVtState: nextState,
+          errorNotice: "Offline; terminal input dropped"
+        })
+      }
+      return $.set({ ...$.model, terminalVtState: nextState }).run(
+        TerminalVtSendInputCommand.make({ hostId, sessionId, ptyId: st.activePtyId, data: text })
+      )
     },
-    // #15066 Git writeback & fuzzy file filter
+    TerminalVtInputResult: ($, { ok, message }) =>
+      ok
+        ? $.set($.model)
+        : $.set({
+            ...$.model,
+            errorNotice: message ?? "Terminal input failed"
+          }),
+    // GH-15066 Git writeback & fuzzy file filter
     GitCommitMessageChanged: ($, { value }) =>
       $.set({ ...$.model, gitCommitMessage: value }),
-    GitCommitRequested: ($) =>
+    GitCommitRequested: ($) => {
+      const hostId = $.model.activeHostId
+      const sessionId = $.model.activeSessionId
+      const message = ($.model.gitCommitMessage ?? "").trim()
+      const online = ($.model.hosts as ReadonlyArray<PairedHostSummary>).some(
+        (h) => h.hostId === hostId && h.reachability !== "offline"
+      )
+      if (!hostId || !sessionId || !online) {
+        return $.set({ ...$.model, gitLastError: "Offline; cannot commit" })
+      }
+      if (!message) {
+        return $.set({ ...$.model, gitLastError: "Enter a commit message" })
+      }
+      return $.set({ ...$.model, gitLastError: undefined }).run(
+        GitWritebackCommand.make({ hostId, sessionId, action: "commit", message })
+      )
+    },
+    GitPushRequested: ($, { confirmDefaultBranch }) => {
+      const hostId = $.model.activeHostId
+      const sessionId = $.model.activeSessionId
+      const online = ($.model.hosts as ReadonlyArray<PairedHostSummary>).some(
+        (h) => h.hostId === hostId && h.reachability !== "offline"
+      )
+      if (!hostId || !sessionId || !online) {
+        return $.set({ ...$.model, gitLastError: "Offline; cannot push" })
+      }
+      return $.set({ ...$.model, gitLastError: undefined }).run(
+        GitWritebackCommand.make({
+          hostId,
+          sessionId,
+          action: "push",
+          confirmDefaultBranch
+        })
+      )
+    },
+    GitPullRequested: ($) => {
+      const hostId = $.model.activeHostId
+      const sessionId = $.model.activeSessionId
+      const online = ($.model.hosts as ReadonlyArray<PairedHostSummary>).some(
+        (h) => h.hostId === hostId && h.reachability !== "offline"
+      )
+      if (!hostId || !sessionId || !online) {
+        return $.set({ ...$.model, gitLastError: "Offline; cannot pull" })
+      }
+      return $.set({ ...$.model, gitLastError: undefined }).run(
+        GitWritebackCommand.make({ hostId, sessionId, action: "pull" })
+      )
+    },
+    GitCheckoutBranchRequested: ($, { branch }) => {
+      const hostId = $.model.activeHostId
+      const sessionId = $.model.activeSessionId
+      const online = ($.model.hosts as ReadonlyArray<PairedHostSummary>).some(
+        (h) => h.hostId === hostId && h.reachability !== "offline"
+      )
+      if (!hostId || !sessionId || !online) {
+        return $.set({ ...$.model, gitLastError: "Offline; cannot switch branch" })
+      }
+      return $.set({ ...$.model, gitLastError: undefined }).run(
+        GitWritebackCommand.make({ hostId, sessionId, action: "checkout", branch })
+      )
+    },
+    GitWritebackSucceeded: ($, { action, branch, notice }) =>
       $.set({
         ...$.model,
-        gitCommitMessage: "",
+        ...(action === "commit" ? { gitCommitMessage: "" } : {}),
+        ...(action === "push" ? { gitConfirmDefaultPush: false } : {}),
+        ...(branch ? { diffBranch: branch } : {}),
         gitLastError: undefined,
-        statusNotice: "Commit queued"
+        statusNotice: notice
       }),
-    GitPushRequested: ($, { confirmDefaultBranch }) =>
+    GitWritebackFailed: ($, { message, confirmDefaultBranch }) =>
       $.set({
         ...$.model,
-        gitConfirmDefaultPush: !confirmDefaultBranch ? true : false,
-        statusNotice: confirmDefaultBranch ? "Push queued" : "Tap again to push"
+        gitLastError: message,
+        ...(confirmDefaultBranch !== undefined ? { gitConfirmDefaultPush: confirmDefaultBranch } : {}),
+        errorNotice: message
       }),
-    GitPullRequested: ($) =>
-      $.set({ ...$.model, statusNotice: "Pull queued" }),
-    GitCheckoutBranchRequested: ($, { branch }) =>
-      $.set({ ...$.model, diffBranch: branch, statusNotice: `Branch ${branch}` }),
     FilesFuzzyQueryChanged: ($, { query }) =>
       $.set({ ...$.model, filesFuzzyQuery: query }),
     FileJumpLineInputChanged: ($, { value }) =>
@@ -5676,27 +6356,98 @@ export const PsionicMobileApp = Html.component({
         fileActiveLine: Number.isFinite(parsed) && parsed > 0 ? parsed : undefined
       })
     },
-    // #15067 Subagents & queued follow-ups
+    // GH-15067 Subagents & queued follow-ups
     OpenSubagentDrawer: ($) =>
       $.set({ ...$.model, subagentDrawerOpen: true }),
     CloseSubagentDrawer: ($) =>
       $.set({ ...$.model, subagentDrawerOpen: false }),
     StopSubagentRequested: ($, { taskId }) => {
+      const hostId = $.model.activeHostId
+      const sessionId = $.model.activeSessionId
+      const online = ($.model.hosts as ReadonlyArray<PairedHostSummary>).some(
+        (h) => h.hostId === hostId && h.reachability !== "offline"
+      )
+      if (!hostId || !sessionId || !online) {
+        return $.set({
+          ...$.model,
+          errorNotice: "Offline; cannot stop subagent"
+        })
+      }
+      return $.set({ ...$.model, errorNotice: undefined }).run(
+        StopSubagentCommand.make({ hostId, sessionId, taskId })
+      )
+    },
+    SubagentStopCompleted: ($, { taskId, notice }) => {
       const tasks = ($.model.subagents as ReadonlyArray<SubagentTaskSummary> | undefined) ?? []
       return $.set({
         ...$.model,
-        subagents: tasks.map((t) => (t.taskId === taskId ? { ...t, status: "stopped" as const } : t))
+        subagents: tasks.map((t) => (t.taskId === taskId ? { ...t, status: "stopped" as const } : t)),
+        statusNotice: notice
       })
     },
     ToggleQueuedExpanded: ($) =>
       $.set({ ...$.model, queuedExpanded: !($.model.queuedExpanded ?? false) }),
+    EditQueuedFollowUp: ($, { clientMessageId }) => {
+      const pulled = outboxQueue.pullForEdit(clientMessageId)
+      if (!pulled) return $.set($.model)
+      const restoredAttachments: ReadonlyArray<MobilePickedAttachment> = pulled.attachments.map(
+        (att) => ({
+          id: att.id,
+          fileName: att.fileName,
+          mediaType: att.mediaType,
+          byteLength: att.byteLength,
+          base64Data: att.base64Data,
+          previewDataUrl: att.mediaType.startsWith("image/")
+            ? `data:${att.mediaType};base64,${att.base64Data}`
+            : undefined
+        })
+      )
+      return $.set({
+        ...$.model,
+        composerDraft: pulled.prompt,
+        draftAttachments:
+          restoredAttachments.length > 0
+            ? restoredAttachments
+            : ($.model.draftAttachments as ReadonlyArray<MobilePickedAttachment>),
+        outboxTick: $.model.outboxTick + 1,
+        statusNotice: "Loaded into composer"
+      })
+    },
+    SteerQueuedFollowUp: ($, { clientMessageId }) => {
+      const hostId = $.model.activeHostId
+      const sessionId = $.model.activeSessionId
+      if (!hostId || !sessionId) return $.set($.model)
+      const item = outboxQueue
+        .listForSession(hostId, sessionId)
+        .find((q) => q.clientMessageId === clientMessageId)
+      if (!item) return $.set($.model)
+      const online = ($.model.hosts as ReadonlyArray<PairedHostSummary>).some(
+        (h) => h.hostId === item.hostId && h.reachability !== "offline"
+      )
+      if (!online) {
+        return $.set({
+          ...$.model,
+          errorNotice: "Offline; cannot steer follow-up"
+        })
+      }
+      return $.set({ ...$.model, errorNotice: undefined }).run(
+        SteerQueuedFollowUpCommand.make({
+          clientMessageId: item.clientMessageId,
+          hostId: item.hostId,
+          sessionId: item.sessionId,
+          prompt: item.prompt
+        })
+      )
+    },
     RemoveQueuedFollowUp: ($, { clientMessageId }) => {
       outboxQueue.remove(clientMessageId)
       return $.set({ ...$.model, outboxTick: $.model.outboxTick + 1 })
     },
-    ReorderQueuedFollowUps: ($) =>
-      $.set({ ...$.model, outboxTick: $.model.outboxTick + 1 }),
-    // #15068 Host health & scheduled tasks
+    ReorderQueuedFollowUps: ($, { orderedIds }) => {
+      outboxQueue.reorder(orderedIds)
+      return $.set({ ...$.model, outboxTick: $.model.outboxTick + 1 })
+    },
+    // GH-15068 Host health & scheduled tasks
     EvictHostIdleCachesRequested: ($) =>
       $.set({
         ...$.model,
@@ -5705,25 +6456,61 @@ export const PsionicMobileApp = Html.component({
       }),
     ToggleHostHealthAdvanced: ($, { open }) =>
       $.set({ ...$.model, hostHealthAdvancedOpen: open }),
+    HostHealthLoaded: ($, { resources, scheduledTasks }) =>
+      $.set({
+        ...$.model,
+        ...(resources !== undefined ? { hostResources: resources } : {}),
+        ...(scheduledTasks !== undefined ? { hostScheduledTasks: scheduledTasks } : {})
+      }),
     ToggleScheduledTask: ($, { taskId }) => {
-      const tasks = ($.model.hostScheduledTasks as ReadonlyArray<ScheduledTaskItemView> | undefined) ?? []
-      return $.set({
-        ...$.model,
-        hostScheduledTasks: tasks.map((t) => (t.id === taskId ? { ...t, enabled: !t.enabled } : t))
-      })
+      const hosts = $.model.hosts as ReadonlyArray<PairedHostSummary>
+      const host = hosts.find((h) => h.hostId === $.model.inspectedHostId) ?? hosts[0]
+      if (!host || host.reachability === "offline") {
+        return $.set({ ...$.model, errorNotice: "Offline; cannot update task" })
+      }
+      return $.set({ ...$.model, errorNotice: undefined }).run(
+        ScheduledTaskActionCommand.make({ hostId: host.hostId, taskId, action: "toggle" })
+      )
     },
-    RunScheduledTask: ($, { taskId }) =>
-      $.set({ ...$.model, statusNotice: `Running ${taskId}` }),
+    RunScheduledTask: ($, { taskId }) => {
+      const hosts = $.model.hosts as ReadonlyArray<PairedHostSummary>
+      const host = hosts.find((h) => h.hostId === $.model.inspectedHostId) ?? hosts[0]
+      if (!host || host.reachability === "offline") {
+        return $.set({ ...$.model, errorNotice: "Offline; cannot run task" })
+      }
+      return $.set({ ...$.model, errorNotice: undefined }).run(
+        ScheduledTaskActionCommand.make({ hostId: host.hostId, taskId, action: "run" })
+      )
+    },
     ApproveScheduledTask: ($, { taskId }) => {
+      const hosts = $.model.hosts as ReadonlyArray<PairedHostSummary>
+      const host = hosts.find((h) => h.hostId === $.model.inspectedHostId) ?? hosts[0]
+      if (!host || host.reachability === "offline") {
+        return $.set({ ...$.model, errorNotice: "Offline; cannot approve task" })
+      }
+      return $.set({ ...$.model, errorNotice: undefined }).run(
+        ScheduledTaskActionCommand.make({ hostId: host.hostId, taskId, action: "approve" })
+      )
+    },
+    ScheduledTaskActionCompleted: ($, { taskId, action, task, notice }) => {
       const tasks = ($.model.hostScheduledTasks as ReadonlyArray<ScheduledTaskItemView> | undefined) ?? []
+      const nextTasks =
+        task && typeof task === "object"
+          ? tasks.map((t) => (t.id === taskId ? (task as ScheduledTaskItemView) : t))
+          : action === "toggle"
+            ? tasks.map((t) => (t.id === taskId ? { ...t, enabled: !t.enabled } : t))
+            : action === "approve"
+              ? tasks.map((t) =>
+                  t.id === taskId ? { ...t, approvalStatus: "approved" as const } : t
+                )
+              : tasks
       return $.set({
         ...$.model,
-        hostScheduledTasks: tasks.map((t) =>
-          t.id === taskId ? { ...t, approvalStatus: "approved" as const } : t
-        )
+        hostScheduledTasks: nextTasks,
+        statusNotice: notice
       })
     },
-    // #15069 Question collapse, plan save & preview error bar
+    // GH-15069 Question collapse, plan save & preview error bar
     ToggleQuestionCollapsed: ($, { approvalId }) => {
       const cur = $.model.collapsedQuestionIds ?? []
       const next = cur.includes(approvalId)
@@ -6130,9 +6917,22 @@ export const PsionicMobileApp = Html.component({
                                       : row.status === "error"
                                         ? { state: "semantic", tone: "alert", size: 10 }
                                         : { state: "semantic", tone: "ok", size: 10 },
-                                pair: { primary: row.title, muted: row.hostName },
+                                pair: {
+                                  primary: row.title,
+                                  muted:
+                                    row.sourceKind === "cloud_mirror"
+                                      ? `${row.hostName} · Sleeping`
+                                      : row.sourceKind === "cloud_sandbox"
+                                        ? "Cloud"
+                                        : row.hostName
+                                },
                                 onSelect,
-                                mainTestId: `open-live-${row.sessionId}`
+                                mainTestId:
+                                  row.sourceKind === "cloud_mirror"
+                                    ? `open-mirrored-${row.originSessionId ?? row.sessionId}`
+                                    : row.sourceKind === "cloud_sandbox"
+                                      ? `open-cloud-${row.sessionId}`
+                                      : `open-live-${row.sessionId}`
                               })
                             })
                           })
@@ -6167,81 +6967,20 @@ export const PsionicMobileApp = Html.component({
                 })
               )
             : null,
-          hosts.length > 0 || cloudAccount.loggedIn
+          (hosts.length > 0 || cloudAccount.loggedIn) && mergedHybridRows.length === 0
             ? renderHudSection(
                 "Live threads",
-                mergedHybridRows.length > 0
-                  ? RowList(h, {
-                      label: "Live threads",
-                      dividers: true,
-                      testId: "live-sessions-list",
-                      children: mergedHybridRows.map((row) => {
-                        if (row.sourceKind === "cloud_mirror") {
-                          const originHost = row.originHostId ?? ""
-                          const originSess = row.originSessionId ?? row.sessionId
-                          return Row(h, {
-                            key: `mirror-${originHost}-${originSess}`,
-                            size: "settings",
-                            ring: { state: "idle", size: 10 },
-                            pair: {
-                              primary: row.title,
-                              muted: `${row.hostName} · Sleeping`
-                            },
-                            onSelect: MobileMsg.OpenMirroredSession({
-                              originHostId: originHost,
-                              originSessionId: originSess
-                            }),
-                            mainTestId: `open-mirrored-${originSess}`
-                          })
-                        }
-                        if (row.sourceKind === "cloud_sandbox") {
-                          return Row(h, {
-                            key: `cloud-${row.sessionId}`,
-                            size: "settings",
-                            ring: { state: "semantic", tone: "ok", size: 10 },
-                            pair: { primary: row.title, muted: "Cloud" },
-                            onSelect: MobileMsg.OpenCloudSandbox({
-                              conversationId: row.sessionId,
-                              title: row.title,
-                              cwd: row.cwd,
-                              model: row.model,
-                              seedItems: undefined
-                            }),
-                            mainTestId: `open-cloud-${row.sessionId}`
-                          })
-                        }
-                        const hostId = row.hostId ?? ""
-                        return Row(h, {
-                          key: `live-${hostId}-${row.sessionId}`,
-                          size: "settings",
-                          ring:
-                            row.status === "running"
-                              ? { state: "working", size: 10 }
-                              : row.status === "waiting_approval"
-                                ? { state: "semantic", tone: "warn", size: 10 }
-                                : row.status === "error"
-                                  ? { state: "semantic", tone: "alert", size: 10 }
-                                  : { state: "semantic", tone: "ok", size: 10 },
-                          pair: { primary: row.title, muted: row.hostName },
-                          onSelect: MobileMsg.OpenLiveSession({
-                            hostId,
-                            sessionId: row.sessionId
-                          }),
-                          mainTestId: `open-live-${row.sessionId}`
-                        })
-                      })
+                RowList(h, {
+                  label: "Empty live threads",
+                  children: [
+                    Row(h, {
+                      key: "no-live",
+                      size: "settings",
+                      ring: { state: "idle", size: 10 },
+                      pair: { primary: "No active threads", muted: "Ready" }
                     })
-                  : RowList(h, {
-                      label: "Empty live threads",
-                      children: [
-                        Row(h, {
-                          key: "no-live",
-                          size: "settings",
-                          ring: { state: "idle", size: 10 },
-                          pair: { primary: "No active threads", muted: "Ready" }
-                        })
-                      ]
-                    })
+                  ]
+                })
               )
             : null,
           filteredCatalog.length > 0
@@ -7158,9 +7897,10 @@ export const PsionicMobileApp = Html.component({
                 items: queuedOutboxItems,
                 expanded: model.queuedExpanded ?? false,
                 onToggleExpand: MobileMsg.ToggleQueuedExpanded(),
-                onEdit: () => MobileMsg.ComposerInputChanged(),
+                onEdit: (clientMessageId) =>
+                  MobileMsg.EditQueuedFollowUp({ clientMessageId }),
                 onSteerNow: (clientMessageId) =>
-                  MobileMsg.RemoveQueuedFollowUp({ clientMessageId }),
+                  MobileMsg.SteerQueuedFollowUp({ clientMessageId }),
                 onReorder: (orderedIds) => MobileMsg.ReorderQueuedFollowUps({ orderedIds }),
                 onRemove: (clientMessageId) =>
                   MobileMsg.RemoveQueuedFollowUp({ clientMessageId })
@@ -7215,6 +7955,9 @@ export const PsionicMobileApp = Html.component({
                   (model.voiceState as MobileVoiceDuplexState | undefined)?.active
                 ),
                 disabled: hosts.length === 0 && !cloudAccount.loggedIn,
+                canSend:
+                  (model.composerDraft ?? "").trim().length > 0 ||
+                  draftAttachments.length > 0,
                 chips: renderComposerAttachmentChips(h, {
                   attachments: draftAttachments,
                   onRemove: (attachmentId) => MobileMsg.RemoveDraftAttachment({ attachmentId })
@@ -7237,7 +7980,14 @@ export const PsionicMobileApp = Html.component({
                 onSend: MobileMsg.SubmitComposerRequested(),
                 onStop: MobileMsg.AbortTurnRequested(),
                 textareaId: "pm-composer-input",
-                testId: "composer-shell"
+                testId: "composer-shell",
+                sendTestId: "composer-send-btn",
+                attachTestId: "composer-attach-btn",
+                voiceTestId: "composer-voice-btn",
+                sendVariant:
+                  (model.activeApprovals as ReadonlyArray<LiveApprovalView>).length > 0
+                    ? "ghost"
+                    : undefined
               })
             )
         )
