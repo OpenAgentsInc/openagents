@@ -1,7 +1,13 @@
 import { Effect, Schema, Stream } from "effect"
 import { Mount } from "effect/ui"
 import type { Html } from "effect/ui/html"
-import { ARCADE_TOKENS, DARKLIT_TOKENS, getActiveColorTheme, subscribeColorThemeChanges } from "../Theme.ts"
+import {
+  ARCADE_TOKENS,
+  DARKLIT_TOKENS,
+  getActiveColorTheme,
+  PSIONIC_TOKENS,
+  subscribeColorThemeChanges
+} from "../Theme.ts"
 import type { UiSlot } from "../types.ts"
 
 const roundedRectPath = (
@@ -56,16 +62,23 @@ export const AttachArcadeBackgroundGradient = Mount.makeStream(
           let currentBlurPx = 5
 
           const resolveStops = (): readonly [string, string, string, string] => {
-            const inDarklit =
-              hostEl.closest("[data-color-theme='darklit']") !== null ||
-              (hostEl.closest("[data-color-theme='arcade']") === null &&
-                getActiveColorTheme() === "darklit")
-            if (inDarklit) {
+            const themeAttr =
+              hostEl.closest("[data-color-theme]")?.getAttribute("data-color-theme") ??
+              getActiveColorTheme()
+            if (themeAttr === "darklit") {
               return [
                 DARKLIT_TOKENS.inkPrimary,
                 DARKLIT_TOKENS.hairlineStrong,
                 DARKLIT_TOKENS.hairlineStrong,
                 DARKLIT_TOKENS.inkPrimary
+              ]
+            }
+            if (themeAttr === "psionic") {
+              return [
+                PSIONIC_TOKENS.conicStart,
+                PSIONIC_TOKENS.conicMid,
+                PSIONIC_TOKENS.conicMid,
+                PSIONIC_TOKENS.conicStart
               ]
             }
             // Exact `BackgroundGradient.tsx:41`:

@@ -1,7 +1,13 @@
 import { Effect, Queue, Schema, Stream } from "effect"
 import { Component, Mount } from "effect/ui"
 import type { Html } from "effect/ui/html"
-import { ARCADE_TOKENS, subscribeColorThemeChanges } from "../Theme.ts"
+import {
+  ARCADE_TOKENS,
+  DARKLIT_TOKENS,
+  getActiveColorTheme,
+  PSIONIC_TOKENS,
+  subscribeColorThemeChanges
+} from "../Theme.ts"
 import type { UiSlot } from "../types.ts"
 
 const cityAssetUrl = (() => {
@@ -47,23 +53,39 @@ export const AttachArcadeSpotlight = Mount.makeStream(
 
             const ctx = canvas.getContext("2d")
             if (!ctx) return
+            const themeEl = hostEl.closest("[data-color-theme]")
+            const themeAttr = themeEl?.getAttribute("data-color-theme") ?? getActiveColorTheme()
+            const isPsionic = themeAttr === "psionic"
+            const isDarklit = themeAttr === "darklit"
+            const baseVoid = isDarklit
+              ? DARKLIT_TOKENS.void
+              : isPsionic
+                ? PSIONIC_TOKENS.void
+                : ARCADE_TOKENS.black
+            const spotCore = isPsionic
+              ? PSIONIC_TOKENS.spotlightCore
+              : isDarklit
+                ? "rgba(255, 255, 255, 0.03)"
+                : ARCADE_TOKENS.spotlightCore
             ctx.save()
             ctx.scale(dpr, dpr)
-            ctx.fillStyle = ARCADE_TOKENS.black
+            ctx.fillStyle = baseVoid
             ctx.fillRect(0, 0, w, h)
 
-            // Exact `Spotlight.tsx`: center `(w / 2, h / 3.2)`, `r = Math.max(w / 2, h * 0.45)`,
-            // stops `rgba(0, 42, 59, 0.7)` -> `#000000`
-            const r = Math.max(w / 2, h * 0.45)
-            const cx = w / 2
-            const cy = h / 3.2
-            const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, r)
-            grad.addColorStop(0, ARCADE_TOKENS.spotlightCore)
-            grad.addColorStop(1, ARCADE_TOKENS.black)
-            ctx.fillStyle = grad
-            ctx.beginPath()
-            ctx.arc(cx, cy, r, 0, Math.PI * 2)
-            ctx.fill()
+            // In Psionic mode keep a pure obsidian stage (no light-blue fog or inverted alpha halo).
+            if (!isPsionic) {
+              // Radial stage glow centered at `(w / 2, h / 3.2)`, `r = Math.max(w / 2, h * 0.45)`.
+              const r = Math.max(w / 2, h * 0.45)
+              const cx = w / 2
+              const cy = h / 3.2
+              const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, r)
+              grad.addColorStop(0, spotCore)
+              grad.addColorStop(1, baseVoid)
+              ctx.fillStyle = grad
+              ctx.beginPath()
+              ctx.arc(cx, cy, r, 0, Math.PI * 2)
+              ctx.fill()
+            }
             ctx.restore()
           }
 

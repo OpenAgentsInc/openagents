@@ -1,6 +1,6 @@
 import { Tabs as KitTabs } from "effect/ui/kit"
 import type { Html } from "effect/ui/html"
-import { applyColorTheme, UI_COLOR_THEMES } from "./Theme.ts"
+import { applyColorTheme, normalizeColorThemeId, UI_COLOR_THEMES } from "./Theme.ts"
 import type { UiColorThemeId } from "./types.ts"
 
 export interface ThemeSwitcherOptions<Msg> {
@@ -38,7 +38,7 @@ export const ThemeSwitcher = <Msg>(
     },
     onEmit: {
       Selected: ({ value }) => {
-        const nextId: UiColorThemeId = value === "arcade" ? "arcade" : "darklit"
+        const nextId: UiColorThemeId = normalizeColorThemeId(value)
         if (options.syncDocument) {
           applyColorTheme(nextId, { persist: options.persist ?? true })
         }

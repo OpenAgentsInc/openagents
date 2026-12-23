@@ -19,8 +19,8 @@ describe("PsionicMobileScreenAtlas (`/?atlas=1` & `/?preset=<id>`)", () => {
       const { html } = await Effect.runPromise(
         HtmlServer.renderToHtml(PsionicMobileApp, { presetModel: preset.model })
       )
-      expect(html).toContain('data-color-theme="arcade"')
-      expect(html).toContain("Psionic Code")
+      expect(html).toContain('data-color-theme="psionic"')
+      expect(html).not.toContain("Psionic Code")
 
       await Effect.runPromise(
         Effect.gen(function* () {

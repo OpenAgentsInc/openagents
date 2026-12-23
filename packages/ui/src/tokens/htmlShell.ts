@@ -4,7 +4,9 @@ import {
   DARKLIT_THEME,
   DARKLIT_TOKENS,
   DEFAULT_COLOR_THEME_ID,
-  normalizeColorThemeId
+  normalizeColorThemeId,
+  PSIONIC_THEME,
+  PSIONIC_TOKENS
 } from "../Theme.ts"
 import type { UiColorThemeId } from "../types.ts"
 
@@ -36,11 +38,39 @@ export interface ThemedHtmlTokens {
 }
 
 /**
- * Resolves self-contained HTML document tokens for `darklit` (default) or
- * `arcade`. Retired or unknown theme ids safely resolve to `darklit`.
+ * Resolves self-contained HTML document tokens for `darklit` (default),
+ * `arcade`, or `psionic`. Retired or unknown theme ids safely resolve to `darklit`.
  */
 export const getThemedHtmlTokens = (themeId?: unknown): ThemedHtmlTokens => {
   const normalized = normalizeColorThemeId(themeId)
+  if (normalized === "psionic") {
+    return {
+      themeId: PSIONIC_THEME.id,
+      colorScheme: "dark",
+      surface: PSIONIC_TOKENS.void,
+      surface0: PSIONIC_TOKENS.surface0,
+      surfaceElevated: PSIONIC_TOKENS.surface1,
+      surface2: PSIONIC_TOKENS.surface2,
+      surface3: PSIONIC_TOKENS.surface3,
+      borderSubtle: PSIONIC_TOKENS.hairlineSubtle,
+      ink: PSIONIC_TOKENS.inkPrimary,
+      inkBody: PSIONIC_TOKENS.inkBody,
+      inkMuted: PSIONIC_TOKENS.inkMuted,
+      inkFaint: PSIONIC_TOKENS.inkFaint,
+      inkInverse: PSIONIC_TOKENS.inkInverse,
+      border: PSIONIC_TOKENS.hairline,
+      borderStrong: PSIONIC_TOKENS.hairlineStrong,
+      semOk: PSIONIC_TOKENS.semOk,
+      semAlert: PSIONIC_TOKENS.semAlert,
+      semInfo: PSIONIC_TOKENS.semInfo,
+      semWarn: PSIONIC_TOKENS.semWarn,
+      accentBg: PSIONIC_TOKENS.tint,
+      accentFg: PSIONIC_TOKENS.inkInverse,
+      fontSans: PSIONIC_TOKENS.fontSans,
+      fontMono: PSIONIC_TOKENS.fontMono,
+      fontAccent: PSIONIC_TOKENS.fontAccent
+    }
+  }
   if (normalized === "arcade") {
     return {
       themeId: ARCADE_THEME.id,

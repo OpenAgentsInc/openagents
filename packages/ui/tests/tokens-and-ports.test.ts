@@ -24,8 +24,8 @@ import {
 } from "../src/tokens/index.ts"
 
 describe("@openagentsinc/ui tokens & dom ports", () => {
-  it("builds Darklit and Arcade themed HTML documents and style tags", () => {
-    expect(UI_COLOR_THEMES.map((theme) => theme.id)).toEqual(["darklit", "arcade"])
+  it("builds Darklit, Arcade, and Psionic themed HTML documents and style tags", () => {
+    expect(UI_COLOR_THEMES.map((theme) => theme.id)).toEqual(["darklit", "arcade", "psionic"])
     const tokens = getThemedHtmlTokens(DEFAULT_COLOR_THEME_ID)
     expect(tokens.surface).toBe("#000000")
     expect(tokens.ink).toBe("#f5f5f7")

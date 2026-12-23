@@ -4,7 +4,7 @@ import { BrowserHost } from "effect/ui/html"
 import { applyColorTheme } from "@openagentsinc/ui/tokens"
 import { getLastObservedPingSeq, PsionicMobileApp } from "./App.ts"
 
-applyColorTheme("arcade", { persist: true })
+applyColorTheme("psionic", { persist: true })
 
 interface PsionicHmrWindow extends Window {
   __PSIONIC_MOBILE_HMR_SEQ__?: number

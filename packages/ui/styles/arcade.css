@@ -2,8 +2,8 @@
  *
  * Every color reads a `--oa-*` or `--oa-arcade-*` token declared in
  * `variables-semantic.css` and `color-themes.css`, so switching
- * `data-color-theme` between `"darklit"` and `"arcade"` updates all components
- * live with zero hex literals in this file.
+ * `data-color-theme` between `"darklit"`, `"arcade"`, and `"psionic"` updates
+ * all components live with zero hex literals in this file.
  *
  * Typography: Psionic Sans for chrome, Psionic Mono via <code>/<pre>, and
  * `--oa-font-accent` ("Protomolecule" in Arcade) strictly on `[data-accent-font="true"]`
@@ -64,7 +64,8 @@
     border: 1.5px solid var(--oa-ink-muted);
     border-radius: 9999px;
   }
-  .oa-theme-switcher-dot[data-theme-dot="arcade"] {
+  .oa-theme-switcher-dot[data-theme-dot="arcade"],
+  .oa-theme-switcher-dot[data-theme-dot="psionic"] {
     border-color: var(--oa-arcade-tint);
   }
   .oa-theme-switcher-option[aria-selected="true"] .oa-theme-switcher-dot {

@@ -84,10 +84,28 @@ body {
   min-height: 36px;
 }
 
+.pm-top-chrome-compact {
+  gap: 8px;
+  padding-top: calc(env(safe-area-inset-top, 12px) + 10px);
+  padding-right: 16px;
+  padding-bottom: 10px;
+  padding-left: 16px;
+}
+
+.pm-header-compact {
+  gap: 12px;
+  min-height: 32px;
+}
+
 .pm-brand {
   display: flex;
   align-items: center;
   gap: 10px;
+}
+
+.pm-brand-nav {
+  min-width: 0;
+  gap: 14px;
 }
 
 .pm-status-cluster {
@@ -496,7 +514,7 @@ body {
 }
 
 .pm-pair-input::placeholder {
-  color: var(--oa-arcade-border);
+  color: var(--oa-ink-muted);
 }
 
 .pm-pair-input:focus {

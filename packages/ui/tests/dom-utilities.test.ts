@@ -63,9 +63,9 @@ describe("@openagentsinc/ui DOM utilities & tokens", () => {
     expect(lines[1]?.some((t) => t.kind === "string" && t.text === '"oa"')).toBe(true)
   })
 
-  it("exports Darklit and Arcade as the registered color themes", () => {
+  it("exports Darklit, Arcade, and Psionic as the registered color themes", () => {
     expect(DEFAULT_COLOR_THEME_ID).toBe("darklit")
-    expect(UI_COLOR_THEMES).toHaveLength(2)
+    expect(UI_COLOR_THEMES).toHaveLength(3)
     expect(UI_COLOR_THEMES[0]?.id).toBe("darklit")
     expect(UI_COLOR_THEMES[0]?.label).toBe("Darklit")
     expect(UI_COLOR_THEMES[0]?.polarity).toBe("dark")
@@ -74,5 +74,9 @@ describe("@openagentsinc/ui DOM utilities & tokens", () => {
     expect(UI_COLOR_THEMES[1]?.label).toBe("Arcade")
     expect(UI_COLOR_THEMES[1]?.polarity).toBe("dark")
     expect(UI_COLOR_THEMES[1]?.windowBackgroundHex).toBe("#030303")
+    expect(UI_COLOR_THEMES[2]?.id).toBe("psionic")
+    expect(UI_COLOR_THEMES[2]?.label).toBe("Psionic")
+    expect(UI_COLOR_THEMES[2]?.polarity).toBe("dark")
+    expect(UI_COLOR_THEMES[2]?.windowBackgroundHex).toBe("#000000")
   })
 })

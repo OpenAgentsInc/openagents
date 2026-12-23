@@ -111,8 +111,8 @@ afterEach(() => {
 describe("psionic-mobile pure Arcade 1-screen pairing gate", () => {
   it("renders quiet Arcade boot header without flashing the pairing gate before BootCompleted", async () => {
     const { html } = await Effect.runPromise(HtmlServer.renderToHtml(PsionicMobileApp, {}))
-    expect(html).toContain("Psionic Code")
-    expect(html).toContain('data-color-theme="arcade"')
+    expect(html).not.toContain("Psionic Code")
+    expect(html).toContain('data-color-theme="psionic"')
     expect(html).toContain('data-testid="brand-mark"')
     expect(html).toContain('data-testid="status-ring"')
     expect(html).toContain('data-state="working"')
@@ -131,7 +131,7 @@ describe("psionic-mobile pure Arcade 1-screen pairing gate", () => {
         const play = yield* HtmlPlay.make(PsionicMobileApp, {})
         yield* play
           .expect(Locator.testId("psionic-mobile-root"))
-          .toHaveAttribute("data-color-theme", "arcade")
+          .toHaveAttribute("data-color-theme", "psionic")
         yield* play.expect(Locator.testId("mobile-arcade-spotlight")).toExist()
         yield* play.expect(Locator.testId("pairing-gate-frame")).toExist()
         yield* play.expect(Locator.testId("pairing-gate")).toHaveText(/Pair/)
@@ -149,7 +149,7 @@ describe("psionic-mobile pure Arcade 1-screen pairing gate", () => {
         yield* play
           .expect(Locator.testId("pair-uri-input"))
           .toHaveAttribute("placeholder", "Paste pair link")
-        yield* play.expect(Locator.attr("data-accent-font", "true")).toHaveText("Psionic Code")
+        yield* play.expect(Locator.attr("data-accent-font", "true")).toBeAbsent()
 
         // Strict minimalism: NO nav, NO theme switcher, NO cloud login, NO runtime debug clutter
         yield* play.expect(Locator.testId("mobile-nav")).toBeAbsent()

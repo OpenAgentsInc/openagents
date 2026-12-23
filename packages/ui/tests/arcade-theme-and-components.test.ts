@@ -76,7 +76,7 @@ const runPlay = <A>(
 
 describe("Arcade theme & full Effect UI component suite (#15052)", () => {
   it("registers both Darklit and Arcade with WCAG AA readable contrast on #030303", () => {
-    expect(UI_COLOR_THEMES.map((t) => t.id)).toEqual(["darklit", "arcade"])
+    expect(UI_COLOR_THEMES.map((t) => t.id)).toEqual(["darklit", "arcade", "psionic"])
     expect(isUiColorThemeId("darklit")).toBe(true)
     expect(isUiColorThemeId("arcade")).toBe(true)
     expect(isUiColorThemeId("institute-noir")).toBe(false)

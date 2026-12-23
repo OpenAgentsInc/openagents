@@ -1,9 +1,9 @@
 @layer oa.themes {
 /* ==========================================================================
-   Color themes for @openagentsinc/ui: "darklit" (default) and "arcade".
-   Both themes are dark. There is no light mode and no prefers-color-scheme
-   branch. Retired data-color-theme values fall through to the base Darklit
-   rules cleanly.
+   Color themes for @openagentsinc/ui: "darklit" (default), "arcade",
+   and "psionic". All themes are dark. There is no light mode and no
+   prefers-color-scheme branch. Retired data-color-theme values fall through
+   to the base Darklit rules cleanly.
    ========================================================================== */
 
 :root,
@@ -142,6 +142,97 @@
   --oa-diff-added-line: #22d3ee24;
   --oa-diff-added-text: #22d3ee47;
   --oa-diff-added-fg: #22d3ee;
+  --oa-diff-removed-line: #f0645824;
+  --oa-diff-removed-text: #f0645852;
+  --oa-diff-removed-fg: #f06458;
+}
+
+:root[data-color-theme="psionic"],
+[data-color-theme="psionic"] {
+  color-scheme: dark;
+
+  /* Psionic base: deep Darklit obsidian grayscale ladder. */
+  --oa-void: #000000;
+  --oa-surface-0: #050506;
+  --oa-surface-1: #0a0a0c;
+  --oa-surface-2: #101013;
+  --oa-surface-3: #17171b;
+
+  --oa-hairline-subtle: rgba(255, 255, 255, 0.05);
+  --oa-hairline: rgba(255, 255, 255, 0.09);
+  --oa-hairline-strong: rgba(255, 255, 255, 0.16);
+
+  /* Crisp Darklit ink ladder. */
+  --oa-ink-primary: #f5f5f7;
+  --oa-ink-body: #a3a3ab;
+  --oa-ink-muted: #76767e;
+  --oa-ink-faint: #494951;
+  --oa-ink-inverse: #060607;
+
+  /* Semantic strokes. */
+  --oa-sem-ok: #4ade80;
+  --oa-sem-alert: #f06458;
+  --oa-sem-info: #6bc3d8;
+  --oa-sem-warn: #e5a94c;
+
+  /* Syntax highlighting (Darklit base + restrained ice-cyan). */
+  --oa-syn-keyword: #c4a7e7;
+  --oa-syn-string: #86d4a4;
+  --oa-syn-number: #e5a94c;
+  --oa-syn-type: #6bc3d8;
+  --oa-syn-fn: #a8d5e5;
+  --oa-syn-property: #e4e4e9;
+  --oa-syn-variable: #f0857b;
+  --oa-syn-operator: #8e8e98;
+  --oa-syn-comment: #76767e;
+
+  /* Protomolecule strictly for wordmark / display accent. */
+  --oa-font-accent: "Protomolecule", "Psionic Sans", sans-serif;
+
+  /* SciFiFrame: calm obsidian ground with restrained ice-cyan corner ticks. */
+  --oa-frame-bg: rgba(255, 255, 255, 0.015);
+  --oa-frame-bg-stroke: rgba(255, 255, 255, 0.08);
+  --oa-frame-line: rgba(107, 195, 216, 0.24);
+  --oa-frame-deco: #6bc3d8;
+
+  /* Surgical Arcade HUD tokens. */
+  --oa-arcade-tint: #6bc3d8;
+  --oa-arcade-border: rgba(107, 195, 216, 0.24);
+  --oa-arcade-corner: #6bc3d8;
+  --oa-arcade-separator: rgba(255, 255, 255, 0.08);
+  --oa-arcade-wash: rgba(255, 255, 255, 0.03);
+  --oa-arcade-wash-subtle: rgba(255, 255, 255, 0.02);
+  --oa-arcade-chip-bg: #111316;
+  --oa-arcade-accent-warm: #e5a94c;
+  --oa-arcade-terracotta: #f06458;
+  --oa-arcade-cursor: #6bc3d8;
+  --oa-arcade-faerie-bg: #101013;
+  --oa-arcade-veil: rgba(0, 0, 0, 0.82);
+  --oa-arcade-white: #f5f5f7;
+  --oa-arcade-btn-hud-bg: rgba(16, 16, 19, 0.85);
+  --oa-arcade-popup-bg: rgba(22, 22, 26, 0.94);
+  --oa-arcade-popup-fg: #f5f5f7;
+  --oa-arcade-popup-hover: rgba(114, 207, 228, 0.12);
+  --oa-arcade-popup-sep: rgba(255, 255, 255, 0.08);
+  --oa-arcade-send-bg: #14262d;
+  --oa-arcade-send-fg: #a8e4f2;
+  --oa-arcade-donut-swipe: rgba(255, 255, 255, 0.45);
+
+  --color-ring: var(--oa-hairline-strong);
+  --color-background-primary-soft-alpha: rgba(114, 207, 228, 0.08);
+  --color-background-primary-soft-alpha-hover: rgba(114, 207, 228, 0.14);
+  --color-background-primary-soft-alpha-active: rgba(114, 207, 228, 0.20);
+  --color-background-primary-surface: rgba(255, 255, 255, 0.03);
+
+  --codeblock-syntax-1: #e8b054;
+  --codeblock-syntax-2: #72cfe4;
+  --codeblock-syntax-3: #a8d5e5;
+  --codeblock-syntax-4: #f0857b;
+  --codeblock-syntax-5: #c4a7e7;
+
+  --oa-diff-added-line: #4ade8024;
+  --oa-diff-added-text: #4ade8047;
+  --oa-diff-added-fg: #4ade80;
   --oa-diff-removed-line: #f0645824;
   --oa-diff-removed-text: #f0645852;
   --oa-diff-removed-fg: #f06458;

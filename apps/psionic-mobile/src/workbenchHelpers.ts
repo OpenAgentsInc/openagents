@@ -634,6 +634,61 @@ export function parsePlanApprovalMarkdown(appr: {
   return appr.reason?.trim() || appr.summary
 }
 
+const SHELL_TOOL_NAMES = new Set([
+  "bash",
+  "sh",
+  "shell",
+  "zsh",
+  "terminal",
+  "exec",
+  "run_command"
+])
+
+export function resolveToolOutputLanguage(
+  toolName?: string | undefined,
+  output?: string | undefined
+): string | undefined {
+  const normalized = (toolName ?? "").trim().toLowerCase()
+  if (SHELL_TOOL_NAMES.has(normalized)) {
+    return "sh"
+  }
+  if (output && (output.includes("\n@@ ") || output.startsWith("@@ ") || output.startsWith("--- "))) {
+    return "diff"
+  }
+  if (normalized.length > 0) {
+    return normalized
+  }
+  return undefined
+}
+
+export function formatToolHeaderMuted(
+  toolName?: string | undefined,
+  text?: string | undefined
+): string | undefined {
+  const primary = (toolName ?? "Tool").trim().toLowerCase()
+  const muted = (text ?? "").trim()
+  if (muted.length === 0 || muted.toLowerCase() === primary) {
+    return undefined
+  }
+  return muted
+}
+
+export function formatApprovalRawArgs(rawArgs: string): string {
+  const trimmed = rawArgs.trim()
+  if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) {
+    return rawArgs
+  }
+  try {
+    const parsed: unknown = JSON.parse(trimmed)
+    if (typeof parsed === "object" && parsed !== null) {
+      return JSON.stringify(parsed, null, 2)
+    }
+  } catch {
+    // Keep original raw args if not valid JSON
+  }
+  return rawArgs
+}
+
 /**
  * Synchronous WebKit/Android WebView user-activation clipboard fallback for fenced code blocks.
  */

@@ -1,7 +1,13 @@
 import { Effect, Schema, Stream } from "effect"
 import { Mount } from "effect/ui"
 import type { Html } from "effect/ui/html"
-import { ARCADE_TOKENS, DARKLIT_TOKENS, getActiveColorTheme, subscribeColorThemeChanges } from "../Theme.ts"
+import {
+  ARCADE_TOKENS,
+  DARKLIT_TOKENS,
+  getActiveColorTheme,
+  PSIONIC_TOKENS,
+  subscribeColorThemeChanges
+} from "../Theme.ts"
 
 export interface DampedSpringState {
   readonly position: number
@@ -127,16 +133,16 @@ export const AttachArcadeActivityIndicator = Mount.makeStream(
           }
 
           const resolvePalette = (): { readonly tint: string; readonly core: string } => {
-            const inDarklit =
-              hostEl.closest("[data-color-theme='darklit']") !== null &&
-              hostEl.closest("[data-color-theme='arcade']") === null
-                ? true
-                : hostEl.closest("[data-color-theme='arcade']") !== null
-                  ? false
-                  : getActiveColorTheme() === "darklit"
-            return inDarklit
-              ? { tint: DARKLIT_TOKENS.inkPrimary, core: DARKLIT_TOKENS.void }
-              : { tint: ARCADE_TOKENS.tint, core: ARCADE_TOKENS.black }
+            const themeAttr =
+              hostEl.closest("[data-color-theme]")?.getAttribute("data-color-theme") ??
+              getActiveColorTheme()
+            if (themeAttr === "darklit") {
+              return { tint: DARKLIT_TOKENS.inkPrimary, core: DARKLIT_TOKENS.void }
+            }
+            if (themeAttr === "psionic") {
+              return { tint: PSIONIC_TOKENS.tint, core: PSIONIC_TOKENS.void }
+            }
+            return { tint: ARCADE_TOKENS.tint, core: ARCADE_TOKENS.black }
           }
 
           const reducedMotion =

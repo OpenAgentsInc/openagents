@@ -79,6 +79,8 @@ import {
   copyCodeBlockFromClickTargetSync,
   engineFileDiffToUnifiedPatch,
   extractMobileFileDiffFromEvent,
+  formatApprovalRawArgs,
+  formatToolHeaderMuted,
   mendStreamingMarkdown,
   type MobileFileDiff,
   OTHER_OPTION_SENTINEL,
@@ -86,6 +88,7 @@ import {
   parseQuestionApprovalSpec,
   previewApprovalFileDiff,
   resolveApprovalCardKind,
+  resolveToolOutputLanguage,
   toggleQuestionSelection
 } from "./workbenchHelpers.ts"
 import {
@@ -991,7 +994,12 @@ function foldLogEntriesIntoTranscript(
       } else if (tag === "ToolCallStart") {
         const callId = typeof ev["id"] === "string" ? ev["id"] : `c_${seq}`
         const name = typeof ev["name"] === "string" ? ev["name"] : "tool"
-        const summary = typeof ev["summary"] === "string" ? ev["summary"] : name
+        const summary =
+          typeof ev["summary"] === "string" && ev["summary"].trim().length > 0
+            ? ev["summary"]
+            : typeof ev["preview"] === "string" && ev["preview"].trim().length > 0
+              ? ev["preview"]
+              : ""
         const rawArgs = typeof ev["rawArgs"] === "string" ? ev["rawArgs"] : undefined
         upsertToolBlock(callId, {
           toolName: name,
@@ -1051,8 +1059,9 @@ function foldLogEntriesIntoTranscript(
       latestStatus = "running"
       const aid = typeof entry["approvalID"] === "string" ? entry["approvalID"] : ""
       if (aid) approvalMap.delete(aid)
-    } else if (type === "turn_complete" || type === "turn_aborted") {
-      latestStatus = "idle"
+    } else if (type === "turn_complete" || type === "turn_aborted" || type === "turn_end") {
+      const endStatus = typeof entry["status"] === "string" ? entry["status"].toLowerCase() : ""
+      latestStatus = endStatus === "error" || endStatus === "failed" ? "error" : "idle"
       settleStreamingTurns()
     } else if (type === "turn_error") {
       latestStatus = "error"
@@ -1386,12 +1395,19 @@ async function openLiveSessionView(
     query: { after: String(folded.lastSeq), follow: "true" }
   })
 
+  const resolvedStatus =
+    folded.approvals.length > 0 || status === "waiting_approval"
+      ? "waiting_approval"
+      : status === "idle" && folded.latestStatus === "running"
+        ? "idle"
+        : (folded.latestStatus ?? status)
+
   return {
     hostId,
     sessionId,
     title,
     hostName,
-    status: folded.latestStatus ?? status,
+    status: resolvedStatus,
     lastSeq: folded.lastSeq,
     items: hydratedItems,
     approvals: folded.approvals,
@@ -5610,38 +5626,47 @@ export const PsionicMobileApp = Html.component({
         attrs: { "data-approval-kind": "permission" },
         children: [
           h.div.class("pm-panel-head").children(
-            InlinePair(h, {
-              primary: appr.toolName,
-              muted: appr.summary
-            }),
-            h.div.class("pm-actions-row").children(
-              previewDiff
-                ? renderActionButton({
-                    size: "xs",
-                    className: "pm-diff-chip",
-                    onClick: MobileMsg.OpenDiffDrawerRequested({
-                      focusFile: previewDiff.file,
-                      scope: "all"
-                    }),
-                    ariaLabel: "Inspect file diff",
-                    testId: `approval-diff-chip-${appr.approvalID}`,
-                    label: `+${previewDiff.additions} -${previewDiff.deletions}`
-                  })
-                : null,
-              RingGlyph(h, {
-                state: "semantic",
-                tone: "warn",
-                size: 10,
-                decorative: true
+            h.div.attrs({ style: "min-width: 0; flex: 1 1 auto; overflow: hidden;" }).children(
+              InlinePair(h, {
+                primary: appr.toolName,
+                muted: appr.summary
               })
-            )
+            ),
+            h.div
+              .attrs({
+                style:
+                  "display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; flex-shrink: 0;"
+              })
+              .children(
+                previewDiff
+                  ? renderActionButton({
+                      size: "xs",
+                      className: "pm-diff-chip",
+                      onClick: MobileMsg.OpenDiffDrawerRequested({
+                        focusFile: previewDiff.file,
+                        scope: "all"
+                      }),
+                      ariaLabel: "Inspect file diff",
+                      testId: `approval-diff-chip-${appr.approvalID}`,
+                      label: `+${previewDiff.additions} -${previewDiff.deletions}`
+                    })
+                  : null,
+                RingGlyph(h, {
+                  state: "semantic",
+                  tone: "warn",
+                  size: 10,
+                  decorative: true
+                })
+              )
           ),
-          CodeBlock(h, {
-            language: "json",
-            code: appr.rawArgs,
-            showCopyButton: false,
-            className: "pm-code"
-          }),
+          h.div.attrs({ style: "min-width: 0; max-width: 100%; overflow-x: auto;" }).children(
+            CodeBlock(h, {
+              language: "json",
+              code: formatApprovalRawArgs(appr.rawArgs),
+              showCopyButton: false,
+              className: "pm-code"
+            })
+          ),
           h.div.class("pm-actions-row").children(
             renderActionButton({
               primary: isPrimaryCard,
@@ -5940,7 +5965,7 @@ export const PsionicMobileApp = Html.component({
                           }),
                           InlinePair(h, {
                             primary: item.toolName ?? "Tool",
-                            muted: item.text
+                            muted: formatToolHeaderMuted(item.toolName, item.text)
                           })
                         ),
                         item.fileDiff
@@ -5958,12 +5983,19 @@ export const PsionicMobileApp = Html.component({
                           : null
                       ),
                       item.toolOutput
-                        ? CodeBlock(h, {
-                            language: "sh",
-                            code: item.toolOutput,
-                            showCopyButton: false,
-                            className: "pm-code"
-                          })
+                        ? h.div
+                            .attrs({ style: "min-width: 0; max-width: 100%; overflow-x: auto;" })
+                            .children(
+                              CodeBlock(h, {
+                                language: resolveToolOutputLanguage(
+                                  item.toolName,
+                                  item.toolOutput
+                                ),
+                                code: item.toolOutput,
+                                showCopyButton: false,
+                                className: "pm-code"
+                              })
+                            )
                         : null,
                       renderTranscriptAttachmentsRow(h, {
                         items: item.attachments ?? [],
@@ -5997,7 +6029,10 @@ export const PsionicMobileApp = Html.component({
                 return h.div
                   .key(item.id)
                   .class("pm-turn-assistant")
-                  .attrs({ "data-testid": "turn-assistant" })
+                  .attrs({
+                    "data-testid": "turn-assistant",
+                    style: "min-width: 0; max-width: 100%; overflow-x: auto;"
+                  })
                   .children(
                     MarkdownView(h, {
                       content: mendStreamingMarkdown(item.text, item.streaming === true),
@@ -6484,7 +6519,7 @@ export const PsionicMobileApp = Html.component({
       return h.main
         .class("pm-shell")
         .attrs({
-          "data-color-theme": "arcade",
+          "data-color-theme": "psionic",
           "data-testid": "psionic-mobile-root"
         })
         .children(
@@ -6496,11 +6531,7 @@ export const PsionicMobileApp = Html.component({
           h.div.class("pm-top-chrome pm-top-chrome-gate").children(
             h.header.class("pm-header").children(
               h.div.class("pm-brand").children(
-                RingGlyph(h, { state: "mark", size: 14, testId: "brand-mark" }),
-                h.h1
-                  .class("pm-title oa-arcade-wordmark")
-                  .attrs({ "data-accent-font": "true" })
-                  .children("Psionic Code")
+                RingGlyph(h, { state: "mark", size: 14, testId: "brand-mark" })
               ),
               h.div.class("pm-status-cluster").children(
                 gateWorking
@@ -6531,7 +6562,7 @@ export const PsionicMobileApp = Html.component({
         h.main
           .class("pm-shell")
           .attrs({
-            "data-color-theme": "arcade",
+            "data-color-theme": "psionic",
             "data-testid": "psionic-mobile-root"
           })
           .children(
@@ -6540,14 +6571,21 @@ export const PsionicMobileApp = Html.component({
               className: "pm-shell-spotlight",
               testId: "mobile-arcade-spotlight"
             }),
-            h.div.class("pm-top-chrome").children(
-              h.header.class("pm-header").children(
-                h.div.class("pm-brand").children(
+            h.div.class("pm-top-chrome pm-top-chrome-compact").children(
+              h.header.class("pm-header pm-header-compact").children(
+                h.div.class("pm-brand pm-brand-nav").children(
                   RingGlyph(h, { state: "mark", size: 14, testId: "brand-mark" }),
-                  h.h1
-                    .class("pm-title oa-arcade-wordmark")
-                    .attrs({ "data-accent-font": "true" })
-                    .children("Psionic Code")
+                  WordSwitcher(h, {
+                    label: "Surface",
+                    words: [
+                      { value: "inbox", word: "Inbox" },
+                      { value: "thread", word: "Thread" },
+                      { value: "hosts", word: "Hosts" }
+                    ],
+                    value: model.activeTab,
+                    onSelect: (tab) => MobileMsg.SelectTab({ tab }),
+                    testId: "mobile-nav"
+                  })
                 ),
                 h.div.class("pm-status-cluster").children(
                   headerWorking
@@ -6566,19 +6604,6 @@ export const PsionicMobileApp = Html.component({
                     testId: "status-ring"
                   })
                 )
-              ),
-              h.div.class("pm-nav-row").children(
-                WordSwitcher(h, {
-                  label: "Surface",
-                  words: [
-                    { value: "inbox", word: "Inbox" },
-                    { value: "thread", word: "Thread" },
-                    { value: "hosts", word: "Hosts" }
-                  ],
-                  value: model.activeTab,
-                  onSelect: (tab) => MobileMsg.SelectTab({ tab }),
-                  testId: "mobile-nav"
-                })
               ),
               model.errorNotice
                 ? h.div

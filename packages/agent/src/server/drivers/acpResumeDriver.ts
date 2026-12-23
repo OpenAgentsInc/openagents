@@ -12,8 +12,8 @@ import {
   type AcpClient,
   type AcpSessionUpdateEnvelope,
   type AcpTransport
-} from "@openagentsinc/effect-acp"
-import { makeAcpStdioTransport } from "@openagentsinc/effect-acp/transports"
+} from "../../../../effect-acp/index.ts"
+import { makeAcpStdioTransport } from "../../../../effect-acp/transports.ts"
 import { InvalidRequestError } from "../../protocol/errors.ts"
 import type {
   CreateSessionDriverContext,

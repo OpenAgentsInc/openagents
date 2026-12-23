@@ -12,6 +12,8 @@ import {
   getColorThemeSpec,
   isUiColorThemeId,
   normalizeColorThemeId,
+  PSIONIC_THEME,
+  PSIONIC_TOKENS,
   resolveTheme
 } from "../src/tokens/index.ts"
 
@@ -190,7 +192,7 @@ describe("Darklit & Arcade tokens", () => {
   })
 
   it("has no light theme, system mode or retired theme selector in any kit stylesheet", () => {
-    const allowedThemes = new Set(["darklit", "arcade"])
+    const allowedThemes = new Set(["darklit", "arcade", "psionic"])
     for (const name of readdirSync(stylesDir).filter((file) => file.endsWith(".css"))) {
       const css = readStyle(name).replace(/\/\*[\s\S]*?\*\//g, "")
       expect(css, name).not.toMatch(/prefers-color-scheme/)
@@ -213,9 +215,13 @@ describe("Darklit & Arcade tokens", () => {
     }
     expect(isUiColorThemeId("darklit")).toBe(true)
     expect(isUiColorThemeId("arcade")).toBe(true)
+    expect(isUiColorThemeId("psionic")).toBe(true)
     expect(normalizeColorThemeId("arcade")).toBe("arcade")
+    expect(normalizeColorThemeId("psionic")).toBe("psionic")
     expect(getColorThemeSpec("arcade")).toEqual(ARCADE_THEME)
+    expect(getColorThemeSpec("psionic")).toEqual(PSIONIC_THEME)
     expect(applyColorTheme("arcade", { persist: false }).windowBackgroundHex).toBe(ARCADE_TOKENS.void)
+    expect(applyColorTheme("psionic", { persist: false }).windowBackgroundHex).toBe(PSIONIC_TOKENS.void)
     applyColorTheme("darklit", { persist: false })
   })
 })

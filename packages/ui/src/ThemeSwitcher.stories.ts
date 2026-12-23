@@ -10,7 +10,7 @@ export default defineStories({
   status: "stable",
   tokens: ["--oa-void", "--oa-surface-1", "--oa-hairline", "--oa-ink-primary"],
   args: {
-    value: control.select(["darklit", "arcade"], "darklit"),
+    value: control.select(["darklit", "arcade", "psionic"], "darklit"),
     size: control.select(["sm", "md"], "md")
   },
   render: (h, args, ctx) =>
@@ -38,6 +38,9 @@ export default defineStories({
     },
     Arcade: {
       args: { value: "arcade" }
+    },
+    Psionic: {
+      args: { value: "psionic" }
     },
     Sizes: {
       matrix: { size: "*", value: "*" }

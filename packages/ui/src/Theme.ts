@@ -136,6 +136,74 @@ export const ARCADE_TOKENS = {
   fontFeatureSettings: '"kern" 1'
 } as const
 
+/**
+ * Psionic theme tokens: a refined cross between Darklit grayscale (80%+)
+ * and surgical Arcade ice-cyan HUD geometry.
+ * Uses `Psionic Sans` for chrome/prose, `Psionic Mono` for code/diffs,
+ * and self-hosted `Protomolecule` strictly for `--oa-font-accent` wordmarks.
+ */
+export const PSIONIC_TOKENS = {
+  void: "#000000",
+  black: "#000000",
+  surface0: "#050506",
+  surface1: "#0a0a0c",
+  surface2: "#101013",
+  surface3: "#17171b",
+  hairlineSubtle: "rgba(255, 255, 255, 0.05)",
+  hairline: "rgba(255, 255, 255, 0.09)",
+  hairlineStrong: "rgba(255, 255, 255, 0.16)",
+  inkPrimary: "#f5f5f7",
+  inkWhite: "#f5f5f7",
+  inkBody: "#a3a3ab",
+  inkMuted: "#76767e",
+  inkFaint: "#494951",
+  inkInverse: "#060607",
+  semOk: "#4ade80",
+  semAlert: "#f06458",
+  semInfo: "#6bc3d8",
+  semWarn: "#e5a94c",
+  tint: "#6bc3d8",
+  border: "rgba(107, 195, 216, 0.24)",
+  corner: "#6bc3d8",
+  separator: "rgba(255, 255, 255, 0.08)",
+  wash: "rgba(255, 255, 255, 0.03)",
+  washSubtle: "rgba(255, 255, 255, 0.02)",
+  chipBg: "#111316",
+  spotlightCore: "#000000",
+  conicStart: "#6bc3d8",
+  conicMid: "rgba(107, 195, 216, 0.26)",
+  accentWarm: "#e5a94c",
+  terracotta: "#f06458",
+  cursor: "#6bc3d8",
+  faerieBubble: "#101013",
+  popupBg: "rgba(16, 16, 19, 0.96)",
+  popupFg: "#f5f5f7",
+  popupHover: "rgba(107, 195, 216, 0.10)",
+  popupSep: "rgba(255, 255, 255, 0.08)",
+  sendBg: "#0d1a1f",
+  sendFg: "#9fdbed",
+  btnHudBg: "rgba(10, 10, 12, 0.92)",
+  donutSwipe: "rgba(255, 255, 255, 0.45)",
+  synKeyword: "#c4a7e7",
+  synString: "#86d4a4",
+  synNumber: "#e8b054",
+  synType: "#72cfe4",
+  synFn: "#a8d5e5",
+  synProperty: "#e4e4e9",
+  synVariable: "#f0857b",
+  synOperator: "#8e8e98",
+  synComment: "#7d7d85",
+  ease: "cubic-bezier(0.22, 1, 0.36, 1)",
+  durFastMs: 140,
+  durBaseMs: 220,
+  durQuickMs: 300,
+  durRingMs: 1100,
+  fontSans: '"Psionic Sans", sans-serif',
+  fontMono: '"Psionic Mono", monospace',
+  fontAccent: '"Protomolecule", "Psionic Sans", sans-serif',
+  fontFeatureSettings: '"kern" 1'
+} as const
+
 export interface UiColorThemeSwatch {
   readonly canvasBg: string
   readonly sidebarBg: string
@@ -216,23 +284,57 @@ export const ARCADE_THEME: UiColorThemeSpec = {
   }
 }
 
-export const UI_COLOR_THEMES: ReadonlyArray<UiColorThemeSpec> = [DARKLIT_THEME, ARCADE_THEME]
+export const PSIONIC_THEME: UiColorThemeSpec = {
+  id: "psionic",
+  label: "Psionic",
+  polarity: "dark",
+  description: "Darklit graphite with ice-cyan HUD geometry.",
+  windowBackgroundHex: PSIONIC_TOKENS.void,
+  windowSymbolHex: PSIONIC_TOKENS.inkPrimary,
+  swatch: {
+    canvasBg: PSIONIC_TOKENS.void,
+    sidebarBg: PSIONIC_TOKENS.surface0,
+    fg: PSIONIC_TOKENS.inkPrimary,
+    mutedFg: PSIONIC_TOKENS.inkMuted,
+    border: PSIONIC_TOKENS.hairline,
+    accentBg: PSIONIC_TOKENS.tint,
+    accentFg: PSIONIC_TOKENS.inkInverse,
+    syntax1: PSIONIC_TOKENS.synNumber,
+    syntax2: PSIONIC_TOKENS.synType,
+    syntax3: PSIONIC_TOKENS.synFn,
+    syntax4: PSIONIC_TOKENS.synVariable,
+    diffAddedBg: "#4ade8024",
+    diffAddedFg: PSIONIC_TOKENS.semOk,
+    diffRemovedBg: "#f0645824",
+    diffRemovedFg: PSIONIC_TOKENS.semAlert
+  }
+}
+
+export const UI_COLOR_THEMES: ReadonlyArray<UiColorThemeSpec> = [
+  DARKLIT_THEME,
+  ARCADE_THEME,
+  PSIONIC_THEME
+]
 
 export const isUiColorThemeId = (raw: unknown): raw is UiColorThemeId =>
-  raw === "darklit" || raw === "arcade"
+  raw === "darklit" || raw === "arcade" || raw === "psionic"
 
 /**
- * Valid theme ids (`darklit` and `arcade`) stay intact; retired or unknown
- * values (`institute-noir`, `light`, `dark-midnight`, `system`, ...) normalize
- * safely to `darklit` without throwing.
+ * Valid theme ids (`darklit`, `arcade`, and `psionic`) stay intact; retired or
+ * unknown values (`institute-noir`, `light`, `dark-midnight`, `system`, ...)
+ * normalize safely to `darklit` without throwing.
  */
 export const normalizeColorThemeId = (raw?: unknown): UiColorThemeId =>
-  raw === "arcade" ? "arcade" : DEFAULT_COLOR_THEME_ID
+  raw === "arcade" ? "arcade" : raw === "psionic" ? "psionic" : DEFAULT_COLOR_THEME_ID
 
-export const getColorThemeSpec = (themeId?: unknown): UiColorThemeSpec =>
-  normalizeColorThemeId(themeId) === "arcade" ? ARCADE_THEME : DARKLIT_THEME
+export const getColorThemeSpec = (themeId?: unknown): UiColorThemeSpec => {
+  const id = normalizeColorThemeId(themeId)
+  if (id === "arcade") return ARCADE_THEME
+  if (id === "psionic") return PSIONIC_THEME
+  return DARKLIT_THEME
+}
 
-/** Both Darklit and Arcade are dark. `light` and `system` resolve to dark. */
+/** All supported themes (Darklit, Arcade, Psionic) are dark. `light` and `system` resolve to dark. */
 export const resolveTheme = (_theme?: unknown): ResolvedUiTheme => "dark"
 
 /** Any stored mode, including retired `light` and `system`, reads back as `dark`. */
