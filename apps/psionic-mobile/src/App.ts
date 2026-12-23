@@ -1483,7 +1483,7 @@ const BootMobileCommand = Command.make("psionic-mobile/Boot", { mode: "switch" }
         })
         pendingPairPreview = prevRes.preview
       } catch (err) {
-        errorNotice = err instanceof Error ? err.message : "Invalid pairing link"
+        errorNotice = unwrapCommandErrorMessage(err, "Invalid pairing link")
       }
     }
 
@@ -1538,7 +1538,7 @@ const RefreshInboxCommand = Command.make("psionic-mobile/RefreshInbox", { mode: 
           cloudAccount: cloudAccountSource.getAccountSummary(),
           mirroredSessions: [...cloudAccountSource.getCachedMirroredSessions()],
           cloudSandboxSessions: [...cloudAccountSource.getCachedSandboxSessions()],
-          errorNotice: err instanceof Error ? err.message : "Refresh failed"
+          errorNotice: unwrapCommandErrorMessage(err, "Refresh failed")
         })
     })
   )
@@ -1565,7 +1565,7 @@ const PreviewPairCommand = Command.make(
         onSuccess: (preview) => MobileMsg.PairPreviewLoaded({ preview }),
         onFailure: (err) =>
           MobileMsg.OperationFailed({
-            message: err instanceof Error ? err.message : "Preview failed"
+            message: unwrapCommandErrorMessage(err, "Preview failed")
           })
       })
     )
@@ -1581,20 +1581,41 @@ const ScanQrCommand = Command.make("psionic-mobile/ScanQr", { mode: "switch" }, 
   }).pipe(
     Effect.match({
       onSuccess: (preview) => MobileMsg.PairPreviewLoaded({ preview }),
-      onFailure: (err) =>
-        MobileMsg.OperationFailed({
-          message: err instanceof Error ? err.message : "Scan canceled"
-        })
+      onFailure: (err) => {
+        const msg = unwrapCommandErrorMessage(err, "Scan canceled")
+        if (msg === "Cancelled" || msg === "Canceled" || msg === "Scan canceled") {
+          return MobileMsg.PairPreviewCanceled()
+        }
+        return MobileMsg.OperationFailed({ message: msg })
+      }
     })
   )
 )
 
 const unwrapCommandErrorMessage = (err: unknown, fallback: string): string => {
-  if (typeof err === "object" && err !== null && "cause" in err) {
-    const cause = (err as { readonly cause?: unknown }).cause
-    if (cause instanceof Error && cause.message) return cause.message
+  if (typeof err === "object" && err !== null) {
+    if ("error" in err) {
+      const inner = (err as { readonly error?: unknown }).error
+      if (inner instanceof Error && inner.message && inner.message !== "An error occurred in Effect.tryPromise") {
+        return inner.message
+      }
+      if (typeof inner === "string" && inner.length > 0) return inner
+    }
+    if ("cause" in err) {
+      const cause = (err as { readonly cause?: unknown }).cause
+      if (cause instanceof Error && cause.message && cause.message !== "An error occurred in Effect.tryPromise") {
+        return cause.message
+      }
+      if (typeof cause === "string" && cause.length > 0) return cause
+    }
   }
-  return err instanceof Error && err.message ? err.message : fallback
+  if (err instanceof Error && err.message && err.message !== "An error occurred in Effect.tryPromise") {
+    return err.message
+  }
+  if (typeof err === "string" && err.length > 0 && err !== "An error occurred in Effect.tryPromise") {
+    return err
+  }
+  return fallback
 }
 
 const DiscoverLanCommand = Command.make("psionic-mobile/DiscoverLan", { mode: "switch" }, () =>
@@ -1699,7 +1720,7 @@ const RedeemPairCommand = Command.make(
         onSuccess: (r) => MobileMsg.PairRedeemed(r),
         onFailure: (err) =>
           MobileMsg.OperationFailed({
-            message: err instanceof Error ? err.message : "Pairing failed"
+            message: unwrapCommandErrorMessage(err, "Pairing failed")
           })
       })
     )
@@ -1726,7 +1747,7 @@ const RaceHostsCommand = Command.make(
           }),
         onFailure: (err) =>
           MobileMsg.OperationFailed({
-            message: err instanceof Error ? err.message : "Route check failed"
+            message: unwrapCommandErrorMessage(err, "Route check failed")
           })
       })
     )
@@ -1745,7 +1766,7 @@ const DiagnoseHostCommand = Command.make(
         onSuccess: (doctor) => MobileMsg.DoctorLoaded({ doctor }),
         onFailure: (err) =>
           MobileMsg.OperationFailed({
-            message: err instanceof Error ? err.message : "Diagnostics failed"
+            message: unwrapCommandErrorMessage(err, "Diagnostics failed")
           })
       })
     )
@@ -1763,7 +1784,7 @@ const RemoveHostCommand = Command.make(
         onSuccess: (hosts) => MobileMsg.HostRemoved({ hosts: [...hosts], removedHostId: hostId }),
         onFailure: (err) =>
           MobileMsg.OperationFailed({
-            message: err instanceof Error ? err.message : "Remove failed"
+            message: unwrapCommandErrorMessage(err, "Remove failed")
           })
       })
     )
@@ -1793,7 +1814,7 @@ const OpenLiveSessionCommand = Command.make(
         onSuccess: (loaded) => toLiveSessionLoadedMsg(loaded),
         onFailure: (err) =>
           MobileMsg.OperationFailed({
-            message: err instanceof Error ? err.message : "Could not load thread"
+            message: unwrapCommandErrorMessage(err, "Could not load thread")
           })
       })
     )
@@ -1852,7 +1873,7 @@ const CreateLiveSessionCommand = Command.make(
         onSuccess: (loaded) => toLiveSessionLoadedMsg(loaded),
         onFailure: (err) =>
           MobileMsg.OperationFailed({
-            message: err instanceof Error ? err.message : "Could not start thread"
+            message: unwrapCommandErrorMessage(err, "Could not start thread")
           })
       })
     )
@@ -1957,7 +1978,7 @@ const OpenCatalogSessionCommand = Command.make(
           }),
         onFailure: (err) =>
           MobileMsg.OperationFailed({
-            message: err instanceof Error ? err.message : "Could not load transcript"
+            message: unwrapCommandErrorMessage(err, "Could not load transcript")
           })
       })
     )
@@ -2024,7 +2045,7 @@ const ContinueCatalogCommand = Command.make(
         onSuccess: (loaded) => toLiveSessionLoadedMsg(loaded),
         onFailure: (err) =>
           MobileMsg.OperationFailed({
-            message: err instanceof Error ? err.message : "Continuation failed"
+            message: unwrapCommandErrorMessage(err, "Continuation failed")
           })
       })
     )
@@ -2220,7 +2241,7 @@ const OpenCloudSandboxCommand = Command.make(
         onSuccess: (r) => MobileMsg.CloudSandboxLoaded(r),
         onFailure: (err) =>
           MobileMsg.OperationFailed({
-            message: err instanceof Error ? err.message : "Could not open Cloud thread"
+            message: unwrapCommandErrorMessage(err, "Could not open Cloud thread")
           })
       })
     )
@@ -2450,7 +2471,7 @@ const AbortTurnCommand = Command.make(
         onSuccess: () => MobileMsg.OutboxUpdated(),
         onFailure: (err) =>
           MobileMsg.OperationFailed({
-            message: err instanceof Error ? err.message : "Could not stop turn"
+            message: unwrapCommandErrorMessage(err, "Could not stop turn")
           })
       })
     )
@@ -2577,7 +2598,7 @@ const SettleApprovalCommand = Command.make(
         onSuccess: (r) => MobileMsg.ApprovalSettled(r),
         onFailure: (err) =>
           MobileMsg.OperationFailed({
-            message: err instanceof Error ? err.message : "Approval failed"
+            message: unwrapCommandErrorMessage(err, "Approval failed")
           })
       })
     )
@@ -2635,7 +2656,7 @@ const FetchRecentWorkspacesCommand = Command.make(
           }),
         onFailure: (err) =>
           MobileMsg.OperationFailed({
-            message: err instanceof Error ? err.message : "Could not load workspaces"
+            message: unwrapCommandErrorMessage(err, "Could not load workspaces")
           })
       })
     )
@@ -2701,7 +2722,7 @@ const ConfigureSessionCommand = Command.make(
         onSuccess: (r) => MobileMsg.SessionConfigUpdated(r),
         onFailure: (err) =>
           MobileMsg.OperationFailed({
-            message: err instanceof Error ? err.message : "Could not update thread settings"
+            message: unwrapCommandErrorMessage(err, "Could not update thread settings")
           })
       })
     )
@@ -2755,7 +2776,7 @@ const FetchSessionFsListCommand = Command.make(
           }),
         onFailure: (err) =>
           MobileMsg.OperationFailed({
-            message: err instanceof Error ? err.message : "Could not list workspace files"
+            message: unwrapCommandErrorMessage(err, "Could not list workspace files")
           })
       })
     )
@@ -2802,7 +2823,7 @@ const FetchSessionFsReadCommand = Command.make(
         onSuccess: (r) => MobileMsg.SessionFsReadLoaded(r),
         onFailure: (err) =>
           MobileMsg.OperationFailed({
-            message: err instanceof Error ? err.message : "Could not open file"
+            message: unwrapCommandErrorMessage(err, "Could not open file")
           })
       })
     )
@@ -2847,7 +2868,7 @@ const FetchSessionGitStatusCommand = Command.make(
         onSuccess: (r) => MobileMsg.SessionGitStatusLoaded(r),
         onFailure: (err) =>
           MobileMsg.OperationFailed({
-            message: err instanceof Error ? err.message : "Could not load git status"
+            message: unwrapCommandErrorMessage(err, "Could not load git status")
           })
       })
     )
@@ -2954,7 +2975,7 @@ const ExecuteSessionPtyCommand = Command.make(
         onSuccess: (r) => MobileMsg.SessionPtyLoaded(r),
         onFailure: (err) =>
           MobileMsg.OperationFailed({
-            message: err instanceof Error ? err.message : "Terminal command failed"
+            message: unwrapCommandErrorMessage(err, "Terminal command failed")
           })
       })
     )
@@ -3110,7 +3131,7 @@ const ToggleVoiceDuplexCommand = Command.make(
       Effect.catch((err) =>
         Effect.succeed(
           MobileMsg.OperationFailed({
-            message: err instanceof Error ? err.message : "Voice duplex failed"
+            message: unwrapCommandErrorMessage(err, "Voice duplex failed")
           })
         )
       )
@@ -3139,7 +3160,7 @@ const SettleClientMcpCommand = Command.make(
         Effect.succeed(
           approve
             ? MobileMsg.OperationFailed({
-                message: err instanceof Error ? err.message : "Device action failed"
+                message: unwrapCommandErrorMessage(err, "Device action failed")
               })
             : MobileMsg.ClientMcpSettled()
         )
@@ -3167,7 +3188,7 @@ const PickAttachmentsCommand = Command.make(
         onSuccess: (items) => MobileMsg.AttachmentsPicked({ items: [...items] }),
         onFailure: (err) =>
           MobileMsg.OperationFailed({
-            message: err instanceof Error ? err.message : "Could not attach file"
+            message: unwrapCommandErrorMessage(err, "Could not attach file")
           })
       })
     )
