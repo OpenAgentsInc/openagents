@@ -53,6 +53,8 @@ pub struct TuiAppState {
     pub status_note: str,
     pub cols: u16,
     pub rows: u16,
+    pub daemon_attached: bool = false,
+    pub last_poll_ns: i64 = 0i64,
 }
 
 priv fn slash_commands_catalog() -> Vec<str> {
@@ -591,10 +593,78 @@ pub fn handle_terminal_event(mut s: TuiAppState, ev: terminal.Event, rx_buf: [u8
     }
 }
 
+priv fn ensure_daemon_session_attached(mut s: TuiAppState, reg: DaemonRegistration) -> bool needs { std.sys.Net } {
+    if s.daemon_attached { return true }
+    let cwd_s: str = if s.session.summary.cwd.is_empty() { "." } else { s.session.summary.cwd.clone() }
+    let cur_sid: str = s.session.summary.session_id.clone()
+    let resume_id: str = if cur_sid.is_empty() || cur_sid == "new-session" || cur_sid == "interactive" {
+        ""
+    } else {
+        cur_sid
+    }
+    let first_try: Result<DaemonSessionSummary, LoopbackError> = try {
+        daemon_create_session(reg, CreateDaemonSessionOpts {
+            cwd: cwd_s.clone(),
+            resume_session_id: resume_id.clone(),
+        })?
+    }
+    let resolved: Result<DaemonSessionSummary, LoopbackError> = match move first_try {
+        .Ok(created) => .Ok(created)
+        .Err(e) => {
+            if !resume_id.is_empty() {
+                try {
+                    daemon_create_session(reg, CreateDaemonSessionOpts { cwd: cwd_s })?
+                }
+            } else {
+                .Err(e)
+            }
+        }
+    }
+    match move resolved {
+        .Ok(created) => {
+            s.session.summary.session_id = created.id
+            if !created.model.is_empty() {
+                s.session.summary.model = created.model
+            }
+            s.daemon_attached = true
+            true
+        }
+        .Err(_) => {
+            s.status_note = "Daemon session attach failed"
+            false
+        }
+    }
+}
+
+priv fn poll_live_daemon_events(mut s: TuiAppState, reg_opt: Option<DaemonRegistration>) needs { std.sys.Clock, std.sys.Net } {
+    if !s.daemon_attached || (s.phase is .Idle) { return }
+    let .Some(reg) = reg_opt else { return }
+    let now_ns: i64 = std.time.wall_ns()
+    if s.last_poll_ns > 0i64 && now_ns > s.last_poll_ns && (now_ns - s.last_poll_ns) < 50_000_000i64 {
+        return
+    }
+    s.last_poll_ns = now_ns
+    let sid: str = s.session.summary.session_id.clone()
+    let after: u64 = s.last_seq
+    match (try daemon_follow_session_log(reg, sid, after, false) { ev =>
+        apply_daemon_wire_event(mut s, ev.clone())
+        true
+    }) {
+        .Ok(_) | .Err(_) => {}
+    }
+}
+
 priv fn drain_outbox_to_daemon(mut s: TuiAppState, reg_opt: Option<DaemonRegistration>) needs { std.sys.Net } {
     if s.outbox.is_empty() { return }
     let .Some(reg) = reg_opt else {
         s.outbox.clear()
+        s.phase = .Idle
+        s.status_note = "No running daemon (start `psi --serve` or use `--local`)"
+        return
+    }
+    if !ensure_daemon_session_attached(mut s, reg) {
+        s.outbox.clear()
+        s.phase = .Idle
         return
     }
     let sid: str = s.session.summary.session_id.clone()
@@ -602,7 +672,20 @@ priv fn drain_outbox_to_daemon(mut s: TuiAppState, reg_opt: Option<DaemonRegistr
     for i in 0..s.outbox.len() {
         match s.outbox[i] {
             .SendPrompt { prompt, steer } => {
+                // Note user prompt in transcript immediately when starting a fresh turn.
+                if !steer {
+                    s.session.summary.turns += 1u64
+                    push_transcript_entry(mut s, TranscriptEntry {
+                        kind: .UserPrompt,
+                        turn: s.session.summary.turns,
+                        title: "You",
+                        body: prompt.clone(),
+                        meta: "Turn ${s.session.summary.turns}",
+                        ok: true,
+                    })
+                }
                 if (try daemon_send_prompt(reg, sid, cwd, prompt, steer)).is_err() {
+                    s.phase = .Idle
                     s.status_note = "Daemon prompt send failed"
                 }
             }
@@ -625,18 +708,21 @@ pub fn run_interactive_tui(
     move initial_session: LoadedSession,
     daemon_reg: Option<DaemonRegistration>,
     move workspace_files: Vec<str>,
-) -> u8 needs { std.sys.Env, std.sys.Net, terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup } {
+) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Net, terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup } {
     let caps: terminal.Caps = terminal.caps_from_env()
     let cfg: tui.RunConfig = tui.RunConfig {
         alt_screen: true,
         mouse: true,
         kitty: true,
         probes: true,
-        tick_ms: 100u64,
+        tick_ms: 80u64,
         title: "Psionic Code",
     }
     let rt: tui.Runtime<UiMsg> = tui.Runtime.new<UiMsg>(120u16, 36u16, .Dark, caps, cfg)
     let state: TuiAppState = new_tui_app_state(move initial_session, 120u16, 36u16, move workspace_files)
+    if daemon_reg is .Some(reg0) {
+        let _ = ensure_daemon_session_attached(mut state, reg0)
+    }
     let wch: terminal.WakeChannel = terminal.WakeChannel.open()
     let rx_ch: std.sync.Channel<UiMsg> = std.sync.Channel.unbounded<UiMsg>()
 
@@ -646,7 +732,10 @@ pub fn run_interactive_tui(
         cfg,
         wch,
         rx_ch,
-        { mut st, mut v => draw_interactive_screen(mut st, mut v) },
+        { mut st, mut v =>
+            poll_live_daemon_events(mut st, daemon_reg.clone())
+            draw_interactive_screen(mut st, mut v)
+        },
         { mut st, move msg =>
             let act: tui.Action = handle_ui_msg(mut st, move msg)
             drain_outbox_to_daemon(mut st, daemon_reg.clone())

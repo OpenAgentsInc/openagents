@@ -935,24 +935,39 @@ priv fn run_bench_cmd(args: [str]) -> u8 needs { std.sys.Clock, std.sys.Stdio } 
     0u8
 }
 
-priv fn run_tui_cmd(args: [str]) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Net, terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup } fails { std.sys.IoError } {
+priv fn run_tui_cmd(args: [str]) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup } fails { std.sys.IoError } {
     let home_dir: str = home_from_env()
     let cwd: str = cwd_from_env()
     let selector: str = "latest"
+    let daemon_dir: str = ""
     let i: u64 = 0
     while i < args.len() {
         let a: str = args[i]
         if a == "--home" && i + 1 < args.len() { home_dir = args[i + 1].clone(); i += 2; continue }
         if a == "--cwd" && i + 1 < args.len() { cwd = args[i + 1].clone(); i += 2; continue }
+        if a == "--daemon-dir" && i + 1 < args.len() { daemon_dir = args[i + 1].clone(); i += 2; continue }
+        if a == "--new" || a == "new" { selector = "new"; i += 1; continue }
         if a.len() > 0 && a.byte(0) != '-' { selector = a.clone() }
         i += 1
     }
 
-    let loaded: LoadedSession = match resolve_session_path(selector, home_dir, cwd)? {
-        .Some(p) => load_session_file(p)?
-        .None => parse_session_bytes("new-session.jsonl", b"")
+    let loaded: LoadedSession = if selector == "new" {
+        parse_session_bytes("new-session.jsonl", b"")
+    } else {
+        match resolve_session_path(selector, home_dir, cwd)? {
+            .Some(p) => load_session_file(p)?
+            .None => parse_session_bytes("new-session.jsonl", b"")
+        }
     }
-    let reg: Option<DaemonRegistration> = read_daemon_service_file(daemon_service_file_for_home(home_dir))?
+    if loaded.summary.cwd.is_empty() {
+        loaded.summary.cwd = cwd
+    }
+    let svc_path: str = if !daemon_dir.is_empty() {
+        std.path.join(daemon_dir, "service.json")
+    } else {
+        daemon_service_file_for_home(home_dir)
+    }
+    let reg: Option<DaemonRegistration> = read_daemon_service_file(svc_path)?
     let files: Vec<str> = generate_synthetic_repo_paths(128u64)
     run_interactive_tui(move loaded, reg, move files)
 }
