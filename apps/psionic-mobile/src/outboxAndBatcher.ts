@@ -542,9 +542,13 @@ export class ScrollIntentTracker {
   }): {
     readonly isFollowingTail: boolean
     readonly atBottom: boolean
+    readonly distanceFromBottom: number
     readonly scrollDirection: "up" | "down" | "none"
   } {
-    const distanceFromBottom = metrics.scrollHeight - metrics.scrollTop - metrics.clientHeight
+    const distanceFromBottom = Math.max(
+      0,
+      metrics.scrollHeight - metrics.scrollTop - metrics.clientHeight
+    )
     const nowAtBottom = distanceFromBottom <= 36
     const clampedTop = Math.max(0, metrics.scrollTop)
     const scrollDirection: "up" | "down" | "none" =
@@ -562,7 +566,12 @@ export class ScrollIntentTracker {
     }
     this.bottom = nowAtBottom
     this.lastScrollTop = clampedTop
-    return { isFollowingTail: this.followingTail, atBottom: this.bottom, scrollDirection }
+    return {
+      isFollowingTail: this.followingTail,
+      atBottom: this.bottom,
+      distanceFromBottom,
+      scrollDirection
+    }
   }
 
   followTailNow(): void {

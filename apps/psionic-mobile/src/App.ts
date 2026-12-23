@@ -5596,10 +5596,13 @@ export const PsionicMobileApp = Html.component({
       const keepExpanded = hasDraft || voiceActive || composerFocused
       let nextCollapsed = $.model.composerCollapsed === true
       let nextForceExpanded = $.model.composerForceExpanded === true
+      // Hysteresis deadband: auto-expand at <= 36px from bottom; only auto-collapse
+      // once cleanly away from the bottom (> 120px) so rubber-band bounce or small
+      // scrolls near the bottom never oscillate.
       if (next.atBottom || keepExpanded) {
         nextCollapsed = false
         nextForceExpanded = false
-      } else if (!scrollTracker.isProgrammaticScrollHeld) {
+      } else if (!scrollTracker.isProgrammaticScrollHeld && next.distanceFromBottom > 120) {
         if (next.scrollDirection === "down") {
           nextCollapsed = true
           nextForceExpanded = false
