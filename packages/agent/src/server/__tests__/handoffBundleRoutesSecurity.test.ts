@@ -702,4 +702,194 @@ describe("Hardened Handoff Bundle Routes, SessionHost.executeSessionCommand Mute
       fs.rmSync(tmpRoot, { recursive: true, force: true })
     }
   })
+
+  it("blocks existing-symlink retargeting (index .. 120000), 'literal 0' preambles, and >50 MiB binary patch bombs with clean existing-worktree rollback", async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "oa-handoff-sec-retarget-"))
+    const scope = Effect.runSync(Scope.make())
+    try {
+      const existingRepo = path.join(tmpRoot, "existing-repo")
+      fs.mkdirSync(existingRepo, { recursive: true })
+      git(existingRepo, ["init", "-b", "main"])
+      fs.writeFileSync(path.join(existingRepo, "app.ts"), "export const ok = true\n", "utf8")
+      fs.symlinkSync("app.ts", path.join(existingRepo, "app-link.ts"))
+      git(existingRepo, ["add", "app.ts", "app-link.ts"])
+      git(existingRepo, ["commit", "-m", "initial with confined symlink"])
+      const bundlePath = path.join(tmpRoot, "existing.bundle")
+      git(existingRepo, ["bundle", "create", bundlePath, "HEAD"])
+      const bundleBase64 = fs.readFileSync(bundlePath).toString("base64")
+
+      // Build real git patches from a clone scratch repo
+      const scratch = path.join(tmpRoot, "scratch")
+      git(tmpRoot, ["clone", bundlePath, scratch])
+
+      // Vector A1: Retarget existing confined symlink `app-link.ts -> app.ts` to `/etc/hosts` (`index ... 120000`)
+      fs.unlinkSync(path.join(scratch, "app-link.ts"))
+      fs.symlinkSync("/etc/hosts", path.join(scratch, "app-link.ts"))
+      const retargetTextPatch = execFileSync(
+        "git",
+        ["diff", "--full-index", "--", "app-link.ts"],
+        { cwd: scratch, encoding: "utf8" }
+      )
+      expect(retargetTextPatch).toMatch(/index [0-9a-f]+\.\.[0-9a-f]+ 120000/)
+      expect(retargetTextPatch).not.toContain("new file mode 120000")
+
+      // Vector A2: Same `index ... 120000` retarget forged as a `GIT binary patch`!
+      git(scratch, ["checkout", "--", "app-link.ts"])
+      fs.writeFileSync(path.join(scratch, ".gitattributes"), "bin-retarget binary\n", "utf8")
+      fs.writeFileSync(path.join(scratch, "bin-retarget"), "app.ts", "utf8")
+      git(scratch, ["add", "bin-retarget"])
+      git(scratch, ["commit", "-m", "bin seed"])
+      fs.writeFileSync(path.join(scratch, "bin-retarget"), "/etc/hosts", "utf8")
+      const rawBinRetarget = execFileSync(
+        "git",
+        ["diff", "--binary", "--full-index", "--", "bin-retarget"],
+        { cwd: scratch, encoding: "utf8" }
+      )
+      const forgedBinRetargetPatch = rawBinRetarget
+        .replaceAll("bin-retarget", "app-link.ts")
+        .replace(/^(index [0-9a-f]+\.\.[0-9a-f]+) 100644$/m, "$1 120000")
+      expect(forgedBinRetargetPatch).toContain("GIT binary patch")
+      expect(forgedBinRetargetPatch).toMatch(/index [0-9a-f]+\.\.[0-9a-f]+ 120000/)
+
+      // Vector B: `"literal 0\n"` preamble before `diff --git a/escape-link b/escape-link\nnew file mode 120000\nGIT binary patch`
+      fs.writeFileSync(path.join(scratch, ".gitattributes"), "escape-link binary\n", "utf8")
+      fs.writeFileSync(path.join(scratch, "escape-link"), "/etc/hosts", "utf8")
+      git(scratch, ["add", "escape-link"])
+      const rawEscapeBin = execFileSync(
+        "git",
+        ["diff", "--cached", "--binary", "--full-index", "--", "escape-link"],
+        { cwd: scratch, encoding: "utf8" }
+      ).replace("new file mode 100644", "new file mode 120000")
+      const preamblePoisonedPatch = `literal 0\n${rawEscapeBin}`
+
+      // Vector C: Unstaged `> 50 MiB` (`54525952` bytes) `GIT binary patch` decompression bomb
+      const bombPatch = [
+        "diff --git a/bomb.bin b/bomb.bin",
+        "new file mode 100644",
+        "index 0000000000000000000000000000000000000000..1111111111111111111111111111111111111111",
+        "GIT binary patch",
+        "literal 54525952",
+        "zc%17D@N?(olHy`uVBq!ia0y~yU~~YoKX5Ps$$$P@0000000000",
+        "",
+        "literal 0",
+        "HcmV?d00001",
+        ""
+      ].join("\n")
+
+      const masterToken = "sec_retarget_rollback_token"
+      const built = await Effect.runPromise(
+        ServerFetch.makeWithContext({
+          token: masterToken,
+          defaultDirectory: tmpRoot
+        }).pipe(Effect.provideService(Scope.Scope, scope))
+      )
+
+      for (const patch of [retargetTextPatch, forgedBinRetargetPatch]) {
+        const res = await built.handler(
+          new Request("http://127.0.0.1/api/session/import-bundle", {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${masterToken}`,
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+              cwd: existingRepo,
+              bundleBase64,
+              unstagedPatchBase64: Buffer.from(patch, "utf8").toString("base64")
+            })
+          })
+        )
+        expect(res.status).toBe(422)
+        expect(fs.readlinkSync(path.join(existingRepo, "app-link.ts"))).toBe("app.ts")
+      }
+
+      const preambleRes = await built.handler(
+        new Request("http://127.0.0.1/api/session/import-bundle", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${masterToken}`,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            cwd: existingRepo,
+            bundleBase64,
+            unstagedPatchBase64: Buffer.from(preamblePoisonedPatch, "utf8").toString("base64")
+          })
+        })
+      )
+      expect(preambleRes.status).toBe(422)
+      expect(fs.existsSync(path.join(existingRepo, "escape-link"))).toBe(false)
+
+      const bombRes = await built.handler(
+        new Request("http://127.0.0.1/api/session/import-bundle", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${masterToken}`,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            cwd: existingRepo,
+            bundleBase64,
+            unstagedPatchBase64: Buffer.from(bombPatch, "utf8").toString("base64")
+          })
+        })
+      )
+      expect(bombRes.status).toBe(413)
+      expect(fs.existsSync(path.join(existingRepo, "bomb.bin"))).toBe(false)
+
+      // Vector D: Rollback of an applied unstaged modification when post-materialization audit fails
+      // (e.g., `dir-link -> sub` exists inside repo, unstaged patch modifies `app.ts`, and `untrackedFiles` or symlink chain fails audit)
+      fs.mkdirSync(path.join(existingRepo, "sub"), { recursive: true })
+      fs.symlinkSync("/etc", path.join(existingRepo, "sub", "escape-dir"))
+      // First clean up escape-dir; instead create a symlink inside scratch pointing to `sub` where `existingRepo/sub` is a symlink to `/tmp`!
+      fs.rmSync(path.join(existingRepo, "sub"), { recursive: true, force: true })
+      const outsideTmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-outside-escape-"))
+      try {
+        // Patch modifies `app.ts` AND adds symlink `sneaky-link -> ../` (lexical fails) OR adds `app.ts` edit + failing second file:
+        const validEditPatch = [
+          "diff --git a/app.ts b/app.ts",
+          "--- a/app.ts",
+          "+++ b/app.ts",
+          "@@ -1 +1 @@",
+          "-export const ok = true",
+          "+export const ok = false",
+          ""
+        ].join("\n")
+        // Place a pre-existing symlink `bridge` in `existingRepo` pointing to `outsideTmp` so writing `bridge/file.txt` in untrackedFiles triggers rollback AFTER `unstagedPatch` applied!
+        fs.symlinkSync(outsideTmp, path.join(existingRepo, "bridge"))
+        const rollbackRes = await built.handler(
+          new Request("http://127.0.0.1/api/session/import-bundle", {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${masterToken}`,
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+              cwd: existingRepo,
+              bundleBase64,
+              unstagedPatchBase64: Buffer.from(validEditPatch, "utf8").toString("base64"),
+              untrackedFiles: [
+                {
+                  path: "new-temp.txt",
+                  contentBase64: Buffer.from("should rollback\n", "utf8").toString("base64")
+                }
+              ]
+            })
+          })
+        )
+        // `auditMaterializedWorkingTree` detects `bridge -> outsideTmp` escaping workspace (422) AND rolls back both `app.ts` AND `new-temp.txt`!
+        expect(rollbackRes.status).toBe(422)
+        fs.unlinkSync(path.join(existingRepo, "bridge"))
+        expect(fs.readFileSync(path.join(existingRepo, "app.ts"), "utf8")).toBe(
+          "export const ok = true\n"
+        )
+        expect(fs.existsSync(path.join(existingRepo, "new-temp.txt"))).toBe(false)
+      } finally {
+        fs.rmSync(outsideTmp, { recursive: true, force: true })
+      }
+    } finally {
+      await Effect.runPromise(Scope.close(scope, Exit.void))
+      fs.rmSync(tmpRoot, { recursive: true, force: true })
+    }
+  })
 })

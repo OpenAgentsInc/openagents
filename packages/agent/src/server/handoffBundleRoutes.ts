@@ -286,46 +286,35 @@ function assertLexicalLinkTargetConfined(
   }
 }
 
-export function assertSafeGitPatchPaths(patchBuf: Buffer, label: string): void {
-  if (patchBuf.byteLength === 0) return
-  if (patchBuf.includes(0x00)) {
-    // Binary GIT patches may contain NUL inside GIT binary patch blocks, so inspect header lines up to binary hunks
+export interface ParsedSafeGitPatchInfo {
+  readonly declaredBinaryBytes: number
+  readonly touchedPaths: ReadonlyArray<string>
+}
+
+export function assertSafeGitPatchPaths(
+  patchBuf: Buffer,
+  label: string,
+  maxBytes: number = MAX_EXTRACTED_WORKTREE_BYTES
+): ParsedSafeGitPatchInfo {
+  if (patchBuf.byteLength === 0) {
+    return { declaredBinaryBytes: 0, touchedPaths: [] }
   }
   const text = patchBuf.toString("utf8")
   const lines = text.split("\n")
   let currentPath: string | undefined
   let inSymlinkMode = false
+  let sawGitBinaryHeader = false
   let inBinaryLiteralBlock = false
+  let binaryHunkOrdinal = 0
+  let cumulativeForwardBinaryBytes = 0
+  const touchedPaths = new Set<string>()
 
   for (const rawLine of lines) {
     const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine
-    if (line === "GIT binary patch") {
-      if (inSymlinkMode) {
-        throw new HandoffRouteSecurityError(
-          422,
-          "InvalidHandoffBundleError",
-          `Binary symlink patch (mode 120000 + GIT binary patch) is forbidden in '${label}'.`
-        )
-      }
-      inBinaryLiteralBlock = true
-      continue
-    }
-    if (line === "") {
-      inBinaryLiteralBlock = false
-      continue
-    }
-    if (
-      inBinaryLiteralBlock ||
-      ((line.startsWith("literal ") || line.startsWith("delta ")) &&
-        /^(?:literal|delta) \d+$/.test(line))
-    ) {
-      if (/^(?:literal|delta) \d+$/.test(line)) {
-        inBinaryLiteralBlock = true
-      }
-      continue
-    }
     if (line.startsWith("diff --git ")) {
       inBinaryLiteralBlock = false
+      sawGitBinaryHeader = false
+      binaryHunkOrdinal = 0
       inSymlinkMode = false
       currentPath = undefined
       const rest = line.slice("diff --git ".length).trim()
@@ -333,9 +322,12 @@ export function assertSafeGitPatchPaths(patchBuf: Buffer, label: string): void {
       if (bIdx > 0) {
         const rawA = unquoteGitDiffPath(rest.slice(0, bIdx))
         const rawB = unquoteGitDiffPath(rest.slice(bIdx + 1))
-        if (rawA.startsWith("a/")) validateSafeRelativeHandoffPath(rawA.slice(2), `${label}:a`)
+        if (rawA.startsWith("a/")) {
+          touchedPaths.add(validateSafeRelativeHandoffPath(rawA.slice(2), `${label}:a`))
+        }
         if (rawB.startsWith("b/")) {
           currentPath = validateSafeRelativeHandoffPath(rawB.slice(2), `${label}:b`)
+          touchedPaths.add(currentPath)
         }
       } else {
         // Handle quoted diff --git "a/..." "b/..." headers
@@ -345,10 +337,57 @@ export function assertSafeGitPatchPaths(patchBuf: Buffer, label: string): void {
           const sideB = unquoteGitDiffPath(tokens[tokens.length - 1]!)
           const cleanA = sideA.startsWith("a/") ? sideA.slice(2) : sideA
           const cleanB = sideB.startsWith("b/") ? sideB.slice(2) : sideB
-          validateSafeRelativeHandoffPath(cleanA, `${label}:a`)
+          touchedPaths.add(validateSafeRelativeHandoffPath(cleanA, `${label}:a`))
           currentPath = validateSafeRelativeHandoffPath(cleanB, `${label}:b`)
+          touchedPaths.add(currentPath)
         }
       }
+      continue
+    }
+    if (line === "GIT binary patch") {
+      if (inSymlinkMode) {
+        throw new HandoffRouteSecurityError(
+          422,
+          "InvalidHandoffBundleError",
+          `Binary symlink patch (mode 120000 + GIT binary patch) is forbidden in '${label}'.`
+        )
+      }
+      sawGitBinaryHeader = true
+      inBinaryLiteralBlock = false
+      binaryHunkOrdinal = 0
+      continue
+    }
+    if (line === "") {
+      inBinaryLiteralBlock = false
+      continue
+    }
+    if (sawGitBinaryHeader && !inBinaryLiteralBlock) {
+      const binMatch = /^(?:literal|delta) (\d+)$/.exec(line)
+      if (binMatch) {
+        const declaredSize = Number(binMatch[1]!)
+        if (!Number.isSafeInteger(declaredSize) || declaredSize < 0 || declaredSize > maxBytes) {
+          throw new HandoffRouteSecurityError(
+            413,
+            "PayloadTooLargeError",
+            `GIT binary patch hunk in '${label}' declares ${binMatch[1]} bytes, exceeding ${maxBytes} byte limit.`
+          )
+        }
+        if (binaryHunkOrdinal === 0) {
+          cumulativeForwardBinaryBytes += declaredSize
+          if (cumulativeForwardBinaryBytes > maxBytes) {
+            throw new HandoffRouteSecurityError(
+              413,
+              "PayloadTooLargeError",
+              `Cumulative GIT binary patch bytes in '${label}' (${cumulativeForwardBinaryBytes}) exceed ${maxBytes} byte limit.`
+            )
+          }
+        }
+        binaryHunkOrdinal += 1
+        inBinaryLiteralBlock = true
+        continue
+      }
+    }
+    if (inBinaryLiteralBlock) {
       continue
     }
     if (
@@ -360,13 +399,15 @@ export function assertSafeGitPatchPaths(patchBuf: Buffer, label: string): void {
       const prefixLen = line.indexOf(" ", line.indexOf(" ") + 1) + 1
       const target = unquoteGitDiffPath(line.slice(prefixLen))
       currentPath = validateSafeRelativeHandoffPath(target, `${label}:rename`)
+      touchedPaths.add(currentPath)
       continue
     }
     if (
-      /^(?:new file|old|new) mode 120000\b/.test(line) ||
-      (line.startsWith("index ") && inSymlinkMode)
+      /^(?:new file mode 120000|new mode 120000|old mode 120000|index [0-9a-f]+\.\.[0-9a-f]+ 120000)\b/i.test(
+        line
+      )
     ) {
-      if (line.includes("120000")) inSymlinkMode = true
+      inSymlinkMode = true
       continue
     }
     if (line.startsWith("--- ") || line.startsWith("+++ ")) {
@@ -375,6 +416,7 @@ export function assertSafeGitPatchPaths(patchBuf: Buffer, label: string): void {
       const stripped =
         rawSide.startsWith("a/") || rawSide.startsWith("b/") ? rawSide.slice(2) : rawSide
       currentPath = validateSafeRelativeHandoffPath(stripped, `${label}:header`)
+      touchedPaths.add(currentPath)
       continue
     }
     if (inSymlinkMode && currentPath && line.startsWith("+") && !line.startsWith("+++")) {
@@ -383,6 +425,11 @@ export function assertSafeGitPatchPaths(patchBuf: Buffer, label: string): void {
         assertLexicalLinkTargetConfined(currentPath, targetCandidate, `${label}:${currentPath}`)
       }
     }
+  }
+
+  return {
+    declaredBinaryBytes: cumulativeForwardBinaryBytes,
+    touchedPaths: [...touchedPaths]
   }
 }
 
@@ -1155,6 +1202,12 @@ export const handleHandoffBundleRoutesEffect = (options: {
     const host = yield* SessionHost
     const { pathname, defaultDirectory, corsHeaders: cors } = options
 
+    const replyJson = (status: number, payload: Record<string, unknown>) =>
+      HttpServerResponse.jsonUnsafe(payload, {
+        status,
+        headers: { "cache-control": "no-store", ...cors }
+      })
+
     if (/^\/(?:api\/)?session\/import-bundle$/.test(pathname) && req.method === "POST") {
       const body = yield* req.arrayBuffer.pipe(
         Effect.map((buf) => {
@@ -1178,35 +1231,26 @@ export const handleHandoffBundleRoutesEffect = (options: {
           ? body["targetRef"].trim()
           : `refs/heads/handoff/${Date.now().toString(36)}`
       if (!bundleBase64) {
-        return HttpServerResponse.jsonUnsafe(
-          {
-            _tag: "InvalidRequestError",
-            field: "bundleBase64",
-            message: "Body field 'bundleBase64' is required"
-          },
-          { status: 400, headers: { "cache-control": "no-store", ...cors } }
-        )
+        return replyJson(400, {
+          _tag: "InvalidRequestError",
+          field: "bundleBase64",
+          message: "Body field 'bundleBase64' is required"
+        })
       }
       if (!isValidBundleRefName(requestedRef)) {
-        return HttpServerResponse.jsonUnsafe(
-          {
-            _tag: "InvalidRequestError",
-            field: "targetRef",
-            message: "Body field 'targetRef' is invalid"
-          },
-          { status: 400, headers: { "cache-control": "no-store", ...cors } }
-        )
+        return replyJson(400, {
+          _tag: "InvalidRequestError",
+          field: "targetRef",
+          message: "Body field 'targetRef' is invalid"
+        })
       }
       const bundleBytes = Buffer.from(bundleBase64, "base64")
       if (bundleBytes.byteLength === 0 || bundleBytes.byteLength > MAX_HANDOFF_BUNDLE_BYTES) {
-        return HttpServerResponse.jsonUnsafe(
-          {
-            _tag: "InvalidRequestError",
-            field: "bundleBase64",
-            message: "Bundle payload is empty or exceeds maximum allowed size"
-          },
-          { status: 400, headers: { "cache-control": "no-store", ...cors } }
-        )
+        return replyJson(400, {
+          _tag: "InvalidRequestError",
+          field: "bundleBase64",
+          message: "Bundle payload is empty or exceeds maximum allowed size"
+        })
       }
       const allSessions = yield* host.listSessions().pipe(Effect.orElseSucceed(() => []))
       const allowedRoots = Array.from(
@@ -1214,15 +1258,12 @@ export const handleHandoffBundleRoutesEffect = (options: {
       )
       const confinedCwd = resolveAllowedImportCwd(targetCwdRaw, allowedRoots)
       if (!confinedCwd.ok) {
-        return HttpServerResponse.jsonUnsafe(
-          {
-            ok: false,
-            _tag: confinedCwd._tag,
-            field: "cwd",
-            message: confinedCwd.message
-          },
-          { status: confinedCwd.status, headers: { "cache-control": "no-store", ...cors } }
-        )
+        return replyJson(confinedCwd.status, {
+          ok: false,
+          _tag: confinedCwd._tag,
+          field: "cwd",
+          message: confinedCwd.message
+        })
       }
       const targetResolved = confinedCwd.realPath
       const createdRootDir = confinedCwd.createdRootDir
@@ -1249,56 +1290,58 @@ export const handleHandoffBundleRoutesEffect = (options: {
         ? Buffer.from(unstagedPatchBase64, "base64")
         : Buffer.alloc(0)
 
-      // Validate staged & unstaged patch headers/symlinks BEFORE touching Git or the working tree!
+      // Validate staged & unstaged patch headers/symlinks/binary-sizes BEFORE touching Git or the working tree!
+      let stagedPatchInfo: ParsedSafeGitPatchInfo
+      let unstagedPatchInfo: ParsedSafeGitPatchInfo
       try {
-        assertSafeGitPatchPaths(stagedPatchBytes, "stagedPatch")
-        assertSafeGitPatchPaths(unstagedPatchBytes, "unstagedPatch")
+        stagedPatchInfo = assertSafeGitPatchPaths(
+          stagedPatchBytes,
+          "stagedPatch",
+          MAX_EXTRACTED_WORKTREE_BYTES
+        )
+        unstagedPatchInfo = assertSafeGitPatchPaths(
+          unstagedPatchBytes,
+          "unstagedPatch",
+          MAX_EXTRACTED_WORKTREE_BYTES
+        )
       } catch (err) {
         cleanupCreatedDirOnFailure()
         if (err instanceof HandoffRouteSecurityError) {
-          return HttpServerResponse.jsonUnsafe(
-            {
-              ok: false,
-              _tag: err._tag,
-              message: err.message,
-              ...err.extra
-            },
-            { status: err.status, headers: { "cache-control": "no-store", ...cors } }
-          )
+          return replyJson(err.status, {
+            ok: false,
+            _tag: err._tag,
+            message: err.message,
+            ...err.extra
+          })
         }
-        return HttpServerResponse.jsonUnsafe(
-          { ok: false, _tag: "InvalidHandoffBundleError", message: "Unsafe git patch payload" },
-          { status: 422, headers: { "cache-control": "no-store", ...cors } }
-        )
+        return replyJson(422, {
+          ok: false,
+          _tag: "InvalidHandoffBundleError",
+          message: "Unsafe git patch payload"
+        })
       }
 
       let totalDirtyBytes = stagedPatchBytes.byteLength + unstagedPatchBytes.byteLength
       if (rawUntrackedFiles !== undefined) {
         if (!Array.isArray(rawUntrackedFiles)) {
           cleanupCreatedDirOnFailure()
-          return HttpServerResponse.jsonUnsafe(
-            {
-              ok: false,
-              _tag: "InvalidRequestError",
-              field: "untrackedFiles",
-              message: "Body field 'untrackedFiles' must be an array"
-            },
-            { status: 400, headers: { "cache-control": "no-store", ...cors } }
-          )
+          return replyJson(400, {
+            ok: false,
+            _tag: "InvalidRequestError",
+            field: "untrackedFiles",
+            message: "Body field 'untrackedFiles' must be an array"
+          })
         }
         for (const item of rawUntrackedFiles) {
           if (!item || typeof item !== "object" || Array.isArray(item)) {
             cleanupCreatedDirOnFailure()
-            return HttpServerResponse.jsonUnsafe(
-              {
-                ok: false,
-                _tag: "InvalidRequestError",
-                field: "untrackedFiles",
-                message:
-                  "Each entry in 'untrackedFiles' must be an object with 'path' and 'contentBase64'"
-              },
-              { status: 400, headers: { "cache-control": "no-store", ...cors } }
-            )
+            return replyJson(400, {
+              ok: false,
+              _tag: "InvalidRequestError",
+              field: "untrackedFiles",
+              message:
+                "Each entry in 'untrackedFiles' must be an object with 'path' and 'contentBase64'"
+            })
           }
           const rec = item as Record<string, unknown>
           const relPath = typeof rec["path"] === "string" ? rec["path"] : ""
@@ -1306,15 +1349,12 @@ export const handleHandoffBundleRoutesEffect = (options: {
             typeof rec["contentBase64"] === "string" ? rec["contentBase64"] : null
           if (!isSafeRelativeHandoffPath(relPath) || contentBase64 === null) {
             cleanupCreatedDirOnFailure()
-            return HttpServerResponse.jsonUnsafe(
-              {
-                ok: false,
-                _tag: "ForbiddenError",
-                field: "untrackedFiles",
-                message: "Invalid or escaping untracked file path"
-              },
-              { status: 403, headers: { "cache-control": "no-store", ...cors } }
-            )
+            return replyJson(403, {
+              ok: false,
+              _tag: "ForbiddenError",
+              field: "untrackedFiles",
+              message: "Invalid or escaping untracked file path"
+            })
           }
           const bytes = Buffer.from(contentBase64, "base64")
           totalDirtyBytes += bytes.byteLength
@@ -1387,8 +1427,49 @@ export const handleHandoffBundleRoutesEffect = (options: {
           : { status: 1, stdout: Buffer.alloc(0), stderr: "" }
         const priorRequestedRefSha =
           priorRefProbe.status === 0 ? priorRefProbe.stdout.toString("utf8").trim() : undefined
+        type WorktreePathSnapshot =
+          | { readonly existed: false }
+          | { readonly existed: true; readonly kind: "symlink"; readonly linkTarget: string }
+          | {
+              readonly existed: true
+              readonly kind: "file"
+              readonly mode: number
+              readonly bytes: Buffer
+            }
+        const preImportWorktreeSnapshots = new Map<string, WorktreePathSnapshot>()
+        if (!createdRootDir) {
+          const candidateRelPaths = new Set<string>([
+            ...stagedPatchInfo.touchedPaths,
+            ...unstagedPatchInfo.touchedPaths,
+            ...decodedUntracked.map((u) => u.relPath)
+          ])
+          for (const relPath of candidateRelPaths) {
+            const absPath = path.join(targetResolved, relPath)
+            try {
+              const st = fs.lstatSync(absPath)
+              if (st.isSymbolicLink()) {
+                preImportWorktreeSnapshots.set(relPath, {
+                  existed: true,
+                  kind: "symlink",
+                  linkTarget: fs.readlinkSync(absPath)
+                })
+              } else if (st.isFile() && st.size <= MAX_EXTRACTED_WORKTREE_BYTES) {
+                preImportWorktreeSnapshots.set(relPath, {
+                  existed: true,
+                  kind: "file",
+                  mode: st.mode,
+                  bytes: fs.readFileSync(absPath)
+                })
+              }
+            } catch {
+              preImportWorktreeSnapshots.set(relPath, { existed: false })
+            }
+          }
+        }
         let mutatedExistingIndex = false
         let mutatedExistingRef = false
+        let appliedUnstagedPatchPath: string | undefined
+        let mutatedWorktreePaths = false
         try {
           fs.writeFileSync(bundlePath, bundleBytes)
           runGitBundleSync(targetResolved, ["bundle", "verify", bundlePath])
@@ -1400,7 +1481,11 @@ export const handleHandoffBundleRoutesEffect = (options: {
             verifyRef,
             MAX_EXTRACTED_WORKTREE_BYTES
           )
-          if (fetchedTreeBytes + totalDirtyBytes > MAX_EXTRACTED_WORKTREE_BYTES) {
+          const effectiveDirtyBytes =
+            Math.max(stagedPatchBytes.byteLength, stagedPatchInfo.declaredBinaryBytes) +
+            Math.max(unstagedPatchBytes.byteLength, unstagedPatchInfo.declaredBinaryBytes) +
+            decodedUntracked.reduce((acc, item) => acc + item.bytes.byteLength, 0)
+          if (fetchedTreeBytes + effectiveDirtyBytes > MAX_EXTRACTED_WORKTREE_BYTES) {
             throw new HandoffRouteSecurityError(
               413,
               "PayloadTooLargeError",
@@ -1430,7 +1515,9 @@ export const handleHandoffBundleRoutesEffect = (options: {
           if (unstagedPatchBytes.byteLength > 0) {
             const unstagedPatchPath = path.join(tmpDir, "unstaged.patch")
             fs.writeFileSync(unstagedPatchPath, unstagedPatchBytes)
+            mutatedWorktreePaths = !createdRootDir
             runGitBundleSync(targetResolved, ["apply", "--binary", unstagedPatchPath])
+            appliedUnstagedPatchPath = unstagedPatchPath
             unstagedApplied = true
           }
           let untrackedRestored = 0
@@ -1449,6 +1536,7 @@ export const handleHandoffBundleRoutesEffect = (options: {
                 "Untracked file parent directory escapes workspace root."
               )
             }
+            mutatedWorktreePaths = !createdRootDir
             fs.writeFileSync(safety.targetPath, entry.bytes)
             untrackedRestored += 1
           }
@@ -1470,28 +1558,55 @@ export const handleHandoffBundleRoutesEffect = (options: {
             }
           }
         } catch (err) {
-          if (mutatedExistingIndex && !createdRootDir) {
-            try {
-              if (priorGitIndexBytes !== undefined) {
-                fs.writeFileSync(gitIndexPath, priorGitIndexBytes)
-              } else {
-                fs.rmSync(gitIndexPath, { force: true })
-              }
-            } catch {
-              // Best-effort index rollback
-            }
-          }
-          if (mutatedExistingRef && !createdRootDir) {
-            if (priorRequestedRefSha) {
+          if (!createdRootDir) {
+            if (appliedUnstagedPatchPath) {
               runGitBundleBufferSync(
                 targetResolved,
-                ["update-ref", requestedRef, priorRequestedRefSha],
+                ["apply", "-R", "--binary", appliedUnstagedPatchPath],
                 { allowNonZero: true }
               )
-            } else {
-              runGitBundleBufferSync(targetResolved, ["update-ref", "-d", requestedRef], {
-                allowNonZero: true
-              })
+            }
+            if (mutatedWorktreePaths) {
+              for (const [relPath, snap] of preImportWorktreeSnapshots.entries()) {
+                const absPath = path.join(targetResolved, relPath)
+                try {
+                  fs.rmSync(absPath, { recursive: true, force: true })
+                  if (snap.existed) {
+                    fs.mkdirSync(path.dirname(absPath), { recursive: true })
+                    if (snap.kind === "symlink") {
+                      fs.symlinkSync(snap.linkTarget, absPath)
+                    } else {
+                      fs.writeFileSync(absPath, snap.bytes, { mode: snap.mode })
+                    }
+                  }
+                } catch {
+                  // Best-effort worktree file restoration
+                }
+              }
+            }
+            if (mutatedExistingIndex) {
+              try {
+                if (priorGitIndexBytes !== undefined) {
+                  fs.writeFileSync(gitIndexPath, priorGitIndexBytes)
+                } else {
+                  fs.rmSync(gitIndexPath, { force: true })
+                }
+              } catch {
+                // Best-effort index rollback
+              }
+            }
+            if (mutatedExistingRef) {
+              if (priorRequestedRefSha) {
+                runGitBundleBufferSync(
+                  targetResolved,
+                  ["update-ref", requestedRef, priorRequestedRefSha],
+                  { allowNonZero: true }
+                )
+              } else {
+                runGitBundleBufferSync(targetResolved, ["update-ref", "-d", requestedRef], {
+                  allowNonZero: true
+                })
+              }
             }
           }
           throw err

@@ -458,16 +458,27 @@ function assertRealDiskSymlinkConfined(
   }
 }
 
-function assertSafeGitPatchPaths(patchBuf: Buffer, label: string): void {
+function assertSafeGitPatchPaths(
+  patchBuf: Buffer,
+  label: string,
+  maxBytes: number = DEFAULT_MAX_HANDOFF_BUNDLE_BYTES
+): void {
   if (patchBuf.byteLength === 0) return
   const text = patchBuf.toString("utf8")
   const lines = text.split("\n")
   let currentPath: string | undefined
   let inSymlinkMode = false
+  let sawGitBinaryHeader = false
+  let inBinaryLiteralBlock = false
+  let binaryHunkOrdinal = 0
+  let cumulativeForwardBinaryBytes = 0
 
   for (const rawLine of lines) {
     const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine
     if (line.startsWith("diff --git ")) {
+      inBinaryLiteralBlock = false
+      sawGitBinaryHeader = false
+      binaryHunkOrdinal = 0
       inSymlinkMode = false
       currentPath = undefined
       const rest = line.slice("diff --git ".length).trim()
@@ -479,16 +490,76 @@ function assertSafeGitPatchPaths(patchBuf: Buffer, label: string): void {
         if (rawB.startsWith("b/")) {
           currentPath = validateSafeRelativeRepoPath(rawB.slice(2))
         }
+      } else {
+        const tokens = rest.match(/"(?:[^"\\]|\\.)*"|\S+/g) ?? []
+        if (tokens.length >= 2) {
+          const sideA = unquoteGitDiffPath(tokens[0]!)
+          const sideB = unquoteGitDiffPath(tokens[tokens.length - 1]!)
+          const cleanA = sideA.startsWith("a/") ? sideA.slice(2) : sideA
+          const cleanB = sideB.startsWith("b/") ? sideB.slice(2) : sideB
+          validateSafeRelativeRepoPath(cleanA)
+          currentPath = validateSafeRelativeRepoPath(cleanB)
+        }
       }
       continue
     }
+    if (line === "GIT binary patch") {
+      if (inSymlinkMode) {
+        throw new HandoffBundleError({
+          reason: "path_traversal",
+          message: `Binary symlink patch (mode 120000 + GIT binary patch) is forbidden in '${label}'.`
+        })
+      }
+      sawGitBinaryHeader = true
+      inBinaryLiteralBlock = false
+      binaryHunkOrdinal = 0
+      continue
+    }
+    if (line === "") {
+      inBinaryLiteralBlock = false
+      continue
+    }
+    if (sawGitBinaryHeader && !inBinaryLiteralBlock) {
+      const binMatch = /^(?:literal|delta) (\d+)$/.exec(line)
+      if (binMatch) {
+        const declaredSize = Number(binMatch[1]!)
+        if (!Number.isSafeInteger(declaredSize) || declaredSize < 0 || declaredSize > maxBytes) {
+          throw new HandoffBundleError({
+            reason: "bundle_too_large",
+            byteLength: Number.isSafeInteger(declaredSize) ? declaredSize : maxBytes + 1,
+            maxBytes,
+            message: `GIT binary patch hunk in '${label}' declares ${binMatch[1]} bytes, exceeding ${maxBytes} byte limit.`
+          })
+        }
+        if (binaryHunkOrdinal === 0) {
+          cumulativeForwardBinaryBytes += declaredSize
+          assertBufferWithinSizeCap(cumulativeForwardBinaryBytes, maxBytes, `${label}:binary-hunks`)
+        }
+        binaryHunkOrdinal += 1
+        inBinaryLiteralBlock = true
+        continue
+      }
+    }
+    if (inBinaryLiteralBlock) {
+      continue
+    }
     if (
-      line.startsWith("new file mode 120000") ||
-      line.startsWith("old mode 120000") ||
-      line.startsWith("new mode 120000") ||
-      (line.startsWith("index ") && inSymlinkMode)
+      line.startsWith("rename from ") ||
+      line.startsWith("rename to ") ||
+      line.startsWith("copy from ") ||
+      line.startsWith("copy to ")
     ) {
-      if (line.includes("120000")) inSymlinkMode = true
+      const prefixLen = line.indexOf(" ", line.indexOf(" ") + 1) + 1
+      const target = unquoteGitDiffPath(line.slice(prefixLen))
+      currentPath = validateSafeRelativeRepoPath(target)
+      continue
+    }
+    if (
+      /^(?:new file mode 120000|new mode 120000|old mode 120000|index [0-9a-f]+\.\.[0-9a-f]+ 120000)\b/i.test(
+        line
+      )
+    ) {
+      inSymlinkMode = true
       continue
     }
     if (line.startsWith("--- ") || line.startsWith("+++ ")) {
