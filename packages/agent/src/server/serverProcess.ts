@@ -19,6 +19,7 @@ import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
 import * as Schema from "effect/Schema"
 import { NonLoopbackForbiddenError } from "../protocol/errors.ts"
+import { resolveSessionCatalogDbPath } from "../psionic-engine/sqlite/index.ts"
 import { getAgentProcessEnv, readAgentEnvString } from "../agentEnvConfig.ts"
 import { isStrictLoopbackHost, isStrictLoopbackUrl } from "../protocol/loopback.ts"
 import { makeWithContext, type ServerFetchHandle, type ServerFetchOptions } from "./fetch.ts"
@@ -296,6 +297,52 @@ async function bridgeNodeRequestToFetch(
   }
 }
 
+function loadOrCreatePersistentHostAuthSync(stateDir: string): {
+  readonly serverId: string
+  readonly masterSecret: string
+} {
+  const filePath = path.join(stateDir, "host-auth.json")
+  try {
+    if (fs.existsSync(filePath)) {
+      const parsed = JSON.parse(fs.readFileSync(filePath, "utf8")) as {
+        readonly serverId?: unknown
+        readonly masterSecret?: unknown
+      }
+      if (
+        typeof parsed.serverId === "string" &&
+        parsed.serverId.trim().length > 0 &&
+        typeof parsed.masterSecret === "string" &&
+        parsed.masterSecret.trim().length >= 32
+      ) {
+        return {
+          serverId: parsed.serverId.trim(),
+          masterSecret: parsed.masterSecret.trim()
+        }
+      }
+    }
+  } catch {
+    // Regenerate on corrupt or unreadable file
+  }
+
+  fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 })
+  const created = {
+    serverId: `srv_${crypto.randomBytes(8).toString("hex")}`,
+    masterSecret: crypto.randomBytes(32).toString("hex")
+  }
+  const tmpPath = `${filePath}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`
+  fs.writeFileSync(tmpPath, `${JSON.stringify(created, null, 2)}\n`, {
+    encoding: "utf8",
+    mode: 0o600
+  })
+  fs.renameSync(tmpPath, filePath)
+  try {
+    fs.chmodSync(filePath, 0o600)
+  } catch {
+    // Best effort on Win32
+  }
+  return created
+}
+
 export const start = Effect.fn("ServerProcess.start")(function* (
   options: StartServerProcessOptions = {}
 ) {
@@ -311,13 +358,48 @@ export const start = Effect.fn("ServerProcess.start")(function* (
     stripServerAuthEnv(getAgentProcessEnv())
   }
 
-  const token = options.token?.trim() || crypto.randomBytes(32).toString("hex")
   const deadlineMs = Math.max(50, options.shutdownDeadlineMs ?? DEFAULT_SHUTDOWN_DEADLINE_MS)
   const shutdownDone = yield* Deferred.make<void>()
   let stopEffectRef: Effect.Effect<void> | undefined
 
+  const targetServiceFile =
+    options.serviceFile === false
+      ? undefined
+      : resolveServiceFilePath({
+          serviceFile: options.serviceFile,
+          serviceDir: options.serviceDir,
+          homeDir: options.homeDir
+        })
+
+  const persistentAuthDir =
+    options.pairingStateDir ??
+    (targetServiceFile !== undefined ? path.dirname(targetServiceFile) : undefined)
+  const persistedAuth =
+    persistentAuthDir !== undefined
+      ? loadOrCreatePersistentHostAuthSync(persistentAuthDir)
+      : undefined
+
+  const token =
+    options.token?.trim() ||
+    persistedAuth?.masterSecret ||
+    crypto.randomBytes(32).toString("hex")
+  const effectiveServerId = options.serverId?.trim() || persistedAuth?.serverId
+
+  const effectiveStateDbPath =
+    options.stateDbPath !== undefined
+      ? options.stateDbPath
+      : targetServiceFile !== undefined
+        ? resolveSessionCatalogDbPath(
+            options.homeDir
+              ? path.join(path.resolve(options.homeDir), ".openagents", "psionic-code", "sessions")
+              : path.join(path.dirname(targetServiceFile), "sessions")
+          )
+        : ":memory:"
+
   const handle = yield* makeWithContext({
     ...options,
+    ...(effectiveServerId !== undefined ? { serverId: effectiveServerId } : {}),
+    stateDbPath: effectiveStateDbPath,
     token,
     shutdownDeadlineMs: deadlineMs,
     onShutdownRequested: () =>
@@ -390,16 +472,9 @@ export const start = Effect.fn("ServerProcess.start")(function* (
   }
 
   const serviceFilePath =
-    options.serviceFile === false
+    targetServiceFile === undefined
       ? undefined
-      : yield* writeServiceRegistrationLocked(
-          resolveServiceFilePath({
-            serviceFile: options.serviceFile,
-            serviceDir: options.serviceDir,
-            homeDir: options.homeDir
-          }),
-          registration
-        )
+      : yield* writeServiceRegistrationLocked(targetServiceFile, registration)
 
   let stopped = false
   const stopEffect: Effect.Effect<void> = Effect.suspend(() => {

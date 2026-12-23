@@ -16,7 +16,9 @@ import {
   SESSION_CATALOG_SCHEMA_VERSION,
   SessionCatalogService,
   acquireSyncSessionCatalog,
+  applySessionCatalogMigrations,
   closeSyncSessionCatalog,
+  isNetworkFilesystemPath,
   makeSessionCatalogNode,
   redactCatalogSecrets,
   resolveSessionCatalogDbPath,
@@ -96,7 +98,10 @@ describe("SessionCatalogService (WAL SQLite + contentless_delete FTS5 + durable 
     expect(result.journalMode).toBe("wal")
     expect(result.foreignKeys).toBe(1)
     expect(result.busyTimeout).toBe(5000)
-    expect(result.migrations).toEqual([{ version: 1, name: "0001_session_catalog_v1" }])
+    expect(result.migrations).toEqual([
+      { version: 1, name: "0001_session_catalog_v1" },
+      { version: 2, name: "0002_daemon_session_host_v2" }
+    ])
 
     if (process.platform !== "win32") {
       const dbMode = fs.statSync(dbPath).mode & 0o777
@@ -648,5 +653,111 @@ describe("SessionCatalogService (WAL SQLite + contentless_delete FTS5 + durable 
 
     expect(listElapsedMs).toBeLessThan(5)
     expect(searchElapsedMs).toBeLessThan(5)
+  })
+
+  it("falls back cleanly from WAL to DELETE on network filesystems and migrates v1 DBs to v2 daemon_* tables", async () => {
+    expect(isNetworkFilesystemPath(":memory:")).toBe(false)
+    expect(isNetworkFilesystemPath("//nas.internal/home/user/.session-catalog.sqlite")).toBe(true)
+    expect(isNetworkFilesystemPath("\\\\nas\\share\\catalog.sqlite")).toBe(true)
+    expect(
+      isNetworkFilesystemPath("/mnt/nfs-home/.openagents/catalog.sqlite", {
+        platform: "linux",
+        procMountsText:
+          "rootfs / ext4 rw 0 0\n10.0.0.5:/export /mnt/nfs-home nfs4 rw,relatime 0 0\n"
+      })
+    ).toBe(true)
+    expect(
+      isNetworkFilesystemPath("/mnt/ssh/.openagents/catalog.sqlite", {
+        platform: "linux",
+        procMountsText: "user@box:/ /mnt/ssh fuse.sshfs rw,nosuid 0 0\n"
+      })
+    ).toBe(true)
+    expect(
+      isNetworkFilesystemPath("/home/local/.openagents/catalog.sqlite", {
+        platform: "linux",
+        procMountsText: "/dev/nvme0n1p2 / ext4 rw,relatime 0 0\n"
+      })
+    ).toBe(false)
+    expect(
+      isNetworkFilesystemPath("/mnt/smb/catalog.sqlite", {
+        platform: "linux",
+        statfsMagic: 0xfe534d42
+      })
+    ).toBe(true)
+
+    const tmpDir = makeTempDir("oa-netfs-fallback-")
+    const netDbPath = path.join(tmpDir, "network-mounted.sqlite")
+    const { DatabaseSync } = await import("node:sqlite")
+    // Simulate an existing v1 database on a network mount before upgrading to v2 with DELETE journal mode
+    const seedV1 = new DatabaseSync(netDbPath)
+    seedV1.exec(`
+      PRAGMA journal_mode = DELETE;
+      CREATE TABLE schema_migrations (
+        version INTEGER PRIMARY KEY NOT NULL,
+        name TEXT NOT NULL,
+        applied_at_ms INTEGER NOT NULL
+      );
+      INSERT INTO schema_migrations VALUES (1, '0001_session_catalog_v1', 1700000000000);
+      CREATE TABLE sessions (
+        session_id TEXT PRIMARY KEY NOT NULL,
+        file_path TEXT NOT NULL UNIQUE,
+        file_name TEXT NOT NULL,
+        cwd TEXT NOT NULL,
+        provider TEXT NOT NULL,
+        model TEXT NOT NULL,
+        started_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        sort_ts_ms REAL NOT NULL,
+        turns INTEGER NOT NULL DEFAULT 0,
+        first_prompt TEXT NOT NULL DEFAULT '',
+        session_name TEXT,
+        tags_json TEXT NOT NULL DEFAULT '[]',
+        total_tokens INTEGER NOT NULL DEFAULT 0,
+        parent_session_id TEXT,
+        is_subagent INTEGER NOT NULL DEFAULT 0,
+        file_mtime_ms REAL NOT NULL DEFAULT 0,
+        file_size_bytes INTEGER NOT NULL DEFAULT 0,
+        fts_indexed INTEGER NOT NULL DEFAULT 0
+      );
+      INSERT INTO sessions (
+        session_id, file_path, file_name, cwd, provider, model, started_at, updated_at, sort_ts_ms, turns, first_prompt
+      ) VALUES (
+        'v1-preserved', '/ws/v1.jsonl', 'v1.jsonl', '/ws', 'psionic', 'local/pq4a',
+        '2026-12-20T00:00:00.000Z', '2026-12-20T00:01:00.000Z', 1700000000000, 2, 'keep me'
+      );
+    `)
+    seedV1.close()
+
+    const out = await Effect.runPromise(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient
+        const info = yield* applySessionCatalogMigrations(sql, netDbPath, {
+          networkProbe: { mountType: "nfs4" }
+        })
+        const jm = yield* sql<{ readonly journal_mode: string }>`PRAGMA journal_mode`
+        const tables = yield* sql<{ readonly name: string }>`
+          SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'daemon_%' ORDER BY name ASC
+        `
+        const preserved = yield* sql<{ readonly session_id: string }>`
+          SELECT session_id FROM sessions WHERE session_id = 'v1-preserved'
+        `
+        return {
+          info,
+          journalMode: jm[0]?.journal_mode?.toLowerCase(),
+          daemonTables: tables.map((r) => r.name),
+          preservedCount: preserved.length
+        }
+      }).pipe(Effect.provide(sqliteLayer({ filename: netDbPath, disableWAL: true })))
+    )
+
+    expect(out.info.schemaVersion).toBe(2)
+    expect(out.journalMode).toBe("delete")
+    expect(out.preservedCount).toBe(1)
+    expect(out.daemonTables).toEqual([
+      "daemon_command_receipts",
+      "daemon_pending_approvals",
+      "daemon_session_events",
+      "daemon_sessions"
+    ])
   })
 })

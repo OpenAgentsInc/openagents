@@ -127,6 +127,8 @@ export interface SendDaemonPromptInput {
   readonly prompt: string
   readonly images?: ReadonlyArray<ChatImageAttachment> | undefined
   readonly wait?: boolean | undefined
+  readonly clientMessageId?: string | undefined
+  readonly metadata?: Readonly<Record<string, unknown>> | undefined
 }
 
 export interface SendDaemonPromptResponse {

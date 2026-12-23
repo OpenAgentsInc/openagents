@@ -1,0 +1,390 @@
+/**
+ * Integration & Real-SIGKILL Crash Recovery Suite for `#15034`:
+ * - Spawns a real child process running `PsionicDaemonServer` + `makeChatSessionDriver`,
+ * - Runs Turn 1 with `clientMessageId`, blocks Turn 2 mid-approval, and sends real OS `SIGKILL` (`kill -9`),
+ * - Boots a fresh `PsionicDaemonServer` on the same `daemonDir` / `homeDir` and verifies:
+ *   1. `GET /api/session` preserves the session in `status: "idle"` with `0` phantom pending approvals.
+ *   2. `GET /api/session/:id/log?after=<preKillSeq>` emits synthesized `turn_aborted` at `preKillSeq + 1`.
+ *   3. Retrying `POST /api/session/:id/prompt` with the Turn-1 `clientMessageId` returns the identical
+ *      admission receipt with `0` duplicate LLM executions.
+ *   4. Sending a follow-up prompt lazily hydrates `<sessionId>.jsonl` (`respawnCount === 0`) so prior
+ *      conversation history is included in the LLM request payload across daemon restarts.
+ */
+import { spawn } from "node:child_process"
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import * as Effect from "effect/Effect"
+import { afterEach, describe, expect, it } from "vitest"
+import { makePsionicClient } from "@openagentsinc/agent/client/index.ts"
+import type { ChatEndpoint } from "../src/chat/provider.ts"
+import { PsionicDaemonServer } from "../src/server/index.ts"
+
+const tempDirs: Array<string> = []
+
+function makeTempDir(prefix: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
+  tempDirs.push(dir)
+  return dir
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()
+    if (dir) {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  }
+})
+
+const mockEndpoint: ChatEndpoint = {
+  provider: "openai-compatible",
+  protocol: "openai",
+  baseUrl: "http://127.0.0.1:18099/v1",
+  model: "mock-restart-model"
+}
+
+function makeSseTextResponse(text: string): Response {
+  const payload =
+    `data: ${JSON.stringify({
+      choices: [{ delta: { content: text }, finish_reason: "stop" }],
+      usage: { prompt_tokens: 20, completion_tokens: 10 }
+    })}\n\n` + `data: [DONE]\n\n`
+  return new Response(payload, {
+    status: 200,
+    headers: { "content-type": "text/event-stream" }
+  })
+}
+
+describe("PsionicDaemonServer SQLite persistence, SIGKILL recovery & history hydration (#15034)", () => {
+  it("survives real OS SIGKILL mid-approval, deduplicates clientMessageId, and resumes .jsonl conversation history on respawnCount === 0", async () => {
+    const root = makeTempDir("oa-daemon-sigkill-")
+    const homeDir = path.join(root, "home")
+    const daemonDir = path.join(root, "daemon")
+    const wsDir = path.join(root, "ws")
+    fs.mkdirSync(homeDir, { recursive: true })
+    fs.mkdirSync(daemonDir, { recursive: true })
+    fs.mkdirSync(wsDir, { recursive: true })
+
+    const readyFilePath = path.join(root, "ready.json")
+    const repoServerIndex = path.resolve(import.meta.dirname, "../src/server/index.ts")
+    const childScriptSource = `
+import fs from "node:fs"
+import { Effect } from "effect"
+import { PsionicDaemonServer } from ${JSON.stringify(repoServerIndex)}
+
+const daemonDir = process.env.OA_TEST_DAEMON_DIR!
+const homeDir = process.env.OA_TEST_HOME_DIR!
+const wsDir = process.env.OA_TEST_WS_DIR!
+const readyPath = process.env.OA_TEST_READY_PATH!
+
+const gatedTool = {
+  name: "gated_probe",
+  description: "Requires approval",
+  origin: "builtin",
+  parameters: { type: "object", properties: { target: { type: "string" } }, required: ["target"] },
+  readOnly: false,
+  concurrencySafe: false,
+  destructive: true,
+  isEnabled: () => true,
+  isReadOnly: () => false,
+  isConcurrencySafe: () => false,
+  isDestructive: () => true,
+  summarizeArgs: (raw) => raw,
+  executeRaw: () => Effect.succeed({ ok: true, preview: "ok", content: "ok" })
+}
+
+const daemon = new PsionicDaemonServer({
+  daemonDir,
+  homeDir,
+  defaultCwd: wsDir,
+  port: 0,
+  defaultEndpoint: {
+    provider: "openai-compatible",
+    protocol: "openai",
+    baseUrl: "http://127.0.0.1:18099/v1",
+    model: "mock-restart-model"
+  },
+  defaultTools: [gatedTool],
+  defaultSessionOptions: {
+    homeDir,
+    permissionMode: "ask",
+    toolSurfaceMode: "all",
+    toolsFilter: ["gated_probe"],
+    decisionSettings: { enabled: false },
+    loadSettingsPermissions: false,
+    persistGoal: false,
+    enableMemory: false
+  },
+  fetchImpl: async (input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+    if (
+      url.endsWith("/models") ||
+      url.endsWith("/props") ||
+      url.endsWith("/health") ||
+      url.endsWith("/server_info") ||
+      !init?.body
+    ) {
+      return new Response(JSON.stringify({ ok: true, data: [] }), {
+        status: 200,
+        headers: { "content-type": "application/json" }
+      })
+    }
+    const body = JSON.parse(String(init.body))
+    const msgs = Array.isArray(body.messages) ? body.messages : []
+    const last = msgs[msgs.length - 1]
+    const content = typeof last?.content === "string" ? last.content : ""
+    if (content.includes("TRIGGER_APPROVAL_HANG")) {
+      const tc = {
+        choices: [{
+          delta: {
+            tool_calls: [{
+              index: 0,
+              id: "call_hang_1",
+              type: "function",
+              function: { name: "gated_probe", arguments: JSON.stringify({ target: "prod" }) }
+            }]
+          },
+          finish_reason: "tool_calls"
+        }],
+        usage: { prompt_tokens: 15, completion_tokens: 8 }
+      }
+      return new Response("data: " + JSON.stringify(tc) + "\\n\\ndata: [DONE]\\n\\n", {
+        status: 200,
+        headers: { "content-type": "text/event-stream" }
+      })
+    }
+    const reply = {
+      choices: [{ delta: { content: "Remembered canary: ZETA-909" }, finish_reason: "stop" }],
+      usage: { prompt_tokens: 18, completion_tokens: 9 }
+    }
+    return new Response("data: " + JSON.stringify(reply) + "\\n\\ndata: [DONE]\\n\\n", {
+      status: 200,
+      headers: { "content-type": "text/event-stream" }
+    })
+  }
+})
+
+const state = await daemon.start()
+fs.writeFileSync(readyPath, JSON.stringify(state))
+await new Promise(() => {})
+`
+
+    const child = spawn("bun", ["--conditions=development", "-e", childScriptSource], {
+      cwd: path.resolve(import.meta.dirname, ".."),
+      stdio: ["ignore", "pipe", "pipe"],
+      env: {
+        ...process.env,
+        SSH_CONNECTION: "1",
+        OA_TEST_DAEMON_DIR: daemonDir,
+        OA_TEST_HOME_DIR: homeDir,
+        OA_TEST_WS_DIR: wsDir,
+        OA_TEST_READY_PATH: readyFilePath
+      }
+    })
+
+    let childStderr = ""
+    child.stderr?.on("data", (chunk: Buffer) => {
+      childStderr += chunk.toString("utf8")
+    })
+
+    const waitForReady = async (): Promise<{
+      readonly url: string
+      readonly token: string
+      readonly pid: number
+    }> => {
+      const deadline = Date.now() + 15_000
+      while (Date.now() < deadline) {
+        if (fs.existsSync(readyFilePath)) {
+          const text = fs.readFileSync(readyFilePath, "utf8").trim()
+          if (text.length > 0) {
+            return JSON.parse(text) as { url: string; token: string; pid: number }
+          }
+        }
+        if (child.exitCode !== null) {
+          throw new Error(`Child daemon exited early (${child.exitCode}): ${childStderr}`)
+        }
+        await new Promise((r) => setTimeout(r, 40))
+      }
+      throw new Error(`Timed out waiting for child daemon ready.json: ${childStderr}`)
+    }
+
+    let sessionId = ""
+    let turn1Receipt!: { turnNumber: number; startSeq: number }
+    let preKillSeq = 0
+    let orphanApprovalId = ""
+
+    try {
+      const state1 = await waitForReady()
+      const client1 = makePsionicClient({
+        baseUrl: state1.url,
+        token: state1.token,
+        directory: wsDir
+      })
+
+      const created = await Effect.runPromise(
+        client1.createSession({
+          cwd: wsDir,
+          title: "Durable Mobile Thread",
+          permissionMode: "ask"
+        })
+      )
+      sessionId = created.id
+
+      const res1 = await Effect.runPromise(
+        client1.prompt(sessionId, {
+          prompt: "Store canary code ZETA-909",
+          clientMessageId: "msg_mobile_1",
+          wait: true
+        })
+      )
+      expect(res1.accepted).toBe(true)
+      turn1Receipt = { turnNumber: res1.turnNumber, startSeq: res1.startSeq }
+
+      // Start Turn 2 which blocks on tool approval
+      await Effect.runPromise(
+        client1.prompt(sessionId, {
+          prompt: "TRIGGER_APPROVAL_HANG",
+          clientMessageId: "msg_mobile_2",
+          wait: false
+        })
+      )
+
+      const approvalDeadline = Date.now() + 8_000
+      while (Date.now() < approvalDeadline) {
+        const cur = await Effect.runPromise(client1.getSession(sessionId))
+        if (cur.status === "waiting_approval" && cur.pendingApprovals.length > 0) {
+          preKillSeq = cur.latestSeq
+          orphanApprovalId = cur.pendingApprovals[0]!.approvalID
+          break
+        }
+        await new Promise((r) => setTimeout(r, 30))
+      }
+      expect(orphanApprovalId.length).toBeGreaterThan(0)
+      expect(preKillSeq).toBeGreaterThan(turn1Receipt.startSeq)
+
+      // Real OS SIGKILL (kill -9) — zero graceful shutdown handlers run!
+      child.kill("SIGKILL")
+      await new Promise<void>((resolve) => {
+        if (child.exitCode !== null || child.signalCode !== null) {
+          resolve()
+          return
+        }
+        child.once("exit", () => resolve())
+      })
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill("SIGKILL")
+      }
+    }
+
+    // Boot Generation 2 in-process against the exact same daemonDir & homeDir!
+    let llmCallCountGen2 = 0
+    const capturedMessagesGen2: Array<ReadonlyArray<{ role?: string; content?: unknown }>> = []
+    const daemon2 = new PsionicDaemonServer({
+      daemonDir,
+      homeDir,
+      defaultCwd: wsDir,
+      port: 0,
+      defaultEndpoint: mockEndpoint,
+      defaultSessionOptions: {
+        homeDir,
+        decisionSettings: { enabled: false },
+        loadSettingsPermissions: false,
+        persistGoal: false,
+        enableMemory: false
+      },
+      fetchImpl: async (input, init) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+        if (
+          url.endsWith("/models") ||
+          url.endsWith("/props") ||
+          url.endsWith("/health") ||
+          url.endsWith("/server_info") ||
+          !init?.body
+        ) {
+          return new Response(JSON.stringify({ ok: true, data: [] }), {
+            status: 200,
+            headers: { "content-type": "application/json" }
+          })
+        }
+        const parsed = JSON.parse(String(init.body)) as {
+          messages?: ReadonlyArray<{ role?: string; content?: unknown }>
+        }
+        if (!Array.isArray(parsed.messages) || parsed.messages.length === 0) {
+          return new Response(JSON.stringify({ ok: true }), {
+            status: 200,
+            headers: { "content-type": "application/json" }
+          })
+        }
+        llmCallCountGen2 += 1
+        capturedMessagesGen2.push(parsed.messages)
+        return makeSseTextResponse("Confirmed canary ZETA-909 after restart!")
+      }
+    })
+
+    try {
+      const state2 = await daemon2.start()
+      const client2 = makePsionicClient({
+        baseUrl: state2.url,
+        token: state2.token,
+        directory: wsDir
+      })
+
+      // 1. GET /api/session immediately lists the persisted session in idle state with 0 pending approvals
+      const listed = await Effect.runPromise(client2.listSessions({ directory: wsDir }))
+      const recovered = listed.find((s) => s.id === sessionId)
+      expect(recovered).toBeDefined()
+      expect(recovered?.title).toBe("Durable Mobile Thread")
+      expect(recovered?.status).toBe("idle")
+      expect(recovered?.pendingApprovals).toEqual([])
+      expect(recovered?.latestSeq).toBe(preKillSeq + 1)
+      expect(recovered?.respawnCount).toBe(0)
+
+      // 2. GET /api/session/:id/log?after=<preKillSeq> replays synthesized turn_aborted at preKillSeq + 1
+      const logsRes = await daemon2.getSessionLogs(sessionId, { sinceSeq: preKillSeq })
+      expect(logsRes.events).toHaveLength(1)
+      expect(logsRes.events[0]?.type).toBe("turn_aborted")
+      expect(logsRes.events[0]?.seq).toBe(preKillSeq + 1)
+
+      // 3. Stale approval settlement returns alreadyResolved: true (409 ApprovalAlreadySettledError)
+      const staleSettle = await daemon2.respondApproval(sessionId, orphanApprovalId, {
+        decision: "allow",
+        source: "mobile-retry"
+      })
+      expect(staleSettle.ok).toBe(false)
+      expect(staleSettle.alreadyResolved).toBe(true)
+
+      // 4. Retrying Turn 1's clientMessageId returns identical receipt with 0 LLM calls!
+      const dedupRes = await Effect.runPromise(
+        client2.prompt(sessionId, {
+          prompt: "Store canary code ZETA-909",
+          metadata: { clientMessageId: "msg_mobile_1" },
+          wait: true
+        })
+      )
+      expect(dedupRes.accepted).toBe(true)
+      expect(dedupRes.turnNumber).toBe(turn1Receipt.turnNumber)
+      expect(dedupRes.startSeq).toBe(turn1Receipt.startSeq)
+      expect(llmCallCountGen2).toBe(0)
+
+      // 5. Next prompt lazily opens & parses <sessionId>.jsonl on respawnCount === 0, preserving Turn 1 history!
+      const followupRes = await Effect.runPromise(
+        client2.prompt(sessionId, {
+          prompt: "What was the canary code?",
+          clientMessageId: "msg_mobile_3",
+          wait: true
+        })
+      )
+      expect(followupRes.accepted).toBe(true)
+      expect(llmCallCountGen2).toBe(1)
+
+      const serializedPayload = JSON.stringify(capturedMessagesGen2[0] ?? [])
+      expect(serializedPayload).toContain("Store canary code ZETA-909")
+      expect(serializedPayload).toContain("Remembered canary: ZETA-909")
+      expect(serializedPayload).toContain("What was the canary code?")
+    } finally {
+      await daemon2.stop()
+    }
+  }, 30_000)
+})

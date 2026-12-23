@@ -141,6 +141,9 @@ export interface CreateSessionRequest {
   readonly reasoningEffort?: string | undefined
   readonly headless?: boolean | undefined
   readonly maxEventBufferSize?: number | undefined
+  readonly transcriptPath?: string | undefined
+  readonly driverKind?: string | undefined
+  readonly driverMeta?: Readonly<Record<string, unknown>> | undefined
 }
 
 export const CreateSessionRequest = Schema.Struct({
@@ -157,7 +160,10 @@ export const CreateSessionRequest = Schema.Struct({
   permissionMode: Schema.optional(Schema.String),
   reasoningEffort: Schema.optional(Schema.String),
   headless: Schema.optional(Schema.Boolean),
-  maxEventBufferSize: Schema.optional(Schema.Int)
+  maxEventBufferSize: Schema.optional(Schema.Int),
+  transcriptPath: Schema.optional(Schema.String),
+  driverKind: Schema.optional(Schema.String),
+  driverMeta: Schema.optional(Schema.Record(Schema.String, Schema.Unknown))
 })
 
 export interface PromptSessionRequest {
@@ -165,6 +171,7 @@ export interface PromptSessionRequest {
   readonly delivery?: "prompt" | "steer" | undefined
   readonly wait?: boolean | undefined
   readonly images?: ReadonlyArray<unknown> | undefined
+  readonly clientMessageId?: string | undefined
   readonly metadata?: Readonly<Record<string, unknown>> | undefined
 }
 
@@ -173,6 +180,7 @@ export const PromptSessionRequest = Schema.Struct({
   delivery: Schema.optional(Schema.Literals(["prompt", "steer"])),
   wait: Schema.optional(Schema.Boolean),
   images: Schema.optional(Schema.Array(Schema.Unknown)),
+  clientMessageId: Schema.optional(Schema.String),
   metadata: Schema.optional(Schema.Record(Schema.String, Schema.Unknown))
 })
 
@@ -218,12 +226,14 @@ export interface RewindSessionRequest {
   readonly turns?: number | undefined
   readonly targetTurn?: number | undefined
   readonly mode?: "conversation" | "code" | "both" | undefined
+  readonly force?: boolean | undefined
 }
 
 export const RewindSessionRequest = Schema.Struct({
   turns: Schema.optional(Schema.Int),
   targetTurn: Schema.optional(Schema.Int),
-  mode: Schema.optional(Schema.Literals(["conversation", "code", "both"]))
+  mode: Schema.optional(Schema.Literals(["conversation", "code", "both"])),
+  force: Schema.optional(Schema.Boolean)
 })
 
 export interface RewindSessionResponse {

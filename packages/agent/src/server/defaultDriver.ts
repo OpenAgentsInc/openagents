@@ -168,7 +168,11 @@ export function makePsionicEngineSessionDriver(
           options.defaultContextWindowTokens ??
           DEFAULT_LOCAL_CONTEXT_WINDOW_TOKENS
 
-        let history: Array<EngineChatMessage> = []
+        const rawMetaHistory =
+          ctx.driverMeta?.["history"] ?? ctx.request.driverMeta?.["history"]
+        let history: Array<EngineChatMessage> = Array.isArray(rawMetaHistory)
+          ? [...(rawMetaHistory as ReadonlyArray<EngineChatMessage>)]
+          : []
         let lastSessionTurnProvenance: ReadonlyArray<CapabilityProvenanceItem> | undefined
         let activeTurnCtx: SessionDriverTurnContext | undefined
         const fileStateCache = new FileStateCache()
@@ -552,6 +556,9 @@ export function makePsionicEngineSessionDriver(
           getHasForegroundTask: () => taskRuntime.hasForegroundTask(),
           getRunningBackgroundBashCount: () => taskRuntime.getRunningBackgroundBashCount(),
           getRunningTaskCount: () => taskRuntime.getRunningTaskCount(),
+          getDriverKind: () => ctx.driverKind ?? "psionic",
+          getDriverMeta: () =>
+            history.length > 0 ? { history: [...history] } : undefined,
           runTurn: (turnCtx) =>
             Effect.gen(function* () {
               if (turnCtx.signal.aborted) {

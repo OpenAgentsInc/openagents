@@ -29,6 +29,7 @@ import {
   resolveServiceFilePath,
   writeServiceRegistrationAtomicSync,
   type LoopbackWebServeOptions,
+  type PsionicSessionDriver,
   type StartedServerProcess,
   type StdinLikeStream
 } from "@openagentsinc/agent/server/index.ts"
@@ -92,6 +93,10 @@ export interface PsionicDaemonServerOptions {
   readonly defaultTools?: ReadonlyArray<WorkspaceTool> | undefined
   readonly defaultCwd?: string | undefined
   readonly homeDir?: string | undefined
+  readonly sessionsDir?: string | undefined
+  readonly persistSession?: boolean | undefined
+  readonly stateDbPath?: string | false | undefined
+  readonly drivers?: Readonly<Record<string, PsionicSessionDriver>> | undefined
   readonly configDir?: string | undefined
   readonly adminSkillsDir?: string | null | undefined
   readonly managedSettingsPath?: string | null | undefined
@@ -354,8 +359,15 @@ export class PsionicDaemonServer {
             sub.push(daemonEvent)
           }
         })
+        const effectiveSessionsDir =
+          self.options.sessionsDir ??
+          (self.options.homeDir
+            ? undefined
+            : path.join(path.dirname(self.serviceFile), "sessions"))
         const driver = makeChatSessionDriver({
           homeDir: self.options.homeDir,
+          sessionsDir: effectiveSessionsDir,
+          persistSession: self.options.persistSession,
           fetchImpl: self.options.fetchImpl,
           sessionFactory: self.options.sessionFactory,
           defaultEndpoint: self.options.defaultEndpoint,
@@ -372,9 +384,17 @@ export class PsionicDaemonServer {
           version: PSIONIC_CODE_VERSION,
           maxEventBufferSize: self.options.maxEventBufferSize,
           serviceFile: self.serviceFile,
+          homeDir: self.options.homeDir,
+          stateDbPath:
+            self.options.stateDbPath !== undefined
+              ? self.options.stateDbPath
+              : self.options.persistSession === false
+                ? false
+                : undefined,
           pairingStateDir: path.dirname(self.serviceFile),
           defaultDirectory: defaultCwd,
           driver,
+          drivers: self.options.drivers,
           fallbackWebHandler: async (req) => {
             if (
               typeof __PSIONIC_FEATURE_WALLET__ !== "undefined" &&
@@ -655,7 +675,9 @@ export class PsionicDaemonServer {
         .promptSession(sessionId, {
           prompt: input.prompt,
           images: input.images,
-          wait: input.wait
+          wait: input.wait,
+          clientMessageId: input.clientMessageId,
+          metadata: input.metadata
         })
         .pipe(
           Effect.map((res) => ({

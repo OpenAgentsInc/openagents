@@ -12,9 +12,12 @@ export {
   SESSION_CATALOG_SCHEMA_VERSION,
   applySessionCatalogMigrations,
   applySqlitePragmas,
+  isNetworkFilesystemPath,
   migrationLockForPath,
   restrictSqliteFilesToOwner,
   type AppliedCatalogSchemaInfo,
+  type ApplySqlitePragmasOptions,
+  type NetworkFsProbeOptions,
   type SessionFtsLayout
 } from "./migrations.ts"
 

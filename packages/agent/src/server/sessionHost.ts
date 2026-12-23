@@ -1,8 +1,9 @@
 /**
  * `SessionHost` Effect v4 service orchestrating `PsionicEngine` (`SessionRunner` +
- * `SessionEventBus` + `TaskRuntimeService`), sequenced Tier 2 session logs
- * (`after=<seq>&follow=true`), single-winner approval settlement (`409 ApprovalAlreadySettledError`),
- * `Ctrl+B` foreground promotion (`/background`), `/tasks`, and idle `<task-notification>` auto-wakeup.
+ * `SessionEventBus` + `TaskRuntimeService`), SQLite-persisted sessions/events/approvals/receipts
+ * (`#15034`), sequenced Tier 2 session logs (`after=<seq>&follow=true`), single-winner approval
+ * settlement (`409 ApprovalAlreadySettledError`), `Ctrl+B` foreground promotion (`/background`),
+ * `/tasks`, and idle `<task-notification>` auto-wakeup.
  */
 import * as Cause from "effect/Cause"
 import * as Clock from "effect/Clock"
@@ -12,8 +13,10 @@ import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
 import * as Layer from "effect/Layer"
+import * as Option from "effect/Option"
 import * as Queue from "effect/Queue"
 import * as Scope from "effect/Scope"
+import * as Semaphore from "effect/Semaphore"
 import * as Stream from "effect/Stream"
 import { Teardown, withoutParentSpan } from "@openagentsinc/shared/effect"
 import {
@@ -21,12 +24,7 @@ import {
   formatTaskNotificationsBlock,
   SessionEventBus,
   SessionRunner,
-  TaskRuntimeService,
-  type PsionicEngineServices,
-  type SessionEventBusShape,
-  type SessionRunnerShape,
-  type TaskRuntime,
-  type TaskState
+  TaskRuntimeService
 } from "../psionic-engine/index.ts"
 import {
   ApprovalAlreadySettledError,
@@ -52,55 +50,36 @@ import type {
   SessionStatus,
   SessionSummaryInfo,
   SessionTaskOutputDeltaInfo,
-  SessionTaskSummary,
   SettleApprovalRequest
 } from "../protocol/session.ts"
 import { makePsionicEngineSessionDriver } from "./defaultDriver.ts"
 import { EventFeed } from "./eventFeed.ts"
+import {
+  buildLogEntryInMemory,
+  extractClientMessageId,
+  makeSqliteSessionHostStore,
+  noopSessionHostStore,
+  rehydrateBootSessionsEffect,
+  syncMetadataFromInstance,
+  toManagedSessionSummary,
+  toPersistedSessionStateRow,
+  toSessionTaskSummary,
+  type DaemonCommandReceiptRecord,
+  type HydratedSessionRuntime,
+  type ManagedEngineSession,
+  type PendingApprovalSlot,
+  type PersistedDaemonSessionRow
+} from "./sessionHostStore.ts"
 import type {
   ApprovalPromptInput,
   ApprovalSettlementResult,
-  PsionicSessionInstance,
+  PsionicSessionDriver,
   SessionHostOptions,
   SessionHostShape
 } from "./sessionTypes.ts"
 
 export const DEFAULT_SESSION_LOG_BUFFER_SIZE = 4_096
 export const DEFAULT_SHUTDOWN_DEADLINE_MS = 10_000
-
-interface PendingApprovalSlot {
-  readonly snapshot: ApprovalRequestSnapshot
-  readonly deferred: Deferred.Deferred<ApprovalSettlementResult>
-  settled: boolean
-}
-
-interface ManagedEngineSession {
-  readonly id: string
-  readonly cwd: string
-  readonly createdAt: string
-  readonly createRequest: CreateSessionRequest
-  readonly maxEventBufferSize: number
-  readonly engineScope: Scope.Closeable
-  readonly engineCtx: Context.Context<PsionicEngineServices>
-  readonly runner: SessionRunnerShape
-  readonly bus: SessionEventBusShape
-  readonly taskRuntime: TaskRuntime
-  readonly userStoppedTaskIds: Set<string>
-  instance: PsionicSessionInstance
-  status: SessionStatus
-  updatedAt: string
-  turns: number
-  respawnCount: number
-  totalInputTokens: number
-  totalOutputTokens: number
-  lastError?: string | undefined
-  nextSeq: number
-  readonly logBuffer: Array<SessionLogEntry>
-  readonly logSubscribers: Set<Queue.Queue<SessionLogEntry, Cause.Done>>
-  readonly pendingApprovals: Map<string, PendingApprovalSlot>
-  readonly settledApprovals: Map<string, ApprovalSettlementResult>
-  activeTurnDone?: Deferred.Deferred<void> | undefined
-}
 
 export class SessionHost extends Context.Service<SessionHost, SessionHostShape>()(
   "@openagentsinc/agent/server/SessionHost"
@@ -114,21 +93,6 @@ const nextRandomId = (prefix: string, nowMs: number): string => {
       ? globalThis.crypto.randomUUID().replaceAll("-", "").slice(0, 12)
       : `${nowMs.toString(36)}${idSeq.toString(36)}`
   return `${prefix}_${rand}`
-}
-
-function toSessionTaskSummary(task: TaskState): SessionTaskSummary {
-  return {
-    id: task.id,
-    kind: task.kind,
-    status: task.status,
-    label: task.label,
-    outputFile: task.outputFile,
-    startedAt: task.startedAt,
-    ...(task.finishedAt !== undefined ? { finishedAt: task.finishedAt } : {}),
-    ...(task.exitCode !== undefined ? { exitCode: task.exitCode } : {}),
-    ...(task.error !== undefined ? { error: task.error } : {}),
-    ...(task.pid !== undefined ? { pid: task.pid } : {})
-  }
 }
 
 export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(function* (
@@ -152,69 +116,30 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
     50,
     options.shutdownDeadlineMs ?? DEFAULT_SHUTDOWN_DEADLINE_MS
   )
-  const driver = options.driver ?? makePsionicEngineSessionDriver()
+  const defaultDriver = options.driver ?? makePsionicEngineSessionDriver()
+  const resolveDriver = (driverKind: string): PsionicSessionDriver =>
+    options.drivers?.[driverKind] ?? defaultDriver
+
+  // Register SQLite store finalizer BEFORE `beginShutdown` so LIFO scope close flushes active turns first.
+  const store =
+    options.stateDbPath === false
+      ? noopSessionHostStore
+      : yield* makeSqliteSessionHostStore(options.stateDbPath ?? ":memory:")
+
   const sessions = new Map<string, ManagedEngineSession>()
   const creatingSessionIds = new Set<string>()
   let shuttingDown = false
 
-  const toSummary = (entry: ManagedEngineSession): SessionSummaryInfo => {
-    const reasoningEffort = entry.instance.getReasoningEffort?.()
-    const contextWindowTokens = entry.instance.getContextWindowTokens?.()
-    const availableModels = entry.instance.getAvailableModels?.()
-    const hasForegroundTask =
-      entry.instance.getHasForegroundTask?.() ?? entry.taskRuntime.hasForegroundTask()
-    const runningBackgroundBashCount =
-      entry.instance.getRunningBackgroundBashCount?.() ??
-      entry.taskRuntime.getRunningBackgroundBashCount()
-    const runningTaskCount =
-      entry.instance.getRunningTaskCount?.() ?? entry.taskRuntime.getRunningTaskCount()
-    return {
-      id: entry.id,
-      title: entry.instance.getTitle?.() ?? "Psionic Session",
-      status: entry.status,
-      cwd: entry.cwd,
-      model: entry.instance.getModel(),
-      provider: entry.instance.getProvider(),
-      baseUrl: entry.instance.getBaseUrl(),
-      permissionMode: entry.instance.getPermissionMode(),
-      ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
-      createdAt: entry.createdAt,
-      updatedAt: entry.updatedAt,
-      turns: entry.turns,
-      respawnCount: entry.respawnCount,
-      latestSeq: entry.nextSeq - 1,
-      oldestBufferedSeq: entry.logBuffer[0]?.seq ?? 0,
-      bufferedEventCount: entry.logBuffer.length,
-      subscriberCount: entry.logSubscribers.size,
-      totalInputTokens: entry.totalInputTokens,
-      totalOutputTokens: entry.totalOutputTokens,
-      ...(contextWindowTokens !== undefined ? { contextWindowTokens } : {}),
-      ...(availableModels !== undefined ? { availableModels: [...availableModels] } : {}),
-      pendingApprovals: [...entry.pendingApprovals.values()].map((p) => p.snapshot),
-      hasForegroundTask,
-      runningBackgroundBashCount,
-      runningTaskCount,
-      ...(entry.lastError !== undefined ? { lastError: entry.lastError } : {})
-    }
-  }
+  const toPersistedRow = (entry: ManagedEngineSession): PersistedDaemonSessionRow =>
+    toPersistedSessionStateRow(entry, defaultBufferSize)
 
-  const appendLog = (
+  const toSummary = toManagedSessionSummary
+
+  const broadcastLogEntry = (
     entry: ManagedEngineSession,
-    type: SessionLogEventType,
-    extra: Omit<SessionLogEntry, "seq" | "sessionID" | "timestamp" | "type"> = {},
-    nowMs = Date.now()
-  ): SessionLogEntry => {
-    const seq = entry.nextSeq
-    entry.nextSeq += 1
-    const timestamp = new Date(nowMs).toISOString()
-    entry.updatedAt = timestamp
-    const logItem: SessionLogEntry = {
-      seq,
-      sessionID: entry.id,
-      timestamp,
-      type,
-      ...extra
-    }
+    logItem: SessionLogEntry,
+    nowMs: number
+  ): void => {
     entry.logBuffer.push(logItem)
     if (entry.logBuffer.length > entry.maxEventBufferSize) {
       entry.logBuffer.splice(0, entry.logBuffer.length - entry.maxEventBufferSize)
@@ -233,8 +158,63 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
       },
       nowMs
     )
-    return logItem
   }
+
+  const appendLog = (
+    entry: ManagedEngineSession,
+    type: SessionLogEventType,
+    extra: Omit<SessionLogEntry, "seq" | "sessionID" | "timestamp" | "type"> = {},
+    nowMs = Date.now(),
+    patch?: {
+      readonly status?: SessionStatus | undefined
+      readonly lastError?: string | null | undefined
+      readonly inputTokensDelta?: number | undefined
+      readonly outputTokensDelta?: number | undefined
+      readonly respawnCount?: number | undefined
+      readonly turns?: number | undefined
+    }
+  ): Effect.Effect<SessionLogEntry> =>
+    Effect.uninterruptible(
+      entry.logMutex.withPermits(1)(
+        Effect.gen(function* () {
+          if (patch?.inputTokensDelta) {
+            entry.totalInputTokens += patch.inputTokensDelta
+          }
+          if (patch?.outputTokensDelta) {
+            entry.totalOutputTokens += patch.outputTokensDelta
+          }
+          if (patch?.respawnCount !== undefined) {
+            entry.respawnCount = patch.respawnCount
+          }
+          if (patch?.turns !== undefined) {
+            entry.turns = patch.turns
+          }
+          if (patch?.status !== undefined) {
+            entry.status = patch.status
+          }
+          if (patch?.lastError !== undefined) {
+            entry.lastError = patch.lastError ?? undefined
+          }
+          const logItem = buildLogEntryInMemory(entry, type, extra, nowMs)
+          yield* store.appendEvent({
+            session: toPersistedRow(entry),
+            entry: logItem,
+            maxEventBufferSize: entry.maxEventBufferSize
+          })
+          broadcastLogEntry(entry, logItem, nowMs)
+          return logItem
+        })
+      )
+    )
+
+  // Startup rehydration (`O(1)` memory per session; lazy `PsionicSessionInstance` hydration)
+  yield* rehydrateBootSessionsEffect({
+    store,
+    sessions,
+    defaultBufferSize,
+    startedAtMs,
+    startedAtIso
+  })
 
   const requireSession = (
     sessionID: string
@@ -274,6 +254,130 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
     | ((entry: ManagedEngineSession, wakeupPrompt: string) => void)
     | undefined
 
+  const publishSummarySync = (target: ManagedEngineSession): void => {
+    const ts = Date.now()
+    target.updatedAt = new Date(ts).toISOString()
+    feed.publishSync(
+      {
+        type: "session.updated",
+        directory: target.cwd,
+        sessionID: target.id,
+        data: toSummary(target) as unknown as Record<string, unknown>
+      },
+      ts
+    )
+  }
+
+  const buildEngineRuntimeForSession = (
+    sessionId: string,
+    getManaged: () => ManagedEngineSession | undefined
+  ) =>
+    Effect.gen(function* () {
+      const engineScope = yield* Scope.fork(hostScope)
+      const baseCompile = options.engineCompileOptions
+      const engineCtx = yield* Layer.buildWithScope(
+        compilePsionicEngineLayer({
+          ...baseCompile,
+          sessionId,
+          onForegroundChange: (hasForeground) => {
+            baseCompile?.onForegroundChange?.(hasForeground)
+            const cur = getManaged()
+            if (cur && !shuttingDown && sessions.has(cur.id)) {
+              publishSummarySync(cur)
+            }
+          },
+          onTaskUpdate: (snap) => {
+            baseCompile?.onTaskUpdate?.(snap)
+            const cur = getManaged()
+            if (!cur || !cur.hydrated || shuttingDown || !sessions.has(cur.id)) return
+            publishSummarySync(cur)
+            if (snap.status === "stopped" && cur.userStoppedTaskIds.delete(snap.id)) {
+              cur.hydrated.taskRuntime.drainPendingNotifications()
+              return
+            }
+            if (
+              options.autoWakeupOnTaskCompletion !== false &&
+              cur.status === "idle" &&
+              !cur.hydrated.runner.isActiveSync(cur.id) &&
+              cur.hydrated.taskRuntime.hasPendingNotifications()
+            ) {
+              const notes = cur.hydrated.taskRuntime.drainPendingNotifications()
+              if (notes.length > 0) {
+                triggerAutoWakeupPrompt?.(cur, formatTaskNotificationsBlock(notes))
+              }
+            }
+          }
+        }),
+        engineScope
+      ).pipe(withoutParentSpan)
+
+      const runner = Context.get(engineCtx, SessionRunner)
+      const bus = Context.get(engineCtx, SessionEventBus)
+      const taskRuntime = Context.get(engineCtx, TaskRuntimeService)
+      return { engineScope, engineCtx, runner, bus, taskRuntime }
+    })
+
+  const ensureHydrated = Effect.fn("PsionicServer.SessionHost.ensureHydrated")(function* (
+    entry: ManagedEngineSession
+  ): Effect.fn.Return<HydratedSessionRuntime, InvalidRequestError> {
+    if (entry.hydrated !== undefined) {
+      return entry.hydrated
+    }
+    return yield* entry.hydrationMutex.withPermits(1)(
+      Effect.gen(function* () {
+        if (entry.hydrated !== undefined) {
+          return entry.hydrated
+        }
+        const built = yield* buildEngineRuntimeForSession(entry.id, () => entry)
+        const hydrateReq: CreateSessionRequest = {
+          ...entry.createRequest,
+          sessionID: entry.id,
+          resumeSessionID: entry.createRequest.resumeSessionID ?? entry.id,
+          title: entry.title,
+          cwd: entry.cwd,
+          model: entry.model,
+          provider: entry.provider,
+          baseUrl: entry.baseUrl,
+          permissionMode: entry.permissionMode,
+          ...(entry.reasoningEffort !== undefined
+            ? { reasoningEffort: entry.reasoningEffort }
+            : {}),
+          ...(entry.transcriptPath !== undefined ? { transcriptPath: entry.transcriptPath } : {}),
+          driverKind: entry.driverKind,
+          ...(entry.driverMeta !== undefined ? { driverMeta: entry.driverMeta } : {})
+        }
+        const targetDriver = resolveDriver(entry.driverKind)
+        const instance = yield* targetDriver
+          .createSession({
+            sessionID: entry.id,
+            cwd: entry.cwd,
+            request: hydrateReq,
+            respawnCount: entry.respawnCount,
+            engineContext: built.engineCtx,
+            isRehydration: true,
+            transcriptPath: entry.transcriptPath,
+            driverKind: entry.driverKind,
+            driverMeta: entry.driverMeta
+          })
+          .pipe(
+            Effect.onError(() => Scope.close(built.engineScope, Exit.void).pipe(Effect.ignore))
+          )
+
+        const runtime: HydratedSessionRuntime = {
+          ...built,
+          instance
+        }
+        entry.hydrated = runtime
+        const prevTranscriptPath = entry.transcriptPath
+        syncMetadataFromInstance(entry)
+        if (entry.transcriptPath !== prevTranscriptPath) {
+          yield* store.upsertSession(toPersistedRow(entry))
+        }
+        return runtime
+      })
+    )
+  })
+
   const createSession = Effect.fn("PsionicServer.SessionHost.createSession")(function* (
     request: CreateSessionRequest,
     fallbackDirectory?: string
@@ -294,73 +398,42 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
     }
     creatingSessionIds.add(id)
     const cwd = request.cwd?.trim() || fallbackDirectory || defaultDirectory
+    const driverKind = request.driverKind?.trim() || "psionic"
     return yield* Effect.gen(function* () {
-      const engineScope = yield* Scope.fork(hostScope)
       let managedRef: ManagedEngineSession | undefined
-      const userStoppedTaskIds = new Set<string>()
-      const baseCompile = options.engineCompileOptions
+      const built = yield* buildEngineRuntimeForSession(id, () => managedRef)
+      const targetDriver = resolveDriver(driverKind)
+      const instance = yield* targetDriver
+        .createSession({
+          sessionID: id,
+          cwd,
+          request,
+          respawnCount: 0,
+          engineContext: built.engineCtx,
+          transcriptPath: request.transcriptPath,
+          driverKind,
+          driverMeta: request.driverMeta
+        })
+        .pipe(Effect.onError(() => Scope.close(built.engineScope, Exit.void).pipe(Effect.ignore)))
 
-      const publishSummarySync = (target: ManagedEngineSession): void => {
-        const ts = Date.now()
-        target.updatedAt = new Date(ts).toISOString()
-        feed.publishSync(
-          {
-            type: "session.updated",
-            directory: target.cwd,
-            sessionID: target.id,
-            data: toSummary(target) as unknown as Record<string, unknown>
-          },
-          ts
-        )
+      if (shuttingDown) {
+        if (instance.dispose) {
+          yield* instance.dispose().pipe(Effect.ignore)
+        }
+        yield* Scope.close(built.engineScope, Exit.void).pipe(Effect.ignore)
+        return yield* new ServerShuttingDownError({
+          message: "Server is shutting down and cannot create new sessions"
+        })
       }
 
-      const engineCtx = yield* Layer.buildWithScope(
-        compilePsionicEngineLayer({
-          ...baseCompile,
-          sessionId: id,
-          onForegroundChange: (hasForeground) => {
-            baseCompile?.onForegroundChange?.(hasForeground)
-            if (managedRef && !shuttingDown && sessions.has(managedRef.id)) {
-              publishSummarySync(managedRef)
-            }
-          },
-          onTaskUpdate: (snap) => {
-            baseCompile?.onTaskUpdate?.(snap)
-            const cur = managedRef
-            if (!cur || shuttingDown || !sessions.has(cur.id)) return
-            publishSummarySync(cur)
-            if (snap.status === "stopped" && cur.userStoppedTaskIds.delete(snap.id)) {
-              // User explicitly stopped this task via `/tasks stop`; consume notification silently
-              cur.taskRuntime.drainPendingNotifications()
-              return
-            }
-            if (
-              options.autoWakeupOnTaskCompletion !== false &&
-              cur.status === "idle" &&
-              !cur.runner.isActiveSync(cur.id) &&
-              cur.taskRuntime.hasPendingNotifications()
-            ) {
-              const notes = cur.taskRuntime.drainPendingNotifications()
-              if (notes.length > 0) {
-                triggerAutoWakeupPrompt?.(cur, formatTaskNotificationsBlock(notes))
-              }
-            }
-          }
-        }),
-        engineScope
-      ).pipe(withoutParentSpan)
-
-      const instance = yield* driver.createSession({
-        sessionID: id,
-        cwd,
-        request,
-        respawnCount: 0,
-        engineContext: engineCtx
-      })
-      const runner = Context.get(engineCtx, SessionRunner)
-      const bus = Context.get(engineCtx, SessionEventBus)
-      const taskRuntime = Context.get(engineCtx, TaskRuntimeService)
       const nowIso = new Date(nowMs).toISOString()
+      const runtime: HydratedSessionRuntime = {
+        ...built,
+        instance
+      }
+      const initialEffort = instance.getReasoningEffort?.() ?? request.reasoningEffort
+      const initialTranscriptPath = instance.getTranscriptPath?.() ?? request.transcriptPath
+      const initialDriverMeta = instance.getDriverMeta?.() ?? request.driverMeta
 
       const entry: ManagedEngineSession = {
         id,
@@ -369,13 +442,20 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
         updatedAt: nowIso,
         createRequest: request,
         maxEventBufferSize: Math.max(16, request.maxEventBufferSize ?? defaultBufferSize),
-        engineScope,
-        engineCtx,
-        runner,
-        bus,
-        taskRuntime,
-        userStoppedTaskIds,
-        instance,
+        userStoppedTaskIds: new Set(),
+        hydrationMutex: Semaphore.makeUnsafe(1),
+        promptMutex: Semaphore.makeUnsafe(1),
+        logMutex: Semaphore.makeUnsafe(1),
+        hydrated: runtime,
+        title: instance.getTitle?.() ?? request.title?.trim() ?? "Psionic Session",
+        model: instance.getModel(),
+        provider: instance.getProvider(),
+        baseUrl: instance.getBaseUrl(),
+        permissionMode: instance.getPermissionMode(),
+        ...(initialEffort !== undefined ? { reasoningEffort: initialEffort } : {}),
+        ...(initialTranscriptPath !== undefined ? { transcriptPath: initialTranscriptPath } : {}),
+        driverKind: instance.getDriverKind?.() ?? driverKind,
+        ...(initialDriverMeta !== undefined ? { driverMeta: initialDriverMeta } : {}),
         status: "idle",
         turns: 0,
         respawnCount: 0,
@@ -385,11 +465,12 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
         logBuffer: [],
         logSubscribers: new Set(),
         pendingApprovals: new Map(),
-        settledApprovals: new Map()
+        settledApprovals: new Map(),
+        commandReceipts: new Map()
       }
       managedRef = entry
       sessions.set(id, entry)
-      appendLog(entry, "session_created", {}, nowMs)
+      yield* appendLog(entry, "session_created", {}, nowMs)
       const summary = toSummary(entry)
       yield* feed.publish({
         type: "session.created",
@@ -424,59 +505,17 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
       })
     }
 
-    if (
-      request.delivery === "steer" &&
-      (entry.status === "running" || entry.status === "waiting_approval")
-    ) {
-      yield* entry.runner.enqueuePrompt(sessionID, request.prompt, request.metadata)
-      return {
-        accepted: true as const,
-        sessionID: entry.id,
-        turnNumber: entry.turns,
-        startSeq: entry.nextSeq - 1,
-        status: entry.status,
-        queued: true
-      }
-    }
+    const clientMessageId = extractClientMessageId(request)
+    const enforceDedup =
+      clientMessageId !== undefined && options.plantBug !== "skip-client-message-id-dedup"
 
-    if (
-      entry.status === "running" ||
-      entry.status === "waiting_approval" ||
-      entry.runner.isActiveSync(sessionID)
-    ) {
-      return yield* new SessionBusyError({
-        sessionID,
-        message: `Session '${sessionID}' already has an active turn in progress`
-      })
-    }
-
-    const nowMs = yield* Clock.currentTimeMillis
-    const turnNumber = entry.turns + 1
-    entry.turns = turnNumber
-    entry.status = "running"
-    entry.lastError = undefined
-    const turnDone = Deferred.makeUnsafe<void>()
-    entry.activeTurnDone = turnDone
-
-    const startEntry = appendLog(
-      entry,
-      "turn_start",
-      {
-        turnNumber,
-        prompt: request.prompt
-      },
-      nowMs
-    )
-    yield* entry.bus.publish({
-      sessionId: entry.id,
-      kind: "turn.started",
-      turnId: `turn_${turnNumber}`,
-      payload: { turnNumber, prompt: request.prompt }
-    })
-
-    const executeTurn = (promptText: string, currentTurn: number): Effect.Effect<void> =>
+    const executeTurn = (
+      runtime: HydratedSessionRuntime,
+      promptText: string,
+      currentTurn: number
+    ): Effect.Effect<void> =>
       Effect.gen(function* () {
-        const { slot, release } = yield* entry.runner.acquireTurnSlot(entry.id)
+        const { slot, release } = yield* runtime.runner.acquireTurnSlot(entry.id)
         slot.setTurnId(`turn_${currentTurn}`)
         const requestApproval = (
           approvalReq: ApprovalPromptInput
@@ -508,18 +547,32 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
               deferred,
               settled: false
             }
-            entry.pendingApprovals.set(approvalID, pendingSlot)
-            entry.status = "waiting_approval"
-            appendLog(
-              entry,
-              "approval_required",
-              {
-                turnNumber: currentTurn,
-                approvalID,
-                approval: snapshot
-              },
-              reqNowMs
+            yield* Effect.uninterruptible(
+              entry.logMutex.withPermits(1)(
+                Effect.gen(function* () {
+                  entry.pendingApprovals.set(approvalID, pendingSlot)
+                  entry.status = "waiting_approval"
+                  const approvalLogItem = buildLogEntryInMemory(
+                    entry,
+                    "approval_required",
+                    {
+                      turnNumber: currentTurn,
+                      approvalID,
+                      approval: snapshot
+                    },
+                    reqNowMs
+                  )
+                  yield* store.recordPendingApproval({
+                    session: toPersistedRow(entry),
+                    approval: snapshot,
+                    event: approvalLogItem,
+                    maxEventBufferSize: entry.maxEventBufferSize
+                  })
+                  broadcastLogEntry(entry, approvalLogItem, reqNowMs)
+                })
+              )
             )
+
             const onSignalAbort = (): void => {
               if (!pendingSlot.settled) {
                 pendingSlot.settled = true
@@ -534,17 +587,31 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
                 Deferred.doneUnsafe(deferred, Exit.succeed(abortSettlement))
               }
             }
-            slot.abortController.signal.addEventListener("abort", onSignalAbort, { once: true })
-            return yield* Deferred.await(deferred).pipe(
+            if (slot.abortController.signal.aborted) {
+              onSignalAbort()
+            } else {
+              slot.abortController.signal.addEventListener("abort", onSignalAbort, { once: true })
+            }
+            const settled = yield* Deferred.await(deferred).pipe(
               Effect.ensuring(
                 Effect.sync(() => {
                   slot.abortController.signal.removeEventListener("abort", onSignalAbort)
                 })
               )
             )
+            if (settled.source === "abort" && !(shuttingDown && options.simulateSigkillOnShutdown?.() === true)) {
+              yield* store.settleApproval({
+                session: toPersistedRow(entry),
+                approvalId: approvalID,
+                status: "aborted",
+                settlement: settled,
+                maxEventBufferSize: entry.maxEventBufferSize
+              })
+            }
+            return settled
           })
 
-        const exit = yield* entry.instance
+        const exit = yield* runtime.instance
           .runTurn({
             sessionID: entry.id,
             turnNumber: currentTurn,
@@ -553,42 +620,49 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
             images: request.images,
             metadata: request.metadata,
             emitTurnEvent: (ev) =>
-              Clock.currentTimeMillis.pipe(
-                Effect.tap((ts) =>
-                  Effect.sync(() => {
-                    const normalizedEv =
-                      typeof ev === "object" && ev !== null && !Array.isArray(ev)
-                        ? (ev as Readonly<Record<string, unknown>>)
-                        : { value: ev }
-                    appendLog(
-                      entry,
-                      "turn_event",
-                      { turnNumber: currentTurn, event: normalizedEv },
-                      ts
-                    )
-                  })
-                ),
-                Effect.andThen(
-                  entry.bus.publish({
-                    sessionId: entry.id,
-                    kind: "turn.event",
-                    turnId: `turn_${currentTurn}`,
-                    payload: ev
-                  })
-                ),
-                Effect.asVoid
-              ),
+              Effect.gen(function* () {
+                const ts = yield* Clock.currentTimeMillis
+                const normalizedEv =
+                  typeof ev === "object" && ev !== null && !Array.isArray(ev)
+                    ? (ev as Readonly<Record<string, unknown>>)
+                    : { value: ev }
+                yield* appendLog(
+                  entry,
+                  "turn_event",
+                  { turnNumber: currentTurn, event: normalizedEv },
+                  ts
+                )
+                yield* runtime.bus.publish({
+                  sessionId: entry.id,
+                  kind: "turn.event",
+                  turnId: `turn_${currentTurn}`,
+                  payload: ev
+                })
+              }),
             requestApproval
           })
           .pipe(Effect.ensuring(release), Effect.exit)
 
         const endMs = yield* Clock.currentTimeMillis
+        if (shuttingDown && options.simulateSigkillOnShutdown?.() === true) {
+          return
+        }
+        syncMetadataFromInstance(entry)
         if (slot.abortController.signal.aborted || Exit.hasInterrupts(exit)) {
-          if (entry.status !== "stopped") {
-            entry.status = "stopped"
-          }
-          appendLog(entry, "turn_aborted", { turnNumber: currentTurn }, endMs)
-          yield* entry.bus.publish({
+          const nextAbortStatus: SessionStatus =
+            slot.getInterruptionReason() === "teardown" || shuttingDown
+              ? "idle"
+              : entry.status !== "stopped"
+                ? "stopped"
+                : entry.status
+          yield* appendLog(
+            entry,
+            "turn_aborted",
+            { turnNumber: currentTurn },
+            endMs,
+            { status: nextAbortStatus }
+          )
+          yield* runtime.bus.publish({
             sessionId: entry.id,
             kind: "turn.aborted",
             turnId: `turn_${currentTurn}`,
@@ -600,10 +674,14 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
         if (Exit.isFailure(exit)) {
           const squashed = Cause.squash(exit.cause)
           const msg = squashed instanceof Error ? squashed.message : String(squashed)
-          entry.status = "error"
-          entry.lastError = msg
-          appendLog(entry, "turn_error", { turnNumber: currentTurn, error: msg }, endMs)
-          yield* entry.bus.publish({
+          yield* appendLog(
+            entry,
+            "turn_error",
+            { turnNumber: currentTurn, error: msg },
+            endMs,
+            { status: "error", lastError: msg }
+          )
+          yield* runtime.bus.publish({
             sessionId: entry.id,
             kind: "turn.failed",
             turnId: `turn_${currentTurn}`,
@@ -612,13 +690,18 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
           return
         }
 
-        if (exit.value.usage) {
-          entry.totalInputTokens += exit.value.usage.inputTokens
-          entry.totalOutputTokens += exit.value.usage.outputTokens
-        }
-        entry.status = "idle"
-        appendLog(entry, "turn_complete", { turnNumber: currentTurn }, endMs)
-        yield* entry.bus.publish({
+        yield* appendLog(
+          entry,
+          "turn_complete",
+          { turnNumber: currentTurn },
+          endMs,
+          {
+            status: "idle",
+            inputTokensDelta: exit.value.usage?.inputTokens,
+            outputTokensDelta: exit.value.usage?.outputTokens
+          }
+        )
+        yield* runtime.bus.publish({
           sessionId: entry.id,
           kind: "turn.completed",
           turnId: `turn_${currentTurn}`,
@@ -626,15 +709,20 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
         })
 
         // Drain any steered prompts queued while this turn ran
-        const queued = yield* entry.runner.drainQueuedPrompts(entry.id)
+        const queued = yield* runtime.runner.drainQueuedPrompts(entry.id)
         if (queued.length > 0 && !shuttingDown) {
           const combined = queued.map((q) => q.prompt).join("\n")
           const nextTurn = entry.turns + 1
-          entry.turns = nextTurn
-          entry.status = "running"
+          entry.activeTurnNumber = nextTurn
           const steerMs = yield* Clock.currentTimeMillis
-          appendLog(entry, "turn_start", { turnNumber: nextTurn, prompt: combined }, steerMs)
-          yield* executeTurn(combined, nextTurn)
+          yield* appendLog(
+            entry,
+            "turn_start",
+            { turnNumber: nextTurn, prompt: combined },
+            steerMs,
+            { status: "running", turns: nextTurn }
+          )
+          yield* executeTurn(runtime, combined, nextTurn)
           return
         }
 
@@ -642,50 +730,278 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
         if (
           options.autoWakeupOnTaskCompletion !== false &&
           !shuttingDown &&
-          entry.taskRuntime.hasPendingNotifications()
+          runtime.taskRuntime.hasPendingNotifications()
         ) {
-          const notes = entry.taskRuntime.drainPendingNotifications()
+          const notes = runtime.taskRuntime.drainPendingNotifications()
           if (notes.length > 0) {
             const wakeupPrompt = formatTaskNotificationsBlock(notes)
             const nextTurn = entry.turns + 1
-            entry.turns = nextTurn
-            entry.status = "running"
+            entry.activeTurnNumber = nextTurn
             const wakeMs = yield* Clock.currentTimeMillis
-            appendLog(entry, "turn_start", { turnNumber: nextTurn, prompt: wakeupPrompt }, wakeMs)
-            yield* entry.bus.publish({
+            yield* appendLog(
+              entry,
+              "turn_start",
+              { turnNumber: nextTurn, prompt: wakeupPrompt },
+              wakeMs,
+              { status: "running", turns: nextTurn }
+            )
+            yield* runtime.bus.publish({
               sessionId: entry.id,
               kind: "turn.started",
               turnId: `turn_${nextTurn}`,
               payload: { turnNumber: nextTurn, prompt: wakeupPrompt }
             })
-            yield* executeTurn(wakeupPrompt, nextTurn)
+            yield* executeTurn(runtime, wakeupPrompt, nextTurn)
           }
         }
       })
 
-    yield* entry.runner.forkBackground(
-      `session.turn.${entry.id}.${turnNumber}`,
-      executeTurn(request.prompt, turnNumber).pipe(
-        Effect.ensuring(
-          Effect.sync(() => {
-            if (entry.activeTurnDone === turnDone) {
-              entry.activeTurnDone = undefined
+    type PromptAdmissionResult =
+      | {
+          readonly kind: "deduped"
+          readonly receipt: DaemonCommandReceiptRecord
+          readonly waitDone?: Deferred.Deferred<void> | undefined
+        }
+      | {
+          readonly kind: "steered"
+          readonly turnNumber: number
+          readonly startSeq: number
+          readonly status: SessionStatus
+        }
+      | {
+          readonly kind: "started"
+          readonly turnNumber: number
+          readonly startSeq: number
+          readonly turnDone: Deferred.Deferred<void>
+        }
+
+    const admission: PromptAdmissionResult = yield* entry.promptMutex.withPermits(1)(
+      Effect.uninterruptibleMask((restore) =>
+        Effect.gen(function* () {
+          if (shuttingDown) {
+            return yield* new ServerShuttingDownError({
+              message: "Server is shutting down and cannot accept new prompts"
+            })
+          }
+          if (enforceDedup && clientMessageId !== undefined) {
+            const cachedReceipt = entry.commandReceipts.get(clientMessageId)
+            if (cachedReceipt !== undefined) {
+              return {
+                kind: "deduped" as const,
+                receipt: cachedReceipt,
+                waitDone:
+                  request.wait === true && entry.activeTurnNumber === cachedReceipt.turnNumber
+                    ? entry.activeTurnDone
+                    : undefined
+              }
             }
-            Deferred.doneUnsafe(turnDone, Exit.void)
+            const persistedOpt = yield* store.getCommandReceipt(entry.id, clientMessageId)
+            if (Option.isSome(persistedOpt)) {
+              entry.commandReceipts.set(clientMessageId, persistedOpt.value)
+              return {
+                kind: "deduped" as const,
+                receipt: persistedOpt.value,
+                waitDone:
+                  request.wait === true && entry.activeTurnNumber === persistedOpt.value.turnNumber
+                    ? entry.activeTurnDone
+                    : undefined
+              }
+            }
+          }
+
+          const runtime = yield* restore(ensureHydrated(entry))
+          if (shuttingDown) {
+            return yield* new ServerShuttingDownError({
+              message: "Server is shutting down and cannot accept new prompts"
+            })
+          }
+
+          if (
+            request.delivery === "steer" &&
+            (entry.status === "running" || entry.status === "waiting_approval")
+          ) {
+            yield* runtime.runner.enqueuePrompt(sessionID, request.prompt, request.metadata)
+            const startSeq = Math.max(0, entry.nextSeq - 1)
+            if (enforceDedup && clientMessageId !== undefined) {
+              const steerNowMs = yield* Clock.currentTimeMillis
+              const saved = yield* store.recordCommandReceipt({
+                sessionId: entry.id,
+                clientMessageId,
+                turnNumber: entry.turns,
+                startSeq,
+                acceptedAt: new Date(steerNowMs).toISOString()
+              })
+              entry.commandReceipts.set(clientMessageId, saved)
+            }
+            return {
+              kind: "steered" as const,
+              turnNumber: entry.turns,
+              startSeq,
+              status: entry.status
+            }
+          }
+
+          if (
+            entry.status === "running" ||
+            entry.status === "waiting_approval" ||
+            runtime.runner.isActiveSync(sessionID)
+          ) {
+            return yield* new SessionBusyError({
+              sessionID,
+              message: `Session '${sessionID}' already has an active turn in progress`
+            })
+          }
+
+          const nowMs = yield* Clock.currentTimeMillis
+          const acceptedAt = new Date(nowMs).toISOString()
+          const dbOutcome = yield* entry.logMutex.withPermits(1)(
+            Effect.gen(function* () {
+              if (shuttingDown) {
+                return yield* new ServerShuttingDownError({
+                  message: "Server is shutting down and cannot accept new prompts"
+                })
+              }
+              const candidateTurn = entry.turns + 1
+              const candidateSeq = entry.nextSeq
+              const startEvent: SessionLogEntry = {
+                seq: candidateSeq,
+                sessionID: entry.id,
+                timestamp: acceptedAt,
+                type: "turn_start",
+                turnNumber: candidateTurn,
+                prompt: request.prompt
+              }
+              const candidateRow: PersistedDaemonSessionRow = {
+                ...toPersistedRow(entry),
+                status: "running",
+                turns: candidateTurn,
+                latestSeq: candidateSeq,
+                lastError: undefined,
+                updatedAt: acceptedAt
+              }
+
+              const dbAdmission = yield* store.admitPromptTurn({
+                session: candidateRow,
+                clientMessageId: enforceDedup ? clientMessageId : undefined,
+                startEvent,
+                acceptedAt,
+                maxEventBufferSize: entry.maxEventBufferSize
+              })
+
+              if (!dbAdmission.admitted) {
+                return {
+                  admitted: false as const,
+                  existing: dbAdmission.existing
+                }
+              }
+
+              entry.turns = candidateTurn
+              entry.nextSeq = candidateSeq + 1
+              entry.status = "running"
+              entry.lastError = undefined
+              entry.updatedAt = acceptedAt
+              if (enforceDedup && clientMessageId !== undefined) {
+                entry.commandReceipts.set(clientMessageId, {
+                  sessionId: entry.id,
+                  clientMessageId,
+                  turnNumber: candidateTurn,
+                  startSeq: candidateSeq,
+                  acceptedAt
+                })
+              }
+              broadcastLogEntry(entry, startEvent, nowMs)
+              return {
+                admitted: true as const,
+                candidateTurn,
+                candidateSeq
+              }
+            })
+          )
+
+          if (!dbOutcome.admitted) {
+            if (clientMessageId !== undefined) {
+              entry.commandReceipts.set(clientMessageId, dbOutcome.existing)
+            }
+            return {
+              kind: "deduped" as const,
+              receipt: dbOutcome.existing,
+              waitDone:
+                request.wait === true && entry.activeTurnNumber === dbOutcome.existing.turnNumber
+                  ? entry.activeTurnDone
+                  : undefined
+            }
+          }
+
+          const { candidateTurn, candidateSeq } = dbOutcome
+          const turnDone = Deferred.makeUnsafe<void>()
+          entry.activeTurnDone = turnDone
+          entry.activeTurnNumber = candidateTurn
+
+          yield* runtime.bus.publish({
+            sessionId: entry.id,
+            kind: "turn.started",
+            turnId: `turn_${candidateTurn}`,
+            payload: { turnNumber: candidateTurn, prompt: request.prompt }
           })
-        )
+
+          yield* runtime.runner.forkBackground(
+            `session.turn.${entry.id}.${candidateTurn}`,
+            executeTurn(runtime, request.prompt, candidateTurn).pipe(
+              Effect.ensuring(
+                Effect.sync(() => {
+                  if (entry.activeTurnDone === turnDone) {
+                    entry.activeTurnDone = undefined
+                    entry.activeTurnNumber = undefined
+                  }
+                  Deferred.doneUnsafe(turnDone, Exit.void)
+                })
+              )
+            )
+          )
+
+          return {
+            kind: "started" as const,
+            turnNumber: candidateTurn,
+            startSeq: candidateSeq,
+            turnDone
+          }
+        })
       )
     )
 
+    if (admission.kind === "deduped") {
+      if (admission.waitDone !== undefined) {
+        yield* Deferred.await(admission.waitDone)
+      }
+      return {
+        accepted: true as const,
+        sessionID: entry.id,
+        turnNumber: admission.receipt.turnNumber,
+        startSeq: admission.receipt.startSeq,
+        status: entry.status
+      }
+    }
+
+    if (admission.kind === "steered") {
+      return {
+        accepted: true as const,
+        sessionID: entry.id,
+        turnNumber: admission.turnNumber,
+        startSeq: admission.startSeq,
+        status: admission.status,
+        queued: true
+      }
+    }
+
     if (request.wait === true) {
-      yield* Deferred.await(turnDone)
+      yield* Deferred.await(admission.turnDone)
     }
 
     return {
       accepted: true as const,
       sessionID: entry.id,
-      turnNumber,
-      startSeq: startEntry.seq,
+      turnNumber: admission.turnNumber,
+      startSeq: admission.startSeq,
       status: entry.status
     }
   })
@@ -737,10 +1053,6 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
       })
     }
 
-    if (options.plantBug !== "allow-double-approval") {
-      pending.settled = true
-      entry.pendingApprovals.delete(approvalID)
-    }
     const settlement: ApprovalSettlementResult = {
       approvalID,
       decision: request.decision,
@@ -749,19 +1061,39 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
       ...(request.answers !== undefined ? { answers: request.answers } : {}),
       settledAt
     }
-    entry.settledApprovals.set(approvalID, settlement)
-    if (entry.pendingApprovals.size === 0 && entry.status === "waiting_approval") {
-      entry.status = "running"
-    }
-    appendLog(
-      entry,
-      "approval_resolved",
-      {
-        approvalID,
-        decision: request.decision,
-        decisionSource: settlement.source
-      },
-      nowMs
+
+    yield* Effect.uninterruptible(
+      entry.logMutex.withPermits(1)(
+        Effect.gen(function* () {
+          if (options.plantBug !== "allow-double-approval") {
+            pending.settled = true
+            entry.pendingApprovals.delete(approvalID)
+          }
+          entry.settledApprovals.set(approvalID, settlement)
+          if (entry.pendingApprovals.size === 0 && entry.status === "waiting_approval") {
+            entry.status = "running"
+          }
+          const resolvedLog = buildLogEntryInMemory(
+            entry,
+            "approval_resolved",
+            {
+              approvalID,
+              decision: request.decision,
+              decisionSource: settlement.source
+            },
+            nowMs
+          )
+          yield* store.settleApproval({
+            session: toPersistedRow(entry),
+            approvalId: approvalID,
+            status: "settled",
+            settlement,
+            event: resolvedLog,
+            maxEventBufferSize: entry.maxEventBufferSize
+          })
+          broadcastLogEntry(entry, resolvedLog, nowMs)
+        })
+      )
     )
     Deferred.doneUnsafe(pending.deferred, Exit.succeed(settlement))
 
@@ -778,11 +1110,20 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
     sessionID: string
   ) {
     const entry = yield* requireSession(sessionID)
-    const promoted: ReadonlyArray<PromotedTaskSummary> = entry.instance.promoteForegroundTasks
-      ? yield* entry.instance.promoteForegroundTasks()
-      : yield* entry.taskRuntime.promoteAllForegroundTasksEffect()
+    if (!entry.hydrated) {
+      return {
+        sessionID: entry.id,
+        promoted: [],
+        session: toSummary(entry)
+      }
+    }
+    const runtime = entry.hydrated
+    const promoted: ReadonlyArray<PromotedTaskSummary> = runtime.instance.promoteForegroundTasks
+      ? yield* runtime.instance.promoteForegroundTasks()
+      : yield* runtime.taskRuntime.promoteAllForegroundTasksEffect()
     const nowMs = yield* Clock.currentTimeMillis
     entry.updatedAt = new Date(nowMs).toISOString()
+    yield* store.upsertSession(toPersistedRow(entry))
     const summary = toSummary(entry)
     yield* feed.publish({
       type: "session.updated",
@@ -805,18 +1146,27 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
     }
   ) {
     const entry = yield* requireSession(sessionID)
-    if (entry.instance.listTasks) {
-      const custom = yield* entry.instance.listTasks(query)
+    if (!entry.hydrated) {
+      return {
+        sessionID: entry.id,
+        hasForegroundTask: false,
+        runningBackgroundBashCount: 0,
+        tasks: []
+      }
+    }
+    const runtime = entry.hydrated
+    if (runtime.instance.listTasks) {
+      const custom = yield* runtime.instance.listTasks(query)
       return {
         sessionID: entry.id,
         ...custom
       }
     }
-    const tasks = entry.taskRuntime.listTasks().map(toSessionTaskSummary)
+    const tasks = runtime.taskRuntime.listTasks().map(toSessionTaskSummary)
     let outputDelta: SessionTaskOutputDeltaInfo | undefined
     const targetTaskId = query?.taskID?.trim()
     if (targetTaskId && targetTaskId.length > 0) {
-      const delta = entry.taskRuntime.readTaskOutputDelta(
+      const delta = runtime.taskRuntime.readTaskOutputDelta(
         targetTaskId,
         Math.max(256, Math.min(262_144, query?.maxBytes ?? 65_536))
       )
@@ -834,10 +1184,10 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
     return {
       sessionID: entry.id,
       hasForegroundTask:
-        entry.instance.getHasForegroundTask?.() ?? entry.taskRuntime.hasForegroundTask(),
+        runtime.instance.getHasForegroundTask?.() ?? runtime.taskRuntime.hasForegroundTask(),
       runningBackgroundBashCount:
-        entry.instance.getRunningBackgroundBashCount?.() ??
-        entry.taskRuntime.getRunningBackgroundBashCount(),
+        runtime.instance.getRunningBackgroundBashCount?.() ??
+        runtime.taskRuntime.getRunningBackgroundBashCount(),
       tasks,
       ...(outputDelta !== undefined ? { outputDelta } : {})
     }
@@ -855,9 +1205,19 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
         message: "taskID must not be empty"
       })
     }
+    if (!entry.hydrated) {
+      return {
+        ok: false,
+        sessionID: entry.id,
+        taskID: cleanTaskId,
+        error: `Task '${cleanTaskId}' not found`,
+        session: toSummary(entry)
+      }
+    }
+    const runtime = entry.hydrated
     entry.userStoppedTaskIds.add(cleanTaskId)
-    if (entry.instance.stopTask) {
-      const custom = yield* entry.instance.stopTask(cleanTaskId)
+    if (runtime.instance.stopTask) {
+      const custom = yield* runtime.instance.stopTask(cleanTaskId)
       const nowMs = yield* Clock.currentTimeMillis
       entry.updatedAt = new Date(nowMs).toISOString()
       const summary = toSummary(entry)
@@ -876,7 +1236,7 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
         session: summary
       }
     }
-    const stopped = yield* entry.taskRuntime.stopTask(cleanTaskId)
+    const stopped = yield* runtime.taskRuntime.stopTask(cleanTaskId)
     entry.userStoppedTaskIds.delete(cleanTaskId)
     const nowMs = yield* Clock.currentTimeMillis
     entry.updatedAt = new Date(nowMs).toISOString()
@@ -916,13 +1276,15 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
           message: `Cannot run '/${cmdName}' while session '${sessionID}' has an active turn`
         })
       }
-      if (entry.instance.executeCommand) {
-        const res = yield* entry.instance.executeCommand(request)
+      const runtime = yield* ensureHydrated(entry)
+      if (runtime.instance.executeCommand) {
+        const res = yield* runtime.instance.executeCommand(request)
         if (res.kind === "clear") {
           entry.turns = 0
         }
         const nowMs = yield* Clock.currentTimeMillis
         entry.updatedAt = new Date(nowMs).toISOString()
+        yield* store.upsertSession(toPersistedRow(entry))
         const summary = toSummary(entry)
         yield* feed.publish({
           type: "session.updated",
@@ -939,7 +1301,7 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
         return {
           ok: true,
           kind: "tasks",
-          output: entry.taskRuntime.formatTaskList(),
+          output: runtime.taskRuntime.formatTaskList(),
           session: toSummary(entry)
         }
       }
@@ -954,9 +1316,10 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
     sessionID: string
   ) {
     const entry = yield* requireSession(sessionID)
+    const runtime = yield* ensureHydrated(entry).pipe(Effect.option)
     const summary = toSummary(entry)
-    if (entry.instance.getStateSnapshot) {
-      const snap = yield* entry.instance.getStateSnapshot()
+    if (Option.isSome(runtime) && runtime.value.instance.getStateSnapshot) {
+      const snap = yield* runtime.value.instance.getStateSnapshot()
       return {
         session: summary,
         ...snap
@@ -966,7 +1329,8 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
       session: summary,
       history: [],
       turnSnapshots: [],
-      slashCommands: []
+      slashCommands: [],
+      ...(entry.transcriptPath !== undefined ? { transcriptPath: entry.transcriptPath } : {})
     }
   })
 
@@ -978,7 +1342,10 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
     const nowMs = yield* Clock.currentTimeMillis
     const reason = request?.reason ?? "user"
     denyAllPendingApprovals(entry, nowMs)
-    const interrupted = yield* entry.runner.interrupt(entry.id, reason)
+    yield* store.abortPendingApprovals(entry.id, new Date(nowMs).toISOString())
+    const interrupted = entry.hydrated
+      ? yield* entry.hydrated.runner.interrupt(entry.id, reason)
+      : false
     if (request?.stopSession !== false) {
       entry.status = "stopped"
     } else if (interrupted) {
@@ -994,7 +1361,10 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
       entry.status = "idle"
     }
     if (request?.stopSession !== false) {
-      appendLog(entry, "session_stopped", {}, yield* Clock.currentTimeMillis)
+      yield* appendLog(entry, "session_stopped", {}, yield* Clock.currentTimeMillis)
+    } else {
+      entry.updatedAt = new Date(yield* Clock.currentTimeMillis).toISOString()
+      yield* store.upsertSession(toPersistedRow(entry))
     }
     const summary = toSummary(entry)
     yield* feed.publish({
@@ -1013,27 +1383,34 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
       return yield* new ServerShuttingDownError({ message: "Server is shutting down" })
     }
     const entry = yield* requireSession(sessionID)
-    denyAllPendingApprovals(entry)
-    yield* entry.runner.interrupt(entry.id, "respawn").pipe(Effect.ignore)
-    if (entry.instance.dispose) {
-      yield* entry.instance.dispose().pipe(Effect.ignore)
+    const runtime = yield* ensureHydrated(entry).pipe(Effect.orDie)
+    const nowMsBefore = yield* Clock.currentTimeMillis
+    denyAllPendingApprovals(entry, nowMsBefore)
+    yield* store.abortPendingApprovals(entry.id, new Date(nowMsBefore).toISOString())
+    yield* runtime.runner.interrupt(entry.id, "respawn").pipe(Effect.ignore)
+    if (runtime.instance.dispose) {
+      yield* runtime.instance.dispose().pipe(Effect.ignore)
     }
     const nextRespawn = entry.respawnCount + 1
-    const freshInstance = yield* driver
+    const targetDriver = resolveDriver(entry.driverKind)
+    const freshInstance = yield* targetDriver
       .createSession({
         sessionID: entry.id,
         cwd: entry.cwd,
         request: entry.createRequest,
         respawnCount: nextRespawn,
-        engineContext: entry.engineCtx
+        engineContext: runtime.engineCtx,
+        transcriptPath: entry.transcriptPath,
+        driverKind: entry.driverKind,
+        driverMeta: entry.driverMeta
       })
       .pipe(Effect.orDie)
-    entry.instance = freshInstance
+    runtime.instance = freshInstance
     entry.respawnCount = nextRespawn
     entry.status = "idle"
     entry.lastError = undefined
     const nowMs = yield* Clock.currentTimeMillis
-    appendLog(entry, "session_respawned", { respawnCount: nextRespawn }, nowMs)
+    yield* appendLog(entry, "session_respawned", { respawnCount: nextRespawn }, nowMs)
     const summary = toSummary(entry)
     yield* feed.publish({
       type: "session.respawned",
@@ -1055,7 +1432,8 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
         message: `Cannot rewind session '${sessionID}' while a turn is active`
       })
     }
-    if (!entry.instance.rewind) {
+    const runtime = yield* ensureHydrated(entry)
+    if (!runtime.instance.rewind) {
       return {
         ok: false,
         sessionID,
@@ -1064,11 +1442,11 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
         session: toSummary(entry)
       }
     }
-    const res = yield* entry.instance.rewind(request)
+    const res = yield* runtime.instance.rewind(request)
     if (res.ok && res.rewoundTurns > 0) {
       entry.turns = Math.max(0, entry.turns - res.rewoundTurns)
       const nowMs = yield* Clock.currentTimeMillis
-      appendLog(entry, "session_rewound", { rewoundTurns: res.rewoundTurns }, nowMs)
+      yield* appendLog(entry, "session_rewound", { rewoundTurns: res.rewoundTurns }, nowMs)
     }
     return {
       ok: res.ok,
@@ -1084,6 +1462,7 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
     request: ConfigureSessionRequest
   ) {
     const entry = yield* requireSession(sessionID)
+    const runtime = yield* ensureHydrated(entry)
     const hasEndpointField =
       request.model !== undefined ||
       request.provider !== undefined ||
@@ -1101,8 +1480,8 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
       }
       const p = request.provider !== undefined ? request.provider.trim() : undefined
       const proto = request.protocol !== undefined ? request.protocol.trim() : undefined
-      if (entry.instance.setEndpoint) {
-        entry.instance.setEndpoint({
+      if (runtime.instance.setEndpoint) {
+        runtime.instance.setEndpoint({
           ...(m !== undefined ? { model: m } : {}),
           ...(p ? { provider: p } : {}),
           ...(b !== undefined ? { baseUrl: b } : {}),
@@ -1110,7 +1489,15 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
           ...(request.contextLimit !== undefined ? { contextLimit: request.contextLimit } : {})
         })
       } else if (m !== undefined) {
-        entry.instance.setModel?.(m)
+        runtime.instance.setModel?.(m)
+      }
+      entry.createRequest = {
+        ...entry.createRequest,
+        ...(m !== undefined ? { model: m } : {}),
+        ...(p ? { provider: p } : {}),
+        ...(b !== undefined ? { baseUrl: b } : {}),
+        ...(proto ? { protocol: proto } : {}),
+        ...(request.contextLimit !== undefined ? { contextLimit: request.contextLimit } : {})
       }
     }
     if (request.permissionMode !== undefined) {
@@ -1121,16 +1508,24 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
           message: "Empty permissionMode"
         })
       }
-      entry.instance.setPermissionMode?.(pm)
+      runtime.instance.setPermissionMode?.(pm)
+      entry.permissionMode = pm
+      entry.createRequest = { ...entry.createRequest, permissionMode: pm }
     }
     if (request.reasoningEffort !== undefined) {
-      entry.instance.setReasoningEffort?.(request.reasoningEffort.trim())
+      const trimmedEffort = request.reasoningEffort.trim()
+      runtime.instance.setReasoningEffort?.(trimmedEffort)
+      entry.reasoningEffort = trimmedEffort
+      entry.createRequest = { ...entry.createRequest, reasoningEffort: trimmedEffort }
     }
     if (request.title !== undefined) {
-      entry.instance.setTitle?.(request.title)
+      runtime.instance.setTitle?.(request.title)
+      entry.title = request.title
+      entry.createRequest = { ...entry.createRequest, title: request.title }
     }
     const nowMs = yield* Clock.currentTimeMillis
     entry.updatedAt = new Date(nowMs).toISOString()
+    yield* store.upsertSession(toPersistedRow(entry))
     const summary = toSummary(entry)
     yield* feed.publish({
       type: "session.updated",
@@ -1147,15 +1542,20 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
     const entry = yield* requireSession(sessionID)
     sessions.delete(sessionID)
     denyAllPendingApprovals(entry)
-    yield* entry.runner.interrupt(entry.id, "teardown").pipe(Effect.ignore)
+    if (entry.hydrated) {
+      yield* entry.hydrated.runner.interrupt(entry.id, "teardown").pipe(Effect.ignore)
+    }
     for (const q of [...entry.logSubscribers]) {
       entry.logSubscribers.delete(q)
       yield* Queue.end(q).pipe(Effect.ignore)
     }
-    if (entry.instance.dispose) {
-      yield* entry.instance.dispose().pipe(Effect.ignore)
+    if (entry.hydrated) {
+      if (entry.hydrated.instance.dispose) {
+        yield* entry.hydrated.instance.dispose().pipe(Effect.ignore)
+      }
+      yield* Scope.close(entry.hydrated.engineScope, Exit.void).pipe(Effect.ignore)
     }
-    yield* Scope.close(entry.engineScope, Exit.void).pipe(Effect.ignore)
+    yield* store.removeSession(sessionID)
     yield* feed.publish({
       type: "session.removed",
       directory: entry.cwd,
@@ -1236,6 +1636,16 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
     if (shuttingDown) return
     shuttingDown = true
     const doneTracking = Teardown.track("psionic-session-host-shutdown")
+    const shutdownNowMs = yield* Clock.currentTimeMillis
+    const shutdownIso = new Date(shutdownNowMs).toISOString()
+    const allEntries = [...sessions.values()]
+    const entriesWithPendingApprovals = new Set<string>()
+    for (const entry of allEntries) {
+      if (entry.pendingApprovals.size > 0) {
+        entriesWithPendingApprovals.add(entry.id)
+      }
+      denyAllPendingApprovals(entry, shutdownNowMs)
+    }
     yield* feed
       .publish({
         type: "server.shutting_down",
@@ -1243,26 +1653,34 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
       })
       .pipe(Effect.ignore)
 
-    const allEntries = [...sessions.values()]
     yield* Effect.forEach(
       allEntries,
       (entry) =>
         Effect.gen(function* () {
-          denyAllPendingApprovals(entry)
-          yield* entry.runner.interrupt(entry.id, "teardown").pipe(Effect.ignore)
-          yield* entry.runner.awaitIdle(entry.id).pipe(Effect.ignore)
+          if (
+            entriesWithPendingApprovals.has(entry.id) &&
+            options.simulateSigkillOnShutdown?.() !== true
+          ) {
+            yield* store.abortPendingApprovals(entry.id, shutdownIso)
+          }
+          if (entry.hydrated) {
+            yield* entry.hydrated.runner.interrupt(entry.id, "teardown").pipe(Effect.ignore)
+            yield* entry.hydrated.runner.awaitIdle(entry.id).pipe(Effect.ignore)
+            if (entry.hydrated.instance.dispose) {
+              yield* entry.hydrated.instance.dispose().pipe(Effect.ignore)
+            }
+            yield* Scope.close(entry.hydrated.engineScope, Exit.void).pipe(Effect.ignore)
+          }
+          yield* entry.logMutex.withPermits(1)(Effect.void).pipe(Effect.ignore)
           for (const q of [...entry.logSubscribers]) {
             entry.logSubscribers.delete(q)
             yield* Queue.end(q).pipe(Effect.ignore)
           }
-          if (entry.instance.dispose) {
-            yield* entry.instance.dispose().pipe(Effect.ignore)
-          }
-          yield* Scope.close(entry.engineScope, Exit.void).pipe(Effect.ignore)
         }),
       { concurrency: "unbounded", discard: true }
     ).pipe(
       Effect.timeoutOption(Duration.millis(deadlineMs)),
+      Effect.andThen(store.flushMaintenance().pipe(Effect.ignore)),
       Effect.ensuring(
         Effect.sync(() => {
           sessions.clear()
@@ -1311,10 +1729,10 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
         const active = [...sessions.values()]
           .filter((s) => (dirFilter ? s.cwd === dirFilter : true))
           .map(toSummary)
-        if (!query?.includeCatalog || !driver.listPersistedSessions) {
+        if (!query?.includeCatalog || !defaultDriver.listPersistedSessions) {
           return active
         }
-        const persisted = yield* driver.listPersistedSessions(dirFilter).pipe(
+        const persisted = yield* defaultDriver.listPersistedSessions(dirFilter).pipe(
           Effect.orElseSucceed((): ReadonlyArray<SessionSummaryInfo> => [])
         )
         const activeIds = new Set(active.map((s) => s.id))
@@ -1322,7 +1740,7 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
       }),
     createSession,
     getSession: (sessionID) => requireSession(sessionID).pipe(Effect.map(toSummary)),
-    getRawSession: (sessionID) => sessions.get(sessionID)?.instance.raw,
+    getRawSession: (sessionID) => sessions.get(sessionID)?.hydrated?.instance.raw,
     removeSession,
     promptSession,
     abortSession,

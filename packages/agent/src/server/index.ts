@@ -5,6 +5,7 @@
  */
 export * from "./eventFeed.ts"
 export * from "./sessionTypes.ts"
+export * from "./sessionHostStore.ts"
 export * from "./defaultDriver.ts"
 export * from "./sessionHost.ts"
 export * from "./standaloneLease.ts"

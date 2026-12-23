@@ -115,6 +115,9 @@ export interface PsionicSessionInstance {
   readonly getHasForegroundTask?: () => boolean
   readonly getRunningBackgroundBashCount?: () => number
   readonly getRunningTaskCount?: () => number
+  readonly getTranscriptPath?: () => string | undefined
+  readonly getDriverKind?: () => string | undefined
+  readonly getDriverMeta?: () => Readonly<Record<string, unknown>> | undefined
   readonly runTurn: (
     ctx: SessionDriverTurnContext
   ) => Effect.Effect<SessionDriverTurnOutcome, unknown>
@@ -158,6 +161,10 @@ export interface CreateSessionDriverContext {
   readonly request: CreateSessionRequest
   readonly respawnCount: number
   readonly engineContext: Context.Context<PsionicEngineServices>
+  readonly isRehydration?: boolean | undefined
+  readonly transcriptPath?: string | undefined
+  readonly driverKind?: string | undefined
+  readonly driverMeta?: Readonly<Record<string, unknown>> | undefined
 }
 
 export interface PsionicSessionDriver {
@@ -177,12 +184,21 @@ export interface SessionHostOptions {
   readonly maxEventBufferSize?: number | undefined
   readonly shutdownDeadlineMs?: number | undefined
   readonly driver?: PsionicSessionDriver | undefined
+  readonly drivers?: Readonly<Record<string, PsionicSessionDriver>> | undefined
+  /** SQLite path for durable `daemon_*` state (`":memory:"` by default; `false` disables SQLite). */
+  readonly stateDbPath?: string | false | undefined
   readonly engineCompileOptions?: Omit<CompilePsionicEngineOptions, "sessionId"> | undefined
   /** Automatically trigger `<task-notification>` continuation turns when idle (`true` by default). */
   readonly autoWakeupOnTaskCompletion?: boolean | undefined
   readonly onShutdownRequested?: (() => Effect.Effect<void>) | undefined
   /** Test-only hook for Tear `--plant-bug` verification. Never set in production. */
-  readonly plantBug?: "skip-after-seq-filter" | "allow-double-approval" | undefined
+  readonly plantBug?:
+    | "skip-after-seq-filter"
+    | "allow-double-approval"
+    | "skip-client-message-id-dedup"
+    | undefined
+  /** Test-only hook simulating abrupt `SIGKILL` teardown without graceful SQLite state updates. */
+  readonly simulateSigkillOnShutdown?: (() => boolean) | undefined
 }
 
 export interface SessionHostShape {

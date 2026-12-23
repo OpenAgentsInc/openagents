@@ -480,12 +480,23 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
                 ? path.resolve(effectiveSessionsDir)
                 : resolveSessionsDir(effectiveHomeDir)
               const sanitizedId = sanitizeTranscriptSessionId(ctx.sessionID)
+              const explicitTranscript =
+                ctx.transcriptPath?.trim() || ctx.request.transcriptPath?.trim()
               const existingPath =
-                ctx.respawnCount > 0 && sanitizedId.length > 0
-                  ? path.join(targetDir, `${sanitizedId}.jsonl`)
-                  : undefined
-              if (existingPath && fs.existsSync(existingPath)) {
-                transcript = openExistingSessionTranscript(existingPath, sanitizedId)
+                explicitTranscript && fs.existsSync(explicitTranscript)
+                  ? path.resolve(explicitTranscript)
+                  : sanitizedId.length > 0
+                    ? path.join(targetDir, `${sanitizedId}.jsonl`)
+                    : undefined
+              if (
+                existingPath &&
+                fs.existsSync(existingPath) &&
+                fs.statSync(existingPath).size > 0
+              ) {
+                transcript = openExistingSessionTranscript(
+                  existingPath,
+                  sanitizedId || ctx.sessionID
+                )
                 loadedSession = parseSessionFile(existingPath)
               } else {
                 transcript = createSessionTranscript({
@@ -660,6 +671,8 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
           getHasForegroundTask: () => session.getTaskRuntime().hasForegroundTask(),
           getRunningBackgroundBashCount: () =>
             session.getTaskRuntime().getRunningBackgroundBashCount(),
+          getTranscriptPath: () => transcript?.filePath,
+          getDriverKind: () => ctx.driverKind ?? "psionic",
           promoteForegroundTasks: () =>
             session
               .getTaskRuntime()
@@ -780,7 +793,8 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
             Effect.sync(() => ({
               history: session.getExportHistory(),
               turnSnapshots: session.getTurnSnapshots().listTurns(),
-              slashCommands: session.getSlashCommandDescriptors()
+              slashCommands: session.getSlashCommandDescriptors(),
+              ...(transcript ? { transcriptPath: transcript.filePath } : {})
             })),
           runTurn: (turnCtx) =>
             Effect.gen(function* () {
