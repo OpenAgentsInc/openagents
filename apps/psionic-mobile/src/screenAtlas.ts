@@ -912,9 +912,9 @@ export const MOBILE_SCREEN_PRESETS: ReadonlyArray<MobileScreenPreset> = [
       hosts: [STUDIO_HOST],
       transcriptItems: [
         { id: "u1", kind: "user", text: "Inspect the UI kit and tighten padding." },
-        { id: "t1", kind: "tool", toolName: "Read", toolStatus: "ok", text: "packages/ui/src/arcade/ArcadeFrame.ts" },
-        { id: "t2", kind: "tool", toolName: "Grep", toolStatus: "ok", text: "glowRect in packages/ui" },
-        { id: "t3", kind: "tool", toolName: "Read", toolStatus: "ok", text: "apps/psionic-mobile/src/styles.css" }
+        { id: "tc1", kind: "tool", toolName: "Read", toolStatus: "ok", text: "packages/ui/src/arcade/ArcadeFrame.ts" },
+        { id: "tc2", kind: "tool", toolName: "Grep", toolStatus: "ok", text: "glowRect in packages/ui" },
+        { id: "tc3", kind: "tool", toolName: "Read", toolStatus: "ok", text: "apps/psionic-mobile/src/styles.css" }
       ],
       composerDraft: "Also check mobile hit targets"
     })

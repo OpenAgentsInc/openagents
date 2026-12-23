@@ -496,7 +496,7 @@ export class FocusAwareEventBatcher {
 /**
  * Separates physical `atBottom` from user scroll intent `isFollowingTail` (`OPC-24`).
  *
- * Adapted from T3 Code's `timelineViewport.ts` + `useTimelinePositionRestore.ts`:
+ * Timeline viewport scroll-intent tracking:
  * - `holdProgrammaticScroll()` marks our own scroll-to-bottom writes so async `scroll`
  *   events fired by programmatic positioning never falsely release follow mode.
  * - `followTailNow()` resets `lastScrollTop` so switching from a long thread to a
@@ -616,8 +616,7 @@ export function measuredThreadEndOffset(el: {
 /**
  * Multi-frame layout-settled stick-to-bottom controller for `#pm-thread-scroll`.
  *
- * Adapted from T3 Code's `settleListScroll` (`useTimelinePositionRestore.ts`) and
- * `attachTimelineViewport` (`timelineViewport.ts`):
+ * Layout-settled timeline viewport restoration:
  * - Waits across animation frames until Tear paints the loaded transcript and layout
  *   holds at `measuredThreadEndOffset(el)` for 2 consecutive frames (up to 60 frames).
  * - Watches DOM mutations & container resize while `tracker.isFollowingTail === true`

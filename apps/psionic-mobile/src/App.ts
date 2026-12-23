@@ -8988,22 +8988,30 @@ export const PsionicMobileApp = Html.component({
         if (parts.length > 0) return parts.join(" · ")
         return (model.activeSubtitle ?? "").replace(/\.local\b/gi, "").trim() || "Thread"
       })()
-      const threadDotClass =
+      const threadStatusGlyph =
         model.activeStatus === "running" || isCatalogObservedActive
-          ? "pm-t3-dot is-run"
-          : model.activeStatus === "waiting_approval"
-            ? "pm-t3-dot is-warn"
-            : model.activeStatus === "error"
-              ? "pm-t3-dot is-err"
-              : model.activeSelectionKind === "none"
-                ? "pm-t3-dot is-off"
-                : "pm-t3-dot is-ok"
+          ? RingGlyph(h, { state: "working", size: 10, decorative: true })
+          : model.activeSelectionKind === "none"
+            ? RingGlyph(h, { state: "idle", size: 10, decorative: true })
+            : RingGlyph(h, {
+                state: "semantic",
+                tone:
+                  model.activeStatus === "waiting_approval"
+                    ? "warn"
+                    : model.activeStatus === "error"
+                      ? "alert"
+                      : "ok",
+                size: 10,
+                decorative: true
+              })
+      const isForkPrimary = !anyModalOpen && activeApprovals.length === 0
+      const isCloudPrimary = !anyModalOpen && activeApprovals.length === 0
       return h.section
         .class("pm-thread-layout")
         .attrs({ "data-testid": "thread-pane" })
         .children(
           h.header
-            .class("pm-t3-appbar pm-t3-appbar-thread")
+            .class("pm-appbar pm-appbar-thread")
             .attrs(
               model.activeSelectionKind === "catalog"
                 ? {
@@ -9013,9 +9021,9 @@ export const PsionicMobileApp = Html.component({
                 : { "data-testid": "thread-appbar" }
             )
             .children(
-              h.div.class("pm-t3-appbar-left").children(
+              h.div.class("pm-appbar-left").children(
                 h.button
-                  .class("pm-t3-icon-btn pm-t3-back-btn")
+                  .class("pm-appbar-icon-btn pm-appbar-back-btn")
                   .attrs({
                     type: "button",
                     "aria-label": "Back to inbox",
@@ -9039,20 +9047,20 @@ export const PsionicMobileApp = Html.component({
                     h.span.class("sr-only").children("Inbox")
                   )
               ),
-              h.div.class("pm-t3-title-stack").children(
-                h.div.class("pm-t3-title-main").children(model.activeTitle),
-                h.div.class("pm-t3-title-sub").children(
-                  h.span.class(threadDotClass).attrs({ "aria-hidden": "true" }),
-                  h.span.class("pm-t3-title-sub-text").children(cleanHostSubtitle)
+              h.div.class("pm-appbar-title-stack").children(
+                h.div.class("pm-appbar-title-main").children(model.activeTitle),
+                h.div.class("pm-appbar-title-sub").children(
+                  threadStatusGlyph,
+                  h.span.class("pm-appbar-title-sub-text").children(cleanHostSubtitle)
                 )
               ),
-              h.div.class("pm-t3-appbar-right").children(
+              h.div.class("pm-appbar-right").children(
                 model.activeSelectionKind === "live" || effectiveDiffs.length > 0
                   ? h.button
                       .class(
                         effectiveDiffs.length > 0
-                          ? "pm-t3-icon-btn pm-t3-diff-pill is-active"
-                          : "pm-t3-icon-btn pm-t3-diff-pill"
+                          ? "pm-appbar-icon-btn pm-appbar-diff-pill is-active"
+                          : "pm-appbar-icon-btn pm-appbar-diff-pill"
                       )
                       .attrs({
                         type: "button",
@@ -9074,7 +9082,7 @@ export const PsionicMobileApp = Html.component({
                   : null,
                 model.activeSelectionKind === "live"
                   ? h.button
-                      .class("pm-t3-icon-btn")
+                      .class("pm-appbar-icon-btn")
                       .attrs({
                         type: "button",
                         "aria-label": "Thread options",
@@ -9103,7 +9111,7 @@ export const PsionicMobileApp = Html.component({
                   : null,
                 model.activeSelectionKind === "live"
                   ? h.button
-                      .class("pm-t3-icon-btn pm-t3-mono-icon")
+                      .class("pm-appbar-icon-btn")
                       .attrs({
                         type: "button",
                         "aria-label": "Open terminal",
@@ -9129,14 +9137,17 @@ export const PsionicMobileApp = Html.component({
                           )
                       )
                   : null,
-                model.activeSelectionKind === "catalog" && !isCatalogObservedActive
+                model.activeSelectionKind === "catalog"
                   ? h.button
-                      .class("pm-t3-icon-btn pm-t3-pill-label")
+                      .class("pm-appbar-icon-btn pm-appbar-pill-label")
                       .attrs({
                         type: "button",
-                        disabled: model.continuingCatalog ? "" : undefined,
+                        "data-variant": "ghost",
+                        "aria-disabled":
+                          isCatalogObservedActive || model.continuingCatalog ? "true" : undefined,
                         "data-testid": "external-resume-btn"
                       })
+                      .prop("disabled", Boolean(isCatalogObservedActive || model.continuingCatalog))
                       .on(
                         "click",
                         MobileMsg.ContinueCatalogRequested({
@@ -9148,12 +9159,14 @@ export const PsionicMobileApp = Html.component({
                   : null,
                 model.activeSelectionKind === "catalog"
                   ? h.button
-                      .class("pm-t3-icon-btn pm-t3-pill-primary")
+                      .class("pm-appbar-icon-btn pm-appbar-pill-primary")
                       .attrs({
                         type: "button",
-                        disabled: model.continuingCatalog ? "" : undefined,
+                        "data-variant": isForkPrimary ? "solid" : "ghost",
+                        "aria-disabled": model.continuingCatalog ? "true" : undefined,
                         "data-testid": "external-fork-btn"
                       })
+                      .prop("disabled", Boolean(model.continuingCatalog))
                       .on(
                         "click",
                         MobileMsg.ContinueCatalogRequested({
@@ -9166,13 +9179,14 @@ export const PsionicMobileApp = Html.component({
                       model.activeOriginHostId &&
                       model.activeOriginSessionId
                     ? h.button
-                        .class("pm-t3-icon-btn pm-t3-pill-primary")
+                        .class("pm-appbar-icon-btn pm-appbar-pill-primary")
                         .attrs({
                           type: "button",
-                          disabled: model.continuingInCloud ? "" : undefined,
-                          "data-variant": !anyModalOpen ? "solid" : "soft",
+                          "data-variant": isCloudPrimary ? "solid" : "ghost",
+                          "aria-disabled": model.continuingInCloud ? "true" : undefined,
                           "data-testid": "pm-continue-in-cloud-button"
                         })
+                        .prop("disabled", Boolean(model.continuingInCloud))
                         .on(
                           "click",
                           model.activeContinuedConversationId
@@ -9193,16 +9207,29 @@ export const PsionicMobileApp = Html.component({
                         )
                     : model.activeStatus === "running"
                       ? h.button
-                          .class("pm-t3-icon-btn pm-t3-stop-pill")
+                          .class("pm-appbar-icon-btn pm-appbar-stop-pill")
                           .attrs({
                             type: "button",
+                            "data-variant": "ghost",
                             "aria-label": "Stop turn",
                             "data-testid": "stop-turn-btn"
                           })
                           .on("click", MobileMsg.AbortTurnRequested())
-                          .children("■")
+                          .children(
+                            h.svg
+                              .attrs({
+                                width: "14",
+                                height: "14",
+                                viewBox: "0 0 24 24",
+                                fill: "currentColor",
+                                "aria-hidden": "true"
+                              })
+                              .children(
+                                h.rect.attrs({ x: "6", y: "6", width: "12", height: "12", rx: "2" })
+                              )
+                          )
                       : h.button
-                          .class("pm-t3-icon-btn")
+                          .class("pm-appbar-icon-btn")
                           .attrs({
                             type: "button",
                             "aria-label": "New thread",
@@ -10274,9 +10301,9 @@ export const PsionicMobileApp = Html.component({
             }),
             model.activeTab === "thread"
               ? null
-              : h.div.class("pm-top-chrome pm-top-chrome-t3").children(
-                  h.header.class("pm-t3-appbar pm-t3-appbar-home").children(
-                    h.div.class("pm-t3-home-left").children(
+              : h.div.class("pm-top-chrome pm-top-chrome-appbar").children(
+                  h.header.class("pm-appbar pm-appbar-home").children(
+                    h.div.class("pm-appbar-home-left").children(
                       headerWorking
                         ? ArcadeActivityIndicator(h, {
                             type: "small",
@@ -10284,12 +10311,13 @@ export const PsionicMobileApp = Html.component({
                             strokeWidth: 2.2,
                             testId: "header-arcade-spinner"
                           })
-                        : h.span
-                            .class(anyHostConnected ? "pm-t3-dot is-ok" : "pm-t3-dot is-off")
-                            .attrs({
-                              "aria-label": anyHostConnected ? "Connected" : "Idle",
-                              "data-testid": "status-ring"
-                            }),
+                        : RingGlyph(h, {
+                            state: anyHostConnected ? "semantic" : "idle",
+                            tone: anyHostConnected ? "ok" : undefined,
+                            size: 10,
+                            label: anyHostConnected ? "Connected" : "Idle",
+                            testId: "status-ring"
+                          }),
                       WordSwitcher(h, {
                         label: "Surface",
                         words: [
@@ -10302,15 +10330,16 @@ export const PsionicMobileApp = Html.component({
                         testId: "mobile-nav"
                       })
                     ),
-                    h.div.class("pm-t3-appbar-right").children(
+                    h.div.class("pm-appbar-right").children(
                       h.button
                         .class(
                           model.activeTab === "hosts"
-                            ? "pm-t3-icon-btn is-active"
-                            : "pm-t3-icon-btn"
+                            ? "pm-appbar-icon-btn is-active"
+                            : "pm-appbar-icon-btn"
                         )
                         .attrs({
                           type: "button",
+                          "data-variant": "ghost",
                           "aria-label": "Hosts and settings",
                           "data-testid": "home-hosts-btn"
                         })
@@ -10323,8 +10352,8 @@ export const PsionicMobileApp = Html.component({
                         .children(
                           h.svg
                             .attrs({
-                              width: "15",
-                              height: "15",
+                              width: "16",
+                              height: "16",
                               viewBox: "0 0 24 24",
                               fill: "none",
                               stroke: "currentColor",
@@ -10342,9 +10371,11 @@ export const PsionicMobileApp = Html.component({
                         ),
                       hosts.length > 0
                         ? h.button
-                            .class("pm-t3-icon-btn pm-t3-compose-btn")
+                            .class("pm-appbar-icon-btn pm-appbar-compose-btn")
                             .attrs({
                               type: "button",
+                              "data-variant":
+                                model.activeTab === "inbox" && !anyModalOpen ? "solid" : "ghost",
                               "aria-label": "New thread",
                               "data-testid": "new-thread-btn"
                             })

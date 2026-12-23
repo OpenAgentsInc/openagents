@@ -1,5 +1,5 @@
 /**
- * Inbox row telemetry, ShiftGuard spatial stability, T3 Code Sidebar V2 three-form
+ * Inbox row telemetry, ShiftGuard spatial stability, three-form shelf hierarchy
  * hierarchy (Needs input + Active rich 2-line cards, collapsed Snoozed shelf,
  * compact Settled history shelf with pagination), ArcadeSwipeableItem swipe-to-triage
  * actions + Undo banner (GH-15062), and parallel full-text transcript search + Mode-2
@@ -179,7 +179,7 @@ export function resolveRowUpdatedAtMs(
 }
 
 /**
- * Pure Active vs. Snoozed vs. Settled vs. Archived classifier (T3 Sidebar V2 model):
+ * Pure Active vs. Snoozed vs. Settled vs. Archived classifier (3-form inbox model):
  * - Explicit `triageState` overrides (`archived`, `snoozed`, `settled`, `active`) win.
  * - Without an explicit override:
  *   1. `running` and `needs_input` (`waiting_approval`, pending approvals, `error`) -> `"active"`
@@ -488,7 +488,7 @@ export function applySnoozeAutoWake<TRow extends InboxRowTelemetry>(
 }
 
 // ---------------------------------------------------------------------------
-// GH-15062 — Shelf Partitioning (T3 Sidebar V2 3-Form Hierarchy)
+// GH-15062 — Shelf Partitioning (3-Form Inbox Hierarchy)
 // ---------------------------------------------------------------------------
 
 export interface PartitionInboxShelvesOptions {
@@ -1257,7 +1257,7 @@ export interface ActiveInboxCardOptions<Msg> {
 }
 
 /**
- * Form 1 (T3 Sidebar V2): Rich, scannable 2-line card for `Needs input` and `Active` rows.
+ * Form 1 (Active card): Rich, scannable 2-line card for `Needs input` and `Active` rows.
  * - Line 1: status indicator (cyan spinner when running, amber ring when waiting, alert ring
  *   on error, green ring when ready to review) + Title + right-aligned action tag & timer/age.
  * - Line 2: repo / worktree or branch + subtle host/harness label + Psionic Mono `+adds -dels`.
@@ -1380,7 +1380,7 @@ export interface CompactSnoozedRowOptions<Msg> {
 }
 
 /**
- * Form 2 (T3 Sidebar V2): Compact single-line Snoozed row with wake time, host,
+ * Form 2 (Snoozed row): Compact single-line Snoozed row with wake time, host,
  * and 1-tap `Wake` action (in addition to swipe-to-wake).
  */
 export function renderCompactSnoozedRow<Msg>(
@@ -1431,7 +1431,7 @@ export interface CompactSettledRowOptions<Msg> {
 }
 
 /**
- * Form 3 (T3 Sidebar V2): Compact, lower-contrast 1-line Settled / Archived row
+ * Form 3 (Settled row): Compact, lower-contrast 1-line Settled / Archived row
  * (`title + muted repo/status + relative age`) so active cards stand out unmistakably.
  */
 export function renderCompactSettledRow<Msg>(

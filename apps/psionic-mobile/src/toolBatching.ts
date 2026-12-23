@@ -284,7 +284,7 @@ function buildWorkLogSummaryLabels<T extends ToolBatchItem>(
 }
 
 /**
- * T3-style turn work-log grouping: collapses `>= 2` consecutive non-error,
+ * Compact turn work-log grouping: collapses `>= 2` consecutive non-error,
  * non-`fileDiff`, non-preview, non-approval tool calls (including mixed
  * `Read`, `Search`, `Edit`, `Write`, `Run`, `Task` runs) into a single
  * expandable summary row (`3 reads, 4 edits, 2 runs · Worked`).

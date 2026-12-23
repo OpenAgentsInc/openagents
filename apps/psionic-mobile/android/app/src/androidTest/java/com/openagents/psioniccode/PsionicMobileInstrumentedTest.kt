@@ -1864,13 +1864,13 @@ class PsionicMobileInstrumentedTest {
             // 1. Verify observed_active banner & live catalog.updated SSE tail delta
             waitForJsTruthy(
                 act,
-                "observed_active banner with Resume suppressed/disabled",
+                "observed_active banner with disabled Resume",
                 """
                 (() => {
                   const banner = document.querySelector('[data-testid="external-session-banner"]');
                   const resumeBtn = document.querySelector('[data-testid="external-resume-btn"]');
                   return banner?.getAttribute("data-control-mode") === "observed_active"
-                    && (!resumeBtn || resumeBtn.hasAttribute("disabled"));
+                    && Boolean(resumeBtn && (resumeBtn.disabled === true || resumeBtn.hasAttribute("disabled")));
                 })()
                 """.trimIndent()
             )

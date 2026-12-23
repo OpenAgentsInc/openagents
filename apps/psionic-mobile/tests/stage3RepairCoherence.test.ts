@@ -997,7 +997,9 @@ describe("Stage-3 cross-feature coherence, deep-link routing, single primary but
         )
         yield* play.expect(searchBarArchivedBtn).toHaveAttribute("data-variant", "ghost")
         yield* play.expect(searchBarArchivedBtn).toHaveAttribute("aria-pressed", "true")
-        yield* play.expect(Locator.attr("data-variant", "solid")).toBeAbsent()
+        yield* play
+          .expect(Locator.attr("data-variant", "solid"))
+          .toHaveAttribute("data-testid", "new-thread-btn")
       }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
     )
 
@@ -1149,6 +1151,38 @@ describe("Stage-3 cross-feature coherence, deep-link routing, single primary but
         mockScrollEl.scrollTop = 780
         yield* play.fire(Locator.testId("thread-scroll"), "scroll", { top: 780, left: 0 })
         yield* play.expect(Locator.testId("composer-dock")).toHaveAttribute("data-collapsed", "false")
+      }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
+    )
+
+    // 3. observed_active catalog thread keeps external-resume-btn rendered + disabled and Fork as sole solid button;
+    //    Hosts tab demotes new-thread-btn to ghost so scan-qr-btn remains the sole solid button!
+    const catPreset = findMobileScreenPreset("sheet-external-cli")
+    expect(catPreset).toBeDefined()
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(PsionicMobileApp, {
+          presetModel: {
+            ...catPreset!.model,
+            activeCatalogControlMode: "observed_active"
+          }
+        })
+        yield* play.expect(Locator.testId("external-resume-btn")).toBeDisabled()
+        yield* play
+          .expect(Locator.testId("external-resume-btn"))
+          .toHaveAttribute("aria-disabled", "true")
+        yield* play.expect(Locator.attr("data-variant", "solid")).toHaveText("Fork")
+      }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
+    )
+
+    const hostsPreset = findMobileScreenPreset("hosts-doctor")
+    expect(hostsPreset).toBeDefined()
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(PsionicMobileApp, {
+          presetModel: hostsPreset!.model
+        })
+        yield* play.expect(Locator.testId("new-thread-btn")).toHaveAttribute("data-variant", "ghost")
+        yield* play.expect(Locator.attr("data-variant", "solid")).toHaveText("Scan QR")
       }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
     )
   })
