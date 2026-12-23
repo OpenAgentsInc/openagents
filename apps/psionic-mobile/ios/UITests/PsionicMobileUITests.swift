@@ -6,17 +6,23 @@ final class PsionicMobileUITests: XCTestCase {
     }
 
     @MainActor
-    func testUnpairedDarklitShellAndCoaxPingRoundTrip() throws {
+    func testUnpairedSingleScreenPairingGateAndCoaxPing() throws {
+        let screenshotDir = ProcessInfo.processInfo.environment["PSIONIC_E2E_SHOT_DIR"]
+
         let app = XCUIApplication()
         app.launchEnvironment["PSIONIC_CLEAR_KEYCHAIN_ON_BOOT"] = "1"
         app.launch()
 
         XCTAssertTrue(app.staticTexts["Psionic Code"].waitForExistence(timeout: 12))
-        XCTAssertTrue(app.staticTexts["No paired hosts"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["Pair your computer"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["Scan QR"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Connect"].waitForExistence(timeout: 5))
 
-        let pairHostButton = app.buttons["Pair host"]
-        XCTAssertTrue(pairHostButton.waitForExistence(timeout: 5))
-        pairHostButton.tap()
+        // Strict 1-screen pairing gate: Inbox / Thread / Hosts navigation does NOT exist before pairing.
+        XCTAssertEqual(app.buttons["Inbox"].exists, false)
+        XCTAssertEqual(app.buttons["Thread"].exists, false)
+        XCTAssertEqual(app.buttons["Hosts"].exists, false)
+        saveShotIfRequested(dir: screenshotDir, name: "00-unpaired-gate.png")
 
         let advancedTrigger = app.buttons["Advanced"]
         XCTAssertTrue(advancedTrigger.waitForExistence(timeout: 5))
@@ -29,6 +35,7 @@ final class PsionicMobileUITests: XCTestCase {
 
         let updatedAck = app.staticTexts.containing(NSPredicate(format: "label CONTAINS '2'")).firstMatch
         XCTAssertTrue(updatedAck.waitForExistence(timeout: 5))
+        saveShotIfRequested(dir: screenshotDir, name: "00b-unpaired-gate-advanced.png")
     }
 
     @MainActor
@@ -45,9 +52,12 @@ final class PsionicMobileUITests: XCTestCase {
         app.launchEnvironment["PSIONIC_INITIAL_PAIR_URI"] = pairUri
         app.launch()
 
-        // 1. Verify Bidi-sanitized Pair Confirmation Card on Hosts tab
+        // 1. Verify Bidi-sanitized Pair Confirmation Card inside the 1-screen pairing gate
         XCTAssertTrue(app.staticTexts["Psionic Code"].waitForExistence(timeout: 12))
         XCTAssertTrue(app.staticTexts["Confirm host"].waitForExistence(timeout: 8))
+        XCTAssertEqual(app.buttons["Inbox"].exists, false)
+        XCTAssertEqual(app.buttons["Thread"].exists, false)
+        XCTAssertEqual(app.buttons["Hosts"].exists, false)
         let hostNameLabel = app.staticTexts.containing(
             NSPredicate(format: "label CONTAINS 'Studio Mac'")
         ).firstMatch
@@ -58,7 +68,10 @@ final class PsionicMobileUITests: XCTestCase {
         XCTAssertTrue(confirmBtn.waitForExistence(timeout: 5))
         confirmBtn.tap()
 
-        // 2. Verify Inbox loads live sessions (Needs input + Live threads) & Local harnesses (Claude Code)
+        // 2. Verify Inbox / Thread / Hosts unlock & load live sessions + local harnesses
+        XCTAssertTrue(app.buttons["Inbox"].waitForExistence(timeout: 12))
+        XCTAssertTrue(app.buttons["Thread"].exists)
+        XCTAssertTrue(app.buttons["Hosts"].exists)
         let needsInputFound = app.staticTexts["Needs input"].waitForExistence(timeout: 12)
         if !needsInputFound {
             saveShotIfRequested(dir: screenshotDir, name: "02-debug-after-pair.png")

@@ -6,7 +6,6 @@ import {
   Button,
   CodeBlock,
   InlinePair,
-  InspectorCard,
   RingGlyph,
   Row,
   RowList,
@@ -785,9 +784,10 @@ const RedeemPairCommand = Command.make(
       }
       void invokeMobileBridgeRpc("device.haptic", { style: "medium" }).catch(() => undefined)
       const inbox = await fetchAllHostsInboxData()
+      const mergedHosts = inbox.hosts.length > 0 ? [...inbox.hosts] : [res.host]
       return {
         host: res.host,
-        hosts: [...inbox.hosts],
+        hosts: mergedHosts,
         liveSessions: [...inbox.liveSessions],
         catalogSessions: [...inbox.catalogSessions]
       }
@@ -1337,7 +1337,7 @@ export const PsionicMobileApp = Html.component({
     const initialSeq = $.props.restoredPingSeq ?? snap.initialSeq
     lastObservedPingSeq = initialSeq
     return $.set({
-      activeTab: snap.pendingPairUri ? "hosts" : "inbox",
+      activeTab: "inbox",
       hostLabel: nativeIos ? "iOS WKWebView" : "Vite HMR",
       bridgeSource: nativeIos ? "coax-c11" : "ts-dev",
       pingSeq: initialSeq,
@@ -1385,7 +1385,11 @@ export const PsionicMobileApp = Html.component({
     ) => {
       const typedHosts = hosts as ReadonlyArray<PairedHostSummary>
       const nextTab: MobileTab =
-        pendingPairPreview !== undefined ? "hosts" : typedHosts.length === 0 ? "inbox" : $.model.activeTab
+        typedHosts.length === 0
+          ? "inbox"
+          : pendingPairPreview !== undefined
+            ? "hosts"
+            : $.model.activeTab
       return $.set({
         ...$.model,
         activeTab: nextTab,
@@ -1400,13 +1404,17 @@ export const PsionicMobileApp = Html.component({
         errorNotice
       })
     },
-    SelectTab: ($, { tab }) =>
-      $.set({
+    SelectTab: ($, { tab }) => {
+      if (($.model.hosts as ReadonlyArray<PairedHostSummary>).length === 0) {
+        return $.set($.model)
+      }
+      return $.set({
         ...$.model,
         activeTab: tab,
         errorNotice: undefined,
         statusNotice: undefined
-      }),
+      })
+    },
     SelectHostFilter: ($, { hostId }) =>
       $.set({
         ...$.model,
@@ -1467,7 +1475,7 @@ export const PsionicMobileApp = Html.component({
     IncomingPairUriReceived: ($, { uri }) =>
       $.set({
         ...$.model,
-        activeTab: "hosts",
+        activeTab: $.model.hosts.length > 0 ? "hosts" : "inbox",
         pairingBusy: true,
         errorNotice: undefined
       }).run(PreviewPairCommand.make({ rawInput: uri })),
@@ -1480,7 +1488,7 @@ export const PsionicMobileApp = Html.component({
     PairPreviewLoaded: ($, { preview }) =>
       $.set({
         ...$.model,
-        activeTab: "hosts",
+        activeTab: $.model.hosts.length > 0 ? "hosts" : "inbox",
         pairingBusy: false,
         pendingPairPreview: preview,
         errorNotice: undefined
@@ -1489,7 +1497,8 @@ export const PsionicMobileApp = Html.component({
       $.set({
         ...$.model,
         pairingBusy: false,
-        pendingPairPreview: undefined
+        pendingPairPreview: undefined,
+        errorNotice: undefined
       }),
     ConfirmPairRequested: ($) => {
       const preview = $.model.pendingPairPreview as PendingPairPreview | undefined
@@ -1539,12 +1548,22 @@ export const PsionicMobileApp = Html.component({
       }).run(RemoveHostCommand.make({ hostId })),
     HostRemoved: ($, { hosts, removedHostId }) => {
       const remaining = hosts as ReadonlyArray<PairedHostSummary>
-      const clearedActive = $.model.activeHostId === removedHostId
+      const clearedActive = remaining.length === 0 || $.model.activeHostId === removedHostId
       return $.set({
         ...$.model,
+        activeTab: remaining.length === 0 ? "inbox" : $.model.activeTab,
         hosts,
         inspectedHostId: remaining[0]?.hostId,
         doctorReport: undefined,
+        ...(remaining.length === 0
+          ? {
+              liveSessions: [],
+              catalogSessions: [],
+              pendingPairPreview: undefined,
+              statusNotice: undefined,
+              errorNotice: undefined
+            }
+          : {}),
         ...(clearedActive
           ? {
               activeSelectionKind: "none" as const,
@@ -1564,10 +1583,7 @@ export const PsionicMobileApp = Html.component({
         typedHosts.find((h) => h.reachability === "connected")?.hostId ??
         typedHosts[0]?.hostId
       if (!targetHostId) {
-        return $.set({
-          ...$.model,
-          activeTab: "hosts"
-        })
+        return $.set($.model)
       }
       return $.set({
         ...$.model,
@@ -1862,21 +1878,6 @@ export const PsionicMobileApp = Html.component({
                   : [])
               )
             : null,
-          hosts.length === 0
-            ? InspectorCard(h, {
-                name: "No paired hosts",
-                ring: { state: "idle", size: 12 },
-                bullets: ["Direct LAN link", "Blind TLS tunnel", "Local harness sync"],
-                summary: "Run psi pair on your computer to connect.",
-                action: {
-                  label: "Pair host",
-                  onPress: MobileMsg.SelectTab({ tab: "hosts" }),
-                  testId: "empty-pair-host-btn"
-                },
-                className: "pm-card-full",
-                testId: "empty-hosts-card"
-              })
-            : null,
           needsInputRows.length > 0
             ? h.div.children(
                 h.h2.class("pm-section-heading").children("Needs input"),
@@ -2166,7 +2167,7 @@ export const PsionicMobileApp = Html.component({
               transcriptItems.length === 0 && queuedOutboxItems.length === 0
                 ? h.div.class("pm-status-line").children(
                     RingGlyph(h, { state: "idle", size: 10, decorative: true }),
-                    h.span(hosts.length === 0 ? "Pair a computer first." : "Ready for your prompt.")
+                    h.span("Ready for your prompt.")
                   )
                 : null
             ),
@@ -2219,117 +2220,225 @@ export const PsionicMobileApp = Html.component({
     const inspectedHost =
       hosts.find((host) => host.hostId === model.inspectedHostId) ?? hosts[0]
 
+    const renderConfirmHostCard = (preview: PendingPairPreview) =>
+      h.div
+        .class("pm-surface-panel")
+        .attrs({ "data-testid": "pair-confirm-card" })
+        .children(
+          h.div.class("pm-panel-head").children(
+            h.h2.class("pm-panel-title").children("Confirm host"),
+            RingGlyph(h, { state: "semantic", tone: "warn", size: 10, decorative: true })
+          ),
+          RowList(h, {
+            label: "Pair details",
+            dividers: true,
+            children: [
+              Row(h, {
+                key: "p-name",
+                size: "settings",
+                pair: { primary: "Host", muted: preview.sanitizedName }
+              }),
+              Row(h, {
+                key: "p-auth",
+                size: "settings",
+                pair: { primary: "Address", muted: preview.authority }
+              }),
+              ...(preview.confirmationCode
+                ? [
+                    Row(h, {
+                      key: "p-code",
+                      size: "settings",
+                      pair: {
+                        primary: "Verify code",
+                        muted: preview.confirmationCode
+                      }
+                    })
+                  ]
+                : []),
+              Row(h, {
+                key: "p-routes",
+                size: "settings",
+                pair: {
+                  primary: "Routes",
+                  muted: `${preview.candidateUrls.length} ready`
+                }
+              })
+            ]
+          }),
+          CodeBlock(h, {
+            language: "sh",
+            code: preview.redeemUrl,
+            showCopyButton: false,
+            className: "pm-code"
+          }),
+          h.div.class("pm-actions-row").children(
+            Button(h, {
+              size: "2xl",
+              variant: "solid",
+              loading: model.pairingBusy,
+              onClick: MobileMsg.ConfirmPairRequested(),
+              attrs: { "data-testid": "confirm-pair-btn" },
+              children: "Pair host"
+            }),
+            Button(h, {
+              size: "2xl",
+              variant: "ghost",
+              disabled: model.pairingBusy,
+              onClick: MobileMsg.PairPreviewCanceled(),
+              attrs: { "data-testid": "cancel-pair-btn" },
+              children: "Cancel"
+            })
+          )
+        )
+
+    const renderRuntimeAdvanced = () =>
+      Advanced(h, {
+        label: "Advanced",
+        open: model.advancedOpen,
+        onOpenChange: (open) => MobileMsg.ToggleAdvanced({ open }),
+        testId: "runtime-advanced",
+        children: h.div.class("pm-pair-bar").children(
+          RowList(h, {
+            label: "Runtime",
+            dividers: true,
+            testId: "runtime-rows",
+            children: [
+              Row(h, {
+                key: "host",
+                size: "settings",
+                ring: { state: "active", size: 10 },
+                pair: { primary: "Host", muted: model.hostLabel }
+              }),
+              Row(h, {
+                key: "fonts",
+                size: "settings",
+                ring: { state: "idle", settled: model.fontsReady, size: 10 },
+                pair: {
+                  primary: "Typefaces",
+                  muted: model.fontsReady ? "Psionic Sans + Mono" : "Loading"
+                }
+              }),
+              Row(h, {
+                key: "seq",
+                size: "settings",
+                ring: {
+                  state: model.pinging ? "working" : "idle",
+                  settled: model.pingSeq > 0,
+                  size: 10
+                },
+                pair: {
+                  primary: "Coax sequence",
+                  muted: String(model.pingSeq),
+                  mutedTestId: "coax-seq-value"
+                },
+                testId: "coax-seq-row"
+              })
+            ]
+          }),
+          Button(h, {
+            size: "sm",
+            variant: "ghost",
+            loading: model.pinging,
+            onClick: MobileMsg.PingRequested(),
+            attrs: { "data-testid": "ping-coax-btn" },
+            children: "Ping Coax"
+          })
+        )
+      })
+
+    const renderDirectLinkForm = () =>
+      h.div
+        .class("pm-gate-link-row")
+        .attrs({ "data-testid": "pair-form" })
+        .children(
+          h.input
+            .id("pm-pair-input")
+            .class("pm-pair-input")
+            .attrs({
+              type: "url",
+              placeholder: "Paste pair link",
+              "aria-label": "Pair link",
+              "data-testid": "pair-uri-input"
+            })
+            .on("keydown", (ev) =>
+              ev.key === "Enter" ? MobileMsg.PairUriSubmitted() : undefined
+            ),
+          Button(h, {
+            size: "2xl",
+            variant: "ghost",
+            loading: model.pairingBusy && pendingPreview === undefined,
+            onClick: MobileMsg.PairUriSubmitted(),
+            attrs: { "data-testid": "preview-pair-btn" },
+            children: "Connect"
+          })
+        )
+
+    const renderPairingGate = () =>
+      h.section
+        .class("pm-gate-pane")
+        .attrs({ "data-testid": "pairing-gate" })
+        .children(
+          h.div.class("pm-gate-center").children(
+            pendingPreview !== undefined
+              ? h.div.class("pm-gate-stack").children(
+                  renderConfirmHostCard(pendingPreview),
+                  model.errorNotice
+                    ? h.div
+                        .class("pm-status-line pm-status-alert")
+                        .attrs({ "data-testid": "error-banner" })
+                        .children(model.errorNotice)
+                    : null
+                )
+              : h.div.class("pm-gate-stack").children(
+                  h.h2.class("pm-gate-heading").children("Pair your computer"),
+                  CodeBlock(h, {
+                    language: "sh",
+                    code: "psi pair",
+                    showCopyButton: true,
+                    keyPrefix: "gate-pair-cmd",
+                    className: "pm-code",
+                    testId: "pair-cmd-block"
+                  }),
+                  Button(h, {
+                    size: "2xl",
+                    variant: "solid",
+                    block: true,
+                    disabled: model.pairingBusy,
+                    onClick: MobileMsg.ScanQrRequested(),
+                    attrs: { "data-testid": "scan-qr-btn" },
+                    children: "Scan QR"
+                  }),
+                  renderDirectLinkForm(),
+                  model.errorNotice
+                    ? h.div
+                        .class("pm-status-line pm-status-alert")
+                        .attrs({ "data-testid": "error-banner" })
+                        .children(model.errorNotice)
+                    : null
+                )
+          ),
+          h.div.class("pm-gate-footer").children(renderRuntimeAdvanced())
+        )
+
     const renderHosts = () =>
       h.section
         .class("pm-pane")
         .attrs({ "data-testid": "hosts-pane" })
         .children(
           pendingPreview !== undefined
-            ? h.div
-                .class("pm-surface-panel")
-                .attrs({ "data-testid": "pair-confirm-card" })
-                .children(
-                  h.div.class("pm-panel-head").children(
-                    h.h2.class("pm-panel-title").children("Confirm host"),
-                    RingGlyph(h, { state: "semantic", tone: "warn", size: 10, decorative: true })
-                  ),
-                  RowList(h, {
-                    label: "Pair details",
-                    dividers: true,
-                    children: [
-                      Row(h, {
-                        key: "p-name",
-                        size: "settings",
-                        pair: { primary: "Host", muted: pendingPreview.sanitizedName }
-                      }),
-                      Row(h, {
-                        key: "p-auth",
-                        size: "settings",
-                        pair: { primary: "Address", muted: pendingPreview.authority }
-                      }),
-                      ...(pendingPreview.confirmationCode
-                        ? [
-                            Row(h, {
-                              key: "p-code",
-                              size: "settings",
-                              pair: {
-                                primary: "Verify code",
-                                muted: pendingPreview.confirmationCode
-                              }
-                            })
-                          ]
-                        : []),
-                      Row(h, {
-                        key: "p-routes",
-                        size: "settings",
-                        pair: {
-                          primary: "Routes",
-                          muted: `${pendingPreview.candidateUrls.length} ready`
-                        }
-                      })
-                    ]
-                  }),
-                  CodeBlock(h, {
-                    language: "sh",
-                    code: pendingPreview.redeemUrl,
-                    showCopyButton: false,
-                    className: "pm-code"
-                  }),
-                  h.div.class("pm-actions-row").children(
-                    Button(h, {
-                      size: "md",
-                      variant: "solid",
-                      loading: model.pairingBusy,
-                      onClick: MobileMsg.ConfirmPairRequested(),
-                      attrs: { "data-testid": "confirm-pair-btn" },
-                      children: "Pair host"
-                    }),
-                    Button(h, {
-                      size: "md",
-                      variant: "ghost",
-                      disabled: model.pairingBusy,
-                      onClick: MobileMsg.PairPreviewCanceled(),
-                      attrs: { "data-testid": "cancel-pair-btn" },
-                      children: "Cancel"
-                    })
-                  )
-                )
-            : null,
-          h.div
-            .class("pm-pair-bar")
-            .attrs({ "data-testid": "pair-form" })
-            .children(
-              h.input
-                .id("pm-pair-input")
-                .class("pm-pair-input")
-                .attrs({
-                  type: "url",
-                  placeholder: "Paste pair link",
-                  "aria-label": "Pair link",
-                  "data-testid": "pair-uri-input"
-                })
-                .on("keydown", (ev) =>
-                  ev.key === "Enter" ? MobileMsg.PairUriSubmitted() : undefined
-                ),
-              h.div.class("pm-actions-row").children(
+            ? renderConfirmHostCard(pendingPreview)
+            : h.div.class("pm-pair-bar").children(
                 Button(h, {
-                  size: "md",
-                  variant: pendingPreview !== undefined ? "ghost" : "solid",
-                  loading: model.pairingBusy && pendingPreview === undefined,
-                  onClick: MobileMsg.PairUriSubmitted(),
-                  attrs: { "data-testid": "preview-pair-btn" },
-                  children: "Preview"
-                }),
-                Button(h, {
-                  size: "md",
-                  variant: "ghost",
+                  size: "2xl",
+                  variant: "solid",
+                  block: true,
                   disabled: model.pairingBusy,
                   onClick: MobileMsg.ScanQrRequested(),
                   attrs: { "data-testid": "scan-qr-btn" },
                   children: "Scan QR"
-                })
-              )
-            ),
+                }),
+                renderDirectLinkForm()
+              ),
           hosts.length > 0
             ? h.div.children(
                 h.h2.class("pm-section-heading").children("Paired computers"),
@@ -2431,59 +2540,35 @@ export const PsionicMobileApp = Html.component({
                     : null
                 )
             : null,
-          Advanced(h, {
-            open: model.advancedOpen,
-            onOpenChange: (open) => MobileMsg.ToggleAdvanced({ open }),
-            testId: "runtime-advanced",
-            children: h.div.class("pm-pair-bar").children(
-              RowList(h, {
-                label: "Runtime",
-                dividers: true,
-                testId: "runtime-rows",
-                children: [
-                  Row(h, {
-                    key: "host",
-                    size: "settings",
-                    ring: { state: "active", size: 10 },
-                    pair: { primary: "Host", muted: model.hostLabel }
-                  }),
-                  Row(h, {
-                    key: "fonts",
-                    size: "settings",
-                    ring: { state: "idle", settled: model.fontsReady, size: 10 },
-                    pair: {
-                      primary: "Typefaces",
-                      muted: model.fontsReady ? "Psionic Sans + Mono" : "Loading"
-                    }
-                  }),
-                  Row(h, {
-                    key: "seq",
-                    size: "settings",
-                    ring: {
-                      state: model.pinging ? "working" : "idle",
-                      settled: model.pingSeq > 0,
-                      size: 10
-                    },
-                    pair: {
-                      primary: "Coax sequence",
-                      muted: String(model.pingSeq),
-                      mutedTestId: "coax-seq-value"
-                    },
-                    testId: "coax-seq-row"
-                  })
-                ]
-              }),
-              Button(h, {
-                size: "sm",
-                variant: "ghost",
-                loading: model.pinging,
-                onClick: MobileMsg.PingRequested(),
-                attrs: { "data-testid": "ping-coax-btn" },
-                children: "Ping Coax"
+          renderRuntimeAdvanced()
+        )
+
+    if (hosts.length === 0) {
+      const bootChecking = !model.interactiveMarked && model.loadingInbox
+      const gateWorking = bootChecking || model.pairingBusy
+      return h.main
+        .class("pm-shell")
+        .attrs({ "data-testid": "psionic-mobile-root" })
+        .children(
+          h.div.class("pm-top-chrome pm-top-chrome-gate").children(
+            h.header.class("pm-header").children(
+              h.div
+                .class("pm-brand")
+                .children(
+                  RingGlyph(h, { state: "mark", size: 14, testId: "brand-mark" }),
+                  h.h1.class("pm-title").children("Psionic Code")
+                ),
+              RingGlyph(h, {
+                state: gateWorking ? "working" : "idle",
+                size: 10,
+                label: gateWorking ? "Working" : "Idle",
+                testId: "status-ring"
               })
             )
-          })
+          ),
+          bootChecking ? null : renderPairingGate()
         )
+    }
 
     return h.main
       .class("pm-shell")
