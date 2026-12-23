@@ -57,6 +57,7 @@ import {
   mintClientSortableId,
   PromptOutboxQueue,
   ScrollIntentTracker,
+  ThreadTailAutoScroller,
   type UploadedOutboxAttachment,
   withHostSwitchDeadline
 } from "./outboxAndBatcher.ts"
@@ -849,6 +850,7 @@ let lastObservedPingSeq = 1
 export const getLastObservedPingSeq = (): number => lastObservedPingSeq
 
 const scrollTracker = new ScrollIntentTracker()
+const threadTailScroller = new ThreadTailAutoScroller(scrollTracker)
 const inboxShiftGuard = new ShiftGuard()
 const voiceController = new MobileVoiceDuplexController()
 const liveActivityController = new LiveActivityThrottleController()
@@ -3169,10 +3171,7 @@ const ScrollThreadBottomCommand = Command.make(
   () =>
     Effect.sync(() => {
       if (typeof document !== "undefined") {
-        const el = document.getElementById("pm-thread-scroll")
-        if (el) {
-          el.scrollTop = el.scrollHeight
-        }
+        threadTailScroller.requestSettleToBottom(() => document.getElementById("pm-thread-scroll"))
       }
       return MobileMsg.OutboxUpdated()
     })
@@ -4785,6 +4784,9 @@ export const PsionicMobileApp = Html.component({
         errorNotice: undefined,
         statusNotice: undefined
       })
+      if (tab === "thread" && scrollTracker.isFollowingTail) {
+        return next.run(ScrollThreadBottomCommand.make())
+      }
       if (tab === "hosts") {
         const hosts = $.model.hosts as ReadonlyArray<PairedHostSummary>
         const targetHostId =
@@ -5568,7 +5570,13 @@ export const PsionicMobileApp = Html.component({
         outboxTick: $.model.outboxTick + 1
       }),
     ThreadScrolled: ($, metrics) => {
+      if (typeof document !== "undefined") {
+        threadTailScroller.attach(document.getElementById("pm-thread-scroll"))
+      }
       const next = scrollTracker.onScroll(metrics)
+      if (!next.isFollowingTail) {
+        threadTailScroller.cancelSettle()
+      }
       if (next.isFollowingTail === $.model.followingTail) return $.set($.model)
       return $.set({
         ...$.model,

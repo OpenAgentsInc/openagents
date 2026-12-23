@@ -173,6 +173,25 @@ describe("psionic-mobile Phase 1 bridge, outbox & batcher", () => {
     tracker.onScroll({ scrollTop: 250, scrollHeight: 800, clientHeight: 400 })
     expect(tracker.isFollowingTail).toBe(false)
 
+    // Switching threads resets lastScrollTop and re-enables follow even when new thread mounts at scrollTop=0
+    tracker.followTailNow()
+    expect(tracker.isFollowingTail).toBe(true)
+    const releaseHold = tracker.holdProgrammaticScroll()
+    tracker.onScroll({ scrollTop: 0, scrollHeight: 2400, clientHeight: 400 })
+    expect(tracker.isFollowingTail).toBe(true)
+    tracker.onScroll({ scrollTop: 2000, scrollHeight: 2400, clientHeight: 400 })
+    releaseHold()
+    expect(tracker.isFollowingTail).toBe(true)
+    expect(tracker.atBottom).toBe(true)
+
+    // Scrolling back up after programmatic hold releases follow immediately
+    tracker.onScroll({ scrollTop: 1500, scrollHeight: 2400, clientHeight: 400 })
+    expect(tracker.isFollowingTail).toBe(false)
+
+    // Scrolling back to bottom re-arms follow
+    tracker.onScroll({ scrollTop: 1985, scrollHeight: 2400, clientHeight: 400 })
+    expect(tracker.isFollowingTail).toBe(true)
+
     // Equal-jitter bounds check
     const delay = computeEqualJitterDelayMs(2, 0.5, 500, 15_000)
     expect(delay).toBeGreaterThanOrEqual(1_000)
