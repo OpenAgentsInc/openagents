@@ -4,28 +4,35 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Standalone solid electric-blue Greek Psi (Ψ), centered inside the 66dp adaptive-icon safe zone -->
+    <!-- Arwes chamfered HUD frame + unified sharp electric-blue Greek Psi (Ψ) -->
+    <!-- Scaled cleanly to fit inside the 66dp adaptive-icon safe zone centered at (54, 54) -->
     <group
         android:translateX="54"
         android:translateY="54">
         <group
-            android:scaleX="0.08434"
-            android:scaleY="0.08434">
+            android:scaleX="0.068"
+            android:scaleY="0.068">
             <group
                 android:translateX="-512"
                 android:translateY="-512">
+                <!-- Chamfered octagon hairline -->
                 <path
                     android:fillColor="#00000000"
-                    android:pathData="M302,268V420A210,210 0 0,0 722,420V268"
-                    android:strokeColor="#38BDF8"
-                    android:strokeLineCap="round"
-                    android:strokeWidth="72" />
+                    android:pathData="M156,104H868L920,156V868L868,920H156L104,868V156Z"
+                    android:strokeAlpha="0.85"
+                    android:strokeColor="#1E5686"
+                    android:strokeWidth="5" />
+                <!-- Opposing Arwes Nefrex chamfered rails -->
                 <path
                     android:fillColor="#00000000"
-                    android:pathData="M512,216V808"
+                    android:pathData="M104,252V156L156,104H316M920,772V868L868,920H708"
                     android:strokeColor="#38BDF8"
-                    android:strokeLineCap="round"
-                    android:strokeWidth="72" />
+                    android:strokeLineCap="square"
+                    android:strokeWidth="12" />
+                <!-- Unified sharp electric-blue Greek Psi (Ψ) -->
+                <path
+                    android:fillColor="#38BDF8"
+                    android:pathData="M498,236H526L538,248V555C628,552 694,504 694,424V286H728L746,304V428C746,538 656,604 538,611V776L526,788H498L486,776V611C368,604 278,538 278,428V304L296,286H330V424C330,504 396,552 486,555V248Z" />
             </group>
         </group>
     </group>
