@@ -724,4 +724,81 @@ final class PsionicMobileCoreTests: XCTestCase {
         XCTAssertEqual(drained.first?.prompt, "Fallback share via shared keychain")
         XCTAssertTrue(KeychainHostVault.shared.drainPendingShares().isEmpty)
     }
+
+    func testOtaSupervisorResetsStaleStateOnRuntimeFingerprintUpgrade() throws {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ota-fp-upgrade-\(UUID().uuidString)", isDirectory: true)
+        let webRoot = tmp.appendingPathComponent("WebUI", isDirectory: true)
+        let storageRoot = tmp.appendingPathComponent("PsionicOTA", isDirectory: true)
+        let slotsDir = storageRoot.appendingPathComponent("slots", isDirectory: true)
+        let staleSlot = slotsDir.appendingPathComponent("gen-3", isDirectory: true)
+        try FileManager.default.createDirectory(at: webRoot, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: staleSlot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let oldFp = String(repeating: "a", count: 64)
+        let newFp = String(repeating: "b", count: 64)
+        try Data("<html>embedded</html>".utf8).write(to: webRoot.appendingPathComponent("index.html"))
+        try Data("<html>stale-slot-3</html>".utf8).write(to: staleSlot.appendingPathComponent("index.html"))
+        let embManifest = """
+        {"formatVersion":1,"embeddedGeneration":1,"runtimeFingerprint":"\(newFp)","files":{}}
+        """
+        try Data(embManifest.utf8).write(to: webRoot.appendingPathComponent("manifest.json"))
+
+        // Simulate legacy state.json persisted from an earlier build (gen=3, old fingerprint)
+        let staleState = """
+        {"runtimeFingerprint":"\(oldFp)","activeGeneration":3,"stagedGeneration":3,"stagedStrikes":0,"inFlightBootGeneration":0,"quarantinedGenerations":[2],"feedUrl":"https://releases.openagents.com/psionic-mobile/ota"}
+        """
+        try Data(staleState.utf8).write(to: storageRoot.appendingPathComponent("state.json"))
+
+        let sup = OtaSupervisor(embeddedWebRoot: webRoot, storageRoot: storageRoot)
+        let bootRoot = sup.selectAndArmBootSlot()
+        let snap = sup.statusSnapshot()
+        XCTAssertEqual(bootRoot.standardizedFileURL, webRoot.standardizedFileURL)
+        XCTAssertEqual(snap.activeGeneration, 0)
+        XCTAssertEqual(snap.stagedGeneration, 0)
+        XCTAssertEqual(snap.runtimeFingerprint, newFp)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: staleSlot.path))
+    }
+
+    func testOtaSupervisorLiveProductionGen4CheckAndStage() async throws {
+        guard ProcessInfo.processInfo.environment["PSIONIC_VERIFY_LIVE_OTA"] == "1" else {
+            return
+        }
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ota-live-prod-\(UUID().uuidString)", isDirectory: true)
+        let webRoot = tmp.appendingPathComponent("WebUI", isDirectory: true)
+        let storageRoot = tmp.appendingPathComponent("PsionicOTA", isDirectory: true)
+        try FileManager.default.createDirectory(at: webRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let fp = "66908961f8c51da11b9ef914882c4f16e1bd1e9d66b5a1f08eb9852deaf74380"
+        try Data("<html>embedded</html>".utf8).write(to: webRoot.appendingPathComponent("index.html"))
+        let embManifest = """
+        {"formatVersion":1,"embeddedGeneration":1,"runtimeFingerprint":"\(fp)","files":{}}
+        """
+        try Data(embManifest.utf8).write(to: webRoot.appendingPathComponent("manifest.json"))
+
+        let sup = OtaSupervisor(
+            embeddedWebRoot: webRoot,
+            storageRoot: storageRoot,
+            enforceHttpsOverride: true
+        )
+        let outcome = try await sup.checkAndStage()
+        XCTAssertTrue(outcome.updated, "Expected live production OTA check to download and stage gen>=4")
+        XCTAssertGreaterThanOrEqual(outcome.stagedGeneration, 4)
+        let (applyOut, reloadRoot) = sup.applyStagedIfIdle(
+            voiceActive: false,
+            turnActive: false,
+            approvalPending: false,
+            hasUnsentDraft: false
+        )
+        XCTAssertTrue(applyOut.applied)
+        XCTAssertNotNil(reloadRoot)
+        let jsFiles = try FileManager.default.contentsOfDirectory(
+            at: reloadRoot!.appendingPathComponent("assets", isDirectory: true),
+            includingPropertiesForKeys: nil
+        ).map(\.lastPathComponent)
+        XCTAssertTrue(jsFiles.contains("index-DgUMOVlz.js"), "Expected new gen=4 bundle index-DgUMOVlz.js, got \(jsFiles)")
+    }
 }

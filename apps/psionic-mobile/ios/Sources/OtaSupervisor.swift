@@ -70,6 +70,7 @@ struct OtaApplyOutcome {
 }
 
 private struct PersistedOtaState: Codable {
+    var runtimeFingerprint: String? = nil
     var activeGeneration: Int64 = 0
     var stagedGeneration: Int64 = 0
     var stagedStrikes: Int64 = 0
@@ -283,9 +284,21 @@ final class OtaSupervisor: @unchecked Sendable {
         if let data = try? Data(contentsOf: stateFile),
            let decoded = try? JSONDecoder().decode(PersistedOtaState.self, from: data)
         {
-            self.state = decoded
+            if let persistedFp = decoded.runtimeFingerprint, persistedFp == embFp {
+                self.state = decoded
+            } else {
+                // Native runtimeFingerprint changed (or legacy state.json predates fingerprint tracking):
+                // never serve an older build's WebUI slot or let its activeGeneration block fresh OTAs.
+                try? FileManager.default.removeItem(at: slotsDir)
+                try? FileManager.default.createDirectory(at: slotsDir, withIntermediateDirectories: true)
+                var fresh = PersistedOtaState()
+                fresh.runtimeFingerprint = embFp
+                self.state = fresh
+            }
         } else {
-            self.state = PersistedOtaState()
+            var fresh = PersistedOtaState()
+            fresh.runtimeFingerprint = embFp
+            self.state = fresh
         }
 
         #if DEBUG || targetEnvironment(simulator)
