@@ -5,12 +5,18 @@ import {
   createToolBatchState,
   formatBatchElapsed,
   groupToolCallsIntoBatches,
+  groupTurnWorkLog,
   isCollapsibleExplorationTool,
   isToolBatchExpanded,
   toggleToolBatchExpanded,
   type ToolBatchItem,
   type ToolCallStatus
 } from "../src/toolBatching.ts"
+import {
+  extractAntigravityToolDurationMs,
+  formatMessageClockTime,
+  parsePlanChecklistFromTool
+} from "../src/workbenchHelpers.ts"
 
 const EXPLORATION_TOOLS = ["Read", "Grep", "Glob", "LS", "WebSearch", "ReadUrl"] as const
 const NON_EXPLORATION_TOOLS = ["Edit", "Write", "Bash", "Delete", "ApplyPatch", "Preview"] as const
@@ -147,5 +153,62 @@ describe("toolBatching Tear PBT invariants (#15061)", () => {
     ]
     const entries = groupToolCallsIntoBatches(nonCollapsible)
     expect(entries.every((entry) => entry.kind === "single")).toBe(true)
+  })
+
+  it("folds interleaved Thinking + Read + Edit(fileDiff) + Run into one turn work-log with elapsed time", () => {
+    const entries = groupTurnWorkLog([
+      { id: "th1", toolName: "Thinking", status: "ok" },
+      { id: "r1", toolName: "read_file", status: "ok", durationMs: 1_200 },
+      { id: "th2", toolName: "Thinking", status: "ok" },
+      {
+        id: "e1",
+        toolName: "edit_file",
+        status: "ok",
+        durationMs: 2_300,
+        fileDiff: { file: "App.ts", additions: 14, deletions: 3 }
+      },
+      { id: "run1", toolName: "run_command", status: "ok", durationMs: 4_500 }
+    ])
+    expect(entries).toHaveLength(1)
+    expect(entries[0]).toMatchObject({
+      kind: "batch",
+      count: 5,
+      elapsedMs: 8_000,
+      status: "ok",
+      summaryPrimary: "1 read, 1 edit, 1 run",
+      summaryMuted: "Worked 8.0s"
+    })
+  })
+
+  it("keeps standalone Thinking items ungrouped when no adjacent tool calls exist", () => {
+    const entries = groupTurnWorkLog([
+      { id: "th1", toolName: "Thinking", status: "ok" },
+      { id: "th2", toolName: "Thinking", status: "ok" }
+    ])
+    expect(entries).toHaveLength(2)
+    expect(entries.every((e) => e.kind === "single")).toBe(true)
+  })
+
+  it("extracts Antigravity tool durations, plan checklists, and compact message clock times", () => {
+    const dur = extractAntigravityToolDurationMs(
+      "Created At: 2026-12-23T15:30:01-06:00\nCompleted At: 2026-12-23T15:30:04-06:00\nShowing lines 1-10"
+    )
+    expect(dur).toBe(3_000)
+
+    const plan = parsePlanChecklistFromTool({
+      toolName: "update_steps",
+      toolArgs: JSON.stringify({
+        steps: [
+          { title: "Update doc", status: "done" },
+          { title: "Ship Wave 3", status: "in_progress" },
+          { title: "Publish OTA", status: "pending" }
+        ]
+      })
+    })
+    expect(plan).toMatchObject({ doneCount: 1, totalCount: 3 })
+    expect(plan?.steps[1]?.status).toBe("in_progress")
+
+    expect(formatMessageClockTime(Date.UTC(2026, 11, 23, 21, 42, 0))).toMatch(/^\d{1,2}:\d{2} [AP]M$/)
+    expect(formatMessageClockTime(undefined)).toBeUndefined()
   })
 })

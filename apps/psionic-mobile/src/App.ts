@@ -91,7 +91,9 @@ import {
   buildQuestionAnswersPayload,
   copyCodeBlockFromClickTargetSync,
   engineFileDiffToUnifiedPatch,
+  extractAntigravityToolDurationMs,
   extractMobileFileDiffFromEvent,
+  formatMessageClockTime,
   isSyntheticImportedContextMessage,
   mendStreamingMarkdown,
   type MobileFileDiff,
@@ -128,6 +130,7 @@ import {
   updateDiffReviewDraftText
 } from "./diffReviewComments.ts"
 import {
+  formatBatchElapsed,
   groupTurnWorkLog,
   isToolBatchExpanded,
   renderToolCallBatch,
@@ -298,6 +301,8 @@ export interface TranscriptItemView {
   readonly id: string
   readonly kind: "user" | "assistant" | "tool" | "error" | "thinking"
   readonly text: string
+  readonly createdAtMs?: number | undefined
+  readonly durationMs?: number | undefined
   readonly streaming?: boolean | undefined
   readonly toolName?: string | undefined
   readonly toolArgs?: string | undefined
@@ -777,6 +782,7 @@ export const MobileMsg = UiSchema.TaggedEnum({
   LoadEarlierTranscriptRequested: {},
   CopyAssistantMessageRequested: { itemId: Schema.String, text: Schema.String },
   ClearCopiedAssistantBadge: { itemId: Schema.String },
+  ReusePromptInComposerRequested: { text: Schema.String },
   SendDiffReviewRequested: {},
   // GH-15061 Tool batching & 2-row composer
   ToggleToolBatch: { batchId: Schema.String },
@@ -1384,6 +1390,7 @@ function foldLogEntriesIntoTranscript(
         toolArgs: patch.toolArgs ?? cur.toolArgs,
         toolOutput: patch.toolOutput ?? cur.toolOutput,
         toolStatus: patch.toolStatus ?? cur.toolStatus,
+        durationMs: patch.durationMs ?? cur.durationMs,
         fileDiff: patch.fileDiff ?? cur.fileDiff,
         attachments: patch.attachments ?? cur.attachments
       }
@@ -1396,6 +1403,7 @@ function foldLogEntriesIntoTranscript(
         toolArgs: patch.toolArgs,
         toolOutput: patch.toolOutput,
         toolStatus: patch.toolStatus ?? "running",
+        durationMs: patch.durationMs,
         fileDiff: patch.fileDiff,
         attachments: patch.attachments
       })
@@ -1489,11 +1497,16 @@ function foldLogEntriesIntoTranscript(
                 previewUrl
               }))
             : undefined
+        const durMs =
+          typeof ev["durationMs"] === "number" && Number.isFinite(ev["durationMs"])
+            ? ev["durationMs"]
+            : extractAntigravityToolDurationMs(content)
         upsertToolBlock(callId, {
           toolName: name,
           text: preview,
-          toolOutput: content.slice(0, 4_000),
+          toolOutput: truncateToolOutputMiddle(content, 4_000),
           toolStatus: ok ? "ok" : "error",
+          ...(durMs !== undefined ? { durationMs: durMs } : {}),
           ...(fileDiff ? { fileDiff } : {}),
           ...(toolAttachments ? { attachments: toolAttachments } : {})
         })
@@ -2622,21 +2635,46 @@ const OpenCatalogSessionCommand = Command.make(
         const kind = String(ev["kind"] ?? "")
         const text = String(ev["text"] ?? "")
         const toolId = String(ev["toolId"] ?? "")
+        const rawCreatedAt = ev["createdAtMs"]
+        const createdAtMs =
+          typeof rawCreatedAt === "number" && Number.isFinite(rawCreatedAt) && rawCreatedAt > 0
+            ? rawCreatedAt
+            : undefined
+        const rawDur = ev["durationMs"]
+        const explicitDurationMs =
+          typeof rawDur === "number" && Number.isFinite(rawDur) && rawDur >= 0
+            ? rawDur
+            : undefined
         if (kind === "user_message" && !isSyntheticImportedContextMessage(text)) {
-          items.push({ id: `cat_u_${idx}`, kind: "user", text })
+          items.push({
+            id: `cat_u_${idx}`,
+            kind: "user",
+            text,
+            ...(createdAtMs !== undefined ? { createdAtMs } : {})
+          })
         } else if (kind === "thinking_delta" && text.trim()) {
           const prev = items[items.length - 1]
           if (prev && prev.kind === "thinking") {
             items[items.length - 1] = { ...prev, text: `${prev.text}${text}` }
           } else {
-            items.push({ id: `cat_th_${idx}`, kind: "thinking", text })
+            items.push({
+              id: `cat_th_${idx}`,
+              kind: "thinking",
+              text,
+              ...(createdAtMs !== undefined ? { createdAtMs } : {})
+            })
           }
         } else if (kind === "text_delta" && text.trim()) {
           const prev = items[items.length - 1]
           if (prev && prev.kind === "assistant") {
             items[items.length - 1] = { ...prev, text: `${prev.text}${text}` }
           } else {
-            items.push({ id: `cat_a_${idx}`, kind: "assistant", text })
+            items.push({
+              id: `cat_a_${idx}`,
+              kind: "assistant",
+              text,
+              ...(createdAtMs !== undefined ? { createdAtMs } : {})
+            })
           }
         } else if (kind === "tool_call") {
           const toolName = String(ev["toolName"] ?? "tool")
@@ -2649,17 +2687,21 @@ const OpenCatalogSessionCommand = Command.make(
             toolName,
             toolArgs: String(ev["toolArgs"] ?? ""),
             toolStatus: "ok",
+            ...(createdAtMs !== undefined ? { createdAtMs } : {}),
+            ...(explicitDurationMs !== undefined ? { durationMs: explicitDurationMs } : {}),
             ...(fileDiff ? { fileDiff } : {})
           })
           if (toolId) toolIndexById.set(toolId, itemIdx)
         } else if (kind === "tool_result") {
           const fileDiff = extractMobileFileDiffFromEvent(ev)
+          const parsedDur = explicitDurationMs ?? extractAntigravityToolDurationMs(text)
           const matchedIdx = toolId ? toolIndexById.get(toolId) : undefined
           if (matchedIdx !== undefined && items[matchedIdx]?.kind === "tool") {
             const existing = items[matchedIdx]!
             items[matchedIdx] = {
               ...existing,
               ...(text.trim() ? { toolOutput: truncateToolOutputMiddle(text, 2_000) } : {}),
+              ...(parsedDur !== undefined ? { durationMs: parsedDur } : {}),
               ...(fileDiff ? { fileDiff } : {}),
               toolStatus: ev["failed"] === true ? "error" : "ok"
             }
@@ -2676,6 +2718,7 @@ const OpenCatalogSessionCommand = Command.make(
               items[prevIdx] = {
                 ...prevItem,
                 ...(text.trim() ? { toolOutput: truncateToolOutputMiddle(text, 2_000) } : {}),
+                ...(parsedDur !== undefined ? { durationMs: parsedDur } : {}),
                 ...(fileDiff ? { fileDiff } : {}),
                 toolStatus: ev["failed"] === true ? "error" : "ok"
               }
@@ -2685,6 +2728,8 @@ const OpenCatalogSessionCommand = Command.make(
                 kind: "tool",
                 text: String(ev["toolName"] ?? "result"),
                 toolName: String(ev["toolName"] ?? "result"),
+                ...(createdAtMs !== undefined ? { createdAtMs } : {}),
+                ...(parsedDur !== undefined ? { durationMs: parsedDur } : {}),
                 ...(text.trim() ? { toolOutput: truncateToolOutputMiddle(text, 2_000) } : {}),
                 ...(fileDiff ? { fileDiff } : {}),
                 toolStatus: ev["failed"] === true ? "error" : "ok"
@@ -7531,6 +7576,14 @@ export const PsionicMobileApp = Html.component({
       $.model.copiedAssistantId === itemId
         ? $.set({ ...$.model, copiedAssistantId: undefined })
         : $.set($.model),
+    ReusePromptInComposerRequested: ($, { text }) => {
+      writeLiveComposerDraft(text, true)
+      return $.set({
+        ...$.model,
+        composerDraft: text,
+        composerForceExpanded: true
+      })
+    },
     SendDiffReviewRequested: ($) => {
       const cur = ($.model.diffReview as DiffReviewDraftState | undefined) ?? createDiffReviewDraftState()
       const serialized = serializeDiffReviewForPrompt(cur.comments)
@@ -10471,6 +10524,49 @@ export const PsionicMobileApp = Html.component({
                     decorative: true
                   })
                 }
+                const renderThinkingItem = (item: TranscriptItemView) => {
+                  const thought = summarizeThinkingItem(item.text)
+                  const thoughtKey = `thought:${item.id}`
+                  const isExpanded = Boolean(thought.body) && batchExpandMap.get(thoughtKey) === true
+                  return h.div
+                    .key(item.id)
+                    .class("pm-turn-thinking")
+                    .attrs({ "data-testid": "turn-thinking" })
+                    .children(
+                      thought.body
+                        ? h.button
+                            .class("pm-thinking-btn")
+                            .attrs({
+                              type: "button",
+                              "aria-expanded": isExpanded ? "true" : "false"
+                            })
+                            .on(
+                              "click",
+                              MobileMsg.ToggleToolBatch({ batchId: thoughtKey })
+                            )
+                            .children(
+                              h.span
+                                .class("pm-thinking-dot")
+                                .attrs({ "aria-hidden": "true" })
+                                .children("◦"),
+                              h.span.class("pm-thinking-headline").children(thought.headline),
+                              h.span
+                                .class("pm-tool-chevron")
+                                .attrs({ "aria-hidden": "true" })
+                                .children(isExpanded ? "▾" : "▸")
+                            )
+                        : h.div.class("pm-thinking-btn").children(
+                            h.span
+                              .class("pm-thinking-dot")
+                              .attrs({ "aria-hidden": "true" })
+                              .children("◦"),
+                            h.span.class("pm-thinking-headline").children(thought.headline)
+                          ),
+                      isExpanded && thought.body
+                        ? h.div.class("pm-thinking-body").children(thought.body)
+                        : null
+                    )
+                }
                 const renderToolItem = (item: TranscriptItemView) => {
                   const summary = summarizeToolItem({
                     toolName: item.toolName,
@@ -10479,6 +10575,87 @@ export const PsionicMobileApp = Html.component({
                     toolOutput: item.toolOutput
                   })
                   const expandKey = `tool:${item.id}`
+                  if (summary.planChecklist) {
+                    const plan = summary.planChecklist
+                    const explicitPlan = batchExpandMap.get(expandKey)
+                    const planExpanded = explicitPlan !== undefined ? explicitPlan : true
+                    return h.div
+                      .key(item.id)
+                      .class("pm-plan-card")
+                      .attrs({
+                        "data-testid": "plan-checklist-card",
+                        "data-expanded": planExpanded ? "true" : "false"
+                      })
+                      .children(
+                        h.button
+                          .class("pm-plan-head")
+                          .attrs({
+                            type: "button",
+                            "aria-expanded": planExpanded ? "true" : "false",
+                            "data-testid": `plan-toggle-${item.id}`
+                          })
+                          .on("click", MobileMsg.ToggleToolBatch({ batchId: expandKey }))
+                          .children(
+                            h.span.class("pm-plan-head-main").children(
+                              RingGlyph(h, {
+                                state:
+                                  plan.doneCount === plan.totalCount
+                                    ? "semantic"
+                                    : plan.steps.some((s) => s.status === "in_progress")
+                                      ? "working"
+                                      : "idle",
+                                tone: plan.doneCount === plan.totalCount ? "ok" : undefined,
+                                size: 10,
+                                decorative: true
+                              }),
+                              h.span.class("pm-tool-verb").children("Plan"),
+                              h.span
+                                .class("pm-plan-progress")
+                                .children(`${plan.doneCount}/${plan.totalCount} done`)
+                            ),
+                            h.span
+                              .class("pm-tool-chevron")
+                              .attrs({ "aria-hidden": "true" })
+                              .children(planExpanded ? "▾" : "▸")
+                          ),
+                        planExpanded
+                          ? h.div.class("pm-plan-list").children(
+                              ...plan.steps.map((step, sIdx) =>
+                                h.div
+                                  .key(`${item.id}-step-${sIdx}`)
+                                  .class(
+                                    step.status === "done"
+                                      ? "pm-plan-step pm-plan-step-done"
+                                      : step.status === "in_progress"
+                                        ? "pm-plan-step pm-plan-step-active"
+                                        : "pm-plan-step"
+                                  )
+                                  .children(
+                                    RingGlyph(h, {
+                                      state:
+                                        step.status === "done"
+                                          ? "semantic"
+                                          : step.status === "in_progress"
+                                            ? "working"
+                                            : step.status === "failed"
+                                              ? "semantic"
+                                              : "idle",
+                                      tone:
+                                        step.status === "done"
+                                          ? "ok"
+                                          : step.status === "failed"
+                                            ? "alert"
+                                            : undefined,
+                                      size: 10,
+                                      decorative: true
+                                    }),
+                                    h.span.class("pm-plan-step-title").children(step.title)
+                                  )
+                              )
+                            )
+                          : null
+                      )
+                  }
                   const inlineDiffPatch = item.fileDiff
                     ? engineFileDiffToUnifiedPatch(item.fileDiff)
                     : ""
@@ -10494,6 +10671,11 @@ export const PsionicMobileApp = Html.component({
                     (item.toolArgs && item.toolArgs.trim().length > 0
                       ? item.toolArgs.trim()
                       : undefined)
+                  const itemDurationMs = item.durationMs ?? summary.durationMs
+                  const durationLabel =
+                    typeof itemDurationMs === "number" && itemDurationMs > 0
+                      ? formatBatchElapsed(itemDurationMs)
+                      : undefined
                   return h.div
                     .key(item.id)
                     .class(isExpanded ? "pm-tool-block pm-tool-block-expanded" : "pm-tool-block")
@@ -10533,6 +10715,9 @@ export const PsionicMobileApp = Html.component({
                                         .children(`-${summary.diffDels}`)
                                     )
                                   : null,
+                                durationLabel
+                                  ? h.span.class("pm-tool-duration").children(durationLabel)
+                                  : null,
                                 h.span
                                   .class("pm-tool-chevron")
                                   .attrs({ "aria-hidden": "true" })
@@ -10543,6 +10728,9 @@ export const PsionicMobileApp = Html.component({
                               h.span.class("pm-tool-verb").children(summary.primary),
                               summary.description
                                 ? h.span.class("pm-tool-desc").children(summary.description)
+                                : null,
+                              durationLabel
+                                ? h.span.class("pm-tool-duration").children(durationLabel)
                                 : null
                             ),
                         item.fileDiff
@@ -10613,10 +10801,16 @@ export const PsionicMobileApp = Html.component({
                   readonly id: string
                   readonly toolName: string
                   readonly status: "ok" | "running" | "error" | "pending" | "approval"
+                  readonly durationMs?: number | undefined
                   readonly label?: string | undefined
                   readonly fileDiff?: unknown | undefined
+                  readonly diffAdds?: number | undefined
+                  readonly diffDels?: number | undefined
                   readonly source: TranscriptItemView
                 }> = []
+
+                const renderWorkItem = (item: TranscriptItemView) =>
+                  item.kind === "thinking" ? renderThinkingItem(item) : renderToolItem(item)
 
                 const flushRun = (isFinalFlush: boolean) => {
                   if (runTools.length === 0) return
@@ -10641,7 +10835,7 @@ export const PsionicMobileApp = Html.component({
                           expanded,
                           onToggle: (batchId) => MobileMsg.ToggleToolBatch({ batchId }),
                           renderItem: (t) =>
-                            renderToolItem(t.source) as unknown as Parameters<
+                            renderWorkItem(t.source) as unknown as Parameters<
                               typeof renderToolCallBatch<MobileMsg, typeof t>
                             >[1]["renderItem"] extends (item: typeof t) => infer R
                               ? R
@@ -10649,7 +10843,11 @@ export const PsionicMobileApp = Html.component({
                         }) as unknown as ReturnType<typeof renderToolItem>
                       )
                     } else {
-                      rendered.push(renderToolItem(entry.item.source))
+                      rendered.push(
+                        renderWorkItem(entry.item.source) as unknown as ReturnType<
+                          typeof renderToolItem
+                        >
+                      )
                     }
                   }
                   runTools = []
@@ -10682,6 +10880,17 @@ export const PsionicMobileApp = Html.component({
 
                 for (const item of visibleTranscriptItems) {
                   if (item.kind === "tool") {
+                    const toolSum = summarizeToolItem({
+                      toolName: item.toolName,
+                      text: item.text,
+                      toolArgs: item.toolArgs,
+                      toolOutput: item.toolOutput
+                    })
+                    if (toolSum.planChecklist) {
+                      flushRun(false)
+                      rendered.push(renderToolItem(item))
+                      continue
+                    }
                     runTools.push({
                       id: item.id,
                       toolName: item.toolName ?? "Tool",
@@ -10691,13 +10900,20 @@ export const PsionicMobileApp = Html.component({
                           : item.toolStatus === "error"
                             ? "error"
                             : "ok",
-                      label: summarizeToolItem({
-                        toolName: item.toolName,
-                        text: item.text,
-                        toolArgs: item.toolArgs,
-                        toolOutput: item.toolOutput
-                      }).description,
+                      durationMs: item.durationMs ?? toolSum.durationMs,
+                      label: toolSum.description,
                       fileDiff: item.fileDiff,
+                      diffAdds: toolSum.diffAdds,
+                      diffDels: toolSum.diffDels,
+                      source: item
+                    })
+                    continue
+                  }
+                  if (item.kind === "thinking") {
+                    runTools.push({
+                      id: item.id,
+                      toolName: "Thinking",
+                      status: "ok",
                       source: item
                     })
                     continue
@@ -10706,46 +10922,6 @@ export const PsionicMobileApp = Html.component({
                     continue
                   }
                   flushRun(false)
-                  if (item.kind === "thinking") {
-                    const thought = summarizeThinkingItem(item.text)
-                    const thoughtKey = `thought:${item.id}`
-                    const isExpanded = Boolean(thought.body) && batchExpandMap.get(thoughtKey) === true
-                    rendered.push(
-                      h.div
-                        .key(item.id)
-                        .class("pm-turn-thinking")
-                        .attrs({ "data-testid": "turn-thinking" })
-                        .children(
-                          thought.body
-                            ? h.button
-                                .class("pm-thinking-btn")
-                                .attrs({
-                                  type: "button",
-                                  "aria-expanded": isExpanded ? "true" : "false"
-                                })
-                                .on(
-                                  "click",
-                                  MobileMsg.ToggleToolBatch({ batchId: thoughtKey })
-                                )
-                                .children(
-                                  h.span.class("pm-thinking-dot").attrs({ "aria-hidden": "true" }).children("◦"),
-                                  h.span.class("pm-thinking-headline").children(thought.headline),
-                                  h.span
-                                    .class("pm-tool-chevron")
-                                    .attrs({ "aria-hidden": "true" })
-                                    .children(isExpanded ? "▾" : "▸")
-                                )
-                            : h.div.class("pm-thinking-btn").children(
-                                h.span.class("pm-thinking-dot").attrs({ "aria-hidden": "true" }).children("◦"),
-                                h.span.class("pm-thinking-headline").children(thought.headline)
-                              ),
-                          isExpanded && thought.body
-                            ? h.div.class("pm-thinking-body").children(thought.body)
-                            : null
-                        )
-                    )
-                    continue
-                  }
                   if (item.kind === "user") {
                     const userBadges =
                       item.attachments ??
@@ -10755,22 +10931,72 @@ export const PsionicMobileApp = Html.component({
                           )
                         : undefined) ??
                       []
+                    const userActionKey = `user-actions:${item.id}`
+                    const showUserActions = batchExpandMap.get(userActionKey) === true
+                    const userClock = formatMessageClockTime(item.createdAtMs)
                     rendered.push(
                       h.div
                         .key(item.id)
-                        .class("pm-turn-user")
-                        .attrs({ "data-testid": "turn-user" })
+                        .class("pm-turn-user-wrap")
                         .children(
-                          h.div.class("pm-turn-user-stack").children(
-                            h.span(item.text),
-                            renderTranscriptAttachmentsRow(h, {
-                              items: userBadges,
-                              hostId: model.activeHostId,
-                              hosts,
-                              keyPrefix: item.id
+                          h.div
+                            .class("pm-turn-user")
+                            .attrs({
+                              "data-testid": "turn-user",
+                              role: "button",
+                              tabindex: "0",
+                              "aria-expanded": showUserActions ? "true" : "false"
                             })
-                          )
-                        )
+                            .on("click", MobileMsg.ToggleToolBatch({ batchId: userActionKey }))
+                            .children(
+                              h.div.class("pm-turn-user-stack").children(
+                                h.span(item.text),
+                                renderTranscriptAttachmentsRow(h, {
+                                  items: userBadges,
+                                  hostId: model.activeHostId,
+                                  hosts,
+                                  keyPrefix: item.id
+                                })
+                              )
+                            ),
+                          showUserActions
+                            ? h.div
+                                .class("pm-user-actions")
+                                .attrs({ "data-testid": `user-actions-${item.id}` })
+                                .children(
+                                  userClock
+                                    ? h.span.class("pm-turn-time").children(userClock)
+                                    : null,
+                                  h.button
+                                    .class("pm-turn-copy-btn")
+                                    .attrs({
+                                      type: "button",
+                                      "data-testid": `copy-user-btn-${item.id}`
+                                    })
+                                    .on(
+                                      "click",
+                                      MobileMsg.CopyAssistantMessageRequested({
+                                        itemId: item.id,
+                                        text: item.text
+                                      })
+                                    )
+                                    .children(model.copiedAssistantId === item.id ? "Copied" : "Copy"),
+                                  h.button
+                                    .class("pm-turn-copy-btn")
+                                    .attrs({
+                                      type: "button",
+                                      "data-testid": `reuse-user-btn-${item.id}`
+                                    })
+                                    .on(
+                                      "click",
+                                      MobileMsg.ReusePromptInComposerRequested({
+                                        text: item.text
+                                      })
+                                    )
+                                    .children("Reuse")
+                                )
+                            : null
+                        ) as unknown as ReturnType<typeof renderToolItem>
                     )
                     continue
                   }
@@ -10783,6 +11009,7 @@ export const PsionicMobileApp = Html.component({
                     )
                     continue
                   }
+                  const assistantClock = formatMessageClockTime(item.createdAtMs)
                   rendered.push(
                     h.div
                       .key(item.id)
@@ -10802,6 +11029,9 @@ export const PsionicMobileApp = Html.component({
                         }),
                         item.streaming !== true && item.text.trim().length > 0
                           ? h.div.class("pm-turn-actions").children(
+                              assistantClock
+                                ? h.span.class("pm-turn-time").children(assistantClock)
+                                : null,
                               h.button
                                 .class("pm-turn-copy-btn")
                                 .attrs({

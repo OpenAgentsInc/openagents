@@ -39,6 +39,8 @@ export interface ToolBatchItem {
   readonly label?: string | undefined
   readonly summary?: string | undefined
   readonly fileDiff?: unknown | undefined
+  readonly diffAdds?: number | undefined
+  readonly diffDels?: number | undefined
   readonly hasPreview?: boolean | undefined
   readonly needsApproval?: boolean | undefined
   readonly mutating?: boolean | undefined
@@ -211,8 +213,13 @@ export function groupToolCallsIntoBatches<T extends ToolBatchItem>(
   return entries
 }
 
-function classifyWorkLogCategory(toolName: string): "read" | "edit" | "run" | "search" | "step" {
+function classifyWorkLogCategory(
+  toolName: string
+): "read" | "edit" | "run" | "search" | "thinking" | "step" {
   switch (toolName.trim().toLowerCase()) {
+    case "thinking":
+    case "thought":
+      return "thinking"
     case "read":
     case "read_file":
     case "view_file":
@@ -261,6 +268,7 @@ function buildWorkLogSummaryLabels<T extends ToolBatchItem>(
   let steps = 0
   for (const item of items) {
     const cat = classifyWorkLogCategory(item.toolName)
+    if (cat === "thinking") continue
     if (cat === "read") reads += 1
     else if (cat === "edit") edits += 1
     else if (cat === "run") runs += 1
@@ -278,16 +286,16 @@ function buildWorkLogSummaryLabels<T extends ToolBatchItem>(
     status === "running"
       ? "Working"
       : elapsedMs > 0
-        ? formatBatchElapsed(elapsedMs)
+        ? `Worked ${formatBatchElapsed(elapsedMs)}`
         : "Worked"
   return { primary, muted }
 }
 
 /**
  * Compact turn work-log grouping: collapses `>= 2` consecutive non-error,
- * non-`fileDiff`, non-preview, non-approval tool calls (including mixed
- * `Read`, `Search`, `Edit`, `Write`, `Run`, `Task` runs) into a single
- * expandable summary row (`3 reads, 4 edits, 2 runs · Worked`).
+ * non-preview, non-approval work items (including interleaved `Thinking`,
+ * `Read`, `Search`, `Edit`/`Write` with `fileDiff`, `Run`, and `Task` runs)
+ * into a single expandable summary row (`3 reads, 4 edits, 2 runs · Worked 14s`).
  */
 export function groupTurnWorkLog<T extends ToolBatchItem>(
   items: ReadonlyArray<T>
@@ -297,14 +305,18 @@ export function groupTurnWorkLog<T extends ToolBatchItem>(
 
   const canFold = (item: T): boolean =>
     (item.status === "ok" || item.status === "running") &&
-    item.fileDiff === undefined &&
     item.hasPreview !== true &&
     item.needsApproval !== true
 
   const flushRun = (): void => {
     if (run.length === 0) return
-    if (run.length === 1) {
-      entries.push({ kind: "single", item: run[0]! })
+    const nonThinkingCount = run.filter(
+      (it) => classifyWorkLogCategory(it.toolName) !== "thinking"
+    ).length
+    if (run.length === 1 || nonThinkingCount === 0) {
+      for (const singleItem of run) {
+        entries.push({ kind: "single", item: singleItem })
+      }
     } else {
       const batchItems = [...run]
       const batchId = `worklog:${batchItems[0]!.id}`
@@ -451,6 +463,14 @@ export const renderToolCallBatch = <Msg, T extends ToolBatchItem>(
       if (typeof fd.deletions === "number" && Number.isFinite(fd.deletions)) {
         batchDiffDels += fd.deletions
       }
+    } else if (
+      typeof it.diffAdds === "number" &&
+      typeof it.diffDels === "number" &&
+      Number.isFinite(it.diffAdds) &&
+      Number.isFinite(it.diffDels)
+    ) {
+      batchDiffAdds += it.diffAdds
+      batchDiffDels += it.diffDels
     }
   }
   const hasBatchDiffStats = batchDiffAdds > 0 || batchDiffDels > 0

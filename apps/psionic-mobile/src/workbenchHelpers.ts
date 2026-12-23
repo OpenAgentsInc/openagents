@@ -765,6 +765,120 @@ const TOOL_VERB_MAP: Readonly<Record<string, string>> = {
   update_focus: "Focus"
 }
 
+function extractAntigravityToolTimestamps(raw: string): {
+  readonly durationMs?: number | undefined
+  readonly startedAtMs?: number | undefined
+  readonly completedAtMs?: number | undefined
+} {
+  const head = raw.slice(0, 320)
+  const createdMatch = /^Created At:\s*([^\r\n]+)/im.exec(head)
+  const completedMatch = /^Completed At:\s*([^\r\n]+)/im.exec(head)
+  if (createdMatch && completedMatch) {
+    const startMs = Date.parse(createdMatch[1]!.trim())
+    const endMs = Date.parse(completedMatch[1]!.trim())
+    if (Number.isFinite(startMs) && Number.isFinite(endMs) && endMs >= startMs) {
+      const diff = endMs - startMs
+      if (diff <= 6 * 3_600_000) {
+        return { durationMs: diff, startedAtMs: startMs, completedAtMs: endMs }
+      }
+    }
+  }
+  const durMatch = /^Duration:\s*(?:(\d+)m\s*)?(\d+(?:\.\d+)?)s\b/im.exec(head)
+  if (durMatch) {
+    const mins = durMatch[1] ? Number.parseInt(durMatch[1], 10) : 0
+    const secs = Number.parseFloat(durMatch[2]!)
+    if (Number.isFinite(secs) && secs >= 0) {
+      return { durationMs: Math.round((mins * 60 + secs) * 1_000) }
+    }
+  }
+  return {}
+}
+
+export function extractAntigravityToolDurationMs(raw?: string | undefined): number | undefined {
+  if (!raw) return undefined
+  return extractAntigravityToolTimestamps(raw).durationMs
+}
+
+export type PlanChecklistStepStatus = "done" | "in_progress" | "pending" | "failed" | "skipped"
+
+export interface ParsedPlanChecklistStep {
+  readonly title: string
+  readonly status: PlanChecklistStepStatus
+}
+
+export interface ParsedPlanChecklist {
+  readonly doneCount: number
+  readonly totalCount: number
+  readonly steps: ReadonlyArray<ParsedPlanChecklistStep>
+}
+
+function normalizePlanStepStatus(raw: unknown): PlanChecklistStepStatus {
+  const s = String(raw ?? "pending").trim().toLowerCase()
+  if (s === "done" || s === "completed" || s === "complete") return "done"
+  if (s === "in_progress" || s === "in-progress" || s === "running" || s === "active") {
+    return "in_progress"
+  }
+  if (s === "failed" || s === "error") return "failed"
+  if (s === "skipped" || s === "cancelled" || s === "canceled") return "skipped"
+  return "pending"
+}
+
+export function parsePlanChecklistFromTool(input: {
+  readonly toolName?: string | undefined
+  readonly toolArgs?: string | undefined
+  readonly toolOutput?: string | undefined
+}): ParsedPlanChecklist | undefined {
+  const lower = (input.toolName ?? "").trim().toLowerCase()
+  if (lower !== "update_steps" && lower !== "todowrite" && lower !== "todo_write") {
+    return undefined
+  }
+  const raw = (input.toolArgs ?? "").trim()
+  if (!raw.startsWith("{") && !raw.startsWith("[")) return undefined
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    const list: unknown = Array.isArray(parsed)
+      ? parsed
+      : typeof parsed === "object" && parsed !== null
+        ? ((parsed as Record<string, unknown>)["steps"] ??
+          (parsed as Record<string, unknown>)["todos"])
+        : undefined
+    if (!Array.isArray(list) || list.length === 0) return undefined
+    const steps: Array<ParsedPlanChecklistStep> = []
+    for (const entry of list) {
+      if (typeof entry !== "object" || entry === null) continue
+      const rec = entry as Record<string, unknown>
+      const titleRaw = rec["title"] ?? rec["content"] ?? rec["text"] ?? rec["label"]
+      const title = typeof titleRaw === "string" ? titleRaw.trim() : ""
+      if (!title) continue
+      steps.push({
+        title,
+        status: normalizePlanStepStatus(rec["status"])
+      })
+    }
+    if (steps.length === 0) return undefined
+    const doneCount = steps.filter((s) => s.status === "done").length
+    return { doneCount, totalCount: steps.length, steps }
+  } catch {
+    return undefined
+  }
+}
+
+export function formatMessageClockTime(ms?: number | undefined): string | undefined {
+  if (typeof ms !== "number" || !Number.isFinite(ms) || ms <= 0) return undefined
+  try {
+    const d = new Date(ms)
+    if (Number.isNaN(d.getTime())) return undefined
+    let hours = d.getHours()
+    const mins = d.getMinutes()
+    const ampm = hours >= 12 ? "PM" : "AM"
+    hours = hours % 12 || 12
+    const mm = mins < 10 ? `0${mins}` : `${mins}`
+    return `${hours}:${mm} ${ampm}`
+  } catch {
+    return undefined
+  }
+}
+
 function stripAntigravityToolTimestamps(raw: string): string {
   const lines = raw.split(/\r?\n/)
   let idx = 0
@@ -848,6 +962,8 @@ export interface CompactToolSummary {
   readonly language?: string | undefined
   readonly diffAdds?: number | undefined
   readonly diffDels?: number | undefined
+  readonly durationMs?: number | undefined
+  readonly planChecklist?: ParsedPlanChecklist | undefined
 }
 
 export function summarizeToolItem(input: {
@@ -955,6 +1071,16 @@ export function summarizeToolItem(input: {
     : null
   const diffAdds = diffStatsMatch ? Number.parseInt(diffStatsMatch[1]!, 10) : undefined
   const diffDels = diffStatsMatch ? Number.parseInt(diffStatsMatch[2]!, 10) : undefined
+  const durationMs = extractAntigravityToolDurationMs(rawOutput)
+  const planChecklist = parsePlanChecklistFromTool({
+    toolName: rawName,
+    toolArgs: rawArgs,
+    toolOutput: rawOutput
+  })
+  if (planChecklist) {
+    primary = "Plan"
+    description = `${planChecklist.doneCount}/${planChecklist.totalCount} done`
+  }
 
   const language =
     primary === "Run"
@@ -966,7 +1092,9 @@ export function summarizeToolItem(input: {
     ...(description ? { description } : {}),
     ...(cleanOutput ? { cleanOutput } : {}),
     ...(language ? { language } : {}),
-    ...(diffAdds !== undefined && diffDels !== undefined ? { diffAdds, diffDels } : {})
+    ...(diffAdds !== undefined && diffDels !== undefined ? { diffAdds, diffDels } : {}),
+    ...(durationMs !== undefined ? { durationMs } : {}),
+    ...(planChecklist ? { planChecklist } : {})
   }
 }
 

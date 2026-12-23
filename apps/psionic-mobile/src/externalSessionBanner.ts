@@ -12,7 +12,9 @@ import {
   RingGlyph
 } from "@openagentsinc/ui"
 import {
+  extractAntigravityToolDurationMs,
   extractMobileFileDiffFromEvent,
+  truncateToolOutputMiddle,
   type MobileFileDiff
 } from "./workbenchHelpers.ts"
 
@@ -37,6 +39,8 @@ export interface ExternalBannerTranscriptItem {
   readonly id: string
   readonly kind: "user" | "assistant" | "tool" | "error" | "thinking"
   readonly text: string
+  readonly createdAtMs?: number | undefined
+  readonly durationMs?: number | undefined
   readonly toolName?: string | undefined
   readonly toolArgs?: string | undefined
   readonly toolOutput?: string | undefined
@@ -99,6 +103,16 @@ export function appendCatalogDeltaEvents(
   for (const [idx, ev] of deltaEvents.entries()) {
     const kind = String(ev["kind"] ?? "")
     const text = String(ev["text"] ?? "")
+    const rawCreatedAt = ev["createdAtMs"]
+    const createdAtMs =
+      typeof rawCreatedAt === "number" && Number.isFinite(rawCreatedAt) && rawCreatedAt > 0
+        ? rawCreatedAt
+        : undefined
+    const rawDuration = ev["durationMs"]
+    const explicitDurationMs =
+      typeof rawDuration === "number" && Number.isFinite(rawDuration) && rawDuration >= 0
+        ? rawDuration
+        : undefined
     const itemIdx = baseIdx + idx
     if (kind === "user_message" && text.trim()) {
       const trimmed = text.trim()
@@ -107,17 +121,37 @@ export function appendCatalogDeltaEvents(
         !trimmed.startsWith("The following is a <SYSTEM_MESSAGE>") &&
         !trimmed.startsWith("<SYSTEM_MESSAGE>")
       ) {
-        next.push({ id: `cat_live_u_${itemIdx}`, kind: "user", text })
+        next.push({
+          id: `cat_live_u_${itemIdx}`,
+          kind: "user",
+          text,
+          ...(createdAtMs !== undefined ? { createdAtMs } : {})
+        })
       }
     } else if (kind === "thinking_delta" && text.trim()) {
       const prev = next[next.length - 1]
       if (prev && prev.kind === "thinking") {
         next[next.length - 1] = { ...prev, text: `${prev.text}${text}` }
       } else {
-        next.push({ id: `cat_live_th_${itemIdx}`, kind: "thinking", text })
+        next.push({
+          id: `cat_live_th_${itemIdx}`,
+          kind: "thinking",
+          text,
+          ...(createdAtMs !== undefined ? { createdAtMs } : {})
+        })
       }
     } else if (kind === "text_delta" && text.trim()) {
-      next.push({ id: `cat_live_a_${itemIdx}`, kind: "assistant", text })
+      const prev = next[next.length - 1]
+      if (prev && prev.kind === "assistant") {
+        next[next.length - 1] = { ...prev, text: `${prev.text}${text}` }
+      } else {
+        next.push({
+          id: `cat_live_a_${itemIdx}`,
+          kind: "assistant",
+          text,
+          ...(createdAtMs !== undefined ? { createdAtMs } : {})
+        })
+      }
     } else if (kind === "tool_call") {
       const toolName = String(ev["toolName"] ?? "tool")
       const fileDiff = extractMobileFileDiffFromEvent(ev)
@@ -128,11 +162,14 @@ export function appendCatalogDeltaEvents(
         toolName,
         toolArgs: String(ev["toolArgs"] ?? ""),
         toolStatus: "ok",
+        ...(createdAtMs !== undefined ? { createdAtMs } : {}),
+        ...(explicitDurationMs !== undefined ? { durationMs: explicitDurationMs } : {}),
         ...(fileDiff ? { fileDiff } : {})
       })
     } else if (kind === "tool_result") {
       const toolName = String(ev["toolName"] ?? "result")
       const fileDiff = extractMobileFileDiffFromEvent(ev)
+      const parsedDur = explicitDurationMs ?? extractAntigravityToolDurationMs(text)
       const prevIdx = next.length - 1
       const prevItem = prevIdx >= 0 ? next[prevIdx] : undefined
       if (
@@ -145,7 +182,8 @@ export function appendCatalogDeltaEvents(
       ) {
         next[prevIdx] = {
           ...prevItem,
-          ...(text.trim() ? { toolOutput: text.slice(0, 2_000) } : {}),
+          ...(text.trim() ? { toolOutput: truncateToolOutputMiddle(text, 2_000) } : {}),
+          ...(parsedDur !== undefined ? { durationMs: parsedDur } : {}),
           ...(fileDiff ? { fileDiff } : {}),
           toolStatus: ev["failed"] === true ? "error" : "ok"
         }
@@ -155,7 +193,9 @@ export function appendCatalogDeltaEvents(
           kind: "tool",
           text: toolName,
           toolName,
-          ...(text.trim() ? { toolOutput: text.slice(0, 2_000) } : {}),
+          ...(createdAtMs !== undefined ? { createdAtMs } : {}),
+          ...(parsedDur !== undefined ? { durationMs: parsedDur } : {}),
+          ...(text.trim() ? { toolOutput: truncateToolOutputMiddle(text, 2_000) } : {}),
           ...(fileDiff ? { fileDiff } : {}),
           toolStatus: ev["failed"] === true ? "error" : "ok"
         })

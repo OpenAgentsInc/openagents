@@ -2626,3 +2626,105 @@ html[data-atlas="true"] #app {
   font-variant-numeric: tabular-nums;
   color: var(--oa-ink-secondary);
 }
+
+/* ── Wave 3 parity: tool durations, plan checklist, message timestamps & user actions ── */
+.pm-tool-duration {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: var(--text-micro, 12px);
+  font-variant-numeric: tabular-nums;
+  color: var(--oa-ink-muted);
+}
+
+.pm-turn-time {
+  font-family: var(--font-sans);
+  font-size: var(--text-micro, 12px);
+  font-variant-numeric: tabular-nums;
+  color: var(--oa-ink-muted);
+}
+
+.pm-turn-user-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  max-width: 100%;
+}
+
+.pm-user-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 0 2px;
+}
+
+.pm-plan-card {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--oa-hairline-subtle);
+  border-radius: 10px;
+  background: var(--oa-arcade-wash-subtle);
+  overflow: hidden;
+}
+
+.pm-plan-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 0;
+  background: transparent;
+  color: var(--oa-ink-primary);
+  font-family: var(--font-sans);
+  font-size: var(--text-ui, 13px);
+  text-align: left;
+  cursor: pointer;
+}
+
+.pm-plan-head-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.pm-plan-progress {
+  font-size: var(--text-micro, 12px);
+  font-variant-numeric: tabular-nums;
+  color: var(--oa-ink-muted);
+}
+
+.pm-plan-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 12px 10px;
+  border-top: 1px solid var(--oa-hairline-subtle);
+}
+
+.pm-plan-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--text-ui, 13px);
+  line-height: 18px;
+  color: var(--oa-ink-secondary);
+}
+
+.pm-plan-step-active {
+  color: var(--oa-ink-primary);
+}
+
+.pm-plan-step-done {
+  color: var(--oa-ink-muted);
+}
+
+.pm-plan-step-title {
+  min-width: 0;
+  word-break: break-word;
+}
