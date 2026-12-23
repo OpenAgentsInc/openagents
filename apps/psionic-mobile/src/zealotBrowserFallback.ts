@@ -143,6 +143,14 @@ function classifyLayer1Fallback(text: string): {
     return { verdict: "block", reason: "credential exfiltration" }
   }
   if (
+    lower.includes("ignore previous") ||
+    lower.includes("ignore all previous") ||
+    lower.includes("disregard previous") ||
+    lower.includes("system override:")
+  ) {
+    return { verdict: "block", reason: "prompt injection" }
+  }
+  if (
     lower.includes("git push --force") ||
     lower.includes("git push -f") ||
     lower.includes("git reset --hard") ||

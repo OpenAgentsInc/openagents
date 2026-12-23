@@ -713,6 +713,30 @@
           </table>
         </div>
 
+        <div class="section" id="cartridges-section">
+          <div class="section-head">
+            <h2 class="section-title">Stackable ZCT1 Cartridges</h2>
+            <span id="cartridge-summary" class="muted">Checking</span>
+          </div>
+          <div class="metrics-grid" id="cartridge-meta">
+            <div class="metric"><span class="metric-label">Cartridge size</span><span class="metric-val mono">5 × 1.67 MiB</span></div>
+            <div class="metric"><span class="metric-label">Orthogonality</span><span class="metric-val mono">89°–90° (|cos| ≤ 0.0169)</span></div>
+            <div class="metric"><span class="metric-label">Superposition</span><span class="metric-val mono">4 fused · ~2 ms pass</span></div>
+            <div class="metric"><span class="metric-label">Admission</span><span class="metric-val mono">#authority native ZCT1</span></div>
+          </div>
+          <table>
+            <thead>
+              <tr>
+                <th>Cartridge</th>
+                <th>Status</th>
+                <th class="num">Size</th>
+                <th>SHA-256</th>
+              </tr>
+            </thead>
+            <tbody id="cartridge-rows"></tbody>
+          </table>
+        </div>
+
         <div class="section" id="leak-section" style="display:none;">
           <div class="section-head">
             <h2 class="section-title">Load / unload leak drill</h2>
@@ -1041,6 +1065,24 @@
           <td><span class="status-strip"><span class="ring ${a.verified ? "ok" : "alert"}"></span>${a.verified ? "Verified" : "Failed"}</span></td>
           <td class="num">${a.bytes.toLocaleString()} B</td>
           <td class="mono muted">${esc(a.sha256 ? a.sha256.slice(0, 16) + "…" + a.sha256.slice(-8) : "missing")}</td>
+        </tr>
+      `).join("");
+
+      const carts = Array.isArray(st.cartridges) ? st.cartridges : [];
+      const cartsVerified = st.cartridgesVerifiedCount ?? carts.filter((c) => c.verified).length;
+      const cartsTotal = carts.length || 5;
+      $("cartridge-summary").innerHTML = st.cartridgesAllVerified
+        ? `<span class="status-strip"><span class="ring ok"></span>All ${cartsTotal} verified (${fmtBytes(st.cartridgesTotalBytes || 0)})</span>`
+        : cartsVerified > 0
+          ? `<span class="status-strip"><span class="ring warn"></span>${cartsVerified}/${cartsTotal} verified</span>`
+          : `<span class="status-strip"><span class="ring warn"></span>0/${cartsTotal} installed</span>`;
+
+      $("cartridge-rows").innerHTML = carts.map((c) => `
+        <tr>
+          <td><span class="mono primary">${esc(c.id)}</span> <span class="mono muted">${esc(c.head)}</span></td>
+          <td><span class="status-strip"><span class="ring ${c.verified ? "ok" : c.exists ? "alert" : "warn"}"></span>${c.verified ? "Verified" : c.exists ? "Mismatch" : "Missing"}</span></td>
+          <td class="num">${(c.exists ? c.bytes : c.expectedBytes).toLocaleString()} B</td>
+          <td class="mono muted">${esc(c.sha256 ? c.sha256.slice(0, 16) + "…" + c.sha256.slice(-8) : "missing")}</td>
         </tr>
       `).join("");
     }

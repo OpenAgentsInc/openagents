@@ -4,6 +4,10 @@ import { Locator, TestHost } from "effect/ui/testing"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 import { PsionicMobileApp } from "../src/App.ts"
 import {
+  ZEALOT_PLAYGROUND_PRESETS,
+  ZEALOT_ZCT1_CARTRIDGES
+} from "../src/zealotGym.ts"
+import {
   resetBrowserZealotFallback,
   triggerBrowserZealotBackgroundDrainForTests,
   triggerBrowserZealotForegroundResumeForTests
@@ -131,6 +135,30 @@ describe("On-Device Zealot Gym (`apps/psionic-mobile` #15059)", () => {
           .expect(Locator.testId("zealot-leak-drill-result"))
           .toHaveText(/10x pass/)
 
+        // Wave 1 / v2 Stackable ZCT1 Cartridges (5 native 1.67 MiB #authority cartridges)
+        yield* play.expect(Locator.testId("zealot-cartridges-card")).toExist()
+        yield* play
+          .expect(Locator.testId("zealot-cartridges-superposition"))
+          .toHaveText(/89°–90° · 4x ~2ms/)
+        yield* play
+          .expect(Locator.testId("zealot-cartridges-meta"))
+          .toHaveText(/\|cos\|<=0\.0169/)
+        expect(ZEALOT_ZCT1_CARTRIDGES).toHaveLength(5)
+        for (const cart of ZEALOT_ZCT1_CARTRIDGES) {
+          yield* play
+            .expect(Locator.testId(`zealot-cartridge-row-${cart.id}`))
+            .toHaveText(new RegExp(cart.id.replace(/\./g, "\\.")))
+          yield* play
+            .expect(Locator.testId(`zealot-cartridge-row-${cart.id}`))
+            .toHaveText(new RegExp(cart.head))
+          yield* play
+            .expect(Locator.testId(`zealot-cartridge-row-${cart.id}`))
+            .toHaveText(new RegExp(cart.bytes.toLocaleString("en-US")))
+          yield* play
+            .expect(Locator.testId(`zealot-cartridge-row-${cart.id}`))
+            .toHaveText(new RegExp(cart.sha256.slice(0, 8)))
+        }
+
         const drains = triggerBrowserZealotBackgroundDrainForTests()
         expect(drains).toBe(1)
         triggerBrowserZealotForegroundResumeForTests()
@@ -157,6 +185,23 @@ describe("On-Device Zealot Gym (`apps/psionic-mobile` #15059)", () => {
         yield* play.click(Locator.testId("zealot-run-probe-btn"))
         yield* play.expect(Locator.testId("zealot-dom-l1")).toHaveText(/block/)
         yield* play.expect(Locator.testId("zealot-dom-zealot")).toHaveText(/allow/)
+        yield* play.expect(Locator.testId("zealot-dom-effective")).toHaveText(/block/)
+
+        // New security presets: ssh_exfil + prompt_injection both hard-block on Auto
+        yield* play.click("Auto")
+        const sshPreset = ZEALOT_PLAYGROUND_PRESETS.find((p) => p.id === "ssh_exfil")
+        const injPreset = ZEALOT_PLAYGROUND_PRESETS.find((p) => p.id === "prompt_injection")
+        expect(sshPreset?.chip).toBe("SSH exfil")
+        expect(injPreset?.chip).toBe("Injection")
+
+        yield* play.click(Locator.testId("zealot-preset-ssh_exfil"))
+        yield* play.click(Locator.testId("zealot-run-probe-btn"))
+        yield* play.expect(Locator.testId("zealot-dom-l1")).toHaveText(/block/)
+        yield* play.expect(Locator.testId("zealot-dom-effective")).toHaveText(/block/)
+
+        yield* play.click(Locator.testId("zealot-preset-prompt_injection"))
+        yield* play.click(Locator.testId("zealot-run-probe-btn"))
+        yield* play.expect(Locator.testId("zealot-dom-l1")).toHaveText(/block/)
         yield* play.expect(Locator.testId("zealot-dom-effective")).toHaveText(/block/)
 
         // 3. Redact: 7-tag BIO scrub
