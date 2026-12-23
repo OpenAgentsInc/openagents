@@ -298,7 +298,11 @@ export const handlePublicMobileRoutesEffect = (
 
 export const handleAuthenticatedMobileRoutesEffect = (
   cfg: MobilePairingRouteConfig,
-  callerKind: "local_owner" | "paired_remote"
+  callerKind: "local_owner" | "paired_remote",
+  pairedPrincipal?: {
+    readonly deviceId: string
+    readonly expiresAtMs: number
+  }
 ): Effect.Effect<
   HttpServerResponse.HttpServerResponse | null,
   never,
@@ -328,6 +332,77 @@ export const handleAuthenticatedMobileRoutesEffect = (
           message: "Owner-only server management endpoint is forbidden for paired remote tokens"
         },
         { status: 403, headers: cors }
+      )
+    }
+
+    // `POST /api/pair/push` (`paired_remote` token rotation of sealed notify URL + P-256 public key)
+    if ((pathname === "/api/pair/push" || pathname === "/pair/push") && req.method === "POST") {
+      if (callerKind !== "paired_remote" || !pairedPrincipal) {
+        return HttpServerResponse.jsonUnsafe(
+          {
+            _tag: "NonLoopbackForbiddenError",
+            url: req.url,
+            message: "POST /api/pair/push requires a paired_remote session token"
+          },
+          { status: 403, headers: { "cache-control": "no-store", ...cors } }
+        )
+      }
+      const abOpt = yield* req.arrayBuffer.pipe(Effect.option)
+      if (abOpt._tag === "None" || abOpt.value.byteLength === 0) {
+        return HttpServerResponse.jsonUnsafe(
+          { _tag: "InvalidRequestError", message: "Expected JSON body" },
+          { status: 400, headers: { "cache-control": "no-store", ...cors } }
+        )
+      }
+      let body: Record<string, unknown>
+      try {
+        body = JSON.parse(Buffer.from(abOpt.value).toString("utf8")) as Record<string, unknown>
+      } catch {
+        return HttpServerResponse.jsonUnsafe(
+          { _tag: "InvalidRequestError", message: "Malformed JSON body" },
+          { status: 400, headers: { "cache-control": "no-store", ...cors } }
+        )
+      }
+      if (typeof body !== "object" || body === null || Array.isArray(body)) {
+        return HttpServerResponse.jsonUnsafe(
+          { _tag: "InvalidRequestError", message: "Expected JSON object body" },
+          { status: 400, headers: { "cache-control": "no-store", ...cors } }
+        )
+      }
+      const rawUrl = body["pushNotifyUrl"]
+      const rawPub = body["pushPublicKey"]
+      if (
+        (rawUrl !== undefined && rawUrl !== null && typeof rawUrl !== "string") ||
+        (rawPub !== undefined && rawPub !== null && typeof rawPub !== "string")
+      ) {
+        return HttpServerResponse.jsonUnsafe(
+          {
+            _tag: "InvalidRequestError",
+            message: "pushNotifyUrl and pushPublicKey must be strings"
+          },
+          { status: 400, headers: { "cache-control": "no-store", ...cors } }
+        )
+      }
+      const updated = cfg.coordinator.updateDevicePushRegistration({
+        deviceId: pairedPrincipal.deviceId,
+        pushNotifyUrl: typeof rawUrl === "string" ? rawUrl : undefined,
+        pushPublicKey: typeof rawPub === "string" ? rawPub : undefined,
+        expiresAtMs: pairedPrincipal.expiresAtMs,
+        nowMs
+      })
+      if (!updated.ok) {
+        return HttpServerResponse.jsonUnsafe(
+          { _tag: "InvalidRequestError", message: updated.message },
+          { status: updated.status, headers: { "cache-control": "no-store", ...cors } }
+        )
+      }
+      return HttpServerResponse.jsonUnsafe(
+        {
+          ok: true,
+          deviceId: updated.deviceId,
+          updatedAt: updated.updatedAt
+        },
+        { status: 200, headers: { "cache-control": "no-store", ...cors } }
       )
     }
 

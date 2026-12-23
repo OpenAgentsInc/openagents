@@ -10,6 +10,9 @@ settings:
     CURRENT_PROJECT_VERSION: "5"
     PSIONIC_IOS_BUNDLE_ID: com.openagents.psioniccode
     PSIONIC_APP_PROVISIONING_PROFILE: ""
+    PSIONIC_NOTIFY_EXT_PROVISIONING_PROFILE: ""
+    PSIONIC_APP_ENTITLEMENTS: PsionicMobile.entitlements
+    PSIONIC_NOTIFY_EXT_ENTITLEMENTS: NotificationExtension/NotificationExtension.entitlements
     SWIFT_VERSION: "5.0"
     IPHONEOS_DEPLOYMENT_TARGET: "18.0"
     TARGETED_DEVICE_FAMILY: "1,2"
@@ -30,11 +33,15 @@ targets:
         type: folder
         buildPhase: resources
       - Assets.xcassets
+    dependencies:
+      - target: NotificationExtension
+        embed: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: "$(PSIONIC_IOS_BUNDLE_ID)"
         PRODUCT_NAME: PsionicMobile
         PROVISIONING_PROFILE_SPECIFIER: "$(PSIONIC_APP_PROVISIONING_PROFILE)"
+        CODE_SIGN_ENTITLEMENTS: "$(PSIONIC_APP_ENTITLEMENTS)"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_FILE: Info.plist
@@ -52,6 +59,38 @@ targets:
         OTHER_CFLAGS: ["$(inherited)", "-Wframe-larger-than=262144", "-Werror=frame-larger-than"]
         DEAD_CODE_STRIPPING: YES
         ENABLE_DEBUG_DYLIB: NO
+  NotificationExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: NotificationExtension
+        excludes:
+          - "*.entitlements"
+          - "Info.plist"
+      - Sources/PushE2eeCrypto.swift
+      - Sources/KeychainHostVault.swift
+      - path: Generated/psionic_mobile_core.c
+        compilerFlags: "-Wno-unused-function -Wno-unused-variable -Wno-unknown-attributes -ffp-contract=off -fno-fast-math"
+      - path: pmc-bridge.c
+        compilerFlags: "-IGenerated"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: "$(PSIONIC_IOS_BUNDLE_ID).NotificationExtension"
+        PRODUCT_NAME: NotificationExtension
+        PROVISIONING_PROFILE_SPECIFIER: "$(PSIONIC_NOTIFY_EXT_PROVISIONING_PROFILE)"
+        CODE_SIGN_ENTITLEMENTS: "$(PSIONIC_NOTIFY_EXT_ENTITLEMENTS)"
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_FILE: NotificationExtension/Info.plist
+        INFOPLIST_KEY_CFBundleDisplayName: "Psionic Code Notifications"
+        INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
+        SKIP_INSTALL: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SWIFT_OBJC_BRIDGING_HEADER: NotificationExtension/ExtensionBridge.h
+        HEADER_SEARCH_PATHS: ["$(SRCROOT)/Generated"]
+        GCC_OPTIMIZATION_LEVEL: "2"
+        OTHER_CFLAGS: ["$(inherited)", "-Wframe-larger-than=262144", "-Werror=frame-larger-than"]
+        DEAD_CODE_STRIPPING: YES
+        ENABLE_DEBUG_DYLIB: NO
   PsionicMobileTests:
     type: bundle.unit-test
     platform: iOS
@@ -63,6 +102,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.openagents.psioniccode.tests
         GENERATE_INFOPLIST_FILE: YES
+        SWIFT_OBJC_BRIDGING_HEADER: Bridge.h
+        HEADER_SEARCH_PATHS: ["$(SRCROOT)/Generated"]
   PsionicMobileUITests:
     type: bundle.ui-testing
     platform: iOS
@@ -79,6 +120,7 @@ schemes:
     build:
       targets:
         PsionicMobile: all
+        NotificationExtension: all
     test:
       targets:
         - PsionicMobileTests
@@ -86,6 +128,7 @@ schemes:
     build:
       targets:
         PsionicMobile: all
+        NotificationExtension: all
         PsionicMobileTests: [test]
     test:
       targets:
@@ -94,6 +137,7 @@ schemes:
     build:
       targets:
         PsionicMobile: all
+        NotificationExtension: all
         PsionicMobileUITests: [test]
     test:
       targets:

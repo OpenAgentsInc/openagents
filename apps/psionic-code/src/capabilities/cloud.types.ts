@@ -111,6 +111,9 @@ export interface CloudCapabilities {
   readonly remoteEnabled: boolean
   readonly otelEnabled: boolean
   readonly updaterEnabled: boolean
+  readonly resolveNotifyRelayOrigin: (
+    env?: Readonly<Record<string, string | undefined>>
+  ) => string | undefined
   readonly discoverCloudAndCustomModels: (
     input: CloudDiscoveryInput
   ) => Promise<CloudDiscoveryResult>

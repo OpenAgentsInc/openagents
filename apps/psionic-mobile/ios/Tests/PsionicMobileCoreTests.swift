@@ -1,3 +1,4 @@
+import UserNotifications
 import XCTest
 @testable import PsionicMobile
 
@@ -40,5 +41,54 @@ final class PsionicMobileCoreTests: XCTestCase {
         XCTAssertFalse(pmc_bridge_should_replace_winner(false, 0, true, false, 4))
         XCTAssertTrue(pmc_bridge_can_inline_approve(false, true))
         XCTAssertFalse(pmc_bridge_can_inline_approve(true, true))
+    }
+
+    func testPushE2eeCrossLanguageVectorAndNotificationServiceTruncationGate() throws {
+        let testVault = KeychainHostVault(explicitAccessGroup: "HQWSG26L43.com.openagents.psioniccode")
+        XCTAssertEqual(testVault.sharedAccessGroup, "HQWSG26L43.com.openagents.psioniccode")
+
+        let vecPub = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEqPnrCNbdyTdocdx2NitJNEiJpftyrZ0CUUf8L3D2siMkpfcrw0ylV0p1qVbGETiXVI82ME7Z0riCqLUaJBO2rg"
+        let vecPriv = "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgb85ejblwkzBzLzYCgkff8-CsKwr38D2dw3C1wa1Yy6ehRANCAASo-esI1t3JN2hx3HY2K0k0SIml-3KtnQJRR_wvcPayIySl9yvDTKVXSnWpVsYROJdUjzYwTtnSuIKotRokE7au"
+        testVault.setExplicitPushKeyPair(
+            PushKeyPairRecord(publicKeySpkiBase64Url: vecPub, privateKeyPkcs8Base64Url: vecPriv)
+        )
+
+        // 1. Non-truncated approval vector from TypeScript `encryptPushPayloadV2`:
+        //    Enables 1-tap `PSIONIC_APPROVAL_INLINE` (`ALLOW_ONCE` / `DENY`) and strips Bidi RLO.
+        let nonTruncContent = UNMutableNotificationContent()
+        nonTruncContent.userInfo = [
+            "psionic": [
+                "v": 2,
+                "epk": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEr-ZrJ0Ty51VHlh5XHFVEOG8zsWR9qf75jQ8A0jOebkq5N1DqWso6JF0jkS1jJy8dkemVPowHkhi8CC8HxXmNUg",
+                "iv": "A6WiD8Uv2nEixIZK",
+                "box": "xxqHB0MiJ44voBKKSMo1s-QJP63mdOdNDJq0NN2zObBxePcjE2VNWWz435IWPQb3HbbyYuPfwI6oUISE3hY12xOsVxc7yhBafXIKU_TlqO6WI4LdghSNBiljrXwynl5i4rKkLKTh5APjXyif3kzqA0b4iTcIuBDZd9O7-LMdStIi71wznWtvyGPOweEc-rHCc2WEbGAYvM1JB6sW1yp7ny8IpyJptGD_JXt0I8AYZfMILiGStFS1QeqJRn8SwUFFwLi_cPfZ9eAt_qnKmp3wHJOUwbDR1Tf0XFtMPVzCYU9mhTJ8t0R9PfJMoOaqIJmKAeO49Sh6G6qZKKFa6gXN_c-ItZRdqHPEUaovYEh3pKEQX4tPV_1GRvKF9JMdojS_OoQFt7qFYvG_5qv9tFn9Le4y76M1V8PsrrQ41cTTjiIifRO9bF7Obw8atD_qeJ0CLLZumZ1_UlkWVzyYh3OQrRRgSK8HNHgnEA"
+            ]
+        ]
+        let mutatedOk = PsionicNotificationMutator.decryptAndMutateNotification(
+            content: nonTruncContent,
+            vault: testVault
+        )
+        XCTAssertEqual(mutatedOk.title, "StudioMac · Deploy push relay")
+        XCTAssertEqual(mutatedOk.subtitle, "Approval · Bash")
+        XCTAssertEqual(mutatedOk.body, "pnpm test:packages")
+        XCTAssertEqual(mutatedOk.categoryIdentifier, PsionicPushCategory.approvalInline)
+
+        // 2. Truncated > 2,600 B approval vector from TypeScript `encryptPushPayloadV2`:
+        //    `pmc_bridge_can_inline_approve(true, true) == false` -> strictly `PSIONIC_OPEN_ONLY`!
+        let truncContent = UNMutableNotificationContent()
+        truncContent.userInfo = [
+            "psionic": [
+                "v": 2,
+                "epk": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE3Zgv8ifZNw884jC48ZQiamRCUEVS0vGpQZj0KN6K-1rol-MasuRsBz6JfPOLSQBSq_qs7doAf7h99WQ4Y2UxiA",
+                "iv": "MADcpzwEU4X3FG_v",
+                "box": "Nhhm3IAmxp5-D-uznJXPvUWwX4yI2wetZQKlKyfkjsoQH_hl-H4CSq-9XztekC4ZaOOi5aWBOgL6_duViGeZHHeSBoe6LkEkbaEFceZRGwMkniXm7jD3HRX62VCho7ouCInYCioaLRUkiIfB9RXPmz1atD2g3aOmdyJLTDDebBfbRoSwoXGzhF2trJXFG6qMpzZuJ2-gkbQel1lzio3PB93EHMbaZwcWt7byQWzQpQ7LxGbt8UVfBNtNqdArtdz00Y8Y0xSX43XX6NkSpoe3oE1KazT4BYD5VLGesQr32bAKr6FPe8IUt-5x3PmMgPbejQL2XLRLJZluf1ToLSGXifmZOMsI7ELl_PHWEL5_F1IOeZMAyH78Db4UZt8naa2FKsTA3pWnjpW8l7f6W-7Om5Q-JLfqdVIWbfmcyScQ8NM3N6SL9fcyqSEWfWwvgLDh9cdeHgerDVMsFTFW3queOja5FC1SN4Zt4mJkw2CWkLGJfVoIcJxXu5cuU-2HHaLpcDFVjUqbCZjGIqAJ2zRkMKqw_dRs8S0CfBlNDmgyb2ww_-iyWlwvp1WXZwZfgMeWM7pj6rL1npzDTRATuG9ciwe2pSlE_wZ0HD82omNVLECX9LdyNbnMxSGoMcXvjdXEkALW1hWmWtKt1mcmzE-U0rzJnnJ9joib2524_eP_A8okHhVwC4KJa-QfbK9jGBeHJ_WrzxZ1lxiD-zPZwYEiTtkpe3-GjCufZugr-5U5QI8UuZDIYEhQRjNhF3_ybOKQOqxSnfYfo-vgove8mlZ-xayFF9_ezo07F-z7DlDHFHSNbei34vB-RtwNO2N_L8z0JJS_TFS_d-axhkoJq7e8tZEd9nK5IjvnyV1je54hQkRUB9Ry3B63fD9QxX1-75h3f863Y_Y4pvfVJmyCCr_euUwe0Im2FixLOHEm2jmk6mZkVIzHYXRpXKthInL9gllyqYEN1EIUvrInqiKePYnyRuHWvkjbvrtzRyFEkR9eG_trH_O-C8Ux8buXRQphlous0KOeAw9Oiwz7B7haGXBJ-IemXFpe-9-2MXNt38MBd9T3TEeX9_hO"
+            ]
+        ]
+        let mutatedTrunc = PsionicNotificationMutator.decryptAndMutateNotification(
+            content: truncContent,
+            vault: testVault
+        )
+        XCTAssertEqual(mutatedTrunc.categoryIdentifier, PsionicPushCategory.openOnly)
+        XCTAssertTrue(mutatedTrunc.body.contains("Open in Psionic Code"))
     }
 }

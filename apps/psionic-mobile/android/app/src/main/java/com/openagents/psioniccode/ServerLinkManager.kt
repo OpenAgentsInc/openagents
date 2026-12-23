@@ -54,6 +54,12 @@ data class RuntimeHostState(
     val lastError: String?
 )
 
+data class PushApprovalSettlement(
+    val settled: Boolean,
+    val alreadySettled: Boolean,
+    val status: Int
+)
+
 /**
  * Native Android `ServerLink` multi-address racer (`3.5 s`), `TRANSPORT_VPN` / `tun*`-aware
  * rotating `OkHttpClient` pool (`connectionPool.evictAll()` without killing active calls),
@@ -830,6 +836,99 @@ class ServerLinkManager(
 
     fun closeSseStream(streamId: String) {
         activeStreams.remove(streamId)?.cancel()
+    }
+
+    /**
+     * Settles a background notification approval (`ALLOW_ONCE`, `DENY`, or `INLINE_REPLY`),
+     * treating `409 ApprovalAlreadySettledError` as an idempotent success (`#15036`).
+     */
+    suspend fun settlePushApproval(
+        hostId: String,
+        sessionId: String,
+        approvalId: String,
+        decision: String,
+        inlineReplyText: String? = null
+    ): PushApprovalSettlement = withContext(Dispatchers.IO) {
+        val safeSession = URLEncoder.encode(sessionId, "UTF-8").replace("+", "%20")
+        val safeApproval = URLEncoder.encode(approvalId, "UTF-8").replace("+", "%20")
+        val payload = JSONObject()
+            .put("decision", decision)
+            .put("source", "mobile-push")
+        val cleanReply = inlineReplyText?.trim().orEmpty()
+        if (cleanReply.isNotEmpty()) {
+            payload.put("feedback", cleanReply)
+            payload.put("answers", JSONObject().put("reply", cleanReply))
+        }
+        val (status, _) = performAuthenticatedRequest(
+            hostId = hostId,
+            method = "POST",
+            path = "/api/session/$safeSession/approval/$safeApproval",
+            query = null,
+            body = payload.toString(),
+            timeoutMs = 10_000
+        )
+        if (status in 200..299) {
+            return@withContext PushApprovalSettlement(settled = true, alreadySettled = false, status = status)
+        }
+        if (status == 409) {
+            return@withContext PushApprovalSettlement(settled = true, alreadySettled = true, status = 409)
+        }
+        throw IOException("Approval settlement failed (HTTP $status).")
+    }
+
+    /**
+     * Mode-1 Zero-Cloud Guard (`#15036` / `#15046`): ONLY contacts `notifyOrigin/v2/seal` and
+     * rotates `POST /api/pair/push` when the user has explicitly opted into push notifications.
+     */
+    suspend fun rotatePushDeviceTokenIfOptedIn(fcmToken: String): Boolean = withContext(Dispatchers.IO) {
+        val rawOrigin = vault.getPushOptInRelayOrigin()?.trim().orEmpty()
+        if (rawOrigin.isEmpty() || fcmToken.isBlank()) {
+            return@withContext false
+        }
+        val relayOrigin = rawOrigin.trimEnd('/')
+        val sealUrl = "$relayOrigin/v2/seal".toHttpUrlOrNull() ?: return@withContext false
+        val sealBody = JSONObject()
+            .put("platform", "fcm")
+            .put("deviceToken", fcmToken.trim())
+            .toString()
+            .toRequestBody(JSON_MEDIA_TYPE)
+        val sealReq = Request.Builder()
+            .url(sealUrl)
+            .post(sealBody)
+            .header("Accept", "application/json")
+            .build()
+
+        val (sealStatus, sealText) = runCatching { executeAwait(httpClient, sealReq) }
+            .getOrElse { return@withContext false }
+        if (sealStatus != 200) return@withContext false
+        val notifyPath = runCatching { JSONObject(sealText).optString("notifyPath", "") }
+            .getOrDefault("")
+        if (!notifyPath.startsWith("/v2/notify/")) return@withContext false
+
+        val fullNotifyUrl = "$relayOrigin$notifyPath"
+        vault.setSealedPushNotifyUrl(fullNotifyUrl)
+        val keyPair = vault.getOrCreatePushKeyPair()
+        val regBody = JSONObject()
+            .put("pushNotifyUrl", fullNotifyUrl)
+            .put("pushPublicKey", keyPair.publicKeySpkiBase64Url)
+            .toString()
+
+        var anySucceeded = false
+        for (host in vault.loadHosts()) {
+            val ok = runCatching {
+                val (st, _) = performAuthenticatedRequest(
+                    hostId = host.hostId,
+                    method = "POST",
+                    path = "/api/pair/push",
+                    query = null,
+                    body = regBody,
+                    timeoutMs = 6_000
+                )
+                st in 200..299
+            }.getOrDefault(false)
+            if (ok) anySucceeded = true
+        }
+        anySucceeded
     }
 
     suspend fun diagnoseHost(hostId: String): JSONObject = withContext(Dispatchers.IO) {

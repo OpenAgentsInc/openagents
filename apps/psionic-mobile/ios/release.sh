@@ -1,16 +1,22 @@
 #!/usr/bin/env bash
-# Archive Psionic Code Mobile (com.openagents.psioniccode), verify Info.plist
+# Archive Psionic Code Mobile (com.openagents.psioniccode + extensions), verify Info.plist
 # version + ITSAppUsesNonExemptEncryption=false + WebUI bundle purity, export
 # the signed IPA, and upload to App Store Connect / TestFlight.
 #
-# Usage: apps/psionic-mobile/ios/release.sh /absolute/output/directory
+# Usage: apps/psionic-mobile/ios/release.sh [--archive-only] /absolute/output/directory
 set -euo pipefail
 
 cd "$(dirname "$0")"
 ios_dir="$(pwd -P)"
 app_dir="$(cd .. && pwd -P)"
 repo_dir="$(cd ../../.. && pwd -P)"
-out="${1:?usage: $0 /absolute/output/directory}"
+
+archive_only=0
+if [[ "${1:-}" == "--archive-only" ]]; then
+  archive_only=1
+  shift
+fi
+out="${1:?usage: $0 [--archive-only] /absolute/output/directory}"
 
 [[ "$out" = /* ]] || { echo "Output directory must be absolute" >&2; exit 2; }
 [[ ! -e "$out/PsionicMobile.xcarchive" && ! -e "$out/upload" ]] || {
@@ -45,26 +51,106 @@ pnpm --dir "$app_dir" build
 rm -rf "$ios_dir/Generated/WebUI"
 cp -R "$app_dir/dist" "$ios_dir/Generated/WebUI"
 
-echo "==> [3/6] Generating PsionicMobile.xcodeproj & App Store provisioning profile..."
+echo "==> [3/6] Generating PsionicMobile.xcodeproj & App Store provisioning profiles..."
 xcodegen generate --spec "$ios_dir/project.yml"
 cert="${OPENAGENTS_CERT_ID:-GCN7Q59Y27}"
-profile_name="Psionic Code App Store"
+app_profile_name="Psionic Code App Store"
+notify_ext_profile_name="Psionic Code NotificationExt App Store"
+
 sha1="$(python3 "$ios_dir/tools/app_store.py" cert-sha1 "$cert")"
 security find-identity -v -p codesigning | /usr/bin/grep -q "$sha1" || {
   echo "Apple Distribution identity ($sha1) unavailable in Keychain" >&2
   exit 1
 }
+
+install_profile() {
+  local file_path="$1"
+  local prof_uuid
+  prof_uuid="$(security cms -D -i "$file_path" | plutil -extract UUID raw -)"
+  for profile_dir in \
+    "$HOME/Library/MobileDevice/Provisioning Profiles" \
+    "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"; do
+    mkdir -p "$profile_dir"
+    cp "$file_path" "$profile_dir/$prof_uuid.mobileprovision"
+  done
+}
+
 python3 "$ios_dir/tools/app_store.py" profile \
   --cert "$cert" \
-  --name "$profile_name" \
+  --bundle-id "com.openagents.psioniccode" \
+  --bundle-name "Psionic Code" \
+  --capability PUSH_NOTIFICATIONS \
+  --capability APP_GROUPS \
+  --name "$app_profile_name" \
   --out "$out/PsionicCode.mobileprovision"
-uuid="$(security cms -D -i "$out/PsionicCode.mobileprovision" | plutil -extract UUID raw -)"
-for profile_dir in \
-  "$HOME/Library/MobileDevice/Provisioning Profiles" \
-  "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"; do
-  mkdir -p "$profile_dir"
-  cp "$out/PsionicCode.mobileprovision" "$profile_dir/$uuid.mobileprovision"
-done
+install_profile "$out/PsionicCode.mobileprovision"
+
+python3 "$ios_dir/tools/app_store.py" profile \
+  --cert "$cert" \
+  --bundle-id "com.openagents.psioniccode.NotificationExtension" \
+  --bundle-name "Psionic Code Notification Extension" \
+  --capability APP_GROUPS \
+  --name "$notify_ext_profile_name" \
+  --out "$out/PsionicCodeNotifyExt.mobileprovision"
+install_profile "$out/PsionicCodeNotifyExt.mobileprovision"
+
+python3 "$ios_dir/tools/app_store.py" sync-entitlements \
+  --template "$ios_dir/PsionicMobile.entitlements" \
+  --profile "$out/PsionicCode.mobileprovision" \
+  --out "$out/PsionicMobile.release.entitlements"
+
+python3 "$ios_dir/tools/app_store.py" sync-entitlements \
+  --template "$ios_dir/NotificationExtension/NotificationExtension.entitlements" \
+  --profile "$out/PsionicCodeNotifyExt.mobileprovision" \
+  --out "$out/NotificationExtension.release.entitlements"
+
+extra_xcode_args=()
+export_profiles_args=(
+  "com.openagents.psioniccode=$app_profile_name"
+  "com.openagents.psioniccode.NotificationExtension=$notify_ext_profile_name"
+)
+
+if grep -q "ShareExtension:" "$ios_dir/project.yml"; then
+  share_ext_profile_name="Psionic Code ShareExt App Store"
+  python3 "$ios_dir/tools/app_store.py" profile \
+    --cert "$cert" \
+    --bundle-id "com.openagents.psioniccode.ShareExtension" \
+    --bundle-name "Psionic Code Share Extension" \
+    --capability APP_GROUPS \
+    --name "$share_ext_profile_name" \
+    --out "$out/PsionicCodeShareExt.mobileprovision"
+  install_profile "$out/PsionicCodeShareExt.mobileprovision"
+  extra_xcode_args+=("PSIONIC_SHARE_EXT_PROVISIONING_PROFILE=$share_ext_profile_name")
+  if [[ -f "$ios_dir/ShareExtension/ShareExtension.entitlements" ]]; then
+    python3 "$ios_dir/tools/app_store.py" sync-entitlements \
+      --template "$ios_dir/ShareExtension/ShareExtension.entitlements" \
+      --profile "$out/PsionicCodeShareExt.mobileprovision" \
+      --out "$out/ShareExtension.release.entitlements"
+    extra_xcode_args+=("PSIONIC_SHARE_EXT_ENTITLEMENTS=$out/ShareExtension.release.entitlements")
+  fi
+  export_profiles_args+=("com.openagents.psioniccode.ShareExtension=$share_ext_profile_name")
+fi
+
+if grep -q "LiveActivityExtension:" "$ios_dir/project.yml"; then
+  live_ext_profile_name="Psionic Code LiveActivity App Store"
+  python3 "$ios_dir/tools/app_store.py" profile \
+    --cert "$cert" \
+    --bundle-id "com.openagents.psioniccode.LiveActivity" \
+    --bundle-name "Psionic Code Live Activity" \
+    --capability APP_GROUPS \
+    --name "$live_ext_profile_name" \
+    --out "$out/PsionicCodeLiveActivity.mobileprovision"
+  install_profile "$out/PsionicCodeLiveActivity.mobileprovision"
+  extra_xcode_args+=("PSIONIC_LIVE_ACTIVITY_PROVISIONING_PROFILE=$live_ext_profile_name")
+  if [[ -f "$ios_dir/LiveActivityExtension/LiveActivityExtension.entitlements" ]]; then
+    python3 "$ios_dir/tools/app_store.py" sync-entitlements \
+      --template "$ios_dir/LiveActivityExtension/LiveActivityExtension.entitlements" \
+      --profile "$out/PsionicCodeLiveActivity.mobileprovision" \
+      --out "$out/LiveActivityExtension.release.entitlements"
+    extra_xcode_args+=("PSIONIC_LIVE_ACTIVITY_ENTITLEMENTS=$out/LiveActivityExtension.release.entitlements")
+  fi
+  export_profiles_args+=("com.openagents.psioniccode.LiveActivity=$live_ext_profile_name")
+fi
 
 echo "==> [4/6] Archiving Release PsionicMobile.xcarchive..."
 xcodebuild \
@@ -77,7 +163,11 @@ xcodebuild \
   DEVELOPMENT_TEAM=HQWSG26L43 \
   CODE_SIGN_STYLE=Manual \
   CODE_SIGN_IDENTITY="$sha1" \
-  PSIONIC_APP_PROVISIONING_PROFILE="$profile_name" \
+  PSIONIC_APP_PROVISIONING_PROFILE="$app_profile_name" \
+  PSIONIC_NOTIFY_EXT_PROVISIONING_PROFILE="$notify_ext_profile_name" \
+  PSIONIC_APP_ENTITLEMENTS="$out/PsionicMobile.release.entitlements" \
+  PSIONIC_NOTIFY_EXT_ENTITLEMENTS="$out/NotificationExtension.release.entitlements" \
+  "${extra_xcode_args[@]}" \
   archive | tail -n 30
 
 archived_plist="$out/PsionicMobile.xcarchive/Products/Applications/PsionicMobile.app/Info.plist"
@@ -95,14 +185,22 @@ echo "Archived Info.plist: id=$bundle_id version=$short_ver build=$build_num ITS
   echo "ITSAppUsesNonExemptEncryption must be false (got: $non_exempt)" >&2
   exit 1
 }
+if [[ ! -d "$out/PsionicMobile.xcarchive/Products/Applications/PsionicMobile.app/PlugIns/NotificationExtension.appex" ]]; then
+  echo "Missing embedded NotificationExtension.appex in archive" >&2
+  exit 1
+fi
 if find "$out/PsionicMobile.xcarchive/Products/Applications/PsionicMobile.app" -type f -name '*.wasm' | grep -q .; then
   echo "Forbidden .wasm artifact found in archive" >&2
   exit 1
 fi
 
 echo "==> [5/6] Exporting signed IPA..."
-python3 - "$out/ExportOptions.plist" "$sha1" "$profile_name" <<'PY'
+python3 - "$out/ExportOptions.plist" "$sha1" "${export_profiles_args[@]}" <<'PY'
 import plistlib, sys
+profiles = {}
+for item in sys.argv[3:]:
+    bid, pname = item.split("=", 1)
+    profiles[bid] = pname
 with open(sys.argv[1], "wb") as fh:
     plistlib.dump({
         "method": "app-store-connect",
@@ -110,7 +208,7 @@ with open(sys.argv[1], "wb") as fh:
         "signingStyle": "manual",
         "teamID": "HQWSG26L43",
         "signingCertificate": sys.argv[2],
-        "provisioningProfiles": {"com.openagents.psioniccode": sys.argv[3]},
+        "provisioningProfiles": profiles,
         "manageAppVersionAndBuildNumber": False,
         "uploadSymbols": True,
     }, fh)
@@ -127,6 +225,11 @@ ipa_path="$(find "$out/upload" -maxdepth 1 -name '*.ipa' | head -n 1)"
   echo "No .ipa produced under $out/upload" >&2
   exit 1
 }
+
+if [[ "$archive_only" == "1" ]]; then
+  echo "Verified signed IPA export ($ipa_path) in --archive-only mode."
+  exit 0
+fi
 
 echo "==> [6/6] Uploading $ipa_path ($short_ver build $build_num) to TestFlight..."
 keys="$(mktemp -d)"

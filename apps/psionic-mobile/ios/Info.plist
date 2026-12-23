@@ -2,8 +2,14 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+  <key>AppIdentifierPrefix</key>
+  <string>$(AppIdentifierPrefix)</string>
   <key>ITSAppUsesNonExemptEncryption</key>
   <false/>
+  <key>UIBackgroundModes</key>
+  <array>
+    <string>remote-notification</string>
+  </array>
   <key>NSCameraUsageDescription</key>
   <string>Scan pairing QR codes from Psionic Code on your computer.</string>
   <key>NSLocalNetworkUsageDescription</key>

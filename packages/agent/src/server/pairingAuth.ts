@@ -9,6 +9,7 @@ import crypto from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { validateDevicePushPublicKey } from "@openagentsinc/shared/notify-relay.ts"
 
 export const DEFAULT_SERVICE_PORT_POSIX = 49375 as const // 0xC0DF (+1 from OpenCode 0xC0DE)
 export const DEFAULT_SERVICE_PORT_WIN32 = 28895 as const // 0x70DF (avoids WinNAT 44620-65535)
@@ -250,6 +251,41 @@ function isPrivateLanIpv4(ip: string): boolean {
   if (parts[0] === 192 && parts[1] === 168) return true
   if (parts[0] === 172 && parts[1]! >= 16 && parts[1]! <= 31) return true
   return false
+}
+
+export function isAdmittedPushNotifyUrl(rawUrl: string): boolean {
+  const trimmed = rawUrl.trim()
+  if (trimmed.length < 16 || trimmed.length > 2048) return false
+  if (/[\u0000-\u0020\u007F\\]/.test(trimmed)) return false
+  let parsed: URL
+  try {
+    parsed = new URL(trimmed)
+  } catch {
+    return false
+  }
+  if (parsed.username || parsed.password) return false
+  if (!parsed.pathname.startsWith("/v2/notify/") || parsed.pathname.length <= "/v2/notify/".length) {
+    return false
+  }
+  const host = parsed.hostname.toLowerCase()
+  const isLoopback = host === "127.0.0.1" || host === "localhost" || host === "[::1]" || host === "::1"
+  if (parsed.protocol === "http:") {
+    return isLoopback
+  }
+  if (parsed.protocol !== "https:") {
+    return false
+  }
+  if (isLoopback) return true
+  if (
+    host === "0.0.0.0" ||
+    host.startsWith("169.254.") ||
+    host.endsWith(".local") ||
+    isPrivateLanIpv4(host) ||
+    isTailscaleCgnatIpv4(host)
+  ) {
+    return false
+  }
+  return true
 }
 
 export function classifyCandidateUrlKind(rawUrl: string): PairingCandidateRouteKind {
@@ -565,6 +601,91 @@ export class HostPairingCoordinator {
       expiresAt: issued.expiresAt,
       candidateUrls: slot.offer.candidateUrls
     }
+  }
+
+  updateDevicePushRegistration(options: {
+    readonly deviceId: string
+    readonly pushNotifyUrl: string | undefined
+    readonly pushPublicKey: string | undefined
+    readonly expiresAtMs?: number | undefined
+    readonly nowMs?: number | undefined
+  }):
+    | {
+        readonly ok: true
+        readonly deviceId: string
+        readonly updatedAt: string
+        readonly record: PairedDeviceRecord
+      }
+    | { readonly ok: false; readonly status: 400 | 403 | 404; readonly message: string } {
+    const deviceId = options.deviceId.trim()
+    if (!deviceId || !/^[a-zA-Z0-9_-]{4,64}$/.test(deviceId)) {
+      return { ok: false, status: 400, message: "Valid paired deviceId is required" }
+    }
+    if (this.revokedDevices.has(deviceId)) {
+      return { ok: false, status: 403, message: "Paired device has been revoked" }
+    }
+
+    const notifyUrl = options.pushNotifyUrl?.trim() || undefined
+    const pubKey = options.pushPublicKey?.trim() || undefined
+    if ((notifyUrl && !pubKey) || (!notifyUrl && pubKey)) {
+      return {
+        ok: false,
+        status: 400,
+        message: "Both pushNotifyUrl and pushPublicKey are required when enabling push"
+      }
+    }
+    if (notifyUrl && !isAdmittedPushNotifyUrl(notifyUrl)) {
+      return {
+        ok: false,
+        status: 400,
+        message: "Invalid pushNotifyUrl: expected an HTTPS (or loopback) /v2/notify/<sealed> URL"
+      }
+    }
+    if (pubKey && !validateDevicePushPublicKey(pubKey)) {
+      return {
+        ok: false,
+        status: 400,
+        message: "Invalid pushPublicKey: expected base64url P-256 SPKI DER public key"
+      }
+    }
+
+    const nowMs = options.nowMs ?? Date.now()
+    const updatedAt = new Date(nowMs).toISOString()
+    const existing = this.pairedDevices.get(deviceId)
+    if (!existing && options.expiresAtMs === undefined) {
+      return { ok: false, status: 404, message: "Paired device record not found" }
+    }
+
+    const baseRecord: PairedDeviceRecord = existing ?? {
+      deviceId,
+      deviceName: "Psionic Mobile",
+      pairedAt: updatedAt,
+      expiresAt: new Date(
+        options.expiresAtMs ?? nowMs + PAIRED_SESSION_TTL_SECONDS * 1000
+      ).toISOString()
+    }
+    const { pushNotifyUrl: _oldUrl, pushPublicKey: _oldKey, ...rest } = baseRecord
+    const updatedRecord: PairedDeviceRecord = {
+      ...rest,
+      ...(notifyUrl && pubKey ? { pushNotifyUrl: notifyUrl, pushPublicKey: pubKey } : {})
+    }
+    this.pairedDevices.set(deviceId, updatedRecord)
+    this.persistState()
+    return {
+      ok: true,
+      deviceId,
+      updatedAt,
+      record: updatedRecord
+    }
+  }
+
+  clearDevicePushNotifyUrl(deviceId: string): void {
+    const trimmed = deviceId.trim()
+    const existing = this.pairedDevices.get(trimmed)
+    if (!existing || (!existing.pushNotifyUrl && !existing.pushPublicKey)) return
+    const { pushNotifyUrl: _u, ...rest } = existing
+    this.pairedDevices.set(trimmed, rest)
+    this.persistState()
   }
 
   revokeDevice(deviceId: string): boolean {

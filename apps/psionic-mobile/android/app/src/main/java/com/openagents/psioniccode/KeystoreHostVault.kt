@@ -34,7 +34,8 @@ data class StoredPairedHost(
     var sessionToken: String,
     var expiresAt: String,
     var candidateUrls: List<CandidateUrlRecord>,
-    var lastSeenAt: String? = null
+    var lastSeenAt: String? = null,
+    var pinnedHostKey: String? = null
 )
 
 interface HostCredentialVault {
@@ -43,6 +44,12 @@ interface HostCredentialVault {
     fun upsertHost(record: StoredPairedHost)
     fun removeHost(id: String)
     fun clearAll()
+    fun getOrCreatePushKeyPair(): PushKeyPairRecord
+    fun setExplicitPushKeyPair(pair: PushKeyPairRecord)
+    fun getPushOptInRelayOrigin(): String?
+    fun setPushOptInRelayOrigin(origin: String?)
+    fun getSealedPushNotifyUrl(): String?
+    fun setSealedPushNotifyUrl(url: String?)
 }
 
 /**
@@ -80,9 +87,144 @@ class AesGcmFileVault(
         writeLocked(filtered)
     }
 
+    private val pushPrefsFile: File = File(
+        vaultFile.parentFile ?: File("."),
+        "${vaultFile.name}.push.enc"
+    )
+
     override fun clearAll() = lock.withLock {
         if (vaultFile.exists()) {
             vaultFile.delete()
+        }
+        if (pushPrefsFile.exists()) {
+            pushPrefsFile.delete()
+        }
+    }
+
+    override fun getOrCreatePushKeyPair(): PushKeyPairRecord = lock.withLock {
+        val prefs = readPushPrefsLocked()
+        if (prefs != null) {
+            val pub = prefs.optString("publicKeySpkiBase64Url", "")
+            val priv = prefs.optString("privateKeyPkcs8Base64Url", "")
+            if (pub.isNotEmpty() && priv.isNotEmpty()) {
+                return@withLock PushKeyPairRecord(pub, priv)
+            }
+        }
+        val generated = PushE2eeCrypto.generateKeyPair()
+        val next = (prefs ?: JSONObject())
+            .put("publicKeySpkiBase64Url", generated.publicKeySpkiBase64Url)
+            .put("privateKeyPkcs8Base64Url", generated.privateKeyPkcs8Base64Url)
+        writePushPrefsLocked(next)
+        generated
+    }
+
+    override fun setExplicitPushKeyPair(pair: PushKeyPairRecord) = lock.withLock {
+        val next = (readPushPrefsLocked() ?: JSONObject())
+            .put("publicKeySpkiBase64Url", pair.publicKeySpkiBase64Url)
+            .put("privateKeyPkcs8Base64Url", pair.privateKeyPkcs8Base64Url)
+        writePushPrefsLocked(next)
+    }
+
+    override fun getPushOptInRelayOrigin(): String? = lock.withLock {
+        readPushPrefsLocked()?.optString("optInRelayOrigin", "")?.takeIf { it.isNotEmpty() }
+    }
+
+    override fun setPushOptInRelayOrigin(origin: String?) = lock.withLock {
+        val clean = origin?.trim().orEmpty()
+        val cur = readPushPrefsLocked() ?: run {
+            val generated = PushE2eeCrypto.generateKeyPair()
+            JSONObject()
+                .put("publicKeySpkiBase64Url", generated.publicKeySpkiBase64Url)
+                .put("privateKeyPkcs8Base64Url", generated.privateKeyPkcs8Base64Url)
+        }
+        if (clean.isEmpty()) {
+            cur.remove("optInRelayOrigin")
+            cur.remove("sealedNotifyUrl")
+        } else {
+            cur.put("optInRelayOrigin", clean)
+        }
+        writePushPrefsLocked(cur)
+    }
+
+    override fun getSealedPushNotifyUrl(): String? = lock.withLock {
+        readPushPrefsLocked()?.optString("sealedNotifyUrl", "")?.takeIf { it.isNotEmpty() }
+    }
+
+    override fun setSealedPushNotifyUrl(url: String?) = lock.withLock {
+        val clean = url?.trim().orEmpty()
+        val cur = readPushPrefsLocked() ?: run {
+            val generated = PushE2eeCrypto.generateKeyPair()
+            JSONObject()
+                .put("publicKeySpkiBase64Url", generated.publicKeySpkiBase64Url)
+                .put("privateKeyPkcs8Base64Url", generated.privateKeyPkcs8Base64Url)
+        }
+        if (clean.isEmpty()) {
+            cur.remove("sealedNotifyUrl")
+        } else {
+            cur.put("sealedNotifyUrl", clean)
+        }
+        writePushPrefsLocked(cur)
+    }
+
+    private fun readPushPrefsLocked(): JSONObject? {
+        val text = decryptFileLocked(pushPrefsFile) ?: return null
+        return runCatching { JSONObject(text) }.getOrNull()
+    }
+
+    private fun writePushPrefsLocked(obj: JSONObject) {
+        encryptFileLocked(pushPrefsFile, obj.toString())
+    }
+
+    private fun decryptFileLocked(targetFile: File): String? {
+        if (!targetFile.isFile) return null
+        return try {
+            val encoded = targetFile.readText(Charsets.UTF_8).trim()
+            if (encoded.isEmpty()) return null
+            val blob = Base64.getDecoder().decode(encoded)
+            if (blob.size < 2 + 12 + 16) return null
+            val version = blob[0].toInt() and 0xFF
+            val ivLen = blob[1].toInt() and 0xFF
+            if (version != FORMAT_VERSION || ivLen < 12 || blob.size <= 2 + ivLen + 16) {
+                return null
+            }
+            val iv = blob.copyOfRange(2, 2 + ivLen)
+            val ciphertext = blob.copyOfRange(2 + ivLen, blob.size)
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.DECRYPT_MODE, keyProvider(), GCMParameterSpec(GCM_TAG_BITS, iv))
+            val plaintext = cipher.doFinal(ciphertext)
+            try {
+                String(plaintext, Charsets.UTF_8)
+            } finally {
+                plaintext.fill(0)
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun encryptFileLocked(targetFile: File, rawText: String) {
+        val jsonBytes = rawText.toByteArray(Charsets.UTF_8)
+        try {
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.ENCRYPT_MODE, keyProvider())
+            val iv = cipher.iv ?: ByteArray(0)
+            check(iv.size in 12..32) { "Unexpected AES-GCM IV length: ${iv.size}" }
+            val ciphertext = cipher.doFinal(jsonBytes)
+            val envelope = ByteArray(2 + iv.size + ciphertext.size)
+            envelope[0] = FORMAT_VERSION.toByte()
+            envelope[1] = iv.size.toByte()
+            System.arraycopy(iv, 0, envelope, 2, iv.size)
+            System.arraycopy(ciphertext, 0, envelope, 2 + iv.size, ciphertext.size)
+
+            targetFile.parentFile?.mkdirs()
+            val tmp = File(targetFile.parentFile, "${targetFile.name}.tmp")
+            tmp.writeText(Base64.getEncoder().encodeToString(envelope), Charsets.UTF_8)
+            if (!tmp.renameTo(targetFile)) {
+                tmp.copyTo(targetFile, overwrite = true)
+                tmp.delete()
+            }
+        } finally {
+            jsonBytes.fill(0)
         }
     }
 
@@ -165,6 +307,9 @@ class AesGcmFileVault(
                 if (!h.lastSeenAt.isNullOrEmpty()) {
                     obj.put("lastSeenAt", h.lastSeenAt)
                 }
+                if (!h.pinnedHostKey.isNullOrEmpty()) {
+                    obj.put("pinnedHostKey", h.pinnedHostKey)
+                }
                 arr.put(obj)
             }
             return arr.toString()
@@ -188,6 +333,7 @@ class AesGcmFileVault(
                     }
                 }
                 val seen = obj.optString("lastSeenAt", "").takeIf { it.isNotEmpty() }
+                val pinnedKey = obj.optString("pinnedHostKey", "").takeIf { it.isNotEmpty() }
                 out.add(
                     StoredPairedHost(
                         hostId = hostId,
@@ -199,7 +345,8 @@ class AesGcmFileVault(
                         sessionToken = sessionToken,
                         expiresAt = obj.optString("expiresAt", ""),
                         candidateUrls = cands,
-                        lastSeenAt = seen
+                        lastSeenAt = seen,
+                        pinnedHostKey = pinnedKey
                     )
                 )
             }
@@ -223,6 +370,12 @@ class KeystoreHostVault private constructor(appContext: Context) : HostCredentia
     override fun upsertHost(record: StoredPairedHost) = delegate.upsertHost(record)
     override fun removeHost(id: String) = delegate.removeHost(id)
     override fun clearAll() = delegate.clearAll()
+    override fun getOrCreatePushKeyPair(): PushKeyPairRecord = delegate.getOrCreatePushKeyPair()
+    override fun setExplicitPushKeyPair(pair: PushKeyPairRecord) = delegate.setExplicitPushKeyPair(pair)
+    override fun getPushOptInRelayOrigin(): String? = delegate.getPushOptInRelayOrigin()
+    override fun setPushOptInRelayOrigin(origin: String?) = delegate.setPushOptInRelayOrigin(origin)
+    override fun getSealedPushNotifyUrl(): String? = delegate.getSealedPushNotifyUrl()
+    override fun setSealedPushNotifyUrl(url: String?) = delegate.setSealedPushNotifyUrl(url)
 
     companion object {
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"

@@ -31,3 +31,26 @@ xcodebuild \
   -derivedDataPath "$ios_dir/build" \
   CODE_SIGNING_ALLOWED=NO \
   build | tail -n 25
+
+sim_app="$ios_dir/build/Build/Products/Debug-iphonesimulator/PsionicMobile.app"
+sim_ent="$ios_dir/build/SimAdHoc.entitlements"
+cat > "$sim_ent" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.com.openagents.psioniccode</string>
+	</array>
+</dict>
+</plist>
+PLIST
+
+if [[ -d "$sim_app/PlugIns" ]]; then
+  for appex in "$sim_app/PlugIns"/*.appex; do
+    [[ -d "$appex" ]] || continue
+    codesign --force --sign - --entitlements "$sim_ent" "$appex"
+  done
+fi
+codesign --force --sign - --entitlements "$sim_ent" "$sim_app"

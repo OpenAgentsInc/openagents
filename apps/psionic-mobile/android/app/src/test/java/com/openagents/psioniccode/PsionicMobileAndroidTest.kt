@@ -10,12 +10,14 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.KeyGenerator
 
 class PsionicMobileAndroidTest {
@@ -110,7 +112,8 @@ class PsionicMobileAndroidTest {
                     deviceId = "dev_pixel9",
                     sessionToken = secretToken,
                     expiresAt = "2028-01-27T00:00:00Z",
-                    candidateUrls = listOf(CandidateUrlRecord("lan", "http://192.168.1.25:49375"))
+                    candidateUrls = listOf(CandidateUrlRecord("lan", "http://192.168.1.25:49375")),
+                    pinnedHostKey = "ed25519_test_pin_1"
                 )
             )
 
@@ -122,6 +125,7 @@ class PsionicMobileAndroidTest {
             val loaded = vault.loadHosts()
             assertEquals(1, loaded.size)
             assertEquals(secretToken, loaded[0].sessionToken)
+            assertEquals("ed25519_test_pin_1", loaded[0].pinnedHostKey)
 
             // Flip a ciphertext byte -> GCM authentication tag must fail closed!
             val bytes = java.util.Base64.getDecoder().decode(rawDiskText)
@@ -129,6 +133,191 @@ class PsionicMobileAndroidTest {
             vaultFile.writeText(java.util.Base64.getEncoder().encodeToString(bytes), Charsets.UTF_8)
             assertTrue(vault.loadHosts().isEmpty())
         } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun psionicMessagingServiceDecryptsTsE2eeVectorsGatesTruncatedApprovalsAndHandles409Idempotently() = runBlocking {
+        val dir = Files.createTempDirectory("pmc-push-e2e-test").toFile()
+        val hostServer = MockWebServer()
+        val relayServer = MockWebServer()
+        val sealRequests = AtomicInteger(0)
+        val pairPushRequests = AtomicInteger(0)
+        val settleRequests = AtomicInteger(0)
+
+        try {
+            relayServer.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    if (request.method == "POST" && request.path == "/v2/seal") {
+                        sealRequests.incrementAndGet()
+                        return MockResponse()
+                            .setResponseCode(200)
+                            .setHeader("Content-Type", "application/json")
+                            .setBody("""{"ok":true,"notifyPath":"/v2/notify/sealed_android_cap_v2","expiresAtMs":1800000000000}""")
+                    }
+                    return MockResponse().setResponseCode(404)
+                }
+            }
+            relayServer.start()
+
+            hostServer.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    val path = request.path.orEmpty()
+                    return when {
+                        request.method == "GET" && path == "/api/health" -> {
+                            MockResponse()
+                                .setResponseCode(200)
+                                .setHeader("Content-Type", "application/json")
+                                .setBody("""{"id":"srv_vec_1","ok":true}""")
+                        }
+                        request.method == "POST" && path == "/api/pair/push" -> {
+                            pairPushRequests.incrementAndGet()
+                            MockResponse()
+                                .setResponseCode(200)
+                                .setHeader("Content-Type", "application/json")
+                                .setBody("""{"ok":true,"deviceId":"dev_pixel9","updatedAt":"2026-12-23T04:00:00Z"}""")
+                        }
+                        request.method == "POST" && path == "/api/session/ses_vec_1/approval/apr_vec_1" -> {
+                            val n = settleRequests.incrementAndGet()
+                            if (n == 1) {
+                                MockResponse()
+                                    .setResponseCode(200)
+                                    .setHeader("Content-Type", "application/json")
+                                    .setBody("""{"ok":true,"settled":true}""")
+                            } else {
+                                // Second tap simulates TUI race winner -> 409 ApprovalAlreadySettledError
+                                MockResponse()
+                                    .setResponseCode(409)
+                                    .setHeader("Content-Type", "application/json")
+                                    .setBody("""{"_tag":"ApprovalAlreadySettledError","message":"Already settled"}""")
+                            }
+                        }
+                        else -> MockResponse().setResponseCode(404)
+                    }
+                }
+            }
+            hostServer.start()
+
+            val secretKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+            val vault = AesGcmFileVault(java.io.File(dir, "hosts.enc")) { secretKey }
+            val vecPub = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEqPnrCNbdyTdocdx2NitJNEiJpftyrZ0CUUf8L3D2siMkpfcrw0ylV0p1qVbGETiXVI82ME7Z0riCqLUaJBO2rg"
+            val vecPriv = "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgb85ejblwkzBzLzYCgkff8-CsKwr38D2dw3C1wa1Yy6ehRANCAASo-esI1t3JN2hx3HY2K0k0SIml-3KtnQJRR_wvcPayIySl9yvDTKVXSnWpVsYROJdUjzYwTtnSuIKotRokE7au"
+            vault.setExplicitPushKeyPair(PushKeyPairRecord(vecPub, vecPriv))
+
+            val hostBase = hostServer.url("/").toString().trimEnd('/')
+            vault.upsertHost(
+                StoredPairedHost(
+                    hostId = "srv_vec_1",
+                    displayName = "Studio Mac",
+                    authority = "127.0.0.1",
+                    platform = "darwin",
+                    version = "0.6.0",
+                    deviceId = "dev_pixel9",
+                    sessionToken = "pss1.valid_push_token",
+                    expiresAt = "2028-02-01T00:00:00Z",
+                    candidateUrls = listOf(CandidateUrlRecord("lan", hostBase))
+                )
+            )
+
+            // 1. Non-truncated approval decrypts cleanly and exposes 1-tap ALLOW_ONCE + DENY
+            val okPlan = PsionicMessagingService.evaluateDecryptedPushPlan(
+                mapOf(
+                    "v" to "2",
+                    "epk" to "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEr-ZrJ0Ty51VHlh5XHFVEOG8zsWR9qf75jQ8A0jOebkq5N1DqWso6JF0jkS1jJy8dkemVPowHkhi8CC8HxXmNUg",
+                    "iv" to "A6WiD8Uv2nEixIZK",
+                    "box" to "xxqHB0MiJ44voBKKSMo1s-QJP63mdOdNDJq0NN2zObBxePcjE2VNWWz435IWPQb3HbbyYuPfwI6oUISE3hY12xOsVxc7yhBafXIKU_TlqO6WI4LdghSNBiljrXwynl5i4rKkLKTh5APjXyif3kzqA0b4iTcIuBDZd9O7-LMdStIi71wznWtvyGPOweEc-rHCc2WEbGAYvM1JB6sW1yp7ny8IpyJptGD_JXt0I8AYZfMILiGStFS1QeqJRn8SwUFFwLi_cPfZ9eAt_qnKmp3wHJOUwbDR1Tf0XFtMPVzCYU9mhTJ8t0R9PfJMoOaqIJmKAeO49Sh6G6qZKKFa6gXN_c-ItZRdqHPEUaovYEh3pKEQX4tPV_1GRvKF9JMdojS_OoQFt7qFYvG_5qv9tFn9Le4y76M1V8PsrrQ41cTTjiIifRO9bF7Obw8atD_qeJ0CLLZumZ1_UlkWVzyYh3OQrRRgSK8HNHgnEA"
+                ),
+                vault
+            ) as DecryptedPushNotificationPlan.DisplayBanner
+
+            assertEquals("StudioMac · Deploy push relay", okPlan.title)
+            assertEquals("pnpm test:packages", okPlan.body)
+            assertTrue(okPlan.canInlineApprove)
+            assertEquals(listOf("ALLOW_ONCE", "DENY"), okPlan.actionIds)
+
+            // 2. Truncated approval (`truncated: true`) omits ALLOW_ONCE and exposes OPEN_IN_APP only!
+            val truncPlan = PsionicMessagingService.evaluateDecryptedPushPlan(
+                mapOf(
+                    "v" to "2",
+                    "epk" to "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE3Zgv8ifZNw884jC48ZQiamRCUEVS0vGpQZj0KN6K-1rol-MasuRsBz6JfPOLSQBSq_qs7doAf7h99WQ4Y2UxiA",
+                    "iv" to "MADcpzwEU4X3FG_v",
+                    "box" to "Nhhm3IAmxp5-D-uznJXPvUWwX4yI2wetZQKlKyfkjsoQH_hl-H4CSq-9XztekC4ZaOOi5aWBOgL6_duViGeZHHeSBoe6LkEkbaEFceZRGwMkniXm7jD3HRX62VCho7ouCInYCioaLRUkiIfB9RXPmz1atD2g3aOmdyJLTDDebBfbRoSwoXGzhF2trJXFG6qMpzZuJ2-gkbQel1lzio3PB93EHMbaZwcWt7byQWzQpQ7LxGbt8UVfBNtNqdArtdz00Y8Y0xSX43XX6NkSpoe3oE1KazT4BYD5VLGesQr32bAKr6FPe8IUt-5x3PmMgPbejQL2XLRLJZluf1ToLSGXifmZOMsI7ELl_PHWEL5_F1IOeZMAyH78Db4UZt8naa2FKsTA3pWnjpW8l7f6W-7Om5Q-JLfqdVIWbfmcyScQ8NM3N6SL9fcyqSEWfWwvgLDh9cdeHgerDVMsFTFW3queOja5FC1SN4Zt4mJkw2CWkLGJfVoIcJxXu5cuU-2HHaLpcDFVjUqbCZjGIqAJ2zRkMKqw_dRs8S0CfBlNDmgyb2ww_-iyWlwvp1WXZwZfgMeWM7pj6rL1npzDTRATuG9ciwe2pSlE_wZ0HD82omNVLECX9LdyNbnMxSGoMcXvjdXEkALW1hWmWtKt1mcmzE-U0rzJnnJ9joib2524_eP_A8okHhVwC4KJa-QfbK9jGBeHJ_WrzxZ1lxiD-zPZwYEiTtkpe3-GjCufZugr-5U5QI8UuZDIYEhQRjNhF3_ybOKQOqxSnfYfo-vgove8mlZ-xayFF9_ezo07F-z7DlDHFHSNbei34vB-RtwNO2N_L8z0JJS_TFS_d-axhkoJq7e8tZEd9nK5IjvnyV1je54hQkRUB9Ry3B63fD9QxX1-75h3f863Y_Y4pvfVJmyCCr_euUwe0Im2FixLOHEm2jmk6mZkVIzHYXRpXKthInL9gllyqYEN1EIUvrInqiKePYnyRuHWvkjbvrtzRyFEkR9eG_trH_O-C8Ux8buXRQphlous0KOeAw9Oiwz7B7haGXBJ-IemXFpe-9-2MXNt38MBd9T3TEeX9_hO"
+                ),
+                vault
+            ) as DecryptedPushNotificationPlan.DisplayBanner
+
+            assertFalse(truncPlan.canInlineApprove)
+            assertEquals(listOf("OPEN_IN_APP"), truncPlan.actionIds)
+            assertTrue(truncPlan.body.contains("Open in Psionic Code"))
+
+            // 3. Silent clear tombstone decrypts into SilentClear with exact collapseTag
+            val clearPlan = PsionicMessagingService.evaluateDecryptedPushPlan(
+                mapOf(
+                    "v" to "2",
+                    "epk" to "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEpgH8qhF-JNEAHLcSc-d-O5g7XESwoagoHlV0Dgr1eRVW8KdWPxtrY-fLwcNNBYd9CsOxi6yJF1SxKN86f7Y_eQ",
+                    "iv" to "02IHLdpl4yiVYSYX",
+                    "box" to "fST3j6OMYCQ_E8xvTYnN9NL2yj7ngTgU9FOeYZHEJmkvoGOjF9O59O4HNJw8p0u5NgNK0xfDiDQ57x3FWnCvV8HpAHc7h0I4OxpOhaeZNUp5Gc46-ElA4mhUxkOb4uikAJSJ00jgqh8GLHHeuS7RwYaQImBceDy4-gWSKhPza0tQabAGCQi3qoklHFBZI8I0abzLmDiSxyFk7sgbwtN8t6JywT3jh9atbD9UAy11HHSZRMZnuEI7BpZwD-xnQdq879iSHFA3WA_rYwAfgaXT1WCZRaoS",
+                    "silent" to "true",
+                    "collapseId" to "ses_vec_1:apr_vec_1"
+                ),
+                vault
+            ) as DecryptedPushNotificationPlan.SilentClear
+            assertEquals("ses_vec_1:apr_vec_1", clearPlan.collapseTag)
+
+            val manager = ServerLinkManager(vault = vault, isPhysicalDevice = false)
+
+            // 4. Mode-1 Zero-Cloud Guard: 0 requests when opt-in relay origin is unset!
+            assertFalse(manager.rotatePushDeviceTokenIfOptedIn("fcm_token_mode1"))
+            assertEquals(0, sealRequests.get())
+
+            // When explicitly opted in, seals token and calls POST /api/pair/push
+            val relayBase = relayServer.url("/").toString().trimEnd('/')
+            vault.setPushOptInRelayOrigin(relayBase)
+            assertTrue(manager.rotatePushDeviceTokenIfOptedIn("fcm_token_opted_in"))
+            assertEquals(1, sealRequests.get())
+            assertEquals(1, pairPushRequests.get())
+
+            // 5. Truncated ALLOW_ONCE is blocked by Coax `canInlineApprove`; non-truncated settles 200 & 409 idempotently!
+            assertNull(
+                PsionicMessagingService.executePushActionSettlement(
+                    serverLink = manager,
+                    actionId = "ALLOW_ONCE",
+                    hostId = "srv_vec_1",
+                    sessionId = "ses_vec_1",
+                    approvalId = "apr_vec_trunc",
+                    truncated = true
+                )
+            )
+
+            val firstSettle = PsionicMessagingService.executePushActionSettlement(
+                serverLink = manager,
+                actionId = "ALLOW_ONCE",
+                hostId = "srv_vec_1",
+                sessionId = "ses_vec_1",
+                approvalId = "apr_vec_1",
+                truncated = false
+            )
+            assertNotNull(firstSettle)
+            assertEquals(200, firstSettle!!.status)
+            assertFalse(firstSettle.alreadySettled)
+
+            val secondSettle = PsionicMessagingService.executePushActionSettlement(
+                serverLink = manager,
+                actionId = "ALLOW_ONCE",
+                hostId = "srv_vec_1",
+                sessionId = "ses_vec_1",
+                approvalId = "apr_vec_1",
+                truncated = false
+            )
+            assertNotNull(secondSettle)
+            assertEquals(409, secondSettle!!.status)
+            assertTrue(secondSettle.alreadySettled)
+
+            manager.shutdown()
+        } finally {
+            runCatching { hostServer.shutdown() }
+            runCatching { relayServer.shutdown() }
             dir.deleteRecursively()
         }
     }

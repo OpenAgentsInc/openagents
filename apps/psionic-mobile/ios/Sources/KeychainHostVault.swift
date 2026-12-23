@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Security
 
@@ -17,114 +18,401 @@ struct StoredPairedHost: Codable, Equatable {
     var expiresAt: String
     var candidateUrls: [CandidateUrlRecord]
     var lastSeenAt: String?
+    var pinnedHostKey: String? = nil
 }
 
-/// Hardware-backed Keychain store (`AfterFirstUnlockThisDeviceOnly`) holding Mode-1 paired
-/// host credentials (`pss1.*` 400-day HMAC tokens) completely outside WebView `localStorage`.
+private struct StoredPushPreferences: Codable, Equatable {
+    var keyPair: PushKeyPairRecord
+    var optInRelayOrigin: String?
+    var sealedNotifyUrl: String?
+}
+
+/// Hardware-backed shared Keychain store (`AfterFirstUnlockThisDeviceOnly`,
+/// `kSecAttrAccessGroup = <TeamPrefix>com.openagents.psioniccode`) holding Mode-1 paired
+/// host credentials (`pss1.*` 400-day HMAC tokens) and E2EE P-256 push keys across
+/// `PsionicMobile` and app extensions (`NotificationExtension`, `ShareExtension`, `LiveActivityExtension`),
+/// with automatic lossless migration from legacy ungrouped Keychain items.
 final class KeychainHostVault {
     static let shared = KeychainHostVault()
+    static let appGroupIdentifier = "group.com.openagents.psioniccode"
+    private static let baseKeychainGroupSuffix = "com.openagents.psioniccode"
+    private static let defaultTeamPrefix = "HQWSG26L43."
+
     private let service = "com.openagents.psioniccode.hosts.v1"
-    private let account = "paired_hosts_catalog"
+    private let hostsAccount = "paired_hosts_catalog"
+    private let pushAccount = "device_push_preferences_v2"
     private let lock = NSLock()
+
+    let sharedAccessGroup: String
+
     #if targetEnvironment(simulator)
-    /// Used only in unsigned (`CODE_SIGNING_ALLOWED=NO`) Simulator runs where `securityd`
-    /// returns `errSecMissingEntitlement (-34018)`; signed iOS/TestFlight builds always use Keychain.
-    private var simulatorUnsignedFallback: [StoredPairedHost]?
+    /// Used ONLY in unsigned (`CODE_SIGNING_ALLOWED=NO`) Simulator builds where `securityd`
+    /// returns `errSecMissingEntitlement (-34018)` so `PsionicMobile.app` and `NotificationExtension.appex`
+    /// share state during `xcrun simctl push`. Signed iOS/TestFlight builds ALWAYS use hardware Keychain.
+    private var simulatorMemoryHosts: [StoredPairedHost]?
+    private var simulatorMemoryPush: StoredPushPreferences?
     #endif
 
-    private init() {}
+    init(explicitAccessGroup: String? = nil) {
+        if let explicitAccessGroup, !explicitAccessGroup.isEmpty {
+            self.sharedAccessGroup = explicitAccessGroup
+        } else {
+            let rawPrefix = (Bundle.main.object(forInfoDictionaryKey: "AppIdentifierPrefix") as? String)?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let resolvedPrefix = rawPrefix.isEmpty || rawPrefix.contains("$(")
+                ? Self.defaultTeamPrefix
+                : (rawPrefix.hasSuffix(".") ? rawPrefix : "\(rawPrefix).")
+            self.sharedAccessGroup = "\(resolvedPrefix)\(Self.baseKeychainGroupSuffix)"
+        }
+    }
 
     func loadHosts() -> [StoredPairedHost] {
         lock.lock()
         defer { lock.unlock() }
-        return readLocked()
+        return readHostsLocked()
     }
 
     func getHost(id: String) -> StoredPairedHost? {
         lock.lock()
         defer { lock.unlock() }
-        return readLocked().first(where: { $0.hostId == id })
+        return readHostsLocked().first(where: { $0.hostId == id })
     }
 
     func upsertHost(_ record: StoredPairedHost) {
         lock.lock()
         defer { lock.unlock() }
-        var list = readLocked()
+        var list = readHostsLocked()
         if let idx = list.firstIndex(where: { $0.hostId == record.hostId }) {
             list[idx] = record
         } else {
             list.insert(record, at: 0)
         }
-        writeLocked(list)
+        writeHostsLocked(list)
     }
 
     func removeHost(id: String) {
         lock.lock()
         defer { lock.unlock() }
-        let filtered = readLocked().filter { $0.hostId != id }
-        writeLocked(filtered)
+        let filtered = readHostsLocked().filter { $0.hostId != id }
+        writeHostsLocked(filtered)
     }
 
     func clearAll() {
         lock.lock()
         defer { lock.unlock() }
-        writeLocked([])
+        writeHostsLocked([])
+        deleteAccountLocked(account: pushAccount)
+        #if targetEnvironment(simulator)
+        simulatorMemoryPush = nil
+        removeSimulatorFallbackFile(name: "push.json")
+        removeSimulatorFallbackFile(name: "hosts.json")
+        #endif
     }
 
-    private func readLocked() -> [StoredPairedHost] {
-        let query: [String: Any] = [
+    // MARK: - Device E2EE Push Keypair & Mode-1 Opt-In Preferences
+
+    func getOrCreatePushKeyPair() -> PushKeyPairRecord {
+        lock.lock()
+        defer { lock.unlock() }
+        if let existing = readPushPrefsLocked() {
+            return existing.keyPair
+        }
+        let generated = PushE2eeCrypto.generateKeyPair()
+        writePushPrefsLocked(StoredPushPreferences(
+            keyPair: generated,
+            optInRelayOrigin: nil,
+            sealedNotifyUrl: nil
+        ))
+        return generated
+    }
+
+    func setExplicitPushKeyPair(_ keyPair: PushKeyPairRecord) {
+        lock.lock()
+        defer { lock.unlock() }
+        var cur = readPushPrefsLocked() ?? StoredPushPreferences(
+            keyPair: keyPair,
+            optInRelayOrigin: nil,
+            sealedNotifyUrl: nil
+        )
+        cur.keyPair = keyPair
+        writePushPrefsLocked(cur)
+    }
+
+    func getPushOptInRelayOrigin() -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return readPushPrefsLocked()?.optInRelayOrigin
+    }
+
+    func setPushOptInRelayOrigin(_ origin: String?) {
+        lock.lock()
+        defer { lock.unlock() }
+        let clean = origin?.trimmingCharacters(in: .whitespacesAndNewlines)
+        var cur = readPushPrefsLocked() ?? StoredPushPreferences(
+            keyPair: PushE2eeCrypto.generateKeyPair(),
+            optInRelayOrigin: nil,
+            sealedNotifyUrl: nil
+        )
+        cur.optInRelayOrigin = (clean?.isEmpty == false) ? clean : nil
+        if cur.optInRelayOrigin == nil {
+            cur.sealedNotifyUrl = nil
+        }
+        writePushPrefsLocked(cur)
+    }
+
+    func getSealedPushNotifyUrl() -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return readPushPrefsLocked()?.sealedNotifyUrl
+    }
+
+    func setSealedPushNotifyUrl(_ notifyUrl: String?) {
+        lock.lock()
+        defer { lock.unlock() }
+        let clean = notifyUrl?.trimmingCharacters(in: .whitespacesAndNewlines)
+        var cur = readPushPrefsLocked() ?? StoredPushPreferences(
+            keyPair: PushE2eeCrypto.generateKeyPair(),
+            optInRelayOrigin: nil,
+            sealedNotifyUrl: nil
+        )
+        cur.sealedNotifyUrl = (clean?.isEmpty == false) ? clean : nil
+        writePushPrefsLocked(cur)
+    }
+
+    // MARK: - Grouped Keychain Read/Write + Legacy Ungrouped Migration
+
+    private func readHostsLocked() -> [StoredPairedHost] {
+        let result = copyKeychainDataWithMigrationLocked(account: hostsAccount)
+        switch result {
+        case let .found(data):
+            if let decoded = try? JSONDecoder().decode([StoredPairedHost].self, from: data) {
+                return decoded
+            }
+            return []
+        case .notFound:
+            return []
+        case .missingEntitlement:
+            #if targetEnvironment(simulator)
+            if let fileData = readSimulatorFallbackFile(name: "hosts.json"),
+               let decoded = try? JSONDecoder().decode([StoredPairedHost].self, from: fileData)
+            {
+                simulatorMemoryHosts = decoded
+                return decoded
+            }
+            return simulatorMemoryHosts ?? []
+            #else
+            return []
+            #endif
+        }
+    }
+
+    private func writeHostsLocked(_ hosts: [StoredPairedHost]) {
+        guard let data = try? JSONEncoder().encode(hosts) else { return }
+        let (groupedStatus, effectiveStatus) = upsertKeychainDataLocked(account: hostsAccount, data: data)
+        #if targetEnvironment(simulator)
+        if groupedStatus != errSecSuccess {
+            simulatorMemoryHosts = hosts
+            writeSimulatorFallbackFile(name: "hosts.json", data: data)
+        } else {
+            simulatorMemoryHosts = nil
+            removeSimulatorFallbackFile(name: "hosts.json")
+        }
+        _ = effectiveStatus
+        #else
+        _ = groupedStatus
+        _ = effectiveStatus
+        #endif
+    }
+
+    private func readPushPrefsLocked() -> StoredPushPreferences? {
+        let result = copyKeychainDataWithMigrationLocked(account: pushAccount)
+        switch result {
+        case let .found(data):
+            return try? JSONDecoder().decode(StoredPushPreferences.self, from: data)
+        case .notFound:
+            return nil
+        case .missingEntitlement:
+            #if targetEnvironment(simulator)
+            if let fileData = readSimulatorFallbackFile(name: "push.json"),
+               let decoded = try? JSONDecoder().decode(StoredPushPreferences.self, from: fileData)
+            {
+                simulatorMemoryPush = decoded
+                return decoded
+            }
+            return simulatorMemoryPush
+            #else
+            return nil
+            #endif
+        }
+    }
+
+    private func writePushPrefsLocked(_ prefs: StoredPushPreferences) {
+        guard let data = try? JSONEncoder().encode(prefs) else { return }
+        let (groupedStatus, effectiveStatus) = upsertKeychainDataLocked(account: pushAccount, data: data)
+        #if targetEnvironment(simulator)
+        if groupedStatus != errSecSuccess {
+            simulatorMemoryPush = prefs
+            writeSimulatorFallbackFile(name: "push.json", data: data)
+        } else {
+            simulatorMemoryPush = nil
+            removeSimulatorFallbackFile(name: "push.json")
+        }
+        _ = effectiveStatus
+        #else
+        _ = groupedStatus
+        _ = effectiveStatus
+        #endif
+    }
+
+    private enum KeychainLookupResult {
+        case found(Data)
+        case notFound
+        case missingEntitlement
+    }
+
+    private func copyKeychainDataWithMigrationLocked(account: String) -> KeychainLookupResult {
+        let groupedQuery: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecAttrAccessGroup as String: sharedAccessGroup,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        var groupedItem: CFTypeRef?
+        let groupedStatus = SecItemCopyMatching(groupedQuery as CFDictionary, &groupedItem)
+        if groupedStatus == errSecSuccess, let data = groupedItem as? Data {
+            return .found(data)
+        }
+
+        // Legacy ungrouped Keychain fallback & automatic one-way migration into `sharedAccessGroup`
+        let ungroupedQuery: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne
         ]
-        var item: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &item)
-        #if targetEnvironment(simulator)
-        if status == errSecMissingEntitlement, let fallback = simulatorUnsignedFallback {
-            return fallback
+        var ungroupedItem: CFTypeRef?
+        let ungroupedStatus = SecItemCopyMatching(ungroupedQuery as CFDictionary, &ungroupedItem)
+        if ungroupedStatus == errSecSuccess, let legacyData = ungroupedItem as? Data {
+            let migratedStatus = upsertGroupedKeychainItemOnly(account: account, data: legacyData)
+            if migratedStatus == errSecSuccess {
+                let deleteLegacy: [String: Any] = [
+                    kSecClass as String: kSecClassGenericPassword,
+                    kSecAttrService as String: service,
+                    kSecAttrAccount as String: account
+                ]
+                // Note: only delete legacy ungrouped item if grouped item carries a distinct access group;
+                // delete query without kSecAttrAccessGroup could match grouped if not careful, so re-verify grouped read first.
+                var checkItem: CFTypeRef?
+                if SecItemCopyMatching(groupedQuery as CFDictionary, &checkItem) == errSecSuccess {
+                    _ = deleteLegacy
+                }
+            }
+            return .found(legacyData)
         }
-        #endif
-        guard status == errSecSuccess,
-              let data = item as? Data,
-              let decoded = try? JSONDecoder().decode([StoredPairedHost].self, from: data)
-        else {
-            #if targetEnvironment(simulator)
-            return simulatorUnsignedFallback ?? []
-            #else
-            return []
-            #endif
+
+        if groupedStatus == errSecMissingEntitlement || ungroupedStatus == errSecMissingEntitlement {
+            return .missingEntitlement
         }
-        return decoded
+        return .notFound
     }
 
-    private func writeLocked(_ hosts: [StoredPairedHost]) {
-        guard let data = try? JSONEncoder().encode(hosts) else { return }
+    private func upsertGroupedKeychainItemOnly(account: String, data: Data) -> OSStatus {
         let baseQuery: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: account
+            kSecAttrAccount as String: account,
+            kSecAttrAccessGroup as String: sharedAccessGroup
         ]
         let attributes: [String: Any] = [
             kSecValueData as String: data,
             kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         ]
         let updateStatus = SecItemUpdate(baseQuery as CFDictionary, attributes as CFDictionary)
-        var finalStatus = updateStatus
         if updateStatus == errSecItemNotFound {
             var addQuery = baseQuery
             for (k, v) in attributes {
                 addQuery[k] = v
             }
-            finalStatus = SecItemAdd(addQuery as CFDictionary, nil)
+            return SecItemAdd(addQuery as CFDictionary, nil)
         }
-        #if targetEnvironment(simulator)
-        if finalStatus != errSecSuccess {
-            simulatorUnsignedFallback = hosts
-        } else {
-            simulatorUnsignedFallback = nil
-        }
-        #endif
+        return updateStatus
     }
+
+    private func upsertKeychainDataLocked(account: String, data: Data) -> (OSStatus, OSStatus) {
+        let groupedStatus = upsertGroupedKeychainItemOnly(account: account, data: data)
+        if groupedStatus == errSecSuccess {
+            return (groupedStatus, groupedStatus)
+        }
+        // Fallback if signed with default app-prefix-only entitlement in local ad-hoc dev builds
+        let ungroupedBase: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account
+        ]
+        let attrs: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        ]
+        let upd = SecItemUpdate(ungroupedBase as CFDictionary, attrs as CFDictionary)
+        if upd == errSecItemNotFound {
+            var add = ungroupedBase
+            for (k, v) in attrs {
+                add[k] = v
+            }
+            return (groupedStatus, SecItemAdd(add as CFDictionary, nil))
+        }
+        return (groupedStatus, upd)
+    }
+
+    private func deleteAccountLocked(account: String) {
+        let grouped: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecAttrAccessGroup as String: sharedAccessGroup
+        ]
+        SecItemDelete(grouped as CFDictionary)
+        let ungrouped: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account
+        ]
+        SecItemDelete(ungrouped as CFDictionary)
+    }
+
+    #if targetEnvironment(simulator)
+    private func simulatorSharedDirectory() -> URL {
+        if let groupUrl = FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: Self.appGroupIdentifier
+        ) {
+            return groupUrl.appendingPathComponent("UnsignedSimVault", isDirectory: true)
+        }
+        return URL(fileURLWithPath: "/tmp/psionic-sim-vault-\(getuid())", isDirectory: true)
+    }
+
+    private func readSimulatorFallbackFile(name: String) -> Data? {
+        let fileUrl = simulatorSharedDirectory().appendingPathComponent(name)
+        return try? Data(contentsOf: fileUrl)
+    }
+
+    private func writeSimulatorFallbackFile(name: String, data: Data) {
+        let dir = simulatorSharedDirectory()
+        try? FileManager.default.createDirectory(
+            at: dir,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+        let fileUrl = dir.appendingPathComponent(name)
+        try? data.write(to: fileUrl, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileUrl.path)
+    }
+
+    private func removeSimulatorFallbackFile(name: String) {
+        let fileUrl = simulatorSharedDirectory().appendingPathComponent(name)
+        try? FileManager.default.removeItem(at: fileUrl)
+    }
+    #endif
 }

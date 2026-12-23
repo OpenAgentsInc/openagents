@@ -2,6 +2,26 @@
 
 > Historical entries from 2026-10-29 through 2026-11-02 (95 sections) were archived verbatim to [docs/archive/needs-owner-2026-11.md](docs/archive/needs-owner-2026-11.md) (#13845).
 
+## Psionic Code Mobile (`com.openagents.psioniccode`) upstream APNs `.p8`, FCM credentials & physical TestFlight lock-screen push verification (`#15036`, 2026-12-23)
+
+The stateless zero-DB, zero-KV, zero-payload-log E2EE push relay is deployed live at `https://notify.openagents.com` (`oa-notify-relay`) and `https://notify-staging.openagents.com` (`oa-notify-relay-staging`) with `SEAL_KEY` / `SEAL_KEY_PREVIOUS` rotation in GCP Secret Manager (`oa-notify-seal-key*`), `SessionHost` `pushWatcher.ts` + `POST /api/pair/push`, iOS `NotificationExtension` (`< 4 MB` RSS, `#authority` Coax `pmc_bridge_can_inline_approve`), and Android `PsionicMessagingService` shipped on `main`. Because `~/work/.secrets/` contains only the App Store Connect API key (`AuthKey_WT3SNZ8RCD.p8`, not an Apple Push Notification service `.p8` signing key) and no Firebase `google-services.json` / FCM service account, `notify.openagents.com` currently fails closed with `503 upstream_push_unconfigured` until upstream provider credentials are provisioned:
+
+- [ ] **1. Provision Apple Developer APNs `.p8` push signing key (`OA_APNS_*`) & bind App Group container:**
+  - In Apple Developer Portal (`developer.apple.com/account`, Team `HQWSG26L43`), create or download an **Apple Push Services (APNs)** `.p8` key and record its 10-character Key ID.
+  - Under Identifiers, assign App Group container `group.com.openagents.psioniccode` to `com.openagents.psioniccode` and `com.openagents.psioniccode.NotificationExtension` (`PUSH_NOTIFICATIONS` and `APP_GROUPS` capabilities and `HQWSG26L43.com.openagents.psioniccode` shared Keychain access group are already registered).
+  - Store the `.p8` key in GCP Secret Manager (`oa-notify-apns-p8` in `openagentsgemini`, granting `roles/secretmanager.secretAccessor` to `oa-notify-relay@openagentsgemini.iam.gserviceaccount.com`) and update `oa-notify-relay` + `oa-notify-relay-staging`:
+    ```sh
+    gcloud run services update oa-notify-relay \
+      --project=openagentsgemini --region=us-central1 \
+      --update-env-vars="OA_APNS_KEY_ID=<KEY_ID>,OA_APNS_TEAM_ID=HQWSG26L43,OA_APNS_TOPIC=com.openagents.psioniccode" \
+      --update-secrets="OA_APNS_PRIVATE_KEY_P8=oa-notify-apns-p8:latest"
+    ```
+- [ ] **2. Provision Android Firebase Cloud Messaging (`OA_FCM_*` + `google-services.json`):**
+  - Create or select the Firebase project for `com.openagents.psioniccode`, enable `fcm.googleapis.com`, save `google-services.json` for release builds, and mint a least-privilege FCM sender service account JSON (`roles/cloudmessaging.messages.create`).
+  - Store the service account JSON in GCP Secret Manager (`oa-notify-fcm-sa-json` in `openagentsgemini`, granting `roles/secretmanager.secretAccessor` to `oa-notify-relay@openagentsgemini.iam.gserviceaccount.com`) and update `oa-notify-relay` + `oa-notify-relay-staging` with `--update-secrets="OA_FCM_SERVICE_ACCOUNT_JSON=oa-notify-fcm-sa-json:latest"`.
+- [ ] **3. Physical TestFlight iPhone lock-screen E2E sign-off (`#15036` AC #4):**
+  - Once `OA_APNS_*` is active on `oa-notify-relay` (`GET https://notify.openagents.com/health` reports `"apnsConfigured":true`), install the latest `Psionic Code` (`0.6.0`) TestFlight build on the paired iPhone, opt into push notifications, background/lock the phone, trigger a `Bash` tool approval on the paired Mac, verify the decrypted lock-screen banner arrives, tap `Allow` (`ALLOW_ONCE`), and confirm the turn completes; repeat while settling the approval in the local TUI and confirm the lock-screen banner auto-clears via the silent `clear` tombstone (`#15036` remains open until verified).
+
 ## GCP Confidential TEE fleet right-sizing, stale monitoring alerts & retired repo cron noise (2026-12-21)
 
 - [ ] **Right-size GCP GPU/TPU inference fleet & decide DeepSeek v4.1 retirement (`openagentsgemini`):**

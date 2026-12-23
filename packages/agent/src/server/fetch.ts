@@ -59,6 +59,10 @@ import {
   verifyServerBearerToken,
   type PairingCandidateUrl
 } from "./pairingAuth.ts"
+import {
+  startSessionPushWatcher,
+  type SessionPushWatcherHandle
+} from "./pushWatcher.ts"
 import type { SessionHostOptions, SessionHostShape } from "./sessionTypes.ts"
 
 export const DEFAULT_HEARTBEAT_INTERVAL_MS = 15_000
@@ -84,6 +88,12 @@ export interface ServerFetchOptions extends SessionHostOptions {
   /** Optional local multi-harness catalog (`Claude Code`, `Codex`, `Antigravity`, etc.). */
   readonly externalCatalog?: ExternalHarnessCatalog | undefined
   readonly externalCatalogRoots?: ReadonlyArray<ExternalCatalogRoot> | undefined
+  /** Optional E2EE push watcher overrides (`#15036`). */
+  readonly pushFetchImpl?: typeof fetch | undefined
+  readonly pushHostName?: string | undefined
+  readonly pushViewedClearGraceMs?: number | undefined
+  readonly pushFocusSuppressWindowMs?: number | undefined
+  readonly getLastLocalActivityAtMs?: (() => number | undefined) | undefined
 }
 
 export interface ServerFetchHandle {
@@ -91,6 +101,7 @@ export interface ServerFetchHandle {
   readonly context: Context.Context<HttpRouter.HttpRouter | SessionHost | EventFeed>
   readonly host: SessionHostShape
   readonly feed: EventFeedShape
+  readonly pushWatcher: SessionPushWatcherHandle
 }
 
 function decodeHeaderComponent(raw: string): string {
@@ -179,7 +190,14 @@ const SSE_HEADERS = {
 export const makePsionicRoutesLayer = (
   options: ServerFetchOptions = {},
   sharedWebController?: LoopbackWebServeController,
-  revokedDeviceIds?: () => ReadonlySet<string>
+  revokedDeviceIds?: () => ReadonlySet<string>,
+  onLogStreamFollow?: {
+    readonly open: (
+      sessionID: string,
+      req: HttpServerRequest.HttpServerRequest
+    ) => Effect.Effect<string | undefined>
+    readonly close: (sessionID: string, viewerId: string) => Effect.Effect<void>
+  }
 ) => {
   const defaultDirectory =
     options.defaultDirectory ?? (typeof process === "object" ? process.cwd() : "/")
@@ -266,6 +284,11 @@ export const makePsionicRoutesLayer = (
                 message: "Query parameter 'after' must be a non-negative integer"
               })
             }
+            const req = yield* HttpServerRequest.HttpServerRequest
+            const viewerId =
+              follow && onLogStreamFollow
+                ? yield* onLogStreamFollow.open(ctx.params.sessionID, req)
+                : undefined
             const entriesStream = Stream.unwrap(
               Effect.map(
                 host.followSessionLog(ctx.params.sessionID, {
@@ -282,7 +305,7 @@ export const makePsionicRoutesLayer = (
                   )
               )
             )
-            const withKeepalive = follow
+            const withKeepaliveBase = follow
               ? entriesStream.pipe(
                   Stream.merge(
                     Stream.tick(Duration.millis(heartbeatMs)).pipe(
@@ -292,6 +315,12 @@ export const makePsionicRoutesLayer = (
                   )
                 )
               : entriesStream
+            const withKeepalive =
+              viewerId && onLogStreamFollow
+                ? withKeepaliveBase.pipe(
+                    Stream.ensuring(onLogStreamFollow.close(ctx.params.sessionID, viewerId))
+                  )
+                : withKeepaliveBase
 
             return HttpServerResponse.stream(withKeepalive.pipe(Stream.encodeText), {
               contentType: "text/event-stream",
@@ -518,8 +547,36 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
   }
   const scope = yield* Scope.Scope
   const memoMap = yield* Layer.makeMemoMap
-  const routesLayer = makePsionicRoutesLayer(options, webController, () =>
-    pairingCoordinator.getRevokedDeviceIds()
+  let pushWatcherRef: SessionPushWatcherHandle | undefined
+  let viewerSeq = 0
+  const routesLayer = makePsionicRoutesLayer(
+    options,
+    webController,
+    () => pairingCoordinator.getRevokedDeviceIds(),
+    {
+      open: (sessionID, req) =>
+        Effect.gen(function* () {
+          if (!options.token || !pushWatcherRef) return undefined
+          const nowMs = yield* Clock.currentTimeMillis
+          const principal = verifyServerBearerToken({
+            authorizationHeaderOrToken: req.headers["authorization"],
+            masterSecret: options.token,
+            nowMs,
+            revokedDeviceIds: pairingCoordinator.getRevokedDeviceIds()
+          })
+          if (!principal.ok || principal.callerKind !== "paired_remote") {
+            return undefined
+          }
+          viewerSeq += 1
+          const viewerId = `${principal.deviceId}:${viewerSeq}`
+          yield* pushWatcherRef.onMobileSessionViewOpened(sessionID, viewerId)
+          return viewerId
+        }),
+      close: (sessionID, viewerId) =>
+        pushWatcherRef
+          ? pushWatcherRef.onMobileSessionViewClosed(sessionID, viewerId)
+          : Effect.void
+    }
   )
   const context = yield* Layer.buildWithMemoMap(
     routesLayer.pipe(Layer.provide(HttpServer.layerServices)),
@@ -529,6 +586,17 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
   const router = Context.get(context, HttpRouter.HttpRouter)
   const host = Context.get(context, SessionHost)
   const feed = Context.get(context, EventFeed)
+  const pushWatcher = yield* startSessionPushWatcher({
+    host,
+    feed,
+    coordinator: pairingCoordinator,
+    hostName: options.pushHostName,
+    fetchImpl: options.pushFetchImpl,
+    viewedClearGraceMs: options.pushViewedClearGraceMs,
+    focusSuppressWindowMs: options.pushFocusSuppressWindowMs,
+    getLastLocalActivityAtMs: options.getLastLocalActivityAtMs
+  })
+  pushWatcherRef = pushWatcher
 
   const appEffect = Effect.gen(function* () {
     const publicMobileRes = yield* handlePublicMobileRoutesEffect(pairingRouteConfig)
@@ -560,8 +628,12 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
     }
 
     let callerKind: "local_owner" | "paired_remote" = "local_owner"
+    let pairedPrincipal:
+      | { readonly deviceId: string; readonly expiresAtMs: number }
+      | undefined
+    const reqNowMs = yield* Clock.currentTimeMillis
     if (options.token) {
-      const nowMs = yield* Clock.currentTimeMillis
+      const nowMs = reqNowMs
       const authHeader = req.headers["authorization"]
       if (authHeader !== undefined) {
         const principal = verifyServerBearerToken({
@@ -580,6 +652,12 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
           )
         }
         callerKind = principal.callerKind
+        if (principal.callerKind === "paired_remote") {
+          pairedPrincipal = {
+            deviceId: principal.deviceId,
+            expiresAtMs: principal.expiresAtMs
+          }
+        }
       } else if (webController.enabled && hostCheck && hostCheck.ok) {
         if (!webController.verifySessionCookie(req.headers["cookie"], nowMs)) {
           return HttpServerResponse.jsonUnsafe(
@@ -620,13 +698,26 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
 
     const authedMobileRes = yield* handleAuthenticatedMobileRoutesEffect(
       pairingRouteConfig,
-      callerKind
+      callerKind,
+      pairedPrincipal
     )
     if (authedMobileRes !== null) {
       return authedMobileRes
     }
 
     const pathname = new URL(req.url, "http://127.0.0.1").pathname
+    if (
+      callerKind === "local_owner" &&
+      req.headers["x-psionic-auto-wakeup"] !== "1" &&
+      (req.headers["x-psionic-local-activity"] === "1" ||
+        (isMutatingHttpMethod(req.method) &&
+          (pathname === "/api/session" ||
+            pathname.startsWith("/api/session/") ||
+            pathname === "/session" ||
+            pathname.startsWith("/session/"))))
+    ) {
+      pushWatcher.recordLocalActivity(reqNowMs)
+    }
     if (pathname === "/mcp") {
       return yield* handleLoopbackMcpHttpEffect({
         defaultDirectory,
@@ -667,7 +758,8 @@ export const makeWithContext = Effect.fn("ServerFetch.makeWithContext")(function
     handler,
     context,
     host,
-    feed
+    feed,
+    pushWatcher
   } satisfies ServerFetchHandle
 })
 

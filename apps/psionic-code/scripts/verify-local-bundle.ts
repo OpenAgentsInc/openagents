@@ -110,6 +110,7 @@ export const FORBIDDEN_BUNDLE_STRINGS: readonly string[] = [
   "openagents.com/s/",
   "staging.openagents.com",
   "releases.openagents.com",
+  "notify.openagents.com",
   "api.workos.com",
   "workos",
   "openagentsAuth",

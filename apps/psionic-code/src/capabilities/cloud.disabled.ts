@@ -36,6 +36,10 @@ export const cloudCapabilities: CloudCapabilities = {
   otelEnabled: false,
   updaterEnabled: false,
 
+  resolveNotifyRelayOrigin() {
+    return undefined
+  },
+
   async discoverCloudAndCustomModels() {
     return { models: [], cloudAuth: undefined }
   },

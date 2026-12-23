@@ -807,6 +807,107 @@ final class ServerLinkManager {
         }
     }
 
+    /// Settles a background lock-screen push approval (`ALLOW_ONCE`, `DENY`, or `INLINE_REPLY`),
+    /// treating `409 ApprovalAlreadySettledError` as an idempotent success (`#15036`).
+    func settlePushApproval(
+        hostId: String,
+        sessionId: String,
+        approvalId: String,
+        decision: String,
+        inlineReplyText: String? = nil
+    ) async throws -> (settled: Bool, alreadySettled: Bool, status: Int) {
+        let safeSession = sessionId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? sessionId
+        let safeApproval = approvalId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? approvalId
+        var payload: [String: Any] = [
+            "decision": decision,
+            "source": "mobile-push"
+        ]
+        if let inlineReplyText, !inlineReplyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let trimmed = inlineReplyText.trimmingCharacters(in: .whitespacesAndNewlines)
+            payload["feedback"] = trimmed
+            payload["answers"] = ["reply": trimmed]
+        }
+        let bodyData = try JSONSerialization.data(withJSONObject: payload)
+        let bodyStr = String(data: bodyData, encoding: .utf8) ?? "{}"
+        let resp = try await performAuthenticatedRequest(
+            hostId: hostId,
+            method: "POST",
+            path: "/api/session/\(safeSession)/approval/\(safeApproval)",
+            query: nil,
+            body: bodyStr,
+            timeoutMs: 10_000
+        )
+        if (200..<300).contains(resp.status) {
+            return (settled: true, alreadySettled: false, status: resp.status)
+        }
+        if resp.status == 409 {
+            // Single-winner TUI/Desktop race loser: treat 409 as idempotent success!
+            return (settled: true, alreadySettled: true, status: 409)
+        }
+        throw NSError(domain: "PsionicPush", code: resp.status, userInfo: [
+            NSLocalizedDescriptionKey: "Approval settlement failed (HTTP \(resp.status))."
+        ])
+    }
+
+    /// Mode-1 Zero-Cloud Guard (`#15036` / `#15046`): ONLY contacts `notifyOrigin/v2/seal` and
+    /// rotates `POST /api/pair/push` when the user has explicitly opted into push notifications.
+    func rotatePushDeviceTokenIfOptedIn(apnsDeviceTokenHex: String, apnsEnv: String) async {
+        guard let rawRelayOrigin = KeychainHostVault.shared.getPushOptInRelayOrigin()?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+              !rawRelayOrigin.isEmpty
+        else {
+            return
+        }
+        let relayOrigin = rawRelayOrigin.replacingOccurrences(of: "/+$", with: "", options: .regularExpression)
+        guard let sealUrl = URL(string: "\(relayOrigin)/v2/seal") else { return }
+
+        var sealReq = URLRequest(url: sealUrl)
+        sealReq.httpMethod = "POST"
+        sealReq.timeoutInterval = 8.0
+        sealReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        sealReq.setValue("application/json", forHTTPHeaderField: "Accept")
+        let sealBody: [String: Any] = [
+            "platform": "apns",
+            "deviceToken": apnsDeviceTokenHex,
+            "apnsEnv": apnsEnv
+        ]
+        sealReq.httpBody = try? JSONSerialization.data(withJSONObject: sealBody)
+
+        guard let (data, resp) = try? await urlSession.data(for: sealReq),
+              let http = resp as? HTTPURLResponse,
+              http.statusCode == 200,
+              let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let notifyPath = json["notifyPath"] as? String,
+              notifyPath.hasPrefix("/v2/notify/")
+        else {
+            return
+        }
+
+        let fullNotifyUrl = "\(relayOrigin)\(notifyPath)"
+        KeychainHostVault.shared.setSealedPushNotifyUrl(fullNotifyUrl)
+        let keyPair = KeychainHostVault.shared.getOrCreatePushKeyPair()
+        let regPayload: [String: Any] = [
+            "pushNotifyUrl": fullNotifyUrl,
+            "pushPublicKey": keyPair.publicKeySpkiBase64Url
+        ]
+        guard let regData = try? JSONSerialization.data(withJSONObject: regPayload),
+              let regBody = String(data: regData, encoding: .utf8)
+        else {
+            return
+        }
+
+        for host in KeychainHostVault.shared.loadHosts() {
+            _ = try? await performAuthenticatedRequest(
+                hostId: host.hostId,
+                method: "POST",
+                path: "/api/pair/push",
+                query: nil,
+                body: regBody,
+                timeoutMs: 6_000
+            )
+        }
+    }
+
     func openSseStream(streamId: String, hostId: String, path: String, query: [String: String]?) async throws {
         closeSseStream(streamId: streamId)
         guard let host = KeychainHostVault.shared.getHost(id: hostId) else {

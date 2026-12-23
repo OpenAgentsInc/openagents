@@ -87,6 +87,12 @@ export const cloudCapabilities: CloudCapabilities = {
   otelEnabled: true,
   updaterEnabled: true,
 
+  resolveNotifyRelayOrigin(env = process.env) {
+    return normalizeBaseUrl(
+      readEnv(env, "OA_NOTIFY_RELAY_ORIGIN") ?? "https://notify.openagents.com"
+    )
+  },
+
   async discoverCloudAndCustomModels({
     includeLocal,
     includeCloud,
