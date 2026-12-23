@@ -811,6 +811,24 @@ const decisionSubHandler = (subPath: ReadonlyArray<string>) =>
       }),
     false
   )
+const serviceActionHandler = (
+  subPath: ReadonlyArray<string>,
+  subcommand: "install" | "uninstall" | "start" | "stop" | "status" | "logs"
+) =>
+  routeHandler(
+    subPath,
+    async (p) =>
+      (await import("./modes/serviceMode.ts")).runServiceMode({
+        subcommand: p.serviceSubcommand ?? subcommand,
+        foreground: p.serviceForeground,
+        lines: p.serviceLines,
+        port: p.daemonPort,
+        cwd: p.cwd,
+        daemonDir: p.daemonDir,
+        json: p.json
+      }),
+    false
+  )
 
 type DeadLoader = () => Promise<{ default: (input: any) => Effect.Effect<void> }>
 type DeadSubTree<K extends string> = { readonly $: DeadLoader } & Readonly<Record<K, DeadLoader>>
@@ -1199,6 +1217,15 @@ export const Handlers = Runtime.handlers(Commands, {
     stop: daemonActionHandler(["daemon", "stop"], "stop")
   },
   ps: daemonActionHandler(["ps"], "ps"),
+  service: {
+    $: serviceActionHandler(["service"], "status"),
+    install: serviceActionHandler(["service", "install"], "install"),
+    uninstall: serviceActionHandler(["service", "uninstall"], "uninstall"),
+    start: serviceActionHandler(["service", "start"], "start"),
+    stop: serviceActionHandler(["service", "stop"], "stop"),
+    status: serviceActionHandler(["service", "status"], "status"),
+    logs: serviceActionHandler(["service", "logs"], "logs")
+  },
   pair: routeHandler(["pair"], async (p) =>
     (await import("./modes/pairMode.ts")).runPairMode({
       cwd: p.cwd,

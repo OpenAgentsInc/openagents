@@ -21,6 +21,8 @@ import {
   WorkspaceSettingsShell,
   type SettingsNavId
 } from "@openagentsinc/ui"
+import { hasElectronIdeBridge } from "../app/bridge.ts"
+import { DesktopMobilePairingSection } from "../components/DesktopMobilePairingSection.ts"
 import { SettingsConsolePanel } from "../components/SettingsConsolePanels.ts"
 import {
   AccountBalancesQuery,
@@ -593,7 +595,13 @@ export const SettingsPage = Html.component({
                       ]
                     : [])
                 ]
-              })
+              }),
+              hasElectronIdeBridge()
+                ? DesktopMobilePairingSection(h, {
+                    key: "settings-desktop-mobile-pairing",
+                    props: {}
+                  })
+                : null
             )
           : props.activeNav === "notifications"
             ? h.div.class("oa-settings-stack").children(

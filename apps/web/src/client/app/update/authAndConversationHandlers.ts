@@ -45,6 +45,7 @@ import {
   clearAppStreamDeltaBuffer,
   focusAppInput,
   focusLoginField,
+  hasElectronIdeBridge,
   isElectronLocalModelHost,
   postNativeMessage,
   requestAppLiveRefresh,
@@ -743,6 +744,18 @@ export const authAndConversationHandlers = defineAppUpdateHandlers({
       })
     },
 
+    PsionicDaemonSessionsReceived: ($, { conversations }) => {
+      if (conversations.length === 0) return $.model
+      const mergedConversations = mergeConversationsChronological(
+        conversations,
+        $.model.conversations
+      )
+      return $.evolve({
+        conversations: mergedConversations,
+        conversationsLoading: false
+      })
+    },
+
     ConversationSynced: ($, { snapshot }) => {
       if (
         $.model.authState !== "signed_in" ||
@@ -836,9 +849,10 @@ export const authAndConversationHandlers = defineAppUpdateHandlers({
         return $.model
       }
       const isSignedIn = $.model.authState === "signed_in"
+      const canLoadDaemonThread = hasElectronIdeBridge() && targetId.startsWith("ses_")
       const closeAfter = isNarrowViewport()
       if (targetId === $.model.conversationId && $.model.loadingConversationId.length === 0) {
-        if (!isSignedIn || $.model.submitting || $.model.streaming) {
+        if ((!isSignedIn && !canLoadDaemonThread) || $.model.submitting || $.model.streaming) {
           queueMicrotask(() => focusAppInput(true))
           return $.evolve({
             settingsOpen: false,
@@ -921,7 +935,7 @@ export const authAndConversationHandlers = defineAppUpdateHandlers({
           conversationId: targetId,
           ...(cachedKnownChildIds.length > 0 ? { knownChildIds: [...cachedKnownChildIds] } : {})
         })
-        return !isSignedIn || isCachedBusy
+        return (!isSignedIn && !canLoadDaemonThread) || isCachedBusy
           ? next.run(setConvCmd)
           : next.run(
               setConvCmd,
@@ -932,7 +946,7 @@ export const authAndConversationHandlers = defineAppUpdateHandlers({
               })
             )
       }
-      if (!isSignedIn) {
+      if (!isSignedIn && !canLoadDaemonThread) {
         queueMicrotask(() => focusAppInput(true))
         return $.evolve({
           settingsOpen: false,
@@ -1027,7 +1041,13 @@ export const authAndConversationHandlers = defineAppUpdateHandlers({
     },
 
     ConversationLoaded: ($, { result }) => {
-      if ($.model.authState !== "signed_in" || $.model.submitting || $.model.streaming) {
+      const canLoadDaemonThread =
+        hasElectronIdeBridge() && result.conversationId.startsWith("ses_")
+      if (
+        ($.model.authState !== "signed_in" && !canLoadDaemonThread) ||
+        $.model.submitting ||
+        $.model.streaming
+      ) {
         return $.model
       }
       if (

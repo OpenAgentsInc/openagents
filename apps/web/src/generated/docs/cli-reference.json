@@ -8,7 +8,7 @@
       "install": "npm install -g psionic-code",
       "docsPath": "/docs/psionic-code",
       "summary": "Effect v4 terminal coding agent & ACP/MCP/session daemon with local PQ4A Metal and OpenAgents Cloud inference.",
-      "commandCount": 30,
+      "commandCount": 31,
       "commands": [
         {
           "name": "models",
@@ -101,6 +101,10 @@
         {
           "name": "ps",
           "summary": "List sessions running on the managed daemon (exits 0 with empty list when no daemon is running)"
+        },
+        {
+          "name": "service",
+          "summary": "Install or manage the user-level always-on session & mobile pairing service (install|uninstall|start|stop|status|logs)"
         },
         {
           "name": "pair",

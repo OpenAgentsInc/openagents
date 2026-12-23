@@ -561,7 +561,7 @@ export function createAppBrowserWindow(options?: CreateAppBrowserWindowOptions):
   const iconPath = resolveIconPath(mainDir)
   const icon = nativeImage.createFromPath(iconPath)
 
-  const smokeMode = isSmokeExitEnabled()
+  const smokeMode = isSmokeExitEnabled() || process.env["OA_HEADLESS_E2E"] === "1"
   const bootstrapState = buildDesktopBootstrapState()
   const x =
     state.x !== undefined ? (kind === "additional" ? state.x + offsetPx : state.x) : undefined

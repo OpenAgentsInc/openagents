@@ -27,6 +27,7 @@ export interface ResolveTuiConnectionOptions extends ChatSessionDriverOptions {
   readonly token?: string | undefined
   readonly standalone?: boolean | undefined
   readonly autostart?: boolean | undefined
+  readonly mismatch?: "evict-older" | "replace" | "ignore" | "error" | undefined
   readonly daemonDir?: string | undefined
   readonly daemonPort?: number | undefined
   readonly directory?: string | undefined
@@ -80,7 +81,7 @@ export async function resolveTuiServerConnection(
         token: options.token,
         standalone: options.standalone,
         autostart,
-        mismatch: "evict-older",
+        mismatch: options.mismatch ?? "evict-older",
         strictLoopback: true,
         version: PSIONIC_CODE_VERSION,
         directory: options.directory ?? process.cwd(),

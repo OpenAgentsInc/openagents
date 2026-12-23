@@ -148,8 +148,10 @@ function interleaveCodewords(data: Uint8Array, spec: QrVersionSpec): Uint8Array 
   return Uint8Array.from(out)
 }
 
+const utf8Encoder = new TextEncoder()
+
 export function encodeQrMatrix(text: string): ReadonlyArray<ReadonlyArray<boolean>> {
-  const bytes = Buffer.from(text, "utf8")
+  const bytes = utf8Encoder.encode(text)
   const spec = selectVersion(bytes.byteLength)
   const size = spec.version * 4 + 17
   const modules: Array<Array<boolean>> = Array.from({ length: size }, () =>
@@ -294,4 +296,32 @@ export function renderQrUnicodeHalfBlocks(text: string, margin = 2): string {
     lines.push(row)
   }
   return lines.join("\n")
+}
+
+export interface QrSvgSpec {
+  readonly viewBoxSize: number
+  readonly pathData: string
+}
+
+/**
+ * Builds a zero-hex vector SVG path (`M<x> <y>h1v1h-1z`) for QR dark modules
+ * inside a quiet-zone `viewBox="0 0 <viewBoxSize> <viewBoxSize>"`.
+ */
+export function buildQrSvgSpec(text: string, margin = 2): QrSvgSpec {
+  const mat = encodeQrMatrix(text)
+  const n = mat.length
+  const viewBoxSize = n + margin * 2
+  const segments: Array<string> = []
+  for (let r = 0; r < n; r += 1) {
+    const row = mat[r]!
+    for (let c = 0; c < n; c += 1) {
+      if (row[c]) {
+        segments.push(`M${c + margin} ${r + margin}h1v1h-1z`)
+      }
+    }
+  }
+  return {
+    viewBoxSize,
+    pathData: segments.join("")
+  }
 }

@@ -1237,6 +1237,36 @@ export const bareLocalModelSubscription = Subscription.make(
                 emitMsg(queue, AppMsg.QuestionResolvedReceived({ id: qId, status }))
               }
             }
+            if (ev["kind"] === "psionic_daemon_sessions" && Array.isArray(ev["sessions"])) {
+              const mapped = (ev["sessions"] as ReadonlyArray<unknown>)
+                .filter((s): s is Record<string, unknown> => typeof s === "object" && s !== null)
+                .map((s) => {
+                  const id = typeof s["id"] === "string" ? s["id"].trim() : ""
+                  const title =
+                    typeof s["title"] === "string" && s["title"].trim().length > 0
+                      ? s["title"].trim()
+                      : "Psionic Session"
+                  const cwd = typeof s["cwd"] === "string" ? s["cwd"].trim() : ""
+                  const parts = cwd.split(/[\\/]/).filter(Boolean)
+                  const workspace = parts[parts.length - 1] ?? "default"
+                  const updatedIso =
+                    typeof s["updatedAt"] === "string"
+                      ? s["updatedAt"]
+                      : typeof s["createdAt"] === "string"
+                        ? s["createdAt"]
+                        : ""
+                  const parsedMs = updatedIso ? Date.parse(updatedIso) : NaN
+                  return {
+                    id,
+                    title,
+                    workspace,
+                    sourceDevice: "daemon",
+                    updatedMs: Number.isFinite(parsedMs) ? parsedMs : Date.now()
+                  }
+                })
+                .filter((c) => c.id.length > 0)
+              emitMsg(queue, AppMsg.PsionicDaemonSessionsReceived({ conversations: mapped }))
+            }
           })
           setLocalDictationLevelSink((level) => {
             if (!disposed) {
@@ -1257,12 +1287,47 @@ export const bareLocalModelSubscription = Subscription.make(
         yield* Effect.forkScoped(
           Effect.promise(async () => {
             try {
-              const [res, ideRes, dictRes] = await Promise.all([
+              const [res, ideRes, dictRes, daemonSessionsRes] = await Promise.all([
                 invokeIde<Record<string, unknown>>("localModelGetState").catch(() => null),
                 invokeIde<Record<string, unknown>>("ideGetState").catch(() => null),
-                invokeIde<Record<string, unknown>>("dictationGetStatus").catch(() => null)
+                invokeIde<Record<string, unknown>>("dictationGetStatus").catch(() => null),
+                invokeIde<Record<string, unknown>>("psionicDaemonListSessions", {
+                  includeCatalog: false
+                }).catch(() => null)
               ])
               if (disposed) return
+              if (Array.isArray(daemonSessionsRes?.["sessions"])) {
+                const mapped = (daemonSessionsRes["sessions"] as ReadonlyArray<unknown>)
+                  .filter((s): s is Record<string, unknown> => typeof s === "object" && s !== null)
+                  .map((s) => {
+                    const id = typeof s["id"] === "string" ? s["id"].trim() : ""
+                    const title =
+                      typeof s["title"] === "string" && s["title"].trim().length > 0
+                        ? s["title"].trim()
+                        : "Psionic Session"
+                    const cwd = typeof s["cwd"] === "string" ? s["cwd"].trim() : ""
+                    const parts = cwd.split(/[\\/]/).filter(Boolean)
+                    const workspace = parts[parts.length - 1] ?? "default"
+                    const updatedIso =
+                      typeof s["updatedAt"] === "string"
+                        ? s["updatedAt"]
+                        : typeof s["createdAt"] === "string"
+                          ? s["createdAt"]
+                          : ""
+                    const parsedMs = updatedIso ? Date.parse(updatedIso) : NaN
+                    return {
+                      id,
+                      title,
+                      workspace,
+                      sourceDevice: "daemon",
+                      updatedMs: Number.isFinite(parsedMs) ? parsedMs : Date.now()
+                    }
+                  })
+                  .filter((c) => c.id.length > 0)
+                if (mapped.length > 0) {
+                  emitMsg(queue, AppMsg.PsionicDaemonSessionsReceived({ conversations: mapped }))
+                }
+              }
               const parsedDict = parseDictationStatusPayload(dictRes?.["status"])
               if (parsedDict) {
                 emitMsg(queue, AppMsg.LocalDictationStatusReceived(parsedDict))

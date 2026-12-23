@@ -129,6 +129,9 @@ export const AppMsg = UiSchema.TaggedEnum({
     accountId: Schema.String,
     conversations: Schema.Array(AppConversationItem)
   },
+  PsionicDaemonSessionsReceived: {
+    conversations: Schema.Array(AppConversationItem)
+  },
   ConversationSynced: { snapshot: AppConversationSyncPayload },
   SelectedConversation: { id: Schema.String },
   ConversationLoaded: { result: AppConversationLoadResult },

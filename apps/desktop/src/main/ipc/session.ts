@@ -41,6 +41,11 @@ import {
   handleMcpOrReviewSessionInvoke,
   isMcpOrReviewSessionMethod
 } from "./antigravityAndMcpIpc.ts"
+import {
+  getDesktopMobilePairingState,
+  revokeDesktopMobilePairedDevice,
+  setMobilePairingKeepAwake
+} from "../psionicMobilePairing.ts"
 import type { IdeInvokeContext } from "./ipcTypes.ts"
 
 const SESSION_METHODS = new Set<DesktopSessionIdeMethod>([
@@ -77,7 +82,10 @@ const SESSION_METHODS = new Set<DesktopSessionIdeMethod>([
   "psionicDaemonListSessions",
   "psionicDaemonReplaySession",
   "psionicDaemonSteerSession",
-  "psionicDaemonSettleApproval"
+  "psionicDaemonSettleApproval",
+  "psionicMobilePairingState",
+  "psionicMobilePairingRevoke",
+  "psionicMobilePairingSetKeepAwake"
 ])
 
 export function isSessionIdeMethod(method: string): method is DesktopSessionIdeMethod {
@@ -387,7 +395,7 @@ export async function handleSessionIdeInvoke(
       const sessions = rt.psionicServerAttachment
         ? await rt.psionicServerAttachment.listSessions({
             directory: dir,
-            includeCatalog: params["includeCatalog"] !== false
+            includeCatalog: params["includeCatalog"] === true
           })
         : []
       return {
@@ -455,6 +463,27 @@ export async function handleSessionIdeInvoke(
         feedback
       })
       return { ok: true, ...res }
+    }
+
+    case "psionicMobilePairingState": {
+      const snap = await getDesktopMobilePairingState(rt, {
+        refreshOffer: params["refreshOffer"] === true
+      })
+      return { ...snap }
+    }
+
+    case "psionicMobilePairingRevoke": {
+      const deviceId = typeof params["deviceId"] === "string" ? params["deviceId"].trim() : ""
+      if (!deviceId) {
+        return { ok: false, revoked: false, devices: [], error: "Missing deviceId" }
+      }
+      return await revokeDesktopMobilePairedDevice(rt, deviceId)
+    }
+
+    case "psionicMobilePairingSetKeepAwake": {
+      const enabled = params["enabled"] === true
+      const keepAwake = setMobilePairingKeepAwake(enabled)
+      return { ok: true, keepAwake }
     }
 
     default:

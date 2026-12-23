@@ -1061,6 +1061,106 @@ export class LoadAppConversation extends Command.Service<LoadAppConversation>()(
     Effect.promise<AppMsg>(async () => {
       const loaded = await defaultConvexSync.loadConversationSnapshot(conversationId)
       if (loaded === null) {
+        const bridge = getAppIdeBridge()
+        if (bridge?.invokeIde) {
+          const replayRes = await bridge
+            .invokeIde<Record<string, unknown>>("psionicDaemonReplaySession", {
+              sessionID: conversationId,
+              afterSeq: 0,
+              follow: true
+            })
+            .catch(() => null)
+          const rawEntries = Array.isArray(replayRes?.["entries"]) ? replayRes["entries"] : []
+          if (replayRes?.["ok"] === true && rawEntries.length > 0) {
+            const reconstructed: Array<{
+              readonly id: string
+              readonly role: "user" | "assistant"
+              readonly text: string
+              readonly activity: ReadonlyArray<never>
+              readonly errorText: string
+              readonly createdMs: number
+            }> = []
+            let activeAssistantTurn: number | null = null
+            let assistantBuf = ""
+            let assistantTs = Date.now()
+
+            const flushAssistant = (errorText = ""): void => {
+              if (assistantBuf.length > 0 || errorText.length > 0) {
+                reconstructed.push({
+                  id: `${conversationId}-asst-${activeAssistantTurn ?? reconstructed.length}`,
+                  role: "assistant",
+                  text: assistantBuf,
+                  activity: [],
+                  errorText,
+                  createdMs: assistantTs
+                })
+              }
+              activeAssistantTurn = null
+              assistantBuf = ""
+            }
+
+            for (const item of rawEntries) {
+              if (!item || typeof item !== "object") continue
+              const rec = item as Record<string, unknown>
+              const type = typeof rec["type"] === "string" ? rec["type"] : ""
+              const tsIso = typeof rec["timestamp"] === "string" ? rec["timestamp"] : ""
+              const parsedMs = tsIso ? Date.parse(tsIso) : NaN
+              const createdMs = Number.isFinite(parsedMs) ? parsedMs : Date.now()
+              const turnNum = typeof rec["turnNumber"] === "number" ? rec["turnNumber"] : 0
+
+              if (type === "turn_start") {
+                flushAssistant()
+                const promptText = typeof rec["prompt"] === "string" ? rec["prompt"] : ""
+                if (promptText.length > 0) {
+                  reconstructed.push({
+                    id: `${conversationId}-user-${turnNum || reconstructed.length}`,
+                    role: "user",
+                    text: promptText,
+                    activity: [],
+                    errorText: "",
+                    createdMs
+                  })
+                }
+                activeAssistantTurn = turnNum
+                assistantTs = createdMs
+              } else if (type === "turn_event" && rec["event"] && typeof rec["event"] === "object") {
+                const evRec = rec["event"] as Record<string, unknown>
+                const delta =
+                  evRec["_tag"] === "Delta" && typeof evRec["text"] === "string"
+                    ? evRec["text"]
+                    : typeof evRec["delta"] === "string"
+                      ? evRec["delta"]
+                      : ""
+                if (delta.length > 0) {
+                  if (activeAssistantTurn === null) {
+                    activeAssistantTurn = turnNum
+                    assistantTs = createdMs
+                  }
+                  assistantBuf += delta
+                }
+              } else if (type === "turn_complete" || type === "turn_aborted") {
+                flushAssistant()
+              } else if (type === "turn_error") {
+                const errStr = typeof rec["error"] === "string" ? rec["error"] : ""
+                flushAssistant(errStr)
+              }
+            }
+            flushAssistant()
+
+            const lastSeenSeq =
+              typeof replayRes["lastSeenSeq"] === "number" ? replayRes["lastSeenSeq"] : 0
+            return AppMsg.ConversationLoaded({
+              result: {
+                accountId,
+                conversationId,
+                gen,
+                ok: true,
+                lastEventSeq: lastSeenSeq,
+                messages: toAppMessages(reconstructed, conversationId)
+              }
+            })
+          }
+        }
         return AppMsg.ConversationLoaded({
           result: { accountId, conversationId, gen, ok: false, lastEventSeq: 0, messages: [] }
         })

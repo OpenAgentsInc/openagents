@@ -352,6 +352,48 @@ export class DesktopPsionicServerAttachment {
     )
   }
 
+  async ensureSession(input: {
+    readonly sessionID?: string | undefined
+    readonly cwd?: string | undefined
+    readonly title?: string | undefined
+    readonly model?: string | undefined
+    readonly provider?: string | undefined
+    readonly baseUrl?: string | undefined
+    readonly permissionMode?: string | undefined
+  }): Promise<SessionSummaryInfo | null> {
+    if (!this.connection) return null
+    const cleanId = input.sessionID?.trim()
+    if (cleanId) {
+      const existingExit = await runAttachmentExitBoundary(
+        this.connection.client.getSession(cleanId)
+      )
+      if (Exit.isSuccess(existingExit)) {
+        return existingExit.value
+      }
+    }
+    const createdExit = await runAttachmentExitBoundary(
+      this.connection.client.createSession({
+        ...(cleanId ? { sessionID: cleanId } : {}),
+        ...(input.cwd ? { cwd: input.cwd } : {}),
+        ...(input.title ? { title: input.title } : {}),
+        ...(input.model ? { model: input.model } : {}),
+        ...(input.provider ? { provider: input.provider } : {}),
+        ...(input.baseUrl ? { baseUrl: input.baseUrl } : {}),
+        ...(input.permissionMode ? { permissionMode: input.permissionMode } : {})
+      })
+    )
+    if (Exit.isSuccess(createdExit)) {
+      return createdExit.value
+    }
+    if (cleanId) {
+      const fallbackExit = await runAttachmentExitBoundary(
+        this.connection.client.getSession(cleanId)
+      )
+      if (Exit.isSuccess(fallbackExit)) return fallbackExit.value
+    }
+    return null
+  }
+
   async steerSession(
     sessionID: string,
     prompt: string,

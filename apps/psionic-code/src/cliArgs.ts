@@ -204,6 +204,7 @@ export type CliMode =
   | "replay-policy"
   | "update"
   | "daemon"
+  | "service"
   | "pair"
   | "ps"
   | "attach"
@@ -231,6 +232,9 @@ export interface ParsedCliArgs {
   readonly daemonSubcommand?: "start" | "status" | "stop" | undefined
   readonly daemonForeground?: boolean | undefined
   readonly daemonStdioLease?: boolean | undefined
+  readonly serviceSubcommand?: "install" | "uninstall" | "start" | "stop" | "status" | "logs" | undefined
+  readonly serviceForeground?: boolean | undefined
+  readonly serviceLines?: number | undefined
   readonly daemonSessionId?: string | undefined
   readonly daemonDir?: string | undefined
   readonly daemonPort?: number | undefined
@@ -725,6 +729,16 @@ export function resolveCapturedInvocation(
       daemonForeground: Boolean(input["foreground"]) || undefined,
       daemonStdioLease: Boolean(input["stdioLease"]) || undefined
     }
+  if (sub === "service")
+    return {
+      ...base,
+      mode: "service",
+      serviceSubcommand:
+        (subChild as "install" | "uninstall" | "start" | "stop" | "status" | "logs" | undefined) ??
+        "status",
+      serviceForeground: Boolean(input["foreground"]) || undefined,
+      serviceLines: opt(input["lines"] as Option.Option<number>) ?? base.logsLimit
+    }
   if (sub === "pair")
     return {
       ...base,
@@ -789,6 +803,7 @@ function buildCaptureTree(
     node.name === "plugin" ||
     node.name === "module" ||
     node.name === "decision" ||
+    node.name === "service" ||
     node.name === "cap" ||
     children.length === 0
       ? node.spec.pipe(

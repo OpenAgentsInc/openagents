@@ -367,6 +367,93 @@ export function handleDesktopMessageWithContext(
       rt.replyPreviewByConv.delete(conversationId || "__default__")
       replyAck(id, true)
       const boundSubmitContainer = rt.engine.getConversationContainer?.(conversationId) ?? null
+      const submitTitle = candidateText.replace(/\s+/g, " ").trim().slice(0, 64) || "Desktop Session"
+      const daemonConn = rt.psionicServerAttachment?.getConnection()
+
+      // When submitting to a shared `ses_*` daemon thread on an attached `service.json` host,
+      // route directly through `SessionHost` and stream log deltas back to the Desktop renderer!
+      if (
+        daemonConn?.mode === "attached" &&
+        conversationId.startsWith("ses_") &&
+        rawFileAttachments.length === 0 &&
+        rt.psionicServerAttachment
+      ) {
+        const attachment = rt.psionicServerAttachment
+        void (async () => {
+          await attachment
+            .ensureSession({
+              sessionID: conversationId,
+              cwd: boundSubmitContainer ? boundSubmitContainer.hostMirrorDir : rt.activeCwd,
+              title: submitTitle,
+              model: rt.prefs.selectedModel
+            })
+            .catch(() => null)
+          const unfollow = attachment.followSession(conversationId, {
+            afterSeq: attachment.getLastSeenSeq(conversationId),
+            follow: true,
+            onEntry: (entry) => {
+              ctx.pushIdeEventToWeb({ kind: "psionic_daemon_session_log", entry })
+              if (entry.type === "turn_event" && entry.event) {
+                const evRec = entry.event as Record<string, unknown>
+                const deltaText =
+                  typeof evRec["text"] === "string" && evRec["_tag"] === "Delta"
+                    ? evRec["text"]
+                    : typeof evRec["delta"] === "string"
+                      ? evRec["delta"]
+                      : ""
+                if (deltaText.length > 0) {
+                  ctx.pushEventToWeb({
+                    kind: "reply",
+                    conversationId,
+                    text: deltaText
+                  })
+                }
+              } else if (
+                entry.type === "turn_complete" ||
+                entry.type === "turn_aborted" ||
+                entry.type === "turn_error"
+              ) {
+                if (entry.type === "turn_error" && entry.error) {
+                  ctx.pushEventToWeb({
+                    kind: "error",
+                    conversationId,
+                    message: entry.error
+                  })
+                }
+                ctx.pushEventToWeb({ kind: "idle", conversationId })
+                void unfollow()
+              }
+            }
+          })
+          try {
+            await attachment.steerSession(conversationId, candidateText, {
+              delivery: "turn",
+              wait: false
+            })
+          } catch (err) {
+            void unfollow()
+            ctx.pushEventToWeb({
+              kind: "error",
+              conversationId,
+              message: err instanceof Error ? err.message : String(err)
+            })
+            ctx.pushEventToWeb({ kind: "idle", conversationId })
+          }
+        })()
+        return
+      }
+
+      if (rt.psionicServerAttachment && conversationId.length > 0) {
+        void rt.psionicServerAttachment
+          .ensureSession({
+            sessionID: conversationId,
+            cwd: boundSubmitContainer ? boundSubmitContainer.hostMirrorDir : rt.activeCwd,
+            title: submitTitle,
+            model: rt.prefs.selectedModel
+          })
+          .catch(() => null)
+      }
+
       if (rawFileAttachments.length === 0) {
         void rt.engine.sendPrompt(candidateText, {
           ...(conversationId.length > 0 ? { conversationId } : {}),

@@ -134,6 +134,16 @@ const DECISION_SUB_ALIAS: Readonly<Record<string, string>> = {
   trace: "trace",
   status: "status"
 }
+const SERVICE_SUB_ALIAS: Readonly<Record<string, string>> = {
+  install: "install",
+  uninstall: "uninstall",
+  remove: "uninstall",
+  rm: "uninstall",
+  start: "start",
+  stop: "stop",
+  status: "status",
+  logs: "logs"
+}
 const CLOUD_SUB_ALIAS: Readonly<Record<string, string>> =
   typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__
     ? {
@@ -256,6 +266,13 @@ export function normalizeCliArgv(argv: ReadonlyArray<string>): ReadonlyArray<str
   }
   if (first === "decision") {
     return normalizeSubcommandGroup("decision", args.slice(1), DECISION_SUB_ALIAS, true)
+  }
+  if (first === "service") {
+    const rawSub = args[1]?.trim().toLowerCase() ?? ""
+    if (rawSub === "help") return ["service", "--help"]
+    const canonicalSub = SERVICE_SUB_ALIAS[rawSub]
+    if (canonicalSub) return ["service", canonicalSub, ...args.slice(2)]
+    return args
   }
   const isRunner = typeof __PSIONIC_FEATURE_REMOTE__ !== "undefined" && __PSIONIC_FEATURE_REMOTE__ && first === "self-hosted-runner"
   const out: Array<string> = []
@@ -546,6 +563,32 @@ const decisionSubcommands = [
   mcpSub("trace", "Display ComponentTraceSpans stamped with activeCartridgeDigests ([--manifest PATH] [--json])"),
   mcpSub("status", "Show System One modular decision gate status ([--manifest PATH] [--json])")
 ] as const
+const serviceSubcommands = [
+  Spec.make("install", {
+    description: "Install and start user-level background service (LaunchAgent on macOS, systemd --user on Linux, Scheduled Task on Windows)"
+  }),
+  Spec.make("uninstall", {
+    description: "Stop and remove the user-level background service definition"
+  }),
+  Spec.make("start", {
+    description: "Start the user-level background service and mobile gateway",
+    params: {
+      foreground: CliFlag.boolDef("foreground", "Run service host in the foreground")
+    }
+  }),
+  Spec.make("stop", {
+    description: "Stop the running user-level background service"
+  }),
+  Spec.make("status", {
+    description: "Inspect service installation, daemon health, and mobile gateway port ([--json])"
+  }),
+  Spec.make("logs", {
+    description: "Show recent user-level service log lines ([--lines N] [--json])",
+    params: {
+      lines: intOpt("lines", (n) => n >= 1, "integer >= 1", "Maximum trailing log lines to display")
+    }
+  })
+] as const
 
 const SUBCOMMAND_RELEVANT_INHERITED_FLAGS: Readonly<Record<string, ReadonlyArray<string>>> = {
   setup: ["local", ...(typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__ ? ["cloud", "mode"] : [])],
@@ -624,6 +667,13 @@ const SUBCOMMAND_RELEVANT_INHERITED_FLAGS: Readonly<Record<string, ReadonlyArray
   "daemon start": ["daemon-dir", "port", "daemon-port", "json"],
   "daemon status": ["daemon-dir", "json"],
   "daemon stop": ["daemon-dir", "json"],
+  service: ["daemon-dir", "port", "json"],
+  "service install": ["daemon-dir", "port", "json"],
+  "service uninstall": ["daemon-dir", "json"],
+  "service start": ["daemon-dir", "port", "json"],
+  "service stop": ["daemon-dir", "json"],
+  "service status": ["daemon-dir", "json"],
+  "service logs": ["daemon-dir", "json"],
   pair: ["daemon-dir", "port", "cwd", "json"],
   ps: ["daemon-dir", "json"],
   attach: ["daemon-dir", "since-seq", "json"],
@@ -1034,6 +1084,16 @@ export const Commands = Spec.make(PSIONIC_CODE_BIN, {
       examples: [
         { command: `${PSIONIC_CODE_BIN} ps`, description: "List active daemon sessions (exit 0 when idle)" },
         { command: `${PSIONIC_CODE_BIN} ps --json`, description: "Emit machine-readable { running, sessions } JSON" }
+      ]
+    }),
+    Spec.make("service", {
+      description: "Install or manage the user-level always-on session & mobile pairing service (install|uninstall|start|stop|status|logs)",
+      commands: serviceSubcommands,
+      examples: [
+        { command: `${PSIONIC_CODE_BIN} service install`, description: "Install and start user-level background service" },
+        { command: `${PSIONIC_CODE_BIN} service status --json`, description: "Inspect service health and gateway port as JSON" },
+        { command: `${PSIONIC_CODE_BIN} service logs --lines 50`, description: "Show recent service log lines" },
+        { command: `${PSIONIC_CODE_BIN} service uninstall`, description: "Stop and remove the user-level background service" }
       ]
     }),
     Spec.make("pair", {

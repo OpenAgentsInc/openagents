@@ -28,6 +28,7 @@ import {
   readDaemonStateFile,
   resolveDefaultDaemonDir
 } from "../server/server.ts"
+import { readServiceGatewayStateSync } from "./serviceMode.ts"
 
 export interface RunPairModeOptions {
   readonly cwd?: string | undefined
@@ -192,6 +193,20 @@ export async function runPairMode(options: RunPairModeOptions = {}): Promise<num
 
     const bindGatewayForCurrentState = async (): Promise<number> => {
       const state = activeState!
+      const existingGw = readServiceGatewayStateSync(daemonDir)
+      if (existingGw && existingGw.gatewayPort > 0 && existingGw.daemonUrl === state.url) {
+        try {
+          const gwProbe = await fetch(`http://127.0.0.1:${existingGw.gatewayPort}/api/health`, {
+            headers: { authorization: `Bearer ${state.token}` },
+            signal: AbortSignal.timeout(1_500)
+          })
+          if (gwProbe.ok) {
+            return existingGw.gatewayPort
+          }
+        } catch {
+          // Existing service gateway unreachable; bind fresh gateway below
+        }
+      }
       const forwardHandler: (request: Request) => Promise<Response> =
         ownedServer?.requestHandler ??
         (async (request: Request) => {

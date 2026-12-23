@@ -432,6 +432,9 @@ export type DesktopSessionIdeMethod =
   | "psionicDaemonReplaySession"
   | "psionicDaemonSteerSession"
   | "psionicDaemonSettleApproval"
+  | "psionicMobilePairingState"
+  | "psionicMobilePairingRevoke"
+  | "psionicMobilePairingSetKeepAwake"
 
 export type DesktopAuthIdeMethod =
   | "ideReplyPermission"

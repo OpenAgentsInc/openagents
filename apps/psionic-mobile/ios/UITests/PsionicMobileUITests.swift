@@ -330,6 +330,62 @@ final class PsionicMobileUITests: XCTestCase {
     }
 
     @MainActor
+    func testThreeSurfaceSharedDaemonSync() throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let pairUri = env["PSIONIC_E2E_15042_PAIR_URI"],
+              !pairUri.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else {
+            throw XCTSkip("PSIONIC_E2E_15042_PAIR_URI not set; skipping 3-surface shared daemon E2E.")
+        }
+        let screenshotDir = env["PSIONIC_E2E_SHOT_DIR"]
+
+        let app = XCUIApplication()
+        app.launchEnvironment["PSIONIC_CLEAR_KEYCHAIN_ON_BOOT"] = "1"
+        app.launchEnvironment["PSIONIC_CLEAR_OTA_ON_BOOT"] = "1"
+        app.launchEnvironment["PSIONIC_INITIAL_PAIR_URI"] = pairUri
+        app.launch()
+
+        let confirmBtn = app.buttons["Pair host"]
+        XCTAssertTrue(confirmBtn.waitForExistence(timeout: 10))
+        saveShotIfRequested(dir: screenshotDir, name: "02a-mobile-pair-confirm.png")
+        confirmBtn.tap()
+
+        XCTAssertTrue(app.buttons["Inbox"].waitForExistence(timeout: 12))
+        let sharedRow = app.buttons.containing(
+            NSPredicate(format: "label CONTAINS 'Shared 3-Surface Thread'")
+        ).firstMatch
+        XCTAssertTrue(sharedRow.waitForExistence(timeout: 10))
+        saveShotIfRequested(dir: screenshotDir, name: "02b-mobile-inbox-shared-thread.png")
+        sharedRow.tap()
+
+        let cliReply = app.descendants(matching: .any).containing(
+            NSPredicate(format: "label CONTAINS 'CLI turn 1 complete'")
+        ).firstMatch
+        XCTAssertTrue(cliReply.waitForExistence(timeout: 10))
+
+        let composer = app.textViews["Prompt"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 6))
+        composer.tap()
+        composer.typeText("Reply from Psionic Code Mobile")
+
+        let sendBtn = app.buttons["Send"]
+        XCTAssertTrue(sendBtn.waitForExistence(timeout: 5))
+        sendBtn.tap()
+
+        let mobileReply = app.descendants(matching: .any).containing(
+            NSPredicate(format: "label CONTAINS 'Synced across all 3 surfaces'")
+        ).firstMatch
+        let foundMobileReply = mobileReply.waitForExistence(timeout: 12)
+        if !foundMobileReply {
+            saveShotIfRequested(dir: screenshotDir, name: "02c-debug-mobile-thread.png")
+            print("[UITEST-15042-DEBUG] Hierarchy:\n\(app.debugDescription)")
+        }
+        XCTAssertTrue(foundMobileReply)
+        saveShotIfRequested(dir: screenshotDir, name: "02c-mobile-thread-synced.png")
+        app.terminate()
+    }
+
+    @MainActor
     private func saveShotIfRequested(dir: String?, name: String) {
         guard let dir, !dir.isEmpty else { return }
         let shot = XCUIScreen.main.screenshot()

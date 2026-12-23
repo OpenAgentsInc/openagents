@@ -41,6 +41,7 @@ import {
   createDesktopEngineEventHandler,
   createPsionicDaemonServerEventHandler
 } from "./engineEventBridge.ts"
+import { closeDesktopMobilePairingResources } from "./psionicMobilePairing.ts"
 import { syncDesktopMcpServersToEngine } from "./ipc/antigravityAndMcpIpc.ts"
 import { handleDesktopMessageWithContext } from "./ipc/desktopMessageRouter.ts"
 import { handleIdeInvokeWithContext } from "./ipc/ideInvokeHandlers.ts"
@@ -127,6 +128,7 @@ async function disposeDesktopRuntimeResources(rt: DesktopRuntime): Promise<void>
     disposeDesktopServerAttachment(rt.psionicServerAttachment, {
       stopOwnedDaemon: getPendingQuitScope() === "quit"
     }),
+    closeDesktopMobilePairingResources(),
     rt.detachedRunner.stop({ scope: getPendingQuitScope() }),
     rt.sessionMcpHost.close(),
     Promise.resolve(rt.skillsBridge?.dispose()),
@@ -352,7 +354,7 @@ function ensureRuntime(): DesktopRuntime {
     .attach({
       directory: c.persistedCwd.cwd,
       version: getDisplayAppVersion(),
-      mismatch: "evict-older",
+      mismatch: "ignore",
       sessionsDir: resolveDefaultPsionicSessionsDir(),
       autostart: true,
       engine,
@@ -364,6 +366,13 @@ function ensureRuntime(): DesktopRuntime {
       onSessionLogEntry: (entry) => {
         windowBus.pushIdeEventToWeb({ kind: "psionic_daemon_session_log", entry })
       }
+    })
+    .then(async () => {
+      if (!rt) return
+      const sessions = await c.psionicServerAttachment
+        .listSessions({ includeCatalog: false })
+        .catch(() => [])
+      windowBus.pushIdeEventToWeb({ kind: "psionic_daemon_sessions", sessions })
     })
     .catch((err) => {
       recordNonFatalError("desktop/main", err, "attach-psionic-service-daemon")

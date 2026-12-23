@@ -59,7 +59,7 @@ if (
   app.commandLine.appendSwitch("use-mock-keychain")
   app.commandLine.appendSwitch("password-store", "basic")
 }
-if (initialSmokeEnv.exit && process.platform === "darwin") {
+if ((initialSmokeEnv.exit || process.env["OA_HEADLESS_E2E"] === "1") && process.platform === "darwin") {
   app.dock?.hide()
 }
 

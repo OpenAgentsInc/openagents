@@ -250,5 +250,23 @@ export function createPsionicDaemonServerEventHandler(deps: {
       kind: "psionic_daemon_event",
       event
     })
+    if (
+      curRt.psionicServerAttachment &&
+      (event.type === "session.created" ||
+        event.type === "session.updated" ||
+        event.type === "session.stopped" ||
+        event.type === "session.removed" ||
+        (event.type === "session.log" &&
+          (((event.data as Record<string, unknown>)?.["type"] === "turn_start") ||
+            ((event.data as Record<string, unknown>)?.["type"] === "turn_complete") ||
+            ((event.data as Record<string, unknown>)?.["type"] === "turn_aborted"))))
+    ) {
+      void curRt.psionicServerAttachment
+        .listSessions({ includeCatalog: false })
+        .then((sessions) => {
+          deps.windowBus.pushIdeEventToWeb({ kind: "psionic_daemon_sessions", sessions })
+        })
+        .catch(() => undefined)
+    }
   }
 }

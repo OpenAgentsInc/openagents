@@ -2,7 +2,8 @@ import { Html } from "effect/ui/html"
 import { formatUsdCredits } from "@openagentsinc/shared/credits.ts"
 import { RingGlyph } from "@openagentsinc/ui"
 import { Alert, Button, Dialog, Select } from "@openagentsinc/ui/primitives"
-import { isElectronLocalModelHost } from "../bridge.ts"
+import { hasElectronIdeBridge, isElectronLocalModelHost } from "../bridge.ts"
+import { DesktopMobilePairingSection } from "../../components/DesktopMobilePairingSection.ts"
 import {
   formatLocalBytes,
   formatLocalEta,
@@ -452,7 +453,19 @@ export const renderAppSettingsDialog = (h: Html.H<AppMsg>, model: AppModel) => {
                 })
               )
             : null
-        )
+        ),
+
+      hasElectronIdeBridge()
+        ? h.section
+            .class("rounded-lg border border-default bg-surface-secondary p-3 flex flex-col gap-2")
+            .attrs({ "data-testid": "app-settings-mobile-pairing-section" })
+            .children(
+              DesktopMobilePairingSection(h, {
+                key: "app-dialog-mobile-pairing",
+                props: {}
+              })
+            )
+        : null
     )
   })
 }
