@@ -1,8 +1,10 @@
 import crypto from "node:crypto"
 import fs from "node:fs/promises"
 import path from "node:path"
+import { computeMobileRuntimeFingerprint, hasForbiddenOtaExtension } from "./pmu1-format.mjs"
 
 const root = process.cwd()
+const repoRoot = path.resolve(root, "../..")
 const outDir = path.join(root, "dist")
 
 // Strict OpenAgents API-only CSP: zero direct Google/Vertex/third-party font endpoints.
@@ -54,7 +56,7 @@ const manifestFiles = {}
 let totalBytes = 0
 
 for (const file of files) {
-  if (file.endsWith(".wasm") || file.endsWith(".dylib") || file.endsWith(".so")) {
+  if (hasForbiddenOtaExtension(file)) {
     throw new Error(`finalize-bundle: forbidden binary artifact in WebUI bundle: ${file}`)
   }
   const rel = path.relative(outDir, file).split(path.sep).join("/")
@@ -88,11 +90,17 @@ if (!hasSans || !hasMono || !hasProto) {
   )
 }
 
+const runtimeFingerprint = computeMobileRuntimeFingerprint(repoRoot)
+const rawEmbeddedGen = Number.parseInt(process.env.PSIONIC_EMBEDDED_GENERATION ?? "1", 10)
+const embeddedGeneration = Number.isFinite(rawEmbeddedGen) && rawEmbeddedGen >= 0 ? rawEmbeddedGen : 1
+
 await fs.writeFile(
   path.join(outDir, "manifest.json"),
   `${JSON.stringify(
     {
       formatVersion: 1,
+      embeddedGeneration,
+      runtimeFingerprint,
       totalBytes,
       files: manifestFiles
     },
@@ -103,5 +111,5 @@ await fs.writeFile(
 )
 
 console.log(
-  `psionic-mobile: bundled ${Object.keys(manifestFiles).length} files (${(totalBytes / 1024).toFixed(1)} KB, Psionic Sans + Mono + Protomolecule verified)`
+  `psionic-mobile: bundled ${Object.keys(manifestFiles).length} files (${(totalBytes / 1024).toFixed(1)} KB, gen=${embeddedGeneration}, fp=${runtimeFingerprint.slice(0, 12)}…, Psionic Sans + Mono + Protomolecule verified)`
 )

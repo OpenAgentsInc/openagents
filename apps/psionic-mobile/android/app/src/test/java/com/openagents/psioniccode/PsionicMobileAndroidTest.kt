@@ -44,7 +44,10 @@ class PsionicMobileAndroidTest {
             "search.fuzzyRank",
             "transport.request",
             "transport.openSse",
-            "transport.closeSse"
+            "transport.closeSse",
+            "ota.getStatus",
+            "ota.checkAndStage",
+            "ota.applyStaged"
         )
         for (rpc in validRpcs) {
             assertTrue("Expected $rpc to be admitted", PmcNativeBridge.admitRpc(rpc))
@@ -563,5 +566,65 @@ class PsionicMobileAndroidTest {
             runCatching { realServer.shutdown() }
             dir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun pmu1CoaxAuthorityZstdAndOtaSupervisorTwoStrikeQuarantine() = runBlocking {
+        assertEquals("oa.psionic.mobile.pmu1.v1", PmcNativeBridge.pmuSchemaId())
+        assertTrue(PmcNativeBridge.pmuAdmitAssetPath("index.html"))
+        assertFalse(PmcNativeBridge.pmuAdmitAssetPath("assets/evil.wasm"))
+        assertFalse(PmcNativeBridge.pmuAdmitAssetPath("assets/classes.dex"))
+        assertFalse(PmcNativeBridge.pmuAdmitAssetPath("assets/payload.jar"))
+
+        assertEquals(2, PmcNativeBridge.pmuSelectBootSlot(1L, 0L, 2L, 0L, -1L))
+        assertEquals(2, PmcNativeBridge.pmuSelectBootSlot(1L, 2L, 3L, 1L, -1L))
+        assertEquals(1, PmcNativeBridge.pmuSelectBootSlot(1L, 2L, 3L, 2L, -1L))
+        assertEquals(0, PmcNativeBridge.pmuSelectBootSlot(1L, 0L, 2L, 2L, -1L))
+        assertTrue(PmcNativeBridge.pmuCanApplyLiveReload(false, false, false, false))
+        assertFalse(PmcNativeBridge.pmuCanApplyLiveReload(false, false, false, true))
+
+        val zstdSample = OtaSupervisor.decodeHex(
+            "28b52ffd2440bd0000805073696f6e696320504d5531204f544101009a682e011c3825bc"
+        )!!
+        val decompressed = PmcNativeBridge.zstdDecompress(zstdSample)
+        assertNotNull(decompressed)
+        assertEquals("Psionic PMU1 OTA".repeat(4), decompressed!!.toString(Charsets.UTF_8))
+
+        val fp = "a".repeat(64)
+        val canonicalMsg = (
+            "pmu1-manifest-v1\nPMU1\n2\n$fp\n1024\n" +
+                "assets/app.js:1111111111111111111111111111111111111111111111111111111111111111:512\n" +
+                "index.html:2222222222222222222222222222222222222222222222222222222222222222:512"
+            ).toByteArray(Charsets.UTF_8)
+        val sigBytes = OtaSupervisor.decodeHex(
+            "9bd8c82a04ca7f5cffe9be9cf9accee684ecf5d894f3a0949bf1271b16763d09f4427c87afe8f0ebb8968d84b9a4050d988eb2458a19125fb9bba95c4d9b1e06"
+        )!!
+        assertTrue(
+            PmcNativeBridge.pmuVerifyAndAdmitManifest(
+                canonicalMsg = canonicalMsg,
+                sig64 = sigBytes,
+                manifestFp = fp,
+                hostFp = fp,
+                generation = 2L,
+                embeddedGen = 1L,
+                activeGen = 0L,
+                quarantinedGen = 0L,
+                pathsNewlineSep = "assets/app.js\nindex.html"
+            )
+        )
+        assertFalse(
+            "Mismatched runtimeFingerprint must fail closed",
+            PmcNativeBridge.pmuVerifyAndAdmitManifest(
+                canonicalMsg = canonicalMsg,
+                sig64 = sigBytes,
+                manifestFp = fp,
+                hostFp = "b".repeat(64),
+                generation = 2L,
+                embeddedGen = 1L,
+                activeGen = 0L,
+                quarantinedGen = 0L,
+                pathsNewlineSep = "assets/app.js\nindex.html"
+            )
+        )
     }
 }

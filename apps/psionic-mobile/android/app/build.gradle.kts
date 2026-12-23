@@ -105,6 +105,8 @@ val hostJniOutDir = layout.buildDirectory.dir("host-jni")
 val compileHostJniForUnitTests by tasks.registering(Exec::class) {
     val cppDir = file("src/main/cpp")
     val jniC = File(cppDir, "pmc-jni.c")
+    val zstdDir = file("../../native-zstd")
+    val zstdC = File(zstdDir, "pmc_zstd.c")
     val generatedC = File(cppDir, "Generated/psionic_mobile_core.c")
     val javaHome = System.getProperty("java.home")
     val isMac = System.getProperty("os.name").lowercase().contains("mac")
@@ -114,6 +116,7 @@ val compileHostJniForUnitTests by tasks.registering(Exec::class) {
     val outLib = File(outDirFile, libName)
 
     inputs.file(jniC)
+    inputs.file(zstdC)
     inputs.file(generatedC)
     outputs.file(outLib)
 
@@ -137,7 +140,9 @@ val compileHostJniForUnitTests by tasks.registering(Exec::class) {
         "-I", "$javaHome/include",
         "-I", "$javaHome/include/$osInclude",
         "-I", File(cppDir, "Generated").absolutePath,
+        "-I", zstdDir.absolutePath,
         jniC.absolutePath,
+        zstdC.absolutePath,
         generatedC.absolutePath,
         "-o", outLib.absolutePath
     )

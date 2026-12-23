@@ -29,6 +29,8 @@ targets:
         compilerFlags: "-Wno-unused-function -Wno-unused-variable -Wno-unknown-attributes -ffp-contract=off -fno-fast-math"
       - path: pmc-bridge.c
         compilerFlags: "-IGenerated"
+      - path: ../native-zstd/pmc_zstd.c
+        compilerFlags: "-I../native-zstd"
       - path: Generated/WebUI
         type: folder
         buildPhase: resources
@@ -54,7 +56,7 @@ targets:
         INFOPLIST_KEY_UIViewControllerBasedStatusBarAppearance: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         SWIFT_OBJC_BRIDGING_HEADER: Bridge.h
-        HEADER_SEARCH_PATHS: ["$(SRCROOT)/Generated"]
+        HEADER_SEARCH_PATHS: ["$(SRCROOT)/Generated", "$(SRCROOT)/../native-zstd"]
         GCC_OPTIMIZATION_LEVEL: "2"
         OTHER_CFLAGS: ["$(inherited)", "-Wframe-larger-than=262144", "-Werror=frame-larger-than"]
         DEAD_CODE_STRIPPING: YES
@@ -103,7 +105,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.openagents.psioniccode.tests
         GENERATE_INFOPLIST_FILE: YES
         SWIFT_OBJC_BRIDGING_HEADER: Bridge.h
-        HEADER_SEARCH_PATHS: ["$(SRCROOT)/Generated"]
+        HEADER_SEARCH_PATHS: ["$(SRCROOT)/Generated", "$(SRCROOT)/../native-zstd"]
   PsionicMobileUITests:
     type: bundle.ui-testing
     platform: iOS

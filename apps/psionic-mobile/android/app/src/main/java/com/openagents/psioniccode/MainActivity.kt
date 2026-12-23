@@ -26,7 +26,12 @@ import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.FileInputStream
 import java.net.URI
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 /**
  * Fullscreen Arcade/Darklit `#030303` Android host serving `assets/WebUI/` over HTTPS
@@ -35,8 +40,11 @@ import java.net.URI
  */
 class MainActivity : AppCompatActivity() {
     private lateinit var webView: WebView
-    private lateinit var bridgeHost: MobileBridgeHost
+    lateinit var bridgeHost: MobileBridgeHost
+        private set
     private lateinit var serverLink: ServerLinkManager
+    lateinit var otaSupervisor: OtaSupervisor
+        private set
     private var docStartScriptHandler: ScriptHandler? = null
 
     @SuppressLint("SetJavaScriptEnabled", "RequiresFeature")
@@ -62,14 +70,68 @@ class MainActivity : AppCompatActivity() {
         val (entryUrl, deliveryMode) = resolveEntryUrl(intent)
         val initialPairUri = extractPairUri(intent)
 
+        val clearOta = BuildConfig.DEBUG && (
+            intent?.getStringExtra(EXTRA_CLEAR_OTA_ON_BOOT) == "1" ||
+                intent?.getBooleanExtra(EXTRA_CLEAR_OTA_ON_BOOT, false) == true
+            )
+        val debugWatchdogMs = if (BuildConfig.DEBUG) {
+            val raw = intent?.getLongExtra(EXTRA_OTA_WATCHDOG_MS, -1L)?.takeIf { it >= 50L }
+                ?: intent?.getStringExtra(EXTRA_OTA_WATCHDOG_MS)?.toLongOrNull()?.takeIf { it >= 50L }
+            raw ?: OtaSupervisor.DEFAULT_WATCHDOG_MS
+        } else {
+            OtaSupervisor.DEFAULT_WATCHDOG_MS
+        }
+        val debugTestPubkey = if (BuildConfig.DEBUG) {
+            intent?.getStringExtra(EXTRA_OTA_TEST_PUBKEY_HEX)
+                ?.let { OtaSupervisor.decodeHex(it) }
+                ?.takeIf { it.size == 32 }
+        } else {
+            null
+        }
+        val initialFeedUrl = if (BuildConfig.DEBUG) {
+            intent?.getStringExtra(EXTRA_OTA_FEED_URL)?.trim()?.takeIf { it.isNotEmpty() }
+        } else {
+            null
+        }
+
+        otaSupervisor = OtaSupervisor(
+            embeddedSource = AssetManagerEmbeddedWebBundleSource(assets),
+            storageRoot = File(filesDir, "PsionicOTA"),
+            watchdogMs = debugWatchdogMs,
+            overrideTestPubkey32 = debugTestPubkey,
+            clearOnBoot = clearOta,
+            initialFeedUrl = initialFeedUrl
+        )
+        if (deliveryMode == "embedded") {
+            otaSupervisor.selectAndArmBootSlot()
+        }
+
         serverLink = ServerLinkManager(vault = vault, context = applicationContext)
         bridgeHost = MobileBridgeHost(
             serverLink = serverLink,
             appVersion = BuildConfig.VERSION_NAME,
             buildNumber = BuildConfig.VERSION_CODE.toString(),
             initialDelivery = deliveryMode,
-            initialPairUri = initialPairUri
+            initialPairUri = initialPairUri,
+            otaSupervisor = otaSupervisor,
+            onReloadWebUI = { reloadEmbeddedSlot() }
         )
+        otaSupervisor.onReloadFallbackRequired = {
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) {
+                    reloadEmbeddedSlot()
+                }
+            }
+        }
+        if (deliveryMode == "embedded") {
+            otaSupervisor.onBootInteractiveConfirmed = {
+                if (otaSupervisor.statusSnapshot().feedUrl != null) {
+                    CoroutineScope(Dispatchers.IO).launch {
+                        runCatching { otaSupervisor.checkAndStage() }
+                    }
+                }
+            }
+        }
 
         val assetLoader = WebViewAssetLoader.Builder()
             .setDomain(APP_ASSETS_DOMAIN)
@@ -177,6 +239,14 @@ class MainActivity : AppCompatActivity() {
         wv.loadUrl(entryUrl)
     }
 
+    private fun reloadEmbeddedSlot() {
+        if (!::webView.isInitialized) return
+        bridgeHost.resetInteractiveBeforeReload()
+        webView.clearCache(false)
+        installInitSnapshotScript(webView)
+        webView.loadUrl("https://$APP_ASSETS_DOMAIN/index.html")
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -191,6 +261,9 @@ class MainActivity : AppCompatActivity() {
         docStartScriptHandler = null
         if (::bridgeHost.isInitialized) {
             bridgeHost.detach()
+        }
+        if (::otaSupervisor.isInitialized) {
+            otaSupervisor.shutdown()
         }
         if (::serverLink.isInitialized) {
             serverLink.shutdown()
@@ -227,6 +300,40 @@ class MainActivity : AppCompatActivity() {
         }
         if (!PmcNativeBridge.admitSchemePath(APP_ASSETS_DOMAIN, relPath)) {
             return errorResponse(403, "Forbidden", "Forbidden")
+        }
+
+        val slotDir = if (::otaSupervisor.isInitialized) otaSupervisor.currentSlotDirectory() else null
+        if (slotDir != null) {
+            val slotPrefix = slotDir.canonicalPath + File.separator
+            val candidate = File(slotDir, relPath)
+            if (!candidate.canonicalPath.startsWith(slotPrefix)) {
+                return errorResponse(403, "Forbidden", "Forbidden")
+            }
+            val resolvedFile = when {
+                candidate.isFile -> candidate
+                !relPath.substringAfterLast('/').contains('.') -> File(slotDir, "index.html")
+                else -> return errorResponse(404, "Not Found", "Not Found")
+            }
+            if (resolvedFile.isFile) {
+                return try {
+                    val ext = resolvedFile.extension.lowercase()
+                    val mime = mimeTypeForExt(ext)
+                    val charset = if (isTextMime(mime)) "UTF-8" else null
+                    WebResourceResponse(
+                        mime,
+                        charset,
+                        200,
+                        "OK",
+                        mapOf(
+                            "Cache-Control" to "no-store, no-cache, must-revalidate",
+                            "Access-Control-Allow-Origin" to "https://$APP_ASSETS_DOMAIN"
+                        ),
+                        FileInputStream(resolvedFile)
+                    )
+                } catch (_: Exception) {
+                    errorResponse(404, "Not Found", "Not Found")
+                }
+            }
         }
 
         val resolvedAssetPath = if (assetExists("WebUI/$relPath")) {
@@ -316,7 +423,11 @@ class MainActivity : AppCompatActivity() {
         const val APP_ASSETS_DOMAIN = "appassets.psionic.openagents.com"
         const val EXTRA_INITIAL_PAIR_URI = "PSIONIC_INITIAL_PAIR_URI"
         const val EXTRA_CLEAR_KEYCHAIN_ON_BOOT = "PSIONIC_CLEAR_KEYCHAIN_ON_BOOT"
+        const val EXTRA_CLEAR_OTA_ON_BOOT = "PSIONIC_CLEAR_OTA_ON_BOOT"
         const val EXTRA_DEV_HMR_URL = "PSIONIC_DEV_HMR_URL"
+        const val EXTRA_OTA_FEED_URL = "PSIONIC_OTA_FEED_URL"
+        const val EXTRA_OTA_WATCHDOG_MS = "PSIONIC_OTA_WATCHDOG_MS"
+        const val EXTRA_OTA_TEST_PUBKEY_HEX = "PSIONIC_OTA_TEST_PUBKEY_HEX"
 
         private fun isTextMime(mime: String): Boolean =
             mime.startsWith("text/") ||

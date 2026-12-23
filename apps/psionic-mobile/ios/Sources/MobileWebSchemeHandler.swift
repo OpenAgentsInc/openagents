@@ -4,14 +4,20 @@ import WebKit
 /// Zero-port local asset loader serving `Bundle.main/WebUI/` over `psionic://app/`,
 /// gated on every request by `#authority` Coax `pmc_bridge_admit_scheme_path`.
 final class MobileWebSchemeHandler: NSObject, WKURLSchemeHandler {
-    private let rootURL: URL
+    private let rootURLProvider: () -> URL
 
-    init(rootURL: URL) {
-        self.rootURL = rootURL.standardizedFileURL
+    init(rootURLProvider: @escaping () -> URL) {
+        self.rootURLProvider = rootURLProvider
         super.init()
     }
 
+    convenience init(rootURL: URL) {
+        let std = rootURL.standardizedFileURL
+        self.init(rootURLProvider: { std })
+    }
+
     func webView(_ webView: WKWebView, start urlSchemeTask: any WKURLSchemeTask) {
+        let rootURL = rootURLProvider().standardizedFileURL
         guard let url = urlSchemeTask.request.url else {
             urlSchemeTask.didFailWithError(URLError(.badURL))
             return

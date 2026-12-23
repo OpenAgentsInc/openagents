@@ -25,10 +25,16 @@ mkdir -p "$android_dir/app/src/main/cpp/Generated"
   > "$android_dir/app/src/main/cpp/Generated/psionic_mobile_core.c"
 
 echo "==> [2/4] Building @openagentsinc/psionic-mobile Darklit WebUI bundle..."
-pnpm --dir "$app_dir" build
+PSIONIC_EMBEDDED_GENERATION="${PSIONIC_EMBEDDED_GENERATION:-1}" pnpm --dir "$app_dir" build
 rm -rf "$android_dir/app/src/main/assets/WebUI"
 mkdir -p "$android_dir/app/src/main/assets"
 cp -R "$app_dir/dist" "$android_dir/app/src/main/assets/WebUI"
+node -e '
+const m = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+if (!Number.isInteger(m.embeddedGeneration) || !/^[0-9a-f]{64}$/.test(m.runtimeFingerprint ?? "")) {
+  throw new Error("Missing embeddedGeneration or 64-hex runtimeFingerprint in WebUI/manifest.json");
+}
+' "$android_dir/app/src/main/assets/WebUI/manifest.json"
 
 echo "==> [3/4] Verifying 6-target mobile bridge RPC lockstep..."
 node "$repo_dir/scripts/check-psionic-mobile-bridge.mjs"

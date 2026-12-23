@@ -89,3 +89,108 @@ bool pmc_bridge_verify_host_proof(
 int64_t pmc_bridge_fuzzy_score(const char *candidate, const char *query) {
   return pmc_fuzzy_score(pmc_s(candidate), pmc_s(query));
 }
+
+static coax_v_u8 pmc_u8_slice(const uint8_t *ptr, size_t len) {
+  static uint8_t dummy = 0;
+  return (coax_v_u8){
+      .data = (ptr && len > 0) ? (uint8_t *)(uintptr_t)ptr : &dummy,
+      .count = (ptr && len > 0) ? (int64_t)len : 0
+  };
+}
+
+const char *pmc_bridge_pmu_schema_id(void) {
+  return pmu_schema_id().data;
+}
+
+bool pmc_bridge_pmu_admit_asset_path(const char *rel_path) {
+  return pmu_admit_asset_path(pmc_s(rel_path));
+}
+
+bool pmc_bridge_pmu_verify_and_admit_manifest(
+    const uint8_t *canonical_msg,
+    size_t canonical_msg_len,
+    const uint8_t *sig64,
+    size_t sig_len,
+    const char *manifest_fp,
+    const char *host_fp,
+    int64_t generation,
+    int64_t embedded_gen,
+    int64_t active_gen,
+    int64_t quarantined_gen,
+    const char *paths_newline_sep
+) {
+  return pmu_verify_and_admit_manifest(
+      pmc_u8_slice(canonical_msg, canonical_msg_len),
+      pmc_u8_slice(sig64, sig_len),
+      pmc_s(manifest_fp),
+      pmc_s(host_fp),
+      generation,
+      embedded_gen,
+      active_gen,
+      quarantined_gen,
+      pmc_s(paths_newline_sep)
+  );
+}
+
+bool pmc_bridge_pmu_verify_and_admit_manifest_with_key(
+    const uint8_t *pubkey32,
+    size_t pubkey_len,
+    const uint8_t *canonical_msg,
+    size_t canonical_msg_len,
+    const uint8_t *sig64,
+    size_t sig_len,
+    const char *manifest_fp,
+    const char *host_fp,
+    int64_t generation,
+    int64_t embedded_gen,
+    int64_t active_gen,
+    int64_t quarantined_gen,
+    const char *paths_newline_sep
+) {
+  return pmu_verify_and_admit_manifest_with_key(
+      pmc_u8_slice(pubkey32, pubkey_len),
+      pmc_u8_slice(canonical_msg, canonical_msg_len),
+      pmc_u8_slice(sig64, sig_len),
+      pmc_s(manifest_fp),
+      pmc_s(host_fp),
+      generation,
+      embedded_gen,
+      active_gen,
+      quarantined_gen,
+      pmc_s(paths_newline_sep)
+  );
+}
+
+int64_t pmc_bridge_pmu_select_boot_slot(
+    int64_t embedded_gen,
+    int64_t active_gen,
+    int64_t staged_gen,
+    int64_t staged_strikes,
+    int64_t quarantined_gen
+) {
+  return pmu_select_boot_slot(
+      embedded_gen,
+      active_gen,
+      staged_gen,
+      staged_strikes,
+      quarantined_gen
+  );
+}
+
+bool pmc_bridge_pmu_should_quarantine_strikes(int64_t strikes) {
+  return pmu_should_quarantine_strikes(strikes);
+}
+
+bool pmc_bridge_pmu_can_apply_live_reload(
+    bool voice_active,
+    bool turn_active,
+    bool approval_pending,
+    bool has_unsent_draft
+) {
+  return pmu_can_apply_live_reload(
+      voice_active,
+      turn_active,
+      approval_pending,
+      has_unsent_draft
+  );
+}

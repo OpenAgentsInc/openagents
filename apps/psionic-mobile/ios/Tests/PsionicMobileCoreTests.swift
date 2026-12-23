@@ -21,6 +21,9 @@ final class PsionicMobileCoreTests: XCTestCase {
         XCTAssertTrue(pmc_bridge_admit_rpc("transport.request"))
         XCTAssertTrue(pmc_bridge_admit_rpc("transport.openSse"))
         XCTAssertTrue(pmc_bridge_admit_rpc("transport.closeSse"))
+        XCTAssertTrue(pmc_bridge_admit_rpc("ota.getStatus"))
+        XCTAssertTrue(pmc_bridge_admit_rpc("ota.checkAndStage"))
+        XCTAssertTrue(pmc_bridge_admit_rpc("ota.applyStaged"))
         XCTAssertFalse(pmc_bridge_admit_rpc("shell.exec"))
         XCTAssertFalse(pmc_bridge_admit_rpc(""))
     }
@@ -183,5 +186,40 @@ final class PsionicMobileCoreTests: XCTestCase {
                 nowUnixSec: tsSec + 121
             )
         )
+    }
+
+    func testPmu1CoaxAuthorityZstdAndTwoStrikeRollbackQuarantine() throws {
+        XCTAssertEqual(String(cString: pmc_bridge_pmu_schema_id()), "oa.psionic.mobile.pmu1.v1")
+        XCTAssertTrue(pmc_bridge_pmu_admit_asset_path("index.html"))
+        XCTAssertFalse(pmc_bridge_pmu_admit_asset_path("assets/evil.wasm"))
+        XCTAssertFalse(pmc_bridge_pmu_admit_asset_path("assets/classes.dex"))
+        XCTAssertFalse(pmc_bridge_pmu_admit_asset_path("assets/payload.jar"))
+
+        XCTAssertEqual(pmc_bridge_pmu_select_boot_slot(1, 0, 2, 0, -1), 2)
+        XCTAssertEqual(pmc_bridge_pmu_select_boot_slot(1, 2, 3, 1, -1), 2)
+        XCTAssertEqual(pmc_bridge_pmu_select_boot_slot(1, 2, 3, 2, -1), 1)
+        XCTAssertEqual(pmc_bridge_pmu_select_boot_slot(1, 0, 2, 2, -1), 0)
+        XCTAssertTrue(pmc_bridge_pmu_can_apply_live_reload(false, false, false, false))
+        XCTAssertFalse(pmc_bridge_pmu_can_apply_live_reload(false, false, false, true))
+
+        // Verify C11 RFC 8878 zstd decompressor against real zstd frame ("Psionic PMU1 OTA" * 4)
+        let zstdHex = "28b52ffd2440bd0000805073696f6e696320504d5531204f544101009a682e011c3825bc"
+        var zstdBytes = [UInt8]()
+        var idx = zstdHex.startIndex
+        while idx < zstdHex.endIndex {
+            let nxt = zstdHex.index(idx, offsetBy: 2)
+            zstdBytes.append(UInt8(zstdHex[idx..<nxt], radix: 16)!)
+            idx = nxt
+        }
+        var outPtr: UnsafeMutablePointer<UInt8>?
+        var outLen: Int = 0
+        let st = pmc_zstd_decompress(zstdBytes, zstdBytes.count, 1024 * 1024, &outPtr, &outLen)
+        XCTAssertEqual(st, PMC_ZSTD_OK)
+        XCTAssertNotNil(outPtr)
+        if let valid = outPtr {
+            let text = String(bytes: UnsafeBufferPointer(start: valid, count: outLen), encoding: .utf8)
+            XCTAssertEqual(text, String(repeating: "Psionic PMU1 OTA", count: 4))
+            pmc_zstd_free(valid)
+        }
     }
 }

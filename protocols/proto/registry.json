@@ -3080,10 +3080,43 @@
       ],
       "tests": [
         "apps/psionic-mobile/tests/bridge.test.ts",
+        "apps/psionic-mobile/tests/android-bridge.test.ts",
         "apps/psionic-mobile/ios/Tests/PsionicMobileCoreTests.swift",
+        "apps/psionic-mobile/android/app/src/test/java/com/openagents/psioniccode/PsionicMobileAndroidTest.kt",
         "runtime/local/mobile/psionic-mobile-core.coax"
       ],
       "note": "Closed WebView <-> Native Host RPC allowlist and boot init snapshot for Psionic Code Mobile."
+    },
+    {
+      "id": "oa.psionic.mobile.pmu1.v1",
+      "kind": "profile",
+      "owner": "coder",
+      "schema": "protocols/proto/mobile/pmu1-manifest-v1.json",
+      "codec": "runtime/local/mobile/ota-policy.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/local/mobile/psionic-mobile-core.coax --library",
+      "step": "new",
+      "keys": [
+        "packages/shared/src/mobile-bridge.ts"
+      ],
+      "files": [
+        "runtime/local/mobile/ota-policy.coax",
+        "packages/shared/src/mobile-bridge.ts",
+        "apps/psionic-mobile/src/bridge.ts",
+        "apps/psionic-mobile/src/otaSupervisorEngine.ts",
+        "apps/psionic-mobile/scripts/pmu1-format.mjs",
+        "apps/psionic-mobile/scripts/bundle-ota.mjs",
+        "apps/psionic-mobile/scripts/publish-ota.mjs",
+        "apps/psionic-mobile/ios/Sources/OtaSupervisor.swift",
+        "apps/psionic-mobile/android/app/src/main/java/com/openagents/psioniccode/OtaSupervisor.kt"
+      ],
+      "tests": [
+        "runtime/local/mobile/psionic-mobile-core.coax",
+        "apps/psionic-mobile/tests/pmu1OtaPipeline.test.ts",
+        "apps/psionic-mobile/tests/otaSupervisor.tear.ts",
+        "apps/psionic-mobile/ios/Tests/PsionicMobileCoreTests.swift",
+        "apps/psionic-mobile/android/app/src/test/java/com/openagents/psioniccode/PsionicMobileAndroidTest.kt"
+      ],
+      "note": "Ed25519-signed, runtimeFingerprint-pinned, content-addressed zstd WebUI OTA manifest and 2-strike rollback quarantine (#15041)."
     }
   ]
 }

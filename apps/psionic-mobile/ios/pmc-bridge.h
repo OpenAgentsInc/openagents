@@ -3,6 +3,7 @@
 #define PSIONIC_MOBILE_PMC_BRIDGE_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -37,6 +38,51 @@ bool pmc_bridge_verify_host_proof(
     int64_t proof_age_sec
 );
 int64_t pmc_bridge_fuzzy_score(const char *candidate, const char *query);
+
+const char *pmc_bridge_pmu_schema_id(void);
+bool pmc_bridge_pmu_admit_asset_path(const char *rel_path);
+bool pmc_bridge_pmu_verify_and_admit_manifest(
+    const uint8_t *canonical_msg,
+    size_t canonical_msg_len,
+    const uint8_t *sig64,
+    size_t sig_len,
+    const char *manifest_fp,
+    const char *host_fp,
+    int64_t generation,
+    int64_t embedded_gen,
+    int64_t active_gen,
+    int64_t quarantined_gen,
+    const char *paths_newline_sep
+);
+bool pmc_bridge_pmu_verify_and_admit_manifest_with_key(
+    const uint8_t *pubkey32,
+    size_t pubkey_len,
+    const uint8_t *canonical_msg,
+    size_t canonical_msg_len,
+    const uint8_t *sig64,
+    size_t sig_len,
+    const char *manifest_fp,
+    const char *host_fp,
+    int64_t generation,
+    int64_t embedded_gen,
+    int64_t active_gen,
+    int64_t quarantined_gen,
+    const char *paths_newline_sep
+);
+int64_t pmc_bridge_pmu_select_boot_slot(
+    int64_t embedded_gen,
+    int64_t active_gen,
+    int64_t staged_gen,
+    int64_t staged_strikes,
+    int64_t quarantined_gen
+);
+bool pmc_bridge_pmu_should_quarantine_strikes(int64_t strikes);
+bool pmc_bridge_pmu_can_apply_live_reload(
+    bool voice_active,
+    bool turn_active,
+    bool approval_pending,
+    bool has_unsent_draft
+);
 
 #ifdef __cplusplus
 }

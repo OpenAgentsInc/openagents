@@ -981,6 +981,247 @@ class PsionicMobileInstrumentedTest {
         }
     }
 
+    @Test
+    fun pmu1OtaStagePromoteAndTwoStrikeRollbackQuarantineOnApi35() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val appCtx = ApplicationProvider.getApplicationContext<Context>()
+
+        // Derive deterministic Ed25519 test keypair via #authority Coax Ed25519 on Android API 35
+        val seed32 = ByteArray(32) { idx -> (idx + 41).toByte() }
+        val rawPub32 = checkNotNull(PmcNativeBridge.ed25519PublicKey(seed32))
+        val pubHex = rawPub32.joinToString("") { String.format("%02x", it) }
+
+        // Read embedded WebUI manifest.json so we match exact runtimeFingerprint + reuse unchanged font hashes
+        val embManifest = JSONObject(
+            appCtx.assets.open("WebUI/manifest.json").use { it.readBytes().toString(Charsets.UTF_8) }
+        )
+        val hostFp = embManifest.getString("runtimeFingerprint")
+        val embFiles = embManifest.getJSONObject("files")
+
+        // Uncompressed Zstd Raw_Block helper supporting multi-block frames (> 128 KiB fonts)
+        fun wrapValidZstdRawFrame(raw: ByteArray): ByteArray {
+            val out = java.io.ByteArrayOutputStream(raw.size + 32)
+            out.write(byteArrayOf(0x28, 0xB5.toByte(), 0x2F, 0xFD.toByte()))
+            out.write(0xA0) // FCS_Flag=2 (4 bytes), Single_Segment=1, Checksum=0, Dict=0
+            val len = raw.size
+            out.write(byteArrayOf((len and 0xFF).toByte(), ((len shr 8) and 0xFF).toByte(), ((len shr 16) and 0xFF).toByte(), ((len shr 24) and 0xFF).toByte()))
+            val maxBlock = 128 * 1024
+            var offset = 0
+            do {
+                val chunkLen = minOf(maxBlock, raw.size - offset)
+                val isLast = if (offset + chunkLen >= raw.size) 1 else 0
+                val bh = isLast or (0 shl 1) or (chunkLen shl 3)
+                out.write(byteArrayOf((bh and 0xFF).toByte(), ((bh shr 8) and 0xFF).toByte(), ((bh shr 16) and 0xFF).toByte()))
+                if (chunkLen > 0) {
+                    out.write(raw, offset, chunkLen)
+                }
+                offset += chunkLen
+            } while (offset < raw.size)
+            return out.toByteArray()
+        }
+
+        val casMap = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
+        val casDownloads = AtomicInteger(0)
+        val activeManifestJson = AtomicReference("")
+
+        fun signManifest(gen: Long, htmlBody: String, broken: Boolean): String {
+            val htmlBytes = htmlBody.toByteArray(Charsets.UTF_8)
+            val jsText = if (broken) {
+                "window.__OTA_GEN__ = $gen; /* broken: omits boot.markInteractive */"
+            } else {
+                """
+                window.__OTA_GEN__ = $gen;
+                if (window.psionicMobileAndroid && window.psionicMobileAndroid.postMessage) {
+                  window.psionicMobileAndroid.postMessage(JSON.stringify({ id: "ota-boot-$gen", method: "boot.markInteractive", params: {} }));
+                }
+                """.trimIndent()
+            }
+            val jsBytes = jsText.toByteArray(Charsets.UTF_8)
+
+            val filesJson = JSONObject()
+            var totalBytes = 0L
+
+            fun addBlob(rel: String, raw: ByteArray) {
+                val sha = OtaSupervisor.sha256Hex(raw)
+                val zst = wrapValidZstdRawFrame(raw)
+                val zSha = OtaSupervisor.sha256Hex(zst)
+                casMap[sha] = zst
+                totalBytes += raw.size.toLong()
+                filesJson.put(
+                    rel,
+                    JSONObject()
+                        .put("sha256", sha)
+                        .put("bytes", raw.size)
+                        .put("zstdSha256", zSha)
+                        .put("zstdBytes", zst.size)
+                )
+            }
+
+            addBlob("index.html", htmlBytes)
+            addBlob("assets/ota-entry.js", jsBytes)
+
+            // Carry forward unchanged embedded font assets to prove 0-network CAS deduplication!
+            val embKeys = embFiles.keys()
+            while (embKeys.hasNext()) {
+                val rel = embKeys.next()
+                if (rel.endsWith(".woff2") || rel.endsWith(".otf")) {
+                    val raw = appCtx.assets.open("WebUI/$rel").use { it.readBytes() }
+                    addBlob(rel, raw)
+                }
+            }
+
+            val sorted = ArrayList<String>()
+            val fk = filesJson.keys()
+            while (fk.hasNext()) sorted.add(fk.next())
+            sorted.sort()
+
+            val lines = ArrayList<String>()
+            lines.add("pmu1-manifest-v1")
+            lines.add("PMU1")
+            lines.add(gen.toString())
+            lines.add(hostFp)
+            lines.add(totalBytes.toString())
+            for (rel in sorted) {
+                val f = filesJson.getJSONObject(rel)
+                lines.add("$rel:${f.getString("sha256")}:${f.getLong("bytes")}:${f.getString("zstdSha256")}:${f.getLong("zstdBytes")}")
+            }
+            val canonical = lines.joinToString("\n").toByteArray(Charsets.UTF_8)
+            val sig64 = checkNotNull(PmcNativeBridge.ed25519Sign(seed32, canonical))
+            val sigB64Url = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(sig64)
+
+            return JSONObject()
+                .put("schema", PmcNativeBridge.pmuSchemaId())
+                .put("format", "PMU1")
+                .put("generation", gen)
+                .put("runtimeFingerprint", hostFp)
+                .put("totalBytes", totalBytes)
+                .put("ed25519Signature", sigB64Url)
+                .put("files", filesJson)
+                .toString()
+        }
+
+        val otaServer = MockWebServer()
+        otaServer.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val p = request.path.orEmpty()
+                if (p == "/latest.pmu1.json") {
+                    return MockResponse()
+                        .setResponseCode(200)
+                        .setHeader("Content-Type", "application/json")
+                        .setBody(activeManifestJson.get())
+                }
+                if (p.startsWith("/cas/") && p.endsWith(".zst")) {
+                    val sha = p.removePrefix("/cas/").removeSuffix(".zst")
+                    val bytes = casMap[sha] ?: return MockResponse().setResponseCode(404)
+                    casDownloads.incrementAndGet()
+                    return MockResponse()
+                        .setResponseCode(200)
+                        .setBody(okio.Buffer().write(bytes))
+                }
+                return MockResponse().setResponseCode(404)
+            }
+        }
+        otaServer.start()
+
+        fun closeActivityCleanly(act: MainActivity) {
+            act.runOnUiThread { act.finishAndRemoveTask() }
+            instrumentation.waitForIdleSync()
+            val deadline = System.currentTimeMillis() + 5_000L
+            while (!act.isDestroyed && System.currentTimeMillis() < deadline) {
+                Thread.sleep(40)
+            }
+        }
+
+        try {
+            val feedUrl = otaServer.url("/latest.pmu1.json").toString()
+            activeManifestJson.set(
+                signManifest(
+                    gen = 2L,
+                    htmlBody = """<!doctype html><html><body style="background:#000;color:#fff"><h1>OTA Generation 2 Live</h1><script src="/assets/ota-entry.js"></script></body></html>""",
+                    broken = false
+                )
+            )
+
+            // 1. Launch #1: wait for Embedded Gen 1 boot.markInteractive, then stage healthy Gen 2
+            //    (downloads ONLY index.html + ota-entry.js = 2 blobs; 0 font downloads!)
+            val intent1 = Intent(appCtx, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                putExtra(MainActivity.EXTRA_CLEAR_OTA_ON_BOOT, "1")
+                putExtra(MainActivity.EXTRA_OTA_WATCHDOG_MS, 2500L)
+                putExtra(MainActivity.EXTRA_OTA_TEST_PUBKEY_HEX, pubHex)
+            }
+            val act1 = instrumentation.startActivitySync(intent1) as MainActivity
+            try {
+                waitForJsTruthy(
+                    act1,
+                    "Embedded Gen 1 ready",
+                    """(document.body?.innerText ?? "").includes("Psionic Code")"""
+                )
+                val stage2 = kotlinx.coroutines.runBlocking {
+                    act1.otaSupervisor.checkAndStage(feedUrl)
+                }
+                assertTrue(stage2.updated)
+                assertEquals(2L, stage2.stagedGeneration)
+                assertEquals("Expected only 2 changed blobs downloaded (fonts deduplicated)", 2, stage2.downloadedBlobs)
+                assertTrue("Expected >= 3 unchanged fonts deduplicated", stage2.reusedCachedBlobs >= 3)
+                assertEquals(2, casDownloads.get())
+            } finally {
+                closeActivityCleanly(act1)
+            }
+
+            // 2. Launch #2: boots staged Gen 2 in WebView -> fires boot.markInteractive -> promotes activeGeneration = 2,
+            //    then stages broken Gen 3!
+            val intent2 = Intent(appCtx, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                putExtra(MainActivity.EXTRA_OTA_WATCHDOG_MS, 2500L)
+                putExtra(MainActivity.EXTRA_OTA_TEST_PUBKEY_HEX, pubHex)
+            }
+            val act2 = instrumentation.startActivitySync(intent2) as MainActivity
+            try {
+                waitForJsTruthy(act2, "OTA Gen 2 rendered", """document.body.innerText.includes("OTA Generation 2 Live")""")
+                assertEquals(2L, act2.otaSupervisor.statusSnapshot().activeGeneration)
+
+                activeManifestJson.set(
+                    signManifest(
+                        gen = 3L,
+                        htmlBody = """<!doctype html><html><body style="background:#000;color:#fff"><h1>Broken Gen 3</h1><script src="/assets/ota-entry.js"></script></body></html>""",
+                        broken = true
+                    )
+                )
+                val stage3 = kotlinx.coroutines.runBlocking {
+                    act2.otaSupervisor.checkAndStage(feedUrl)
+                }
+                assertEquals(3L, stage3.stagedGeneration)
+            } finally {
+                closeActivityCleanly(act2)
+            }
+
+            // 3. Launch #3: boots broken Gen 3 (Strike 1) -> 2.5s watchdog expires -> automatically reloads Gen 2!
+            val act3 = instrumentation.startActivitySync(intent2) as MainActivity
+            try {
+                waitForJsTruthy(act3, "Fallback to Gen 2 after Strike 1", """document.body.innerText.includes("OTA Generation 2 Live")""")
+                assertEquals(1L, act3.otaSupervisor.statusSnapshot().stagedStrikes)
+            } finally {
+                closeActivityCleanly(act3)
+            }
+
+            // 4. Launch #4: boots broken Gen 3 (Strike 2) -> 2.5s watchdog expires -> permanently quarantines Gen 3 & reloads Gen 2!
+            val act4 = instrumentation.startActivitySync(intent2) as MainActivity
+            try {
+                waitForJsTruthy(act4, "Fallback to Gen 2 after Strike 2 quarantine", """document.body.innerText.includes("OTA Generation 2 Live")""")
+                val finalStatus = act4.otaSupervisor.statusSnapshot()
+                assertEquals(2L, finalStatus.activeGeneration)
+                assertEquals(0L, finalStatus.stagedGeneration)
+                assertEquals(listOf(3L), finalStatus.quarantinedGenerations)
+            } finally {
+                closeActivityCleanly(act4)
+            }
+        } finally {
+            runCatching { otaServer.shutdown() }
+            File(appCtx.filesDir, "PsionicOTA").deleteRecursively()
+        }
+    }
+
     private fun tapDomElement(activity: MainActivity, selectorJs: String, label: String) {
         val coordsRaw = evalJsSync(
             activity,

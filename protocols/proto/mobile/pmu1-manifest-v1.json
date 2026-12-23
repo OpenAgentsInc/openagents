@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "title": "Psionic Code Mobile PMU1 Content-Addressed zstd OTA Manifest (v1)",
+  "contracts": [
+    {
+      "id": "oa.psionic.mobile.pmu1.v1",
+      "description": "Ed25519-signed, runtimeFingerprint-pinned, content-addressed zstd WebUI over-the-air update manifest with 30-second boot.markInteractive health window and 2-strike rollback quarantine.",
+      "canonical_signing_prefix": "pmu1-manifest-v1",
+      "forbidden_extensions": [
+        ".wasm",
+        ".dylib",
+        ".so",
+        ".dex",
+        ".jar"
+      ],
+      "manifest_fields": {
+        "schema": "oa.psionic.mobile.pmu1.v1",
+        "format": "PMU1",
+        "generation": "integer > 0 (strictly monotonic above embeddedGeneration and activeGeneration)",
+        "runtimeFingerprint": "string (64 lowercase hex chars: sha256 over mobile-bridge-rpc-v1.json + mobile .coax sources)",
+        "createdAt": "string (ISO-8601 UTC timestamp)",
+        "totalBytes": "integer >= 0 (uncompressed WebUI byte total)",
+        "totalZstdBytes": "integer >= 0 (compressed CAS byte total)",
+        "keyId": "string (release Ed25519 key identifier)",
+        "ed25519Signature": "string (base64url 64-byte RFC 8032 signature over canonical PMU1 signing payload)",
+        "files": "Record<relPath, { sha256: hex64, bytes: uint, zstdSha256: hex64, zstdBytes: uint }>"
+      },
+      "boot_slot_codes": {
+        "0": "embedded",
+        "1": "active_ota",
+        "2": "staged_ota"
+      },
+      "rollback_policy": {
+        "interactive_watchdog_ms": 30000,
+        "quarantine_strike_threshold": 2
+      }
+    }
+  ]
+}

@@ -9,15 +9,20 @@ import {
   type MobileFuzzyMatch,
   type MobileInitSnapshot,
   type MobileNetworkChangeEvent,
+  type MobileOtaApplyResult,
+  type MobileOtaStageResult,
+  type MobileOtaStatus,
   type MobileSseFrameEvent,
   type PairedHostSummary,
   type PendingPairPreview,
   PSIONIC_MOBILE_BRIDGE_SCHEMA_V1,
+  PSIONIC_MOBILE_PMU1_SCHEMA_V1,
   PSIONIC_MOBILE_RPC_METHODS
 } from "@openagentsinc/shared/mobile-bridge.ts"
 
 export {
   PSIONIC_MOBILE_BRIDGE_SCHEMA_V1,
+  PSIONIC_MOBILE_PMU1_SCHEMA_V1,
   PSIONIC_MOBILE_RPC_METHODS,
   type CandidateRouteKind,
   type CandidateRouteUrl,
@@ -29,6 +34,9 @@ export {
   type MobileFuzzyMatch,
   type MobileInitSnapshot,
   type MobileNetworkChangeEvent,
+  type MobileOtaApplyResult,
+  type MobileOtaStageResult,
+  type MobileOtaStatus,
   type MobileSseFrameEvent,
   type PairedHostSummary,
   type PendingPairPreview
@@ -348,7 +356,19 @@ const parseBridgeRpcResult = (raw: unknown): MobileBridgeRpcResult => {
     streamId: typeof r["streamId"] === "string" ? r["streamId"] : undefined,
     matches: Array.isArray(r["matches"])
       ? (r["matches"] as ReadonlyArray<MobileFuzzyMatch>)
-      : undefined
+      : undefined,
+    ota:
+      typeof r["ota"] === "object" && r["ota"] !== null
+        ? (r["ota"] as MobileOtaStatus)
+        : undefined,
+    otaStage:
+      typeof r["otaStage"] === "object" && r["otaStage"] !== null
+        ? (r["otaStage"] as MobileOtaStageResult)
+        : undefined,
+    otaApply:
+      typeof r["otaApply"] === "object" && r["otaApply"] !== null
+        ? (r["otaApply"] as MobileOtaApplyResult)
+        : undefined
   }
 }
 
@@ -748,6 +768,67 @@ async function runBrowserBridgeFallback(
         browserFallbackStreams.delete(params.streamId)
       }
       return { ok: true }
+    }
+    case "ota.getStatus": {
+      const ota: MobileOtaStatus = {
+        schema: PSIONIC_MOBILE_PMU1_SCHEMA_V1,
+        bootSlot: "embedded",
+        embeddedGeneration: 1,
+        activeGeneration: 0,
+        stagedGeneration: 0,
+        stagedStrikes: 0,
+        quarantinedGenerations: [],
+        runtimeFingerprint: "0".repeat(64)
+      }
+      return { ota }
+    }
+    case "ota.checkAndStage": {
+      const ota: MobileOtaStatus = {
+        schema: PSIONIC_MOBILE_PMU1_SCHEMA_V1,
+        bootSlot: "embedded",
+        embeddedGeneration: 1,
+        activeGeneration: 0,
+        stagedGeneration: 0,
+        stagedStrikes: 0,
+        quarantinedGenerations: [],
+        runtimeFingerprint: "0".repeat(64),
+        ...(params.feedUrl ? { feedUrl: params.feedUrl } : {})
+      }
+      return {
+        otaStage: {
+          updated: false,
+          stagedGeneration: 0,
+          downloadedBlobs: 0,
+          reusedCachedBlobs: 0,
+          downloadedBytes: 0,
+          status: ota
+        }
+      }
+    }
+    case "ota.applyStaged": {
+      const busy =
+        params.voiceActive === true ||
+        params.turnActive === true ||
+        params.approvalPending === true ||
+        params.hasUnsentDraft === true
+      const ota: MobileOtaStatus = {
+        schema: PSIONIC_MOBILE_PMU1_SCHEMA_V1,
+        bootSlot: "embedded",
+        embeddedGeneration: 1,
+        activeGeneration: 0,
+        stagedGeneration: 0,
+        stagedStrikes: 0,
+        quarantinedGenerations: [],
+        runtimeFingerprint: "0".repeat(64)
+      }
+      return {
+        otaApply: {
+          applied: false,
+          activeGeneration: 0,
+          deferredReason: busy ? "session_busy_or_draft_unsent" : "no_staged_update",
+          status: ota
+        }
+      }
     }
   }
 }

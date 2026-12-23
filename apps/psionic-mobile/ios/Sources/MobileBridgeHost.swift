@@ -11,6 +11,8 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
     weak var webView: WKWebView?
     weak var presentingController: UIViewController?
     let serverLink = ServerLinkManager()
+    var otaSupervisor: OtaSupervisor?
+    var onReloadWebUI: (() -> Void)?
     private(set) var markedInteractive = false
     var pendingPairUri: String?
 
@@ -68,6 +70,7 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
 
         case "boot.markInteractive":
             markedInteractive = true
+            otaSupervisor?.markInteractive()
             sendReply(id: callId, ok: true, result: ["ok": true], error: nil)
 
         case "core.ping":
@@ -254,9 +257,61 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
             serverLink.closeSseStream(streamId: streamId)
             sendReply(id: callId, ok: true, result: ["ok": true], error: nil)
 
+        case "ota.getStatus":
+            guard let ota = otaSupervisor else {
+                sendReply(id: callId, ok: false, result: nil, error: "OTA supervisor unavailable")
+                return
+            }
+            sendReply(id: callId, ok: true, result: ["ota": ota.statusSnapshot().toDictionary()], error: nil)
+
+        case "ota.checkAndStage":
+            guard let ota = otaSupervisor else {
+                sendReply(id: callId, ok: false, result: nil, error: "OTA supervisor unavailable")
+                return
+            }
+            let feedUrl = params["feedUrl"] as? String
+            Task { @MainActor in
+                do {
+                    let outcome = try await ota.checkAndStage(overrideFeedUrl: feedUrl)
+                    self.sendReply(
+                        id: callId,
+                        ok: true,
+                        result: ["otaStage": outcome.toDictionary()],
+                        error: nil
+                    )
+                } catch {
+                    self.sendReply(id: callId, ok: false, result: nil, error: error.localizedDescription)
+                }
+            }
+
+        case "ota.applyStaged":
+            guard let ota = otaSupervisor else {
+                sendReply(id: callId, ok: false, result: nil, error: "OTA supervisor unavailable")
+                return
+            }
+            let voiceActive = (params["voiceActive"] as? Bool) ?? false
+            let turnActive = (params["turnActive"] as? Bool) ?? false
+            let approvalPending = (params["approvalPending"] as? Bool) ?? false
+            let hasUnsentDraft = (params["hasUnsentDraft"] as? Bool) ?? false
+            let (outcome, reloadRoot) = ota.applyStagedIfIdle(
+                voiceActive: voiceActive,
+                turnActive: turnActive,
+                approvalPending: approvalPending,
+                hasUnsentDraft: hasUnsentDraft
+            )
+            sendReply(id: callId, ok: true, result: ["otaApply": outcome.toDictionary()], error: nil)
+            if reloadRoot != nil {
+                markedInteractive = false
+                onReloadWebUI?()
+            }
+
         default:
             sendReply(id: callId, ok: false, result: nil, error: "Unhandled RPC method: \(method)")
         }
+    }
+
+    func resetInteractiveBeforeReload() {
+        markedInteractive = false
     }
 
     static func makeInitSnapshot(delivery: String, pendingPairUri: String? = nil) -> [String: Any] {

@@ -26,6 +26,8 @@ class MobileBridgeHost(
     private val buildNumber: String = "2",
     initialDelivery: String = "embedded",
     initialPairUri: String? = null,
+    val otaSupervisor: OtaSupervisor? = null,
+    private val onReloadWebUI: (() -> Unit)? = null,
     private val customJsEvaluator: ((String) -> Unit)? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -61,6 +63,10 @@ class MobileBridgeHost(
     fun detach() {
         this.activityRef = null
         this.webViewRef = null
+    }
+
+    fun resetInteractiveBeforeReload() {
+        markedInteractive = false
     }
 
     fun forwardIncomingDeepLink(urlString: String) {
@@ -118,6 +124,7 @@ class MobileBridgeHost(
 
             "boot.markInteractive" -> {
                 markedInteractive = true
+                otaSupervisor?.markInteractive()
                 sendReply(id = callId, ok = true, result = JSONObject().put("ok", true), error = null)
             }
 
@@ -321,6 +328,47 @@ class MobileBridgeHost(
                 val streamId = params.optString("streamId", "")
                 serverLink.closeSseStream(streamId)
                 sendReply(id = callId, ok = true, result = JSONObject().put("ok", true), error = null)
+            }
+
+            "ota.getStatus" -> {
+                val ota = otaSupervisor
+                if (ota == null) {
+                    sendReply(id = callId, ok = false, result = null, error = "OTA supervisor unavailable")
+                } else {
+                    sendReply(id = callId, ok = true, result = JSONObject().put("ota", ota.statusSnapshot().toJson()), error = null)
+                }
+            }
+
+            "ota.checkAndStage" -> {
+                val ota = otaSupervisor
+                if (ota == null) {
+                    sendReply(id = callId, ok = false, result = null, error = "OTA supervisor unavailable")
+                } else {
+                    val feedUrl = params.optString("feedUrl", "").takeIf { it.isNotEmpty() }
+                    launchBridgeTask(callId) {
+                        val stage = ota.checkAndStage(feedUrl)
+                        JSONObject().put("otaStage", stage.toJson())
+                    }
+                }
+            }
+
+            "ota.applyStaged" -> {
+                val ota = otaSupervisor
+                if (ota == null) {
+                    sendReply(id = callId, ok = false, result = null, error = "OTA supervisor unavailable")
+                } else {
+                    val (applyModel, shouldReload) = ota.applyStagedIfIdle(
+                        voiceActive = params.optBoolean("voiceActive", false),
+                        turnActive = params.optBoolean("turnActive", false),
+                        approvalPending = params.optBoolean("approvalPending", false),
+                        hasUnsentDraft = params.optBoolean("hasUnsentDraft", false)
+                    )
+                    sendReply(id = callId, ok = true, result = JSONObject().put("otaApply", applyModel.toJson()), error = null)
+                    if (shouldReload) {
+                        markedInteractive = false
+                        mainHandler.post { onReloadWebUI?.invoke() }
+                    }
+                }
             }
 
             else -> {

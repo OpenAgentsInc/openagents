@@ -4,6 +4,7 @@ import WebKit
 @MainActor
 final class MobileWebViewController: UIViewController, WKNavigationDelegate {
     let bridgeHost = MobileBridgeHost()
+    private var otaSupervisor: OtaSupervisor?
     private var webView: WKWebView!
 
     override var preferredStatusBarStyle: UIStatusBarStyle {
@@ -25,10 +26,40 @@ final class MobileWebViewController: UIViewController, WKNavigationDelegate {
         let config = WKWebViewConfiguration()
         let webRoot = Bundle.main.resourceURL?.appendingPathComponent("WebUI")
             ?? Bundle.main.bundleURL.appendingPathComponent("WebUI")
-        config.setURLSchemeHandler(MobileWebSchemeHandler(rootURL: webRoot), forURLScheme: "psionic")
+        let ota = OtaSupervisor(embeddedWebRoot: webRoot)
+        self.otaSupervisor = ota
+        bridgeHost.otaSupervisor = ota
+
+        let (entryURL, deliveryMode) = Self.resolveEntryURL()
+        if deliveryMode == "embedded" {
+            _ = ota.selectAndArmBootSlot()
+        }
+
+        ota.onReloadFallbackRequired = { [weak self] _ in
+            Task { @MainActor in
+                self?.reloadEmbeddedSlot()
+            }
+        }
+        if deliveryMode == "embedded" {
+            ota.onBootInteractiveConfirmed = { [weak ota] in
+                guard let ota, ota.statusSnapshot().feedUrl != nil else { return }
+                Task.detached(priority: .utility) {
+                    _ = try? await ota.checkAndStage()
+                }
+            }
+        }
+        bridgeHost.onReloadWebUI = { [weak self] in
+            self?.reloadEmbeddedSlot()
+        }
+
+        config.setURLSchemeHandler(
+            MobileWebSchemeHandler(rootURLProvider: { [weak ota] in
+                ota?.activeWebRootURL() ?? webRoot
+            }),
+            forURLScheme: "psionic"
+        )
 
         let contentController = WKUserContentController()
-        let (entryURL, deliveryMode) = Self.resolveEntryURL()
         let snapshot = MobileBridgeHost.makeInitSnapshot(
             delivery: deliveryMode,
             pendingPairUri: bridgeHost.pendingPairUri
@@ -71,6 +102,12 @@ final class MobileWebViewController: UIViewController, WKNavigationDelegate {
         ])
 
         wv.load(URLRequest(url: entryURL))
+    }
+
+    private func reloadEmbeddedSlot() {
+        bridgeHost.resetInteractiveBeforeReload()
+        guard let url = URL(string: "psionic://app/index.html") else { return }
+        webView?.load(URLRequest(url: url))
     }
 
     func handleIncomingURL(_ url: URL) {

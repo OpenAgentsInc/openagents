@@ -15,9 +15,15 @@ mkdir -p "$ios_dir/Generated"
   > "$ios_dir/Generated/psionic_mobile_core.c"
 
 echo "==> [2/4] Building @openagentsinc/psionic-mobile Darklit WebUI bundle..."
-pnpm --dir "$app_dir" build
+PSIONIC_EMBEDDED_GENERATION="${PSIONIC_EMBEDDED_GENERATION:-1}" pnpm --dir "$app_dir" build
 rm -rf "$ios_dir/Generated/WebUI"
 cp -R "$app_dir/dist" "$ios_dir/Generated/WebUI"
+node -e '
+const m = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+if (!Number.isInteger(m.embeddedGeneration) || !/^[0-9a-f]{64}$/.test(m.runtimeFingerprint ?? "")) {
+  throw new Error("Missing embeddedGeneration or 64-hex runtimeFingerprint in WebUI/manifest.json");
+}
+' "$ios_dir/Generated/WebUI/manifest.json"
 
 echo "==> [3/4] Generating PsionicMobile.xcodeproj with xcodegen..."
 xcodegen generate --spec "$ios_dir/project.yml"

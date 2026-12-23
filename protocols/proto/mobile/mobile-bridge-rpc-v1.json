@@ -20,7 +20,10 @@
         "search.fuzzyRank",
         "transport.request",
         "transport.openSse",
-        "transport.closeSse"
+        "transport.closeSse",
+        "ota.getStatus",
+        "ota.checkAndStage",
+        "ota.applyStaged"
       ],
       "init_snapshot_fields": {
         "schema": "oa.psionic.mobile.v1",

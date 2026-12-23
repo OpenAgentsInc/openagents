@@ -192,6 +192,61 @@ final class PsionicMobileUITests: XCTestCase {
     }
 
     @MainActor
+    func testOtaPmu1StagePromoteAndTwoStrikeRollbackQuarantine() throws {
+        guard let gen2Feed = ProcessInfo.processInfo.environment["PSIONIC_E2E_OTA_GEN2_FEED_URL"],
+              let gen3BrokenFeed = ProcessInfo.processInfo.environment["PSIONIC_E2E_OTA_GEN3_BROKEN_FEED_URL"],
+              !gen2Feed.isEmpty,
+              !gen3BrokenFeed.isEmpty
+        else {
+            throw XCTSkip("PSIONIC_E2E_OTA_GEN2_FEED_URL not set; skipping PMU1 OTA Simulator E2E.")
+        }
+
+        // 1. Cold start #1 on embedded gen 1: background checkAndStage downloads Gen 2 CAS delta
+        let app1 = XCUIApplication()
+        app1.launchEnvironment["PSIONIC_CLEAR_OTA_ON_BOOT"] = "1"
+        app1.launchEnvironment["PSIONIC_OTA_FEED_URL"] = gen2Feed
+        app1.launchEnvironment["PSIONIC_OTA_WATCHDOG_MS"] = "1200"
+        app1.launch()
+        XCTAssertTrue(app1.staticTexts["Psionic Code"].waitForExistence(timeout: 12))
+        // Allow background checkAndStage to stage Gen 2 from loopback server
+        Thread.sleep(forTimeInterval: 1.5)
+        app1.terminate()
+
+        // 2. Cold start #2: boots staged Gen 2, renders Gen 2 UI, fires boot.markInteractive -> promotes Gen 2,
+        //    and stages broken Gen 3 in the background!
+        let app2 = XCUIApplication()
+        app2.launchEnvironment["PSIONIC_OTA_FEED_URL"] = gen3BrokenFeed
+        app2.launchEnvironment["PSIONIC_OTA_WATCHDOG_MS"] = "1200"
+        app2.launch()
+        XCTAssertTrue(app2.staticTexts["OTA Generation 2 Live"].waitForExistence(timeout: 10))
+        Thread.sleep(forTimeInterval: 1.5)
+        app2.terminate()
+
+        // 3. Cold start #3: boots broken Gen 3 (Strike 1) -> never calls boot.markInteractive ->
+        //    1.2s watchdog expires and immediately reloads fallback Gen 2!
+        let app3 = XCUIApplication()
+        app3.launchEnvironment["PSIONIC_OTA_WATCHDOG_MS"] = "1200"
+        app3.launch()
+        XCTAssertTrue(app3.staticTexts["OTA Generation 2 Live"].waitForExistence(timeout: 10))
+        app3.terminate()
+
+        // 4. Cold start #4: boots broken Gen 3 (Strike 2) -> 1.2s watchdog expires ->
+        //    permanently quarantines Gen 3 and reloads fallback Gen 2!
+        let app4 = XCUIApplication()
+        app4.launchEnvironment["PSIONIC_OTA_WATCHDOG_MS"] = "1200"
+        app4.launch()
+        XCTAssertTrue(app4.staticTexts["OTA Generation 2 Live"].waitForExistence(timeout: 10))
+        app4.terminate()
+
+        // 5. Cold start #5: boots directly into active_ota Gen 2 (0 delay, Gen 3 quarantined)
+        let app5 = XCUIApplication()
+        app5.launchEnvironment["PSIONIC_OTA_WATCHDOG_MS"] = "1200"
+        app5.launch()
+        XCTAssertTrue(app5.staticTexts["OTA Generation 2 Live"].waitForExistence(timeout: 5))
+        app5.terminate()
+    }
+
+    @MainActor
     private func saveShotIfRequested(dir: String?, name: String) {
         guard let dir, !dir.isEmpty else { return }
         let shot = XCUIScreen.main.screenshot()

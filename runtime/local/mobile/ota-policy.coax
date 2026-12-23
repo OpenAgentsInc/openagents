@@ -1,0 +1,287 @@
+// Headless #authority Coax OTA admission, Ed25519 manifest signature verification,
+// asset-extension quarantine, 2-strike boot-slot rollback, and idle live-reload
+// policy for Psionic Code Mobile PMU1 (oa.psionic.mobile.pmu1.v1, #15041).
+// Loaded into runtime/local/mobile/psionic-mobile-core.coax via `#load "ota-policy.coax";`.
+
+PMU_SLOT_EMBEDDED :: 0;
+PMU_SLOT_ACTIVE_OTA :: 1;
+PMU_SLOT_STAGED_OTA :: 2;
+
+// Pinned 32-byte OpenAgents release Ed25519 public key (OPENAGENTS_RELEASE_SIGNING_PUBLIC_JWK_X:
+// P9steasTKRx6gr9QQlbah4kXm17aAh2wLHLAL-Txwak).
+PMU_RELEASE_PUBKEY_32 :: [32] u8.[
+  0x3f, 0xdb, 0x2d, 0x79, 0xab, 0x13, 0x29, 0x1c,
+  0x7a, 0x82, 0xbf, 0x50, 0x42, 0x56, 0xda, 0x87,
+  0x89, 0x17, 0x9b, 0x5e, 0xda, 0x02, 0x1d, 0xb0,
+  0x2c, 0x72, 0xc0, 0x2f, 0xe4, 0xf1, 0xc1, 0xa9
+];
+
+pmu_schema_id :: () -> string #export_c #pure {
+  return "oa.psionic.mobile.pmu1.v1";
+}
+
+pmu_has_forbidden_ext :: (path: string) -> bool #effects(reads, traps) {
+  return pmc_has_forbidden_ext(path)
+    || pmc_ends_with(path, ".dex")
+    || pmc_ends_with(path, ".jar");
+}
+
+pmu_admit_asset_path :: (rel_path: string) -> bool #export_c #effects(reads, traps) {
+  return pmc_path_safe(rel_path)
+    && rel_path[0] != '/'
+    && !pmu_has_forbidden_ext(rel_path);
+}
+
+pmu_admit_manifest_paths :: (paths_newline_sep: string) -> bool #export_c #effects(reads, traps) {
+  has_index := false;
+  line_start := 0;
+  for i: 0..<paths_newline_sep.count { // mutant: equivalent // leading '\n' at i=0 fails empty seg or fails pmc_path_safe(c <= 32) in next slice
+    if paths_newline_sep[i] == '\n' {
+      seg := paths_newline_sep[line_start..<i];
+      if !pmu_admit_asset_path(seg) { return false; }
+      if seg == "index.html" { has_index = true; }
+      line_start = i + 1;
+    }
+  }
+  tail := paths_newline_sep[line_start..<paths_newline_sep.count];
+  if !pmu_admit_asset_path(tail) { return false; }
+  if tail == "index.html" { has_index = true; }
+  return has_index;
+}
+
+pmu_verify_and_admit_manifest_with_key :: (
+  pubkey32: [] u8,
+  canonical_msg: [] u8,
+  sig64: [] u8,
+  manifest_fp: string,
+  host_fp: string,
+  generation: int,
+  embedded_gen: int,
+  active_gen: int,
+  quarantined_gen: int,
+  paths_newline_sep: string
+) -> bool #export_c #effects(all) {
+  if canonical_msg.count == 0 { return false; }
+  if embedded_gen < 0 || active_gen < 0 { return false; }
+  if generation <= embedded_gen || generation <= active_gen { return false; }
+  if generation == quarantined_gen { return false; }
+  if manifest_fp.count != 64 || manifest_fp != host_fp { return false; }
+  if !pmu_admit_manifest_paths(paths_newline_sep) { return false; }
+  return ed25519_verify(sig64, canonical_msg, pubkey32);
+}
+
+pmu_verify_and_admit_manifest :: (
+  canonical_msg: [] u8,
+  sig64: [] u8,
+  manifest_fp: string,
+  host_fp: string,
+  generation: int,
+  embedded_gen: int,
+  active_gen: int,
+  quarantined_gen: int,
+  paths_newline_sep: string
+) -> bool #export_c #effects(all) {
+  pk := PMU_RELEASE_PUBKEY_32;
+  return pmu_verify_and_admit_manifest_with_key(
+    pk[..],
+    canonical_msg,
+    sig64,
+    manifest_fp,
+    host_fp,
+    generation,
+    embedded_gen,
+    active_gen,
+    quarantined_gen,
+    paths_newline_sep
+  );
+}
+
+// Selects WebUI boot slot: 0 = embedded, 1 = active_ota, 2 = staged_ota.
+// Enforces 2-strike rollback quarantine: staged_strikes >= 2 or staged_gen == quarantined_gen
+// bypasses staged_ota and falls back to active_ota (if healthy & > embedded_gen) or embedded.
+pmu_select_boot_slot :: (
+  embedded_gen: int,
+  active_gen: int,
+  staged_gen: int,
+  staged_strikes: int,
+  quarantined_gen: int
+) -> int #export_c #pure {
+  if embedded_gen < 0 { return PMU_SLOT_EMBEDDED; }
+  if staged_gen > embedded_gen
+    && staged_gen > active_gen
+    && staged_gen != quarantined_gen
+    && staged_strikes >= 0
+    && staged_strikes < 2
+  {
+    return PMU_SLOT_STAGED_OTA;
+  }
+  if active_gen > embedded_gen && active_gen != quarantined_gen {
+    return PMU_SLOT_ACTIVE_OTA;
+  }
+  return PMU_SLOT_EMBEDDED;
+}
+
+pmu_should_quarantine_strikes :: (strikes: int) -> bool #export_c #pure {
+  return strikes >= 2;
+}
+
+pmu_can_apply_live_reload :: (
+  voice_active: bool,
+  turn_active: bool,
+  approval_pending: bool,
+  has_unsent_draft: bool
+) -> bool #export_c #pure {
+  return !voice_active && !turn_active && !approval_pending && !has_unsent_draft;
+}
+
+#test "pmu_schema_id, pmu_admit_asset_path, and pmu_admit_manifest_paths reject forbidden extensions and missing index.html" {
+  #assert pmu_schema_id() == "oa.psionic.mobile.pmu1.v1";
+
+  #assert pmu_has_forbidden_ext("a.wasm");
+  #assert pmu_has_forbidden_ext("a.dylib");
+  #assert pmu_has_forbidden_ext("a.so");
+  #assert pmu_has_forbidden_ext("classes.dex");
+  #assert pmu_has_forbidden_ext(".dex");
+  #assert pmu_has_forbidden_ext("payload.jar");
+  #assert pmu_has_forbidden_ext(".jar");
+  #assert !pmu_has_forbidden_ext("index.html");
+  #assert !pmu_has_forbidden_ext("assets/index.js");
+
+  #assert pmu_admit_asset_path("index.html");
+  #assert pmu_admit_asset_path("assets/PsionicSans-Variable.woff2");
+  #assert !pmu_admit_asset_path("");
+  #assert !pmu_admit_asset_path("/index.html");
+  #assert !pmu_admit_asset_path("../index.html");
+  #assert !pmu_admit_asset_path("assets/kern.wasm");
+  #assert !pmu_admit_asset_path("assets/lib.dylib");
+  #assert !pmu_admit_asset_path("assets/lib.so");
+  #assert !pmu_admit_asset_path("assets/classes.dex");
+  #assert !pmu_admit_asset_path("assets/plugin.jar");
+
+  #assert !pmu_admit_manifest_paths("");
+  #assert pmu_admit_manifest_paths("index.html");
+  #assert pmu_admit_manifest_paths("index.html\nassets/app.js");
+  #assert pmu_admit_manifest_paths("assets/app.js\nindex.html");
+  #assert pmu_admit_manifest_paths("assets/a.css\nindex.html\nassets/b.js");
+  #assert !pmu_admit_manifest_paths("assets/app.js");
+  #assert !pmu_admit_manifest_paths("assets/a.css\nassets/b.js");
+  #assert !pmu_admit_manifest_paths("\nindex.html");
+  #assert !pmu_admit_manifest_paths("index.html\n");
+  #assert !pmu_admit_manifest_paths("index.html\n\nassets/app.js");
+  #assert !pmu_admit_manifest_paths("index.html\nassets/evil.wasm");
+  #assert !pmu_admit_manifest_paths("assets/evil.dex\nindex.html");
+  #assert !pmu_admit_manifest_paths("index.html\nassets/evil.jar");
+  #assert !pmu_admit_manifest_paths("index.html\n/abs.js");
+}
+
+#test "pmu_verify_and_admit_manifest verifies pinned release Ed25519 signature, fingerprint, monotonic generation, and quarantine" #steps 80000000 {
+  fp := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  fp_diff := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab";
+  fp_short := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  fp_long := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+  canonical_str := "pmu1-manifest-v1\nPMU1\n2\naaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n1024\nassets/app.js:1111111111111111111111111111111111111111111111111111111111111111:512\nindex.html:2222222222222222222222222222222222222222222222222222222222222222:512";
+  msg_buf: [512] u8;
+  msg_len := canonical_str.count;
+  for i: 0..<msg_len { msg_buf[i] = canonical_str[i]; }
+  msg_slice := msg_buf[0..<msg_len];
+
+  sig_hex := "9bd8c82a04ca7f5cffe9be9cf9accee684ecf5d894f3a0949bf1271b16763d09f4427c87afe8f0ebb8968d84b9a4050d988eb2458a19125fb9bba95c4d9b1e06";
+  sig_buf: [64] u8;
+  _ = cb_unhex(sig_hex, sig_buf[..]);
+
+  paths_ok := "assets/app.js\nindex.html";
+
+  // 1. Valid pinned release Ed25519 signature & monotonic generation (2 > embedded 1, 2 > active 0)
+  #assert pmu_verify_and_admit_manifest(msg_slice, sig_buf[..], fp, fp, 2, 1, 0, 0, paths_ok);
+  #assert pmu_verify_and_admit_manifest(msg_slice, sig_buf[..], fp, fp, 3, 0, 0, -1, paths_ok);
+
+  // 2. Tampered signature or message bytes fail closed
+  sig_buf[10] ^= 0x01;
+  #assert !pmu_verify_and_admit_manifest(msg_slice, sig_buf[..], fp, fp, 2, 1, 0, 0, paths_ok);
+  sig_buf[10] ^= 0x01;
+
+  msg_buf[20] ^= 0x01;
+  #assert !pmu_verify_and_admit_manifest(msg_buf[0..<msg_len], sig_buf[..], fp, fp, 2, 1, 0, 0, paths_ok);
+  msg_buf[20] ^= 0x01;
+
+  // 3. Slice length guards (pubkey != 32, sig != 64, empty msg vs 1-byte msg)
+  pk_copy := PMU_RELEASE_PUBKEY_32;
+  empty_u8: [1] u8;
+  sig_65: [65] u8;
+  pk_33: [33] u8;
+  #assert !pmu_verify_and_admit_manifest_with_key(pk_copy[0..<31], msg_slice, sig_buf[..], fp, fp, 2, 1, 0, 0, paths_ok);
+  #assert !pmu_verify_and_admit_manifest_with_key(pk_33[..], msg_slice, sig_buf[..], fp, fp, 2, 1, 0, 0, paths_ok);
+  #assert !pmu_verify_and_admit_manifest_with_key(pk_copy[..], msg_slice, sig_buf[0..<63], fp, fp, 2, 1, 0, 0, paths_ok);
+  #assert !pmu_verify_and_admit_manifest_with_key(pk_copy[..], msg_slice, sig_65[..], fp, fp, 2, 1, 0, 0, paths_ok);
+
+  test_seed: [32] u8;
+  for i: 0..<32 { test_seed[i] = cast(u8) (i + 7); }
+  test_pk: [32] u8;
+  #assert ed25519_public_key(test_seed[..], test_pk[..]);
+  sig_empty: [64] u8;
+  #assert ed25519_sign(test_seed[..], empty_u8[0..<0], sig_empty[..]);
+  #assert !pmu_verify_and_admit_manifest_with_key(test_pk[..], empty_u8[0..<0], sig_empty[..], fp, fp, 2, 1, 0, 0, paths_ok);
+  one_byte := [1] u8.['M'];
+  sig_one: [64] u8;
+  #assert ed25519_sign(test_seed[..], one_byte[..], sig_one[..]);
+  #assert pmu_verify_and_admit_manifest_with_key(test_pk[..], one_byte[..], sig_one[..], fp, fp, 2, 1, 0, 0, paths_ok);
+
+  // 4. Generation monotonicity, negative baseline guards, and quarantine check
+  #assert !pmu_verify_and_admit_manifest(msg_slice, sig_buf[..], fp, fp, 2, -1, 0, 0, paths_ok);
+  #assert !pmu_verify_and_admit_manifest(msg_slice, sig_buf[..], fp, fp, 2, 0, -1, 0, paths_ok);
+  #assert !pmu_verify_and_admit_manifest(msg_slice, sig_buf[..], fp, fp, 1, 1, 0, 0, paths_ok);
+  #assert !pmu_verify_and_admit_manifest(msg_slice, sig_buf[..], fp, fp, 0, 1, 0, -1, paths_ok);
+  #assert !pmu_verify_and_admit_manifest(msg_slice, sig_buf[..], fp, fp, 2, 1, 2, 0, paths_ok);
+  #assert !pmu_verify_and_admit_manifest(msg_slice, sig_buf[..], fp, fp, 2, 1, 3, 0, paths_ok);
+  #assert !pmu_verify_and_admit_manifest(msg_slice, sig_buf[..], fp, fp, 2, 1, 0, 2, paths_ok);
+
+  // 5. Runtime fingerprint exact 64-hex equality & forbidden asset path checks
+  #assert !pmu_verify_and_admit_manifest(msg_slice, sig_buf[..], fp, fp_diff, 2, 1, 0, 0, paths_ok);
+  #assert !pmu_verify_and_admit_manifest(msg_slice, sig_buf[..], fp_short, fp_short, 2, 1, 0, 0, paths_ok);
+  #assert !pmu_verify_and_admit_manifest(msg_slice, sig_buf[..], fp_long, fp_long, 2, 1, 0, 0, paths_ok);
+  #assert !pmu_verify_and_admit_manifest(msg_slice, sig_buf[..], fp, fp, 2, 1, 0, 0, "index.html\nassets/evil.wasm");
+  #assert !pmu_verify_and_admit_manifest(msg_slice, sig_buf[..], fp, fp, 2, 1, 0, 0, "assets/only.js");
+}
+
+#test "pmu_select_boot_slot, pmu_should_quarantine_strikes, and pmu_can_apply_live_reload enforce 2-strike rollback and idle gating" {
+  // Invalid embedded_gen < 0 falls back safely to embedded (0); embedded_gen == 0 still evaluates normally
+  #assert pmu_select_boot_slot(-1, 2, 3, 0, 0) == PMU_SLOT_EMBEDDED;
+  #assert pmu_select_boot_slot(0, 0, 1, 0, -1) == PMU_SLOT_STAGED_OTA;
+  #assert pmu_select_boot_slot(0, 1, 0, 0, -1) == PMU_SLOT_ACTIVE_OTA;
+
+  // Baseline embedded when no newer OTA exists
+  #assert pmu_select_boot_slot(1, 0, 0, 0, 0) == PMU_SLOT_EMBEDDED;
+  #assert pmu_select_boot_slot(1, 1, 1, 0, 0) == PMU_SLOT_EMBEDDED;
+
+  // Staged OTA selected on strike 0 and strike 1 when > embedded & > active & != quarantined
+  #assert pmu_select_boot_slot(1, 0, 2, 0, 0) == PMU_SLOT_STAGED_OTA;
+  #assert pmu_select_boot_slot(1, 2, 3, 0, 0) == PMU_SLOT_STAGED_OTA;
+  #assert pmu_select_boot_slot(1, 2, 3, 1, 0) == PMU_SLOT_STAGED_OTA;
+
+  // 2-strike rollback (strikes == 2 or > 2 or < 0) or quarantined_gen falls back to active_ota (if healthy) or embedded!
+  #assert pmu_select_boot_slot(1, 2, 3, 2, 0) == PMU_SLOT_ACTIVE_OTA;
+  #assert pmu_select_boot_slot(1, 2, 3, 3, 0) == PMU_SLOT_ACTIVE_OTA;
+  #assert pmu_select_boot_slot(1, 2, 3, -1, 0) == PMU_SLOT_ACTIVE_OTA;
+  #assert pmu_select_boot_slot(1, 2, 3, 0, 3) == PMU_SLOT_ACTIVE_OTA;
+  #assert pmu_select_boot_slot(1, 0, 2, 2, 0) == PMU_SLOT_EMBEDDED;
+  #assert pmu_select_boot_slot(1, 2, 2, 0, 0) == PMU_SLOT_ACTIVE_OTA;
+  #assert pmu_select_boot_slot(2, 1, 2, 0, 0) == PMU_SLOT_EMBEDDED;
+
+  // Active OTA also skipped if quarantined
+  #assert pmu_select_boot_slot(1, 2, 0, 0, 2) == PMU_SLOT_EMBEDDED;
+
+  // Strike threshold predicate
+  #assert !pmu_should_quarantine_strikes(-1);
+  #assert !pmu_should_quarantine_strikes(0);
+  #assert !pmu_should_quarantine_strikes(1);
+  #assert pmu_should_quarantine_strikes(2);
+  #assert pmu_should_quarantine_strikes(3);
+
+  // Idle live reload gate
+  #assert pmu_can_apply_live_reload(false, false, false, false);
+  #assert !pmu_can_apply_live_reload(true, false, false, false);
+  #assert !pmu_can_apply_live_reload(false, true, false, false);
+  #assert !pmu_can_apply_live_reload(false, false, true, false);
+  #assert !pmu_can_apply_live_reload(false, false, false, true);
+}

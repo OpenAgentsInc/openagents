@@ -1,4 +1,5 @@
 export const PSIONIC_MOBILE_BRIDGE_SCHEMA_V1 = "oa.psionic.mobile.v1" as const
+export const PSIONIC_MOBILE_PMU1_SCHEMA_V1 = "oa.psionic.mobile.pmu1.v1" as const
 
 export const PSIONIC_MOBILE_RPC_METHODS = [
   "boot.getInitSnapshot",
@@ -15,7 +16,10 @@ export const PSIONIC_MOBILE_RPC_METHODS = [
   "search.fuzzyRank",
   "transport.request",
   "transport.openSse",
-  "transport.closeSse"
+  "transport.closeSse",
+  "ota.getStatus",
+  "ota.checkAndStage",
+  "ota.applyStaged"
 ] as const
 
 export type MobileBridgeRpcMethod = (typeof PSIONIC_MOBILE_RPC_METHODS)[number]
@@ -104,6 +108,36 @@ export interface MobileFuzzyMatch {
   readonly score: number
 }
 
+export interface MobileOtaStatus {
+  readonly schema: typeof PSIONIC_MOBILE_PMU1_SCHEMA_V1
+  readonly bootSlot: "embedded" | "active_ota" | "staged_ota"
+  readonly embeddedGeneration: number
+  readonly activeGeneration: number
+  readonly stagedGeneration: number
+  readonly stagedStrikes: number
+  readonly quarantinedGenerations: ReadonlyArray<number>
+  readonly runtimeFingerprint: string
+  readonly feedUrl?: string | undefined
+  readonly lastCheckedAt?: string | undefined
+  readonly lastError?: string | undefined
+}
+
+export interface MobileOtaStageResult {
+  readonly updated: boolean
+  readonly stagedGeneration: number
+  readonly downloadedBlobs: number
+  readonly reusedCachedBlobs: number
+  readonly downloadedBytes: number
+  readonly status: MobileOtaStatus
+}
+
+export interface MobileOtaApplyResult {
+  readonly applied: boolean
+  readonly activeGeneration: number
+  readonly deferredReason?: string | undefined
+  readonly status: MobileOtaStatus
+}
+
 export interface MobileBridgeRpcParams {
   readonly ts?: number | undefined
   readonly seq?: number | undefined
@@ -120,6 +154,11 @@ export interface MobileBridgeRpcParams {
   readonly streamId?: string | undefined
   readonly candidates?: ReadonlyArray<string> | undefined
   readonly limit?: number | undefined
+  readonly feedUrl?: string | undefined
+  readonly voiceActive?: boolean | undefined
+  readonly turnActive?: boolean | undefined
+  readonly approvalPending?: boolean | undefined
+  readonly hasUnsentDraft?: boolean | undefined
 }
 
 export interface MobileBridgeRpcResult {
@@ -135,4 +174,7 @@ export interface MobileBridgeRpcResult {
   readonly body?: string | undefined
   readonly streamId?: string | undefined
   readonly matches?: ReadonlyArray<MobileFuzzyMatch> | undefined
+  readonly ota?: MobileOtaStatus | undefined
+  readonly otaStage?: MobileOtaStageResult | undefined
+  readonly otaApply?: MobileOtaApplyResult | undefined
 }

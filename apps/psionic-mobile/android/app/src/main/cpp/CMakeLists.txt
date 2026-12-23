@@ -2,6 +2,7 @@ cmake_minimum_required(VERSION 3.22.1)
 project(psionic_mobile_core LANGUAGES C)
 
 set(GENERATED_COAX_C "${CMAKE_CURRENT_SOURCE_DIR}/Generated/psionic_mobile_core.c")
+set(NATIVE_ZSTD_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../native-zstd")
 if(NOT EXISTS "${GENERATED_COAX_C}")
     message(FATAL_ERROR "Missing ${GENERATED_COAX_C}. Run apps/psionic-mobile/android/build.sh to generate #authority Coax C11 sources.")
 endif()
@@ -10,6 +11,7 @@ add_library(
     psionic_mobile_core
     SHARED
     pmc-jni.c
+    "${NATIVE_ZSTD_DIR}/pmc_zstd.c"
     "${GENERATED_COAX_C}"
 )
 
@@ -24,6 +26,7 @@ target_include_directories(
     psionic_mobile_core
     PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/Generated"
+    "${NATIVE_ZSTD_DIR}"
 )
 
 # Enforce <= 256 KiB stack frames (#13747) and Android 15+ 16 KB page alignment.
