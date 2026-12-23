@@ -58,6 +58,11 @@ export interface OutboxPromptItem {
   readonly attachments: ReadonlyArray<MobilePickedAttachment>
   readonly isNewSession?: boolean | undefined
   readonly sessionTitle?: string | undefined
+  readonly worktreeName?: string | undefined
+  readonly baseBranch?: string | undefined
+  readonly useWorktree?: boolean | undefined
+  readonly permissionMode?: string | undefined
+  readonly reasoningEffort?: string | undefined
   readonly enqueuedAtMs: number
   sessionEnsured?: boolean | undefined
   uploadedById: Record<string, UploadedOutboxAttachment>
@@ -69,6 +74,7 @@ export interface OutboxPromptItem {
 }
 
 export const OUTBOX_MAX_ACTIVE_RETRY_MS = 5 * 60 * 1_000
+const OUTBOX_MAX_DELIVERED_DEDUPE_IDS = 512
 
 /**
  * Idempotent 5-minute active-only `.send` outbox (`OPC-22`):
@@ -78,6 +84,10 @@ export const OUTBOX_MAX_ACTIVE_RETRY_MS = 5 * 60 * 1_000
  */
 export class PromptOutboxQueue {
   private readonly items = new Map<string, OutboxPromptItem>()
+  private readonly order: Array<string> = []
+  private readonly cancelledIds = new Set<string>()
+  private readonly steeredIds = new Set<string>()
+  private readonly deliveredIds = new Set<string>()
   private hidden = false
   private flushing = false
   private pendingImmediateFlush = false
@@ -122,12 +132,39 @@ export class PromptOutboxQueue {
     readonly attachments?: ReadonlyArray<MobilePickedAttachment> | undefined
     readonly isNewSession?: boolean | undefined
     readonly sessionTitle?: string | undefined
+    readonly worktreeName?: string | undefined
+    readonly baseBranch?: string | undefined
+    readonly useWorktree?: boolean | undefined
+    readonly permissionMode?: string | undefined
+    readonly reasoningEffort?: string | undefined
     readonly nowMs?: number | undefined
   }): OutboxPromptItem {
     const nowMs = input.nowMs ?? Date.now()
     const id = input.clientMessageId ?? mintClientSortableId("msg", nowMs)
     const existing = this.items.get(id)
     if (existing) return existing
+    if (this.deliveredIds.has(id) || this.cancelledIds.has(id)) {
+      return {
+        clientMessageId: id,
+        hostId: input.hostId,
+        sessionId: input.sessionId,
+        prompt: input.prompt,
+        attachments: input.attachments ? [...input.attachments] : [],
+        ...(input.isNewSession ? { isNewSession: true } : {}),
+        ...(input.sessionTitle ? { sessionTitle: input.sessionTitle } : {}),
+        ...(input.worktreeName !== undefined ? { worktreeName: input.worktreeName } : {}),
+        ...(input.baseBranch !== undefined ? { baseBranch: input.baseBranch } : {}),
+        ...(input.useWorktree !== undefined ? { useWorktree: input.useWorktree } : {}),
+        ...(input.permissionMode !== undefined ? { permissionMode: input.permissionMode } : {}),
+        ...(input.reasoningEffort !== undefined ? { reasoningEffort: input.reasoningEffort } : {}),
+        enqueuedAtMs: nowMs,
+        uploadedById: {},
+        activeElapsedMs: 0,
+        attempts: 1,
+        lastTickMs: nowMs,
+        status: "queued"
+      }
+    }
     const created: OutboxPromptItem = {
       clientMessageId: id,
       hostId: input.hostId,
@@ -136,6 +173,11 @@ export class PromptOutboxQueue {
       attachments: input.attachments ? [...input.attachments] : [],
       ...(input.isNewSession ? { isNewSession: true } : {}),
       ...(input.sessionTitle ? { sessionTitle: input.sessionTitle } : {}),
+      ...(input.worktreeName !== undefined ? { worktreeName: input.worktreeName } : {}),
+      ...(input.baseBranch !== undefined ? { baseBranch: input.baseBranch } : {}),
+      ...(input.useWorktree !== undefined ? { useWorktree: input.useWorktree } : {}),
+      ...(input.permissionMode !== undefined ? { permissionMode: input.permissionMode } : {}),
+      ...(input.reasoningEffort !== undefined ? { reasoningEffort: input.reasoningEffort } : {}),
       enqueuedAtMs: nowMs,
       uploadedById: {},
       activeElapsedMs: 0,
@@ -144,19 +186,119 @@ export class PromptOutboxQueue {
       status: "queued"
     }
     this.items.set(id, created)
+    this.order.push(id)
     this.onStateChange?.()
     void this.flushNow(nowMs)
     return created
   }
 
+  private removeOrderId(clientMessageId: string): void {
+    const idx = this.order.indexOf(clientMessageId)
+    if (idx >= 0) {
+      this.order.splice(idx, 1)
+    }
+  }
+
+  private cloneItem(item: OutboxPromptItem): OutboxPromptItem {
+    return {
+      ...item,
+      attachments: [...item.attachments],
+      uploadedById: { ...item.uploadedById }
+    }
+  }
+
+  /**
+   * Atomically pulls an item out of the outbox for editing, preserving all
+   * attachments and session metadata. If the item is currently in flight, it is
+   * marked cancelled so the drain loop will neither call `onDelivered` nor
+   * re-queue it when `sendFn` resolves (preventing double-sends and lost drafts).
+   * Returns `undefined` if the item is not in the queue (already delivered or removed).
+   */
+  pullForEdit(clientMessageId: string): OutboxPromptItem | undefined {
+    const item = this.items.get(clientMessageId)
+    if (!item) return undefined
+    this.items.delete(clientMessageId)
+    this.removeOrderId(clientMessageId)
+    this.cancelledIds.add(clientMessageId)
+    this.onStateChange?.()
+    return this.cloneItem(item)
+  }
+
+  /**
+   * Atomically removes an item from the outbox without returning it for edit.
+   * Marks it cancelled if it was in flight so drain will ignore its resolution.
+   */
+  remove(clientMessageId: string): boolean {
+    const item = this.items.get(clientMessageId)
+    if (!item) return false
+    this.items.delete(clientMessageId)
+    this.removeOrderId(clientMessageId)
+    this.cancelledIds.add(clientMessageId)
+    this.onStateChange?.()
+    return true
+  }
+
+  /**
+   * Marks an item as steered live into the active turn so it is atomically
+   * removed from the pending queue and cannot be double-sent by drain.
+   */
+  markSteered(clientMessageId: string): boolean {
+    const item = this.items.get(clientMessageId)
+    if (!item) return false
+    this.items.delete(clientMessageId)
+    this.removeOrderId(clientMessageId)
+    this.cancelledIds.add(clientMessageId)
+    this.steeredIds.add(clientMessageId)
+    this.onStateChange?.()
+    return true
+  }
+
+  /**
+   * Returns true if `clientMessageId` was cancelled by `pullForEdit`, `remove`,
+   * or `markSteered`. Callers passing this item to an async transport can check
+   * it before committing.
+   */
+  isCancelled(clientMessageId: string): boolean {
+    return this.cancelledIds.has(clientMessageId)
+  }
+
+  /**
+   * Reorders queued items according to `orderedIds` without dropping any item
+   * that is not listed in `orderedIds` (unlisted items retain their relative
+   * order after the explicitly ordered ones).
+   */
+  reorder(orderedIds: ReadonlyArray<string>): ReadonlyArray<OutboxPromptItem> {
+    const nextOrder: Array<string> = []
+    const seen = new Set<string>()
+    for (const id of orderedIds) {
+      if (seen.has(id) || !this.items.has(id)) continue
+      seen.add(id)
+      nextOrder.push(id)
+    }
+    for (const id of this.order) {
+      if (seen.has(id) || !this.items.has(id)) continue
+      seen.add(id)
+      nextOrder.push(id)
+    }
+    this.order.length = 0
+    this.order.push(...nextOrder)
+    this.onStateChange?.()
+    return nextOrder
+      .map((id) => this.items.get(id))
+      .filter((item): item is OutboxPromptItem => item !== undefined)
+      .map((item) => this.cloneItem(item))
+  }
+
   listForSession(hostId: string, sessionId: string): ReadonlyArray<OutboxPromptItem> {
     const out: Array<OutboxPromptItem> = []
-    for (const item of this.items.values()) {
+    for (const id of this.order) {
+      const item = this.items.get(id)
+      if (!item) continue
       if (item.hostId === hostId && item.sessionId === sessionId) {
-        out.push({ ...item })
+        out.push(this.cloneItem(item))
       }
     }
-    return out.sort((a, b) => a.enqueuedAtMs - b.enqueuedAtMs)
+    return out
   }
 
   size(): number {
@@ -182,8 +324,16 @@ export class PromptOutboxQueue {
     let maxAttempts = 0
 
     try {
-      for (const [id, item] of this.items.entries()) {
+      const snapshotIds = [...this.order]
+      for (const id of snapshotIds) {
+        const item = this.items.get(id)
+        if (!item) continue
         if (item.status === "sending" || item.status === "failed") continue
+        if (this.cancelledIds.has(id)) {
+          this.items.delete(id)
+          this.removeOrderId(id)
+          continue
+        }
         item.activeElapsedMs += Math.max(0, nowMs - item.lastTickMs)
         item.lastTickMs = nowMs
 
@@ -200,8 +350,19 @@ export class PromptOutboxQueue {
 
         try {
           const delivered = await this.sendFn(item)
+          // If the item was pulled for edit, removed, or steered while in flight,
+          // do not re-queue it or emit onDelivered.
+          if (this.cancelledIds.has(id) || this.items.get(id) !== item) {
+            continue
+          }
           if (delivered) {
             this.items.delete(id)
+            this.removeOrderId(id)
+            this.deliveredIds.add(id)
+            if (this.deliveredIds.size > OUTBOX_MAX_DELIVERED_DEDUPE_IDS) {
+              const oldest = this.deliveredIds.values().next().value
+              if (oldest !== undefined) this.deliveredIds.delete(oldest)
+            }
             this.onDelivered?.(item)
             this.onStateChange?.()
             continue
@@ -211,6 +372,9 @@ export class PromptOutboxQueue {
           needsReschedule = true
           maxAttempts = Math.max(maxAttempts, item.attempts)
         } catch (err) {
+          if (this.cancelledIds.has(id) || this.items.get(id) !== item) {
+            continue
+          }
           item.status = "queued"
           item.lastError = err instanceof Error ? err.message : String(err)
           item.lastTickMs = nowMs
@@ -244,6 +408,10 @@ export class PromptOutboxQueue {
       this.retryTimer = undefined
     }
     this.items.clear()
+    this.order.length = 0
+    this.cancelledIds.clear()
+    this.steeredIds.clear()
+    this.deliveredIds.clear()
   }
 }
 
