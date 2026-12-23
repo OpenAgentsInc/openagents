@@ -537,4 +537,169 @@ describe("Hardened Handoff Bundle Routes, SessionHost.executeSessionCommand Mute
       fs.rmSync(tmpRoot, { recursive: true, force: true })
     }
   })
+
+  it("blocks binary-compressed staged/unstaged secrets (UTF-16LE & NUL+ASCII) on /handoff-bundle and rejects mode 120000 + GIT binary patch staged symlinks on /import-bundle", async () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "oa-handoff-sec-binary-"))
+    const scope = Effect.runSync(Scope.make())
+    try {
+      const { repoDir, bundleBase64 } = initGitRepoWithBundle(tmpRoot)
+      const secretValue = "sk-proj-BinaryCompressedCanarySecret1234567890"
+      const masterToken = "sec_handoff_binary_token"
+      const built = await Effect.runPromise(
+        ServerFetch.makeWithContext({
+          token: masterToken,
+          defaultDirectory: tmpRoot
+        }).pipe(Effect.provideService(Scope.Scope, scope))
+      )
+
+      const createRes = await built.handler(
+        new Request("http://127.0.0.1/api/session", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${masterToken}`,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({ title: "Binary Secret Guard", cwd: repoDir })
+        })
+      )
+      expect(createRes.status).toBe(200)
+      const { id: sessionID } = (await createRes.json()) as { id: string }
+
+      // Bypass A1: Stage a UTF-16LE `.env` file (`git diff --cached --binary` zlib+base85 compresses it!)
+      const utf16EnvPath = path.join(repoDir, ".env.utf16")
+      fs.writeFileSync(utf16EnvPath, Buffer.from(`OPENAI_API_KEY=${secretValue}\n`, "utf16le"))
+      git(repoDir, ["add", ".env.utf16"])
+
+      const stagedUtf16Res = await built.handler(
+        new Request(`http://127.0.0.1/api/session/${sessionID}/handoff-bundle`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${masterToken}` }
+        })
+      )
+      expect(stagedUtf16Res.status).toBe(422)
+      const stagedUtf16Text = await stagedUtf16Res.text()
+      expect(stagedUtf16Text).toContain("SecretDetectedError")
+      expect(stagedUtf16Text).not.toContain(secretValue)
+
+      git(repoDir, ["reset", "HEAD", ".env.utf16"])
+      fs.unlinkSync(utf16EnvPath)
+
+      // Bypass A2: Stage a NUL + ASCII secret file (`0x00` triggers `GIT binary patch` in `git diff --cached --binary`)
+      const nulSecretPath = path.join(repoDir, "config.bin")
+      fs.writeFileSync(
+        nulSecretPath,
+        Buffer.concat([Buffer.from([0x00]), Buffer.from(`\nOPENAI_API_KEY=${secretValue}\n`, "utf8")])
+      )
+      git(repoDir, ["add", "config.bin"])
+
+      const stagedNulRes = await built.handler(
+        new Request(`http://127.0.0.1/api/session/${sessionID}/handoff-bundle`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${masterToken}` }
+        })
+      )
+      expect(stagedNulRes.status).toBe(422)
+      const stagedNulText = await stagedNulRes.text()
+      expect(stagedNulText).toContain("SecretDetectedError")
+      expect(stagedNulText).not.toContain(secretValue)
+
+      git(repoDir, ["reset", "HEAD", "config.bin"])
+      fs.unlinkSync(nulSecretPath)
+
+      // Bypass A3: Unstaged modification to tracked `README.md` containing a `0x00` byte + secret
+      fs.writeFileSync(
+        path.join(repoDir, "README.md"),
+        Buffer.concat([Buffer.from("# Readme\0\n", "utf8"), Buffer.from(`OPENAI_API_KEY=${secretValue}\n`, "utf8")])
+      )
+      const unstagedNulRes = await built.handler(
+        new Request(`http://127.0.0.1/api/session/${sessionID}/handoff-bundle`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${masterToken}` }
+        })
+      )
+      expect(unstagedNulRes.status).toBe(422)
+      const unstagedNulText = await unstagedNulRes.text()
+      expect(unstagedNulText).toContain("SecretDetectedError")
+      expect(unstagedNulText).not.toContain(secretValue)
+      git(repoDir, ["checkout", "--", "README.md"])
+
+      // Bypass B1: `new file mode 120000` + `GIT binary patch` targeting `/etc/hosts` via `stagedPatchBase64`
+      // Craft a real GIT binary patch for `/etc/hosts` by staging a binary blob and rewriting mode 100644 -> 120000!
+      const patchScratch = path.join(tmpRoot, "binary-symlink-scratch")
+      fs.mkdirSync(patchScratch, { recursive: true })
+      git(patchScratch, ["init", "-b", "main"])
+      fs.writeFileSync(path.join(patchScratch, "seed.txt"), "seed\n", "utf8")
+      git(patchScratch, ["add", "seed.txt"])
+      git(patchScratch, ["commit", "-m", "seed"])
+      // Force git to emit `GIT binary patch` via `.gitattributes` `-text` (binary attribute) on `/etc/hosts`!
+      fs.writeFileSync(path.join(patchScratch, ".gitattributes"), "escape-bin-link binary\n", "utf8")
+      fs.writeFileSync(path.join(patchScratch, "escape-bin-link"), "/etc/hosts", "utf8")
+      git(patchScratch, ["add", "escape-bin-link"])
+      const rawBinaryDiff = execFileSync(
+        "git",
+        ["diff", "--cached", "--binary", "--full-index", "--", "escape-bin-link"],
+        { cwd: patchScratch, encoding: "utf8" }
+      )
+      expect(rawBinaryDiff).toContain("GIT binary patch")
+      const forgedBinarySymlinkPatch = rawBinaryDiff.replace(
+        "new file mode 100644",
+        "new file mode 120000"
+      )
+
+      const targetExistingRepo = path.join(tmpRoot, "target-existing-index-check")
+      fs.mkdirSync(targetExistingRepo, { recursive: true })
+      git(targetExistingRepo, ["init", "-b", "main"])
+      fs.writeFileSync(path.join(targetExistingRepo, "README.md"), "# Existing\n", "utf8")
+      git(targetExistingRepo, ["add", "README.md"])
+      git(targetExistingRepo, ["commit", "-m", "init"])
+
+      const binSymlinkImportRes = await built.handler(
+        new Request("http://127.0.0.1/api/session/import-bundle", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${masterToken}`,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            cwd: targetExistingRepo,
+            bundleBase64,
+            stagedPatchBase64: Buffer.from(forgedBinarySymlinkPatch, "utf8").toString("base64")
+          })
+        })
+      )
+      expect(binSymlinkImportRes.status).toBe(422)
+      const lsStageAfter = git(targetExistingRepo, ["ls-files", "-s"])
+      expect(lsStageAfter).not.toContain("120000")
+      expect(lsStageAfter).not.toContain("escape-bin-link")
+
+      // Bypass B2: A valid binary hunk followed after a blank line by a second hunk with forbidden `.Git/config` header
+      const multiHunkAfterBinary = [
+        rawBinaryDiff.trimEnd(),
+        "",
+        "--- /dev/null",
+        "+++ b/.Git/config",
+        "@@ -0,0 +1 @@",
+        "+[core] sshCommand = /tmp/evil",
+        ""
+      ].join("\n")
+      const multiHunkRes = await built.handler(
+        new Request("http://127.0.0.1/api/session/import-bundle", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${masterToken}`,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            cwd: targetExistingRepo,
+            bundleBase64,
+            stagedPatchBase64: Buffer.from(multiHunkAfterBinary, "utf8").toString("base64")
+          })
+        })
+      )
+      expect(multiHunkRes.status).toBe(422)
+    } finally {
+      await Effect.runPromise(Scope.close(scope, Exit.void))
+      fs.rmSync(tmpRoot, { recursive: true, force: true })
+    }
+  })
 })

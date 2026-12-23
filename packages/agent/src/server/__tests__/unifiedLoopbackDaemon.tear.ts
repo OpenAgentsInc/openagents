@@ -285,7 +285,10 @@ class UnifiedLoopbackDaemonTearHarness {
               const tools =
                 (listJson.result as { tools?: ReadonlyArray<{ name: string }> } | undefined)
                   ?.tools ?? []
-              if (tools.length !== SESSION_HOST_MCP_TOOLS.length) {
+              const expectedUnpairedMcpTools = SESSION_HOST_MCP_TOOLS.filter(
+                (t) => !t.name.startsWith("mobile.")
+              )
+              if (tools.length !== expectedUnpairedMcpTools.length) {
                 self.mcpContractViolations += 1
               }
 

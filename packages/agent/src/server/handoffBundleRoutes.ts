@@ -300,7 +300,28 @@ export function assertSafeGitPatchPaths(patchBuf: Buffer, label: string): void {
   for (const rawLine of lines) {
     const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine
     if (line === "GIT binary patch") {
+      if (inSymlinkMode) {
+        throw new HandoffRouteSecurityError(
+          422,
+          "InvalidHandoffBundleError",
+          `Binary symlink patch (mode 120000 + GIT binary patch) is forbidden in '${label}'.`
+        )
+      }
       inBinaryLiteralBlock = true
+      continue
+    }
+    if (line === "") {
+      inBinaryLiteralBlock = false
+      continue
+    }
+    if (
+      inBinaryLiteralBlock ||
+      ((line.startsWith("literal ") || line.startsWith("delta ")) &&
+        /^(?:literal|delta) \d+$/.test(line))
+    ) {
+      if (/^(?:literal|delta) \d+$/.test(line)) {
+        inBinaryLiteralBlock = true
+      }
       continue
     }
     if (line.startsWith("diff --git ")) {
@@ -330,9 +351,6 @@ export function assertSafeGitPatchPaths(patchBuf: Buffer, label: string): void {
       }
       continue
     }
-    if (inBinaryLiteralBlock) {
-      continue
-    }
     if (
       line.startsWith("rename from ") ||
       line.startsWith("rename to ") ||
@@ -345,9 +363,7 @@ export function assertSafeGitPatchPaths(patchBuf: Buffer, label: string): void {
       continue
     }
     if (
-      line.startsWith("new file mode 120000") ||
-      line.startsWith("old mode 120000") ||
-      line.startsWith("new mode 120000") ||
+      /^(?:new file|old|new) mode 120000\b/.test(line) ||
       (line.startsWith("index ") && inSymlinkMode)
     ) {
       if (line.includes("120000")) inSymlinkMode = true
@@ -658,19 +674,136 @@ function scanBufferForSecrets(buf: Buffer, sourceLabel: string): void {
       assertCleanSecrets(swapped.toString("utf16le"), sourceLabel)
     }
   }
-  if (buf.includes(0x00) && buf.byteLength >= 4) {
-    const evenLen = buf.byteLength & ~1
-    assertCleanSecrets(buf.subarray(0, evenLen).toString("utf16le"), sourceLabel)
-    const evenSwapped = Buffer.from(buf.subarray(0, evenLen))
-    evenSwapped.swap16()
-    assertCleanSecrets(evenSwapped.toString("utf16le"), sourceLabel)
+  if (buf.includes(0x00)) {
+    const strippedBytes: Array<number> = []
+    for (let i = 0; i < buf.byteLength; i += 1) {
+      const b = buf[i]!
+      if (b !== 0x00) strippedBytes.push(b)
+    }
+    if (strippedBytes.length > 0) {
+      assertCleanSecrets(Buffer.from(strippedBytes).toString("utf8"), sourceLabel)
+    }
+    if (buf.byteLength >= 4) {
+      const evenLen = buf.byteLength & ~1
+      assertCleanSecrets(buf.subarray(0, evenLen).toString("utf16le"), sourceLabel)
+      const evenSwapped = Buffer.from(buf.subarray(0, evenLen))
+      evenSwapped.swap16()
+      assertCleanSecrets(evenSwapped.toString("utf16le"), sourceLabel)
 
-    if (buf.byteLength >= 5) {
-      const oddLen = (buf.byteLength - 1) & ~1
-      assertCleanSecrets(buf.subarray(1, 1 + oddLen).toString("utf16le"), sourceLabel)
-      const oddSwapped = Buffer.from(buf.subarray(1, 1 + oddLen))
-      oddSwapped.swap16()
-      assertCleanSecrets(oddSwapped.toString("utf16le"), sourceLabel)
+      if (buf.byteLength >= 5) {
+        const oddLen = (buf.byteLength - 1) & ~1
+        assertCleanSecrets(buf.subarray(1, 1 + oddLen).toString("utf16le"), sourceLabel)
+        const oddSwapped = Buffer.from(buf.subarray(1, 1 + oddLen))
+        oddSwapped.swap16()
+        assertCleanSecrets(oddSwapped.toString("utf16le"), sourceLabel)
+      }
+    }
+  }
+}
+
+function readGitBlobSizesBatch(cwd: string, shas: ReadonlyArray<string>): ReadonlyMap<string, number> {
+  const unique = [...new Set(shas.filter((s) => s.length > 0))]
+  const out = new Map<string, number>()
+  if (unique.length === 0) return out
+  try {
+    const raw = execFileSync(
+      "git",
+      [...HERMETIC_GIT_CONFIG_ARGS, "cat-file", "--batch-check=%(objectname) %(objecttype) %(objectsize)"],
+      {
+        cwd,
+        input: Buffer.from(`${unique.join("\n")}\n`, "utf8"),
+        encoding: "utf8",
+        stdio: ["pipe", "pipe", "pipe"],
+        maxBuffer: 16 * 1024 * 1024,
+        timeout: GIT_BUNDLE_TIMEOUT_MS
+      }
+    )
+    for (const line of raw.split("\n")) {
+      const parts = line.trim().split(" ")
+      if (parts.length >= 3 && parts[1] === "blob") {
+        const sz = Number.parseInt(parts[2]!, 10)
+        if (Number.isFinite(sz) && sz >= 0) {
+          out.set(parts[0]!, sz)
+        }
+      }
+    }
+  } catch {
+    // Ignore empty/unreachable batch-check failures
+  }
+  return out
+}
+
+function auditGitIndexConfinementAndSize(
+  repoRealRoot: string,
+  maxBytes: number,
+  options?: { readonly scanStagedBlobsForSecrets?: boolean | undefined }
+): void {
+  const lsStage = runGitBundleBufferSync(repoRealRoot, ["ls-files", "-s", "-z"], {
+    allowNonZero: true
+  })
+  if (lsStage.status !== 0) return
+
+  const indexEntries: Array<{
+    readonly mode: string
+    readonly sha: string
+    readonly relPath: string
+  }> = []
+  for (const rawItem of splitNullDelimitedPaths(lsStage.stdout)) {
+    const tabIdx = rawItem.indexOf("\t")
+    if (tabIdx < 0) continue
+    const meta = rawItem.slice(0, tabIdx).trim().split(/\s+/)
+    const mode = meta[0] ?? ""
+    const sha = meta[1] ?? ""
+    const cleanRel = validateSafeRelativeHandoffPath(rawItem.slice(tabIdx + 1), "index")
+    indexEntries.push({ mode, sha, relPath: cleanRel })
+  }
+  if (indexEntries.length === 0) return
+
+  const allShas = indexEntries.map((e) => e.sha).filter((s) => s.length > 0)
+  const sizeBySha = readGitBlobSizesBatch(repoRealRoot, allShas)
+  let cumulativeIndexBytes = 0
+  for (const entry of indexEntries) {
+    cumulativeIndexBytes += sizeBySha.get(entry.sha) ?? 0
+    if (cumulativeIndexBytes > maxBytes) {
+      throw new HandoffRouteSecurityError(
+        413,
+        "PayloadTooLargeError",
+        `Staged Git index exceeds ${maxBytes} byte extracted workspace limit (${cumulativeIndexBytes} bytes).`
+      )
+    }
+  }
+
+  const shasToRead = new Set<string>()
+  for (const entry of indexEntries) {
+    if (entry.mode === "120000" && entry.sha) {
+      shasToRead.add(entry.sha)
+    } else if (options?.scanStagedBlobsForSecrets && entry.sha) {
+      shasToRead.add(entry.sha)
+    }
+  }
+  if (shasToRead.size === 0) return
+
+  const blobs = readGitBlobsBatch(repoRealRoot, [...shasToRead])
+  for (const entry of indexEntries) {
+    const blob = blobs.get(entry.sha)
+    if (entry.mode === "120000") {
+      const linkTarget = (blob ?? Buffer.alloc(0)).toString("utf8")
+      assertLexicalLinkTargetConfined(entry.relPath, linkTarget, `index:${entry.relPath}`)
+      const linkAbs = path.join(repoRealRoot, entry.relPath)
+      const resolvedDest = path.resolve(path.dirname(linkAbs), linkTarget)
+      const deepReal = resolveDeepestExistingRealpath(resolvedDest)
+      if (!isRealSubpathOrEqual(repoRealRoot, deepReal)) {
+        throw new HandoffRouteSecurityError(
+          422,
+          "InvalidHandoffBundleError",
+          `Staged symlink '${entry.relPath}' resolves outside workspace root.`
+        )
+      }
+      if (options?.scanStagedBlobsForSecrets) {
+        assertCleanSecrets(linkTarget, `staged:${entry.relPath}`)
+      }
+    } else if (options?.scanStagedBlobsForSecrets && blob && blob.byteLength > 0) {
+      scanBufferForSecrets(blob, `staged:${entry.relPath}`)
     }
   }
 }
@@ -1242,6 +1375,20 @@ export const handleHandoffBundleRoutesEffect = (options: {
         const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-import-bundle-"))
         const bundlePath = path.join(tmpDir, "import.bundle")
         const verifyRef = `refs/psionic-handoff-verify/${crypto.randomBytes(8).toString("hex")}`
+        const gitIndexPath = path.join(targetResolved, ".git", "index")
+        const priorGitIndexBytes =
+          !createdRootDir && fs.existsSync(gitIndexPath)
+            ? fs.readFileSync(gitIndexPath)
+            : undefined
+        const priorRefProbe = !createdRootDir
+          ? runGitBundleBufferSync(targetResolved, ["rev-parse", "--verify", requestedRef], {
+              allowNonZero: true
+            })
+          : { status: 1, stdout: Buffer.alloc(0), stderr: "" }
+        const priorRequestedRefSha =
+          priorRefProbe.status === 0 ? priorRefProbe.stdout.toString("utf8").trim() : undefined
+        let mutatedExistingIndex = false
+        let mutatedExistingRef = false
         try {
           fs.writeFileSync(bundlePath, bundleBytes)
           runGitBundleSync(targetResolved, ["bundle", "verify", bundlePath])
@@ -1261,6 +1408,7 @@ export const handleHandoffBundleRoutesEffect = (options: {
             )
           }
 
+          mutatedExistingRef = !createdRootDir
           runGitBundleSync(targetResolved, ["update-ref", requestedRef, verifyRef])
           if (initializedFreshGitRepo) {
             const checkoutBranch = requestedRef.startsWith("refs/heads/")
@@ -1273,7 +1421,9 @@ export const handleHandoffBundleRoutesEffect = (options: {
           if (stagedPatchBytes.byteLength > 0) {
             const stagedPatchPath = path.join(tmpDir, "staged.patch")
             fs.writeFileSync(stagedPatchPath, stagedPatchBytes)
+            mutatedExistingIndex = !createdRootDir
             runGitBundleSync(targetResolved, ["apply", "--cached", "--binary", stagedPatchPath])
+            auditGitIndexConfinementAndSize(targetResolved, MAX_EXTRACTED_WORKTREE_BYTES)
             stagedApplied = true
           }
           let unstagedApplied = false
@@ -1319,6 +1469,32 @@ export const handleHandoffBundleRoutesEffect = (options: {
               untrackedRestored
             }
           }
+        } catch (err) {
+          if (mutatedExistingIndex && !createdRootDir) {
+            try {
+              if (priorGitIndexBytes !== undefined) {
+                fs.writeFileSync(gitIndexPath, priorGitIndexBytes)
+              } else {
+                fs.rmSync(gitIndexPath, { force: true })
+              }
+            } catch {
+              // Best-effort index rollback
+            }
+          }
+          if (mutatedExistingRef && !createdRootDir) {
+            if (priorRequestedRefSha) {
+              runGitBundleBufferSync(
+                targetResolved,
+                ["update-ref", requestedRef, priorRequestedRefSha],
+                { allowNonZero: true }
+              )
+            } else {
+              runGitBundleBufferSync(targetResolved, ["update-ref", "-d", requestedRef], {
+                allowNonZero: true
+              })
+            }
+          }
+          throw err
         } finally {
           runGitBundleBufferSync(targetResolved, ["update-ref", "-d", verifyRef], {
             allowNonZero: true
@@ -1410,6 +1586,12 @@ export const handleHandoffBundleRoutesEffect = (options: {
         // 2. Fail-closed secret scan across HEAD tree & reachable commit blobs BEFORE creating bundle!
         scanRepositoryHeadForSecrets(sessionCwd)
 
+        // 3. Audit `.git/index` symlink confinement, 50 MiB cap, AND scan raw staged index blobs
+        //    (defeating `git diff --binary` zlib+base85 compression of UTF-16 / NUL-containing secrets!)
+        auditGitIndexConfinementAndSize(sessionCwd, MAX_EXTRACTED_WORKTREE_BYTES, {
+          scanStagedBlobsForSecrets: true
+        })
+
         const stagedPatchBytes = runGitBundleBufferSync(sessionCwd, [
           "diff",
           "--cached",
@@ -1425,6 +1607,39 @@ export const handleHandoffBundleRoutesEffect = (options: {
         assertSafeGitPatchPaths(unstagedPatchBytes, "unstagedPatch")
         scanBufferForSecrets(stagedPatchBytes, "staged-diff")
         scanBufferForSecrets(unstagedPatchBytes, "unstaged-diff")
+
+        // 4. Scan raw unstaged modified tracked worktree files directly from disk (defeating binary-diff compression!)
+        const unstagedPathsRaw = runGitBundleBufferSync(sessionCwd, [
+          "diff",
+          "--name-only",
+          "--no-renames",
+          "-z"
+        ]).stdout
+        for (const relPath of splitNullDelimitedPaths(unstagedPathsRaw)) {
+          if (!relPath) continue
+          const cleanRel = validateSafeRelativeHandoffPath(relPath, "unstaged-worktree")
+          const confined = confineSessionWorkspacePath(sessionCwd, cleanRel)
+          if (!confined.ok) {
+            throw new HandoffRouteSecurityError(
+              422,
+              "InvalidHandoffBundleError",
+              `Unstaged tracked file '${cleanRel}' escapes session workspace.`
+            )
+          }
+          let st: fs.Stats
+          try {
+            st = fs.lstatSync(confined.realTarget)
+          } catch {
+            continue
+          }
+          if (st.isSymbolicLink()) {
+            const linkTarget = fs.readlinkSync(confined.realTarget)
+            assertLexicalLinkTargetConfined(cleanRel, linkTarget, `worktree:${cleanRel}`)
+            assertCleanSecrets(linkTarget, `worktree:${cleanRel}`)
+          } else if (st.isFile() && st.size > 0) {
+            scanBufferForSecrets(fs.readFileSync(confined.realTarget), `worktree:${cleanRel}`)
+          }
+        }
 
         let totalDirtyBytes = stagedPatchBytes.byteLength + unstagedPatchBytes.byteLength
         if (totalDirtyBytes > MAX_DIRTY_HANDOFF_BYTES) {
