@@ -620,6 +620,8 @@ const executeSingleLocalTrial = async ({
     let thinkingTokens = 0
     let promptTokens = 0
     let cachedPromptTokens = 0
+    let cacheWritePromptTokens = 0
+    let externalStopReason = undefined
     let decodeTokens = 0
     const snapshotBInvalidations = 0
     let tAgentSec = 0
@@ -699,7 +701,7 @@ const executeSingleLocalTrial = async ({
         harness: opts.harness,
         session,
         model: opts.model,
-        effort: opts.effort !== "low" ? opts.effort : undefined,
+        effort: opts.harness === "claude" ? opts.effort : opts.effort !== "low" ? opts.effort : undefined,
         timeoutSec: opts.timeoutSec,
         traceDir: !opts.blind ? path.join(runDir, "trials", assignment.trialId) : undefined,
         onToolCall: (tc) => {
@@ -722,6 +724,8 @@ const executeSingleLocalTrial = async ({
       thinkingTokens = extRes.thinkingTokens
       promptTokens = extRes.promptTokens
       cachedPromptTokens = extRes.cachedPromptTokens
+      cacheWritePromptTokens = extRes.cacheWritePromptTokens
+      externalStopReason = extRes.stopReason
       decodeTokens = extRes.decodeTokens
       tAgentSec = extRes.tAgentSec
       externalTimedOut = extRes.timedOut
@@ -1043,6 +1047,7 @@ const executeSingleLocalTrial = async ({
     const baseCostBreakdown = computeTBenchTrialCost({
       promptTokens,
       cachedPromptTokens,
+      cacheWritePromptTokens,
       decodeTokens,
       tAgentSec,
       rates: pricingRates
@@ -1096,6 +1101,8 @@ const executeSingleLocalTrial = async ({
       ...(tboxCommands > 0 ? { tboxCommands } : {}),
       ...(hostToolMisuseCount > 0 ? { hostToolMisuseCount } : {}),
       ...(thinkingTokens > 0 ? { thinkingTokens } : {}),
+      ...(cacheWritePromptTokens > 0 ? { cacheWritePromptTokens } : {}),
+      ...(externalStopReason ? { stopReason: externalStopReason } : {}),
       ...(externalTimedOut ? { timedOut: true } : {}),
       testsPassed: ver.testsPassed,
       testsTotal: ver.testsTotal,
@@ -1177,17 +1184,25 @@ async function main() {
   if (opts.harness === "psionic-code" || opts.harness === "default") opts.harness = "psionic"
   let detectedExternalHarnessVersion = undefined
   if (opts.harness !== "psionic") {
-    if (opts.harness !== "agy" && opts.harness !== "codex" && opts.harness !== "opencode") {
-      console.error(`Error: unsupported --harness '${opts.harness}' (expected psionic, agy, codex, or opencode).`)
+    if (opts.harness === "claude-code") opts.harness = "claude"
+    if (
+      opts.harness !== "agy" &&
+      opts.harness !== "claude" &&
+      opts.harness !== "codex" &&
+      opts.harness !== "opencode"
+    ) {
+      console.error(`Error: unsupported --harness '${opts.harness}' (expected psionic, agy, claude, codex, or opencode).`)
       process.exit(2)
     }
     if (!opts.explicitModel) {
       opts.model =
         opts.harness === "agy"
           ? "gemini-helium-high"
-          : opts.harness === "codex"
-            ? "gpt-5.4"
-            : "openagents/pq4a"
+          : opts.harness === "claude"
+            ? "anthropic/claude-opus-5.6"
+            : opts.harness === "codex"
+              ? "gpt-5.4"
+              : "openagents/pq4a"
     }
     if (opts.provider === "auto") {
       opts.provider = `${opts.harness}-cli`

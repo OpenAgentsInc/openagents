@@ -9,7 +9,7 @@ import path from "node:path"
 import { buildDockerEnv } from "./tbenchCommandAndDockerEnv.ts"
 import type { TBenchActiveContainerSession } from "./tbenchTypes.ts"
 
-export type ExternalTBenchCliHarnessId = "agy" | "codex" | "opencode"
+export type ExternalTBenchCliHarnessId = "agy" | "claude" | "codex" | "opencode"
 
 export interface ExternalTBenchCliHarnessOptions {
   readonly harness: ExternalTBenchCliHarnessId
@@ -46,9 +46,12 @@ export interface ExternalTBenchCliHarnessResult {
   readonly hostToolMisuseCount: number
   readonly promptTokens: number
   readonly cachedPromptTokens: number
+  readonly cacheWritePromptTokens: number
   readonly uncachedPromptTokens: number
   readonly decodeTokens: number
   readonly thinkingTokens: number
+  readonly reportedApiCostUsd?: number | undefined
+  readonly stopReason?: string | undefined
   readonly finalResponse: string
   readonly error?: string | undefined
 }
@@ -78,9 +81,9 @@ const STRIPPED_EXTERNAL_CLI_ENV_KEYS = new Set([
 const FORBIDDEN_ANTHROPIC_RE = /\b(?:anthropic|claude)\b/i
 
 export const assertAllowedExternalTBenchHarness = (harness: string, model?: string): void => {
-  if (FORBIDDEN_ANTHROPIC_RE.test(harness) || (model && FORBIDDEN_ANTHROPIC_RE.test(model))) {
+  if (harness !== "claude" && (FORBIDDEN_ANTHROPIC_RE.test(harness) || (model && FORBIDDEN_ANTHROPIC_RE.test(model)))) {
     throw new Error(
-      `Refused forbidden model/harness '${model ? `${harness}:${model}` : harness}' per repository policy.`
+      `Refused forbidden model/harness '${model ? `${harness}:${model}` : harness}' unless running isolated '--harness claude' container evaluation.`
     )
   }
 }
@@ -104,6 +107,13 @@ export const resolveExternalCliBinary = (harness: ExternalTBenchCliHarnessId): s
       path.join(home, ".local", "bin", "agy"),
       "/opt/homebrew/bin/agy",
       "/usr/local/bin/agy"
+    ],
+    claude: [
+      process.env["PSIONIC_CLAUDE_BINARY"] ?? "",
+      path.join(home, ".local", "bin", "claude"),
+      path.join(home, ".claude", "local", "claude"),
+      "/opt/homebrew/bin/claude",
+      "/usr/local/bin/claude"
     ],
     codex: [
       process.env["PSIONIC_CODEX_BINARY"] ?? "",
@@ -349,6 +359,7 @@ export const runTBenchExternalCliHarness = async (
   const { harness, session } = options
   const defaultModelByHarness: Record<ExternalTBenchCliHarnessId, string> = {
     agy: "gemini-helium-high",
+    claude: "anthropic/claude-opus-5.6",
     codex: "gpt-5.4",
     opencode: "openagents/pq4a"
   }
@@ -455,6 +466,22 @@ export const runTBenchExternalCliHarness = async (
 
   const prompt = buildExternalCliTBenchPrompt(session, timeoutSec)
   const env = buildSanitizedExternalCliEnv()
+  if (harness === "claude") {
+    const isolatedClaudeHome = path.join(baseTrialDir, "ext-claude-home")
+    await fsp.mkdir(isolatedClaudeHome, { recursive: true })
+    env["HOME"] = isolatedClaudeHome
+    const gatewayKey =
+      process.env["AI_GATEWAY_API_KEY"]?.trim() ||
+      process.env["VERCEL_AI_GATEWAY_API_KEY"]?.trim() ||
+      process.env["ANTHROPIC_AUTH_TOKEN"]?.trim() ||
+      ""
+    if (gatewayKey) {
+      env["ANTHROPIC_BASE_URL"] =
+        process.env["ANTHROPIC_BASE_URL"]?.trim() || "https://ai-gateway.vercel.sh"
+      env["ANTHROPIC_AUTH_TOKEN"] = gatewayKey
+      env["ANTHROPIC_API_KEY"] = ""
+    }
+  }
 
   const cliArgs: Array<string> =
     harness === "agy"
@@ -472,7 +499,25 @@ export const runTBenchExternalCliHarness = async (
           "--print-timeout",
           `${Math.max(20, timeoutSec - 5)}s`
         ]
-      : harness === "codex"
+      : harness === "claude"
+        ? [
+            "-p",
+            prompt,
+            "--model",
+            effectiveModel,
+            "--effort",
+            options.effort || "high",
+            "--setting-sources",
+            "",
+            "--disable-slash-commands",
+            "--no-session-persistence",
+            "--exclude-dynamic-system-prompt-sections",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--dangerously-skip-permissions"
+          ]
+        : harness === "codex"
         ? [
             "exec",
             "--json",
@@ -502,12 +547,16 @@ export const runTBenchExternalCliHarness = async (
   let hostToolMisuseCount = 0
   let stepUncachedInput = 0
   let stepCachedInput = 0
+  let stepCacheWriteInput = 0
   let stepOutput = 0
   let stepThinking = 0
   let resultUncachedInput: number | null = null
   let resultCachedInput: number | null = null
+  let resultCacheWriteInput: number | null = null
   let resultOutput: number | null = null
   let resultThinking: number | null = null
+  let reportedApiCostUsd: number | undefined
+  let stopReason: string | undefined
   let finalResponse = ""
   let stderrTail = ""
   let timedOut = false
@@ -587,6 +636,85 @@ export const runTBenchExternalCliHarness = async (
       return
     }
 
+    if (harness === "claude") {
+      if (ev["type"] === "assistant" && typeof ev["message"] === "object" && ev["message"] !== null) {
+        turns += 1
+        const msg = ev["message"] as Record<string, unknown>
+        if (typeof msg["stop_reason"] === "string" && msg["stop_reason"]) {
+          stopReason = msg["stop_reason"]
+        }
+        const msgUsage = (msg["usage"] as Record<string, unknown> | undefined) ?? {}
+        const msgIn = Number(msgUsage["input_tokens"] ?? 0)
+        const msgCacheWrite = Number(msgUsage["cache_creation_input_tokens"] ?? 0)
+        const msgCacheRead = Number(msgUsage["cache_read_input_tokens"] ?? 0)
+        const msgOut = Number(msgUsage["output_tokens"] ?? 0)
+        if (msgIn > 0 || msgCacheWrite > 0 || msgCacheRead > 0 || msgOut > 0) {
+          stepUncachedInput += msgIn + msgCacheWrite
+          stepCacheWriteInput += msgCacheWrite
+          stepCachedInput += msgCacheRead
+          stepOutput += msgOut
+        }
+        const content = Array.isArray(msg["content"]) ? msg["content"] : []
+        for (const rawBlock of content) {
+          if (!rawBlock || typeof rawBlock !== "object") continue
+          const block = rawBlock as Record<string, unknown>
+          if (block["type"] === "tool_use") {
+            toolCalls += 1
+            const toolName = String(block["name"] ?? "tool")
+            if (toolName !== "Bash" && toolName !== "TaskOutput" && toolName !== "TaskStop") {
+              hostToolMisuseCount += 1
+            }
+            const inputObj = (block["input"] as Record<string, unknown> | undefined) ?? {}
+            const cmdPreview = String(
+              inputObj["command"] ?? inputObj["file_path"] ?? inputObj["pattern"] ?? JSON.stringify(inputObj)
+            )
+              .replace(/\s+/g, " ")
+              .slice(0, 120)
+            options.onToolCall?.({
+              index: toolCalls,
+              name: toolName,
+              summary: cmdPreview
+            })
+          } else if (block["type"] === "text" && typeof block["text"] === "string") {
+            finalResponse = block["text"]
+          }
+        }
+      } else if (ev["type"] === "user" && typeof ev["tool_use_result"] === "object" && ev["tool_use_result"] !== null) {
+        const tr = ev["tool_use_result"] as Record<string, unknown>
+        const stdout = String(tr["stdout"] ?? "")
+        const stderr = String(tr["stderr"] ?? "")
+        const combined = [stdout, stderr].filter(Boolean).join(" ").replace(/\s+/g, " ").slice(0, 120)
+        options.onToolResult?.({
+          name: "Bash",
+          ok: tr["interrupted"] !== true,
+          durationMs: 0,
+          preview: combined
+        })
+      } else if (ev["type"] === "result") {
+        if (typeof ev["result"] === "string") finalResponse = ev["result"]
+        if (typeof ev["stop_reason"] === "string" && ev["stop_reason"]) stopReason = ev["stop_reason"]
+        if (typeof ev["num_turns"] === "number") turns = Math.max(1, Number(ev["num_turns"]))
+        if (typeof ev["total_cost_usd"] === "number" && Number.isFinite(ev["total_cost_usd"])) {
+          reportedApiCostUsd = Number(ev["total_cost_usd"])
+        }
+        const u = (ev["usage"] as Record<string, unknown> | undefined) ?? {}
+        const rawIn = Number(u["input_tokens"] ?? 0)
+        const cacheWrite = Number(u["cache_creation_input_tokens"] ?? 0)
+        const cacheRead = Number(u["cache_read_input_tokens"] ?? 0)
+        const outTok = Number(u["output_tokens"] ?? 0)
+        const outDetails = (u["output_tokens_details"] as Record<string, unknown> | undefined) ?? {}
+        const thinkTok = Number(outDetails["thinking_tokens"] ?? 0)
+        if (rawIn > 0 || cacheWrite > 0 || cacheRead > 0 || outTok > 0) {
+          resultUncachedInput = rawIn + cacheWrite
+          resultCacheWriteInput = cacheWrite
+          resultCachedInput = cacheRead
+          resultOutput = outTok
+          resultThinking = thinkTok
+        }
+      }
+      return
+    }
+
     if (harness === "codex") {
       if (ev["type"] === "turn.completed" && typeof ev["usage"] === "object" && ev["usage"] !== null) {
         turns += 1
@@ -643,17 +771,24 @@ export const runTBenchExternalCliHarness = async (
 
       const killChild = (): void => {
         try {
-          child.kill("SIGTERM")
+          child.kill(harness === "claude" ? "SIGINT" : "SIGTERM")
         } catch {
           // ignore
         }
+        setTimeout(() => {
+          try {
+            child.kill("SIGTERM")
+          } catch {
+            // ignore
+          }
+        }, 1_500).unref?.()
         setTimeout(() => {
           try {
             child.kill("SIGKILL")
           } catch {
             // ignore
           }
-        }, 2_000).unref?.()
+        }, 3_500).unref?.()
       }
 
       const onAbort = (): void => {
@@ -702,6 +837,7 @@ export const runTBenchExternalCliHarness = async (
     })
 
     const uncachedPromptTokens = Math.max(stepUncachedInput, resultUncachedInput ?? 0)
+    const cacheWritePromptTokens = Math.max(stepCacheWriteInput, resultCacheWriteInput ?? 0)
     const cachedPromptTokens = Math.max(stepCachedInput, resultCachedInput ?? 0)
     const promptTokens = uncachedPromptTokens + cachedPromptTokens
     const decodeTokens = Math.max(stepOutput, resultOutput ?? 0)
@@ -722,9 +858,12 @@ export const runTBenchExternalCliHarness = async (
       hostToolMisuseCount,
       promptTokens,
       cachedPromptTokens,
+      cacheWritePromptTokens,
       uncachedPromptTokens,
       decodeTokens,
       thinkingTokens,
+      ...(reportedApiCostUsd !== undefined ? { reportedApiCostUsd } : {}),
+      ...(stopReason !== undefined ? { stopReason } : {}),
       finalResponse,
       ...(exitCode !== 0 && !timedOut && stderrTail.trim().length > 0
         ? { error: stderrTail.trim().slice(-600) }

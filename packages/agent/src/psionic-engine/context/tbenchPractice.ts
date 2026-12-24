@@ -306,7 +306,7 @@ export function formatPsionicTBenchHelpMarkdown(): string {
     "",
     "- `/bench` or `/bench list [tb2 | tb4 | <filter>]` — Browse local Terminal-Bench tasks (`TB 4.1` & `TB 2.0`)",
     "- `/bench <task>` — Boot container, route tools inside `/app`, watch the agent solve it live, and run the official verifier",
-    "- `/bench <task> --harness <agy|codex|opencode> [--model <id>]` — Run an external CLI harness against the isolated container and auto-grade",
+    "- `/bench <task> --harness <agy|claude|codex|opencode> [--model <id>]` — Run an external CLI harness against the isolated container and auto-grade",
     "- `/bench <task> --compare zealot` — Run paired `PQ4A` vs `PQ4A + Zealot-Gate` comparison (divergence pins, saved sidecar seconds, verifier delta)",
     "- `/bench random [tb2 | tb4 | <category>]` — Pick a random matching task and start a live practice run",
     "- `/bench load <task>` (or `--load-only`) — Boot & attach the task container without auto-submitting the prompt",
@@ -1034,6 +1034,7 @@ export class PsionicTBenchController {
           const cost = computeTBenchTrialCost({
             promptTokens: extRes.promptTokens,
             cachedPromptTokens: extRes.cachedPromptTokens,
+            cacheWritePromptTokens: extRes.cacheWritePromptTokens,
             decodeTokens: extRes.decodeTokens,
             tAgentSec: extRes.tAgentSec,
             rates

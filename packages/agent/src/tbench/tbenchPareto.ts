@@ -13,6 +13,8 @@ export interface TBenchPricingRates {
   readonly inputPerMillionUsd: number
   /** USD per 1,000,000 cached read input tokens. */
   readonly cachedInputPerMillionUsd: number
+  /** Optional USD per 1,000,000 prompt-cache creation/write input tokens (e.g. Anthropic 5m cache writes). */
+  readonly cacheWritePerMillionUsd?: number | undefined
   /** USD per 1,000,000 output (including reasoning/thinking) tokens. */
   readonly outputPerMillionUsd: number
   /** Optional amortized USD/hour compute rate for local/self-hosted GPU runs. */
@@ -24,6 +26,7 @@ export interface TBenchPricingRates {
 export interface TBenchPricingOverrides {
   readonly inputPerMillionUsd?: number | undefined
   readonly cachedInputPerMillionUsd?: number | undefined
+  readonly cacheWritePerMillionUsd?: number | undefined
   readonly outputPerMillionUsd?: number | undefined
   readonly gpuHourlyUsd?: number | undefined
 }
@@ -138,10 +141,28 @@ const BUILTIN_PRICING_RULES: ReadonlyArray<BuiltinPricingRule> = [
     match: (m) => m.includes("gemini"),
     rates: { inputPerMillionUsd: 1.25, cachedInputPerMillionUsd: 0.3125, outputPerMillionUsd: 10.0 }
   },
-  // Anthropic
+  // Anthropic (published GA / Vercel AI Gateway Standard per-1M USD rates)
   {
-    match: (m) => m.includes("claude-opus-5.5"),
-    rates: { inputPerMillionUsd: 4.0, cachedInputPerMillionUsd: 0.4, outputPerMillionUsd: 20.0 }
+    match: (m) =>
+      m.includes("claude-opus-5.6") ||
+      m.includes("claude-opus-5-6") ||
+      m.includes("claude-opus-5.5") ||
+      m.includes("claude-opus-5-5"),
+    rates: {
+      inputPerMillionUsd: 4.0,
+      cachedInputPerMillionUsd: 0.2,
+      cacheWritePerMillionUsd: 5.0,
+      outputPerMillionUsd: 20.0
+    }
+  },
+  {
+    match: (m) => m.includes("claude-opus-5") || m.includes("claude-opus-4.8") || m.includes("claude-opus-4.7") || m.includes("claude-opus-4.6") || m.includes("claude-opus-4.5"),
+    rates: {
+      inputPerMillionUsd: 5.0,
+      cachedInputPerMillionUsd: 0.5,
+      cacheWritePerMillionUsd: 6.25,
+      outputPerMillionUsd: 25.0
+    }
   },
   {
     match: (m) => m.includes("claude-sonnet-5.5"),
@@ -331,6 +352,11 @@ export const resolveTBenchModelPricing = (input: {
       ? Math.max(0, ov.outputPerMillionUsd)
       : base.outputPerMillionUsd
 
+  const cacheWritePerMillionUsd =
+    ov?.cacheWritePerMillionUsd !== undefined && Number.isFinite(ov.cacheWritePerMillionUsd)
+      ? Math.max(0, ov.cacheWritePerMillionUsd)
+      : base.cacheWritePerMillionUsd
+
   const source: TBenchPricingSource = hasTokenOverride
     ? "cli-override"
     : base.source === "zero-local" && gpuHourlyUsd && gpuHourlyUsd > 0
@@ -340,6 +366,7 @@ export const resolveTBenchModelPricing = (input: {
   return {
     inputPerMillionUsd,
     cachedInputPerMillionUsd,
+    ...(cacheWritePerMillionUsd !== undefined ? { cacheWritePerMillionUsd } : {}),
     outputPerMillionUsd,
     ...(gpuHourlyUsd !== undefined ? { gpuHourlyUsd } : {}),
     source
@@ -349,6 +376,7 @@ export const resolveTBenchModelPricing = (input: {
 export const computeTBenchTrialCost = (input: {
   readonly promptTokens: number
   readonly cachedPromptTokens?: number | undefined
+  readonly cacheWritePromptTokens?: number | undefined
   readonly decodeTokens: number
   readonly tAgentSec: number
   readonly rates: TBenchPricingRates
@@ -359,11 +387,18 @@ export const computeTBenchTrialCost = (input: {
     Math.max(0, Math.round(input.cachedPromptTokens ?? 0))
   )
   const uncachedPromptTokens = Math.max(0, totalPrompt - cachedPromptTokens)
+  const cacheWritePromptTokens = Math.min(
+    uncachedPromptTokens,
+    Math.max(0, Math.round(input.cacheWritePromptTokens ?? 0))
+  )
+  const pureUncachedPromptTokens = Math.max(0, uncachedPromptTokens - cacheWritePromptTokens)
+  const cacheWriteRate = input.rates.cacheWritePerMillionUsd ?? input.rates.inputPerMillionUsd
   const decodeTokens = Math.max(0, Math.round(input.decodeTokens))
   const tAgentSec = Math.max(0, Number.isFinite(input.tAgentSec) ? input.tAgentSec : 0)
 
   const apiCostUsd =
-    (uncachedPromptTokens * input.rates.inputPerMillionUsd +
+    (pureUncachedPromptTokens * input.rates.inputPerMillionUsd +
+      cacheWritePromptTokens * cacheWriteRate +
       cachedPromptTokens * input.rates.cachedInputPerMillionUsd +
       decodeTokens * input.rates.outputPerMillionUsd) /
     1_000_000

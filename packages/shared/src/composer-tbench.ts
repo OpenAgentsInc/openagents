@@ -17,7 +17,7 @@ export type TBenchSuiteFilter = "auto" | "tb4" | "tb2"
 
 export type TBenchCompareMode = "zealot"
 
-export type TBenchHarnessName = "psionic" | "agy" | "codex" | "opencode"
+export type TBenchHarnessName = "psionic" | "agy" | "claude" | "codex" | "opencode"
 
 export interface ParsedTBenchSlashCommand {
   readonly rawCommand: string
@@ -120,6 +120,7 @@ export const parseTBenchSlashCommand = (prompt: string): ParsedTBenchSlashComman
     const h = val.trim().toLowerCase()
     if (h === "psionic" || h === "psionic-code" || h === "default") return "psionic"
     if (h === "agy" || h === "antigravity") return "agy"
+    if (h === "claude" || h === "claude-code") return "claude"
     if (h === "codex" || h === "codex-cli") return "codex"
     if (h === "opencode") return "opencode"
     return null
