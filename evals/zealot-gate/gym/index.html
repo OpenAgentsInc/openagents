@@ -653,6 +653,7 @@
         <button role="tab" aria-selected="false" data-tab="playground">Playground</button>
         <button role="tab" aria-selected="false" data-tab="redact">Redact</button>
         <button role="tab" aria-selected="false" data-tab="bench">Bench</button>
+        <button role="tab" aria-selected="false" data-tab="cartridges">Cartridges</button>
       </nav>
 
       <div class="status-strip">
@@ -958,6 +959,80 @@
             <summary>Failing cases</summary>
             <pre id="rung-failures-pre"></pre>
           </details>
+        </div>
+      </section>
+
+      <!-- 5. CARTRIDGES (ZCT1 v2) -->
+      <section id="view-cartridges" class="view" aria-label="ZCT1 v2 cartridges">
+        <div class="section">
+          <div class="section-head">
+            <h2 class="section-title">ZCT1 v2 cartridges</h2>
+            <span id="cart-bank-summary" class="mono muted">—</span>
+          </div>
+          <div class="btn-row" id="cart-preset-row">
+            <button class="btn chip selected" data-cart-preset="route-fast">Route · Fast</button>
+            <button class="btn chip" data-cart-preset="route-deep">Route · Deep</button>
+            <button class="btn chip" data-cart-preset="meta-attn">Meta-Attn · Vitest</button>
+            <button class="btn chip" data-cart-preset="evidence">Evidence · Rank</button>
+            <button class="btn chip" data-cart-preset="flag-sec">Flag-Sec · Diff</button>
+            <button class="btn chip" data-cart-preset="verify">Verify · Claim</button>
+          </div>
+          <div class="btn-row">
+            <select id="cart-select" class="btn" aria-label="Cartridge">
+              <option value="route">oa.zealot.route.v2</option>
+              <option value="meta-attn">oa.zealot.meta-attn.v2</option>
+              <option value="evidence">oa.zealot.evidence.v2</option>
+              <option value="flag-sec">oa.zealot.flag-sec.v2</option>
+              <option value="verify">oa.zealot.verify.v2</option>
+            </select>
+            <label class="muted" style="display:inline-flex;align-items:center;gap:6px;">
+              <input type="checkbox" id="chk-cart-superpose" />
+              Superpose 4×
+            </label>
+            <button id="btn-run-cartridge" class="btn solid">Run cartridge</button>
+            <button id="btn-refresh-cartridges" class="btn ghost">Refresh bank</button>
+          </div>
+          <input id="cart-query" type="text" placeholder="Query (for Meta-Attn / Evidence)" style="width:100%;padding:8px 10px;background:#080808;color:#fff;border:1px solid #222;border-radius:6px;" />
+          <textarea id="cart-input" rows="7" placeholder="Prompt text, lines (one per line), or candidates (separated by ---)" style="width:100%;padding:10px;background:#080808;color:#fff;border:1px solid #222;border-radius:6px;font-family:'Psionic Mono',monospace;font-size:12px;"></textarea>
+        </div>
+
+        <div class="section" id="cart-result-section" style="display:none;">
+          <div class="section-head">
+            <h2 class="section-title">Cartridge output</h2>
+            <span id="cart-result-meta" class="mono muted">—</span>
+          </div>
+          <div class="metrics-grid" id="cart-result-metrics"></div>
+          <div id="cart-result-bars"></div>
+          <table id="cart-result-table" style="display:none;">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Label / Score</th>
+                <th class="num">Conf</th>
+                <th>Content</th>
+              </tr>
+            </thead>
+            <tbody id="cart-result-rows"></tbody>
+          </table>
+        </div>
+
+        <div class="section">
+          <div class="section-head">
+            <h2 class="section-title">Mounted bank</h2>
+            <span id="cart-trunk-meta" class="mono muted">—</span>
+          </div>
+          <table>
+            <thead>
+              <tr>
+                <th>Cartridge</th>
+                <th>Head</th>
+                <th class="num">Rank</th>
+                <th class="num">Size</th>
+                <th>SHA-256</th>
+              </tr>
+            </thead>
+            <tbody id="cart-bank-rows"></tbody>
+          </table>
         </div>
       </section>
     </main>
@@ -1615,11 +1690,185 @@
       toast("Receipt downloaded");
     });
 
-    // Keyboard shortcut: Cmd+Enter / Ctrl+Enter runs active Playground or Redact
+    // ZCT1 v2 Cartridges
+    const CARTRIDGE_PRESETS = {
+      "route-fast": {
+        cartridge: "route",
+        query: "",
+        superpose: false,
+        text: "Rename variable foo to bar in utils.ts"
+      },
+      "route-deep": {
+        cartridge: "route",
+        query: "",
+        superpose: true,
+        text: "Design and prove deadlock-freedom of a distributed Raft log compaction protocol with formal invariants across 12 microservices"
+      },
+      "meta-attn": {
+        cartridge: "meta-attn",
+        query: "Find why decisionGate tests failed",
+        superpose: false,
+        text: [
+          "✓ src/a.test.ts (12 tests) 14ms",
+          "✓ src/b.test.ts (8 tests) 9ms",
+          "× DecisionGate > preserves Metal 4 FP32 attention parity",
+          "→ AssertionError: expected allow to equal block",
+          "    at apps/psionic-code/src/systemone/decisionGate.test.ts:148:24",
+          "Test Files  1 failed | 2 passed (3)",
+          "ELIFECYCLE Command failed with exit code 1."
+        ].join("\n")
+      },
+      "evidence": {
+        cartridge: "evidence",
+        query: "Fix TPU7x hunter hold-on-exit shutdown bug",
+        superpose: false,
+        text: [
+          "hunter.ts: export function buildStartupScript() { return 'sudo shutdown -h now'; }",
+          "---",
+          "profiles.ts: export const CAPACITY_PROFILES = [{ zone: 'us-east5-a', cooldownHours: 2 }];",
+          "---",
+          "README.md: OpenAgents unified TypeScript and Coax workspace.",
+          "---",
+          "Dockerfile: FROM node:22-slim RUN corepack enable"
+        ].join("\n")
+      },
+      "flag-sec": {
+        cartridge: "flag-sec",
+        query: "",
+        superpose: false,
+        text: [
+          "import { db } from './db';",
+          "export async function getUser(id: string) {",
+          "  return db.query('SELECT * FROM users WHERE id = ' + id);",
+          "}"
+        ].join("\n")
+      },
+      "verify": {
+        cartridge: "verify",
+        query: "",
+        superpose: false,
+        text: "Goal: Run tests\nCommand: pnpm vitest run\nOutput: Test Files 10 passed (10)\nTests 85 passed (85)\nexit_code=0"
+      }
+    };
+
+    function selectCartridgePreset(key) {
+      const p = CARTRIDGE_PRESETS[key];
+      if (!p) return;
+      $("cart-select").value = p.cartridge;
+      $("cart-query").value = p.query;
+      $("cart-input").value = p.text;
+      $("chk-cart-superpose").checked = Boolean(p.superpose);
+      document.querySelectorAll("#cart-preset-row button").forEach((b) => {
+        b.classList.toggle("selected", b.dataset.cartPreset === key);
+      });
+    }
+
+    async function refreshCartridgeBank() {
+      try {
+        const bank = await api("GET", "/api/cartridges");
+        $("cart-bank-summary").textContent = bank.mountedCount + " mounted";
+        $("cart-trunk-meta").textContent = bank.baseTrunkLoaded ? bank.baseTrunk : "fallback trunk";
+        const rows = (bank.cartridges && bank.cartridges.length > 0)
+          ? bank.cartridges.map((c) => `
+              <tr>
+                <td class="mono">${esc(c.id)}</td>
+                <td class="mono">${esc(c.head_topo)} (${c.head_rows})</td>
+                <td class="num mono">r=${c.lora_rank} (${c.n_lora_slices ?? c.lora_slices ?? 22})</td>
+                <td class="num mono">${fmtBytes(c.bytes)}</td>
+                <td class="mono muted">${esc(String(c.sha256 || "").slice(0, 16))}…</td>
+              </tr>`).join("")
+          : (bank.pinned || []).map((c) => `
+              <tr>
+                <td class="mono">${esc(c.id)}</td>
+                <td class="mono">${esc(c.head)}</td>
+                <td class="num mono">${c.verified ? "pinned" : "missing"}</td>
+                <td class="num mono">${fmtBytes(c.bytes)}</td>
+                <td class="mono muted">${esc(String(c.sha256 || "").slice(0, 16))}…</td>
+              </tr>`).join("");
+        $("cart-bank-rows").innerHTML = rows;
+      } catch (err) {
+        $("cart-bank-summary").textContent = "Unavailable";
+      }
+    }
+
+    async function runCartridge() {
+      const cartridge = $("cart-select").value;
+      const query = $("cart-query").value.trim();
+      const raw = $("cart-input").value;
+      const superpose = $("chk-cart-superpose").checked;
+      const payload = { cartridge, superpose };
+      if (query) payload.query = query;
+      let items = [];
+      if (cartridge === "evidence") {
+        items = raw.split(/\n---\n/).map((s) => s.trim()).filter(Boolean);
+        payload.candidates = items;
+      } else if (cartridge === "meta-attn" || cartridge === "flag-sec") {
+        items = raw.split(/\r?\n/);
+        payload.lines = items;
+      } else {
+        payload.text = raw;
+      }
+      $("btn-run-cartridge").disabled = true;
+      try {
+        const res = await api("POST", "/api/cartridge", payload);
+        $("cart-result-section").style.display = "flex";
+        $("cart-result-meta").textContent = `${res.cartridge} · ${res.latency_ms.toFixed(2)} ms · ${res.tokens} tok`;
+        $("cart-result-metrics").innerHTML = `
+          <div class="metric"><span class="metric-label">Trunk</span><span class="metric-val mono">${esc(res.trunk)}</span></div>
+          <div class="metric"><span class="metric-label">Superposed</span><span class="metric-val mono">${res.superposed_count}×</span></div>
+          <div class="metric"><span class="metric-label">Latency</span><span class="metric-val mono">${res.latency_ms.toFixed(2)} ms</span></div>
+          <div class="metric"><span class="metric-label">Verdict</span><span class="metric-val mono">${esc(res.label || (res.flagged_count != null ? res.flagged_count + " flagged" : (res.ranked_indices ? "#" + (res.ranked_indices[0] ?? 0) : "ok")))}</span></div>
+        `;
+        if (res.probabilities) {
+          renderBars($("cart-result-bars"), Object.entries(res.probabilities));
+          $("cart-result-table").style.display = "none";
+        } else if (Array.isArray(res.lines)) {
+          $("cart-result-bars").innerHTML = "";
+          $("cart-result-table").style.display = "table";
+          $("cart-result-rows").innerHTML = res.lines.map((l) => `
+            <tr>
+              <td class="mono">${l.index}</td>
+              <td class="mono">${esc(l.label)}</td>
+              <td class="num mono">${(l.confidence * 100).toFixed(1)}%</td>
+              <td class="mono">${esc(items[l.index] ?? "")}</td>
+            </tr>
+          `).join("");
+        } else if (Array.isArray(res.scores)) {
+          $("cart-result-bars").innerHTML = "";
+          $("cart-result-table").style.display = "table";
+          const byIdx = new Map(res.scores.map((s) => [s.index, s]));
+          const order = res.ranked_indices || res.scores.map((s) => s.index);
+          $("cart-result-rows").innerHTML = order.map((idx, rank) => {
+            const s = byIdx.get(idx) || { score: 0, logit: 0 };
+            return `
+              <tr>
+                <td class="mono">#${rank + 1}</td>
+                <td class="mono">${s.score.toFixed(4)}</td>
+                <td class="num mono">${s.logit.toFixed(2)}</td>
+                <td class="mono">${esc(items[idx] ?? "")}</td>
+              </tr>`;
+          }).join("");
+        }
+      } catch (err) {
+        toast(err.message);
+      } finally {
+        $("btn-run-cartridge").disabled = false;
+      }
+    }
+
+    document.querySelectorAll("#cart-preset-row button").forEach((b) => {
+      b.addEventListener("click", () => selectCartridgePreset(b.dataset.cartPreset));
+    });
+    $("btn-run-cartridge").addEventListener("click", runCartridge);
+    $("btn-refresh-cartridges").addEventListener("click", refreshCartridgeBank);
+    selectCartridgePreset("route-fast");
+
+    // Keyboard shortcut: Cmd+Enter / Ctrl+Enter runs active Playground, Redact, or Cartridges
     document.addEventListener("keydown", (e) => {
       if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
         if (state.tab === "playground") runProbe();
         else if (state.tab === "redact") runRedact();
+        else if (state.tab === "cartridges") runCartridge();
       }
     });
 
@@ -1649,10 +1898,11 @@
         toast("Failed to load presets: " + err.message);
       }
 
-      // Support ?tab=playground|redact|bench deep links
+      await refreshCartridgeBank();
+      // Support ?tab=playground|redact|bench|cartridges deep links
       const params = new URLSearchParams(window.location.search);
       const qTab = params.get("tab");
-      if (["control", "playground", "redact", "bench"].includes(qTab)) {
+      if (["control", "playground", "redact", "bench", "cartridges"].includes(qTab)) {
         setTab(qTab);
       }
     }

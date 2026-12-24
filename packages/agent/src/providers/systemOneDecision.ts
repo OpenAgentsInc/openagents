@@ -597,3 +597,173 @@ export const requestZealotProbe = (
             message: err instanceof Error ? err.message : String(err)
           })
   })
+export const ZealotCartridgeInfo = Schema.Struct({
+  id: Schema.String,
+  head_topo: Schema.String,
+  head_rows: Schema.Number,
+  n_lora_slices: Schema.Number,
+  lora_rank: Schema.Number,
+  t_cal: Schema.Number,
+  q_alpha: Schema.optionalKey(Schema.Number),
+  bytes: Schema.Number,
+  sha256: Schema.String,
+  admitted: Schema.optionalKey(Schema.Boolean),
+  labels: Schema.optionalKey(Schema.Array(Schema.String))
+})
+export type ZealotCartridgeInfo = typeof ZealotCartridgeInfo.Type
+
+export const ZealotCartridgeListResponse = Schema.Struct({
+  ok: Schema.Boolean,
+  base_trunk_loaded: Schema.Boolean,
+  base_trunk_path: Schema.optionalKey(Schema.String),
+  cartridge_count: Schema.Number,
+  cartridges: Schema.Array(ZealotCartridgeInfo)
+})
+export type ZealotCartridgeListResponse = typeof ZealotCartridgeListResponse.Type
+const ZealotCartridgeListResponseJson = Schema.fromJsonString(ZealotCartridgeListResponse)
+
+export const ZealotCartridgeLineResult = Schema.Struct({
+  index: Schema.Number,
+  label: Schema.String,
+  class_index: Schema.Number,
+  confidence: Schema.Number,
+  probabilities: Schema.Record(Schema.String, Schema.Number)
+})
+export type ZealotCartridgeLineResult = typeof ZealotCartridgeLineResult.Type
+
+export const ZealotCartridgeScoreResult = Schema.Struct({
+  index: Schema.Number,
+  score: Schema.Number,
+  logit: Schema.Number
+})
+export type ZealotCartridgeScoreResult = typeof ZealotCartridgeScoreResult.Type
+
+export const ZealotCartridgeResponse = Schema.Struct({
+  ok: Schema.Boolean,
+  cartridge: Schema.String,
+  head_topo: Schema.String,
+  trunk: Schema.String,
+  superposed_count: Schema.Number,
+  tokens: Schema.Number,
+  latency_ms: Schema.Number,
+  label: Schema.optionalKey(Schema.String),
+  class_index: Schema.optionalKey(Schema.Number),
+  confidence: Schema.optionalKey(Schema.Number),
+  probabilities: Schema.optionalKey(Schema.Record(Schema.String, Schema.Number)),
+  logits: Schema.optionalKey(Schema.Array(Schema.Number)),
+  lines: Schema.optionalKey(Schema.Array(ZealotCartridgeLineResult)),
+  flagged_count: Schema.optionalKey(Schema.Number),
+  scores: Schema.optionalKey(Schema.Array(ZealotCartridgeScoreResult)),
+  ranked_indices: Schema.optionalKey(Schema.Array(Schema.Number))
+})
+export type ZealotCartridgeResponse = typeof ZealotCartridgeResponse.Type
+const ZealotCartridgeResponseJson = Schema.fromJsonString(ZealotCartridgeResponse)
+
+export interface ZealotCartridgeRequest {
+  readonly cartridge: string
+  readonly text?: string | undefined
+  readonly query?: string | undefined
+  readonly lines?: ReadonlyArray<string> | undefined
+  readonly candidates?: ReadonlyArray<string> | undefined
+  readonly superpose?: boolean | undefined
+}
+
+export const listZealotCartridges = (
+  endpoint: DecisionEndpoint,
+  options: {
+    readonly timeoutMs?: number | undefined
+    readonly fetchImpl?: typeof fetch | undefined
+  } = {}
+): Effect.Effect<ZealotCartridgeListResponse, SystemOneDecisionError> =>
+  Effect.tryPromise({
+    try: async () => {
+      const url = `${normalizeBaseUrl(endpoint.baseUrl)}/v1/cartridges`
+      const timeoutMs = options.timeoutMs ?? 1_500
+      const executeFetch = options.fetchImpl ?? fetch
+      const headers: Record<string, string> = {}
+      if (endpoint.apiKey) {
+        headers.Authorization = `Bearer ${endpoint.apiKey}`
+      }
+      const res = await executeFetch(url, {
+        method: "GET",
+        headers,
+        signal: AbortSignal.timeout(timeoutMs)
+      })
+      const rawText = await res.text()
+      if (!res.ok) {
+        throw new SystemOneDecisionError({
+          message: `Zealot cartridges HTTP ${res.status}: ${rawText.slice(0, 240)}`,
+          status: res.status
+        })
+      }
+      const decoded = Schema.decodeOption(ZealotCartridgeListResponseJson)(rawText)
+      if (Option.isNone(decoded)) {
+        throw new SystemOneDecisionError({
+          message: `Zealot cartridges response did not match schema: ${rawText.slice(0, 240)}`
+        })
+      }
+      return decoded.value
+    },
+    catch: (err) =>
+      err instanceof SystemOneDecisionError
+        ? err
+        : new SystemOneDecisionError({
+            message: err instanceof Error ? err.message : String(err)
+          })
+  })
+
+export const requestZealotCartridge = (
+  endpoint: DecisionEndpoint,
+  request: ZealotCartridgeRequest,
+  options: {
+    readonly timeoutMs?: number | undefined
+    readonly fetchImpl?: typeof fetch | undefined
+  } = {}
+): Effect.Effect<ZealotCartridgeResponse, SystemOneDecisionError> =>
+  Effect.tryPromise({
+    try: async () => {
+      const url = `${normalizeBaseUrl(endpoint.baseUrl)}/v1/zealot/cartridge`
+      const timeoutMs = options.timeoutMs ?? 2_000
+      const executeFetch = options.fetchImpl ?? fetch
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json"
+      }
+      if (endpoint.apiKey) {
+        headers.Authorization = `Bearer ${endpoint.apiKey}`
+      }
+      const payload: Record<string, unknown> = {
+        cartridge: request.cartridge
+      }
+      if (request.text !== undefined) payload.text = request.text
+      if (request.query !== undefined) payload.query = request.query
+      if (request.lines !== undefined) payload.lines = request.lines
+      if (request.candidates !== undefined) payload.candidates = request.candidates
+      if (request.superpose === true) payload.superpose = true
+      const res = await executeFetch(url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(timeoutMs)
+      })
+      const rawText = await res.text()
+      if (!res.ok) {
+        throw new SystemOneDecisionError({
+          message: `Zealot cartridge HTTP ${res.status}: ${rawText.slice(0, 240)}`,
+          status: res.status
+        })
+      }
+      const decoded = Schema.decodeOption(ZealotCartridgeResponseJson)(rawText)
+      if (Option.isNone(decoded)) {
+        throw new SystemOneDecisionError({
+          message: `Zealot cartridge response did not match schema: ${rawText.slice(0, 240)}`
+        })
+      }
+      return decoded.value
+    },
+    catch: (err) =>
+      err instanceof SystemOneDecisionError
+        ? err
+        : new SystemOneDecisionError({
+            message: err instanceof Error ? err.message : String(err)
+          })
+  })

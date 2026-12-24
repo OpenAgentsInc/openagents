@@ -64,6 +64,7 @@ import {
   sanitizeMessagesForCloudEgress,
   type RedactSecretsResult
 } from "./secretRedaction.ts"
+import { routeWithZealotCartridge } from "./cartridges.ts"
 
 export {
   detectSecretsOrPii,
@@ -258,7 +259,24 @@ export const profileTaskDecision = (
     const decodedDom = Schema.decodeUnknownOption(TaskDomain)(domRaw)
     const decodedSens = Schema.decodeUnknownOption(TaskSensitivity)(sensRaw)
 
-    const complexity: TaskComplexity = Option.isSome(decodedComp) ? decodedComp.value : "routine"
+    const routeCartOpt =
+      endpoint.source === "local"
+        ? yield* routeWithZealotCartridge(endpoint, input.userPrompt, {
+            timeoutMs: Math.min(settings.timeoutMs, 400)
+          })
+        : Option.none()
+
+    const baseComplexity: TaskComplexity = Option.isSome(decodedComp) ? decodedComp.value : "routine"
+    const complexity: TaskComplexity =
+      Option.isSome(routeCartOpt) && routeCartOpt.value.confidence >= 0.7
+        ? routeCartOpt.value.label === "DEEP_FRONTIER"
+          ? "architecture_or_debug"
+          : routeCartOpt.value.label === "MEDIUM_EDIT"
+            ? baseComplexity === "architecture_or_debug"
+              ? "multi_file"
+              : "routine"
+            : "trivial"
+        : baseComplexity
     const domain: TaskDomain = Option.isSome(decodedDom) ? decodedDom.value : "coding"
     const rawSensitivity: TaskSensitivity = Option.isSome(decodedSens)
       ? decodedSens.value

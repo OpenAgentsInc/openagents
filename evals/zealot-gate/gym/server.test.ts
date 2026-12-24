@@ -334,5 +334,62 @@ describe.runIf(hasLocalBinaryAndWeights)(
       expect(un.status.installState).toBe("on_disk")
       expect(un.status.dirtyRssBytes).toBe(0)
     })
+
+    it("lists ZCT1 v2 cartridges and runs live route + meta-attn inference when mounted", async () => {
+      const bankRes = await fetch(`${baseUrl}/api/cartridges`)
+      expect(bankRes.status).toBe(200)
+      const bank = (await bankRes.json()) as {
+        ok: boolean
+        daemonMounted: boolean
+        mountedCount: number
+        pinned: ReadonlyArray<{ id: string; verified: boolean }>
+      }
+      expect(bank.ok).toBe(true)
+      expect(bank.pinned).toHaveLength(5)
+      if (bank.daemonMounted && bank.mountedCount >= 5) {
+        const routeRes = await fetch(`${baseUrl}/api/cartridge`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            cartridge: "route",
+            text: "Rename variable foo to bar in utils.ts"
+          })
+        })
+        expect(routeRes.status).toBe(200)
+        const route = (await routeRes.json()) as {
+          ok: boolean
+          cartridge: string
+          label: string
+          confidence: number
+        }
+        expect(route.ok).toBe(true)
+        expect(route.cartridge).toBe("oa.zealot.route.v2")
+        expect(route.label).toBe("FAST_LOCAL")
+        expect(route.confidence).toBeGreaterThan(0.9)
+
+        const maRes = await fetch(`${baseUrl}/api/cartridge`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            cartridge: "meta-attn",
+            query: "Find why decisionGate tests failed",
+            lines: [
+              "✓ src/a.test.ts (12 tests) 14ms",
+              "× DecisionGate > preserves Metal 4 FP32 attention parity",
+              "→ AssertionError: expected allow to equal block"
+            ]
+          })
+        })
+        expect(maRes.status).toBe(200)
+        const ma = (await maRes.json()) as {
+          ok: boolean
+          lines: ReadonlyArray<{ label: string }>
+        }
+        expect(ma.ok).toBe(true)
+        expect(ma.lines).toHaveLength(3)
+        expect(ma.lines[0]?.label).toBe("OMIT")
+        expect(ma.lines[2]?.label).toBe("VERBATIM")
+      }
+    })
   }
 )

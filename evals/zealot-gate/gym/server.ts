@@ -1344,6 +1344,21 @@ class ZealotDaemonController {
     }
   }
 
+  async getDaemonJson<T>(route: string, timeoutMs = 5_000): Promise<T> {
+    await this.ensureLoaded()
+    const res = await fetch(`${this.daemonBaseUrl}${route}`, {
+      method: "GET",
+      signal: AbortSignal.timeout(timeoutMs)
+    })
+    if (!res.ok) {
+      const txt = await res.text().catch(() => "")
+      throw new Error(`Daemon ${route} returned HTTP ${res.status}: ${txt}`)
+    }
+    const rawText = await res.text()
+    const sanitized = rawText.replace(/:\s*(?:-?inf|nan)\b/gi, ":null")
+    return JSON.parse(sanitized) as T
+  }
+
   async postDaemonJson<T>(route: string, payload: unknown, timeoutMs = 15_000): Promise<T> {
     // Serialize Metal/NEON inference requests so concurrent HTTP workers inside
     // psionic-zealot-gate-serve never contend on shared GPU scratch buffers.
@@ -2114,6 +2129,61 @@ export function createZealotGymServer(overrides: Partial<GymConfig> = {}) {
 
       if (req.method === "POST" && pathname === "/api/max-speed") {
         sendJson(res, 200, await daemon.runMaxSpeed())
+        return
+      }
+
+      if (req.method === "GET" && pathname === "/api/cartridges") {
+        const pinnedCheck = await verifyZct1Cartridges(cfg.modelDir)
+        const pinned = pinnedCheck.cartridges
+        let daemonInfo: {
+          ok?: boolean
+          base_trunk_loaded?: boolean
+          base_trunk_path?: string
+          cartridge_count?: number
+          cartridges?: ReadonlyArray<Record<string, unknown>>
+        } | null = null
+        try {
+          daemonInfo = await daemon.getDaemonJson("/v1/cartridges", 5_000)
+        } catch {
+          daemonInfo = null
+        }
+        const rawCartridges = daemonInfo?.cartridges ?? []
+        sendJson(res, 200, {
+          ok: true,
+          daemonMounted: daemonInfo !== null && daemonInfo.ok === true,
+          baseTrunkLoaded: daemonInfo?.base_trunk_loaded === true,
+          baseTrunk: daemonInfo?.base_trunk_loaded
+            ? path.basename(daemonInfo.base_trunk_path ?? "zealot-base-96m-q8-v1.zq8")
+            : "fallback",
+          mountedCount: daemonInfo?.cartridge_count ?? rawCartridges.length,
+          cartridges: rawCartridges,
+          pinned
+        })
+        return
+      }
+
+      if (req.method === "POST" && pathname === "/api/cartridge") {
+        const body = await readJsonBody<{
+          cartridge?: string
+          text?: string
+          query?: string
+          lines?: ReadonlyArray<string>
+          candidates?: ReadonlyArray<string>
+          superpose?: boolean
+        }>(req)
+        const cartridge = String(body.cartridge ?? "").trim()
+        if (!cartridge) {
+          sendJson(res, 400, { error: "Missing cartridge id or alias" })
+          return
+        }
+        const payload: Record<string, unknown> = { cartridge }
+        if (typeof body.text === "string") payload.text = body.text
+        if (typeof body.query === "string") payload.query = body.query
+        if (Array.isArray(body.lines)) payload.lines = body.lines
+        if (Array.isArray(body.candidates)) payload.candidates = body.candidates
+        if (body.superpose === true) payload.superpose = true
+        const out = await daemon.postDaemonJson<Record<string, unknown>>("/v1/zealot/cartridge", payload, 15_000)
+        sendJson(res, 200, out)
         return
       }
 
