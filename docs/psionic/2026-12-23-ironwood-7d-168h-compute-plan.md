@@ -1,12 +1,41 @@
-# Ironwood TPU7x 168-Hour (7-Day) Master Compute Plan: Zealot, PQ4A, Tassadar & Dragoon
+# Dual Ironwood TPU7x 336-Hour (2× 7-Day) Zeratul Master Compute Plan: Path to 100% TB 4.1 & #1 on All Metrics
 
-**Date:** 2026-12-23  
-**Live Slot:** `oa-rsi-tpu7x-1t-s-168h-my0wv0ak` (`tpu7x-standard-1t`, 1× Ironwood TPU7x chip / 2 PJRT cores / `192 GiB HBM3E`, `us-central1-c`, non-preemptible DWS `FLEX_START`, `maxRunDuration = 604,800s` = **7 full days**, `2026-12-23 7:56 PM CST → 2026-12-30 7:56 PM CST`)  
-**Budget:** `168h × \$6.00/chip-hr` (us-central1 DWS Flex-Start list rate) = **\$1,008** compute + ~\$5–\$10 boot disk ≈ **~\$1,015 total** (`\$144/day`)  
+**Date:** 2026-12-23 *(Expanded to 2× 7-Day Dual-Chip Fleet on 2026-12-24)*  
+**North-Star Mission:** Maximize **Psionic Agent (`Zeratul`)** end-to-end — aiming at **`100%` perfect score on Terminal-Bench 4.1** while holding **industry-leading `#1` across ALL four metrics simultaneously** (**Accuracy**, **Wall-Clock Speed**, **API Cost**, and **Context/Token Efficiency**) strictly under the Ch. 247 blind firewall.  
+**Live Dual-Chip Ironwood TPU7x Fleet (`2 × 168h = 336 chip-hours`, `384 GiB HBM3E` combined, same-region `us-central1-c` for `$0` GCS egress):**
+1. **Chip #1 — `oa-rsi-tpu7x-1t-s-168h-my0wv0ak`** (`tpu7x-standard-1t`, 2 PJRT cores / `192 GiB HBM3E`, non-preemptible DWS `FLEX_START`, `604,800s` = **7d**, `2026-12-23 7:56 PM → 2026-12-30 7:56 PM CST`) — **System-One Foundation, Critics, Retrieval & Quantization Lane** (`Zealot-Large-350M`, `Zealot-PRM` v2, `Zealot-Embed-Code` v2, `ZCT1 v3.4+` Conformal Fleet).
+2. **Chip #2 — `oa-tpu7x-2nd-168h-cuxlvo`** (`tpu7x-standard-1t`, 2 PJRT cores / `192 GiB HBM3E`, non-preemptible DWS `FLEX_START`, `604,800s` = **7d**, `2026-12-24 1:47 PM → 2026-12-31 1:47 PM CST`) — **Zeratul Speed, Local Solve Rate & TB 4.1 Frontier Reasoning Lane** (`DFlash2 B=8` distillation, `PQ4A v38–v41_L11_24` closed-loop TB 4.1 Surgical LoRAs, high-batch `B=32` self-play verifier-checked trajectory & red-team factory).  
+**Budget:** `336 chip-hours × \$6.00/chip-hr` (us-central1 DWS Flex-Start list rate) = **\$2,016** compute + ~\$14 boot disks ≈ **~\$2,030 total** (`\$288/day` across both chips).  
 **Baseline Already Completed & Archived in GCS (Prior 6h Slot `my0jmpzi`):**
 - Wave 1 v1.1 (JAX) + v2.0 (zero-Python Coax StableHLO `psionic-zealot-tpu-cartridge`) 5× `ZCT1` cartridges (`evidence`, `flag-sec`, `meta-attn`, `verify`, `route`) + Apache-2.0 `pplx-decider-flash-v1.3` `ZCS1` shards (`#15070`)
 - `Dragoon-300M` base step `24,000` (`1.573B` tok, `valCodePpl = 1.104`, `9.63 GiB`) + `dragoon-compact-300m-v1` + `dragoon-edit-300m-v1` (`#15072`)
 - `Zealot-Large-350M` bidirectional MLM step `30,000` (`1.966B` tok, `valCodeMlmPpl = 1.136`, `11.35 GiB`) (`#15071`)
+
+---
+
+## 0. Current Zeratul Benchmark Standing & Exact Gaps to #1 Everywhere (`2026-12-24`, `4ef3a13d3a`)
+
+Live `TB 2.0 Core-12` (`22` live harness runs, [2026-12-23-tb2-starter-multi-harness-results.md](./2026-12-23-tb2-starter-multi-harness-results.md)) + `TB 4.1 Wave C1` baseline:
+
+| Metric | Zeratul Today (`4ef3a13d3a`) | Best Rival on Board | Target (Dual-TPU Plan) | Primary Ironwood Lever |
+| :--- | :---: | :---: | :---: | :--- |
+| **`TB 2.0 Core-12` Accuracy** | **`12/12` (`100.0%`, `47/47`)** | `12/12` (`Opus 5.6`, `Sonnet 5.6`, `Haiku 5.5 high`, `GPT-6.3 Astra`) | **Hold `12/12` (`100%`)** | Keep as regression gate; do not overfit `Core-12` |
+| **`TB 4.1` Accuracy (`tb41_dev_canary8` → blind)** | `0/6` (`6/51` partial on Wave C1 overnight) | Frontier cloud (`Opus 5.6` / `Astra`) | **`100%` (`8/8` canary → blind `#1`)** | **Chip #2:** `PQ4A v38–v41` RLM single-script multi-system synthesis (`F9`) + `Tassadar <exec_call>` · **Chip #1:** `Zealot-PRM` v2 Best-of-N critic + `Zealot-Embed-Code` v2 |
+| **Context Footprint (`Core-12`)** | **`662K` local tok (`#1` on board)** | `983K` (`Opus 5.6 med`) · `2.47M` (`Haiku 5.5 high`) | **`< 450K` local tok (`#1` by `> 2×`)** | `Zealot-Span` + `Dragoon-Compact-300M` v2 (`FeQ8`) + single-script batch probes |
+| **GA API Cost (`Core-12`)** | `\$0.9935` (`3/12` solved at `\$0.00` local) | **`\$0.1149`** (`Haiku 5.5 high`) · `\$0.6780` (`Sonnet 5.6 low`) | **`< \$0.10` (`10–12/12` solved locally at `\$0.00`)** | **Chip #2:** `PQ4A v37–v41` higher local solve rate + **Chip #1:** `route.v3.3+` routing medium escalations to fast/cheap `Helium` (reserving `Neon` strictly for `DEEP_FRONTIER`) |
+| **Serial Wall-Clock Speed (`Core-12`)** | `2,088.2s` (`174s/task`) | **`528.8s`** (`Opus 5.6 med`) · `644.4s` (`Sonnet 5.6 low`) | **`< 500s` (`< 42s/task`, `#1` on board!)** | **Chip #2 Priority #1:** **`DFlash2 B=8` distillation onto `PQ4A v37+`** (`2.5×–4×` lossless local speedup, `tau: 3.5 → 6.5–8.5`) + **`<think>` compression** + cutting serial `Neon` escalations |
+
+---
+
+## 0.1 Dual-Chip Parallel Schedule (`336h` Total — Zero Idle Time Across Both Chips)
+
+| Window | **Chip #1 (`my0wv0ak` — System-One Foundation & Critics)** | **Chip #2 (`cuxlvo` — Zeratul Speed, Local Solve & TB 4.1)** | Direct Impact on Zeratul Metrics |
+| :--- | :--- | :--- | :--- |
+| **Now → +13h** | **RUNNING:** `Zealot-Large-350M` v3 Deep MatFormer (`step 90k → 180k`, `11.8B` tok, `{1408, 2816}`) | **PRIORITY #1 (STARTING NOW):** **`DFlash2 B=8` Coding + `<exec_call>` + Zeratul RLM Distillation onto `PQ4A v37_L11_24`** (warm-started from `RadixArk/Qwen4-35B-A3B-Dflash2`) | Cuts local M5 Max & CUDA decode latency **`2×–3×`** losslessly (`2,088s → ~800s` before `<think>` compression) |
+| **+13h → +36h** | `Zealot-Large-350M` v3 Stage-3 `ZLG1` Distillation + `FeQ8` `ZQ8L0001` (`~306 MB` local conformal escalation tier) + **`Zealot-Embed-Code` v2** (`30K+` real repo commit/diff/symbol pairs, target `R@5 > 90%`) | **`PQ4A v38_L11_24` (Anti-Overthinking `<think>` Compression + Concise Tool Dispatch + Local Solve Lift)** — cuts `<think>` bloat `-50%` so `PQ4A` solves `9–12/12` `Core-12` tasks locally at `\$0.00` in `< 40s/task`! | Slashes API cost (`\$0.99 → < \$0.15`) AND cuts serial speed another `1.5×–2×` (`→ < 500s`) |
+| **+36h → +96h** | **`Zealot-PRM` v2 (`350M` + `96M` Best-of-N Step/Diff Critic)** trained on `100K+` verifier-checked multi-system coding/MILP/CAD/binary/test trajectories + **Hardened `ZCT1 v3.4` Fleet** (absorbing `tb41_dev_canary8` autopsies) | **High-Batch (`B=32` @ `760–1,000 tok/s`) TB 4.1-Class Clean-Room Multi-System Self-Play Factory** (MILP/SQL/PuLP, 3D CSG/CAD, cryptanalysis, binary RE, bioinformatics, compiler passes — verifier-checked, Ch. 247 blind!) → **`PQ4A v39_L11_24`** | Attacks TB 4.1 `F9` multi-system synthesis horizon ceiling directly (Best-of-4/8 local selection in `< 4 ms` + single-script RLM mastery) |
+| **+96h → +156h** | **Conformal Calibration (`ECE <= 0.01`, `0.0` F6 false-verified stops)** + **`MM-05` LOCO Shapley 10-Cartridge Stack Quarantine** + `Zealot-Large-350M` v3 10-Cartridge Fleet + signed `ZCT1`/`ZQ8`/`DQ8` release pack | **`PQ4A v40–v41_L11_24` Closed-Loop `tb41_dev_canary8` Miss-Autopsy Surgical LoRAs** + **`DFlash2` Re-Distillation onto Final `PQ4A v41`** (ensuring max `tau >= 7.0` on final shipped Zeratul weights!) + full E2E parity/regression receipts | Locks in **`100%` `tb41_dev_canary8` → blind `tb41_confirm`/`tb41_vault`** readiness + peak lossless `DFlash2` speed |
+| **+156h → +168h** | Final GCS archive checksum verification (`SHA256SUMS`), BEP-52 swarm manifests, zero-idle cleanup buffer | Final `psionic-qwen4-tpu-serve` live throughput + `<exec_call>` + `DFlash2` greedy bit-exact parity certification (`512/512`) & GCS archive | Signed, shippable Zeratul v1.0 release bundle |
 
 ---
 
