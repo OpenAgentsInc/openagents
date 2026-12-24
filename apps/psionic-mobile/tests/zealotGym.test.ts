@@ -515,7 +515,7 @@ describe("On-Device Zealot Gym (`apps/psionic-mobile` #15059)", () => {
             JSON.stringify({
               id: "ses_live_zeratul_1",
               cwd: "/Users/dev/psionic-real-repo",
-              model: jsonBody["model"] ?? "psionic/qwen4-35b-a3b"
+              model: jsonBody["model"] ?? "local/pq4a"
             })
           )
           return
@@ -659,8 +659,8 @@ describe("On-Device Zealot Gym (`apps/psionic-mobile` #15059)", () => {
               id: "ses_live_zeratul_1",
               title: "Zeratul: Fix OAuth token refresh race",
               status: "idle",
-              model: "psionic/qwen4-35b-a3b",
-              availableModels: ["psionic/qwen4-35b-a3b", "google/gemini-4-neon"],
+              model: "local/pq4a",
+              availableModels: ["local/pq4a", "google/gemini-4-neon"],
               pendingApprovals: []
             })
           )
