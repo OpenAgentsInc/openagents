@@ -177,6 +177,13 @@ export function createChatAppSelectionBootstrapper(
         }
       | { readonly ok: false; readonly error: { readonly message: string } }
     try {
+      const isInitialTuiBoot = ctx.getSession() === undefined
+      const preferDefaultZeratul =
+        isInitialTuiBoot &&
+        options.model === undefined &&
+        options.baseUrl === undefined &&
+        nextMode !== "cloud" &&
+        !process.env["PSIONIC_MODEL"]?.trim()
       resolved = await uiEffectRunner.run(
         "resolveChatSelection",
         resolveChatSelection({
@@ -184,6 +191,7 @@ export function createChatAppSelectionBootstrapper(
           baseUrl: options.baseUrl,
           model: options.model,
           apiKey: options.apiKey,
+          ...(preferDefaultZeratul ? { preferDefaultZeratul: true } : {}),
           onProgress: (msg) => {
             if (!ctx.isClosing()) chrome.updateSpinnerVerb(msg)
           }

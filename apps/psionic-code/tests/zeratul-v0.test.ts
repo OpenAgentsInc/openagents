@@ -294,6 +294,25 @@ describe("Zeratul v0 — Deliverable 1: Shift+Tab Cycle, Startup Default, & Unin
       })
     )
     expect(explicitGlimmer.endpoint.model).toBe("local/muse-glimmer-1.5")
+
+    // Initial TUI boot (`preferDefaultZeratul: true`) MUST open on Zeratul even when
+    // preferences.json has a current-epoch `local/muse-glimmer-1.5` pin and Glimmer is live!
+    saveStoredPreferences(
+      { model: "local/muse-glimmer-1.5", provider: "psionic-glimmer", baseUrl: "http://127.0.0.1:8096/v1" },
+      homeDir
+    )
+    const tuiForcedZeratul = await Effect.runPromise(
+      resolveChatSelection({
+        mode: "auto",
+        preferDefaultZeratul: true,
+        homeDir,
+        env: {},
+        fetchImpl: mockFetch
+      })
+    )
+    expect(tuiForcedZeratul.endpoint.model).toBe(PSIONIC_ZERATUL_MODEL_ID)
+    expect(tuiForcedZeratul.endpoint.provider).toBe("psionic-local")
+    expect(tuiForcedZeratul.endpoint.executionStrategy).toBe("zeratul-crafted")
   })
 
   it("marks psionic/zeratul as not-installed when PQ4A is absent and prompts download on /model zeratul or /agent zeratul", async () => {

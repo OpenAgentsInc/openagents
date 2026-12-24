@@ -385,7 +385,7 @@ describe("Layer 2 — ChatSession Streaming & Slash Commands", () => {
       expect(readStoredPreferences(tmpHome)).toEqual({
         mode: "local",
         model: "local/psionic-qwen4-35b-a3b",
-        modelDefaultEpoch: 2,
+        modelDefaultEpoch: 3,
         provider: "psionic-qwen4"
       })
 

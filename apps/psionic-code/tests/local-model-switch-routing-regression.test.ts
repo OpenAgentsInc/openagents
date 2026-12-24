@@ -510,11 +510,18 @@ describe("Local model switch routing & TUI->daemon endpoint sync regression", ()
         fs.rmSync(tmpDir, { recursive: true, force: true })
       }
     `
+    const isolatedHome = makeTempDir("psionic-tui-glimmer-home-")
     const out = execFileSync("bun", ["-e", script], {
       cwd: pkgDir,
       encoding: "utf8",
       timeout: 30_000,
-      env: { ...process.env, PSIONIC_CODE_NO_AUTO_START_LOCAL: "1", SSH_CONNECTION: "1" }
+      env: {
+        ...process.env,
+        HOME: isolatedHome,
+        USERPROFILE: isolatedHome,
+        PSIONIC_CODE_NO_AUTO_START_LOCAL: "1",
+        SSH_CONNECTION: "1"
+      }
     })
     expect(out).toContain("TUI_GLIMMER_LOADING_RACE_OK")
   }, 30_000)

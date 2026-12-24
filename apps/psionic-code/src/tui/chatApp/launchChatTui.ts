@@ -1397,7 +1397,7 @@ export async function launchChatTui(
 
   // Paint immediately before loading `session.ts` or probing `:8093` (deferred paint-before-connect boot).
   transcript.appendWelcomeHeader()
-  const bootModel = (options.model ?? resolveEffectiveStoredModelPreference(initialSavedPrefs) ?? (activeMode !== "cloud" ? "psionic/zeratul" : undefined))?.trim().toLowerCase()
+  const bootModel = (options.model ?? process.env["PSIONIC_MODEL"]?.trim() ?? (activeMode !== "cloud" ? "psionic/zeratul" : resolveEffectiveStoredModelPreference(initialSavedPrefs)))?.trim().toLowerCase()
   const initialBootVerb =
     bootModel === "psionic/zeratul" || bootModel === "zeratul" || bootModel === "agent/zeratul" ? "Starting Zeratul…"
       : bootModel === "local/muse-glimmer-1.5" ? "Starting Muse Glimmer 1.5…"

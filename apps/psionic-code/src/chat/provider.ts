@@ -607,8 +607,11 @@ export async function resolveOfflinePreflightChatSelection(
   }
   return undefined
 }
+export type ResolveChatSelectionOptions = ResolveEndpointOptions & {
+  readonly preferDefaultZeratul?: boolean | undefined
+}
 export const resolveChatSelection = (
-  options: ResolveEndpointOptions = {}
+  options: ResolveChatSelectionOptions = {}
 ): Effect.Effect<ResolvedChatSelection, ChatProviderError> =>
   Effect.tryPromise({
     try: async (): Promise<ResolvedChatSelection> => {
@@ -706,7 +709,10 @@ export const resolveChatSelection = (
         homeDir
       })
       const explicitModel = options.model ?? readEnv(env, "PSIONIC_MODEL")
-      const savedEffectiveModel = resolveEffectiveStoredModelPreference(savedPrefs)
+      const savedEffectiveModel =
+        options.preferDefaultZeratul === true && !explicitModel && mode !== "cloud"
+          ? undefined
+          : resolveEffectiveStoredModelPreference(savedPrefs)
       const preferredModel = explicitModel ?? savedEffectiveModel
       const migratedLegacyModelPref = !explicitModel && savedPrefs?.model !== undefined && savedEffectiveModel === undefined
       const installedSpecsById = new Map(discoverInstalledLocalPsionicModels(homeDir, env as NodeJS.ProcessEnv).map((s) => [s.id, s]))

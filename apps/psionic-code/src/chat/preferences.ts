@@ -81,7 +81,7 @@ import {
 } from "@openagentsinc/agent/psionic-engine/providers/index.ts"
 export { DEFAULT_REASONING_EFFORT, ReasoningEffortProfile }
 
-export const CURRENT_MODEL_DEFAULT_EPOCH = 2 as const
+export const CURRENT_MODEL_DEFAULT_EPOCH = 3 as const
 
 export const PsionicPreferences = Schema.Struct({
   mode: Schema.optionalKey(PreferenceExecutionMode),
