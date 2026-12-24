@@ -358,12 +358,14 @@ extension Notification.Name {
     static let psionicSwitchToRootPureGpuPair = Notification.Name("com.openagents.psionic.switchToRootPureGpuPair")
 }
 
-/// Hosts either the zero-WebKit `PureGpuPairViewController` (`0 MB` `WebContent`
-/// RAM on unpaired cold boot or `PSIONIC_PURE_GPU_PAIR=1`) or the full
-/// `MobileWebViewController` (`WKWebView`), instantiated lazily only when needed.
+/// Hosts zero-WebKit Pure-GPU root screens (`PureGpuPairViewController` when unpaired,
+/// `PureGpuZeratulViewController` when paired — `0 MB` `WebContent` RAM across both),
+/// lazily instantiating `MobileWebViewController` only for deep links or explicit
+/// "Open classic web" fallback from the Zeratul menu.
 @MainActor
 final class PsionicRootContainerViewController: UIViewController {
     private var pairVC: PureGpuPairViewController?
+    private var zeratulVC: PureGpuZeratulViewController?
     private var webVC: MobileWebViewController?
     private var pendingUrl: URL?
 
@@ -400,8 +402,10 @@ final class PsionicRootContainerViewController: UIViewController {
 
         if forcePureGpuPair || (!hasExistingHost && !hasCloudVault && !hasDeepLink) {
             showPureGpuPair()
-        } else {
+        } else if hasDeepLink || (hasCloudVault && !hasExistingHost) {
             showWebWorkbench(animated: false)
+        } else {
+            showPureGpuZeratul(animated: false)
         }
     }
 
@@ -410,7 +414,7 @@ final class PsionicRootContainerViewController: UIViewController {
         if let presented = presentedViewController {
             presented.dismiss(animated: false)
         }
-        showPureGpuPair(replacingWebView: true)
+        showPureGpuPair(replacingCurrent: true)
     }
 
     func handleIncomingURL(_ url: URL) {
@@ -422,18 +426,20 @@ final class PsionicRootContainerViewController: UIViewController {
         }
     }
 
-    private func showPureGpuPair(replacingWebView: Bool = false) {
+    private func showPureGpuPair(replacingCurrent: Bool = false) {
         let oldWeb = webVC
-        if replacingWebView {
+        let oldZeratul = zeratulVC
+        if replacingCurrent {
             webVC = nil
+            zeratulVC = nil
         }
         let vc = PureGpuPairViewController(isModal: false)
         vc.onPairCompleted = { [weak self] _ in
-            self?.showWebWorkbench(animated: true)
+            self?.showPureGpuZeratul(animated: true)
         }
         addChild(vc)
         vc.view.translatesAutoresizingMaskIntoConstraints = false
-        vc.view.alpha = (replacingWebView && oldWeb != nil) ? 0.0 : 1.0
+        vc.view.alpha = (replacingCurrent && (oldWeb != nil || oldZeratul != nil)) ? 0.0 : 1.0
         view.addSubview(vc.view)
         NSLayoutConstraint.activate([
             vc.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -444,14 +450,65 @@ final class PsionicRootContainerViewController: UIViewController {
         vc.didMove(toParent: self)
         pairVC = vc
 
-        if replacingWebView, let oldWeb {
+        if replacingCurrent && (oldWeb != nil || oldZeratul != nil) {
             UIView.animate(withDuration: 0.24, delay: 0, options: [.curveEaseOut]) {
                 vc.view.alpha = 1.0
             } completion: { _ in
-                oldWeb.willMove(toParent: nil)
-                oldWeb.view.removeFromSuperview()
-                oldWeb.removeFromParent()
+                oldWeb?.willMove(toParent: nil)
+                oldWeb?.view.removeFromSuperview()
+                oldWeb?.removeFromParent()
+                oldZeratul?.willMove(toParent: nil)
+                oldZeratul?.view.removeFromSuperview()
+                oldZeratul?.removeFromParent()
             }
+        }
+    }
+
+    private func showPureGpuZeratul(animated: Bool) {
+        guard zeratulVC == nil else { return }
+        let oldPair = pairVC
+        let oldWeb = webVC
+        pairVC = nil
+        webVC = nil
+
+        let vc = PureGpuZeratulViewController()
+        vc.onRequirePairRoot = { [weak self] in
+            self?.showPureGpuPair(replacingCurrent: true)
+        }
+        vc.onOpenClassicWeb = { [weak self] in
+            self?.showWebWorkbench(animated: true)
+        }
+        addChild(vc)
+        vc.view.translatesAutoresizingMaskIntoConstraints = false
+        vc.view.alpha = animated ? 0.0 : 1.0
+        view.addSubview(vc.view)
+        NSLayoutConstraint.activate([
+            vc.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            vc.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            vc.view.topAnchor.constraint(equalTo: view.topAnchor),
+            vc.view.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        ])
+        vc.didMove(toParent: self)
+        zeratulVC = vc
+
+        if animated && (oldPair != nil || oldWeb != nil) {
+            UIView.animate(withDuration: 0.26, delay: 0, options: [.curveEaseOut]) {
+                vc.view.alpha = 1.0
+            } completion: { _ in
+                oldPair?.willMove(toParent: nil)
+                oldPair?.view.removeFromSuperview()
+                oldPair?.removeFromParent()
+                oldWeb?.willMove(toParent: nil)
+                oldWeb?.view.removeFromSuperview()
+                oldWeb?.removeFromParent()
+            }
+        } else {
+            oldPair?.willMove(toParent: nil)
+            oldPair?.view.removeFromSuperview()
+            oldPair?.removeFromParent()
+            oldWeb?.willMove(toParent: nil)
+            oldWeb?.view.removeFromSuperview()
+            oldWeb?.removeFromParent()
         }
     }
 
@@ -477,20 +534,28 @@ final class PsionicRootContainerViewController: UIViewController {
         }
 
         let oldPair = pairVC
+        let oldZeratul = zeratulVC
         pairVC = nil
+        zeratulVC = nil
 
-        if animated, let oldPair {
+        if animated && (oldPair != nil || oldZeratul != nil) {
             UIView.animate(withDuration: 0.28, delay: 0, options: [.curveEaseOut]) {
                 vc.view.alpha = 1.0
             } completion: { _ in
-                oldPair.willMove(toParent: nil)
-                oldPair.view.removeFromSuperview()
-                oldPair.removeFromParent()
+                oldPair?.willMove(toParent: nil)
+                oldPair?.view.removeFromSuperview()
+                oldPair?.removeFromParent()
+                oldZeratul?.willMove(toParent: nil)
+                oldZeratul?.view.removeFromSuperview()
+                oldZeratul?.removeFromParent()
             }
-        } else if let oldPair {
-            oldPair.willMove(toParent: nil)
-            oldPair.view.removeFromSuperview()
-            oldPair.removeFromParent()
+        } else {
+            oldPair?.willMove(toParent: nil)
+            oldPair?.view.removeFromSuperview()
+            oldPair?.removeFromParent()
+            oldZeratul?.willMove(toParent: nil)
+            oldZeratul?.view.removeFromSuperview()
+            oldZeratul?.removeFromParent()
         }
     }
 }
