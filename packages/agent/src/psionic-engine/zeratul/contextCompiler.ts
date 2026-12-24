@@ -18,8 +18,8 @@ import type { ZeratulWorkingMemory } from "./workingMemory.ts"
 
 export type WireToolDefinition = ToolWireDefinition
 
-export const DEFAULT_MAX_CRAFTED_CONTEXT_TOKENS = 7_200
-export const HARD_CEILING_CRAFTED_CONTEXT_TOKENS = 7_900
+export const DEFAULT_MAX_CRAFTED_CONTEXT_TOKENS = 7_500
+export const HARD_CEILING_CRAFTED_CONTEXT_TOKENS = 7_950
 
 export const ZERATUL_COMPACT_SYSTEM_DIRECTIVE = [
   "You are Zeratul, Psionic's local System One + PQ4A coding agent.",
@@ -182,19 +182,21 @@ export function compileZeratulRoundContext(
     remainingBudget = Math.max(0, remainingBudget - used)
   }
 
-  // 1. GoalSpec (highest priority, never dropped)
+  // 1. GoalSpec (highest priority, never dropped; never duplicate bullets already verbatim in `goal.objective`)
   const goal = input.memory.getGoalSpec()
   const goalLines = [goal.objective]
-  if (goal.acceptanceCriteria.length > 0) {
+  const extraAcceptance = goal.acceptanceCriteria.filter((c) => !goal.objective.includes(c))
+  if (extraAcceptance.length > 0) {
     goalLines.push(
       "Acceptance:",
-      ...goal.acceptanceCriteria.map((c) => `- ${c}`)
+      ...extraAcceptance.map((c) => `- ${c}`)
     )
   }
-  if (goal.constraints.length > 0) {
+  const extraConstraints = goal.constraints.filter((c) => !goal.objective.includes(c))
+  if (extraConstraints.length > 0) {
     goalLines.push(
       "Constraints:",
-      ...goal.constraints.map((c) => `- ${c}`)
+      ...extraConstraints.map((c) => `- ${c}`)
     )
   }
   if (goal.steeringNotes.length > 0) {
@@ -203,7 +205,7 @@ export function compileZeratulRoundContext(
       ...goal.steeringNotes.map((n) => `- ${n}`)
     )
   }
-  pushBoundedSection("GoalSpec", goalLines.join("\n"), Math.min(1_400, Math.floor(remainingBudget * 0.45)))
+  pushBoundedSection("GoalSpec", goalLines.join("\n"), Math.min(1_600, Math.floor(remainingBudget * 0.48)))
 
   // 2. Urgent Directives (Verify rejection, Flag-Sec warnings, #13444 read-only transition cue)
   const urgentLines: Array<string> = []
@@ -308,8 +310,8 @@ export function compileZeratulRoundContext(
     const shownFiles = cachedFiles.slice(0, 5)
     const recentOutputsPending = input.memory.getRecentToolOutputs().length > 0
     const maxSliceSectionTokens = recentOutputsPending
-      ? Math.min(3_400, Math.max(240, Math.floor(remainingBudget * 0.62)))
-      : Math.min(4_200, Math.max(240, Math.floor(remainingBudget * 0.82)))
+      ? Math.min(3_900, Math.max(240, Math.floor(remainingBudget * 0.66)))
+      : Math.min(4_600, Math.max(240, Math.floor(remainingBudget * 0.84)))
     const equalShare = Math.max(180, Math.floor(maxSliceSectionTokens / shownFiles.length))
     for (let fileIdx = 0; fileIdx < shownFiles.length; fileIdx += 1) {
       const file = shownFiles[fileIdx]!
@@ -318,7 +320,7 @@ export function compileZeratulRoundContext(
         file.slicesRead[file.slicesRead.length - 1]?.endLine ?? Math.min(160, file.totalLines)
       const alloc =
         fileIdx === 0 && shownFiles.length > 1
-          ? Math.min(1_600, Math.floor(equalShare * 1.35))
+          ? Math.min(2_600, Math.floor(equalShare * 1.42))
           : equalShare
       const fullSpanPad = String(Math.max(1, maxRead)).length
       const fullSpanText = file.lines

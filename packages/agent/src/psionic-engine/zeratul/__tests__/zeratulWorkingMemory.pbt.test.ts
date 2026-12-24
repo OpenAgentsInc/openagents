@@ -22,6 +22,7 @@ import {
   compileZeratulRoundContext,
   detectMaskedVerificationCommand,
   pruneToolOutputWithRlmEffect,
+  verifyTurnCompletionEffect,
   type ZeratulRouteTier
 } from "../index.ts"
 
@@ -526,6 +527,81 @@ describe("Zeratul v0 Working Memory & Crafted Context Property Invariants", () =
         cx.collect("hashline-offset-viewport")
         expect(pruned.wasPruned).toBe(false)
         expect(pruned.prunedText).toContain(`SYNONYM_${Math.floor(inspectLines / 2)}=`)
+      }
+    )
+  )
+
+  propTest(
+    "verifyTurnCompletionEffect blocks raw JSON tool spills, prose action announcements at any editCount, and 0-edit premature stops while allowing read-only answers",
+    property(
+      gen.int({ min: 0, max: 6 }),
+      gen.constantFrom(
+        '```json\n{"entries":[{"kind":"tool_call","name":"bash","input":{"command":"make"}}]}\n```',
+        '{"thinking":"checking","tool_calls":[{"tool_name":"bash","arguments":{"command":"ls"}}]}',
+        "<tool_call>bash</tool_call>"
+      ),
+      gen.constantFrom(
+        "I'll write a script that applies synonym replacements and compile.",
+        "Let me inspect the current state and extract the full password.",
+        "First, let me check the full synonyms list."
+      ),
+      (edits, jsonSpill, proseIntent, cx) => {
+        const spillVerdict = Effect.runSync(
+          verifyTurnCompletionEffect({
+            goalPrompt: "Compile SQLite with gcov and install on PATH",
+            assistantText: jsonSpill,
+            editCount: edits,
+            hasUnverifiedEdits: false,
+            latestVerification: {
+              command: "which gcc",
+              exitCode: 0,
+              passed: true,
+              maskedFailure: false,
+              prunedOutput: "/usr/bin/gcc"
+            }
+          })
+        )
+        expect(spillVerdict.allowStop).toBe(false)
+        expect(spillVerdict.label).toBe("REJECT_PREMATURE")
+
+        const proseVerdict = Effect.runSync(
+          verifyTurnCompletionEffect({
+            goalPrompt: "Fix overfull hboxes in input.tex",
+            assistantText: proseIntent,
+            editCount: Math.max(1, edits),
+            hasUnverifiedEdits: false,
+            latestVerification: {
+              command: "pdflatex main.tex",
+              exitCode: 0,
+              passed: true,
+              maskedFailure: false,
+              prunedOutput: "Output written on main.pdf"
+            }
+          })
+        )
+        expect(proseVerdict.allowStop).toBe(false)
+        expect(proseVerdict.label).toBe("REJECT_PREMATURE")
+
+        const zeroEditImplVerdict = Effect.runSync(
+          verifyTurnCompletionEffect({
+            goalPrompt: "Recover rows from trunc.db and write /app/recover.json",
+            assistantText: "The database page contains 10 rows.",
+            editCount: 0,
+            hasUnverifiedEdits: false
+          })
+        )
+        expect(zeroEditImplVerdict.allowStop).toBe(false)
+
+        const readOnlyVerdict = Effect.runSync(
+          verifyTurnCompletionEffect({
+            goalPrompt: "Explain how Zeratul Working Memory coalesces line ranges",
+            assistantText: "Zeratul coalesces contiguous and overlapping 1-based line intervals.",
+            editCount: 0,
+            hasUnverifiedEdits: false
+          })
+        )
+        cx.collect(edits === 0 ? "zero-edits" : "post-edit")
+        expect(readOnlyVerdict.allowStop).toBe(true)
       }
     )
   )

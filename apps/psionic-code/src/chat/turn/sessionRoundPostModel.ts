@@ -1062,6 +1062,7 @@ export function completeDrivenModelRound(ctx: {
     }
 
     const appendToLastToolMsg = (note: string): void => {
+      ctx.zeratulController?.memory.forwardWatchdogNudge(note)
       const lastIdx = turnMessages.length - 1
       const prevMsg = turnMessages[lastIdx]
       if (prevMsg && prevMsg.role === "tool") {

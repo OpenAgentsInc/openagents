@@ -477,26 +477,17 @@ export function createChatSessionTurnDriver(
         }
 
         const turnStartedAtMs = Date.now()
-        const stallWatchdog = new StallWatchdog(host.stallWatchdogOptions)
-        const hooksRulesOn =
-          host.getActivePluginSnapshot?.().isPluginEnabled("psionic/core-hooks-rules") !== false
-        const ttsrCoordinator = new TtsrCoordinator(
-          hooksRulesOn ? host.ttsrOptions : { ...host.ttsrOptions, enabled: false }
-        )
-
+        const stallWatchdog = new StallWatchdog(host.getContainerBinding() !== null ? { ...host.stallWatchdogOptions, pauseOnStall: false } : host.stallWatchdogOptions)
+        const hooksRulesOn = host.getActivePluginSnapshot?.().isPluginEnabled("psionic/core-hooks-rules") !== false
+        const ttsrCoordinator = new TtsrCoordinator(hooksRulesOn ? host.ttsrOptions : { ...host.ttsrOptions, enabled: false })
         const effectiveTurnBudgetMs =
-          effectiveOptions.turnBudgetMs !== undefined &&
-          Number.isFinite(effectiveOptions.turnBudgetMs) &&
-          effectiveOptions.turnBudgetMs > 0
+          effectiveOptions.turnBudgetMs !== undefined && Number.isFinite(effectiveOptions.turnBudgetMs) && effectiveOptions.turnBudgetMs > 0
             ? Math.round(effectiveOptions.turnBudgetMs)
             : (host.turnBudgetMs ?? tbenchCapabilities.parseTurnBudgetMsFromEnv())
 
         const selftestTelemetry = tbenchCapabilities.createSelftestTelemetryTracker()
         selftestFilesEditedSnapshot = () => selftestTelemetry.snapshot().filesEdited
-        const verifyJudgeDedupState: VerifyJudgeDedupState = {
-          auditPassesUsed: 0,
-          maxAuditPasses: 2
-        }
+        const verifyJudgeDedupState: VerifyJudgeDedupState = { auditPassesUsed: 0, maxAuditPasses: 2 }
         const recentToolLabels: Array<string> = []
         const stepZeroInlined = userPrompt.includes("=== INLINE_SOURCE ===")
         const taskSummaryForTactics = (() => {
@@ -507,13 +498,11 @@ export function createChatSessionTurnDriver(
         })()
 
         const appendRecoveryNudgeToTurnMessages = (nudge: string): void => {
+          zeratulHooks?.controller?.memory.forwardWatchdogNudge(nudge)
           const lastMsg = turnMessages[turnMessages.length - 1]
           if (lastMsg && lastMsg.role === "user") {
             if (lastMsg.content.includes(nudge)) return
-            turnMessages[turnMessages.length - 1] = {
-              ...lastMsg,
-              content: `${lastMsg.content}\n\n${nudge}`
-            }
+            turnMessages[turnMessages.length - 1] = { ...lastMsg, content: `${lastMsg.content}\n\n${nudge}` }
             return
           }
           turnMessages.push({ role: "user", content: nudge, provenance: "SystemPolicy" })

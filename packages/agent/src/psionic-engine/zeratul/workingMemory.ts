@@ -358,15 +358,15 @@ export function parseStructuredPromptEnvelope(prompt: string): ParsedPromptEnvel
     if (/^(?:[-*]|\d+\.)\s+/.test(line)) {
       const item = line.replace(/^(?:[-*]|\d+\.)\s+/, "").trim()
       if (/\b(?:must|never|do not|don't|without|only|strictly)\b/i.test(item)) {
-        if (constraints.length < 6) constraints.push(item.slice(0, 180))
-      } else if (acceptanceCriteria.length < 6) {
-        acceptanceCriteria.push(item.slice(0, 180))
+        if (constraints.length < 16) constraints.push(item.slice(0, 200))
+      } else if (acceptanceCriteria.length < 24) {
+        acceptanceCriteria.push(item.slice(0, 200))
       }
     } else if (
       /\b(?:pnpm|npm|vitest|pytest|cargo|go\s+test|make\s+test|benchmark\.py|setup\.py)\b/.test(line) &&
-      acceptanceCriteria.length < 6
+      acceptanceCriteria.length < 24
     ) {
-      acceptanceCriteria.push(line.slice(0, 180))
+      acceptanceCriteria.push(line.slice(0, 200))
     }
   }
 
@@ -465,7 +465,7 @@ export class ZeratulWorkingMemory {
     const mergedConstraints = new Set([...this.goalSpec.constraints, ...next.constraints])
     this.goalSpec = {
       objective: next.objective,
-      acceptanceCriteria: [...mergedCriteria].slice(0, 8),
+      acceptanceCriteria: [...mergedCriteria].slice(0, 24),
       targetFiles: [...mergedTargets].slice(0, 16),
       constraints: [...mergedConstraints].slice(0, 8),
       steeringNotes: []
@@ -1109,5 +1109,15 @@ export class ZeratulWorkingMemory {
     readonly summary: string
   }> {
     return this.recentToolDigest
+  }
+
+  forwardWatchdogNudge(rawNudge: string): void {
+    const compact = rawNudge
+      .replace(/<\/?stall_watchdog_intervention[^>]*>/gi, "")
+      .replace(/\s+/g, " ")
+      .trim()
+    if (compact.length > 0) {
+      this.pendingVerifyDirective = compact.slice(0, 480)
+    }
   }
 }

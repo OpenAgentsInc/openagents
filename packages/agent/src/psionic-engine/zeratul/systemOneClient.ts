@@ -890,18 +890,46 @@ export function verifyTurnCompletionEffect(input: {
       }
     }
 
+    const UNPARSED_TOOL_SPILL_RE =
+      /(?:```(?:json|xml|tool_call)?\s*[\s\S]*?"(?:command|cmd|filePath|file_path|paths|tool_calls?|tool_name|function_name)"|\{\s*"(?:entries|thinking|tool_calls?|tool_name|function_name|command|filePath|file_path)"\s*:|<tool_call\b)/i
+    if (UNPARSED_TOOL_SPILL_RE.test(input.assistantText)) {
+      return {
+        allowStop: false,
+        label: "REJECT_PREMATURE",
+        directive:
+          "Your last response wrote a raw JSON/XML tool block in plain text instead of invoking a native tool call, so NO command was executed. Invoke `bash`, `edit`, `write`, or `read` via native tool calling now.",
+        latencyMs: 0,
+        source: "layer1"
+      }
+    }
+
+    const PROSE_ACTION_INTENT_RE =
+      /\b(?:i(?:'ll| will|\s+am\s+going\s+to|\s+need\s+to)|let(?:'s|\s+me)|first,\s+let\s+me|next,\s+i(?:'ll|\s+will)|now\s+let\s+me)\s+(?:apply|edit|fix|update|patch|modify|write|create|run|execute|verify|test|check|inspect|examine|investigate|extract|look|find|compile|build|install|parse|recover|start|configure|see)\b/i
+    if (PROSE_ACTION_INTENT_RE.test(input.assistantText)) {
+      return {
+        allowStop: false,
+        label: "REJECT_PREMATURE",
+        directive:
+          "You announced your next action in prose without invoking any tool. Call `bash`, `edit`, `write`, or `read` directly in this response — do not stop until the task is executed and verified.",
+        latencyMs: 0,
+        source: "layer1"
+      }
+    }
+
+    const ACTIONABLE_IMPLEMENTATION_GOAL_RE =
+      /\b(?:fix|implement|create|write|recover|compile|build|install|configure|optimize|merge|extract|generate|restore|update|patch|modify|setup|set\s+up|start|serve|output_data|\.jsonl|\.json|\.txt|\.py|\.c|\.tex)\b/i
+    const PURE_READONLY_QUERY_RE =
+      /^\s*(?:explain|what\s+is|what\s+does|how\s+does|summarize|describe)\b/i
     if (
       input.editCount === 0 &&
-      !input.latestVerification &&
-      /\b(?:i(?:'ll| will|\s+am\s+going\s+to)|let(?:'s|\s+me))\s+(?:apply|edit|fix|update|patch|modify|write|run|execute|verify|test)\b/i.test(
-        input.assistantText
-      )
+      ACTIONABLE_IMPLEMENTATION_GOAL_RE.test(input.goalPrompt) &&
+      !PURE_READONLY_QUERY_RE.test(input.goalPrompt)
     ) {
       return {
         allowStop: false,
         label: "REJECT_PREMATURE",
         directive:
-          "You announced your next action in prose without invoking any tool. Call `edit`, `write`, `bash`, or `read` directly in this response — do not stop until the task is executed and verified.",
+          "No workspace files or target outputs have been created or modified yet (EditEpoch: 0). Complete the required implementation/output files and verify them before finishing.",
         latencyMs: 0,
         source: "layer1"
       }
@@ -943,7 +971,7 @@ export function verifyTurnCompletionEffect(input: {
         upper.includes("REJECT") ||
         upper === "PREMATURE_STOP" ||
         ((upper === "UNVERIFIED" || upper === "FAILED") && !input.latestVerification?.passed)
-      if (isNeuralReject && (cartHit.parsed.confidence ?? 0) >= 0.85 && input.editCount > 0) {
+      if (isNeuralReject && (cartHit.parsed.confidence ?? 0) >= 0.85) {
         return {
           allowStop: false,
           label: "REJECT_PREMATURE",

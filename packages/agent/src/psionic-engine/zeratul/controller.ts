@@ -743,8 +743,8 @@ export class ZeratulTurnController {
       const editsThisTurn = Math.max(0, self.memory.getEditEpoch() - self.turnStartEditEpoch)
       const latestVer = self.memory.getLatestVerification()
 
-      // Cap repair rejections at 2 per turn so Zeratul never loops infinitely when no test runner exists
-      if (self.verifyRejects >= 2 || input.roundIndex + 1 >= input.maxRounds) {
+      // Cap repair rejections at 5 per turn so Zeratul recovers from prose/JSON-spill stops without infinite loops
+      if (self.verifyRejects >= 5 || input.roundIndex + 1 >= input.maxRounds) {
         return {
           allowStop: true,
           label: "ACCEPT",
