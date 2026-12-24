@@ -749,7 +749,8 @@ export const MobileMsg = UiSchema.TaggedEnum({
     sessionId: Schema.String,
     model: Schema.String,
     reasoningEffort: MobileReasoningEffortSchema,
-    permissionMode: MobileUiPermissionModeSchema
+    permissionMode: MobileUiPermissionModeSchema,
+    staleSessionDetached: Schema.optional(Schema.Boolean)
   },
   BrowseFsDirectoryRequested: { path: Schema.String },
   SessionFsListLoaded: {
@@ -1375,27 +1376,52 @@ const outboxQueue = new PromptOutboxQueue(
       })
     }
 
-    const res = await requestHostJson<{ accepted?: boolean }>(
-      item.hostId,
-      "POST",
-      `/api/session/${encodeURIComponent(item.sessionId)}/prompt`,
-      {
-        body: {
-          prompt: effectivePrompt,
-          clientMessageId: item.clientMessageId,
-          ...(images.length > 0 ? { images } : {}),
-          metadata: {
+    const postPrompt = () =>
+      requestHostJson<{ accepted?: boolean }>(
+        item.hostId,
+        "POST",
+        `/api/session/${encodeURIComponent(item.sessionId)}/prompt`,
+        {
+          body: {
+            prompt: effectivePrompt,
             clientMessageId: item.clientMessageId,
-            source: "psionic-mobile",
-            ...(item.permissionMode ? { permissionMode: item.permissionMode } : {})
-          }
-        },
-        timeoutMs: 12_000
-      }
-    )
+            ...(images.length > 0 ? { images } : {}),
+            metadata: {
+              clientMessageId: item.clientMessageId,
+              source: "psionic-mobile",
+              ...(item.permissionMode ? { permissionMode: item.permissionMode } : {})
+            }
+          },
+          timeoutMs: 12_000
+        }
+      )
+
+    let res = await postPrompt()
     if (res.status === 404 || res.status === 410) {
-      // Session no longer exists on the host — drop the stale outbox entry instead of looping forever.
-      return true
+      // Session vanished on the daemon (e.g. deleted or daemon restarted) — auto-recreate once
+      // with the armed model/settings and deliver the prompt instead of silently dropping it.
+      const recreateRes = await requestHostJson<{ id?: string }>(
+        item.hostId,
+        "POST",
+        "/api/session",
+        {
+          body: {
+            sessionID: item.sessionId,
+            title: item.sessionTitle ?? (item.prompt.slice(0, 48) || "Mobile thread"),
+            ...(item.model ? { model: item.model } : {}),
+            ...(item.permissionMode ? { permissionMode: item.permissionMode } : {}),
+            ...(item.reasoningEffort ? { reasoningEffort: item.reasoningEffort } : {})
+          },
+          timeoutMs: isLocalOrZeratulModel(item.model) ? 60_000 : 12_000
+        }
+      ).catch(() => ({ status: 0, data: undefined, rawBody: "" }))
+      if (recreateRes.status >= 200 && recreateRes.status < 300) {
+        item.sessionEnsured = true
+        res = await postPrompt()
+      }
+      if (res.status === 404 || res.status === 410) {
+        return true
+      }
     }
     return res.status >= 200 && res.status < 300
   },
@@ -2134,6 +2160,13 @@ async function openLiveSessionView(
     ]),
     8_000
   )
+
+  if (metaRes.status === 404 || metaRes.status === 410) {
+    throw new Error("Thread no longer exists on host")
+  }
+  if (metaRes.status < 200 || metaRes.status >= 300) {
+    throw new Error(`Could not load thread (${metaRes.status})`)
+  }
 
   if (uploadsRes.status === 200 && Array.isArray(uploadsRes.data?.uploads)) {
     const serverBadges: Array<TranscriptAttachmentBadge> = []
@@ -2904,15 +2937,27 @@ const CreateLiveSessionCommand = Command.make(
         targetCwd = wtRes.data.cwd
       }
       const clientId = mintClientSortableId("ses")
-      const created = await requestHostJson<{ id?: string }>(hostId, "POST", "/api/session", {
-        body: {
-          sessionID: clientId,
-          title: "Mobile thread",
-          ...(targetCwd ? { cwd: targetCwd } : {}),
-          ...(model.trim().length > 0 ? { model: model.trim() } : {})
-        },
-        timeoutMs: isLocalOrZeratulModel(model) ? 60_000 : 12_000
-      })
+      const created = await requestHostJson<{ id?: string; error?: string; message?: string }>(
+        hostId,
+        "POST",
+        "/api/session",
+        {
+          body: {
+            sessionID: clientId,
+            title: "Mobile thread",
+            ...(targetCwd ? { cwd: targetCwd } : {}),
+            ...(model.trim().length > 0 ? { model: model.trim() } : {})
+          },
+          timeoutMs: isLocalOrZeratulModel(model) ? 60_000 : 12_000
+        }
+      )
+      if (created.status < 200 || created.status >= 300) {
+        const detail =
+          (typeof created.data?.message === "string" && created.data.message.trim()) ||
+          (typeof created.data?.error === "string" && created.data.error.trim()) ||
+          `HTTP ${created.status}`
+        throw new Error(`Could not start thread: ${detail}`)
+      }
       const sessionId = created.data?.id ?? clientId
       if (prevStreamId) {
         await invokeMobileBridgeRpc("transport.closeSse", { streamId: prevStreamId }).catch(
@@ -3698,7 +3743,9 @@ const SubmitComposerCommand = Command.make(
         prompt,
         attachments: pickedAttachments,
         permissionMode: wirePermissionMode,
-        reasoningEffort: activeReasoningEffort
+        reasoningEffort: activeReasoningEffort,
+        sessionTitle,
+        ...(activeModel.trim().length > 0 ? { model: activeModel.trim() } : {})
       })
 
       if (openedFresh) {
@@ -4037,6 +4084,16 @@ const ConfigureSessionCommand = Command.make(
         `/api/session/${encodeURIComponent(sessionId)}/config`,
         { body, timeoutMs: isLocalOrZeratulModel(model) ? 30_000 : 10_000 }
       )
+      if (res.status === 404 || res.status === 410) {
+        // Stale/deleted session ID on host: detach back to clean armed Thread so next send creates a live session.
+        return {
+          sessionId,
+          model: model ?? fallbackModel,
+          reasoningEffort: reasoningEffort ?? fallbackEffort,
+          permissionMode: permissionMode ?? fallbackMode,
+          staleSessionDetached: true
+        }
+      }
       if (res.status < 200 || res.status >= 300) {
         throw new Error(`Session config failed (${res.status})`)
       }
@@ -9388,8 +9445,30 @@ export const PsionicMobileApp = Html.component({
       }
       return next
     },
-    SessionConfigUpdated: ($, { sessionId, model, reasoningEffort, permissionMode }) => {
+    SessionConfigUpdated: (
+      $,
+      { sessionId, model, reasoningEffort, permissionMode, staleSessionDetached }
+    ) => {
       if ($.model.activeSessionId !== sessionId) return $.set($.model)
+      if (staleSessionDetached) {
+        return $.set({
+          ...$.model,
+          activeSelectionKind: "none",
+          activeSessionId: undefined,
+          activeStreamId: undefined,
+          activeTitle: "Thread",
+          activeStatus: "idle",
+          activeTurnActivity: undefined,
+          activeZeratulStatus: undefined,
+          transcriptItems: [],
+          activeApprovals: [],
+          sessionDiffs: [],
+          activeModel: model,
+          activeReasoningEffort: reasoningEffort,
+          activePermissionMode: permissionMode,
+          errorNotice: undefined
+        })
+      }
       return $.set({
         ...$.model,
         activeModel: model,
