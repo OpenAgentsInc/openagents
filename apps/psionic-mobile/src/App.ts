@@ -7013,6 +7013,7 @@ const ZeratulRunDemoCommand = Command.make(
       // Poll real `/api/session/:id`, `/api/session/:id/log`, `/api/session/:id/diff` until settled
       let sessionStatus: ZeratulDemoRun["sessionStatus"] = "running"
       let assistantReply = ""
+      let turnErrorMessage: string | undefined
       let toolCallCount = 0
       let lastToolName: string | undefined
       let diffHunks: ReadonlyArray<ZeratulDemoDiffHunk> = []
@@ -7049,6 +7050,30 @@ const ZeratulRunDemoCommand = Command.make(
         if (assistantTexts.length > 0) {
           assistantReply = assistantTexts.join("\n\n")
         }
+        const foldedErrors = folded.items
+          .filter((it) => it.kind === "error" && it.text.trim().length > 0)
+          .map((it) => it.text.trim())
+        const rawTurnError = entries
+          .map((entry) => {
+            if (typeof entry !== "object" || entry === null) return ""
+            const rec = entry as Record<string, unknown>
+            const kind = typeof rec["type"] === "string" ? rec["type"] : typeof rec["kind"] === "string" ? rec["kind"] : ""
+            if (kind === "turn_error" || kind === "error") {
+              const msg = rec["message"] ?? rec["error"] ?? rec["text"]
+              return typeof msg === "string" ? msg.trim() : ""
+            }
+            return ""
+          })
+          .filter((s) => s.length > 0)
+        const metaError =
+          typeof metaRes.data?.["error"] === "string" && metaRes.data["error"].trim().length > 0
+            ? metaRes.data["error"].trim()
+            : undefined
+        turnErrorMessage =
+          foldedErrors[foldedErrors.length - 1] ??
+          rawTurnError[rawTurnError.length - 1] ??
+          metaError ??
+          turnErrorMessage
         const toolItems = folded.items.filter((it) => it.kind === "tool")
         toolCallCount = toolItems.length
         lastToolName = toolItems[toolItems.length - 1]?.toolName
@@ -7096,7 +7121,8 @@ const ZeratulRunDemoCommand = Command.make(
           toolCallCount,
           lastToolName,
           assistantReply,
-          diffHunks
+          diffHunks,
+          ...(turnErrorMessage ? { errorMessage: turnErrorMessage } : {})
         })
 
         const settledTerminal =
@@ -7185,14 +7211,20 @@ const ZeratulRunDemoCommand = Command.make(
       const audit: ZeratulDemoAuditResult = {
         flagSecVerdict: auditFlagSecVerdict,
         scrubbedSpans: auditScrubSpans,
-        verifyVerdict: hostAuditVerify?.label ?? auditProbe.gate.verdict,
-        verifyPComplete: Number(
-          (
-            typeof hostAuditVerify?.confidence === "number"
-              ? hostAuditVerify.confidence
-              : auditProbe.gate.pComplete
-          ).toFixed(3)
-        ),
+        verifyVerdict:
+          sessionStatus === "error" || turnErrorMessage
+            ? "FAILED"
+            : hostAuditVerify?.label ?? auditProbe.gate.verdict,
+        verifyPComplete:
+          sessionStatus === "error" || turnErrorMessage
+            ? 0
+            : Number(
+                (
+                  typeof hostAuditVerify?.confidence === "number"
+                    ? hostAuditVerify.confidence
+                    : auditProbe.gate.pComplete
+                ).toFixed(3)
+              ),
         latencyMs: Number(
           (
             auditProbe.latencyMs +
@@ -7213,7 +7245,7 @@ const ZeratulRunDemoCommand = Command.make(
         modelId,
         modelLabel,
         stage: "completed",
-        status: "done",
+        status: sessionStatus === "error" ? "error" : "done",
         executionSource,
         backend,
         scannedCount: rankedList.length,
@@ -7234,7 +7266,8 @@ const ZeratulRunDemoCommand = Command.make(
         lastToolName,
         assistantReply,
         diffHunks,
-        audit
+        audit,
+        ...(turnErrorMessage ? { errorMessage: turnErrorMessage } : {})
       }
 
       try {
@@ -11532,16 +11565,36 @@ export const PsionicMobileApp = Html.component({
       if (!gym.busy || gym.busyAction !== "zeratul_demo") {
         return $.set($.model)
       }
+      const nextRun = run as ZeratulDemoRun
+      const prevRun = gym.zeratulDemoRun
+      const preservedRun: ZeratulDemoRun =
+        prevRun && prevRun.prompt === nextRun.prompt
+          ? {
+              ...nextRun,
+              showHandoffBrief: prevRun.showHandoffBrief,
+              showDiff: prevRun.showDiff
+            }
+          : nextRun
       return $.set({
         ...$.model,
         zealotGym: {
           ...gym,
-          zeratulDemoRun: run as ZeratulDemoRun
+          zeratulDemoRun: preservedRun
         }
       })
     },
     ZeratulDemoCompleted: ($, { run, status }) => {
       const gym = asZealotGymState($.model.zealotGym)
+      const nextRun = run as ZeratulDemoRun
+      const prevRun = gym.zeratulDemoRun
+      const preservedRun: ZeratulDemoRun =
+        prevRun && prevRun.prompt === nextRun.prompt
+          ? {
+              ...nextRun,
+              showHandoffBrief: prevRun.showHandoffBrief,
+              showDiff: prevRun.showDiff
+            }
+          : nextRun
       return $.set({
         ...$.model,
         zealotGym: {
@@ -11549,7 +11602,7 @@ export const PsionicMobileApp = Html.component({
           busy: false,
           busyAction: undefined,
           status: status ? (status as MobileZealotStatus) : gym.status,
-          zeratulDemoRun: run as ZeratulDemoRun,
+          zeratulDemoRun: preservedRun,
           error: undefined
         }
       })

@@ -2530,9 +2530,11 @@ function renderZeratulDemoView<Msg>(h: Html.H<Msg>, props: RenderZealotGymProps<
                                 .children(
                                   run.stage === "executing"
                                     ? "Streaming"
-                                    : run.sessionStatus === "waiting_approval"
-                                      ? "Approval"
-                                      : "No diff"
+                                    : run.sessionStatus === "error" || Boolean(run.errorMessage)
+                                      ? "Error"
+                                      : run.sessionStatus === "waiting_approval"
+                                        ? "Approval"
+                                        : "No diff"
                                 )
                         )
                       ),
@@ -2541,18 +2543,28 @@ function renderZeratulDemoView<Msg>(h: Html.H<Msg>, props: RenderZealotGymProps<
                             `${run.toolCallCount} tool ${run.toolCallCount === 1 ? "call" : "calls"}${run.lastToolName ? ` · ${run.lastToolName}` : ""}`
                           )
                         : null,
+                      run.errorMessage
+                        ? h.div
+                            .class("pm-status-line pm-status-alert")
+                            .attrs({ "data-testid": "zeratul-demo-turn-error" })
+                            .children(run.errorMessage)
+                        : null,
                       run.assistantReply.trim().length > 0
                         ? h.div
                             .class("pm-zdemo-assistant-reply")
                             .attrs({ "data-testid": "zeratul-demo-reply" })
                             .children(run.assistantReply)
-                        : h.div
-                            .class("pm-zdemo-subnote")
-                            .children(
-                              run.stage === "executing"
-                                ? `Dispatched brief to ${run.modelLabel} on ${run.hostName ?? "host"}…`
-                                : "Model turn settled with no text reply."
-                            ),
+                        : run.errorMessage
+                          ? null
+                          : h.div
+                              .class("pm-zdemo-subnote")
+                              .children(
+                                run.stage === "executing"
+                                  ? `Dispatched brief to ${run.modelLabel} on ${run.hostName ?? "host"}…`
+                                  : run.sessionStatus === "waiting_approval"
+                                    ? "Waiting for tool approval — tap Open thread to approve."
+                                    : "Turn ended before model returned a final reply — tap Open thread for details."
+                              ),
                       run.diffHunks.length > 0 && run.showDiff
                         ? h.div
                             .class("pm-zdemo-diff-list")
