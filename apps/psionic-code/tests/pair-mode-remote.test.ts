@@ -356,4 +356,72 @@ describe("psi pair --remote & --no-remote (#15035)", () => {
       fs.rmSync(tmpDir, { recursive: true, force: true })
     }
   })
+
+  it("keeps explicit --port pair gateway healthy even after an external daemon in service.json shuts down", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-pair-own-server-"))
+    const daemonDir = path.join(tmpDir, "daemon")
+    fs.mkdirSync(daemonDir, { recursive: true })
+
+    const ephemeralDaemon = new PsionicDaemonServer({
+      daemonDir,
+      port: 0,
+      defaultCwd: tmpDir,
+      homeDir: tmpDir
+    })
+    const stopCtrl = new AbortController()
+    let outBuf = ""
+    let pairTask: Promise<number> | undefined
+
+    try {
+      await ephemeralDaemon.start()
+
+      pairTask = runPairMode({
+        cwd: tmpDir,
+        homeDir: tmpDir,
+        daemonDir,
+        port: 0,
+        mdnsBindPort: 0,
+        json: true,
+        stopSignal: stopCtrl.signal,
+        writeStdout: (c) => {
+          outBuf += c
+        },
+        writeStderr: () => {}
+      })
+
+      const deadline = Date.now() + 10_000
+      while (!outBuf.includes("\n}\n") && Date.now() < deadline) {
+        await new Promise<void>((r) => setTimeout(r, 40))
+      }
+      const offer = JSON.parse(outBuf) as MintedPairingOffer & { ok: boolean; gatewayPort: number }
+      expect(offer.ok).toBe(true)
+
+      // Shut down the unrelated external daemon that was in service.json
+      await ephemeralDaemon.stop()
+
+      // Gateway must still redeem the pairing code and create a session (never 503 shutting down)
+      const redeemRes = await fetch(`http://127.0.0.1:${offer.gatewayPort}/api/pair/redeem`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ code: offer.code, deviceName: "Test Simulator" })
+      })
+      expect(redeemRes.status).toBe(200)
+      const redeemed = (await redeemRes.json()) as { sessionToken: string }
+
+      const sessionRes = await fetch(`http://127.0.0.1:${offer.gatewayPort}/api/session`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${redeemed.sessionToken}`,
+          "content-type": "application/json"
+        },
+        body: JSON.stringify({ cwd: tmpDir })
+      })
+      expect(sessionRes.status).toBe(200)
+    } finally {
+      stopCtrl.abort()
+      if (pairTask) await pairTask
+      await ephemeralDaemon.stop().catch(() => undefined)
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
 })

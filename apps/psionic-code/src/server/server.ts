@@ -116,6 +116,7 @@ export interface PsionicDaemonServerOptions {
   readonly externalCatalogWatch?: boolean | undefined
   readonly enableMemoryGuard?: boolean | undefined
   readonly decisionEndpointUrl?: string | undefined
+  readonly writeServiceFile?: boolean | undefined
 }
 
 export function resolveDefaultDaemonDir(homeDir: string = os.homedir()): string {
@@ -407,6 +408,19 @@ export class PsionicDaemonServer {
           self.options.homeDir === undefined &&
           self.options.externalCatalogRoots === undefined
 
+        const writeServiceFile = self.options.writeServiceFile !== false
+        const resolvedStateDbPath =
+          self.options.stateDbPath !== undefined
+            ? self.options.stateDbPath
+            : self.options.persistSession === false
+              ? false
+              : !writeServiceFile
+                ? path.join(
+                    path.resolve(effectiveSessionsDir ?? path.join(daemonStateDir, "sessions")),
+                    ".session-catalog.sqlite"
+                  )
+                : undefined
+
         const proc = yield* ServerProcess.start({
           hostname: "127.0.0.1",
           port: self.options.port ?? 0,
@@ -417,21 +431,24 @@ export class PsionicDaemonServer {
           stdin: self.options.stdin,
           version: PSIONIC_CODE_VERSION,
           maxEventBufferSize: self.options.maxEventBufferSize,
-          serviceFile: self.serviceFile,
+          serviceFile: writeServiceFile ? self.serviceFile : false,
           homeDir: self.options.homeDir,
+          ...(!writeServiceFile && !isolateImplicitHome && self.options.homeDir === undefined
+            ? { externalCatalogHomeDir: os.homedir() }
+            : {}),
           externalCatalogRoots: isolateImplicitHome ? [] : self.options.externalCatalogRoots,
           externalCatalogDbPath: isolateImplicitHome
             ? (self.options.externalCatalogDbPath ?? false)
-            : self.options.externalCatalogDbPath,
+            : !writeServiceFile
+              ? (self.options.externalCatalogDbPath ??
+                path.join(daemonStateDir, "harness-catalog.sqlite"))
+              : self.options.externalCatalogDbPath,
           externalCatalogWatch: isolateImplicitHome
             ? (self.options.externalCatalogWatch ?? false)
-            : self.options.externalCatalogWatch,
-          stateDbPath:
-            self.options.stateDbPath !== undefined
-              ? self.options.stateDbPath
-              : self.options.persistSession === false
-                ? false
-                : undefined,
+            : !writeServiceFile
+              ? (self.options.externalCatalogWatch ?? true)
+              : self.options.externalCatalogWatch,
+          stateDbPath: resolvedStateDbPath,
           pairingStateDir: daemonStateDir,
           defaultDirectory: defaultCwd,
           driver,

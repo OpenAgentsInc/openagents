@@ -83,12 +83,26 @@ export async function runPairMode(options: RunPairModeOptions = {}): Promise<num
 
   try {
     let activeState = readDaemonStateFile(daemonDir)
+    let hadHealthyExternalDaemon = false
     if (activeState) {
       try {
         const probe = await fetch(`${activeState.url}/api/health`, {
-          headers: { authorization: `Bearer ${activeState.token}` }
+          headers: { authorization: `Bearer ${activeState.token}` },
+          signal: AbortSignal.timeout(2_000)
         })
-        if (!probe.ok) activeState = undefined
+        if (!probe.ok) {
+          activeState = undefined
+        } else {
+          const healthBody = (await probe.json().catch(() => ({}))) as {
+            readonly shuttingDown?: boolean
+            readonly status?: string
+          }
+          if (healthBody.shuttingDown === true || healthBody.status === "shutting_down") {
+            activeState = undefined
+          } else {
+            hadHealthyExternalDaemon = true
+          }
+        }
       } catch {
         activeState = undefined
       }
@@ -122,12 +136,16 @@ export async function runPairMode(options: RunPairModeOptions = {}): Promise<num
     }
 
     const desiredPort = options.port ?? resolveDefaultServicePort()
-    const startFreshOwnedServer = async (targetDir: string) => {
+    const startFreshOwnedServer = async (
+      targetDir: string,
+      opts?: { readonly writeServiceFile?: boolean | undefined }
+    ) => {
       ownedServer = new PsionicDaemonServer({
         daemonDir: targetDir,
         port: 0,
         defaultCwd: cwd,
         homeDir: options.homeDir,
+        writeServiceFile: opts?.writeServiceFile,
         webServe: {
           enabled: true,
           ...(provisionedTunnelHost ? { allowHosts: [provisionedTunnelHost] } : {})
@@ -136,8 +154,19 @@ export async function runPairMode(options: RunPairModeOptions = {}): Promise<num
       return await ownedServer.start()
     }
 
-    if (!activeState) {
-      activeState = await startFreshOwnedServer(daemonDir)
+    const preferDedicatedOwnedServer =
+      options.port !== undefined &&
+      !options.once &&
+      !options.listDevices &&
+      !options.revokeDeviceId
+
+    if (!activeState || preferDedicatedOwnedServer) {
+      // Long-lived explicit `--port` pair gateways own their own daemon sharing
+      // `host-identity.json` and `paired-devices.json` so short-lived external daemons
+      // shutting down in `service.json` can never wedge the mobile gateway with 503.
+      activeState = await startFreshOwnedServer(daemonDir, {
+        writeServiceFile: !hadHealthyExternalDaemon
+      })
     }
 
     if (options.listDevices) {
@@ -218,13 +247,56 @@ export async function runPairMode(options: RunPairModeOptions = {}): Promise<num
           // Existing service gateway unreachable; bind fresh gateway below
         }
       }
-      const forwardHandler: (request: Request) => Promise<Response> =
-        ownedServer?.requestHandler ??
-        (async (request: Request) => {
-          const parsed = new URL(request.url, "http://127.0.0.1")
-          const targetUrl = `${state.url}${parsed.pathname}${parsed.search}`
-          return await fetch(new Request(targetUrl, request), { redirect: "manual" })
-        })
+      let failoverPromise: Promise<void> | undefined
+      const ensureOwnedFailover = async (): Promise<
+        ((request: Request) => Promise<Response>) | undefined
+      > => {
+        if (ownedServer?.requestHandler) return ownedServer.requestHandler
+        if (!failoverPromise) {
+          failoverPromise = startFreshOwnedServer(daemonDir, { writeServiceFile: false })
+            .then((nextState) => {
+              activeState = nextState
+            })
+            .catch(() => undefined)
+        }
+        await failoverPromise
+        return ownedServer?.requestHandler
+      }
+
+      const forwardHandler: (request: Request) => Promise<Response> = async (request: Request) => {
+        if (ownedServer?.requestHandler) {
+          return await ownedServer.requestHandler(request)
+        }
+        const parsed = new URL(request.url, "http://127.0.0.1")
+        const targetUrl = `${state.url}${parsed.pathname}${parsed.search}`
+        const hasBody = request.method !== "GET" && request.method !== "HEAD"
+        const bufferedBody = hasBody ? await request.arrayBuffer() : undefined
+        const buildUpstreamRequest = (url: string): Request =>
+          new Request(url, {
+            method: request.method,
+            headers: request.headers,
+            ...(bufferedBody !== undefined ? { body: bufferedBody } : {})
+          })
+        try {
+          const upstreamRes = await fetch(buildUpstreamRequest(targetUrl), { redirect: "manual" })
+          if (upstreamRes.status === 503) {
+            const text = await upstreamRes.clone().text().catch(() => "")
+            if (text.includes("ServerShuttingDownError") || /shutting down/i.test(text)) {
+              const fallbackHandler = await ensureOwnedFailover()
+              if (fallbackHandler) {
+                return await fallbackHandler(buildUpstreamRequest(request.url))
+              }
+            }
+          }
+          return upstreamRes
+        } catch (err) {
+          const fallbackHandler = await ensureOwnedFailover()
+          if (fallbackHandler) {
+            return await fallbackHandler(buildUpstreamRequest(request.url))
+          }
+          throw err
+        }
+      }
       let resolvedServerId: string | undefined
       try {
         const healthRes = await fetch(`${state.url}/api/health`, {
