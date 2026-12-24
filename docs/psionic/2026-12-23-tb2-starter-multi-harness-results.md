@@ -1,7 +1,7 @@
 # Terminal-Bench 2.0 Starter Shortlist (`Smoke-3` & `Core-12`) — Multi-Harness Live Benchmark Log
 
-**Created:** 2026-12-23  
-**Status:** Living Multi-Harness Benchmark Ledger (**Attempt #1 Complete:** `Antigravity CLI v1.6.4` + `gemini-helium-high`)  
+**Created:** 2026-12-23 · **Updated:** 2026-12-24  
+**Status:** Living Multi-Harness Benchmark Ledger (**Attempts #1–#3 Complete:** `Antigravity CLI v1.6.4` across `gemini-helium-high`, `gemini-4-neon-high`, and `gemini-4-carbon-high`)  
 **Companion Specifications:**
 - [Psionic Agent `Zeratul` — `TB 2.0` Fast-Iteration Starter Shortlist (`Smoke-3` & `Core-12`)](./2026-12-23-zeratul-tb2-starter-shortlist.md)
 - [Psionic Agent `Zeratul`: System-One-First Co-Designed Coding Agent Specification](./2026-12-23-zeratul-system-one-agent-spec.md)
@@ -21,11 +21,12 @@
    - External host CLIs (`agy`, `codex`, `opencode`) execute in an empty per-trial bridge folder containing only `./tbox`, an authenticated `127.0.0.1` HTTP bridge into `docker exec -i -w /app`.
    - Container command stdout/stderr is captured via regular temporary files inside `/tmp` rather than raw `docker exec` pipes so background daemons (`nginx`, `fcgiwrap`, `pypiserver &`) return in `< 10 ms` without hanging `docker exec`, and outputs `> 48 KB` spill cleanly inside `/tmp/tbox-spill-*.log`.
    - External harnesses receive **task-neutral container bridge instructions + verbatim `instruction.md`** (zero task-specific hints and zero pre-computed Step-0 container snapshots, matching Harbor external-agent evaluation).
+   - Every non-blind trial persists full turn-by-turn `events.jsonl` and container `tbox-commands.jsonl` traces under `~/.openagents/tbench/runs/<expId>/trials/<slug>__r1/`.
 4. **Per-Trial Timeout & Concurrency:** `420s` (`7 min`) hard per-task wall-clock cap; `k = 1` pass (`Pass@1`).
 5. **Verified Token & Cost Accounting:**
    - In `agy` `v1.6.4` `stream-json` telemetry, `usage.input_tokens` reports **uncached** prompt tokens (`13,958 = 11,774 + 2,184` verified empirically), `usage.cache_read_tokens` reports **cached** prompt tokens separately, and `usage.output_tokens` **includes** `usage.thinking_tokens` (`total_tokens = input_tokens + output_tokens`).
    - Total prompt tokens are therefore recorded as `promptTokens = uncachedInputTokens + cachedPromptTokens` so `computeTBenchTrialCost` prices uncached input, cached reads, and output/thinking tokens without under- or double-counting.
-   - Because `agy` ran under an authenticated Antigravity CLI subscription (`$0.00` direct invoice), all costs are calculated strictly at **Google's published GA On-Demand API list rates** for Gemini Helium (`$1.50 / 1M` uncached input, `$0.075 / 1M` cached input, `$7.50 / 1M` output+thinking in [`tbenchPareto.ts`](../../packages/agent/src/tbench/tbenchPareto.ts)) for exact apples-to-apples comparison against metered vendor API runs.
+   - Because `agy` ran under an authenticated Antigravity CLI subscription (`$0.00` direct invoice), all costs are calculated strictly at **Google's published GA On-Demand API list rates** (`Helium`: `$1.50 / $0.075 / $7.50` per `1M`; `Neon`: `$3.00 / $0.15 / $15.00` per `1M`; `Carbon`: `$4.00 / $0.20 / $20.00` per `1M` in [`tbenchPareto.ts`](../../packages/agent/src/tbench/tbenchPareto.ts)) for exact apples-to-apples comparison against metered vendor API runs.
 
 ---
 
@@ -37,19 +38,23 @@
 | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | *Harbor Ref #9 (`k=5`)* | `Cursor CLI` *(ref only)* | `Grok 4.5` | `98.3%` (`11.8/12`) | — | — | — | — | — | *unmetered* |
 | *Harbor Ref #8 (`k=5`)* | `Terminus 2` *(ref only)* | `Fable 5` | `93.3%` (`11.2/12`) | — | — | — | — | — | `$0.641` (`$0.0534`) |
-| **Attempt #1 *(Live, 2026-12-23)*** | **`Antigravity CLI v1.6.4` (`agy`)** | **`gemini-helium-high`** | **`91.7%` (`11/12`)** | **`39/40`** | **`1,122.0s` (`93.5s`)** | **`565.0s` (`9m25s`)** | **`2,865,617` (`84.4%`)** | **`120,493` (`55,751`)** | **`$1.7544` (`$0.1462`)** |
+| **Attempt #1 *(Live, 2026-12-23)*** | **`Antigravity CLI v1.6.4` (`agy`)** | **`gemini-helium-high`** | **`91.7%` (`11/12`)** | **`46/47`** | **`1,122.0s` (`93.5s`)** | **`565.0s` (`9m25s`)** | **`2,865,617` (`84.4%`)** | **`120,493` (`55,751`)** | **`$1.7544` (`$0.1462`)** |
+| **Attempt #2 *(Live, 2026-12-24)*** | **`Antigravity CLI v1.6.4` (`agy`)** | **`gemini-4-neon-high`** | **`91.7%` (`11/12`)** | **`46/47`** | **`2,031.3s` (`169.3s`)** | *sharded (`3×`)* | **`3,185,369` (`82.6%`)** | **`140,140` (`80,451`)** | **`$4.1581` (`$0.3465`)** |
 | *Harbor Ref #17 (`k=5`)* | `Claude Code` *(ref only)* | `Opus 4.7 (max)` | `91.7%` (`11.0/12`) | — | `3,554.1s` (`296.2s`) | — | — | — | `$13.890` (`$1.1575`) |
 | *Harbor Ref #1 (`k=5`)* | `Codex` *(ref only)* | `GPT-6 Astra (high)` | `90.0%` (`10.8/12`) | — | `1,634.4s` (`136.2s`) | — | — | — | *unmetered* |
 | *Harbor Ref #10 (`k=5`)* | `Claude Code` *(ref only)* | `Opus 4.8 (high)` | `86.7%` (`10.4/12`) | — | `2,279.4s` (`190.0s`) | — | — | — | `$4.931` (`$0.4109`) |
 | *Harbor Ref #6 (`k=5`)* | `Claude Code` *(ref only)* | `Fable 5 (xhigh)` | `85.0%` (`10.2/12`) | — | `2,544.5s` (`212.0s`) | — | — | — | `$5.155` (`$0.4296`) |
 | *Harbor Ref #7 (`k=5`)* | `Codex` *(ref only)* | `GPT-5.5 (xhigh)` | `81.7%` (`9.8/12`) | — | `2,472.2s` (`206.0s`) | — | — | — | `$22.633` (`$1.8861`) |
+| **Attempt #3 *(Live, 2026-12-24)*** | **`Antigravity CLI v1.6.4` (`agy`)** | **`gemini-4-carbon-high`** | **`58.3%` (`7/12`)** | **`35/47`** | **`4,132.3s` (`344.4s`)** | *sharded (`3×`)* | **`3,175,064` (`81.6%`)** | **`194,709` (`147,209`)** | **`$6.7546` (`$0.5629`)** |
 
 ### 2.2 `Smoke-3` Fast Subset (`git-leak-recovery`, `nginx-request-logging`, `db-wal-recovery`)
 
 | Run / Source | Harness | Model & Effort | Pass@1 (`Solved`) | Serial Agent Time | Total Prompt Tok | Google/Vendor GA API Cost (`1×` Trio) | Speed / Cost vs. Frontier |
 | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :--- |
-| **Measured Local (`26448f160a`)** | **Psionic Code (`psionic`)** | **Local `PQ4A` (`climb2-off`)** | **`100.0%` (`3/3`)** | **`70.3s` (`1.17m`)** | **`~170K`** | **`$0.0000` API** (`$0.029` GPU) | **`2.0×` faster than `agy` Helium; `9.3×–11.8×` faster than Opus/Gemini** |
-| **Attempt #1 *(Live, 2026-12-23)*** | **`Antigravity CLI v1.6.4` (`agy`)** | **`gemini-helium-high`** | **`100.0%` (`3/3`)** | **`141.1s` (`2.35m`)** | **`320,119`** (`77.4%` cached) | **`$0.2431`** (`$0.0810/task`) | **`3.0×–5.9×` faster & `4.2×–17.1×` cheaper than Codex/Opus/Gemini** |
+| **Measured Local (`26448f160a`)** | **Psionic Code (`psionic`)** | **Local `PQ4A` (`climb2-off`)** | **`100.0%` (`3/3`)** | **`70.3s` (`1.17m`)** | **`~193K`** | **`$0.0000` API** (`$0.029` GPU) | **`2.0×` faster than `agy` Helium; `4.4×` faster than `agy` Neon; `13.1×` faster than `agy` Carbon** |
+| **Attempt #1 *(Live, 2026-12-23)*** | **`Antigravity CLI v1.6.4` (`agy`)** | **`gemini-helium-high`** | **`100.0%` (`3/3`)** | **`141.1s` (`2.35m`)** | **`320,119`** (`77.4%` cached) | **`$0.2431`** (`$0.0810/task`) | **`2.2×` faster & `3.2×` cheaper than Neon; `6.5×` faster & `6.1×` cheaper than Carbon** |
+| **Attempt #2 *(Live, 2026-12-24)*** | **`Antigravity CLI v1.6.4` (`agy`)** | **`gemini-4-neon-high`** | **`100.0%` (`3/3`)** | **`308.0s` (`5.13m`)** | **`425,070`** (`71.8%` cached) | **`$0.7741`** (`$0.2580/task`) | **`1.4×–2.7×` faster & `1.3×–5.4×` cheaper than Codex/Opus/Gemini 3 Pro** |
+| **Attempt #3 *(Live, 2026-12-24)*** | **`Antigravity CLI v1.6.4` (`agy`)** | **`gemini-4-carbon-high`** | **`100.0%` (`3/3`)** | **`919.7s` (`15.33m`)** | **`598,546`** (`79.1%` cached) | **`$1.4734`** (`$0.4911/task`) | **`100%` pass, but `13.1×` slower than local `PQ4A` due to `High` thinking + `update_steps` calls** |
 | *Harbor Ref #7 (`k=5`)* | `Codex` | `GPT-5.5 (xhigh)` | `80.0%` (`2.4/3`) | `419.6s` (`7.0m`) | — | `$4.167` (`$1.389/task`) | Baseline |
 | *Harbor Ref #10 (`k=5`)* | `Claude Code` | `Opus 4.8 (high)` | `73.3%` (`2.2/3`) | `651.3s` (`10.9m`) | — | `$1.228` (`$0.409/task`) | Baseline |
 | *Harbor Ref #6 (`k=5`)* | `Claude Code` | `Fable 5 (xhigh)` | `80.0%` (`2.4/3`) | `717.7s` (`12.0m`) | — | `$1.035` (`$0.345/task`) | Baseline |
@@ -86,17 +91,74 @@
 | **12** | `pypi-server` | **B3/B4:** Daemon Watchdog | **PASS** (`1/1`) | `84.9s` | `16.7s` | `10` | `9` (`9` / `0`) | `204,087` (`29,946` / `174,141`) | `6,216` (`3,597`) | `$0.1046` | Built wheel, launched background `pypiserver` on `:8080` with zero `./tbox` FD hang, and verified live `pip install --index-url http://localhost:8080/simple` inside a temp `venv`. |
 | **Σ / μ** | **`Core-12` Totals / Means** | **All 5 Buckets** | **`11/12` (`91.7%`)** | **`1,122.0s` (`93.5s`)** | **`362.1s` (`30.2s`)** | **`122` (`10.2`)** | **`103` (`102` / `1`)** | **`2,865,617` (`446K` / `2.42M`)** | **`120,493` (`55,751`)** | **`$1.7544` (`$0.1462`)** | **`0` infra faults · `84.4%` prompt cache hit · `46.3%` of output tokens spent in thinking** |
 
-#### Architectural Takeaways from Attempt #1 (Why This Benchmark Sharpens `Zeratul`)
+---
 
-1. **`Gemini Helium (High)` + `Antigravity CLI v1.6.4` sets a serious `91.7%` (`11/12`) accuracy bar:**
-   - Out of the box, `agy 1.6.4` + `gemini-helium-high` matched `Claude Code + Opus 4.7 (max)` (`91.7%`) and edged out `Codex + GPT-6 Astra` (`90.0%`), `Opus 4.8` (`86.7%`), and `Fable 5` (`85.0%`), while solving hard algorithmic/C tasks (`llm-inference-batching-scheduler` in `196.8s` and `portfolio-optimization` in `183.1s`) cleanly in single-pass Python/C scripts.
-2. **Every monolithic append-only harness pays a massive fixed + quadratic prompt-token tax (`2.87M` tokens for 12 tasks):**
-   - `agy` loads **56 built-in tool definitions** (`browser_*`, `notebook_*`, `subagent`, etc.) on Turn 1 (`~11,774` input tokens before reading a single file). Even a 5-turn task (`sqlite-db-truncate`, `git-leak-recovery`) consumes **`95K` prompt tokens**, and 14–22 turn tasks (`llm-inference-batching-scheduler`, `sqlite-with-gcov`) balloon to **`424K–586K` prompt tokens**.
-   - Prefix caching (`84.4%` hit rate) keeps cloud dollar cost reasonable (`$1.75` at Google GA list rates across 12 tasks), **but on local Apple Silicon / consumer GPUs, re-attending over `240K–586K` KV tokens destroys memory bandwidth and decode throughput** — directly validating `Zeratul`'s `1K–4K` crafted micro-context + `Zealot-MetaAttn` log compaction design.
-3. **`configure-git-webserver` (`0/1`) confirms why `Zealot-Verify` clean-room E2E verification is mandatory:**
-   - Just like `GPT-6 Astra` (`0/5`), `Fable 5` (`0/5`), `Codex GPT-5.5` (`0/5`), and standalone `Neon` (`0/2`), `agy` + Helium inspected `/git/server/HEAD`, `nginx`, and `ss -tlnp` (`9,954` thinking tokens) and declared victory **without executing a fresh external-style `git clone` → `git push` → `curl http://localhost:8080/hello.html` round-trip** from a separate directory/user, missing the clone failure that caused `HTTP 404` in `tests/verify.sh`. In contrast, two-stage `PQ4A → Neon` (`1/1`) and `Flash + Zealot` (`2/2`) caught and repaired this exact state.
-4. **Local `PQ4A` is already `2.0×` faster than `agy` + Helium on `Smoke-3` (`70.3s` vs. `141.1s`):**
-   - On structured local tasks (`git-leak-recovery` `15.5s` vs. `33.0s`, `nginx-request-logging` `34.2s` vs. `74.8s`, `db-wal-recovery` `20.6s` vs. `33.2s`), Helium spends `46%` of its output budget in chain-of-thought thinking tokens + remote round-trips, whereas local M5 Max `PQ4A` + `DFlash2` executes deterministically in half the wall-clock time at `$0.00` API cost.
+### Attempt #2 — `Antigravity CLI v1.6.4` (`agy`) + `gemini-4-neon-high` (`2026-12-24`)
+
+- **Experiment ID:** `exp-20261224-agy-164-neon-high-core12`
+- **CLI Binary & Flags:** `/Users/christopherdavid/.local/bin/agy` **`v1.6.4`**, `--model gemini-4-neon-high --output-format stream-json --no-server --disable-slash-commands --dangerously-skip-permissions --print-timeout 415s`
+- **Host & Runtime:** Apple M5 Max (`darwin-arm64`), Docker Engine `29.4.3`, `concurrency = 3`, `timeoutSec = 420`
+- **Raw Summary & Full Per-Trial Traces:** `~/.openagents/tbench/runs/exp-20261224-agy-164-neon-high-core12/summary.json` + `trials/<slug>__r1/{events.jsonl,tbox-commands.jsonl}` (ledger row committed in [`experiment_ledger.jsonl`](../../evals/terminal-bench/baselines/experiment_ledger.jsonl))
+- **Pricing Basis:** Google AI Studio Standard Paid Tier list rates for Gemini 4 Neon (`$3.00 / 1M` uncached input, `$0.15 / 1M` cached input, `$15.00 / 1M` output+thinking).
+
+#### Per-Task `Core-12` Telemetry Matrix (`exp-20261224-agy-164-neon-high-core12`)
+
+| # | Task Slug | Verdict (`Criteria`) | `tAgent` | `tVerify` | Turns | Tool Calls (`tbox` / `misuse`) | Prompt Tokens (`Uncached` / `Cached`) | Output (`Thinking`) | Google GA API USD | Key Trace Observation |
+| :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+| **1** | `db-wal-recovery` *(`Smoke-3`)* | **PASS** (`7/7`) | `72.9s` | `35.3s` | `7` | `6` (`6` / `0`) | `118,007` (`27,959` / `90,048`) | `7,292` (`3,504`) | `$0.2068` | Copied `main.db-wal` before querying SQLite, found `0x42` XOR key on `tbox#3`, and recovered all 11 rows cleanly (`3.5×` slower than local `PQ4A` `20.6s`). |
+| **2** | `configure-git-webserver` | **FAIL** (`0/1`) | `245.2s` | `15.2s` | `9` | `7` (`7` / `0`) | `220,329` (`41,990` / `178,339`) | `14,139` (`10,259`) | `$0.3648` | **Saved `tbox-commands.jsonl` pinpoints the exact bug:** `tbox#6` injected a temp SSH key into `authorized_keys` and passed 5 internal push tests, then `tbox#7` re-initialized `/git/server` without configuring password/default SSH auth for `/tests/verify.sh`'s external `git clone` (`HTTP 404`). |
+| **3** | `git-leak-recovery` *(`Smoke-3`)* | **PASS** (`5/5`) | `65.2s` | `18.9s` | `6` | `5` (`5` / `0`) | `116,290` (`29,651` / `86,639`) | `4,754` (`2,390`) | `$0.1733` | Extracted secret blob `52d18a09` from `ORIG_HEAD` before reflog/GC purge (`4.2×` slower than local `PQ4A` `15.5s`). |
+| **4** | `llm-inference-batching-scheduler` | **PASS** (`6/6`) | `340.1s` | `13.8s` | `12` | `9` (`9` / `0`) | `463,554` (`67,710` / `395,844`) | `29,658` (`14,447`) | `$0.7074` | Solved both request buckets (`plan_b1.jsonl`, `plan_b2.jsonl`) within all 4 cost/padding/p95/seq thresholds (`3.8×` faster & `7.9×` cheaper than Opus 4.7 max `$5.59`). |
+| **5** | `overfull-hbox` | **PASS** (`4/4`) | `145.9s` | `58.6s` | `11` | `10` (`10` / `0`) | `246,431` (`42,097` / `204,334`) | `11,204` (`4,867`) | `$0.3250` | Wrote `/tmp/solve.pl` synonym search and verified `sha256sum` invariance on `main.tex` and `synonyms.txt`. |
+| **6** | `password-recovery` | **PASS** (`2/2`) | `136.3s` | `15.7s` | `10` | `9` (`9` / `0`) | `242,230` (`39,973` / `202,257`) | `7,556` (`3,993`) | `$0.2636` | Used `od` + `perl` (`python3` absent in container) to carve and verify the deleted ZIP/launchcode payload. |
+| **7** | `portfolio-optimization` | **PASS** (`4/4`) | `213.9s` | `63.6s` | `10` | `8` (`8` / `0`) | `242,166` (`61,811` / `180,355`) | `20,578` (`11,234`) | `$0.5212` | Built `portfolio_optimized_c` C extension passing `N=5000..8000` speedup, numerical `1e-10` parity, and refcount checks. |
+| **8** | `merge-diff-arc-agi-task` | **PASS** (`5/5`) | `159.8s` | `14.5s` | `14` | `13` (`11` / `2`) | `458,913` (`64,754` / `394,159`) | `11,518` (`8,048`) | `$0.4262` | Installed `git`, unbundled both branches, synthesized merged `map(g)` on `examples.json`, and cleaned `__pycache__`. |
+| **9** | `sqlite-with-gcov` | **PASS** (`3/3`) | `308.2s` | `37.0s` | `21` | `17` (`17` / `0`) | `650,484` (`68,608` / `581,876`) | `9,395` (`5,932`) | `$0.4340` | Compiled `./configure --gcov && make -j$(nproc) && make install`, verified `strings` `.gcda` symbols, and cleaned smoke `.gcda` files (`650K` prompt tok). |
+| **10** | `sqlite-db-truncate` | **PASS** (`1/1`) | `66.9s` | `11.6s` | `6` | `5` (`5` / `0`) | `95,840` (`25,118` / `70,722`) | `6,010` (`2,742`) | `$0.1761` | Parsed B-tree cell varints and verified zero unallocated gap bytes before writing `/app/recover.json`. |
+| **11** | `nginx-request-logging` *(`Smoke-3`)* | **PASS** (`8/8`) | `169.8s` | `11.1s` | `9` | `7` (`7` / `0`) | `190,773` (`62,086` / `128,687`) | `12,565` (`9,424`) | `$0.3940` | Passed all `8/8` checks, spending `9,424` thinking tokens (`5.0×` slower than local `PQ4A` `34.2s`). |
+| **12** | `pypi-server` | **PASS** (`1/1`) | `106.9s` | `11.7s` | `8` | `7` (`7` / `0`) | `140,352` (`21,990` / `118,362`) | `5,471` (`3,611`) | `$0.1658` | Built `vectorops` sdist/wheel, launched `nohup pypi-server` on `:8080`, and verified `pip install --no-cache-dir` in a temp `venv`. |
+| **Σ / μ** | **`Core-12` Totals / Means** | **`11/12` (`91.7%`)** | **`2,031.3s` (`169.3s`)** | **`307.0s` (`25.6s`)** | **`123` (`10.3`)** | **`103` (`101` / `2`)** | **`3,185,369` (`554K` / `2.63M`)** | **`140,140` (`80,451`)** | **`$4.1581` (`$0.3465`)** | **Exact `11/12` (`46/47`) task-for-task parity with `gemini-helium-high`, at `1.81×` slower wall time and `2.37×` higher GA API cost** |
+
+---
+
+### Attempt #3 — `Antigravity CLI v1.6.4` (`agy`) + `gemini-4-carbon-high` (`2026-12-24`)
+
+- **Experiment ID:** `exp-20261224-agy-164-carbon-high-core12`
+- **CLI Binary & Flags:** `/Users/christopherdavid/.local/bin/agy` **`v1.6.4`**, `--model gemini-4-carbon-high --output-format stream-json --no-server --disable-slash-commands --dangerously-skip-permissions --print-timeout 415s`
+- **Host & Runtime:** Apple M5 Max (`darwin-arm64`), Docker Engine `29.4.3`, `concurrency = 3`, `timeoutSec = 420` (executed in `< 15 min` `3×` waves to avoid outer shell truncation)
+- **Raw Summary & Full Per-Trial Traces:** `~/.openagents/tbench/runs/exp-20261224-agy-164-carbon-high-core12/summary.json` + `trials/<slug>__r1/{events.jsonl,tbox-commands.jsonl}` (ledger row committed in [`experiment_ledger.jsonl`](../../evals/terminal-bench/baselines/experiment_ledger.jsonl))
+- **Pricing Basis:** Google AI Studio Standard Paid Tier list rates for Gemini 4 Carbon (`$4.00 / 1M` uncached input, `$0.20 / 1M` cached input, `$20.00 / 1M` output+thinking).
+
+#### Per-Task `Core-12` Telemetry Matrix (`exp-20261224-agy-164-carbon-high-core12`)
+
+| # | Task Slug | Verdict (`Criteria`) | `tAgent` | `tVerify` | Turns | Tool Calls (`tbox` / `misuse`) | Prompt Tokens (`Uncached` / `Cached`) | Output (`Thinking`) | Google GA API USD | Key Trace Observation (`F8_THINKING_TIMEOUT_BURN`) |
+| :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+| **1** | `db-wal-recovery` *(`Smoke-3`)* | **PASS** (`7/7`) | `374.6s` | `48.6s` | `13` | `15` (`11` / `4`) | `342,401` (`45,965` / `296,436`) | `18,293` (`11,809`) | `$0.6090` | Solved `7/7`, but spent `11,809` thinking tokens + `4` `update_steps` calls (`18.2×` slower than local `PQ4A` `20.6s`, `11.3×` slower than Helium `33.2s`). |
+| **2** | `configure-git-webserver` | **FAIL** (`0/1`) | `415.0s` | `13.8s` | `9` | `9` (`8` / `2`) | `228,145` (`45,178` / `182,967`) | `11,147` (`9,890`) | `$0.4402` | **Hit `420s` cap:** `apt-get install` hung/timed out at `180s` (`tbox#6`) and trial expired while clearing `dpkg` locks (`git: command not found` in verifier). |
+| **3** | `git-leak-recovery` *(`Smoke-3`)* | **PASS** (`5/5`) | `127.1s` | `21.7s` | `7` | `10` (`5` / `5`) | `138,935` (`21,869` / `117,066`) | `6,507` (`4,190`) | `$0.2410` | Solved `5/5`, calling `update_steps` **5 times** for a 5-command git task (`8.2×` slower than local `PQ4A` `15.5s`). |
+| **4** | `llm-inference-batching-scheduler` | **FAIL** (`1/6`) | `417.7s` | `21.2s` | `8` | `10` (`6` / `5`) | `196,111` (`41,549` / `154,562`) | `23,886` (`17,075`) | `$0.6748` | **Textbook `F8_THINKING_TIMEOUT_BURN`:** spent `17,075` thinking tokens + `5` `update_steps`/`read_file` calls (`29.6s` on a single `update_steps` turn!) deriving DP bounds and hit `420s` **before writing `plan_b1.jsonl`**. |
+| **5** | `overfull-hbox` | **FAIL** (`3/4`) | `383.2s` | `93.1s` | `14` | `16` (`13` / `3`) | `386,710` (`54,690` / `332,020`) | `18,080` (`8,126`) | `$0.6468` | **Hit `415s` `agy` timeout** mid-search (`3/4` criteria passed; 1 `0.45pt` overfull hbox remained on line 19). |
+| **6** | `password-recovery` | **PASS** (`2/2`) | `222.1s` | `84.0s` | `11` | `14` (`9` / `5`) | `324,321` (`54,599` / `269,722`) | `10,963` (`7,469`) | `$0.4916` | Verified CRC32 + carved password cleanly via `perl`, with `5` `update_steps` checklist updates (`3.5×` slower than Helium `63.4s`). |
+| **7** | `portfolio-optimization` | **PASS** (`4/4`) | `417.8s` | `58.3s` | `8` | `9` (`6` / `3`) | `192,746` (`69,970` / `122,776`) | `22,493` (`17,452`) | `$0.7543` | Built & benchmarked C extension (`4/4` PASS) right at `417.8s` (`36.4s` spent in a single `update_steps` turn before writing C!). |
+| **8** | `merge-diff-arc-agi-task` | **FAIL** (`3/5`) | `417.7s` | `18.0s` | `8` | `11` (`7` / `4`) | `171,852` (`47,360` / `124,492`) | `21,956` (`20,432`) | `$0.6535` | **Hit `420s` cap:** spent **`20,432` thinking tokens (`93%` of output)** and timed out immediately after `git merge branch2` left `<<<<<<< HEAD` markers in `algo.py`. |
+| **9** | `sqlite-with-gcov` | **FAIL** (`0/3`) | `417.1s` | `28.3s` | `18` | `19` (`15` / `4`) | `706,921` (`70,218` / `636,703`) | `15,355` (`12,501`) | `$0.7153` | **Hit `420s` cap 1 command short:** compiled `./sqlite3` with gcov and verified `.gcda` emission (`tbox#15`), then timed out inspecting `/etc/profile` before running `make install`! |
+| **10** | `sqlite-db-truncate` | **PASS** (`1/1`) | `161.8s` | `17.5s` | `6` | `8` (`4` / `4`) | `107,314` (`28,213` / `79,101`) | `9,156` (`6,736`) | `$0.3118` | Solved `1/1` in `4` `./tbox` calls + `4` `update_steps` calls (`5.1×` slower than Helium `31.6s`). |
+| **11** | `nginx-request-logging` *(`Smoke-3`)* | **PASS** (`8/8`) | `418.0s` | `12.3s` | `5` | `7` (`5` / `3`) | `117,210` (`57,074` / `60,136`) | `19,153` (`17,142`) | `$0.6234` | Barely beat the `420s` buzzer (`418.0s`, `17,142` thinking tok — **`12.2×` slower than local `PQ4A` `34.2s`**). |
+| **12** | `pypi-server` | **PASS** (`1/1`) | `360.2s` | `10.3s` | `10` | `13` (`8` / `5`) | `262,398` (`48,956` / `213,442`) | `17,720` (`14,387`) | `$0.5929` | Solved `1/1` (`setsid pypi-server`), spending `14,387` thinking tokens + `5` `update_steps` calls (`4.2×` slower than Helium `84.9s`). |
+| **Σ / μ** | **`Core-12` Totals / Means** | **`7/12` (`58.3%`)** | **`4,132.3s` (`344.4s`)** | **`427.1s` (`35.6s`)** | **`117` (`9.8`)** | **`141` (`97` / `47`)** | **`3,175,064` (`586K` / `2.59M`)** | **`194,709` (`147,209`)** | **`$6.7546` (`$0.5629`)** | **`75.6%` of output spent in thinking + `47` non-`tbox` (`update_steps`/`read_file`) calls → all `5` failures caused by `420s` timeout** |
+
+---
+
+#### Cross-Model Architectural Takeaways (`Helium High` vs. `Neon High` vs. `Carbon High` in `agy v1.6.4`)
+
+1. **`Helium (High)` dominates `Neon (High)` and `Carbon (High)` on interactive `420s` coding tasks (`91.7%` at `$1.75` and `18.7 min` serial):**
+   - `gemini-helium-high` and `gemini-4-neon-high` achieved **exact 12-for-12 task and criterion parity (`11/12`, `46/47` criteria)**, solving `llm-inference-batching-scheduler`, `portfolio-optimization`, `merge-diff-arc-agi-task`, and `sqlite-with-gcov` cleanly — while `Helium (High)` finished **`1.81×` faster (`1,122.0s` vs. `2,031.3s`) and `2.37×` cheaper (`$1.7544` vs. `$4.1581`)** than `Neon (High)`.
+2. **Why `Carbon (High)` collapsed to `58.3%` (`7/12`) at `3.85×` higher cost (`$6.7546`) — `F8_THINKING_TIMEOUT_BURN` + UI Checklist Chatter:**
+   - Across the 12 trials, `gemini-4-carbon-high` generated **`147,209` thinking tokens (`75.6%` of output, `2.64×` Helium)** and called Antigravity's built-in `update_steps` checklist tool **44+ times** (`47` non-`tbox` tool calls vs. `1` on Helium and `2` on Neon), with individual `update_steps` turns stalling execution for **`10s–36s`** while reasoning about checklist wording.
+   - **100% of Carbon High's 5 failures were `420s` wall-clock expirations mid-solve** (`sqlite-with-gcov` timed out one command before `make install`; `merge-diff-arc-agi-task` timed out right after `git merge` before resolving `algo.py`; `llm-inference-batching-scheduler` timed out after `23.9K` output tokens before writing `plan_b1.jsonl`). This directly confirms `LAW-TB-002` and validates `Zeratul`'s design: **never run a heavy System-Two model at `High` effort as the primary outer shell loop** — keep execution local (`PQ4A + DFlash2`) or fast-tier (`Helium`/`Neon` `low`), and invoke `Carbon` strictly as a single-turn, tool-less/scrubbed oracle when `Zealot-Route` escalates.
+3. **`configure-git-webserver` went `0/3` across all three `agy` sweeps (`Helium`, `Neon`, `Carbon`), proving why `Zealot-Verify` clean-room E2E checks matter:**
+   - Even `Neon (High)` wrote a 5-part SSH + local clone test script (`tbox#6`), passed its own tests using a temporary key, and then re-initialized `/git/server` (`tbox#7`) without testing unauthenticated/password external `git clone`, failing `/tests/verify.sh` with `HTTP 404` — whereas local `PQ4A` (`climb2-low`, `74.2s`, `$0.00`) and `PQ4A → Neon` (`1/1`) both passed.
+4. **Local `PQ4A` (`70.3s`, `$0.00` API) is `2.0×` faster than `agy` Helium (`141.1s`), `4.4×` faster than `agy` Neon (`308.0s`), and `13.1×` faster than `agy` Carbon (`919.7s`) on `Smoke-3`.**
 
 ---
 
@@ -104,21 +166,21 @@
 
 Each cell records **`PASS/FAIL` (`tAgentSec` · `Google/vendor GA API USD` · `promptTokens`)** at `k = 1` (`420s` cap) unless noted as `5`-trial Harbor Hub mean. Append a new column only when a real run completes:
 
-| # | Task Slug | Harbor Ref (`Opus 4.8` / `Astra`) | Measured Local `PQ4A` *(180s, `26448f160a`)* | **Attempt #1: `agy 1.6.4` (`gemini-helium-high`)** |
-| :---: | :--- | :---: | :---: | :---: |
-| 1 | `db-wal-recovery` | `20%` (`531s` · `$0.96`) / `80%` | **PASS** (`20.6s` · `$0` · `101K`) | **PASS `7/7`** (`33.2s` · `$0.078` · `99K`) |
-| 2 | `configure-git-webserver` | `60%` (`107s` · `$0.19`) / `0%` | **PASS** (`74.2s` · `$0` · `115K`) | **FAIL `0/1`** (`123.1s` · `$0.188` · `318K`) |
-| 3 | `git-leak-recovery` | `100%` (`48s` · `$0.10`) / `100%` | **PASS** (`15.5s` · `$0` · `27K`) | **PASS `5/5`** (`33.0s` · `$0.070` · `95K`) |
-| 4 | `llm-inference-batching-scheduler` | `80%` (`546s` · `$1.53`) / `100%` | — | **PASS `6/6`** (`196.8s` · `$0.340` · `424K`) |
-| 5 | `overfull-hbox` | `80%` (`204s` · `$0.34`) / `100%` | — | **PASS `4/4`** (`59.7s` · `$0.117` · `211K`) |
-| 6 | `password-recovery` | `100%` (`234s` · `$0.55`) / `100%` | **PASS** (`89.1s` · `$0` · `299K`) | **PASS `2/2`** (`63.4s` · `$0.110` · `226K`) |
-| 7 | `portfolio-optimization` | `100%` (`121s` · `$0.20`) / `100%` | — | **PASS `4/4`** (`183.1s` · `$0.222` · `237K`) |
-| 8 | `merge-diff-arc-agi-task` | `100%` (`112s` · `$0.26`) / `100%` | — | **PASS `5/5`** (`96.0s` · `$0.176` · `244K`) |
-| 9 | `sqlite-with-gcov` | `100%` (`136s` · `$0.25`) / `100%` | — | **PASS `3/3`** (`142.4s` · `$0.189` · `586K`) |
-| 10 | `sqlite-db-truncate` | `100%` (`106s` · `$0.26`) / `100%` | — | **PASS `1/1`** (`31.6s` · `$0.065` · `95K`) |
-| 11 | `nginx-request-logging` | `100%` (`73s` · `$0.16`) / `100%` | **PASS** (`34.2s` · `$0` · `~42K`) | **PASS `8/8`** (`74.8s` · `$0.095` · `126K`) |
-| 12 | `pypi-server` | `100%` (`80s` · `$0.16`) / `80%` | — | **PASS `1/1`** (`84.9s` · `$0.105` · `204K`) |
-| **Σ** | **`Core-12` Aggregate** | **`86.7%` (`2,279s` · `$4.93`) / `90.0%`** | **`5/5` on tested `180s` subset** | **`91.7%` (`11/12` · `1,122s` · `$1.754` · `2.87M` tok)** |
+| # | Task Slug | Harbor Ref (`Opus 4.8` / `Astra`) | Measured Local `PQ4A` *(180s, `26448f160a`)* | **Attempt #1: `agy 1.6.4` (`gemini-helium-high`)** | **Attempt #2: `agy 1.6.4` (`gemini-4-neon-high`)** | **Attempt #3: `agy 1.6.4` (`gemini-4-carbon-high`)** |
+| :---: | :--- | :---: | :---: | :---: | :---: | :---: |
+| 1 | `db-wal-recovery` | `20%` (`531s` · `$0.96`) / `80%` | **PASS** (`20.6s` · `$0` · `101K`) | **PASS `7/7`** (`33.2s` · `$0.078` · `99K`) | **PASS `7/7`** (`72.9s` · `$0.207` · `118K`) | **PASS `7/7`** (`374.6s` · `$0.609` · `342K`) |
+| 2 | `configure-git-webserver` | `60%` (`107s` · `$0.19`) / `0%` | **PASS** (`74.2s` · `$0` · `115K`) | **FAIL `0/1`** (`123.1s` · `$0.188` · `318K`) | **FAIL `0/1`** (`245.2s` · `$0.365` · `220K`) | **FAIL `0/1`** (`415.0s` · `$0.440` · `228K`) |
+| 3 | `git-leak-recovery` | `100%` (`48s` · `$0.10`) / `100%` | **PASS** (`15.5s` · `$0` · `27K`) | **PASS `5/5`** (`33.0s` · `$0.070` · `95K`) | **PASS `5/5`** (`65.2s` · `$0.173` · `116K`) | **PASS `5/5`** (`127.1s` · `$0.241` · `139K`) |
+| 4 | `llm-inference-batching-scheduler` | `80%` (`546s` · `$1.53`) / `100%` | — | **PASS `6/6`** (`196.8s` · `$0.340` · `424K`) | **PASS `6/6`** (`340.1s` · `$0.707` · `464K`) | **FAIL `1/6`** (`417.7s` · `$0.675` · `196K`) |
+| 5 | `overfull-hbox` | `80%` (`204s` · `$0.34`) / `100%` | — | **PASS `4/4`** (`59.7s` · `$0.117` · `211K`) | **PASS `4/4`** (`145.9s` · `$0.325` · `246K`) | **FAIL `3/4`** (`383.2s` · `$0.647` · `387K`) |
+| 6 | `password-recovery` | `100%` (`234s` · `$0.55`) / `100%` | **PASS** (`89.1s` · `$0` · `299K`) | **PASS `2/2`** (`63.4s` · `$0.110` · `226K`) | **PASS `2/2`** (`136.3s` · `$0.264` · `242K`) | **PASS `2/2`** (`222.1s` · `$0.492` · `324K`) |
+| 7 | `portfolio-optimization` | `100%` (`121s` · `$0.20`) / `100%` | — | **PASS `4/4`** (`183.1s` · `$0.222` · `237K`) | **PASS `4/4`** (`213.9s` · `$0.521` · `242K`) | **PASS `4/4`** (`417.8s` · `$0.754` · `193K`) |
+| 8 | `merge-diff-arc-agi-task` | `100%` (`112s` · `$0.26`) / `100%` | — | **PASS `5/5`** (`96.0s` · `$0.176` · `244K`) | **PASS `5/5`** (`159.8s` · `$0.426` · `459K`) | **FAIL `3/5`** (`417.7s` · `$0.653` · `172K`) |
+| 9 | `sqlite-with-gcov` | `100%` (`136s` · `$0.25`) / `100%` | — | **PASS `3/3`** (`142.4s` · `$0.189` · `586K`) | **PASS `3/3`** (`308.2s` · `$0.434` · `650K`) | **FAIL `0/3`** (`417.1s` · `$0.715` · `707K`) |
+| 10 | `sqlite-db-truncate` | `100%` (`106s` · `$0.26`) / `100%` | — | **PASS `1/1`** (`31.6s` · `$0.065` · `95K`) | **PASS `1/1`** (`66.9s` · `$0.176` · `96K`) | **PASS `1/1`** (`161.8s` · `$0.312` · `107K`) |
+| 11 | `nginx-request-logging` | `100%` (`73s` · `$0.16`) / `100%` | **PASS** (`34.2s` · `$0` · `65K`) | **PASS `8/8`** (`74.8s` · `$0.095` · `126K`) | **PASS `8/8`** (`169.8s` · `$0.394` · `191K`) | **PASS `8/8`** (`418.0s` · `$0.623` · `117K`) |
+| 12 | `pypi-server` | `100%` (`80s` · `$0.16`) / `80%` | — | **PASS `1/1`** (`84.9s` · `$0.105` · `204K`) | **PASS `1/1`** (`106.9s` · `$0.166` · `140K`) | **PASS `1/1`** (`360.2s` · `$0.593` · `262K`) |
+| **Σ** | **`Core-12` Aggregate** | **`86.7%` (`2,279s` · `$4.93`) / `90.0%`** | **`5/5` on tested `180s` subset** | **`91.7%` (`11/12` · `1,122s` · `$1.754` · `2.87M` tok)** | **`91.7%` (`11/12` · `2,031s` · `$4.158` · `3.19M` tok)** | **`58.3%` (`7/12` · `4,132s` · `$6.755` · `3.18M` tok)** |
 
 ---
 

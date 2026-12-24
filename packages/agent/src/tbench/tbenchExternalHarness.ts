@@ -17,6 +17,7 @@ export interface ExternalTBenchCliHarnessOptions {
   readonly model?: string | undefined
   readonly effort?: string | undefined
   readonly timeoutSec?: number | undefined
+  readonly traceDir?: string | undefined
   readonly signal?: AbortSignal | undefined
   readonly onToolCall?:
     | ((info: { readonly index: number; readonly name: string; readonly summary: string }) => void)
@@ -364,6 +365,12 @@ export const runTBenchExternalCliHarness = async (
     session.trialDir ?? path.join(os.tmpdir(), `oa-tbench-ext-${session.containerName}`)
   const bridgeDir = path.join(baseTrialDir, "ext-bridge")
   await fsp.mkdir(bridgeDir, { recursive: true })
+  const traceDir = options.traceDir?.trim() || undefined
+  if (traceDir) {
+    await fsp.mkdir(traceDir, { recursive: true })
+  }
+  const eventsTracePath = traceDir ? path.join(traceDir, "events.jsonl") : undefined
+  const tboxTracePath = traceDir ? path.join(traceDir, "tbox-commands.jsonl") : undefined
 
   const bridgeToken = crypto.randomBytes(24).toString("hex")
   let tboxCommands = 0
@@ -394,12 +401,28 @@ export const runTBenchExternalCliHarness = async (
           const remainingMs = Math.max(2_000, deadlineMs - Date.now())
           const effectiveCmdTimeoutMs = Math.min(reqTimeoutSec * 1000, remainingMs)
           tboxCommands += 1
+          const cmdIndex = tboxCommands
+          const cmdStartMs = Date.now()
           const execRes = await execCommandInTBenchContainer({
             session,
             command: cmd,
             timeoutMs: effectiveCmdTimeoutMs,
             signal: options.signal
           })
+          if (tboxTracePath) {
+            const traceRow = JSON.stringify({
+              index: cmdIndex,
+              ts: new Date(cmdStartMs).toISOString(),
+              elapsedSec: Number(((cmdStartMs - startedAtMs) / 1000).toFixed(3)),
+              durationMs: Date.now() - cmdStartMs,
+              command: cmd,
+              exitCode: execRes.exitCode,
+              timedOut: execRes.timedOut,
+              outputBytes: Buffer.byteLength(execRes.output, "utf8"),
+              outputPreview: execRes.output.slice(0, 4000)
+            })
+            await fsp.appendFile(tboxTracePath, `${traceRow}\n`, "utf8").catch(() => {})
+          }
           res.writeHead(200, { "Content-Type": "application/json" })
           res.end(JSON.stringify(execRes))
         } catch (err) {
@@ -492,6 +515,13 @@ export const runTBenchExternalCliHarness = async (
   const parseJsonLine = (line: string): void => {
     const trimmed = line.trim()
     if (!trimmed.startsWith("{")) return
+    if (eventsTracePath) {
+      try {
+        fs.appendFileSync(eventsTracePath, `${trimmed}\n`, "utf8")
+      } catch {
+        // ignore trace write failure
+      }
+    }
     let ev: Record<string, unknown>
     try {
       ev = JSON.parse(trimmed) as Record<string, unknown>

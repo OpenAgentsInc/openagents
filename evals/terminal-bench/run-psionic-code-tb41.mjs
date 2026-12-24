@@ -677,6 +677,7 @@ const executeSingleLocalTrial = async ({
         model: opts.model,
         effort: opts.effort !== "low" ? opts.effort : undefined,
         timeoutSec: opts.timeoutSec,
+        traceDir: !opts.blind ? path.join(runDir, "trials", assignment.trialId) : undefined,
         onToolCall: (tc) => {
           if (opts.verbose && !opts.blind) {
             console.error(`  [${task.slug} ${opts.harness}#${tc.index}] ${tc.name}: ${tc.summary}`)
