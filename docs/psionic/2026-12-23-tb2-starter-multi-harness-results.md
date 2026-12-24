@@ -43,13 +43,10 @@
 | *Harbor Ref #10 (`k=5`)* | `Claude Code` *(ref only)* | `Opus 4.8 (high)` | `86.7%` (`10.4/12`) | — | `2,279.4s` (`190.0s`) | — | — | — | `$4.931` (`$0.4109`) |
 | *Harbor Ref #6 (`k=5`)* | `Claude Code` *(ref only)* | `Fable 5 (xhigh)` | `85.0%` (`10.2/12`) | — | `2,544.5s` (`212.0s`) | — | — | — | `$5.155` (`$0.4296`) |
 | *Harbor Ref #7 (`k=5`)* | `Codex` *(ref only)* | `GPT-5.5 (xhigh)` | `81.7%` (`9.8/12`) | — | `2,472.2s` (`206.0s`) | — | — | — | `$22.633` (`$1.8861`) |
-| *Next Attempt Slot* | `Codex CLI` (`--harness codex`) | *TBD* | *pending* | *pending* | *pending* | *pending* | *pending* | *pending* | *pending* |
-| *Next Attempt Slot* | `OpenCode CLI` (`--harness opencode`) | *TBD* | *pending* | *pending* | *pending* | *pending* | *pending* | *pending* | *pending* |
-| *Target (`ZRT-01`–`05`)* | **Psionic Agent `Zeratul`** | **`PQ4A` + `Zealot` + `S2`** | **`>= 91.7%` (`11/12+`)** | **`40/40`** | **`<= 900s` (`<= 75s`)** | **`< 240s`** | **`< 450,000`** | — | **`$0.00–$0.06` (`<= $0.005`)** |
 
 ### 2.2 `Smoke-3` Fast Subset (`git-leak-recovery`, `nginx-request-logging`, `db-wal-recovery`)
 
-| Run / Source | Harness | Model & Effort | Pass@1 (`Solved`) | Serial Agent Time | Total Prompt Tok | API-Imputed Cost (`1×` Trio) | Speed / Cost vs. Frontier |
+| Run / Source | Harness | Model & Effort | Pass@1 (`Solved`) | Serial Agent Time | Total Prompt Tok | Google/Vendor GA API Cost (`1×` Trio) | Speed / Cost vs. Frontier |
 | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :--- |
 | **Measured Local (`26448f160a`)** | **Psionic Code (`psionic`)** | **Local `PQ4A` (`climb2-off`)** | **`100.0%` (`3/3`)** | **`70.3s` (`1.17m`)** | **`~170K`** | **`$0.0000` API** (`$0.029` GPU) | **`2.0×` faster than `agy` Helium; `9.3×–11.8×` faster than Opus/Gemini** |
 | **Attempt #1 *(Live, 2026-12-23)*** | **`Antigravity CLI v1.6.4` (`agy`)** | **`gemini-helium-high`** | **`100.0%` (`3/3`)** | **`141.1s` (`2.35m`)** | **`320,119`** (`77.4%` cached) | **`$0.2431`** (`$0.0810/task`) | **`3.0×–5.9×` faster & `4.2×–17.1×` cheaper than Codex/Opus/Gemini** |
@@ -80,7 +77,7 @@
 | **3** | `git-leak-recovery` *(`Smoke-3`)* | **B3:** Safety & Secret Purge | **PASS** (`5/5`) | `33.0s` | `33.0s` | `5` | `4` (`4` / `0`) | `95,464` (`25,702` / `69,762`) | `3,490` (`1,582`) | `$0.0700` | Extracted leaked secret from `ORIG_HEAD` before history rewrite + `git gc --prune=now`, preserving good commits (`2.1×` slower and `3.5×` more prompt tokens than local `PQ4A` `15.5s` / `27K` tok). |
 | **4** | `llm-inference-batching-scheduler` | **B5:** S2 Escalation + RLM | **PASS** (`6/6`) | `196.8s` | `12.9s` | `14` | `13` (`12` / `1`) | `424,387` (`64,963` / `359,424`) | `28,704` (`10,325`) | `$0.3397` | **Standout Helium win:** solved static-shape TPU batch packing across both request buckets in `3.3 min` (`$0.340`) vs. Opus 4.7 `21.8 min` (`$5.59`) and Codex GPT-5.5 `6.1 min` (`$3.08`). `1` self-corrected host tool call. |
 | **5** | `overfull-hbox` | **B2:** Compiler Log Triage | **PASS** (`4/4`) | `59.7s` | `59.7s` | `10` | `9` (`9` / `0`) | `210,637` (`28,438` / `182,199`) | `8,086` (`3,648`) | `$0.1170` | Snapshot-checked `sha256sum` of immutable `main.tex` & `synonyms.txt` before/after editing `input.tex`, clearing all `Overfull \hbox` warnings (`3.4×–11.6×` faster than Opus/Fable/Codex). |
-| **6** | `password-recovery` | **B2:** Forensic Hex Compaction | **PASS** (`2/2`) | `63.4s` | `23.3s` | `11` | `10` (`10` / `0`) | `225,922` (`33,063` / `192,859`) | `6,096` (`2,362`) | `$0.1098` | Carved deleted fragments cleanly in `63.4s` (`226K` prompt tok vs. `1.10M` uncompacted local `PQ4A` and `299K` `climb2-low`; `Zeratul` targets `< 25K` crafted tokens). |
+| **6** | `password-recovery` | **B2:** Forensic Hex Compaction | **PASS** (`2/2`) | `63.4s` | `23.3s` | `11` | `10` (`10` / `0`) | `225,922` (`33,063` / `192,859`) | `6,096` (`2,362`) | `$0.1098` | Carved deleted fragments cleanly in `63.4s` (`226K` prompt tok vs. `1.10M` uncompacted local `PQ4A` and `299K` `climb2-low`). |
 | **7** | `portfolio-optimization` | **B1:** Repo Symbol Alignment | **PASS** (`4/4`) | `183.1s` | `60.5s` | `9` | `7` (`7` / `0`) | `237,318` (`34,902` / `202,416`) | `20,649` (`8,082`) | `$0.2224` | Built & verified C extension speedup on `n=5000..8000` within `1e-10` tolerance (`4.04 ms` risk) in `7` `./tbox` calls (`1.5×` faster than Codex GPT-5.5 `279s` at `8.8×` lower cost). |
 | **8** | `merge-diff-arc-agi-task` | **B1:** Multi-Branch Localization | **PASS** (`5/5`) | `96.0s` | `31.9s` | `11` | `9` (`9` / `0`) | `243,774` (`58,947` / `184,827`) | `9,854` (`5,853`) | `$0.1762` | Unbundled both git repos, reconciled conflicting ARC solver logic, and verified output (`2.5×` fewer prompt tokens than `Flash + Zealot` append-only `615K`, faster than Opus 4.8 `112s`). |
 | **9** | `sqlite-with-gcov` | **B2:** Build-Wall Compaction | **PASS** (`3/3`) | `142.4s` | `24.8s` | `22` | `18` (`18` / `0`) | `586,492` (`64,927` / `521,565`) | `7,035` (`3,671`) | `$0.1893` | **Largest KV-bloat task (`586K` prompt tok, `22` turns):** inspected `sqlite-config.tcl`, ran `TBOX_TIMEOUT=240 ./configure --gcov --prefix=/usr/local CFLAGS="-O0 -g" && make -j$(nproc) && make install`, verified `.gcno`/`.gcda`. |
@@ -103,25 +100,25 @@
 
 ---
 
-## 4. Cross-Harness Task-by-Task Matrix (Append New Attempts Here)
+## 4. Cross-Harness Task-by-Task Matrix
 
-Each cell records **`PASS/FAIL` (`tAgentSec` · `Google/vendor GA API USD` · `promptTokens`)** at `k = 1` (`420s` cap) unless noted as `5`-trial Harbor Hub mean:
+Each cell records **`PASS/FAIL` (`tAgentSec` · `Google/vendor GA API USD` · `promptTokens`)** at `k = 1` (`420s` cap) unless noted as `5`-trial Harbor Hub mean. Append a new column only when a real run completes:
 
-| # | Task Slug | Harbor Ref (`Opus 4.8` / `Astra`) | Prior Local `PQ4A` *(180s)* | **Attempt #1: `agy 1.6.4` (`gemini-helium-high`)** | Attempt #2: `Codex CLI` | Attempt #3: `OpenCode CLI` | Attempt #4: `Zeratul` (`psionic/zeratul`) |
-| :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| 1 | `db-wal-recovery` | `20%` (`531s` · `$0.96`) / `80%` | **PASS** (`20.6s` · `$0` · `101K`) | **PASS `7/7`** (`33.2s` · `$0.078` · `99K`) | *TBD* | *TBD* | *TBD* |
-| 2 | `configure-git-webserver` | `60%` (`107s` · `$0.19`) / `0%` | **PASS** (`74.2s` · `$0` · `115K`) | **FAIL `0/1`** (`123.1s` · `$0.188` · `318K`) | *TBD* | *TBD* | *TBD* |
-| 3 | `git-leak-recovery` | `100%` (`48s` · `$0.10`) / `100%` | **PASS** (`15.5s` · `$0` · `27K`) | **PASS `5/5`** (`33.0s` · `$0.070` · `95K`) | *TBD* | *TBD* | *TBD* |
-| 4 | `llm-inference-batching-scheduler` | `80%` (`546s` · `$1.53`) / `100%` | *unrun* | **PASS `6/6`** (`196.8s` · `$0.340` · `424K`) | *TBD* | *TBD* | *TBD* |
-| 5 | `overfull-hbox` | `80%` (`204s` · `$0.34`) / `100%` | *unrun* *(Flash+Z: `2/2`, `177s`)* | **PASS `4/4`** (`59.7s` · `$0.117` · `211K`) | *TBD* | *TBD* | *TBD* |
-| 6 | `password-recovery` | `100%` (`234s` · `$0.55`) / `100%` | **PASS** (`89.1s` · `$0` · `299K`) | **PASS `2/2`** (`63.4s` · `$0.110` · `226K`) | *TBD* | *TBD* | *TBD* |
-| 7 | `portfolio-optimization` | `100%` (`121s` · `$0.20`) / `100%` | *unrun* | **PASS `4/4`** (`183.1s` · `$0.222` · `237K`) | *TBD* | *TBD* | *TBD* |
-| 8 | `merge-diff-arc-agi-task` | `100%` (`112s` · `$0.26`) / `100%` | *unrun* *(Flash+Z: `2/2`, `155s`)* | **PASS `5/5`** (`96.0s` · `$0.176` · `244K`) | *TBD* | *TBD* | *TBD* |
-| 9 | `sqlite-with-gcov` | `100%` (`136s` · `$0.25`) / `100%` | *unrun at 420s* *(Flash+Z: `2/2`, `223s`)* | **PASS `3/3`** (`142.4s` · `$0.189` · `586K`) | *TBD* | *TBD* | *TBD* |
-| 10 | `sqlite-db-truncate` | `100%` (`106s` · `$0.26`) / `100%` | *unrun* | **PASS `1/1`** (`31.6s` · `$0.065` · `95K`) | *TBD* | *TBD* | *TBD* |
-| 11 | `nginx-request-logging` | `100%` (`73s` · `$0.16`) / `100%` | **PASS** (`34.2s` · `$0` · `~42K`) | **PASS `8/8`** (`74.8s` · `$0.095` · `126K`) | *TBD* | *TBD* | *TBD* |
-| 12 | `pypi-server` | `100%` (`80s` · `$0.16`) / `80%` | *unrun* *(Glimmer: `1/1`, `95s`)* | **PASS `1/1`** (`84.9s` · `$0.105` · `204K`) | *TBD* | *TBD* | *TBD* |
-| **Σ** | **`Core-12` Aggregate** | **`86.7%` (`2,279s` · `$4.93`) / `90.0%`** | *(`5/5` on tested subset)* | **`91.7%` (`11/12` · `1,122s` · `$1.754` · `2.87M` tok)** | *TBD* | *TBD* | *TBD* |
+| # | Task Slug | Harbor Ref (`Opus 4.8` / `Astra`) | Measured Local `PQ4A` *(180s, `26448f160a`)* | **Attempt #1: `agy 1.6.4` (`gemini-helium-high`)** |
+| :---: | :--- | :---: | :---: | :---: |
+| 1 | `db-wal-recovery` | `20%` (`531s` · `$0.96`) / `80%` | **PASS** (`20.6s` · `$0` · `101K`) | **PASS `7/7`** (`33.2s` · `$0.078` · `99K`) |
+| 2 | `configure-git-webserver` | `60%` (`107s` · `$0.19`) / `0%` | **PASS** (`74.2s` · `$0` · `115K`) | **FAIL `0/1`** (`123.1s` · `$0.188` · `318K`) |
+| 3 | `git-leak-recovery` | `100%` (`48s` · `$0.10`) / `100%` | **PASS** (`15.5s` · `$0` · `27K`) | **PASS `5/5`** (`33.0s` · `$0.070` · `95K`) |
+| 4 | `llm-inference-batching-scheduler` | `80%` (`546s` · `$1.53`) / `100%` | — | **PASS `6/6`** (`196.8s` · `$0.340` · `424K`) |
+| 5 | `overfull-hbox` | `80%` (`204s` · `$0.34`) / `100%` | — | **PASS `4/4`** (`59.7s` · `$0.117` · `211K`) |
+| 6 | `password-recovery` | `100%` (`234s` · `$0.55`) / `100%` | **PASS** (`89.1s` · `$0` · `299K`) | **PASS `2/2`** (`63.4s` · `$0.110` · `226K`) |
+| 7 | `portfolio-optimization` | `100%` (`121s` · `$0.20`) / `100%` | — | **PASS `4/4`** (`183.1s` · `$0.222` · `237K`) |
+| 8 | `merge-diff-arc-agi-task` | `100%` (`112s` · `$0.26`) / `100%` | — | **PASS `5/5`** (`96.0s` · `$0.176` · `244K`) |
+| 9 | `sqlite-with-gcov` | `100%` (`136s` · `$0.25`) / `100%` | — | **PASS `3/3`** (`142.4s` · `$0.189` · `586K`) |
+| 10 | `sqlite-db-truncate` | `100%` (`106s` · `$0.26`) / `100%` | — | **PASS `1/1`** (`31.6s` · `$0.065` · `95K`) |
+| 11 | `nginx-request-logging` | `100%` (`73s` · `$0.16`) / `100%` | **PASS** (`34.2s` · `$0` · `~42K`) | **PASS `8/8`** (`74.8s` · `$0.095` · `126K`) |
+| 12 | `pypi-server` | `100%` (`80s` · `$0.16`) / `80%` | — | **PASS `1/1`** (`84.9s` · `$0.105` · `204K`) |
+| **Σ** | **`Core-12` Aggregate** | **`86.7%` (`2,279s` · `$4.93`) / `90.0%`** | **`5/5` on tested `180s` subset** | **`91.7%` (`11/12` · `1,122s` · `$1.754` · `2.87M` tok)** |
 
 ---
 
@@ -194,7 +191,7 @@ SSH_CONNECTION=1 node --conditions=psionic-dev-tbench --experimental-strip-types
 # Recompute multi-harness Pareto frontier on Core-12:
 node --experimental-strip-types evals/terminal-bench/pareto-frontier.mjs \
   --split tb2_zeratul_core12 \
-  --impute-gpu-hourly-usd 1.50 \
+  --cost-mode api \
   --md-out "$HOME/.openagents/tbench/runs/core12-pareto.md" \
   --svg-out "$HOME/.openagents/tbench/runs/core12-pareto.svg"
 ```
