@@ -124,8 +124,12 @@ final class Cui3dGlyphAtlas {
         }
 
         let padPx = 2
-        let gw = max(Int(ceil(bbox.width * dpr)) + padPx * 2, 1)
-        let gh = max(Int(ceil(bbox.height * dpr)) + padPx * 2, 1)
+        let minXPx = Int(floor(bbox.minX * dpr)) - padPx
+        let maxXPx = Int(ceil(bbox.maxX * dpr)) + padPx
+        let minYPx = Int(floor(bbox.minY * dpr)) - padPx
+        let maxYPx = Int(ceil(bbox.maxY * dpr)) + padPx
+        let gw = max(maxXPx - minXPx, 1)
+        let gh = max(maxYPx - minYPx, 1)
         if gw > 120 || gh > 120 {
             let fallback = GlyphEntry(uvRect: .zero, sizePt: .zero, bearingPt: .zero, advancePt: Float(adv.width))
             cache[key] = fallback
@@ -167,10 +171,10 @@ final class Cui3dGlyphAtlas {
             ctx.setFillColor(gray: 1.0, alpha: 1.0)
             ctx.scaleBy(x: dpr, y: dpr)
 
-            // Draw with origin aligned so glyph bbox sits inside padPx.
+            // Draw with baseline aligned to exact integer pixel row (-minYPx from bottom = maxYPx from top).
             var pos = CGPoint(
-                x: (CGFloat(padPx) / dpr) - bbox.minX,
-                y: (CGFloat(padPx) / dpr) - bbox.minY
+                x: -CGFloat(minXPx) / dpr,
+                y: -CGFloat(minYPx) / dpr
             )
             CTFontDrawGlyphs(ctFont, glyphs, &pos, 1, ctx)
 
@@ -195,8 +199,8 @@ final class Cui3dGlyphAtlas {
             uvRect: uvRect,
             sizePt: SIMD2<Float>(Float(gw) / Float(dpr), Float(gh) / Float(dpr)),
             bearingPt: SIMD2<Float>(
-                Float(bbox.minX - CGFloat(padPx) / dpr),
-                Float(bbox.maxY + CGFloat(padPx) / dpr) // distance from baseline UP to top of bitmap
+                Float(CGFloat(minXPx) / dpr),
+                Float(CGFloat(maxYPx) / dpr) // exact integer-pixel distance from baseline UP to top of bitmap
             ),
             advancePt: Float(adv.width)
         )
@@ -555,7 +559,7 @@ final class PureGpuComponentLibraryViewController: UIViewController, MTKViewDele
         out.append(StyledToken(text: "0 WebContent processes", style: .monoBold, color: cAccent, isPill: true, isNewline: false))
         words(" running.", style: .sansBody, color: cInk)
         nl(); nl()
-        words("Each token glides in using ", style: .sansBody, color: cInk)
+        words("Each token fades in using ", style: .sansBody, color: cInk)
         words("cui3d_stream_token_alpha", style: .monoCode, color: cOk, pill: true)
         words(" + rest-quantized ", style: .sansBody, color: cInk)
         words("TextRun.shifted", style: .monoCode, color: cAccent, pill: true)
@@ -972,12 +976,13 @@ final class PureGpuComponentLibraryViewController: UIViewController, MTKViewDele
             color: SIMD4<Float>,
             clip: SIMD4<Float>
         ) {
+            let snappedBaseY = (baselineY * dpr).rounded() / dpr
             var cx = x
             for sc in text.unicodeScalars {
                 let e = atlas.entry(for: sc, style: style)
                 if e.sizePt.x > 0 && gCount < maxGlyphs {
-                    let gx = cx + e.bearingPt.x
-                    let gy = baselineY - e.bearingPt.y
+                    let gx = ((cx + e.bearingPt.x) * dpr).rounded() / dpr
+                    let gy = snappedBaseY - e.bearingPt.y
                     glyphPtr[gCount] = GlyphInstance(
                         dstRect: SIMD4<Float>(gx, gy, e.sizePt.x, e.sizePt.y),
                         uvRect: e.uvRect,
@@ -1083,13 +1088,12 @@ final class PureGpuComponentLibraryViewController: UIViewController, MTKViewDele
                 pushText(stat, x: cardX + cardW - 14 - sw, baselineY: cardTop + 22, style: .monoStat, color: card.isStreaming ? cAccent : cOk, clip: scrollClip)
             }
 
-            // Inline code pill backgrounds (revealed progressively with tokens!)
+            // Inline code pill backgrounds (pure opacity fade-in, zero vertical motion)
             for pr in card.pillRects where pr.tokenIndex < card.revealedTokens {
                 let arrMs = Float((now - card.tokenTimes[pr.tokenIndex]) * 1000.0)
                 let a = cui3d_bridge_stream_token_alpha(arrMs)
-                let lift = cui3d_bridge_stream_token_lift_pt(arrMs, dpr)
                 pushSlab(
-                    x: cardX + pr.rect.x, y: cardTop + pr.rect.y + lift, w: pr.rect.z, h: pr.rect.w,
+                    x: cardX + pr.rect.x, y: cardTop + pr.rect.y, w: pr.rect.z, h: pr.rect.w,
                     clip: scrollClip,
                     fill: SIMD4<Float>(0.016, 0.028, 0.042, 0.95 * a),
                     accent: SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, a),
@@ -1097,16 +1101,16 @@ final class PureGpuComponentLibraryViewController: UIViewController, MTKViewDele
                 )
             }
 
-            // Streamed glyphs — ONE instanced draw call using Coax alpha + rest-quantized lift!
+            // Streamed glyphs — ONE instanced draw call, pixel-snapped baselines, pure opacity fade-in!
             var cursorX: Float = cardX + 14
             var cursorY: Float = cardTop + 44
             for pg in card.placed where pg.tokenIndex < card.revealedTokens {
                 let e = atlas.entry(for: pg.scalar, style: pg.style)
                 let arrMs = Float((now - card.tokenTimes[pg.tokenIndex]) * 1000.0)
                 let alpha = cui3d_bridge_stream_token_alpha(arrMs)
-                let lift = cui3d_bridge_stream_token_lift_pt(arrMs, dpr)
-                let gx = cardX + pg.x + e.bearingPt.x
-                let gy = cardTop + pg.y + lift - e.bearingPt.y
+                let snappedBaseY = ((cardTop + pg.y) * dpr).rounded() / dpr
+                let gx = ((cardX + pg.x + e.bearingPt.x) * dpr).rounded() / dpr
+                let gy = snappedBaseY - e.bearingPt.y
                 if e.sizePt.x > 0 && gCount < maxGlyphs {
                     glyphPtr[gCount] = GlyphInstance(
                         dstRect: SIMD4<Float>(gx, gy, e.sizePt.x, e.sizePt.y),
@@ -1117,7 +1121,7 @@ final class PureGpuComponentLibraryViewController: UIViewController, MTKViewDele
                     gCount += 1
                 }
                 cursorX = cardX + pg.x + e.advancePt
-                cursorY = cardTop + pg.y + lift
+                cursorY = snappedBaseY
             }
 
             // Glowing phosphor cursor beam while streaming
