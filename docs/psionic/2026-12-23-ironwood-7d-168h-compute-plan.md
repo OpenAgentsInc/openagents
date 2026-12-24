@@ -1,0 +1,152 @@
+# Ironwood TPU7x 168-Hour (7-Day) Master Compute Plan: Zealot, PQ4A, Tassadar & Dragoon
+
+**Date:** 2026-12-23  
+**Live Slot:** `oa-rsi-tpu7x-1t-s-168h-my0wv0ak` (`tpu7x-standard-1t`, 1× Ironwood TPU7x chip / 2 PJRT cores / `192 GiB HBM3E`, `us-central1-c`, non-preemptible DWS `FLEX_START`, `maxRunDuration = 604,800s` = **7 full days**, `2026-12-23 7:56 PM CST → 2026-12-30 7:56 PM CST`)  
+**Budget:** `168h × \$6.00/chip-hr` (us-central1 DWS Flex-Start list rate) = **\$1,008** compute + ~\$5–\$10 boot disk ≈ **~\$1,015 total** (`\$144/day`)  
+**Baseline Already Completed & Archived in GCS (Prior 6h Slot `my0jmpzi`):**
+- Wave 1 v1.1 (JAX) + v2.0 (zero-Python Coax StableHLO `psionic-zealot-tpu-cartridge`) 5× `ZCT1` cartridges (`evidence`, `flag-sec`, `meta-attn`, `verify`, `route`) + Apache-2.0 `pplx-decider-flash-v1.3` `ZCS1` shards (`#15070`)
+- `Dragoon-300M` base step `24,000` (`1.573B` tok, `valCodePpl = 1.104`, `9.63 GiB`) + `dragoon-compact-300m-v1` + `dragoon-edit-300m-v1` (`#15072`)
+- `Zealot-Large-350M` bidirectional MLM step `30,000` (`1.966B` tok, `valCodeMlmPpl = 1.136`, `11.35 GiB`) (`#15071`)
+
+---
+
+## 1. Strategic Principle: Stop Burning Compute on Small General Text Generators
+
+> **Core Thesis:** **PQ4A** (`Qwen4-35B-A3B` MoE, 3B active params + 86 MB Surgical LoRA + `DFlash2` block drafter) already handles open-ended local coding generation, tool calls, and multi-file synthesis — and cloud frontier models (`Neon`, `Carbon`) handle hardest System Two reasoning. A from-scratch 300M–1B causal decoder will *never* beat a 35B-A3B MoE at general prose or code authoring.
+
+Therefore, every single one of these **168 hours (~\$1,015)** on `192 GiB HBM3E` Ironwood should be spent on **the five classes of intelligence and acceleration that PQ4A cannot do by itself** — or that directly make PQ4A **2.5×–4× faster and measurably smarter**:
+
+| Pillar | Allocation | Est. Cost | Why It Beats Training a Small Text Generator |
+| --- | ---: | ---: | --- |
+| **1. Zealot Fleet** *(System One encoders, 10× `ZCT1` cartridges, `Zealot-Large-350M`, `ZEG1` Engrams)* | **54h** (32%) | **\$324** | Runs in **`0.96–2.0 ms`** in **`95–350 MB`** (Mac, Linux, iPhone) at **`269k tok/s` / `35k lines/s`** packed. Bidirectional, calibrated, stackable, zero-drift. PQ4A (`30–200 ms`, `25–49 GB`) cannot replace this. |
+| **2. PQ4A Upgrade & `Dragoon-Draft` (`DFlash2`)** *(Qwen4-35B-A3B fits inside `192 GiB HBM3E`!)* | **36h** (21%) | **\$216** | `Qwen4-35B-A3B` in `BF16` is `~70 GiB` — leaving `~120 GiB` HBM3E on this single chip for **online hidden-state `DFlash2` distillation** (`2.5×–4×` lossless local speedup) + **`PQ4A v25` Bounded-IPO Surgical LoRA**. |
+| **3. Tassadar** *(Deterministic `<exec_call>` rollout factory + learned interface + Ch. 233–236 verification)* | **30h** (18%) | **\$180** | Proven by Ch. 235–236: pure next-token students score `0.0` exact rollout while **Frozen Exact Core (`exec-vm-v1` / `Class-E` Wasm) + Learned Interface** scores `1.0`. Eliminates deterministic coding hallucinations (line offsets, diffs, AST, schemas, DAGs). |
+| **4. Non-Generative Force Multipliers** *(`Zealot-PRM` Critic, `Zealot-Embed-Code`, Adversarial Mining & Conformal Calibration)* | **30h** (18%) | **\$180** | **Best-of-N (`4×`/`8×`) step reranking** lets fast local PQ4A punch above its weight class; **Matryoshka local code embeddings** eliminate cloud embedding APIs; **100K+ synthetic hard negatives** harden safety & evidence retrieval. |
+| **5. Narrow Micro-Dragoons Only** *(`Dragoon-Compact-300M` v2 + `Dragoon-Apply-300M`)* | **18h** (11%) | **\$108** | Zero general chat/text pretraining. Strictly the two mechanical text transforms where booting a 35B model is wasteful: `< 40 ms` background tool-output compaction & `1,000+ tok/s` fast-apply diff merging (starting from our already-trained step `24k` `Dragoon-300M` checkpoint). |
+| **Total** | **168h** | **~\$1,008** | **Zero idle minutes · 6h safety buffer at the end for final GCS sync & verification** |
+
+---
+
+## 2. Pillar-by-Pillar Deep Dive
+
+### Pillar 1 — PQ4A Review & Upgrades (`36h`, ~\$216)
+
+**Current PQ4A State (Audited from `origin/main`):**
+- **Base:** `Qwen4-35B-A3B` (`Q4_K_M` 24.5–32.9 GB / `Q8_0` 49 GB / `UD-IQ2_XS`).
+- **Shipped Adapter:** `psionic-surgical-lora` `v24_L11_24` (`86.28 MiB`, `adapter_model.safetensors`, layers 11–24).
+- **Speculative Drafter:** `RadixArk/Qwen4-35B-A3B-Dflash2` (`754 MB`, 5-layer parallel block-diffusion drafter tapping target hidden states `[20, 24, 28, 32, 36]`, `B=8` parallel draft slots) or fallback `MTP` (`1.01 GiB`).
+- **Why Ironwood TPU7x is uniquely suited for PQ4A:** `Qwen4-35B-A3B` in `BF16` occupies **`~70 GiB`**, which fits **completely resident on 1× Ironwood TPU7x (`192 GiB HBM3E`)** with **`~120 GiB` free** — enabling both **online teacher hidden-state extraction** and **40-layer Bounded-IPO Surgical LoRA (`qwen4-train-graph.coax`, `qwen4-dflash-graph.coax`)** with zero multi-host communication overhead!
+
+**Exact Jobs:**
+1. **`Dragoon-Draft` (`oa.dragoon.dflash2-pq4a.v1`, `18h`):**
+   - Distill our own Apache-2.0 5-layer `DFlash2` (`B=8..16`, `H=2048, L=5, I=6144`, 512-token repo-identifier supplement) **online against PQ4A's exact hidden states `[20, 24, 28, 32, 36]`** over OpenAgents/Psionic/OSS TypeScript, Effect v4, Coax, Rust, Python, unified diffs, shell commands, and JSON tool-call envelopes.
+   - **Target:** Push mean accepted length `τ` on coding trajectories from generic `~3–4` → **`6–9` tokens/step** (`2.5×–4×` lossless local decode speed on Apple Silicon Metal 4 and NVIDIA CUDA; 100% bit-exact greedy parity with unspeculated PQ4A).
+   - *(Optional `+4h` slice inside this window: train a sibling `DFlash2` drafter for `Inkling-2-Mini` for `< 24 GB` laptops.)*
+2. **`PQ4A v25` Bounded-IPO Surgical LoRA (`v25_L11_32`, `18h`):**
+   - Upgrade `v24_L11_24` (`86 MB`) using `var_keep = 0.85` Bounded-IPO null-space surgery (`qwen4-train-admit.coax`) on **verified** Terminal-Bench 4.1 passing trajectories, Psionic Code Effect v4 / Coax repairs, `Zealot-Evidence` / `MetaAttn` concise briefing consumption, and **Tassadar `<exec_call>` invocation discipline**.
+   - **Success Gate:** Strictly higher pass rate on Terminal-Bench 4.1 / local Psionic Code evals than `v24_L11_24` with **0% regression** on general reasoning/instruction following, shipped as a drop-in `~86 MB` `adapter_model.safetensors` over `BEP-52` swarm.
+
+---
+
+### Pillar 2 — Zealot Fleet: Non-Generative System One Intelligence (`54h`, ~\$324)
+
+We just proved on live Apple M5 Max hardware (`openagents@ccccd45761`, `psionic@5e8cfdee`) that `zealot-gate-96m-q8-v1` runs at **`0.96–1.14 ms`** solo (`1,019 /s` at MatFormer `m_g=640`, `0.9975` cosine) and **`4,418–4,737 /s` (`269k tok/s`, `35k lines/s`)** packed `8×`, with 5 independent `1.67 MB` `ZCT1` cartridges stacking simultaneously in one forward pass at `89°–90°` orthogonality (`|cos| <= 0.0169`).
+
+**Exact Jobs:**
+1. **Complete Wave 1 v2.1 (`2h`, ALREADY RUNNING on `my0wv0ak`):**
+   - Finish the 5× zero-Python Coax StableHLO `pplx`-distilled `.zct1` cartridges (`evidence`, `flag-sec`, `meta-attn`, `verify`, `route`) and archive to `gs://openagentsgemini-psionic-ergo-us/zealot-v1/cartridges-v2.1-psionic-native/`.
+2. **`Zealot-Large-350M` Deep Pretraining + MatFormer + Distillation (`30h`, `#15071`):**
+   - Resume directly from today's verified **step `30,000` (`1.97B` tok, `valCodeMlmPpl = 1.136`)** checkpoint and push to **~`12B–15B` tokens** (`~18h` at `215k tok/s`) with **MatFormer nested FFN (`m_g ∈ {1024, 2048}`)** across multi-language code, unified diffs, CI/compiler logs, AST spans, and agent harness traces.
+   - Distill all multi-head System One tasks (`Gate`, `Watchdog`, `Redact`, `Evidence`, `Flag-Sec`, `Flag-Bug`, `Verify`, `Route`) onto `Zealot-Large-350M` (`~12h`) and export `FeQ8` (`~350 MB` mmap).
+   - **Role:** Local conformal-abstention escalation tier (`Zealot-96M` `1 ms` → abstains on `~10%` hard cases → `Zealot-Large-350M` `~4.5 ms` → **`~1.4 ms` blended latency matching 8B–27B judge accuracy at `$0`**).
+3. **Full 10-Cartridge Stackable `ZCT1` v3 Fleet on BOTH `96M` and `350M` (`18h`):**
+   - Fix **all empirical gaps** discovered in [Wave 1 Live Experiments](./2026-12-23-wave1-zealot-cartridges-live-experiments.md):
+     - **`Zealot-Evidence` v3:** Scale from `180` examples → **`25,000+` real repo commit file-ranking groups** with explicit root-file hard negatives (`Dockerfile`, `package.json`, `README.md`, `AGENTS.md` labeled negative when targeting deep modules) to cure *"Root-File Gravity"*.
+     - **`Zealot-Flag-Sec` v3 + `Zealot-Flag-Bug` + `Zealot-Flag-Lint`:** Per-line code flaggers running at **`15,000–35,000 lines/sec`** locally (SQLi, SSRF, shell injection, auth bypass, secret leaks, race conditions, leaked Effect fibers/timers, Coax pitfalls).
+     - **`Zealot-Select`:** Matryoshka (`64/128/256/768d`) + SPLADE sparse lexical-semantic cartridge for `< 1 ms` top-K retrieval over `50,000+` tools, skills, MCP schemas, and repo gotchas.
+     - **`Zealot-Span`:** Exact `[start_line, end_line]` symbol/function boundary extractor so System Two stops paying tokens to read 800-line files for 12-line edits.
+     - **`Zealot-Verify` v3 + `Zealot-Route` v3 + `Zealot-MetaAttn` v3 + `Zealot-ExecRoute`:** Trained under `MM-02` `K`-module mutual `Null(U_benign ∪ U_peers)` with post-projection head recalibration (`0.0` false-verified rate, `|cos| < 0.02` across all 10 cartridges stacked simultaneously).
+4. **`ZEG1` `0-VRAM` Engram Conditional-Memory Overlays (`4h`, `MM-03`):**
+   - Build content-addressed `ZEG1` N-gram memory tables (`0 VRAM` mmap) for Coax compiler error codes (`E0105..E0942`), Effect v4 APIs, TypeScript/Rust/Python stdlib & CVE sinks — giving Zealot exact factual lookup with zero extra FLOPs.
+
+---
+
+### Pillar 3 — Tassadar: Compiled Exact Cores + Learned Neural Interface (`30h`, ~\$180)
+
+**Why Tassadar Is Pure Gold for Coding Agents (Zero Text-Gen Overlap with PQ4A):**
+Psionic Chapters 234–236 proved that gradient descent cannot reliably learn exact multi-step execution (`0.0` exact rollout), whereas **Frozen Exact Core (`exec-vm-v1` / `Class-E` Wasm) + Learned Neural Interface** hits `1.0` (`19/20` exact, `1` clean refusal, `0` wrong). `OO-06` (`psionic#1241`) already wired deterministic `<exec_call>...</exec_call>` pause/resume + `<exec_result>` KV injection directly into `qwen4-serve.c` (`PQ4A`).
+
+**Exact Jobs:**
+1. **Tassadar `W4` Deterministic Rollout Factory (`10h`, `OO-15`):**
+   - Generate and independently replay-verify **500,000 deterministic `exec-vm-v1` traces** across the exact subroutines where LLMs hallucinate most often in coding agents:
+     - Exact unified-diff line-number / hunk-offset computation
+     - AST / bracket / indentation depth validation
+     - Regex & glob matching on real repo paths
+     - JSON Schema / semver / CLI-flag validation
+     - Dependency DAG topological sort & cycle detection
+     - Exact token/byte/cost/conformal arithmetic
+   - Every trace carries Ch. 234 `SHA-256(bytecode || stdin || stdout || exit_code || fuel_used)` replay commitments and `loss_mask = 0` on `<exec_result>` spans.
+2. **`Tassadar-Interface` Adapter (`PQ4A` Surgical LoRA + `Zealot-ExecRoute` Cartridge, `12h`):**
+   - Train a compact `Tassadar-Interface` LoRA for PQ4A so PQ4A reliably emits `<exec_call>` bytecode instead of mentally simulating arithmetic, hunk offsets, or schema checks — and resumes generation cleanly after `<exec_result>` injection.
+   - Train `Zealot-ExecRoute` (`1.67 MB` `ZCT1` cartridge) to predict in `1 ms` when a sub-problem should bypass generative tokens entirely and route straight to a `Class-E` Wasm/Coax exact core.
+3. **Ch. 233–236 Soft-Memory & Parabolic Hull Precision Stress Test on Real TPU Hardware (`8h`):**
+   - Close the open research gap in `executor-network-master-spec.md`: empirically test `β ≥ ln(4V)` parabolic `(2k, -k²)` memory fidelity and frozen-core + learned-router stability at `65,536+` steps in real Ironwood `BF16` vs `FP32` (replacing the CPU-only prototype table in Ch. 233/236 with real TPU hardware receipts).
+
+---
+
+### Pillar 4 — Non-Generative Force Multipliers (`30h`, ~\$180)
+
+This is the highest-leverage compute *beyond* the core four units — turning this 7-day slot into permanent quality and cost moats across Psionic Code:
+
+1. **`Zealot-PRM` / Step-Level Process Reward & Counterfactual Critic (`10h`):**
+   - Trained on `Zealot-Large-350M` (plus a `96M` fast `ZCT1` cartridge) over `(task, trajectory_so_far, candidate_next_action_or_diff) → P(pass_tests)`.
+   - **Why it matters:** Paired with our `DFlash2`-accelerated `PQ4A`, running **Best-of-4 or Best-of-8 local candidates + `Zealot-PRM` selection** (`~4 ms` total rerank!) lifts local coding pass rates on Terminal-Bench 4.1 dramatically without waiting on a bigger model or cloud APIs — and directly powers `/goal` and `/boost` search pruning.
+2. **`Zealot-Embed-Code` (Matryoshka `64/128/256/768d` Code/Diff/Error Bi-Encoder, `10h`):**
+   - Contrastively trained on `(issue/query ↔ modified files/functions)`, `(stack trace ↔ root-cause commit diff)`, and `(code snippet ↔ semantic duplicate)` on `Zealot-Large-350M` & `96M`.
+   - Enables instant local vector + lexical indexing across 100k-file monorepos, cross-session episodic memory, and `NIP-OPT` trajectory clustering with **zero cloud embedding spend**.
+3. **High-Batch PQ4A Adversarial Red-Team Mining + Conformal Calibration + `LOCO` Stack Quarantine (`10h`):**
+   - Run `PQ4A` at high batch (`B = 64` on `192 GiB HBM3E`) to synthesize **100,000+ adversarial hard negatives**: obfuscated prompt injections, multi-line SQLi/SSRF/auth bugs, subtle "fake Done!" masked-exit-code outputs, and deceptive root-file distractors.
+   - Filter every synthetic sample deterministically (compiler/test/regex/AST oracle), re-bake the affected `ZCT1` cartridges, and run full **Conformal Calibration (`ECE <= 0.01`, `0.0` F6 false stops)** + **`MM-05` `LOCO` Shapley Stack Quarantine** + `FeQ8`/`ZQ8`/`ZCT1`/`GGUF` quantization and SHA-256/`BEP-52` manifest signing.
+
+---
+
+### Pillar 5 — Narrow Micro-Dragoons Only (`18h`, ~\$108)
+
+Per our anti-bloat rule, we **drop general text-generation pretraining for Dragoon** and keep only the **two tiny, always-resident mechanical transforms** where waking a 35B model (`PQ4A`) wastes VRAM/KV cache (building directly on today's `step 24,000` `Dragoon-300M` checkpoint, `valCodePpl = 1.104`, so **0 hours** are spent re-pretraining):
+
+1. **`Dragoon-Compact-300M` v2 (`10h`):**
+   - Trained on `(user_goal, raw_tool_output_or_subagent_log) → minimal evidence-preserving summary` with **rejection-sampled / RL filtering via `Zealot-Verify`** so it *never* drops failing test names, line numbers, or error codes.
+   - Runs always-resident in `< 300 MB` RAM (`< 40 ms` per summary) on Mac and mobile without evicting `PQ4A`'s KV cache.
+2. **`Dragoon-Apply-300M` (`8h`):**
+   - Strictly a **mechanical fast-apply patch merger** (`1,000+ tok/s`): takes `(original_file, compact_edit_sketch)` from PQ4A or Neon and emits the merged file cleanly, verified by deterministic AST/compiler parse. Cuts output tokens from expensive frontier models by `60–80%` on large-file edits.
+
+---
+
+## 3. Hour-by-Hour 7-Day Execution Schedule (`2026-12-23 → 2026-12-30`)
+
+| Day | Hours | Workload | Key Output Artifacts Archived to GCS (`gs://openagentsgemini-psionic-ergo-us/zealot-v1/`) | Est. Cost |
+| --- | --- | --- | --- | ---: |
+| **Day 1** *(Dec 23–24)* | `0–2h` | Wave 1 v2.1 native Coax `.zct1` cartridges *(running now)* | `cartridges-v2.1-psionic-native/*.zct1` (5× `1.67 MB`) | \$12 |
+| **Day 1** | `2–20h` | `Zealot-Large-350M` pretraining (`30k → ~180k` steps, `~12B` tok, MatFormer `1024/2048`) | `zealot-large-350m-v2/step*.bf16.npz` | \$108 |
+| **Day 1** | `20–24h` | Export `Zealot-Large-350M` `ZTR1`/`FeQ8` + build `ZEG1` `0-VRAM` Engram tables | `zealot-large-350m-v2/zealot-large-350m-q8.ztr1`, `engrams/*.zeg1` | \$24 |
+| **Day 2** *(Dec 24–25)* | `24–38h` | Mine 25K+ repo hard negatives + train 10-cartridge `ZCT1` v3 fleet on `96M` & `350M` under `MM-02` `Null(U)` | `cartridges-v3-96m/*.zct1`, `cartridges-v3-350m/*.zct1` | \$84 |
+| **Day 2** | `38–48h` | Train `Zealot-Embed-Code` (Matryoshka `64..768d`) + `Zealot-PRM` step critic | `zealot-embed-v1/`, `zealot-prm-v1/` | \$60 |
+| **Day 3** *(Dec 25–26)* | `48–66h` | **`Dragoon-Draft` (`DFlash2` `B=8..16`)** online hidden-state distillation directly from resident `PQ4A` (`Qwen4-35B-A3B`) | `dragoon-dflash2-pq4a-v1/` (`GGUF` + safetensors, target `2.5×–4×` speedup) | \$108 |
+| **Day 3–4** *(Dec 26–27)* | `66–84h` | **`PQ4A v25` Bounded-IPO Surgical LoRA (`var_keep=0.85`)** on verified TB 4.1 + Psionic Code + `<exec_call>` traces | `pq4a-v25-lora/adapter_model.safetensors` (`~86 MB`) | \$108 |
+| **Day 4–5** *(Dec 27–28)* | `84–94h` | **Tassadar `W4` Rollout Factory (`OO-15`)** — 500K replay-verified `exec-vm-v1` traces (`SHA-256` commitments) | `tassadar-w4-corpus-500k/` | \$60 |
+| **Day 5** | `94–106h` | **`Tassadar-Interface` adapter** (`PQ4A` `<exec_call>` LoRA + `Zealot-ExecRoute` `ZCT1`) | `tassadar-interface-pq4a-v1/`, `oa.zealot.exec-route.v1.zct1` | \$72 |
+| **Day 5** | `106–114h` | **Ch. 233–236 Soft-Memory / Parabolic Hull `65K`-step TPU hardware verification** | `tassadar-ch233-ironwood-receipt.json` | \$48 |
+| **Day 6** *(Dec 28–29)* | `114–126h` | **`Dragoon-Compact-300M` v2** (from step `24k`, `Zealot-Verify`-filtered compaction) | `dragoon-compact-300m-v2/` (`FeQ8` / `GGUF`) | \$72 |
+| **Day 6** | `126–138h` | **`Dragoon-Apply-300M`** (mechanical fast-apply diff merger, AST-verified) | `dragoon-apply-300m-v1/` (`FeQ8` / `GGUF`) | \$72 |
+| **Day 7** *(Dec 29–30)* | `138–152h` | High-batch `PQ4A` (`B=64`) adversarial red-team mining (`100K+` samples) → re-bake hardened `ZCT1` v3.1 fleet | `redteam-100k/`, `cartridges-v3.1-hardened/*.zct1` | \$84 |
+| **Day 7** | `152–162h` | Conformal calibration + `MM-05` `LOCO` Shapley quarantine + `FeQ8`/`ZQ8`/`GGUF` export + SHA-256/`BEP-52` manifests | `release-2026-12-30/` (all signed release artifacts) | \$60 |
+| **Day 7** | `162–168h` | **6-hour safety buffer:** final GCS integrity verification, checksum receipts, GitHub issue updates (`#15070`, `#15071`, `#15072`, `psionic#1236`, `psionic#1241`) | Zero lost checkpoints before `Dec 30 7:56 PM CST` expiry | \$36 |
+
+---
+
+## 4. Operational Guardrails & Zero-Waste Rules
+
+1. **Continuous Background GCS Sync (`gcs_ckpt_sync.sh`):** Keep the clean-env (`env -i PATH=/snap/bin:/usr/bin:/bin HOME=/root`) GCS sync daemon running every 60s across every output directory so no step is ever stranded on ephemeral NVMe.
+2. **Zero-Python Coax Trainers First:** Use `psionic-zealot-tpu-cartridge` (`psionic@0882f9ac`), `qwen4-tpu-train`, and `qwen4-dflash` native StableHLO/PJRT binaries wherever available; use JAX only for exploratory pretraining/distillation loops not yet lowered to StableHLO.
+3. **Never Stop Early Unless Done Early:** The VM bills per-second (`\$6.00/hr` = `\$0.10/min`). If all 7-day deliverables finish early and pass every gate, we can either spin an extra high-ROI `Zealot-Large` / `PQ4A` epoch or delete early to bank the remaining budget.
+4. **Ship Directly Into Psionic Code & Mobile Gym:** Every promoted `ZCT1` cartridge (`1.67 MB`), `ZEG1` engram, `PQ4A v25` LoRA (`86 MB`), `Dragoon-Draft` (`DFlash2`), and `Zealot-Large-350M` (`350 MB`) drops straight into `~/.openagents/models/` and `packages/agent/src/sidecars/catalog.ts` (`BEP-52` + NostrFace) with automated `< 20s` `StackQuarantineGate` + Rung -1 verification.
