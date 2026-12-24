@@ -184,10 +184,11 @@ Trained on `oa-rsi-tpu7x-1t-s-168h-my0wv0ak` using zero-Python native Coax Stabl
   - `step 35,000` (GCS `609,247,543 B`, `sha256: bf9b1bef0aeb168c...`): `code` `ppl2816=1.192 / ppl1408=1.200 (cos=0.98541)`; `cli` `1.454 / 1.467 (cos=0.98422)`; `harness` `1.088 / 1.090 (cos=0.98438)`.
   - `step 37,500` (GCS `609,248,046 B`): `code` `ppl2816=1.173 / ppl1408=1.176 (cos=0.98715)`; `cli` `1.467 / 1.477 (cos=0.98592)`; `harness` `1.082 / 1.082 (cos=0.98604)`.
   - `step 50,000` (GCS `609,250,530 B`, `3.277B` tok): `code` **`ppl2816 = 1.137` / `ppl1408 = 1.144`** *(gap `+0.007`, `cos = 0.98951`)*; `cli` `1.433 / 1.441 (cos = 0.98830)`; `harness` `1.074 / 1.074 (cos = 0.98867)`.
-  - `step 52,500` (GCS `609,251,027 B`, `sha256: 9492576f3cb8c201...`, **`9` checkpoints = `5.11 GiB` synced in GCS**; now at `step 52,750`, **`115,641 tok/s`**, `~5.85h` left → `~6:45 AM CST`):
-    - **`code`:** `ppl2816 = 1.153`, `ppl1408 = 1.155` *(gap `+0.002`!)*, **`hiddenCos = 0.98969`** *(up from `0.74435` at `30k`!)*
-    - **`cli`:** `ppl2816 = 1.413`, `ppl1408 = 1.419` *(down from `4.602`!)*, **`hiddenCos = 0.98844`**
-    - **`harness`:** **`ppl2816 = 1.070`** *(already beats `step 30k` baseline `1.071`!)*, **`ppl1408 = 1.073`** *(down from `2.833`!)*, **`hiddenCos = 0.98894`**
+  - `step 52,500` (GCS `609,251,027 B`, `sha256: 9492576f3cb8c201...`): `code` `1.153 / 1.155 (cos=0.98969)`; `cli` `1.413 / 1.419`; `harness` `1.070 / 1.073`.
+  - `step 70,000` (GCS `609,254,510 B`, **`16` checkpoints = `9.08 GiB` synced in GCS**; now at `step 72,000`, **`115,858 tok/s`**, `~2.83h` left → `~6:45 AM CST` — **HALF-FFN `1408` NOW BEATS THE OLD FULL-WIDTH `2816` `step 30k` BASELINE ON ALL 3 HELD-OUT SPLITS!**):
+    - **`code`:** **`ppl2816 = 1.117`**, **`ppl1408 = 1.123`** *(beats old full-width `1.135`!)*, **`hiddenCos = 0.98977`**
+    - **`cli`:** **`ppl2816 = 1.333`**, **`ppl1408 = 1.345`** *(beats old full-width `1.364`!)*, **`hiddenCos = 0.98823`**
+    - **`harness`:** **`ppl2816 = 1.059`** *(`1.056` at `67.5k`)*, **`ppl1408 = 1.062`** *(beats old full-width `1.071`!)*, **`hiddenCos = 0.98913`**
 
 ### Day 1 — Parallel Host-CPU Deliverables (Zero TPU Contention) — **COMPLETE & ARCHIVED TO GCS**
 
