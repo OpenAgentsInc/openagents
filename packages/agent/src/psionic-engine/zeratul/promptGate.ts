@@ -1270,7 +1270,11 @@ export class ZeratulPromptGate {
         }
       } else if (iface.kind === "http") {
         const hitsEndpoint = buildHttpEndpointPattern(iface).test(combinedText)
-        if (hitsEndpoint && cleanPassed && !hasHttpFailureOutput(input.output) && !this.detectedBindScopeDowngrade) {
+        const hasUnmitigatedHttpError =
+          hasLivenessTransportFailure(input.output) ||
+          (/\b(?:HTTP\/[0-9.]+\s+[45]\d\d\b|HTTP\s+[45]\d\d\b)/i.test(input.output) &&
+            !/\b(?:HTTP\/[0-9.]+\s+200\b|HTTP\s+200\b|status[:=\s]+200\b)/i.test(input.output))
+        if (hitsEndpoint && cleanPassed && !hasUnmitigatedHttpError && !this.detectedBindScopeDowngrade) {
           const expectedOk =
             !iface.expectedOutput ||
             input.output.includes(iface.expectedOutput) ||
@@ -1388,10 +1392,15 @@ export class ZeratulPromptGate {
           }
           const checkedEndpoint = buildHttpEndpointPattern(iface).test(combinedText)
           if (!checkedEndpoint) return false
-          if (/\b(?:HTTP\/[0-9.]+\s+[45]\d\d\b|HTTP\s+[45]\d\d\b)/i.test(combinedOut)) {
+          if (iface.expectedOutput && !combinedOut.includes(iface.expectedOutput)) {
             return false
           }
-          if (iface.expectedOutput && !combinedOut.includes(iface.expectedOutput)) {
+          if (
+            /\b(?:HTTP\/[0-9.]+\s+[45]\d\d\b|HTTP\s+[45]\d\d\b)/i.test(combinedOut) &&
+            !/\b(?:HTTP\/[0-9.]+\s+200\b|HTTP\s+200\b|status[:=\s]+200\b|Successfully\s+installed\b)/i.test(
+              combinedOut
+            )
+          ) {
             return false
           }
           return true

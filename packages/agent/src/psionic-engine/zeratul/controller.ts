@@ -818,8 +818,8 @@ export class ZeratulTurnController {
 
       if (
         input.routeDecision.route === "DEEP_FRONTIER" &&
-        input.routeDecision.confidence >= 0.72 &&
-        input.roundIndex >= 2 &&
+        input.routeDecision.confidence >= 0.68 &&
+        input.roundIndex >= 1 &&
         !hasCleanPostEditVerify
       ) {
         trigger = "deep_frontier_route"
@@ -1015,9 +1015,10 @@ export class ZeratulTurnController {
         goalSpec.acceptanceCriteria.length + goalSpec.constraints.length
 
       // Deterministic Step-0 Prompt-Derived Acceptance Gate (exact interface, anti-protocol-downgrade,
-      // no-mutation-after-verify, and post-cleanup daemon/path liveness).
+      // no-mutation-after-verify, and post-cleanup daemon/path liveness). Bounded at 3 rejections
+      // per turn so regex edge cases can never trigger an unbounded timeout spin.
       const promptGateEval = self.promptGate.evaluateStopGate()
-      if (!promptGateEval.allowStop && promptGateEval.directive) {
+      if (!promptGateEval.allowStop && promptGateEval.directive && self.verifyRejects < 3) {
         self.verifyRejects += 1
         self.memory.setPendingVerifyDirective(promptGateEval.directive)
         return {

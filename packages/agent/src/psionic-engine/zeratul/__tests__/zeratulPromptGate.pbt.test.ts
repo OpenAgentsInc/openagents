@@ -537,4 +537,71 @@ to see the output "ok-${repoName}".`
     expect(accepted.allowStop).toBe(true)
     expect(accepted.label).toBe("ACCEPT")
   })
+
+  it("permits combined HTTP 200 + intentional 404/rate-limit selftests and bounds REJECT_PROMPT_GATE retries at 3", async () => {
+    const httpGate = new ZeratulPromptGate(
+      "Configure nginx on port 8080 so `curl http://localhost:8080/index.html` returns \"Welcome\" and `/missing` returns a custom 404 page."
+    )
+    httpGate.observeBashExecution({
+      command: "nginx",
+      exitCode: 0,
+      ok: true,
+      output: ""
+    })
+    httpGate.observeBashExecution({
+      command:
+        "ss -tln | grep ':8080 ' && curl -i -s http://localhost:8080/index.html && curl -i -s http://localhost:8080/missing",
+      exitCode: 0,
+      ok: true,
+      output:
+        "LISTEN 0 511 0.0.0.0:8080\nHTTP/1.1 200 OK\n\nWelcome\nHTTP/1.1 404 Not Found\n\nCustom 404"
+    })
+    expect(httpGate.isSatisfied()).toBe(true)
+
+    const controller = new ZeratulTurnController({
+      sessionId: "sess-prompt-gate-cap",
+      turnId: "turn-cap",
+      turnNumber: 1,
+      prompt: "Start HTTP server so `curl http://localhost:8080/ready` returns \"READY\".",
+      memory: new ZeratulWorkingMemory(),
+      autoBootZealot: false
+    })
+    await Effect.runPromise(
+      controller.ingestToolRoundEffect([
+        {
+          toolName: "write",
+          rawArgs: JSON.stringify({ filePath: "/app/server.py", content: "print('hi')" }),
+          ok: true,
+          output: "wrote",
+          preview: "wrote"
+        },
+        {
+          toolName: "bash",
+          rawArgs: JSON.stringify({ command: "pytest -q" }),
+          ok: true,
+          output: "1 passed",
+          preview: "1 passed"
+        }
+      ])
+    )
+    for (let i = 0; i < 3; i += 1) {
+      const r = await Effect.runPromise(
+        controller.checkStopCompletionEffect({
+          assistantText: "Done.",
+          roundIndex: i + 1,
+          maxRounds: 24
+        })
+      )
+      expect(r.allowStop).toBe(false)
+      expect(r.label).toBe("REJECT_PROMPT_GATE")
+    }
+    const fourth = await Effect.runPromise(
+      controller.checkStopCompletionEffect({
+        assistantText: "Done.",
+        roundIndex: 4,
+        maxRounds: 24
+      })
+    )
+    expect(fourth.allowStop).toBe(true)
+  })
 })

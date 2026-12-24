@@ -86,18 +86,23 @@ export interface BuildZeratulStackPinInput {
 
 export function buildZeratulStackPin(input: BuildZeratulStackPinInput = {}): ZeratulStackPin {
   const disk = input.disk
-  const diskById = new Map((disk?.cartridges ?? []).map((c) => [c.id, c]))
-
-  const cartridges: Array<ZeratulCartridgePin> = ZEALOT_CARTRIDGES_V2_COMPANIONS.map((spec) => {
-    const found = diskById.get(spec.id)
-    return {
-      id: spec.id,
-      fileName: spec.fileName,
-      sha256: found?.sha256 ?? spec.sha256,
-      bytes: found?.bytes ?? spec.expectedBytes,
-      mounted: Boolean(found?.verified && (input.serverLive ?? false))
-    }
-  })
+  const diskCarts = disk?.cartridges ?? []
+  const cartridges: Array<ZeratulCartridgePin> =
+    diskCarts.length > 0
+      ? diskCarts.map((found) => ({
+          id: found.id,
+          fileName: found.fileName,
+          sha256: found.sha256,
+          bytes: found.bytes,
+          mounted: Boolean(found.verified && (input.serverLive ?? false))
+        }))
+      : ZEALOT_CARTRIDGES_V2_COMPANIONS.map((spec) => ({
+          id: spec.id,
+          fileName: spec.fileName,
+          sha256: spec.sha256,
+          bytes: spec.expectedBytes,
+          mounted: false
+        }))
 
   const allVerifiedOnDisk = disk?.allArtifactsReady ?? false
   const serverLive = input.serverLive ?? false

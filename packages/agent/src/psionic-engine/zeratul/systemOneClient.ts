@@ -1072,16 +1072,24 @@ export function verifyTurnCompletionEffect(input: {
     )
     if (cartHit) {
       const upper = (cartHit.parsed.label ?? cartHit.parsed.verdict ?? "ACCEPT").toUpperCase()
+      const pVerified = cartHit.parsed.probabilities?.["VERIFIED"]
+      const isSemanticFalseGreen =
+        (upper === "UNVERIFIED" || upper === "FAILED") &&
+        pVerified !== undefined &&
+        pVerified <= 0.06 &&
+        (input.verifyRejects ?? 0) === 0 &&
+        (input.system2Escalations ?? 0) === 0
       const isNeuralReject =
         upper.includes("REJECT") ||
         upper === "PREMATURE_STOP" ||
         ((upper === "UNVERIFIED" || upper === "FAILED") && !input.latestVerification?.passed)
-      if (isNeuralReject && (cartHit.parsed.confidence ?? 0) >= 0.85) {
+      if (isSemanticFalseGreen || (isNeuralReject && (cartHit.parsed.confidence ?? 0) >= 0.85)) {
         return {
           allowStop: false,
           label: "REJECT_PREMATURE",
-          directive:
-            "Zealot-Verify flagged the response as incomplete relative to the goal. Complete remaining acceptance steps and verify before stopping.",
+          directive: isSemanticFalseGreen
+            ? "Zealot-Verify flagged a superficial smoke check (P(VERIFIED) <= 6%): required target deliverables, exports, or acceptance benchmarks have not been implemented and verified yet. Complete the full implementation and run a real behavioral check before stopping."
+            : "Zealot-Verify flagged the response as incomplete relative to the goal. Complete remaining acceptance steps and verify before stopping.",
           latencyMs: cartHit.latencyMs,
           source: "cartridge"
         }

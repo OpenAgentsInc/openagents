@@ -108,7 +108,7 @@ export function maybeRunZeratulProactiveEscalationEffect(input: {
       subagent_type: "general",
       tier: "escalate",
       reasoning_effort: "low",
-      max_turns: 12
+      max_turns: 18
     })
     const canonicalCallId = allocateSessionUniqueToolCallId(
       `call_zeratul_s2_${input.turnNumber}_${round + 1}`,
@@ -131,8 +131,8 @@ export function maybeRunZeratulProactiveEscalationEffect(input: {
 
     const subagentTimeoutMs =
       remainingTurnMs !== undefined
-        ? Math.min(220_000, Math.max(40_000, remainingTurnMs - 32_000))
-        : 210_000
+        ? Math.min(280_000, Math.max(40_000, remainingTurnMs - 28_000))
+        : 240_000
     const subagentSignal = input.signal
       ? AbortSignal.any([input.signal, AbortSignal.timeout(subagentTimeoutMs)])
       : AbortSignal.timeout(subagentTimeoutMs)
