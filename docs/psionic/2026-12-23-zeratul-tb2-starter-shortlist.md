@@ -8,7 +8,7 @@
 - [Wire `Zeratul` v0 into `PsionicEngine` & Psionic Code (`Shift+Tab`, `PQ4A` Default)](./delegation/zeratul-v0-psionic-code-brief.md)
 - [Terminal-Bench 4.1 Scientific Hillclimbing Specification](../../evals/terminal-bench/TERMINAL_BENCH_HILLCLIMBING_SPEC.md) · [Sealed Ch. 247 Splits](../../evals/terminal-bench/splits/tb41-splits.json)
 - [Wave 1 `ZCT1` Cartridges Live Multi-Model Experiments](./2026-12-23-wave1-zealot-cartridges-live-experiments.md) · [Neon/Carbon Delegation Receipts (`8e0241e396`)](../../apps/psionic-code/docs/14-tbench-neon-carbon-delegation-report.md)
-- [**Live Multi-Harness Benchmark Log (`Antigravity CLI v1.6.4` & `Claude Code v2.1.358 + Opus 5.6`)**](./2026-12-23-tb2-starter-multi-harness-results.md)
+- [**Live Multi-Harness Benchmark Log (`Antigravity CLI v1.6.4` & `Claude Code v2.1.358` `Opus 5.6` / `Sonnet 5.6`)**](./2026-12-23-tb2-starter-multi-harness-results.md)
 
 > [!IMPORTANT]
 > **Ch. 247 Blind Firewall Certification:** Zero `instruction.md`, container files, verifier scripts, solutions (`solution/solve.sh`), or reasoning traces from **`tb2_vault10_holdout`** (`10` tasks), **`tb41_confirm`** (`15` tasks), or **`tb41_vault`** (`12` tasks) were read in producing this shortlist. All 12 selected starter tasks are verified non-vault Terminal-Bench 2.0 tasks (`9` from `tb2_anchor12_dev` + `3` offline-clean non-vault `legacy/` tasks) pinned to `harbor-framework/terminal-bench@4070d6cef56a7d20cb5dc98d5e10ada88a6b9440`.
@@ -35,6 +35,7 @@ Historical frontier baselines are computed directly from the archived Harbor Hub
 | **`Smoke-3`** *(3 tasks)* | **`Antigravity CLI v1.6.4` · `Gemini 4 Carbon (High)`** | **`100.0%` (`3/3`)** | **`919.7s` (`15.3 min`)** | **`$1.473` (`$0.491/task`)** | [Live `/tbench` Sweep](./2026-12-23-tb2-starter-multi-harness-results.md) |
 | **`Smoke-3`** *(3 tasks)* | **`Antigravity CLI v1.6.4` · `Gemini 4 Neon (High)`** | **`100.0%` (`3/3`)** | **`308.0s` (`5.1 min`)** | **`$0.774` (`$0.258/task`)** | [Live `/tbench` Sweep](./2026-12-23-tb2-starter-multi-harness-results.md) |
 | **`Smoke-3`** *(3 tasks)* | **`Antigravity CLI v1.6.4` · `Gemini Helium (High)`** | **`100.0%` (`3/3`)** | **`141.1s` (`2.35 min`)** | **`$0.243` (`$0.081/task`)** | [Live `/tbench` Sweep](./2026-12-23-tb2-starter-multi-harness-results.md) |
+| **`Smoke-3`** *(3 tasks)* | **`Claude Code v2.1.358` · `Claude Sonnet 5.6 (High)`** | **`100.0%` (`3/3`)** | **`90.5s` (`1.51 min`)** | **`$0.242` (`$0.081/task`)** | [Live `/tbench` Sweep](./2026-12-23-tb2-starter-multi-harness-results.md) |
 | **`Smoke-3`** *(3 tasks)* | **`Claude Code v2.1.358` · `Claude Opus 5.6 (High)`** | **`100.0%` (`3/3`)** | **`87.7s` (`1.46 min`)** | **`$0.461` (`$0.154/task`)** | [Live `/tbench` Sweep](./2026-12-23-tb2-starter-multi-harness-results.md) |
 | **`Smoke-3`** *(3 tasks)* | **Psionic Code · Local `PQ4A` (`climb2-off`)** | **`100.0%` (`3/3`)** | **`70.3s` (`1.17 min`, `1.25×–13.1×` faster)** | **`$0.000` API** (`$0.029` GPU) | Measured M5 Max (`26448f160a`) |
 | **`Core-12`** *(12 tasks)* | `Codex` · `GPT-5.5 (xhigh)` | `81.7%` (`9.8/12`) | `2,472.2s` (`41.2 min`) | `$22.633` (`$1.886/task`) | Harbor Hub (`0b401561a0^`, rank #7) |
@@ -45,6 +46,7 @@ Historical frontier baselines are computed directly from the archived Harbor Hub
 | **`Core-12`** *(12 tasks)* | `Codex` · `GPT-6 Astra (high)` | `90.0%` (`10.8/12`) | `1,634.4s` (`27.2 min`) | *unmetered* | Harbor Hub (`0b401561a0^`, rank #1) |
 | **`Core-12`** *(12 tasks)* | **`Antigravity CLI v1.6.4` · `Gemini 4 Neon (High)`** | **`91.7%` (`11/12`)** | **`2,031.3s` (`33.9 min` serial)** | **`$4.158` (`$0.347/task`)** | [Live `/tbench` Sweep](./2026-12-23-tb2-starter-multi-harness-results.md) |
 | **`Core-12`** *(12 tasks)* | **`Antigravity CLI v1.6.4` · `Gemini Helium (High)`** | **`91.7%` (`11/12`)** | **`1,122.0s` (`18.7 min` serial / `9.4m` @ `3×`)** | **`$1.754` (`$0.146/task`)** | [Live `/tbench` Sweep](./2026-12-23-tb2-starter-multi-harness-results.md) |
+| **`Core-12`** *(12 tasks)* | **`Claude Code v2.1.358` · `Claude Sonnet 5.6 (High)`** | **`100.0%` (`12/12`)** | **`704.1s` (`11.7 min` serial / `8.1m` @ `3×`)** | **`$1.067` (`$0.089/task`)** | [Live `/tbench` Sweep](./2026-12-23-tb2-starter-multi-harness-results.md) |
 | **`Core-12`** *(12 tasks)* | **`Claude Code v2.1.358` · `Claude Opus 5.6 (High)`** | **`100.0%` (`12/12`)** | **`540.4s` (`9.0 min` serial / `6.6m` @ `3×`)** | **`$1.667` (`$0.139/task`)** | [Live `/tbench` Sweep](./2026-12-23-tb2-starter-multi-harness-results.md) |
 
 ---

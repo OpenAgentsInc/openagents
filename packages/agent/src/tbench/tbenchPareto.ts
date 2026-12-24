@@ -165,8 +165,26 @@ const BUILTIN_PRICING_RULES: ReadonlyArray<BuiltinPricingRule> = [
     }
   },
   {
-    match: (m) => m.includes("claude-sonnet-5.5"),
-    rates: { inputPerMillionUsd: 2.0, cachedInputPerMillionUsd: 0.2, outputPerMillionUsd: 10.0 }
+    match: (m) =>
+      m.includes("claude-sonnet-5.6") ||
+      m.includes("claude-sonnet-5-6") ||
+      m.includes("claude-sonnet-5.5") ||
+      m.includes("claude-sonnet-5-5"),
+    rates: {
+      inputPerMillionUsd: 2.0,
+      cachedInputPerMillionUsd: 0.1,
+      cacheWritePerMillionUsd: 2.5,
+      outputPerMillionUsd: 10.0
+    }
+  },
+  {
+    match: (m) => m.includes("claude-sonnet-5"),
+    rates: {
+      inputPerMillionUsd: 2.0,
+      cachedInputPerMillionUsd: 0.2,
+      cacheWritePerMillionUsd: 2.5,
+      outputPerMillionUsd: 10.0
+    }
   },
   {
     match: (m) => m.includes("claude-opus-4") || m.includes("claude-4-opus"),

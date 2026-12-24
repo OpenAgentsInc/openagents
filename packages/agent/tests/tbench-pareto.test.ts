@@ -118,6 +118,25 @@ describe("Terminal-Bench cached-token cost accounting & Pareto frontier", () => 
     expect(carbonRates.inputPerMillionUsd).toBeCloseTo(4.0, 6)
     expect(carbonRates.cachedInputPerMillionUsd).toBeCloseTo(0.2, 6)
     expect(carbonRates.outputPerMillionUsd).toBeCloseTo(20.0, 6)
+
+    const sonnet56Rates = resolveTBenchModelPricing({
+      model: "anthropic/claude-sonnet-5.6",
+      provider: "claude-cli-vercel-ai-gateway"
+    })
+    expect(sonnet56Rates.inputPerMillionUsd).toBeCloseTo(2.0, 6)
+    expect(sonnet56Rates.cachedInputPerMillionUsd).toBeCloseTo(0.1, 6)
+    expect(sonnet56Rates.cacheWritePerMillionUsd).toBeCloseTo(2.5, 6)
+    expect(sonnet56Rates.outputPerMillionUsd).toBeCloseTo(10.0, 6)
+
+    const sonnet56Breakdown = computeTBenchTrialCost({
+      promptTokens: 1_730_388,
+      cachedPromptTokens: 1_540_922,
+      cacheWritePromptTokens: 189_336,
+      decodeTokens: 43_965,
+      tAgentSec: 704.1,
+      rates: sonnet56Rates
+    })
+    expect(sonnet56Breakdown.apiCostUsd).toBeCloseTo(1.067342, 5)
   })
 
   it("propagates cached tokens, cache hit rate, and per-task cost into batch summary and ledger v2", () => {
