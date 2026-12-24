@@ -360,7 +360,7 @@ describe("PsionicMobileApp New Thread worktree picker & Thread Controls drawer",
 
       await Effect.runPromise(
         Effect.gen(function* () {
-          const play = yield* HtmlPlay.make(PsionicMobileApp, {})
+          const play = yield* HtmlPlay.make(PsionicMobileApp, { initialUiMode: "full" })
           yield* Effect.promise(() => new Promise<void>((r) => setTimeout(r, 40)))
 
           // 1. Open New Thread Drawer -> toggle New worktree -> pick Gemini 4 Neon -> Start thread!
@@ -487,7 +487,7 @@ describe("PsionicMobileApp New Thread worktree picker & Thread Controls drawer",
 
       await Effect.runPromise(
         Effect.gen(function* () {
-          const play = yield* HtmlPlay.make(PsionicMobileApp, {})
+          const play = yield* HtmlPlay.make(PsionicMobileApp, { initialUiMode: "full" })
           yield* Effect.promise(() => new Promise<void>((r) => setTimeout(r, 40)))
 
           yield* play.click(Locator.testId("new-thread-btn"))

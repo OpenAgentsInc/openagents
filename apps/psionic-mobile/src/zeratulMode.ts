@@ -1,0 +1,591 @@
+/**
+ * Ultra-minimal Zeratul Mode (default) and Full Mode toggle for Psionic Code Mobile.
+ *
+ * Zeratul Mode has ONLY two screens:
+ *   - Screen A: Pair (when no host is paired)
+ *   - Screen B: Zeratul Chat (single-row minimal header + transcript + single-row composer + tiny Menu drawer)
+ *
+ * Darklit v2 rules: `#000000` OLED ground, `Psionic Sans` chrome, zero hex literals,
+ * zero ALL-CAPS badges/headers, zero rest descriptions, `>= 44px` touch targets,
+ * single primary button per view, and `@openagentsinc/ui` primitives (`RingGlyph`, `ArcadeButton`, `Drawer`).
+ */
+import type { Html } from "effect/ui/html"
+import { ArcadeButton, Drawer, InlinePair, RingGlyph, Row, RowList } from "@openagentsinc/ui"
+import type { MobileOtaStatus, PairedHostSummary } from "./bridge.ts"
+import { computeComposerTextareaHeightPx } from "./composerBar.ts"
+import { isLocalOrZeratulModel, PSIONIC_ZERATUL_MODEL_ID } from "./workspaceControls.ts"
+
+export type MobileUiMode = "zeratul" | "full"
+
+export const DEFAULT_MOBILE_UI_MODE: MobileUiMode = "zeratul"
+export const UI_MODE_STORAGE_KEY = "psionic.mobile.uiMode.v1"
+export const ZERATUL_MODE_MODEL_ID = PSIONIC_ZERATUL_MODEL_ID
+export const ZERATUL_MODE_REASONING_EFFORT = "medium" as const
+export const ZERATUL_MODE_PERMISSION_UI = "allow-all" as const
+export const ZERATUL_MODE_PERMISSION_WIRE = "bypassPermissions" as const
+export const ZERATUL_EMPTY_STATE_COPY = "Speak, and Zeratul shall act."
+
+export function normalizeMobileUiMode(raw: unknown): MobileUiMode {
+  return raw === "full" ? "full" : "zeratul"
+}
+
+export function loadPersistedUiMode(): MobileUiMode {
+  try {
+    const stored = globalThis.localStorage?.getItem(UI_MODE_STORAGE_KEY)
+    if (stored === "full" || stored === "zeratul") {
+      return stored
+    }
+  } catch {
+    // Ignore storage unavailability in sandboxed/private contexts.
+  }
+  try {
+    const initMode = (
+      globalThis as unknown as {
+        readonly window?: { readonly __PSIONIC_MOBILE_INIT__?: { readonly uiMode?: unknown } }
+      }
+    ).window?.__PSIONIC_MOBILE_INIT__?.uiMode
+    if (initMode === "full" || initMode === "zeratul") {
+      return initMode
+    }
+  } catch {
+    // Ignore unavailable window.
+  }
+  return DEFAULT_MOBILE_UI_MODE
+}
+
+export function savePersistedUiMode(mode: MobileUiMode): void {
+  try {
+    globalThis.localStorage?.setItem(UI_MODE_STORAGE_KEY, mode)
+  } catch {
+    // Ignore storage write errors.
+  }
+}
+
+export interface ZeratulRecentChatRow {
+  readonly hostId: string
+  readonly sessionId: string
+  readonly title: string
+  readonly updatedAt: string
+  readonly updatedAtMs?: number | undefined
+  readonly status?: string | undefined
+  readonly model?: string | undefined
+}
+
+export function selectZeratulRecentChats(
+  sessions: ReadonlyArray<ZeratulRecentChatRow>,
+  limit: number = 10
+): ReadonlyArray<ZeratulRecentChatRow> {
+  const indexed = sessions.map((session, idx) => ({ session, idx }))
+  indexed.sort((a, b) => {
+    const aMs = a.session.updatedAtMs ?? 0
+    const bMs = b.session.updatedAtMs ?? 0
+    if (aMs !== bMs) return bMs - aMs
+    return a.idx - b.idx
+  })
+  return indexed.slice(0, Math.max(0, limit)).map((entry) => entry.session)
+}
+
+export function pickMostRecentZeratulSession(
+  sessions: ReadonlyArray<ZeratulRecentChatRow>,
+  hosts: ReadonlyArray<PairedHostSummary>
+): { readonly hostId: string; readonly sessionId: string } | undefined {
+  if (hosts.length === 0 || sessions.length === 0) return undefined
+  const hostById = new Map(hosts.map((h) => [h.hostId, h]))
+  const recent = selectZeratulRecentChats(sessions, sessions.length)
+  const zeratulOnConnected = recent.find((s) => {
+    const host = hostById.get(s.hostId)
+    return host?.reachability === "connected" && isLocalOrZeratulModel(s.model ?? "")
+  })
+  if (zeratulOnConnected) {
+    return { hostId: zeratulOnConnected.hostId, sessionId: zeratulOnConnected.sessionId }
+  }
+  const zeratulOnAnyPaired = recent.find((s) => {
+    const host = hostById.get(s.hostId)
+    return host !== undefined && isLocalOrZeratulModel(s.model ?? "")
+  })
+  if (zeratulOnAnyPaired) {
+    return { hostId: zeratulOnAnyPaired.hostId, sessionId: zeratulOnAnyPaired.sessionId }
+  }
+  return undefined
+}
+
+/**
+ * Strips verbose `S1 ...` telemetry from live turn activity in Zeratul Mode so the
+ * inline working indicator stays quiet (`Thinking…` or `Running <tool>…`).
+ */
+export function formatZeratulWorkingLabel(activeTurnActivity: string | undefined): string {
+  const raw = (activeTurnActivity ?? "").trim()
+  if (!raw) return "Thinking…"
+  const beforeTelemetry = raw.split(/\s*·\s*S1\b/i)[0]?.trim() ?? ""
+  if (/^Running\b/i.test(beforeTelemetry)) {
+    return beforeTelemetry.endsWith("…") ? beforeTelemetry : `${beforeTelemetry}…`
+  }
+  return "Thinking…"
+}
+
+export function formatZeratulRelativeTime(
+  updatedAt: string | undefined,
+  updatedAtMs: number | undefined,
+  nowMs: number = Date.now()
+): string {
+  const raw = (updatedAt ?? "").trim()
+  let ts = typeof updatedAtMs === "number" && Number.isFinite(updatedAtMs) ? updatedAtMs : undefined
+  if (ts === undefined && raw.length > 0) {
+    // Already compact relative label (e.g. "Just now", "2m", "1h", "3d")
+    if (/^(just now|\d+[smhdw](\s+ago)?)$/i.test(raw)) {
+      return raw
+    }
+    const parsed = Date.parse(raw)
+    if (Number.isFinite(parsed)) {
+      ts = parsed
+    }
+  }
+  if (ts === undefined) return raw
+  const diffSec = Math.max(0, Math.floor((nowMs - ts) / 1_000))
+  if (diffSec < 60) return "Just now"
+  const diffMin = Math.floor(diffSec / 60)
+  if (diffMin < 60) return `${diffMin}m`
+  const diffHr = Math.floor(diffMin / 60)
+  if (diffHr < 24) return `${diffHr}h`
+  return `${Math.floor(diffHr / 24)}d`
+}
+
+export function formatZeratulHostStatus(host: PairedHostSummary | undefined): string {
+  if (!host) return "No computer"
+  const cleanName = host.displayName.replace(/\.local$/i, "").trim() || "Mac"
+  if (host.reachability === "connected") {
+    return host.rttMs !== undefined ? `${cleanName} · ${host.rttMs}ms` : `${cleanName} · Connected`
+  }
+  if (host.reachability === "reconnecting") {
+    return `${cleanName} · Reconnecting`
+  }
+  if (host.reachability === "auth_expired") {
+    return `${cleanName} · Re-pair needed`
+  }
+  return `${cleanName} · Offline`
+}
+
+export interface UiModeToggleOptions<Msg> {
+  readonly mode: MobileUiMode
+  readonly onSelectMode: (mode: MobileUiMode) => Msg
+  readonly testId?: string | undefined
+}
+
+/**
+ * Segmented `Zeratul` | `Full` interface mode toggle reused in both
+ * Zeratul Mode's Menu drawer and Full Mode's Hosts/Settings & Thread actions drawers.
+ */
+export function renderUiModeToggle<Msg>(h: Html.H<Msg>, opts: UiModeToggleOptions<Msg>) {
+  return h.div
+    .class("pm-zmode-segmented")
+    .attrs({
+      role: "group",
+      "aria-label": "Interface mode",
+      "data-testid": opts.testId ?? "ui-mode-toggle",
+      "data-mode": opts.mode
+    })
+    .children(
+      h.button
+        .class(
+          opts.mode === "zeratul"
+            ? "pm-zmode-seg-btn is-active"
+            : "pm-zmode-seg-btn"
+        )
+        .attrs({
+          type: "button",
+          "aria-pressed": opts.mode === "zeratul" ? "true" : "false",
+          "data-active": opts.mode === "zeratul" ? "true" : "false",
+          "data-testid": "ui-mode-zeratul"
+        })
+        .on("click", opts.onSelectMode("zeratul"))
+        .children("Zeratul"),
+      h.button
+        .class(
+          opts.mode === "full"
+            ? "pm-zmode-seg-btn is-active"
+            : "pm-zmode-seg-btn"
+        )
+        .attrs({
+          type: "button",
+          "aria-pressed": opts.mode === "full" ? "true" : "false",
+          "data-active": opts.mode === "full" ? "true" : "false",
+          "data-testid": "ui-mode-full"
+        })
+        .on("click", opts.onSelectMode("full"))
+        .children("Full")
+    )
+}
+
+export interface ZeratulHeaderOptions<Msg> {
+  readonly host?: PairedHostSummary | undefined
+  readonly onNewChat: Msg
+  readonly onOpenMenu: Msg
+}
+
+export function renderZeratulHeader<Msg>(h: Html.H<Msg>, opts: ZeratulHeaderOptions<Msg>) {
+  const reachability = opts.host?.reachability ?? "offline"
+  const statusRing =
+    reachability === "reconnecting"
+      ? RingGlyph(h, {
+          state: "working",
+          size: 10,
+          label: "Reconnecting",
+          testId: "zeratul-status-dot"
+        })
+      : RingGlyph(h, {
+          state: "semantic",
+          tone:
+            reachability === "connected"
+              ? "ok"
+              : reachability === "auth_expired"
+                ? "warn"
+                : "alert",
+          size: 10,
+          label:
+            reachability === "connected"
+              ? "Connected"
+              : reachability === "auth_expired"
+                ? "Needs pairing"
+                : "Offline",
+          testId: "zeratul-status-dot"
+        })
+
+  const showHostSubtle = opts.host !== undefined && reachability !== "connected"
+  const subtleHostText = showHostSubtle
+    ? `${opts.host!.displayName.replace(/\.local$/i, "").trim()} · ${
+        reachability === "reconnecting" ? "Reconnecting" : "Offline"
+      }`
+    : undefined
+
+  return h.header
+    .class("pm-zmode-header")
+    .attrs({ "data-testid": "zeratul-header" })
+    .children(
+      h.div.class("pm-zmode-header-left").children(
+        statusRing,
+        h.span.class("pm-zmode-title").children("Zeratul"),
+        subtleHostText
+          ? h.span
+              .class("pm-zmode-host-subtle")
+              .attrs({ "data-testid": "zeratul-header-host-status" })
+              .children(subtleHostText)
+          : null
+      ),
+      h.div.class("pm-zmode-header-right").children(
+        h.button
+          .class("pm-zmode-icon-btn")
+          .attrs({
+            type: "button",
+            "aria-label": "New chat",
+            "data-testid": "zeratul-new-chat-btn"
+          })
+          .on("click", opts.onNewChat)
+          .children(
+            h.svg
+              .attrs({
+                width: "18",
+                height: "18",
+                viewBox: "0 0 24 24",
+                fill: "none",
+                stroke: "currentColor",
+                "stroke-width": "1.8",
+                "stroke-linecap": "round",
+                "stroke-linejoin": "round",
+                "aria-hidden": "true"
+              })
+              .children(
+                h.line.attrs({ x1: "12", y1: "5", x2: "12", y2: "19" }),
+                h.line.attrs({ x1: "5", y1: "12", x2: "19", y2: "12" })
+              )
+          ),
+        h.button
+          .class("pm-zmode-icon-btn")
+          .attrs({
+            type: "button",
+            "aria-label": "Menu",
+            "data-testid": "zeratul-menu-btn"
+          })
+          .on("click", opts.onOpenMenu)
+          .children(
+            h.svg
+              .attrs({
+                width: "18",
+                height: "18",
+                viewBox: "0 0 24 24",
+                fill: "none",
+                stroke: "currentColor",
+                "stroke-width": "1.8",
+                "stroke-linecap": "round",
+                "stroke-linejoin": "round",
+                "aria-hidden": "true"
+              })
+              .children(
+                h.circle.attrs({ cx: "5", cy: "12", r: "1.4" }),
+                h.circle.attrs({ cx: "12", cy: "12", r: "1.4" }),
+                h.circle.attrs({ cx: "19", cy: "12", r: "1.4" })
+              )
+          )
+      )
+    )
+}
+
+export interface ZeratulComposerOptions<Msg> {
+  readonly draft: string
+  readonly isStreaming: boolean
+  readonly disabled?: boolean | undefined
+  readonly canSend?: boolean | undefined
+  readonly textareaId?: string | undefined
+  readonly onInput: (value: string, cursorOffset: number) => Msg
+  readonly onKeyDown?:
+    | ((ev: { readonly key: string; readonly shift: boolean; readonly composing: boolean }) => Msg | undefined)
+    | undefined
+  readonly onSend: Msg
+  readonly onStop: Msg
+}
+
+/**
+ * Single-row uncontrolled DOM composer for Zeratul Mode:
+ * ONLY the auto-grow `<textarea id="pm-composer-input">` and Send/Stop button.
+ */
+export function renderZeratulComposer<Msg>(h: Html.H<Msg>, opts: ZeratulComposerOptions<Msg>) {
+  const textareaId = opts.textareaId ?? "pm-composer-input"
+  const canSend = opts.canSend ?? opts.draft.trim().length > 0
+  const isSendDisabled = Boolean(!canSend || opts.disabled)
+
+  return h.div
+    .class("pm-zmode-composer-dock")
+    .attrs({ "data-testid": "composer-dock" })
+    .children(
+      h.div
+        .class("pm-zmode-composer")
+        .attrs({
+          "data-testid": "zeratul-composer",
+          "data-streaming": opts.isStreaming ? "true" : "false"
+        })
+        .children(
+          h.textarea
+            .key(textareaId)
+            .class("pm-zmode-textarea")
+            .attrs({
+              id: textareaId,
+              rows: "1",
+              placeholder: "Message Zeratul",
+              "aria-label": "Message composer",
+              "aria-disabled": opts.disabled ? "true" : undefined,
+              "data-testid": "composer-input"
+            })
+            .prop("disabled", Boolean(opts.disabled))
+            .on("input", (payload) => {
+              const value = payload.value
+              let cursor = value.length
+              let liveDomTextarea = false
+              if (typeof document !== "undefined") {
+                const el = document.getElementById(textareaId) as HTMLTextAreaElement | null
+                if (el) {
+                  liveDomTextarea = true
+                  if (el.style) {
+                    el.style.height = `${computeComposerTextareaHeightPx(value, 36, 132, 20)}px`
+                  }
+                  if (typeof el.selectionStart === "number") {
+                    cursor = el.selectionStart
+                  }
+                }
+              }
+              const prevHasDraft = opts.draft.trim().length > 0
+              const nextHasDraft = value.trim().length > 0
+              if (!liveDomTextarea || prevHasDraft !== nextHasDraft) {
+                return opts.onInput(value, cursor)
+              }
+              return undefined
+            })
+            .on(
+              "keydown",
+              (ev) => (opts.onKeyDown ? opts.onKeyDown(ev) : undefined),
+              { preventDefault: true }
+            ),
+          opts.isStreaming
+            ? h.button
+                .class("pm-zmode-action-btn is-solid")
+                .attrs({
+                  type: "button",
+                  "aria-label": "Stop turn",
+                  "data-testid": "zeratul-stop-btn",
+                  "data-variant": "solid"
+                })
+                .on("click", opts.onStop)
+                .children("■")
+            : h.button
+                .class(
+                  isSendDisabled
+                    ? "pm-zmode-action-btn is-disabled"
+                    : "pm-zmode-action-btn is-solid"
+                )
+                .attrs({
+                  type: "button",
+                  "aria-label": "Send message",
+                  "aria-disabled": isSendDisabled ? "true" : undefined,
+                  "data-testid": "composer-send-btn",
+                  "data-variant": isSendDisabled ? "ghost" : "solid"
+                })
+                .prop("disabled", isSendDisabled)
+                .on("click", opts.onSend)
+                .children("↑")
+        )
+    )
+}
+
+export interface ZeratulMenuDrawerOptions<Msg> {
+  readonly open: boolean
+  readonly uiMode: MobileUiMode
+  readonly activeSessionId?: string | undefined
+  readonly recentChats: ReadonlyArray<ZeratulRecentChatRow>
+  readonly host?: PairedHostSummary | undefined
+  readonly otaStatus?: MobileOtaStatus | undefined
+  readonly otaChecking: boolean
+  readonly otaApplying: boolean
+  readonly onClose: Msg
+  readonly onSelectUiMode: (mode: MobileUiMode) => Msg
+  readonly onOpenChat: (hostId: string, sessionId: string) => Msg
+  readonly onReconnect: (hostId: string) => Msg
+  readonly onPairNewMac: Msg
+  readonly onUnpair: (hostId: string) => Msg
+  readonly onCheckOta: Msg
+  readonly onApplyOta: Msg
+}
+
+export function renderZeratulMenuDrawer<Msg>(h: Html.H<Msg>, opts: ZeratulMenuDrawerOptions<Msg>) {
+  const chats = selectZeratulRecentChats(opts.recentChats, 10)
+  const otaHasStaged =
+    opts.otaStatus !== undefined && opts.otaStatus.stagedGeneration > opts.otaStatus.activeGeneration
+  const displayGen = opts.otaStatus
+    ? Math.max(opts.otaStatus.activeGeneration, opts.otaStatus.embeddedGeneration, 1)
+    : 1
+  const updateSummary = otaHasStaged
+    ? `gen ${opts.otaStatus!.stagedGeneration} · Update ready`
+    : opts.otaChecking
+      ? `gen ${displayGen} · Checking…`
+      : `gen ${displayGen} · Up to date`
+
+  return Drawer(h, {
+    key: "zeratul-menu-drawer",
+    open: opts.open,
+    onClose: opts.onClose,
+    title: "Zeratul",
+    swipeDirection: "down",
+    className: "pm-diff-drawer",
+    testId: "zeratul-menu-drawer",
+    children: h.div.class("pm-zmode-drawer-stack").children(
+      // 1. Interface mode: Zeratul | Full
+      h.div
+        .class("pm-zmode-drawer-section")
+        .attrs({ "data-testid": "zeratul-mode-section" })
+        .children(
+          h.div.class("pm-zmode-section-label").children("Interface mode"),
+          renderUiModeToggle(h, {
+            mode: opts.uiMode,
+            onSelectMode: opts.onSelectUiMode,
+            testId: "zeratul-ui-mode-toggle"
+          })
+        ),
+      // 2. Recent chats (flat list, max 10 items, title + relative time, bounded scroll)
+      chats.length > 0
+        ? h.div
+            .class("pm-zmode-drawer-section")
+            .attrs({ "data-testid": "zeratul-recent-chats" })
+            .children(
+              h.div.class("pm-zmode-section-label").children("Recent chats"),
+              h.div.class("pm-zmode-recent-list").children(
+                RowList(h, {
+                  label: "Recent chats",
+                  dividers: true,
+                  children: chats.map((chat) =>
+                    Row(h, {
+                      key: `zchat-${chat.hostId}-${chat.sessionId}`,
+                      size: "settings",
+                      selected: chat.sessionId === opts.activeSessionId,
+                      pair: {
+                        primary: chat.title || "Zeratul",
+                        muted: formatZeratulRelativeTime(chat.updatedAt, chat.updatedAtMs)
+                      },
+                      onSelect: opts.onOpenChat(chat.hostId, chat.sessionId),
+                      mainTestId: `zeratul-recent-chat-${chat.sessionId}`
+                    })
+                  )
+                })
+              )
+            )
+        : null,
+      // 3. Host: name + latency + Reconnect / Pair new Mac / Unpair
+      opts.host
+        ? h.div
+            .class("pm-zmode-drawer-section")
+            .attrs({ "data-testid": "zeratul-host-section" })
+            .children(
+              h.div.class("pm-zmode-section-label").children("Host"),
+              h.div.class("pm-zmode-host-row").children(
+                RingGlyph(h, {
+                  state:
+                    opts.host.reachability === "reconnecting"
+                      ? "working"
+                      : "semantic",
+                  tone:
+                    opts.host.reachability === "connected"
+                      ? "ok"
+                      : opts.host.reachability === "auth_expired"
+                        ? "warn"
+                        : "alert",
+                  size: 10,
+                  decorative: true
+                }),
+                h.span.class("pm-zmode-host-label").children(formatZeratulHostStatus(opts.host))
+              ),
+              h.div.class("pm-zmode-host-actions").children(
+                ArcadeButton(h, {
+                  preset: "hud",
+                  size: "sm",
+                  onClick: opts.onReconnect(opts.host.hostId),
+                  testId: "zeratul-reconnect-btn",
+                  attrs: { "data-variant": "ghost" },
+                  text: "Reconnect"
+                }),
+                ArcadeButton(h, {
+                  preset: "hud",
+                  size: "sm",
+                  onClick: opts.onPairNewMac,
+                  testId: "zeratul-pair-new-btn",
+                  attrs: { "data-variant": "ghost" },
+                  text: "Pair new Mac"
+                }),
+                ArcadeButton(h, {
+                  preset: "hud",
+                  size: "sm",
+                  onClick: opts.onUnpair(opts.host.hostId),
+                  testId: "zeratul-unpair-btn",
+                  attrs: { "data-variant": "ghost" },
+                  text: "Unpair"
+                })
+              )
+            )
+        : null,
+      // 4. Update status: compact one-liner
+      h.div
+        .class("pm-zmode-ota-row")
+        .attrs({ "data-testid": "zeratul-ota-row" })
+        .children(
+          InlinePair(h, {
+            primary: "Updates",
+            muted: updateSummary
+          }),
+          ArcadeButton(h, {
+            preset: "hud",
+            size: "sm",
+            loading: otaHasStaged ? opts.otaApplying : opts.otaChecking,
+            onClick: otaHasStaged ? opts.onApplyOta : opts.onCheckOta,
+            testId: "zeratul-ota-btn",
+            attrs: { "data-variant": "ghost" },
+            text: otaHasStaged ? "Reload" : "Check"
+          })
+        )
+    )
+  })
+}

@@ -155,7 +155,7 @@ describe("PsionicMobileApp PMU1 OTA updates wiring", () => {
 
     await Effect.runPromise(
       Effect.gen(function* () {
-        const play = yield* HtmlPlay.make(PsionicMobileApp, {})
+        const play = yield* HtmlPlay.make(PsionicMobileApp, { initialUiMode: "full" })
         yield* Effect.promise(() => new Promise<void>((r) => setTimeout(r, 60)))
 
         // 1. Silent boot OTA check ran after boot.markInteractive and suppressed background errors
@@ -307,7 +307,7 @@ describe("PsionicMobileApp PMU1 OTA updates wiring", () => {
 
     await Effect.runPromise(
       Effect.gen(function* () {
-        const play = yield* HtmlPlay.make(PsionicMobileApp, {})
+        const play = yield* HtmlPlay.make(PsionicMobileApp, { initialUiMode: "full" })
         yield* Effect.promise(() => new Promise<void>((r) => setTimeout(r, 80)))
         // Auto-applied gen 8 with zero user interaction and no update prompt pill!
         expect(applyPayloads).toHaveLength(1)

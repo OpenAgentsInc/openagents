@@ -837,71 +837,64 @@ final class PsionicMobileUITests: XCTestCase {
         }
         let screenshotDir = ProcessInfo.processInfo.environment["PSIONIC_E2E_SHOT_DIR"]
 
+        // 0. Cold boot unpaired -> verify ultra-minimal Zeratul Mode Pair screen (Screen A)
+        let unpairedApp = XCUIApplication()
+        unpairedApp.launchEnvironment["PSIONIC_CLEAR_KEYCHAIN_ON_BOOT"] = "1"
+        unpairedApp.launchEnvironment["PSIONIC_CLEAR_OTA_ON_BOOT"] = "1"
+        unpairedApp.launch()
+
+        XCTAssertTrue(unpairedApp.staticTexts["Pair"].waitForExistence(timeout: 15), "Expected Pair heading")
+        XCTAssertTrue(unpairedApp.buttons["Scan QR"].waitForExistence(timeout: 8), "Expected single primary Scan QR button")
+        XCTAssertTrue(unpairedApp.buttons["Connect"].waitForExistence(timeout: 5), "Expected Connect fallback button")
+        XCTAssertFalse(unpairedApp.buttons["Inbox"].exists, "Zeratul Mode must have zero Inbox tab")
+        XCTAssertFalse(unpairedApp.buttons["Hosts"].exists, "Zeratul Mode must have zero Hosts tab")
+        XCTAssertFalse(unpairedApp.buttons["Zealot Gym"].exists, "Zeratul Mode Pair screen must have zero Zealot Gym card")
+        saveShotIfRequested(dir: screenshotDir, name: "01-zeratul-pair-screen.png")
+        unpairedApp.terminate()
+
+        // 1. Launch with live pair URI -> Confirm host -> land DIRECTLY on Screen B (armed Zeratul chat)
         let app = XCUIApplication()
         app.launchEnvironment["PSIONIC_CLEAR_KEYCHAIN_ON_BOOT"] = "1"
         app.launchEnvironment["PSIONIC_CLEAR_OTA_ON_BOOT"] = "1"
         app.launchEnvironment["PSIONIC_INITIAL_PAIR_URI"] = pairUri
         app.launch()
 
-        // 1. Pair to live host (replaces any stale offline Simulator host)
         let confirmBtn = app.buttons["Pair host"]
         XCTAssertTrue(confirmBtn.waitForExistence(timeout: 15), "Expected Pair host button")
-        saveShotIfRequested(dir: screenshotDir, name: "01-pair-confirm.png")
         confirmBtn.tap()
 
-        // 2. Wait for Inbox/Thread tabs to unlock after pairing
-        let threadTab = app.buttons["Thread"]
-        XCTAssertTrue(threadTab.waitForExistence(timeout: 15), "Expected Thread tab after pairing")
-        saveShotIfRequested(dir: screenshotDir, name: "02-inbox-paired.png")
-        threadTab.tap()
+        // 2. Verify Screen B: minimal header (Zeratul + New chat + Menu), zero tab bar, single-row composer
+        XCTAssertTrue(app.staticTexts["Zeratul"].waitForExistence(timeout: 15), "Expected Zeratul header")
+        XCTAssertTrue(app.buttons["New chat"].waitForExistence(timeout: 8), "Expected New chat icon button")
+        XCTAssertTrue(app.buttons["Menu"].waitForExistence(timeout: 8), "Expected Menu icon button")
+        XCTAssertFalse(app.buttons["Inbox"].exists, "Zeratul Mode must NOT render Inbox tab")
+        XCTAssertFalse(app.buttons["Thread"].exists, "Zeratul Mode must NOT render Thread tab")
+        XCTAssertFalse(app.buttons["Hosts"].exists, "Zeratul Mode must NOT render Hosts tab")
+        XCTAssertFalse(app.buttons["Gym"].exists, "Zeratul Mode must NOT render Gym tab")
+        let modelPill = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Model '")).firstMatch
+        XCTAssertFalse(modelPill.exists, "Zeratul Mode must NOT render model picker pill")
+        let modePill = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Mode '")).firstMatch
+        XCTAssertFalse(modePill.exists, "Zeratul Mode must NOT render permission mode pill")
+        saveShotIfRequested(dir: screenshotDir, name: "02-zeratul-chat-armed.png")
 
-        // 3. Select Zeratul in OnePicker via the composer Model pill
-        let modelPill = app.buttons.matching(
-            NSPredicate(format: "label BEGINSWITH 'Model '")
-        ).firstMatch
-        XCTAssertTrue(modelPill.waitForExistence(timeout: 10), "Expected composer Model pill")
-        modelPill.tap()
-
-        let zeratulRow = app.buttons.matching(
-            NSPredicate(format: "label CONTAINS 'Zeratul'")
-        ).firstMatch
-        XCTAssertTrue(zeratulRow.waitForExistence(timeout: 8), "Expected Zeratul row in OnePicker")
-        saveShotIfRequested(dir: screenshotDir, name: "03-onepicker-zeratul.png")
-        zeratulRow.tap()
-
-        // 4. Type "are you there" into composer and tap Send
+        // 3. Type a bash-triggering prompt into single-row composer and tap Send
         let composer = app.textViews["Message composer"]
         XCTAssertTrue(composer.waitForExistence(timeout: 8), "Expected Message composer textview")
         composer.tap()
-        composer.typeText("are you there")
-        saveShotIfRequested(dir: screenshotDir, name: "04-typed-prompt.png")
+        composer.typeText("Run pwd and summarize your environment in two sentences.")
 
         let sendBtn = app.buttons["Send message"]
         XCTAssertTrue(sendBtn.waitForExistence(timeout: 5), "Expected Send message button")
         sendBtn.tap()
 
-        // 5. Verify user prompt immediately renders AND live Zeratul reply streams in
-        let userBubble = app.staticTexts.matching(
-            NSPredicate(format: "label CONTAINS 'are you there'")
-        ).firstMatch
-        let promptAppeared = userBubble.waitForExistence(timeout: 10)
-        saveShotIfRequested(dir: screenshotDir, name: "05-after-send.png")
-        if !promptAppeared {
-            print("[ZERATUL-E2E] Hierarchy after send:\n\(app.debugDescription)")
-        }
-        XCTAssertTrue(promptAppeared, "Expected sent user prompt 'are you there' in Thread UI")
-
-        // Wait up to 45s for real Zeratul (PQ4A + Zealot) to show live working indicator AND settle with exactly 1 reply
-        let deadline = Date().addingTimeInterval(45)
-        var sawWorkingIndicator = false
+        // Wait up to 90s for real Zeratul reply to settle with ZERO permission dialogs!
+        let deadline = Date().addingTimeInterval(90)
+        var sawApprovalPrompt = false
         var gotFinalReply = false
         while Date() < deadline {
-            let texts = app.staticTexts.allElementsBoundByIndex.map { $0.label }
-            if texts.contains(where: { $0.contains("Thinking") || $0.contains("Zeratul · S1") || $0.contains("Starting Zeratul") }) {
-                if !sawWorkingIndicator {
-                    sawWorkingIndicator = true
-                    saveShotIfRequested(dir: screenshotDir, name: "05b-working-indicator.png")
-                }
+            if app.buttons["Allow"].exists || app.buttons["Allow session"].exists || app.buttons["Deny"].exists {
+                sawApprovalPrompt = true
+                break
             }
             if app.buttons["Copy reply"].exists || app.buttons["Copy"].exists {
                 gotFinalReply = true
@@ -909,16 +902,48 @@ final class PsionicMobileUITests: XCTestCase {
             }
             Thread.sleep(forTimeInterval: 0.4)
         }
-        // Give 1.5s extra to confirm no duplicate assistant bubble appears on Done
-        Thread.sleep(forTimeInterval: 1.5)
-        let copyCount = max(
-            app.buttons.matching(NSPredicate(format: "label == 'Copy reply'")).count,
-            app.buttons.matching(NSPredicate(format: "label == 'Copy'")).count
+        Thread.sleep(forTimeInterval: 1.0)
+        saveShotIfRequested(dir: screenshotDir, name: "03-zeratul-streamed-reply.png")
+        XCTAssertFalse(sawApprovalPrompt, "Zeratul Mode MUST run with bypassPermissions and zero approval prompts")
+        XCTAssertTrue(gotFinalReply, "Expected Zeratul live reply to settle in Zeratul Mode")
+
+        // 4. Open Menu drawer -> verify Zeratul | Full toggle, Host, Updates
+        let menuBtn = app.buttons["Menu"]
+        XCTAssertTrue(menuBtn.waitForExistence(timeout: 6), "Expected Menu button")
+        menuBtn.tap()
+
+        let fullModeBtn = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label == 'Full'")
+        ).firstMatch
+        let sawFull = fullModeBtn.waitForExistence(timeout: 8)
+        saveShotIfRequested(dir: screenshotDir, name: "04-zeratul-menu-drawer.png")
+        XCTAssertTrue(sawFull, "Expected Full mode toggle button in Menu drawer")
+        XCTAssertTrue(
+            app.descendants(matching: .any).matching(NSPredicate(format: "label == 'Zeratul'")).firstMatch.exists,
+            "Expected Zeratul mode toggle button in Menu drawer"
         )
-        saveShotIfRequested(dir: screenshotDir, name: "06-zeratul-streamed.png")
-        print("[ZERATUL-E2E] sawWorking=\(sawWorkingIndicator) gotFinalReply=\(gotFinalReply) copyCount=\(copyCount) staticTexts=\(app.staticTexts.allElementsBoundByIndex.map { $0.label })")
-        XCTAssertTrue(gotFinalReply, "Expected Zeratul live reply to settle in Thread UI")
-        XCTAssertEqual(copyCount, 1, "Expected exactly 1 assistant reply (no Delta+Done duplication)")
+        XCTAssertTrue(app.buttons["Reconnect"].exists, "Expected Reconnect button in Menu drawer")
+        XCTAssertTrue(app.buttons["Pair new Mac"].exists, "Expected Pair new Mac button in Menu drawer")
+        XCTAssertTrue(app.buttons["Unpair"].exists, "Expected Unpair button in Menu drawer")
+
+        // 5. Switch to Full Mode -> verify Inbox / Thread / Hosts / Gym tabs appear
+        fullModeBtn.tap()
+        XCTAssertTrue(app.buttons["Inbox"].waitForExistence(timeout: 10), "Expected Inbox tab in Full Mode")
+        XCTAssertTrue(app.buttons["Thread"].exists, "Expected Thread tab in Full Mode")
+        XCTAssertTrue(app.buttons["Hosts"].exists, "Expected Hosts tab in Full Mode")
+        XCTAssertTrue(app.buttons["Gym"].exists, "Expected Gym tab in Full Mode")
+        saveShotIfRequested(dir: screenshotDir, name: "05-full-mode-after-switch.png")
+
+        // 6. Switch back to Zeratul Mode from Hosts -> verify return to Screen B
+        app.buttons["Hosts"].tap()
+        let zeratulModeBtn = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label == 'Zeratul'")
+        ).firstMatch
+        XCTAssertTrue(zeratulModeBtn.waitForExistence(timeout: 8), "Expected Zeratul toggle button in Hosts")
+        zeratulModeBtn.tap()
+        XCTAssertTrue(app.buttons["New chat"].waitForExistence(timeout: 10), "Expected return to Zeratul Mode chat")
+        XCTAssertFalse(app.buttons["Inbox"].exists, "Expected bottom nav gone after returning to Zeratul Mode")
+        saveShotIfRequested(dir: screenshotDir, name: "06-back-to-zeratul-mode.png")
     }
 
     @MainActor

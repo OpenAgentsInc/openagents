@@ -641,7 +641,7 @@ describe("PsionicMobileApp #15037 streaming Markdown, DiffView Drawer, allow-ses
 
       await Effect.runPromise(
         Effect.gen(function* () {
-          const play = yield* HtmlPlay.make(PsionicMobileApp, {})
+          const play = yield* HtmlPlay.make(PsionicMobileApp, { initialUiMode: "full" })
           yield* Effect.promise(() => new Promise<void>((r) => setTimeout(r, 40)))
 
           // Open live session from Inbox
@@ -734,7 +734,7 @@ describe("PsionicMobileApp #15037 streaming Markdown, DiffView Drawer, allow-ses
 
       await Effect.runPromise(
         Effect.gen(function* () {
-          const play = yield* HtmlPlay.make(PsionicMobileApp, {})
+          const play = yield* HtmlPlay.make(PsionicMobileApp, { initialUiMode: "full" })
           yield* Effect.promise(() => new Promise<void>((r) => setTimeout(r, 40)))
           yield* play.click(Locator.testId("open-attn-ses_wb_1"))
           yield* play.click(Locator.testId("thread-diff-chip"))

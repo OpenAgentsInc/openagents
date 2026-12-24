@@ -395,7 +395,7 @@ describe("CloudAccountSource & Darklit v2 Mode-2 Cloud Sync (#15046)", () => {
 
       await Effect.runPromise(
         Effect.gen(function* () {
-          const play = yield* HtmlPlay.make(PsionicMobileApp, {})
+          const play = yield* HtmlPlay.make(PsionicMobileApp, { initialUiMode: "full" })
           yield* Effect.promise(() => new Promise<void>((r) => setTimeout(r, 60)))
 
           // 1. Online computer -> single live row, ZERO duplicate mirrored row!

@@ -452,7 +452,7 @@ describe("Full-Duplex Voice, Consent-Gated Mobile MCP & Live Activity Throttle (
 
       await Effect.runPromise(
         Effect.gen(function* () {
-          const play = yield* HtmlPlay.make(PsionicMobileApp, {})
+          const play = yield* HtmlPlay.make(PsionicMobileApp, { initialUiMode: "full" })
           yield* Effect.promise(() => new Promise<void>((r) => setTimeout(r, 40)))
 
           // Open live session from Inbox

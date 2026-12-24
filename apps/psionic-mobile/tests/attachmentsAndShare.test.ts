@@ -392,7 +392,7 @@ describe("Composer attachments, outbox retry retention & offline PendingShares f
 
       await Effect.runPromise(
         Effect.gen(function* () {
-          const play = yield* HtmlPlay.make(PsionicMobileApp, {})
+          const play = yield* HtmlPlay.make(PsionicMobileApp, { initialUiMode: "full" })
           yield* Effect.promise(() => new Promise<void>((r) => setTimeout(r, 45)))
 
           // Open live session
@@ -609,7 +609,7 @@ describe("Composer attachments, outbox retry retention & offline PendingShares f
 
       await Effect.runPromise(
         Effect.gen(function* () {
-          const play = yield* HtmlPlay.make(PsionicMobileApp, {})
+          const play = yield* HtmlPlay.make(PsionicMobileApp, { initialUiMode: "full" })
           yield* Effect.promise(() => new Promise<void>((r) => setTimeout(r, 60)))
 
           // While host is offline, share.drainPending moved item into PromptOutboxQueue

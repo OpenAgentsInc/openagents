@@ -323,6 +323,7 @@ describe("T3 Sidebar V2 Inbox partitioning & pure auto-settle rules", () => {
     }))
 
     const presetModel = {
+      uiMode: "full" as const,
       activeTab: "inbox",
       interactiveMarked: true,
       fontsReady: true,

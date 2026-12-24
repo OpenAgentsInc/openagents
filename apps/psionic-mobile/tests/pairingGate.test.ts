@@ -128,7 +128,7 @@ describe("psionic-mobile pure Arcade 1-screen pairing gate", () => {
 
     await Effect.runPromise(
       Effect.gen(function* () {
-        const play = yield* HtmlPlay.make(PsionicMobileApp, {})
+        const play = yield* HtmlPlay.make(PsionicMobileApp, { initialUiMode: "full" })
         yield* play
           .expect(Locator.testId("psionic-mobile-root"))
           .toHaveAttribute("data-color-theme", "psionic")
@@ -184,7 +184,7 @@ describe("psionic-mobile pure Arcade 1-screen pairing gate", () => {
 
       await Effect.runPromise(
         Effect.gen(function* () {
-          const play = yield* HtmlPlay.make(PsionicMobileApp, {})
+          const play = yield* HtmlPlay.make(PsionicMobileApp, { initialUiMode: "full" })
 
           // In-place Confirm host inside the 1-screen gate (still locked: zero nav tabs, single solid button)
           yield* play.expect(Locator.testId("pair-confirm-card")).toHaveText(/Confirm host/)

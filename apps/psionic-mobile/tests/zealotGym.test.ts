@@ -63,7 +63,7 @@ describe("On-Device Zealot Gym (`apps/psionic-mobile` #15059)", () => {
 
     await Effect.runPromise(
       Effect.gen(function* () {
-        const play = yield* HtmlPlay.make(PsionicMobileApp, {})
+        const play = yield* HtmlPlay.make(PsionicMobileApp, { initialUiMode: "full" })
 
         // Unpaired gate invariants preserved: single solid button ("Scan QR"), mobile-nav absent
         yield* play.expect(Locator.testId("pairing-gate")).toExist()
@@ -117,7 +117,7 @@ describe("On-Device Zealot Gym (`apps/psionic-mobile` #15059)", () => {
 
     await Effect.runPromise(
       Effect.gen(function* () {
-        const play = yield* HtmlPlay.make(PsionicMobileApp, {})
+        const play = yield* HtmlPlay.make(PsionicMobileApp, { initialUiMode: "full" })
 
         // Paired header WordSwitcher includes Gym
         yield* play.expect(Locator.testId("mobile-nav")).toHaveText(/Gym/)
@@ -367,7 +367,7 @@ describe("On-Device Zealot Gym (`apps/psionic-mobile` #15059)", () => {
 
     await Effect.runPromise(
       Effect.gen(function* () {
-        const play = yield* HtmlPlay.make(PsionicMobileApp, {})
+        const play = yield* HtmlPlay.make(PsionicMobileApp, { initialUiMode: "full" })
 
         // Enter unpaired Zealot Gym -> switch to Zeratul tab (defaults to Solve issue)
         yield* play.click(Locator.testId("open-zealot-gym-btn"))
@@ -788,7 +788,7 @@ describe("On-Device Zealot Gym (`apps/psionic-mobile` #15059)", () => {
 
       await Effect.runPromise(
         Effect.gen(function* () {
-          const play = yield* HtmlPlay.make(PsionicMobileApp, {})
+          const play = yield* HtmlPlay.make(PsionicMobileApp, { initialUiMode: "full" })
           const settleHttp = (ms = 60) =>
             Effect.promise(() => new Promise<void>((r) => setTimeout(r, ms)))
 

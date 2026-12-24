@@ -504,6 +504,7 @@ const SAMPLE_BENCH_RECEIPT = buildBrowserZealotBenchReceipt(true, false)
 
 function basePresetModel(overrides: Partial<MobileModel>): MobileModel {
   return {
+    uiMode: "full",
     activeTab: "inbox",
     interactiveMarked: true,
     fontsReady: true,

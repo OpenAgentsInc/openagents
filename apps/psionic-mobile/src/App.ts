@@ -308,6 +308,23 @@ import {
   type ZeratulExecutionSource,
   type ZeratulSourceFileInput
 } from "./zeratulDemo.ts"
+import {
+  DEFAULT_MOBILE_UI_MODE,
+  formatZeratulWorkingLabel,
+  loadPersistedUiMode,
+  type MobileUiMode,
+  pickMostRecentZeratulSession,
+  renderUiModeToggle,
+  renderZeratulComposer,
+  renderZeratulHeader,
+  renderZeratulMenuDrawer,
+  savePersistedUiMode,
+  ZERATUL_EMPTY_STATE_COPY,
+  ZERATUL_MODE_MODEL_ID,
+  ZERATUL_MODE_PERMISSION_UI,
+  ZERATUL_MODE_PERMISSION_WIRE,
+  ZERATUL_MODE_REASONING_EFFORT
+} from "./zeratulMode.ts"
 
 export type MobileTab = "inbox" | "thread" | "hosts" | "gym"
 export type MobileDiffScope = "all" | "uncommitted" | "turn"
@@ -380,6 +397,7 @@ export interface TranscriptItemView {
 }
 
 const MobileTabSchema = Schema.Literals(["inbox", "thread", "hosts", "gym"])
+const MobileUiModeSchema = Schema.Literals(["zeratul", "full"])
 const InboxHarnessFilterSchema = Schema.Literals(["all", "active", "antigravity", "psionic"])
 const ZealotSubViewSchema = Schema.Literals(["control", "playground", "redact", "bench", "zeratul"])
 const ZeratulTabModeSchema = Schema.Literals(["demo", "burst"])
@@ -393,6 +411,9 @@ const MobileReasoningEffortSchema = Schema.Literals(["low", "medium", "high"])
 const MobileUiPermissionModeSchema = Schema.Literals(["allow-all", "auto-edit", "plan", "ask"])
 
 export const MobileModel = Schema.Struct({
+  uiMode: Schema.optional(MobileUiModeSchema),
+  zeratulMenuOpen: Schema.optional(Schema.Boolean),
+  zeratulAddingHost: Schema.optional(Schema.Boolean),
   activeTab: MobileTabSchema,
   interactiveMarked: Schema.Boolean,
   fontsReady: Schema.Boolean,
@@ -565,7 +586,8 @@ export type MobileModel = typeof MobileModel.Type
 
 export const MobileProps = Schema.Struct({
   restoredPingSeq: Schema.optional(Schema.Number),
-  presetModel: Schema.optional(MobileModel)
+  presetModel: Schema.optional(MobileModel),
+  initialUiMode: Schema.optional(MobileUiModeSchema)
 })
 export type MobileProps = typeof MobileProps.Type
 
@@ -585,6 +607,12 @@ export const MobileMsg = UiSchema.TaggedEnum({
     errorNotice: Schema.optional(Schema.String)
   },
   SelectTab: { tab: MobileTabSchema },
+  SetUiMode: { mode: MobileUiModeSchema },
+  ZeratulNewChatRequested: {},
+  OpenZeratulMenuRequested: {},
+  CloseZeratulMenuRequested: {},
+  OpenZeratulPairNewHostRequested: {},
+  CancelZeratulPairNewHostRequested: {},
   SelectHostFilter: { hostId: Schema.String },
   SelectInboxFilter: { filter: InboxHarnessFilterSchema },
   InspectHost: { hostId: Schema.String },
@@ -1385,10 +1413,12 @@ const outboxQueue = new PromptOutboxQueue(
           body: {
             prompt: effectivePrompt,
             clientMessageId: item.clientMessageId,
+            ...(item.permissionMode ? { permissionMode: item.permissionMode } : {}),
             ...(images.length > 0 ? { images } : {}),
             metadata: {
               clientMessageId: item.clientMessageId,
               source: "psionic-mobile",
+              ...(item.model ? { model: item.model } : {}),
               ...(item.permissionMode ? { permissionMode: item.permissionMode } : {})
             }
           },
@@ -3475,7 +3505,8 @@ const SubmitComposerCommand = Command.make(
       selectedHostFilter: Schema.String,
       hosts: Schema.Array(Schema.Unknown),
       draftAttachments: Schema.Array(Schema.Unknown),
-      composerDraft: Schema.optional(Schema.String)
+      composerDraft: Schema.optional(Schema.String),
+      uiMode: Schema.optional(MobileUiModeSchema)
     },
     mode: "switch"
   },
@@ -3496,7 +3527,8 @@ const SubmitComposerCommand = Command.make(
     selectedHostFilter,
     hosts,
     draftAttachments,
-    composerDraft
+    composerDraft,
+    uiMode
   }) => {
     let restoredDraftOnError: string | undefined
     return Effect.tryPromise(async () => {
@@ -3532,7 +3564,12 @@ const SubmitComposerCommand = Command.make(
           }
         }
       }
-      const wirePermissionMode = uiPermissionToWire(wirePermissionToUi(activePermissionMode))
+      const isZeratulMode = uiMode === "zeratul"
+      const effectiveModel = isZeratulMode ? ZERATUL_MODE_MODEL_ID : activeModel
+      const effectiveEffort = isZeratulMode ? ZERATUL_MODE_REASONING_EFFORT : activeReasoningEffort
+      const wirePermissionMode = isZeratulMode
+        ? ZERATUL_MODE_PERMISSION_WIRE
+        : uiPermissionToWire(wirePermissionToUi(activePermissionMode))
       const pickedAttachments = draftAttachments as ReadonlyArray<MobilePickedAttachment>
       if (!prompt && pickedAttachments.length === 0) {
         return MobileMsg.PromptQueued()
@@ -3622,14 +3659,27 @@ const SubmitComposerCommand = Command.make(
       const targetHostName = (targetHost?.displayName ?? "Computer").replace(/\.local$/i, "")
       if (targetHost?.reachability === "auth_expired") {
         restoreDraftText()
-        throw new Error(`${targetHostName} needs re-pairing in Hosts`)
+        throw new Error(
+          isZeratulMode
+            ? `${targetHostName} needs re-pairing — open Menu to pair`
+            : `${targetHostName} needs re-pairing in Hosts`
+        )
       }
       if (targetHost?.reachability === "offline") {
         restoreDraftText()
-        throw new Error(`${targetHostName} is offline — check Tailscale or reconnect in Hosts`)
+        throw new Error(
+          isZeratulMode
+            ? `${targetHostName} is offline — open Menu to reconnect`
+            : `${targetHostName} is offline — check Tailscale or reconnect in Hosts`
+        )
       }
 
-      if (pickedAttachments.length === 0 && prompt.startsWith("/") && !/\s/.test(prompt.trim())) {
+      if (
+        !isZeratulMode &&
+        pickedAttachments.length === 0 &&
+        prompt.startsWith("/") &&
+        !/\s/.test(prompt.trim())
+      ) {
         const slash = prompt.trim().toLowerCase()
         if (slash === "/zeratul") {
           return MobileMsg.ConfigureModelRequested({ modelId: PSIONIC_ZERATUL_MODEL_ID })
@@ -3732,11 +3782,11 @@ const SubmitComposerCommand = Command.make(
               body: {
                 sessionID: mintedId,
                 title: sessionTitle,
-                model: activeModel,
-                reasoningEffort: activeReasoningEffort,
+                model: effectiveModel,
+                reasoningEffort: effectiveEffort,
                 permissionMode: wirePermissionMode
               },
-              timeoutMs: isLocalOrZeratulModel(activeModel) ? 60_000 : 12_000
+              timeoutMs: isLocalOrZeratulModel(effectiveModel) ? 60_000 : 12_000
             }
           )
         } catch (err) {
@@ -3763,9 +3813,9 @@ const SubmitComposerCommand = Command.make(
         prompt,
         attachments: pickedAttachments,
         permissionMode: wirePermissionMode,
-        reasoningEffort: activeReasoningEffort,
+        reasoningEffort: effectiveEffort,
         sessionTitle,
-        ...(activeModel.trim().length > 0 ? { model: activeModel.trim() } : {})
+        ...(effectiveModel.trim().length > 0 ? { model: effectiveModel.trim() } : {})
       })
 
       if (openedFresh) {
@@ -5504,7 +5554,8 @@ const CLOSED_MODAL_SHEETS = {
   attachSourceDrawerOpen: false,
   voiceSheetOpen: false,
   terminalVtOpen: false,
-  subagentDrawerOpen: false
+  subagentDrawerOpen: false,
+  zeratulMenuOpen: false
 } as const
 
 function triggerMobileHaptic(style: "light" | "medium" | "heavy"): void {
@@ -7549,8 +7600,12 @@ export const PsionicMobileApp = Html.component({
     const initialSeq = $.props.restoredPingSeq ?? snap.initialSeq
     lastObservedPingSeq = initialSeq
     const gymIntent = readInitialGymQueryIntent()
+    const initialUiMode: MobileUiMode = $.props.initialUiMode ?? loadPersistedUiMode()
     return $.set({
-      activeTab: gymIntent.openGym ? "gym" : "inbox",
+      uiMode: initialUiMode,
+      zeratulMenuOpen: false,
+      zeratulAddingHost: false,
+      activeTab: gymIntent.openGym ? "gym" : initialUiMode === "zeratul" ? "thread" : "inbox",
       interactiveMarked: false,
       fontsReady: false,
       loadingInbox: true,
@@ -7619,7 +7674,8 @@ export const PsionicMobileApp = Html.component({
       newThreadModel: DEFAULT_MOBILE_MODEL_ID,
       threadControlsOpen: false,
       threadControlsPanel: "config",
-      activeModel: DEFAULT_MOBILE_MODEL_ID,
+      activeModel:
+        initialUiMode === "zeratul" ? ZERATUL_MODE_MODEL_ID : DEFAULT_MOBILE_MODEL_ID,
       availableModels: [],
       favoriteModels: [],
       recentModels: [],
@@ -7827,24 +7883,62 @@ export const PsionicMobileApp = Html.component({
       const nextGym = zealotStatus
         ? { ...prevGym, status: zealotStatus as MobileZealotStatus }
         : prevGym
+      const isZeratulMode = ($.model.uiMode ?? DEFAULT_MOBILE_UI_MODE) === "zeratul"
+      const recentZeratul =
+        isZeratulMode &&
+        deepLinkTarget === undefined &&
+        pendingPairPreview === undefined &&
+        $.model.activeTab !== "gym"
+          ? pickMostRecentZeratulSession(typedLive, typedHosts)
+          : undefined
+      const primaryHostId =
+        typedHosts.find((h) => h.reachability === "connected")?.hostId ?? typedHosts[0]?.hostId
       const nextTab: MobileTab =
         $.model.activeTab === "gym"
           ? "gym"
           : deepLinkTarget !== undefined
             ? "thread"
-            : typedHosts.length === 0 && !cloudLogged
-              ? "inbox"
-              : pendingPairPreview !== undefined
-                ? "hosts"
-                : $.model.activeTab
+            : isZeratulMode
+              ? "thread"
+              : typedHosts.length === 0 && !cloudLogged
+                ? "inbox"
+                : pendingPairPreview !== undefined
+                  ? "hosts"
+                  : $.model.activeTab
+      const bootCommands = [
+        DrainPendingSharesCommand.make({
+          hosts,
+          deepLinkHostId: deepLinkTarget?.hostId,
+          deepLinkSessionId: deepLinkTarget?.sessionId
+        }),
+        OtaCheckAndStageCommand.make({ silent: true }),
+        ...(recentZeratul
+          ? [
+              OpenLiveSessionCommand.make({
+                hostId: recentZeratul.hostId,
+                sessionId: recentZeratul.sessionId,
+                prevStreamId: $.model.activeStreamId,
+                hosts
+              })
+            ]
+          : [])
+      ]
       return $.set({
         ...$.model,
         activeTab: nextTab,
         interactiveMarked: true,
         fontsReady,
-        loadingInbox: deepLinkTarget !== undefined,
+        loadingInbox: deepLinkTarget !== undefined || recentZeratul !== undefined,
         hosts,
         inspectedHostId: typedHosts[0]?.hostId,
+        ...(isZeratulMode && !recentZeratul && primaryHostId
+          ? {
+              activeHostId: $.model.activeHostId ?? primaryHostId,
+              activeModel: ZERATUL_MODE_MODEL_ID,
+              activeReasoningEffort: ZERATUL_MODE_REASONING_EFFORT,
+              activePermissionMode: ZERATUL_MODE_PERMISSION_UI
+            }
+          : {}),
         liveSessions,
         catalogSessions,
         cloudAccount,
@@ -7855,15 +7949,108 @@ export const PsionicMobileApp = Html.component({
         otaLastCheckedMs: Date.now(),
         zealotGym: nextGym,
         errorNotice
-      }).run(
-        DrainPendingSharesCommand.make({
-          hosts,
-          deepLinkHostId: deepLinkTarget?.hostId,
-          deepLinkSessionId: deepLinkTarget?.sessionId
-        }),
-        OtaCheckAndStageCommand.make({ silent: true })
-      )
+      }).run(...bootCommands)
     },
+    SetUiMode: ($, { mode }) => {
+      savePersistedUiMode(mode)
+      triggerMobileHaptic("light")
+      const typedHosts = $.model.hosts as ReadonlyArray<PairedHostSummary>
+      const primaryHostId =
+        typedHosts.find((h) => h.reachability === "connected")?.hostId ?? typedHosts[0]?.hostId
+      if (mode === "zeratul") {
+        return $.set({
+          ...$.model,
+          ...CLOSED_MODAL_SHEETS,
+          uiMode: "zeratul",
+          zeratulMenuOpen: false,
+          zeratulAddingHost: false,
+          activeTab: "thread",
+          activeHostId: $.model.activeHostId ?? primaryHostId,
+          activeModel: ZERATUL_MODE_MODEL_ID,
+          activeReasoningEffort: ZERATUL_MODE_REASONING_EFFORT,
+          activePermissionMode: ZERATUL_MODE_PERMISSION_UI,
+          errorNotice: undefined,
+          statusNotice: undefined
+        })
+      }
+      return $.set({
+        ...$.model,
+        ...CLOSED_MODAL_SHEETS,
+        uiMode: "full",
+        zeratulMenuOpen: false,
+        zeratulAddingHost: false,
+        activeTab: typedHosts.length > 0 ? "inbox" : $.model.activeTab,
+        errorNotice: undefined,
+        statusNotice: undefined
+      })
+    },
+    ZeratulNewChatRequested: ($) => {
+      triggerMobileHaptic("light")
+      scrollTracker.followTailNow()
+      const typedHosts = $.model.hosts as ReadonlyArray<PairedHostSummary>
+      const primaryHostId =
+        typedHosts.find((h) => h.reachability === "connected")?.hostId ?? typedHosts[0]?.hostId
+      return $.set({
+        ...$.model,
+        ...CLOSED_MODAL_SHEETS,
+        activeTab: "thread",
+        activeSelectionKind: "none",
+        activeHostId: primaryHostId,
+        activeSessionId: undefined,
+        activeCatalogId: undefined,
+        activeStreamId: undefined,
+        activeTitle: "Zeratul",
+        activeSubtitle: "Ready",
+        activeStatus: "idle",
+        activeLastSeq: 0,
+        transcriptItems: [],
+        activeApprovals: [],
+        activeZeratulStatus: undefined,
+        activeTurnActivity: undefined,
+        pendingUserPrompt: undefined,
+        sendingPrompt: false,
+        activeModel: ZERATUL_MODE_MODEL_ID,
+        activeReasoningEffort: ZERATUL_MODE_REASONING_EFFORT,
+        activePermissionMode: ZERATUL_MODE_PERMISSION_UI,
+        zeratulMenuOpen: false,
+        zeratulAddingHost: false,
+        followingTail: true,
+        errorNotice: undefined,
+        statusNotice: undefined
+      })
+    },
+    OpenZeratulMenuRequested: ($) => {
+      triggerMobileHaptic("light")
+      return $.set({
+        ...$.model,
+        ...CLOSED_MODAL_SHEETS,
+        zeratulMenuOpen: true
+      })
+    },
+    CloseZeratulMenuRequested: ($) =>
+      $.set({
+        ...$.model,
+        zeratulMenuOpen: false
+      }),
+    OpenZeratulPairNewHostRequested: ($) => {
+      triggerMobileHaptic("light")
+      return $.set({
+        ...$.model,
+        ...CLOSED_MODAL_SHEETS,
+        zeratulMenuOpen: false,
+        zeratulAddingHost: true,
+        pendingPairPreview: undefined,
+        errorNotice: undefined
+      })
+    },
+    CancelZeratulPairNewHostRequested: ($) =>
+      $.set({
+        ...$.model,
+        zeratulAddingHost: false,
+        pendingPairPreview: undefined,
+        pairingBusy: false,
+        errorNotice: undefined
+      }),
     SelectTab: ($, { tab }) => {
       if (
         ($.model.hosts as ReadonlyArray<PairedHostSummary>).length === 0 &&
@@ -8122,9 +8309,11 @@ export const PsionicMobileApp = Html.component({
           ZealotGetStatusCommand.make(preferredBackend ? { preferredBackend } : {})
         )
       }
+      const isZeratulMode = ($.model.uiMode ?? DEFAULT_MOBILE_UI_MODE) === "zeratul"
       return $.set({
         ...$.model,
-        activeTab: $.model.hosts.length > 0 ? "hosts" : "inbox",
+        activeTab: isZeratulMode ? "thread" : $.model.hosts.length > 0 ? "hosts" : "inbox",
+        zeratulMenuOpen: false,
         pairingBusy: true,
         errorNotice: undefined
       }).run(PreviewPairCommand.make({ rawInput: uri }))
@@ -8159,19 +8348,23 @@ export const PsionicMobileApp = Html.component({
         pairingBusy: true,
         errorNotice: undefined
       }).run(ScanQrCommand.make()),
-    PairPreviewLoaded: ($, { preview }) =>
-      $.set({
+    PairPreviewLoaded: ($, { preview }) => {
+      const isZeratulMode = ($.model.uiMode ?? DEFAULT_MOBILE_UI_MODE) === "zeratul"
+      return $.set({
         ...$.model,
-        activeTab: $.model.hosts.length > 0 ? "hosts" : "inbox",
+        activeTab: isZeratulMode ? "thread" : $.model.hosts.length > 0 ? "hosts" : "inbox",
+        zeratulMenuOpen: false,
         pairingBusy: false,
         pendingPairPreview: preview,
         errorNotice: undefined
-      }),
+      })
+    },
     PairPreviewCanceled: ($) =>
       $.set({
         ...$.model,
         pairingBusy: false,
         pendingPairPreview: undefined,
+        zeratulAddingHost: false,
         errorNotice: undefined
       }),
     ConfirmPairRequested: ($) => {
@@ -8196,6 +8389,44 @@ export const PsionicMobileApp = Html.component({
       }
     ) => {
       const paired = host as PairedHostSummary
+      const isZeratulMode = ($.model.uiMode ?? DEFAULT_MOBILE_UI_MODE) === "zeratul"
+      if (isZeratulMode) {
+        scrollTracker.followTailNow()
+        return $.set({
+          ...$.model,
+          ...CLOSED_MODAL_SHEETS,
+          pairingBusy: false,
+          pendingPairPreview: undefined,
+          lanSelectedServerId: undefined,
+          zeratulMenuOpen: false,
+          zeratulAddingHost: false,
+          hosts,
+          inspectedHostId: paired.hostId,
+          liveSessions,
+          catalogSessions,
+          ...(cloudAccount !== undefined ? { cloudAccount } : {}),
+          ...(mirroredSessions !== undefined ? { mirroredSessions } : {}),
+          ...(cloudSandboxSessions !== undefined ? { cloudSandboxSessions } : {}),
+          activeTab: "thread",
+          activeSelectionKind: "none",
+          activeHostId: paired.hostId,
+          activeSessionId: undefined,
+          activeCatalogId: undefined,
+          activeStreamId: undefined,
+          activeTitle: "Zeratul",
+          activeSubtitle: paired.displayName,
+          activeStatus: "idle",
+          activeLastSeq: 0,
+          transcriptItems: [],
+          activeApprovals: [],
+          activeModel: ZERATUL_MODE_MODEL_ID,
+          activeReasoningEffort: ZERATUL_MODE_REASONING_EFFORT,
+          activePermissionMode: ZERATUL_MODE_PERMISSION_UI,
+          followingTail: true,
+          statusNotice: undefined,
+          errorNotice: undefined
+        })
+      }
       return $.set({
         ...$.model,
         pairingBusy: false,
@@ -8297,11 +8528,20 @@ export const PsionicMobileApp = Html.component({
     HostRemoved: ($, { hosts, removedHostId }) => {
       const remaining = hosts as ReadonlyArray<PairedHostSummary>
       const cloudLogged = isCloudAccountLoggedIn($.model.cloudAccount)
+      const isZeratulMode = ($.model.uiMode ?? DEFAULT_MOBILE_UI_MODE) === "zeratul"
       const clearedActive =
-        (remaining.length === 0 && !cloudLogged) || $.model.activeHostId === removedHostId
+        (remaining.length === 0 && !cloudLogged) ||
+        (isZeratulMode && remaining.length === 0) ||
+        $.model.activeHostId === removedHostId
       return $.set({
         ...$.model,
-        activeTab: remaining.length === 0 && !cloudLogged ? "inbox" : $.model.activeTab,
+        activeTab: isZeratulMode
+          ? "thread"
+          : remaining.length === 0 && !cloudLogged
+            ? "inbox"
+            : $.model.activeTab,
+        zeratulMenuOpen: remaining.length === 0 ? false : $.model.zeratulMenuOpen,
+        zeratulAddingHost: false,
         hosts,
         inspectedHostId: remaining[0]?.hostId,
         doctorReport: undefined,
@@ -8317,9 +8557,10 @@ export const PsionicMobileApp = Html.component({
         ...(clearedActive
           ? {
               activeSelectionKind: "none" as const,
-              activeHostId: undefined,
+              activeHostId: isZeratulMode ? remaining[0]?.hostId : undefined,
               activeSessionId: undefined,
               activeCatalogId: undefined,
+              activeStreamId: undefined,
               transcriptItems: [],
               activeApprovals: []
             }
@@ -8355,6 +8596,8 @@ export const PsionicMobileApp = Html.component({
       return $.set({
         ...$.model,
         activeTab: "thread",
+        zeratulMenuOpen: false,
+        zeratulAddingHost: false,
         loadingInbox: true,
         followingTail: true,
         errorNotice: undefined,
@@ -8393,6 +8636,7 @@ export const PsionicMobileApp = Html.component({
         turnActivity
       }
     ) => {
+      const isZeratulMode = ($.model.uiMode ?? DEFAULT_MOBILE_UI_MODE) === "zeratul"
       const nextRecents = [
         sessionModel,
         ...$.model.recentModels.filter((m) => m !== sessionModel)
@@ -8406,6 +8650,8 @@ export const PsionicMobileApp = Html.component({
         newThreadCreating: false,
         threadControlsOpen: false,
         modelPickerOpen: false,
+        zeratulMenuOpen: false,
+        zeratulAddingHost: false,
         sendingPrompt: false,
         pendingUserPrompt: undefined,
         continuingCatalog: false,
@@ -8429,13 +8675,13 @@ export const PsionicMobileApp = Html.component({
         diffFileJumpIndex: 0,
         diffBranch,
         sessionDiffs: diffs,
-        activeModel: sessionModel,
+        activeModel: isZeratulMode ? ZERATUL_MODE_MODEL_ID : sessionModel,
         activeZeratulStatus: zeratulStatus,
         activeTurnActivity: turnActivity,
         availableModels,
         recentModels: nextRecents,
-        activeReasoningEffort: reasoningEffort,
-        activePermissionMode: permissionMode,
+        activeReasoningEffort: isZeratulMode ? ZERATUL_MODE_REASONING_EFFORT : reasoningEffort,
+        activePermissionMode: isZeratulMode ? ZERATUL_MODE_PERMISSION_UI : permissionMode,
         fsPath: "",
         fsLoading: false,
         fsEntries: [],
@@ -8564,6 +8810,8 @@ export const PsionicMobileApp = Html.component({
         writeLiveComposerDraft("")
       }
       triggerMobileHaptic("medium")
+      const effectiveUiMode = $.model.uiMode ?? DEFAULT_MOBILE_UI_MODE
+      const isZeratulMode = effectiveUiMode === "zeratul"
       return $.set({
         ...$.model,
         sendingPrompt: true,
@@ -8584,14 +8832,19 @@ export const PsionicMobileApp = Html.component({
           activeCloudConversationId: $.model.activeCloudConversationId,
           activeCloudCwd: $.model.activeCloudCwd,
           activeTitle: $.model.activeTitle,
-          activeModel: $.model.activeModel,
-          activeReasoningEffort: $.model.activeReasoningEffort,
-          activePermissionMode: $.model.activePermissionMode,
+          activeModel: isZeratulMode ? ZERATUL_MODE_MODEL_ID : $.model.activeModel,
+          activeReasoningEffort: isZeratulMode
+            ? ZERATUL_MODE_REASONING_EFFORT
+            : $.model.activeReasoningEffort,
+          activePermissionMode: isZeratulMode
+            ? ZERATUL_MODE_PERMISSION_UI
+            : $.model.activePermissionMode,
           priorItems: $.model.transcriptItems,
           selectedHostFilter: $.model.selectedHostFilter,
           hosts: $.model.hosts,
-          draftAttachments: $.model.draftAttachments,
-          composerDraft: rawLiveDraft
+          draftAttachments: isZeratulMode ? [] : $.model.draftAttachments,
+          composerDraft: rawLiveDraft,
+          uiMode: effectiveUiMode
         })
       )
     },
@@ -9346,6 +9599,8 @@ export const PsionicMobileApp = Html.component({
       if (!lastUserPrompt) {
         return cleared
       }
+      const effectiveUiMode = $.model.uiMode ?? DEFAULT_MOBILE_UI_MODE
+      const isZeratulMode = effectiveUiMode === "zeratul"
       return cleared.run(
         SubmitComposerCommand.make({
           selectionKind: $.model.activeSelectionKind,
@@ -9357,14 +9612,19 @@ export const PsionicMobileApp = Html.component({
           activeCloudConversationId: $.model.activeCloudConversationId,
           activeCloudCwd: $.model.activeCloudCwd,
           activeTitle: $.model.activeTitle,
-          activeModel: $.model.activeModel,
-          activeReasoningEffort: $.model.activeReasoningEffort,
-          activePermissionMode: $.model.activePermissionMode,
+          activeModel: isZeratulMode ? ZERATUL_MODE_MODEL_ID : $.model.activeModel,
+          activeReasoningEffort: isZeratulMode
+            ? ZERATUL_MODE_REASONING_EFFORT
+            : $.model.activeReasoningEffort,
+          activePermissionMode: isZeratulMode
+            ? ZERATUL_MODE_PERMISSION_UI
+            : $.model.activePermissionMode,
           priorItems: $.model.transcriptItems,
           selectedHostFilter: $.model.selectedHostFilter,
           hosts: $.model.hosts,
           draftAttachments: [],
-          composerDraft: lastUserPrompt
+          composerDraft: lastUserPrompt,
+          uiMode: effectiveUiMode
         })
       )
     },
@@ -11963,6 +12223,8 @@ export const PsionicMobileApp = Html.component({
       })
   },
   view: (h, model) => {
+    const uiMode: MobileUiMode = model.uiMode ?? DEFAULT_MOBILE_UI_MODE
+    const isZeratulMode = uiMode === "zeratul"
     const hosts = model.hosts as ReadonlyArray<PairedHostSummary>
     const liveSessions = model.liveSessions as ReadonlyArray<LiveSessionRowView>
     const catalogSessions = model.catalogSessions as ReadonlyArray<CatalogSessionRowView>
@@ -13397,12 +13659,22 @@ export const PsionicMobileApp = Html.component({
               })
       const isForkPrimary = !anyModalOpen && activeApprovals.length === 0
       const isCloudPrimary = !anyModalOpen && activeApprovals.length === 0
+      const primaryZeratulHost =
+        hosts.find((hst) => hst.hostId === model.activeHostId) ??
+        hosts.find((hst) => hst.reachability === "connected") ??
+        hosts[0]
       return h.section
         .class("pm-thread-layout")
         .attrs({ "data-testid": "thread-pane" })
         .children(
-          h.header
-            .class("pm-appbar pm-appbar-thread")
+          isZeratulMode
+            ? renderZeratulHeader(h, {
+                host: primaryZeratulHost,
+                onNewChat: MobileMsg.ZeratulNewChatRequested(),
+                onOpenMenu: MobileMsg.OpenZeratulMenuRequested()
+              })
+            : h.header
+                .class("pm-appbar pm-appbar-thread")
             .attrs(
               model.activeSelectionKind === "catalog"
                 ? {
@@ -13697,7 +13969,7 @@ export const PsionicMobileApp = Html.component({
                   )
               )
             ),
-          renderOtaUpdatePill(),
+          isZeratulMode ? null : renderOtaUpdatePill(),
           model.errorNotice
             ? h.div.class("pm-thread-notice").children(
                 renderActionableErrorCard(h, {
@@ -13708,13 +13980,13 @@ export const PsionicMobileApp = Html.component({
                   onRetry: MobileMsg.RetryLastTurnRequested(),
                   onDismiss: MobileMsg.DismissErrorBanner(),
                   onArchive:
-                    model.activeSelectionKind === "live"
+                    !isZeratulMode && model.activeSelectionKind === "live"
                       ? MobileMsg.ArchiveActiveSessionRequested()
                       : undefined,
                   testId: "error-banner"
                 })
               )
-            : model.statusNotice
+            : !isZeratulMode && model.statusNotice
               ? h.div
                   .class("pm-status-line pm-thread-notice")
                   .attrs({ "data-testid": "status-banner" })
@@ -13781,7 +14053,9 @@ export const PsionicMobileApp = Html.component({
               })
             })
             .children(
-              ...activeApprovals.map((appr, apprIdx) => renderApprovalCard(appr, apprIdx)),
+              ...(isZeratulMode
+                ? []
+                : activeApprovals.map((appr, apprIdx) => renderApprovalCard(appr, apprIdx))),
               ...(() => {
                 const batchExpandMap = new Map<string, boolean>(
                   Object.entries(
@@ -14435,7 +14709,7 @@ export const PsionicMobileApp = Html.component({
                         onRetry: MobileMsg.RetryLastTurnRequested(),
                         onDismiss: MobileMsg.DismissErrorItem({ errorId: item.id }),
                         onArchive:
-                          model.activeSelectionKind === "live"
+                          !isZeratulMode && model.activeSelectionKind === "live"
                             ? MobileMsg.ArchiveActiveSessionRequested()
                             : undefined,
                         testId: `turn-error-card-${item.id}`
@@ -14483,7 +14757,8 @@ export const PsionicMobileApp = Html.component({
                                 .children(model.copiedAssistantId === item.id ? "Copied" : "Copy")
                             )
                           : null,
-                        model.activeSelectionKind === "live" &&
+                        !isZeratulMode &&
+                          model.activeSelectionKind === "live" &&
                           model.activeHostId &&
                           model.activeSessionId
                           ? renderPreviewTriggerBar(h, {
@@ -14550,9 +14825,11 @@ export const PsionicMobileApp = Html.component({
                           .children(
                             RingGlyph(h, { state: "working", size: 10, decorative: true }),
                             h.span(
-                              model.activeModel === PSIONIC_ZERATUL_MODEL_ID
-                                ? "Starting Zeratul…"
-                                : "Sending…"
+                              isZeratulMode
+                                ? "Thinking…"
+                                : model.activeModel === PSIONIC_ZERATUL_MODEL_ID
+                                  ? "Starting Zeratul…"
+                                  : "Sending…"
                             )
                           )
                       )
@@ -14570,13 +14847,14 @@ export const PsionicMobileApp = Html.component({
                 if (hasStreamingAssistantText) {
                   return null
                 }
-                const activityLabel =
-                  model.activeTurnActivity?.trim() ||
-                  (model.activeModel === PSIONIC_ZERATUL_MODEL_ID
-                    ? model.activeZeratulStatus
-                      ? `Zeratul · ${model.activeZeratulStatus} · Thinking…`
-                      : "Zeratul · Thinking…"
-                    : "Thinking…")
+                const activityLabel = isZeratulMode
+                  ? formatZeratulWorkingLabel(model.activeTurnActivity)
+                  : model.activeTurnActivity?.trim() ||
+                    (model.activeModel === PSIONIC_ZERATUL_MODEL_ID
+                      ? model.activeZeratulStatus
+                        ? `Zeratul · ${model.activeZeratulStatus} · Thinking…`
+                        : "Zeratul · Thinking…"
+                      : "Thinking…")
                 return h.div
                   .key("turn-live-working-indicator")
                   .class("pm-status-line")
@@ -14593,17 +14871,24 @@ export const PsionicMobileApp = Html.component({
               queuedOutboxItems.length === 0 &&
               !model.sendingPrompt &&
               model.activeStatus !== "running"
-                ? h.div.class("pm-status-line").children(
-                    RingGlyph(h, { state: "idle", size: 10, decorative: true }),
-                    h.span("Ready for your prompt.")
-                  )
+                ? isZeratulMode
+                  ? h.div
+                      .class("pm-zmode-empty")
+                      .attrs({ "data-testid": "zeratul-empty-state" })
+                      .children(
+                        h.span.class("pm-zmode-empty-text").children(ZERATUL_EMPTY_STATE_COPY)
+                      )
+                  : h.div.class("pm-status-line").children(
+                      RingGlyph(h, { state: "idle", size: 10, decorative: true }),
+                      h.span("Ready for your prompt.")
+                    )
                 : null
             ),
-          !model.followingTail || composerCollapsed
+          !model.followingTail || (!isZeratulMode && composerCollapsed)
             ? h.div
                 .key("thread-floating-controls")
                 .class(
-                  composerCollapsed
+                  !isZeratulMode && composerCollapsed
                     ? "pm-thread-floating-controls pm-thread-floating-controls-bottom"
                     : "pm-thread-floating-controls pm-thread-floating-controls-above-composer"
                 )
@@ -14628,7 +14913,7 @@ export const PsionicMobileApp = Html.component({
                             : "↓ Latest"
                         )
                     : null,
-                  composerCollapsed
+                  !isZeratulMode && composerCollapsed
                     ? h.button
                         .key("expand-composer-btn")
                         .class("pm-mini-pill pm-mini-pill-accent")
@@ -14639,7 +14924,7 @@ export const PsionicMobileApp = Html.component({
                         })
                         .on("click", MobileMsg.ExpandComposerRequested())
                         .children("+")
-                    : model.composerForceExpanded === true && !model.followingTail
+                    : !isZeratulMode && model.composerForceExpanded === true && !model.followingTail
                       ? h.button
                           .key("collapse-composer-btn")
                           .class("pm-mini-pill")
@@ -14653,8 +14938,30 @@ export const PsionicMobileApp = Html.component({
                       : null
                 )
             : null,
-          h.div
-            .key("composer-dock")
+          isZeratulMode
+            ? renderZeratulComposer(h, {
+                draft: model.composerDraft ?? "",
+                isStreaming: model.activeStatus === "running",
+                disabled: hosts.length === 0,
+                canSend:
+                  (model.composerDraft ?? "").trim().length > 0 ||
+                  (typeof document !== "undefined" &&
+                    Boolean(
+                      (
+                        document.getElementById("pm-composer-input") as HTMLTextAreaElement | null
+                      )?.value?.trim()
+                    )),
+                onInput: (value, cursorOffset) =>
+                  MobileMsg.ComposerDraftUpdated({ value, cursorOffset }),
+                onKeyDown: (ev) =>
+                  ev.key === "Enter" && !ev.shift && !ev.composing
+                    ? MobileMsg.SubmitComposerRequested()
+                    : undefined,
+                onSend: MobileMsg.SubmitComposerRequested(),
+                onStop: MobileMsg.AbortTurnRequested()
+              })
+            : h.div
+                .key("composer-dock")
             .class(
               composerCollapsed
                 ? "pm-composer-dock pm-composer-dock-collapsed"
@@ -15146,6 +15453,17 @@ export const PsionicMobileApp = Html.component({
               })
             : null,
           h.div
+            .class("pm-zmode-hosts-mode-row")
+            .attrs({ "data-testid": "hosts-ui-mode-row" })
+            .children(
+              h.div.class("pm-zmode-section-label").children("Interface mode"),
+              renderUiModeToggle(h, {
+                mode: uiMode,
+                onSelectMode: (mode) => MobileMsg.SetUiMode({ mode }),
+                testId: "hosts-ui-mode-toggle"
+              })
+            ),
+          h.div
             .class("pm-ota-row")
             .attrs({ "data-testid": "hosts-ota-row" })
             .children(
@@ -15245,6 +15563,149 @@ export const PsionicMobileApp = Html.component({
       })
     }
 
+    const renderZeratulPairScreen = () =>
+      h.section
+        .class("pm-zmode-pair-pane")
+        .attrs({ "data-testid": "pairing-gate" })
+        .children(
+          pendingPreview !== undefined
+            ? h.div.class("pm-zmode-pair-stack").children(
+                renderConfirmHostCard(pendingPreview),
+                model.errorNotice
+                  ? h.div
+                      .class("pm-status-line pm-status-alert")
+                      .attrs({ "data-testid": "error-banner" })
+                      .children(model.errorNotice)
+                  : null
+              )
+            : h.div
+                .key("zmode-pair-frame")
+                .class("pm-zmode-pair-stack")
+                .attrs({ "data-testid": "pairing-gate-frame" })
+                .children(
+                  h.div.class("pm-zmode-pair-top").children(
+                    h.h2.class("pm-zmode-pair-title").children("Pair"),
+                    hosts.length > 0 && model.zeratulAddingHost === true
+                      ? renderActionButton({
+                          size: "sm",
+                          onClick: MobileMsg.CancelZeratulPairNewHostRequested(),
+                          testId: "zeratul-pair-cancel-btn",
+                          label: "Cancel"
+                        })
+                      : null
+                  ),
+                  h.div
+                    .class("pm-pair-cmd-row")
+                    .attrs({ "data-testid": "pair-cmd-block" })
+                    .children(
+                      h.div.class("pm-pair-cmd-left").children(
+                        h.span.class("pm-pair-cmd-prompt").attrs({ "aria-hidden": "true" }).children("$"),
+                        h.code.class("pm-pair-cmd-code").children("psi pair")
+                      ),
+                      ArcadeCopyButton(h, {
+                        text: "psi pair",
+                        ariaLabel: "Copy command",
+                        testId: "copy-pair-cmd-btn"
+                      })
+                    ),
+                  renderActionButton({
+                    primary: true,
+                    block: true,
+                    disabled: model.pairingBusy,
+                    onClick: MobileMsg.ScanQrRequested(),
+                    testId: "scan-qr-btn",
+                    label: "Scan QR"
+                  }),
+                  renderDirectLinkForm(),
+                  renderLanSection(),
+                  model.errorNotice
+                    ? h.div
+                        .class("pm-status-line pm-status-alert")
+                        .attrs({ "data-testid": "error-banner" })
+                        .children(model.errorNotice)
+                    : null
+                )
+        )
+
+    if (isZeratulMode) {
+      const bootChecking = !model.interactiveMarked && model.loadingInbox
+      if (model.activeTab === "gym" && !bootChecking) {
+        return h.main
+          .class("pm-shell pm-zmode-shell")
+          .attrs({
+            "data-color-theme": "psionic",
+            "data-ui-mode": "zeratul",
+            "data-testid": "psionic-mobile-root"
+          })
+          .children(renderZealotGym(hosts.length === 0))
+      }
+      if (hosts.length === 0 || model.zeratulAddingHost === true || pendingPreview !== undefined) {
+        const gateWorking = bootChecking || model.pairingBusy
+        return h.main
+          .class("pm-shell pm-zmode-shell")
+          .attrs({
+            "data-color-theme": "psionic",
+            "data-ui-mode": "zeratul",
+            "data-testid": "psionic-mobile-root"
+          })
+          .children(
+            gateWorking
+              ? h.div.class("pm-top-chrome pm-top-chrome-gate").children(
+                  h.header.class("pm-header").children(
+                    h.div.class("pm-status-cluster").children(
+                      ArcadeActivityIndicator(h, {
+                        type: "small",
+                        size: 24,
+                        strokeWidth: 2.5,
+                        testId: "header-arcade-spinner"
+                      })
+                    )
+                  )
+                )
+              : null,
+            bootChecking ? null : renderZeratulPairScreen()
+          )
+      }
+      const activeZeratulHost =
+        hosts.find((hst) => hst.hostId === model.activeHostId) ??
+        hosts.find((hst) => hst.reachability === "connected") ??
+        hosts[0]
+      return DrawerProvider(h, {
+        key: "mobile-drawer-provider",
+        props: {},
+        view: () =>
+          h.main
+            .class("pm-shell pm-zmode-shell")
+            .attrs({
+              "data-color-theme": "psionic",
+              "data-ui-mode": "zeratul",
+              "data-testid": "psionic-mobile-root"
+            })
+            .children(
+              renderThread(),
+              renderZeratulMenuDrawer(h, {
+                open: model.zeratulMenuOpen === true,
+                uiMode,
+                activeSessionId: model.activeSessionId,
+                recentChats: liveSessions,
+                host: activeZeratulHost,
+                otaStatus,
+                otaChecking: model.otaChecking === true,
+                otaApplying: model.otaApplying === true,
+                onClose: MobileMsg.CloseZeratulMenuRequested(),
+                onSelectUiMode: (mode) => MobileMsg.SetUiMode({ mode }),
+                onOpenChat: (hostId, sessionId) =>
+                  MobileMsg.OpenLiveSession({ hostId, sessionId }),
+                onReconnect: (hostId) => MobileMsg.RaceHostsRequested({ hostId }),
+                onPairNewMac: MobileMsg.OpenZeratulPairNewHostRequested(),
+                onUnpair: (hostId) => MobileMsg.RemoveHostRequested({ hostId }),
+                onCheckOta: MobileMsg.OtaCheckRequested({ silent: false }),
+                onApplyOta: MobileMsg.OtaApplyRequested()
+              })
+            )
+      })
+    }
+
     if (hosts.length === 0 && !cloudAccount.loggedIn) {
       const bootChecking = !model.interactiveMarked && model.loadingInbox
       if (model.unpairedGymOpen && !bootChecking) {
@@ -15252,6 +15713,7 @@ export const PsionicMobileApp = Html.component({
           .class("pm-shell")
           .attrs({
             "data-color-theme": "psionic",
+            "data-ui-mode": "full",
             "data-testid": "psionic-mobile-root"
           })
           .children(
@@ -15268,6 +15730,7 @@ export const PsionicMobileApp = Html.component({
         .class("pm-shell")
         .attrs({
           "data-color-theme": "psionic",
+          "data-ui-mode": "full",
           "data-testid": "psionic-mobile-root"
         })
         .children(
@@ -15305,6 +15768,7 @@ export const PsionicMobileApp = Html.component({
           .class("pm-shell")
           .attrs({
             "data-color-theme": "psionic",
+            "data-ui-mode": "full",
             "data-testid": "psionic-mobile-root"
           })
           .children(
@@ -15657,7 +16121,9 @@ export const PsionicMobileApp = Html.component({
               onOpenContext: MobileMsg.OpenContextDrawerRequested(),
               onOpenVoice: MobileMsg.OpenVoiceSheetRequested(),
               onNewThread: MobileMsg.NewSessionRequested(),
-              onArchiveThread: MobileMsg.ArchiveActiveSessionRequested()
+              onArchiveThread: MobileMsg.ArchiveActiveSessionRequested(),
+              uiMode,
+              onSelectUiMode: (mode) => MobileMsg.SetUiMode({ mode })
             }),
             renderClientMcpConsentSheet(h, {
               prompt: model.clientMcpPrompt as PendingClientMcpConsentItem | undefined,

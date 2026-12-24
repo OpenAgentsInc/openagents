@@ -288,7 +288,7 @@ describe("Stage-3 cross-feature coherence, deep-link routing, single primary but
 
       await Effect.runPromise(
         Effect.gen(function* () {
-          const play = yield* HtmlPlay.make(PsionicMobileApp, {})
+          const play = yield* HtmlPlay.make(PsionicMobileApp, { initialUiMode: "full" })
           yield* Effect.promise(() => new Promise<void>((r) => setTimeout(r, 70)))
 
           // Cold-start psioniccode://session opened ses_target_2 directly with ZERO hosts.previewPair calls!
@@ -527,7 +527,7 @@ describe("Stage-3 cross-feature coherence, deep-link routing, single primary but
 
       await Effect.runPromise(
         Effect.gen(function* () {
-          const play = yield* HtmlPlay.make(PsionicMobileApp, {})
+          const play = yield* HtmlPlay.make(PsionicMobileApp, { initialUiMode: "full" })
           yield* Effect.promise(() => new Promise<void>((r) => setTimeout(r, 45)))
 
           yield* play.click(Locator.testId("inbox-shelf-header-local_harnesses"))
@@ -880,7 +880,7 @@ describe("Stage-3 cross-feature coherence, deep-link routing, single primary but
 
       await Effect.runPromise(
         Effect.gen(function* () {
-          const play = yield* HtmlPlay.make(PsionicMobileApp, {})
+          const play = yield* HtmlPlay.make(PsionicMobileApp, { initialUiMode: "full" })
           yield* Effect.promise(() => new Promise<void>((r) => setTimeout(r, 45)))
 
           yield* play.click(Locator.testId("open-live-ses_live_ac_1"))

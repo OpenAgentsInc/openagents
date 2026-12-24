@@ -4805,3 +4805,310 @@ button.pm-compaction-label {
   line-height: 1.48;
   color: var(--oa-ink-secondary);
 }
+
+/* --------------------------------------------------------------------------
+ * Zeratul Mode (Ultra-Minimal Default) & Full Mode Switcher
+ * Zero hex literals; Darklit v2 tokens only; >= 44px touch targets.
+ * -------------------------------------------------------------------------- */
+
+.pm-zmode-shell {
+  background: var(--oa-void);
+}
+
+.pm-zmode-header {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+  padding: calc(env(safe-area-inset-top, 10px) + 2px) 12px 4px 16px;
+  background: var(--oa-void);
+  border-bottom: 1px solid var(--oa-hairline-subtle);
+}
+
+.pm-zmode-header-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.pm-zmode-title {
+  font-family: var(--font-sans);
+  font-size: var(--text-heading, 15px);
+  line-height: 20px;
+  font-weight: 500;
+  color: var(--oa-ink-primary);
+  white-space: nowrap;
+}
+
+.pm-zmode-host-subtle {
+  font-family: var(--font-sans);
+  font-size: var(--text-micro, 12px);
+  line-height: 16px;
+  color: var(--oa-ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pm-zmode-header-right {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 2px;
+}
+
+.pm-zmode-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--oa-ink-primary);
+  font-family: var(--font-sans);
+  cursor: pointer;
+}
+
+.pm-zmode-icon-btn:active {
+  background: var(--oa-surface-2);
+}
+
+.pm-zmode-empty {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 48vh;
+  padding: 24px;
+  text-align: center;
+}
+
+.pm-zmode-empty-text {
+  font-family: var(--font-sans);
+  font-size: var(--text-body, 14px);
+  line-height: 22px;
+  font-weight: 400;
+  color: var(--oa-ink-muted);
+}
+
+.pm-zmode-composer-dock {
+  position: relative;
+  z-index: 2;
+  flex-shrink: 0;
+  padding: 8px 12px calc(env(safe-area-inset-bottom, 10px) + 8px) 12px;
+  background: var(--oa-void);
+}
+
+html[data-kb-open="true"] .pm-zmode-composer-dock {
+  padding-bottom: 8px;
+}
+
+.pm-zmode-composer {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  width: 100%;
+  padding: 4px 4px 4px 12px;
+  border: 1px solid var(--oa-hairline);
+  border-radius: 20px;
+  background: var(--oa-surface-1);
+  font-family: var(--font-sans);
+}
+
+.pm-zmode-textarea {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 36px;
+  height: 36px;
+  max-height: 132px;
+  padding: 8px 0;
+  border: 0;
+  background: transparent;
+  color: var(--oa-ink-primary);
+  font-family: var(--font-sans);
+  font-size: var(--text-body, 14px);
+  line-height: 20px;
+  resize: none;
+  outline: none;
+  overflow-y: auto;
+}
+
+.pm-zmode-textarea::placeholder {
+  color: var(--oa-ink-muted);
+}
+
+.pm-zmode-action-btn {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid var(--oa-hairline);
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--oa-ink-primary);
+  font-family: var(--font-sans);
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.pm-zmode-action-btn.is-solid {
+  background: var(--oa-ink-primary);
+  border-color: var(--oa-ink-primary);
+  color: var(--oa-ink-inverse, var(--oa-void));
+}
+
+.pm-zmode-action-btn.is-disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.pm-zmode-drawer-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-bottom: 12px;
+}
+
+.pm-zmode-drawer-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pm-zmode-recent-list {
+  max-height: 180px;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  border: 1px solid var(--oa-hairline-subtle);
+  border-radius: 10px;
+}
+
+.pm-zmode-section-label {
+  font-family: var(--font-sans);
+  font-size: var(--text-micro, 12px);
+  line-height: 16px;
+  font-weight: 500;
+  color: var(--oa-ink-muted);
+}
+
+.pm-zmode-segmented {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--oa-hairline);
+  border-radius: 10px;
+  background: var(--oa-surface-0);
+}
+
+.pm-zmode-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--oa-ink-muted);
+  font-family: var(--font-sans);
+  font-size: var(--text-ui, 13px);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.pm-zmode-seg-btn.is-active {
+  background: var(--oa-ink-primary);
+  color: var(--oa-ink-inverse, var(--oa-void));
+}
+
+.pm-zmode-host-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+}
+
+.pm-zmode-host-label {
+  font-family: var(--font-sans);
+  font-size: var(--text-ui, 13px);
+  line-height: 18px;
+  color: var(--oa-ink-primary);
+}
+
+.pm-zmode-host-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pm-zmode-ota-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--oa-hairline-subtle);
+}
+
+.pm-zmode-pair-pane {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: calc(env(safe-area-inset-top, 16px) + 16px) 24px calc(env(safe-area-inset-bottom, 16px) + 24px) 24px;
+  background: var(--oa-void);
+  overflow-y: auto;
+}
+
+.pm-zmode-pair-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+  max-width: 360px;
+}
+
+.pm-zmode-pair-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 36px;
+}
+
+.pm-zmode-pair-title {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: var(--text-title, 20px);
+  line-height: 26px;
+  font-weight: 500;
+  color: var(--oa-ink-primary);
+}
+
+.pm-zmode-hosts-mode-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--oa-hairline);
+  border-radius: 12px;
+  background: var(--oa-surface-1);
+}
