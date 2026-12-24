@@ -642,8 +642,9 @@ describe("Stage-3 cross-feature coherence, deep-link routing, single primary but
         yield* play.expect(Locator.testId("pm-voice-duplex-sheet")).toExist()
         yield* play.expect(Locator.attr("data-variant", "solid")).toHaveText(/Start voice|End voice/)
 
-        // Open New Thread drawer -> Voice sheet closes automatically, still exactly 1 solid button!
-        yield* play.click(Locator.testId("thread-new-btn"))
+        // Open New Thread via `⋯` Thread Actions -> Voice sheet closes automatically, still exactly 1 solid button!
+        yield* play.click(Locator.testId("thread-more-btn"))
+        yield* play.click(Locator.testId("thread-action-new"))
         yield* play.expect(Locator.testId("new-thread-drawer")).toExist()
         yield* play.expect(Locator.testId("pm-voice-duplex-sheet")).toBeAbsent()
         yield* play.expect(Locator.attr("data-variant", "solid")).toHaveText("Start thread")
@@ -1154,8 +1155,8 @@ describe("Stage-3 cross-feature coherence, deep-link routing, single primary but
       }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
     )
 
-    // 3. observed_active catalog thread keeps external-resume-btn rendered + disabled and Fork as sole solid button;
-    //    Hosts tab demotes new-thread-btn to ghost so scan-qr-btn remains the sole solid button!
+    // 3. observed_active catalog thread keeps crisp icon-only Fork button in the header and moves
+    //    disabled Resume cleanly inside the `⋯` Thread Actions overflow sheet!
     const catPreset = findMobileScreenPreset("sheet-external-cli")
     expect(catPreset).toBeDefined()
     await Effect.runPromise(
@@ -1166,11 +1167,11 @@ describe("Stage-3 cross-feature coherence, deep-link routing, single primary but
             activeCatalogControlMode: "observed_active"
           }
         })
+        yield* play.expect(Locator.testId("external-fork-btn")).toHaveAttribute("aria-label", "Fork thread")
+        yield* play.expect(Locator.testId("external-resume-btn")).toBeAbsent()
+        yield* play.click(Locator.testId("thread-more-btn"))
+        yield* play.expect(Locator.testId("thread-actions-drawer")).toExist()
         yield* play.expect(Locator.testId("external-resume-btn")).toBeDisabled()
-        yield* play
-          .expect(Locator.testId("external-resume-btn"))
-          .toHaveAttribute("aria-disabled", "true")
-        yield* play.expect(Locator.attr("data-variant", "solid")).toHaveText("Fork")
       }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
     )
 

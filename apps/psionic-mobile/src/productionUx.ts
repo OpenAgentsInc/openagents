@@ -935,3 +935,162 @@ export function renderCatchUpDeckModal<Msg>(
       )
     )
 }
+
+// ---------------------------------------------------------------------------
+// 5. Thread Actions Overflow Sheet (`⋯` menu)
+// ---------------------------------------------------------------------------
+
+export interface ThreadActionsDrawerOptions<Msg> {
+  readonly open: boolean
+  readonly selectionKind: "none" | "live" | "catalog" | "cloud_mirror" | "cloud_sandbox"
+  readonly isCatalogObservedActive: boolean
+  readonly continuingCatalog: boolean
+  readonly hasDiffs: boolean
+  readonly diffSummary: string
+  readonly contextPercent: number
+  readonly onClose: Msg
+  readonly onForkCatalog?: Msg | undefined
+  readonly onResumeCatalog?: Msg | undefined
+  readonly onContinueInCloud?: Msg | undefined
+  readonly onOpenChanges?: Msg | undefined
+  readonly onOpenContext?: Msg | undefined
+  readonly onOpenVoice?: Msg | undefined
+  readonly onNewThread?: Msg | undefined
+  readonly onArchiveThread?: Msg | undefined
+}
+
+export function renderThreadActionsDrawer<Msg>(
+  h: Html.H<Msg>,
+  opts: ThreadActionsDrawerOptions<Msg>
+) {
+  const rows: Array<ReturnType<typeof Row<Msg>>> = []
+
+  if (opts.selectionKind === "catalog") {
+    if (opts.onForkCatalog) {
+      rows.push(
+        Row(h, {
+          key: "act-fork",
+          size: "settings",
+          ring: { state: "active", size: 10 },
+          pair: {
+            primary: "Fork into Psionic",
+            muted: opts.continuingCatalog ? "Forking…" : "Reply from mobile"
+          },
+          onSelect: opts.onForkCatalog,
+          mainTestId: "thread-action-fork"
+        })
+      )
+    }
+    if (opts.onResumeCatalog) {
+      rows.push(
+        Row(h, {
+          key: "act-resume",
+          size: "settings",
+          disabled: opts.isCatalogObservedActive || opts.continuingCatalog,
+          ring: { state: "idle", size: 10 },
+          pair: {
+            primary: "Resume natively",
+            muted: opts.isCatalogObservedActive ? "Running on Mac · use Fork" : "Continue CLI session"
+          },
+          onSelect: opts.onResumeCatalog,
+          mainTestId: "external-resume-btn"
+        })
+      )
+    }
+  }
+
+  if (opts.selectionKind === "cloud_mirror" && opts.onContinueInCloud) {
+    rows.push(
+      Row(h, {
+        key: "act-cloud",
+        size: "settings",
+        ring: { state: "active", size: 10 },
+        pair: { primary: "Continue in Cloud", muted: "Open sandbox" },
+        onSelect: opts.onContinueInCloud,
+        mainTestId: "thread-action-cloud"
+      })
+    )
+  }
+
+  if ((opts.selectionKind === "live" || opts.hasDiffs) && opts.onOpenChanges) {
+    rows.push(
+      Row(h, {
+        key: "act-diff",
+        size: "settings",
+        ring: { state: opts.hasDiffs ? "semantic" : "idle", tone: opts.hasDiffs ? "info" : undefined, size: 10 },
+        pair: { primary: "Changes", muted: opts.diffSummary },
+        onSelect: opts.onOpenChanges,
+        mainTestId: "thread-action-changes"
+      })
+    )
+  }
+
+  if (opts.selectionKind === "live") {
+    if (opts.onOpenContext) {
+      rows.push(
+        Row(h, {
+          key: "act-ctx",
+          size: "settings",
+          ring: { state: "idle", size: 10 },
+          pair: { primary: "Context window", muted: `${opts.contextPercent}% used` },
+          onSelect: opts.onOpenContext,
+          mainTestId: "thread-action-context"
+        })
+      )
+    }
+    if (opts.onOpenVoice) {
+      rows.push(
+        Row(h, {
+          key: "act-voice",
+          size: "settings",
+          ring: { state: "idle", size: 10 },
+          pair: { primary: "Voice call", muted: "Hands-free AEC" },
+          onSelect: opts.onOpenVoice,
+          mainTestId: "thread-action-voice"
+        })
+      )
+    }
+    if (opts.onNewThread) {
+      rows.push(
+        Row(h, {
+          key: "act-new",
+          size: "settings",
+          ring: { state: "idle", size: 10 },
+          pair: { primary: "New thread", muted: "Start fresh" },
+          onSelect: opts.onNewThread,
+          mainTestId: "thread-action-new"
+        })
+      )
+    }
+  }
+
+  if (opts.onArchiveThread) {
+    rows.push(
+      Row(h, {
+        key: "act-archive",
+        size: "settings",
+        ring: { state: "idle", size: 10 },
+        pair: { primary: "Archive thread", muted: "Move out of Inbox" },
+        onSelect: opts.onArchiveThread,
+        mainTestId: "thread-action-archive"
+      })
+    )
+  }
+
+  return Drawer(h, {
+    key: "mobile-thread-actions-drawer",
+    open: opts.open,
+    onClose: opts.onClose,
+    title: "Thread",
+    swipeDirection: "down",
+    className: "pm-diff-drawer",
+    testId: "thread-actions-drawer",
+    children: h.div.class("pm-diff-drawer-stack").children(
+      RowList(h, {
+        label: "Thread actions",
+        dividers: true,
+        children: rows
+      })
+    )
+  })
+}

@@ -207,7 +207,8 @@ import {
   renderCatchUpDeckModal,
   renderContextBreakdownDrawer,
   renderOnePickerSheet,
-  renderSessionContextRing
+  renderSessionContextRing,
+  renderThreadActionsDrawer
 } from "./productionUx.ts"
 import {
   appendCatalogDeltaEvents,
@@ -506,6 +507,7 @@ export const MobileModel = Schema.Struct({
   onePickerSearch: Schema.optional(Schema.String),
   contextDrawerOpen: Schema.optional(Schema.Boolean),
   catchUpOpen: Schema.optional(Schema.Boolean),
+  threadActionsOpen: Schema.optional(Schema.Boolean),
   catchUpIndex: Schema.optional(Schema.Number),
   catchUpDismissedKeys: Schema.optional(Schema.Array(Schema.String)),
   unreadBelowCount: Schema.optional(Schema.Number),
@@ -903,6 +905,8 @@ export const MobileMsg = UiSchema.TaggedEnum({
   CompactContextRequested: {},
   OpenCatchUpRequested: {},
   CloseCatchUpRequested: {},
+  OpenThreadActionsRequested: {},
+  CloseThreadActionsRequested: {},
   CatchUpKeepItem: { rowKey: Schema.String },
   CatchUpArchiveItem: { rowKey: Schema.String, title: Schema.String },
   CatchUpOpenSession: { hostId: Schema.String, sessionId: Schema.String },
@@ -5229,6 +5233,7 @@ const CLOSED_MODAL_SHEETS = {
   onePickerOpen: false,
   contextDrawerOpen: false,
   catchUpOpen: false,
+  threadActionsOpen: false,
   attachSourceDrawerOpen: false,
   voiceSheetOpen: false,
   terminalVtOpen: false,
@@ -7685,6 +7690,19 @@ export const PsionicMobileApp = Html.component({
         ...$.model,
         catchUpOpen: false
       }),
+    OpenThreadActionsRequested: ($) => {
+      triggerMobileHaptic("light")
+      return $.set({
+        ...$.model,
+        ...CLOSED_MODAL_SHEETS,
+        threadActionsOpen: true
+      })
+    },
+    CloseThreadActionsRequested: ($) =>
+      $.set({
+        ...$.model,
+        threadActionsOpen: false
+      }),
     CatchUpKeepItem: ($, { rowKey }) => {
       triggerMobileHaptic("medium")
       const dismissed = new Set($.model.catchUpDismissedKeys ?? [])
@@ -10135,6 +10153,19 @@ export const PsionicMobileApp = Html.component({
       !showOnePickerModal &&
       !showContextModal &&
       (model.catchUpOpen ?? false)
+    const showThreadActionsModal =
+      !hasClientMcpModal &&
+      !showVoiceModal &&
+      !showNewThreadModal &&
+      !showThreadControlsModal &&
+      !showAttachModal &&
+      !showDiffModal &&
+      !showTerminalVtModal &&
+      !showSubagentModal &&
+      !showOnePickerModal &&
+      !showContextModal &&
+      !showCatchUpModal &&
+      (model.threadActionsOpen ?? false)
     const anyModalOpen =
       hasClientMcpModal ||
       showVoiceModal ||
@@ -10147,6 +10178,7 @@ export const PsionicMobileApp = Html.component({
       showOnePickerModal ||
       showContextModal ||
       showCatchUpModal ||
+      showThreadActionsModal ||
       model.modelPickerOpen
     const threadContextEstimate = estimateThreadContextUsage(transcriptItems, model.activeModel)
     const voiceStateSnapshot =
@@ -11483,7 +11515,7 @@ export const PsionicMobileApp = Html.component({
                       .class(
                         effectiveDiffs.length > 0
                           ? "pm-appbar-icon-btn pm-appbar-diff-pill is-active"
-                          : "pm-appbar-icon-btn pm-appbar-diff-pill"
+                          : "pm-appbar-icon-btn"
                       )
                       .attrs({
                         type: "button",
@@ -11500,7 +11532,23 @@ export const PsionicMobileApp = Html.component({
                       .children(
                         effectiveDiffs.length > 0
                           ? `+${totalDiffAdds} -${totalDiffDels}`
-                          : "Changes"
+                          : h.svg
+                              .attrs({
+                                width: "14",
+                                height: "14",
+                                viewBox: "0 0 24 24",
+                                fill: "none",
+                                stroke: "currentColor",
+                                "stroke-width": "2",
+                                "stroke-linecap": "round",
+                                "stroke-linejoin": "round",
+                                "aria-hidden": "true"
+                              })
+                              .children(
+                                h.path.attrs({ d: "M12 3v14" }),
+                                h.path.attrs({ d: "M5 10h14" }),
+                                h.path.attrs({ d: "M5 21h14" })
+                              )
                       )
                   : null,
                 model.activeSelectionKind === "live"
@@ -11562,29 +11610,11 @@ export const PsionicMobileApp = Html.component({
                   : null,
                 model.activeSelectionKind === "catalog"
                   ? h.button
-                      .class("pm-appbar-icon-btn pm-appbar-pill-label")
+                      .class("pm-appbar-icon-btn pm-appbar-fork-icon")
                       .attrs({
                         type: "button",
-                        "data-variant": "ghost",
-                        "aria-disabled":
-                          isCatalogObservedActive || model.continuingCatalog ? "true" : undefined,
-                        "data-testid": "external-resume-btn"
-                      })
-                      .prop("disabled", Boolean(isCatalogObservedActive || model.continuingCatalog))
-                      .on(
-                        "click",
-                        MobileMsg.ContinueCatalogRequested({
-                          prompt: undefined,
-                          mode: "native_resume"
-                        })
-                      )
-                      .children("Resume")
-                  : null,
-                model.activeSelectionKind === "catalog"
-                  ? h.button
-                      .class("pm-appbar-icon-btn pm-appbar-pill-primary")
-                      .attrs({
-                        type: "button",
+                        "aria-label": "Fork thread",
+                        title: "Fork into Psionic",
                         "data-variant": isForkPrimary ? "solid" : "ghost",
                         "aria-disabled": model.continuingCatalog ? "true" : undefined,
                         "data-testid": "external-fork-btn"
@@ -11597,14 +11627,41 @@ export const PsionicMobileApp = Html.component({
                           mode: "psionic_fork"
                         })
                       )
-                      .children(model.continuingCatalog ? "…" : "Fork")
+                      .children(
+                        h.svg
+                          .attrs({
+                            width: "15",
+                            height: "15",
+                            viewBox: "0 0 24 24",
+                            fill: "none",
+                            stroke: "currentColor",
+                            "stroke-width": "2",
+                            "stroke-linecap": "round",
+                            "stroke-linejoin": "round",
+                            "aria-hidden": "true"
+                          })
+                          .children(
+                            h.circle.attrs({ cx: "12", cy: "18", r: "3" }),
+                            h.circle.attrs({ cx: "6", cy: "6", r: "3" }),
+                            h.circle.attrs({ cx: "18", cy: "6", r: "3" }),
+                            h.path.attrs({ d: "M18 9v2c0 .6-.4 1-1 1H7c-.6 0-1-.4-1-1V9" }),
+                            h.path.attrs({ d: "M12 12v3" })
+                          ),
+                        h.span.class("sr-only").children("Fork")
+                      )
                   : model.activeSelectionKind === "cloud_mirror" &&
                       model.activeOriginHostId &&
                       model.activeOriginSessionId
                     ? h.button
-                        .class("pm-appbar-icon-btn pm-appbar-pill-primary")
+                        .class("pm-appbar-icon-btn pm-appbar-fork-icon")
                         .attrs({
                           type: "button",
+                          "aria-label": model.activeContinuedConversationId
+                            ? "Open Cloud"
+                            : "Continue in Cloud",
+                          title: model.activeContinuedConversationId
+                            ? "Open Cloud"
+                            : "Continue in Cloud",
                           "data-variant": isCloudPrimary ? "solid" : "ghost",
                           "aria-disabled": model.continuingInCloud ? "true" : undefined,
                           "data-testid": "pm-continue-in-cloud-button"
@@ -11626,7 +11683,28 @@ export const PsionicMobileApp = Html.component({
                               })
                         )
                         .children(
-                          model.activeContinuedConversationId ? "Open Cloud" : "Continue in Cloud"
+                          h.svg
+                            .attrs({
+                              width: "15",
+                              height: "15",
+                              viewBox: "0 0 24 24",
+                              fill: "none",
+                              stroke: "currentColor",
+                              "stroke-width": "2",
+                              "stroke-linecap": "round",
+                              "stroke-linejoin": "round",
+                              "aria-hidden": "true"
+                            })
+                            .children(
+                              h.path.attrs({
+                                d: "M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"
+                              })
+                            ),
+                          h.span
+                            .class("sr-only")
+                            .children(
+                              model.activeContinuedConversationId ? "Open Cloud" : "Continue in Cloud"
+                            )
                         )
                     : model.activeStatus === "running"
                       ? h.button
@@ -11651,34 +11729,30 @@ export const PsionicMobileApp = Html.component({
                                 h.rect.attrs({ x: "6", y: "6", width: "12", height: "12", rx: "2" })
                               )
                           )
-                      : h.button
-                          .class("pm-appbar-icon-btn")
-                          .attrs({
-                            type: "button",
-                            "aria-label": "New thread",
-                            "data-testid": "thread-new-btn"
-                          })
-                          .on("click", MobileMsg.NewSessionRequested())
-                          .children(
-                            h.svg
-                              .attrs({
-                                width: "14",
-                                height: "14",
-                                viewBox: "0 0 24 24",
-                                fill: "none",
-                                stroke: "currentColor",
-                                "stroke-width": "2.1",
-                                "stroke-linecap": "round",
-                                "stroke-linejoin": "round",
-                                "aria-hidden": "true"
-                              })
-                              .children(
-                                h.path.attrs({ d: "M12 20h9" }),
-                                h.path.attrs({
-                                  d: "M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"
-                                })
-                              )
-                          )
+                      : null,
+                h.button
+                  .class("pm-appbar-icon-btn")
+                  .attrs({
+                    type: "button",
+                    "aria-label": "More thread actions",
+                    "data-testid": "thread-more-btn"
+                  })
+                  .on("click", MobileMsg.OpenThreadActionsRequested())
+                  .children(
+                    h.svg
+                      .attrs({
+                        width: "15",
+                        height: "15",
+                        viewBox: "0 0 24 24",
+                        fill: "currentColor",
+                        "aria-hidden": "true"
+                      })
+                      .children(
+                        h.circle.attrs({ cx: "5", cy: "12", r: "1.8" }),
+                        h.circle.attrs({ cx: "12", cy: "12", r: "1.8" }),
+                        h.circle.attrs({ cx: "19", cy: "12", r: "1.8" })
+                      )
+                  )
               )
             ),
           renderOtaUpdatePill(),
@@ -13521,6 +13595,52 @@ export const PsionicMobileApp = Html.component({
                   hostId: item.hostId,
                   sessionId: item.sessionId
                 })
+            }),
+            renderThreadActionsDrawer(h, {
+              open: showThreadActionsModal,
+              selectionKind: model.activeSelectionKind,
+              isCatalogObservedActive:
+                model.activeSelectionKind === "catalog" &&
+                model.activeCatalogControlMode === "observed_active",
+              continuingCatalog: model.continuingCatalog,
+              hasDiffs: effectiveDiffs.length > 0,
+              diffSummary:
+                effectiveDiffs.length > 0
+                  ? `+${totalDiffAdds} -${totalDiffDels} · ${effectiveDiffs.length} files`
+                  : "No uncommitted changes",
+              contextPercent: threadContextEstimate.percent,
+              onClose: MobileMsg.CloseThreadActionsRequested(),
+              onForkCatalog: MobileMsg.ContinueCatalogRequested({
+                prompt: undefined,
+                mode: "psionic_fork"
+              }),
+              onResumeCatalog: MobileMsg.ContinueCatalogRequested({
+                prompt: undefined,
+                mode: "native_resume"
+              }),
+              onContinueInCloud:
+                model.activeOriginHostId && model.activeOriginSessionId
+                  ? model.activeContinuedConversationId
+                    ? MobileMsg.OpenCloudSandbox({
+                        conversationId: model.activeContinuedConversationId,
+                        title: model.activeTitle,
+                        cwd: model.activeCloudCwd ?? "cloud-sandbox",
+                        model: model.activeModel || DEFAULT_CLOUD_MODEL,
+                        seedItems: model.transcriptItems
+                      })
+                    : MobileMsg.ContinueInCloudRequested({
+                        originHostId: model.activeOriginHostId,
+                        originSessionId: model.activeOriginSessionId
+                      })
+                  : undefined,
+              onOpenChanges: MobileMsg.OpenDiffDrawerRequested({
+                focusFile: undefined,
+                scope: "all"
+              }),
+              onOpenContext: MobileMsg.OpenContextDrawerRequested(),
+              onOpenVoice: MobileMsg.OpenVoiceSheetRequested(),
+              onNewThread: MobileMsg.NewSessionRequested(),
+              onArchiveThread: MobileMsg.ArchiveActiveSessionRequested()
             }),
             renderClientMcpConsentSheet(h, {
               prompt: model.clientMcpPrompt as PendingClientMcpConsentItem | undefined,

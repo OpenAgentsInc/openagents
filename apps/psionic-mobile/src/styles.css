@@ -3752,3 +3752,9 @@ button.pm-compaction-label {
   font-weight: 550;
   cursor: pointer;
 }
+
+.pm-appbar-fork-icon {
+  border-color: var(--oa-arcade-tint);
+  color: var(--oa-arcade-tint);
+  background: var(--oa-arcade-wash-subtle);
+}
