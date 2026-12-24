@@ -1152,14 +1152,21 @@ html[data-kb-open="true"] .pm-thread-floating-controls-bottom {
   flex-direction: column;
   justify-content: center;
   width: 100%;
-  max-width: 420px;
+  max-width: 400px;
   margin-inline: auto;
-  padding-top: 16px;
-  padding-right: 24px;
-  padding-bottom: calc(env(safe-area-inset-bottom, 16px) + 24px);
-  padding-left: 24px;
+  padding: 8px 20px calc(env(safe-area-inset-bottom, 16px) + 28px);
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+
+.pm-top-chrome-gate .pm-header {
+  border-bottom: 0;
+  min-height: 44px;
+}
+
+.pm-top-chrome-gate .pm-status-cluster [data-testid="status-ring"] {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .pm-gate-center {
@@ -1172,18 +1179,152 @@ html[data-kb-open="true"] .pm-thread-floating-controls-bottom {
 .pm-gate-stack {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
   width: 100%;
+}
+
+.pm-gate-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+  text-align: center;
+}
+
+.pm-gate-emblem {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  border: 1px solid var(--oa-hairline);
+  border-radius: 14px;
+  background: var(--oa-surface, var(--oa-void));
+  color: var(--oa-ink-primary);
 }
 
 .pm-gate-heading {
   margin: 0;
   font-family: var(--font-sans);
-  font-size: 24px;
+  font-size: 26px;
   line-height: 30px;
-  font-weight: 500;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  color: var(--oa-ink-primary);
+}
+
+.pm-gate-subtitle {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  line-height: 19px;
+  color: var(--oa-ink-muted);
+}
+
+.pm-gate-card,
+.pm-gate-offline-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--oa-hairline-subtle);
+  border-radius: 16px;
+  background: var(--oa-surface, var(--oa-void));
+}
+
+.pm-gate-offline-card {
+  gap: 10px;
+  padding: 14px 16px;
+}
+
+.pm-gate-offline-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pm-gate-offline-title {
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--oa-ink-primary);
+}
+
+.pm-gate-offline-sub {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--oa-ink-muted);
+}
+
+.pm-gate-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 2px 0;
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  color: var(--oa-ink-muted);
+}
+
+.pm-gate-divider::before,
+.pm-gate-divider::after {
+  content: "";
+  flex: 1 1 auto;
+  height: 1px;
+  background: var(--oa-hairline-subtle);
+}
+
+/* Strip protruding L-brackets on Pairing Gate primary CTA for clean iOS OLED polish */
+.pm-gate-pane .oa-arcade-arwes-btn {
+  width: 100%;
+  min-height: 48px;
+  padding: 0 16px;
+  border: 1px solid var(--oa-ink-primary);
+  border-radius: 12px;
+  background: var(--oa-ink-primary);
+  color: var(--oa-void);
+  font-family: var(--font-sans);
+  font-size: 15px;
+  font-weight: 600;
   letter-spacing: -0.01em;
-  color: var(--oa-arcade-white);
+}
+
+.pm-gate-pane .oa-arcade-arwes-btn .oa-arcade-frame {
+  display: none;
+}
+
+.pm-gate-pane .oa-arcade-arwes-btn .oa-arcade-arwes-btn-inner {
+  padding: 0;
+  color: var(--oa-void);
+}
+
+.pm-gate-pane .oa-arcade-arwes-btn .oa-arcade-arwes-btn-label {
+  color: var(--oa-void);
+  font-weight: 600;
+}
+
+/* Clean uniform rounded HUD buttons inside the Pairing Gate */
+.pm-gate-pane .oa-arcade-btn[data-preset="hud"] {
+  min-height: 42px;
+  border: 1px solid var(--oa-hairline);
+  border-radius: 10px;
+  background: var(--oa-void);
+  color: var(--oa-ink-primary);
+  font-family: var(--font-sans);
+  font-size: 13.5px;
+  font-weight: 550;
+}
+
+.pm-gate-pane [data-testid="lan-discovery-section"] .pm-actions-row {
+  width: 100%;
+}
+
+.pm-gate-pane [data-testid="discover-lan-btn"] {
+  width: 100%;
+  flex: 1 1 auto;
 }
 
 .pm-pair-cmd-row {
@@ -1191,11 +1332,25 @@ html[data-kb-open="true"] .pm-thread-floating-controls-bottom {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  min-height: 48px;
-  padding: 6px 10px 6px 16px;
-  border: 1px solid var(--oa-arcade-separator);
-  border-radius: 8px;
-  background: var(--oa-arcade-wash-subtle);
+  min-height: 44px;
+  padding: 4px 8px 4px 14px;
+  border: 1px solid var(--oa-hairline-subtle);
+  border-radius: 10px;
+  background: var(--oa-void);
+}
+
+.pm-pair-cmd-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.pm-pair-cmd-prompt {
+  font-family: var(--font-mono);
+  font-size: 13.5px;
+  color: var(--oa-ink-muted);
+  user-select: none;
 }
 
 .pm-shell .pm-pair-cmd-code {
@@ -1204,9 +1359,9 @@ html[data-kb-open="true"] .pm-thread-floating-controls-bottom {
   border-radius: 0;
   background: transparent;
   font-family: var(--font-mono);
-  font-size: 15px;
+  font-size: 14px;
   line-height: 20px;
-  color: var(--oa-arcade-corner);
+  color: var(--oa-arcade-tint);
   user-select: text;
 }
 
@@ -1223,14 +1378,14 @@ html[data-kb-open="true"] .pm-thread-floating-controls-bottom {
 
 .pm-pair-input {
   width: 100%;
-  min-height: 44px;
+  min-height: 42px;
   padding: 0 12px;
   box-sizing: border-box;
-  border: 1px solid var(--oa-arcade-separator);
-  border-radius: 8px;
+  border: 1px solid var(--oa-hairline-subtle);
+  border-radius: 10px;
   outline: none;
-  background: var(--oa-arcade-wash);
-  color: var(--oa-arcade-white);
+  background: var(--oa-void);
+  color: var(--oa-ink-primary);
   font-family: var(--font-sans);
   font-size: var(--text-body, 14px);
   line-height: 20px;

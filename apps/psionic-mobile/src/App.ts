@@ -13231,34 +13231,75 @@ export const PsionicMobileApp = Html.component({
                   .class("pm-gate-stack")
                   .attrs({ "data-testid": "pairing-gate-frame" })
                   .children(
-                    h.h2.class("pm-gate-heading").children("Pair"),
-                    h.div
-                      .class("pm-pair-cmd-row")
-                      .attrs({ "data-testid": "pair-cmd-block" })
-                      .children(
-                        h.code.class("pm-pair-cmd-code").children("psi pair"),
-                        ArcadeCopyButton(h, {
-                          text: "psi pair",
-                          ariaLabel: "Copy command",
-                          testId: "copy-pair-cmd-btn"
-                        })
+                    h.div.class("pm-gate-hero").children(
+                      h.div.class("pm-gate-emblem").attrs({ "aria-hidden": "true" }).children(
+                        h.svg
+                          .attrs({
+                            width: "22",
+                            height: "22",
+                            viewBox: "0 0 24 24",
+                            fill: "none",
+                            stroke: "currentColor",
+                            "stroke-width": "1.8",
+                            "stroke-linecap": "round",
+                            "stroke-linejoin": "round"
+                          })
+                          .children(
+                            h.rect.attrs({ x: "3", y: "3", width: "7", height: "7", rx: "1.5" }),
+                            h.rect.attrs({ x: "14", y: "3", width: "7", height: "7", rx: "1.5" }),
+                            h.rect.attrs({ x: "3", y: "14", width: "7", height: "7", rx: "1.5" }),
+                            h.path.attrs({ d: "M14 14h3v3h-3zM20 14v3M14 20h6M20 20h0" })
+                          )
                       ),
-                    renderActionButton({
-                      primary: true,
-                      block: true,
-                      disabled: model.pairingBusy,
-                      onClick: MobileMsg.ScanQrRequested(),
-                      testId: "scan-qr-btn",
-                      label: "Scan QR"
-                    }),
-                    renderDirectLinkForm(),
-                    renderLanSection(),
-                    renderActionButton({
-                      block: true,
-                      onClick: MobileMsg.OpenUnpairedGymRequested(),
-                      testId: "open-zealot-gym-btn",
-                      label: "Zealot Gym"
-                    }),
+                      h.h2.class("pm-gate-heading").children("Pair"),
+                      h.p
+                        .class("pm-gate-subtitle")
+                        .children("Run on your Mac, then scan the QR code")
+                    ),
+                    h.div.class("pm-gate-card").children(
+                      h.div
+                        .class("pm-pair-cmd-row")
+                        .attrs({ "data-testid": "pair-cmd-block" })
+                        .children(
+                          h.div.class("pm-pair-cmd-left").children(
+                            h.span.class("pm-pair-cmd-prompt").attrs({ "aria-hidden": "true" }).children("$"),
+                            h.code.class("pm-pair-cmd-code").children("psi pair")
+                          ),
+                          ArcadeCopyButton(h, {
+                            text: "psi pair",
+                            ariaLabel: "Copy command",
+                            testId: "copy-pair-cmd-btn"
+                          })
+                        ),
+                      renderActionButton({
+                        primary: true,
+                        block: true,
+                        disabled: model.pairingBusy,
+                        onClick: MobileMsg.ScanQrRequested(),
+                        testId: "scan-qr-btn",
+                        label: "Scan QR"
+                      }),
+                      h.div.class("pm-gate-divider").children(
+                        h.span.children("or connect manually")
+                      ),
+                      renderDirectLinkForm(),
+                      renderLanSection()
+                    ),
+                    h.div.class("pm-gate-offline-card").children(
+                      h.div.class("pm-gate-offline-head").children(
+                        h.span.class("pm-gate-offline-title").children("On-device"),
+                        h.span.class("pm-zealot-state-pill").children("Offline ready")
+                      ),
+                      h.div
+                        .class("pm-gate-offline-sub")
+                        .children("Zealot 96M + Zeratul 10-file burst locally"),
+                      renderActionButton({
+                        block: true,
+                        onClick: MobileMsg.OpenUnpairedGymRequested(),
+                        testId: "open-zealot-gym-btn",
+                        label: "Zealot Gym"
+                      })
+                    ),
                     model.errorNotice
                       ? h.div
                           .class("pm-status-line pm-status-alert")
