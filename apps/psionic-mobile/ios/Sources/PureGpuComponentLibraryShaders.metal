@@ -12,6 +12,10 @@ struct Cui3dUniforms {
     float accentG;
     float accentB;
     float voiceEnergy;   // 0..1 ribbon energy boost
+    float4 voiceBars0;   // bars 0..3 (0..1 live native PCM spectrum, or < 0 for synthetic carrier)
+    float4 voiceBars1;   // bars 4..7
+    float4 voiceBars2;   // bars 8..11
+    float4 voiceBars3;   // bars 12..15
 };
 
 // ---------------------------------------------------------------------------
@@ -246,14 +250,31 @@ fragment float4 cui3dSlabFragment(
         float2 uv = (in.ptPos - in.rect.xy) / max(in.rect.zw, float2(1.0));
         float barCount = 16.0;
         float bx = uv.x * barCount;
-        float idx = floor(bx);
+        int bIdx = clamp(int(floor(bx)), 0, 15);
+        float idx = float(bIdx);
         float fbx = fract(bx) - 0.5;
         float t = (u.reducedMotion > 0.5) ? 0.8 : u.time;
-        float energy = clamp(in.extra.x + u.voiceEnergy, 0.20, 1.0);
+
+        float liveBar = -1.0;
+        if (bIdx < 4) liveBar = u.voiceBars0[bIdx];
+        else if (bIdx < 8) liveBar = u.voiceBars1[bIdx - 4];
+        else if (bIdx < 12) liveBar = u.voiceBars2[bIdx - 8];
+        else liveBar = u.voiceBars3[bIdx - 12];
+
         float h1 = 0.5 + 0.5 * sin(t * 4.2 + idx * 0.72);
         float h2 = 0.5 + 0.5 * sin(t * 6.9 - idx * 1.15);
         float env = sin(clamp((idx + 0.5) / barCount, 0.0, 1.0) * M_PI_F);
-        float barH = (0.12 + 0.72 * (h1 * 0.62 + h2 * 0.38) * (0.35 + 0.65 * env)) * energy;
+        float synth = 0.12 + 0.72 * (h1 * 0.62 + h2 * 0.38) * (0.35 + 0.65 * env);
+
+        float barH;
+        if (liveBar >= 0.0) {
+            float breath = (0.10 + 0.10 * (h1 * 0.6 + h2 * 0.4) * (0.4 + 0.6 * env)) * clamp(in.extra.x, 0.20, 1.0);
+            barH = clamp(max(breath, 0.10 + liveBar * 0.82 * (0.58 + 0.42 * env)), 0.08, 0.92);
+        } else {
+            float energy = clamp(in.extra.x + u.voiceEnergy, 0.20, 1.0);
+            barH = synth * energy;
+        }
+
         float distY = abs(uv.y - 0.5) * 2.0;
         float inBarX = smoothstep(0.34, 0.22, abs(fbx));
         float inBarY = smoothstep(barH, max(barH - 0.10, 0.0), distY);
@@ -261,8 +282,64 @@ fragment float4 cui3dSlabFragment(
         float barGlow = inBarX * exp(-max(distY - barH, 0.0) * 6.5) * 0.30;
         float3 brightIce = float3(0.76, 0.93, 0.98);
         float3 rgb = in.fillColor.rgb;
+        float topShadow = smoothstep(-halfSz.y, -halfSz.y + 14.0, lp.y);
+        rgb *= (0.80 + 0.20 * topShadow);
         rgb += mix(in.accentColor.rgb, brightIce, clamp(1.0 - distY, 0.0, 1.0) * 0.55) * (bar * 0.92 + barGlow);
+        if (in.extra.z > 0.01) {
+            float border = smoothstep(1.25, 0.0, abs(d + 0.65));
+            rgb += in.accentColor.rgb * border * in.extra.z;
+        }
         return float4(rgb, bodyA * in.fillColor.a);
+    }
+
+    // Kind 8: Analytic SDF Voice & Action Icons (0=Mic, 1=Check, 2=CancelCross, 3=SoundwaveMode)
+    if (kind > 7.5 && kind < 8.5) {
+        float scale = min(halfSz.x, halfSz.y) * 2.0;
+        float2 np = lp / max(scale, 1.0);
+        float dIcon = 1.0;
+        if (in.extra.x < 0.5) {
+            // Studio condenser microphone: capsule + C1 U-cradle + stem + base
+            float dCap = cuiSdRoundBox(np - float2(0.0, -0.105), float2(0.0, 0.085), 0.108);
+            float2 cp = np - float2(0.0, -0.055);
+            float dCradle;
+            if (cp.y >= 0.0) {
+                dCradle = abs(length(cp) - 0.205) - 0.034;
+            } else {
+                float uy = clamp(cp.y, -0.065, 0.0);
+                dCradle = length(float2(abs(cp.x) - 0.205, cp.y - uy)) - 0.034;
+            }
+            float dStem = cuiSdSeg(np, float2(0.0, 0.155), float2(0.0, 0.295)) - 0.034;
+            float dFoot = cuiSdSeg(np, float2(-0.125, 0.295), float2(0.125, 0.295)) - 0.034;
+            dIcon = min(min(dCap, dCradle), min(dStem, dFoot));
+        } else if (in.extra.x < 1.5) {
+            // Crisp checkmark "✓"
+            float d1 = cuiSdSeg(np, float2(-0.25, 0.02), float2(-0.06, 0.21)) - 0.056;
+            float d2 = cuiSdSeg(np, float2(-0.06, 0.21), float2(0.27, -0.19)) - 0.056;
+            dIcon = min(d1, d2);
+        } else if (in.extra.x < 2.5) {
+            // Crisp cancel cross "✕"
+            float d1 = cuiSdSeg(np, float2(-0.21, -0.21), float2(0.21, 0.21)) - 0.054;
+            float d2 = cuiSdSeg(np, float2(-0.21, 0.21), float2(0.21, -0.21)) - 0.054;
+            dIcon = min(d1, d2);
+        } else {
+            // 5-bar Voice Mode soundwave icon
+            float t = (u.reducedMotion > 0.5) ? 0.0 : u.time;
+            float activeAnim = in.extra.y;
+            const float xs[5] = { -0.26, -0.13, 0.0, 0.13, 0.26 };
+            const float hs[5] = { 0.09, 0.20, 0.30, 0.18, 0.10 };
+            for (int bi = 0; bi < 5; ++bi) {
+                float anim = activeAnim * 0.06 * sin(t * 6.4 + float(bi) * 1.15);
+                float hBar = clamp(hs[bi] + anim, 0.06, 0.35);
+                float db = cuiSdSeg(np, float2(xs[bi], -hBar), float2(xs[bi], hBar)) - 0.036;
+                dIcon = min(dIcon, db);
+            }
+        }
+        float a = smoothstep(0.032, -0.016, dIcon);
+        float glow = exp(-max(dIcon, 0.0) * 14.0) * 0.22;
+        float outA = clamp(a + glow, 0.0, 1.0) * in.accentColor.a;
+        if (outA < 0.004) discard_fragment();
+        float3 rgb = mix(in.fillColor.rgb, in.accentColor.rgb, clamp(a + glow * 0.6, 0.0, 1.0));
+        return float4(rgb, outA);
     }
 
     // Kind 7: 4-tile component grid glyph (or back chevron when extra.x > 0.5)

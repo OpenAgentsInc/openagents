@@ -21,6 +21,10 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         var accentG: Float
         var accentB: Float
         var voiceEnergy: Float
+        var voiceBars0: SIMD4<Float> = SIMD4<Float>(-1, -1, -1, -1)
+        var voiceBars1: SIMD4<Float> = SIMD4<Float>(-1, -1, -1, -1)
+        var voiceBars2: SIMD4<Float> = SIMD4<Float>(-1, -1, -1, -1)
+        var voiceBars3: SIMD4<Float> = SIMD4<Float>(-1, -1, -1, -1)
     }
 
     private struct SlabInstance {
@@ -116,12 +120,21 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         case dismissError(Int)
         case approvalAllow(Int)
         case approvalDeny(Int)
+        case voiceModeHeaderBtn
+        case voiceRibbonCard
+        case micBtn
+        case voiceCancelBtn
+        case voiceDoneBtn
+        case voiceUndoPill
         // Menu drawer
         case menuBackdrop
         case menuClose
         case menuReconnect
         case menuPairNew
         case menuUnpair
+        case menuVoiceModel
+        case menuVoiceStyle
+        case menuVoiceSendOnRelease
         case menuSelectSession(Int)
         case menuOpenLab
         case menuOpenClassicWeb
@@ -143,8 +156,11 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
     private let cAlert     = SIMD4<Float>(0.941, 0.392, 0.345, 1.00) // #f06458
 
     private static let zeratulModelId = "psionic/zeratul"
+    private static let voiceStyleDefaultsKey = "psionic.zeratul.voiceStyle"
+    private static let voiceSendDefaultsKey = "psionic.zeratul.voiceSendOnRelease"
 
     let serverLink: ServerLinkManager
+    private let voiceHost = PsionicVoiceHost()
     var onRequirePairRoot: (() -> Void)?
     var onOpenClassicWeb: (() -> Void)?
 
@@ -196,17 +212,55 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
 
     private var menuOpen = false
     private var menuAnim: Float = 0, menuVel: Float = 0
+    private var voiceCardAnim: Float = 0, voiceCardVel: Float = 0
+    private var pressVoiceModeHdr: Float = 0, pressVoiceModeHdrT: Float = 0, pressVoiceModeHdrV: Float = 0
     private var pressNew: Float = 0, pressNewT: Float = 0, pressNewV: Float = 0
     private var pressMenu: Float = 0, pressMenuT: Float = 0, pressMenuV: Float = 0
     private var pressSend: Float = 0, pressSendT: Float = 0, pressSendV: Float = 0
+    private var pressMic: Float = 0, pressMicT: Float = 0, pressMicV: Float = 0
+    private var pressVoiceCancel: Float = 0, pressVoiceCancelT: Float = 0, pressVoiceCancelV: Float = 0
+    private var pressVoiceDone: Float = 0, pressVoiceDoneT: Float = 0, pressVoiceDoneV: Float = 0
+    private var pressUndo: Float = 0, pressUndoT: Float = 0, pressUndoV: Float = 0
     private var pressLatest: Float = 0, pressLatestT: Float = 0, pressLatestV: Float = 0
     private var copiedMsgId: String?
     private var copiedAt: CFTimeInterval = 0
 
+    // Native on-device voice dictation & 3D Voice Mode state (Wave V1 #15073)
+    private var voiceModePinned = false
+    private var voiceState: String = "idle" // idle | opening | listening | transcribing
+    private var voiceMode: String = "hold"  // hold | tap
+    private var voiceEpoch: UInt64 = 0
+    private var lastConsumedResultEpoch: UInt64 = 0
+    private var voiceStartGen: UInt64 = 0
+    private var voiceElapsedMs: Int64 = 0
+    private var voiceListeningStartedAt: CFTimeInterval = 0
+    private var voiceLastSpeechAt: CFTimeInterval = 0
+    private var voiceHeardSpeechInEpoch = false
+    private var voiceActiveModelShort: String = "On-device"
+    private var voiceLastDecodeMs: Int = 0
+    private var voiceDownloadPct: Int?
+    private var voicePartialPreview: String = ""
+    private var voiceStyle: String = "code" // code | prose | verbatim
+    private var voiceSendOnRelease: Bool = false
+    private var voiceBarsTarget: [Float] = Array(repeating: 0, count: 16)
+    private var voiceBarsSmooth: [Float] = Array(repeating: 0, count: 16)
+    private var voiceEnergyLive: Float = 0
+    private var voicePressDownAt: CFTimeInterval?
+    private var voicePendingReleaseHeldMs: Int64?
+    private var voiceSlideCancelled = false
+    private var undoSnapshot: (previousText: String, expiresAt: CFTimeInterval)?
+    private var lastA11ySignature: String = ""
+
     // Dynamic hit rects populated per frame
+    private var hitVoiceModeHdrRect: CGRect = .zero
+    private var hitVoiceRibbonRect: CGRect = .zero
     private var hitNewRect: CGRect = .zero
     private var hitMenuRect: CGRect = .zero
     private var hitSendRect: CGRect = .zero
+    private var hitMicRect: CGRect = .zero
+    private var hitVoiceCancelRect: CGRect = .zero
+    private var hitVoiceDoneRect: CGRect = .zero
+    private var hitUndoRect: CGRect = .zero
     private var hitComposerRect: CGRect = .zero
     private var hitLatestRect: CGRect = .zero
     private var hitToolRects: [(idx: Int, rect: CGRect)] = []
@@ -219,6 +273,9 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
     private var hitMenuReconnectRect: CGRect = .zero
     private var hitMenuPairNewRect: CGRect = .zero
     private var hitMenuUnpairRect: CGRect = .zero
+    private var hitMenuVoiceModelRect: CGRect = .zero
+    private var hitMenuVoiceStyleRect: CGRect = .zero
+    private var hitMenuVoiceSendRect: CGRect = .zero
     private var hitMenuSessionRects: [(idx: Int, rect: CGRect)] = []
     private var hitMenuLabRect: CGRect = .zero
     private var hitMenuClassicRect: CGRect = .zero
@@ -318,9 +375,34 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         composerField.tintColor = .clear
         composerField.returnKeyType = .send
         composerField.autocapitalizationType = .sentences
-        composerField.accessibilityLabel = "Message Zeratul"
+        composerField.accessibilityLabel = "Message composer"
+        composerField.accessibilityIdentifier = "zeratul-composer-input"
         composerField.addTarget(self, action: #selector(handleComposerChanged), for: .editingChanged)
         view.addSubview(composerField)
+
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["PSIONIC_CLEAR_WEB_STORAGE_ON_BOOT"] == "1" {
+            UserDefaults.standard.removeObject(forKey: Self.voiceStyleDefaultsKey)
+            UserDefaults.standard.removeObject(forKey: Self.voiceSendDefaultsKey)
+        }
+        #endif
+        if let savedStyle = UserDefaults.standard.string(forKey: Self.voiceStyleDefaultsKey),
+           ["code", "prose", "verbatim"].contains(savedStyle)
+        {
+            voiceStyle = savedStyle
+        }
+        voiceSendOnRelease = UserDefaults.standard.bool(forKey: Self.voiceSendDefaultsKey)
+
+        voiceHost.onVoiceEvent = { [weak self] ev in
+            Task { @MainActor in
+                self?.handleVoiceEvent(ev)
+            }
+        }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let status = await self.voiceHost.getStatus()
+            self.applyVoiceStatusModelBadge(status)
+        }
 
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
         pan.cancelsTouchesInView = false
@@ -341,6 +423,10 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         if ProcessInfo.processInfo.environment["PSIONIC_OPEN_ZERATUL_MENU"] == "1" {
             menuOpen = true
             menuAnim = 1.0
+        }
+        if ProcessInfo.processInfo.environment["PSIONIC_OPEN_ZERATUL_VOICE_MODE"] == "1" {
+            voiceModePinned = true
+            voiceCardAnim = 1.0
         }
         #endif
         bootstrapHostAndSessions()
@@ -372,6 +458,9 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
     }
 
     @objc private func handleWillResignActive() {
+        if isVoiceDictating {
+            cancelDictation(reason: "resign_active")
+        }
         metalView?.isPaused = true
     }
 
@@ -600,6 +689,8 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         let msgId = "msg_\(UUID().uuidString.prefix(12))"
         let payload: [String: Any] = [
             "prompt": trimmed,
+            "model": Self.zeratulModelId,
+            "permissionMode": "bypassPermissions",
             "clientMessageId": msgId,
             "metadata": [
                 "clientMessageId": msgId,
@@ -999,10 +1090,337 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         node.height = max(46, y + (node.kind == .assistant ? 10 : -2))
     }
 
+    private var isVoiceDictating: Bool {
+        voiceState == "opening" || voiceState == "listening" || voiceState == "transcribing"
+    }
+
+    private func applyVoiceStatusModelBadge(_ status: [String: Any]) {
+        let mid = (status["activeModelId"] as? String) ?? ""
+        switch mid {
+        case "psionic-whisper-tiny-en": voiceActiveModelShort = "Tiny.en"
+        case "psionic-whisper-tiny-q5_1": voiceActiveModelShort = "Tiny Q5"
+        case "psionic-whisper-base-q5_1": voiceActiveModelShort = "Base Q5"
+        case "psionic-whisper-small-q5_1": voiceActiveModelShort = "Small Q5"
+        case "apple-speech-ondevice": voiceActiveModelShort = "Apple Speech"
+        default:
+            if !mid.isEmpty { voiceActiveModelShort = String(mid.prefix(14)) }
+        }
+        if let ms = (status["lastDecodeMs"] as? NSNumber)?.doubleValue, ms > 0 {
+            voiceLastDecodeMs = max(1, Int(ms.rounded()))
+        }
+    }
+
+    private func handleVoiceEvent(_ ev: [String: Any]) {
+        guard let kind = ev["kind"] as? String else { return }
+        if kind == "model_progress" {
+            let dl = (ev["downloadedBytes"] as? NSNumber)?.doubleValue ?? 0
+            let tot = (ev["totalBytes"] as? NSNumber)?.doubleValue ?? 0
+            let verified = (ev["sha256Verified"] as? Bool) ?? false
+            if verified || (tot > 0 && dl >= tot) {
+                voiceDownloadPct = nil
+            } else if tot > 0 {
+                voiceDownloadPct = min(99, max(1, Int(((dl / tot) * 100.0).rounded())))
+            }
+            return
+        }
+        if kind == "dictation_partial" {
+            if let ep = (ev["epoch"] as? NSNumber)?.uint64Value, voiceEpoch > 0, ep != voiceEpoch {
+                return
+            }
+            let st = (ev["stable"] as? String) ?? ""
+            let tent = (ev["tentative"] as? String) ?? ""
+            voicePartialPreview = (st + " " + tent).trimmingCharacters(in: .whitespacesAndNewlines)
+            return
+        }
+        if kind == "dictation_state" {
+            if let ep = (ev["epoch"] as? NSNumber)?.uint64Value, voiceEpoch > 0, ep != voiceEpoch {
+                return
+            }
+            if let st = ev["state"] as? String {
+                if st == "listening" && voiceState != "listening" {
+                    voiceListeningStartedAt = CACurrentMediaTime()
+                    voiceLastSpeechAt = CACurrentMediaTime()
+                    voiceHeardSpeechInEpoch = false
+                    voiceDownloadPct = nil
+                }
+                if st == "error" {
+                    if let errMsg = ev["error"] as? String, !errMsg.isEmpty {
+                        appendErrorNode(errMsg)
+                    }
+                    voiceState = "idle"
+                    voiceEpoch = 0
+                    voiceEnergyLive = 0
+                    voicePartialPreview = ""
+                    voiceDownloadPct = nil
+                } else {
+                    voiceState = st
+                }
+            }
+            if let mode = ev["dictationMode"] as? String {
+                voiceMode = mode
+            }
+            if let ms = (ev["elapsedMs"] as? NSNumber)?.int64Value {
+                voiceElapsedMs = ms
+            }
+            if let rawBars = ev["barsQ8"] as? [NSNumber], rawBars.count == 16 {
+                for i in 0..<16 {
+                    voiceBarsTarget[i] = min(max(Float(rawBars[i].intValue) / 255.0, 0), 1)
+                }
+            }
+            if let rms = (ev["micRmsQ15"] as? NSNumber)?.intValue {
+                voiceEnergyLive = min(max(Float(rms) / 8192.0, 0), 1)
+                let now = CACurrentMediaTime()
+                let hasFixture = (ProcessInfo.processInfo.environment["PSIONIC_AUDIO_FIXTURE"]?.isEmpty == false)
+                if !hasFixture && voiceState == "listening" {
+                    if rms >= 900 {
+                        voiceHeardSpeechInEpoch = true
+                        voiceLastSpeechAt = now
+                    } else if voiceModePinned && voiceMode == "tap" && voiceHeardSpeechInEpoch && (now - voiceLastSpeechAt) >= 1.25 {
+                        // Hands-free Voice Mode auto-endpointing after 1.25s trailing silence
+                        voiceHeardSpeechInEpoch = false
+                        let myGen = voiceStartGen
+                        Task { @MainActor in
+                            await self.finishDictation(heldMs: nil, expectedGen: myGen)
+                        }
+                    }
+                }
+            }
+            updateComposerFrame()
+        } else if kind == "dictation_result" {
+            // Auto-capped 60s or audio-interruption finish-so-far path (idempotent per epoch)
+            if let ep = (ev["epoch"] as? NSNumber)?.uint64Value, voiceEpoch > 0, ep == voiceEpoch {
+                voiceState = "idle"
+                voiceEpoch = 0
+                voiceEnergyLive = 0
+                voicePartialPreview = ""
+                if let text = ev["text"] as? String {
+                    consumeDictationResultOnce(epoch: ep, text: text)
+                }
+                updateComposerFrame()
+            }
+        }
+    }
+
+    private func consumeDictationResultOnce(epoch: UInt64, text: String) {
+        guard epoch > 0, epoch != lastConsumedResultEpoch else { return }
+        lastConsumedResultEpoch = epoch
+        insertDictatedText(text)
+    }
+
+    private func toggleVoiceModePinned() {
+        composerField.resignFirstResponder()
+        if voiceModePinned {
+            voiceModePinned = false
+            if isVoiceDictating {
+                cancelDictation(reason: "exit_voice_mode")
+            }
+            isFollowingTail = true
+            scrollToBottomActive = true
+            updateComposerFrame()
+        } else {
+            voiceModePinned = true
+            isFollowingTail = true
+            scrollToBottomActive = true
+            if !isVoiceDictating {
+                beginDictationSession(initialGesture: "tap")
+            }
+        }
+    }
+
+    private func switchOrPrepareVoiceModel() {
+        let targetId = (voiceActiveModelShort == "Apple Speech")
+            ? PsionicVoiceHost.defaultWhisperFallbackModelId
+            : (AppleOnDeviceSpeechBootstrap.isAvailable() ? PsionicVoiceHost.appleSpeechModelId : PsionicVoiceHost.defaultWhisperFallbackModelId)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            if let status = try? await self.voiceHost.prepareModel(
+                modelId: targetId,
+                preferredBackendOverride: nil,
+                seedLocalPath: nil,
+                baseUrlOverride: nil,
+                allowCellular: true
+            ) {
+                self.applyVoiceStatusModelBadge(status)
+            }
+        }
+    }
+
+    private func beginDictationPress() {
+        beginDictationSession(initialGesture: "hold")
+    }
+
+    private func beginDictationSession(initialGesture: String) {
+        composerField.resignFirstResponder()
+        voiceStartGen &+= 1
+        let myGen = voiceStartGen
+        voicePressDownAt = initialGesture == "hold" ? CACurrentMediaTime() : nil
+        voicePendingReleaseHeldMs = nil
+        voiceSlideCancelled = false
+        voiceState = "opening"
+        voiceMode = initialGesture
+        voiceElapsedMs = 0
+        voicePartialPreview = ""
+        voiceHeardSpeechInEpoch = false
+        voiceListeningStartedAt = CACurrentMediaTime()
+        voiceLastSpeechAt = CACurrentMediaTime()
+        voiceBarsTarget = Array(repeating: 0, count: 16)
+        updateComposerFrame()
+
+        let style = voiceStyle
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let started = try await self.voiceHost.dictationStart(
+                    requestedEpoch: nil,
+                    gesture: initialGesture,
+                    language: "en",
+                    voiceStyle: style,
+                    audioCues: false,
+                    repoTerms: nil,
+                    workspacePaths: nil,
+                    modelIdOverride: nil
+                )
+                guard self.voiceStartGen == myGen else {
+                    _ = await self.voiceHost.dictationCancel(epoch: started.epoch, reason: "cancelled_during_open")
+                    return
+                }
+                self.voiceEpoch = started.epoch
+                self.voiceMode = started.dictationMode
+                self.voiceState = "listening"
+                self.voiceDownloadPct = nil
+                self.voiceListeningStartedAt = CACurrentMediaTime()
+                self.voiceLastSpeechAt = CACurrentMediaTime()
+                self.applyVoiceStatusModelBadge(started.status)
+                self.updateComposerFrame()
+
+                if let pendingHeld = self.voicePendingReleaseHeldMs {
+                    self.voicePendingReleaseHeldMs = nil
+                    await self.finishDictation(heldMs: pendingHeld, expectedGen: myGen)
+                }
+            } catch {
+                guard self.voiceStartGen == myGen else { return }
+                self.voiceState = "idle"
+                self.voiceEpoch = 0
+                self.voiceEnergyLive = 0
+                self.voiceDownloadPct = nil
+                self.updateComposerFrame()
+                self.appendErrorNode(error.localizedDescription)
+            }
+        }
+    }
+
+    private func finishDictation(heldMs: Int64?, expectedGen: UInt64? = nil) async {
+        let myGen = expectedGen ?? voiceStartGen
+        let ep = voiceEpoch
+        guard ep > 0 else { return }
+        do {
+            let res = try await voiceHost.dictationFinish(
+                epoch: ep,
+                heldMs: heldMs,
+                voiceStyle: voiceStyle,
+                noiseFloorRms: nil
+            )
+            guard voiceStartGen == myGen else { return }
+            applyVoiceStatusModelBadge(res.status)
+            if res.dictationMode == "tap" && res.dictation == nil {
+                // Quick tap (< 300ms) latched hands-free listening!
+                voiceMode = "tap"
+                voiceState = "listening"
+                updateComposerFrame()
+                return
+            }
+            voiceState = "idle"
+            voiceEpoch = 0
+            voiceEnergyLive = 0
+            voicePartialPreview = ""
+            voiceBarsTarget = Array(repeating: 0, count: 16)
+            if let dict = res.dictation {
+                if let ms = (dict["decodeMs"] as? NSNumber)?.doubleValue, ms > 0 {
+                    voiceLastDecodeMs = max(1, Int(ms.rounded()))
+                }
+                if let text = dict["text"] as? String {
+                    consumeDictationResultOnce(epoch: res.epoch, text: text)
+                }
+            }
+            updateComposerFrame()
+        } catch {
+            guard voiceStartGen == myGen else { return }
+            voiceState = "idle"
+            voiceEpoch = 0
+            voiceEnergyLive = 0
+            updateComposerFrame()
+            if case PsionicVoiceError.invalidReleaseGesture = error {
+                return
+            }
+            appendErrorNode(error.localizedDescription)
+        }
+    }
+
+    private func cancelDictation(reason: String) {
+        voiceStartGen &+= 1
+        let ep = voiceEpoch
+        voicePressDownAt = nil
+        voicePendingReleaseHeldMs = nil
+        voiceState = "idle"
+        voiceEpoch = 0
+        voiceEnergyLive = 0
+        voiceBarsTarget = Array(repeating: 0, count: 16)
+        updateComposerFrame()
+        Task {
+            _ = await voiceHost.dictationCancel(epoch: ep > 0 ? ep : nil, reason: reason)
+        }
+    }
+
+    private func insertDictatedText(_ rawText: String) {
+        let clean = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        let prev = composerText
+        let combined: String
+        if prev.isEmpty {
+            combined = clean
+        } else if prev.last?.isWhitespace == true {
+            combined = prev + clean
+        } else {
+            combined = prev + " " + clean
+        }
+
+        let autoSendNow = voiceSendOnRelease || voiceModePinned
+        if autoSendNow {
+            composerText = ""
+            composerField.text = ""
+            undoSnapshot = nil
+            updateComposerFrame()
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            Task { @MainActor in
+                await self.sendPromptToActiveSession(combined)
+            }
+        } else {
+            composerText = combined
+            composerField.text = combined
+            undoSnapshot = (previousText: prev, expiresAt: CACurrentMediaTime() + 8.0)
+            updateComposerFrame()
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        }
+    }
+
+    private func cycleVoiceStyle() {
+        switch voiceStyle {
+        case "code": voiceStyle = "prose"
+        case "prose": voiceStyle = "verbatim"
+        default: voiceStyle = "code"
+        }
+        UserDefaults.standard.set(voiceStyle, forKey: Self.voiceStyleDefaultsKey)
+    }
+
+    private func toggleVoiceSendOnRelease() {
+        voiceSendOnRelease.toggle()
+        UserDefaults.standard.set(voiceSendOnRelease, forKey: Self.voiceSendDefaultsKey)
+    }
+
     // MARK: - Touch & Scroll
 
     @objc private func handlePan(_ g: UIPanGestureRecognizer) {
-        if menuOpen { return }
+        if menuOpen || activeHit == .micBtn || isVoiceDictating { return }
         let vel = g.velocity(in: view)
         let tr = g.translation(in: view)
         switch g.state {
@@ -1029,6 +1447,9 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
             if hitMenuReconnectRect.contains(pt) { return .menuReconnect }
             if hitMenuPairNewRect.contains(pt) { return .menuPairNew }
             if hitMenuUnpairRect.contains(pt) { return .menuUnpair }
+            if hitMenuVoiceModelRect.contains(pt) { return .menuVoiceModel }
+            if hitMenuVoiceStyleRect.contains(pt) { return .menuVoiceStyle }
+            if hitMenuVoiceSendRect.contains(pt) { return .menuVoiceSendOnRelease }
             if hitMenuLabRect.contains(pt) { return .menuOpenLab }
             if hitMenuClassicRect.contains(pt) { return .menuOpenClassicWeb }
             for row in hitMenuSessionRects where row.rect.contains(pt) {
@@ -1037,9 +1458,19 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
             if !menuPanelRect.contains(pt) { return .menuBackdrop }
             return .none
         }
+        if hitVoiceModeHdrRect.insetBy(dx: -6, dy: -6).contains(pt) { return .voiceModeHeaderBtn }
+        if isVoiceDictating {
+            if hitVoiceCancelRect.insetBy(dx: -8, dy: -8).contains(pt) { return .voiceCancelBtn }
+            if hitVoiceDoneRect.insetBy(dx: -8, dy: -8).contains(pt) { return .voiceDoneBtn }
+            if !hitVoiceRibbonRect.isEmpty && hitVoiceRibbonRect.contains(pt) { return .voiceRibbonCard }
+            return .none
+        }
+        if !hitVoiceRibbonRect.isEmpty && hitVoiceRibbonRect.contains(pt) { return .voiceRibbonCard }
         if hitNewRect.insetBy(dx: -6, dy: -6).contains(pt) { return .newThreadBtn }
         if hitMenuRect.insetBy(dx: -6, dy: -6).contains(pt) { return .menuBtn }
-        if hitSendRect.insetBy(dx: -6, dy: -6).contains(pt) { return .sendOrStopBtn }
+        if !hitMicRect.isEmpty && hitMicRect.insetBy(dx: -6, dy: -6).contains(pt) { return .micBtn }
+        if !hitSendRect.isEmpty && hitSendRect.insetBy(dx: -6, dy: -6).contains(pt) { return .sendOrStopBtn }
+        if !hitUndoRect.isEmpty && hitUndoRect.insetBy(dx: -6, dy: -6).contains(pt) { return .voiceUndoPill }
         if hitComposerRect.contains(pt) { return .composerInput }
         if !isFollowingTail && maxScrollY > 40 && hitLatestRect.insetBy(dx: -8, dy: -8).contains(pt) { return .latestPill }
         for a in hitAllowRects where a.rect.contains(pt) { return .approvalAllow(a.idx) }
@@ -1056,8 +1487,22 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         let hit = hitTest(pt)
         activeHit = hit
         switch hit {
+        case .voiceModeHeaderBtn: pressVoiceModeHdrT = 1; UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         case .newThreadBtn: pressNewT = 1; UIImpactFeedbackGenerator(style: .light).impactOccurred()
         case .menuBtn: pressMenuT = 1; UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        case .micBtn:
+            pressMicT = 1
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            beginDictationPress()
+        case .voiceCancelBtn:
+            pressVoiceCancelT = 1
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        case .voiceDoneBtn:
+            pressVoiceDoneT = 1
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        case .voiceUndoPill:
+            pressUndoT = 1
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
         case .sendOrStopBtn: pressSendT = 1; UIImpactFeedbackGenerator(style: .light).impactOccurred()
         case .latestPill: pressLatestT = 1; UIImpactFeedbackGenerator(style: .light).impactOccurred()
         case .composerInput: composerField.becomeFirstResponder()
@@ -1068,12 +1513,32 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         }
     }
 
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        guard activeHit == .micBtn, !voiceSlideCancelled, let pt = touches.first?.location(in: view) else { return }
+        if pt.x < hitMicRect.minX - 60 {
+            voiceSlideCancelled = true
+            pressMicT = 0
+            UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            cancelDictation(reason: "slide_cancel")
+        }
+    }
+
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         let hit = activeHit
         activeHit = .none
-        pressNewT = 0; pressMenuT = 0; pressSendT = 0; pressLatestT = 0
+        pressNewT = 0; pressMenuT = 0; pressSendT = 0; pressMicT = 0; pressVoiceModeHdrT = 0
+        pressVoiceCancelT = 0; pressVoiceDoneT = 0; pressUndoT = 0; pressLatestT = 0
 
         switch hit {
+        case .voiceModeHeaderBtn:
+            toggleVoiceModePinned()
+        case .voiceRibbonCard:
+            if isVoiceDictating {
+                let myGen = voiceStartGen
+                Task { @MainActor in await self.finishDictation(heldMs: nil, expectedGen: myGen) }
+            } else {
+                beginDictationSession(initialGesture: "tap")
+            }
         case .newThreadBtn:
             composerField.resignFirstResponder()
             Task { @MainActor in await self.startNewSessionAndOptionallySend(nil) }
@@ -1090,6 +1555,12 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
             openPairNewMac()
         case .menuUnpair:
             unpairActiveHost()
+        case .menuVoiceModel:
+            switchOrPrepareVoiceModel()
+        case .menuVoiceStyle:
+            cycleVoiceStyle()
+        case .menuVoiceSendOnRelease:
+            toggleVoiceSendOnRelease()
         case .menuSelectSession(let idx):
             menuOpen = false
             if idx < recentSessions.count, let hid = activeHostId {
@@ -1101,6 +1572,34 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         case .menuOpenClassicWeb:
             menuOpen = false
             onOpenClassicWeb?()
+        case .micBtn:
+            if !voiceSlideCancelled {
+                let downAt = voicePressDownAt ?? CACurrentMediaTime()
+                let heldMs = max(1, Int64(((CACurrentMediaTime() - downAt) * 1000.0).rounded()))
+                voicePressDownAt = nil
+                if voiceEpoch == 0 && voiceState == "opening" {
+                    voicePendingReleaseHeldMs = heldMs
+                } else {
+                    let myGen = voiceStartGen
+                    Task { @MainActor in await self.finishDictation(heldMs: heldMs, expectedGen: myGen) }
+                }
+            }
+        case .voiceCancelBtn:
+            cancelDictation(reason: "user_cancel")
+        case .voiceDoneBtn:
+            if voiceEpoch == 0 && voiceState == "opening" {
+                voicePendingReleaseHeldMs = 350
+            } else {
+                let myGen = voiceStartGen
+                Task { @MainActor in await self.finishDictation(heldMs: nil, expectedGen: myGen) }
+            }
+        case .voiceUndoPill:
+            if let snap = undoSnapshot {
+                composerText = snap.previousText
+                composerField.text = snap.previousText
+                undoSnapshot = nil
+                updateComposerFrame()
+            }
         case .sendOrStopBtn:
             if sessionStatus == "running" && composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Task { @MainActor in await self.abortActiveTurn() }
@@ -1108,6 +1607,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
                 let msg = composerText
                 composerText = ""
                 composerField.text = ""
+                undoSnapshot = nil
                 composerField.resignFirstResponder()
                 Task { @MainActor in await self.sendPromptToActiveSession(msg) }
             }
@@ -1141,8 +1641,13 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        let wasMic = (activeHit == .micBtn)
         activeHit = .none
-        pressNewT = 0; pressMenuT = 0; pressSendT = 0; pressLatestT = 0
+        pressNewT = 0; pressMenuT = 0; pressSendT = 0; pressMicT = 0
+        pressVoiceCancelT = 0; pressVoiceDoneT = 0; pressUndoT = 0; pressLatestT = 0
+        if wasMic && isVoiceDictating {
+            cancelDictation(reason: "touch_cancelled")
+        }
     }
 
     @objc private func handleComposerChanged() {
@@ -1178,9 +1683,11 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         let vh = view.bounds.height
         let bottomInset = max(view.safeAreaInsets.bottom, 10)
         let barBottom = vh - (keyboardHeight > 0 ? keyboardHeight + 6 : bottomInset + 6)
-        hitComposerRect = CGRect(x: 16, y: barBottom - 46, width: vw - 86, height: 44)
+        let hasText = !composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let trailingReserve: CGFloat = (hasText && sessionStatus != "running") ? 132 : 86
+        hitComposerRect = CGRect(x: 16, y: barBottom - 46, width: max(120, vw - trailingReserve), height: 44)
         composerField.frame = hitComposerRect
-        composerField.isHidden = menuOpen
+        composerField.isHidden = menuOpen || isVoiceDictating
     }
 
     // MARK: - MTKViewDelegate
@@ -1217,11 +1724,33 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         let bottomSafe = Float(max(view.safeAreaInsets.bottom, 12))
         let kb = Float(keyboardHeight)
 
+        let showVoiceCard = (voiceModePinned || isVoiceDictating)
         stepSpring(&menuAnim, &menuVel, target: menuOpen ? 1 : 0, k: 280, c: 28, dt: dt)
+        stepSpring(&voiceCardAnim, &voiceCardVel, target: showVoiceCard ? 1 : 0, k: 300, c: 28, dt: dt)
+        stepSpring(&pressVoiceModeHdr, &pressVoiceModeHdrV, target: pressVoiceModeHdrT, dt: dt)
         stepSpring(&pressNew, &pressNewV, target: pressNewT, dt: dt)
         stepSpring(&pressMenu, &pressMenuV, target: pressMenuT, dt: dt)
         stepSpring(&pressSend, &pressSendV, target: pressSendT, dt: dt)
+        stepSpring(&pressMic, &pressMicV, target: pressMicT, dt: dt)
+        stepSpring(&pressVoiceCancel, &pressVoiceCancelV, target: pressVoiceCancelT, dt: dt)
+        stepSpring(&pressVoiceDone, &pressVoiceDoneV, target: pressVoiceDoneT, dt: dt)
+        stepSpring(&pressUndo, &pressUndoV, target: pressUndoT, dt: dt)
         stepSpring(&pressLatest, &pressLatestV, target: pressLatestT, dt: dt)
+        for b in 0..<16 {
+            let tgt: Float
+            if voiceState == "transcribing" || voiceState == "opening" {
+                tgt = 0.28 + 0.35 * (0.5 + 0.5 * sin(elapsed * 8.5 + Float(b) * 0.48))
+            } else if voiceState == "listening" {
+                let live = voiceBarsTarget[b]
+                tgt = live > 0.02 ? live : (0.14 + 0.14 * (0.5 + 0.5 * sin(elapsed * 5.2 + Float(b) * 0.55)))
+            } else {
+                tgt = 0
+            }
+            voiceBarsSmooth[b] += (tgt - voiceBarsSmooth[b]) * min(dt * 18.0, 1.0)
+        }
+        if let snap = undoSnapshot, now >= snap.expiresAt {
+            undoSnapshot = nil
+        }
 
         let slabPtr = slabBuffer.contents().bindMemory(to: SlabInstance.self, capacity: maxSlabs)
         let glyphPtr = glyphBuffer.contents().bindMemory(to: GlyphInstance.self, capacity: maxGlyphs)
@@ -1231,7 +1760,9 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         let fullClip = SIMD4<Float>(0, 0, vw, vh)
         let headerBottom = topSafe + 52
         let composerTop = vh - (kb > 0 ? kb + 6 : bottomSafe + 6) - 46
-        let scrollClip = SIMD4<Float>(0, headerBottom, vw, composerTop - 8)
+        let voiceCardH: Float = 92
+        let voiceDockOffset: Float = voiceCardAnim * (voiceCardH + 10)
+        let scrollClip = SIMD4<Float>(0, headerBottom, vw, composerTop - 8 - voiceDockOffset)
         let scrollVisH = max(scrollClip.w - scrollClip.y, 120)
 
         @inline(__always) func pushSlab(
@@ -1454,16 +1985,26 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
 
         let hdrY = topSafe + 25
         let hostConnected = hosts.first(where: { $0.hostId == activeHostId })?.reachability == "connected"
-        let hdrRingCol = sessionStatus == "running" ? cAccent : (sessionStatus == "waiting_approval" ? cWarn : (hostConnected ? cOk : cMuted))
-        pushSlab(x: 16, y: hdrY - 7, w: 14, h: 14, clip: fullClip, fill: cWell, accent: hdrRingCol, kind: 3, morph: elapsed * (sessionStatus == "running" ? 4.2 : 0), ringProg: sessionStatus == "running" ? 0.62 : 1.0)
+        let hdrRingCol = isVoiceDictating ? cAccent : (sessionStatus == "running" ? cAccent : (sessionStatus == "waiting_approval" ? cWarn : (hostConnected ? cOk : cMuted)))
+        let hdrSpin = (sessionStatus == "running" || isVoiceDictating)
+        pushSlab(x: 16, y: hdrY - 7, w: 14, h: 14, clip: fullClip, fill: cWell, accent: hdrRingCol, kind: 3, morph: elapsed * (hdrSpin ? 4.2 : 0), ringProg: hdrSpin ? 0.62 : 1.0)
         pushText("Zeratul", x: 38, baselineY: hdrY + 6, style: .sansTitle, color: cInk, clip: fullClip)
-        if !activeActivity.isEmpty {
-            pushText(activeActivity, x: 118, baselineY: hdrY + 5, style: .monoStat, color: cAccent, clip: fullClip)
+        let hdrStatus = isVoiceDictating
+            ? (voiceState == "transcribing" ? "Decoding..." : "Listening...")
+            : activeActivity
+        if !hdrStatus.isEmpty {
+            pushText(hdrStatus, x: 116, baselineY: hdrY + 5, style: .monoStat, color: cAccent, clip: fullClip)
         }
 
-        // Right header buttons: "+" (New) and "•••" (Menu)
+        // Right header 3D buttons: Voice Mode (soundwave), "+" (New), and "•••" (Menu)
+        let voiceHdrX = vw - 134
         let newX = vw - 92
         let menuX = vw - 50
+        let vmActive = (voiceModePinned || isVoiceDictating)
+        pushSlab(x: voiceHdrX, y: hdrY - 17, w: 34, h: 34, clip: fullClip, fill: vmActive ? cBtnPrim : cBtn, accent: vmActive ? cIce : cAccent, radius: 10, press: pressVoiceModeHdr, kind: 2, border: vmActive ? 0.68 : 0.42)
+        pushSlab(x: voiceHdrX + 8, y: hdrY - 9, w: 18, h: 18, clip: fullClip, fill: vmActive ? cIce : cInk, accent: vmActive ? cIce : cInk, kind: 8, morph: 3.0, sheen: isVoiceDictating ? 1.0 : 0.0)
+        hitVoiceModeHdrRect = CGRect(x: CGFloat(voiceHdrX), y: CGFloat(hdrY - 17), width: 34, height: 34)
+
         pushSlab(x: newX, y: hdrY - 17, w: 34, h: 34, clip: fullClip, fill: cBtn, accent: cAccent, radius: 10, press: pressNew, kind: 2, border: 0.42)
         pushSlab(x: newX + 10, y: hdrY - 1, w: 14, h: 2, clip: fullClip, fill: cInk, accent: cInk, radius: 1, kind: 6, border: 0)
         pushSlab(x: newX + 16, y: hdrY - 7, w: 2, h: 14, clip: fullClip, fill: cInk, accent: cInk, radius: 1, kind: 6, border: 0)
@@ -1475,11 +2016,13 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         }
         hitMenuRect = CGRect(x: CGFloat(menuX), y: CGFloat(hdrY - 17), width: 34, height: 34)
 
+        let pillAnchorTop = composerTop - voiceDockOffset
+
         // Optional "↓ Latest" floating pill
         if !isFollowingTail && maxScrollY > 40 && !menuOpen {
             let lw: Float = 88
             let lx = (vw - lw) * 0.5
-            let ly = composerTop - 38
+            let ly = pillAnchorTop - 38
             pushSlab(x: lx, y: ly, w: lw, h: 28, clip: fullClip, fill: cBtnPrim, accent: cAccent, radius: 14, press: pressLatest, kind: 2, border: 0.72)
             pushText("↓ Latest", x: lx + (lw - atlas.measureWidth("↓ Latest", style: .sansSmall)) * 0.5, baselineY: ly + 18, style: .sansSmall, color: cIce, clip: fullClip)
             hitLatestRect = CGRect(x: CGFloat(lx), y: CGFloat(ly), width: CGFloat(lw), height: 28)
@@ -1487,28 +2030,184 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
             hitLatestRect = .zero
         }
 
-        // Bottom Pinned 3D Composer Bar (transparent native UITextField airlock)
-        pushSlab(x: 0, y: composerTop - 8, w: vw, h: vh - (composerTop - 8), clip: fullClip, fill: SIMD4<Float>(0, 0, 0, 0.90), accent: cAccent, radius: 0, bevel: 0, kind: 6, border: 0)
-        let inpW = vw - 86
-        pushSlab(x: 16, y: composerTop, w: inpW, h: 44, clip: fullClip, fill: cWell, accent: cAccent, radius: 22, kind: 1, border: isComposerFocused ? 0.78 : 0.28)
-        let shown = composerText.isEmpty ? "Message Zeratul" : (composerText.count > 28 ? "…" + String(composerText.suffix(27)) : composerText)
-        pushText(shown, x: 32, baselineY: composerTop + 27, style: .sansBody, color: composerText.isEmpty ? cMuted : cInk, clip: SIMD4<Float>(28, composerTop, 16 + inpW - 14, composerTop + 44))
-        if isComposerFocused && sin(elapsed * 6.5) > 0 {
-            let cx = 32 + (composerText.isEmpty ? 0 : atlas.measureWidth(shown, style: .sansBody)) + 2
-            pushSlab(x: min(cx, 16 + inpW - 16), y: composerTop + 13, w: 1.8, h: 18, clip: fullClip, fill: cAccent, accent: cIce, radius: 1, kind: 6, border: 0)
+        // Optional 1-tap "Undo" floating pill after voice dictation insertion
+        if let snap = undoSnapshot, now < snap.expiresAt, !menuOpen, !isVoiceDictating {
+            let uw: Float = 70
+            let ux = vw - 16 - uw
+            let uy = pillAnchorTop - 38
+            pushSlab(x: ux, y: uy, w: uw, h: 28, clip: fullClip, fill: cBtn, accent: cAccent, radius: 14, press: pressUndo, kind: 2, border: 0.58)
+            pushText("Undo", x: ux + (uw - atlas.measureWidth("Undo", style: .sansSmall)) * 0.5, baselineY: uy + 18, style: .sansSmall, color: cIce, clip: fullClip)
+            hitUndoRect = CGRect(x: CGFloat(ux), y: CGFloat(uy), width: CGFloat(uw), height: 28)
+        } else {
+            hitUndoRect = .zero
         }
 
-        let sendX = vw - 60
-        let showStop = (sessionStatus == "running" && composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        pushSlab(x: sendX, y: composerTop, w: 44, h: 44, clip: fullClip, fill: showStop ? cBtnDanger : cBtnPrim, accent: showStop ? cAlert : cAccent, radius: 22, press: pressSend, kind: 2, border: 0.70)
-        if showStop {
-            pushSlab(x: sendX + 15.5, y: composerTop + 15.5, w: 13, h: 13, clip: fullClip, fill: cAlert, accent: cAlert, radius: 3, kind: 6, border: 0)
+        // Bottom Pinned Backdrop + 3D Voice Waveform Ribbon Card (Kind 0 + Kind 3 + Kind 5)
+        let barBackdropTop = composerTop - 8 - voiceDockOffset
+        pushSlab(x: 0, y: barBackdropTop, w: vw, h: vh - barBackdropTop, clip: fullClip, fill: SIMD4<Float>(0, 0, 0, 0.90), accent: cAccent, radius: 0, bevel: 0, kind: 6, border: 0)
+
+        let liveSecs = max(Int(voiceElapsedMs / 1000), voiceState == "listening" ? Int(max(0, now - voiceListeningStartedAt)) : 0)
+        let timeStr = String(format: "%d:%02d", liveSecs / 60, liveSecs % 60)
+
+        if voiceCardAnim > 0.02 {
+            let vcTop = composerTop - voiceDockOffset + 2
+            let vcClip = SIMD4<Float>(0, headerBottom, vw, composerTop - 2)
+            let vcAccent = (voiceState == "transcribing") ? cIce : (isVoiceDictating ? cAccent : cOk)
+            pushSlab(
+                x: cardX, y: vcTop, w: fullW, h: voiceCardH,
+                clip: vcClip, fill: cCard, accent: vcAccent,
+                radius: 16, bevel: 0.9, kind: 0, border: isVoiceDictating ? 0.54 : 0.28
+            )
+            pushSlab(
+                x: cardX + 12, y: vcTop + 11, w: 14, h: 14,
+                clip: vcClip, fill: cWell, accent: vcAccent,
+                kind: 3, morph: elapsed * (isVoiceDictating ? 4.4 : 0),
+                ringProg: isVoiceDictating ? 0.64 : 1.0
+            )
+            let vcTitle: String
+            if let pct = voiceDownloadPct {
+                vcTitle = "Preparing Whisper · \(pct)%"
+            } else if voiceState == "transcribing" {
+                vcTitle = "Decoding · On-device"
+            } else if isVoiceDictating {
+                vcTitle = voiceModePinned
+                    ? "Voice Mode · Listening"
+                    : (voiceMode == "tap" ? "Listening · Hands-free" : "Listening · Hold")
+            } else {
+                vcTitle = "Voice Mode · Tap to speak"
+            }
+            pushText(vcTitle, x: cardX + 32, baselineY: vcTop + 22.5, style: .sansBold, color: cInk, clip: vcClip)
+
+            let badgeStr: String
+            if isVoiceDictating {
+                badgeStr = "\(timeStr) · \(voiceActiveModelShort)"
+            } else if voiceLastDecodeMs > 0 {
+                badgeStr = "\(voiceActiveModelShort) · \(voiceLastDecodeMs)ms"
+            } else {
+                badgeStr = "\(voiceActiveModelShort) · GPU"
+            }
+            let bw = atlas.measureWidth(badgeStr, style: .monoStat)
+            pushSlab(x: cardX + fullW - 12 - bw - 12, y: vcTop + 8, w: bw + 12, h: 20, clip: vcClip, fill: cWell, accent: cAccent, radius: 6, kind: 6, border: 0.36)
+            pushText(badgeStr, x: cardX + fullW - 12 - bw - 6, baselineY: vcTop + 21.5, style: .monoStat, color: cAccent, clip: vcClip)
+
+            // Signature 120 Hz 16-bar Glowing Ice-Cyan Voice Waveform Ribbon (Kind 5)
+            pushSlab(
+                x: cardX + 12, y: vcTop + 34, w: fullW - 24, h: 46,
+                clip: vcClip, fill: cWell, accent: cAccent, radius: 10, kind: 5,
+                morph: isVoiceDictating ? 0.88 : 0.34, border: 0.24
+            )
+            hitVoiceRibbonRect = CGRect(x: CGFloat(cardX), y: CGFloat(vcTop), width: CGFloat(fullW), height: CGFloat(voiceCardH))
         } else {
-            let aw = atlas.measureWidth("↑", style: .sansTitle)
-            pushText("↑", x: sendX + (44 - aw) * 0.5, baselineY: composerTop + 28.5, style: .sansTitle, color: cIce, clip: fullClip)
+            hitVoiceRibbonRect = .zero
         }
-        hitSendRect = CGRect(x: CGFloat(sendX), y: CGFloat(composerTop), width: 44, height: 44)
-        hitComposerRect = CGRect(x: 16, y: CGFloat(composerTop), width: CGFloat(inpW), height: 44)
+
+        if isVoiceDictating {
+            hitMicRect = .zero
+            hitSendRect = .zero
+            hitComposerRect = .zero
+
+            // Left 44x44 3D Bevel Cancel ("✕" via Analytic SDF Kind 8)
+            let cancelX: Float = 16
+            pushSlab(x: cancelX, y: composerTop, w: 44, h: 44, clip: fullClip, fill: cBtnDanger, accent: cAlert, radius: 22, press: pressVoiceCancel, kind: 2, border: 0.65)
+            pushSlab(x: cancelX + 12, y: composerTop + 12, w: 20, h: 20, clip: fullClip, fill: cAlert, accent: cAlert, kind: 8, morph: 2.0)
+            hitVoiceCancelRect = CGRect(x: CGFloat(cancelX), y: CGFloat(composerTop), width: 44, height: 44)
+
+            // Center Recessed Well: live partial transcript or gesture hint
+            let centerPillX: Float = 68
+            let centerPillW: Float = max(140, vw - 136)
+            pushSlab(x: centerPillX, y: composerTop, w: centerPillW, h: 44, clip: fullClip, fill: cWell, accent: cAccent, radius: 22, kind: 1, border: 0.56)
+
+            let hintText: String
+            let hintCol: SIMD4<Float>
+            if !voicePartialPreview.isEmpty {
+                var tail = voicePartialPreview
+                let maxW = max(80, centerPillW - 32)
+                while tail.count > 6 && atlas.measureWidth("…" + tail, style: .sansBody) > maxW {
+                    tail.removeFirst()
+                }
+                hintText = (tail.count < voicePartialPreview.count) ? ("…" + tail) : tail
+                hintCol = cIce
+            } else if voiceState == "transcribing" {
+                hintText = "Transcribing on-device…"
+                hintCol = cIce
+            } else if voiceMode == "hold" {
+                hintText = "← Slide left to cancel"
+                hintCol = cMuted
+            } else if voiceModePinned || voiceSendOnRelease {
+                hintText = "Tap ✓ to send to Zeratul"
+                hintCol = cAccent
+            } else {
+                hintText = "Tap ✓ to insert"
+                hintCol = cAccent
+            }
+            let hw = atlas.measureWidth(hintText, style: .sansSmall)
+            pushText(hintText, x: centerPillX + max(16, (centerPillW - hw) * 0.5), baselineY: composerTop + 26.5, style: .sansSmall, color: hintCol, clip: SIMD4<Float>(centerPillX + 12, composerTop, centerPillX + centerPillW - 12, composerTop + 44))
+
+            // Right 44x44 3D Bevel Done ("✓" via Analytic SDF Kind 8)
+            let doneX = vw - 60
+            pushSlab(x: doneX, y: composerTop, w: 44, h: 44, clip: fullClip, fill: cBtnPrim, accent: cOk, radius: 22, press: pressVoiceDone, kind: 2, border: 0.72)
+            pushSlab(x: doneX + 11, y: composerTop + 11, w: 22, h: 22, clip: fullClip, fill: cOk, accent: cOk, kind: 8, morph: 1.0)
+            hitVoiceDoneRect = CGRect(x: CGFloat(doneX), y: CGFloat(composerTop), width: 44, height: 44)
+        } else {
+            hitVoiceCancelRect = .zero
+            hitVoiceDoneRect = .zero
+
+            let trimmedEmpty = composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let isRunning = (sessionStatus == "running")
+            let showGhostMic = (!trimmedEmpty && !isRunning)
+            let inpW = vw - (showGhostMic ? 132 : 86)
+
+            pushSlab(x: 16, y: composerTop, w: inpW, h: 44, clip: fullClip, fill: cWell, accent: cAccent, radius: 22, kind: 1, border: isComposerFocused ? 0.78 : 0.28)
+            let shown: String
+            if composerText.isEmpty {
+                shown = "Message Zeratul"
+            } else {
+                let maxTextW = max(80, inpW - 34)
+                if atlas.measureWidth(composerText, style: .sansBody) <= maxTextW {
+                    shown = composerText
+                } else {
+                    var tail = composerText
+                    while tail.count > 4 && atlas.measureWidth("…" + tail, style: .sansBody) > maxTextW {
+                        tail.removeFirst()
+                    }
+                    shown = "…" + tail
+                }
+            }
+            pushText(shown, x: 32, baselineY: composerTop + 27, style: .sansBody, color: composerText.isEmpty ? cMuted : cInk, clip: SIMD4<Float>(28, composerTop, 16 + inpW - 14, composerTop + 44))
+            if isComposerFocused && sin(elapsed * 6.5) > 0 {
+                let cx = 32 + (composerText.isEmpty ? 0 : atlas.measureWidth(shown, style: .sansBody)) + 2
+                pushSlab(x: min(cx, 16 + inpW - 16), y: composerTop + 13, w: 1.8, h: 18, clip: fullClip, fill: cAccent, accent: cIce, radius: 1, kind: 6, border: 0)
+            }
+            hitComposerRect = CGRect(x: 16, y: CGFloat(composerTop), width: CGFloat(inpW), height: 44)
+
+            if trimmedEmpty && !isRunning {
+                // Empty draft & idle: primary 44x44 3D bevel button is Studio Mic (Analytic SDF Kind 8)
+                let micX = vw - 60
+                pushSlab(x: micX, y: composerTop, w: 44, h: 44, clip: fullClip, fill: cBtnPrim, accent: cAccent, radius: 22, press: pressMic, kind: 2, border: 0.72)
+                pushSlab(x: micX + 10, y: composerTop + 10, w: 24, h: 24, clip: fullClip, fill: cIce, accent: cIce, kind: 8, morph: 0.0)
+                hitMicRect = CGRect(x: CGFloat(micX), y: CGFloat(composerTop), width: 44, height: 44)
+                hitSendRect = .zero
+            } else {
+                if showGhostMic {
+                    let ghostX = vw - 106
+                    pushSlab(x: ghostX, y: composerTop, w: 40, h: 44, clip: fullClip, fill: cBtn, accent: cAccent, radius: 20, press: pressMic, kind: 2, border: 0.42)
+                    pushSlab(x: ghostX + 9, y: composerTop + 11, w: 22, h: 22, clip: fullClip, fill: cAccent, accent: cAccent, kind: 8, morph: 0.0)
+                    hitMicRect = CGRect(x: CGFloat(ghostX), y: CGFloat(composerTop), width: 40, height: 44)
+                } else {
+                    hitMicRect = .zero
+                }
+                let sendX = vw - 60
+                let showStop = (isRunning && trimmedEmpty)
+                pushSlab(x: sendX, y: composerTop, w: 44, h: 44, clip: fullClip, fill: showStop ? cBtnDanger : cBtnPrim, accent: showStop ? cAlert : cAccent, radius: 22, press: pressSend, kind: 2, border: 0.70)
+                if showStop {
+                    pushSlab(x: sendX + 15.5, y: composerTop + 15.5, w: 13, h: 13, clip: fullClip, fill: cAlert, accent: cAlert, radius: 3, kind: 6, border: 0)
+                } else {
+                    let aw = atlas.measureWidth("↑", style: .sansTitle)
+                    pushText("↑", x: sendX + (44 - aw) * 0.5, baselineY: composerTop + 28.5, style: .sansTitle, color: cIce, clip: fullClip)
+                }
+                hitSendRect = CGRect(x: CGFloat(sendX), y: CGFloat(composerTop), width: 44, height: 44)
+            }
+        }
 
         // Slide-over 3D Menu Drawer ("•••") — rendered in a second top layer pass
         // so underlying chat/header glyphs NEVER bleed through the drawer panel.
@@ -1554,10 +2253,36 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
             pushText("Unpair", x: mx + 24 + hbW * 2 + (hbW - atlas.measureWidth("Unpair", style: .monoStat)) * 0.5, baselineY: hbY + 19.5, style: .monoStat, color: cAlert, clip: fullClip)
             hitMenuUnpairRect = CGRect(x: CGFloat(mx + 24 + hbW * 2), y: CGFloat(hbY), width: CGFloat(hbW), height: 32)
 
-            my += 126
+            my += 118
+            // On-device Voice card (Darklit v2 <= 10 words, 0 ALL-CAPS)
+            pushSlab(x: mx, y: my, w: mw, h: 74, clip: fullClip, fill: cWell, accent: cAccent, radius: 12, kind: 1, border: 0.28)
+            pushText("Voice", x: mx + 12, baselineY: my + 22, style: .sansBold, color: cInk, clip: fullClip)
+            let mBadgeLbl = voiceDownloadPct.map { "Whisper \($0)%" } ?? voiceActiveModelShort
+            let modelBadgeW = atlas.measureWidth(mBadgeLbl, style: .monoStat)
+            let mPillW = modelBadgeW + 14
+            let mPillX = mx + mw - 8 - mPillW
+            pushSlab(x: mPillX, y: my + 7, w: mPillW, h: 21, clip: fullClip, fill: cBtn, accent: cAccent, radius: 6, kind: 2, border: 0.36)
+            pushText(mBadgeLbl, x: mPillX + 7, baselineY: my + 21, style: .monoStat, color: cAccent, clip: fullClip)
+            hitMenuVoiceModelRect = CGRect(x: CGFloat(mPillX), y: CGFloat(my + 7), width: CGFloat(mPillW), height: 21)
+
+            let vbY = my + 34
+            let styleW = (mw - 24) * 0.44
+            let autoW = (mw - 24) * 0.56
+            let styleTitle = voiceStyle == "prose" ? "Style: Prose" : (voiceStyle == "verbatim" ? "Style: Raw" : "Style: Code")
+            pushSlab(x: mx + 8, y: vbY, w: styleW, h: 30, clip: fullClip, fill: cBtn, accent: cAccent, radius: 8, kind: 2, border: 0.38)
+            pushText(styleTitle, x: mx + 8 + (styleW - atlas.measureWidth(styleTitle, style: .monoStat)) * 0.5, baselineY: vbY + 19, style: .monoStat, color: cInk, clip: fullClip)
+            hitMenuVoiceStyleRect = CGRect(x: CGFloat(mx + 8), y: CGFloat(vbY), width: CGFloat(styleW), height: 30)
+
+            let sendXMenu = mx + 16 + styleW
+            let sendLbl = voiceSendOnRelease ? "Send on release · On" : "Send on release"
+            pushSlab(x: sendXMenu, y: vbY, w: autoW, h: 30, clip: fullClip, fill: voiceSendOnRelease ? cBtnPrim : cBtn, accent: voiceSendOnRelease ? cOk : cMuted, radius: 8, kind: 2, border: voiceSendOnRelease ? 0.62 : 0.30)
+            pushText(sendLbl, x: sendXMenu + (autoW - atlas.measureWidth(sendLbl, style: .monoStat)) * 0.5, baselineY: vbY + 19, style: .monoStat, color: voiceSendOnRelease ? cOk : cInk, clip: fullClip)
+            hitMenuVoiceSendRect = CGRect(x: CGFloat(sendXMenu), y: CGFloat(vbY), width: CGFloat(autoW), height: 30)
+
+            my += 86
             pushText("Recent chats", x: mx, baselineY: my + 12, style: .sansSmall, color: cMuted, clip: fullClip)
             my += 22
-            for (si, s) in recentSessions.prefix(6).enumerated() {
+            for (si, s) in recentSessions.prefix(4).enumerated() {
                 let isSel = s.sessionId == activeSessionId
                 pushSlab(x: mx, y: my, w: mw, h: 36, clip: fullClip, fill: isSel ? cBtnPrim : cWell, accent: isSel ? cAccent : cMuted, radius: 9, kind: 1, border: isSel ? 0.55 : 0.16)
                 pushText(String(s.title.prefix(26)), x: mx + 12, baselineY: my + 22.5, style: .sansSmall, color: isSel ? cIce : cInk, clip: fullClip)
@@ -1577,12 +2302,20 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
             hitMenuClassicRect = CGRect(x: CGFloat(mx), y: CGFloat(classicY), width: CGFloat(mw), height: 36)
         }
 
+        let uniformVoiceEnergy: Float = isVoiceDictating
+            ? max(0.24, min(0.95, 0.24 + voiceEnergyLive * 0.72))
+            : (voiceModePinned ? 0.16 : (sessionStatus == "running" ? 0.30 : 0.06))
+        let useLiveSpectrum = isVoiceDictating
         var uniforms = Uniforms(
             viewportPt: SIMD2<Float>(vw, vh),
             time: elapsed,
             reducedMotion: reducedMotion ? 1.0 : 0.0,
             accentR: cAccent.x, accentG: cAccent.y, accentB: cAccent.z,
-            voiceEnergy: sessionStatus == "running" ? 0.30 : 0.06
+            voiceEnergy: uniformVoiceEnergy,
+            voiceBars0: useLiveSpectrum ? SIMD4<Float>(voiceBarsSmooth[0], voiceBarsSmooth[1], voiceBarsSmooth[2], voiceBarsSmooth[3]) : SIMD4<Float>(-1, -1, -1, -1),
+            voiceBars1: useLiveSpectrum ? SIMD4<Float>(voiceBarsSmooth[4], voiceBarsSmooth[5], voiceBarsSmooth[6], voiceBarsSmooth[7]) : SIMD4<Float>(-1, -1, -1, -1),
+            voiceBars2: useLiveSpectrum ? SIMD4<Float>(voiceBarsSmooth[8], voiceBarsSmooth[9], voiceBarsSmooth[10], voiceBarsSmooth[11]) : SIMD4<Float>(-1, -1, -1, -1),
+            voiceBars3: useLiveSpectrum ? SIMD4<Float>(voiceBarsSmooth[12], voiceBarsSmooth[13], voiceBarsSmooth[14], voiceBarsSmooth[15]) : SIMD4<Float>(-1, -1, -1, -1)
         )
 
         enc.setRenderPipelineState(bgPipeline)
@@ -1626,5 +2359,72 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         enc.endEncoding()
         cmd.present(drawable)
         cmd.commit()
+
+        syncAccessibilityOverlay(vw: vw, vh: vh, headerBottom: headerBottom)
+    }
+
+    private func syncAccessibilityOverlay(vw: Float, vh: Float, headerBottom: Float) {
+        let hasUndo = (undoSnapshot != nil && !menuOpen && !isVoiceDictating)
+        let lastNodeText = nodes.last?.text ?? ""
+        let sig = "\(Int(vw))x\(Int(vh))|\(menuOpen)|\(Int((menuAnim * 20).rounded()))|\(voiceModePinned)|\(Int((voiceCardAnim * 20).rounded()))|\(voiceState)|\(voiceStyle)|\(voiceSendOnRelease)|\(composerText.isEmpty)|\(sessionStatus)|\(hasUndo)|\(nodes.count)|\(lastNodeText.count)"
+        guard sig != lastA11ySignature else { return }
+        lastA11ySignature = sig
+
+        var els: [Any] = []
+        func makeEl(label: String, id: String, rect: CGRect, traits: UIAccessibilityTraits = .button, value: String? = nil) -> UIAccessibilityElement {
+            let el = UIAccessibilityElement(accessibilityContainer: view as Any)
+            el.accessibilityLabel = label
+            el.accessibilityIdentifier = id
+            el.accessibilityTraits = traits
+            el.accessibilityFrameInContainerSpace = rect
+            el.accessibilityValue = value
+            return el
+        }
+
+        if menuOpen {
+            els.append(makeEl(label: "Menu", id: "zeratul-menu-heading", rect: CGRect(x: menuPanelRect.minX + 18, y: 54, width: 100, height: 28), traits: .header))
+            els.append(makeEl(label: "Close sheet", id: "zeratul-menu-close", rect: hitMenuCloseRect))
+            els.append(makeEl(label: "Voice model \(voiceActiveModelShort)", id: "zeratul-voice-model", rect: hitMenuVoiceModelRect))
+            let styleTitle = voiceStyle == "prose" ? "Style: Prose" : (voiceStyle == "verbatim" ? "Style: Raw" : "Style: Code")
+            els.append(makeEl(label: styleTitle, id: "zeratul-voice-style", rect: hitMenuVoiceStyleRect))
+            els.append(makeEl(label: "Send on release", id: "zeratul-voice-send-on-release", rect: hitMenuVoiceSendRect, value: voiceSendOnRelease ? "1" : "0"))
+            els.append(makeEl(label: "Reconnect", id: "zeratul-menu-reconnect", rect: hitMenuReconnectRect))
+            els.append(makeEl(label: "Pair new Mac", id: "zeratul-menu-pair", rect: hitMenuPairNewRect))
+            els.append(makeEl(label: "Unpair", id: "zeratul-menu-unpair", rect: hitMenuUnpairRect))
+            els.append(makeEl(label: "3D UI Lab", id: "zeratul-menu-lab", rect: hitMenuLabRect))
+            els.append(makeEl(label: "Open classic web", id: "zeratul-menu-classic-web", rect: hitMenuClassicRect))
+            view.accessibilityElements = els
+            return
+        }
+
+        els.append(makeEl(label: "Zeratul", id: "zeratul-header-title", rect: CGRect(x: 34, y: CGFloat(headerBottom - 40), width: 110, height: 30), traits: .staticText))
+        els.append(makeEl(label: "Voice mode", id: "zeratul-voice-mode-btn", rect: hitVoiceModeHdrRect, value: voiceModePinned ? "1" : "0"))
+        els.append(makeEl(label: "New chat", id: "zeratul-new-chat", rect: hitNewRect))
+        els.append(makeEl(label: "Menu", id: "zeratul-menu-btn", rect: hitMenuRect))
+
+        if let last = nodes.last {
+            els.append(makeEl(label: last.text, id: "zeratul-last-message", rect: CGRect(x: 16, y: CGFloat(headerBottom + 16), width: CGFloat(vw - 32), height: 64), traits: .staticText))
+        }
+
+        if hasUndo && !hitUndoRect.isEmpty {
+            els.append(makeEl(label: "Undo", id: "zeratul-voice-undo", rect: hitUndoRect))
+        }
+
+        if isVoiceDictating {
+            els.append(makeEl(label: "Cancel", id: "zeratul-voice-cancel", rect: hitVoiceCancelRect))
+            els.append(makeEl(label: "Done", id: "zeratul-voice-done", rect: hitVoiceDoneRect))
+        } else {
+            els.append(composerField)
+            if !hitMicRect.isEmpty {
+                els.append(makeEl(label: "Dictate", id: "zeratul-composer-mic", rect: hitMicRect))
+            }
+            if !hitSendRect.isEmpty {
+                let lbl = (sessionStatus == "running" && composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    ? "Stop generation"
+                    : "Send message"
+                els.append(makeEl(label: lbl, id: "zeratul-composer-send", rect: hitSendRect))
+            }
+        }
+        view.accessibilityElements = els
     }
 }

@@ -400,6 +400,19 @@ final class PsionicRootContainerViewController: UIViewController {
             object: nil
         )
 
+        #if DEBUG
+        if let pureGpuPairUri = env["PSIONIC_PURE_GPU_ZERATUL_PAIR_URI"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !pureGpuPairUri.isEmpty
+        {
+            Task { @MainActor in
+                _ = try? await ServerLinkManager().redeemPair(rawInput: pureGpuPairUri, deviceName: "Psionic Sim")
+                self.showPureGpuZeratul(animated: false)
+            }
+            return
+        }
+        #endif
+
         if forcePureGpuPair || (!hasExistingHost && !hasCloudVault && !hasDeepLink) {
             showPureGpuPair()
         } else if hasDeepLink || (hasCloudVault && !hasExistingHost) {

@@ -1125,6 +1125,121 @@ final class PsionicMobileUITests: XCTestCase {
     }
 
     @MainActor
+    func testPureGpuZeratulVoiceDictationEndToEnd() throws {
+        let env = ProcessInfo.processInfo.environment
+        let seedModelPath = env["PSIONIC_VOICE_SEED_MODEL_PATH"]
+            ?? "/Users/christopherdavid/.openagents/models/whisper/ggml-tiny.en.bin"
+        let fixtureWavCandidates = [
+            env["PSIONIC_VOICE_FIXTURE_WAV"],
+            env["PSIONIC_AUDIO_FIXTURE"],
+            "/private/tmp/psionic-voice-e2e-speech.wav"
+        ].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && FileManager.default.fileExists(atPath: $0) }
+
+        guard FileManager.default.fileExists(atPath: seedModelPath),
+              let fixtureWavPath = fixtureWavCandidates.first
+        else {
+            throw XCTSkip("Whisper seed model or speech WAV fixture not present; skipping Pure-GPU Zeratul voice E2E.")
+        }
+
+        let screenshotDir = env["PSIONIC_E2E_SHOT_DIR"]
+        let stub = try VoiceLoopbackDaemonStub()
+        defer { stub.stop() }
+
+        let app = XCUIApplication()
+        app.launchEnvironment["PSIONIC_CLEAR_KEYCHAIN_ON_BOOT"] = "1"
+        app.launchEnvironment["PSIONIC_CLEAR_OTA_ON_BOOT"] = "1"
+        app.launchEnvironment["PSIONIC_CLEAR_WEB_STORAGE_ON_BOOT"] = "1"
+        app.launchEnvironment["PSIONIC_PURE_GPU_ZERATUL_PAIR_URI"] = stub.pairUri
+        app.launchEnvironment["PSIONIC_VOICE_SEED_MODEL_PATH"] = seedModelPath
+        app.launchEnvironment["PSIONIC_AUDIO_FIXTURE"] = fixtureWavPath
+        app.launch()
+
+        XCTAssertTrue(app.staticTexts["Zeratul"].waitForExistence(timeout: 15), "Expected Pure-GPU Zeratul header")
+        let composer = app.textFields["Message composer"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 8), "Expected Pure-GPU Message composer airlock")
+
+        let dictateBtn = app.buttons["Dictate"]
+        XCTAssertTrue(dictateBtn.waitForExistence(timeout: 8), "Expected Pure-GPU Dictate mic button")
+        saveShotIfRequested(dir: screenshotDir, name: "07-pure-gpu-zeratul-voice-idle.png")
+
+        // 1. Tap-to-toggle (< 300ms) -> latches 16-bar Metal Dot-Scope waveform + Cancel/Done -> Cancel discards cleanly
+        dictateBtn.tap()
+        let cancelBtn = app.buttons["Cancel"]
+        let doneBtn = app.buttons["Done"]
+        XCTAssertTrue(cancelBtn.waitForExistence(timeout: 8), "Expected Cancel button in Pure-GPU dictation bar")
+        XCTAssertTrue(doneBtn.exists, "Expected Done button in Pure-GPU dictation bar")
+        saveShotIfRequested(dir: screenshotDir, name: "08-pure-gpu-zeratul-voice-listening.png")
+
+        cancelBtn.tap()
+        XCTAssertTrue(dictateBtn.waitForExistence(timeout: 8), "Expected return to Dictate button after Cancel")
+        let afterCancelVal = (composer.value as? String) ?? ""
+        XCTAssertTrue(afterCancelVal.isEmpty, "Expected empty composer after Cancel, got: \(afterCancelVal)")
+
+        // 2. Hold-to-talk (>= 300ms) -> decodes via @psionic/whisper + dcl_clean_dictation -> inserts + shows Undo + ghost Mic + Send
+        dictateBtn.press(forDuration: 0.75)
+        let undoBtn = app.buttons["Undo"]
+        XCTAssertTrue(undoBtn.waitForExistence(timeout: 12), "Expected Pure-GPU Undo pill after hold-to-talk release")
+        let insertedVal = ((composer.value as? String) ?? "").lowercased()
+        XCTAssertTrue(
+            insertedVal.contains("/plan") && insertedVal.contains("bridge"),
+            "Expected '/plan ... bridge' in Pure-GPU composer, got: \(insertedVal)"
+        )
+        XCTAssertTrue(app.buttons["Send message"].exists, "Expected Send button alongside ghost Dictate button")
+        saveShotIfRequested(dir: screenshotDir, name: "09-pure-gpu-zeratul-voice-inserted.png")
+
+        undoBtn.tap()
+        Thread.sleep(forTimeInterval: 0.35)
+
+        // 3. Open 3D Menu drawer -> toggle "Send on release" -> hold-to-talk auto-submits Zeratul turn under bypassPermissions!
+        app.buttons["Menu"].tap()
+        let sendOnReleaseBtn = app.buttons["Send on release"]
+        XCTAssertTrue(sendOnReleaseBtn.waitForExistence(timeout: 6), "Expected Send on release toggle in Pure-GPU Menu")
+        sendOnReleaseBtn.tap()
+        saveShotIfRequested(dir: screenshotDir, name: "10-pure-gpu-zeratul-voice-menu.png")
+        app.buttons["Close sheet"].tap()
+
+        let holdSendMic = app.buttons["Dictate"]
+        XCTAssertTrue(holdSendMic.waitForExistence(timeout: 8))
+        holdSendMic.press(forDuration: 0.75)
+
+        let postDeadline = Date().addingTimeInterval(12)
+        while Date() < postDeadline && stub.submittedPrompts.isEmpty {
+            Thread.sleep(forTimeInterval: 0.25)
+        }
+        XCTAssertEqual(stub.submittedPrompts.count, 1, "Expected Pure-GPU Send on release to submit 1 Zeratul turn")
+        XCTAssertTrue(stub.submittedPrompts[0].lowercased().contains("/plan"))
+        XCTAssertTrue(stub.lastSubmittedBody.contains("bypassPermissions"))
+        let replyText = app.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS 'Zeratul executed dictated plan'")
+        ).firstMatch
+        _ = replyText.waitForExistence(timeout: 8)
+        saveShotIfRequested(dir: screenshotDir, name: "11-pure-gpu-zeratul-voice-sent.png")
+
+        // 4. Toggle Header 3D "Voice mode" button -> opens docked 120 Hz Kind-5 Waveform Ribbon card & sends turn!
+        let voiceModeBtn = app.buttons["Voice mode"]
+        XCTAssertTrue(voiceModeBtn.waitForExistence(timeout: 6), "Expected 3D Voice mode header button")
+        voiceModeBtn.tap()
+        XCTAssertTrue(doneBtn.waitForExistence(timeout: 8), "Expected Voice Mode to start hands-free listening")
+        Thread.sleep(forTimeInterval: 0.35)
+        saveShotIfRequested(dir: screenshotDir, name: "12-pure-gpu-zeratul-voice-mode-active.png")
+        doneBtn.tap()
+
+        let vmPostDeadline = Date().addingTimeInterval(12)
+        while Date() < vmPostDeadline && stub.submittedPrompts.count < 2 {
+            Thread.sleep(forTimeInterval: 0.25)
+        }
+        XCTAssertEqual(stub.submittedPrompts.count, 2, "Expected Voice Mode Done tap to auto-send second Zeratul turn")
+        Thread.sleep(forTimeInterval: 0.35)
+        saveShotIfRequested(dir: screenshotDir, name: "13-pure-gpu-zeratul-voice-mode-docked-idle.png")
+
+        // Exit Voice Mode cleanly
+        voiceModeBtn.tap()
+        Thread.sleep(forTimeInterval: 0.3)
+        app.terminate()
+    }
+
+    @MainActor
     private func saveShotIfRequested(dir: String?, name: String) {
         guard let dir, !dir.isEmpty else { return }
         let shot = XCUIScreen.main.screenshot()

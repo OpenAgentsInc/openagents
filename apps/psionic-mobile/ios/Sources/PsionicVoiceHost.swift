@@ -1194,15 +1194,15 @@ final class PsionicVoiceHost: @unchecked Sendable {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let hasFixture = (fixtureEnv?.isEmpty == false)
 
-        // Ensure chosen Whisper model is loaded if available on disk; otherwise resolve Apple Speech vs Whisper
-        let useAppleSpeech: Bool = try await runOnWorker { [self] in
+        // Ensure chosen Whisper model is loaded if available on disk; otherwise resolve Apple Speech vs auto-download Whisper Tiny Q5_1
+        let resolvedEngine: Int = try await runOnWorker { [self] in
             if hasFixture && pmc_voice_is_model_loaded() &&
                 !(modelIdOverride == Self.appleSpeechModelId && self.selectedModelId == Self.appleSpeechModelId)
             {
-                return false
+                return 0 // Whisper
             }
             if chosenModelId == Self.appleSpeechModelId && AppleOnDeviceSpeechBootstrap.isAvailable(languageCode: lang) {
-                return true
+                return 1 // Apple On-Device Speech
             }
             if let spec = Self.spec(for: chosenModelId) {
                 let loadedId = String(cString: pmc_voice_loaded_model_id())
@@ -1212,15 +1212,41 @@ final class PsionicVoiceHost: @unchecked Sendable {
                     }
                 }
                 if pmc_voice_is_model_loaded() {
-                    return false
+                    return 0
                 }
             }
             if pmc_voice_is_model_loaded() {
-                return false
+                return 0
+            }
+            // Check if any other verified Whisper pack is already resident on disk before falling back
+            for candidate in Self.whisperCatalog where self.verifyPackOnDisk(candidate).verified {
+                _ = try self.loadVerifiedWhisperPackSync(candidate)
+                if pmc_voice_is_model_loaded() {
+                    return 0
+                }
             }
             if AppleOnDeviceSpeechBootstrap.isAvailable(languageCode: lang) {
-                return true
+                return 1
             }
+            return -1
+        }
+
+        let useAppleSpeech: Bool
+        if resolvedEngine == 1 {
+            useAppleSpeech = true
+        } else if resolvedEngine == 0 {
+            useAppleSpeech = false
+        } else if ProcessInfo.processInfo.environment["PSIONIC_VOICE_DISABLE_AUTO_DOWNLOAD"] != "1" {
+            let fallbackPackId = Self.spec(for: chosenModelId)?.modelId ?? Self.defaultWhisperFallbackModelId
+            _ = try await prepareModel(
+                modelId: fallbackPackId,
+                preferredBackendOverride: nil,
+                seedLocalPath: nil,
+                baseUrlOverride: nil,
+                allowCellular: true
+            )
+            useAppleSpeech = false
+        } else {
             throw PsionicVoiceError.runtimeFailure(
                 "No voice model loaded; prepare a Whisper pack or enable Apple On-Device Speech"
             )

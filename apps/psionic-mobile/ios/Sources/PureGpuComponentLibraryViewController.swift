@@ -229,6 +229,10 @@ final class PureGpuComponentLibraryViewController: UIViewController, MTKViewDele
         var accentG: Float
         var accentB: Float
         var voiceEnergy: Float
+        var voiceBars0: SIMD4<Float> = SIMD4<Float>(-1, -1, -1, -1)
+        var voiceBars1: SIMD4<Float> = SIMD4<Float>(-1, -1, -1, -1)
+        var voiceBars2: SIMD4<Float> = SIMD4<Float>(-1, -1, -1, -1)
+        var voiceBars3: SIMD4<Float> = SIMD4<Float>(-1, -1, -1, -1)
     }
 
     private struct SlabInstance {
@@ -295,6 +299,7 @@ final class PureGpuComponentLibraryViewController: UIViewController, MTKViewDele
         case latestPill
         case sendButton
         case composerInput
+        case voiceRibbonCard
     }
 
     // Exact Psionic Darklit v2 palette
@@ -314,6 +319,13 @@ final class PureGpuComponentLibraryViewController: UIViewController, MTKViewDele
     private let cAlert     = SIMD4<Float>(0.941, 0.392, 0.345, 1.00) // #f06458
 
     var onDismiss: (() -> Void)?
+    private let labVoiceHost = PsionicVoiceHost()
+    private var labVoiceState: String = "idle"
+    private var labVoiceEpoch: UInt64 = 0
+    private var labVoiceBarsTarget: [Float] = Array(repeating: 0, count: 16)
+    private var labVoiceBarsSmooth: [Float] = Array(repeating: 0, count: 16)
+    private var labVoiceEnergy: Float = 0
+    private var hitVoiceCardRect: CGRect = .zero
 
     private var metalView: MTKView?
     private var device: MTLDevice?
@@ -490,6 +502,25 @@ final class PureGpuComponentLibraryViewController: UIViewController, MTKViewDele
         NotificationCenter.default.addObserver(self, selector: #selector(handleKbWillChange(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(handleKbWillHide(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
 
+        labVoiceHost.onVoiceEvent = { [weak self] ev in
+            Task { @MainActor in
+                guard let self, let kind = ev["kind"] as? String else { return }
+                if kind == "dictation_state" {
+                    if let st = ev["state"] as? String {
+                        self.labVoiceState = (st == "error") ? "idle" : st
+                    }
+                    if let rawBars = ev["barsQ8"] as? [NSNumber], rawBars.count == 16 {
+                        for i in 0..<16 {
+                            self.labVoiceBarsTarget[i] = min(max(Float(rawBars[i].intValue) / 255.0, 0), 1)
+                        }
+                    }
+                    if let rms = (ev["micRmsQ15"] as? NSNumber)?.intValue {
+                        self.labVoiceEnergy = min(max(Float(rms) / 8192.0, 0), 1)
+                    }
+                }
+            }
+        }
+
         #if DEBUG
         if ProcessInfo.processInfo.environment["PSIONIC_LAB_START_BOTTOM"] == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
@@ -509,6 +540,12 @@ final class PureGpuComponentLibraryViewController: UIViewController, MTKViewDele
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        if labVoiceState != "idle" {
+            let ep = labVoiceEpoch
+            labVoiceState = "idle"
+            labVoiceEpoch = 0
+            Task { _ = await labVoiceHost.dictationCancel(epoch: ep > 0 ? ep : nil, reason: "lab_dismiss") }
+        }
         metalView?.isPaused = true
     }
 
@@ -732,6 +769,7 @@ final class PureGpuComponentLibraryViewController: UIViewController, MTKViewDele
         if hitDenyRect.insetBy(dx: -6, dy: -6).contains(pt) { return .denyButton }
         if hitResetApprovalRect.insetBy(dx: -8, dy: -8).contains(pt) { return .resetApprovalButton }
         if hitDiffToggleRect.contains(pt) { return .diffToggle }
+        if hitVoiceCardRect.contains(pt) { return .voiceRibbonCard }
         return .none
     }
 
@@ -750,7 +788,7 @@ final class PureGpuComponentLibraryViewController: UIViewController, MTKViewDele
         case .latestPill: pressLatestT = 1; UIImpactFeedbackGenerator(style: .light).impactOccurred()
         case .diffToggle: UIImpactFeedbackGenerator(style: .light).impactOccurred()
         case .composerInput: composerField.becomeFirstResponder()
-        case .resetApprovalButton: UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        case .resetApprovalButton, .voiceRibbonCard: UIImpactFeedbackGenerator(style: .light).impactOccurred()
         case .none:
             if isComposerFocused { composerField.resignFirstResponder() }
         }
@@ -798,6 +836,8 @@ final class PureGpuComponentLibraryViewController: UIViewController, MTKViewDele
             } else {
                 replayStream()
             }
+        case .voiceRibbonCard:
+            toggleLabVoiceCapture()
         case .composerInput, .none:
             break
         }
@@ -807,6 +847,45 @@ final class PureGpuComponentLibraryViewController: UIViewController, MTKViewDele
         activeHit = .none
         pressBackT = 0; pressReplayT = 0; pressPauseT = 0; pressCopyT = 0
         pressAllowT = 0; pressDenyT = 0; pressSendT = 0; pressLatestT = 0
+    }
+
+    private func toggleLabVoiceCapture() {
+        if labVoiceState == "listening" || labVoiceState == "opening" {
+            let ep = labVoiceEpoch
+            Task { @MainActor in
+                if let res = try? await self.labVoiceHost.dictationFinish(epoch: ep > 0 ? ep : nil, heldMs: nil, voiceStyle: "code", noiseFloorRms: nil),
+                   let dict = res.dictation,
+                   let text = dict["text"] as? String,
+                   !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                {
+                    self.appendUserAndStreamReply(text)
+                }
+                self.labVoiceState = "idle"
+                self.labVoiceEpoch = 0
+                self.labVoiceEnergy = 0
+            }
+        } else if labVoiceState == "idle" {
+            labVoiceState = "opening"
+            Task { @MainActor in
+                do {
+                    let started = try await self.labVoiceHost.dictationStart(
+                        requestedEpoch: nil,
+                        gesture: "tap",
+                        language: "en",
+                        voiceStyle: "code",
+                        audioCues: false,
+                        repoTerms: nil,
+                        workspacePaths: nil,
+                        modelIdOverride: nil
+                    )
+                    self.labVoiceEpoch = started.epoch
+                    self.labVoiceState = "listening"
+                } catch {
+                    self.labVoiceState = "idle"
+                    self.labVoiceEpoch = 0
+                }
+            }
+        }
     }
 
     @objc private func handleComposerChanged() {
@@ -1044,6 +1123,11 @@ final class PureGpuComponentLibraryViewController: UIViewController, MTKViewDele
         // Reset hit rects each frame (outside clip means unreachable)
         hitReplayRect = .zero; hitPauseRect = .zero; hitDiffToggleRect = .zero
         hitCopyRect = .zero; hitAllowRect = .zero; hitDenyRect = .zero; hitResetApprovalRect = .zero
+        hitVoiceCardRect = .zero
+        for b in 0..<16 {
+            let tgt = labVoiceState == "listening" ? labVoiceBarsTarget[b] : 0
+            labVoiceBarsSmooth[b] += (tgt - labVoiceBarsSmooth[b]) * min(rawDt * 18.0, 1.0)
+        }
 
         // Render Scrollable 3D Showcase Cards
         var curY: Float = headerBottom + 10 - scrollY
@@ -1287,17 +1371,21 @@ final class PureGpuComponentLibraryViewController: UIViewController, MTKViewDele
             }
         }
 
-        // 5. Live 120 Hz Voice Waveform Telemetry Ribbon (Epic #15077 preview)
+        // 5. Live 120 Hz Voice Waveform Telemetry Ribbon (Epic #15077 — interactive live mic tap!)
         let voiceTop = curY
         if voiceTop + voiceH >= scrollClip.y - 20 && voiceTop <= scrollClip.w + 20 {
-            pushSlab(x: cardX, y: voiceTop, w: cardW, h: voiceH, clip: scrollClip, fill: cCard, accent: cAccent, radius: 16, bevel: 0.9, kind: 0, border: 0.25)
-            pushText("Native Voice · 120 Hz Ribbon", x: cardX + 14, baselineY: voiceTop + 22, style: .sansBold, color: cInk, clip: scrollClip)
-            pushText("0 JSON · GPU", x: cardX + cardW - 14 - atlas.measureWidth("0 JSON · GPU", style: .monoStat), baselineY: voiceTop + 22, style: .monoStat, color: cAccent, clip: scrollClip)
+            let isLive = (labVoiceState != "idle")
+            pushSlab(x: cardX, y: voiceTop, w: cardW, h: voiceH, clip: scrollClip, fill: cCard, accent: isLive ? cOk : cAccent, radius: 16, bevel: 0.9, kind: 0, border: isLive ? 0.55 : 0.25)
+            let vTitle = labVoiceState == "listening" ? "Listening · Tap to transcribe" : (labVoiceState == "transcribing" ? "Decoding · On-device" : "Native Voice · 120 Hz Ribbon")
+            pushText(vTitle, x: cardX + 14, baselineY: voiceTop + 22, style: .sansBold, color: cInk, clip: scrollClip)
+            let vRight = isLive ? "LIVE · GPU" : "Tap to test · GPU"
+            pushText(vRight, x: cardX + cardW - 14 - atlas.measureWidth(vRight, style: .monoStat), baselineY: voiceTop + 22, style: .monoStat, color: isLive ? cOk : cAccent, clip: scrollClip)
             pushSlab(
                 x: cardX + 12, y: voiceTop + 32, w: cardW - 24, h: 42,
                 clip: scrollClip, fill: cWell, accent: cAccent, radius: 10, kind: 5,
-                morph: anyStreaming ? 0.82 : 0.46, border: 0.20
+                morph: isLive ? 0.88 : (anyStreaming ? 0.82 : 0.46), border: 0.20
             )
+            hitVoiceCardRect = CGRect(x: CGFloat(cardX), y: CGFloat(voiceTop), width: CGFloat(cardW), height: CGFloat(voiceH))
         }
 
         // Sticky Top Header Bar
@@ -1353,6 +1441,7 @@ final class PureGpuComponentLibraryViewController: UIViewController, MTKViewDele
         lastSlabCount = sCount
         lastGlyphCount = gCount
 
+        let useLiveBars = (labVoiceState == "listening")
         var uniforms = Uniforms(
             viewportPt: SIMD2<Float>(vw, vh),
             time: elapsed,
@@ -1360,7 +1449,11 @@ final class PureGpuComponentLibraryViewController: UIViewController, MTKViewDele
             accentR: cAccent.x,
             accentG: cAccent.y,
             accentB: cAccent.z,
-            voiceEnergy: anyStreaming ? 0.25 : 0.05
+            voiceEnergy: useLiveBars ? max(0.25, labVoiceEnergy) : (anyStreaming ? 0.25 : 0.05),
+            voiceBars0: useLiveBars ? SIMD4<Float>(labVoiceBarsSmooth[0], labVoiceBarsSmooth[1], labVoiceBarsSmooth[2], labVoiceBarsSmooth[3]) : SIMD4<Float>(-1, -1, -1, -1),
+            voiceBars1: useLiveBars ? SIMD4<Float>(labVoiceBarsSmooth[4], labVoiceBarsSmooth[5], labVoiceBarsSmooth[6], labVoiceBarsSmooth[7]) : SIMD4<Float>(-1, -1, -1, -1),
+            voiceBars2: useLiveBars ? SIMD4<Float>(labVoiceBarsSmooth[8], labVoiceBarsSmooth[9], labVoiceBarsSmooth[10], labVoiceBarsSmooth[11]) : SIMD4<Float>(-1, -1, -1, -1),
+            voiceBars3: useLiveBars ? SIMD4<Float>(labVoiceBarsSmooth[12], labVoiceBarsSmooth[13], labVoiceBarsSmooth[14], labVoiceBarsSmooth[15]) : SIMD4<Float>(-1, -1, -1, -1)
         )
 
         // Pass 1: Background grid
