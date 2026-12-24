@@ -41,7 +41,7 @@ final class CoalesceGpuCompositor: NSObject, MTKViewDelegate {
 
     private var targetIntensity: Float = 0.0
     private var currentIntensity: Float = 0.0
-    private var accentColor: SIMD3<Float> = SIMD3<Float>(0.216, 0.851, 0.851) // Psionic Grid cyan (#37d9d9)
+    private var accentColor: SIMD3<Float> = SIMD3<Float>(0.420, 0.765, 0.847) // Psionic theme ice-blue (#6bc3d8)
     private var reducedMotion: Bool = false
     private var startTime: CFTimeInterval = CACurrentMediaTime()
     private var currentTilt: SIMD2<Float> = .zero
@@ -75,7 +75,7 @@ final class CoalesceGpuCompositor: NSObject, MTKViewDelegate {
             let mtk = MTKView(frame: .zero, device: dev)
             mtk.translatesAutoresizingMaskIntoConstraints = false
             mtk.colorPixelFormat = .bgra8Unorm
-            mtk.clearColor = MTLClearColor(red: 0.0117, green: 0.0117, blue: 0.0117, alpha: 1.0)
+            mtk.clearColor = MTLClearColor(red: 0.0, green: 0.0, blue: 0.0, alpha: 1.0)
             mtk.isOpaque = true
             mtk.framebufferOnly = true
             mtk.enableSetNeedsDisplay = false

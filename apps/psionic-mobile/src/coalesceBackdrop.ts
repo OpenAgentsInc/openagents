@@ -1,7 +1,8 @@
 import { invokeMobileBridgeRpc } from "./bridge.ts"
 
 const PAIR_BACKDROP_SURFACE_ID = "pair-backdrop"
-const PSIONIC_GRID_CYAN_RGB: readonly [number, number, number] = [0.216, 0.851, 0.851]
+// Matches `[data-color-theme="psionic"]` `--oa-arcade-tint` / `--oa-sem-info`: #6bc3d8
+const PSIONIC_THEME_BLUE_RGB: readonly [number, number, number] = [0.420, 0.765, 0.847]
 
 let lastRequestedVisible: boolean | undefined
 
@@ -43,7 +44,7 @@ export function syncCoalescePairBackdrop(visible: boolean): void {
     visible,
     intensity: 1.0,
     reducedMotion: prefersReducedMotion(),
-    accentRgb: PSIONIC_GRID_CYAN_RGB
+    accentRgb: PSIONIC_THEME_BLUE_RGB
   })
     .then((res) => {
       // Ignore stale responses if visibility flipped while RPC was in flight.
