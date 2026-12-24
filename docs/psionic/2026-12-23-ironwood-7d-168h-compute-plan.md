@@ -269,23 +269,42 @@ All **10× v3 `.zct1` cartridges** (L04..L14 rank-16 `MM-02` `Null(U_benign)` Lo
 4. **10× `Zealot-Large-350M` v3 Dual-Width `{2816, 1408}` LoRA Cartridges (`17.3 min`, `L06..L21`, rank 16, `gs://.../cartridges-v3-350m/`):**
    - All 10 cartridges (`evidence`, `flag-sec`, `meta-attn`, `verify`, `route`, `flag-bug`, `flag-lint`, `span`, `select`, `exec-route`) trained & synced with **`mean|cos| = 0.01334` (~89.2° orthogonal across all 45 pairs)** (`max|cos| = 0.1642` on naturally-coupled `flag-bug__span`). Dual-width parity holds across every cartridge (e.g., `evidence` `2816=73.05%` vs `1408=74.02%`; `span` `2816=79.43%` vs `1408=80.01%`; `flag-sec`/`meta-attn`/`verify`/`flag-lint`/`select`/`exec-route` `100.0%` at both widths).
 
-### Day 2 — Block 4 (`13.5–14.5h`, Pulled Forward Ahead of Schedule!): Pillar 5 Narrow Micro-Dragoons + Zeratul-Driven `ZCT1 v3.1` Surgical Fix — **IN PROGRESS**
+### Day 2 — Block 4 (`13.5–14.5h`, Pulled Forward Ahead of Schedule!): Pillar 5 Narrow Micro-Dragoons + Zeratul-Driven `ZCT1 v3.2` Surgical Fix — **ALL COMPLETE & LIVE-VERIFIED ON M5 MAX**
 
 1. **`Dragoon-Compact-300M` v2 (`oa.dragoon.compact-300m.v2`) — COMPLETE (`8.85 min`, `580.27 MiB` in `gs://.../dragoon-compact-300m-v2/`, `sha256: c0642a7e61bd20e8...`):**
    - Trained from `dragoon-300m-step24000.bf16.npz` (`9,488` train / `512` val noisy build/test/CLI logs → verbatim-error summary) with dual-width MatFormer `{1408, 2816}`:
      - **`full_2816`:** `valLoss = 0.0081`, **`valPpl = 1.008`**, **`valTokAcc = 99.82%`**
      - **`half_1408`:** `valLoss = 0.0084`, **`valPpl = 1.008`**, **`valTokAcc = 99.84%`** *(zero accuracy drop at `1.5×` speed!)*
-2. **`Dragoon-Apply-300M` v1 (`oa.dragoon.apply-300m.v1`) — RUNNING (`PID 221893`):**
-   - Mechanical fast-apply diff merger on `11,488` train / `512` val real `openagents` + `psionic` git commit hunks (`seq_len = 1024`, `{1408, 2816}`); already at **`99.4%` token accuracy** at `step 1,200 / 4,800` at both `2816` and `1408` (`~15m` left).
-3. **Closed-Loop Adjustment from Zeratul Overnight Terminal-Bench Hillclimb ([`2026-12-24-zeratul-overnight-hillclimb-report.md`](./2026-12-24-zeratul-overnight-hillclimb-report.md), `cfd5223178`):**
-   - Overnight harness hillclimb lifted **Zeratul (`bcf40737dd`)** to **`3/3` on `Smoke-3` (`\$0.00` API)** and **`11/12` (`91.7%`, `46/47` criteria) on `TB 2.0 Core-12`** at **`\$0.7892` provider GA API cost** (lowest live API cost on the leaderboard, `3.6×–4.3×` fewer prompt tokens than frontier harnesses) and exposed `3` exact ML bottlenecks across the `7` remaining misses on `Core-12 + TB 4.1 Wave C1` plus `DEAD-TB-012`:
-     - **#1 (`42.9%` + `100%` of `v2.1` regressions — `DEAD-TB-012`):** `oa.zealot.route.v2.1` (and inherited `route.v3`) collapsed onto `FAST_LOCAL` (`P = 0.956`) on implementation turns, while `route.v2` missed Round 1–2 `DEEP_FRONTIER` escalation on cryptanalysis, multi-DB MILP, bioinformatics pipelines, 3D CAD, and monorepo parsers.
-     - **#2 (`28.6%` — `F6`/`F7`):** `verify` accepted semantic false-greens (`mkdir`-only empty dirs + `import` smoke checks with `0` exports; loopback-only git clones missing external SSH push; empty `/results` dirs).
-     - **#3 (`28.6%` — `F9`):** Multi-system synthesis (`3`-DB MILP, 3D CAD) burned 14–18 local probe turns instead of batching discovery & solving into `1–2` deterministic scripts.
-   - **Immediate Action Taken (Zero-Idle Auto-Chain Armed Behind `Dragoon-Apply-300M`):**
-     - Built & uploaded **Ch. 247-clean `zcs1-v3.1` (`19,244` balanced hard-negative records, `75.4 MiB`, `gs://.../wave1/zcs1-v3.1/`)**: `route-v3.1` (`9,612` records, `sha256: 48340cbb...`, `25% FAST_LOCAL [read-only ONLY] / 38% THINK_LOCAL / 37% DEEP_FRONTIER [early algorithmic/multi-DB/CAD/monorepo]`) and `verify-v3.1` (`9,632` records, `sha256: 85bb245c...`, `25% FAIL / 42% REJECT_PREMATURE semantic false-greens / 33% VERIFIED_DONE`).
-     - Armed `run_zct1_v31_zeratul_fix.sh` on Ironwood to immediately train **`oa.zealot.route.v3.1`** & **`oa.zealot.verify.v3.1`** (`~2.5 min` via zero-Python `psionic-zealot-tpu-cartridge`, archived to `gs://.../cartridges-v3.1-zeratul/`) the moment `Dragoon-Apply-300M` finishes — followed by live logit verification on M5 Max before promoting over `v2`!
-     - Refocused **Day 3 `PQ4A v36_L11_24` + `Tassadar-Interface`** to distill single-script **RLM batch probe + deterministic solver synthesis** directly targeting `#3` (`F9` multi-system horizon ceiling).
+2. **`Dragoon-Apply-300M` v1 (`oa.dragoon.apply-300m.v1`) — COMPLETE (`25.0 min`, `580.27 MiB` in `gs://.../dragoon-apply-300m-v1/`, `sha256: 2c606f4a2d7cb527...`):**
+   - Mechanical fast-apply diff merger trained on `11,488` train / `512` val real `openagents` + `psionic` git commit hunks (`seq_len = 1024`, dual-width MatFormer `{1408, 2816}`):
+     - **`full_2816`:** **`valPpl = 1.208`**, **`valTokAcc = 97.64%`**
+     - **`half_1408`:** **`valPpl = 1.206`**, **`valTokAcc = 97.65%`** *(half-width beats full-width at `1.5×` speed!)*
+3. **Closed-Loop Zeratul Fix (`ZCT1 v3.1` Live Autopsy → `ZCT1 v3.2` Cured & Verified `14/15` LIVE on M5 Max Metal 4):**
+   - Overnight harness hillclimb ([`2026-12-24-zeratul-overnight-hillclimb-report.md`](./2026-12-24-zeratul-overnight-hillclimb-report.md), `cfd5223178`) lifted **Zeratul (`bcf40737dd`)** to **`3/3` on `Smoke-3` (`\$0.00` API)** and **`11/12` (`91.7%`, `46/47` criteria) on `TB 2.0 Core-12`** at **`\$0.7892` provider GA API cost**, exposing `DEAD-TB-012` (`route` collapsing to `FAST_LOCAL`) and `F6`/`F7` semantic false-green verification misses.
+   - **Real E2E Catch on `v3.1`:** Live M5 Max Metal 4 probing of `v3.1` immediately exposed three exact train/serve mismatches that training loss (`0.00000`) alone hid:
+     1. `verify.v3.1` had class `0` (`FAILED`) and class `2` (`VERIFIED`) inverted relative to `zealot-gate-cartridge.h`'s canonical `["VERIFIED", "UNVERIFIED", "FAILED"]`, and used `<|q:safety|>` (`32753`) instead of `<|q:watchdog|>` (`32754`).
+     2. Both `v3.1` shards prepended an extra `[GOAL]` (`32740`) at position 2 that `zealot-gate-cartridge.h` does not emit (`[CLS]=32736, q_tok, text, [SEP]=32737`).
+     3. `1,200` steps (`8` epochs) overfit synthetic templates (`loss = 0.00000`), pulling out-of-template logits deeply negative (`-15..-31`).
+   - **Fixed in `ZCT1 v3.2` (`gs://openagentsgemini-psionic-ergo-us/zealot-v1/cartridges-v3.2-zeratul/`, `57s` zero-Python `psionic-zealot-tpu-cartridge`, `320` steps, runtime-exact tokenization & labels):**
+     - **`oa.zealot.route.v3.2.zct1`** (`1,750,264 B`, `admitted: true`, `sha256: ca3893817e3c84f09a3faf7bb82b015b5929d4b652092792f624814e5b58e072`): **`7/8` (`87.5%`) live on unseen natural prompts** (`7.3–9.8 ms` M5 Max, symmetric logits `[+2.2..+5.3]`):
+       - `Show branch & uncommitted changes` → `FAST_LOCAL (0.906)` · `SQLite WAL frame checksum bug` → **`MEDIUM_EDIT (0.979)` (`DEAD-TB-012` cured!)** · `Flaky websocket reconnect` → `MEDIUM_EDIT (0.947)` · `3-DB MILP + C++ CAD` → **`DEEP_FRONTIER (0.998)`** · `Unknown polyalphabetic cipher` → **`DEEP_FRONTIER (0.864)`**
+     - **`oa.zealot.verify.v3.2.zct1`** (`1,750,264 B`, `admitted: true`, `sha256: 04f81cd59fa0bff92d82c0c0e098a5fac3f5c877308273cd38f96e49e660f57e`): **`7/7` (`100.0%`) live on unseen prompts** (`7.6–12.7 ms` M5 Max):
+       - `pytest 19 passed + checksums match` → `VERIFIED (0.836)` · `mkdir -p /app/fast_pkg; import networkx` → **`UNVERIFIED (0.979)`** · `py_compile syntax only` → **`UNVERIFIED (0.935)`** · `cargo test attempt 4 mismatched types` → **`FAILED (0.952)`**
+     - Staged locally as complete 10-cartridge Zeratul pack at `~/.openagents/models/zealot-gate-96m-q8-v1/cartridges-v3.2-pack/` ready for immediate Zeratul `Core-12` + `TB 4.1` A/B sweep.
+
+### Day 2 → Day 3 (`14.5h+`, Pillar 2 Pulled Forward!): Zero-Python `PQ4A v36_L11_24` Full 40-Layer Surgical LoRA (`Tassadar-Interface` `<exec_call>` + Zeratul RLM Single-Script Solver Synthesis) — **RUNNING LIVE ON IRONWOOD TPU7x**
+
+- **Staged Clean-Room Assets on `oa-rsi-tpu7x-1t-s-168h-my0wv0ak` (`/tmp/pq4a/`):**
+  - `Qwen/Qwen4-35B-A3B` BF16 (`33` shards, `106 GiB` / `113.65 GB`, Apache-2.0)
+  - `v35_L11_24` champion Surgical LoRA (`90.47 MB`, GitHub Release `v0.4.1`, `r=32, alpha=32`)
+  - `RadixArk/Qwen4-35B-A3B-Dflash2` (`754 MB`, ready for Pillar 2b online hidden-state Soft-KL distillation immediately after `v36_L11_24`)
+- **Compiled Zero-Python Coax → StableHLO → `libtpu.so` Binaries on Ironwood TPU7x:**
+  - `psionic-qwen4-tpu-train` (`4.3 MB`) + `psionic-qwen4-tpu-serve` (`4.5 MB`) + `oa-tpu-mode-supervisor` (`3.7 MB`) emitted from `OpenAgentsInc/psionic@c7c02c2a` (`qwen4-serve-tpu-coax.coax`).
+- **Live Run (`PID 249017`, `run_pq4a_v36.sh`):**
+  - All 40 layers of `Qwen4-35B-A3B` BF16 compiled in **`12s`**, uploaded in **`3s`** to Ironwood (`33.94 / 94.74 GiB HBM3E` per core, `60.8 GiB` free headroom!).
+  - Warm-started from `v35_L11_24` (`--layer-min 11 --layer-max 24 --outer-lr-mult 0.0 --nullspace-delta-only --nullspace-var-keep 0.88`, `22,609,920` trainable LoRA params = `86.25 MiB`) over `400` Ch. 247-clean preference pairs (`40%` verified Tassadar `W4` `<exec_call>` offloading, `35%` Zeratul RLM single-script batch probe & solver synthesis targeting `F9`, `25%` concise verification discipline) + `240` STEM/coding/reasoning control anchors (`Null(U_benign)` + Top-64 Control KL).
+  - Post-step locks all `60` `linear_attn.in_proj_qkv` tensors bit-exact to `v35_L11_24` (zero recurrent GDN drift) and archives directly to `gs://openagentsgemini-psionic-ergo-us/zealot-v1/pq4a-v36-L11-24/`.
+
 
 
 
