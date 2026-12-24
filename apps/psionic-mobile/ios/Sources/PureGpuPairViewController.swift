@@ -124,6 +124,10 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
     private var isBusy: Bool = false
     private var pendingPreview: [String: Any]?
     private var pendingRawInput: String = ""
+    private var isEnteringPairingCode: Bool = false
+    private var pendingLanUrl: String = ""
+    private var pendingLanName: String = ""
+    private var pairCodeText: String = ""
     private var discoveredHosts: [DiscoveredLanHostRecord] = []
 
     private let startTime: CFTimeInterval = CACurrentMediaTime()
@@ -246,6 +250,12 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
         if let envMode = ProcessInfo.processInfo.environment["PSIONIC_PURE_GPU_DEBUG_MODE"] {
             if envMode == "scanner" {
                 mode = .scanner
+            } else if envMode == "code" {
+                isEnteringPairingCode = true
+                pendingLanUrl = "http://192.168.1.235:57287"
+                pendingLanName = "Christophers-MacBook-Pro-4.local"
+                pairCodeText = ""
+                mode = .confirm
             } else if envMode == "lan" {
                 discoveredHosts = []
                 statusMessage = "No Macs found on local network"
@@ -258,10 +268,31 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        hiddenInputField.frame = inputBoxHitRect(pad: 0)
-        hiddenInputField.isHidden = (mode != .home)
+        syncHiddenInputFrameAndState()
         hudDirty = true
         updateAccessibility()
+    }
+
+    private func codeEntryBoxRect() -> CGRect {
+        let s = currentButtonScale()
+        let cardR = projectedRect(worldY: 0.24, halfW: (Self.panelHalfW + 0.075) * s, halfH: (0.62 + 0.075) * s, frontZ: (0.050 + 0.075) * s, pad: 0)
+        return CGRect(x: cardR.minX + 20, y: cardR.minY + 86, width: cardR.width - 40, height: 46)
+    }
+
+    private func syncHiddenInputFrameAndState() {
+        if mode == .confirm && isEnteringPairingCode {
+            hiddenInputField.frame = codeEntryBoxRect()
+            hiddenInputField.isHidden = false
+            hiddenInputField.keyboardType = .asciiCapable
+            hiddenInputField.autocapitalizationType = .allCharacters
+            hiddenInputField.accessibilityLabel = "Pairing code"
+        } else {
+            hiddenInputField.frame = inputBoxHitRect(pad: 0)
+            hiddenInputField.isHidden = (mode != .home)
+            hiddenInputField.keyboardType = .URL
+            hiddenInputField.autocapitalizationType = .none
+            hiddenInputField.accessibilityLabel = "Paste pair link"
+        }
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -410,6 +441,9 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
         case .scanner:
             if cancelHitRect().contains(pt) { return .cancelButton }
         case .confirm:
+            if isEnteringPairingCode && codeEntryBoxRect().insetBy(dx: -6, dy: -6).contains(pt) {
+                return .inputBox
+            }
             if scanQrHitRect().contains(pt) { return .scanQrButton }
             if cancelHitRect().contains(pt) { return .cancelButton }
         case .lanResults:
@@ -477,7 +511,12 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
             fireCopyCommand()
         case .scanQrButton:
             if mode == .confirm {
-                redeemPendingPair()
+                hiddenInputField.resignFirstResponder()
+                if isEnteringPairingCode {
+                    redeemPairingCode()
+                } else {
+                    redeemPendingPair()
+                }
             } else {
                 hiddenInputField.resignFirstResponder()
                 openQrScanner()
@@ -489,12 +528,16 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
             hiddenInputField.resignFirstResponder()
             runLanDiscovery()
         case .cancelButton:
+            hiddenInputField.resignFirstResponder()
             stopCameraSession()
             mode = .home
+            isEnteringPairingCode = false
+            pairCodeText = ""
             statusMessage = nil
             statusIsError = false
             pendingPreview = nil
-            hiddenInputField.isHidden = false
+            hiddenInputField.text = inputText
+            syncHiddenInputFrameAndState()
             hudDirty = true
             updateAccessibility()
         case .modalCancelPill:
@@ -507,14 +550,7 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
         case .lanRow(let idx):
             if idx < discoveredHosts.count {
                 let host = discoveredHosts[idx]
-                inputText = host.url
-                hiddenInputField.text = host.url
-                mode = .home
-                statusMessage = "Enter pairing code or paste link for \(host.hostName)"
-                statusIsError = false
-                hiddenInputField.isHidden = false
-                hudDirty = true
-                updateAccessibility()
+                enterPairingCodeMode(hostUrl: host.url, hostName: host.hostName)
             }
         case .inputBox, .none:
             break
@@ -527,7 +563,12 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
     }
 
     @objc private func handleInputChanged() {
-        inputText = hiddenInputField.text ?? ""
+        let raw = hiddenInputField.text ?? ""
+        if mode == .confirm && isEnteringPairingCode {
+            pairCodeText = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        } else {
+            inputText = raw
+        }
         hudDirty = true
         if reducedMotion {
             reducedFrameRendered = false
@@ -547,8 +588,44 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
 
     func textFieldShouldReturn(_ textField: UITextField) -> Bool {
         textField.resignFirstResponder()
-        submitPairInput(raw: inputText)
+        if mode == .confirm && isEnteringPairingCode {
+            redeemPairingCode()
+        } else {
+            submitPairInput(raw: inputText)
+        }
         return true
+    }
+
+    private func enterPairingCodeMode(hostUrl: String, hostName: String) {
+        pendingLanUrl = hostUrl.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        pendingLanName = hostName
+        isEnteringPairingCode = true
+        pairCodeText = ""
+        hiddenInputField.text = ""
+        statusMessage = nil
+        statusIsError = false
+        mode = .confirm
+        syncHiddenInputFrameAndState()
+        hudDirty = true
+        updateAccessibility()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+            self?.hiddenInputField.becomeFirstResponder()
+        }
+    }
+
+    private func redeemPairingCode() {
+        let cleaned = pairCodeText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else {
+            statusMessage = "Enter the pairing code from your Mac"
+            statusIsError = true
+            hudDirty = true
+            return
+        }
+        let encoded = cleaned.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? cleaned
+        let sep = pendingLanUrl.contains("?") ? "&" : "?"
+        let fullUrl = "\(pendingLanUrl)\(sep)code=\(encoded)"
+        pendingRawInput = fullUrl
+        redeemPendingPair()
     }
 
     // MARK: - Actions (Native Swift + #authority Coax)
@@ -596,10 +673,24 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
     private func submitPairInput(raw: String) {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
-            statusMessage = "Paste a pairing link first"
+            statusMessage = "Paste a pairing link or tap Scan network"
             statusIsError = true
             hudDirty = true
             return
+        }
+        // If user entered a bare http://host:port URL with no code, open the code entry card!
+        if let comps = URLComponents(string: trimmed),
+           let scheme = comps.scheme?.lowercased(),
+           (scheme == "http" || scheme == "https"),
+           let host = comps.host, !host.isEmpty
+        {
+            let hasPathCode = comps.path.hasPrefix("/auth/connect/") && comps.path.count > "/auth/connect/".count
+            let hasQueryCode = comps.queryItems?.contains(where: { ($0.name == "code" || $0.name == "c") && !($0.value ?? "").isEmpty }) ?? false
+            let hasFragCode = comps.fragment?.hasPrefix("pair=") ?? false
+            if !hasPathCode && !hasQueryCode && !hasFragCode {
+                enterPairingCodeMode(hostUrl: trimmed, hostName: host)
+                return
+            }
         }
         isBusy = true
         statusMessage = "Checking link..."
@@ -871,6 +962,9 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
             cancel.accessibilityFrameInContainerSpace = cancelHitRect(pad: 0)
             elements.append(cancel)
         case .confirm:
+            if isEnteringPairingCode {
+                elements.append(hiddenInputField)
+            }
             let pair = UIAccessibilityElement(accessibilityContainer: view)
             pair.accessibilityLabel = "Confirm and Pair"
             pair.accessibilityTraits = .button
@@ -1169,7 +1263,11 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
 
             if let msg = statusMessage {
                 let msgR = CGRect(x: cmdR.minX, y: lanHitRect(pad: 0).maxY + 14, width: cmdR.width, height: 24)
-                drawText(msg, font: sansSub, color: statusIsError ? alertRed : accentBlue, in: msgR, align: "center")
+                ctx.saveGState()
+                ctx.clip(to: msgR.insetBy(dx: -4, dy: -2))
+                let clippedMsg = msg.count > 40 ? String(msg.prefix(39)) + "…" : msg
+                drawText(clippedMsg, font: sansSub, color: statusIsError ? alertRed : accentBlue, in: msgR, align: "center")
+                ctx.restoreGState()
             }
 
         case .scanner:
@@ -1198,15 +1296,50 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
         case .confirm:
             let s = currentButtonScale()
             let cardR = projectedRect(worldY: 0.24, halfW: (Self.panelHalfW + 0.075) * s, halfH: (0.62 + 0.075) * s, frontZ: (0.050 + 0.075) * s, pad: 0)
-            let name = (pendingPreview?["sanitizedName"] as? String) ?? (pendingPreview?["name"] as? String) ?? "Mac"
-            let code = (pendingPreview?["confirmationCode"] as? String) ?? ""
-            drawText("Confirm Mac", font: sansSmall, color: inkMuted, in: CGRect(x: cardR.minX, y: cardR.minY + 26, width: cardR.width, height: 20))
-            drawText(name, font: sansTitle, color: inkPrimary, in: CGRect(x: cardR.minX + 16, y: cardR.minY + 52, width: cardR.width - 32, height: 36))
-            if !code.isEmpty {
-                drawText(code, font: monoCode, color: accentBlue, in: CGRect(x: cardR.minX + 16, y: cardR.minY + 102, width: cardR.width - 32, height: 42))
+            if isEnteringPairingCode {
+                let shortName = pendingLanName.replacingOccurrences(of: ".local", with: "")
+                let shownHost = shortName.count > 22 ? String(shortName.prefix(21)) + "…" : shortName
+                drawText("Enter pairing code", font: sansSmall, color: inkMuted, in: CGRect(x: cardR.minX, y: cardR.minY + 20, width: cardR.width, height: 20))
+                ctx.saveGState()
+                ctx.clip(to: cardR.insetBy(dx: 16, dy: 0))
+                drawText(shownHost, font: sansSmall, color: inkPrimary, in: CGRect(x: cardR.minX + 16, y: cardR.minY + 46, width: cardR.width - 32, height: 24))
+                ctx.restoreGState()
+
+                // Recessed code entry box matching hiddenInputField frame 1:1
+                let boxR = codeEntryBoxRect()
+                let boxPath = CGPath(roundedRect: boxR, cornerWidth: 12, cornerHeight: 12, transform: nil)
+                ctx.saveGState()
+                ctx.addPath(boxPath)
+                ctx.setFillColor(UIColor(red: 0.012, green: 0.018, blue: 0.028, alpha: 0.96).cgColor)
+                ctx.fillPath()
+                ctx.addPath(boxPath)
+                ctx.setStrokeColor(isInputFocused ? accentBlue : UIColor(red: 0.42, green: 0.76, blue: 0.85, alpha: 0.45).cgColor)
+                ctx.setLineWidth(isInputFocused ? 1.8 : 1.1)
+                ctx.strokePath()
+                ctx.restoreGState()
+
+                if pairCodeText.isEmpty {
+                    drawText("Code", font: monoCmd, color: inkMuted, in: boxR)
+                } else {
+                    drawText(pairCodeText.uppercased(), font: monoCode, color: accentBlue, in: boxR)
+                }
+                if showCaret {
+                    let caretX = pairCodeText.isEmpty ? boxR.midX - 24 : min(boxR.maxX - 12, boxR.midX + CGFloat(pairCodeText.count) * 8.6 + 2)
+                    ctx.setFillColor(accentBlue)
+                    ctx.fill(CGRect(x: caretX, y: boxR.midY - 12, width: 2.0, height: 24))
+                }
+            } else {
+                let name = (pendingPreview?["sanitizedName"] as? String) ?? (pendingPreview?["name"] as? String) ?? "Mac"
+                let code = (pendingPreview?["confirmationCode"] as? String) ?? ""
+                drawText("Confirm Mac", font: sansSmall, color: inkMuted, in: CGRect(x: cardR.minX, y: cardR.minY + 26, width: cardR.width, height: 20))
+                drawText(name, font: sansTitle, color: inkPrimary, in: CGRect(x: cardR.minX + 16, y: cardR.minY + 52, width: cardR.width - 32, height: 36))
+                if !code.isEmpty {
+                    drawText(code, font: monoCode, color: accentBlue, in: CGRect(x: cardR.minX + 16, y: cardR.minY + 102, width: cardR.width - 32, height: 42))
+                }
             }
             if let msg = statusMessage {
-                drawText(msg, font: sansSub, color: statusIsError ? alertRed : accentBlue, in: CGRect(x: cardR.minX + 12, y: cardR.maxY - 34, width: cardR.width - 24, height: 22))
+                let clipped = msg.count > 36 ? String(msg.prefix(35)) + "…" : msg
+                drawText(clipped, font: sansSub, color: statusIsError ? alertRed : accentBlue, in: CGRect(x: cardR.minX + 12, y: cardR.maxY - 34, width: cardR.width - 24, height: 22))
             }
             drawText(isBusy ? "Pairing..." : "Pair", font: sansBtn, color: inkPrimary, in: scanR)
             drawText("Cancel", font: sansSmall, color: inkPrimary, in: cancelHitRect(pad: 0))
