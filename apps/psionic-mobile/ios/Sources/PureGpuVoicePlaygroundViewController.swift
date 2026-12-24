@@ -303,7 +303,7 @@ final class PureGpuVoicePlaygroundViewController: UIViewController, MTKViewDeleg
         let snap = await voiceHost.getStatus()
         applyStatusSnapshot(snap)
         let activeShort = shortModelName(activeModelId)
-        pushEvent("status: backend=\(activeBackend) model=\(activeShort) mic=\(micPermission)")
+        pushEvent("\(activeBackend) · \(activeShort) · mic:\(micPermission)")
     }
 
     private func handleVoiceEvent(_ ev: [String: Any]) {
@@ -800,7 +800,7 @@ final class PureGpuVoicePlaygroundViewController: UIViewController, MTKViewDeleg
         let dpr = Float(atlas.dpr)
         let fullClip = SIMD4<Float>(0, 0, vw, vh)
         let headerBottom = topSafe + 54
-        let scrollClip = SIMD4<Float>(0, headerBottom, vw, vh - headerBottom - botSafe)
+        let scrollClip = SIMD4<Float>(0, headerBottom, vw, vh - botSafe)
 
         let slabPtr = slabBuffer.contents().bindMemory(to: SlabInstance.self, capacity: maxSlabs)
         let glyphPtr = glyphBuffer.contents().bindMemory(to: GlyphInstance.self, capacity: maxGlyphs)
@@ -965,8 +965,9 @@ final class PureGpuVoicePlaygroundViewController: UIViewController, MTKViewDeleg
             gx += gBtnW + 8
         }
 
-        let mpCol = micPermission == "granted" ? cOk : (micPermission == "denied" ? cAlert : cWarn)
-        let mpAction = micPermission == "granted" ? "granted" : (micPermission == "denied" ? "denied · open Settings" : "tap to grant")
+        let micGranted = (micPermission == "authorized" || micPermission == "granted")
+        let mpCol = micGranted ? cOk : (micPermission == "denied" ? cAlert : cWarn)
+        let mpAction = micGranted ? "authorized" : (micPermission == "denied" ? "denied · open Settings" : "tap to grant")
         pushSlab(x: cardX + 12, y: ctrlTop + 98, w: cardW - 24, h: 24, clip: scrollClip, fill: cWell, accent: mpCol, radius: 8, kind: 1, border: 0.24)
         pushText("Microphone", x: cardX + 20, baselineY: ctrlTop + 114, style: .sansSmall, color: cInk, clip: scrollClip)
         let mpW = atlas.measureWidth(mpAction, style: .monoStat)
@@ -1026,18 +1027,18 @@ final class PureGpuVoicePlaygroundViewController: UIViewController, MTKViewDeleg
         }
 
         // 5. Event Log Card
-        let logH: Float = 40 + Float(max(eventLog.count, 1)) * 16 + 10
+        let logH: Float = 40 + Float(max(eventLog.count, 1)) * 17 + 16
         let logTop = curY
         curY += logH + gap
         pushSlab(x: cardX, y: logTop, w: cardW, h: logH, clip: scrollClip, fill: cCard, accent: cAccent, radius: 16, kind: 0, border: 0.28)
         pushText("Event log", x: cardX + 14, baselineY: logTop + 23, style: .sansBold, color: cInk, clip: scrollClip)
         let eventsToShow = eventLog.isEmpty ? ["(no events yet)"] : eventLog
         for (i, line) in eventsToShow.enumerated() {
-            pushText(truncatedText(line, style: .monoStat, maxWidth: cardW - 28), x: cardX + 14, baselineY: logTop + 42 + Float(i) * 16, style: .monoStat, color: i == 0 ? cIce : cMuted, clip: scrollClip)
+            pushText(truncatedText(line, style: .monoStat, maxWidth: cardW - 28), x: cardX + 14, baselineY: logTop + 43 + Float(i) * 17, style: .monoStat, color: i == 0 ? cIce : cMuted, clip: scrollClip)
         }
 
         let contentBottom = curY + scrollY
-        maxScrollY = max(0, contentBottom - (vh - botSafe) + 18)
+        maxScrollY = max(0, contentBottom - (vh - botSafe) + 28)
 
         // Sticky Top Header Bar
         pushSlab(x: 0, y: 0, w: vw, h: headerBottom, clip: fullClip, fill: SIMD4<Float>(0, 0, 0, 0.88), accent: cAccent, radius: 0, bevel: 0, kind: 6, border: 0)
