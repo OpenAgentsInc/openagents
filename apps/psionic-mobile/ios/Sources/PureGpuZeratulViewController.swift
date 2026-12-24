@@ -193,6 +193,8 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
     private var activeStreamId: String?
     private var lastSeq: Int = 0
     private var lastUserPrompt: String = ""
+    private var pendingPromptQueue: [String] = []
+    private var isDrainingPrompts = false
     private var isBusyBoot = false
 
     private var nodes: [TranscriptNode] = []
@@ -705,7 +707,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
             }
             await openSession(hostId: hostId, sessionId: newId)
             if let p = prompt, !p.isEmpty {
-                await sendPromptToActiveSession(p)
+                await dispatchSinglePromptSerial(p)
             }
             Task { @MainActor in
                 await self.refreshHostsAndSessions(preserveCurrent: true)
@@ -721,6 +723,18 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
     private func sendPromptToActiveSession(_ text: String) async {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        pendingPromptQueue.append(trimmed)
+        guard !isDrainingPrompts else { return }
+        isDrainingPrompts = true
+        defer { isDrainingPrompts = false }
+
+        while !pendingPromptQueue.isEmpty {
+            let nextPrompt = pendingPromptQueue.removeFirst()
+            await dispatchSinglePromptSerial(nextPrompt)
+        }
+    }
+
+    private func dispatchSinglePromptSerial(_ trimmed: String) async {
         lastUserPrompt = trimmed
 
         if activeSessionId == nil {
@@ -1237,20 +1251,9 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
             }
             if let rms = (ev["micRmsQ15"] as? NSNumber)?.intValue {
                 voiceEnergyLive = min(max(Float(rms) / 8192.0, 0), 1)
-                let now = CACurrentMediaTime()
-                let hasFixture = (ProcessInfo.processInfo.environment["PSIONIC_AUDIO_FIXTURE"]?.isEmpty == false)
-                if !hasFixture && voiceState == "listening" {
-                    if rms >= 900 {
-                        voiceHeardSpeechInEpoch = true
-                        voiceLastSpeechAt = now
-                    } else if voiceModePinned && voiceMode == "tap" && voiceHeardSpeechInEpoch && (now - voiceLastSpeechAt) >= 1.25 {
-                        // Hands-free Voice Mode auto-endpointing after 1.25s trailing silence
-                        voiceHeardSpeechInEpoch = false
-                        let myGen = voiceStartGen
-                        Task { @MainActor in
-                            await self.finishDictation(heldMs: nil, expectedGen: myGen)
-                        }
-                    }
+                if rms >= 900 {
+                    voiceHeardSpeechInEpoch = true
+                    voiceLastSpeechAt = CACurrentMediaTime()
                 }
             }
             updateComposerFrame()

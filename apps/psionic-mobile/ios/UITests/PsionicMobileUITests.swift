@@ -1132,6 +1132,7 @@ final class PsionicMobileUITests: XCTestCase {
         let fixtureWavCandidates = [
             env["PSIONIC_VOICE_FIXTURE_WAV"],
             env["PSIONIC_AUDIO_FIXTURE"],
+            "/private/tmp/psionic-voice-two-sentences-e2e.wav",
             "/private/tmp/psionic-voice-e2e-speech.wav"
         ].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty && FileManager.default.fileExists(atPath: $0) }
@@ -1141,6 +1142,7 @@ final class PsionicMobileUITests: XCTestCase {
         else {
             throw XCTSkip("Whisper seed model or speech WAV fixture not present; skipping Pure-GPU Zeratul voice E2E.")
         }
+        let expectTwoSentences = fixtureWavPath.contains("two-sentences") || env["PSIONIC_EXPECT_MULTI_SENTENCE"] == "1"
 
         let screenshotDir = env["PSIONIC_E2E_SHOT_DIR"]
         let stub = try VoiceLoopbackDaemonStub()
@@ -1185,6 +1187,12 @@ final class PsionicMobileUITests: XCTestCase {
             insertedVal.contains("/plan") && insertedVal.contains("bridge"),
             "Expected '/plan ... bridge' in Pure-GPU composer, got: \(insertedVal)"
         )
+        if expectTwoSentences {
+            XCTAssertTrue(
+                insertedVal.contains("second") && insertedVal.contains("router"),
+                "Expected BOTH sentences ('/plan ... bridge' AND 'second ... router') in composer, got: \(insertedVal)"
+            )
+        }
         XCTAssertTrue(app.buttons["Send message"].exists, "Expected Send button alongside ghost Dictate button")
         saveShotIfRequested(dir: screenshotDir, name: "09-pure-gpu-zeratul-voice-inserted.png")
 
@@ -1209,6 +1217,14 @@ final class PsionicMobileUITests: XCTestCase {
         }
         XCTAssertEqual(stub.submittedPrompts.count, 1, "Expected Pure-GPU Send on release to submit 1 Zeratul turn")
         XCTAssertTrue(stub.submittedPrompts[0].lowercased().contains("/plan"))
+        if expectTwoSentences {
+            XCTAssertTrue(
+                stub.submittedPrompts[0].lowercased().contains("bridge") &&
+                    stub.submittedPrompts[0].lowercased().contains("second") &&
+                    stub.submittedPrompts[0].lowercased().contains("router"),
+                "Expected BOTH sentences in Send-on-release Zeratul prompt, got: \(stub.submittedPrompts[0])"
+            )
+        }
         XCTAssertTrue(stub.lastSubmittedBody.contains("bypassPermissions"))
         let replyText = app.staticTexts.matching(
             NSPredicate(format: "label CONTAINS 'Zeratul executed dictated plan'")
@@ -1230,6 +1246,14 @@ final class PsionicMobileUITests: XCTestCase {
             Thread.sleep(forTimeInterval: 0.25)
         }
         XCTAssertEqual(stub.submittedPrompts.count, 2, "Expected Voice Mode Done tap to auto-send second Zeratul turn")
+        if expectTwoSentences {
+            XCTAssertTrue(
+                stub.submittedPrompts[1].lowercased().contains("/plan") &&
+                    stub.submittedPrompts[1].lowercased().contains("second") &&
+                    stub.submittedPrompts[1].lowercased().contains("router"),
+                "Expected BOTH sentences in Voice Mode Zeratul prompt, got: \(stub.submittedPrompts[1])"
+            )
+        }
         Thread.sleep(forTimeInterval: 0.35)
         saveShotIfRequested(dir: screenshotDir, name: "13-pure-gpu-zeratul-voice-mode-docked-idle.png")
 

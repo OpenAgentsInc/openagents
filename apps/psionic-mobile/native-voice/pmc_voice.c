@@ -1547,22 +1547,28 @@ static int pv_run_whisper_locked(
 
     coax_v_u8 file_v = {wm->mmap_base, (int64_t)wm->mmap_bytes};
     coax_t_WeNet run_net = wm->net;
-    int64_t dyn_ctx = (n + 319) / 320 + 16;
-    if (dyn_ctx < 64) dyn_ctx = 64;
-    if (dyn_ctx < p.n_audio_ctx) {
-        int64_t *tmp_offs = (int64_t *)calloc(PV_MAX_TENSORS, sizeof(int64_t));
-        if (tmp_offs) {
-            coax_t_WeNet cand = psionic_whisper_net(
-                file_v,
-                wm->model,
-                (coax_v_t_WgTensor){wm->tensors, PV_MAX_TENSORS},
-                (coax_v_s64){tmp_offs, PV_MAX_TENSORS},
-                dyn_ctx
-            );
-            free(tmp_offs);
-            if (cand.status == COAX_WeStatus_ok && cand.weights == wm->net.weights &&
-                cand.work.total <= wm->net.work.total) {
-                run_net = cand;
+    if (fast_greedy) {
+        /* Live streaming partial window: shrink audio_ctx to match trailing window for low latency.
+           Full final decode (`!fast_greedy`) always keeps `wm->net` (`p.n_audio_ctx = 1500` / 30 s)
+           so Whisper's bidirectional encoder self-attention & multi-segment timestamp pairs across
+           inter-sentence silence gaps match standard 30 s training context. */
+        int64_t dyn_ctx = (n + 319) / 320 + 64;
+        if (dyn_ctx < 128) dyn_ctx = 128;
+        if (dyn_ctx < p.n_audio_ctx) {
+            int64_t *tmp_offs = (int64_t *)calloc(PV_MAX_TENSORS, sizeof(int64_t));
+            if (tmp_offs) {
+                coax_t_WeNet cand = psionic_whisper_net(
+                    file_v,
+                    wm->model,
+                    (coax_v_t_WgTensor){wm->tensors, PV_MAX_TENSORS},
+                    (coax_v_s64){tmp_offs, PV_MAX_TENSORS},
+                    dyn_ctx
+                );
+                free(tmp_offs);
+                if (cand.status == COAX_WeStatus_ok && cand.weights == wm->net.weights &&
+                    cand.work.total <= wm->net.work.total) {
+                    run_net = cand;
+                }
             }
         }
     }

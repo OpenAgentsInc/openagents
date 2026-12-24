@@ -1365,4 +1365,126 @@ final class PsionicMobileCoreTests: XCTestCase {
             XCTAssertFalse(pmc_voice_is_model_loaded())
         }
     }
+
+    func testMultiSentenceSpeechAccumulatorAndTwoSentenceSilenceGapWhisper() async throws {
+        // 1. Forward stream-timestamp jump across 3 sentences (iOS SFSpeechRecognizer pause reset)
+        var acc1 = AppleSpeechUtteranceAccumulator()
+        XCTAssertEqual(
+            acc1.observe(formattedString: "First check", firstSegmentTimestamp: 0.20, lastSegmentEndTimestamp: 0.75, isFinal: false),
+            "First check"
+        )
+        XCTAssertEqual(
+            acc1.observe(formattedString: "First check the server logs.", firstSegmentTimestamp: 0.20, lastSegmentEndTimestamp: 1.85, isFinal: false),
+            "First check the server logs."
+        )
+        // Pause -> SFSpeechRecognizer resets formattedString to Sentence 2 starting at 2.65s
+        XCTAssertEqual(
+            acc1.observe(formattedString: "Second", firstSegmentTimestamp: 2.65, lastSegmentEndTimestamp: 2.95, isFinal: false),
+            "First check the server logs. Second"
+        )
+        XCTAssertEqual(
+            acc1.observe(formattedString: "Second restart the worker.", firstSegmentTimestamp: 2.65, lastSegmentEndTimestamp: 4.10, isFinal: false),
+            "First check the server logs. Second restart the worker."
+        )
+        // Pause -> Sentence 3 starting at 5.00s + final
+        XCTAssertEqual(
+            acc1.observe(formattedString: "Third run all tests.", firstSegmentTimestamp: 5.00, lastSegmentEndTimestamp: 6.40, isFinal: true),
+            "First check the server logs. Second restart the worker. Third run all tests."
+        )
+
+        // 2. Backward segment-clock reset (when iOS resets segment timestamp near 0.0 on new sentence)
+        var acc2 = AppleSpeechUtteranceAccumulator()
+        _ = acc2.observe(formattedString: "Fix the header layout.", firstSegmentTimestamp: 0.15, lastSegmentEndTimestamp: 1.75, isFinal: false)
+        _ = acc2.observe(formattedString: "Then", firstSegmentTimestamp: 0.04, lastSegmentEndTimestamp: 0.28, isFinal: false)
+        let res2 = acc2.observe(formattedString: "Then push it to main.", firstSegmentTimestamp: 0.04, lastSegmentEndTimestamp: 1.40, isFinal: true)
+        XCTAssertEqual(res2, "Fix the header layout. Then push it to main.")
+
+        // 3. Zero-timestamp lexical reset + empty boundary reset + mid-sentence revision (no false duplication!)
+        var acc3 = AppleSpeechUtteranceAccumulator()
+        _ = acc3.observe(formattedString: "Fix the login", firstSegmentTimestamp: nil, lastSegmentEndTimestamp: nil, isFinal: false)
+        // Normal revision of first word within same sentence must NOT duplicate:
+        _ = acc3.observe(formattedString: "Check the login screen.", firstSegmentTimestamp: nil, lastSegmentEndTimestamp: nil, isFinal: false)
+        XCTAssertEqual(acc3.fullTranscript, "Check the login screen.")
+        // Empty boundary reset banks Sentence 1 instead of wiping it:
+        _ = acc3.observe(formattedString: "", firstSegmentTimestamp: nil, lastSegmentEndTimestamp: nil, isFinal: false)
+        XCTAssertEqual(acc3.fullTranscript, "Check the login screen.")
+        // Sentence 2 arrives:
+        let res3 = acc3.observe(formattedString: "Also add unit tests.", firstSegmentTimestamp: nil, lastSegmentEndTimestamp: nil, isFinal: true)
+        XCTAssertEqual(res3, "Check the login screen. Also add unit tests.")
+
+        // 4. Cumulative prefix deduplication (if recognizer later emits full cumulative string)
+        var acc4 = AppleSpeechUtteranceAccumulator()
+        _ = acc4.observe(formattedString: "Open the config file.", firstSegmentTimestamp: 0.1, lastSegmentEndTimestamp: 1.3, isFinal: true)
+        let res4 = acc4.observe(formattedString: "Open the config file. Update the port number.", firstSegmentTimestamp: 0.1, lastSegmentEndTimestamp: 3.1, isFinal: true)
+        XCTAssertEqual(res4, "Open the config file. Update the port number.")
+
+        // 5. Repeated starting words across sentences ("This is sentence one." + pause + "This" -> "This is sentence two.")
+        //    with zeroed streaming partial timestamps (exact iOS 26 on-device Speech partial behavior!)
+        var acc5 = AppleSpeechUtteranceAccumulator()
+        _ = acc5.observe(formattedString: "This", firstSegmentTimestamp: 0, lastSegmentEndTimestamp: 0, isFinal: false, observedAt: 10.1)
+        _ = acc5.observe(formattedString: "This is", firstSegmentTimestamp: 0, lastSegmentEndTimestamp: 0, isFinal: false, observedAt: 10.3)
+        _ = acc5.observe(formattedString: "This is sentence one.", firstSegmentTimestamp: 0, lastSegmentEndTimestamp: 0, isFinal: false, observedAt: 10.9)
+        // Pause -> Sentence 2 starts with the SAME prefix word "This"!
+        _ = acc5.observe(formattedString: "This", firstSegmentTimestamp: 0, lastSegmentEndTimestamp: 0, isFinal: false, observedAt: 11.7)
+        _ = acc5.observe(formattedString: "This is", firstSegmentTimestamp: 0, lastSegmentEndTimestamp: 0, isFinal: false, observedAt: 11.9)
+        let res5 = acc5.observe(formattedString: "This is sentence two.", firstSegmentTimestamp: 0, lastSegmentEndTimestamp: 1.1, isFinal: true, observedAt: 12.5)
+        XCTAssertEqual(res5, "This is sentence one. This is sentence two.")
+
+        // 6. Short 2-word sentences with pause gap ("Test one" -> 600ms pause -> "Test two")
+        //    AND non-duplication of acoustic isFinal refinement ("Test won" -> "Test one")
+        var acc6 = AppleSpeechUtteranceAccumulator()
+        _ = acc6.observe(formattedString: "Test one", firstSegmentTimestamp: 0, lastSegmentEndTimestamp: 0, isFinal: false, observedAt: 20.0)
+        _ = acc6.observe(formattedString: "Test", firstSegmentTimestamp: 0, lastSegmentEndTimestamp: 0, isFinal: false, observedAt: 20.7)
+        let res6 = acc6.observe(formattedString: "Test two", firstSegmentTimestamp: 0, lastSegmentEndTimestamp: 0.7, isFinal: true, observedAt: 21.1)
+        XCTAssertEqual(res6, "Test one Test two")
+
+        var acc6FinalRefine = AppleSpeechUtteranceAccumulator()
+        _ = acc6FinalRefine.observe(formattedString: "Test won", firstSegmentTimestamp: 0, lastSegmentEndTimestamp: 0, isFinal: false, observedAt: 30.0)
+        let refined = acc6FinalRefine.observe(formattedString: "Test one", firstSegmentTimestamp: 0.1, lastSegmentEndTimestamp: 0.75, isFinal: true, observedAt: 30.8)
+        XCTAssertEqual(refined, "Test one")
+
+        // 7. Unpunctuated short sentences sharing a stopword ("check the logs" -> "restart the server")
+        var acc7 = AppleSpeechUtteranceAccumulator()
+        _ = acc7.observe(formattedString: "check the logs", firstSegmentTimestamp: 0, lastSegmentEndTimestamp: 0, isFinal: false)
+        _ = acc7.observe(formattedString: "restart", firstSegmentTimestamp: 0, lastSegmentEndTimestamp: 0, isFinal: false)
+        let res7 = acc7.observe(formattedString: "restart the server", firstSegmentTimestamp: 0, lastSegmentEndTimestamp: 0, isFinal: true)
+        XCTAssertEqual(res7, "check the logs restart the server")
+
+        // 8. Real 2-sentence WAV with 1.2s silence gap between sentences through @psionic/whisper
+        let tinyEnPath = "/Users/christopherdavid/.openagents/models/whisper/ggml-tiny.en.bin"
+        let twoSentWav = "/private/tmp/psionic-voice-two-sentences.wav"
+        if FileManager.default.fileExists(atPath: tinyEnPath) && FileManager.default.fileExists(atPath: twoSentWav) {
+            let voiceHost = PsionicVoiceHost()
+            _ = try await voiceHost.prepareModel(
+                modelId: "psionic-whisper-tiny-en",
+                preferredBackendOverride: "auto",
+                seedLocalPath: tinyEnPath,
+                baseUrlOverride: nil,
+                allowCellular: false
+            )
+            XCTAssertEqual(pmc_voice_begin_utterance(33, 16_000, false, 0, "en", "Zeratul,router", ""), 0)
+            var wavRms: Int64 = 0
+            var wavDur: Int64 = 0
+            let loadRc = twoSentWav.withCString { p in
+                pmc_voice_load_wav_fixture_into_utterance(33, p, nil, &wavRms, &wavDur, nil, 0)
+            }
+            XCTAssertEqual(loadRc, 0)
+            XCTAssertGreaterThan(wavDur, 2_500)
+
+            var outPtr: UnsafeMutablePointer<CChar>?
+            var outLen: Int = 0
+            XCTAssertEqual(
+                pmc_voice_finish_json(33, PMC_VOICE_STYLE_CODE, 120, nil, nil, nil, &outPtr, &outLen, nil, 0),
+                0
+            )
+            if let valid = outPtr {
+                defer { pmc_voice_free_string(valid) }
+                let res = try JSONSerialization.jsonObject(with: Data(bytes: valid, count: outLen)) as? [String: Any]
+                let cleaned = ((res?["cleanedText"] as? String) ?? "").lowercased()
+                XCTAssertTrue(cleaned.contains("first"), "Expected sentence 1 ('first') preserved, got: \(cleaned)")
+                XCTAssertTrue(cleaned.contains("second"), "Expected sentence 2 ('second') preserved, got: \(cleaned)")
+            }
+            pmc_voice_unload_model()
+        }
+    }
 }
