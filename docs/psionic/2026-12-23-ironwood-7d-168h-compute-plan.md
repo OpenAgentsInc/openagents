@@ -133,7 +133,7 @@ Per our anti-bloat rule, we **drop general text-generation pretraining for Drago
 | **Day 2** *(Dec 24–25)* | `24–38h` | Mine 25K+ repo hard negatives + train 10-cartridge `ZCT1` v3 fleet on `96M` & `350M` under `MM-02` `Null(U)` | `cartridges-v3-96m/*.zct1`, `cartridges-v3-350m/*.zct1` | \$84 |
 | **Day 2** | `38–48h` | Train `Zealot-Embed-Code` (Matryoshka `64..768d`) + `Zealot-PRM` step critic | `zealot-embed-v1/`, `zealot-prm-v1/` | \$60 |
 | **Day 3** *(Dec 25–26)* | `48–66h` | **`Dragoon-Draft` (`DFlash2` `B=8..16`)** online hidden-state distillation directly from resident `PQ4A` (`Qwen4-35B-A3B`) | `dragoon-dflash2-pq4a-v1/` (`GGUF` + safetensors, target `2.5×–4×` speedup) | \$108 |
-| **Day 3–4** *(Dec 26–27)* | `66–84h` | **`PQ4A v25` Bounded-IPO Surgical LoRA (`var_keep=0.85`)** on verified TB 4.1 + Psionic Code + `<exec_call>` traces | `pq4a-v25-lora/adapter_model.safetensors` (`~86 MB`) | \$108 |
+| **Day 3–4** *(Dec 26–27)* | `66–84h` | **`PQ4A v36_L11_24` Bounded-IPO Surgical LoRA (`var_keep=0.88`, `in_proj_qkv` locked bit-exact to `v35_L11_24`)** on verified TB 4.1 + Zeratul + `<exec_call>` traces | `pq4a-v36-lora/adapter_model.safetensors` (`~86 MB`) | \$108 |
 | **Day 4–5** *(Dec 27–28)* | `84–94h` | **Tassadar `W4` Rollout Factory (`OO-15`)** — 500K replay-verified `exec-vm-v1` traces (`SHA-256` commitments) | `tassadar-w4-corpus-500k/` | \$60 |
 | **Day 5** | `94–106h` | **`Tassadar-Interface` adapter** (`PQ4A` `<exec_call>` LoRA + `Zealot-ExecRoute` `ZCT1`) | `tassadar-interface-pq4a-v1/`, `oa.zealot.exec-route.v1.zct1` | \$72 |
 | **Day 5** | `106–114h` | **Ch. 233–236 Soft-Memory / Parabolic Hull `65K`-step TPU hardware verification** | `tassadar-ch233-ironwood-receipt.json` | \$48 |
@@ -175,6 +175,33 @@ Trained on `oa-rsi-tpu7x-1t-s-168h-my0wv0ak` using zero-Python native Coax Stabl
 - **Objective:** `0.5 * L_MLM(2816) + 0.5 * L_MLM(1408) + 0.10 * (1 - cos(h_1408, stop_grad(h_2816)))` (`bs=64, seq=1024`, cosine LR `3e-4 → 3e-5`, checkpoints + clean-env GCS sync to `gs://openagentsgemini-psionic-ergo-us/zealot-v1/zealot-large-350m-v2/` every `2,500` steps).
 - **Verified Baseline (`step 30,000`, pre-MatFormer) & Immediate Convergence:**
   - `step 30,000` (baseline): `code` `ppl2816=1.135` / `ppl1408=2.885` (`hiddenCos=0.74435`); `cli` `ppl2816=1.364` / `ppl1408=4.602` (`hiddenCos=0.72143`); `harness` `ppl2816=1.071` / `ppl1408=2.833` (`hiddenCos=0.74352`).
-  - `step 30,050` (+50 steps, steady-state **`~153k tok/s`** dual-width, ETA **`~7.15h`**): train `l2816=0.1457`, `l1408` dropped `0.9113 → 0.1976`, `hiddenCos` jumped `0.744 → 0.8642`.
-- **Parallel Host-CPU Prep (Zero TPU Contention):** While `Zealot-Large-350M` v2 trains on TPU cores 0–1, we are preparing (A) 25K+ repo hard-negative `ZCS1` v3 shards curing `Evidence` Root-File Gravity, (B) `ZEG1` `0-VRAM` Engram tables (Coax errors, Effect v4 APIs, OWASP sinks), (C) `train_zealot_large_distill_zlg1.py` for immediate Day 1 hour-10 handoff, and (D) `Qwen4-35B-A3B` (`us-central1` mirror) + Tassadar `W4` rollout scripts for Days 3–5.
+  - `step 30,050` (+50 steps): train `l2816=0.1457`, `l1408` dropped `0.9113 → 0.1976`, `hiddenCos` jumped `0.744 → 0.8642`.
+  - `step 31,000` (+1,000 steps, `602s`, steady-state **`~116k tok/s`** dual-width, ETA **`~9.3h`**): train `l2816=0.1690`, `l1408=0.1783` (half-FFN gap collapsed to `+0.0093`!), **`hiddenCos=0.9675`**.
+
+### Day 1 — Parallel Host-CPU Deliverables (Zero TPU Contention) — **COMPLETE & ARCHIVED TO GCS**
+
+1. **3× `0-VRAM` `ZEG1` Engram Memory Cartridges** (`engram-cartridge.coax` exact 128B header + canonical `(2,3)`-gram 8-prime hashing `[4099..4157]`, symmetric Q8 `[-127, +127]`, `0 B` GPU/ANE VRAM, round-trip decode verified) archived to `gs://openagentsgemini-psionic-ergo-us/zealot-v1/engrams/` (`6.43 MiB` total, `bpeSha256=ada48017...`, `ZLR1=2ae9a19f...`):
+
+| File | Bytes | Docs / Tokens | Occupancy | SHA-256 |
+| --- | ---: | ---: | ---: | --- |
+| `oa.engram.coax-errors.v1.zeg1` | `2,247,392` | `664` / `243,404` | `100.0%` | `9a9bc28286a304c7f790111cb0fa8b3386006104e04af97a75a1defb00007462` |
+| `oa.engram.effect-v4.v1.zeg1` | `2,247,392` | `653` / `189,999` | `100.0%` | `6b4d8a9a6799a455f2983f34333ca196573815c6ed332b9e452475d045a85d2a` |
+| `oa.engram.owasp-sinks.v1.zeg1` | `2,247,392` | `96` / `3,184` | `30.93%` | `896e6137593044c779ddb7f229aa639a4d41227339fc726a5705b62fcc48fec2` |
+
+2. **6× New/Upgraded Real-Repo Hard-Negative `ZCS1` v3 Shards (`53,910` records, `314.35 MiB`, Ch-247 blind firewall)** mined from `OpenAgentsInc/openagents` + `OpenAgentsInc/psionic` git history and archived to `gs://openagentsgemini-psionic-ergo-us/zealot-v1/wave1/zcs1-v3/` (and pre-staged to `/tmp/psionic-native/zcs1-v3/` on Ironwood alongside `zcs1-pplx-v2/` = `606 MiB` across all 10 cartridges):
+
+| Cartridge Shard | Topology | Records | Bytes | Key Signal / Hard Negatives | SHA-256 |
+| --- | --- | ---: | ---: | --- | --- |
+| `evidence-v3/train-0000.zcs1` | `cand_binary` | `13,889` | `85,500,748` | `3,989` pos + `3,970` untouched root-file negs (`Dockerfile`/`package.json`/`README.md`/`AGENTS.md`) + `3,905` same-dir siblings + `2,025` cross-dir negs (combined w/ `pplx-v2` = `~29,900` total) | `42df884df8bbe4bad5e3f0b14ffc63d8c67fdd43d1c5d4b710deba42d8ca1915` |
+| `flag-bug/train-0000.zcs1` | `line_4class` | `7,174` | `46,143,232` | Real `fix(...)` git diff hunks (`CLEAN`, `LOGIC_NULL`, `RACE_RESOURCE`, `ERR_API`) | `fb93e4013e44153b74a0d23c712ca2f31d5101c0d7a5208fbf000c722c6f91f3` |
+| `span/train-0000.zcs1` | `line_4class` | `7,171` | `46,123,936` | Real commit edit-target line spans (`OUTSIDE`, `B_SPAN`, `I_SPAN`, `SYMBOL_ANCHOR`) | `cf6be205607e259442719ea37d642009f4c490e2af96d13af3dfc85c96d94208` |
+| `flag-lint/train-0000.zcs1` | `line_4class` | `6,000` | `38,592,064` | Effect v4 anti-slop, Coax pitfalls (`E0105..E0942`), OpenAgents API-only & Design Bible policy vs clean repo lines | `27367c089c0ec3038346f060cd6cd5cbe4926ea719377ec71ee6b9a9269b6304` |
+| `select/train-0000.zcs1` | `cand_binary` | `15,836` | `97,486,480` | Zeratul tool / skill / episodic-memory `<\|cand\|>` selection | `6a8605134be4348dbf94e8545bf2448da6d04e11e9a22d0cdb1679d7c2000845` |
+| `exec-route/train-0000.zcs1` | `cls_3class` | `3,840` | `15,774,784` | Tassadar `Zealot-ExecRoute` (`GENERATE_LLM` vs `EXEC_VM_DETERMINISTIC` vs `HYBRID_VERIFY`) | `df43dbf21bd6ed7631fa09587c718d5de99f4f102151a854870e5f488570fc46` |
+
+3. **Zero-Idle Day 1 → Day 2 Auto-Chain Armed (`PID 38918`, archived in `gs://openagentsgemini-psionic-ergo-us/zealot-v1/scripts-168h/`):**
+   - `zl03-zlg1` (`500.49 MiB`, `2.00M` train + `50K` cal states) pre-staged on `/tmp/zealot-work/zl03-zlg1/`.
+   - The moment `Zealot-Large-350M` v2 MatFormer finishes `step 90,000`, `run_day1_to_day2_chain.sh` automatically runs: (1) all **10 v3 `ZCT1` cartridges** via zero-Python Coax `psionic-zealot-tpu-cartridge` (~15 min), (2) **`Zealot-Large-350M` Stage-3 `zl03-zlg1` distillation** (`{2816, 1408}`, 26 System One heads), (3) **`Zealot-Embed-Code` v1** (Matryoshka `64/128/256/768/1024d` bi-encoder), and (4) **`Zealot-PRM` v1** (step/diff process reward critic).
+4. **Day 3 PQ4A Discovery & Adjustment:** Audited `psionic/docs/post-training/qwen4-surgical-lora-h2h.md` + `gs://openagentsgemini-psionic-mirror-us-central1/models/qwen4-35b-a3b/`. Latest promoted Surgical LoRA is already **`v35_L11_24`** (7/7 Spellbreaker `#1`, locking all 60 `linear_attn.in_proj_qkv` tensors bit-exact to `v15_L11_24` while adapting memoryless `linear_attn.out_proj` + `self_attn` readout). Day 3–4 Surgical LoRA target updated from `v25` → **`v36_L11_24`** warm-started from `v35_L11_24` (`--init-peft --nullspace-delta-only`, `linear_attn.in_proj_qkv` locked) via native zero-Python `qwen4-tpu-train.cc` (`Q4_TRAIN_BOUNDED_IPO`).
+
 
