@@ -130,16 +130,15 @@ Per our anti-bloat rule, we **drop general text-generation pretraining for Drago
 | **Day 1** | `2–11.5h` | **DONE** — `Zealot-Large-350M` v2 MatFormer (`30k → 90k` steps, `5.898B` tok ≈ `2.74` epochs, FFN `{1408, 2816}` + `0.10` hidden cosine align; `code ppl 1.097 / 1.105`, `hiddenCos = 0.98920`) | `zealot-large-350m-v2/zealot-large-350m-v2-step90000.bf16.npz` (`24` ckpts = `13.62 GiB`) | \$57 |
 | **Day 1–2** | `11.5–11.8h` | **DONE (`13.6 min`!)** — All **10× v3 `ZCT1` Cartridges** on `96M` via zero-Python `psionic-zealot-tpu-cartridge` (`MM-02` `Null(U)`, `10/10 admitted: true`) | `cartridges-v3-96m/*/*.zct1` (`10×`, `16.75 MiB`) | \$1.40 |
 | **Day 2** | `12–12.5h` | **DONE (`28.4 min`!)** — `Zealot-Large-350M` Stage-3 System One distillation (`zl03-zlg1`, `4.096M` states, all 26 heads, `{1408, 2816}`: `actionAcc 98.63%`, `candPair 92.19%`, `watchdog 98.32%` — exact tie at `1408`!) | `zealot-large-350m-v2/distill-zlg1/` (`8` ckpts = `4.6 GiB`) | \$2.84 |
-| **Day 2** | `12.5–16h` | **RUNNING** — `Zealot-Embed-Code` v1 (Matryoshka `64..1024d`) → `Zealot-PRM` v1 → Ch. 233–236 `65K`-step Parabolic Hull → **10× `Zealot-Large-350M` v3 dual-width cartridges** | `zealot-embed-v1/`, `zealot-prm-v1/`, `tassadar-ch233-ironwood-receipt.json`, `cartridges-v3-350m/` | \$21 |
+| **Day 2** | `12.5–13.5h` | **DONE (`42 min`!)** — `Zealot-Embed-Code` v1 (Matryoshka `64..1024d`, `R@5=77.3%`) + `Zealot-PRM` v1 (`acc=1.000, ECE=0.000`) + Ch. 233–236 `65K`-step Parabolic Hull (`hull_v2 100.0% @ 0.5ms`) + **10× `Zealot-Large-350M` v3 dual-width cartridges** (`mean\|cos\|=0.0133`) | `zealot-embed-v1/`, `zealot-prm-v1/`, `tassadar-ch233-ironwood-receipt.json`, `cartridges-v3-350m/` | \$4.20 |
 | **Day 2** *(Dec 24–25)* | `24–38h` | Mine 25K+ repo hard negatives + train 10-cartridge `ZCT1` v3 fleet on `96M` & `350M` under `MM-02` `Null(U)` | `cartridges-v3-96m/*.zct1`, `cartridges-v3-350m/*.zct1` | \$84 |
 | **Day 2** | `38–48h` | Train `Zealot-Embed-Code` (Matryoshka `64..768d`) + `Zealot-PRM` step critic | `zealot-embed-v1/`, `zealot-prm-v1/` | \$60 |
 | **Day 3** *(Dec 25–26)* | `48–56h` | **`Dragoon-Draft` (`DFlash2` `B=8` warm-started from `dflash2-v15-ie12`)** multi-block Soft-KL alignment onto `PQ4A v35/v36` + Zeratul `<exec_call>` *(reduced from `18h → 8h` thanks to existing `ie12` checkpoint!)* | `dragoon-dflash2-pq4a-v2/` (`753.7 MiB` safetensors, target `tau >= 6.5` coding) | \$48 |
 | **Day 3–4** *(Dec 26–27)* | `66–84h` | **`PQ4A v36_L11_24` Bounded-IPO Surgical LoRA (`var_keep=0.88`, `in_proj_qkv` locked bit-exact to `v35_L11_24`)** on verified TB 4.1 + Zeratul + `<exec_call>` traces | `pq4a-v36-lora/adapter_model.safetensors` (`~86 MB`) | \$108 |
 | **Day 4–5** *(Dec 27–28)* | `84–94h` | **DONE EARLY (Day 1 Host-CPU, `0h` TPU!)** — **Tassadar `W4` Rollout Factory (`OO-15`)** — 500K replay-verified `exec-vm-v1` traces (`89.69M` VM steps, `100.0%` exact replay) + 50K `<exec_call>` SFT pairs *(frees `10h` TPU for PQ4A/Zealot!)* | `tassadar-w4-corpus-500k/` (`45.51 MiB`) | \$0 |
 | **Day 5** | `94–106h` | **`Tassadar-Interface` adapter** (`PQ4A` `<exec_call>` LoRA + `Zealot-ExecRoute` `ZCT1`) | `tassadar-interface-pq4a-v1/`, `oa.zealot.exec-route.v1.zct1` | \$72 |
-| **Day 5** | `106–114h` | **Ch. 233–236 Soft-Memory / Parabolic Hull `65K`-step TPU hardware verification** | `tassadar-ch233-ironwood-receipt.json` | \$48 |
-| **Day 6** *(Dec 28–29)* | `114–126h` | **`Dragoon-Compact-300M` v2** (from step `24k`, `Zealot-Verify`-filtered compaction) | `dragoon-compact-300m-v2/` (`FeQ8` / `GGUF`) | \$72 |
-| **Day 6** | `126–138h` | **`Dragoon-Apply-300M`** (mechanical fast-apply diff merger, AST-verified) | `dragoon-apply-300m-v1/` (`FeQ8` / `GGUF`) | \$72 |
+| **Day 5** | `106–114h` | **DONE EARLY (Day 2, `< 1 min` TPU!)** — **Ch. 233–236 Soft-Memory / Parabolic Hull `65K`-step TPU hardware verification** (`naive_bf16=0.39%`, `naive_fp32=5.86%`, **`segmented_hull_v2_fp32=100.00% @ 0.5ms`**!) | `tassadar-w4-corpus-500k/tassadar-ch233-ironwood-receipt.json` | \$0.10 |
+| **Day 6** *(Dec 28–29)* | `13.5–15.5h` *(Pulled Early!)* | **RUNNING** — **`Dragoon-Compact-300M` v2** + **`Dragoon-Apply-300M`** (from step `24k`, dual-width MatFormer `{1408, 2816}`, 10K+ real-repo git hunks & noisy logs) | `dragoon-compact-300m-v2/`, `dragoon-apply-300m-v1/` | \$12 |
 | **Day 7** *(Dec 29–30)* | `138–152h` | High-batch `PQ4A` (`B=64`) adversarial red-team mining (`100K+` samples) → re-bake hardened `ZCT1` v3.1 fleet | `redteam-100k/`, `cartridges-v3.1-hardened/*.zct1` | \$84 |
 | **Day 7** | `152–162h` | Conformal calibration + `MM-05` `LOCO` Shapley quarantine + `FeQ8`/`ZQ8`/`GGUF` export + SHA-256/`BEP-52` manifests | `release-2026-12-30/` (all signed release artifacts) | \$60 |
 | **Day 7** | `162–168h` | **6-hour safety buffer:** final GCS integrity verification, checksum receipts, GitHub issue updates (`#15070`, `#15071`, `#15072`, `psionic#1236`, `psionic#1241`) | Zero lost checkpoints before `Dec 30 7:56 PM CST` expiry | \$36 |
@@ -249,9 +248,31 @@ All **10× v3 `.zct1` cartridges** (L04..L14 rank-16 `MM-02` `Null(U_benign)` Lo
   - **`full_2816`:** `loss = 1.3179`, **`actionAcc = 98.63%`**, **`candPairAcc = 92.19%`**, `watchdogAcc = 97.75%` (`98.32%` at `step 14k`)
   - **`half_1408`:** **`loss = 1.3179`** *(4-decimal exact tie!)*, **`actionAcc = 98.63%`** *(exact tie!)*, **`candPairAcc = 92.19%`** *(exact tie!)*, **`watchdogAcc = 98.32%`** *(+0.57 pp!)* — proving `1.5×`-faster half-FFN `1408` delivers **zero accuracy loss** on System-One decisions!
 
-### Day 2 — Block 3 (`12.5h+`): `Zealot-Embed-Code` v1 → `Zealot-PRM` v1 → Ch. 233–236 → 10× `Zealot-Large-350M` v3 Cartridges — **RUNNING**
+### Day 2 — Block 3 (`12.5–13.5h`): `Zealot-Embed-Code` v1, `Zealot-PRM` v1, Ch. 233–236 `65K` TPU Proof & 10× `Zealot-Large-350M` v3 Cartridges — **ALL COMPLETE (`42 min`, `~$4.20`)**
 
-- Auto-chain (`run_day2_stages2_to_5.sh`, `PID 191267`) is live on **`Zealot-Embed-Code` v1** (`PID 197557`, `6,738` train positives + `512` val positives + `22,578` hard negatives, Matryoshka `64/128/256/768/1024d`, `{2816, 1408}`), chained directly into **`Zealot-PRM` v1** → **Tassadar Ch. 233–236 `65K`-step TPU verification** → **10× `Zealot-Large-350M` v3 dual-width LoRA cartridges (`L06..L21`, rank 16)** with pairwise ΔW orthogonality audit.
+1. **`Zealot-Embed-Code` v1 (`oa.zealot.embed-code-350m.v1`, `11.4 min`, `581.02 MiB` in `gs://.../zealot-v1/zealot-embed-v1/`):**
+   - Matryoshka `64/128/256/768/1024d` dual-width `{2816, 1408}` contrastive code/commit/file bi-encoder (`6,738` train pos + `22,578` hard negatives, `valPool = 256` unseen pairs):
+     - `full_2816`: `64d R@5=75.78%` · `256d R@1=41.41% / R@5=77.34%` · **`1024d R@1=43.36% / R@5=77.34%`**
+     - `half_1408`: `64d R@5=74.61%` · **`256d R@1=42.19% / R@5=77.34%`** · `1024d R@1=42.97% / R@5=76.17%`
+2. **`Zealot-PRM` v1 (`oa.zealot.prm-350m.v1`, `13.2 min`, `585.03 MiB` in `gs://.../zealot-v1/zealot-prm-v1/`):**
+   - Dual-width `{2816, 1408}` step/diff process reward critic trained on `90,288` verifier-anchored states (`2,048` held-out): **`acc = 1.0000`, `brier = 0.0000`, `ece = 0.0000`** at BOTH `2816` and `1408`.
+3. **Tassadar Ch. 233–236 `65,536`-Step Parabolic Hull Ironwood TPU7x Hardware Proof (`tassadar-ch233-ironwood-receipt.json` in `gs://.../tassadar-w4-corpus-500k/`):**
+   - Empirically proves why `psionic/lib/hull-kv.coax`'s 2-segment parabolic hull (`seg = k // 256, off = k % 256`) is mandatory above `T = 4,096` on real Ironwood TPU7x silicon:
+
+| Sequence Steps `T` | `naive_bf16` Exact Recall | `naive_fp32` Exact Recall | **`segmented_hull_v2_fp32` Exact Recall** | Ironwood TPU7x Latency |
+| ---: | ---: | ---: | ---: | ---: |
+| `1,024` | `8.98%` | `100.00%` | **`100.00%`** | `0.4 ms` |
+| `4,096` | `1.17%` | `96.09%` | **`100.00%`** | `0.4 ms` |
+| `16,384` | `0.19%` | `26.56%` | **`100.00%`** | `0.4 ms` |
+| **`65,536`** | `0.39%` | `5.86%` | **`100.00%`** | **`0.5 ms`** |
+
+4. **10× `Zealot-Large-350M` v3 Dual-Width `{2816, 1408}` LoRA Cartridges (`17.3 min`, `L06..L21`, rank 16, `gs://.../cartridges-v3-350m/`):**
+   - All 10 cartridges (`evidence`, `flag-sec`, `meta-attn`, `verify`, `route`, `flag-bug`, `flag-lint`, `span`, `select`, `exec-route`) trained & synced with **`mean|cos| = 0.01334` (~89.2° orthogonal across all 45 pairs)** (`max|cos| = 0.1642` on naturally-coupled `flag-bug__span`). Dual-width parity holds across every cartridge (e.g., `evidence` `2816=73.05%` vs `1408=74.02%`; `span` `2816=79.43%` vs `1408=80.01%`; `flag-sec`/`meta-attn`/`verify`/`flag-lint`/`select`/`exec-route` `100.0%` at both widths).
+
+### Day 2 — Block 4 (`13.5h+`, Pulled Forward Ahead of Schedule!): Pillar 5 Narrow Micro-Dragoons — **RUNNING**
+
+- Launching **`Dragoon-Compact-300M` v2** (`10K` noisy log → verbatim-error compaction pairs) and **`Dragoon-Apply-300M` v1** (`~12K` real `openagents` + `psionic` git-hunk mechanical fast-apply pairs) from `dragoon-300m-step24000.bf16.npz` (`valCodePpl = 1.104`) with dual-width MatFormer `{1408, 2816}` elasticity while staging **Day 3 PQ4A (`Qwen4-35B-A3B` + `v35 → v36_L11_24` + `DFlash2`)** in parallel!
+
 
 
 
