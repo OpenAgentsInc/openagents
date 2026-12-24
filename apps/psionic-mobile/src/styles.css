@@ -4773,3 +4773,35 @@ button.pm-compaction-label {
   font-size: 11px;
   color: var(--oa-ink-muted);
 }
+
+.pm-zdemo-issue-textarea {
+  min-height: 76px;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.pm-zdemo-model-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pm-zdemo-model-group {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.pm-zdemo-group-tag {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--oa-ink-muted);
+}
+
+.pm-zdemo-host-req-copy {
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.48;
+  color: var(--oa-ink-secondary);
+}

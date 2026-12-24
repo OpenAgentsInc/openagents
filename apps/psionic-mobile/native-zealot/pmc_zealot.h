@@ -109,6 +109,11 @@ int pmc_zealot_run_bench_json(
     size_t err_cap
 );
 
+/* Mounts any #authority-admitted ZCT1 v2 cartridges found under dir_path into the active model. */
+int pmc_zealot_mount_cartridges_dir(const char *dir_path);
+int pmc_zealot_cartridge_count(void);
+int pmc_zealot_list_cartridges_json(char **out_json, size_t *out_len);
+
 /* Process resident memory & OS headroom helpers for iOS/macOS & Android/Linux. */
 int64_t pmc_zealot_sample_dirty_rss_bytes(void);
 int64_t pmc_zealot_sample_avail_headroom_bytes(void);

@@ -58,6 +58,7 @@ import {
   type DaemonSessionFactory,
   type DaemonSessionFactoryContext
 } from "./sessionDriver.ts"
+import { handleDaemonZealotCartridgeRequestEffect } from "./zealotCartridgeRoutes.ts"
 import {
   DAEMON_SCHEMA_VERSION,
   type CreateManagedSessionInput,
@@ -114,6 +115,7 @@ export interface PsionicDaemonServerOptions {
   readonly externalCatalogDbPath?: string | false | undefined
   readonly externalCatalogWatch?: boolean | undefined
   readonly enableMemoryGuard?: boolean | undefined
+  readonly decisionEndpointUrl?: string | undefined
 }
 
 export function resolveDefaultDaemonDir(homeDir: string = os.homedir()): string {
@@ -445,6 +447,13 @@ export class PsionicDaemonServer {
               const walletRes = await walletCapabilities.handleDaemonRequest(req)
               if (walletRes !== null) return walletRes
             }
+            const zealotRes = await runBoundary(
+              handleDaemonZealotCartridgeRequestEffect(req, {
+                explicitBaseUrl: self.options.decisionEndpointUrl,
+                fetchImpl: self.options.fetchImpl
+              })
+            )
+            if (zealotRes !== null) return zealotRes
             return self.handleSkillsWebRequest(req, defaultCwd)
           }
         }).pipe(

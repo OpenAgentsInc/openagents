@@ -253,10 +253,14 @@ typedef struct {
 
     int             metal_ready;
     char            cpu_device_name[128];
+    void           *cartridges;
 #if defined(PSIONIC_ZEALOT_METAL)
     PmcZgMetalEngine *metal;
 #endif
 } ZgMobileModel;
+
+static void pmc_zg_destroy_cartridge_bank_void(void *p);
+static void *pmc_zg_create_and_mount_bank(const char *model_dir, const char *zbpe_sha);
 
 static pthread_mutex_t g_lifecycle_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t g_state_mu     = PTHREAD_MUTEX_INITIALIZER;
@@ -278,6 +282,10 @@ static int64_t        g_bg_drain_count    = 0;
 
 static void zg_destroy_model(ZgMobileModel *m) {
     if (!m) return;
+    if (m->cartridges) {
+        pmc_zg_destroy_cartridge_bank_void(m->cartridges);
+        m->cartridges = NULL;
+    }
 #if defined(PSIONIC_ZEALOT_METAL)
     if (m->metal) {
         pthread_mutex_lock(&g_metal_mu);
@@ -1234,6 +1242,9 @@ static int zg_load_model_internal(
     }
 #endif
 
+    /* Auto-mount any #authority-admitted ZCT1 v2 cartridges present alongside the model */
+    m->cartridges = pmc_zg_create_and_mount_bank(model_dir, zbpe_sha);
+
     /* Warmup 16-token forward pass */
     {
         int32_t w_tok[16] = {32736, 32752, 32759, 32740, 290, 310, 32741, 49, 32749, 300, 32745, 312, 32746, 48, 32760, 32757};
@@ -1639,6 +1650,95 @@ static const char *j_find_key(const char *obj, const char *obj_end, const char *
         p = j_skip_val(p, obj_end);
     }
     return NULL;
+}
+
+#include "pmc_zealot_cartridge.h"
+
+static void pmc_zg_destroy_cartridge_bank_void(void *p) {
+    if (!p) return;
+    PmcZgCartridgeBank *bank = (PmcZgCartridgeBank *)p;
+    pmc_zg_cartridge_bank_free(bank);
+    free(bank);
+}
+
+static void *pmc_zg_create_and_mount_bank(const char *model_dir, const char *zbpe_sha) {
+    PmcZgCartridgeBank *bank = (PmcZgCartridgeBank *)calloc(1, sizeof(PmcZgCartridgeBank));
+    if (!bank) return NULL;
+    pmc_zg_cartridge_bank_init(bank, zbpe_sha, PMC_ZG_DEFAULT_BASE_TRUNK_SHA256_HEX);
+    if (model_dir && model_dir[0]) {
+        char base_zq8[4096];
+        snprintf(base_zq8, sizeof(base_zq8), "%.4000s/zealot-base-96m-q8-v1.zq8", model_dir);
+        if (access(base_zq8, R_OK) == 0) {
+            pmc_zg_load_base_trunk(&bank->base_trunk, base_zq8);
+        } else {
+            snprintf(base_zq8, sizeof(base_zq8), "%.3950s/../zealot-base-96m-v1/zealot-base-96m-q8-v1.zq8", model_dir);
+            if (access(base_zq8, R_OK) == 0) {
+                pmc_zg_load_base_trunk(&bank->base_trunk, base_zq8);
+            }
+        }
+        static const char *SUBDIRS[3] = {
+            "cartridges",
+            "cartridges-v2",
+            "cartridges-v2-psionic-native"
+        };
+        for (int i = 0; i < 3; i++) {
+            char sub[4096];
+            snprintf(sub, sizeof(sub), "%.4000s/%s", model_dir, SUBDIRS[i]);
+            if (access(sub, R_OK) == 0) {
+                pmc_zg_cartridge_mount_dir(bank, sub);
+            }
+        }
+    }
+    return bank;
+}
+
+int pmc_zealot_mount_cartridges_dir(const char *dir_path) {
+    if (!dir_path || !dir_path[0]) return 0;
+    pthread_mutex_lock(&g_lifecycle_mu);
+    pthread_mutex_lock(&g_state_mu);
+    while (g_active_calls > 0) {
+        pthread_cond_wait(&g_calls_cv, &g_state_mu);
+    }
+    int mounted = 0;
+    if (g_model && !g_unloading) {
+        if (!g_model->cartridges) {
+            PmcZgCartridgeBank *bank = (PmcZgCartridgeBank *)calloc(1, sizeof(PmcZgCartridgeBank));
+            if (bank) {
+                pmc_zg_cartridge_bank_init(bank, pmc_zealot_expected_zbpe_sha256(), PMC_ZG_DEFAULT_BASE_TRUNK_SHA256_HEX);
+                g_model->cartridges = bank;
+            }
+        }
+        if (g_model->cartridges) {
+            mounted = pmc_zg_cartridge_mount_dir((PmcZgCartridgeBank *)g_model->cartridges, dir_path);
+        }
+    }
+    pthread_mutex_unlock(&g_state_mu);
+    pthread_mutex_unlock(&g_lifecycle_mu);
+    return mounted;
+}
+
+int pmc_zealot_cartridge_count(void) {
+    pthread_mutex_lock(&g_state_mu);
+    int n = 0;
+    if (g_model && !g_unloading && g_model->cartridges) {
+        n = ((const PmcZgCartridgeBank *)g_model->cartridges)->count;
+    }
+    pthread_mutex_unlock(&g_state_mu);
+    return n;
+}
+
+int pmc_zealot_list_cartridges_json(char **out_json, size_t *out_len) {
+    if (!out_json) return -1;
+    *out_json = NULL;
+    if (out_len) *out_len = 0;
+    StrBuf sb = {0};
+    pthread_mutex_lock(&g_state_mu);
+    const PmcZgCartridgeBank *bank = (g_model && !g_unloading) ? (const PmcZgCartridgeBank *)g_model->cartridges : NULL;
+    pmc_zg_format_cartridges_list_json(bank, &sb);
+    pthread_mutex_unlock(&g_state_mu);
+    *out_json = sb.data;
+    if (out_len) *out_len = sb.len;
+    return 0;
 }
 
 static const char *zg_strcasestr(const char *hay, const char *needle) {
@@ -2919,7 +3019,68 @@ int pmc_zealot_probe_json(
     }
     sb_append(&sb, "],\"scrubbedText\":", 17);
     sb_add_utf8_jstr(&sb, scrubbed.data, scrubbed.len);
-    sb_append(&sb, "}}", 2);
+    sb_append(&sb, "}", 1);
+
+    /* Optional real C11 ZCT1 v2 cartridge forward passes when `cartridges: [...]` is provided */
+    const char *carts_v = j_find_key(jb, je, "cartridges");
+    if (carts_v && *carts_v == '[') {
+        char *req_carts[PMC_ZG_MAX_CARTRIDGES];
+        size_t req_cart_lens[PMC_ZG_MAX_CARTRIDGES];
+        int n_req_carts = pmc_zg_parse_json_str_array(carts_v, je, req_carts, req_cart_lens, PMC_ZG_MAX_CARTRIDGES);
+        if (n_req_carts > 0) {
+            char *cart_query = (char *)calloc(4096, 1);
+            int cart_query_len = 0;
+            const char *qv = j_find_key(jb, je, "query");
+            if (qv && *qv == '"' && cart_query) {
+                cart_query_len = j_unescape_str(qv, je, cart_query, 4095, NULL);
+                if (cart_query_len < 0) cart_query_len = 0;
+            }
+            char *line_strs[PMC_ZG_MAX_SLOTS];
+            size_t line_lens[PMC_ZG_MAX_SLOTS];
+            int n_lines = 0;
+            const char *lv_arr = j_find_key(jb, je, "lines");
+            if (lv_arr && *lv_arr == '[') {
+                n_lines = pmc_zg_parse_json_str_array(lv_arr, je, line_strs, line_lens, PMC_ZG_MAX_SLOTS);
+            }
+            char *ev_cand_strs[PMC_ZG_MAX_SLOTS];
+            size_t ev_cand_lens[PMC_ZG_MAX_SLOTS];
+            int n_ev_cands = 0;
+            const char *ecv = j_find_key(jb, je, "candidates");
+            if (ecv && *ecv == '[') {
+                n_ev_cands = pmc_zg_parse_json_str_array(ecv, je, ev_cand_strs, ev_cand_lens, PMC_ZG_MAX_SLOTS);
+            } else if (num_cands > 0) {
+                for (int ci = 0; ci < num_cands && ci < PMC_ZG_MAX_SLOTS; ci++) {
+                    ev_cand_strs[n_ev_cands] = strdup(cand_ptrs[ci]);
+                    ev_cand_lens[n_ev_cands] = cand_lens[ci];
+                    n_ev_cands++;
+                }
+            }
+            int superpose = 0;
+            const char *spv = j_find_key(jb, je, "superpose");
+            if (spv && strncmp(spv, "true", 4) == 0) superpose = 1;
+
+            const PmcZgCartridgeBank *cb = (const PmcZgCartridgeBank *)m->cartridges;
+            sb_append(&sb, ",\"cartridges\":[", 15);
+            for (int ci = 0; ci < n_req_carts; ci++) {
+                if (ci > 0) sb_append(&sb, ",", 1);
+                pmc_zg_eval_cartridge_json(
+                    m, cb, req_carts[ci],
+                    raw_txt, (size_t)raw_n,
+                    cart_query, (size_t)cart_query_len,
+                    line_strs, line_lens, n_lines,
+                    ev_cand_strs, ev_cand_lens, n_ev_cands,
+                    superpose, &sb
+                );
+            }
+            sb_append(&sb, "]", 1);
+
+            for (int i = 0; i < n_lines; i++) free(line_strs[i]);
+            for (int i = 0; i < n_ev_cands; i++) free(ev_cand_strs[i]);
+            free(cart_query);
+        }
+        for (int i = 0; i < n_req_carts; i++) free(req_carts[i]);
+    }
+    sb_append(&sb, "}", 1);
 
     pthread_mutex_lock(&g_state_mu);
     g_active_calls--;

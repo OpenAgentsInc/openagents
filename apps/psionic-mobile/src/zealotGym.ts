@@ -26,26 +26,34 @@ import type {
   MobileZealotDownloadProgressEvent,
   MobileZealotProbeResult,
   MobileZealotRedactSpan,
-  MobileZealotStatus
+  MobileZealotStatus,
+  PairedHostSummary
 } from "./bridge.ts"
+import {
+  buildMobileModelOptions,
+  DEFAULT_MOBILE_MODEL_ID
+} from "./workspaceControls.ts"
 import {
   ZEALOT_GATE_MODEL_ID,
   ZEALOT_TOTAL_BUNDLE_BYTES,
   ZEALOT_ZQ8_SHA256
 } from "./zealotBrowserFallback.ts"
 import {
+  createLiveRepoPlaceholderPack,
   findZeratulCodebasePack,
+  LIVE_REPO_PACK_ID,
   ZERATUL_CODEBASE_PACKS,
   type ZeratulBurstRun,
   type ZeratulFileDecisions,
   type ZeratulRouteTier
 } from "./zeratulBurst.ts"
 import {
-  findZeratulDemoExecutor,
-  findZeratulDemoIssue,
-  ZERATUL_DEMO_EXECUTORS,
-  ZERATUL_DEMO_ISSUES,
-  type ZeratulDemoExecutor,
+  classifyTargetModels,
+  findZeratulIssuePreset,
+  formatTargetModelChipLabel,
+  ZERATUL_ISSUE_INPUT_ID,
+  ZERATUL_ISSUE_PRESETS,
+  zeratulExecutionSourceLabel,
   type ZeratulDemoRun
 } from "./zeratulDemo.ts"
 
@@ -358,8 +366,10 @@ export interface ZealotGymState {
   readonly zeratulMode: ZeratulTabMode
   readonly zeratulPackId: string
   readonly zeratulRun?: ZeratulBurstRun | undefined
-  readonly zeratulDemoIssueId: string
-  readonly zeratulDemoExecutor: ZeratulDemoExecutor
+  readonly zeratulIssuePresetId: string
+  readonly zeratulIssuePrompt: string
+  readonly zeratulHostId?: string | undefined
+  readonly zeratulModelId?: string | undefined
   readonly zeratulDemoRun?: ZeratulDemoRun | undefined
   readonly shareNotice?: string | undefined
   readonly error?: string | undefined
@@ -371,7 +381,7 @@ export function createInitialZealotGymState(
   const defaultPlay = ZEALOT_PLAYGROUND_PRESETS[3]!
   const defaultRedact = ZEALOT_REDACT_PRESETS[0]!
   const defaultZeratul = ZERATUL_CODEBASE_PACKS[0]!
-  const defaultDemo = ZERATUL_DEMO_ISSUES[0]!
+  const defaultIssue = ZERATUL_ISSUE_PRESETS[0]!
   return {
     subView: "control",
     busy: false,
@@ -384,8 +394,8 @@ export function createInitialZealotGymState(
     redactInput: defaultRedact.sampleInput,
     zeratulMode: "demo",
     zeratulPackId: defaultZeratul.id,
-    zeratulDemoIssueId: defaultDemo.id,
-    zeratulDemoExecutor: "pq4a_local",
+    zeratulIssuePresetId: defaultIssue.id,
+    zeratulIssuePrompt: defaultIssue.prompt,
     ...overrides
   }
 }
@@ -580,17 +590,22 @@ export interface RenderZealotGymProps<Msg> {
   readonly onRunBench: Msg
   readonly onRunMaxSpeed: Msg
   readonly onExportReceipt: Msg
+  readonly pairedHosts: ReadonlyArray<PairedHostSummary>
+  readonly availableModels: ReadonlyArray<string>
+  readonly activeModel: string
   readonly onSelectZeratulMode: (mode: ZeratulTabMode) => Msg
   readonly onSelectZeratulPack: (packId: string) => Msg
   readonly onRunZeratulBurst: Msg
   readonly onApplyZeratulGuards: Msg
   readonly onToggleZeratulMicroContext: Msg
   readonly onToggleZeratulFile: (fileId: string) => Msg
-  readonly onSelectZeratulDemoIssue: (issueId: string) => Msg
-  readonly onSelectZeratulDemoExecutor: (executor: ZeratulDemoExecutor) => Msg
+  readonly onSelectZeratulIssuePreset: (presetId: string) => Msg
+  readonly onSelectZeratulHost: (hostId: string) => Msg
+  readonly onSelectZeratulModel: (modelId: string) => Msg
   readonly onRunZeratulDemo: Msg
   readonly onToggleZeratulDemoBrief: Msg
   readonly onToggleZeratulDemoDiff: Msg
+  readonly onOpenZeratulThread: (hostId: string, sessionId: string) => Msg
   readonly onBack?: Msg | undefined
 }
 
@@ -2093,26 +2108,49 @@ function shortCartridgeName(id: string): string {
 }
 
 const ZERATUL_STAGE_ORDER = {
-  intake: 0,
   scanning: 1,
   ranked: 2,
   handoff: 3,
-  patched: 4,
-  verified: 5
+  executing: 4,
+  completed: 5,
+  host_required: 3
 } as const
+
+function resolveConnectedHosts(
+  hosts: ReadonlyArray<PairedHostSummary>
+): ReadonlyArray<PairedHostSummary> {
+  return hosts.filter(
+    (host) => host.reachability !== "offline" && host.reachability !== "auth_expired"
+  )
+}
 
 function renderZeratulDemoView<Msg>(h: Html.H<Msg>, props: RenderZealotGymProps<Msg>) {
   const { gym } = props
-  const issue = findZeratulDemoIssue(gym.zeratulDemoIssueId)
-  const executor = findZeratulDemoExecutor(gym.zeratulDemoExecutor)
-  const run =
-    gym.zeratulDemoRun && gym.zeratulDemoRun.issueId === issue.id
-      ? gym.zeratulDemoRun
-      : undefined
+  const connectedHosts = resolveConnectedHosts(props.pairedHosts)
+  const selectedHost =
+    connectedHosts.find((host) => host.hostId === gym.zeratulHostId) ?? connectedHosts[0]
+  const isPairedLive = selectedHost !== undefined
+
+  const modelOptions = buildMobileModelOptions(
+    props.availableModels,
+    gym.zeratulModelId || props.activeModel || DEFAULT_MOBILE_MODEL_ID
+  )
+  const groupedModels = classifyTargetModels(modelOptions)
+  const defaultModelId =
+    groupedModels.localModels[0]?.id ??
+    props.activeModel ??
+    modelOptions[0]?.id ??
+    DEFAULT_MOBILE_MODEL_ID
+  const selectedModelId =
+    modelOptions.find((m) => m.id === gym.zeratulModelId)?.id ?? defaultModelId
+
+  const activePreset = findZeratulIssuePreset(gym.zeratulIssuePresetId)
+  const promptValue = gym.zeratulIssuePrompt || activePreset.prompt
+  const run = gym.zeratulDemoRun
   const isRunning = gym.busyAction === "zeratul_demo" || run?.status === "running"
   const stageNum = run ? ZERATUL_STAGE_ORDER[run.stage] : -1
-  const totalAdded = issue.diffHunks.reduce((a, hunk) => a + hunk.added, 0)
-  const totalRemoved = issue.diffHunks.reduce((a, hunk) => a + hunk.removed, 0)
+  const totalAdded = run ? run.diffHunks.reduce((a, hunk) => a + hunk.added, 0) : 0
+  const totalRemoved = run ? run.diffHunks.reduce((a, hunk) => a + hunk.removed, 0) : 0
 
   return h.div
     .class("pm-zealot-stack")
@@ -2124,14 +2162,16 @@ function renderZeratulDemoView<Msg>(h: Html.H<Msg>, props: RenderZealotGymProps<
         children: [
           h.div.class("pm-zealot-card-head").children(
             h.div.class("pm-zealot-head-title").children(
-              h.span.class("pm-zealot-section-title").children("Zeratul demo"),
-              h.span.class("pm-zealot-section-sub").children(issue.numberLabel)
+              h.span.class("pm-zealot-section-title").children("Solve issue"),
+              h.span
+                .class("pm-zealot-section-sub")
+                .children(isPairedLive ? selectedHost.displayName : "On-device")
             ),
             h.span
               .class(
                 isRunning
                   ? "pm-zealot-state-pill is-ready"
-                  : stageNum >= 5
+                  : isPairedLive
                     ? "pm-zealot-state-pill is-loaded"
                     : "pm-zealot-state-pill"
               )
@@ -2139,52 +2179,110 @@ function renderZeratulDemoView<Msg>(h: Html.H<Msg>, props: RenderZealotGymProps<
               .children(
                 isRunning
                   ? run?.stage === "scanning"
-                    ? `Sweeping ${run.scannedCount}/${run.totalScanFiles}`
+                    ? `Scanning ${run.scannedCount}/${Math.max(1, run.totalScanFiles)}`
                     : run?.stage === "handoff"
-                      ? "Handing off"
-                      : run?.stage === "patched"
-                        ? "Verifying"
+                      ? "Briefing"
+                      : run?.stage === "executing"
+                        ? "Model running"
                         : "Running"
-                  : stageNum >= 5
-                    ? "Solved"
-                    : "Ready"
+                  : isPairedLive
+                    ? "Host live"
+                    : "Offline"
               )
           ),
           h.div
             .class("pm-zealot-preset-row")
             .attrs({ "data-testid": "zeratul-demo-issue-chips" })
             .children(
-              ...ZERATUL_DEMO_ISSUES.map((item) =>
+              ...ZERATUL_ISSUE_PRESETS.map((item) =>
                 renderGymButton(h, {
                   key: `zd-issue-${item.id}`,
                   size: "xs",
-                  selected: issue.id === item.id,
+                  selected: gym.zeratulIssuePresetId === item.id,
                   disabled: gym.busy,
-                  onClick: props.onSelectZeratulDemoIssue(item.id),
+                  onClick: props.onSelectZeratulIssuePreset(item.id),
                   testId: `zeratul-demo-issue-${item.id}`,
                   text: item.chip
                 })
               )
             ),
-          h.div.class("pm-zdemo-exec-row").children(
-            h.span.class("pm-zdemo-exec-label").children("Executor"),
-            h.div
-              .class("pm-zdemo-exec-chips")
-              .attrs({ "data-testid": "zeratul-demo-exec-chips" })
-              .children(
-                ...ZERATUL_DEMO_EXECUTORS.map((ex) =>
-                  renderGymButton(h, {
-                    key: `zd-exec-${ex.id}`,
-                    size: "xs",
-                    selected: executor.id === ex.id,
-                    disabled: gym.busy,
-                    onClick: props.onSelectZeratulDemoExecutor(ex.id),
-                    testId: `zeratul-demo-exec-${ex.id}`,
-                    text: ex.label
-                  })
-                )
+          h.textarea
+            .id(ZERATUL_ISSUE_INPUT_ID)
+            .class("pm-zealot-textarea pm-zdemo-issue-textarea")
+            .attrs({
+              rows: "3",
+              placeholder: "Describe issue or coding task",
+              "aria-label": "Issue or coding task",
+              "data-testid": "zeratul-issue-input"
+            })
+            .prop("value", promptValue),
+          isPairedLive
+            ? h.div.class("pm-zdemo-exec-row").children(
+                h.span.class("pm-zdemo-exec-label").children("Connected host"),
+                h.div
+                  .class("pm-zdemo-exec-chips")
+                  .attrs({ "data-testid": "zeratul-host-chips" })
+                  .children(
+                    ...connectedHosts.map((host) =>
+                      renderGymButton(h, {
+                        key: `zd-host-${host.hostId}`,
+                        size: "xs",
+                        selected: selectedHost.hostId === host.hostId,
+                        disabled: gym.busy,
+                        onClick: props.onSelectZeratulHost(host.hostId),
+                        testId: `zeratul-host-${host.hostId}`,
+                        text: host.displayName
+                      })
+                    )
+                  )
               )
-          ),
+            : null,
+          isPairedLive
+            ? h.div.class("pm-zdemo-exec-row").children(
+                h.span.class("pm-zdemo-exec-label").children("Target model"),
+                h.div
+                  .class("pm-zdemo-model-groups")
+                  .attrs({ "data-testid": "zeratul-model-chips" })
+                  .children(
+                    groupedModels.localModels.length > 0
+                      ? h.div.class("pm-zdemo-model-group").children(
+                          h.span.class("pm-zdemo-group-tag").children("PQ4A local"),
+                          h.div.class("pm-zdemo-exec-chips").children(
+                            ...groupedModels.localModels.map((opt) =>
+                              renderGymButton(h, {
+                                key: `zd-mod-${opt.id}`,
+                                size: "xs",
+                                selected: selectedModelId === opt.id,
+                                disabled: gym.busy,
+                                onClick: props.onSelectZeratulModel(opt.id),
+                                testId: `zeratul-model-${opt.id.replace(/[^a-zA-Z0-9_-]/g, "_")}`,
+                                text: formatTargetModelChipLabel(opt)
+                              })
+                            )
+                          )
+                        )
+                      : null,
+                    groupedModels.cloudModels.length > 0
+                      ? h.div.class("pm-zdemo-model-group").children(
+                          h.span.class("pm-zdemo-group-tag").children("Cloud"),
+                          h.div.class("pm-zdemo-exec-chips").children(
+                            ...groupedModels.cloudModels.map((opt) =>
+                              renderGymButton(h, {
+                                key: `zd-mod-${opt.id}`,
+                                size: "xs",
+                                selected: selectedModelId === opt.id,
+                                disabled: gym.busy,
+                                onClick: props.onSelectZeratulModel(opt.id),
+                                testId: `zeratul-model-${opt.id.replace(/[^a-zA-Z0-9_-]/g, "_")}`,
+                                text: formatTargetModelChipLabel(opt)
+                              })
+                            )
+                          )
+                        )
+                      : null
+                  )
+              )
+            : null,
           renderGymButton(h, {
             primary: true,
             block: true,
@@ -2192,276 +2290,384 @@ function renderZeratulDemoView<Msg>(h: Html.H<Msg>, props: RenderZealotGymProps<
             disabled: gym.busy,
             onClick: props.onRunZeratulDemo,
             testId: "zeratul-run-demo-btn",
-            text: isRunning ? "Solving issue..." : stageNum >= 5 ? "Replay demo" : "Run demo"
+            text: isRunning ? "Running Zeratul" : "Run Zeratul"
           })
         ]
       }),
-      h.div
-        .class("pm-zdemo-thread")
-        .attrs({ "data-testid": "zeratul-demo-thread" })
-        .children(
-          // 1. User message bubble
-          h.div.class("pm-zdemo-user-wrap").children(
-            h.div
-              .class("pm-zdemo-user-bubble")
-              .attrs({ "data-testid": "zeratul-demo-user-msg" })
-              .children(issue.userPrompt)
-          ),
-          // 2. Step 1: System One File Discovery & Edit-Likelihood Ranking
-          stageNum >= 1 && run
-            ? ZealotCard(h, {
-                key: "zdemo-ranking-card",
-                testId: "zeratul-demo-ranking-card",
-                children: [
-                  h.div.class("pm-zealot-card-head").children(
-                    h.div.class("pm-zealot-title-cluster").children(
-                      RingGlyph(h, {
-                        state: stageNum === 1 ? "working" : "semantic",
-                        tone: stageNum >= 2 ? "ok" : undefined,
-                        size: 10
-                      }),
-                      h.span.class("pm-zealot-section-title").children("1. Relevant files & edit odds")
-                    ),
-                    h.span
-                      .class("pm-zealot-mono-meta")
-                      .children(
-                        stageNum === 1
-                          ? `${run.scannedCount}/${run.totalScanFiles}`
-                          : `${run.s1LatencyMs.toFixed(1)}ms · $0`
-                      )
-                  ),
-                  h.div.class("pm-zdemo-subnote").children(
-                    stageNum === 1 && run.activeScanPath
-                      ? `evidence.v2 + flag-sec.v2 scanning ${run.activeScanPath}`
-                      : `Swept ${issue.totalRepoFiles} files (${(issue.rawRepoTokens / 1000).toFixed(1)}K tok) via ZCT1 cartridges`
-                  ),
-                  h.div
-                    .class("pm-zdemo-rank-list")
-                    .attrs({ "data-testid": "zeratul-demo-rank-list" })
-                    .children(
-                      ...run.rankedFiles.map((rf) =>
-                        h.div
-                          .key(`zdr-${rf.id}`)
+      run
+        ? h.div
+            .class("pm-zdemo-thread")
+            .attrs({ "data-testid": "zeratul-demo-thread" })
+            .children(
+              // User prompt bubble
+              h.div.class("pm-zdemo-user-wrap").children(
+                h.div
+                  .class("pm-zdemo-user-bubble")
+                  .attrs({ "data-testid": "zeratul-demo-user-msg" })
+                  .children(run.prompt)
+              ),
+              // Step 1: Real Repo Scan & System-One Ranking
+              stageNum >= 1
+                ? ZealotCard(h, {
+                    key: "zdemo-ranking-card",
+                    testId: "zeratul-demo-ranking-card",
+                    children: [
+                      h.div.class("pm-zealot-card-head").children(
+                        h.div.class("pm-zealot-title-cluster").children(
+                          RingGlyph(h, {
+                            state: run.stage === "scanning" ? "working" : "semantic",
+                            tone: run.stage === "scanning" ? undefined : "ok",
+                            size: 10
+                          }),
+                          h.span
+                            .class("pm-zealot-section-title")
+                            .children("1. Relevant files & ranking")
+                        ),
+                        h.span
                           .class(
-                            rf.role === "skip"
-                              ? "pm-zdemo-rank-row is-skip"
-                              : "pm-zdemo-rank-row"
+                            run.executionSource === "live_zct1"
+                              ? "pm-zealot-state-pill is-loaded"
+                              : "pm-zealot-state-pill"
                           )
-                          .children(
-                            h.div.class("pm-zdemo-rank-top").children(
-                              h.span.class("pm-zeratul-file-path").children(rf.path),
-                              h.div.class("pm-zdemo-rank-badges").children(
-                                rf.secFlag === "SCRUB"
-                                  ? h.span
-                                      .class("pm-zeratul-badge is-warn")
-                                      .children(`BIO -${rf.scrubbedSpans}`)
+                          .attrs({ "data-testid": "zeratul-demo-source-badge" })
+                          .children(zeratulExecutionSourceLabel(run.executionSource))
+                      ),
+                      h.div.class("pm-zdemo-subnote").children(
+                        run.stage === "scanning" && run.activeScanPath
+                          ? `Scanning ${run.activeScanPath} (${run.scannedCount}/${Math.max(1, run.totalScanFiles)})`
+                          : run.mode === "live"
+                            ? `Read ${run.scannedCount} of ${run.totalRepoFiles} real repo files (${(run.rawTokens / 1000).toFixed(1)}K tok) · ${run.s1LatencyMs.toFixed(1)}ms`
+                            : `Offline sample sweep (${run.scannedCount} files · ${(run.rawTokens / 1000).toFixed(1)}K tok) · ${run.s1LatencyMs.toFixed(1)}ms`
+                      ),
+                      h.div
+                        .class("pm-zdemo-rank-list")
+                        .attrs({ "data-testid": "zeratul-demo-rank-list" })
+                        .children(
+                          ...run.rankedFiles.map((rf) =>
+                            h.div
+                              .key(`zdr-${rf.id}`)
+                              .class(
+                                rf.role === "skip"
+                                  ? "pm-zdemo-rank-row is-skip"
+                                  : "pm-zdemo-rank-row"
+                              )
+                              .children(
+                                h.div.class("pm-zdemo-rank-top").children(
+                                  h.span.class("pm-zeratul-file-path").children(rf.path),
+                                  h.div.class("pm-zdemo-rank-badges").children(
+                                    rf.secFlag === "BLOCK"
+                                      ? h.span
+                                          .class("pm-zeratul-badge is-alert")
+                                          .children("Block L1")
+                                      : null,
+                                    rf.secFlag === "SCRUB"
+                                      ? h.span
+                                          .class("pm-zeratul-badge is-warn")
+                                          .children(`BIO -${rf.scrubbedSpans}`)
+                                      : null,
+                                    h.span
+                                      .class(
+                                        rf.role === "edit"
+                                          ? "pm-zeratul-badge is-ok"
+                                          : "pm-zeratul-badge"
+                                      )
+                                      .children(
+                                        rf.secFlag === "BLOCK"
+                                          ? "Quarantined"
+                                          : rf.role === "edit"
+                                            ? `${rf.relevancePct}%`
+                                            : rf.role === "context"
+                                              ? `Ctx ${rf.relevancePct}%`
+                                              : "Skip"
+                                      )
+                                  )
+                                ),
+                                rf.role !== "skip"
+                                  ? h.div.class("pm-zdemo-prob-track").children(
+                                      h.div
+                                        .class(
+                                          rf.role === "edit"
+                                            ? "pm-zdemo-prob-fill is-edit"
+                                            : "pm-zdemo-prob-fill"
+                                        )
+                                        .style({ width: `${Math.max(6, rf.relevancePct)}%` })
+                                    )
                                   : null,
-                                h.span
-                                  .class(
-                                    rf.role === "edit"
-                                      ? "pm-zeratul-badge is-ok"
-                                      : "pm-zeratul-badge"
-                                  )
-                                  .children(
-                                    rf.role === "edit"
-                                      ? `${rf.editLikelihood}% edit`
-                                      : rf.role === "context"
-                                        ? "Context"
-                                        : "Dropped"
-                                  )
-                              )
-                            ),
-                            rf.role !== "skip"
-                              ? h.div.class("pm-zdemo-prob-track").children(
-                                  h.div
-                                    .class(
-                                      rf.role === "edit"
-                                        ? "pm-zdemo-prob-fill is-edit"
-                                        : "pm-zdemo-prob-fill"
-                                    )
-                                    .style({ width: `${Math.max(6, rf.editLikelihood)}%` })
+                                h.div.class("pm-zdemo-rank-why").children(
+                                  rf.span !== "—" ? `${rf.span} · ${rf.why}` : rf.why
                                 )
-                              : null,
-                            h.div.class("pm-zdemo-rank-why").children(
-                              rf.span !== "—" ? `${rf.span} · ${rf.why}` : rf.why
-                            )
+                              )
                           )
+                        )
+                    ]
+                  })
+                : null,
+              // Step 2: Bespoke <4K BIO-Scrubbed Micro-Context Handoff
+              stageNum >= 3 && run.handoffBrief.length > 0
+                ? ZealotCard(h, {
+                    key: "zdemo-handoff-card",
+                    testId: "zeratul-demo-handoff-card",
+                    children: [
+                      h.div.class("pm-zealot-card-head").children(
+                        h.div.class("pm-zealot-title-cluster").children(
+                          RingGlyph(h, {
+                            state: run.stage === "handoff" ? "working" : "semantic",
+                            tone: "ok",
+                            size: 10
+                          }),
+                          h.span
+                            .class("pm-zealot-section-title")
+                            .children("2. Micro-context brief")
+                        ),
+                        h.span
+                          .class("pm-zealot-state-pill is-ready")
+                          .children(run.modelLabel)
+                      ),
+                      h.div.class("pm-zealot-metric-grid").children(
+                        h.div.class("pm-zealot-metric-tile").children(
+                          h.span.class("pm-zealot-metric-label").children("Brief"),
+                          h.span
+                            .class("pm-zealot-metric-value")
+                            .children(`${(run.handoffTokens / 1000).toFixed(1)}K tok`)
+                        ),
+                        h.div.class("pm-zealot-metric-tile").children(
+                          h.span.class("pm-zealot-metric-label").children("Pruned"),
+                          h.span
+                            .class("pm-zealot-metric-value")
+                            .children(`-${run.reductionPct}%`)
+                        ),
+                        h.div.class("pm-zealot-metric-tile").children(
+                          h.span.class("pm-zealot-metric-label").children("BIO scrub"),
+                          h.span
+                            .class("pm-zealot-metric-value")
+                            .children(
+                              run.blockedFilesTotal > 0
+                                ? `${run.scrubbedSpansTotal}R · ${run.blockedFilesTotal}B`
+                                : `${run.scrubbedSpansTotal} spans`
+                            )
+                        )
+                      ),
+                      h.div.class("pm-zealot-card-foot").children(
+                        renderGymButton(h, {
+                          size: "sm",
+                          selected: run.showHandoffBrief,
+                          onClick: props.onToggleZeratulDemoBrief,
+                          testId: "zeratul-demo-brief-btn",
+                          text: run.showHandoffBrief ? "Hide brief" : "Inspect brief"
+                        }),
+                        ArcadeCopyButton(h, {
+                          text: run.handoffBrief,
+                          ariaLabel: "Copy handoff brief",
+                          testId: "zeratul-demo-copy-brief-btn"
+                        })
+                      ),
+                      run.showHandoffBrief
+                        ? h.pre
+                            .class("pm-zeratul-context-pre")
+                            .attrs({ "data-testid": "zeratul-demo-brief-box" })
+                            .children(run.handoffBrief)
+                        : null
+                    ]
+                  })
+                : null,
+              // Unpaired honest notice — ZERO fake PQ4A diff or fake PASS 16/16!
+              run.stage === "host_required"
+                ? ZealotCard(h, {
+                    key: "zdemo-host-required",
+                    testId: "zeratul-host-required-card",
+                    children: [
+                      h.div.class("pm-zealot-card-head").children(
+                        h.div.class("pm-zealot-title-cluster").children(
+                          RingGlyph(h, { state: "idle", size: 10 }),
+                          h.span.class("pm-zealot-section-title").children("Host required")
+                        ),
+                        h.span.class("pm-zealot-state-pill").children("Unpaired")
+                      ),
+                      h.div.class("pm-zdemo-host-req-copy").children(
+                        "Host required for live repo & model handoff — pair a Mac (`psi pair`) to sweep your real repo and dispatch this scrubbed brief to PQ4A / Neon."
                       )
-                    )
-                ]
-              })
-            : null,
-          // 3. Step 2: Bespoke Micro-Context & Model Handoff
-          stageNum >= 3 && run
-            ? ZealotCard(h, {
-                key: "zdemo-handoff-card",
-                testId: "zeratul-demo-handoff-card",
-                children: [
-                  h.div.class("pm-zealot-card-head").children(
-                    h.div.class("pm-zealot-title-cluster").children(
-                      RingGlyph(h, {
-                        state: stageNum === 3 ? "working" : "semantic",
-                        tone: "ok",
-                        size: 10
-                      }),
-                      h.span.class("pm-zealot-section-title").children("2. Handoff to model")
-                    ),
-                    h.span
-                      .class("pm-zealot-state-pill is-ready")
-                      .children(executor.label)
-                  ),
-                  h.div.class("pm-zealot-metric-grid").children(
-                    h.div.class("pm-zealot-metric-tile").children(
-                      h.span.class("pm-zealot-metric-label").children("Brief"),
-                      h.span
-                        .class("pm-zealot-metric-value")
-                        .children(`${(run.handoffTokens / 1000).toFixed(1)}K tok`)
-                    ),
-                    h.div.class("pm-zealot-metric-tile").children(
-                      h.span.class("pm-zealot-metric-label").children("Pruned"),
-                      h.span
-                        .class("pm-zealot-metric-value")
-                        .children(`-${run.reductionPct}%`)
-                    ),
-                    h.div.class("pm-zealot-metric-tile").children(
-                      h.span.class("pm-zealot-metric-label").children("Est. cost"),
-                      h.span
-                        .class("pm-zealot-metric-value")
-                        .children(executor.costLabel)
-                    )
-                  ),
-                  h.div.class("pm-zdemo-subnote").children(
-                    `Surfaced ${run.rankedFiles.filter((r) => r.role === "edit").length} likely edit spans + pruned CI error to ${executor.label} (${executor.meta}).${run.scrubbedSpansTotal > 0 ? ` ${run.scrubbedSpansTotal} secrets BIO-scrubbed before handoff.` : ""}`
-                  ),
-                  h.div.class("pm-zealot-card-foot").children(
-                    renderGymButton(h, {
-                      size: "sm",
-                      selected: run.showHandoffBrief,
-                      onClick: props.onToggleZeratulDemoBrief,
-                      testId: "zeratul-demo-brief-btn",
-                      text: run.showHandoffBrief ? "Hide brief" : "Inspect brief"
-                    }),
-                    ArcadeCopyButton(h, {
-                      text: run.handoffBrief,
-                      ariaLabel: "Copy handoff brief",
-                      testId: "zeratul-demo-copy-brief-btn"
-                    })
-                  ),
-                  run.showHandoffBrief
-                    ? h.pre
-                        .class("pm-zeratul-context-pre")
-                        .attrs({ "data-testid": "zeratul-demo-brief-box" })
-                        .children(run.handoffBrief)
-                    : null
-                ]
-              })
-            : null,
-          // 4. Step 3: Executor Model Patch Diff
-          stageNum >= 4 && run
-            ? ZealotCard(h, {
-                key: "zdemo-patch-card",
-                testId: "zeratul-demo-patch-card",
-                children: [
-                  h.div.class("pm-zealot-card-head").children(
-                    h.div.class("pm-zealot-title-cluster").children(
-                      RingGlyph(h, {
-                        state: stageNum === 4 ? "working" : "semantic",
-                        tone: "ok",
-                        size: 10
-                      }),
-                      h.span.class("pm-zealot-section-title").children(`3. ${executor.label} patch`)
-                    ),
-                    h.div.class("pm-zdemo-diff-stat").children(
-                      h.span.class("is-add").children(`+${totalAdded}`),
-                      h.span.class("is-del").children(`-${totalRemoved}`),
-                      renderGymButton(h, {
-                        size: "xs",
-                        onClick: props.onToggleZeratulDemoDiff,
-                        testId: "zeratul-demo-diff-btn",
-                        text: run.showDiff ? "Hide" : "Diff"
-                      })
-                    )
-                  ),
-                  run.showDiff
-                    ? h.div
-                        .class("pm-zdemo-diff-list")
-                        .attrs({ "data-testid": "zeratul-demo-diff-list" })
-                        .children(
-                          ...issue.diffHunks.map((hunk) =>
-                            h.div.key(`zdh-${hunk.path}`).class("pm-zdemo-diff-file").children(
-                              h.div.class("pm-zdemo-diff-head").children(
-                                h.span.class("pm-zeratul-file-path").children(hunk.path),
-                                h.span
-                                  .class("pm-zealot-mono-meta")
-                                  .children(`+${hunk.added} -${hunk.removed}`)
-                              ),
-                              h.div.class("pm-zdemo-diff-code").children(
-                                ...hunk.lines.map((line, lIdx) =>
-                                  h.div
-                                    .key(`zdl-${hunk.path}-${lIdx}`)
-                                    .class(
-                                      line.startsWith("+")
-                                        ? "pm-zdemo-diff-line is-add"
-                                        : line.startsWith("-")
-                                          ? "pm-zdemo-diff-line is-del"
-                                          : line.startsWith("@@")
-                                            ? "pm-zdemo-diff-line is-hunk"
-                                            : "pm-zdemo-diff-line"
-                                    )
-                                    .children(line)
+                    ]
+                  })
+                : null,
+              // Step 3 (Live paired only): Real Model Execution + Real Unified Diff
+              run.mode === "live" && stageNum >= 4
+                ? ZealotCard(h, {
+                    key: "zdemo-patch-card",
+                    testId: "zeratul-demo-patch-card",
+                    children: [
+                      h.div.class("pm-zealot-card-head").children(
+                        h.div.class("pm-zealot-title-cluster").children(
+                          RingGlyph(h, {
+                            state: run.stage === "executing" ? "working" : "semantic",
+                            tone:
+                              run.sessionStatus === "error"
+                                ? "alert"
+                                : run.sessionStatus === "waiting_approval"
+                                  ? "warn"
+                                  : "ok",
+                            size: 10
+                          }),
+                          h.span
+                            .class("pm-zealot-section-title")
+                            .children(`3. ${run.modelLabel}`)
+                        ),
+                        h.div.class("pm-zdemo-diff-stat").children(
+                          run.diffHunks.length > 0
+                            ? h.span.class("is-add").children(`+${totalAdded}`)
+                            : null,
+                          run.diffHunks.length > 0
+                            ? h.span.class("is-del").children(`-${totalRemoved}`)
+                            : null,
+                          run.diffHunks.length > 0
+                            ? renderGymButton(h, {
+                                size: "xs",
+                                onClick: props.onToggleZeratulDemoDiff,
+                                testId: "zeratul-demo-diff-btn",
+                                text: run.showDiff ? "Hide" : "Diff"
+                              })
+                            : h.span
+                                .class("pm-zealot-state-pill")
+                                .children(
+                                  run.stage === "executing"
+                                    ? "Streaming"
+                                    : run.sessionStatus === "waiting_approval"
+                                      ? "Approval"
+                                      : "No diff"
                                 )
+                        )
+                      ),
+                      run.toolCallCount > 0
+                        ? h.div.class("pm-zdemo-subnote").children(
+                            `${run.toolCallCount} tool ${run.toolCallCount === 1 ? "call" : "calls"}${run.lastToolName ? ` · ${run.lastToolName}` : ""}`
+                          )
+                        : null,
+                      run.assistantReply.trim().length > 0
+                        ? h.div
+                            .class("pm-zdemo-assistant-reply")
+                            .attrs({ "data-testid": "zeratul-demo-reply" })
+                            .children(run.assistantReply)
+                        : h.div
+                            .class("pm-zdemo-subnote")
+                            .children(
+                              run.stage === "executing"
+                                ? `Dispatched brief to ${run.modelLabel} on ${run.hostName ?? "host"}…`
+                                : "Model turn settled with no text reply."
+                            ),
+                      run.diffHunks.length > 0 && run.showDiff
+                        ? h.div
+                            .class("pm-zdemo-diff-list")
+                            .attrs({ "data-testid": "zeratul-demo-diff-list" })
+                            .children(
+                              ...run.diffHunks.map((hunk) =>
+                                h.div
+                                  .key(`zdh-${hunk.path}`)
+                                  .class("pm-zdemo-diff-file")
+                                  .children(
+                                    h.div.class("pm-zdemo-diff-head").children(
+                                      h.span.class("pm-zeratul-file-path").children(hunk.path),
+                                      h.span
+                                        .class("pm-zealot-mono-meta")
+                                        .children(`+${hunk.added} -${hunk.removed}`)
+                                    ),
+                                    h.div.class("pm-zdemo-diff-code").children(
+                                      ...hunk.lines.map((line, lIdx) =>
+                                        h.div
+                                          .key(`zdl-${hunk.path}-${lIdx}`)
+                                          .class(
+                                            line.startsWith("+")
+                                              ? "pm-zdemo-diff-line is-add"
+                                              : line.startsWith("-")
+                                                ? "pm-zdemo-diff-line is-del"
+                                                : line.startsWith("@@")
+                                                  ? "pm-zdemo-diff-line is-hunk"
+                                                  : "pm-zdemo-diff-line"
+                                          )
+                                          .children(line)
+                                      )
+                                    )
+                                  )
                               )
                             )
+                        : run.diffHunks.length > 0
+                          ? h.div
+                              .class("pm-zdemo-subnote")
+                              .children(
+                                `Edited ${run.diffHunks.map((d) => d.path).join(", ")}`
+                              )
+                          : null
+                    ]
+                  })
+                : null,
+              // Step 4 (Live paired only): Real Local Audit + 1-Tap Open Thread
+              run.mode === "live" && run.stage === "completed" && run.audit
+                ? ZealotCard(h, {
+                    key: "zdemo-verify-card",
+                    testId: "zeratul-demo-verify-card",
+                    children: [
+                      h.div.class("pm-zealot-card-head").children(
+                        h.div.class("pm-zealot-title-cluster").children(
+                          RingGlyph(h, {
+                            state: "semantic",
+                            tone:
+                              run.audit.flagSecVerdict === "BLOCK"
+                                ? "alert"
+                                : run.audit.flagSecVerdict === "SCRUB" ||
+                                    run.audit.flagSecVerdict === "WARN"
+                                  ? "warn"
+                                  : "ok",
+                            size: 10
+                          }),
+                          h.span
+                            .class("pm-zealot-section-title")
+                            .children("4. Local audit & thread")
+                        ),
+                        h.span
+                          .class(
+                            run.audit.flagSecVerdict === "CLEAN"
+                              ? "pm-zealot-state-pill is-loaded"
+                              : "pm-zealot-state-pill is-ready"
+                          )
+                          .children(run.audit.flagSecVerdict)
+                      ),
+                      h.div.class("pm-zdemo-audit-rows").children(
+                        h.div.class("pm-zeratul-detail-kv").children(
+                          h.span.children("oa.zealot.flag-sec.v2"),
+                          h.span.children(
+                            `${run.audit.flagSecVerdict} · ${run.audit.scrubbedSpans} BIO spans`
+                          )
+                        ),
+                        h.div.class("pm-zeratul-detail-kv").children(
+                          h.span.children("oa.zealot.verify.v2"),
+                          h.span.children(
+                            `${run.audit.verifyVerdict} · p=${run.audit.verifyPComplete.toFixed(3)}`
+                          )
+                        ),
+                        h.div.class("pm-zeratul-detail-kv").children(
+                          h.span.children("Audit source"),
+                          h.span.children(
+                            `${zeratulExecutionSourceLabel(run.audit.source)} · ${run.audit.latencyMs.toFixed(1)}ms`
                           )
                         )
-                    : h.div
-                        .class("pm-zdemo-subnote")
+                      ),
+                      h.div
+                        .class("pm-zdemo-receipt-strip")
                         .children(
-                          `Edited ${issue.diffHunks.map((d) => d.path).join(", ")}`
-                        )
-                ]
-              })
-            : null,
-          // 5. Step 4: Local Audit, Real Oracle & Final Assistant Reply
-          stageNum >= 5 && run
-            ? ZealotCard(h, {
-                key: "zdemo-verify-card",
-                testId: "zeratul-demo-verify-card",
-                children: [
-                  h.div.class("pm-zealot-card-head").children(
-                    h.div.class("pm-zealot-title-cluster").children(
-                      RingGlyph(h, { state: "semantic", tone: "ok", size: 10 }),
-                      h.span.class("pm-zealot-section-title").children("4. Local audit & oracle")
-                    ),
-                    h.span.class("pm-zealot-state-pill is-loaded").children("Verified")
-                  ),
-                  h.div.class("pm-zdemo-audit-rows").children(
-                    h.div.class("pm-zeratul-detail-kv").children(
-                      h.span.children("oa.zealot.flag-sec.v2"),
-                      h.span.children("CLEAN · 0 leaks in diff")
-                    ),
-                    h.div.class("pm-zeratul-detail-kv").children(
-                      h.span.children(issue.testCommand),
-                      h.span.children(issue.testResult)
-                    ),
-                    h.div.class("pm-zeratul-detail-kv").children(
-                      h.span.children("oa.zealot.verify.v2"),
-                      h.span.children(`allow_stop · p=${run.verifyPComplete.toFixed(3)}`)
-                    )
-                  ),
-                  h.div
-                    .class("pm-zdemo-assistant-reply")
-                    .attrs({ "data-testid": "zeratul-demo-reply" })
-                    .children(issue.finalSummary),
-                  h.div
-                    .class("pm-zdemo-receipt-strip")
-                    .children(
-                      `S1 ${run.s1LatencyMs.toFixed(1)}ms · -${run.reductionPct}% ctx · ${executor.label} ${executor.costLabel} · ${run.backend}`
-                    )
-                ]
-              })
-            : null
-        )
+                          `S1 ${run.s1LatencyMs.toFixed(1)}ms · -${run.reductionPct}% ctx · ${run.modelLabel} · ${run.backend}`
+                        ),
+                      run.hostId && run.sessionId
+                        ? renderGymButton(h, {
+                            primary: true,
+                            block: true,
+                            onClick: props.onOpenZeratulThread(run.hostId, run.sessionId),
+                            testId: "zeratul-open-thread-btn",
+                            text: "Open thread"
+                          })
+                        : null
+                    ]
+                  })
+                : null
+            )
+        : null
     )
 }
 
@@ -2480,7 +2686,7 @@ function renderZeratulSubView<Msg>(h: Html.H<Msg>, props: RenderZealotGymProps<M
             .class(mode === "demo" ? "pm-zdemo-mode-btn is-active" : "pm-zdemo-mode-btn")
             .attrs({ type: "button", "data-testid": "zeratul-mode-demo" })
             .on("click", props.onSelectZeratulMode("demo"))
-            .children("Issue demo"),
+            .children("Solve issue"),
           h.button
             .class(mode === "burst" ? "pm-zdemo-mode-btn is-active" : "pm-zdemo-mode-btn")
             .attrs({ type: "button", "data-testid": "zeratul-mode-burst" })
@@ -2495,22 +2701,36 @@ function renderZeratulSubView<Msg>(h: Html.H<Msg>, props: RenderZealotGymProps<M
 
 function renderZeratulBurstSubView<Msg>(h: Html.H<Msg>, props: RenderZealotGymProps<Msg>) {
   const { gym } = props
-  const pack = findZeratulCodebasePack(gym.zeratulPackId)
-  const run = gym.zeratulRun && gym.zeratulRun.packId === pack.id ? gym.zeratulRun : undefined
+  const connectedHosts = resolveConnectedHosts(props.pairedHosts)
+  const selectedHost =
+    connectedHosts.find((host) => host.hostId === gym.zeratulHostId) ?? connectedHosts[0]
+  const isPairedLive = selectedHost !== undefined
+
+  const availablePacks = isPairedLive
+    ? [createLiveRepoPlaceholderPack(selectedHost.displayName), ...ZERATUL_CODEBASE_PACKS]
+    : [...ZERATUL_CODEBASE_PACKS]
+
+  const basePack = findZeratulCodebasePack(gym.zeratulPackId, selectedHost?.displayName)
+  const run = gym.zeratulRun && gym.zeratulRun.packId === basePack.id ? gym.zeratulRun : undefined
+  const activeFiles =
+    basePack.id === LIVE_REPO_PACK_ID ? (run?.liveFiles ?? []) : basePack.files
+  const packTitle = run?.packTitle ?? basePack.title
+  const packGoal = run?.packGoal ?? basePack.goal
   const isRunning = gym.busyAction === "zeratul_burst" || run?.status === "running"
   const plan = run?.plan
-  const rawPackTokens = pack.files.reduce((acc, f) => acc + f.rawTokens, 0)
+  const rawPackTokens = activeFiles.reduce((acc, f) => acc + f.rawTokens, 0)
   const decisionById = new Map<string, ZeratulFileDecisions>()
   if (run) {
     for (const d of run.fileDecisions) {
       decisionById.set(d.fileId, d)
     }
   }
+  const expectedFileCount = activeFiles.length > 0 ? activeFiles.length : 10
   const doneDecisions = (run?.completedFiles ?? 0) * ZEALOT_ZCT1_CARTRIDGES.length
-  const totalDecisions = pack.files.length * ZEALOT_ZCT1_CARTRIDGES.length
+  const totalDecisions = expectedFileCount * ZEALOT_ZCT1_CARTRIDGES.length
   const pct =
-    pack.files.length > 0 && run
-      ? Math.min(100, Math.round((run.completedFiles / pack.files.length) * 100))
+    expectedFileCount > 0 && run
+      ? Math.min(100, Math.round((run.completedFiles / expectedFileCount) * 100))
       : 0
 
   return h.div
@@ -2524,7 +2744,7 @@ function renderZeratulBurstSubView<Msg>(h: Html.H<Msg>, props: RenderZealotGymPr
           h.div.class("pm-zealot-card-head").children(
             h.div.class("pm-zealot-head-title").children(
               h.span.class("pm-zealot-section-title").children("Zeratul"),
-              h.span.class("pm-zealot-section-sub").children(pack.title)
+              h.span.class("pm-zealot-section-sub").children(packTitle)
             ),
             h.span
               .class(
@@ -2537,9 +2757,9 @@ function renderZeratulBurstSubView<Msg>(h: Html.H<Msg>, props: RenderZealotGymPr
               .attrs({ "data-testid": "zeratul-status-pill" })
               .children(
                 isRunning
-                  ? `${run?.completedFiles ?? 0}/${pack.files.length} live`
+                  ? `${run?.completedFiles ?? 0}/${expectedFileCount} live`
                   : plan
-                    ? `${totalDecisions} decisions`
+                    ? `${plan.totalDecisions} decisions`
                     : `${totalDecisions} ZCT1`
               )
           ),
@@ -2547,11 +2767,11 @@ function renderZeratulBurstSubView<Msg>(h: Html.H<Msg>, props: RenderZealotGymPr
             .class("pm-zealot-preset-row")
             .attrs({ "data-testid": "zeratul-pack-chips" })
             .children(
-              ...ZERATUL_CODEBASE_PACKS.map((p) =>
+              ...availablePacks.map((p) =>
                 renderGymButton(h, {
                   key: `zpack-${p.id}`,
                   size: "xs",
-                  selected: pack.id === p.id,
+                  selected: basePack.id === p.id,
                   disabled: gym.busy,
                   onClick: props.onSelectZeratulPack(p.id),
                   testId: `zeratul-pack-${p.id}`,
@@ -2559,7 +2779,7 @@ function renderZeratulBurstSubView<Msg>(h: Html.H<Msg>, props: RenderZealotGymPr
                 })
               )
             ),
-          h.div.class("pm-zeratul-goal").children(pack.goal),
+          h.div.class("pm-zeratul-goal").children(packGoal),
           h.div
             .class("pm-zeratul-cart-strip")
             .attrs({ "data-testid": "zeratul-cartridge-strip" })
@@ -2592,7 +2812,13 @@ function renderZeratulBurstSubView<Msg>(h: Html.H<Msg>, props: RenderZealotGymPr
                   h.div.class("pm-zealot-progress-meta").children(
                     h.span
                       .class("pm-zealot-mono-meta")
-                      .children(run?.activeFilePath ? `Sweeping ${run.activeFilePath}` : "Starting burst"),
+                      .children(
+                        run?.activeFilePath
+                          ? `Sweeping ${run.activeFilePath}`
+                          : basePack.id === LIVE_REPO_PACK_ID
+                            ? "Reading live repo files"
+                            : "Starting burst"
+                      ),
                     h.span
                       .class("pm-zealot-mono-meta")
                       .children(`${doneDecisions}/${totalDecisions} · ${formatRatePerSec(run?.decisionsPerSec ?? 0)}`)
@@ -2603,7 +2829,7 @@ function renderZeratulBurstSubView<Msg>(h: Html.H<Msg>, props: RenderZealotGymPr
             primary: true,
             block: true,
             loading: isRunning,
-            disabled: gym.busy,
+            disabled: gym.busy || (basePack.id === LIVE_REPO_PACK_ID && !isPairedLive),
             onClick: props.onRunZeratulBurst,
             testId: "zeratul-run-burst-btn",
             text: isRunning ? "Sweeping..." : plan ? "Run burst again" : "Run burst"
@@ -2621,8 +2847,13 @@ function renderZeratulBurstSubView<Msg>(h: Html.H<Msg>, props: RenderZealotGymPr
                   h.span.class("pm-zealot-section-sub").children(run.backend)
                 ),
                 h.span
-                  .class(run.simulated ? "pm-zealot-state-pill" : "pm-zealot-state-pill is-loaded")
-                  .children(run.simulated ? "Local sim" : "On-device")
+                  .class(
+                    run.executionSource === "live_zct1" || run.executionSource === "on_device_96m"
+                      ? "pm-zealot-state-pill is-loaded"
+                      : "pm-zealot-state-pill"
+                  )
+                  .attrs({ "data-testid": "zeratul-execution-source" })
+                  .children(zeratulExecutionSourceLabel(run.executionSource))
               ),
               h.div.class("pm-zealot-metric-grid").children(
                 h.div.class("pm-zealot-metric-tile").children(
@@ -2717,9 +2948,10 @@ function renderZeratulBurstSubView<Msg>(h: Html.H<Msg>, props: RenderZealotGymPr
                         h.div.class("pm-zeratul-action-head").children(
                           RingGlyph(h, {
                             state: "semantic",
-                            tone: run?.guardsApplied && (act.kind === "block" || act.kind === "scrub")
-                              ? "ok"
-                              : act.tone,
+                            tone:
+                              run?.guardsApplied && (act.kind === "block" || act.kind === "scrub")
+                                ? "ok"
+                                : act.tone,
                             size: 10
                           }),
                           h.span.class("pm-zeratul-action-title").children(act.title),
@@ -2780,132 +3012,157 @@ function renderZeratulBurstSubView<Msg>(h: Html.H<Msg>, props: RenderZealotGymPr
         children: [
           h.div.class("pm-zealot-card-head").children(
             h.div.class("pm-zealot-head-title").children(
-              h.span.class("pm-zealot-section-title").children("10-file matrix"),
+              h.span
+                .class("pm-zealot-section-title")
+                .children(
+                  basePack.id === LIVE_REPO_PACK_ID ? "Live repo matrix" : "10-file matrix"
+                ),
               h.span
                 .class("pm-zealot-section-sub")
-                .children(`${(rawPackTokens / 1000).toFixed(1)}K raw`)
+                .children(
+                  rawPackTokens > 0
+                    ? `${(rawPackTokens / 1000).toFixed(1)}K raw`
+                    : basePack.id === LIVE_REPO_PACK_ID
+                      ? "Tap Run burst"
+                      : "0K raw"
+                )
             ),
             h.span.class("pm-zealot-mono-meta").children("5 ZCT1 / file")
           ),
-          h.div
-            .class("pm-zeratul-file-list")
-            .attrs({ "data-testid": "zeratul-file-list" })
-            .children(
-              ...pack.files.map((file) => {
-                const dec = decisionById.get(file.id)
-                const isActive = isRunning && run?.activeFilePath === file.path
-                const isExpanded = run?.expandedFileId === file.id
-                const tone = dec ? zeratulFileTone(dec) : undefined
-                const isQuarantined = Boolean(run?.guardsApplied && dec?.route.tier === "BLOCK_L0")
+          activeFiles.length === 0 && basePack.id === LIVE_REPO_PACK_ID
+            ? h.div
+                .class("pm-zdemo-subnote")
+                .children(
+                  selectedHost
+                    ? `Ready to fetch 10 real workspace files from ${selectedHost.displayName}.`
+                    : "Pair a Mac to sweep live repository files."
+                )
+            : h.div
+                .class("pm-zeratul-file-list")
+                .attrs({ "data-testid": "zeratul-file-list" })
+                .children(
+                  ...activeFiles.map((file) => {
+                    const dec = decisionById.get(file.id)
+                    const isActive = isRunning && run?.activeFilePath === file.path
+                    const isExpanded = run?.expandedFileId === file.id
+                    const tone = dec ? zeratulFileTone(dec) : undefined
+                    const isQuarantined = Boolean(run?.guardsApplied && dec?.route.tier === "BLOCK_L0")
 
-                return h.div
-                  .key(`zfile-${file.id}`)
-                  .class(
-                    isQuarantined
-                      ? "pm-zeratul-file-item is-quarantined"
-                      : isActive
-                        ? "pm-zeratul-file-item is-active"
-                        : "pm-zeratul-file-item"
-                  )
-                  .children(
-                    h.button
-                      .class("pm-zeratul-file-btn")
-                      .attrs({
-                        type: "button",
-                        "data-testid": `zeratul-file-row-${file.id}`
-                      })
-                      .on("click", () => props.onToggleZeratulFile(file.id))
+                    return h.div
+                      .key(`zfile-${file.id}`)
+                      .class(
+                        isQuarantined
+                          ? "pm-zeratul-file-item is-quarantined"
+                          : isActive
+                            ? "pm-zeratul-file-item is-active"
+                            : "pm-zeratul-file-item"
+                      )
                       .children(
-                        h.div.class("pm-zeratul-file-top").children(
-                          h.div.class("pm-zeratul-file-left").children(
-                            RingGlyph(h, {
-                              state: isActive ? "working" : dec ? "semantic" : "idle",
-                              tone,
-                              size: 10
-                            }),
-                            h.span.class("pm-zeratul-file-path").children(file.path)
-                          ),
-                          h.div.class("pm-zeratul-file-right").children(
-                            dec
-                              ? h.span
-                                  .class(
-                                    `pm-zeratul-route-tag is-${zeratulRouteTone(dec.route.tier) ?? "muted"}`
-                                  )
-                                  .children(isQuarantined ? "Locked" : dec.route.label)
-                              : h.span
-                                  .class("pm-zealot-mono-meta")
-                                  .children(`${(file.rawTokens / 1000).toFixed(1)}K`),
-                            dec
-                              ? h.span
-                                  .class("pm-zealot-mono-meta")
-                                  .children(`${dec.latencyMs.toFixed(1)}ms`)
-                              : null
-                          )
-                        ),
-                        dec
-                          ? h.div.class("pm-zeratul-mini-decisions").children(
-                              h.span.class("pm-zeratul-mini-tag").children(`ev ${dec.evidence.score.toFixed(2)}`),
-                              h.span
-                                .class(
-                                  dec.flagSec.verdict === "BLOCK"
-                                    ? "pm-zeratul-mini-tag is-alert"
-                                    : dec.flagSec.verdict === "SCRUB" || dec.flagSec.verdict === "WARN"
-                                      ? "pm-zeratul-mini-tag is-warn"
-                                      : "pm-zeratul-mini-tag"
-                                )
-                                .children(`sec ${dec.flagSec.verdict}`),
-                              h.span.class("pm-zeratul-mini-tag").children(`attn -${dec.metaAttn.savedPct}%`),
-                              h.span
-                                .class(
-                                  dec.verify.verdict === "MASKED_FAIL"
-                                    ? "pm-zeratul-mini-tag is-warn"
-                                    : "pm-zeratul-mini-tag"
-                                )
-                                .children(`ver ${dec.verify.verdict}`)
-                            )
-                          : h.div.class("pm-zeratul-file-summary").children(file.summary)
-                      ),
-                    isExpanded && dec
-                      ? h.div
-                          .class("pm-zeratul-file-detail")
-                          .attrs({ "data-testid": `zeratul-file-detail-${file.id}` })
+                        h.button
+                          .class("pm-zeratul-file-btn")
+                          .attrs({
+                            type: "button",
+                            "data-testid": `zeratul-file-row-${file.id}`
+                          })
+                          .on("click", () => props.onToggleZeratulFile(file.id))
                           .children(
-                            h.div.class("pm-zeratul-detail-kv").children(
-                              h.span.children("oa.zealot.evidence.v2"),
-                              h.span.children(`${dec.evidence.verdict} · ${dec.evidence.reason}`)
-                            ),
-                            h.div.class("pm-zeratul-detail-kv").children(
-                              h.span.children("oa.zealot.flag-sec.v2"),
-                              h.span.children(`${dec.flagSec.verdict} · ${dec.flagSec.reason}`)
-                            ),
-                            h.div.class("pm-zeratul-detail-kv").children(
-                              h.span.children("oa.zealot.meta-attn.v2"),
-                              h.span.children(
-                                `${dec.metaAttn.verdict} · ${dec.metaAttn.rawTokens} → ${dec.metaAttn.keptTokens} tok`
+                            h.div.class("pm-zeratul-file-top").children(
+                              h.div.class("pm-zeratul-file-left").children(
+                                RingGlyph(h, {
+                                  state: isActive ? "working" : dec ? "semantic" : "idle",
+                                  tone,
+                                  size: 10
+                                }),
+                                h.span.class("pm-zeratul-file-path").children(file.path)
+                              ),
+                              h.div.class("pm-zeratul-file-right").children(
+                                dec
+                                  ? h.span
+                                      .class(
+                                        `pm-zeratul-route-tag is-${zeratulRouteTone(dec.route.tier) ?? "muted"}`
+                                      )
+                                      .children(isQuarantined ? "Locked" : dec.route.label)
+                                  : h.span
+                                      .class("pm-zealot-mono-meta")
+                                      .children(`${(file.rawTokens / 1000).toFixed(1)}K`),
+                                dec
+                                  ? h.span
+                                      .class("pm-zealot-mono-meta")
+                                      .children(`${dec.latencyMs.toFixed(1)}ms`)
+                                  : null
                               )
                             ),
-                            h.div.class("pm-zeratul-detail-kv").children(
-                              h.span.children("oa.zealot.verify.v2"),
-                              h.span.children(`${dec.verify.verdict} · p=${dec.verify.pComplete.toFixed(2)}`)
-                            ),
-                            h.div.class("pm-zeratul-detail-kv").children(
-                              h.span.children("oa.zealot.route.v2"),
-                              h.span.children(
-                                `${dec.route.label} · ${(dec.route.confidence * 100).toFixed(0)}%`
-                              )
-                            ),
-                            h.pre
-                              .class("pm-zeratul-snippet-pre")
+                            dec
+                              ? h.div.class("pm-zeratul-mini-decisions").children(
+                                  h.span
+                                    .class("pm-zeratul-mini-tag")
+                                    .children(`ev ${dec.evidence.score.toFixed(2)}`),
+                                  h.span
+                                    .class(
+                                      dec.flagSec.verdict === "BLOCK"
+                                        ? "pm-zeratul-mini-tag is-alert"
+                                        : dec.flagSec.verdict === "SCRUB" ||
+                                            dec.flagSec.verdict === "WARN"
+                                          ? "pm-zeratul-mini-tag is-warn"
+                                          : "pm-zeratul-mini-tag"
+                                    )
+                                    .children(`sec ${dec.flagSec.verdict}`),
+                                  h.span
+                                    .class("pm-zeratul-mini-tag")
+                                    .children(`attn -${dec.metaAttn.savedPct}%`),
+                                  h.span
+                                    .class(
+                                      dec.verify.verdict === "MASKED_FAIL"
+                                        ? "pm-zeratul-mini-tag is-warn"
+                                        : "pm-zeratul-mini-tag"
+                                    )
+                                    .children(`ver ${dec.verify.verdict}`)
+                                )
+                              : h.div.class("pm-zeratul-file-summary").children(file.summary)
+                          ),
+                        isExpanded && dec
+                          ? h.div
+                              .class("pm-zeratul-file-detail")
+                              .attrs({ "data-testid": `zeratul-file-detail-${file.id}` })
                               .children(
-                                run?.guardsApplied && dec.route.tier === "BLOCK_L0"
-                                  ? "[QUARANTINED BY LAYER 0 — EXCLUDED FROM MICRO-CONTEXT]"
-                                  : dec.scrubbedPreview
+                                h.div.class("pm-zeratul-detail-kv").children(
+                                  h.span.children("oa.zealot.evidence.v2"),
+                                  h.span.children(`${dec.evidence.verdict} · ${dec.evidence.reason}`)
+                                ),
+                                h.div.class("pm-zeratul-detail-kv").children(
+                                  h.span.children("oa.zealot.flag-sec.v2"),
+                                  h.span.children(`${dec.flagSec.verdict} · ${dec.flagSec.reason}`)
+                                ),
+                                h.div.class("pm-zeratul-detail-kv").children(
+                                  h.span.children("oa.zealot.meta-attn.v2"),
+                                  h.span.children(
+                                    `${dec.metaAttn.verdict} · ${dec.metaAttn.rawTokens} → ${dec.metaAttn.keptTokens} tok`
+                                  )
+                                ),
+                                h.div.class("pm-zeratul-detail-kv").children(
+                                  h.span.children("oa.zealot.verify.v2"),
+                                  h.span.children(
+                                    `${dec.verify.verdict} · p=${dec.verify.pComplete.toFixed(2)}`
+                                  )
+                                ),
+                                h.div.class("pm-zeratul-detail-kv").children(
+                                  h.span.children("oa.zealot.route.v2"),
+                                  h.span.children(
+                                    `${dec.route.label} · ${(dec.route.confidence * 100).toFixed(0)}%`
+                                  )
+                                ),
+                                h.pre
+                                  .class("pm-zeratul-snippet-pre")
+                                  .children(
+                                    run?.guardsApplied && dec.route.tier === "BLOCK_L0"
+                                      ? "[QUARANTINED BY LAYER 0 — EXCLUDED FROM MICRO-CONTEXT]"
+                                      : dec.scrubbedPreview
+                                  )
                               )
-                          )
-                      : null
-                  )
-              })
-            )
+                          : null
+                      )
+                  })
+                )
         ]
       })
     )

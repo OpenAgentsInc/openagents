@@ -13,11 +13,53 @@ final class ZealotGymHost: @unchecked Sendable {
     static let hfRevision = "0b4c4cc7e6cb688a3055836390137ed3709bea98"
     static let defaultBaseUrl =
         "https://huggingface.co/OpenAgents/zealot-gate-96m-q8-v1/resolve/\(hfRevision)/"
+    static let defaultCartridgesBaseUrl =
+        "https://huggingface.co/OpenAgents/zealot-gate-96m-q8-v1/resolve/main/cartridges-v2/"
 
     static let zq8ExpectedBytes: Int64 = 95_171_520
     static let configExpectedBytes: Int64 = 604
     static let zbpeExpectedBytes: Int64 = 129_944
     static let totalExpectedBytes: Int64 = zq8ExpectedBytes + configExpectedBytes + zbpeExpectedBytes
+
+    private struct CartridgeSpec {
+        let id: String
+        let fileName: String
+        let expectedBytes: Int64
+        let expectedSha256: String
+    }
+
+    private static let pinnedCartridgeSpecs: [CartridgeSpec] = [
+        CartridgeSpec(
+            id: "oa.zealot.route.v2",
+            fileName: "oa.zealot.route.v2.zct1",
+            expectedBytes: 1_750_264,
+            expectedSha256: "3e711b3e347a4b7961cc7f693c799477d2571dcff2f4f41a658e4a776d05a5e1"
+        ),
+        CartridgeSpec(
+            id: "oa.zealot.flag-sec.v2",
+            fileName: "oa.zealot.flag-sec.v2.zct1",
+            expectedBytes: 1_753_368,
+            expectedSha256: "876a5689520ed2b68fe82e8999966f3dc37c76b9b62e935aec8517d5618708f3"
+        ),
+        CartridgeSpec(
+            id: "oa.zealot.meta-attn.v2",
+            fileName: "oa.zealot.meta-attn.v2.zct1",
+            expectedBytes: 1_751_040,
+            expectedSha256: "018ac1e13803d2bd1da54de4a6059cbf34cbbc328b0a2fb1c1181f601dc1e1b1"
+        ),
+        CartridgeSpec(
+            id: "oa.zealot.verify.v2",
+            fileName: "oa.zealot.verify.v2.zct1",
+            expectedBytes: 1_750_264,
+            expectedSha256: "882ffcf4e7ebdeb7d48606ce4097d4066211a5c8972fa8fcf24b690c8850f778"
+        ),
+        CartridgeSpec(
+            id: "oa.zealot.evidence.v2",
+            fileName: "oa.zealot.evidence.v2.zct1",
+            expectedBytes: 1_748_712,
+            expectedSha256: "12972374829d45a8fa39938bb10df2506c22363c1ffe897bd4a2ce9d6ffbf0b2"
+        )
+    ]
 
     static let testBackgroundDrainNotification = Notification.Name(
         "com.openagents.psioniccode.testBackgroundDrain"
@@ -88,6 +130,18 @@ final class ZealotGymHost: @unchecked Sendable {
             try? modelDir.setResourceValues(rvModel)
         }
         return modelDir
+    }
+
+    func cartridgesDirectoryURL(createIfNeeded: Bool) throws -> URL {
+        let modelDir = try modelDirectoryURL(createIfNeeded: createIfNeeded)
+        var cartDir = modelDir.appendingPathComponent("cartridges", isDirectory: true)
+        if createIfNeeded {
+            try FileManager.default.createDirectory(at: cartDir, withIntermediateDirectories: true)
+            var rv = URLResourceValues()
+            rv.isExcludedFromBackup = true
+            try? cartDir.setResourceValues(rv)
+        }
+        return cartDir
     }
 
     private func isExcludedFromBackup(_ url: URL) -> Bool {
@@ -222,6 +276,158 @@ final class ZealotGymHost: @unchecked Sendable {
             var rv = URLResourceValues()
             rv.isExcludedFromBackup = true
             try? dst.setResourceValues(rv)
+        }
+        // Also seed any SHA-256-verified ZCT1 v2 cartridges present in the seed directory
+        let cartDstDir = try cartridgesDirectoryURL(createIfNeeded: true)
+        for spec in Self.pinnedCartridgeSpecs {
+            var dst = cartDstDir.appendingPathComponent(spec.fileName)
+            if fm.fileExists(atPath: dst.path),
+               let existing = try? Self.sha256Hex(of: dst),
+               existing.bytes == spec.expectedBytes,
+               existing.hex == spec.expectedSha256
+            {
+                continue
+            }
+            let candidates = [
+                srcDir.appendingPathComponent("cartridges").appendingPathComponent(spec.fileName),
+                srcDir.appendingPathComponent("cartridges-v2").appendingPathComponent(spec.fileName),
+                srcDir.appendingPathComponent("cartridges-v2-psionic-native")
+                    .appendingPathComponent(spec.id)
+                    .appendingPathComponent(spec.fileName),
+                srcDir.appendingPathComponent("cartridges-v2-psionic-native")
+                    .appendingPathComponent(spec.fileName)
+            ]
+            for src in candidates {
+                guard fm.fileExists(atPath: src.path),
+                      let srcDigest = try? Self.sha256Hex(of: src),
+                      srcDigest.bytes == spec.expectedBytes,
+                      srcDigest.hex == spec.expectedSha256
+                else { continue }
+                try? fm.removeItem(at: dst)
+                try fm.copyItem(at: src, to: dst)
+                var rv = URLResourceValues()
+                rv.isExcludedFromBackup = true
+                try? dst.setResourceValues(rv)
+                break
+            }
+        }
+    }
+
+    private func listMountedCartridges() -> [[String: Any]] {
+        var outPtr: UnsafeMutablePointer<CChar>?
+        var outLen: Int = 0
+        guard pmc_zealot_list_cartridges_json(&outPtr, &outLen) == 0, let outPtr else {
+            return []
+        }
+        defer { pmc_zealot_free_str(outPtr) }
+        let data = Data(bytes: outPtr, count: outLen)
+        guard let parsed = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let arr = parsed["cartridges"] as? [[String: Any]]
+        else {
+            return []
+        }
+        return arr
+    }
+
+    private func downloadCartridgesIfAvailable(baseUrlOverride: String?, isDebug: Bool) async {
+        guard let cartDir = try? cartridgesDirectoryURL(createIfNeeded: true) else { return }
+        let fm = FileManager.default
+        let overridePrefix: String? = (baseUrlOverride?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap {
+            guard !$0.isEmpty else { return nil }
+            let trimmed = $0.hasSuffix("/") ? $0 : ($0 + "/")
+            return trimmed + "cartridges-v2/"
+        }
+        let basePrefix = overridePrefix ?? Self.defaultCartridgesBaseUrl
+
+        for spec in Self.pinnedCartridgeSpecs {
+            var finalURL = cartDir.appendingPathComponent(spec.fileName)
+            if fm.fileExists(atPath: finalURL.path),
+               let res = try? Self.sha256Hex(of: finalURL),
+               res.bytes == spec.expectedBytes && res.hex == spec.expectedSha256
+            {
+                continue
+            }
+
+            let fullUrlStr = basePrefix + spec.fileName
+            let urlAdmitted = fullUrlStr.withCString { cStr in
+                pmc_zealot_admit_download_url(isDebug, cStr)
+            }
+            guard urlAdmitted, let url = URL(string: fullUrlStr) else {
+                continue
+            }
+
+            let partURL = cartDir.appendingPathComponent(spec.fileName + ".part")
+            var existingBytes = (try? fm.attributesOfItem(atPath: partURL.path)[.size] as? NSNumber)?.int64Value ?? 0
+            if existingBytes > spec.expectedBytes {
+                try? fm.removeItem(at: partURL)
+                existingBytes = 0
+            }
+
+            var req = URLRequest(url: url)
+            req.timeoutInterval = 45
+            if existingBytes > 0 && existingBytes < spec.expectedBytes {
+                req.setValue("bytes=\(existingBytes)-", forHTTPHeaderField: "Range")
+            }
+
+            do {
+                let (bytesStream, response) = try await URLSession.shared.bytes(for: req)
+                guard let http = response as? HTTPURLResponse else { continue }
+                if http.statusCode == 404 {
+                    continue
+                }
+                if http.statusCode == 200 {
+                    existingBytes = 0
+                    _ = fm.createFile(atPath: partURL.path, contents: nil)
+                } else if http.statusCode == 206 {
+                    if !fm.fileExists(atPath: partURL.path) {
+                        _ = fm.createFile(atPath: partURL.path, contents: nil)
+                    }
+                } else if !(http.statusCode == 416 && existingBytes == spec.expectedBytes) {
+                    continue
+                }
+
+                if http.statusCode == 200 || http.statusCode == 206 {
+                    let handle = try FileHandle(forWritingTo: partURL)
+                    defer { try? handle.close() }
+                    if http.statusCode == 206 {
+                        try handle.seekToEnd()
+                    } else {
+                        try handle.truncate(atOffset: 0)
+                    }
+                    var chunkBuf = Data()
+                    chunkBuf.reserveCapacity(131_072)
+                    for try await byte in bytesStream {
+                        chunkBuf.append(byte)
+                        if chunkBuf.count >= 131_072 {
+                            try handle.write(contentsOf: chunkBuf)
+                            chunkBuf.removeAll(keepingCapacity: true)
+                        }
+                    }
+                    if !chunkBuf.isEmpty {
+                        try handle.write(contentsOf: chunkBuf)
+                    }
+                }
+
+                let partDigest = try Self.sha256Hex(of: partURL)
+                guard partDigest.bytes == spec.expectedBytes, partDigest.hex == spec.expectedSha256 else {
+                    try? fm.removeItem(at: partURL)
+                    continue
+                }
+                try? fm.removeItem(at: finalURL)
+                try fm.moveItem(at: partURL, to: finalURL)
+                var rv = URLResourceValues()
+                rv.isExcludedFromBackup = true
+                try? finalURL.setResourceValues(rv)
+            } catch {
+                // Optional companion cartridge download failure must not fail core bundle verification
+                continue
+            }
+        }
+
+        if pmc_zealot_is_loaded() {
+            cartDir.path.withCString { cPath in
+                _ = pmc_zealot_mount_cartridges_dir(cPath)
+            }
         }
     }
 
@@ -401,7 +607,9 @@ final class ZealotGymHost: @unchecked Sendable {
             "gpuGateOpen": pmc_zealot_gpu_gate_open(),
             "tCalComplete": Double(pmc_zealot_t_cal_complete()),
             "tCalDestructive": Double(pmc_zealot_t_cal_destructive()),
-            "tCalGate": Double(pmc_zealot_t_cal_gate())
+            "tCalGate": Double(pmc_zealot_t_cal_gate()),
+            "cartridgeCount": Int(pmc_zealot_cartridge_count()),
+            "mountedCartridges": listMountedCartridges()
         ]
         if let err, !err.isEmpty {
             out["lastError"] = err
@@ -420,6 +628,12 @@ final class ZealotGymHost: @unchecked Sendable {
         }
         let preCheck = verifyBundleOnDisk()
         if preCheck.verified {
+            #if DEBUG
+            let isDebugPre = true
+            #else
+            let isDebugPre = false
+            #endif
+            await downloadCartridgesIfAvailable(baseUrlOverride: baseUrlOverride, isDebug: isDebugPre)
             stateLock.withLock {
                 sha256Verified = true
                 downloadedBytes = Self.totalExpectedBytes
@@ -611,6 +825,7 @@ final class ZealotGymHost: @unchecked Sendable {
                     userInfo: [NSLocalizedDescriptionKey: "#authority bundle pin verification failed after download"]
                 )
             }
+            await downloadCartridgesIfAvailable(baseUrlOverride: baseUrlOverride, isDebug: isDebug)
             let totalDt = max(0.05, CFAbsoluteTimeGetCurrent() - startedAt)
             let finalMbps = sessionTransferred > 0
                 ? (Double(sessionTransferred) / (1024.0 * 1024.0)) / totalDt

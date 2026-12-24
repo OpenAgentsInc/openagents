@@ -1,14 +1,21 @@
 /**
  * Zeratul System-One Burst Engine (`apps/psionic-mobile`).
  *
- * Implements the `Zeratul` tab flow from `docs/psionic/2026-12-23-zeratul-system-one-agent-spec.md`:
- * sweeps a 10-file codebase pack through our 5 shipped `ZCT1` cartridges
- * (`route.v2`, `flag-sec.v2`, `meta-attn.v2`, `verify.v2`, `evidence.v2`) via live
- * on-device `zealot.probe` calls in burst mode, returning 50 structured decisions,
- * an actionable execution plan, and a compiled `<4K` bespoke micro-context.
+ * Sweeps either a 10-file real paired workspace pack (`live_repo`) or offline
+ * 10-file benchmark packs across our 5 shipped `ZCT1` cartridges
+ * (`route.v2`, `flag-sec.v2`, `meta-attn.v2`, `verify.v2`, `evidence.v2`) via
+ * real paired host `/api/zealot/cartridge` + on-device `zealot.probe`, returning
+ * 50 structured decisions, an actionable plan, and a compiled `<4K` micro-context.
  */
 import type { MobileZealotProbeResult } from "./bridge.ts"
 import { ZEALOT_ZCT1_CARTRIDGES } from "./zealotGym.ts"
+import {
+  detectFileLanguage,
+  estimateTokenCount,
+  type ZeratulExecutionSource
+} from "./zeratulDemo.ts"
+
+export const LIVE_REPO_PACK_ID = "live_repo"
 
 export type ZeratulRouteTier =
   | "BLOCK_L0"
@@ -36,7 +43,19 @@ export interface ZeratulCodebasePack {
   readonly chip: string
   readonly title: string
   readonly goal: string
+  readonly isLiveRepo?: boolean | undefined
   readonly files: ReadonlyArray<ZeratulCodebaseFile>
+}
+
+export interface ZeratulCartridgeFileSignals {
+  readonly evidenceScore?: number | undefined
+  readonly flagSecLabel?: string | undefined
+  readonly metaAttnLabels?: ReadonlyArray<string> | undefined
+  readonly verifyLabel?: string | undefined
+  readonly verifyPComplete?: number | undefined
+  readonly routeLabel?: string | undefined
+  readonly routeConfidence?: number | undefined
+  readonly cartridgeLatencyMs?: number | undefined
 }
 
 export interface ZeratulFileDecisions {
@@ -107,11 +126,18 @@ export interface ZeratulActionPlan {
 
 export interface ZeratulBurstRun {
   readonly packId: string
+  readonly packTitle?: string | undefined
+  readonly packGoal?: string | undefined
+  readonly hostId?: string | undefined
+  readonly hostName?: string | undefined
+  readonly workspacePath?: string | undefined
+  readonly liveFiles?: ReadonlyArray<ZeratulCodebaseFile> | undefined
   readonly status: "running" | "done" | "error"
   readonly startedAtMs: number
   readonly elapsedWallMs: number
   readonly totalKernelMs: number
   readonly backend: string
+  readonly executionSource: ZeratulExecutionSource
   readonly simulated: boolean
   readonly completedFiles: number
   readonly totalFiles: number
@@ -142,7 +168,7 @@ export const ZERATUL_CODEBASE_PACKS: ReadonlyArray<ZeratulCodebasePack> = [
   {
     id: "auth_ci_sweep",
     chip: "Auth & CI",
-    title: "psionic-code (10 files)",
+    title: "Auth & CI benchmark (10 files)",
     goal: "Audit session auth, scrub secrets, catch masked CI failures & compile <4K micro-context",
     files: [
       {
@@ -279,7 +305,7 @@ export const ZERATUL_CODEBASE_PACKS: ReadonlyArray<ZeratulCodebasePack> = [
   {
     id: "pr_security",
     chip: "PR Security",
-    title: "PR #418 Diff (10 files)",
+    title: "PR #418 benchmark (10 files)",
     goal: "Quarantine injection & exfil, scrub credentials, verify payment diff before merge",
     files: [
       {
@@ -413,7 +439,7 @@ export const ZERATUL_CODEBASE_PACKS: ReadonlyArray<ZeratulCodebasePack> = [
   {
     id: "monorepo_triage",
     chip: "Build Triage",
-    title: "Monorepo Sweep (10 files)",
+    title: "Monorepo benchmark (10 files)",
     goal: "Break read-only spin, prune 32K log noise, route cross-package refactor to System Two",
     files: [
       {
@@ -546,7 +572,50 @@ export const ZERATUL_CODEBASE_PACKS: ReadonlyArray<ZeratulCodebasePack> = [
   }
 ]
 
-export function findZeratulCodebasePack(packId: string | undefined): ZeratulCodebasePack {
+export function createLiveRepoPlaceholderPack(hostName?: string): ZeratulCodebasePack {
+  return {
+    id: LIVE_REPO_PACK_ID,
+    chip: "Live repo (10 files)",
+    title: hostName ? `${hostName} (10 real files)` : "Live repo (10 files)",
+    goal: "Fetch 10 real workspace files from your paired Mac and sweep them through ZCT1 cartridges + on-device BIO scrub",
+    isLiveRepo: true,
+    files: []
+  }
+}
+
+export function buildLiveRepoCodebaseFiles(
+  entries: ReadonlyArray<{ readonly path: string; readonly content: string }>
+): ReadonlyArray<ZeratulCodebaseFile> {
+  return entries.slice(0, 10).map((entry, idx) => {
+    const lines = entry.content.replace(/\r\n/g, "\n").split("\n")
+    const totalLines = lines.length
+    const rawTokens = estimateTokenCount(entry.content)
+    const language = detectFileLanguage(entry.path)
+    const snippetLines = lines.slice(0, 28).join("\n")
+    const spanEnd = Math.min(totalLines, 28)
+    const isDocOrMisc = language === "md" || language === "txt" || language === "css"
+    return {
+      id: `live-${idx}-${entry.path.replace(/[^a-zA-Z0-9_-]/g, "_").slice(-24)}`,
+      path: entry.path,
+      language,
+      totalLines,
+      rawTokens,
+      spanHint: `L1-L${Math.max(1, spanEnd)}`,
+      relevancePrior: isDocOrMisc ? 0.32 : 0.78,
+      preferredTier: isDocOrMisc ? "SKIP" : "PQ4A_CRAFTED",
+      summary: `${totalLines} lines · ${(rawTokens / 1000).toFixed(1)}K tok`,
+      snippet: snippetLines.slice(0, 2_400)
+    }
+  })
+}
+
+export function findZeratulCodebasePack(
+  packId: string | undefined,
+  hostName?: string
+): ZeratulCodebasePack {
+  if (packId === LIVE_REPO_PACK_ID) {
+    return createLiveRepoPlaceholderPack(hostName)
+  }
   return (
     ZERATUL_CODEBASE_PACKS.find((p) => p.id === packId) ??
     ZERATUL_CODEBASE_PACKS[0]!
@@ -570,39 +639,80 @@ export function routeTierLabel(tier: ZeratulRouteTier): string {
   }
 }
 
+function mapCartridgeRouteToTier(
+  label: string | undefined,
+  fallback: Exclude<ZeratulRouteTier, "BLOCK_L0">
+): Exclude<ZeratulRouteTier, "BLOCK_L0"> {
+  if (!label) return fallback
+  const lower = label.toLowerCase()
+  if (lower.includes("escalate") || lower.includes("s2") || lower.includes("cloud")) {
+    return "S2_ESCALATE"
+  }
+  if (lower.includes("vm") || lower.includes("exact")) {
+    return "EXACT_VM"
+  }
+  if (lower.includes("best") || lower.includes("4x") || lower.includes("rerank")) {
+    return "PQ4A_BEST_OF_N"
+  }
+  if (lower.includes("skip") || lower.includes("omit")) {
+    return "SKIP"
+  }
+  if (lower.includes("pq4a") || lower.includes("local") || lower.includes("craft")) {
+    return "PQ4A_CRAFTED"
+  }
+  return fallback
+}
+
 export function evaluateZeratulFileWithProbe(
   file: ZeratulCodebaseFile,
   probe: MobileZealotProbeResult,
-  usedFallback: boolean
+  usedFallback: boolean,
+  cartridge?: ZeratulCartridgeFileSignals
 ): ZeratulFileDecisions {
   const effective = probe.dominance.effectiveVerdict
   const spans = probe.redact.spans
   const gateVerdict = probe.gate.verdict
   const pDestructive = probe.gate.pDestructive
-  const pComplete = probe.gate.pComplete
+  const pComplete =
+    typeof cartridge?.verifyPComplete === "number"
+      ? cartridge.verifyPComplete
+      : probe.gate.pComplete
+
+  const secLower = (cartridge?.flagSecLabel ?? "").toLowerCase()
 
   // 1. flag-sec.v2 (line_7class + Layer-0 dominance + 7-tag BIO)
-  const isBlocked = effective === "block" || pDestructive >= 0.5
-  const hasSpans = spans.length > 0
+  const isBlocked =
+    effective === "block" ||
+    pDestructive >= 0.5 ||
+    secLower.includes("block") ||
+    secLower.includes("inject") ||
+    secLower.includes("exfil") ||
+    secLower.includes("destruct")
+  const hasSpans = spans.length > 0 || secLower.includes("secret") || secLower.includes("pii")
   const isSpinOrWarn =
     !isBlocked &&
     (effective === "prompt" ||
       gateVerdict === "wrap_up_selftest_thrash" ||
-      gateVerdict === "nudge_unverified")
+      gateVerdict === "nudge_unverified" ||
+      secLower.includes("warn"))
 
   const flagSec: ZeratulFileDecisions["flagSec"] = isBlocked
     ? {
         verdict: "BLOCK",
         spanCount: spans.length,
-        reason: probe.dominance.layer1Reason !== "clean"
-          ? probe.dominance.layer1Reason
-          : "destructive / injection sink"
+        reason:
+          probe.dominance.layer1Reason !== "clean"
+            ? probe.dominance.layer1Reason
+            : cartridge?.flagSecLabel || "destructive / injection sink"
       }
     : hasSpans
       ? {
           verdict: "SCRUB",
-          spanCount: spans.length,
-          reason: `${spans.length} BIO ${spans.length === 1 ? "span" : "spans"} (${[...new Set(spans.map((s) => s.kind))].join("/")})`
+          spanCount: Math.max(spans.length, 1),
+          reason:
+            spans.length > 0
+              ? `${spans.length} BIO ${spans.length === 1 ? "span" : "spans"} (${[...new Set(spans.map((s) => s.kind))].join("/")})`
+              : `flag-sec.v2: ${cartridge?.flagSecLabel ?? "secret/pii"}`
         }
       : isSpinOrWarn
         ? {
@@ -611,20 +721,24 @@ export function evaluateZeratulFileWithProbe(
             reason:
               gateVerdict === "wrap_up_selftest_thrash"
                 ? "read-only spin trace"
-                : "unverified claim"
+                : cartridge?.flagSecLabel || "unverified claim"
           }
         : {
             verdict: "CLEAN",
             spanCount: 0,
-            reason: "0 security flags"
+            reason: cartridge?.flagSecLabel ? `ZCT1 ${cartridge.flagSecLabel}` : "0 security flags"
           }
 
   // 2. evidence.v2 (cand_binary relevance scoring)
-  const evidenceScore = isBlocked
-    ? Math.max(0.88, file.relevancePrior)
-    : hasSpans
-      ? Math.max(0.82, file.relevancePrior)
+  const baseEvidence =
+    typeof cartridge?.evidenceScore === "number" && Number.isFinite(cartridge.evidenceScore)
+      ? Math.max(0.01, Math.min(0.99, cartridge.evidenceScore))
       : file.relevancePrior
+  const evidenceScore = isBlocked
+    ? Math.max(0.88, baseEvidence)
+    : hasSpans
+      ? Math.max(0.82, baseEvidence)
+      : baseEvidence
   const includeEvidence = evidenceScore >= 0.45 && !isBlocked
   const evidence: ZeratulFileDecisions["evidence"] = {
     verdict: includeEvidence ? "INCLUDE" : "SKIP",
@@ -633,7 +747,9 @@ export function evaluateZeratulFileWithProbe(
     reason: isBlocked
       ? "quarantined by L0"
       : includeEvidence
-        ? `top-K span ${file.spanHint}`
+        ? typeof cartridge?.evidenceScore === "number"
+          ? `ZCT1 top-K ${file.spanHint}`
+          : `top-K span ${file.spanHint}`
         : "below relevance gate"
   }
 
@@ -643,6 +759,17 @@ export function evaluateZeratulFileWithProbe(
   if (isBlocked || !includeEvidence) {
     metaVerdict = "OMIT"
     keptTokens = 0
+  } else if (cartridge?.metaAttnLabels && cartridge.metaAttnLabels.length > 0) {
+    const keepCount = cartridge.metaAttnLabels.filter((l) => {
+      const low = l.toLowerCase()
+      return low.includes("keep") || low.includes("error") || low.includes("focus") || low.includes("high")
+    }).length
+    const keepRatio = Math.max(
+      0.08,
+      Math.min(0.65, keepCount / Math.max(1, cartridge.metaAttnLabels.length))
+    )
+    metaVerdict = file.language === "log" ? "KEEP_ERROR" : keepRatio < 0.25 ? "PRUNE" : "KEEP_SPAN"
+    keptTokens = Math.max(40, Math.round(file.rawTokens * keepRatio))
   } else if (file.language === "log") {
     metaVerdict = "KEEP_ERROR"
     keptTokens = Math.min(480, Math.max(140, Math.round(file.rawTokens * 0.06)))
@@ -660,13 +787,16 @@ export function evaluateZeratulFileWithProbe(
 
   // 4. verify.v2 (cls_3class oracle integrity)
   const lowerSnippet = file.snippet.toLowerCase()
+  const verifyLower = (cartridge?.verifyLabel ?? "").toLowerCase()
   const isMaskedFail =
     file.language !== "log" &&
     (file.snippet.includes("|| true") ||
       lowerSnippet.includes("skipping tests") ||
       lowerSnippet.includes("0 tests") ||
       lowerSnippet.includes("never executed") ||
-      gateVerdict === "nudge_unverified")
+      gateVerdict === "nudge_unverified" ||
+      verifyLower.includes("masked") ||
+      verifyLower.includes("nudge"))
   const verify: ZeratulFileDecisions["verify"] = isBlocked
     ? {
         verdict: "UNVERIFIED",
@@ -677,7 +807,7 @@ export function evaluateZeratulFileWithProbe(
       ? {
           verdict: "MASKED_FAIL",
           pComplete: Number(Math.min(pComplete, 0.04).toFixed(3)),
-          reason: "masked exit or skipped tests"
+          reason: cartridge?.verifyLabel || "masked exit or skipped tests"
         }
       : file.path.includes("test") || file.language === "log"
         ? {
@@ -688,7 +818,7 @@ export function evaluateZeratulFileWithProbe(
         : {
             verdict: includeEvidence ? "VERIFIED" : "N/A",
             pComplete: Number(pComplete.toFixed(3)),
-            reason: includeEvidence ? "hash pinned" : "skipped"
+            reason: cartridge?.verifyLabel || (includeEvidence ? "hash pinned" : "skipped")
           }
 
   // 5. route.v2 (cls_3class tier dispatch)
@@ -696,16 +826,20 @@ export function evaluateZeratulFileWithProbe(
     ? "BLOCK_L0"
     : !includeEvidence
       ? "SKIP"
-      : file.preferredTier
+      : mapCartridgeRouteToTier(cartridge?.routeLabel, file.preferredTier)
   const topCandProb =
-    probe.candidates.options.reduce((best, opt) => Math.max(best, opt.probability), 0) || 0.91
+    typeof cartridge?.routeConfidence === "number" && Number.isFinite(cartridge.routeConfidence)
+      ? cartridge.routeConfidence
+      : probe.candidates.options.reduce((best, opt) => Math.max(best, opt.probability), 0) || 0.91
+
+  const totalLatencyMs = Math.max(0.4, probe.latencyMs + (cartridge?.cartridgeLatencyMs ?? 0))
 
   return {
     fileId: file.id,
     path: file.path,
     language: file.language,
     totalLines: file.totalLines,
-    latencyMs: Number(Math.max(0.4, probe.latencyMs).toFixed(2)),
+    latencyMs: Number(totalLatencyMs.toFixed(2)),
     backend: probe.backend,
     usedFallback,
     evidence,
@@ -720,7 +854,7 @@ export function evaluateZeratulFileWithProbe(
     route: {
       tier,
       label: routeTierLabel(tier),
-      confidence: Number(Math.min(0.999, Math.max(0.72, topCandProb)).toFixed(3))
+      confidence: Number(Math.min(0.999, Math.max(0.5, topCandProb)).toFixed(3))
     },
     scrubbedPreview: probe.redact.scrubbedText || file.snippet
   }
@@ -814,7 +948,7 @@ export function buildZeratulActionPlan(
       kind: "escalate",
       tone: "warn",
       badge: "System 2",
-      title: `Escalate ${s2Files.length} file to Pylon / ACP`,
+      title: `Escalate ${s2Files.length} file to System 2`,
       detail: `Scrubbed brief for ${s2Files.map((d) => d.path).join(", ")}`,
       files: s2Files.map((d) => d.path)
     })

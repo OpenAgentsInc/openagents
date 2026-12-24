@@ -282,7 +282,58 @@ export interface MobileZealotStatus {
   readonly tCalComplete: number
   readonly tCalDestructive: number
   readonly tCalGate: number
+  readonly cartridgeCount?: number | undefined
+  readonly mountedCartridges?: ReadonlyArray<MobileZealotCartridgeInfo> | undefined
   readonly lastError?: string | undefined
+}
+
+export interface MobileZealotCartridgeInfo {
+  readonly id: string
+  readonly headTopo: string
+  readonly headRows: number
+  readonly nLoraSlices: number
+  readonly loraRank: number
+  readonly tCal: number
+  readonly qAlpha?: number | undefined
+  readonly bytes: number
+  readonly sha256: string
+  readonly admitted: boolean
+  readonly labels?: ReadonlyArray<string> | undefined
+}
+
+export interface MobileZealotCartridgeLineResult {
+  readonly index: number
+  readonly label: string
+  readonly classIndex: number
+  readonly confidence: number
+  readonly probabilities: Readonly<Record<string, number>>
+}
+
+export interface MobileZealotCartridgeScoreResult {
+  readonly index: number
+  readonly score: number
+  readonly logit: number
+}
+
+export interface MobileZealotCartridgeProbeResult {
+  readonly ok: boolean
+  readonly cartridge: string
+  readonly requested?: string | undefined
+  readonly headTopo: string
+  readonly trunk: string
+  readonly superposedCount: number
+  readonly tokens: number
+  readonly latencyMs: number
+  readonly label?: string | undefined
+  readonly classIndex?: number | undefined
+  readonly confidence?: number | undefined
+  readonly probabilities?: Readonly<Record<string, number>> | undefined
+  readonly logits?: ReadonlyArray<number> | undefined
+  readonly lines?: ReadonlyArray<MobileZealotCartridgeLineResult> | undefined
+  readonly flaggedCount?: number | undefined
+  readonly scores?: ReadonlyArray<MobileZealotCartridgeScoreResult> | undefined
+  readonly rankedIndices?: ReadonlyArray<number> | undefined
+  readonly error?: string | undefined
 }
 
 export interface MobileZealotDownloadProgressEvent {
@@ -392,6 +443,7 @@ export interface MobileZealotProbeResult {
     readonly spans: ReadonlyArray<MobileZealotRedactSpan>
     readonly scrubbedText: string
   }
+  readonly cartridges?: ReadonlyArray<MobileZealotCartridgeProbeResult> | undefined
 }
 
 export interface MobileZealotSweepPoint {
@@ -519,6 +571,9 @@ export interface MobileBridgeRpcParams {
   readonly mode?: string | undefined
   readonly burstMs?: number | undefined
   readonly ffnDim?: number | undefined
+  readonly cartridges?: ReadonlyArray<string> | undefined
+  readonly lines?: ReadonlyArray<string> | undefined
+  readonly superpose?: boolean | undefined
 }
 
 export interface MobileBridgeRpcResult {

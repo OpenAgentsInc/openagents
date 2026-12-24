@@ -272,20 +272,39 @@ import {
 } from "./zealotGym.ts"
 import { buildBrowserZealotProbe } from "./zealotBrowserFallback.ts"
 import {
+  buildLiveRepoCodebaseFiles,
   buildZeratulActionPlan,
   evaluateZeratulFileWithProbe,
   findZeratulCodebasePack,
+  LIVE_REPO_PACK_ID,
   ZERATUL_ROUTE_CANDIDATES,
   type ZeratulBurstRun,
+  type ZeratulCartridgeFileSignals,
+  type ZeratulCodebaseFile,
   type ZeratulFileDecisions
 } from "./zeratulBurst.ts"
 import {
-  buildZeratulDemoRankedFile,
-  compileZeratulHandoffBrief,
-  findZeratulDemoIssue,
-  type ZeratulDemoExecutor,
+  buildRealRankedFile,
+  classifyTargetModels,
+  compileRealZeratulHandoffBrief,
+  deriveFlagSecLabel,
+  estimateTokenCount,
+  extractCandidateScores,
+  extractLineLabels,
+  findZeratulIssuePreset,
+  isNativeMobileShell,
+  mobileFileDiffsToHunks,
+  selectRealRepoFiles,
+  ZERATUL_ISSUE_INPUT_ID,
+  ZERATUL_OFFLINE_SAMPLE_FILES,
+  type ZeratulCartridgeRequest,
+  type ZeratulCartridgeResponse,
+  type ZeratulDemoAuditResult,
+  type ZeratulDemoDiffHunk,
   type ZeratulDemoRankedFile,
-  type ZeratulDemoRun
+  type ZeratulDemoRun,
+  type ZeratulExecutionSource,
+  type ZeratulSourceFileInput
 } from "./zeratulDemo.ts"
 
 export type MobileTab = "inbox" | "thread" | "hosts" | "gym"
@@ -362,7 +381,6 @@ const MobileTabSchema = Schema.Literals(["inbox", "thread", "hosts", "gym"])
 const InboxHarnessFilterSchema = Schema.Literals(["all", "active", "antigravity", "psionic"])
 const ZealotSubViewSchema = Schema.Literals(["control", "playground", "redact", "bench", "zeratul"])
 const ZeratulTabModeSchema = Schema.Literals(["demo", "burst"])
-const ZeratulDemoExecutorSchema = Schema.Literals(["pq4a_local", "pylon_mesh", "neon_cloud"])
 const ZealotBackendModeSchema = Schema.Literals(["auto", "metal", "neon"])
 const ZealotLayer1OverrideSchema = Schema.Literals(["auto", "allow", "prompt", "block"])
 const MobileDiffScopeSchema = Schema.Literals(["all", "uncommitted", "turn"])
@@ -1025,8 +1043,9 @@ export const MobileMsg = UiSchema.TaggedEnum({
   ZeratulApplyGuardsRequested: {},
   ZeratulToggleMicroContextRequested: {},
   ZeratulToggleFileRequested: { fileId: Schema.String },
-  ZeratulDemoSelectIssue: { issueId: Schema.String },
-  ZeratulDemoSelectExecutor: { executor: ZeratulDemoExecutorSchema },
+  ZeratulSelectIssuePreset: { presetId: Schema.String },
+  ZeratulSelectHost: { hostId: Schema.String },
+  ZeratulSelectModel: { modelId: Schema.String },
   ZeratulDemoRunRequested: {},
   ZeratulDemoProgressUpdated: { run: Schema.Unknown },
   ZeratulDemoCompleted: {
@@ -6027,23 +6046,223 @@ const ZealotRunMaxSpeedCommand = Command.make(
     )
 )
 
+async function callHostZealotCartridge(
+  hostId: string,
+  req: ZeratulCartridgeRequest
+): Promise<ZeratulCartridgeResponse | undefined> {
+  try {
+    const res = await requestHostJson<ZeratulCartridgeResponse>(
+      hostId,
+      "POST",
+      "/api/zealot/cartridge",
+      {
+        body: req,
+        timeoutMs: 4_000
+      }
+    )
+    if (res.status === 200 && res.data && typeof res.data === "object" && res.data.ok !== false) {
+      return res.data
+    }
+    return undefined
+  } catch {
+    return undefined
+  }
+}
+
+async function probeHostCartridgesAvailable(hostId: string): Promise<boolean> {
+  try {
+    const res = await requestHostJson<unknown>(hostId, "GET", "/api/zealot/cartridges", {
+      timeoutMs: 2_500
+    })
+    return res.status === 200
+  } catch {
+    return false
+  }
+}
+
+async function discoverAndReadRealRepoFiles(opts: {
+  readonly hostId: string
+  readonly issuePrompt: string
+  readonly sessionTitle: string
+  readonly modelId?: string | undefined
+  readonly maxFiles: number
+  readonly reuseSessionId?: string | undefined
+  readonly onProgress?: ((scanned: number, total: number, path: string) => void) | undefined
+}): Promise<{
+  readonly sessionId: string
+  readonly workspacePath?: string | undefined
+  readonly totalRepoFiles: number
+  readonly files: ReadonlyArray<ZeratulSourceFileInput>
+}> {
+  let workspacePath: string | undefined
+  try {
+    const wsRes = await requestHostJson<{
+      defaultCwd?: string
+      workspaces?: ReadonlyArray<Record<string, unknown>>
+    }>(opts.hostId, "GET", "/api/workspace/recent", {
+      query: { limit: "10" },
+      timeoutMs: 5_000
+    })
+    if (wsRes.status === 200 && wsRes.data) {
+      if (typeof wsRes.data.defaultCwd === "string" && wsRes.data.defaultCwd.trim().length > 0) {
+        workspacePath = wsRes.data.defaultCwd.trim()
+      } else if (Array.isArray(wsRes.data.workspaces)) {
+        const firstPath = wsRes.data.workspaces[0]?.["path"]
+        if (typeof firstPath === "string" && firstPath.trim().length > 0) {
+          workspacePath = firstPath.trim()
+        }
+      }
+    }
+  } catch {
+    // Optional recent workspace discovery
+  }
+
+  let sessionId = opts.reuseSessionId
+  if (!sessionId) {
+    const clientId = mintClientSortableId("ses")
+    const created = await requestHostJson<{ id?: string; cwd?: string; message?: string }>(
+      opts.hostId,
+      "POST",
+      "/api/session",
+      {
+        body: {
+          sessionID: clientId,
+          title: opts.sessionTitle,
+          ...(workspacePath ? { cwd: workspacePath } : {}),
+          ...(opts.modelId && opts.modelId.trim().length > 0 ? { model: opts.modelId.trim() } : {})
+        },
+        timeoutMs: 8_000
+      }
+    )
+    if (created.status < 200 || created.status >= 300) {
+      throw new Error(created.data?.message ?? `Could not create host session (${created.status})`)
+    }
+    sessionId = created.data?.id ?? clientId
+    if (!workspacePath && typeof created.data?.cwd === "string" && created.data.cwd.trim().length > 0) {
+      workspacePath = created.data.cwd.trim()
+    }
+  }
+
+  const listRes = await requestHostJson<{
+    files?: ReadonlyArray<string>
+    entries?: ReadonlyArray<Record<string, unknown>>
+    message?: string
+  }>(opts.hostId, "GET", `/api/session/${encodeURIComponent(sessionId)}/fs/list`, {
+    query: { recursive: "true" },
+    timeoutMs: 8_000
+  })
+  if (listRes.status !== 200 || !listRes.data) {
+    throw new Error(listRes.data?.message ?? `Could not list repo files (${listRes.status})`)
+  }
+
+  const allPaths: Array<string> = []
+  if (Array.isArray(listRes.data.files)) {
+    for (const f of listRes.data.files) {
+      if (typeof f === "string" && f.trim().length > 0) allPaths.push(f.trim())
+    }
+  }
+  if (allPaths.length === 0 && Array.isArray(listRes.data.entries)) {
+    const subDirs: Array<string> = []
+    for (const raw of listRes.data.entries) {
+      const p = typeof raw["path"] === "string" ? raw["path"] : typeof raw["name"] === "string" ? raw["name"] : ""
+      if (!p) continue
+      if (raw["kind"] === "dir") {
+        subDirs.push(p)
+      } else {
+        allPaths.push(p)
+      }
+    }
+    for (const dir of subDirs.slice(0, 4)) {
+      const subRes = await requestHostJson<{
+        files?: ReadonlyArray<string>
+        entries?: ReadonlyArray<Record<string, unknown>>
+      }>(opts.hostId, "GET", `/api/session/${encodeURIComponent(sessionId)}/fs/list`, {
+        query: { path: dir },
+        timeoutMs: 5_000
+      }).catch(() => ({ status: 0, data: undefined, rawBody: "" }))
+      if (subRes.status === 200 && subRes.data) {
+        for (const raw of subRes.data.entries ?? []) {
+          const p = typeof raw["path"] === "string" ? raw["path"] : typeof raw["name"] === "string" ? `${dir}/${raw["name"]}` : ""
+          if (p && raw["kind"] !== "dir") allPaths.push(p)
+        }
+      }
+    }
+  }
+
+  const selectedPaths = selectRealRepoFiles(allPaths, opts.issuePrompt, opts.maxFiles)
+  const files: Array<ZeratulSourceFileInput> = []
+  for (let i = 0; i < selectedPaths.length; i += 1) {
+    const filePath = selectedPaths[i]!
+    opts.onProgress?.(i, selectedPaths.length, filePath)
+    const readRes = await requestHostJson<{
+      path?: string
+      content?: string
+    }>(opts.hostId, "GET", `/api/session/${encodeURIComponent(sessionId)}/fs/read`, {
+      query: { path: filePath, maxBytes: "32768" },
+      timeoutMs: 6_000
+    }).catch(() => ({ status: 0, data: undefined, rawBody: "" }))
+    if (readRes.status === 200 && typeof readRes.data?.content === "string") {
+      files.push({
+        id: `repo-${i}-${filePath.replace(/[^a-zA-Z0-9_-]/g, "_").slice(-24)}`,
+        path: filePath,
+        content: readRes.data.content
+      })
+    }
+  }
+
+  if (files.length === 0) {
+    throw new Error("No readable source files found in workspace")
+  }
+
+  return {
+    sessionId,
+    workspacePath,
+    totalRepoFiles: allPaths.length || files.length,
+    files
+  }
+}
+
+function parseLogEntriesFlexible(rawBody: string, data: unknown): ReadonlyArray<Record<string, unknown>> {
+  const sse = parseSseEntriesFromBody(rawBody)
+  if (sse.length > 0) return sse
+  if (Array.isArray(data)) {
+    return data.filter((e): e is Record<string, unknown> => typeof e === "object" && e !== null)
+  }
+  if (typeof data === "object" && data !== null) {
+    const rec = data as Record<string, unknown>
+    const arr = Array.isArray(rec["entries"])
+      ? rec["entries"]
+      : Array.isArray(rec["events"])
+        ? rec["events"]
+        : Array.isArray(rec["items"])
+          ? rec["items"]
+          : []
+    return arr.filter((e): e is Record<string, unknown> => typeof e === "object" && e !== null)
+  }
+  return []
+}
+
 const ZeratulRunBurstCommand = Command.make(
   "psionic-mobile/ZeratulRunBurst",
   {
     args: {
       packId: Schema.String,
+      hostId: Schema.optional(Schema.String),
+      hostName: Schema.optional(Schema.String),
+      activeSessionId: Schema.optional(Schema.String),
+      modelId: Schema.optional(Schema.String),
       preferredBackend: Schema.optional(ZealotBackendModeSchema),
       tryAutoLoad: Schema.Boolean,
       startedAtMs: Schema.Number
     },
     mode: "switch"
   },
-  ({ packId, preferredBackend, tryAutoLoad, startedAtMs }) =>
+  ({ packId, hostId, hostName, activeSessionId, modelId, preferredBackend, tryAutoLoad, startedAtMs }) =>
     Effect.tryPromise(async () => {
-      const pack = findZeratulCodebasePack(packId)
+      const nativeShell = isNativeMobileShell()
       let updatedStatus: MobileZealotStatus | undefined
       let backend: string = preferredBackend ?? "auto"
-      let simulated = false
+      let probeFallbackUsed = false
 
       if (tryAutoLoad) {
         try {
@@ -6054,9 +6273,63 @@ const ZeratulRunBurstCommand = Command.make(
           updatedStatus = loadRes.zealotStatus
           backend = loadRes.zealotStatus?.activeBackend ?? backend
         } catch {
-          simulated = true
+          probeFallbackUsed = true
         }
       }
+
+      let pack = findZeratulCodebasePack(packId, hostName)
+      let liveFiles: ReadonlyArray<ZeratulCodebaseFile> | undefined
+      let workspacePath: string | undefined
+
+      if (packId === LIVE_REPO_PACK_ID) {
+        if (!hostId) {
+          throw new Error("Pair a connected Mac host to run Live repo (10 files) burst")
+        }
+        const discovered = await discoverAndReadRealRepoFiles({
+          hostId,
+          issuePrompt: "auth security token test ci build config server error",
+          sessionTitle: "Zeratul 10-file burst",
+          modelId,
+          maxFiles: 10,
+          reuseSessionId: activeSessionId
+        })
+        workspacePath = discovered.workspacePath
+        liveFiles = buildLiveRepoCodebaseFiles(discovered.files)
+        pack = {
+          id: LIVE_REPO_PACK_ID,
+          chip: "Live repo (10 files)",
+          title: hostName ? `${hostName} (${liveFiles.length} real files)` : `Live repo (${liveFiles.length} files)`,
+          goal: workspacePath
+            ? `Real ZCT1 + BIO sweep on ${workspacePath}`
+            : "Real ZCT1 + BIO sweep on paired workspace",
+          isLiveRepo: true,
+          files: liveFiles
+        }
+      }
+
+      // Check paired host ZCT1 cartridges when a connected host is available
+      let hostCartridgesAvailable = false
+      let evidenceScores: ReadonlyArray<number> | undefined
+      if (hostId) {
+        await probeHostCartridgesAvailable(hostId)
+        const evRes = await callHostZealotCartridge(hostId, {
+          cartridge: "evidence",
+          text: pack.goal,
+          query: pack.goal,
+          candidates: pack.files.map((f) => `${f.path}: ${f.snippet.slice(0, 320)}`)
+        })
+        if (evRes) {
+          hostCartridgesAvailable = true
+          evidenceScores = extractCandidateScores(evRes, pack.files.length)
+        }
+      }
+
+      const resolveExecSource = (): ZeratulExecutionSource =>
+        hostCartridgesAvailable
+          ? "live_zct1"
+          : nativeShell && !probeFallbackUsed
+            ? "on_device_96m"
+            : "local_sim"
 
       const fileDecisions: Array<ZeratulFileDecisions> = []
       const t0 = performance.now()
@@ -6072,12 +6345,19 @@ const ZeratulRunBurstCommand = Command.make(
         const elapsedBefore = Math.max(0.1, performance.now() - t0)
         notifyZeratulBurstProgress?.({
           packId: pack.id,
+          packTitle: pack.title,
+          packGoal: pack.goal,
+          hostId,
+          hostName,
+          workspacePath,
+          liveFiles,
           status: "running",
           startedAtMs,
           elapsedWallMs: elapsedBefore,
           totalKernelMs,
           backend,
-          simulated,
+          executionSource: resolveExecSource(),
+          simulated: resolveExecSource() === "local_sim",
           completedFiles: fileDecisions.length,
           totalFiles: pack.files.length,
           activeFilePath: file.path,
@@ -6091,7 +6371,7 @@ const ZeratulRunBurstCommand = Command.make(
         })
 
         let probeRes: MobileZealotProbeResult | undefined
-        let fileUsedFallback = false
+        let fileUsedFallback = !nativeShell
         try {
           const rpc = await invokeMobileBridgeRpc("zealot.probe", {
             text: file.snippet,
@@ -6101,12 +6381,12 @@ const ZeratulRunBurstCommand = Command.make(
           probeRes = rpc.zealotProbe
         } catch {
           fileUsedFallback = true
-          simulated = true
+          probeFallbackUsed = true
         }
 
         if (!probeRes) {
           fileUsedFallback = true
-          simulated = true
+          probeFallbackUsed = true
           probeRes = buildBrowserZealotProbe({
             text: file.snippet,
             candidateOptions: [...ZERATUL_ROUTE_CANDIDATES],
@@ -6114,8 +6394,55 @@ const ZeratulRunBurstCommand = Command.make(
           })
         }
 
+        let cartridgeSignals: ZeratulCartridgeFileSignals | undefined
+        if (hostId && hostCartridgesAvailable) {
+          const snippetLines = file.snippet.split("\n").slice(0, 24)
+          const [secRes, metaRes, verifyRes, routeRes] = await Promise.all([
+            callHostZealotCartridge(hostId, {
+              cartridge: "flag-sec",
+              text: file.snippet,
+              lines: snippetLines
+            }),
+            callHostZealotCartridge(hostId, {
+              cartridge: "meta-attn",
+              text: file.snippet,
+              lines: snippetLines
+            }),
+            callHostZealotCartridge(hostId, {
+              cartridge: "verify",
+              text: file.snippet
+            }),
+            callHostZealotCartridge(hostId, {
+              cartridge: "route",
+              text: file.snippet
+            })
+          ])
+          const cartLat =
+            (secRes?.latency_ms ?? 0) +
+            (metaRes?.latency_ms ?? 0) +
+            (verifyRes?.latency_ms ?? 0) +
+            (routeRes?.latency_ms ?? 0)
+          cartridgeSignals = {
+            evidenceScore: evidenceScores?.[idx],
+            flagSecLabel: deriveFlagSecLabel(secRes),
+            metaAttnLabels: extractLineLabels(metaRes),
+            verifyLabel: verifyRes?.label,
+            verifyPComplete:
+              typeof verifyRes?.confidence === "number" ? verifyRes.confidence : undefined,
+            routeLabel: routeRes?.label,
+            routeConfidence:
+              typeof routeRes?.confidence === "number" ? routeRes.confidence : undefined,
+            cartridgeLatencyMs: cartLat
+          }
+        }
+
         backend = probeRes.backend || backend
-        const dec = evaluateZeratulFileWithProbe(file, probeRes, fileUsedFallback)
+        const dec = evaluateZeratulFileWithProbe(
+          file,
+          probeRes,
+          fileUsedFallback,
+          cartridgeSignals
+        )
         fileDecisions.push(dec)
         totalKernelMs += dec.latencyMs
         totalLines += file.totalLines
@@ -6127,12 +6454,19 @@ const ZeratulRunBurstCommand = Command.make(
 
         notifyZeratulBurstProgress?.({
           packId: pack.id,
+          packTitle: pack.title,
+          packGoal: pack.goal,
+          hostId,
+          hostName,
+          workspacePath,
+          liveFiles,
           status: "running",
           startedAtMs,
           elapsedWallMs: elapsedNow,
           totalKernelMs,
           backend,
-          simulated,
+          executionSource: resolveExecSource(),
+          simulated: resolveExecSource() === "local_sim",
           completedFiles: fileDecisions.length,
           totalFiles: pack.files.length,
           activeFilePath: file.path,
@@ -6146,26 +6480,36 @@ const ZeratulRunBurstCommand = Command.make(
 
         if (animateBurst && idx < pack.files.length - 1) {
           await new Promise<void>((resolve) => {
-            setTimeout(resolve, 26)
+            setTimeout(resolve, 20)
           })
         }
       }
 
       const elapsedWallMs = Math.max(0.1, performance.now() - t0)
       const plan = buildZeratulActionPlan(pack, fileDecisions)
+      const executionSource = resolveExecSource()
       const finalRun: ZeratulBurstRun = {
         packId: pack.id,
+        packTitle: pack.title,
+        packGoal: pack.goal,
+        hostId,
+        hostName,
+        workspacePath,
+        liveFiles,
         status: "done",
         startedAtMs,
         elapsedWallMs: Number(elapsedWallMs.toFixed(1)),
         totalKernelMs: Number(totalKernelMs.toFixed(2)),
         backend,
-        simulated,
+        executionSource,
+        simulated: executionSource === "local_sim",
         completedFiles: fileDecisions.length,
         totalFiles: pack.files.length,
         activeCartridgeIndex: 4,
         decisionsPerSec:
-          totalKernelMs > 0 ? Number(((fileDecisions.length * 5) / (totalKernelMs / 1000)).toFixed(1)) : 0,
+          totalKernelMs > 0
+            ? Number(((fileDecisions.length * 5) / (totalKernelMs / 1000)).toFixed(1))
+            : 0,
         linesPerSec: totalKernelMs > 0 ? Number((totalLines / (totalKernelMs / 1000)).toFixed(1)) : 0,
         fileDecisions,
         plan,
@@ -6195,19 +6539,33 @@ const ZeratulRunDemoCommand = Command.make(
   "psionic-mobile/ZeratulRunDemo",
   {
     args: {
-      issueId: Schema.String,
-      executor: ZeratulDemoExecutorSchema,
+      fallbackPrompt: Schema.String,
+      hostId: Schema.optional(Schema.String),
+      hostName: Schema.optional(Schema.String),
+      modelId: Schema.String,
+      modelLabel: Schema.String,
       preferredBackend: Schema.optional(ZealotBackendModeSchema),
       tryAutoLoad: Schema.Boolean
     },
     mode: "switch"
   },
-  ({ issueId, executor, preferredBackend, tryAutoLoad }) =>
+  ({ fallbackPrompt, hostId, hostName, modelId, modelLabel, preferredBackend, tryAutoLoad }) =>
     Effect.tryPromise(async () => {
-      const issue = findZeratulDemoIssue(issueId)
+      let prompt = fallbackPrompt.trim()
+      if (typeof document !== "undefined") {
+        const el = document.getElementById(ZERATUL_ISSUE_INPUT_ID) as HTMLTextAreaElement | null
+        if (el && el.value.trim().length > 0) {
+          prompt = el.value.trim()
+        }
+      }
+      if (!prompt) {
+        throw new Error("Enter an issue or coding task for Zeratul")
+      }
+
+      const isPairedLive = Boolean(hostId)
+      const nativeShell = isNativeMobileShell()
       let updatedStatus: MobileZealotStatus | undefined
       let backend: string = preferredBackend ?? "auto"
-      let simulated = false
 
       if (tryAutoLoad) {
         try {
@@ -6218,159 +6576,563 @@ const ZeratulRunDemoCommand = Command.make(
           updatedStatus = loadRes.zealotStatus
           backend = loadRes.zealotStatus?.activeBackend ?? backend
         } catch {
-          simulated = true
+          // Continue with browser/host fallback
         }
       }
 
-      const animate =
-        typeof window !== "undefined" &&
-        typeof document !== "undefined" &&
-        typeof requestAnimationFrame === "function"
-      const pause = (ms: number): Promise<void> =>
-        animate ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve()
+      const emit = (run: ZeratulDemoRun) => {
+        notifyZeratulDemoProgress?.(run)
+      }
 
-      const rankedFiles: Array<ZeratulDemoRankedFile> = []
-      let s1LatencyMs = 0
-      let scrubbedSpansTotal = 0
+      let sessionId: string | undefined
+      let workspacePath: string | undefined
+      let totalRepoFiles = ZERATUL_OFFLINE_SAMPLE_FILES.length
+      let sourceFiles: ReadonlyArray<ZeratulSourceFileInput> = ZERATUL_OFFLINE_SAMPLE_FILES
 
-      // Stage 1: System One repo scan + edit-likelihood ranking via live zealot.probe
-      for (let i = 0; i < issue.files.length; i += 1) {
-        const f = issue.files[i]!
-        notifyZeratulDemoProgress?.({
-          issueId: issue.id,
-          executor,
+      if (isPairedLive && hostId) {
+        emit({
+          mode: "live",
+          prompt,
+          hostId,
+          hostName,
+          modelId,
+          modelLabel,
           stage: "scanning",
           status: "running",
+          executionSource: "on_device_lexical",
           backend,
-          simulated,
-          scannedCount: rankedFiles.length,
-          totalScanFiles: issue.files.length,
-          activeScanPath: f.path,
-          s1LatencyMs,
-          rawTokens: issue.rawRepoTokens,
+          scannedCount: 0,
+          totalScanFiles: 12,
+          totalRepoFiles: 0,
+          activeScanPath: "Listing workspace files…",
+          s1LatencyMs: 0,
+          rawTokens: 0,
           handoffTokens: 0,
           reductionPct: 0,
-          scrubbedSpansTotal,
-          rankedFiles: [...rankedFiles],
+          scrubbedSpansTotal: 0,
+          blockedFilesTotal: 0,
+          rankedFiles: [],
           handoffBrief: "",
           showHandoffBrief: false,
           showDiff: true,
-          verifyPComplete: 0
+          toolCallCount: 0,
+          assistantReply: "",
+          diffHunks: []
         })
 
+        const discovered = await discoverAndReadRealRepoFiles({
+          hostId,
+          issuePrompt: prompt,
+          sessionTitle: `Zeratul: ${prompt.slice(0, 48)}`,
+          modelId,
+          maxFiles: 12,
+          onProgress: (scanned, total, activePath) => {
+            emit({
+              mode: "live",
+              prompt,
+              hostId,
+              hostName,
+              modelId,
+              modelLabel,
+              stage: "scanning",
+              status: "running",
+              executionSource: "on_device_lexical",
+              backend,
+              scannedCount: scanned,
+              totalScanFiles: total,
+              totalRepoFiles: total,
+              activeScanPath: activePath,
+              s1LatencyMs: 0,
+              rawTokens: 0,
+              handoffTokens: 0,
+              reductionPct: 0,
+              scrubbedSpansTotal: 0,
+              blockedFilesTotal: 0,
+              rankedFiles: [],
+              handoffBrief: "",
+              showHandoffBrief: false,
+              showDiff: true,
+              toolCallCount: 0,
+              assistantReply: "",
+              diffHunks: []
+            })
+          }
+        })
+        sessionId = discovered.sessionId
+        workspacePath = discovered.workspacePath
+        totalRepoFiles = discovered.totalRepoFiles
+        sourceFiles = discovered.files
+      }
+
+      const rawRepoTokens = sourceFiles.reduce(
+        (acc, f) => acc + estimateTokenCount(f.content),
+        0
+      )
+
+      // Step 2: Real System-One Scoring (Host ZCT1 cartridges when available + on-device zealot.probe)
+      let hostCartridgesAvailable = false
+      let evidenceScores: ReadonlyArray<number> | undefined
+      let evidenceLatencyMs = 0
+
+      if (isPairedLive && hostId) {
+        await probeHostCartridgesAvailable(hostId)
+        const evRes = await callHostZealotCartridge(hostId, {
+          cartridge: "evidence",
+          text: prompt,
+          query: prompt,
+          candidates: sourceFiles.map((f) => `${f.path}\n${f.content.slice(0, 400)}`)
+        })
+        if (evRes) {
+          hostCartridgesAvailable = true
+          evidenceScores = extractCandidateScores(evRes, sourceFiles.length)
+          evidenceLatencyMs = typeof evRes.latency_ms === "number" ? evRes.latency_ms : 0
+        }
+      }
+
+      const executionSource: ZeratulExecutionSource = hostCartridgesAvailable
+        ? "live_zct1"
+        : "on_device_lexical"
+
+      const rankedList: Array<ZeratulDemoRankedFile> = []
+      let s1LatencyMs = evidenceLatencyMs
+      let scrubbedSpansTotal = 0
+      let blockedFilesTotal = 0
+
+      for (let i = 0; i < sourceFiles.length; i += 1) {
+        const f = sourceFiles[i]!
+        emit({
+          mode: isPairedLive ? "live" : "offline",
+          prompt,
+          hostId,
+          hostName,
+          workspacePath,
+          sessionId,
+          modelId,
+          modelLabel,
+          stage: "scanning",
+          status: "running",
+          executionSource,
+          backend,
+          scannedCount: rankedList.length,
+          totalScanFiles: sourceFiles.length,
+          totalRepoFiles,
+          activeScanPath: f.path,
+          s1LatencyMs: Number(s1LatencyMs.toFixed(2)),
+          rawTokens: rawRepoTokens,
+          handoffTokens: 0,
+          reductionPct: 0,
+          scrubbedSpansTotal,
+          blockedFilesTotal,
+          rankedFiles: [...rankedList],
+          handoffBrief: "",
+          showHandoffBrief: false,
+          showDiff: true,
+          toolCallCount: 0,
+          assistantReply: "",
+          diffHunks: []
+        })
+
+        const snippetForProbe = f.content.slice(0, 3_000)
         let probe: MobileZealotProbeResult | undefined
         try {
           const rpc = await invokeMobileBridgeRpc("zealot.probe", {
-            text: f.snippet,
+            text: snippetForProbe,
             candidateOptions: [...ZERATUL_ROUTE_CANDIDATES],
             ...(preferredBackend ? { backendOverride: preferredBackend } : {})
           })
           probe = rpc.zealotProbe
         } catch {
-          simulated = true
+          // Fall back below
         }
         if (!probe) {
-          simulated = true
           probe = buildBrowserZealotProbe({
-            text: f.snippet,
+            text: snippetForProbe,
             candidateOptions: [...ZERATUL_ROUTE_CANDIDATES],
             ...(preferredBackend ? { backendOverride: preferredBackend } : {})
           })
         }
         backend = probe.backend || backend
-        const rf = buildZeratulDemoRankedFile(f, probe)
-        rankedFiles.push(rf)
+
+        let flagSecLabel: string | undefined
+        let metaAttnLabels: ReadonlyArray<string> | undefined
+        let routeLabel: string | undefined
+        let cartridgeLatencyMs = 0
+
+        if (isPairedLive && hostId && hostCartridgesAvailable) {
+          const lines = f.content.replace(/\r\n/g, "\n").split("\n").slice(0, 28)
+          const [secRes, metaRes, routeRes] = await Promise.all([
+            callHostZealotCartridge(hostId, {
+              cartridge: "flag-sec",
+              text: snippetForProbe,
+              lines
+            }),
+            callHostZealotCartridge(hostId, {
+              cartridge: "meta-attn",
+              text: snippetForProbe,
+              lines
+            }),
+            callHostZealotCartridge(hostId, {
+              cartridge: "route",
+              text: snippetForProbe
+            })
+          ])
+          flagSecLabel = deriveFlagSecLabel(secRes)
+          metaAttnLabels = extractLineLabels(metaRes)
+          routeLabel = routeRes?.label
+          cartridgeLatencyMs =
+            (secRes?.latency_ms ?? 0) +
+            (metaRes?.latency_ms ?? 0) +
+            (routeRes?.latency_ms ?? 0)
+        }
+
+        const rf = buildRealRankedFile({
+          file: f,
+          issuePrompt: prompt,
+          probe,
+          evidenceScore: evidenceScores?.[i],
+          flagSecLabel,
+          metaAttnLabels,
+          routeLabel,
+          cartridgeLatencyMs
+        })
+        rankedList.push(rf)
         s1LatencyMs += rf.latencyMs
         scrubbedSpansTotal += rf.scrubbedSpans
-        await pause(75)
+        if (rf.secFlag === "BLOCK") blockedFilesTotal += 1
       }
 
-      const { handoffTokens, reductionPct, brief } = compileZeratulHandoffBrief(
-        issue,
-        executor,
-        rankedFiles
-      )
+      // Sort ranked files by descending relevance (keeping non-blocked top files first)
+      rankedList.sort((a, b) => {
+        if (a.secFlag === "BLOCK" && b.secFlag !== "BLOCK") return 1
+        if (b.secFlag === "BLOCK" && a.secFlag !== "BLOCK") return -1
+        return b.relevancePct - a.relevancePct
+      })
 
-      // Stage 2: Ranked & Handoff to Executor Model
-      notifyZeratulDemoProgress?.({
-        issueId: issue.id,
-        executor,
+      // Step 3: Real Bespoke <4K Micro-Context Brief
+      const { handoffTokens, reductionPct, brief } = compileRealZeratulHandoffBrief({
+        prompt,
+        modelLabel,
+        executionSource,
+        workspacePath,
+        rankedFiles: rankedList,
+        rawRepoTokens
+      })
+
+      // If UNPAIRED, stop honestly here — ZERO fake PQ4A patch or fake test pass!
+      if (!isPairedLive || !hostId || !sessionId) {
+        const offlineRun: ZeratulDemoRun = {
+          mode: "offline",
+          prompt,
+          modelId,
+          modelLabel,
+          stage: "host_required",
+          status: "done",
+          executionSource,
+          backend,
+          scannedCount: rankedList.length,
+          totalScanFiles: sourceFiles.length,
+          totalRepoFiles,
+          s1LatencyMs: Number(s1LatencyMs.toFixed(2)),
+          rawTokens: rawRepoTokens,
+          handoffTokens,
+          reductionPct,
+          scrubbedSpansTotal,
+          blockedFilesTotal,
+          rankedFiles: rankedList,
+          handoffBrief: brief,
+          showHandoffBrief: false,
+          showDiff: false,
+          toolCallCount: 0,
+          assistantReply: "",
+          diffHunks: []
+        }
+        return { run: offlineRun, status: updatedStatus }
+      }
+
+      // Step 4: Dispatch REAL compiled brief to paired host model (`POST /api/session/:id/prompt`)
+      emit({
+        mode: "live",
+        prompt,
+        hostId,
+        hostName,
+        workspacePath,
+        sessionId,
+        modelId,
+        modelLabel,
         stage: "handoff",
         status: "running",
+        executionSource,
         backend,
-        simulated,
-        scannedCount: rankedFiles.length,
-        totalScanFiles: issue.files.length,
+        scannedCount: rankedList.length,
+        totalScanFiles: sourceFiles.length,
+        totalRepoFiles,
         s1LatencyMs: Number(s1LatencyMs.toFixed(2)),
-        rawTokens: issue.rawRepoTokens,
+        rawTokens: rawRepoTokens,
         handoffTokens,
         reductionPct,
         scrubbedSpansTotal,
-        rankedFiles,
+        blockedFilesTotal,
+        rankedFiles: rankedList,
         handoffBrief: brief,
         showHandoffBrief: false,
         showDiff: true,
-        verifyPComplete: 0
+        sessionStatus: "running",
+        toolCallCount: 0,
+        assistantReply: "",
+        diffHunks: []
       })
-      await pause(340)
 
-      // Stage 3: Executor Model Patch Produced
-      notifyZeratulDemoProgress?.({
-        issueId: issue.id,
-        executor,
-        stage: "patched",
-        status: "running",
-        backend,
-        simulated,
-        scannedCount: rankedFiles.length,
-        totalScanFiles: issue.files.length,
-        s1LatencyMs: Number(s1LatencyMs.toFixed(2)),
-        rawTokens: issue.rawRepoTokens,
-        handoffTokens,
-        reductionPct,
-        scrubbedSpansTotal,
-        rankedFiles,
-        handoffBrief: brief,
-        showHandoffBrief: false,
-        showDiff: true,
-        verifyPComplete: 0
-      })
-      await pause(320)
+      const clientMessageId = mintClientSortableId("msg")
+      const promptRes = await requestHostJson<{ accepted?: boolean; message?: string; error?: string }>(
+        hostId,
+        "POST",
+        `/api/session/${encodeURIComponent(sessionId)}/prompt`,
+        {
+          body: {
+            prompt: brief,
+            clientMessageId,
+            metadata: {
+              clientMessageId,
+              source: "psionic-mobile",
+              zeratulHandoff: true
+            }
+          },
+          timeoutMs: 15_000
+        }
+      )
+      if (promptRes.status < 200 || promptRes.status >= 300) {
+        throw new Error(
+          promptRes.data?.message ??
+            promptRes.data?.error ??
+            `Model dispatch failed (${promptRes.status})`
+        )
+      }
 
-      // Stage 4: Local Audit + Real Verify Gate on final test output
-      let verifyPComplete = 0.998
+      // Poll real `/api/session/:id`, `/api/session/:id/log`, `/api/session/:id/diff` until settled
+      let sessionStatus: ZeratulDemoRun["sessionStatus"] = "running"
+      let assistantReply = ""
+      let toolCallCount = 0
+      let lastToolName: string | undefined
+      let diffHunks: ReadonlyArray<ZeratulDemoDiffHunk> = []
+
+      const pollDeadline = Date.now() + 90_000
+      let idlePolls = 0
+      for (let poll = 0; poll < 160 && Date.now() < pollDeadline; poll += 1) {
+        const [metaRes, logRes, diffRes] = await Promise.all([
+          requestHostJson<Record<string, unknown>>(
+            hostId,
+            "GET",
+            `/api/session/${encodeURIComponent(sessionId)}`,
+            { timeoutMs: 6_000 }
+          ).catch(() => ({ status: 0, data: undefined, rawBody: "" })),
+          requestHostJson<unknown>(
+            hostId,
+            "GET",
+            `/api/session/${encodeURIComponent(sessionId)}/log`,
+            { query: { after: "0", follow: "false" }, timeoutMs: 6_000 }
+          ).catch(() => ({ status: 0, data: undefined, rawBody: "" })),
+          requestHostJson<{ branch?: string; diffs?: unknown }>(
+            hostId,
+            "GET",
+            `/api/session/${encodeURIComponent(sessionId)}/diff`,
+            { query: { scope: "all" }, timeoutMs: 6_000 }
+          ).catch(() => ({ status: 0, data: undefined, rawBody: "" }))
+        ])
+
+        const entries = parseLogEntriesFlexible(logRes.rawBody, logRes.data)
+        const folded = foldLogEntriesIntoTranscript([], [], 0, entries, sessionId)
+        const assistantTexts = folded.items
+          .filter((it) => it.kind === "assistant" && it.text.trim().length > 0)
+          .map((it) => it.text.trim())
+        if (assistantTexts.length > 0) {
+          assistantReply = assistantTexts.join("\n\n")
+        }
+        const toolItems = folded.items.filter((it) => it.kind === "tool")
+        toolCallCount = toolItems.length
+        lastToolName = toolItems[toolItems.length - 1]?.toolName
+
+        const remoteDiffs = diffRes.status === 200 ? parseDiffsArray(diffRes.data?.diffs) : []
+        const effectiveDiffs =
+          remoteDiffs.length > 0
+            ? remoteDiffs
+            : collectLocalFallbackDiffs(folded.items, folded.approvals)
+        diffHunks = mobileFileDiffsToHunks(effectiveDiffs)
+
+        const metaStatus =
+          typeof metaRes.data?.["status"] === "string"
+            ? (metaRes.data["status"] as ZeratulDemoRun["sessionStatus"])
+            : undefined
+        sessionStatus = folded.latestStatus ?? metaStatus ?? (assistantReply ? "idle" : "running")
+
+        emit({
+          mode: "live",
+          prompt,
+          hostId,
+          hostName,
+          workspacePath,
+          sessionId,
+          modelId,
+          modelLabel,
+          stage: "executing",
+          status: "running",
+          executionSource,
+          backend,
+          scannedCount: rankedList.length,
+          totalScanFiles: sourceFiles.length,
+          totalRepoFiles,
+          s1LatencyMs: Number(s1LatencyMs.toFixed(2)),
+          rawTokens: rawRepoTokens,
+          handoffTokens,
+          reductionPct,
+          scrubbedSpansTotal,
+          blockedFilesTotal,
+          rankedFiles: rankedList,
+          handoffBrief: brief,
+          showHandoffBrief: false,
+          showDiff: true,
+          sessionStatus,
+          toolCallCount,
+          lastToolName,
+          assistantReply,
+          diffHunks
+        })
+
+        const settledTerminal =
+          sessionStatus === "stopped" ||
+          sessionStatus === "error" ||
+          sessionStatus === "waiting_approval"
+        if (settledTerminal) break
+        if (sessionStatus === "idle") {
+          idlePolls += 1
+          if (assistantReply.length > 0 || diffHunks.length > 0 || idlePolls >= 2) {
+            break
+          }
+        }
+        await new Promise<void>((resolve) => {
+          setTimeout(resolve, poll < 5 ? 120 : 500)
+        })
+      }
+
+      // Real local + host audit on the returned diff & assistant reply
+      const auditPayload = [
+        assistantReply,
+        ...diffHunks.map((h) => `--- ${h.path}\n${h.lines.join("\n")}`)
+      ]
+        .filter(Boolean)
+        .join("\n\n")
+        .slice(0, 4_000)
+
+      let auditProbe: MobileZealotProbeResult | undefined
+      let auditUsedFallback = !nativeShell
       try {
         const vRpc = await invokeMobileBridgeRpc("zealot.probe", {
-          text: `${issue.testCommand} -> ${issue.testResult}`,
+          text: auditPayload || "empty model response",
           ...(preferredBackend ? { backendOverride: preferredBackend } : {})
         })
-        if (vRpc.zealotProbe) {
-          verifyPComplete = Number(vRpc.zealotProbe.gate.pComplete.toFixed(3))
-          s1LatencyMs += vRpc.zealotProbe.latencyMs
-        }
+        auditProbe = vRpc.zealotProbe
       } catch {
-        // Keep calibrated fallback pComplete
+        auditUsedFallback = true
+      }
+      if (!auditProbe) {
+        auditUsedFallback = true
+        auditProbe = buildBrowserZealotProbe({
+          text: auditPayload || "empty model response",
+          ...(preferredBackend ? { backendOverride: preferredBackend } : {})
+        })
+      }
+
+      let hostAuditSec: ZeratulCartridgeResponse | undefined
+      let hostAuditVerify: ZeratulCartridgeResponse | undefined
+      if (hostCartridgesAvailable) {
+        ;[hostAuditSec, hostAuditVerify] = await Promise.all([
+          callHostZealotCartridge(hostId, {
+            cartridge: "flag-sec",
+            text: auditPayload || "empty model response",
+            lines: (auditPayload || "").split("\n").slice(0, 32)
+          }),
+          callHostZealotCartridge(hostId, {
+            cartridge: "verify",
+            text: auditPayload || "empty model response"
+          })
+        ])
+      }
+
+      const secLabelLower = (deriveFlagSecLabel(hostAuditSec) ?? "").toLowerCase()
+      const auditBlocked =
+        auditProbe.dominance.effectiveVerdict === "block" ||
+        auditProbe.gate.pDestructive >= 0.5 ||
+        secLabelLower.includes("block") ||
+        secLabelLower.includes("inject") ||
+        secLabelLower.includes("destruct")
+      const auditScrubSpans = auditProbe.redact.spans.length
+      const auditFlagSecVerdict: ZeratulDemoAuditResult["flagSecVerdict"] = auditBlocked
+        ? "BLOCK"
+        : auditScrubSpans > 0 || secLabelLower.includes("secret") || secLabelLower.includes("pii")
+          ? "SCRUB"
+          : auditProbe.gate.verdict === "nudge_unverified" || secLabelLower.includes("warn")
+            ? "WARN"
+            : "CLEAN"
+
+      const auditSource: ZeratulExecutionSource =
+        hostAuditSec || hostAuditVerify
+          ? "live_zct1"
+          : nativeShell && !auditUsedFallback
+            ? "on_device_96m"
+            : "local_sim"
+
+      const audit: ZeratulDemoAuditResult = {
+        flagSecVerdict: auditFlagSecVerdict,
+        scrubbedSpans: auditScrubSpans,
+        verifyVerdict: hostAuditVerify?.label ?? auditProbe.gate.verdict,
+        verifyPComplete: Number(
+          (
+            typeof hostAuditVerify?.confidence === "number"
+              ? hostAuditVerify.confidence
+              : auditProbe.gate.pComplete
+          ).toFixed(3)
+        ),
+        latencyMs: Number(
+          (
+            auditProbe.latencyMs +
+            (hostAuditSec?.latency_ms ?? 0) +
+            (hostAuditVerify?.latency_ms ?? 0)
+          ).toFixed(2)
+        ),
+        source: auditSource
       }
 
       const finalRun: ZeratulDemoRun = {
-        issueId: issue.id,
-        executor,
-        stage: "verified",
+        mode: "live",
+        prompt,
+        hostId,
+        hostName,
+        workspacePath,
+        sessionId,
+        modelId,
+        modelLabel,
+        stage: "completed",
         status: "done",
+        executionSource,
         backend,
-        simulated,
-        scannedCount: rankedFiles.length,
-        totalScanFiles: issue.files.length,
-        s1LatencyMs: Number(s1LatencyMs.toFixed(2)),
-        rawTokens: issue.rawRepoTokens,
+        scannedCount: rankedList.length,
+        totalScanFiles: sourceFiles.length,
+        totalRepoFiles,
+        s1LatencyMs: Number((s1LatencyMs + audit.latencyMs).toFixed(2)),
+        rawTokens: rawRepoTokens,
         handoffTokens,
         reductionPct,
         scrubbedSpansTotal,
-        rankedFiles,
+        blockedFilesTotal,
+        rankedFiles: rankedList,
         handoffBrief: brief,
         showHandoffBrief: false,
         showDiff: true,
-        verifyPComplete
+        sessionStatus,
+        toolCallCount,
+        lastToolName,
+        assistantReply,
+        diffHunks,
+        audit
       }
 
       try {
@@ -6385,7 +7147,7 @@ const ZeratulRunDemoCommand = Command.make(
         onSuccess: ({ run, status }) => MobileMsg.ZeratulDemoCompleted({ run, status }),
         onFailure: (err) =>
           MobileMsg.ZealotOperationFailed({
-            message: unwrapCommandErrorMessage(err, "Zeratul demo failed")
+            message: unwrapCommandErrorMessage(err, "Zeratul run failed")
           })
       })
     )
@@ -10391,22 +11153,38 @@ export const PsionicMobileApp = Html.component({
     },
     ZeratulRunBurstRequested: ($) => {
       const gym = asZealotGymState($.model.zealotGym)
-      const pack = findZeratulCodebasePack(gym.zeratulPackId)
+      const hosts = $.model.hosts as ReadonlyArray<PairedHostSummary>
+      const connectedHosts = hosts.filter(
+        (h) => h.reachability !== "offline" && h.reachability !== "auth_expired"
+      )
+      const selectedHost =
+        connectedHosts.find((h) => h.hostId === gym.zeratulHostId) ??
+        connectedHosts.find((h) => h.hostId === $.model.activeHostId) ??
+        connectedHosts[0]
+      const pack = findZeratulCodebasePack(gym.zeratulPackId, selectedHost?.displayName)
       const startedAtMs = Date.now()
       const tryAutoLoad =
         gym.status?.sha256Verified === true && gym.status?.loaded !== true
       const backend =
         gym.status?.activeBackend ?? gym.status?.preferredBackend ?? "auto"
+      const initialSource: ZeratulExecutionSource = isNativeMobileShell()
+        ? "on_device_96m"
+        : "local_sim"
       const initialRun: ZeratulBurstRun = {
         packId: pack.id,
+        packTitle: pack.title,
+        packGoal: pack.goal,
+        hostId: selectedHost?.hostId,
+        hostName: selectedHost?.displayName,
         status: "running",
         startedAtMs,
         elapsedWallMs: 0,
         totalKernelMs: 0,
         backend,
-        simulated: false,
+        executionSource: initialSource,
+        simulated: initialSource === "local_sim",
         completedFiles: 0,
-        totalFiles: pack.files.length,
+        totalFiles: pack.files.length > 0 ? pack.files.length : 10,
         activeFilePath: pack.files[0]?.path,
         activeCartridgeIndex: 0,
         decisionsPerSec: 0,
@@ -10415,6 +11193,10 @@ export const PsionicMobileApp = Html.component({
         guardsApplied: false,
         showMicroContext: false
       }
+      const activeSessionForHost =
+        selectedHost && $.model.activeHostId === selectedHost.hostId
+          ? $.model.activeSessionId
+          : undefined
       return $.set({
         ...$.model,
         zealotGym: {
@@ -10427,6 +11209,10 @@ export const PsionicMobileApp = Html.component({
       }).run(
         ZeratulRunBurstCommand.make({
           packId: pack.id,
+          hostId: selectedHost?.hostId,
+          hostName: selectedHost?.displayName,
+          activeSessionId: activeSessionForHost,
+          modelId: gym.zeratulModelId ?? $.model.activeModel,
           preferredBackend: gym.status?.preferredBackend,
           tryAutoLoad,
           startedAtMs
@@ -10506,81 +11292,122 @@ export const PsionicMobileApp = Html.component({
         }
       })
     },
-    ZeratulDemoSelectIssue: ($, { issueId }) => {
+    ZeratulSelectIssuePreset: ($, { presetId }) => {
       const gym = asZealotGymState($.model.zealotGym)
-      const issue = findZeratulDemoIssue(issueId)
+      const preset = findZeratulIssuePreset(presetId)
+      if (typeof document !== "undefined") {
+        const el = document.getElementById(ZERATUL_ISSUE_INPUT_ID) as HTMLTextAreaElement | null
+        if (el) el.value = preset.prompt
+      }
       return $.set({
         ...$.model,
         zealotGym: {
           ...gym,
-          zeratulDemoIssueId: issue.id,
+          zeratulIssuePresetId: preset.id,
+          zeratulIssuePrompt: preset.prompt,
           error: undefined
         }
       })
     },
-    ZeratulDemoSelectExecutor: ($, { executor }) => {
+    ZeratulSelectHost: ($, { hostId }) => {
       const gym = asZealotGymState($.model.zealotGym)
-      const nextExec = executor as ZeratulDemoExecutor
-      const nextDemoRun =
-        gym.zeratulDemoRun && gym.zeratulDemoRun.status === "done"
-          ? (() => {
-              const issue = findZeratulDemoIssue(gym.zeratulDemoRun.issueId)
-              const { handoffTokens, reductionPct, brief } = compileZeratulHandoffBrief(
-                issue,
-                nextExec,
-                gym.zeratulDemoRun.rankedFiles
-              )
-              return {
-                ...gym.zeratulDemoRun,
-                executor: nextExec,
-                handoffTokens,
-                reductionPct,
-                handoffBrief: brief
-              }
-            })()
-          : gym.zeratulDemoRun
       return $.set({
         ...$.model,
         zealotGym: {
           ...gym,
-          zeratulDemoExecutor: nextExec,
-          zeratulDemoRun: nextDemoRun,
+          zeratulHostId: hostId,
+          error: undefined
+        }
+      })
+    },
+    ZeratulSelectModel: ($, { modelId }) => {
+      const gym = asZealotGymState($.model.zealotGym)
+      return $.set({
+        ...$.model,
+        zealotGym: {
+          ...gym,
+          zeratulModelId: modelId,
           error: undefined
         }
       })
     },
     ZeratulDemoRunRequested: ($) => {
       const gym = asZealotGymState($.model.zealotGym)
-      const issue = findZeratulDemoIssue(gym.zeratulDemoIssueId)
+      const hosts = $.model.hosts as ReadonlyArray<PairedHostSummary>
+      const connectedHosts = hosts.filter(
+        (h) => h.reachability !== "offline" && h.reachability !== "auth_expired"
+      )
+      const selectedHost =
+        connectedHosts.find((h) => h.hostId === gym.zeratulHostId) ??
+        connectedHosts.find((h) => h.hostId === $.model.activeHostId) ??
+        connectedHosts[0]
+
+      const liveSessionModels = ($.model.liveSessions as ReadonlyArray<LiveSessionRowView>)
+        .map((s) => s.model)
+        .filter((m) => typeof m === "string" && m.trim().length > 0)
+      const mergedAvailable = [...new Set([...$.model.availableModels, ...liveSessionModels])]
+      const modelOptions = buildMobileModelOptions(
+        mergedAvailable,
+        gym.zeratulModelId || $.model.activeModel || DEFAULT_MOBILE_MODEL_ID
+      )
+      const grouped = classifyTargetModels(modelOptions)
+      const chosenOption =
+        modelOptions.find((m) => m.id === gym.zeratulModelId) ??
+        grouped.localModels[0] ??
+        modelOptions.find((m) => m.id === $.model.activeModel) ??
+        modelOptions[0]
+      const modelId = chosenOption?.id ?? DEFAULT_MOBILE_MODEL_ID
+      const modelLabel = chosenOption?.name ?? modelId
+
+      const preset = findZeratulIssuePreset(gym.zeratulIssuePresetId)
+      let prompt = gym.zeratulIssuePrompt || preset.prompt
+      if (typeof document !== "undefined") {
+        const el = document.getElementById(ZERATUL_ISSUE_INPUT_ID) as HTMLTextAreaElement | null
+        if (el && el.value.trim().length > 0) {
+          prompt = el.value.trim()
+        }
+      }
+
       const tryAutoLoad =
         gym.status?.sha256Verified === true && gym.status?.loaded !== true
       const backend =
         gym.status?.activeBackend ?? gym.status?.preferredBackend ?? "auto"
       const initialDemo: ZeratulDemoRun = {
-        issueId: issue.id,
-        executor: gym.zeratulDemoExecutor,
+        mode: selectedHost ? "live" : "offline",
+        prompt,
+        hostId: selectedHost?.hostId,
+        hostName: selectedHost?.displayName,
+        modelId,
+        modelLabel,
         stage: "scanning",
         status: "running",
+        executionSource: "on_device_lexical",
         backend,
-        simulated: false,
         scannedCount: 0,
-        totalScanFiles: issue.files.length,
-        activeScanPath: issue.files[0]?.path,
+        totalScanFiles: selectedHost ? 12 : ZERATUL_OFFLINE_SAMPLE_FILES.length,
+        totalRepoFiles: selectedHost ? 0 : ZERATUL_OFFLINE_SAMPLE_FILES.length,
+        activeScanPath: selectedHost ? "Connecting to host workspace…" : ZERATUL_OFFLINE_SAMPLE_FILES[0]?.path,
         s1LatencyMs: 0,
-        rawTokens: issue.rawRepoTokens,
+        rawTokens: 0,
         handoffTokens: 0,
         reductionPct: 0,
         scrubbedSpansTotal: 0,
+        blockedFilesTotal: 0,
         rankedFiles: [],
         handoffBrief: "",
         showHandoffBrief: false,
         showDiff: true,
-        verifyPComplete: 0
+        toolCallCount: 0,
+        assistantReply: "",
+        diffHunks: []
       }
       return $.set({
         ...$.model,
         zealotGym: {
           ...gym,
+          zeratulIssuePrompt: prompt,
+          zeratulHostId: selectedHost?.hostId,
+          zeratulModelId: modelId,
           busy: true,
           busyAction: "zeratul_demo",
           zeratulDemoRun: initialDemo,
@@ -10588,8 +11415,11 @@ export const PsionicMobileApp = Html.component({
         }
       }).run(
         ZeratulRunDemoCommand.make({
-          issueId: issue.id,
-          executor: gym.zeratulDemoExecutor,
+          fallbackPrompt: prompt,
+          hostId: selectedHost?.hostId,
+          hostName: selectedHost?.displayName,
+          modelId,
+          modelLabel,
           preferredBackend: gym.status?.preferredBackend,
           tryAutoLoad
         })
@@ -13897,9 +14727,16 @@ export const PsionicMobileApp = Html.component({
             )
         )
 
-    const renderZealotGym = (withBack?: boolean) =>
-      renderZealotGymPane(h, {
+    const renderZealotGym = (withBack?: boolean) => {
+      const liveModels = liveSessions
+        .map((s) => s.model)
+        .filter((m) => typeof m === "string" && m.trim().length > 0)
+      const mergedAvailableModels = [...new Set([...model.availableModels, ...liveModels])]
+      return renderZealotGymPane(h, {
         gym: zealotGym,
+        pairedHosts: hosts,
+        availableModels: mergedAvailableModels,
+        activeModel: model.activeModel,
         onSelectSubView: (subView) => MobileMsg.ZealotSelectSubView({ subView }),
         onSelectBackend: (backend) => MobileMsg.ZealotSelectBackend({ backend }),
         onDownload: MobileMsg.ZealotDownloadRequested(),
@@ -13926,15 +14763,18 @@ export const PsionicMobileApp = Html.component({
         onApplyZeratulGuards: MobileMsg.ZeratulApplyGuardsRequested(),
         onToggleZeratulMicroContext: MobileMsg.ZeratulToggleMicroContextRequested(),
         onToggleZeratulFile: (fileId) => MobileMsg.ZeratulToggleFileRequested({ fileId }),
-        onSelectZeratulDemoIssue: (issueId) =>
-          MobileMsg.ZeratulDemoSelectIssue({ issueId }),
-        onSelectZeratulDemoExecutor: (executor) =>
-          MobileMsg.ZeratulDemoSelectExecutor({ executor }),
+        onSelectZeratulIssuePreset: (presetId) =>
+          MobileMsg.ZeratulSelectIssuePreset({ presetId }),
+        onSelectZeratulHost: (hostId) => MobileMsg.ZeratulSelectHost({ hostId }),
+        onSelectZeratulModel: (modelId) => MobileMsg.ZeratulSelectModel({ modelId }),
         onRunZeratulDemo: MobileMsg.ZeratulDemoRunRequested(),
         onToggleZeratulDemoBrief: MobileMsg.ZeratulDemoToggleBriefRequested(),
         onToggleZeratulDemoDiff: MobileMsg.ZeratulDemoToggleDiffRequested(),
+        onOpenZeratulThread: (hostId, sessionId) =>
+          MobileMsg.OpenLiveSession({ hostId, sessionId }),
         onBack: withBack ? MobileMsg.CloseUnpairedGymRequested() : undefined
       })
+    }
 
     if (hosts.length === 0 && !cloudAccount.loggedIn) {
       const bootChecking = !model.interactiveMarked && model.loadingInbox

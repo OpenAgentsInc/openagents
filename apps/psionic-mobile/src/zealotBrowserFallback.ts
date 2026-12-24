@@ -4,6 +4,7 @@ import {
   type MobileBridgeRpcResult,
   type MobileZealotBackendMode,
   type MobileZealotBenchReceipt,
+  type MobileZealotCartridgeProbeResult,
   type MobileZealotDownloadProgressEvent,
   type MobileZealotLifecycleState,
   type MobileZealotProbeResult,
@@ -118,6 +119,8 @@ export function buildBrowserZealotStatus(): MobileZealotStatus {
     tCalComplete: 0.25,
     tCalDestructive: 0.25,
     tCalGate: 0.25,
+    cartridgeCount: 0,
+    mountedCartridges: [],
     ...(sim.lastError ? { lastError: sim.lastError } : {})
   }
 }
@@ -445,7 +448,24 @@ export function buildBrowserZealotProbe(params: MobileBridgeRpcParams): MobileZe
       },
       spans,
       scrubbedText: scrubbed
-    }
+    },
+    ...(Array.isArray(params.cartridges) && params.cartridges.length > 0
+      ? {
+          cartridges: params.cartridges.map(
+            (reqName): MobileZealotCartridgeProbeResult => ({
+              ok: false,
+              cartridge: reqName,
+              requested: reqName,
+              headTopo: "unknown",
+              trunk: "browser-fallback",
+              superposedCount: 0,
+              tokens: 0,
+              latencyMs: 0,
+              error: "cartridge_not_mounted"
+            })
+          )
+        }
+      : {})
   }
 }
 

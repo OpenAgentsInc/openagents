@@ -4,12 +4,14 @@
 #load "@psionic/fast-encoder.coax";
 #load "@psionic/zealot-bpe.coax";
 #load "@psionic/post-train/zealot-distill.coax";
+#load "@psionic/zealot-cartridge.coax";
 
-#test "zealot-gym-bundle unites #authority mobile policy, FeZealotQ8, zealot-bpe-32k, and conformal Layer-1 gate" {
+#test "zealot-gym-bundle unites #authority mobile policy, FeZealotQ8, zealot-bpe-32k, ZCT1 cartridges, and conformal Layer-1 gate" {
   s96 := FeZealotSpec.{};
   #assert fe_zealot_spec_valid(s96);
   #assert fe_zealot_q8_bytes(s96, 27) == 95171520;
   #assert ZBPE_VOCAB_SIZE == 32768 && ZBPE_ID_CAND == 32757;
+  #assert ZC_ZCT1_HEADER_BYTES == 256 && ZC_MAX_CARTRIDGE_BYTES == 16777216;
   #assert zd_gate_decide(true, 0.999, 0.0001, 0.05, 0.05) == ZdDecision.block_destructive;
   #assert zgp_admit_bundle_pins(
     zgp_zq8_sha256(), 95171520,
