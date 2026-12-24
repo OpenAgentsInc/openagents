@@ -37,6 +37,7 @@ import { upsertOrPrependLeadingSystemBlock } from "../zeroCoreWireHelpers.ts"
 import { completeDrivenModelRound, finalizeDrivenTurnDoneEvent, type RoundModelDonePayload, type SessionDrivenTurnMutableState } from "./sessionRoundPostModel.ts"
 import { handleDrivenRoundStreamError, runRoundCompactionPreflightEffect } from "./sessionRoundRecovery.ts"
 import { executeSessionTurnPreflightHooksAndSystemOne } from "./sessionTurnPreflight.ts"
+import { maybeRunZeratulProactiveEscalationEffect } from "../../systemone/zeratulEscalation.ts"
 
 const STREAM_INTERRUPTION_RECOVERY_NUDGE =
   "[Stream Interruption Recovery] Your previous response stream was interrupted before completion (timeout or connection reset — commonly triggered when generating one or more large `write`/`edit` tool-call payloads in a single turn). Continue the user's task immediately without asking for confirmation: keep reasoning concise, and if creating or editing large files or multiple documents, write one file per turn (or create a concise initial file `<= 150` lines and expand sections incrementally with `edit`) instead of batching multiple large writes in one response."
@@ -1084,12 +1085,20 @@ export function createChatSessionTurnDriver(
                 })
               }
 
-              const zeratulRound = zeratulHooks
+              let zeratulRound = zeratulHooks
                 ? yield* zeratulHooks.prepareRoundEffect({
                     roundIndex: round, availableTools: wireTools,
                     appendEquivalentMessages: turnMessages.map((m) => ({ role: m.role, content: typeof m.content === "string" ? m.content : "" }))
                   })
                 : undefined
+              if (zeratulRound && zeratulHooks?.controller && canExecuteToolsThisRound) {
+                const escalatedRound = yield* maybeRunZeratulProactiveEscalationEffect({
+                  host, controller: zeratulHooks.controller, zeratulHooks, zeratulRound, round, turnNumber, turnId,
+                  wireTools, toolMap, deferredCandidatePool, toolContext, turnMessages, newHistoryEntries, usedToolCallIds,
+                  effectiveTurnBudgetMs, turnStartedAtMs, roundElapsedFraction, signal: effectiveOptions.signal, fetchImpl: effectiveOptions.fetchImpl, emitChat
+                })
+                if (escalatedRound) zeratulRound = escalatedRound
+              }
               if (zeratulRound) {
                 emitChat(ChatTurnEvent.cases.SystemOneNotice.make({
                   component: "zeratul:status", summary: zeratulRound.prep.statusSummary, latencyMs: zeratulRound.prep.s1LatencyMs, fallback: zeratulRound.prep.fallback
@@ -1164,7 +1173,7 @@ export function createChatSessionTurnDriver(
               const streamResult = yield* Stream.runForEach(
                 streamChatTurn(activeTurnEndpoint, messagesForWire, {
                   tools: effectiveWireTools.length > 0 ? effectiveWireTools : wireTools,
-                  toolChoice,
+                  toolChoice: zeratulHooks?.controller?.shouldForcePostEscalationSynthesis() ? "none" : toolChoice,
                   reasoningEffort: effectiveRoundEffort,
                   workspaceSnippets,
                   sessionId: host.getSessionId(),

@@ -66,6 +66,8 @@ const argvRequestsRemoteEndpoints = (() => {
       ) {
         return true
       }
+    } else if (process.argv[i] === "--allow-cloud-escalation") {
+      return true
     }
   }
   if (providerArg && providerArg !== "auto" && providerArg !== "local" && !providerArg.startsWith("psionic-")) {
@@ -112,6 +114,7 @@ if (hasDevTbenchCondition) {
 }
 if (hasCloudCondition) {
   globalThis.__PSIONIC_FEATURE_CLOUD__ = true
+  globalThis.__PSIONIC_FEATURE_DELEGATES__ = true
 }
 
 const [
@@ -242,6 +245,11 @@ const parseArgs = (argv) => {
     compare: "",
     zealotEndpoint: process.env["OA_SYSTEMONE_BASE_URL"]?.trim() || "http://127.0.0.1:8094",
     zealotAblateHead: "",
+    allowCloudEscalation: false,
+    escalationModel: "google/gemini-4-neon",
+    escalationEffort: "low",
+    maxEscalationUsd: 0.16,
+    maxSubagentUsd: 0.15,
     allowSealedHoldout: false,
     workerShardMode: false,
     workerId: ""
@@ -312,6 +320,16 @@ const parseArgs = (argv) => {
     else if (a.startsWith("--compare=")) opts.compare = a.slice("--compare=".length).trim().toLowerCase()
     else if (a === "--zealot-endpoint") opts.zealotEndpoint = next().trim() || opts.zealotEndpoint
     else if (a === "--zealot-ablate-head") opts.zealotAblateHead = next().trim().toLowerCase()
+    else if (a === "--allow-cloud-escalation") opts.allowCloudEscalation = true
+    else if (a === "--escalation-model") opts.escalationModel = next().trim() || opts.escalationModel
+    else if (a === "--escalation-effort") opts.escalationEffort = next().trim() || opts.escalationEffort
+    else if (a === "--max-escalation-usd") {
+      const v = Number(next())
+      if (Number.isFinite(v) && v > 0) opts.maxEscalationUsd = v
+    } else if (a === "--max-subagent-usd") {
+      const v = Number(next())
+      if (Number.isFinite(v) && v > 0) opts.maxSubagentUsd = v
+    }
     else if (a === "--allow-sealed-holdout") opts.allowSealedHoldout = true
     else if (a === "--dry-run") opts.mode = "plan"
     else if (a === "--worker-shard") opts.workerShardMode = true
@@ -607,6 +625,12 @@ const executeSingleLocalTrial = async ({
     let tAgentSec = 0
     let capturedAtifSnapshot = null
     let externalTimedOut = false
+    let subagentApiCostUsd = 0
+    let subagentListCostUsd = 0
+    let subagentCount = 0
+    let subagentPromptTokens = 0
+    let subagentCachedTokens = 0
+    let subagentDecodeTokens = 0
 
     if (opts.mode === "calibrate-null") {
       tAgentSec = 0
@@ -797,7 +821,7 @@ const executeSingleLocalTrial = async ({
         undefined,
         [],
         isCloudEndpoint ? "cloud" : "local",
-        isCloudEndpoint ? effectiveCloudAuth : undefined,
+        isCloudEndpoint || opts.allowCloudEscalation ? effectiveCloudAuth : undefined,
         createDefaultWorkspaceTools(),
         session.hostMirrorDir,
         transcript,
@@ -819,6 +843,46 @@ const executeSingleLocalTrial = async ({
         }
       )
       chatSession.bindContainer(binding)
+      if (opts.allowCloudEscalation && effectiveCloudAuth) {
+        const delHost = chatSession.getDelegationHost?.()
+        if (delHost) {
+          const cand = delHost.store.buildCandidate(
+            "session",
+            {
+              statement: `Surgical System-Two OpenAgents Cloud escalation (${opts.escalationModel})`,
+              defaults: {
+                easyHarness: { harness: "psionic-local", model: "inherit" },
+                standardHarness: {
+                  harness: "psionic-cloud",
+                  model: opts.escalationModel,
+                  effort: opts.escalationEffort
+                },
+                escalateHarness: {
+                  harness: "psionic-cloud",
+                  model: opts.escalationModel,
+                  effort: opts.escalationEffort
+                },
+                fallbackChain: [
+                  { harness: "psionic-cloud", model: "google/gemini-4-carbon", effort: "low" },
+                  { harness: "psionic-local", model: "inherit" }
+                ]
+              },
+              guardrails: {
+                allowPaidCredits: true,
+                allowExternalHarness: false,
+                confirmBeforePaidEscalation: "never",
+                blockEscalationOnSensitiveData: false,
+                maxSessionSpendUsd: opts.maxEscalationUsd,
+                maxSubagentSpendUsd: opts.maxSubagentUsd,
+                preferredBillingOrder: ["openagents-credits", "local-free"]
+              }
+            },
+            { updatedBy: "cli", reason: "tbench --allow-cloud-escalation" }
+          )
+          delHost.store.commit("session", cand.next)
+          await Effect.runPromise(delHost.refreshAvailabilities()).catch(() => {})
+        }
+      }
       if (opts.compare === "zealot") {
         if (assignment.arm === "champion") {
           chatSession.setDecisionSettings({
@@ -915,6 +979,33 @@ const executeSingleLocalTrial = async ({
         promptTokens = Number(st.totalInputTokens ?? 0)
         cachedPromptTokens = Number(chatSession.getCachedInputTokens?.() ?? 0)
         decodeTokens = Number(st.totalOutputTokens ?? 0)
+        const subs = chatSession.getSubagentRegistry().listAll()
+        subagentCount = subs.length
+        for (const sub of subs) {
+          const cloudUsage = sub.session?.getCloudUsageTotals?.()
+          if (cloudUsage) {
+            subagentPromptTokens += Number(cloudUsage.inputTokens ?? 0)
+            subagentCachedTokens += Number(cloudUsage.cachedInputTokens ?? 0)
+            subagentDecodeTokens += Number(cloudUsage.outputTokens ?? 0)
+            subagentListCostUsd += Number(cloudUsage.listCostUsd ?? 0)
+            const subRates = resolveTBenchModelPricing({
+              model: cloudUsage.model || sub.model || opts.escalationModel,
+              provider: "openagents",
+              liveCatalogPricing: opts.liveCatalogPricing
+            })
+            const subCost = computeTBenchTrialCost({
+              promptTokens: Number(cloudUsage.inputTokens ?? 0),
+              cachedPromptTokens: Number(cloudUsage.cachedInputTokens ?? 0),
+              decodeTokens: Number(cloudUsage.outputTokens ?? 0),
+              tAgentSec: 0,
+              rates: subRates
+            })
+            subagentApiCostUsd += subCost.apiCostUsd
+          } else if (typeof sub.estimatedUsd === "number" && sub.estimatedUsd > 0) {
+            subagentListCostUsd += sub.estimatedUsd
+            subagentApiCostUsd += sub.estimatedUsd
+          }
+        }
         capturedAtifSnapshot = {
           sessionId: chatSession.getSessionId(),
           cwd: session.containerWorkdir || session.hostMirrorDir,
@@ -924,7 +1015,7 @@ const executeSingleLocalTrial = async ({
           startedAt: chatSession.getStartedAt(),
           executionMode: chatSession.getMode(),
           reasoningEffort: chatSession.getReasoningEffort(),
-          subagents: chatSession.getSubagentRegistry().listAll(),
+          subagents: subs,
           decisionReceipts: chatSession.getDecisionReceipts(),
           policyManifest: chatSession.getPolicyManifest(),
           componentSpans: chatSession.getComponentSpans(),
@@ -949,13 +1040,18 @@ const executeSingleLocalTrial = async ({
       }
     }
 
-    const costBreakdown = computeTBenchTrialCost({
+    const baseCostBreakdown = computeTBenchTrialCost({
       promptTokens,
       cachedPromptTokens,
       decodeTokens,
       tAgentSec,
       rates: pricingRates
     })
+    const costBreakdown = {
+      ...baseCostBreakdown,
+      apiCostUsd: Number((baseCostBreakdown.apiCostUsd + subagentApiCostUsd).toFixed(6)),
+      totalCostUsd: Number((baseCostBreakdown.totalCostUsd + subagentApiCostUsd).toFixed(6))
+    }
 
     const ver = await withTaskMutex("verifier-run", task.slug, () =>
       verifyTBenchContainerSession(session)
@@ -1016,6 +1112,16 @@ const executeSingleLocalTrial = async ({
       costUsd: costBreakdown.totalCostUsd,
       apiCostUsd: costBreakdown.apiCostUsd,
       computeCostUsd: costBreakdown.computeCostUsd,
+      ...(typeof subagentCount === "number" && subagentCount > 0
+        ? {
+            subagentsCount: subagentCount,
+            subagentApiCostUsd: Number(subagentApiCostUsd.toFixed(6)),
+            subagentListCostUsd: Number(subagentListCostUsd.toFixed(6)),
+            subagentPromptTokens,
+            subagentCachedTokens,
+            subagentDecodeTokens
+          }
+        : {}),
       snapshotBInvalidations,
       zealotReceiptsCount:
         capturedAtifSnapshot?.decisionReceipts?.filter(
@@ -1155,7 +1261,7 @@ async function main() {
         isCloudModelId(opts.model)))
 
   let cloudAuth = undefined
-  if (wantsOpenAgentsCloud) {
+  if (wantsOpenAgentsCloud || opts.allowCloudEscalation) {
     try {
       const { loadValidOpenAgentsAuth } = await import(
         "../../apps/psionic-code/src/auth/openagentsAuth.ts"
@@ -1163,6 +1269,10 @@ async function main() {
       cloudAuth = await loadValidOpenAgentsAuth()
     } catch {
       cloudAuth = undefined
+    }
+    if (opts.allowCloudEscalation && !cloudAuth) {
+      console.error("Error: --allow-cloud-escalation requires valid OpenAgents Cloud auth (`psi login`).")
+      process.exit(2)
     }
   }
 
@@ -1223,16 +1333,20 @@ async function main() {
           : "openai-compatible"
 
   let liveCatalogPricing = undefined
-  if (opts.mode !== "plan" && opts.mode !== "calibrate-null" && opts.mode !== "calibrate-oracle" && !isLoopbackEndpointString(primaryReplicaUrl)) {
+  const catalogProbeBaseUrl =
+    opts.allowCloudEscalation && isLoopbackEndpointString(primaryReplicaUrl)
+      ? defaultOpenAgentsBase
+      : primaryReplicaUrl
+  if (opts.mode !== "plan" && opts.mode !== "calibrate-null" && opts.mode !== "calibrate-oracle" && !isLoopbackEndpointString(catalogProbeBaseUrl)) {
     try {
-      const modelsUrl = `${normalizeOpenAiEndpointUrl(primaryReplicaUrl)}/models`
+      const modelsUrl = `${normalizeOpenAiEndpointUrl(catalogProbeBaseUrl)}/models`
       const headers = {}
       const key =
         process.env["OA_API_KEY"]?.trim() ||
         configuredProvider?.apiKey ||
         process.env["OPENAGENTS_API_KEY"]?.trim() ||
         process.env["OPENAGENTS_AGENT_TOKEN"]?.trim() ||
-        (resolvedProvider === "openagents" ? cloudAuth?.accessToken : undefined)
+        ((resolvedProvider === "openagents" || opts.allowCloudEscalation) ? cloudAuth?.accessToken : undefined)
       if (key) headers["Authorization"] = `Bearer ${key}`
       const res = await fetch(modelsUrl, { headers, signal: AbortSignal.timeout(5000) })
       if (res.ok) {
@@ -1244,6 +1358,7 @@ async function main() {
       // Fallback to built-in pricing table cleanly
     }
   }
+  opts.liveCatalogPricing = liveCatalogPricing
 
   const pricingRates = resolveTBenchModelPricing({
     model: opts.model,

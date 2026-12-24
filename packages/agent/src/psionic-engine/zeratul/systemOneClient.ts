@@ -124,8 +124,32 @@ const ZealotCartridgeResponseJson = Schema.fromJsonString(ZealotCartridgeRespons
 
 const cartridgeEndpointSupportCache = new Map<
   string,
-  { readonly supported: boolean; readonly checkedAtMs: number }
+  {
+    readonly supported: boolean
+    readonly checkedAtMs: number
+    readonly mountedCartridges?: ReadonlyArray<string> | undefined
+  }
 >()
+
+const ZealotHealthCartridgesJson = Schema.fromJsonString(
+  Schema.Struct({
+    cartridges: Schema.optionalKey(Schema.Array(Schema.String))
+  })
+)
+
+function resolveMountedCartridgeId(
+  requestedId: string,
+  mounted: ReadonlyArray<string> | undefined
+): string {
+  if (!mounted || mounted.length === 0 || mounted.includes(requestedId)) {
+    return requestedId
+  }
+  const familyMatch = /^(oa\.zealot\.[A-Za-z0-9_-]+)\.v\d+(?:\.\d+)?$/.exec(requestedId)
+  if (!familyMatch || !familyMatch[1]) return requestedId
+  const prefix = `${familyMatch[1]}.v`
+  const candidates = mounted.filter((id) => id.startsWith(prefix)).sort().reverse()
+  return candidates[0] ?? requestedId
+}
 
 const MAX_ZEALOT_STATE_CHARS = 5_400
 
@@ -187,15 +211,40 @@ async function invokeCartridgeEndpointIfSupported(
   if (endpoint.source === "local" && !isStrictLoopbackUrl(root)) {
     return undefined
   }
-  const cached = cartridgeEndpointSupportCache.get(root)
+  let cached = cartridgeEndpointSupportCache.get(root)
   if (cached && !cached.supported && Date.now() - cached.checkedAtMs < 30_000) {
     return undefined
   }
+  if (!cached || cached.mountedCartridges === undefined) {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 300)
+    timer.unref?.()
+    try {
+      const hRes = await fetchImpl(`${root}/health`, { method: "GET", signal: controller.signal })
+      if (hRes.ok) {
+        const hText = await hRes.text()
+        const hParsed = Schema.decodeUnknownOption(ZealotHealthCartridgesJson)(hText)
+        if (Option.isSome(hParsed) && hParsed.value.cartridges) {
+          cached = {
+            supported: true,
+            checkedAtMs: Date.now(),
+            mountedCartridges: hParsed.value.cartridges
+          }
+          cartridgeEndpointSupportCache.set(root, cached)
+        }
+      }
+    } catch {
+      // ignore health probe failure; fall through to POST /v1/zealot/cartridge
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+  const effectiveCartridgeId = resolveMountedCartridgeId(cartridgeId, cached?.mountedCartridges)
   const raw = await postJsonWithTimeout(
     `${root}/v1/zealot/cartridge`,
     {
-      cartridge: cartridgeId,
-      cartridge_id: cartridgeId,
+      cartridge: effectiveCartridgeId,
+      cartridge_id: effectiveCartridgeId,
       superpose: true,
       ...payload
     },
@@ -204,13 +253,19 @@ async function invokeCartridgeEndpointIfSupported(
   )
   if (!raw) return undefined
   if (raw.status === 404 || raw.status === 405 || raw.status === 501) {
-    cartridgeEndpointSupportCache.set(root, { supported: false, checkedAtMs: Date.now() })
+    if (!cached?.mountedCartridges) {
+      cartridgeEndpointSupportCache.set(root, { supported: false, checkedAtMs: Date.now() })
+    }
     return undefined
   }
   if (raw.status < 200 || raw.status >= 300) {
     return undefined
   }
-  cartridgeEndpointSupportCache.set(root, { supported: true, checkedAtMs: Date.now() })
+  cartridgeEndpointSupportCache.set(root, {
+    supported: true,
+    checkedAtMs: Date.now(),
+    mountedCartridges: cached?.mountedCartridges
+  })
   const decoded = Schema.decodeUnknownOption(ZealotCartridgeResponseJson)(raw.text)
   if (Option.isNone(decoded)) return undefined
   return {

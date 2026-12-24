@@ -409,6 +409,8 @@ export class ZeratulWorkingMemory {
   private consecutiveReadOnlyRoundsCounter = 0
   private duplicateOutputStreakCounter = 0
   private pendingVerifyDirective: string | undefined
+  private system2SpecialistDigest: string | undefined
+  private system2EscalatedAtRound: number | undefined
   private recallHits = 0
   private recallTotal = 0
   private touchedEvidenceHits = 0
@@ -522,6 +524,10 @@ export class ZeratulWorkingMemory {
 
   listCachedFiles(): ReadonlyArray<ZeratulCachedFileEntry> {
     return [...this.fileCache.values()]
+  }
+
+  clearCachedFiles(): void {
+    this.fileCache.clear()
   }
 
   /**
@@ -1119,5 +1125,19 @@ export class ZeratulWorkingMemory {
     if (compact.length > 0) {
       this.pendingVerifyDirective = compact.slice(0, 480)
     }
+  }
+
+  noteSystem2SpecialistCompleted(summary: string): void {
+    this.system2SpecialistDigest = summary.trim().slice(0, 1_100) || undefined
+    this.system2EscalatedAtRound = this.roundsExecutedCounter
+  }
+
+  getSystem2SpecialistDigest(): string | undefined {
+    return this.system2SpecialistDigest
+  }
+
+  getRoundsSinceSystem2Escalation(): number | undefined {
+    if (this.system2EscalatedAtRound === undefined) return undefined
+    return Math.max(0, this.roundsExecutedCounter - this.system2EscalatedAtRound)
   }
 }

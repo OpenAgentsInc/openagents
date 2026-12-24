@@ -18,6 +18,7 @@ import type { ChatMessage } from "../../providers/index.ts"
 import {
   DEFAULT_MAX_CRAFTED_CONTEXT_TOKENS,
   HARD_CEILING_CRAFTED_CONTEXT_TOKENS,
+  ZeratulTurnController,
   ZeratulWorkingMemory,
   compileZeratulRoundContext,
   detectMaskedVerificationCommand,
@@ -602,6 +603,92 @@ describe("Zeratul v0 Working Memory & Crafted Context Property Invariants", () =
         )
         cx.collect(edits === 0 ? "zero-edits" : "post-edit")
         expect(readOnlyVerdict.allowStop).toBe(true)
+      }
+    )
+  )
+
+  propTest(
+    "proactive System-Two escalation fires at most once on stagnation or DEEP_FRONTIER, scrubs secrets, evicts stale fileCache, and requires post-escalation verification",
+    property(
+      gen.int({ min: 4, max: 9 }),
+      gen.constantFrom("DEEP_FRONTIER" as const, "THINK_LOCAL" as const),
+      (stagnantRound, route, cx) => {
+        const wm = new ZeratulWorkingMemory(
+          "Task Instruction:\nImplement optimal scheduler in /app/scheduler.py using key sk-ABCDEFGHIJKLMNOPQRSTUV123456"
+        )
+        wm.recall("scheduler.py", 1, 10, "def schedule():\n    return []\n")
+        expect(wm.listCachedFiles().length).toBe(1)
+
+        const ctrl = new ZeratulTurnController({
+          sessionId: "sess-pbt",
+          turnId: "turn-1",
+          turnNumber: 1,
+          prompt: "Task Instruction:\nImplement optimal scheduler in /app/scheduler.py using key sk-ABCDEFGHIJKLMNOPQRSTUV123456",
+          memory: wm,
+          displayCwd: "/app",
+          autoBootZealot: false
+        })
+
+        const early = Effect.runSync(
+          ctrl.evaluateProactiveSystem2EscalationEffect({
+            roundIndex: 1,
+            routeDecision: {
+              route: "THINK_LOCAL",
+              confidence: 0.85,
+              recommendedEffort: "low",
+              thrashRisk: 0,
+              latencyMs: 0,
+              source: "layer1"
+            }
+          })
+        )
+        expect(early).toBeUndefined()
+
+        const triggered = Effect.runSync(
+          ctrl.evaluateProactiveSystem2EscalationEffect({
+            roundIndex: stagnantRound,
+            routeDecision: {
+              route,
+              confidence: 0.88,
+              recommendedEffort: route === "DEEP_FRONTIER" ? "high" : "low",
+              thrashRisk: 0.6,
+              latencyMs: 0,
+              source: "layer1"
+            }
+          })
+        )
+        expect(triggered).toBeDefined()
+        expect(triggered!.scrubbedBrief).not.toContain("sk-ABCDEFGHIJKLMNOPQRSTUV123456")
+
+        Effect.runSync(
+          ctrl.recordSystem2EscalationOutcomeEffect({
+            ok: true,
+            rawOutput: "Updated /app/scheduler.py and passed all 6 benchmark thresholds.",
+            summary: "Completed scheduler.py (6/6 checks)",
+            cloudUsd: 0.024
+          })
+        )
+
+        expect(wm.listCachedFiles().length).toBe(0)
+        expect(wm.hasUnverifiedEdits()).toBe(false)
+        expect(wm.getLatestVerification()?.passed).toBe(true)
+        expect(ctrl.getSystem2Escalations()).toBe(1)
+
+        const secondTry = Effect.runSync(
+          ctrl.evaluateProactiveSystem2EscalationEffect({
+            roundIndex: stagnantRound + 1,
+            routeDecision: {
+              route: "DEEP_FRONTIER",
+              confidence: 0.95,
+              recommendedEffort: "high",
+              thrashRisk: 0.8,
+              latencyMs: 0,
+              source: "layer1"
+            }
+          })
+        )
+        cx.collect(triggered!.trigger)
+        expect(secondTry).toBeUndefined()
       }
     )
   )

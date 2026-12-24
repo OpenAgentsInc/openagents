@@ -36,6 +36,7 @@ import { buildZeratulStackPin, type ZeratulStackPin } from "./stackPin.ts"
 import {
   auditDiffSecurityEffect,
   isVerificationShellCommand,
+  scrubEscalationBriefingEffect,
   triageRoundRouteEffect,
   verifyTurnCompletionEffect,
   type ZeratulRouteDecision,
@@ -191,6 +192,18 @@ function resolveWorkspaceOrContainerRelativePath(
     relPath: trimmed.replace(/^\.\//, ""),
     absCandidate: abs.startsWith(resolvedRoot) ? abs : undefined
   }
+}
+
+export interface ZeratulProactiveEscalationDecision {
+  readonly trigger:
+    | "deep_frontier_route"
+    | "zero_edit_stagnation"
+    | "verification_or_readonly_stall"
+    | "repeated_verify_rejects"
+    | "horizon_thrash"
+  readonly reason: string
+  readonly scrubbedBrief: string
+  readonly latencyMs: number
 }
 
 export interface ZeratulRoundPreparation {
@@ -479,6 +492,13 @@ export class ZeratulTurnController {
 
         if (lower === "agent") {
           self.system2Escalations += 1
+          if (exec.ok) {
+            self.memory.clearCachedFiles()
+            self.memory.recordShellMutation({
+              command: "agent(subagent)",
+              outputExcerpt: exec.output.slice(0, 600)
+            })
+          }
         }
 
         if (lower === "read" || lower === "read_file") {
@@ -730,6 +750,204 @@ export class ZeratulTurnController {
   recordRoundUsage(inputTokens: number, outputTokens: number, cloudUsd = 0): void {
     this.localTokensUsed += Math.max(0, Math.floor(inputTokens + outputTokens))
     this.cloudUsdUsed += Math.max(0, cloudUsd)
+  }
+
+  getSystem2Escalations(): number {
+    return this.system2Escalations
+  }
+
+  shouldForcePostEscalationSynthesis(): boolean {
+    if (this.system2Escalations <= 0) return false
+    const roundsSince = this.memory.getRoundsSinceSystem2Escalation()
+    if (roundsSince === undefined || roundsSince < 2) return false
+    const latestVer = this.memory.getLatestVerification()
+    return !this.memory.hasUnverifiedEdits() && Boolean(latestVer?.passed)
+  }
+
+  evaluateProactiveSystem2EscalationEffect(input: {
+    readonly roundIndex: number
+    readonly routeDecision: ZeratulRouteDecision
+    readonly elapsedFraction?: number | undefined
+    readonly maxEscalationsPerTurn?: number | undefined
+  }): Effect.Effect<ZeratulProactiveEscalationDecision | undefined> {
+    const self = this
+    return Effect.gen(function* () {
+      const cap = Math.max(1, input.maxEscalationsPerTurn ?? 1)
+      if (self.system2Escalations >= cap) {
+        return undefined
+      }
+
+      const editsThisTurn = Math.max(0, self.memory.getEditEpoch() - self.turnStartEditEpoch)
+      const latestVer = self.memory.getLatestVerification()
+      const failedVerifies = self.memory
+        .getVerificationHistory()
+        .filter((v) => !v.passed).length
+      const hasCleanPostEditVerify =
+        editsThisTurn > 0 && !self.memory.hasUnverifiedEdits() && Boolean(latestVer?.passed)
+
+      let trigger: ZeratulProactiveEscalationDecision["trigger"] | undefined
+      let reason = ""
+
+      if (
+        input.routeDecision.route === "DEEP_FRONTIER" &&
+        input.routeDecision.confidence >= 0.72 &&
+        input.roundIndex >= 2 &&
+        !hasCleanPostEditVerify
+      ) {
+        trigger = "deep_frontier_route"
+        reason = `Zealot-Route scored DEEP_FRONTIER (${input.routeDecision.confidence.toFixed(2)}) at round ${input.roundIndex + 1}`
+      } else if (input.roundIndex >= 4 && editsThisTurn === 0) {
+        trigger = "zero_edit_stagnation"
+        reason = `${input.roundIndex} local rounds elapsed with 0 workspace mutations`
+      } else if (
+        input.roundIndex >= 4 &&
+        (failedVerifies >= 2 ||
+          (self.memory.getConsecutiveReadOnlyRounds() >= 4 && !hasCleanPostEditVerify))
+      ) {
+        trigger = "verification_or_readonly_stall"
+        reason =
+          failedVerifies >= 2
+            ? `${failedVerifies} failed verification runs at round ${input.roundIndex + 1}`
+            : `${self.memory.getConsecutiveReadOnlyRounds()} consecutive read-only rounds without verified completion`
+      } else if (self.verifyRejects >= 2) {
+        trigger = "repeated_verify_rejects"
+        reason = `${self.verifyRejects} premature/failed stop rejections in current turn`
+      } else if (
+        (input.roundIndex >= 8 && !hasCleanPostEditVerify) ||
+        input.roundIndex >= 11 ||
+        (input.elapsedFraction !== undefined &&
+          input.elapsedFraction >= 0.26 &&
+          input.roundIndex >= 5 &&
+          !hasCleanPostEditVerify)
+      ) {
+        trigger = "horizon_thrash"
+        reason = `Horizon thrash at round ${input.roundIndex + 1}${input.elapsedFraction !== undefined ? ` (${Math.round(input.elapsedFraction * 100)}% budget)` : ""}`
+      }
+
+      if (!trigger) {
+        return undefined
+      }
+
+      const t0 = performance.now()
+      const endpoint = yield* self.resolveZealotEndpointEffect()
+      const goal = self.memory.getGoalSpec()
+      const workspaceDir = self.init.displayCwd ?? self.init.cwd ?? "."
+      const envSnap = self.memory.getEnvironmentSnapshot()
+      const edits = self.memory
+        .getEditHistory()
+        .slice(-5)
+        .map((e) => `- [e${e.epoch}] ${e.path} (${e.toolName}): ${e.diffSummary}`)
+      const recentSteps = self.memory
+        .getRecentToolDigest()
+        .slice(-6)
+        .map((t) => `- [r${t.round}] ${t.toolName} (${t.ok ? "ok" : "err"}): ${t.summary}`)
+      const recentOut = self.memory
+        .getRecentToolOutputs()
+        .slice(-2)
+        .map(
+          (o) =>
+            `--- ${o.toolName} (${o.commandOrTarget}) ---\n${o.prunedOutput.slice(0, 900)}`
+        )
+
+      const rawBrief = [
+        `[System-Two Surgical Escalation (${trigger})]`,
+        `Workspace: ${workspaceDir}`,
+        "",
+        "[Objective]",
+        goal.objective.slice(0, 4_800),
+        ...(envSnap ? ["", "[Environment Snapshot]", envSnap.slice(0, 900)] : []),
+        ...(edits.length > 0 ? ["", "[Local Edits So Far]", ...edits] : []),
+        ...(recentSteps.length > 0 ? ["", "[Recent Local Steps]", ...recentSteps] : []),
+        ...(latestVer
+          ? [
+              "",
+              `[Latest Verification: exit=${latestVer.exitCode} passed=${latestVer.passed}]`,
+              latestVer.prunedOutput.slice(0, 900)
+            ]
+          : []),
+        ...(recentOut.length > 0 ? ["", "[Recent Command Outputs]", ...recentOut] : []),
+        "",
+        "[Execution Contract]",
+        `1. Complete and verify the entire Objective directly inside ${workspaceDir} using bash, read, edit, and write.`,
+        "2. For binary/SQLite/hex/math/LaTeX/optimization or multi-constraint scheduling tasks, write and run a deterministic script to compute exact answers and verify all thresholds.",
+        `3. Run an end-to-end self-test (e.g. under /tmp/selftest_*) checking every requirement, service, and output file, then remove any temporary test files or test git pushes from ${workspaceDir} and served directories before returning.`,
+        "4. Return a concise factual summary listing: (a) files created/modified, (b) exact verification commands & outputs, and (c) confirmation that temporary artifacts were cleaned."
+      ].join("\n")
+
+      const scrubbedBrief = yield* scrubEscalationBriefingEffect({
+        text: rawBrief,
+        endpoint,
+        fetchImpl: self.init.fetchImpl
+      })
+
+      return {
+        trigger,
+        reason,
+        scrubbedBrief,
+        latencyMs: Number((performance.now() - t0).toFixed(2))
+      }
+    })
+  }
+
+  recordSystem2EscalationOutcomeEffect(input: {
+    readonly ok: boolean
+    readonly rawOutput: string
+    readonly summary: string
+    readonly cloudUsd?: number | undefined
+  }): Effect.Effect<void> {
+    const self = this
+    return Effect.gen(function* () {
+      self.system2Escalations += 1
+      if (input.cloudUsd !== undefined && Number.isFinite(input.cloudUsd) && input.cloudUsd > 0) {
+        self.cloudUsdUsed += input.cloudUsd
+      }
+      const endpoint = yield* self.resolveZealotEndpointEffect()
+      const pruned = yield* pruneToolOutputWithRlmEffect({
+        rawOutput: input.rawOutput,
+        toolName: "agent",
+        ok: input.ok,
+        maxOutputChars: 2_600,
+        endpoint,
+        fetchImpl: self.init.fetchImpl
+      })
+      self.metaAttnMs += pruned.latencyMs
+      self.memory.recordToolOutput({
+        round: self.memory.getRoundsExecuted() + 1,
+        toolName: "agent",
+        commandOrTarget: "tier=escalate",
+        ok: input.ok,
+        prunedOutput: pruned.prunedText,
+        rawLineCount: pruned.rawLineCount,
+        keptLineCount: pruned.keptLineCount
+      })
+      if (input.ok) {
+        self.memory.clearCachedFiles()
+        self.init.fileStateCache?.clear()
+        self.memory.recordShellMutation({
+          command: "agent(tier=escalate)",
+          outputExcerpt: pruned.prunedText
+        })
+        self.memory.recordVerification({
+          command: "agent(tier=escalate)",
+          exitCode: 0,
+          prunedOutput: pruned.prunedText,
+          rawLineCount: pruned.rawLineCount,
+          keptLineCount: pruned.keptLineCount
+        })
+        self.memory.noteRoundCompleted([
+          {
+            name: "agent",
+            ok: true,
+            summary: input.summary.slice(0, 180),
+            readOnly: false
+          }
+        ])
+        self.memory.noteSystem2SpecialistCompleted(pruned.prunedText)
+        self.memory.setPendingVerifyDirective(
+          "System-Two specialist has ALREADY implemented, verified, and cleaned up the workspace (see SpecialistVerifiedSummary and [RecentToolOutputs]). Do NOT overwrite working files created by the specialist — run at most ONE quick read-only `ls`/`stat` check if needed, or emit your concise final summary immediately with NO tool calls."
+        )
+      }
+    })
   }
 
   checkStopCompletionEffect(input: {

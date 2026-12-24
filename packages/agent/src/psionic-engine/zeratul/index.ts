@@ -97,6 +97,7 @@ export {
   recordSessionZeratulStatusSummary,
   getLatestSessionZeratulStatusSummary,
   ZeratulTurnController,
+  type ZeratulProactiveEscalationDecision,
   type ZeratulRoundPreparation,
   type ZeratulControllerInit
 } from "./controller.ts"

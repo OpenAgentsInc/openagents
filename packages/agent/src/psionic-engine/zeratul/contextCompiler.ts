@@ -211,7 +211,22 @@ export function compileZeratulRoundContext(
   const urgentLines: Array<string> = []
   const verifyDirective = input.memory.getPendingVerifyDirective()
   if (verifyDirective) {
-    urgentLines.push(`VERIFY REQUIRED: ${verifyDirective}`)
+    urgentLines.push(
+      verifyDirective.startsWith("System-Two specialist")
+        ? verifyDirective
+        : `VERIFY REQUIRED: ${verifyDirective}`
+    )
+  }
+  const roundsSinceS2 = input.memory.getRoundsSinceSystem2Escalation()
+  if (
+    roundsSinceS2 !== undefined &&
+    roundsSinceS2 >= 1 &&
+    !input.memory.hasUnverifiedEdits() &&
+    input.memory.getLatestVerification()?.passed
+  ) {
+    urgentLines.push(
+      "SPECIALIST VERIFIED COMPLETE: System-Two specialist completed and verified the solution, and your post-escalation check passed. Emit your concise final summary NOW with NO tool calls."
+    )
   }
   const secFindings = input.memory.getActiveSecurityFindings()
   if (secFindings.length > 0) {
@@ -271,6 +286,10 @@ export function compileZeratulRoundContext(
   }
   if (input.priorTurnTailSummary && input.roundIndex === 0) {
     wmLines.push(`PriorSessionContext: ${input.priorTurnTailSummary}`)
+  }
+  const specialistDigest = input.memory.getSystem2SpecialistDigest()
+  if (specialistDigest) {
+    wmLines.push(`SpecialistVerifiedSummary: ${specialistDigest.slice(0, 650)}`)
   }
   const edits = input.memory.getEditHistory()
   if (edits.length > 0) {

@@ -83,6 +83,7 @@ async function fetchOpenAgentsUsdBalance(
     }
     const raw = (await res.json()) as {
       readonly usd_credits_micros?: unknown
+      readonly credits?: { readonly balanceUsdMicros?: unknown } | undefined
       readonly authenticated?: unknown
     }
     if (raw.authenticated === false) {
@@ -92,9 +93,10 @@ async function fetchOpenAgentsUsdBalance(
         error: "OpenAgents Cloud credentials are no longer authenticated. Run /login."
       }
     }
+    const rawMicros = raw.usd_credits_micros ?? raw.credits?.balanceUsdMicros
     const micros =
-      typeof raw.usd_credits_micros === "number" && Number.isFinite(raw.usd_credits_micros)
-        ? raw.usd_credits_micros
+      typeof rawMicros === "number" && Number.isFinite(rawMicros)
+        ? rawMicros
         : undefined
     return {
       ok: true,
@@ -288,16 +290,13 @@ export function createPsionicCloudHarnessAdapter(
         const rates = resolveModelPricing(resolvedModel, "openagents")
         const maxSpendUsd = input.maxSpendUsd
 
-        let estimatedUsd = 0
-        const innerSession = factory({
-          endpoint,
-          effort,
-          maxSpendUsd
-        })
+        let estimatedUsd = 0, totalInputTokens = 0, totalCachedInputTokens = 0, totalOutputTokens = 0
+        const innerSession = factory({ endpoint, effort, maxSpendUsd })
 
         // Wrap child stream to meter USD spend live, enforce per-subagent USD cap,
         // and rewrite HTTP 402/401 errors with actionable OpenAgents USD credits guidance.
-        const meteredSession: SubagentSessionLike = {
+        const meteredSession: SubagentSessionLike & { readonly getCloudUsageTotals: () => { readonly model: string; readonly inputTokens: number; readonly cachedInputTokens: number; readonly outputTokens: number; readonly listCostUsd: number } } = {
+          getCloudUsageTotals: () => ({ model: resolvedModel, inputTokens: totalInputTokens, cachedInputTokens: totalCachedInputTokens, outputTokens: totalOutputTokens, listCostUsd: estimatedUsd }),
           streamTurn: (userPrompt, streamOpts) => {
             const capAbort = new AbortController()
             const parentSignal = streamOpts?.signal
@@ -320,6 +319,9 @@ export function createPsionicCloudHarnessAdapter(
                 Stream.tap((event: ChatTurnEvent) =>
                   Effect.sync(() => {
                     if (event._tag === "Done" && event.usage) {
+                      totalInputTokens += Math.max(0, Math.floor(event.usage.inputTokens ?? 0))
+                      totalCachedInputTokens += Math.max(0, Math.floor(event.usage.cachedInputTokens ?? 0))
+                      totalOutputTokens += Math.max(0, Math.floor(event.usage.outputTokens ?? 0))
                       const turnUsd = computeUsageCostUsd({
                         inputTokens: event.usage.inputTokens,
                         cachedInputTokens: event.usage.cachedInputTokens,

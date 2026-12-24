@@ -7,6 +7,7 @@ import type { DecisionEndpoint } from "@openagentsinc/agent/providers/systemOneD
 import { CORE_PLUGIN_IDS } from "@openagentsinc/shared/core-plugin-catalog.ts"
 import * as Effect from "effect/Effect"
 import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
+import type { SessionDelegationHost } from "../capabilities/delegates.types.ts"
 import { resolveActiveDecisionEndpoint } from "../chat/decisionGate.ts"
 import type { ChatEndpoint, ChatUsage } from "../chat/provider.ts"
 import type { TurnLoopHost } from "../chat/sessionTypes.ts"
@@ -38,6 +39,7 @@ export interface TurnPrefixContinuityHost {
       ) => void)
     | undefined
   readonly consumeContextDeltaBlock?: (() => string) | undefined
+  readonly getDelegationHost?: (() => SessionDelegationHost | undefined) | undefined
 }
 
 export type PrefixAwareTurnLoopHost = TurnLoopHost & TurnPrefixContinuityHost
@@ -348,6 +350,7 @@ export interface SessionTurnLoopTarget {
     sentInlineTools: ReadonlyArray<ReturnType<typeof toWireToolDefinitions>[number]>
   ): void
   consumeContextDeltaBlock?(): string
+  getDelegationHost?(): SessionDelegationHost | undefined
 }
 
 type PublicTurnLoopHostKeys =
@@ -492,6 +495,9 @@ export function buildSessionTurnLoopHost(
       : {}),
     ...(session.consumeContextDeltaBlock
       ? { consumeContextDeltaBlock: () => session.consumeContextDeltaBlock!() }
+      : {}),
+    ...(session.getDelegationHost
+      ? { getDelegationHost: () => session.getDelegationHost!() }
       : {})
   }
 }
