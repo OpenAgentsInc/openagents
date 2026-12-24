@@ -9,6 +9,7 @@ Design and execution specs for building OpenAgents' web frontend and cloud contr
 | [`half-day-sprint.md`](half-day-sprint.md) | Time-boxed 4-hour feasibility sprint and Go/No-Go gate: wire a live `@effect/ui` streaming chat UI (`VirtualList` + `Markdown` + `Query.StreamService` + `DevTools` MCP) directly to the compiled `oa-worker` binary. |
 | [`sprint-results.md`](sprint-results.md) | Completed sprint scorecard (**GO**), real measured E2E/browser/MCP/bundle results, and technical findings from [`apps/openagents-effect-spike/`](../../apps/openagents-effect-spike/README.md). |
 | [`full-architecture.md`](full-architecture.md) | Target production architecture: Effect v4 control plane, long-lived Linux `oa-worker` sandbox bridge, canonical `openagents.chat.event.v2` / `mcworker-wire` schema mapping, `@effect/ui` frontend decomposition, deployment, phased rollout, and optional future Coax-to-WASM kernel. |
+| [`../architecture/2026-12-24-effect-in-coax-and-coalesce-3d-ui-spec.md`](../architecture/2026-12-24-effect-in-coax-and-coalesce-3d-ui-spec.md) | **Effect in Coax, 3D-Centric Coax UI & Unified Coalesce Architecture (`2026-12-24`):** Takes the best of Effect v4 and `anomalyco/blood` (`v0.0.19`) into Coax (`#service`, `#layer`, `#provide`, `#fails` + `#transaction`, `#budget(heap_allocs = 0)`, `SimClock`, `.coax-store` `PURE` test memoization) and `coax/lib/ui_core/backend/gpu.coax` + `ui3d/*` inside [Coalesce](../mobile/coalesce-spec.md). |
 
 ## Core Decisions
 

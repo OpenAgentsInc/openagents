@@ -16,4 +16,5 @@ Canonical specifications and references for on-device dictation, hardware-AEC au
 - **Mobile Architecture & Coalesce Framework:**
   - [`docs/mobile/psionic-code-mobile-spec.md`](../mobile/psionic-code-mobile-spec.md)
   - [`docs/mobile/coalesce-spec.md`](../mobile/coalesce-spec.md) — unifies Native Voice (`#15077`), Psionic, **Effect-in-Coax**, and **3-tier Coax UI/3D rendering** (including Tier-3 cross-platform GPUI-style Pure-GPU HUDs with `0` WebView RAM for Pair & full-screen Voice Calls)
+  - [`docs/architecture/2026-12-24-effect-in-coax-and-coalesce-3d-ui-spec.md`](../architecture/2026-12-24-effect-in-coax-and-coalesce-3d-ui-spec.md) — companion Effect-in-Coax (`#service`/`#layer`/`#provide`, `#budget(heap_allocs = 0)`) & 4-phase Coax 3D `slab` specification
   - [`docs/mobile/pure-gpu-pair-hud-spec.md`](../mobile/pure-gpu-pair-hud-spec.md) — shipped zero-WebKit Pure-GPU Pair HUD reference (`0.7.0` build `12`) and cross-platform backend table

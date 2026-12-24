@@ -141,7 +141,7 @@ Without adopting `pkg/ui` itself, four low-level invariants from `pkg/ui` (`BLD-
 
 ## 7. 2026-12-24 Coalesce Addendum — Extending Coax to UI/3D & Absorbing Effect into Coax
 
-Following the shipped **zero-WebKit Pure-GPU Pair HUD (`0.7.0` build `12`, [pure-gpu-pair-hud-spec.md](pure-gpu-pair-hud-spec.md))** and **Coalesce Native Voice (Epic `#15077`, [../voice/psionic-mobile-native-voice-spec.md](../voice/psionic-mobile-native-voice-spec.md))**, **Coalesce** ([coalesce-spec.md](coalesce-spec.md)) adopts a refined position relative to §1.1 / Skip Row 1 above:
+Following the shipped **zero-WebKit Pure-GPU Pair HUD (`0.7.0` build `12`, [pure-gpu-pair-hud-spec.md](pure-gpu-pair-hud-spec.md))** and **Coalesce Native Voice (Epic `#15077`, [../voice/psionic-mobile-native-voice-spec.md](../voice/psionic-mobile-native-voice-spec.md))**, **Coalesce** ([coalesce-spec.md](coalesce-spec.md), companion language/3D spec [../architecture/2026-12-24-effect-in-coax-and-coalesce-3d-ui-spec.md](../architecture/2026-12-24-effect-in-coax-and-coalesce-3d-ui-spec.md)) adopts a refined position relative to §1.1 / Skip Row 1 above:
 
 - **Unchanged — Hard Reject of `blood 0.0.x` & Blood `pkg/ui`:** We still take zero runtime dependency on `anomalyco/blood`, avoid `callee_facts` body-inferred borrow summaries, avoid `f(p, g(mut p))` soundness holes / `unsup:closure` limits, and keep dense scrolling docs/diffs and `PMU1` OTA screens in `@openagentsinc/ui`.
 - **New Direction — Extend Coax to Cross-Platform UI/3D & Absorb the Best of Effect into Coax:**
