@@ -2,7 +2,8 @@
 
 **Date:** 2026-12-23  
 **Status:** Canonical Architecture & Implementation Specification (`ZRT-01` → `ZRT-06`)  
-**Product Surface:** First-class selectable agent in **Psionic Code** (`apps/psionic-code`: `/agent zeratul`, `--agent zeratul`, and primary agent/model selector)  
+**Product Surface:** First-class selectable agent in **Psionic Code** (`apps/psionic-code`: `Shift+Tab` primary cycle, **default when local `PQ4A` is installed**, `/agent zeratul`, `--agent zeratul`, and primary agent/model selector)  
+**Implementation Delegation Brief:** [`docs/psionic/delegation/zeratul-v0-psionic-code-brief.md`](./delegation/zeratul-v0-psionic-code-brief.md) (`PsionicEngine` integration, `Shift+Tab`, PQ4A default, Zealot + `ZCT1` auto-download)  
 **Default Base Executor:** **`PQ4A`** (`Qwen4-35B-A3B` MoE + `psionic-surgical-lora` + `DFlash2` drafter), backed by heterogeneous local, mesh/Pylon, external-harness, and cloud System Two escalation  
 **Companion Specifications:**
 - [Episode 313 — Introducing Psionic Zealot 96M](../../docs/psionic/2026-12-23-stackable-zealot-cartridges-plain-english.md) · [System One, Zealot & Full Model Fleet](./2026-12-23-system-one-zealot-vision-and-model-fleet.md)
