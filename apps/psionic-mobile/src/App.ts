@@ -269,6 +269,15 @@ import {
   type ZealotGymSubView,
   type ZealotLayer1Override
 } from "./zealotGym.ts"
+import { buildBrowserZealotProbe } from "./zealotBrowserFallback.ts"
+import {
+  buildZeratulActionPlan,
+  evaluateZeratulFileWithProbe,
+  findZeratulCodebasePack,
+  ZERATUL_ROUTE_CANDIDATES,
+  type ZeratulBurstRun,
+  type ZeratulFileDecisions
+} from "./zeratulBurst.ts"
 
 export type MobileTab = "inbox" | "thread" | "hosts" | "gym"
 export type MobileDiffScope = "all" | "uncommitted" | "turn"
@@ -342,7 +351,7 @@ export interface TranscriptItemView {
 
 const MobileTabSchema = Schema.Literals(["inbox", "thread", "hosts", "gym"])
 const InboxHarnessFilterSchema = Schema.Literals(["all", "active", "antigravity", "psionic"])
-const ZealotSubViewSchema = Schema.Literals(["control", "playground", "redact", "bench"])
+const ZealotSubViewSchema = Schema.Literals(["control", "playground", "redact", "bench", "zeratul"])
 const ZealotBackendModeSchema = Schema.Literals(["auto", "metal", "neon"])
 const ZealotLayer1OverrideSchema = Schema.Literals(["auto", "allow", "prompt", "block"])
 const MobileDiffScopeSchema = Schema.Literals(["all", "uncommitted", "turn"])
@@ -994,6 +1003,16 @@ export const MobileMsg = UiSchema.TaggedEnum({
     receipt: Schema.Unknown,
     status: Schema.optional(Schema.Unknown)
   },
+  ZeratulSelectPack: { packId: Schema.String },
+  ZeratulRunBurstRequested: {},
+  ZeratulBurstProgressUpdated: { run: Schema.Unknown },
+  ZeratulBurstCompleted: {
+    run: Schema.Unknown,
+    status: Schema.optional(Schema.Unknown)
+  },
+  ZeratulApplyGuardsRequested: {},
+  ZeratulToggleMicroContextRequested: {},
+  ZeratulToggleFileRequested: { fileId: Schema.String },
   ZealotExportReceiptRequested: {},
   ZealotReceiptExported: { shared: Schema.Boolean },
   ZealotOperationFailed: { message: Schema.String },
@@ -1075,6 +1094,7 @@ const deliveredAttachmentsByMessageId = new Map<string, ReadonlyArray<Transcript
 const deliveredAttachmentsByPromptKey = new Map<string, ReadonlyArray<TranscriptAttachmentBadge>>()
 let notifyUiFromOutbox: (() => void) | undefined
 let notifyZealotBenchProgress: ((progress: ZealotBenchProgress) => void) | undefined
+let notifyZeratulBurstProgress: ((run: ZeratulBurstRun) => void) | undefined
 
 function stripBulkyDataUrlWhenTicketed(
   badge: TranscriptAttachmentBadge
@@ -5084,6 +5104,9 @@ const bridgeRuntimeStream = (focusedStreamId: string | undefined): Stream.Stream
         notifyZealotBenchProgress = (progress) => {
           Queue.offerUnsafe(queue, MobileMsg.ZealotBenchProgressUpdated({ progress }))
         }
+        notifyZeratulBurstProgress = (run) => {
+          Queue.offerUnsafe(queue, MobileMsg.ZeratulBurstProgressUpdated({ run }))
+        }
 
         const onVis = (): void => {
           if (typeof document !== "undefined") {
@@ -5206,6 +5229,7 @@ const bridgeRuntimeStream = (focusedStreamId: string | undefined): Stream.Stream
           unsubZealot()
           notifyUiFromOutbox = undefined
           notifyZealotBenchProgress = undefined
+          notifyZeratulBurstProgress = undefined
           batcher.dispose()
           if (typeof document !== "undefined") {
             document.removeEventListener("visibilitychange", onVis)
@@ -5976,6 +6000,170 @@ const ZealotRunMaxSpeedCommand = Command.make(
     )
 )
 
+const ZeratulRunBurstCommand = Command.make(
+  "psionic-mobile/ZeratulRunBurst",
+  {
+    args: {
+      packId: Schema.String,
+      preferredBackend: Schema.optional(ZealotBackendModeSchema),
+      tryAutoLoad: Schema.Boolean,
+      startedAtMs: Schema.Number
+    },
+    mode: "switch"
+  },
+  ({ packId, preferredBackend, tryAutoLoad, startedAtMs }) =>
+    Effect.tryPromise(async () => {
+      const pack = findZeratulCodebasePack(packId)
+      let updatedStatus: MobileZealotStatus | undefined
+      let backend: string = preferredBackend ?? "auto"
+      let simulated = false
+
+      if (tryAutoLoad) {
+        try {
+          const loadRes = await invokeMobileBridgeRpc(
+            "zealot.load",
+            preferredBackend ? { preferredBackend } : {}
+          )
+          updatedStatus = loadRes.zealotStatus
+          backend = loadRes.zealotStatus?.activeBackend ?? backend
+        } catch {
+          simulated = true
+        }
+      }
+
+      const fileDecisions: Array<ZeratulFileDecisions> = []
+      const t0 = performance.now()
+      let totalKernelMs = 0
+      let totalLines = 0
+      const animateBurst =
+        typeof window !== "undefined" &&
+        typeof document !== "undefined" &&
+        typeof requestAnimationFrame === "function"
+
+      for (let idx = 0; idx < pack.files.length; idx += 1) {
+        const file = pack.files[idx]!
+        const elapsedBefore = Math.max(0.1, performance.now() - t0)
+        notifyZeratulBurstProgress?.({
+          packId: pack.id,
+          status: "running",
+          startedAtMs,
+          elapsedWallMs: elapsedBefore,
+          totalKernelMs,
+          backend,
+          simulated,
+          completedFiles: fileDecisions.length,
+          totalFiles: pack.files.length,
+          activeFilePath: file.path,
+          activeCartridgeIndex: idx % 5,
+          decisionsPerSec:
+            totalKernelMs > 0 ? (fileDecisions.length * 5) / (totalKernelMs / 1000) : 0,
+          linesPerSec: totalKernelMs > 0 ? totalLines / (totalKernelMs / 1000) : 0,
+          fileDecisions: [...fileDecisions],
+          guardsApplied: false,
+          showMicroContext: false
+        })
+
+        let probeRes: MobileZealotProbeResult | undefined
+        let fileUsedFallback = false
+        try {
+          const rpc = await invokeMobileBridgeRpc("zealot.probe", {
+            text: file.snippet,
+            candidateOptions: [...ZERATUL_ROUTE_CANDIDATES],
+            ...(preferredBackend ? { backendOverride: preferredBackend } : {})
+          })
+          probeRes = rpc.zealotProbe
+        } catch {
+          fileUsedFallback = true
+          simulated = true
+        }
+
+        if (!probeRes) {
+          fileUsedFallback = true
+          simulated = true
+          probeRes = buildBrowserZealotProbe({
+            text: file.snippet,
+            candidateOptions: [...ZERATUL_ROUTE_CANDIDATES],
+            ...(preferredBackend ? { backendOverride: preferredBackend } : {})
+          })
+        }
+
+        backend = probeRes.backend || backend
+        const dec = evaluateZeratulFileWithProbe(file, probeRes, fileUsedFallback)
+        fileDecisions.push(dec)
+        totalKernelMs += dec.latencyMs
+        totalLines += file.totalLines
+
+        const elapsedNow = Math.max(0.1, performance.now() - t0)
+        const decisionsPerSec =
+          totalKernelMs > 0 ? (fileDecisions.length * 5) / (totalKernelMs / 1000) : 0
+        const linesPerSec = totalKernelMs > 0 ? totalLines / (totalKernelMs / 1000) : 0
+
+        notifyZeratulBurstProgress?.({
+          packId: pack.id,
+          status: "running",
+          startedAtMs,
+          elapsedWallMs: elapsedNow,
+          totalKernelMs,
+          backend,
+          simulated,
+          completedFiles: fileDecisions.length,
+          totalFiles: pack.files.length,
+          activeFilePath: file.path,
+          activeCartridgeIndex: (idx + 1) % 5,
+          decisionsPerSec,
+          linesPerSec,
+          fileDecisions: [...fileDecisions],
+          guardsApplied: false,
+          showMicroContext: false
+        })
+
+        if (animateBurst && idx < pack.files.length - 1) {
+          await new Promise<void>((resolve) => {
+            setTimeout(resolve, 26)
+          })
+        }
+      }
+
+      const elapsedWallMs = Math.max(0.1, performance.now() - t0)
+      const plan = buildZeratulActionPlan(pack, fileDecisions)
+      const finalRun: ZeratulBurstRun = {
+        packId: pack.id,
+        status: "done",
+        startedAtMs,
+        elapsedWallMs: Number(elapsedWallMs.toFixed(1)),
+        totalKernelMs: Number(totalKernelMs.toFixed(2)),
+        backend,
+        simulated,
+        completedFiles: fileDecisions.length,
+        totalFiles: pack.files.length,
+        activeCartridgeIndex: 4,
+        decisionsPerSec:
+          totalKernelMs > 0 ? Number(((fileDecisions.length * 5) / (totalKernelMs / 1000)).toFixed(1)) : 0,
+        linesPerSec: totalKernelMs > 0 ? Number((totalLines / (totalKernelMs / 1000)).toFixed(1)) : 0,
+        fileDecisions,
+        plan,
+        guardsApplied: false,
+        showMicroContext: false
+      }
+
+      try {
+        await invokeMobileBridgeRpc("device.haptic", { style: "medium" })
+      } catch {
+        // Optional haptic feedback on native shells
+      }
+
+      return { run: finalRun, status: updatedStatus }
+    }).pipe(
+      Effect.match({
+        onSuccess: ({ run, status }) => MobileMsg.ZeratulBurstCompleted({ run, status }),
+        onFailure: (err) =>
+          MobileMsg.ZealotOperationFailed({
+            message: unwrapCommandErrorMessage(err, "Zeratul burst failed")
+          })
+      })
+    )
+)
+
 const ZealotExportReceiptCommand = Command.make(
   "psionic-mobile/ZealotExportReceipt",
   {
@@ -6015,7 +6203,8 @@ function readInitialGymQueryIntent(): {
       rawSub === "control" ||
       rawSub === "playground" ||
       rawSub === "redact" ||
-      rawSub === "bench"
+      rawSub === "bench" ||
+      rawSub === "zeratul"
         ? rawSub
         : undefined
     return { openGym, subView }
@@ -6507,7 +6696,8 @@ export const PsionicMobileApp = Html.component({
           rawSub === "control" ||
           rawSub === "playground" ||
           rawSub === "redact" ||
-          rawSub === "bench"
+          rawSub === "bench" ||
+          rawSub === "zeratul"
             ? rawSub
             : gym0.subView
         const rawPreset = sp?.get("preset")
@@ -9949,6 +10139,135 @@ export const PsionicMobileApp = Html.component({
         }
       })
     },
+    ZeratulSelectPack: ($, { packId }) => {
+      const gym = asZealotGymState($.model.zealotGym)
+      const pack = findZeratulCodebasePack(packId)
+      return $.set({
+        ...$.model,
+        zealotGym: {
+          ...gym,
+          zeratulPackId: pack.id,
+          error: undefined
+        }
+      })
+    },
+    ZeratulRunBurstRequested: ($) => {
+      const gym = asZealotGymState($.model.zealotGym)
+      const pack = findZeratulCodebasePack(gym.zeratulPackId)
+      const startedAtMs = Date.now()
+      const tryAutoLoad =
+        gym.status?.sha256Verified === true && gym.status?.loaded !== true
+      const backend =
+        gym.status?.activeBackend ?? gym.status?.preferredBackend ?? "auto"
+      const initialRun: ZeratulBurstRun = {
+        packId: pack.id,
+        status: "running",
+        startedAtMs,
+        elapsedWallMs: 0,
+        totalKernelMs: 0,
+        backend,
+        simulated: false,
+        completedFiles: 0,
+        totalFiles: pack.files.length,
+        activeFilePath: pack.files[0]?.path,
+        activeCartridgeIndex: 0,
+        decisionsPerSec: 0,
+        linesPerSec: 0,
+        fileDecisions: [],
+        guardsApplied: false,
+        showMicroContext: false
+      }
+      return $.set({
+        ...$.model,
+        zealotGym: {
+          ...gym,
+          busy: true,
+          busyAction: "zeratul_burst",
+          zeratulRun: initialRun,
+          error: undefined
+        }
+      }).run(
+        ZeratulRunBurstCommand.make({
+          packId: pack.id,
+          preferredBackend: gym.status?.preferredBackend,
+          tryAutoLoad,
+          startedAtMs
+        })
+      )
+    },
+    ZeratulBurstProgressUpdated: ($, { run }) => {
+      const gym = asZealotGymState($.model.zealotGym)
+      if (!gym.busy || gym.busyAction !== "zeratul_burst") {
+        return $.set($.model)
+      }
+      return $.set({
+        ...$.model,
+        zealotGym: {
+          ...gym,
+          zeratulRun: run as ZeratulBurstRun
+        }
+      })
+    },
+    ZeratulBurstCompleted: ($, { run, status }) => {
+      const gym = asZealotGymState($.model.zealotGym)
+      return $.set({
+        ...$.model,
+        zealotGym: {
+          ...gym,
+          busy: false,
+          busyAction: undefined,
+          status: status ? (status as MobileZealotStatus) : gym.status,
+          zeratulRun: run as ZeratulBurstRun,
+          error: undefined
+        }
+      })
+    },
+    ZeratulApplyGuardsRequested: ($) => {
+      const gym = asZealotGymState($.model.zealotGym)
+      if (!gym.zeratulRun) return $.set($.model)
+      const nextApplied = !gym.zeratulRun.guardsApplied
+      triggerMobileHaptic("light")
+      return $.set({
+        ...$.model,
+        zealotGym: {
+          ...gym,
+          zeratulRun: {
+            ...gym.zeratulRun,
+            guardsApplied: nextApplied,
+            showMicroContext: nextApplied ? true : gym.zeratulRun.showMicroContext
+          }
+        }
+      })
+    },
+    ZeratulToggleMicroContextRequested: ($) => {
+      const gym = asZealotGymState($.model.zealotGym)
+      if (!gym.zeratulRun) return $.set($.model)
+      return $.set({
+        ...$.model,
+        zealotGym: {
+          ...gym,
+          zeratulRun: {
+            ...gym.zeratulRun,
+            showMicroContext: !gym.zeratulRun.showMicroContext
+          }
+        }
+      })
+    },
+    ZeratulToggleFileRequested: ($, { fileId }) => {
+      const gym = asZealotGymState($.model.zealotGym)
+      if (!gym.zeratulRun) return $.set($.model)
+      return $.set({
+        ...$.model,
+        zealotGym: {
+          ...gym,
+          zeratulRun: {
+            ...gym.zeratulRun,
+            expandedFileId:
+              gym.zeratulRun.expandedFileId === fileId ? undefined : fileId
+          }
+        }
+      })
+    },
     ZealotExportReceiptRequested: ($) => {
       const gym = asZealotGymState($.model.zealotGym)
       const exportPayload = gym.benchReceipt
@@ -13177,7 +13496,12 @@ export const PsionicMobileApp = Html.component({
         onRunRedact: MobileMsg.ZealotRunRedactRequested(),
         onRunBench: MobileMsg.ZealotRunBenchRequested(),
         onRunMaxSpeed: MobileMsg.ZealotRunMaxSpeedRequested(),
-        onExportReceipt: MobileMsg.ZealotExportReceiptRequested()
+        onExportReceipt: MobileMsg.ZealotExportReceiptRequested(),
+        onSelectZeratulPack: (packId) => MobileMsg.ZeratulSelectPack({ packId }),
+        onRunZeratulBurst: MobileMsg.ZeratulRunBurstRequested(),
+        onApplyZeratulGuards: MobileMsg.ZeratulApplyGuardsRequested(),
+        onToggleZeratulMicroContext: MobileMsg.ZeratulToggleMicroContextRequested(),
+        onToggleZeratulFile: (fileId) => MobileMsg.ZeratulToggleFileRequested({ fileId })
       })
 
     if (hosts.length === 0 && !cloudAccount.loggedIn) {
@@ -13195,30 +13519,36 @@ export const PsionicMobileApp = Html.component({
               className: "pm-shell-spotlight",
               testId: "mobile-arcade-spotlight"
             }),
-            h.div.class("pm-top-chrome pm-top-chrome-compact").children(
-              h.header.class("pm-header pm-header-compact").children(
-                h.div.class("pm-brand pm-brand-nav").children(
-                  RingGlyph(h, { state: "mark", size: 14, testId: "brand-mark" }),
-                  renderActionButton({
-                    size: "xs",
-                    onClick: MobileMsg.CloseUnpairedGymRequested(),
-                    testId: "zealot-gym-back-btn",
-                    label: "Back"
-                  }),
-                  InlinePair(h, {
-                    primary: "Zealot Gym",
-                    muted: "On-device"
+            h.header.class("pm-appbar pm-appbar-thread").children(
+              h.div.class("pm-appbar-left").children(
+                h.button
+                  .class("pm-appbar-icon-btn pm-appbar-back-btn")
+                  .attrs({
+                    type: "button",
+                    "aria-label": "Back",
+                    "data-testid": "zealot-gym-back-btn"
                   })
-                ),
-                h.div.class("pm-status-cluster").children(
-                  zealotGym.busy
-                    ? ArcadeActivityIndicator(h, {
-                        type: "small",
-                        size: 18,
-                        strokeWidth: 2,
-                        testId: "header-arcade-spinner"
+                  .on("click", MobileMsg.CloseUnpairedGymRequested())
+                  .children(
+                    h.svg
+                      .attrs({
+                        width: "16",
+                        height: "16",
+                        viewBox: "0 0 24 24",
+                        fill: "none",
+                        stroke: "currentColor",
+                        "stroke-width": "2.2",
+                        "stroke-linecap": "round",
+                        "stroke-linejoin": "round",
+                        "aria-hidden": "true"
                       })
-                    : null,
+                      .children(h.path.attrs({ d: "M15 18l-6-6 6-6" })),
+                    h.span.class("sr-only").children("Back")
+                  )
+              ),
+              h.div.class("pm-appbar-title-stack").children(
+                h.div.class("pm-appbar-title-main").children("Zealot Gym"),
+                h.div.class("pm-appbar-title-sub").children(
                   RingGlyph(h, {
                     state: zealotGym.busy
                       ? "working"
@@ -13229,8 +13559,21 @@ export const PsionicMobileApp = Html.component({
                     size: 10,
                     label: zealotGym.busy ? "Working" : "Idle",
                     testId: "status-ring"
-                  })
+                  }),
+                  h.span
+                    .class("pm-appbar-title-sub-text")
+                    .children(zealotGym.status?.loaded ? "On-device · Loaded" : "On-device")
                 )
+              ),
+              h.div.class("pm-appbar-right").children(
+                zealotGym.busy
+                  ? ArcadeActivityIndicator(h, {
+                      type: "small",
+                      size: 18,
+                      strokeWidth: 2,
+                      testId: "header-arcade-spinner"
+                    })
+                  : null
               )
             ),
             renderZealotGym()

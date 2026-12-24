@@ -11,10 +11,7 @@
 import type { Html } from "effect/ui/html"
 import { Tabs as KitTabs } from "effect/ui/kit"
 import {
-  ArcadeArwesButton,
-  ArcadeButton,
   ArcadeCopyButton,
-  ArcadeFrame,
   InlinePair,
   RingGlyph,
   Row,
@@ -36,8 +33,15 @@ import {
   ZEALOT_TOTAL_BUNDLE_BYTES,
   ZEALOT_ZQ8_SHA256
 } from "./zealotBrowserFallback.ts"
+import {
+  findZeratulCodebasePack,
+  ZERATUL_CODEBASE_PACKS,
+  type ZeratulBurstRun,
+  type ZeratulFileDecisions,
+  type ZeratulRouteTier
+} from "./zeratulBurst.ts"
 
-export type ZealotGymSubView = "control" | "playground" | "redact" | "bench"
+export type ZealotGymSubView = "control" | "playground" | "redact" | "bench" | "zeratul"
 export type ZealotLayer1Override = "auto" | "allow" | "prompt" | "block"
 export type ZealotGymBusyAction =
   | "download"
@@ -50,6 +54,7 @@ export type ZealotGymBusyAction =
   | "redact"
   | "bench"
   | "max_speed"
+  | "zeratul_burst"
   | "share"
 
 export const ZEALOT_PLAYGROUND_INPUT_ID = "pm-zealot-playground-input"
@@ -340,6 +345,8 @@ export interface ZealotGymState {
   readonly benchReceipt?: MobileZealotBenchReceipt | undefined
   readonly maxSpeedReceipt?: MobileZealotMaxSpeedReceipt | undefined
   readonly leakDrillReceipt?: MobileZealotBenchReceipt["leakDrill"] | undefined
+  readonly zeratulPackId: string
+  readonly zeratulRun?: ZeratulBurstRun | undefined
   readonly shareNotice?: string | undefined
   readonly error?: string | undefined
 }
@@ -349,6 +356,7 @@ export function createInitialZealotGymState(
 ): ZealotGymState {
   const defaultPlay = ZEALOT_PLAYGROUND_PRESETS[3]!
   const defaultRedact = ZEALOT_REDACT_PRESETS[0]!
+  const defaultZeratul = ZERATUL_CODEBASE_PACKS[0]!
   return {
     subView: "control",
     busy: false,
@@ -359,6 +367,7 @@ export function createInitialZealotGymState(
     shuffleCount: 0,
     redactPresetId: defaultRedact.id,
     redactInput: defaultRedact.sampleInput,
+    zeratulPackId: defaultZeratul.id,
     ...overrides
   }
 }
@@ -553,9 +562,32 @@ export interface RenderZealotGymProps<Msg> {
   readonly onRunBench: Msg
   readonly onRunMaxSpeed: Msg
   readonly onExportReceipt: Msg
+  readonly onSelectZeratulPack: (packId: string) => Msg
+  readonly onRunZeratulBurst: Msg
+  readonly onApplyZeratulGuards: Msg
+  readonly onToggleZeratulMicroContext: Msg
+  readonly onToggleZeratulFile: (fileId: string) => Msg
 }
 
-export function renderMobileWordTabs<Msg, Value extends string>(
+export function ZealotCard<Msg>(
+  h: Html.H<Msg>,
+  opts: {
+    readonly key?: string | undefined
+    readonly alwaysShowBackground?: boolean | undefined
+    readonly internalSquareSize?: number | undefined
+    readonly className?: string | undefined
+    readonly testId?: string | undefined
+    readonly children: ReadonlyArray<UiSlot<Msg, never>>
+  }
+) {
+  return h.section
+    .key(opts.key ?? opts.testId ?? "zealot-card")
+    .class("pm-zealot-card")
+    .attrs(opts.testId ? { "data-testid": opts.testId } : {})
+    .children(...opts.children)
+}
+
+function renderMobileWordTabs<Msg, Value extends string>(
   h: Html.H<Msg>,
   options: {
     readonly key?: string | undefined
@@ -564,6 +596,7 @@ export function renderMobileWordTabs<Msg, Value extends string>(
     readonly value: Value
     readonly onSelect: (value: Value) => Msg
     readonly testId?: string | undefined
+    readonly segmented?: boolean | undefined
   }
 ) {
   return KitTabs(h, {
@@ -580,7 +613,7 @@ export function renderMobileWordTabs<Msg, Value extends string>(
       tabs
         .list(
           h.div
-            .class("oa-word-switcher")
+            .class(options.segmented ? "pm-zealot-seg-track" : "oa-word-switcher")
             .attrs({ "aria-label": options.label, "data-testid": options.testId })
         )
         .children(
@@ -589,7 +622,13 @@ export function renderMobileWordTabs<Msg, Value extends string>(
               .tab({
                 element: h.button
                   .key(`word-${entry.value}`)
-                  .class("oa-word-switcher-word")
+                  .class(
+                    options.segmented
+                      ? options.value === entry.value
+                        ? "pm-zealot-seg-tab is-active"
+                        : "pm-zealot-seg-tab"
+                      : "oa-word-switcher-word"
+                  )
                   .attrs({
                     "data-testid": options.testId
                       ? `${options.testId}-${entry.value}`
@@ -608,6 +647,8 @@ function renderGymButton<Msg>(
   opts: {
     readonly key?: string | undefined
     readonly primary?: boolean | undefined
+    readonly danger?: boolean | undefined
+    readonly block?: boolean | undefined
     readonly size?: "xs" | "sm" | "md" | undefined
     readonly loading?: boolean | undefined
     readonly selected?: boolean | undefined
@@ -617,31 +658,30 @@ function renderGymButton<Msg>(
     readonly text: string
   }
 ) {
-  if (opts.primary) {
-    return ArcadeArwesButton(h, {
-      key: opts.key,
-      size: opts.size === "xs" || opts.size === "sm" ? "sm" : opts.size,
-      loading: opts.loading,
-      disabled: opts.disabled,
-      onClick: opts.onClick,
-      testId: opts.testId,
-      internalSquareSize: 8,
-      attrs: { "data-variant": "solid" },
-      label: opts.text
+  const classes = [
+    "pm-zealot-btn",
+    opts.primary ? "is-primary" : "",
+    opts.danger ? "is-danger" : "",
+    opts.selected ? "is-selected" : "",
+    opts.block ? "is-block" : "",
+    opts.size === "xs" ? "is-xs" : ""
+  ]
+    .filter(Boolean)
+    .join(" ")
+
+  return h.button
+    .key(opts.key ?? opts.testId)
+    .class(classes)
+    .attrs({
+      type: "button",
+      "data-testid": opts.testId,
+      "data-variant": opts.primary ? "solid" : "ghost",
+      "aria-busy": opts.loading ? "true" : undefined,
+      "aria-pressed": opts.selected ? "true" : undefined
     })
-  }
-  return ArcadeButton(h, {
-    key: opts.key,
-    preset: "hud",
-    size: opts.size ?? "sm",
-    loading: opts.loading,
-    selected: opts.selected,
-    disabled: opts.disabled,
-    onClick: opts.onClick,
-    testId: opts.testId,
-    attrs: { "data-variant": "ghost" },
-    text: opts.text
-  })
+    .prop("disabled", Boolean(opts.disabled || opts.loading))
+    .on("click", opts.onClick)
+    .children(opts.loading ? `${opts.text}…` : opts.text)
 }
 
 function renderControlSubView<Msg>(h: Html.H<Msg>, props: RenderZealotGymProps<Msg>) {
@@ -658,19 +698,17 @@ function renderControlSubView<Msg>(h: Html.H<Msg>, props: RenderZealotGymProps<M
   const resumedFrom = prog?.resumedFromByte ?? 0
   const preferredBackend: MobileZealotBackendMode = st?.preferredBackend ?? "auto"
   const leak = gym.leakDrillReceipt ?? gym.benchReceipt?.leakDrill
+  const showProgressBar = !shaOk || isDownloading
 
   return h.div
     .class("pm-zealot-stack")
     .attrs({ "data-testid": "zealot-control-view" })
     .children(
-      ArcadeFrame(h, {
+      ZealotCard(h, {
         key: "zealot-lifecycle-card",
-        alwaysShowBackground: true,
-        internalSquareSize: 12,
-        className: "pm-arcade-panel",
         testId: "zealot-lifecycle-card",
         children: [
-          h.div.class("pm-panel-head").children(
+          h.div.class("pm-zealot-card-head").children(
             h.div.class("pm-zealot-title-cluster").children(
               RingGlyph(h, {
                 state: gym.busy
@@ -683,169 +721,194 @@ function renderControlSubView<Msg>(h: Html.H<Msg>, props: RenderZealotGymProps<M
                 tone: isLoaded ? "ok" : undefined,
                 size: 10
               }),
-              InlinePair(h, {
-                primary: st?.modelId ?? ZEALOT_GATE_MODEL_ID,
-                muted: formatLifecycleBadge(st)
-              })
-            )
+              h.span
+                .class("pm-zealot-model-name")
+                .children(st?.modelId ?? ZEALOT_GATE_MODEL_ID)
+            ),
+            h.span
+              .class(
+                isLoaded
+                  ? "pm-zealot-state-pill is-loaded"
+                  : shaOk
+                    ? "pm-zealot-state-pill is-ready"
+                    : "pm-zealot-state-pill"
+              )
+              .children(formatLifecycleBadge(st))
           ),
           h.div
-            .class("pm-zealot-sha-row")
+            .class("pm-zealot-subline")
             .attrs({ "data-testid": "zealot-sha256-badge" })
             .children(
-              RingGlyph(h, {
-                state: shaOk ? "semantic" : "idle",
-                tone: shaOk ? "ok" : undefined,
-                size: 10
-              }),
-              h.span
-                .class("pm-zealot-sha-text")
-                .children(shaOk ? "SHA-256 verified" : "SHA-256 pending"),
-              h.code.class("pm-zealot-mono-pill").children(shortHash(st?.zq8Sha256))
+              h.span.children(shaOk ? "SHA-256 verified" : "SHA-256 pending"),
+              h.span.class("pm-zealot-dot").children("·"),
+              h.span.class("pm-zealot-mono-inline").children(shortHash(st?.zq8Sha256)),
+              h.span.class("pm-zealot-dot").children("·"),
+              h.span.class("pm-zealot-mono-inline").children(formatBytesCompact(totalBytes))
             ),
-          h.div
-            .class("pm-zealot-progress-box")
-            .attrs({ "data-testid": "zealot-download-progress" })
-            .children(
-              h.div.class("pm-zealot-progress-track").children(
-                h.div
-                  .class("pm-zealot-progress-fill")
-                  .style({ width: `${pct}%` })
-              ),
-              h.div.class("pm-zealot-progress-meta").children(
-                h.code
-                  .class("pm-zealot-mono-meta")
-                  .children(
-                    `${formatBytesCompact(dlBytes)} / ${formatBytesCompact(totalBytes)}`
+          showProgressBar
+            ? h.div
+                .class("pm-zealot-progress-box")
+                .attrs({ "data-testid": "zealot-download-progress" })
+                .children(
+                  h.div.class("pm-zealot-progress-track").children(
+                    h.div
+                      .class("pm-zealot-progress-fill")
+                      .style({ width: `${pct}%` })
                   ),
-                h.code
-                  .class("pm-zealot-mono-meta")
-                  .children(
-                    speed > 0
-                      ? `${speed.toFixed(1)} MB/s`
-                      : resumedFrom > 0
-                        ? `Range @ ${formatBytesCompact(resumedFrom)}`
-                        : "HTTP Range"
+                  h.div.class("pm-zealot-progress-meta").children(
+                    h.span
+                      .class("pm-zealot-mono-meta")
+                      .children(
+                        `${formatBytesCompact(dlBytes)} / ${formatBytesCompact(totalBytes)}`
+                      ),
+                    h.span
+                      .class("pm-zealot-mono-meta")
+                      .children(
+                        speed > 0
+                          ? `${speed.toFixed(1)} MB/s`
+                          : resumedFrom > 0
+                            ? `Range @ ${formatBytesCompact(resumedFrom)}`
+                            : "HTTP Range"
+                      )
                   )
-              )
-            ),
-          h.div.class("pm-actions-row").children(
-            renderGymButton(h, {
-              primary: !shaOk,
-              loading: gym.busyAction === "download",
-              disabled: gym.busy || isDownloading,
-              onClick: props.onDownload,
-              testId: "zealot-download-btn",
-              text: shaOk ? "Verify" : "Download"
-            }),
-            renderGymButton(h, {
-              primary: shaOk && !isLoaded,
-              loading: gym.busyAction === "load",
-              disabled: gym.busy || !shaOk || isLoaded,
-              onClick: props.onLoad,
-              testId: "zealot-load-btn",
-              text: "Load"
-            }),
-            renderGymButton(h, {
-              loading: gym.busyAction === "unload",
-              disabled: gym.busy || !isLoaded,
-              onClick: props.onUnload,
-              testId: "zealot-unload-btn",
-              text: "Unload"
-            }),
-            renderGymButton(h, {
-              loading: gym.busyAction === "delete",
-              disabled: gym.busy || (!shaOk && dlBytes === 0),
-              onClick: props.onDelete,
-              testId: "zealot-delete-btn",
-              text: "Delete"
-            })
+                )
+            : null,
+          h.div.class("pm-zealot-action-stack").children(
+            !shaOk
+              ? renderGymButton(h, {
+                  primary: true,
+                  block: true,
+                  loading: gym.busyAction === "download",
+                  disabled: gym.busy || isDownloading,
+                  onClick: props.onDownload,
+                  testId: "zealot-download-btn",
+                  text: "Download"
+                })
+              : !isLoaded
+                ? renderGymButton(h, {
+                    primary: true,
+                    block: true,
+                    loading: gym.busyAction === "load",
+                    disabled: gym.busy,
+                    onClick: props.onLoad,
+                    testId: "zealot-load-btn",
+                    text: "Load model"
+                  })
+                : renderGymButton(h, {
+                    primary: true,
+                    block: true,
+                    loading: gym.busyAction === "unload",
+                    disabled: gym.busy,
+                    onClick: props.onUnload,
+                    testId: "zealot-unload-btn",
+                    text: "Unload model"
+                  }),
+            h.div.class("pm-zealot-secondary-grid").children(
+              shaOk
+                ? renderGymButton(h, {
+                    loading: gym.busyAction === "download",
+                    disabled: gym.busy || isDownloading,
+                    onClick: props.onDownload,
+                    testId: "zealot-download-btn",
+                    text: "Verify"
+                  })
+                : renderGymButton(h, {
+                    loading: gym.busyAction === "load",
+                    disabled: gym.busy || !shaOk || isLoaded,
+                    onClick: props.onLoad,
+                    testId: "zealot-load-btn",
+                    text: "Load"
+                  }),
+              !isLoaded
+                ? renderGymButton(h, {
+                    loading: gym.busyAction === "unload",
+                    disabled: true,
+                    onClick: props.onUnload,
+                    testId: "zealot-unload-btn",
+                    text: "Unload"
+                  })
+                : renderGymButton(h, {
+                    loading: gym.busyAction === "load",
+                    disabled: true,
+                    onClick: props.onLoad,
+                    testId: "zealot-load-btn",
+                    text: "Loaded"
+                  }),
+              renderGymButton(h, {
+                danger: true,
+                loading: gym.busyAction === "delete",
+                disabled: gym.busy || (!shaOk && dlBytes === 0),
+                onClick: props.onDelete,
+                testId: "zealot-delete-btn",
+                text: "Delete"
+              })
+            )
           )
         ]
       }),
-      ArcadeFrame(h, {
+      ZealotCard(h, {
         key: "zealot-telemetry-card",
-        alwaysShowBackground: true,
-        internalSquareSize: 12,
-        className: "pm-arcade-panel",
         testId: "zealot-telemetry-card",
         children: [
-          h.div.class("pm-panel-head").children(
-            InlinePair(h, {
-              primary: "Backend",
-              muted: st?.activeBackend ?? "unloaded"
-            }),
-            WordSwitcher(h, {
-              key: "zealot-backend-switcher",
-              label: "Compute backend",
-              words: [
-                { value: "auto", word: "Auto" },
-                { value: "metal", word: "Metal" },
-                { value: "neon", word: "NEON" }
-              ],
-              value: preferredBackend,
-              onSelect: (val) => props.onSelectBackend(val),
-              testId: "zealot-backend-switcher"
-            })
-          ),
-          RowList(h, {
-            label: "Hardware telemetry",
-            dividers: true,
-            testId: "zealot-telemetry-rows",
-            children: [
-              Row(h, {
-                key: "tel-device",
-                size: "settings",
-                pair: {
-                  primary: "Device",
-                  muted: compactDeviceLabel(st?.device)
-                }
-              }),
-              Row(h, {
-                key: "tel-rss",
-                size: "settings",
-                pair: {
-                  primary: "Dirty RSS",
-                  muted: formatBytesCompact(st?.dirtyRssBytes ?? 0)
-                }
-              }),
-              Row(h, {
-                key: "tel-mmap",
-                size: "settings",
-                pair: {
-                  primary: "Clean mmap",
-                  muted: formatBytesCompact(st?.cleanMmapBytes ?? 0)
-                }
-              }),
-              Row(h, {
-                key: "tel-headroom",
-                size: "settings",
-                pair: {
-                  primary: "Headroom",
-                  muted: formatBytesCompact(st?.availHeadroomBytes ?? 0)
-                }
-              }),
-              Row(h, {
-                key: "tel-thermal",
-                size: "settings",
-                pair: {
-                  primary: "Thermal",
-                  muted: st?.thermalState ?? "nominal"
-                }
-              }),
-              Row(h, {
-                key: "tel-bgdrain",
-                size: "settings",
-                pair: {
-                  primary: "BG drains",
-                  muted: `${st?.bgDrainCount ?? 0}`
-                },
-                mainTestId: "zealot-bg-drain-row"
+          h.div.class("pm-zealot-card-head").children(
+            h.div.class("pm-zealot-head-title").children(
+              h.span.class("pm-zealot-section-title").children("Backend"),
+              h.span.class("pm-zealot-section-sub").children(st?.activeBackend ?? "unloaded")
+            ),
+            h.div.class("pm-zealot-mini-seg").children(
+              WordSwitcher(h, {
+                key: "zealot-backend-switcher",
+                label: "Compute backend",
+                words: [
+                  { value: "auto", word: "Auto" },
+                  { value: "metal", word: "Metal" },
+                  { value: "neon", word: "NEON" }
+                ],
+                value: preferredBackend,
+                onSelect: (val) => props.onSelectBackend(val),
+                testId: "zealot-backend-switcher"
               })
-            ]
-          }),
-          h.div.class("pm-panel-head").children(
+            )
+          ),
+          h.div.class("pm-zealot-kv-row").children(
+            h.span.class("pm-zealot-kv-label").children("Device"),
+            h.span.class("pm-zealot-kv-val").children(compactDeviceLabel(st?.device))
+          ),
+          h.div
+            .class("pm-zealot-metric-grid")
+            .attrs({ "data-testid": "zealot-telemetry-rows" })
+            .children(
+              h.div.class("pm-zealot-metric-tile").children(
+                h.span.class("pm-zealot-metric-label").children("Dirty RSS"),
+                h.span.class("pm-zealot-metric-value").children(formatBytesCompact(st?.dirtyRssBytes ?? 0))
+              ),
+              h.div.class("pm-zealot-metric-tile").children(
+                h.span.class("pm-zealot-metric-label").children("Clean mmap"),
+                h.span.class("pm-zealot-metric-value").children(formatBytesCompact(st?.cleanMmapBytes ?? 0))
+              ),
+              h.div.class("pm-zealot-metric-tile").children(
+                h.span.class("pm-zealot-metric-label").children("Headroom"),
+                h.span.class("pm-zealot-metric-value").children(formatBytesCompact(st?.availHeadroomBytes ?? 0))
+              ),
+              h.div.class("pm-zealot-metric-tile").children(
+                h.span.class("pm-zealot-metric-label").children("Thermal"),
+                h.span.class("pm-zealot-metric-value").children(st?.thermalState ?? "nominal")
+              ),
+              h.div
+                .class("pm-zealot-metric-tile")
+                .attrs({ "data-testid": "zealot-bg-drain-row" })
+                .children(
+                  h.span.class("pm-zealot-metric-label").children("BG drains"),
+                  h.span.class("pm-zealot-metric-value").children(`${st?.bgDrainCount ?? 0}`)
+                ),
+              h.div.class("pm-zealot-metric-tile").children(
+                h.span.class("pm-zealot-metric-label").children("Precision"),
+                h.span.class("pm-zealot-metric-value").children("FeQ8")
+              )
+            ),
+          h.div.class("pm-zealot-card-foot").children(
             renderGymButton(h, {
+              size: "sm",
               loading: gym.busyAction === "leak",
               disabled: gym.busy || !shaOk,
               onClick: props.onRunLeakDrill,
@@ -858,8 +921,8 @@ function renderControlSubView<Msg>(h: Html.H<Msg>, props: RenderZealotGymProps<M
                   .attrs({ "data-testid": "zealot-leak-drill-live" })
                   .children(
                     h.span.class("pm-zealot-mono-meta").children(gym.benchProgress.detail),
-                    h.code
-                      .class("pm-zealot-mono-pill")
+                    h.span
+                      .class("pm-zealot-mono-meta")
                       .attrs({
                         "data-live-since": String(gym.benchProgress.startedAtMs),
                         "data-testid": "zealot-leak-live-timer"
@@ -867,76 +930,67 @@ function renderControlSubView<Msg>(h: Html.H<Msg>, props: RenderZealotGymProps<M
                       .children("0s")
                   )
               : leak && leak.ran
-                ? h.code
-                    .class("pm-zealot-mono-pill")
+                ? h.span
+                    .class("pm-zealot-mono-meta is-ok")
                     .attrs({ "data-testid": "zealot-leak-drill-result" })
                     .children(
                       `${leak.cycles}x ${leak.passed ? "pass" : "drift"} (${formatSignedBytesCompact(leak.rssDriftBytes)})`
                     )
-                : h.code
+                : h.span
                     .class("pm-zealot-mono-meta")
                     .attrs({ "data-testid": "zealot-leak-drill-result" })
                     .children("10x Load/Unload")
           )
         ]
       }),
-      ArcadeFrame(h, {
+      ZealotCard(h, {
         key: "zealot-cartridges-card",
-        alwaysShowBackground: true,
-        internalSquareSize: 12,
-        className: "pm-arcade-panel",
         testId: "zealot-cartridges-card",
         children: [
-          h.div.class("pm-panel-head").children(
+          h.div.class("pm-zealot-card-head").children(
             h.div.class("pm-zealot-title-cluster").children(
               RingGlyph(h, {
                 state: shaOk ? "semantic" : "idle",
                 tone: shaOk ? "ok" : undefined,
                 size: 10
               }),
-              InlinePair(h, {
-                primary: "Cartridges",
-                muted: "5 ZCT1"
-              })
+              h.span.class("pm-zealot-section-title").children("Cartridges"),
+              h.span.class("pm-zealot-section-sub").children("5 ZCT1")
             ),
-            h.code
+            h.span
               .class("pm-zealot-mono-meta")
               .attrs({ "data-testid": "zealot-cartridges-superposition" })
               .children("89°–90° · 4x ~2ms")
           ),
           h.div
-            .class("pm-zealot-sha-row")
+            .class("pm-zealot-subline")
             .attrs({ "data-testid": "zealot-cartridges-meta" })
+            .children("|cos|<=0.0169 · 1.67 MiB each · #authority"),
+          h.div
+            .class("pm-zealot-cartridge-list")
+            .attrs({ "data-testid": "zealot-cartridges-list" })
             .children(
-              h.code.class("pm-zealot-mono-pill").children("|cos|<=0.0169"),
-              h.code.class("pm-zealot-mono-meta").children("1.67 MiB each"),
-              h.code.class("pm-zealot-mono-meta").children("#authority")
-            ),
-          RowList(h, {
-            label: "Stackable cartridges",
-            dividers: true,
-            testId: "zealot-cartridges-list",
-            children: ZEALOT_ZCT1_CARTRIDGES.map((cart) =>
-              Row(h, {
-                key: `zct1-${cart.id}`,
-                size: "settings",
-                ring: {
-                  state: shaOk ? "semantic" : "idle",
-                  tone: shaOk ? "ok" : undefined,
-                  size: 10
-                },
-                pair: {
-                  primary: cart.id,
-                  muted: `${cart.head} · ${shortHash(cart.sha256)}`
-                },
-                control: h.code
-                  .class("pm-zealot-mono-meta")
-                  .children(`${cart.bytes.toLocaleString("en-US")} B`),
-                testId: `zealot-cartridge-row-${cart.id}`,
-                mainTestId: `zealot-cartridge-${cart.id}`
-              })
+              ...ZEALOT_ZCT1_CARTRIDGES.map((cart) =>
+                h.div
+                  .key(`zct1-${cart.id}`)
+                  .class("pm-zealot-cartridge-row")
+                  .attrs({ "data-testid": `zealot-cartridge-row-${cart.id}` })
+                  .children(
+                    h.div
+                      .class("pm-zealot-cartridge-main")
+                      .attrs({ "data-testid": `zealot-cartridge-${cart.id}` })
+                      .children(
+                        h.span.class("pm-zealot-cartridge-id").children(cart.id),
+                        h.span
+                          .class("pm-zealot-cartridge-sub")
+                          .children(`${cart.head} · ${shortHash(cart.sha256)}`)
+                      ),
+                    h.span
+                      .class("pm-zealot-mono-meta")
+                      .children(`${cart.bytes.toLocaleString("en-US")} B`)
+                  )
+              )
             )
-          })
         ]
       })
     )
@@ -1008,7 +1062,7 @@ function renderPlaygroundSubView<Msg>(h: Html.H<Msg>, props: RenderZealotGymProp
             })
           )
         ),
-      ArcadeFrame(h, {
+      ZealotCard(h, {
         key: "zealot-playground-editor",
         alwaysShowBackground: true,
         internalSquareSize: 12,
@@ -1060,7 +1114,7 @@ function renderPlaygroundSubView<Msg>(h: Html.H<Msg>, props: RenderZealotGymProp
         ]
       }),
       probe
-        ? ArcadeFrame(h, {
+        ? ZealotCard(h, {
             key: "zealot-dominance-card",
             alwaysShowBackground: true,
             internalSquareSize: 12,
@@ -1116,7 +1170,7 @@ function renderPlaygroundSubView<Msg>(h: Html.H<Msg>, props: RenderZealotGymProp
           })
         : null,
       probe
-        ? ArcadeFrame(h, {
+        ? ZealotCard(h, {
             key: "zealot-gate-card",
             alwaysShowBackground: true,
             internalSquareSize: 12,
@@ -1147,7 +1201,7 @@ function renderPlaygroundSubView<Msg>(h: Html.H<Msg>, props: RenderZealotGymProp
           })
         : null,
       probe
-        ? ArcadeFrame(h, {
+        ? ZealotCard(h, {
             key: "zealot-candidates-card",
             alwaysShowBackground: true,
             internalSquareSize: 12,
@@ -1178,7 +1232,7 @@ function renderPlaygroundSubView<Msg>(h: Html.H<Msg>, props: RenderZealotGymProp
           })
         : null,
       probe && probe.chunkBreakdown.length > 0
-        ? ArcadeFrame(h, {
+        ? ZealotCard(h, {
             key: "zealot-chunks-card",
             alwaysShowBackground: true,
             internalSquareSize: 12,
@@ -1218,7 +1272,7 @@ function renderPlaygroundSubView<Msg>(h: Html.H<Msg>, props: RenderZealotGymProp
           })
         : null,
       probe
-        ? ArcadeFrame(h, {
+        ? ZealotCard(h, {
             key: "zealot-watchdog-card",
             alwaysShowBackground: true,
             internalSquareSize: 12,
@@ -1249,7 +1303,7 @@ function renderPlaygroundSubView<Msg>(h: Html.H<Msg>, props: RenderZealotGymProp
           })
         : null,
       probe
-        ? ArcadeFrame(h, {
+        ? ZealotCard(h, {
             key: "zealot-policy-gates-card",
             alwaysShowBackground: true,
             internalSquareSize: 12,
@@ -1361,7 +1415,7 @@ function renderRedactSubView<Msg>(h: Html.H<Msg>, props: RenderZealotGymProps<Ms
             })
           )
         ),
-      ArcadeFrame(h, {
+      ZealotCard(h, {
         key: "zealot-redact-editor",
         alwaysShowBackground: true,
         internalSquareSize: 12,
@@ -1397,7 +1451,7 @@ function renderRedactSubView<Msg>(h: Html.H<Msg>, props: RenderZealotGymProps<Ms
         ]
       }),
       res
-        ? ArcadeFrame(h, {
+        ? ZealotCard(h, {
             key: "zealot-redact-highlights-card",
             alwaysShowBackground: true,
             internalSquareSize: 12,
@@ -1439,7 +1493,7 @@ function renderRedactSubView<Msg>(h: Html.H<Msg>, props: RenderZealotGymProps<Ms
           })
         : null,
       res
-        ? ArcadeFrame(h, {
+        ? ZealotCard(h, {
             key: "zealot-redact-scrubbed-card",
             alwaysShowBackground: true,
             internalSquareSize: 12,
@@ -1483,7 +1537,7 @@ function renderBenchProgressCard<Msg>(
     progress.completedRuns > 0 &&
     typeof progress.liveRatePerSec === "number"
 
-  return ArcadeFrame(h, {
+  return ZealotCard(h, {
     key: "zealot-bench-progress-card",
     alwaysShowBackground: true,
     internalSquareSize: 12,
@@ -1621,7 +1675,7 @@ function renderBenchSubView<Msg>(h: Html.H<Msg>, props: RenderZealotGymProps<Msg
     .class("pm-zealot-stack")
     .attrs({ "data-testid": "zealot-bench-view" })
     .children(
-      ArcadeFrame(h, {
+      ZealotCard(h, {
         key: "zealot-bench-actions",
         alwaysShowBackground: true,
         internalSquareSize: 12,
@@ -1689,7 +1743,7 @@ function renderBenchSubView<Msg>(h: Html.H<Msg>, props: RenderZealotGymProps<Msg
       }),
       activeProgress ? renderBenchProgressCard(h, activeProgress) : null,
       maxSpeed
-        ? ArcadeFrame(h, {
+        ? ZealotCard(h, {
             key: "zealot-max-speed-card",
             alwaysShowBackground: true,
             internalSquareSize: 12,
@@ -1813,7 +1867,7 @@ function renderBenchSubView<Msg>(h: Html.H<Msg>, props: RenderZealotGymProps<Msg
           })
         : null,
       sweep.length > 0
-        ? ArcadeFrame(h, {
+        ? ZealotCard(h, {
             key: "zealot-bench-sweep-card",
             alwaysShowBackground: true,
             internalSquareSize: 12,
@@ -1867,7 +1921,7 @@ function renderBenchSubView<Msg>(h: Html.H<Msg>, props: RenderZealotGymProps<Msg
           })
         : null,
       parity
-        ? ArcadeFrame(h, {
+        ? ZealotCard(h, {
             key: "zealot-bench-parity-card",
             alwaysShowBackground: true,
             internalSquareSize: 12,
@@ -1924,7 +1978,7 @@ function renderBenchSubView<Msg>(h: Html.H<Msg>, props: RenderZealotGymProps<Msg
           })
         : null,
       rung
-        ? ArcadeFrame(h, {
+        ? ZealotCard(h, {
             key: "zealot-bench-rung-card",
             alwaysShowBackground: true,
             internalSquareSize: 12,
@@ -1988,6 +2042,449 @@ function renderBenchSubView<Msg>(h: Html.H<Msg>, props: RenderZealotGymProps<Msg
     )
 }
 
+function zeratulRouteTone(tier: ZeratulRouteTier): "ok" | "warn" | "alert" | undefined {
+  if (tier === "BLOCK_L0") return "alert"
+  if (tier === "S2_ESCALATE" || tier === "PQ4A_BEST_OF_N") return "warn"
+  if (tier === "SKIP") return undefined
+  return "ok"
+}
+
+function zeratulFileTone(d: ZeratulFileDecisions): "ok" | "warn" | "alert" | undefined {
+  if (d.flagSec.verdict === "BLOCK" || d.route.tier === "BLOCK_L0") return "alert"
+  if (
+    d.flagSec.verdict === "SCRUB" ||
+    d.flagSec.verdict === "WARN" ||
+    d.verify.verdict === "MASKED_FAIL" ||
+    d.route.tier === "S2_ESCALATE"
+  ) {
+    return "warn"
+  }
+  if (d.route.tier === "SKIP") return undefined
+  return "ok"
+}
+
+function shortCartridgeName(id: string): string {
+  return id.replace(/^oa\.zealot\./, "").replace(/\.v\d+$/, "")
+}
+
+function renderZeratulSubView<Msg>(h: Html.H<Msg>, props: RenderZealotGymProps<Msg>) {
+  const { gym } = props
+  const pack = findZeratulCodebasePack(gym.zeratulPackId)
+  const run = gym.zeratulRun && gym.zeratulRun.packId === pack.id ? gym.zeratulRun : undefined
+  const isRunning = gym.busyAction === "zeratul_burst" || run?.status === "running"
+  const plan = run?.plan
+  const rawPackTokens = pack.files.reduce((acc, f) => acc + f.rawTokens, 0)
+  const decisionById = new Map<string, ZeratulFileDecisions>()
+  if (run) {
+    for (const d of run.fileDecisions) {
+      decisionById.set(d.fileId, d)
+    }
+  }
+  const doneDecisions = (run?.completedFiles ?? 0) * ZEALOT_ZCT1_CARTRIDGES.length
+  const totalDecisions = pack.files.length * ZEALOT_ZCT1_CARTRIDGES.length
+  const pct =
+    pack.files.length > 0 && run
+      ? Math.min(100, Math.round((run.completedFiles / pack.files.length) * 100))
+      : 0
+
+  return h.div
+    .class("pm-zealot-stack")
+    .attrs({ "data-testid": "zealot-zeratul-view" })
+    .children(
+      ZealotCard(h, {
+        key: "zeratul-launch-card",
+        testId: "zeratul-launch-card",
+        children: [
+          h.div.class("pm-zealot-card-head").children(
+            h.div.class("pm-zealot-head-title").children(
+              h.span.class("pm-zealot-section-title").children("Zeratul"),
+              h.span.class("pm-zealot-section-sub").children(pack.title)
+            ),
+            h.span
+              .class(
+                isRunning
+                  ? "pm-zealot-state-pill is-ready"
+                  : plan
+                    ? "pm-zealot-state-pill is-loaded"
+                    : "pm-zealot-state-pill"
+              )
+              .attrs({ "data-testid": "zeratul-status-pill" })
+              .children(
+                isRunning
+                  ? `${run?.completedFiles ?? 0}/${pack.files.length} live`
+                  : plan
+                    ? `${totalDecisions} decisions`
+                    : `${totalDecisions} ZCT1`
+              )
+          ),
+          h.div
+            .class("pm-zealot-preset-row")
+            .attrs({ "data-testid": "zeratul-pack-chips" })
+            .children(
+              ...ZERATUL_CODEBASE_PACKS.map((p) =>
+                renderGymButton(h, {
+                  key: `zpack-${p.id}`,
+                  size: "xs",
+                  selected: pack.id === p.id,
+                  disabled: gym.busy,
+                  onClick: props.onSelectZeratulPack(p.id),
+                  testId: `zeratul-pack-${p.id}`,
+                  text: p.chip
+                })
+              )
+            ),
+          h.div.class("pm-zeratul-goal").children(pack.goal),
+          h.div
+            .class("pm-zeratul-cart-strip")
+            .attrs({ "data-testid": "zeratul-cartridge-strip" })
+            .children(
+              ...ZEALOT_ZCT1_CARTRIDGES.map((c, idx) => {
+                const isFiring = isRunning && (run?.activeCartridgeIndex ?? 0) === idx
+                const isDone = Boolean(plan)
+                return h.span
+                  .key(`zcart-${c.id}`)
+                  .class(
+                    isFiring
+                      ? "pm-zeratul-cart-chip is-firing"
+                      : isDone
+                        ? "pm-zeratul-cart-chip is-done"
+                        : "pm-zeratul-cart-chip"
+                  )
+                  .children(shortCartridgeName(c.id))
+              })
+            ),
+          isRunning
+            ? h.div
+                .class("pm-zealot-progress-box")
+                .attrs({ "data-testid": "zeratul-burst-progress" })
+                .children(
+                  h.div.class("pm-zealot-progress-track").children(
+                    h.div
+                      .class("pm-zealot-progress-fill")
+                      .style({ width: `${Math.max(8, pct)}%` })
+                  ),
+                  h.div.class("pm-zealot-progress-meta").children(
+                    h.span
+                      .class("pm-zealot-mono-meta")
+                      .children(run?.activeFilePath ? `Sweeping ${run.activeFilePath}` : "Starting burst"),
+                    h.span
+                      .class("pm-zealot-mono-meta")
+                      .children(`${doneDecisions}/${totalDecisions} · ${formatRatePerSec(run?.decisionsPerSec ?? 0)}`)
+                  )
+                )
+            : null,
+          renderGymButton(h, {
+            primary: true,
+            block: true,
+            loading: isRunning,
+            disabled: gym.busy,
+            onClick: props.onRunZeratulBurst,
+            testId: "zeratul-run-burst-btn",
+            text: isRunning ? "Sweeping..." : plan ? "Run burst again" : "Run burst"
+          })
+        ]
+      }),
+      run
+        ? ZealotCard(h, {
+            key: "zeratul-telemetry-card",
+            testId: "zeratul-telemetry-card",
+            children: [
+              h.div.class("pm-zealot-card-head").children(
+                h.div.class("pm-zealot-head-title").children(
+                  h.span.class("pm-zealot-section-title").children("Burst telemetry"),
+                  h.span.class("pm-zealot-section-sub").children(run.backend)
+                ),
+                h.span
+                  .class(run.simulated ? "pm-zealot-state-pill" : "pm-zealot-state-pill is-loaded")
+                  .children(run.simulated ? "Local sim" : "On-device")
+              ),
+              h.div.class("pm-zealot-metric-grid").children(
+                h.div.class("pm-zealot-metric-tile").children(
+                  h.span.class("pm-zealot-metric-label").children("Decisions"),
+                  h.span
+                    .class("pm-zealot-metric-value")
+                    .attrs({ "data-testid": "zeratul-metric-decisions" })
+                    .children(`${doneDecisions}/${totalDecisions}`)
+                ),
+                h.div.class("pm-zealot-metric-tile").children(
+                  h.span.class("pm-zealot-metric-label").children("Kernel"),
+                  h.span
+                    .class("pm-zealot-metric-value")
+                    .children(`${run.totalKernelMs.toFixed(1)} ms`)
+                ),
+                h.div.class("pm-zealot-metric-tile").children(
+                  h.span.class("pm-zealot-metric-label").children("Rate"),
+                  h.span
+                    .class("pm-zealot-metric-value")
+                    .children(formatRatePerSec(run.decisionsPerSec))
+                ),
+                h.div.class("pm-zealot-metric-tile").children(
+                  h.span.class("pm-zealot-metric-label").children("Context cut"),
+                  h.span
+                    .class("pm-zealot-metric-value")
+                    .attrs({ "data-testid": "zeratul-metric-cut" })
+                    .children(plan ? `-${plan.tokenReductionPct}%` : `${(rawPackTokens / 1000).toFixed(1)}K`)
+                ),
+                h.div.class("pm-zealot-metric-tile").children(
+                  h.span.class("pm-zealot-metric-label").children("Flags"),
+                  h.span
+                    .class("pm-zealot-metric-value")
+                    .children(
+                      plan
+                        ? `${plan.blockedCount}B · ${plan.scrubbedSpansCount}R`
+                        : `${run.fileDecisions.filter((d) => d.flagSec.verdict !== "CLEAN").length} active`
+                    )
+                ),
+                h.div.class("pm-zealot-metric-tile").children(
+                  h.span.class("pm-zealot-metric-label").children("Route"),
+                  h.span
+                    .class("pm-zealot-metric-value")
+                    .children(
+                      plan
+                        ? plan.s2EscalationsCount > 0
+                          ? "PQ4A+S2"
+                          : plan.vmFilesCount > 0
+                            ? "PQ4A+VM"
+                            : "PQ4A"
+                        : "Triaging"
+                    )
+                )
+              )
+            ]
+          })
+        : null,
+      plan
+        ? ZealotCard(h, {
+            key: "zeratul-plan-card",
+            testId: "zeratul-plan-card",
+            children: [
+              h.div.class("pm-zealot-card-head").children(
+                h.div.class("pm-zealot-head-title").children(
+                  h.span.class("pm-zealot-section-title").children("Actionable plan"),
+                  h.span
+                    .class("pm-zealot-section-sub")
+                    .children(`${(plan.craftedTokensTotal / 1000).toFixed(1)}K tok`)
+                ),
+                h.span
+                  .class(
+                    run?.guardsApplied
+                      ? "pm-zealot-state-pill is-loaded"
+                      : plan.blockedCount > 0
+                        ? "pm-zealot-state-pill is-ready"
+                        : "pm-zealot-state-pill is-loaded"
+                  )
+                  .children(run?.guardsApplied ? "Guards applied" : plan.primaryRoute)
+              ),
+              h.div
+                .class("pm-zeratul-action-list")
+                .attrs({ "data-testid": "zeratul-action-list" })
+                .children(
+                  ...plan.actions.map((act) =>
+                    h.div
+                      .key(act.id)
+                      .class(
+                        run?.guardsApplied && (act.kind === "block" || act.kind === "scrub")
+                          ? "pm-zeratul-action-row is-applied"
+                          : "pm-zeratul-action-row"
+                      )
+                      .children(
+                        h.div.class("pm-zeratul-action-head").children(
+                          RingGlyph(h, {
+                            state: "semantic",
+                            tone: run?.guardsApplied && (act.kind === "block" || act.kind === "scrub")
+                              ? "ok"
+                              : act.tone,
+                            size: 10
+                          }),
+                          h.span.class("pm-zeratul-action-title").children(act.title),
+                          h.span
+                            .class(`pm-zeratul-badge is-${act.tone}`)
+                            .children(
+                              run?.guardsApplied && (act.kind === "block" || act.kind === "scrub")
+                                ? "Done"
+                                : act.badge
+                            )
+                        ),
+                        h.div.class("pm-zeratul-action-detail").children(act.detail)
+                      )
+                  )
+                ),
+              h.div.class("pm-zeratul-plan-actions").children(
+                renderGymButton(h, {
+                  selected: Boolean(run?.guardsApplied),
+                  onClick: props.onApplyZeratulGuards,
+                  testId: "zeratul-apply-guards-btn",
+                  text: run?.guardsApplied ? "Guards applied" : "Apply guards"
+                }),
+                renderGymButton(h, {
+                  selected: Boolean(run?.showMicroContext),
+                  onClick: props.onToggleZeratulMicroContext,
+                  testId: "zeratul-micro-context-btn",
+                  text: run?.showMicroContext ? "Hide context" : "Micro-context"
+                })
+              ),
+              run?.showMicroContext
+                ? h.div
+                    .class("pm-zeratul-context-box")
+                    .attrs({ "data-testid": "zeratul-micro-context-box" })
+                    .children(
+                      h.div.class("pm-zealot-card-head").children(
+                        h.span
+                          .class("pm-zealot-mono-meta")
+                          .children(
+                            `${plan.craftedTokensTotal.toLocaleString("en-US")} tok · -${plan.tokenReductionPct}%`
+                          ),
+                        ArcadeCopyButton(h, {
+                          text: plan.craftedMicroContext,
+                          ariaLabel: "Copy crafted micro-context",
+                          testId: "zeratul-copy-context-btn"
+                        })
+                      ),
+                      h.pre
+                        .class("pm-zeratul-context-pre")
+                        .children(plan.craftedMicroContext)
+                    )
+                : null
+            ]
+          })
+        : null,
+      ZealotCard(h, {
+        key: "zeratul-files-card",
+        testId: "zeratul-files-card",
+        children: [
+          h.div.class("pm-zealot-card-head").children(
+            h.div.class("pm-zealot-head-title").children(
+              h.span.class("pm-zealot-section-title").children("10-file matrix"),
+              h.span
+                .class("pm-zealot-section-sub")
+                .children(`${(rawPackTokens / 1000).toFixed(1)}K raw`)
+            ),
+            h.span.class("pm-zealot-mono-meta").children("5 ZCT1 / file")
+          ),
+          h.div
+            .class("pm-zeratul-file-list")
+            .attrs({ "data-testid": "zeratul-file-list" })
+            .children(
+              ...pack.files.map((file) => {
+                const dec = decisionById.get(file.id)
+                const isActive = isRunning && run?.activeFilePath === file.path
+                const isExpanded = run?.expandedFileId === file.id
+                const tone = dec ? zeratulFileTone(dec) : undefined
+                const isQuarantined = Boolean(run?.guardsApplied && dec?.route.tier === "BLOCK_L0")
+
+                return h.div
+                  .key(`zfile-${file.id}`)
+                  .class(
+                    isQuarantined
+                      ? "pm-zeratul-file-item is-quarantined"
+                      : isActive
+                        ? "pm-zeratul-file-item is-active"
+                        : "pm-zeratul-file-item"
+                  )
+                  .children(
+                    h.button
+                      .class("pm-zeratul-file-btn")
+                      .attrs({
+                        type: "button",
+                        "data-testid": `zeratul-file-row-${file.id}`
+                      })
+                      .on("click", () => props.onToggleZeratulFile(file.id))
+                      .children(
+                        h.div.class("pm-zeratul-file-top").children(
+                          h.div.class("pm-zeratul-file-left").children(
+                            RingGlyph(h, {
+                              state: isActive ? "working" : dec ? "semantic" : "idle",
+                              tone,
+                              size: 10
+                            }),
+                            h.span.class("pm-zeratul-file-path").children(file.path)
+                          ),
+                          h.div.class("pm-zeratul-file-right").children(
+                            dec
+                              ? h.span
+                                  .class(
+                                    `pm-zeratul-route-tag is-${zeratulRouteTone(dec.route.tier) ?? "muted"}`
+                                  )
+                                  .children(isQuarantined ? "Locked" : dec.route.label)
+                              : h.span
+                                  .class("pm-zealot-mono-meta")
+                                  .children(`${(file.rawTokens / 1000).toFixed(1)}K`),
+                            dec
+                              ? h.span
+                                  .class("pm-zealot-mono-meta")
+                                  .children(`${dec.latencyMs.toFixed(1)}ms`)
+                              : null
+                          )
+                        ),
+                        dec
+                          ? h.div.class("pm-zeratul-mini-decisions").children(
+                              h.span.class("pm-zeratul-mini-tag").children(`ev ${dec.evidence.score.toFixed(2)}`),
+                              h.span
+                                .class(
+                                  dec.flagSec.verdict === "BLOCK"
+                                    ? "pm-zeratul-mini-tag is-alert"
+                                    : dec.flagSec.verdict === "SCRUB" || dec.flagSec.verdict === "WARN"
+                                      ? "pm-zeratul-mini-tag is-warn"
+                                      : "pm-zeratul-mini-tag"
+                                )
+                                .children(`sec ${dec.flagSec.verdict}`),
+                              h.span.class("pm-zeratul-mini-tag").children(`attn -${dec.metaAttn.savedPct}%`),
+                              h.span
+                                .class(
+                                  dec.verify.verdict === "MASKED_FAIL"
+                                    ? "pm-zeratul-mini-tag is-warn"
+                                    : "pm-zeratul-mini-tag"
+                                )
+                                .children(`ver ${dec.verify.verdict}`)
+                            )
+                          : h.div.class("pm-zeratul-file-summary").children(file.summary)
+                      ),
+                    isExpanded && dec
+                      ? h.div
+                          .class("pm-zeratul-file-detail")
+                          .attrs({ "data-testid": `zeratul-file-detail-${file.id}` })
+                          .children(
+                            h.div.class("pm-zeratul-detail-kv").children(
+                              h.span.children("oa.zealot.evidence.v2"),
+                              h.span.children(`${dec.evidence.verdict} · ${dec.evidence.reason}`)
+                            ),
+                            h.div.class("pm-zeratul-detail-kv").children(
+                              h.span.children("oa.zealot.flag-sec.v2"),
+                              h.span.children(`${dec.flagSec.verdict} · ${dec.flagSec.reason}`)
+                            ),
+                            h.div.class("pm-zeratul-detail-kv").children(
+                              h.span.children("oa.zealot.meta-attn.v2"),
+                              h.span.children(
+                                `${dec.metaAttn.verdict} · ${dec.metaAttn.rawTokens} → ${dec.metaAttn.keptTokens} tok`
+                              )
+                            ),
+                            h.div.class("pm-zeratul-detail-kv").children(
+                              h.span.children("oa.zealot.verify.v2"),
+                              h.span.children(`${dec.verify.verdict} · p=${dec.verify.pComplete.toFixed(2)}`)
+                            ),
+                            h.div.class("pm-zeratul-detail-kv").children(
+                              h.span.children("oa.zealot.route.v2"),
+                              h.span.children(
+                                `${dec.route.label} · ${(dec.route.confidence * 100).toFixed(0)}%`
+                              )
+                            ),
+                            h.pre
+                              .class("pm-zeratul-snippet-pre")
+                              .children(
+                                run?.guardsApplied && dec.route.tier === "BLOCK_L0"
+                                  ? "[QUARANTINED BY LAYER 0 — EXCLUDED FROM MICRO-CONTEXT]"
+                                  : dec.scrubbedPreview
+                              )
+                          )
+                      : null
+                  )
+              })
+            )
+        ]
+      })
+    )
+}
+
 export function renderZealotGymPane<Msg>(
   h: Html.H<Msg>,
   props: RenderZealotGymProps<Msg>
@@ -2000,11 +2497,13 @@ export function renderZealotGymPane<Msg>(
       h.div.class("pm-zealot-subnav").children(
         renderMobileWordTabs(h, {
           label: "Zealot view",
+          segmented: true,
           words: [
             { value: "control", word: "Control" },
             { value: "playground", word: "Playground" },
             { value: "redact", word: "Redact" },
-            { value: "bench", word: "Bench" }
+            { value: "bench", word: "Bench" },
+            { value: "zeratul", word: "Zeratul" }
           ],
           value: gym.subView,
           onSelect: (subView) => props.onSelectSubView(subView),
@@ -2023,6 +2522,8 @@ export function renderZealotGymPane<Msg>(
           ? renderPlaygroundSubView(h, props)
           : gym.subView === "redact"
             ? renderRedactSubView(h, props)
-            : renderBenchSubView(h, props)
+            : gym.subView === "bench"
+              ? renderBenchSubView(h, props)
+              : renderZeratulSubView(h, props)
     )
 }

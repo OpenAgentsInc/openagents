@@ -356,4 +356,52 @@ describe("On-Device Zealot Gym (`apps/psionic-mobile` #15059)", () => {
       }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
     )
   })
+
+  it("sweeps a 10-file codebase in Zeratul burst mode across 5 ZCT1 cartridges and produces an actionable plan + scrubbed micro-context", async () => {
+    Object.defineProperty(globalThis, "localStorage", {
+      value: createMemoryStorage(),
+      configurable: true
+    })
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(PsionicMobileApp, {})
+
+        // Enter unpaired Zealot Gym -> switch to Zeratul tab
+        yield* play.click(Locator.testId("open-zealot-gym-btn"))
+        yield* play.click("Zeratul")
+        yield* play.expect(Locator.testId("zealot-zeratul-view")).toExist()
+        yield* play.expect(Locator.testId("zeratul-launch-card")).toHaveText(/50 ZCT1/)
+
+        // Run burst sweep on default 10-file pack (Auth & CI)
+        yield* play.click(Locator.testId("zeratul-run-burst-btn"))
+        yield* play.expect(Locator.testId("zeratul-telemetry-card")).toExist()
+        yield* play.expect(Locator.testId("zeratul-metric-decisions")).toHaveText("50/50")
+        yield* play.expect(Locator.testId("zeratul-metric-cut")).toHaveText(/-\d+%/)
+
+        // Actionable plan surfaces Layer-0 block, BIO secret scrub, masked test verify, Tassadar VM, and crafted context
+        yield* play.expect(Locator.testId("zeratul-plan-card")).toExist()
+        yield* play.expect(Locator.testId("zeratul-action-list")).toHaveText(/Quarantine 1 hostile file/)
+        yield* play.expect(Locator.testId("zeratul-action-list")).toHaveText(/Redact/)
+        yield* play.expect(Locator.testId("zeratul-action-list")).toHaveText(/Refuse 1 masked test/)
+        yield* play.expect(Locator.testId("zeratul-action-list")).toHaveText(/Tassadar/)
+
+        // Apply guards locks hostile file and opens scrubbed micro-context preview
+        yield* play.click(Locator.testId("zeratul-apply-guards-btn"))
+        yield* play.expect(Locator.testId("zeratul-apply-guards-btn")).toHaveText("Guards applied")
+        yield* play.expect(Locator.testId("zeratul-micro-context-box")).toHaveText(/\[REDACTED:SECRET\]/)
+        yield* play.expect(Locator.testId("zeratul-micro-context-box")).toHaveText(/Layer-0 Quarantined/)
+
+        // Expand a file row to inspect all 5 ZCT1 cartridge decisions
+        yield* play.click(Locator.testId("zeratul-file-row-f-webhook"))
+        yield* play.expect(Locator.testId("zeratul-file-detail-f-webhook")).toHaveText(/oa\.zealot\.flag-sec\.v2/)
+        yield* play.expect(Locator.testId("zeratul-file-detail-f-webhook")).toHaveText(/SCRUB/)
+
+        // Switch to PR Security pack and run a second burst
+        yield* play.click(Locator.testId("zeratul-pack-pr_security"))
+        yield* play.click(Locator.testId("zeratul-run-burst-btn"))
+        yield* play.expect(Locator.testId("zeratul-action-list")).toHaveText(/Quarantine 2 hostile files/)
+      }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
+    )
+  })
 })
