@@ -47,7 +47,10 @@ import {
   type ZeratulTelemetryFrame,
   type ZeratulTelemetryOutcome
 } from "./telemetry.ts"
-import { ZeratulWorkingMemory } from "./workingMemory.ts"
+import {
+  ZeratulWorkingMemory,
+  isReadOnlyBashCommand
+} from "./workingMemory.ts"
 
 export const ZERATUL_CANONICAL_MODEL_ID = "psionic/zeratul" as const
 export const ZERATUL_MODEL_ALIASES = [
@@ -156,6 +159,48 @@ function parseExitCodeFromBashOutput(output: string, ok: boolean): number {
     if (Number.isFinite(code)) return code
   }
   return ok ? 0 : 1
+}
+
+function resolveWorkspaceOrContainerRelativePath(
+  targetPath: string,
+  cwd: string | undefined
+): { readonly relPath: string; readonly absCandidate: string | undefined } {
+  const trimmed = targetPath.trim()
+  if (!cwd) {
+    return { relPath: trimmed.replace(/^\/app\/+/, ""), absCandidate: undefined }
+  }
+  const resolvedRoot = path.resolve(cwd)
+  if (path.isAbsolute(trimmed)) {
+    if (trimmed.startsWith(`${resolvedRoot}${path.sep}`) || trimmed === resolvedRoot) {
+      const rel = path.relative(resolvedRoot, trimmed) || "."
+      return { relPath: rel, absCandidate: trimmed }
+    }
+    if (trimmed.startsWith("/app/")) {
+      const rel = trimmed.slice("/app/".length)
+      const abs = path.resolve(resolvedRoot, rel)
+      return {
+        relPath: rel,
+        absCandidate: abs.startsWith(resolvedRoot) ? abs : undefined
+      }
+    }
+    return { relPath: trimmed, absCandidate: undefined }
+  }
+  const abs = path.resolve(resolvedRoot, trimmed)
+  return {
+    relPath: trimmed.replace(/^\.\//, ""),
+    absCandidate: abs.startsWith(resolvedRoot) ? abs : undefined
+  }
+}
+
+function cleanFormattedReadFallback(rawOutput: string): string {
+  const lines = rawOutput.split(/\r?\n/)
+  const bodyLines =
+    lines.length > 1 && /^\[(?:File|Showing)\b/i.test(lines[0]!.trim()) ? lines.slice(1) : lines
+  const nonEmpty = bodyLines.filter((l) => l.length > 0)
+  if (nonEmpty.length > 0 && nonEmpty.every((l) => /^\s*\d+(?:→|\||\t|:\s)/.test(l))) {
+    return bodyLines.map((l) => l.replace(/^\s*\d+(?:→|\||\t|:\s?)/, "")).join("\n")
+  }
+  return rawOutput
 }
 
 export interface ZeratulRoundPreparation {
@@ -431,6 +476,7 @@ export class ZeratulTurnController {
         readonly name: string
         readonly ok: boolean
         readonly summary: string
+        readonly readOnly?: boolean | undefined
       }> = []
 
       for (const exec of executions) {
@@ -444,10 +490,10 @@ export class ZeratulTurnController {
         if ((lower === "read" || lower === "read_file") && exec.ok) {
           const targetPath = readStringField(args, ["filePath", "file_path", "path", "TargetFile"])
           if (targetPath) {
-            const relPath =
-              self.init.cwd && path.isAbsolute(targetPath)
-                ? path.relative(self.init.cwd, targetPath)
-                : targetPath
+            const { relPath, absCandidate } = resolveWorkspaceOrContainerRelativePath(
+              targetPath,
+              self.init.cwd
+            )
             const startLine =
               readNumberField(args, ["offset", "startLine", "start_line", "StartLine"]) ?? 1
             const limit = readNumberField(args, ["limit", "maxLines"]) ?? 120
@@ -455,29 +501,33 @@ export class ZeratulTurnController {
               readNumberField(args, ["endLine", "end_line", "EndLine"]) ?? startLine + limit - 1
 
             let diskContent: string | undefined
-            if (self.init.cwd) {
-              const abs = path.resolve(self.init.cwd, relPath)
-              if (abs.startsWith(path.resolve(self.init.cwd))) {
-                try {
-                  const st = fs.statSync(abs)
-                  if (st.isFile() && st.size <= 512 * 1024) {
-                    diskContent = fs.readFileSync(abs, "utf8")
-                  }
-                } catch {
-                  // fall back to tool output below
+            if (absCandidate) {
+              try {
+                const st = fs.statSync(absCandidate)
+                if (st.isFile() && st.size <= 512 * 1024) {
+                  diskContent = fs.readFileSync(absCandidate, "utf8")
                 }
+              } catch {
+                // fall back to cleaned tool output below
               }
             }
+            const fallbackContent = cleanFormattedReadFallback(exec.output)
+            const effectiveStart = diskContent !== undefined ? startLine : 1
+            const effectiveEnd =
+              diskContent !== undefined
+                ? endLine
+                : Math.max(1, fallbackContent.split(/\r?\n/).length)
             const recalled = self.memory.recall(
               relPath,
-              startLine,
-              endLine,
-              diskContent ?? exec.output
+              effectiveStart,
+              effectiveEnd,
+              diskContent ?? fallbackContent
             )
             stepSummaries.push({
               name: exec.toolName,
               ok: exec.ok,
-              summary: `${recalled.path}:${recalled.startLine}-${recalled.endLine}${recalled.alreadyInWorkingMemory ? " (cached)" : ""}`
+              summary: `${recalled.path}:${startLine}-${Math.max(startLine, endLine)}${recalled.alreadyInWorkingMemory ? " (cached)" : ""}`,
+              readOnly: true
             })
             continue
           }
@@ -486,10 +536,10 @@ export class ZeratulTurnController {
         if ((lower === "edit" || lower === "edit_file" || lower === "write" || lower === "write_file") && exec.ok) {
           const targetPath =
             readStringField(args, ["filePath", "file_path", "path", "Path"]) ?? "unknown"
-          const relPath =
-            self.init.cwd && path.isAbsolute(targetPath)
-              ? path.relative(self.init.cwd, targetPath)
-              : targetPath
+          const { relPath, absCandidate } = resolveWorkspaceOrContainerRelativePath(
+            targetPath,
+            self.init.cwd
+          )
           const newStr =
             readStringField(args, ["newString", "new_string", "content", "Content", "Replacement"]) ??
             ""
@@ -510,17 +560,14 @@ export class ZeratulTurnController {
           if (audit.latencyMs > 0) self.zealotCalls += 1
 
           let updatedDiskContent: string | undefined
-          if (self.init.cwd) {
-            const abs = path.resolve(self.init.cwd, relPath)
-            if (abs.startsWith(path.resolve(self.init.cwd))) {
-              try {
-                const st = fs.statSync(abs)
-                if (st.isFile() && st.size <= 512 * 1024) {
-                  updatedDiskContent = fs.readFileSync(abs, "utf8")
-                }
-              } catch {
-                // ignore
+          if (absCandidate) {
+            try {
+              const st = fs.statSync(absCandidate)
+              if (st.isFile() && st.size <= 512 * 1024) {
+                updatedDiskContent = fs.readFileSync(absCandidate, "utf8")
               }
+            } catch {
+              // ignore
             }
           }
 
@@ -543,7 +590,8 @@ export class ZeratulTurnController {
           stepSummaries.push({
             name: exec.toolName,
             ok: exec.ok,
-            summary: `${relPath} (+${addedCount}/-${removedCount})${audit.findings.length > 0 ? ` [${audit.findings.length} Flag-Sec]` : ""}`
+            summary: `${relPath} (+${addedCount}/-${removedCount})${audit.findings.length > 0 ? ` [${audit.findings.length} Flag-Sec]` : ""}`,
+            readOnly: false
           })
           continue
         }
@@ -553,14 +601,26 @@ export class ZeratulTurnController {
           const pruned = yield* pruneToolOutputWithRlmEffect({
             rawOutput: exec.output,
             toolName: exec.toolName,
+            maxOutputChars: 1_800,
             endpoint,
             fetchImpl: self.init.fetchImpl
           })
           self.metaAttnMs += pruned.latencyMs
           if (pruned.latencyMs > 0) self.zealotCalls += 1
 
+          const exitCode = parseExitCodeFromBashOutput(exec.output, exec.ok)
+          self.memory.recordToolOutput({
+            round: self.memory.getRoundsExecuted() + 1,
+            toolName: exec.toolName,
+            commandOrTarget: command || "bash",
+            ok: exec.ok,
+            exitCode,
+            prunedOutput: pruned.prunedText,
+            rawLineCount: pruned.rawLineCount,
+            keptLineCount: pruned.keptLineCount
+          })
+
           if (isVerificationShellCommand(command) || !exec.ok) {
-            const exitCode = parseExitCodeFromBashOutput(exec.output, exec.ok)
             self.memory.recordVerification({
               command: command || "bash",
               exitCode,
@@ -573,34 +633,41 @@ export class ZeratulTurnController {
           stepSummaries.push({
             name: exec.toolName,
             ok: exec.ok,
-            summary: `${command.slice(0, 80) || "bash"} -> ${exec.preview.slice(0, 100)}`
+            summary: `${command.slice(0, 80) || "bash"} -> ${exec.preview.slice(0, 100)}`,
+            readOnly: isReadOnlyBashCommand(command)
           })
           continue
         }
 
-        // Other tools (grep, glob, etc.): prune verbose outputs if needed
-        if (exec.output.length > 2_000) {
-          const pruned = yield* pruneToolOutputWithRlmEffect({
-            rawOutput: exec.output,
-            toolName: exec.toolName,
-            maxOutputChars: 1_200,
-            endpoint,
-            fetchImpl: self.init.fetchImpl
-          })
-          self.metaAttnMs += pruned.latencyMs
-          if (pruned.latencyMs > 0) self.zealotCalls += 1
-          stepSummaries.push({
-            name: exec.toolName,
-            ok: exec.ok,
-            summary: pruned.prunedText.replace(/\s+/g, " ").slice(0, 180)
-          })
-        } else {
-          stepSummaries.push({
-            name: exec.toolName,
-            ok: exec.ok,
-            summary: exec.preview.slice(0, 180)
-          })
-        }
+        // Other tools (grep, glob, list, agent, etc.): prune and retain structured output
+        const targetHint =
+          readStringField(args, ["pattern", "query", "path", "description", "prompt"]) ??
+          exec.toolName
+        const pruned = yield* pruneToolOutputWithRlmEffect({
+          rawOutput: exec.output,
+          toolName: exec.toolName,
+          maxOutputChars: 1_400,
+          endpoint,
+          fetchImpl: self.init.fetchImpl
+        })
+        self.metaAttnMs += pruned.latencyMs
+        if (pruned.latencyMs > 0) self.zealotCalls += 1
+        self.memory.recordToolOutput({
+          round: self.memory.getRoundsExecuted() + 1,
+          toolName: exec.toolName,
+          commandOrTarget: targetHint,
+          ok: exec.ok,
+          prunedOutput: pruned.prunedText,
+          rawLineCount: pruned.rawLineCount,
+          keptLineCount: pruned.keptLineCount
+        })
+        stepSummaries.push({
+          name: exec.toolName,
+          ok: exec.ok,
+          summary: (pruned.wasPruned ? pruned.prunedText : exec.preview)
+            .replace(/\s+/g, " ")
+            .slice(0, 180)
+        })
       }
 
       self.memory.noteRoundCompleted(stepSummaries)

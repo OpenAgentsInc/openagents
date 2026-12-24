@@ -20,10 +20,14 @@ export {
   ZeratulFlagSecFinding,
   ZeratulEditRecord,
   ZeratulVerificationRecord,
+  ZeratulToolOutputRecord,
   ZeratulWorkingMemory,
   detectMaskedVerificationCommand,
+  isReadOnlyBashCommand,
   buildCompactSymbolSkeleton,
+  parseStructuredPromptEnvelope,
   extractGoalSpecFromPrompt,
+  type ParsedPromptEnvelope,
   type ZeratulCachedFileEntry,
   type ZeratulRecallResult
 } from "./workingMemory.ts"

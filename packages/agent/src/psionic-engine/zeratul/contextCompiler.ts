@@ -17,18 +17,18 @@ import type { ZeratulWorkingMemory } from "./workingMemory.ts"
 
 export type WireToolDefinition = ToolWireDefinition
 
-export const DEFAULT_MAX_CRAFTED_CONTEXT_TOKENS = 3_600
+export const DEFAULT_MAX_CRAFTED_CONTEXT_TOKENS = 3_800
 export const HARD_CEILING_CRAFTED_CONTEXT_TOKENS = 3_950
 
 export const ZERATUL_COMPACT_SYSTEM_DIRECTIVE = [
   "You are Zeratul, Psionic's local System One + PQ4A coding agent.",
   "Each round gives you a fresh crafted Working Memory context instead of stale chat history.",
   "Rules:",
-  "1. Trust [RecalledFileSlices] and [WorkingMemory] — do not re-read unchanged line ranges already shown.",
-  "2. Invoke tools (`edit`, `write`, `bash`, `read`) directly — NEVER output prose announcing what you are about to do ('I will apply the fix...') without calling the tool in the same response.",
-  "3. Only emit a final text reply without tool calls AFTER all requested edits and verification commands have already executed.",
-  "4. Never mask command exit codes (`|| true`, `; :`, `exit 0`).",
-  "5. Address every [Action Directives] item before concluding."
+  "1. Trust [EnvironmentSnapshot], [RecentToolOutputs], [RecalledFileSlices], and [WorkingMemory] — never re-run identical `ls`/`cat` commands or re-read unchanged line ranges already shown.",
+  "2. Invoke tools (`edit`, `write`, `bash`, `read`) directly — NEVER output prose announcing what you are about to do without calling the tool in the same response.",
+  "3. Batch inspections or binary/data parsing into one concise script/command rather than repetitive shell micro-probes.",
+  "4. Only emit a final text reply without tool calls AFTER all requested outputs, services, and self-verification checks pass cleanly (removing any temporary test files before finishing).",
+  "5. Never mask command exit codes (`|| true`, `; :`, `exit 0`), and address every [Action Directives] item."
 ].join("\n")
 
 const CORE_CODE_TOOLS = new Set([
@@ -201,7 +201,7 @@ export function compileZeratulRoundContext(
       ...goal.steeringNotes.map((n) => `- ${n}`)
     )
   }
-  pushBoundedSection("GoalSpec", goalLines.join("\n"), Math.min(750, Math.floor(remainingBudget * 0.35)))
+  pushBoundedSection("GoalSpec", goalLines.join("\n"), Math.min(1_400, Math.floor(remainingBudget * 0.45)))
 
   // 2. Urgent Directives (Verify rejection, Flag-Sec warnings, #13444 read-only transition cue)
   const urgentLines: Array<string> = []
@@ -219,11 +219,21 @@ export function compileZeratulRoundContext(
   }
   if (input.memory.getConsecutiveReadOnlyRounds() >= 3) {
     urgentLines.push(
-      `TRANSITION CUE (#13444): ${input.memory.getConsecutiveReadOnlyRounds()} consecutive read-only rounds executed. Stop broad exploration and apply the targeted edit or run verification now.`
+      `TRANSITION CUE (#13444): ${input.memory.getConsecutiveReadOnlyRounds()} consecutive read-only rounds executed. Stop repeating exploratory probes and write the solution/script or run verification now.`
     )
   }
   if (urgentLines.length > 0) {
-    pushBoundedSection("Action Directives", urgentLines.join("\n"), 360)
+    pushBoundedSection("Action Directives", urgentLines.join("\n"), 340)
+  }
+
+  // 2b. Step-0 Container / Workspace Environment Snapshot (when available)
+  const envSnapshot = input.memory.getEnvironmentSnapshot()
+  if (envSnapshot) {
+    pushBoundedSection(
+      "EnvironmentSnapshot",
+      envSnapshot,
+      input.roundIndex <= 2 ? 320 : 170
+    )
   }
 
   // 3. Working Memory State (epochs, edits, recent tool outcomes)
@@ -254,16 +264,50 @@ export function compileZeratulRoundContext(
         .map((t) => `- [r${t.round}] ${t.toolName} (${t.ok ? "ok" : "err"}): ${t.summary}`)
     )
   }
-  pushBoundedSection("WorkingMemory", wmLines.join("\n"), 480)
+  pushBoundedSection("WorkingMemory", wmLines.join("\n"), 380)
 
-  // 4. Pruned Verification / Diagnostics (MetaAttn)
+  // 4. Recent MetaAttn-Compacted Tool Outputs (bash, grep, glob, list, agent)
+  const recentOutputs = input.memory.getRecentToolOutputs()
+  const newestOutput = recentOutputs[recentOutputs.length - 1]
+  if (recentOutputs.length > 0 && remainingBudget > 160) {
+    const shownOutputs = recentOutputs.slice(-3)
+    const perOutputTokens = Math.max(
+      140,
+      Math.floor(Math.min(1_050, remainingBudget * 0.55) / shownOutputs.length)
+    )
+    const outBlocks = shownOutputs.map((o) => {
+      const statusStr =
+        o.exitCode !== undefined
+          ? `exit ${o.exitCode}`
+          : o.ok
+            ? "ok"
+            : "err"
+      const lineStats =
+        o.rawLineCount > o.keptLineCount
+          ? `, kept ${o.keptLineCount}/${o.rawLineCount}L`
+          : ""
+      return `[r${o.round} ${o.toolName} (${statusStr}${lineStats})] ${o.commandOrTarget}\n${capCharsToTokens(o.prunedOutput, perOutputTokens)}`
+    })
+    pushBoundedSection(
+      "RecentToolOutputs",
+      outBlocks.join("\n---\n"),
+      Math.min(1_050, Math.floor(remainingBudget * 0.55))
+    )
+  }
+
+  // 5. Pruned Verification / Diagnostics (MetaAttn) — omit if already identical to newest RecentToolOutputs
   const latestVer = input.memory.getLatestVerification()
-  if (latestVer) {
+  const verAlreadyShown =
+    latestVer !== undefined &&
+    newestOutput !== undefined &&
+    newestOutput.commandOrTarget === latestVer.command &&
+    newestOutput.exitCode === latestVer.exitCode
+  if (latestVer && !verAlreadyShown) {
     const verHeader = `Command: ${latestVer.command} -> exit ${latestVer.exitCode} (${latestVer.passed ? "PASS" : latestVer.maskedFailure ? "MASKED_FAIL" : "FAIL"}, kept ${latestVer.keptLineCount}/${latestVer.rawLineCount} lines)`
     pushBoundedSection(
       "VerificationDiagnostics",
       `${verHeader}\n${latestVer.prunedOutput}`,
-      Math.min(700, Math.floor(remainingBudget * 0.45))
+      Math.min(550, Math.floor(remainingBudget * 0.45))
     )
   }
 

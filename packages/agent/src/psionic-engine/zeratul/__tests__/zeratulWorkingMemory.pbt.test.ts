@@ -313,4 +313,76 @@ describe("Zeratul v0 Working Memory & Crafted Context Property Invariants", () =
       }
     )
   )
+
+  propTest(
+    "structured Task Instruction + Step-0 snapshot preserves full instruction, pre-recalls inline files, and retains MetaAttn tool outputs under 4K tokens",
+    property(
+      gen.int({ min: 1_350, max: 2_200 }),
+      gen.string({ minLength: 40, maxLength: 400 }),
+      gen.array(gen.string({ minLength: 10, maxLength: 120 }), { minLength: 1, maxLength: 8 }),
+      (preambleChars, instructionTail, bashOutputs, cx) => {
+        const cleanTail = instructionTail.replace(/\r|\n/g, " ").trim() || "Write output to /app/result.json"
+        const preamble = [
+          "[Terminal-Bench Practice Environment]",
+          "- Working directory inside container: `/app`",
+          "- Turn budget: ~180s.",
+          `- Padding: ${"x".repeat(preambleChars)}`,
+          "",
+          "Task Instruction:",
+          `Implement the solver accurately. REQUIRED_TAIL_MARKER: ${cleanTail}`,
+          "",
+          "[Step-0 Container Snapshot]",
+          "```",
+          "=== RUNTIMES ===",
+          "python3: Python 3.13.1",
+          "tools_present: git sqlite3 xxd",
+          "=== FILES ===",
+          "count=1",
+          "  solver.py (3L, 48B)",
+          "=== INLINE_SOURCE ===",
+          "--- FILE: /app/solver.py ---",
+          "     1\tdef solve(x):",
+          "     2\t    return x + 1",
+          "```"
+        ].join("\n")
+
+        const memory = new ZeratulWorkingMemory(preamble)
+        expect(memory.getGoalSpec().objective).toContain(`REQUIRED_TAIL_MARKER: ${cleanTail}`)
+        expect(memory.getEnvironmentSnapshot()).toContain("python3: Python 3.13.1")
+        const cachedSolver = memory.getFileCacheEntry("solver.py")
+        expect(cachedSolver).toBeDefined()
+        expect(cachedSolver?.lines[0]).toBe("def solve(x):")
+
+        for (let i = 0; i < bashOutputs.length; i += 1) {
+          const outText = bashOutputs[i]!.replace(/\r/g, "")
+          memory.recordToolOutput({
+            round: i + 1,
+            toolName: "bash",
+            commandOrTarget: `cmd_${i}`,
+            ok: true,
+            exitCode: 0,
+            prunedOutput: `STDOUT_${i}: ${outText}`,
+            rawLineCount: 12,
+            keptLineCount: 4
+          })
+          memory.noteRoundCompleted([
+            { name: "bash", ok: true, summary: `cmd_${i}`, readOnly: true }
+          ])
+        }
+
+        const compiled = compileZeratulRoundContext({
+          memory,
+          cwd: "/app",
+          route: "THINK_LOCAL",
+          roundIndex: bashOutputs.length
+        })
+        cx.collect(bashOutputs.length >= 4 ? "ring-capped" : "ring-under-cap")
+        expect(compiled.craftedContextTokens).toBeLessThan(4_000)
+        expect(compiled.messages[1]?.content).toContain("REQUIRED_TAIL_MARKER")
+        expect(compiled.messages[1]?.content).toContain(
+          `STDOUT_${bashOutputs.length - 1}:`
+        )
+      }
+    )
+  )
 })

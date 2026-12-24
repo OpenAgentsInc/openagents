@@ -77,6 +77,20 @@ export interface ZeratulVerificationRecord extends Schema.Schema.Type<
   typeof ZeratulVerificationRecord
 > {}
 
+export const ZeratulToolOutputRecord = Schema.Struct({
+  round: Schema.Int,
+  toolName: Schema.String,
+  commandOrTarget: Schema.String,
+  ok: Schema.Boolean,
+  exitCode: Schema.optional(Schema.Int),
+  prunedOutput: Schema.String,
+  rawLineCount: Schema.Int,
+  keptLineCount: Schema.Int
+})
+export interface ZeratulToolOutputRecord extends Schema.Schema.Type<
+  typeof ZeratulToolOutputRecord
+> {}
+
 export interface ZeratulCachedFileEntry {
   readonly path: string
   readonly sha256: string
@@ -123,6 +137,19 @@ export function detectMaskedVerificationCommand(command: string): boolean {
   const trimmed = command.trim()
   if (trimmed.length === 0) return false
   return MASKED_EXIT_COMMAND_PATTERNS.some((re) => re.test(trimmed))
+}
+
+const MUTATING_BASH_TOKEN_RE =
+  /(?:^|[^0-9>])>(?!&)|>>|\b(?:rm|mv|cp|mkdir|rmdir|touch|chmod|chown|ln|truncate|sed\s+-i|perl\s+-i|tee|dd|patch|install|git\s+(?:commit|push|reset|rebase|filter-branch|filter-repo|checkout|switch|merge|cherry-pick|clean|gc|init|clone|bundle|tag|am|apply|rm|mv)|apt(?:-get)?\s+(?:install|remove|purge)|pip3?\s+install|uv\s+pip\s+install|npm\s+(?:install|ci)|pnpm\s+(?:add|install)|cargo\s+build|make\b|cmake\b|gcc\b|g\+\+\b|clang\b|rustc\b|pdflatex\b|latexmk\b|sqlite3\b|nginx\b|pypiserver\b|service\b|systemctl\b|supervisorctl\b|kill\b|pkill\b)\b/
+
+export function isReadOnlyBashCommand(command: string): boolean {
+  const trimmed = command.trim()
+  if (trimmed.length === 0) return true
+  if (MUTATING_BASH_TOKEN_RE.test(trimmed)) return false
+  if (/\bpython3?\b/.test(trimmed) && /\b(?:open\s*\([^)]*['"][wa+]|write_text|write_bytes|unlink|rmtree|makedirs|replace|rename|subprocess)\b/.test(trimmed)) {
+    return false
+  }
+  return true
 }
 
 function normalizeRepoPathKey(rawPath: string): string {
@@ -177,21 +204,138 @@ export function buildCompactSymbolSkeleton(content: string, maxLines = 28): stri
   return out.join("\n")
 }
 
-export function extractGoalSpecFromPrompt(prompt: string): ZeratulGoalSpec {
-  const clean = prompt.trim()
-  const fileMatches = new Set<string>()
-  const pathRe = /(?:^|[\s`"'([:])([A-Za-z0-9_@.-]+(?:\/[A-Za-z0-9_@.-]+)+\.[A-Za-z0-9]+)(?=$|[\s`"')\].,:;])/g
-  let m: RegExpExecArray | null
-  while ((m = pathRe.exec(clean)) !== null) {
-    const p = m[1]
-    if (p && !p.startsWith("http") && !p.includes("//")) {
-      fileMatches.add(normalizeRepoPathKey(p))
+export interface ParsedPromptEnvelope {
+  readonly spec: ZeratulGoalSpec
+  readonly environmentSnapshot?: string | undefined
+  readonly inlineFiles: ReadonlyArray<{
+    readonly path: string
+    readonly content: string
+  }>
+}
+
+function stripStepZeroLineNumbers(block: string): string {
+  const rawLines = block.split(/\r?\n/)
+  const nonEmpty = rawLines.filter((l) => l.length > 0)
+  if (nonEmpty.length === 0) return block
+  const allNlFormatted = nonEmpty.every((l) => /^\s*\d+\t/.test(l))
+  if (!allNlFormatted) return block
+  return rawLines.map((l) => l.replace(/^\s*\d+\t/, "")).join("\n")
+}
+
+function parseStepZeroSnapshotBlock(rawSnapshot: string): {
+  readonly environmentSnapshot: string | undefined
+  readonly inlineFiles: ReadonlyArray<{ readonly path: string; readonly content: string }>
+} {
+  const unfenced = rawSnapshot
+    .trim()
+    .replace(/^```[A-Za-z0-9_-]*\r?\n/, "")
+    .replace(/\r?\n```$/, "")
+    .trim()
+  if (unfenced.length === 0) {
+    return { environmentSnapshot: undefined, inlineFiles: [] }
+  }
+
+  const inlineMarker = "=== INLINE_SOURCE ==="
+  const inlineIdx = unfenced.indexOf(inlineMarker)
+  const headerPart = (inlineIdx >= 0 ? unfenced.slice(0, inlineIdx) : unfenced).trim()
+  const inlinePart = inlineIdx >= 0 ? unfenced.slice(inlineIdx + inlineMarker.length).trim() : ""
+
+  const inlineFiles: Array<{ readonly path: string; readonly content: string }> = []
+  if (inlinePart.length > 0) {
+    const fileHeaderRe = /^---\s*FILE:\s*(.+?)\s*---\s*$/gm
+    const matches: Array<{ readonly path: string; readonly headerEnd: number; readonly headerStart: number }> = []
+    let fm: RegExpExecArray | null
+    while ((fm = fileHeaderRe.exec(inlinePart)) !== null) {
+      const p = fm[1]?.trim()
+      if (p) {
+        matches.push({
+          path: p,
+          headerStart: fm.index,
+          headerEnd: fm.index + fm[0].length
+        })
+      }
     }
+    for (let i = 0; i < matches.length && inlineFiles.length < 12; i += 1) {
+      const cur = matches[i]!
+      const nextStart = matches[i + 1]?.headerStart ?? inlinePart.length
+      const rawBody = inlinePart.slice(cur.headerEnd, nextStart).replace(/^\r?\n/, "").replace(/\r?\n$/, "")
+      const cleanRel = normalizeRepoPathKey(cur.path.replace(/^\/app\/+/, ""))
+      if (cleanRel.length > 0 && rawBody.length > 0 && rawBody.length <= 64 * 1024) {
+        inlineFiles.push({
+          path: cleanRel,
+          content: stripStepZeroLineNumbers(rawBody)
+        })
+      }
+    }
+  }
+
+  return {
+    environmentSnapshot: headerPart.length > 0 ? headerPart.slice(0, 1_800) : undefined,
+    inlineFiles
+  }
+}
+
+export function parseStructuredPromptEnvelope(prompt: string): ParsedPromptEnvelope {
+  const clean = prompt.trim()
+  const taskMarker = "Task Instruction:"
+  const snapMarker = "[Step-0 Container Snapshot]"
+  const taskIdx = clean.indexOf(taskMarker)
+  const snapIdx = clean.indexOf(snapMarker)
+
+  let objectiveSource = clean
+  let environmentSnapshot: string | undefined
+  let inlineFiles: ReadonlyArray<{ readonly path: string; readonly content: string }> = []
+
+  if (snapIdx >= 0) {
+    const afterSnap = clean.slice(snapIdx + snapMarker.length)
+    const extraMarker = "\nAdditional Operator Guidance:"
+    const extraIdx = afterSnap.indexOf(extraMarker)
+    const rawSnap = extraIdx >= 0 ? afterSnap.slice(0, extraIdx) : afterSnap
+    const parsedSnap = parseStepZeroSnapshotBlock(rawSnap)
+    environmentSnapshot = parsedSnap.environmentSnapshot
+    inlineFiles = parsedSnap.inlineFiles
+  }
+
+  if (taskIdx >= 0) {
+    const preamble = clean.slice(0, taskIdx).trim()
+    const compactHeaderLines = preamble
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(
+        (l) =>
+          l.startsWith("- Working directory") ||
+          l.startsWith("- Compose Project") ||
+          l.startsWith("- VNC Bridge") ||
+          l.startsWith("- Turn budget:") ||
+          l.startsWith("- Small initial workspace files")
+      )
+      .map((l) => (l.length > 200 ? `${l.slice(0, 197)}...` : l))
+    const instructionEnd = snapIdx > taskIdx ? snapIdx : clean.length
+    const instructionBody = clean.slice(taskIdx + taskMarker.length, instructionEnd).trim()
+    objectiveSource =
+      compactHeaderLines.length > 0
+        ? `${compactHeaderLines.join("\n")}\n\n${instructionBody}`
+        : instructionBody
+  } else if (snapIdx > 0) {
+    objectiveSource = clean.slice(0, snapIdx).trim()
+  }
+
+  const fileMatches = new Set<string>()
+  const pathRe = /(?:^|[\s`"'([:])(\/?[A-Za-z0-9_@.-]+(?:\/[A-Za-z0-9_@.-]+)+\.[A-Za-z0-9]+)(?=$|[\s`"')\].,:;])/g
+  let m: RegExpExecArray | null
+  while ((m = pathRe.exec(objectiveSource)) !== null) {
+    const p = m[1]
+    if (p && !p.startsWith("http") && !p.includes("//") && !p.startsWith("/tmp/")) {
+      fileMatches.add(normalizeRepoPathKey(p.replace(/^\/app\/+/, "")))
+    }
+  }
+  for (const inlined of inlineFiles) {
+    fileMatches.add(inlined.path)
   }
 
   const acceptanceCriteria: Array<string> = []
   const constraints: Array<string> = []
-  for (const rawLine of clean.split(/\r?\n/)) {
+  for (const rawLine of objectiveSource.split(/\r?\n/)) {
     const line = rawLine.trim()
     if (line.length === 0) continue
     if (/^(?:[-*]|\d+\.)\s+/.test(line)) {
@@ -202,7 +346,7 @@ export function extractGoalSpecFromPrompt(prompt: string): ZeratulGoalSpec {
         acceptanceCriteria.push(item.slice(0, 180))
       }
     } else if (
-      /\b(?:pnpm|npm|vitest|pytest|cargo|go\s+test|make\s+test)\b/.test(line) &&
+      /\b(?:pnpm|npm|vitest|pytest|cargo|go\s+test|make\s+test|benchmark\.py|setup\.py)\b/.test(line) &&
       acceptanceCriteria.length < 6
     ) {
       acceptanceCriteria.push(line.slice(0, 180))
@@ -210,20 +354,30 @@ export function extractGoalSpecFromPrompt(prompt: string): ZeratulGoalSpec {
   }
 
   return {
-    objective: clean.slice(0, 1_200),
-    acceptanceCriteria,
-    targetFiles: [...fileMatches].slice(0, 12),
-    constraints,
-    steeringNotes: []
+    spec: {
+      objective: objectiveSource.slice(0, 5_600),
+      acceptanceCriteria,
+      targetFiles: [...fileMatches].slice(0, 12),
+      constraints,
+      steeringNotes: []
+    },
+    environmentSnapshot,
+    inlineFiles
   }
+}
+
+export function extractGoalSpecFromPrompt(prompt: string): ZeratulGoalSpec {
+  return parseStructuredPromptEnvelope(prompt).spec
 }
 
 export class ZeratulWorkingMemory {
   private goalSpec: ZeratulGoalSpec
+  private environmentSnapshot: string | undefined
   private readonly fileCache = new Map<string, ZeratulCachedFileEntry>()
   private evidenceScores: Array<ZeratulEvidenceEntry> = []
   private readonly editHistory: Array<ZeratulEditRecord> = []
   private readonly verificationHistory: Array<ZeratulVerificationRecord> = []
+  private readonly recentToolOutputs: Array<ZeratulToolOutputRecord> = []
   private readonly recentToolDigest: Array<{
     readonly round: number
     readonly toolName: string
@@ -242,15 +396,45 @@ export class ZeratulWorkingMemory {
   private touchedEvidenceHits = 0
 
   constructor(initialPrompt = "") {
-    this.goalSpec = extractGoalSpecFromPrompt(initialPrompt)
+    const parsed = parseStructuredPromptEnvelope(initialPrompt)
+    this.goalSpec = parsed.spec
+    this.environmentSnapshot = parsed.environmentSnapshot
+    this.ingestInlineFiles(parsed.inlineFiles)
+  }
+
+  private ingestInlineFiles(
+    inlineFiles: ReadonlyArray<{ readonly path: string; readonly content: string }>
+  ): void {
+    if (inlineFiles.length === 0) return
+    const seededEvidence: Array<ZeratulEvidenceEntry> = []
+    for (const file of inlineFiles) {
+      const lineCount = file.content.split(/\r?\n/).length
+      this.recall(file.path, 1, Math.min(120, Math.max(1, lineCount)), file.content)
+      seededEvidence.push({
+        path: file.path,
+        score: 0.9,
+        reason: "step0-inline-source",
+        symbolPreview: buildCompactSymbolSkeleton(file.content, 16)
+      })
+    }
+    this.recordEvidenceScores(seededEvidence)
   }
 
   getGoalSpec(): ZeratulGoalSpec {
     return this.goalSpec
   }
 
+  getEnvironmentSnapshot(): string | undefined {
+    return this.environmentSnapshot
+  }
+
   updateGoalFromTurnPrompt(prompt: string): void {
-    const next = extractGoalSpecFromPrompt(prompt)
+    const parsed = parseStructuredPromptEnvelope(prompt)
+    const next = parsed.spec
+    if (parsed.environmentSnapshot) {
+      this.environmentSnapshot = parsed.environmentSnapshot
+    }
+    this.ingestInlineFiles(parsed.inlineFiles)
     if (this.goalSpec.objective.trim().length === 0) {
       this.goalSpec = next
       return
@@ -571,11 +755,51 @@ export class ZeratulWorkingMemory {
     return this.verificationHistory[this.verificationHistory.length - 1]
   }
 
+  recordToolOutput(input: {
+    readonly round?: number | undefined
+    readonly toolName: string
+    readonly commandOrTarget: string
+    readonly ok: boolean
+    readonly exitCode?: number | undefined
+    readonly prunedOutput: string
+    readonly rawLineCount: number
+    readonly keptLineCount: number
+  }): ZeratulToolOutputRecord {
+    const trimmedOut = input.prunedOutput.trim()
+    const rec: ZeratulToolOutputRecord = {
+      round: Math.max(1, Math.floor(input.round ?? this.roundsExecutedCounter + 1)),
+      toolName: input.toolName.trim() || "tool",
+      commandOrTarget: input.commandOrTarget.trim().slice(0, 260),
+      ok: input.ok,
+      ...(input.exitCode !== undefined ? { exitCode: Math.floor(input.exitCode) } : {}),
+      prunedOutput: (trimmedOut.length > 0 ? trimmedOut : "(empty output)").slice(0, 2_000),
+      rawLineCount: Math.max(0, Math.floor(input.rawLineCount)),
+      keptLineCount: Math.max(0, Math.floor(input.keptLineCount))
+    }
+    const normCmd = `${rec.toolName.toLowerCase()}::${rec.commandOrTarget}`
+    const existingIdx = this.recentToolOutputs.findIndex(
+      (prev) => `${prev.toolName.toLowerCase()}::${prev.commandOrTarget}` === normCmd
+    )
+    if (existingIdx >= 0) {
+      this.recentToolOutputs.splice(existingIdx, 1)
+    }
+    this.recentToolOutputs.push(rec)
+    if (this.recentToolOutputs.length > 4) {
+      this.recentToolOutputs.splice(0, this.recentToolOutputs.length - 4)
+    }
+    return rec
+  }
+
+  getRecentToolOutputs(): ReadonlyArray<ZeratulToolOutputRecord> {
+    return this.recentToolOutputs
+  }
+
   noteRoundCompleted(
     toolsExecuted: ReadonlyArray<{
       readonly name: string
       readonly ok: boolean
       readonly summary: string
+      readonly readOnly?: boolean | undefined
     }>
   ): void {
     this.roundsExecutedCounter += 1
@@ -593,7 +817,9 @@ export class ZeratulWorkingMemory {
 
     if (toolsExecuted.length === 0) return
     const allReadOnly = toolsExecuted.every((t) =>
-      READ_ONLY_TOOL_NAMES.has(t.name.trim().toLowerCase())
+      t.readOnly !== undefined
+        ? t.readOnly
+        : READ_ONLY_TOOL_NAMES.has(t.name.trim().toLowerCase())
     )
     if (allReadOnly) {
       this.consecutiveReadOnlyRoundsCounter += 1
