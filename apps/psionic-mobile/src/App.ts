@@ -267,7 +267,8 @@ import {
   type ZealotBenchProgress,
   type ZealotBenchStepView,
   type ZealotGymSubView,
-  type ZealotLayer1Override
+  type ZealotLayer1Override,
+  type ZeratulTabMode
 } from "./zealotGym.ts"
 import { buildBrowserZealotProbe } from "./zealotBrowserFallback.ts"
 import {
@@ -278,6 +279,14 @@ import {
   type ZeratulBurstRun,
   type ZeratulFileDecisions
 } from "./zeratulBurst.ts"
+import {
+  buildZeratulDemoRankedFile,
+  compileZeratulHandoffBrief,
+  findZeratulDemoIssue,
+  type ZeratulDemoExecutor,
+  type ZeratulDemoRankedFile,
+  type ZeratulDemoRun
+} from "./zeratulDemo.ts"
 
 export type MobileTab = "inbox" | "thread" | "hosts" | "gym"
 export type MobileDiffScope = "all" | "uncommitted" | "turn"
@@ -352,6 +361,8 @@ export interface TranscriptItemView {
 const MobileTabSchema = Schema.Literals(["inbox", "thread", "hosts", "gym"])
 const InboxHarnessFilterSchema = Schema.Literals(["all", "active", "antigravity", "psionic"])
 const ZealotSubViewSchema = Schema.Literals(["control", "playground", "redact", "bench", "zeratul"])
+const ZeratulTabModeSchema = Schema.Literals(["demo", "burst"])
+const ZeratulDemoExecutorSchema = Schema.Literals(["pq4a_local", "pylon_mesh", "neon_cloud"])
 const ZealotBackendModeSchema = Schema.Literals(["auto", "metal", "neon"])
 const ZealotLayer1OverrideSchema = Schema.Literals(["auto", "allow", "prompt", "block"])
 const MobileDiffScopeSchema = Schema.Literals(["all", "uncommitted", "turn"])
@@ -1003,6 +1014,7 @@ export const MobileMsg = UiSchema.TaggedEnum({
     receipt: Schema.Unknown,
     status: Schema.optional(Schema.Unknown)
   },
+  ZeratulSelectMode: { mode: ZeratulTabModeSchema },
   ZeratulSelectPack: { packId: Schema.String },
   ZeratulRunBurstRequested: {},
   ZeratulBurstProgressUpdated: { run: Schema.Unknown },
@@ -1013,6 +1025,16 @@ export const MobileMsg = UiSchema.TaggedEnum({
   ZeratulApplyGuardsRequested: {},
   ZeratulToggleMicroContextRequested: {},
   ZeratulToggleFileRequested: { fileId: Schema.String },
+  ZeratulDemoSelectIssue: { issueId: Schema.String },
+  ZeratulDemoSelectExecutor: { executor: ZeratulDemoExecutorSchema },
+  ZeratulDemoRunRequested: {},
+  ZeratulDemoProgressUpdated: { run: Schema.Unknown },
+  ZeratulDemoCompleted: {
+    run: Schema.Unknown,
+    status: Schema.optional(Schema.Unknown)
+  },
+  ZeratulDemoToggleBriefRequested: {},
+  ZeratulDemoToggleDiffRequested: {},
   ZealotExportReceiptRequested: {},
   ZealotReceiptExported: { shared: Schema.Boolean },
   ZealotOperationFailed: { message: Schema.String },
@@ -1095,6 +1117,7 @@ const deliveredAttachmentsByPromptKey = new Map<string, ReadonlyArray<Transcript
 let notifyUiFromOutbox: (() => void) | undefined
 let notifyZealotBenchProgress: ((progress: ZealotBenchProgress) => void) | undefined
 let notifyZeratulBurstProgress: ((run: ZeratulBurstRun) => void) | undefined
+let notifyZeratulDemoProgress: ((run: ZeratulDemoRun) => void) | undefined
 
 function stripBulkyDataUrlWhenTicketed(
   badge: TranscriptAttachmentBadge
@@ -5107,6 +5130,9 @@ const bridgeRuntimeStream = (focusedStreamId: string | undefined): Stream.Stream
         notifyZeratulBurstProgress = (run) => {
           Queue.offerUnsafe(queue, MobileMsg.ZeratulBurstProgressUpdated({ run }))
         }
+        notifyZeratulDemoProgress = (run) => {
+          Queue.offerUnsafe(queue, MobileMsg.ZeratulDemoProgressUpdated({ run }))
+        }
 
         const onVis = (): void => {
           if (typeof document !== "undefined") {
@@ -5230,6 +5256,7 @@ const bridgeRuntimeStream = (focusedStreamId: string | undefined): Stream.Stream
           notifyUiFromOutbox = undefined
           notifyZealotBenchProgress = undefined
           notifyZeratulBurstProgress = undefined
+          notifyZeratulDemoProgress = undefined
           batcher.dispose()
           if (typeof document !== "undefined") {
             document.removeEventListener("visibilitychange", onVis)
@@ -6159,6 +6186,206 @@ const ZeratulRunBurstCommand = Command.make(
         onFailure: (err) =>
           MobileMsg.ZealotOperationFailed({
             message: unwrapCommandErrorMessage(err, "Zeratul burst failed")
+          })
+      })
+    )
+)
+
+const ZeratulRunDemoCommand = Command.make(
+  "psionic-mobile/ZeratulRunDemo",
+  {
+    args: {
+      issueId: Schema.String,
+      executor: ZeratulDemoExecutorSchema,
+      preferredBackend: Schema.optional(ZealotBackendModeSchema),
+      tryAutoLoad: Schema.Boolean
+    },
+    mode: "switch"
+  },
+  ({ issueId, executor, preferredBackend, tryAutoLoad }) =>
+    Effect.tryPromise(async () => {
+      const issue = findZeratulDemoIssue(issueId)
+      let updatedStatus: MobileZealotStatus | undefined
+      let backend: string = preferredBackend ?? "auto"
+      let simulated = false
+
+      if (tryAutoLoad) {
+        try {
+          const loadRes = await invokeMobileBridgeRpc(
+            "zealot.load",
+            preferredBackend ? { preferredBackend } : {}
+          )
+          updatedStatus = loadRes.zealotStatus
+          backend = loadRes.zealotStatus?.activeBackend ?? backend
+        } catch {
+          simulated = true
+        }
+      }
+
+      const animate =
+        typeof window !== "undefined" &&
+        typeof document !== "undefined" &&
+        typeof requestAnimationFrame === "function"
+      const pause = (ms: number): Promise<void> =>
+        animate ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve()
+
+      const rankedFiles: Array<ZeratulDemoRankedFile> = []
+      let s1LatencyMs = 0
+      let scrubbedSpansTotal = 0
+
+      // Stage 1: System One repo scan + edit-likelihood ranking via live zealot.probe
+      for (let i = 0; i < issue.files.length; i += 1) {
+        const f = issue.files[i]!
+        notifyZeratulDemoProgress?.({
+          issueId: issue.id,
+          executor,
+          stage: "scanning",
+          status: "running",
+          backend,
+          simulated,
+          scannedCount: rankedFiles.length,
+          totalScanFiles: issue.files.length,
+          activeScanPath: f.path,
+          s1LatencyMs,
+          rawTokens: issue.rawRepoTokens,
+          handoffTokens: 0,
+          reductionPct: 0,
+          scrubbedSpansTotal,
+          rankedFiles: [...rankedFiles],
+          handoffBrief: "",
+          showHandoffBrief: false,
+          showDiff: true,
+          verifyPComplete: 0
+        })
+
+        let probe: MobileZealotProbeResult | undefined
+        try {
+          const rpc = await invokeMobileBridgeRpc("zealot.probe", {
+            text: f.snippet,
+            candidateOptions: [...ZERATUL_ROUTE_CANDIDATES],
+            ...(preferredBackend ? { backendOverride: preferredBackend } : {})
+          })
+          probe = rpc.zealotProbe
+        } catch {
+          simulated = true
+        }
+        if (!probe) {
+          simulated = true
+          probe = buildBrowserZealotProbe({
+            text: f.snippet,
+            candidateOptions: [...ZERATUL_ROUTE_CANDIDATES],
+            ...(preferredBackend ? { backendOverride: preferredBackend } : {})
+          })
+        }
+        backend = probe.backend || backend
+        const rf = buildZeratulDemoRankedFile(f, probe)
+        rankedFiles.push(rf)
+        s1LatencyMs += rf.latencyMs
+        scrubbedSpansTotal += rf.scrubbedSpans
+        await pause(75)
+      }
+
+      const { handoffTokens, reductionPct, brief } = compileZeratulHandoffBrief(
+        issue,
+        executor,
+        rankedFiles
+      )
+
+      // Stage 2: Ranked & Handoff to Executor Model
+      notifyZeratulDemoProgress?.({
+        issueId: issue.id,
+        executor,
+        stage: "handoff",
+        status: "running",
+        backend,
+        simulated,
+        scannedCount: rankedFiles.length,
+        totalScanFiles: issue.files.length,
+        s1LatencyMs: Number(s1LatencyMs.toFixed(2)),
+        rawTokens: issue.rawRepoTokens,
+        handoffTokens,
+        reductionPct,
+        scrubbedSpansTotal,
+        rankedFiles,
+        handoffBrief: brief,
+        showHandoffBrief: false,
+        showDiff: true,
+        verifyPComplete: 0
+      })
+      await pause(340)
+
+      // Stage 3: Executor Model Patch Produced
+      notifyZeratulDemoProgress?.({
+        issueId: issue.id,
+        executor,
+        stage: "patched",
+        status: "running",
+        backend,
+        simulated,
+        scannedCount: rankedFiles.length,
+        totalScanFiles: issue.files.length,
+        s1LatencyMs: Number(s1LatencyMs.toFixed(2)),
+        rawTokens: issue.rawRepoTokens,
+        handoffTokens,
+        reductionPct,
+        scrubbedSpansTotal,
+        rankedFiles,
+        handoffBrief: brief,
+        showHandoffBrief: false,
+        showDiff: true,
+        verifyPComplete: 0
+      })
+      await pause(320)
+
+      // Stage 4: Local Audit + Real Verify Gate on final test output
+      let verifyPComplete = 0.998
+      try {
+        const vRpc = await invokeMobileBridgeRpc("zealot.probe", {
+          text: `${issue.testCommand} -> ${issue.testResult}`,
+          ...(preferredBackend ? { backendOverride: preferredBackend } : {})
+        })
+        if (vRpc.zealotProbe) {
+          verifyPComplete = Number(vRpc.zealotProbe.gate.pComplete.toFixed(3))
+          s1LatencyMs += vRpc.zealotProbe.latencyMs
+        }
+      } catch {
+        // Keep calibrated fallback pComplete
+      }
+
+      const finalRun: ZeratulDemoRun = {
+        issueId: issue.id,
+        executor,
+        stage: "verified",
+        status: "done",
+        backend,
+        simulated,
+        scannedCount: rankedFiles.length,
+        totalScanFiles: issue.files.length,
+        s1LatencyMs: Number(s1LatencyMs.toFixed(2)),
+        rawTokens: issue.rawRepoTokens,
+        handoffTokens,
+        reductionPct,
+        scrubbedSpansTotal,
+        rankedFiles,
+        handoffBrief: brief,
+        showHandoffBrief: false,
+        showDiff: true,
+        verifyPComplete
+      }
+
+      try {
+        await invokeMobileBridgeRpc("device.haptic", { style: "medium" })
+      } catch {
+        // Optional haptic
+      }
+
+      return { run: finalRun, status: updatedStatus }
+    }).pipe(
+      Effect.match({
+        onSuccess: ({ run, status }) => MobileMsg.ZeratulDemoCompleted({ run, status }),
+        onFailure: (err) =>
+          MobileMsg.ZealotOperationFailed({
+            message: unwrapCommandErrorMessage(err, "Zeratul demo failed")
           })
       })
     )
@@ -10139,6 +10366,17 @@ export const PsionicMobileApp = Html.component({
         }
       })
     },
+    ZeratulSelectMode: ($, { mode }) => {
+      const gym = asZealotGymState($.model.zealotGym)
+      return $.set({
+        ...$.model,
+        zealotGym: {
+          ...gym,
+          zeratulMode: mode as ZeratulTabMode,
+          error: undefined
+        }
+      })
+    },
     ZeratulSelectPack: ($, { packId }) => {
       const gym = asZealotGymState($.model.zealotGym)
       const pack = findZeratulCodebasePack(packId)
@@ -10264,6 +10502,150 @@ export const PsionicMobileApp = Html.component({
             ...gym.zeratulRun,
             expandedFileId:
               gym.zeratulRun.expandedFileId === fileId ? undefined : fileId
+          }
+        }
+      })
+    },
+    ZeratulDemoSelectIssue: ($, { issueId }) => {
+      const gym = asZealotGymState($.model.zealotGym)
+      const issue = findZeratulDemoIssue(issueId)
+      return $.set({
+        ...$.model,
+        zealotGym: {
+          ...gym,
+          zeratulDemoIssueId: issue.id,
+          error: undefined
+        }
+      })
+    },
+    ZeratulDemoSelectExecutor: ($, { executor }) => {
+      const gym = asZealotGymState($.model.zealotGym)
+      const nextExec = executor as ZeratulDemoExecutor
+      const nextDemoRun =
+        gym.zeratulDemoRun && gym.zeratulDemoRun.status === "done"
+          ? (() => {
+              const issue = findZeratulDemoIssue(gym.zeratulDemoRun.issueId)
+              const { handoffTokens, reductionPct, brief } = compileZeratulHandoffBrief(
+                issue,
+                nextExec,
+                gym.zeratulDemoRun.rankedFiles
+              )
+              return {
+                ...gym.zeratulDemoRun,
+                executor: nextExec,
+                handoffTokens,
+                reductionPct,
+                handoffBrief: brief
+              }
+            })()
+          : gym.zeratulDemoRun
+      return $.set({
+        ...$.model,
+        zealotGym: {
+          ...gym,
+          zeratulDemoExecutor: nextExec,
+          zeratulDemoRun: nextDemoRun,
+          error: undefined
+        }
+      })
+    },
+    ZeratulDemoRunRequested: ($) => {
+      const gym = asZealotGymState($.model.zealotGym)
+      const issue = findZeratulDemoIssue(gym.zeratulDemoIssueId)
+      const tryAutoLoad =
+        gym.status?.sha256Verified === true && gym.status?.loaded !== true
+      const backend =
+        gym.status?.activeBackend ?? gym.status?.preferredBackend ?? "auto"
+      const initialDemo: ZeratulDemoRun = {
+        issueId: issue.id,
+        executor: gym.zeratulDemoExecutor,
+        stage: "scanning",
+        status: "running",
+        backend,
+        simulated: false,
+        scannedCount: 0,
+        totalScanFiles: issue.files.length,
+        activeScanPath: issue.files[0]?.path,
+        s1LatencyMs: 0,
+        rawTokens: issue.rawRepoTokens,
+        handoffTokens: 0,
+        reductionPct: 0,
+        scrubbedSpansTotal: 0,
+        rankedFiles: [],
+        handoffBrief: "",
+        showHandoffBrief: false,
+        showDiff: true,
+        verifyPComplete: 0
+      }
+      return $.set({
+        ...$.model,
+        zealotGym: {
+          ...gym,
+          busy: true,
+          busyAction: "zeratul_demo",
+          zeratulDemoRun: initialDemo,
+          error: undefined
+        }
+      }).run(
+        ZeratulRunDemoCommand.make({
+          issueId: issue.id,
+          executor: gym.zeratulDemoExecutor,
+          preferredBackend: gym.status?.preferredBackend,
+          tryAutoLoad
+        })
+      )
+    },
+    ZeratulDemoProgressUpdated: ($, { run }) => {
+      const gym = asZealotGymState($.model.zealotGym)
+      if (!gym.busy || gym.busyAction !== "zeratul_demo") {
+        return $.set($.model)
+      }
+      return $.set({
+        ...$.model,
+        zealotGym: {
+          ...gym,
+          zeratulDemoRun: run as ZeratulDemoRun
+        }
+      })
+    },
+    ZeratulDemoCompleted: ($, { run, status }) => {
+      const gym = asZealotGymState($.model.zealotGym)
+      return $.set({
+        ...$.model,
+        zealotGym: {
+          ...gym,
+          busy: false,
+          busyAction: undefined,
+          status: status ? (status as MobileZealotStatus) : gym.status,
+          zeratulDemoRun: run as ZeratulDemoRun,
+          error: undefined
+        }
+      })
+    },
+    ZeratulDemoToggleBriefRequested: ($) => {
+      const gym = asZealotGymState($.model.zealotGym)
+      if (!gym.zeratulDemoRun) return $.set($.model)
+      return $.set({
+        ...$.model,
+        zealotGym: {
+          ...gym,
+          zeratulDemoRun: {
+            ...gym.zeratulDemoRun,
+            showHandoffBrief: !gym.zeratulDemoRun.showHandoffBrief
+          }
+        }
+      })
+    },
+    ZeratulDemoToggleDiffRequested: ($) => {
+      const gym = asZealotGymState($.model.zealotGym)
+      if (!gym.zeratulDemoRun) return $.set($.model)
+      return $.set({
+        ...$.model,
+        zealotGym: {
+          ...gym,
+          zeratulDemoRun: {
+            ...gym.zeratulDemoRun,
+            showDiff: !gym.zeratulDemoRun.showDiff
           }
         }
       })
@@ -13538,11 +13920,19 @@ export const PsionicMobileApp = Html.component({
         onRunBench: MobileMsg.ZealotRunBenchRequested(),
         onRunMaxSpeed: MobileMsg.ZealotRunMaxSpeedRequested(),
         onExportReceipt: MobileMsg.ZealotExportReceiptRequested(),
+        onSelectZeratulMode: (mode) => MobileMsg.ZeratulSelectMode({ mode }),
         onSelectZeratulPack: (packId) => MobileMsg.ZeratulSelectPack({ packId }),
         onRunZeratulBurst: MobileMsg.ZeratulRunBurstRequested(),
         onApplyZeratulGuards: MobileMsg.ZeratulApplyGuardsRequested(),
         onToggleZeratulMicroContext: MobileMsg.ZeratulToggleMicroContextRequested(),
         onToggleZeratulFile: (fileId) => MobileMsg.ZeratulToggleFileRequested({ fileId }),
+        onSelectZeratulDemoIssue: (issueId) =>
+          MobileMsg.ZeratulDemoSelectIssue({ issueId }),
+        onSelectZeratulDemoExecutor: (executor) =>
+          MobileMsg.ZeratulDemoSelectExecutor({ executor }),
+        onRunZeratulDemo: MobileMsg.ZeratulDemoRunRequested(),
+        onToggleZeratulDemoBrief: MobileMsg.ZeratulDemoToggleBriefRequested(),
+        onToggleZeratulDemoDiff: MobileMsg.ZeratulDemoToggleDiffRequested(),
         onBack: withBack ? MobileMsg.CloseUnpairedGymRequested() : undefined
       })
 

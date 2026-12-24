@@ -367,10 +367,27 @@ describe("On-Device Zealot Gym (`apps/psionic-mobile` #15059)", () => {
       Effect.gen(function* () {
         const play = yield* HtmlPlay.make(PsionicMobileApp, {})
 
-        // Enter unpaired Zealot Gym -> switch to Zeratul tab
+        // Enter unpaired Zealot Gym -> switch to Zeratul tab (defaults to Issue demo)
         yield* play.click(Locator.testId("open-zealot-gym-btn"))
         yield* play.click("Zeratul")
         yield* play.expect(Locator.testId("zealot-zeratul-view")).toExist()
+        yield* play.expect(Locator.testId("zeratul-demo-view")).toExist()
+        yield* play.expect(Locator.testId("zeratul-demo-user-msg")).toHaveText(/#15142/)
+
+        // Run Issue demo -> ranks relevant files + edit odds, scrubs BIO secret, hands off to executor, renders patch & oracle pass
+        yield* play.click(Locator.testId("zeratul-demo-exec-pylon_mesh"))
+        yield* play.click(Locator.testId("zeratul-run-demo-btn"))
+        yield* play.expect(Locator.testId("zeratul-demo-ranking-card")).toHaveText(/tokenRefresh\.ts/)
+        yield* play.expect(Locator.testId("zeratul-demo-ranking-card")).toHaveText(/97% edit/)
+        yield* play.expect(Locator.testId("zeratul-demo-ranking-card")).toHaveText(/BIO -2/)
+        yield* play.expect(Locator.testId("zeratul-demo-handoff-card")).toHaveText(/Pylon Mesh/)
+        yield* play.click(Locator.testId("zeratul-demo-brief-btn"))
+        yield* play.expect(Locator.testId("zeratul-demo-brief-box")).toHaveText(/\[REDACTED:SECRET\]/)
+        yield* play.expect(Locator.testId("zeratul-demo-patch-card")).toHaveText(/inflightByHost/)
+        yield* play.expect(Locator.testId("zeratul-demo-verify-card")).toHaveText(/PASS 16\/16/)
+
+        // Switch to 10-file burst mode and run burst sweep
+        yield* play.click(Locator.testId("zeratul-mode-burst"))
         yield* play.expect(Locator.testId("zeratul-launch-card")).toHaveText(/50 ZCT1/)
 
         // Run burst sweep on default 10-file pack (Auth & CI)
