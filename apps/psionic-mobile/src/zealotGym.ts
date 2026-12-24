@@ -567,6 +567,7 @@ export interface RenderZealotGymProps<Msg> {
   readonly onApplyZeratulGuards: Msg
   readonly onToggleZeratulMicroContext: Msg
   readonly onToggleZeratulFile: (fileId: string) => Msg
+  readonly onBack?: Msg | undefined
 }
 
 export function ZealotCard<Msg>(
@@ -2491,10 +2492,36 @@ export function renderZealotGymPane<Msg>(
 ) {
   const { gym } = props
   return h.section
-    .class("pm-pane pm-zealot-pane")
+    .class(props.onBack !== undefined ? "pm-pane pm-zealot-pane is-unpaired-gym" : "pm-pane pm-zealot-pane is-headerless-gym")
     .attrs({ "data-testid": "zealot-gym-pane" })
     .children(
       h.div.class("pm-zealot-subnav").children(
+        props.onBack !== undefined
+          ? h.button
+              .class("pm-zealot-back-btn")
+              .attrs({
+                type: "button",
+                "aria-label": "Back",
+                "data-testid": "zealot-gym-back-btn"
+              })
+              .on("click", props.onBack)
+              .children(
+                h.svg
+                  .attrs({
+                    width: "16",
+                    height: "16",
+                    viewBox: "0 0 24 24",
+                    fill: "none",
+                    stroke: "currentColor",
+                    "stroke-width": "2.2",
+                    "stroke-linecap": "round",
+                    "stroke-linejoin": "round",
+                    "aria-hidden": "true"
+                  })
+                  .children(h.path.attrs({ d: "M15 18l-6-6 6-6" })),
+                h.span.class("sr-only").children("Back")
+              )
+          : null,
         renderMobileWordTabs(h, {
           label: "Zealot view",
           segmented: true,

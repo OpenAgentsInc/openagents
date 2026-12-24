@@ -13515,7 +13515,7 @@ export const PsionicMobileApp = Html.component({
             )
         )
 
-    const renderZealotGym = () =>
+    const renderZealotGym = (withBack?: boolean) =>
       renderZealotGymPane(h, {
         gym: zealotGym,
         onSelectSubView: (subView) => MobileMsg.ZealotSelectSubView({ subView }),
@@ -13542,7 +13542,8 @@ export const PsionicMobileApp = Html.component({
         onRunZeratulBurst: MobileMsg.ZeratulRunBurstRequested(),
         onApplyZeratulGuards: MobileMsg.ZeratulApplyGuardsRequested(),
         onToggleZeratulMicroContext: MobileMsg.ZeratulToggleMicroContextRequested(),
-        onToggleZeratulFile: (fileId) => MobileMsg.ZeratulToggleFileRequested({ fileId })
+        onToggleZeratulFile: (fileId) => MobileMsg.ZeratulToggleFileRequested({ fileId }),
+        onBack: withBack ? MobileMsg.CloseUnpairedGymRequested() : undefined
       })
 
     if (hosts.length === 0 && !cloudAccount.loggedIn) {
@@ -13560,64 +13561,7 @@ export const PsionicMobileApp = Html.component({
               className: "pm-shell-spotlight",
               testId: "mobile-arcade-spotlight"
             }),
-            h.header.class("pm-appbar pm-appbar-thread").children(
-              h.div.class("pm-appbar-left").children(
-                h.button
-                  .class("pm-appbar-icon-btn pm-appbar-back-btn")
-                  .attrs({
-                    type: "button",
-                    "aria-label": "Back",
-                    "data-testid": "zealot-gym-back-btn"
-                  })
-                  .on("click", MobileMsg.CloseUnpairedGymRequested())
-                  .children(
-                    h.svg
-                      .attrs({
-                        width: "16",
-                        height: "16",
-                        viewBox: "0 0 24 24",
-                        fill: "none",
-                        stroke: "currentColor",
-                        "stroke-width": "2.2",
-                        "stroke-linecap": "round",
-                        "stroke-linejoin": "round",
-                        "aria-hidden": "true"
-                      })
-                      .children(h.path.attrs({ d: "M15 18l-6-6 6-6" })),
-                    h.span.class("sr-only").children("Back")
-                  )
-              ),
-              h.div.class("pm-appbar-title-stack").children(
-                h.div.class("pm-appbar-title-main").children("Zealot Gym"),
-                h.div.class("pm-appbar-title-sub").children(
-                  RingGlyph(h, {
-                    state: zealotGym.busy
-                      ? "working"
-                      : zealotGym.status?.loaded
-                        ? "semantic"
-                        : "idle",
-                    tone: zealotGym.status?.loaded ? "ok" : undefined,
-                    size: 10,
-                    label: zealotGym.busy ? "Working" : "Idle",
-                    testId: "status-ring"
-                  }),
-                  h.span
-                    .class("pm-appbar-title-sub-text")
-                    .children(zealotGym.status?.loaded ? "On-device · Loaded" : "On-device")
-                )
-              ),
-              h.div.class("pm-appbar-right").children(
-                zealotGym.busy
-                  ? ArcadeActivityIndicator(h, {
-                      type: "small",
-                      size: 18,
-                      strokeWidth: 2,
-                      testId: "header-arcade-spinner"
-                    })
-                  : null
-              )
-            ),
-            renderZealotGym()
+            renderZealotGym(true)
           )
       }
       const gateWorking = bootChecking || model.pairingBusy
@@ -13676,17 +13620,15 @@ export const PsionicMobileApp = Html.component({
               className: "pm-shell-spotlight",
               testId: "mobile-arcade-spotlight"
             }),
-            model.activeTab === "thread"
+            model.activeTab === "thread" || model.activeTab === "gym"
               ? null
               : (() => {
                   const homeTitle =
                     model.activeTab === "hosts"
                       ? "Hosts"
-                      : model.activeTab === "gym"
-                        ? "Gym"
-                        : inboxShowArchived
-                          ? "Archived"
-                          : "Inbox"
+                      : inboxShowArchived
+                        ? "Archived"
+                        : "Inbox"
                   const primaryHostLabel = (
                     hosts.find((x) => x.reachability === "connected")?.displayName ??
                     hosts[0]?.displayName ??
@@ -13697,13 +13639,11 @@ export const PsionicMobileApp = Html.component({
                   const homeSub =
                     model.activeTab === "hosts"
                       ? `${hosts.filter((x) => x.reachability === "connected").length} connected`
-                      : model.activeTab === "gym"
-                        ? "On-device Zealot"
-                        : needsInputCount > 0
-                          ? `${needsInputCount} needs input`
-                          : activeCount > 0
-                            ? `${primaryHostLabel} · ${activeCount} active`
-                            : primaryHostLabel
+                      : needsInputCount > 0
+                        ? `${needsInputCount} needs input`
+                        : activeCount > 0
+                          ? `${primaryHostLabel} · ${activeCount} active`
+                          : primaryHostLabel
                   return h.div.class("pm-top-chrome pm-top-chrome-appbar").children(
                     h.header.class("pm-appbar pm-appbar-home").children(
                       h.div.class("pm-appbar-home-stack").children(

@@ -111,6 +111,8 @@ html[data-kb-open="true"] .pm-thread-floating-controls-bottom {
 }
 
 .pm-appbar {
+  position: relative;
+  z-index: 2;
   display: flex;
   flex-shrink: 0;
   align-items: center;
@@ -3915,8 +3917,37 @@ button.pm-compaction-label {
 }
 
 /* Clean Pure-OLED Zealot Gym Redesign */
+.pm-zealot-pane.is-unpaired-gym,
+.pm-zealot-pane.is-headerless-gym {
+  padding-top: calc(env(safe-area-inset-top, 12px) + 8px);
+}
+
+.pm-zealot-subnav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.pm-zealot-back-btn {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 1px solid var(--oa-hairline-subtle);
+  border-radius: 11px;
+  background: var(--oa-surface, var(--oa-void));
+  color: var(--oa-ink-primary);
+  cursor: pointer;
+}
+
 .pm-zealot-seg-track {
   display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
   align-items: center;
   gap: 2px;
   width: 100%;
@@ -3928,14 +3959,14 @@ button.pm-compaction-label {
 
 .pm-zealot-seg-tab {
   flex: 1 1 auto;
-  min-height: 36px;
-  padding: 0 5px;
+  min-height: 34px;
+  padding: 0 4px;
   border: 0;
   border-radius: 9px;
   background: transparent;
   color: var(--oa-ink-muted);
   font-family: var(--font-sans);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
