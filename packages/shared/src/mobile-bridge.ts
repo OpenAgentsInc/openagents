@@ -43,7 +43,8 @@ export const PSIONIC_MOBILE_RPC_METHODS = [
   "zealot.deleteModel",
   "zealot.probe",
   "zealot.runBench",
-  "gpu.surface.set"
+  "gpu.surface.set",
+  "pair.openNative"
 ] as const
 
 export type MobileBridgeRpcMethod = (typeof PSIONIC_MOBILE_RPC_METHODS)[number]

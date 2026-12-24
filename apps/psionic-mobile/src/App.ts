@@ -24,6 +24,7 @@ import {
   type DiscoveredLanHost,
   type HostDoctorReport,
   invokeMobileBridgeRpc,
+  isNativeIosBridgeAvailable,
   isSessionDeepLinkUri,
   type MobileOtaStatus,
   type MobilePendingShareItem,
@@ -2576,6 +2577,18 @@ const BootMobileCommand = Command.make("psionic-mobile/Boot", { mode: "switch" }
         errorNotice: undefined
       })
     )
+  )
+)
+
+const OpenNativePairCommand = Command.make("psionic-mobile/OpenNativePair", { mode: "switch" }, () =>
+  Effect.tryPromise(() => invokeMobileBridgeRpc("pair.openNative")).pipe(
+    Effect.match({
+      onSuccess: (res) =>
+        res.host
+          ? MobileMsg.SilentRefreshInboxRequested({ skipRace: false })
+          : MobileMsg.SilentRefreshInboxSkipped(),
+      onFailure: () => MobileMsg.SilentRefreshInboxSkipped()
+    })
   )
 )
 
@@ -8035,6 +8048,14 @@ export const PsionicMobileApp = Html.component({
       }),
     OpenZeratulPairNewHostRequested: ($) => {
       triggerMobileHaptic("light")
+      if (isNativeIosBridgeAvailable()) {
+        return $.set({
+          ...$.model,
+          ...CLOSED_MODAL_SHEETS,
+          zeratulMenuOpen: false,
+          errorNotice: undefined
+        }).run(OpenNativePairCommand.make())
+      }
       return $.set({
         ...$.model,
         ...CLOSED_MODAL_SHEETS,

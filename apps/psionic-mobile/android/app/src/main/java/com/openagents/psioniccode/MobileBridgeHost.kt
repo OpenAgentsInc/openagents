@@ -1119,6 +1119,15 @@ class MobileBridgeHost(
                 )
             }
 
+            "pair.openNative" -> {
+                sendReply(
+                    id = callId,
+                    ok = true,
+                    result = JSONObject().put("ok", false),
+                    error = null
+                )
+            }
+
             else -> {
                 sendReply(id = callId, ok = false, result = null, error = "Unhandled RPC method: $method")
             }

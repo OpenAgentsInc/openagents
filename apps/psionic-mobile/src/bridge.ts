@@ -1765,6 +1765,9 @@ async function runBrowserBridgeFallback(
         visible: params.visible ?? false
       }
     }
+    case "pair.openNative": {
+      return { ok: false }
+    }
   }
 }
 
@@ -1885,7 +1888,7 @@ export const invokeMobileBridgeRpc = (
   const w = window as PsionicMobileWindow
   const id = `pmc-${++nextCallCounter}`
   const timeoutMs =
-    method === "zealot.download"
+    method === "zealot.download" || method === "pair.openNative"
       ? 300_000
       : method === "pair.scanQr" ||
           method === "media.pickAttachments" ||

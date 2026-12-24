@@ -967,6 +967,28 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
                 error: nil
             )
 
+        case "pair.openNative":
+            guard let presenter = presentingController else {
+                sendReply(id: callId, ok: true, result: ["ok": false], error: nil)
+                return
+            }
+            let pairVC = PureGpuPairViewController(isModal: true, serverLink: serverLink)
+            pairVC.onPairCompleted = { [weak self, weak pairVC] host in
+                pairVC?.dismiss(animated: true) {
+                    if let host {
+                        self?.sendReply(id: callId, ok: true, result: ["ok": true, "host": host], error: nil)
+                    } else {
+                        self?.sendReply(id: callId, ok: true, result: ["ok": false], error: nil)
+                    }
+                }
+            }
+            pairVC.onCancelModal = { [weak self, weak pairVC] in
+                pairVC?.dismiss(animated: true) {
+                    self?.sendReply(id: callId, ok: true, result: ["ok": false], error: nil)
+                }
+            }
+            presenter.present(pairVC, animated: true)
+
         default:
             sendReply(id: callId, ok: false, result: nil, error: "Unhandled RPC method: \(method)")
         }

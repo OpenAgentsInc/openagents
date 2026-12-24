@@ -1276,7 +1276,8 @@ class PsionicMobileAndroidTest {
             "zealot.deleteModel",
             "zealot.probe",
             "zealot.runBench",
-            "gpu.surface.set"
+            "gpu.surface.set",
+            "pair.openNative"
         )) {
             assertTrue("Expected $rpc admitted", PmcNativeBridge.admitRpc(rpc))
         }

@@ -45,7 +45,9 @@
         "zealot.unload",
         "zealot.deleteModel",
         "zealot.probe",
-        "zealot.runBench"
+        "zealot.runBench",
+        "gpu.surface.set",
+        "pair.openNative"
       ],
       "init_snapshot_fields": {
         "schema": "oa.psionic.mobile.v1",
