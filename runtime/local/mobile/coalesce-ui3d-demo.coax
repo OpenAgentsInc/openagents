@@ -1,0 +1,246 @@
+#authority;
+#run_steps 100000000;
+
+// #authority Coalesce 3D UI Demo Kernel (preview of #15079 & #15080).
+// Pure zero-allocation integer/float math compiled to C11 and linked into
+// PsionicMobile.app only (never into app extensions) to drive:
+//   - Damped spring physics & TextRun.shifted rest-quantization
+//   - s64 Fenwick prefix-height VList lookup for variable-height streaming turns
+//   - Scroll-follow intent separation (is_following_tail vs at_bottom)
+//   - Streaming token entrance fade/lift curve & cursor pulse
+//   - Single-winner approval card settlement FSM
+
+CUI3D_MAX_NODES :: 64;
+
+cui3d_schema_id :: () -> string #export_c #pure {
+  return "oa.coalesce.ui3d-demo.v1";
+}
+
+// Clamps a float to [lo, hi].
+cui3d_clamp_f32 :: (x: f32, lo: f32, hi: f32) -> f32 #pure {
+  if x < lo { return lo; }
+  if x > hi { return hi; }
+  return x;
+}
+
+// Semi-implicit Euler damped spring step for 1D HUD motion (press, expand, morph).
+// Returns packed position/velocity via out_pos/out_vel.
+// Caller clamps dt to [0, 0.05] to stay unconditionally stable across frame drops.
+SpringStep :: struct {
+  pos: f32;
+  vel: f32;
+}
+
+cui3d_spring_step :: (
+  pos: f32,
+  vel: f32,
+  target: f32,
+  stiffness: f32,
+  damping: f32,
+  dt_raw: f32
+) -> SpringStep #export_c #pure {
+  dt := cui3d_clamp_f32(dt_raw, 0.0, 0.05);
+  k := cui3d_clamp_f32(stiffness, 1.0, 900.0);
+  c := cui3d_clamp_f32(damping, 0.5, 120.0);
+  acc := (target - pos) * k - vel * c;
+  nvel := vel + acc * dt;
+  npos := pos + nvel * dt;
+  diff := target - npos;
+  if diff < 0.0008 && diff > -0.0008 && nvel < 0.004 && nvel > -0.004 {
+    return SpringStep.{pos = target, vel = 0.0};
+  }
+  return SpringStep.{pos = npos, vel = nvel};
+}
+
+// Rest-quantized TextRun.shifted helper (#15079): snaps subpixel drift to 0
+// when nearly settled and otherwise rounds to physical pixel grid (1 / dpr)
+// so glyphs never shimmer on OLED screens.
+cui3d_quantize_shift :: (offset_pt: f32, dpr: f32) -> f32 #export_c #effects(traps) {
+  safe_dpr := cui3d_clamp_f32(dpr, 1.0, 4.0);
+  if offset_pt < 0.05 && offset_pt > -0.05 {
+    return 0.0;
+  }
+  scaled := offset_pt * safe_dpr;
+  // Round to nearest pixel without libc roundf.
+  rounded: s64 = 0;
+  if scaled >= 0.0 {
+    rounded = cast(s64)(scaled + 0.5);
+  } else {
+    rounded = cast(s64)(scaled - 0.5);
+  }
+  return cast(f32)rounded / safe_dpr;
+}
+
+// Streaming token entrance curve: age_ms in [0, 240] maps smoothly (cubic ease-out)
+// to opacity in [0, 1]. Negative age yields 0.
+cui3d_stream_token_alpha :: (age_ms: f32) -> f32 #export_c #pure {
+  if age_ms <= 0.0 { return 0.0; }
+  if age_ms >= 220.0 { return 1.0; }
+  t := age_ms / 220.0;
+  inv := 1.0 - t;
+  return 1.0 - (inv * inv * inv);
+}
+
+// Streaming token vertical lift offset in points (positive = slightly lower,
+// glides up to 0 as token settles).
+cui3d_stream_token_lift_pt :: (age_ms: f32, dpr: f32) -> f32 #export_c #effects(traps) {
+  a := cui3d_stream_token_alpha(age_ms);
+  raw := (1.0 - a) * 5.0;
+  return cui3d_quantize_shift(raw, dpr);
+}
+
+// s64 Fenwick tree prefix-sum for variable-height VList (#15080).
+// Tree array uses 1-based indexing inside fixed capacity CUI3D_MAX_NODES + 1.
+cui3d_fenwick_reset :: (tree: []s64) #effects(writes, traps) {
+  for i: 0..<tree.count {
+    tree[i] = 0;
+  }
+}
+
+cui3d_fenwick_add :: (tree: []s64, count: s64, idx_zero: s64, delta: s64) #effects(reads, writes, traps) {
+  if idx_zero < 0 || idx_zero >= count { return; }
+  i := idx_zero + 1;
+  while i <= count && i < tree.count {
+    tree[i] = tree[i] + delta;
+    i = i + (i & (0 - i));
+  }
+}
+
+cui3d_fenwick_prefix :: (tree: []s64, count: s64, count_items: s64) -> s64 #effects(reads, traps) {
+  n := count_items;
+  if n <= 0 { return 0; }
+  if n > count { n = count; }
+  s: s64 = 0;
+  i := n;
+  while i > 0 && i < tree.count {
+    s = s + tree[i];
+    i = i - (i & (0 - i));
+  }
+  return s;
+}
+
+// Finds the first item index whose cumulative end > target_y (for culling).
+cui3d_fenwick_first_visible :: (tree: []s64, count: s64, target_y: s64) -> s64 #effects(reads, traps) {
+  if count <= 0 { return 0; }
+  if target_y <= 0 { return 0; }
+  idx: s64 = 0;
+  acc: s64 = 0;
+  bit: s64 = 64;
+  while bit > 0 {
+    next := idx + bit;
+    if next <= count && next < tree.count && acc + tree[next] <= target_y {
+      idx = next;
+      acc = acc + tree[next];
+    }
+    bit = bit >> 1;
+  }
+  if idx >= count { return count - 1; }
+  return idx;
+}
+
+// Exported stateless Fenwick helpers over a caller-owned int64_t array.
+cui3d_vlist_prefix_from_heights :: (heights: []s64, upto: s64) -> s64 #export_c #effects(reads, writes, traps) {
+  tree: [65]s64;
+  cui3d_fenwick_reset(tree[..]);
+  n := heights.count;
+  if n > CUI3D_MAX_NODES { n = CUI3D_MAX_NODES; }
+  for i: 0..<n {
+    h := heights[i];
+    if h > 0 {
+      cui3d_fenwick_add(tree[..], n, i, h);
+    }
+  }
+  return cui3d_fenwick_prefix(tree[..], n, upto);
+}
+
+cui3d_vlist_first_visible_from_heights :: (heights: []s64, scroll_y: s64) -> s64 #export_c #effects(reads, writes, traps) {
+  tree: [65]s64;
+  cui3d_fenwick_reset(tree[..]);
+  n := heights.count;
+  if n > CUI3D_MAX_NODES { n = CUI3D_MAX_NODES; }
+  for i: 0..<n {
+    h := heights[i];
+    if h > 0 {
+      cui3d_fenwick_add(tree[..], n, i, h);
+    }
+  }
+  return cui3d_fenwick_first_visible(tree[..], n, scroll_y);
+}
+
+// Separates user scroll-follow intent (`is_following_tail`) from geometric
+// bottom check (`at_bottom`) so streaming tokens never yank a reader who scrolled up.
+cui3d_scroll_follow_next :: (
+  was_following: bool,
+  user_scrolled_up: bool,
+  tapped_latest: bool,
+  distance_from_bottom_pt: f32
+) -> bool #export_c #pure {
+  if tapped_latest { return true; }
+  if user_scrolled_up { return false; }
+  if distance_from_bottom_pt <= 24.0 { return true; }
+  return was_following;
+}
+
+// Single-winner ApprovalCard FSM (0 = pending, 1 = allowed, 2 = denied).
+// Action: 1 = allow, 2 = deny, 3 = reset (demo only).
+cui3d_admit_approval :: (current_state: s64, action: s64) -> s64 #export_c #pure {
+  if action == 3 { return 0; }
+  if current_state != 0 { return current_state; }
+  if action == 1 { return 1; }
+  if action == 2 { return 2; }
+  return 0;
+}
+
+#test "spring settles cleanly to target and clamps extreme dt" {
+  p: f32 = 0.0;
+  v: f32 = 0.0;
+  for i: 0..<60 {
+    s := cui3d_spring_step(p, v, 1.0, 260.0, 26.0, 0.016);
+    p = s.pos;
+    v = s.vel;
+  }
+  #assert p == 1.0 && v == 0.0;
+  s2 := cui3d_spring_step(0.0, 0.0, 1.0, 260.0, 26.0, 5.0);
+  #assert s2.pos > 0.0 && s2.pos < 1.5;
+}
+
+#test "rest-quantized shift eliminates subpixel wobble" {
+  #assert cui3d_schema_id() == "oa.coalesce.ui3d-demo.v1";
+  #assert cui3d_quantize_shift(0.02, 3.0) == 0.0;
+  #assert cui3d_quantize_shift(-0.04, 3.0) == 0.0;
+  #assert cui3d_quantize_shift(1.15, 2.0) == 1.0;
+  #assert cui3d_stream_token_alpha(0.0) == 0.0;
+  #assert cui3d_stream_token_alpha(220.0) == 1.0;
+  #assert cui3d_stream_token_alpha(110.0) == 0.875;
+  #assert cui3d_stream_token_lift_pt(0.0, 3.0) == 5.0;
+  #assert cui3d_stream_token_lift_pt(220.0, 3.0) == 0.0;
+}
+
+#test "fenwick prefix-sum and first-visible match linear scan" {
+  heights := [5]s64.[120, 84, 240, 96, 160];
+  #assert cui3d_vlist_prefix_from_heights(heights[..], 0) == 0;
+  #assert cui3d_vlist_prefix_from_heights(heights[..], 1) == 120;
+  #assert cui3d_vlist_prefix_from_heights(heights[..], 3) == 444;
+  #assert cui3d_vlist_prefix_from_heights(heights[..], 5) == 700;
+  #assert cui3d_vlist_first_visible_from_heights(heights[..], 0) == 0;
+  #assert cui3d_vlist_first_visible_from_heights(heights[..], 119) == 0;
+  #assert cui3d_vlist_first_visible_from_heights(heights[..], 120) == 1;
+  #assert cui3d_vlist_first_visible_from_heights(heights[..], 204) == 2;
+  #assert cui3d_vlist_first_visible_from_heights(heights[..], 600) == 4;
+}
+
+#test "scroll follow intent survives streaming growth and honors manual scroll-up" {
+  #assert cui3d_scroll_follow_next(true, false, false, 120.0);
+  #assert !cui3d_scroll_follow_next(true, true, false, 10.0);
+  #assert cui3d_scroll_follow_next(false, false, false, 16.0);
+  #assert cui3d_scroll_follow_next(false, true, true, 900.0);
+}
+
+#test "approval FSM enforces single-winner settlement until explicit demo reset" {
+  #assert cui3d_admit_approval(0, 1) == 1;
+  #assert cui3d_admit_approval(0, 2) == 2;
+  #assert cui3d_admit_approval(1, 2) == 1;
+  #assert cui3d_admit_approval(2, 1) == 2;
+  #assert cui3d_admit_approval(1, 3) == 0;
+  #assert cui3d_admit_approval(2, 3) == 0;
+}

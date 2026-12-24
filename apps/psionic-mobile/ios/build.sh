@@ -17,6 +17,10 @@ mkdir -p "$ios_dir/Generated"
   --release --library \
   --header "$ios_dir/Generated/zealot_gym_bundle.h" \
   > "$ios_dir/Generated/zealot_gym_bundle.c"
+"$coax_bin" c "$repo_dir/runtime/local/mobile/coalesce-ui3d-demo.coax" \
+  --release --library \
+  --header "$ios_dir/Generated/coalesce_ui3d_demo.h" \
+  > "$ios_dir/Generated/coalesce_ui3d_demo.c"
 node "$app_dir/native-zealot/emit-metal-header.mjs" \
   "$repo_dir/vendor/psionic/psionic/platform/zealot-gate-metal.metal" \
   "$ios_dir/Generated/zealot_gate_metal_src.h"

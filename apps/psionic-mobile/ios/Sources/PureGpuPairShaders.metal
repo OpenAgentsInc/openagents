@@ -26,7 +26,8 @@ struct PureGpuPairUniforms {
     float cameraAspect;    // video width / height
     float exitFade;        // 0..1 fade out
     float lanCount;        // 0..4 discovered LAN rows shown
-    float _pad0;
+    float pressLab;        // bottom-right Component Library icon button spring press
+    float4 labRect;        // normalized (x, y, w, h) in top-left UV space (0..1)
 };
 
 struct PairVertexOut {
@@ -440,6 +441,39 @@ fragment float4 pureGpuPairFragment(
     float2 hudUv = float2(in.uv.x, 1.0 - in.uv.y);
     float4 hudSample = hudOverlayTex.sample(texSampler, hudUv);
     col = mix(col, hudSample.rgb, hudSample.a);
+
+    // 5. Bottom-right Component Library icon button (home mode only, stationary 3D glass)
+    if (u.mode < 0.5 && u.labRect.z > 0.001 && u.labRect.w > 0.001) {
+        float2 topUv = hudUv;
+        float2 px = topUv * res;
+        float2 bPos = u.labRect.xy * res;
+        float2 bSize = u.labRect.zw * res;
+        float2 bCenter = bPos + bSize * 0.5;
+        float2 lp = px - bCenter;
+        float2 hb = bSize * 0.5;
+        float cornerR = min(hb.x, hb.y) * 0.44;
+        float dBtn = sdRoundBox2D(lp, hb - cornerR, cornerR);
+        float aa = max(fwidth(dBtn), 1.0);
+        float btnA = smoothstep(aa, -aa, dBtn);
+        float glow = exp(-max(dBtn, 0.0) * 0.14) * (0.20 + 0.25 * u.pressLab);
+
+        float3 bCol = float3(0.028, 0.042, 0.060);
+        float topGrad = smoothstep(hb.y, -hb.y, lp.y);
+        bCol *= (0.78 + 0.34 * topGrad);
+        bCol += accent * u.pressLab * 0.14;
+        float rim = smoothstep(aa * 1.6, 0.0, abs(dBtn + aa * 0.6));
+        bCol += mix(accent, brightIce, topGrad * 0.45) * rim * (0.72 + 0.45 * u.pressLab);
+
+        // Crisp 4-tile component grid SDF icon
+        float2 np = lp / max(min(bSize.x, bSize.y), 1.0);
+        float2 q = abs(np) - float2(0.145, 0.145);
+        float dTile = sdRoundBox2D(q, float2(0.088, 0.088), 0.032);
+        float iconA = smoothstep(0.020, -0.012, dTile);
+        bCol = mix(bCol, mix(accent, brightIce, 0.25 + 0.40 * u.pressLab), iconA);
+
+        col = mix(col, col + accent * glow * 0.55, 1.0 - btnA);
+        col = mix(col, bCol, btnA * 0.94);
+    }
 
     col *= clamp(1.0 - u.exitFade, 0.0, 1.0);
     float dither = (pHash21(frag + fract(u.time)) - 0.5) / 255.0;

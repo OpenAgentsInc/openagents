@@ -33,6 +33,10 @@ targets:
         compilerFlags: "-Wno-unused-function -Wno-unused-variable -Wno-unknown-attributes -ffp-contract=off -fno-fast-math"
       - path: pmc-bridge.c
         compilerFlags: "-IGenerated"
+      - path: Generated/coalesce_ui3d_demo.c
+        compilerFlags: "-Wno-unused-function -Wno-unused-variable -Wno-unknown-attributes -ffp-contract=off -fno-fast-math"
+      - path: coalesce-ui3d-bridge.c
+        compilerFlags: "-IGenerated"
       - path: ../native-zstd/pmc_zstd.c
         compilerFlags: "-I../native-zstd"
       - path: Generated/zealot_gym_bundle.c

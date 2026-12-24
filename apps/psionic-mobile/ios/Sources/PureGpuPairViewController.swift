@@ -46,7 +46,8 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
         var cameraAspect: Float
         var exitFade: Float
         var lanCount: Float
-        var pad0: Float = 0
+        var pressLab: Float = 0
+        var labRect: SIMD4<Float> = .zero
     }
 
     private enum HudMode: Float {
@@ -65,6 +66,7 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
         case lanButton
         case cancelButton
         case modalCancelPill
+        case componentLibraryButton
         case lanRow(Int)
     }
 
@@ -136,6 +138,8 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
     private var pressConn: Float = 0, pressConnT: Float = 0, pressConnV: Float = 0
     private var pressLan: Float = 0, pressLanT: Float = 0, pressLanV: Float = 0
     private var pressCancel: Float = 0, pressCancelT: Float = 0, pressCancelV: Float = 0
+    private var pressLab: Float = 0, pressLabT: Float = 0, pressLabV: Float = 0
+    private var didAutoOpenLab = false
 
     private var copiedAtTime: CFTimeInterval?
     private var currentCopyMorph: Float = 0
@@ -260,6 +264,19 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
         updateAccessibility()
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        metalView?.isPaused = false
+        #if DEBUG
+        if !didAutoOpenLab && ProcessInfo.processInfo.environment["PSIONIC_OPEN_GPU_LAB"] == "1" {
+            didAutoOpenLab = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                self?.openComponentLibrary()
+            }
+        }
+        #endif
+    }
+
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         stopCameraSession()
@@ -312,6 +329,17 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
     private func modalCancelPillRect() -> CGRect {
         let topInset = view.safeAreaInsets.top
         return CGRect(x: view.bounds.width - 96, y: topInset + 10, width: 80, height: 40)
+    }
+
+    private func componentLibraryButtonRect() -> CGRect {
+        let bottomInset = max(view.safeAreaInsets.bottom, 16)
+        let size: CGFloat = 48
+        return CGRect(
+            x: view.bounds.width - size - 20,
+            y: view.bounds.height - bottomInset - size - 14,
+            width: size,
+            height: size
+        )
     }
 
     private func cmdStripHitRect(pad: CGFloat = 6) -> CGRect {
@@ -373,6 +401,7 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
         }
         switch mode {
         case .home:
+            if componentLibraryButtonRect().insetBy(dx: -8, dy: -8).contains(pt) { return .componentLibraryButton }
             if cmdStripHitRect().contains(pt) { return .commandStrip }
             if scanQrHitRect().contains(pt) { return .scanQrButton }
             if connectHitRect().contains(pt) { return .connectButton }
@@ -416,6 +445,9 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
         case .cancelButton, .modalCancelPill:
             pressCancelT = 1.0
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        case .componentLibraryButton:
+            pressLabT = 1.0
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
         case .inputBox:
             hiddenInputField.becomeFirstResponder()
         case .lanRow:
@@ -436,7 +468,7 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
         guard !isTransitioningOut else { return }
         let widget = activeWidget
         activeWidget = .none
-        pressCmdT = 0; pressScanT = 0; pressConnT = 0; pressLanT = 0; pressCancelT = 0
+        pressCmdT = 0; pressScanT = 0; pressConnT = 0; pressLanT = 0; pressCancelT = 0; pressLabT = 0
 
         guard widget != .none, !isBusy else { return }
 
@@ -469,6 +501,9 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
             hiddenInputField.resignFirstResponder()
             stopCameraSession()
             onCancelModal?()
+        case .componentLibraryButton:
+            hiddenInputField.resignFirstResponder()
+            openComponentLibrary()
         case .lanRow(let idx):
             if idx < discoveredHosts.count {
                 let host = discoveredHosts[idx]
@@ -488,7 +523,7 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         activeWidget = .none
-        pressCmdT = 0; pressScanT = 0; pressConnT = 0; pressLanT = 0; pressCancelT = 0
+        pressCmdT = 0; pressScanT = 0; pressConnT = 0; pressLanT = 0; pressCancelT = 0; pressLabT = 0
     }
 
     @objc private func handleInputChanged() {
@@ -532,6 +567,18 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
             reducedFrameRendered = false
             metalView?.draw()
         }
+    }
+
+    private func openComponentLibrary() {
+        let vc = PureGpuComponentLibraryViewController()
+        vc.modalPresentationStyle = .fullScreen
+        vc.modalTransitionStyle = .crossDissolve
+        vc.onDismiss = { [weak self, weak vc] in
+            vc?.dismiss(animated: true) {
+                self?.metalView?.isPaused = false
+            }
+        }
+        present(vc, animated: true)
     }
 
     private func openQrScanner() {
@@ -805,6 +852,12 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
             lan.accessibilityTraits = .button
             lan.accessibilityFrameInContainerSpace = lanHitRect(pad: 0)
             elements.append(lan)
+
+            let lab = UIAccessibilityElement(accessibilityContainer: view)
+            lab.accessibilityLabel = "Component library"
+            lab.accessibilityTraits = .button
+            lab.accessibilityFrameInContainerSpace = componentLibraryButtonRect()
+            elements.append(lab)
         case .scanner:
             let cancel = UIAccessibilityElement(accessibilityContainer: view)
             cancel.accessibilityLabel = "Cancel"
@@ -883,6 +936,9 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
         pressLan = max(min(pressLan + pressLanV * dt, 1.2), -0.1)
         pressCancelV += (k * (pressCancelT - pressCancel) - d * pressCancelV) * dt
         pressCancel = max(min(pressCancel + pressCancelV * dt, 1.2), -0.1)
+        let labSpring = cui3d_bridge_spring_step(pressLab, pressLabV, pressLabT, k, d, dt)
+        pressLab = max(min(labSpring.pos, 1.2), -0.1)
+        pressLabV = labSpring.vel
 
         var copySweep: Float = 0
         var morphTarget: Float = 0
@@ -927,6 +983,16 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
         let camAspect = latestCameraAspect
         cameraLock.unlock()
 
+        let labPt = componentLibraryButtonRect()
+        let vwF = Float(max(view.bounds.width, 1))
+        let vhF = Float(max(view.bounds.height, 1))
+        let labNorm = SIMD4<Float>(
+            Float(labPt.minX) / vwF,
+            Float(labPt.minY) / vhF,
+            Float(labPt.width) / vwF,
+            Float(labPt.height) / vhF
+        )
+
         let elapsed = Float(now - startTime)
         var uniforms = Uniforms(
             resolution: SIMD2<Float>(Float(max(dSize.width, 1)), Float(max(dSize.height, 1))),
@@ -952,7 +1018,9 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
             scanLinePos: 0.5 + 0.5 * sin(elapsed * 2.2),
             cameraAspect: camAspect,
             exitFade: exitFade,
-            lanCount: Float(min(discoveredHosts.count, 4))
+            lanCount: Float(min(discoveredHosts.count, 4)),
+            pressLab: max(pressLab, 0),
+            labRect: labNorm
         )
 
         encoder.setRenderPipelineState(pipelineState)
