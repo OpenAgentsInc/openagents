@@ -1520,7 +1520,8 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
             let pw: Float = min(vw * 0.82, 320)
             let px: Float = vw - pw * menuAnim
             menuPanelRect = CGRect(x: CGFloat(px), y: 0, width: CGFloat(pw), height: CGFloat(vh))
-            pushSlab(x: px, y: 0, w: pw, h: vh, clip: fullClip, fill: SIMD4<Float>(0.018, 0.024, 0.034, 0.98), accent: cAccent, radius: 0, bevel: 0.5, kind: 0, border: 0.36)
+            pushSlab(x: px, y: 0, w: pw + 2, h: vh, clip: fullClip, fill: SIMD4<Float>(0.016, 0.022, 0.032, 0.99), accent: cAccent, radius: 0, bevel: 0, kind: 6, border: 0)
+            pushSlab(x: px, y: 0, w: 1, h: vh, clip: fullClip, fill: SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, 0.28), accent: cAccent, radius: 0, bevel: 0, kind: 6, border: 0)
 
             let mx = px + 18
             let mw = pw - 36
