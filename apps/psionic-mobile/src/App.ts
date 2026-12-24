@@ -2920,6 +2920,14 @@ const CreateLiveSessionCommand = Command.make(
   },
   ({ hostId, cwd, useWorktree, model, prevStreamId, hosts }) =>
     Effect.tryPromise(async () => {
+      let latestHosts = hosts as ReadonlyArray<PairedHostSummary>
+      const initialHost = latestHosts.find((h) => h.hostId === hostId)
+      if (!initialHost || initialHost.reachability !== "connected") {
+        const raced = await invokeMobileBridgeRpc("hosts.race", { hostId }).catch(() => undefined)
+        if (raced?.hosts && raced.hosts.length > 0) {
+          latestHosts = raced.hosts
+        }
+      }
       let targetCwd = cwd && cwd.trim().length > 0 ? cwd.trim() : undefined
       if (useWorktree && targetCwd) {
         const wtRes = await requestHostJson<{ cwd?: string; message?: string }>(
@@ -2964,7 +2972,7 @@ const CreateLiveSessionCommand = Command.make(
           () => undefined
         )
       }
-      return await openLiveSessionView(hostId, sessionId, hosts as ReadonlyArray<PairedHostSummary>)
+      return await openLiveSessionView(hostId, sessionId, latestHosts)
     }).pipe(
       Effect.match({
         onSuccess: (loaded) => toLiveSessionLoadedMsg(loaded),
@@ -3577,7 +3585,7 @@ const SubmitComposerCommand = Command.make(
         })
       }
 
-      const typedHosts = hosts as ReadonlyArray<PairedHostSummary>
+      let typedHosts = hosts as ReadonlyArray<PairedHostSummary>
       const connectedHost = typedHosts.find((h) => h.reachability === "connected")
       const resolvedActiveHost = activeHostId
         ? typedHosts.find((h) => h.hostId === activeHostId)
@@ -3598,15 +3606,26 @@ const SubmitComposerCommand = Command.make(
         restoreDraftText()
         throw new Error("Pair a computer first")
       }
-      const targetHost = typedHosts.find((h) => h.hostId === targetHostId)
-      const targetHostName = (targetHost?.displayName ?? "Computer").replace(/\.local$/i, "")
-      if (targetHost?.reachability === "offline") {
-        restoreDraftText()
-        throw new Error(`${targetHostName} is offline — pair or reconnect in Hosts`)
+      let targetHost = typedHosts.find((h) => h.hostId === targetHostId)
+      if (!targetHost || targetHost.reachability !== "connected") {
+        // Re-race live routes (LAN + Tailscale) before rejecting on stale cached reachability
+        // (e.g. phone just switched from Wi-Fi to 5G+ or woke from sleep).
+        const raced = await invokeMobileBridgeRpc("hosts.race", { hostId: targetHostId }).catch(
+          () => undefined
+        )
+        if (raced?.hosts && raced.hosts.length > 0) {
+          typedHosts = raced.hosts
+          targetHost = typedHosts.find((h) => h.hostId === targetHostId) ?? targetHost
+        }
       }
+      const targetHostName = (targetHost?.displayName ?? "Computer").replace(/\.local$/i, "")
       if (targetHost?.reachability === "auth_expired") {
         restoreDraftText()
         throw new Error(`${targetHostName} needs re-pairing in Hosts`)
+      }
+      if (targetHost?.reachability === "offline") {
+        restoreDraftText()
+        throw new Error(`${targetHostName} is offline — check Tailscale or reconnect in Hosts`)
       }
 
       if (pickedAttachments.length === 0 && prompt.startsWith("/") && !/\s/.test(prompt.trim())) {
@@ -9309,10 +9328,19 @@ export const PsionicMobileApp = Html.component({
           break
         }
       }
+      if (!lastUserPrompt) {
+        const draftFallback = readLiveComposerDraft($.model.composerDraft).trim()
+        if (draftFallback.length > 0) {
+          lastUserPrompt = draftFallback
+          writeLiveComposerDraft("")
+        }
+      }
       const cleared = $.set({
         ...$.model,
         errorNotice: undefined,
-        sendingPrompt: lastUserPrompt.length > 0
+        sendingPrompt: lastUserPrompt.length > 0,
+        pendingUserPrompt: lastUserPrompt.length > 0 ? lastUserPrompt : undefined,
+        ...(lastUserPrompt.length > 0 ? { composerDraft: "" } : {})
       })
       if (!lastUserPrompt) {
         return cleared
