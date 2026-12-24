@@ -385,4 +385,67 @@ describe("Zeratul v0 Working Memory & Crafted Context Property Invariants", () =
       }
     )
   )
+
+  propTest(
+    "shell mutations advance EditEpoch, post-mutation read-only checks clear UnverifiedEdits, and duplicate outputs emit completion/dedup cues",
+    property(
+      gen.string({ minLength: 5, maxLength: 80 }),
+      gen.string({ minLength: 5, maxLength: 80 }),
+      (mutOut, checkOut, cx) => {
+        const memory = new ZeratulWorkingMemory("Generate /app/out.json and verify its schema")
+        memory.setPendingVerifyDirective("stale directive")
+        const editRec = memory.recordShellMutation({
+          command: "python3 -c \"open('/app/out.json','w').write('{}')\"",
+          outputExcerpt: mutOut.replace(/\r/g, "")
+        })
+        expect(editRec.epoch).toBe(1)
+        expect(memory.getPendingVerifyDirective()).toBeUndefined()
+        expect(memory.hasUnverifiedEdits()).toBe(true)
+
+        const verRec = memory.recordVerification({
+          command: "cat /app/out.json",
+          exitCode: 0,
+          prunedOutput: checkOut.replace(/\r/g, ""),
+          rawLineCount: 2,
+          keptLineCount: 2
+        })
+        expect(verRec.passed).toBe(true)
+        expect(memory.hasUnverifiedEdits()).toBe(false)
+
+        memory.recordToolOutput({
+          round: 2,
+          toolName: "bash",
+          commandOrTarget: "cat /app/out.json",
+          ok: true,
+          exitCode: 0,
+          prunedOutput: checkOut.replace(/\r/g, "") || "ok",
+          rawLineCount: 2,
+          keptLineCount: 2
+        })
+        expect(memory.getDuplicateOutputStreak()).toBe(0)
+        memory.recordToolOutput({
+          round: 3,
+          toolName: "bash",
+          commandOrTarget: "cat /app/out.json",
+          ok: true,
+          exitCode: 0,
+          prunedOutput: checkOut.replace(/\r/g, "") || "ok",
+          rawLineCount: 2,
+          keptLineCount: 2
+        })
+        expect(memory.getDuplicateOutputStreak()).toBe(1)
+
+        const compiled = compileZeratulRoundContext({
+          memory,
+          cwd: "/app",
+          route: "THINK_LOCAL",
+          roundIndex: 3
+        })
+        cx.collect("verified-shell-mutation")
+        expect(compiled.craftedContextTokens).toBeLessThan(4_000)
+        expect(compiled.messages[1]?.content).toContain("CompletionStatus: Verified clean")
+        expect(compiled.messages[1]?.content).toContain("DUPLICATE CALL DETECTED")
+      }
+    )
+  )
 })

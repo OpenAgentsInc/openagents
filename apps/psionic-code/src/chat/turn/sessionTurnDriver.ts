@@ -763,7 +763,11 @@ export function createChatSessionTurnDriver(
                     : state.retryEffortOverride
                       ? state.retryEffortOverride
                       : state.loopBreakEffortOverride && isLocalQwen4
-                        ? state.loopBreakEffortOverride
+                        ? isContainerBound || zeratulHooks?.active
+                          ? roundElapsedFraction !== undefined && roundElapsedFraction >= 0.45
+                            ? "low"
+                            : "medium"
+                          : state.loopBreakEffortOverride
                         : state.nemotronEffortOverride && isContainerBound
                           ? state.nemotronEffortOverride
                           : isLocalQwen4

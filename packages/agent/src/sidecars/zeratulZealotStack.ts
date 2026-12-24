@@ -144,11 +144,19 @@ export function inspectZeratulZealotStackOnDisk(opts: {
     env["OA_PSIONIC_MODELS_DIR"]?.trim() || path.join(homeDir, ".openagents", "models");
   const modelDir = path.join(modelsRootDir, ZEALOT_GATE_MODEL_DIR_NAME);
   const bundledBinDirs = resolveBundledPsionicBinDirs({ env });
-  const binaryPath = resolveZealotGateServeBinaryPath({
-    homeDir,
-    env,
-    bundledBinDirs,
-  });
+  const binaryPath =
+    resolveZealotGateServeBinaryPath({
+      homeDir,
+      env,
+      bundledBinDirs,
+    }) ??
+    (Boolean(env["OA_PSIONIC_MODELS_DIR"]?.trim()) && homeDir !== os.homedir()
+      ? resolveZealotGateServeBinaryPath({
+          homeDir: os.homedir(),
+          env,
+          bundledBinDirs,
+        })
+      : null);
 
   const missingItems: string[] = [];
   if (!binaryPath) {

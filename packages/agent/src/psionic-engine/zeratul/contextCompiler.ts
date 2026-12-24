@@ -217,10 +217,25 @@ export function compileZeratulRoundContext(
       )
     }
   }
-  if (input.memory.getConsecutiveReadOnlyRounds() >= 3) {
+  if (input.memory.getDuplicateOutputStreak() >= 1) {
     urgentLines.push(
-      `TRANSITION CUE (#13444): ${input.memory.getConsecutiveReadOnlyRounds()} consecutive read-only rounds executed. Stop repeating exploratory probes and write the solution/script or run verification now.`
+      "DUPLICATE CALL DETECTED: Your last command returned identical output to the previous round. Do NOT re-run it — if all GoalSpec requirements are verified clean, respond now with NO tool calls; otherwise execute a different step."
     )
+  }
+  if (input.memory.getConsecutiveReadOnlyRounds() >= 3) {
+    if (
+      input.memory.getEditEpoch() > 0 &&
+      !input.memory.hasUnverifiedEdits() &&
+      input.memory.getLatestVerification()?.passed
+    ) {
+      urgentLines.push(
+        "COMPLETION CUE: Workspace mutations and post-edit verification checks have already passed cleanly. Do not keep re-checking unchanged outputs — remove any temporary files if needed, or emit your concise final summary now with NO tool calls."
+      )
+    } else {
+      urgentLines.push(
+        `TRANSITION CUE (#13444): ${input.memory.getConsecutiveReadOnlyRounds()} consecutive read-only rounds executed. Stop repeating exploratory probes and write the solution/script or run verification now.`
+      )
+    }
   }
   if (urgentLines.length > 0) {
     pushBoundedSection("Action Directives", urgentLines.join("\n"), 340)
@@ -237,9 +252,19 @@ export function compileZeratulRoundContext(
   }
 
   // 3. Working Memory State (epochs, edits, recent tool outcomes)
+  const latestVerForWm = input.memory.getLatestVerification()
   const wmLines: Array<string> = [
     `Round: ${input.roundIndex + 1} · Route: ${input.route} · EditEpoch: ${input.memory.getEditEpoch()} · VerifyEpoch: ${input.memory.getVerifyEpoch()} · UnverifiedEdits: ${input.memory.hasUnverifiedEdits() ? "yes" : "no"}`
   ]
+  if (
+    input.memory.getEditEpoch() > 0 &&
+    !input.memory.hasUnverifiedEdits() &&
+    latestVerForWm?.passed
+  ) {
+    wmLines.push(
+      `CompletionStatus: Verified clean at v${latestVerForWm.epoch} after e${input.memory.getEditEpoch()} (exit 0). If all GoalSpec deliverables are satisfied and /app is clean of temporary files, emit your concise final answer now with NO tool calls.`
+    )
+  }
   if (input.priorTurnTailSummary && input.roundIndex === 0) {
     wmLines.push(`PriorSessionContext: ${input.priorTurnTailSummary}`)
   }

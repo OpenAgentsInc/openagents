@@ -53,7 +53,7 @@ export const ZeratulEditRecord = Schema.Struct({
   epoch: Schema.Int,
   round: Schema.Int,
   path: Schema.String,
-  toolName: Schema.Literals(["edit", "write"]),
+  toolName: Schema.Literals(["edit", "write", "bash"]),
   addedLines: Schema.Int,
   removedLines: Schema.Int,
   diffSummary: Schema.String,
@@ -140,13 +140,26 @@ export function detectMaskedVerificationCommand(command: string): boolean {
 }
 
 const MUTATING_BASH_TOKEN_RE =
-  /(?:^|[^0-9>])>(?!&)|>>|\b(?:rm|mv|cp|mkdir|rmdir|touch|chmod|chown|ln|truncate|sed\s+-i|perl\s+-i|tee|dd|patch|install|git\s+(?:commit|push|reset|rebase|filter-branch|filter-repo|checkout|switch|merge|cherry-pick|clean|gc|init|clone|bundle|tag|am|apply|rm|mv)|apt(?:-get)?\s+(?:install|remove|purge)|pip3?\s+install|uv\s+pip\s+install|npm\s+(?:install|ci)|pnpm\s+(?:add|install)|cargo\s+build|make\b|cmake\b|gcc\b|g\+\+\b|clang\b|rustc\b|pdflatex\b|latexmk\b|sqlite3\b|nginx\b|pypiserver\b|service\b|systemctl\b|supervisorctl\b|kill\b|pkill\b)\b/
+  /(?:^|[^0-9>])>(?!&)|>>|\b(?:rm|mv|cp|mkdir|rmdir|touch|chmod|chown|ln|truncate|sed\s+-i|perl\s+-i|tee|dd|patch|install|git\s+(?:commit|push|reset|rebase|filter-branch|filter-repo|checkout|switch|merge|cherry-pick|clean|gc|init|clone|bundle|tag|am|apply|rm|mv)|apt(?:-get)?\s+(?:install|remove|purge)|pip3?\s+install|uv\s+pip\s+install|npm\s+(?:install|ci)|pnpm\s+(?:add|install)|cargo\s+build|make\b|cmake\b|gcc\b|g\+\+\b|clang\b|rustc\b|pdflatex\b|latexmk\b|nginx\b(?!\s+-[tvT]\b)|pypiserver\b|service\b|systemctl\b|supervisorctl\b|kill\b|pkill\b)\b/
 
 export function isReadOnlyBashCommand(command: string): boolean {
   const trimmed = command.trim()
   if (trimmed.length === 0) return true
   if (MUTATING_BASH_TOKEN_RE.test(trimmed)) return false
-  if (/\bpython3?\b/.test(trimmed) && /\b(?:open\s*\([^)]*['"][wa+]|write_text|write_bytes|unlink|rmtree|makedirs|replace|rename|subprocess)\b/.test(trimmed)) {
+  if (
+    /\bsqlite3\b/i.test(trimmed) &&
+    /\b(?:insert|update|delete|create|drop|alter|replace|vacuum|attach|reindex|wal_checkpoint)\b/i.test(
+      trimmed
+    )
+  ) {
+    return false
+  }
+  if (
+    /\bpython3?\b/.test(trimmed) &&
+    /\b(?:open\s*\([^)]*['"][wa+]|write_text|write_bytes|unlink|rmtree|makedirs|replace|rename|subprocess|setup\.py\s+build)\b/.test(
+      trimmed
+    )
+  ) {
     return false
   }
   return true
@@ -390,6 +403,7 @@ export class ZeratulWorkingMemory {
   private lastCleanVerifyEditEpoch = 0
   private roundsExecutedCounter = 0
   private consecutiveReadOnlyRoundsCounter = 0
+  private duplicateOutputStreakCounter = 0
   private pendingVerifyDirective: string | undefined
   private recallHits = 0
   private recallTotal = 0
@@ -454,6 +468,7 @@ export class ZeratulWorkingMemory {
     }
     this.pendingVerifyDirective = undefined
     this.consecutiveReadOnlyRoundsCounter = 0
+    this.duplicateOutputStreakCounter = 0
   }
 
   addSteeringNote(note: string): void {
@@ -479,6 +494,10 @@ export class ZeratulWorkingMemory {
 
   getConsecutiveReadOnlyRounds(): number {
     return this.consecutiveReadOnlyRoundsCounter
+  }
+
+  getDuplicateOutputStreak(): number {
+    return this.duplicateOutputStreakCounter
   }
 
   hasUnverifiedEdits(): boolean {
@@ -656,7 +675,7 @@ export class ZeratulWorkingMemory {
 
   recordEdit(input: {
     readonly path: string
-    readonly toolName: "edit" | "write"
+    readonly toolName: "edit" | "write" | "bash"
     readonly addedLines: number
     readonly removedLines: number
     readonly diffSummary: string
@@ -666,19 +685,22 @@ export class ZeratulWorkingMemory {
   }): ZeratulEditRecord {
     this.editEpochCounter += 1
     this.consecutiveReadOnlyRoundsCounter = 0
+    this.duplicateOutputStreakCounter = 0
     this.pendingVerifyDirective = undefined
     const normPath = normalizeRepoPathKey(input.path)
 
-    if (input.updatedContent !== undefined) {
-      const lines = input.updatedContent.split(/\r?\n/)
-      this.recall(normPath, 1, Math.min(lines.length, 120), input.updatedContent)
-    } else {
-      this.fileCache.delete(normPath)
+    if (input.toolName !== "bash") {
+      if (input.updatedContent !== undefined) {
+        const lines = input.updatedContent.split(/\r?\n/)
+        this.recall(normPath, 1, Math.min(lines.length, 120), input.updatedContent)
+      } else {
+        this.fileCache.delete(normPath)
+      }
     }
 
     const record: ZeratulEditRecord = {
       epoch: this.editEpochCounter,
-      round: this.roundsExecutedCounter,
+      round: this.roundsExecutedCounter + 1,
       path: normPath,
       toolName: input.toolName,
       addedLines: Math.max(0, Math.floor(input.addedLines)),
@@ -692,6 +714,22 @@ export class ZeratulWorkingMemory {
       this.editHistory.splice(0, this.editHistory.length - 24)
     }
     return record
+  }
+
+  recordShellMutation(input: {
+    readonly command: string
+    readonly outputExcerpt: string
+    readonly securityFindings?: ReadonlyArray<ZeratulFlagSecFinding> | undefined
+  }): ZeratulEditRecord {
+    return this.recordEdit({
+      path: "<shell>",
+      toolName: "bash",
+      addedLines: 1,
+      removedLines: 0,
+      diffSummary: input.command.replace(/\s+/g, " ").trim().slice(0, 200),
+      diffExcerpt: input.outputExcerpt.slice(0, 800),
+      securityFindings: input.securityFindings
+    })
   }
 
   getEditHistory(): ReadonlyArray<ZeratulEditRecord> {
@@ -777,6 +815,16 @@ export class ZeratulWorkingMemory {
       keptLineCount: Math.max(0, Math.floor(input.keptLineCount))
     }
     const normCmd = `${rec.toolName.toLowerCase()}::${rec.commandOrTarget}`
+    const prevLatest = this.recentToolOutputs[this.recentToolOutputs.length - 1]
+    if (
+      prevLatest &&
+      `${prevLatest.toolName.toLowerCase()}::${prevLatest.commandOrTarget}` === normCmd &&
+      prevLatest.prunedOutput === rec.prunedOutput
+    ) {
+      this.duplicateOutputStreakCounter += 1
+    } else {
+      this.duplicateOutputStreakCounter = 0
+    }
     const existingIdx = this.recentToolOutputs.findIndex(
       (prev) => `${prev.toolName.toLowerCase()}::${prev.commandOrTarget}` === normCmd
     )

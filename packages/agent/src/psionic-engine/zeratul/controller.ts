@@ -471,6 +471,9 @@ export class ZeratulTurnController {
   ): Effect.Effect<void> {
     const self = this
     return Effect.gen(function* () {
+      if (executions.length > 0) {
+        self.memory.setPendingVerifyDirective(undefined)
+      }
       const endpoint = yield* self.resolveZealotEndpointEffect()
       const stepSummaries: Array<{
         readonly name: string
@@ -609,6 +612,9 @@ export class ZeratulTurnController {
           if (pruned.latencyMs > 0) self.zealotCalls += 1
 
           const exitCode = parseExitCodeFromBashOutput(exec.output, exec.ok)
+          const readOnlyBash = isReadOnlyBashCommand(command)
+          const explicitVerify = isVerificationShellCommand(command)
+
           self.memory.recordToolOutput({
             round: self.memory.getRoundsExecuted() + 1,
             toolName: exec.toolName,
@@ -620,7 +626,16 @@ export class ZeratulTurnController {
             keptLineCount: pruned.keptLineCount
           })
 
-          if (isVerificationShellCommand(command) || !exec.ok) {
+          if (!readOnlyBash && !explicitVerify && exec.ok) {
+            self.memory.recordShellMutation({
+              command: command || "bash",
+              outputExcerpt: pruned.prunedText
+            })
+          } else if (
+            explicitVerify ||
+            !exec.ok ||
+            (readOnlyBash && self.memory.getEditEpoch() > 0)
+          ) {
             self.memory.recordVerification({
               command: command || "bash",
               exitCode,
@@ -634,7 +649,7 @@ export class ZeratulTurnController {
             name: exec.toolName,
             ok: exec.ok,
             summary: `${command.slice(0, 80) || "bash"} -> ${exec.preview.slice(0, 100)}`,
-            readOnly: isReadOnlyBashCommand(command)
+            readOnly: readOnlyBash
           })
           continue
         }
