@@ -344,6 +344,7 @@ final class PureGpuComponentLibraryViewController: UIViewController, MTKViewDele
     private var maxScrollY: Float = 0
     private var isDraggingScroll = false
     private var isFollowingTail = true
+    private var scrollToBottomActive = false
     private var panStartScrollY: Float = 0
 
     // Coax-driven springs & FSMs
@@ -627,6 +628,7 @@ final class PureGpuComponentLibraryViewController: UIViewController, MTKViewDele
         ))
         streamPaused = false
         isFollowingTail = true
+        scrollToBottomActive = true
         nextTokenAt = now + 0.04
         if cards.count > 6 {
             cards.removeFirst(2)
@@ -698,6 +700,7 @@ final class PureGpuComponentLibraryViewController: UIViewController, MTKViewDele
         switch g.state {
         case .began:
             isDraggingScroll = true
+            scrollToBottomActive = false
             panStartScrollY = scrollY
             scrollVel = 0
         case .changed:
@@ -721,7 +724,7 @@ final class PureGpuComponentLibraryViewController: UIViewController, MTKViewDele
         if hitBackRect.insetBy(dx: -8, dy: -8).contains(pt) { return .backButton }
         if hitSendRect.insetBy(dx: -6, dy: -6).contains(pt) { return .sendButton }
         if hitComposerInputRect.contains(pt) { return .composerInput }
-        if !isFollowingTail && hitLatestRect.contains(pt) { return .latestPill }
+        if !isFollowingTail && hitLatestRect.insetBy(dx: -8, dy: -8).contains(pt) { return .latestPill }
         if hitReplayRect.insetBy(dx: -6, dy: -6).contains(pt) { return .replayButton }
         if hitPauseRect.insetBy(dx: -6, dy: -6).contains(pt) { return .pauseButton }
         if hitCopyRect.insetBy(dx: -6, dy: -6).contains(pt) { return .copyCodeButton }
@@ -783,6 +786,8 @@ final class PureGpuComponentLibraryViewController: UIViewController, MTKViewDele
             approvalState = cui3d_bridge_admit_approval(approvalState, 3)
         case .latestPill:
             isFollowingTail = cui3d_bridge_scroll_follow_next(isFollowingTail, false, true, maxScrollY - scrollY)
+            scrollVel = 0
+            scrollToBottomActive = true
         case .sendButton:
             let trimmed = composerText.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty {
@@ -1019,14 +1024,14 @@ final class PureGpuComponentLibraryViewController: UIViewController, MTKViewDele
         lastVisibleStart = Int(cui3d_bridge_vlist_first_visible(sectionHeights, sectionHeights.count, Int64(max(0, scrollY))))
 
         if !isDraggingScroll {
-            if isFollowingTail && anyStreaming {
-                // Smoothly keep tail pinned only when user wants to follow tail!
-                scrollY += (min(scrollY, 0) + max(0, 0 - scrollY)) * 0
-                let targetScroll: Float = 0 // keep newest card visible near top
-                if cards.count > 1 {
-                    scrollY += (maxScrollY - scrollY) * min(rawDt * 8.0, 1.0)
+            if scrollToBottomActive || (isFollowingTail && anyStreaming && cards.count > 1) {
+                let diff = maxScrollY - scrollY
+                if abs(diff) < 0.5 {
+                    scrollY = maxScrollY
+                    scrollVel = 0
+                    scrollToBottomActive = false
                 } else {
-                    scrollY += (targetScroll - scrollY) * min(rawDt * 8.0, 1.0)
+                    scrollY += diff * min(rawDt * 12.0, 1.0)
                 }
             } else {
                 scrollY += scrollVel * rawDt
