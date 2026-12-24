@@ -264,6 +264,7 @@ export async function probeListeningProcessExecutable(
       }
     }
 
+    let commFallback: ListeningProcessInfo | undefined
     try {
       const commRes = await execImpl("ps", ["-ww", "-p", String(pid), "-o", "comm="], {
         timeout: 2_000
@@ -271,10 +272,22 @@ export async function probeListeningProcessExecutable(
       const commRaw = commRes.stdout.split(/\r?\n/)[0] ?? ""
       const { path: commPath, deleted: commDeleted } = stripDeletedSuffix(commRaw)
       if (commPath && path.isAbsolute(commPath)) {
-        return {
+        const commExists = !commDeleted && existsImpl(commPath)
+        // On macOS, `ps -o comm=` can truncate to 16 chars (e.g. "/Users/christoph" or
+        // "/Users/alice/bin"), either failing `existsSync` or matching a parent directory.
+        // Fall through to `ps -ww -o args=` whenever `comm=` looks truncated or missing on disk.
+        const likelyTruncatedDarwinComm = platform === "darwin" && commPath.length <= 16
+        if (commExists && !likelyTruncatedDarwinComm) {
+          return {
+            pid,
+            executablePath: commPath,
+            existsOnDisk: true
+          }
+        }
+        commFallback = {
           pid,
           executablePath: commPath,
-          existsOnDisk: !commDeleted && existsImpl(commPath)
+          existsOnDisk: commExists
         }
       }
     } catch {
@@ -298,7 +311,11 @@ export async function probeListeningProcessExecutable(
         }
       }
     } catch {
-      // try next pid or fail open
+      // fall through to commFallback or next pid
+    }
+
+    if (commFallback) {
+      return commFallback
     }
   }
 

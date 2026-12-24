@@ -90,6 +90,52 @@ describe("localPsionic stale/ephemeral binary detection (#14788)", () => {
       existsOnDisk: true
     })
 
+    // Fallback to `ps -ww -o args=` when macOS `comm=` truncates an absolute path at 16 chars
+    // (e.g. "/Users/christoph" doesn't exist, or "/Users/alice/bin" matches a parent directory)
+    const truncatedDarwinInfo = await probeListeningProcessExecutable(8093, {
+      platform: "darwin",
+      existsSync: (p) =>
+        p === "/Users/christopherdavid/.openagents/bin/psionic-qwen4-serve" ||
+        p === "/Users/alice/bin",
+      execFile: async (cmd, args) => {
+        if (cmd === "lsof") return { stdout: "58762\n" }
+        if (cmd === "ps" && args.includes("comm=")) return { stdout: "/Users/christoph\n" }
+        if (cmd === "ps" && args.includes("args=")) {
+          return {
+            stdout:
+              "/Users/christopherdavid/.openagents/bin/psionic-qwen4-serve --model /m.gguf --port 8093\n"
+          }
+        }
+        throw new Error("unexpected")
+      }
+    })
+    expect(truncatedDarwinInfo).toEqual({
+      pid: 58762,
+      executablePath: "/Users/christopherdavid/.openagents/bin/psionic-qwen4-serve",
+      existsOnDisk: true
+    })
+
+    const truncatedDarwinDirInfo = await probeListeningProcessExecutable(8093, {
+      platform: "darwin",
+      existsSync: (p) =>
+        p === "/Users/alice/bin" || p === "/Users/alice/bin/psionic-qwen4-serve",
+      execFile: async (cmd, args) => {
+        if (cmd === "lsof") return { stdout: "58763\n" }
+        if (cmd === "ps" && args.includes("comm=")) return { stdout: "/Users/alice/bin\n" }
+        if (cmd === "ps" && args.includes("args=")) {
+          return {
+            stdout: "/Users/alice/bin/psionic-qwen4-serve --model /m.gguf --port 8093\n"
+          }
+        }
+        throw new Error("unexpected")
+      }
+    })
+    expect(truncatedDarwinDirInfo).toEqual({
+      pid: 58763,
+      executablePath: "/Users/alice/bin/psionic-qwen4-serve",
+      existsOnDisk: true
+    })
+
     // Linux /proc/<pid>/exe with (deleted) suffix
     const linuxDeleted = await probeListeningProcessExecutable(8093, {
       platform: "linux",
@@ -304,6 +350,30 @@ describe("localPsionic stale/ephemeral binary detection (#14788)", () => {
           stopCalls += 1
         },
         processProbeDeps: canonicalProbeDeps
+      })
+      expect(stopCalls).toBe(0)
+
+      // 2b. Healthy user-installed ~/.openagents/bin/psionic-qwen4-serve with matching LoRA
+      //     must be reused without killing it when npx resolves a different bundled cache path
+      const fakeUserHome = "/Users/psionic-test-home"
+      const userInstalledBin = `${fakeUserHome}/.openagents/bin/psionic-qwen4-serve`
+      const userBinProc: ListeningProcessInfo = {
+        pid: 58762,
+        executablePath: userInstalledBin,
+        existsOnDisk: true
+      }
+      await ensureLocalPsionicServer(spec, {
+        homeDir: fakeUserHome,
+        fetchImpl: healthyFetch,
+        probeListeningProcess: async () => userBinProc,
+        stopExistingOnPort: async () => {
+          stopCalls += 1
+        },
+        processProbeDeps: {
+          ...canonicalProbeDeps,
+          existsSync: (p: string) => p === userInstalledBin || canonicalProbeDeps.existsSync(p),
+          realpathSync: (p: string) => (p === userInstalledBin ? userInstalledBin : canonicalProbeDeps.realpathSync(p))
+        }
       })
       expect(stopCalls).toBe(0)
 

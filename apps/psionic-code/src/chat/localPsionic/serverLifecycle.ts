@@ -476,6 +476,31 @@ export async function ensureLocalPsionicServer(
         ...(runningProc !== undefined ? { runningExistsOnDisk: runningProc.existsOnDisk } : {})
       }
     )
+    const probed =
+      initialProbed ??
+      (await probePsionicServerInfo(spec.port, {
+        fetchImpl,
+        enforceLocalOnly: true
+      }))
+    if (probed?.source === "server_info") {
+      discoveredModernInfo = probed.info
+      setBinaryServerInfoCached(binKey, probed.info)
+    }
+    const loraMatches = propsMatchRequestedLora(probed?.props, spec.loraPath)
+    const userBinDir = normalizeOptionalPath(path.join(homeDir, ".openagents", "bin"))
+    const runningBinDir =
+      binaryAssessment.runningPath !== undefined
+        ? normalizeOptionalPath(path.dirname(binaryAssessment.runningPath))
+        : undefined
+    const runningIsUserBin =
+      binaryAssessment.reason === "binary-path-mismatch" &&
+      runningBinDir !== undefined &&
+      userBinDir !== undefined &&
+      runningBinDir === userBinDir
+
+    if (runningIsUserBin && loraMatches) {
+      return baseUrl
+    }
 
     if (binaryAssessment.stale) {
       const reasonText = binaryAssessment.detail ?? `stale binary on port ${spec.port}`
@@ -486,17 +511,7 @@ export async function ensureLocalPsionicServer(
       )
       await stopExisting(spec.port, homeDir, fetchImpl)
     } else {
-      const probed =
-        initialProbed ??
-        (await probePsionicServerInfo(spec.port, {
-          fetchImpl,
-          enforceLocalOnly: true
-        }))
-      if (probed?.source === "server_info") {
-        discoveredModernInfo = probed.info
-        setBinaryServerInfoCached(binKey, probed.info)
-      }
-      if (propsMatchRequestedLora(probed?.props, spec.loraPath)) {
+      if (loraMatches) {
         return baseUrl
       }
       options.onProgress?.(`Switching to ${shortModelLabel}…`)
@@ -699,11 +714,28 @@ export async function ensureLocalPsionicServer(
           Date.now() + 1_200 < deadline &&
           isTransientGpuMemoryFailure(child.exitCode, rawLog)
         ) {
+          const checkTargetReady = async (): Promise<boolean> => {
+            const busyProbed = await probePsionicServerInfo(spec.port, {
+              fetchImpl,
+              timeoutMs: 800,
+              enforceLocalOnly: true
+            })
+            return (
+              (busyProbed !== undefined || (await isServerHealthy(spec.port, fetchImpl))) &&
+              propsMatchRequestedLora(busyProbed?.props, resolvedLoraPath)
+            )
+          }
+          if (await checkTargetReady()) {
+            return baseUrl
+          }
           gpuMemRetries += 1
           options.onProgress?.(
             `Reclaiming ${gpuAccelLabel} memory before retrying ${shortModelLabel} (${gpuMemRetries}/${maxGpuMemRetries})…`
           )
           await delayMs(900)
+          if (await checkTargetReady()) {
+            return baseUrl
+          }
           planIdx -= 1
           exitedEarly = true
           break
