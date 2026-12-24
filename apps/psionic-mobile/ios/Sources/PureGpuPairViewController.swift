@@ -85,7 +85,7 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
     private static let inputHalfW: Float = 0.545
     private static let connX: Float = 0.625
     private static let connHalfW: Float = 0.260
-    private static let cancelY: Float = -0.82
+    private static let cancelY: Float = -0.92
 
     let isModal: Bool
     private let serverLink: ServerLinkManager
@@ -380,7 +380,7 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
         if mode == .lanResults {
             return projectedRect(centerX: 0.44 * s, worldY: -0.78, halfW: (0.42 + 0.075) * s, halfH: (0.148 + 0.075) * s, frontZ: (0.046 + 0.075) * s, pad: pad)
         }
-        return projectedRect(worldY: Self.cancelY, halfW: (0.62 + 0.080) * s, halfH: (0.150 + 0.080) * s, frontZ: (0.046 + 0.080) * s, pad: pad)
+        return projectedRect(worldY: Self.cancelY, halfW: (0.58 + 0.065) * s, halfH: (0.140 + 0.065) * s, frontZ: (0.046 + 0.065) * s, pad: pad)
     }
 
     private func lanCardRect() -> CGRect {
@@ -688,11 +688,12 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
             configureAndStartCaptureSession()
         case .notDetermined:
             AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
-                if granted {
-                    Task { @MainActor in
-                        if self?.mode == .scanner {
-                            self?.configureAndStartCaptureSession()
-                        }
+                Task { @MainActor in
+                    guard let self, self.mode == .scanner else { return }
+                    if granted {
+                        self.configureAndStartCaptureSession()
+                    } else {
+                        self.hudDirty = true
                     }
                 }
             }
@@ -781,10 +782,15 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
             )
             if status == kCVReturnSuccess, let cvTex, let mtlTex = CVMetalTextureGetTexture(cvTex) {
                 self.cameraLock.lock()
+                let wasEmpty = (self.latestCameraTexture == nil)
                 self.latestCameraCVTexture = cvTex
                 self.latestCameraTexture = mtlTex
                 self.latestCameraAspect = Float(width) / Float(height)
                 self.cameraLock.unlock()
+                if wasEmpty {
+                    // Immediately clear any "Starting camera..." / fallback overlay once live frames arrive.
+                    self.hudDirty = true
+                }
             }
         }
     }
@@ -1172,10 +1178,20 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
             hasCam = (latestCameraTexture != nil)
             cameraLock.unlock()
             if !hasCam {
-                let mid = CGRect(x: 0, y: view.bounds.midY - 64, width: view.bounds.width, height: 32)
+                #if targetEnvironment(simulator)
+                let mid = CGRect(x: 0, y: view.bounds.midY - 84, width: view.bounds.width, height: 32)
                 drawText("Camera unavailable", font: sansBtn, color: inkPrimary, in: mid)
-                let sub = CGRect(x: 0, y: view.bounds.midY - 30, width: view.bounds.width, height: 22)
+                let sub = CGRect(x: 0, y: view.bounds.midY - 50, width: view.bounds.width, height: 22)
                 drawText("Use a physical iPhone to scan QR", font: sansSub, color: accentBlue, in: sub)
+                #else
+                let authStatus = AVCaptureDevice.authorizationStatus(for: .video)
+                if authStatus == .denied || authStatus == .restricted {
+                    let mid = CGRect(x: 0, y: view.bounds.midY - 84, width: view.bounds.width, height: 32)
+                    drawText("Camera access denied", font: sansBtn, color: inkPrimary, in: mid)
+                    let sub = CGRect(x: 0, y: view.bounds.midY - 50, width: view.bounds.width, height: 22)
+                    drawText("Enable camera in Settings", font: sansSub, color: accentBlue, in: sub)
+                }
+                #endif
             }
             drawText("Cancel", font: sansSmall, color: inkPrimary, in: cancelHitRect(pad: 0))
 

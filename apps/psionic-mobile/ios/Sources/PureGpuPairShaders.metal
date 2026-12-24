@@ -99,7 +99,10 @@ constant float INPUT_HALF_W =  0.545;
 constant float CONN_X       =  0.625;
 constant float CONN_HALF_W  =  0.260;
 
-constant float CANCEL_Y     = -0.82;
+constant float CANCEL_Y     = -0.92;
+constant float SCAN_FRAME_Y =  0.24;
+constant float SCAN_FRAME_H =  0.74;
+constant float SCAN_FRAME_R =  0.09;
 
 // Returns (distance, matId):
 //  0: command strip ($ psi pair)
@@ -132,11 +135,11 @@ static inline float2 mapHud(float3 p, constant PureGpuPairUniforms& u) {
         float dLan = sdRoundBox3D((p - float3(0.0, LAN_Y, -u.pressLan * 0.14)) / s, float3(PANEL_HALF_W, 0.150, 0.044), 0.066) * s;
         if (dLan < res.x) res = float2(dLan, 4.0);
     } else if (u.mode < 1.5) {
-        // Live QR scanner mode
-        float dFrame = sdRoundBox3D((p - float3(0.0, 0.16, 0.0)) / s, float3(0.86, 0.86, 0.046), 0.11) * s;
+        // Live QR scanner mode (clean gap above Cancel pill)
+        float dFrame = sdRoundBox3D((p - float3(0.0, SCAN_FRAME_Y, 0.0)) / s, float3(0.80, SCAN_FRAME_H, 0.046), SCAN_FRAME_R) * s;
         res = float2(dFrame, 5.0);
 
-        float dCancel = sdRoundBox3D((p - float3(0.0, CANCEL_Y, -u.pressCancel * 0.14)) / s, float3(0.62, 0.150, 0.046), 0.080) * s;
+        float dCancel = sdRoundBox3D((p - float3(0.0, CANCEL_Y, -u.pressCancel * 0.14)) / s, float3(0.58, 0.140, 0.046), 0.065) * s;
         if (dCancel < res.x) res = float2(dCancel, 6.0);
     } else if (u.mode < 2.5) {
         // Host confirmation card mode
@@ -380,13 +383,16 @@ fragment float4 pureGpuPairFragment(
             col = lcCol;
         } else if (matId < 5.5) {
             // Live QR Camera viewport frame
-            float3 lp = pos - float3(0.0, 0.16, 0.0);
+            float3 lp = pos - float3(0.0, SCAN_FRAME_Y, 0.0);
             float3 fc = float3(0.020, 0.028, 0.038);
             fc += mix(accent, brightIce, 0.3) * fres * 0.88;
             if (frontMask > 0.01) {
-                float2 viewHalf = float2(0.78, 0.78) * s;
+                float2 innerB = float2(0.75, 0.69);
+                float innerR = 0.07;
+                // Match total visual extent (b + r) so fuv spans strictly [0, 1] with zero edge smear!
+                float2 viewHalf = (innerB + innerR) * s;
                 float2 fuv = float2(lp.x / (2.0 * viewHalf.x) + 0.5, 0.5 - lp.y / (2.0 * viewHalf.y));
-                float dInner = sdRoundBox2D(lp.xy / s, float2(0.78, 0.78), 0.07);
+                float dInner = sdRoundBox2D(lp.xy / s, innerB, innerR);
                 if (dInner < 0.0) {
                     if (u.hasCameraFrame > 0.5) {
                         float2 camUv = fuv - 0.5;
@@ -394,15 +400,15 @@ fragment float4 pureGpuPairFragment(
                         if (ca > 1.0) camUv.x /= ca;
                         else camUv.y *= ca;
                         camUv += 0.5;
-                        float3 feed = cameraFeedTex.sample(texSampler, clamp(camUv, 0.0, 1.0)).rgb;
-                        fc = mix(feed, feed * float3(0.88, 0.96, 1.04), 0.30);
+                        float3 feed = cameraFeedTex.sample(texSampler, clamp(camUv, 0.001, 0.999)).rgb;
+                        fc = mix(feed, feed * float3(0.92, 0.97, 1.02), 0.18);
                     } else {
                         fc = float3(0.022, 0.032, 0.044);
                     }
-                    float scanY = mix(-0.62, 0.62, u.scanLinePos);
-                    float laser = exp(-abs(lp.y / s - scanY) * 28.0) * smoothstep(0.70, 0.56, abs(lp.x / s));
-                    fc += mix(accent, brightIce, 0.4) * laser * (u.hasCameraFrame > 0.5 ? 0.72 : 0.32);
-                    float reticle = cornerBrackets(lp.xy / s, float2(0.64, 0.64), 0.16, 0.014);
+                    float scanY = mix(-0.56, 0.56, u.scanLinePos);
+                    float laser = exp(-abs(lp.y / s - scanY) * 28.0) * smoothstep(0.68, 0.54, abs(lp.x / s));
+                    fc += mix(accent, brightIce, 0.4) * laser * (u.hasCameraFrame > 0.5 ? 0.68 : 0.32);
+                    float reticle = cornerBrackets(lp.xy / s, float2(0.62, 0.56), 0.16, 0.014);
                     fc += mix(accent, brightIce, 0.38) * reticle * 0.92;
                 }
             }
