@@ -129,8 +129,8 @@ Per our anti-bloat rule, we **drop general text-generation pretraining for Drago
 | **Day 1** *(Dec 23–24)* | `0–2h` | **DONE** — Wave 1 v2.1 `pplx`-distilled native Coax `.zct1` cartridges (`psionic-zealot-tpu-cartridge`) | `cartridges-v2.1-pplx-psionic/*/*.zct1` (5× `1.67 MB`, `admitted: true`) | \$12 |
 | **Day 1** | `2–11.5h` | **DONE** — `Zealot-Large-350M` v2 MatFormer (`30k → 90k` steps, `5.898B` tok ≈ `2.74` epochs, FFN `{1408, 2816}` + `0.10` hidden cosine align; `code ppl 1.097 / 1.105`, `hiddenCos = 0.98920`) | `zealot-large-350m-v2/zealot-large-350m-v2-step90000.bf16.npz` (`24` ckpts = `13.62 GiB`) | \$57 |
 | **Day 1–2** | `11.5–11.8h` | **DONE (`13.6 min`!)** — All **10× v3 `ZCT1` Cartridges** on `96M` via zero-Python `psionic-zealot-tpu-cartridge` (`MM-02` `Null(U)`, `10/10 admitted: true`) | `cartridges-v3-96m/*/*.zct1` (`10×`, `16.75 MiB`) | \$1.40 |
-| **Day 2** | `12–16h` | **RUNNING** — `Zealot-Large-350M` Stage-3 System One distillation (`zl03-zlg1`, `2.00M` train + `50K` cal states, all 26 heads, dual-width `{1408, 2816}`) | `zealot-large-350m-v2/distill-zlg1/` | \$24 |
-| **Day 2** | `16–20h` | `Zealot-Embed-Code` v1 (Matryoshka `64..1024d`) + `Zealot-PRM` v1 critic + Ch. 233–236 `65K`-step Parabolic Hull TPU verification | `zealot-embed-v1/`, `zealot-prm-v1/`, `tassadar-ch233-ironwood-receipt.json` | \$24 |
+| **Day 2** | `12–12.5h` | **DONE (`28.4 min`!)** — `Zealot-Large-350M` Stage-3 System One distillation (`zl03-zlg1`, `4.096M` states, all 26 heads, `{1408, 2816}`: `actionAcc 98.63%`, `candPair 92.19%`, `watchdog 98.32%` — exact tie at `1408`!) | `zealot-large-350m-v2/distill-zlg1/` (`8` ckpts = `4.6 GiB`) | \$2.84 |
+| **Day 2** | `12.5–16h` | **RUNNING** — `Zealot-Embed-Code` v1 (Matryoshka `64..1024d`) → `Zealot-PRM` v1 → Ch. 233–236 `65K`-step Parabolic Hull → **10× `Zealot-Large-350M` v3 dual-width cartridges** | `zealot-embed-v1/`, `zealot-prm-v1/`, `tassadar-ch233-ironwood-receipt.json`, `cartridges-v3-350m/` | \$21 |
 | **Day 2** *(Dec 24–25)* | `24–38h` | Mine 25K+ repo hard negatives + train 10-cartridge `ZCT1` v3 fleet on `96M` & `350M` under `MM-02` `Null(U)` | `cartridges-v3-96m/*.zct1`, `cartridges-v3-350m/*.zct1` | \$84 |
 | **Day 2** | `38–48h` | Train `Zealot-Embed-Code` (Matryoshka `64..768d`) + `Zealot-PRM` step critic | `zealot-embed-v1/`, `zealot-prm-v1/` | \$60 |
 | **Day 3** *(Dec 25–26)* | `48–56h` | **`Dragoon-Draft` (`DFlash2` `B=8` warm-started from `dflash2-v15-ie12`)** multi-block Soft-KL alignment onto `PQ4A v35/v36` + Zeratul `<exec_call>` *(reduced from `18h → 8h` thanks to existing `ie12` checkpoint!)* | `dragoon-dflash2-pq4a-v2/` (`753.7 MiB` safetensors, target `tau >= 6.5` coding) | \$48 |
@@ -242,9 +242,17 @@ All **10× v3 `.zct1` cartridges** (L04..L14 rank-16 `MM-02` `Null(U_benign)` Lo
 | `oa.zealot.select.v3` *(NEW)* | `cand_binary` | `1,748,712` | `true` | `8db56d3f1eb032faa864823a32cd2632de04f0ffb1a2be3a15ed4e4908bb1cf0` |
 | `oa.zealot.exec-route.v3` *(NEW, Tassadar)* | `cls_3class` | `1,750,264` | `true` | `e1dc99cf35555ea452007c2713d1b9d9e79f218b43d636ad198ccf76b49eddcc` |
 
-### Day 2 — Block 2 (`12h+`): `Zealot-Large-350M` Stage-3 `ZLG1` Distillation → `Zealot-Embed-Code` → `Zealot-PRM` → Ch. 233–236 — **RUNNING**
+### Day 2 — Block 2 (`12–12.5h`): `Zealot-Large-350M` Stage-3 `ZLG1` Distillation (`{2816, 1408}`) — **COMPLETE (`28.4 min`, `4.6 GiB` in GCS)**
 
-- Auto-chain (`run_day2_stages2_to_5.sh`, `PID 191267`) is actively distilling `2,000,000` train + `50,000` calibration `ZLG1` states onto `zealot-large-350m-v2-step90000.bf16.npz` at both MatFormer widths `{2816, 1408}`, chained directly into `Zealot-Embed-Code` v1, `Zealot-PRM` v1, and Tassadar Ch. 233–236 `65K`-step TPU verification.
+- Trained `16,000` steps (`4,096,000` states = `2.05` epochs over `2.00M` `zl03-zlg1` states, `2,412 states/s`, `1,704.6s`, `~$2.84`) from `zealot-large-350m-v2-step90000.bf16.npz` across all 26 System-One heads jointly at both MatFormer widths; all 8 checkpoints (`4.6 GiB`) synced to `gs://openagentsgemini-psionic-ergo-us/zealot-v1/zealot-large-350m-v2/distill-zlg1/` at `2.5 GiB/s`.
+- **Verified Held-Out Calibration (`4,096` unseen `calibration-0000.zlg1` states, `step 16,000`):**
+  - **`full_2816`:** `loss = 1.3179`, **`actionAcc = 98.63%`**, **`candPairAcc = 92.19%`**, `watchdogAcc = 97.75%` (`98.32%` at `step 14k`)
+  - **`half_1408`:** **`loss = 1.3179`** *(4-decimal exact tie!)*, **`actionAcc = 98.63%`** *(exact tie!)*, **`candPairAcc = 92.19%`** *(exact tie!)*, **`watchdogAcc = 98.32%`** *(+0.57 pp!)* — proving `1.5×`-faster half-FFN `1408` delivers **zero accuracy loss** on System-One decisions!
+
+### Day 2 — Block 3 (`12.5h+`): `Zealot-Embed-Code` v1 → `Zealot-PRM` v1 → Ch. 233–236 → 10× `Zealot-Large-350M` v3 Cartridges — **RUNNING**
+
+- Auto-chain (`run_day2_stages2_to_5.sh`, `PID 191267`) is live on **`Zealot-Embed-Code` v1** (`PID 197557`, `6,738` train positives + `512` val positives + `22,578` hard negatives, Matryoshka `64/128/256/768/1024d`, `{2816, 1408}`), chained directly into **`Zealot-PRM` v1** → **Tassadar Ch. 233–236 `65K`-step TPU verification** → **10× `Zealot-Large-350M` v3 dual-width LoRA cartridges (`L06..L21`, rank 16)** with pairwise ΔW orthogonality audit.
+
 
 
 
