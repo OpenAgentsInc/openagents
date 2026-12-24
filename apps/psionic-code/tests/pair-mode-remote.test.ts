@@ -424,4 +424,115 @@ describe("psi pair --remote & --no-remote (#15035)", () => {
       fs.rmSync(tmpDir, { recursive: true, force: true })
     }
   })
+
+  it("never writes service.json for dedicated --port pair gateways and self-heals on 503 ServerShuttingDownError", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-pair-self-heal-"))
+    const daemonDir = path.join(tmpDir, "daemon")
+    fs.mkdirSync(daemonDir, { recursive: true })
+
+    // 1. Dedicated --port gateway with no pre-existing daemon must NEVER write service.json
+    const stopCtrl1 = new AbortController()
+    let outBuf1 = ""
+    let pairTask1: Promise<number> | undefined
+    try {
+      pairTask1 = runPairMode({
+        cwd: tmpDir,
+        homeDir: tmpDir,
+        daemonDir,
+        port: 0,
+        mdnsBindPort: 0,
+        json: true,
+        stopSignal: stopCtrl1.signal,
+        writeStdout: (c) => {
+          outBuf1 += c
+        },
+        writeStderr: () => {}
+      })
+      const deadline1 = Date.now() + 10_000
+      while (!outBuf1.includes("\n}\n") && Date.now() < deadline1) {
+        await new Promise<void>((r) => setTimeout(r, 40))
+      }
+      const offer1 = JSON.parse(outBuf1) as MintedPairingOffer & { ok: boolean; gatewayPort: number }
+      expect(offer1.ok).toBe(true)
+      expect(fs.existsSync(path.join(daemonDir, "service.json"))).toBe(false)
+
+      const redeem1 = await fetch(`http://127.0.0.1:${offer1.gatewayPort}/api/pair/redeem`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ code: offer1.code, deviceName: "Test iPhone 1" })
+      })
+      expect(redeem1.status).toBe(200)
+      const { sessionToken: token1 } = (await redeem1.json()) as { sessionToken: string }
+      const sess1 = await fetch(`http://127.0.0.1:${offer1.gatewayPort}/api/session`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token1}`, "content-type": "application/json" },
+        body: JSON.stringify({ cwd: tmpDir })
+      })
+      expect(sess1.status).toBe(200)
+    } finally {
+      stopCtrl1.abort()
+      if (pairTask1) await pairTask1
+    }
+
+    // 2. Non-dedicated gateway attached to an external daemon that receives POST /api/shutdown
+    //    must self-heal transparently on 503 ServerShuttingDownError (200 OK on POST /api/session)
+    const extDaemon = new PsionicDaemonServer({
+      daemonDir,
+      port: 0,
+      defaultCwd: tmpDir,
+      homeDir: tmpDir
+    })
+    const stopCtrl2 = new AbortController()
+    let outBuf2 = ""
+    let pairTask2: Promise<number> | undefined
+    try {
+      const extState = await extDaemon.start()
+      pairTask2 = runPairMode({
+        cwd: tmpDir,
+        homeDir: tmpDir,
+        daemonDir,
+        mdnsBindPort: 0,
+        json: true,
+        stopSignal: stopCtrl2.signal,
+        writeStdout: (c) => {
+          outBuf2 += c
+        },
+        writeStderr: () => {}
+      })
+      const deadline2 = Date.now() + 10_000
+      while (!outBuf2.includes("\n}\n") && Date.now() < deadline2) {
+        await new Promise<void>((r) => setTimeout(r, 40))
+      }
+      const offer2 = JSON.parse(outBuf2) as MintedPairingOffer & { ok: boolean; gatewayPort: number }
+      expect(offer2.ok).toBe(true)
+
+      const redeem2 = await fetch(`http://127.0.0.1:${offer2.gatewayPort}/api/pair/redeem`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ code: offer2.code, deviceName: "Test iPhone 2" })
+      })
+      expect(redeem2.status).toBe(200)
+      const { sessionToken: token2 } = (await redeem2.json()) as { sessionToken: string }
+
+      // Trigger /api/shutdown on external daemon so it returns 503 ServerShuttingDownError
+      const shutRes = await fetch(`${extState.url}/api/shutdown`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${extState.token}` }
+      })
+      expect(shutRes.status).toBe(200)
+      await new Promise<void>((r) => setTimeout(r, 60))
+
+      const sess2 = await fetch(`http://127.0.0.1:${offer2.gatewayPort}/api/session`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${token2}`, "content-type": "application/json" },
+        body: JSON.stringify({ cwd: tmpDir })
+      })
+      expect(sess2.status).toBe(200)
+    } finally {
+      stopCtrl2.abort()
+      if (pairTask2) await pairTask2
+      await extDaemon.stop().catch(() => undefined)
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
 })

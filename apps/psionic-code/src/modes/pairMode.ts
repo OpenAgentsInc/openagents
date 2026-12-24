@@ -161,11 +161,12 @@ export async function runPairMode(options: RunPairModeOptions = {}): Promise<num
       !options.revokeDeviceId
 
     if (!activeState || preferDedicatedOwnedServer) {
-      // Long-lived explicit `--port` pair gateways own their own daemon sharing
-      // `host-identity.json` and `paired-devices.json` so short-lived external daemons
-      // shutting down in `service.json` can never wedge the mobile gateway with 503.
+      // Long-lived explicit `--port` pair gateways own their own private daemon sharing
+      // `host-identity.json` and `paired-devices.json` without claiming `service.json`,
+      // so external CLI upgrades (`psionic-code@rc`) never send `/api/shutdown` to the
+      // mobile gateway and short-lived external daemons can never wedge it with 503.
       activeState = await startFreshOwnedServer(daemonDir, {
-        writeServiceFile: !hadHealthyExternalDaemon
+        writeServiceFile: preferDedicatedOwnedServer ? false : !hadHealthyExternalDaemon
       })
     }
 
@@ -248,25 +249,38 @@ export async function runPairMode(options: RunPairModeOptions = {}): Promise<num
         }
       }
       let failoverPromise: Promise<void> | undefined
-      const ensureOwnedFailover = async (): Promise<
-        ((request: Request) => Promise<Response>) | undefined
-      > => {
-        if (ownedServer?.requestHandler) return ownedServer.requestHandler
+      const ensureOwnedFailover = async (
+        forceReplace = false
+      ): Promise<((request: Request) => Promise<Response>) | undefined> => {
+        if (!forceReplace && ownedServer?.requestHandler) return ownedServer.requestHandler
         if (!failoverPromise) {
-          failoverPromise = startFreshOwnedServer(daemonDir, { writeServiceFile: false })
-            .then((nextState) => {
-              activeState = nextState
-            })
+          const staleServer = forceReplace ? ownedServer : undefined
+          if (forceReplace) {
+            ownedServer = undefined
+          }
+          failoverPromise = (async () => {
+            if (staleServer) {
+              await staleServer.stop().catch(() => undefined)
+            }
+            const nextState = await startFreshOwnedServer(daemonDir, { writeServiceFile: false })
+            activeState = nextState
+          })()
             .catch(() => undefined)
+            .finally(() => {
+              failoverPromise = undefined
+            })
         }
         await failoverPromise
         return ownedServer?.requestHandler
       }
 
+      const isShuttingDownResponse = async (res: Response): Promise<boolean> => {
+        if (res.status !== 503) return false
+        const text = await res.clone().text().catch(() => "")
+        return text.includes("ServerShuttingDownError") || /shutting down/i.test(text)
+      }
+
       const forwardHandler: (request: Request) => Promise<Response> = async (request: Request) => {
-        if (ownedServer?.requestHandler) {
-          return await ownedServer.requestHandler(request)
-        }
         const parsed = new URL(request.url, "http://127.0.0.1")
         const targetUrl = `${state.url}${parsed.pathname}${parsed.search}`
         const hasBody = request.method !== "GET" && request.method !== "HEAD"
@@ -277,20 +291,29 @@ export async function runPairMode(options: RunPairModeOptions = {}): Promise<num
             headers: request.headers,
             ...(bufferedBody !== undefined ? { body: bufferedBody } : {})
           })
+
+        if (ownedServer?.requestHandler) {
+          const ownedRes = await ownedServer.requestHandler(buildUpstreamRequest(request.url))
+          if (await isShuttingDownResponse(ownedRes)) {
+            const fallbackHandler = await ensureOwnedFailover(true)
+            if (fallbackHandler) {
+              return await fallbackHandler(buildUpstreamRequest(request.url))
+            }
+          }
+          return ownedRes
+        }
+
         try {
           const upstreamRes = await fetch(buildUpstreamRequest(targetUrl), { redirect: "manual" })
-          if (upstreamRes.status === 503) {
-            const text = await upstreamRes.clone().text().catch(() => "")
-            if (text.includes("ServerShuttingDownError") || /shutting down/i.test(text)) {
-              const fallbackHandler = await ensureOwnedFailover()
-              if (fallbackHandler) {
-                return await fallbackHandler(buildUpstreamRequest(request.url))
-              }
+          if (await isShuttingDownResponse(upstreamRes)) {
+            const fallbackHandler = await ensureOwnedFailover(false)
+            if (fallbackHandler) {
+              return await fallbackHandler(buildUpstreamRequest(request.url))
             }
           }
           return upstreamRes
         } catch (err) {
-          const fallbackHandler = await ensureOwnedFailover()
+          const fallbackHandler = await ensureOwnedFailover(false)
           if (fallbackHandler) {
             return await fallbackHandler(buildUpstreamRequest(request.url))
           }
