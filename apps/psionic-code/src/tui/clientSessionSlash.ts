@@ -10,7 +10,7 @@ import type { ReasoningEffortProfile } from "../chat/preferences.ts"
 import {
   ensureZeratulStackReady,
   inspectZeratulZealotStackOnDisk
-} from "../chat/localPsionic.ts"
+} from "@openagentsinc/agent/sidecars/zeratulZealotStack.ts"
 import {
   PSIONIC_ZERATUL_MODEL_ID,
   isSupportedLocalZeratulModel,
