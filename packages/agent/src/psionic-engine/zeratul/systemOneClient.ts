@@ -963,9 +963,21 @@ export function verifyTurnCompletionEffect(input: {
       }
     }
 
+    const ACTIONABLE_IMPLEMENTATION_GOAL_RE =
+      /\b(?:fix|implement|create|write|recover|compile|build|install|configure|optimize|merge|extract|generate|restore|update|patch|modify|setup|set\s+up|start|serve|output_data|\.jsonl|\.json|\.txt|\.py|\.c|\.tex)\b/i
+    const PURE_READONLY_QUERY_RE =
+      /^\s*(?:explain|what\s+is|what\s+does|how\s+does|summarize|describe)\b/i
+    const isPureConversationalOrReadOnlyTurn =
+      input.editCount === 0 &&
+      input.latestVerification === undefined &&
+      !ACTIONABLE_IMPLEMENTATION_GOAL_RE.test(input.goalPrompt) &&
+      (input.checklistItemCount ?? 0) === 0 &&
+      (input.targetFiles?.length ?? 0) === 0 &&
+      input.assistantText.trim().length > 0
+
     const PROSE_ACTION_INTENT_RE =
       /\b(?:i(?:'ll| will|\s+am\s+going\s+to|\s+need\s+to)|let(?:'s|\s+me)|first,\s+let\s+me|next,\s+i(?:'ll|\s+will)|now\s+let\s+me)\s+(?:apply|edit|fix|update|patch|modify|write|create|run|execute|verify|test|check|inspect|examine|investigate|extract|look|find|compile|build|install|parse|recover|start|configure|see)\b/i
-    if (PROSE_ACTION_INTENT_RE.test(input.assistantText)) {
+    if (!isPureConversationalOrReadOnlyTurn && PROSE_ACTION_INTENT_RE.test(input.assistantText)) {
       return {
         allowStop: false,
         label: "REJECT_PREMATURE",
@@ -976,10 +988,6 @@ export function verifyTurnCompletionEffect(input: {
       }
     }
 
-    const ACTIONABLE_IMPLEMENTATION_GOAL_RE =
-      /\b(?:fix|implement|create|write|recover|compile|build|install|configure|optimize|merge|extract|generate|restore|update|patch|modify|setup|set\s+up|start|serve|output_data|\.jsonl|\.json|\.txt|\.py|\.c|\.tex)\b/i
-    const PURE_READONLY_QUERY_RE =
-      /^\s*(?:explain|what\s+is|what\s+does|how\s+does|summarize|describe)\b/i
     if (
       input.editCount === 0 &&
       ACTIONABLE_IMPLEMENTATION_GOAL_RE.test(input.goalPrompt) &&
@@ -1015,13 +1023,6 @@ export function verifyTurnCompletionEffect(input: {
       }
     }
 
-    const isPureConversationalOrReadOnlyTurn =
-      input.editCount === 0 &&
-      input.latestVerification === undefined &&
-      !ACTIONABLE_IMPLEMENTATION_GOAL_RE.test(input.goalPrompt) &&
-      (input.checklistItemCount ?? 0) === 0 &&
-      (input.targetFiles?.length ?? 0) === 0 &&
-      input.assistantText.trim().length > 0
     if (isPureConversationalOrReadOnlyTurn) {
       return {
         allowStop: true,
