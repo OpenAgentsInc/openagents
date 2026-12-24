@@ -127,9 +127,10 @@ Per our anti-bloat rule, we **drop general text-generation pretraining for Drago
 | Day | Hours | Workload | Key Output Artifacts Archived to GCS (`gs://openagentsgemini-psionic-ergo-us/zealot-v1/`) | Est. Cost |
 | --- | --- | --- | --- | ---: |
 | **Day 1** *(Dec 23–24)* | `0–2h` | **DONE** — Wave 1 v2.1 `pplx`-distilled native Coax `.zct1` cartridges (`psionic-zealot-tpu-cartridge`) | `cartridges-v2.1-pplx-psionic/*/*.zct1` (5× `1.67 MB`, `admitted: true`) | \$12 |
-| **Day 1** | `2–10h` | **RUNNING** — `Zealot-Large-350M` v2 MatFormer (`30k → 90k` steps, `5.90B` tok ≈ `2.74` epochs, FFN `{1408, 2816}` + `0.10` hidden cosine align; adjusted from `180k` to avoid overfitting on the `2.15B`-tok corpus) | `zealot-large-350m-v2/zealot-large-350m-v2-step*.bf16.npz` | \$48 |
-| **Day 1** | `10–18h` | `Zealot-Large-350M` Stage-3 System One distillation (`zl03-zlg1`, `2.00M` train + `50K` cal states, all 26 heads, dual-width `{1408, 2816}`) | `zealot-large-350m-v2/distill-zlg1/` | \$48 |
-| **Day 1** | `18–24h` | Export `Zealot-Large-350M` `ZTR1`/`FeQ8` + build `ZEG1` `0-VRAM` Engram tables (Coax errors, Effect v4 APIs, OWASP sinks) | `zealot-large-350m-v2/zealot-large-350m-q8.ztr1`, `engrams/*.zeg1` | \$36 |
+| **Day 1** | `2–11.5h` | **DONE** — `Zealot-Large-350M` v2 MatFormer (`30k → 90k` steps, `5.898B` tok ≈ `2.74` epochs, FFN `{1408, 2816}` + `0.10` hidden cosine align; `code ppl 1.097 / 1.105`, `hiddenCos = 0.98920`) | `zealot-large-350m-v2/zealot-large-350m-v2-step90000.bf16.npz` (`24` ckpts = `13.62 GiB`) | \$57 |
+| **Day 1–2** | `11.5–12h` | **RUNNING** — All **10× v3 `ZCT1` Cartridges** on `96M` via zero-Python `psionic-zealot-tpu-cartridge` (`MM-02` `Null(U)`) | `cartridges-v3-96m/*/*.zct1` (10× `1.67 MB`) | \$3 |
+| **Day 2** | `12–16h` | `Zealot-Large-350M` Stage-3 System One distillation (`zl03-zlg1`, `2.00M` train + `50K` cal states, all 26 heads, dual-width `{1408, 2816}`) | `zealot-large-350m-v2/distill-zlg1/` | \$24 |
+| **Day 2** | `16–20h` | `Zealot-Embed-Code` v1 (Matryoshka `64..1024d`) + `Zealot-PRM` v1 critic + Ch. 233–236 `65K`-step Parabolic Hull TPU verification | `zealot-embed-v1/`, `zealot-prm-v1/`, `tassadar-ch233-ironwood-receipt.json` | \$24 |
 | **Day 2** *(Dec 24–25)* | `24–38h` | Mine 25K+ repo hard negatives + train 10-cartridge `ZCT1` v3 fleet on `96M` & `350M` under `MM-02` `Null(U)` | `cartridges-v3-96m/*.zct1`, `cartridges-v3-350m/*.zct1` | \$84 |
 | **Day 2** | `38–48h` | Train `Zealot-Embed-Code` (Matryoshka `64..768d`) + `Zealot-PRM` step critic | `zealot-embed-v1/`, `zealot-prm-v1/` | \$60 |
 | **Day 3** *(Dec 25–26)* | `48–56h` | **`Dragoon-Draft` (`DFlash2` `B=8` warm-started from `dflash2-v15-ie12`)** multi-block Soft-KL alignment onto `PQ4A v35/v36` + Zeratul `<exec_call>` *(reduced from `18h → 8h` thanks to existing `ie12` checkpoint!)* | `dragoon-dflash2-pq4a-v2/` (`753.7 MiB` safetensors, target `tau >= 6.5` coding) | \$48 |
@@ -168,7 +169,7 @@ Trained on `oa-rsi-tpu7x-1t-s-168h-my0wv0ak` using zero-Python native Coax Stabl
 | `oa.zealot.route.v2.1` | `cls_3class` | `1,750,264` | `true` | `781920497761af864297aa8d720ab9d1fad855b2bdbeb5ac44fbdc85a409d39b` |
 | `oa.zealot.verify.v2.1` | `cls_3class` | `1,750,264` | `true` | `c2566a3f71466223dd6da154b46783dcb0444785b0a930a35fe0888d7cf37cbf` |
 
-### Day 1 — Block 2 (`2–10h`): `Zealot-Large-350M` v2 MatFormer (`{1408, 2816}`) — **RUNNING**
+### Day 1 — Block 2 (`2–11.5h`): `Zealot-Large-350M` v2 MatFormer (`{1408, 2816}`) — **COMPLETE (`step 90,000`, `13.62 GiB` in GCS)**
 
 - **Adjustment Made:** Instead of running `30k → 180k` (~6 epochs on the `2.15B`-token Ch-247 corpus, risking MLM memorization), we cap MatFormer continued pretraining at **`30k → 90k` steps** (`+3.93B` tokens, **`5.90B` total** ≈ `2.74` epochs with unaligned random sequence offsets across `stage1 + stage2`) and redirect the saved `~10h` into **Stage-3 System One Distillation on `zl03-zlg1` (`2.00M` train + `50K` calibration states)** so `Zealot-Large-350M` ships with all 26 calibrated System One heads at both FFN widths (`2816` full & `1408` fast half-FFN).
 - **Exact Architecture:** `304,533,504` params (`L=24, D=1024, F=2816, F_half=1408 [22×64 tile-aligned], H=16, H_kv=4, HD=64, W=512, global={3,7,11,15,19,23}`).
@@ -185,10 +186,11 @@ Trained on `oa-rsi-tpu7x-1t-s-168h-my0wv0ak` using zero-Python native Coax Stabl
   - `step 37,500` (GCS `609,248,046 B`): `code` `ppl2816=1.173 / ppl1408=1.176 (cos=0.98715)`; `cli` `1.467 / 1.477 (cos=0.98592)`; `harness` `1.082 / 1.082 (cos=0.98604)`.
   - `step 50,000` (GCS `609,250,530 B`, `3.277B` tok): `code` **`ppl2816 = 1.137` / `ppl1408 = 1.144`** *(gap `+0.007`, `cos = 0.98951`)*; `cli` `1.433 / 1.441 (cos = 0.98830)`; `harness` `1.074 / 1.074 (cos = 0.98867)`.
   - `step 52,500` (GCS `609,251,027 B`, `sha256: 9492576f3cb8c201...`): `code` `1.153 / 1.155 (cos=0.98969)`; `cli` `1.413 / 1.419`; `harness` `1.070 / 1.073`.
-  - `step 70,000` (GCS `609,254,510 B`, **`16` checkpoints = `9.08 GiB` synced in GCS**; now at `step 72,000`, **`115,858 tok/s`**, `~2.83h` left → `~6:45 AM CST` — **HALF-FFN `1408` NOW BEATS THE OLD FULL-WIDTH `2816` `step 30k` BASELINE ON ALL 3 HELD-OUT SPLITS!**):
-    - **`code`:** **`ppl2816 = 1.117`**, **`ppl1408 = 1.123`** *(beats old full-width `1.135`!)*, **`hiddenCos = 0.98977`**
-    - **`cli`:** **`ppl2816 = 1.333`**, **`ppl1408 = 1.345`** *(beats old full-width `1.364`!)*, **`hiddenCos = 0.98823`**
-    - **`harness`:** **`ppl2816 = 1.059`** *(`1.056` at `67.5k`)*, **`ppl1408 = 1.062`** *(beats old full-width `1.071`!)*, **`hiddenCos = 0.98913`**
+  - `step 70,000` (GCS `609,254,510 B`): `code` `1.117 / 1.123 (cos=0.98977)`; `cli` `1.333 / 1.345`; `harness` `1.059 / 1.062` *(half-FFN `1408` passed old full-width `step 30k` baseline on all 3 splits!)*.
+  - **`step 90,000` — FINAL VERIFIED RECEIPT (`33,943.4s` = `9.43h`, `5.898B` tokens, `115,934 tok/s`, ALL `24` checkpoints = `13.62 GiB` synced in GCS; `zealot-large-350m-v2-step90000.bf16.npz` `609,258,488 B`, `sha256: b68a0d4c2649a4e2...`):**
+    - **`code`:** **`ppl2816 = 1.097`**, **`ppl1408 = 1.105`** *(collapsed from `2.885` at `30k`! Both widths smash old `1.135`!)*, **`hiddenCos = 0.98920`**
+    - **`cli`:** **`ppl2816 = 1.298`**, **`ppl1408 = 1.312`** *(collapsed from `4.602`! Both smash old `1.364`!)*, **`hiddenCos = 0.98732`**
+    - **`harness`:** **`ppl2816 = 1.049`**, **`ppl1408 = 1.051`** *(collapsed from `2.833`! Both smash old `1.071`!)*, **`hiddenCos = 0.98875`**
 
 ### Day 1 — Parallel Host-CPU Deliverables (Zero TPU Contention) — **COMPLETE & ARCHIVED TO GCS**
 
