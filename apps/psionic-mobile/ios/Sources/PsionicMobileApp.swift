@@ -340,16 +340,119 @@ struct PsionicMobileApp: App {
 struct MobileWebRootView: UIViewControllerRepresentable {
     @Binding var incomingUrl: URL?
 
-    func makeUIViewController(context: Context) -> MobileWebViewController {
-        MobileWebViewController()
+    func makeUIViewController(context: Context) -> PsionicRootContainerViewController {
+        PsionicRootContainerViewController()
     }
 
-    func updateUIViewController(_ uiViewController: MobileWebViewController, context: Context) {
+    func updateUIViewController(_ uiViewController: PsionicRootContainerViewController, context: Context) {
         if let url = incomingUrl {
             DispatchQueue.main.async {
                 incomingUrl = nil
                 uiViewController.handleIncomingURL(url)
             }
+        }
+    }
+}
+
+/// Hosts either the zero-WebKit `PureGpuPairViewController` (`0 MB` `WebContent`
+/// RAM on unpaired cold boot or `PSIONIC_PURE_GPU_PAIR=1`) or the full
+/// `MobileWebViewController` (`WKWebView`), instantiated lazily only when needed.
+@MainActor
+final class PsionicRootContainerViewController: UIViewController {
+    private var pairVC: PureGpuPairViewController?
+    private var webVC: MobileWebViewController?
+    private var pendingUrl: URL?
+
+    override var preferredStatusBarStyle: UIStatusBarStyle {
+        .lightContent
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .black
+
+        let env = ProcessInfo.processInfo.environment
+        if env["PSIONIC_CLEAR_KEYCHAIN_ON_BOOT"] == "1" {
+            KeychainHostVault.shared.clearAll()
+        }
+
+        let forcePureGpuPair = env["PSIONIC_PURE_GPU_PAIR"] == "1"
+        let hasExistingHost = !KeychainHostVault.shared.loadHosts().isEmpty
+        let hasCloudVault = KeychainHostVault.shared.loadCloudVault() != nil
+        let hasDeepLink = pendingUrl != nil
+            || !(env["PSIONIC_INITIAL_PAIR_URI"] ?? "").isEmpty
+            || !(env["PSIONIC_INITIAL_SESSION_URI"] ?? "").isEmpty
+
+        if forcePureGpuPair || (!hasExistingHost && !hasCloudVault && !hasDeepLink) {
+            showPureGpuPair()
+        } else {
+            showWebWorkbench(animated: false)
+        }
+    }
+
+    func handleIncomingURL(_ url: URL) {
+        if let webVC {
+            webVC.handleIncomingURL(url)
+        } else {
+            pendingUrl = url
+            showWebWorkbench(animated: false)
+        }
+    }
+
+    private func showPureGpuPair() {
+        let vc = PureGpuPairViewController()
+        vc.onPairTapped = { [weak self] in
+            self?.showWebWorkbench(animated: true)
+        }
+        addChild(vc)
+        vc.view.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(vc.view)
+        NSLayoutConstraint.activate([
+            vc.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            vc.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            vc.view.topAnchor.constraint(equalTo: view.topAnchor),
+            vc.view.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        ])
+        vc.didMove(toParent: self)
+        pairVC = vc
+    }
+
+    private func showWebWorkbench(animated: Bool) {
+        guard webVC == nil else { return }
+        let vc = MobileWebViewController()
+        addChild(vc)
+        vc.view.translatesAutoresizingMaskIntoConstraints = false
+        vc.view.alpha = animated ? 0.0 : 1.0
+        view.addSubview(vc.view)
+        NSLayoutConstraint.activate([
+            vc.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            vc.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            vc.view.topAnchor.constraint(equalTo: view.topAnchor),
+            vc.view.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        ])
+        vc.didMove(toParent: self)
+        webVC = vc
+
+        if let url = pendingUrl {
+            pendingUrl = nil
+            vc.handleIncomingURL(url)
+        }
+
+        let oldPair = pairVC
+        pairVC = nil
+
+        if animated, let oldPair {
+            UIView.animate(withDuration: 0.28, delay: 0, options: [.curveEaseOut]) {
+                vc.view.alpha = 1.0
+            } completion: { _ in
+                oldPair.willMove(toParent: nil)
+                oldPair.view.removeFromSuperview()
+                oldPair.removeFromParent()
+            }
+        } else if let oldPair {
+            oldPair.willMove(toParent: nil)
+            oldPair.view.removeFromSuperview()
+            oldPair.removeFromParent()
         }
     }
 }
