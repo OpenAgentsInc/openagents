@@ -856,3 +856,147 @@ export function stopManagedPsionicServers(): void {
   managedChildren.clear()
   managedIdentities.clear()
 }
+
+export interface HeavyMetalLockHolder {
+  readonly pid: number
+  readonly cmd?: string | undefined
+  readonly binaryName?: string | undefined
+  readonly listeningPort?: number | undefined
+}
+
+export interface HeavyMetalLockBusyDiagnosis {
+  readonly message: string
+  readonly holder?: HeavyMetalLockHolder | undefined
+}
+
+export function parseHeavyMetalLockBusy(
+  logContent: string,
+  lockFileContent?: string | undefined
+): HeavyMetalLockHolder | undefined {
+  const isMetalLockError =
+    /\bheavy Metal lock busy\b|\bpsionic-metal-heavy\.lock\b/i.test(logContent)
+  if (!isMetalLockError) return undefined
+
+  const extractFields = (text: string): { pid?: number; cmd?: string } => {
+    const pidMatch = /\bpid=(\d+)\b/.exec(text)
+    const cmdMatch = /\bcmd=([^\s;)]+)/.exec(text)
+    const pid = pidMatch ? Number.parseInt(pidMatch[1] ?? "", 10) : undefined
+    const cmd = cmdMatch?.[1]?.trim() || undefined
+    return {
+      ...(pid !== undefined && Number.isInteger(pid) && pid > 1 ? { pid } : {}),
+      ...(cmd ? { cmd } : {})
+    }
+  }
+
+  const parenMatch = /heavy Metal lock busy\s*\(([^)]*)\)/i.exec(logContent)
+  const fromLog = extractFields(parenMatch?.[1] ?? logContent)
+  const fromLock = lockFileContent ? extractFields(lockFileContent) : {}
+  const pid = fromLog.pid ?? fromLock.pid
+  const cmd = fromLog.cmd ?? fromLock.cmd
+  if (pid === undefined) return undefined
+  const binaryName = cmd ? path.basename(cmd) : undefined
+  return {
+    pid,
+    ...(cmd ? { cmd } : {}),
+    ...(binaryName ? { binaryName } : {})
+  }
+}
+
+export async function probeListeningPortForPid(
+  pid: number,
+  deps: Pick<LocalPsionicProcessProbeDeps, "execFile"> = {}
+): Promise<number | undefined> {
+  if (!Number.isInteger(pid) || pid <= 1) return undefined
+  const execImpl =
+    deps.execFile ??
+    (async (
+      cmd: string,
+      args: ReadonlyArray<string>,
+      opts: { readonly timeout: number }
+    ): Promise<{ readonly stdout: string; readonly stderr?: string | undefined }> => {
+      const res = await execFileAsync(cmd, [...args], {
+        timeout: opts.timeout,
+        encoding: "utf8",
+        maxBuffer: 256 * 1024
+      })
+      return { stdout: String(res.stdout ?? ""), stderr: String(res.stderr ?? "") }
+    })
+
+  try {
+    const res = await execImpl("lsof", ["-nP", "-a", "-p", String(pid), "-iTCP", "-sTCP:LISTEN"], {
+      timeout: 1_500
+    })
+    for (const line of res.stdout.split(/\r?\n/)) {
+      const m = /:(\d+)\s+\(LISTEN\)/.exec(line)
+      if (m) {
+        const port = Number.parseInt(m[1] ?? "", 10)
+        if (Number.isInteger(port) && port > 0 && port <= 65535) return port
+      }
+    }
+  } catch {
+    // fall through to ps args
+  }
+
+  try {
+    const res = await execImpl("ps", ["-ww", "-p", String(pid), "-o", "args="], {
+      timeout: 1_500
+    })
+    const m = /(?:^|\s)--port(?:=|\s+)(\d+)\b/.exec(res.stdout)
+    if (m) {
+      const port = Number.parseInt(m[1] ?? "", 10)
+      if (Number.isInteger(port) && port > 0 && port <= 65535) return port
+    }
+  } catch {
+    // fail open
+  }
+  return undefined
+}
+
+export async function inspectHeavyMetalLockBusy(
+  logContent: string,
+  deps: Pick<LocalPsionicProcessProbeDeps, "execFile"> & {
+    readonly readLockFile?: (() => string | undefined) | undefined
+  } = {}
+): Promise<HeavyMetalLockBusyDiagnosis | undefined> {
+  if (!/\bheavy Metal lock busy\b|\bpsionic-metal-heavy\.lock\b/i.test(logContent)) {
+    return undefined
+  }
+  let lockFileContent: string | undefined
+  if (deps.readLockFile) {
+    lockFileContent = deps.readLockFile()
+  } else {
+    try {
+      lockFileContent = fs.readFileSync("/tmp/psionic-metal-heavy.lock", "utf8")
+    } catch {
+      lockFileContent = undefined
+    }
+  }
+  const parsed = parseHeavyMetalLockBusy(logContent, lockFileContent)
+  if (!parsed) {
+    return {
+      message:
+        "Local Metal GPU busy: another heavy local model already holds the Metal slot. Wait for it to finish or run /mode cloud."
+    }
+  }
+  const listeningPort = await probeListeningPortForPid(parsed.pid, deps)
+  const holder: HeavyMetalLockHolder = {
+    ...parsed,
+    ...(listeningPort !== undefined ? { listeningPort } : {})
+  }
+  const procName = holder.binaryName ?? "another local model"
+  const message =
+    listeningPort !== undefined
+      ? `Local Metal GPU busy: ${procName} (pid ${holder.pid}) is using the single heavy-model slot on :${listeningPort}. Wait for it to finish, stop pid ${holder.pid}, share it via --base-url http://127.0.0.1:${listeningPort}, or run /mode cloud.`
+      : `Local Metal GPU busy: ${procName} (pid ${holder.pid}) is using the single heavy-model slot. Wait for it to finish, stop pid ${holder.pid}, or run /mode cloud.`
+  return { message, holder }
+}
+
+export async function formatHeavyMetalLockBusyError(
+  logContent: string,
+  deps: Pick<LocalPsionicProcessProbeDeps, "execFile"> & {
+    readonly readLockFile?: (() => string | undefined) | undefined
+  } = {}
+): Promise<string | undefined> {
+  const diag = await inspectHeavyMetalLockBusy(logContent, deps)
+  return diag?.message
+}

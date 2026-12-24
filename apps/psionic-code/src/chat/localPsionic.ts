@@ -104,11 +104,17 @@ export {
 } from "./localPsionic/probesAndHealthGenerate.ts"
 
 export {
+  formatHeavyMetalLockBusyError,
+  inspectHeavyMetalLockBusy,
   isEphemeralTempPath,
+  parseHeavyMetalLockBusy,
+  probeListeningPortForPid,
   probeListeningProcessExecutable,
   resolvePsionicPortIdentityPath,
   isStaleOrEphemeralServerBinary,
   stopExistingPsionicOnPort,
+  type HeavyMetalLockBusyDiagnosis,
+  type HeavyMetalLockHolder,
   type ListeningProcessInfo,
   type StaleServerBinaryReason,
   type StaleServerBinaryAssessment,

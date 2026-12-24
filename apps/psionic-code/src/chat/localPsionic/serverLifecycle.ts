@@ -51,6 +51,7 @@ import {
   setBinaryServerInfoCached
 } from "./probesAndHealthGenerate.ts"
 import {
+  inspectHeavyMetalLockBusy,
   isStaleOrEphemeralServerBinary,
   probeListeningProcessExecutable,
   stopExistingPsionicOnPort,
@@ -364,7 +365,7 @@ export function isCliUsageFailure(exitCode: number | null, logContent: string): 
 
 export function isTransientGpuMemoryFailure(exitCode: number | null, logContent: string): boolean {
   if (exitCode === 0 || exitCode === 2) return false
-  return /\binsufficient GPU VRAM\b|\bCUDA_ERROR_OUT_OF_MEMORY\b|\bout of memory\b|\bpsionic-metal-heavy\.lock\b/i.test(
+  return /\binsufficient GPU VRAM\b|\bCUDA_ERROR_OUT_OF_MEMORY\b|\bout of memory\b|\bpsionic-metal-heavy\.lock\b|\bheavy Metal lock busy\b/i.test(
     logContent
   )
 }
@@ -428,7 +429,10 @@ export async function ensureLocalPsionicServer(
       | ((port: number, homeDir: string, fetchImpl: typeof fetch) => Promise<unknown>)
       | undefined
     readonly processProbeDeps?:
-      | Pick<LocalPsionicProcessProbeDeps, "existsSync" | "realpathSync" | "platform" | "tmpDir">
+      | Pick<
+          LocalPsionicProcessProbeDeps,
+          "existsSync" | "realpathSync" | "platform" | "tmpDir" | "execFile"
+        >
       | undefined
     readonly probeBinaryHelp?: ((binaryPath: string) => Promise<string | undefined>) | undefined
     readonly bindToParentProcess?: boolean | undefined
@@ -709,6 +713,13 @@ export async function ensureLocalPsionicServer(
       if (child.exitCode !== null) {
         forgetManagedPsionicChild(spec.id)
         const rawLog = readFullLog()
+        const metalLockBusy = await inspectHeavyMetalLockBusy(rawLog, options.processProbeDeps)
+        if (
+          metalLockBusy?.holder?.listeningPort !== undefined &&
+          metalLockBusy.holder.listeningPort !== spec.port
+        ) {
+          throw new Error(metalLockBusy.message)
+        }
         if (
           gpuMemRetries < maxGpuMemRetries &&
           Date.now() + 1_200 < deadline &&
@@ -743,6 +754,9 @@ export async function ensureLocalPsionicServer(
         if (planIdx + 1 < plans.length && isCliUsageFailure(child.exitCode, rawLog)) {
           exitedEarly = true
           break
+        }
+        if (metalLockBusy) {
+          throw new Error(metalLockBusy.message)
         }
         const summary = formatProcessFailureLog(rawLog)
         const kernelHint =

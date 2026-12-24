@@ -388,14 +388,22 @@ export function createChatAppSelectionBootstrapper(
         void runPrompt(`/rsi ${parts.join(" ")}`)
       }
     } else {
-      chrome.updateChrome(undefined)
+      const isMetalBusy = resolved.error.message.startsWith("Local Metal GPU busy:")
+      chrome.updateChrome(undefined, isMetalBusy ? "Local Metal busy" : "Not connected")
       chrome.stopSpinner(
-        cloudCapabilities.cloudEnabled
-          ? "Run /login for OpenAgents Cloud or /mode local for local Psionic"
-          : "No local Psionic server found. Run 'psionic-code setup' or 'psionic-code models install pq4a'.",
-        theme.feedback.error
+        isMetalBusy
+          ? cloudCapabilities.cloudEnabled
+            ? "Local Metal slot busy — run /mode cloud, or retry /mode local once the other model finishes"
+            : "Local Metal slot busy — retry /mode local once the other model finishes"
+          : cloudCapabilities.cloudEnabled
+            ? "Run /login for OpenAgents Cloud or /mode local for local Psionic"
+            : "No local Psionic server found. Run 'psionic-code setup' or 'psionic-code models install pq4a'.",
+        isMetalBusy ? theme.feedback.warning : theme.feedback.error
       )
-      transcript.appendNotice(resolved.error.message, theme.feedback.error)
+      transcript.appendNotice(
+        resolved.error.message,
+        isMetalBusy ? theme.feedback.warning : theme.feedback.error
+      )
     }
     renderer.requestRender()
   }

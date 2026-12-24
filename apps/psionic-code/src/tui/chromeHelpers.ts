@@ -495,7 +495,7 @@ export interface ChromeController {
   readonly setZeratulStatusText?: ((badgeText: string) => void) | undefined
   readonly setProvenancePills: (items: ReadonlyArray<CapabilityProvenanceItem> | undefined) => void
   readonly refreshAgentPanel: () => void
-  readonly updateChrome: (endpoint?: ChatEndpoint) => void
+  readonly updateChrome: (endpoint?: ChatEndpoint, disconnectedLabel?: string) => void
   readonly applyThemeTokensLive: (
     nextName: ThemePreferenceName,
     resolveOpts?: { readonly osColorScheme?: "dark" | "light" | undefined }
@@ -839,7 +839,7 @@ export function createChromeController(deps: ChromeControllerDeps): ChromeContro
     }
   }
 
-  const updateChrome = (endpoint?: ChatEndpoint): void => {
+  const updateChrome = (endpoint?: ChatEndpoint, disconnectedLabel?: string): void => {
     if (deps.isClosing()) return
     const theme = deps.getTheme()
     const session = deps.getSession()
@@ -939,7 +939,10 @@ export function createChromeController(deps: ChromeControllerDeps): ChromeContro
 
     deps.footerBar.flexDirection = hud.responsive.flexDirection
     deps.footerBar.height = hud.responsive.height
-    deps.footerLeftText.content = hud.leftStyled
+    deps.footerLeftText.content =
+      !active && disconnectedLabel
+        ? t`${fg(theme.feedback.warning)(disconnectedLabel)}`
+        : hud.leftStyled
     deps.footerRightText.content = hud.rightText
     if (deps.footerWalletText) {
       const nextWalletContent = walletPluginOn ? lastWalletBadgeText : ""
@@ -977,12 +980,16 @@ export function createChromeController(deps: ChromeControllerDeps): ChromeContro
     if (welcomeRefs.subtitleText) {
       welcomeRefs.subtitleText.content = active
         ? t`${bold(fg(theme.text.secondary)(formatModelDisplayName(active)))} ${fg(theme.text.muted)(`· ${formatEndpointBackend(active)}`)}`
-        : t`${fg(theme.text.muted)("Connecting…")}`
+        : disconnectedLabel
+          ? t`${fg(theme.feedback.warning)(disconnectedLabel)}`
+          : t`${fg(theme.text.muted)("Connecting…")}`
     }
     if (welcomeRefs.cardModelText) {
       welcomeRefs.cardModelText.content = active
         ? t`${bold(fg(theme.text.accent)(formatModelDisplayName(active)))}${fg(theme.text.muted)(` · ${formatEndpointBackend(active)}`)}`
-        : t`${bold(fg(theme.text.accent)("Connecting…"))}`
+        : disconnectedLabel
+          ? t`${bold(fg(theme.feedback.warning)(disconnectedLabel))}`
+          : t`${bold(fg(theme.text.accent)("Connecting…"))}`
     }
     renderer.requestRender()
   }

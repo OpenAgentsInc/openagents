@@ -4,8 +4,10 @@ import path from "node:path"
 import { describe, expect, it } from "vitest"
 import {
   ensureLocalPsionicServer,
+  inspectHeavyMetalLockBusy,
   isEphemeralTempPath,
   isStaleOrEphemeralServerBinary,
+  parseHeavyMetalLockBusy,
   probeListeningProcessExecutable,
   resolvePreferredGlimmerBinaryPath,
   stopManagedPsionicServers,
@@ -562,6 +564,89 @@ describe("localPsionic stale/ephemeral binary detection (#14788)", () => {
           platform: "darwin"
         })
       ).toBe(path.resolve(overrideBin))
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it("formats a clean status message when heavy Metal lock is held by another server", async () => {
+    const rawStderr =
+      'pipelines (65536 ctx)" | psionic-qwen4-serve: failed to open session: pm_wrap(tmp) failed on shard 0: Metal admission refused (0.46 GiB req, 3.78 GiB proc): heavy Metal lock busy (pid=77244 slots=1 slot=0 proc_mb=3868 req_mb=469 cmd=/Users/christopherdavid/.openagents/bin/psionic-qwen4-serve); only 1 >=4 GiB local Metal model may run at once'
+
+    const parsed = parseHeavyMetalLockBusy(rawStderr)
+    expect(parsed).toEqual({
+      pid: 77244,
+      cmd: "/Users/christopherdavid/.openagents/bin/psionic-qwen4-serve",
+      binaryName: "psionic-qwen4-serve"
+    })
+
+    const withPort = await inspectHeavyMetalLockBusy(rawStderr, {
+      execFile: async (cmd) => {
+        if (cmd === "lsof") {
+          return {
+            stdout: "psionic-q 77244 user 9u IPv4 0x1 0t0 TCP 127.0.0.1:8098 (LISTEN)\n"
+          }
+        }
+        throw new Error(`unexpected ${cmd}`)
+      }
+    })
+    expect(withPort?.holder?.listeningPort).toBe(8098)
+    expect(withPort?.message).toContain("Local Metal GPU busy: psionic-qwen4-serve (pid 77244)")
+    expect(withPort?.message).toContain("on :8098")
+    expect(withPort?.message).toContain("--base-url http://127.0.0.1:8098")
+    expect(withPort?.message).not.toContain("pm_wrap(tmp)")
+
+    const withoutPort = await inspectHeavyMetalLockBusy(rawStderr, {
+      execFile: async () => {
+        throw new Error("no socket")
+      }
+    })
+    expect(withoutPort?.holder?.listeningPort).toBeUndefined()
+    expect(withoutPort?.message).toContain("Local Metal GPU busy: psionic-qwen4-serve (pid 77244)")
+    expect(withoutPort?.message).toContain("/mode cloud")
+
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-metal-lock-busy-"))
+    try {
+      const fakeBin = path.join(tmp, "psionic-qwen4-serve")
+      fs.writeFileSync(
+        fakeBin,
+        `#!/bin/sh\nif [ "$1" = "--help" ]; then echo "--dflash2 --max-slots"; exit 0; fi\necho '${rawStderr.replace(/'/g, "")}' >&2\nexit 1\n`,
+        { mode: 0o755 }
+      )
+      const spec: InstalledLocalPsionicModel = {
+        id: "local/pq4a",
+        label: "PQ4A",
+        kind: "pq4a",
+        port: 18093,
+        binaryPath: fakeBin,
+        modelPath: path.join(tmp, "model.gguf"),
+        kernelsPath: undefined,
+        mtpPath: undefined,
+        mmprojPath: undefined,
+        loraPath: undefined,
+        loraInstalled: false
+      }
+      await expect(
+        ensureLocalPsionicServer(spec, {
+          homeDir: tmp,
+          timeoutMs: 5_000,
+          fetchImpl: (async () => {
+            throw new Error("ECONNREFUSED")
+          }) as unknown as typeof fetch,
+          processProbeDeps: {
+            execFile: async (cmd) => {
+              if (cmd === "lsof") {
+                return {
+                  stdout: "psionic-q 77244 user 9u IPv4 0x1 0t0 TCP 127.0.0.1:8098 (LISTEN)\n"
+                }
+              }
+              throw new Error("unexpected")
+            }
+          }
+        })
+      ).rejects.toThrow(
+        "Local Metal GPU busy: psionic-qwen4-serve (pid 77244) is using the single heavy-model slot on :8098."
+      )
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true })
     }
