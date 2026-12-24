@@ -1015,6 +1015,22 @@ export function verifyTurnCompletionEffect(input: {
       }
     }
 
+    const isPureConversationalOrReadOnlyTurn =
+      input.editCount === 0 &&
+      input.latestVerification === undefined &&
+      !ACTIONABLE_IMPLEMENTATION_GOAL_RE.test(input.goalPrompt) &&
+      (input.checklistItemCount ?? 0) === 0 &&
+      (input.targetFiles?.length ?? 0) === 0 &&
+      input.assistantText.trim().length > 0
+    if (isPureConversationalOrReadOnlyTurn) {
+      return {
+        allowStop: true,
+        label: "ACCEPT",
+        latencyMs: 0,
+        source: "layer1"
+      }
+    }
+
     if (!input.endpoint) {
       return {
         allowStop: true,

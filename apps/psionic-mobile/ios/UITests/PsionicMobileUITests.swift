@@ -891,23 +891,34 @@ final class PsionicMobileUITests: XCTestCase {
         }
         XCTAssertTrue(promptAppeared, "Expected sent user prompt 'are you there' in Thread UI")
 
-        // Wait up to 45s for real Zeratul (PQ4A + Zealot) to stream a reply or settle
+        // Wait up to 45s for real Zeratul (PQ4A + Zealot) to show live working indicator AND settle with exactly 1 reply
         let deadline = Date().addingTimeInterval(45)
-        var gotReply = false
+        var sawWorkingIndicator = false
+        var gotFinalReply = false
         while Date() < deadline {
             let texts = app.staticTexts.allElementsBoundByIndex.map { $0.label }
-            // Look for any assistant reply text or live Zeratul S1 status in header
-            let hasS1Status = texts.contains { $0.contains("S1 ") }
-            let hasCopyBtn = app.buttons["Copy"].exists
-            if hasCopyBtn || hasS1Status {
-                gotReply = true
+            if texts.contains(where: { $0.contains("Thinking") || $0.contains("Zeratul · S1") || $0.contains("Starting Zeratul") }) {
+                if !sawWorkingIndicator {
+                    sawWorkingIndicator = true
+                    saveShotIfRequested(dir: screenshotDir, name: "05b-working-indicator.png")
+                }
+            }
+            if app.buttons["Copy reply"].exists || app.buttons["Copy"].exists {
+                gotFinalReply = true
                 break
             }
-            Thread.sleep(forTimeInterval: 1.5)
+            Thread.sleep(forTimeInterval: 0.4)
         }
+        // Give 1.5s extra to confirm no duplicate assistant bubble appears on Done
+        Thread.sleep(forTimeInterval: 1.5)
+        let copyCount = max(
+            app.buttons.matching(NSPredicate(format: "label == 'Copy reply'")).count,
+            app.buttons.matching(NSPredicate(format: "label == 'Copy'")).count
+        )
         saveShotIfRequested(dir: screenshotDir, name: "06-zeratul-streamed.png")
-        print("[ZERATUL-E2E] gotReply=\(gotReply) staticTexts=\(app.staticTexts.allElementsBoundByIndex.map { $0.label })")
-        XCTAssertTrue(gotReply, "Expected Zeratul live reply or S1 telemetry to stream into Thread UI")
+        print("[ZERATUL-E2E] sawWorking=\(sawWorkingIndicator) gotFinalReply=\(gotFinalReply) copyCount=\(copyCount) staticTexts=\(app.staticTexts.allElementsBoundByIndex.map { $0.label })")
+        XCTAssertTrue(gotFinalReply, "Expected Zeratul live reply to settle in Thread UI")
+        XCTAssertEqual(copyCount, 1, "Expected exactly 1 assistant reply (no Delta+Done duplication)")
     }
 
     @MainActor

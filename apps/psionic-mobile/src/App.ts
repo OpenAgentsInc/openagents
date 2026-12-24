@@ -556,6 +556,7 @@ export const MobileModel = Schema.Struct({
   recentPhotos: Schema.optional(Schema.Array(Schema.Unknown)),
   photoPermission: Schema.optional(Schema.Literals(["authorized", "limited", "prompt", "denied"])),
   activeZeratulStatus: Schema.optional(Schema.String),
+  activeTurnActivity: Schema.optional(Schema.String),
   pendingUserPrompt: Schema.optional(Schema.String),
   unpairedGymOpen: Schema.Boolean,
   zealotGym: Schema.Unknown
@@ -645,7 +646,8 @@ export const MobileMsg = UiSchema.TaggedEnum({
     reasoningEffort: MobileReasoningEffortSchema,
     permissionMode: MobileUiPermissionModeSchema,
     streamId: Schema.String,
-    zeratulStatus: Schema.optional(Schema.String)
+    zeratulStatus: Schema.optional(Schema.String),
+    turnActivity: Schema.optional(Schema.String)
   },
   OpenCatalogSession: { hostId: Schema.String, catalogId: Schema.String },
   CatalogSessionLoaded: {
@@ -1482,6 +1484,7 @@ export function foldLogEntriesIntoTranscript(
   readonly lastSeq: number
   readonly latestStatus?: "idle" | "running" | "waiting_approval" | "stopped" | "error" | undefined
   readonly latestZeratulStatus?: string | undefined
+  readonly latestTurnActivity?: string | undefined
 } {
   const items: Array<TranscriptItemView> = [...existingItems]
   const approvalMap = new Map<string, LiveApprovalView>()
@@ -1490,15 +1493,39 @@ export function foldLogEntriesIntoTranscript(
   let lastSeq = existingLastSeq
   let latestStatus: "idle" | "running" | "waiting_approval" | "stopped" | "error" | undefined
   let latestZeratulStatus: string | undefined
+  let latestTurnActivity: string | undefined
+
+  const findActiveAssistantIndex = (turnKey: string, turnNum: string): number => {
+    const idByKey = `asst_${turnKey}`
+    const exactIdx = items.findIndex((it) => it.id === idByKey)
+    if (exactIdx >= 0) return exactIdx
+    if (turnNum && turnNum !== turnKey) {
+      const idByNum = `asst_${turnNum}`
+      const numIdx = items.findIndex((it) => it.id === idByNum)
+      if (numIdx >= 0) return numIdx
+    }
+    // Delta events omit turnId while Done events include turnId: match the active streaming
+    // assistant bubble after the most recent user message so Done never duplicates Delta.
+    for (let i = items.length - 1; i >= 0; i -= 1) {
+      const cur = items[i]!
+      if (cur.kind === "user") break
+      if (cur.kind === "assistant" && cur.streaming === true) {
+        return i
+      }
+    }
+    return -1
+  }
 
   const upsertAssistantTurn = (
     turnKey: string,
+    turnNum: string,
     appendDelta: string,
     fullText?: string,
     streaming?: boolean
   ): void => {
-    const id = `asst_${turnKey}`
-    const idx = items.findIndex((it) => it.id === id)
+    const canonicalKey = turnNum && turnNum !== "0" ? turnNum : turnKey
+    const id = `asst_${canonicalKey}`
+    const idx = findActiveAssistantIndex(turnKey, canonicalKey)
     if (idx >= 0) {
       const cur = items[idx]!
       items[idx] = {
@@ -1509,6 +1536,17 @@ export function foldLogEntriesIntoTranscript(
     } else {
       const text = fullText ?? appendDelta
       if (text.length > 0) {
+        // Also guard against a duplicate Done whose exact text already settled as the latest assistant item
+        if (fullText !== undefined && streaming === false) {
+          for (let i = items.length - 1; i >= 0; i -= 1) {
+            const cur = items[i]!
+            if (cur.kind === "user") break
+            if (cur.kind === "assistant" && cur.text.trim() === text.trim()) {
+              items[i] = { ...cur, streaming: false }
+              return
+            }
+          }
+        }
         items.push({ id, kind: "assistant", text, streaming })
       }
     }
@@ -1621,6 +1659,7 @@ export function foldLogEntriesIntoTranscript(
 
     if (type === "turn_start") {
       latestStatus = "running"
+      latestTurnActivity = "Thinking…"
       settleStreamingTurns()
       const prompt = typeof entry["prompt"] === "string" ? entry["prompt"] : ""
       if (prompt.length > 0) {
@@ -1654,18 +1693,27 @@ export function foldLogEntriesIntoTranscript(
       const turnKey = typeof ev["turnId"] === "string" ? ev["turnId"] : turnNum
       if (tag === "Delta") {
         latestStatus = "running"
+        latestTurnActivity = "Streaming reply…"
         const delta = typeof ev["text"] === "string" ? ev["text"] : ""
-        if (delta) upsertAssistantTurn(turnKey, delta, undefined, true)
+        if (delta) upsertAssistantTurn(turnKey, turnNum, delta, undefined, true)
+      } else if (tag === "ReasoningDelta") {
+        latestStatus = "running"
+        latestTurnActivity = latestZeratulStatus
+          ? `Thinking · ${latestZeratulStatus}`
+          : "Thinking…"
       } else if (tag === "Done") {
+        latestTurnActivity = ""
         const text = typeof ev["text"] === "string" ? ev["text"] : ""
         if (text) {
-          upsertAssistantTurn(turnKey, "", text, false)
+          upsertAssistantTurn(turnKey, turnNum, "", text, false)
         } else {
           settleStreamingTurns()
         }
       } else if (tag === "ToolCallStart") {
         const callId = typeof ev["id"] === "string" ? ev["id"] : `c_${seq}`
         const name = typeof ev["name"] === "string" ? ev["name"] : "tool"
+        latestStatus = "running"
+        latestTurnActivity = `Running ${name}…`
         const summary =
           typeof ev["summary"] === "string" && ev["summary"].trim().length > 0
             ? ev["summary"]
@@ -1709,7 +1757,12 @@ export function foldLogEntriesIntoTranscript(
         const summary = typeof ev["summary"] === "string" ? ev["summary"].trim() : ""
         if (component === "zeratul:status" && summary.length > 0) {
           latestZeratulStatus = summary
+          latestTurnActivity = `Zeratul · ${summary}`
+        } else if (component === "zeratul:verify") {
+          latestTurnActivity = "Zeratul · Verifying…"
+          settleStreamingTurns()
         } else if (component === "zeratul:escalate" && summary.length > 0) {
+          latestTurnActivity = `Zeratul → System-Two`
           pushCompactionDivider(
             `${seq || Date.now()}_z_esc`,
             `Zeratul → System-Two`,
@@ -1776,6 +1829,7 @@ export function foldLogEntriesIntoTranscript(
     } else if (type === "turn_complete" || type === "turn_aborted" || type === "turn_end") {
       const endStatus = typeof entry["status"] === "string" ? entry["status"].toLowerCase() : ""
       latestStatus = endStatus === "error" || endStatus === "failed" ? "error" : "idle"
+      latestTurnActivity = ""
       settleStreamingTurns()
     } else if (
       type === "compaction" ||
@@ -1808,6 +1862,7 @@ export function foldLogEntriesIntoTranscript(
       )
     } else if (type === "turn_error") {
       latestStatus = "error"
+      latestTurnActivity = ""
       settleStreamingTurns()
       const errMsg = typeof entry["error"] === "string" ? entry["error"] : "Turn failed"
       items.push({
@@ -1823,7 +1878,8 @@ export function foldLogEntriesIntoTranscript(
     approvals: [...approvalMap.values()],
     lastSeq,
     latestStatus,
-    ...(latestZeratulStatus !== undefined ? { latestZeratulStatus } : {})
+    ...(latestZeratulStatus !== undefined ? { latestZeratulStatus } : {}),
+    ...(latestTurnActivity !== undefined ? { latestTurnActivity } : {})
   }
 }
 
@@ -2046,6 +2102,7 @@ async function openLiveSessionView(
   readonly permissionMode: MobileUiPermissionMode
   readonly streamId: string
   readonly zeratulStatus?: string | undefined
+  readonly turnActivity?: string | undefined
 }> {
   const hostName = hosts.find((h) => h.hostId === hostId)?.displayName ?? "Computer"
   const [metaRes, logRes, diffRes, uploadsRes] = await withHostSwitchDeadline(
@@ -2195,7 +2252,15 @@ async function openLiveSessionView(
     reasoningEffort,
     permissionMode,
     streamId,
-    zeratulStatus: folded.latestZeratulStatus
+    zeratulStatus: folded.latestZeratulStatus,
+    turnActivity:
+      resolvedStatus === "running"
+        ? (folded.latestTurnActivity && folded.latestTurnActivity.length > 0
+            ? folded.latestTurnActivity
+            : sessionModel === PSIONIC_ZERATUL_MODEL_ID
+              ? (folded.latestZeratulStatus ? `Zeratul · ${folded.latestZeratulStatus}` : "Zeratul · Thinking…")
+              : "Thinking…")
+        : undefined
   }
 }
 
@@ -2218,7 +2283,8 @@ function toLiveSessionLoadedMsg(
     reasoningEffort: loaded.reasoningEffort,
     permissionMode: loaded.permissionMode,
     streamId: loaded.streamId,
-    zeratulStatus: loaded.zeratulStatus
+    zeratulStatus: loaded.zeratulStatus,
+    turnActivity: loaded.turnActivity
   })
 }
 
@@ -8246,7 +8312,8 @@ export const PsionicMobileApp = Html.component({
         reasoningEffort,
         permissionMode,
         streamId,
-        zeratulStatus
+        zeratulStatus,
+        turnActivity
       }
     ) => {
       const nextRecents = [
@@ -8287,6 +8354,7 @@ export const PsionicMobileApp = Html.component({
         sessionDiffs: diffs,
         activeModel: sessionModel,
         activeZeratulStatus: zeratulStatus,
+        activeTurnActivity: turnActivity,
         availableModels,
         recentModels: nextRecents,
         activeReasoningEffort: reasoningEffort,
@@ -8711,6 +8779,12 @@ export const PsionicMobileApp = Html.component({
         ...(folded.latestZeratulStatus !== undefined
           ? { activeZeratulStatus: folded.latestZeratulStatus }
           : {}),
+        activeTurnActivity:
+          nextStatus !== "running"
+            ? undefined
+            : folded.latestTurnActivity !== undefined
+              ? (folded.latestTurnActivity || undefined)
+              : $.model.activeTurnActivity,
         transcriptItems: [...folded.items],
         activeApprovals: [...folded.approvals],
         sessionDiffs: [...mergedDiffMap.values()],
@@ -14360,22 +14434,57 @@ export const PsionicMobileApp = Html.component({
                     .class("pm-turn-user")
                     .attrs({ "data-testid": "turn-pending-send" })
                     .children(
-                      RingGlyph(h, { state: "working", size: 10, decorative: true }),
                       h.div.class("pm-turn-user-stack").children(
                         h.span(model.pendingUserPrompt ?? ""),
                         h.span
                           .class("pm-status-line")
+                          .attrs({ style: "gap:6px" })
                           .children(
-                            model.activeModel === PSIONIC_ZERATUL_MODEL_ID
-                              ? "Starting Zeratul…"
-                              : "Sending…"
+                            RingGlyph(h, { state: "working", size: 10, decorative: true }),
+                            h.span(
+                              model.activeModel === PSIONIC_ZERATUL_MODEL_ID
+                                ? "Starting Zeratul…"
+                                : "Sending…"
+                            )
                           )
                       )
                     )
                 : null,
+              (() => {
+                if (model.activeStatus !== "running" || activeApprovals.length > 0) {
+                  return null
+                }
+                const lastItem = transcriptItems[transcriptItems.length - 1]
+                const hasStreamingAssistantText =
+                  lastItem?.kind === "assistant" &&
+                  lastItem.streaming === true &&
+                  lastItem.text.trim().length > 0
+                if (hasStreamingAssistantText) {
+                  return null
+                }
+                const activityLabel =
+                  model.activeTurnActivity?.trim() ||
+                  (model.activeModel === PSIONIC_ZERATUL_MODEL_ID
+                    ? model.activeZeratulStatus
+                      ? `Zeratul · ${model.activeZeratulStatus} · Thinking…`
+                      : "Zeratul · Thinking…"
+                    : "Thinking…")
+                return h.div
+                  .key("turn-live-working-indicator")
+                  .class("pm-status-line")
+                  .attrs({
+                    "data-testid": "turn-working-indicator",
+                    style: "padding:6px 4px 10px 4px;gap:8px;color:var(--oa-ink-secondary)"
+                  })
+                  .children(
+                    RingGlyph(h, { state: "working", size: 12, decorative: true }),
+                    h.span(activityLabel)
+                  )
+              })(),
               transcriptItems.length === 0 &&
               queuedOutboxItems.length === 0 &&
-              !model.sendingPrompt
+              !model.sendingPrompt &&
+              model.activeStatus !== "running"
                 ? h.div.class("pm-status-line").children(
                     RingGlyph(h, { state: "idle", size: 10, decorative: true }),
                     h.span("Ready for your prompt.")
