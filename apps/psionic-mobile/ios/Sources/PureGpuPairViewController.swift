@@ -5,12 +5,12 @@ import Metal
 import MetalKit
 import UIKit
 
-/// Pure-GPU Phase 1 Pair screen (`MTKView` only — zero `WKWebView`, zero
+/// Pure-GPU Phase 2 Pair screen (`MTKView` only — zero `WKWebView`, zero
 /// `com.apple.WebKit.WebContent` process, `0 MB` WebKit RAM on cold boot).
-/// Renders the Psionic `#6bc3d8` receding 3D perspective horizon grid and one
-/// sculpted 3D bevelled obsidian-glass `"Pair"` button with spring press physics,
-/// CoreMotion + touch tilt parallax, 3×-Retina CoreText label texture, haptics,
-/// and a mirrored VoiceOver `UIAccessibilityElement`.
+/// Renders the Psionic `#6bc3d8` receding 3D perspective horizon grid, the
+/// recessed 3D `$ psi pair` command strip (`PsionicMono-Variable.ttf` +
+/// SDF copy→checkmark morph + clipboard + shimmer sweep), and the sculpted
+/// 3D bevelled obsidian-glass `"Pair"` button (`PsionicSans-Variable.ttf`).
 @MainActor
 final class PureGpuPairViewController: UIViewController, MTKViewDelegate {
     struct Uniforms {
@@ -26,9 +26,19 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate {
         var reducedMotion: Float
         var buttonScale: Float
         var exitFade: Float
+        var cmdPress: Float
+        var copyMorph: Float
+        var copySweep: Float
         var pad0: Float = 0
-        var pad1: Float = 0
     }
+
+    private enum ActiveHitWidget {
+        case none
+        case commandStrip
+        case pairButton
+    }
+
+    private static let pairCommandText = "psi pair"
 
     var onPairTapped: (() -> Void)?
 
@@ -36,7 +46,8 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate {
     private var device: MTLDevice?
     private var commandQueue: MTLCommandQueue?
     private var pipelineState: MTLRenderPipelineState?
-    private var labelTexture: MTLTexture?
+    private var pairLabelTexture: MTLTexture?
+    private var cmdLabelTexture: MTLTexture?
     private let motionManager = CMMotionManager()
 
     private let startTime: CFTimeInterval = CACurrentMediaTime()
@@ -45,17 +56,28 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate {
     private var reducedMotion = false
     private var reducedFrameRendered = false
 
-    // Spring-animated 3D tilt & press state
+    // Spring-animated 3D tilt, Pair button press, and Command Strip copy morph
     private var touchTiltTarget: SIMD2<Float> = .zero
     private var currentTilt: SIMD2<Float> = .zero
+
     private var pressTarget: Float = 0
     private var currentPress: Float = 0
     private var pressVelocity: Float = 0
-    private var isPointerInsideButton = false
+
+    private var cmdPressTarget: Float = 0
+    private var currentCmdPress: Float = 0
+    private var cmdPressVelocity: Float = 0
+
+    private var copiedAtTime: CFTimeInterval?
+    private var currentCopyMorph: Float = 0
+
+    private var activeWidget: ActiveHitWidget = .none
+    private var isPointerInsideActive = false
     private var activeWaveStart: CFTimeInterval?
     private var isTransitioningOut = false
     private var exitStartTime: CFTimeInterval?
 
+    private var cmdAccessibilityElement: UIAccessibilityElement?
     private var pairAccessibilityElement: UIAccessibilityElement?
 
     override var preferredStatusBarStyle: UIStatusBarStyle {
@@ -82,10 +104,11 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate {
             desc.fragmentFunction = frag
             desc.colorAttachments[0].pixelFormat = .bgra8Unorm
             self.pipelineState = try? dev.makeRenderPipelineState(descriptor: desc)
-            self.labelTexture = Self.makeLabelTexture(device: dev, text: "Pair")
+            self.pairLabelTexture = Self.makePairLabelTexture(device: dev, text: "Pair")
+            self.cmdLabelTexture = Self.makeCommandLabelTexture(device: dev, command: Self.pairCommandText)
         }
 
-        if let dev, pipelineState != nil, labelTexture != nil {
+        if let dev, pipelineState != nil, pairLabelTexture != nil, cmdLabelTexture != nil {
             let mtk = MTKView(frame: .zero, device: dev)
             mtk.translatesAutoresizingMaskIntoConstraints = false
             mtk.colorPixelFormat = .bgra8Unorm
@@ -106,7 +129,6 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate {
             ])
             self.metalView = mtk
         } else {
-            // Emergency fallback if Metal library is unavailable.
             let btn = UIButton(type: .system)
             btn.setTitle("Pair", for: .normal)
             btn.tintColor = UIColor(red: 0.420, green: 0.765, blue: 0.847, alpha: 1)
@@ -139,7 +161,7 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         startMotionIfEligible()
-        updateAccessibilityFrame()
+        updateAccessibilityFrames()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -150,7 +172,7 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        updateAccessibilityFrame()
+        updateAccessibilityFrames()
     }
 
     deinit {
@@ -158,17 +180,61 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate {
         motionManager.stopDeviceMotionUpdates()
     }
 
-    // MARK: - Touch & Hit Testing
+    // MARK: - Projected World-to-Screen Hit Rects
 
-    private func buttonHitRect() -> CGRect {
-        let w = min(max(view.bounds.width * 0.60, 196), 256)
-        let h: CGFloat = 88
-        return CGRect(
-            x: (view.bounds.width - w) * 0.5,
-            y: (view.bounds.height - h) * 0.5,
-            width: w,
-            height: h
-        )
+    private func currentButtonScale() -> CGFloat {
+        view.bounds.width < 430 ? 0.78 : 0.92
+    }
+
+    /// Projects a widget centered at `(0, worldY, 0)` with half-extents `(halfW, halfH)`
+    /// through the matching shader camera (`ro.z = 5.45, ro.y = 0.34, ta.y = -0.02, focal = 1.92`).
+    private func projectedWidgetRect(worldY: CGFloat, halfW: CGFloat, halfH: CGFloat, minHeight: CGFloat) -> CGRect {
+        let vw = view.bounds.width
+        let vh = view.bounds.height
+        guard vw > 0, vh > 0 else { return .zero }
+
+        let focal: CGFloat = 1.92
+        let camZ: CGFloat = 5.45
+        let camY: CGFloat = 0.34
+        let aspect = vw / vh
+
+        let ndcHalfW = (halfW * focal) / (camZ * aspect)
+        let ndcCenterY = ((worldY - camY) * focal) / camZ + 0.06
+        let ndcHalfH = (halfH * focal) / camZ
+
+        let w = ndcHalfW * vw
+        let h = max(ndcHalfH * vh, minHeight)
+        let cx = vw * 0.5
+        let cy = vh * (0.5 - ndcCenterY * 0.5)
+        return CGRect(x: cx - w * 0.5, y: cy - h * 0.5, width: w, height: h)
+    }
+
+    private func commandStripHitRect() -> CGRect {
+        let s = currentButtonScale()
+        return projectedWidgetRect(worldY: 0.36, halfW: 0.96 * s, halfH: 0.23 * s, minHeight: 54)
+    }
+
+    private func pairButtonHitRect() -> CGRect {
+        let s = currentButtonScale()
+        return projectedWidgetRect(worldY: -0.18, halfW: 0.96 * s, halfH: 0.32 * s, minHeight: 68)
+    }
+
+    private func hitTestWidget(at pt: CGPoint) -> ActiveHitWidget {
+        if commandStripHitRect().contains(pt) {
+            return .commandStrip
+        }
+        if pairButtonHitRect().contains(pt) {
+            return .pairButton
+        }
+        return .none
+    }
+
+    private func rect(for widget: ActiveHitWidget) -> CGRect {
+        switch widget {
+        case .commandStrip: return commandStripHitRect()
+        case .pairButton: return pairButtonHitRect()
+        case .none: return .zero
+        }
     }
 
     private func tiltFromPoint(_ pt: CGPoint) -> SIMD2<Float> {
@@ -178,50 +244,93 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate {
         return SIMD2<Float>(max(min(nx, 1), -1), max(min(-ny, 1), -1))
     }
 
+    // MARK: - Touch Handling
+
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard !isTransitioningOut, let pt = touches.first?.location(in: view) else { return }
         touchTiltTarget = tiltFromPoint(pt) * 0.85
-        let inside = buttonHitRect().contains(pt)
-        isPointerInsideButton = inside
-        if inside {
+        let hit = hitTestWidget(at: pt)
+        activeWidget = hit
+        isPointerInsideActive = (hit != .none)
+
+        switch hit {
+        case .pairButton:
             pressTarget = 1.0
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            if reducedMotion {
-                reducedFrameRendered = false
-                metalView?.draw()
-            }
+        case .commandStrip:
+            cmdPressTarget = 1.0
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        case .none:
+            break
+        }
+
+        if reducedMotion && hit != .none {
+            reducedFrameRendered = false
+            metalView?.draw()
         }
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard !isTransitioningOut, let pt = touches.first?.location(in: view) else { return }
         touchTiltTarget = tiltFromPoint(pt) * 0.85
-        let inside = buttonHitRect().contains(pt)
-        if inside != isPointerInsideButton {
-            isPointerInsideButton = inside
-            pressTarget = inside ? 1.0 : 0.0
+        guard activeWidget != .none else { return }
+        let inside = rect(for: activeWidget).contains(pt)
+        if inside != isPointerInsideActive {
+            isPointerInsideActive = inside
+            if activeWidget == .pairButton {
+                pressTarget = inside ? 1.0 : 0.0
+            } else if activeWidget == .commandStrip {
+                cmdPressTarget = inside ? 1.0 : 0.0
+            }
         }
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard !isTransitioningOut else { return }
-        let shouldFire = isPointerInsideButton
-        isPointerInsideButton = false
+        let widget = activeWidget
+        let shouldFire = isPointerInsideActive
+        activeWidget = .none
+        isPointerInsideActive = false
         touchTiltTarget = .zero
         pressTarget = 0.0
-        if shouldFire {
+        cmdPressTarget = 0.0
+
+        guard shouldFire else { return }
+        switch widget {
+        case .commandStrip:
+            fireCopyCommandAction()
+        case .pairButton:
             firePairAction()
+        case .none:
+            break
         }
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-        isPointerInsideButton = false
+        activeWidget = .none
+        isPointerInsideActive = false
         touchTiltTarget = .zero
         pressTarget = 0.0
+        cmdPressTarget = 0.0
     }
 
     @objc private func triggerPairFromAccessibility() {
         firePairAction()
+    }
+
+    private func fireCopyCommandAction() {
+        UIPasteboard.general.string = Self.pairCommandText
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        copiedAtTime = CACurrentMediaTime()
+        currentCmdPress = 1.0
+        cmdPressTarget = 0.0
+        metalView?.isPaused = false
+        UIAccessibility.post(notification: .announcement, argument: "Copied \(Self.pairCommandText)")
+        if reducedMotion {
+            currentCopyMorph = 1.0
+            reducedFrameRendered = false
+            metalView?.draw()
+        }
     }
 
     private func firePairAction() {
@@ -243,18 +352,25 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate {
     // MARK: - Accessibility
 
     private func setupAccessibility() {
-        let el = UIAccessibilityElement(accessibilityContainer: view)
-        el.accessibilityLabel = "Pair"
-        el.accessibilityHint = "Connect your Mac to Psionic Code"
-        el.accessibilityTraits = .button
-        pairAccessibilityElement = el
-        view.accessibilityElements = [el]
-        updateAccessibilityFrame()
+        let cmdEl = UIAccessibilityElement(accessibilityContainer: view)
+        cmdEl.accessibilityLabel = "Copy command: \(Self.pairCommandText)"
+        cmdEl.accessibilityHint = "Copies the terminal pairing command to clipboard"
+        cmdEl.accessibilityTraits = .button
+
+        let pairEl = UIAccessibilityElement(accessibilityContainer: view)
+        pairEl.accessibilityLabel = "Pair"
+        pairEl.accessibilityHint = "Connect your Mac to Psionic Code"
+        pairEl.accessibilityTraits = .button
+
+        cmdAccessibilityElement = cmdEl
+        pairAccessibilityElement = pairEl
+        view.accessibilityElements = [cmdEl, pairEl]
+        updateAccessibilityFrames()
     }
 
-    private func updateAccessibilityFrame() {
-        guard let el = pairAccessibilityElement else { return }
-        el.accessibilityFrameInContainerSpace = buttonHitRect()
+    private func updateAccessibilityFrames() {
+        cmdAccessibilityElement?.accessibilityFrameInContainerSpace = commandStripHitRect()
+        pairAccessibilityElement?.accessibilityFrameInContainerSpace = pairButtonHitRect()
     }
 
     // MARK: - MTKViewDelegate
@@ -270,7 +386,8 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate {
         guard isAppActive,
               let pipelineState,
               let commandQueue,
-              let labelTexture,
+              let pairLabelTexture,
+              let cmdLabelTexture,
               let descriptor = view.currentRenderPassDescriptor,
               let drawable = view.currentDrawable,
               let commandBuffer = commandQueue.makeCommandBuffer(),
@@ -283,12 +400,31 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate {
         let dt = Float(min(max(now - lastFrameTime, 1.0 / 240.0), 1.0 / 20.0))
         lastFrameTime = now
 
-        // Spring-damped button press depth
+        // Spring-damped Pair button press depth
         let stiffness: Float = 260.0
         let damping: Float = 20.0
         let accel = stiffness * (pressTarget - currentPress) - damping * pressVelocity
         pressVelocity += accel * dt
         currentPress = max(min(currentPress + pressVelocity * dt, 1.25), -0.1)
+
+        // Spring-damped Command Strip press depth
+        let cmdAccel = stiffness * (cmdPressTarget - currentCmdPress) - damping * cmdPressVelocity
+        cmdPressVelocity += cmdAccel * dt
+        currentCmdPress = max(min(currentCmdPress + cmdPressVelocity * dt, 1.25), -0.1)
+
+        // Smooth copy → checkmark morph + left-to-right shimmer sweep
+        var copySweep: Float = 0
+        var morphTarget: Float = 0
+        if let copiedAt = copiedAtTime {
+            let age = Float(now - copiedAt)
+            if age < 1.8 {
+                morphTarget = 1.0
+                copySweep = min(max(age / 0.55, 0.0), 1.0)
+            } else {
+                copiedAtTime = nil
+            }
+        }
+        currentCopyMorph += (morphTarget - currentCopyMorph) * min(dt * 12.0, 1.0)
 
         // Blend CoreMotion device attitude with touch drag
         var motionTilt = SIMD2<Float>.zero
@@ -317,7 +453,6 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate {
         }
 
         let dSize = view.drawableSize
-        let buttonScale: Float = view.bounds.width < 430 ? 0.78 : 0.92
         var uniforms = Uniforms(
             resolution: SIMD2<Float>(Float(max(dSize.width, 1)), Float(max(dSize.height, 1))),
             time: Float(now - startTime),
@@ -329,85 +464,67 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate {
             accentG: 0.765,
             accentB: 0.847,
             reducedMotion: reducedMotion ? 1.0 : 0.0,
-            buttonScale: buttonScale,
-            exitFade: exitFade
+            buttonScale: Float(currentButtonScale()),
+            exitFade: exitFade,
+            cmdPress: max(currentCmdPress, 0.0),
+            copyMorph: currentCopyMorph,
+            copySweep: copySweep
         )
 
         encoder.setRenderPipelineState(pipelineState)
         encoder.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
-        encoder.setFragmentTexture(labelTexture, index: 0)
+        encoder.setFragmentTexture(pairLabelTexture, index: 0)
+        encoder.setFragmentTexture(cmdLabelTexture, index: 1)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         encoder.endEncoding()
 
         commandBuffer.present(drawable)
         commandBuffer.commit()
 
-        if reducedMotion && !isTransitioningOut {
+        if reducedMotion && !isTransitioningOut && copiedAtTime == nil {
             reducedFrameRendered = true
             view.isPaused = true
         }
     }
 
-    // MARK: - CoreText 3×-Retina Label Texture (Psionic Sans)
+    // MARK: - CoreText 3×-Retina Texture Helpers (Psionic Sans & Psionic Mono)
 
-    private static func makePsionicSansFont(size: CGFloat, weight: Double) -> CTFont {
-        if let url = Bundle.main.url(forResource: "PsionicSans-Variable", withExtension: "ttf"),
+    private static func makeBundledVariableFont(resource: String, fallback: String, size: CGFloat, weight: Double) -> CTFont {
+        if let url = Bundle.main.url(forResource: resource, withExtension: "ttf"),
            let descs = CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as? [CTFontDescriptor],
            let baseDesc = descs.first
         {
-            // OpenType 'wght' axis tag = 0x77676874
-            let wghtTag = NSNumber(value: 0x77676874 as UInt32)
+            let wghtTag = NSNumber(value: 0x77676874 as UInt32) // 'wght'
             let variedDesc = CTFontDescriptorCreateCopyWithVariation(baseDesc, wghtTag, CGFloat(weight))
             return CTFontCreateWithFontDescriptor(variedDesc, size, nil)
         }
-        assertionFailure("PsionicSans-Variable.ttf missing from app bundle")
-        return CTFontCreateWithName("HelveticaNeue-Medium" as CFString, size, nil)
+        assertionFailure("\(resource).ttf missing from app bundle")
+        return CTFontCreateWithName(fallback as CFString, size, nil)
     }
 
-    private static func makeLabelTexture(device: MTLDevice, text: String) -> MTLTexture? {
-        let width = 1024
-        let height = 352
-        let bytesPerRow = width * 4
-        var pixels = [UInt8](repeating: 0, count: bytesPerRow * height)
-
+    private static func makeBitmapContext(width: Int, height: Int, pixels: inout [UInt8]) -> CGContext? {
         guard let space = CGColorSpace(name: CGColorSpace.sRGB),
               let ctx = CGContext(
                   data: &pixels,
                   width: width,
                   height: height,
                   bitsPerComponent: 8,
-                  bytesPerRow: bytesPerRow,
+                  bytesPerRow: width * 4,
                   space: space,
                   bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
               )
         else {
             return nil
         }
-
         ctx.clear(CGRect(x: 0, y: 0, width: width, height: height))
         ctx.setShouldAntialias(true)
         ctx.setAllowsAntialiasing(true)
         ctx.setShouldSmoothFonts(false)
         ctx.setAllowsFontSubpixelQuantization(false)
+        return ctx
+    }
 
-        let font = makePsionicSansFont(size: 162, weight: 550)
-        let attrs: [NSAttributedString.Key: Any] = [
-            NSAttributedString.Key(kCTFontAttributeName as String): font,
-            NSAttributedString.Key(kCTForegroundColorAttributeName as String): UIColor.white.cgColor,
-            NSAttributedString.Key(kCTKernAttributeName as String): -1.5
-        ]
-        let attrStr = NSAttributedString(string: text, attributes: attrs)
-        let line = CTLineCreateWithAttributedString(attrStr)
-        var ascent: CGFloat = 0
-        var descent: CGFloat = 0
-        var leading: CGFloat = 0
-        let textWidth = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
-        let x = (CGFloat(width) - textWidth) * 0.5
-        let y = (CGFloat(height) - (ascent + descent)) * 0.5 + descent
-
-        ctx.textPosition = CGPoint(x: x, y: y)
-        CTLineDraw(line, ctx)
-
+    private static func uploadTexture(device: MTLDevice, label: String, width: Int, height: Int, pixels: [UInt8]) -> MTLTexture? {
         let desc = MTLTextureDescriptor.texture2DDescriptor(
             pixelFormat: .rgba8Unorm,
             width: width,
@@ -416,14 +533,89 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate {
         )
         desc.usage = .shaderRead
         guard let tex = device.makeTexture(descriptor: desc) else { return nil }
-        tex.label = "PureGpuPairLabelTexture"
+        tex.label = label
         tex.replace(
             region: MTLRegionMake2D(0, 0, width, height),
             mipmapLevel: 0,
             withBytes: pixels,
-            bytesPerRow: bytesPerRow
+            bytesPerRow: width * 4
         )
         return tex
+    }
+
+    private static func makePairLabelTexture(device: MTLDevice, text: String) -> MTLTexture? {
+        let width = 1024
+        let height = 280
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        guard let ctx = makeBitmapContext(width: width, height: height, pixels: &pixels) else { return nil }
+
+        let font = makeBundledVariableFont(
+            resource: "PsionicSans-Variable",
+            fallback: "HelveticaNeue-Medium",
+            size: 138,
+            weight: 550
+        )
+        let attrs: [NSAttributedString.Key: Any] = [
+            NSAttributedString.Key(kCTFontAttributeName as String): font,
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String): UIColor.white.cgColor,
+            NSAttributedString.Key(kCTKernAttributeName as String): -1.5
+        ]
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attrs))
+        var ascent: CGFloat = 0
+        var descent: CGFloat = 0
+        var leading: CGFloat = 0
+        let textWidth = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, &leading))
+        ctx.textPosition = CGPoint(
+            x: (CGFloat(width) - textWidth) * 0.5,
+            y: (CGFloat(height) - (ascent + descent)) * 0.5 + descent
+        )
+        CTLineDraw(line, ctx)
+        return uploadTexture(device: device, label: "PureGpuPairLabelTexture", width: width, height: height, pixels: pixels)
+    }
+
+    private static func makeCommandLabelTexture(device: MTLDevice, command: String) -> MTLTexture? {
+        let width = 1024
+        let height = 200
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        guard let ctx = makeBitmapContext(width: width, height: height, pixels: &pixels) else { return nil }
+
+        let font = makeBundledVariableFont(
+            resource: "PsionicMono-Variable",
+            fallback: "Menlo-Regular",
+            size: 74,
+            weight: 450
+        )
+        let promptColor = UIColor(red: 0.463, green: 0.463, blue: 0.494, alpha: 1.0).cgColor // --oa-ink-muted #76767e
+        let codeColor = UIColor(red: 0.420, green: 0.765, blue: 0.847, alpha: 1.0).cgColor   // Psionic #6bc3d8
+
+        let full = NSMutableAttributedString(
+            string: "$ ",
+            attributes: [
+                NSAttributedString.Key(kCTFontAttributeName as String): font,
+                NSAttributedString.Key(kCTForegroundColorAttributeName as String): promptColor
+            ]
+        )
+        full.append(
+            NSAttributedString(
+                string: command,
+                attributes: [
+                    NSAttributedString.Key(kCTFontAttributeName as String): font,
+                    NSAttributedString.Key(kCTForegroundColorAttributeName as String): codeColor
+                ]
+            )
+        )
+
+        let line = CTLineCreateWithAttributedString(full)
+        var ascent: CGFloat = 0
+        var descent: CGFloat = 0
+        var leading: CGFloat = 0
+        _ = CTLineGetTypographicBounds(line, &ascent, &descent, &leading)
+        ctx.textPosition = CGPoint(
+            x: 68,
+            y: (CGFloat(height) - (ascent + descent)) * 0.5 + descent
+        )
+        CTLineDraw(line, ctx)
+        return uploadTexture(device: device, label: "PureGpuCmdLabelTexture", width: width, height: height, pixels: pixels)
     }
 
     // MARK: - Lifecycle & Motion
@@ -439,7 +631,7 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate {
         if !isTransitioningOut {
             startMotionIfEligible()
         }
-        metalView?.isPaused = (reducedMotion && reducedFrameRendered && !isTransitioningOut)
+        metalView?.isPaused = (reducedMotion && reducedFrameRendered && !isTransitioningOut && copiedAtTime == nil)
     }
 
     private func startMotionIfEligible() {

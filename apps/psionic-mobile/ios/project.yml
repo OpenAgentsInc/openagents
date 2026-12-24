@@ -46,6 +46,8 @@ targets:
         buildPhase: resources
       - path: Generated/PsionicSans-Variable.ttf
         buildPhase: resources
+      - path: Generated/PsionicMono-Variable.ttf
+        buildPhase: resources
       - Assets.xcassets
     dependencies:
       - target: NotificationExtension

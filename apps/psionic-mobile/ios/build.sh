@@ -26,6 +26,7 @@ PSIONIC_EMBEDDED_GENERATION="${PSIONIC_EMBEDDED_GENERATION:-1}" pnpm --dir "$app
 rm -rf "$ios_dir/Generated/WebUI"
 cp -R "$app_dir/dist" "$ios_dir/Generated/WebUI"
 cp "$repo_dir/docs/design/psionic-typeface/fonts/PsionicSans-Variable.ttf" "$ios_dir/Generated/PsionicSans-Variable.ttf"
+cp "$repo_dir/docs/design/psionic-typeface/fonts/PsionicMono-Variable.ttf" "$ios_dir/Generated/PsionicMono-Variable.ttf"
 node -e '
 const m = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
 if (!Number.isInteger(m.embeddedGeneration) || !/^[0-9a-f]{64}$/.test(m.runtimeFingerprint ?? "")) {
