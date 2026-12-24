@@ -219,6 +219,7 @@ const parseArgs = (argv) => {
     inferenceEndpoints: [],
     harness: "psionic",
     explicitModel: false,
+    explicitEffort: false,
     provider: process.env["OA_PSIONIC_TBENCH_PROVIDER"]?.trim() || "auto",
     model: process.env["OA_PSIONIC_TBENCH_MODEL"]?.trim() || "qwen4-35b-a3b",
     effort: process.env["OA_PSIONIC_TBENCH_EFFORT"]?.trim() || "low",
@@ -284,7 +285,13 @@ const parseArgs = (argv) => {
         opts.explicitModel = true
       }
     }
-    else if (a === "--effort") opts.effort = next().trim() || opts.effort
+    else if (a === "--effort") {
+      const eff = next().trim()
+      if (eff) {
+        opts.effort = eff
+        opts.explicitEffort = true
+      }
+    }
     else if (a === "--price-input") {
       const v = Number(next())
       if (Number.isFinite(v) && v >= 0) opts.priceInput = v
@@ -701,7 +708,10 @@ const executeSingleLocalTrial = async ({
         harness: opts.harness,
         session,
         model: opts.model,
-        effort: opts.harness === "claude" ? opts.effort : opts.effort !== "low" ? opts.effort : undefined,
+        effort:
+          opts.harness === "claude" || opts.explicitEffort || opts.effort !== "low"
+            ? opts.effort
+            : undefined,
         timeoutSec: opts.timeoutSec,
         traceDir: !opts.blind ? path.join(runDir, "trials", assignment.trialId) : undefined,
         onToolCall: (tc) => {
