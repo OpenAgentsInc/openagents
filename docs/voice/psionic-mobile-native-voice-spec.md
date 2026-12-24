@@ -1,8 +1,8 @@
 # Psionic Code Mobile — Native Voice & On-Device Dictation Specification
 
-- **Status:** Architecture & Engineering Specification (`Waves V1–V4`)
+- **Status:** Architecture & Engineering Specification (`Waves V1–V4` — Tracked in Epic [`#15077`](https://github.com/OpenAgentsInc/openagents/issues/15077): [`#15073`](https://github.com/OpenAgentsInc/openagents/issues/15073), [`#15074`](https://github.com/OpenAgentsInc/openagents/issues/15074), [`#15075`](https://github.com/OpenAgentsInc/openagents/issues/15075), [`#15076`](https://github.com/OpenAgentsInc/openagents/issues/15076))
 - **Date:** `2026-12-24`
-- **Target Applications:** **Psionic Code Mobile** (`apps/psionic-mobile` `v0.7.x` — iOS `18.0+` / `26.0+` & Android `10+ / API 29+` `arm64-v8a`, spanning both default **Zeratul Mode** and **Full Mode**)
+- **Target Applications:** **Psionic Code Mobile** (`apps/psionic-mobile` `v0.7.x` — iOS `18.0+` / `26.0+` & Android `10+ / API 29+` `arm64-v8a`, **Zeratul Mode ONLY** via `zeratulMode.ts`; legacy Full Mode `composerBar.ts` is being retired and receives zero new voice UI)
 - **Shared Native Substrates:** `runtime/local/mobile/` (`#authority` Coax → C11 `libpsionic_mobile_core.{a,so}`), `vendor/psionic/psionic/lib/{parakeet,whisper,incremental,voice-pipeline,voice-steer}` (`@psionic/*`), `apps/psionic-mobile/native-zealot/` (`FeZealotQ8` + `ZCT1` cartridges), and `CoalesceGpuCompositor` (`MTKView` / Vulkan 120 Hz underlay)
 - **Reference Benchmarks:** Incorporates every verified mobile/desktop voice invariant from `anomalyco/hex` (`v3.9.1` @ `08619739`, `HEX-01`..`HEX-22`), `anomalyco/opencode-mobile` (`ios/v0.575.12` @ `d69d73f`, `OVGAP-01`), and historical `Coder` local Parakeet dictation (`#12665`–`#12673`).
 
@@ -30,7 +30,7 @@ This specification defines **Coalesce Native Voice**: a Hex-grade, local-first n
 | :--- | :--- | :--- | :--- |
 | **Audio Capture & Hardware AEC** | **Shipped** (`AudioDuplexHost.{swift,kt}`: `AVAudioEngine` VoiceProcessingIO; Android `VOICE_COMMUNICATION` + `AcousticEchoCanceler`) | `AVAudioEngine` (iOS) / `AudioRecord` + HFP/BLE (Android) | **Reused & unified** in `PsionicVoiceHost.{swift,kt}` with lossless `60 s` native ring buffer + Bluetooth HFP/BLE hot-swap |
 | **On-Device Offline Dictation** | **Missing** (WebSocket-only) | **Shipped** (iOS: `SpeechTranscriber` / Parakeet v2; Android: Whisper tiny/small Q5_1 + Parakeet 110M Q8_0) | **Shipped:** Day-0 iOS system bootstrap + bundled/1-tap quantized **Psionic Parakeet 110M `.pq8`** (`~118 MB`) & **Whisper Small `q5_1`** (`~182 MB`) |
-| **Hold-to-Talk & Tap-to-Toggle UX** | **Missing** (sheet toggle only) | **Shipped** (`450 ms` pre-roll, `300 ms` hold, `200 ms` tail, `✓` / `✕` cancel-in-flight, `KEEP_SCREEN_ON`, `1 m` cap) | **Shipped** in both **Zeratul Mode** (morphing `Mic ↔ Send`) and **Full Mode** (`composerBar.ts` inline Dot-Scope strip) |
+| **Hold-to-Talk & Tap-to-Toggle UX** | **Missing** (sheet toggle only) | **Shipped** (`450 ms` pre-roll, `300 ms` hold, `200 ms` tail, `✓` / `✕` cancel-in-flight, `KEEP_SCREEN_ON`, `1 m` cap) | **Shipped** in **Zeratul Mode** (`zeratulMode.ts`: morphing `Mic ↔ Send` + inline Dot-Scope + `✕` / `✓`) |
 | **Code & Repo Vocabulary Bias** | **Missing** | Static `.hexwords` + `transcribe.cpp` RNN-T boost | **Psionic Ahead:** Live top-64 workspace filenames/symbols + `vocabulary.tsv` fed into `#authority vocab.coax` / `rescore.coax` (4-nat TDT forward sum) |
 | **Post-ASR Filler & Self-Repair Cleanup** | **Missing** | Desktop `CleanupTaggerV3.1` (`27–30 MB` ONNX/CoreML); mobile regex rules | **Psionic Ahead:** `#authority dictation-cleanup.coax` (`surface_locked` code/flag/negation vetoes) + `1.75 MB` `oa.zealot.dictation-clean.v1.zct1` on already-resident `FeZealotQ8` (`0 MB` extra backbone!) |
 | **Full-Screen Duplex Voice Call** | Partial (`voiceAndMcpSheet.ts` + WS PCM) | None (dictation/meetings only) | **Shipped (`OVGAP-01`):** Pure-OLED full-screen call sheet + `CoalesceGpuCompositor` `120 Hz` `LivingOrb` + `< 250 ms` barge-in + `Share Screen Once` consent |
@@ -75,11 +75,10 @@ We unify mobile speech around **the exact same Coax + C11 + Metal/NEON runtime a
 
 ```mermaid
 flowchart TB
-  subgraph UI["@openagentsinc/ui WebView (Zeratul Mode & Full Mode)"]
-    ZCOMP["Zeratul Composer (Morphing Mic <-> Send + Hold/Tap Strip)"]
-    FCOMP["Full Mode 2-Row composerBar.ts (Inline Dot-Scope + ✓ / ✕)"]
-    VCALL["Full-Screen Voice Call Overlay (OVGAP-01: Captions + Mute/Cam/Screen/End)"]
-    VSET["Voice & Models Drawer (Local Pack, Language, Style, Vocabulary, Explicit Remote)"]
+  subgraph UI["@openagentsinc/ui WebView (Zeratul Mode ONLY — Full Mode Retiring)"]
+    ZCOMP["Zeratul Composer (Morphing Mic <-> Send + Hold/Tap Dot-Scope Strip)"]
+    VCALL["Zeratul Full-Screen Voice Call Overlay (OVGAP-01: Captions + Mute/Cam/End)"]
+    VSET["Zeratul Voice Drawer (Local Pack, Language, Style, Vocabulary, Explicit Remote)"]
   end
 
   subgraph HOST["Thin Native OS Host: PsionicVoiceHost.{swift,kt}"]
@@ -101,7 +100,7 @@ flowchart TB
     CLOUD["OpenAgents Cloud ONLY\n(https://openagents.com/api/v1/audio/transcriptions & /realtime)"]
   end
 
-  ZCOMP & FCOMP & VCALL <-->|"15-20Hz Coalesced Telemetry + Final/Partial Text (0 PCM in JS)"| HOST
+  ZCOMP & VCALL <-->|"15-20Hz Coalesced Telemetry + Final/Partial Text (0 PCM in JS)"| HOST
   HOST --> GPU
   AUD --> RING --> VAD --> ASR --> VOCAB --> CLEAN --> HOST
   MSTORE -->|"PROT_READ mmap (0B Jetsam)"| ASR
@@ -182,22 +181,16 @@ Runs in `< 0.3 ms` with three selectable styles (**`Code` (default)**, **`Prose`
 
 ---
 
-## 7. Composer & UI Specification (Darklit v2 Compliant)
+## 7. Zeratul Mode Composer & UI Specification (Darklit v2 Compliant)
 
-All UI adheres strictly to `DESIGN-BIBLE.md` (`#000000` ground, `Psionic Sans` chrome, `Psionic Mono` code, `0` ALL-CAPS labels, `Button <= 3w`, `Heading <= 4w`, `Placeholder <= 5w`, `<= 35` visible words per inspector, `>= 44×44 px` touch targets):
+All UI lives **exclusively in Zeratul Mode (`apps/psionic-mobile/src/zeratulMode.ts`)** (legacy Full Mode `composerBar.ts` is being retired and receives zero new voice controls) and adheres strictly to `DESIGN-BIBLE.md` (`#000000` ground, `Psionic Sans` chrome, `Psionic Mono` code, `0` ALL-CAPS labels, `Button <= 3w`, `Heading <= 4w`, `Placeholder <= 5w`, `<= 35` visible words per inspector, `>= 44×44 px` touch targets):
 
-### 7.1 Zeratul Mode (`zeratulMode.ts` — Default Mobile Experience)
 - **Idle Empty Draft:** Single-row uncontrolled `<textarea id="pm-composer-input" placeholder="Ask or hold mic…">` (`4w`) + trailing `44×44 px` circular **`Mic` button** (`aria-label="Dictate"`, `data-testid="zeratul-composer-mic"`).
 - **Idle Non-Empty Draft:** Trailing primary circle morphs to **`Send` (`↑`)**, while a compact `36×44 px` ghost `Mic` icon sits immediately to its left so users can dictate additional sentences at the cursor without losing `Send`.
-- **Active Dictation (Hold or Tap-Latched):**
-  - Row morphs smoothly in place: **`✕`** (`Cancel`, left `44×44`) · **16-bar cyan Dot-Scope level strip + `0:04`** (center, plus live muted partial words above if `>= 1s`) · **`✓`** (`Done`, right `44×44`, accented primary; releasing finger in Hold mode triggers `✓` automatically).
-- **Zeratul Menu Drawer Addition:** Single `Row` **`Voice · On-device`** (`<= 4w`) opening the compact Voice & Speech Model sheet (`Model`, `Language`, `Send on release`).
-
-### 7.2 Full Mode (`composerBar.ts` — 2-Row Workbench Composer)
-- **Row 2 `Voice` Control (`mobile-composer-bar-voice`):**
-  - **Hold (`>= 300 ms`):** Push-to-talk into `<textarea>` at cursor.
-  - **Tap (`< 300 ms`):** Latches inline hands-free dictation (`✕` / Dot-Scope / `✓` replaces Row 2 controls until settled, keeping Row 1 `<textarea>` visible with live partial preview at cursor).
-  - **Long-Press (`>= 650 ms` while stationary with `0` speech, or Thread Header phone-wave icon):** Opens **Full-Screen Voice Call (`OVGAP-01`)**.
+- **Active Dictation (Hold `>= 300 ms` or Tap `< 300 ms` Latched):**
+  - Row morphs smoothly in place: **`✕`** (`Cancel`, left `44×44` — cancels both recording and in-flight decode) · **16-bar cyan Dot-Scope level strip + `0:04`** (center, plus live muted partial words above if `>= 1s`) · **`✓`** (`Done`, right `44×44`, accented primary; releasing finger in Hold mode triggers `✓` automatically).
+- **Full-Screen Voice Call Entry:** **Long-pressing (`>= 650 ms`) `Mic`** while stationary with `0` speech (or tapping `Voice call` in Zeratul's Menu drawer) opens the **Full-Screen 120 Hz Zeratul Voice Call (`OVGAP-01`)** overlay.
+- **Zeratul Menu Drawer Addition:** Single `Row` **`Voice`** (`1w`) opening the compact Voice & Speech Model sheet (`Model`, `Language`, `Style`, `Send on release`).
 
 ---
 
@@ -263,14 +256,14 @@ void pmc_voice_clear(void); /* Zeroizes PCM, mel, and decode scratch arenas whil
   - `pmc_voice.{h,c}` + `pmc_voice_metal.m` — Single-owner C11/Metal/NEON worker, lock-free `60 s` PCM ring buffer, `PROT_READ` `mmap`, and `150 ms` background GPU drain (`-Wl,-z,max-page-size=16384` on Android 15+).
 - **`apps/psionic-mobile/ios/Sources/` & `android/app/src/main/java/com/openagents/psioniccode/`:**
   - `PsionicVoiceHost.{swift,kt}` (absorbing `AudioDuplexHost.{swift,kt}`), `AppleOnDeviceSpeechBootstrap.swift` (`SpeechTranscriber` / `SFSpeechRecognizer` Day-0 fallback), `VoiceQuickTileService.kt` (opt-in Android Quick Settings tile), and `StartVoicePromptIntent.swift` (iPhone Action Button / Control Center).
-- **`apps/psionic-mobile/src/`:**
-  - `voiceDictationController.ts`, `voiceSettingsSheet.ts`, `voiceCallSheet.ts` (`OVGAP-01`), plus `zeratulMode.ts` & `composerBar.ts` inline hold/tap bar and `CoalesceGpuCompositor` `dot_scope` / `voice_orb` wiring.
+- **`apps/psionic-mobile/src/` (Zeratul Mode ONLY):**
+  - `voiceDictationController.ts`, `voiceSettingsSheet.ts`, `zeratulVoiceCall.ts` (`OVGAP-01`), plus `zeratulMode.ts` inline hold/tap bar and `CoalesceGpuCompositor` `dot_scope` / `voice_orb` wiring (`0` new controls in retiring `composerBar.ts`).
 
-### 9.2 Four-Wave Delivery Roadmap & Hard Acceptance Gates
+### 9.2 Four-Wave Delivery Roadmap & Hard Acceptance Gates (Epic [`#15077`](https://github.com/OpenAgentsInc/openagents/issues/15077))
 
 | Wave | Scope | Hard Done & Verification Gates (`AGENTS.md`) |
 | :--- | :--- | :--- |
-| **Wave V1: Native Hold/Tap Pipeline, `#authority` FSM/Cleanup & Day-0 Offline Packs** | `voice-dictation-fsm.coax`, `dictation-cleanup.coax`, `PsionicVoiceHost.{swift,kt}`, `psionic-whisper-tiny-q5_1` (`31 MB` Android/iOS) + iOS Day-0 `AppleOnDeviceSpeechBootstrap`, Zeratul & Full Mode composer hold/tap + `✓`/`✕` + cursor `setRangeText` + `Undo dictation`. | • `coax test` + `coax mutate --changed origin/main` = **`0` surviving mutants**.<br>• `@anomaly/tear` `voiceDictationLifecycle.tear.ts` (planted bug caught + `--fixed` + `test:tear:determinism`).<br>• Live iOS Simulator `XCUITest` + Android test feeding deterministic `PSIONIC_AUDIO_FIXTURE=<wav>` -> real composer insertion & `✕` mid-decode abort. |
-| **Wave V2: Quantized `psionic-parakeet-tdt-110m-q8` (`118 MB`) + Metal/NEON TDT & Live Repo Vocabulary** | `.pq8` converter & `#authority` chunk/pin manifest, Metal TDT decoder (`device-tdt-metal.coax`) + ARM64 `dotprod` NEON, Wi-Fi `Range` `ModelStore`, top-64 workspace symbol harvesting + 4-nat `vocab.coax` / `rescore.coax`, `psionic-whisper-small-q5_1` (`182 MB`) + `0.6b-v3-q8` (`615 MB`), and adaptive `ModelChoice`. | • Exact token/text parity within tolerance against `vendor/psionic` F32 reference on 29-clip frozen corpus.<br>• 5 s English clip decode **`< 100 ms` on iPhone Metal** and **`< 200 ms` on Android ARM64**, `0 B` clean mmap Jetsam growth across `10×` load/unload leak drill, `150 ms` background Metal drain verified. |
-| **Wave V3: `FeZealotQ8` `dictation-clean.v1.zct1`, Explicit Remote Routing & System Entrypoints** | `1.75 MB` `oa.zealot.dictation-clean.v1.zct1` CRF/BIO cartridge on resident `FeZealotQ8`, `"Learn from my fixes"`, `"rewrite this"` inline split, explicit `paired_host` / `openagents.com/api/v1` remote dictation (`0` silent fallback), iPhone Action Button `AppIntent`, and Android Quick Settings `TileService`. | • `surface_locked` 100% preservation on 200-case code/flag/path/negation red-team corpus (`0` corrupted identifiers/negations).<br>• Wordiness & Darklit v2 gates (`pnpm audit:wordiness:check && pnpm design:lint:check`). |
-| **Wave V4: Full-Screen 120 Hz Voice Call (`OVGAP-01`) & Causal `160 ms` Streaming** | `voiceCallSheet.ts` + `CoalesceGpuCompositor` `voice_orb` shader (iOS Metal + Android AGSL/Vulkan), `vp-pipeline-v1` speculative partial prefill, `< 250 ms` hardware-AEC barge-in, `VoiceScreenRequestCard` one-time screen consent, Live Activity / Foreground Service sync, and `nemotron-streaming-en-q8` Metal/NEON port. | • Barge-in speaker cutoff `< 250 ms` verified on fixture & hardware.<br>• Physical iPhone + Android (including zero-GMS GrapheneOS) microphone, AirPods/Bluetooth HFP, and phone-call interruption checklist recorded in `NEEDS_OWNER.md`. |
+| **Wave V1 ([`#15073`](https://github.com/OpenAgentsInc/openagents/issues/15073)): Native Zeratul Hold/Tap Pipeline, `#authority` FSM/Cleanup & Day-0 Offline Packs** | `voice-dictation-fsm.coax`, `dictation-cleanup.coax`, `PsionicVoiceHost.{swift,kt}`, `psionic-whisper-tiny-q5_1` (`31 MB` Android/iOS) + iOS Day-0 `AppleOnDeviceSpeechBootstrap`, Zeratul composer (`zeratulMode.ts`) hold/tap + `✓`/`✕` + cursor `setRangeText` + `Undo dictation`. | • `coax test` + `coax mutate --changed origin/main` = **`0` surviving mutants**.<br>• `@anomaly/tear` `voiceDictationLifecycle.tear.ts` (planted bug caught + `--fixed` + `test:tear:determinism`).<br>• Live iOS Simulator `XCUITest` + Android test feeding deterministic `PSIONIC_AUDIO_FIXTURE=<wav>` -> real Zeratul composer insertion & `✕` mid-decode abort. |
+| **Wave V2 ([`#15074`](https://github.com/OpenAgentsInc/openagents/issues/15074)): Quantized `psionic-parakeet-tdt-110m-q8` (`118 MB`) + Metal/NEON TDT & Live Repo Vocabulary** | `.pq8` converter & `#authority` chunk/pin manifest, Metal TDT decoder (`device-tdt-metal.coax`) + ARM64 `dotprod` NEON, Wi-Fi `Range` `ModelStore`, top-64 Zeratul workspace symbol harvesting + 4-nat `vocab.coax` / `rescore.coax`, `psionic-whisper-small-q5_1` (`182 MB`) + `0.6b-v3-q8` (`615 MB`), and adaptive `ModelChoice`. | • Exact token/text parity within tolerance against `vendor/psionic` F32 reference on 29-clip frozen corpus.<br>• 5 s English clip decode **`< 100 ms` on iPhone Metal** and **`< 200 ms` on Android ARM64**, `0 B` clean mmap Jetsam growth across `10×` load/unload leak drill, `150 ms` background Metal drain verified. |
+| **Wave V3 ([`#15075`](https://github.com/OpenAgentsInc/openagents/issues/15075)): `FeZealotQ8` `dictation-clean.v1.zct1`, Explicit Remote Routing & System Entrypoints** | `1.75 MB` `oa.zealot.dictation-clean.v1.zct1` CRF/BIO cartridge on resident `FeZealotQ8`, `"Learn from my fixes"`, `"rewrite this"` inline split, explicit `paired_host` / `openagents.com/api/v1` remote dictation (`0` silent fallback), iPhone Action Button `AppIntent`, and Android Quick Settings `TileService`. | • `surface_locked` 100% preservation on 200-case code/flag/path/negation red-team corpus (`0` corrupted identifiers/negations).<br>• Wordiness & Darklit v2 gates (`pnpm audit:wordiness:check && pnpm design:lint:check`). |
+| **Wave V4 ([`#15076`](https://github.com/OpenAgentsInc/openagents/issues/15076)): Zeratul Full-Screen 120 Hz Voice Call (`OVGAP-01`) & Causal `160 ms` Streaming** | `zeratulVoiceCall.ts` + `CoalesceGpuCompositor` `voice_orb` shader (iOS Metal + Android AGSL/Vulkan), `vp-pipeline-v1` speculative partial prefill, `< 250 ms` hardware-AEC barge-in, `VoiceScreenRequestCard` one-time screen consent, Live Activity / Foreground Service sync, and `nemotron-streaming-en-q8` Metal/NEON port. | • Barge-in speaker cutoff `< 250 ms` verified on fixture & hardware.<br>• Physical iPhone + Android (including zero-GMS GrapheneOS) microphone, AirPods/Bluetooth HFP, and phone-call interruption checklist recorded in `NEEDS_OWNER.md`. |
