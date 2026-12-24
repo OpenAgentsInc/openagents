@@ -4,7 +4,13 @@
  */
 import * as Effect from "effect/Effect"
 import { cloudCapabilities } from "#capabilities/cloud"
-import type { ChatImageAttachment, ExecutionMode } from "../../chat/provider.ts"
+import {
+  OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID,
+  isSupportedLocalPq4aModel,
+  isSupportedLocalZeratulModel,
+  type ChatImageAttachment,
+  type ExecutionMode
+} from "../../chat/provider.ts"
 import {
   createSessionTranscript,
   loadSavedSession,
@@ -209,6 +215,51 @@ export function createChatAppSelectionBootstrapper(
     }
     if (ctx.isClosing()) return
     const theme = ctx.getTheme()
+    let fallbackNotice: string | undefined
+    if (
+      !resolved.ok &&
+      cloudCapabilities.cloudEnabled &&
+      nextMode !== "local" &&
+      options.baseUrl === undefined &&
+      (options.model === undefined ||
+        isSupportedLocalZeratulModel(options.model) ||
+        isSupportedLocalPq4aModel(options.model))
+    ) {
+      const localErrSummary =
+        resolved.error.message.split("\n")[0]?.trim() || "Local GPU unavailable"
+      const fallbackStrategy =
+        options.executionStrategy ??
+        (options.model !== undefined && isSupportedLocalPq4aModel(options.model)
+          ? ("kv-append" as const)
+          : ("zeratul-crafted" as const))
+      try {
+        const { resolveChatSelection } = await import("../../chat/provider.ts")
+        const cloudFallback = await uiEffectRunner.run(
+          "resolveChatSelection:cloudPq4aFallback",
+          resolveChatSelection({
+            mode: "cloud",
+            model: OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID,
+            executionStrategy: fallbackStrategy,
+            apiKey: options.apiKey,
+            onProgress: (msg) => {
+              if (!ctx.isClosing()) chrome.updateSpinnerVerb(msg)
+            }
+          }).pipe(
+            Effect.match({
+              onSuccess: (selection) => ({ ok: true as const, selection }),
+              onFailure: (error) => ({ ok: false as const, error })
+            })
+          )
+        )
+        if (cloudFallback.ok) {
+          resolved = cloudFallback
+          fallbackNotice = `${localErrSummary} — switched to Cloud PQ4A (${OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID}).`
+        }
+      } catch {
+        // Keep original local failure when cloud fallback is unavailable
+      }
+    }
+    if (ctx.isClosing()) return
     if (resolved.ok) {
       const { endpoint, catalog, cloudAuth } = resolved.selection
       let session = ctx.getSession()
@@ -348,6 +399,9 @@ export function createChatAppSelectionBootstrapper(
         chrome.startSpinner(formatActivePrewarmStatusSummary(activeBootPrewarm), false)
       } else {
         chrome.stopSpinner()
+      }
+      if (fallbackNotice) {
+        transcript.appendNotice(fallbackNotice, theme.feedback.warning)
       }
       composer.refreshAutocomplete()
       if (

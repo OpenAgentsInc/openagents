@@ -49,10 +49,13 @@ import {
   vtBufferToPlainText
 } from "../src/terminalVtSheet.ts"
 import {
+  buildCloudPq4aFallbackBody,
   buildMobileModelOptions,
   extractComposerTrigger,
   filterMobileWorkspaces,
   isLocalOrZeratulModel,
+  OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID,
+  shouldFallbackLocalToCloudPq4a,
   uiPermissionToWire,
   wirePermissionToUi
 } from "../src/workspaceControls.ts"
@@ -791,5 +794,68 @@ describe("Lane D modules (#15063, #15065, #15066)", () => {
     } finally {
       fs.rmSync(tmpRoot, { recursive: true, force: true })
     }
+  })
+
+  it("falls back from local/Zeratul errors to openagents/pq4a-confidential without masking auth or cloud errors", () => {
+    expect(
+      shouldFallbackLocalToCloudPq4a(
+        "psionic/zeratul",
+        400,
+        "Local Metal GPU busy: psionic-qwen4-serve (pid 77244) is using the single heavy-model slot on :8098."
+      )
+    ).toBe(true)
+    expect(
+      shouldFallbackLocalToCloudPq4a(
+        "local/pq4a",
+        400,
+        "No local Psionic model is ready. Run `psionic-code setup`."
+      )
+    ).toBe(true)
+    expect(
+      shouldFallbackLocalToCloudPq4a(
+        undefined,
+        503,
+        "connect ECONNREFUSED 127.0.0.1:8093"
+      )
+    ).toBe(true)
+    // Never mask 401/403 auth, 409 session conflict, 503 ServerShuttingDown, or explicit cloud model errors
+    expect(shouldFallbackLocalToCloudPq4a("psionic/zeratul", 401, "Unauthorized")).toBe(false)
+    expect(shouldFallbackLocalToCloudPq4a("psionic/zeratul", 409, "Session already exists")).toBe(
+      false
+    )
+    expect(
+      shouldFallbackLocalToCloudPq4a("psionic/zeratul", 503, "ServerShuttingDownError")
+    ).toBe(false)
+    expect(
+      shouldFallbackLocalToCloudPq4a(
+        "google/gemini-4-carbon",
+        503,
+        "Local Metal GPU busy: psionic-qwen4-serve"
+      )
+    ).toBe(false)
+
+    expect(
+      buildCloudPq4aFallbackBody(
+        { sessionID: "ses_1", title: "Thread", model: "psionic/zeratul" },
+        "psionic/zeratul"
+      )
+    ).toEqual({
+      sessionID: "ses_1",
+      title: "Thread",
+      model: OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID,
+      provider: "openagents",
+      executionStrategy: "zeratul-crafted"
+    })
+    expect(
+      buildCloudPq4aFallbackBody(
+        { sessionID: "ses_2", title: "Thread", model: "local/pq4a" },
+        "local/pq4a"
+      )
+    ).toEqual({
+      sessionID: "ses_2",
+      title: "Thread",
+      model: OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID,
+      provider: "openagents"
+    })
   })
 })

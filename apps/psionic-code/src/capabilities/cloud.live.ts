@@ -416,6 +416,10 @@ export const cloudCapabilities: CloudCapabilities = {
     return refreshed?.accessToken
   },
 
+  readStoredCloudAuth(homeDir) {
+    return readStoredOpenAgentsAuth(homeDir)
+  },
+
   isOpenCodeInferenceUrl(normalizedBaseUrl) {
     return normalizedBaseUrl.toLowerCase().includes("opencode.ai/inference")
   },

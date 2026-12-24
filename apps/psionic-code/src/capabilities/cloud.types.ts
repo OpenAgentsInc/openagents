@@ -132,6 +132,7 @@ export interface CloudCapabilities {
   readonly refreshOpenAgentsAccessToken: (
     fetchImpl: typeof fetch
   ) => Promise<string | undefined>
+  readonly readStoredCloudAuth: (homeDir?: string) => OpenAgentsStoredAuth | undefined
   readonly isOpenCodeInferenceUrl: (normalizedBaseUrl: string) => boolean
   readonly isApprovedOpenAgentsPsionicCloudUrl: (rawUrl: string) => boolean
   readonly applyCloudPsionicWireHeaders: (

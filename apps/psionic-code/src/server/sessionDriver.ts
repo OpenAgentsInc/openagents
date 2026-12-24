@@ -40,6 +40,7 @@ import {
 import {
   ChatTurnEvent,
   isCloudPq4aModelId,
+  isSupportedLocalPq4aModel,
   isSupportedLocalZeratulModel,
   matchCatalogModel,
   OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID,
@@ -443,21 +444,24 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
                           cloudAuth: undefined
                         }
                       }
+                      const isLocalPq4aOrZeratulTarget =
+                        requestedModel === undefined ||
+                        isSupportedLocalZeratulModel(requestedModel) ||
+                        isSupportedLocalPq4aModel(requestedModel)
                       const canFallbackToCloudPq4a =
                         cloudCapabilities.cloudEnabled &&
                         options.mode !== "local" &&
-                        /\bLocal Metal GPU busy:/i.test(err.message) &&
-                        (requestedModel === undefined || isSupportedLocalZeratulModel(requestedModel))
+                        isLocalPq4aOrZeratulTarget
                       if (canFallbackToCloudPq4a) {
                         const cloudFallback = yield* resolveChatSelection({
                           mode: "cloud",
                           model: OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID,
                           executionStrategy:
                             requestedExecutionStrategy ??
-                            (requestedModel === undefined ||
-                            isSupportedLocalZeratulModel(requestedModel)
-                              ? "zeratul-crafted"
-                              : undefined),
+                            (requestedModel !== undefined &&
+                            isSupportedLocalPq4aModel(requestedModel)
+                              ? "kv-append"
+                              : "zeratul-crafted"),
                           apiKey: options.apiKey,
                           homeDir: options.homeDir,
                           fetchImpl: options.fetchImpl
@@ -1008,7 +1012,18 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
           const hasExplicitProvider =
             patch.provider !== undefined && patch.provider.trim().length > 0
 
-          if (!hasExplicitBaseUrl && !hasExplicitProvider) {
+          const nextModelLower = nextModel.toLowerCase()
+          const impliesOpenAgentsCloud =
+            cloudCapabilities.cloudEnabled &&
+            !hasExplicitBaseUrl &&
+            !isLocalPsionicProvider(patch.provider) &&
+            (patch.provider?.trim() === "openagents" ||
+              isCloudPq4aModelId(nextModel) ||
+              nextModelLower.startsWith("openagents/") ||
+              nextModelLower.startsWith("confidential/") ||
+              nextModelLower.startsWith("google/"))
+
+          if (!hasExplicitBaseUrl && !hasExplicitProvider && !impliesOpenAgentsCloud) {
             session.setModel(nextModel)
             if (
               patch.executionStrategy !== undefined &&
@@ -1025,15 +1040,30 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
 
           const canonicalLocal = resolveCanonicalLocalPsionicEndpoint(nextModel)
           const catalogMatch = matchCatalogModel(session.getCatalog(), nextModel)
+          const fallbackStoredAuth =
+            impliesOpenAgentsCloud && !session.getCloudAuth()
+              ? cloudCapabilities.readStoredCloudAuth(effectiveHomeDir)
+              : session.getCloudAuth()
+          const builtOpenAgentsEp =
+            impliesOpenAgentsCloud && fallbackStoredAuth
+              ? cloudCapabilities.buildOpenAgentsCloudEndpoint(
+                  fallbackStoredAuth,
+                  isCloudPq4aModelId(nextModel) && !nextModelLower.startsWith("openagents/")
+                    ? OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID
+                    : nextModel
+                )
+              : undefined
           const nextBaseUrl =
             (hasExplicitBaseUrl ? patch.baseUrl!.trim() : undefined) ??
             canonicalLocal?.baseUrl ??
             catalogMatch?.baseUrl ??
+            builtOpenAgentsEp?.baseUrl ??
             current.baseUrl
           const nextProvider =
             (hasExplicitProvider ? patch.provider!.trim() : undefined) ??
             canonicalLocal?.provider ??
             catalogMatch?.provider ??
+            builtOpenAgentsEp?.provider ??
             current.provider
           const isTargetLocal =
             isStrictLoopbackUrl(nextBaseUrl) ||
@@ -1057,10 +1087,11 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
             return
           }
 
-          const matchedEndpoint = catalogMatch ? optionToEndpoint(catalogMatch) : undefined
+          const matchedEndpoint =
+            (catalogMatch ? optionToEndpoint(catalogMatch) : undefined) ?? builtOpenAgentsEp
           const resolvedStrategy = patch.executionStrategy ?? matchedEndpoint?.executionStrategy
           const sameBase = current.baseUrl === nextBaseUrl && current.provider === nextProvider
-          const cloudToken = session.getCloudAuth()?.accessToken
+          const cloudToken = fallbackStoredAuth?.accessToken
           const nextApiKey =
             matchedEndpoint?.apiKey ??
             (sameBase ? current.apiKey : undefined) ??
@@ -1076,7 +1107,7 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
               matchedEndpoint?.protocol ?? current.protocol
             ),
             baseUrl: nextBaseUrl,
-            model: nextModel,
+            model: builtOpenAgentsEp?.model ?? nextModel,
             ...(resolvedStrategy !== undefined ? { executionStrategy: resolvedStrategy } : {}),
             ...(nextApiKey ? { apiKey: nextApiKey } : {}),
             ...(nextHeaders ? { headers: nextHeaders } : {}),

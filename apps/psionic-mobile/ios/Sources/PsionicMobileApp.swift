@@ -401,6 +401,10 @@ final class PsionicRootContainerViewController: UIViewController {
         )
 
         #if DEBUG
+        if env["PSIONIC_FORCE_ZERATUL_PREVIEW"] == "1" {
+            showPureGpuZeratul(animated: false)
+            return
+        }
         if let pureGpuPairUri = env["PSIONIC_PURE_GPU_ZERATUL_PAIR_URI"]?
             .trimmingCharacters(in: .whitespacesAndNewlines),
            !pureGpuPairUri.isEmpty

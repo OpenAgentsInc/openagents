@@ -354,4 +354,137 @@ describe("Cloud Confidential PQ4A (`openagents/pq4a-confidential`) + Zeratul & M
       await daemon.stop().catch(() => undefined)
     }
   })
+
+  it("falls back automatically to openagents/pq4a-confidential on an unpinned daemon when local PQ4A is unavailable, and hydrates cloud auth on POST /api/session/:id/config", async () => {
+    if (!cloudCapabilities.cloudEnabled) return
+
+    const tmpHome = makeTempDir("oa-cloud-pq4a-fb-")
+    saveStoredOpenAgentsAuth(TEST_CLOUD_AUTH, tmpHome)
+    const wsDir = path.join(tmpHome, "ws-fallback")
+    const daemonDir = path.join(tmpHome, "daemon-fallback")
+    fs.mkdirSync(wsDir, { recursive: true })
+    fs.mkdirSync(daemonDir, { recursive: true })
+
+    const observedAuths: Array<{ readonly model: string; readonly auth: string; readonly sys: string }> = []
+    const daemon = new PsionicDaemonServer({
+      daemonDir,
+      port: 0,
+      defaultCwd: wsDir,
+      homeDir: tmpHome,
+      defaultSessionOptions: {
+        bare: true,
+        decisionSettings: { enabled: false },
+        loadSettingsPermissions: false
+      },
+      fetchImpl: async (input, init) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+        if (url === "https://openagents.com/api/v1/models") {
+          return new Response(
+            JSON.stringify({
+              object: "list",
+              data: [
+                {
+                  id: OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID,
+                  label: "Confidential PQ4A (TEE)",
+                  aliases: ["pq4a-confidential"],
+                  context_length: 1_048_576
+                }
+              ]
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        }
+        if (url === "https://openagents.com/api/v1/chat/completions") {
+          const parsed = JSON.parse(String(init?.body ?? "{}")) as {
+            readonly model: string
+            readonly messages: ReadonlyArray<{ readonly role: string; readonly content: string }>
+          }
+          const hdrs = new Headers(init?.headers)
+          observedAuths.push({
+            model: parsed.model,
+            auth: hdrs.get("authorization") ?? "",
+            sys: parsed.messages[0]?.content ?? ""
+          })
+          return makeSseResponse("AUTO_FALLBACK_CLOUD_PQ4A_OK")
+        }
+        return new Response("offline", { status: 503 })
+      }
+    })
+
+    try {
+      const state = await daemon.start()
+      // 1. Unpinned daemon (no --cloud) + missing local models -> auto-falls back to openagents/pq4a-confidential!
+      const autoRes = await fetch(`${state.url}/api/session`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${state.token}`,
+          "content-type": "application/json"
+        },
+        body: JSON.stringify({
+          sessionID: "ses_auto_fb_1",
+          title: "Auto fallback thread",
+          model: PSIONIC_ZERATUL_MODEL_ID
+        })
+      })
+      expect(autoRes.status).toBe(200)
+      const autoCreated = (await autoRes.json()) as {
+        readonly id: string
+        readonly model: string
+        readonly provider: string
+        readonly baseUrl: string
+      }
+      expect(autoCreated.model).toBe(OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID)
+      expect(autoCreated.provider).toBe("openagents")
+      expect(autoCreated.baseUrl).toBe("https://openagents.com/api/v1")
+
+      // 2. Session created explicitly on local 127.0.0.1:8093/v1 (without cloudAuth hydrated) and then
+      //    reconfigured via POST /api/session/:id/config { model: "openagents/pq4a-confidential" }
+      const localRes = await fetch(`${state.url}/api/session`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${state.token}`,
+          "content-type": "application/json"
+        },
+        body: JSON.stringify({
+          sessionID: "ses_local_then_cloud",
+          title: "Local then cloud",
+          model: PSIONIC_ZERATUL_MODEL_ID,
+          baseUrl: "http://127.0.0.1:8093/v1"
+        })
+      })
+      expect(localRes.status).toBe(200)
+
+      const cfgRes = await fetch(`${state.url}/api/session/ses_local_then_cloud/config`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${state.token}`,
+          "content-type": "application/json"
+        },
+        body: JSON.stringify({
+          model: OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID,
+          executionStrategy: "zeratul-crafted"
+        })
+      })
+      expect(cfgRes.status).toBe(200)
+
+      const promptRes = await fetch(`${state.url}/api/session/ses_local_then_cloud/prompt`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${state.token}`,
+          "content-type": "application/json"
+        },
+        body: JSON.stringify({
+          prompt: "Verify hydrated cloud auth after /config",
+          wait: true
+        })
+      })
+      expect(promptRes.status).toBe(200)
+      expect(observedAuths).toHaveLength(1)
+      expect(observedAuths[0]!.model).toBe(OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID)
+      expect(observedAuths[0]!.auth).toBe("Bearer oa_at_test_cloud_pq4a")
+      expect(observedAuths[0]!.sys).toContain("You are Zeratul")
+    } finally {
+      await daemon.stop().catch(() => undefined)
+    }
+  })
 })

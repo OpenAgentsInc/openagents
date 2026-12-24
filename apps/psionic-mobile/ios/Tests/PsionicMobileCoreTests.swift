@@ -1487,4 +1487,63 @@ final class PsionicMobileCoreTests: XCTestCase {
             pmc_voice_unload_model()
         }
     }
+
+    @MainActor
+    func testZeratulCloudPq4aFallbackClassifierAndPayloads() {
+        XCTAssertTrue(
+            PureGpuZeratulViewController.shouldFallbackLocalToCloudPq4a(
+                status: 400,
+                detail: "Local Metal GPU busy: psionic-qwen4-serve (pid 77244) is using the single heavy-model slot on :8098."
+            )
+        )
+        XCTAssertTrue(
+            PureGpuZeratulViewController.shouldFallbackLocalToCloudPq4a(
+                status: 400,
+                detail: "No local Psionic model is ready. Run `psionic-code setup`."
+            )
+        )
+        XCTAssertTrue(
+            PureGpuZeratulViewController.shouldFallbackLocalToCloudPq4a(
+                status: 503,
+                detail: "connect ECONNREFUSED 127.0.0.1:8093"
+            )
+        )
+        XCTAssertTrue(
+            PureGpuZeratulViewController.shouldFallbackLocalToCloudPq4a(
+                status: 0,
+                detail: "Request timed out after 25000ms"
+            )
+        )
+        // Must never mask auth, duplicate-session, or ServerShuttingDown responses
+        XCTAssertFalse(
+            PureGpuZeratulViewController.shouldFallbackLocalToCloudPq4a(status: 401, detail: "Unauthorized")
+        )
+        XCTAssertFalse(
+            PureGpuZeratulViewController.shouldFallbackLocalToCloudPq4a(status: 409, detail: "Session already exists")
+        )
+        XCTAssertFalse(
+            PureGpuZeratulViewController.shouldFallbackLocalToCloudPq4a(status: 503, detail: "ServerShuttingDownError")
+        )
+
+        let localPayload = PureGpuZeratulViewController.buildSessionCreatePayload(
+            sessionId: "ses_local_1",
+            title: "Zeratul thread",
+            useCloud: false
+        )
+        XCTAssertEqual(localPayload["model"] as? String, "psionic/zeratul")
+        XCTAssertNil(localPayload["provider"])
+
+        let cloudPayload = PureGpuZeratulViewController.buildSessionCreatePayload(
+            sessionId: "ses_cloud_1",
+            title: "Zeratul thread",
+            useCloud: true
+        )
+        XCTAssertEqual(cloudPayload["model"] as? String, "openagents/pq4a-confidential")
+        XCTAssertEqual(cloudPayload["provider"] as? String, "openagents")
+        XCTAssertEqual(cloudPayload["executionStrategy"] as? String, "zeratul-crafted")
+
+        XCTAssertTrue(PureGpuZeratulViewController.isCloudModelMetadata(["model": "openagents/pq4a-confidential"]))
+        XCTAssertTrue(PureGpuZeratulViewController.isCloudModelMetadata(["provider": "openagents", "model": "openagents/pq4a"]))
+        XCTAssertFalse(PureGpuZeratulViewController.isCloudModelMetadata(["provider": "psionic-local", "model": "psionic/zeratul"]))
+    }
 }

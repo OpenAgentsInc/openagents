@@ -234,6 +234,7 @@ import {
 import { renderCloudAccountSection } from "./cloudSyncUi.ts"
 import {
   applyAutocompleteToTextareaSync,
+  buildCloudPq4aFallbackBody,
   buildMobileModelOptions,
   type ComposerAutocompleteItem,
   DEFAULT_MOBILE_MODEL_ID,
@@ -249,10 +250,12 @@ import {
   type MobileUiPermissionMode,
   type MobileWorkspaceSummary,
   normalizeReasoningEffort,
+  OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID,
   PSIONIC_ZERATUL_MODEL_ID,
   renderComposerAutocompletePopover,
   renderNewThreadDrawer,
   renderThreadControlsDrawer,
+  shouldFallbackLocalToCloudPq4a,
   uiPermissionToWire,
   wirePermissionToUi
 } from "./workspaceControls.ts"
@@ -1332,24 +1335,60 @@ function writeLiveComposerDraft(nextValue: string, focusTextarea: boolean = fals
   }
 }
 
+const postSessionWithCloudPq4aFallback = async <
+  T extends { id?: string; error?: string; message?: string }
+>(
+  hostId: string,
+  body: Record<string, unknown>,
+  requestedModel: string | undefined,
+  timeoutMs: number
+) => {
+  const first = await requestHostJson<T>(hostId, "POST", "/api/session", {
+    body,
+    timeoutMs
+  })
+  if (first.status >= 200 && first.status < 300) {
+    return { res: first, fellBackToCloudPq4a: false }
+  }
+  const detail =
+    (typeof first.data?.message === "string" && first.data.message.trim()) ||
+    (typeof first.data?.error === "string" && first.data.error.trim()) ||
+    first.rawBody
+  if (!shouldFallbackLocalToCloudPq4a(requestedModel, first.status, detail)) {
+    return { res: first, fellBackToCloudPq4a: false }
+  }
+  const fallbackRes = await requestHostJson<T>(hostId, "POST", "/api/session", {
+    body: buildCloudPq4aFallbackBody(body, requestedModel),
+    timeoutMs: 15_000
+  }).catch(() => undefined)
+  if (fallbackRes && fallbackRes.status >= 200 && fallbackRes.status < 300) {
+    return { res: fallbackRes, fellBackToCloudPq4a: true }
+  }
+  return { res: first, fellBackToCloudPq4a: false }
+}
+
 const outboxQueue = new PromptOutboxQueue(
   async (item) => {
+    let activeItemModel = item.model
     if (item.isNewSession && !item.sessionEnsured) {
-      const createRes = await requestHostJson<{ id?: string; message?: string }>(
+      const { res: createRes, fellBackToCloudPq4a } = await postSessionWithCloudPq4aFallback<{
+        id?: string
+        message?: string
+      }>(
         item.hostId,
-        "POST",
-        "/api/session",
         {
-          body: {
-            sessionID: item.sessionId,
-            title: item.sessionTitle ?? (item.prompt.slice(0, 48) || "Shared item"),
-            ...(item.model ? { model: item.model } : {}),
-            ...(item.permissionMode ? { permissionMode: item.permissionMode } : {}),
-            ...(item.reasoningEffort ? { reasoningEffort: item.reasoningEffort } : {})
-          },
-          timeoutMs: 8_000
-        }
+          sessionID: item.sessionId,
+          title: item.sessionTitle ?? (item.prompt.slice(0, 48) || "Shared item"),
+          ...(activeItemModel ? { model: activeItemModel } : {}),
+          ...(item.permissionMode ? { permissionMode: item.permissionMode } : {}),
+          ...(item.reasoningEffort ? { reasoningEffort: item.reasoningEffort } : {})
+        },
+        activeItemModel,
+        8_000
       )
+      if (fellBackToCloudPq4a) {
+        activeItemModel = OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID
+      }
       const alreadyExists =
         createRes.status === 409 ||
         (createRes.status === 400 &&
@@ -1469,7 +1508,7 @@ const outboxQueue = new PromptOutboxQueue(
             metadata: {
               clientMessageId: item.clientMessageId,
               source: "psionic-mobile",
-              ...(item.model ? { model: item.model } : {}),
+              ...(activeItemModel ? { model: activeItemModel } : {}),
               ...(item.permissionMode ? { permissionMode: item.permissionMode } : {})
             }
           },
@@ -1481,21 +1520,25 @@ const outboxQueue = new PromptOutboxQueue(
     if (res.status === 404 || res.status === 410) {
       // Session vanished on the daemon (e.g. deleted or daemon restarted) — auto-recreate once
       // with the armed model/settings and deliver the prompt instead of silently dropping it.
-      const recreateRes = await requestHostJson<{ id?: string }>(
+      const recreated = await postSessionWithCloudPq4aFallback<{ id?: string }>(
         item.hostId,
-        "POST",
-        "/api/session",
         {
-          body: {
-            sessionID: item.sessionId,
-            title: item.sessionTitle ?? (item.prompt.slice(0, 48) || "Mobile thread"),
-            ...(item.model ? { model: item.model } : {}),
-            ...(item.permissionMode ? { permissionMode: item.permissionMode } : {}),
-            ...(item.reasoningEffort ? { reasoningEffort: item.reasoningEffort } : {})
-          },
-          timeoutMs: isLocalOrZeratulModel(item.model) ? 60_000 : 12_000
-        }
-      ).catch(() => ({ status: 0, data: undefined, rawBody: "" }))
+          sessionID: item.sessionId,
+          title: item.sessionTitle ?? (item.prompt.slice(0, 48) || "Mobile thread"),
+          ...(activeItemModel ? { model: activeItemModel } : {}),
+          ...(item.permissionMode ? { permissionMode: item.permissionMode } : {}),
+          ...(item.reasoningEffort ? { reasoningEffort: item.reasoningEffort } : {})
+        },
+        activeItemModel,
+        isLocalOrZeratulModel(activeItemModel) ? 60_000 : 12_000
+      ).catch(() => ({
+        res: { status: 0, data: undefined, rawBody: "" },
+        fellBackToCloudPq4a: false
+      }))
+      const recreateRes = recreated.res
+      if (recreated.fellBackToCloudPq4a) {
+        activeItemModel = OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID
+      }
       if (recreateRes.status >= 200 && recreateRes.status < 300) {
         item.sessionEnsured = true
         res = await postPrompt()
@@ -3190,20 +3233,21 @@ const CreateLiveSessionCommand = Command.make(
         targetCwd = wtRes.data.cwd
       }
       const clientId = mintClientSortableId("ses")
-      const created = await requestHostJson<{ id?: string; error?: string; message?: string }>(
+      const { res: created } = await postSessionWithCloudPq4aFallback<{
+        id?: string
+        error?: string
+        message?: string
+      }>(
         hostId,
-        "POST",
-        "/api/session",
         {
-          body: {
-            sessionID: clientId,
-            title: "Mobile thread",
-            permissionMode: "bypassPermissions",
-            ...(targetCwd ? { cwd: targetCwd } : {}),
-            ...(model.trim().length > 0 ? { model: model.trim() } : {})
-          },
-          timeoutMs: isLocalOrZeratulModel(model) ? 60_000 : 12_000
-        }
+          sessionID: clientId,
+          title: "Mobile thread",
+          permissionMode: "bypassPermissions",
+          ...(targetCwd ? { cwd: targetCwd } : {}),
+          ...(model.trim().length > 0 ? { model: model.trim() } : {})
+        },
+        model,
+        isLocalOrZeratulModel(model) ? 60_000 : 12_000
       )
       if (created.status < 200 || created.status >= 300) {
         const detail =
@@ -3981,6 +4025,7 @@ const SubmitComposerCommand = Command.make(
         0,
         48
       )
+      let resolvedOutboxModel = effectiveModel
       if (selectionKind !== "live" || !sessionId) {
         const mintedId = mintClientSortableId("ses")
         let created: {
@@ -3989,21 +4034,26 @@ const SubmitComposerCommand = Command.make(
           readonly rawBody: string
         }
         try {
-          created = await requestHostJson<{ id?: string; error?: string; message?: string }>(
+          const outcome = await postSessionWithCloudPq4aFallback<{
+            id?: string
+            error?: string
+            message?: string
+          }>(
             targetHostId,
-            "POST",
-            "/api/session",
             {
-              body: {
-                sessionID: mintedId,
-                title: sessionTitle,
-                model: effectiveModel,
-                reasoningEffort: effectiveEffort,
-                permissionMode: wirePermissionMode
-              },
-              timeoutMs: isLocalOrZeratulModel(effectiveModel) ? 60_000 : 12_000
-            }
+              sessionID: mintedId,
+              title: sessionTitle,
+              model: effectiveModel,
+              reasoningEffort: effectiveEffort,
+              permissionMode: wirePermissionMode
+            },
+            effectiveModel,
+            isLocalOrZeratulModel(effectiveModel) ? 60_000 : 12_000
           )
+          created = outcome.res
+          if (outcome.fellBackToCloudPq4a) {
+            resolvedOutboxModel = OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID
+          }
         } catch (err) {
           restoreDraftText()
           const detail = extractCommandErrorMessage(err, "Connection failed")
@@ -4030,7 +4080,7 @@ const SubmitComposerCommand = Command.make(
         permissionMode: wirePermissionMode,
         reasoningEffort: effectiveEffort,
         sessionTitle,
-        ...(effectiveModel.trim().length > 0 ? { model: effectiveModel.trim() } : {})
+        ...(resolvedOutboxModel.trim().length > 0 ? { model: resolvedOutboxModel.trim() } : {})
       })
 
       if (openedFresh) {
@@ -6617,19 +6667,20 @@ async function discoverAndReadRealRepoFiles(opts: {
   let sessionId = opts.reuseSessionId
   if (!sessionId) {
     const clientId = mintClientSortableId("ses")
-    const created = await requestHostJson<{ id?: string; cwd?: string; message?: string }>(
+    const { res: created } = await postSessionWithCloudPq4aFallback<{
+      id?: string
+      cwd?: string
+      message?: string
+    }>(
       opts.hostId,
-      "POST",
-      "/api/session",
       {
-        body: {
-          sessionID: clientId,
-          title: opts.sessionTitle,
-          ...(workspacePath ? { cwd: workspacePath } : {}),
-          ...(opts.modelId && opts.modelId.trim().length > 0 ? { model: opts.modelId.trim() } : {})
-        },
-        timeoutMs: 60_000
-      }
+        sessionID: clientId,
+        title: opts.sessionTitle,
+        ...(workspacePath ? { cwd: workspacePath } : {}),
+        ...(opts.modelId && opts.modelId.trim().length > 0 ? { model: opts.modelId.trim() } : {})
+      },
+      opts.modelId,
+      60_000
     )
     if (created.status < 200 || created.status >= 300) {
       throw new Error(created.data?.message ?? `Could not create host session (${created.status})`)

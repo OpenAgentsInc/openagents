@@ -53,6 +53,10 @@ export const cloudCapabilities: CloudCapabilities = {
     return undefined
   },
 
+  readStoredCloudAuth() {
+    return undefined
+  },
+
   isOpenCodeInferenceUrl() {
     return false
   },

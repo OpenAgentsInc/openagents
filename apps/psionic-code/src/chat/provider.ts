@@ -908,12 +908,36 @@ export const resolveChatSelection = (
             (c) => c.status !== "local-installed" && c.status !== "not-installed"
           )
           if (firstLive) {
-            return applyRequestedStrategy({
-              mode,
-              cloudAuth,
-              endpoint: { ...optionToEndpoint(firstLive), model: explicitModel },
-              catalog
-            })
+            const isCloudFallbackForLocalPq4a =
+              mode !== "local" &&
+              firstLive.provider === "openagents" &&
+              (isSupportedLocalZeratulModel(explicitModel) ||
+                isSupportedLocalPq4aModel(explicitModel))
+            if (isCloudFallbackForLocalPq4a) {
+              const confOpt =
+                matchCatalogModel(catalog, OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID) ?? firstLive
+              const fallbackStrategy = isSupportedLocalZeratulModel(explicitModel)
+                ? ("zeratul-crafted" as const)
+                : ("kv-append" as const)
+              return applyRequestedStrategy({
+                mode,
+                cloudAuth,
+                endpoint: {
+                  ...optionToEndpoint(confOpt),
+                  model: OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID,
+                  executionStrategy: fallbackStrategy
+                },
+                catalog
+              })
+            }
+            if (!isSupportedLocalModel(explicitModel) || isStrictLoopbackUrl(firstLive.baseUrl)) {
+              return applyRequestedStrategy({
+                mode,
+                cloudAuth,
+                endpoint: { ...optionToEndpoint(firstLive), model: explicitModel },
+                catalog
+              })
+            }
           }
         }
       }

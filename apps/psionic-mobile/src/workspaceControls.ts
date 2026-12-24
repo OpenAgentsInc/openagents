@@ -81,6 +81,7 @@ export interface ComposerTriggerToken {
 
 export const DEFAULT_MOBILE_MODEL_ID = "google/gemini-4-carbon"
 export const PSIONIC_ZERATUL_MODEL_ID = "psionic/zeratul"
+export const OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID = "openagents/pq4a-confidential"
 
 export function isLocalOrZeratulModel(modelId: string | undefined): boolean {
   const lower = (modelId ?? "").trim().toLowerCase()
@@ -96,6 +97,80 @@ export function isLocalOrZeratulModel(modelId: string | undefined): boolean {
     lower === "pq4a" ||
     lower === "pq4a-local"
   )
+}
+
+const LOCAL_MODEL_FAILURE_MARKERS: ReadonlyArray<string> = [
+  "local metal gpu busy",
+  "heavy metal lock",
+  "psionic-metal-heavy.lock",
+  "no local psionic model",
+  "gpu queue wedged",
+  "failed to launch",
+  "insufficient gpu vram",
+  "cuda_error_out_of_memory",
+  "out of memory",
+  "econnrefused",
+  "connection refused",
+  "127.0.0.1:8093",
+  "localhost:8093",
+  "fetch failed",
+  "timed out",
+  "timeout",
+  "local psionic server",
+  "psionic-qwen4-serve"
+]
+
+export function shouldFallbackLocalToCloudPq4a(
+  requestedModel: string | undefined,
+  status: number,
+  detail: string | undefined
+): boolean {
+  const trimmedModel = (requestedModel ?? "").trim()
+  if (trimmedModel.length > 0 && !isLocalOrZeratulModel(trimmedModel)) {
+    return false
+  }
+  if (status === 401 || status === 403 || status === 409) {
+    return false
+  }
+  const lower = (detail ?? "").trim().toLowerCase()
+  if (
+    lower.includes("unauthorized") ||
+    lower.includes("invalid bearer") ||
+    lower.includes("already exists") ||
+    lower.includes("servershuttingdown")
+  ) {
+    return false
+  }
+  if (status === 400 || status === 408 || status === 429 || status >= 500 || status === 0) {
+    if (lower.length === 0) {
+      return status >= 500 || status === 408 || status === 0
+    }
+    if (LOCAL_MODEL_FAILURE_MARKERS.some((m) => lower.includes(m))) {
+      return true
+    }
+    if (status === 502 || status === 503 || status === 504) {
+      return true
+    }
+  }
+  return false
+}
+
+export function buildCloudPq4aFallbackBody(
+  originalBody: Readonly<Record<string, unknown>>,
+  requestedModel?: string | undefined
+): Record<string, unknown> {
+  const lower = (requestedModel ?? String(originalBody["model"] ?? "")).trim().toLowerCase()
+  const isZeratul =
+    lower.length === 0 ||
+    lower === PSIONIC_ZERATUL_MODEL_ID ||
+    lower === "zeratul" ||
+    lower === "agent/zeratul"
+  return {
+    ...originalBody,
+    model: OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID,
+    provider: "openagents",
+    ...(isZeratul ? { executionStrategy: "zeratul-crafted" } : {})
+  }
 }
 
 export const MOBILE_SLASH_COMMANDS: ReadonlyArray<{
