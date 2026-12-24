@@ -829,6 +829,88 @@ final class PsionicMobileUITests: XCTestCase {
     }
 
     @MainActor
+    func testLiveZeratulThreadEndToEnd() throws {
+        guard let pairUri = ProcessInfo.processInfo.environment["PSIONIC_E2E_PAIR_URI"],
+              !pairUri.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else {
+            throw XCTSkip("PSIONIC_E2E_PAIR_URI not set; skipping live Zeratul E2E test.")
+        }
+        let screenshotDir = ProcessInfo.processInfo.environment["PSIONIC_E2E_SHOT_DIR"]
+
+        let app = XCUIApplication()
+        app.launchEnvironment["PSIONIC_CLEAR_KEYCHAIN_ON_BOOT"] = "1"
+        app.launchEnvironment["PSIONIC_CLEAR_OTA_ON_BOOT"] = "1"
+        app.launchEnvironment["PSIONIC_INITIAL_PAIR_URI"] = pairUri
+        app.launch()
+
+        // 1. Pair to live host (replaces any stale offline Simulator host)
+        let confirmBtn = app.buttons["Pair host"]
+        XCTAssertTrue(confirmBtn.waitForExistence(timeout: 15), "Expected Pair host button")
+        saveShotIfRequested(dir: screenshotDir, name: "01-pair-confirm.png")
+        confirmBtn.tap()
+
+        // 2. Wait for Inbox/Thread tabs to unlock after pairing
+        let threadTab = app.buttons["Thread"]
+        XCTAssertTrue(threadTab.waitForExistence(timeout: 15), "Expected Thread tab after pairing")
+        saveShotIfRequested(dir: screenshotDir, name: "02-inbox-paired.png")
+        threadTab.tap()
+
+        // 3. Select Zeratul in OnePicker via the composer Model pill
+        let modelPill = app.buttons.matching(
+            NSPredicate(format: "label BEGINSWITH 'Model '")
+        ).firstMatch
+        XCTAssertTrue(modelPill.waitForExistence(timeout: 10), "Expected composer Model pill")
+        modelPill.tap()
+
+        let zeratulRow = app.buttons.matching(
+            NSPredicate(format: "label CONTAINS 'Zeratul'")
+        ).firstMatch
+        XCTAssertTrue(zeratulRow.waitForExistence(timeout: 8), "Expected Zeratul row in OnePicker")
+        saveShotIfRequested(dir: screenshotDir, name: "03-onepicker-zeratul.png")
+        zeratulRow.tap()
+
+        // 4. Type "are you there" into composer and tap Send
+        let composer = app.textViews["Message composer"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 8), "Expected Message composer textview")
+        composer.tap()
+        composer.typeText("are you there")
+        saveShotIfRequested(dir: screenshotDir, name: "04-typed-prompt.png")
+
+        let sendBtn = app.buttons["Send message"]
+        XCTAssertTrue(sendBtn.waitForExistence(timeout: 5), "Expected Send message button")
+        sendBtn.tap()
+
+        // 5. Verify user prompt immediately renders AND live Zeratul reply streams in
+        let userBubble = app.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS 'are you there'")
+        ).firstMatch
+        let promptAppeared = userBubble.waitForExistence(timeout: 10)
+        saveShotIfRequested(dir: screenshotDir, name: "05-after-send.png")
+        if !promptAppeared {
+            print("[ZERATUL-E2E] Hierarchy after send:\n\(app.debugDescription)")
+        }
+        XCTAssertTrue(promptAppeared, "Expected sent user prompt 'are you there' in Thread UI")
+
+        // Wait up to 45s for real Zeratul (PQ4A + Zealot) to stream a reply or settle
+        let deadline = Date().addingTimeInterval(45)
+        var gotReply = false
+        while Date() < deadline {
+            let texts = app.staticTexts.allElementsBoundByIndex.map { $0.label }
+            // Look for any assistant reply text or live Zeratul S1 status in header
+            let hasS1Status = texts.contains { $0.contains("S1 ") }
+            let hasCopyBtn = app.buttons["Copy"].exists
+            if hasCopyBtn || hasS1Status {
+                gotReply = true
+                break
+            }
+            Thread.sleep(forTimeInterval: 1.5)
+        }
+        saveShotIfRequested(dir: screenshotDir, name: "06-zeratul-streamed.png")
+        print("[ZERATUL-E2E] gotReply=\(gotReply) staticTexts=\(app.staticTexts.allElementsBoundByIndex.map { $0.label })")
+        XCTAssertTrue(gotReply, "Expected Zeratul live reply or S1 telemetry to stream into Thread UI")
+    }
+
+    @MainActor
     private func saveShotIfRequested(dir: String?, name: String) {
         guard let dir, !dir.isEmpty else { return }
         let shot = XCUIScreen.main.screenshot()
