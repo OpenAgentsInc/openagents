@@ -401,7 +401,10 @@ final class PsionicRootContainerViewController: UIViewController {
 
     private func showPureGpuPair() {
         let vc = PureGpuPairViewController()
-        vc.onPairTapped = { [weak self] in
+        vc.onPairTapped = { [weak self] scannedUrl in
+            if let scannedUrl {
+                self?.pendingUrl = scannedUrl
+            }
             self?.showWebWorkbench(animated: true)
         }
         addChild(vc)
