@@ -556,6 +556,7 @@ export const MobileModel = Schema.Struct({
   recentPhotos: Schema.optional(Schema.Array(Schema.Unknown)),
   photoPermission: Schema.optional(Schema.Literals(["authorized", "limited", "prompt", "denied"])),
   activeZeratulStatus: Schema.optional(Schema.String),
+  pendingUserPrompt: Schema.optional(Schema.String),
   unpairedGymOpen: Schema.Boolean,
   zealotGym: Schema.Unknown
 })
@@ -3466,14 +3467,35 @@ const SubmitComposerCommand = Command.make(
       }
 
       const typedHosts = hosts as ReadonlyArray<PairedHostSummary>
+      const connectedHost = typedHosts.find((h) => h.reachability === "connected")
+      const resolvedActiveHost = activeHostId
+        ? typedHosts.find((h) => h.hostId === activeHostId)
+        : undefined
+      const preferredActiveHostId =
+        selectionKind === "none" &&
+        resolvedActiveHost &&
+        resolvedActiveHost.reachability !== "connected" &&
+        connectedHost
+          ? connectedHost.hostId
+          : activeHostId
       const targetHostId =
-        activeHostId ??
+        preferredActiveHostId ??
         (selectedHostFilter !== "all" ? selectedHostFilter : undefined) ??
-        typedHosts.find((h) => h.reachability === "connected")?.hostId ??
+        connectedHost?.hostId ??
         typedHosts[0]?.hostId
       if (!targetHostId) {
         restoreDraftText()
         throw new Error("Pair a computer first")
+      }
+      const targetHost = typedHosts.find((h) => h.hostId === targetHostId)
+      const targetHostName = (targetHost?.displayName ?? "Computer").replace(/\.local$/i, "")
+      if (targetHost?.reachability === "offline") {
+        restoreDraftText()
+        throw new Error(`${targetHostName} is offline — pair or reconnect in Hosts`)
+      }
+      if (targetHost?.reachability === "auth_expired") {
+        restoreDraftText()
+        throw new Error(`${targetHostName} needs re-pairing in Hosts`)
       }
 
       if (pickedAttachments.length === 0 && prompt.startsWith("/") && !/\s/.test(prompt.trim())) {
@@ -3559,35 +3581,48 @@ const SubmitComposerCommand = Command.make(
 
       let sessionId = activeSessionId
       let openedFresh = false
-      let deferSessionCreate = false
       const sessionTitle = (prompt || pickedAttachments[0]?.fileName || "Mobile thread").slice(
         0,
         48
       )
       if (selectionKind !== "live" || !sessionId) {
         const mintedId = mintClientSortableId("ses")
-        const created = await requestHostJson<{ id?: string }>(
-          targetHostId,
-          "POST",
-          "/api/session",
-          {
-            body: {
-              sessionID: mintedId,
-              title: sessionTitle,
-              model: activeModel,
-              reasoningEffort: activeReasoningEffort,
-              permissionMode: wirePermissionMode
-            },
-            timeoutMs: isLocalOrZeratulModel(activeModel) ? 60_000 : 12_000
-          }
-        ).catch(() => ({ status: 0, data: undefined, rawBody: "" }))
-        if (created.status >= 200 && created.status < 300) {
-          sessionId = created.data?.id ?? mintedId
-          openedFresh = true
-        } else {
-          sessionId = mintedId
-          deferSessionCreate = true
+        let created: {
+          readonly status: number
+          readonly data?: { id?: string; error?: string; message?: string } | undefined
+          readonly rawBody: string
         }
+        try {
+          created = await requestHostJson<{ id?: string; error?: string; message?: string }>(
+            targetHostId,
+            "POST",
+            "/api/session",
+            {
+              body: {
+                sessionID: mintedId,
+                title: sessionTitle,
+                model: activeModel,
+                reasoningEffort: activeReasoningEffort,
+                permissionMode: wirePermissionMode
+              },
+              timeoutMs: isLocalOrZeratulModel(activeModel) ? 60_000 : 12_000
+            }
+          )
+        } catch (err) {
+          restoreDraftText()
+          const detail = extractCommandErrorMessage(err, "Connection failed")
+          throw new Error(`Could not start thread on ${targetHostName}: ${detail}`)
+        }
+        if (created.status < 200 || created.status >= 300) {
+          restoreDraftText()
+          const detail =
+            (typeof created.data?.message === "string" && created.data.message.trim()) ||
+            (typeof created.data?.error === "string" && created.data.error.trim()) ||
+            `HTTP ${created.status}`
+          throw new Error(`Could not start thread on ${targetHostName}: ${detail}`)
+        }
+        sessionId = created.data?.id ?? mintedId
+        openedFresh = true
       }
 
       scrollTracker.followTailNow()
@@ -3597,14 +3632,7 @@ const SubmitComposerCommand = Command.make(
         prompt,
         attachments: pickedAttachments,
         permissionMode: wirePermissionMode,
-        reasoningEffort: activeReasoningEffort,
-        ...(deferSessionCreate
-          ? {
-              isNewSession: true,
-              sessionTitle,
-              ...(activeModel.trim().length > 0 ? { model: activeModel.trim() } : {})
-            }
-          : {})
+        reasoningEffort: activeReasoningEffort
       })
 
       if (openedFresh) {
@@ -8235,6 +8263,7 @@ export const PsionicMobileApp = Html.component({
         threadControlsOpen: false,
         modelPickerOpen: false,
         sendingPrompt: false,
+        pendingUserPrompt: undefined,
         continuingCatalog: false,
         activeSelectionKind: "live",
         activeHostId: hostId,
@@ -8393,6 +8422,7 @@ export const PsionicMobileApp = Html.component({
       return $.set({
         ...$.model,
         sendingPrompt: true,
+        pendingUserPrompt: trimmedPrompt || undefined,
         composerDraft: "",
         autocompleteItems: [],
         autocompleteIndex: 0,
@@ -8424,6 +8454,7 @@ export const PsionicMobileApp = Html.component({
       $.set({
         ...$.model,
         sendingPrompt: false,
+        pendingUserPrompt: undefined,
         draftAttachments: [],
         outboxTick: $.model.outboxTick + 1
       }),
@@ -11738,6 +11769,7 @@ export const PsionicMobileApp = Html.component({
         cloudAuthBusy: false,
         continuingInCloud: false,
         sendingPrompt: false,
+        pendingUserPrompt: undefined,
         continuingCatalog: false,
         settlingApprovalId: undefined,
         clientMcpBusy: false,
@@ -14320,7 +14352,30 @@ export const PsionicMobileApp = Html.component({
                     )
                   )
               }),
-              transcriptItems.length === 0 && queuedOutboxItems.length === 0
+              model.sendingPrompt &&
+              (model.pendingUserPrompt?.trim().length ?? 0) > 0 &&
+              queuedOutboxItems.length === 0
+                ? h.div
+                    .key("pending-user-prompt")
+                    .class("pm-turn-user")
+                    .attrs({ "data-testid": "turn-pending-send" })
+                    .children(
+                      RingGlyph(h, { state: "working", size: 10, decorative: true }),
+                      h.div.class("pm-turn-user-stack").children(
+                        h.span(model.pendingUserPrompt ?? ""),
+                        h.span
+                          .class("pm-status-line")
+                          .children(
+                            model.activeModel === PSIONIC_ZERATUL_MODEL_ID
+                              ? "Starting Zeratul…"
+                              : "Sending…"
+                          )
+                      )
+                    )
+                : null,
+              transcriptItems.length === 0 &&
+              queuedOutboxItems.length === 0 &&
+              !model.sendingPrompt
                 ? h.div.class("pm-status-line").children(
                     RingGlyph(h, { state: "idle", size: 10, decorative: true }),
                     h.span("Ready for your prompt.")
