@@ -1,0 +1,713 @@
+/**
+ * Zeratul v0 Shared Turn Controller (`controller.ts`).
+ *
+ * Stateful per-session / per-turn orchestrator inside `PsionicEngine` consumed by both
+ * direct `TurnLoopService` turns (`buildInnerTurnStream`) and `ChatSession`'s
+ * `sessionTurnDriver` so every OpenAgents surface (TUI, `-p`, `acp`, daemon, Desktop)
+ * executes the identical Zeratul System One + PQ4A architecture.
+ */
+import fs from "node:fs"
+import path from "node:path"
+import * as Effect from "effect/Effect"
+import * as Option from "effect/Option"
+import * as Schema from "effect/Schema"
+import type { DecisionEndpoint } from "../../providers/systemOneDecision.ts"
+import { ZEALOT_GATE_96M_Q8_V1_MODEL_ID } from "../../providers/systemOneDecision.ts"
+import {
+  ensureZeratulStackReady,
+  getCachedZeratulZealotBaseUrl,
+  inspectZeratulZealotStackOnDisk
+} from "../../sidecars/zeratulZealotStack.ts"
+import { computeFileContentHash, type FileStateCache } from "../../tools/fileStateCache.ts"
+import type { ToolWireDefinition as WireToolDefinition } from "../../tools/workspaceTools.ts"
+import type { ChatMessage } from "../providers/index.ts"
+import {
+  compileZeratulRoundContext,
+  selectToolsForZeratulPhase,
+  type CompiledZeratulRoundContext
+} from "./contextCompiler.ts"
+import {
+  discoverWorkspaceCandidateSkeletons,
+  pruneToolOutputWithRlmEffect,
+  rankWorkspaceFilesWithRlmEffect
+} from "./rlmRuntime.ts"
+import { buildZeratulStackPin, type ZeratulStackPin } from "./stackPin.ts"
+import {
+  auditDiffSecurityEffect,
+  isVerificationShellCommand,
+  triageRoundRouteEffect,
+  verifyTurnCompletionEffect,
+  type ZeratulRouteDecision,
+  type ZeratulVerifyVerdict
+} from "./systemOneClient.ts"
+import {
+  buildScrubbedZeratulTelemetryFrame,
+  formatZeratulStatusSummary,
+  type ZeratulLatencyBreakdown,
+  type ZeratulTelemetryFrame,
+  type ZeratulTelemetryOutcome
+} from "./telemetry.ts"
+import { ZeratulWorkingMemory } from "./workingMemory.ts"
+
+export const ZERATUL_CANONICAL_MODEL_ID = "psionic/zeratul" as const
+export const ZERATUL_MODEL_ALIASES = [
+  "psionic/zeratul",
+  "zeratul",
+  "agent/zeratul",
+  "local/zeratul"
+] as const
+
+export function isZeratulModelIdentifier(modelId: string | undefined | null): boolean {
+  if (!modelId) return false
+  const lower = modelId.trim().toLowerCase()
+  return (
+    lower === "psionic/zeratul" ||
+    lower === "zeratul" ||
+    lower === "agent/zeratul" ||
+    lower === "local/zeratul"
+  )
+}
+
+const sessionWorkingMemories = new Map<string, ZeratulWorkingMemory>()
+const sessionLatestTelemetry = new Map<string, ZeratulTelemetryFrame>()
+const sessionLatestStatusSummary = new Map<string, string>()
+
+export function getOrCreateSessionZeratulMemory(sessionId: string): ZeratulWorkingMemory {
+  let mem = sessionWorkingMemories.get(sessionId)
+  if (!mem) {
+    mem = new ZeratulWorkingMemory()
+    sessionWorkingMemories.set(sessionId, mem)
+    if (sessionWorkingMemories.size > 128) {
+      const oldestKey = sessionWorkingMemories.keys().next().value
+      if (oldestKey !== undefined && oldestKey !== sessionId) {
+        sessionWorkingMemories.delete(oldestKey)
+      }
+    }
+  }
+  return mem
+}
+
+export function clearSessionZeratulMemory(sessionId: string): void {
+  sessionWorkingMemories.delete(sessionId)
+  sessionLatestTelemetry.delete(sessionId)
+  sessionLatestStatusSummary.delete(sessionId)
+}
+
+export function recordSessionZeratulTelemetry(
+  sessionId: string,
+  frame: ZeratulTelemetryFrame
+): void {
+  sessionLatestTelemetry.set(sessionId, frame)
+}
+
+export function getLatestSessionZeratulTelemetry(
+  sessionId: string
+): ZeratulTelemetryFrame | undefined {
+  return sessionLatestTelemetry.get(sessionId)
+}
+
+export function recordSessionZeratulStatusSummary(
+  sessionId: string,
+  summary: string
+): void {
+  sessionLatestStatusSummary.set(sessionId, summary)
+}
+
+export function getLatestSessionZeratulStatusSummary(
+  sessionId: string
+): string | undefined {
+  return sessionLatestStatusSummary.get(sessionId)
+}
+
+const TOOL_ARGS_JSON_SCHEMA = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
+
+function parseToolArgsRecord(rawArgs: string | undefined): Record<string, unknown> {
+  if (!rawArgs) return {}
+  const opt = Schema.decodeUnknownOption(TOOL_ARGS_JSON_SCHEMA)(rawArgs)
+  return Option.isSome(opt) ? opt.value : {}
+}
+
+function readStringField(
+  obj: Record<string, unknown>,
+  keys: ReadonlyArray<string>
+): string | undefined {
+  for (const k of keys) {
+    const v = obj[k]
+    if (typeof v === "string" && v.trim().length > 0) return v.trim()
+  }
+  return undefined
+}
+
+function readNumberField(
+  obj: Record<string, unknown>,
+  keys: ReadonlyArray<string>
+): number | undefined {
+  for (const k of keys) {
+    const v = obj[k]
+    if (typeof v === "number" && Number.isFinite(v)) return v
+  }
+  return undefined
+}
+
+function parseExitCodeFromBashOutput(output: string, ok: boolean): number {
+  const match = /(?:exit\s+code|exited\s+with|status)[:=\s]+(-?\d+)/i.exec(output)
+  if (match && match[1]) {
+    const code = Number.parseInt(match[1], 10)
+    if (Number.isFinite(code)) return code
+  }
+  return ok ? 0 : 1
+}
+
+export interface ZeratulRoundPreparation {
+  readonly compiled: CompiledZeratulRoundContext
+  readonly selectedTools: ReadonlyArray<WireToolDefinition>
+  readonly routeDecision: ZeratulRouteDecision
+  readonly statusSummary: string
+  readonly s1LatencyMs: number
+  readonly fallback: boolean
+}
+
+export interface ZeratulControllerInit {
+  readonly sessionId: string
+  readonly turnId: string
+  readonly turnNumber: number
+  readonly prompt: string
+  readonly memory: ZeratulWorkingMemory
+  readonly fileStateCache?: FileStateCache | undefined
+  readonly cwd?: string | undefined
+  readonly homeDir?: string | undefined
+  readonly env?: NodeJS.ProcessEnv | undefined
+  readonly fetchImpl?: typeof fetch | undefined
+  readonly explicitZealotEndpoint?: DecisionEndpoint | undefined
+  readonly autoBootZealot?: boolean | undefined
+  readonly maxCraftedTokens?: number | undefined
+  readonly executorInfo?: {
+    readonly modelId?: string | undefined
+    readonly variantId?: string | undefined
+    readonly loraSha256?: string | undefined
+    readonly dflashReady?: boolean | undefined
+    readonly backend?: string | undefined
+  } | undefined
+}
+
+export class ZeratulTurnController {
+  readonly memory: ZeratulWorkingMemory
+  private readonly init: ZeratulControllerInit
+  private readonly startedAtMs: number = performance.now()
+  private resolvedEndpoint: DecisionEndpoint | undefined
+  private stackPin: ZeratulStackPin
+  private downloadInFlight = false
+  private candidateSweepDone = false
+
+  private routeMs = 0
+  private evidenceMs = 0
+  private metaAttnMs = 0
+  private flagSecMs = 0
+  private verifyMs = 0
+  private zealotCalls = 0
+  private lastCraftedTokens = 0
+  private maxRoundCraftedTokens = 0
+  private totalSavedTokensVsAppend = 0
+  private verifyRejects = 0
+  private system2Escalations = 0
+  private localTokensUsed = 0
+  private cloudUsdUsed = 0
+  private turnStartEditEpoch: number
+
+  constructor(init: ZeratulControllerInit) {
+    this.init = init
+    this.memory = init.memory
+    this.memory.updateGoalFromTurnPrompt(init.prompt)
+    this.turnStartEditEpoch = this.memory.getEditEpoch()
+    this.resolvedEndpoint = init.explicitZealotEndpoint
+    const disk = inspectZeratulZealotStackOnDisk({
+      homeDir: init.homeDir,
+      env: init.env
+    })
+    this.stackPin = buildZeratulStackPin({
+      disk,
+      serverLive: Boolean(init.explicitZealotEndpoint),
+      executor: init.executorInfo
+    })
+  }
+
+  private resolveZealotEndpointEffect(): Effect.Effect<DecisionEndpoint | undefined> {
+    const self = this
+    return Effect.gen(function* () {
+      if (self.resolvedEndpoint) return self.resolvedEndpoint
+
+      const cachedUrl = getCachedZeratulZealotBaseUrl()
+      if (cachedUrl) {
+        self.resolvedEndpoint = {
+          baseUrl: cachedUrl,
+          model: ZEALOT_GATE_96M_Q8_V1_MODEL_ID,
+          backend: "metal",
+          source: "local"
+        }
+        const disk = inspectZeratulZealotStackOnDisk({
+          homeDir: self.init.homeDir,
+          env: self.init.env
+        })
+        self.stackPin = buildZeratulStackPin({
+          disk,
+          serverLive: true,
+          downloadInFlight: self.downloadInFlight,
+          executor: self.init.executorInfo
+        })
+        return self.resolvedEndpoint
+      }
+
+      if (self.init.autoBootZealot === false) {
+        return undefined
+      }
+
+      const ready = yield* Effect.promise(() =>
+        ensureZeratulStackReady({
+          homeDir: self.init.homeDir,
+          env: self.init.env,
+          fetchImpl: self.init.fetchImpl,
+          autoDownload: self.init.fetchImpl === undefined,
+          autoSpawnServer: self.init.fetchImpl === undefined
+        })
+      )
+      self.downloadInFlight = ready.downloadInFlight
+      self.stackPin = buildZeratulStackPin({
+        disk: ready.disk,
+        serverLive: Boolean(ready.baseUrl),
+        downloadInFlight: ready.downloadInFlight,
+        executor: self.init.executorInfo
+      })
+      if (ready.baseUrl) {
+        self.resolvedEndpoint = {
+          baseUrl: ready.baseUrl,
+          model: ZEALOT_GATE_96M_Q8_V1_MODEL_ID,
+          backend: "metal",
+          source: "local"
+        }
+      }
+      return self.resolvedEndpoint
+    })
+  }
+
+  prepareRoundEffect(input: {
+    readonly roundIndex: number
+    readonly baseSystemInstruction?: string | undefined
+    readonly availableTools: ReadonlyArray<WireToolDefinition>
+    readonly appendEquivalentMessages?: ReadonlyArray<ChatMessage> | undefined
+    readonly priorTurnTailSummary?: string | undefined
+  }): Effect.Effect<ZeratulRoundPreparation> {
+    const self = this
+    return Effect.gen(function* () {
+      const endpoint = yield* self.resolveZealotEndpointEffect()
+
+      // Round 0: run bounded workspace Evidence ranking if cwd is provided
+      let roundEvidenceMs = 0
+      if (!self.candidateSweepDone && self.init.cwd) {
+        self.candidateSweepDone = true
+        const goalSpec = self.memory.getGoalSpec()
+        const candidates = discoverWorkspaceCandidateSkeletons(
+          self.init.cwd,
+          goalSpec.targetFiles,
+          24
+        )
+        if (candidates.length > 0) {
+          const ranked = yield* rankWorkspaceFilesWithRlmEffect({
+            goal: goalSpec.objective,
+            candidates,
+            endpoint,
+            fetchImpl: self.init.fetchImpl
+          })
+          self.memory.recordEvidenceScores(ranked.entries)
+          roundEvidenceMs = ranked.latencyMs
+          self.evidenceMs += ranked.latencyMs
+          if (endpoint) self.zealotCalls += 1
+
+          // Pre-recall top 1 explicitly named target file if small so Round 0 already sees exact lines!
+          const explicitFirst = goalSpec.targetFiles[0]
+          if (explicitFirst && self.init.cwd) {
+            const full = path.resolve(self.init.cwd, explicitFirst)
+            if (full.startsWith(path.resolve(self.init.cwd))) {
+              try {
+                const st = fs.statSync(full)
+                if (st.isFile() && st.size > 0 && st.size <= 64 * 1024) {
+                  const content = fs.readFileSync(full, "utf8")
+                  const lineCount = content.split(/\r?\n/).length
+                  self.memory.recall(explicitFirst, 1, 90, content)
+                  self.init.fileStateCache?.recordRead({
+                    path: full,
+                    dev: st.dev,
+                    ino: st.ino,
+                    mtimeMs: st.mtimeMs,
+                    size: st.size,
+                    offset: 1,
+                    limit: Math.min(90, lineCount),
+                    isPartialView: lineCount > 90,
+                    contentHash: computeFileContentHash(content),
+                    byteLength: Buffer.byteLength(content, "utf8"),
+                    lineCount
+                  })
+                }
+              } catch {
+                // ignore missing target
+              }
+            }
+          }
+        }
+      }
+
+      const latestVer = self.memory.getLatestVerification()
+      const routeDecision = yield* triageRoundRouteEffect({
+        prompt: self.memory.getGoalSpec().objective,
+        workingMemorySummary: `edits=${self.memory.getEditEpoch()} verifies=${self.memory.getVerifyEpoch()} readStreak=${self.memory.getConsecutiveReadOnlyRounds()}`,
+        consecutiveReadOnlyRounds: self.memory.getConsecutiveReadOnlyRounds(),
+        hasFailedVerification: Boolean(latestVer && !latestVer.passed),
+        roundsExecuted: input.roundIndex,
+        endpoint,
+        fetchImpl: self.init.fetchImpl
+      })
+      self.routeMs += routeDecision.latencyMs
+      if (routeDecision.source !== "layer1") {
+        self.zealotCalls += 1
+      }
+
+      const selectedTools = selectToolsForZeratulPhase(input.availableTools, {
+        route: routeDecision.route
+      })
+
+      const compiled = compileZeratulRoundContext({
+        memory: self.memory,
+        cwd: self.init.cwd,
+        baseSystemInstruction: input.baseSystemInstruction,
+        route: routeDecision.route,
+        roundIndex: input.roundIndex,
+        maxCraftedTokens: self.init.maxCraftedTokens,
+        appendEquivalentMessages: input.appendEquivalentMessages,
+        priorTurnTailSummary: input.priorTurnTailSummary
+      })
+
+      self.lastCraftedTokens = compiled.craftedContextTokens
+      self.maxRoundCraftedTokens = Math.max(
+        self.maxRoundCraftedTokens,
+        compiled.craftedContextTokens
+      )
+      self.totalSavedTokensVsAppend += compiled.savedTokensVsAppend
+
+      const s1RoundMs = Number((routeDecision.latencyMs + roundEvidenceMs).toFixed(2))
+      const fallback = routeDecision.source === "layer1" && endpoint === undefined
+      const statusSummary = formatZeratulStatusSummary({
+        s1LatencyMs: s1RoundMs,
+        craftedContextTokens: compiled.craftedContextTokens,
+        fallback,
+        downloading: self.downloadInFlight && endpoint === undefined
+      })
+
+      return {
+        compiled,
+        selectedTools,
+        routeDecision,
+        statusSummary,
+        s1LatencyMs: s1RoundMs,
+        fallback
+      }
+    })
+  }
+
+  ingestToolRoundEffect(
+    executions: ReadonlyArray<{
+      readonly toolName: string
+      readonly rawArgs?: string | undefined
+      readonly ok: boolean
+      readonly output: string
+      readonly preview: string
+      readonly addedLines?: number | undefined
+      readonly removedLines?: number | undefined
+      readonly diffText?: string | undefined
+    }>
+  ): Effect.Effect<void> {
+    const self = this
+    return Effect.gen(function* () {
+      const endpoint = yield* self.resolveZealotEndpointEffect()
+      const stepSummaries: Array<{
+        readonly name: string
+        readonly ok: boolean
+        readonly summary: string
+      }> = []
+
+      for (const exec of executions) {
+        const lower = exec.toolName.trim().toLowerCase()
+        const args = parseToolArgsRecord(exec.rawArgs)
+
+        if (lower === "agent") {
+          self.system2Escalations += 1
+        }
+
+        if ((lower === "read" || lower === "read_file") && exec.ok) {
+          const targetPath = readStringField(args, ["filePath", "file_path", "path", "TargetFile"])
+          if (targetPath) {
+            const relPath =
+              self.init.cwd && path.isAbsolute(targetPath)
+                ? path.relative(self.init.cwd, targetPath)
+                : targetPath
+            const startLine =
+              readNumberField(args, ["offset", "startLine", "start_line", "StartLine"]) ?? 1
+            const limit = readNumberField(args, ["limit", "maxLines"]) ?? 120
+            const endLine =
+              readNumberField(args, ["endLine", "end_line", "EndLine"]) ?? startLine + limit - 1
+
+            let diskContent: string | undefined
+            if (self.init.cwd) {
+              const abs = path.resolve(self.init.cwd, relPath)
+              if (abs.startsWith(path.resolve(self.init.cwd))) {
+                try {
+                  const st = fs.statSync(abs)
+                  if (st.isFile() && st.size <= 512 * 1024) {
+                    diskContent = fs.readFileSync(abs, "utf8")
+                  }
+                } catch {
+                  // fall back to tool output below
+                }
+              }
+            }
+            const recalled = self.memory.recall(
+              relPath,
+              startLine,
+              endLine,
+              diskContent ?? exec.output
+            )
+            stepSummaries.push({
+              name: exec.toolName,
+              ok: exec.ok,
+              summary: `${recalled.path}:${recalled.startLine}-${recalled.endLine}${recalled.alreadyInWorkingMemory ? " (cached)" : ""}`
+            })
+            continue
+          }
+        }
+
+        if ((lower === "edit" || lower === "edit_file" || lower === "write" || lower === "write_file") && exec.ok) {
+          const targetPath =
+            readStringField(args, ["filePath", "file_path", "path", "Path"]) ?? "unknown"
+          const relPath =
+            self.init.cwd && path.isAbsolute(targetPath)
+              ? path.relative(self.init.cwd, targetPath)
+              : targetPath
+          const newStr =
+            readStringField(args, ["newString", "new_string", "content", "Content", "Replacement"]) ??
+            ""
+          const oldStr = readStringField(args, ["oldString", "old_string", "Target"]) ?? ""
+          const addedLinesList = newStr
+            .split(/\r?\n/)
+            .map((content, idx) => ({ lineNumber: idx + 1, content }))
+          const diffText = exec.diffText ?? `+ ${newStr.slice(0, 1_500)}`
+
+          const audit = yield* auditDiffSecurityEffect({
+            filePath: relPath,
+            diffText,
+            addedLines: addedLinesList,
+            endpoint,
+            fetchImpl: self.init.fetchImpl
+          })
+          self.flagSecMs += audit.latencyMs
+          if (audit.latencyMs > 0) self.zealotCalls += 1
+
+          let updatedDiskContent: string | undefined
+          if (self.init.cwd) {
+            const abs = path.resolve(self.init.cwd, relPath)
+            if (abs.startsWith(path.resolve(self.init.cwd))) {
+              try {
+                const st = fs.statSync(abs)
+                if (st.isFile() && st.size <= 512 * 1024) {
+                  updatedDiskContent = fs.readFileSync(abs, "utf8")
+                }
+              } catch {
+                // ignore
+              }
+            }
+          }
+
+          const addedCount =
+            exec.addedLines ?? (newStr.length > 0 ? newStr.split(/\r?\n/).length : 0)
+          const removedCount =
+            exec.removedLines ?? (oldStr.length > 0 ? oldStr.split(/\r?\n/).length : 0)
+
+          self.memory.recordEdit({
+            path: relPath,
+            toolName: lower.startsWith("write") ? "write" : "edit",
+            addedLines: addedCount,
+            removedLines: removedCount,
+            diffSummary: exec.preview,
+            diffExcerpt: diffText,
+            securityFindings: audit.findings,
+            updatedContent: updatedDiskContent
+          })
+
+          stepSummaries.push({
+            name: exec.toolName,
+            ok: exec.ok,
+            summary: `${relPath} (+${addedCount}/-${removedCount})${audit.findings.length > 0 ? ` [${audit.findings.length} Flag-Sec]` : ""}`
+          })
+          continue
+        }
+
+        if (lower === "bash" || lower === "shell") {
+          const command = readStringField(args, ["command", "cmd", "CommandLine"]) ?? ""
+          const pruned = yield* pruneToolOutputWithRlmEffect({
+            rawOutput: exec.output,
+            toolName: exec.toolName,
+            endpoint,
+            fetchImpl: self.init.fetchImpl
+          })
+          self.metaAttnMs += pruned.latencyMs
+          if (pruned.latencyMs > 0) self.zealotCalls += 1
+
+          if (isVerificationShellCommand(command) || !exec.ok) {
+            const exitCode = parseExitCodeFromBashOutput(exec.output, exec.ok)
+            self.memory.recordVerification({
+              command: command || "bash",
+              exitCode,
+              prunedOutput: pruned.prunedText,
+              rawLineCount: pruned.rawLineCount,
+              keptLineCount: pruned.keptLineCount
+            })
+          }
+
+          stepSummaries.push({
+            name: exec.toolName,
+            ok: exec.ok,
+            summary: `${command.slice(0, 80) || "bash"} -> ${exec.preview.slice(0, 100)}`
+          })
+          continue
+        }
+
+        // Other tools (grep, glob, etc.): prune verbose outputs if needed
+        if (exec.output.length > 2_000) {
+          const pruned = yield* pruneToolOutputWithRlmEffect({
+            rawOutput: exec.output,
+            toolName: exec.toolName,
+            maxOutputChars: 1_200,
+            endpoint,
+            fetchImpl: self.init.fetchImpl
+          })
+          self.metaAttnMs += pruned.latencyMs
+          if (pruned.latencyMs > 0) self.zealotCalls += 1
+          stepSummaries.push({
+            name: exec.toolName,
+            ok: exec.ok,
+            summary: pruned.prunedText.replace(/\s+/g, " ").slice(0, 180)
+          })
+        } else {
+          stepSummaries.push({
+            name: exec.toolName,
+            ok: exec.ok,
+            summary: exec.preview.slice(0, 180)
+          })
+        }
+      }
+
+      self.memory.noteRoundCompleted(stepSummaries)
+    })
+  }
+
+  recordRoundUsage(inputTokens: number, outputTokens: number, cloudUsd = 0): void {
+    this.localTokensUsed += Math.max(0, Math.floor(inputTokens + outputTokens))
+    this.cloudUsdUsed += Math.max(0, cloudUsd)
+  }
+
+  checkStopCompletionEffect(input: {
+    readonly assistantText: string
+    readonly roundIndex: number
+    readonly maxRounds: number
+  }): Effect.Effect<ZeratulVerifyVerdict> {
+    const self = this
+    return Effect.gen(function* () {
+      const endpoint = yield* self.resolveZealotEndpointEffect()
+      const editsThisTurn = Math.max(0, self.memory.getEditEpoch() - self.turnStartEditEpoch)
+      const latestVer = self.memory.getLatestVerification()
+
+      // Cap repair rejections at 2 per turn so Zeratul never loops infinitely when no test runner exists
+      if (self.verifyRejects >= 2 || input.roundIndex + 1 >= input.maxRounds) {
+        return {
+          allowStop: true,
+          label: "ACCEPT",
+          latencyMs: 0,
+          source: "layer1"
+        }
+      }
+
+      const verdict = yield* verifyTurnCompletionEffect({
+        goalPrompt: self.memory.getGoalSpec().objective,
+        assistantText: input.assistantText,
+        editCount: editsThisTurn,
+        hasUnverifiedEdits: editsThisTurn > 0 && self.memory.hasUnverifiedEdits(),
+        latestVerification: latestVer
+          ? {
+              command: latestVer.command,
+              exitCode: latestVer.exitCode,
+              passed: latestVer.passed,
+              maskedFailure: latestVer.maskedFailure,
+              prunedOutput: latestVer.prunedOutput
+            }
+          : undefined,
+        endpoint,
+        fetchImpl: self.init.fetchImpl
+      })
+
+      self.verifyMs += verdict.latencyMs
+      if (verdict.latencyMs > 0) self.zealotCalls += 1
+
+      if (!verdict.allowStop && verdict.directive) {
+        self.verifyRejects += 1
+        self.memory.setPendingVerifyDirective(verdict.directive)
+      }
+
+      return verdict
+    })
+  }
+
+  finalizeTurn(input: {
+    readonly roundsExecuted: number
+    readonly aborted?: boolean | undefined
+    readonly failed?: boolean | undefined
+  }): ZeratulTelemetryFrame {
+    const wallMs = performance.now() - this.startedAtMs
+    const totalS1Ms =
+      this.routeMs + this.evidenceMs + this.metaAttnMs + this.flagSecMs + this.verifyMs
+    const latencies: ZeratulLatencyBreakdown = {
+      routeMs: this.routeMs,
+      evidenceMs: this.evidenceMs,
+      metaAttnMs: this.metaAttnMs,
+      flagSecMs: this.flagSecMs,
+      verifyMs: this.verifyMs,
+      totalMs: totalS1Ms,
+      calls: this.zealotCalls
+    }
+
+    const latestVer = this.memory.getLatestVerification()
+    const outcome: ZeratulTelemetryOutcome = input.aborted
+      ? "aborted"
+      : input.failed
+        ? "failed"
+        : latestVer && !latestVer.passed
+          ? "rework_required"
+          : "passed"
+
+    return buildScrubbedZeratulTelemetryFrame({
+      sessionId: this.init.sessionId,
+      turnId: this.init.turnId,
+      turnNumber: this.init.turnNumber,
+      stackPin: this.stackPin,
+      roundsExecuted: input.roundsExecuted,
+      zealotLatenciesMs: latencies,
+      craftedContextTokens: this.lastCraftedTokens,
+      maxRoundCraftedTokens: this.maxRoundCraftedTokens,
+      savedTokensVsAppend: this.totalSavedTokensVsAppend,
+      evidenceHitRate: this.memory.getEvidenceHitRate(),
+      flagSecFindings: this.memory.getTotalFlagSecFindingsCount(),
+      verifyRejects: this.verifyRejects,
+      system2Escalations: this.system2Escalations,
+      outcome,
+      wallMs,
+      localTokens: this.localTokensUsed,
+      cloudUsd: this.cloudUsdUsed
+    })
+  }
+}

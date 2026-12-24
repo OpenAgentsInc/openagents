@@ -18,6 +18,34 @@ export {
   type CapabilityProvenanceItem
 }
 
+export const TurnExecutionStrategy = Schema.Literals(["kv-append", "zeratul-crafted"])
+export type TurnExecutionStrategy = typeof TurnExecutionStrategy.Type
+
+export function isZeratulStrategyModelId(modelId: string | undefined | null): boolean {
+  if (!modelId) return false
+  const lower = modelId.trim().toLowerCase()
+  return (
+    lower === "psionic/zeratul" ||
+    lower === "zeratul" ||
+    lower === "agent/zeratul" ||
+    lower === "local/zeratul"
+  )
+}
+
+export function resolveTurnExecutionStrategy(input: {
+  readonly executionStrategy?: TurnExecutionStrategy | undefined
+  readonly model?: string | undefined
+  readonly isSubagentTurn?: boolean | undefined
+}): TurnExecutionStrategy {
+  if (input.isSubagentTurn === true) {
+    return "kv-append"
+  }
+  if (input.executionStrategy !== undefined) {
+    return input.executionStrategy
+  }
+  return isZeratulStrategyModelId(input.model) ? "zeratul-crafted" : "kv-append"
+}
+
 export const PSIONIC_WIRE_HEADER = "X-Psionic-Wire" as const
 export const PSIONIC_WIRE_V2 = "v2" as const
 export const OA_DECODER_COMMENT_PREFIX = ": oa-decoder " as const

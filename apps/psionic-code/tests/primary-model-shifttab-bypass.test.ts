@@ -158,6 +158,10 @@ describe("/bypass slash command, Shift+Tab primary model cycling, and Neon/Carbo
 
       const c2 = session.cyclePrimaryModel()
       expect(c2.changed).toBe(true)
+      expect(session.getEndpoint().model).toBe("psionic/zeratul")
+
+      const c3 = session.cyclePrimaryModel()
+      expect(c3.changed).toBe(true)
       expect(session.getEndpoint().model).toBe("local/pq4a")
       return
     }
@@ -206,7 +210,7 @@ describe("/bypass slash command, Shift+Tab primary model cycling, and Neon/Carbo
     expect(toPq4a.kind).toBe("output")
     expect(session.getEndpoint().model).toBe("local/pq4a")
 
-    // Shift+Tab cycles cleanly: PQ4A -> Neon -> Carbon -> Helium -> PQ4A
+    // Shift+Tab cycles cleanly: Zeratul (index 0) -> PQ4A (index 1) -> Neon -> Carbon -> Helium -> Zeratul
     const step1 = session.cyclePrimaryModel()
     expect(step1.changed).toBe(true)
     expect(session.getEndpoint().model).toBe(OPENAGENTS_NEON_MODEL_ID)
@@ -221,6 +225,12 @@ describe("/bypass slash command, Shift+Tab primary model cycling, and Neon/Carbo
 
     const step4 = session.cyclePrimaryModel()
     expect(step4.changed).toBe(true)
+    expect(session.getEndpoint().model).toBe("psionic/zeratul")
+    expect(session.getEndpoint().executionStrategy).toBe("zeratul-crafted")
+
+    const step5 = session.cyclePrimaryModel()
+    expect(step5.changed).toBe(true)
     expect(session.getEndpoint().model).toBe("local/pq4a")
+    expect(session.getEndpoint().executionStrategy).toBe("kv-append")
   })
 })

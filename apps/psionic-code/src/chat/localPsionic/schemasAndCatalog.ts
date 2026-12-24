@@ -20,6 +20,20 @@ import {
   PsionicModelStore,
   type PsionicDownloadProgress
 } from "@openagentsinc/agent/sidecars/store.ts"
+import {
+  buildLoopbackZealotBaseUrl,
+  DEFAULT_ZEALOT_GATE_PORT,
+  downloadZealotSystemOneStack,
+  ensureZeratulStackReady,
+  getCachedZeratulZealotBaseUrl,
+  inspectZeratulZealotStackOnDisk,
+  resolveExistingZealotCartridgePath,
+  stopManagedZealotGateServer,
+  type EnsureZeratulStackReadyOptions,
+  type VerifiedZealotCartridgeOnDisk,
+  type ZeratulStackReadyResult,
+  type ZeratulZealotDiskInspection
+} from "@openagentsinc/agent/sidecars/zeratulZealotStack.ts"
 import { resolveSwarmBinaryPath } from "@openagentsinc/agent/sidecars/swarmSeedManager.ts"
 import type { PsionicServerSandboxInfo } from "../sidecarConfinement.ts"
 import {
@@ -656,6 +670,21 @@ export function discoverInstalledLocalDecisionServer(
 ): InstalledLocalDecisionServer | undefined {
   // Decision model support is disabled in Psionic Code v0.2 (PQ4A-only).
   return undefined
+}
+
+export {
+  buildLoopbackZealotBaseUrl,
+  DEFAULT_ZEALOT_GATE_PORT,
+  downloadZealotSystemOneStack,
+  ensureZeratulStackReady,
+  getCachedZeratulZealotBaseUrl,
+  inspectZeratulZealotStackOnDisk,
+  resolveExistingZealotCartridgePath,
+  stopManagedZealotGateServer,
+  type EnsureZeratulStackReadyOptions,
+  type VerifiedZealotCartridgeOnDisk,
+  type ZeratulStackReadyResult,
+  type ZeratulZealotDiskInspection
 }
 
 export function ensureLocalDecisionServer(

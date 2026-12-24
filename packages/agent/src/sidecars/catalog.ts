@@ -321,6 +321,7 @@ export type PsionicModelFamily =
   | "inkling-2-mini"
   | "qwen4-35b-a3b"
   | "nemotron-3.5-decision-8b"
+  | "zealot-gate-96m"
   | "mistral-5-nano"
   | "muse-glimmer-1.5";
 
@@ -399,6 +400,7 @@ export interface PsionicCompanionFile {
 
 export const QWEN4_MODEL_DIR_NAME = "qwen4-35b-a3b";
 export const NEMOTRON_DECISION_MODEL_DIR_NAME = "nemotron-3.5-decision-8b";
+export const ZEALOT_GATE_MODEL_DIR_NAME = "zealot-gate-96m-q8-v1";
 export const MISTRAL_5_NANO_MODEL_DIR_NAME = "mistral-5-nano";
 export {
   MUSE_GLIMMER_1_5_COMPANIONS,
@@ -786,10 +788,50 @@ export const MISTRAL_5_NANO_MODEL_CATALOG: readonly PsionicModelVariant[] = [
   MISTRAL_5_NANO_MXFP4_VARIANT,
 ];
 
+const ZEALOT_GATE_96M_Q8_V1_REV = "0b4c4cc7e6cb688a3055836390137ed3709bea98";
+const ZEALOT_GATE_96M_Q8_V1_BASE_URL =
+  `https://huggingface.co/OpenAgents/zealot-gate-96m-q8-v1/resolve/${ZEALOT_GATE_96M_Q8_V1_REV}`;
+const ZEALOT_CARTRIDGES_V2_BASE_URL =
+  "https://huggingface.co/OpenAgents/zealot-gate-96m-q8-v1/resolve/main/cartridges-v2";
+
+export const ZEALOT_GATE_96M_Q8_V1_VARIANT: PsionicModelVariant = {
+  id: "zealot-gate-96m-q8-v1",
+  name: "Psionic Zealot Gate 96M Q8 v1 (System One Trunk)",
+  shortLabel: "FeQ8 Int8 · 95.2 MB",
+  architecture:
+    "Psionic FastEncoder 96.0M Symmetric Zero-Safe FeQ8 Int8 + Watchdog + Redact + ZCT1 Cartridges",
+  quantization: "FeQ8",
+  fileName: "zealot-gate-96m-q8-v1.zq8",
+  downloadURL: `${ZEALOT_GATE_96M_Q8_V1_BASE_URL}/zealot-gate-96m-q8-v1.zq8`,
+  expectedBytes: 95_171_520,
+  sha256: "a7674c0e1f7d33844ad6161131f23ac942355454107e077626edfc9f8b1e7a88",
+  diskHeadroomBytes: 32 * 1024 * 1024,
+  minRamGB: 1,
+  minVramGB: 0,
+  sourceURL: "https://huggingface.co/OpenAgents/zealot-gate-96m-q8-v1",
+  isCustom: false,
+  baseVariantId: null,
+  requiresHFToken: false,
+  httpRangeEnd: null,
+  overlayKind: null,
+  modelFamily: "zealot-gate-96m",
+  installDirName: ZEALOT_GATE_MODEL_DIR_NAME,
+  swarm: {
+    piecesRoot: "0e196fc6ba748846e831e7e81b55cacf48f9ad3cc0fcec1b00786edbbe8ebef6",
+    infohashV2: "ef0aea4a33c5e4efd67ea9a8330fec46afbe7705152c6ab99c856c80e2b479e4",
+    repoInfohashV1: "ffaf7e1ba7e2c3d21ab2d42b86a6a21cd7caa56b",
+  },
+};
+
+export const ZEALOT_GATE_MODEL_CATALOG: readonly PsionicModelVariant[] = [
+  ZEALOT_GATE_96M_Q8_V1_VARIANT,
+];
+
 export const PSIONIC_MODEL_CATALOG: readonly PsionicModelVariant[] = [
   ...INKLING_MODEL_CATALOG,
   ...QWEN4_MODEL_CATALOG,
   ...NEMOTRON_DECISION_MODEL_CATALOG,
+  ...ZEALOT_GATE_MODEL_CATALOG,
   ...MISTRAL_5_NANO_MODEL_CATALOG,
   ...MUSE_GLIMMER_1_5_MODEL_CATALOG,
 ];
@@ -1058,10 +1100,131 @@ export const MISTRAL_5_NANO_COMPANIONS: readonly PsionicCompanionFile[] = [
   MISTRAL_5_NANO_TOKENIZER_COMPANION,
 ];
 
+export const ZEALOT_BPE_32K_COMPANION: PsionicCompanionFile = {
+  id: "zealot-bpe-32k",
+  name: "Psionic Zealot 32K ByteLevel BPE Tokenizer",
+  baseVariantId: ZEALOT_GATE_96M_Q8_V1_VARIANT.id,
+  fileName: "zealot-bpe-32k.zbpe",
+  downloadURL: `${ZEALOT_GATE_96M_Q8_V1_BASE_URL}/zealot-bpe-32k.zbpe`,
+  sourceURL: "https://huggingface.co/OpenAgents/zealot-gate-96m-q8-v1",
+  bytes: 129_944,
+  expectedBytes: 129_944,
+  sha256: "ada48017a9beaa5f03a521d2d35fb98757dd5f2d67aa332298a3398312244e99",
+  diskHeadroomBytes: 4 * 1024 * 1024,
+  description: "Psionic Zealot 32,768-vocab ByteLevel BPE tokenizer (130 KB).",
+  optional: true,
+  modelFamily: "zealot-gate-96m",
+  installDirName: ZEALOT_GATE_MODEL_DIR_NAME,
+  swarm: {
+    piecesRoot: "c467df7054e61a4810c130265d8fd398135e00463650c8ac8eef9a1e1a241d19",
+    infohashV2: "42567fe267667ff93d3450a34dcf99fa467aa636e4a0003279a27fc363a253f6",
+    repoInfohashV1: "ffaf7e1ba7e2c3d21ab2d42b86a6a21cd7caa56b",
+  },
+};
+
+export const ZEALOT_EVIDENCE_V2_COMPANION: PsionicCompanionFile = {
+  id: "oa.zealot.evidence.v2",
+  name: "Zealot Cartridge — Evidence Ranking v2 (ZCT1)",
+  baseVariantId: ZEALOT_GATE_96M_Q8_V1_VARIANT.id,
+  fileName: "oa.zealot.evidence.v2.zct1",
+  downloadURL: `${ZEALOT_CARTRIDGES_V2_BASE_URL}/oa.zealot.evidence.v2.zct1`,
+  sourceURL: "https://huggingface.co/OpenAgents/zealot-gate-96m-q8-v1",
+  bytes: 1_748_712,
+  expectedBytes: 1_748_712,
+  sha256: "12972374829d45a8fa39938bb10df2506c22363c1ffe897bd4a2ce9d6ffbf0b2",
+  diskHeadroomBytes: 8 * 1024 * 1024,
+  description: "Wave-1 v2 ZCT1 cartridge for <|cand|> repository file & symbol evidence ranking (1.67 MB).",
+  optional: true,
+  modelFamily: "zealot-gate-96m",
+  installDirName: `${ZEALOT_GATE_MODEL_DIR_NAME}/cartridges-v2`,
+};
+
+export const ZEALOT_FLAG_SEC_V2_COMPANION: PsionicCompanionFile = {
+  id: "oa.zealot.flag-sec.v2",
+  name: "Zealot Cartridge — Security Diff Audit v2 (ZCT1)",
+  baseVariantId: ZEALOT_GATE_96M_Q8_V1_VARIANT.id,
+  fileName: "oa.zealot.flag-sec.v2.zct1",
+  downloadURL: `${ZEALOT_CARTRIDGES_V2_BASE_URL}/oa.zealot.flag-sec.v2.zct1`,
+  sourceURL: "https://huggingface.co/OpenAgents/zealot-gate-96m-q8-v1",
+  bytes: 1_753_368,
+  expectedBytes: 1_753_368,
+  sha256: "876a5689520ed2b68fe82e8999966f3dc37c76b9b62e935aec8517d5618708f3",
+  diskHeadroomBytes: 8 * 1024 * 1024,
+  description: "Wave-1 v2 ZCT1 cartridge for line-level security diff auditing (1.67 MB).",
+  optional: true,
+  modelFamily: "zealot-gate-96m",
+  installDirName: `${ZEALOT_GATE_MODEL_DIR_NAME}/cartridges-v2`,
+};
+
+export const ZEALOT_META_ATTN_V2_COMPANION: PsionicCompanionFile = {
+  id: "oa.zealot.meta-attn.v2",
+  name: "Zealot Cartridge — Meta-Attention Log Pruner v2 (ZCT1)",
+  baseVariantId: ZEALOT_GATE_96M_Q8_V1_VARIANT.id,
+  fileName: "oa.zealot.meta-attn.v2.zct1",
+  downloadURL: `${ZEALOT_CARTRIDGES_V2_BASE_URL}/oa.zealot.meta-attn.v2.zct1`,
+  sourceURL: "https://huggingface.co/OpenAgents/zealot-gate-96m-q8-v1",
+  bytes: 1_751_040,
+  expectedBytes: 1_751_040,
+  sha256: "018ac1e13803d2bd1da54de4a6059cbf34cbbc328b0a2fb1c1181f601dc1e1b1",
+  diskHeadroomBytes: 8 * 1024 * 1024,
+  description: "Wave-1 v2 ZCT1 cartridge for build/test log line salience pruning (1.67 MB).",
+  optional: true,
+  modelFamily: "zealot-gate-96m",
+  installDirName: `${ZEALOT_GATE_MODEL_DIR_NAME}/cartridges-v2`,
+};
+
+export const ZEALOT_VERIFY_V2_COMPANION: PsionicCompanionFile = {
+  id: "oa.zealot.verify.v2",
+  name: "Zealot Cartridge — Completion Verifier v2 (ZCT1)",
+  baseVariantId: ZEALOT_GATE_96M_Q8_V1_VARIANT.id,
+  fileName: "oa.zealot.verify.v2.zct1",
+  downloadURL: `${ZEALOT_CARTRIDGES_V2_BASE_URL}/oa.zealot.verify.v2.zct1`,
+  sourceURL: "https://huggingface.co/OpenAgents/zealot-gate-96m-q8-v1",
+  bytes: 1_750_264,
+  expectedBytes: 1_750_264,
+  sha256: "882ffcf4e7ebdeb7d48606ce4097d4066211a5c8972fa8fcf24b690c8850f778",
+  diskHeadroomBytes: 8 * 1024 * 1024,
+  description: "Wave-1 v2 ZCT1 cartridge for pre-stop verification & masked-failure detection (1.67 MB).",
+  optional: true,
+  modelFamily: "zealot-gate-96m",
+  installDirName: `${ZEALOT_GATE_MODEL_DIR_NAME}/cartridges-v2`,
+};
+
+export const ZEALOT_ROUTE_V2_COMPANION: PsionicCompanionFile = {
+  id: "oa.zealot.route.v2",
+  name: "Zealot Cartridge — Step Router v2 (ZCT1)",
+  baseVariantId: ZEALOT_GATE_96M_Q8_V1_VARIANT.id,
+  fileName: "oa.zealot.route.v2.zct1",
+  downloadURL: `${ZEALOT_CARTRIDGES_V2_BASE_URL}/oa.zealot.route.v2.zct1`,
+  sourceURL: "https://huggingface.co/OpenAgents/zealot-gate-96m-q8-v1",
+  bytes: 1_750_264,
+  expectedBytes: 1_750_264,
+  sha256: "3e711b3e347a4b7961cc7f693c799477d2571dcff2f4f41a658e4a776d05a5e1",
+  diskHeadroomBytes: 8 * 1024 * 1024,
+  description: "Wave-1 v2 ZCT1 cartridge for FAST_LOCAL / THINK_LOCAL / DEEP_FRONTIER routing (1.67 MB).",
+  optional: true,
+  modelFamily: "zealot-gate-96m",
+  installDirName: `${ZEALOT_GATE_MODEL_DIR_NAME}/cartridges-v2`,
+};
+
+export const ZEALOT_CARTRIDGES_V2_COMPANIONS: readonly PsionicCompanionFile[] = [
+  ZEALOT_EVIDENCE_V2_COMPANION,
+  ZEALOT_FLAG_SEC_V2_COMPANION,
+  ZEALOT_META_ATTN_V2_COMPANION,
+  ZEALOT_VERIFY_V2_COMPANION,
+  ZEALOT_ROUTE_V2_COMPANION,
+];
+
+export const ZEALOT_COMPANIONS: readonly PsionicCompanionFile[] = [
+  ZEALOT_BPE_32K_COMPANION,
+  ...ZEALOT_CARTRIDGES_V2_COMPANIONS,
+];
+
 export const PSIONIC_COMPANION_CATALOG: readonly PsionicCompanionFile[] = [
   DSPARK_MTP_COMPANION,
   ...QWEN4_COMPANIONS,
   ...NEMOTRON_DECISION_COMPANIONS,
+  ...ZEALOT_COMPANIONS,
   ...MISTRAL_5_NANO_COMPANIONS,
   ...MUSE_GLIMMER_1_5_COMPANIONS,
 ];
@@ -1073,6 +1236,7 @@ export function resolveVariantModelFamily(
   if (variant.modelFamily) return variant.modelFamily;
   if (variant.id.startsWith("qwen4-")) return "qwen4-35b-a3b";
   if (variant.id.startsWith("nemotron-")) return "nemotron-3.5-decision-8b";
+  if (variant.id.startsWith("zealot-")) return "zealot-gate-96m";
   if (variant.id.startsWith("mistral-5-nano")) return "mistral-5-nano";
   if (variant.id.startsWith("muse-glimmer")) return "muse-glimmer-1.5";
   return "inkling-2-mini";
@@ -1325,13 +1489,21 @@ export function selectRecommendedLocalVariant(
   const contextFloor = opts.contextFloorTokens ?? DEFAULT_QWEN4_CONTEXT_FLOOR_TOKENS;
   const includeAuth = opts.includeAuthRequired === true;
 
+  const allAreNonChatSidecars =
+    catalog.length > 0 &&
+    catalog.every((v) => {
+      const fam = resolveVariantModelFamily(v);
+      return fam === "zealot-gate-96m" || fam === "nemotron-3.5-decision-8b";
+    });
+
   const candidates = catalog
     .filter(
       (v) =>
         !v.isCustom &&
         v.baseVariantId === null &&
         v.expectedBytes > 0 &&
-        (includeAuth || !v.requiresHFToken),
+        (includeAuth || !v.requiresHFToken) &&
+        (allAreNonChatSidecars || resolveVariantModelFamily(v) !== "zealot-gate-96m"),
     )
     .sort((a, b) => {
       const rankDiff = variantCapabilityRank(b) - variantCapabilityRank(a);

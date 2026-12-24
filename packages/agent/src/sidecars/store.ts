@@ -255,6 +255,38 @@ export class PsionicModelStore extends EffectPubSubEmitter {
     return path.join(this.companionDir(companion), companion.fileName)
   }
 
+  private resolveExistingCompanionPath(companion: PsionicCompanionFile = this.companion): string {
+    const canonical = this.companionPath(companion)
+    try {
+      if (fs.statSync(canonical).isFile()) {
+        return canonical
+      }
+    } catch {
+      // Check alternate developer-native cartridge layout below
+    }
+    if (companion.modelFamily === "zealot-gate-96m" && companion.fileName.endsWith(".zct1")) {
+      const nativeBase = path.join(
+        this.rootDir,
+        "zealot-gate-96m-q8-v1",
+        "cartridges-v2-psionic-native"
+      )
+      const candidates = [
+        path.join(nativeBase, companion.id, companion.fileName),
+        path.join(nativeBase, companion.fileName)
+      ]
+      for (const candidate of candidates) {
+        try {
+          if (fs.statSync(candidate).isFile()) {
+            return candidate
+          }
+        } catch {
+          // ignore missing alternate layout
+        }
+      }
+    }
+    return canonical
+  }
+
   companionPartPath(companion: PsionicCompanionFile = this.companion): string {
     return `${this.companionPath(companion)}.part`
   }
@@ -265,7 +297,7 @@ export class PsionicModelStore extends EffectPubSubEmitter {
 
   hasCompanionFile(companion: PsionicCompanionFile = this.companion): boolean {
     try {
-      const st = fs.statSync(this.companionPath(companion))
+      const st = fs.statSync(this.resolveExistingCompanionPath(companion))
       return st.isFile() && st.size > 0
     } catch {
       return false
@@ -283,7 +315,7 @@ export class PsionicModelStore extends EffectPubSubEmitter {
       return false
     }
     try {
-      const targetPath = this.companionPath(companion)
+      const targetPath = this.resolveExistingCompanionPath(companion)
       const st = fs.statSync(targetPath)
       if (!st.isFile() || st.size !== companion.expectedBytes) {
         return false
@@ -329,7 +361,7 @@ export class PsionicModelStore extends EffectPubSubEmitter {
     return readVerifiedCompanionManifestFromDisk({
       companion,
       manifestPath: this.companionManifestPath(companion),
-      companionPath: this.companionPath(companion),
+      companionPath: this.resolveExistingCompanionPath(companion),
       defaultLoops: INKLING_DEFAULT_LOOPS
     })
   }
@@ -338,7 +370,7 @@ export class PsionicModelStore extends EffectPubSubEmitter {
     companion: PsionicCompanionFile,
     sha256: string
   ): Promise<PsionicManifest> {
-    const cPath = this.companionPath(companion)
+    const cPath = this.resolveExistingCompanionPath(companion)
     const stat = await fsp.stat(cPath)
     const loops = companion.modelFamily === "qwen4-35b-a3b" ? 1 : INKLING_DEFAULT_LOOPS
     const manifest: PsionicManifest = {
@@ -366,7 +398,7 @@ export class PsionicModelStore extends EffectPubSubEmitter {
   }
 
   getCompanionStatus(companion: PsionicCompanionFile = this.companion): PsionicCompanionStatus {
-    const cPath = this.companionPath(companion)
+    const cPath = this.resolveExistingCompanionPath(companion)
     const pPath = this.companionPartPath(companion)
     const manifest = this.readVerifiedCompanionManifest(companion)
     const preexistingRecognized =
@@ -1004,7 +1036,7 @@ export class PsionicModelStore extends EffectPubSubEmitter {
         `Cannot verify ${companion.name} while another download or verification is active.`
       )
     }
-    const cPath = this.companionPath(companion)
+    const cPath = this.resolveExistingCompanionPath(companion)
     try {
       const st = await fsp.stat(cPath)
       if (!st.isFile() || st.size <= 0) {

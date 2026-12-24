@@ -613,6 +613,7 @@ export const CORE_PLUGIN_SLASH_COMMAND_MAP: Readonly<Record<string, AnyFirstPart
   reset: CORE_PLUGIN_IDS.sessionCommands,
   model: CORE_PLUGIN_IDS.sessionCommands,
   models: CORE_PLUGIN_IDS.sessionCommands,
+  agent: CORE_PLUGIN_IDS.sessionCommands,
   "upgrade-model": CORE_PLUGIN_IDS.sessionCommands,
   "model-upgrade": CORE_PLUGIN_IDS.sessionCommands,
   effort: CORE_PLUGIN_IDS.sessionCommands,

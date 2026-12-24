@@ -14,8 +14,10 @@ import type {
   EngineSessionTurnDriver,
   EngineTurnError,
   EngineTurnEvent,
-  SupervisedRoundToolRunner
+  SupervisedRoundToolRunner,
+  ZeratulTurnController
 } from "@openagentsinc/agent/psionic-engine/index.ts"
+import { resolveTurnExecutionStrategy } from "@openagentsinc/agent/psionic-engine/index.ts"
 import {
   reconstructChatUsageAndMetricsFromEngineDone,
   type TurnEventSideMetadataStore
@@ -176,6 +178,7 @@ export function completeDrivenModelRound(ctx: {
   readonly effectiveOptions: StreamTurnOptions
   readonly activeTurnEndpoint: ChatEndpoint
   readonly activeDecisionEndpointForTurn: DecisionEndpoint | undefined
+  readonly zeratulController?: ZeratulTurnController | undefined
   readonly effectiveEffort: ReasoningEffortProfile | undefined
   readonly isLocalQwen4: boolean
   readonly effectiveMaxRounds: number
@@ -296,6 +299,7 @@ export function completeDrivenModelRound(ctx: {
       state.sawUsage = true
       state.totalInput += done.usage.inputTokens
       state.totalOutput += done.usage.outputTokens
+      ctx.zeratulController?.recordRoundUsage(done.usage.inputTokens, done.usage.outputTokens)
       if (done.usage.inputTokens > 0) {
         state.lastReportedPromptTokens = done.usage.inputTokens
         state.charsAtLastUsageReport = estimateHistoryChars(turnMessages)
@@ -603,6 +607,7 @@ export function completeDrivenModelRound(ctx: {
         emitChatEvent: emitChat
       })
       if (zeroToolRecovery) {
+        ctx.zeratulController?.memory.setPendingVerifyDirective("Invoke the required tool (`edit`, `write`, `bash`, or `read`) directly in this response instead of narrating your next step.")
         return zeroToolRecovery
       }
 
@@ -716,6 +721,23 @@ export function completeDrivenModelRound(ctx: {
           stallWatchdog.resetOnUserSteering(round + 1)
           state.limitNoticeSent = false
           state.consecutiveReadOnlyRounds = 0
+          emitChat(makeRoundResetNotice("round_advance"))
+          return { kind: "continue", nextRound: round + 1, nextSynthesisMode: "normal" }
+        }
+      }
+
+      if (ctx.zeratulController && !effectiveOptions.signal?.aborted && synthesisMode !== "hard-none" && round + 1 < effectiveMaxRounds) {
+        const zVerdict = yield* ctx.zeratulController.checkStopCompletionEffect({ assistantText: finalText, roundIndex: round, maxRounds: effectiveMaxRounds })
+        if (!zVerdict.allowStop && zVerdict.directive) {
+          emitChat(ChatTurnEvent.cases.SystemOneNotice.make({ component: "zeratul:verify", summary: `${zVerdict.label}: verification required`, latencyMs: zVerdict.latencyMs, fallback: zVerdict.source === "layer1" }))
+          if (finalText.trim().length > 0) {
+            const prevAssist: ChatMessage = { role: "assistant", content: finalText }
+            turnMessages.push(prevAssist)
+            newHistoryEntries.push(prevAssist)
+          }
+          const verifyMsg: ChatMessage = { role: "user", content: zVerdict.directive, provenance: "SystemPolicy" }
+          turnMessages.push(verifyMsg)
+          newHistoryEntries.push(verifyMsg)
           emitChat(makeRoundResetNotice("round_advance"))
           return { kind: "continue", nextRound: round + 1, nextSynthesisMode: "normal" }
         }
@@ -1050,6 +1072,12 @@ export function completeDrivenModelRound(ctx: {
       }
     }
 
+    if (ctx.zeratulController && results.length > 0) {
+      yield* ctx.zeratulController.ingestToolRoundEffect(
+        results.map((r) => ({ toolName: r.effectiveName || r.call.name, rawArgs: r.effectiveRawArgs || r.call.arguments, ok: r.ok, output: r.content, preview: r.preview }))
+      )
+    }
+
     ttsrCoordinator.observeRoundResults(results)
     if (pendingTtsrWarningBlocks.length > 0) {
       appendToLastToolMsg(pendingTtsrWarningBlocks.join("\n\n"))
@@ -1336,7 +1364,15 @@ export function finalizeDrivenTurnDoneEvent(ctx: {
   if (host.depth === 0 && ctx.turnContextInitialized) {
     host.turnSnapshots.finishTurn(turnNumber)
   }
-  if (schedulePostTurnWork && ctx.turnContextInitialized) {
+  const isZeratulCraftedTurn =
+    host.depth === 0 &&
+    resolveTurnExecutionStrategy({
+      executionStrategy: ctx.activeTurnEndpoint.executionStrategy,
+      model: ctx.activeTurnEndpoint.model,
+      isSubagentTurn: host.depth > 0
+    }) === "zeratul-crafted"
+
+  if (schedulePostTurnWork && ctx.turnContextInitialized && !isZeratulCraftedTurn) {
     updatePostTurnSpeculativeCompaction(host.compactionHost, ctx.activeTurnEndpoint, {
       fetchImpl: ctx.fetchImpl
     })

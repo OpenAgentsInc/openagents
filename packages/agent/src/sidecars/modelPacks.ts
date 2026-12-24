@@ -34,6 +34,10 @@ import {
   QWEN4_MODEL_CATALOG,
   QWEN4_MTP_Q4KM_COMPANION,
   QWEN4_PQ4A_LORA_COMPANION,
+  ZEALOT_BPE_32K_COMPANION,
+  ZEALOT_CARTRIDGES_V2_COMPANIONS,
+  ZEALOT_GATE_96M_Q8_V1_VARIANT,
+  ZEALOT_GATE_MODEL_CATALOG,
   getCompanionById,
   selectRecommendedLocalVariant,
   type PsionicCompanionFile,
@@ -52,7 +56,8 @@ export interface LocalModelPack {
     | "psionic-nemochonk-serve"
     | "psionic-glimmer-serve"
     | "psionic-inkling-serve"
-    | "psionic-decision-serve";
+    | "psionic-decision-serve"
+    | "psionic-zealot-gate-serve";
   readonly cloudEquivalentModelId: string;
   readonly requiredCompanionIds: readonly string[];
   readonly defaultCompanionIds: readonly string[];
@@ -248,8 +253,42 @@ export const MUSE_GLIMMER_1_5_MODEL_PACK: LocalModelPack = {
   },
 };
 
+export const ZEALOT_SYSTEM_ONE_PACK: LocalModelPack = {
+  id: "zealot-system-one",
+  displayName: "Zealot System One — 96M FeQ8 + 5× ZCT1 Cartridges",
+  shortName: "Zealot System One",
+  tagline:
+    "Sub-2ms local System One encoder + Evidence, Flag-Sec, MetaAttn, Verify & Route ZCT1 cartridges (~104 MB)",
+  defaultRecommended: true,
+  engineBinary: "psionic-zealot-gate-serve",
+  cloudEquivalentModelId: "openagents/zealot-gate-96m-q8-v1",
+  requiredCompanionIds: [
+    ZEALOT_BPE_32K_COMPANION.id,
+    ...ZEALOT_CARTRIDGES_V2_COMPANIONS.map((c) => c.id),
+  ],
+  defaultCompanionIds: [],
+  optionalCompanionIds: [],
+  selectBaseVariant: (hw) => {
+    const totalExpected =
+      ZEALOT_GATE_96M_Q8_V1_VARIANT.expectedBytes +
+      ZEALOT_BPE_32K_COMPANION.expectedBytes +
+      ZEALOT_CARTRIDGES_V2_COMPANIONS.reduce((sum, c) => sum + c.expectedBytes, 0);
+    const diskOk =
+      hw.freeDiskBytes <= 0 ||
+      hw.freeDiskBytes >= totalExpected + 256 * 1024 * 1024;
+    if (!diskOk) return null;
+    if (hw.systemRamGB > 0 && hw.systemRamGB < ZEALOT_GATE_96M_Q8_V1_VARIANT.minRamGB) {
+      return null;
+    }
+    return selectRecommendedLocalVariant(hw, ZEALOT_GATE_MODEL_CATALOG, {
+      ignoreDiskSpace: true,
+    }) ?? ZEALOT_GATE_96M_Q8_V1_VARIANT;
+  },
+};
+
 export const LOCAL_MODEL_PACKS: readonly LocalModelPack[] = [
   PQ4A_MODEL_PACK,
+  ZEALOT_SYSTEM_ONE_PACK,
   MISTRAL_5_NANO_MODEL_PACK,
   MUSE_GLIMMER_1_5_MODEL_PACK,
   NEMOTRON_DECISION_8B_MODEL_PACK,
@@ -283,6 +322,15 @@ export function getLocalModelPack(id: string): LocalModelPack | undefined {
     return MUSE_GLIMMER_1_5_MODEL_PACK;
   }
   if (
+    lower === "zealot" ||
+    lower === "zealot-system-one" ||
+    lower === "zealot-gate-96m-q8-v1" ||
+    lower === "local/zealot-gate-96m-q8-v1" ||
+    lower === "psionic/zeratul-system-one"
+  ) {
+    return ZEALOT_SYSTEM_ONE_PACK;
+  }
+  if (
     lower === "local/nemotron-3.5-decision-8b" ||
     lower === "nemotron-3.5-decision-8b" ||
     lower === "nemotron-decision-8b" ||
@@ -300,6 +348,32 @@ export function getLocalModelPack(id: string): LocalModelPack | undefined {
     return INKLING_2_MINI_MODEL_PACK;
   }
   return LOCAL_MODEL_PACKS.find((p) => p.id === lower);
+}
+
+/**
+ * Plan the lightweight ~104 MB Zealot System One + 5× ZCT1 cartridge pack alongside a primary
+ * local coding model (`PQ4A` / `Zeratul`).
+ */
+export function planZealotSystemOnePack(
+  hw: PsionicHardwareSelectionReport,
+  alongsideBytes = 0,
+): PlannedLocalModelPack | undefined {
+  const base = ZEALOT_SYSTEM_ONE_PACK.selectBaseVariant(hw);
+  if (!base) return undefined;
+  const companions = resolvePackCompanions(ZEALOT_SYSTEM_ONE_PACK);
+  const companionBytes = companions.reduce((sum, c) => sum + c.expectedBytes, 0);
+  const totalBytes = base.expectedBytes + companionBytes;
+  const requiredDiskBytes = totalBytes + 256 * 1024 * 1024;
+  if (hw.freeDiskBytes > 0 && hw.freeDiskBytes < alongsideBytes + requiredDiskBytes) {
+    return undefined;
+  }
+  return {
+    pack: ZEALOT_SYSTEM_ONE_PACK,
+    baseVariant: base,
+    companions,
+    totalBytes,
+    requiredDiskBytes,
+  };
 }
 
 /**
@@ -402,7 +476,9 @@ export function planFirstRunLocalPack(
     if (inklingBase) {
       alternatives.push(buildPlannedPack(INKLING_2_MINI_MODEL_PACK, inklingBase));
     }
-    const decisionPack = planDecisionModelPack(hw, primary.totalBytes);
+    const decisionPack =
+      planZealotSystemOnePack(hw, primary.totalBytes) ??
+      planDecisionModelPack(hw, primary.totalBytes);
     return {
       tier: "pq4a-ready",
       primary,

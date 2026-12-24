@@ -255,6 +255,12 @@ export function resolveActiveModelLabel(
 ): string | undefined {
   const hit = catalog.find((opt) => opt.id === endpoint.model && opt.baseUrl === endpoint.baseUrl)
   if (hit) return hit.label
+  if (
+    endpoint.model === "psionic/zeratul" ||
+    endpoint.executionStrategy === "zeratul-crafted"
+  ) {
+    return "Zeratul · PQ4A + Zealot"
+  }
   if (endpoint.provider === "psionic-pq4a" || endpoint.model === "local/pq4a") {
     return "PQ4A — Psionic Qwen 4 Abliterated (35B-A3B MoE + surgical L11–L24 LoRA on local Apple Silicon Metal)"
   }

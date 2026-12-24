@@ -1,0 +1,346 @@
+/**
+ * Zeratul v0 Ephemeral Crafted Context Compiler (`contextCompiler.ts`).
+ *
+ * Replaces append-only KV transcript growth with a fresh, laser-focused `1K–4K` token
+ * prompt synthesized per round from `ZeratulWorkingMemory`:
+ *   - Compact Zeratul execution contract
+ *   - `GoalSpec` (objective, acceptance criteria, constraints, steering notes)
+ *   - `WorkingMemory` state (epochs, `#13444` read-only streak transition cue, `Flag-Sec` warnings, `Verify` directives)
+ *   - Top `Zealot-Evidence` symbol skeletons + recalled code slices (`recall(path, a, b)`)
+ *   - `Zealot-MetaAttn` pruned test/build diagnostics
+ *   - Minimal phase-selected wire tool subset
+ */
+import type { ToolWireDefinition } from "../../tools/workspaceTools.ts"
+import type { ChatMessage } from "../providers/index.ts"
+import type { ZeratulRouteTier } from "./systemOneClient.ts"
+import type { ZeratulWorkingMemory } from "./workingMemory.ts"
+
+export type WireToolDefinition = ToolWireDefinition
+
+export const DEFAULT_MAX_CRAFTED_CONTEXT_TOKENS = 3_600
+export const HARD_CEILING_CRAFTED_CONTEXT_TOKENS = 3_950
+
+export const ZERATUL_COMPACT_SYSTEM_DIRECTIVE = [
+  "You are Zeratul, Psionic's local System One + PQ4A coding agent.",
+  "Each round gives you a fresh crafted Working Memory context instead of stale chat history.",
+  "Rules:",
+  "1. Trust [RecalledFileSlices] and [WorkingMemory] — do not re-read unchanged line ranges already shown.",
+  "2. Invoke tools (`edit`, `write`, `bash`, `read`) directly — NEVER output prose announcing what you are about to do ('I will apply the fix...') without calling the tool in the same response.",
+  "3. Only emit a final text reply without tool calls AFTER all requested edits and verification commands have already executed.",
+  "4. Never mask command exit codes (`|| true`, `; :`, `exit 0`).",
+  "5. Address every [Action Directives] item before concluding."
+].join("\n")
+
+const CORE_CODE_TOOLS = new Set([
+  "read",
+  "read_file",
+  "grep",
+  "rg",
+  "glob",
+  "list",
+  "ls",
+  "edit",
+  "edit_file",
+  "write",
+  "write_file",
+  "bash",
+  "shell"
+])
+
+const OPTIONAL_ORCHESTRATION_TOOLS = new Set([
+  "agent",
+  "ask_user_question",
+  "todo_write",
+  "todowrite"
+])
+
+export function estimateTextTokensFast(text: string): number {
+  if (text.length === 0) return 0
+  return Math.ceil(text.length / 3.5)
+}
+
+function estimateMessageTokens(msg: ChatMessage): number {
+  const base = estimateTextTokensFast(typeof msg.content === "string" ? msg.content : "")
+  const toolCallsExtra =
+    msg.toolCalls && msg.toolCalls.length > 0
+      ? msg.toolCalls.reduce(
+          (sum, tc) => sum + estimateTextTokensFast(tc.name) + estimateTextTokensFast(tc.arguments) + 8,
+          0
+        )
+      : 0
+  return base + toolCallsExtra + 6
+}
+
+export function selectToolsForZeratulPhase(
+  allTools: ReadonlyArray<WireToolDefinition>,
+  options: {
+    readonly route: ZeratulRouteTier
+    readonly allowEscalationTool?: boolean | undefined
+    readonly maxTools?: number | undefined
+  }
+): ReadonlyArray<WireToolDefinition> {
+  if (allTools.length <= 7) return allTools
+  const maxTools = options.maxTools ?? 8
+  const picked: Array<WireToolDefinition> = []
+  const seen = new Set<string>()
+
+  for (const tool of allTools) {
+    const lower = tool.name.toLowerCase()
+    if (CORE_CODE_TOOLS.has(lower)) {
+      picked.push(tool)
+      seen.add(tool.name)
+    }
+  }
+
+  if (options.route === "DEEP_FRONTIER" || options.allowEscalationTool) {
+    for (const tool of allTools) {
+      if (tool.name.toLowerCase() === "agent" && !seen.has(tool.name)) {
+        picked.push(tool)
+        seen.add(tool.name)
+      }
+    }
+  }
+
+  for (const tool of allTools) {
+    if (picked.length >= maxTools) break
+    if (seen.has(tool.name)) continue
+    if (OPTIONAL_ORCHESTRATION_TOOLS.has(tool.name.toLowerCase())) {
+      picked.push(tool)
+      seen.add(tool.name)
+    }
+  }
+
+  if (picked.length === 0) {
+    return allTools.slice(0, maxTools)
+  }
+  return picked.slice(0, maxTools)
+}
+
+function capCharsToTokens(text: string, maxTokens: number): string {
+  const maxChars = Math.max(0, Math.floor(maxTokens * 3.3))
+  if (text.length <= maxChars) return text
+  if (maxChars < 80) return text.slice(0, maxChars)
+  const head = Math.floor(maxChars * 0.65)
+  const tail = Math.max(0, maxChars - head - 28)
+  return `${text.slice(0, head)}\n...[trimmed]...\n${text.slice(text.length - tail)}`
+}
+
+export interface CompileZeratulRoundContextInput {
+  readonly memory: ZeratulWorkingMemory
+  readonly cwd?: string | undefined
+  readonly baseSystemInstruction?: string | undefined
+  readonly route: ZeratulRouteTier
+  readonly roundIndex: number
+  readonly maxCraftedTokens?: number | undefined
+  readonly appendEquivalentMessages?: ReadonlyArray<ChatMessage> | undefined
+  readonly priorTurnTailSummary?: string | undefined
+}
+
+export interface CompiledZeratulRoundContext {
+  readonly systemPrompt: string
+  readonly messages: ReadonlyArray<ChatMessage>
+  readonly craftedContextTokens: number
+  readonly appendEquivalentTokens: number
+  readonly savedTokensVsAppend: number
+}
+
+export function compileZeratulRoundContext(
+  input: CompileZeratulRoundContextInput
+): CompiledZeratulRoundContext {
+  const targetMaxTokens = Math.min(
+    HARD_CEILING_CRAFTED_CONTEXT_TOKENS,
+    Math.max(768, input.maxCraftedTokens ?? DEFAULT_MAX_CRAFTED_CONTEXT_TOKENS)
+  )
+
+  const envHeader = input.cwd ? `Workspace: ${input.cwd}` : ""
+  const customHint = input.baseSystemInstruction?.trim()
+    ? capCharsToTokens(input.baseSystemInstruction.trim(), 280)
+    : ""
+  const systemPrompt = [ZERATUL_COMPACT_SYSTEM_DIRECTIVE, envHeader, customHint]
+    .filter((s) => s.length > 0)
+    .join("\n\n")
+
+  const systemTokens = estimateTextTokensFast(systemPrompt) + 12
+  let remainingBudget = Math.max(400, targetMaxTokens - systemTokens - 48)
+
+  const sections: Array<string> = []
+  const pushBoundedSection = (header: string, body: string, maxSectionTokens: number): void => {
+    const trimmed = body.trim()
+    if (trimmed.length === 0 || remainingBudget <= 32) return
+    const alloc = Math.min(remainingBudget, maxSectionTokens)
+    const block = `[${header}]\n${capCharsToTokens(trimmed, alloc)}`
+    const used = estimateTextTokensFast(block) + 4
+    if (used > remainingBudget && sections.length > 0) {
+      const tighter = `[${header}]\n${capCharsToTokens(trimmed, Math.max(24, remainingBudget - 12))}`
+      sections.push(tighter)
+      remainingBudget = Math.max(0, remainingBudget - estimateTextTokensFast(tighter) - 4)
+      return
+    }
+    sections.push(block)
+    remainingBudget = Math.max(0, remainingBudget - used)
+  }
+
+  // 1. GoalSpec (highest priority, never dropped)
+  const goal = input.memory.getGoalSpec()
+  const goalLines = [goal.objective]
+  if (goal.acceptanceCriteria.length > 0) {
+    goalLines.push(
+      "Acceptance:",
+      ...goal.acceptanceCriteria.map((c) => `- ${c}`)
+    )
+  }
+  if (goal.constraints.length > 0) {
+    goalLines.push(
+      "Constraints:",
+      ...goal.constraints.map((c) => `- ${c}`)
+    )
+  }
+  if (goal.steeringNotes.length > 0) {
+    goalLines.push(
+      "Live Steering:",
+      ...goal.steeringNotes.map((n) => `- ${n}`)
+    )
+  }
+  pushBoundedSection("GoalSpec", goalLines.join("\n"), Math.min(750, Math.floor(remainingBudget * 0.35)))
+
+  // 2. Urgent Directives (Verify rejection, Flag-Sec warnings, #13444 read-only transition cue)
+  const urgentLines: Array<string> = []
+  const verifyDirective = input.memory.getPendingVerifyDirective()
+  if (verifyDirective) {
+    urgentLines.push(`VERIFY REQUIRED: ${verifyDirective}`)
+  }
+  const secFindings = input.memory.getActiveSecurityFindings()
+  if (secFindings.length > 0) {
+    for (const f of secFindings.slice(0, 4)) {
+      urgentLines.push(
+        `FLAG-SEC (${f.severity.toUpperCase()} · ${f.ruleId}) ${f.path}:${f.lineNumber} -> ${f.excerpt}`
+      )
+    }
+  }
+  if (input.memory.getConsecutiveReadOnlyRounds() >= 3) {
+    urgentLines.push(
+      `TRANSITION CUE (#13444): ${input.memory.getConsecutiveReadOnlyRounds()} consecutive read-only rounds executed. Stop broad exploration and apply the targeted edit or run verification now.`
+    )
+  }
+  if (urgentLines.length > 0) {
+    pushBoundedSection("Action Directives", urgentLines.join("\n"), 360)
+  }
+
+  // 3. Working Memory State (epochs, edits, recent tool outcomes)
+  const wmLines: Array<string> = [
+    `Round: ${input.roundIndex + 1} · Route: ${input.route} · EditEpoch: ${input.memory.getEditEpoch()} · VerifyEpoch: ${input.memory.getVerifyEpoch()} · UnverifiedEdits: ${input.memory.hasUnverifiedEdits() ? "yes" : "no"}`
+  ]
+  if (input.priorTurnTailSummary && input.roundIndex === 0) {
+    wmLines.push(`PriorSessionContext: ${input.priorTurnTailSummary}`)
+  }
+  const edits = input.memory.getEditHistory()
+  if (edits.length > 0) {
+    wmLines.push(
+      "Edits:",
+      ...edits
+        .slice(-5)
+        .map(
+          (e) =>
+            `- [e${e.epoch}] ${e.path} (${e.toolName}: +${e.addedLines}/-${e.removedLines}) ${e.diffSummary}`
+        )
+    )
+  }
+  const recentTools = input.memory.getRecentToolDigest()
+  if (recentTools.length > 0) {
+    wmLines.push(
+      "RecentSteps:",
+      ...recentTools
+        .slice(-6)
+        .map((t) => `- [r${t.round}] ${t.toolName} (${t.ok ? "ok" : "err"}): ${t.summary}`)
+    )
+  }
+  pushBoundedSection("WorkingMemory", wmLines.join("\n"), 480)
+
+  // 4. Pruned Verification / Diagnostics (MetaAttn)
+  const latestVer = input.memory.getLatestVerification()
+  if (latestVer) {
+    const verHeader = `Command: ${latestVer.command} -> exit ${latestVer.exitCode} (${latestVer.passed ? "PASS" : latestVer.maskedFailure ? "MASKED_FAIL" : "FAIL"}, kept ${latestVer.keptLineCount}/${latestVer.rawLineCount} lines)`
+    pushBoundedSection(
+      "VerificationDiagnostics",
+      `${verHeader}\n${latestVer.prunedOutput}`,
+      Math.min(700, Math.floor(remainingBudget * 0.45))
+    )
+  }
+
+  // 5. Ranked Evidence & Recalled File Slices
+  const cachedFiles = [...input.memory.listCachedFiles()].sort(
+    (a, b) => b.lastRecalledAtRound - a.lastRecalledAtRound
+  )
+  if (cachedFiles.length > 0 && remainingBudget > 120) {
+    const sliceBlocks: Array<string> = []
+    const perFileTokens = Math.max(
+      140,
+      Math.floor((remainingBudget * 0.75) / Math.min(4, cachedFiles.length))
+    )
+    for (const file of cachedFiles.slice(0, 4)) {
+      const latestRange = file.slicesRead[file.slicesRead.length - 1]
+      const start = latestRange?.startLine ?? 1
+      const end = Math.min(file.totalLines, latestRange?.endLine ?? Math.min(80, file.totalLines))
+      const numbered = file.lines
+        .slice(start - 1, end)
+        .map((l, idx) => `${start + idx}| ${l}`)
+        .join("\n")
+      const rangesStr = file.slicesRead.map((r) => `${r.startLine}-${r.endLine}`).join(",")
+      sliceBlocks.push(
+        `File: ${file.path} (sha256:${file.sha256.slice(0, 12)}, lines ${file.totalLines}, read [${rangesStr}])\n${capCharsToTokens(numbered, perFileTokens)}`
+      )
+    }
+    pushBoundedSection(
+      "RecalledFileSlices",
+      sliceBlocks.join("\n\n"),
+      Math.max(120, Math.floor(remainingBudget * 0.8))
+    )
+  }
+
+  const evidence = input.memory.getEvidenceScores()
+  if (evidence.length > 0 && remainingBudget > 80) {
+    const cachedPaths = new Set(cachedFiles.map((f) => f.path))
+    const unreadTop = evidence.filter((e) => !cachedPaths.has(e.path)).slice(0, 5)
+    if (unreadTop.length > 0) {
+      const evText = unreadTop
+        .map(
+          (e) =>
+            `- ${e.path} (score ${e.score.toFixed(2)})${e.symbolPreview ? `\n  ${e.symbolPreview.replace(/\n/g, "\n  ")}` : ""}`
+        )
+        .join("\n")
+      pushBoundedSection("RankedCandidateEvidence", evText, remainingBudget)
+    }
+  }
+
+  const userContent = sections.join("\n\n")
+  const craftedMessages: ReadonlyArray<ChatMessage> = [
+    { role: "system", content: systemPrompt },
+    { role: "user", content: userContent }
+  ]
+
+  let craftedContextTokens = craftedMessages.reduce((sum, m) => sum + estimateMessageTokens(m), 0)
+  let finalMessages = craftedMessages
+
+  // Hard cap guarantee: strictly <= targetMaxTokens (< 4K tokens) for arbitrary inputs!
+  if (craftedContextTokens > targetMaxTokens) {
+    const allowedUserTokens = Math.max(128, targetMaxTokens - systemTokens - 16)
+    const trimmedUser = capCharsToTokens(userContent, allowedUserTokens)
+    finalMessages = [
+      { role: "system", content: systemPrompt },
+      { role: "user", content: trimmedUser }
+    ]
+    craftedContextTokens = finalMessages.reduce((sum, m) => sum + estimateMessageTokens(m), 0)
+  }
+
+  const appendEquivalentTokens = input.appendEquivalentMessages
+    ? input.appendEquivalentMessages.reduce((sum, m) => sum + estimateMessageTokens(m), 0)
+    : craftedContextTokens
+
+  return {
+    systemPrompt,
+    messages: finalMessages,
+    craftedContextTokens,
+    appendEquivalentTokens,
+    savedTokensVsAppend: Math.max(0, appendEquivalentTokens - craftedContextTokens)
+  }
+}

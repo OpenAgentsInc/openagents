@@ -33,7 +33,9 @@ import {
   PsionicWireHarnessAction,
   PsionicWireHarnessTier,
   ToolCallId,
-  TurnId
+  TurnExecutionStrategy,
+  TurnId,
+  isZeratulStrategyModelId
 } from "../contracts.ts"
 import {
   CachedTokensDetails,
@@ -142,8 +144,21 @@ const NON_PSIONIC_THIRD_PARTY_PROVIDERS: ReadonlySet<string> = new Set([
   "deepseek"
 ])
 
-export function isLocalPsionicQwen4Endpoint(endpoint: { readonly provider: string }): boolean {
-  return endpoint.provider === "psionic-pq4a" || endpoint.provider === "psionic-qwen4"
+export function isLocalPsionicQwen4Endpoint(endpoint: {
+  readonly provider: string
+  readonly model?: string | undefined
+}): boolean {
+  if (endpoint.provider === "psionic-pq4a" || endpoint.provider === "psionic-qwen4") {
+    return true
+  }
+  if (endpoint.provider === "psionic-local") {
+    return (
+      endpoint.model === undefined ||
+      isZeratulStrategyModelId(endpoint.model) ||
+      PQ4A_ALLOWED_LOCAL_MODEL_IDS.has(endpoint.model.trim().toLowerCase())
+    )
+  }
+  return isZeratulStrategyModelId(endpoint.model)
 }
 
 export function isLocalPsionicNemochonkEndpoint(endpoint: { readonly provider: string }): boolean {
@@ -154,7 +169,10 @@ export function isLocalPsionicGlimmerEndpoint(endpoint: { readonly provider: str
   return endpoint.provider === "psionic-glimmer"
 }
 
-export function isLocalPsionicMetalEndpoint(endpoint: { readonly provider: string }): boolean {
+export function isLocalPsionicMetalEndpoint(endpoint: {
+  readonly provider: string
+  readonly model?: string | undefined
+}): boolean {
   return (
     isLocalPsionicQwen4Endpoint(endpoint) ||
     isLocalPsionicNemochonkEndpoint(endpoint) ||
@@ -164,6 +182,7 @@ export function isLocalPsionicMetalEndpoint(endpoint: { readonly provider: strin
 
 export function resolveLocalEndpointSlotLimit(endpoint: {
   readonly provider: string
+  readonly model?: string | undefined
   readonly maxSlots?: number | undefined
 }): number | undefined {
   if (!isLocalPsionicMetalEndpoint(endpoint)) return undefined
@@ -176,6 +195,7 @@ export function resolveLocalEndpointSlotLimit(endpoint: {
 
 export function isSingleSlotLocalEndpoint(endpoint: {
   readonly provider: string
+  readonly model?: string | undefined
   readonly maxSlots?: number | undefined
 }): boolean {
   const limit = resolveLocalEndpointSlotLimit(endpoint)
@@ -276,6 +296,7 @@ export const ChatEndpoint = Schema.Struct({
   protocol: ChatWireProtocol,
   baseUrl: Schema.NonEmptyString,
   model: Schema.NonEmptyString,
+  executionStrategy: Schema.optionalKey(TurnExecutionStrategy),
   apiKey: Schema.optionalKey(Schema.String),
   headers: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   sessionHeader: Schema.optionalKey(Schema.String),
@@ -538,6 +559,10 @@ const MUSE_GLIMMER_ALLOWED_LOCAL_MODEL_IDS = new Set([
   "local/psionic-glimmer"
 ])
 
+export function isSupportedLocalZeratulModel(modelId: string): boolean {
+  return isZeratulStrategyModelId(modelId)
+}
+
 export function isSupportedLocalPq4aModel(modelId: string): boolean {
   return PQ4A_ALLOWED_LOCAL_MODEL_IDS.has(modelId.trim().toLowerCase())
 }
@@ -552,6 +577,7 @@ export function isSupportedLocalMuseGlimmerModel(modelId: string): boolean {
 
 export function isSupportedLocalModel(modelId: string): boolean {
   return (
+    isSupportedLocalZeratulModel(modelId) ||
     isSupportedLocalPq4aModel(modelId) ||
     isSupportedLocalMistral5NanoModel(modelId) ||
     isSupportedLocalMuseGlimmerModel(modelId)
@@ -559,12 +585,22 @@ export function isSupportedLocalModel(modelId: string): boolean {
 }
 
 export function resolveCanonicalLocalPsionicEndpoint(modelId: string): ChatEndpoint | undefined {
+  if (isSupportedLocalZeratulModel(modelId)) {
+    return {
+      provider: "psionic-local",
+      protocol: "openai",
+      baseUrl: "http://127.0.0.1:8093/v1",
+      model: "psionic/zeratul",
+      executionStrategy: "zeratul-crafted"
+    }
+  }
   if (isSupportedLocalPq4aModel(modelId)) {
     return {
       provider: "psionic-pq4a",
       protocol: "openai",
       baseUrl: "http://127.0.0.1:8093/v1",
-      model: "local/pq4a"
+      model: "local/pq4a",
+      executionStrategy: "kv-append"
     }
   }
   if (isSupportedLocalMistral5NanoModel(modelId)) {
@@ -593,6 +629,8 @@ export function isLocalOnlyModelEndpoint(
   const providerLower = endpoint.provider.trim().toLowerCase()
   return (
     modelLower.startsWith("local/") ||
+    modelLower === "psionic/zeratul" ||
+    providerLower === "psionic-local" ||
     providerLower === "psionic-pq4a" ||
     providerLower === "psionic-nemochonk" ||
     providerLower === "psionic-glimmer"

@@ -13,14 +13,7 @@
 import { cloudCapabilities } from "#capabilities/cloud"
 import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
 import {
-  filterModelsForUserVisibility,
-  isOpenAgentsFullCatalogAdmin,
-  OPENAGENTS_CARBON_MODEL_ID,
-  OPENAGENTS_HELIUM_MODEL_ID,
-  OPENAGENTS_NEON_MODEL_ID,
-  optionToEndpoint,
-  type AvailableModelOption,
-  type ChatEndpoint
+  filterModelsForUserVisibility, isOpenAgentsFullCatalogAdmin, isSupportedLocalPq4aModel, isSupportedLocalZeratulModel, OPENAGENTS_CARBON_MODEL_ID, OPENAGENTS_HELIUM_MODEL_ID, OPENAGENTS_NEON_MODEL_ID, optionToEndpoint, PSIONIC_ZERATUL_MODEL_ID, PSIONIC_ZERATUL_PICKER_LABEL, type AvailableModelOption, type ChatEndpoint
 } from "./provider.ts"
 
 export interface PrimaryModelCycleCandidate {
@@ -131,7 +124,67 @@ export function buildPrimaryModelCycleList(input: {
     out.push(candidate)
   }
 
-  // 1. Live local Psionic models first
+  // 1. When local PQ4A is ready (live or installed & auto-bootable), `psionic/zeratul` MUST
+  //    appear FIRST (index 0), immediately followed by raw `local/pq4a` (`kv-append`).
+  const readyZeratulOpt = augmentedCatalog.find(
+    (o) =>
+      (o.id === PSIONIC_ZERATUL_MODEL_ID || isSupportedLocalZeratulModel(o.id)) &&
+      (o.status === "live" || (o.status === "local-installed" && o.localPsionic?.kind === "pq4a"))
+  )
+  const readyPq4aOpt = augmentedCatalog.find(
+    (o) =>
+      (o.id === "local/pq4a" || isSupportedLocalPq4aModel(o.id)) &&
+      (o.status === "live" || (o.status === "local-installed" && o.localPsionic?.kind === "pq4a"))
+  )
+  const currentIsReadyPq4a =
+    (input.currentEndpoint.model === "local/pq4a" ||
+      isSupportedLocalPq4aModel(input.currentEndpoint.model) ||
+      isSupportedLocalZeratulModel(input.currentEndpoint.model)) &&
+    (input.currentEndpoint.provider === "psionic-pq4a" ||
+      input.currentEndpoint.provider === "psionic-local")
+
+  if (readyZeratulOpt || readyPq4aOpt || currentIsReadyPq4a) {
+    const pq4aBaseUrl =
+      readyZeratulOpt?.baseUrl ?? readyPq4aOpt?.baseUrl ?? input.currentEndpoint.baseUrl
+    const pq4aContextLimit =
+      readyZeratulOpt?.contextLimit ??
+      readyPq4aOpt?.contextLimit ??
+      input.currentEndpoint.contextLimit
+    const pq4aMaxSlots =
+      readyZeratulOpt?.maxSlots ?? readyPq4aOpt?.maxSlots ?? input.currentEndpoint.maxSlots
+
+    pushIfAllowed({
+      id: PSIONIC_ZERATUL_MODEL_ID,
+      label: readyZeratulOpt?.label ?? PSIONIC_ZERATUL_PICKER_LABEL,
+      provider: "psionic-local",
+      endpoint: {
+        provider: "psionic-local",
+        protocol: "openai",
+        baseUrl: pq4aBaseUrl,
+        model: PSIONIC_ZERATUL_MODEL_ID,
+        executionStrategy: "zeratul-crafted",
+        ...(pq4aContextLimit !== undefined ? { contextLimit: pq4aContextLimit } : {}),
+        ...(pq4aMaxSlots !== undefined ? { maxSlots: pq4aMaxSlots } : {})
+      }
+    })
+
+    pushIfAllowed({
+      id: "local/pq4a",
+      label: readyPq4aOpt?.label ?? "PQ4A",
+      provider: "psionic-pq4a",
+      endpoint: {
+        provider: "psionic-pq4a",
+        protocol: "openai",
+        baseUrl: pq4aBaseUrl,
+        model: "local/pq4a",
+        executionStrategy: "kv-append",
+        ...(pq4aContextLimit !== undefined ? { contextLimit: pq4aContextLimit } : {}),
+        ...(pq4aMaxSlots !== undefined ? { maxSlots: pq4aMaxSlots } : {})
+      }
+    })
+  }
+
+  // 2. Any other live local Psionic models
   for (const opt of augmentedCatalog) {
     if (
       opt.status === "local-installed" ||
@@ -141,6 +194,14 @@ export function buildPrimaryModelCycleList(input: {
       continue
     }
     if (opt.status === "cloud") continue
+    if (
+      opt.id === PSIONIC_ZERATUL_MODEL_ID ||
+      isSupportedLocalZeratulModel(opt.id) ||
+      opt.id === "local/pq4a" ||
+      isSupportedLocalPq4aModel(opt.id)
+    ) {
+      continue
+    }
     pushIfAllowed({
       id: opt.id,
       label: opt.label,
@@ -212,6 +273,12 @@ export function selectNextPrimaryModel(input: {
   )
   if (currentIdx < 0) {
     currentIdx = candidates.findIndex((c) => modelIdentityKey(c.provider, c.id) === curShort)
+  }
+  if (currentIdx < 0 && isSupportedLocalZeratulModel(input.currentEndpoint.model)) {
+    currentIdx = candidates.findIndex((c) => c.id === PSIONIC_ZERATUL_MODEL_ID)
+  }
+  if (currentIdx < 0 && isSupportedLocalPq4aModel(input.currentEndpoint.model)) {
+    currentIdx = candidates.findIndex((c) => c.id === "local/pq4a")
   }
   if (candidates.length <= 1) {
     const only = candidates[0] ?? {

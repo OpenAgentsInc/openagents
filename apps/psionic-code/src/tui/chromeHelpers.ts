@@ -492,6 +492,7 @@ export interface ChromeController {
   readonly getFooterRightText: () => string
   readonly setWalletBalanceText: (badgeText: string) => void
   readonly setEarnBadgeText: (badgeText: string) => void
+  readonly setZeratulStatusText?: ((badgeText: string) => void) | undefined
   readonly setProvenancePills: (items: ReadonlyArray<CapabilityProvenanceItem> | undefined) => void
   readonly refreshAgentPanel: () => void
   readonly updateChrome: (endpoint?: ChatEndpoint) => void
@@ -887,6 +888,14 @@ export function createChromeController(deps: ChromeControllerDeps): ChromeContro
       !bareModelMode &&
       (session?.isPluginEnabled ? session.isPluginEnabled("psionic/oa-earn") : true)
 
+    const isZeratulActive =
+      active !== undefined &&
+      (active.executionStrategy === "zeratul-crafted" ||
+        active.model.trim().toLowerCase() === "psionic/zeratul" ||
+        active.model.trim().toLowerCase() === "zeratul")
+    const zeratulBadge = isZeratulActive
+      ? (lastZeratulStatusText || "PQ4A + Zealot")
+      : undefined
     const effectiveProvenance = resolveSessionProvenance(session)
     const hud = buildHudFooterSnapshot({
       endpoint: active,
@@ -904,6 +913,7 @@ export function createChromeController(deps: ChromeControllerDeps): ChromeContro
       estimatedContextTokens: session?.getEstimatedContextTokens(),
       contextWindowTokens: session?.getEffectiveContextWindowTokens(),
       reasoningEffort: session?.getReasoningEffort() ?? deps.getActiveEffort(),
+      zeratulBadge,
       persistentMode: session?.isPersistentMode(),
       goalBadge: formatGoalFooterBadge(session?.getGoalStore().getGoal()),
       rsiBadge: formatRsiFooterBadge(session?.getRsiStore().getLoop()),
@@ -1055,6 +1065,11 @@ export function createChromeController(deps: ChromeControllerDeps): ChromeContro
     renderer.requestRender()
   }
 
+  let lastZeratulStatusText = ""
+  const setZeratulStatusText = (statusText: string): void => {
+    lastZeratulStatusText = statusText.trim()
+  }
+
   const setProvenancePills = (items: ReadonlyArray<CapabilityProvenanceItem> | undefined): void => {
     lastExplicitProvenance = sanitizeCapabilityProvenanceList(items)
   }
@@ -1073,6 +1088,7 @@ export function createChromeController(deps: ChromeControllerDeps): ChromeContro
     getFooterRightText,
     setWalletBalanceText,
     setEarnBadgeText,
+    setZeratulStatusText,
     setProvenancePills,
     refreshAgentPanel,
     updateChrome,

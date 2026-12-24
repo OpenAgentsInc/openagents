@@ -1,55 +1,21 @@
 import os from "node:os"
 import * as Effect from "effect/Effect"
 import {
-  ChatEndpoint,
-  ChatProviderError,
-  ChatWireProtocol,
-  ExecutionMode,
-  FLAGSHIP_PSIONIC_PROBES,
-  OPENAGENTS_HELIUM_MODEL_ID,
-  bindProviderRuntime,
-  ensureV1BaseUrl,
-  isSupportedLocalMistral5NanoModel,
-  isSupportedLocalModel,
-  isSupportedLocalMuseGlimmerModel,
-  isSupportedLocalPq4aModel,
-  matchCatalogModel,
-  optionToEndpoint,
-  readEnv,
-  resolveKnownCloudModel,
-  type AvailableModelOption,
-  type ProviderRuntimeAdapter,
-  type ResolveEndpointOptions
+  ChatEndpoint, ChatProviderError, ChatWireProtocol, ExecutionMode, FLAGSHIP_PSIONIC_PROBES, OPENAGENTS_HELIUM_MODEL_ID, bindProviderRuntime, ensureV1BaseUrl, isSupportedLocalMistral5NanoModel, isSupportedLocalModel, isSupportedLocalMuseGlimmerModel, isSupportedLocalPq4aModel, isSupportedLocalZeratulModel, matchCatalogModel, optionToEndpoint, readEnv, resolveKnownCloudModel, type AvailableModelOption, type ProviderRuntimeAdapter, type ResolveEndpointOptions
 } from "@openagentsinc/agent/psionic-engine/providers/index.ts"
 import { cloudCapabilities } from "#capabilities/cloud"
 import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
 import { isExperimentalMistral5NanoEnabled, isExperimentalMuseGlimmerEnabled } from "../features.ts"
-import {
-  CloudEndpointBlockedError,
-  assertLocalPsionicEndpointUrl,
-  isForbiddenCloudEndpointUrl
-} from "../runtime/localInferenceGuard.ts"
+import { CloudEndpointBlockedError, assertLocalPsionicEndpointUrl, isForbiddenCloudEndpointUrl } from "../runtime/localInferenceGuard.ts"
 import { isStrictLoopbackUrl } from "../runtime/loopback.ts"
 import { resolveNetworkFetch } from "../runtime/network.ts"
 import { PSIONIC_CODE_NAME, PSIONIC_CODE_VERSION } from "../version.ts"
 import {
-  discoverInstalledLocalPsionicModels,
-  ensureLocalPsionicServer,
-  getCachedPsionicServerInfo,
-  inspectInstalledPq4aLoraCheckpoint,
-  isPq4aLoraPath,
-  localPsionicProviderName,
-  normalizePsionicProbeCacheKey,
-  probePsionicHealthGenerate,
-  probePsionicServerInfo,
-  probePsionicServerProps
+  discoverInstalledLocalPsionicModels, ensureLocalPsionicServer, ensureZeratulStackReady, getCachedPsionicServerInfo, inspectInstalledPq4aLoraCheckpoint, isPq4aLoraPath, localPsionicProviderName, normalizePsionicProbeCacheKey, probePsionicHealthGenerate, probePsionicServerInfo, probePsionicServerProps
 } from "./localPsionic.ts"
 import { readStoredPreferences } from "./preferences.ts"
 import { probeServerInfoEndpoints } from "./responsesWire.ts"
-import {
-  sanitizeMessagesForCloudEgress,
-  sanitizeWorkspaceSnippetsForCloudEgress
-} from "../systemone/secretRedaction.ts"
+import { sanitizeMessagesForCloudEgress, sanitizeWorkspaceSnippetsForCloudEgress } from "../systemone/secretRedaction.ts"
 
 export const psionicCodeProviderRuntime: ProviderRuntimeAdapter =
   Object.freeze<ProviderRuntimeAdapter>({
@@ -78,133 +44,29 @@ export const psionicCodeProviderRuntime: ProviderRuntimeAdapter =
 const boundProviderRuntime = bindProviderRuntime(psionicCodeProviderRuntime)
 
 export const {
-  shouldNegotiatePsionicWireV2,
-  probeOpenAiModels,
-  hasNegativeEndpointServerInfoCache,
-  getCachedEndpointServerInfo,
-  probeEndpointServerInfo,
-  parseSseDataPayload,
-  isVisionCapableEndpoint,
-  buildDefaultSystemPrompt,
-  buildOpenAgentsCloudEndpoint,
-  markStrictToolsUnsupportedForEndpoint,
-  buildResponsesChainCacheKey,
-  clearResponsesChainStateForSession,
-  supportsResponsesStoreEndpoint,
-  supportsResponsesCompactEndpoint,
-  serializeAnthropicSystemBlocks,
-  serializeAnthropicMessages,
-  resolveLocalPsionicFallbackEndpoints,
-  buildSessionRetryOptions,
-  parseNonStreamingCompletionResponse,
-  recordProviderCacheTelemetry,
-  getEndpointCacheTelemetry,
-  serializeOpenAiMessages,
-  isPsionicStrictToolsOptedOut,
-  supportsStrictToolsEndpoint,
-  supportsStructuralTagEndpoint,
-  buildPsionicPrewarmKey,
-  markPsionicPrefixWarmed,
-  waitForActiveAgentToolStreamEnd,
-  isPsionicPrefixWarmed,
-  supportsMaxNewTokensZeroPrefixSeed,
-  seedPsionicPromptPrefix,
-  prewarmPsionicQwen4Prefix
+  shouldNegotiatePsionicWireV2, probeOpenAiModels, hasNegativeEndpointServerInfoCache, getCachedEndpointServerInfo, probeEndpointServerInfo, parseSseDataPayload, isVisionCapableEndpoint, buildDefaultSystemPrompt, buildOpenAgentsCloudEndpoint, markStrictToolsUnsupportedForEndpoint, buildResponsesChainCacheKey, clearResponsesChainStateForSession, supportsResponsesStoreEndpoint, supportsResponsesCompactEndpoint, serializeAnthropicSystemBlocks, serializeAnthropicMessages, resolveLocalPsionicFallbackEndpoints, buildSessionRetryOptions, parseNonStreamingCompletionResponse, recordProviderCacheTelemetry, getEndpointCacheTelemetry, serializeOpenAiMessages, isPsionicStrictToolsOptedOut, supportsStrictToolsEndpoint, supportsStructuralTagEndpoint, buildPsionicPrewarmKey, markPsionicPrefixWarmed, waitForActiveAgentToolStreamEnd, isPsionicPrefixWarmed, supportsMaxNewTokensZeroPrefixSeed, seedPsionicPromptPrefix, prewarmPsionicQwen4Prefix
 } = boundProviderRuntime
 
 export const buildProviderRequestSpec: typeof boundProviderRuntime.buildProviderRequestSpec = (
-  endpoint,
-  messages,
-  tools,
-  toolChoice,
-  reasoningEffort,
-  workspaceSnippets,
-  stream,
-  sessionId,
-  recoveryMode,
-  maxOutputTokens,
-  extraOptions
-) =>
-  boundProviderRuntime.buildProviderRequestSpec(
-    endpoint,
-    sanitizeMessagesForCloudEgress(endpoint, messages),
-    tools,
-    toolChoice,
-    reasoningEffort,
-    sanitizeWorkspaceSnippetsForCloudEgress(endpoint, workspaceSnippets),
-    stream,
-    sessionId,
-    recoveryMode,
-    maxOutputTokens,
-    extraOptions
-  )
+  endpoint, messages, tools, toolChoice, reasoningEffort, workspaceSnippets, stream, sessionId, recoveryMode, maxOutputTokens, extraOptions
+) => boundProviderRuntime.buildProviderRequestSpec(endpoint, sanitizeMessagesForCloudEgress(endpoint, messages), tools, toolChoice, reasoningEffort, sanitizeWorkspaceSnippetsForCloudEgress(endpoint, workspaceSnippets), stream, sessionId, recoveryMode, maxOutputTokens, extraOptions)
 
 export const requestNonStreamingChatTurnAsync: typeof boundProviderRuntime.requestNonStreamingChatTurnAsync =
-  (endpoint, messages, options) =>
-    boundProviderRuntime.requestNonStreamingChatTurnAsync(
-      endpoint,
-      sanitizeMessagesForCloudEgress(endpoint, messages),
-      options
-    )
+  (endpoint, messages, options) => boundProviderRuntime.requestNonStreamingChatTurnAsync(endpoint, sanitizeMessagesForCloudEgress(endpoint, messages), options)
 
-export const requestNonStreamingChatTurn: typeof boundProviderRuntime.requestNonStreamingChatTurn = (
-  endpoint,
-  messages,
-  options
-) =>
-  boundProviderRuntime.requestNonStreamingChatTurn(
-    endpoint,
-    sanitizeMessagesForCloudEgress(endpoint, messages),
-    options
-  )
+export const requestNonStreamingChatTurn: typeof boundProviderRuntime.requestNonStreamingChatTurn =
+  (endpoint, messages, options) => boundProviderRuntime.requestNonStreamingChatTurn(endpoint, sanitizeMessagesForCloudEgress(endpoint, messages), options)
 
 export const iterateSseEvents: typeof boundProviderRuntime.iterateSseEvents = (
-  initialEndpoint,
-  messages,
-  tools,
-  toolChoice,
-  reasoningEffort,
-  workspaceSnippets,
-  signal,
-  fetchImpl,
-  retryOptions,
-  sessionId,
-  runEffect,
-  recoveryMode,
-  extraSpecOptions
-) =>
-  boundProviderRuntime.iterateSseEvents(
-    initialEndpoint,
-    sanitizeMessagesForCloudEgress(initialEndpoint, messages),
-    tools,
-    toolChoice,
-    reasoningEffort,
-    sanitizeWorkspaceSnippetsForCloudEgress(initialEndpoint, workspaceSnippets),
-    signal,
-    fetchImpl,
-    retryOptions,
-    sessionId,
-    runEffect,
-    recoveryMode,
-    extraSpecOptions
-  )
+  initialEndpoint, messages, tools, toolChoice, reasoningEffort, workspaceSnippets, signal, fetchImpl, retryOptions, sessionId, runEffect, recoveryMode, extraSpecOptions
+) => boundProviderRuntime.iterateSseEvents(initialEndpoint, sanitizeMessagesForCloudEgress(initialEndpoint, messages), tools, toolChoice, reasoningEffort, sanitizeWorkspaceSnippetsForCloudEgress(initialEndpoint, workspaceSnippets), signal, fetchImpl, retryOptions, sessionId, runEffect, recoveryMode, extraSpecOptions)
 
-export const streamChatTurn: typeof boundProviderRuntime.streamChatTurn = (
-  endpoint,
-  messages,
-  options
-) =>
+export const streamChatTurn: typeof boundProviderRuntime.streamChatTurn = (endpoint, messages, options) =>
   boundProviderRuntime.streamChatTurn(
     endpoint,
     sanitizeMessagesForCloudEgress(endpoint, messages),
     options?.workspaceSnippets !== undefined
-      ? {
-          ...options,
-          workspaceSnippets: sanitizeWorkspaceSnippetsForCloudEgress(
-            endpoint,
-            options.workspaceSnippets
-          )
-        }
+      ? { ...options, workspaceSnippets: sanitizeWorkspaceSnippetsForCloudEgress(endpoint, options.workspaceSnippets) }
       : options
   )
 
@@ -221,6 +83,14 @@ export interface DiscoveredCatalog {
   readonly models: ReadonlyArray<AvailableModelOption>
   readonly cloudAuth?: OpenAgentsStoredAuth | undefined
 }
+export const PSIONIC_ZERATUL_MODEL_ID = "psionic/zeratul" as const
+export const PSIONIC_ZERATUL_PICKER_LABEL = "Zeratul · PQ4A + Zealot" as const
+export const PSIONIC_ZERATUL_ALIASES = [
+  "zeratul",
+  "psionic/zeratul",
+  "agent/zeratul"
+] as const
+
 export const OPENAGENTS_FULL_CATALOG_ADMIN_EMAIL = "chris@openagents.com" as const
 export function isOpenAgentsFullCatalogAdmin(
   cloudAuth: { readonly email?: string | undefined } | null | undefined
@@ -237,10 +107,12 @@ export function isPubliclyVisibleModelOption(model: {
   }
   const lower = model.id.trim().toLowerCase()
   return (
+    lower === PSIONIC_ZERATUL_MODEL_ID ||
     lower === "local/pq4a" ||
     lower === "local/mistral-5-nano" ||
     lower === "local/muse-glimmer-1.5" ||
     lower === OPENAGENTS_HELIUM_MODEL_ID ||
+    isSupportedLocalZeratulModel(lower) ||
     isSupportedLocalPq4aModel(lower) ||
     isSupportedLocalMistral5NanoModel(lower) ||
     isSupportedLocalMuseGlimmerModel(lower)
@@ -265,6 +137,10 @@ export async function discoverAvailableModelsDetailed(
   const includeLocal = mode !== "cloud"
   const includeCloud = cloudCapabilities.cloudEnabled && mode !== "local"
   const catalog: Array<AvailableModelOption> = []
+  const installedLocalSpecs = includeLocal
+    ? discoverInstalledLocalPsionicModels(homeDir, env as NodeJS.ProcessEnv)
+    : []
+  const installedPq4aSpec = installedLocalSpecs.find((s) => s.id === "local/pq4a")
   if (includeLocal) {
     const activeProbes = FLAGSHIP_PSIONIC_PROBES.filter((probe) => {
       if (probe.id === "local/mistral-5-nano") return isExperimentalMistral5NanoEnabled(env)
@@ -292,8 +168,27 @@ export async function discoverAvailableModelsDetailed(
         const mergedAliases = [
           ...(m.aliases ?? []),
           ...(probe.aliases ?? []),
-          ...(m.id && m.id !== probe.id ? [m.id] : [])
+          ...(m.id && m.id !== probe.id ? [m.id] : []),
+          ...(probe.id === "local/pq4a" ? ["local/psionic-qwen4-35b-a3b"] : [])
         ]
+        if (probe.id === "local/pq4a" && installedPq4aSpec !== undefined) {
+          catalog.push({
+            id: PSIONIC_ZERATUL_MODEL_ID,
+            label: PSIONIC_ZERATUL_PICKER_LABEL,
+            provider: "psionic-local",
+            protocol: "openai",
+            baseUrl: probe.baseUrl,
+            executionStrategy: "zeratul-crafted",
+            status: "live",
+            ...(resolvedContextLimit !== undefined ? { contextLimit: resolvedContextLimit } : {}),
+            ...(props?.maxSlots !== undefined ? { maxSlots: props.maxSlots } : {}),
+            ...(cachedSummary?.capabilities !== undefined
+              ? { capabilities: cachedSummary.capabilities }
+              : {}),
+            aliases: [...PSIONIC_ZERATUL_ALIASES],
+            localPsionic: installedPq4aSpec
+          })
+        }
         catalog.push({
           id: probe.id,
           label: pq4aActive
@@ -304,6 +199,7 @@ export async function discoverAvailableModelsDetailed(
           provider: probe.provider,
           protocol: "openai",
           baseUrl: probe.baseUrl,
+          ...(probe.id === "local/pq4a" ? { executionStrategy: "kv-append" as const } : {}),
           status: "live",
           ...(resolvedContextLimit !== undefined ? { contextLimit: resolvedContextLimit } : {}),
           ...(props?.maxSlots !== undefined ? { maxSlots: props.maxSlots } : {}),
@@ -329,7 +225,7 @@ export async function discoverAvailableModelsDetailed(
     catalog.push(...cloudDiscovered.models)
   }
   if (includeLocal) {
-    for (const spec of discoverInstalledLocalPsionicModels(homeDir, env as NodeJS.ProcessEnv)) {
+    for (const spec of installedLocalSpecs) {
       const targetUrl = `http://127.0.0.1:${spec.port}/v1`
       const providerName = localPsionicProviderName(spec.kind)
       if (catalog.some((c) => c.baseUrl === targetUrl && c.provider === providerName)) continue
@@ -357,15 +253,30 @@ export async function discoverAvailableModelsDetailed(
                 "pq4a-local",
                 "local/psionic-pq4a",
                 "local/psionic-qwen4-abliterated",
+                "local/psionic-qwen4-35b-a3b",
                 "pq4a",
                 "qwen4-35b-a3b"
               ]
+      if (spec.kind === "pq4a" && !catalog.some((c) => c.id === PSIONIC_ZERATUL_MODEL_ID)) {
+        catalog.push({
+          id: PSIONIC_ZERATUL_MODEL_ID,
+          label: `${PSIONIC_ZERATUL_PICKER_LABEL} (Local)`,
+          provider: "psionic-local",
+          protocol: "openai",
+          baseUrl: targetUrl,
+          executionStrategy: "zeratul-crafted",
+          status: "local-installed",
+          aliases: [...PSIONIC_ZERATUL_ALIASES],
+          localPsionic: spec
+        })
+      }
       catalog.push({
         id: spec.id,
         label: spec.label,
         provider: providerName,
         protocol: "openai",
         baseUrl: targetUrl,
+        ...(spec.kind === "pq4a" ? { executionStrategy: "kv-append" as const } : {}),
         status: "local-installed",
         aliases: specAliases,
         localPsionic: spec
@@ -413,6 +324,32 @@ export function withDownloadableLocalModelsForPicker(
         (canonicalId === "local/mistral-5-nano" && isSupportedLocalMistral5NanoModel(m.id)) ||
         (canonicalId === "local/muse-glimmer-1.5" && isSupportedLocalMuseGlimmerModel(m.id))
     )
+  const hasZeratulEntry = out.some(
+    (m) => m.id.trim().toLowerCase() === PSIONIC_ZERATUL_MODEL_ID || isSupportedLocalZeratulModel(m.id)
+  )
+  const livePq4aEntry = out.find(
+    (m) => m.status === "live" && (m.id === "local/pq4a" || m.provider === "psionic-pq4a")
+  )
+  const installedPq4aForPicker = installedSpecs.find((s) => s.id === "local/pq4a")
+  if (!hasZeratulEntry) {
+    if (livePq4aEntry) {
+      out.unshift({
+        id: PSIONIC_ZERATUL_MODEL_ID, label: PSIONIC_ZERATUL_PICKER_LABEL, provider: "psionic-local", protocol: "openai", baseUrl: livePq4aEntry.baseUrl, executionStrategy: "zeratul-crafted", status: "live",
+        ...(livePq4aEntry.contextLimit !== undefined ? { contextLimit: livePq4aEntry.contextLimit } : {}),
+        ...(livePq4aEntry.maxSlots !== undefined ? { maxSlots: livePq4aEntry.maxSlots } : {}),
+        aliases: [...PSIONIC_ZERATUL_ALIASES],
+        ...(installedPq4aForPicker ? { localPsionic: installedPq4aForPicker } : {})
+      })
+    } else if (installedPq4aForPicker) {
+      out.unshift({
+        id: PSIONIC_ZERATUL_MODEL_ID, label: `${PSIONIC_ZERATUL_PICKER_LABEL} (Local)`, provider: "psionic-local", protocol: "openai", baseUrl: "http://127.0.0.1:8093/v1", executionStrategy: "zeratul-crafted", status: "local-installed", aliases: [...PSIONIC_ZERATUL_ALIASES], localPsionic: installedPq4aForPicker
+      })
+    } else {
+      out.unshift({
+        id: PSIONIC_ZERATUL_MODEL_ID, label: `${PSIONIC_ZERATUL_PICKER_LABEL} (Local · download in /models)`, provider: "psionic-local", protocol: "openai", baseUrl: "http://127.0.0.1:8093/v1", executionStrategy: "zeratul-crafted", status: "not-installed", aliases: [...PSIONIC_ZERATUL_ALIASES]
+      })
+    }
+  }
   if (!hasLocalEntry("local/pq4a", 8093, "psionic-pq4a")) {
     const installedPq4a = installedSpecs.find((s) => s.id === "local/pq4a")
     if (installedPq4a) {
@@ -784,18 +721,32 @@ export const resolveChatSelection = (
       const bootAndReturn = async (
         matched: AvailableModelOption
       ): Promise<ResolvedChatSelection> => {
+        const isZeratulTarget =
+          matched.id === PSIONIC_ZERATUL_MODEL_ID || isSupportedLocalZeratulModel(matched.id)
         const localSpec =
           matched.localPsionic ??
           (options.fetchImpl === undefined &&
-          (matched.provider === "psionic-pq4a" ||
+          (isZeratulTarget ||
+            matched.provider === "psionic-local" ||
+            matched.provider === "psionic-pq4a" ||
             matched.provider === "psionic-nemochonk" ||
             matched.provider === "psionic-glimmer")
-            ? installedSpecsById.get(matched.id)
+            ? installedSpecsById.get(isZeratulTarget ? "local/pq4a" : matched.id)
             : undefined)
         const needsVerify =
           localSpec !== undefined &&
           (matched.status === "local-installed" ||
             (options.fetchImpl === undefined && !verifiedLocalPsionicPorts.has(localSpec.port)))
+
+        if (isZeratulTarget && options.fetchImpl === undefined) {
+          void ensureZeratulStackReady({
+            homeDir,
+            env: env as NodeJS.ProcessEnv,
+            autoDownload: true,
+            onProgress: options.onProgress
+          }).catch(() => undefined)
+        }
+
         if (localSpec && needsVerify) {
           const baseUrl = await ensureLocalPsionicServer(localSpec, {
             onProgress: options.onProgress,
@@ -804,21 +755,36 @@ export const resolveChatSelection = (
           })
           verifiedLocalPsionicPorts.add(localSpec.port)
           const liveModels = await probeOpenAiModels(baseUrl, undefined, fetchImpl, 2000)
-          const liveId =
-            localSpec.kind === "pq4a"
+          const liveId = isZeratulTarget
+            ? PSIONIC_ZERATUL_MODEL_ID
+            : localSpec.kind === "pq4a"
               ? "local/pq4a"
               : localSpec.kind === "nemochonk"
                 ? "local/mistral-5-nano"
                 : localSpec.kind === "glimmer"
                   ? "local/muse-glimmer-1.5"
                   : (liveModels[0]?.id ?? matched.id)
-          const provider = localPsionicProviderName(localSpec.kind)
+          const provider = isZeratulTarget ? "psionic-local" : localPsionicProviderName(localSpec.kind)
           const siblingIds = new Set(
             ["local/pq4a", "local/mistral-5-nano", "local/muse-glimmer-1.5"].filter(
-              (id) => id !== liveId
+              (id) => id !== (localSpec.kind === "pq4a" ? "local/pq4a" : liveId)
             )
           )
           const updatedCatalog = catalog.map((item) => {
+            if (isZeratulTarget && item.id === PSIONIC_ZERATUL_MODEL_ID) {
+              return {
+                ...item,
+                baseUrl,
+                status: "live" as const
+              }
+            }
+            if (localSpec.kind === "pq4a" && item.id === "local/pq4a") {
+              return {
+                ...item,
+                baseUrl,
+                status: "live" as const
+              }
+            }
             if (item.id === matched.id) {
               return {
                 ...item,
@@ -844,7 +810,17 @@ export const resolveChatSelection = (
           return {
             mode,
             cloudAuth,
-            endpoint: { provider, protocol: "openai", baseUrl, model: liveId },
+            endpoint: {
+              provider,
+              protocol: "openai",
+              baseUrl,
+              model: liveId,
+              ...(isZeratulTarget
+                ? { executionStrategy: "zeratul-crafted" as const }
+                : localSpec.kind === "pq4a"
+                  ? { executionStrategy: "kv-append" as const }
+                  : {})
+            },
             catalog: updatedCatalog
           }
         }
@@ -857,11 +833,26 @@ export const resolveChatSelection = (
           !isSupportedLocalModel(explicitModel)
         ) {
           throw new ChatProviderError({
-            message: `Model '${explicitModel}' is not supported in Psionic Code v0.2. Supported local models: 'local/pq4a', 'local/mistral-5-nano', 'local/muse-glimmer-1.5'.`
+            message: `Model '${explicitModel}' is not supported in Psionic Code v0.2. Supported local models: 'local/pq4a', 'local/mistral-5-nano', 'local/muse-glimmer-1.5', 'psionic/zeratul'.`
           })
         }
         const matched = matchCatalogModel(catalog, preferredModel)
         if (matched) return bootAndReturn(matched)
+        if (isSupportedLocalZeratulModel(preferredModel)) {
+          const fallbackLivePq4a = catalog.find(
+            (m) => m.status === "live" && (m.id === "local/pq4a" || m.provider === "psionic-pq4a")
+          )
+          if (fallbackLivePq4a) {
+            return bootAndReturn({
+              ...fallbackLivePq4a,
+              id: PSIONIC_ZERATUL_MODEL_ID,
+              label: PSIONIC_ZERATUL_PICKER_LABEL,
+              provider: "psionic-local",
+              executionStrategy: "zeratul-crafted",
+              aliases: [...PSIONIC_ZERATUL_ALIASES]
+            })
+          }
+        }
         if (explicitModel) {
           const explicitCloud = cloudCapabilities.resolveExplicitCloudSelection({
             explicitModel,
@@ -882,6 +873,14 @@ export const resolveChatSelection = (
               catalog
             }
           }
+        }
+      }
+      // Startup Default Choice Rule: when local PQ4A is installed on disk and the user has NOT
+      // pinned a different model in preferences/CLI (and mode !== "cloud"), default to `psionic/zeratul`!
+      if (!preferredModel && mode !== "cloud") {
+        const readyZeratul = catalog.find((m) => m.id === PSIONIC_ZERATUL_MODEL_ID)
+        if (readyZeratul && readyZeratul.status !== "not-installed") {
+          return bootAndReturn(readyZeratul)
         }
       }
       if (mode !== "cloud") {

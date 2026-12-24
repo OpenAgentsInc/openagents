@@ -25,6 +25,7 @@ import {
   type DeadlineTracker,
   type TurnTimeoutPolicy
 } from "../providers/streamTimeout.ts"
+import type { DecisionEndpoint } from "../providers/systemOneDecision.ts"
 import {
   EngineTurnEvent,
   makeAgentId,
@@ -37,8 +38,11 @@ import {
   type EngineToolCall,
   type EngineUsage,
   type TurnCapabilityInvocationRecord,
+  type TurnExecutionStrategy,
   type TurnId
 } from "./contracts.ts"
+import type { ZeratulTelemetryFrame } from "./zeratul/telemetry.ts"
+import type { ZeratulWorkingMemory } from "./zeratul/workingMemory.ts"
 import {
   PsionicHookBlockedError,
   PsionicPolicyDeniedError,
@@ -100,6 +104,11 @@ export interface EngineTurnExecutionInput {
   readonly model: string
   readonly provider?: string | undefined
   readonly protocol?: "openai" | "openai-responses" | "anthropic" | undefined
+  readonly executionStrategy?: TurnExecutionStrategy | undefined
+  readonly zeratulWorkingMemory?: ZeratulWorkingMemory | undefined
+  readonly explicitZealotEndpoint?: DecisionEndpoint | undefined
+  readonly maxCraftedTokens?: number | undefined
+  readonly onZeratulTrace?: ((frame: ZeratulTelemetryFrame) => void) | undefined
   readonly apiKey?: string | undefined
   readonly headers?: Readonly<Record<string, string>> | undefined
   readonly systemPrompt?: string | undefined

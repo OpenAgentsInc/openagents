@@ -90,6 +90,7 @@ import {
   type PermissionRule,
   type StructuredToolApprovalHandler
 } from "../permissions.ts"
+import { ensureZeratulStackReady } from "../localPsionic.ts"
 import {
   ensureCloudPrimaryModelsInCatalog,
   selectNextPrimaryModel,
@@ -99,6 +100,7 @@ import {
   BACKGROUND_SIDE_INFERENCE_RETRY_OPTIONS,
   isLocalPsionicGlimmerEndpoint,
   isLocalPsionicQwen4Endpoint,
+  isSupportedLocalZeratulModel,
   matchCatalogModel,
   optionToEndpoint,
   prewarmPsionicQwen4Prefix,
@@ -1133,6 +1135,9 @@ export class ChatSessionControlsBase extends ChatSessionBase {
     }
     if (prev !== endpoint.model) {
       this.hooks.scheduleConfigChange("model", prev, endpoint.model, "session")
+    }
+    if (isSupportedLocalZeratulModel(endpoint.model) && !this.bareMode) {
+      void ensureZeratulStackReady({ homeDir: this.homeDir }).catch(() => undefined)
     }
   }
   protected applyModelSwitchRecalibration(nextEndpoint: ChatEndpoint): void {

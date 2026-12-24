@@ -810,13 +810,27 @@ export function makeTranscriptWriter(
           round: entry.round,
           ruleId: entry.ruleId,
           ...(entry.toolName !== undefined ? { toolName: entry.toolName } : {}),
-          action: entry.action,
-          matchedPreview: entry.matchedPreview
-        },
-        { materialize: true, syncFlush: false }
-      )
-    },
-    recordPrefixSnapshot(entry) {
+        action: entry.action,
+        matchedPreview: entry.matchedPreview
+      },
+      { materialize: true, syncFlush: false }
+    )
+  },
+  recordZeratulTrace(frame) {
+    const iso = new Date().toISOString()
+    const dag = nextDagFields()
+    enqueueRecord(
+      {
+        type: "zeratul_trace",
+        ...dag,
+        ts: iso,
+        turn: frame.turnNumber,
+        frame
+      },
+      { materialize: true, syncFlush: true }
+    )
+  },
+  recordPrefixSnapshot(entry) {
       if (entry.sentSystemPrompt === undefined && entry.sentInlineToolsJson === undefined) return
       const MAX_INLINE_START_RECORD_BYTES = 24_576
       if (pendingStartRecord !== undefined && pendingStartRecord.type === "session_start") {

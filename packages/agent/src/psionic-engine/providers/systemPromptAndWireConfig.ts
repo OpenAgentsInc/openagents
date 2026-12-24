@@ -14,6 +14,10 @@ import {
   type StructuralTagSpec
 } from "../responses/index.ts"
 import {
+  isZeratulStrategyModelId,
+  type TurnExecutionStrategy
+} from "../contracts.ts"
+import {
   ChatEndpoint,
   ChatHarnessMetrics,
   ChatMessage,
@@ -720,6 +724,7 @@ export interface AvailableModelOption {
   readonly provider: string
   readonly protocol: ChatWireProtocol
   readonly baseUrl: string
+  readonly executionStrategy?: TurnExecutionStrategy | undefined
   readonly apiKey?: string | undefined
   readonly headers?: Readonly<Record<string, string>> | undefined
   readonly sessionHeader?: string | undefined
@@ -761,11 +766,15 @@ export function optionToEndpoint(
   overrideBaseUrl?: string
 ): ChatEndpoint {
   const baseUrl = overrideBaseUrl ?? option.baseUrl
+  const resolvedStrategy =
+    option.executionStrategy ??
+    (isZeratulStrategyModelId(option.id) ? "zeratul-crafted" : undefined)
   return {
     provider: option.provider,
     protocol: option.protocol,
     baseUrl,
     model: option.id,
+    ...(resolvedStrategy !== undefined ? { executionStrategy: resolvedStrategy } : {}),
     ...(option.apiKey ? { apiKey: option.apiKey } : {}),
     ...(option.headers ? { headers: option.headers } : {}),
     ...(option.sessionHeader ? { sessionHeader: option.sessionHeader } : {}),

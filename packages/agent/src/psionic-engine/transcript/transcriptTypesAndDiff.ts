@@ -10,6 +10,7 @@ import {
   type CapabilityProvenanceItem
 } from "@openagentsinc/shared/plugin-vnext.ts"
 import { type AgentId, type SessionId, type ToolCallId, type TurnId } from "../contracts.ts"
+import type { ZeratulTelemetryFrame } from "../zeratul/telemetry.ts"
 import {
   ChatToolCall,
   ChatTurnMetrics,
@@ -480,6 +481,7 @@ export interface SessionTranscriptWriter {
     readonly sentSystemPrompt?: string | undefined
     readonly sentInlineToolsJson?: string | undefined
   }) => void
+  readonly recordZeratulTrace?: (frame: ZeratulTelemetryFrame) => void
   readonly recordError: (turn: number, message: string, turnId?: TurnId) => void
   readonly flushSync: () => void
   readonly flush: () => Promise<void>
@@ -760,6 +762,13 @@ export type TranscriptRecord =
       readonly toolName?: string | undefined
       readonly action: "interrupt_and_retry" | "inject_warning" | "downgraded_to_approval"
       readonly matchedPreview: string
+    })
+  | (DagFields & {
+      readonly type: "zeratul_trace"
+      readonly ts: string
+      readonly turn: number
+      readonly turnId?: TurnId | undefined
+      readonly frame: ZeratulTelemetryFrame
     })
   | (DagFields & {
       readonly type: "turn_error"

@@ -132,6 +132,7 @@ const NO_ARG_SAFE_NAMES = new Set<string>([
   ...(cloudCapabilities.cloudEnabled ? ["whoami", "credits", "claim"] : []),
   "model",
   "models",
+  "agent",
   "upgrade-model",
   "model-upgrade",
   "effort"

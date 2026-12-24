@@ -201,7 +201,12 @@ export function createChatAppTurnAndSelectionController(
       if (await actions.handleOutputActionOverlays(action)) return
       if (action.switchedEndpoint) {
         const sw = action.switchedEndpoint
+        const isZeratulSwitch =
+          sw.model.trim().toLowerCase() === "psionic/zeratul" ||
+          sw.executionStrategy === "zeratul-crafted"
         if (
+          isZeratulSwitch ||
+          sw.provider === "psionic-local" ||
           sw.provider === "psionic-pq4a" ||
           sw.provider === "psionic-nemochonk" ||
           sw.provider === "psionic-glimmer"
@@ -227,7 +232,9 @@ export function createChatAppTurnAndSelectionController(
                 ? "Muse Glimmer 1.5"
                 : targetPort === 8095
                   ? "Mistral 5 Nano"
-                  : "PQ4A"
+                  : isZeratulSwitch
+                    ? "Zeratul (PQ4A + Zealot)"
+                    : "PQ4A"
             await actions.runBusyTask(
               `Starting ${portModelLabel}…`,
               async () => {
@@ -236,18 +243,21 @@ export function createChatAppTurnAndSelectionController(
                 })
                 if (!booted) return
                 const bootedEndpoint = {
-                  provider: sw.provider,
+                  provider: isZeratulSwitch ? "psionic-local" : sw.provider,
                   protocol: "openai" as const,
                   baseUrl: booted.baseUrl,
-                  model: booted.id,
+                  model: isZeratulSwitch ? "psionic/zeratul" : booted.id,
+                  ...(isZeratulSwitch
+                    ? { executionStrategy: "zeratul-crafted" as const }
+                    : {}),
                   ...(booted.contextWindowTokens !== undefined
                     ? { contextLimit: booted.contextWindowTokens }
                     : {})
                 }
                 session.setEndpoint(bootedEndpoint)
                 saveStoredPreferences({
-                  model: booted.id,
-                  provider: sw.provider,
+                  model: bootedEndpoint.model,
+                  provider: bootedEndpoint.provider,
                   baseUrl: booted.baseUrl
                 })
                 await refreshSelection(ctx.getActiveMode())
@@ -1039,6 +1049,13 @@ export function createChatAppTurnAndSelectionController(
                       if (retrySpec) {
                         chrome.stalledRetryTracker.scheduleRetry(retrySpec)
                         chrome.renderSpinnerFrame()
+                        return
+                      }
+                      if (component === "zeratul:status") {
+                        if (summary.trim().length > 0) {
+                          chrome.setZeratulStatusText?.(summary.trim())
+                          chrome.updateChrome()
+                        }
                         return
                       }
                       if (

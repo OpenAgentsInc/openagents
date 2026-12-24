@@ -36,10 +36,12 @@ import { parseExportArgs } from "../chat/atif.ts"
 import { formatGoalStatusLabel } from "../chat/goalMode.ts"
 import {
   discoverInstalledLocalPsionicModels,
+  ensureZeratulStackReady,
   formatPsionicResidencySummary,
   getCachedPsionicHealthGenerate,
   getCachedPsionicServerInfo,
   inspectInstalledPq4aLoraCheckpoint,
+  inspectZeratulZealotStackOnDisk,
   localPsionicProviderName,
   makeUnsupportedPsionicHealthGenerateResult,
   probePsionicHealthGenerate,
@@ -61,8 +63,11 @@ import {
   isSupportedLocalMistral5NanoModel,
   isSupportedLocalModel,
   isSupportedLocalMuseGlimmerModel,
+  isSupportedLocalZeratulModel,
   matchCatalogModel,
   optionToEndpoint,
+  PSIONIC_ZERATUL_MODEL_ID,
+  PSIONIC_ZERATUL_PICKER_LABEL,
   resolveKnownCloudModel,
   type SessionCacheTelemetrySnapshot
 } from "../chat/provider.ts"
@@ -275,7 +280,7 @@ function formatStatusReportText(
     ...(cloudCapabilities.cloudEnabled ? [`Account:     ${accountLine}`] : []),
     `Provider:    ${ep.provider} (${ep.protocol})`,
     `Endpoint:    ${ep.baseUrl}`,
-    `Model:       ${ep.model}`,
+    `Model:       ${ep.model}${ep.executionStrategy ? ` (${ep.executionStrategy})` : ""}`,
     `Subagents:   ${subModel ? `${subModel}` : `inherit (${ep.model})`}${subEffort ? ` · effort: ${subEffort}` : ""}`,
     `Effort:      ${ctx.getReasoningEffort()}`,
     `Catalog:     ${ctx.getCatalog().length} chat model(s) (/model)`,
@@ -704,11 +709,13 @@ export const SESSION_AND_SURFACE_COMMAND_HANDLERS: Readonly<Record<string, Comma
         }
       }
       if (matched.status === "not-installed") {
+        const modalTarget =
+          matched.id === PSIONIC_ZERATUL_MODEL_ID ? "local/pq4a" : matched.id
         return {
           kind: "output",
           text: `Model '${matched.id}' is not installed on disk yet. Opening /models to download or resume…`,
           openModal: "models",
-          modalArgs: matched.id
+          modalArgs: modalTarget
         }
       }
       if (matched.status === "login-required") {
@@ -733,6 +740,9 @@ export const SESSION_AND_SURFACE_COMMAND_HANDLERS: Readonly<Record<string, Comma
       }
       const nextEndpoint = optionToEndpoint(matched)
       ctx.setEndpoint(nextEndpoint)
+      if (isSupportedLocalZeratulModel(nextEndpoint.model)) {
+        void ensureZeratulStackReady({ homeDir: ctx.getHomeDir?.() }).catch(() => undefined)
+      }
       const recalNotice = ctx.consumeModelSwitchRecalibrationNotice?.()
       return {
         kind: "output",
@@ -797,25 +807,32 @@ export const SESSION_AND_SURFACE_COMMAND_HANDLERS: Readonly<Record<string, Comma
       }
     }
     if (isSupportedLocalModel(args) && ctx.getCatalog().length > 0) {
+      const wantZeratul = isSupportedLocalZeratulModel(args)
       const canonicalTarget = isSupportedLocalMistral5NanoModel(args)
         ? "local/mistral-5-nano"
         : isSupportedLocalMuseGlimmerModel(args)
           ? "local/muse-glimmer-1.5"
           : "local/pq4a"
-      const diskInstalled = discoverInstalledLocalPsionicModels().find(
+      const diskInstalled = discoverInstalledLocalPsionicModels(ctx.getHomeDir?.()).find(
         (spec) => spec.id === canonicalTarget
       )
       if (diskInstalled) {
-        const providerName = localPsionicProviderName(diskInstalled.kind)
+        const providerName = wantZeratul
+          ? "psionic-local"
+          : localPsionicProviderName(diskInstalled.kind)
         const targetUrl = `http://127.0.0.1:${diskInstalled.port}/v1`
+        if (wantZeratul) {
+          void ensureZeratulStackReady({ homeDir: ctx.getHomeDir?.() }).catch(() => undefined)
+        }
         return {
           kind: "boot-local-psionic",
           option: {
-            id: diskInstalled.id,
-            label: diskInstalled.label,
+            id: wantZeratul ? PSIONIC_ZERATUL_MODEL_ID : diskInstalled.id,
+            label: wantZeratul ? PSIONIC_ZERATUL_PICKER_LABEL : diskInstalled.label,
             provider: providerName,
             protocol: "openai",
             baseUrl: targetUrl,
+            ...(wantZeratul ? { executionStrategy: "zeratul-crafted" as const } : {}),
             status: "local-installed",
             localPsionic: diskInstalled
           },
@@ -824,7 +841,7 @@ export const SESSION_AND_SURFACE_COMMAND_HANDLERS: Readonly<Record<string, Comma
       }
       return {
         kind: "output",
-        text: `Model '${canonicalTarget}' is not installed on disk yet. Opening /models to download or resume…`,
+        text: `Model '${wantZeratul ? PSIONIC_ZERATUL_MODEL_ID : canonicalTarget}' is not installed on disk yet. Opening /models to download or resume…`,
         openModal: "models",
         modalArgs: canonicalTarget
       }
@@ -839,6 +856,32 @@ export const SESSION_AND_SURFACE_COMMAND_HANDLERS: Readonly<Record<string, Comma
         : `Switched active model to ${ep.model} (${ep.provider}).`,
       switchedEndpoint: ep
     }
+  },
+
+  agent: (args, raw, ctx, registry) => {
+    const trimmed = args.trim()
+    const lower = trimmed.toLowerCase()
+    if (lower.length === 0 || lower === "status") {
+      const ep = ctx.getEndpoint()
+      const disk = inspectZeratulZealotStackOnDisk({ homeDir: ctx.getHomeDir?.() })
+      const strategy =
+        ep.executionStrategy ?? (isSupportedLocalZeratulModel(ep.model) ? "zeratul-crafted" : "kv-append")
+      return {
+        kind: "output",
+        text: [
+          `Active primary target: ${ep.model} (${ep.provider} · strategy=${strategy})`,
+          `Zealot System One:     ${disk.allArtifactsReady ? `ready (${disk.cartridges.length}/5 ZCT1 v2 cartridges verified)` : `missing [${disk.missingItems.join(", ")}]`}`,
+          "Usage: /agent zeratul | /agent pq4a | /agent status  (or press Shift+Tab to cycle)"
+        ].join("\n")
+      }
+    }
+    const targetModel =
+      lower === "zeratul" || lower === "psionic/zeratul" || lower === "agent/zeratul"
+        ? PSIONIC_ZERATUL_MODEL_ID
+        : lower === "pq4a" || lower === "local/pq4a" || lower === "raw"
+          ? "local/pq4a"
+          : trimmed
+    return SESSION_AND_SURFACE_COMMAND_HANDLERS.model!(targetModel, raw, ctx, registry)
   },
 
   models: (args, _raw, ctx) => {

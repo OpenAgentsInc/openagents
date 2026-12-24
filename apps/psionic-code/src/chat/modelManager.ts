@@ -42,6 +42,7 @@ import {
   PQ4A_MODEL_PACK,
   buildPlannedPack,
   formatGiB,
+  planZealotSystemOnePack,
   type PlannedLocalModelPack
 } from "@openagentsinc/agent/sidecars/modelPacks.ts"
 import {
@@ -935,6 +936,20 @@ export function startBackgroundModelPackDownload(
           emitJobUpdate(rec.snapshot)
         }
       })
+
+      if (modelId === "local/pq4a" && !controller.signal.aborted) {
+        const zealotPlan = planZealotSystemOnePack(hw, planned.totalBytes)
+        if (zealotPlan) {
+          await downloadLocalModelPack(zealotPlan, {
+            homeDir,
+            env,
+            fetchImpl: options.fetchImpl,
+            signal: controller.signal
+          }).catch(() => {
+            // Non-fatal: Zeratul degrades gracefully to Layer-1 + crafted context if Zealot download fails
+          })
+        }
+      }
 
       activeJobs.delete(modelId)
       emitJobUpdate({

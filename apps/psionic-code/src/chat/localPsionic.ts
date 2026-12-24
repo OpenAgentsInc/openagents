@@ -53,6 +53,14 @@ export {
   downloadLocalModelPack,
   discoverInstalledLocalDecisionServer,
   ensureLocalDecisionServer,
+  buildLoopbackZealotBaseUrl,
+  DEFAULT_ZEALOT_GATE_PORT,
+  downloadZealotSystemOneStack,
+  ensureZeratulStackReady,
+  getCachedZeratulZealotBaseUrl,
+  inspectZeratulZealotStackOnDisk,
+  resolveExistingZealotCartridgePath,
+  stopManagedZealotGateServer,
   type Pq4aLoraCheckpointInfo,
   type InstalledLocalPsionicModel,
   type PsionicActiveBackend,
@@ -70,7 +78,11 @@ export {
   type PsionicServerProps,
   type PsionicProbedServerInfo,
   type LocalPackDownloadProgress,
-  type InstalledLocalDecisionServer
+  type InstalledLocalDecisionServer,
+  type EnsureZeratulStackReadyOptions,
+  type VerifiedZealotCartridgeOnDisk,
+  type ZeratulStackReadyResult,
+  type ZeratulZealotDiskInspection
 } from "./localPsionic/schemasAndCatalog.ts"
 
 export {

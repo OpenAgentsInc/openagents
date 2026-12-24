@@ -280,12 +280,18 @@ async function prepareSessionContext(parsed: ParsedCliArgs, headless: boolean) {
     `configured context cwd=${effectiveCwd} bare=${Boolean(parsed.bare)} continue=${Boolean(parsed.continueSession)} resume=${parsed.resume ?? "none"}`,
     { headless }
   )
+  const agentTargetModel =
+    !parsed.model &&
+    parsed.agent &&
+    ["zeratul", "psionic/zeratul", "agent/zeratul"].includes(parsed.agent.trim().toLowerCase())
+      ? "psionic/zeratul"
+      : undefined
   return {
     ok: true as const,
     effectiveCwd,
     worktreeHandle,
     envOverrides,
-    effectiveModel: parsed.model ?? envOverrides.model,
+    effectiveModel: parsed.model ?? agentTargetModel ?? envOverrides.model,
     effectiveEffort: parsed.reasoningEffort ?? envOverrides.effortLevel,
     promptResolution
   }

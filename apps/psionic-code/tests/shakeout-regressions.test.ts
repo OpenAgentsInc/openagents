@@ -188,11 +188,16 @@ describe("programmatic shakeout regressions", () => {
       typeof __PSIONIC_FEATURE_CLOUD__ !== "undefined" && __PSIONIC_FEATURE_CLOUD__
     if (!cloudEnabled) {
       const decEp = await Effect.runPromise(
-        resolveActiveDecisionEndpoint({
-          ...DEFAULT_DECISION_GATE_SETTINGS,
-          enabled: true,
-          explicitBaseUrl: "http://127.0.0.1:8094"
-        })
+        resolveActiveDecisionEndpoint(
+          {
+            ...DEFAULT_DECISION_GATE_SETTINGS,
+            enabled: true,
+            explicitBaseUrl: "http://127.0.0.1:8094"
+          },
+          {
+            fetchImpl: async () => new Response("offline", { status: 503 })
+          }
+        )
       )
       expect(decEp).toBeUndefined()
 

@@ -4,6 +4,7 @@ import {
   buildPsionicCoaxSymbols,
   type Qwen4WorkspaceContextSnippet
 } from "../../providers/qwen4WorkspaceContext.ts"
+import { isZeratulStrategyModelId } from "../contracts.ts"
 import { stripImagesOutsideActiveWindow } from "../compaction/sharedHelpers.ts"
 import {
   PSIONIC_WIRE_HEADER,
@@ -209,7 +210,15 @@ export function buildProviderRequestSpec(
               reasoningEffort
             )
     const resolvedMaxOut = maxOutputTokens ?? (isLocalMetal ? localMaxOut : undefined)
+    const isZeratulCrafted =
+      endpoint.executionStrategy === "zeratul-crafted" ||
+      isZeratulStrategyModelId(endpoint.model)
+    const wireModel =
+      isLocalQwen4 && isZeratulStrategyModelId(endpoint.model)
+        ? "local/pq4a"
+        : endpoint.model
     const storeEnabled =
+      !isZeratulCrafted &&
       extraOptions?.disableResponsesStore !== true &&
       recoveryMode !== "fresh-prefill" &&
       maxOutputTokens !== 0 &&
@@ -250,7 +259,7 @@ export function buildProviderRequestSpec(
       }
     }
     const responsesPayload = buildResponsesRequestBody({
-      model: endpoint.model,
+      model: wireModel,
       messages: preparedMessages,
       tools,
       toolChoice,
@@ -294,8 +303,12 @@ export function buildProviderRequestSpec(
       ? 32768
       : 16384
   const resolvedOpenAiMaxTokens = maxOutputTokens ?? (isLocalMetal ? localMaxOut : cloudMaxTokens)
+  const wireOpenAiModel =
+    isLocalQwen4 && isZeratulStrategyModelId(endpoint.model)
+      ? "local/pq4a"
+      : endpoint.model
   const openAiPayload: OpenAiRequestBody = {
-    model: endpoint.model,
+    model: wireOpenAiModel,
     max_tokens: resolvedOpenAiMaxTokens,
     ...(maxOutputTokens === 0 ? { max_new_tokens: 0 } : {}),
     stream,

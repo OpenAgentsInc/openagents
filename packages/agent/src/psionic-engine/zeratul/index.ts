@@ -1,0 +1,104 @@
+/**
+ * Zeratul v0 — System One + PQ4A Crafted-Context Coding Agent Core (`PsionicEngine`).
+ */
+export {
+  ZERATUL_STACK_PIN_SCHEMA_ID,
+  ZeratulDegradationState,
+  ZeratulCartridgePin,
+  ZeratulExecutorPin,
+  ZeratulStackPin,
+  verifyArtifactBytesSha256,
+  buildZeratulStackPin,
+  type BuildZeratulStackPinInput
+} from "./stackPin.ts"
+
+export {
+  ZeratulLineRange,
+  ZeratulGoalSpec,
+  ZeratulEvidenceEntry,
+  ZeratulFlagSecSeverity,
+  ZeratulFlagSecFinding,
+  ZeratulEditRecord,
+  ZeratulVerificationRecord,
+  ZeratulWorkingMemory,
+  detectMaskedVerificationCommand,
+  buildCompactSymbolSkeleton,
+  extractGoalSpecFromPrompt,
+  type ZeratulCachedFileEntry,
+  type ZeratulRecallResult
+} from "./workingMemory.ts"
+
+export {
+  ZeratulRouteTier,
+  ZeratulSafetyVerdict,
+  combineSafetyVerdictsMonotonic,
+  classifyRouteDeterministic,
+  triageRoundRouteEffect,
+  rankEvidenceCandidatesBatchEffect,
+  pruneLogChunkDeterministic,
+  pruneLogChunkEffect,
+  auditDiffSecurityDeterministic,
+  auditDiffSecurityEffect,
+  verifyTurnCompletionEffect,
+  scrubEscalationBriefingEffect,
+  isVerificationShellCommand,
+  type ZeratulRouteDecision,
+  type CandidateFileInput,
+  type ZeratulVerifyVerdict
+} from "./systemOneClient.ts"
+
+export {
+  MAX_RLM_CHUNK_CHARS,
+  MAX_RLM_CHUNK_LINES,
+  MAX_RLM_CHUNKS_PER_SWEEP,
+  RLM_PRUNE_THRESHOLD_CHARS,
+  chunkLinesForZealot,
+  pruneToolOutputWithRlmEffect,
+  discoverWorkspaceCandidateSkeletons,
+  rankWorkspaceFilesWithRlmEffect,
+  type RlmTextChunk,
+  type PrunedToolOutputResult
+} from "./rlmRuntime.ts"
+
+export {
+  DEFAULT_MAX_CRAFTED_CONTEXT_TOKENS,
+  HARD_CEILING_CRAFTED_CONTEXT_TOKENS,
+  ZERATUL_COMPACT_SYSTEM_DIRECTIVE,
+  estimateTextTokensFast,
+  selectToolsForZeratulPhase,
+  compileZeratulRoundContext,
+  type CompileZeratulRoundContextInput,
+  type CompiledZeratulRoundContext
+} from "./contextCompiler.ts"
+
+export {
+  ZERATUL_TRACE_SCHEMA_ID,
+  ZeratulLatencyBreakdown,
+  ZeratulTelemetryOutcome,
+  ZeratulTelemetryFrame,
+  buildScrubbedZeratulTelemetryFrame,
+  formatCompactTokenCount,
+  formatZeratulStatusSummary
+} from "./telemetry.ts"
+
+export {
+  ZERATUL_CANONICAL_MODEL_ID,
+  ZERATUL_MODEL_ALIASES,
+  isZeratulModelIdentifier,
+  getOrCreateSessionZeratulMemory,
+  clearSessionZeratulMemory,
+  recordSessionZeratulTelemetry,
+  getLatestSessionZeratulTelemetry,
+  recordSessionZeratulStatusSummary,
+  getLatestSessionZeratulStatusSummary,
+  ZeratulTurnController,
+  type ZeratulRoundPreparation,
+  type ZeratulControllerInit
+} from "./controller.ts"
+
+export {
+  createZeratulTurnHooks,
+  type ZeratulTurnHooksInit,
+  type ZeratulPreparedEngineRound,
+  type ZeratulTurnHooks
+} from "./turnLoopHooks.ts"

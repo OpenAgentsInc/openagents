@@ -8,6 +8,12 @@ import { GoalStore } from "../chat/goalMode.ts"
 import { parseAgentPermissionMode, type AgentPermissionMode } from "../chat/permissions.ts"
 import type { ReasoningEffortProfile } from "../chat/preferences.ts"
 import {
+  ensureZeratulStackReady,
+  inspectZeratulZealotStackOnDisk
+} from "../chat/localPsionic.ts"
+import {
+  PSIONIC_ZERATUL_MODEL_ID,
+  isSupportedLocalZeratulModel,
   matchCatalogModel,
   optionToEndpoint,
   resolveCanonicalLocalPsionicEndpoint,
@@ -280,6 +286,53 @@ export function handleClientSlashInput(
       return { kind: "mcp", action: sub, ...(target ? { target } : {}) }
     }
     return { kind: "mcp", action: "status" }
+  }
+  if (cmd === "agent") {
+    const lower = arg.trim().toLowerCase()
+    if (lower.length === 0 || lower === "status") {
+      const ep = state.getEndpoint()
+      const disk = inspectZeratulZealotStackOnDisk()
+      const strategy =
+        ep.executionStrategy ?? (isSupportedLocalZeratulModel(ep.model) ? "zeratul-crafted" : "kv-append")
+      return {
+        kind: "output",
+        text: [
+          `Active primary target: ${ep.model} (${ep.provider} · strategy=${strategy})`,
+          `Zealot System One:     ${disk.allArtifactsReady ? `ready (${disk.cartridges.length}/5 ZCT1 v2 cartridges verified)` : `missing [${disk.missingItems.join(", ")}]`}`,
+          "Usage: /agent zeratul | /agent pq4a | /agent status  (or press Shift+Tab to cycle)"
+        ].join("\n")
+      }
+    }
+    const target =
+      lower === "zeratul" || lower === "psionic/zeratul" || lower === "agent/zeratul"
+        ? PSIONIC_ZERATUL_MODEL_ID
+        : lower === "pq4a" || lower === "local/pq4a" || lower === "raw"
+          ? "local/pq4a"
+          : arg.trim()
+    const match = matchCatalogModel(state.getCatalog(), target)
+    if (match?.localPsionic && match.status === "local-installed") {
+      return { kind: "boot-local-psionic", option: match, spec: match.localPsionic }
+    }
+    if (match?.status === "not-installed") {
+      return {
+        kind: "output",
+        text: `Model '${match.id}' is not installed on disk yet. Opening /models to download or resume…`,
+        openModal: "models",
+        modalArgs: match.id
+      }
+    }
+    const nextEp: ChatEndpoint = match
+      ? optionToEndpoint(match)
+      : (resolveCanonicalLocalPsionicEndpoint(target) ?? { ...state.getEndpoint(), model: target })
+    if (isSupportedLocalZeratulModel(nextEp.model)) {
+      void ensureZeratulStackReady({ autoDownload: true }).catch(() => undefined)
+    }
+    state.setEndpoint(nextEp)
+    return {
+      kind: "output",
+      text: `Switched model to ${nextEp.model} (${nextEp.provider}).`,
+      switchedEndpoint: nextEp
+    }
   }
   if (cmd === "model") {
     if (!arg) return { kind: "output", text: "", openModal: "model" }

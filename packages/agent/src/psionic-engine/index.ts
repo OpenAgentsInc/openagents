@@ -906,6 +906,14 @@ export {
   type VerifySubagentTraceStats
 }
 
+export {
+  TurnExecutionStrategy,
+  isZeratulStrategyModelId,
+  resolveTurnExecutionStrategy
+} from "./contracts.ts"
+
+export * from "./zeratul/index.ts"
+
 export const SkillsRegistryNode = makeLocationNode({
   service: SkillsRegistryService,
   layer: makeSkillsRegistryLayer({ autoWatchOnList: false }),

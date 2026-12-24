@@ -95,6 +95,12 @@ const ALL_BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
     modal: "model"
   },
   {
+    name: "agent",
+    kind: "local-tui",
+    description: "Switch active primary agent (zeratul | pq4a) or inspect Zeratul System One status",
+    argumentHint: "[zeratul|pq4a|status]"
+  },
+  {
     name: "models",
     kind: "local-tui",
     description:

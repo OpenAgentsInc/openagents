@@ -141,6 +141,14 @@ export function formatModelDisplayName(
 ): string {
   const raw = endpoint.model.trim()
   const lower = raw.toLowerCase()
+  if (
+    lower === "psionic/zeratul" ||
+    lower === "zeratul" ||
+    lower === "agent/zeratul" ||
+    lower === "local/zeratul"
+  ) {
+    return "Zeratul"
+  }
   if (lower === "local/pq4a" || lower === "openagents/pq4a" || lower === "pq4a") {
     return "PQ4A"
   }
@@ -257,6 +265,7 @@ export function formatFooterLeft(options: {
   readonly mode: ExecutionMode
   readonly cloudSignedIn?: boolean | undefined
   readonly reasoningEffort?: string | undefined
+  readonly zeratulBadge?: string | undefined
   readonly permissionMode?: string | undefined
   readonly todoSummary?: string | undefined
   readonly persistentMode?: boolean | undefined
@@ -271,6 +280,9 @@ export function formatFooterLeft(options: {
   const modelName = formatModelDisplayName(options.endpoint)
   const effortLabel = formatReasoningEffortLabel(options.reasoningEffort)
   const parts: string[] = [effortLabel ? `${modelName} (${effortLabel})` : modelName]
+  if (options.zeratulBadge && options.zeratulBadge.trim().length > 0) {
+    parts.push(options.zeratulBadge.trim())
+  }
   if (options.mode !== "auto") {
     parts.push(options.mode)
   }
@@ -867,6 +879,7 @@ export interface FooterLeftStyledOptions {
   readonly untrustedWorkspace?: boolean | undefined
   readonly contextMeter?: ContextWindowMeter | undefined
   readonly reasoningEffort?: string | undefined
+  readonly zeratulBadge?: string | undefined
   readonly persistentMode?: boolean | undefined
   readonly goalBadge?: string | undefined
   readonly rsiBadge?: string | undefined
@@ -901,6 +914,10 @@ export function buildFooterLeftStyledText(
   chunks.push(fg(theme.text.primary)(modelName))
   if (effortLabel) {
     chunks.push(fg(theme.text.muted)(` (${effortLabel})`))
+  }
+  if (options.zeratulBadge && options.zeratulBadge.trim().length > 0) {
+    pushSep()
+    chunks.push(fg(theme.text.accent)(options.zeratulBadge.trim()))
   }
 
   if (options.mode !== "auto") {

@@ -57,6 +57,12 @@ import {
 } from "./sessionTypes.ts"
 import { buildWorkspaceToolContext, runForkedSkillForSession } from "./toolSurfaceAssembler.ts"
 import type { CompactionTrigger, LoadedSession, SessionTranscriptWriter } from "./transcript.ts"
+import {
+  clearSessionZeratulMemory,
+  getLatestSessionZeratulStatusSummary,
+  getLatestSessionZeratulTelemetry,
+  type ZeratulTelemetryFrame
+} from "@openagentsinc/agent/psionic-engine/index.ts"
 import { runMultiStepTurn } from "./turnLoop.ts"
 import {
   evaluateRequiredSkillsGate,
@@ -425,7 +431,16 @@ export class ChatSession extends ChatSessionControlsBase {
     this.turn0SentToolsEpoch = undefined
     this.contextDeltaTracker.reset()
     this.epochPinnedSurfaceCache.current = undefined
+    clearSessionZeratulMemory(this.getSessionId())
     this.refreshMemoryPromptSection()
+  }
+
+  getLatestZeratulTelemetry(): ZeratulTelemetryFrame | undefined {
+    return getLatestSessionZeratulTelemetry(this.getSessionId())
+  }
+
+  getLatestZeratulStatusSummary(): string | undefined {
+    return getLatestSessionZeratulStatusSummary(this.getSessionId())
   }
 
   rewind(

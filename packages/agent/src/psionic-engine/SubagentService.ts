@@ -543,6 +543,7 @@ export const makeSubagentService = Effect.fn("PsionicEngine.SubagentService.make
         sessionId: childSessionId,
         turnNumber: 1,
         isSubagentTurn: true,
+        executionStrategy: "kv-append",
         ...(Option.isSome(parentSnapshotsOpt)
           ? { parentSnapshotTurnNumber: parentSnapshotsOpt.value.getLatestTurnNumber() }
           : {}),

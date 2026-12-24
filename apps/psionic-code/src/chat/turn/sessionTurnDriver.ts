@@ -7,7 +7,7 @@
  * outer turn loop).
  */
 import type { DecisionEndpoint } from "@openagentsinc/agent/providers/systemOneDecision.ts"
-import { classifyEngineInterruptSource, type EngineDrivenRoundStepResult, type EngineRoundSynthesisMode, type EngineSessionTurnDriver, type EngineTurnError, type EngineTurnEvent } from "@openagentsinc/agent/psionic-engine/index.ts"
+import { classifyEngineInterruptSource, createZeratulTurnHooks, type EngineDrivenRoundStepResult, type EngineRoundSynthesisMode, type EngineSessionTurnDriver, type EngineTurnError, type EngineTurnEvent, type ZeratulTurnHooks } from "@openagentsinc/agent/psionic-engine/index.ts"
 import { TurnEventSideMetadataStore, buildEngineDoneStepFromChatState, emitChatEventThroughEngine, toEngineProviderError } from "@openagentsinc/agent/psionic-engine/turn/chatTurnEventProjection.ts"
 import { allocateSessionUniqueToolCallId } from "@openagentsinc/agent/psionic-engine/turn/turnHelpers.ts"
 import * as Effect from "effect/Effect"
@@ -108,6 +108,7 @@ export function createChatSessionTurnDriver(
   let activeTurnEndpoint = host.getEndpoint()
   let activeDecisionEndpointForTurn: DecisionEndpoint | undefined
   let selftestFilesEditedSnapshot: () => ReadonlyArray<string> = () => []
+  let zeratulHooks: ZeratulTurnHooks | undefined
 
   const state: SessionDrivenTurnMutableState = {
     sawUsage: false,
@@ -198,6 +199,11 @@ export function createChatSessionTurnDriver(
     doneEv: Extract<EngineTurnEvent, { readonly _tag: "Done" }>
   ): ChatTurnEvent => {
     turnDoneCommitted = true
+    zeratulHooks?.emitTelemetryOnce({
+      roundsExecuted: doneEv.roundsExecuted ?? activeRoundForInterrupt + 1,
+      aborted: false,
+      failed: false
+    })
     return finalizeDrivenTurnDoneEvent({
       host,
       doneEv,
@@ -222,6 +228,13 @@ export function createChatSessionTurnDriver(
   const driver: EngineSessionTurnDriver = {
     onTurnExit: (exitInfo) =>
       Effect.gen(function* () {
+        if (!turnDoneCommitted) {
+          zeratulHooks?.emitTelemetryOnce({
+            roundsExecuted: activeRoundForInterrupt,
+            aborted: exitInfo.signalAborted || exitInfo.interrupted,
+            failed: !exitInfo.signalAborted && !exitInfo.interrupted
+          })
+        }
         runFallbackCleanup(exitInfo.signalAborted || exitInfo.interrupted)
         if (pendingSteerInterruptFibers.length > 0) {
           const fibers = pendingSteerInterruptFibers.splice(0, pendingSteerInterruptFibers.length)
@@ -401,6 +414,7 @@ export function createChatSessionTurnDriver(
                 : { role: "user", content: msg.text, provenance: "UserAuthored" }
             turnMessages.push(chatMsg)
             newHistoryEntries.push(chatMsg)
+            zeratulHooks?.controller?.memory.addSteeringNote(msg.text)
             activeTranscript?.recordUserPrompt(turnNumber, msg.text, turnId, {
               steered: true,
               round: msg.consumedAtRound
@@ -646,6 +660,16 @@ export function createChatSessionTurnDriver(
           onUnrecoverableTurnError: handleEscapedTurnError
         })
 
+        const srvInfo = getCachedPsionicServerInfo(activeTurnEndpoint.baseUrl)?.props
+        zeratulHooks = createZeratulTurnHooks({
+          executionStrategy: activeTurnEndpoint.executionStrategy, model: activeTurnEndpoint.model,
+          isSubagentTurn: host.depth > 0, sessionId, turnId, turnNumber, prompt: expanded.promptForModel,
+          cwd: host.getCwd(), homeDir: host.homeDir, fetchImpl: effectiveOptions.fetchImpl, fileStateCache: host.fileStateCache,
+          explicitZealotEndpoint: activeDecisionEndpointForTurn,
+          executorInfo: { modelId: "local/pq4a", variantId: srvInfo?.modelId ?? "qwen4-35b-a3b", dflashReady: srvInfo?.dflashReady ?? false, backend: "metal" },
+          onTrace: (frame) => host.getTranscript()?.recordZeratulTrace?.(frame)
+        })
+
         const executeRound = (roundInput: {
           readonly round: number
           readonly synthesisMode: EngineRoundSynthesisMode
@@ -684,24 +708,26 @@ export function createChatSessionTurnDriver(
                 signal: effectiveOptions.signal
               })
 
-              yield* runRoundCompactionPreflightEffect({
-                host,
-                round,
-                compactionPlan,
-                turnMessages,
-                editCountsByFile: selftestTelemetry.snapshot().editCountsByFile,
-                stallWatchdog,
-                getCompactionMutableState,
-                getMidTurnCompactsThisTurn: () => state.midTurnCompactsThisTurn,
-                noteMidTurnCompacted: () => {
-                  state.lastMidTurnCompactRound = round
-                  state.midTurnCompactsThisTurn += 1
-                },
-                noteAutoCompacted: () => {
-                  state.autoCompactsThisTurn += 1
-                },
-                emitChatEvent: emitChat
-              })
+              if (!zeratulHooks?.active) {
+                yield* runRoundCompactionPreflightEffect({
+                  host,
+                  round,
+                  compactionPlan,
+                  turnMessages,
+                  editCountsByFile: selftestTelemetry.snapshot().editCountsByFile,
+                  stallWatchdog,
+                  getCompactionMutableState,
+                  getMidTurnCompactsThisTurn: () => state.midTurnCompactsThisTurn,
+                  noteMidTurnCompacted: () => {
+                    state.lastMidTurnCompactRound = round
+                    state.midTurnCompactsThisTurn += 1
+                  },
+                  noteAutoCompacted: () => {
+                    state.autoCompactsThisTurn += 1
+                  },
+                  emitChatEvent: emitChat
+                })
+              }
 
               let roundDone: RoundModelDonePayload | undefined
 
@@ -1064,8 +1090,21 @@ export function createChatSessionTurnDriver(
                 })
               }
 
-              const effectiveWireTools =
-                state.consecutiveRoundOverflowAttempts >= 3 && wireTools.length > 6
+              const zeratulRound = zeratulHooks
+                ? yield* zeratulHooks.prepareRoundEffect({
+                    roundIndex: round, availableTools: wireTools,
+                    appendEquivalentMessages: turnMessages.map((m) => ({ role: m.role, content: typeof m.content === "string" ? m.content : "" }))
+                  })
+                : undefined
+              if (zeratulRound) {
+                emitChat(ChatTurnEvent.cases.SystemOneNotice.make({
+                  component: "zeratul:status", summary: zeratulRound.prep.statusSummary, latencyMs: zeratulRound.prep.s1LatencyMs, fallback: zeratulRound.prep.fallback
+                }))
+              }
+
+              const effectiveWireTools = zeratulRound
+                ? zeratulRound.selectedTools
+                : state.consecutiveRoundOverflowAttempts >= 3 && wireTools.length > 6
                   ? (() => {
                       const core = wireTools.filter((t) =>
                         ["bash", "read", "edit", "write", "glob", "grep"].includes(t.name)
@@ -1073,6 +1112,13 @@ export function createChatSessionTurnDriver(
                       return core.length > 0 ? core : wireTools.slice(0, 6)
                     })()
                   : wireTools
+              const messagesForWire: ReadonlyArray<ChatMessage> = zeratulRound
+                ? zeratulRound.chatMessages
+                : turnMessages
+              const effectiveRoundEffort: ReasoningEffortProfile | undefined =
+                zeratulRound && baseReasoningEffort === "auto"
+                  ? zeratulRound.recommendedEffort
+                  : effectiveEffort
 
               state.inFlightPartialText = ""
               state.inFlightPartialReasoning = ""
@@ -1122,10 +1168,10 @@ export function createChatSessionTurnDriver(
               }
 
               const streamResult = yield* Stream.runForEach(
-                streamChatTurn(activeTurnEndpoint, turnMessages, {
+                streamChatTurn(activeTurnEndpoint, messagesForWire, {
                   tools: effectiveWireTools.length > 0 ? effectiveWireTools : wireTools,
                   toolChoice,
-                  reasoningEffort: effectiveEffort,
+                  reasoningEffort: effectiveRoundEffort,
                   workspaceSnippets,
                   sessionId: host.getSessionId(),
                   ...(currentRecoveryMode !== undefined
@@ -1357,7 +1403,8 @@ export function createChatSessionTurnDriver(
                 effectiveOptions,
                 activeTurnEndpoint,
                 activeDecisionEndpointForTurn,
-                effectiveEffort,
+                zeratulController: zeratulHooks?.controller,
+                effectiveEffort: effectiveRoundEffort,
                 isLocalQwen4,
                 effectiveMaxRounds,
                 currentRoundSystemPrompt,

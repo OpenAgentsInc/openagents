@@ -32,6 +32,7 @@ export type ExpectedGgufArchitecture =
   | "inkling2_loop"
   | "qwen4exp"
   | "nemotron_decision"
+  | "zealot_feq8"
   | "nemochonk"
   | "muse-glimmer";
 
@@ -55,6 +56,13 @@ export async function validateGGUFHeader(
 
     if (head.length < 24) {
       return `${baseName} is too small to be a valid GGUF file.`;
+    }
+
+    if (expectedArch === "zealot_feq8") {
+      if (head.length < 24) {
+        return `${baseName} is too small to be a valid Zealot FeQ8 checkpoint.`;
+      }
+      return null;
     }
 
     if (
@@ -170,6 +178,7 @@ export function expectedArchitectureForVariant(
   const family = resolveVariantModelFamily(variant);
   if (family === "qwen4-35b-a3b") return "qwen4exp";
   if (family === "nemotron-3.5-decision-8b") return "nemotron_decision";
+  if (family === "zealot-gate-96m") return "zealot_feq8";
   if (family === "mistral-5-nano") return "nemochonk";
   if (family === "muse-glimmer-1.5") return "muse-glimmer";
   return "inkling2_loop";

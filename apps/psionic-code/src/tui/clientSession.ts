@@ -491,7 +491,7 @@ export async function connectTuiClientSession(
       } satisfies TurnDiffStats)
   }
   const computeEndpointSyncKey = (ep: ChatEndpoint): string =>
-    `${ep.provider}|${ep.protocol}|${ep.baseUrl}|${ep.model}|${String(ep.contextLimit ?? "")}`
+    `${ep.provider}|${ep.protocol}|${ep.baseUrl}|${ep.model}|${ep.executionStrategy ?? ""}|${String(ep.contextLimit ?? "")}`
   const toEndpointConfigPatch = (ep: ChatEndpoint) => ({
     model: ep.model,
     provider: ep.provider,

@@ -891,11 +891,14 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
             canonicalLocal !== undefined
 
           if (isTargetLocal) {
+            const localStrategy =
+              canonicalLocal?.executionStrategy ?? catalogMatch?.executionStrategy
             session.setEndpoint({
               provider: nextProvider,
               protocol: normalizeWireProtocol(patch.protocol, "openai"),
               baseUrl: nextBaseUrl,
               model: nextModel,
+              ...(localStrategy !== undefined ? { executionStrategy: localStrategy } : {}),
               ...(patch.contextLimit !== undefined ? { contextLimit: patch.contextLimit } : {})
             })
             session.prewarmPrefix(options.fetchImpl)
@@ -903,6 +906,7 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
           }
 
           const matchedEndpoint = catalogMatch ? optionToEndpoint(catalogMatch) : undefined
+          const resolvedStrategy = matchedEndpoint?.executionStrategy
           const sameBase = current.baseUrl === nextBaseUrl && current.provider === nextProvider
           const cloudToken = session.getCloudAuth()?.accessToken
           const nextApiKey =
@@ -921,6 +925,7 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
             ),
             baseUrl: nextBaseUrl,
             model: nextModel,
+            ...(resolvedStrategy !== undefined ? { executionStrategy: resolvedStrategy } : {}),
             ...(nextApiKey ? { apiKey: nextApiKey } : {}),
             ...(nextHeaders ? { headers: nextHeaders } : {}),
             ...(nextSessionHeader ? { sessionHeader: nextSessionHeader } : {}),

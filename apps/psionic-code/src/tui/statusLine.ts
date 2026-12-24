@@ -1153,6 +1153,7 @@ export function buildHudFooterSnapshot(options: {
   readonly estimatedContextTokens?: number | undefined
   readonly contextWindowTokens?: number | undefined
   readonly reasoningEffort?: string | undefined
+  readonly zeratulBadge?: string | undefined
   readonly persistentMode?: boolean | undefined
   readonly goalBadge?: string | undefined
   readonly rsiBadge?: string | undefined
@@ -1196,6 +1197,7 @@ export function buildHudFooterSnapshot(options: {
     mode: options.mode,
     cloudSignedIn: options.cloudSignedIn,
     reasoningEffort: options.reasoningEffort,
+    zeratulBadge: options.zeratulBadge,
     permissionMode: options.permissionMode,
     todoSummary: options.todoSummary,
     persistentMode: options.persistentMode,
@@ -1222,6 +1224,7 @@ export function buildHudFooterSnapshot(options: {
       untrustedWorkspace: options.untrustedWorkspace,
       contextMeter,
       reasoningEffort: options.reasoningEffort,
+      zeratulBadge: options.zeratulBadge,
       persistentMode: options.persistentMode,
       goalBadge: options.goalBadge,
       rsiBadge: options.rsiBadge,

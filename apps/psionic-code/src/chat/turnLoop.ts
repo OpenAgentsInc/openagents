@@ -143,6 +143,7 @@ export function runMultiStepTurn(
         model: endpoint.model,
         provider: endpoint.provider,
         protocol: endpoint.protocol,
+        executionStrategy: host.depth > 0 ? "kv-append" : endpoint.executionStrategy,
         apiKey: endpoint.apiKey,
         headers: endpoint.headers,
         systemPrompt: host.getFrozenSystemPrompt?.() ?? host.getSystemPrompt(),

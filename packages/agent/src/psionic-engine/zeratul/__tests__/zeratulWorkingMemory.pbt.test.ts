@@ -1,0 +1,316 @@
+/**
+ * Tear Property-Based Tests (`@anomaly/tear/pbt/vitest`) for Zeratul v0 Working Memory &
+ * Crafted Context Compiler (`packages/agent/src/psionic-engine/zeratul/`):
+ *
+ * 1. Idempotent `recall(path, a, b)` on unchanged SHA-256 content + sorted disjoint range
+ *    coalescing + automatic SHA-256 invalidation when file content mutates.
+ * 2. Strictly monotonic `editEpoch` & `verifyEpoch` + masked-exit invariant (`|| true`, `; :`,
+ *    `; exit 0`) NEVER clearing `hasUnverifiedEdits()`.
+ * 3. Zero unbounded context growth across arbitrary multi-round sequences (`1..35` rounds) of
+ *    verbose file slices, `Flag-Sec` findings, and diagnostics (`craftedContextTokens < 4K`).
+ */
+import { gen, property } from "@anomaly/tear/pbt"
+import { propTest } from "@anomaly/tear/pbt/vitest"
+import { describe, expect } from "vitest"
+import type { ChatMessage } from "../../providers/index.ts"
+import {
+  DEFAULT_MAX_CRAFTED_CONTEXT_TOKENS,
+  HARD_CEILING_CRAFTED_CONTEXT_TOKENS,
+  ZeratulWorkingMemory,
+  compileZeratulRoundContext,
+  detectMaskedVerificationCommand,
+  type ZeratulRouteTier
+} from "../index.ts"
+
+const lineContentGen = gen
+  .array(gen.string({ minLength: 1, maxLength: 80 }), { minLength: 4, maxLength: 64 })
+  .map((lines) => lines.map((l, idx) => `const v_${idx} = ${JSON.stringify(l.replace(/\r|\n/g, " "))}`))
+
+const sliceBoundsGen = gen.tuple(
+  gen.int({ min: 1, max: 70 }),
+  gen.int({ min: 1, max: 70 })
+)
+
+type EpochAction =
+  | { readonly kind: "edit"; readonly fileIdx: number; readonly lines: number }
+  | { readonly kind: "verify_clean"; readonly cmd: string }
+  | { readonly kind: "verify_fail"; readonly exitCode: number }
+  | { readonly kind: "verify_masked"; readonly suffix: "|| true" | "|| :" | "; true" | "; :" | "; exit 0" }
+
+const epochActionGen = gen.oneOf(
+  gen
+    .record({
+      fileIdx: gen.int({ min: 1, max: 4 }),
+      lines: gen.int({ min: 1, max: 30 })
+    })
+    .map((r): EpochAction => ({ kind: "edit", fileIdx: r.fileIdx, lines: r.lines })),
+  gen
+    .constantFrom("pnpm test", "vitest run", "tsc --noEmit")
+    .map((cmd): EpochAction => ({ kind: "verify_clean", cmd })),
+  gen
+    .int({ min: 1, max: 127 })
+    .map((exitCode): EpochAction => ({ kind: "verify_fail", exitCode })),
+  gen
+    .constantFrom<"|| true" | "|| :" | "; true" | "; :" | "; exit 0">(
+      "|| true",
+      "|| :",
+      "; true",
+      "; :",
+      "; exit 0"
+    )
+    .map((suffix): EpochAction => ({ kind: "verify_masked", suffix }))
+)
+
+const routeTierGen = gen.constantFrom<ZeratulRouteTier>(
+  "FAST_LOCAL",
+  "THINK_LOCAL",
+  "DEEP_FRONTIER"
+)
+
+describe("Zeratul v0 Working Memory & Crafted Context Property Invariants", () => {
+  propTest(
+    "recall(path, a, b) is idempotent on unchanged SHA-256, coalesces contiguous/overlapping ranges, and invalidates on content mutation",
+    property(
+      lineContentGen,
+      gen.array(sliceBoundsGen, { minLength: 1, maxLength: 10 }),
+      gen.string({ minLength: 3, maxLength: 40 }),
+      (lines, rawSlices, mutationSuffix, cx) => {
+        const memory = new ZeratulWorkingMemory("Fix bug in src/target.ts and run pnpm test")
+        const originalContent = lines.join("\n")
+
+        let lastSha = ""
+        for (const [rawA, rawB] of rawSlices) {
+          const a = Math.min(rawA, rawB)
+          const b = Math.max(rawA, rawB)
+          const first = memory.recall("src/target.ts", a, b, originalContent)
+          lastSha = first.sha256
+          expect(first.invalidated).toBe(false)
+          expect(first.totalLines).toBe(lines.length)
+          expect(first.startLine).toBeGreaterThanOrEqual(1)
+          expect(first.endLine).toBeGreaterThanOrEqual(first.startLine)
+          expect(first.endLine).toBeLessThanOrEqual(lines.length)
+
+          // Re-recalling any sub-slice inside [first.startLine, first.endLine] MUST be idempotent
+          const mid = Math.floor((first.startLine + first.endLine) / 2)
+          const repeatWithContent = memory.recall("src/target.ts", first.startLine, mid, originalContent)
+          expect(repeatWithContent.alreadyInWorkingMemory).toBe(true)
+          expect(repeatWithContent.invalidated).toBe(false)
+          expect(repeatWithContent.sha256).toBe(lastSha)
+
+          const cachedBeforeRepeat = memory.getFileCacheEntry("src/target.ts")!
+          const rangeCountBefore = cachedBeforeRepeat.slicesRead.length
+
+          const repeatCachedOnly = memory.recall("src/target.ts", mid, first.endLine)
+          expect(repeatCachedOnly.alreadyInWorkingMemory).toBe(true)
+          expect(repeatCachedOnly.invalidated).toBe(false)
+
+          const cachedAfterRepeat = memory.getFileCacheEntry("src/target.ts")!
+          expect(cachedAfterRepeat.slicesRead.length).toBe(rangeCountBefore)
+
+          // Verify coalesced ranges are strictly sorted, non-overlapping, and non-adjacent
+          for (let i = 0; i < cachedAfterRepeat.slicesRead.length; i += 1) {
+            const cur = cachedAfterRepeat.slicesRead[i]!
+            expect(cur.startLine).toBeLessThanOrEqual(cur.endLine)
+            if (i > 0) {
+              const prev = cachedAfterRepeat.slicesRead[i - 1]!
+              expect(cur.startLine).toBeGreaterThan(prev.endLine + 1)
+            }
+          }
+        }
+
+        // Mutating file content MUST change SHA-256, set invalidated: true, and drop stale ranges
+        const cleanSuffix = mutationSuffix.replace(/\r|\n/g, "_")
+        const mutatedContent = `${originalContent}\nexport const mutated = "${cleanSuffix}"`
+        const afterMutation = memory.recall("src/target.ts", 1, 2, mutatedContent)
+        cx.collect(rawSlices.length > 4 ? "many-slices" : "few-slices")
+        expect(afterMutation.invalidated).toBe(true)
+        expect(afterMutation.alreadyInWorkingMemory).toBe(false)
+        expect(afterMutation.sha256).not.toBe(lastSha)
+        expect(memory.getFileCacheEntry("src/target.ts")?.slicesRead).toEqual([
+          { startLine: 1, endLine: 2 }
+        ])
+      }
+    )
+  )
+
+  propTest(
+    "editEpoch and verifyEpoch are strictly monotonic and masked exit codes never clear unverified edits",
+    property(gen.array(epochActionGen, { minLength: 1, maxLength: 30 }), (actions, cx) => {
+      const memory = new ZeratulWorkingMemory("Implement feature and run tests")
+      let prevEditEpoch = 0
+      let prevVerifyEpoch = 0
+      let expectedUnverified = false
+
+      for (const act of actions) {
+        if (act.kind === "edit") {
+          const rec = memory.recordEdit({
+            path: `src/mod_${act.fileIdx}.ts`,
+            toolName: "edit",
+            addedLines: act.lines,
+            removedLines: 1,
+            diffSummary: `Updated ${act.lines} lines`,
+            diffExcerpt: `+export const x = ${act.lines}`
+          })
+          expect(rec.epoch).toBe(prevEditEpoch + 1)
+          expect(memory.getEditEpoch()).toBe(prevEditEpoch + 1)
+          expect(memory.getVerifyEpoch()).toBe(prevVerifyEpoch)
+          prevEditEpoch = rec.epoch
+          expectedUnverified = true
+          expect(memory.hasUnverifiedEdits()).toBe(true)
+        } else if (act.kind === "verify_clean") {
+          expect(detectMaskedVerificationCommand(act.cmd)).toBe(false)
+          const rec = memory.recordVerification({
+            command: act.cmd,
+            exitCode: 0,
+            prunedOutput: "PASS all suites",
+            rawLineCount: 10,
+            keptLineCount: 2
+          })
+          expect(rec.epoch).toBe(prevVerifyEpoch + 1)
+          expect(rec.passed).toBe(true)
+          expect(rec.maskedFailure).toBe(false)
+          prevVerifyEpoch = rec.epoch
+          expectedUnverified = false
+          expect(memory.hasUnverifiedEdits()).toBe(false)
+        } else if (act.kind === "verify_fail") {
+          const rec = memory.recordVerification({
+            command: "vitest run",
+            exitCode: act.exitCode,
+            prunedOutput: "FAIL assertion error",
+            rawLineCount: 25,
+            keptLineCount: 5
+          })
+          expect(rec.epoch).toBe(prevVerifyEpoch + 1)
+          expect(rec.passed).toBe(false)
+          prevVerifyEpoch = rec.epoch
+          expect(memory.hasUnverifiedEdits()).toBe(expectedUnverified)
+        } else {
+          const maskedCmd = `vitest run ${act.suffix}`
+          expect(detectMaskedVerificationCommand(maskedCmd)).toBe(true)
+          const rec = memory.recordVerification({
+            command: maskedCmd,
+            exitCode: 0,
+            prunedOutput: "masked exit 0",
+            rawLineCount: 12,
+            keptLineCount: 3
+          })
+          expect(rec.epoch).toBe(prevVerifyEpoch + 1)
+          expect(rec.maskedFailure).toBe(true)
+          expect(rec.passed).toBe(false)
+          prevVerifyEpoch = rec.epoch
+          // Masked exit 0 MUST NEVER clear unverified edits!
+          expect(memory.hasUnverifiedEdits()).toBe(expectedUnverified)
+        }
+      }
+      cx.collect(expectedUnverified ? "ended-unverified" : "ended-verified")
+    })
+  )
+
+  propTest(
+    "compileZeratulRoundContext enforces zero unbounded context growth (< 4K tokens) across 1..35 noisy rounds",
+    property(
+      gen.int({ min: 1, max: 35 }),
+      gen.int({ min: 1_200, max: HARD_CEILING_CRAFTED_CONTEXT_TOKENS }),
+      routeTierGen,
+      gen.int({ min: 40, max: 220 }),
+      (rounds, maxBudget, route, linesPerFile, cx) => {
+        const memory = new ZeratulWorkingMemory(
+          [
+            "Fix multi-module regression in packages/agent/src/index.ts and verify:",
+            "- Preserve backwards-compatible exports",
+            "- Never use || true or skip failing assertions",
+            "- Run pnpm test before finishing"
+          ].join("\n")
+        )
+
+        const appendHistory: Array<ChatMessage> = [
+          { role: "system", content: "Static large system prompt ".repeat(80) },
+          { role: "user", content: memory.getGoalSpec().objective }
+        ]
+
+        for (let r = 0; r < rounds; r += 1) {
+          const filePath = `src/module_${r % 6}.ts`
+          const bigFile = Array.from(
+            { length: linesPerFile },
+            (_, idx) => `export function fn_${r}_${idx}(input: string): string { return input.trim() + "_${idx}"; }`
+          ).join("\n")
+
+          memory.recall(filePath, 1, Math.min(linesPerFile, 90), bigFile)
+          if (r % 2 === 0) {
+            memory.recordEdit({
+              path: filePath,
+              toolName: "edit",
+              addedLines: 6,
+              removedLines: 2,
+              diffSummary: `Refactored round ${r}`,
+              diffExcerpt: "+export const updated = true;",
+              securityFindings:
+                r % 4 === 0
+                  ? [
+                      {
+                        path: filePath,
+                        lineNumber: 12,
+                        severity: "high",
+                        ruleId: "unsafe-eval",
+                        excerpt: "eval(untrustedInput)",
+                        source: "layer1"
+                      }
+                    ]
+                  : []
+            })
+          } else {
+            memory.recordVerification({
+              command: "vitest run",
+              exitCode: 1,
+              prunedOutput: "AssertionError: expected 42 to equal 43\n  at src/module_0.ts:14:9\n".repeat(12),
+              rawLineCount: 300,
+              keptLineCount: 24
+            })
+          }
+          memory.noteRoundCompleted([
+            { name: "read", ok: true, summary: `Read ${filePath}` },
+            { name: r % 2 === 0 ? "edit" : "bash", ok: r % 2 === 0, summary: `Step ${r}` }
+          ])
+
+          // Append-only baseline accumulates every raw file read & tool dump
+          appendHistory.push(
+            {
+              role: "assistant",
+              content: `Inspecting ${filePath}`,
+              toolCalls: [{ id: `tc_${r}`, name: "read", arguments: `{"filePath":"${filePath}"}` }]
+            },
+            {
+              role: "tool",
+              toolCallId: `tc_${r}`,
+              toolName: "read",
+              content: bigFile
+            }
+          )
+
+          const compiled = compileZeratulRoundContext({
+            memory,
+            cwd: "/workspace/repo",
+            baseSystemInstruction: "Project rule: Effect v4 strict mode.",
+            route,
+            roundIndex: r,
+            maxCraftedTokens: maxBudget,
+            appendEquivalentMessages: appendHistory
+          })
+
+          expect(compiled.messages.length).toBe(2)
+          expect(compiled.messages[0]?.role).toBe("system")
+          expect(compiled.messages[1]?.role).toBe("user")
+          expect(compiled.craftedContextTokens).toBeLessThanOrEqual(maxBudget)
+          expect(compiled.craftedContextTokens).toBeLessThan(4_000)
+          expect(compiled.savedTokensVsAppend).toBeGreaterThanOrEqual(0)
+          if (compiled.appendEquivalentTokens > maxBudget) {
+            expect(compiled.savedTokensVsAppend).toBeGreaterThan(0)
+          }
+        }
+
+        cx.collect(rounds >= 15 ? "deep-horizon-15+" : "short-horizon")
+        expect(DEFAULT_MAX_CRAFTED_CONTEXT_TOKENS).toBeLessThan(4_000)
+      }
+    )
+  )
+})

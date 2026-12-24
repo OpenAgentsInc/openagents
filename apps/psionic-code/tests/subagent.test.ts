@@ -1000,7 +1000,7 @@ describe("Psionic Code subagent delegation", () => {
         undefined,
         tmpDir,
         undefined,
-        { homeDir: delegateHome }
+        { homeDir: delegateHome, decisionSettings: { enabled: false } }
       )
       await Effect.runPromise(
         autoSession

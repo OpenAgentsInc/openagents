@@ -32,24 +32,7 @@ import { FileStateCache } from "../tools/fileStateCache.ts"
 import { toWireToolDefinitions, type WorkspaceTool } from "../tools/workspaceTools.ts"
 import { CompactionService, CompactionServiceNode } from "./CompactionService.ts"
 import {
-  allocateSessionUniqueToolCallId,
-  buildEngineAbortedTurnHistoryCommit,
-  deriveTurnCapabilityProvenance,
-  EngineTurnEvent,
-  estimateEngineHistoryTokens,
-  formatTurnId,
-  makeToolCallId,
-  ProviderRoundStreamEvent,
-  repairEngineToolPairInvariants,
-  WEIGHTS_ONLY_PROVENANCE_ITEM,
-  type CapabilityProvenanceItem,
-  type EngineChatMessage,
-  type EngineImageAttachment,
-  type EngineExecVmReceipt,
-  type EngineToolCall,
-  type EngineTurnMetrics,
-  type EngineUsage,
-  type TurnCapabilityInvocationRecord
+  allocateSessionUniqueToolCallId, buildEngineAbortedTurnHistoryCommit, deriveTurnCapabilityProvenance, EngineTurnEvent, estimateEngineHistoryTokens, formatTurnId, makeToolCallId, ProviderRoundStreamEvent, repairEngineToolPairInvariants, resolveTurnExecutionStrategy, WEIGHTS_ONLY_PROVENANCE_ITEM, type CapabilityProvenanceItem, type EngineChatMessage, type EngineImageAttachment, type EngineExecVmReceipt, type EngineToolCall, type EngineTurnMetrics, type EngineUsage, type TurnCapabilityInvocationRecord
 } from "./contracts.ts"
 import { PsionicProviderStreamError, PsionicStreamTimeoutError } from "./errors.ts"
 import {
@@ -107,6 +90,7 @@ import {
   type EngineTurnExecutionResult,
   type ExecutedEngineToolRecord
 } from "./turnLoopToolExecutor.ts"
+import { createZeratulTurnHooks } from "./zeratul/index.ts"
 import {
   executeSessionDrivenTurnStream,
   type EngineDrivenRoundStepResult,
@@ -179,6 +163,12 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
         const maxRounds = Math.max(1, input.maxRounds ?? DEFAULT_MAX_ENGINE_ROUNDS)
         const fileStateCache = input.fileStateCache ?? new FileStateCache()
         const constantEffort = normalizeConstantRoundEffort(input.reasoningEffort)
+        const effectiveStrategy = resolveTurnExecutionStrategy({
+          executionStrategy: input.executionStrategy,
+          model: input.model,
+          isSubagentTurn: input.isSubagentTurn
+        })
+        const isZeratulCrafted = effectiveStrategy === "zeratul-crafted"
 
         // Preempt any in-flight background prefix prewarm immediately
         yield* providers.abortPrewarm(input.baseUrl)
@@ -233,6 +223,21 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
         }
         const workingMessages: Array<EngineChatMessage> = [...baseHistory, userMsg]
         const newHistoryEntries: Array<EngineChatMessage> = [userMsg]
+
+        const zeratulHooks = createZeratulTurnHooks({
+          executionStrategy: input.executionStrategy, model: input.model, fileStateCache,
+          isSubagentTurn: input.isSubagentTurn,
+          sessionId: input.sessionId,
+          turnId,
+          turnNumber: input.turnNumber,
+          prompt: effectiveUserPrompt,
+          memory: input.zeratulWorkingMemory,
+          cwd: input.cwd,
+          fetchImpl: input.fetchImpl as typeof fetch | undefined,
+          explicitZealotEndpoint: input.explicitZealotEndpoint,
+          maxCraftedTokens: input.maxCraftedTokens,
+          onTrace: input.onZeratulTrace
+        })
 
         // Seed session-unique tool call ID set
         const usedToolCallIds = new Set<string>()
@@ -310,6 +315,11 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                       : "Error"
               )
               if (turnCompletedNormally) return
+              zeratulHooks.emitTelemetryOnce({
+                roundsExecuted: activeRoundIndex,
+                aborted: wasInterrupted,
+                failed: !wasInterrupted
+              })
               if (wasInterrupted) {
                 const committed = buildEngineAbortedTurnHistoryCommit({
                   newHistoryEntries,
@@ -378,6 +388,7 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                 }
                 workingMessages.push(steerMsg)
                 newHistoryEntries.push(steerMsg)
+                zeratulHooks.controller?.memory.addSteeringNote(rs.prompt)
                 rs.settleDelivered(targetRoundNumber)
                 appendedCount += 1
               }
@@ -392,6 +403,7 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                   }
                   workingMessages.push(steerMsg)
                   newHistoryEntries.push(steerMsg)
+                  zeratulHooks.controller?.memory.addSteeringNote(cs.prompt)
                   appendedCount += 1
                 }
               }
@@ -455,8 +467,8 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
             }
             let pendingTurnLevelTimeout: PsionicStreamTimeoutError | undefined
 
-            // Tier-1 & Tier-2 single-slot-safe compaction pass before round inference
-            if (input.disableEngineMicroCompact !== true) {
+            // Tier-1 & Tier-2 single-slot-safe compaction pass before round inference (skipped in zeratul-crafted mode)
+            if (!isZeratulCrafted && input.disableEngineMicroCompact !== true) {
               const microResult = compaction.applyMicroCompact(workingMessages, {
                 contextWindowTokens
               })
@@ -701,41 +713,55 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                   }
                 )
 
-                const baseRoundStream = providers.streamRound
-                  ? providers.streamRound({
-                      sessionId: input.sessionId,
+                const zeratulRound = yield* zeratulHooks.prepareRoundEffect({
+                  roundIndex: round,
+                  baseSystemInstruction: input.systemPrompt,
+                  availableTools: wireTools,
+                  appendEquivalentMessages: workingMessages
+                })
+                if (zeratulRound) {
+                  emitEventSync(
+                    EngineTurnEvent.cases.SystemOneNotice.make({
                       turnId,
-                      baseUrl: input.baseUrl,
-                      model: input.model,
-                      provider: input.provider,
-                      protocol: input.protocol,
-                      apiKey: input.apiKey,
-                      headers: input.headers,
-                      systemPrompt: input.systemPrompt,
-                      messages: workingMessages,
-                      tools: wireTools,
-                      reasoningEffort: constantEffort,
-                      strictTools: input.strictTools,
-                      signal: roundSamplingAbort.signal,
-                      fetchImpl: input.fetchImpl
+                      component: "zeratul:status",
+                      summary: zeratulRound.prep.statusSummary,
+                      latencyMs: zeratulRound.prep.s1LatencyMs,
+                      fallback: zeratulRound.prep.fallback
                     })
-                  : (providers.streamRaw({
-                      sessionId: input.sessionId,
-                      turnId,
-                      baseUrl: input.baseUrl,
-                      model: input.model,
-                      provider: input.provider,
-                      protocol: input.protocol,
-                      apiKey: input.apiKey,
-                      headers: input.headers,
-                      systemPrompt: input.systemPrompt,
-                      messages: workingMessages,
-                      tools: wireTools,
-                      reasoningEffort: constantEffort,
-                      strictTools: input.strictTools,
-                      signal: roundSamplingAbort.signal,
-                      fetchImpl: input.fetchImpl
-                    }) as Stream.Stream<ProviderRoundStreamEvent, PsionicProviderStreamError>)
+                  )
+                }
+                const roundSystemPrompt = zeratulRound?.systemPrompt ?? input.systemPrompt
+                const roundWireMessages = zeratulRound?.engineMessages ?? workingMessages
+                const roundWireTools = zeratulRound?.selectedTools ?? wireTools
+                const roundEffort =
+                  zeratulRound &&
+                  (input.reasoningEffort === undefined || input.reasoningEffort === "auto")
+                    ? zeratulRound.recommendedEffort
+                    : constantEffort
+
+                const providerReq = {
+                  sessionId: input.sessionId,
+                  turnId,
+                  baseUrl: input.baseUrl,
+                  model: input.model,
+                  provider: input.provider,
+                  protocol: input.protocol,
+                  apiKey: input.apiKey,
+                  headers: input.headers,
+                  systemPrompt: roundSystemPrompt,
+                  messages: roundWireMessages,
+                  tools: roundWireTools,
+                  reasoningEffort: roundEffort,
+                  strictTools: input.strictTools,
+                  signal: roundSamplingAbort.signal,
+                  fetchImpl: input.fetchImpl
+                }
+                const baseRoundStream = providers.streamRound
+                  ? providers.streamRound(providerReq)
+                  : (providers.streamRaw(providerReq) as Stream.Stream<
+                      ProviderRoundStreamEvent,
+                      PsionicProviderStreamError
+                    >)
 
                 const roundStream = withProviderRoundTimeouts(baseRoundStream, {
                   round: round + 1,
@@ -1068,6 +1094,7 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
             if (done?.usage) {
               totalInputTokens += done.usage.inputTokens
               totalOutputTokens += done.usage.outputTokens
+              zeratulHooks.controller?.recordRoundUsage(done.usage.inputTokens, done.usage.outputTokens)
               if (done.usage.cachedInputTokens !== undefined) {
                 sawCachedTokens = true
                 totalCachedTokens += done.usage.cachedInputTokens
@@ -1117,6 +1144,31 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
             inFlightPartialToolCalls = []
 
             if (roundResult.toolCalls.length === 0) {
+              const verifyStop = yield* zeratulHooks.checkStopDirectiveEffect({
+                assistantText,
+                roundIndex: round,
+                maxRounds
+              })
+              if (verifyStop) {
+                emitEventSync(
+                  EngineTurnEvent.cases.SystemOneNotice.make({
+                    turnId,
+                    component: "zeratul:verify",
+                    summary: `${verifyStop.label}: verification required`,
+                    latencyMs: verifyStop.latencyMs,
+                    fallback: verifyStop.fallback
+                  })
+                )
+                const verifyMsg: EngineChatMessage = {
+                  role: "user",
+                  content: verifyStop.directive,
+                  provenance: "SystemPolicy"
+                }
+                workingMessages.push(verifyMsg)
+                newHistoryEntries.push(verifyMsg)
+                continue
+              }
+
               // If mid-stream steers arrived after output already started, continue into Round N+1 when budget remains!
               if (round + 1 < maxRounds) {
                 const postStreamSteers = yield* drainAllSteersForRound(round + 2)
@@ -1192,6 +1244,16 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
               newHistoryEntries.push(toolMsg)
             }
 
+            yield* zeratulHooks.ingestToolRecordsEffect(
+              roundResult.records.map((rec) => ({
+                toolName: rec.call.name,
+                rawArgs: rec.call.arguments,
+                ok: rec.output.ok,
+                output: rec.output.rawOutput ?? rec.messageContent,
+                preview: rec.output.preview
+              }))
+            )
+
             // Drain any live steering prompts or newly completed background task notifications at round boundary!
             if (round + 1 < maxRounds) {
               yield* drainAllSteersForRound(round + 2)
@@ -1216,6 +1278,11 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
 
           if (!combinedSignal.aborted) {
             turnCompletedNormally = true
+            zeratulHooks.emitTelemetryOnce({
+              roundsExecuted: completedRounds,
+              aborted: false,
+              failed: false
+            })
             const repairedFinal = repairEngineToolPairInvariants(workingMessages)
             input.onHistoryCommitted(repairedFinal)
             if (!input.isSubagentTurn) {
@@ -1223,16 +1290,18 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
             }
             compaction.microCompactState.markTurnCompleted(Date.now())
 
-            // Idle post-turn speculative compaction check (safe even on singleSlotLocal since foreground turn finished!)
-            compaction.evaluateSpeculativeStep({
-              sessionId: input.sessionId,
-              historyMessages: repairedFinal,
-              estimatedPromptTokens: estimateEngineHistoryTokens(repairedFinal),
-              contextWindowTokens,
-              cwd: input.cwd,
-              singleSlotLocal: input.singleSlotLocal,
-              foregroundTurnActive: false
-            })
+            // Idle post-turn speculative compaction check (skipped in zeratul-crafted mode)
+            if (!isZeratulCrafted) {
+              compaction.evaluateSpeculativeStep({
+                sessionId: input.sessionId,
+                historyMessages: repairedFinal,
+                estimatedPromptTokens: estimateEngineHistoryTokens(repairedFinal),
+                contextWindowTokens,
+                cwd: input.cwd,
+                singleSlotLocal: input.singleSlotLocal,
+                foregroundTurnActive: false
+              })
+            }
 
             const finalUsage: EngineUsage = {
               inputTokens: totalInputTokens,
@@ -1405,18 +1474,5 @@ export const TurnLoopServiceLayer = Layer.effect(TurnLoopService, makeTurnLoopSe
 export const TurnLoopServiceNode = makeLocationNode({
   service: TurnLoopService,
   layer: TurnLoopServiceLayer,
-  deps: [
-    SessionEventBusNode,
-    SessionRunnerNode,
-    InferenceProviderRegistryNode,
-    TurnContextBuilderNode,
-    ToolPipelineNode,
-    TurnStepExecutorNode,
-    StreamingToolExecutorNode,
-    CompactionServiceNode,
-    TurnSnapshotsNode,
-    PermissionServiceNode,
-    HookRunnerNode,
-    TaskRuntimeNode
-  ]
+  deps: [SessionEventBusNode, SessionRunnerNode, InferenceProviderRegistryNode, TurnContextBuilderNode, ToolPipelineNode, TurnStepExecutorNode, StreamingToolExecutorNode, CompactionServiceNode, TurnSnapshotsNode, PermissionServiceNode, HookRunnerNode, TaskRuntimeNode]
 })
