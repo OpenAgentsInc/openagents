@@ -353,9 +353,28 @@ All **10× v3 `.zct1` cartridges** (L04..L14 rank-16 `MM-02` `Null(U_benign)` Lo
      - **`step_160`:** `margin = +2.644 / 2.60` (`dc = +1.09`, `dr = -2.43`, `dpop = 0.0000`), `ipo = 0.0385`, **`kl_ctrl = 0.0023`**, **`ns_res = 2.7e-08`**, `mean_rel_delta = 0.00721`, `max_rel_delta = 0.02800`.
    - All `60` `linear_attn.in_proj_qkv` tensors locked bit-exact to `v35_L11_24` (`step_160/adapter_model.qkv_locked.safetensors`, `86.28 MiB`, `sha256: 56fa8179eb8c217d074208a81cf689770d6b79fa9fa3ac49d6c4814df9baa86b`), staged locally at `~/.openagents/models/qwen4-35b-a3b/psionic-surgical-lora-v37/`.
 
-### Day 3 Block 2 (`16.7h → ~30.5h`, Pillar 1 Deep Scaling): `Zealot-Large-350M` v3 Deep MatFormer (`step 90,000 → 180,000`, `5.898B → 11.796B` Tokens) — **RUNNING LIVE ON IRONWOOD TPU7x**
+### Day 3 Block 2 (`16.7h → ~30.5h`, Chip #1 Pillar 1 Deep Scaling): `Zealot-Large-350M` v3 Deep MatFormer (`step 90,000 → 180,000`, `5.898B → 11.796B` Tokens) — **RUNNING LIVE ON CHIP #1 (`oa-rsi-tpu7x-1t-s-168h-my0wv0ak`)**
 
 - Launched (`PID 569897`, `launch_zl_v3_deep.sh`) resuming directly from `zealot-large-350m-v2-step90000.bf16.npz` (`code 1.097/1.105`, `cli 1.298/1.312`, `harness 1.049/1.051`, `304.53M` params, `{1408, 2816}` dual-width + `0.10` hidden cosine alignment, late-stage cosine LR `1.2e-4 → 1.2e-5`, `save_every = 5,000` steps) with dedicated bash GCS mirror syncing every 3 minutes to `gs://openagentsgemini-psionic-ergo-us/zealot-v1/zealot-large-350m-v3/`.
+- **2h Progress Check (`2026-12-24 20:28Z`):** `step 102,750 / 180,000` (`6.734B` tok) steady at **`115,374 tok/s`** (`107 GiB` NVMe free); `step 95,000` & `step 100,000` (`609 MB`, `val code 1.105/1.108, cli 1.346/1.352, harness 1.058/1.061`) verified mirrored in GCS.
+
+### Day 3 Block 3 (`Chip #2` Provisioned `2026-12-24 19:47Z` — `oa-tpu7x-2nd-168h-cuxlvo`): `R=2` Ironwood `DFlash2` v1.0 Distillation Complete (`8/8` Greedy Parity) + `PQ4A v38_L11_24` Launching
+
+1. **Second 7-Day Non-Preemptible Ironwood TPU7x Secured (`oa-tpu7x-2nd-168h-cuxlvo`):**
+   - `tpu7x-standard-1t` (`us-central1-c`, 2 PJRT cores / `192 GiB HBM3E`, `604,800s` = 7d `Dec 24 1:47 PM → Dec 31 1:47 PM CST`). Bootstrapped in 15 min with full `Qwen/Qwen4-35B-A3B` (`33` shards), `PQ4A v37_L11_24`, stock `RadixArk/Qwen4-35B-A3B-Dflash2`, `psionic-qwen4-tpu-{serve,train}`, and `JAX 0.12.2`.
+2. **Enabled `TP=2` (`exec_devs=2`) DFlash2 + Bit-Exact Tap/Hidden Dumper (`psionic-qwen4-tpu-serve-r2df`):**
+   - Live Ironwood `B=32` (`--lora-bank-k 0`) throughput: **`1,611.8 agg tok/s`** (`19.85 ms/step`, `$1.953/1M` out tok @ list); `WY Prefill pp2048`: **`11,744.9 tok/s`**; `DFlash2 K=7 B=1` (bench prompt): **`399.6 tok/s/user`** (`7.34 tok/round`, `18.38 ms/round`).
+   - Mined **`3,271` on-policy `PQ4A v37_L11_24` coding/RLM/`<exec_call>`/CLI trajectories** at `1,046+ gen tok/s` (`0` errors), then extracted **`1,952,249` tokens** of bit-exact `[20, 24, 28, 32, 36]` `taps.bf16` + collapsed `h_final.bf16` (`2,107.8 tok/s`, **`5/5` bit-exact logit parity** vs TPU `q4s_head`, e.g. `23.8529 == 23.8529`).
+3. **`DFlash2` v1.0 (`dflash2-pq4a-v37-step3000`) Distillation & Live E2E Head-to-Head — COMPLETE & STAGED:**
+   - Warm-started all 81 BF16 tensors from `RadixArk/Qwen4-35B-A3B-Dflash2` in bit-matched JAX Ironwood trainer (`full-vocab Soft-KL + on-policy CE + cosine feature align + candidate_selector top-16 bilinear refinement`, `3,000` steps in **`5.3 min`** at `8,391 draft_slots/s`):
+     - Unseen held-out val (`128` on-policy `PQ4A v37` seqs): `loss 3.2340 → 1.5540`, `KL 2.4242 → 1.1238` (`2.16×` lower), `acc1 78.27% → 85.69%`, `acc_all (7 slots) 63.22% → 77.92%`, **`tau_ref 4.025 → 5.240` (`+30.2%`)**.
+   - **Live E2E Head-to-Head (`psionic-qwen4-tpu-serve-r2df`, `8` unseen Zeratul prompts, `2,048` generated tokens):**
+     - **Stock `dflash2_base`:** `214.5–217.4 tok/s/user`, `accept = 0.3756` (`566` rounds)
+     - **`v1.1` (frozen codebooks + L2 anchor, `1,200` steps):** `221.6 tok/s/user`, `accept = 0.3887` (`552` rounds; `exec_call` **`412.4 tok/s` = `1.27×`**), `8/8` greedy bit-exact
+     - **`v1.0` (ALL 81 tensors, `3,000` steps — WINNER):** **`226.0 tok/s/user`** (`+5.4%` overall), **`accept = 0.4005`** (`540` rounds; `unified_diff_direct` **`1.37×`** to `312.0 tok/s`, `exec_call_direct` **`1.18×`** to `372.6 tok/s`, `rlm_milp_think` **`1.08×`** to `201.6 tok/s`), **`8/8` (`2,048/2,048` tokens) 100% greedy bit-exact parity**.
+   - Archived to `gs://openagentsgemini-psionic-ergo-us/zealot-v1/dflash2-pq4a-v37-step3000/` (`754 MB`, `sha256: 0cecfb3d9e1f4c43d95a0ed8168bb9cc2e7718657d48145a1c1e1901e2ab2af0`) and staged locally at `~/.openagents/models/qwen4-35b-a3b/dflash2-pq4a-v37/`.
+4. **`PQ4A v38_L11_24` (Zeratul Anti-Overthinking `<think>` Compression + Single-Script `F9` RLM Multi-System Synthesis + Local Solve Lift) — RUNNING LIVE ON CHIP #2 (`PID 289357`):**
+   - `1,000` clean-room Ch. 247-blind surgical pairs (`350` anti-overthinking `<think>` compression + `350` TB 4.1-class `F9` single-script MILP/STL/WAL/SSH-Git/binary/gcov/FASTA/Effect RLM + `150` strict `<exec_call>` retention + `150` non-downgradeable verification discipline), warm-started from `v37_L11_24` (`qkv_locked`), reusing `nullspace_v36_088.bin` (`var_keep = 0.88`, `--nullspace-delta-only`), `--think-reject-tau 1.8 --think-reject-hinge`, `200` steps (`~28m`) → automatic bit-exact `linear_attn.in_proj_qkv` lock + GCS archive to `gs://openagentsgemini-psionic-ergo-us/zealot-v1/pq4a-v38-L11-24/`.
 
 
 
