@@ -405,9 +405,51 @@ interface CandidateExtraction {
   readonly expiresAt?: string | undefined
 }
 
+function isStructuredHandoffPrompt(text: string): boolean {
+  const head = text.trimStart().slice(0, 120)
+  return (
+    /^#\s*zeratul\.(?:handoff|micro_context)\.v\d+/i.test(head) ||
+    /^<zeratul_(?:handoff|micro_context)\b/i.test(head)
+  )
+}
+
+function stripCodeAndCommentNoise(text: string): string {
+  // Remove fenced code blocks completely so embedded code/comments are never scraped as user rules.
+  const withoutFences = text.replace(/```[\s\S]*?```/g, "\n")
+  const out: Array<string> = []
+  let inEmbeddedFileSlice = false
+  for (const rawLine of withoutFences.split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (line.length === 0) {
+      inEmbeddedFileSlice = false
+      continue
+    }
+    if (/^##\s+(?:Top Ranked Files|Crafted Evidence Spans|Layer-0 Quarantined)/i.test(line)) {
+      inEmbeddedFileSlice = true
+      continue
+    }
+    if (/^###\s+\S+\.[a-z0-9]{1,8}\b/i.test(line)) {
+      inEmbeddedFileSlice = true
+      continue
+    }
+    if (inEmbeddedFileSlice) continue
+    // Skip JSDoc / C-style / JS / shell comments and obvious source code statements.
+    if (
+      /^(?:\*|\/*\*|\*\/|\/\/|import\s+|export\s+|const\s+|let\s+|var\s+|function\s+|return\s+|interface\s+|type\s+|class\s+|async\s+function\b)/.test(
+        line
+      )
+    ) {
+      continue
+    }
+    out.push(line)
+  }
+  return out.join("\n")
+}
+
 function splitPromptClauses(text: string): ReadonlyArray<string> {
   // Split on newlines or sentence boundaries while preserving URLs like https://example.com/a.b
-  const lines = text
+  const cleaned = stripCodeAndCommentNoise(text)
+  const lines = cleaned
     .split(/\r?\n+/)
     .map((l) => l.trim())
     .filter((l) => l.length > 0)
@@ -429,7 +471,7 @@ function cleanFactValue(raw: string): string {
 function extractHeuristicCandidates(summary: TurnSummaryForExtraction): Array<CandidateExtraction> {
   const candidates: Array<CandidateExtraction> = []
   const userText = summary.userPrompt.trim()
-  if (userText.length === 0 || userText.startsWith("/")) {
+  if (userText.length === 0 || userText.startsWith("/") || isStructuredHandoffPrompt(userText)) {
     return candidates
   }
 
@@ -460,12 +502,17 @@ function extractHeuristicCandidates(summary: TurnSummaryForExtraction): Array<Ca
     }
 
     // 2. Feedback facts (standing rules, corrections, workflow preferences)
-    // Skip ephemeral per-turn response-format preambles (e.g. "Reply with code
-    // only (do not write files or run commands): <one-off task>") so one-off
-    // prompts never pollute persistent user memory or churn cross-session
-    // system prompt prefixes.
+    // Skip ephemeral per-turn response-format preambles and one-off eval/benchmark
+    // restrictions (e.g. "Do not run tools", "Do not edit files", "Reply with code only")
+    // so one-off prompts never pollute persistent global user memory.
     const isEphemeralTurnConstraint =
       /^(?:reply|respond|answer)\s+(?:with\b|directly\b|briefly\b|concisely\b|in\s+\d+)/i.test(
+        clause
+      ) ||
+      /\b(?:do not|don't|never)\s+(?:run\s+(?:any\s+)?tools?|use\s+(?:any\s+)?tools?|call\s+(?:any\s+)?tools?|edit\s+(?:any\s+)?files?|write\s+(?:any\s+)?files?|modify\s+(?:any\s+)?files?|read\s+(?:the\s+)?files?\s+yourself|run\s+(?:any\s+)?commands?)\b/i.test(
+        clause
+      ) ||
+      /\b(?:without\s+(?:running|using|calling)\s+(?:any\s+)?tools?|code\s+only|official\s+verifier\s+tests?)\b/i.test(
         clause
       )
     if (
