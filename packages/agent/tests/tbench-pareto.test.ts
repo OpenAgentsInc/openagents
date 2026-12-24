@@ -137,6 +137,53 @@ describe("Terminal-Bench cached-token cost accounting & Pareto frontier", () => 
       rates: sonnet56Rates
     })
     expect(sonnet56Breakdown.apiCostUsd).toBeCloseTo(1.067342, 5)
+
+    const astra63Rates = resolveTBenchModelPricing({
+      model: "openai/gpt-6.3-astra",
+      provider: "codex-cli"
+    })
+    expect(astra63Rates.source).toBe("builtin-table")
+    expect(astra63Rates.inputPerMillionUsd).toBeCloseTo(8.0, 6)
+    expect(astra63Rates.cachedInputPerMillionUsd).toBeCloseTo(0.4, 6)
+    expect(astra63Rates.cacheWritePerMillionUsd).toBeCloseTo(10.0, 6)
+    expect(astra63Rates.outputPerMillionUsd).toBeCloseTo(40.0, 6)
+
+    const sol62Rates = resolveTBenchModelPricing({
+      model: "openai/gpt-6.2-sol",
+      provider: "codex-cli"
+    })
+    expect(sol62Rates.source).toBe("builtin-table")
+    expect(sol62Rates.inputPerMillionUsd).toBeCloseTo(2.0, 6)
+    expect(sol62Rates.cachedInputPerMillionUsd).toBeCloseTo(0.1, 6)
+    expect(sol62Rates.cacheWritePerMillionUsd).toBeCloseTo(2.5, 6)
+    expect(sol62Rates.outputPerMillionUsd).toBeCloseTo(10.0, 6)
+
+    const terra61Rates = resolveTBenchModelPricing({
+      model: "gpt-6.1-terra",
+      provider: "codex-cli"
+    })
+    expect(terra61Rates.inputPerMillionUsd).toBeCloseTo(1.0, 6)
+    expect(terra61Rates.cachedInputPerMillionUsd).toBeCloseTo(0.05, 6)
+    expect(terra61Rates.cacheWritePerMillionUsd).toBeCloseTo(1.25, 6)
+    expect(terra61Rates.outputPerMillionUsd).toBeCloseTo(5.0, 6)
+
+    const luna6Rates = resolveTBenchModelPricing({
+      model: "gpt-6-luna",
+      provider: "codex-cli"
+    })
+    expect(luna6Rates.inputPerMillionUsd).toBeCloseTo(0.1, 6)
+    expect(luna6Rates.cachedInputPerMillionUsd).toBeCloseTo(0.01, 6)
+    expect(luna6Rates.cacheWritePerMillionUsd).toBeCloseTo(0.125, 6)
+    expect(luna6Rates.outputPerMillionUsd).toBeCloseTo(0.5, 6)
+
+    const haiku55Rates = resolveTBenchModelPricing({
+      model: "anthropic/claude-haiku-5.5",
+      provider: "claude-cli"
+    })
+    expect(haiku55Rates.inputPerMillionUsd).toBeCloseTo(0.1, 6)
+    expect(haiku55Rates.cachedInputPerMillionUsd).toBeCloseTo(0.01, 6)
+    expect(haiku55Rates.cacheWritePerMillionUsd).toBeCloseTo(0.125, 6)
+    expect(haiku55Rates.outputPerMillionUsd).toBeCloseTo(0.5, 6)
   })
 
   it("propagates cached tokens, cache hit rate, and per-task cost into batch summary and ledger v2", () => {

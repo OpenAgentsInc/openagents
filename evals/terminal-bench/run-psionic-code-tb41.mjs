@@ -1201,7 +1201,7 @@ async function main() {
           : opts.harness === "claude"
             ? "anthropic/claude-opus-5.6"
             : opts.harness === "codex"
-              ? "gpt-5.4"
+              ? "gpt-6.3-astra"
               : "openagents/pq4a"
     }
     if (opts.provider === "auto") {

@@ -195,16 +195,193 @@ const BUILTIN_PRICING_RULES: ReadonlyArray<BuiltinPricingRule> = [
     rates: { inputPerMillionUsd: 3.0, cachedInputPerMillionUsd: 0.3, outputPerMillionUsd: 15.0 }
   },
   {
+    match: (m) => m.includes("claude-haiku-5.5") || m.includes("claude-haiku-5-5") || m.includes("claude-haiku-5"),
+    rates: {
+      inputPerMillionUsd: 0.1,
+      cachedInputPerMillionUsd: 0.01,
+      cacheWritePerMillionUsd: 0.125,
+      outputPerMillionUsd: 0.5
+    }
+  },
+  {
+    match: (m) => m.includes("claude-haiku-4.5") || m.includes("claude-haiku-4-5"),
+    rates: {
+      inputPerMillionUsd: 1.0,
+      cachedInputPerMillionUsd: 0.1,
+      cacheWritePerMillionUsd: 1.25,
+      outputPerMillionUsd: 5.0
+    }
+  },
+  {
     match: (m) => m.includes("claude-haiku"),
     rates: { inputPerMillionUsd: 0.8, cachedInputPerMillionUsd: 0.08, outputPerMillionUsd: 4.0 }
   },
-  // OpenAI
+  // OpenAI (published OpenAI Standard Tier / Vercel AI Gateway GA per-1M token list rates, <272K context tier, incl. 30m cache-write)
   {
-    match: (m) => m.includes("gpt-5.4"),
-    rates: { inputPerMillionUsd: 3.0, cachedInputPerMillionUsd: 0.3, outputPerMillionUsd: 15.0 }
+    match: (m) => m.includes("gpt-6.3-astra-fast") || m.includes("gpt-6.2-astra-fast"),
+    rates: {
+      inputPerMillionUsd: 16.0,
+      cachedInputPerMillionUsd: 0.8,
+      cacheWritePerMillionUsd: 20.0,
+      outputPerMillionUsd: 80.0
+    }
   },
   {
-    match: (m) => m.includes("gpt-5-mini") || m.includes("gpt-4.1-mini") || m.includes("gpt-4o-mini"),
+    match: (m) => m.includes("gpt-6.3-astra") || m.includes("gpt-6.2-astra"),
+    rates: {
+      inputPerMillionUsd: 8.0,
+      cachedInputPerMillionUsd: 0.4,
+      cacheWritePerMillionUsd: 10.0,
+      outputPerMillionUsd: 40.0
+    }
+  },
+  {
+    match: (m) => m.includes("gpt-6-astra-fast"),
+    rates: {
+      inputPerMillionUsd: 20.0,
+      cachedInputPerMillionUsd: 2.0,
+      cacheWritePerMillionUsd: 25.0,
+      outputPerMillionUsd: 100.0
+    }
+  },
+  {
+    match: (m) => m.includes("gpt-6-astra"),
+    rates: {
+      inputPerMillionUsd: 10.0,
+      cachedInputPerMillionUsd: 1.0,
+      cacheWritePerMillionUsd: 12.5,
+      outputPerMillionUsd: 50.0
+    }
+  },
+  {
+    match: (m) => m.includes("gpt-6.2-sol-fast") || m.includes("gpt-6.1-sol-fast"),
+    rates: {
+      inputPerMillionUsd: 4.0,
+      cachedInputPerMillionUsd: 0.2,
+      cacheWritePerMillionUsd: 5.0,
+      outputPerMillionUsd: 20.0
+    }
+  },
+  {
+    match: (m) => m.includes("gpt-6.2-sol") || m.includes("gpt-6.1-sol"),
+    rates: {
+      inputPerMillionUsd: 2.0,
+      cachedInputPerMillionUsd: 0.1,
+      cacheWritePerMillionUsd: 2.5,
+      outputPerMillionUsd: 10.0
+    }
+  },
+  {
+    match: (m) => m.includes("gpt-6-sol-fast"),
+    rates: {
+      inputPerMillionUsd: 4.0,
+      cachedInputPerMillionUsd: 0.4,
+      cacheWritePerMillionUsd: 5.0,
+      outputPerMillionUsd: 20.0
+    }
+  },
+  {
+    match: (m) => m.includes("gpt-6-sol"),
+    rates: {
+      inputPerMillionUsd: 2.0,
+      cachedInputPerMillionUsd: 0.2,
+      cacheWritePerMillionUsd: 2.5,
+      outputPerMillionUsd: 10.0
+    }
+  },
+  {
+    match: (m) => m.includes("gpt-6.1-terra-fast"),
+    rates: {
+      inputPerMillionUsd: 2.0,
+      cachedInputPerMillionUsd: 0.1,
+      cacheWritePerMillionUsd: 2.5,
+      outputPerMillionUsd: 10.0
+    }
+  },
+  {
+    match: (m) => m.includes("gpt-6.1-terra"),
+    rates: {
+      inputPerMillionUsd: 1.0,
+      cachedInputPerMillionUsd: 0.05,
+      cacheWritePerMillionUsd: 1.25,
+      outputPerMillionUsd: 5.0
+    }
+  },
+  {
+    match: (m) => m.includes("gpt-6-luna-fast"),
+    rates: {
+      inputPerMillionUsd: 0.2,
+      cachedInputPerMillionUsd: 0.02,
+      cacheWritePerMillionUsd: 0.25,
+      outputPerMillionUsd: 1.0
+    }
+  },
+  {
+    match: (m) => m.includes("gpt-6-luna") || m.includes("gpt-reserve"),
+    rates: {
+      inputPerMillionUsd: 0.1,
+      cachedInputPerMillionUsd: 0.01,
+      cacheWritePerMillionUsd: 0.125,
+      outputPerMillionUsd: 0.5
+    }
+  },
+  {
+    match: (m) => m.includes("gpt-5.6-sol"),
+    rates: {
+      inputPerMillionUsd: 5.0,
+      cachedInputPerMillionUsd: 0.5,
+      cacheWritePerMillionUsd: 6.25,
+      outputPerMillionUsd: 30.0
+    }
+  },
+  {
+    match: (m) => m.includes("gpt-5.5"),
+    rates: { inputPerMillionUsd: 5.0, cachedInputPerMillionUsd: 0.5, outputPerMillionUsd: 30.0 }
+  },
+  {
+    match: (m) => m.includes("gpt-5.6-terra"),
+    rates: {
+      inputPerMillionUsd: 2.0,
+      cachedInputPerMillionUsd: 0.2,
+      cacheWritePerMillionUsd: 2.5,
+      outputPerMillionUsd: 12.0
+    }
+  },
+  {
+    match: (m) => m.includes("gpt-5.6-luna"),
+    rates: {
+      inputPerMillionUsd: 0.2,
+      cachedInputPerMillionUsd: 0.02,
+      cacheWritePerMillionUsd: 0.25,
+      outputPerMillionUsd: 1.2
+    }
+  },
+  {
+    match: (m) => m.includes("gpt-5.4-mini"),
+    rates: { inputPerMillionUsd: 0.75, cachedInputPerMillionUsd: 0.075, outputPerMillionUsd: 4.5 }
+  },
+  {
+    match: (m) => m.includes("gpt-5.4-nano"),
+    rates: { inputPerMillionUsd: 0.2, cachedInputPerMillionUsd: 0.02, outputPerMillionUsd: 1.25 }
+  },
+  {
+    match: (m) => m.includes("gpt-5.4"),
+    rates: { inputPerMillionUsd: 2.5, cachedInputPerMillionUsd: 0.25, outputPerMillionUsd: 15.0 }
+  },
+  {
+    match: (m) => m.includes("gpt-5.3-codex") || m.includes("gpt-5.2-codex") || m.includes("gpt-5.2"),
+    rates: { inputPerMillionUsd: 1.75, cachedInputPerMillionUsd: 0.175, outputPerMillionUsd: 14.0 }
+  },
+  {
+    match: (m) => m.includes("gpt-5.1-codex-mini") || m.includes("gpt-5-mini"),
+    rates: { inputPerMillionUsd: 0.25, cachedInputPerMillionUsd: 0.03, outputPerMillionUsd: 2.0 }
+  },
+  {
+    match: (m) => m.includes("gpt-5.1") || m.includes("gpt-5-codex"),
+    rates: { inputPerMillionUsd: 1.25, cachedInputPerMillionUsd: 0.125, outputPerMillionUsd: 10.0 }
+  },
+  {
+    match: (m) => m.includes("gpt-4.1-mini") || m.includes("gpt-4o-mini"),
     rates: { inputPerMillionUsd: 0.15, cachedInputPerMillionUsd: 0.075, outputPerMillionUsd: 0.6 }
   },
   {

@@ -360,7 +360,7 @@ export const runTBenchExternalCliHarness = async (
   const defaultModelByHarness: Record<ExternalTBenchCliHarnessId, string> = {
     agy: "gemini-helium-high",
     claude: "anthropic/claude-opus-5.6",
-    codex: "gpt-5.4",
+    codex: "gpt-6.3-astra",
     opencode: "openagents/pq4a"
   }
   const effectiveModel = options.model?.trim() || defaultModelByHarness[harness]
@@ -481,6 +481,42 @@ export const runTBenchExternalCliHarness = async (
       env["ANTHROPIC_AUTH_TOKEN"] = gatewayKey
       env["ANTHROPIC_API_KEY"] = ""
     }
+  } else if (harness === "codex" && !env["CODEX_HOME"]?.trim()) {
+    const codexHomeDir = path.join(baseTrialDir, "codex-home")
+    await fsp.mkdir(codexHomeDir, { recursive: true, mode: 0o700 })
+    const customBaseUrl = (env["CODEX_BASE_URL"] ?? env["OPENAI_BASE_URL"] ?? "").trim()
+    if (customBaseUrl) {
+      const envKeyName =
+        env["AI_GATEWAY_API_KEY"]?.trim() &&
+        !env["CODEX_API_KEY"]?.trim() &&
+        (!env["OPENAI_API_KEY"]?.trim() || customBaseUrl.includes("ai-gateway.vercel.sh"))
+          ? "AI_GATEWAY_API_KEY"
+          : env["CODEX_API_KEY"]?.trim()
+            ? "CODEX_API_KEY"
+            : "OPENAI_API_KEY"
+      const tomlEscapedUrl = customBaseUrl.replace(/\\/g, "\\\\").replace(/"/g, '\\"')
+      const configToml = [
+        'model_provider = "custom_responses"',
+        "",
+        "[model_providers.custom_responses]",
+        'name = "OpenAI Responses Compatible"',
+        `base_url = "${tomlEscapedUrl}"`,
+        `env_key = "${envKeyName}"`,
+        'wire_api = "responses"',
+        ""
+      ].join("\n")
+      await fsp.writeFile(path.join(codexHomeDir, "config.toml"), configToml, {
+        encoding: "utf8",
+        mode: 0o600
+      })
+    } else {
+      const defaultAuthPath = path.join(os.homedir(), ".codex", "auth.json")
+      if (fs.existsSync(defaultAuthPath)) {
+        await fsp.copyFile(defaultAuthPath, path.join(codexHomeDir, "auth.json"))
+        await fsp.chmod(path.join(codexHomeDir, "auth.json"), 0o600).catch(() => {})
+      }
+    }
+    env["CODEX_HOME"] = codexHomeDir
   }
 
   const cliArgs: Array<string> =
@@ -518,18 +554,23 @@ export const runTBenchExternalCliHarness = async (
             "--dangerously-skip-permissions"
           ]
         : harness === "codex"
-        ? [
-            "exec",
-            "--json",
-            "--dangerously-bypass-approvals-and-sandbox",
-            "--skip-git-repo-check",
-            "-C",
-            bridgeDir,
-            "-m",
-            effectiveModel,
-            prompt
-          ]
-        : [
+          ? [
+              "--no-daemon",
+              "exec",
+              "--json",
+              "--ephemeral",
+              "--ignore-rules",
+              "--no-read-memories",
+              "--dangerously-bypass-approvals-and-sandbox",
+              "--skip-git-repo-check",
+              "-C",
+              bridgeDir,
+              "-m",
+              effectiveModel,
+              ...(options.effort ? ["--effort", options.effort] : []),
+              prompt
+            ]
+          : [
             "run",
             "--format",
             "json",
@@ -560,6 +601,13 @@ export const runTBenchExternalCliHarness = async (
   let finalResponse = ""
   let stderrTail = ""
   let timedOut = false
+  let codexAssistantSteps = 0
+  let codexActiveToolCalls = 0
+  let codexNeedAssistantStep = true
+  let codexSawToolCallItems = false
+  let codexTurnCompletedCount = 0
+  let codexTurnFailedError = ""
+  const codexCmdStartMs = new Map<string, number>()
 
   const parseJsonLine = (line: string): void => {
     const trimmed = line.trim()
@@ -716,26 +764,110 @@ export const runTBenchExternalCliHarness = async (
     }
 
     if (harness === "codex") {
-      if (ev["type"] === "turn.completed" && typeof ev["usage"] === "object" && ev["usage"] !== null) {
+      if (ev["type"] === "turn.started") {
+        codexActiveToolCalls = 0
+        codexNeedAssistantStep = true
+      } else if (ev["type"] === "item.started" && typeof ev["item"] === "object" && ev["item"] !== null) {
+        const item = ev["item"] as Record<string, unknown>
+        const itemType = String(item["type"] ?? "")
+        if (codexNeedAssistantStep && itemType !== "error") {
+          codexAssistantSteps += 1
+          codexNeedAssistantStep = false
+        }
+        if (itemType === "tool_call") {
+          codexSawToolCallItems = true
+          codexActiveToolCalls += 1
+        } else if (itemType === "command_execution") {
+          const itemId = String(item["id"] ?? "")
+          if (itemId) codexCmdStartMs.set(itemId, Date.now())
+          options.onToolCall?.({
+            index: toolCalls + 1,
+            name: "bash",
+            summary: String(item["command"] ?? "").replace(/\s+/g, " ").slice(0, 120)
+          })
+        }
+      } else if (ev["type"] === "item.completed" && typeof ev["item"] === "object" && ev["item"] !== null) {
+        const item = ev["item"] as Record<string, unknown>
+        const itemType = String(item["type"] ?? "")
+        if (
+          codexNeedAssistantStep &&
+          itemType !== "error" &&
+          itemType !== "tool_call" &&
+          itemType !== "command_execution"
+        ) {
+          codexAssistantSteps += 1
+          codexNeedAssistantStep = false
+        }
+        if (itemType === "tool_call") {
+          codexSawToolCallItems = true
+          toolCalls += 1
+          const toolName = String(item["tool"] ?? "")
+          if (
+            toolName &&
+            toolName !== "exec" &&
+            toolName !== "shell" &&
+            toolName !== "local_shell" &&
+            toolName !== "unified_exec" &&
+            toolName !== "write_stdin" &&
+            toolName !== "wait"
+          ) {
+            hostToolMisuseCount += 1
+            options.onToolCall?.({
+              index: toolCalls,
+              name: toolName,
+              summary: toolName
+            })
+          }
+          codexActiveToolCalls = Math.max(0, codexActiveToolCalls - 1)
+          if (codexActiveToolCalls === 0) {
+            codexNeedAssistantStep = true
+          }
+        } else if (itemType === "command_execution") {
+          if (!codexSawToolCallItems) {
+            toolCalls += 1
+            codexNeedAssistantStep = true
+            options.onToolCall?.({
+              index: toolCalls,
+              name: "bash",
+              summary: String(item["command"] ?? "").replace(/\s+/g, " ").slice(0, 120)
+            })
+          }
+          const itemId = String(item["id"] ?? "")
+          const startedMs = itemId ? (codexCmdStartMs.get(itemId) ?? Date.now()) : Date.now()
+          if (itemId) codexCmdStartMs.delete(itemId)
+          const cmdExit = typeof item["exit_code"] === "number" ? item["exit_code"] : 0
+          const aggOut = String(item["aggregated_output"] ?? "")
+          options.onToolResult?.({
+            name: "bash",
+            ok: cmdExit === 0,
+            durationMs: Math.max(0, Date.now() - startedMs),
+            preview: aggOut.replace(/\s+/g, " ").slice(0, 120)
+          })
+        } else if (
+          !codexSawToolCallItems &&
+          (itemType === "file_change" || itemType === "mcp_tool_call" || itemType === "web_search")
+        ) {
+          toolCalls += 1
+          hostToolMisuseCount += 1
+          codexNeedAssistantStep = true
+        } else if (itemType === "agent_message" && typeof item["text"] === "string") {
+          finalResponse = item["text"]
+        }
+      } else if (ev["type"] === "turn.completed" && typeof ev["usage"] === "object" && ev["usage"] !== null) {
+        codexTurnCompletedCount += 1
         turns += 1
         const u = ev["usage"] as Record<string, unknown>
         const rawIn = Number(u["input_tokens"] ?? 0)
         const cached = Number(u["cached_input_tokens"] ?? 0)
+        const cacheWrite = Number(u["cache_write_input_tokens"] ?? 0)
         stepUncachedInput += Math.max(0, rawIn - cached)
+        stepCacheWriteInput += cacheWrite
         stepCachedInput += cached
         stepOutput += Number(u["output_tokens"] ?? 0)
-      } else if (ev["type"] === "item.completed" && typeof ev["item"] === "object" && ev["item"] !== null) {
-        const item = ev["item"] as Record<string, unknown>
-        if (item["type"] === "command_execution") {
-          toolCalls += 1
-          options.onToolCall?.({
-            index: toolCalls,
-            name: "bash",
-            summary: String(item["command"] ?? "").replace(/\s+/g, " ").slice(0, 120)
-          })
-        } else if (item["type"] === "agent_message" && typeof item["text"] === "string") {
-          finalResponse = item["text"]
-        }
+        stepThinking += Number(u["reasoning_output_tokens"] ?? u["thinking_tokens"] ?? 0)
+      } else if (ev["type"] === "turn.failed") {
+        const errObj = ev["error"] as Record<string, unknown> | undefined
+        codexTurnFailedError = String(errObj?.["message"] ?? "codex turn.failed")
       }
       return
     }
@@ -844,15 +976,28 @@ export const runTBenchExternalCliHarness = async (
     const thinkingTokens = Math.max(stepThinking, resultThinking ?? 0)
     const tAgentSec = (Date.now() - startedAtMs) / 1000
 
+    const effectiveTurns =
+      harness === "codex"
+        ? Math.max(1, codexAssistantSteps, codexTurnCompletedCount)
+        : Math.max(1, turns)
+    const codexFailed =
+      harness === "codex" && codexTurnCompletedCount === 0 && codexTurnFailedError.length > 0
+    const effectiveOk = exitCode === 0 && !timedOut && !codexFailed
+    const effectiveError = codexFailed
+      ? codexTurnFailedError.slice(-600)
+      : exitCode !== 0 && !timedOut && stderrTail.trim().length > 0
+        ? stderrTail.trim().slice(-600)
+        : undefined
+
     return {
-      ok: exitCode === 0 && !timedOut,
+      ok: effectiveOk,
       timedOut,
-      exitCode,
+      exitCode: codexFailed && exitCode === 0 ? 1 : exitCode,
       harness,
       harnessVersion,
       model: effectiveModel,
       tAgentSec,
-      turns: Math.max(1, turns),
+      turns: effectiveTurns,
       toolCalls,
       tboxCommands,
       hostToolMisuseCount,
@@ -865,9 +1010,7 @@ export const runTBenchExternalCliHarness = async (
       ...(reportedApiCostUsd !== undefined ? { reportedApiCostUsd } : {}),
       ...(stopReason !== undefined ? { stopReason } : {}),
       finalResponse,
-      ...(exitCode !== 0 && !timedOut && stderrTail.trim().length > 0
-        ? { error: stderrTail.trim().slice(-600) }
-        : {})
+      ...(effectiveError ? { error: effectiveError } : {})
     }
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()))
