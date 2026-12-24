@@ -113,7 +113,7 @@ describe("psionic-mobile pure Arcade 1-screen pairing gate", () => {
     const { html } = await Effect.runPromise(HtmlServer.renderToHtml(PsionicMobileApp, {}))
     expect(html).not.toContain("Psionic Code")
     expect(html).toContain('data-color-theme="psionic"')
-    expect(html).toContain('data-testid="brand-mark"')
+    expect(html).not.toContain('data-testid="brand-mark"')
     expect(html).toContain('data-testid="header-arcade-spinner"')
     expect(html).not.toContain('data-testid="status-ring"')
     expect(html).not.toContain('data-testid="pairing-gate"')

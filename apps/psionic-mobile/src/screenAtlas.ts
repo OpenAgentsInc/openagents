@@ -13,7 +13,6 @@ import {
   ArcadeButton,
   ArcadeFrame,
   InlinePair,
-  RingGlyph,
   WordSwitcher
 } from "@openagentsinc/ui"
 import {
@@ -1443,7 +1442,6 @@ export const PsionicMobileScreenAtlas = Html.component({
       .children(
         h.header.class("pm-atlas-bar").children(
           h.div.class("pm-atlas-brand").children(
-            RingGlyph(h, { state: "mark", size: 14, decorative: true }),
             h.h1
               .class("pm-title oa-arcade-wordmark")
               .attrs({ "data-accent-font": "true" })

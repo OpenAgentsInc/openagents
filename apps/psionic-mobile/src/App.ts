@@ -13967,29 +13967,23 @@ export const PsionicMobileApp = Html.component({
             className: "pm-shell-spotlight",
             testId: "mobile-arcade-spotlight"
           }),
-          h.div.class("pm-top-chrome pm-top-chrome-gate").children(
-            h.header.class("pm-header").children(
-              h.div.class("pm-brand").children(
-                RingGlyph(h, { state: "mark", size: 14, testId: "brand-mark" })
-              ),
-              h.div.class("pm-status-cluster").children(
+          gateWorking || otaHasStagedUpdate
+            ? h.div.class("pm-top-chrome pm-top-chrome-gate").children(
                 gateWorking
-                  ? ArcadeActivityIndicator(h, {
-                      type: "small",
-                      size: 24,
-                      strokeWidth: 2.5,
-                      testId: "header-arcade-spinner"
-                    })
-                  : RingGlyph(h, {
-                      state: "idle",
-                      size: 10,
-                      label: "Idle",
-                      testId: "status-ring"
-                    })
+                  ? h.header.class("pm-header").children(
+                      h.div.class("pm-status-cluster").children(
+                        ArcadeActivityIndicator(h, {
+                          type: "small",
+                          size: 24,
+                          strokeWidth: 2.5,
+                          testId: "header-arcade-spinner"
+                        })
+                      )
+                    )
+                  : null,
+                renderOtaUpdatePill()
               )
-            ),
-            renderOtaUpdatePill()
-          ),
+            : null,
           bootChecking ? null : renderPairingGate()
         )
     }
