@@ -34,6 +34,7 @@ export interface ZeratulTurnHooksInit {
   readonly memory?: ZeratulWorkingMemory | undefined
   readonly fileStateCache?: FileStateCache | undefined
   readonly cwd?: string | undefined
+  readonly displayCwd?: string | undefined
   readonly homeDir?: string | undefined
   readonly fetchImpl?: typeof fetch | undefined
   readonly explicitZealotEndpoint?: DecisionEndpoint | undefined
@@ -123,6 +124,7 @@ export function createZeratulTurnHooks(init: ZeratulTurnHooksInit): ZeratulTurnH
     memory: init.memory ?? getOrCreateSessionZeratulMemory(init.sessionId),
     fileStateCache: init.fileStateCache,
     cwd: init.cwd,
+    displayCwd: init.displayCwd,
     homeDir: init.homeDir,
     fetchImpl: init.fetchImpl,
     explicitZealotEndpoint: init.explicitZealotEndpoint,

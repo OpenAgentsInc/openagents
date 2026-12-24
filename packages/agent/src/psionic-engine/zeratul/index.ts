@@ -57,6 +57,7 @@ export {
   MAX_RLM_CHUNKS_PER_SWEEP,
   RLM_PRUNE_THRESHOLD_CHARS,
   chunkLinesForZealot,
+  isNoisyBuildOrErrorLogCommand,
   pruneToolOutputWithRlmEffect,
   discoverWorkspaceCandidateSkeletons,
   rankWorkspaceFilesWithRlmEffect,

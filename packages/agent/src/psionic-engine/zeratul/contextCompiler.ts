@@ -10,6 +10,7 @@
  *   - `Zealot-MetaAttn` pruned test/build diagnostics
  *   - Minimal phase-selected wire tool subset
  */
+import { formatHashline } from "../../tools/workspace/hashline.ts"
 import type { ToolWireDefinition } from "../../tools/workspaceTools.ts"
 import type { ChatMessage } from "../providers/index.ts"
 import type { ZeratulRouteTier } from "./systemOneClient.ts"
@@ -17,17 +18,17 @@ import type { ZeratulWorkingMemory } from "./workingMemory.ts"
 
 export type WireToolDefinition = ToolWireDefinition
 
-export const DEFAULT_MAX_CRAFTED_CONTEXT_TOKENS = 3_800
-export const HARD_CEILING_CRAFTED_CONTEXT_TOKENS = 3_950
+export const DEFAULT_MAX_CRAFTED_CONTEXT_TOKENS = 7_200
+export const HARD_CEILING_CRAFTED_CONTEXT_TOKENS = 7_900
 
 export const ZERATUL_COMPACT_SYSTEM_DIRECTIVE = [
   "You are Zeratul, Psionic's local System One + PQ4A coding agent.",
   "Each round gives you a fresh crafted Working Memory context instead of stale chat history.",
   "Rules:",
-  "1. Trust [EnvironmentSnapshot], [RecentToolOutputs], [RecalledFileSlices], and [WorkingMemory] — never re-run identical `ls`/`cat` commands or re-read unchanged line ranges already shown.",
-  "2. Invoke tools (`edit`, `write`, `bash`, `read`) directly — NEVER output prose announcing what you are about to do without calling the tool in the same response.",
-  "3. Batch inspections or binary/data parsing into one concise script/command rather than repetitive shell micro-probes.",
-  "4. Only emit a final text reply without tool calls AFTER all requested outputs, services, and self-verification checks pass cleanly (removing any temporary test files before finishing).",
+  "1. Trust [EnvironmentSnapshot], [RecalledFileSlices], [RecentToolOutputs], and [WorkingMemory] — never re-run identical `ls`/`cat` commands or re-read unchanged line ranges already shown.",
+  "2. Invoke tools (`edit`, `write`, `bash`, `read`) directly using native tool calls — NEVER output raw JSON tool blocks in text or prose announcing what you are about to do without calling the tool.",
+  "3. For binary/hex/SQLite/math/LaTeX/optimization tasks, NEVER manually decode byte offsets or enumerate rows inside reasoning — write and execute ONE deterministic Python/Perl/C script via `bash` to parse, compute, and write the target output directly.",
+  "4. Only emit a final text reply without tool calls AFTER all requested output files, services, and self-verification checks pass cleanly (removing any temporary test files before finishing).",
   "5. Never mask command exit codes (`|| true`, `; :`, `exit 0`), and address every [Action Directives] item."
 ].join("\n")
 
@@ -116,11 +117,12 @@ export function selectToolsForZeratulPhase(
   return picked.slice(0, maxTools)
 }
 
-function capCharsToTokens(text: string, maxTokens: number): string {
+function capCharsToTokens(text: string, maxTokens: number, headFraction = 0.65): string {
   const maxChars = Math.max(0, Math.floor(maxTokens * 3.3))
   if (text.length <= maxChars) return text
   if (maxChars < 80) return text.slice(0, maxChars)
-  const head = Math.floor(maxChars * 0.65)
+  const clampedHead = Math.min(0.9, Math.max(0.5, headFraction))
+  const head = Math.floor(maxChars * clampedHead)
   const tail = Math.max(0, maxChars - head - 28)
   return `${text.slice(0, head)}\n...[trimmed]...\n${text.slice(text.length - tail)}`
 }
@@ -262,7 +264,7 @@ export function compileZeratulRoundContext(
     latestVerForWm?.passed
   ) {
     wmLines.push(
-      `CompletionStatus: Verified clean at v${latestVerForWm.epoch} after e${input.memory.getEditEpoch()} (exit 0). If all GoalSpec deliverables are satisfied and /app is clean of temporary files, emit your concise final answer now with NO tool calls.`
+      `LastCheckStatus: Post-mutation check v${latestVerForWm.epoch} exited 0 after e${input.memory.getEditEpoch()}. Confirm all GoalSpec output files and criteria are genuinely satisfied before emitting a final answer.`
     )
   }
   if (input.priorTurnTailSummary && input.roundIndex === 0) {
@@ -291,16 +293,77 @@ export function compileZeratulRoundContext(
   }
   pushBoundedSection("WorkingMemory", wmLines.join("\n"), 380)
 
-  // 4. Recent MetaAttn-Compacted Tool Outputs (bash, grep, glob, list, agent)
+  // 4. Recalled File Slices (placed BEFORE RecentToolOutputs with a guaranteed multi-file floor so source files are NEVER starved into keyhole ping-pong!)
+  const rawCachedFiles = [...input.memory.listCachedFiles()].sort(
+    (a, b) => b.lastRecalledAtRound - a.lastRecalledAtRound
+  )
+  const seenFileShas = new Set<string>()
+  const cachedFiles = rawCachedFiles.filter((f) => {
+    if (seenFileShas.has(f.sha256)) return false
+    seenFileShas.add(f.sha256)
+    return true
+  })
+  if (cachedFiles.length > 0 && remainingBudget > 160) {
+    const sliceBlocks: Array<string> = []
+    const shownFiles = cachedFiles.slice(0, 5)
+    const recentOutputsPending = input.memory.getRecentToolOutputs().length > 0
+    const maxSliceSectionTokens = recentOutputsPending
+      ? Math.min(3_400, Math.max(240, Math.floor(remainingBudget * 0.62)))
+      : Math.min(4_200, Math.max(240, Math.floor(remainingBudget * 0.82)))
+    const equalShare = Math.max(180, Math.floor(maxSliceSectionTokens / shownFiles.length))
+    for (let fileIdx = 0; fileIdx < shownFiles.length; fileIdx += 1) {
+      const file = shownFiles[fileIdx]!
+      const minRead = file.slicesRead[0]?.startLine ?? 1
+      const maxRead =
+        file.slicesRead[file.slicesRead.length - 1]?.endLine ?? Math.min(160, file.totalLines)
+      const alloc =
+        fileIdx === 0 && shownFiles.length > 1
+          ? Math.min(1_600, Math.floor(equalShare * 1.35))
+          : equalShare
+      const fullSpanPad = String(Math.max(1, maxRead)).length
+      const fullSpanText = file.lines
+        .slice(Math.max(0, minRead - 1), Math.min(file.totalLines, maxRead))
+        .map((l, idx) => formatHashline(minRead + idx, l, fullSpanPad))
+        .join("\n")
+
+      let shownStart = minRead
+      let shownEnd = Math.min(file.totalLines, maxRead)
+      let bodyText = fullSpanText
+      if (estimateTextTokensFast(fullSpanText) > alloc) {
+        const focus = file.lastRequestedRange
+        shownStart = Math.max(1, focus.startLine)
+        shownEnd = Math.min(Math.max(1, file.totalLines), Math.max(shownStart, focus.endLine))
+        const focusPad = String(Math.max(1, shownEnd)).length
+        const focusedText = file.lines
+          .slice(shownStart - 1, shownEnd)
+          .map((l, idx) => formatHashline(shownStart + idx, l, focusPad))
+          .join("\n")
+        bodyText = capCharsToTokens(focusedText, alloc, 0.85)
+      }
+      const rangesStr = file.slicesRead.map((r) => `${r.startLine}-${r.endLine}`).join(",")
+      sliceBlocks.push(
+        `File: ${file.path} (sha256:${file.sha256.slice(0, 12)}, lines ${file.totalLines}, showing ${shownStart}-${shownEnd}, read [${rangesStr}])\n${bodyText}`
+      )
+    }
+    pushBoundedSection("RecalledFileSlices", sliceBlocks.join("\n\n"), maxSliceSectionTokens)
+  }
+
+  // 5. Recent MetaAttn-Compacted Tool Outputs (bash, grep, glob, list, agent)
   const recentOutputs = input.memory.getRecentToolOutputs()
   const newestOutput = recentOutputs[recentOutputs.length - 1]
-  if (recentOutputs.length > 0 && remainingBudget > 160) {
+  if (recentOutputs.length > 0 && remainingBudget > 140) {
     const shownOutputs = recentOutputs.slice(-3)
-    const perOutputTokens = Math.max(
-      140,
-      Math.floor(Math.min(1_050, remainingBudget * 0.55) / shownOutputs.length)
-    )
-    const outBlocks = shownOutputs.map((o) => {
+    const sectionBudget = Math.min(2_100, Math.floor(remainingBudget * 0.72))
+    const newestAlloc =
+      shownOutputs.length === 1
+        ? sectionBudget
+        : Math.max(260, Math.floor(sectionBudget * 0.64))
+    const olderAlloc =
+      shownOutputs.length > 1
+        ? Math.max(120, Math.floor((sectionBudget - newestAlloc) / (shownOutputs.length - 1)))
+        : sectionBudget
+    const outBlocks = shownOutputs.map((o, idx) => {
+      const isNewest = idx === shownOutputs.length - 1
       const statusStr =
         o.exitCode !== undefined
           ? `exit ${o.exitCode}`
@@ -311,58 +374,24 @@ export function compileZeratulRoundContext(
         o.rawLineCount > o.keptLineCount
           ? `, kept ${o.keptLineCount}/${o.rawLineCount}L`
           : ""
-      return `[r${o.round} ${o.toolName} (${statusStr}${lineStats})] ${o.commandOrTarget}\n${capCharsToTokens(o.prunedOutput, perOutputTokens)}`
+      return `[r${o.round} ${o.toolName} (${statusStr}${lineStats})] ${o.commandOrTarget}\n${capCharsToTokens(o.prunedOutput, isNewest ? newestAlloc : olderAlloc, 0.78)}`
     })
-    pushBoundedSection(
-      "RecentToolOutputs",
-      outBlocks.join("\n---\n"),
-      Math.min(1_050, Math.floor(remainingBudget * 0.55))
-    )
+    pushBoundedSection("RecentToolOutputs", outBlocks.join("\n---\n"), sectionBudget)
   }
 
-  // 5. Pruned Verification / Diagnostics (MetaAttn) — omit if already identical to newest RecentToolOutputs
+  // 6. Pruned Verification / Diagnostics (MetaAttn) — omit if already identical to newest RecentToolOutputs
   const latestVer = input.memory.getLatestVerification()
   const verAlreadyShown =
     latestVer !== undefined &&
     newestOutput !== undefined &&
     newestOutput.commandOrTarget === latestVer.command &&
     newestOutput.exitCode === latestVer.exitCode
-  if (latestVer && !verAlreadyShown) {
+  if (latestVer && !verAlreadyShown && remainingBudget > 100) {
     const verHeader = `Command: ${latestVer.command} -> exit ${latestVer.exitCode} (${latestVer.passed ? "PASS" : latestVer.maskedFailure ? "MASKED_FAIL" : "FAIL"}, kept ${latestVer.keptLineCount}/${latestVer.rawLineCount} lines)`
     pushBoundedSection(
       "VerificationDiagnostics",
       `${verHeader}\n${latestVer.prunedOutput}`,
-      Math.min(550, Math.floor(remainingBudget * 0.45))
-    )
-  }
-
-  // 5. Ranked Evidence & Recalled File Slices
-  const cachedFiles = [...input.memory.listCachedFiles()].sort(
-    (a, b) => b.lastRecalledAtRound - a.lastRecalledAtRound
-  )
-  if (cachedFiles.length > 0 && remainingBudget > 120) {
-    const sliceBlocks: Array<string> = []
-    const perFileTokens = Math.max(
-      140,
-      Math.floor((remainingBudget * 0.75) / Math.min(4, cachedFiles.length))
-    )
-    for (const file of cachedFiles.slice(0, 4)) {
-      const latestRange = file.slicesRead[file.slicesRead.length - 1]
-      const start = latestRange?.startLine ?? 1
-      const end = Math.min(file.totalLines, latestRange?.endLine ?? Math.min(80, file.totalLines))
-      const numbered = file.lines
-        .slice(start - 1, end)
-        .map((l, idx) => `${start + idx}| ${l}`)
-        .join("\n")
-      const rangesStr = file.slicesRead.map((r) => `${r.startLine}-${r.endLine}`).join(",")
-      sliceBlocks.push(
-        `File: ${file.path} (sha256:${file.sha256.slice(0, 12)}, lines ${file.totalLines}, read [${rangesStr}])\n${capCharsToTokens(numbered, perFileTokens)}`
-      )
-    }
-    pushBoundedSection(
-      "RecalledFileSlices",
-      sliceBlocks.join("\n\n"),
-      Math.max(120, Math.floor(remainingBudget * 0.8))
+      Math.min(600, Math.floor(remainingBudget * 0.55))
     )
   }
 

@@ -28,6 +28,7 @@ import {
 } from "./contextCompiler.ts"
 import {
   discoverWorkspaceCandidateSkeletons,
+  isNoisyBuildOrErrorLogCommand,
   pruneToolOutputWithRlmEffect,
   rankWorkspaceFilesWithRlmEffect
 } from "./rlmRuntime.ts"
@@ -192,17 +193,6 @@ function resolveWorkspaceOrContainerRelativePath(
   }
 }
 
-function cleanFormattedReadFallback(rawOutput: string): string {
-  const lines = rawOutput.split(/\r?\n/)
-  const bodyLines =
-    lines.length > 1 && /^\[(?:File|Showing)\b/i.test(lines[0]!.trim()) ? lines.slice(1) : lines
-  const nonEmpty = bodyLines.filter((l) => l.length > 0)
-  if (nonEmpty.length > 0 && nonEmpty.every((l) => /^\s*\d+(?:→|\||\t|:\s)/.test(l))) {
-    return bodyLines.map((l) => l.replace(/^\s*\d+(?:→|\||\t|:\s?)/, "")).join("\n")
-  }
-  return rawOutput
-}
-
 export interface ZeratulRoundPreparation {
   readonly compiled: CompiledZeratulRoundContext
   readonly selectedTools: ReadonlyArray<WireToolDefinition>
@@ -220,6 +210,7 @@ export interface ZeratulControllerInit {
   readonly memory: ZeratulWorkingMemory
   readonly fileStateCache?: FileStateCache | undefined
   readonly cwd?: string | undefined
+  readonly displayCwd?: string | undefined
   readonly homeDir?: string | undefined
   readonly env?: NodeJS.ProcessEnv | undefined
   readonly fetchImpl?: typeof fetch | undefined
@@ -421,7 +412,7 @@ export class ZeratulTurnController {
 
       const compiled = compileZeratulRoundContext({
         memory: self.memory,
-        cwd: self.init.cwd,
+        cwd: self.init.displayCwd ?? self.init.cwd,
         baseSystemInstruction: input.baseSystemInstruction,
         route: routeDecision.route,
         roundIndex: input.roundIndex,
@@ -490,46 +481,90 @@ export class ZeratulTurnController {
           self.system2Escalations += 1
         }
 
-        if ((lower === "read" || lower === "read_file") && exec.ok) {
+        if (lower === "read" || lower === "read_file") {
           const targetPath = readStringField(args, ["filePath", "file_path", "path", "TargetFile"])
-          if (targetPath) {
-            const { relPath, absCandidate } = resolveWorkspaceOrContainerRelativePath(
-              targetPath,
-              self.init.cwd
-            )
-            const startLine =
-              readNumberField(args, ["offset", "startLine", "start_line", "StartLine"]) ?? 1
-            const limit = readNumberField(args, ["limit", "maxLines"]) ?? 120
-            const endLine =
-              readNumberField(args, ["endLine", "end_line", "EndLine"]) ?? startLine + limit - 1
+          const batchPaths = Array.isArray(args["paths"])
+            ? (args["paths"] as Array<unknown>).filter(
+                (p): p is string => typeof p === "string" && p.trim().length > 0
+              )
+            : []
+          const startLine =
+            readNumberField(args, ["offset", "startLine", "start_line", "StartLine"]) ?? 1
+          const limit = readNumberField(args, ["limit", "maxLines"]) ?? 160
+          const endLine =
+            readNumberField(args, ["endLine", "end_line", "EndLine"]) ?? startLine + limit - 1
 
-            let diskContent: string | undefined
-            if (absCandidate) {
-              try {
-                const st = fs.statSync(absCandidate)
-                if (st.isFile() && st.size <= 512 * 1024) {
-                  diskContent = fs.readFileSync(absCandidate, "utf8")
-                }
-              } catch {
-                // fall back to cleaned tool output below
-              }
+          if (!exec.ok) {
+            if (targetPath && /duplicate/i.test(`${exec.preview} ${exec.output}`)) {
+              const { relPath } = resolveWorkspaceOrContainerRelativePath(targetPath, self.init.cwd)
+              self.memory.touchCachedFileRange(relPath, startLine, endLine)
+              stepSummaries.push({
+                name: exec.toolName,
+                ok: true,
+                summary: `${relPath}:${startLine}-${Math.max(startLine, endLine)} (already in RecalledFileSlices)`,
+                readOnly: true
+              })
+              continue
             }
-            const fallbackContent = cleanFormattedReadFallback(exec.output)
-            const effectiveStart = diskContent !== undefined ? startLine : 1
-            const effectiveEnd =
-              diskContent !== undefined
-                ? endLine
-                : Math.max(1, fallbackContent.split(/\r?\n/).length)
-            const recalled = self.memory.recall(
-              relPath,
-              effectiveStart,
-              effectiveEnd,
-              diskContent ?? fallbackContent
-            )
+          } else if (targetPath || batchPaths.length > 0) {
+            if (targetPath && batchPaths.length === 0) {
+              const { relPath, absCandidate } = resolveWorkspaceOrContainerRelativePath(
+                targetPath,
+                self.init.cwd
+              )
+              let diskContent: string | undefined
+              if (absCandidate) {
+                try {
+                  const st = fs.statSync(absCandidate)
+                  if (st.isFile() && st.size <= 512 * 1024) {
+                    diskContent = fs.readFileSync(absCandidate, "utf8")
+                  }
+                } catch {
+                  // fall back to formatted read output parser below
+                }
+              }
+              if (diskContent !== undefined) {
+                const recalled = self.memory.recall(relPath, startLine, endLine, diskContent)
+                stepSummaries.push({
+                  name: exec.toolName,
+                  ok: exec.ok,
+                  summary: `${recalled.path}:${recalled.startLine}-${recalled.endLine}${recalled.alreadyInWorkingMemory ? " (cached)" : ""}`,
+                  readOnly: true
+                })
+                continue
+              }
+              const parsedSlices = self.memory.recallFormattedReadOutput({
+                fallbackPath: relPath,
+                rawOutput: exec.output,
+                requestedStart: startLine,
+                requestedEnd: endLine
+              })
+              const primary = parsedSlices[0]
+              stepSummaries.push({
+                name: exec.toolName,
+                ok: exec.ok,
+                summary: primary
+                  ? `${primary.path}:${primary.startLine}-${primary.endLine}${primary.alreadyInWorkingMemory ? " (cached)" : ""}`
+                  : `${relPath}:${startLine}-${Math.max(startLine, endLine)}`,
+                readOnly: true
+              })
+              continue
+            }
+
+            // Multi-file batch `read({ paths: [...] })`
+            const batchRecalled = self.memory.recallFormattedReadOutput({
+              fallbackPath: batchPaths[0],
+              rawOutput: exec.output,
+              requestedStart: startLine,
+              requestedEnd: endLine
+            })
             stepSummaries.push({
               name: exec.toolName,
               ok: exec.ok,
-              summary: `${recalled.path}:${startLine}-${Math.max(startLine, endLine)}${recalled.alreadyInWorkingMemory ? " (cached)" : ""}`,
+              summary:
+                batchRecalled.length > 0
+                  ? batchRecalled.map((r) => `${r.path}:${r.startLine}-${r.endLine}`).join(", ")
+                  : exec.preview,
               readOnly: true
             })
             continue
@@ -604,12 +639,14 @@ export class ZeratulTurnController {
           const pruned = yield* pruneToolOutputWithRlmEffect({
             rawOutput: exec.output,
             toolName: exec.toolName,
-            maxOutputChars: 1_800,
+            command,
+            ok: exec.ok,
+            maxOutputChars: 3_600,
             endpoint,
             fetchImpl: self.init.fetchImpl
           })
           self.metaAttnMs += pruned.latencyMs
-          if (pruned.latencyMs > 0) self.zealotCalls += 1
+          if (pruned.latencyMs > 0 && isNoisyBuildOrErrorLogCommand(command)) self.zealotCalls += 1
 
           const exitCode = parseExitCodeFromBashOutput(exec.output, exec.ok)
           const readOnlyBash = isReadOnlyBashCommand(command)
@@ -661,7 +698,8 @@ export class ZeratulTurnController {
         const pruned = yield* pruneToolOutputWithRlmEffect({
           rawOutput: exec.output,
           toolName: exec.toolName,
-          maxOutputChars: 1_400,
+          ok: exec.ok,
+          maxOutputChars: 1_800,
           endpoint,
           fetchImpl: self.init.fetchImpl
         })

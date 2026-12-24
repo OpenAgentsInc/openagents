@@ -12,6 +12,7 @@
  */
 import crypto from "node:crypto"
 import * as Schema from "effect/Schema"
+import { formatHashline } from "../../tools/workspace/hashline.ts"
 
 export const ZeratulLineRange = Schema.Struct({
   startLine: Schema.Int,
@@ -98,6 +99,7 @@ export interface ZeratulCachedFileEntry {
   readonly lines: ReadonlyArray<string>
   readonly symbolSkeleton: string
   readonly slicesRead: ReadonlyArray<ZeratulLineRange>
+  readonly lastRequestedRange: ZeratulLineRange
   readonly lastRecalledAtRound: number
 }
 
@@ -139,11 +141,13 @@ export function detectMaskedVerificationCommand(command: string): boolean {
   return MASKED_EXIT_COMMAND_PATTERNS.some((re) => re.test(trimmed))
 }
 
+const SAFE_TEMP_REDIRECT_RE = /(?:[0-9]|&)?>>?\s*(?:\/dev\/null|\/tmp\/[^\s;|&)'"]+)/g
+
 const MUTATING_BASH_TOKEN_RE =
-  /(?:^|[^0-9>])>(?!&)|>>|\b(?:rm|mv|cp|mkdir|rmdir|touch|chmod|chown|ln|truncate|sed\s+-i|perl\s+-i|tee|dd|patch|install|git\s+(?:commit|push|reset|rebase|filter-branch|filter-repo|checkout|switch|merge|cherry-pick|clean|gc|init|clone|bundle|tag|am|apply|rm|mv)|apt(?:-get)?\s+(?:install|remove|purge)|pip3?\s+install|uv\s+pip\s+install|npm\s+(?:install|ci)|pnpm\s+(?:add|install)|cargo\s+build|make\b|cmake\b|gcc\b|g\+\+\b|clang\b|rustc\b|pdflatex\b|latexmk\b|nginx\b(?!\s+-[tvT]\b)|pypiserver\b|service\b|systemctl\b|supervisorctl\b|kill\b|pkill\b)\b/
+  /(?:^|[^0-9>])>(?!&)|>>|\b(?:rm|mv|cp|mkdir|rmdir|touch|chmod|chown|ln|truncate|sed\s+-i|perl\s+-i|tee|dd\s+[^|;&]*\bof=(?!\/dev\/null|\/tmp\/)|patch|install|git\s+(?:commit|push|reset|rebase|filter-branch|filter-repo|checkout|switch|merge|cherry-pick|clean|gc|init|clone|bundle|tag|am|apply|rm|mv)|apt(?:-get)?\s+(?:install|remove|purge)|pip3?\s+install|uv\s+pip\s+install|npm\s+(?:install|ci)|pnpm\s+(?:add|install)|cargo\s+build|make\b|cmake\b|gcc\b|g\+\+\b|clang\b|rustc\b|nginx\b(?!\s+-[tvT]\b)|pypiserver\b|service\b|systemctl\b|supervisorctl\b|kill\b|pkill\b)\b/
 
 export function isReadOnlyBashCommand(command: string): boolean {
-  const trimmed = command.trim()
+  const trimmed = command.replace(SAFE_TEMP_REDIRECT_RE, " ").trim()
   if (trimmed.length === 0) return true
   if (MUTATING_BASH_TOKEN_RE.test(trimmed)) return false
   if (
@@ -561,12 +565,14 @@ export class ZeratulWorkingMemory {
         ...existing.slicesRead,
         { startLine: clampedStart, endLine: clampedEnd }
       ])
+      const padWidth = String(Math.max(1, clampedEnd)).length
       const sliceLines = existing.lines
         .slice(clampedStart - 1, clampedEnd)
-        .map((line, idx) => `${clampedStart + idx}| ${line}`)
+        .map((line, idx) => formatHashline(clampedStart + idx, line, padWidth))
       this.fileCache.set(key, {
         ...existing,
         slicesRead: updatedRanges,
+        lastRequestedRange: { startLine: clampedStart, endLine: clampedEnd },
         lastRecalledAtRound: this.roundsExecutedCounter
       })
       return {
@@ -611,6 +617,7 @@ export class ZeratulWorkingMemory {
       lines,
       symbolSkeleton: skeleton,
       slicesRead: nextRanges,
+      lastRequestedRange: { startLine: clampedStart, endLine: clampedEnd },
       lastRecalledAtRound: this.roundsExecutedCounter
     })
 
@@ -618,9 +625,10 @@ export class ZeratulWorkingMemory {
       this.touchedEvidenceHits += 1
     }
 
+    const padWidth = String(Math.max(1, clampedEnd)).length
     const sliceLines = lines
       .slice(clampedStart - 1, clampedEnd)
-      .map((line, idx) => `${clampedStart + idx}| ${line}`)
+      .map((line, idx) => formatHashline(clampedStart + idx, line, padWidth))
 
     return {
       path: key,
@@ -632,6 +640,224 @@ export class ZeratulWorkingMemory {
       invalidated,
       sliceText: sliceLines.join("\n")
     }
+  }
+
+  /**
+   * Refresh focus & requested `[startLine, endLine]` viewport on an already-cached file
+   * (e.g. when `read` returns `[File unchanged since last read...]` or duplicate-read skip).
+   */
+  touchCachedFileRange(
+    filePath: string,
+    requestedStart?: number,
+    requestedEnd?: number
+  ): boolean {
+    const key = normalizeRepoPathKey(filePath.replace(/^\/app\/+/, ""))
+    const existing = this.fileCache.get(key)
+    if (!existing) return false
+    const total = Math.max(1, existing.totalLines)
+    const start =
+      requestedStart !== undefined
+        ? Math.max(1, Math.min(total, Math.floor(requestedStart)))
+        : existing.lastRequestedRange.startLine
+    const end =
+      requestedEnd !== undefined
+        ? Math.max(start, Math.min(total, Math.floor(requestedEnd)))
+        : existing.lastRequestedRange.endLine
+    this.fileCache.set(key, {
+      ...existing,
+      lastRequestedRange: { startLine: start, endLine: end },
+      lastRecalledAtRound: this.roundsExecutedCounter + 1
+    })
+    return true
+  }
+
+  /**
+   * Parse single-file or batch `read` tool output (`File: <path> (lines A-B of N)` with
+   * `<line>#<hash> | <content>` Hashlines, numbered lines, or `[File unchanged since last read...]`)
+   * into Working Memory at exact 1-indexed line offsets without clobbering earlier slices.
+   */
+  recallFormattedReadOutput(input: {
+    readonly fallbackPath?: string | undefined
+    readonly rawOutput: string
+    readonly requestedStart?: number | undefined
+    readonly requestedEnd?: number | undefined
+  }): ReadonlyArray<ZeratulRecallResult> {
+    const raw = input.rawOutput
+    const sections = /\r?\n\r?\n---\r?\n\r?\n/.test(raw)
+      ? raw.split(/\r?\n\r?\n---\r?\n\r?\n/)
+      : [raw]
+    const results: Array<ZeratulRecallResult> = []
+
+    for (const section of sections) {
+      const trimmed = section.trim()
+      if (trimmed.length === 0) continue
+
+      const unchangedMatch =
+        /^\[File unchanged since last read:\s*(.+?)\s*\((\d+)\s+lines,.*?lines\s+(\d+)-(\d+)\)/i.exec(
+          trimmed
+        )
+      if (unchangedMatch) {
+        const rawPath = unchangedMatch[1]?.trim() || input.fallbackPath || "unknown"
+        const cleanKey = normalizeRepoPathKey(rawPath.replace(/^\/app\/+/, ""))
+        const sLine = Number.parseInt(unchangedMatch[3] ?? "1", 10) || 1
+        const eLine = Number.parseInt(unchangedMatch[4] ?? String(sLine), 10) || sLine
+        if (this.touchCachedFileRange(cleanKey, sLine, eLine)) {
+          results.push(this.recall(cleanKey, sLine, eLine))
+        }
+        continue
+      }
+
+      const rawLines = section.split(/\r?\n/)
+      let bodyStartIdx = 0
+      let headerPath: string | undefined
+      let headerStart: number | undefined
+      let headerEnd: number | undefined
+      let headerTotal: number | undefined
+
+      const firstLine = rawLines[0]?.trim() ?? ""
+      const fileHdr =
+        /^File:\s*(.+?)\s*\(lines\s+(\d+)-(\d+)\s+of\s+(\d+)\)\s*$/i.exec(firstLine) ??
+        /^\[(?:File|Showing)(?:\s*:\s*|\s+lines\s+)(?:(.+?)\s+)?(\d+)-(\d+)\s+of\s+(\d+)\]/i.exec(
+          firstLine
+        )
+      if (fileHdr) {
+        if (fileHdr[1]) headerPath = fileHdr[1].trim()
+        headerStart = Number.parseInt(fileHdr[2] ?? "1", 10) || undefined
+        headerEnd = Number.parseInt(fileHdr[3] ?? "1", 10) || undefined
+        headerTotal = Number.parseInt(fileHdr[4] ?? "0", 10) || undefined
+        bodyStartIdx = 1
+      } else if (/^File:\s*(.+?)\s*$/i.test(firstLine) && rawLines.length > 1) {
+        headerPath = firstLine.replace(/^File:\s*/i, "").trim()
+        if (/^Error:/i.test(rawLines[1]?.trim() ?? "")) {
+          continue
+        }
+        bodyStartIdx = 1
+      } else if (firstLine === "<file>" && rawLines.length > 1) {
+        bodyStartIdx = 1
+      }
+
+      let bodyLines = rawLines.slice(bodyStartIdx)
+      if (bodyLines.length > 0 && bodyLines[bodyLines.length - 1]?.trim() === "</file>") {
+        bodyLines = bodyLines.slice(0, -1)
+      }
+      if (
+        bodyLines.length > 0 &&
+        /^…\s*\(\d+\s+(?:more|bytes|lines)/i.test(bodyLines[bodyLines.length - 1]?.trim() ?? "")
+      ) {
+        bodyLines = bodyLines.slice(0, -1)
+      }
+
+      const resolvedKey = normalizeRepoPathKey(
+        (headerPath ?? input.fallbackPath ?? "unknown").replace(/^\/app\/+/, "")
+      )
+
+      const numberedEntries: Array<{ readonly lineNum: number; readonly text: string }> = []
+      const numberedLineRe = /^\s*0*(\d+)(?:#[0-9a-zA-Z]{2,4})?\s*(?:\|\s?|→\s?|\t|:\s)(.*)$/
+      let numberedHits = 0
+      for (const bl of bodyLines) {
+        const m = numberedLineRe.exec(bl)
+        if (m && m[1] !== undefined) {
+          const ln = Number.parseInt(m[1], 10)
+          if (Number.isFinite(ln) && ln >= 1) {
+            numberedHits += 1
+            numberedEntries.push({ lineNum: ln, text: m[2] ?? "" })
+          }
+        }
+      }
+
+      if (
+        numberedEntries.length > 0 &&
+        numberedHits >= Math.max(1, Math.floor(bodyLines.filter((l) => l.length > 0).length * 0.7))
+      ) {
+        const existing = this.fileCache.get(resolvedKey)
+        this.recallTotal += 1
+        const minLine = numberedEntries[0]!.lineNum
+        const maxLine = numberedEntries[numberedEntries.length - 1]!.lineNum
+        const totalLines = Math.max(
+          existing?.totalLines ?? 0,
+          headerTotal ?? 0,
+          maxLine
+        )
+        const mergedLines: Array<string> = existing
+          ? [...existing.lines]
+          : Array.from({ length: totalLines }, () => "")
+        while (mergedLines.length < totalLines) {
+          mergedLines.push("")
+        }
+
+        let mutatedVsCached = false
+        for (const entry of numberedEntries) {
+          const idx = entry.lineNum - 1
+          if (
+            existing &&
+            isRangeCovered(existing.slicesRead, entry.lineNum, entry.lineNum) &&
+            existing.lines[idx] !== entry.text
+          ) {
+            mutatedVsCached = true
+          }
+          mergedLines[idx] = entry.text
+        }
+
+        const priorRanges = existing && !mutatedVsCached ? existing.slicesRead : []
+        const already = isRangeCovered(priorRanges, minLine, maxLine)
+        if (already && !mutatedVsCached) {
+          this.recallHits += 1
+        }
+        const nextRanges = coalesceRanges([
+          ...priorRanges,
+          { startLine: minLine, endLine: maxLine }
+        ])
+        const joinedContent = mergedLines.join("\n")
+        const nextSha = computeContentSha256(joinedContent)
+        const skeleton = buildCompactSymbolSkeleton(joinedContent)
+
+        this.fileCache.set(resolvedKey, {
+          path: resolvedKey,
+          sha256: nextSha,
+          totalLines,
+          lines: mergedLines,
+          symbolSkeleton: skeleton,
+          slicesRead: nextRanges,
+          lastRequestedRange: { startLine: minLine, endLine: maxLine },
+          lastRecalledAtRound: this.roundsExecutedCounter
+        })
+
+        if (this.evidenceScores.some((e) => normalizeRepoPathKey(e.path) === resolvedKey)) {
+          this.touchedEvidenceHits += 1
+        }
+
+        const padWidth = String(Math.max(1, maxLine)).length
+        const sliceText = numberedEntries
+          .map((e) => formatHashline(e.lineNum, e.text, padWidth))
+          .join("\n")
+
+        results.push({
+          path: resolvedKey,
+          sha256: nextSha,
+          startLine: minLine,
+          endLine: maxLine,
+          totalLines,
+          alreadyInWorkingMemory: already && !mutatedVsCached,
+          invalidated: mutatedVsCached,
+          sliceText
+        })
+        continue
+      }
+
+      // Fallback for unnumbered raw file strings (e.g. unit test mocks)
+      const reqStart = Math.max(1, Math.floor(headerStart ?? input.requestedStart ?? 1))
+      const paddedLines =
+        reqStart > 1
+          ? [...Array.from({ length: reqStart - 1 }, () => ""), ...bodyLines]
+          : bodyLines
+      const reqEnd = Math.max(
+        reqStart,
+        Math.floor(headerEnd ?? input.requestedEnd ?? paddedLines.length)
+      )
+      results.push(this.recall(resolvedKey, reqStart, reqEnd, paddedLines.join("\n")))
+    }
+
+    return results
   }
 
   invalidateFile(filePath: string): void {

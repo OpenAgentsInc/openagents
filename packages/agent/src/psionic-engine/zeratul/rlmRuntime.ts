@@ -90,9 +90,21 @@ export interface PrunedToolOutputResult {
   readonly wasPruned: boolean
 }
 
+const NOISY_BUILD_OR_TEST_LOG_CMD_RE =
+  /\b(?:apt-get|apt|pip|pip3|uv\s+pip|npm|pnpm|yarn|bun\s+(?:install|test)|cargo\s+(?:build|test|check)|make|cmake|ninja|gcc|g\+\+|clang|rustc|javac|mvn|gradle|pdflatex|xelatex|lualatex|latexmk|pytest|vitest|jest|tsc|tsgo|go\s+(?:build|test))\b/
+
+export function isNoisyBuildOrErrorLogCommand(command: string): boolean {
+  const trimmed = command.trim()
+  if (trimmed.length === 0) return false
+  // If the command explicitly cats/greps/tails a small slice rather than running a noisy build, only treat as build log when compiler/installer is invoked without an explicit inspection tail
+  return NOISY_BUILD_OR_TEST_LOG_CMD_RE.test(trimmed)
+}
+
 export function pruneToolOutputWithRlmEffect(input: {
   readonly rawOutput: string
   readonly toolName: string
+  readonly command?: string | undefined
+  readonly ok?: boolean | undefined
   readonly maxOutputChars?: number | undefined
   readonly endpoint?: DecisionEndpoint | undefined
   readonly fetchImpl?: typeof fetch | undefined
@@ -100,6 +112,55 @@ export function pruneToolOutputWithRlmEffect(input: {
   return Effect.gen(function* () {
     const maxChars = input.maxOutputChars ?? 2_400
     const allLines = input.rawOutput.split(/\r?\n/)
+    const lowerTool = input.toolName.trim().toLowerCase()
+    const isShell = lowerTool === "bash" || lowerTool === "shell"
+    const isErrorOrNoisyLog =
+      input.ok === false || (isShell && isNoisyBuildOrErrorLogCommand(input.command ?? ""))
+
+    // Clean inspection / data / script stdout (`cat`, `sed`, `strings`, `dd`, `python3`, `find`, `grep`, `git`):
+    // NEVER apply error-log filtering ("keep only error/stack-trace lines"), which strips normal source/data lines!
+    if (!isErrorOrNoisyLog) {
+      if (input.rawOutput.length <= maxChars) {
+        return {
+          prunedText: input.rawOutput,
+          rawLineCount: allLines.length,
+          keptLineCount: allLines.length,
+          latencyMs: 0,
+          wasPruned: false
+        }
+      }
+      const headBudget = Math.floor((maxChars - 96) * 0.72)
+      const tailBudget = Math.max(120, maxChars - 96 - headBudget)
+      const headLines: Array<string> = []
+      let headUsed = 0
+      for (let i = 0; i < allLines.length; i += 1) {
+        const line = allLines[i]!.slice(0, 500)
+        if (headLines.length > 0 && headUsed + line.length + 1 > headBudget) break
+        headLines.push(line)
+        headUsed += line.length + 1
+      }
+      const tailLines: Array<string> = []
+      let tailUsed = 0
+      for (let i = allLines.length - 1; i >= headLines.length; i -= 1) {
+        const line = allLines[i]!.slice(0, 500)
+        if (tailLines.length > 0 && tailUsed + line.length + 1 > tailBudget) break
+        tailLines.unshift(line)
+        tailUsed += line.length + 1
+      }
+      const omitted = Math.max(0, allLines.length - headLines.length - tailLines.length)
+      const windowed =
+        omitted > 0
+          ? `${headLines.join("\n")}\n... [${omitted} middle lines omitted; inspect target range with sed -n '${headLines.length + 1},${Math.min(allLines.length, headLines.length + 120)}p'] ...\n${tailLines.join("\n")}`
+          : headLines.join("\n")
+      return {
+        prunedText: windowed.slice(0, maxChars),
+        rawLineCount: allLines.length,
+        keptLineCount: headLines.length + tailLines.length,
+        latencyMs: 0,
+        wasPruned: omitted > 0
+      }
+    }
+
     if (input.rawOutput.length <= RLM_PRUNE_THRESHOLD_CHARS && allLines.length <= 36) {
       return {
         prunedText: input.rawOutput.slice(0, maxChars),

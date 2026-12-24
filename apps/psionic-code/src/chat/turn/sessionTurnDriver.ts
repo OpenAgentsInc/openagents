@@ -661,10 +661,11 @@ export function createChatSessionTurnDriver(
         })
 
         const srvInfo = getCachedPsionicServerInfo(activeTurnEndpoint.baseUrl)?.props
+        const containerWorkdir = host.getContainerBinding()?.containerWorkdir
         zeratulHooks = createZeratulTurnHooks({
           executionStrategy: activeTurnEndpoint.executionStrategy, model: activeTurnEndpoint.model,
           isSubagentTurn: host.depth > 0, sessionId, turnId, turnNumber, prompt: expanded.promptForModel,
-          cwd: host.getCwd(), homeDir: host.homeDir, fetchImpl: effectiveOptions.fetchImpl, fileStateCache: host.fileStateCache,
+          cwd: host.getCwd(), ...(containerWorkdir ? { displayCwd: containerWorkdir } : {}), homeDir: host.homeDir, fetchImpl: effectiveOptions.fetchImpl, fileStateCache: host.fileStateCache,
           explicitZealotEndpoint: activeDecisionEndpointForTurn,
           executorInfo: { modelId: "local/pq4a", variantId: srvInfo?.modelId ?? "qwen4-35b-a3b", dflashReady: srvInfo?.dflashReady ?? false, backend: "metal" },
           onTrace: (frame) => host.getTranscript()?.recordZeratulTrace?.(frame)

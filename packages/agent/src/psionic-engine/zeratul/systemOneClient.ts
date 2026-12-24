@@ -1053,7 +1053,7 @@ export function isVerificationShellCommand(command: string): boolean {
   const trimmed = command.trim()
   if (trimmed.length === 0) return false
   if (detectMaskedVerificationCommand(trimmed)) return true
-  return /\b(?:vitest|jest|pytest|cargo\s+(?:test|check)|go\s+test|tsc\b|tsgo\b|typecheck|pnpm\s+(?:--dir\s+\S+\s+)?(?:test|check|verify|lint)|npm\s+test|bun\s+test|node\s+--test|make\s+(?:test|check)|nginx\s+-t\b|python3?\s+\S*benchmark\.py\b)\b/.test(
+  return /\b(?:vitest|jest|pytest|cargo\s+(?:test|check)|go\s+test|tsc\b|tsgo\b|typecheck|pnpm\s+(?:--dir\s+\S+\s+)?(?:test|check|verify|lint)|npm\s+test|bun\s+test|node\s+--test|make\s+(?:test|check)|nginx\s+-t\b|pdflatex\b|latexmk\b|python3?\s+\S*benchmark\.py\b)\b/.test(
     trimmed
   )
 }

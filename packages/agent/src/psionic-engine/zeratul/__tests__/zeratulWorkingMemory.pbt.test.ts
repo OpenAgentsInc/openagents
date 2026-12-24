@@ -11,7 +11,9 @@
  */
 import { gen, property } from "@anomaly/tear/pbt"
 import { propTest } from "@anomaly/tear/pbt/vitest"
+import * as Effect from "effect/Effect"
 import { describe, expect } from "vitest"
+import { formatHashline } from "../../../tools/workspace/hashline.ts"
 import type { ChatMessage } from "../../providers/index.ts"
 import {
   DEFAULT_MAX_CRAFTED_CONTEXT_TOKENS,
@@ -19,6 +21,7 @@ import {
   ZeratulWorkingMemory,
   compileZeratulRoundContext,
   detectMaskedVerificationCommand,
+  pruneToolOutputWithRlmEffect,
   type ZeratulRouteTier
 } from "../index.ts"
 
@@ -301,7 +304,7 @@ describe("Zeratul v0 Working Memory & Crafted Context Property Invariants", () =
           expect(compiled.messages[0]?.role).toBe("system")
           expect(compiled.messages[1]?.role).toBe("user")
           expect(compiled.craftedContextTokens).toBeLessThanOrEqual(maxBudget)
-          expect(compiled.craftedContextTokens).toBeLessThan(4_000)
+          expect(compiled.craftedContextTokens).toBeLessThan(8_000)
           expect(compiled.savedTokensVsAppend).toBeGreaterThanOrEqual(0)
           if (compiled.appendEquivalentTokens > maxBudget) {
             expect(compiled.savedTokensVsAppend).toBeGreaterThan(0)
@@ -309,7 +312,7 @@ describe("Zeratul v0 Working Memory & Crafted Context Property Invariants", () =
         }
 
         cx.collect(rounds >= 15 ? "deep-horizon-15+" : "short-horizon")
-        expect(DEFAULT_MAX_CRAFTED_CONTEXT_TOKENS).toBeLessThan(4_000)
+        expect(DEFAULT_MAX_CRAFTED_CONTEXT_TOKENS).toBeLessThan(8_000)
       }
     )
   )
@@ -377,7 +380,7 @@ describe("Zeratul v0 Working Memory & Crafted Context Property Invariants", () =
           roundIndex: bashOutputs.length
         })
         cx.collect(bashOutputs.length >= 4 ? "ring-capped" : "ring-under-cap")
-        expect(compiled.craftedContextTokens).toBeLessThan(4_000)
+        expect(compiled.craftedContextTokens).toBeLessThan(8_000)
         expect(compiled.messages[1]?.content).toContain("REQUIRED_TAIL_MARKER")
         expect(compiled.messages[1]?.content).toContain(
           `STDOUT_${bashOutputs.length - 1}:`
@@ -442,9 +445,87 @@ describe("Zeratul v0 Working Memory & Crafted Context Property Invariants", () =
           roundIndex: 3
         })
         cx.collect("verified-shell-mutation")
-        expect(compiled.craftedContextTokens).toBeLessThan(4_000)
-        expect(compiled.messages[1]?.content).toContain("CompletionStatus: Verified clean")
+        expect(compiled.craftedContextTokens).toBeLessThan(8_000)
+        expect(compiled.messages[1]?.content).toContain("LastCheckStatus:")
         expect(compiled.messages[1]?.content).toContain("DUPLICATE CALL DETECTED")
+      }
+    )
+  )
+
+  propTest(
+    "recallFormattedReadOutput preserves offset viewports with Hashlines across coalesced slices, handles unchanged-file notices, and keeps clean inspection stdout verbatim",
+    property(
+      gen.int({ min: 45, max: 110 }),
+      gen.int({ min: 40, max: 65 }),
+      (totalLines, inspectLines, cx) => {
+        const memory = new ZeratulWorkingMemory("Optimize src/packer.py and verify output")
+        const fileLines = Array.from(
+          { length: totalLines },
+          (_, i) => `def step_${i + 1}(x): return x + ${i + 1}`
+        )
+        const slice1 = fileLines
+          .slice(0, 20)
+          .map((l, i) => formatHashline(i + 1, l, 3))
+          .join("\n")
+        const slice2Start = 35
+        const slice2End = Math.min(totalLines, 55)
+        const slice2 = fileLines
+          .slice(slice2Start - 1, slice2End)
+          .map((l, i) => formatHashline(slice2Start + i, l, 3))
+          .join("\n")
+
+        memory.recallFormattedReadOutput({
+          fallbackPath: "src/packer.py",
+          rawOutput: `File: src/packer.py (lines 1-20 of ${totalLines})\n${slice1}`,
+          requestedStart: 1,
+          requestedEnd: 20
+        })
+        memory.noteRoundCompleted([{ name: "read", ok: true, summary: "src/packer.py:1-20", readOnly: true }])
+
+        // Reading contiguous/later slice MUST set lastRequestedRange to [slice2Start..slice2End]
+        memory.recallFormattedReadOutput({
+          fallbackPath: "src/packer.py",
+          rawOutput: `File: src/packer.py (lines ${slice2Start}-${slice2End} of ${totalLines})\n${slice2}`,
+          requestedStart: slice2Start,
+          requestedEnd: slice2End
+        })
+        // Subsequent unchanged-read notice MUST NOT clobber cached lines!
+        memory.recallFormattedReadOutput({
+          fallbackPath: "src/packer.py",
+          rawOutput: `[File unchanged since last read: src/packer.py (${totalLines} lines, 4.1 KB, lines ${slice2Start}-${slice2End}). Refer to earlier read output.]`,
+          requestedStart: slice2Start,
+          requestedEnd: slice2End
+        })
+
+        const compiled = compileZeratulRoundContext({
+          memory,
+          cwd: "/app",
+          route: "THINK_LOCAL",
+          roundIndex: 2
+        })
+        const userBody = String(compiled.messages[1]?.content ?? "")
+        expect(userBody).toContain(`def step_1(x):`)
+        expect(userBody).toContain(`def step_${slice2Start}(x):`)
+        expect(userBody).not.toContain("Refer to earlier read output")
+        expect(compiled.craftedContextTokens).toBeLessThan(8_000)
+
+        // Clean >36-line inspection stdout (`cat` / `python3`) must NOT drop middle lines
+        const cleanDataLines = Array.from(
+          { length: inspectLines },
+          (_, idx) => `SYNONYM_${idx + 1}=word_${idx + 1}`
+        ).join("\n")
+        const pruned = Effect.runSync(
+          pruneToolOutputWithRlmEffect({
+            rawOutput: cleanDataLines,
+            toolName: "bash",
+            command: "cat -n input.tex && cat -n synonyms.txt",
+            ok: true,
+            maxOutputChars: 2_400
+          })
+        )
+        cx.collect("hashline-offset-viewport")
+        expect(pruned.wasPruned).toBe(false)
+        expect(pruned.prunedText).toContain(`SYNONYM_${Math.floor(inspectLines / 2)}=`)
       }
     )
   )
