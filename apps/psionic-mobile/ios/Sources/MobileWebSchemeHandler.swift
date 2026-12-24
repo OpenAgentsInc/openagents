@@ -5,15 +5,17 @@ import WebKit
 /// gated on every request by `#authority` Coax `pmc_bridge_admit_scheme_path`.
 final class MobileWebSchemeHandler: NSObject, WKURLSchemeHandler {
     private let rootURLProvider: () -> URL
+    private let fallbackRootURL: URL?
 
-    init(rootURLProvider: @escaping () -> URL) {
+    init(rootURLProvider: @escaping () -> URL, fallbackRootURL: URL? = nil) {
         self.rootURLProvider = rootURLProvider
+        self.fallbackRootURL = fallbackRootURL?.standardizedFileURL
         super.init()
     }
 
     convenience init(rootURL: URL) {
         let std = rootURL.standardizedFileURL
-        self.init(rootURLProvider: { std })
+        self.init(rootURLProvider: { std }, fallbackRootURL: std)
     }
 
     func webView(_ webView: WKWebView, start urlSchemeTask: any WKURLSchemeTask) {
@@ -55,7 +57,29 @@ final class MobileWebSchemeHandler: NSObject, WKURLSchemeHandler {
             resolved = rootURL.appendingPathComponent("index.html")
         }
 
-        guard let data = try? Data(contentsOf: resolved) else {
+        var finalResolved = resolved
+        var data = try? Data(contentsOf: finalResolved)
+        if data == nil, let fallbackRoot = fallbackRootURL, fallbackRoot != rootURL {
+            let fbCandidate = fallbackRoot.appendingPathComponent(relPath).standardizedFileURL
+            let fbPrefix = fallbackRoot.path.hasSuffix("/") ? fallbackRoot.path : fallbackRoot.path + "/"
+            var fbIsDir: ObjCBool = false
+            if fbCandidate.path.hasPrefix(fbPrefix),
+               FileManager.default.fileExists(atPath: fbCandidate.path, isDirectory: &fbIsDir),
+               !fbIsDir.boolValue,
+               let fbData = try? Data(contentsOf: fbCandidate)
+            {
+                finalResolved = fbCandidate
+                data = fbData
+            } else {
+                let fbIndex = fallbackRoot.appendingPathComponent("index.html")
+                if let fbData = try? Data(contentsOf: fbIndex) {
+                    finalResolved = fbIndex
+                    data = fbData
+                }
+            }
+        }
+
+        guard let payload = data else {
             respond(task: urlSchemeTask, url: url, status: 404, mime: "text/plain; charset=utf-8", data: Data("Not Found".utf8))
             return
         }
@@ -64,8 +88,8 @@ final class MobileWebSchemeHandler: NSObject, WKURLSchemeHandler {
             task: urlSchemeTask,
             url: url,
             status: 200,
-            mime: Self.mimeType(for: resolved.pathExtension.lowercased()),
-            data: data
+            mime: Self.mimeType(for: finalResolved.pathExtension.lowercased()),
+            data: payload
         )
     }
 

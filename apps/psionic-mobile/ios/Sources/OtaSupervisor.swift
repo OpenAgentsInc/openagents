@@ -178,6 +178,7 @@ final class OtaSupervisor: @unchecked Sendable {
     private var currentServingGen: Int64 = 0
     private var currentServingRoot: URL
     private var watchdogWorkItem: DispatchWorkItem?
+    private var checkInFlight: Bool = false
 
     var onReloadFallbackRequired: (@Sendable (URL) -> Void)?
     var onBootInteractiveConfirmed: (@Sendable () -> Void)?
@@ -441,9 +442,13 @@ final class OtaSupervisor: @unchecked Sendable {
     }
 
     func checkAndStage(overrideFeedUrl: String? = nil) async throws -> OtaStageOutcome {
-        let effectiveFeed: String = try {
+        let effectiveFeedOrAlreadyRunning: (feed: String?, alreadyRunningSnap: OtaStatusSnapshot?) = try {
             lock.lock()
             defer { lock.unlock() }
+            if checkInFlight {
+                return (nil, buildStatusLocked())
+            }
+            let resolvedFeed: String
             if let overrideFeedUrl {
                 let clean = overrideFeedUrl.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !clean.isEmpty {
@@ -452,19 +457,48 @@ final class OtaSupervisor: @unchecked Sendable {
                     }
                     state.feedUrl = clean
                     persistStateLocked()
-                    return clean
+                    resolvedFeed = clean
+                } else if let saved = state.feedUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
+                          !saved.isEmpty
+                {
+                    guard Self.isAllowedFeedUrl(saved, enforceHttps: enforceHttps) else {
+                        throw OtaSupervisorError.invalidFeedUrl
+                    }
+                    resolvedFeed = saved
+                } else {
+                    throw OtaSupervisorError.missingFeedUrl
                 }
-            }
-            if let saved = state.feedUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !saved.isEmpty
+            } else if let saved = state.feedUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !saved.isEmpty
             {
                 guard Self.isAllowedFeedUrl(saved, enforceHttps: enforceHttps) else {
                     throw OtaSupervisorError.invalidFeedUrl
                 }
-                return saved
+                resolvedFeed = saved
+            } else {
+                throw OtaSupervisorError.missingFeedUrl
             }
-            throw OtaSupervisorError.missingFeedUrl
+            checkInFlight = true
+            return (resolvedFeed, nil)
         }()
+
+        if let snap = effectiveFeedOrAlreadyRunning.alreadyRunningSnap {
+            return OtaStageOutcome(
+                updated: false,
+                stagedGeneration: snap.stagedGeneration,
+                downloadedBlobs: 0,
+                reusedCachedBlobs: 0,
+                downloadedBytes: 0,
+                status: snap
+            )
+        }
+        let effectiveFeed = effectiveFeedOrAlreadyRunning.feed!
+
+        defer {
+            lock.lock()
+            checkInFlight = false
+            lock.unlock()
+        }
 
         do {
             let outcome = try await performCheckAndStage(feedUrlStr: effectiveFeed)
@@ -528,8 +562,13 @@ final class OtaSupervisor: @unchecked Sendable {
             return (state.activeGeneration, state.stagedGeneration, Set(state.quarantinedGenerations))
         }()
 
-        // Already up-to-date (embedded or active generation >= manifest generation) -> clean no-op
-        if manifest.generation <= embeddedGeneration || manifest.generation <= activeGen {
+        // Already up-to-date (embedded, active, or already materialized staged generation) -> clean no-op
+        let alreadyMaterializedStaged =
+            manifest.generation == currentStagedGen &&
+            FileManager.default.fileExists(
+                atPath: slotDirectory(for: currentStagedGen).appendingPathComponent("index.html").path
+            )
+        if manifest.generation <= embeddedGeneration || manifest.generation <= activeGen || alreadyMaterializedStaged {
             lock.lock()
             state.lastCheckedAt = ISO8601DateFormatter().string(from: Date())
             state.lastError = nil
@@ -672,10 +711,20 @@ final class OtaSupervisor: @unchecked Sendable {
         }
 
         let finalSlotDir = slotDirectory(for: manifest.generation)
-        if FileManager.default.fileExists(atPath: finalSlotDir.path) {
-            try FileManager.default.removeItem(at: finalSlotDir)
+        let alreadyServingThisGen: Bool = {
+            lock.lock()
+            defer { lock.unlock() }
+            return currentServingGen == manifest.generation || state.activeGeneration == manifest.generation
+        }()
+        if alreadyServingThisGen && FileManager.default.fileExists(atPath: finalSlotDir.appendingPathComponent("index.html").path) {
+            // Slot is already live on disk — never delete or disrupt the directory being served!
+            try? FileManager.default.removeItem(at: tmpSlotDir)
+        } else if FileManager.default.fileExists(atPath: finalSlotDir.path) {
+            // Atomic APFS directory replacement so MobileWebSchemeHandler never sees a missing slot dir.
+            _ = try FileManager.default.replaceItemAt(finalSlotDir, withItemAt: tmpSlotDir)
+        } else {
+            try FileManager.default.moveItem(at: tmpSlotDir, to: finalSlotDir)
         }
-        try FileManager.default.moveItem(at: tmpSlotDir, to: finalSlotDir)
 
         lock.lock()
         let oldStaged = state.stagedGeneration

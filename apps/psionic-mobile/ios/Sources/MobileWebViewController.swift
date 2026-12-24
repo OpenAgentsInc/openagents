@@ -68,9 +68,12 @@ final class MobileWebViewController: UIViewController, WKNavigationDelegate {
         }
 
         config.setURLSchemeHandler(
-            MobileWebSchemeHandler(rootURLProvider: { [weak ota] in
-                ota?.activeWebRootURL() ?? webRoot
-            }),
+            MobileWebSchemeHandler(
+                rootURLProvider: { [weak ota] in
+                    ota?.activeWebRootURL() ?? webRoot
+                },
+                fallbackRootURL: webRoot
+            ),
             forURLScheme: "psionic"
         )
 
