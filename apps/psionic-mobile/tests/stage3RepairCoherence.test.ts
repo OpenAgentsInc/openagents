@@ -739,7 +739,7 @@ describe("Stage-3 cross-feature coherence, deep-link routing, single primary but
             model: "google/gemini-4-carbon",
             reasoningEffort: "medium",
             permissionMode: "ask",
-            availableModels: ["google/gemini-4-carbon", "google/gemini-3.8-flash"],
+            availableModels: ["google/gemini-4-carbon", "google/gemini-helium"],
             pendingApprovals: []
           })
         )

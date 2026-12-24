@@ -51,21 +51,21 @@ afterEach(() => {
 })
 
 describe("Phase 2 (#14821): Psionic Cloud Neon Subagent Harness & USD Credits", () => {
-  it("prices google/gemini-4-neon and google/gemini-4-carbon accurately in costLedger", () => {
+  it("prices google/gemini-4-neon, google/gemini-4-carbon, and google/gemini-helium at Google GA Standard rates in costLedger", () => {
     const neonRates = resolveModelPricing("google/gemini-4-neon", "openagents")
-    expect(neonRates.inputPerMillionUsd).toBe(1.5)
-    expect(neonRates.cachedInputPerMillionUsd).toBe(0.375)
-    expect(neonRates.outputPerMillionUsd).toBe(6.0)
+    expect(neonRates.inputPerMillionUsd).toBe(3.0)
+    expect(neonRates.cachedInputPerMillionUsd).toBe(0.15)
+    expect(neonRates.outputPerMillionUsd).toBe(15.0)
 
     const carbonRates = resolveModelPricing("google/gemini-4-carbon", "openagents")
-    expect(carbonRates.inputPerMillionUsd).toBe(0.3)
-    expect(carbonRates.cachedInputPerMillionUsd).toBe(0.075)
-    expect(carbonRates.outputPerMillionUsd).toBe(1.2)
+    expect(carbonRates.inputPerMillionUsd).toBe(4.0)
+    expect(carbonRates.cachedInputPerMillionUsd).toBe(0.2)
+    expect(carbonRates.outputPerMillionUsd).toBe(20.0)
 
     const heliumRates = resolveModelPricing("google/gemini-helium", "openagents")
-    expect(heliumRates.inputPerMillionUsd).toBe(1.35)
-    expect(heliumRates.cachedInputPerMillionUsd).toBe(0.0675)
-    expect(heliumRates.outputPerMillionUsd).toBe(6.75)
+    expect(heliumRates.inputPerMillionUsd).toBe(1.5)
+    expect(heliumRates.cachedInputPerMillionUsd).toBe(0.075)
+    expect(heliumRates.outputPerMillionUsd).toBe(7.5)
 
     const usd = computeUsageCostUsd({
       inputTokens: 100_000,
@@ -73,8 +73,8 @@ describe("Phase 2 (#14821): Psionic Cloud Neon Subagent Harness & USD Credits", 
       outputTokens: 10_000,
       rates: neonRates
     })
-    // 60k * 1.50/1M + 40k * 0.375/1M + 10k * 6.00/1M = 0.09 + 0.015 + 0.06 = 0.165
-    expect(usd).toBeCloseTo(0.165, 6)
+    // 60k * 3.00/1M + 40k * 0.15/1M + 10k * 15.00/1M = 0.18 + 0.006 + 0.15 = 0.336
+    expect(usd).toBeCloseTo(0.336, 6)
   })
 
   it("resolves neon/carbon aliases and probes OpenAgents USD balance with 60s caching & $0/401 gating", async () => {
@@ -224,8 +224,8 @@ describe("Phase 2 (#14821): Psionic Cloud Neon Subagent Harness & USD Credits", 
     expect(capturedEndpoint?.baseUrl).toBe("https://openagents.com/api/v1")
 
     await Effect.runPromise(Stream.runDrain(handle.session.streamTurn("go")))
-    // 40k * 1.5/1M + 10k * 0.375/1M + 5k * 6.0/1M = 0.06 + 0.00375 + 0.03 = 0.09375
-    expect(handle.getEstimatedUsd?.()).toBeCloseTo(0.09375, 5)
+    // 40k * 3.0/1M + 10k * 0.15/1M + 5k * 15.0/1M = 0.12 + 0.0015 + 0.075 = 0.1965
+    expect(handle.getEstimatedUsd?.()).toBeCloseTo(0.1965, 5)
 
     // Spend cap exceeded -> aborts cleanly with clear cap message
     nextStreamMode = "cap"

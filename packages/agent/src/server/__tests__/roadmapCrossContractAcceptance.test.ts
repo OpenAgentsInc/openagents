@@ -2372,7 +2372,7 @@ describe("Roadmap Cross-Contract Black-Box Acceptance (#15037, #15050 & Pairing 
               sessionId: `gem_hist_${i}`,
               cwd: workspaceDir,
               timestamp: "2026-12-23T03:00:05Z",
-              message: { role: "assistant", model: "gemini-3.8-flash", content: "Done." }
+              message: { role: "assistant", model: "gemini-helium", content: "Done." }
             })
           ].join("\n") + "\n",
           "utf8"

@@ -1283,12 +1283,6 @@ export const DEFAULT_APP_MODELS: ReadonlyArray<AppModelOption> = [
     contextLimit: 1_000_000,
     outputLimit: 65_536
   },
-  {
-    id: "google/gemini-4-hydrogen",
-    name: "Gemini 4 Hydrogen",
-    contextLimit: 1_000_000,
-    outputLimit: 65_536
-  },
   { id: "openagents/pq4a-confidential", name: "PQ4A", contextLimit: 1_048_576, outputLimit: 16_384 }
 ]
 

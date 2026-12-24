@@ -36,7 +36,7 @@ blood build psionic_code_blood.main --release --opt=z --lto=full --strip-blame -
 
 # Drive PsionicEngine loopback daemon (0600 service.json): health, ps, create, prompt, steer, approve, deny, logs
 ./psi-blood daemon health --json
-./psi-blood daemon create --provider openagents -m google/gemini-3.8-flash --permission-mode ask
+./psi-blood daemon create --provider openagents -m google/gemini-helium --permission-mode ask
 ./psi-blood daemon prompt --session-id <id> -p "Read package.blood and run tests"
 ./psi-blood daemon logs --session-id <id> --until-approval --json
 ./psi-blood daemon steer --session-id <id> -p "Include version summary"

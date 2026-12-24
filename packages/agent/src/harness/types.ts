@@ -74,7 +74,7 @@ export interface OaWorkerHarnessConfig {
   readonly fileOperationLocks: boolean
   /** Route auxiliary title requests and read-only explore / past_chat subagents to fast tier via experimental.model.resolve (#14263, default: true). */
   readonly tieredModelRouting: boolean
-  /** Optional explicit fast-tier model slug override within the active provider (env OA_FAST_MODEL_ID; defaults to google/gemini-3.8-flash on openagents). */
+  /** Optional explicit fast-tier model slug override within the active provider (env OA_FAST_MODEL_ID; defaults to google/gemini-helium on openagents). */
   readonly fastModelId?: string | undefined
   /** Intercept malformed, placeholder, tool-hunting, or subagent-originated `question` calls before UI rendering (#14264, default: true). */
   readonly degenerateQuestionGuard: boolean

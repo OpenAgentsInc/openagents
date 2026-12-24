@@ -302,7 +302,7 @@ describe("Multi-Relay NIP-65 Pool, Blackhole Failover, X402 Compute, Lineage Spa
     expect(() =>
       assertOpenAgentsGatewayForGoogleModel(
         "https://us-central1-aiplatform.googleapis.com/v1",
-        "google/gemini-3.8-flash"
+        "google/gemini-helium"
       )
     ).toThrow(/forbidden/i)
   })

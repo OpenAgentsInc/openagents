@@ -145,7 +145,7 @@ describe("Wave 3A — Unified 3-tab /config modal (Status | Config | Usage)", ()
   it("labels Mode, Cloud Endpoint, Usage badge, and header subtitle for OpenAgents Cloud sessions", () => {
     const cloudStatusInfo: ConfigModalStatusInfo = {
       ...sampleStatusInfo,
-      model: "google/gemini-3.8-flash",
+      model: "google/gemini-helium",
       provider: "openagents",
       endpoint: "https://openagents.com/api/v1",
       endpointHealthy: true
@@ -170,7 +170,7 @@ describe("Wave 3A — Unified 3-tab /config modal (Status | Config | Usage)", ()
     })
 
     const frameStatus = ctrl.getTabbedFrame()
-    expect(frameStatus.subtitle).toBe("google/gemini-3.8-flash · OpenAgents Cloud")
+    expect(frameStatus.subtitle).toBe("google/gemini-helium · OpenAgents Cloud")
     const usageTab = frameStatus.tabs.find((t) => t.id === "usage")
     expect(usageTab?.badge).toBe("cloud")
 

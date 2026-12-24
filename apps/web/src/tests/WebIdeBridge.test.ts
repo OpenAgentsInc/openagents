@@ -69,7 +69,7 @@ describe("WebIdeBridge", () => {
     expect(state["branches"]).toEqual(["main", "feat/web-parity"])
 
     await bridge.invokeIde("ideSetPrefs", {
-      selectedModel: "google/gemini-4-hydrogen",
+      selectedModel: "google/gemini-helium",
       interactiveApprovals: true,
       fontSize: 14
     })

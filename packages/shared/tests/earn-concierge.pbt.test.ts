@@ -37,8 +37,6 @@ const forbiddenToolGen = gen.constantFrom(
 const nonHeliumModelGen = gen.constantFrom(
   "google/gemini-4-neon",
   "google/gemini-4-carbon",
-  "google/gemini-4-hydrogen",
-  "google/gemini-3.8-flash",
   "local/pq4a"
 )
 const visibilityGen = gen.constantFrom("private" as const, "public" as const)

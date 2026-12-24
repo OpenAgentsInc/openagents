@@ -808,7 +808,7 @@ describe("TC-01 (#14954) — Thin-Core Anti-Bloat CI Guardrails", () => {
           provider: "openagents",
           protocol: "openai",
           baseUrl: liveGatewayBase,
-          model: process.env["OA_LIVE_CONFIG_MODEL"] ?? "google/gemini-3.8-flash",
+          model: process.env["OA_LIVE_CONFIG_MODEL"] ?? "google/gemini-helium",
           apiKey: process.env["OPENAGENTS_API_KEY"]
         },
         evalSystemPrompt,

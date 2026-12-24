@@ -820,8 +820,6 @@ const modelDisplayLabel = (modelId: string): string => {
   if (modelId.includes("gemini-4-neon")) return "Gemini 4 Neon"
   if (modelId.includes("gemini-4-carbon")) return "Gemini 4 Carbon"
   if (modelId.includes("gemini-helium")) return "Gemini Helium"
-  if (modelId.includes("gemini-4-hydrogen")) return "Gemini 4 Hydrogen"
-  if (modelId.includes("gemini-3.8-flash")) return "Gemini 3.8 Flash"
   return modelId
 }
 
@@ -1007,7 +1005,7 @@ export const makeOpenAgentsCloudRouter = (
           finalDifficulty >= 3 || finalEffort === "high"
             ? "google/gemini-4-neon"
             : finalDifficulty === 0 && finalEffort === "low"
-              ? "google/gemini-3.8-flash"
+              ? "google/gemini-helium"
               : "google/gemini-4-neon"
 
         // 1. Honor explicit user_override when eligible

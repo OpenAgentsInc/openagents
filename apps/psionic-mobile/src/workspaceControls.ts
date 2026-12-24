@@ -116,8 +116,8 @@ const CANONICAL_MODEL_CATALOG: ReadonlyArray<ModelPickerOption> = [
     supported: true
   },
   {
-    id: "google/gemini-3.8-flash",
-    name: "Gemini 3.8 Flash",
+    id: "google/gemini-helium",
+    name: "Gemini Helium",
     providerId: "google",
     providerName: "OpenAgents Cloud",
     supportsReasoning: true,

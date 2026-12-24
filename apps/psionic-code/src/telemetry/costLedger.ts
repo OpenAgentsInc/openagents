@@ -63,14 +63,15 @@ const BUILTIN_PRICING_RULES: ReadonlyArray<PricingRule> = [
     rates: ZERO_RATES
   },
 
-  // OpenAgents Cloud (USD credits)
+  // Google AI Studio / OpenAgents Cloud Standard Paid Tier (USD per 1M tokens)
   {
     match: (m) =>
       m === "google/gemini-helium" ||
       m === "gemini-helium" ||
       m === "openagents/helium" ||
-      m === "helium",
-    rates: { inputPerMillionUsd: 1.35, cachedInputPerMillionUsd: 0.0675, outputPerMillionUsd: 6.75 }
+      m === "helium" ||
+      m.includes("gemini-helium"),
+    rates: { inputPerMillionUsd: 1.5, cachedInputPerMillionUsd: 0.075, outputPerMillionUsd: 7.5 }
   },
   {
     match: (m) =>
@@ -80,7 +81,7 @@ const BUILTIN_PRICING_RULES: ReadonlyArray<PricingRule> = [
       m === "openagents/neon" ||
       m === "neon" ||
       m.includes("neon-high"),
-    rates: { inputPerMillionUsd: 1.5, cachedInputPerMillionUsd: 0.375, outputPerMillionUsd: 6.0 }
+    rates: { inputPerMillionUsd: 3.0, cachedInputPerMillionUsd: 0.15, outputPerMillionUsd: 15.0 }
   },
   {
     match: (m) =>
@@ -89,7 +90,7 @@ const BUILTIN_PRICING_RULES: ReadonlyArray<PricingRule> = [
       m === "gemini-carbon" ||
       m === "openagents/carbon" ||
       m === "carbon",
-    rates: { inputPerMillionUsd: 0.3, cachedInputPerMillionUsd: 0.075, outputPerMillionUsd: 1.2 }
+    rates: { inputPerMillionUsd: 4.0, cachedInputPerMillionUsd: 0.2, outputPerMillionUsd: 20.0 }
   },
   {
     match: (m) => m === "openagents/pq4a" || m.startsWith("openagents/"),

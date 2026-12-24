@@ -1042,7 +1042,7 @@ export class PsionicTBenchController {
             `### Terminal-Bench External Harness: \`${extRes.harness}\` v${extRes.harnessVersion} (\`${extRes.model}\`) on \`${task.slug}\``,
             `- **Agent Time:** ${extRes.tAgentSec.toFixed(1)}s${extRes.timedOut ? " *(timed out)*" : ""} · **Turns:** ${extRes.turns} · **Tool Calls:** ${extRes.toolCalls} (\`tbox=${extRes.tboxCommands}\`, \`hostMisuse=${extRes.hostToolMisuseCount}\`)`,
             `- **Tokens:** prompt \`${extRes.promptTokens.toLocaleString("en-US")}\` (uncached \`${extRes.uncachedPromptTokens.toLocaleString("en-US")}\`, cached \`${extRes.cachedPromptTokens.toLocaleString("en-US")}\`) · output \`${extRes.decodeTokens.toLocaleString("en-US")}\` (thinking \`${extRes.thinkingTokens.toLocaleString("en-US")}\`)`,
-            `- **Imputed API Cost:** \`$${cost.apiCostUsd.toFixed(5)}\` (\`${rates.source}\`)`
+            `- **API Cost (List Rates):** \`$${cost.apiCostUsd.toFixed(5)}\` (\`${rates.source}\`)`
           ]
           if (verification) {
             mdLines.push(

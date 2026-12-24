@@ -29,8 +29,8 @@ const SAMPLE_MODELS: ReadonlyArray<ModelPickerOption> = [
     outputLimit: 65_536
   },
   {
-    id: "google/gemini-3.8-flash",
-    name: "Gemini 3.8 Flash",
+    id: "google/gemini-helium",
+    name: "Gemini Helium",
     providerId: "google",
     providerName: "OpenAgents Cloud",
     contextLimit: 1_000_000,
@@ -57,8 +57,8 @@ describe("ModelPicker helpers (OpenCode-adapted)", () => {
     expect(matchesModelSearch("", ["Gemini 4 Neon"])).toBe(true)
     expect(matchesModelSearch("neon", ["Gemini 4 Neon"])).toBe(true)
     expect(matchesModelSearch("4neon", ["Gemini 4 Neon"])).toBe(true)
-    expect(matchesModelSearch("3.8-flash", ["Gemini 3.8 Flash"])).toBe(true)
-    expect(matchesModelSearch("38flash", ["Gemini 3.8 Flash"])).toBe(true)
+    expect(matchesModelSearch("helium", ["Gemini Helium"])).toBe(true)
+    expect(matchesModelSearch("geminihelium", ["Gemini Helium"])).toBe(true)
     expect(matchesModelSearch("2mini", ["Inkling 2 Mini"])).toBe(true)
     expect(matchesModelSearch("claude", ["Gemini 4 Neon", "Inkling 2 Mini"])).toBe(false)
   })
@@ -109,7 +109,7 @@ describe("ModelPicker helpers (OpenCode-adapted)", () => {
     // Recent model is deduplicated out of OpenAgents Cloud.
     expect(sections[2]!.items.map((m) => m.id)).toEqual([
       "google/gemini-4-neon",
-      "google/gemini-3.8-flash"
+      "google/gemini-helium"
     ])
   })
 
@@ -138,11 +138,11 @@ describe("ModelPicker helpers (OpenCode-adapted)", () => {
     recent = pushRecentModelId(recent, "google/gemini-4-neon")
     recent = pushRecentModelId(recent, "psionic/inkling-2-mini")
     recent = pushRecentModelId(recent, "google/gemini-4-carbon")
-    recent = pushRecentModelId(recent, "google/gemini-3.8-flash")
-    recent = pushRecentModelId(recent, "google/gemini-4-hydrogen")
+    recent = pushRecentModelId(recent, "google/gemini-helium")
+    recent = pushRecentModelId(recent, "openagents/pq4a-confidential")
     expect(recent).toEqual([
-      "google/gemini-4-hydrogen",
-      "google/gemini-3.8-flash",
+      "openagents/pq4a-confidential",
+      "google/gemini-helium",
       "google/gemini-4-carbon",
       "psionic/inkling-2-mini"
     ])

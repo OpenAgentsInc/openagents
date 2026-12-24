@@ -93,6 +93,31 @@ describe("Terminal-Bench cached-token cost accounting & Pareto frontier", () => 
     expect(breakdown.apiCostUsd).toBe(0)
     expect(breakdown.computeCostUsd).toBeCloseTo(0.09, 6)
     expect(breakdown.totalCostUsd).toBeCloseTo(0.09, 6)
+
+    const heliumRates = resolveTBenchModelPricing({
+      model: "gemini-helium-high",
+      provider: "agy-cli"
+    })
+    expect(heliumRates.source).toBe("builtin-table")
+    expect(heliumRates.inputPerMillionUsd).toBeCloseTo(1.5, 6)
+    expect(heliumRates.cachedInputPerMillionUsd).toBeCloseTo(0.075, 6)
+    expect(heliumRates.outputPerMillionUsd).toBeCloseTo(7.5, 6)
+
+    const neonRates = resolveTBenchModelPricing({
+      model: "google/gemini-4-neon",
+      provider: "agy-cli"
+    })
+    expect(neonRates.inputPerMillionUsd).toBeCloseTo(3.0, 6)
+    expect(neonRates.cachedInputPerMillionUsd).toBeCloseTo(0.15, 6)
+    expect(neonRates.outputPerMillionUsd).toBeCloseTo(15.0, 6)
+
+    const carbonRates = resolveTBenchModelPricing({
+      model: "google/gemini-4-carbon",
+      provider: "agy-cli"
+    })
+    expect(carbonRates.inputPerMillionUsd).toBeCloseTo(4.0, 6)
+    expect(carbonRates.cachedInputPerMillionUsd).toBeCloseTo(0.2, 6)
+    expect(carbonRates.outputPerMillionUsd).toBeCloseTo(20.0, 6)
   })
 
   it("propagates cached tokens, cache hit rate, and per-task cost into batch summary and ledger v2", () => {
@@ -217,7 +242,7 @@ describe("Terminal-Bench cached-token cost accounting & Pareto frontier", () => 
         },
         {
           id: "dominated-mid",
-          model: "google/gemini-3.8-flash",
+          model: "google/gemini-helium",
           effort: "low",
           suiteSplit: "tb2_anchor12_dev",
           activeTasks: 8,

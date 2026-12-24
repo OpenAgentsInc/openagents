@@ -475,8 +475,7 @@ export async function probeErgoEndpoint(
 }
 
 const HIDDEN_DESKTOP_PICKER_MODEL_IDS = new Set([
-  "google/gemini-4-argon",
-  "google/gemini-3.8-flash"
+  "google/gemini-4-argon"
 ])
 
 export function buildDesktopModelsList(

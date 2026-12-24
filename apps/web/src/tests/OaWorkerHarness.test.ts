@@ -4129,7 +4129,7 @@ describe("OpenAgentsEngine live Effect SDK harness integration", () => {
           .map((m) => (typeof m["content"] === "string" ? m["content"] : JSON.stringify(m["content"] ?? "")))
           .join("\n")
 
-        // Verify neonProviderPlugin never leaks a gemini-4-neon thought_signature into a gemini-3.8-flash request
+        // Verify neonProviderPlugin never leaks a gemini-4-neon thought_signature into a gemini-helium request
         const mismatchedSignature =
           model === DEFAULT_OPENAGENTS_FAST_MODEL_ID && allJson.includes("sig_from_neon_only")
 
@@ -4331,7 +4331,7 @@ describe("OpenAgentsEngine live Effect SDK harness integration", () => {
       expect(parentCalls.length).toBeGreaterThanOrEqual(2)
       expect(parentCalls.every((c) => c.model === "google/gemini-4-neon")).toBe(true)
 
-      // Default explore + past_chat routed to google/gemini-3.8-flash; explicit override stayed on google/gemini-4-carbon
+      // Default explore + past_chat routed to google/gemini-helium; explicit override stayed on google/gemini-4-carbon
       const defaultExploreCall = observedCalls.find((c) =>
         c.promptPreview.includes("Find EXPLORE_FAST_TOKEN in needle.ts") &&
         c.promptPreview.includes("You are a subagent spawned by another session.")
@@ -4876,7 +4876,7 @@ describe("OpenAgentsEngine live Effect SDK harness integration", () => {
     // 5. fast_subagent_scout (explore / past_chat)
     const pScout = resolveAgentCapabilityProfile({
       providerID: "openagents",
-      modelID: "google/gemini-3.8-flash",
+      modelID: "google/gemini-helium",
       contextTokens: 200_000,
       agentRole: "explore",
       dynamicToolsEnabled: true,

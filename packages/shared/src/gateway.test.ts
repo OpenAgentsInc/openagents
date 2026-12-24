@@ -645,15 +645,28 @@ describe("shared/gateway task budgets & sticky A/B experiments (GW-07)", () => {
     expect(v1?.name).toBe(v2?.name)
   })
 
-  it("locks Gemini Helium at 10% below Google GA On-Demand rates and handles Vertex vs OpenAI reasoning_tokens across translators", () => {
+  it("locks Gemini Helium, Neon, and Carbon at Google GA Standard Paid Tier rates and handles Vertex vs OpenAI reasoning_tokens across translators", () => {
     const helium = findGatewayCatalogModel("google/gemini-helium")
     expect(helium?.id).toBe("google/gemini-helium")
-    expect(helium?.inputPerMillionMicros).toBe(1_350_000)
-    expect(helium?.outputPerMillionMicros).toBe(6_750_000)
-    expect(helium?.cacheReadPerMillionMicros).toBe(67_500)
+    expect(helium?.inputPerMillionMicros).toBe(1_500_000)
+    expect(helium?.outputPerMillionMicros).toBe(7_500_000)
+    expect(helium?.cacheReadPerMillionMicros).toBe(75_000)
     expect(helium?.referenceInputPerMillionMicros).toBe(1_500_000)
     expect(helium?.referenceOutputPerMillionMicros).toBe(7_500_000)
-    expect(computeModelDiscountPercent(helium!)).toBe(10)
+    expect(computeModelDiscountPercent(helium!)).toBe(0)
+
+    const neon = findGatewayCatalogModel("google/gemini-4-neon")
+    expect(neon?.inputPerMillionMicros).toBe(3_000_000)
+    expect(neon?.outputPerMillionMicros).toBe(15_000_000)
+    expect(neon?.cacheReadPerMillionMicros).toBe(150_000)
+
+    const carbon = findGatewayCatalogModel("google/gemini-4-carbon")
+    expect(carbon?.inputPerMillionMicros).toBe(4_000_000)
+    expect(carbon?.outputPerMillionMicros).toBe(20_000_000)
+    expect(carbon?.cacheReadPerMillionMicros).toBe(200_000)
+
+    expect(findGatewayCatalogModel("google/gemini-3.8-flash")).toBeNull()
+    expect(findGatewayCatalogModel("google/gemini-4-hydrogen")).toBeNull()
 
     // Vertex OpenAPI excluded-reasoning: completion_tokens=5, reasoning_tokens=127, total_tokens=181 -> output=132
     const vertexAnthropic = translateChatResponseToAnthropicMessage({

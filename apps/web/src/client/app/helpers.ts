@@ -282,9 +282,7 @@ export const formatAppModelDisplayName = (rawModel: string | undefined): string 
   if (lower.endsWith("gemini-4-neon")) return "Gemini 4 Neon"
   if (lower.endsWith("gemini-4-carbon")) return "Gemini 4 Carbon"
   if (lower.endsWith("gemini-helium")) return "Gemini Helium"
-  if (lower.endsWith("gemini-4-hydrogen")) return "Gemini 4 Hydrogen"
   if (lower.endsWith("gemini-4-argon")) return "Gemini 4 Argon"
-  if (lower.endsWith("gemini-3.8-flash")) return "Gemini 3.8 Flash"
   const slash = clean.lastIndexOf("/")
   return slash >= 0 ? clean.slice(slash + 1) : clean
 }

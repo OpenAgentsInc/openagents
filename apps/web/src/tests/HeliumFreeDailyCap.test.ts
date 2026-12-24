@@ -310,7 +310,7 @@ describe("Free logged-in Gemini Helium + $1,000/day network-wide cap", () => {
       reasoningTokens: 120
     })
 
-    // 5. Verify Helium GA rate lock ($1.35 input / $6.75 output / $0.0675 cached)
+    // 5. Verify Helium Google GA Standard Paid Tier rate lock ($1.50 input / $7.50 output / $0.075 cached)
     expect(
       computeInferenceCostMicros({
         model: "google/gemini-helium",
@@ -318,7 +318,7 @@ describe("Free logged-in Gemini Helium + $1,000/day network-wide cap", () => {
         outputTokens: 1_000_000,
         cachedInputTokens: 0
       })
-    ).toBe(8_100_000)
+    ).toBe(9_000_000)
     expect(
       computeInferenceCostMicros({
         model: "google/gemini-helium",
@@ -326,6 +326,6 @@ describe("Free logged-in Gemini Helium + $1,000/day network-wide cap", () => {
         outputTokens: 0,
         cachedInputTokens: 1_000_000
       })
-    ).toBe(67_500)
+    ).toBe(75_000)
   })
 })

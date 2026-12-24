@@ -266,7 +266,7 @@ const SAMPLE_CATALOG_SESSIONS: ReadonlyArray<CatalogSessionRowView> = [
     harness: "codex",
     title: "Wordiness lint baseline",
     cwd: "~/work/openagents",
-    model: "google/gemini-3.8-flash",
+    model: "google/gemini-helium",
     updatedAt: "34m",
     updatedAtMs: 1_765_998_000_000,
     turnCount: 3,
@@ -569,7 +569,7 @@ function basePresetModel(overrides: Partial<MobileModel>): MobileModel {
     availableModels: [
       "google/gemini-4-carbon",
       "google/gemini-4-neon",
-      "google/gemini-3.8-flash"
+      "google/gemini-helium"
     ],
     favoriteModels: ["google/gemini-4-carbon"],
     recentModels: ["google/gemini-4-neon"],

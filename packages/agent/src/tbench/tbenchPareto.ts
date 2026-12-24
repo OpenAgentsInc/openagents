@@ -117,26 +117,18 @@ const BUILTIN_PRICING_RULES: ReadonlyArray<BuiltinPricingRule> = [
       m === "pq4a",
     rates: { inputPerMillionUsd: 0, cachedInputPerMillionUsd: 0, outputPerMillionUsd: 0 }
   },
-  // Google Gemini (OpenAgents Cloud live rates)
-  {
-    match: (m) => m === "google/gemini-3.8-flash" || m.includes("gemini-3.8-flash"),
-    rates: { inputPerMillionUsd: 0.425, cachedInputPerMillionUsd: 0.10625, outputPerMillionUsd: 1.7 }
-  },
+  // Google Gemini (published Google AI Studio Standard Paid Tier list rates)
   {
     match: (m) => m === "google/gemini-helium" || m === "openagents/helium" || m.includes("gemini-helium"),
-    rates: { inputPerMillionUsd: 1.35, cachedInputPerMillionUsd: 0.0675, outputPerMillionUsd: 6.75 }
-  },
-  {
-    match: (m) => m === "google/gemini-4-hydrogen" || m.includes("gemini-4-hydrogen"),
-    rates: { inputPerMillionUsd: 0.85, cachedInputPerMillionUsd: 0.2125, outputPerMillionUsd: 3.4 }
+    rates: { inputPerMillionUsd: 1.5, cachedInputPerMillionUsd: 0.075, outputPerMillionUsd: 7.5 }
   },
   {
     match: (m) => m === "google/gemini-4-neon" || m === "openagents/neon" || m.includes("gemini-4-neon"),
-    rates: { inputPerMillionUsd: 1.35, cachedInputPerMillionUsd: 0.0675, outputPerMillionUsd: 6.75 }
+    rates: { inputPerMillionUsd: 3.0, cachedInputPerMillionUsd: 0.15, outputPerMillionUsd: 15.0 }
   },
   {
     match: (m) => m === "google/gemini-4-carbon" || m === "openagents/carbon" || m.includes("gemini-4-carbon"),
-    rates: { inputPerMillionUsd: 2.55, cachedInputPerMillionUsd: 0.6375, outputPerMillionUsd: 10.2 }
+    rates: { inputPerMillionUsd: 4.0, cachedInputPerMillionUsd: 0.2, outputPerMillionUsd: 20.0 }
   },
   {
     match: (m) => m.includes("gemini") && m.includes("flash"),

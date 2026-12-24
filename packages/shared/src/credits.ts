@@ -373,47 +373,41 @@ const DEFAULT_MODEL_RATE: ModelMicrosRate = {
 }
 
 const MODEL_RATES: Readonly<Record<string, ModelMicrosRate>> = {
-  // Gemini 4 Neon: 10% below OpenRouter's lowest tier ($1.50/$7.50/$0.075 Flex; 55% below $3/$15 Standard)
+  // Google AI Studio / Gemini Developer API Standard Paid Tier ($/1M in USD micros)
   "google/gemini-4-neon": {
-    inputPerMillion: 1_350_000,
-    outputPerMillion: 6_750_000,
-    cachedInputPerMillion: 67_500
+    inputPerMillion: 3_000_000,
+    outputPerMillion: 15_000_000,
+    cachedInputPerMillion: 150_000
   },
   "gemini-4-neon": {
-    inputPerMillion: 1_350_000,
-    outputPerMillion: 6_750_000,
-    cachedInputPerMillion: 67_500
+    inputPerMillion: 3_000_000,
+    outputPerMillion: 15_000_000,
+    cachedInputPerMillion: 150_000
   },
   "google/gemini-4-carbon": {
-    inputPerMillion: 3_000_000,
-    outputPerMillion: 12_000_000,
-    cachedInputPerMillion: 750_000
+    inputPerMillion: 4_000_000,
+    outputPerMillion: 20_000_000,
+    cachedInputPerMillion: 200_000
   },
-  // Gemini Helium: 10% below Google GA On-Demand list ($1.50/$7.50/$0.075 per 1M)
+  "gemini-4-carbon": {
+    inputPerMillion: 4_000_000,
+    outputPerMillion: 20_000_000,
+    cachedInputPerMillion: 200_000
+  },
   "google/gemini-helium": {
-    inputPerMillion: 1_350_000,
-    outputPerMillion: 6_750_000,
-    cachedInputPerMillion: 67_500
+    inputPerMillion: 1_500_000,
+    outputPerMillion: 7_500_000,
+    cachedInputPerMillion: 75_000
   },
   "gemini-helium": {
-    inputPerMillion: 1_350_000,
-    outputPerMillion: 6_750_000,
-    cachedInputPerMillion: 67_500
-  },
-  "google/gemini-4-hydrogen": {
-    inputPerMillion: 1_000_000,
-    outputPerMillion: 4_000_000,
-    cachedInputPerMillion: 250_000
+    inputPerMillion: 1_500_000,
+    outputPerMillion: 7_500_000,
+    cachedInputPerMillion: 75_000
   },
   "google/gemini-4-argon": {
     inputPerMillion: 1_500_000,
     outputPerMillion: 6_000_000,
     cachedInputPerMillion: 375_000
-  },
-  "google/gemini-3.8-flash": {
-    inputPerMillion: 500_000,
-    outputPerMillion: 2_000_000,
-    cachedInputPerMillion: 125_000
   },
   // Confidential PQ4A (TEE): slightly above non-TEE pq4a, still below Chutes ($0.029/$0.175) & all major OpenRouter providers
   "openagents/pq4a-confidential": {

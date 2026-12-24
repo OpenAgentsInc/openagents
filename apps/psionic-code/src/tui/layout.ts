@@ -171,12 +171,6 @@ export function formatModelDisplayName(
   if (lower === "google/gemini-4-carbon" || lower === "gemini-4-carbon" || lower === "carbon") {
     return "Gemini 4 Carbon"
   }
-  if (lower === "google/gemini-4-hydrogen" || lower === "hydrogen") {
-    return "Gemini 4 Hydrogen"
-  }
-  if (lower === "google/gemini-3.8-flash") {
-    return "Gemini 3.8 Flash"
-  }
   if (lower === "anthropic/claude-sonnet-5.5") {
     return "Claude Sonnet 5.5"
   }

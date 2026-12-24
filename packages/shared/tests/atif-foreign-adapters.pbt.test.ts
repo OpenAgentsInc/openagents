@@ -233,7 +233,7 @@ describe("Universal Foreign-Agent -> ATIF-v2.0 Converters (#14980)", () => {
         { type: "user", content: "Check disk usage" },
         {
           type: "gemini",
-          model: "gemini-3.8-flash",
+          model: "gemini-helium",
           thoughts: [{ description: "Use df -h" }],
           content: "Checking now.",
           toolCalls: [

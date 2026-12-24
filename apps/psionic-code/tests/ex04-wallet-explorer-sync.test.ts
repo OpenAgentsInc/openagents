@@ -638,7 +638,7 @@ function writeEligibleAtifSession(homeDir: string, sessionId: string): void {
       version: 1,
       sessionId,
       cwd: "/tmp/repo",
-      model: "google/gemini-3.8-flash",
+      model: "google/gemini-helium",
       ts: now
     }),
     JSON.stringify({

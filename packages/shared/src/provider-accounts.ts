@@ -196,14 +196,6 @@ export const DEFAULT_PROVIDER_MODELS: Readonly<
       contextWindow: 1_000_000
     },
     {
-      id: "google/gemini-4-hydrogen",
-      label: "Gemini 4 Hydrogen",
-      supportsEffort: true,
-      supportsPlan: true,
-      supportsVision: true,
-      contextWindow: 1_000_000
-    },
-    {
       id: "confidential/psionic-qwen4",
       label: "Psionic Qwen 4 Abliterated",
       supportsEffort: true,
@@ -316,14 +308,6 @@ export const DEFAULT_PROVIDER_MODELS: Readonly<
     {
       id: "gemini-helium",
       label: "Gemini Helium",
-      supportsEffort: true,
-      supportsPlan: true,
-      supportsVision: true,
-      contextWindow: 1_000_000
-    },
-    {
-      id: "gemini-4-hydrogen",
-      label: "Gemini 4 Hydrogen",
       supportsEffort: true,
       supportsPlan: true,
       supportsVision: true,

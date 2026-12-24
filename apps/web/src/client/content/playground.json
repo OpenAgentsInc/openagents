@@ -271,18 +271,6 @@
       "supportsReasoning": true
     },
     {
-      "id": "google/gemini-4-hydrogen",
-      "name": "Gemini 4 Hydrogen",
-      "source": "base",
-      "provider": "Google · Hosted",
-      "subtitle": "Hosted · 1M · Fast",
-      "context": "1M",
-      "price": "Low",
-      "inputs": "Text · Image",
-      "speed": "240 tok/s",
-      "supportsReasoning": true
-    },
-    {
       "id": "google/gemini-4-argon",
       "name": "Gemini 4 Argon",
       "source": "base",
@@ -292,18 +280,6 @@
       "price": "Low",
       "inputs": "Text · Image",
       "speed": "295 tok/s",
-      "supportsReasoning": false
-    },
-    {
-      "id": "google/gemini-3.8-flash",
-      "name": "Gemini 3.8 Flash",
-      "source": "base",
-      "provider": "Google · Hosted",
-      "subtitle": "Hosted · 1M · Ultra-fast",
-      "context": "1M",
-      "price": "Low",
-      "inputs": "Text · Image",
-      "speed": "320 tok/s",
       "supportsReasoning": false
     },
     {

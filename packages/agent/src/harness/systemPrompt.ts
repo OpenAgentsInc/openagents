@@ -8,7 +8,7 @@ import path from "node:path"
 
 export const DEFAULT_NEON_CONTEXT_TOKENS = 200_000
 export const DEFAULT_PSIONIC_CONTEXT_TOKENS = 32_768
-export const DEFAULT_OPENAGENTS_FAST_MODEL_ID = "google/gemini-3.8-flash"
+export const DEFAULT_OPENAGENTS_FAST_MODEL_ID = "google/gemini-helium"
 export const NEON_MODEL_IDENTITY = "Gemini 4 Neon"
 export const PSIONIC_MODEL_IDENTITY = "Inkling 2 Mini (Local · Psionic)"
 export const COMPACT_LOCAL_SYSTEM_PROMPT_MAX_BYTES = 2200
