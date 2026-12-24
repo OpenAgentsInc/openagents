@@ -6131,7 +6131,7 @@ async function discoverAndReadRealRepoFiles(opts: {
           ...(workspacePath ? { cwd: workspacePath } : {}),
           ...(opts.modelId && opts.modelId.trim().length > 0 ? { model: opts.modelId.trim() } : {})
         },
-        timeoutMs: 8_000
+        timeoutMs: 60_000
       }
     )
     if (created.status < 200 || created.status >= 300) {
@@ -6149,7 +6149,7 @@ async function discoverAndReadRealRepoFiles(opts: {
     message?: string
   }>(opts.hostId, "GET", `/api/session/${encodeURIComponent(sessionId)}/fs/list`, {
     query: { recursive: "true" },
-    timeoutMs: 8_000
+    timeoutMs: 25_000
   })
   if (listRes.status !== 200 || !listRes.data) {
     throw new Error(listRes.data?.message ?? `Could not list repo files (${listRes.status})`)
@@ -6999,7 +6999,7 @@ const ZeratulRunDemoCommand = Command.make(
               zeratulHandoff: true
             }
           },
-          timeoutMs: 15_000
+          timeoutMs: 45_000
         }
       )
       if (promptRes.status < 200 || promptRes.status >= 300) {
@@ -11626,6 +11626,14 @@ export const PsionicMobileApp = Html.component({
           busy: false,
           busyAction: undefined,
           benchProgress: undefined,
+          zeratulRun:
+            gym.zeratulRun?.status === "running"
+              ? { ...gym.zeratulRun, status: "error" }
+              : gym.zeratulRun,
+          zeratulDemoRun:
+            gym.zeratulDemoRun?.status === "running"
+              ? { ...gym.zeratulDemoRun, status: "error", errorMessage: message }
+              : gym.zeratulDemoRun,
           error: message
         }
       })

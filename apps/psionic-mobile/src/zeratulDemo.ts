@@ -942,11 +942,15 @@ export function classifyTargetModels(
 
 export function formatTargetModelChipLabel(opt: ModelPickerOption): string {
   const lower = opt.id.toLowerCase()
-  if (opt.local || lower.startsWith("psionic/") || lower.includes("pq4a")) {
-    return `PQ4A · ${opt.shortLabel ?? opt.name}`
+  const baseLabel = (opt.shortLabel ?? opt.name).trim()
+  if (opt.local || lower.startsWith("local/") || lower.startsWith("psionic/") || lower.includes("pq4a")) {
+    if (baseLabel.toLowerCase() === "pq4a" || lower === "local/pq4a") {
+      return "PQ4A"
+    }
+    return baseLabel
   }
   if (lower.includes("neon")) return "Neon"
   if (lower.includes("carbon")) return "Carbon"
   if (lower.includes("flash")) return "Flash"
-  return opt.shortLabel ?? opt.name
+  return baseLabel
 }

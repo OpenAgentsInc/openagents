@@ -2147,7 +2147,7 @@ function renderZeratulDemoView<Msg>(h: Html.H<Msg>, props: RenderZealotGymProps<
   const activePreset = findZeratulIssuePreset(gym.zeratulIssuePresetId)
   const promptValue = gym.zeratulIssuePrompt || activePreset.prompt
   const run = gym.zeratulDemoRun
-  const isRunning = gym.busyAction === "zeratul_demo" || run?.status === "running"
+  const isRunning = gym.busy && gym.busyAction === "zeratul_demo"
   const stageNum = run ? ZERATUL_STAGE_ORDER[run.stage] : -1
   const totalAdded = run ? run.diffHunks.reduce((a, hunk) => a + hunk.added, 0) : 0
   const totalRemoved = run ? run.diffHunks.reduce((a, hunk) => a + hunk.removed, 0) : 0
