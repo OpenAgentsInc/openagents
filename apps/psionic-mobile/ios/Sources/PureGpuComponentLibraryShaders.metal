@@ -51,7 +51,8 @@ fragment float4 cui3dBgFragment(
 
     float t = (u.reducedMotion > 0.5) ? 1.0 : u.time;
     float3 accent = float3(u.accentR, u.accentG, u.accentB);
-    float3 deepBlue = float3(0.05, 0.14, 0.25);
+    float3 voidNavy = float3(0.016, 0.031, 0.067); // UNN #040811
+    float3 deepBlue = float3(0.035, 0.110, 0.220);
 
     float3 ro = float3(0.0, 0.30, 5.45);
     float3 ta = float3(0.0, 0.0, 0.0);
@@ -60,10 +61,24 @@ fragment float4 cui3dBgFragment(
     float3 up = cross(right, forward);
     float3 rd = normalize(p.x * right + p.y * up + 1.92 * forward);
 
-    float3 col = float3(0.0);
-    float skyGlow = exp(-pow(max(rd.y + 0.03, 0.0) * 2.6, 2.0));
-    float centerGlow = exp(-length(p * float2(0.75, 1.2)) * 1.45);
-    col += mix(deepBlue, accent, 0.22) * (skyGlow * 0.11 + centerGlow * 0.10);
+    float3 col = voidNavy;
+    float skyGlow = exp(-pow(max(rd.y + 0.03, 0.0) * 2.4, 2.0));
+    float centerGlow = exp(-length(p * float2(0.75, 1.18)) * 1.42);
+    col += mix(deepBlue, accent, 0.28) * (skyGlow * 0.15 + centerGlow * 0.13);
+
+    // Subtle Oblivion / UNN structural dot-grid lattice (anchors floating glass slabs)
+    float2 pxPt = in.uv * res;
+    float2 dotCell = fract(pxPt / 26.0) - 0.5;
+    float dotDist = length(dotCell * 26.0);
+    float dotAlpha = smoothstep(1.15, 0.35, dotDist);
+    col += accent * dotAlpha * 0.085;
+
+    // Calm electrochromic horizon sweep scanline (disabled under Reduce Motion)
+    if (u.reducedMotion < 0.5) {
+        float scanY = fract(t * 0.075);
+        float scanLine = exp(-abs(in.uv.y - scanY) * 90.0);
+        col += mix(accent, float3(0.729, 0.902, 0.992), 0.35) * scanLine * 0.045;
+    }
 
     const float planeY = -1.35;
     if (rd.y < -0.002) {
@@ -77,19 +92,23 @@ fragment float4 cui3dBgFragment(
             float2 cell = abs(fract(gridUv - 0.5) - 0.5) / fw;
             float majorLine = 1.0 - min(min(cell.x, cell.y), 1.0);
 
-            float distFade = exp(-tp * 0.105);
+            float2 subUv = gridUv * 2.0;
+            float2 subCell = abs(fract(subUv - 0.5) - 0.5) / max(fwidth(subUv), float2(0.0005));
+            float minorLine = (1.0 - min(min(subCell.x, subCell.y), 1.0)) * 0.28;
+
+            float distFade = exp(-tp * 0.095);
             float radial = length(gp.xz - float2(0.0, -0.8));
             float wave = smoothstep(0.11, 0.0, abs(fract(radial * 0.09 - t * 0.12) - 0.5));
-            float pulse = wave * exp(-radial * 0.065);
+            float pulse = wave * exp(-radial * 0.060);
 
-            float3 gridBase = mix(float3(0.16, 0.26, 0.36), accent, 0.34);
-            col += gridBase * majorLine * 0.28 * distFade;
-            col += mix(accent, float3(0.76, 0.93, 0.98), 0.35) * majorLine * pulse * 0.42 * distFade;
+            float3 gridBase = mix(float3(0.08, 0.22, 0.38), accent, 0.44);
+            col += gridBase * (majorLine * 0.34 + minorLine * 0.16) * distFade;
+            col += mix(accent, float3(0.729, 0.902, 0.992), 0.40) * majorLine * pulse * 0.48 * distFade;
         }
     }
 
-    float vig = smoothstep(1.85, 0.20, length(in.uv - 0.5) * 2.0);
-    col *= (0.45 + 0.55 * vig);
+    float vig = smoothstep(1.90, 0.22, length(in.uv - 0.5) * 2.0);
+    col *= (0.50 + 0.50 * vig);
 
     float dither = (cuiHash21(in.uv * res + fract(u.time)) - 0.5) / 255.0;
     return float4(max(col + dither, float3(0.0)), 1.0);
@@ -121,6 +140,21 @@ struct SlabVertOut {
 static inline float cuiSdRoundBox(float2 p, float2 b, float r) {
     float2 q = abs(p) - b;
     return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+
+// UNN / Agatha King 45-degree chamfered electrochromic glass panel SDF
+static inline float cuiSdChamferBox(float2 p, float2 b, float c) {
+    float2 q = abs(p) - b;
+    float dBox = max(q.x, q.y);
+    float dDiag = (q.x + q.y + c) * 0.70710678;
+    return max(dBox, dDiag);
+}
+
+static inline float cuiCornerBrackets(float2 lp, float2 halfBox, float armLen, float thick) {
+    float2 q = abs(lp);
+    float onV = smoothstep(thick, 0.0, abs(q.x - halfBox.x + 0.6)) * step(halfBox.y - armLen, q.y) * step(q.y, halfBox.y + 0.6);
+    float onH = smoothstep(thick, 0.0, abs(q.y - halfBox.y + 0.6)) * step(halfBox.x - armLen, q.x) * step(q.x, halfBox.x + 0.6);
+    return max(onV, onH);
 }
 
 static inline float cuiSdSeg(float2 p, float2 a, float2 b) {
@@ -181,6 +215,25 @@ fragment float4 cui3dSlabFragment(
     float kind = in.params.w;
 
     float d = cuiSdRoundBox(lp, halfSz - radius, radius);
+    if (kind < 0.5) {
+        // UNN electrochromic glass cards: crisp 45-deg chamfers (skip huge full-bleed sheets)
+        float ch = min(radius * 0.68, 9.0);
+        if (ch >= 3.0) {
+            d = cuiSdChamferBox(lp, halfSz, ch);
+        }
+    } else if (kind < 1.5) {
+        // Recessed wells: tighter subtle chamfer
+        float ch = min(radius * 0.48, 5.5);
+        if (ch >= 2.5) {
+            d = cuiSdChamferBox(lp, halfSz, ch);
+        }
+    } else if (kind < 2.5) {
+        // UNN bevel buttons: crisp chamfered corners
+        float ch = min(radius * 0.62, 6.5);
+        if (ch >= 2.5 && halfSz.x > 16.0 && halfSz.y > 10.0) {
+            d = cuiSdChamferBox(lp, halfSz, ch);
+        }
+    }
     float aa = max(fwidth(d), 0.7);
 
     // Kind 6: crisp solid/rounded bar (diff gutter, cursor pill, inline code chip)
@@ -379,30 +432,51 @@ fragment float4 cui3dSlabFragment(
     float ndl = max(dot(n, keyDir), 0.0);
     float spec = pow(max(dot(normalize(keyDir + float3(0, 0, 1)), n), 0.0), 28.0);
 
+    float3 specIce = float3(0.729, 0.902, 0.992); // UNN #bae6fd
     float3 rgb = in.fillColor.rgb;
     if (kind < 0.5) {
-        // Glass card: subtle top-down specular & soft ice-blue rim
+        // UNN electrochromic glass card: subtle top-down specular + micro scanlines
         float topGrad = smoothstep(halfSz.y, -halfSz.y, lp.y);
-        rgb *= (0.82 + 0.28 * ndl + 0.08 * topGrad);
-        rgb += float3(0.75, 0.90, 0.98) * spec * 0.16 * bevel;
-        rgb += in.accentColor.rgb * press * 0.09;
+        rgb *= (0.80 + 0.30 * ndl + 0.12 * topGrad);
+        rgb += specIce * spec * 0.22 * bevel;
+        float scan = 0.5 + 0.5 * sin(in.ptPos.y * 1.5708);
+        rgb *= (0.975 + 0.025 * scan);
+        rgb += in.accentColor.rgb * press * 0.10;
     } else if (kind < 1.5) {
-        // Recessed code/input well: inverted inner top shadow
+        // Recessed code/input well: dark electrochromic backing + inner top shadow
         float topShadow = smoothstep(-halfSz.y, -halfSz.y + 18.0, lp.y);
-        rgb *= (0.72 + 0.28 * topShadow);
-        rgb += in.accentColor.rgb * in.extra.z * 0.06;
+        rgb *= (0.70 + 0.30 * topShadow);
+        rgb += in.accentColor.rgb * in.extra.z * 0.08;
     } else {
-        // 3D bevel button: crisp raised feel + press Z depression highlight
-        rgb *= (0.76 + 0.36 * ndl);
-        rgb += in.accentColor.rgb * (0.06 + 0.14 * press);
-        rgb += float3(0.84, 0.94, 0.99) * spec * 0.28 * (1.0 - 0.35 * press);
+        // UNN 3D bevel button: crisp raised feel + press highlight
+        rgb *= (0.74 + 0.38 * ndl);
+        rgb += in.accentColor.rgb * (0.08 + 0.16 * press);
+        rgb += specIce * spec * 0.32 * (1.0 - 0.35 * press);
     }
 
-    // Crisp inner hairline border
+    // Crisp inner hairline border + UNN top-edge specular glass rim (#bae6fd)
     float border = smoothstep(1.25, 0.0, abs(d + 0.65));
-    float topRim = smoothstep(0.0, -halfSz.y, lp.y) * 0.35;
-    float borderAmt = (in.extra.z > 0.0 ? in.extra.z : (kind > 1.5 ? 0.58 : 0.22));
-    rgb += mix(in.accentColor.rgb, float3(0.82, 0.94, 0.99), topRim) * border * (borderAmt + 0.38 * press);
+    float topRim = smoothstep(0.0, -halfSz.y, lp.y) * 0.48;
+    float borderAmt = (in.extra.z > 0.0 ? in.extra.z : (kind > 1.5 ? 0.62 : 0.28));
+    rgb += mix(in.accentColor.rgb, specIce, topRim) * border * (borderAmt + 0.38 * press);
+
+    // Sharp 1px top specular catchlight
+    if (kind < 0.5 || kind > 1.5) {
+        float topEdge = smoothstep(1.3, 0.0, abs(lp.y + halfSz.y - 0.8)) * smoothstep(halfSz.x, halfSz.x - 10.0, abs(lp.x));
+        rgb += specIce * topEdge * (kind < 0.5 ? 0.28 : 0.36);
+    }
+
+    // UNN micro corner L-brackets on elevated glass cards (border >= 0.38)
+    if (kind < 0.5 && in.extra.z >= 0.38 && halfSz.x > 40.0 && halfSz.y > 24.0) {
+        float br = cuiCornerBrackets(lp, halfSz, 11.0, 1.35);
+        rgb = mix(rgb, mix(in.accentColor.rgb, specIce, 0.45), br * 0.65);
+    }
+
+    // Left 2px active indicator bar on highlighted/active UNN cards
+    if (kind < 0.5 && in.extra.z >= 0.50 && halfSz.x > 50.0) {
+        float leftBar = smoothstep(2.4, 0.8, lp.x + halfSz.x) * step(abs(lp.y), halfSz.y - 8.0);
+        rgb = mix(rgb, mix(in.accentColor.rgb, specIce, 0.40), leftBar * 0.88);
+    }
 
     // Optional shimmer sweep (e.g., on Copy confirmation)
     float sweepPos = in.extra.y;

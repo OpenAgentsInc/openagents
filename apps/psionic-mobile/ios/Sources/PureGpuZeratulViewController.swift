@@ -140,20 +140,20 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         case menuOpenClassicWeb
     }
 
-    // Darklit v2 / Psionic palette
-    private let cCard      = SIMD4<Float>(0.028, 0.038, 0.054, 0.94)
-    private let cCardUser  = SIMD4<Float>(0.044, 0.068, 0.094, 0.95)
-    private let cWell      = SIMD4<Float>(0.012, 0.018, 0.028, 0.98)
-    private let cBtn       = SIMD4<Float>(0.042, 0.062, 0.088, 0.96)
-    private let cBtnPrim   = SIMD4<Float>(0.068, 0.145, 0.195, 0.98)
-    private let cBtnDanger = SIMD4<Float>(0.155, 0.042, 0.050, 0.96)
-    private let cInk       = SIMD4<Float>(0.961, 0.961, 0.969, 1.00)
-    private let cMuted     = SIMD4<Float>(0.505, 0.530, 0.575, 1.00)
-    private let cAccent    = SIMD4<Float>(0.420, 0.765, 0.847, 1.00) // #6bc3d8
-    private let cIce       = SIMD4<Float>(0.760, 0.930, 0.980, 1.00)
-    private let cOk        = SIMD4<Float>(0.290, 0.871, 0.502, 1.00) // #4ade80
+    // UNN (Agatha King / Hand Terminal) electrochromic Darklit palette
+    private let cCard      = SIMD4<Float>(0.031, 0.063, 0.118, 0.86) // rgba(8, 16, 30, 0.86)
+    private let cCardUser  = SIMD4<Float>(0.051, 0.098, 0.180, 0.90) // rgba(13, 25, 46, 0.90)
+    private let cWell      = SIMD4<Float>(0.020, 0.039, 0.078, 0.88) // rgba(5, 10, 20, 0.88)
+    private let cBtn       = SIMD4<Float>(0.045, 0.090, 0.165, 0.92)
+    private let cBtnPrim   = SIMD4<Float>(0.055, 0.165, 0.275, 0.95)
+    private let cBtnDanger = SIMD4<Float>(0.175, 0.042, 0.055, 0.94)
+    private let cInk       = SIMD4<Float>(0.945, 0.961, 0.976, 1.00) // #f1f5f9
+    private let cMuted     = SIMD4<Float>(0.420, 0.545, 0.695, 1.00)
+    private let cAccent    = SIMD4<Float>(0.220, 0.741, 0.973, 1.00) // UNN #38bdf8
+    private let cIce       = SIMD4<Float>(0.729, 0.902, 0.992, 1.00) // UNN #bae6fd
+    private let cOk        = SIMD4<Float>(0.204, 0.827, 0.600, 1.00) // #34d399
     private let cWarn      = SIMD4<Float>(0.961, 0.620, 0.043, 1.00) // #f59e0b
-    private let cAlert     = SIMD4<Float>(0.941, 0.392, 0.345, 1.00) // #f06458
+    private let cAlert     = SIMD4<Float>(0.937, 0.267, 0.267, 1.00) // #ef4444
 
     private static let zeratulModelId = "psionic/zeratul"
     private static let voiceStyleDefaultsKey = "psionic.zeratul.voiceStyle"

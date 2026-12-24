@@ -56,6 +56,14 @@ static inline float sdRoundBox3D(float3 p, float3 b, float r) {
     return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0) - r;
 }
 
+// UNN 45-degree chamfered electrochromic glass slab in 3D (keeps exact outer bounds for 1:1 hit-testing)
+static inline float sdChamferBox3D(float3 p, float3 b, float ch) {
+    float3 q = abs(p) - b;
+    float dBox = max(q.x, max(q.y, q.z));
+    float dDiag = (q.x + q.y + ch) * 0.70710678;
+    return max(dBox, dDiag);
+}
+
 static inline float sdRoundBox2D(float2 p, float2 b, float r) {
     float2 q = abs(p) - b;
     return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
@@ -121,47 +129,47 @@ static inline float2 mapHud(float3 p, constant PureGpuPairUniforms& u) {
     float2 res = float2(1e6, -1.0);
 
     if (u.mode < 0.5) {
-        // Home mode
-        float dCmd = sdRoundBox3D((p - float3(0.0, CMD_Y, -u.pressCmd * 0.14)) / s, float3(PANEL_HALF_W, 0.160, 0.044), 0.068) * s;
+        // Home mode — crisp UNN 45-deg chamfered electrochromic glass panels
+        float dCmd = sdChamferBox3D((p - float3(0.0, CMD_Y, -u.pressCmd * 0.14)) / s, float3(PANEL_HALF_W, 0.160, 0.044), 0.055) * s;
         res = float2(dCmd, 0.0);
 
-        float dScan = sdRoundBox3D((p - float3(0.0, SCAN_Y, -u.pressScan * 0.20)) / s, float3(PANEL_HALF_W, 0.200, 0.062), 0.090) * s;
+        float dScan = sdChamferBox3D((p - float3(0.0, SCAN_Y, -u.pressScan * 0.20)) / s, float3(PANEL_HALF_W, 0.200, 0.062), 0.072) * s;
         if (dScan < res.x) res = float2(dScan, 1.0);
 
-        float dInput = sdRoundBox3D((p - float3(INPUT_X * s, ROW_Y, 0.0)) / s, float3(INPUT_HALF_W, 0.155, 0.040), 0.066) * s;
+        float dInput = sdChamferBox3D((p - float3(INPUT_X * s, ROW_Y, 0.0)) / s, float3(INPUT_HALF_W, 0.155, 0.040), 0.052) * s;
         if (dInput < res.x) res = float2(dInput, 2.0);
 
-        float dConn = sdRoundBox3D((p - float3(CONN_X * s, ROW_Y, -u.pressConnect * 0.14)) / s, float3(CONN_HALF_W, 0.155, 0.046), 0.066) * s;
+        float dConn = sdChamferBox3D((p - float3(CONN_X * s, ROW_Y, -u.pressConnect * 0.14)) / s, float3(CONN_HALF_W, 0.155, 0.046), 0.052) * s;
         if (dConn < res.x) res = float2(dConn, 3.0);
 
-        float dLan = sdRoundBox3D((p - float3(0.0, LAN_Y, -u.pressLan * 0.14)) / s, float3(PANEL_HALF_W, 0.150, 0.044), 0.066) * s;
+        float dLan = sdChamferBox3D((p - float3(0.0, LAN_Y, -u.pressLan * 0.14)) / s, float3(PANEL_HALF_W, 0.150, 0.044), 0.052) * s;
         if (dLan < res.x) res = float2(dLan, 4.0);
     } else if (u.mode < 1.5) {
         // Live QR scanner mode (clean gap above Cancel pill)
         float dFrame = sdRoundBox3D((p - float3(0.0, SCAN_FRAME_Y, 0.0)) / s, float3(0.80, SCAN_FRAME_H, 0.046), SCAN_FRAME_R) * s;
         res = float2(dFrame, 5.0);
 
-        float dCancel = sdRoundBox3D((p - float3(0.0, CANCEL_Y, -u.pressCancel * 0.14)) / s, float3(0.58, 0.140, 0.046), 0.065) * s;
+        float dCancel = sdChamferBox3D((p - float3(0.0, CANCEL_Y, -u.pressCancel * 0.14)) / s, float3(0.58, 0.140, 0.046), 0.050) * s;
         if (dCancel < res.x) res = float2(dCancel, 6.0);
     } else if (u.mode < 2.5) {
         // Host confirmation card mode
-        float dCard = sdRoundBox3D((p - float3(0.0, 0.24, 0.0)) / s, float3(PANEL_HALF_W, 0.62, 0.050), 0.095) * s;
+        float dCard = sdChamferBox3D((p - float3(0.0, 0.24, 0.0)) / s, float3(PANEL_HALF_W, 0.62, 0.050), 0.075) * s;
         res = float2(dCard, 7.0);
 
-        float dConfirm = sdRoundBox3D((p - float3(0.0, -0.52, -u.pressScan * 0.20)) / s, float3(PANEL_HALF_W, 0.185, 0.060), 0.085) * s;
+        float dConfirm = sdChamferBox3D((p - float3(0.0, -0.52, -u.pressScan * 0.20)) / s, float3(PANEL_HALF_W, 0.185, 0.060), 0.068) * s;
         if (dConfirm < res.x) res = float2(dConfirm, 1.0);
 
-        float dCancel = sdRoundBox3D((p - float3(0.0, -0.92, -u.pressCancel * 0.14)) / s, float3(0.62, 0.145, 0.044), 0.075) * s;
+        float dCancel = sdChamferBox3D((p - float3(0.0, -0.92, -u.pressCancel * 0.14)) / s, float3(0.62, 0.145, 0.044), 0.055) * s;
         if (dCancel < res.x) res = float2(dCancel, 6.0);
     } else {
         // LAN discovery results mode
-        float dCard = sdRoundBox3D((p - float3(0.0, 0.18, 0.0)) / s, float3(PANEL_HALF_W, 0.72, 0.050), 0.095) * s;
+        float dCard = sdChamferBox3D((p - float3(0.0, 0.18, 0.0)) / s, float3(PANEL_HALF_W, 0.72, 0.050), 0.075) * s;
         res = float2(dCard, 8.0);
 
-        float dScanAgain = sdRoundBox3D((p - float3(-0.44 * s, -0.78, -u.pressLan * 0.14)) / s, float3(0.42, 0.148, 0.046), 0.075) * s;
+        float dScanAgain = sdChamferBox3D((p - float3(-0.44 * s, -0.78, -u.pressLan * 0.14)) / s, float3(0.42, 0.148, 0.046), 0.055) * s;
         if (dScanAgain < res.x) res = float2(dScanAgain, 4.0);
 
-        float dCancel = sdRoundBox3D((p - float3(0.44 * s, -0.78, -u.pressCancel * 0.14)) / s, float3(0.42, 0.148, 0.046), 0.075) * s;
+        float dCancel = sdChamferBox3D((p - float3(0.44 * s, -0.78, -u.pressCancel * 0.14)) / s, float3(0.42, 0.148, 0.046), 0.055) * s;
         if (dCancel < res.x) res = float2(dCancel, 6.0);
     }
 
@@ -194,10 +202,10 @@ fragment float4 pureGpuPairFragment(
     p.x *= aspect;
 
     float t = (u.reducedMotion > 0.5) ? 1.2 : u.time;
-    float3 accent = float3(u.accentR, u.accentG, u.accentB); // Psionic #6bc3d8
-    float3 deepBlue = float3(0.07, 0.20, 0.34);
-    float3 brightIce = float3(0.76, 0.93, 0.98);
-    float3 voidColor = float3(0.0, 0.0, 0.0);
+    float3 accent = float3(u.accentR, u.accentG, u.accentB); // UNN #38bdf8
+    float3 deepBlue = float3(0.035, 0.115, 0.245);
+    float3 brightIce = float3(0.729, 0.902, 0.992); // UNN #bae6fd
+    float3 voidColor = float3(0.016, 0.031, 0.067); // UNN #040811
 
     // Locked, rock-solid right-handed camera matching Swift hit-testing 1:1.
     float3 ro = float3(0.0, 0.28, 5.45);
@@ -209,10 +217,21 @@ fragment float4 pureGpuPairFragment(
 
     float3 col = voidColor;
 
-    // 1. Calm Psionic ice-blue atmosphere
+    // 1. Calm UNN naval electrochromic atmosphere + structural dot-grid lattice
     float skyGlow = exp(-pow(max(rd.y + 0.02, 0.0) * 2.5, 2.0));
     float centerGlow = exp(-length(p * float2(0.72, 1.15)) * 1.40);
-    col += mix(deepBlue, accent, 0.26) * (skyGlow * 0.16 + centerGlow * (0.20 + 0.24 * u.pressScan));
+    col += mix(deepBlue, accent, 0.30) * (skyGlow * 0.18 + centerGlow * (0.22 + 0.24 * u.pressScan));
+
+    float2 dotCell = fract(frag / (res.y * 0.032)) - 0.5;
+    float dotDist = length(dotCell * (res.y * 0.032));
+    float dotA = smoothstep(max(res.y * 0.0018, 1.6), max(res.y * 0.0006, 0.5), dotDist);
+    col += accent * dotA * 0.095;
+
+    if (u.reducedMotion < 0.5) {
+        float scanY = fract(t * 0.07);
+        float scanBand = exp(-abs(in.uv.y - scanY) * 85.0);
+        col += mix(accent, brightIce, 0.35) * scanBand * 0.048;
+    }
 
     // 2. Crisp 3D perspective receding horizon grid (y = -1.32)
     const float planeY = -1.32;
