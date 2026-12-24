@@ -25,6 +25,7 @@ echo "==> [2/4] Building @openagentsinc/psionic-mobile Darklit WebUI bundle..."
 PSIONIC_EMBEDDED_GENERATION="${PSIONIC_EMBEDDED_GENERATION:-1}" pnpm --dir "$app_dir" build
 rm -rf "$ios_dir/Generated/WebUI"
 cp -R "$app_dir/dist" "$ios_dir/Generated/WebUI"
+cp "$repo_dir/docs/design/psionic-typeface/fonts/PsionicSans-Variable.ttf" "$ios_dir/Generated/PsionicSans-Variable.ttf"
 node -e '
 const m = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
 if (!Number.isInteger(m.embeddedGeneration) || !/^[0-9a-f]{64}$/.test(m.runtimeFingerprint ?? "")) {

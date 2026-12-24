@@ -44,6 +44,8 @@ targets:
       - path: Generated/WebUI
         type: folder
         buildPhase: resources
+      - path: Generated/PsionicSans-Variable.ttf
+        buildPhase: resources
       - Assets.xcassets
     dependencies:
       - target: NotificationExtension

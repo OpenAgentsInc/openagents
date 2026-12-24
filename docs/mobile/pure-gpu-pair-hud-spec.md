@@ -43,7 +43,7 @@ PsionicMobileApp (@main)
        │         ├─ Zero WKWebView / Zero WebContent process
        │         ├─ Receding 3D Psionic #6bc3d8 perspective horizon grid + radial waves
        │         ├─ Raymarched 3D bevelled obsidian/glass "Pair" button (sdRoundBox)
-       │         ├─ 3×-Retina CoreText "Pair" MTLTexture mapped in 3D onto the front face
+       │         ├─ 3×-Retina CoreText "Pair" MTLTexture (PsionicSans-Variable.ttf) mapped in 3D onto the front face
        │         ├─ Spring press physics (Z-depress + edge flare + grid shockwave + haptic)
        │         ├─ CoreMotion tilt + touch-drag 3D parallax
        │         └─ Mirrored UIAccessibilityElement for VoiceOver activation

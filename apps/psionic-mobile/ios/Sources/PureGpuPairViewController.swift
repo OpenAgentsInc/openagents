@@ -348,7 +348,21 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate {
         }
     }
 
-    // MARK: - CoreText 3×-Retina Label Texture
+    // MARK: - CoreText 3×-Retina Label Texture (Psionic Sans)
+
+    private static func makePsionicSansFont(size: CGFloat, weight: Double) -> CTFont {
+        if let url = Bundle.main.url(forResource: "PsionicSans-Variable", withExtension: "ttf"),
+           let descs = CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as? [CTFontDescriptor],
+           let baseDesc = descs.first
+        {
+            // OpenType 'wght' axis tag = 0x77676874
+            let wghtTag = NSNumber(value: 0x77676874 as UInt32)
+            let variedDesc = CTFontDescriptorCreateCopyWithVariation(baseDesc, wghtTag, CGFloat(weight))
+            return CTFontCreateWithFontDescriptor(variedDesc, size, nil)
+        }
+        assertionFailure("PsionicSans-Variable.ttf missing from app bundle")
+        return CTFontCreateWithName("HelveticaNeue-Medium" as CFString, size, nil)
+    }
 
     private static func makeLabelTexture(device: MTLDevice, text: String) -> MTLTexture? {
         let width = 1024
@@ -371,12 +385,16 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate {
         }
 
         ctx.clear(CGRect(x: 0, y: 0, width: width, height: height))
+        ctx.setShouldAntialias(true)
+        ctx.setAllowsAntialiasing(true)
+        ctx.setShouldSmoothFonts(false)
+        ctx.setAllowsFontSubpixelQuantization(false)
 
-        let font = UIFont.systemFont(ofSize: 158, weight: .semibold)
+        let font = makePsionicSansFont(size: 162, weight: 550)
         let attrs: [NSAttributedString.Key: Any] = [
-            .font: font,
-            .foregroundColor: UIColor.white,
-            .kern: -2.0
+            NSAttributedString.Key(kCTFontAttributeName as String): font,
+            NSAttributedString.Key(kCTForegroundColorAttributeName as String): UIColor.white.cgColor,
+            NSAttributedString.Key(kCTKernAttributeName as String): -1.5
         ]
         let attrStr = NSAttributedString(string: text, attributes: attrs)
         let line = CTLineCreateWithAttributedString(attrStr)
