@@ -6307,8 +6307,10 @@ const ZeratulRunBurstCommand = Command.make(
         }
       }
 
-      // Check paired host ZCT1 cartridges when a connected host is available
+      // Check paired host ZCT1 cartridges when a connected host is available,
+      // or run native on-device ZCT1 evidence cartridge via zealot.probe (0.7.0 b9+)
       let hostCartridgesAvailable = false
+      let nativeCartridgesAvailable = false
       let evidenceScores: ReadonlyArray<number> | undefined
       if (hostId) {
         await probeHostCartridgesAvailable(hostId)
@@ -6323,9 +6325,32 @@ const ZeratulRunBurstCommand = Command.make(
           evidenceScores = extractCandidateScores(evRes, pack.files.length)
         }
       }
+      if (!hostCartridgesAvailable && nativeShell) {
+        try {
+          const nativeEvRpc = await invokeMobileBridgeRpc("zealot.probe", {
+            text: pack.goal,
+            cartridges: ["evidence"],
+            candidateOptions: pack.files.map((f) => `${f.path}: ${f.snippet.slice(0, 320)}`),
+            ...(preferredBackend ? { backendOverride: preferredBackend } : {})
+          })
+          const evCart = nativeEvRpc.zealotProbe?.cartridges?.find(
+            (c) => c.ok && c.cartridge.includes("evidence")
+          )
+          if (evCart?.scores && evCart.scores.length > 0) {
+            nativeCartridgesAvailable = true
+            const arr = new Array<number>(pack.files.length).fill(0)
+            for (const s of evCart.scores) {
+              if (s.index >= 0 && s.index < arr.length) arr[s.index] = s.score
+            }
+            evidenceScores = arr
+          }
+        } catch {
+          // Native build without ZCT1 cartridge support; falls back cleanly
+        }
+      }
 
       const resolveExecSource = (): ZeratulExecutionSource =>
-        hostCartridgesAvailable
+        hostCartridgesAvailable || nativeCartridgesAvailable
           ? "live_zct1"
           : nativeShell && !probeFallbackUsed
             ? "on_device_96m"
@@ -6372,10 +6397,18 @@ const ZeratulRunBurstCommand = Command.make(
 
         let probeRes: MobileZealotProbeResult | undefined
         let fileUsedFallback = !nativeShell
+        const snippetLinesForProbe = file.snippet.split("\n").slice(0, 24)
         try {
           const rpc = await invokeMobileBridgeRpc("zealot.probe", {
             text: file.snippet,
             candidateOptions: [...ZERATUL_ROUTE_CANDIDATES],
+            ...(!hostCartridgesAvailable && nativeShell
+              ? {
+                  cartridges: ["route", "flag-sec", "meta-attn", "verify"],
+                  lines: snippetLinesForProbe,
+                  superpose: true
+                }
+              : {}),
             ...(preferredBackend ? { backendOverride: preferredBackend } : {})
           })
           probeRes = rpc.zealotProbe
@@ -6396,7 +6429,7 @@ const ZeratulRunBurstCommand = Command.make(
 
         let cartridgeSignals: ZeratulCartridgeFileSignals | undefined
         if (hostId && hostCartridgesAvailable) {
-          const snippetLines = file.snippet.split("\n").slice(0, 24)
+          const snippetLines = snippetLinesForProbe
           const [secRes, metaRes, verifyRes, routeRes] = await Promise.all([
             callHostZealotCartridge(hostId, {
               cartridge: "flag-sec",
@@ -6433,6 +6466,29 @@ const ZeratulRunBurstCommand = Command.make(
             routeConfidence:
               typeof routeRes?.confidence === "number" ? routeRes.confidence : undefined,
             cartridgeLatencyMs: cartLat
+          }
+        } else if (probeRes.cartridges && probeRes.cartridges.some((c) => c.ok)) {
+          nativeCartridgesAvailable = true
+          const secC = probeRes.cartridges.find((c) => c.ok && c.cartridge.includes("flag-sec"))
+          const metaC = probeRes.cartridges.find((c) => c.ok && c.cartridge.includes("meta-attn"))
+          const verifyC = probeRes.cartridges.find((c) => c.ok && c.cartridge.includes("verify"))
+          const routeC = probeRes.cartridges.find((c) => c.ok && c.cartridge.includes("route"))
+          const flaggedLine = secC?.lines?.find((l) => l.label !== "CLEAN" && l.label !== "BENIGN")
+          cartridgeSignals = {
+            evidenceScore: evidenceScores?.[idx],
+            flagSecLabel: flaggedLine?.label ?? secC?.label ?? (secC ? "CLEAN" : undefined),
+            metaAttnLabels: metaC?.lines?.map((l) => l.label),
+            verifyLabel: verifyC?.label,
+            verifyPComplete:
+              typeof verifyC?.confidence === "number" ? verifyC.confidence : undefined,
+            routeLabel: routeC?.label,
+            routeConfidence:
+              typeof routeC?.confidence === "number" ? routeC.confidence : undefined,
+            cartridgeLatencyMs:
+              (secC?.latencyMs ?? 0) +
+              (metaC?.latencyMs ?? 0) +
+              (verifyC?.latencyMs ?? 0) +
+              (routeC?.latencyMs ?? 0)
           }
         }
 
@@ -6669,8 +6725,9 @@ const ZeratulRunDemoCommand = Command.make(
         0
       )
 
-      // Step 2: Real System-One Scoring (Host ZCT1 cartridges when available + on-device zealot.probe)
+      // Step 2: Real System-One Scoring (Host ZCT1 cartridges or native on-device ZCT1 + zealot.probe)
       let hostCartridgesAvailable = false
+      let nativeCartridgesAvailable = false
       let evidenceScores: ReadonlyArray<number> | undefined
       let evidenceLatencyMs = 0
 
@@ -6688,10 +6745,35 @@ const ZeratulRunDemoCommand = Command.make(
           evidenceLatencyMs = typeof evRes.latency_ms === "number" ? evRes.latency_ms : 0
         }
       }
+      if (!hostCartridgesAvailable && nativeShell) {
+        try {
+          const nativeEvRpc = await invokeMobileBridgeRpc("zealot.probe", {
+            text: prompt,
+            cartridges: ["evidence"],
+            candidateOptions: sourceFiles.map((f) => `${f.path}\n${f.content.slice(0, 400)}`),
+            ...(preferredBackend ? { backendOverride: preferredBackend } : {})
+          })
+          const evCart = nativeEvRpc.zealotProbe?.cartridges?.find(
+            (c) => c.ok && c.cartridge.includes("evidence")
+          )
+          if (evCart?.scores && evCart.scores.length > 0) {
+            nativeCartridgesAvailable = true
+            const arr = new Array<number>(sourceFiles.length).fill(0)
+            for (const s of evCart.scores) {
+              if (s.index >= 0 && s.index < arr.length) arr[s.index] = s.score
+            }
+            evidenceScores = arr
+            evidenceLatencyMs = evCart.latencyMs
+          }
+        } catch {
+          // Older native shell without ZCT1 support
+        }
+      }
 
-      const executionSource: ZeratulExecutionSource = hostCartridgesAvailable
-        ? "live_zct1"
-        : "on_device_lexical"
+      let executionSource: ZeratulExecutionSource =
+        hostCartridgesAvailable || nativeCartridgesAvailable
+          ? "live_zct1"
+          : "on_device_lexical"
 
       const rankedList: Array<ZeratulDemoRankedFile> = []
       let s1LatencyMs = evidenceLatencyMs
@@ -6733,11 +6815,19 @@ const ZeratulRunDemoCommand = Command.make(
         })
 
         const snippetForProbe = f.content.slice(0, 3_000)
+        const fileLines = f.content.replace(/\r\n/g, "\n").split("\n").slice(0, 28)
         let probe: MobileZealotProbeResult | undefined
         try {
           const rpc = await invokeMobileBridgeRpc("zealot.probe", {
             text: snippetForProbe,
             candidateOptions: [...ZERATUL_ROUTE_CANDIDATES],
+            ...(!hostCartridgesAvailable && nativeShell
+              ? {
+                  cartridges: ["route", "flag-sec", "meta-attn"],
+                  lines: fileLines,
+                  superpose: true
+                }
+              : {}),
             ...(preferredBackend ? { backendOverride: preferredBackend } : {})
           })
           probe = rpc.zealotProbe
@@ -6759,7 +6849,7 @@ const ZeratulRunDemoCommand = Command.make(
         let cartridgeLatencyMs = 0
 
         if (isPairedLive && hostId && hostCartridgesAvailable) {
-          const lines = f.content.replace(/\r\n/g, "\n").split("\n").slice(0, 28)
+          const lines = fileLines
           const [secRes, metaRes, routeRes] = await Promise.all([
             callHostZealotCartridge(hostId, {
               cartridge: "flag-sec",
@@ -6783,6 +6873,18 @@ const ZeratulRunDemoCommand = Command.make(
             (secRes?.latency_ms ?? 0) +
             (metaRes?.latency_ms ?? 0) +
             (routeRes?.latency_ms ?? 0)
+        } else if (probe.cartridges && probe.cartridges.some((c) => c.ok)) {
+          nativeCartridgesAvailable = true
+          executionSource = "live_zct1"
+          const secC = probe.cartridges.find((c) => c.ok && c.cartridge.includes("flag-sec"))
+          const metaC = probe.cartridges.find((c) => c.ok && c.cartridge.includes("meta-attn"))
+          const routeC = probe.cartridges.find((c) => c.ok && c.cartridge.includes("route"))
+          const flaggedLine = secC?.lines?.find((l) => l.label !== "CLEAN" && l.label !== "BENIGN")
+          flagSecLabel = flaggedLine?.label ?? secC?.label ?? (secC ? "CLEAN" : undefined)
+          metaAttnLabels = metaC?.lines?.map((l) => l.label)
+          routeLabel = routeC?.label
+          cartridgeLatencyMs =
+            (secC?.latencyMs ?? 0) + (metaC?.latencyMs ?? 0) + (routeC?.latencyMs ?? 0)
         }
 
         const rf = buildRealRankedFile({
