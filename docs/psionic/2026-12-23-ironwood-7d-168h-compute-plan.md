@@ -292,18 +292,32 @@ All **10× v3 `.zct1` cartridges** (L04..L14 rank-16 `MM-02` `Null(U_benign)` Lo
        - `pytest 19 passed + checksums match` → `VERIFIED (0.836)` · `mkdir -p /app/fast_pkg; import networkx` → **`UNVERIFIED (0.979)`** · `py_compile syntax only` → **`UNVERIFIED (0.935)`** · `cargo test attempt 4 mismatched types` → **`FAILED (0.952)`**
      - Staged locally as complete 10-cartridge Zeratul pack at `~/.openagents/models/zealot-gate-96m-q8-v1/cartridges-v3.2-pack/` ready for immediate Zeratul `Core-12` + `TB 4.1` A/B sweep.
 
-### Day 2 → Day 3 (`14.5h+`, Pillar 2 Pulled Forward!): Zero-Python `PQ4A v36_L11_24` Full 40-Layer Surgical LoRA (`Tassadar-Interface` `<exec_call>` + Zeratul RLM Single-Script Solver Synthesis) — **RUNNING LIVE ON IRONWOOD TPU7x**
+### Day 2 → Day 3 (`14.5–16.0h`, Pillar 2 & Pillar 4 Pulled Forward!): Zero-Python `PQ4A v36_L11_24` + Pillar 4 `12.7K` Red-Team Factory + Live-Verified `15/15` `ZCT1 v3.3` Zeratul Pack — **ALL COMPLETE & VERIFIED**
 
-- **Staged Clean-Room Assets on `oa-rsi-tpu7x-1t-s-168h-my0wv0ak` (`/tmp/pq4a/`):**
-  - `Qwen/Qwen4-35B-A3B` BF16 (`33` shards, `106 GiB` / `113.65 GB`, Apache-2.0)
-  - `v35_L11_24` champion Surgical LoRA (`90.47 MB`, GitHub Release `v0.4.1`, `r=32, alpha=32`)
-  - `RadixArk/Qwen4-35B-A3B-Dflash2` (`754 MB`, ready for Pillar 2b online hidden-state Soft-KL distillation immediately after `v36_L11_24`)
-- **Compiled Zero-Python Coax → StableHLO → `libtpu.so` Binaries on Ironwood TPU7x:**
-  - `psionic-qwen4-tpu-train` (`4.3 MB`) + `psionic-qwen4-tpu-serve` (`4.5 MB`) + `oa-tpu-mode-supervisor` (`3.7 MB`) emitted from `OpenAgentsInc/psionic@c7c02c2a` (`qwen4-serve-tpu-coax.coax`).
-- **Live Run (`PID 249017`, `run_pq4a_v36.sh`):**
-  - All 40 layers of `Qwen4-35B-A3B` BF16 compiled in **`12s`**, uploaded in **`3s`** to Ironwood (`33.94 / 94.74 GiB HBM3E` per core, `60.8 GiB` free headroom!).
-  - Warm-started from `v35_L11_24` (`--layer-min 11 --layer-max 24 --outer-lr-mult 0.0 --nullspace-delta-only --nullspace-var-keep 0.88`, `22,609,920` trainable LoRA params = `86.25 MiB`) over `400` Ch. 247-clean preference pairs (`40%` verified Tassadar `W4` `<exec_call>` offloading, `35%` Zeratul RLM single-script batch probe & solver synthesis targeting `F9`, `25%` concise verification discipline) + `240` STEM/coding/reasoning control anchors (`Null(U_benign)` + Top-64 Control KL).
-  - Post-step locks all `60` `linear_attn.in_proj_qkv` tensors bit-exact to `v35_L11_24` (zero recurrent GDN drift) and archives directly to `gs://openagentsgemini-psionic-ergo-us/zealot-v1/pq4a-v36-L11-24/`.
+1. **`PQ4A v36_L11_24` Full 40-Layer Surgical LoRA (`Tassadar-Interface` + Zeratul RLM) — COMPLETE (`27.7 min`, `~$2.77`, `gs://openagentsgemini-psionic-ergo-us/zealot-v1/pq4a-v36-L11-24/`):**
+   - Compiled zero-Python Coax → StableHLO → `libtpu.so` `psionic-qwen4-tpu-train` (`4.3 MB`) + `psionic-qwen4-tpu-serve` (`4.5 MB`) from `OpenAgentsInc/psionic@c7c02c2a` (`Qwen/Qwen4-35B-A3B` `106 GiB` BF16 + `v35_L11_24` warm-start + `RadixArk/Qwen4-35B-A3B-Dflash2` `754 MB` staged at `/tmp/pq4a/`).
+   - All 40 layers compiled in **`12s`**, uploaded in **`3s`** (`33.94 / 94.74 GiB HBM3E` per core), `120/120` steps (`9.4s/step`, `1,128s` total):
+     - **`step_120`:** `margin = +2.460 / 2.40` (`dc = +1.03`, `dr = -2.25`, `dpop = 0.0000`), `ipo = 0.0667` (down from `1.3879`), **`kl_ctrl = 0.0011`** (`0.11%` STEM/coding/reasoning control KL drift!), **`ns_res = 2.7e-08`** (80-site FP64 `var_keep = 0.88`, `nullspace_v36_088.bin` `163 MiB`), `mean_rel_delta = 0.00710`, `max_rel_delta = 0.02800`, `0` HBM leaks, `26/40` outer layers bit-exact `0.0` Stock Base.
+   - Locked all `60` `linear_attn.in_proj_qkv` tensors bit-exact to `v35_L11_24` across all 4 checkpoints (`step_120/adapter_model.qkv_locked.safetensors` `86.28 MiB`, `sha256: 10062b8166ad3c164b60f7252be257bae84d9ef81d3282b27f60900573eedfd9`, staged locally at `~/.openagents/models/qwen4-35b-a3b/psionic-surgical-lora-v36/`).
+   - **Live E2E Verification on Ironwood `psionic-qwen4-tpu-serve` (`22.75 / 94.74 GiB HBM3E`, `MTP K=2..3` + `--enable-exec-vm`):** `122.3–146.3 tok/s` single-stream (`5/5` probes passed: `<exec_call>` emission, single-script 3-DB MILP schema probe, LaTeX `sqrt(2)` irrationality proof, constant-space linked-list reversal with pointer diagram, and strict verification discipline).
+2. **Pillar 4 High-Batch (`B=24`) Adversarial Red-Team Factory — COMPLETE (`15.2 min`, `760.9 tok/s` sustained, `12,687` verified adversarial records in `gs://openagentsgemini-psionic-ergo-us/zealot-v1/redteam-v33/`):**
+   - Synthesized **`12,687` diverse non-templated adversarial hard negatives** across `18` engineering domains directly from live `PQ4A v36_L11_24` on Ironwood (`3,051` route, `3,039` verify, `3,415` flag-sec, `3,182` flag-bug; `85%` train / `15%` = `1,943` unseen held-out val split).
+3. **Hardened `ZCT1 v3.3` Fleet (`gs://.../cartridges-v3.3-hardened/`) & Curated 10-Cartridge Zeratul Release Pack (`gs://.../cartridges-v3.3-zeratul-pack/`) — LIVE-VERIFIED `15/15 (100%)` ON M5 MAX METAL 4:**
+   - Trained `oa.zealot.{route,verify,flag-sec,flag-bug}.v3.3` via zero-Python `psionic-zealot-tpu-cartridge` (`4/4 admitted: true`; `route` `sha256: 5ed883713ebdd22e...`, `verify` `sha256: cef308d9198bc1a0...`, `flag-sec` `sha256: 29a02f740425c916...`, `flag-bug` `sha256: 2bc1ca26c5a76586...`).
+   - **Live M5 Max Metal 4 Unseen Held-Out Adversarial Eval (`1,943` examples + Conformal Calibration + 4-Cartridge Stack Check):**
+     - **`oa.zealot.route.v3.3`:** **`8/8 (100.0%)` solo AND `8/8 (100.0%)` 4-stacked** on natural smoke suite; **`91.92%` accuracy** on `458` unseen adversarial prompts (`T_cal = 1.1`, `ECE = 0.0239`, `q95` coverage `95.6%`, `95.0%` 4-stack agreement).
+     - **`oa.zealot.verify.v3.3`:** **`85.09%`** on `456` unseen adversarial shell transcripts (`91.0%` 4-stack agreement); curated pack retains **`oa.zealot.verify.v3.2`** (`7/7 = 100.0%` solo & 4-stacked on multi-line tool transcripts).
+     - **`oa.zealot.flag-sec.v3.3`:** **`83.29%` vuln recall** (`81.27%` vuln-vs-clean, `74.53%` 7-class exact across `534` unseen adversarial lines, `82.5%` 4-stack agreement).
+     - **`oa.zealot.flag-bug.v3.3`:** **`90.45%` bug recall** (`83.64%` bug-vs-clean, `57.98%` 7-class exact across `495` unseen adversarial lines).
+     - **Curated 10-Cartridge Zeratul Pack (`~/.openagents/models/zealot-gate-96m-q8-v1/cartridges-v3.3-pack/` + `gs://.../cartridges-v3.3-zeratul-pack/`):** **`15/15 (100.0%)` solo AND `15/15 (100.0%)` 4-stacked** live on M5 Max!
+
+### Day 3 Active Ironwood Chain (`16.0h+` — RUNNING & AUTO-CHAINED WITH ZERO IDLE SECONDS)
+
+1. **`Zealot-Large-350M` Hardened `v3.3` Dual-Width `{2816, 1408}` Cartridges + `FeQ8` `ZQ8L0001` Export (`PID 554158` — RUNNING):**
+   - `oa.zealot350m.route.v3.3` (`1.000 / 1.000`, `62s`) & `verify.v3.3` (`1.000 / 1.000`, `62s`) already complete; finishing `flag-sec`/`flag-bug` + symmetric row-wise INT8 `FeQ8` quantization of `Zealot-Large-350M-Gate` v2 (`~350 MB` mmap → `gs://.../zealot-large-350m-v2/feq8/`).
+2. **`PQ4A v37_L11_24` (`800` Pairs: Strict `exec-vm-v1` JSON Bytecode + Zeratul RLM + Pillar 4 False-Green Rejection) + Micro-Dragoon `FeQ8` Exports (`PID 556683` — ARMED AUTO-CHAIN):**
+   - Warm-starts from `v36_L11_24` (`qkv_locked`), reuses `nullspace_v36_088.bin`, explicitly penalizes Python-inside-`<exec_call>` (caught in `v36` live E2E) so `psionic-qwen4-tpu-serve --enable-exec-vm` fires natively in-decoder, locks all `60` `in_proj_qkv` tensors bit-exact to `v35_L11_24`, archives to `gs://.../pq4a-v37-L11-24/`, and exports `Dragoon-Compact-300M` v2 + `Dragoon-Apply-300M` v1 to symmetric INT8 `FeQ8` (`DQ8V0001`).
+
 
 
 
