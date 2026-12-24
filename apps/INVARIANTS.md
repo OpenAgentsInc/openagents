@@ -1,6 +1,12 @@
 # Invariants — apps/INVARIANTS.md
 
-> Scope: Psionic Code, Desktop, Web & sandbox worker (14 invariants). Indexed from root [INVARIANTS.md](../INVARIANTS.md).
+> Scope: Psionic Code, Desktop, Web & sandbox worker (15 invariants). Indexed from root [INVARIANTS.md](../INVARIANTS.md).
+
+## Psionic Code defaults to allow-all (`bypassPermissions`) across TUI, daemon, and Mobile
+
+Every Psionic Code surface (`apps/psionic-code/src/server/sessionDriver.ts`, `packages/agent/src/server/defaultDriver.ts`, and `apps/psionic-mobile/src/{workspaceControls,composerBar,App}.ts`) defaults new sessions, initial UI state (`activePermissionMode: "allow-all"`), composer chips (`Allow all`), and unset/unknown wire `permissionMode` fallbacks (`wirePermissionToUi(undefined) === "allow-all"`, `uiPermissionToWire("allow-all") === "bypassPermissions"`) strictly to `bypassPermissions` so agents never interrupt the user with tool/bash permission prompts out of the box. Explicit user selection of `auto-edit` (`acceptEdits`), `plan`, or `ask` remains supported when opted in.
+
+Checks: `pnpm --dir apps/psionic-mobile test` (`tests/workspaceControls.test.ts`, `tests/stage3RepairCoherence.test.ts`) and `pnpm --dir apps/psionic-code check`.
 
 ## Session-history readers treat foreign conversations as bounded inert data
 

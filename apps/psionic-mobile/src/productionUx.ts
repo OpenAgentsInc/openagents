@@ -36,7 +36,8 @@ import {
   uiPermissionToWire,
   wirePermissionToUi,
   type MobileReasoningEffort,
-  type MobileUiPermissionMode
+  type MobileUiPermissionMode,
+  type MobileWirePermissionMode
 } from "./workspaceControls.ts"
 
 // ---------------------------------------------------------------------------
@@ -68,7 +69,7 @@ export interface OnePickerSheetOptions<Msg> {
   readonly onSelectEffort: (effort: MobileReasoningEffort) => Msg
   readonly onSelectPermissionMode: (
     nextUi: MobileUiPermissionMode,
-    nextWire: "ask" | "acceptEdits" | "plan"
+    nextWire: MobileWirePermissionMode
   ) => Msg
 }
 

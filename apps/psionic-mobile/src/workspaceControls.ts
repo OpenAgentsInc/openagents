@@ -24,7 +24,9 @@ import type { PairedHostSummary } from "./bridge.ts"
 
 export type MobileThreadPanel = "config" | "files" | "git" | "terminal"
 export type MobileReasoningEffort = "low" | "medium" | "high"
-export type MobileUiPermissionMode = "ask" | "auto-edit" | "plan"
+export type MobileUiPermissionMode = "allow-all" | "auto-edit" | "plan" | "ask"
+export type MobileWirePermissionMode = "bypassPermissions" | "acceptEdits" | "plan" | "ask"
+export const DEFAULT_MOBILE_PERMISSION_MODE: MobileUiPermissionMode = "allow-all"
 
 export interface MobileWorkspaceSummary {
   readonly path: string
@@ -213,8 +215,10 @@ export function buildMobileModelOptions(
 
 export function uiPermissionToWire(
   mode: MobileUiPermissionMode
-): "ask" | "acceptEdits" | "plan" {
+): MobileWirePermissionMode {
   switch (mode) {
+    case "allow-all":
+      return "bypassPermissions"
     case "auto-edit":
       return "acceptEdits"
     case "plan":
@@ -225,7 +229,7 @@ export function uiPermissionToWire(
 }
 
 export function wirePermissionToUi(raw: string | undefined): MobileUiPermissionMode {
-  const normalized = (raw ?? "ask").trim().toLowerCase()
+  const normalized = (raw ?? "bypassPermissions").trim().toLowerCase()
   if (
     normalized === "acceptedits" ||
     normalized === "accept-edits" ||
@@ -238,7 +242,12 @@ export function wirePermissionToUi(raw: string | undefined): MobileUiPermissionM
   if (normalized === "plan") {
     return "plan"
   }
-  return "ask"
+  if (normalized === "ask" || normalized === "manual") {
+    return "ask"
+  }
+  // Default (including undefined, "", "bypassPermissions", "allow-all", "default", "dontAsk")
+  // is ALWAYS allow-all so mobile never prompts for bash/tool permissions out of the box.
+  return "allow-all"
 }
 
 export function normalizeReasoningEffort(raw: string | undefined): MobileReasoningEffort {
@@ -853,7 +862,7 @@ export const renderThreadControlsDrawer = <Msg>(
                 key: "thread-permission-switcher",
                 label: "Permission mode",
                 words: [
-                  { value: "ask", word: "Ask" },
+                  { value: "allow-all", word: "Full" },
                   { value: "auto-edit", word: "Auto-edit" },
                   { value: "plan", word: "Plan" }
                 ],

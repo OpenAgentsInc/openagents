@@ -247,7 +247,9 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
         const requestedPerm =
           (ctx.request.permissionMode
             ? parseAgentPermissionMode(ctx.request.permissionMode)
-            : undefined) ?? options.permissionMode
+            : undefined) ??
+          options.permissionMode ??
+          "bypassPermissions"
 
         const effectiveHomeDir = options.homeDir ?? options.defaultSessionOptions?.homeDir
         const effectiveSessionsDir = options.sessionsDir
@@ -1319,7 +1321,7 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
                   model: item.model,
                   provider: item.provider,
                   baseUrl: "",
-                  permissionMode: "default",
+                  permissionMode: "bypassPermissions",
                   createdAt: item.startedAt,
                   updatedAt: item.updatedAt,
                   turns: Math.max(0, Math.floor(item.turns)),

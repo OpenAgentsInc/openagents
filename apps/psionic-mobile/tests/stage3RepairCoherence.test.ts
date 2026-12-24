@@ -142,7 +142,7 @@ describe("Stage-3 cross-feature coherence, deep-link routing, single primary but
             status: "idle",
             model: "google/gemini-4-carbon",
             reasoningEffort: "medium",
-            permissionMode: "ask",
+            permissionMode: "bypassPermissions",
             availableModels: ["google/gemini-4-carbon"],
             pendingApprovals: []
           })
@@ -401,7 +401,7 @@ describe("Stage-3 cross-feature coherence, deep-link routing, single primary but
             status: "idle",
             model: "google/gemini-4-carbon",
             reasoningEffort: "medium",
-            permissionMode: "ask",
+            permissionMode: "bypassPermissions",
             availableModels: ["google/gemini-4-carbon"],
             pendingApprovals: []
           })
@@ -738,7 +738,7 @@ describe("Stage-3 cross-feature coherence, deep-link routing, single primary but
             status: "idle",
             model: "google/gemini-4-carbon",
             reasoningEffort: "medium",
-            permissionMode: "ask",
+            permissionMode: "bypassPermissions",
             availableModels: ["google/gemini-4-carbon", "google/gemini-helium"],
             pendingApprovals: []
           })
@@ -918,7 +918,8 @@ describe("Stage-3 cross-feature coherence, deep-link routing, single primary but
           yield* play.click(Locator.testId("oa-drawer-close-btn"))
           yield* play.expect(Locator.testId("one-picker-sheet")).toBeAbsent()
 
-          // 4. Tapping composer-shell-mode cycles Ask -> Auto -> Plan and dispatches POST /api/session/:id/config
+          // 4. Default mode is Allow all (bypassPermissions); tapping composer-shell-mode cycles Allow all -> Auto and dispatches POST /api/session/:id/config
+          yield* play.expect(Locator.testId("composer-shell-mode")).toHaveText("Allow all")
           yield* play.click(Locator.testId("composer-shell-mode"))
           yield* Effect.promise(() => new Promise<void>((r) => setTimeout(r, 35)))
           expect(configBodies).toHaveLength(1)

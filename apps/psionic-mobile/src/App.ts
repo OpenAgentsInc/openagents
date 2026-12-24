@@ -390,7 +390,7 @@ const ApprovalDecisionChoiceSchema = Schema.Literals(["allow", "allow-session", 
 const ApprovalCardKindSchema = Schema.Literals(["permission", "question", "plan"])
 const MobileThreadPanelSchema = Schema.Literals(["config", "files", "git", "terminal"])
 const MobileReasoningEffortSchema = Schema.Literals(["low", "medium", "high"])
-const MobileUiPermissionModeSchema = Schema.Literals(["ask", "auto-edit", "plan"])
+const MobileUiPermissionModeSchema = Schema.Literals(["allow-all", "auto-edit", "plan", "ask"])
 
 export const MobileModel = Schema.Struct({
   activeTab: MobileTabSchema,
@@ -2953,6 +2953,7 @@ const CreateLiveSessionCommand = Command.make(
           body: {
             sessionID: clientId,
             title: "Mobile thread",
+            permissionMode: "bypassPermissions",
             ...(targetCwd ? { cwd: targetCwd } : {}),
             ...(model.trim().length > 0 ? { model: model.trim() } : {})
           },
@@ -7624,7 +7625,7 @@ export const PsionicMobileApp = Html.component({
       recentModels: [],
       modelPickerOpen: false,
       activeReasoningEffort: "medium",
-      activePermissionMode: "ask",
+      activePermissionMode: "allow-all",
       fsPath: "",
       fsLoading: false,
       fsEntries: [],

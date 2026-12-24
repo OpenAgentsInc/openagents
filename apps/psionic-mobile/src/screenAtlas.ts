@@ -575,7 +575,7 @@ function basePresetModel(overrides: Partial<MobileModel>): MobileModel {
     recentModels: ["google/gemini-4-neon"],
     modelPickerOpen: false,
     activeReasoningEffort: "high",
-    activePermissionMode: "ask",
+    activePermissionMode: "allow-all",
     fsPath: "",
     fsLoading: false,
     fsEntries: [...SAMPLE_FS_ENTRIES],

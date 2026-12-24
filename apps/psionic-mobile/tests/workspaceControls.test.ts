@@ -139,9 +139,13 @@ describe("fuzzyScoreClient & search.fuzzyRank bridge RPC", () => {
     })
     expect(extractComposerTrigger("email@openagents.com", 20)).toBeUndefined()
 
+    expect(uiPermissionToWire("allow-all")).toBe("bypassPermissions")
     expect(uiPermissionToWire("ask")).toBe("ask")
     expect(uiPermissionToWire("auto-edit")).toBe("acceptEdits")
     expect(uiPermissionToWire("plan")).toBe("plan")
+    expect(wirePermissionToUi(undefined)).toBe("allow-all")
+    expect(wirePermissionToUi("bypassPermissions")).toBe("allow-all")
+    expect(wirePermissionToUi("default")).toBe("allow-all")
     expect(wirePermissionToUi("acceptEdits")).toBe("auto-edit")
     expect(wirePermissionToUi("plan")).toBe("plan")
     expect(wirePermissionToUi("ask")).toBe("ask")

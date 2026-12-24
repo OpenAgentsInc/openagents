@@ -18,7 +18,8 @@ import {
   uiPermissionToWire,
   wirePermissionToUi,
   type MobileReasoningEffort,
-  type MobileUiPermissionMode
+  type MobileUiPermissionMode,
+  type MobileWirePermissionMode
 } from "./workspaceControls.ts"
 
 export {
@@ -31,30 +32,33 @@ export {
 
 export interface ComposerModeOption {
   readonly ui: MobileUiPermissionMode
-  readonly wire: "ask" | "acceptEdits" | "plan"
+  readonly wire: MobileWirePermissionMode
   readonly label: string
 }
 
 export const COMPOSER_MODE_OPTIONS: ReadonlyArray<ComposerModeOption> = [
-  { ui: "ask", wire: uiPermissionToWire("ask"), label: "Ask" },
+  { ui: "allow-all", wire: uiPermissionToWire("allow-all"), label: "Allow all" },
   { ui: "auto-edit", wire: uiPermissionToWire("auto-edit"), label: "Auto" },
-  { ui: "plan", wire: uiPermissionToWire("plan"), label: "Plan" }
+  { ui: "plan", wire: uiPermissionToWire("plan"), label: "Plan" },
+  { ui: "ask", wire: uiPermissionToWire("ask"), label: "Ask" }
 ]
 
 export function cycleComposerPermissionMode(
   current: MobileUiPermissionMode | string | undefined
 ): MobileUiPermissionMode {
   const ui = wirePermissionToUi(current)
-  if (ui === "ask") return "auto-edit"
+  if (ui === "allow-all") return "auto-edit"
   if (ui === "auto-edit") return "plan"
-  return "ask"
+  if (ui === "plan") return "ask"
+  return "allow-all"
 }
 
 export function formatComposerModeLabel(mode: MobileUiPermissionMode | string | undefined): string {
   const ui = wirePermissionToUi(mode)
   if (ui === "auto-edit") return "Auto"
   if (ui === "plan") return "Plan"
-  return "Ask"
+  if (ui === "ask") return "Ask"
+  return "Allow all"
 }
 
 export function formatEffortShortLabel(effort: MobileReasoningEffort | string | undefined): string {
@@ -118,7 +122,7 @@ export interface MobileComposerBarOptions<Msg> {
   readonly onAttach: Msg
   readonly onMention: Msg
   readonly onOpenModelPicker: Msg
-  readonly onCyclePermissionMode: (nextUi: MobileUiPermissionMode, nextWire: "ask" | "acceptEdits" | "plan") => Msg
+  readonly onCyclePermissionMode: (nextUi: MobileUiPermissionMode, nextWire: MobileWirePermissionMode) => Msg
   readonly onToggleVoice: Msg
   readonly onSend: Msg
   readonly onStop: Msg
