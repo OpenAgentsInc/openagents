@@ -128,8 +128,8 @@ const CANONICAL_MODEL_CATALOG: ReadonlyArray<ModelPickerOption> = [
   },
   {
     id: "psionic/qwen4-35b-a3b",
-    name: "Qwen4 35B-A3B",
-    shortLabel: "Qwen4",
+    name: "PQ4A",
+    shortLabel: "PQ4A",
     providerId: "psionic",
     providerName: "Local",
     local: true,
@@ -154,11 +154,16 @@ export function buildMobileModelOptions(
     const id = rawId.trim()
     if (!id || byId.has(id)) continue
     const slashIdx = id.indexOf("/")
-    const shortName = slashIdx >= 0 ? id.slice(slashIdx + 1) : id
-    const local = id.startsWith("psionic/")
+    const rawShortName = slashIdx >= 0 ? id.slice(slashIdx + 1) : id
+    const isPq4aAlias =
+      rawShortName.toLowerCase().includes("qwen4") ||
+      rawShortName.toLowerCase().includes("pq4a")
+    const shortName = isPq4aAlias ? "PQ4A" : rawShortName
+    const local = id.startsWith("psionic/") || isPq4aAlias
     byId.set(id, {
       id,
       name: shortName,
+      ...(isPq4aAlias ? { shortLabel: "PQ4A" } : {}),
       local,
       supportsReasoning: true,
       supportsTools: true,
