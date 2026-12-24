@@ -928,7 +928,9 @@ export function classifyTargetModels(
     const lower = opt.id.toLowerCase()
     const isLocal =
       opt.local === true ||
+      lower.startsWith("local/") ||
       lower.startsWith("psionic/") ||
+      lower.includes("zeratul") ||
       lower.includes("pq4a") ||
       lower.includes("qwen")
     if (isLocal) {
@@ -937,12 +939,20 @@ export function classifyTargetModels(
       cloudModels.push(opt)
     }
   }
+  localModels.sort((a, b) => {
+    const aZ = a.id.toLowerCase() === "psionic/zeratul" ? 0 : 1
+    const bZ = b.id.toLowerCase() === "psionic/zeratul" ? 0 : 1
+    return aZ - bZ
+  })
   return { localModels, cloudModels }
 }
 
 export function formatTargetModelChipLabel(opt: ModelPickerOption): string {
   const lower = opt.id.toLowerCase()
   const baseLabel = (opt.shortLabel ?? opt.name).trim()
+  if (lower === "psionic/zeratul" || lower === "zeratul" || lower === "agent/zeratul") {
+    return "Zeratul"
+  }
   if (opt.local || lower.startsWith("local/") || lower.startsWith("psionic/") || lower.includes("pq4a")) {
     if (baseLabel.toLowerCase() === "pq4a" || lower === "local/pq4a") {
       return "PQ4A"
@@ -951,6 +961,7 @@ export function formatTargetModelChipLabel(opt: ModelPickerOption): string {
   }
   if (lower.includes("neon")) return "Neon"
   if (lower.includes("carbon")) return "Carbon"
+  if (lower.includes("helium")) return "Helium"
   if (lower.includes("flash")) return "Flash"
   return baseLabel
 }

@@ -78,11 +78,25 @@ export interface ComposerTriggerToken {
 }
 
 export const DEFAULT_MOBILE_MODEL_ID = "google/gemini-4-carbon"
+export const PSIONIC_ZERATUL_MODEL_ID = "psionic/zeratul"
+
+export function isLocalOrZeratulModel(modelId: string | undefined): boolean {
+  const lower = (modelId ?? "").trim().toLowerCase()
+  return (
+    lower === PSIONIC_ZERATUL_MODEL_ID ||
+    lower === "zeratul" ||
+    lower === "agent/zeratul" ||
+    lower.startsWith("local/") ||
+    lower.startsWith("psionic/") ||
+    lower.includes("pq4a")
+  )
+}
 
 export const MOBILE_SLASH_COMMANDS: ReadonlyArray<{
   readonly command: string
   readonly summary: string
 }> = [
+  { command: "/zeratul", summary: "Switch thread to Zeratul" },
   { command: "/compact", summary: "Summarize context" },
   { command: "/clear", summary: "Reset conversation" },
   { command: "/diff", summary: "Open changes" },
@@ -93,6 +107,19 @@ export const MOBILE_SLASH_COMMANDS: ReadonlyArray<{
 ]
 
 const CANONICAL_MODEL_CATALOG: ReadonlyArray<ModelPickerOption> = [
+  {
+    id: PSIONIC_ZERATUL_MODEL_ID,
+    name: "Zeratul",
+    shortLabel: "Zeratul",
+    providerId: "psionic-local",
+    providerName: "Local · PQ4A + Zealot",
+    local: true,
+    supportsReasoning: true,
+    supportsImages: true,
+    supportsTools: true,
+    ready: true,
+    supported: true
+  },
   {
     id: "google/gemini-4-carbon",
     name: "Gemini 4 Carbon",
@@ -155,9 +182,13 @@ export function buildMobileModelOptions(
     if (!trimmed) continue
     const lowerTrimmed = trimmed.toLowerCase()
     const id =
-      lowerTrimmed === "psionic/qwen4-35b-a3b" || lowerTrimmed === "qwen4-35b-a3b"
-        ? "local/pq4a"
-        : trimmed
+      lowerTrimmed === "zeratul" ||
+      lowerTrimmed === "agent/zeratul" ||
+      lowerTrimmed === PSIONIC_ZERATUL_MODEL_ID
+        ? PSIONIC_ZERATUL_MODEL_ID
+        : lowerTrimmed === "psionic/qwen4-35b-a3b" || lowerTrimmed === "qwen4-35b-a3b"
+          ? "local/pq4a"
+          : trimmed
     if (byId.has(id)) continue
     const slashIdx = id.indexOf("/")
     const rawShortName = slashIdx >= 0 ? id.slice(slashIdx + 1) : id

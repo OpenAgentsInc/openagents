@@ -81,11 +81,29 @@ const ALLOWED_CARTRIDGES: Readonly<Record<string, string>> = {
   meta_attn: "meta-attn",
   verify: "verify",
   evidence: "evidence",
+  "exec-route": "exec-route",
+  exec_route: "exec-route",
+  "flag-bug": "flag-bug",
+  flag_bug: "flag-bug",
+  "flag-lint": "flag-lint",
+  flag_lint: "flag-lint",
+  select: "select",
+  span: "span",
   "oa.zealot.route.v2": "oa.zealot.route.v2",
   "oa.zealot.flag-sec.v2": "oa.zealot.flag-sec.v2",
   "oa.zealot.meta-attn.v2": "oa.zealot.meta-attn.v2",
   "oa.zealot.verify.v2": "oa.zealot.verify.v2",
-  "oa.zealot.evidence.v2": "oa.zealot.evidence.v2"
+  "oa.zealot.evidence.v2": "oa.zealot.evidence.v2",
+  "oa.zealot.route.v3": "oa.zealot.route.v3",
+  "oa.zealot.flag-sec.v3": "oa.zealot.flag-sec.v3",
+  "oa.zealot.meta-attn.v3": "oa.zealot.meta-attn.v3",
+  "oa.zealot.verify.v3": "oa.zealot.verify.v3",
+  "oa.zealot.evidence.v3": "oa.zealot.evidence.v3",
+  "oa.zealot.exec-route.v3": "oa.zealot.exec-route.v3",
+  "oa.zealot.flag-bug.v3": "oa.zealot.flag-bug.v3",
+  "oa.zealot.flag-lint.v3": "oa.zealot.flag-lint.v3",
+  "oa.zealot.select.v3": "oa.zealot.select.v3",
+  "oa.zealot.span.v3": "oa.zealot.span.v3"
 }
 
 const MAX_TEXT_CHARS = 65_536

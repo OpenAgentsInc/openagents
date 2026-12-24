@@ -2246,7 +2246,7 @@ function renderZeratulDemoView<Msg>(h: Html.H<Msg>, props: RenderZealotGymProps<
                   .children(
                     groupedModels.localModels.length > 0
                       ? h.div.class("pm-zdemo-model-group").children(
-                          h.span.class("pm-zdemo-group-tag").children("PQ4A local"),
+                          h.span.class("pm-zdemo-group-tag").children("Local"),
                           h.div.class("pm-zdemo-exec-chips").children(
                             ...groupedModels.localModels.map((opt) =>
                               renderGymButton(h, {

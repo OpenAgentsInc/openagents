@@ -233,6 +233,7 @@ import {
   DEFAULT_MOBILE_MODEL_ID,
   extractComposerTrigger,
   insertFileMentionIntoComposerSync,
+  isLocalOrZeratulModel,
   MOBILE_SLASH_COMMANDS,
   type MobileFileReadPreview,
   type MobileFsItem,
@@ -242,6 +243,7 @@ import {
   type MobileUiPermissionMode,
   type MobileWorkspaceSummary,
   normalizeReasoningEffort,
+  PSIONIC_ZERATUL_MODEL_ID,
   renderComposerAutocompletePopover,
   renderNewThreadDrawer,
   renderThreadControlsDrawer,
@@ -553,6 +555,7 @@ export const MobileModel = Schema.Struct({
   dismissedErrorIds: Schema.optional(Schema.Array(Schema.String)),
   recentPhotos: Schema.optional(Schema.Array(Schema.Unknown)),
   photoPermission: Schema.optional(Schema.Literals(["authorized", "limited", "prompt", "denied"])),
+  activeZeratulStatus: Schema.optional(Schema.String),
   unpairedGymOpen: Schema.Boolean,
   zealotGym: Schema.Unknown
 })
@@ -640,7 +643,8 @@ export const MobileMsg = UiSchema.TaggedEnum({
     availableModels: Schema.Array(Schema.String),
     reasoningEffort: MobileReasoningEffortSchema,
     permissionMode: MobileUiPermissionModeSchema,
-    streamId: Schema.String
+    streamId: Schema.String,
+    zeratulStatus: Schema.optional(Schema.String)
   },
   OpenCatalogSession: { hostId: Schema.String, catalogId: Schema.String },
   CatalogSessionLoaded: {
@@ -1465,7 +1469,7 @@ function parseSseEntriesFromBody(rawSse: string): ReadonlyArray<Record<string, u
   return out
 }
 
-function foldLogEntriesIntoTranscript(
+export function foldLogEntriesIntoTranscript(
   existingItems: ReadonlyArray<TranscriptItemView>,
   existingApprovals: ReadonlyArray<LiveApprovalView>,
   existingLastSeq: number,
@@ -1476,6 +1480,7 @@ function foldLogEntriesIntoTranscript(
   readonly approvals: ReadonlyArray<LiveApprovalView>
   readonly lastSeq: number
   readonly latestStatus?: "idle" | "running" | "waiting_approval" | "stopped" | "error" | undefined
+  readonly latestZeratulStatus?: string | undefined
 } {
   const items: Array<TranscriptItemView> = [...existingItems]
   const approvalMap = new Map<string, LiveApprovalView>()
@@ -1483,6 +1488,7 @@ function foldLogEntriesIntoTranscript(
 
   let lastSeq = existingLastSeq
   let latestStatus: "idle" | "running" | "waiting_approval" | "stopped" | "error" | undefined
+  let latestZeratulStatus: string | undefined
 
   const upsertAssistantTurn = (
     turnKey: string,
@@ -1697,6 +1703,19 @@ function foldLogEntriesIntoTranscript(
           summaryText,
           resolveEventTimestampMs(entry, ev)
         )
+      } else if (tag === "SystemOneNotice") {
+        const component = typeof ev["component"] === "string" ? ev["component"].trim() : ""
+        const summary = typeof ev["summary"] === "string" ? ev["summary"].trim() : ""
+        if (component === "zeratul:status" && summary.length > 0) {
+          latestZeratulStatus = summary
+        } else if (component === "zeratul:escalate" && summary.length > 0) {
+          pushCompactionDivider(
+            `${seq || Date.now()}_z_esc`,
+            `Zeratul → System-Two`,
+            summary,
+            resolveEventTimestampMs(entry, ev)
+          )
+        }
       } else if (tag === "ToolCallResult") {
         const callId = typeof ev["id"] === "string" ? ev["id"] : `c_${seq}`
         const name = typeof ev["name"] === "string" ? ev["name"] : "tool"
@@ -1802,7 +1821,8 @@ function foldLogEntriesIntoTranscript(
     items,
     approvals: [...approvalMap.values()],
     lastSeq,
-    latestStatus
+    latestStatus,
+    ...(latestZeratulStatus !== undefined ? { latestZeratulStatus } : {})
   }
 }
 
@@ -2024,6 +2044,7 @@ async function openLiveSessionView(
   readonly reasoningEffort: MobileReasoningEffort
   readonly permissionMode: MobileUiPermissionMode
   readonly streamId: string
+  readonly zeratulStatus?: string | undefined
 }> {
   const hostName = hosts.find((h) => h.hostId === hostId)?.displayName ?? "Computer"
   const [metaRes, logRes, diffRes, uploadsRes] = await withHostSwitchDeadline(
@@ -2172,7 +2193,8 @@ async function openLiveSessionView(
     availableModels,
     reasoningEffort,
     permissionMode,
-    streamId
+    streamId,
+    zeratulStatus: folded.latestZeratulStatus
   }
 }
 
@@ -2194,7 +2216,8 @@ function toLiveSessionLoadedMsg(
     availableModels: [...loaded.availableModels],
     reasoningEffort: loaded.reasoningEffort,
     permissionMode: loaded.permissionMode,
-    streamId: loaded.streamId
+    streamId: loaded.streamId,
+    zeratulStatus: loaded.zeratulStatus
   })
 }
 
@@ -2821,7 +2844,7 @@ const CreateLiveSessionCommand = Command.make(
           ...(targetCwd ? { cwd: targetCwd } : {}),
           ...(model.trim().length > 0 ? { model: model.trim() } : {})
         },
-        timeoutMs: 8_000
+        timeoutMs: isLocalOrZeratulModel(model) ? 60_000 : 12_000
       })
       const sessionId = created.data?.id ?? clientId
       if (prevStreamId) {
@@ -3415,7 +3438,7 @@ const SubmitComposerCommand = Command.make(
           title: activeTitle,
           subtitle: "Cloud sandbox",
           cwd: activeCloudCwd ?? "cloud-sandbox",
-          model: activeModel && !activeModel.startsWith("local/") ? activeModel : DEFAULT_CLOUD_MODEL,
+          model: activeModel && !isLocalOrZeratulModel(activeModel) ? activeModel : DEFAULT_CLOUD_MODEL,
           items: [...mirrorItemsToTranscriptView(cont.items)]
         })
       }
@@ -3437,7 +3460,7 @@ const SubmitComposerCommand = Command.make(
           title: activeTitle,
           subtitle: "Cloud sandbox",
           cwd: activeCloudCwd ?? "cloud-sandbox",
-          model: activeModel && !activeModel.startsWith("local/") ? activeModel : DEFAULT_CLOUD_MODEL,
+          model: activeModel && !isLocalOrZeratulModel(activeModel) ? activeModel : DEFAULT_CLOUD_MODEL,
           items: [...mirrorItemsToTranscriptView(turnRes.items)]
         })
       }
@@ -3455,6 +3478,9 @@ const SubmitComposerCommand = Command.make(
 
       if (pickedAttachments.length === 0 && prompt.startsWith("/") && !/\s/.test(prompt.trim())) {
         const slash = prompt.trim().toLowerCase()
+        if (slash === "/zeratul") {
+          return MobileMsg.ConfigureModelRequested({ modelId: PSIONIC_ZERATUL_MODEL_ID })
+        }
         if (slash === "/diff") {
           return MobileMsg.OpenDiffDrawerRequested({ focusFile: undefined, scope: "all" })
         }
@@ -3552,7 +3578,7 @@ const SubmitComposerCommand = Command.make(
               reasoningEffort: activeReasoningEffort,
               permissionMode: wirePermissionMode
             },
-            timeoutMs: 8_000
+            timeoutMs: isLocalOrZeratulModel(activeModel) ? 60_000 : 12_000
           }
         ).catch(() => ({ status: 0, data: undefined, rawBody: "" }))
         if (created.status >= 200 && created.status < 300) {
@@ -3915,7 +3941,7 @@ const ConfigureSessionCommand = Command.make(
         hostId,
         "POST",
         `/api/session/${encodeURIComponent(sessionId)}/config`,
-        { body, timeoutMs: 8_000 }
+        { body, timeoutMs: isLocalOrZeratulModel(model) ? 30_000 : 10_000 }
       )
       if (res.status < 200 || res.status >= 300) {
         throw new Error(`Session config failed (${res.status})`)
@@ -8191,7 +8217,8 @@ export const PsionicMobileApp = Html.component({
         availableModels,
         reasoningEffort,
         permissionMode,
-        streamId
+        streamId,
+        zeratulStatus
       }
     ) => {
       const nextRecents = [
@@ -8230,6 +8257,7 @@ export const PsionicMobileApp = Html.component({
         diffBranch,
         sessionDiffs: diffs,
         activeModel: sessionModel,
+        activeZeratulStatus: zeratulStatus,
         availableModels,
         recentModels: nextRecents,
         activeReasoningEffort: reasoningEffort,
@@ -8649,6 +8677,9 @@ export const PsionicMobileApp = Html.component({
         ...$.model,
         activeLastSeq: folded.lastSeq,
         activeStatus: nextStatus,
+        ...(folded.latestZeratulStatus !== undefined
+          ? { activeZeratulStatus: folded.latestZeratulStatus }
+          : {}),
         transcriptItems: [...folded.items],
         activeApprovals: [...folded.approvals],
         sessionDiffs: [...mergedDiffMap.values()],
@@ -9194,6 +9225,7 @@ export const PsionicMobileApp = Html.component({
       const next = $.set({
         ...$.model,
         activeModel: modelId,
+        ...(modelId !== PSIONIC_ZERATUL_MODEL_ID ? { activeZeratulStatus: undefined } : {}),
         recentModels: nextRecents,
         modelPickerOpen: false,
         onePickerOpen: false
@@ -13126,7 +13158,9 @@ export const PsionicMobileApp = Html.component({
         const harnessLabel =
           model.activeSelectionKind === "catalog"
             ? (model.activeCatalogHarnessLabel ?? "").trim()
-            : (model.diffBranch ?? "").trim()
+            : model.activeModel === PSIONIC_ZERATUL_MODEL_ID
+              ? (model.activeZeratulStatus?.trim() || "Zeratul")
+              : (model.diffBranch ?? "").trim()
         const parts = [hostLabel, harnessLabel].filter((p) => p.length > 0)
         if (parts.length > 0) return parts.join(" · ")
         return (model.activeSubtitle ?? "").replace(/\.local\b/gi, "").trim() || "Thread"

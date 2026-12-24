@@ -90,6 +90,8 @@ export function filterOnePickerModels(
   const favSet = new Set(favoriteModels)
   const recentRank = new Map<string, number>()
   recentModels.forEach((id, idx) => recentRank.set(id, idx))
+  const originalRank = new Map<string, number>()
+  options.forEach((opt, idx) => originalRank.set(opt.id, idx))
 
   return filtered.sort((a, b) => {
     const aSel = a.id === selectedModel ? 0 : 1
@@ -101,6 +103,12 @@ export function filterOnePickerModels(
     const aRec = recentRank.get(a.id) ?? 99
     const bRec = recentRank.get(b.id) ?? 99
     if (aRec !== bRec) return aRec - bRec
+    const aZeratul = a.id === "psionic/zeratul" ? 0 : 1
+    const bZeratul = b.id === "psionic/zeratul" ? 0 : 1
+    if (aZeratul !== bZeratul) return aZeratul - bZeratul
+    const aOrig = originalRank.get(a.id) ?? 999
+    const bOrig = originalRank.get(b.id) ?? 999
+    if (aOrig !== bOrig) return aOrig - bOrig
     return a.name.localeCompare(b.name)
   })
 }
@@ -242,7 +250,15 @@ export function renderOnePickerSheet<Msg>(
         ),
       h.div.class("pm-onepicker-footer").children(
         h.span.class("pm-onepicker-armed").children(
-          `Armed: ${opts.selectedModel.split("/").pop() ?? opts.selectedModel} · ${formatEffortShortLabel(activeEffort)} · ${formatComposerModeLabel(activeMode)}`
+          (() => {
+            const armedOpt = opts.modelOptions.find((m) => m.id === opts.selectedModel)
+            const armedLabel =
+              armedOpt?.shortLabel ??
+              armedOpt?.name ??
+              opts.selectedModel.split("/").pop() ??
+              opts.selectedModel
+            return `Armed: ${armedLabel} · ${formatEffortShortLabel(activeEffort)} · ${formatComposerModeLabel(activeMode)}`
+          })()
         )
       )
     )
@@ -469,9 +485,9 @@ export interface ThreadContextEstimate {
 
 export function resolveModelContextWindow(modelId: string): number {
   const lower = (modelId ?? "").toLowerCase()
-  if (/gemini-4|gemini-3\.8|gemini-3\.5|gemini-2\.5/.test(lower)) return 1_000_000
+  if (/gemini-4|gemini-helium|gemini-3\.8|gemini-3\.5|gemini-2\.5/.test(lower)) return 1_000_000
   if (/claude|opus|sonnet|haiku|muse|gpt-5|codex/.test(lower)) return 200_000
-  if (/qwen|deepseek|llama/.test(lower)) return 131_072
+  if (/zeratul|pq4a|qwen|deepseek|llama/.test(lower)) return 131_072
   return 200_000
 }
 
