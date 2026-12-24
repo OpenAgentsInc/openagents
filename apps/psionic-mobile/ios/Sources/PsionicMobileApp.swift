@@ -354,6 +354,10 @@ struct MobileWebRootView: UIViewControllerRepresentable {
     }
 }
 
+extension Notification.Name {
+    static let psionicSwitchToRootPureGpuPair = Notification.Name("com.openagents.psionic.switchToRootPureGpuPair")
+}
+
 /// Hosts either the zero-WebKit `PureGpuPairViewController` (`0 MB` `WebContent`
 /// RAM on unpaired cold boot or `PSIONIC_PURE_GPU_PAIR=1`) or the full
 /// `MobileWebViewController` (`WKWebView`), instantiated lazily only when needed.
@@ -362,6 +366,10 @@ final class PsionicRootContainerViewController: UIViewController {
     private var pairVC: PureGpuPairViewController?
     private var webVC: MobileWebViewController?
     private var pendingUrl: URL?
+
+    deinit {
+        NotificationCenter.default.removeObserver(self)
+    }
 
     override var preferredStatusBarStyle: UIStatusBarStyle {
         .lightContent
@@ -383,11 +391,26 @@ final class PsionicRootContainerViewController: UIViewController {
             || !(env["PSIONIC_INITIAL_PAIR_URI"] ?? "").isEmpty
             || !(env["PSIONIC_INITIAL_SESSION_URI"] ?? "").isEmpty
 
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleSwitchToRootPureGpuPair),
+            name: .psionicSwitchToRootPureGpuPair,
+            object: nil
+        )
+
         if forcePureGpuPair || (!hasExistingHost && !hasCloudVault && !hasDeepLink) {
             showPureGpuPair()
         } else {
             showWebWorkbench(animated: false)
         }
+    }
+
+    @objc private func handleSwitchToRootPureGpuPair() {
+        guard pairVC == nil else { return }
+        if let presented = presentedViewController {
+            presented.dismiss(animated: false)
+        }
+        showPureGpuPair(replacingWebView: true)
     }
 
     func handleIncomingURL(_ url: URL) {
@@ -399,13 +422,18 @@ final class PsionicRootContainerViewController: UIViewController {
         }
     }
 
-    private func showPureGpuPair() {
+    private func showPureGpuPair(replacingWebView: Bool = false) {
+        let oldWeb = webVC
+        if replacingWebView {
+            webVC = nil
+        }
         let vc = PureGpuPairViewController(isModal: false)
         vc.onPairCompleted = { [weak self] _ in
             self?.showWebWorkbench(animated: true)
         }
         addChild(vc)
         vc.view.translatesAutoresizingMaskIntoConstraints = false
+        vc.view.alpha = (replacingWebView && oldWeb != nil) ? 0.0 : 1.0
         view.addSubview(vc.view)
         NSLayoutConstraint.activate([
             vc.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -415,6 +443,16 @@ final class PsionicRootContainerViewController: UIViewController {
         ])
         vc.didMove(toParent: self)
         pairVC = vc
+
+        if replacingWebView, let oldWeb {
+            UIView.animate(withDuration: 0.24, delay: 0, options: [.curveEaseOut]) {
+                vc.view.alpha = 1.0
+            } completion: { _ in
+                oldWeb.willMove(toParent: nil)
+                oldWeb.view.removeFromSuperview()
+                oldWeb.removeFromParent()
+            }
+        }
     }
 
     private func showWebWorkbench(animated: Bool) {

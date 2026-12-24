@@ -255,12 +255,18 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
         case "hosts.remove":
             let hostId = (params["hostId"] as? String) ?? ""
             serverLink.removeHost(hostId: hostId)
+            let remaining = serverLink.listHostSummaries()
             sendReply(
                 id: callId,
                 ok: true,
-                result: ["ok": true, "hosts": serverLink.listHostSummaries()],
+                result: ["ok": true, "hosts": remaining],
                 error: nil
             )
+            if remaining.isEmpty && KeychainHostVault.shared.loadCloudVault() == nil {
+                DispatchQueue.main.async {
+                    NotificationCenter.default.post(name: .psionicSwitchToRootPureGpuPair, object: nil)
+                }
+            }
 
         case "hosts.race":
             let hostId = params["hostId"] as? String
@@ -634,6 +640,11 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
                 KeychainHostVault.shared.setPushOptInRelayOrigin(nil)
                 UIApplication.shared.unregisterForRemoteNotifications()
                 sendReply(id: callId, ok: true, result: ["ok": true, "cloudVault": NSNull()], error: nil)
+                if serverLink.listHostSummaries().isEmpty {
+                    DispatchQueue.main.async {
+                        NotificationCenter.default.post(name: .psionicSwitchToRootPureGpuPair, object: nil)
+                    }
+                }
                 return
             }
             if action == "set" {
@@ -968,6 +979,16 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
             )
 
         case "pair.openNative":
+            // When no paired hosts remain, swap straight back to the root Pure-GPU Pair
+            // screen and tear down WKWebView (0 WebContent RAM) instead of layering a modal
+            // over the retired DOM Pair screen.
+            if serverLink.listHostSummaries().isEmpty {
+                sendReply(id: callId, ok: true, result: ["ok": true], error: nil)
+                DispatchQueue.main.async {
+                    NotificationCenter.default.post(name: .psionicSwitchToRootPureGpuPair, object: nil)
+                }
+                return
+            }
             guard let presenter = presentingController else {
                 sendReply(id: callId, ok: true, result: ["ok": false], error: nil)
                 return

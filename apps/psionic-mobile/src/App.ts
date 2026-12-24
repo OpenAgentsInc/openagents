@@ -8555,7 +8555,7 @@ export const PsionicMobileApp = Html.component({
         (remaining.length === 0 && !cloudLogged) ||
         (isZeratulMode && remaining.length === 0) ||
         $.model.activeHostId === removedHostId
-      return $.set({
+      const nextState = {
         ...$.model,
         activeTab: isZeratulMode
           ? "thread"
@@ -8587,7 +8587,11 @@ export const PsionicMobileApp = Html.component({
               activeApprovals: []
             }
           : {})
-      })
+      }
+      if (isNativeIosBridgeAvailable() && remaining.length === 0 && (isZeratulMode || !cloudLogged)) {
+        return $.set(nextState).run(OpenNativePairCommand.make())
+      }
+      return $.set(nextState)
     },
     NewSessionRequested: ($) => {
       const typedHosts = $.model.hosts as ReadonlyArray<PairedHostSummary>
@@ -10136,7 +10140,7 @@ export const PsionicMobileApp = Html.component({
         !loggedIn &&
         ($.model.activeSelectionKind === "cloud_mirror" ||
           $.model.activeSelectionKind === "cloud_sandbox")
-      return $.set({
+      const nextState = {
         ...$.model,
         cloudAuthBusy: false,
         cloudAccount,
@@ -10159,7 +10163,11 @@ export const PsionicMobileApp = Html.component({
             }
           : {}),
         errorNotice: undefined
-      })
+      }
+      if (isNativeIosBridgeAvailable() && !loggedIn && typedHosts.length === 0) {
+        return $.set(nextState).run(OpenNativePairCommand.make())
+      }
+      return $.set(nextState)
     },
     ToggleCloudAdvanced: ($, { open }) =>
       $.set({
