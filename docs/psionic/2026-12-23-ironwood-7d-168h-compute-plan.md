@@ -134,7 +134,7 @@ Per our anti-bloat rule, we **drop general text-generation pretraining for Drago
 | **Day 2** *(Dec 24–25)* | `24–38h` | Mine 25K+ repo hard negatives + train 10-cartridge `ZCT1` v3 fleet on `96M` & `350M` under `MM-02` `Null(U)` | `cartridges-v3-96m/*.zct1`, `cartridges-v3-350m/*.zct1` | \$84 |
 | **Day 2** | `38–48h` | Train `Zealot-Embed-Code` (Matryoshka `64..768d`) + `Zealot-PRM` step critic | `zealot-embed-v1/`, `zealot-prm-v1/` | \$60 |
 | **Day 3** *(Dec 25–26)* | `48–56h` | **`Dragoon-Draft` (`DFlash2` `B=8` warm-started from `dflash2-v15-ie12`)** multi-block Soft-KL alignment onto `PQ4A v35/v36` + Zeratul `<exec_call>` *(reduced from `18h → 8h` thanks to existing `ie12` checkpoint!)* | `dragoon-dflash2-pq4a-v2/` (`753.7 MiB` safetensors, target `tau >= 6.5` coding) | \$48 |
-| **Day 3–4** *(Dec 26–27)* | `66–84h` | **`PQ4A v36_L11_24` Bounded-IPO Surgical LoRA (`var_keep=0.88`, `in_proj_qkv` locked bit-exact to `v35_L11_24`)** on verified TB 4.1 + Zeratul + `<exec_call>` traces | `pq4a-v36-lora/adapter_model.safetensors` (`~86 MB`) | \$108 |
+| **Day 3–4** *(Dec 26–27)* | `66–84h` | **`PQ4A v36_L11_24` Bounded-IPO Surgical LoRA (`var_keep=0.88`, `in_proj_qkv` locked bit-exact to `v35_L11_24`)** — refocused by Zeratul overnight `F9` histogram onto **RLM single-script batch probe + deterministic solver synthesis** + 50K `<exec_call>` traces | `pq4a-v36-lora/adapter_model.safetensors` (`~86 MB`) | \$108 |
 | **Day 4–5** *(Dec 27–28)* | `84–94h` | **DONE EARLY (Day 1 Host-CPU, `0h` TPU!)** — **Tassadar `W4` Rollout Factory (`OO-15`)** — 500K replay-verified `exec-vm-v1` traces (`89.69M` VM steps, `100.0%` exact replay) + 50K `<exec_call>` SFT pairs *(frees `10h` TPU for PQ4A/Zealot!)* | `tassadar-w4-corpus-500k/` (`45.51 MiB`) | \$0 |
 | **Day 5** | `94–106h` | **`Tassadar-Interface` adapter** (`PQ4A` `<exec_call>` LoRA + `Zealot-ExecRoute` `ZCT1`) | `tassadar-interface-pq4a-v1/`, `oa.zealot.exec-route.v1.zct1` | \$72 |
 | **Day 5** | `106–114h` | **DONE EARLY (Day 2, `< 1 min` TPU!)** — **Ch. 233–236 Soft-Memory / Parabolic Hull `65K`-step TPU hardware verification** (`naive_bf16=0.39%`, `naive_fp32=5.86%`, **`segmented_hull_v2_fp32=100.00% @ 0.5ms`**!) | `tassadar-w4-corpus-500k/tassadar-ch233-ironwood-receipt.json` | \$0.10 |
@@ -269,9 +269,24 @@ All **10× v3 `.zct1` cartridges** (L04..L14 rank-16 `MM-02` `Null(U_benign)` Lo
 4. **10× `Zealot-Large-350M` v3 Dual-Width `{2816, 1408}` LoRA Cartridges (`17.3 min`, `L06..L21`, rank 16, `gs://.../cartridges-v3-350m/`):**
    - All 10 cartridges (`evidence`, `flag-sec`, `meta-attn`, `verify`, `route`, `flag-bug`, `flag-lint`, `span`, `select`, `exec-route`) trained & synced with **`mean|cos| = 0.01334` (~89.2° orthogonal across all 45 pairs)** (`max|cos| = 0.1642` on naturally-coupled `flag-bug__span`). Dual-width parity holds across every cartridge (e.g., `evidence` `2816=73.05%` vs `1408=74.02%`; `span` `2816=79.43%` vs `1408=80.01%`; `flag-sec`/`meta-attn`/`verify`/`flag-lint`/`select`/`exec-route` `100.0%` at both widths).
 
-### Day 2 — Block 4 (`13.5h+`, Pulled Forward Ahead of Schedule!): Pillar 5 Narrow Micro-Dragoons — **RUNNING**
+### Day 2 — Block 4 (`13.5–14.5h`, Pulled Forward Ahead of Schedule!): Pillar 5 Narrow Micro-Dragoons + Zeratul-Driven `ZCT1 v3.1` Surgical Fix — **IN PROGRESS**
 
-- Launching **`Dragoon-Compact-300M` v2** (`10K` noisy log → verbatim-error compaction pairs) and **`Dragoon-Apply-300M` v1** (`~12K` real `openagents` + `psionic` git-hunk mechanical fast-apply pairs) from `dragoon-300m-step24000.bf16.npz` (`valCodePpl = 1.104`) with dual-width MatFormer `{1408, 2816}` elasticity while staging **Day 3 PQ4A (`Qwen4-35B-A3B` + `v35 → v36_L11_24` + `DFlash2`)** in parallel!
+1. **`Dragoon-Compact-300M` v2 (`oa.dragoon.compact-300m.v2`) — COMPLETE (`8.85 min`, `580.27 MiB` in `gs://.../dragoon-compact-300m-v2/`, `sha256: c0642a7e61bd20e8...`):**
+   - Trained from `dragoon-300m-step24000.bf16.npz` (`9,488` train / `512` val noisy build/test/CLI logs → verbatim-error summary) with dual-width MatFormer `{1408, 2816}`:
+     - **`full_2816`:** `valLoss = 0.0081`, **`valPpl = 1.008`**, **`valTokAcc = 99.82%`**
+     - **`half_1408`:** `valLoss = 0.0084`, **`valPpl = 1.008`**, **`valTokAcc = 99.84%`** *(zero accuracy drop at `1.5×` speed!)*
+2. **`Dragoon-Apply-300M` v1 (`oa.dragoon.apply-300m.v1`) — RUNNING (`PID 221893`):**
+   - Mechanical fast-apply diff merger on `11,488` train / `512` val real `openagents` + `psionic` git commit hunks (`seq_len = 1024`, `{1408, 2816}`); already at **`99.4%` token accuracy** at `step 1,200 / 4,800` at both `2816` and `1408` (`~15m` left).
+3. **Closed-Loop Adjustment from Zeratul Overnight Terminal-Bench Hillclimb ([`2026-12-24-zeratul-overnight-hillclimb-report.md`](./2026-12-24-zeratul-overnight-hillclimb-report.md), `cfd5223178`):**
+   - Overnight harness hillclimb lifted **Zeratul (`bcf40737dd`)** to **`3/3` on `Smoke-3` (`\$0.00` API)** and **`11/12` (`91.7%`, `46/47` criteria) on `TB 2.0 Core-12`** at **`\$0.7892` provider GA API cost** (lowest live API cost on the leaderboard, `3.6×–4.3×` fewer prompt tokens than frontier harnesses) and exposed `3` exact ML bottlenecks across the `7` remaining misses on `Core-12 + TB 4.1 Wave C1` plus `DEAD-TB-012`:
+     - **#1 (`42.9%` + `100%` of `v2.1` regressions — `DEAD-TB-012`):** `oa.zealot.route.v2.1` (and inherited `route.v3`) collapsed onto `FAST_LOCAL` (`P = 0.956`) on implementation turns, while `route.v2` missed Round 1–2 `DEEP_FRONTIER` escalation on cryptanalysis, multi-DB MILP, bioinformatics pipelines, 3D CAD, and monorepo parsers.
+     - **#2 (`28.6%` — `F6`/`F7`):** `verify` accepted semantic false-greens (`mkdir`-only empty dirs + `import` smoke checks with `0` exports; loopback-only git clones missing external SSH push; empty `/results` dirs).
+     - **#3 (`28.6%` — `F9`):** Multi-system synthesis (`3`-DB MILP, 3D CAD) burned 14–18 local probe turns instead of batching discovery & solving into `1–2` deterministic scripts.
+   - **Immediate Action Taken (Zero-Idle Auto-Chain Armed Behind `Dragoon-Apply-300M`):**
+     - Built & uploaded **Ch. 247-clean `zcs1-v3.1` (`19,244` balanced hard-negative records, `75.4 MiB`, `gs://.../wave1/zcs1-v3.1/`)**: `route-v3.1` (`9,612` records, `sha256: 48340cbb...`, `25% FAST_LOCAL [read-only ONLY] / 38% THINK_LOCAL / 37% DEEP_FRONTIER [early algorithmic/multi-DB/CAD/monorepo]`) and `verify-v3.1` (`9,632` records, `sha256: 85bb245c...`, `25% FAIL / 42% REJECT_PREMATURE semantic false-greens / 33% VERIFIED_DONE`).
+     - Armed `run_zct1_v31_zeratul_fix.sh` on Ironwood to immediately train **`oa.zealot.route.v3.1`** & **`oa.zealot.verify.v3.1`** (`~2.5 min` via zero-Python `psionic-zealot-tpu-cartridge`, archived to `gs://.../cartridges-v3.1-zeratul/`) the moment `Dragoon-Apply-300M` finishes — followed by live logit verification on M5 Max before promoting over `v2`!
+     - Refocused **Day 3 `PQ4A v36_L11_24` + `Tassadar-Interface`** to distill single-script **RLM batch probe + deterministic solver synthesis** directly targeting `#3` (`F9` multi-system horizon ceiling).
+
 
 
 
