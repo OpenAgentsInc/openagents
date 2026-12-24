@@ -48,6 +48,8 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
         var lanCount: Float
         var pressLab: Float = 0
         var labRect: SIMD4<Float> = .zero
+        var voiceRect: SIMD4<Float> = .zero
+        var pressVoice: Float = 0
     }
 
     private enum HudMode: Float {
@@ -67,6 +69,7 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
         case cancelButton
         case modalCancelPill
         case componentLibraryButton
+        case voicePlaygroundButton
         case lanRow(Int)
     }
 
@@ -143,7 +146,9 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
     private var pressLan: Float = 0, pressLanT: Float = 0, pressLanV: Float = 0
     private var pressCancel: Float = 0, pressCancelT: Float = 0, pressCancelV: Float = 0
     private var pressLab: Float = 0, pressLabT: Float = 0, pressLabV: Float = 0
+    private var pressVoice: Float = 0, pressVoiceT: Float = 0, pressVoiceV: Float = 0
     private var didAutoOpenLab = false
+    private var didAutoOpenVoiceLab = false
 
     private var copiedAtTime: CFTimeInterval?
     private var currentCopyMorph: Float = 0
@@ -305,6 +310,12 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
                 self?.openComponentLibrary()
             }
         }
+        if !didAutoOpenVoiceLab && ProcessInfo.processInfo.environment["PSIONIC_OPEN_VOICE_LAB"] == "1" {
+            didAutoOpenVoiceLab = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                self?.openVoicePlayground()
+            }
+        }
         #endif
     }
 
@@ -373,6 +384,16 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
         )
     }
 
+    private func voicePlaygroundButtonRect() -> CGRect {
+        let lab = componentLibraryButtonRect()
+        return CGRect(
+            x: lab.minX - lab.width - 12,
+            y: lab.minY,
+            width: lab.width,
+            height: lab.height
+        )
+    }
+
     private func cmdStripHitRect(pad: CGFloat = 6) -> CGRect {
         let s = currentButtonScale()
         return projectedRect(worldY: Self.cmdY, halfW: (Self.panelHalfW + 0.068) * s, halfH: (0.160 + 0.068) * s, frontZ: (0.044 + 0.068) * s, pad: pad)
@@ -433,6 +454,7 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
         switch mode {
         case .home:
             if componentLibraryButtonRect().insetBy(dx: -8, dy: -8).contains(pt) { return .componentLibraryButton }
+            if voicePlaygroundButtonRect().insetBy(dx: -8, dy: -8).contains(pt) { return .voicePlaygroundButton }
             if cmdStripHitRect().contains(pt) { return .commandStrip }
             if scanQrHitRect().contains(pt) { return .scanQrButton }
             if connectHitRect().contains(pt) { return .connectButton }
@@ -482,6 +504,9 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
         case .componentLibraryButton:
             pressLabT = 1.0
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        case .voicePlaygroundButton:
+            pressVoiceT = 1.0
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
         case .inputBox:
             hiddenInputField.becomeFirstResponder()
         case .lanRow:
@@ -502,7 +527,7 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
         guard !isTransitioningOut else { return }
         let widget = activeWidget
         activeWidget = .none
-        pressCmdT = 0; pressScanT = 0; pressConnT = 0; pressLanT = 0; pressCancelT = 0; pressLabT = 0
+        pressCmdT = 0; pressScanT = 0; pressConnT = 0; pressLanT = 0; pressCancelT = 0; pressLabT = 0; pressVoiceT = 0
 
         guard widget != .none, !isBusy else { return }
 
@@ -547,6 +572,9 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
         case .componentLibraryButton:
             hiddenInputField.resignFirstResponder()
             openComponentLibrary()
+        case .voicePlaygroundButton:
+            hiddenInputField.resignFirstResponder()
+            openVoicePlayground()
         case .lanRow(let idx):
             if idx < discoveredHosts.count {
                 let host = discoveredHosts[idx]
@@ -559,7 +587,7 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         activeWidget = .none
-        pressCmdT = 0; pressScanT = 0; pressConnT = 0; pressLanT = 0; pressCancelT = 0; pressLabT = 0
+        pressCmdT = 0; pressScanT = 0; pressConnT = 0; pressLanT = 0; pressCancelT = 0; pressLabT = 0; pressVoiceT = 0
     }
 
     @objc private func handleInputChanged() {
@@ -648,6 +676,18 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
 
     private func openComponentLibrary() {
         let vc = PureGpuComponentLibraryViewController()
+        vc.modalPresentationStyle = .fullScreen
+        vc.modalTransitionStyle = .crossDissolve
+        vc.onDismiss = { [weak self, weak vc] in
+            vc?.dismiss(animated: true) {
+                self?.metalView?.isPaused = false
+            }
+        }
+        present(vc, animated: true)
+    }
+
+    private func openVoicePlayground() {
+        let vc = PureGpuVoicePlaygroundViewController()
         vc.modalPresentationStyle = .fullScreen
         vc.modalTransitionStyle = .crossDissolve
         vc.onDismiss = { [weak self, weak vc] in
@@ -955,6 +995,13 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
             lab.accessibilityTraits = .button
             lab.accessibilityFrameInContainerSpace = componentLibraryButtonRect()
             elements.append(lab)
+
+            let voice = UIAccessibilityElement(accessibilityContainer: view)
+            voice.accessibilityLabel = "Voice test"
+            voice.accessibilityIdentifier = "pair-voice-test-btn"
+            voice.accessibilityTraits = .button
+            voice.accessibilityFrameInContainerSpace = voicePlaygroundButtonRect()
+            elements.append(voice)
         case .scanner:
             let cancel = UIAccessibilityElement(accessibilityContainer: view)
             cancel.accessibilityLabel = "Cancel"
@@ -1039,6 +1086,9 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
         let labSpring = cui3d_bridge_spring_step(pressLab, pressLabV, pressLabT, k, d, dt)
         pressLab = max(min(labSpring.pos, 1.2), -0.1)
         pressLabV = labSpring.vel
+        let voiceSpring = cui3d_bridge_spring_step(pressVoice, pressVoiceV, pressVoiceT, k, d, dt)
+        pressVoice = max(min(voiceSpring.pos, 1.2), -0.1)
+        pressVoiceV = voiceSpring.vel
 
         var copySweep: Float = 0
         var morphTarget: Float = 0
@@ -1084,6 +1134,7 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
         cameraLock.unlock()
 
         let labPt = componentLibraryButtonRect()
+        let voicePt = voicePlaygroundButtonRect()
         let vwF = Float(max(view.bounds.width, 1))
         let vhF = Float(max(view.bounds.height, 1))
         let labNorm = SIMD4<Float>(
@@ -1091,6 +1142,12 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
             Float(labPt.minY) / vhF,
             Float(labPt.width) / vwF,
             Float(labPt.height) / vhF
+        )
+        let voiceNorm = SIMD4<Float>(
+            Float(voicePt.minX) / vwF,
+            Float(voicePt.minY) / vhF,
+            Float(voicePt.width) / vwF,
+            Float(voicePt.height) / vhF
         )
 
         let elapsed = Float(now - startTime)
@@ -1120,7 +1177,9 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
             exitFade: exitFade,
             lanCount: Float(min(discoveredHosts.count, 4)),
             pressLab: max(pressLab, 0),
-            labRect: labNorm
+            labRect: labNorm,
+            voiceRect: voiceNorm,
+            pressVoice: max(pressVoice, 0)
         )
 
         encoder.setRenderPipelineState(pipelineState)

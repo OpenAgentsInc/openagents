@@ -28,6 +28,8 @@ struct PureGpuPairUniforms {
     float lanCount;        // 0..4 discovered LAN rows shown
     float pressLab;        // bottom-right Component Library icon button spring press
     float4 labRect;        // normalized (x, y, w, h) in top-left UV space (0..1)
+    float4 voiceRect;      // normalized (x, y, w, h) in top-left UV space (0..1)
+    float pressVoice;      // bottom-right Voice Test icon button spring press
 };
 
 struct PairVertexOut {
@@ -478,6 +480,43 @@ fragment float4 pureGpuPairFragment(
         bCol = mix(bCol, mix(accent, brightIce, 0.25 + 0.40 * u.pressLab), iconA);
 
         col = mix(col, col + accent * glow * 0.55, 1.0 - btnA);
+        col = mix(col, bCol, btnA * 0.94);
+    }
+
+    // Bottom-right Voice Test icon button (5-bar soundwave SDF next to Gallery)
+    if (u.mode < 0.5 && u.voiceRect.z > 0.001) {
+        float2 px = hudUv * res;
+        float2 bPos = u.voiceRect.xy * res;
+        float2 bSize = u.voiceRect.zw * res;
+        float2 bCenter = bPos + bSize * 0.5;
+        float2 lp = px - bCenter;
+        float2 hb = bSize * 0.5;
+        float cornerR = min(hb.x, hb.y) * 0.44;
+        float dBtn = sdRoundBox2D(lp, hb - cornerR, cornerR);
+        float aa = max(fwidth(dBtn), 1.0);
+        float btnA = smoothstep(aa, -aa, dBtn);
+        float glow = exp(-max(dBtn, 0.0) * 0.14) * (0.20 + 0.28 * u.pressVoice);
+
+        float3 bCol = float3(0.028, 0.042, 0.060);
+        float topGrad = smoothstep(hb.y, -hb.y, lp.y);
+        bCol *= (0.78 + 0.34 * topGrad);
+        bCol += accent * u.pressVoice * 0.16;
+        float rim = smoothstep(aa * 1.6, 0.0, abs(dBtn + aa * 0.6));
+        bCol += mix(accent, brightIce, topGrad * 0.45) * rim * (0.72 + 0.48 * u.pressVoice);
+
+        // Crisp 5-bar soundwave SDF icon (matches Zeratul Voice Mode glyph)
+        float2 np = lp / max(min(bSize.x, bSize.y), 1.0);
+        float dWave = 1e5;
+        float barX[5] = { -0.24, -0.12, 0.0, 0.12, 0.24 };
+        float barH[5] = { 0.08, 0.17, 0.23, 0.14, 0.07 };
+        for (int i = 0; i < 5; i++) {
+            float dBar = sdRoundBox2D(np - float2(barX[i], 0.0), float2(0.020, barH[i]), 0.020);
+            dWave = min(dWave, dBar);
+        }
+        float iconA = smoothstep(0.020, -0.012, dWave);
+        bCol = mix(bCol, mix(accent, brightIce, 0.30 + 0.45 * u.pressVoice), iconA);
+
+        col = mix(col, col + accent * glow * 0.58, 1.0 - btnA);
         col = mix(col, bCol, btnA * 0.94);
     }
 
