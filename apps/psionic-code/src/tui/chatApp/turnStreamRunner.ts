@@ -7,6 +7,7 @@ import * as Stream from "effect/Stream"
 import { sanitizeCapabilityProvenanceList } from "@openagentsinc/shared/plugin-vnext.ts"
 import { cloudCapabilities } from "#capabilities/cloud"
 import type { StructuredToolApprovalDecision, ToolApprovalRequest } from "../../chat/permissions.ts"
+import { ensureZeratulStackReady } from "@openagentsinc/agent/sidecars/zeratulZealotStack.ts"
 import { saveStoredPreferences } from "../../chat/preferences.ts"
 import type { ChatImageAttachment, ExecutionMode } from "../../chat/provider.ts"
 import {
@@ -238,9 +239,17 @@ export function createChatAppTurnAndSelectionController(
             await actions.runBusyTask(
               `Starting ${portModelLabel}…`,
               async () => {
-                const booted = await session.ensureLocalPsionicPort!(targetPort, {
-                  onProgress: chrome.updateSpinnerVerb
-                })
+                const [booted] = await Promise.all([
+                  session.ensureLocalPsionicPort!(targetPort, {
+                    onProgress: chrome.updateSpinnerVerb
+                  }),
+                  isZeratulSwitch
+                    ? ensureZeratulStackReady({
+                        autoDownload: true,
+                        onProgress: chrome.updateSpinnerVerb
+                      }).catch(() => undefined)
+                    : Promise.resolve(undefined)
+                ])
                 if (!booted) return
                 const bootedEndpoint = {
                   provider: isZeratulSwitch ? "psionic-local" : sw.provider,
@@ -564,29 +573,42 @@ export function createChatAppTurnAndSelectionController(
       }
     }
     if (action.kind === "boot-local-psionic") {
+      const isZeratulBoot =
+        action.option.id.trim().toLowerCase() === "psionic/zeratul" ||
+        action.option.executionStrategy === "zeratul-crafted"
+      const bootLabel = isZeratulBoot ? "Zeratul (PQ4A + Zealot)" : action.spec.label
       await actions.runBusyTask(
-        `Booting ${action.spec.label}…`,
+        `Booting ${bootLabel}…`,
         async () => {
           if (!session.bootLocalPsionicModel) {
             throw new Error("Local Psionic sidecar launcher is unavailable in this session.")
           }
-          const booted = await session.bootLocalPsionicModel(action.spec, {
-            onProgress: chrome.updateSpinnerVerb
-          })
+          const [booted] = await Promise.all([
+            session.bootLocalPsionicModel(action.spec, {
+              onProgress: chrome.updateSpinnerVerb
+            }),
+            isZeratulBoot
+              ? ensureZeratulStackReady({
+                  autoDownload: true,
+                  onProgress: chrome.updateSpinnerVerb
+                }).catch(() => undefined)
+              : Promise.resolve(undefined)
+          ])
           const bootedEndpoint = {
-            provider: booted.provider,
+            provider: isZeratulBoot ? "psionic-local" : booted.provider,
             protocol: "openai" as const,
             baseUrl: booted.baseUrl,
-            model: booted.model,
+            model: isZeratulBoot ? "psionic/zeratul" : booted.model,
+            ...(isZeratulBoot ? { executionStrategy: "zeratul-crafted" as const } : {}),
             ...(booted.contextWindowTokens !== undefined
               ? { contextLimit: booted.contextWindowTokens }
               : {})
           }
           session.setEndpoint(bootedEndpoint)
           saveStoredPreferences({
-            model: booted.model,
-            provider: booted.provider,
-            baseUrl: booted.baseUrl
+            model: bootedEndpoint.model,
+            provider: bootedEndpoint.provider,
+            baseUrl: bootedEndpoint.baseUrl
           })
           await refreshSelection(ctx.getActiveMode())
           if (
@@ -596,13 +618,13 @@ export function createChatAppTurnAndSelectionController(
             session.setEndpoint(bootedEndpoint)
           }
           transcript.appendNotice(
-            `Started & switched to ${action.spec.label} (${booted.baseUrl}).`,
+            `Started & switched to ${bootLabel} (${booted.baseUrl}).`,
             ctx.getTheme().feedback.success
           )
           session.prewarmPrefix()
           chrome.updateChrome()
         },
-        { errorPrefix: `Failed to boot ${action.spec.label}`, stopOnFinish: true }
+        { errorPrefix: `Failed to boot ${bootLabel}`, stopOnFinish: true }
       )
       return
     }

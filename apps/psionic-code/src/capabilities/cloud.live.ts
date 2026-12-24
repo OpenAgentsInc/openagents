@@ -31,7 +31,10 @@ import {
   resolveCustomProviderProtocol
 } from "../chat/customProviders.ts"
 import { parseAgentPermissionMode } from "../chat/permissions.ts"
-import { readStoredPreferences } from "../chat/preferences.ts"
+import {
+  readStoredPreferences,
+  resolveEffectiveStoredModelPreference
+} from "../chat/preferences.ts"
 import {
   discoverAvailableModelsDetailed,
   matchCatalogModel,
@@ -919,9 +922,18 @@ export const cloudCapabilities: CloudCapabilities = {
       fetchImpl: input.fetchImpl
     })
     if (catalog.length === 0) return undefined
-    const preferredId = input.model ?? readEnv(process.env, "PSIONIC_MODEL") ?? savedPrefs?.model
+    const preferredId =
+      input.model ??
+      readEnv(process.env, "PSIONIC_MODEL") ??
+      resolveEffectiveStoredModelPreference(savedPrefs)
     const matchedPreferred = preferredId ? matchCatalogModel(catalog, preferredId) : undefined
     let defaultModel: string | undefined = matchedPreferred?.id
+    if (!defaultModel && effectiveMode !== "cloud") {
+      const readyZeratul = catalog.find(
+        (m) => m.id === "psionic/zeratul" && m.status !== "not-installed"
+      )
+      if (readyZeratul) defaultModel = readyZeratul.id
+    }
     if (!defaultModel && effectiveMode !== "cloud") {
       const runningPq4a = catalog.find(
         (m) => m.status === "live" && m.provider === "psionic-pq4a"

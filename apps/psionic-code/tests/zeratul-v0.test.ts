@@ -230,6 +230,72 @@ describe("Zeratul v0 — Deliverable 1: Shift+Tab Cycle, Startup Default, & Unin
     ).toBe("kv-append")
   })
 
+  it("migrates legacy pre-v0.7 preferences.json (local/muse-glimmer-1.5) to psionic/zeratul even while Muse Glimmer is live", async () => {
+    const homeDir = makeTempDir("oa-zeratul-legacy-glimmer-")
+    seedSyntheticInstalledPq4a(homeDir)
+
+    // Write a legacy v0.6 / v0.7.0-rc.1 preferences.json with no `modelDefaultEpoch`
+    const prefsDir = path.join(homeDir, ".openagents", "psionic-code")
+    fs.mkdirSync(prefsDir, { recursive: true })
+    fs.writeFileSync(
+      path.join(prefsDir, "preferences.json"),
+      JSON.stringify(
+        {
+          model: "local/muse-glimmer-1.5",
+          provider: "psionic-glimmer",
+          baseUrl: "http://127.0.0.1:8096/v1",
+          theme: "dark"
+        },
+        null,
+        2
+      ),
+      "utf8"
+    )
+
+    // Both Muse Glimmer (:8096) and PQ4A (:8093) are live, simulating an upgrading user
+    const mockFetch: typeof fetch = async (input) => {
+      const url = String(input)
+      if (url === "http://127.0.0.1:8096/v1/models") {
+        return new Response(
+          JSON.stringify({ data: [{ id: "local/muse-glimmer-1.5", name: "Muse Glimmer 1.5" }] }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      }
+      if (url === "http://127.0.0.1:8093/v1/models") {
+        return new Response(
+          JSON.stringify({ data: [{ id: "local/pq4a", name: "PQ4A" }] }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      }
+      return new Response("offline", { status: 503 })
+    }
+
+    const resolved = await Effect.runPromise(
+      resolveChatSelection({
+        mode: "auto",
+        homeDir,
+        env: {},
+        fetchImpl: mockFetch
+      })
+    )
+    expect(resolved.endpoint.model).toBe(PSIONIC_ZERATUL_MODEL_ID)
+    expect(resolved.endpoint.provider).toBe("psionic-local")
+    expect(resolved.endpoint.executionStrategy).toBe("zeratul-crafted")
+    expect(resolved.endpoint.baseUrl).toBe("http://127.0.0.1:8093/v1")
+
+    // Explicit `--model local/muse-glimmer-1.5` CLI override still works when requested
+    const explicitGlimmer = await Effect.runPromise(
+      resolveChatSelection({
+        mode: "local",
+        model: "local/muse-glimmer-1.5",
+        homeDir,
+        env: {},
+        fetchImpl: mockFetch
+      })
+    )
+    expect(explicitGlimmer.endpoint.model).toBe("local/muse-glimmer-1.5")
+  })
+
   it("marks psionic/zeratul as not-installed when PQ4A is absent and prompts download on /model zeratul or /agent zeratul", async () => {
     const emptyHome = makeTempDir("oa-zeratul-empty-home-")
     const cwd = makeTempDir("oa-zeratul-empty-cwd-")

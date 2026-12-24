@@ -211,9 +211,9 @@ describe("Mistral 5 Nano (NemoChonk) local Metal/CUDA integration", () => {
           fetchImpl: fakeLiveFetch
         })
       )
-      expect(resolved.endpoint.model).toBe("local/pq4a")
-      expect(resolved.endpoint.provider).toBe("psionic-pq4a")
-      expect(resolved.catalog.map((m) => m.id)).toEqual(["local/pq4a", "local/mistral-5-nano"])
+      expect(resolved.endpoint.model).toBe("psionic/zeratul")
+      expect(resolved.endpoint.provider).toBe("psionic-local")
+      expect(resolved.catalog.map((m) => m.id)).toEqual(["psionic/zeratul", "local/pq4a", "local/mistral-5-nano"])
 
       const pickerLive = createModelPickerState({
         models: withDownloadableLocalModelsForPicker(resolved.catalog, { homeDir: tmpHome, env: {} }),
@@ -224,8 +224,8 @@ describe("Mistral 5 Nano (NemoChonk) local Metal/CUDA integration", () => {
           ? ["Zeratul", "PQ4A", "Mistral 5 Nano", "Muse Glimmer 1.5", "Gemini Helium"]
           : ["Zeratul", "PQ4A", "Mistral 5 Nano", "Muse Glimmer 1.5"]
       )
-      expect(pickerLive.items[0]?.active).toBe(false)
-      expect(pickerLive.items[1]?.active).toBe(true)
+      expect(pickerLive.items[0]?.active).toBe(true)
+      expect(pickerLive.items[1]?.active).toBe(false)
       expect(pickerLive.items[2]?.active).toBe(false)
 
       // 2. When only PQ4A is running and Mistral 5 Nano / Muse Glimmer 1.5 weights are not yet downloaded,

@@ -175,7 +175,7 @@ export async function runFirstRunOnboarding(
             ? "local/mistral-5-nano"
             : wizardResult.planned.pack.id === "muse-glimmer-1.5"
               ? "local/muse-glimmer-1.5"
-              : "local/pq4a")
+              : "psionic/zeratul")
         saveStoredPreferences(
           {
             mode: cloudCapabilities.cloudEnabled ? "auto" : "local",
@@ -245,7 +245,7 @@ export async function runFirstRunOnboarding(
       const chosenModel =
         altNano && !cloudCapabilities.cloudEnabled && raw === "2"
           ? "local/mistral-5-nano"
-          : "local/pq4a"
+          : "psionic/zeratul"
 
       writeOut("\n")
       for (const pack of packs) {

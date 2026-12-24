@@ -111,7 +111,7 @@ describe("Psionic Code First-Run Onboarding & Setup/Models CLI", () => {
       expect(outcome).toEqual({
         action: "local-ready",
         mode: isCloudFeatureEnabled() ? "auto" : "local",
-        model: "local/pq4a"
+        model: "psionic/zeratul"
       })
       expect(downloadedPackIds).toEqual(["pq4a"])
       expect(downloadedCompanionIds).toContain("qwen4-pq4a-v35-lora")
@@ -169,7 +169,7 @@ describe("Psionic Code First-Run Onboarding & Setup/Models CLI", () => {
 
       const prefs = readStoredPreferences(tmp)
       expect(prefs?.onboardingCompleted).toBe(true)
-      expect(prefs?.model).toBe("local/pq4a")
+      expect(prefs?.model).toBe("psionic/zeratul")
       expect(prefs?.swarmSeeding).toBe(true)
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true })

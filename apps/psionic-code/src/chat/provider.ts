@@ -13,7 +13,7 @@ import { PSIONIC_CODE_NAME, PSIONIC_CODE_VERSION } from "../version.ts"
 import {
   discoverInstalledLocalPsionicModels, ensureLocalPsionicServer, ensureZeratulStackReady, getCachedPsionicServerInfo, inspectInstalledPq4aLoraCheckpoint, isPq4aLoraPath, localPsionicProviderName, normalizePsionicProbeCacheKey, probePsionicHealthGenerate, probePsionicServerInfo, probePsionicServerProps
 } from "./localPsionic.ts"
-import { readStoredPreferences } from "./preferences.ts"
+import { CURRENT_MODEL_DEFAULT_EPOCH, readStoredPreferences, resolveEffectiveStoredModelPreference, saveStoredPreferences } from "./preferences.ts"
 import { probeServerInfoEndpoints } from "./responsesWire.ts"
 import { sanitizeMessagesForCloudEgress, sanitizeWorkspaceSnippetsForCloudEgress } from "../systemone/secretRedaction.ts"
 
@@ -171,22 +171,14 @@ export async function discoverAvailableModelsDetailed(
           ...(m.id && m.id !== probe.id ? [m.id] : []),
           ...(probe.id === "local/pq4a" ? ["local/psionic-qwen4-35b-a3b"] : [])
         ]
-        if (probe.id === "local/pq4a" && installedPq4aSpec !== undefined) {
+        if (probe.id === "local/pq4a" && !catalog.some((c) => c.id === PSIONIC_ZERATUL_MODEL_ID)) {
           catalog.push({
-            id: PSIONIC_ZERATUL_MODEL_ID,
-            label: PSIONIC_ZERATUL_PICKER_LABEL,
-            provider: "psionic-local",
-            protocol: "openai",
-            baseUrl: probe.baseUrl,
-            executionStrategy: "zeratul-crafted",
-            status: "live",
+            id: PSIONIC_ZERATUL_MODEL_ID, label: PSIONIC_ZERATUL_PICKER_LABEL, provider: "psionic-local", protocol: "openai", baseUrl: probe.baseUrl, executionStrategy: "zeratul-crafted", status: "live",
             ...(resolvedContextLimit !== undefined ? { contextLimit: resolvedContextLimit } : {}),
             ...(props?.maxSlots !== undefined ? { maxSlots: props.maxSlots } : {}),
-            ...(cachedSummary?.capabilities !== undefined
-              ? { capabilities: cachedSummary.capabilities }
-              : {}),
+            ...(cachedSummary?.capabilities !== undefined ? { capabilities: cachedSummary.capabilities } : {}),
             aliases: [...PSIONIC_ZERATUL_ALIASES],
-            localPsionic: installedPq4aSpec
+            ...(installedPq4aSpec !== undefined ? { localPsionic: installedPq4aSpec } : {})
           })
         }
         catalog.push({
@@ -571,7 +563,7 @@ export async function resolveOfflinePreflightChatSelection(
   })
   const cloudAuth = cloudDiscovered.cloudAuth
   const catalog = [...filterModelsForUserVisibility(cloudDiscovered.models, cloudAuth)]
-  const preferredModel = explicitModel ?? savedPrefs?.model
+  const preferredModel = explicitModel ?? resolveEffectiveStoredModelPreference(savedPrefs)
   if (preferredModel) {
     const matched = matchCatalogModel(catalog, preferredModel)
     if (matched) {
@@ -714,117 +706,67 @@ export const resolveChatSelection = (
         homeDir
       })
       const explicitModel = options.model ?? readEnv(env, "PSIONIC_MODEL")
-      const preferredModel = explicitModel ?? savedPrefs?.model
-      const installedSpecsById = new Map(
-        discoverInstalledLocalPsionicModels(homeDir, env as NodeJS.ProcessEnv).map((s) => [s.id, s])
-      )
-      const bootAndReturn = async (
-        matched: AvailableModelOption
-      ): Promise<ResolvedChatSelection> => {
-        const isZeratulTarget =
-          matched.id === PSIONIC_ZERATUL_MODEL_ID || isSupportedLocalZeratulModel(matched.id)
-        const localSpec =
-          matched.localPsionic ??
-          (options.fetchImpl === undefined &&
-          (isZeratulTarget ||
-            matched.provider === "psionic-local" ||
-            matched.provider === "psionic-pq4a" ||
-            matched.provider === "psionic-nemochonk" ||
-            matched.provider === "psionic-glimmer")
-            ? installedSpecsById.get(isZeratulTarget ? "local/pq4a" : matched.id)
-            : undefined)
-        const needsVerify =
-          localSpec !== undefined &&
-          (matched.status === "local-installed" ||
-            (options.fetchImpl === undefined && !verifiedLocalPsionicPorts.has(localSpec.port)))
-
-        if (isZeratulTarget && options.fetchImpl === undefined) {
-          void ensureZeratulStackReady({
-            homeDir,
-            env: env as NodeJS.ProcessEnv,
-            autoDownload: true,
-            onProgress: options.onProgress
-          }).catch(() => undefined)
-        }
-
+      const savedEffectiveModel = resolveEffectiveStoredModelPreference(savedPrefs)
+      const preferredModel = explicitModel ?? savedEffectiveModel
+      const migratedLegacyModelPref = !explicitModel && savedPrefs?.model !== undefined && savedEffectiveModel === undefined
+      const installedSpecsById = new Map(discoverInstalledLocalPsionicModels(homeDir, env as NodeJS.ProcessEnv).map((s) => [s.id, s]))
+      const persistZeratulMigration = (baseUrl: string): void => {
+        if (!migratedLegacyModelPref || options.fetchImpl !== undefined) return
+        try { saveStoredPreferences({ model: PSIONIC_ZERATUL_MODEL_ID, provider: "psionic-local", baseUrl, modelDefaultEpoch: CURRENT_MODEL_DEFAULT_EPOCH }, homeDir) } catch { /* best-effort */ }
+      }
+      const bootAndReturn = async (matched: AvailableModelOption): Promise<ResolvedChatSelection> => {
+        const isZeratulTarget = matched.id === PSIONIC_ZERATUL_MODEL_ID || isSupportedLocalZeratulModel(matched.id)
+        const localSpec = matched.localPsionic ?? (options.fetchImpl === undefined && (isZeratulTarget || matched.provider === "psionic-local" || matched.provider === "psionic-pq4a" || matched.provider === "psionic-nemochonk" || matched.provider === "psionic-glimmer") ? installedSpecsById.get(isZeratulTarget ? "local/pq4a" : matched.id) : undefined)
+        const needsVerify = localSpec !== undefined && (matched.status === "local-installed" || (options.fetchImpl === undefined && !verifiedLocalPsionicPorts.has(localSpec.port)))
+        if (isZeratulTarget) options.onProgress?.("Loading Zeratul (PQ4A + Zealot)…")
+        const zealotReadyPromise = isZeratulTarget && options.fetchImpl === undefined
+          ? ensureZeratulStackReady({ homeDir, env: env as NodeJS.ProcessEnv, autoDownload: true, onProgress: options.onProgress }).catch(() => undefined)
+          : undefined
         if (localSpec && needsVerify) {
-          const baseUrl = await ensureLocalPsionicServer(localSpec, {
-            onProgress: options.onProgress,
-            fetchImpl,
-            homeDir
-          })
+          const [baseUrl] = await Promise.all([
+            ensureLocalPsionicServer(localSpec, { onProgress: options.onProgress, fetchImpl, homeDir }),
+            zealotReadyPromise ?? Promise.resolve(undefined)
+          ])
           verifiedLocalPsionicPorts.add(localSpec.port)
-          const liveModels = await probeOpenAiModels(baseUrl, undefined, fetchImpl, 2000)
-          const liveId = isZeratulTarget
-            ? PSIONIC_ZERATUL_MODEL_ID
-            : localSpec.kind === "pq4a"
-              ? "local/pq4a"
-              : localSpec.kind === "nemochonk"
-                ? "local/mistral-5-nano"
-                : localSpec.kind === "glimmer"
-                  ? "local/muse-glimmer-1.5"
-                  : (liveModels[0]?.id ?? matched.id)
+          const [liveModels, bootedProps] = await Promise.all([
+            probeOpenAiModels(baseUrl, undefined, fetchImpl, 2000),
+            probePsionicServerProps(localSpec.port, fetchImpl, 500)
+          ])
+          const liveContextLimit = bootedProps?.contextWindowTokens ?? liveModels[0]?.contextLimit
+          const liveMaxSlots = bootedProps?.maxSlots
+          const liveMeta = {
+            ...(liveContextLimit !== undefined ? { contextLimit: liveContextLimit } : {}),
+            ...(liveMaxSlots !== undefined ? { maxSlots: liveMaxSlots } : {})
+          }
+          const liveId = isZeratulTarget ? PSIONIC_ZERATUL_MODEL_ID : localSpec.kind === "pq4a" ? "local/pq4a" : localSpec.kind === "nemochonk" ? "local/mistral-5-nano" : localSpec.kind === "glimmer" ? "local/muse-glimmer-1.5" : (liveModels[0]?.id ?? matched.id)
           const provider = isZeratulTarget ? "psionic-local" : localPsionicProviderName(localSpec.kind)
-          const siblingIds = new Set(
-            ["local/pq4a", "local/mistral-5-nano", "local/muse-glimmer-1.5"].filter(
-              (id) => id !== (localSpec.kind === "pq4a" ? "local/pq4a" : liveId)
-            )
-          )
+          const siblingIds = new Set(["local/pq4a", "local/mistral-5-nano", "local/muse-glimmer-1.5"].filter((id) => id !== (localSpec.kind === "pq4a" ? "local/pq4a" : liveId)))
           const updatedCatalog = catalog.map((item) => {
-            if (isZeratulTarget && item.id === PSIONIC_ZERATUL_MODEL_ID) {
-              return {
-                ...item,
-                baseUrl,
-                status: "live" as const
-              }
-            }
-            if (localSpec.kind === "pq4a" && item.id === "local/pq4a") {
-              return {
-                ...item,
-                baseUrl,
-                status: "live" as const
-              }
+            if ((isZeratulTarget && item.id === PSIONIC_ZERATUL_MODEL_ID) || (localSpec.kind === "pq4a" && item.id === "local/pq4a")) {
+              return { ...item, baseUrl, status: "live" as const, ...liveMeta }
             }
             if (item.id === matched.id) {
-              return {
-                ...item,
-                id: liveId,
-                provider,
-                status: "live" as const,
-                aliases: [...(item.aliases ?? []), matched.id]
-              }
+              return { ...item, id: liveId, provider, status: "live" as const, ...liveMeta, aliases: [...(item.aliases ?? []), matched.id] }
             }
             if (siblingIds.has(item.id) && item.status === "live") {
               const siblingSpec = item.localPsionic ?? installedSpecsById.get(item.id)
-              if (siblingSpec) {
-                return {
-                  ...item,
-                  label: siblingSpec.label,
-                  status: "local-installed" as const,
-                  localPsionic: siblingSpec
-                }
-              }
+              if (siblingSpec) return { ...item, label: siblingSpec.label, status: "local-installed" as const, localPsionic: siblingSpec }
             }
             return item
           })
+          if (isZeratulTarget) persistZeratulMigration(baseUrl)
           return {
-            mode,
-            cloudAuth,
+            mode, cloudAuth, catalog: updatedCatalog,
             endpoint: {
-              provider,
-              protocol: "openai",
-              baseUrl,
-              model: liveId,
-              ...(isZeratulTarget
-                ? { executionStrategy: "zeratul-crafted" as const }
-                : localSpec.kind === "pq4a"
-                  ? { executionStrategy: "kv-append" as const }
-                  : {})
-            },
-            catalog: updatedCatalog
+              provider, protocol: "openai", baseUrl, model: liveId, ...liveMeta,
+              ...(isZeratulTarget ? { executionStrategy: "zeratul-crafted" as const } : localSpec.kind === "pq4a" ? { executionStrategy: "kv-append" as const } : {})
+            }
           }
         }
-        return { mode, cloudAuth, endpoint: optionToEndpoint(matched), catalog }
+        if (zealotReadyPromise) await zealotReadyPromise
+        const resolvedEp = optionToEndpoint(matched)
+        if (isZeratulTarget) persistZeratulMigration(resolvedEp.baseUrl)
+        return { mode, cloudAuth, endpoint: resolvedEp, catalog }
       }
       if (preferredModel) {
         if (
@@ -875,9 +817,10 @@ export const resolveChatSelection = (
           }
         }
       }
-      // Startup Default Choice Rule: when local PQ4A is installed on disk and the user has NOT
-      // pinned a different model in preferences/CLI (and mode !== "cloud"), default to `psionic/zeratul`!
-      if (!preferredModel && mode !== "cloud") {
+      // Startup Default Choice Rule: when local PQ4A is installed/live and the user has NOT
+      // explicitly passed a different CLI/env model or post-v0.7 preference (and mode !== "cloud"),
+      // default to `psionic/zeratul` and boot its full stack (PQ4A + Zealot)!
+      if (!explicitModel && mode !== "cloud") {
         const readyZeratul = catalog.find((m) => m.id === PSIONIC_ZERATUL_MODEL_ID)
         if (readyZeratul && readyZeratul.status !== "not-installed") {
           return bootAndReturn(readyZeratul)
@@ -948,43 +891,28 @@ export const resolveChatEndpoint = (
       readEnv(env, "OA_PSIONIC_QWEN4_URL") ??
       readEnv(env, "OA_PSIONIC_ERGO_LOCAL_URL") ??
       readEnv(env, "OA_PSIONIC_ERGO_URL")
-    const requestedModel = (options.model ?? readEnv(env, "PSIONIC_MODEL"))?.trim().toLowerCase()
-    const wantsMistral5Nano =
-      requestedModel !== undefined && isSupportedLocalMistral5NanoModel(requestedModel)
-    const wantsMuseGlimmer =
-      requestedModel !== undefined && isSupportedLocalMuseGlimmerModel(requestedModel)
-    const wantsPq4a = requestedModel === undefined || isSupportedLocalPq4aModel(requestedModel)
+    const savedEffectiveModel = resolveEffectiveStoredModelPreference(readStoredPreferences(options.homeDir ?? os.homedir()))
+    const effectiveRequestedModel = ((options.model ?? readEnv(env, "PSIONIC_MODEL")) ?? savedEffectiveModel)?.trim().toLowerCase()
+    const wantsMistral5Nano = effectiveRequestedModel !== undefined && isSupportedLocalMistral5NanoModel(effectiveRequestedModel)
+    const wantsMuseGlimmer = effectiveRequestedModel !== undefined && isSupportedLocalMuseGlimmerModel(effectiveRequestedModel)
+    const wantsZeratul = effectiveRequestedModel === undefined || isSupportedLocalZeratulModel(effectiveRequestedModel)
+    const wantsPq4a = effectiveRequestedModel !== undefined && isSupportedLocalPq4aModel(effectiveRequestedModel)
     const fastPort = wantsMistral5Nano ? 8095 : wantsMuseGlimmer ? 8096 : 8093
-    if (
-      explicitUrl ||
-      (!wantsPq4a && !wantsMistral5Nano && !wantsMuseGlimmer) ||
-      (options.fetchImpl === undefined && !verifiedLocalPsionicPorts.has(fastPort))
-    ) {
+    if (explicitUrl || (!wantsZeratul && !wantsPq4a && !wantsMistral5Nano && !wantsMuseGlimmer) || (options.fetchImpl === undefined && !verifiedLocalPsionicPorts.has(fastPort))) {
       return resolveChatSelection(options).pipe(Effect.map((selection) => selection.endpoint))
     }
-    const fastProvider = wantsMistral5Nano
-      ? "psionic-nemochonk"
-      : wantsMuseGlimmer
-        ? "psionic-glimmer"
-        : "psionic-pq4a"
-    const fastModel = wantsMistral5Nano
-      ? "local/mistral-5-nano"
-      : wantsMuseGlimmer
-        ? "local/muse-glimmer-1.5"
-        : "local/pq4a"
+    const fastProvider = wantsMistral5Nano ? "psionic-nemochonk" : wantsMuseGlimmer ? "psionic-glimmer" : wantsZeratul ? "psionic-local" : "psionic-pq4a"
+    const fastModel = wantsMistral5Nano ? "local/mistral-5-nano" : wantsMuseGlimmer ? "local/muse-glimmer-1.5" : wantsZeratul ? PSIONIC_ZERATUL_MODEL_ID : "local/pq4a"
+    const fastExecutionStrategy = wantsZeratul ? ("zeratul-crafted" as const) : wantsPq4a ? ("kv-append" as const) : undefined
     const fetchImpl = options.fetchImpl ?? fetch
     return Effect.tryPromise({
       try: async (): Promise<ChatEndpoint | undefined> => {
         const props = await probePsionicServerProps(fastPort, fetchImpl, 250)
         return props
           ? {
-              provider: fastProvider,
-              protocol: "openai",
-              baseUrl: `http://127.0.0.1:${fastPort}/v1`,
-              model: fastModel,
-              ...(props.contextWindowTokens !== undefined
-                ? { contextLimit: props.contextWindowTokens }
-                : {}),
+              provider: fastProvider, protocol: "openai", baseUrl: `http://127.0.0.1:${fastPort}/v1`, model: fastModel,
+              ...(fastExecutionStrategy !== undefined ? { executionStrategy: fastExecutionStrategy } : {}),
+              ...(props.contextWindowTokens !== undefined ? { contextLimit: props.contextWindowTokens } : {}),
               ...(props.maxSlots !== undefined ? { maxSlots: props.maxSlots } : {})
             }
           : undefined

@@ -19,15 +19,7 @@ import { cloudCapabilities } from "#capabilities/cloud"
 import { earnCapabilities } from "#capabilities/earn"
 import type { SlashActionResult } from "../../chat/commandRegistry.ts"
 import { walletCapabilities } from "#capabilities/wallet"
-import {
-  DEFAULT_REASONING_EFFORT,
-  readStoredPreferences,
-  resolvePreferenceTuiScreenMode,
-  saveStoredPreferences,
-  tuiScreenModeToLegacyScreenMode,
-  type ReasoningEffortProfile,
-  type ScreenModePreference
-} from "../../chat/preferences.ts"
+import { DEFAULT_REASONING_EFFORT, readStoredPreferences, resolveEffectiveStoredModelPreference, resolvePreferenceTuiScreenMode, saveStoredPreferences, tuiScreenModeToLegacyScreenMode, type ReasoningEffortProfile, type ScreenModePreference } from "../../chat/preferences.ts"
 import type { ExecutionMode } from "../../chat/provider.ts"
 import {
   listSavedSessions,
@@ -1405,14 +1397,13 @@ export async function launchChatTui(
 
   // Paint immediately before loading `session.ts` or probing `:8093` (deferred paint-before-connect boot).
   transcript.appendWelcomeHeader()
+  const bootModel = (options.model ?? resolveEffectiveStoredModelPreference(initialSavedPrefs) ?? (activeMode !== "cloud" ? "psionic/zeratul" : undefined))?.trim().toLowerCase()
   const initialBootVerb =
-    options.model === "local/muse-glimmer-1.5"
-      ? "Starting Muse Glimmer 1.5…"
-      : options.model === "local/mistral-5-nano"
-        ? "Starting Mistral 5 Nano…"
-        : options.model === "local/pq4a"
-          ? "Starting PQ4A…"
-          : "Starting…"
+    bootModel === "psionic/zeratul" || bootModel === "zeratul" || bootModel === "agent/zeratul" ? "Starting Zeratul…"
+      : bootModel === "local/muse-glimmer-1.5" ? "Starting Muse Glimmer 1.5…"
+      : bootModel === "local/mistral-5-nano" ? "Starting Mistral 5 Nano…"
+      : bootModel === "local/pq4a" ? "Starting PQ4A…"
+      : "Starting…"
   chrome.startSpinner(initialBootVerb, false)
   input.focus()
   profiler?.mark("tui-shell-mounted")

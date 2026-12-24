@@ -701,12 +701,12 @@ export async function installPlannedPack(
     if (planned.pack.engineBinary !== "psionic-decision-serve") {
       const modelId =
         planned.pack.id === "pq4a"
-          ? "local/pq4a"
+          ? "psionic/zeratul"
           : planned.pack.id === "mistral-5-nano"
             ? "local/mistral-5-nano"
             : planned.pack.id === "muse-glimmer-1.5"
               ? "local/muse-glimmer-1.5"
-              : "local/pq4a"
+              : "psionic/zeratul"
       saveStoredPreferences(
         {
           mode: cloudCapabilities.cloudEnabled ? "auto" : "local",

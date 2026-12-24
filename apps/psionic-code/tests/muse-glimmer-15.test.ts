@@ -312,8 +312,8 @@ describe("Meta Muse Glimmer 1.5 (30B + DFlash-2 B=16) local Psionic integration"
           }
         })
       )
-      expect(resolved.endpoint.model).toBe("local/pq4a")
-      expect(resolved.catalog.map((m) => m.id)).toEqual(["local/pq4a", "local/muse-glimmer-1.5"])
+      expect(resolved.endpoint.model).toBe("psionic/zeratul")
+      expect(resolved.catalog.map((m) => m.id)).toEqual(["psionic/zeratul", "local/pq4a", "local/muse-glimmer-1.5"])
     } finally {
       fs.rmSync(tmpHome, { recursive: true, force: true })
     }

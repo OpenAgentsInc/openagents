@@ -213,6 +213,7 @@ function isLocalPsionicProvider(raw: string | undefined): boolean {
   if (!raw) return false
   const lower = raw.trim().toLowerCase()
   return (
+    lower === "psionic-local" ||
     lower === "psionic-pq4a" ||
     lower === "psionic-nemochonk" ||
     lower === "psionic-glimmer" ||
@@ -319,11 +320,17 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
 
             if (isExplicitLocalPsionic && requestedModel) {
               const canonical = resolveCanonicalLocalPsionicEndpoint(requestedModel)
+              const lowerModel = requestedModel.trim().toLowerCase()
+              const isZeratul =
+                lowerModel === "psionic/zeratul" ||
+                lowerModel === "zeratul" ||
+                lowerModel === "agent/zeratul"
               endpoint = {
-                provider: requestedProvider ?? canonical?.provider ?? "psionic",
+                provider: requestedProvider ?? canonical?.provider ?? (isZeratul ? "psionic-local" : "psionic"),
                 protocol: normalizeWireProtocol(ctx.request.protocol, "openai"),
                 baseUrl: requestedBaseUrl,
                 model: requestedModel,
+                ...(isZeratul ? { executionStrategy: "zeratul-crafted" as const } : {}),
                 ...(ctx.request.contextLimit !== undefined
                   ? { contextLimit: ctx.request.contextLimit }
                   : {})

@@ -81,9 +81,12 @@ import {
 } from "@openagentsinc/agent/psionic-engine/providers/index.ts"
 export { DEFAULT_REASONING_EFFORT, ReasoningEffortProfile }
 
+export const CURRENT_MODEL_DEFAULT_EPOCH = 2 as const
+
 export const PsionicPreferences = Schema.Struct({
   mode: Schema.optionalKey(PreferenceExecutionMode),
   model: Schema.optionalKey(Schema.NonEmptyString),
+  modelDefaultEpoch: Schema.optionalKey(Schema.Number),
   subagentModel: Schema.optionalKey(Schema.String),
   subagentEffort: Schema.optionalKey(Schema.String),
   provider: Schema.optionalKey(Schema.String),
@@ -328,9 +331,18 @@ export function saveStoredPreferencesAsync(
   )
 }
 
+export function resolveEffectiveStoredModelPreference(prefs: PsionicPreferences | undefined): string | undefined {
+  const raw = prefs?.model?.trim()
+  if (!raw) return undefined
+  const lower = raw.toLowerCase()
+  if (lower === "psionic/zeratul" || lower === "zeratul" || lower === "agent/zeratul") return raw
+  return (prefs?.modelDefaultEpoch ?? 0) < CURRENT_MODEL_DEFAULT_EPOCH ? undefined : raw
+}
+
 interface MutablePreferencesDraft {
   mode?: PreferenceExecutionMode
   model?: string
+  modelDefaultEpoch?: number
   subagentModel?: string
   subagentEffort?: string
   provider?: string
@@ -352,6 +364,9 @@ function buildMergedPreferences(
 ): PsionicPreferences {
   const mode = patch.mode ?? existing.mode
   const model = patch.model ?? existing.model
+  const modelDefaultEpoch =
+    patch.modelDefaultEpoch ??
+    (patch.model !== undefined ? CURRENT_MODEL_DEFAULT_EPOCH : existing.modelDefaultEpoch)
   const subagentModel =
     patch.subagentModel !== undefined ? patch.subagentModel.trim() : existing.subagentModel
   const subagentEffort =
@@ -391,6 +406,7 @@ function buildMergedPreferences(
   const raw: MutablePreferencesDraft = {}
   if (mode !== undefined) raw.mode = mode
   if (model !== undefined) raw.model = model
+  if (modelDefaultEpoch !== undefined) raw.modelDefaultEpoch = modelDefaultEpoch
   if (subagentModel !== undefined && subagentModel.length > 0) {
     raw.subagentModel = subagentModel
   }
