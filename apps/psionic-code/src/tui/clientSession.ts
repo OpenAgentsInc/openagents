@@ -128,6 +128,7 @@ export interface ClientServerBridgeLike {
         readonly provider?: string | undefined
         readonly baseUrl?: string | undefined
         readonly protocol?: string | undefined
+        readonly executionStrategy?: "kv-append" | "zeratul-crafted" | undefined
         readonly contextLimit?: number | undefined
         readonly systemPrompt?: string | undefined
         readonly permissionMode?: string | undefined
@@ -208,6 +209,9 @@ export async function connectTuiClientSession(
         provider: options.endpoint.provider,
         baseUrl: options.endpoint.baseUrl,
         protocol: options.endpoint.protocol,
+        ...(options.endpoint.executionStrategy !== undefined
+          ? { executionStrategy: options.endpoint.executionStrategy }
+          : {}),
         contextLimit: options.endpoint.contextLimit,
         systemPrompt: effectiveSystemPrompt,
         ...(options.permissionMode !== undefined ? { permissionMode: options.permissionMode } : {}),
@@ -222,6 +226,9 @@ export async function connectTuiClientSession(
           provider: options.endpoint.provider,
           baseUrl: options.endpoint.baseUrl,
           protocol: options.endpoint.protocol,
+          ...(options.endpoint.executionStrategy !== undefined
+            ? { executionStrategy: options.endpoint.executionStrategy }
+            : {}),
           contextLimit: options.endpoint.contextLimit,
           systemPrompt: effectiveSystemPrompt,
           ...(options.permissionMode !== undefined
@@ -497,6 +504,7 @@ export async function connectTuiClientSession(
     provider: ep.provider,
     baseUrl: ep.baseUrl,
     protocol: ep.protocol,
+    ...(ep.executionStrategy !== undefined ? { executionStrategy: ep.executionStrategy } : {}),
     ...(ep.contextLimit !== undefined ? { contextLimit: ep.contextLimit } : {})
   })
   let lastSyncedEndpointKey = computeEndpointSyncKey({
@@ -504,6 +512,9 @@ export async function connectTuiClientSession(
     protocol: options.endpoint.protocol,
     baseUrl: createdSummary.baseUrl || options.endpoint.baseUrl,
     model: createdSummary.model || options.endpoint.model,
+    ...(options.endpoint.executionStrategy !== undefined
+      ? { executionStrategy: options.endpoint.executionStrategy }
+      : {}),
     ...(options.endpoint.contextLimit !== undefined
       ? { contextLimit: options.endpoint.contextLimit }
       : {})
@@ -513,12 +524,16 @@ export async function connectTuiClientSession(
     readonly provider?: string | undefined
     readonly baseUrl?: string | undefined
     readonly protocol?: string | undefined
+    readonly executionStrategy?: "kv-append" | "zeratul-crafted" | undefined
     readonly contextLimit?: number | undefined
     readonly permissionMode?: string | undefined
     readonly reasoningEffort?: string | undefined
   }): void => {
     const syncedKeyAtDispatch =
-      patch.model !== undefined || patch.baseUrl !== undefined || patch.provider !== undefined
+      patch.model !== undefined ||
+      patch.baseUrl !== undefined ||
+      patch.provider !== undefined ||
+      patch.executionStrategy !== undefined
         ? computeEndpointSyncKey(endpoint)
         : undefined
     pendingConfigSyncCount += 1

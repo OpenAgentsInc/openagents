@@ -441,6 +441,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
         mode: options.mode,
         baseUrl: options.baseUrl,
         model: options.model,
+        executionStrategy: options.executionStrategy,
         apiKey: options.apiKey,
         homeDir: options.homeDir,
         fetchImpl: options.fetchImpl

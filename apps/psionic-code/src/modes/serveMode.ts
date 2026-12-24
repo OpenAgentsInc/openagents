@@ -14,6 +14,7 @@
 import type { StdinLikeStream } from "@openagentsinc/agent/server/index.ts"
 import type { AgentPermissionMode } from "../chat/permissions.ts"
 import type { ReasoningEffortProfile } from "../chat/preferences.ts"
+import { resolveKnownCloudModel, type ExecutionMode } from "../chat/provider.ts"
 import { PsionicDaemonServer, resolveDefaultDaemonDir } from "../server/server.ts"
 
 export interface RunServeModeOptions {
@@ -25,8 +26,10 @@ export interface RunServeModeOptions {
   readonly allowHosts?: ReadonlyArray<string> | undefined
   readonly standalone?: boolean | undefined
   readonly json?: boolean | undefined
+  readonly mode?: ExecutionMode | undefined
   readonly model?: string | undefined
   readonly baseUrl?: string | undefined
+  readonly executionStrategy?: "kv-append" | "zeratul-crafted" | undefined
   readonly systemPrompt?: string | undefined
   readonly permissionMode?: AgentPermissionMode | undefined
   readonly reasoningEffort?: ReasoningEffortProfile | undefined
@@ -69,24 +72,37 @@ export async function runServeMode(options: RunServeModeOptions = {}): Promise<n
   const daemonDir = options.daemonDir ?? resolveDefaultDaemonDir(options.homeDir)
   const effectiveCwd = options.cwd ?? process.cwd()
 
+  const isExplicitCloudModel =
+    options.mode === "cloud" ||
+    (options.model !== undefined && resolveKnownCloudModel(options.model) !== undefined)
+
   const server = new PsionicDaemonServer({
     daemonDir,
     port: options.port ?? 0,
     defaultCwd: effectiveCwd,
     homeDir: options.homeDir,
+    mode: options.mode,
+    model: options.model,
+    baseUrl: options.baseUrl,
+    executionStrategy: options.executionStrategy,
+    permissionMode: options.permissionMode,
+    reasoningEffort: options.reasoningEffort,
     stdinLease: options.standalone === true,
     stdin: options.stdin,
     webServe: {
       enabled: webEnabled,
       ...(allowHosts.length > 0 ? { allowHosts } : {})
     },
-    ...(options.model || options.baseUrl
+    ...((options.model || options.baseUrl) && !isExplicitCloudModel
       ? {
           defaultEndpoint: {
             provider: "psionic-pq4a",
             protocol: "openai",
             baseUrl: options.baseUrl ?? "http://127.0.0.1:8093/v1",
-            model: options.model ?? "local/pq4a"
+            model: options.model ?? "local/pq4a",
+            ...(options.executionStrategy !== undefined
+              ? { executionStrategy: options.executionStrategy }
+              : {})
           }
         }
       : {}),

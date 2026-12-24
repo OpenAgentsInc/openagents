@@ -64,6 +64,19 @@ export const OPENAGENTS_CLOUD_CORE_MODELS: ReadonlyArray<OpenAgentsCoreCloudMode
     aliases: ["carbon", "gemini-4-carbon", "gemini-carbon", "openagents/carbon"]
   },
   {
+    id: "openagents/pq4a-confidential",
+    label: "Confidential PQ4A (TEE)",
+    aliases: [
+      "pq4a-confidential",
+      "confidential/pq4a",
+      "confidential/psionic-qwen4",
+      "confidential/psionic-qwen4-35b-a3b",
+      "pq4a-tee",
+      "qwen4-35b-a3b-tee",
+      "psionic/qwen4-tee"
+    ]
+  },
+  {
     id: "openagents/pq4a",
     label: "PQ4A (TPU & Swarm)",
     aliases: ["openagents/psionic-qwen4", "psionic-qwen4"]

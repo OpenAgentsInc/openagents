@@ -39,7 +39,10 @@ import {
 } from "../chat/preferences.ts"
 import {
   ChatTurnEvent,
+  isCloudPq4aModelId,
+  isSupportedLocalZeratulModel,
   matchCatalogModel,
+  OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID,
   optionToEndpoint,
   resolveCanonicalLocalPsionicEndpoint,
   resolveChatSelection,
@@ -97,6 +100,7 @@ export interface ChatSessionDriverOptions {
   readonly mode?: ExecutionMode | undefined
   readonly baseUrl?: string | undefined
   readonly model?: string | undefined
+  readonly executionStrategy?: "kv-append" | "zeratul-crafted" | undefined
   readonly apiKey?: string | undefined
   readonly systemPrompt?: string | undefined
   readonly refreshSystemPrompt?: boolean | undefined
@@ -316,6 +320,7 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
                     cwd,
                     model: ctx.request.model ?? options.model,
                     baseUrl: ctx.request.baseUrl ?? options.baseUrl,
+                    executionStrategy: ctx.request.executionStrategy ?? options.executionStrategy,
                     systemPrompt: ctx.request.systemPrompt ?? options.systemPrompt,
                     permissionMode: requestedPerm,
                     maxEventBufferSize: ctx.request.maxEventBufferSize
@@ -345,13 +350,33 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
               ...(ctx.request.protocol
                 ? { protocol: normalizeWireProtocol(ctx.request.protocol, options.defaultEndpoint.protocol) }
                 : {}),
+              ...(ctx.request.executionStrategy !== undefined
+                ? { executionStrategy: ctx.request.executionStrategy }
+                : {}),
               ...(ctx.request.contextLimit !== undefined
                 ? { contextLimit: ctx.request.contextLimit }
                 : {})
             }
           } else {
             const requestedProvider = ctx.request.provider?.trim()
-            const requestedModel = ctx.request.model ?? options.model
+            const rawReqModel = ctx.request.model?.trim()
+            const reqModelIsDefaultZeratul =
+              rawReqModel !== undefined && isSupportedLocalZeratulModel(rawReqModel)
+            const driverPinnedCloudPq4a =
+              cloudCapabilities.cloudEnabled &&
+              (options.mode === "cloud" ||
+                (options.model !== undefined && isCloudPq4aModelId(options.model)))
+            const requestedModel =
+              reqModelIsDefaultZeratul && driverPinnedCloudPq4a
+                ? options.model && isCloudPq4aModelId(options.model)
+                  ? options.model
+                  : OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID
+                : (ctx.request.model ?? options.model)
+            const requestedExecutionStrategy =
+              ctx.request.executionStrategy ??
+              (reqModelIsDefaultZeratul && driverPinnedCloudPq4a
+                ? ("zeratul-crafted" as const)
+                : options.executionStrategy)
             const requestedBaseUrl = ctx.request.baseUrl ?? options.baseUrl
             const isExplicitOpenAgentsCloud =
               requestedProvider === "openagents" ||
@@ -370,20 +395,29 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
                 lowerModel === "psionic/zeratul" ||
                 lowerModel === "zeratul" ||
                 lowerModel === "agent/zeratul"
+              const localStrategy =
+                requestedExecutionStrategy ??
+                (isZeratul ? ("zeratul-crafted" as const) : undefined)
               endpoint = {
                 provider: requestedProvider ?? canonical?.provider ?? (isZeratul ? "psionic-local" : "psionic"),
                 protocol: normalizeWireProtocol(ctx.request.protocol, "openai"),
                 baseUrl: requestedBaseUrl,
                 model: requestedModel,
-                ...(isZeratul ? { executionStrategy: "zeratul-crafted" as const } : {}),
+                ...(localStrategy !== undefined ? { executionStrategy: localStrategy } : {}),
                 ...(ctx.request.contextLimit !== undefined
                   ? { contextLimit: ctx.request.contextLimit }
                   : {})
               }
             } else {
+              const effectiveDriverMode: ExecutionMode | undefined = cloudCapabilities.cloudEnabled
+                ? driverPinnedCloudPq4a && options.mode === undefined
+                  ? "auto"
+                  : options.mode
+                : "local"
               const selection = yield* resolveChatSelection({
-                mode: cloudCapabilities.cloudEnabled ? options.mode : "local",
+                mode: effectiveDriverMode,
                 model: requestedModel,
+                executionStrategy: requestedExecutionStrategy,
                 // Never pass https://openagents.com/api/v1 as an explicit custom URL bypass:
                 // that skips OpenAgents Cloud OAuth hydration and stamps provider="psionic".
                 baseUrl: isExplicitOpenAgentsCloud ? undefined : requestedBaseUrl,
@@ -407,6 +441,29 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
                           catalog: [] as ReadonlyArray<{ readonly id: string }>,
                           mode: "local" as ExecutionMode,
                           cloudAuth: undefined
+                        }
+                      }
+                      const canFallbackToCloudPq4a =
+                        cloudCapabilities.cloudEnabled &&
+                        options.mode !== "local" &&
+                        /\bLocal Metal GPU busy:/i.test(err.message) &&
+                        (requestedModel === undefined || isSupportedLocalZeratulModel(requestedModel))
+                      if (canFallbackToCloudPq4a) {
+                        const cloudFallback = yield* resolveChatSelection({
+                          mode: "cloud",
+                          model: OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID,
+                          executionStrategy:
+                            requestedExecutionStrategy ??
+                            (requestedModel === undefined ||
+                            isSupportedLocalZeratulModel(requestedModel)
+                              ? "zeratul-crafted"
+                              : undefined),
+                          apiKey: options.apiKey,
+                          homeDir: options.homeDir,
+                          fetchImpl: options.fetchImpl
+                        }).pipe(Effect.option)
+                        if (cloudFallback._tag === "Some") {
+                          return cloudFallback.value
                         }
                       }
                     }
@@ -917,9 +974,22 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
         if (ctx.request.model && ctx.request.model.trim().length > 0) {
           const reqModel = ctx.request.model.trim()
           const curEp = session.getEndpoint()
-          if (curEp.model !== reqModel) {
+          const resolvedCloudZeratul =
+            isSupportedLocalZeratulModel(reqModel) &&
+            curEp.executionStrategy === "zeratul-crafted" &&
+            isCloudPq4aModelId(curEp.model)
+          if (curEp.model !== reqModel && !resolvedCloudZeratul) {
             session.setModel(reqModel)
           }
+        }
+        if (
+          ctx.request.executionStrategy !== undefined &&
+          session.getEndpoint().executionStrategy !== ctx.request.executionStrategy
+        ) {
+          session.setEndpoint({
+            ...session.getEndpoint(),
+            executionStrategy: ctx.request.executionStrategy
+          })
         }
         session.prewarmPrefix(options.fetchImpl)
 
@@ -928,6 +998,7 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
           readonly provider?: string | undefined
           readonly baseUrl?: string | undefined
           readonly protocol?: string | undefined
+          readonly executionStrategy?: "kv-append" | "zeratul-crafted" | undefined
           readonly contextLimit?: number | undefined
         }): void => {
           const current = session.getEndpoint()
@@ -939,6 +1010,15 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
 
           if (!hasExplicitBaseUrl && !hasExplicitProvider) {
             session.setModel(nextModel)
+            if (
+              patch.executionStrategy !== undefined &&
+              session.getEndpoint().executionStrategy !== patch.executionStrategy
+            ) {
+              session.setEndpoint({
+                ...session.getEndpoint(),
+                executionStrategy: patch.executionStrategy
+              })
+            }
             session.prewarmPrefix(options.fetchImpl)
             return
           }
@@ -962,7 +1042,9 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
 
           if (isTargetLocal) {
             const localStrategy =
-              canonicalLocal?.executionStrategy ?? catalogMatch?.executionStrategy
+              patch.executionStrategy ??
+              canonicalLocal?.executionStrategy ??
+              catalogMatch?.executionStrategy
             session.setEndpoint({
               provider: nextProvider,
               protocol: normalizeWireProtocol(patch.protocol, "openai"),
@@ -976,7 +1058,7 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
           }
 
           const matchedEndpoint = catalogMatch ? optionToEndpoint(catalogMatch) : undefined
-          const resolvedStrategy = matchedEndpoint?.executionStrategy
+          const resolvedStrategy = patch.executionStrategy ?? matchedEndpoint?.executionStrategy
           const sameBase = current.baseUrl === nextBaseUrl && current.provider === nextProvider
           const cloudToken = session.getCloudAuth()?.accessToken
           const nextApiKey =

@@ -23,6 +23,9 @@ import {
   type StartedPairedGateway
 } from "@openagentsinc/agent/server/index.ts"
 import { QR_MAX_BYTE_LENGTH, renderQrUnicodeHalfBlocks } from "@openagentsinc/shared/qr-unicode.ts"
+import type { AgentPermissionMode } from "../chat/permissions.ts"
+import type { ReasoningEffortProfile } from "../chat/preferences.ts"
+import type { ExecutionMode } from "../chat/provider.ts"
 import {
   PsionicDaemonServer,
   readDaemonStateFile,
@@ -35,6 +38,12 @@ export interface RunPairModeOptions {
   readonly homeDir?: string | undefined
   readonly daemonDir?: string | undefined
   readonly port?: number | undefined
+  readonly mode?: ExecutionMode | undefined
+  readonly model?: string | undefined
+  readonly baseUrl?: string | undefined
+  readonly executionStrategy?: "kv-append" | "zeratul-crafted" | undefined
+  readonly permissionMode?: AgentPermissionMode | undefined
+  readonly reasoningEffort?: ReasoningEffortProfile | undefined
   readonly extraUrls?: ReadonlyArray<string> | undefined
   readonly hostName?: string | undefined
   readonly remote?: boolean | undefined
@@ -145,6 +154,12 @@ export async function runPairMode(options: RunPairModeOptions = {}): Promise<num
         port: 0,
         defaultCwd: cwd,
         homeDir: options.homeDir,
+        mode: options.mode,
+        model: options.model,
+        baseUrl: options.baseUrl,
+        executionStrategy: options.executionStrategy,
+        permissionMode: options.permissionMode,
+        reasoningEffort: options.reasoningEffort,
         writeServiceFile: opts?.writeServiceFile,
         webServe: {
           enabled: true,
@@ -154,8 +169,13 @@ export async function runPairMode(options: RunPairModeOptions = {}): Promise<num
       return await ownedServer.start()
     }
 
+    const hasExplicitInferenceOverrides =
+      options.mode !== undefined ||
+      options.model !== undefined ||
+      options.baseUrl !== undefined ||
+      options.executionStrategy !== undefined
     const preferDedicatedOwnedServer =
-      options.port !== undefined &&
+      (options.port !== undefined || hasExplicitInferenceOverrides) &&
       !options.once &&
       !options.listDevices &&
       !options.revokeDeviceId

@@ -1537,6 +1537,7 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
       request.provider !== undefined ||
       request.baseUrl !== undefined ||
       request.protocol !== undefined ||
+      request.executionStrategy !== undefined ||
       request.contextLimit !== undefined
     if (hasEndpointField) {
       const m = request.model !== undefined ? request.model.trim() : undefined
@@ -1549,12 +1550,14 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
       }
       const p = request.provider !== undefined ? request.provider.trim() : undefined
       const proto = request.protocol !== undefined ? request.protocol.trim() : undefined
+      const strat = request.executionStrategy
       if (runtime.instance.setEndpoint) {
         runtime.instance.setEndpoint({
           ...(m !== undefined ? { model: m } : {}),
           ...(p ? { provider: p } : {}),
           ...(b !== undefined ? { baseUrl: b } : {}),
           ...(proto ? { protocol: proto } : {}),
+          ...(strat !== undefined ? { executionStrategy: strat } : {}),
           ...(request.contextLimit !== undefined ? { contextLimit: request.contextLimit } : {})
         })
       } else if (m !== undefined) {
@@ -1566,6 +1569,7 @@ export const makeSessionHost = Effect.fn("PsionicServer.SessionHost.make")(funct
         ...(p ? { provider: p } : {}),
         ...(b !== undefined ? { baseUrl: b } : {}),
         ...(proto ? { protocol: proto } : {}),
+        ...(strat !== undefined ? { executionStrategy: strat } : {}),
         ...(request.contextLimit !== undefined ? { contextLimit: request.contextLimit } : {})
       }
     }

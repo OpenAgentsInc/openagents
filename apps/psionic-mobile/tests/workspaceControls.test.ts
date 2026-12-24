@@ -49,8 +49,10 @@ import {
   vtBufferToPlainText
 } from "../src/terminalVtSheet.ts"
 import {
+  buildMobileModelOptions,
   extractComposerTrigger,
   filterMobileWorkspaces,
+  isLocalOrZeratulModel,
   uiPermissionToWire,
   wirePermissionToUi
 } from "../src/workspaceControls.ts"
@@ -149,6 +151,23 @@ describe("fuzzyScoreClient & search.fuzzyRank bridge RPC", () => {
     expect(wirePermissionToUi("acceptEdits")).toBe("auto-edit")
     expect(wirePermissionToUi("plan")).toBe("plan")
     expect(wirePermissionToUi("ask")).toBe("ask")
+
+    expect(isLocalOrZeratulModel("psionic/zeratul")).toBe(true)
+    expect(isLocalOrZeratulModel("local/pq4a")).toBe(true)
+    expect(isLocalOrZeratulModel("openagents/pq4a-confidential")).toBe(false)
+    expect(isLocalOrZeratulModel("openagents/pq4a")).toBe(false)
+    expect(isLocalOrZeratulModel("confidential/pq4a")).toBe(false)
+
+    const mobileModels = buildMobileModelOptions(
+      ["openagents/pq4a"],
+      "openagents/pq4a-confidential"
+    )
+    const confOpt = mobileModels.find((m) => m.id === "openagents/pq4a-confidential")
+    expect(confOpt).toBeDefined()
+    expect(confOpt?.local).toBe(false)
+    expect(confOpt?.providerName).toBe("Confidential Cloud")
+    const cloudPq4aOpt = mobileModels.find((m) => m.id === "openagents/pq4a")
+    expect(cloudPq4aOpt?.local).toBe(false)
   })
 })
 

@@ -1,0 +1,357 @@
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import * as Effect from "effect/Effect"
+import * as Stream from "effect/Stream"
+import { afterEach, describe, expect, it } from "vitest"
+import { cloudCapabilities } from "#capabilities/cloud"
+import { saveStoredOpenAgentsAuth, type OpenAgentsStoredAuth } from "../src/auth/openagentsAuth.ts"
+import {
+  ChatTurnEvent,
+  OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID,
+  PSIONIC_ZERATUL_MODEL_ID,
+  isCloudPq4aModelId,
+  resolveChatSelection,
+  resolveKnownCloudModel
+} from "../src/chat/provider.ts"
+import { ChatSession } from "../src/chat/session.ts"
+import { PsionicDaemonServer, resolveTuiServerConnection } from "../src/server/index.ts"
+import { connectTuiClientSession } from "../src/tui/clientSession.ts"
+import { createUiEffectRunner } from "../src/tui/uiEffectRunner.ts"
+
+const TEST_CLOUD_AUTH: OpenAgentsStoredAuth = {
+  origin: "https://openagents.com",
+  accountId: "acct_cloud_pq4a",
+  email: "chris@openagents.com",
+  label: "Chris",
+  accessToken: "oa_at_test_cloud_pq4a",
+  authKind: "workos",
+  expiresAtMs: Date.now() + 3_600_000
+}
+
+const tempDirs: Array<string> = []
+function makeTempDir(prefix: string): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
+  tempDirs.push(dir)
+  return dir
+}
+
+function makeSseResponse(text: string): Response {
+  const payload =
+    `data: ${JSON.stringify({
+      choices: [{ delta: { content: text }, finish_reason: "stop" }],
+      usage: { prompt_tokens: 42, completion_tokens: 6 }
+    })}\n\n` + `data: [DONE]\n\n`
+  return new Response(payload, {
+    status: 200,
+    headers: {
+      "content-type": "text/event-stream; charset=utf-8",
+      "x-openagents-served-tier": "tee",
+      "x-openagents-tee": "intel-tdx+nvidia-h100-cc"
+    }
+  })
+}
+
+afterEach(() => {
+  while (tempDirs.length > 0) {
+    const dir = tempDirs.pop()
+    if (dir) fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+describe("Cloud Confidential PQ4A (`openagents/pq4a-confidential`) + Zeratul & Mobile Pairing", () => {
+  it("resolves openagents/pq4a-confidential and short aliases in resolveKnownCloudModel and isCloudPq4aModelId", () => {
+    expect(resolveKnownCloudModel("openagents/pq4a-confidential")?.id).toBe(
+      OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID
+    )
+    expect(resolveKnownCloudModel("pq4a-confidential")?.id).toBe(
+      OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID
+    )
+    expect(resolveKnownCloudModel("confidential/pq4a")?.id).toBe(
+      OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID
+    )
+    expect(isCloudPq4aModelId("openagents/pq4a-confidential")).toBe(true)
+    expect(isCloudPq4aModelId("pq4a-confidential")).toBe(true)
+    expect(isCloudPq4aModelId("openagents/pq4a")).toBe(true)
+    expect(isCloudPq4aModelId("local/pq4a")).toBe(false)
+    expect(isCloudPq4aModelId("psionic/zeratul")).toBe(false)
+  })
+
+  it("maps --cloud + psionic/zeratul and --agent zeratul -m openagents/pq4a-confidential to Confidential Cloud PQ4A with zeratul-crafted strategy", async () => {
+    if (!cloudCapabilities.cloudEnabled) return
+    const homeDir = makeTempDir("oa-cloud-pq4a-sel-")
+    saveStoredOpenAgentsAuth(TEST_CLOUD_AUTH, homeDir)
+
+    const mockFetch: typeof fetch = async (input) => {
+      const url = String(input)
+      if (url === "https://openagents.com/api/v1/models") {
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID,
+                label: "Confidential PQ4A (TEE)",
+                aliases: ["pq4a-confidential"],
+                context_length: 1_048_576
+              }
+            ]
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      }
+      return new Response("offline", { status: 503 })
+    }
+
+    const fromCloudZeratul = await Effect.runPromise(
+      resolveChatSelection({
+        mode: "cloud",
+        model: PSIONIC_ZERATUL_MODEL_ID,
+        homeDir,
+        env: {},
+        fetchImpl: mockFetch
+      })
+    )
+    expect(fromCloudZeratul.endpoint.provider).toBe("openagents")
+    expect(fromCloudZeratul.endpoint.baseUrl).toBe("https://openagents.com/api/v1")
+    expect(fromCloudZeratul.endpoint.model).toBe(OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID)
+    expect(fromCloudZeratul.endpoint.executionStrategy).toBe("zeratul-crafted")
+
+    const fromExplicitStrategy = await Effect.runPromise(
+      resolveChatSelection({
+        mode: "auto",
+        model: "pq4a-confidential",
+        executionStrategy: "zeratul-crafted",
+        homeDir,
+        env: {},
+        fetchImpl: mockFetch
+      })
+    )
+    expect(fromExplicitStrategy.endpoint.provider).toBe("openagents")
+    expect(fromExplicitStrategy.endpoint.baseUrl).toBe("https://openagents.com/api/v1")
+    expect(fromExplicitStrategy.endpoint.model).toBe(OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID)
+    expect(fromExplicitStrategy.endpoint.executionStrategy).toBe("zeratul-crafted")
+  })
+
+  it("executes crafted [GoalSpec] Zeratul turns over https://openagents.com/api/v1 on openagents/pq4a-confidential and toggles /agent zeratul <-> /agent pq4a without touching :8093", async () => {
+    if (!cloudCapabilities.cloudEnabled) return
+    const homeDir = makeTempDir("oa-cloud-pq4a-turn-")
+    const cwd = makeTempDir("oa-cloud-pq4a-ws-")
+
+    const observedBodies: Array<{
+      readonly url: string
+      readonly model: string
+      readonly messages: ReadonlyArray<{ readonly role: string; readonly content: string }>
+    }> = []
+
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+      if (url.includes("127.0.0.1:8093")) {
+        throw new Error("Must never touch local Metal :8093 when running on openagents/pq4a-confidential")
+      }
+      if (url === "https://openagents.com/api/v1/chat/completions") {
+        const parsed = JSON.parse(String(init?.body ?? "{}")) as {
+          readonly model: string
+          readonly messages: ReadonlyArray<{ readonly role: string; readonly content: string }>
+        }
+        observedBodies.push({ url, model: parsed.model, messages: parsed.messages })
+        return makeSseResponse("CLOUD_ZERATUL_READY")
+      }
+      return new Response("offline", { status: 503 })
+    }
+
+    const session = new ChatSession(
+      {
+        provider: "openagents",
+        protocol: "openai",
+        baseUrl: "https://openagents.com/api/v1",
+        model: OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID,
+        apiKey: TEST_CLOUD_AUTH.accessToken,
+        executionStrategy: "zeratul-crafted"
+      },
+      undefined,
+      [],
+      "cloud",
+      TEST_CLOUD_AUTH,
+      [],
+      cwd,
+      undefined,
+      {
+        homeDir,
+        bare: true,
+        permissionMode: "bypassPermissions",
+        decisionSettings: { enabled: false }
+      }
+    )
+
+    const events = await Effect.runPromise(
+      Stream.runCollect(session.streamTurn("Confirm Zeratul cloud status.", { fetchImpl: mockFetch }))
+    )
+    expect(Array.from(events).some((e) => ChatTurnEvent.guards.Done(e))).toBe(true)
+    expect(observedBodies).toHaveLength(1)
+    expect(observedBodies[0]!.model).toBe(OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID)
+    expect(observedBodies[0]!.messages[0]?.content).toContain("You are Zeratul")
+    expect(observedBodies[0]!.messages[1]?.content).toContain("[GoalSpec]")
+
+    // `/agent pq4a` switches strategy to kv-append while staying on openagents/pq4a-confidential
+    const rawRes = session.handleInput("/agent pq4a")
+    expect(rawRes.kind).toBe("output")
+    expect(session.getEndpoint().model).toBe(OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID)
+    expect(session.getEndpoint().executionStrategy).toBe("kv-append")
+
+    // `/agent zeratul` switches back to zeratul-crafted on openagents/pq4a-confidential
+    const zRes = session.handleInput("/agent zeratul")
+    expect(zRes.kind).toBe("output")
+    expect(session.getEndpoint().model).toBe(OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID)
+    expect(session.getEndpoint().executionStrategy).toBe("zeratul-crafted")
+  })
+
+  it("routes iOS/mobile POST /api/session { model: 'psionic/zeratul' } on a cloud-pinned PsionicDaemonServer to openagents/pq4a-confidential with zeratul-crafted strategy", async () => {
+    if (!cloudCapabilities.cloudEnabled) return
+    const tmpDir = makeTempDir("oa-pair-cloud-pq4a-")
+    const homeDir = path.join(tmpDir, "home")
+    const daemonDir = path.join(tmpDir, "daemon")
+    const wsDir = path.join(tmpDir, "ws")
+    fs.mkdirSync(wsDir, { recursive: true })
+    saveStoredOpenAgentsAuth(TEST_CLOUD_AUTH, homeDir)
+
+    const observed: Array<{
+      readonly url: string
+      readonly model: string
+      readonly sys: string
+      readonly usr: string
+    }> = []
+
+    const daemon = new PsionicDaemonServer({
+      daemonDir,
+      homeDir,
+      defaultCwd: wsDir,
+      port: 0,
+      mode: "cloud",
+      defaultSessionOptions: {
+        bare: true,
+        decisionSettings: { enabled: false },
+        loadSettingsPermissions: false
+      },
+      fetchImpl: async (input, init) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+        if (url === "https://openagents.com/api/v1/models") {
+          return new Response(
+            JSON.stringify({
+              data: [
+                {
+                  id: OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID,
+                  label: "Confidential PQ4A (TEE)",
+                  aliases: ["pq4a-confidential"],
+                  context_length: 1_048_576
+                }
+              ]
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        }
+        if (url === "https://openagents.com/api/v1/chat/completions") {
+          const parsed = JSON.parse(String(init?.body ?? "{}")) as {
+            readonly model: string
+            readonly messages: ReadonlyArray<{ readonly role: string; readonly content: string }>
+          }
+          observed.push({
+            url,
+            model: parsed.model,
+            sys: parsed.messages[0]?.content ?? "",
+            usr: parsed.messages[1]?.content ?? ""
+          })
+          return makeSseResponse("MOBILE_CLOUD_PQ4A_OK")
+        }
+        return new Response("offline", { status: 503 })
+      }
+    })
+
+    const uiEffectRunner = createUiEffectRunner({ onError: () => {} })
+    let bridge: Awaited<ReturnType<typeof resolveTuiServerConnection>> | undefined
+    try {
+      const state = await daemon.start()
+      // Exact iOS PureGpuZeratulViewController payload: POST /api/session with model="psionic/zeratul"
+      const createRes = await fetch(`${state.url}/api/session`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${state.token}`,
+          "content-type": "application/json"
+        },
+        body: JSON.stringify({
+          sessionID: "ses_ios_zeratul_cloud",
+          title: "iPhone Zeratul thread",
+          permissionMode: "bypassPermissions",
+          model: PSIONIC_ZERATUL_MODEL_ID
+        })
+      })
+      expect(createRes.status).toBe(200)
+      const created = (await createRes.json()) as {
+        readonly id: string
+        readonly model: string
+        readonly provider: string
+        readonly baseUrl: string
+      }
+      expect(created.model).toBe(OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID)
+      expect(created.provider).toBe("openagents")
+      expect(created.baseUrl).toBe("https://openagents.com/api/v1")
+
+      const promptRes = await fetch(`${state.url}/api/session/${created.id}/prompt`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${state.token}`,
+          "content-type": "application/json"
+        },
+        body: JSON.stringify({
+          prompt: "Ping from iPhone Zeratul HUD",
+          wait: true
+        })
+      })
+      expect(promptRes.ok).toBe(true)
+      expect(observed).toHaveLength(1)
+      expect(observed[0]!.model).toBe(OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID)
+      expect(observed[0]!.sys).toContain("You are Zeratul")
+      expect(observed[0]!.usr).toContain("[GoalSpec]")
+
+      // Also verify HTTP TUI bridge propagates executionStrategy="zeratul-crafted" on configureSession
+      bridge = await resolveTuiServerConnection({
+        server: state.url,
+        token: state.token,
+        directory: wsDir
+      })
+      const tuiCtrl = await connectTuiClientSession({
+        uiEffectRunner,
+        cwd: wsDir,
+        endpoint: {
+          provider: "openagents",
+          protocol: "openai",
+          baseUrl: "https://openagents.com/api/v1",
+          model: OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID,
+          executionStrategy: "zeratul-crafted"
+        },
+        catalog: [],
+        mode: "cloud",
+        reasoningEffort: "medium",
+        trustedWorkspace: true,
+        serverBridge: bridge
+      })
+      let tuiReply = ""
+      await uiEffectRunner.run(
+        "turn:tui",
+        tuiCtrl.streamTurn("Ping from TUI client").pipe(
+          Stream.runForEach((ev) =>
+            Effect.sync(() => {
+              if (ChatTurnEvent.guards.Delta(ev)) tuiReply += ev.text
+              if (ChatTurnEvent.guards.Done(ev) && !tuiReply) tuiReply = ev.text
+            })
+          )
+        )
+      )
+      expect(tuiReply).toContain("MOBILE_CLOUD_PQ4A_OK")
+      expect(observed).toHaveLength(2)
+      expect(observed[1]!.sys).toContain("You are Zeratul")
+    } finally {
+      await bridge?.close().catch(() => undefined)
+      await daemon.stop().catch(() => undefined)
+    }
+  })
+})

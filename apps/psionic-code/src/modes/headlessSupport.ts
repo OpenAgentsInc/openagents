@@ -1149,6 +1149,7 @@ export interface DaemonHeadlessTurnDispatchOptions {
   readonly resumeSessionId?: string | undefined
   readonly model?: string | undefined
   readonly baseUrl?: string | undefined
+  readonly executionStrategy?: "kv-append" | "zeratul-crafted" | undefined
   readonly systemPrompt?: string | undefined
   readonly permissionMode?: string | undefined
   readonly reasoningEffort?: string | undefined
@@ -1202,6 +1203,7 @@ export async function tryRunAttachedDaemonHeadlessTurn(
           cwd: opts.cwd,
           model: opts.model,
           baseUrl: opts.baseUrl,
+          executionStrategy: opts.executionStrategy,
           systemPrompt: opts.systemPrompt,
           permissionMode: opts.permissionMode,
           reasoningEffort: opts.reasoningEffort

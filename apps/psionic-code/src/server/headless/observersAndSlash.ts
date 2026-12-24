@@ -899,6 +899,7 @@ export interface HeadlessRunOptions {
   readonly mode?: ExecutionMode | undefined
   readonly baseUrl?: string | undefined
   readonly model?: string | undefined
+  readonly executionStrategy?: "kv-append" | "zeratul-crafted" | undefined
   readonly subagentModel?: string | undefined
   readonly apiKey?: string | undefined
   readonly systemPrompt?: string | undefined

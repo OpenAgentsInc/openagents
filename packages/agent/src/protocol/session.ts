@@ -136,6 +136,7 @@ export interface CreateSessionRequest {
   readonly provider?: string | undefined
   readonly baseUrl?: string | undefined
   readonly protocol?: string | undefined
+  readonly executionStrategy?: "kv-append" | "zeratul-crafted" | undefined
   readonly contextLimit?: number | undefined
   readonly systemPrompt?: string | undefined
   readonly permissionMode?: string | undefined
@@ -156,6 +157,7 @@ export const CreateSessionRequest = Schema.Struct({
   provider: Schema.optional(Schema.String),
   baseUrl: Schema.optional(Schema.String),
   protocol: Schema.optional(Schema.String),
+  executionStrategy: Schema.optional(Schema.Literals(["kv-append", "zeratul-crafted"])),
   contextLimit: Schema.optional(Schema.Int),
   systemPrompt: Schema.optional(Schema.String),
   permissionMode: Schema.optional(Schema.String),
@@ -262,6 +264,7 @@ export interface ConfigureSessionRequest {
   readonly provider?: string | undefined
   readonly baseUrl?: string | undefined
   readonly protocol?: string | undefined
+  readonly executionStrategy?: "kv-append" | "zeratul-crafted" | undefined
   readonly contextLimit?: number | undefined
   readonly permissionMode?: string | undefined
   readonly reasoningEffort?: string | undefined
@@ -273,6 +276,7 @@ export const ConfigureSessionRequest = Schema.Struct({
   provider: Schema.optional(Schema.String),
   baseUrl: Schema.optional(Schema.String),
   protocol: Schema.optional(Schema.String),
+  executionStrategy: Schema.optional(Schema.Literals(["kv-append", "zeratul-crafted"])),
   contextLimit: Schema.optional(Schema.Int),
   permissionMode: Schema.optional(Schema.String),
   reasoningEffort: Schema.optional(Schema.String),

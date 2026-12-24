@@ -63,7 +63,31 @@ Once logged in, Psionic Code queries `{{origin}}/api/v1/models` and enriches fla
 | `openagents/psionic-deepseek-v41-1214` | `deepseek-v41` | DeepSeek V4.1 Flash 1214 on OpenAgents TPU fleet |
 | `openagents/inkling-2-mini-64k` | `inkling-2-mini` | Inkling 2 Mini 64K fast coding model |
 
-Even if `/api/v1/models` transiently times out while authenticated, Psionic Code preserves core cloud entries (`google/gemini-helium`, `google/gemini-4-neon`, `google/gemini-4-carbon`, `openagents/pq4a`) so Helium, Neon, and Carbon remain immediately selectable. Requesting `helium`, `neon`, or `carbon` while unauthenticated or in `--local` mode fails fast with an actionable `/login` prompt instead of silently forwarding to a local server.
+Even if `/api/v1/models` transiently times out while authenticated, Psionic Code preserves core cloud entries (`google/gemini-helium`, `google/gemini-4-neon`, `google/gemini-4-carbon`, `openagents/pq4a-confidential`, `openagents/pq4a`) so Helium, Neon, Carbon, and Cloud PQ4A remain immediately selectable. Requesting `helium`, `neon`, `carbon`, or `pq4a-confidential` while unauthenticated or in `--local` mode fails fast with an actionable `/login` prompt instead of silently forwarding to a local server.
+
+### Cloud Confidential PQ4A with Zeratul & Mobile Pairing
+
+To run interactive inference against hardware-attested Cloud PQ4A (`openagents/pq4a-confidential` via `https://openagents.com/api/v1`) without contending on the local Apple Silicon Metal GPU lock (`/tmp/psionic-metal-heavy.lock`):
+
+```sh
+# Interactive TUI on Confidential Cloud PQ4A (with Zeratul crafted Working Memory + local Zealot)
+psionic-code --agent zeratul -m openagents/pq4a-confidential
+# Or equivalently in cloud mode:
+psionic-code --cloud --agent zeratul
+
+# Raw kv-append transcript mode on Confidential Cloud PQ4A
+psionic-code -m openagents/pq4a-confidential
+
+# Headless one-shot turn
+psionic-code -p "Summarize git status" --agent zeratul -m openagents/pq4a-confidential
+
+# Pair Psionic Code Mobile (iOS) so iPhone Zeratul threads run on Confidential Cloud PQ4A
+psionic-code pair --cloud
+# Or pin explicitly:
+psionic-code pair -m openagents/pq4a-confidential --agent zeratul
+```
+
+Inside an active TUI session on `openagents/pq4a-confidential`, `/agent zeratul` toggles Zeratul's crafted Working Memory strategy (`strategy=zeratul-crafted`) while keeping inference on OpenAgents Cloud, and `/agent pq4a` returns to standard `kv-append` history.
 
 ### BYOK cloud providers
 

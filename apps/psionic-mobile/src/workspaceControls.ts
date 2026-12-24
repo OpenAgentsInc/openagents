@@ -84,13 +84,17 @@ export const PSIONIC_ZERATUL_MODEL_ID = "psionic/zeratul"
 
 export function isLocalOrZeratulModel(modelId: string | undefined): boolean {
   const lower = (modelId ?? "").trim().toLowerCase()
+  if (lower.startsWith("openagents/") || lower.startsWith("confidential/")) {
+    return false
+  }
   return (
     lower === PSIONIC_ZERATUL_MODEL_ID ||
     lower === "zeratul" ||
     lower === "agent/zeratul" ||
     lower.startsWith("local/") ||
     lower.startsWith("psionic/") ||
-    lower.includes("pq4a")
+    lower === "pq4a" ||
+    lower === "pq4a-local"
   )
 }
 
@@ -118,6 +122,19 @@ const CANONICAL_MODEL_CATALOG: ReadonlyArray<ModelPickerOption> = [
     local: true,
     supportsReasoning: true,
     supportsImages: true,
+    supportsTools: true,
+    ready: true,
+    supported: true
+  },
+  {
+    id: "openagents/pq4a-confidential",
+    name: "PQ4A Confidential",
+    shortLabel: "PQ4A TEE",
+    providerId: "openagents",
+    providerName: "Confidential Cloud",
+    local: false,
+    supportsReasoning: true,
+    supportsImages: false,
     supportsTools: true,
     ready: true,
     supported: true
@@ -188,21 +205,32 @@ export function buildMobileModelOptions(
       lowerTrimmed === "agent/zeratul" ||
       lowerTrimmed === PSIONIC_ZERATUL_MODEL_ID
         ? PSIONIC_ZERATUL_MODEL_ID
-        : lowerTrimmed === "psionic/qwen4-35b-a3b" || lowerTrimmed === "qwen4-35b-a3b"
-          ? "local/pq4a"
-          : trimmed
+        : lowerTrimmed === "pq4a-confidential" || lowerTrimmed === "confidential/pq4a"
+          ? "openagents/pq4a-confidential"
+          : lowerTrimmed === "psionic/qwen4-35b-a3b" || lowerTrimmed === "qwen4-35b-a3b"
+            ? "local/pq4a"
+            : trimmed
     if (byId.has(id)) continue
+    const lowerId = id.toLowerCase()
+    const isCloudNamespace =
+      lowerId.startsWith("openagents/") || lowerId.startsWith("confidential/")
     const slashIdx = id.indexOf("/")
     const rawShortName = slashIdx >= 0 ? id.slice(slashIdx + 1) : id
     const isPq4aAlias =
       rawShortName.toLowerCase().includes("qwen4") ||
       rawShortName.toLowerCase().includes("pq4a")
-    const shortName = isPq4aAlias ? "PQ4A" : rawShortName
-    const local = id.startsWith("local/") || id.startsWith("psionic/") || isPq4aAlias
+    const shortName = isPq4aAlias
+      ? lowerId.includes("confidential")
+        ? "PQ4A Confidential"
+        : "PQ4A"
+      : rawShortName
+    const local =
+      !isCloudNamespace &&
+      (id.startsWith("local/") || id.startsWith("psionic/") || isPq4aAlias)
     byId.set(id, {
       id,
       name: shortName,
-      ...(isPq4aAlias ? { shortLabel: "PQ4A" } : {}),
+      ...(isPq4aAlias ? { shortLabel: lowerId.includes("confidential") ? "PQ4A TEE" : "PQ4A" } : {}),
       local,
       supportsReasoning: true,
       supportsTools: true,

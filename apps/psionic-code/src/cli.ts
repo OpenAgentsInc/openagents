@@ -280,18 +280,21 @@ async function prepareSessionContext(parsed: ParsedCliArgs, headless: boolean) {
     `configured context cwd=${effectiveCwd} bare=${Boolean(parsed.bare)} continue=${Boolean(parsed.continueSession)} resume=${parsed.resume ?? "none"}`,
     { headless }
   )
-  const agentTargetModel =
-    !parsed.model &&
+  const isZeratulAgent = Boolean(
     parsed.agent &&
     ["zeratul", "psionic/zeratul", "agent/zeratul"].includes(parsed.agent.trim().toLowerCase())
-      ? "psionic/zeratul"
-      : undefined
+  )
+  const agentTargetModel = !parsed.model && isZeratulAgent ? "psionic/zeratul" : undefined
+  const effectiveExecutionStrategy: "zeratul-crafted" | undefined = isZeratulAgent
+    ? "zeratul-crafted"
+    : undefined
   return {
     ok: true as const,
     effectiveCwd,
     worktreeHandle,
     envOverrides,
     effectiveModel: parsed.model ?? agentTargetModel ?? envOverrides.model,
+    effectiveExecutionStrategy,
     effectiveEffort: parsed.reasoningEffort ?? envOverrides.effortLevel,
     promptResolution
   }
@@ -331,8 +334,10 @@ async function runChatOrPrint(
       allowHosts: parsed.allowHosts,
       standalone: parsed.standalone,
       json: parsed.json,
+      mode: parsed.explicitMode ? parsed.executionMode : undefined,
       model: ctx.effectiveModel,
       baseUrl: parsed.baseUrl,
+      executionStrategy: ctx.effectiveExecutionStrategy,
       systemPrompt: ctx.promptResolution.systemPrompt,
       permissionMode: parsed.permissionMode,
       reasoningEffort: ctx.effectiveEffort
@@ -437,6 +442,7 @@ async function runChatOrPrint(
       worktree: ctx.worktreeHandle,
       worktreeCleanup: parsed.worktreeCleanup,
       model: ctx.effectiveModel,
+      executionStrategy: ctx.effectiveExecutionStrategy,
       maxTurns: parsed.maxTurns,
       maxBudgetUsd: parsed.maxBudgetUsd,
       bare: parsed.bare,
@@ -546,6 +552,7 @@ async function runChatOrPrint(
       mode: effectiveMode,
       baseUrl: parsed.baseUrl,
       model: effectiveModel,
+      executionStrategy: ctx.effectiveExecutionStrategy,
       permissionMode: parsed.permissionMode,
       reasoningEffort: ctx.effectiveEffort
     })
@@ -566,6 +573,7 @@ async function runChatOrPrint(
     profiler: runState.profiler,
     mode: effectiveMode,
     model: effectiveModel,
+    executionStrategy: ctx.effectiveExecutionStrategy,
     fallbackModel: parsed.fallbackModel,
     dangerouslySkipPermissions: parsed.dangerouslySkipPermissions,
     allowDangerouslySkipPermissions: parsed.allowDangerouslySkipPermissions,
@@ -1116,6 +1124,7 @@ export const Handlers = Runtime.handlers(Commands, {
       mode,
       baseUrl: p.baseUrl,
       model: ctx.effectiveModel,
+      executionStrategy: ctx.effectiveExecutionStrategy,
       systemPrompt: ctx.promptResolution.baseSystemPrompt,
       reasoningEffort: ctx.effectiveEffort,
       permissionMode: p.permissionMode,
@@ -1234,11 +1243,21 @@ export const Handlers = Runtime.handlers(Commands, {
     status: serviceActionHandler(["service", "status"], "status"),
     logs: serviceActionHandler(["service", "logs"], "logs")
   },
-  pair: routeHandler(["pair"], async (p) =>
-    (await import("./modes/pairMode.ts")).runPairMode({
+  pair: routeHandler(["pair"], async (p) => {
+    const isZeratulPairAgent = Boolean(
+      p.agent && ["zeratul", "psionic/zeratul", "agent/zeratul"].includes(p.agent.trim().toLowerCase())
+    )
+    const pairModel = p.model ?? (isZeratulPairAgent ? "psionic/zeratul" : undefined)
+    return (await import("./modes/pairMode.ts")).runPairMode({
       cwd: p.cwd,
       daemonDir: p.daemonDir,
       port: p.daemonPort,
+      mode: p.explicitMode ? p.executionMode : undefined,
+      model: pairModel,
+      baseUrl: p.baseUrl,
+      executionStrategy: isZeratulPairAgent ? "zeratul-crafted" : undefined,
+      permissionMode: p.permissionMode,
+      reasoningEffort: p.reasoningEffort,
       extraUrls: p.pairExtraUrls,
       hostName: p.pairHostName,
       remote: p.pairRemote,
@@ -1248,7 +1267,7 @@ export const Handlers = Runtime.handlers(Commands, {
       once: p.pairOnce,
       json: p.json
     })
-  ),
+  }),
   attach: daemonActionHandler(["attach"], "attach"),
   logs: daemonActionHandler(["logs"], "logs"),
   stop: daemonActionHandler(["stop"], "stop-session"),

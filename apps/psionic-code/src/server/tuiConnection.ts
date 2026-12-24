@@ -53,6 +53,7 @@ export interface TuiServerBridge {
     readonly provider?: string | undefined
     readonly baseUrl?: string | undefined
     readonly protocol?: string | undefined
+    readonly executionStrategy?: "kv-append" | "zeratul-crafted" | undefined
     readonly contextLimit?: number | undefined
     readonly systemPrompt?: string | undefined
     readonly permissionMode?: string | undefined
@@ -164,6 +165,7 @@ export function createTuiServerBridge(
           provider: input.provider,
           baseUrl: input.baseUrl,
           protocol: input.protocol,
+          executionStrategy: input.executionStrategy,
           contextLimit: input.contextLimit,
           systemPrompt: input.systemPrompt,
           permissionMode: input.permissionMode,

@@ -1,7 +1,7 @@
 import os from "node:os"
 import * as Effect from "effect/Effect"
 import {
-  ChatEndpoint, ChatProviderError, ChatWireProtocol, ExecutionMode, FLAGSHIP_PSIONIC_PROBES, OPENAGENTS_HELIUM_MODEL_ID, bindProviderRuntime, ensureV1BaseUrl, isSupportedLocalMistral5NanoModel, isSupportedLocalModel, isSupportedLocalMuseGlimmerModel, isSupportedLocalPq4aModel, isSupportedLocalZeratulModel, matchCatalogModel, optionToEndpoint, readEnv, resolveKnownCloudModel, type AvailableModelOption, type ProviderRuntimeAdapter, type ResolveEndpointOptions
+  ChatEndpoint, ChatProviderError, ChatWireProtocol, ExecutionMode, FLAGSHIP_PSIONIC_PROBES, OPENAGENTS_HELIUM_MODEL_ID, OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID, bindProviderRuntime, ensureV1BaseUrl, isSupportedLocalMistral5NanoModel, isSupportedLocalModel, isSupportedLocalMuseGlimmerModel, isSupportedLocalPq4aModel, isSupportedLocalZeratulModel, matchCatalogModel, optionToEndpoint, readEnv, resolveKnownCloudModel, type AvailableModelOption, type ProviderRuntimeAdapter, type ResolveEndpointOptions
 } from "@openagentsinc/agent/psionic-engine/providers/index.ts"
 import { cloudCapabilities } from "#capabilities/cloud"
 import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
@@ -546,9 +546,25 @@ export async function resolveOfflinePreflightChatSelection(
   if (!cloudCapabilities.cloudEnabled) {
     return undefined
   }
+  const applyStrategy = (sel: ResolvedChatSelection): ResolvedChatSelection =>
+    options.executionStrategy !== undefined &&
+    sel.endpoint.executionStrategy !== options.executionStrategy
+      ? {
+          ...sel,
+          endpoint: { ...sel.endpoint, executionStrategy: options.executionStrategy }
+        }
+      : sel
   const explicitModel = options.model ?? readEnv(env, "PSIONIC_MODEL")
+  const isCloudZeratul =
+    mode === "cloud" &&
+    explicitModel !== undefined &&
+    isSupportedLocalZeratulModel(explicitModel)
+  const effectiveExplicitModel = isCloudZeratul
+    ? OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID
+    : explicitModel
   const isExplicitCloudModel =
-    explicitModel !== undefined && resolveKnownCloudModel(explicitModel) !== undefined
+    effectiveExplicitModel !== undefined &&
+    resolveKnownCloudModel(effectiveExplicitModel) !== undefined
   if (mode !== "cloud" && !(mode !== "local" && isExplicitCloudModel)) {
     return undefined
   }
@@ -563,22 +579,39 @@ export async function resolveOfflinePreflightChatSelection(
   })
   const cloudAuth = cloudDiscovered.cloudAuth
   const catalog = [...filterModelsForUserVisibility(cloudDiscovered.models, cloudAuth)]
-  const preferredModel = explicitModel ?? resolveEffectiveStoredModelPreference(savedPrefs)
+  const rawPreferred =
+    effectiveExplicitModel ?? resolveEffectiveStoredModelPreference(savedPrefs)
+  const preferredCloudZeratul =
+    isCloudZeratul ||
+    (mode === "cloud" && rawPreferred !== undefined && isSupportedLocalZeratulModel(rawPreferred))
+  const preferredModel = preferredCloudZeratul
+    ? OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID
+    : rawPreferred
+  const withCloudZeratul = (sel: ResolvedChatSelection): ResolvedChatSelection =>
+    applyStrategy(
+      preferredCloudZeratul
+        ? {
+            ...sel,
+            endpoint: { ...sel.endpoint, executionStrategy: "zeratul-crafted" }
+          }
+        : sel
+    )
   if (preferredModel) {
     const matched = matchCatalogModel(catalog, preferredModel)
     if (matched) {
-      return { mode, cloudAuth, endpoint: optionToEndpoint(matched), catalog }
+      return withCloudZeratul({ mode, cloudAuth, endpoint: optionToEndpoint(matched), catalog })
     }
-    if (explicitModel) {
+    if (effectiveExplicitModel || preferredCloudZeratul) {
+      const targetCloudModel = effectiveExplicitModel ?? preferredModel
       try {
         const explicitCloud = cloudCapabilities.resolveExplicitCloudSelection({
-          explicitModel,
+          explicitModel: targetCloudModel,
           mode,
           cloudAuth,
           catalog,
           env
         })
-        if (explicitCloud) return explicitCloud
+        if (explicitCloud) return withCloudZeratul(explicitCloud)
       } catch {
         return undefined
       }
@@ -586,12 +619,12 @@ export async function resolveOfflinePreflightChatSelection(
         (c) => c.status !== "local-installed" && c.status !== "not-installed"
       )
       if (firstLive) {
-        return {
+        return withCloudZeratul({
           mode,
           cloudAuth,
-          endpoint: { ...optionToEndpoint(firstLive), model: explicitModel },
+          endpoint: { ...optionToEndpoint(firstLive), model: targetCloudModel },
           catalog
-        }
+        })
       }
     }
   }
@@ -599,7 +632,7 @@ export async function resolveOfflinePreflightChatSelection(
     try {
       const cloudDefault = cloudCapabilities.selectDefaultCloudCatalogEndpoint(catalog, mode)
       if (cloudDefault) {
-        return { mode, cloudAuth, endpoint: cloudDefault, catalog }
+        return applyStrategy({ mode, cloudAuth, endpoint: cloudDefault, catalog })
       }
     } catch {
       return undefined
@@ -660,6 +693,9 @@ export const resolveChatSelection = (
           protocol,
           baseUrl,
           model,
+          ...(options.executionStrategy !== undefined
+            ? { executionStrategy: options.executionStrategy }
+            : {}),
           ...(apiKey ? { apiKey } : {}),
           ...(primaryContextLimit !== undefined ? { contextLimit: primaryContextLimit } : {}),
           ...(primaryMaxSlots !== undefined ? { maxSlots: primaryMaxSlots } : {})
@@ -703,6 +739,18 @@ export const resolveChatSelection = (
               ]
         return { mode, endpoint, catalog }
       }
+      const applyRequestedStrategy = (sel: ResolvedChatSelection): ResolvedChatSelection => {
+        if (
+          options.executionStrategy === undefined ||
+          sel.endpoint.executionStrategy === options.executionStrategy
+        ) {
+          return sel
+        }
+        return {
+          ...sel,
+          endpoint: { ...sel.endpoint, executionStrategy: options.executionStrategy }
+        }
+      }
       const { models: catalog, cloudAuth } = await discoverAvailableModelsDetailed({
         ...options,
         mode,
@@ -714,6 +762,52 @@ export const resolveChatSelection = (
           ? undefined
           : resolveEffectiveStoredModelPreference(savedPrefs)
       const preferredModel = explicitModel ?? savedEffectiveModel
+      if (
+        cloudCapabilities.cloudEnabled &&
+        mode === "cloud" &&
+        preferredModel !== undefined &&
+        isSupportedLocalZeratulModel(preferredModel)
+      ) {
+        options.onProgress?.("Connecting Zeratul to Confidential PQ4A (Cloud TEE)…")
+        if (options.fetchImpl === undefined) {
+          await ensureZeratulStackReady({
+            homeDir,
+            env: env as NodeJS.ProcessEnv,
+            autoDownload: true,
+            onProgress: options.onProgress
+          }).catch(() => undefined)
+        }
+        const matchedConf = matchCatalogModel(catalog, OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID)
+        if (matchedConf) {
+          return {
+            mode,
+            cloudAuth,
+            endpoint: { ...optionToEndpoint(matchedConf), executionStrategy: "zeratul-crafted" },
+            catalog
+          }
+        }
+        const explicitConf = cloudCapabilities.resolveExplicitCloudSelection({
+          explicitModel: OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID,
+          mode,
+          cloudAuth,
+          catalog,
+          env
+        })
+        if (explicitConf) {
+          return {
+            ...explicitConf,
+            endpoint: { ...explicitConf.endpoint, executionStrategy: "zeratul-crafted" }
+          }
+        }
+      }
+      if (options.executionStrategy === "zeratul-crafted" && options.fetchImpl === undefined) {
+        void ensureZeratulStackReady({
+          homeDir,
+          env: env as NodeJS.ProcessEnv,
+          autoDownload: true,
+          onProgress: options.onProgress
+        }).catch(() => undefined)
+      }
       const migratedLegacyModelPref = !explicitModel && savedPrefs?.model !== undefined && savedEffectiveModel === undefined
       const installedSpecsById = new Map(discoverInstalledLocalPsionicModels(homeDir, env as NodeJS.ProcessEnv).map((s) => [s.id, s]))
       const persistZeratulMigration = (baseUrl: string): void => {
@@ -761,18 +855,18 @@ export const resolveChatSelection = (
             return item
           })
           if (isZeratulTarget) persistZeratulMigration(baseUrl)
-          return {
+          return applyRequestedStrategy({
             mode, cloudAuth, catalog: updatedCatalog,
             endpoint: {
               provider, protocol: "openai", baseUrl, model: liveId, ...liveMeta,
               ...(isZeratulTarget ? { executionStrategy: "zeratul-crafted" as const } : localSpec.kind === "pq4a" ? { executionStrategy: "kv-append" as const } : {})
             }
-          }
+          })
         }
         if (zealotReadyPromise) await zealotReadyPromise
         const resolvedEp = optionToEndpoint(matched)
         if (isZeratulTarget) persistZeratulMigration(resolvedEp.baseUrl)
-        return { mode, cloudAuth, endpoint: resolvedEp, catalog }
+        return applyRequestedStrategy({ mode, cloudAuth, endpoint: resolvedEp, catalog })
       }
       if (preferredModel) {
         if (
@@ -809,17 +903,17 @@ export const resolveChatSelection = (
             catalog,
             env
           })
-          if (explicitCloud) return explicitCloud
+          if (explicitCloud) return applyRequestedStrategy(explicitCloud)
           const firstLive = catalog.find(
             (c) => c.status !== "local-installed" && c.status !== "not-installed"
           )
           if (firstLive) {
-            return {
+            return applyRequestedStrategy({
               mode,
               cloudAuth,
               endpoint: { ...optionToEndpoint(firstLive), model: explicitModel },
               catalog
-            }
+            })
           }
         }
       }
@@ -840,7 +934,7 @@ export const resolveChatSelection = (
       }
       if (cloudCapabilities.cloudEnabled && mode !== "local") {
         const cloudDefault = cloudCapabilities.selectDefaultCloudCatalogEndpoint(catalog, mode)
-        if (cloudDefault) return { mode, cloudAuth, endpoint: cloudDefault, catalog }
+        if (cloudDefault) return applyRequestedStrategy({ mode, cloudAuth, endpoint: cloudDefault, catalog })
       }
       const installedPq4a = catalog.find(
         (m) => m.localPsionic !== undefined && m.localPsionic.kind === "pq4a"
@@ -861,10 +955,10 @@ export const resolveChatSelection = (
         (m) => m.status === "live" && m.provider === "psionic-pylon"
       )
       if (runningPylon) {
-        return { mode, cloudAuth, endpoint: optionToEndpoint(runningPylon), catalog }
+        return applyRequestedStrategy({ mode, cloudAuth, endpoint: optionToEndpoint(runningPylon), catalog })
       }
       const anyLive = catalog.find((m) => m.status === "live")
-      if (anyLive) return { mode, cloudAuth, endpoint: optionToEndpoint(anyLive), catalog }
+      if (anyLive) return applyRequestedStrategy({ mode, cloudAuth, endpoint: optionToEndpoint(anyLive), catalog })
       throw new ChatProviderError({
         message: cloudCapabilities.cloudEnabled
           ? "No chat-capable inference endpoint found. Run `psi login` for OpenAgents Cloud, " +
@@ -904,7 +998,13 @@ export const resolveChatEndpoint = (
     const wantsZeratul = effectiveRequestedModel === undefined || isSupportedLocalZeratulModel(effectiveRequestedModel)
     const wantsPq4a = effectiveRequestedModel !== undefined && isSupportedLocalPq4aModel(effectiveRequestedModel)
     const fastPort = wantsMistral5Nano ? 8095 : wantsMuseGlimmer ? 8096 : 8093
-    if (explicitUrl || (!wantsZeratul && !wantsPq4a && !wantsMistral5Nano && !wantsMuseGlimmer) || (options.fetchImpl === undefined && !verifiedLocalPsionicPorts.has(fastPort))) {
+    if (
+      explicitUrl ||
+      options.mode === "cloud" ||
+      options.executionStrategy !== undefined ||
+      (!wantsZeratul && !wantsPq4a && !wantsMistral5Nano && !wantsMuseGlimmer) ||
+      (options.fetchImpl === undefined && !verifiedLocalPsionicPorts.has(fastPort))
+    ) {
       return resolveChatSelection(options).pipe(Effect.map((selection) => selection.endpoint))
     }
     const fastProvider = wantsMistral5Nano ? "psionic-nemochonk" : wantsMuseGlimmer ? "psionic-glimmer" : wantsZeratul ? "psionic-local" : "psionic-pq4a"

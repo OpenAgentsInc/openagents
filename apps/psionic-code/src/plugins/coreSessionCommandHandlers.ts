@@ -58,6 +58,7 @@ import {
   buildOpenAgentsCloudEndpoint,
   clearSessionCacheTelemetry,
   getSessionCacheTelemetry,
+  isCloudPq4aModelId,
   isOpenAgentsFullCatalogAdmin,
   isPubliclyVisibleModelOption,
   isSupportedLocalMistral5NanoModel,
@@ -65,6 +66,7 @@ import {
   isSupportedLocalMuseGlimmerModel,
   isSupportedLocalZeratulModel,
   matchCatalogModel,
+  OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID,
   optionToEndpoint,
   PSIONIC_ZERATUL_MODEL_ID,
   PSIONIC_ZERATUL_PICKER_LABEL,
@@ -873,6 +875,44 @@ export const SESSION_AND_SURFACE_COMMAND_HANDLERS: Readonly<Record<string, Comma
           `Zealot System One:     ${disk.allArtifactsReady ? `ready (${disk.cartridges.length}/5 ZCT1 v2 cartridges verified)` : `missing [${disk.missingItems.join(", ")}]`}`,
           "Usage: /agent zeratul | /agent pq4a | /agent status  (or press Shift+Tab to cycle)"
         ].join("\n")
+      }
+    }
+    const curEp = ctx.getEndpoint()
+    if (lower === "zeratul" || lower === "psionic/zeratul" || lower === "agent/zeratul") {
+      if (isCloudPq4aModelId(curEp.model)) {
+        void ensureZeratulStackReady({ homeDir: ctx.getHomeDir?.() }).catch(() => undefined)
+        const nextEndpoint = { ...curEp, executionStrategy: "zeratul-crafted" as const }
+        ctx.setEndpoint(nextEndpoint)
+        return {
+          kind: "output",
+          text: `Activated Zeratul crafted strategy on ${nextEndpoint.model} (${nextEndpoint.provider} · strategy=zeratul-crafted).`,
+          switchedEndpoint: nextEndpoint
+        }
+      }
+      if (cloudCapabilities.cloudEnabled && ctx.getMode() === "cloud") {
+        const cloudAuth = ctx.getCloudAuth()
+        if (cloudAuth) {
+          void ensureZeratulStackReady({ homeDir: ctx.getHomeDir?.() }).catch(() => undefined)
+          const nextEndpoint = {
+            ...buildOpenAgentsCloudEndpoint(cloudAuth, OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID),
+            executionStrategy: "zeratul-crafted" as const
+          }
+          ctx.setEndpoint(nextEndpoint)
+          return {
+            kind: "output",
+            text: `Activated Zeratul on Confidential PQ4A (${nextEndpoint.model} · ${nextEndpoint.provider} · strategy=zeratul-crafted).`,
+            switchedEndpoint: nextEndpoint
+          }
+        }
+      }
+    }
+    if ((lower === "pq4a" || lower === "raw") && isCloudPq4aModelId(curEp.model)) {
+      const nextEndpoint = { ...curEp, executionStrategy: "kv-append" as const }
+      ctx.setEndpoint(nextEndpoint)
+      return {
+        kind: "output",
+        text: `Switched ${nextEndpoint.model} to raw PQ4A transcript strategy (${nextEndpoint.provider} · strategy=kv-append).`,
+        switchedEndpoint: nextEndpoint
       }
     }
     const targetModel =

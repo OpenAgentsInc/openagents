@@ -46,8 +46,10 @@ psi login --email you@domain.com
 psi login --api-key oa_live_...
 psi whoami
 
-# Cloud mode with explicit reasoning effort
+# Cloud mode with explicit reasoning effort or Confidential Cloud PQ4A (zero local Metal lock)
 psi --cloud -m neon --effort high
+psi --agent zeratul -m openagents/pq4a-confidential
+psi pair --cloud
 
 # Headless one-shot prompt or CI scripting
 psi -p "Find and fix the failing unit tests"

@@ -117,6 +117,7 @@ export interface CreateManagedSessionInput {
   readonly model?: string | undefined
   readonly baseUrl?: string | undefined
   readonly executionMode?: ExecutionMode | undefined
+  readonly executionStrategy?: "kv-append" | "zeratul-crafted" | undefined
   readonly endpoint?: ChatEndpoint | undefined
   readonly systemPrompt?: string | undefined
   readonly permissionMode?: AgentPermissionMode | undefined

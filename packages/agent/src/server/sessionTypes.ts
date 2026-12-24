@@ -97,6 +97,7 @@ export interface SessionEndpointPatch {
   readonly provider?: string | undefined
   readonly baseUrl?: string | undefined
   readonly protocol?: string | undefined
+  readonly executionStrategy?: "kv-append" | "zeratul-crafted" | undefined
   readonly contextLimit?: number | undefined
 }
 

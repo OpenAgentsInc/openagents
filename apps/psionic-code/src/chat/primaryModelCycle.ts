@@ -217,8 +217,9 @@ export function buildPrimaryModelCycleList(input: {
       const lower = id.trim().toLowerCase()
       if (lower === OPENAGENTS_NEON_MODEL_ID) return 0
       if (lower === OPENAGENTS_CARBON_MODEL_ID) return 1
-      if (lower === "openagents/pq4a") return 2
-      return 3
+      if (lower === "openagents/pq4a-confidential") return 2
+      if (lower === "openagents/pq4a") return 3
+      return 4
     }
     const sortedCloud = [...cloudOpts].sort((a, b) => priorityRank(a.id) - priorityRank(b.id))
     for (const opt of sortedCloud) {

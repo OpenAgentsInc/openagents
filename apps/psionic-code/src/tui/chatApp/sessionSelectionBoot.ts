@@ -190,6 +190,7 @@ export function createChatAppSelectionBootstrapper(
           mode: nextMode,
           baseUrl: options.baseUrl,
           model: options.model,
+          executionStrategy: options.executionStrategy,
           apiKey: options.apiKey,
           ...(preferDefaultZeratul ? { preferDefaultZeratul: true } : {}),
           onProgress: (msg) => {

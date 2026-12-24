@@ -524,6 +524,7 @@ export interface ResolveEndpointOptions {
   readonly baseUrl?: string | undefined
   readonly wireApi?: "chat" | "responses" | undefined
   readonly model?: string | undefined
+  readonly executionStrategy?: TurnExecutionStrategy | undefined
   readonly apiKey?: string | undefined
   readonly env?: Readonly<Record<string, string | undefined>> | undefined
   readonly homeDir?: string | undefined
@@ -723,6 +724,31 @@ const NON_CHAT_MODEL_PATTERNS: ReadonlyArray<RegExp> = [
 export const OPENAGENTS_NEON_MODEL_ID = "google/gemini-4-neon" as const
 export const OPENAGENTS_CARBON_MODEL_ID = "google/gemini-4-carbon" as const
 export const OPENAGENTS_HELIUM_MODEL_ID = "google/gemini-helium" as const
+export const OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID = "openagents/pq4a-confidential" as const
+export const OPENAGENTS_PQ4A_MODEL_ID = "openagents/pq4a" as const
+
+export const OPENAGENTS_PQ4A_CONFIDENTIAL_ALIASES: ReadonlyArray<string> = [
+  "pq4a-confidential",
+  "confidential/pq4a",
+  "confidential/psionic-qwen4",
+  "confidential/psionic-qwen4-35b-a3b",
+  "pq4a-tee",
+  "qwen4-35b-a3b-tee",
+  "psionic/qwen4-tee"
+]
+
+export function isCloudPq4aModelId(modelId: string | undefined | null): boolean {
+  if (!modelId) return false
+  const lower = modelId.trim().toLowerCase()
+  if (lower.length === 0 || lower.startsWith("local/")) return false
+  return (
+    lower === OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID ||
+    lower === OPENAGENTS_PQ4A_MODEL_ID ||
+    lower === "openagents/psionic-qwen4" ||
+    lower === "psionic-qwen4" ||
+    OPENAGENTS_PQ4A_CONFIDENTIAL_ALIASES.includes(lower)
+  )
+}
 
 export interface OpenAgentsCoreCloudModel {
   readonly id: string
@@ -747,7 +773,12 @@ const KNOWN_CLOUD_MODEL_LOOKUP: ReadonlyArray<OpenAgentsCoreCloudModel> = [
     aliases: ["carbon", "gemini-4-carbon", "gemini-carbon", "openagents/carbon"]
   },
   {
-    id: "openagents/pq4a",
+    id: OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID,
+    label: "Confidential PQ4A (TEE)",
+    aliases: OPENAGENTS_PQ4A_CONFIDENTIAL_ALIASES
+  },
+  {
+    id: OPENAGENTS_PQ4A_MODEL_ID,
     label: "PQ4A (TPU & Swarm)",
     aliases: ["openagents/psionic-qwen4", "psionic-qwen4"]
   },

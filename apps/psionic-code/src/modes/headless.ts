@@ -239,6 +239,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
           resumeSessionId: options.resumeSessionId,
           model: options.model,
           baseUrl: options.baseUrl,
+          executionStrategy: options.executionStrategy,
           systemPrompt: options.systemPrompt,
           permissionMode: options.permissionMode,
           reasoningEffort: options.reasoningEffort,

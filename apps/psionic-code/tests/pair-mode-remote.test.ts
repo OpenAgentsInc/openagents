@@ -414,7 +414,11 @@ describe("psi pair --remote & --no-remote (#15035)", () => {
           authorization: `Bearer ${redeemed.sessionToken}`,
           "content-type": "application/json"
         },
-        body: JSON.stringify({ cwd: tmpDir })
+        body: JSON.stringify({
+          cwd: tmpDir,
+          model: "local/pq4a",
+          baseUrl: "http://127.0.0.1:8093/v1"
+        })
       })
       expect(sessionRes.status).toBe(200)
     } finally {
@@ -466,7 +470,11 @@ describe("psi pair --remote & --no-remote (#15035)", () => {
       const sess1 = await fetch(`http://127.0.0.1:${offer1.gatewayPort}/api/session`, {
         method: "POST",
         headers: { authorization: `Bearer ${token1}`, "content-type": "application/json" },
-        body: JSON.stringify({ cwd: tmpDir })
+        body: JSON.stringify({
+          cwd: tmpDir,
+          model: "local/pq4a",
+          baseUrl: "http://127.0.0.1:8093/v1"
+        })
       })
       expect(sess1.status).toBe(200)
     } finally {
@@ -525,7 +533,11 @@ describe("psi pair --remote & --no-remote (#15035)", () => {
       const sess2 = await fetch(`http://127.0.0.1:${offer2.gatewayPort}/api/session`, {
         method: "POST",
         headers: { authorization: `Bearer ${token2}`, "content-type": "application/json" },
-        body: JSON.stringify({ cwd: tmpDir })
+        body: JSON.stringify({
+          cwd: tmpDir,
+          model: "local/pq4a",
+          baseUrl: "http://127.0.0.1:8093/v1"
+        })
       })
       expect(sess2.status).toBe(200)
     } finally {

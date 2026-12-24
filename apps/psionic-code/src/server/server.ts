@@ -43,7 +43,8 @@ import {
 import { cloudCapabilities } from "#capabilities/cloud"
 import { walletCapabilities } from "#capabilities/wallet"
 import type { AgentPermissionMode, ToolApprovalRequest } from "../chat/permissions.ts"
-import type { ChatEndpoint, ChatTurnEvent } from "../chat/provider.ts"
+import type { ReasoningEffortProfile } from "../chat/preferences.ts"
+import type { ChatEndpoint, ChatTurnEvent, ExecutionMode } from "../chat/provider.ts"
 import type { ChatSessionOptions } from "../chat/session.ts"
 import {
   getSharedHostMemoryGuard,
@@ -96,6 +97,12 @@ export interface PsionicDaemonServerOptions {
   readonly maxEventBufferSize?: number | undefined
   readonly fetchImpl?: typeof fetch | undefined
   readonly sessionFactory?: DaemonSessionFactory | undefined
+  readonly mode?: ExecutionMode | undefined
+  readonly model?: string | undefined
+  readonly baseUrl?: string | undefined
+  readonly executionStrategy?: "kv-append" | "zeratul-crafted" | undefined
+  readonly permissionMode?: AgentPermissionMode | undefined
+  readonly reasoningEffort?: ReasoningEffortProfile | undefined
   readonly defaultEndpoint?: ChatEndpoint | undefined
   readonly defaultSessionOptions?: ChatSessionOptions | undefined
   readonly defaultTools?: ReadonlyArray<WorkspaceTool> | undefined
@@ -390,6 +397,12 @@ export class PsionicDaemonServer {
           homeDir: self.options.homeDir,
           sessionsDir: effectiveSessionsDir,
           persistSession: self.options.persistSession,
+          mode: self.options.mode,
+          model: self.options.model,
+          baseUrl: self.options.baseUrl,
+          executionStrategy: self.options.executionStrategy,
+          permissionMode: self.options.permissionMode,
+          reasoningEffort: self.options.reasoningEffort,
           fetchImpl: self.options.fetchImpl,
           sessionFactory: self.options.sessionFactory,
           defaultEndpoint: self.options.defaultEndpoint,
