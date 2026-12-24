@@ -141,7 +141,8 @@ export function detectMaskedVerificationCommand(command: string): boolean {
   return MASKED_EXIT_COMMAND_PATTERNS.some((re) => re.test(trimmed))
 }
 
-const SAFE_TEMP_REDIRECT_RE = /(?:[0-9]|&)?>>?\s*(?:\/dev\/null|\/tmp\/[^\s;|&)'"]+)/g
+const SAFE_TEMP_REDIRECT_RE =
+  /(?:[0-9]|&)?>>?\s*(?:\/dev\/null|\/dev\/tcp\/[^\s;|&)'"]+|\/tmp\/[^\s;|&)'"]+)/g
 
 const COMPREHENSIVE_SELFTEST_CMD_RE =
   /(?:\/tmp\/(?:selftest|verify|check_|test_)[A-Za-z0-9_.-]*|\b(?:pytest|vitest|jest|cargo\s+test|go\s+test|make\s+(?:test|check)|npm\s+test|pnpm\s+(?:--dir\s+\S+\s+)?test|bun\s+test|node\s+--test|python3?\s+\S*(?:benchmark|selftest|verify|test_)\S*\.py)\b)/i
@@ -156,7 +157,7 @@ const LOCAL_PIP_VERIFY_CLAUSE_RE =
   /\b(?:uv\s+)?pip3?\s+install\b[^\n;&|]*(?:--index-url(?:=|\s+)https?:\/\/(?:localhost|127\.0\.0\.1)\b|--find-links\b|--dry-run\b)[^\n;&|]*/g
 
 const MUTATING_BASH_TOKEN_RE =
-  /(?:^|[^0-9>])>(?!&)|>>|\b(?:rm|mv|cp|mkdir|rmdir|touch|chmod|chown|ln|truncate|sed\s+-i|perl\s+-i|tee|dd\s+[^|;&]*\bof=(?!\/dev\/null|\/tmp\/)|patch|install|git\s+(?:commit|push|reset|rebase|filter-branch|filter-repo|checkout|switch|merge|cherry-pick|clean|gc|init|clone|bundle|tag|am|apply|rm|mv)|apt(?:-get)?\s+(?:install|remove|purge)|(?:uv\s+)?pip3?\s+install|npm\s+(?:install|ci)|pnpm\s+(?:add|install)|cargo\s+build|make\b|cmake\b|gcc\b|g\+\+\b|clang\b|rustc\b|nginx\b(?!\s+-[tvT]\b)|pypiserver\b|service\b|systemctl\b|supervisorctl\b|kill\b|pkill\b)\b/
+  /(?:^|[^0-9>])>(?!&)|>>|\b(?:rm|mv|cp|mkdir|rmdir|touch|chmod|chown|ln|truncate|sed\s+-i|perl\s+-i|tee|dd\s+[^|;&]*\bof=(?!\/dev\/null|\/tmp\/)|patch|install|git\s+(?:commit|push|reset|rebase|filter-branch|filter-repo|checkout|switch|merge|cherry-pick|clean|gc|init|clone|bundle|tag|am|apply|rm|mv|update-ref)|apt(?:-get)?\s+(?:install|remove|purge)|(?:uv\s+)?pip3?\s+install|npm\s+(?:install|ci)|pnpm\s+(?:add|install)|cargo\s+build|make\b|cmake\b|gcc\b|g\+\+\b|clang\b|rustc\b|nginx\b(?!\s+-[tvT]\b)|pypiserver\b|service\b|systemctl\b|supervisorctl\b|kill\b|pkill\b)\b/
 
 export function isReadOnlyBashCommand(command: string): boolean {
   const trimmed = command

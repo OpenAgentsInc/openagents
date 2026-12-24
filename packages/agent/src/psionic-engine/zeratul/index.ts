@@ -88,6 +88,24 @@ export {
 } from "./telemetry.ts"
 
 export {
+  PromptInterfaceKind,
+  PromptCheckStatus,
+  PromptRemoteInterface,
+  PromptPortRequirement,
+  PromptPathRequirement,
+  PromptAcceptanceContract,
+  extractPromptAcceptanceContract,
+  isStrictlyReadOnlyForPromptGate,
+  extractInlineTempScripts,
+  classifyBashMutationForPromptGate,
+  ZeratulPromptGate,
+  type PromptGateViolation,
+  type PromptGateCheckState,
+  type PromptGateStopEvaluation,
+  type PromptGateMutationClass
+} from "./promptGate.ts"
+
+export {
   ZERATUL_CANONICAL_MODEL_ID,
   ZERATUL_MODEL_ALIASES,
   isZeratulModelIdentifier,

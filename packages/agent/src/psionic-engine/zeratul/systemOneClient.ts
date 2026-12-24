@@ -889,7 +889,13 @@ export function auditDiffSecurityEffect(input: {
 
 export interface ZeratulVerifyVerdict {
   readonly allowStop: boolean
-  readonly label: "ACCEPT" | "REJECT_UNVERIFIED" | "REJECT_FAILED" | "REJECT_MASKED" | "REJECT_PREMATURE"
+  readonly label:
+    | "ACCEPT"
+    | "REJECT_UNVERIFIED"
+    | "REJECT_FAILED"
+    | "REJECT_MASKED"
+    | "REJECT_PREMATURE"
+    | "REJECT_PROMPT_GATE"
   readonly directive?: string | undefined
   readonly latencyMs: number
   readonly source: "cartridge" | "systemone" | "layer1"

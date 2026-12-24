@@ -26,6 +26,7 @@ import {
   selectToolsForZeratulPhase,
   type CompiledZeratulRoundContext
 } from "./contextCompiler.ts"
+import { ZeratulPromptGate } from "./promptGate.ts"
 import {
   discoverWorkspaceCandidateSkeletons,
   isNoisyBuildOrErrorLogCommand,
@@ -155,7 +156,12 @@ function readNumberField(
 }
 
 function parseExitCodeFromBashOutput(output: string, ok: boolean): number {
-  const match = /(?:exit\s+code|exited\s+with|status)[:=\s]+(-?\d+)/i.exec(output)
+  const containerHdr = /^\[container\s+[^\]]+\]\s+exit\s+(-?\d+)\b/i.exec(output.trimStart())
+  if (containerHdr && containerHdr[1]) {
+    const code = Number.parseInt(containerHdr[1], 10)
+    if (Number.isFinite(code)) return code
+  }
+  const match = /(?:exit\s+code|exited\s+with|exit\s+status)[:=\s]+(-?\d+)/i.exec(output)
   if (match && match[1]) {
     const code = Number.parseInt(match[1], 10)
     if (Number.isFinite(code)) return code
@@ -241,6 +247,7 @@ export interface ZeratulControllerInit {
 
 export class ZeratulTurnController {
   readonly memory: ZeratulWorkingMemory
+  readonly promptGate: ZeratulPromptGate
   private readonly init: ZeratulControllerInit
   private readonly startedAtMs: number = performance.now()
   private resolvedEndpoint: DecisionEndpoint | undefined
@@ -267,6 +274,7 @@ export class ZeratulTurnController {
     this.init = init
     this.memory = init.memory
     this.memory.updateGoalFromTurnPrompt(init.prompt)
+    this.promptGate = new ZeratulPromptGate(init.prompt)
     this.turnStartEditEpoch = this.memory.getEditEpoch()
     this.resolvedEndpoint = init.explicitZealotEndpoint
     const disk = inspectZeratulZealotStackOnDisk({
@@ -425,6 +433,7 @@ export class ZeratulTurnController {
 
       const compiled = compileZeratulRoundContext({
         memory: self.memory,
+        promptGate: self.promptGate,
         cwd: self.init.displayCwd ?? self.init.cwd,
         baseSystemInstruction: input.baseSystemInstruction,
         route: routeDecision.route,
@@ -498,6 +507,7 @@ export class ZeratulTurnController {
               command: "agent(subagent)",
               outputExcerpt: exec.output.slice(0, 600)
             })
+            self.promptGate.observeExternalSpecialistMutation(exec.output)
           }
         }
 
@@ -644,6 +654,10 @@ export class ZeratulTurnController {
             securityFindings: audit.findings,
             updatedContent: updatedDiskContent
           })
+          self.promptGate.observeFileMutation({
+            path: targetPath,
+            content: updatedDiskContent ?? newStr
+          })
 
           stepSummaries.push({
             name: exec.toolName,
@@ -671,6 +685,13 @@ export class ZeratulTurnController {
           const exitCode = parseExitCodeFromBashOutput(exec.output, exec.ok)
           const readOnlyBash = isReadOnlyBashCommand(command)
           const explicitVerify = isVerificationShellCommand(command)
+
+          self.promptGate.observeBashExecution({
+            command: command || "bash",
+            exitCode,
+            ok: exec.ok,
+            output: exec.output
+          })
 
           self.memory.recordToolOutput({
             round: self.memory.getRoundsExecuted() + 1,
@@ -757,6 +778,7 @@ export class ZeratulTurnController {
 
   shouldForcePostEscalationSynthesis(): boolean {
     if (this.system2Escalations <= 0) return false
+    if (!this.promptGate.isSatisfied()) return false
     const roundsSince = this.memory.getRoundsSinceSystem2Escalation()
     if (roundsSince === undefined || roundsSince < 2) return false
     const latestVer = this.memory.getLatestVerification()
@@ -782,7 +804,10 @@ export class ZeratulTurnController {
         .getVerificationHistory()
         .filter((v) => !v.passed).length
       const hasCleanPostEditVerify =
-        editsThisTurn > 0 && !self.memory.hasUnverifiedEdits() && Boolean(latestVer?.passed)
+        editsThisTurn > 0 &&
+        !self.memory.hasUnverifiedEdits() &&
+        Boolean(latestVer?.passed) &&
+        self.promptGate.isSatisfied()
 
       let trigger: ZeratulProactiveEscalationDecision["trigger"] | undefined
       let reason = ""
@@ -849,12 +874,16 @@ export class ZeratulTurnController {
             `--- ${o.toolName} (${o.commandOrTarget}) ---\n${o.prunedOutput.slice(0, 600)}`
         )
 
+      const promptGateSummary = self.promptGate.hasActiveContract()
+        ? self.promptGate.formatForContext(900)
+        : ""
       const rawBrief = [
         `[System-Two Surgical Escalation (${trigger})]`,
         `Workspace: ${workspaceDir}`,
         "",
         "[Objective]",
         goal.objective.slice(0, 4_800),
+        ...(promptGateSummary ? ["", "[PromptGate Acceptance Contract]", promptGateSummary] : []),
         ...(envSnap ? ["", "[Environment Snapshot]", envSnap.slice(0, 750)] : []),
         ...(edits.length > 0 ? ["", "[Local Edits So Far]", ...edits] : []),
         ...(recentSteps.length > 0 ? ["", "[Recent Local Steps]", ...recentSteps] : []),
@@ -870,7 +899,7 @@ export class ZeratulTurnController {
         "[Execution Contract]",
         `1. Complete and verify the entire Objective inside ${workspaceDir} using bash, read, edit, and write (pass git -c user.name=... -c user.email=... inline rather than mutating .git/config).`,
         "2. For binary/SQLite/hex/math/LaTeX/optimization or scheduling tasks, write and run ONE deterministic script to compute exact outputs and verify every threshold.",
-        `3. Detach any required background daemons cleanly (setsid ... </dev/null >/tmp/daemon.log 2>&1 &) and verify live sockets/HTTP responses + client stderr in a separate command. Run an end-to-end /tmp/selftest_* check, then clean temporary test artifacts cleanly (use git --git-dir=... update-ref -d rather than rm inside .git/objects, and re-verify permissions).`,
+        `3. Detach any required background daemons cleanly (setsid ... </dev/null >/tmp/daemon.log 2>&1 &) and verify live sockets/HTTP responses + client stderr in a separate command. Run an end-to-end /tmp/selftest_* check exercising every prompt interface verbatim, clean up ONLY temporary client artifacts under /tmp/ (do NOT delete verified target outputs or pushed repo refs after your self-test passes), and finish with a 100% read-only liveness & output check.`,
         "4. Return a concise (< 200 words) factual summary of modified files and verification outputs."
       ].join("\n")
 
@@ -927,13 +956,17 @@ export class ZeratulTurnController {
           command: "agent(tier=escalate)",
           outputExcerpt: pruned.prunedText
         })
-        self.memory.recordVerification({
-          command: "agent(tier=escalate)",
-          exitCode: 0,
-          prunedOutput: pruned.prunedText,
-          rawLineCount: pruned.rawLineCount,
-          keptLineCount: pruned.keptLineCount
-        })
+        self.promptGate.observeExternalSpecialistMutation(input.rawOutput || pruned.prunedText)
+        const promptGateActive = self.promptGate.hasActiveContract()
+        if (!promptGateActive) {
+          self.memory.recordVerification({
+            command: "agent(tier=escalate)",
+            exitCode: 0,
+            prunedOutput: pruned.prunedText,
+            rawLineCount: pruned.rawLineCount,
+            keptLineCount: pruned.keptLineCount
+          })
+        }
         self.memory.noteRoundCompleted([
           {
             name: "agent",
@@ -944,7 +977,9 @@ export class ZeratulTurnController {
         ])
         self.memory.noteSystem2SpecialistCompleted(pruned.prunedText)
         self.memory.setPendingVerifyDirective(
-          "System-Two specialist has ALREADY implemented, verified, and cleaned up the workspace (see SpecialistVerifiedSummary and [RecentToolOutputs]). Do NOT overwrite working files created by the specialist — run at most ONE quick read-only `ls`/`stat` check if needed, or emit your concise final summary immediately with NO tool calls."
+          promptGateActive
+            ? "System-Two specialist finished editing the workspace. Do NOT overwrite working files — directly verify every remaining [PromptGate] check via `bash` (exact protocol/interface check + final 100% read-only liveness & integrity check with zero subsequent mutations) before stopping."
+            : "System-Two specialist has ALREADY implemented, verified, and cleaned up the workspace (see SpecialistVerifiedSummary and [RecentToolOutputs]). Do NOT overwrite working files created by the specialist — run at most ONE quick read-only `ls`/`stat` check if needed, or emit your concise final summary immediately with NO tool calls."
         )
       }
     })
@@ -974,6 +1009,22 @@ export class ZeratulTurnController {
       const goalSpec = self.memory.getGoalSpec()
       const checklistItemCount =
         goalSpec.acceptanceCriteria.length + goalSpec.constraints.length
+
+      // Deterministic Step-0 Prompt-Derived Acceptance Gate (exact interface, anti-protocol-downgrade,
+      // no-mutation-after-verify, and post-cleanup daemon/path liveness).
+      const promptGateEval = self.promptGate.evaluateStopGate()
+      if (!promptGateEval.allowStop && promptGateEval.directive) {
+        self.verifyRejects += 1
+        self.memory.setPendingVerifyDirective(promptGateEval.directive)
+        return {
+          allowStop: false,
+          label: "REJECT_PROMPT_GATE",
+          directive: promptGateEval.directive,
+          latencyMs: 0,
+          source: "layer1"
+        }
+      }
+
       const verdict = yield* verifyTurnCompletionEffect({
         goalPrompt: goalSpec.objective,
         assistantText: input.assistantText,

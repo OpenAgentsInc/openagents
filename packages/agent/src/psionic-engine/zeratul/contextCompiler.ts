@@ -13,6 +13,7 @@
 import { formatHashline } from "../../tools/workspace/hashline.ts"
 import type { ToolWireDefinition } from "../../tools/workspaceTools.ts"
 import type { ChatMessage } from "../providers/index.ts"
+import type { ZeratulPromptGate } from "./promptGate.ts"
 import type { ZeratulRouteTier } from "./systemOneClient.ts"
 import type { ZeratulWorkingMemory } from "./workingMemory.ts"
 
@@ -130,6 +131,7 @@ function capCharsToTokens(text: string, maxTokens: number, headFraction = 0.65):
 
 export interface CompileZeratulRoundContextInput {
   readonly memory: ZeratulWorkingMemory
+  readonly promptGate?: ZeratulPromptGate | undefined
   readonly cwd?: string | undefined
   readonly baseSystemInstruction?: string | undefined
   readonly route: ZeratulRouteTier
@@ -219,11 +221,13 @@ export function compileZeratulRoundContext(
     )
   }
   const roundsSinceS2 = input.memory.getRoundsSinceSystem2Escalation()
+  const promptGateSatisfied = input.promptGate ? input.promptGate.isSatisfied() : true
   if (
     roundsSinceS2 !== undefined &&
     roundsSinceS2 >= 1 &&
     !input.memory.hasUnverifiedEdits() &&
-    input.memory.getLatestVerification()?.passed
+    input.memory.getLatestVerification()?.passed &&
+    promptGateSatisfied
   ) {
     urgentLines.push(
       "SPECIALIST VERIFIED COMPLETE: System-Two specialist completed and verified the solution, and your post-escalation check passed. Emit your concise final summary NOW with NO tool calls."
@@ -246,7 +250,8 @@ export function compileZeratulRoundContext(
     if (
       input.memory.getEditEpoch() > 0 &&
       !input.memory.hasUnverifiedEdits() &&
-      input.memory.getLatestVerification()?.passed
+      input.memory.getLatestVerification()?.passed &&
+      promptGateSatisfied
     ) {
       urgentLines.push(
         "COMPLETION CUE: Workspace mutations and post-edit verification checks have already passed cleanly. Do not keep re-checking unchanged outputs — remove any temporary files if needed, or emit your concise final summary now with NO tool calls."
@@ -259,6 +264,14 @@ export function compileZeratulRoundContext(
   }
   if (urgentLines.length > 0) {
     pushBoundedSection("Action Directives", urgentLines.join("\n"), 340)
+  }
+
+  // 2a. Prompt-Derived Acceptance Gate (Step-0 exact-interface & post-cleanup liveness contract)
+  if (input.promptGate?.hasActiveContract()) {
+    const gateSummary = input.promptGate.formatForContext(950)
+    if (gateSummary.length > 0) {
+      pushBoundedSection("PromptGate", gateSummary, 300)
+    }
   }
 
   // 2b. Step-0 Container / Workspace Environment Snapshot (when available)
