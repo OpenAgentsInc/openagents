@@ -126,9 +126,10 @@ Per our anti-bloat rule, we **drop general text-generation pretraining for Drago
 
 | Day | Hours | Workload | Key Output Artifacts Archived to GCS (`gs://openagentsgemini-psionic-ergo-us/zealot-v1/`) | Est. Cost |
 | --- | --- | --- | --- | ---: |
-| **Day 1** *(Dec 23–24)* | `0–2h` | Wave 1 v2.1 native Coax `.zct1` cartridges *(running now)* | `cartridges-v2.1-psionic-native/*.zct1` (5× `1.67 MB`) | \$12 |
-| **Day 1** | `2–20h` | `Zealot-Large-350M` pretraining (`30k → ~180k` steps, `~12B` tok, MatFormer `1024/2048`) | `zealot-large-350m-v2/step*.bf16.npz` | \$108 |
-| **Day 1** | `20–24h` | Export `Zealot-Large-350M` `ZTR1`/`FeQ8` + build `ZEG1` `0-VRAM` Engram tables | `zealot-large-350m-v2/zealot-large-350m-q8.ztr1`, `engrams/*.zeg1` | \$24 |
+| **Day 1** *(Dec 23–24)* | `0–2h` | **DONE** — Wave 1 v2.1 `pplx`-distilled native Coax `.zct1` cartridges (`psionic-zealot-tpu-cartridge`) | `cartridges-v2.1-pplx-psionic/*/*.zct1` (5× `1.67 MB`, `admitted: true`) | \$12 |
+| **Day 1** | `2–10h` | **RUNNING** — `Zealot-Large-350M` v2 MatFormer (`30k → 90k` steps, `5.90B` tok ≈ `2.74` epochs, FFN `{1408, 2816}` + `0.10` hidden cosine align; adjusted from `180k` to avoid overfitting on the `2.15B`-tok corpus) | `zealot-large-350m-v2/zealot-large-350m-v2-step*.bf16.npz` | \$48 |
+| **Day 1** | `10–18h` | `Zealot-Large-350M` Stage-3 System One distillation (`zl03-zlg1`, `2.00M` train + `50K` cal states, all 26 heads, dual-width `{1408, 2816}`) | `zealot-large-350m-v2/distill-zlg1/` | \$48 |
+| **Day 1** | `18–24h` | Export `Zealot-Large-350M` `ZTR1`/`FeQ8` + build `ZEG1` `0-VRAM` Engram tables (Coax errors, Effect v4 APIs, OWASP sinks) | `zealot-large-350m-v2/zealot-large-350m-q8.ztr1`, `engrams/*.zeg1` | \$36 |
 | **Day 2** *(Dec 24–25)* | `24–38h` | Mine 25K+ repo hard negatives + train 10-cartridge `ZCT1` v3 fleet on `96M` & `350M` under `MM-02` `Null(U)` | `cartridges-v3-96m/*.zct1`, `cartridges-v3-350m/*.zct1` | \$84 |
 | **Day 2** | `38–48h` | Train `Zealot-Embed-Code` (Matryoshka `64..768d`) + `Zealot-PRM` step critic | `zealot-embed-v1/`, `zealot-prm-v1/` | \$60 |
 | **Day 3** *(Dec 25–26)* | `48–66h` | **`Dragoon-Draft` (`DFlash2` `B=8..16`)** online hidden-state distillation directly from resident `PQ4A` (`Qwen4-35B-A3B`) | `dragoon-dflash2-pq4a-v1/` (`GGUF` + safetensors, target `2.5×–4×` speedup) | \$108 |
@@ -150,3 +151,30 @@ Per our anti-bloat rule, we **drop general text-generation pretraining for Drago
 2. **Zero-Python Coax Trainers First:** Use `psionic-zealot-tpu-cartridge` (`psionic@0882f9ac`), `qwen4-tpu-train`, and `qwen4-dflash` native StableHLO/PJRT binaries wherever available; use JAX only for exploratory pretraining/distillation loops not yet lowered to StableHLO.
 3. **Never Stop Early Unless Done Early:** The VM bills per-second (`\$6.00/hr` = `\$0.10/min`). If all 7-day deliverables finish early and pass every gate, we can either spin an extra high-ROI `Zealot-Large` / `PQ4A` epoch or delete early to bank the remaining budget.
 4. **Ship Directly Into Psionic Code (`Zeratul`) & Mobile Gym:** Every promoted `ZCT1` cartridge (`1.67 MB`), `ZEG1` engram, `PQ4A v25` LoRA (`86 MB`), `Dragoon-Draft` (`DFlash2`), `Zealot-PRM`, `Tassadar-Interface`, and `Zealot-Large-350M` (`350 MB`) drops straight into **Psionic Agent `Zeratul`**'s versioned `ZeratulStackPin` ([`2026-12-23-zeratul-system-one-agent-spec.md`](./2026-12-23-zeratul-system-one-agent-spec.md)) and `packages/agent/src/sidecars/catalog.ts` (`BEP-52` + NostrFace) with automated `< 20s` `StackQuarantineGate` + Rung -1 verification. **Day-to-day training priority on this 168h slot (and subsequent Ironwood/Pylon windows) is governed directly by Zeratul's measured `zeratul.trace.v1` failure histogram on Terminal-Bench 4.1 and real coding sessions.**
+
+---
+
+## 5. Live Execution Log & Verified Receipts
+
+### Day 1 — Block 1 (`0–2h`): Wave 1 v2.1 `pplx`-Distilled Zero-Python Coax `.zct1` Cartridges — **COMPLETE**
+
+Trained on `oa-rsi-tpu7x-1t-s-168h-my0wv0ak` using zero-Python native Coax StableHLO (`psionic-zealot-tpu-cartridge`, L04..L14 rank-16 `Null(U_benign)` LoRA) distilled from Apache-2.0 `perplexity-ai/pplx-decider-flash-v1.3` (`--batch-jsonl` on host CPUs) and archived to `gs://openagentsgemini-psionic-ergo-us/zealot-v1/cartridges-v2.1-pplx-psionic/` (`8.37 MiB` total):
+
+| Cartridge ID | Head Topology | Bytes | `admitted` | SHA-256 |
+| --- | --- | ---: | :---: | --- |
+| `oa.zealot.evidence.v2.1` | `cand_binary` | `1,748,712` | `true` | `bb9e61ab1eea875609b750f502c5f43df5794aeade020ac403f9be08918e48b0` |
+| `oa.zealot.flag-sec.v2.1` | `line_7class` | `1,753,368` | `true` | `5874ca8e059ca14becba4d2745fc1d0805e933b12d0f4c04ae44230be638e508` |
+| `oa.zealot.meta-attn.v2.1` | `line_4class` | `1,751,040` | `true` | `733c7b2dbd4023ed7dffed9a1313162f854ca26eaa5022179fd63fb459f9a04c` |
+| `oa.zealot.route.v2.1` | `cls_3class` | `1,750,264` | `true` | `781920497761af864297aa8d720ab9d1fad855b2bdbeb5ac44fbdc85a409d39b` |
+| `oa.zealot.verify.v2.1` | `cls_3class` | `1,750,264` | `true` | `c2566a3f71466223dd6da154b46783dcb0444785b0a930a35fe0888d7cf37cbf` |
+
+### Day 1 — Block 2 (`2–10h`): `Zealot-Large-350M` v2 MatFormer (`{1408, 2816}`) — **RUNNING**
+
+- **Adjustment Made:** Instead of running `30k → 180k` (~6 epochs on the `2.15B`-token Ch-247 corpus, risking MLM memorization), we cap MatFormer continued pretraining at **`30k → 90k` steps** (`+3.93B` tokens, **`5.90B` total** ≈ `2.74` epochs with unaligned random sequence offsets across `stage1 + stage2`) and redirect the saved `~10h` into **Stage-3 System One Distillation on `zl03-zlg1` (`2.00M` train + `50K` calibration states)** so `Zealot-Large-350M` ships with all 26 calibrated System One heads at both FFN widths (`2816` full & `1408` fast half-FFN).
+- **Exact Architecture:** `304,533,504` params (`L=24, D=1024, F=2816, F_half=1408 [22×64 tile-aligned], H=16, H_kv=4, HD=64, W=512, global={3,7,11,15,19,23}`).
+- **Objective:** `0.5 * L_MLM(2816) + 0.5 * L_MLM(1408) + 0.10 * (1 - cos(h_1408, stop_grad(h_2816)))` (`bs=64, seq=1024`, cosine LR `3e-4 → 3e-5`, checkpoints + clean-env GCS sync to `gs://openagentsgemini-psionic-ergo-us/zealot-v1/zealot-large-350m-v2/` every `2,500` steps).
+- **Verified Baseline (`step 30,000`, pre-MatFormer) & Immediate Convergence:**
+  - `step 30,000` (baseline): `code` `ppl2816=1.135` / `ppl1408=2.885` (`hiddenCos=0.74435`); `cli` `ppl2816=1.364` / `ppl1408=4.602` (`hiddenCos=0.72143`); `harness` `ppl2816=1.071` / `ppl1408=2.833` (`hiddenCos=0.74352`).
+  - `step 30,050` (+50 steps, steady-state **`~153k tok/s`** dual-width, ETA **`~7.15h`**): train `l2816=0.1457`, `l1408` dropped `0.9113 → 0.1976`, `hiddenCos` jumped `0.744 → 0.8642`.
+- **Parallel Host-CPU Prep (Zero TPU Contention):** While `Zealot-Large-350M` v2 trains on TPU cores 0–1, we are preparing (A) 25K+ repo hard-negative `ZCS1` v3 shards curing `Evidence` Root-File Gravity, (B) `ZEG1` `0-VRAM` Engram tables (Coax errors, Effect v4 APIs, OWASP sinks), (C) `train_zealot_large_distill_zlg1.py` for immediate Day 1 hour-10 handoff, and (D) `Qwen4-35B-A3B` (`us-central1` mirror) + Tassadar `W4` rollout scripts for Days 3–5.
+
