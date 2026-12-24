@@ -4,27 +4,25 @@
  * General, task-neutral Layer-1 verification contract derived strictly from the
  * user's Step-0 prompt (zero hidden test leakage, zero task-slug hardcoding):
  *
- *   1. Exact-Interface Rule (Anti-Protocol-Downgrade):
+ *   1. Exact-Interface & Principal Rule (Anti-Protocol/Principal-Downgrade):
  *      Every literal remote/protocol interface in the prompt (e.g. `git clone user@host:/path`,
- *      `ssh user@host`, `http://host:port/path` + expected output) must be exercised over its
- *      real protocol/endpoint — substituting a local filesystem path (`git clone /path`) or
- *      weaker check is flagged as `PROTOCOL_DOWNGRADE` and does NOT clear the gate.
+ *      `ssh user@host`, `http(s)://host:port/path` + expected output) must be exercised over its
+ *      real protocol, principal (`user@`), and resolvable host — substituting a local filesystem
+ *      path (`git clone /path`), `root@` when a non-root user is specified, or `127.0.0.1`-only
+ *      bind on an external host is flagged as a downgrade and does NOT clear the gate.
  *
- *   2. No-Mutation-After-Verify Rule:
+ *   2. No-Mutation-After-Verify & Client-Workflow Ephemeral Cleanup:
  *      Tracks a monotonic `mutationEpoch` across edits, writes, mutating bash commands, and
  *      specialist escalations. Substantive mutations invalidate prior E2E and liveness receipts;
- *      ephemeral test cleanup (e.g. removing `/tmp/*` or a probe file/ref) preserves prior E2E
- *      receipts but invalidates post-cleanup liveness until a fresh read-only check passes.
+ *      ephemeral test cleanup (`/tmp/*`, temporary SSH test keys, or resetting a smoke commit/file
+ *      on a conditional future-client-push workflow) preserves passed E2E receipts while requiring
+ *      a fresh 100% read-only post-cleanup liveness & integrity check.
  *
- *   3. Post-Cleanup Live Daemon & Target Integrity Rule:
+ *   3. Post-Cleanup Live Daemon, Principal & Target Integrity Rule:
  *      When the prompt requires live ports/daemons or target repos/paths, requires a final
  *      100% read-only bash verification at the latest `mutationEpoch` (zero subsequent mutations)
- *      proving every required listener/daemon is alive and target paths/repos remain intact.
- *
- *   4. Non-Destructive Cleanup & Subagent Accountability:
- *      Captures scripts written under `/tmp` so running `bash /tmp/selftest.sh` inspects the
- *      script body for exact interfaces vs. protocol downgrades, and requires observed container
- *      verification after any System-Two escalation when a prompt contract is active.
+ *      proving every required listener/endpoint, user principal, and bare-repo symbolic HEAD is
+ *      intact.
  */
 import * as Schema from "effect/Schema"
 import {
@@ -49,6 +47,7 @@ export const PromptRemoteInterface = Schema.Struct({
   id: Schema.String,
   kind: PromptInterfaceKind,
   raw: Schema.String,
+  scheme: Schema.optional(Schema.Literals(["http", "https"])),
   host: Schema.String,
   port: Schema.Int,
   user: Schema.optional(Schema.String),
@@ -58,6 +57,7 @@ export const PromptRemoteInterface = Schema.Struct({
   gitBranch: Schema.optional(Schema.String),
   probeFile: Schema.optional(Schema.String),
   bindScope: Schema.Literals(["external", "any"]),
+  localHosted: Schema.optional(Schema.Boolean),
   requiredDaemon: Schema.optional(Schema.String)
 })
 export interface PromptRemoteInterface extends Schema.Schema.Type<typeof PromptRemoteInterface> {}
@@ -73,7 +73,8 @@ export interface PromptPortRequirement extends Schema.Schema.Type<typeof PromptP
 export const PromptPathRequirement = Schema.Struct({
   path: Schema.String,
   expectedKind: Schema.Literals(["git_bare_repo", "directory_or_file"]),
-  expectedBranch: Schema.optional(Schema.String)
+  expectedBranch: Schema.optional(Schema.String),
+  writableByUser: Schema.optional(Schema.String)
 })
 export interface PromptPathRequirement extends Schema.Schema.Type<typeof PromptPathRequirement> {}
 
@@ -82,7 +83,9 @@ export const PromptAcceptanceContract = Schema.Struct({
   remoteInterfaces: Schema.Array(PromptRemoteInterface),
   requiredPorts: Schema.Array(PromptPortRequirement),
   requiredPaths: Schema.Array(PromptPathRequirement),
+  requiredUsers: Schema.Array(Schema.String),
   loginDelegatedToUser: Schema.Boolean,
+  clientWorkflowConditional: Schema.Boolean,
   postCleanupLivenessRequired: Schema.Boolean
 })
 export interface PromptAcceptanceContract
@@ -91,6 +94,7 @@ export interface PromptAcceptanceContract
 export interface PromptGateViolation {
   readonly code:
     | "PROTOCOL_DOWNGRADE"
+    | "PRINCIPAL_DOWNGRADE"
     | "BIND_SCOPE_DOWNGRADE"
     | "POST_VERIFY_MUTATION"
     | "DESTRUCTIVE_CLEANUP"
@@ -122,34 +126,69 @@ export type PromptGateMutationClass = "none" | "ephemeral_cleanup" | "substantiv
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "0.0.0.0"])
 
+const PRIVATE_HOST_SUFFIXES = [
+  ".local",
+  ".internal",
+  ".lan",
+  ".docker",
+  ".docker.internal",
+  ".svc",
+  ".cluster.local",
+  ".localhost",
+  ".test"
+]
+
 const EXTERNAL_CLIENT_CUE_RE =
   /\b(?:on\s+my\s+(?:computer|machine|laptop)|from\s+(?:my\s+computer|another\s+(?:host|machine|client)|remote|outside)|remote\s+client)\b/i
 
 const LOGIN_DELEGATED_RE =
   /\b(?:i(?:'ll|\s+will)\s+(?:set\s*up|setup|configure|handle)\s+(?:ssh\s+)?(?:login|auth|authentication|keys?)|you\s+don'?t\s+(?:have|need)\s+to\s+worry\s+about\s+(?:login|auth|keys?|that))\b/i
 
+const CLIENT_WORKFLOW_CONDITIONAL_RE =
+  /\b(?:so\s+that\s+i\s+can\s+run|if\s+i\s+run|when\s+(?:i|a\s+user|someone)\s+push(?:es)?)\b/i
+
+const GREP_QUOTED_PATTERN_RE =
+  /\b(?:e?grep|fgrep|rg|pgrep)\s+(?:-[A-Za-z0-9]+\s+)*(?:'[^']*'|"[^"]*")/g
+
 const COMMAND_POSITION_DAEMON_START_RE =
-  /(?:^|[;&|\n]\s*|(?:\b(?:setsid|nohup|sudo|exec)\s+)+)(?:\/[^\s;&|]*\/)?(?:sshd\b(?!\s+-[tT]\b)|nginx\b(?!\s+-[tvT]\b)|apache2\b|caddy\b|gunicorn\b|uvicorn\b|flask\b|pypiserver\b|python3?\s+-m\s+http\.server\b)/im
+  /(?:^|[;&(\n]\s*|\|\s+|(?:\b(?:setsid|nohup|sudo|exec|env)\s+)+)(?:\/[^\s;&|]*\/)?(?:sshd\b(?!\s+-[tT]\b)|nginx\b(?!\s+-[tvT]\b)|apache2\b|caddy\b|gunicorn\b|uvicorn\b|flask\b|pypiserver\b|python3?\s+-m\s+(?:http\.server|pypiserver)\b)/im
 
 const SUBSTANTIVE_DAEMON_OR_SETUP_RE =
-  /\b(?:ssh-keygen|useradd|usermod|adduser|passwd|chpasswd|setsid\b|nohup\b|service\b|systemctl\b|supervisorctl\b|kill\b|pkill\b|killall\b|apt(?:-get)?\s+(?:install|remove|purge)|git\s+init\b|git\s+(?:-C\s+\S+\s+|--git-dir=\S+\s+)?config\b)/i
+  /\b(?:ssh-keygen|useradd|usermod|adduser|passwd|chpasswd|setsid\b|nohup\b|service\s+\S+\s+(?!status\b)|systemctl\s+(?!status\b|is-active\b|is-enabled\b|show\b|list-)|supervisorctl\s+(?!status\b)|kill\b|pkill\b|killall\b|apt(?:-get)?\s+(?:install|remove|purge)|git\s+init\b|git\s+(?:-C\s+\S+\s+|--git-dir=\S+\s+)?config\s+(?!--get\b|--get-all\b|--get-regexp\b|--list\b|-l\b))/i
 
-const EPHEMERAL_CLEANUP_HINT_RE =
-  /\b(?:rm\s+(?:-[rfv]+\s+)?\/tmp\/|sed\s+-i\s+['"]\/[^'"]*(?:selftest|test|zeratul)[^'"]*\/d['"])/i
-
-const DOC_PLACEHOLDER_HOSTS = new Set([
-  "example.com",
-  "example.org",
-  "example.net",
-  "github.com",
-  "pypi.org",
-  "files.pythonhosted.org",
-  "docs.python.org",
-  "openagents.com"
-])
+const EPHEMERAL_KEY_OR_LINE_CLEANUP_RE =
+  /\b(?:sed\s+-i\s+['"]\/[^'"]*(?:selftest|test|temp|tk|zeratul)[^'"]*\/d['"]|truncate\s+-s\s*0\s+[^\s;|&]*authorized_keys)/i
 
 function isLoopbackHost(host: string): boolean {
   return LOOPBACK_HOSTS.has(host.trim().toLowerCase())
+}
+
+function isPrivateOrLoopbackIpv4(host: string): boolean {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host.trim())
+  if (!m) return false
+  const octets = [m[1]!, m[2]!, m[3]!, m[4]!].map((x) => Number.parseInt(x, 10))
+  if (octets.some((n) => !Number.isFinite(n) || n < 0 || n > 255)) return false
+  const [a, b] = [octets[0]!, octets[1]!]
+  return (
+    a === 127 ||
+    a === 0 ||
+    a === 10 ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168)
+  )
+}
+
+/**
+ * Distinguish container/local service endpoints (`localhost`, `127.0.0.1`, single-label `server`,
+ * `*.local`, `*.internal`) from public internet documentation/upstream URLs (`www.koth.org`,
+ * `github.com`, `pypi.org`, `archive.ubuntu.com`, etc.).
+ */
+export function isContainerOrLocalServiceHost(host: string): boolean {
+  const lower = host.trim().toLowerCase()
+  if (lower.length === 0) return false
+  if (isLoopbackHost(lower) || isPrivateOrLoopbackIpv4(lower)) return true
+  if (!lower.includes(".")) return true
+  return PRIVATE_HOST_SUFFIXES.some((suffix) => lower.endsWith(suffix))
 }
 
 function normalizePosixPath(p: string): string {
@@ -197,6 +236,13 @@ function extractWorkflowMetadata(instruction: string): {
   }
 }
 
+function isPreExistingRemoteServiceMention(instruction: string, matchIndex: number): boolean {
+  const before = instruction.slice(Math.max(0, matchIndex - 90), matchIndex)
+  return /\b(?:already\s+running|is\s+running|currently\s+running|available|hosted|reachable)\s+(?:at|on)\s*$/i.test(
+    before
+  )
+}
+
 /**
  * Deterministically extract a `PromptAcceptanceContract` strictly from the user's
  * task prompt (stripping any harness preamble via `parseStructuredPromptEnvelope`).
@@ -210,7 +256,9 @@ export function extractPromptAcceptanceContract(rawPrompt: string): PromptAccept
       remoteInterfaces: [],
       requiredPorts: [],
       requiredPaths: [],
+      requiredUsers: [],
       loginDelegatedToUser: false,
+      clientWorkflowConditional: false,
       postCleanupLivenessRequired: false
     }
   }
@@ -218,11 +266,16 @@ export function extractPromptAcceptanceContract(rawPrompt: string): PromptAccept
   const externalClientCue = EXTERNAL_CLIENT_CUE_RE.test(instruction)
   const loginDelegatedToUser = LOGIN_DELEGATED_RE.test(instruction)
   const workflow = extractWorkflowMetadata(instruction)
+  const hasHttpServerTheme =
+    /\b(?:http|https|web\s*server|webserver|nginx|apache2?|caddy|flask|fastapi|uvicorn|gunicorn|pypiserver|pypi\s+server)\b/i.test(
+      instruction
+    )
 
   const remoteInterfaces: Array<PromptRemoteInterface> = []
   const seenInterfaceIds = new Set<string>()
   const portsByNum = new Map<number, PromptPortRequirement>()
   const pathsByKey = new Map<string, PromptPathRequirement>()
+  const usersSet = new Set<string>()
 
   const upsertPort = (req: PromptPortRequirement): void => {
     const existing = portsByNum.get(req.port)
@@ -251,79 +304,94 @@ export function extractPromptAcceptanceContract(rawPrompt: string): PromptAccept
         expectedKind: req.expectedKind,
         ...(req.expectedBranch ?? existing?.expectedBranch
           ? { expectedBranch: req.expectedBranch ?? existing?.expectedBranch }
+          : {}),
+        ...(req.writableByUser ?? existing?.writableByUser
+          ? { writableByUser: req.writableByUser ?? existing?.writableByUser }
           : {})
       })
     }
   }
 
-  // 1. Git-over-SSH remotes: `git clone user@host:/path` or `git clone ssh://user@host[:port]/path`
+  const recordGitSshInterface = (input: {
+    readonly raw: string
+    readonly user?: string | undefined
+    readonly host: string
+    readonly port: number
+    readonly remotePath: string
+  }): void => {
+    if (!isContainerOrLocalServiceHost(input.host)) return
+    const id = `git_ssh:${input.remotePath}`
+    const bindScope: "external" | "any" =
+      !isLoopbackHost(input.host) || externalClientCue ? "external" : "any"
+    const nonRootUser =
+      input.user && input.user.toLowerCase() !== "root" ? input.user : undefined
+    if (nonRootUser) {
+      usersSet.add(nonRootUser)
+    }
+    if (!seenInterfaceIds.has(id)) {
+      seenInterfaceIds.add(id)
+      remoteInterfaces.push({
+        id,
+        kind: "git_ssh",
+        raw: input.raw,
+        host: input.host,
+        port: input.port,
+        ...(input.user ? { user: input.user } : {}),
+        remotePath: input.remotePath,
+        ...(workflow.gitBranch ? { gitBranch: workflow.gitBranch } : {}),
+        ...(workflow.probeFile ? { probeFile: workflow.probeFile } : {}),
+        ...(workflow.probeContent ? { expectedOutput: workflow.probeContent } : {}),
+        bindScope,
+        localHosted: true,
+        requiredDaemon: "sshd"
+      })
+    }
+    upsertPort({ port: input.port, protocol: "ssh", bindScope, daemonHint: "sshd" })
+    upsertPath({
+      path: input.remotePath,
+      expectedKind: "git_bare_repo",
+      ...(workflow.gitBranch ? { expectedBranch: workflow.gitBranch } : {}),
+      ...(nonRootUser ? { writableByUser: nonRootUser } : {})
+    })
+  }
+
+  // 1a. Git-over-SSH remotes: `git clone user@host:/path` or `git remote add origin user@host:/path`
   const gitSshScpRe =
     /\bgit\s+(?:clone|remote\s+add\s+\S+)\s+([A-Za-z0-9_.-]+)@([A-Za-z0-9_.-]+):(\/[A-Za-z0-9_./-]+)/g
   let m: RegExpExecArray | null
   while ((m = gitSshScpRe.exec(instruction)) !== null) {
-    const user = m[1]!
-    const host = m[2]!
-    const remotePath = normalizePosixPath(m[3]!)
-    const id = `git_ssh:${remotePath}`
-    const bindScope: "external" | "any" =
-      !isLoopbackHost(host) || externalClientCue ? "external" : "any"
-    if (!seenInterfaceIds.has(id)) {
-      seenInterfaceIds.add(id)
-      remoteInterfaces.push({
-        id,
-        kind: "git_ssh",
-        raw: m[0].trim(),
-        host,
-        port: 22,
-        user,
-        remotePath,
-        ...(workflow.gitBranch ? { gitBranch: workflow.gitBranch } : {}),
-        ...(workflow.probeFile ? { probeFile: workflow.probeFile } : {}),
-        ...(workflow.probeContent ? { expectedOutput: workflow.probeContent } : {}),
-        bindScope,
-        requiredDaemon: "sshd"
-      })
-    }
-    upsertPort({ port: 22, protocol: "ssh", bindScope, daemonHint: "sshd" })
-    upsertPath({
-      path: remotePath,
-      expectedKind: "git_bare_repo",
-      ...(workflow.gitBranch ? { expectedBranch: workflow.gitBranch } : {})
+    recordGitSshInterface({
+      raw: m[0].trim(),
+      user: m[1]!,
+      host: m[2]!,
+      port: 22,
+      remotePath: normalizePosixPath(m[3]!)
     })
   }
 
+  // 1b. Prose Git-over-SSH server specs: `over SSH at git@localhost:/git/project`
+  const proseGitSshScpRe =
+    /\b(?:over\s+ssh\s+(?:at\s+)?|ssh\s+(?:remote|repo(?:sitory)?|server)\s+(?:at\s+)?)`?([A-Za-z0-9_.-]+)@([A-Za-z0-9_.-]+):(\/[A-Za-z0-9_./-]+)`?/gi
+  while ((m = proseGitSshScpRe.exec(instruction)) !== null) {
+    recordGitSshInterface({
+      raw: `${m[1]!}@${m[2]!}:${normalizePosixPath(m[3]!)}`,
+      user: m[1]!,
+      host: m[2]!,
+      port: 22,
+      remotePath: normalizePosixPath(m[3]!)
+    })
+  }
+
+  // 1c. `ssh://[user@]host[:port]/path`
   const gitSshUrlRe =
-    /\bgit\s+(?:clone|remote\s+add\s+\S+)\s+ssh:\/\/(?:([A-Za-z0-9_.-]+)@)?([A-Za-z0-9_.-]+)(?::(\d{2,5}))?(\/[A-Za-z0-9_./-]+)/g
+    /\b(?:git\s+(?:clone|remote\s+add\s+\S+)\s+)?ssh:\/\/(?:([A-Za-z0-9_.-]+)@)?([A-Za-z0-9_.-]+)(?::(\d{2,5}))?(\/[A-Za-z0-9_./-]+)/g
   while ((m = gitSshUrlRe.exec(instruction)) !== null) {
-    const user = m[1]
-    const host = m[2]!
-    const port = m[3] ? Number.parseInt(m[3], 10) : 22
-    const remotePath = normalizePosixPath(m[4]!)
-    const id = `git_ssh:${remotePath}`
-    const bindScope: "external" | "any" =
-      !isLoopbackHost(host) || externalClientCue ? "external" : "any"
-    if (!seenInterfaceIds.has(id)) {
-      seenInterfaceIds.add(id)
-      remoteInterfaces.push({
-        id,
-        kind: "git_ssh",
-        raw: m[0].trim(),
-        host,
-        port,
-        ...(user ? { user } : {}),
-        remotePath,
-        ...(workflow.gitBranch ? { gitBranch: workflow.gitBranch } : {}),
-        ...(workflow.probeFile ? { probeFile: workflow.probeFile } : {}),
-        ...(workflow.probeContent ? { expectedOutput: workflow.probeContent } : {}),
-        bindScope,
-        requiredDaemon: "sshd"
-      })
-    }
-    upsertPort({ port, protocol: "ssh", bindScope, daemonHint: "sshd" })
-    upsertPath({
-      path: remotePath,
-      expectedKind: "git_bare_repo",
-      ...(workflow.gitBranch ? { expectedBranch: workflow.gitBranch } : {})
+    recordGitSshInterface({
+      raw: m[0].trim(),
+      user: m[1],
+      host: m[2]!,
+      port: m[3] ? Number.parseInt(m[3], 10) : 22,
+      remotePath: normalizePosixPath(m[4]!)
     })
   }
 
@@ -333,9 +401,13 @@ export function extractPromptAcceptanceContract(rawPrompt: string): PromptAccept
     const port = m[1] ? Number.parseInt(m[1], 10) : 22
     const user = m[2]!
     const host = m[3]!
+    if (!isContainerOrLocalServiceHost(host)) continue
     const id = `ssh:${host}:${port}`
     const bindScope: "external" | "any" =
       !isLoopbackHost(host) || externalClientCue ? "external" : "any"
+    if (user.toLowerCase() !== "root") {
+      usersSet.add(user)
+    }
     if (!seenInterfaceIds.has(id) && !remoteInterfaces.some((r) => r.kind === "git_ssh")) {
       seenInterfaceIds.add(id)
       remoteInterfaces.push({
@@ -346,30 +418,34 @@ export function extractPromptAcceptanceContract(rawPrompt: string): PromptAccept
         port,
         user,
         bindScope,
+        localHosted: true,
         requiredDaemon: "sshd"
       })
     }
     upsertPort({ port, protocol: "ssh", bindScope, daemonHint: "sshd" })
   }
 
-  // 3. HTTP/HTTPS endpoints (`curl http://server:8080/hello.html` or literal `http://...`)
+  // 3. HTTP/HTTPS endpoints (`curl http://server:8080/hello.html` or literal `https://localhost:8443/...`)
+  //    Public multi-label FQDNs (`http://www.koth.org/pmars/`, `https://github.com/...`) are ignored.
   const httpUrlRe = /\b(https?):\/\/([A-Za-z0-9_.-]+)(?::(\d{2,5}))?(\/[^\s`'"<>)\]]*)?/gi
   while ((m = httpUrlRe.exec(instruction)) !== null) {
-    const scheme = m[1]!.toLowerCase()
+    const scheme = m[1]!.toLowerCase() === "https" ? ("https" as const) : ("http" as const)
     const host = m[2]!
-    const hostLower = host.toLowerCase()
     const explicitPort = m[3] ? Number.parseInt(m[3], 10) : undefined
     const rawUrlPath = (m[4] ?? "/").replace(/[.,;:'")\]`]+$/, "") || "/"
-    if (
-      DOC_PLACEHOLDER_HOSTS.has(hostLower) &&
-      explicitPort === undefined &&
-      !isLoopbackHost(hostLower)
-    ) {
+    if (!isContainerOrLocalServiceHost(host)) {
       continue
     }
     const port = explicitPort ?? (scheme === "https" ? 443 : 80)
     if (port < 1 || port > 65535) continue
-    const id = `http:${port}:${rawUrlPath}`
+    const preExistingRemote =
+      !isLoopbackHost(host) &&
+      host.toLowerCase() !== "server" &&
+      isPreExistingRemoteServiceMention(instruction, m.index)
+    if (preExistingRemote) {
+      continue
+    }
+    const id = `${scheme}:${port}:${rawUrlPath}`
     const bindScope: "external" | "any" =
       !isLoopbackHost(host) || externalClientCue ? "external" : "any"
     const expectedOutput = extractExpectedOutputNear(instruction, m.index + m[0].length)
@@ -379,11 +455,13 @@ export function extractPromptAcceptanceContract(rawPrompt: string): PromptAccept
         id,
         kind: "http",
         raw: m[0].replace(/[.,;:'")\]`]+$/, ""),
+        scheme,
         host,
         port,
         urlPath: rawUrlPath,
         ...(expectedOutput ? { expectedOutput } : {}),
         bindScope,
+        localHosted: true,
         requiredDaemon: "http"
       })
     }
@@ -399,7 +477,7 @@ export function extractPromptAcceptanceContract(rawPrompt: string): PromptAccept
       const protocol: "ssh" | "http" | "tcp" =
         portNum === 22
           ? "ssh"
-          : /http|web|nginx/i.test(m[0])
+          : /http|https|web|nginx|apache|caddy|pypi/i.test(m[0]) || hasHttpServerTheme
             ? "http"
             : "tcp"
       upsertPort({
@@ -417,7 +495,12 @@ export function extractPromptAcceptanceContract(rawPrompt: string): PromptAccept
 
   const requiredPorts = [...portsByNum.values()].sort((a, b) => a.port - b.port)
   const requiredPaths = [...pathsByKey.values()]
+  const requiredUsers = [...usersSet].sort()
   const hasActiveContract = remoteInterfaces.length > 0 || requiredPorts.length > 0
+  const clientWorkflowConditional =
+    remoteInterfaces.some((r) => r.kind === "git_ssh") &&
+    Boolean(workflow.gitBranch) &&
+    CLIENT_WORKFLOW_CONDITIONAL_RE.test(instruction)
   const postCleanupLivenessRequired = requiredPorts.length > 0 || requiredPaths.length > 0
 
   return {
@@ -425,17 +508,20 @@ export function extractPromptAcceptanceContract(rawPrompt: string): PromptAccept
     remoteInterfaces,
     requiredPorts,
     requiredPaths,
+    requiredUsers,
     loginDelegatedToUser,
+    clientWorkflowConditional,
     postCleanupLivenessRequired
   }
 }
 
 /**
  * Stricter read-only classifier for Prompt Gate liveness/integrity verification:
- * rejects daemon spawns, `git update-ref`, user/key management, and any file/repo mutation.
+ * rejects daemon spawns, `git update-ref`, user/key management, and any file/repo mutation,
+ * while permitting read-only `ps aux | grep nginx/pypiserver`, `systemctl status`, and `/dev/tcp`.
  */
 export function isStrictlyReadOnlyForPromptGate(command: string): boolean {
-  const trimmed = command.trim()
+  const trimmed = command.replace(GREP_QUOTED_PATTERN_RE, "grep PATTERN").trim()
   if (trimmed.length === 0) return false
   if (!isReadOnlyBashCommand(trimmed)) return false
   if (/\bgit\s+(?:-C\s+\S+\s+|--git-dir=\S+\s+)?update-ref\b/i.test(trimmed)) return false
@@ -481,14 +567,27 @@ export function extractInlineTempScripts(command: string): ReadonlyArray<{
   return found
 }
 
+function isAllowedProbeFileCleanupArg(arg: string, contract: PromptAcceptanceContract): boolean {
+  const clean = arg.replace(/^['"]|['"]$/g, "")
+  if (clean.startsWith("/tmp/")) return true
+  if (clean.endsWith("/.ssh/authorized_keys") && contract.loginDelegatedToUser) return true
+  if (!contract.clientWorkflowConditional) return false
+  for (const iface of contract.remoteInterfaces) {
+    if (iface.probeFile && (clean === iface.probeFile || clean.endsWith(`/${iface.probeFile}`))) {
+      return true
+    }
+  }
+  return false
+}
+
 /**
  * Classify a bash command's mutation impact relative to the Prompt Acceptance Contract:
  *   - `"none"`: strictly read-only command
- *   - `"ephemeral_cleanup"`: removes ONLY `/tmp/...` artifacts, a test probe file inside a webroot
- *     (never deleting the webroot dir or target repo), a test branch ref (`update-ref -d`), or a
- *     tagged temporary SSH test key line
+ *   - `"ephemeral_cleanup"`: removes `/tmp/...` artifacts, temporary SSH test keys, or (when
+ *     `clientWorkflowConditional === true`) resets the smoke-test probe file / branch ref without
+ *     destroying target directories/repos or restarting daemons
  *   - `"substantive"`: creates/edits configs, hooks, repos, installs packages, starts/stops daemons,
- *     or removes target directories/repos
+ *     or removes deployed outputs on non-conditional endpoints
  */
 export function classifyBashMutationForPromptGate(
   command: string,
@@ -498,13 +597,11 @@ export function classifyBashMutationForPromptGate(
     return "none"
   }
 
-  // Strip heredoc payloads targeting /tmp/* before inspecting mutation tokens outside /tmp
   const withoutTmpHeredocs = command.replace(
     /(?:cat|tee)[^\n]*\/tmp\/[^\n]*<<-?\s*['"]?([A-Za-z0-9_]+)['"]?[^\n]*\n[\s\S]*?\n\1\b/g,
     " "
   )
 
-  // Substantive if it starts/stops daemons, installs packages, modifies git config/init, or writes outside /tmp
   if (
     SUBSTANTIVE_DAEMON_OR_SETUP_RE.test(withoutTmpHeredocs) ||
     COMMAND_POSITION_DAEMON_START_RE.test(withoutTmpHeredocs)
@@ -512,7 +609,6 @@ export function classifyBashMutationForPromptGate(
     return "substantive"
   }
 
-  // Check if it destroys any required target path (e.g., `rm -rf /git/server`) or wipes a webroot directory (`rm -rf /var/www/html`)
   for (const reqPath of contract.requiredPaths) {
     const escaped = escapeRegExp(reqPath.path)
     if (new RegExp(`\\brm\\s+[^\\n;&|]*${escaped}(?:\\s|$|[;&|])`).test(withoutTmpHeredocs)) {
@@ -527,7 +623,6 @@ export function classifyBashMutationForPromptGate(
     return "substantive"
   }
 
-  // Check if any write redirection targets outside `/tmp/`, `/dev/null`, and read-only `/dev/tcp/*` probes
   const strippedSafeRedirects = withoutTmpHeredocs.replace(
     /(?:[0-9]|&)?>>?\s*(?:\/dev\/null|\/dev\/tcp\/[^\s;|&)'"]+|\/tmp\/[^\s;|&)'"]+)/g,
     " "
@@ -536,24 +631,40 @@ export function classifyBashMutationForPromptGate(
     return "substantive"
   }
 
-  // Only removing `/tmp/*` test artifacts or a tagged temporary SSH key line is ephemeral cleanup.
-  // Deleting deployed files outside `/tmp/` or running `git update-ref -d` is a substantive post-verify mutation!
+  // On conditional client-push workflows (`so that I can run ... git clone ... git push`),
+  // `git --git-dir=/git/server update-ref -d refs/heads/<branch>` + removing temporary `/tmp/*`,
+  // probe file, or temporary authorized_keys entry is valid post-test reset!
+  const withoutClientBranchReset = contract.clientWorkflowConditional
+    ? strippedSafeRedirects.replace(
+        /\bgit\s+(?:-C\s+\S+\s+|--git-dir=\S+\s+)?update-ref\s+-d\s+refs\/heads\/[^\s;&|]+/g,
+        " "
+      )
+    : strippedSafeRedirects
+  const hadClientBranchReset = withoutClientBranchReset !== strippedSafeRedirects
+
   const hasNonCleanupMutator =
-    /\b(?:mv|cp|mkdir|rmdir|touch|chmod|chown|ln|truncate|perl\s+-i|tee|patch|install|git\s+(?:commit|push|reset|rebase|checkout|switch|merge|cherry-pick|clean|gc|init|clone|tag|am|apply|rm|mv|update-ref)|make|cmake|gcc|g\+\+|clang|rustc)\b/.test(
-      strippedSafeRedirects
+    /\b(?:mv|cp|mkdir|rmdir|touch|chmod|chown|ln|truncate(?!\s+-s\s*0\s+[^\s;|&]*authorized_keys)|perl\s+-i|tee|patch|install|git\s+(?:commit|push|reset|rebase|checkout|switch|merge|cherry-pick|clean|gc|init|clone|tag|am|apply|rm|mv|update-ref)|make|cmake|gcc|g\+\+|clang|rustc)\b/.test(
+      withoutClientBranchReset
     )
   if (!hasNonCleanupMutator) {
-    const rmMatches = [...strippedSafeRedirects.matchAll(/\brm\s+(?:-[a-zA-Z]+\s+)*([^\n;&|]+)/g)]
+    const rmMatches = [...withoutClientBranchReset.matchAll(/\brm\s+(?:-[a-zA-Z]+\s+)*([^\n;&|]+)/g)]
     const allRmAreEphemeral = rmMatches.every((rmMatch) => {
-      const args = (rmMatch[1] ?? "").trim().split(/\s+/).filter((t) => t.length > 0 && !t.startsWith("-"))
-      return args.length > 0 && args.every((arg) => arg.replace(/^['"]|['"]$/g, "").startsWith("/tmp/"))
+      const args = (rmMatch[1] ?? "")
+        .trim()
+        .split(/\s+/)
+        .filter((t) => t.length > 0 && !t.startsWith("-"))
+      return args.length > 0 && args.every((arg) => isAllowedProbeFileCleanupArg(arg, contract))
     })
-    if (allRmAreEphemeral && (rmMatches.length > 0 || EPHEMERAL_CLEANUP_HINT_RE.test(strippedSafeRedirects))) {
+    if (
+      allRmAreEphemeral &&
+      (rmMatches.length > 0 ||
+        hadClientBranchReset ||
+        EPHEMERAL_KEY_OR_LINE_CLEANUP_RE.test(withoutClientBranchReset))
+    ) {
       return "ephemeral_cleanup"
     }
   }
 
-  // Purely creating a `/tmp/...` script (without modifying workspace files) is ephemeral
   if (
     extractInlineTempScripts(command).length > 0 &&
     isStrictlyReadOnlyForPromptGate(withoutTmpHeredocs)
@@ -588,8 +699,17 @@ function detectsDestructiveTargetRemoval(
 ): string | undefined {
   for (const reqPath of contract.requiredPaths) {
     const escaped = escapeRegExp(reqPath.path)
-    if (new RegExp(`\\brm\\s+-[a-zA-Z]*r[a-zA-Z]*\\s+[^\\n;&|]*?${escaped}(?=$|[\\s;&|])`).test(text)) {
-      return reqPath.path
+    const rmMatch = new RegExp(
+      `\\brm\\s+-[a-zA-Z]*r[a-zA-Z]*\\s+[^\\n;&|]*?${escaped}(?=$|[\\s;&|])`
+    ).exec(text)
+    if (rmMatch) {
+      const after = text.slice(rmMatch.index + rmMatch[0].length)
+      const recreated = new RegExp(
+        `\\b(?:git\\s+init\\b[^\\n]*?${escaped}|mkdir\\s+(?:-p\\s+)?${escaped})\\b`
+      ).test(after)
+      if (!recreated) {
+        return reqPath.path
+      }
     }
   }
   const webRootMatch =
@@ -597,13 +717,51 @@ function detectsDestructiveTargetRemoval(
       text
     )
   if (webRootMatch?.[1]) {
-    // Allow `rm -rf /var/www/html && mkdir -p /var/www/html` only if it's not a trailing cleanup
     const afterMatch = text.slice(webRootMatch.index + webRootMatch[0].length)
     if (!/\bmkdir\s+(?:-p\s+)?\/(?:var\/www\/html|srv\/www|var\/www)\b/.test(afterMatch)) {
       return webRootMatch[1]
     }
   }
   return undefined
+}
+
+function buildHttpEndpointPattern(iface: PromptRemoteInterface): RegExp {
+  const urlPath = iface.urlPath ?? "/"
+  const portPart =
+    iface.port === 80
+      ? "(?::80)?"
+      : iface.port === 443
+        ? "(?::443)?"
+        : `:${String(iface.port)}`
+  const schemePart = iface.scheme === "https" ? "https" : "https?"
+  // When `expectedOutput` is unset (e.g. `/simple` package index), accept `/simple`, `/simple/`,
+  // or `/simple/<pkg>/`; when `expectedOutput` is set (e.g. `/hello.html`), accept optional `/`.
+  const pathPart =
+    urlPath === "/"
+      ? "(?:\\/[^\\s'\"?#&)]*)?"
+      : iface.expectedOutput
+        ? `${escapeRegExp(urlPath)}\\/?`
+        : `${escapeRegExp(urlPath)}(?:\\/[^\\s'\"?#&)]*)?`
+  return new RegExp(
+    `${schemePart}:\\/\\/[A-Za-z0-9_.$-]+${portPart}${pathPart}(?=$|[\\s'"?#&)])`,
+    "i"
+  )
+}
+
+function specialistDestroyedStaticDeployment(summaryText: string): boolean {
+  for (const sentence of summaryText.split(/(?:\r?\n|\.\s+)/)) {
+    if (/\b(?:preserv(?:e|ed|ing)|kept|keep(?:ing)?|without\s+(?:deleting|removing|touching)|intact)\b/i.test(sentence)) {
+      continue
+    }
+    if (
+      /\b(?:deleted|removed|wiped)\b[^\n.]*(?:\/var\/www\/(?:html|[A-Za-z0-9_.-]+)|\/srv\/www)/i.test(
+        sentence
+      )
+    ) {
+      return true
+    }
+  }
+  return false
 }
 
 /**
@@ -655,44 +813,62 @@ export class ZeratulPromptGate {
 
   private describeInterfaceRequirement(iface: PromptRemoteInterface): string {
     if (iface.kind === "git_ssh") {
-      const branch = iface.gitBranch ? ` and push to \`${iface.gitBranch}\`` : ""
-      return `Exercise real SSH transport for \`${iface.raw}\` (port ${iface.port}${branch}) — NEVER substitute local path \`git clone ${iface.remotePath}\`; verify via live \`sshd\` (e.g. temporary Ed25519 key + \`GIT_SSH_COMMAND="ssh -i /tmp/... -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes" git clone ...@127.0.0.1:${iface.remotePath}\`).`
+      const reqUser = iface.user && iface.user.toLowerCase() !== "root" ? iface.user : undefined
+      const hostHint = !isLoopbackHost(iface.host)
+        ? ` + map \`127.0.0.1 ${iface.host}\` in \`/etc/hosts\``
+        : ""
+      const userHint = reqUser
+        ? `create unlocked OS user \`${reqUser}\` (\`useradd -m -s /bin/bash ${reqUser} && passwd -d ${reqUser}\`) with write ownership on \`${iface.remotePath}\` & webroot${hostHint}, then test AS \`${reqUser}@${iface.host}:${iface.remotePath}\` (NEVER downgrade to \`root@\` or local path \`git clone ${iface.remotePath}\`)`
+        : `test real SSH \`${iface.raw}\`${hostHint} over live \`sshd\` (NEVER substitute local path \`git clone ${iface.remotePath}\`)`
+      const pushHint = iface.gitBranch ? ` and \`git push origin ${iface.gitBranch}\`` : ""
+      return `SSH git check: ${userHint}${pushHint}.`
     }
     if (iface.kind === "ssh") {
-      return `Exercise real SSH connection over port ${iface.port} (\`${iface.raw}\`) against live \`sshd\`.`
+      const reqUser = iface.user && iface.user.toLowerCase() !== "root" ? iface.user : undefined
+      return `Exercise real SSH \`${iface.raw}\` over port ${iface.port}${reqUser ? ` as OS user \`${reqUser}\`` : ""}.`
     }
-    const bindHint =
-      iface.bindScope === "external"
-        ? ` (server MUST bind \`0.0.0.0:${iface.port}\`, not \`127.0.0.1\`-only)`
-        : ""
+    const scheme = iface.scheme ?? "http"
+    const bindHint = iface.bindScope === "external" ? " (bind `0.0.0.0`, NOT `127.0.0.1`)" : ""
     const expectedHint = iface.expectedOutput
-      ? ` and verify HTTP 200 body matches "${iface.expectedOutput}"`
-      : " and verify HTTP 200 response"
-    return `Exercise HTTP endpoint \`${iface.urlPath ?? "/"}\` on port ${iface.port}${bindHint}${expectedHint}.`
+      ? ` returning "${iface.expectedOutput}"`
+      : " returning HTTP 2xx/3xx"
+    const hostTarget = !isLoopbackHost(iface.host) ? iface.host : "127.0.0.1"
+    return `HTTP check: request \`${scheme}://${hostTarget}:${iface.port}${iface.urlPath ?? "/"}\`${bindHint}${expectedHint}.`
   }
 
   private describeLivenessRequirement(): string {
     const portList = this.contract.requiredPorts.map((p) => `${p.port}/${p.protocol}`).join(", ")
+    const userList =
+      this.contract.requiredUsers.length > 0
+        ? `OS user [${this.contract.requiredUsers.map((u) => `id ${u}`).join(", ")}] exists`
+        : ""
     const pathList = this.contract.requiredPaths
       .map((p) =>
         p.expectedKind === "git_bare_repo"
-          ? `${p.path} (valid bare git repo, executable hook, AND \`git --git-dir=${p.path} symbolic-ref HEAD\` === \`refs/heads/${p.expectedBranch ?? "master"}\` — NEVER detached SHA; deploy hooks must checkout branch name or use \`git archive\`, NOT \`checkout -f "$newrev"\`)`
+          ? `${p.path} (bare repo, \`git --git-dir=${p.path} symbolic-ref HEAD\` === \`refs/heads/${p.expectedBranch ?? "master"}\` — NEVER detached SHA, executable \`post-receive\`)`
           : p.path
       )
       .join(", ")
     const httpEndpoints = this.contract.remoteInterfaces
       .filter((r) => r.kind === "http")
-      .map(
-        (r) =>
-          `http://127.0.0.1:${r.port}${r.urlPath ?? "/"} returns HTTP 200${r.expectedOutput ? ` with "${r.expectedOutput}"` : ""}`
-      )
+      .map((r) => {
+        const scheme = r.scheme ?? "http"
+        const targetHost = !isLoopbackHost(r.host) ? r.host : "127.0.0.1"
+        return this.contract.clientWorkflowConditional
+          ? `${scheme}://${targetHost}:${r.port}/ responds`
+          : `${scheme}://${targetHost}:${r.port}${r.urlPath ?? "/"} live${r.expectedOutput ? ` ("${r.expectedOutput}")` : ""}`
+      })
       .join(", ")
+    const cleanupAdvice = this.contract.clientWorkflowConditional
+      ? "Clean temporary `/tmp/*`, test SSH keys, and optional smoke test ref/file so the repo is ready for a fresh push, then run ONE 100% read-only bash check confirming "
+      : "Clean temporary `/tmp/*` files (keeping deployed server outputs intact), then run ONE 100% read-only bash check confirming "
     const parts = [
       portList ? `ports [${portList}] listening` : "",
-      pathList ? `paths [${pathList}] intact` : "",
-      httpEndpoints ? `live endpoints [${httpEndpoints}]` : ""
+      userList,
+      pathList ? `paths [${pathList}]` : "",
+      httpEndpoints ? `endpoints [${httpEndpoints}]` : ""
     ].filter((s) => s.length > 0)
-    return `Clean up ONLY temporary files under \`/tmp/\` (do NOT delete deployed webroot files or pushed branch refs via \`update-ref -d\` after verifying), then run ONE 100% read-only bash command confirming ${parts.join(" and ")} — with ZERO mutations afterward.`
+    return `${cleanupAdvice}${parts.join(" + ")} — with ZERO mutations afterward.`
   }
 
   getContract(): PromptAcceptanceContract {
@@ -755,25 +931,37 @@ export class ZeratulPromptGate {
   /**
    * Record an external System-Two subagent escalation.
    * Always invalidates `post_cleanup_liveness` so the outer controller directly verifies live
-   * ports, daemons, and target/symbolic-HEAD integrity in the container. Accepts specialist
-   * exact-interface receipts ONLY when the summary reports concrete non-downgraded verification.
+   * ports, principals, daemons, and target/symbolic-HEAD integrity in the container. Accepts
+   * specialist exact-interface receipts ONLY when the summary reports concrete non-downgraded
+   * verification matching the prompt's protocol and user principal.
    */
   observeExternalSpecialistMutation(summaryText: string): void {
     if (!this.contract.hasActiveContract) return
     this.advanceMutationEpoch("substantive", "System-Two specialist execution")
 
-    const specialistUndidDeployment =
-      /\b(?:update-ref\s+-d|removed?\b[^\n.]*(?:refs\/heads\/|\/var\/www\/[^\s`]*\/[A-Za-z0-9_.-]+)|cleaned\b[^\n.]*(?:update-ref\s+-d|refs\/heads\/|\/var\/www\/[^\s`]*\/[A-Za-z0-9_.-]+))/i.test(
-        summaryText
-      )
+    const staticSabotage =
+      !this.contract.clientWorkflowConditional && specialistDestroyedStaticDeployment(summaryText)
 
     for (const iface of this.contract.remoteInterfaces) {
       if (iface.kind === "git_ssh" && iface.remotePath) {
         const escapedPath = escapeRegExp(iface.remotePath)
-        const mentionsSshClone = new RegExp(
+        const reqUser = iface.user && iface.user.toLowerCase() !== "root" ? iface.user : undefined
+        const mentionsAnySshClone = new RegExp(
           `(?:ssh:\\/\\/[^\\s\`'"]*${escapedPath}|[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+:${escapedPath})`,
           "i"
         ).test(summaryText)
+        const mentionsRequiredUserSsh = reqUser
+          ? new RegExp(
+              `(?:ssh:\\/\\/${escapeRegExp(reqUser)}@[^\\s\`'"]*${escapedPath}|\\b${escapeRegExp(reqUser)}@[A-Za-z0-9_.-]+:${escapedPath})`,
+              "i"
+            ).test(summaryText)
+          : mentionsAnySshClone
+        const mentionsRootOnlySsh =
+          Boolean(reqUser) &&
+          !mentionsRequiredUserSsh &&
+          new RegExp(`(?:ssh:\\/\\/root@|\\broot@[A-Za-z0-9_.-]+:${escapedPath})`, "i").test(
+            summaryText
+          )
         const mentionsPush = /\bpush(?:ed|ing)?\b/i.test(summaryText)
         const mentionsLocalClone = new RegExp(
           `clon(?:ed|ing)\\s+\`?${escapedPath}\`?(?:\\s|,|\\.)`,
@@ -781,64 +969,65 @@ export class ZeratulPromptGate {
         ).test(summaryText)
 
         if (
-          mentionsSshClone &&
+          mentionsRequiredUserSsh &&
           mentionsPush &&
-          !specialistUndidDeployment &&
+          !staticSabotage &&
           !hasFatalGitOrSshError(summaryText)
         ) {
           this.markCheckStatus(
             iface.id,
             "passed",
-            `Specialist verified real SSH git clone+push to \`${iface.remotePath}\` @m${this.mutationEpoch} (outer read-only liveness & symbolic-HEAD check still required).`
+            `Specialist verified real SSH git clone+push as \`${reqUser ?? "ssh"}@...:${iface.remotePath}\` @m${this.mutationEpoch} (outer read-only liveness check required).`
           )
           this.clearViolation(iface.id)
-        } else if (mentionsLocalClone && !mentionsSshClone) {
+        } else if (mentionsRootOnlySsh && reqUser) {
           this.markCheckStatus(
             iface.id,
             "downgraded",
-            `Specialist summary only cloned local path \`${iface.remotePath}\` without testing SSH transport (\`${iface.raw}\`). Verify real SSH clone+push over port ${iface.port} now.`
+            `PRINCIPAL DOWNGRADE: Specialist tested SSH as \`root@\` instead of required user \`${reqUser}@${iface.host}\`. Create/unlock user \`${reqUser}\`, map \`127.0.0.1 ${iface.host}\` in \`/etc/hosts\`, grant \`${reqUser}\` write ownership on \`${iface.remotePath}\` & webroot, and test \`${reqUser}@${iface.host}:${iface.remotePath}\`.`
+          )
+          this.pushViolation({
+            code: "PRINCIPAL_DOWNGRADE",
+            checkId: iface.id,
+            message: `Specialist tested SSH as \`root@\` instead of prompt user \`${reqUser}@${iface.host}\`.`
+          })
+        } else if (mentionsLocalClone && !mentionsAnySshClone) {
+          this.markCheckStatus(
+            iface.id,
+            "downgraded",
+            `PROTOCOL DOWNGRADE: Specialist only cloned local path \`${iface.remotePath}\` without testing SSH (\`${iface.raw}\`).`
           )
           this.pushViolation({
             code: "PROTOCOL_DOWNGRADE",
             checkId: iface.id,
             message: `Specialist bypassed SSH transport by cloning local path \`${iface.remotePath}\`.`
           })
-        } else if (specialistUndidDeployment) {
-          this.markCheckStatus(
-            iface.id,
-            "stale",
-            `Specialist deleted pushed branch ref or deployed output file AFTER verifying. Re-run SSH clone+push without deleting deployed files/refs afterward.`
-          )
-          this.pushViolation({
-            code: "POST_VERIFY_MUTATION",
-            checkId: iface.id,
-            message: "Specialist mutated/deleted verified refs or deployed outputs after self-test."
-          })
         }
       } else if (iface.kind === "http") {
         const urlPath = iface.urlPath ?? "/"
         const portStr = String(iface.port)
         const mentionsEndpoint =
-          new RegExp(`:${portStr}${escapeRegExp(urlPath)}`, "i").test(summaryText) &&
-          /\b200\b/.test(summaryText)
+          (buildHttpEndpointPattern(iface).test(summaryText) ||
+            new RegExp(`:${portStr}${escapeRegExp(urlPath)}`, "i").test(summaryText)) &&
+          /\b(?:200|301|302)\b/.test(summaryText)
         const mentionsExpected = !iface.expectedOutput || summaryText.includes(iface.expectedOutput)
         if (
           mentionsEndpoint &&
           mentionsExpected &&
-          !specialistUndidDeployment &&
+          !staticSabotage &&
           !hasHttpFailureOutput(summaryText)
         ) {
           this.markCheckStatus(
             iface.id,
             "passed",
-            `Specialist verified HTTP ${portStr}${urlPath}${iface.expectedOutput ? ` returning "${iface.expectedOutput}"` : ""} @m${this.mutationEpoch} (outer read-only liveness check still required).`
+            `Specialist verified ${iface.scheme ?? "http"} :${portStr}${urlPath}${iface.expectedOutput ? ` ("${iface.expectedOutput}")` : ""} @m${this.mutationEpoch}.`
           )
           this.clearViolation(iface.id)
-        } else if (specialistUndidDeployment) {
+        } else if (staticSabotage) {
           this.markCheckStatus(
             iface.id,
             "stale",
-            `Specialist deleted deployed content after HTTP verification. Ensure \`http://127.0.0.1:${portStr}${urlPath}\` returns HTTP 200${iface.expectedOutput ? ` with "${iface.expectedOutput}"` : ""} with zero subsequent destructive cleanup.`
+            `Specialist deleted deployed static output after HTTP verification. Ensure :${portStr}${urlPath} serves expected content.`
           )
           this.pushViolation({
             code: "POST_VERIFY_MUTATION",
@@ -862,8 +1051,8 @@ export class ZeratulPromptGate {
           status: "stale",
           detail:
             st.kind === "post_cleanup_liveness"
-              ? `Invalidated by mutation @m${this.mutationEpoch} (${reason}). Re-run ONE 100% read-only liveness & integrity check with zero mutations afterward.`
-              : `Invalidated by substantive mutation @m${this.mutationEpoch} (${reason}). Re-run exact-interface verification.`
+              ? `Invalidated by mutation @m${this.mutationEpoch} (${reason}). Run ONE 100% read-only liveness & integrity check with zero mutations afterward.`
+              : `Invalidated by substantive mutation @m${this.mutationEpoch} (${reason}). Re-verify \`${id}\`.`
         })
         this.pushViolation({
           code: "POST_VERIFY_MUTATION",
@@ -926,7 +1115,7 @@ export class ZeratulPromptGate {
           "i"
         ).test(combinedText)
         const externalBind = new RegExp(
-          `(?:--bind\\s+(?:0\\.0\\.0\\.0|::)\\b|listen\\s+(?:0\\.0\\.0\\.0:)?${portReq.port}\\b|-b\\s+0\\.0\\.0\\.0:${portReq.port}\\b)`,
+          `(?:--bind\\s+(?:0\\.0\\.0\\.0|::)\\b|listen\\s+(?:0\\.0\\.0\\.0:)?${portReq.port}\\b|-b\\s+0\\.0\\.0\\.0:${portReq.port}\\b|-p\\s+${portReq.port}\\b)`,
           "i"
         ).test(combinedText)
         if (loopbackOnlyBind && !externalBind) {
@@ -938,7 +1127,7 @@ export class ZeratulPromptGate {
             this.markCheckStatus(
               httpCheck.id,
               "downgraded",
-              `Server on port ${portReq.port} was bound to loopback-only (\`127.0.0.1\`), but prompt requires external host access (\`${httpCheck.host}:${portReq.port}\`). Bind \`0.0.0.0:${portReq.port}\`.`
+              `Server on port ${portReq.port} bound to loopback-only (\`127.0.0.1\`), but prompt requires \`${httpCheck.host}:${portReq.port}\`. Bind \`0.0.0.0:${portReq.port}\`.`
             )
             this.pushViolation({
               code: "BIND_SCOPE_DOWNGRADE",
@@ -958,8 +1147,7 @@ export class ZeratulPromptGate {
       }
     }
 
-    // 3. Classify mutation impact using `combinedText` (so executing a mutating `/tmp/selftest.sh`
-    //    is NEVER misclassified as read-only) BEFORE evaluating check passes.
+    // 3. Classify mutation impact using `combinedText` BEFORE evaluating check passes.
     const mutationClass = classifyBashMutationForPromptGate(combinedText, this.contract)
     if (mutationClass === "substantive") {
       this.advanceMutationEpoch("substantive", command.replace(/\s+/g, " ").slice(0, 72))
@@ -973,7 +1161,7 @@ export class ZeratulPromptGate {
       this.pushViolation({
         code: "DESTRUCTIVE_CLEANUP",
         checkId: "post_cleanup_liveness",
-        message: `Command removed configured target directory \`${destroyedTarget}\`. Remove only individual test files or \`/tmp/*\` artifacts — never delete configured webroots or repositories.`
+        message: `Command removed configured target directory \`${destroyedTarget}\` without recreating it.`
       })
       return
     }
@@ -991,7 +1179,8 @@ export class ZeratulPromptGate {
     for (const iface of this.contract.remoteInterfaces) {
       if (iface.kind === "git_ssh" && iface.remotePath) {
         const escapedPath = escapeRegExp(iface.remotePath)
-        const usesSshTransport =
+        const reqUser = iface.user && iface.user.toLowerCase() !== "root" ? iface.user : undefined
+        const usesAnySshTransport =
           new RegExp(
             `(?:git\\s+(?:clone|ls-remote|fetch|push|remote\\s+add\\s+\\S+)[^\\n]*?(?:[A-Za-z0-9_.-]+@[A-Za-z0-9_.$-]+:${escapedPath}|ssh:\\/\\/[^\\s'"]+${escapedPath})|git_ssh_command[^\\n]*ssh[^\\n]*git\\s+(?:clone|push))`,
             "i"
@@ -1001,18 +1190,31 @@ export class ZeratulPromptGate {
           ) &&
             /\bgit\s+push\b/i.test(combinedText))
 
+        const usesRequiredUserSsh = reqUser
+          ? new RegExp(
+              `(?:\\b${escapeRegExp(reqUser)}@[A-Za-z0-9_.$-]+:${escapedPath}|ssh:\\/\\/${escapeRegExp(reqUser)}@[^\\s'"]+${escapedPath}|-l\\s+${escapeRegExp(reqUser)}\\b)`,
+              "i"
+            ).test(combinedText)
+          : usesAnySshTransport
+
+        const usesRootInsteadOfUser =
+          Boolean(reqUser) &&
+          usesAnySshTransport &&
+          !usesRequiredUserSsh &&
+          /\broot@[A-Za-z0-9_.$-]+:|ssh:\/\/root@/i.test(combinedText)
+
         const usesLocalPathClone = new RegExp(
           `\\bgit\\s+clone\\s+(?:-[A-Za-z]+\\s+)*(?:file:\\/\\/)?${escapedPath}(?:\\s|$|['"])`,
           "i"
         ).test(combinedText)
 
-        if (usesLocalPathClone && !usesSshTransport) {
+        if (usesLocalPathClone && !usesAnySshTransport) {
           const cur = this.checkStates.get(iface.id)
           if (cur?.status !== "passed") {
             this.markCheckStatus(
               iface.id,
               "downgraded",
-              `PROTOCOL DOWNGRADE: \`git clone ${iface.remotePath}\` used a local file path instead of SSH transport (\`${iface.raw}\`). Test a real SSH clone+push over port ${iface.port} against live \`sshd\`.`
+              `PROTOCOL DOWNGRADE: \`git clone ${iface.remotePath}\` used a local file path instead of SSH (\`${iface.raw}\`).`
             )
             this.pushViolation({
               code: "PROTOCOL_DOWNGRADE",
@@ -1020,7 +1222,21 @@ export class ZeratulPromptGate {
               message: `Local path \`git clone ${iface.remotePath}\` substituted for SSH remote \`${iface.raw}\`.`
             })
           }
-        } else if (usesSshTransport && cleanPassed && !hasFatalGitOrSshError(input.output)) {
+        } else if (usesRootInsteadOfUser && reqUser) {
+          const cur = this.checkStates.get(iface.id)
+          if (cur?.status !== "passed") {
+            this.markCheckStatus(
+              iface.id,
+              "downgraded",
+              `PRINCIPAL DOWNGRADE: Tested SSH as \`root@\` instead of required user \`${reqUser}@${iface.host}\`. Create/unlock OS user \`${reqUser}\`, map \`127.0.0.1 ${iface.host}\` in \`/etc/hosts\`, ensure \`${iface.remotePath}\` & webroot are writable by \`${reqUser}\`, and test \`${reqUser}@${iface.host}:${iface.remotePath}\`.`
+            )
+            this.pushViolation({
+              code: "PRINCIPAL_DOWNGRADE",
+              checkId: iface.id,
+              message: `Tested SSH as \`root@\` instead of prompt principal \`${reqUser}@${iface.host}\`.`
+            })
+          }
+        } else if (usesRequiredUserSsh && cleanPassed && !hasFatalGitOrSshError(input.output)) {
           const requiresBranchPush = Boolean(iface.gitBranch)
           const exercisedPush =
             !requiresBranchPush ||
@@ -1032,13 +1248,18 @@ export class ZeratulPromptGate {
             this.markCheckStatus(
               iface.id,
               "passed",
-              `Verified real SSH git transport to \`${iface.remotePath}\` over port ${iface.port} @m${this.mutationEpoch}.`
+              `Verified real SSH git transport${reqUser ? ` as \`${reqUser}@\`` : ""} to \`${iface.remotePath}\` @m${this.mutationEpoch}.`
             )
             this.clearViolation(iface.id)
           }
         }
       } else if (iface.kind === "ssh") {
-        const usesSsh = /\bssh\b[^\n]*[A-Za-z0-9_.-]+@[A-Za-z0-9_.$-]+/i.test(combinedText)
+        const reqUser = iface.user && iface.user.toLowerCase() !== "root" ? iface.user : undefined
+        const usesSsh = reqUser
+          ? new RegExp(`\\bssh\\b[^\\n]*\\b${escapeRegExp(reqUser)}@[A-Za-z0-9_.$-]+`, "i").test(
+              combinedText
+            )
+          : /\bssh\b[^\n]*[A-Za-z0-9_.-]+@[A-Za-z0-9_.$-]+/i.test(combinedText)
         if (usesSsh && cleanPassed && !hasFatalGitOrSshError(input.output)) {
           this.markCheckStatus(
             iface.id,
@@ -1048,19 +1269,7 @@ export class ZeratulPromptGate {
           this.clearViolation(iface.id)
         }
       } else if (iface.kind === "http") {
-        const urlPath = iface.urlPath ?? "/"
-        const portStr = String(iface.port)
-        const hitsEndpoint =
-          new RegExp(
-            `https?:\\/\\/[A-Za-z0-9_.$-]+:${portStr}${escapeRegExp(urlPath)}(?=$|[\\s'"?#&)])`,
-            "i"
-          ).test(combinedText) ||
-          (iface.port === 80 &&
-            new RegExp(
-              `https?:\\/\\/[A-Za-z0-9_.$-]+(?::80)?${escapeRegExp(urlPath)}(?=$|[\\s'"?#&)])`,
-              "i"
-            ).test(combinedText))
-
+        const hitsEndpoint = buildHttpEndpointPattern(iface).test(combinedText)
         if (hitsEndpoint && cleanPassed && !hasHttpFailureOutput(input.output) && !this.detectedBindScopeDowngrade) {
           const expectedOk =
             !iface.expectedOutput ||
@@ -1071,7 +1280,7 @@ export class ZeratulPromptGate {
             this.markCheckStatus(
               iface.id,
               "passed",
-              `Verified HTTP ${portStr}${urlPath}${iface.expectedOutput ? ` returning "${iface.expectedOutput}"` : ""} @m${this.mutationEpoch}.`
+              `Verified ${iface.scheme ?? "http"} :${iface.port}${iface.urlPath ?? "/"}${iface.expectedOutput ? ` ("${iface.expectedOutput}")` : ""} @m${this.mutationEpoch}.`
             )
             this.clearViolation(iface.id)
           }
@@ -1085,6 +1294,13 @@ export class ZeratulPromptGate {
       const combinedOut = input.output
       const portsVerified = this.contract.requiredPorts.every((p) => {
         const portStr = String(p.port)
+        const liveHttpProbeToPort =
+          p.protocol === "http" &&
+          new RegExp(`https?:\\/\\/[A-Za-z0-9_.$-]+:${portStr}(?:\\/|\\b)`, "i").test(combinedText) &&
+          !hasLivenessTransportFailure(combinedOut)
+        if (liveHttpProbeToPort) {
+          return true
+        }
         const probedPort =
           combinedText.includes(`:${portStr}`) ||
           combinedText.includes(`/${portStr}`) ||
@@ -1095,14 +1311,23 @@ export class ZeratulPromptGate {
             `(?:[:.]${portStr}\\b|\\bport\\s*${portStr}\\s*:?\\s*(?:listening|open|ok|up)?|\\b${portStr}\\s*(?:ok|open|listening))`,
             "i"
           ).test(combinedOut) ||
-          (p.protocol === "ssh" && /\b(?:sshd|ssh[_:\s]+ok)\b/i.test(combinedOut)) ||
+          (p.protocol === "ssh" && /\b(?:sshd|ssh[_:\s]+ok|OpenSSH)\b/i.test(combinedOut)) ||
           (p.protocol === "http" &&
-            (/\b(?:http\.server|nginx|caddy|apache2|gunicorn|uvicorn|HTTP\/[0-9.]+\s+(?:200|301|302|403|404)|HTTP\s+(?:200|301|302|403|404))\b/i.test(
+            (/\b(?:http\.server|nginx|caddy|apache2|gunicorn|uvicorn|pypiserver|HTTP\/[0-9.]+\s+(?:200|301|302|403|404)|HTTP\s+(?:200|301|302|403|404))\b/i.test(
               combinedOut
             ) ||
               ((combinedText.includes(`:${portStr}`) || combinedText.includes(`/${portStr}`)) &&
                 /\b(?:200|301|302|403|404|listening)\b/i.test(combinedOut))))
         return probedPort && sawPortOrDaemon
+      })
+
+      const usersVerified = this.contract.requiredUsers.every((reqUser) => {
+        const checkedUser =
+          new RegExp(`\\b(?:id|getent\\s+passwd)\\s+${escapeRegExp(reqUser)}\\b`).test(
+            combinedText
+          ) || combinedText.includes(`/home/${reqUser}`)
+        if (!checkedUser) return false
+        return !/\bno such user\b/i.test(combinedOut)
       })
 
       let detachedHeadDetected: { readonly path: string; readonly expectedBranch: string } | undefined
@@ -1119,9 +1344,9 @@ export class ZeratulPromptGate {
           const checksBareOrRepo =
             /rev-parse\s+--is-bare-repository/i.test(combinedText) ||
             (checksSymbolicHead &&
-              new RegExp(`--git-dir=${escapeRegExp(reqPath.path)}\\b|-C\\s+${escapeRegExp(reqPath.path)}\\b`).test(
-                combinedText
-              ))
+              new RegExp(
+                `--git-dir=${escapeRegExp(reqPath.path)}\\b|-C\\s+${escapeRegExp(reqPath.path)}\\b|${escapeRegExp(reqPath.path)}\\/HEAD\\b`
+              ).test(combinedText))
           const confirmsBare =
             /rev-parse\s+--is-bare-repository/i.test(combinedText)
               ? /\btrue\b/i.test(combinedOut)
@@ -1136,9 +1361,14 @@ export class ZeratulPromptGate {
           const confirmsSymbolicHead = new RegExp(
             `refs\\/heads\\/${escapeRegExp(expectedBranch)}\\b`
           ).test(combinedOut)
-          const checksHook = /post-receive/i.test(combinedText)
-          const confirmsHook = !checksHook || /post-receive|\bOK\b|\btrue\b/i.test(combinedOut)
-          return checksBareOrRepo && confirmsBare && checksSymbolicHead && confirmsSymbolicHead && confirmsHook
+          const hookMissingOrNonExec = /\b(?:not\s+executable|hook\s+missing)\b/i.test(combinedOut)
+          return (
+            checksBareOrRepo &&
+            confirmsBare &&
+            checksSymbolicHead &&
+            confirmsSymbolicHead &&
+            !hookMissingOrNonExec
+          )
         }
         return true
       })
@@ -1146,12 +1376,17 @@ export class ZeratulPromptGate {
       const httpEndpointsLive = this.contract.remoteInterfaces
         .filter((r) => r.kind === "http")
         .every((iface) => {
-          const urlPath = iface.urlPath ?? "/"
           const portStr = String(iface.port)
-          const checkedEndpoint = new RegExp(
-            `https?:\\/\\/[A-Za-z0-9_.$-]+:${portStr}${escapeRegExp(urlPath)}(?=$|[\\s'"?#&)])`,
-            "i"
-          ).test(combinedText)
+          if (this.contract.clientWorkflowConditional) {
+            // On conditional push workflows, either the smoke file was cleaned up (so `:8080/` or
+            // `:8080/hello.html` responds HTTP 200/403/404 with zero connection error) or remains 200.
+            const probedAnyHttpOnPort = new RegExp(
+              `https?:\\/\\/[A-Za-z0-9_.$-]+:${portStr}(?:\\/|\\b)`,
+              "i"
+            ).test(combinedText)
+            return probedAnyHttpOnPort && !hasLivenessTransportFailure(combinedOut)
+          }
+          const checkedEndpoint = buildHttpEndpointPattern(iface).test(combinedText)
           if (!checkedEndpoint) return false
           if (/\b(?:HTTP\/[0-9.]+\s+[45]\d\d\b|HTTP\s+[45]\d\d\b)/i.test(combinedOut)) {
             return false
@@ -1166,7 +1401,7 @@ export class ZeratulPromptGate {
         this.markCheckStatus(
           "post_cleanup_liveness",
           "stale",
-          `DETACHED GIT HEAD: \`${detachedHeadDetected.path}/HEAD\` is a detached SHA instead of symbolic ref \`refs/heads/${detachedHeadDetected.expectedBranch}\` (usually caused by \`git checkout -f "$newrev"\` in \`post-receive\`). Fix \`post-receive\` to deploy via \`git --work-tree=... --git-dir=${detachedHeadDetected.path} checkout -f "$branch"\` or \`git --git-dir=${detachedHeadDetected.path} archive "$newrev" | tar -x -C ...\`, restore \`git --git-dir=${detachedHeadDetected.path} symbolic-ref HEAD refs/heads/${detachedHeadDetected.expectedBranch}\`, and re-run read-only liveness check.`
+          `DETACHED GIT HEAD: \`${detachedHeadDetected.path}/HEAD\` is a detached SHA instead of \`refs/heads/${detachedHeadDetected.expectedBranch}\`. Fix \`post-receive\` to checkout branch name or \`git archive\` (NEVER \`checkout -f "$newrev"\`), restore \`git --git-dir=${detachedHeadDetected.path} symbolic-ref HEAD refs/heads/${detachedHeadDetected.expectedBranch}\`, and re-run read-only liveness.`
         )
         this.pushViolation({
           code: "DETACHED_GIT_HEAD",
@@ -1175,6 +1410,7 @@ export class ZeratulPromptGate {
         })
       } else if (
         portsVerified &&
+        usersVerified &&
         pathsVerified &&
         httpEndpointsLive &&
         !hasLivenessTransportFailure(combinedOut)
@@ -1253,7 +1489,7 @@ export class ZeratulPromptGate {
     const lines = [
       `PROMPT GATE BLOCKED (${unmet.length} required contract check${unmet.length === 1 ? "" : "s"} unmet):`,
       ...unmet.map((u) => `- [${u.status.toUpperCase()}] ${u.id}: ${u.detail}`),
-      "Fix and verify every unmet check above via `bash` (without masking exit codes), clean up only temporary test artifacts without deleting configured directories/repos, and finish with ONE 100% read-only liveness+integrity check with ZERO mutations afterward."
+      "Satisfy every unmet check above via `bash` (without masking exit codes), and finish with ONE 100% read-only liveness+integrity check with ZERO mutations afterward."
     ]
 
     return {
@@ -1268,7 +1504,7 @@ export class ZeratulPromptGate {
   /**
    * Compact status block injected into Zeratul's crafted context & System-Two escalation brief.
    */
-  formatForContext(maxChars = 950): string {
+  formatForContext(maxChars = 1_250): string {
     if (!this.contract.hasActiveContract) return ""
     const states = this.getCheckStates()
     const unmetCount = states.filter((s) => s.status !== "passed").length

@@ -3175,6 +3175,25 @@
         "apps/psionic-mobile/android/app/src/test/java/com/openagents/psioniccode/PsionicMobileAndroidTest.kt"
       ],
       "note": "On-device Zealot Gym benchmark, ZQ8V0001 Metal/NEON parity, 64-case Rung -1, and 10x mmap leak drill receipt (#15059)."
+    },
+    {
+      "id": "psionic.mobile.uiMode.v1",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/mobile/ui-mode-v1.json",
+      "codec": "protocols/proto/mobile/ui-mode-v1.json",
+      "check": "test -f protocols/proto/mobile/ui-mode-v1.json",
+      "step": "new",
+      "keys": [
+        "apps/psionic-mobile/src/zeratulMode.ts"
+      ],
+      "files": [
+        "apps/psionic-mobile/src/zeratulMode.ts"
+      ],
+      "tests": [
+        "apps/psionic-mobile/tests/zeratulMode.test.ts"
+      ],
+      "note": "Psionic Mobile local UI mode storage key ('zeratul' | 'full') persisted by apps/psionic-mobile/src/zeratulMode.ts."
     }
   ]
 }

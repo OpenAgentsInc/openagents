@@ -268,9 +268,9 @@ export function compileZeratulRoundContext(
 
   // 2a. Prompt-Derived Acceptance Gate (Step-0 exact-interface & post-cleanup liveness contract)
   if (input.promptGate?.hasActiveContract()) {
-    const gateSummary = input.promptGate.formatForContext(950)
+    const gateSummary = input.promptGate.formatForContext(1_250)
     if (gateSummary.length > 0) {
-      pushBoundedSection("PromptGate", gateSummary, 300)
+      pushBoundedSection("PromptGate", gateSummary, 400)
     }
   }
 

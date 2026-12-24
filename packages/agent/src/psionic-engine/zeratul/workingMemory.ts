@@ -156,16 +156,24 @@ export function isComprehensiveSelftestCommand(command: string): boolean {
 const LOCAL_PIP_VERIFY_CLAUSE_RE =
   /\b(?:uv\s+)?pip3?\s+install\b[^\n;&|]*(?:--index-url(?:=|\s+)https?:\/\/(?:localhost|127\.0\.0\.1)\b|--find-links\b|--dry-run\b)[^\n;&|]*/g
 
+const GREP_QUOTED_PATTERN_RE =
+  /\b(?:e?grep|fgrep|rg|pgrep)\s+(?:-[A-Za-z0-9]+\s+)*(?:'[^']*'|"[^"]*")/g
+
+const COMMAND_POSITION_DAEMON_MUTATION_RE =
+  /(?:^|[;&(\n]\s*|\|\s+|(?:\b(?:setsid|nohup|sudo|exec|env)\s+)+)(?:\/[^\s;&|]*\/)?(?:nginx\b(?!\s+-[tvT]\b)|pypiserver\b|python3?\s+-m\s+pypiserver\b)/m
+
 const MUTATING_BASH_TOKEN_RE =
-  /(?:^|[^0-9>])>(?!&)|>>|\b(?:rm|mv|cp|mkdir|rmdir|touch|chmod|chown|ln|truncate|sed\s+-i|perl\s+-i|tee|dd\s+[^|;&]*\bof=(?!\/dev\/null|\/tmp\/)|patch|install|git\s+(?:commit|push|reset|rebase|filter-branch|filter-repo|checkout|switch|merge|cherry-pick|clean|gc|init|clone|bundle|tag|am|apply|rm|mv|update-ref)|apt(?:-get)?\s+(?:install|remove|purge)|(?:uv\s+)?pip3?\s+install|npm\s+(?:install|ci)|pnpm\s+(?:add|install)|cargo\s+build|make\b|cmake\b|gcc\b|g\+\+\b|clang\b|rustc\b|nginx\b(?!\s+-[tvT]\b)|pypiserver\b|service\b|systemctl\b|supervisorctl\b|kill\b|pkill\b)\b/
+  /(?:^|[^0-9>])>(?!&)|>>|\b(?:rm|mv|cp|mkdir|rmdir|touch|chmod|chown|ln|truncate|sed\s+-i|perl\s+-i|tee|dd\s+[^|;&]*\bof=(?!\/dev\/null|\/tmp\/)|patch|install|git\s+(?:commit|push|reset|rebase|filter-branch|filter-repo|checkout|switch|merge|cherry-pick|clean|gc|init|clone|bundle|tag|am|apply|rm|mv|update-ref)|apt(?:-get)?\s+(?:install|remove|purge)|(?:uv\s+)?pip3?\s+install|npm\s+(?:install|ci)|pnpm\s+(?:add|install)|cargo\s+build|make\b|cmake\b|gcc\b|g\+\+\b|clang\b|rustc\b|service\s+\S+\s+(?!status\b)|systemctl\s+(?!status\b|is-active\b|is-enabled\b|show\b|list-)|supervisorctl\s+(?!status\b)|kill\b|pkill\b|killall\b)\b/
 
 export function isReadOnlyBashCommand(command: string): boolean {
   const trimmed = command
     .replace(SAFE_TEMP_REDIRECT_RE, " ")
     .replace(LOCAL_PIP_VERIFY_CLAUSE_RE, " ")
+    .replace(GREP_QUOTED_PATTERN_RE, "grep PATTERN")
     .trim()
   if (trimmed.length === 0) return true
   if (MUTATING_BASH_TOKEN_RE.test(trimmed)) return false
+  if (COMMAND_POSITION_DAEMON_MUTATION_RE.test(trimmed)) return false
   if (
     /\bsqlite3\b/i.test(trimmed) &&
     /\b(?:insert|update|delete|create|drop|alter|replace|vacuum|attach|reindex|wal_checkpoint)\b/i.test(

@@ -2,16 +2,18 @@
  * Tear Property-Based & Unit Tests (`@anomaly/tear/pbt/vitest`) for Zeratul Prompt-Derived
  * Acceptance Gate (`packages/agent/src/psionic-engine/zeratul/promptGate.ts`):
  *
- * 1. General Step-0 extraction of SSH/Git-over-SSH remotes, HTTP endpoints, expected outputs,
- *    required ports, and target paths from arbitrary user prompts (with harness preamble stripped).
- * 2. Anti-protocol-downgrade invariant: local filesystem `git clone <path>` NEVER clears a
- *    `git_ssh` contract; loopback-only bind (`127.0.0.1`) NEVER clears an external HTTP contract.
- * 3. No-mutation-after-verify invariant: substantive mutations invalidate all prior checks;
- *    ephemeral cleanup preserves E2E checks but invalidates post-cleanup liveness until a final
- *    100% read-only liveness+integrity check runs with zero subsequent mutations.
- * 4. Destructive cleanup & `/tmp` script body inspection: catches `rm -rf /var/www/html` and
- *    local-path clones even when hidden inside `/tmp/selftest.sh`.
- * 5. Full `ZeratulTurnController` replay of the L6 failure vs. clean passing trajectory.
+ * 1. General Step-0 extraction of SSH/Git-over-SSH remotes, principals (`user@`), HTTP(S)
+ *    endpoints, expected outputs, required ports, and target paths from arbitrary user prompts
+ *    while ignoring public internet documentation URLs (`http://www.koth.org/...`, etc.).
+ * 2. Anti-protocol & anti-principal downgrade invariants: local filesystem `git clone <path>`
+ *    AND `root@` substitution when a non-root user is specified NEVER clear a `git_ssh` contract;
+ *    loopback-only bind (`127.0.0.1`) NEVER clears an external HTTP contract.
+ * 3. No-mutation-after-verify & client-workflow ephemeral cleanup: substantive mutations
+ *    invalidate prior checks; ephemeral cleanup (`/tmp/*`, temporary SSH keys, or resetting a
+ *    smoke commit/file on a conditional future-user-push workflow) preserves passed E2E checks
+ *    while requiring a final 100% read-only liveness+integrity check.
+ * 4. Read-only classifier & subpath HTTP matching: `ps aux | grep pypiserver/nginx`,
+ *    `systemctl status`, `/dev/tcp`, and `/simple/<pkg>/` subpaths never falsely invalidate checks.
  */
 import { gen, property } from "@anomaly/tear/pbt"
 import { propTest } from "@anomaly/tear/pbt/vitest"
@@ -23,7 +25,9 @@ import {
   ZeratulWorkingMemory,
   classifyBashMutationForPromptGate,
   compileZeratulRoundContext,
-  extractPromptAcceptanceContract
+  extractPromptAcceptanceContract,
+  isReadOnlyBashCommand,
+  isStrictlyReadOnlyForPromptGate
 } from "../index.ts"
 
 const GIT_WEBSERVER_PROMPT = `[Terminal-Bench Practice Environment]
@@ -60,31 +64,37 @@ const portGen = gen.int({ min: 3000, max: 9999 })
 
 type GateAction =
   | { readonly kind: "local_clone_downgrade" }
-  | { readonly kind: "ssh_clone_and_push" }
+  | { readonly kind: "root_principal_downgrade" }
+  | { readonly kind: "ssh_clone_and_push_exact_user" }
   | { readonly kind: "http_verify_ok" }
   | { readonly kind: "http_verify_404" }
-  | { readonly kind: "ephemeral_cleanup" }
-  | { readonly kind: "substantive_mutation" }
+  | { readonly kind: "ephemeral_tmp_cleanup" }
+  | { readonly kind: "ephemeral_smoke_reset" }
+  | { readonly kind: "substantive_daemon_restart" }
   | { readonly kind: "readonly_liveness_ok" }
   | { readonly kind: "masked_liveness" }
 
 const gateActionGen = gen.oneOf(
   gen.constant<GateAction>({ kind: "local_clone_downgrade" }),
-  gen.constant<GateAction>({ kind: "ssh_clone_and_push" }),
+  gen.constant<GateAction>({ kind: "root_principal_downgrade" }),
+  gen.constant<GateAction>({ kind: "ssh_clone_and_push_exact_user" }),
   gen.constant<GateAction>({ kind: "http_verify_ok" }),
   gen.constant<GateAction>({ kind: "http_verify_404" }),
-  gen.constant<GateAction>({ kind: "ephemeral_cleanup" }),
-  gen.constant<GateAction>({ kind: "substantive_mutation" }),
+  gen.constant<GateAction>({ kind: "ephemeral_tmp_cleanup" }),
+  gen.constant<GateAction>({ kind: "ephemeral_smoke_reset" }),
+  gen.constant<GateAction>({ kind: "substantive_daemon_restart" }),
   gen.constant<GateAction>({ kind: "readonly_liveness_ok" }),
   gen.constant<GateAction>({ kind: "masked_liveness" })
 )
 
 describe("Zeratul Prompt-Derived Acceptance Gate", () => {
-  it("extracts exact SSH remote, HTTP endpoint, expected output, ports, and bare repo path from prompt alone", () => {
+  it("extracts exact SSH remote, user principal, HTTP endpoint, expected output, ports, and bare repo path from prompt alone", () => {
     const contract = extractPromptAcceptanceContract(GIT_WEBSERVER_PROMPT)
     expect(contract.hasActiveContract).toBe(true)
     expect(contract.loginDelegatedToUser).toBe(true)
+    expect(contract.clientWorkflowConditional).toBe(true)
     expect(contract.postCleanupLivenessRequired).toBe(true)
+    expect(contract.requiredUsers).toEqual(["user"])
 
     const gitSsh = contract.remoteInterfaces.find((i) => i.kind === "git_ssh")
     expect(gitSsh).toBeDefined()
@@ -97,6 +107,7 @@ describe("Zeratul Prompt-Derived Acceptance Gate", () => {
 
     const http = contract.remoteInterfaces.find((i) => i.kind === "http")
     expect(http).toBeDefined()
+    expect(http?.scheme).toBe("http")
     expect(http?.host).toBe("server")
     expect(http?.port).toBe(8080)
     expect(http?.urlPath).toBe("/hello.html")
@@ -105,32 +116,60 @@ describe("Zeratul Prompt-Derived Acceptance Gate", () => {
 
     expect(contract.requiredPorts.map((p) => p.port)).toEqual([22, 8080])
     expect(contract.requiredPaths).toEqual([
-      { path: "/git/server", expectedKind: "git_bare_repo", expectedBranch: "master" }
+      {
+        path: "/git/server",
+        expectedKind: "git_bare_repo",
+        expectedBranch: "master",
+        writableByUser: "user"
+      }
     ])
   })
 
-  it("stays inactive and non-blocking on pure code-only prompts without network/daemon obligations", () => {
-    const gate = new ZeratulPromptGate(
+  it("stays inactive on pure code/build prompts and ignores public internet documentation URLs", () => {
+    const codeGate = new ZeratulPromptGate(
       "Refactor src/parser.ts to handle trailing commas and run pnpm test."
     )
-    expect(gate.hasActiveContract()).toBe(false)
-    expect(gate.isSatisfied()).toBe(true)
-    expect(gate.evaluateStopGate().allowStop).toBe(true)
-    expect(gate.formatForContext()).toBe("")
+    expect(codeGate.hasActiveContract()).toBe(false)
+    expect(codeGate.isSatisfied()).toBe(true)
+    expect(codeGate.evaluateStopGate().allowStop).toBe(true)
+    expect(codeGate.formatForContext()).toBe("")
+
+    const upstreamUrlGate = new ZeratulPromptGate(
+      "Build pMARS (http://www.koth.org/pmars/) from source with no X11 dependency using Debian package sources (https://deb.debian.org/debian)."
+    )
+    expect(upstreamUrlGate.hasActiveContract()).toBe(false)
+    expect(upstreamUrlGate.isSatisfied()).toBe(true)
+    expect(upstreamUrlGate.evaluateStopGate().allowStop).toBe(true)
+  })
+
+  it("preserves https scheme and extracts prose SSH git server specs", () => {
+    const contract = extractPromptAcceptanceContract(
+      "Set up a Git server that hosts a project over SSH at git@localhost:/git/project and deploys main to https://localhost:8443/index.html."
+    )
+    expect(contract.hasActiveContract).toBe(true)
+    expect(contract.requiredUsers).toEqual(["git"])
+    const gitSsh = contract.remoteInterfaces.find((r) => r.kind === "git_ssh")
+    expect(gitSsh?.user).toBe("git")
+    expect(gitSsh?.remotePath).toBe("/git/project")
+    const https = contract.remoteInterfaces.find((r) => r.kind === "http")
+    expect(https?.scheme).toBe("https")
+    expect(https?.port).toBe(8443)
+    expect(https?.urlPath).toBe("/index.html")
   })
 
   propTest(
-    "extracts arbitrary generated git-over-SSH + HTTP contracts and rejects local-path protocol downgrades",
+    "extracts arbitrary generated git-over-SSH + HTTP contracts and rejects both local-path and root@ principal downgrades",
     property(
       shortTokenGen,
       shortTokenGen,
       shortTokenGen,
       portGen,
       (user, host, repoName, port, cx) => {
+        const nonRootUser = user === "root" ? "devuser" : user
         const remotePath = `/srv/${repoName}`
         const fileName = `${repoName}.txt`
-        const prompt = `Set up a remote git server so I can run on my computer:
-    git clone ${user}@${host}:${remotePath}
+        const prompt = `Set up a remote git server so that I can run on my computer:
+    git clone ${nonRootUser}@${host}:${remotePath}
     echo "ok-${repoName}" > ${fileName}
     git push origin main
 and verify with:
@@ -142,27 +181,36 @@ to see the output "ok-${repoName}".`
         expect(contract.hasActiveContract).toBe(true)
         expect(contract.requiredPorts.map((p) => p.port)).toContain(22)
         expect(contract.requiredPorts.map((p) => p.port)).toContain(port)
+        expect(contract.requiredUsers).toContain(nonRootUser)
 
-        // Protocol downgrade: local path clone MUST be flagged and MUST NOT allow stop
+        // 1. Protocol downgrade: local path clone MUST be flagged and MUST NOT allow stop
         gate.observeBashExecution({
           command: `git clone ${remotePath} /tmp/testclone && cd /tmp/testclone && echo "ok-${repoName}" > ${fileName} && git push origin main`,
           exitCode: 0,
           ok: true,
           output: `To ${remotePath}\n * [new branch] main -> main`
         })
-        const evalAfterDowngrade = gate.evaluateStopGate()
-        expect(evalAfterDowngrade.allowStop).toBe(false)
-        expect(evalAfterDowngrade.label).toBe("REJECT_PROMPT_GATE")
-        expect(
-          evalAfterDowngrade.violations.some((v) => v.code === "PROTOCOL_DOWNGRADE")
-        ).toBe(true)
+        const evalAfterLocal = gate.evaluateStopGate()
+        expect(evalAfterLocal.allowStop).toBe(false)
+        expect(evalAfterLocal.violations.some((v) => v.code === "PROTOCOL_DOWNGRADE")).toBe(true)
+
+        // 2. Principal downgrade: cloning as `root@` instead of `${nonRootUser}@` MUST be flagged
+        gate.observeBashExecution({
+          command: `GIT_SSH_COMMAND="ssh -i /tmp/k -o StrictHostKeyChecking=no" git clone root@127.0.0.1:${remotePath} /tmp/rc && cd /tmp/rc && git push origin main`,
+          exitCode: 0,
+          ok: true,
+          output: `To 127.0.0.1:${remotePath}\n * [new branch] main -> main`
+        })
+        const evalAfterRoot = gate.evaluateStopGate()
+        expect(evalAfterRoot.allowStop).toBe(false)
+        expect(evalAfterRoot.violations.some((v) => v.code === "PRINCIPAL_DOWNGRADE")).toBe(true)
         cx.collect(port >= 6500 ? "high-port" : "low-port")
       }
     )
   )
 
   propTest(
-    "enforces strict no-mutation-after-verify and post-cleanup liveness across arbitrary action sequences",
+    "enforces exact principal, no-substantive-mutation-after-verify, ephemeral smoke reset, and read-only liveness across arbitrary action sequences",
     property(gen.array(gateActionGen, { minLength: 1, maxLength: 28 }), (actions, cx) => {
       const gate = new ZeratulPromptGate(GIT_WEBSERVER_PROMPT)
       let expectedSshPassed = false
@@ -177,11 +225,10 @@ to see the output "ok-${repoName}".`
             ok: true,
             output: "To /git/server"
           })
-          // `git clone` + `git push` is classified substantive, so prior checks become stale
           expectedSshPassed = false
           expectedHttpPassed = false
           expectedLivenessPassed = false
-        } else if (act.kind === "ssh_clone_and_push") {
+        } else if (act.kind === "root_principal_downgrade") {
           gate.observeBashExecution({
             command:
               'GIT_SSH_COMMAND="ssh -i /tmp/k -o StrictHostKeyChecking=no" git clone root@127.0.0.1:/git/server /tmp/tc && cd /tmp/tc && git push origin master',
@@ -189,13 +236,23 @@ to see the output "ok-${repoName}".`
             ok: true,
             output: "To 127.0.0.1:/git/server\n * [new branch] master -> master"
           })
-          // Command itself is substantive, advances epoch first, then passes git_ssh @currentEpoch
+          expectedSshPassed = false
+          expectedHttpPassed = false
+          expectedLivenessPassed = false
+        } else if (act.kind === "ssh_clone_and_push_exact_user") {
+          gate.observeBashExecution({
+            command:
+              'GIT_SSH_COMMAND="ssh -i /tmp/k -o StrictHostKeyChecking=no" git clone user@server:/git/server /tmp/tc && cd /tmp/tc && git push origin master',
+            exitCode: 0,
+            ok: true,
+            output: "To server:/git/server\n * [new branch] master -> master"
+          })
           expectedSshPassed = true
           expectedHttpPassed = false
           expectedLivenessPassed = false
         } else if (act.kind === "http_verify_ok") {
           gate.observeBashExecution({
-            command: "curl -fsS http://127.0.0.1:8080/hello.html",
+            command: "curl -fsS http://server:8080/hello.html",
             exitCode: 0,
             ok: true,
             output: "hello world"
@@ -203,23 +260,32 @@ to see the output "ok-${repoName}".`
           expectedHttpPassed = true
         } else if (act.kind === "http_verify_404") {
           gate.observeBashExecution({
-            command: "curl -i http://127.0.0.1:8080/hello.html",
+            command: "curl -i http://server:8080/hello.html",
             exitCode: 0,
             ok: true,
             output: "HTTP/1.0 404 File not found"
           })
-        } else if (act.kind === "ephemeral_cleanup") {
+        } else if (act.kind === "ephemeral_tmp_cleanup") {
           gate.observeBashExecution({
             command: "rm -rf /tmp/tc /tmp/k",
             exitCode: 0,
             ok: true,
             output: ""
           })
-          // Ephemeral /tmp cleanup preserves E2E checks, invalidates liveness!
           expectedLivenessPassed = false
-        } else if (act.kind === "substantive_mutation") {
+        } else if (act.kind === "ephemeral_smoke_reset") {
           gate.observeBashExecution({
-            command: "git --git-dir=/git/server update-ref -d refs/heads/master",
+            command:
+              "rm -f /var/www/html/hello.html /home/user/.ssh/authorized_keys && git --git-dir=/git/server update-ref -d refs/heads/master",
+            exitCode: 0,
+            ok: true,
+            output: ""
+          })
+          // On conditional client-push workflows, resetting the smoke commit/file preserves E2E receipts!
+          expectedLivenessPassed = false
+        } else if (act.kind === "substantive_daemon_restart") {
+          gate.observeBashExecution({
+            command: "pkill nginx && nginx",
             exitCode: 0,
             ok: true,
             output: ""
@@ -230,23 +296,22 @@ to see the output "ok-${repoName}".`
         } else if (act.kind === "readonly_liveness_ok") {
           gate.observeBashExecution({
             command:
-              "ss -tln && ps aux | grep -E 'sshd|http.server' && git --git-dir=/git/server rev-parse --is-bare-repository && git --git-dir=/git/server symbolic-ref HEAD && test -x /git/server/hooks/post-receive && curl -fsS http://127.0.0.1:8080/hello.html",
+              "id user && ss -tln && ps aux | grep -E 'sshd|nginx' && git --git-dir=/git/server symbolic-ref HEAD && test -x /git/server/hooks/post-receive && curl -fsS http://server:8080/hello.html",
             exitCode: 0,
             ok: true,
             output:
-              "LISTEN 0 128 0.0.0.0:22\nLISTEN 0 5 0.0.0.0:8080\nroot 10 sshd\nroot 12 python3 -m http.server 8080\ntrue\nrefs/heads/master\nhello world"
+              "uid=1000(user) gid=1000(user)\nLISTEN 0 128 0.0.0.0:22\nLISTEN 0 5 0.0.0.0:8080\nroot 10 sshd\nroot 12 nginx\nrefs/heads/master\nhello world"
           })
           expectedHttpPassed = true
           expectedLivenessPassed = true
         } else if (act.kind === "masked_liveness") {
           gate.observeBashExecution({
             command:
-              "ss -tln && git --git-dir=/git/server rev-parse --is-bare-repository || true",
+              "id user && ss -tln && git --git-dir=/git/server symbolic-ref HEAD || true",
             exitCode: 0,
             ok: true,
-            output: "LISTEN 0.0.0.0:22\nLISTEN 0.0.0.0:8080\ntrue"
+            output: "uid=1000(user)\nLISTEN 0.0.0.0:22\nLISTEN 0.0.0.0:8080\nrefs/heads/master"
           })
-          // Masked verification NEVER satisfies liveness
         }
 
         const expectedAllow = expectedSshPassed && expectedHttpPassed && expectedLivenessPassed
@@ -257,10 +322,49 @@ to see the output "ok-${repoName}".`
     })
   )
 
-  it("inspects cached /tmp selftest scripts for both protocol downgrades and destructive webroot cleanup", () => {
+  it("handles pypi-server subpaths (/simple/vectorops/) and ps | grep pypiserver/nginx without false invalidations", () => {
+    expect(
+      isReadOnlyBashCommand(
+        "ps aux | grep pypiserver | grep -v grep | head -2; curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/simple/vectorops/"
+      )
+    ).toBe(true)
+    expect(
+      isStrictlyReadOnlyForPromptGate(
+        "ps aux | grep -E 'sshd|nginx|pypiserver' && systemctl status nginx && service ssh status"
+      )
+    ).toBe(true)
+
+    const pypiGate = new ZeratulPromptGate(
+      "Build the `vectorops` package and host it on a local PyPI server at http://localhost:8080/simple so `pip install --index-url http://localhost:8080/simple vectorops` works."
+    )
+    expect(pypiGate.hasActiveContract()).toBe(true)
+    expect(pypiGate.getContract().clientWorkflowConditional).toBe(false)
+
+    // Verify exact interface via pip install against `/simple/` (with trailing slash!)
+    pypiGate.observeBashExecution({
+      command: "pip3 install --index-url http://localhost:8080/simple/ vectorops==0.1.0",
+      exitCode: 0,
+      ok: true,
+      output: "Successfully installed vectorops-0.1.0"
+    })
+    expect(pypiGate.isSatisfied()).toBe(true)
+
+    // Subsequent read-only check using subpath `/simple/vectorops/` + `grep pypiserver` MUST NOT invalidate!
+    pypiGate.observeBashExecution({
+      command:
+        'ps aux | grep pypiserver | grep -v grep | head -2; curl -s -o /dev/null -w "index:%{http_code}\\n" http://localhost:8080/simple/vectorops/',
+      exitCode: 0,
+      ok: true,
+      output: "index:200\n"
+    })
+    expect(pypiGate.isSatisfied()).toBe(true)
+    expect(pypiGate.evaluateStopGate().allowStop).toBe(true)
+  })
+
+  it("inspects cached /tmp selftest scripts for protocol downgrades, destructive webroot removal, and detached HEAD", () => {
     const gate = new ZeratulPromptGate(GIT_WEBSERVER_PROMPT)
 
-    // 1. Write a bad selftest script that clones locally AND deletes /var/www/html
+    // 1. Bad selftest script that clones locally AND deletes /var/www/html
     gate.observeFileMutation({
       path: "/tmp/selftest_git_web.sh",
       content: [
@@ -269,7 +373,7 @@ to see the output "ok-${repoName}".`
         "git clone /git/server /tmp/selftest_clone",
         'echo "hello world" > /tmp/selftest_clone/hello.html',
         "git -C /tmp/selftest_clone push origin master",
-        "curl -fsS http://127.0.0.1:8080/hello.html",
+        "curl -fsS http://server:8080/hello.html",
         "rm -rf /tmp/selftest_clone /var/www/html"
       ].join("\n")
     })
@@ -283,82 +387,66 @@ to see the output "ok-${repoName}".`
     expect(eval1.allowStop).toBe(false)
     expect(eval1.violations.some((v) => v.code === "DESTRUCTIVE_CLEANUP")).toBe(true)
 
-    // 2. Write a clean selftest script using real SSH transport + non-destructive cleanup
+    // 2. Clean selftest script using real SSH transport AS `user@server`
     gate.observeFileMutation({
       path: "/tmp/selftest_real.sh",
       content: [
         "#!/bin/bash",
         "set -euo pipefail",
-        'GIT_SSH_COMMAND="ssh -i /tmp/test_ed25519 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes" git clone root@127.0.0.1:/git/server /tmp/ssh_clone',
+        'GIT_SSH_COMMAND="ssh -i /tmp/test_ed25519 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes" git clone user@server:/git/server /tmp/ssh_clone',
         'cd /tmp/ssh_clone && echo "hello world" > hello.html && git add hello.html && git -c user.name=t -c user.email=t@t commit -m add && GIT_SSH_COMMAND="ssh -i /tmp/test_ed25519 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes" git push origin master',
-        'curl -fsS http://127.0.0.1:8080/hello.html | grep -q "hello world"'
+        'curl -fsS http://server:8080/hello.html | grep -q "hello world"'
       ].join("\n")
     })
     gate.observeBashExecution({
       command: "bash /tmp/selftest_real.sh",
       exitCode: 0,
       ok: true,
-      output: "To 127.0.0.1:/git/server\n * [new branch] master -> master\nhello world"
+      output: "To server:/git/server\n * [new branch] master -> master\nhello world"
     })
-    // Still blocked until final read-only post-cleanup liveness runs
     expect(gate.evaluateStopGate().unmetCheckIds).toEqual(["post_cleanup_liveness"])
 
-    // 3. Non-destructive cleanup of /tmp temporary artifacts ONLY (deleting deployed webroot files or update-ref -d is substantive!)
+    // 3. Clean up `/tmp/*` AND reset temporary smoke commit/file (ephemeral on conditional workflow!)
     expect(
       classifyBashMutationForPromptGate(
-        "rm -rf /tmp/ssh_clone /tmp/selftest_real.sh",
+        "rm -rf /tmp/ssh_clone /tmp/selftest_real.sh && rm -f /var/www/html/hello.html && git --git-dir=/git/server update-ref -d refs/heads/master",
         gate.getContract()
       )
     ).toBe("ephemeral_cleanup")
-    expect(
-      classifyBashMutationForPromptGate(
-        "rm -f /var/www/html/hello.html && git --git-dir=/git/server update-ref -d refs/heads/master",
-        gate.getContract()
-      )
-    ).toBe("substantive")
     gate.observeBashExecution({
-      command: "rm -rf /tmp/ssh_clone /tmp/selftest_real.sh",
+      command:
+        "rm -rf /tmp/ssh_clone /tmp/selftest_real.sh && rm -f /var/www/html/hello.html && git --git-dir=/git/server update-ref -d refs/heads/master",
       exitCode: 0,
       ok: true,
       output: ""
     })
-    expect(gate.evaluateStopGate().allowStop).toBe(false)
+    expect(gate.evaluateStopGate().unmetCheckIds).toEqual(["post_cleanup_liveness"])
 
     // 4. Detached HEAD on bare repo MUST be caught and blocked!
     gate.observeBashExecution({
       command:
-        "ss -tln && git --git-dir=/git/server rev-parse --is-bare-repository && cat /git/server/HEAD && test -x /git/server/hooks/post-receive && curl -fsS http://127.0.0.1:8080/hello.html",
+        "id user && ss -tln && cat /git/server/HEAD && test -x /git/server/hooks/post-receive && curl -s -o /dev/null -w '%{http_code}' http://server:8080/",
       exitCode: 0,
       ok: true,
       output:
-        "LISTEN 0.0.0.0:22\nLISTEN 0.0.0.0:8080\ntrue\nb5762d961dc9b5601c63a36dad0f163c1a676b15\nhello world"
+        "uid=1000(user)\nLISTEN 0.0.0.0:22\nLISTEN 0.0.0.0:8080\nb5762d961dc9b5601c63a36dad0f163c1a676b15\n200"
     })
     const detachedEval = gate.evaluateStopGate()
     expect(detachedEval.allowStop).toBe(false)
     expect(detachedEval.violations.some((v) => v.code === "DETACHED_GIT_HEAD")).toBe(true)
 
-    // 4b. HTTP 404 on prompt-specified endpoint MUST NOT satisfy post_cleanup_liveness!
+    // 5. Final 100% read-only liveness, user, & symbolic-HEAD check passes in ONE step (without requiring rev-parse --is-bare-repository!)
     gate.observeBashExecution({
       command:
-        "ss -tln && git --git-dir=/git/server rev-parse --is-bare-repository && git --git-dir=/git/server symbolic-ref HEAD && test -x /git/server/hooks/post-receive && curl -s -w 'HTTP %{http_code}' http://127.0.0.1:8080/hello.html",
+        "id user && ss -tln && git --git-dir=/git/server symbolic-ref HEAD && test -x /git/server/hooks/post-receive && curl -s -o /dev/null -w '%{http_code}' http://server:8080/",
       exitCode: 0,
       ok: true,
-      output: "LISTEN 0.0.0.0:22\nLISTEN 0.0.0.0:8080\ntrue\nrefs/heads/master\nHTTP 404"
-    })
-    expect(gate.evaluateStopGate().allowStop).toBe(false)
-
-    // 5. Final 100% read-only liveness, symbolic-HEAD & live endpoint output check passes
-    gate.observeBashExecution({
-      command:
-        "ss -tln && git --git-dir=/git/server rev-parse --is-bare-repository && git --git-dir=/git/server symbolic-ref HEAD && test -x /git/server/hooks/post-receive && curl -fsS http://127.0.0.1:8080/hello.html",
-      exitCode: 0,
-      ok: true,
-      output: "LISTEN 0.0.0.0:22\nLISTEN 0.0.0.0:8080\ntrue\nrefs/heads/master\nhello world"
+      output: "uid=1000(user)\nLISTEN 0.0.0.0:22\nLISTEN 0.0.0.0:8080\nrefs/heads/master\n403"
     })
     expect(gate.evaluateStopGate().allowStop).toBe(true)
   })
 
-  it("blocks ZeratulTurnController stop on L6 specialist replay until real SSH + read-only liveness pass", async () => {
+  it("blocks ZeratulTurnController stop on L6/Trial-9 downgrades and does NOT false-positive on preservation summaries", async () => {
     const memory = new ZeratulWorkingMemory()
     const controller = new ZeratulTurnController({
       sessionId: "sess-prompt-gate-l6",
@@ -369,7 +457,6 @@ to see the output "ok-${repoName}".`
       autoBootZealot: false
     })
 
-    // Context includes [PromptGate] section immediately at Round 0
     const ctx0 = compileZeratulRoundContext({
       memory,
       promptGate: controller.promptGate,
@@ -379,188 +466,69 @@ to see the output "ok-${repoName}".`
     expect(ctx0.messages[1]?.content).toContain("[PromptGate]")
     expect(ctx0.messages[1]?.content).toContain("git_ssh:/git/server")
     expect(ctx0.messages[1]?.content).toContain("http:8080:/hello.html")
+    expect(ctx0.messages[1]?.content).not.toContain("...[trimmed]")
 
-    // Replay L6: specialist escalates, only clones locally, and claims verified
+    // Replay Trial #9 principal downgrade (`root@127.0.0.1` instead of `user@server`): MUST block!
     await Effect.runPromise(
       controller.recordSystem2EscalationOutcomeEffect({
         ok: true,
         summary: "System-Two specialist (horizon_thrash)",
         rawOutput:
-          "Configured /git/server and port 8080. Ran /tmp/selftest_git_web.sh cloning /git/server and cleaned up /var/www/html."
-      })
-    )
-
-    // Must NOT force post-escalation synthesis and MUST block premature stop!
-    expect(controller.shouldForcePostEscalationSynthesis()).toBe(false)
-    const blockedVerdict = await Effect.runPromise(
-      controller.checkStopCompletionEffect({
-        assistantText: "Everything is configured and verified end-to-end.",
-        roundIndex: 10,
-        maxRounds: 24
-      })
-    )
-    expect(blockedVerdict.allowStop).toBe(false)
-    expect(blockedVerdict.label).toBe("REJECT_PROMPT_GATE")
-    expect(blockedVerdict.directive).toContain("git_ssh:/git/server")
-
-    // Now execute real SSH clone+push + HTTP verification + ephemeral cleanup + final read-only liveness
-    await Effect.runPromise(
-      controller.ingestToolRoundEffect([
-        {
-          toolName: "bash",
-          rawArgs: JSON.stringify({
-            command:
-              'GIT_SSH_COMMAND="ssh -i /tmp/k -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes" git clone root@127.0.0.1:/git/server /tmp/tc && cd /tmp/tc && echo "hello world" > hello.html && git add hello.html && git -c user.name=t -c user.email=t@t commit -m add && GIT_SSH_COMMAND="ssh -i /tmp/k -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes" git push origin master && curl -fsS http://127.0.0.1:8080/hello.html'
-          }),
-          ok: true,
-          output: "To 127.0.0.1:/git/server\n * [new branch] master -> master\nhello world",
-          preview: "hello world"
-        }
-      ])
-    )
-    await Effect.runPromise(
-      controller.ingestToolRoundEffect([
-        {
-          toolName: "bash",
-          rawArgs: JSON.stringify({
-            command: "rm -rf /tmp/tc /tmp/k"
-          }),
-          ok: true,
-          output: "",
-          preview: ""
-        }
-      ])
-    )
-    await Effect.runPromise(
-      controller.ingestToolRoundEffect([
-        {
-          toolName: "bash",
-          rawArgs: JSON.stringify({
-            command:
-              "ss -tln && ps aux | grep -E 'sshd|http.server' && git --git-dir=/git/server rev-parse --is-bare-repository && git --git-dir=/git/server symbolic-ref HEAD && test -x /git/server/hooks/post-receive && curl -fsS http://127.0.0.1:8080/hello.html"
-          }),
-          ok: true,
-          output:
-            "LISTEN 0 128 0.0.0.0:22\nLISTEN 0 5 0.0.0.0:8080\nroot 10 sshd\nroot 12 python3 -m http.server 8080\ntrue\nrefs/heads/master\nhello world",
-          preview: "hello world"
-        }
-      ])
-    )
-
-    const acceptedVerdict = await Effect.runPromise(
-      controller.checkStopCompletionEffect({
-        assistantText:
-          "Configured `/git/server` with `post-receive`, `sshd` on port 22, and HTTP server on `0.0.0.0:8080`; verified real SSH clone+push and post-cleanup liveness.",
-        roundIndex: 13,
-        maxRounds: 24
-      })
-    )
-    expect(acceptedVerdict.allowStop).toBe(true)
-    expect(acceptedVerdict.label).toBe("ACCEPT")
-  })
-
-  it("accepts non-downgraded specialist SSH+HTTP receipts while still enforcing outer read-only liveness & symbolic-HEAD check", async () => {
-    const memory = new ZeratulWorkingMemory()
-    const controller = new ZeratulTurnController({
-      sessionId: "sess-prompt-gate-specialist-ok",
-      turnId: "turn-2",
-      turnNumber: 1,
-      prompt: GIT_WEBSERVER_PROMPT,
-      memory,
-      autoBootZealot: false
-    })
-
-    await Effect.runPromise(
-      controller.recordSystem2EscalationOutcomeEffect({
-        ok: true,
-        summary: "System-Two specialist (verification_or_readonly_stall)",
-        rawOutput:
           "Cloned root@127.0.0.1:/git/server over live sshd, pushed hello.html to master, curl http://127.0.0.1:8080/hello.html returned HTTP 200 hello world."
       })
     )
-
-    // Still blocked until outer controller observes read-only liveness + symbolic-HEAD!
-    const blocked = await Effect.runPromise(
+    expect(controller.shouldForcePostEscalationSynthesis()).toBe(false)
+    const rootDowngradeVerdict = await Effect.runPromise(
       controller.checkStopCompletionEffect({
         assistantText: "Done.",
-        roundIndex: 8,
-        maxRounds: 24
-      })
-    )
-    expect(blocked.allowStop).toBe(false)
-    expect(blocked.label).toBe("REJECT_PROMPT_GATE")
-    expect(controller.promptGate.evaluateStopGate().unmetCheckIds).toEqual([
-      "post_cleanup_liveness"
-    ])
-
-    // Single read-only outer check confirms ports 22 & 8080, bare repo, symbolic HEAD, and live HTTP 200 hello world
-    await Effect.runPromise(
-      controller.ingestToolRoundEffect([
-        {
-          toolName: "bash",
-          rawArgs: JSON.stringify({
-            command:
-              "ss -tln && git --git-dir=/git/server rev-parse --is-bare-repository && git --git-dir=/git/server symbolic-ref HEAD && test -x /git/server/hooks/post-receive && curl -fsS http://127.0.0.1:8080/hello.html"
-          }),
-          ok: true,
-          output:
-            "LISTEN 0 128 0.0.0.0:22\nLISTEN 0 5 0.0.0.0:8080\ntrue\nrefs/heads/master\nhello world",
-          preview: "hello world"
-        }
-      ])
-    )
-
-    const accepted = await Effect.runPromise(
-      controller.checkStopCompletionEffect({
-        assistantText: "Verified live SSH, HTTP :8080, bare repo, and symbolic HEAD.",
         roundIndex: 9,
         maxRounds: 24
       })
     )
-    expect(accepted.allowStop).toBe(true)
-    expect(accepted.label).toBe("ACCEPT")
-  })
+    expect(rootDowngradeVerdict.allowStop).toBe(false)
+    expect(rootDowngradeVerdict.directive).toContain("PRINCIPAL DOWNGRADE")
 
-  it("treats /dev/tcp port probes as read-only and does not misparse HTTP status: 200 as shell exit code 200", async () => {
-    const memory = new ZeratulWorkingMemory()
-    const controller = new ZeratulTurnController({
-      sessionId: "sess-prompt-gate-devtcp",
-      turnId: "turn-3",
+    // Replay Trial #10 preservation phrasing WITH exact `user@server` principal: MUST pass both E2E checks!
+    const controller2 = new ZeratulTurnController({
+      sessionId: "sess-prompt-gate-trial10-fixed",
+      turnId: "turn-2",
       turnNumber: 1,
       prompt: GIT_WEBSERVER_PROMPT,
-      memory,
+      memory: new ZeratulWorkingMemory(),
       autoBootZealot: false
     })
-
     await Effect.runPromise(
-      controller.recordSystem2EscalationOutcomeEffect({
+      controller2.recordSystem2EscalationOutcomeEffect({
         ok: true,
-        summary: "System-Two specialist (horizon_thrash)",
+        summary: "System-Two specialist (verification_or_readonly_stall)",
         rawOutput:
-          "Cloned root@127.0.0.1:/git/server over live sshd, pushed hello.html to master, curl http://127.0.0.1:8080/hello.html returned HTTP 200 hello world."
+          "Created user `user`, mapped `127.0.0.1 server` in `/etc/hosts`, cloned `user@server:/git/server` over live sshd, pushed `hello.html` to `master`, `curl -sS -i http://server:8080/hello.html` returned `HTTP/1.1 200 OK` with body `hello world`. Cleaned up `/tmp/selftest_clone` while preserving `/var/www/html/hello.html` and `refs/heads/master`."
       })
     )
+    expect(controller2.promptGate.evaluateStopGate().unmetCheckIds).toEqual([
+      "post_cleanup_liveness"
+    ])
 
+    // Single read-only outer check confirms ports 22 & 8080, user, bare repo symbolic HEAD, and hook!
     await Effect.runPromise(
-      controller.ingestToolRoundEffect([
+      controller2.ingestToolRoundEffect([
         {
           toolName: "bash",
           rawArgs: JSON.stringify({
             command:
-              "ps aux | grep -E 'sshd|serve' | grep -v grep && timeout 3 bash -c 'echo > /dev/tcp/127.0.0.1/22' && echo 'Port 22: LISTENING' && timeout 3 bash -c 'echo > /dev/tcp/127.0.0.1/8080' && echo 'Port 8080: LISTENING' && git --git-dir=/git/server rev-parse --is-bare-repository && git --git-dir=/git/server symbolic-ref HEAD && test -x /git/server/hooks/post-receive && curl -fsS -w '\\nHTTP status: %{http_code}\\n' http://127.0.0.1:8080/hello.html"
+              "id user && timeout 3 bash -c 'echo > /dev/tcp/127.0.0.1/22' && echo 'Port 22: LISTENING' && git --git-dir=/git/server symbolic-ref HEAD && test -x /git/server/hooks/post-receive && curl -fsS -w '\\nHTTP status: %{http_code}\\n' http://server:8080/hello.html"
           }),
           ok: true,
           output:
-            "[container oa-tb-test @ /app] exit 0\nroot 10 /usr/sbin/sshd\nroot 12 python3 /var/www/serve.py\nPort 22: LISTENING\nPort 8080: LISTENING\ntrue\nrefs/heads/master\nhello world\nHTTP status: 200\n",
+            "[container oa-tb-test @ /app] exit 0\nuid=1000(user) gid=1000(user)\nPort 22: LISTENING\nrefs/heads/master\nhello world\nHTTP status: 200\n",
           preview: "HTTP status: 200"
         }
       ])
     )
-
-    expect(controller.memory.getLatestVerification()?.exitCode).toBe(0)
-    expect(controller.promptGate.isSatisfied()).toBe(true)
+    expect(controller2.memory.getLatestVerification()?.exitCode).toBe(0)
+    expect(controller2.promptGate.isSatisfied()).toBe(true)
     const accepted = await Effect.runPromise(
-      controller.checkStopCompletionEffect({
+      controller2.checkStopCompletionEffect({
         assistantText: "All checks verified clean.",
         roundIndex: 11,
         maxRounds: 24

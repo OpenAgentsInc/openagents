@@ -94,6 +94,7 @@ export {
   PromptPortRequirement,
   PromptPathRequirement,
   PromptAcceptanceContract,
+  isContainerOrLocalServiceHost,
   extractPromptAcceptanceContract,
   isStrictlyReadOnlyForPromptGate,
   extractInlineTempScripts,

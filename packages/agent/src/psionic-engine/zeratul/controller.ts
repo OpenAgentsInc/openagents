@@ -879,7 +879,7 @@ export class ZeratulTurnController {
         )
 
       const promptGateSummary = self.promptGate.hasActiveContract()
-        ? self.promptGate.formatForContext(900)
+        ? self.promptGate.formatForContext(1_250)
         : ""
       const rawBrief = [
         `[System-Two Surgical Escalation (${trigger})]`,
@@ -903,8 +903,8 @@ export class ZeratulTurnController {
         "[Execution Contract]",
         `1. Complete and verify the entire Objective inside ${workspaceDir} using bash, read, edit, and write (pass git -c user.name=... -c user.email=... inline rather than mutating .git/config).`,
         "2. For binary/SQLite/hex/math/LaTeX/optimization or scheduling tasks, write and run ONE deterministic script to compute exact outputs and verify every threshold.",
-        `3. Detach any required background daemons cleanly (setsid ... </dev/null >/tmp/daemon.log 2>&1 &) and verify live sockets/HTTP responses + client stderr in a separate command. Run an end-to-end /tmp/selftest_* check exercising every prompt interface verbatim, clean up ONLY temporary client artifacts under /tmp/ (do NOT delete verified target outputs or pushed repo refs after your self-test passes), and finish with a 100% read-only liveness & output check.`,
-        "4. Return a concise (< 200 words) factual summary of modified files and verification outputs."
+        `3. Detach any required background daemons cleanly (setsid ... </dev/null >/tmp/daemon.log 2>&1 &). When the prompt specifies \`<user>@<host>:<path>\`, create/unlock OS user \`<user>\`, map non-loopback \`<host>\` to \`127.0.0.1\` in \`/etc/hosts\`, grant \`<user>\` write ownership on target repo & webroot, and run an end-to-end \`/tmp/selftest_*\` check AS \`<user>@<host>\` (never substitute \`root@\` or local path clone). Remove temporary \`/tmp/*\` artifacts & test SSH keys (and on conditional future-user-push tasks, reset the smoke test commit/file while preserving the bare repo \`symbolic-ref HEAD\`, hooks, permissions, and live daemons), then finish with ONE 100% read-only liveness & integrity check.`,
+        "4. Return a concise (< 200 words) factual summary of modified files, exact principals/URLs tested, and final read-only verification outputs."
       ].join("\n")
 
       const scrubbedBrief = yield* scrubEscalationBriefingEffect({

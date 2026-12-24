@@ -1,0 +1,8 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "id": "psionic.mobile.uiMode.v1",
+  "title": "Psionic Mobile Local UI Mode Preference",
+  "note": "Local storage preference value ('zeratul' | 'full') persisted under key psionic.mobile.uiMode.v1 in apps/psionic-mobile/src/zeratulMode.ts.",
+  "type": "string",
+  "enum": ["zeratul", "full"]
+}
