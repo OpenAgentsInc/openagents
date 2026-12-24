@@ -136,7 +136,7 @@ class MobileBridgeHost(
     private var webViewRef: WeakReference<WebView>? = null
     private var activityRef: WeakReference<FragmentActivity>? = null
     private var activePreviewRef: WeakReference<PreviewSheet>? = null
-    private var audioDuplexHost: AudioDuplexHost = AudioDuplexHost(null)
+    val voiceHost: PsionicVoiceHost = PsionicVoiceHost(appContext = null, isDebugBuild = BuildConfig.DEBUG)
     private var turnProgressNotifier: TurnProgressNotifier = TurnProgressNotifier(null)
     val zealotGym: ZealotGymHost = ZealotGymHost(null)
 
@@ -147,7 +147,7 @@ class MobileBridgeHost(
         serverLink.onNetworkChange = { info ->
             emitWindowEvent("__psionicMobileNetworkChanged", info)
         }
-        audioDuplexHost.onVoiceEvent = { ev ->
+        voiceHost.onVoiceEvent = { ev ->
             emitWindowEvent("__psionicMobileVoiceEvent", ev)
         }
         zealotGym.onProgress = { ev ->
@@ -158,15 +158,17 @@ class MobileBridgeHost(
     fun attach(activity: FragmentActivity, webView: WebView) {
         this.activityRef = WeakReference(activity)
         this.webViewRef = WeakReference(webView)
-        this.audioDuplexHost = AudioDuplexHost(activity.applicationContext).also { host ->
-            host.onVoiceEvent = { ev -> emitWindowEvent("__psionicMobileVoiceEvent", ev) }
-        }
+        this.voiceHost.updateContext(activity.applicationContext)
         this.turnProgressNotifier = TurnProgressNotifier(activity.applicationContext)
         this.zealotGym.updateContext(activity.applicationContext)
     }
 
+    fun onHostStopped() {
+        voiceHost.handleAppBackgrounded()
+    }
+
     fun detach() {
-        audioDuplexHost.stopDuplex()
+        voiceHost.shutdown()
         this.activityRef = null
         this.webViewRef = null
     }
@@ -565,8 +567,9 @@ class MobileBridgeHost(
                 if (ota == null) {
                     sendReply(id = callId, ok = false, result = null, error = "OTA supervisor unavailable")
                 } else {
+                    val effectiveVoiceActive = params.optBoolean("voiceActive", false) || voiceHost.isVoiceBusy
                     val (applyModel, shouldReload) = ota.applyStagedIfIdle(
-                        voiceActive = params.optBoolean("voiceActive", false),
+                        voiceActive = effectiveVoiceActive,
                         turnActive = params.optBoolean("turnActive", false),
                         approvalPending = params.optBoolean("approvalPending", false),
                         hasUnsentDraft = params.optBoolean("hasUnsentDraft", false)
@@ -878,10 +881,12 @@ class MobileBridgeHost(
                 val echoTailMs = params.optInt("echoTailMs", 180)
                 val noiseFloorRms = params.optInt("noiseFloorRms", 492)
                 launchBridgeTask(callId) {
+                    voiceHost.cancelDictation(reason = "duplex_start")
                     val act = activityRef?.get()
                     if (act != null && !act.isFinishing && !act.isDestroyed) {
                         val granted = MicPermissionFragment.ensureMicPermission(act)
                         if (!granted) {
+                            voiceHost.noteMicPermissionDenied()
                             throw SecurityException("Microphone permission is required for hands-free voice")
                         }
                     }
@@ -890,7 +895,7 @@ class MobileBridgeHost(
                         ?: serverLink.vault.loadCloudVaultJson()?.let { raw ->
                             runCatching { JSONObject(raw).optString("accessToken", "") }.getOrNull()
                         }?.takeIf { it.isNotEmpty() }
-                    audioDuplexHost.startDuplex(
+                    voiceHost.audioDuplex.startDuplex(
                         gatewayUrl = gatewayUrl,
                         pairedCandidateUrls = pairedUrls,
                         authToken = resolvedAuthToken,
@@ -901,11 +906,116 @@ class MobileBridgeHost(
             }
 
             "voice.stopDuplex" -> {
-                audioDuplexHost.stopDuplex()
+                voiceHost.audioDuplex.stopDuplex()
                 sendReply(
                     id = callId,
                     ok = true,
                     result = JSONObject().put("ok", true).put("active", false),
+                    error = null
+                )
+            }
+
+            "voice.getStatus" -> {
+                val pref = params.optString("preferredBackend", "").takeIf { it.isNotEmpty() }
+                val status = voiceHost.getStatus(pref)
+                sendReply(
+                    id = callId,
+                    ok = true,
+                    result = JSONObject().put("ok", true).put("voiceStatus", status),
+                    error = null
+                )
+            }
+
+            "voice.prepareModel" -> {
+                val modelId = params.optString("modelId", "").takeIf { it.isNotEmpty() }
+                val allowCellular = params.optBoolean("allowCellular", false)
+                val pref = params.optString("preferredBackend", "").takeIf { it.isNotEmpty() }
+                val seedPath = params.optString("seedLocalPath", "").takeIf { it.isNotEmpty() }
+                val baseUrl = params.optString("baseUrlOverride", "").takeIf { it.isNotEmpty() }
+                launchBridgeTask(callId) {
+                    val status = voiceHost.prepareModel(
+                        modelId = modelId,
+                        allowCellular = allowCellular,
+                        preferredBackend = pref,
+                        seedLocalPath = seedPath,
+                        baseUrlOverride = baseUrl
+                    )
+                    JSONObject().put("ok", true).put("voiceStatus", status)
+                }
+            }
+
+            "voice.deleteModel" -> {
+                val modelId = params.optString("modelId", "").takeIf { it.isNotEmpty() }
+                launchBridgeTask(callId) {
+                    val status = voiceHost.deleteModel(modelId)
+                    JSONObject().put("ok", true).put("voiceStatus", status)
+                }
+            }
+
+            "voice.dictationStart" -> {
+                val gesture = params.optString("gesture", "press")
+                val language = params.optString("language", "auto")
+                val voiceStyle = params.optString("voiceStyle", "code")
+                val audioCues = params.optBoolean("audioCues", false)
+                val noiseFloorRms = params.optInt("noiseFloorRms", 492)
+                val repoTerms = jsonArrayToStringList(params.optJSONArray("repoTerms"))
+                val workspacePaths = jsonArrayToStringList(params.optJSONArray("workspacePaths"))
+                launchBridgeTask(callId) {
+                    val act = activityRef?.get()
+                    val hasFixture = !System.getProperty("PSIONIC_AUDIO_FIXTURE").isNullOrBlank() ||
+                        !System.getenv("PSIONIC_AUDIO_FIXTURE").isNullOrBlank() ||
+                        !voiceHost.audioFixturePathOverride.isNullOrBlank()
+                    if (!hasFixture && act != null && !act.isFinishing && !act.isDestroyed) {
+                        val granted = MicPermissionFragment.ensureMicPermission(act)
+                        if (!granted) {
+                            voiceHost.noteMicPermissionDenied()
+                            throw SecurityException("Microphone permission is required for dictation")
+                        }
+                    }
+                    voiceHost.startDictation(
+                        gesture = gesture,
+                        language = language,
+                        voiceStyle = voiceStyle,
+                        audioCues = audioCues,
+                        repoTerms = repoTerms,
+                        workspacePaths = workspacePaths,
+                        noiseFloorRms = noiseFloorRms
+                    )
+                }
+            }
+
+            "voice.dictationFinish" -> {
+                val epoch = if (params.has("epoch") && !params.isNull("epoch")) params.optLong("epoch", 0L) else null
+                val heldMs = if (params.has("heldMs") && !params.isNull("heldMs")) params.optLong("heldMs", 0L) else null
+                val voiceStyle = params.optString("voiceStyle", "").takeIf { it.isNotEmpty() }
+                val noiseFloor = if (params.has("noiseFloorRms") && !params.isNull("noiseFloorRms")) {
+                    params.optInt("noiseFloorRms", 492)
+                } else {
+                    null
+                }
+                launchBridgeTask(callId) {
+                    voiceHost.finishDictation(
+                        epoch = epoch,
+                        heldMs = heldMs,
+                        voiceStyleOverride = voiceStyle,
+                        noiseFloorOverride = noiseFloor
+                    )
+                }
+            }
+
+            "voice.dictationCancel" -> {
+                val epoch = if (params.has("epoch") && !params.isNull("epoch")) params.optLong("epoch", 0L) else null
+                val res = voiceHost.cancelDictation(epoch = epoch, reason = "cancelled")
+                sendReply(id = callId, ok = true, result = res, error = null)
+            }
+
+            "voice.setVocabulary" -> {
+                val vocabularyTsv = params.optString("vocabularyTsv", "")
+                val status = voiceHost.setVocabulary(vocabularyTsv)
+                sendReply(
+                    id = callId,
+                    ok = true,
+                    result = JSONObject().put("ok", true).put("voiceStatus", status),
                     error = null
                 )
             }
@@ -1153,6 +1263,16 @@ class MobileBridgeHost(
                 )
             }
         }
+    }
+
+    private fun jsonArrayToStringList(arr: JSONArray?): List<String> {
+        if (arr == null || arr.length() == 0) return emptyList()
+        val out = ArrayList<String>(arr.length())
+        for (i in 0 until arr.length()) {
+            val s = arr.optString(i, "").trim()
+            if (s.isNotEmpty()) out.add(s)
+        }
+        return out
     }
 
     private fun jsonObjectToStringMap(obj: JSONObject?): Map<String, String>? {

@@ -1,0 +1,151 @@
+/* Firm reason: 5 (In-process C11 + ARM64 NEON + Metal @psionic/whisper + #authority
+   dictation FSM & code-safe cleanup bridge for apps/psionic-mobile Wave V1 #15073;
+   linked strictly into the main app target and never into iOS app extensions). */
+#ifndef PSIONIC_MOBILE_PMC_VOICE_H
+#define PSIONIC_MOBILE_PMC_VOICE_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define PMC_VOICE_BACKEND_AUTO  0
+#define PMC_VOICE_BACKEND_METAL 1
+#define PMC_VOICE_BACKEND_NEON  2
+
+#define PMC_VOICE_STYLE_CODE     0
+#define PMC_VOICE_STYLE_PROSE    1
+#define PMC_VOICE_STYLE_VERBATIM 2
+
+#define PMC_VOICE_RELEASE_INVALID 0
+#define PMC_VOICE_RELEASE_TAP     1
+#define PMC_VOICE_RELEASE_HOLD    2
+
+/* #authority policy & FSM wrappers (backed by voice-whisper-bundle.coax) */
+bool    pmc_voice_admit_download_url(bool is_debug, const char *url);
+bool    pmc_voice_admit_model_pin(const char *model_id, const char *sha256_hex, int64_t byte_len);
+bool    pmc_voice_admit_jetsam_headroom(int64_t avail_bytes, int64_t planned_dirty_bytes, int64_t min_reserve_bytes);
+int     pmc_voice_classify_release(int64_t held_ms);
+int64_t pmc_voice_preroll_samples(int sample_rate_hz);
+int64_t pmc_voice_release_tail_samples(int sample_rate_hz);
+int64_t pmc_voice_chime_zero_samples(bool audio_cues, int64_t chime_end_ms, int sample_rate_hz);
+int64_t pmc_voice_max_utterance_samples(int sample_rate_hz);
+bool    pmc_voice_is_capped_at_60s(int64_t elapsed_ms);
+bool    pmc_voice_level_gate_admit(int64_t peak_rms_q15, int64_t noise_floor_q15);
+bool    pmc_voice_epoch_admit(uint64_t ticket_epoch, uint64_t current_epoch, uint64_t cancelled_epoch);
+bool    pmc_voice_surface_locked(const char *token);
+
+/* Standalone deterministic #authority dictation cleanup (usable by both Whisper & Apple Speech paths).
+   Caller frees *out_utf8 with pmc_voice_free_string(). Returns 0 on success. */
+int  pmc_voice_clean_text(
+    const char *raw_utf8,
+    int style_mode,
+    const char *workspace_paths_nl,
+    char **out_utf8,
+    size_t *out_len
+);
+
+/* Whisper ggml model lifecycle (clean mmap + f32/Metal arena, single loaded pack at a time). */
+int  pmc_voice_load_model(
+    const char *model_id,
+    const char *model_file_path,
+    const char *sha256_hex,
+    int64_t byte_len,
+    int preferred_backend,
+    int64_t avail_headroom_bytes,
+    double *out_load_ms,
+    char *err,
+    size_t err_cap
+);
+void        pmc_voice_unload_model(void);
+bool        pmc_voice_is_model_loaded(void);
+const char *pmc_voice_loaded_model_id(void);
+const char *pmc_voice_active_backend_id(void);
+int64_t     pmc_voice_clean_mmap_bytes(void);
+int64_t     pmc_voice_sample_dirty_rss_bytes(void);
+int64_t     pmc_voice_sample_avail_headroom_bytes(void);
+int64_t     pmc_voice_notify_background_drain(double max_wait_ms);
+
+/* Lossless 16 kHz mono ring-buffer capture (450 ms pre-roll + up to 60 s active window).
+   Resamples arbitrary input sample rates (e.g. 48 kHz / 44.1 kHz / 24 kHz / 8 kHz BT HFP)
+   to 16 kHz via @psionic/whisper Kaiser-windowed sinc (beta = 9). */
+void pmc_voice_feed_preroll_f32(const float *samples, size_t count, int input_rate_hz);
+void pmc_voice_feed_preroll_i16(const int16_t *samples, size_t count, int input_rate_hz);
+
+int  pmc_voice_begin_utterance(
+    uint64_t epoch,
+    int input_rate_hz,
+    bool audio_cues,
+    int64_t chime_end_ms,
+    const char *language_code,
+    const char *vocab_words_csv,
+    const char *workspace_paths_nl
+);
+
+/* Appends live mic PCM into the active utterance, updates peak RMS & 16-bar Dot-Scope envelope
+   (out_bars16[0..15] in 0..255), and returns total 16 kHz samples captured so far (or < 0 if
+   epoch is stale/cancelled, or >= 960000 when 60 s cap is reached). */
+int64_t pmc_voice_push_pcm_f32(
+    uint64_t epoch,
+    const float *samples,
+    size_t count,
+    int input_rate_hz,
+    uint8_t out_bars16[16],
+    int64_t *out_rms_q15
+);
+int64_t pmc_voice_push_pcm_i16(
+    uint64_t epoch,
+    const int16_t *samples,
+    size_t count,
+    int input_rate_hz,
+    uint8_t out_bars16[16],
+    int64_t *out_rms_q15
+);
+
+/* Deterministic WAV fixture ingestion for Simulator / CI / Android unit tests (PSIONIC_AUDIO_FIXTURE):
+   decodes any PCM 8/16/24/32-bit or float WAV via Coax wav.coax, mixes to mono, resamples to 16 kHz,
+   and populates the active utterance ring + bars16 + RMS without opening physical mic hardware. */
+int  pmc_voice_load_wav_fixture_into_utterance(
+    uint64_t epoch,
+    const char *wav_path,
+    uint8_t out_bars16[16],
+    int64_t *out_rms_q15,
+    int64_t *out_duration_ms,
+    char *err,
+    size_t err_cap
+);
+
+/* Optional live partial decode over trailing window (JSON: {"epoch":..,"stable":"..","tentative":".."}).
+   Caller frees *out_json with pmc_voice_free_string(). */
+int  pmc_voice_poll_partial_json(uint64_t epoch, char **out_json, size_t *out_len);
+
+/* Finalizes capture, enforces #authority epoch + LevelGate + 60s cap, runs @psionic/whisper if loaded
+   (or cleans external_raw_transcript when provided by AppleOnDeviceSpeechBootstrap on iOS Day-0),
+   immediately zeroizes PCM/mel/decode scratch via pmc_voice_clear(), and emits JSON:
+   {"epoch":..,"rawText":"..","cleanedText":"..","text":"..","durationMs":..,"decodeMs":..,
+    "modelId":"..","backend":"..","silentSkipped":bool,"cappedAt60s":bool,"cancelled":bool}. */
+int  pmc_voice_finish_json(
+    uint64_t epoch,
+    int style_mode,
+    int64_t noise_floor_q15,
+    const char *external_raw_transcript,
+    const char *external_model_id,
+    const char *external_backend,
+    char **out_json,
+    size_t *out_len,
+    char *err,
+    size_t err_cap
+);
+
+void pmc_voice_cancel(uint64_t epoch);
+void pmc_voice_clear(void);
+void pmc_voice_free_string(char *ptr);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

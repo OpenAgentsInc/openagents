@@ -1,6 +1,8 @@
 package com.openagents.psioniccode
 
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -1355,6 +1357,451 @@ class PsionicMobileAndroidTest {
                 PmcNativeBridge.zealotUnload()
                 tmpStorage.deleteRecursively()
             }
+        }
+    }
+
+    private fun writeTestMonoPcm16Wav(
+        targetFile: java.io.File,
+        sampleRateHz: Int = 16_000,
+        durationMs: Int = 400,
+        amplitude: Short = 9_000
+    ) {
+        val sampleCount = (sampleRateHz * durationMs) / 1000
+        val dataBytes = sampleCount * 2
+        val bb = java.nio.ByteBuffer.allocate(44 + dataBytes).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        bb.put("RIFF".toByteArray(Charsets.US_ASCII))
+        bb.putInt(36 + dataBytes)
+        bb.put("WAVE".toByteArray(Charsets.US_ASCII))
+        bb.put("fmt ".toByteArray(Charsets.US_ASCII))
+        bb.putInt(16)
+        bb.putShort(1) // PCM
+        bb.putShort(1) // Mono
+        bb.putInt(sampleRateHz)
+        bb.putInt(sampleRateHz * 2)
+        bb.putShort(2)
+        bb.putShort(16)
+        bb.put("data".toByteArray(Charsets.US_ASCII))
+        bb.putInt(dataBytes)
+        for (i in 0 until sampleCount) {
+            val s = if ((i % 32) < 16) amplitude else (-amplitude.toInt()).toShort()
+            bb.putShort(s)
+        }
+        targetFile.writeBytes(bb.array())
+    }
+
+    @Test
+    fun coalesceNativeVoiceRpcsFsmSurfaceLockedCleanupPinsAndEpochFencing() = runBlocking {
+        // 1. All 7 new voice.* RPCs admitted (+ existing voice.startDuplex / voice.stopDuplex preserved)
+        val voiceRpcs = listOf(
+            "voice.getStatus",
+            "voice.prepareModel",
+            "voice.deleteModel",
+            "voice.dictationStart",
+            "voice.dictationFinish",
+            "voice.dictationCancel",
+            "voice.setVocabulary",
+            "voice.startDuplex",
+            "voice.stopDuplex"
+        )
+        for (rpc in voiceRpcs) {
+            assertTrue("Expected $rpc to be admitted by #authority", PmcNativeBridge.admitRpc(rpc))
+        }
+        assertFalse(PmcNativeBridge.admitRpc("voice.execShell"))
+        assertFalse(PmcNativeBridge.admitRpc("voice.dictationUnknown"))
+
+        // 2. #authority Hold (>= 300 ms) vs Tap (< 300 ms) release classification
+        assertEquals(PmcNativeBridge.VOICE_RELEASE_INVALID, PmcNativeBridge.voiceClassifyRelease(-1L))
+        assertEquals(PmcNativeBridge.VOICE_RELEASE_TAP, PmcNativeBridge.voiceClassifyRelease(0L))
+        assertEquals(PmcNativeBridge.VOICE_RELEASE_TAP, PmcNativeBridge.voiceClassifyRelease(140L))
+        assertEquals(PmcNativeBridge.VOICE_RELEASE_TAP, PmcNativeBridge.voiceClassifyRelease(299L))
+        assertEquals(PmcNativeBridge.VOICE_RELEASE_HOLD, PmcNativeBridge.voiceClassifyRelease(300L))
+        assertEquals(PmcNativeBridge.VOICE_RELEASE_HOLD, PmcNativeBridge.voiceClassifyRelease(850L))
+
+        // 3. #authority surface_locked vetoes & deterministic Code / Prose / Verbatim cleanup
+        assertTrue(PmcNativeBridge.voiceSurfaceLocked("/plan"))
+        assertTrue(PmcNativeBridge.voiceSurfaceLocked("--port"))
+        assertTrue(PmcNativeBridge.voiceSurfaceLocked("user_id"))
+        assertTrue(PmcNativeBridge.voiceSurfaceLocked("camelCase"))
+        assertTrue(PmcNativeBridge.voiceSurfaceLocked("@composerBar.ts"))
+        assertTrue(PmcNativeBridge.voiceSurfaceLocked("0.7.0"))
+        assertTrue(PmcNativeBridge.voiceSurfaceLocked("not"))
+        assertTrue(PmcNativeBridge.voiceSurfaceLocked("don't"))
+        assertTrue(PmcNativeBridge.voiceSurfaceLocked("never"))
+        assertTrue(PmcNativeBridge.voiceSurfaceLocked("without"))
+        assertFalse("uh-huh backchannel must NOT be surface-locked", PmcNativeBridge.voiceSurfaceLocked("uh-huh"))
+        assertFalse("mm-hmm backchannel must NOT be surface-locked", PmcNativeBridge.voiceSurfaceLocked("mm-hmm"))
+        assertFalse(PmcNativeBridge.voiceSurfaceLocked("deploy"))
+
+        val codeCleaned = PmcNativeBridge.voiceCleanText(
+            rawText = "slash plan um check snake case user id and camel case host id dash dash port 8080",
+            styleMode = PmcNativeBridge.VOICE_STYLE_CODE,
+            workspacePathsNl = "apps/psionic-mobile/src/composerBar.ts"
+        )
+        assertTrue("Expected /plan in '$codeCleaned'", codeCleaned.contains("/plan"))
+        assertTrue("Expected user_id in '$codeCleaned'", codeCleaned.contains("user_id"))
+        assertTrue("Expected hostId in '$codeCleaned'", codeCleaned.contains("hostId"))
+        assertTrue("Expected --port in '$codeCleaned'", codeCleaned.contains("--port"))
+        assertTrue("Expected 8080 in '$codeCleaned'", codeCleaned.contains("8080"))
+        assertFalse("Expected filler 'um' stripped in '$codeCleaned'", Regex("\\bum\\b", RegexOption.IGNORE_CASE).containsMatchIn(codeCleaned))
+
+        val fileMentionCleaned = PmcNativeBridge.voiceCleanText(
+            rawText = "inspect at composer bar dot ts",
+            styleMode = PmcNativeBridge.VOICE_STYLE_CODE,
+            workspacePathsNl = "apps/psionic-mobile/src/composerBar.ts\napps/psionic-mobile/src/zeratulMode.ts"
+        )
+        assertTrue(
+            "Expected @file mention resolved in '$fileMentionCleaned'",
+            fileMentionCleaned.contains("@apps/psionic-mobile/src/composerBar.ts") ||
+                fileMentionCleaned.contains("@composerBar.ts")
+        )
+
+        val negationCleaned = PmcNativeBridge.voiceCleanText(
+            rawText = "um, uh do not delete and don't touch @zeratulMode.ts",
+            styleMode = PmcNativeBridge.VOICE_STYLE_CODE,
+            workspacePathsNl = ""
+        )
+        assertTrue("Negation 'not' must be preserved: '$negationCleaned'", negationCleaned.contains("not"))
+        assertTrue("Negation 'don't' must be preserved: '$negationCleaned'", negationCleaned.contains("don't"))
+        assertTrue("@file token must be preserved: '$negationCleaned'", negationCleaned.contains("@zeratulMode.ts"))
+        assertFalse("Fillers 'um'/'uh' must be stripped: '$negationCleaned'", Regex("\\b(um|uh)\\b", RegexOption.IGNORE_CASE).containsMatchIn(negationCleaned))
+
+        val proseCleaned = PmcNativeBridge.voiceCleanText(
+            rawText = "um ship the android voice build",
+            styleMode = PmcNativeBridge.VOICE_STYLE_PROSE,
+            workspacePathsNl = ""
+        )
+        assertFalse(Regex("\\bum\\b", RegexOption.IGNORE_CASE).containsMatchIn(proseCleaned))
+        assertTrue(proseCleaned.lowercase().contains("ship the android voice build"))
+
+        val verbatimCleaned = PmcNativeBridge.voiceCleanText(
+            rawText = "um keep verbatim uh-huh",
+            styleMode = PmcNativeBridge.VOICE_STYLE_VERBATIM,
+            workspacePathsNl = ""
+        )
+        assertEquals("um keep verbatim uh-huh", verbatimCleaned)
+
+        val allDeleteRestored = PmcNativeBridge.voiceCleanText(
+            rawText = "um uh erm",
+            styleMode = PmcNativeBridge.VOICE_STYLE_CODE,
+            workspacePathsNl = ""
+        )
+        assertTrue("All-delete restoration must never empty filler-only line", allDeleteRestored.isNotBlank())
+
+        // 4. #authority Model Pin & Download URL confinement checks
+        assertTrue(
+            PmcNativeBridge.voiceAdmitModelPin(
+                "psionic-whisper-tiny-q5_1",
+                "818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7",
+                32_152_673L
+            )
+        )
+        assertTrue(
+            PmcNativeBridge.voiceAdmitModelPin(
+                "psionic-whisper-tiny-en",
+                "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f",
+                77_704_715L
+            )
+        )
+        assertTrue(
+            PmcNativeBridge.voiceAdmitModelPin(
+                "psionic-whisper-base-q5_1",
+                "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898",
+                59_707_625L
+            )
+        )
+        assertTrue(
+            PmcNativeBridge.voiceAdmitModelPin(
+                "psionic-whisper-small-q5_1",
+                "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
+                190_085_487L
+            )
+        )
+        assertFalse(
+            "Tampered SHA-256 must fail closed",
+            PmcNativeBridge.voiceAdmitModelPin(
+                "psionic-whisper-tiny-q5_1",
+                "018710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7",
+                32_152_673L
+            )
+        )
+        assertFalse(
+            "Mismatched byte length must fail closed",
+            PmcNativeBridge.voiceAdmitModelPin(
+                "psionic-whisper-tiny-q5_1",
+                "818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7",
+                32_152_672L
+            )
+        )
+        assertFalse(
+            "Unknown model ID must fail closed",
+            PmcNativeBridge.voiceAdmitModelPin(
+                "psionic-whisper-rogue",
+                "818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7",
+                32_152_673L
+            )
+        )
+        assertFalse(
+            "Embedded NUL in modelId must fail closed",
+            PmcNativeBridge.voiceAdmitModelPin(
+                "psionic-whisper-tiny-q5_1\u0000evil",
+                "818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7",
+                32_152_673L
+            )
+        )
+
+        assertTrue(
+            PmcNativeBridge.voiceAdmitDownloadUrl(
+                false,
+                "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny-q5_1.bin"
+            )
+        )
+        assertTrue(
+            PmcNativeBridge.voiceAdmitDownloadUrl(
+                true,
+                "http://127.0.0.1:18080/ggml-tiny-q5_1.bin"
+            )
+        )
+        assertFalse(
+            "Loopback HTTP must be rejected in Release builds",
+            PmcNativeBridge.voiceAdmitDownloadUrl(
+                false,
+                "http://127.0.0.1:18080/ggml-tiny-q5_1.bin"
+            )
+        )
+        assertFalse(
+            "Non-allowlisted third-party host must fail closed",
+            PmcNativeBridge.voiceAdmitDownloadUrl(
+                true,
+                "https://evil.example/whisper/ggml-tiny-q5_1.bin"
+            )
+        )
+        assertFalse(
+            "Traversal '..' in download URL must fail closed",
+            PmcNativeBridge.voiceAdmitDownloadUrl(
+                false,
+                "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/../secret.bin"
+            )
+        )
+        assertFalse(
+            "Embedded NUL in download URL must fail closed",
+            PmcNativeBridge.voiceAdmitDownloadUrl(
+                false,
+                "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny-q5_1.bin\u0000evil"
+            )
+        )
+
+        assertFalse(PmcNativeBridge.voiceAdmitJetsamHeadroom(150_000_000L, 42_000_000L, 134_217_728L))
+        assertTrue(PmcNativeBridge.voiceAdmitJetsamHeadroom(1_073_741_824L, 42_000_000L, 134_217_728L))
+
+        // 5. PsionicVoiceHost: WAV fixture, screen sleep lock, <300ms hold->tap latch, 20Hz coalescing,
+        //    tampered download rejection, OTA voiceActive guard, and mid-decode `✕` epoch fencing!
+        val tmpDir = Files.createTempDirectory("pmc-voice-host-test").toFile()
+        val mockDl = MockWebServer()
+        try {
+            mockDl.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse =
+                    MockResponse().setResponseCode(200).setBody("tampered-ggml-payload")
+            }
+            mockDl.start()
+
+            val wavFile = java.io.File(tmpDir, "fixture.wav")
+            writeTestMonoPcm16Wav(wavFile, sampleRateHz = 16_000, durationMs = 500, amplitude = 9_000)
+
+            val keepScreenOnHistory = CopyOnWriteArrayList<Boolean>()
+            val emittedEvents = CopyOnWriteArrayList<JSONObject>()
+            val voiceHost = PsionicVoiceHost(
+                appContext = null,
+                explicitStorageRoot = tmpDir,
+                isDebugBuild = true
+            ).apply {
+                audioFixturePathOverride = wavFile.absolutePath
+                externalTranscriptOverrideForTests = "slash plan um snake case user id"
+                onKeepScreenOnChanged = { keepScreenOnHistory.add(it) }
+                onVoiceEvent = { emittedEvents.add(JSONObject(it.toString())) }
+            }
+
+            // Default model catalog check
+            val initialStatus = voiceHost.getStatus()
+            assertEquals("psionic-whisper-tiny-q5_1", initialStatus.getString("activeModelId"))
+            assertFalse(initialStatus.getBoolean("appleSpeechOnDeviceAvailable"))
+            assertTrue(initialStatus.getBoolean("excludedFromBackup"))
+            assertEquals(4, initialStatus.getJSONArray("models").length())
+
+            // Vocabulary persistence (<= 256 entries)
+            val vocabStatus = voiceHost.setVocabulary("Zeratul\tzera tool\nFeZealotQ8\tfe zealot q8\n")
+            assertEquals(2, vocabStatus.getInt("vocabularyCount"))
+
+            // Non-allowlisted download URL rejected before network I/O
+            assertTrue(
+                runCatching {
+                    voiceHost.prepareModel(
+                        modelId = "psionic-whisper-tiny-q5_1",
+                        allowCellular = true,
+                        baseUrlOverride = "https://evil.example/models/"
+                    )
+                }.isFailure
+            )
+
+            // Tampered payload over loopback MockWebServer rejected by SHA-256 + voiceAdmitModelPin
+            val localDlUrl = "http://127.0.0.1:${mockDl.port}/"
+            assertTrue(
+                runCatching {
+                    voiceHost.prepareModel(
+                        modelId = "psionic-whisper-tiny-q5_1",
+                        allowCellular = true,
+                        baseUrlOverride = localDlUrl
+                    )
+                }.isFailure
+            )
+            assertFalse(
+                "Tampered .part file must be deleted on pin failure",
+                java.io.File(voiceHost.voiceModelsDirectory(false), "ggml-tiny-q5_1.bin.part").exists()
+            )
+
+            // Start dictation with PSIONIC_AUDIO_FIXTURE -> hold (<300ms) latches to tap -> finish transcribes & cleans
+            keepScreenOnHistory.clear()
+            emittedEvents.clear()
+            val started1 = voiceHost.startDictation(gesture = "press", voiceStyle = "code")
+            val epoch1 = started1.getLong("epoch")
+            assertEquals("hold", started1.getString("dictationMode"))
+            assertTrue("Voice host must report busy during dictation", voiceHost.isVoiceBusy)
+            assertEquals(true, keepScreenOnHistory.lastOrNull())
+
+            // Releasing at 120ms (< 300ms) morphs hold -> tap without stopping recording!
+            val latchedTap = voiceHost.finishDictation(epoch = epoch1, heldMs = 120L)
+            assertEquals("tap", latchedTap.getString("dictationMode"))
+            assertFalse("Tap latch must not finalize dictation yet", latchedTap.has("dictation"))
+            assertEquals("listening", voiceHost.getStatus().getString("dictationState"))
+
+            // Completing in tap mode runs cleanup & releases screen sleep lock
+            val finished1 = voiceHost.finishDictation(epoch = epoch1)
+            val dict1 = finished1.getJSONObject("dictation")
+            assertEquals(epoch1, dict1.getLong("epoch"))
+            assertFalse(dict1.optBoolean("cancelled", false))
+            assertTrue(dict1.getString("text").contains("/plan"))
+            assertTrue(dict1.getString("text").contains("user_id"))
+            assertFalse(voiceHost.isVoiceBusy)
+            assertEquals("FLAG_KEEP_SCREEN_ON must clear on finish", false, keepScreenOnHistory.lastOrNull())
+            assertTrue(emittedEvents.any { it.optString("kind") == "dictation_result" && it.optLong("epoch") == epoch1 })
+
+            // Epoch cancellation fencing: `✕` mid-decode drops stale epoch and emits ZERO dictation_result!
+            emittedEvents.clear()
+            val started2 = voiceHost.startDictation(gesture = "tap", voiceStyle = "code")
+            val epoch2 = started2.getLong("epoch")
+            val decodeEntered = CountDownLatch(1)
+            val allowDecodeContinue = CountDownLatch(1)
+            voiceHost.decodeDelayHookForTests = { ep ->
+                if (ep == epoch2) {
+                    decodeEntered.countDown()
+                    withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        allowDecodeContinue.await(3, TimeUnit.SECONDS)
+                    }
+                }
+            }
+
+            val finishDeferred = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default).launch {
+                val res2 = voiceHost.finishDictation(epoch = epoch2)
+                val d2 = res2.getJSONObject("dictation")
+                assertTrue("Mid-decode cancelled epoch must return cancelled=true", d2.getBoolean("cancelled"))
+                assertEquals("Cancelled epoch must drop transcript text", "", d2.getString("text"))
+            }
+            assertTrue("Expected decode to enter transcribing state", decodeEntered.await(3, TimeUnit.SECONDS))
+            val cancelRes = voiceHost.cancelDictation(epoch = epoch2)
+            assertEquals(epoch2, cancelRes.getLong("epoch"))
+            allowDecodeContinue.countDown()
+            finishDeferred.join()
+            voiceHost.decodeDelayHookForTests = null
+
+            assertFalse(
+                "Cancelled mid-decode epoch must NEVER emit dictation_result",
+                emittedEvents.any { it.optString("kind") == "dictation_result" && it.optLong("epoch") == epoch2 }
+            )
+            assertEquals("FLAG_KEEP_SCREEN_ON must clear on cancel", false, keepScreenOnHistory.lastOrNull())
+
+            // 20 Hz telemetry coalescing check: 10 rapid PCM pushes emit <= 2 listening telemetry frames
+            val started3 = voiceHost.startDictation(gesture = "tap")
+            val epoch3 = started3.getLong("epoch")
+            emittedEvents.clear()
+            val pcmFrame = ShortArray(320) { 6_000 }
+            repeat(10) {
+                voiceHost.pushTestPcmI16(epoch3, pcmFrame, 16_000)
+            }
+            val telemetryFrames = emittedEvents.count {
+                it.optString("kind") == "dictation_state" && it.optString("state") == "listening"
+            }
+            assertTrue("Expected 20Hz coalescing to cap burst to <= 2 frames, got $telemetryFrames", telemetryFrames in 1..2)
+
+            // AudioFocus transient loss finishes and transcribes rather than discarding speech!
+            voiceHost.onAudioFocusInterrupted(android.media.AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)
+            val focusDeadline = System.currentTimeMillis() + 3_000
+            while (voiceHost.isVoiceBusy && System.currentTimeMillis() < focusDeadline) {
+                Thread.sleep(20)
+            }
+            assertTrue(
+                "AudioFocus interruption must finish and transcribe captured speech",
+                emittedEvents.any { it.optString("kind") == "dictation_result" && it.optLong("epoch") == epoch3 }
+            )
+
+            // MobileBridgeHost end-to-end JSON-RPC + OTA voiceActive live-reload deferral
+            val secretKey = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+            val vault = AesGcmFileVault(java.io.File(tmpDir, "vault.enc")) { secretKey }
+            val manager = ServerLinkManager(vault = vault, context = null, isPhysicalDevice = false)
+            val embDir = java.io.File(tmpDir, "emb").apply { mkdirs() }
+            java.io.File(embDir, "index.html").writeText("<html></html>")
+            java.io.File(embDir, "manifest.json").writeText(
+                """{"embeddedGeneration":1,"runtimeFingerprint":"${"a".repeat(64)}","files":{"index.html":{"sha256":"${"1".repeat(64)}","bytes":13}}}"""
+            )
+            val ota = OtaSupervisor(
+                embeddedSource = DirectoryEmbeddedWebBundleSource(embDir),
+                storageRoot = java.io.File(tmpDir, "ota"),
+                enforceHttps = false
+            )
+            val bridgeScripts = CopyOnWriteArrayList<String>()
+            val statusLatch = CountDownLatch(1)
+            val bridge = MobileBridgeHost(
+                serverLink = manager,
+                otaSupervisor = ota,
+                customJsEvaluator = { script ->
+                    bridgeScripts.add(script)
+                    if (script.contains("\"id\":\"v_status\"")) statusLatch.countDown()
+                }
+            )
+            bridge.voiceHost.audioFixturePathOverride = wavFile.absolutePath
+            bridge.voiceHost.externalTranscriptOverrideForTests = "slash review"
+            bridge.postMessage("""{"id":"v_status","method":"voice.getStatus","params":{}}""")
+            assertTrue(statusLatch.await(3, TimeUnit.SECONDS))
+            assertTrue(bridgeScripts.any { it.contains("psionic-whisper-tiny-q5_1") })
+
+            val startLatch = CountDownLatch(1)
+            val bridge2 = MobileBridgeHost(
+                serverLink = manager,
+                otaSupervisor = ota,
+                customJsEvaluator = { script ->
+                    bridgeScripts.add(script)
+                    if (script.contains("\"id\":\"v_start\"")) startLatch.countDown()
+                }
+            )
+            bridge2.voiceHost.audioFixturePathOverride = wavFile.absolutePath
+            bridge2.postMessage("""{"id":"v_start","method":"voice.dictationStart","params":{"gesture":"tap"}}""")
+            assertTrue(startLatch.await(3, TimeUnit.SECONDS))
+            assertTrue(bridge2.voiceHost.isVoiceBusy)
+            assertFalse(
+                "OTA live reload must be blocked when voiceHost.isVoiceBusy is true",
+                PmcNativeBridge.pmuCanApplyLiveReload(
+                    voiceActive = bridge2.voiceHost.isVoiceBusy,
+                    turnActive = false,
+                    approvalPending = false,
+                    hasUnsentDraft = false
+                )
+            )
+            bridge2.postMessage("""{"id":"v_cancel","method":"voice.dictationCancel","params":{}}""")
+            assertFalse(bridge2.voiceHost.isVoiceBusy)
+
+            voiceHost.shutdown()
+            manager.shutdown()
+        } finally {
+            runCatching { mockDl.shutdown() }
+            tmpDir.deleteRecursively()
         }
     }
 }

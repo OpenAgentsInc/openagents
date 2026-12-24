@@ -27,7 +27,15 @@ import {
   type MobileAttachmentSourceKind,
   type MobileSessionDeepLink,
   type MobileSseFrameEvent,
+  type MobileVoiceDictationMode,
+  type MobileVoiceDictationResult,
+  type MobileVoiceDictationState,
   type MobileVoiceDuplexEvent,
+  type MobileVoiceMicPermission,
+  type MobileVoiceModelPackSummary,
+  type MobileVoicePackLifecycleState,
+  type MobileVoiceStatus,
+  type MobileVoiceStyle,
   type MobileZealotBackendMode,
   type MobileZealotBenchReceipt,
   type MobileZealotCandidateOptionResult,
@@ -55,12 +63,53 @@ import {
   triggerBrowserZealotBackgroundDrainForTests,
   triggerBrowserZealotForegroundResumeForTests
 } from "./zealotBrowserFallback.ts"
+import {
+  type BrowserVoiceTestFixture,
+  buildBrowserVoiceStatus,
+  classifyVoiceReleaseGesture,
+  cleanVoiceDictationText,
+  DEFAULT_VOICE_NOISE_FLOOR_Q15,
+  handleBrowserVoiceRpc,
+  isVoiceCappedAt60s,
+  isVoiceEpochAdmitted,
+  isVoiceLevelGateAdmitted,
+  isVoiceSurfaceLocked,
+  resetBrowserVoiceFallback,
+  setBrowserVoiceFixtureForTests,
+  VOICE_HOLD_THRESHOLD_MS,
+  VOICE_LEVEL_GATE_MARGIN_Q15,
+  VOICE_MAX_UTTERANCE_MS,
+  VOICE_MODEL_APPLE_SPEECH_ID,
+  VOICE_MODEL_AUTO_ID,
+  VOICE_MODEL_WHISPER_BASE_ID,
+  VOICE_MODEL_WHISPER_SMALL_ID,
+  VOICE_MODEL_WHISPER_TINY_ID
+} from "./voiceBrowserFallback.ts"
 
 export {
   getLatestBrowserZealotBenchForTests,
   resetBrowserZealotFallback,
   triggerBrowserZealotBackgroundDrainForTests,
-  triggerBrowserZealotForegroundResumeForTests
+  triggerBrowserZealotForegroundResumeForTests,
+  type BrowserVoiceTestFixture,
+  buildBrowserVoiceStatus,
+  classifyVoiceReleaseGesture,
+  cleanVoiceDictationText,
+  DEFAULT_VOICE_NOISE_FLOOR_Q15,
+  isVoiceCappedAt60s,
+  isVoiceEpochAdmitted,
+  isVoiceLevelGateAdmitted,
+  isVoiceSurfaceLocked,
+  resetBrowserVoiceFallback,
+  setBrowserVoiceFixtureForTests,
+  VOICE_HOLD_THRESHOLD_MS,
+  VOICE_LEVEL_GATE_MARGIN_Q15,
+  VOICE_MAX_UTTERANCE_MS,
+  VOICE_MODEL_APPLE_SPEECH_ID,
+  VOICE_MODEL_AUTO_ID,
+  VOICE_MODEL_WHISPER_BASE_ID,
+  VOICE_MODEL_WHISPER_SMALL_ID,
+  VOICE_MODEL_WHISPER_TINY_ID
 }
 
 export {
@@ -89,7 +138,15 @@ export {
   type MobileRecentPhotoThumb,
   type MobileSessionDeepLink,
   type MobileSseFrameEvent,
+  type MobileVoiceDictationMode,
+  type MobileVoiceDictationResult,
+  type MobileVoiceDictationState,
   type MobileVoiceDuplexEvent,
+  type MobileVoiceMicPermission,
+  type MobileVoiceModelPackSummary,
+  type MobileVoicePackLifecycleState,
+  type MobileVoiceStatus,
+  type MobileVoiceStyle,
   type MobileZealotBackendMode,
   type MobileZealotBenchReceipt,
   type MobileZealotCandidateOptionResult,
@@ -974,7 +1031,20 @@ const parseBridgeRpcResult = (raw: unknown): MobileBridgeRpcResult => {
     gpuBackend: r["gpuBackend"] === "metal" || r["gpuBackend"] === "none" ? r["gpuBackend"] : undefined,
     surfaceId: typeof r["surfaceId"] === "string" ? r["surfaceId"] : undefined,
     scene: r["scene"] === "none" || r["scene"] === "psionic-pair" ? r["scene"] : undefined,
-    visible: typeof r["visible"] === "boolean" ? r["visible"] : undefined
+    visible: typeof r["visible"] === "boolean" ? r["visible"] : undefined,
+    voiceStatus:
+      typeof r["voiceStatus"] === "object" && r["voiceStatus"] !== null
+        ? (r["voiceStatus"] as MobileVoiceStatus)
+        : undefined,
+    dictation:
+      typeof r["dictation"] === "object" && r["dictation"] !== null
+        ? (r["dictation"] as MobileVoiceDictationResult)
+        : undefined,
+    epoch: typeof r["epoch"] === "number" ? r["epoch"] : undefined,
+    dictationMode:
+      r["dictationMode"] === "hold" || r["dictationMode"] === "tap"
+        ? r["dictationMode"]
+        : undefined
   }
 }
 
@@ -1768,6 +1838,17 @@ async function runBrowserBridgeFallback(
     case "pair.openNative": {
       return { ok: false }
     }
+    case "voice.getStatus":
+    case "voice.prepareModel":
+    case "voice.deleteModel":
+    case "voice.dictationStart":
+    case "voice.dictationFinish":
+    case "voice.dictationCancel":
+    case "voice.setVocabulary": {
+      return await handleBrowserVoiceRpc(method, params, (ev) => {
+        for (const fn of voiceEventListeners) fn(ev)
+      })
+    }
   }
 }
 
@@ -1888,7 +1969,7 @@ export const invokeMobileBridgeRpc = (
   const w = window as PsionicMobileWindow
   const id = `pmc-${++nextCallCounter}`
   const timeoutMs =
-    method === "zealot.download" || method === "pair.openNative"
+    method === "zealot.download" || method === "pair.openNative" || method === "voice.prepareModel"
       ? 300_000
       : method === "pair.scanQr" ||
           method === "media.pickAttachments" ||
@@ -1896,7 +1977,7 @@ export const invokeMobileBridgeRpc = (
         ? 180_000
         : method === "zealot.runBench"
           ? 120_000
-          : method === "zealot.load" || method === "zealot.probe"
+          : method === "zealot.load" || method === "zealot.probe" || method === "voice.dictationFinish"
             ? 30_000
             : method === "hosts.discoverLan"
               ? Math.max(10_000, (params.timeoutMs ?? 1_500) + 3_000)
@@ -2064,3 +2145,131 @@ export async function otaCheckAndStage(feedUrl?: string): Promise<MobileOtaStage
     return undefined
   }
 }
+
+export async function getVoiceStatus(
+  preferredBackend?: MobileZealotBackendMode
+): Promise<MobileVoiceStatus> {
+  const res = await invokeMobileBridgeRpc(
+    "voice.getStatus",
+    preferredBackend ? { preferredBackend } : {}
+  )
+  return res.voiceStatus ?? buildBrowserVoiceStatus()
+}
+
+export async function prepareVoiceModel(params: {
+  readonly modelId: string
+  readonly allowCellular?: boolean | undefined
+  readonly preferredBackend?: MobileZealotBackendMode | undefined
+  readonly baseUrlOverride?: string | undefined
+}): Promise<MobileVoiceStatus> {
+  const res = await invokeMobileBridgeRpc("voice.prepareModel", {
+    modelId: params.modelId,
+    ...(params.allowCellular !== undefined ? { allowCellular: params.allowCellular } : {}),
+    ...(params.preferredBackend ? { preferredBackend: params.preferredBackend } : {}),
+    ...(params.baseUrlOverride ? { baseUrlOverride: params.baseUrlOverride } : {})
+  })
+  return res.voiceStatus ?? buildBrowserVoiceStatus()
+}
+
+export async function deleteVoiceModel(modelId: string): Promise<MobileVoiceStatus> {
+  const res = await invokeMobileBridgeRpc("voice.deleteModel", { modelId })
+  return res.voiceStatus ?? buildBrowserVoiceStatus()
+}
+
+export async function startVoiceDictation(
+  params: {
+    readonly gesture?: "press" | "tap" | undefined
+    readonly modelId?: string | undefined
+    readonly language?: string | undefined
+    readonly voiceStyle?: MobileVoiceStyle | undefined
+    readonly audioCues?: boolean | undefined
+    readonly repoTerms?: ReadonlyArray<string> | undefined
+    readonly workspacePaths?: ReadonlyArray<string> | undefined
+    readonly epoch?: number | undefined
+  } = {}
+): Promise<{
+  readonly ok: boolean
+  readonly epoch: number
+  readonly dictationMode: MobileVoiceDictationMode
+  readonly voiceStatus?: MobileVoiceStatus | undefined
+}> {
+  const res = await invokeMobileBridgeRpc("voice.dictationStart", {
+    gesture: params.gesture ?? "press",
+    ...(params.modelId ? { modelId: params.modelId } : {}),
+    ...(params.language ? { language: params.language } : {}),
+    ...(params.voiceStyle ? { voiceStyle: params.voiceStyle } : {}),
+    ...(params.audioCues !== undefined ? { audioCues: params.audioCues } : {}),
+    ...(params.repoTerms ? { repoTerms: params.repoTerms } : {}),
+    ...(params.workspacePaths ? { workspacePaths: params.workspacePaths } : {}),
+    ...(params.epoch !== undefined ? { epoch: params.epoch } : {})
+  })
+  return {
+    ok: res.ok !== false,
+    epoch: res.epoch ?? params.epoch ?? 1,
+    dictationMode: res.dictationMode ?? (params.gesture === "tap" ? "tap" : "hold"),
+    ...(res.voiceStatus ? { voiceStatus: res.voiceStatus } : {})
+  }
+}
+
+export async function finishVoiceDictation(params: {
+  readonly epoch: number
+  readonly heldMs?: number | undefined
+  readonly voiceStyle?: MobileVoiceStyle | undefined
+  readonly noiseFloorRms?: number | undefined
+}): Promise<{
+  readonly ok: boolean
+  readonly epoch: number
+  readonly dictationMode?: MobileVoiceDictationMode | undefined
+  readonly dictation?: MobileVoiceDictationResult | undefined
+  readonly voiceStatus?: MobileVoiceStatus | undefined
+}> {
+  const res = await invokeMobileBridgeRpc("voice.dictationFinish", {
+    epoch: params.epoch,
+    ...(params.heldMs !== undefined ? { heldMs: params.heldMs } : {}),
+    ...(params.voiceStyle ? { voiceStyle: params.voiceStyle } : {}),
+    ...(params.noiseFloorRms !== undefined ? { noiseFloorRms: params.noiseFloorRms } : {})
+  })
+  return {
+    ok: res.ok !== false,
+    epoch: res.epoch ?? params.epoch,
+    ...(res.dictationMode ? { dictationMode: res.dictationMode } : {}),
+    ...(res.dictation ? { dictation: res.dictation } : {}),
+    ...(res.voiceStatus ? { voiceStatus: res.voiceStatus } : {})
+  }
+}
+
+export async function cancelVoiceDictation(
+  epoch: number,
+  reason?: string
+): Promise<{
+  readonly ok: boolean
+  readonly epoch: number
+  readonly voiceStatus?: MobileVoiceStatus | undefined
+}> {
+  const res = await invokeMobileBridgeRpc("voice.dictationCancel", {
+    epoch,
+    ...(reason ? { reason } : {})
+  })
+  return {
+    ok: res.ok !== false,
+    epoch: res.epoch ?? epoch,
+    ...(res.voiceStatus ? { voiceStatus: res.voiceStatus } : {})
+  }
+}
+
+export async function setVoiceVocabulary(vocabularyTsv: string): Promise<MobileVoiceStatus> {
+  const res = await invokeMobileBridgeRpc("voice.setVocabulary", { vocabularyTsv })
+  return res.voiceStatus ?? buildBrowserVoiceStatus()
+}
+
+export const mobileBridge = {
+  invoke: invokeMobileBridgeRpc,
+  subscribeVoiceEvents: subscribeMobileVoiceEvents,
+  getVoiceStatus,
+  prepareVoiceModel,
+  deleteVoiceModel,
+  startVoiceDictation,
+  finishVoiceDictation,
+  cancelVoiceDictation,
+  setVoiceVocabulary
+} as const

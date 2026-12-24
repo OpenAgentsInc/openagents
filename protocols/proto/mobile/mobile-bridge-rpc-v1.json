@@ -47,7 +47,14 @@
         "zealot.probe",
         "zealot.runBench",
         "gpu.surface.set",
-        "pair.openNative"
+        "pair.openNative",
+        "voice.getStatus",
+        "voice.prepareModel",
+        "voice.deleteModel",
+        "voice.dictationStart",
+        "voice.dictationFinish",
+        "voice.dictationCancel",
+        "voice.setVocabulary"
       ],
       "init_snapshot_fields": {
         "schema": "oa.psionic.mobile.v1",

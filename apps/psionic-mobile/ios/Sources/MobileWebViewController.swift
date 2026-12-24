@@ -83,6 +83,16 @@ final class MobileWebViewController: UIViewController, WKNavigationDelegate {
             pendingPairUri: bridgeHost.pendingPairUri,
             pendingSessionUri: bridgeHost.pendingSessionUri
         )
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["PSIONIC_CLEAR_WEB_STORAGE_ON_BOOT"] == "1" {
+            let clearStorageScript = WKUserScript(
+                source: "try { window.localStorage.clear(); } catch (_) {}",
+                injectionTime: .atDocumentStart,
+                forMainFrameOnly: true
+            )
+            contentController.addUserScript(clearStorageScript)
+        }
+        #endif
         if let snapData = try? JSONSerialization.data(withJSONObject: snapshot, options: []),
            let snapJson = String(data: snapData, encoding: .utf8)
         {

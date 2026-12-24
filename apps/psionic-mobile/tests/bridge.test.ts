@@ -4,11 +4,24 @@ import type net from "node:net"
 import { describe, expect, it } from "vitest"
 import {
   PSIONIC_MOBILE_RPC_METHODS,
+  classifyVoiceReleaseGesture,
+  cleanVoiceDictationText,
   invokeMobileBridgeRpc,
+  isVoiceCappedAt60s,
+  isVoiceEpochAdmitted,
+  isVoiceLevelGateAdmitted,
+  isVoiceSurfaceLocked,
+  mobileBridge,
   parsePairInputClient,
   pingCoaxNative,
   readMobileInitSnapshot,
-  verifyBrowserHostProofHeader
+  resetBrowserVoiceFallback,
+  setBrowserVoiceFixtureForTests,
+  subscribeMobileVoiceEvents,
+  verifyBrowserHostProofHeader,
+  VOICE_MODEL_APPLE_SPEECH_ID,
+  VOICE_MODEL_WHISPER_BASE_ID,
+  VOICE_MODEL_WHISPER_TINY_ID
 } from "../src/bridge.ts"
 import {
   FocusAwareEventBatcher,
@@ -20,8 +33,8 @@ import {
 } from "../src/outboxAndBatcher.ts"
 
 describe("psionic-mobile Phase 1 bridge, outbox & batcher", () => {
-  it("provides a deterministic init snapshot, exposes all 42 bridge RPCs, and increments ping sequence", async () => {
-    expect(PSIONIC_MOBILE_RPC_METHODS.length).toBe(42)
+  it("provides a deterministic init snapshot, exposes all 49 bridge RPCs, and increments ping sequence", async () => {
+    expect(PSIONIC_MOBILE_RPC_METHODS.length).toBe(49)
     expect(PSIONIC_MOBILE_RPC_METHODS).toEqual(
       expect.arrayContaining([
         "boot.getInitSnapshot",
@@ -52,7 +65,14 @@ describe("psionic-mobile Phase 1 bridge, outbox & batcher", () => {
         "zealot.probe",
         "zealot.runBench",
         "gpu.surface.set",
-        "pair.openNative"
+        "pair.openNative",
+        "voice.getStatus",
+        "voice.prepareModel",
+        "voice.deleteModel",
+        "voice.dictationStart",
+        "voice.dictationFinish",
+        "voice.dictationCancel",
+        "voice.setVocabulary"
       ])
     )
     const snap = readMobileInitSnapshot()
@@ -368,6 +388,135 @@ describe("psionic-mobile Phase 1 bridge, outbox & batcher", () => {
       })
       mitmServer.closeAllConnections()
       await new Promise<void>((r) => mitmServer.close(() => r()))
+    }
+  })
+
+  it("wires all 7 voice.* dictation RPCs on mobileBridge and enforces #authority cleanup, LevelGate, 300ms hold/tap, 60s cap, and epoch fencing", async () => {
+    resetBrowserVoiceFallback({ appleSpeechOnDeviceAvailable: true })
+    const observedEvents: Array<string> = []
+    const unsub = subscribeMobileVoiceEvents((ev) => {
+      observedEvents.push(ev.kind)
+    })
+
+    try {
+      const initialStatus = await mobileBridge.getVoiceStatus()
+      expect(initialStatus.activeModelId).toBe(VOICE_MODEL_APPLE_SPEECH_ID)
+      expect(initialStatus.models.length).toBeGreaterThanOrEqual(4)
+
+      // Prepare & delete model packs
+      const prepared = await mobileBridge.prepareVoiceModel({
+        modelId: VOICE_MODEL_WHISPER_TINY_ID
+      })
+      expect(prepared.activeModelId).toBe(VOICE_MODEL_WHISPER_TINY_ID)
+      expect(
+        prepared.models.find((m) => m.modelId === VOICE_MODEL_WHISPER_TINY_ID)?.state
+      ).toBe("ready")
+      expect(observedEvents).toContain("model_progress")
+
+      // Reject untrusted download origin
+      await expect(
+        mobileBridge.prepareVoiceModel({
+          modelId: VOICE_MODEL_WHISPER_BASE_ID,
+          baseUrlOverride: "https://evil.example.com/models/"
+        })
+      ).rejects.toThrow(/Untrusted model origin/)
+
+      const vocabStatus = await mobileBridge.setVoiceVocabulary("Zeratul\t3\nCoax\t3")
+      expect(vocabStatus.vocabularyCount).toBe(2)
+
+      const afterDelete = await mobileBridge.deleteVoiceModel(VOICE_MODEL_WHISPER_TINY_ID)
+      expect(
+        afterDelete.models.find((m) => m.modelId === VOICE_MODEL_WHISPER_TINY_ID)?.state
+      ).toBe("not_downloaded")
+
+      // 300ms hold/tap disambiguation + Q15 LevelGate + 60s cap + epoch fencing
+      expect(classifyVoiceReleaseGesture(-1)).toBe("invalid")
+      expect(classifyVoiceReleaseGesture(0)).toBe("tap")
+      expect(classifyVoiceReleaseGesture(299)).toBe("tap")
+      expect(classifyVoiceReleaseGesture(300)).toBe("hold")
+      expect(isVoiceCappedAt60s(59_999)).toBe(false)
+      expect(isVoiceCappedAt60s(60_000)).toBe(true)
+      expect(isVoiceLevelGateAdmitted(499, 180)).toBe(false)
+      expect(isVoiceLevelGateAdmitted(500, 180)).toBe(true)
+      expect(isVoiceEpochAdmitted(2, 2, 1)).toBe(true)
+      expect(isVoiceEpochAdmitted(2, 3, 2)).toBe(false)
+
+      // Spoken Code / Prose / Verbatim cleanup + surface_locked negations vs uh-huh + all-delete restoration
+      const workspacePaths = [
+        "apps/psionic-mobile/src/zeratulMode.ts",
+        "apps/psionic-mobile/src/bridge.ts"
+      ]
+      expect(cleanVoiceDictationText("slash plan", "code", workspacePaths)).toBe("/plan")
+      expect(
+        cleanVoiceDictationText(
+          "um run vitest dash dash plant dash bug in at zeratul mode dot ts",
+          "code",
+          workspacePaths
+        )
+      ).toBe("run vitest --plant-bug in @apps/psionic-mobile/src/zeratulMode.ts")
+      expect(
+        cleanVoiceDictationText(
+          "rename snake case voice state to camel case voice state and kebab case tear runner with backtick setRangeText backtick",
+          "code",
+          workspacePaths
+        )
+      ).toBe("rename voice_state to voiceState and tear-runner with `setRangeText`")
+      for (const locked of ["no", "not", "never", "don't", "can't", "won't", "uh-huh"]) {
+        expect(isVoiceSurfaceLocked(locked)).toBe(true)
+      }
+      expect(
+        cleanVoiceDictationText("uh-huh no don't can't won't never delete", "prose")
+      ).toBe("Uh-huh no don't can't won't never delete")
+      // All-delete restoration: pure filler utterance restores normalized raw text rather than ""
+      expect(cleanVoiceDictationText("um uh hmm", "code")).toBe("um uh hmm")
+      expect(cleanVoiceDictationText("um slash plan", "verbatim")).toBe("um slash plan")
+
+      // Full pipeline via deterministic test fixture (never touches getUserMedia)
+      setBrowserVoiceFixtureForTests({
+        rawText: "check at bridge dot ts dash dash fixed",
+        partials: [{ stable: "check", tentative: "bridge" }],
+        durationMs: 62_000,
+        peakRmsQ15: 1_800,
+        noiseFloorQ15: 180
+      })
+      const started = await mobileBridge.startVoiceDictation({
+        gesture: "press",
+        voiceStyle: "code",
+        workspacePaths
+      })
+      // < 300ms release latches tap mode instead of finishing
+      const latched = await mobileBridge.finishVoiceDictation({
+        epoch: started.epoch,
+        heldMs: 140,
+        voiceStyle: "code"
+      })
+      expect(latched.dictationMode).toBe("tap")
+      expect(latched.dictation).toBeUndefined()
+
+      // Explicit finish in tap mode decodes + caps at 60s
+      const finished = await mobileBridge.finishVoiceDictation({
+        epoch: started.epoch,
+        voiceStyle: "code"
+      })
+      expect(finished.dictation?.text).toBe(
+        "check @apps/psionic-mobile/src/bridge.ts --fixed"
+      )
+      expect(finished.dictation?.cappedAt60s).toBe(true)
+      expect(finished.dictation?.durationMs).toBe(60_000)
+
+      // Cancel fences epoch so stale finish returns cancelled: true with empty text
+      const started2 = await mobileBridge.startVoiceDictation({ gesture: "press" })
+      await mobileBridge.cancelVoiceDictation(started2.epoch, "user_cancel")
+      const staleFinish = await mobileBridge.finishVoiceDictation({
+        epoch: started2.epoch,
+        heldMs: 500
+      })
+      expect(staleFinish.dictation?.cancelled).toBe(true)
+      expect(staleFinish.dictation?.text).toBe("")
+    } finally {
+      setBrowserVoiceFixtureForTests(undefined)
+      resetBrowserVoiceFallback()
+      unsub()
     }
   })
 })

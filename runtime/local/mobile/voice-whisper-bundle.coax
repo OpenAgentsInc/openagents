@@ -1,0 +1,177 @@
+#authority;
+#run_steps 250000000;
+#load "voice-dictation-fsm.coax";
+#load "dictation-cleanup.coax";
+#load "@psionic/whisper/search.coax";
+
+// Standalone #authority mobile voice + @psionic/whisper C11 bundle (#15073).
+// Linked strictly into the main Psionic Code Mobile app target (never into iOS
+// app extensions so extension RSS stays well under the 24 MB Jetsam limit).
+
+VMP_MIN_JETSAM_RESERVE_BYTES :: 67108864; // 64 MiB post-load safety reserve
+
+vmp_starts_with :: (s: string, prefix: string) -> bool #effects(reads, traps) {
+  if s.count < prefix.count { return false; }
+  return s[0..<prefix.count] == prefix;
+}
+
+vmp_url_chars_safe :: (s: string) -> bool #effects(reads, traps) {
+  if s.count <= 0 || s.count > 512 { return false; } // mutant: equivalent // safe Coax string slices always have count >= 0; <= 0 guards raw C coax_string callers
+  for c: s {
+    if c <= 32 || c >= 127 || c == '\\' || c == '@' { return false; }
+  }
+  for i: 0..<s.count - 1 {
+    if s[i] == '.' && s[i + 1] == '.' { return false; }
+  }
+  return true;
+}
+
+vmp_admit_download_url :: (is_debug: bool, url: string) -> bool #export_c #effects(reads, traps) {
+  if url.count < 16 || !vmp_url_chars_safe(url) { return false; }
+  if vmp_starts_with(url, "https://huggingface.co/ggerganov/whisper.cpp/resolve/")
+    || vmp_starts_with(url, "https://huggingface.co/OpenAgents/")
+    || vmp_starts_with(url, "https://downloads.openagents.com/")
+  {
+    return true;
+  }
+  return is_debug
+    && (vmp_starts_with(url, "http://127.0.0.1:")
+      || vmp_starts_with(url, "http://localhost:")
+      || vmp_starts_with(url, "http://10.0.2.2:"));
+}
+
+vmp_admit_model_pin :: (model_id: string, sha256_hex: string, byte_len: int) -> bool #export_c #effects(reads, traps) {
+  if model_id == "psionic-whisper-tiny-q5_1" {
+    return byte_len == 32152673
+      && sha256_hex == "818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7";
+  }
+  if model_id == "psionic-whisper-tiny-en-q5_1" {
+    return byte_len == 32166155
+      && sha256_hex == "c77c5766f1cef09b6b7d47f21b546cbddd4157886b3b5d6d4f709e91e66c7c2b";
+  }
+  if model_id == "psionic-whisper-tiny-en" {
+    return byte_len == 77704715
+      && sha256_hex == "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f";
+  }
+  if model_id == "psionic-whisper-base-q5_1" {
+    return byte_len == 59707625
+      && sha256_hex == "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898";
+  }
+  if model_id == "psionic-whisper-base-en" {
+    return byte_len == 147964211
+      && sha256_hex == "a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002";
+  }
+  if model_id == "psionic-whisper-small-q5_1" {
+    return byte_len == 190085487
+      && sha256_hex == "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb";
+  }
+  return false;
+}
+
+vmp_admit_jetsam_headroom :: (
+  avail_bytes: int,
+  planned_dirty_bytes: int,
+  min_reserve_bytes: int
+) -> bool #export_c #effects(traps) {
+  if planned_dirty_bytes < 0 || min_reserve_bytes < VMP_MIN_JETSAM_RESERVE_BYTES {
+    return false;
+  }
+  if avail_bytes < min_reserve_bytes { return false; }
+  return avail_bytes - planned_dirty_bytes >= min_reserve_bytes;
+}
+
+#test "voice-whisper-bundle enforces URL confinement, cloud-STT ban, exact SHA-256 model pins, Jetsam headroom, and @psionic/whisper integration" {
+  // Allowed model origins (HF whisper.cpp, HF OpenAgents, downloads.openagents.com)
+  #assert vmp_admit_download_url(false, "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny-q5_1.bin");
+  #assert vmp_admit_download_url(false, "https://huggingface.co/OpenAgents/psionic-whisper/ggml-tiny.en.bin");
+  #assert vmp_admit_download_url(false, "https://downloads.openagents.com/whisper/ggml-base-q5_1.bin");
+
+  // Debug loopback origins admitted only in debug mode; exact 16-byte lower bound ("http://10.0.2.2:")
+  #assert !vmp_admit_download_url(true, "http://10.0.2.2");
+  #assert vmp_admit_download_url(true, "http://10.0.2.2:");
+  #assert !vmp_admit_download_url(false, "http://10.0.2.2:");
+  #assert vmp_admit_download_url(true, "http://127.0.0.1:8080/tiny.bin");
+  #assert !vmp_admit_download_url(false, "http://127.0.0.1:8080/tiny.bin");
+  #assert vmp_admit_download_url(true, "http://localhost:8080/tiny.bin");
+  #assert !vmp_admit_download_url(false, "http://localhost:8080/tiny.bin");
+
+  // Cloud STT APIs strictly rejected in both release and debug
+  #assert !vmp_admit_download_url(true, "https://api.openai.com/v1/audio/transcriptions");
+  #assert !vmp_admit_download_url(true, "https://generativelanguage.googleapis.com/v1beta/models");
+  #assert !vmp_admit_download_url(true, "https://api.deepgram.com/v1/listen");
+  #assert !vmp_admit_download_url(true, "https://api.elevenlabs.io/v1/speech-to-text");
+  #assert !vmp_admit_download_url(true, "https://huggingface.co/EvilOrg/whisper/resolve/main/model.bin");
+
+  // Traversal "..", '@', '\\', ASCII <= 32, >= 127, and > 512 rejected
+  #assert !vmp_starts_with("http:/", "http://");
+  #assert !vmp_url_chars_safe("");
+  #assert vmp_url_chars_safe(".");
+  #assert vmp_url_chars_safe("a.");
+  #assert vmp_url_chars_safe(".a");
+  #assert !vmp_url_chars_safe("..");
+  #assert !vmp_url_chars_safe("..a");
+  #assert !vmp_url_chars_safe("a..");
+  #assert !vmp_admit_download_url(true, "http://127.0.0.1:8080/../secret");
+  #assert !vmp_admit_download_url(true, "http://127.0.0.1:8080/..");
+  #assert !vmp_admit_download_url(true, "http://127.0.0.1:8080/a..b");
+  #assert !vmp_admit_download_url(true, "http://user@127.0.0.1:8080/m.bin");
+  #assert !vmp_admit_download_url(true, "http://127.0.0.1:8080/a\\b");
+  #assert !vmp_admit_download_url(true, "http://127.0.0.1:8080/a b");
+
+  url_buf: [513] u8;
+  pfx := "http://10.0.2.2:";
+  for i: 0..<pfx.count { url_buf[i] = pfx[i]; }
+  for i: pfx.count..<513 { url_buf[i] = 'a'; }
+  #assert vmp_admit_download_url(true, cast(string) url_buf[0..<512]);
+  #assert !vmp_admit_download_url(true, cast(string) url_buf[0..<513]);
+  url_buf[16] = 33;
+  #assert vmp_admit_download_url(true, cast(string) url_buf[0..<17]);
+  url_buf[16] = 126;
+  #assert vmp_admit_download_url(true, cast(string) url_buf[0..<17]);
+  url_buf[16] = 127;
+  #assert !vmp_admit_download_url(true, cast(string) url_buf[0..<17]);
+  url_buf[16] = 128;
+  #assert !vmp_admit_download_url(true, cast(string) url_buf[0..<17]);
+
+  // Exact SHA-256 + byte-size pins for all 6 Whisper packs
+  #assert vmp_admit_model_pin("psionic-whisper-tiny-q5_1", "818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7", 32152673);
+  #assert !vmp_admit_model_pin("psionic-whisper-tiny-q5_1", "818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7", 32152672);
+  #assert !vmp_admit_model_pin("psionic-whisper-tiny-q5_1", "0000000000000000000000000000000000000000000000000000000000000000", 32152673);
+
+  #assert vmp_admit_model_pin("psionic-whisper-tiny-en-q5_1", "c77c5766f1cef09b6b7d47f21b546cbddd4157886b3b5d6d4f709e91e66c7c2b", 32166155);
+  #assert !vmp_admit_model_pin("psionic-whisper-tiny-en-q5_1", "c77c5766f1cef09b6b7d47f21b546cbddd4157886b3b5d6d4f709e91e66c7c2b", 32166156);
+  #assert !vmp_admit_model_pin("psionic-whisper-tiny-en-q5_1", "C77C5766F1CEF09B6B7D47F21B546CBDDD4157886B3B5D6D4F709E91E66C7C2B", 32166155);
+
+  #assert vmp_admit_model_pin("psionic-whisper-tiny-en", "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f", 77704715);
+  #assert !vmp_admit_model_pin("psionic-whisper-tiny-en", "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f", 77704714);
+  #assert !vmp_admit_model_pin("psionic-whisper-tiny-en", "0000000000000000000000000000000000000000000000000000000000000000", 77704715);
+
+  #assert vmp_admit_model_pin("psionic-whisper-base-q5_1", "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898", 59707625);
+  #assert !vmp_admit_model_pin("psionic-whisper-base-q5_1", "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898", 59707626);
+  #assert !vmp_admit_model_pin("psionic-whisper-base-q5_1", "0000000000000000000000000000000000000000000000000000000000000000", 59707625);
+
+  #assert vmp_admit_model_pin("psionic-whisper-base-en", "a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002", 147964211);
+  #assert !vmp_admit_model_pin("psionic-whisper-base-en", "a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002", 147964210);
+  #assert !vmp_admit_model_pin("psionic-whisper-base-en", "0000000000000000000000000000000000000000000000000000000000000000", 147964211);
+
+  #assert vmp_admit_model_pin("psionic-whisper-small-q5_1", "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb", 190085487);
+  #assert !vmp_admit_model_pin("psionic-whisper-small-q5_1", "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb", 190085488);
+  #assert !vmp_admit_model_pin("psionic-whisper-small-q5_1", "0000000000000000000000000000000000000000000000000000000000000000", 190085487);
+
+  #assert !vmp_admit_model_pin("psionic-whisper-large-v3", "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb", 190085487);
+
+  // Jetsam headroom: avail_bytes > 0, planned_dirty_bytes >= 0, min_reserve_bytes >= 64 MiB (67108864), avail - dirty >= reserve
+  #assert vmp_admit_jetsam_headroom(67108864, 0, 67108864);
+  #assert !vmp_admit_jetsam_headroom(67108863, 0, 67108864);
+  #assert vmp_admit_jetsam_headroom(100000000, 32891136, 67108864);
+  #assert !vmp_admit_jetsam_headroom(100000000, 32891137, 67108864);
+  #assert !vmp_admit_jetsam_headroom(200000000, -1, 67108864);
+  #assert !vmp_admit_jetsam_headroom(200000000, 0, 67108863);
+  #assert !vmp_admit_jetsam_headroom(-9223372036854775807, 100, 67108864);
+
+  // Unite FSM + cleanup + @psionic/whisper symbols in a single compilation unit
+  opts := psionic_whisper_options();
+  #assert opts.beam == 5 && opts.best_of == 5;
+  #assert vdf_preroll_samples(16000) == 7200 && vdf_classify_release(299) == VDF_RELEASE_TAP;
+  #assert dcl_surface_locked("MobileBridgeHost");
+}

@@ -27,6 +27,10 @@ mkdir -p "$android_dir/app/src/main/cpp/Generated"
   --release --library \
   --header "$android_dir/app/src/main/cpp/Generated/zealot_gym_bundle.h" \
   > "$android_dir/app/src/main/cpp/Generated/zealot_gym_bundle.c"
+"$coax_bin" c "$repo_dir/runtime/local/mobile/voice-whisper-bundle.coax" \
+  --release --library \
+  --header "$android_dir/app/src/main/cpp/Generated/voice_whisper_bundle.h" \
+  > "$android_dir/app/src/main/cpp/Generated/voice_whisper_bundle.c"
 
 echo "==> [2/4] Building @openagentsinc/psionic-mobile Darklit WebUI bundle..."
 PSIONIC_EMBEDDED_GENERATION="${PSIONIC_EMBEDDED_GENERATION:-1}" pnpm --dir "$app_dir" build

@@ -1186,6 +1186,9 @@
       "codec": "vendor/psionic/psionic/",
       "check": "",
       "step": "unaudited",
+      "keys": [
+        "apps/psionic-mobile/src/zeratulMode.ts"
+      ],
       "note": "Psionic's evidence, export and comparison records, written and read by its own tools. A family: every id that starts this way. Outside the two areas the compliance plan audited (Coder, Everglade). Registered so a new file that carries it fails; not reviewed for compliance."
     },
     {
@@ -3084,7 +3087,10 @@
         "apps/psionic-mobile/ios/Tests/PsionicMobileCoreTests.swift",
         "apps/psionic-mobile/android/app/src/test/java/com/openagents/psioniccode/PsionicMobileAndroidTest.kt",
         "runtime/local/mobile/psionic-mobile-core.coax",
-        "runtime/local/mobile/zealot-gym-policy.coax"
+        "runtime/local/mobile/zealot-gym-policy.coax",
+        "runtime/local/mobile/voice-dictation-fsm.coax",
+        "runtime/local/mobile/dictation-cleanup.coax",
+        "runtime/local/mobile/voice-whisper-bundle.coax"
       ],
       "note": "Closed WebView <-> Native Host RPC allowlist and boot init snapshot for Psionic Code Mobile."
     },

@@ -1114,4 +1114,255 @@ final class PsionicMobileCoreTests: XCTestCase {
             XCTAssertEqual(unloaded["loaded"] as? Bool, false)
         }
     }
+
+    func testPsionicVoiceAuthorityCleanupZeroizationAndRealWhisperTranscription() async throws {
+        // 1. All 7 voice.* dictation RPCs admitted by #authority pmc_admit_rpc
+        for rpc in [
+            "voice.getStatus",
+            "voice.prepareModel",
+            "voice.deleteModel",
+            "voice.dictationStart",
+            "voice.dictationFinish",
+            "voice.dictationCancel",
+            "voice.setVocabulary"
+        ] {
+            XCTAssertTrue(rpc.withCString { pmc_bridge_admit_rpc($0) }, "Expected \(rpc) admitted")
+        }
+        XCTAssertFalse("voice.streamCloudRawAudio".withCString { pmc_bridge_admit_rpc($0) })
+
+        // 2. #authority download URL confinement & exact SHA-256 + byte-size model pins
+        XCTAssertTrue(
+            pmc_voice_admit_download_url(
+                false,
+                "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny-q5_1.bin"
+            )
+        )
+        XCTAssertFalse(
+            pmc_voice_admit_download_url(
+                true,
+                "https://api.openai.com/v1/audio/transcriptions"
+            )
+        )
+        XCTAssertTrue(
+            pmc_voice_admit_model_pin(
+                "psionic-whisper-tiny-q5_1",
+                "818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7",
+                32_152_673
+            )
+        )
+        XCTAssertTrue(
+            pmc_voice_admit_model_pin(
+                "psionic-whisper-tiny-en",
+                "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f",
+                77_704_715
+            )
+        )
+        XCTAssertFalse(
+            pmc_voice_admit_model_pin(
+                "psionic-whisper-tiny-en",
+                "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f",
+                77_704_714
+            )
+        )
+        XCTAssertTrue(pmc_voice_admit_jetsam_headroom(512_000_000, 194_000_000, 67_108_864))
+        XCTAssertFalse(pmc_voice_admit_jetsam_headroom(100_000_000, 50_000_000, 67_108_864))
+
+        // 3. #authority release gesture disambiguation, sample windows, LevelGate, and epoch fence
+        XCTAssertEqual(pmc_voice_classify_release(-1), PMC_VOICE_RELEASE_INVALID)
+        XCTAssertEqual(pmc_voice_classify_release(0), PMC_VOICE_RELEASE_TAP)
+        XCTAssertEqual(pmc_voice_classify_release(299), PMC_VOICE_RELEASE_TAP)
+        XCTAssertEqual(pmc_voice_classify_release(300), PMC_VOICE_RELEASE_HOLD)
+        XCTAssertEqual(pmc_voice_preroll_samples(16_000), 7_200)
+        XCTAssertEqual(pmc_voice_release_tail_samples(16_000), 3_200)
+        XCTAssertEqual(pmc_voice_chime_zero_samples(false, 85, 16_000), 0)
+        XCTAssertEqual(pmc_voice_chime_zero_samples(true, 80, 16_000), 3_200)
+        XCTAssertEqual(pmc_voice_max_utterance_samples(16_000), 960_000)
+        XCTAssertFalse(pmc_voice_is_capped_at_60s(59_999))
+        XCTAssertTrue(pmc_voice_is_capped_at_60s(60_000))
+        XCTAssertFalse(pmc_voice_level_gate_admit(250, 120))
+        XCTAssertTrue(pmc_voice_level_gate_admit(600, 120))
+        XCTAssertTrue(pmc_voice_epoch_admit(3, 3, 2))
+        XCTAssertFalse(pmc_voice_epoch_admit(3, 3, 3))
+
+        // 4. #authority surface_locked negations/symbols & deterministic dcl_clean_dictation code grammar
+        for locked in [
+            "MobileBridgeHost",
+            "user_id",
+            "--port",
+            "v0.7.0",
+            "@bridge.ts",
+            "`setRangeText`",
+            "no",
+            "not",
+            "never",
+            "don't,",
+            "won't;",
+            "WITHOUT"
+        ] {
+            XCTAssertTrue(locked.withCString { pmc_voice_surface_locked($0) }, "Expected \(locked) surface-locked")
+        }
+        XCTAssertFalse("uh".withCString { pmc_voice_surface_locked($0) })
+
+        func clean(_ raw: String, style: Int32, ws: String = "apps/psionic-mobile/src/bridge.ts\napps/psionic-mobile/src/zeratulMode.ts") -> String? {
+            var outPtr: UnsafeMutablePointer<CChar>?
+            var outLen: Int = 0
+            let rc = raw.withCString { rawC in
+                ws.withCString { wsC in
+                    pmc_voice_clean_text(rawC, style, wsC, &outPtr, &outLen)
+                }
+            }
+            guard rc == 0, let valid = outPtr else { return nil }
+            defer { pmc_voice_free_string(valid) }
+            return String(bytes: UnsafeBufferPointer(start: UnsafeRawPointer(valid).assumingMemoryBound(to: UInt8.self), count: outLen), encoding: .utf8)
+        }
+
+        XCTAssertEqual(
+            clean("uh slash plan open at bridge dot ts dash dash port 8080", style: PMC_VOICE_STYLE_CODE),
+            "/plan open @apps/psionic-mobile/src/bridge.ts --port 8080"
+        )
+        XCTAssertEqual(
+            clean("camel case HOST ID and snake case User ID and backtick Status.", style: PMC_VOICE_STYLE_CODE),
+            "hostId and user_id and `Status`."
+        )
+        XCTAssertEqual(
+            clean("Do NOT touch MobileBridgeHost v0.7.0 or don't delete!", style: PMC_VOICE_STYLE_CODE),
+            "Do NOT touch MobileBridgeHost v0.7.0 or don't delete!"
+        )
+        XCTAssertEqual(clean("  uh  ", style: PMC_VOICE_STYLE_CODE), "uh")
+
+        // 5. Ring-buffer 48 kHz -> 16 kHz resampling, pre-roll, cancel epoch fence & pmc_voice_clear zeroization
+        pmc_voice_clear()
+        let preroll48k = (0 ..< 4_800).map { i in Float(0.25 * sin(2.0 * Double.pi * 440.0 * Double(i) / 48_000.0)) }
+        preroll48k.withUnsafeBufferPointer { ptr in
+            pmc_voice_feed_preroll_f32(ptr.baseAddress, ptr.count, 48_000)
+        }
+        XCTAssertEqual(pmc_voice_begin_utterance(10, 48_000, false, 0, "en", "Zeratul,Coax", ""), 0)
+
+        var bars = [UInt8](repeating: 0, count: 16)
+        var rms: Int64 = 0
+        let captured = preroll48k.withUnsafeBufferPointer { ptr in
+            bars.withUnsafeMutableBufferPointer { bPtr in
+                pmc_voice_push_pcm_f32(10, ptr.baseAddress, ptr.count, 48_000, bPtr.baseAddress, &rms)
+            }
+        }
+        // 100 ms pre-roll (1,600 samples @ 16 kHz) + 100 ms push (1,600 samples @ 16 kHz) == 3,200 samples
+        XCTAssertEqual(captured, 3_200)
+        XCTAssertGreaterThan(rms, 1_000)
+        XCTAssertGreaterThan(bars[15], 0)
+
+        // Cancel epoch 10 -> subsequent push returns -1 and finish_json returns cancelled:true & zeroizes state
+        pmc_voice_cancel(10)
+        let afterCancelPush = preroll48k.withUnsafeBufferPointer { ptr in
+            pmc_voice_push_pcm_f32(10, ptr.baseAddress, ptr.count, 48_000, nil, nil)
+        }
+        XCTAssertEqual(afterCancelPush, -1)
+
+        var cancelJsonPtr: UnsafeMutablePointer<CChar>?
+        var cancelJsonLen: Int = 0
+        XCTAssertEqual(
+            pmc_voice_finish_json(10, PMC_VOICE_STYLE_CODE, 120, nil, nil, nil, &cancelJsonPtr, &cancelJsonLen, nil, 0),
+            0
+        )
+        if let validCancel = cancelJsonPtr {
+            defer { pmc_voice_free_string(validCancel) }
+            let data = Data(bytes: validCancel, count: cancelJsonLen)
+            let parsed = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+            XCTAssertEqual(parsed?["cancelled"] as? Bool, true)
+            XCTAssertEqual(parsed?["text"] as? String, "")
+        }
+
+        // 6. Non-backed-up storage & real @psionic/whisper transcription with host ggml-tiny.en.bin
+        let voiceHost = PsionicVoiceHost()
+        let voiceDir = try voiceHost.voiceRootDirectoryURL(createIfNeeded: true)
+        let rv = try voiceDir.resourceValues(forKeys: [.isExcludedFromBackupKey])
+        XCTAssertEqual(rv.isExcludedFromBackup, true)
+
+        let drain1 = pmc_voice_notify_background_drain(50.0)
+        let drain2 = pmc_voice_notify_background_drain(50.0)
+        XCTAssertEqual(drain2, drain1 + 1)
+
+        let tinyEnPath = "/Users/christopherdavid/.openagents/models/whisper/ggml-tiny.en.bin"
+        if FileManager.default.fileExists(atPath: tinyEnPath) {
+            let status = try await voiceHost.prepareModel(
+                modelId: "psionic-whisper-tiny-en",
+                preferredBackendOverride: "auto",
+                seedLocalPath: tinyEnPath,
+                baseUrlOverride: nil,
+                allowCellular: false
+            )
+            XCTAssertEqual(status["activeModelId"] as? String, "psionic-whisper-tiny-en")
+            XCTAssertEqual(status["cleanMmapBytes"] as? Int64, 77_704_715)
+            XCTAssertEqual(status["excludedFromBackup"] as? Bool, true)
+
+            // Silent LevelGate check: near-zero samples skip Whisper decode cleanly (`silentSkipped: true`)
+            XCTAssertEqual(pmc_voice_begin_utterance(21, 16_000, false, 0, "en", "", ""), 0)
+            let quiet = [Float](repeating: 0.0001, count: 8_000)
+            _ = quiet.withUnsafeBufferPointer { ptr in
+                pmc_voice_push_pcm_f32(21, ptr.baseAddress, ptr.count, 16_000, nil, nil)
+            }
+            var quietPtr: UnsafeMutablePointer<CChar>?
+            var quietLen: Int = 0
+            XCTAssertEqual(
+                pmc_voice_finish_json(21, PMC_VOICE_STYLE_CODE, 120, nil, nil, nil, &quietPtr, &quietLen, nil, 0),
+                0
+            )
+            if let qValid = quietPtr {
+                defer { pmc_voice_free_string(qValid) }
+                let qJson = try JSONSerialization.jsonObject(with: Data(bytes: qValid, count: quietLen)) as? [String: Any]
+                XCTAssertEqual(qJson?["silentSkipped"] as? Bool, true)
+                XCTAssertEqual(qJson?["decodeMs"] as? Double, 0.0)
+            }
+
+            // Real speech WAV fixture transcription if staged on host (/private/tmp/psionic-voice-e2e-speech.wav)
+            let fixtureCandidates = [
+                ProcessInfo.processInfo.environment["PSIONIC_VOICE_FIXTURE_WAV"],
+                "/private/tmp/psionic-voice-e2e-speech.wav"
+            ].compactMap { $0 }.filter { !$0.isEmpty && FileManager.default.fileExists(atPath: $0) }
+
+            if let speechWav = fixtureCandidates.first {
+                XCTAssertEqual(
+                    pmc_voice_begin_utterance(
+                        22,
+                        16_000,
+                        false,
+                        0,
+                        "en",
+                        "Zeratul,Coax,bridge",
+                        "apps/psionic-mobile/src/bridge.ts"
+                    ),
+                    0
+                )
+                var wavBars = [UInt8](repeating: 0, count: 16)
+                var wavRms: Int64 = 0
+                var wavDur: Int64 = 0
+                let loadRc = speechWav.withCString { p in
+                    wavBars.withUnsafeMutableBufferPointer { bPtr in
+                        pmc_voice_load_wav_fixture_into_utterance(22, p, bPtr.baseAddress, &wavRms, &wavDur, nil, 0)
+                    }
+                }
+                XCTAssertEqual(loadRc, 0)
+                XCTAssertGreaterThan(wavDur, 500)
+                XCTAssertGreaterThan(wavRms, 500)
+
+                var outPtr: UnsafeMutablePointer<CChar>?
+                var outLen: Int = 0
+                XCTAssertEqual(
+                    pmc_voice_finish_json(22, PMC_VOICE_STYLE_CODE, 120, nil, nil, nil, &outPtr, &outLen, nil, 0),
+                    0
+                )
+                if let valid = outPtr {
+                    defer { pmc_voice_free_string(valid) }
+                    let res = try JSONSerialization.jsonObject(with: Data(bytes: valid, count: outLen)) as? [String: Any]
+                    let cleaned = ((res?["cleanedText"] as? String) ?? "").lowercased()
+                    XCTAssertEqual(res?["cancelled"] as? Bool, false)
+                    XCTAssertEqual(res?["silentSkipped"] as? Bool, false)
+                    XCTAssertTrue(cleaned.contains("/plan"), "Expected '/plan' in cleaned transcript, got: \(cleaned)")
+                    XCTAssertTrue(cleaned.contains("bridge"), "Expected 'bridge' in cleaned transcript, got: \(cleaned)")
+                }
+            }
+
+            pmc_voice_unload_model()
+            XCTAssertFalse(pmc_voice_is_model_loaded())
+        }
+    }
 }

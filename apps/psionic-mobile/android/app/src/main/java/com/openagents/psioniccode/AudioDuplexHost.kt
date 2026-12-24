@@ -99,13 +99,21 @@ class MicPermissionFragment : Fragment() {
  * or an authenticated paired workstation (`0` direct upstream third-party calls).
  */
 class AudioDuplexHost(
-    private val context: Context? = null,
+    private var context: Context? = null,
     private val wsClient: OkHttpClient = defaultWsClient()
 ) {
     var onVoiceEvent: ((JSONObject) -> Unit)? = null
 
     private val lock = Any()
     private val running = AtomicBoolean(false)
+    private var lastVadEmitNs: Long = 0L
+
+    val isRunning: Boolean
+        get() = running.get()
+
+    fun updateContext(newContext: Context?) {
+        this.context = newContext
+    }
     private var captureThread: Thread? = null
     private var audioRecord: AudioRecord? = null
     private var audioTrack: AudioTrack? = null
@@ -478,6 +486,15 @@ class AudioDuplexHost(
     }
 
     private fun emitEvent(payload: JSONObject) {
+        if (payload.optString("kind", "") == "vad") {
+            val nowNs = System.nanoTime()
+            synchronized(lock) {
+                if (lastVadEmitNs != 0L && nowNs - lastVadEmitNs < 50_000_000L) {
+                    return
+                }
+                lastVadEmitNs = nowNs
+            }
+        }
         onVoiceEvent?.invoke(payload)
     }
 

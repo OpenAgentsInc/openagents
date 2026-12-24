@@ -45,6 +45,10 @@ targets:
         compilerFlags: "-DPSIONIC_ZEALOT_METAL=1 -IGenerated -I../native-zealot"
       - path: ../native-zealot/pmc_zealot_metal.m
         compilerFlags: "-fobjc-arc -IGenerated -I../native-zealot"
+      - path: Generated/voice_whisper_bundle.c
+        compilerFlags: "-Wno-unused-function -Wno-unused-variable -Wno-unknown-attributes -ffp-contract=off -fno-fast-math -Wframe-larger-than=262144 -Dpsionic_ops_admit=vwb_psionic_ops_admit -Dpsionic_ops_checked=vwb_psionic_ops_checked -Dpsionic_ops_plan=vwb_psionic_ops_plan -Dpsionic_tensor_copy_checked=vwb_psionic_tensor_copy_checked -Dpsionic_tensor_index=vwb_psionic_tensor_index -Dpsionic_tensor_layout=vwb_psionic_tensor_layout -Dcb_load_be32=vwb_cb_load_be32 -Dcb_load_be64=vwb_cb_load_be64 -Dcb_load_le32=vwb_cb_load_le32 -Dcb_load_le64=vwb_cb_load_le64 -Dcb_store_be32=vwb_cb_store_be32 -Dcb_store_be64=vwb_cb_store_be64 -Dcb_store_le32=vwb_cb_store_le32 -Dcb_store_le64=vwb_cb_store_le64 -Dcb_ct_equal=vwb_cb_ct_equal -Dcb_ct_select32=vwb_cb_ct_select32 -Dcb_ct_select64=vwb_cb_ct_select64 -Dcb_mask=vwb_cb_mask -Dcb_span=vwb_cb_span"
+      - path: ../native-voice/pmc_voice.c
+        compilerFlags: "-IGenerated -I../native-voice"
       - path: Generated/WebUI
         type: folder
         buildPhase: resources
@@ -73,6 +77,7 @@ targets:
         INFOPLIST_KEY_NSCameraUsageDescription: "Scan pairing QR codes and capture photos for coding threads."
         INFOPLIST_KEY_NSPhotoLibraryUsageDescription: "Attach screenshots and photos from your library to coding threads."
         INFOPLIST_KEY_NSMicrophoneUsageDescription: "Speak hands-free with Psionic Code using hardware echo cancellation."
+        INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: "Transcribe voice prompts strictly on-device without sending audio to cloud servers."
         INFOPLIST_KEY_NSLocalNetworkUsageDescription: "Connect directly to Psionic Code running on your computers over Wi-Fi or Tailscale."
         INFOPLIST_KEY_NSSupportsLiveActivities: YES
         INFOPLIST_KEY_CFBundleDisplayName: "Psionic Code"
@@ -81,7 +86,7 @@ targets:
         INFOPLIST_KEY_UIViewControllerBasedStatusBarAppearance: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         SWIFT_OBJC_BRIDGING_HEADER: Bridge.h
-        HEADER_SEARCH_PATHS: ["$(SRCROOT)/Generated", "$(SRCROOT)/../native-zstd", "$(SRCROOT)/../native-zealot"]
+        HEADER_SEARCH_PATHS: ["$(SRCROOT)/Generated", "$(SRCROOT)/../native-zstd", "$(SRCROOT)/../native-zealot", "$(SRCROOT)/../native-voice"]
         GCC_OPTIMIZATION_LEVEL: "2"
         OTHER_CFLAGS: ["$(inherited)", "-Wframe-larger-than=262144", "-Werror=frame-larger-than"]
         DEAD_CODE_STRIPPING: YES
@@ -186,7 +191,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.openagents.psioniccode.tests
         GENERATE_INFOPLIST_FILE: YES
         SWIFT_OBJC_BRIDGING_HEADER: Bridge.h
-        HEADER_SEARCH_PATHS: ["$(SRCROOT)/Generated", "$(SRCROOT)/../native-zstd", "$(SRCROOT)/../native-zealot"]
+        HEADER_SEARCH_PATHS: ["$(SRCROOT)/Generated", "$(SRCROOT)/../native-zstd", "$(SRCROOT)/../native-zealot", "$(SRCROOT)/../native-voice"]
   PsionicMobileUITests:
     type: bundle.ui-testing
     platform: iOS

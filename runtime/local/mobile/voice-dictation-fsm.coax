@@ -1,0 +1,359 @@
+#authority;
+#run_steps 250000000;
+
+// Lock-free #authority voice dictation state machine & sample-budget policy (#15073).
+// Governs hold (>=300ms) vs latched tap (<300ms) gesture disambiguation, 450ms pre-roll
+// and 200ms release-tail sample windows, chime-leak zeroing, 60s utterance cap,
+// Q15 LevelGate silence rejection, and monotonic epoch cancel fencing.
+
+VDF_PREROLL_MS            :: 450;
+VDF_HOLD_THRESHOLD_MS     :: 300;
+VDF_RELEASE_TAIL_MS       :: 200;
+VDF_CHIME_ZERO_MS         :: 120;
+VDF_MAX_DURATION_MS       :: 60000;
+VDF_LEVEL_GATE_MARGIN_Q15 :: 320;
+
+VDF_RELEASE_INVALID :: 0;
+VDF_RELEASE_TAP     :: 1;
+VDF_RELEASE_HOLD    :: 2;
+
+VDF_PHASE_IDLE         :: 0;
+VDF_PHASE_PRESSING     :: 1;
+VDF_PHASE_HOLDING      :: 2;
+VDF_PHASE_LATCHED_TAP  :: 3;
+VDF_PHASE_TRANSCRIBING :: 4;
+
+VDF_EVENT_PRESS           :: 0;
+VDF_EVENT_TICK            :: 1;
+VDF_EVENT_RELEASE         :: 2;
+VDF_EVENT_DONE            :: 3;
+VDF_EVENT_CANCEL          :: 4;
+VDF_EVENT_DECODE_COMPLETE :: 5;
+
+VdfState :: struct {
+  phase: int;
+  current_epoch: int;
+  cancelled_epoch: int;
+  committed_epoch: int;
+  elapsed_ms: int;
+  has_release_tail: bool;
+  capped_at_60s: bool;
+}
+
+vdf_classify_release :: (held_ms: int) -> int #export_c #pure {
+  if held_ms < 0 { return VDF_RELEASE_INVALID; }
+  if held_ms < VDF_HOLD_THRESHOLD_MS { return VDF_RELEASE_TAP; }
+  return VDF_RELEASE_HOLD;
+}
+
+vdf_preroll_samples :: (sample_rate_hz: int) -> int #export_c #effects(traps) {
+  if sample_rate_hz <= 0 || sample_rate_hz > 192000 { return 0; } // mutant: equivalent // sample_rate_hz == 0 yields (0 * 450) / 1000 == 0
+  return (sample_rate_hz * VDF_PREROLL_MS) / 1000;
+}
+
+vdf_release_tail_samples :: (sample_rate_hz: int) -> int #export_c #effects(traps) {
+  if sample_rate_hz <= 0 || sample_rate_hz > 192000 { return 0; } // mutant: equivalent // sample_rate_hz == 0 yields (0 * 200) / 1000 == 0
+  return (sample_rate_hz * VDF_RELEASE_TAIL_MS) / 1000;
+}
+
+vdf_chime_zero_samples :: (audio_cues: bool, chime_end_ms: int, sample_rate_hz: int) -> int #export_c #effects(traps) {
+  if !audio_cues || sample_rate_hz <= 0 || sample_rate_hz > 192000 { return 0; } // mutant: equivalent // sample_rate_hz == 0 yields (0 * (chime_ms + 120)) / 1000 == 0
+  chime_ms := chime_end_ms;
+  if chime_ms < 0 { chime_ms = 0; } // mutant: equivalent // max(chime_ms, 0): clamping 0 to 0 leaves chime_ms unchanged
+  if chime_ms > 5000 { chime_ms = 5000; } // mutant: equivalent // min(chime_ms, 5000): clamping 5000 to 5000 leaves chime_ms unchanged
+  return (sample_rate_hz * (chime_ms + VDF_CHIME_ZERO_MS)) / 1000;
+}
+
+vdf_max_utterance_samples :: (sample_rate_hz: int) -> int #export_c #effects(traps) {
+  if sample_rate_hz <= 0 || sample_rate_hz > 192000 { return 0; } // mutant: equivalent // sample_rate_hz == 0 yields 0 * 60 == 0
+  return sample_rate_hz * (VDF_MAX_DURATION_MS / 1000);
+}
+
+vdf_is_capped_at_60s :: (elapsed_ms: int) -> bool #export_c #pure {
+  return elapsed_ms >= VDF_MAX_DURATION_MS;
+}
+
+vdf_level_gate_admit :: (peak_rms_q15: int, noise_floor_q15: int) -> bool #export_c #effects(traps) {
+  if peak_rms_q15 > 32768 { return false; }
+  clamped_nf := noise_floor_q15;
+  if clamped_nf < 0 { clamped_nf = 0; } // mutant: equivalent // max(clamped_nf, 0): clamping 0 to 0 leaves clamped_nf unchanged
+  if clamped_nf > 16384 { clamped_nf = 16384; } // mutant: equivalent // min(clamped_nf, 16384): clamping 16384 to 16384 leaves clamped_nf unchanged
+  return peak_rms_q15 >= clamped_nf + VDF_LEVEL_GATE_MARGIN_Q15;
+}
+
+vdf_epoch_admit :: (ticket_epoch: int, current_epoch: int, cancelled_epoch: int) -> bool #export_c #pure {
+  return ticket_epoch > 0
+    && ticket_epoch == current_epoch
+    && ticket_epoch > cancelled_epoch;
+}
+
+vdf_init :: () -> VdfState #pure {
+  s: VdfState;
+  return s;
+}
+
+vdf_is_capturing :: (phase: int) -> bool #pure {
+  return phase == VDF_PHASE_PRESSING
+    || phase == VDF_PHASE_HOLDING
+    || phase == VDF_PHASE_LATCHED_TAP;
+}
+
+vdf_step :: (state: VdfState, event: int, arg_ms: int) -> VdfState #effects(traps) {
+  next := state;
+  if event == VDF_EVENT_PRESS {
+    if state.phase == VDF_PHASE_IDLE && state.current_epoch < 1000000000000 {
+      next.phase = VDF_PHASE_PRESSING;
+      next.current_epoch = state.current_epoch + 1;
+      next.elapsed_ms = 0;
+      next.has_release_tail = false;
+      next.capped_at_60s = false;
+    }
+    return next;
+  }
+  if event == VDF_EVENT_TICK {
+    if vdf_is_capturing(state.phase) && arg_ms >= 0 {
+      next.elapsed_ms = arg_ms;
+      if vdf_is_capped_at_60s(arg_ms) {
+        next.phase = VDF_PHASE_TRANSCRIBING;
+        next.capped_at_60s = true;
+      } else if state.phase == VDF_PHASE_PRESSING && arg_ms >= VDF_HOLD_THRESHOLD_MS {
+        next.phase = VDF_PHASE_HOLDING;
+      }
+    }
+    return next;
+  }
+  if event == VDF_EVENT_RELEASE {
+    if state.phase == VDF_PHASE_PRESSING || state.phase == VDF_PHASE_HOLDING {
+      rel := vdf_classify_release(arg_ms);
+      if rel == VDF_RELEASE_TAP {
+        next.phase = VDF_PHASE_LATCHED_TAP;
+        next.elapsed_ms = arg_ms;
+      } else if rel == VDF_RELEASE_HOLD {
+        next.phase = VDF_PHASE_TRANSCRIBING;
+        next.elapsed_ms = arg_ms;
+        next.has_release_tail = true;
+        next.capped_at_60s = vdf_is_capped_at_60s(arg_ms);
+      }
+    }
+    return next;
+  }
+  if event == VDF_EVENT_DONE {
+    if state.phase == VDF_PHASE_LATCHED_TAP {
+      next.phase = VDF_PHASE_TRANSCRIBING;
+    }
+    return next;
+  }
+  if event == VDF_EVENT_CANCEL {
+    if state.phase != VDF_PHASE_IDLE && state.current_epoch < 1000000000000 {
+      next.cancelled_epoch = state.current_epoch;
+      next.current_epoch = state.current_epoch + 1;
+      next.phase = VDF_PHASE_IDLE;
+      next.has_release_tail = false;
+      next.capped_at_60s = false;
+    }
+    return next;
+  }
+  if event == VDF_EVENT_DECODE_COMPLETE {
+    if state.phase == VDF_PHASE_TRANSCRIBING
+      && vdf_epoch_admit(arg_ms, state.current_epoch, state.cancelled_epoch)
+    {
+      next.phase = VDF_PHASE_IDLE;
+      next.committed_epoch = arg_ms;
+    }
+    return next;
+  }
+  return next;
+}
+
+#test "vdf_classify_release, sample-window budgets, chime zeroing, and 60s cap enforce exact boundaries" {
+  #assert vdf_classify_release(-100) == VDF_RELEASE_INVALID;
+  #assert vdf_classify_release(-1) == VDF_RELEASE_INVALID;
+  #assert vdf_classify_release(0) == VDF_RELEASE_TAP;
+  #assert vdf_classify_release(299) == VDF_RELEASE_TAP;
+  #assert vdf_classify_release(300) == VDF_RELEASE_HOLD;
+  #assert vdf_classify_release(301) == VDF_RELEASE_HOLD;
+
+  // 450 ms pre-roll sample counts across rates & invalid bounds
+  #assert vdf_preroll_samples(-16000) == 0;
+  #assert vdf_preroll_samples(-1) == 0;
+  #assert vdf_preroll_samples(0) == 0;
+  #assert vdf_preroll_samples(3) == 1;
+  #assert vdf_preroll_samples(8000) == 3600;
+  #assert vdf_preroll_samples(16000) == 7200;
+  #assert vdf_preroll_samples(44100) == 19845;
+  #assert vdf_preroll_samples(48000) == 21600;
+  #assert vdf_preroll_samples(192000) == 86400;
+  #assert vdf_preroll_samples(192001) == 0;
+
+  // 200 ms release-tail sample counts across rates & invalid bounds
+  #assert vdf_release_tail_samples(-16000) == 0;
+  #assert vdf_release_tail_samples(-1) == 0;
+  #assert vdf_release_tail_samples(0) == 0;
+  #assert vdf_release_tail_samples(5) == 1;
+  #assert vdf_release_tail_samples(16000) == 3200;
+  #assert vdf_release_tail_samples(48000) == 9600;
+  #assert vdf_release_tail_samples(192000) == 38400;
+  #assert vdf_release_tail_samples(192001) == 0;
+
+  // Chime zeroing window (chime_ms clamped to [0, 5000] + 120 ms tail when audio_cues == true)
+  #assert vdf_chime_zero_samples(false, 80, 16000) == 0;
+  #assert vdf_chime_zero_samples(true, 80, -16000) == 0;
+  #assert vdf_chime_zero_samples(true, 80, -1) == 0;
+  #assert vdf_chime_zero_samples(true, 80, 0) == 0;
+  #assert vdf_chime_zero_samples(true, 80, 192001) == 0;
+  #assert vdf_chime_zero_samples(true, 80, 192000) == 38400;
+  #assert vdf_chime_zero_samples(true, -50, 16000) == 1920;
+  #assert vdf_chime_zero_samples(true, -1, 16000) == 1920;
+  #assert vdf_chime_zero_samples(true, 0, 16000) == 1920;
+  #assert vdf_chime_zero_samples(true, 1, 16000) == 1936;
+  #assert vdf_chime_zero_samples(true, 80, 16000) == 3200;
+  #assert vdf_chime_zero_samples(true, 4999, 16000) == 81904;
+  #assert vdf_chime_zero_samples(true, 5000, 16000) == 81920;
+  #assert vdf_chime_zero_samples(true, 5001, 16000) == 81920;
+
+  // 60 s utterance sample cap & elapsed_ms cap
+  #assert vdf_max_utterance_samples(-100) == 0;
+  #assert vdf_max_utterance_samples(-1) == 0;
+  #assert vdf_max_utterance_samples(0) == 0;
+  #assert vdf_max_utterance_samples(1) == 60;
+  #assert vdf_max_utterance_samples(16000) == 960000;
+  #assert vdf_max_utterance_samples(48000) == 2880000;
+  #assert vdf_max_utterance_samples(192000) == 11520000;
+  #assert vdf_max_utterance_samples(192001) == 0;
+
+  #assert !vdf_is_capped_at_60s(-1);
+  #assert !vdf_is_capped_at_60s(0);
+  #assert !vdf_is_capped_at_60s(59999);
+  #assert vdf_is_capped_at_60s(60000);
+  #assert vdf_is_capped_at_60s(60001);
+}
+
+#test "vdf_level_gate_admit and vdf_epoch_admit enforce Q15 noise-floor margins and cancel fencing" {
+  // LevelGate: peak_rms_q15 in [0..32768], noise_floor_q15 clamped to [0..16384], margin +320
+  #assert !vdf_level_gate_admit(-1, 0);
+  #assert !vdf_level_gate_admit(0, 0);
+  #assert !vdf_level_gate_admit(319, -500);
+  #assert vdf_level_gate_admit(320, -500);
+  #assert !vdf_level_gate_admit(319, 0);
+  #assert vdf_level_gate_admit(320, 0);
+  #assert !vdf_level_gate_admit(819, 500);
+  #assert vdf_level_gate_admit(820, 500);
+  #assert !vdf_level_gate_admit(16703, 16384);
+  #assert vdf_level_gate_admit(16704, 16384);
+  #assert !vdf_level_gate_admit(16703, 25000);
+  #assert vdf_level_gate_admit(16704, 25000);
+  #assert vdf_level_gate_admit(32768, 16384);
+  #assert !vdf_level_gate_admit(32769, 0);
+
+  // Epoch admission: ticket_epoch > 0 && ticket_epoch == current_epoch && ticket_epoch > cancelled_epoch
+  #assert !vdf_epoch_admit(-1, -1, -2);
+  #assert !vdf_epoch_admit(0, 0, -1);
+  #assert vdf_epoch_admit(1, 1, 0);
+  #assert !vdf_epoch_admit(1, 2, 0);
+  #assert !vdf_epoch_admit(2, 1, 0);
+  #assert !vdf_epoch_admit(2, 2, 2);
+  #assert !vdf_epoch_admit(2, 2, 3);
+  #assert vdf_epoch_admit(3, 3, 2);
+}
+
+#test "VdfState and vdf_step enforce tap-latch Done/Cancel, hold-to-talk tail, 60s auto-finish, and mid-decode epoch cancel" {
+  s0 := vdf_init();
+  #assert s0.phase == VDF_PHASE_IDLE && s0.current_epoch == 0 && s0.cancelled_epoch == 0 && s0.committed_epoch == 0;
+  #assert s0.elapsed_ms == 0 && !s0.has_release_tail && !s0.capped_at_60s && !vdf_is_capturing(s0.phase);
+  // No-op events while idle
+  #assert vdf_step(s0, VDF_EVENT_CANCEL, 0).phase == VDF_PHASE_IDLE;
+  #assert vdf_step(s0, VDF_EVENT_CANCEL, 0).current_epoch == 0;
+  #assert vdf_step(s0, VDF_EVENT_RELEASE, 100).phase == VDF_PHASE_IDLE;
+  #assert vdf_step(s0, VDF_EVENT_DONE, 0).phase == VDF_PHASE_IDLE;
+  #assert vdf_step(s0, VDF_EVENT_TICK, 100).phase == VDF_PHASE_IDLE;
+  #assert vdf_step(s0, VDF_EVENT_DECODE_COMPLETE, 1).phase == VDF_PHASE_IDLE;
+  #assert vdf_step(s0, 99, 0).phase == VDF_PHASE_IDLE;
+
+  // 1. Press -> release < 300ms (latches tap) -> Done -> Transcribing -> DecodeComplete -> Idle
+  s1 := vdf_step(s0, VDF_EVENT_PRESS, 0);
+  #assert s1.phase == VDF_PHASE_PRESSING && s1.current_epoch == 1 && !s1.has_release_tail && vdf_is_capturing(s1.phase);
+  // Duplicate PRESS while active is ignored; negative tick or invalid release is ignored; 0ms tick accepted
+  #assert vdf_step(s1, VDF_EVENT_PRESS, 0).current_epoch == 1;
+  s1_t5 := vdf_step(s1, VDF_EVENT_TICK, 5);
+  #assert vdf_step(s1_t5, VDF_EVENT_TICK, -1).elapsed_ms == 5;
+  #assert vdf_step(s1_t5, VDF_EVENT_TICK, 0).elapsed_ms == 0;
+  #assert vdf_step(s1, VDF_EVENT_RELEASE, -1).phase == VDF_PHASE_PRESSING;
+  #assert vdf_step(s1, VDF_EVENT_DONE, 0).phase == VDF_PHASE_PRESSING;
+
+  s1_tick := vdf_step(s1, VDF_EVENT_TICK, 120);
+  #assert s1_tick.phase == VDF_PHASE_PRESSING && s1_tick.elapsed_ms == 120;
+  s1_tap := vdf_step(s1_tick, VDF_EVENT_RELEASE, 299);
+  #assert s1_tap.phase == VDF_PHASE_LATCHED_TAP && s1_tap.elapsed_ms == 299 && !s1_tap.has_release_tail && vdf_is_capturing(s1_tap.phase);
+  // RELEASE in LATCHED_TAP is ignored
+  #assert vdf_step(s1_tap, VDF_EVENT_RELEASE, 400).phase == VDF_PHASE_LATCHED_TAP;
+  s1_done := vdf_step(s1_tap, VDF_EVENT_DONE, 0);
+  #assert s1_done.phase == VDF_PHASE_TRANSCRIBING && !s1_done.has_release_tail && !vdf_is_capturing(s1_done.phase);
+  // Stale epoch decode complete is ignored
+  #assert vdf_step(s1_done, VDF_EVENT_DECODE_COMPLETE, 99).phase == VDF_PHASE_TRANSCRIBING;
+  s1_fin := vdf_step(s1_done, VDF_EVENT_DECODE_COMPLETE, 1);
+  #assert s1_fin.phase == VDF_PHASE_IDLE && s1_fin.committed_epoch == 1;
+
+  // 2. Press -> release at 0ms (latches tap) -> Cancel -> Idle with incremented epoch
+  s2 := vdf_step(s1_fin, VDF_EVENT_PRESS, 0);
+  #assert s2.current_epoch == 2 && s2.phase == VDF_PHASE_PRESSING;
+  s2_tap := vdf_step(s2, VDF_EVENT_RELEASE, 0);
+  #assert s2_tap.phase == VDF_PHASE_LATCHED_TAP && s2_tap.elapsed_ms == 0;
+  s2_cancel := vdf_step(s2_tap, VDF_EVENT_CANCEL, 0);
+  #assert s2_cancel.phase == VDF_PHASE_IDLE && s2_cancel.cancelled_epoch == 2 && s2_cancel.current_epoch == 3;
+  #assert !vdf_epoch_admit(2, s2_cancel.current_epoch, s2_cancel.cancelled_epoch);
+
+  // 3. Press -> hold >= 300ms -> release -> Transcribing (with 200ms tail) -> Mid-decode Cancel -> late ticket rejected!
+  s3 := vdf_step(s2_cancel, VDF_EVENT_PRESS, 0);
+  #assert s3.current_epoch == 4 && s3.phase == VDF_PHASE_PRESSING;
+  s3_hold := vdf_step(s3, VDF_EVENT_TICK, 300);
+  #assert s3_hold.phase == VDF_PHASE_HOLDING && s3_hold.elapsed_ms == 300 && vdf_is_capturing(s3_hold.phase);
+  s3_rel := vdf_step(s3_hold, VDF_EVENT_RELEASE, 450);
+  #assert s3_rel.phase == VDF_PHASE_TRANSCRIBING && s3_rel.elapsed_ms == 450 && s3_rel.has_release_tail && !s3_rel.capped_at_60s;
+  s3_mid_cancel := vdf_step(s3_rel, VDF_EVENT_CANCEL, 0);
+  #assert s3_mid_cancel.phase == VDF_PHASE_IDLE && !s3_mid_cancel.has_release_tail;
+  #assert s3_mid_cancel.cancelled_epoch == 4 && s3_mid_cancel.current_epoch == 5;
+  #assert !vdf_epoch_admit(4, s3_mid_cancel.current_epoch, s3_mid_cancel.cancelled_epoch);
+  // Late worker completion for cancelled epoch 4 cannot commit
+  s3_late := vdf_step(s3_mid_cancel, VDF_EVENT_DECODE_COMPLETE, 4);
+  #assert s3_late.committed_epoch == 1 && s3_late.phase == VDF_PHASE_IDLE;
+
+  // 4. 60,000 ms cap auto-finishes capture in Pressing, Holding, and LatchedTap (and resets flags on next Press)
+  s4 := vdf_step(s3_late, VDF_EVENT_PRESS, 0);
+  #assert s4.current_epoch == 6;
+  s4_pre := vdf_step(s4, VDF_EVENT_TICK, 59999);
+  #assert s4_pre.phase == VDF_PHASE_HOLDING && !s4_pre.capped_at_60s;
+  s4_cap := vdf_step(s4_pre, VDF_EVENT_TICK, 60000);
+  #assert s4_cap.phase == VDF_PHASE_TRANSCRIBING && s4_cap.capped_at_60s && !s4_cap.has_release_tail && s4_cap.elapsed_ms == 60000;
+  s4_done := vdf_step(s4_cap, VDF_EVENT_DECODE_COMPLETE, 6);
+  #assert s4_done.phase == VDF_PHASE_IDLE && s4_done.committed_epoch == 6;
+
+  // Next PRESS resets capped_at_60s, has_release_tail & elapsed_ms after a completed HOLD
+  s5 := vdf_step(s4_done, VDF_EVENT_PRESS, 0);
+  #assert !s5.capped_at_60s && s5.elapsed_ms == 0 && s5.current_epoch == 7;
+  s5_rel_cap := vdf_step(s5, VDF_EVENT_RELEASE, 60000);
+  #assert s5_rel_cap.phase == VDF_PHASE_TRANSCRIBING && s5_rel_cap.has_release_tail && s5_rel_cap.capped_at_60s;
+  s5_hold_done := vdf_step(s5_rel_cap, VDF_EVENT_DECODE_COMPLETE, 7);
+  #assert s5_hold_done.phase == VDF_PHASE_IDLE && s5_hold_done.has_release_tail;
+  s6 := vdf_step(s5_hold_done, VDF_EVENT_PRESS, 0);
+  #assert !s6.has_release_tail && !s6.capped_at_60s && s6.elapsed_ms == 0 && s6.current_epoch == 8;
+  s6_rel_cap := vdf_step(s6, VDF_EVENT_RELEASE, 60000);
+  s6_cancel := vdf_step(s6_rel_cap, VDF_EVENT_CANCEL, 0);
+  #assert !s6_cancel.capped_at_60s && !s6_cancel.has_release_tail && s6_cancel.phase == VDF_PHASE_IDLE;
+
+  // Epoch saturation guard at 10^12
+  sat := VdfState.{
+    phase = VDF_PHASE_IDLE,
+    current_epoch = 1000000000000,
+    cancelled_epoch = 0,
+    committed_epoch = 0,
+    elapsed_ms = 0,
+    has_release_tail = false,
+    capped_at_60s = false
+  };
+  #assert vdf_step(sat, VDF_EVENT_PRESS, 0).phase == VDF_PHASE_IDLE;
+  sat_below := sat;
+  sat_below.current_epoch = 999999999999;
+  sat_pressed := vdf_step(sat_below, VDF_EVENT_PRESS, 0);
+  #assert sat_pressed.phase == VDF_PHASE_PRESSING && sat_pressed.current_epoch == 1000000000000;
+  #assert vdf_step(sat_pressed, VDF_EVENT_CANCEL, 0).phase == VDF_PHASE_PRESSING;
+}

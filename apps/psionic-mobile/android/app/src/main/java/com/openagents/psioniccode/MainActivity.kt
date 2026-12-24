@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.FrameLayout
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -213,6 +214,17 @@ class MainActivity : AppCompatActivity() {
         }
 
         installInitSnapshotScript(wv)
+        bridgeHost.voiceHost.onKeepScreenOnChanged = { keepOn ->
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) {
+                    if (keepOn) {
+                        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    } else {
+                        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    }
+                }
+            }
+        }
         bridgeHost.attach(this, wv)
         webView = wv
 
@@ -264,6 +276,14 @@ class MainActivity : AppCompatActivity() {
         } else {
             hasCompletedInitialResume = true
         }
+    }
+
+    override fun onStop() {
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (::bridgeHost.isInitialized) {
+            bridgeHost.onHostStopped()
+        }
+        super.onStop()
     }
 
     private fun triggerBackgroundOtaCheckIfEligible(respectCooldown: Boolean) {

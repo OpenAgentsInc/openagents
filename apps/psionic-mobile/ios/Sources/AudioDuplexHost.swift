@@ -48,7 +48,14 @@ final class AudioDuplexHost {
     private var speakerPlaying = false
     private var consecutiveSpeechFrames: Int64 = 0
     private var speechOnsetUptimeMs: Int64 = 0
+    private var lastVadEmitTime: CFAbsoluteTime = 0
     private var scratchPcmBytes = [UInt8](repeating: 0, count: 8192)
+
+    var isDuplexActive: Bool {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return isRunning
+    }
 
     static func admitVoiceEndpoint(
         rawUrl: String,
@@ -315,11 +322,21 @@ final class AudioDuplexHost {
                 "latencyMs": bargeLatency
             ])
         } else {
-            emitEvent([
-                "kind": "vad",
-                "micRmsQ15": rms,
-                "speakerRefRmsQ15": refRms
-            ])
+            let now = CFAbsoluteTimeGetCurrent()
+            let shouldEmitVad = stateLock.withLock { () -> Bool in
+                if now - lastVadEmitTime < 0.050 {
+                    return false
+                }
+                lastVadEmitTime = now
+                return true
+            }
+            if shouldEmitVad {
+                emitEvent([
+                    "kind": "vad",
+                    "micRmsQ15": rms,
+                    "speakerRefRmsQ15": refRms
+                ])
+            }
         }
 
         if let ws = webSocketTask, exceedsSingleFrame, let base = pcmBytes.baseAddress {

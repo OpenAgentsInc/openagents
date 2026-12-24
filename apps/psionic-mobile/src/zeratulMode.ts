@@ -5,14 +5,33 @@
  *   - Screen A: Pair (when no host is paired)
  *   - Screen B: Zeratul Chat (single-row minimal header + transcript + single-row composer + tiny Menu drawer)
  *
- * Darklit v2 rules: `#000000` OLED ground, `Psionic Sans` chrome, zero hex literals,
+ * Darklit v2 rules: pure OLED ground, `Psionic Sans` chrome, zero hex literals,
  * zero ALL-CAPS badges/headers, zero rest descriptions, `>= 44px` touch targets,
  * single primary button per view, and `@openagentsinc/ui` primitives (`RingGlyph`, `ArcadeButton`, `Drawer`).
  */
 import type { Html } from "effect/ui/html"
-import { ArcadeButton, Drawer, InlinePair, RingGlyph, Row, RowList } from "@openagentsinc/ui"
-import type { MobileOtaStatus, PairedHostSummary } from "./bridge.ts"
+import { ArcadeButton, Drawer, Icon, InlinePair, RingGlyph, Row, RowList } from "@openagentsinc/ui"
+import {
+  type MobileOtaStatus,
+  type MobileVoiceModelPackSummary,
+  type MobileVoiceStatus,
+  type MobileVoiceStyle,
+  type PairedHostSummary,
+  VOICE_MODEL_AUTO_ID,
+  VOICE_MODEL_WHISPER_BASE_ID,
+  VOICE_MODEL_WHISPER_SMALL_ID,
+  VOICE_MODEL_WHISPER_TINY_ID
+} from "./bridge.ts"
 import { computeComposerTextareaHeightPx } from "./composerBar.ts"
+import {
+  DEFAULT_VOICE_SETTINGS,
+  formatDictationTimerMmSs,
+  formatVoiceActivePackShortTag,
+  type PersistedVoiceSettings,
+  type VoiceDictationViewSnapshot,
+  type VoiceLanguageCode,
+  ZERO_WAVEFORM_BARS_Q8
+} from "./voiceDictationController.ts"
 import { isLocalOrZeratulModel, PSIONIC_ZERATUL_MODEL_ID } from "./workspaceControls.ts"
 
 export type MobileUiMode = "zeratul" | "full"
@@ -335,42 +354,137 @@ export interface ZeratulComposerOptions<Msg> {
   readonly disabled?: boolean | undefined
   readonly canSend?: boolean | undefined
   readonly textareaId?: string | undefined
+  readonly voiceSnapshot?: VoiceDictationViewSnapshot | undefined
   readonly onInput: (value: string, cursorOffset: number) => Msg
   readonly onKeyDown?:
     | ((ev: { readonly key: string; readonly shift: boolean; readonly composing: boolean }) => Msg | undefined)
     | undefined
   readonly onSend: Msg
   readonly onStop: Msg
+  readonly onMicPointerDown?: ((clientX: number) => Msg) | undefined
+  readonly onMicPointerMove?: ((clientX: number) => Msg) | undefined
+  readonly onMicPointerUp?: Msg | undefined
+  readonly onMicClick?: Msg | undefined
+  readonly onFinishDictation?: Msg | undefined
+  readonly onCancelDictation?: Msg | undefined
+  readonly onUndoDictation?: Msg | undefined
+}
+
+function quantizeWaveformLevel(q8: number): string {
+  const clamped = Math.max(0, Math.min(255, Math.round(q8)))
+  return String(Math.min(8, Math.floor((clamped * 9) / 256)))
 }
 
 /**
  * Single-row uncontrolled DOM composer for Zeratul Mode:
- * ONLY the auto-grow `<textarea id="pm-composer-input">` and Send/Stop button.
+ * morphs in-place into the Active Dictation Bar while keeping `<textarea id="pm-composer-input">`
+ * and the mic pointer-capture host mounted so uncontrolled text, IME state, cursor selection,
+ * and hold/slide/tap gestures survive without DOM resets.
  */
 export function renderZeratulComposer<Msg>(h: Html.H<Msg>, opts: ZeratulComposerOptions<Msg>) {
   const textareaId = opts.textareaId ?? "pm-composer-input"
-  const canSend = opts.canSend ?? opts.draft.trim().length > 0
-  const isSendDisabled = Boolean(!canSend || opts.disabled)
+  const hasDraft = Boolean(opts.canSend ?? opts.draft.trim().length > 0)
+  const isSendDisabled = Boolean(!hasDraft || opts.disabled)
+  const voiceSnap = opts.voiceSnapshot
+  const dictationState = voiceSnap?.dictationState ?? "idle"
+  const isDictating =
+    dictationState === "opening" ||
+    dictationState === "listening" ||
+    dictationState === "transcribing"
+  const isTranscribing = dictationState === "transcribing"
+  const bars =
+    voiceSnap?.barsQ8 && voiceSnap.barsQ8.length === 16
+      ? voiceSnap.barsQ8
+      : ZERO_WAVEFORM_BARS_Q8
+  const timerLabel = isTranscribing
+    ? "Transcribing…"
+    : formatDictationTimerMmSs(voiceSnap?.elapsedMs ?? 0)
+  const previewLabel =
+    voiceSnap && voiceSnap.partialText.trim().length > 0
+      ? voiceSnap.partialText.trim()
+      : voiceSnap?.pointerHeld && !isTranscribing
+        ? "Slide left to cancel"
+        : undefined
+  const showPillRow = Boolean(voiceSnap?.transientPill || voiceSnap?.canUndo)
+
+  const micGestureSlot = h.div
+    .key("zeratul-mic-gesture-slot")
+    .class("pm-zmode-mic-slot")
+    .on(
+      "pointerdown",
+      ({ x }) =>
+        !isDictating && !opts.disabled && opts.onMicPointerDown
+          ? opts.onMicPointerDown(x)
+          : undefined,
+      { capturePointer: true }
+    )
+    .on("pointermove", ({ x }) =>
+      isDictating && opts.onMicPointerMove ? opts.onMicPointerMove(x) : undefined
+    )
+    .on("pointerup", () => (isDictating ? opts.onMicPointerUp : undefined))
+    .on("pointercancel", () => (isDictating ? opts.onCancelDictation : undefined))
 
   return h.div
     .class("pm-zmode-composer-dock")
     .attrs({ "data-testid": "composer-dock" })
     .children(
+      showPillRow
+        ? h.div
+            .class("pm-zmode-pill-row")
+            .attrs({ "data-testid": "zeratul-dictation-pill-row" })
+            .children(
+              voiceSnap?.transientPill
+                ? h.span
+                    .class("pm-zmode-status-pill")
+                    .attrs({
+                      role: "status",
+                      "data-testid": "zeratul-dictation-status"
+                    })
+                    .children(voiceSnap.transientPill.text)
+                : null,
+              voiceSnap?.canUndo && opts.onUndoDictation
+                ? h.button
+                    .class("pm-zmode-undo-pill")
+                    .attrs({
+                      type: "button",
+                      "data-testid": "zeratul-dictation-undo",
+                      "data-variant": "ghost"
+                    })
+                    .on("click", opts.onUndoDictation)
+                    .children("Undo")
+                : null
+            )
+        : null,
       h.div
-        .class("pm-zmode-composer")
-        .attrs({
-          "data-testid": "zeratul-composer",
-          "data-streaming": opts.isStreaming ? "true" : "false"
-        })
+        .key("zeratul-composer-bar")
+        .class(isDictating ? "pm-zmode-dictation-bar" : "pm-zmode-composer")
+        .attrs(
+          isDictating
+            ? {
+                "data-testid": "zeratul-dictation-bar",
+                "data-dictation-state": dictationState,
+                "data-dictation-mode": voiceSnap?.dictationMode ?? "hold"
+              }
+            : {
+                "data-testid": "zeratul-composer",
+                "data-streaming": opts.isStreaming ? "true" : "false"
+              }
+        )
         .children(
           h.textarea
             .key(textareaId)
-            .class("pm-zmode-textarea")
+            .class(
+              isDictating
+                ? "pm-zmode-textarea pm-zmode-textarea-hidden"
+                : "pm-zmode-textarea"
+            )
             .attrs({
               id: textareaId,
               rows: "1",
-              placeholder: "Message Zeratul",
+              placeholder: "Ask or hold mic…",
               "aria-label": "Message composer",
+              "aria-hidden": isDictating ? "true" : undefined,
+              tabindex: isDictating ? "-1" : undefined,
               "aria-disabled": opts.disabled ? "true" : undefined,
               "data-testid": "composer-input"
             })
@@ -393,7 +507,7 @@ export function renderZeratulComposer<Msg>(h: Html.H<Msg>, opts: ZeratulComposer
               }
               const prevHasDraft = opts.draft.trim().length > 0
               const nextHasDraft = value.trim().length > 0
-              if (!liveDomTextarea || prevHasDraft !== nextHasDraft) {
+              if (!liveDomTextarea || prevHasDraft !== nextHasDraft || voiceSnap?.canUndo) {
                 return opts.onInput(value, cursor)
               }
               return undefined
@@ -403,33 +517,132 @@ export function renderZeratulComposer<Msg>(h: Html.H<Msg>, opts: ZeratulComposer
               (ev) => (opts.onKeyDown ? opts.onKeyDown(ev) : undefined),
               { preventDefault: true }
             ),
-          opts.isStreaming
+          isDictating
             ? h.button
-                .class("pm-zmode-action-btn is-solid")
+                .class("pm-zmode-action-btn")
                 .attrs({
                   type: "button",
-                  "aria-label": "Stop turn",
-                  "data-testid": "zeratul-stop-btn",
-                  "data-variant": "solid"
+                  "aria-label": "Cancel",
+                  "data-testid": "zeratul-dictation-cancel",
+                  "data-variant": "ghost"
                 })
-                .on("click", opts.onStop)
-                .children("■")
-            : h.button
-                .class(
-                  isSendDisabled
-                    ? "pm-zmode-action-btn is-disabled"
-                    : "pm-zmode-action-btn is-solid"
-                )
-                .attrs({
-                  type: "button",
-                  "aria-label": "Send message",
-                  "aria-disabled": isSendDisabled ? "true" : undefined,
-                  "data-testid": "composer-send-btn",
-                  "data-variant": isSendDisabled ? "ghost" : "solid"
-                })
-                .prop("disabled", isSendDisabled)
-                .on("click", opts.onSend)
-                .children("↑")
+                .on("click", () => opts.onCancelDictation)
+                .children(Icon(h, { name: "x", size: 16 }))
+            : null,
+          isDictating
+            ? h.div.class("pm-zmode-dictation-center").children(
+                h.div.class("pm-zmode-dictation-top").children(
+                  h.div
+                    .class("pm-zmode-waveform")
+                    .attrs({
+                      "aria-hidden": "true",
+                      "data-testid": "zeratul-dictation-waveform"
+                    })
+                    .children(
+                      ...bars.map((barVal, idx) =>
+                        h.span
+                          .key(`wf-${idx}`)
+                          .class("pm-zmode-waveform-bar")
+                          .attrs({
+                            "data-level": quantizeWaveformLevel(barVal),
+                            "data-q8": String(Math.max(0, Math.min(255, Math.round(barVal))))
+                          })
+                      )
+                    ),
+                  h.span
+                    .class("pm-zmode-dictation-timer")
+                    .attrs({ "data-testid": "zeratul-dictation-timer" })
+                    .children(timerLabel)
+                ),
+                previewLabel
+                  ? h.span
+                      .class("pm-zmode-dictation-preview")
+                      .attrs({ "data-testid": "zeratul-dictation-preview" })
+                      .children(previewLabel)
+                  : null
+              )
+            : null,
+          isDictating
+            ? micGestureSlot.children(
+                h.button
+                  .class(
+                    isTranscribing
+                      ? "pm-zmode-action-btn is-disabled"
+                      : "pm-zmode-action-btn is-solid"
+                  )
+                  .attrs({
+                    type: "button",
+                    "aria-label": "Done",
+                    "aria-disabled": isTranscribing ? "true" : undefined,
+                    "data-testid": "zeratul-dictation-done",
+                    "data-variant": isTranscribing ? "ghost" : "solid"
+                  })
+                  .prop("disabled", isTranscribing)
+                  .on("click", () => (!isTranscribing ? opts.onFinishDictation : undefined))
+                  .children(Icon(h, { name: "check", size: 16 }))
+              )
+            : opts.isStreaming
+              ? h.button
+                  .class("pm-zmode-action-btn is-solid")
+                  .attrs({
+                    type: "button",
+                    "aria-label": "Stop",
+                    "data-testid": "zeratul-composer-action",
+                    "data-variant": "solid"
+                  })
+                  .on("click", opts.onStop)
+                  .children("■")
+              : hasDraft
+                ? h.div.class("pm-zmode-composer-actions").children(
+                    micGestureSlot.children(
+                      h.button
+                        .class("pm-zmode-mic-inline-btn")
+                        .attrs({
+                          type: "button",
+                          "aria-label": "Dictate",
+                          "aria-disabled": opts.disabled ? "true" : undefined,
+                          "data-testid": "zeratul-composer-mic-inline",
+                          "data-variant": "ghost"
+                        })
+                        .prop("disabled", Boolean(opts.disabled))
+                        .on("click", () => (!opts.disabled ? opts.onMicClick : undefined))
+                        .children(Icon(h, { name: "mic", size: 16 }))
+                    ),
+                    h.button
+                      .class(
+                        isSendDisabled
+                          ? "pm-zmode-action-btn is-disabled"
+                          : "pm-zmode-action-btn is-solid"
+                      )
+                      .attrs({
+                        type: "button",
+                        "aria-label": "Send",
+                        "aria-disabled": isSendDisabled ? "true" : undefined,
+                        "data-testid": "zeratul-composer-action",
+                        "data-variant": isSendDisabled ? "ghost" : "solid"
+                      })
+                      .prop("disabled", isSendDisabled)
+                      .on("click", opts.onSend)
+                      .children("↑")
+                  )
+                : micGestureSlot.children(
+                    h.button
+                      .class(
+                        opts.disabled
+                          ? "pm-zmode-action-btn is-disabled"
+                          : "pm-zmode-action-btn"
+                      )
+                      .attrs({
+                        type: "button",
+                        "aria-label": "Dictate",
+                        "aria-disabled": opts.disabled ? "true" : undefined,
+                        "data-testid": "zeratul-composer-mic",
+                        "data-variant": "ghost"
+                      })
+                      .prop("disabled", Boolean(opts.disabled))
+                      .on("click", () => (!opts.disabled ? opts.onMicClick : undefined))
+                      .children(Icon(h, { name: "mic", size: 16 }))
+                  )
         )
     )
 }
@@ -443,6 +656,8 @@ export interface ZeratulMenuDrawerOptions<Msg> {
   readonly otaStatus?: MobileOtaStatus | undefined
   readonly otaChecking: boolean
   readonly otaApplying: boolean
+  readonly voiceSettings?: PersistedVoiceSettings | undefined
+  readonly voiceStatus?: MobileVoiceStatus | undefined
   readonly onClose: Msg
   readonly onSelectUiMode: (mode: MobileUiMode) => Msg
   readonly onOpenChat: (hostId: string, sessionId: string) => Msg
@@ -451,6 +666,7 @@ export interface ZeratulMenuDrawerOptions<Msg> {
   readonly onUnpair: (hostId: string) => Msg
   readonly onCheckOta: Msg
   readonly onApplyOta: Msg
+  readonly onOpenVoice?: Msg | undefined
 }
 
 export function renderZeratulMenuDrawer<Msg>(h: Html.H<Msg>, opts: ZeratulMenuDrawerOptions<Msg>) {
@@ -487,6 +703,28 @@ export function renderZeratulMenuDrawer<Msg>(h: Html.H<Msg>, opts: ZeratulMenuDr
             testId: "zeratul-ui-mode-toggle"
           })
         ),
+      // 1.5. Voice settings launcher row
+      opts.onOpenVoice
+        ? h.button
+            .class("pm-zmode-voice-menu-row")
+            .attrs({
+              type: "button",
+              "data-testid": "zeratul-menu-voice",
+              "data-variant": "ghost"
+            })
+            .on("click", opts.onOpenVoice)
+            .children(
+              h.span.class("pm-zmode-voice-menu-primary").children("Voice"),
+              h.span
+                .class("pm-zmode-voice-menu-tag")
+                .children(
+                  formatVoiceActivePackShortTag(
+                    opts.voiceSettings ?? DEFAULT_VOICE_SETTINGS,
+                    opts.voiceStatus
+                  )
+                )
+            )
+        : null,
       // 2. Recent chats (flat list, max 10 items, title + relative time, bounded scroll)
       chats.length > 0
         ? h.div
@@ -586,6 +824,234 @@ export function renderZeratulMenuDrawer<Msg>(h: Html.H<Msg>, opts: ZeratulMenuDr
             text: otaHasStaged ? "Reload" : "Check"
           })
         )
+    )
+  })
+}
+
+export interface ZeratulVoiceSheetOptions<Msg> {
+  readonly open: boolean
+  readonly settings: PersistedVoiceSettings
+  readonly voiceStatus?: MobileVoiceStatus | undefined
+  readonly preparingModelId?: string | undefined
+  readonly prepareProgressPct?: number | undefined
+  readonly onClose: Msg
+  readonly onSelectModel: (modelId: string) => Msg
+  readonly onPrepareModel: (modelId: string) => Msg
+  readonly onSelectLanguage: (language: VoiceLanguageCode) => Msg
+  readonly onSelectStyle: (style: MobileVoiceStyle) => Msg
+  readonly onToggleSendOnRelease: Msg
+}
+
+const VOICE_DOWNLOAD_ROWS: ReadonlyArray<{
+  readonly modelId: string
+  readonly name: string
+  readonly size: string
+}> = [
+  { modelId: VOICE_MODEL_WHISPER_TINY_ID, name: "Whisper Tiny", size: "31 MB" },
+  { modelId: VOICE_MODEL_WHISPER_BASE_ID, name: "Whisper Base", size: "57 MB" },
+  { modelId: VOICE_MODEL_WHISPER_SMALL_ID, name: "Whisper Small", size: "181 MB" }
+]
+
+const VOICE_LANGUAGE_OPTIONS: ReadonlyArray<{
+  readonly code: VoiceLanguageCode
+  readonly name: string
+}> = [
+  { code: "auto", name: "Auto" },
+  { code: "en", name: "English" },
+  { code: "es", name: "Spanish" },
+  { code: "de", name: "German" },
+  { code: "fr", name: "French" },
+  { code: "ja", name: "Japanese" },
+  { code: "zh", name: "Chinese" }
+]
+
+const VOICE_STYLE_OPTIONS: ReadonlyArray<{
+  readonly style: MobileVoiceStyle
+  readonly name: string
+}> = [
+  { style: "code", name: "Code" },
+  { style: "prose", name: "Prose" },
+  { style: "verbatim", name: "Verbatim" }
+]
+
+function findPackSummary(
+  status: MobileVoiceStatus | undefined,
+  modelId: string
+): MobileVoiceModelPackSummary | undefined {
+  return status?.models.find((m) => m.modelId === modelId)
+}
+
+export function renderZeratulVoiceSheet<Msg>(
+  h: Html.H<Msg>,
+  opts: ZeratulVoiceSheetOptions<Msg>
+) {
+  const autoSelected = opts.settings.modelId === VOICE_MODEL_AUTO_ID
+  const autoBadge =
+    opts.voiceStatus?.appleSpeechOnDeviceAvailable === false ? "Ready" : "On-device"
+
+  return Drawer(h, {
+    key: "zeratul-voice-sheet",
+    open: opts.open,
+    onClose: opts.onClose,
+    title: "Voice",
+    swipeDirection: "down",
+    className: "pm-diff-drawer",
+    testId: "zeratul-voice-sheet",
+    children: h.div.class("pm-zmode-drawer-stack").children(
+      h.div.class("pm-zmode-drawer-section").children(
+        h.div.class("pm-zmode-section-label").children("Model"),
+        h.div.class("pm-zmode-voice-pack-list").children(
+          h.button
+            .class(
+              autoSelected
+                ? "pm-zmode-voice-pack-row is-selected"
+                : "pm-zmode-voice-pack-row"
+            )
+            .attrs({
+              type: "button",
+              "aria-pressed": autoSelected ? "true" : "false",
+              "data-testid": "zeratul-voice-model-auto",
+              "data-variant": "ghost"
+            })
+            .on("click", opts.onSelectModel(VOICE_MODEL_AUTO_ID))
+            .children(
+              h.span.class("pm-zmode-voice-pack-name").children("Auto"),
+              h.span.class("pm-zmode-voice-pack-tag").children(autoBadge)
+            ),
+          ...VOICE_DOWNLOAD_ROWS.map((row) => {
+            const pack = findPackSummary(opts.voiceStatus, row.modelId)
+            const isReady = pack?.state === "ready"
+            const isPreparing =
+              opts.preparingModelId === row.modelId ||
+              pack?.state === "downloading" ||
+              pack?.state === "verifying" ||
+              pack?.state === "loading"
+            const pct =
+              opts.preparingModelId === row.modelId && opts.prepareProgressPct !== undefined
+                ? opts.prepareProgressPct
+                : pack && pack.sizeBytes > 0
+                  ? Math.round((pack.downloadedBytes / pack.sizeBytes) * 100)
+                  : 0
+            const isSelected = opts.settings.modelId === row.modelId
+
+            return h.div
+              .key(row.modelId)
+              .class(
+                isSelected
+                  ? "pm-zmode-voice-pack-item is-selected"
+                  : "pm-zmode-voice-pack-item"
+              )
+              .children(
+                h.button
+                  .class("pm-zmode-voice-pack-main")
+                  .attrs({
+                    type: "button",
+                    "aria-pressed": isSelected ? "true" : "false",
+                    "data-testid": `zeratul-voice-model-${row.modelId}`,
+                    "data-variant": "ghost"
+                  })
+                  .on(
+                    "click",
+                    isReady
+                      ? opts.onSelectModel(row.modelId)
+                      : opts.onPrepareModel(row.modelId)
+                  )
+                  .children(
+                    h.span.class("pm-zmode-voice-pack-name").children(row.name),
+                    h.span.class("pm-zmode-voice-pack-size").children(row.size)
+                  ),
+                isReady
+                  ? h.span
+                      .class("pm-zmode-voice-pack-tag")
+                      .attrs({ "data-testid": `zeratul-voice-ready-${row.modelId}` })
+                      .children("Ready")
+                  : isPreparing
+                    ? h.span
+                        .class("pm-zmode-voice-pack-tag")
+                        .attrs({ "data-testid": `zeratul-voice-progress-${row.modelId}` })
+                        .children(`${pct}%`)
+                    : h.button
+                        .class("pm-zmode-voice-pack-dl")
+                        .attrs({
+                          type: "button",
+                          "data-testid": `zeratul-voice-download-${row.modelId}`,
+                          "data-variant": "ghost"
+                        })
+                        .on("click", opts.onPrepareModel(row.modelId))
+                        .children("Download")
+              )
+          })
+        )
+      ),
+      h.div.class("pm-zmode-voice-field-row").children(
+        h.label
+          .class("pm-zmode-voice-field-label")
+          .attrs({ for: "pm-zeratul-voice-lang" })
+          .children("Language"),
+        h.select
+          .class("pm-zmode-select")
+          .attrs({
+            id: "pm-zeratul-voice-lang",
+            "aria-label": "Language",
+            "data-testid": "zeratul-voice-language"
+          })
+          .value(opts.settings.language)
+          .on("change", ({ value }) => opts.onSelectLanguage(value as VoiceLanguageCode))
+          .children(
+            ...VOICE_LANGUAGE_OPTIONS.map((opt) =>
+              h.option
+                .key(opt.code)
+                .attrs({ value: opt.code })
+                .children(opt.name)
+            )
+          )
+      ),
+      h.div.class("pm-zmode-drawer-section").children(
+        h.div.class("pm-zmode-section-label").children("Style"),
+        h.div
+          .class("pm-zmode-segmented pm-zmode-segmented-3")
+          .attrs({
+            role: "group",
+            "aria-label": "Style",
+            "data-testid": "zeratul-voice-style"
+          })
+          .children(
+            ...VOICE_STYLE_OPTIONS.map((item) => {
+              const active = opts.settings.style === item.style
+              return h.button
+                .key(item.style)
+                .class(active ? "pm-zmode-seg-btn is-active" : "pm-zmode-seg-btn")
+                .attrs({
+                  type: "button",
+                  "aria-pressed": active ? "true" : "false",
+                  "data-active": active ? "true" : "false",
+                  "data-testid": `zeratul-voice-style-${item.style}`,
+                  "data-variant": "ghost"
+                })
+                .on("click", opts.onSelectStyle(item.style))
+                .children(item.name)
+            })
+          )
+      ),
+      h.div.class("pm-zmode-voice-field-row").children(
+        h.span.class("pm-zmode-voice-field-label").children("Send on release"),
+        h.button
+          .class(
+            opts.settings.sendOnRelease
+              ? "pm-zmode-switch is-checked"
+              : "pm-zmode-switch"
+          )
+          .attrs({
+            type: "button",
+            role: "switch",
+            "aria-label": "Send on release",
+            "aria-checked": opts.settings.sendOnRelease ? "true" : "false",
+            "data-testid": "zeratul-voice-send-on-release",
+            "data-variant": "ghost"
+          })
+          .on("click", opts.onToggleSendOnRelease)
+          .children(h.span.class("pm-zmode-switch-thumb"))
+      )
     )
   })
 }

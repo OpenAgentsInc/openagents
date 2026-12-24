@@ -1,3 +1,4 @@
+import Network
 import XCTest
 
 final class PsionicMobileUITests: XCTestCase {
@@ -42,6 +43,7 @@ final class PsionicMobileUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["PSIONIC_CLEAR_KEYCHAIN_ON_BOOT"] = "1"
         app.launchEnvironment["PSIONIC_CLEAR_OTA_ON_BOOT"] = "1"
+        app.launchEnvironment["PSIONIC_CLEAR_WEB_STORAGE_ON_BOOT"] = "1"
         app.launchEnvironment["PSIONIC_INITIAL_PAIR_URI"] = pairUri
         app.launch()
 
@@ -333,6 +335,7 @@ final class PsionicMobileUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["PSIONIC_CLEAR_KEYCHAIN_ON_BOOT"] = "1"
         app.launchEnvironment["PSIONIC_CLEAR_OTA_ON_BOOT"] = "1"
+        app.launchEnvironment["PSIONIC_CLEAR_WEB_STORAGE_ON_BOOT"] = "1"
         app.launchEnvironment["PSIONIC_INITIAL_PAIR_URI"] = pairUri
         app.launch()
 
@@ -391,6 +394,7 @@ final class PsionicMobileUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["PSIONIC_CLEAR_KEYCHAIN_ON_BOOT"] = "1"
         app.launchEnvironment["PSIONIC_CLEAR_OTA_ON_BOOT"] = "1"
+        app.launchEnvironment["PSIONIC_CLEAR_WEB_STORAGE_ON_BOOT"] = "1"
         app.launchEnvironment["PSIONIC_INITIAL_PAIR_URI"] = pairUri
         app.launch()
 
@@ -487,6 +491,7 @@ final class PsionicMobileUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["PSIONIC_CLEAR_KEYCHAIN_ON_BOOT"] = "1"
         app.launchEnvironment["PSIONIC_CLEAR_OTA_ON_BOOT"] = "1"
+        app.launchEnvironment["PSIONIC_CLEAR_WEB_STORAGE_ON_BOOT"] = "1"
         app.launchEnvironment["PSIONIC_INITIAL_PAIR_URI"] = pairUri
         app.launchEnvironment["PSIONIC_INITIAL_CLOUD_VAULT_JSON"] = cloudVaultJson
         app.launch()
@@ -702,6 +707,7 @@ final class PsionicMobileUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["PSIONIC_CLEAR_KEYCHAIN_ON_BOOT"] = "1"
         app.launchEnvironment["PSIONIC_CLEAR_OTA_ON_BOOT"] = "1"
+        app.launchEnvironment["PSIONIC_CLEAR_WEB_STORAGE_ON_BOOT"] = "1"
         app.launchEnvironment["PSIONIC_INITIAL_PAIR_URI"] = pairUri
         app.launch()
 
@@ -773,6 +779,7 @@ final class PsionicMobileUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["PSIONIC_CLEAR_KEYCHAIN_ON_BOOT"] = "1"
         app.launchEnvironment["PSIONIC_CLEAR_OTA_ON_BOOT"] = "1"
+        app.launchEnvironment["PSIONIC_CLEAR_WEB_STORAGE_ON_BOOT"] = "1"
         app.launchEnvironment["PSIONIC_INITIAL_PAIR_URI"] = pairUri
         app.launch()
 
@@ -856,6 +863,7 @@ final class PsionicMobileUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchEnvironment["PSIONIC_CLEAR_KEYCHAIN_ON_BOOT"] = "1"
         app.launchEnvironment["PSIONIC_CLEAR_OTA_ON_BOOT"] = "1"
+        app.launchEnvironment["PSIONIC_CLEAR_WEB_STORAGE_ON_BOOT"] = "1"
         app.launchEnvironment["PSIONIC_INITIAL_PAIR_URI"] = pairUri
         app.launch()
 
@@ -947,6 +955,176 @@ final class PsionicMobileUITests: XCTestCase {
     }
 
     @MainActor
+    func testZeratulVoiceDictationTapCancelAndHoldToTalk() throws {
+        let env = ProcessInfo.processInfo.environment
+        let seedModelPath = env["PSIONIC_VOICE_SEED_MODEL_PATH"]
+            ?? "/Users/christopherdavid/.openagents/models/whisper/ggml-tiny.en.bin"
+        let fixtureWavCandidates = [
+            env["PSIONIC_VOICE_FIXTURE_WAV"],
+            env["PSIONIC_AUDIO_FIXTURE"],
+            "/private/tmp/psionic-voice-e2e-speech.wav"
+        ].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && FileManager.default.fileExists(atPath: $0) }
+
+        guard FileManager.default.fileExists(atPath: seedModelPath),
+              let fixtureWavPath = fixtureWavCandidates.first
+        else {
+            throw XCTSkip(
+                "Whisper seed model or /private/tmp/psionic-voice-e2e-speech.wav fixture not present; skipping Zeratul voice UI E2E."
+            )
+        }
+
+        let screenshotDir = env["PSIONIC_E2E_SHOT_DIR"]
+        var stubServer: VoiceLoopbackDaemonStub?
+        let pairUri: String
+        if let externalPair = env["PSIONIC_E2E_VOICE_PAIR_URI"] ?? env["PSIONIC_E2E_PAIR_URI"],
+           !externalPair.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        {
+            pairUri = externalPair
+        } else {
+            let stub = try VoiceLoopbackDaemonStub()
+            stubServer = stub
+            pairUri = stub.pairUri
+        }
+        defer { stubServer?.stop() }
+
+        let app = XCUIApplication()
+        app.launchEnvironment["PSIONIC_CLEAR_KEYCHAIN_ON_BOOT"] = "1"
+        app.launchEnvironment["PSIONIC_CLEAR_OTA_ON_BOOT"] = "1"
+        app.launchEnvironment["PSIONIC_CLEAR_WEB_STORAGE_ON_BOOT"] = "1"
+        app.launchEnvironment["PSIONIC_INITIAL_PAIR_URI"] = pairUri
+        app.launchEnvironment["PSIONIC_VOICE_SEED_MODEL_PATH"] = seedModelPath
+        app.launchEnvironment["PSIONIC_AUDIO_FIXTURE"] = fixtureWavPath
+        if let receiptOut = env["PSIONIC_SIM_RECEIPT_JSONL"], !receiptOut.isEmpty {
+            app.launchEnvironment["PSIONIC_SIM_RECEIPT_JSONL"] = receiptOut
+        }
+        app.launch()
+
+        let zeratulHeader = app.staticTexts["Zeratul"]
+        let confirmBtn = app.buttons["Pair host"]
+        if !zeratulHeader.waitForExistence(timeout: 4), confirmBtn.waitForExistence(timeout: 8) {
+            confirmBtn.tap()
+        }
+
+        XCTAssertTrue(zeratulHeader.waitForExistence(timeout: 15), "Expected Zeratul chat header")
+        let newChatBtn = app.buttons["New chat"]
+        if newChatBtn.waitForExistence(timeout: 5) {
+            newChatBtn.tap()
+        }
+        let composer = app.textViews["Message composer"]
+        XCTAssertTrue(composer.waitForExistence(timeout: 10), "Expected Message composer")
+
+        let dictateBtn = app.buttons["Dictate"]
+        XCTAssertTrue(dictateBtn.waitForExistence(timeout: 8), "Expected Zeratul Dictate mic button")
+        saveShotIfRequested(dir: screenshotDir, name: "01-voice-zeratul-idle.png")
+
+        // 1. Tap-to-toggle + Cancel (`✕` / "Cancel"): latches listening bar and discards cleanly with empty draft!
+        dictateBtn.tap()
+        let cancelBtn = app.buttons["Cancel"]
+        let doneBtn = app.buttons["Done"]
+        XCTAssertTrue(cancelBtn.waitForExistence(timeout: 8), "Expected Cancel button in latched dictation bar")
+        XCTAssertTrue(doneBtn.exists, "Expected Done button in latched dictation bar")
+        saveShotIfRequested(dir: screenshotDir, name: "02-voice-zeratul-latched-listening.png")
+
+        cancelBtn.tap()
+        XCTAssertTrue(dictateBtn.waitForExistence(timeout: 8), "Expected return to idle Dictate button after Cancel")
+        let valAfterCancel = (composer.value as? String) ?? ""
+        XCTAssertTrue(
+            valAfterCancel.isEmpty || valAfterCancel.contains("Ask or hold"),
+            "Expected empty composer draft after Cancel, got: \(valAfterCancel)"
+        )
+
+        // 2. Tap-to-toggle + Done (`✓` / "Done"): runs @psionic/whisper + dcl_clean_dictation and inserts text!
+        dictateBtn.tap()
+        XCTAssertTrue(doneBtn.waitForExistence(timeout: 8), "Expected Done button on second tap-to-toggle")
+        doneBtn.tap()
+
+        let undoBtn = app.buttons["Undo"]
+        let gotUndo = undoBtn.waitForExistence(timeout: 12)
+        if !gotUndo {
+            saveShotIfRequested(dir: screenshotDir, name: "03-fail-state.png")
+            print("[VOICE-E2E-FAIL] composer='\(composer.value ?? "nil")'\nHierarchy:\n\(app.debugDescription)")
+        }
+        XCTAssertTrue(gotUndo, "Expected Undo pill after Whisper transcription insert")
+        let valAfterTapDone = ((composer.value as? String) ?? "").lowercased()
+        XCTAssertTrue(
+            valAfterTapDone.contains("/plan") && valAfterTapDone.contains("bridge"),
+            "Expected code-cleaned '/plan ... bridge' in composer, got: \(valAfterTapDone)"
+        )
+        saveShotIfRequested(dir: screenshotDir, name: "03-voice-zeratul-tap-inserted.png")
+
+        // Undo restores empty draft cleanly
+        undoBtn.tap()
+        Thread.sleep(forTimeInterval: 0.4)
+
+        // 3. Hold-to-talk (>= 300ms press-and-hold on Dictate): auto-finishes on release and inserts text!
+        let holdMicBtn = app.buttons["Dictate"]
+        XCTAssertTrue(holdMicBtn.waitForExistence(timeout: 8))
+        holdMicBtn.press(forDuration: 0.75)
+
+        XCTAssertTrue(undoBtn.waitForExistence(timeout: 12), "Expected Undo pill after hold-to-talk release")
+        let valAfterHold = ((composer.value as? String) ?? "").lowercased()
+        XCTAssertTrue(
+            valAfterHold.contains("/plan") && valAfterHold.contains("bridge"),
+            "Expected hold-to-talk Whisper transcript in composer, got: \(valAfterHold)"
+        )
+        saveShotIfRequested(dir: screenshotDir, name: "04-voice-zeratul-hold-inserted.png")
+
+        // 4. Undo -> open Menu -> Voice sheet -> enable "Send on release" -> hold-to-talk dispatches Zeratul turn!
+        undoBtn.tap()
+        Thread.sleep(forTimeInterval: 0.4)
+
+        let menuBtn = app.buttons["Menu"]
+        XCTAssertTrue(menuBtn.waitForExistence(timeout: 6), "Expected Menu button")
+        menuBtn.tap()
+
+        let voiceMenuRow = app.buttons.matching(
+            NSPredicate(format: "label CONTAINS 'Voice'")
+        ).firstMatch
+        XCTAssertTrue(voiceMenuRow.waitForExistence(timeout: 6), "Expected Voice row in Zeratul Menu")
+        voiceMenuRow.tap()
+
+        let sendOnReleaseSwitch = app.switches["Send on release"].exists
+            ? app.switches["Send on release"]
+            : app.buttons["Send on release"]
+        XCTAssertTrue(sendOnReleaseSwitch.waitForExistence(timeout: 6), "Expected Send on release toggle in Voice sheet")
+        saveShotIfRequested(dir: screenshotDir, name: "05-voice-zeratul-sheet.png")
+        sendOnReleaseSwitch.tap()
+
+        let closeSheetBtn = app.buttons["Close sheet"].exists
+            ? app.buttons["Close sheet"]
+            : app.buttons["Close"]
+        XCTAssertTrue(closeSheetBtn.waitForExistence(timeout: 6), "Expected Close sheet button on Voice sheet")
+        closeSheetBtn.tap()
+
+        let sendHoldMicBtn = app.buttons["Dictate"]
+        XCTAssertTrue(sendHoldMicBtn.waitForExistence(timeout: 8), "Expected Dictate button after closing Voice sheet")
+        sendHoldMicBtn.press(forDuration: 0.75)
+
+        if let stub = stubServer {
+            let postDeadline = Date().addingTimeInterval(12)
+            while Date() < postDeadline && stub.submittedPrompts.isEmpty {
+                Thread.sleep(forTimeInterval: 0.25)
+            }
+            XCTAssertEqual(stub.submittedPrompts.count, 1, "Expected Send on release to submit 1 Zeratul turn")
+            XCTAssertTrue(
+                stub.submittedPrompts[0].lowercased().contains("/plan"),
+                "Expected submitted Zeratul prompt to contain '/plan', got: \(stub.submittedPrompts.first ?? "")"
+            )
+            XCTAssertTrue(
+                stub.lastSubmittedBody.contains("bypassPermissions"),
+                "Expected Zeratul Send on release turn to carry bypassPermissions"
+            )
+        }
+        let replyText = app.descendants(matching: .any).matching(
+            NSPredicate(format: "label CONTAINS 'Zeratul executed dictated plan'")
+        ).firstMatch
+        _ = replyText.waitForExistence(timeout: 8)
+        saveShotIfRequested(dir: screenshotDir, name: "06-voice-zeratul-send-on-release.png")
+        app.terminate()
+    }
+
+    @MainActor
     private func saveShotIfRequested(dir: String?, name: String) {
         guard let dir, !dir.isEmpty else { return }
         let shot = XCUIScreen.main.screenshot()
@@ -956,5 +1134,188 @@ final class PsionicMobileUITests: XCTestCase {
             withIntermediateDirectories: true
         )
         try? shot.pngRepresentation.write(to: url)
+    }
+}
+
+/// Self-contained loopback daemon stub on `127.0.0.1:<ephemeral>` so Simulator UI tests
+/// can pair into Zeratul Mode without requiring an external workstation process.
+private final class StubSubmissionTracker: @unchecked Sendable {
+    private let stateLock = NSLock()
+    private var _submittedPrompts: [String] = []
+    private var _lastSubmittedBody: String = ""
+
+    var submittedPrompts: [String] {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return _submittedPrompts
+    }
+
+    var lastSubmittedBody: String {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return _lastSubmittedBody
+    }
+
+    func record(rawBody: String) {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        _lastSubmittedBody = rawBody
+        if let bodyData = rawBody.data(using: .utf8),
+           let obj = try? JSONSerialization.jsonObject(with: bodyData) as? [String: Any],
+           let p = obj["prompt"] as? String
+        {
+            _submittedPrompts.append(p)
+        } else {
+            _submittedPrompts.append(rawBody)
+        }
+    }
+}
+
+private final class VoiceLoopbackDaemonStub: @unchecked Sendable {
+    private let listener: NWListener
+    private let queue = DispatchQueue(label: "com.openagents.psioniccode.uitests.voicestub")
+    private let tracker = StubSubmissionTracker()
+    let port: UInt16
+
+    var submittedPrompts: [String] { tracker.submittedPrompts }
+    var lastSubmittedBody: String { tracker.lastSubmittedBody }
+
+    var pairUri: String {
+        let base = "http://127.0.0.1:\(port)"
+        let enc = base.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? base
+        return "psioniccode://pair?c=voicee2e&u=\(enc)"
+    }
+
+    init() throws {
+        let l = try NWListener(using: .tcp, on: .any)
+        let ready = DispatchSemaphore(value: 0)
+        var startErr: Error?
+        l.stateUpdateHandler = { state in
+            switch state {
+            case .ready:
+                ready.signal()
+            case let .failed(err):
+                startErr = err
+                ready.signal()
+            default:
+                break
+            }
+        }
+        let stubQueue = queue
+        let submissionTracker = tracker
+        l.newConnectionHandler = { conn in
+            conn.start(queue: stubQueue)
+            Self.serve(conn: conn, tracker: submissionTracker, portProvider: { l.port?.rawValue ?? 0 })
+        }
+        l.start(queue: queue)
+        _ = ready.wait(timeout: .now() + 5.0)
+        if let startErr {
+            throw startErr
+        }
+        guard let boundPort = l.port?.rawValue, boundPort > 0 else {
+            throw NSError(domain: "VoiceLoopbackDaemonStub", code: 1)
+        }
+        self.listener = l
+        self.port = boundPort
+    }
+
+    func stop() {
+        listener.cancel()
+    }
+
+    private static func serve(
+        conn: NWConnection,
+        tracker: StubSubmissionTracker,
+        portProvider: @escaping @Sendable () -> UInt16,
+        accumulated: Data = Data()
+    ) {
+        conn.receive(minimumIncompleteLength: 1, maximumLength: 32_768) { data, _, isComplete, _ in
+            var buf = accumulated
+            if let data, !data.isEmpty {
+                buf.append(data)
+            }
+            guard !buf.isEmpty else {
+                conn.cancel()
+                return
+            }
+            let sep = Data("\r\n\r\n".utf8)
+            guard let sepRange = buf.range(of: sep) else {
+                if !isComplete && buf.count < 65_536 {
+                    Self.serve(conn: conn, tracker: tracker, portProvider: portProvider, accumulated: buf)
+                } else {
+                    conn.cancel()
+                }
+                return
+            }
+            let headerData = buf.subdata(in: 0 ..< sepRange.lowerBound)
+            let bodyStart = sepRange.upperBound
+            let headerStr = String(data: headerData, encoding: .utf8) ?? ""
+            var expectedBodyLen = 0
+            for line in headerStr.components(separatedBy: "\r\n") {
+                if line.lowercased().hasPrefix("content-length:") {
+                    let numPart = line.dropFirst("content-length:".count).trimmingCharacters(in: .whitespaces)
+                    expectedBodyLen = Int(numPart) ?? 0
+                }
+            }
+            let receivedBodyLen = buf.count - bodyStart
+            if receivedBodyLen < expectedBodyLen && !isComplete && buf.count < 131_072 {
+                Self.serve(conn: conn, tracker: tracker, portProvider: portProvider, accumulated: buf)
+                return
+            }
+            let rawReqBody = String(data: buf.subdata(in: bodyStart ..< buf.count), encoding: .utf8) ?? ""
+            let firstLine = headerStr.components(separatedBy: "\r\n").first ?? ""
+            let parts = firstLine.split(separator: " ")
+            let method = parts.count > 0 ? String(parts[0]) : "GET"
+            let rawTarget = parts.count > 1 ? String(parts[1]) : "/"
+            let path = rawTarget.split(separator: "?").first.map(String.init) ?? "/"
+            let p = portProvider()
+            let baseUrl = "http://127.0.0.1:\(p)"
+
+            if path == "/api/event" {
+                let sse = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\n\r\ndata: {\"type\":\"server.connected\",\"properties\":{}}\n\n"
+                conn.send(content: Data(sse.utf8), completion: .contentProcessed { _ in })
+                return
+            }
+
+            let bodyJson: String
+            if path.hasPrefix("/auth/connect/") {
+                bodyJson = "{\"hostName\":\"Studio Mac\",\"confirmationCode\":\"424242\",\"candidateUrls\":[{\"kind\":\"lan\",\"url\":\"\(baseUrl)\"}]}"
+            } else if path == "/api/pair/redeem" {
+                bodyJson = "{\"serverId\":\"srv_voice_stub\",\"hostName\":\"Studio Mac\",\"platform\":\"darwin\",\"version\":\"0.7.0\",\"deviceId\":\"dev_sim_voice\",\"sessionToken\":\"pss1.voice_stub_token\",\"expiresAt\":\"2028-12-31T00:00:00Z\",\"candidateUrls\":[{\"kind\":\"lan\",\"url\":\"\(baseUrl)\"}]}"
+            } else if path == "/api/health" {
+                bodyJson = "{\"ok\":true,\"id\":\"srv_voice_stub\",\"version\":\"0.7.0\"}"
+            } else if path == "/api/session" && method == "POST" {
+                bodyJson = "{\"id\":\"ses_voice_1\",\"title\":\"Zeratul\",\"directory\":\"/workspace\",\"model\":\"psionic/zeratul\",\"time\":{\"created\":1700000000000,\"updated\":1700000000000}}"
+            } else if path == "/api/session" {
+                bodyJson = "[{\"id\":\"ses_voice_1\",\"title\":\"Zeratul\",\"directory\":\"/workspace\",\"model\":\"psionic/zeratul\",\"time\":{\"created\":1700000000000,\"updated\":1700000000000}}]"
+            } else if path.hasSuffix("/prompt") && method == "POST" {
+                tracker.record(rawBody: rawReqBody)
+                bodyJson = "{\"accepted\":true}"
+            } else if path.hasSuffix("/message") {
+                if let submitted = tracker.submittedPrompts.last {
+                    let safePrompt = submitted
+                        .replacingOccurrences(of: "\\", with: "\\\\")
+                        .replacingOccurrences(of: "\"", with: "\\\"")
+                        .replacingOccurrences(of: "\n", with: "\\n")
+                    bodyJson = "[{\"info\":{\"id\":\"msg_u1\",\"role\":\"user\",\"time\":{\"created\":1700000001000}},\"parts\":[{\"type\":\"text\",\"text\":\"\(safePrompt)\"}]},{\"info\":{\"id\":\"msg_a1\",\"role\":\"assistant\",\"time\":{\"created\":1700000002000,\"completed\":1700000003000}},\"parts\":[{\"type\":\"text\",\"text\":\"Zeratul executed dictated plan on bridge.ts.\"}]}]"
+                } else {
+                    bodyJson = "[]"
+                }
+            } else if path.contains("/session/") {
+                bodyJson = "[]"
+            } else if path.contains("/file") {
+                bodyJson = "[\"apps/psionic-mobile/src/bridge.ts\",\"apps/psionic-mobile/src/zeratulMode.ts\"]"
+            } else {
+                bodyJson = "{\"ok\":true}"
+            }
+
+            let bodyBytes = Data(bodyJson.utf8)
+            let header = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \(bodyBytes.count)\r\nConnection: close\r\n\r\n"
+            var resp = Data(header.utf8)
+            resp.append(bodyBytes)
+            conn.send(content: resp, completion: .contentProcessed { _ in
+                conn.cancel()
+            })
+        }
     }
 }

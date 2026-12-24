@@ -21,6 +21,10 @@ mkdir -p "$ios_dir/Generated"
   --release --library \
   --header "$ios_dir/Generated/coalesce_ui3d_demo.h" \
   > "$ios_dir/Generated/coalesce_ui3d_demo.c"
+"$coax_bin" c "$repo_dir/runtime/local/mobile/voice-whisper-bundle.coax" \
+  --release --library \
+  --header "$ios_dir/Generated/voice_whisper_bundle.h" \
+  > "$ios_dir/Generated/voice_whisper_bundle.c"
 node "$app_dir/native-zealot/emit-metal-header.mjs" \
   "$repo_dir/vendor/psionic/psionic/platform/zealot-gate-metal.metal" \
   "$ios_dir/Generated/zealot_gate_metal_src.h"
@@ -71,8 +75,8 @@ if [[ -d "$sim_app/PlugIns" ]]; then
     [[ -d "$appex" ]] || continue
     ext_name="$(basename "$appex" .appex)"
     ext_bin="$appex/$ext_name"
-    if [[ -f "$ext_bin" ]] && nm "$ext_bin" | grep -Eq 'pmc_zealot|pmc_zg_metal|zgp_|fe_zealot'; then
-      echo "ERROR: Forbidden Zealot symbol linked into app extension $ext_name!" >&2
+    if [[ -f "$ext_bin" ]] && nm "$ext_bin" | grep -Eq 'pmc_zealot|pmc_zg_metal|zgp_|fe_zealot|pmc_voice|psionic_whisper|vdf_|dcl_|vmp_'; then
+      echo "ERROR: Forbidden Zealot/Voice symbol linked into app extension $ext_name!" >&2
       exit 1
     fi
     codesign --force --sign - --entitlements "$sim_ent" "$appex"

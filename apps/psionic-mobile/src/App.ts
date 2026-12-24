@@ -26,11 +26,15 @@ import {
   invokeMobileBridgeRpc,
   isNativeIosBridgeAvailable,
   isSessionDeepLinkUri,
+  mobileBridge,
   type MobileOtaStatus,
   type MobilePendingShareItem,
   type MobilePickedAttachment,
   type MobileRecentPhotoThumb,
   type MobileSseFrameEvent,
+  type MobileVoiceDictationResult,
+  type MobileVoiceStatus,
+  type MobileVoiceStyle,
   type PairedHostSummary,
   parseSessionDeepLinkUri,
   type PendingPairPreview,
@@ -320,6 +324,7 @@ import {
   renderZeratulComposer,
   renderZeratulHeader,
   renderZeratulMenuDrawer,
+  renderZeratulVoiceSheet,
   savePersistedUiMode,
   ZERATUL_EMPTY_STATE_COPY,
   ZERATUL_MODE_MODEL_ID,
@@ -327,6 +332,12 @@ import {
   ZERATUL_MODE_PERMISSION_WIRE,
   ZERATUL_MODE_REASONING_EFFORT
 } from "./zeratulMode.ts"
+import {
+  collectVoiceWorkspaceVocabulary,
+  VoiceDictationController,
+  type VoiceDictationViewSnapshot,
+  type VoiceLanguageCode
+} from "./voiceDictationController.ts"
 
 export type MobileTab = "inbox" | "thread" | "hosts" | "gym"
 export type MobileDiffScope = "all" | "uncommitted" | "turn"
@@ -415,6 +426,8 @@ const MobileUiPermissionModeSchema = Schema.Literals(["allow-all", "auto-edit", 
 export const MobileModel = Schema.Struct({
   uiMode: Schema.optional(MobileUiModeSchema),
   zeratulMenuOpen: Schema.optional(Schema.Boolean),
+  zeratulVoiceSheetOpen: Schema.optional(Schema.Boolean),
+  zeratulVoiceSnapshot: Schema.optional(Schema.Unknown),
   zeratulAddingHost: Schema.optional(Schema.Boolean),
   activeTab: MobileTabSchema,
   interactiveMarked: Schema.Boolean,
@@ -606,6 +619,7 @@ export const MobileMsg = UiSchema.TaggedEnum({
     pendingSessionUri: Schema.optional(Schema.String),
     otaStatus: Schema.optional(Schema.Unknown),
     zealotStatus: Schema.optional(Schema.Unknown),
+    voiceStatus: Schema.optional(Schema.Unknown),
     errorNotice: Schema.optional(Schema.String)
   },
   SelectTab: { tab: MobileTabSchema },
@@ -613,6 +627,38 @@ export const MobileMsg = UiSchema.TaggedEnum({
   ZeratulNewChatRequested: {},
   OpenZeratulMenuRequested: {},
   CloseZeratulMenuRequested: {},
+  OpenZeratulVoiceSheetRequested: {},
+  CloseZeratulVoiceSheetRequested: {},
+  ZeratulSelectVoiceModel: { modelId: Schema.String },
+  ZeratulPrepareVoiceModelRequested: { modelId: Schema.String },
+  ZeratulSelectVoiceLanguage: { language: Schema.String },
+  ZeratulSelectVoiceStyle: { style: Schema.Literals(["code", "prose", "verbatim"]) },
+  ZeratulToggleSendOnRelease: {},
+  ZeratulMicPointerDown: { clientX: Schema.Number },
+  ZeratulMicPointerMove: { clientX: Schema.Number },
+  ZeratulMicPointerUp: {},
+  ZeratulMicClicked: {},
+  ZeratulFinishDictationRequested: {},
+  ZeratulCancelDictationRequested: {},
+  ZeratulUndoDictationRequested: {},
+  ZeratulVoiceStatusSynced: {
+    status: Schema.optional(Schema.Unknown),
+    errorNotice: Schema.optional(Schema.String)
+  },
+  ZeratulDictationStarted: {
+    epoch: Schema.Number,
+    dictationMode: Schema.Literals(["hold", "tap"]),
+    voiceStatus: Schema.optional(Schema.Unknown),
+    errorNotice: Schema.optional(Schema.String)
+  },
+  ZeratulDictationFinished: {
+    result: Schema.optional(Schema.Unknown),
+    tapLatched: Schema.optional(Schema.Boolean),
+    errorNotice: Schema.optional(Schema.String)
+  },
+  ZeratulVoiceBridgeSynced: {
+    spontaneousResult: Schema.optional(Schema.Unknown)
+  },
   OpenZeratulPairNewHostRequested: {},
   CancelZeratulPairNewHostRequested: {},
   SelectHostFilter: { hostId: Schema.String },
@@ -1109,6 +1155,9 @@ const scrollTracker = new ScrollIntentTracker()
 const threadTailScroller = new ThreadTailAutoScroller(scrollTracker)
 const inboxShiftGuard = new ShiftGuard()
 const voiceController = new MobileVoiceDuplexController()
+const zeratulDictationController = new VoiceDictationController()
+export const getZeratulVoiceDictationController = (): VoiceDictationController =>
+  zeratulDictationController
 const liveActivityController = new LiveActivityThrottleController()
 const clientMcpCoordinator = new MobileClientMcpConsentCoordinator({
   capturePhoto: async () => {
@@ -2557,6 +2606,7 @@ const BootMobileCommand = Command.make("psionic-mobile/Boot", { mode: "switch" }
       pendingSessionUri,
       otaStatus: otaStatusRes?.ota,
       zealotStatus: zealotRes?.zealotStatus,
+      voiceStatus: undefined,
       errorNotice
     }
   }).pipe(
@@ -2574,6 +2624,7 @@ const BootMobileCommand = Command.make("psionic-mobile/Boot", { mode: "switch" }
         pendingSessionUri: undefined,
         otaStatus: undefined,
         zealotStatus: undefined,
+        voiceStatus: undefined,
         errorNotice: undefined
       })
     )
@@ -2590,6 +2641,156 @@ const OpenNativePairCommand = Command.make("psionic-mobile/OpenNativePair", { mo
       onFailure: () => MobileMsg.SilentRefreshInboxSkipped()
     })
   )
+)
+
+const ZeratulRefreshVoiceStatusCommand = Command.make(
+  "psionic-mobile/ZeratulRefreshVoiceStatus",
+  { mode: "switch" },
+  () =>
+    Effect.tryPromise(() => mobileBridge.getVoiceStatus()).pipe(
+      Effect.match({
+        onSuccess: (status) =>
+          MobileMsg.ZeratulVoiceStatusSynced({ status, errorNotice: undefined }),
+        onFailure: (err) =>
+          MobileMsg.ZeratulVoiceStatusSynced({
+            status: undefined,
+            errorNotice: unwrapCommandErrorMessage(err, "Voice status unavailable")
+          })
+      })
+    )
+)
+
+const ZeratulPrepareVoiceModelCommand = Command.make(
+  "psionic-mobile/ZeratulPrepareVoiceModel",
+  { args: { modelId: Schema.String }, mode: "switch" },
+  ({ modelId }) =>
+    Effect.tryPromise(() => mobileBridge.prepareVoiceModel({ modelId })).pipe(
+      Effect.match({
+        onSuccess: (status) =>
+          MobileMsg.ZeratulVoiceStatusSynced({ status, errorNotice: undefined }),
+        onFailure: (err) =>
+          MobileMsg.ZeratulVoiceStatusSynced({
+            status: undefined,
+            errorNotice: unwrapCommandErrorMessage(err, "Voice model download failed")
+          })
+      })
+    )
+)
+
+const ZeratulStartDictationCommand = Command.make(
+  "psionic-mobile/ZeratulStartDictation",
+  {
+    args: {
+      epoch: Schema.Number,
+      gesture: Schema.Literals(["press", "tap"]),
+      modelId: Schema.String,
+      language: Schema.String,
+      voiceStyle: Schema.Literals(["code", "prose", "verbatim"]),
+      repoTerms: Schema.Array(Schema.String),
+      workspacePaths: Schema.Array(Schema.String),
+      vocabularyTsv: Schema.String
+    },
+    mode: "switch"
+  },
+  ({
+    epoch,
+    gesture,
+    modelId,
+    language,
+    voiceStyle,
+    repoTerms,
+    workspacePaths,
+    vocabularyTsv
+  }) =>
+    Effect.tryPromise(async () => {
+      if (vocabularyTsv.length > 0) {
+        void mobileBridge.setVoiceVocabulary(vocabularyTsv).catch(() => undefined)
+      }
+      return await mobileBridge.startVoiceDictation({
+        epoch,
+        gesture,
+        modelId,
+        language,
+        voiceStyle,
+        audioCues: true,
+        repoTerms,
+        workspacePaths
+      })
+    }).pipe(
+      Effect.match({
+        onSuccess: (res) =>
+          MobileMsg.ZeratulDictationStarted({
+            epoch: res.epoch,
+            dictationMode: res.dictationMode,
+            voiceStatus: res.voiceStatus,
+            errorNotice: undefined
+          }),
+        onFailure: (err) =>
+          MobileMsg.ZeratulDictationStarted({
+            epoch,
+            dictationMode: gesture === "tap" ? "tap" : "hold",
+            voiceStatus: undefined,
+            errorNotice: unwrapCommandErrorMessage(err, "Microphone unavailable")
+          })
+      })
+    )
+)
+
+const ZeratulFinishDictationCommand = Command.make(
+  "psionic-mobile/ZeratulFinishDictation",
+  {
+    args: {
+      epoch: Schema.Number,
+      heldMs: Schema.Number,
+      voiceStyle: Schema.Literals(["code", "prose", "verbatim"])
+    },
+    mode: "concurrent"
+  },
+  ({ epoch, heldMs, voiceStyle }) =>
+    Effect.tryPromise(() =>
+      mobileBridge.finishVoiceDictation({ epoch, heldMs, voiceStyle })
+    ).pipe(
+      Effect.match({
+        onSuccess: (res) =>
+          MobileMsg.ZeratulDictationFinished({
+            result: res.dictation,
+            tapLatched: res.dictation === undefined && res.dictationMode === "tap",
+            errorNotice: undefined
+          }),
+        onFailure: (err) =>
+          MobileMsg.ZeratulDictationFinished({
+            result: undefined,
+            tapLatched: false,
+            errorNotice: unwrapCommandErrorMessage(err, "Transcription failed")
+          })
+      })
+    )
+)
+
+const ZeratulCancelDictationCommand = Command.make(
+  "psionic-mobile/ZeratulCancelDictation",
+  {
+    args: {
+      epoch: Schema.Number,
+      reason: Schema.String
+    },
+    mode: "concurrent"
+  },
+  ({ epoch, reason }) =>
+    Effect.tryPromise(() => mobileBridge.cancelVoiceDictation(epoch, reason)).pipe(
+      Effect.match({
+        onSuccess: (res) =>
+          MobileMsg.ZeratulVoiceStatusSynced({
+            status: res.voiceStatus,
+            errorNotice: undefined
+          }),
+        onFailure: () =>
+          MobileMsg.ZeratulVoiceStatusSynced({
+            status: undefined,
+            errorNotice: undefined
+          })
+      })
+    )
 )
 
 const RefreshInboxCommand = Command.make("psionic-mobile/RefreshInbox", { mode: "switch" }, () =>
@@ -5369,6 +5570,21 @@ const bridgeRuntimeStream = (focusedStreamId: string | undefined): Stream.Stream
           batcher.push(frame)
         })
         const unsubVoice = subscribeMobileVoiceEvents((ev) => {
+          if (
+            ev.kind === "dictation_state" ||
+            ev.kind === "dictation_partial" ||
+            ev.kind === "dictation_result" ||
+            ev.kind === "model_progress"
+          ) {
+            const out = zeratulDictationController.handleVoiceBridgeEvent(ev)
+            Queue.offerUnsafe(
+              queue,
+              MobileMsg.ZeratulVoiceBridgeSynced({
+                spontaneousResult: out.spontaneousResult
+              })
+            )
+            return
+          }
           if (ev.kind === "vad" && typeof ev.micRmsQ15 === "number") {
             if (typeof ev.speakerRefRmsQ15 === "number" && ev.speakerRefRmsQ15 > 0) {
               voiceController.recordSpeakerPlaybackFrame(ev.speakerRefRmsQ15)
@@ -5516,6 +5732,21 @@ const bridgeRuntimeStream = (focusedStreamId: string | undefined): Stream.Stream
               }, 1_000)
             : undefined
 
+        const zeratulDictationTimer =
+          typeof setInterval === "function"
+            ? setInterval(() => {
+                if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+                  return
+                }
+                if (zeratulDictationController.tickTimers(Date.now())) {
+                  Queue.offerUnsafe(
+                    queue,
+                    MobileMsg.ZeratulVoiceBridgeSynced({ spontaneousResult: undefined })
+                  )
+                }
+              }, 250)
+            : undefined
+
         return () => {
           if (devOtaTimer !== undefined && typeof clearInterval === "function") {
             clearInterval(devOtaTimer)
@@ -5525,6 +5756,9 @@ const bridgeRuntimeStream = (focusedStreamId: string | undefined): Stream.Stream
           }
           if (liveElapsedTimer !== undefined && typeof clearInterval === "function") {
             clearInterval(liveElapsedTimer)
+          }
+          if (zeratulDictationTimer !== undefined && typeof clearInterval === "function") {
+            clearInterval(zeratulDictationTimer)
           }
           unsubSse()
           unsubVoice()
@@ -5569,7 +5803,8 @@ const CLOSED_MODAL_SHEETS = {
   voiceSheetOpen: false,
   terminalVtOpen: false,
   subagentDrawerOpen: false,
-  zeratulMenuOpen: false
+  zeratulMenuOpen: false,
+  zeratulVoiceSheetOpen: false
 } as const
 
 function triggerMobileHaptic(style: "light" | "medium" | "heavy"): void {
@@ -7615,9 +7850,12 @@ export const PsionicMobileApp = Html.component({
     lastObservedPingSeq = initialSeq
     const gymIntent = readInitialGymQueryIntent()
     const initialUiMode: MobileUiMode = $.props.initialUiMode ?? loadPersistedUiMode()
+    zeratulDictationController.resetForTests()
     return $.set({
       uiMode: initialUiMode,
       zeratulMenuOpen: false,
+      zeratulVoiceSheetOpen: false,
+      zeratulVoiceSnapshot: zeratulDictationController.getSnapshot(),
       zeratulAddingHost: false,
       activeTab: gymIntent.openGym ? "gym" : initialUiMode === "zeratul" ? "thread" : "inbox",
       interactiveMarked: false,
@@ -7886,9 +8124,13 @@ export const PsionicMobileApp = Html.component({
         pendingSessionUri,
         otaStatus,
         zealotStatus,
+        voiceStatus,
         errorNotice
       }
     ) => {
+      if (voiceStatus) {
+        zeratulDictationController.syncVoiceStatus(voiceStatus as MobileVoiceStatus)
+      }
       const typedHosts = hosts as ReadonlyArray<PairedHostSummary>
       const typedLive = liveSessions as ReadonlyArray<LiveSessionRowView>
       const cloudLogged = isCloudAccountLoggedIn(cloudAccount)
@@ -7962,6 +8204,7 @@ export const PsionicMobileApp = Html.component({
         otaStatus: otaStatus ?? $.model.otaStatus,
         otaLastCheckedMs: Date.now(),
         zealotGym: nextGym,
+        zeratulVoiceSnapshot: zeratulDictationController.getSnapshot(),
         errorNotice
       }).run(...bootCommands)
     },
@@ -8046,6 +8289,376 @@ export const PsionicMobileApp = Html.component({
         ...$.model,
         zeratulMenuOpen: false
       }),
+    OpenZeratulVoiceSheetRequested: ($) => {
+      triggerMobileHaptic("light")
+      return $.set({
+        ...$.model,
+        ...CLOSED_MODAL_SHEETS,
+        zeratulVoiceSheetOpen: true,
+        zeratulVoiceSnapshot: zeratulDictationController.getSnapshot()
+      }).run(ZeratulRefreshVoiceStatusCommand.make({}))
+    },
+    CloseZeratulVoiceSheetRequested: ($) =>
+      $.set({
+        ...$.model,
+        zeratulVoiceSheetOpen: false
+      }),
+    ZeratulSelectVoiceModel: ($, { modelId }) => {
+      triggerMobileHaptic("light")
+      zeratulDictationController.updateSettings({ modelId })
+      return $.set({
+        ...$.model,
+        zeratulVoiceSnapshot: zeratulDictationController.getSnapshot()
+      }).run(ZeratulPrepareVoiceModelCommand.make({ modelId }))
+    },
+    ZeratulPrepareVoiceModelRequested: ($, { modelId }) => {
+      triggerMobileHaptic("medium")
+      zeratulDictationController.markPreparingModel(modelId)
+      zeratulDictationController.updateSettings({ modelId })
+      return $.set({
+        ...$.model,
+        zeratulVoiceSnapshot: zeratulDictationController.getSnapshot(),
+        errorNotice: undefined
+      }).run(ZeratulPrepareVoiceModelCommand.make({ modelId }))
+    },
+    ZeratulSelectVoiceLanguage: ($, { language }) => {
+      zeratulDictationController.updateSettings({ language: language as VoiceLanguageCode })
+      return $.set({
+        ...$.model,
+        zeratulVoiceSnapshot: zeratulDictationController.getSnapshot()
+      })
+    },
+    ZeratulSelectVoiceStyle: ($, { style }) => {
+      triggerMobileHaptic("light")
+      zeratulDictationController.updateSettings({ style: style as MobileVoiceStyle })
+      return $.set({
+        ...$.model,
+        zeratulVoiceSnapshot: zeratulDictationController.getSnapshot()
+      })
+    },
+    ZeratulToggleSendOnRelease: ($) => {
+      triggerMobileHaptic("light")
+      const cur = zeratulDictationController.getSettings()
+      zeratulDictationController.updateSettings({ sendOnRelease: !cur.sendOnRelease })
+      return $.set({
+        ...$.model,
+        zeratulVoiceSnapshot: zeratulDictationController.getSnapshot()
+      })
+    },
+    ZeratulVoiceStatusSynced: ($, { status, errorNotice }) => {
+      if (status) {
+        zeratulDictationController.syncVoiceStatus(status as MobileVoiceStatus)
+      }
+      return $.set({
+        ...$.model,
+        zeratulVoiceSnapshot: zeratulDictationController.getSnapshot(),
+        ...(errorNotice ? { errorNotice } : {})
+      })
+    },
+    ZeratulMicPointerDown: ($, { clientX }) => {
+      if (zeratulDictationController.isActive()) return $.set($.model)
+      triggerMobileHaptic("light")
+      const vocab = collectVoiceWorkspaceVocabulary({
+        messages: $.model.transcriptItems as ReadonlyArray<{ readonly text?: string }>,
+        diffFiles: $.model.sessionDiffs as ReadonlyArray<{ readonly file?: string }>,
+        fsItems: $.model.fsEntries as ReadonlyArray<{ readonly path?: string; readonly name?: string }>,
+        workspaceFiles: $.model.workspaceFilesCache
+      })
+      const started = zeratulDictationController.beginPress({
+        clientX,
+        fallbackDraft: readLiveComposerDraft($.model.composerDraft)
+      })
+      return $.set({
+        ...$.model,
+        zeratulVoiceSnapshot: zeratulDictationController.getSnapshot(),
+        errorNotice: undefined
+      }).run(
+        ZeratulStartDictationCommand.make({
+          epoch: started.epoch,
+          gesture: "press",
+          modelId: started.effectiveModelId,
+          language: started.settings.language,
+          voiceStyle: started.settings.style,
+          repoTerms: [...vocab.repoTerms],
+          workspacePaths: [...vocab.workspacePaths],
+          vocabularyTsv: vocab.vocabularyTsv
+        })
+      )
+    },
+    ZeratulMicPointerMove: ($, { clientX }) => {
+      const cancelledEpoch = zeratulDictationController.movePress({ clientX })
+      if (cancelledEpoch === null) return $.set($.model)
+      triggerMobileHaptic("medium")
+      return $.set({
+        ...$.model,
+        zeratulVoiceSnapshot: zeratulDictationController.getSnapshot()
+      }).run(
+        ZeratulCancelDictationCommand.make({
+          epoch: cancelledEpoch,
+          reason: "slide_cancel"
+        })
+      )
+    },
+    ZeratulMicPointerUp: ($) => {
+      const ended = zeratulDictationController.endPress()
+      if (ended.kind === "noop") return $.set($.model)
+      if (ended.kind === "latched_tap") {
+        return $.set({
+          ...$.model,
+          zeratulVoiceSnapshot: zeratulDictationController.getSnapshot()
+        })
+      }
+      triggerMobileHaptic("light")
+      if (ended.queuedUntilOpen) {
+        return $.set({
+          ...$.model,
+          zeratulVoiceSnapshot: zeratulDictationController.getSnapshot()
+        })
+      }
+      return $.set({
+        ...$.model,
+        zeratulVoiceSnapshot: zeratulDictationController.getSnapshot()
+      }).run(
+        ZeratulFinishDictationCommand.make({
+          epoch: ended.epoch,
+          heldMs: ended.heldMs,
+          voiceStyle: ended.style
+        })
+      )
+    },
+    ZeratulMicClicked: ($) => {
+      if (!zeratulDictationController.shouldHandleClickAsTapStart()) {
+        return $.set($.model)
+      }
+      triggerMobileHaptic("light")
+      const vocab = collectVoiceWorkspaceVocabulary({
+        messages: $.model.transcriptItems as ReadonlyArray<{ readonly text?: string }>,
+        diffFiles: $.model.sessionDiffs as ReadonlyArray<{ readonly file?: string }>,
+        fsItems: $.model.fsEntries as ReadonlyArray<{ readonly path?: string; readonly name?: string }>,
+        workspaceFiles: $.model.workspaceFilesCache
+      })
+      const started = zeratulDictationController.beginTap({
+        fallbackDraft: readLiveComposerDraft($.model.composerDraft)
+      })
+      return $.set({
+        ...$.model,
+        zeratulVoiceSnapshot: zeratulDictationController.getSnapshot(),
+        errorNotice: undefined
+      }).run(
+        ZeratulStartDictationCommand.make({
+          epoch: started.epoch,
+          gesture: "tap",
+          modelId: started.effectiveModelId,
+          language: started.settings.language,
+          voiceStyle: started.settings.style,
+          repoTerms: [...vocab.repoTerms],
+          workspacePaths: [...vocab.workspacePaths],
+          vocabularyTsv: vocab.vocabularyTsv
+        })
+      )
+    },
+    ZeratulDictationStarted: ($, { epoch, dictationMode, voiceStatus, errorNotice }) => {
+      const outcome = zeratulDictationController.confirmDictationStarted({
+        epoch,
+        dictationMode,
+        voiceStatus: voiceStatus as MobileVoiceStatus | undefined,
+        error: errorNotice
+      })
+      if (outcome.action === "stale") {
+        return $.set({
+          ...$.model,
+          zeratulVoiceSnapshot: zeratulDictationController.getSnapshot()
+        }).run(
+          ZeratulCancelDictationCommand.make({
+            epoch,
+            reason: "cancelled_during_open"
+          })
+        )
+      }
+      if (outcome.action === "error") {
+        return $.set({
+          ...$.model,
+          zeratulVoiceSnapshot: zeratulDictationController.getSnapshot(),
+          errorNotice: outcome.message
+        })
+      }
+      if (outcome.action === "finish_pending_hold") {
+        return $.set({
+          ...$.model,
+          zeratulVoiceSnapshot: zeratulDictationController.getSnapshot()
+        }).run(
+          ZeratulFinishDictationCommand.make({
+            epoch: outcome.epoch,
+            heldMs: outcome.heldMs,
+            voiceStyle: outcome.style
+          })
+        )
+      }
+      return $.set({
+        ...$.model,
+        zeratulVoiceSnapshot: zeratulDictationController.getSnapshot()
+      })
+    },
+    ZeratulFinishDictationRequested: ($) => {
+      const fin = zeratulDictationController.requestFinish()
+      if (!fin) return $.set($.model)
+      triggerMobileHaptic("medium")
+      if (fin.queuedUntilOpen) {
+        return $.set({
+          ...$.model,
+          zeratulVoiceSnapshot: zeratulDictationController.getSnapshot()
+        })
+      }
+      return $.set({
+        ...$.model,
+        zeratulVoiceSnapshot: zeratulDictationController.getSnapshot()
+      }).run(
+        ZeratulFinishDictationCommand.make({
+          epoch: fin.epoch,
+          heldMs: fin.heldMs,
+          voiceStyle: fin.style
+        })
+      )
+    },
+    ZeratulCancelDictationRequested: ($) => {
+      if (!zeratulDictationController.isActive()) return $.set($.model)
+      triggerMobileHaptic("medium")
+      const cancelledEpoch = zeratulDictationController.cancel("user_cancel")
+      return $.set({
+        ...$.model,
+        zeratulVoiceSnapshot: zeratulDictationController.getSnapshot()
+      }).run(
+        ZeratulCancelDictationCommand.make({
+          epoch: cancelledEpoch,
+          reason: "user_cancel"
+        })
+      )
+    },
+    ZeratulDictationFinished: ($, { result, tapLatched, errorNotice }) => {
+      const applied = zeratulDictationController.applyDictationResult({
+        result: result as MobileVoiceDictationResult | undefined,
+        tapLatched,
+        error: errorNotice,
+        fallbackDraft: readLiveComposerDraft($.model.composerDraft)
+      })
+      const nextSnap = zeratulDictationController.getSnapshot()
+      if (applied.error) {
+        return $.set({
+          ...$.model,
+          zeratulVoiceSnapshot: nextSnap,
+          errorNotice: applied.error
+        })
+      }
+      if (!applied.accepted) {
+        return $.set({
+          ...$.model,
+          zeratulVoiceSnapshot: nextSnap
+        })
+      }
+      if (applied.shouldAutoSend && applied.nextDraft && applied.nextDraft.trim().length > 0) {
+        const promptToSubmit = applied.nextDraft
+        writeLiveComposerDraft("")
+        triggerMobileHaptic("medium")
+        return $.set({
+          ...$.model,
+          sendingPrompt: true,
+          pendingUserPrompt: promptToSubmit.trim(),
+          composerDraft: "",
+          zeratulVoiceSnapshot: zeratulDictationController.getSnapshot(),
+          errorNotice: undefined
+        }).run(
+          SubmitComposerCommand.make({
+            selectionKind: $.model.activeSelectionKind,
+            activeHostId: $.model.activeHostId,
+            activeSessionId: $.model.activeSessionId,
+            activeCatalogId: $.model.activeCatalogId,
+            activeOriginHostId: $.model.activeOriginHostId,
+            activeOriginSessionId: $.model.activeOriginSessionId,
+            activeCloudConversationId: $.model.activeCloudConversationId,
+            activeCloudCwd: $.model.activeCloudCwd,
+            activeTitle: $.model.activeTitle,
+            activeModel: ZERATUL_MODE_MODEL_ID,
+            activeReasoningEffort: ZERATUL_MODE_REASONING_EFFORT,
+            activePermissionMode: ZERATUL_MODE_PERMISSION_UI,
+            priorItems: $.model.transcriptItems,
+            selectedHostFilter: $.model.selectedHostFilter,
+            hosts: $.model.hosts,
+            draftAttachments: [],
+            composerDraft: promptToSubmit,
+            uiMode: "zeratul"
+          })
+        )
+      }
+      return $.set({
+        ...$.model,
+        ...(applied.nextDraft !== undefined ? { composerDraft: applied.nextDraft } : {}),
+        zeratulVoiceSnapshot: nextSnap
+      })
+    },
+    ZeratulUndoDictationRequested: ($) => {
+      const restored = zeratulDictationController.undoLastInsertion()
+      if (!restored) {
+        return $.set({
+          ...$.model,
+          zeratulVoiceSnapshot: zeratulDictationController.getSnapshot()
+        })
+      }
+      triggerMobileHaptic("light")
+      return $.set({
+        ...$.model,
+        composerDraft: restored.restoredValue,
+        zeratulVoiceSnapshot: zeratulDictationController.getSnapshot()
+      })
+    },
+    ZeratulVoiceBridgeSynced: ($, { spontaneousResult }) => {
+      if (spontaneousResult) {
+        const applied = zeratulDictationController.applyDictationResult({
+          result: spontaneousResult as MobileVoiceDictationResult,
+          fallbackDraft: readLiveComposerDraft($.model.composerDraft)
+        })
+        if (applied.accepted && applied.shouldAutoSend && applied.nextDraft?.trim()) {
+          const promptToSubmit = applied.nextDraft
+          writeLiveComposerDraft("")
+          return $.set({
+            ...$.model,
+            sendingPrompt: true,
+            pendingUserPrompt: promptToSubmit.trim(),
+            composerDraft: "",
+            zeratulVoiceSnapshot: zeratulDictationController.getSnapshot()
+          }).run(
+            SubmitComposerCommand.make({
+              selectionKind: $.model.activeSelectionKind,
+              activeHostId: $.model.activeHostId,
+              activeSessionId: $.model.activeSessionId,
+              activeCatalogId: $.model.activeCatalogId,
+              activeOriginHostId: $.model.activeOriginHostId,
+              activeOriginSessionId: $.model.activeOriginSessionId,
+              activeCloudConversationId: $.model.activeCloudConversationId,
+              activeCloudCwd: $.model.activeCloudCwd,
+              activeTitle: $.model.activeTitle,
+              activeModel: ZERATUL_MODE_MODEL_ID,
+              activeReasoningEffort: ZERATUL_MODE_REASONING_EFFORT,
+              activePermissionMode: ZERATUL_MODE_PERMISSION_UI,
+              priorItems: $.model.transcriptItems,
+              selectedHostFilter: $.model.selectedHostFilter,
+              hosts: $.model.hosts,
+              draftAttachments: [],
+              composerDraft: promptToSubmit,
+              uiMode: "zeratul"
+            })
+          )
+        }
+        return $.set({
+          ...$.model,
+          ...(applied.nextDraft !== undefined ? { composerDraft: applied.nextDraft } : {}),
+          zeratulVoiceSnapshot: zeratulDictationController.getSnapshot()
+        })
+      }
+      return $.set({
+        ...$.model,
+        zeratulVoiceSnapshot: zeratulDictationController.getSnapshot()
+      })
+    },
     OpenZeratulPairNewHostRequested: ($) => {
       triggerMobileHaptic("light")
       if (isNativeIosBridgeAvailable()) {
@@ -8835,6 +9448,7 @@ export const PsionicMobileApp = Html.component({
       if (rawLiveDraft.length > 0) {
         writeLiveComposerDraft("")
       }
+      zeratulDictationController.invalidateUndoOnManualEdit()
       triggerMobileHaptic("medium")
       const effectiveUiMode = $.model.uiMode ?? DEFAULT_MOBILE_UI_MODE
       const isZeratulMode = effectiveUiMode === "zeratul"
@@ -8843,6 +9457,7 @@ export const PsionicMobileApp = Html.component({
         sendingPrompt: true,
         pendingUserPrompt: trimmedPrompt || undefined,
         composerDraft: "",
+        zeratulVoiceSnapshot: zeratulDictationController.getSnapshot(),
         autocompleteItems: [],
         autocompleteIndex: 0,
         attachSourceDrawerOpen: false,
@@ -10513,11 +11128,16 @@ export const PsionicMobileApp = Html.component({
       })
     },
     ComposerDraftUpdated: ($, { value, cursorOffset }) => {
+      if (value !== zeratulDictationController.getExpectedPostInsertDraft()) {
+        zeratulDictationController.invalidateUndoOnManualEdit()
+      }
+      const nextVoiceSnap = zeratulDictationController.getSnapshot()
       const trigger = extractComposerTrigger(value, cursorOffset)
       if (trigger) {
         return $.set({
           ...$.model,
-          composerDraft: value
+          composerDraft: value,
+          zeratulVoiceSnapshot: nextVoiceSnap
         }).run(
           UpdateComposerAutocompleteCommand.make({
             activeHostId: $.model.activeHostId,
@@ -10532,6 +11152,7 @@ export const PsionicMobileApp = Html.component({
       return $.set({
         ...$.model,
         composerDraft: value,
+        zeratulVoiceSnapshot: nextVoiceSnap,
         ...(($.model.autocompleteItems as ReadonlyArray<unknown>).length > 0
           ? { autocompleteItems: [], autocompleteIndex: 0 }
           : {})
@@ -11255,7 +11876,8 @@ export const PsionicMobileApp = Html.component({
         nextStatus.stagedGeneration > nextStatus.embeddedGeneration
       if (baseModel.otaAutoUpdateDev === true && hasStaged && baseModel.otaApplying !== true) {
         const voiceActive =
-          (baseModel.voiceState as MobileVoiceDuplexState | undefined)?.active === true
+          (baseModel.voiceState as MobileVoiceDuplexState | undefined)?.active === true ||
+          zeratulDictationController.isActive()
         const draftEl =
           typeof document !== "undefined"
             ? (document.getElementById("pm-composer-input") as HTMLTextAreaElement | null)
@@ -11293,7 +11915,8 @@ export const PsionicMobileApp = Html.component({
     OtaApplyRequested: ($) => {
       if ($.model.otaApplying === true) return $.set($.model)
       const voiceActive =
-        ($.model.voiceState as MobileVoiceDuplexState | undefined)?.active === true
+        ($.model.voiceState as MobileVoiceDuplexState | undefined)?.active === true ||
+        zeratulDictationController.isActive()
       const turnActive = $.model.activeStatus === "running" || $.model.sendingPrompt
       const approvalPending =
         ($.model.activeApprovals as ReadonlyArray<LiveApprovalView>).length > 0 ||
@@ -14981,6 +15604,7 @@ export const PsionicMobileApp = Html.component({
                         document.getElementById("pm-composer-input") as HTMLTextAreaElement | null
                       )?.value?.trim()
                     )),
+                voiceSnapshot: model.zeratulVoiceSnapshot as VoiceDictationViewSnapshot | undefined,
                 onInput: (value, cursorOffset) =>
                   MobileMsg.ComposerDraftUpdated({ value, cursorOffset }),
                 onKeyDown: (ev) =>
@@ -14988,7 +15612,14 @@ export const PsionicMobileApp = Html.component({
                     ? MobileMsg.SubmitComposerRequested()
                     : undefined,
                 onSend: MobileMsg.SubmitComposerRequested(),
-                onStop: MobileMsg.AbortTurnRequested()
+                onStop: MobileMsg.AbortTurnRequested(),
+                onMicPointerDown: (clientX) => MobileMsg.ZeratulMicPointerDown({ clientX }),
+                onMicPointerMove: (clientX) => MobileMsg.ZeratulMicPointerMove({ clientX }),
+                onMicPointerUp: MobileMsg.ZeratulMicPointerUp(),
+                onMicClick: MobileMsg.ZeratulMicClicked(),
+                onFinishDictation: MobileMsg.ZeratulFinishDictationRequested(),
+                onCancelDictation: MobileMsg.ZeratulCancelDictationRequested(),
+                onUndoDictation: MobileMsg.ZeratulUndoDictationRequested()
               })
             : h.div
                 .key("composer-dock")
@@ -15725,6 +16356,10 @@ export const PsionicMobileApp = Html.component({
                 otaStatus,
                 otaChecking: model.otaChecking === true,
                 otaApplying: model.otaApplying === true,
+                voiceSettings: (model.zeratulVoiceSnapshot as VoiceDictationViewSnapshot | undefined)
+                  ?.settings,
+                voiceStatus: (model.zeratulVoiceSnapshot as VoiceDictationViewSnapshot | undefined)
+                  ?.voiceStatus,
                 onClose: MobileMsg.CloseZeratulMenuRequested(),
                 onSelectUiMode: (mode) => MobileMsg.SetUiMode({ mode }),
                 onOpenChat: (hostId, sessionId) =>
@@ -15733,7 +16368,30 @@ export const PsionicMobileApp = Html.component({
                 onPairNewMac: MobileMsg.OpenZeratulPairNewHostRequested(),
                 onUnpair: (hostId) => MobileMsg.RemoveHostRequested({ hostId }),
                 onCheckOta: MobileMsg.OtaCheckRequested({ silent: false }),
-                onApplyOta: MobileMsg.OtaApplyRequested()
+                onApplyOta: MobileMsg.OtaApplyRequested(),
+                onOpenVoice: MobileMsg.OpenZeratulVoiceSheetRequested()
+              }),
+              renderZeratulVoiceSheet(h, {
+                open: model.zeratulVoiceSheetOpen === true,
+                settings:
+                  (model.zeratulVoiceSnapshot as VoiceDictationViewSnapshot | undefined)
+                    ?.settings ?? zeratulDictationController.getSettings(),
+                voiceStatus: (model.zeratulVoiceSnapshot as VoiceDictationViewSnapshot | undefined)
+                  ?.voiceStatus,
+                preparingModelId: (
+                  model.zeratulVoiceSnapshot as VoiceDictationViewSnapshot | undefined
+                )?.preparingModelId,
+                prepareProgressPct: (
+                  model.zeratulVoiceSnapshot as VoiceDictationViewSnapshot | undefined
+                )?.prepareProgressPct,
+                onClose: MobileMsg.CloseZeratulVoiceSheetRequested(),
+                onSelectModel: (modelId) => MobileMsg.ZeratulSelectVoiceModel({ modelId }),
+                onPrepareModel: (modelId) =>
+                  MobileMsg.ZeratulPrepareVoiceModelRequested({ modelId }),
+                onSelectLanguage: (language) =>
+                  MobileMsg.ZeratulSelectVoiceLanguage({ language }),
+                onSelectStyle: (style) => MobileMsg.ZeratulSelectVoiceStyle({ style }),
+                onToggleSendOnRelease: MobileMsg.ZeratulToggleSendOnRelease()
               })
             )
       })

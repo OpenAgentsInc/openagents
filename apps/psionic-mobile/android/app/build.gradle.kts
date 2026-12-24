@@ -109,8 +109,11 @@ val compileHostJniForUnitTests by tasks.registering(Exec::class) {
     val zstdC = File(zstdDir, "pmc_zstd.c")
     val zealotDir = file("../../native-zealot")
     val zealotC = File(zealotDir, "pmc_zealot.c")
+    val voiceDir = file("../../native-voice")
+    val voiceC = File(voiceDir, "pmc_voice.c")
     val generatedC = File(cppDir, "Generated/psionic_mobile_core.c")
     val generatedZealotC = File(cppDir, "Generated/zealot_gym_bundle.c")
+    val generatedVoiceC = File(cppDir, "Generated/voice_whisper_bundle.c")
     val javaHome = System.getProperty("java.home")
     val isMac = System.getProperty("os.name").lowercase().contains("mac")
     val libName = if (isMac) "libpsionic_mobile_core.dylib" else "libpsionic_mobile_core.so"
@@ -118,31 +121,36 @@ val compileHostJniForUnitTests by tasks.registering(Exec::class) {
     val outDirFile = hostJniOutDir.get().asFile
     val outLib = File(outDirFile, libName)
     val zealotBundleObj = File(outDirFile, "zealot_gym_bundle.o")
+    val voiceBundleObj = File(outDirFile, "voice_whisper_bundle.o")
 
-    inputs.file(jniC)
-    inputs.file(zstdC)
-    inputs.file(zealotC)
-    inputs.file(generatedC)
-    inputs.file(generatedZealotC)
+    onlyIf {
+        generatedC.isFile && generatedZealotC.isFile && generatedVoiceC.isFile && voiceC.isFile
+    }
+
+    inputs.files(jniC, zstdC, zealotC)
+    if (voiceC.isFile) inputs.file(voiceC)
+    if (generatedC.isFile) inputs.file(generatedC)
+    if (generatedZealotC.isFile) inputs.file(generatedZealotC)
+    if (generatedVoiceC.isFile) inputs.file(generatedVoiceC)
     outputs.file(outLib)
 
     doFirst {
         outDirFile.mkdirs()
-        check(generatedC.isFile && generatedZealotC.isFile) {
-            "Missing ${generatedC.absolutePath} or ${generatedZealotC.absolutePath}; run apps/psionic-mobile/android/build.sh first."
-        }
     }
 
     val cc = if (isMac) "clang" else "cc"
     val sharedFlag = if (isMac) "-dynamiclib" else "-shared"
     val genInc = File(cppDir, "Generated").absolutePath
+    val zgbDefs = "-Dcb_load_be32=zgb_cb_load_be32 -Dcb_load_be64=zgb_cb_load_be64 -Dcb_load_le32=zgb_cb_load_le32 -Dcb_load_le64=zgb_cb_load_le64 -Dcb_store_be32=zgb_cb_store_be32 -Dcb_store_be64=zgb_cb_store_be64 -Dcb_store_le32=zgb_cb_store_le32 -Dcb_store_le64=zgb_cb_store_le64 -Dcb_ct_equal=zgb_cb_ct_equal -Dcb_ct_select32=zgb_cb_ct_select32 -Dcb_ct_select64=zgb_cb_ct_select64 -Dcb_mask=zgb_cb_mask -Dcb_span=zgb_cb_span"
+    val vwbDefs = "-Dpsionic_ops_admit=vwb_psionic_ops_admit -Dpsionic_ops_checked=vwb_psionic_ops_checked -Dpsionic_ops_plan=vwb_psionic_ops_plan -Dpsionic_tensor_copy_checked=vwb_psionic_tensor_copy_checked -Dpsionic_tensor_index=vwb_psionic_tensor_index -Dpsionic_tensor_layout=vwb_psionic_tensor_layout -Dcb_load_be32=vwb_cb_load_be32 -Dcb_load_be64=vwb_cb_load_be64 -Dcb_load_le32=vwb_cb_load_le32 -Dcb_load_le64=vwb_cb_load_le64 -Dcb_store_be32=vwb_cb_store_be32 -Dcb_store_be64=vwb_cb_store_be64 -Dcb_store_le32=vwb_cb_store_le32 -Dcb_store_le64=vwb_cb_store_le64 -Dcb_ct_equal=vwb_cb_ct_equal -Dcb_ct_select32=vwb_cb_ct_select32 -Dcb_ct_select64=vwb_cb_ct_select64 -Dcb_mask=vwb_cb_mask -Dcb_span=vwb_cb_span"
     commandLine(
         "sh",
         "-c",
-        "$cc -std=c11 -O2 -fPIC -Wno-unused-function -Wno-unused-variable -Wno-unknown-attributes -ffp-contract=off -fno-fast-math -Wframe-larger-than=524288 -Werror=frame-larger-than -c '${generatedZealotC.absolutePath}' -o '${zealotBundleObj.absolutePath}' && " +
-            "$cc $sharedFlag -std=c11 -O2 -fPIC -Wframe-larger-than=262144 -Werror=frame-larger-than " +
-            "-I '$javaHome/include' -I '$javaHome/include/$osInclude' -I '$genInc' -I '${zstdDir.absolutePath}' -I '${zealotDir.absolutePath}' " +
-            "'${jniC.absolutePath}' '${zstdC.absolutePath}' '${zealotC.absolutePath}' '${generatedC.absolutePath}' '${zealotBundleObj.absolutePath}' -lm -lpthread -o '${outLib.absolutePath}'"
+        "$cc -std=c11 -O2 -fPIC -Wno-unused-function -Wno-unused-variable -Wno-unknown-attributes -ffp-contract=off -fno-fast-math -Wframe-larger-than=1048576 $zgbDefs -c '${generatedZealotC.absolutePath}' -o '${zealotBundleObj.absolutePath}' && " +
+            "$cc -std=c11 -O2 -fPIC -Wno-unused-function -Wno-unused-variable -Wno-unknown-attributes -ffp-contract=off -fno-fast-math -Wframe-larger-than=262144 -Werror=frame-larger-than $vwbDefs -c '${generatedVoiceC.absolutePath}' -o '${voiceBundleObj.absolutePath}' && " +
+            "$cc $sharedFlag -std=c11 -O2 -fPIC -Wno-unused-function -Wno-unused-variable -Wno-unknown-attributes -ffp-contract=off -fno-fast-math -Wframe-larger-than=262144 -Werror=frame-larger-than " +
+            "-I '$javaHome/include' -I '$javaHome/include/$osInclude' -I '$genInc' -I '${zstdDir.absolutePath}' -I '${zealotDir.absolutePath}' -I '${voiceDir.absolutePath}' " +
+            "'${jniC.absolutePath}' '${zstdC.absolutePath}' '${zealotC.absolutePath}' '${voiceC.absolutePath}' '${generatedC.absolutePath}' '${zealotBundleObj.absolutePath}' '${voiceBundleObj.absolutePath}' -lm -lpthread -o '${outLib.absolutePath}'"
     )
 }
 

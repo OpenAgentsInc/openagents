@@ -4,7 +4,17 @@ import { Effect } from "effect"
 import { HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
 import { afterEach, describe, expect, it } from "vitest"
-import { PsionicMobileApp } from "../src/App.ts"
+import { getZeratulVoiceDictationController, PsionicMobileApp } from "../src/App.ts"
+import {
+  resetBrowserVoiceFallback,
+  setBrowserVoiceFixtureForTests,
+  VOICE_MODEL_WHISPER_TINY_ID
+} from "../src/bridge.ts"
+import {
+  collectVoiceWorkspaceVocabulary,
+  loadPersistedVoiceSettings,
+  VOICE_SETTINGS_STORAGE_KEY
+} from "../src/voiceDictationController.ts"
 import {
   DEFAULT_MOBILE_UI_MODE,
   formatZeratulWorkingLabel,
@@ -260,6 +270,8 @@ const origLocalStorage = Object.getOwnPropertyDescriptor(globalThis, "localStora
 const origDocument = Object.getOwnPropertyDescriptor(globalThis, "document")
 
 afterEach(() => {
+  setBrowserVoiceFixtureForTests(undefined)
+  resetBrowserVoiceFallback()
   if (origWindow) {
     Object.defineProperty(globalThis, "window", origWindow)
   } else {
@@ -353,7 +365,12 @@ describe("Zeratul Mode (default) & Full Mode toggle", () => {
           yield* play.expect(Locator.testId("zeratul-composer")).toExist()
           yield* play
             .expect(Locator.testId("composer-input"))
-            .toHaveAttribute("placeholder", "Message Zeratul")
+            .toHaveAttribute("placeholder", "Ask or hold mic…")
+          // Empty draft shows trailing 44x44 Mic button instead of disabled Send
+          yield* play
+            .expect(Locator.testId("zeratul-composer-mic"))
+            .toHaveAttribute("aria-label", "Dictate")
+          yield* play.expect(Locator.testId("zeratul-composer-action")).toBeAbsent()
 
           // Zero Full Mode chrome in Zeratul Mode
           yield* play.expect(Locator.testId("mobile-nav")).toBeAbsent()
@@ -364,9 +381,13 @@ describe("Zeratul Mode (default) & Full Mode toggle", () => {
           yield* play.expect(Locator.testId("composer-attach-btn")).toBeAbsent()
           yield* play.expect(Locator.testId("composer-voice-btn")).toBeAbsent()
 
-          // 3. Send message -> creates session with model: "psionic/zeratul" and permissionMode: "bypassPermissions"
+          // 3. Typing non-empty draft reveals inline cursor-append Mic + primary Send action
           yield* play.type(Locator.testId("composer-input"), "Summarize your environment")
-          yield* play.click(Locator.testId("composer-send-btn"))
+          yield* play.expect(Locator.testId("zeratul-composer-mic-inline")).toExist()
+          yield* play
+            .expect(Locator.testId("zeratul-composer-action"))
+            .toHaveAttribute("aria-label", "Send")
+          yield* play.click(Locator.testId("zeratul-composer-action"))
           yield* Effect.promise(() => new Promise<void>((r) => setTimeout(r, 120)))
 
           expect(daemon.createdSessions).toHaveLength(1)
@@ -383,11 +404,12 @@ describe("Zeratul Mode (default) & Full Mode toggle", () => {
             .expect(Locator.testId("zeratul-empty-state"))
             .toHaveText(ZERATUL_EMPTY_STATE_COPY)
 
-          // 5. Open Menu drawer -> verify Zeratul | Full toggle, Host, Updates
+          // 5. Open Menu drawer -> verify Zeratul | Full toggle, Voice row, Host, Updates
           yield* play.click(Locator.testId("zeratul-menu-btn"))
           yield* play.expect(Locator.testId("zeratul-menu-drawer")).toExist()
           yield* play.expect(Locator.testId("ui-mode-zeratul")).toHaveText("Zeratul")
           yield* play.expect(Locator.testId("ui-mode-full")).toHaveText("Full")
+          yield* play.expect(Locator.testId("zeratul-menu-voice")).toHaveText(/Voice/)
           yield* play.expect(Locator.testId("zeratul-reconnect-btn")).toHaveText("Reconnect")
           yield* play.expect(Locator.testId("zeratul-pair-new-btn")).toHaveText("Pair new Mac")
           yield* play.expect(Locator.testId("zeratul-unpair-btn")).toHaveText("Unpair")
@@ -492,6 +514,180 @@ describe("Zeratul Mode (default) & Full Mode toggle", () => {
           yield* play.expect(Locator.testId("zeratul-header")).toHaveText(/Zeratul/)
           yield* play.expect(Locator.testId("thread-scroll")).toHaveText(/Previous Zeratul reply/)
           yield* play.expect(Locator.testId("mobile-nav")).toBeAbsent()
+        }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
+      )
+    } finally {
+      await daemon.close()
+    }
+  })
+
+  it("supports Zeratul tap/hold voice dictation, 16-bar Dot-Scope bar, mid-decode Cancel, 1-tap Undo, Voice Sheet <= 35 words, and sendOnRelease", async () => {
+    const daemon = await startMockZeratulDaemon()
+    try {
+      const storage = createMemoryStorage()
+      storage.setItem(
+        "oa_mobile_dev_hosts",
+        JSON.stringify([
+          {
+            hostId: "srv_zeratul_1",
+            displayName: "Studio Mac",
+            authority: daemon.origin.replace(/^https?:\/\//, ""),
+            platform: "darwin-arm64",
+            version: "0.7.0",
+            deviceId: "dev_ios_z1",
+            sessionToken: "pss1.zeratul_token",
+            expiresAt: "2028-01-01T00:00:00Z",
+            activeUrl: daemon.origin,
+            activeRouteKind: "lan",
+            rttMs: 2,
+            reachability: "connected",
+            candidateUrls: [{ kind: "lan", url: daemon.origin }]
+          }
+        ])
+      )
+      Object.defineProperty(globalThis, "localStorage", { value: storage, configurable: true })
+
+      // Verify workspace vocabulary harvester caps at <= 64 prioritized terms
+      const vocab = collectVoiceWorkspaceVocabulary({
+        workspaceFiles: Array.from({ length: 80 }, (_, idx) => `src/mod_${idx}/handler_${idx}.ts`),
+        messages: [{ text: "Update `renderZeratulComposer` and `voiceDictationController`." }]
+      })
+      expect(vocab.repoTerms.length).toBeLessThanOrEqual(64)
+      expect(vocab.repoTerms).toContain("Zeratul")
+      expect(vocab.repoTerms).toContain("bypassPermissions")
+
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const play = yield* HtmlPlay.make(PsionicMobileApp, {})
+          yield* Effect.promise(() => new Promise<void>((r) => setTimeout(r, 80)))
+
+          // 1. Quick tap (< 300ms) on Mic latches hands-free tap mode and morphs into Active Dictation Bar
+          setBrowserVoiceFixtureForTests({
+            rawText: "slash plan",
+            partials: [{ stable: "/plan" }],
+            durationMs: 700,
+            peakRmsQ15: 1_900,
+            noiseFloorQ15: 180
+          })
+          yield* play.click(Locator.testId("zeratul-composer-mic"))
+          yield* Effect.promise(() => new Promise<void>((r) => setTimeout(r, 30)))
+
+          yield* play
+            .expect(Locator.testId("zeratul-dictation-bar"))
+            .toHaveAttribute("data-dictation-mode", "tap")
+          yield* play.expect(Locator.testId("zeratul-dictation-waveform")).toExist()
+          yield* play.expect(Locator.testId("zeratul-dictation-cancel")).toExist()
+          yield* play.expect(Locator.testId("zeratul-dictation-done")).toExist()
+          yield* play.expect(Locator.testId("zeratul-dictation-preview")).toHaveText("/plan")
+
+          // 2. Tap ✓ Done -> transcribes "/plan", inserts into composer, and shows 1-tap Undo pill
+          yield* play.click(Locator.testId("zeratul-dictation-done"))
+          yield* Effect.promise(() => new Promise<void>((r) => setTimeout(r, 40)))
+
+          yield* play.expect(Locator.testId("zeratul-composer")).toExist()
+          yield* play.expect(Locator.testId("zeratul-dictation-undo")).toHaveText("Undo")
+          yield* play.expect(Locator.testId("zeratul-composer-mic-inline")).toExist()
+          expect(getZeratulVoiceDictationController().getExpectedPostInsertDraft()).toBe("/plan")
+
+          // 3. Tap Undo -> restores exact pre-dictation empty draft and hides Undo pill
+          yield* play.click(Locator.testId("zeratul-dictation-undo"))
+          yield* play.expect(Locator.testId("zeratul-dictation-undo")).toBeAbsent()
+          yield* play.expect(Locator.testId("zeratul-composer-mic")).toExist()
+
+          // 4. Mid-decode ✕ Cancel fences epoch so delayed decode NEVER mutates draft
+          setBrowserVoiceFixtureForTests({
+            rawText: "never insert cancelled decode",
+            decodeDelayMs: 90,
+            durationMs: 600,
+            peakRmsQ15: 1_900,
+            noiseFloorQ15: 180
+          })
+          yield* play.click(Locator.testId("zeratul-composer-mic"))
+          yield* Effect.promise(() => new Promise<void>((r) => setTimeout(r, 25)))
+          yield* play.click(Locator.testId("zeratul-dictation-done"))
+          yield* Effect.promise(() => new Promise<void>((r) => setTimeout(r, 15)))
+          yield* play
+            .expect(Locator.testId("zeratul-dictation-bar"))
+            .toHaveAttribute("data-dictation-state", "transcribing")
+          // Cancel while transcribing!
+          yield* play.click(Locator.testId("zeratul-dictation-cancel"))
+          yield* play.expect(Locator.testId("zeratul-composer")).toExist()
+          // Wait past decodeDelayMs -> draft must remain completely empty!
+          yield* Effect.promise(() => new Promise<void>((r) => setTimeout(r, 120)))
+          yield* play.expect(Locator.testId("zeratul-composer-mic")).toExist()
+          yield* play.expect(Locator.testId("zeratul-dictation-undo")).toBeAbsent()
+
+          // 5. Silent utterance shows "No speech heard" transient pill
+          setBrowserVoiceFixtureForTests({
+            rawText: "silence",
+            durationMs: 500,
+            noiseFloorQ15: 200,
+            peakRmsQ15: 300
+          })
+          yield* play.click(Locator.testId("zeratul-composer-mic"))
+          yield* Effect.promise(() => new Promise<void>((r) => setTimeout(r, 20)))
+          yield* play.click(Locator.testId("zeratul-dictation-done"))
+          yield* Effect.promise(() => new Promise<void>((r) => setTimeout(r, 30)))
+          yield* play
+            .expect(Locator.testId("zeratul-dictation-status"))
+            .toHaveText("No speech heard")
+
+          // 6. Open Menu -> tap Voice -> opens Zeratul Voice Sheet (<= 35 words), download Whisper Tiny, toggle sendOnRelease
+          yield* play.click(Locator.testId("zeratul-menu-btn"))
+          yield* play.click(Locator.testId("zeratul-menu-voice"))
+          yield* Effect.promise(() => new Promise<void>((r) => setTimeout(r, 30)))
+
+          yield* play.expect(Locator.testId("zeratul-voice-sheet")).toExist()
+          yield* play
+            .expect(Locator.testId("zeratul-voice-sheet"))
+            .toHaveText(/Voice/)
+          yield* play
+            .expect(Locator.testId("zeratul-voice-sheet"))
+            .toHaveText(/Whisper Tiny/)
+          yield* play
+            .expect(Locator.testId("zeratul-voice-sheet"))
+            .toHaveText(/Send on release/)
+          // Enforce strictly <= 35 visible/rendered words across the entire Voice Sheet
+          yield* play
+            .expect(Locator.testId("zeratul-voice-sheet"))
+            .toHaveText(/^\s*(?:\S+\s+){0,34}\S+\s*$/)
+
+          yield* play.click(
+            Locator.testId(`zeratul-voice-download-${VOICE_MODEL_WHISPER_TINY_ID}`)
+          )
+          yield* Effect.promise(() => new Promise<void>((r) => setTimeout(r, 40)))
+          yield* play
+            .expect(Locator.testId(`zeratul-voice-ready-${VOICE_MODEL_WHISPER_TINY_ID}`))
+            .toHaveText("Ready")
+
+          yield* play.click(Locator.testId("zeratul-voice-style-prose"))
+          yield* play.click(Locator.testId("zeratul-voice-send-on-release"))
+          expect(loadPersistedVoiceSettings()).toEqual({
+            modelId: VOICE_MODEL_WHISPER_TINY_ID,
+            language: "en",
+            style: "prose",
+            sendOnRelease: true
+          })
+          expect(storage.getItem(VOICE_SETTINGS_STORAGE_KEY)).toBeTruthy()
+
+          yield* play.click(Locator.testId("oa-drawer-close-btn"))
+
+          // 7. Dictating with sendOnRelease === true auto-submits immediately under bypassPermissions!
+          setBrowserVoiceFixtureForTests({
+            rawText: "ship mobile voice",
+            durationMs: 750,
+            peakRmsQ15: 2_000,
+            noiseFloorQ15: 180
+          })
+          yield* play.click(Locator.testId("zeratul-composer-mic"))
+          yield* Effect.promise(() => new Promise<void>((r) => setTimeout(r, 25)))
+          yield* play.click(Locator.testId("zeratul-dictation-done"))
+          yield* Effect.promise(() => new Promise<void>((r) => setTimeout(r, 140)))
+
+          expect(daemon.postedPrompts).toHaveLength(1)
+          expect(daemon.postedPrompts[0]?.prompt).toBe("Ship mobile voice")
+          expect(daemon.postedPrompts[0]?.model).toBe(ZERATUL_MODE_MODEL_ID)
+          expect(daemon.postedPrompts[0]?.permissionMode).toBe(ZERATUL_MODE_PERMISSION_WIRE)
         }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
       )
     } finally {

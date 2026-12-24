@@ -18,6 +18,7 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
     var onReloadWebUI: (() -> Void)?
     private var activeMediaPicker: MediaPickerCoordinator?
     let audioDuplex = AudioDuplexHost()
+    lazy var voiceHost = PsionicVoiceHost(audioDuplex: audioDuplex)
     let liveActivity = LiveActivityCoordinator()
     let zealotGym = ZealotGymHost()
     let gpuCompositor = CoalesceGpuCompositor()
@@ -64,6 +65,11 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
             self?.emitWindowEvent(fnName: "__psionicMobileNetworkChanged", payload: info)
         }
         audioDuplex.onVoiceEvent = { [weak self] ev in
+            Task { @MainActor in
+                self?.emitWindowEvent(fnName: "__psionicMobileVoiceEvent", payload: ev)
+            }
+        }
+        voiceHost.onVoiceEvent = { [weak self] ev in
             Task { @MainActor in
                 self?.emitWindowEvent(fnName: "__psionicMobileVoiceEvent", payload: ev)
             }
@@ -748,6 +754,7 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
             let token = hostId.flatMap { KeychainHostVault.shared.getHost(id: $0)?.sessionToken }
             Task { @MainActor in
                 do {
+                    await self.voiceHost.cancelIfActive(reason: "duplex_started")
                     let res = try await self.audioDuplex.startDuplex(
                         gatewayUrl: gatewayUrl,
                         pairedCandidateUrls: pairedUrls,
@@ -764,6 +771,143 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
         case "voice.stopDuplex":
             audioDuplex.stopDuplex()
             sendReply(id: callId, ok: true, result: ["ok": true, "active": false], error: nil)
+
+        case "voice.getStatus":
+            let pref = params["preferredBackend"] as? String
+            Task { @MainActor in
+                let status = await self.voiceHost.getStatus(preferredBackendOverride: pref)
+                self.recordSimZealotReceipt(method: "voice.getStatus", payload: status)
+                self.sendReply(id: callId, ok: true, result: ["ok": true, "voiceStatus": status], error: nil)
+            }
+
+        case "voice.prepareModel":
+            let modelId = params["modelId"] as? String
+            let pref = params["preferredBackend"] as? String
+            let seedPath = params["seedLocalPath"] as? String
+            let baseUrl = params["baseUrlOverride"] as? String
+            let allowCellular = params["allowCellular"] as? Bool
+            Task { @MainActor in
+                do {
+                    let status = try await self.voiceHost.prepareModel(
+                        modelId: modelId,
+                        preferredBackendOverride: pref,
+                        seedLocalPath: seedPath,
+                        baseUrlOverride: baseUrl,
+                        allowCellular: allowCellular
+                    )
+                    self.recordSimZealotReceipt(method: "voice.prepareModel", payload: status)
+                    self.sendReply(id: callId, ok: true, result: ["ok": true, "voiceStatus": status], error: nil)
+                } catch {
+                    self.sendReply(id: callId, ok: false, result: nil, error: error.localizedDescription)
+                }
+            }
+
+        case "voice.deleteModel":
+            let modelId = params["modelId"] as? String
+            Task { @MainActor in
+                let status = await self.voiceHost.deleteModel(modelId: modelId)
+                self.recordSimZealotReceipt(method: "voice.deleteModel", payload: status)
+                self.sendReply(id: callId, ok: true, result: ["ok": true, "voiceStatus": status], error: nil)
+            }
+
+        case "voice.dictationStart":
+            let reqEpoch = (params["epoch"] as? NSNumber)?.uint64Value
+            let gesture = params["gesture"] as? String
+            let language = params["language"] as? String
+            let voiceStyle = params["voiceStyle"] as? String
+            let audioCues = params["audioCues"] as? Bool
+            let repoTerms = params["repoTerms"] as? [String]
+            let workspacePaths = params["workspacePaths"] as? [String]
+            let modelId = params["modelId"] as? String
+            Task { @MainActor in
+                do {
+                    let started = try await self.voiceHost.dictationStart(
+                        requestedEpoch: reqEpoch,
+                        gesture: gesture,
+                        language: language,
+                        voiceStyle: voiceStyle,
+                        audioCues: audioCues,
+                        repoTerms: repoTerms,
+                        workspacePaths: workspacePaths,
+                        modelIdOverride: modelId
+                    )
+                    let reply: [String: Any] = [
+                        "ok": true,
+                        "epoch": started.epoch,
+                        "dictationMode": started.dictationMode,
+                        "voiceStatus": started.status
+                    ]
+                    self.recordSimZealotReceipt(method: "voice.dictationStart", payload: reply)
+                    self.sendReply(id: callId, ok: true, result: reply, error: nil)
+                } catch {
+                    self.recordSimZealotReceipt(
+                        method: "voice.dictationStart.error",
+                        payload: ["error": error.localizedDescription]
+                    )
+                    self.sendReply(id: callId, ok: false, result: nil, error: error.localizedDescription)
+                }
+            }
+
+        case "voice.dictationFinish":
+            let epoch = (params["epoch"] as? NSNumber)?.uint64Value
+            let heldMs = (params["heldMs"] as? NSNumber)?.int64Value
+            let voiceStyle = params["voiceStyle"] as? String
+            let noiseFloorRms = (params["noiseFloorRms"] as? NSNumber)?.int64Value
+            Task { @MainActor in
+                do {
+                    let finished = try await self.voiceHost.dictationFinish(
+                        epoch: epoch,
+                        heldMs: heldMs,
+                        voiceStyle: voiceStyle,
+                        noiseFloorRms: noiseFloorRms
+                    )
+                    var reply: [String: Any] = [
+                        "ok": true,
+                        "epoch": finished.epoch,
+                        "dictationMode": finished.dictationMode,
+                        "voiceStatus": finished.status
+                    ]
+                    if let dict = finished.dictation {
+                        reply["dictation"] = dict
+                    }
+                    self.recordSimZealotReceipt(method: "voice.dictationFinish", payload: reply)
+                    self.sendReply(id: callId, ok: true, result: reply, error: nil)
+                } catch {
+                    self.recordSimZealotReceipt(
+                        method: "voice.dictationFinish.error",
+                        payload: ["error": error.localizedDescription]
+                    )
+                    self.sendReply(id: callId, ok: false, result: nil, error: error.localizedDescription)
+                }
+            }
+
+        case "voice.dictationCancel":
+            let epoch = (params["epoch"] as? NSNumber)?.uint64Value
+            let reason = params["reason"] as? String
+            Task { @MainActor in
+                let status = await self.voiceHost.dictationCancel(epoch: epoch, reason: reason)
+                let reply: [String: Any] = [
+                    "ok": true,
+                    "epoch": epoch ?? 0,
+                    "voiceStatus": status
+                ]
+                self.recordSimZealotReceipt(method: "voice.dictationCancel", payload: reply)
+                self.sendReply(id: callId, ok: true, result: reply, error: nil)
+            }
+
+        case "voice.setVocabulary":
+            let vocabTsv = params["vocabularyTsv"] as? String
+            let repoTerms = params["repoTerms"] as? [String]
+            let workspacePaths = params["workspacePaths"] as? [String]
+            Task { @MainActor in
+                let status = await self.voiceHost.setVocabulary(
+                    vocabularyTsv: vocabTsv,
+                    repoTerms: repoTerms,
+                    workspacePaths: workspacePaths
+                )
+                self.recordSimZealotReceipt(method: "voice.setVocabulary", payload: status)
+                self.sendReply(id: callId, ok: true, result: ["ok": true, "voiceStatus": status], error: nil)
+            }
 
         case "liveActivity.update":
             let sessionID = (params["sessionID"] as? String) ?? ""

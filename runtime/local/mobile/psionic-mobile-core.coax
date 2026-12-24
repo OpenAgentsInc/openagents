@@ -92,6 +92,13 @@ pmc_admit_rpc :: (method: string) -> bool #export_c #effects(reads, traps) {
     || method == "preview.close"
     || method == "voice.startDuplex"
     || method == "voice.stopDuplex"
+    || method == "voice.getStatus"
+    || method == "voice.prepareModel"
+    || method == "voice.deleteModel"
+    || method == "voice.dictationStart"
+    || method == "voice.dictationFinish"
+    || method == "voice.dictationCancel"
+    || method == "voice.setVocabulary"
     || method == "liveActivity.update"
     || method == "device.openExternalUrl"
     || method == "device.shareFile"
@@ -298,6 +305,13 @@ pmc_fuzzy_score :: (candidate: string, query: string) -> int #export_c #effects(
   #assert pmc_admit_rpc("preview.close");
   #assert pmc_admit_rpc("voice.startDuplex");
   #assert pmc_admit_rpc("voice.stopDuplex");
+  #assert pmc_admit_rpc("voice.getStatus");
+  #assert pmc_admit_rpc("voice.prepareModel");
+  #assert pmc_admit_rpc("voice.deleteModel");
+  #assert pmc_admit_rpc("voice.dictationStart");
+  #assert pmc_admit_rpc("voice.dictationFinish");
+  #assert pmc_admit_rpc("voice.dictationCancel");
+  #assert pmc_admit_rpc("voice.setVocabulary");
   #assert pmc_admit_rpc("liveActivity.update");
   #assert pmc_admit_rpc("device.openExternalUrl");
   #assert pmc_admit_rpc("device.shareFile");
@@ -315,6 +329,7 @@ pmc_fuzzy_score :: (candidate: string, query: string) -> int #export_c #effects(
   #assert !pmc_admit_rpc("core.ping2");
   #assert !pmc_admit_rpc("hosts.unknown");
   #assert !pmc_admit_rpc("zealot.exec");
+  #assert !pmc_admit_rpc("voice.unknown");
   #assert !pmc_admit_rpc("shell.exec");
 }
 

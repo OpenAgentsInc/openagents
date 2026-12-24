@@ -44,7 +44,14 @@ export const PSIONIC_MOBILE_RPC_METHODS = [
   "zealot.probe",
   "zealot.runBench",
   "gpu.surface.set",
-  "pair.openNative"
+  "pair.openNative",
+  "voice.getStatus",
+  "voice.prepareModel",
+  "voice.deleteModel",
+  "voice.dictationStart",
+  "voice.dictationFinish",
+  "voice.dictationCancel",
+  "voice.setVocabulary"
 ] as const
 
 export type MobileBridgeRpcMethod = (typeof PSIONIC_MOBILE_RPC_METHODS)[number]
@@ -233,9 +240,112 @@ export type LiveActivityTurnPhase =
   | "error"
   | "dismiss"
 
+export type MobileVoiceStyle = "code" | "prose" | "verbatim"
+
+export type MobileVoiceDictationMode = "hold" | "tap"
+
+export type MobileVoiceDictationState = "idle" | "opening" | "listening" | "transcribing" | "error"
+
+export type MobileVoiceMicPermission = "authorized" | "prompt" | "denied" | "restricted"
+
+export type MobileVoicePackLifecycleState =
+  | "ready"
+  | "not_downloaded"
+  | "downloading"
+  | "verifying"
+  | "loading"
+  | "error"
+
+export interface MobileVoiceModelPackSummary {
+  readonly modelId: string
+  readonly label: string
+  readonly family: "apple_speech" | "psionic_whisper" | "psionic_parakeet"
+  readonly sizeBytes: number
+  readonly downloadedBytes: number
+  readonly state: MobileVoicePackLifecycleState
+  readonly sha256Verified: boolean
+  readonly multilingual: boolean
+  readonly builtInZeroDownload: boolean
+  readonly active: boolean
+  readonly error?: string | undefined
+}
+
+export interface MobileVoiceStatus {
+  readonly activeModelId: string
+  readonly preferredBackend: MobileZealotBackendMode
+  readonly activeBackend: string
+  readonly micPermission: MobileVoiceMicPermission
+  readonly dictationState: MobileVoiceDictationState
+  readonly activeEpoch: number
+  readonly duplexActive: boolean
+  readonly appleSpeechOnDeviceAvailable: boolean
+  readonly storagePath: string
+  readonly excludedFromBackup: boolean
+  readonly cleanMmapBytes: number
+  readonly dirtyRssBytes: number
+  readonly availHeadroomBytes: number
+  readonly vocabularyCount: number
+  readonly lastRtf?: number | undefined
+  readonly lastDecodeMs?: number | undefined
+  readonly lastError?: string | undefined
+  readonly models: ReadonlyArray<MobileVoiceModelPackSummary>
+}
+
+export interface MobileVoiceDictationResult {
+  readonly epoch: number
+  readonly rawText: string
+  readonly cleanedText: string
+  readonly text: string
+  readonly style: MobileVoiceStyle
+  readonly durationMs: number
+  readonly decodeMs: number
+  readonly modelId: string
+  readonly backend: string
+  readonly silentSkipped?: boolean | undefined
+  readonly cappedAt60s?: boolean | undefined
+  readonly cancelled?: boolean | undefined
+}
+
 export interface MobileVoiceDuplexEvent {
-  readonly kind: "state" | "vad" | "barge_in" | "transcript" | "audio_out" | "error"
-  readonly state?: "idle" | "listening" | "thinking" | "speaking" | "muted" | undefined
+  readonly kind:
+    | "state"
+    | "vad"
+    | "barge_in"
+    | "transcript"
+    | "audio_out"
+    | "error"
+    | "dictation_state"
+    | "dictation_partial"
+    | "dictation_result"
+    | "model_progress"
+  readonly state?:
+    | "idle"
+    | "opening"
+    | "listening"
+    | "transcribing"
+    | "thinking"
+    | "speaking"
+    | "muted"
+    | "error"
+    | undefined
+  readonly epoch?: number | undefined
+  readonly dictationMode?: MobileVoiceDictationMode | undefined
+  readonly elapsedMs?: number | undefined
+  readonly barsQ8?: ReadonlyArray<number> | undefined
+  readonly stable?: string | undefined
+  readonly tentative?: string | undefined
+  readonly rawText?: string | undefined
+  readonly durationMs?: number | undefined
+  readonly decodeMs?: number | undefined
+  readonly modelId?: string | undefined
+  readonly backend?: string | undefined
+  readonly silentSkipped?: boolean | undefined
+  readonly cappedAt60s?: boolean | undefined
+  readonly reason?: string | undefined
+  readonly downloadedBytes?: number | undefined
+  readonly totalBytes?: number | undefined
+  readonly speedMbps?: number | undefined
+  readonly sha256Verified?: boolean | undefined
   readonly micRmsQ15?: number | undefined
   readonly speakerRefRmsQ15?: number | undefined
   readonly latencyMs?: number | undefined
@@ -582,6 +692,17 @@ export interface MobileBridgeRpcParams {
   readonly intensity?: number | undefined
   readonly reducedMotion?: boolean | undefined
   readonly accentRgb?: readonly [number, number, number] | undefined
+  readonly modelId?: string | undefined
+  readonly allowCellular?: boolean | undefined
+  readonly gesture?: "press" | "tap" | undefined
+  readonly language?: string | undefined
+  readonly voiceStyle?: MobileVoiceStyle | undefined
+  readonly audioCues?: boolean | undefined
+  readonly repoTerms?: ReadonlyArray<string> | undefined
+  readonly workspacePaths?: ReadonlyArray<string> | undefined
+  readonly epoch?: number | undefined
+  readonly heldMs?: number | undefined
+  readonly vocabularyTsv?: string | undefined
 }
 
 export interface MobileBridgeRpcResult {
@@ -626,4 +747,8 @@ export interface MobileBridgeRpcResult {
   readonly surfaceId?: string | undefined
   readonly scene?: "none" | "psionic-pair" | undefined
   readonly visible?: boolean | undefined
+  readonly voiceStatus?: MobileVoiceStatus | undefined
+  readonly dictation?: MobileVoiceDictationResult | undefined
+  readonly epoch?: number | undefined
+  readonly dictationMode?: MobileVoiceDictationMode | undefined
 }

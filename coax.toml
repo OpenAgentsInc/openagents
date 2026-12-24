@@ -1,3 +1,17 @@
 [packages]
 coax = "vendor/coax/coax/lib"
-psionic = "vendor/psionic/psionic/lib"
+
+[packages.psionic]
+path = "vendor/psionic/psionic/lib"
+allow_foreign = true
+foreign_symbols = [
+  "cxwh_linear",
+  "cxwh_attend",
+  "cxwh_mel",
+  "cxwh_step",
+  "cxwh_norm",
+  "cxwh_store",
+  "cxwh_slots",
+  "cxwh_qkv",
+  "cxwh_rules",
+]

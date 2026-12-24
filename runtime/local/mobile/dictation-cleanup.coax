@@ -1,0 +1,803 @@
+#authority;
+#run_steps 250000000;
+
+// Deterministic #authority code-safe dictation cleanup (#15073).
+// Preserves surface-locked tokens (paths, @mentions, snake_case, inline `code`,
+// --flags, camelCase, decimals/semver, URLs, CJK, and all negation words),
+// enforces all-delete filler restoration, and transforms spoken developer cues
+// in Code style (0) while leaving Prose (1) and Verbatim (2) safe.
+
+DCL_STYLE_CODE     :: 0;
+DCL_STYLE_PROSE    :: 1;
+DCL_STYLE_VERBATIM :: 2;
+
+DclSpan :: struct {
+  ok: bool;
+  start: int;
+  end: int;
+  next_pos: int;
+  has_nl: bool;
+  has_para: bool;
+}
+
+DclMatch :: struct {
+  ok: bool;
+  path: string;
+}
+
+dcl_ascii_lower :: (c: u8) -> u8 #effects(traps) {
+  if c >= 'A' && c <= 'Z' { return c + 32; }
+  return c;
+}
+
+dcl_ascii_upper :: (c: u8) -> u8 #effects(traps) {
+  if c >= 'a' && c <= 'z' { return c - 32; }
+  return c;
+}
+
+dcl_is_ws :: (c: u8) -> bool #pure {
+  return c == ' ' || c == '\t' || c == '\r' || c == '\n';
+}
+
+dcl_is_outer_punct :: (c: u8) -> bool #pure {
+  return c == ',' || c == '.' || c == '?' || c == '!' || c == ':' || c == ';' || c == '(' || c == ')';
+}
+
+dcl_eq_ci_lit :: (s: string, lower_lit: string) -> bool #effects(reads, traps) {
+  if s.count != lower_lit.count { return false; }
+  for i: 0..<s.count {
+    if dcl_ascii_lower(s[i]) != lower_lit[i] { return false; }
+  }
+  return true;
+}
+
+dcl_eq_ci :: (a: string, b: string) -> bool #effects(reads, traps) {
+  if a.count != b.count { return false; }
+  for i: 0..<a.count {
+    if dcl_ascii_lower(a[i]) != dcl_ascii_lower(b[i]) { return false; }
+  }
+  return true;
+}
+
+dcl_is_negation_core :: (core: string) -> bool #effects(reads, traps) {
+  return dcl_eq_ci_lit(core, "no")
+    || dcl_eq_ci_lit(core, "not")
+    || dcl_eq_ci_lit(core, "never")
+    || dcl_eq_ci_lit(core, "none")
+    || dcl_eq_ci_lit(core, "nothing")
+    || dcl_eq_ci_lit(core, "without")
+    || dcl_eq_ci_lit(core, "don't")
+    || dcl_eq_ci_lit(core, "dont")
+    || dcl_eq_ci_lit(core, "can't")
+    || dcl_eq_ci_lit(core, "cant")
+    || dcl_eq_ci_lit(core, "won't")
+    || dcl_eq_ci_lit(core, "wont");
+}
+
+dcl_surface_locked :: (token: string) -> bool #export_c #effects(reads, traps) {
+  if token.count <= 0 { return false; } // mutant: equivalent // safe Coax string slices always have count >= 0; <= 0 guards raw C coax_string callers
+  has_lower := false;
+  has_internal_upper := false;
+  for i: 0..<token.count {
+    c := token[i];
+    if c == '/' || c == '\\' || c == '@' || c == '_' || c == '`' {
+      return true;
+    }
+    if c >= 'a' && c <= 'z' { has_lower = true; }
+    if i > 0 && c >= 'A' && c <= 'Z' { has_internal_upper = true; }
+  }
+  if has_lower && has_internal_upper { return true; }
+  if token.count >= 3 && token[0] == '-' && token[1] == '-' {
+    return true;
+  }
+  if token.count >= 3 {
+    for i: 0..<token.count - 2 {
+      b0 := token[i];
+      b1 := token[i + 1];
+      b2 := token[i + 2];
+      if b0 >= '0' && b0 <= '9' && b1 == '.' && b2 >= '0' && b2 <= '9' {
+        return true;
+      }
+      if b0 >= 0xE3 && b0 <= 0xE9 && b1 >= 0x80 && b1 <= 0xBF && b2 >= 0x80 && b2 <= 0xBF {
+        return true;
+      }
+    }
+  }
+  start := 0;
+  while start < token.count && dcl_is_outer_punct(token[start]) {
+    start += 1;
+  }
+  if start == token.count { return false; }
+  end := token.count;
+  while dcl_is_outer_punct(token[end - 1]) {
+    end -= 1;
+  }
+  return dcl_is_negation_core(token[start..<end]);
+}
+
+dcl_is_filler :: (tok: string) -> bool #effects(reads, traps) {
+  if dcl_surface_locked(tok) { return false; }
+  return dcl_eq_ci_lit(tok, "uh")
+    || dcl_eq_ci_lit(tok, "um")
+    || dcl_eq_ci_lit(tok, "erm")
+    || dcl_eq_ci_lit(tok, "uh,")
+    || dcl_eq_ci_lit(tok, "um,")
+    || dcl_eq_ci_lit(tok, "erm,");
+}
+
+dcl_is_unlocked_word :: (tok: string, lower_lit: string) -> bool #effects(reads, traps) {
+  if dcl_surface_locked(tok) { return false; }
+  return dcl_eq_ci_lit(tok, lower_lit);
+}
+
+dcl_is_trailing_comma_or_dot :: (c: u8) -> bool #pure {
+  return c == '.' || c == ',';
+}
+
+dcl_valid_mid_arg :: (tok: string) -> bool #effects(reads, traps) {
+  if dcl_surface_locked(tok) { return false; }
+  return !dcl_is_trailing_comma_or_dot(tok[tok.count - 1]);
+}
+
+dcl_final_arg_core_len :: (tok: string) -> int #effects(reads, traps) {
+  if dcl_surface_locked(tok) { return 0; }
+  if dcl_is_trailing_comma_or_dot(tok[tok.count - 1]) {
+    return tok.count - 1;
+  }
+  return tok.count;
+}
+
+dcl_next_span :: (raw: string, from_pos: int, skip_fillers: bool) -> DclSpan #effects(reads, traps) {
+  pos := from_pos;
+  nl_count := 0;
+  while true {
+    while pos < raw.count && dcl_is_ws(raw[pos]) {
+      if raw[pos] == '\n' { nl_count += 1; }
+      pos += 1;
+    }
+    if pos >= raw.count { // mutant: equivalent // pos advances by 1 up to raw.count; >= also guards callers passing from_pos == raw.count
+      empty: DclSpan;
+      return empty;
+    }
+    tok_start := pos;
+    while pos < raw.count && !dcl_is_ws(raw[pos]) {
+      pos += 1;
+    }
+    tok := raw[tok_start..<pos];
+    if !skip_fillers || !dcl_is_filler(tok) {
+      return DclSpan.{
+        ok = true,
+        start = tok_start,
+        end = pos,
+        next_pos = pos,
+        has_nl = nl_count >= 1,
+        has_para = nl_count >= 2
+      };
+    }
+  }
+  empty_tail: DclSpan;
+  return empty_tail;
+}
+
+dcl_push_byte :: (out: [] u8, pos: int, b: u8) -> int #effects(reads, writes, traps) {
+  if pos < 0 || pos >= out.count { return -1; }
+  out[pos] = b;
+  return pos + 1;
+}
+
+dcl_push_str :: (out: [] u8, pos: int, s: string) -> int #effects(reads, writes, traps) {
+  cur := pos;
+  for c: s {
+    cur = dcl_push_byte(out, cur, c);
+  }
+  return cur;
+}
+
+dcl_push_lower :: (out: [] u8, pos: int, s: string) -> int #effects(reads, writes, traps) {
+  cur := pos;
+  for c: s {
+    cur = dcl_push_byte(out, cur, dcl_ascii_lower(c));
+  }
+  return cur;
+}
+
+dcl_push_title :: (out: [] u8, pos: int, s: string) -> int #effects(reads, writes, traps) {
+  cur := dcl_push_byte(out, pos, dcl_ascii_upper(s[0]));
+  return dcl_push_lower(out, cur, s[1..<s.count]);
+}
+
+dcl_basename_matches :: (base: string, w1: string, w2: string, ext: string) -> bool #effects(reads, traps) {
+  if w2.count == 0 {
+    return base.count == w1.count + 1 + ext.count
+      && dcl_eq_ci(base[0..<w1.count], w1)
+      && base[w1.count] == '.'
+      && dcl_eq_ci(base[w1.count + 1..<base.count], ext);
+  }
+  joined_len := w1.count + w2.count + 1 + ext.count;
+  if base.count == joined_len {
+    return dcl_eq_ci(base[0..<w1.count], w1)
+      && dcl_eq_ci(base[w1.count..<w1.count + w2.count], w2)
+      && base[w1.count + w2.count] == '.'
+      && dcl_eq_ci(base[w1.count + w2.count + 1..<base.count], ext);
+  }
+  sep_len := joined_len + 1;
+  if base.count == sep_len {
+    sep := base[w1.count];
+    return (sep == '-' || sep == '_')
+      && dcl_eq_ci(base[0..<w1.count], w1)
+      && dcl_eq_ci(base[w1.count + 1..<w1.count + 1 + w2.count], w2)
+      && base[w1.count + 1 + w2.count] == '.'
+      && dcl_eq_ci(base[w1.count + 1 + w2.count + 1..<base.count], ext);
+  }
+  return false;
+}
+
+dcl_find_workspace_path :: (workspace_paths_nl: string, w1: string, w2: string, ext: string) -> DclMatch #effects(reads, traps) {
+  line_start := 0;
+  for i: 0..<workspace_paths_nl.count + 1 {
+    if i == workspace_paths_nl.count || workspace_paths_nl[i] == '\n' {
+      line_end := i;
+      if line_end > line_start && workspace_paths_nl[line_end - 1] == '\r' {
+        line_end -= 1;
+      }
+      line := workspace_paths_nl[line_start..<line_end];
+      base_start := 0;
+      for k: 0..<line.count {
+        if line[k] == '/' { base_start = k + 1; }
+      }
+      if dcl_basename_matches(line[base_start..<line.count], w1, w2, ext) {
+        return DclMatch.{ok = true, path = line};
+      }
+      line_start = i + 1;
+    }
+  }
+  miss: DclMatch;
+  return miss;
+}
+
+dcl_push_at_file :: (
+  out: [] u8,
+  pos: int,
+  workspace_paths_nl: string,
+  w1: string,
+  w2: string,
+  tok_last: string,
+  last_core_len: int
+) -> int #effects(reads, writes, traps) {
+  ext := tok_last[0..<last_core_len];
+  trail := tok_last[last_core_len..<tok_last.count];
+  cur := dcl_push_byte(out, pos, '@');
+  matched := dcl_find_workspace_path(workspace_paths_nl, w1, w2, ext);
+  if matched.ok {
+    cur = dcl_push_str(out, cur, matched.path);
+  } else {
+    cur = dcl_push_lower(out, cur, w1);
+    cur = dcl_push_lower(out, cur, w2);
+    cur = dcl_push_byte(out, cur, '.');
+    cur = dcl_push_lower(out, cur, ext);
+  }
+  return dcl_push_str(out, cur, trail);
+}
+
+dcl_write_verbatim :: (raw: string, out: [] u8) -> int #effects(reads, writes, traps) {
+  pos := 0;
+  out_pos := 0;
+  emitted := false;
+  while true {
+    sp := dcl_next_span(raw, pos, false);
+    if !sp.ok { return out_pos; }
+    if emitted {
+      if sp.has_para {
+        out_pos = dcl_push_str(out, out_pos, "\n\n");
+      } else if sp.has_nl {
+        out_pos = dcl_push_byte(out, out_pos, '\n');
+      } else {
+        out_pos = dcl_push_byte(out, out_pos, ' ');
+      }
+    }
+    out_pos = dcl_push_str(out, out_pos, raw[sp.start..<sp.end]);
+    emitted = true;
+    pos = sp.next_pos;
+  }
+  return out_pos;
+}
+
+dcl_clean_dictation :: (
+  raw: string,
+  style: int,
+  workspace_paths_nl: string,
+  out: [] u8
+) -> int #export_c #effects(all) {
+  if style < DCL_STYLE_CODE || style > DCL_STYLE_VERBATIM { return -1; }
+  first_raw := dcl_next_span(raw, 0, false);
+  if !first_raw.ok { return 0; }
+  if style == DCL_STYLE_VERBATIM {
+    return dcl_write_verbatim(raw, out);
+  }
+
+  pos := 0;
+  out_pos := 0;
+  has_output := false;
+  need_sep := false;
+  at_line_start := true;
+
+  while true {
+    t0 := dcl_next_span(raw, pos, true);
+    if !t0.ok { break; }
+    tok0 := raw[t0.start..<t0.end];
+
+    if need_sep && t0.has_nl {
+      at_line_start = true;
+    }
+
+    if style == DCL_STYLE_CODE && dcl_is_unlocked_word(tok0, "new") {
+      t1_nl := dcl_next_span(raw, t0.next_pos, true);
+      if t1_nl.ok && !t1_nl.has_nl {
+        tok1_nl := raw[t1_nl.start..<t1_nl.end];
+        if dcl_is_unlocked_word(tok1_nl, "paragraph") {
+          out_pos = dcl_push_str(out, out_pos, "\n\n");
+          has_output = true;
+          need_sep = false;
+          at_line_start = true;
+          pos = t1_nl.next_pos;
+          continue;
+        }
+        if dcl_is_unlocked_word(tok1_nl, "line") {
+          out_pos = dcl_push_byte(out, out_pos, '\n');
+          has_output = true;
+          need_sep = false;
+          at_line_start = true;
+          pos = t1_nl.next_pos;
+          continue;
+        }
+      }
+    }
+
+    if need_sep {
+      if t0.has_para {
+        out_pos = dcl_push_str(out, out_pos, "\n\n");
+      } else if t0.has_nl {
+        out_pos = dcl_push_byte(out, out_pos, '\n');
+      } else {
+        out_pos = dcl_push_byte(out, out_pos, ' ');
+      }
+    }
+    has_output = true;
+    need_sep = true;
+    was_line_start := at_line_start;
+    at_line_start = false;
+
+    if style == DCL_STYLE_CODE {
+      t1 := dcl_next_span(raw, t0.next_pos, true);
+      if t1.ok && !t1.has_nl {
+        tok1 := raw[t1.start..<t1.end];
+
+        // 1. Leading "slash <word>" at utterance/line start -> "/<word_lower>"
+        if was_line_start && dcl_is_unlocked_word(tok0, "slash") {
+          c1 := dcl_final_arg_core_len(tok1);
+          if c1 > 0 {
+            out_pos = dcl_push_byte(out, out_pos, '/');
+            out_pos = dcl_push_lower(out, out_pos, tok1[0..<c1]);
+            out_pos = dcl_push_str(out, out_pos, tok1[c1..<tok1.count]);
+            pos = t1.next_pos;
+            continue;
+          }
+        }
+
+        // 2. "dash dash <word>" -> "--<word_lower>"
+        if dcl_is_unlocked_word(tok0, "dash") && dcl_is_unlocked_word(tok1, "dash") {
+          t2 := dcl_next_span(raw, t1.next_pos, true);
+          if t2.ok && !t2.has_nl {
+            tok2 := raw[t2.start..<t2.end];
+            c2 := dcl_final_arg_core_len(tok2);
+            if c2 > 0 {
+              out_pos = dcl_push_str(out, out_pos, "--");
+              out_pos = dcl_push_lower(out, out_pos, tok2[0..<c2]);
+              out_pos = dcl_push_str(out, out_pos, tok2[c2..<tok2.count]);
+              pos = t2.next_pos;
+              continue;
+            }
+          }
+        }
+
+        // 3. "snake|camel|kebab case <w1> <w2>"
+        is_snake := dcl_is_unlocked_word(tok0, "snake");
+        is_camel := dcl_is_unlocked_word(tok0, "camel");
+        is_kebab := dcl_is_unlocked_word(tok0, "kebab");
+        if (is_snake || is_camel || is_kebab) && dcl_is_unlocked_word(tok1, "case") {
+          t2 := dcl_next_span(raw, t1.next_pos, true);
+          if t2.ok && !t2.has_nl {
+            tok2 := raw[t2.start..<t2.end];
+            if dcl_valid_mid_arg(tok2) {
+              t3 := dcl_next_span(raw, t2.next_pos, true);
+              if t3.ok && !t3.has_nl {
+                tok3 := raw[t3.start..<t3.end];
+                c3 := dcl_final_arg_core_len(tok3);
+                if c3 > 0 {
+                  out_pos = dcl_push_lower(out, out_pos, tok2);
+                  if is_snake {
+                    out_pos = dcl_push_byte(out, out_pos, '_');
+                    out_pos = dcl_push_lower(out, out_pos, tok3[0..<c3]);
+                  } else if is_camel {
+                    out_pos = dcl_push_title(out, out_pos, tok3[0..<c3]);
+                  } else {
+                    out_pos = dcl_push_byte(out, out_pos, '-');
+                    out_pos = dcl_push_lower(out, out_pos, tok3[0..<c3]);
+                  }
+                  out_pos = dcl_push_str(out, out_pos, tok3[c3..<tok3.count]);
+                  pos = t3.next_pos;
+                  continue;
+                }
+              }
+            }
+          }
+        }
+
+        // 4. "backtick <w1> dot <w2>" or "backtick <w1>" (trailing ., placed outside `)
+        if dcl_is_unlocked_word(tok0, "backtick") {
+          if dcl_valid_mid_arg(tok1) {
+            t2 := dcl_next_span(raw, t1.next_pos, true);
+            if t2.ok && !t2.has_nl && dcl_is_unlocked_word(raw[t2.start..<t2.end], "dot") {
+              t3 := dcl_next_span(raw, t2.next_pos, true);
+              if t3.ok && !t3.has_nl {
+                tok3 := raw[t3.start..<t3.end];
+                c3 := dcl_final_arg_core_len(tok3);
+                if c3 > 0 {
+                  out_pos = dcl_push_byte(out, out_pos, '`');
+                  out_pos = dcl_push_str(out, out_pos, tok1);
+                  out_pos = dcl_push_byte(out, out_pos, '.');
+                  out_pos = dcl_push_str(out, out_pos, tok3[0..<c3]);
+                  out_pos = dcl_push_byte(out, out_pos, '`');
+                  out_pos = dcl_push_str(out, out_pos, tok3[c3..<tok3.count]);
+                  pos = t3.next_pos;
+                  continue;
+                }
+              }
+            }
+          }
+          c1 := dcl_final_arg_core_len(tok1);
+          if c1 > 0 {
+            out_pos = dcl_push_byte(out, out_pos, '`');
+            out_pos = dcl_push_str(out, out_pos, tok1[0..<c1]);
+            out_pos = dcl_push_byte(out, out_pos, '`');
+            out_pos = dcl_push_str(out, out_pos, tok1[c1..<tok1.count]);
+            pos = t1.next_pos;
+            continue;
+          }
+        }
+
+        // 5. "at <w1> dot <w2>" or "at <w1> <w2> dot <w3>" -> workspace path match or fallback
+        if dcl_is_unlocked_word(tok0, "at") && dcl_valid_mid_arg(tok1) {
+          t2 := dcl_next_span(raw, t1.next_pos, true);
+          if t2.ok && !t2.has_nl {
+            tok2 := raw[t2.start..<t2.end];
+            if dcl_is_unlocked_word(tok2, "dot") {
+              t3 := dcl_next_span(raw, t2.next_pos, true);
+              if t3.ok && !t3.has_nl {
+                tok3 := raw[t3.start..<t3.end];
+                c3 := dcl_final_arg_core_len(tok3);
+                if c3 > 0 {
+                  out_pos = dcl_push_at_file(out, out_pos, workspace_paths_nl, tok1, "", tok3, c3);
+                  pos = t3.next_pos;
+                  continue;
+                }
+              }
+            } else if dcl_valid_mid_arg(tok2) {
+              t3 := dcl_next_span(raw, t2.next_pos, true);
+              if t3.ok && !t3.has_nl && dcl_is_unlocked_word(raw[t3.start..<t3.end], "dot") {
+                t4 := dcl_next_span(raw, t3.next_pos, true);
+                if t4.ok && !t4.has_nl {
+                  tok4 := raw[t4.start..<t4.end];
+                  c4 := dcl_final_arg_core_len(tok4);
+                  if c4 > 0 {
+                    out_pos = dcl_push_at_file(out, out_pos, workspace_paths_nl, tok1, tok2, tok4, c4);
+                    pos = t4.next_pos;
+                    continue;
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    out_pos = dcl_push_str(out, out_pos, tok0);
+    pos = t0.next_pos;
+  }
+
+  if !has_output {
+    return dcl_write_verbatim(raw, out);
+  }
+  return out_pos;
+}
+
+#test "dcl_surface_locked protects code symbols, flags, camelCase, decimals, URLs, CJK, and all 12 negation words" {
+  #assert !dcl_surface_locked("");
+  #assert !dcl_surface_locked("hello");
+  #assert !dcl_surface_locked("Hello");
+  #assert !dcl_surface_locked("HTTP");
+  #assert !dcl_surface_locked("uh-huh");
+  #assert !dcl_surface_locked("mm-hmm");
+  #assert !dcl_surface_locked("uh");
+  #assert !dcl_surface_locked("um,");
+  #assert !dcl_surface_locked("...");
+  #assert !dcl_surface_locked("()");
+
+  // ASCII & CI equality helper boundaries
+  #assert dcl_ascii_lower('@') == '@';
+  #assert dcl_ascii_lower('A') == 'a';
+  #assert dcl_ascii_lower('Z') == 'z';
+  #assert dcl_ascii_lower('[') == '[';
+  #assert dcl_ascii_upper('`') == '`';
+  #assert dcl_ascii_upper('a') == 'A';
+  #assert dcl_ascii_upper('z') == 'Z';
+  #assert dcl_ascii_upper('{') == '{';
+  #assert dcl_eq_ci("AbC", "aBc");
+  #assert !dcl_eq_ci("Ab", "AbC");
+  #assert !dcl_eq_ci("XbC", "AbC");
+  #assert !dcl_eq_ci("AbX", "AbC");
+
+  // 1. Code characters: '/', '\', '@', '_', '`' + URLs ("://")
+  #assert dcl_surface_locked("src/app.ts");
+  #assert dcl_surface_locked("/plan");
+  #assert dcl_surface_locked("C:\\work\\file");
+  #assert dcl_surface_locked("@bridge.ts");
+  #assert dcl_surface_locked("user_id");
+  #assert dcl_surface_locked("`code`");
+  #assert dcl_surface_locked("https://downloads.openagents.com/model.bin");
+  #assert dcl_surface_locked("http://127.0.0.1:8080");
+
+  // 2. --flag with length >= 3
+  #assert !dcl_surface_locked("-");
+  #assert !dcl_surface_locked("--");
+  #assert !dcl_surface_locked("-ab");
+  #assert !dcl_surface_locked("a-b");
+  #assert dcl_surface_locked("--p");
+  #assert dcl_surface_locked("--port");
+
+  // 3. Internal camelCase transition ('A'..'Z' at i > 0 with at least one 'a'..'z')
+  #assert dcl_surface_locked("hostId");
+  #assert dcl_surface_locked("MobileBridgeHost");
+  #assert dcl_surface_locked("setRangeText");
+  #assert dcl_surface_locked("bypassPermissions");
+  #assert dcl_surface_locked("aA");
+  #assert dcl_surface_locked("aZ");
+  #assert dcl_surface_locked("zA");
+  #assert !dcl_surface_locked("Az");
+  #assert !dcl_surface_locked("{A");
+  #assert !dcl_surface_locked("a[");
+  #assert !dcl_surface_locked("a!");
+
+  // 4. Decimal / semver digit.digit
+  #assert dcl_surface_locked("0.0");
+  #assert dcl_surface_locked("9.9");
+  #assert dcl_surface_locked("3.14");
+  #assert dcl_surface_locked("v0.7.0");
+  #assert !dcl_surface_locked("3.");
+  #assert !dcl_surface_locked(".5");
+  #assert !dcl_surface_locked("-.5");
+  #assert !dcl_surface_locked(":.5");
+  #assert !dcl_surface_locked("0.-");
+  #assert !dcl_surface_locked("0.:");
+  #assert !dcl_surface_locked("a.b");
+
+  // 5. UTF-8 3-byte CJK lead byte 0xE3..0xE9 + continuation 0x80..0xBF
+  cjk_lo := [3] u8.[0xE3, 0x80, 0x80];
+  cjk_hi := [3] u8.[0xE9, 0xBF, 0xBF];
+  cjk_tail := [4] u8.['x', 0xE4, 0xB8, 0xAD];
+  cjk_e2 := [3] u8.[0xE2, 0x80, 0x99];
+  cjk_ea := [3] u8.[0xEA, 0x80, 0x80];
+  cjk_b1_lo := [3] u8.[0xE4, 0x7F, 0x80];
+  cjk_b1_hi := [3] u8.[0xE4, 0xC0, 0x80];
+  cjk_b2_lo := [3] u8.[0xE4, 0x80, 0x7F];
+  cjk_b2_hi := [3] u8.[0xE4, 0x80, 0xC0];
+  cjk_trunc := [2] u8.[0xE4, 0x80];
+  #assert dcl_surface_locked(cast(string) cjk_lo[..]);
+  #assert dcl_surface_locked(cast(string) cjk_hi[..]);
+  #assert dcl_surface_locked(cast(string) cjk_tail[..]);
+  #assert !dcl_surface_locked(cast(string) cjk_e2[..]);
+  #assert !dcl_surface_locked(cast(string) cjk_ea[..]);
+  #assert !dcl_surface_locked(cast(string) cjk_b1_lo[..]);
+  #assert !dcl_surface_locked(cast(string) cjk_b1_hi[..]);
+  #assert !dcl_surface_locked(cast(string) cjk_b2_lo[..]);
+  #assert !dcl_surface_locked(cast(string) cjk_b2_hi[..]);
+  #assert !dcl_surface_locked(cast(string) cjk_trunc[..]);
+
+  // 6. All 12 negation words with outer sentence punctuation (.,?!:;())
+  #assert dcl_surface_locked("no");
+  #assert dcl_surface_locked(",No.");
+  #assert dcl_surface_locked("not?");
+  #assert dcl_surface_locked("!never!");
+  #assert dcl_surface_locked(":none;");
+  #assert dcl_surface_locked("(nothing)");
+  #assert dcl_surface_locked("WITHOUT");
+  #assert dcl_surface_locked("don't,");
+  #assert dcl_surface_locked("dont.");
+  #assert dcl_surface_locked("Can't!");
+  #assert dcl_surface_locked("cant");
+  #assert dcl_surface_locked("won't;");
+  #assert dcl_surface_locked("WONT");
+  #assert !dcl_surface_locked("#no");
+  #assert !dcl_surface_locked("no-");
+  #assert !dcl_surface_locked("note");
+}
+
+#test "dcl_clean_dictation enforces style validation, buffer capacity, Verbatim, Prose filler removal, and all-delete restoration" {
+  buf: [128] u8;
+  // Invalid style rejected; 1-char input works
+  #assert dcl_clean_dictation("hello", -1, "", buf[..]) == -1;
+  #assert dcl_clean_dictation("hello", 3, "", buf[..]) == -1;
+  n1 := dcl_clean_dictation("x", 0, "", buf[..]);
+  #assert n1 == 1 && (cast(string) buf[0..<n1]) == "x";
+
+  // Empty and whitespace-only inputs yield 0 even into 0-length output slice
+  #assert dcl_clean_dictation("", 0, "", buf[0..<0]) == 0;
+  #assert dcl_clean_dictation("  \t\r\n  ", 0, "", buf[0..<0]) == 0;
+  #assert dcl_clean_dictation("  \t\r\n  ", 2, "", buf[0..<0]) == 0;
+
+  // Verbatim (style == 2) preserves fillers & Spoken Cues verbatim while normalizing whitespace/newlines
+  nv := dcl_clean_dictation("  uh   slash plan \t\r\n  line two \n\n\n para three  ", 2, "", buf[..]);
+  #assert nv == 34 && (cast(string) buf[0..<nv]) == "uh slash plan\nline two\n\npara three";
+
+  // Prose (style == 1) strips standalone fillers ("uh", "um", "erm", "uh,", "um,", "erm,") AND keeps "new line" as literal prose
+  np1 := dcl_clean_dictation("Uh, slash plan um fix erm, a new line uh bug um,", 1, "", buf[..]);
+  #assert (cast(string) buf[0..<np1]) == "slash plan fix a new line bug";
+  np2 := dcl_clean_dictation("ERM hello\nuh\nworld\n\num\npara", 1, "", buf[..]);
+  #assert (cast(string) buf[0..<np2]) == "hello\n\nworld\n\npara";
+  // Surface-locked camelCase "uH" / "uM" is NEVER stripped as a filler!
+  np3 := dcl_clean_dictation("uH keep uM, intact", 1, "", buf[..]);
+  #assert (cast(string) buf[0..<np3]) == "uH keep uM, intact";
+  np4 := dcl_clean_dictation("uh-huh and mm-hmm", 0, "", buf[..]);
+  #assert (cast(string) buf[0..<np4]) == "uh-huh and mm-hmm";
+
+  // All-delete safety: filler-only utterances restore trimmed verbatim text instead of returning empty!
+  nad1 := dcl_clean_dictation("  uh  ", 0, "", buf[..]);
+  #assert (cast(string) buf[0..<nad1]) == "uh";
+  nad2 := dcl_clean_dictation("  Um,   uh  ", 1, "", buf[..]);
+  #assert (cast(string) buf[0..<nad2]) == "Um, uh";
+  #assert dcl_clean_dictation("uh", 0, "", buf[0..<2]) == 2;
+  #assert dcl_clean_dictation("uh", 0, "", buf[0..<1]) == -1;
+
+  // Exact output capacity boundaries
+  #assert dcl_clean_dictation("hello world", 2, "", buf[0..<11]) == 11;
+  #assert dcl_clean_dictation("hello world", 2, "", buf[0..<10]) == -1;
+  #assert dcl_clean_dictation("hello world", 1, "", buf[0..<11]) == 11;
+  #assert dcl_clean_dictation("hello world", 1, "", buf[0..<10]) == -1;
+  #assert dcl_clean_dictation("new line", 0, "", buf[0..<0]) == -1;
+  #assert dcl_clean_dictation("new paragraph", 0, "", buf[0..<1]) == -1;
+  #assert dcl_clean_dictation("camel case host id", 0, "", buf[0..<5]) == -1;
+}
+
+#test "dcl_clean_dictation Code style transforms developer cues, skips intra-cue fillers, preserves locked tokens, and resolves @workspace paths" {
+  buf: [256] u8;
+  ws := "root.ts\r\n/abs.ts\napps/psionic-mobile/src/bridge.ts\napps/psionic-mobile/src/ZeratulMode.ts\napps/psionic-mobile/src/voice-dictation.ts\napps/psionic-mobile/src/snake_file.py\napps/ab.c";
+
+  // Direct basename & workspace path edge boundaries (same-length mismatches on w1, w2, separator, and ext)
+  #assert dcl_basename_matches("bridge.ts", "bridge", "", "ts");
+  #assert !dcl_basename_matches("xridge.ts", "bridge", "", "ts");
+  #assert !dcl_basename_matches("bridge_ts", "bridge", "", "ts");
+  #assert !dcl_basename_matches("bridge.js", "bridge", "", "ts");
+  #assert dcl_basename_matches("ab.c", "a", "b", "c");
+  #assert !dcl_basename_matches("xb.c", "a", "b", "c");
+  #assert !dcl_basename_matches("ax.c", "a", "b", "c");
+  #assert !dcl_basename_matches("ab_c", "a", "b", "c");
+  #assert !dcl_basename_matches("ab.x", "a", "b", "c");
+  #assert dcl_basename_matches("a-b.c", "a", "b", "c");
+  #assert dcl_basename_matches("a_b.c", "a", "b", "c");
+  #assert !dcl_basename_matches("a+b.c", "a", "b", "c");
+  #assert !dcl_basename_matches("x-b.c", "a", "b", "c");
+  #assert !dcl_basename_matches("a-x.c", "a", "b", "c");
+  #assert !dcl_basename_matches("a-b_c", "a", "b", "c");
+  #assert !dcl_basename_matches("a-b.x", "a", "b", "c");
+  #assert !dcl_find_workspace_path("", "root", "", "ts").ok;
+  #assert dcl_find_workspace_path("\na.b", "a", "", "b").path == "a.b";
+  #assert dcl_find_workspace_path("root.ts\r\n", "root", "", "ts").path == "root.ts";
+  #assert dcl_find_workspace_path("/abs.ts", "abs", "", "ts").path == "/abs.ts";
+
+  // Leading "slash <word>" (including 1-char, filler inside cue, after raw newline, and after standalone "new line" / "new paragraph")
+  n := dcl_clean_dictation("Slash plan fix auth", 0, ws, buf[..]);
+  #assert (cast(string) buf[0..<n]) == "/plan fix auth";
+  n = dcl_clean_dictation("slash uh x,", 0, ws, buf[..]);
+  #assert (cast(string) buf[0..<n]) == "/x,";
+  n = dcl_clean_dictation("uh new uh line", 0, ws, buf[..]);
+  #assert (cast(string) buf[0..<n]) == "\n";
+  n = dcl_clean_dictation("uh new uh paragraph", 0, ws, buf[..]);
+  #assert (cast(string) buf[0..<n]) == "\n\n";
+  n = dcl_clean_dictation("new line foo bar", 0, ws, buf[..]);
+  #assert (cast(string) buf[0..<n]) == "\nfoo bar";
+  n = dcl_clean_dictation("keep slash review inline\nSlash compact", 0, ws, buf[..]);
+  #assert (cast(string) buf[0..<n]) == "keep slash review inline\n/compact";
+  n = dcl_clean_dictation("first new line slash review", 0, ws, buf[..]);
+  #assert (cast(string) buf[0..<n]) == "first\n/review";
+  n = dcl_clean_dictation("para one new paragraph slash status", 0, ws, buf[..]);
+  #assert (cast(string) buf[0..<n]) == "para one\n\n/status";
+
+  // "dash dash <word>", "snake case", "camel case", "kebab case" (with 1-char args, trailing punct, and intra-cue fillers)
+  n = dcl_clean_dictation("pass dash uh dash uh v, 8080", 0, ws, buf[..]);
+  #assert (cast(string) buf[0..<n]) == "pass --v, 8080";
+  n = dcl_clean_dictation("slash not", 0, ws, buf[..]);
+  #assert (cast(string) buf[0..<n]) == "slash not";
+  n = dcl_clean_dictation("snake case hostId id", 0, ws, buf[..]);
+  #assert (cast(string) buf[0..<n]) == "snake case hostId id";
+  n = dcl_clean_dictation("snake uh case uh a uh b,", 0, ws, buf[..]);
+  #assert (cast(string) buf[0..<n]) == "a_b,";
+  n = dcl_clean_dictation("camel case HOST ID.", 0, ws, buf[..]);
+  #assert (cast(string) buf[0..<n]) == "hostId.";
+  n = dcl_clean_dictation("kebab case Dry Run.", 0, ws, buf[..]);
+  #assert (cast(string) buf[0..<n]) == "dry-run.";
+  n = dcl_clean_dictation("other case a b", 0, ws, buf[..]);
+  #assert (cast(string) buf[0..<n]) == "other case a b";
+
+  // "backtick <w1> dot <w2>" and "backtick <w1>" (1-char, fillers, and trailing ., outside backtick)
+  n = dcl_clean_dictation("backtick uh x uh dot uh c", 0, ws, buf[..]);
+  #assert (cast(string) buf[0..<n]) == "`x.c`";
+  n = dcl_clean_dictation("Check backtick bridge dot ts, then backtick Q.", 0, ws, buf[..]);
+  #assert (cast(string) buf[0..<n]) == "Check `bridge.ts`, then `Q`.";
+
+  // "@workspace" path resolution (root, /abs, 2-part, 3-part joined PascalCase, kebab-case, snake_case, 1-char, and unmatched fallback)
+  n = dcl_clean_dictation("open at uh bridge uh dot uh ts", 0, ws, buf[..]);
+  #assert (cast(string) buf[0..<n]) == "open @apps/psionic-mobile/src/bridge.ts";
+  n = dcl_clean_dictation("at uh zeratul uh mode uh dot uh ts.", 0, ws, buf[..]);
+  #assert (cast(string) buf[0..<n]) == "@apps/psionic-mobile/src/ZeratulMode.ts.";
+  n = dcl_clean_dictation("at voice dictation dot ts,", 0, ws, buf[..]);
+  #assert (cast(string) buf[0..<n]) == "@apps/psionic-mobile/src/voice-dictation.ts,";
+  n = dcl_clean_dictation("at snake file dot py", 0, ws, buf[..]);
+  #assert (cast(string) buf[0..<n]) == "@apps/psionic-mobile/src/snake_file.py";
+  n = dcl_clean_dictation("at a b dot z", 0, ws, buf[..]);
+  #assert (cast(string) buf[0..<n]) == "@ab.z";
+  n = dcl_clean_dictation("at a dot z", 0, "README.md", buf[..]);
+  #assert (cast(string) buf[0..<n]) == "@a.z";
+
+  // Truncated cues, standalone '.' operands, newline boundaries, and surface-locked tokens NEVER get mangled
+  n = dcl_clean_dictation("slash .", 0, ws, buf[..]);
+  #assert (cast(string) buf[0..<n]) == "slash .";
+  n = dcl_clean_dictation("sLash plan", 0, ws, buf[..]);
+  #assert (cast(string) buf[0..<n]) == "sLash plan";
+  n = dcl_clean_dictation("slash\nplan", 0, ws, buf[..]);
+  #assert (cast(string) buf[0..<n]) == "slash\nplan";
+  n = dcl_clean_dictation("new\nline", 0, ws, buf[..]);
+  #assert (cast(string) buf[0..<n]) == "new\nline";
+  n = dcl_clean_dictation("dash dash .", 0, ws, buf[..]);
+  #assert (cast(string) buf[0..<n]) == "dash dash .";
+  n = dcl_clean_dictation("dash dash\nport", 0, ws, buf[..]);
+  #assert (cast(string) buf[0..<n]) == "dash dash\nport";
+  n = dcl_clean_dictation("snake case", 0, ws, buf[..]);
+  #assert (cast(string) buf[0..<n]) == "snake case";
+  n = dcl_clean_dictation("snake case\na b", 0, ws, buf[..]);
+  #assert (cast(string) buf[0..<n]) == "snake case\na b";
+  n = dcl_clean_dictation("snake case user, id", 0, ws, buf[..]);
+  #assert (cast(string) buf[0..<n]) == "snake case user, id";
+  n = dcl_clean_dictation("snake case user .", 0, ws, buf[..]);
+  #assert (cast(string) buf[0..<n]) == "snake case user .";
+  n = dcl_clean_dictation("snake case user\nid", 0, ws, buf[..]);
+  #assert (cast(string) buf[0..<n]) == "snake case user\nid";
+  n = dcl_clean_dictation("backtick a", 0, ws, buf[..]);
+  #assert (cast(string) buf[0..<n]) == "`a`";
+  n = dcl_clean_dictation("backtick .", 0, ws, buf[..]);
+  #assert (cast(string) buf[0..<n]) == "backtick .";
+  n = dcl_clean_dictation("backtick a\ndot b", 0, ws, buf[..]);
+  #assert (cast(string) buf[0..<n]) == "`a`\ndot b";
+  n = dcl_clean_dictation("backtick bridge, dot ts", 0, ws, buf[..]);
+  #assert (cast(string) buf[0..<n]) == "`bridge`, dot ts";
+  n = dcl_clean_dictation("backtick bridge dot .", 0, ws, buf[..]);
+  #assert (cast(string) buf[0..<n]) == "`bridge` dot .";
+  n = dcl_clean_dictation("backtick bridge dot\nts", 0, ws, buf[..]);
+  #assert (cast(string) buf[0..<n]) == "`bridge` dot\nts";
+  n = dcl_clean_dictation("at a", 0, ws, buf[..]);
+  #assert (cast(string) buf[0..<n]) == "at a";
+  n = dcl_clean_dictation("at a\ndot ts", 0, ws, buf[..]);
+  #assert (cast(string) buf[0..<n]) == "at a\ndot ts";
+  n = dcl_clean_dictation("at bridge dot .", 0, ws, buf[..]);
+  #assert (cast(string) buf[0..<n]) == "at bridge dot .";
+  n = dcl_clean_dictation("at bridge dot\nts", 0, ws, buf[..]);
+  #assert (cast(string) buf[0..<n]) == "at bridge dot\nts";
+  n = dcl_clean_dictation("at zeratul mode dot .", 0, ws, buf[..]);
+  #assert (cast(string) buf[0..<n]) == "at zeratul mode dot .";
+  n = dcl_clean_dictation("at zeratul mode\ndot ts", 0, ws, buf[..]);
+  #assert (cast(string) buf[0..<n]) == "at zeratul mode\ndot ts";
+  n = dcl_clean_dictation("at zeratul mode dot\nts", 0, ws, buf[..]);
+  #assert (cast(string) buf[0..<n]) == "at zeratul mode dot\nts";
+  n = dcl_clean_dictation("Do NOT touch MobileBridgeHost v0.7.0 or `setRangeText`!", 0, ws, buf[..]);
+  #assert (cast(string) buf[0..<n]) == "Do NOT touch MobileBridgeHost v0.7.0 or `setRangeText`!";
+}
