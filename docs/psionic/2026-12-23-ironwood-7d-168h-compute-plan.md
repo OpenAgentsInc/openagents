@@ -132,7 +132,7 @@ Per our anti-bloat rule, we **drop general text-generation pretraining for Drago
 | **Day 1** | `18–24h` | Export `Zealot-Large-350M` `ZTR1`/`FeQ8` + build `ZEG1` `0-VRAM` Engram tables (Coax errors, Effect v4 APIs, OWASP sinks) | `zealot-large-350m-v2/zealot-large-350m-q8.ztr1`, `engrams/*.zeg1` | \$36 |
 | **Day 2** *(Dec 24–25)* | `24–38h` | Mine 25K+ repo hard negatives + train 10-cartridge `ZCT1` v3 fleet on `96M` & `350M` under `MM-02` `Null(U)` | `cartridges-v3-96m/*.zct1`, `cartridges-v3-350m/*.zct1` | \$84 |
 | **Day 2** | `38–48h` | Train `Zealot-Embed-Code` (Matryoshka `64..768d`) + `Zealot-PRM` step critic | `zealot-embed-v1/`, `zealot-prm-v1/` | \$60 |
-| **Day 3** *(Dec 25–26)* | `48–66h` | **`Dragoon-Draft` (`DFlash2` `B=8..16`)** online hidden-state distillation directly from resident `PQ4A` (`Qwen4-35B-A3B`) | `dragoon-dflash2-pq4a-v1/` (`GGUF` + safetensors, target `2.5×–4×` speedup) | \$108 |
+| **Day 3** *(Dec 25–26)* | `48–56h` | **`Dragoon-Draft` (`DFlash2` `B=8` warm-started from `dflash2-v15-ie12`)** multi-block Soft-KL alignment onto `PQ4A v35/v36` + Zeratul `<exec_call>` *(reduced from `18h → 8h` thanks to existing `ie12` checkpoint!)* | `dragoon-dflash2-pq4a-v2/` (`753.7 MiB` safetensors, target `tau >= 6.5` coding) | \$48 |
 | **Day 3–4** *(Dec 26–27)* | `66–84h` | **`PQ4A v36_L11_24` Bounded-IPO Surgical LoRA (`var_keep=0.88`, `in_proj_qkv` locked bit-exact to `v35_L11_24`)** on verified TB 4.1 + Zeratul + `<exec_call>` traces | `pq4a-v36-lora/adapter_model.safetensors` (`~86 MB`) | \$108 |
 | **Day 4–5** *(Dec 27–28)* | `84–94h` | **DONE EARLY (Day 1 Host-CPU, `0h` TPU!)** — **Tassadar `W4` Rollout Factory (`OO-15`)** — 500K replay-verified `exec-vm-v1` traces (`89.69M` VM steps, `100.0%` exact replay) + 50K `<exec_call>` SFT pairs *(frees `10h` TPU for PQ4A/Zealot!)* | `tassadar-w4-corpus-500k/` (`45.51 MiB`) | \$0 |
 | **Day 5** | `94–106h` | **`Tassadar-Interface` adapter** (`PQ4A` `<exec_call>` LoRA + `Zealot-ExecRoute` `ZCT1`) | `tassadar-interface-pq4a-v1/`, `oa.zealot.exec-route.v1.zct1` | \$72 |
@@ -181,7 +181,11 @@ Trained on `oa-rsi-tpu7x-1t-s-168h-my0wv0ak` using zero-Python native Coax Stabl
     - **`code`:** `ppl2816 = 1.191`, **`ppl1408 = 1.198`** *(collapsed from `2.885`!)*, **`hiddenCos = 0.98254`** *(up from `0.74435`!)*
     - **`cli`:** `ppl2816 = 1.489`, **`ppl1408 = 1.506`** *(collapsed from `4.602`!)*, **`hiddenCos = 0.98101`** *(up from `0.72143`!)*
     - **`harness`:** `ppl2816 = 1.100`, **`ppl1408 = 1.102`** *(collapsed from `2.833`!)*, **`hiddenCos = 0.98105`** *(up from `0.74352`!)*
-    - *(Note: temporary `+0.05` bump on `ppl2816` during LR restart at `3e-4` while half-FFN catches up; cosine decay `3e-4 → 3e-5` over remaining `57.5k` steps drives both widths below `1.12`.)*
+  - `step 35,000` (GCS `609,247,543 B`, `sha256: bf9b1bef0aeb168c...`): `code` `ppl2816=1.192 / ppl1408=1.200 (cos=0.98541)`; `cli` `1.454 / 1.467 (cos=0.98422)`; `harness` `1.088 / 1.090 (cos=0.98438)`.
+  - `step 37,500` (GCS `609,248,046 B`, `1.70 GiB` total archived; now past `step 39,750` at **`115,058 tok/s`**):
+    - **`code`:** `ppl2816 = 1.173`, **`ppl1408 = 1.176`** *(half-FFN gap down to `+0.003`!)*, **`hiddenCos = 0.98715`**
+    - **`cli`:** `ppl2816 = 1.467`, `ppl1408 = 1.477`, **`hiddenCos = 0.98592`**
+    - **`harness`:** **`ppl2816 = 1.082`, `ppl1408 = 1.082`** *(exact tie at 3 decimal places!)*, **`hiddenCos = 0.98604`**
 
 ### Day 1 — Parallel Host-CPU Deliverables (Zero TPU Contention) — **COMPLETE & ARCHIVED TO GCS**
 
@@ -211,6 +215,9 @@ Trained on `oa-rsi-tpu7x-1t-s-168h-my0wv0ak` using zero-Python native Coax Stabl
    - Native C `exec-vm-v1` rollout generator executed **`500,000 / 500,000`** deterministic programs across 8 balanced families (`62,500` each: squares, sum, factorial, memfill/overwrite, Fibonacci, linear recurrence, unified-diff line/byte offsets, 3D dot product) totaling **`89,685,660` VM steps** with **`100.0000%` double-run exact replay** + **`50,000` `<exec_call>` SFT JSONL pairs** for Day 5 `Tassadar-Interface`.
    - Archived to `gs://openagentsgemini-psionic-ergo-us/zealot-v1/tassadar-w4-corpus-500k/` (`45.51 MiB`): `tassadar-w4-500k.t4v1` (`24,000,032 B`, `sha256: a2f3fcc99cbc1d0e...`), `tassadar-interface-sft-50k.jsonl` (`23,717,079 B`, `sha256: 8edb58ade68ebfa7...`), `tassadar-w4-receipt.json` (`sha256: ec73ff3dd65e5a80...`).
    - Also staged **Stage 5** (`verify_tassadar_ch233_ironwood.py`: `T = 1K..65,536` `BF16` vs `FP32` vs segmented `hull-v2` TPU hardware verification) into `run_day1_to_day2_chain.sh` and extended `gcs_ckpt_sync.sh` across all Day 1–5 output dirs.
-5. **Day 3 PQ4A Discovery & Adjustment:** Audited `psionic/docs/post-training/qwen4-surgical-lora-h2h.md` + `gs://openagentsgemini-psionic-mirror-us-central1/models/qwen4-35b-a3b/`. Latest promoted Surgical LoRA is already **`v35_L11_24`** (7/7 Spellbreaker `#1`, locking all 60 `linear_attn.in_proj_qkv` tensors bit-exact to `v15_L11_24` while adapting memoryless `linear_attn.out_proj` + `self_attn` readout). Day 3–4 Surgical LoRA target updated from `v25` → **`v36_L11_24`** warm-started from `v35_L11_24` (`--init-peft --nullspace-delta-only`, `linear_attn.in_proj_qkv` locked) via native zero-Python `qwen4-tpu-train.cc` (`Q4_TRAIN_BOUNDED_IPO`).
+5. **Day 3 PQ4A & `DFlash2` Discovery & Adjustment:**
+   - Audited `psionic/docs/post-training/qwen4-surgical-lora-h2h.md` + `psionic/docs/serving/dflash2-vs-eagle3-h2h.md`.
+   - Latest promoted Surgical LoRA is already **`v35_L11_24`** (7/7 Spellbreaker `#1`, locking all 60 `linear_attn.in_proj_qkv` tensors bit-exact to `v15_L11_24` while adapting memoryless `linear_attn.out_proj` + `self_attn` readout). Day 3–4 target updated to **`v36_L11_24`** warm-started from `v35_L11_24` via native zero-Python `psionic-qwen4-tpu-train` (`Q4_TRAIN_BOUNDED_IPO`).
+   - Latest `DFlash2` drafter is already **`dflash2-v15-ie12`** (`753.7 MiB`, `sha256: 40dd3fc7...`, `5,620`-trace multi-block full-vocab Soft-KL hitting `tau = 7.00` / `446.7 tok/s` Blackwell & `tau = 6.30` / `331.4 tok/s` H100). Warm-starting Day 3 `DFlash2` alignment from `dflash2-v15-ie12` onto `v35/v36` + Zeratul `<exec_call>` drops Day 3 `DFlash2` time from `18h → 8h` (freeing another `10h` / `\$60` for `Zealot-Large-350M` 10-cartridge v3 fleet + narrow Micro-Dragoons).
 
 
