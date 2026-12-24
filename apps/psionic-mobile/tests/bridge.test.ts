@@ -20,8 +20,8 @@ import {
 } from "../src/outboxAndBatcher.ts"
 
 describe("psionic-mobile Phase 1 bridge, outbox & batcher", () => {
-  it("provides a deterministic init snapshot, exposes all 40 bridge RPCs, and increments ping sequence", async () => {
-    expect(PSIONIC_MOBILE_RPC_METHODS.length).toBe(40)
+  it("provides a deterministic init snapshot, exposes all 41 bridge RPCs, and increments ping sequence", async () => {
+    expect(PSIONIC_MOBILE_RPC_METHODS.length).toBe(41)
     expect(PSIONIC_MOBILE_RPC_METHODS).toEqual(
       expect.arrayContaining([
         "boot.getInitSnapshot",
@@ -50,7 +50,8 @@ describe("psionic-mobile Phase 1 bridge, outbox & batcher", () => {
         "zealot.unload",
         "zealot.deleteModel",
         "zealot.probe",
-        "zealot.runBench"
+        "zealot.runBench",
+        "gpu.surface.set"
       ])
     )
     const snap = readMobileInitSnapshot()
@@ -63,6 +64,16 @@ describe("psionic-mobile Phase 1 bridge, outbox & batcher", () => {
 
     const listed = await invokeMobileBridgeRpc("hosts.list")
     expect(Array.isArray(listed.hosts)).toBe(true)
+
+    const gpu = await invokeMobileBridgeRpc("gpu.surface.set", {
+      surfaceId: "pair-backdrop",
+      scene: "psionic-pair",
+      visible: true
+    })
+    expect(gpu.gpuBackend).toBe("none")
+    expect(gpu.surfaceId).toBe("pair-backdrop")
+    expect(gpu.scene).toBe("psionic-pair")
+    expect(gpu.visible).toBe(true)
   })
 
   it("parses psioniccode://pair URIs and strips Bidi spoofing characters", () => {

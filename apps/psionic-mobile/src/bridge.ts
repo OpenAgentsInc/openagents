@@ -970,7 +970,11 @@ const parseBridgeRpcResult = (raw: unknown): MobileBridgeRpcResult => {
     zealotBench:
       typeof r["zealotBench"] === "object" && r["zealotBench"] !== null
         ? (r["zealotBench"] as MobileZealotBenchReceipt)
-        : undefined
+        : undefined,
+    gpuBackend: r["gpuBackend"] === "metal" || r["gpuBackend"] === "none" ? r["gpuBackend"] : undefined,
+    surfaceId: typeof r["surfaceId"] === "string" ? r["surfaceId"] : undefined,
+    scene: r["scene"] === "none" || r["scene"] === "psionic-pair" ? r["scene"] : undefined,
+    visible: typeof r["visible"] === "boolean" ? r["visible"] : undefined
   }
 }
 
@@ -1751,6 +1755,15 @@ async function runBrowserBridgeFallback(
       return await handleBrowserZealotRpc(method, params, (ev) => {
         for (const fn of zealotProgressListeners) fn(ev)
       })
+    }
+    case "gpu.surface.set": {
+      return {
+        ok: true,
+        gpuBackend: "none",
+        surfaceId: params.surfaceId ?? "pair-backdrop",
+        scene: params.scene ?? "none",
+        visible: params.visible ?? false
+      }
     }
   }
 }

@@ -99,8 +99,11 @@ final class MobileWebViewController: UIViewController, WKNavigationDelegate {
         let wv = WKWebView(frame: .zero, configuration: config)
         wv.translatesAutoresizingMaskIntoConstraints = false
         wv.isOpaque = false
-        wv.backgroundColor = Self.voidBackground
-        wv.scrollView.backgroundColor = Self.voidBackground
+        wv.backgroundColor = .clear
+        if #available(iOS 15.0, *) {
+            wv.underPageBackgroundColor = .clear
+        }
+        wv.scrollView.backgroundColor = .clear
         wv.scrollView.bounces = false
         wv.scrollView.contentInsetAdjustmentBehavior = .never
         wv.navigationDelegate = self
@@ -119,6 +122,7 @@ final class MobileWebViewController: UIViewController, WKNavigationDelegate {
             wv.topAnchor.constraint(equalTo: view.topAnchor),
             wv.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         ])
+        bridgeHost.gpuCompositor.attach(behind: wv, in: view)
 
         wv.load(URLRequest(url: entryURL))
     }

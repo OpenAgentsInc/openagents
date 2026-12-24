@@ -101,7 +101,8 @@ pmc_admit_rpc :: (method: string) -> bool #export_c #effects(reads, traps) {
     || method == "zealot.unload"
     || method == "zealot.deleteModel"
     || method == "zealot.probe"
-    || method == "zealot.runBench";
+    || method == "zealot.runBench"
+    || method == "gpu.surface.set";
 }
 
 pmc_admit_scheme_path :: (host: string, rel_path: string) -> bool #export_c #effects(reads, traps) {
@@ -306,6 +307,8 @@ pmc_fuzzy_score :: (candidate: string, query: string) -> int #export_c #effects(
   #assert pmc_admit_rpc("zealot.deleteModel");
   #assert pmc_admit_rpc("zealot.probe");
   #assert pmc_admit_rpc("zealot.runBench");
+  #assert pmc_admit_rpc("gpu.surface.set");
+  #assert !pmc_admit_rpc("gpu.surface.exec");
   #assert !pmc_admit_rpc("");
   #assert !pmc_admit_rpc("core.ping2");
   #assert !pmc_admit_rpc("hosts.unknown");

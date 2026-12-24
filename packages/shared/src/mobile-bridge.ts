@@ -42,7 +42,8 @@ export const PSIONIC_MOBILE_RPC_METHODS = [
   "zealot.unload",
   "zealot.deleteModel",
   "zealot.probe",
-  "zealot.runBench"
+  "zealot.runBench",
+  "gpu.surface.set"
 ] as const
 
 export type MobileBridgeRpcMethod = (typeof PSIONIC_MOBILE_RPC_METHODS)[number]
@@ -574,6 +575,12 @@ export interface MobileBridgeRpcParams {
   readonly cartridges?: ReadonlyArray<string> | undefined
   readonly lines?: ReadonlyArray<string> | undefined
   readonly superpose?: boolean | undefined
+  readonly surfaceId?: string | undefined
+  readonly scene?: "none" | "psionic-pair" | undefined
+  readonly visible?: boolean | undefined
+  readonly intensity?: number | undefined
+  readonly reducedMotion?: boolean | undefined
+  readonly accentRgb?: readonly [number, number, number] | undefined
 }
 
 export interface MobileBridgeRpcResult {
@@ -614,4 +621,8 @@ export interface MobileBridgeRpcResult {
   readonly zealotStatus?: MobileZealotStatus | undefined
   readonly zealotProbe?: MobileZealotProbeResult | undefined
   readonly zealotBench?: MobileZealotBenchReceipt | undefined
+  readonly gpuBackend?: "metal" | "none" | undefined
+  readonly surfaceId?: string | undefined
+  readonly scene?: "none" | "psionic-pair" | undefined
+  readonly visible?: boolean | undefined
 }

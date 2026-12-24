@@ -1042,7 +1042,8 @@ final class PsionicMobileCoreTests: XCTestCase {
             "zealot.unload",
             "zealot.deleteModel",
             "zealot.probe",
-            "zealot.runBench"
+            "zealot.runBench",
+            "gpu.surface.set"
         ] {
             XCTAssertTrue(rpc.withCString { pmc_bridge_admit_rpc($0) }, "Expected \(rpc) admitted")
         }

@@ -48,6 +48,7 @@ import {
   type MobileZealotProbeResult,
   type MobileZealotStatus
 } from "./bridge.ts"
+import { syncCoalescePairBackdrop } from "./coalesceBackdrop.ts"
 import {
   LiveActivityThrottleController,
   MobileClientMcpConsentCoordinator,
@@ -15630,6 +15631,7 @@ export const PsionicMobileApp = Html.component({
     if (isZeratulMode) {
       const bootChecking = !model.interactiveMarked && model.loadingInbox
       if (model.activeTab === "gym" && !bootChecking) {
+        syncCoalescePairBackdrop(false)
         return h.main
           .class("pm-shell pm-zmode-shell")
           .attrs({
@@ -15641,6 +15643,7 @@ export const PsionicMobileApp = Html.component({
       }
       if (hosts.length === 0 || model.zeratulAddingHost === true || pendingPreview !== undefined) {
         const gateWorking = bootChecking || model.pairingBusy
+        syncCoalescePairBackdrop(!bootChecking)
         return h.main
           .class("pm-shell pm-zmode-shell")
           .attrs({
@@ -15670,6 +15673,7 @@ export const PsionicMobileApp = Html.component({
         hosts.find((hst) => hst.hostId === model.activeHostId) ??
         hosts.find((hst) => hst.reachability === "connected") ??
         hosts[0]
+      syncCoalescePairBackdrop(false)
       return DrawerProvider(h, {
         key: "mobile-drawer-provider",
         props: {},
@@ -15709,6 +15713,7 @@ export const PsionicMobileApp = Html.component({
     if (hosts.length === 0 && !cloudAccount.loggedIn) {
       const bootChecking = !model.interactiveMarked && model.loadingInbox
       if (model.unpairedGymOpen && !bootChecking) {
+        syncCoalescePairBackdrop(false)
         return h.main
           .class("pm-shell")
           .attrs({
@@ -15726,6 +15731,7 @@ export const PsionicMobileApp = Html.component({
           )
       }
       const gateWorking = bootChecking || model.pairingBusy
+      syncCoalescePairBackdrop(!bootChecking)
       return h.main
         .class("pm-shell")
         .attrs({
@@ -15760,6 +15766,7 @@ export const PsionicMobileApp = Html.component({
         )
     }
 
+    syncCoalescePairBackdrop(false)
     return DrawerProvider(h, {
       key: "mobile-drawer-provider",
       props: {},

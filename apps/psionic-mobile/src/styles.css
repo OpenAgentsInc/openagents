@@ -5112,3 +5112,64 @@ html[data-kb-open="true"] .pm-zmode-composer-dock {
   border-radius: 12px;
   background: var(--oa-surface-1);
 }
+
+/* --------------------------------------------------------------------------
+ * Coalesce Tier-2 Native Metal 3D Underlay (iOS MTKView behind WKWebView)
+ * Active strictly when the native host confirms `gpuBackend: "metal"` and
+ * `visible: true`. Zero hex literals; all chrome remains crisp DOM.
+ * -------------------------------------------------------------------------- */
+
+html[data-coalesce-underlay="active"],
+html[data-coalesce-underlay="active"] body,
+html[data-coalesce-underlay="active"] #app,
+html[data-coalesce-underlay="active"] .pm-shell,
+html[data-coalesce-underlay="active"] .pm-zmode-shell {
+  background: transparent;
+}
+
+html[data-coalesce-underlay="active"] .pm-shell-spotlight {
+  opacity: 0;
+}
+
+html[data-coalesce-underlay="active"] .pm-gate-pane {
+  justify-content: flex-end;
+  padding-top: 28vh;
+}
+
+html[data-coalesce-underlay="active"] .pm-gate-emblem {
+  background: color-mix(in srgb, var(--oa-void) 48%, transparent);
+  border-color: color-mix(in srgb, var(--oa-ink-primary) 22%, transparent);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+}
+
+html[data-coalesce-underlay="active"] .pm-gate-card,
+html[data-coalesce-underlay="active"] .pm-gate-offline-card {
+  background: color-mix(in srgb, var(--oa-void) 62%, transparent);
+  border-color: color-mix(in srgb, var(--oa-ink-primary) 16%, transparent);
+  -webkit-backdrop-filter: blur(22px);
+  backdrop-filter: blur(22px);
+}
+
+html[data-coalesce-underlay="active"] .pm-zmode-pair-stack {
+  padding: 18px;
+  border: 1px solid color-mix(in srgb, var(--oa-ink-primary) 16%, transparent);
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--oa-void) 60%, transparent);
+  -webkit-backdrop-filter: blur(22px);
+  backdrop-filter: blur(22px);
+}
+
+html[data-coalesce-underlay="active"] .pm-zmode-pair-pane {
+  background: transparent;
+  justify-content: flex-end;
+  padding-bottom: calc(env(safe-area-inset-bottom, 16px) + 28px);
+}
+
+html[data-coalesce-underlay="active"] .pm-pair-cmd-row {
+  background: color-mix(in srgb, var(--oa-void) 55%, transparent);
+}
+
+html[data-coalesce-underlay="active"] .pm-gate-pane .oa-arcade-btn[data-preset="hud"] {
+  background: color-mix(in srgb, var(--oa-void) 52%, transparent);
+}

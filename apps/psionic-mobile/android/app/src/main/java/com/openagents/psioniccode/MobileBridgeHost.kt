@@ -1102,6 +1102,23 @@ class MobileBridgeHost(
                 }
             }
 
+            "gpu.surface.set" -> {
+                val surfaceId = params.optString("surfaceId", "pair-backdrop")
+                val scene = params.optString("scene", "none")
+                val visible = params.optBoolean("visible", false)
+                sendReply(
+                    id = callId,
+                    ok = true,
+                    result = JSONObject()
+                        .put("ok", true)
+                        .put("gpuBackend", "none")
+                        .put("surfaceId", surfaceId)
+                        .put("scene", scene)
+                        .put("visible", visible),
+                    error = null
+                )
+            }
+
             else -> {
                 sendReply(id = callId, ok = false, result = null, error = "Unhandled RPC method: $method")
             }

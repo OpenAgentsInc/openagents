@@ -20,6 +20,7 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
     let audioDuplex = AudioDuplexHost()
     let liveActivity = LiveActivityCoordinator()
     let zealotGym = ZealotGymHost()
+    let gpuCompositor = CoalesceGpuCompositor()
     private(set) var markedInteractive = false
     var pendingPairUri: String?
     var pendingSessionUri: String?
@@ -934,6 +935,37 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
                     self.sendReply(id: callId, ok: false, result: nil, error: error.localizedDescription)
                 }
             }
+
+        case "gpu.surface.set":
+            let surfaceId = (params["surfaceId"] as? String) ?? "pair-backdrop"
+            let scene = (params["scene"] as? String) ?? "none"
+            let visible = (params["visible"] as? Bool) ?? false
+            let intensity = (params["intensity"] as? NSNumber)?.floatValue
+            let reducedMotion = params["reducedMotion"] as? Bool
+            var accentRgb: SIMD3<Float>? = nil
+            if let arr = params["accentRgb"] as? [NSNumber], arr.count == 3 {
+                accentRgb = SIMD3<Float>(arr[0].floatValue, arr[1].floatValue, arr[2].floatValue)
+            }
+            let available = gpuCompositor.configure(
+                surfaceId: surfaceId,
+                sceneRaw: scene,
+                visible: visible,
+                intensity: intensity,
+                reducedMotion: reducedMotion,
+                accentRgb: accentRgb
+            )
+            sendReply(
+                id: callId,
+                ok: true,
+                result: [
+                    "ok": true,
+                    "gpuBackend": available ? "metal" : "none",
+                    "surfaceId": surfaceId,
+                    "scene": available && visible ? scene : "none",
+                    "visible": available && visible
+                ],
+                error: nil
+            )
 
         default:
             sendReply(id: callId, ok: false, result: nil, error: "Unhandled RPC method: \(method)")
