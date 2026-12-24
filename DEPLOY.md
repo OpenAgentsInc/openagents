@@ -106,6 +106,18 @@ scripts/deploy-psionic-conf.sh --target oa-conf-h100-us-2 --binary ./psionic-qwe
 scripts/deploy-psionic-conf.sh --roll-all --version vYYYY.MM.DD
 ```
 
+### 3.1 Unattended GCP / TPU & GCS Service Account Auth (`tpu-ops`)
+
+Human Google Workspace `gcloud` OAuth sessions (`chris@openagents.com`) expire interactively every ~12–16 hours and fail non-interactive `/goal` loops (`Reauthentication failed`). Use the dedicated non-expiring service account profile **`tpu-ops`** (`oa-tpu-ops@openagentsgemini.iam.gserviceaccount.com`, key at `~/work/.secrets/oa-tpu-ops.json` with `chmod 600` — **never print or commit**) for all unattended TPU SSH and GCS artifact sync commands, keeping your personal `default` `gcloud` configuration untouched:
+
+```sh
+# Unattended TPU SSH & GCS operations (zero OAuth expiry):
+CLOUDSDK_ACTIVE_CONFIG_NAME=tpu-ops gcloud compute ssh <vm> --zone=us-central1-c --project=openagentsgemini --command='...'
+CLOUDSDK_ACTIVE_CONFIG_NAME=tpu-ops gcloud storage ls "gs://openagentsgemini-psionic-ergo-us/zealot-v1/"
+```
+
+*(Note: Convex deploys in §2 continue to use `CLOUDSDK_CONFIG="$HOME/work/.secrets/gcloud-sa-config"`. On a fresh developer machine, provision `tpu-ops` with `roles/compute.instanceAdmin.v1`, `roles/compute.osAdminLogin`, `roles/iap.tunnelResourceAccessor`, `roles/iam.serviceAccountUser`, and project + bucket `roles/storage.objectAdmin` using `--condition=None`, activate `oa-tpu-ops.json` inside `gcloud config configurations create tpu-ops`, then switch back to `default`.)*
+
 ---
 
 ## 4. Voice Cluster Gateway (`oa-voice`, Cloud Run)
