@@ -22,6 +22,9 @@ import {
   ZeratulWorkingMemory,
   compileZeratulRoundContext,
   detectMaskedVerificationCommand,
+  isComprehensiveSelftestCommand,
+  isReadOnlyBashCommand,
+  isVerificationShellCommand,
   pruneToolOutputWithRlmEffect,
   verifyTurnCompletionEffect,
   type ZeratulRouteTier
@@ -610,7 +613,7 @@ describe("Zeratul v0 Working Memory & Crafted Context Property Invariants", () =
   propTest(
     "proactive System-Two escalation fires at most once on stagnation or DEEP_FRONTIER, scrubs secrets, evicts stale fileCache, and requires post-escalation verification",
     property(
-      gen.int({ min: 4, max: 9 }),
+      gen.int({ min: 6, max: 11 }),
       gen.constantFrom("DEEP_FRONTIER" as const, "THINK_LOCAL" as const),
       (stagnantRound, route, cx) => {
         const wm = new ZeratulWorkingMemory(
@@ -689,6 +692,101 @@ describe("Zeratul v0 Working Memory & Crafted Context Property Invariants", () =
         )
         cx.collect(triggered!.trigger)
         expect(secondTry).toBeUndefined()
+      }
+    )
+  )
+
+  propTest(
+    "loopback pip install verification stays read-only, exploratory non-zero probes avoid false failedVerifies, and >=5 checklist items require a 1-time comprehensive self-test",
+    property(
+      gen.constantFrom("localhost:8080", "127.0.0.1:8080", "localhost:3141"),
+      gen.int({ min: 5, max: 9 }),
+      (hostPort, bulletCount, cx) => {
+        const localPipCmd = `pip install --index-url http://${hostPort}/simple --trusted-host localhost vectorops`
+        expect(isReadOnlyBashCommand(localPipCmd)).toBe(true)
+        expect(isVerificationShellCommand(localPipCmd)).toBe(true)
+        expect(isReadOnlyBashCommand("pip install requests")).toBe(false)
+        expect(isComprehensiveSelftestCommand("bash /tmp/selftest_verify.sh")).toBe(true)
+        expect(isComprehensiveSelftestCommand("curl -s http://localhost:8080/health")).toBe(false)
+
+        const bullets = Array.from(
+          { length: bulletCount },
+          (_, idx) => `- Requirement ${idx + 1} must return HTTP 200 and log JSON`
+        ).join("\n")
+        const prompt = `Task Instruction:\nConfigure /etc/nginx/conf.d/app.conf:\n${bullets}`
+        const wm = new ZeratulWorkingMemory(prompt)
+        const ctrl = new ZeratulTurnController({
+          sessionId: "sess-l6",
+          turnId: "turn-l6",
+          turnNumber: 1,
+          prompt,
+          memory: wm,
+          displayCwd: "/app",
+          autoBootZealot: false
+        })
+
+        // Exploratory non-zero probe (e.g. `which clang` exit 1) MUST NOT create failed verification records
+        Effect.runSync(
+          ctrl.ingestToolRoundEffect([
+            {
+              toolName: "bash",
+              rawArgs: JSON.stringify({ command: "which clang" }),
+              output: "[exit 1]\n",
+              preview: "exit 1",
+              ok: false
+            }
+          ])
+        )
+        expect(wm.getVerificationHistory().length).toBe(0)
+
+        // Edit + simple one-liner check (`curl`) clears UnverifiedEdits, yet checklistItemCount >= 5 prompts 1-time selftest
+        wm.recordEdit({
+          path: "/etc/nginx/conf.d/app.conf",
+          toolName: "write",
+          addedLines: 20,
+          removedLines: 0,
+          diffSummary: "wrote app.conf",
+          diffExcerpt: "+server {}"
+        })
+        wm.recordVerification({
+          command: "nginx -t",
+          exitCode: 0,
+          prunedOutput: "syntax is ok",
+          rawLineCount: 2,
+          keptLineCount: 2
+        })
+        expect(wm.hasUnverifiedEdits()).toBe(false)
+        expect(wm.hasComprehensiveSelftestRun()).toBe(false)
+
+        const firstStop = Effect.runSync(
+          ctrl.checkStopCompletionEffect({
+            assistantText: "Configured nginx logging.",
+            roundIndex: 3,
+            maxRounds: 20
+          })
+        )
+        expect(firstStop.allowStop).toBe(false)
+        expect(firstStop.label).toBe("REJECT_UNVERIFIED")
+
+        // Running `/tmp/selftest_verify.sh` satisfies comprehensive self-test and allows clean stop
+        wm.recordVerification({
+          command: "bash /tmp/selftest_verify.sh",
+          exitCode: 0,
+          prunedOutput: "ALL_8_CHECKS_PASSED",
+          rawLineCount: 8,
+          keptLineCount: 8
+        })
+        expect(wm.hasComprehensiveSelftestRun()).toBe(true)
+
+        const secondStop = Effect.runSync(
+          ctrl.checkStopCompletionEffect({
+            assistantText: "Configured and verified all requirements via /tmp/selftest_verify.sh.",
+            roundIndex: 4,
+            maxRounds: 20
+          })
+        )
+        cx.collect(`bullets-${bulletCount}`)
+        expect(secondStop.allowStop).toBe(true)
       }
     )
   )

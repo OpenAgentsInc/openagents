@@ -23,6 +23,7 @@ export {
   ZeratulToolOutputRecord,
   ZeratulWorkingMemory,
   detectMaskedVerificationCommand,
+  isComprehensiveSelftestCommand,
   isReadOnlyBashCommand,
   buildCompactSymbolSkeleton,
   parseStructuredPromptEnvelope,

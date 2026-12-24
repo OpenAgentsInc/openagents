@@ -108,7 +108,7 @@ export function maybeRunZeratulProactiveEscalationEffect(input: {
       subagent_type: "general",
       tier: "escalate",
       reasoning_effort: "low",
-      max_turns: 18
+      max_turns: 12
     })
     const canonicalCallId = allocateSessionUniqueToolCallId(
       `call_zeratul_s2_${input.turnNumber}_${round + 1}`,

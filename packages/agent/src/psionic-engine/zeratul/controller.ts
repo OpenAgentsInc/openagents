@@ -690,8 +690,7 @@ export class ZeratulTurnController {
             })
           } else if (
             explicitVerify ||
-            !exec.ok ||
-            (readOnlyBash && self.memory.getEditEpoch() > 0)
+            (readOnlyBash && exec.ok && self.memory.getEditEpoch() > 0)
           ) {
             self.memory.recordVerification({
               command: command || "bash",
@@ -796,13 +795,13 @@ export class ZeratulTurnController {
       ) {
         trigger = "deep_frontier_route"
         reason = `Zealot-Route scored DEEP_FRONTIER (${input.routeDecision.confidence.toFixed(2)}) at round ${input.roundIndex + 1}`
-      } else if (input.roundIndex >= 4 && editsThisTurn === 0) {
+      } else if (input.roundIndex >= 6 && editsThisTurn === 0) {
         trigger = "zero_edit_stagnation"
         reason = `${input.roundIndex} local rounds elapsed with 0 workspace mutations`
       } else if (
-        input.roundIndex >= 4 &&
+        input.roundIndex >= 5 &&
         (failedVerifies >= 2 ||
-          (self.memory.getConsecutiveReadOnlyRounds() >= 4 && !hasCleanPostEditVerify))
+          (self.memory.getConsecutiveReadOnlyRounds() >= 5 && !hasCleanPostEditVerify))
       ) {
         trigger = "verification_or_readonly_stall"
         reason =
@@ -813,11 +812,11 @@ export class ZeratulTurnController {
         trigger = "repeated_verify_rejects"
         reason = `${self.verifyRejects} premature/failed stop rejections in current turn`
       } else if (
-        (input.roundIndex >= 8 && !hasCleanPostEditVerify) ||
-        input.roundIndex >= 11 ||
+        (input.roundIndex >= 10 && !hasCleanPostEditVerify) ||
+        input.roundIndex >= 14 ||
         (input.elapsedFraction !== undefined &&
-          input.elapsedFraction >= 0.26 &&
-          input.roundIndex >= 5 &&
+          input.elapsedFraction >= 0.35 &&
+          input.roundIndex >= 7 &&
           !hasCleanPostEditVerify)
       ) {
         trigger = "horizon_thrash"
@@ -843,10 +842,11 @@ export class ZeratulTurnController {
         .map((t) => `- [r${t.round}] ${t.toolName} (${t.ok ? "ok" : "err"}): ${t.summary}`)
       const recentOut = self.memory
         .getRecentToolOutputs()
+        .filter((o) => !latestVer || o.prunedOutput !== latestVer.prunedOutput)
         .slice(-2)
         .map(
           (o) =>
-            `--- ${o.toolName} (${o.commandOrTarget}) ---\n${o.prunedOutput.slice(0, 900)}`
+            `--- ${o.toolName} (${o.commandOrTarget}) ---\n${o.prunedOutput.slice(0, 600)}`
         )
 
       const rawBrief = [
@@ -855,23 +855,23 @@ export class ZeratulTurnController {
         "",
         "[Objective]",
         goal.objective.slice(0, 4_800),
-        ...(envSnap ? ["", "[Environment Snapshot]", envSnap.slice(0, 900)] : []),
+        ...(envSnap ? ["", "[Environment Snapshot]", envSnap.slice(0, 750)] : []),
         ...(edits.length > 0 ? ["", "[Local Edits So Far]", ...edits] : []),
         ...(recentSteps.length > 0 ? ["", "[Recent Local Steps]", ...recentSteps] : []),
         ...(latestVer
           ? [
               "",
               `[Latest Verification: exit=${latestVer.exitCode} passed=${latestVer.passed}]`,
-              latestVer.prunedOutput.slice(0, 900)
+              latestVer.prunedOutput.slice(0, 650)
             ]
           : []),
         ...(recentOut.length > 0 ? ["", "[Recent Command Outputs]", ...recentOut] : []),
         "",
         "[Execution Contract]",
-        `1. Complete and verify the entire Objective directly inside ${workspaceDir} using bash, read, edit, and write.`,
-        "2. For binary/SQLite/hex/math/LaTeX/optimization or multi-constraint scheduling tasks, write and run a deterministic script to compute exact answers and verify all thresholds.",
-        `3. Run an end-to-end self-test (e.g. under /tmp/selftest_*) checking every requirement, service, and output file, then remove any temporary test files or test git pushes from ${workspaceDir} and served directories before returning.`,
-        "4. Return a concise factual summary listing: (a) files created/modified, (b) exact verification commands & outputs, and (c) confirmation that temporary artifacts were cleaned."
+        `1. Complete and verify the entire Objective inside ${workspaceDir} using bash, read, edit, and write (pass git -c user.name=... -c user.email=... inline rather than mutating .git/config).`,
+        "2. For binary/SQLite/hex/math/LaTeX/optimization or scheduling tasks, write and run ONE deterministic script to compute exact outputs and verify every threshold.",
+        `3. Detach any required background daemons cleanly (setsid ... </dev/null >/tmp/daemon.log 2>&1 &) and verify live sockets/HTTP responses + client stderr in a separate command. Run an end-to-end /tmp/selftest_* check, then clean temporary test artifacts cleanly (use git --git-dir=... update-ref -d rather than rm inside .git/objects, and re-verify permissions).`,
+        "4. Return a concise (< 200 words) factual summary of modified files and verification outputs."
       ].join("\n")
 
       const scrubbedBrief = yield* scrubEscalationBriefingEffect({
@@ -971,11 +971,19 @@ export class ZeratulTurnController {
         }
       }
 
+      const goalSpec = self.memory.getGoalSpec()
+      const checklistItemCount =
+        goalSpec.acceptanceCriteria.length + goalSpec.constraints.length
       const verdict = yield* verifyTurnCompletionEffect({
-        goalPrompt: self.memory.getGoalSpec().objective,
+        goalPrompt: goalSpec.objective,
         assistantText: input.assistantText,
         editCount: editsThisTurn,
         hasUnverifiedEdits: editsThisTurn > 0 && self.memory.hasUnverifiedEdits(),
+        checklistItemCount,
+        targetFiles: goalSpec.targetFiles,
+        hasComprehensiveSelftest: self.memory.hasComprehensiveSelftestRun(),
+        verifyRejects: self.verifyRejects,
+        system2Escalations: self.system2Escalations,
         latestVerification: latestVer
           ? {
               command: latestVer.command,

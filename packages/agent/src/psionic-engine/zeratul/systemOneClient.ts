@@ -900,6 +900,11 @@ export function verifyTurnCompletionEffect(input: {
   readonly assistantText: string
   readonly editCount: number
   readonly hasUnverifiedEdits: boolean
+  readonly checklistItemCount?: number | undefined
+  readonly targetFiles?: ReadonlyArray<string> | undefined
+  readonly hasComprehensiveSelftest?: boolean | undefined
+  readonly verifyRejects?: number | undefined
+  readonly system2Escalations?: number | undefined
   readonly latestVerification?:
     | {
         readonly command: string
@@ -985,6 +990,26 @@ export function verifyTurnCompletionEffect(input: {
         label: "REJECT_PREMATURE",
         directive:
           "No workspace files or target outputs have been created or modified yet (EditEpoch: 0). Complete the required implementation/output files and verify them before finishing.",
+        latencyMs: 0,
+        source: "layer1"
+      }
+    }
+
+    if (
+      (input.checklistItemCount ?? 0) >= 5 &&
+      input.editCount > 0 &&
+      (input.system2Escalations ?? 0) === 0 &&
+      (input.verifyRejects ?? 0) === 0 &&
+      input.hasComprehensiveSelftest === false
+    ) {
+      const targetHint =
+        input.targetFiles && input.targetFiles.length > 0
+          ? ` (including ${input.targetFiles.slice(0, 4).join(", ")})`
+          : ""
+      return {
+        allowStop: false,
+        label: "REJECT_UNVERIFIED",
+        directive: `Multi-requirement objective (${input.checklistItemCount} checklist items) requires ONE comprehensive self-test before completing. Write and execute \`bash /tmp/selftest_verify.sh\` (or \`python3 /tmp/selftest_verify.py\`) asserting every requirement, HTTP/CLI status code, log/file format, and target path${targetHint}, fix any failure, and ensure no test debris remains in the workspace.`,
         latencyMs: 0,
         source: "layer1"
       }
@@ -1136,7 +1161,7 @@ export function isVerificationShellCommand(command: string): boolean {
   const trimmed = command.trim()
   if (trimmed.length === 0) return false
   if (detectMaskedVerificationCommand(trimmed)) return true
-  return /\b(?:vitest|jest|pytest|cargo\s+(?:test|check)|go\s+test|tsc\b|tsgo\b|typecheck|pnpm\s+(?:--dir\s+\S+\s+)?(?:test|check|verify|lint)|npm\s+test|bun\s+test|node\s+--test|make\s+(?:test|check)|nginx\s+-t\b|pdflatex\b|latexmk\b|python3?\s+\S*benchmark\.py\b)\b/.test(
+  return /(?:\/tmp\/(?:selftest|verify|check_|test_)[A-Za-z0-9_.-]*|\b(?:vitest|jest|pytest|cargo\s+(?:test|check)|go\s+test|tsc\b|tsgo\b|typecheck|pnpm\s+(?:--dir\s+\S+\s+)?(?:test|check|verify|lint)|npm\s+test|bun\s+test|node\s+--test|make\s+(?:test|check)|nginx\s+-t\b|pdflatex\b|latexmk\b|python3?\s+\S*(?:benchmark|selftest|verify|test_)\S*\.py|(?:uv\s+)?pip3?\s+install\b[^\n;&|]*(?:--index-url(?:=|\s+)https?:\/\/(?:localhost|127\.0\.0\.1)\b|--find-links\b|--dry-run\b)))/.test(
     trimmed
   )
 }

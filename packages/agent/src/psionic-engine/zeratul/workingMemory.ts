@@ -143,11 +143,26 @@ export function detectMaskedVerificationCommand(command: string): boolean {
 
 const SAFE_TEMP_REDIRECT_RE = /(?:[0-9]|&)?>>?\s*(?:\/dev\/null|\/tmp\/[^\s;|&)'"]+)/g
 
+const COMPREHENSIVE_SELFTEST_CMD_RE =
+  /(?:\/tmp\/(?:selftest|verify|check_|test_)[A-Za-z0-9_.-]*|\b(?:pytest|vitest|jest|cargo\s+test|go\s+test|make\s+(?:test|check)|npm\s+test|pnpm\s+(?:--dir\s+\S+\s+)?test|bun\s+test|node\s+--test|python3?\s+\S*(?:benchmark|selftest|verify|test_)\S*\.py)\b)/i
+
+export function isComprehensiveSelftestCommand(command: string): boolean {
+  const trimmed = command.trim()
+  if (trimmed.length === 0) return false
+  return COMPREHENSIVE_SELFTEST_CMD_RE.test(trimmed)
+}
+
+const LOCAL_PIP_VERIFY_CLAUSE_RE =
+  /\b(?:uv\s+)?pip3?\s+install\b[^\n;&|]*(?:--index-url(?:=|\s+)https?:\/\/(?:localhost|127\.0\.0\.1)\b|--find-links\b|--dry-run\b)[^\n;&|]*/g
+
 const MUTATING_BASH_TOKEN_RE =
-  /(?:^|[^0-9>])>(?!&)|>>|\b(?:rm|mv|cp|mkdir|rmdir|touch|chmod|chown|ln|truncate|sed\s+-i|perl\s+-i|tee|dd\s+[^|;&]*\bof=(?!\/dev\/null|\/tmp\/)|patch|install|git\s+(?:commit|push|reset|rebase|filter-branch|filter-repo|checkout|switch|merge|cherry-pick|clean|gc|init|clone|bundle|tag|am|apply|rm|mv)|apt(?:-get)?\s+(?:install|remove|purge)|pip3?\s+install|uv\s+pip\s+install|npm\s+(?:install|ci)|pnpm\s+(?:add|install)|cargo\s+build|make\b|cmake\b|gcc\b|g\+\+\b|clang\b|rustc\b|nginx\b(?!\s+-[tvT]\b)|pypiserver\b|service\b|systemctl\b|supervisorctl\b|kill\b|pkill\b)\b/
+  /(?:^|[^0-9>])>(?!&)|>>|\b(?:rm|mv|cp|mkdir|rmdir|touch|chmod|chown|ln|truncate|sed\s+-i|perl\s+-i|tee|dd\s+[^|;&]*\bof=(?!\/dev\/null|\/tmp\/)|patch|install|git\s+(?:commit|push|reset|rebase|filter-branch|filter-repo|checkout|switch|merge|cherry-pick|clean|gc|init|clone|bundle|tag|am|apply|rm|mv)|apt(?:-get)?\s+(?:install|remove|purge)|(?:uv\s+)?pip3?\s+install|npm\s+(?:install|ci)|pnpm\s+(?:add|install)|cargo\s+build|make\b|cmake\b|gcc\b|g\+\+\b|clang\b|rustc\b|nginx\b(?!\s+-[tvT]\b)|pypiserver\b|service\b|systemctl\b|supervisorctl\b|kill\b|pkill\b)\b/
 
 export function isReadOnlyBashCommand(command: string): boolean {
-  const trimmed = command.replace(SAFE_TEMP_REDIRECT_RE, " ").trim()
+  const trimmed = command
+    .replace(SAFE_TEMP_REDIRECT_RE, " ")
+    .replace(LOCAL_PIP_VERIFY_CLAUSE_RE, " ")
+    .trim()
   if (trimmed.length === 0) return true
   if (MUTATING_BASH_TOKEN_RE.test(trimmed)) return false
   if (
@@ -405,6 +420,7 @@ export class ZeratulWorkingMemory {
   private editEpochCounter = 0
   private verifyEpochCounter = 0
   private lastCleanVerifyEditEpoch = 0
+  private lastSelftestVerifyEditEpoch = 0
   private roundsExecutedCounter = 0
   private consecutiveReadOnlyRoundsCounter = 0
   private duplicateOutputStreakCounter = 0
@@ -508,6 +524,10 @@ export class ZeratulWorkingMemory {
 
   hasUnverifiedEdits(): boolean {
     return this.editEpochCounter > this.lastCleanVerifyEditEpoch
+  }
+
+  hasComprehensiveSelftestRun(): boolean {
+    return this.editEpochCounter > 0 && this.lastSelftestVerifyEditEpoch >= this.editEpochCounter
   }
 
   setPendingVerifyDirective(directive: string | undefined): void {
@@ -996,6 +1016,9 @@ export class ZeratulWorkingMemory {
     const passed = input.exitCode === 0 && !maskedFailure
     if (passed) {
       this.lastCleanVerifyEditEpoch = this.editEpochCounter
+      if (isComprehensiveSelftestCommand(input.command)) {
+        this.lastSelftestVerifyEditEpoch = this.editEpochCounter
+      }
       this.pendingVerifyDirective = undefined
     }
 
