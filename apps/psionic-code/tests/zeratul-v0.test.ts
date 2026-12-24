@@ -315,6 +315,53 @@ describe("Zeratul v0 — Deliverable 1: Shift+Tab Cycle, Startup Default, & Unin
     expect(tuiForcedZeratul.endpoint.executionStrategy).toBe("zeratul-crafted")
   })
 
+  it("does NOT trigger REJECT_MASKED dupe loop on read-only environment survey bash commands ending with || echo on zero-edit turns", async () => {
+    const cwd = makeTempDir("oa-zeratul-readonly-survey-")
+    const { ZeratulTurnController, ZeratulWorkingMemory, isVerificationShellCommand } = await import(
+      "@openagentsinc/agent/psionic-engine/zeratul/index.ts"
+    )
+    const surveyCmd =
+      'pwd && echo "---" && ls -la && echo "---" && git log --oneline -5 2>/dev/null || echo "no git"'
+    expect(isVerificationShellCommand(surveyCmd)).toBe(false)
+
+    const memory = new ZeratulWorkingMemory(
+      "introduce yourself and tell me about your environment"
+    )
+    const ctrl = new ZeratulTurnController({
+      cwd,
+      sessionId: "sess_readonly_survey",
+      turnId: "turn_readonly_survey",
+      turnNumber: 1,
+      prompt: "introduce yourself and tell me about your environment",
+      memory,
+      autoBootZealot: false,
+      fetchImpl: async () => new Response("offline", { status: 503 })
+    })
+
+    await Effect.runPromise(
+      ctrl.ingestToolRoundEffect([
+        {
+          toolName: "bash",
+          rawArgs: JSON.stringify({ command: surveyCmd }),
+          ok: true,
+          output: `${cwd}\n---\ntotal 0\n---\nno git`,
+          preview: cwd
+        }
+      ])
+    )
+
+    const verdict = await Effect.runPromise(
+      ctrl.checkStopCompletionEffect({
+        assistantText:
+          "I am Zeratul, your local coding agent. Workspace surveyed cleanly. What is your will?",
+        roundIndex: 1,
+        maxRounds: 8
+      })
+    )
+    expect(verdict.allowStop).toBe(true)
+    expect(verdict.label).toBe("ACCEPT")
+  })
+
   it("marks psionic/zeratul as not-installed when PQ4A is absent and prompts download on /model zeratul or /agent zeratul", async () => {
     const emptyHome = makeTempDir("oa-zeratul-empty-home-")
     const cwd = makeTempDir("oa-zeratul-empty-cwd-")

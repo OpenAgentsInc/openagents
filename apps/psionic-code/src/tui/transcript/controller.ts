@@ -57,13 +57,15 @@ import {
 import { buildStaticTurnBoxImpl, estimateRecordLines } from "./staticTurnBuilder.ts"
 import {
   ChatAppToolStreamManager,
+  attachExpandableUserMessageDetails,
   type FocusableTranscriptBlockDescriptor,
   type LiveTurnBlockHandle,
   type StaticTurnPreToolStep,
   type StaticTurnSnapshot,
   type ToolTreeRow,
   type TranscriptController,
-  type TranscriptControllerDeps
+  type TranscriptControllerDeps,
+  type UserMessageDetailState
 } from "./toolStreamAndSegments.ts"
 
 export function createTranscriptController(deps: TranscriptControllerDeps): TranscriptController {
@@ -684,15 +686,24 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
     return row
   }
 
+  let lastPromptDetailState: UserMessageDetailState | undefined
   const appendUserMessage = (text: string): void => {
     const displayText = formatUserMessageForDisplay(text)
     currentStickyPrompt = displayText
+    const detailState: UserMessageDetailState = { details: [], expanded: false }
+    lastPromptDetailState = detailState
     if (!transcriptWindow.isFollowingTail()) transcriptWindow.jumpToBottom()
     transcriptWindow.push({
       id: nextTranscriptItemId("prompt"),
       kind: "prompt",
       estimatedLines: Math.max(2, displayText.split("\n").length + 1),
-      createNode: () => createUserMessageNode(displayText)
+      createNode: () =>
+        attachExpandableUserMessageDetails(
+          renderer,
+          createUserMessageNode(displayText),
+          detailState,
+          deps.getTheme
+        )
     })
     deps.emitToScrollbackIfSplitFooter(() => createUserMessageNode(displayText))
     isFollowingTranscriptBottom = true
@@ -1261,6 +1272,14 @@ export function createTranscriptController(deps: TranscriptControllerDeps): Tran
         activeStepNoticeBox = undefined
         activeStepNoticeText = undefined
         sessionStore.upsertToolPart(turnItemId, call)
+      },
+      attachPromptDetail: (text) => {
+        const singleLine = text.trim().replace(/\s*\n+\s*/g, " · ")
+        if (!singleLine || !lastPromptDetailState) return
+        if (!lastPromptDetailState.details.includes(singleLine)) {
+          lastPromptDetailState.details.push(singleLine)
+          if (lastPromptDetailState.expanded) lastPromptDetailState.sync?.()
+        }
       },
       appendTurnNotice: (text, color) => {
         const trimmed = text.trim()

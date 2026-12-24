@@ -1080,6 +1080,21 @@ export function createChatAppTurnAndSelectionController(
                         }
                         return
                       }
+                      if (component === "turn_briefing") {
+                        if (summary.trim().length > 0) {
+                          liveTurn.attachPromptDetail?.(summary.trim())
+                        }
+                        return
+                      }
+                      if (component === "zeratul:verify") {
+                        if (summary.trim().length > 0) {
+                          liveTurn.attachPromptDetail?.(summary.trim())
+                          chrome.updateSpinnerVerb("Verifying…")
+                          chrome.renderSpinnerFrame()
+                          renderer.requestRender()
+                        }
+                        return
+                      }
                       if (
                         component === "engine_status" ||
                         (!fallback &&

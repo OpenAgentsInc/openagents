@@ -4,12 +4,12 @@
  */
 import {
   BoxRenderable,
+  TextRenderable,
   type CliRenderer,
   type MarkdownRenderable,
   type Renderable,
   type ScrollBoxRenderable,
-  type SyntaxStyle,
-  type TextRenderable
+  type SyntaxStyle
 } from "@opentui/core"
 import type { TBenchProgressCallbacks } from "@openagentsinc/agent/tbench/tbenchTypes.ts"
 import type { ChatMessage, ChatTurnMetrics } from "../../chat/provider.ts"
@@ -784,6 +784,7 @@ export interface LiveTurnBlockHandle {
   readonly recordProseDelta: (delta: string) => void
   readonly recordToolPart: (call: ToolRenderInput) => void
   readonly appendTurnNotice: (text: string, color?: string) => void
+  readonly attachPromptDetail?: (text: string) => void
   readonly getTurnParts: () => ReadonlyArray<TurnPart>
   readonly ensureThinkingBlock: () => ThinkingBlockHandle
   readonly ensureReplyBlock: () => MarkdownRenderable
@@ -859,4 +860,69 @@ export interface TranscriptController {
   readonly onThemeChanged: () => void
   readonly remountVisible: () => void
   readonly dispose: () => void
+}
+
+export interface UserMessageDetailState {
+  readonly details: Array<string>
+  expanded: boolean
+  sync?: (() => void) | undefined
+}
+
+export function attachExpandableUserMessageDetails(
+  renderer: CliRenderer,
+  promptRow: BoxRenderable,
+  state: UserMessageDetailState,
+  getTheme: () => PsionicThemeTokens
+): BoxRenderable {
+  const wrapper = new BoxRenderable(renderer, { width: "100%", flexDirection: "column" })
+  wrapper.add(promptRow)
+  const detailBox = new BoxRenderable(renderer, {
+    width: "100%",
+    flexDirection: "column",
+    paddingLeft: 3,
+    paddingRight: 1,
+    visible: false
+  })
+  wrapper.add(detailBox)
+  const sync = (): void => {
+    if (wrapper.isDestroyed || detailBox.isDestroyed) return
+    for (const child of [...detailBox.getChildren()]) {
+      detailBox.remove(child)
+      if (!child.isDestroyed) child.destroyRecursively()
+    }
+    const shouldShow = state.expanded && state.details.length > 0
+    detailBox.visible = shouldShow
+    if (shouldShow) {
+      const theme = getTheme()
+      for (const line of state.details) {
+        detailBox.add(
+          new TextRenderable(renderer, {
+            content: `↳ ${line}`,
+            fg: theme.text.muted,
+            width: "100%",
+            wrapMode: "word"
+          })
+        )
+      }
+    }
+    renderer.requestRender()
+  }
+  state.sync = sync
+  let downPos: { readonly x: number; readonly y: number } | undefined
+  promptRow.onMouseDown = (mouseEvent) => {
+    if (typeof mouseEvent.button === "number" && mouseEvent.button !== 0) return
+    downPos = { x: mouseEvent.x, y: mouseEvent.y }
+  }
+  promptRow.onMouseUp = (mouseEvent) => {
+    const start = downPos
+    downPos = undefined
+    if (typeof mouseEvent.button === "number" && mouseEvent.button !== 0) return
+    if (start && (start.x !== mouseEvent.x || start.y !== mouseEvent.y)) return
+    if (renderer.getLinkAt(mouseEvent.x, mouseEvent.y)) return
+    if (state.details.length === 0) return
+    state.expanded = !state.expanded
+    sync()
+  }
+  if (state.expanded && state.details.length > 0) sync()
+  return wrapper
 }

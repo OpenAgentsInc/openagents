@@ -24,7 +24,6 @@ import {
 } from "../../providers/systemOneDecision.ts"
 import { scrubSplitEgressText } from "../../sandbox/secretScrubber.ts"
 import {
-  detectMaskedVerificationCommand,
   type ZeratulEvidenceEntry,
   type ZeratulFlagSecFinding,
   type ZeratulFlagSecSeverity
@@ -925,7 +924,10 @@ export function verifyTurnCompletionEffect(input: {
 }): Effect.Effect<ZeratulVerifyVerdict> {
   return Effect.gen(function* () {
     // 1. Deterministic Layer-1 verification invariants ALWAYS dominate!
-    if (input.latestVerification?.maskedFailure) {
+    if (
+      input.latestVerification?.maskedFailure &&
+      (input.editCount > 0 || isVerificationShellCommand(input.latestVerification.command))
+    ) {
       return {
         allowStop: false,
         label: "REJECT_MASKED",
@@ -1183,7 +1185,6 @@ export function scrubEscalationBriefingEffect(input: {
 export function isVerificationShellCommand(command: string): boolean {
   const trimmed = command.trim()
   if (trimmed.length === 0) return false
-  if (detectMaskedVerificationCommand(trimmed)) return true
   return /(?:\/tmp\/(?:selftest|verify|check_|test_)[A-Za-z0-9_.-]*|\b(?:vitest|jest|pytest|cargo\s+(?:test|check)|go\s+test|tsc\b|tsgo\b|typecheck|pnpm\s+(?:--dir\s+\S+\s+)?(?:test|check|verify|lint)|npm\s+test|bun\s+test|node\s+--test|make\s+(?:test|check)|nginx\s+-t\b|pdflatex\b|latexmk\b|python3?\s+\S*(?:benchmark|selftest|verify|test_)\S*\.py|(?:uv\s+)?pip3?\s+install\b[^\n;&|]*(?:--index-url(?:=|\s+)https?:\/\/(?:localhost|127\.0\.0\.1)\b|--find-links\b|--dry-run\b)))/.test(
     trimmed
   )

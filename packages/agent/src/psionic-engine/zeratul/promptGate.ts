@@ -32,6 +32,7 @@ import {
   isReadOnlyBashCommand,
   parseStructuredPromptEnvelope
 } from "./workingMemory.ts"
+import { isVerificationShellCommand } from "./systemOneClient.ts"
 
 export const PromptInterfaceKind = Schema.Literals(["git_ssh", "ssh", "http"])
 export type PromptInterfaceKind = typeof PromptInterfaceKind.Type
@@ -977,7 +978,7 @@ export class ZeratulPromptGate {
       return
     }
 
-    if (masked) {
+    if (masked && (this.mutationEpoch > 0 || isVerificationShellCommand(command))) {
       this.pushViolation({
         code: "MASKED_VERIFICATION",
         checkId: "post_cleanup_liveness",

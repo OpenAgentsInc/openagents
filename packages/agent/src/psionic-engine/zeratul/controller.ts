@@ -52,6 +52,7 @@ import {
 } from "./telemetry.ts"
 import {
   ZeratulWorkingMemory,
+  detectMaskedVerificationCommand,
   isReadOnlyBashCommand
 } from "./workingMemory.ts"
 
@@ -685,6 +686,8 @@ export class ZeratulTurnController {
           const exitCode = parseExitCodeFromBashOutput(exec.output, exec.ok)
           const readOnlyBash = isReadOnlyBashCommand(command)
           const explicitVerify = isVerificationShellCommand(command)
+          const maskedAfterEdit =
+            self.memory.getEditEpoch() > 0 && detectMaskedVerificationCommand(command)
 
           self.promptGate.observeBashExecution({
             command: command || "bash",
@@ -704,13 +707,14 @@ export class ZeratulTurnController {
             keptLineCount: pruned.keptLineCount
           })
 
-          if (!readOnlyBash && !explicitVerify && exec.ok) {
+          if (!readOnlyBash && !explicitVerify && !maskedAfterEdit && exec.ok) {
             self.memory.recordShellMutation({
               command: command || "bash",
               outputExcerpt: pruned.prunedText
             })
           } else if (
             explicitVerify ||
+            maskedAfterEdit ||
             (readOnlyBash && exec.ok && self.memory.getEditEpoch() > 0)
           ) {
             self.memory.recordVerification({
