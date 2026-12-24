@@ -3,6 +3,7 @@
 **Created:** 2026-12-23 · **Updated:** 2026-12-24  
 **Status:** Living Multi-Harness Benchmark Ledger (**Attempts #1–#7 Complete:** `Antigravity CLI v1.6.4` across `Helium` / `Neon` / `Carbon` `High` + `Claude Code v2.1.358` across `anthropic/claude-opus-5.6` & `anthropic/claude-sonnet-5.6` `High` + `Codex CLI v0.180.0` across `openai/gpt-6.3-astra` & `openai/gpt-6.2-sol` `High`)  
 **Companion Specifications:**
+- [Psionic Agent `Zeratul` — Overnight Hillclimb & Cartridge A/B Report](./2026-12-24-zeratul-overnight-hillclimb-report.md)
 - [Psionic Agent `Zeratul` — `TB 2.0` Fast-Iteration Starter Shortlist (`Smoke-3` & `Core-12`)](./2026-12-23-zeratul-tb2-starter-shortlist.md)
 - [Psionic Agent `Zeratul`: System-One-First Co-Designed Coding Agent Specification](./2026-12-23-zeratul-system-one-agent-spec.md)
 - [Terminal-Bench 4.1 Scientific Hillclimbing Specification](../../evals/terminal-bench/TERMINAL_BENCH_HILLCLIMBING_SPEC.md) · [Experiment Ledger](../../evals/terminal-bench/baselines/experiment_ledger.jsonl)
