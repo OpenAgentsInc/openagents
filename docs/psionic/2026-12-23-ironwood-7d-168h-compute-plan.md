@@ -311,12 +311,23 @@ All **10× v3 `.zct1` cartridges** (L04..L14 rank-16 `MM-02` `Null(U_benign)` Lo
      - **`oa.zealot.flag-bug.v3.3`:** **`90.45%` bug recall** (`83.64%` bug-vs-clean, `57.98%` 7-class exact across `495` unseen adversarial lines).
      - **Curated 10-Cartridge Zeratul Pack (`~/.openagents/models/zealot-gate-96m-q8-v1/cartridges-v3.3-pack/` + `gs://.../cartridges-v3.3-zeratul-pack/`):** **`15/15 (100.0%)` solo AND `15/15 (100.0%)` 4-stacked** live on M5 Max!
 
-### Day 3 Active Ironwood Chain (`16.0h+` — RUNNING & AUTO-CHAINED WITH ZERO IDLE SECONDS)
+### Day 3 Block 1 (`16.0–16.7h`): `Zealot-Large-350M` v3.3 + `FeQ8`, `PQ4A v37_L11_24`, & Micro-Dragoon `FeQ8` Exports — **ALL COMPLETE & ARCHIVED IN GCS**
 
-1. **`Zealot-Large-350M` Hardened `v3.3` Dual-Width `{2816, 1408}` Cartridges + `FeQ8` `ZQ8L0001` Export (`PID 554158` — RUNNING):**
-   - `oa.zealot350m.route.v3.3` (`1.000 / 1.000`, `62s`) & `verify.v3.3` (`1.000 / 1.000`, `62s`) already complete; finishing `flag-sec`/`flag-bug` + symmetric row-wise INT8 `FeQ8` quantization of `Zealot-Large-350M-Gate` v2 (`~350 MB` mmap → `gs://.../zealot-large-350m-v2/feq8/`).
-2. **`PQ4A v37_L11_24` (`800` Pairs: Strict `exec-vm-v1` JSON Bytecode + Zeratul RLM + Pillar 4 False-Green Rejection) + Micro-Dragoon `FeQ8` Exports (`PID 556683` — ARMED AUTO-CHAIN):**
-   - Warm-starts from `v36_L11_24` (`qkv_locked`), reuses `nullspace_v36_088.bin`, explicitly penalizes Python-inside-`<exec_call>` (caught in `v36` live E2E) so `psionic-qwen4-tpu-serve --enable-exec-vm` fires natively in-decoder, locks all `60` `in_proj_qkv` tensors bit-exact to `v35_L11_24`, archives to `gs://.../pq4a-v37-L11-24/`, and exports `Dragoon-Compact-300M` v2 + `Dragoon-Apply-300M` v1 to symmetric INT8 `FeQ8` (`DQ8V0001`).
+1. **`Zealot-Large-350M` Hardened `v3.3` Dual-Width `{2816, 1408}` Cartridges (`gs://.../cartridges-v3.3-350m/`):**
+   - Trained on the `12,687`-sample Pillar 4 adversarial corpus (`L06..L21`, rank 16): `route` **`1.000 / 1.000`**, `verify` **`1.000 / 1.000`**, `flag-sec` **`93.56% (2816) / 93.99% (1408)`** (`sha256: b513549fdbd3cc94...`, `+19%` over 96M 7-class), `flag-bug` **`86.14% (2816) / 87.27% (1408)`** (`sha256: 622b6ee245bcce0f...`, `+29%` over 96M 7-class).
+2. **Symmetric INT8 `FeQ8` Quantized Exports (`3.984×–3.985×` compression vs FP32, ready for `< 310 MB` local mmap):**
+   - **`zealot-large-350m-gate-q8-v2.zq8`** (`ZQ8L0001`, **`305.81 MB`**, `maxRelL2Err = 0.00727`, `sha256: 07ee1102b20c0318...` in `gs://.../zealot-large-350m-v2/feq8/`)
+   - **`oa.dragoon.compact-300m.v2.q8.dq8`** (`DQ8V0001`, **`305.29 MB`**, `maxRelL2Err = 0.003275`, `sha256: 56937198c10be02f...` in `gs://.../dragoon-compact-300m-v2/`)
+   - **`oa.dragoon.apply-300m.v1.q8.dq8`** (`DQ8V0001`, **`305.29 MB`**, `maxRelL2Err = 0.00327`, `sha256: eefaef4e81bb0477...` in `gs://.../dragoon-apply-300m-v1/`)
+3. **`PQ4A v37_L11_24` Full 40-Layer Surgical LoRA (`800` Pairs: Strict `exec-vm-v1` JSON Bytecode + Zeratul RLM + Pillar 4 False-Green Rejection) — COMPLETE (`25.5 min`, `gs://.../pq4a-v37-L11-24/`):**
+   - Warm-started from `v36_L11_24` (`qkv_locked`), reusing `nullspace_v36_088.bin` + cached `.pjrt` executables (`0.01s` load), `160/160` steps (`1,528s`):
+     - **`step_160`:** `margin = +2.644 / 2.60` (`dc = +1.09`, `dr = -2.43`, `dpop = 0.0000`), `ipo = 0.0385`, **`kl_ctrl = 0.0023`**, **`ns_res = 2.7e-08`**, `mean_rel_delta = 0.00721`, `max_rel_delta = 0.02800`.
+   - All `60` `linear_attn.in_proj_qkv` tensors locked bit-exact to `v35_L11_24` (`step_160/adapter_model.qkv_locked.safetensors`, `86.28 MiB`, `sha256: 56fa8179eb8c217d074208a81cf689770d6b79fa9fa3ac49d6c4814df9baa86b`), staged locally at `~/.openagents/models/qwen4-35b-a3b/psionic-surgical-lora-v37/`.
+
+### Day 3 Block 2 (`16.7h → ~30.5h`, Pillar 1 Deep Scaling): `Zealot-Large-350M` v3 Deep MatFormer (`step 90,000 → 180,000`, `5.898B → 11.796B` Tokens) — **RUNNING LIVE ON IRONWOOD TPU7x**
+
+- Launched (`PID 569897`, `launch_zl_v3_deep.sh`) resuming directly from `zealot-large-350m-v2-step90000.bf16.npz` (`code 1.097/1.105`, `cli 1.298/1.312`, `harness 1.049/1.051`, `304.53M` params, `{1408, 2816}` dual-width + `0.10` hidden cosine alignment, late-stage cosine LR `1.2e-4 → 1.2e-5`, `save_every = 5,000` steps) with dedicated bash GCS mirror syncing every 3 minutes to `gs://openagentsgemini-psionic-ergo-us/zealot-v1/zealot-large-350m-v3/`.
+
 
 
 
