@@ -126,6 +126,17 @@ describe("Psionic Code Terminal-Bench /bench & /tbench integration", () => {
       suite: "tb2",
       noVerify: true
     })
+    expect(
+      parseTBenchSlashCommand(
+        "/tbench git-leak-recovery --harness agy --model gemini-helium-high --timeout 180"
+      )
+    ).toMatchObject({
+      subcommand: "run",
+      taskQuery: "git-leak-recovery",
+      harness: "agy",
+      harnessModel: "gemini-helium-high",
+      timeoutSec: 180
+    })
     expect(parseTBenchSlashCommand("/bench verify")?.subcommand).toBe("verify")
     expect(parseTBenchSlashCommand("/bench status")?.subcommand).toBe("status")
     expect(parseTBenchSlashCommand("/bench reset")?.subcommand).toBe("reset")

@@ -17,6 +17,8 @@ export type TBenchSuiteFilter = "auto" | "tb4" | "tb2"
 
 export type TBenchCompareMode = "zealot"
 
+export type TBenchHarnessName = "psionic" | "agy" | "codex" | "opencode"
+
 export interface ParsedTBenchSlashCommand {
   readonly rawCommand: string
   readonly subcommand: TBenchSlashSubcommand
@@ -29,6 +31,9 @@ export interface ParsedTBenchSlashCommand {
   readonly pullImage: boolean
   readonly allowSealedHoldout: boolean
   readonly compareMode?: TBenchCompareMode | undefined
+  readonly harness?: TBenchHarnessName | undefined
+  readonly harnessModel?: string | undefined
+  readonly timeoutSec?: number | undefined
   readonly extraPrompt: string
 }
 
@@ -106,11 +111,63 @@ export const parseTBenchSlashCommand = (prompt: string): ParsedTBenchSlashComman
   let pullImage = false
   let allowSealedHoldout = false
   let compareMode: TBenchCompareMode | undefined
+  let harness: TBenchHarnessName | undefined
+  let harnessModel: string | undefined
+  let timeoutSec: number | undefined
   const positional: Array<string> = []
+
+  const parseHarnessName = (val: string): TBenchHarnessName | null => {
+    const h = val.trim().toLowerCase()
+    if (h === "psionic" || h === "psionic-code" || h === "default") return "psionic"
+    if (h === "agy" || h === "antigravity") return "agy"
+    if (h === "codex" || h === "codex-cli") return "codex"
+    if (h === "opencode") return "opencode"
+    return null
+  }
 
   for (let i = 0; i < rawTokens.length; i += 1) {
     const tok = rawTokens[i]!
     const lower = tok.toLowerCase()
+    if (lower.startsWith("--harness=")) {
+      const parsedH = parseHarnessName(tok.slice("--harness=".length))
+      if (parsedH) harness = parsedH
+      continue
+    }
+    if (lower === "--harness" && i + 1 < rawTokens.length) {
+      const parsedH = parseHarnessName(rawTokens[i + 1]!)
+      if (parsedH) {
+        harness = parsedH
+        i += 1
+        continue
+      }
+    }
+    if (lower.startsWith("--model=")) {
+      const m = tok.slice("--model=".length).trim()
+      if (m) harnessModel = m
+      continue
+    }
+    if ((lower === "--model" || lower === "-m") && i + 1 < rawTokens.length) {
+      const m = rawTokens[i + 1]!.trim()
+      if (m) {
+        harnessModel = m
+        i += 1
+        continue
+      }
+    }
+    if (lower.startsWith("--timeout-sec=") || lower.startsWith("--timeout=")) {
+      const eq = tok.indexOf("=")
+      const n = Number(tok.slice(eq + 1))
+      if (Number.isFinite(n) && n > 0) timeoutSec = Math.round(n)
+      continue
+    }
+    if ((lower === "--timeout-sec" || lower === "--timeout") && i + 1 < rawTokens.length) {
+      const n = Number(rawTokens[i + 1]!)
+      if (Number.isFinite(n) && n > 0) {
+        timeoutSec = Math.round(n)
+        i += 1
+        continue
+      }
+    }
     if (lower === "--compare=zealot" || lower === "--ab-zealot") {
       compareMode = "zealot"
       continue
@@ -326,6 +383,9 @@ export const parseTBenchSlashCommand = (prompt: string): ParsedTBenchSlashComman
       pullImage,
       allowSealedHoldout,
       ...(compareMode !== undefined ? { compareMode } : {}),
+      ...(harness !== undefined ? { harness } : {}),
+      ...(harnessModel !== undefined ? { harnessModel } : {}),
+      ...(timeoutSec !== undefined ? { timeoutSec } : {}),
       extraPrompt: combinedExtra
     }
   }
@@ -361,6 +421,9 @@ export const parseTBenchSlashCommand = (prompt: string): ParsedTBenchSlashComman
     pullImage,
     allowSealedHoldout,
     ...(compareMode !== undefined ? { compareMode } : {}),
+    ...(harness !== undefined ? { harness } : {}),
+    ...(harnessModel !== undefined ? { harnessModel } : {}),
+    ...(timeoutSec !== undefined ? { timeoutSec } : {}),
     extraPrompt: combinedExtra
   }
 }

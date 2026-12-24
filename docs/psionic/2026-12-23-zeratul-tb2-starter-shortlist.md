@@ -8,6 +8,7 @@
 - [Wire `Zeratul` v0 into `PsionicEngine` & Psionic Code (`Shift+Tab`, `PQ4A` Default)](./delegation/zeratul-v0-psionic-code-brief.md)
 - [Terminal-Bench 4.1 Scientific Hillclimbing Specification](../../evals/terminal-bench/TERMINAL_BENCH_HILLCLIMBING_SPEC.md) · [Sealed Ch. 247 Splits](../../evals/terminal-bench/splits/tb41-splits.json)
 - [Wave 1 `ZCT1` Cartridges Live Multi-Model Experiments](./2026-12-23-wave1-zealot-cartridges-live-experiments.md) · [Neon/Carbon Delegation Receipts (`8e0241e396`)](../../apps/psionic-code/docs/14-tbench-neon-carbon-delegation-report.md)
+- [**Live Multi-Harness Benchmark Log (`Antigravity CLI v1.6.4 + Helium` & Upcoming Harnesses)**](./2026-12-23-tb2-starter-multi-harness-results.md)
 
 > [!IMPORTANT]
 > **Ch. 247 Blind Firewall Certification:** Zero `instruction.md`, container files, verifier scripts, solutions (`solution/solve.sh`), or reasoning traces from **`tb2_vault10_holdout`** (`10` tasks), **`tb41_confirm`** (`15` tasks), or **`tb41_vault`** (`12` tasks) were read in producing this shortlist. All 12 selected starter tasks are verified non-vault Terminal-Bench 2.0 tasks (`9` from `tb2_anchor12_dev` + `3` offline-clean non-vault `legacy/` tasks) pinned to `harbor-framework/terminal-bench@4070d6cef56a7d20cb5dc98d5e10ada88a6b9440`.
@@ -31,12 +32,14 @@ Historical frontier baselines are computed directly from the archived Harbor Hub
 | **`Smoke-3`** *(3 tasks)* | `Claude Code` · `Opus 4.8 (high)` | `73.3%` (`2.2/3`) | `651.3s` (`10.9 min`) | `$1.228` (`$0.409/task`) | Harbor Hub (`0b401561a0^`, rank #10) |
 | **`Smoke-3`** *(3 tasks)* | `Claude Code` · `Fable 5 (xhigh)` | `80.0%` (`2.4/3`) | `717.7s` (`12.0 min`) | `$1.035` (`$0.345/task`) | Harbor Hub (`0b401561a0^`, rank #6) |
 | **`Smoke-3`** *(3 tasks)* | `Terminus 2` · `Gemini 3 Pro (high)` | `80.0%` (`2.4/3`) | `832.4s` (`13.9 min`) | `$1.018` (`$0.339/task`) | Harbor Hub (`0b401561a0^`, rank #16) |
+| **`Smoke-3`** *(3 tasks)* | **`Antigravity CLI v1.6.4` · `Gemini Helium (High)`** | **`100.0%` (`3/3`)** | **`141.1s` (`2.35 min`)** | **`$0.219` imputed** *(sub)* | [Live `/tbench` Sweep](./2026-12-23-tb2-starter-multi-harness-results.md) |
 | **`Smoke-3`** *(3 tasks)* | **Psionic Code · Local `PQ4A` (`climb2-off`)** | **`100.0%` (`3/3`)** | **`70.3s` (`1.17 min`, `9.3×–11.8×` faster)** | **`$0.000` API** (`$0.029` GPU) | Measured M5 Max (`26448f160a`) |
 | **`Core-12`** *(12 tasks)* | `Codex` · `GPT-5.5 (xhigh)` | `81.7%` (`9.8/12`) | `2,472.2s` (`41.2 min`) | `$22.633` (`$1.886/task`) | Harbor Hub (`0b401561a0^`, rank #7) |
 | **`Core-12`** *(12 tasks)* | `Claude Code` · `Opus 4.7 (max)` | `91.7%` (`11.0/12`) | `3,554.1s` (`59.2 min`) | `$13.890` (`$1.157/task`) | Harbor Hub (`0b401561a0^`, rank #17) |
 | **`Core-12`** *(12 tasks)* | `Claude Code` · `Fable 5 (xhigh)` | `85.0%` (`10.2/12`) | `2,544.5s` (`42.4 min`) | `$5.155` (`$0.430/task`) | Harbor Hub (`0b401561a0^`, rank #6) |
 | **`Core-12`** *(12 tasks)* | `Claude Code` · `Opus 4.8 (high)` | `86.7%` (`10.4/12`) | `2,279.4s` (`38.0 min`) | `$4.931` (`$0.411/task`) | Harbor Hub (`0b401561a0^`, rank #10) |
 | **`Core-12`** *(12 tasks)* | `Codex` · `GPT-6 Astra (high)` | `90.0%` (`10.8/12`) | `1,634.4s` (`27.2 min`) | *unmetered* | Harbor Hub (`0b401561a0^`, rank #1) |
+| **`Core-12`** *(12 tasks)* | **`Antigravity CLI v1.6.4` · `Gemini Helium (High)`** | **`91.7%` (`11/12`)** | **`1,122.0s` (`18.7 min` serial / `9.4m` @ `3×`)** | **`$1.579` (`$0.132/task`)** *(sub)* | [Live `/tbench` Sweep](./2026-12-23-tb2-starter-multi-harness-results.md) |
 | **`Core-12`** *(12 tasks)* | **Target: `Zeratul` (`PQ4A` + `Zealot` + S2)** | **`>= 91.7%` (`11/12+`)** | **`~10–15 min` serial (`< 4 min` sharded)** | **`$0.00–$0.06` API** (`>80×` cheaper) | Promotion gate to `TB 4.1 Canary-8` |
 
 ---

@@ -142,12 +142,18 @@ const [
     computeTBenchTrialCost,
     parseOpenAgentsModelCatalogPricing,
     resolveTBenchModelPricing
+  },
+  {
+    detectExternalCliVersion,
+    resolveExternalCliBinary,
+    runTBenchExternalCliHarness
   }
 ] = await Promise.all([
   import("../../packages/agent/src/tbench/tbenchBatchRunner.ts"),
   import("../../packages/agent/src/tbench/tbenchCatalog.ts"),
   import("../../packages/agent/src/tbench/tbenchRuntime.ts"),
-  import("../../packages/agent/src/tbench/tbenchPareto.ts")
+  import("../../packages/agent/src/tbench/tbenchPareto.ts"),
+  import("../../packages/agent/src/tbench/tbenchExternalHarness.ts")
 ])
 
 /**
@@ -208,6 +214,8 @@ const parseArgs = (argv) => {
     concurrency: 0,
     timeoutSec: 420,
     inferenceEndpoints: [],
+    harness: "psionic",
+    explicitModel: false,
     provider: process.env["OA_PSIONIC_TBENCH_PROVIDER"]?.trim() || "auto",
     model: process.env["OA_PSIONIC_TBENCH_MODEL"]?.trim() || "qwen4-35b-a3b",
     effort: process.env["OA_PSIONIC_TBENCH_EFFORT"]?.trim() || "low",
@@ -257,8 +265,17 @@ const parseArgs = (argv) => {
         .split(",")
         .map((s) => s.trim())
         .filter(Boolean)
+    else if (a === "--harness") opts.harness = next().trim().toLowerCase() || "psionic"
+    else if (a.startsWith("--harness="))
+      opts.harness = a.slice("--harness=".length).trim().toLowerCase() || "psionic"
     else if (a === "--provider") opts.provider = next().trim().toLowerCase() || "auto"
-    else if (a === "--model") opts.model = next().trim() || opts.model
+    else if (a === "--model") {
+      const m = next().trim()
+      if (m) {
+        opts.model = m
+        opts.explicitModel = true
+      }
+    }
     else if (a === "--effort") opts.effort = next().trim() || opts.effort
     else if (a === "--price-input") {
       const v = Number(next())
@@ -310,6 +327,7 @@ const parseArgs = (argv) => {
           "  --concurrency <int>                   Max parallel local containers (default: auto by vCPUs)",
           "  --timeout-sec <int>                   Per-trial agent timeout seconds (default: 420)",
           "  --inference-endpoints <u1,u2,...>     Sticky Snapshot-B inference replica base URLs",
+          "  --harness <psionic|agy|codex|opencode> Agent harness to evaluate (default: psionic)",
           "  --provider <auto|openagents|local|openai> Inference provider (auto-detects cloud models)",
           "  --model <model-id>                    Model identifier (default: qwen4-35b-a3b)",
           "  --effort <low|medium|high|max>        Reasoning effort profile (default: low)",
@@ -578,12 +596,17 @@ const executeSingleLocalTrial = async ({
     const tSetupSec = (Date.now() - setupStart) / 1000
 
     let turns = 0
+    let toolCalls = 0
+    let tboxCommands = 0
+    let hostToolMisuseCount = 0
+    let thinkingTokens = 0
     let promptTokens = 0
     let cachedPromptTokens = 0
     let decodeTokens = 0
     const snapshotBInvalidations = 0
     let tAgentSec = 0
     let capturedAtifSnapshot = null
+    let externalTimedOut = false
 
     if (opts.mode === "calibrate-null") {
       tAgentSec = 0
@@ -642,6 +665,41 @@ const executeSingleLocalTrial = async ({
           timeoutMs: 10_000
         }).catch(() => {})
       }
+    } else if (opts.harness && opts.harness !== "psionic") {
+      if (opts.verbose && !opts.blind) {
+        console.error(
+          `[tbench-trial] START ${task.slug} (${task.category} · ${task.difficulty}) -> harness=${opts.harness} model=${opts.model}`
+        )
+      }
+      const extRes = await runTBenchExternalCliHarness({
+        harness: opts.harness,
+        session,
+        model: opts.model,
+        effort: opts.effort !== "low" ? opts.effort : undefined,
+        timeoutSec: opts.timeoutSec,
+        onToolCall: (tc) => {
+          if (opts.verbose && !opts.blind) {
+            console.error(`  [${task.slug} ${opts.harness}#${tc.index}] ${tc.name}: ${tc.summary}`)
+          }
+        },
+        onToolResult: (tr) => {
+          if (opts.verbose && !opts.blind) {
+            console.error(
+              `  [${task.slug} ${tr.ok ? "OK" : "ERR"} ${tr.durationMs}ms] ${tr.name}: ${tr.preview}`
+            )
+          }
+        }
+      })
+      turns = extRes.turns
+      toolCalls = extRes.toolCalls
+      tboxCommands = extRes.tboxCommands
+      hostToolMisuseCount = extRes.hostToolMisuseCount
+      thinkingTokens = extRes.thinkingTokens
+      promptTokens = extRes.promptTokens
+      cachedPromptTokens = extRes.cachedPromptTokens
+      decodeTokens = extRes.decodeTokens
+      tAgentSec = extRes.tAgentSec
+      externalTimedOut = extRes.timedOut
     } else {
       // Live Psionic Code turn routed directly inside the isolated Linux container
       const rawBaseUrl =
@@ -937,6 +995,16 @@ const executeSingleLocalTrial = async ({
       reward: ver.reward,
       passed: ver.passed,
       turns,
+      ...(toolCalls > 0 ? { toolCalls } : {}),
+      ...(tboxCommands > 0 ? { tboxCommands } : {}),
+      ...(hostToolMisuseCount > 0 ? { hostToolMisuseCount } : {}),
+      ...(thinkingTokens > 0 ? { thinkingTokens } : {}),
+      ...(externalTimedOut ? { timedOut: true } : {}),
+      testsPassed: ver.testsPassed,
+      testsTotal: ver.testsTotal,
+      ...(!opts.blind && !ver.passed && ver.outputTail
+        ? { verifierTail: String(ver.outputTail).slice(-1200) }
+        : {}),
       promptTokens,
       cachedPromptTokens: costBreakdown.cachedPromptTokens,
       uncachedPromptTokens: costBreakdown.uncachedPromptTokens,
@@ -998,6 +1066,27 @@ const executeSingleLocalTrial = async ({
 
 async function main() {
   const opts = parseArgs(process.argv.slice(2))
+  if (opts.harness === "antigravity") opts.harness = "agy"
+  if (opts.harness === "psionic-code" || opts.harness === "default") opts.harness = "psionic"
+  let detectedExternalHarnessVersion = undefined
+  if (opts.harness !== "psionic") {
+    if (opts.harness !== "agy" && opts.harness !== "codex" && opts.harness !== "opencode") {
+      console.error(`Error: unsupported --harness '${opts.harness}' (expected psionic, agy, codex, or opencode).`)
+      process.exit(2)
+    }
+    if (!opts.explicitModel) {
+      opts.model =
+        opts.harness === "agy"
+          ? "gemini-helium-high"
+          : opts.harness === "codex"
+            ? "gpt-5.4"
+            : "openagents/pq4a"
+    }
+    if (opts.provider === "auto") {
+      opts.provider = `${opts.harness}-cli`
+    }
+    detectedExternalHarnessVersion = detectExternalCliVersion(resolveExternalCliBinary(opts.harness))
+  }
   if (opts.moduleStackManifest) {
     const [{ loadPolicyManifestFile }, { evaluatePolicyManifestStackQuarantine }] = await Promise.all([
       import("../../apps/psionic-code/src/systemone/manifest.ts"),
@@ -1104,13 +1193,21 @@ async function main() {
                 maxConcurrentSlots: 8
               }
             ]
-          : [
-              {
-                id: "local-psionic-0",
-                baseUrl: defaultLocalBase,
-                maxConcurrentSlots: isLoopbackEndpointString(defaultLocalBase) ? 1 : 8
-              }
-            ]
+          : opts.harness !== "psionic"
+            ? [
+                {
+                  id: `${opts.harness}-cli-0`,
+                  baseUrl: `${opts.harness}-cli`,
+                  maxConcurrentSlots: 4
+                }
+              ]
+            : [
+                {
+                  id: "local-psionic-0",
+                  baseUrl: defaultLocalBase,
+                  maxConcurrentSlots: isLoopbackEndpointString(defaultLocalBase) ? 1 : 8
+                }
+              ]
 
   const primaryReplicaUrl = inferenceReplicas[0]?.baseUrl ?? "local"
   const resolvedProvider =
@@ -1553,6 +1650,13 @@ async function main() {
   }
   const summary = {
     ...baseSummary,
+    ...(opts.harness !== "psionic"
+      ? {
+          harness: opts.harness,
+          harnessVersion: detectedExternalHarnessVersion,
+          ...(!blindMode ? { trialRecords: allRecords } : {})
+        }
+      : {}),
     ...(opts.moduleStackGateSummary ? { moduleStackQuarantine: opts.moduleStackGateSummary } : {}),
     ...(zealotAbbaComparison ? { zealotAbbaComparison } : {})
   }

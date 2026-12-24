@@ -20,23 +20,14 @@ import { promisify } from "node:util"
 const execFileAsync = promisify(execFile)
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const PROTO_CODER_DIR = path.resolve(__dirname, "../../../protocols/proto/coder")
-function readProtoSchemaId(filename: string, fallback: string): string {
-  try {
-    const raw = fs.readFileSync(path.join(PROTO_CODER_DIR, filename), "utf8")
-    const parsed = JSON.parse(raw) as { readonly id?: string }
-    return typeof parsed.id === "string" && parsed.id.length > 0 ? parsed.id : fallback
-  } catch {
-    return fallback
-  }
+function readProtoSchemaId(filename: string): string {
+  const raw = fs.readFileSync(path.join(PROTO_CODER_DIR, filename), "utf8")
+  const parsed = JSON.parse(raw) as { readonly id?: string }
+  if (typeof parsed.id === "string" && parsed.id.length > 0) return parsed.id
+  throw new Error(`Missing schema id in ${filename}`)
 }
-const BENCH_RECEIPT_SCHEMA_ID = readProtoSchemaId(
-  "zealot-gym-bench-receipt-v1.json",
-  "zealot.gym.bench-receipt.v1"
-)
-const RUNG_MINUS1_SCHEMA_ID = readProtoSchemaId(
-  "zealot-gym-rung-minus1-v1.json",
-  "zealot.gym.rung-minus1.v1"
-)
+const BENCH_RECEIPT_SCHEMA_ID = readProtoSchemaId("zealot-gym-bench-receipt-v1.json")
+const RUNG_MINUS1_SCHEMA_ID = readProtoSchemaId("zealot-gym-rung-minus1-v1.json")
 
 // ---------------------------------------------------------------------------
 // Canonical ZL-04 SHA-256 Pins (zl04-zealot-gate-96m-q8-v1-receipt.json)

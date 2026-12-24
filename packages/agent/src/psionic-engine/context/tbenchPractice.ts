@@ -29,6 +29,11 @@ import {
   verifyTBenchContainerSession,
   type TBenchCommandRunner
 } from "../../tbench/tbenchRuntime.ts"
+import {
+  runTBenchExternalCliHarness,
+  type ExternalTBenchCliHarnessResult
+} from "../../tbench/tbenchExternalHarness.ts"
+import { computeTBenchTrialCost, resolveTBenchModelPricing } from "../../tbench/tbenchPareto.ts"
 import type {
   TBenchActiveContainerSession,
   TBenchCatalogOptions,
@@ -301,6 +306,7 @@ export function formatPsionicTBenchHelpMarkdown(): string {
     "",
     "- `/bench` or `/bench list [tb2 | tb4 | <filter>]` — Browse local Terminal-Bench tasks (`TB 4.1` & `TB 2.0`)",
     "- `/bench <task>` — Boot container, route tools inside `/app`, watch the agent solve it live, and run the official verifier",
+    "- `/bench <task> --harness <agy|codex|opencode> [--model <id>]` — Run an external CLI harness against the isolated container and auto-grade",
     "- `/bench <task> --compare zealot` — Run paired `PQ4A` vs `PQ4A + Zealot-Gate` comparison (divergence pins, saved sidecar seconds, verifier delta)",
     "- `/bench random [tb2 | tb4 | <category>]` — Pick a random matching task and start a live practice run",
     "- `/bench load <task>` (or `--load-only`) — Boot & attach the task container without auto-submitting the prompt",
@@ -451,6 +457,7 @@ export type PsionicTBenchActionResult =
       readonly markdown: string
       readonly verification?: TBenchVerificationResult | undefined
       readonly zealotComparison?: TBenchZealotComparisonSummary | undefined
+      readonly externalHarnessResult?: ExternalTBenchCliHarnessResult | undefined
     }
   | {
       readonly kind: "run-turn"
@@ -990,6 +997,75 @@ export class PsionicTBenchController {
         parsed.subcommand === "load" ||
         parsed.loadOnly ||
         (parsed.subcommand === "reset" && parsed.extraPrompt.trim().length === 0)
+
+      if (!shouldOnlyLoad && parsed.harness && parsed.harness !== "psionic") {
+        const extStepId = `tbench-ext-${parsed.harness}`
+        progress?.onStepStart?.(
+          extStepId,
+          `[tbench harness] Running ${parsed.harness}${parsed.harnessModel ? ` (${parsed.harnessModel})` : ""} on ${task.slug}`
+        )
+        try {
+          const extRes = await runTBenchExternalCliHarness({
+            harness: parsed.harness,
+            session: containerSession,
+            model: parsed.harnessModel,
+            timeoutSec: parsed.timeoutSec ?? 420,
+            onToolCall: (tc) => {
+              progress?.onStepOutput?.(
+                extStepId,
+                `[tool#${tc.index}] ${tc.name}: ${tc.summary}`
+              )
+            }
+          })
+          progress?.onStepFinish?.(extStepId, {
+            commandLabel: `[tbench harness] ${extRes.harness} v${extRes.harnessVersion} (${extRes.model}) finished in ${formatDurationSec(extRes.tAgentSec * 1000)}`,
+            exitCode: extRes.exitCode,
+            timedOut: extRes.timedOut,
+            output: `turns=${extRes.turns} tools=${extRes.toolCalls} tbox=${extRes.tboxCommands} in=${extRes.promptTokens} (cached=${extRes.cachedPromptTokens}) out=${extRes.decodeTokens}`
+          })
+          const verification =
+            !parsed.noVerify && task.hasVerifyScript
+              ? await verifyTBenchContainerSession(containerSession, progress)
+              : undefined
+          const rates = resolveTBenchModelPricing({
+            model: extRes.model,
+            provider: `${extRes.harness}-cli`
+          })
+          const cost = computeTBenchTrialCost({
+            promptTokens: extRes.promptTokens,
+            cachedPromptTokens: extRes.cachedPromptTokens,
+            decodeTokens: extRes.decodeTokens,
+            tAgentSec: extRes.tAgentSec,
+            rates
+          })
+          const mdLines = [
+            `### Terminal-Bench External Harness: \`${extRes.harness}\` v${extRes.harnessVersion} (\`${extRes.model}\`) on \`${task.slug}\``,
+            `- **Agent Time:** ${extRes.tAgentSec.toFixed(1)}s${extRes.timedOut ? " *(timed out)*" : ""} · **Turns:** ${extRes.turns} · **Tool Calls:** ${extRes.toolCalls} (\`tbox=${extRes.tboxCommands}\`, \`hostMisuse=${extRes.hostToolMisuseCount}\`)`,
+            `- **Tokens:** prompt \`${extRes.promptTokens.toLocaleString("en-US")}\` (uncached \`${extRes.uncachedPromptTokens.toLocaleString("en-US")}\`, cached \`${extRes.cachedPromptTokens.toLocaleString("en-US")}\`) · output \`${extRes.decodeTokens.toLocaleString("en-US")}\` (thinking \`${extRes.thinkingTokens.toLocaleString("en-US")}\`)`,
+            `- **Imputed API Cost:** \`$${cost.apiCostUsd.toFixed(5)}\` (\`${rates.source}\`)`
+          ]
+          if (verification) {
+            mdLines.push(
+              "",
+              formatPsionicTBenchVerificationMarkdown(
+                task,
+                verification,
+                containerSession.containerName
+              )
+            )
+          }
+          return {
+            kind: "markdown",
+            ok: verification ? verification.passed : extRes.ok,
+            subcommand: parsed.subcommand,
+            markdown: mdLines.join("\n"),
+            verification,
+            externalHarnessResult: extRes
+          }
+        } finally {
+          await this.stopActiveSession().catch(() => null)
+        }
+      }
 
       if (shouldOnlyLoad) {
         const initialList =
