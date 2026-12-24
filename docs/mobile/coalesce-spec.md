@@ -1,11 +1,12 @@
 # Coalesce — The Unified Effect + Coax + Psionic Application, Mobile ML & GPU Graphics Framework
 
-- **Status:** Canonical Framework Specification (`2026-12-23`)
+- **Status:** Canonical Framework Specification (`2026-12-24`)
 - **Baselines:**
-  - `OpenAgentsInc/openagents` `origin/main` (`apps/psionic-mobile` `v0.6.0` shipped on iOS TestFlight build `4` & Android `10+` NDK JNI; `apps/psionic-code` `v0.6.0`; `packages/ui` multi-theme `@openagentsinc/ui` — `Darklit` + `Arcade`)
-  - `OpenAgentsInc/coax` (`vendor/coax` `v0.54.2` @ `6cd98be39c`: `coax c`, `coax wgsl`, `coax metal`, `coax metal-compute`, `coax spirv`, `coax cuda`, `coax/lib/gpu/*`)
+  - `OpenAgentsInc/openagents` `origin/main` (`3b98424649`, `apps/psionic-mobile` `0.7.0` build `12` uploaded to iOS TestFlight with zero-WebKit Pure-GPU Pair HUD + `pair.openNative` + `gpu.surface.set`, **42/42** locked RPCs, & Android `10+` NDK JNI; `apps/psionic-code`; `packages/ui` multi-theme `@openagentsinc/ui` — `Darklit`, `Arcade`, `Psionic`)
+  - `OpenAgentsInc/coax` (`vendor/coax` `v0.54.2+`: `coax c`, `coax wgsl`, `coax metal`, `coax metal-compute`, `coax spirv`, `coax cuda`, `coax/lib/gpu/*`, `coax/lib/ui_core/*`, `coax/lib/compiler/effects.coax` [`coax.effects.v1`])
   - `OpenAgentsInc/psionic` (`vendor/psionic` / `~/work/psionic`: `psionic/platform/metal-host.h`, `parakeet-metal.h`, `olmicro-metal.c`, `inkling-metal.c`, `qwen4-metal.c`, `psionic/lib/{inkling-budget,tensor-device-host,voice-pipeline,conformer,tdt,apple-fm}.coax`, `psionic/lib/qwen4/{hw-policy,memory-budget,ple,vision}.coax`, `psionic/lib/whisper/*`, `FeZealotQ8`)
-- **Lineage & Companion Docs:** Synthesizes and generalizes [README.md](README.md), [psionic-code-mobile-spec.md](psionic-code-mobile-spec.md), [opencode-style-direct-tunnel-and-cloud-sync-spec.md](opencode-style-direct-tunnel-and-cloud-sync-spec.md), [blood-language-mobile-and-effect-coax-assessment.md](blood-language-mobile-and-effect-coax-assessment.md), [effect-native-audit.md](effect-native-audit.md), and [coax-native-audit.md](coax-native-audit.md).
+  - **Coalesce Native Voice (Epic `#15077`):** [../voice/psionic-mobile-native-voice-spec.md](../voice/psionic-mobile-native-voice-spec.md) (`Parakeet-TDT` / `Whisper` `.pq8` clean `mmap`, `FeZealotQ8` `ZCT1` dictation-clean cartridge, `120 Hz` `CoalesceGpuCompositor` voice orb)
+- **Lineage & Companion Docs:** Synthesizes and generalizes [README.md](README.md), [psionic-code-mobile-spec.md](psionic-code-mobile-spec.md), [pure-gpu-pair-hud-spec.md](pure-gpu-pair-hud-spec.md), [opencode-style-direct-tunnel-and-cloud-sync-spec.md](opencode-style-direct-tunnel-and-cloud-sync-spec.md), [blood-language-mobile-and-effect-coax-assessment.md](blood-language-mobile-and-effect-coax-assessment.md), [../voice/psionic-mobile-native-voice-spec.md](../voice/psionic-mobile-native-voice-spec.md), [effect-native-audit.md](effect-native-audit.md), and [coax-native-audit.md](coax-native-audit.md).
 
 ---
 
@@ -21,7 +22,7 @@ Between `2023-11` and `2026-12`, OpenAgents built **24 mobile apps** and tested 
 | Pillar | Canonical Owner | What It Owns Exclusively | What It Must NEVER Own |
 | :--- | :--- | :--- | :--- |
 | **1. Reactive UI, Multi-Theme Chrome, Accessibility & OTA** | **Effect v4 + `@openagentsinc/ui`** (`effect/ui/html`, `@ui-sdk/web`, multi-theme `Theme.ts` [`Darklit`, `Arcade`, ...], `SciFiFrame`) inside WebKit `WKWebView` (OS-JIT `JavaScriptCore`), Blink `WebView` (`V8`), Electron, or Browser | MVU state (`SubscriptionRef`, `Stream`), theme-tokenized CSS & typography, IME text editing, ARIA/VoiceOver, `< 50 ms` Vite HMR, **`GpuCanvas` mount orchestration**, and **`PMU1` signed JS/CSS/WGSL OTA updates** | Raw key storage, unchecked URL/path routing, JSON-base64 copying of megabyte tensors, or re-implementing crypto/DSP on the JS thread |
-| **2. Authority Kernel, Crypto, Codecs & Shaders** | **Coax (`vendor/coax`)** (`#authority;` + `0` surviving mutants, compiled via `coax c`, `coax wgsl`, `coax metal`, `coax metal-compute`, `coax spirv`) | `OA3E` v3 PQ E2EE (`X25519 + ML-KEM-768`), `PMU1` Ed25519 OTA admission & 2-strike rollback, RPC/path confinement, secret scrubbing, fuzzy ranking, real-time VAD, GPU frame/upload admission (`coax/lib/gpu/*`), and **single-source visual/compute shaders** | General DOM/text/form UI (`#14260`), unbounded heap allocations on audio/NSE threads, or platform-specific UIKit/Compose widget trees |
+| **2. Authority Kernel, Crypto, Codecs, UI/3D IR & Effect-in-Coax** | **Coax (`vendor/coax`)** (`#authority;` + `0` surviving mutants, compiled via `coax c`, `coax wgsl`, `coax metal`, `coax metal-compute`, `coax spirv`) | `OA3E` v3 PQ E2EE (`X25519 + ML-KEM-768`), `PMU1` Ed25519 OTA admission & 2-strike rollback, RPC/path confinement, secret scrubbing, fuzzy ranking, real-time VAD, GPU frame/upload admission (`coax/lib/gpu/*`), **single-source visual/compute & 3D HUD shaders + `coax/lib/ui_core/*` draw-list IR**, and **Effect-inspired static capability/error contracts** (`coax.effects.v1` + §4.6) | Re-implementing OS IME/CJK composition, selection loupes, or AutoFill from scratch (`#13645`), unbounded heap allocations on audio/NSE threads, or platform-specific UIKit/Compose widget trees |
 | **3. Unified ML, Speech, Vision & Decision Engine** | **Psionic (`vendor/psionic`)** (`@psionic/*` Coax libraries + `psionic/platform/*` Metal 3/4, Vulkan, CoreML/SIMD, CUDA, TPU backends) | **On-device mobile `FeZealotQ8` 96M specialists**, Whisper / Parakeet Conformer-TDT ASR + `vp-pipeline-v1` voice turn machine, local embeddings/vision cache, compact offline `PQ4A`/`IQ4_NL` edge decoders, mobile Jetsam/thermal budgets, and seamless routing to Paired Workstation (`Mode 1`) or OpenAgents Cloud `/api/v1` (`Mode 2`) | Calling `generativelanguage.googleapis.com` / `GEMINI_API_KEY` directly, holding dirty wired GPU buffers when backgrounded on iOS, or overriding Layer-1 deterministic blocks |
 | **4. Thin Hardware & Compositor Host** | **Native OS Shell** (`Swift 6` on iOS `18+`, `Kotlin 2` + NDK C11 on Android `10+`, Electron/C-ObjC on Desktop; `<= 3,000` LOC/OS) | Zero-port asset & shared-memory schemes, Secure Enclave / StrongBox non-exportable keys, FaceID / BiometricPrompt, Passkeys (`PRF`), Camera QR/vision capture, `NSE`/FCM push wake, Live Activities, hardware-AEC audio I/O, and **zero-copy `CAMetalLayer` / Vulkan `SurfaceView` GPU underlays** | Product business logic, session reducers, duplicated per-OS security policy, or un-themed stock UIKit/Material controls (`#13580`) |
 
@@ -193,16 +194,21 @@ stateDiagram-v2
 
 A central design question for Coalesce is: **when `@openagentsinc/ui` wants to draw real GPU graphics—fluid shaders, high-density graphs, spectrograms, live Psionic tensor/vision views, or 3D scenes—where does that capability live, and how does it avoid repeating `WGPUI` / `Coax Native #13645`?**
 
-### 4.1 The Boundary Law: DOM Owns Chrome & Prose; `<GpuCanvas>` Owns Continuous Fields, Topologies & Tensors
+### 4.1 The Boundary Law: WebView DOM for Dense Rich Docs; Cross-Platform GPUI-Style Pure-GPU for Focused & 3D HUDs
 
-Coalesce draws a crisp, permanent line inside **`packages/ui` (`@openagentsinc/ui`)**:
+Earlier Coalesce drafts banned *all* buttons, labels, and chrome from GPU surfaces. The shipped **Psionic Code Mobile Pure-GPU Pair HUD (`0.7.0 (12)`, [pure-gpu-pair-hud-spec.md](pure-gpu-pair-hud-spec.md))** proved a sharper, more practical rule: **keep OS text input native, not necessarily the whole WebView process.**
 
-- **Never render text inputs, buttons, prose, diffs, or inspectors inside a GPU canvas:** Typography (`--oa-font-sans`, `--oa-font-display`, `--oa-font-mono`), `RowList`, `InspectorCard`, `Drawer`, `DiffView`, `Markdown`, `SciFiFrame` HUD chrome, IME composition, selection handles, and VoiceOver/TalkBack remain 100% standard `@openagentsinc/ui` HTML/CSS/SVG elements across every theme (`darklit`, `arcade`, etc.).
-- **Use `<GpuCanvas>` (`packages/ui/src/GpuCanvas.ts`) as a composable slot *inside* `@openagentsinc/ui` whenever DOM/CSS/SVG hits a visual or throughput ceiling:**
-  1. **Procedural & Audio-Reactive Presence (`PresenceOrb` 2.0 & `Arcade` `Faerie`):** Upgrades `packages/ui/src/PresenceOrb.ts` from 3 CSS blurred `<span>` blobs to an optional 120 Hz raymarched SDF + harmonic voice-level rim shader driven by `ThemeGpuGlobals` (rendering liquid monochrome obsidian under `darklit` and cyan/amber holographic `Faerie`/HUD energy fields under `arcade`), while keeping the exact same `<button>` wrapper, `aria-live="polite"` status node, and `prefers-reduced-motion` static fallback!
-  2. **Large-Scale Topologies (`SplineGraph`, `DataflowGraph`, `EnvironmentsTopologyMap` at `250`–`50,000` Nodes):** Below `~200` nodes, `SplineGraph.ts` and `DataflowGraph.ts` render crisp `<svg>` paths. Above `200` nodes (multi-agent `/teamwork` swarms, memory/citation graphs, compiler dependency DAGs), `<GpuCanvas>` renders instanced analytic anti-aliased cubic Béziers and SDF rings in `< 0.4 ms`/frame while projecting focused/hovered node labels and ARIA keyboard focus (`splineGraphKey` / `dataflowGraphKey`) as a synchronized DOM overlay.
-  3. **Live Voice & Signal Telemetry (`VoiceWaveformCanvas`, Token-Entropy & Calibration Scatterfields):** `60/120 Hz` scrolling VAD/AEC waveforms fed from Coax `voice-vad` binary slots and `ZealotEvalWorkbench` / `ZealotTrainingExplorer` million-point loss/calibration plots.
-  4. **Zero-Copy Psionic Vision, Tensor & 3D Viewports (`mode: "native-underlay"`):** Live camera + `qwen4-vision` feature heatmaps, articulated robotics kinematics (`psionic/examples/panda-kinematics.coax`), and embedded 3D `OpenAgentsInc/worlds` scenes sharing `MTLBuffer` / `IOSurface` / `AHardwareBuffer` memory directly with native Coax & Psionic.
+Coalesce therefore uses **one unified Coax + Effect UI model across three deliberate rendering tiers** — choosing the lightest tier that preserves native IME, accessibility, and multi-platform reuse:
+
+- **Default for dense rich text, code diffs, inspectors, and `PMU1` JS OTA speed (Tiers 1 & 2):** Long scrolling markdown/diffs, complex form drawers, `RowList`, `InspectorCard`, and `< 50 ms` Vite HMR remain standard `@openagentsinc/ui` HTML/CSS/SVG elements across every theme (`darklit`, `arcade`, `psionic`), enhanced with `<GpuCanvas>` slots:
+  1. **Procedural & Audio-Reactive Presence (`PresenceOrb` 2.0 & `Arcade` `Faerie`):** Upgrades `packages/ui/src/PresenceOrb.ts` from 3 CSS blurred `<span>` blobs to an optional 120 Hz raymarched SDF + harmonic voice-level rim shader driven by `ThemeGpuGlobals` (monochrome obsidian under `darklit`, cyan/amber holographic energy under `arcade`, `#6bc3d8` ice-blue under `psionic`), keeping the same `<button>` wrapper, `aria-live="polite"` status node, and `prefers-reduced-motion` fallback.
+  2. **Large-Scale Topologies (`SplineGraph`, `DataflowGraph`, `EnvironmentsTopologyMap` at `250`–`50,000` Nodes):** Above `~200` nodes, `<GpuCanvas>` renders instanced analytic anti-aliased cubic Béziers and SDF rings in `< 0.4 ms`/frame while projecting focused/hovered node labels and ARIA keyboard focus as a synchronized DOM overlay.
+  3. **Live Voice & Signal Telemetry (`VoiceWaveformCanvas`, Epic `#15077`):** `60/120 Hz` scrolling VAD/AEC waveforms and voice call orbs fed from Coax `voice-vad` binary slots and `ZealotEvalWorkbench` / `ZealotTrainingExplorer` scatterfields.
+  4. **Zero-Copy Psionic Vision, Tensor & 3D Viewports (`mode: "native-underlay"`):** Live camera + `qwen4-vision` feature heatmaps, articulated robotics kinematics, and embedded 3D scenes sharing `MTLBuffer` / `IOSurface` / `AHardwareBuffer` memory directly with native Coax & Psionic.
+- **Zero-WebKit Cross-Platform Pure-GPU HUDs (Tier 3 — GPUI-Style, NOT iOS-Only):** On cold-boot gates (Pair / Login), ambient/full-screen Voice Call surfaces (`#15077`), launch splashes, and 3D-centric HUDs where spinning up `WKWebView` (`~46 MiB` `WebContent` RAM) / Blink / Electron is pure overhead, Coalesce renders **pure GPU chrome** via the **exact Zed GPUI / Ghostty / Flutter Impeller pattern**:
+  - **One Coax UI + shader/draw-list IR** (`coax/lib/ui_core/*` + `coax/lib/gpu/*`) lowered by `coax metal`, `coax spirv`, and `coax wgsl` to thin per-OS swapchain & glyph-atlas backends (iOS/macOS Metal + CoreText, Android/Linux/Windows Vulkan + `StaticLayout`/HarfBuzz, Web WebGL2/WebGPU + Canvas atlas).
+  - **Transparent native OS text-input overlay** (`UITextField`/`UITextView` on iOS, `EditText` on Android, `<textarea>` on Web) positioned 1:1 over the GPU input box so CJK/marked-text IME, dictation, AutoFill, selection loupes, and copy-paste stay 100% native — **never** re-implementing IME from scratch like `Coax Native #13645`.
+  - **Stationary flat-facing HUD discipline:** Interactive 3D HUD controls use crisp bevel/lighting/press depth without unsolicited idle rotation, tilt, or bobbing; exact 1:1 shader-camera projection for hit-testing; and mirrored accessibility nodes (`UIAccessibilityElement` / Android `AccessibilityNodeProvider`).
 
 ### 4.2 Exact Ownership Map Across the Monorepo
 
@@ -215,31 +221,40 @@ Every piece of the GPU stack has **one canonical home** within the 8-root-direct
 | **Zero-Copy Native Underlay Compositor (Tier 2)** | `apps/<app>/ios/Sources/CoalesceGpuCompositor.swift` (`CAMetalLayer` + `IOSurface`) & `apps/<app>/android/.../CoalesceGpuCompositor.kt` + JNI (`SurfaceView` + `AHardwareBuffer` Vulkan) | Only the native OS window server can composite a zero-copy `MTLTexture` / `VkImage` produced by in-process **Psionic** (`metal-host.m` / `vulkan-host.c`) or Camera hardware without copying pixels through WebKit/Blink IPC. |
 | **GPU-Resident ML Tensors & Compute Kernels** | `vendor/psionic/psionic/{lib,kernels,platform}/` | Keeps ML tensor lifetimes, `PmBuffer` unified-memory wrapping, and compute dispatches owned cleanly by Psionic, exporting read-only `GpuTextureHandle` / `CoalesceShmSlot` descriptors to Coalesce. |
 
-### 4.3 One `<GpuCanvas>` Component, Two Execution Tiers
+### 4.3 One Coax + Effect UI Model, Three Execution Tiers
 
 ```mermaid
 flowchart LR
-  subgraph UI["@openagentsinc/ui: GpuCanvas(h, options)"]
-    API["Declarative Props: mode ('webgpu' | 'native-underlay' | 'auto'), shader, uniforms, binarySlot, reducedMotionFallback, overlaySlot"]
+  subgraph UI["@openagentsinc/ui + Coax UI/GPU IR"]
+    API["Declarative Props / Draw-List IR: mode ('webgpu' | 'native-underlay' | 'pure-gpu'), shader, uniforms, binarySlot, reducedMotionFallback, overlaySlot"]
   end
 
-  subgraph Tier1["Tier 1: In-DOM WebGPU (Default — 90% of UI Graphics)"]
-    WGPU["HTML <canvas> + navigator.gpu (WebKit WebGPU->Metal on iOS/macOS, Blink Dawn->Vulkan on Android/Desktop/Web)"]
-    WGSL["Compiled via 'coax wgsl' (or raw WGSL): <50ms Vite HMR & Full PMU1 OTA Updates!"]
-    SHM["Optional Zero-JSON Binary Input via psionic://shm/<slot> -> device.queue.writeBuffer"]
+  subgraph Tier1["Tier 1: In-DOM WebGPU (Default for Rich Web/Desktop Chrome)"]
+    WGPU["HTML <canvas> + navigator.gpu (WebKit WebGPU->Metal on iOS 26+/macOS, Blink Dawn->Vulkan on Android/Desktop/Web)"]
+    WGSL["Compiled via 'coax wgsl': <50ms Vite HMR & Full PMU1 OTA Updates"]
+    SHM["Zero-JSON Binary Input via psionic://shm/<slot> -> device.queue.writeBuffer"]
     SHM --> WGPU
     WGSL --> WGPU
   end
 
-  subgraph Tier2["Tier 2: Zero-Copy Native Underlay (For GPU-Resident Psionic Tensors, Camera & 3D Worlds)"]
-    CUTOUT["Transparent DOM Cutout (background: transparent; webView.isOpaque = false over Theme Window Ground)"]
-    SYNC["ResizeObserver + Scroll Clip -> gpu.surface.syncRect ({id, rect, clipRect, dpr, visible})"]
-    METAL_VK["Native CAMetalLayer (IOSurface / PmBuffer) on iOS/macOS & SurfaceView (AHardwareBuffer Vulkan) on Android"]
+  subgraph Tier2["Tier 2: Zero-Copy Native Underlay (Shipped on iOS Pair Backdrop)"]
+    CUTOUT["Transparent DOM Cutout (webView.isOpaque = false over Theme Window Ground)"]
+    SYNC["ResizeObserver + Scroll Clip -> gpu.surface.set / syncRect"]
+    METAL_VK["Native CAMetalLayer (IOSurface / PmBuffer) on iOS 18+/macOS & SurfaceView (AHardwareBuffer Vulkan) on Android"]
     CUTOUT --> SYNC --> METAL_VK
+  end
+
+  subgraph Tier3["Tier 3: Cross-Platform Pure-GPU / GPUI-Style HUD (0 WebKit/Blink RAM)"]
+    IR["Single-Source Coax Draw-List & Shader IR (coax/lib/ui_core/* + coax/lib/gpu/*)"]
+    BACK["Thin Per-OS Backend: Metal+CoreText (iOS/macOS) | Vulkan+HarfBuzz/StaticLayout (Android/Linux/Win) | WebGL2/WebGPU+Canvas (Web)"]
+    IME["Transparent Native Text-Input Overlay (UITextField | EditText | <textarea>)"]
+    IR --> BACK
+    IME --> BACK
   end
 
   API -->|"mode: 'webgpu'"| Tier1
   API -->|"mode: 'native-underlay'"| Tier2
+  API -->|"mode: 'pure-gpu'"| Tier3
 ```
 
 #### Tier 1: In-DOM WebGPU (`mode: "webgpu"`, Default)
@@ -363,11 +378,37 @@ And the matching **single-source `.coax` shader workflow** compiled at build/HMR
   --vertex orb_vs --fragment orb_fs -o runtime/local/coalesce/generated/presence-orb.spv
 ```
 
+#### Tier 3: Cross-Platform Pure-GPU / GPUI-Style HUD (`mode: "pure-gpu"`, Zero WebKit/Blink/Electron RAM)
+- **Shipped iOS Proof (`0.7.0 (12)`, TestFlight):** `apps/psionic-mobile/ios/Sources/{PureGpuPairViewController.swift,PureGpuPairShaders.metal}` runs the **entire** cold-boot & modal Pair flow (`Pair` heading, `Cancel`, `Scan QR` with zero-copy `CVMetalTextureCache` live camera preview, recessed `$ psi pair` command strip with `PsionicMono-Variable.ttf` & copy→checkmark SDF morph, side-by-side `Paste pair link` transparent `UITextField` + `Connect`, `Scan network` LAN list, and Host confirmation card wired via `pair.openNative` — **42/42 locked RPCs**) with **`ZERO WebContent processes`** until a paired chat actually opens.
+- **Why Tier 3 Is Cross-Platform (Not iOS-Only):** Only the initial Swift/MSL prototype files live in `apps/psionic-mobile/ios/`; the **architecture** mirrors Zed's GPUI, Ghostty, and Flutter Impeller:
+  | Platform | GPU Backend (`coax` Target) | Text Shaping / Glyph Atlas | Transparent Native Input Overlay |
+  | :--- | :--- | :--- | :--- |
+  | **iOS / macOS** | Metal (`coax metal`) | CoreText (`PsionicSans-Variable.ttf`, `PsionicMono-Variable.ttf`) | `UITextField` / `UITextView` (macOS: `NSTextField` / `NSTextInputClient`) |
+  | **Android** | Vulkan (`coax spirv`) | `StaticLayout` / HarfBuzz → instanced glyph atlas | `EditText` / `InputConnection` |
+  | **Linux / Windows** | Vulkan (`coax spirv`) / D3D12 | HarfBuzz + FreeType / DirectWrite | Platform IME window / `HWND` edit bridge |
+  | **Web** | WebGPU (`coax wgsl`) / WebGL2 | Canvas2D glyph atlas | Hidden/transparent `<textarea>` |
+- **When to Scale Beyond Focused HUDs:** To run scrolling chat transcripts, diffs, or full workbench panes in Tier 3, add a **tiled glyph atlas + instanced quad batcher** (1 draw call for UI text/rects instead of full-screen CoreText textures per frame) and keep layout/paint/skin descriptors inside `vendor/coax/coax/lib/ui_core/` (extending `backend/html.coax` and `backend/terminal.coax` with a `backend/gpu.coax` draw-list emitter).
+
 ### 4.5 Multi-Theme Token Sync, Power Efficiency & `@anomaly/tear` Verification Rules for `<GpuCanvas>`
 
 1. **Zero Idle Battery Drain:** `redraw: "on-change"` is the default—a static `SplineGraph` or `TensorHeatmapCanvas` draws **exactly 1 frame** on data/theme/resize change and then consumes `0%` CPU/GPU. Even `redraw: "animated"` (`PresenceOrb` while `listening`/`thinking`/`speaking`) automatically pauses its `requestAnimationFrame` / `CADisplayLink` loop within `1` frame whenever `IntersectionObserver` reports `isIntersecting == false` or `document.visibilityState == "hidden"`.
-2. **Live Multi-Theme Token Fidelity (`0` Hardcoded Shader Colors):** `GpuSurfaceController` subscribes to `Theme.ts` (`data-color-theme` changes across `darklit`, `arcade`, and future themes) and resolves live CSS custom properties (`--oa-void`, `--oa-ink-primary`, `--oa-frame-line`, `--oa-sem-*`) into `ThemeGpuGlobals`—so switching between `Darklit` and `Arcade` updates every mounted WebGPU and native-underlay surface instantaneously with zero hardcoded hex literals in `.coax` / `.wgsl` shaders.
+2. **Live Multi-Theme Token Fidelity (`0` Hardcoded Shader Colors):** `GpuSurfaceController` subscribes to `Theme.ts` (`data-color-theme` changes across `darklit`, `arcade`, `psionic`, and future themes) and resolves live CSS custom properties (`--oa-void`, `--oa-ink-primary`, `--oa-arcade-tint` [`#6bc3d8` on `psionic`], `--oa-frame-line`, `--oa-sem-*`) into `ThemeGpuGlobals`—so switching themes updates every mounted WebGPU, native-underlay, and Pure-GPU surface instantaneously with zero hardcoded hex literals in `.coax` / `.wgsl` shaders.
 3. **Deterministic Headless Testing (`@anomaly/tear-browser`):** Under Vitest and `*.tear.tsx` model tests, `GpuDeviceTestLayer` records every lifecycle transition (`mounted`, `resized`, `uniformSeq`, `binarySlotRead`, `pausedOffscreen`, `deviceLostRecovered`, `reducedMotionFallbackActive`) and runs the `.coax` shader reference functions on CPU so CI verifies visual state invariants without requiring physical GPU drivers.
+
+### 4.6 Absorbing the Best of Effect into Coax (Guided by Blood, Without Blood's Pre-Alpha Traps)
+
+Reverse-engineering **`anomalyco/blood` (`v0.0.19`)** (`~/work/re/investigations/blood/` Chapters `01`–`06`, [blood-language-mobile-and-effect-coax-assessment.md](blood-language-mobile-and-effect-coax-assessment.md)) shows how **Effect-TS / ZIO semantics** (`Context.Service`, `Layer`, typed error channels, scoped resources, deterministic test doubles) can live cleanly inside a zero-GC, AOT-compiled native language. Coalesce extends **Coax** along the same axis — building directly on primitives Coax *already* ships (`coax.effects.v1` in `vendor/coax/coax/lib/compiler/effects.coax`, `#authority`, `#transaction`, `lib/handle.coax`, `lib/bounded.coax`, `lib/clock.coax`, `lib/gpu/*`, and `lib/ui_core/*`):
+
+| Effect Pattern | How Blood Proves It (`~/work/re/investigations/blood/`) | Coax / Coalesce Design Target |
+| :--- | :--- | :--- |
+| **Capability Rows (`Context` / `R`)** | Explicit `needs { std.sys.Fs, ... }` checked on signatures; zero-GC monomorphization at roots | Promote `coax deps --effects` (`coax.effects.v1`) into signature-checked capability clauses on Coax procedures & UI/GPU command handlers (no body-inferred `callee_facts` cascades). |
+| **Root-Wired Services & Test Doubles (`Layer` / `provide`)** | `service` + `layer` + `provide` replaces mocking frameworks with `MemFs`, `SimClock`, `Loopback` | Standardize compile-time-bound Coax service tables over `lib/clock.coax`, GPU ledger (`lib/gpu/registry.coax`), and host ports so Coalesce UI/Voice/Psionic logic runs identically in `#test`, headless GPU sim, and native C11/Metal/Vulkan. |
+| **Typed Error Channels (`E`)** | Explicit `fails { ... }` rows compiled as zero-allocation `Discard` returns | Extend Coax typed error unions across RPC, audio, camera, and shader/draw-list boundaries with zero untyped string errors or silent fallbacks. |
+| **Least-Privilege Package Grants** | Packages default to zero capabilities; only roots declare `Grant { via: [...], caps: [...] }` | Enforce root-only capability grant chains in `coalesce-core.coax` (`bridge-admit`) covering camera, microphone, biometrics, `psionic.weights.download`, and `gpu.nativeUnderlay`. |
+| **Scoped Resources & Zero-Alloc Budgets** | Scoped handles + `@budget(allocs = 0)` hot-loop checks | Combine `lib/handle.coax` + `rr_acquire`/`rr_release` (`lib/gpu/README.md`) with `#budget(heap_allocs = 0)` checks on audio/NSE/per-frame render loops. |
+| **Bounded Scalar Refinements** | Scalar `where` refinements driving exhaustive `match` + 1-byte niche compression (`Option<Month>`) | Use bounded scalar types for draw-list handles, theme tokens, Q15 audio ranges, and Jetsam budgets (`<= 256 KiB` call-DAG stack, iterative O(1)-stack drop glue). |
+
+**Explicitly avoided from Blood `0.0.x`:** Zero runtime dependency on `blood 0.0.x`, no body-inferred interprocedural borrow summaries (`callee_facts` cascade), no `f(p, g(mut p))` aliasing soundness holes, no `unsup:closure` stored-closure restrictions, no unaudited `pkg/tls`/`std.crypto`, and no monolithic `9.48 s` dev relinks (preserve Coax's modular C11 object caching).
 
 ---
 
@@ -424,5 +465,7 @@ Every wave follows OpenAgents' non-negotiable completion rule (**"Done = real in
 | **`C1`** | **`<GpuCanvas>` Tier 1 (`mode: "webgpu"`) + `coax wgsl` HMR in `@openagentsinc/ui`:** Ship `packages/ui/src/GpuCanvas.ts`, `GpuDeviceService`, `vite-plugin-coax-wgsl.mjs`, GPU-upgraded `PresenceOrb`, and `VoiceWaveformCanvas` with automatic `prefers-reduced-motion` & off-screen `0`-watt pause. | `pnpm check:packages && pnpm test:packages`; `pnpm audit:wordiness:check && pnpm design:lint:check`; `gpuCanvasLifecycle.tear.tsx` registered in `scripts/tear-runner.mjs` (`--fixed` + `test:tear:planted`); live `tool.sh shot --keep` + iOS Simulator & Android Emulator WebGPU frame receipts. |
 | **`C2`** | **On-Device Mobile Psionic Foundation (`FeZealotQ8` 96M + `mobile-hw-policy.coax` + `PMW1` Weight Store):** Wire `PsionicService` Tier A on iOS (`metal-host.m` `pm_wrap` clean `mmap` + `zealot-q8-simd-v1`) and Android (`vulkan-host.c` / ARM `dotprod`/`i8mm`), shipping on-device `Zealot-Redact`, `Zealot-Gate`, and `Zealot-Select` + iOS `willResignActive` GPU-drain guard. | `coax mutate runtime/local/coalesce/mobile-hw-policy.coax` (`0` mutants); `FE_CARD_KL <= 0.001` parity vs `fe-f64-reference-v1`; simulated background/foreground stress loop on iOS (`100` cycles, `0` `0xdead10cc`/GPU kills, Jetsam `<= 45%` verified); airplane-mode mobile `Zealot-Redact` + `Zealot-Gate` E2E test. |
 | **`C3`** | **On-Device Psionic Speech (`Parakeet-TDT` / `Whisper` + `vp-pipeline-v1` Full-Duplex Voice):** Connect iOS `AVAudioEngine` & Android `AudioRecord` hardware-AEC streams into `voice-pipeline.coax` + `parakeet-metal.c` / `whisper/engine.coax` and render live spectrograms on `<GpuCanvas>`. | `< 250 ms` acoustic barge-in latency receipt; airplane-mode dictation E2E on iOS & Android; `voicePipelineMobile.tear.ts` verifying speculative partial-transcript commit & discard parity with `psionic/lib/voice-pipeline.coax`. |
-| **`C4`** | **`<GpuCanvas>` Tier 2 Zero-Copy Native Underlay (`CAMetalLayer` + `SurfaceView` Vulkan) & `GpuGraphLayer`:** Ship `CoalesceGpuCompositor.{swift,kt}` transparent punch-through compositing for zero-copy Psionic `qwen4-vision` camera overlays & `10,000`-node `SplineGraph` / `DataflowGraph` GPU instancing with DOM ARIA overlays. | `60/120 Hz` frame-time budget check (`< 2 ms` CPU/frame at `10,000` nodes); zero-copy `CVPixelBuffer` / `AHardwareBuffer` → Psionic → underlay render receipt with crisp HTML `InspectorCard` overlaid on `#000000` ground; VoiceOver/keyboard graph traversal parity check. |
+| **`C4`** | **`<GpuCanvas>` Tier 2 Zero-Copy Native Underlay (`CAMetalLayer` + `SurfaceView` Vulkan) & `GpuGraphLayer`:** Ship `CoalesceGpuCompositor.{swift,kt}` transparent punch-through compositing for zero-copy Psionic `qwen4-vision` camera overlays & `10,000`-node `SplineGraph` / `DataflowGraph` GPU instancing with DOM ARIA overlays. *(iOS Pair backdrop underlay + `gpu.surface.set` shipped in `a2f6d4d1cb`/`8a3b5f53be`.)* | `60/120 Hz` frame-time budget check (`< 2 ms` CPU/frame at `10,000` nodes); zero-copy `CVPixelBuffer` / `AHardwareBuffer` → Psionic → underlay render receipt with crisp HTML `InspectorCard` overlaid on `#000000` ground; VoiceOver/keyboard graph traversal parity check. |
 | **`C5`** | **`PMU1` Signed JS/CSS/WGSL OTA + Compact Offline Decoders (`PQ4A`/`IQ4_NL` + `apple-fm.coax`):** Enable hot-shipping updated `@openagentsinc/ui` screens and `coax wgsl` `<GpuCanvas>` shaders via `PMU1` Ed25519 CAS deltas (`30s` health window + 2-strike rollback), plus opt-in compact offline decoders (`ple_mmap_bytes` CPU-lazy-mmap) & `apple-fm.coax` recaps. | Live `PMU1` OTA promotion + simulated bad-shader/throw 2-strike rollback E2E on TestFlight-configured iOS & Android builds; offline compact-model turn completion under thermal/Jetsam caps. |
+| **`C6`** | **Cross-Platform Pure-GPU / GPUI-Style HUD (`coax/lib/ui_core/backend/gpu.coax` + Tiled Glyph Atlas + Transparent Native Text Input):** Generalize the shipped iOS Pair HUD (`0.7.0 (12)`, `ZERO WebContent processes`) into a single Coax draw-list & shader IR (`coax metal` / `coax spirv` / `coax wgsl`) with thin Metal+CoreText, Vulkan+`StaticLayout`/HarfBuzz, and WebGL2/WebGPU+Canvas backends + native IME overlays (`UITextField`, `EditText`, `<textarea>`). Powers Pair, Voice Calls (`#15077`), and opt-in 3D HUDs across iOS, Android, Desktop, and Web. | Physical-device `<= 1.5 ms` GPU frame time @ `120 Hz`; `0` WebView RAM on cold-boot Pair & full-screen Voice Call; CJK/dictation/paste E2E via transparent native input overlay on iOS + Android; mirrored VoiceOver/TalkBack focus traversal. |
+| **`C7`** | **Effect-in-Coax Signature Contracts (`coax.effects.v1` + `service`/`layer` + `Grant` + `#budget`):** Absorb Blood-proven Effect-TS ergonomics into Coax (`needs`/`fails`, root-wired service tables, root-only `Grant` chains, `#budget(heap_allocs = 0)`, scalar `where` refinements) without taking any `blood 0.0.x` runtime dependency. | `coax check` + `coax mutate --changed origin/main` (`0` surviving mutants) across `coalesce-core.coax` & UI/GPU command handlers; `0` heap allocs in audio/NSE/render hot loops; deterministic headless tests over `SimClock` + `GpuDeviceTestLayer`. |
