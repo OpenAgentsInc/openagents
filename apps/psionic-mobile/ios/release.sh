@@ -65,7 +65,7 @@ node "$app_dir/native-zealot/emit-metal-header.mjs" \
 echo "==> [2/6] Building @openagentsinc/psionic-mobile Darklit WebUI bundle..."
 node "$repo_dir/scripts/check-psionic-mobile-bridge.mjs"
 pnpm --dir "$app_dir" check
-pnpm --dir "$app_dir" test
+pnpm --dir "$app_dir" exec vitest run --maxWorkers=2
 if [[ -z "${PSIONIC_EMBEDDED_GENERATION:-}" ]]; then
   PSIONIC_EMBEDDED_GENERATION="$(node --input-type=module -e '
 import path from "node:path";

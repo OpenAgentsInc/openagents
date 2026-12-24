@@ -236,6 +236,49 @@ function sanitizeTranscriptSessionId(raw: string): string {
     .replace(/^\.+/, "")
 }
 
+export async function probeReusableLocalQwen4UrlFromLockError(
+  errorMessage: string,
+  fetchImpl: typeof fetch | undefined,
+  requestedModel: string | undefined
+): Promise<ChatEndpoint | undefined> {
+  const lower = (requestedModel ?? "psionic/zeratul").trim().toLowerCase()
+  const isZeratul =
+    lower === "psionic/zeratul" || lower === "zeratul" || lower === "agent/zeratul"
+  const isPq4a = lower === "local/pq4a" || lower === "pq4a"
+  if (!isZeratul && !isPq4a) return undefined
+  if (!/\bLocal Metal GPU busy:\s*psionic-qwen4-serve\b/i.test(errorMessage)) {
+    return undefined
+  }
+  const portMatch = /\bon\s+:(\d{2,5})\b/.exec(errorMessage)
+  if (!portMatch) return undefined
+  const port = Number(portMatch[1])
+  if (!Number.isInteger(port) || port < 1024 || port > 65535) return undefined
+  const doFetch = fetchImpl ?? fetch
+  try {
+    const res = await doFetch(`http://127.0.0.1:${port}/health`, {
+      signal: AbortSignal.timeout(1_500)
+    })
+    if (!res.ok) return undefined
+    const body = (await res.json()) as Record<string, unknown>
+    if (body["status"] !== "ok" || body["draining"] === true) return undefined
+    if (body["model_family"] !== "qwen4") return undefined
+    const ctxLimit =
+      typeof body["max_ctx"] === "number" && body["max_ctx"] > 0
+        ? body["max_ctx"]
+        : undefined
+    return {
+      provider: isZeratul ? "psionic-local" : "psionic-pq4a",
+      protocol: "openai",
+      baseUrl: `http://127.0.0.1:${port}/v1`,
+      model: isZeratul ? "psionic/zeratul" : "local/pq4a",
+      executionStrategy: isZeratul ? ("zeratul-crafted" as const) : ("kv-append" as const),
+      ...(ctxLimit !== undefined ? { contextLimit: ctxLimit } : {})
+    }
+  } catch {
+    return undefined
+  }
+}
+
 export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): PsionicSessionDriver {
   return {
     createSession: (ctx: CreateSessionDriverContext) =>
@@ -348,11 +391,29 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
                 homeDir: options.homeDir,
                 fetchImpl: options.fetchImpl
               }).pipe(
-                Effect.mapError(
-                  (err) =>
-                    new InvalidRequestError({
+                Effect.catch((err) =>
+                  Effect.gen(function* () {
+                    if (requestedBaseUrl === undefined && !isExplicitOpenAgentsCloud) {
+                      const reused = yield* Effect.promise(() =>
+                        probeReusableLocalQwen4UrlFromLockError(
+                          err.message,
+                          options.fetchImpl,
+                          requestedModel
+                        )
+                      )
+                      if (reused) {
+                        return {
+                          endpoint: reused,
+                          catalog: [] as ReadonlyArray<{ readonly id: string }>,
+                          mode: "local" as ExecutionMode,
+                          cloudAuth: undefined
+                        }
+                      }
+                    }
+                    return yield* new InvalidRequestError({
                       message: err.message
                     })
+                  })
                 )
               )
               endpoint = {

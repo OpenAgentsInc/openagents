@@ -2,6 +2,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { describe, expect, it } from "vitest"
+import { probeReusableLocalQwen4UrlFromLockError } from "../src/server/sessionDriver.ts"
 import {
   ensureLocalPsionicServer,
   inspectHeavyMetalLockBusy,
@@ -650,5 +651,50 @@ describe("localPsionic stale/ephemeral binary detection (#14788)", () => {
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true })
     }
+  })
+
+  it("reuses a healthy live psionic-qwen4-serve reported by heavy Metal lock busy", async () => {
+    const busyMsg =
+      "Local Metal GPU busy: psionic-qwen4-serve (pid 77244) is using the single heavy-model slot on :8098. Wait for it to finish, stop pid 77244, share it via --base-url http://127.0.0.1:8098, or run /mode cloud."
+
+    const reused = await probeReusableLocalQwen4UrlFromLockError(
+      busyMsg,
+      (async (url) => {
+        expect(String(url)).toBe("http://127.0.0.1:8098/health")
+        return new Response(
+          JSON.stringify({ status: "ok", model_family: "qwen4", draining: false, max_ctx: 65536 }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      }) as typeof fetch,
+      "psionic/zeratul"
+    )
+    expect(reused).toEqual({
+      provider: "psionic-local",
+      protocol: "openai",
+      baseUrl: "http://127.0.0.1:8098/v1",
+      model: "psionic/zeratul",
+      executionStrategy: "zeratul-crafted",
+      contextLimit: 65536
+    })
+
+    // Reject draining, wrong model family, or unrelated binary
+    const draining = await probeReusableLocalQwen4UrlFromLockError(
+      busyMsg,
+      (async () =>
+        new Response(JSON.stringify({ status: "ok", model_family: "qwen4", draining: true }), {
+          status: 200
+        })) as typeof fetch,
+      "psionic/zeratul"
+    )
+    expect(draining).toBeUndefined()
+
+    const wrongBin = await probeReusableLocalQwen4UrlFromLockError(
+      "Local Metal GPU busy: psionic-glimmer-serve (pid 79488) is using the single heavy-model slot on :8096.",
+      (async () => {
+        throw new Error("should not probe")
+      }) as typeof fetch,
+      "psionic/zeratul"
+    )
+    expect(wrongBin).toBeUndefined()
   })
 })

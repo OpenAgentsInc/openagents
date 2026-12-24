@@ -189,6 +189,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
     private var activeSessionTitle: String = "Zeratul"
     private var sessionStatus: String = "idle" // idle | running | waiting_approval | error
     private var activeActivity: String = ""
+    private var turnStartedAt: CFTimeInterval?
     private var activeStreamId: String?
     private var lastSeq: Int = 0
     private var lastUserPrompt: String = ""
@@ -575,6 +576,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
             {
                 activeSessionTitle = (meta["title"] as? String) ?? "Zeratul"
                 sessionStatus = (meta["status"] as? String) ?? "idle"
+                turnStartedAt = (sessionStatus == "running") ? CACurrentMediaTime() : nil
                 if let rawApprs = meta["pendingApprovals"] as? [[String: Any]] {
                     approvals = rawApprs.compactMap { a in
                         guard let aid = a["approvalID"] as? String, !aid.isEmpty else { return nil }
@@ -618,10 +620,54 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         }
     }
 
+    private static func extractServerErrorMessage(from body: String) -> String? {
+        guard let data = body.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return nil }
+        for key in ["message", "error", "detail"] {
+            if let s = (obj[key] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty {
+                return s.count > 260 ? String(s.prefix(257)) + "..." : s
+            }
+        }
+        return nil
+    }
+
+    private func truncatedText(_ text: String, style: Cui3dGlyphAtlas.Style, maxWidth: Float) -> String {
+        guard maxWidth > 12, let atlas else { return maxWidth > 12 ? text : "" }
+        if atlas.measureWidth(text, style: style) <= maxWidth { return text }
+        let ellipsis = "..."
+        let ellW = atlas.measureWidth(ellipsis, style: style)
+        var out = ""
+        var width: Float = 0
+        for ch in text {
+            let s = String(ch)
+            let cw = atlas.measureWidth(s, style: style)
+            if width + cw + ellW > maxWidth { break }
+            out.append(ch)
+            width += cw
+        }
+        return out.isEmpty ? ellipsis : out + ellipsis
+    }
+
     private func startNewSessionAndOptionallySend(_ prompt: String?) async {
         guard let hostId = activeHostId ?? hosts.first?.hostId else {
             onRequirePairRoot?()
             return
+        }
+        if prompt == nil {
+            if let old = activeStreamId {
+                serverLink.closeSseStream(streamId: old)
+                activeStreamId = nil
+            }
+            activeSessionId = nil
+            activeSessionTitle = "Zeratul"
+            nodes = []
+            approvals = []
+            lastSeq = 0
+            scrollY = 0
+            scrollVel = 0
+            sessionStatus = "idle"
+            turnStartedAt = nil
         }
         let clientId = "ses_\(Int64(Date().timeIntervalSince1970 * 1000))_\(Int.random(in: 1000...9999))"
         let bodyObj: [String: Any] = [
@@ -640,8 +686,14 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
                 hostId: hostId, method: "POST", path: "/api/session", query: nil, body: bodyStr, timeoutMs: 25000
             )
             guard res.status >= 200 && res.status < 300 else {
-                appendErrorNode("Could not start thread (HTTP \(res.status))")
+                sessionStatus = "idle"
+                turnStartedAt = nil
                 activeActivity = ""
+                if let detail = Self.extractServerErrorMessage(from: res.body) {
+                    appendErrorNode("Could not start thread (HTTP \(res.status)): \(detail)")
+                } else {
+                    appendErrorNode("Could not start thread (HTTP \(res.status))")
+                }
                 return
             }
             var newId = clientId
@@ -659,6 +711,8 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
                 await self.refreshHostsAndSessions(preserveCurrent: true)
             }
         } catch {
+            sessionStatus = "idle"
+            turnStartedAt = nil
             activeActivity = ""
             appendErrorNode(error.localizedDescription)
         }
@@ -682,6 +736,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
             text: trimmed
         ))
         sessionStatus = "running"
+        turnStartedAt = CACurrentMediaTime()
         activeActivity = "Thinking..."
         isFollowingTail = true
         scrollToBottomActive = true
@@ -712,11 +767,17 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
             )
             if res.status < 200 || res.status >= 300 {
                 sessionStatus = "error"
+                turnStartedAt = nil
                 activeActivity = ""
-                appendErrorNode("Send failed (HTTP \(res.status))")
+                if let detail = Self.extractServerErrorMessage(from: res.body) {
+                    appendErrorNode("Send failed (HTTP \(res.status)): \(detail)")
+                } else {
+                    appendErrorNode("Send failed (HTTP \(res.status))")
+                }
             }
         } catch {
             sessionStatus = "error"
+            turnStartedAt = nil
             activeActivity = ""
             appendErrorNode(error.localizedDescription)
         }
@@ -729,6 +790,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
             hostId: hostId, method: "POST", path: "/api/session/\(sessionId)/abort", query: nil, body: "{}", timeoutMs: 8000
         )
         sessionStatus = "idle"
+        turnStartedAt = nil
         activeActivity = ""
     }
 
@@ -849,6 +911,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
 
             if type == "turn_start" {
                 sessionStatus = "running"
+                if turnStartedAt == nil { turnStartedAt = CACurrentMediaTime() }
                 activeActivity = "Thinking..."
                 settleStreaming()
                 if let p = entry["prompt"] as? String, !p.isEmpty {
@@ -859,7 +922,10 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
                 }
             } else if type == "turn_end" {
                 settleStreaming()
-                if approvals.isEmpty { sessionStatus = "idle" }
+                if approvals.isEmpty {
+                    sessionStatus = "idle"
+                    turnStartedAt = nil
+                }
                 activeActivity = ""
             } else if type == "turn_event", let ev = entry["event"] as? [String: Any] {
                 let tag = (ev["_tag"] as? String) ?? ""
@@ -893,6 +959,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
                     activeActivity = ""
                     if approvals.isEmpty && !nodes.contains(where: { $0.kind == .tool && $0.toolStatus == "running" }) {
                         sessionStatus = "idle"
+                        turnStartedAt = nil
                     }
                 } else if tag == "ToolCallStart" {
                     let cid = (ev["id"] as? String) ?? "tc_\(seq)"
@@ -930,6 +997,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
                 } else if tag == "TurnError" || tag == "Error" {
                     let msg = (ev["message"] as? String) ?? (ev["error"] as? String) ?? "Turn error"
                     sessionStatus = "error"
+                    turnStartedAt = nil
                     activeActivity = ""
                     appendErrorNode(msg)
                 } else if tag == "SystemOneNotice" {
@@ -1812,6 +1880,9 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
             ensureLayout(&nodes[i], cardW: w)
             heights.append(Int64(ceil(nodes[i].height + gap)))
         }
+        let hasActiveStream = nodes.contains(where: { $0.kind == .assistant && $0.streaming && !$0.text.isEmpty })
+        let showWaitCard = (sessionStatus == "running" && !hasActiveStream)
+        if showWaitCard { heights.append(54) }
         for _ in approvals { heights.append(120) }
 
         let totalH = Float(heights.isEmpty ? 0 : cui3d_bridge_vlist_prefix(heights, heights.count, Int64(heights.count)))
@@ -1955,6 +2026,20 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
                 }
             }
 
+            // Live waiting status card while waiting for first token / queued GPU slot
+            if showWaitCard {
+                let h: Float = 44
+                let top = curY
+                curY += h + gap
+                let elapsedSec = max(0, Int((CACurrentMediaTime() - (turnStartedAt ?? CACurrentMediaTime())).rounded(.down)))
+                let baseStatus = activeActivity.isEmpty ? "Thinking..." : activeActivity
+                let waitSuffix = elapsedSec >= 12 ? " · \(elapsedSec)s (GPU may be busy)" : (elapsedSec >= 2 ? " · \(elapsedSec)s" : "")
+                let waitText = truncatedText(baseStatus + waitSuffix, style: .monoStat, maxWidth: fullW - 50)
+                pushSlab(x: cardX, y: top, w: fullW, h: h, clip: scrollClip, fill: cCard, accent: cAccent, radius: 12, bevel: 0.55, kind: 0, border: 0.34)
+                pushSlab(x: cardX + 12, y: top + 15.5, w: 13, h: 13, clip: scrollClip, fill: cWell, accent: cAccent, kind: 3, morph: elapsed * 4.2, ringProg: 0.62)
+                pushText(waitText, x: cardX + 34, baselineY: top + 26, style: .monoStat, color: cIce, clip: scrollClip)
+            }
+
             // Pending live approvals
             for (ai, apr) in approvals.enumerated() {
                 let h: Float = 110
@@ -1989,17 +2074,22 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         let hdrSpin = (sessionStatus == "running" || isVoiceDictating)
         pushSlab(x: 16, y: hdrY - 7, w: 14, h: 14, clip: fullClip, fill: cWell, accent: hdrRingCol, kind: 3, morph: elapsed * (hdrSpin ? 4.2 : 0), ringProg: hdrSpin ? 0.62 : 1.0)
         pushText("Zeratul", x: 38, baselineY: hdrY + 6, style: .sansTitle, color: cInk, clip: fullClip)
-        let hdrStatus = isVoiceDictating
-            ? (voiceState == "transcribing" ? "Decoding..." : "Listening...")
-            : activeActivity
-        if !hdrStatus.isEmpty {
-            pushText(hdrStatus, x: 116, baselineY: hdrY + 5, style: .monoStat, color: cAccent, clip: fullClip)
-        }
-
         // Right header 3D buttons: Voice Mode (soundwave), "+" (New), and "•••" (Menu)
         let voiceHdrX = vw - 134
         let newX = vw - 92
         let menuX = vw - 50
+
+        let hdrStatus = isVoiceDictating
+            ? (voiceState == "transcribing" ? "Decoding..." : "Listening...")
+            : activeActivity
+        if !hdrStatus.isEmpty {
+            let statusMaxW = max(0, voiceHdrX - 118)
+            let clippedStatus = truncatedText(hdrStatus, style: .monoStat, maxWidth: statusMaxW)
+            let hdrStatusClip = SIMD4<Float>(110, 0, statusMaxW + 8, headerBottom)
+            if !clippedStatus.isEmpty {
+                pushText(clippedStatus, x: 112, baselineY: hdrY + 5, style: .monoStat, color: cAccent, clip: hdrStatusClip)
+            }
+        }
         let vmActive = (voiceModePinned || isVoiceDictating)
         pushSlab(x: voiceHdrX, y: hdrY - 17, w: 34, h: 34, clip: fullClip, fill: vmActive ? cBtnPrim : cBtn, accent: vmActive ? cIce : cAccent, radius: 10, press: pressVoiceModeHdr, kind: 2, border: vmActive ? 0.68 : 0.42)
         pushSlab(x: voiceHdrX + 8, y: hdrY - 9, w: 18, h: 18, clip: fullClip, fill: vmActive ? cIce : cInk, accent: vmActive ? cIce : cInk, kind: 8, morph: 3.0, sheen: isVoiceDictating ? 1.0 : 0.0)
