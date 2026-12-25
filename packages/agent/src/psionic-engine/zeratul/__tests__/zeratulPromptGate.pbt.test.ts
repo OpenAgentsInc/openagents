@@ -26,6 +26,7 @@ import {
   classifyBashMutationForPromptGate,
   compileZeratulRoundContext,
   extractPromptAcceptanceContract,
+  extractProseChecklistForBrief,
   isReadOnlyBashCommand,
   isStrictlyReadOnlyForPromptGate
 } from "../index.ts"
@@ -648,4 +649,96 @@ Set up an Nginx web server:
     expect(gate.isSatisfied()).toBe(true)
     expect(gate.evaluateStopGate().allowStop).toBe(true)
   })
+
+  propTest(
+    "enforces quantitative speedup (>= Nx) and match-percentage (>= N%) thresholds while ignoring upper bounds, and extracts prose constraints",
+    property(
+      gen.int({ min: 100, max: 8000 }),
+      gen.int({ min: 85, max: 99 }),
+      (speedupTarget, pctTarget) => {
+        const speedupPrompt = `Task Instruction:
+Build fast_solver in /app. Each SVG must cover no more than 80% of the canvas area with p-value < 0.05.
+The geometric mean of the per-case speedup ratios must be at least ${speedupTarget}x faster than the baseline.
+You have 28800 seconds to complete this task. Do not cheat by using online solutions.`
+
+        const ctrl = new ZeratulTurnController({
+          sessionId: "sess-quant-pbt",
+          turnId: "turn-quant",
+          turnNumber: 1,
+          prompt: speedupPrompt,
+          memory: new ZeratulWorkingMemory(),
+          autoBootZealot: false
+        })
+        expect(ctrl.promptGate.hasQuantitativeThresholds()).toBe(true)
+        expect(ctrl.promptGate.getContract().quantitativeThresholds).toHaveLength(1)
+        expect(ctrl.promptGate.getContract().quantitativeThresholds?.[0]?.targetValue).toBe(
+          speedupTarget
+        )
+        expect(
+          extractProseChecklistForBrief(ctrl.memory.getGoalSpec().objective).length
+        ).toBeGreaterThanOrEqual(2)
+
+        const subTarget = Math.max(2, Math.floor(speedupTarget * 0.4))
+        Effect.runSync(
+          ctrl.recordSystem2EscalationOutcomeEffect({
+            ok: true,
+            summary: "System-Two specialist",
+            rawOutput: `Implemented solver; correctness 59/59 passed, geomean speedup: ${subTarget}x (< ${speedupTarget}x target).`
+          })
+        )
+        expect(ctrl.promptGate.hasUnmetQuantitativeThresholds()).toBe(true)
+        expect(ctrl.memory.isSystem2SpecialistVerifiedComplete()).toBe(false)
+        const blocked = Effect.runSync(
+          ctrl.checkStopCompletionEffect({
+            assistantText: "Completed solver.",
+            roundIndex: 4,
+            maxRounds: 24
+          })
+        )
+        expect(blocked.allowStop).toBe(false)
+        expect(blocked.label).toBe("REJECT_PROMPT_GATE")
+
+        const passMeasured = speedupTarget + 250
+        Effect.runSync(
+          ctrl.ingestToolRoundEffect([
+            {
+              toolName: "bash",
+              rawArgs: JSON.stringify({ command: "python3 /tmp/bench.py" }),
+              ok: true,
+              output: `59/59 passed · geometric mean speedup = ${passMeasured}x faster`,
+              preview: `${passMeasured}x`
+            }
+          ])
+        )
+        expect(ctrl.promptGate.isSatisfied()).toBe(true)
+        const allowed = Effect.runSync(
+          ctrl.checkStopCompletionEffect({
+            assistantText: "Verified native C extension.",
+            roundIndex: 5,
+            maxRounds: 24
+          })
+        )
+        expect(allowed.allowStop).toBe(true)
+
+        const pctGate = new ZeratulPromptGate(
+          `Rendering /app/output/config.json with /app/render.py must match /app/data/layout.png with ≥ ${pctTarget} % identical pixels.`
+        )
+        expect(pctGate.getContract().quantitativeThresholds?.[0]?.targetValue).toBe(pctTarget)
+        pctGate.observeBashExecution({
+          command: "python3 /tmp/check_match.py",
+          exitCode: 0,
+          ok: true,
+          output: `identical pixels: ${pctTarget - 3.5}%`
+        })
+        expect(pctGate.evaluateStopGate().allowStop).toBe(false)
+        pctGate.observeBashExecution({
+          command: "python3 /tmp/check_match.py",
+          exitCode: 0,
+          ok: true,
+          output: `identical pixels: ${Math.min(100, pctTarget + 0.5)}%`
+        })
+        expect(pctGate.evaluateStopGate().allowStop).toBe(true)
+      }
+    )
+  )
 })

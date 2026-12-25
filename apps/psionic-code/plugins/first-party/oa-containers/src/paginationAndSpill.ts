@@ -11,7 +11,7 @@ import {
 } from "@openagentsinc/agent/sandbox/containerToolRouter.ts"
 
 export const MAX_CONTAINER_OUTPUT_CHARS = 18_000
-export const DEFAULT_CONTAINER_BASH_TIMEOUT_MS = 30_000
+export const DEFAULT_CONTAINER_BASH_TIMEOUT_MS = 90_000
 export const MAX_CONTAINER_BASH_TIMEOUT_MS = 300_000
 
 export const DEFAULT_CONTAINER_READ_MAX_LINES = 250

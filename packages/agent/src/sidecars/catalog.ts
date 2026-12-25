@@ -940,6 +940,27 @@ export const QWEN4_PQ4A_LORA_COMPANION: PsionicCompanionFile = {
   },
 };
 
+/** Promoted Ironwood PQ4A 1225 Penta-Soup (`v44`, `57/80` = `71.2%` `orig80` record + Round 5 multi-turn self-repair, `12/12` `Core-12` `L(pi)=14,725`) preferred on disk when staged. */
+export const QWEN4_PQ4A_PENTASOUP_V44_LORA_REL_PATH =
+  "psionic-surgical-lora-pentasoup-v44/adapter_model.safetensors";
+export const QWEN4_PQ4A_PENTASOUP_V44_LORA_BYTES = 90_470_232;
+export const QWEN4_PQ4A_PENTASOUP_V44_LORA_SHA256 =
+  "38c2d50a30209c4f629e858b063ba9f5efe82782b50253bbfc680bf378c86efa";
+
+/** Ironwood PQ4A 1225 Tri-Soup (`v42`, `88/160` = `55.0%` overall #1, `12/12` `Core-12`) surgical LoRA metadata. */
+export const QWEN4_PQ4A_TRISOUP_V42_LORA_REL_PATH =
+  "psionic-surgical-lora-trisoup-v42/adapter_model.safetensors";
+export const QWEN4_PQ4A_TRISOUP_V42_LORA_BYTES = 90_470_232;
+export const QWEN4_PQ4A_TRISOUP_V42_LORA_SHA256 =
+  "7b3ecd9d1c408a3d3adcbf6e603494f7c6a1e60a151c8ac0d9f270560d8417b3";
+
+/** Ironwood PQ4A 1225 Quad-Soup (`v43`, `86/160`, `37/80` = `46.2%` TB-4.1 `r3_80` record) surgical LoRA metadata. */
+export const QWEN4_PQ4A_QUADSOUP_V43_LORA_REL_PATH =
+  "psionic-surgical-lora-quadsoup-v43/adapter_model.safetensors";
+export const QWEN4_PQ4A_QUADSOUP_V43_LORA_BYTES = 90_470_232;
+export const QWEN4_PQ4A_QUADSOUP_V43_LORA_SHA256 =
+  "f18ca30762ce5d64adae4eb8764340bd4a1ecd8aed3a0041d0d977b8b6be3f26";
+
 /** Promoted Ironwood PQ4A 1225 50/50 SVD Soup (`v40` + `v41`, `51/80` = `63.75%` + `12/12` `Core-12` with `dflash2` K=7) preferred on disk when staged. */
 export const QWEN4_PQ4A_SOUP_V40_V41_LORA_REL_PATH =
   "psionic-surgical-lora-soup-v40-v41/adapter_model.safetensors";
@@ -1244,9 +1265,64 @@ export interface ZealotPinnedCartridgeSpec {
 }
 
 /**
- * Promoted Ironwood calibrated 8-cartridge Zeratul System One bank (`12/12` `Core-12` = `100%`),
- * ordered strictly by 8-slot mount priority (`MAX_CARTRIDGES = 8` in `psionic-zealot-gate-serve`)
- * so `route.v3.2` and `verify.v3.2` are never evicted by alphabetical directory scans.
+ * Promoted Ironwood State-first compact `v3.4c` 8-cartridge Zeratul System One bank
+ * (`route.v3.4c` + `verify.v3.4` + `flag-sec/bug.v3.3` + `4× v3`), ordered strictly by
+ * 8-slot mount priority (`MAX_CARTRIDGES = 8` in `psionic-zealot-gate-serve`).
+ */
+export const ZEALOT_ZERATUL_CALIBRATED_V34C_CARTRIDGES: readonly ZealotPinnedCartridgeSpec[] = [
+  {
+    id: "oa.zealot.route.v3.4c",
+    fileName: "oa.zealot.route.v3.4c.zct1",
+    expectedBytes: 1_750_264,
+    sha256: "8ae6f3975a08b41b93b30dfe89654ed5fa306259c4c3c5e162b553befd2e82a3",
+  },
+  {
+    id: "oa.zealot.verify.v3.4",
+    fileName: "oa.zealot.verify.v3.4.zct1",
+    expectedBytes: 1_750_264,
+    sha256: "96f889b2267bc29c495291e7253d9fffdd38b7bccb0592c05cfdb4493bb32d32",
+  },
+  {
+    id: "oa.zealot.flag-sec.v3.3",
+    fileName: "oa.zealot.flag-sec.v3.3.zct1",
+    expectedBytes: 1_753_368,
+    sha256: "29a02f740425c916bf0b1f76b7b7703a75570c4041bd7cfa4974b57a0573d55c",
+  },
+  {
+    id: "oa.zealot.flag-bug.v3.3",
+    fileName: "oa.zealot.flag-bug.v3.3.zct1",
+    expectedBytes: 1_753_368,
+    sha256: "2bc1ca26c5a76586e50e69d73c47e2e0e56d1be67f6806494cbd53133d15494c",
+  },
+  {
+    id: "oa.zealot.evidence.v3",
+    fileName: "oa.zealot.evidence.v3.zct1",
+    expectedBytes: 1_748_712,
+    sha256: "e1a0c80d8c0ecea8cb5f126c90d041fac46cf19bdbcc4a5b05f478bb7f069a2f",
+  },
+  {
+    id: "oa.zealot.meta-attn.v3",
+    fileName: "oa.zealot.meta-attn.v3.zct1",
+    expectedBytes: 1_751_040,
+    sha256: "71679b5749f1e48a8a8502cec329f349a45b53eaa83211af4c2750cf165fc072",
+  },
+  {
+    id: "oa.zealot.exec-route.v3",
+    fileName: "oa.zealot.exec-route.v3.zct1",
+    expectedBytes: 1_750_264,
+    sha256: "e1dc99cf35555ea452007c2713d1b9d9e79f218b43d636ad198ccf76b49eddcc",
+  },
+  {
+    id: "oa.zealot.select.v3",
+    fileName: "oa.zealot.select.v3.zct1",
+    expectedBytes: 1_748_712,
+    sha256: "8db56d3f1eb032faa864823a32cd2632de04f0ffb1a2be3a15ed4e4908bb1cf0",
+  },
+];
+
+/**
+ * Previous Ironwood calibrated 8-cartridge Zeratul System One bank (`route.v3.2` + `verify.v3.2`),
+ * retained as verified fallback when `v3.4c` is not yet staged on disk.
  */
 export const ZEALOT_ZERATUL_CALIBRATED_V33_CARTRIDGES: readonly ZealotPinnedCartridgeSpec[] = [
   {

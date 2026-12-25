@@ -85,12 +85,24 @@ export const PromptFileTokenRequirement = Schema.Struct({
 export interface PromptFileTokenRequirement
   extends Schema.Schema.Type<typeof PromptFileTokenRequirement> {}
 
+export const PromptQuantitativeThreshold = Schema.Struct({
+  id: Schema.String,
+  kind: Schema.Literals(["speedup_multiplier", "percentage_min"]),
+  comparator: Schema.Literal("gte"),
+  targetValue: Schema.Number,
+  unit: Schema.Literals(["x", "%"]),
+  rawClause: Schema.String
+})
+export interface PromptQuantitativeThreshold
+  extends Schema.Schema.Type<typeof PromptQuantitativeThreshold> {}
+
 export const PromptAcceptanceContract = Schema.Struct({
   hasActiveContract: Schema.Boolean,
   remoteInterfaces: Schema.Array(PromptRemoteInterface),
   requiredPorts: Schema.Array(PromptPortRequirement),
   requiredPaths: Schema.Array(PromptPathRequirement),
   requiredFileTokens: Schema.optional(Schema.Array(PromptFileTokenRequirement)),
+  quantitativeThresholds: Schema.optional(Schema.Array(PromptQuantitativeThreshold)),
   requiredUsers: Schema.Array(Schema.String),
   loginDelegatedToUser: Schema.Boolean,
   clientWorkflowConditional: Schema.Boolean,
@@ -109,6 +121,7 @@ export interface PromptGateViolation {
     | "DETACHED_GIT_HEAD"
     | "UNVERIFIED_INTERFACE"
     | "MISSING_FILE_DIRECTIVE"
+    | "UNMET_QUANTITATIVE_THRESHOLD"
     | "MISSING_POST_CLEANUP_LIVENESS"
     | "MASKED_VERIFICATION"
   readonly checkId: string
@@ -117,7 +130,11 @@ export interface PromptGateViolation {
 
 export interface PromptGateCheckState {
   readonly id: string
-  readonly kind: "exact_interface" | "file_token" | "post_cleanup_liveness"
+  readonly kind:
+    | "exact_interface"
+    | "file_token"
+    | "quantitative_threshold"
+    | "post_cleanup_liveness"
   readonly status: PromptCheckStatus
   readonly verifiedAtMutationEpoch: number | undefined
   readonly detail: string
@@ -266,6 +283,7 @@ export function extractPromptAcceptanceContract(rawPrompt: string): PromptAccept
       requiredPorts: [],
       requiredPaths: [],
       requiredFileTokens: [],
+      quantitativeThresholds: [],
       requiredUsers: [],
       loginDelegatedToUser: false,
       clientWorkflowConditional: false,
@@ -515,12 +533,52 @@ export function extractPromptAcceptanceContract(rawPrompt: string): PromptAccept
     }
   }
 
+  // 6. Explicit quantitative speedup (`>= 5000x faster`) & minimum accuracy/match (`>= 98% identical`) thresholds
+  const quantitativeMap = new Map<string, PromptQuantitativeThreshold>()
+  const speedupThresholdRe =
+    /(?:(?:speedup(?:\s+ratios?)?|faster)[^\n.;]{0,60}?(?:at\s+least|minimum(?:\s+of)?|>=|≥)\s*(\d+(?:,\d{3})*(?:\.\d+)?)\s*x\b|(?:at\s+least|minimum(?:\s+of)?|>=|≥)\s*(\d+(?:,\d{3})*(?:\.\d+)?)\s*x\s*(?:faster|speedup)\b)/gi
+  while ((m = speedupThresholdRe.exec(instruction)) !== null) {
+    const rawNum = (m[1] ?? m[2] ?? "").replace(/,/g, "")
+    const val = Number.parseFloat(rawNum)
+    if (Number.isFinite(val) && val >= 2) {
+      const id = `threshold:speedup:${val}x`
+      quantitativeMap.set(id, {
+        id,
+        kind: "speedup_multiplier",
+        comparator: "gte",
+        targetValue: val,
+        unit: "x",
+        rawClause: m[0].replace(/\s+/g, " ").trim().slice(0, 140)
+      })
+    }
+  }
+  const percentMinThresholdRe =
+    /(?:(?:match|accuracy|identical(?:\s+pixels)?|similarity|precision|recall|f1(?:\s+score)?)[^\n.;]{0,75}?(?:with\s+)?(?:at\s+least|minimum(?:\s+of)?|>=|≥)\s*(\d+(?:\.\d+)?)\s*%|(?:>=|≥|at\s+least|minimum(?:\s+of)?)\s*(\d+(?:\.\d+)?)\s*%\s*(?:identical(?:\s+pixels)?|pixel\s+match|match|accuracy|similarity)\b)/gi
+  while ((m = percentMinThresholdRe.exec(instruction)) !== null) {
+    const val = Number.parseFloat(m[1] ?? m[2] ?? "")
+    if (Number.isFinite(val) && val >= 50 && val <= 100) {
+      const id = `threshold:percent:${val}`
+      quantitativeMap.set(id, {
+        id,
+        kind: "percentage_min",
+        comparator: "gte",
+        targetValue: val,
+        unit: "%",
+        rawClause: m[0].replace(/\s+/g, " ").trim().slice(0, 140)
+      })
+    }
+  }
+
   const requiredPorts = [...portsByNum.values()].sort((a, b) => a.port - b.port)
   const requiredPaths = [...pathsByKey.values()]
   const requiredFileTokens = [...fileTokenMap.values()]
+  const quantitativeThresholds = [...quantitativeMap.values()]
   const requiredUsers = [...usersSet].sort()
   const hasActiveContract =
-    remoteInterfaces.length > 0 || requiredPorts.length > 0 || requiredFileTokens.length > 0
+    remoteInterfaces.length > 0 ||
+    requiredPorts.length > 0 ||
+    requiredFileTokens.length > 0 ||
+    quantitativeThresholds.length > 0
   const clientWorkflowConditional =
     remoteInterfaces.some((r) => r.kind === "git_ssh") &&
     Boolean(workflow.gitBranch) &&
@@ -533,6 +591,7 @@ export function extractPromptAcceptanceContract(rawPrompt: string): PromptAccept
     requiredPorts,
     requiredPaths,
     requiredFileTokens,
+    quantitativeThresholds,
     requiredUsers,
     loginDelegatedToUser,
     clientWorkflowConditional,
@@ -836,6 +895,19 @@ export class ZeratulPromptGate {
         detail: `Ensure literal \`${ft.token}\` is defined inside \`${ft.path}\` (not only in an included file) and verify with \`grep -n "${ft.token}" ${ft.path}\`.`
       })
     }
+    for (const qt of this.contract.quantitativeThresholds ?? []) {
+      const cHint =
+        qt.kind === "speedup_multiplier" && qt.targetValue >= 100
+          ? " (for >= 100x algorithmic targets, compile a native C/C++ `-O3 -shared -fPIC` shared library via `ctypes` or C-API rather than pure Python)"
+          : ""
+      this.checkStates.set(qt.id, {
+        id: qt.id,
+        kind: "quantitative_threshold",
+        status: "pending",
+        verifiedAtMutationEpoch: undefined,
+        detail: `Measure and print the actual metric via \`bash\` confirming >= ${qt.targetValue}${qt.unit} (${qt.rawClause})${cHint}.`
+      })
+    }
     if (this.contract.postCleanupLivenessRequired) {
       this.checkStates.set("post_cleanup_liveness", {
         id: "post_cleanup_liveness",
@@ -913,6 +985,104 @@ export class ZeratulPromptGate {
 
   hasActiveContract(): boolean {
     return this.contract.hasActiveContract
+  }
+
+  hasQuantitativeThresholds(): boolean {
+    return (this.contract.quantitativeThresholds?.length ?? 0) > 0
+  }
+
+  hasUnmetQuantitativeThresholds(): boolean {
+    for (const st of this.checkStates.values()) {
+      if (st.kind === "quantitative_threshold" && st.status !== "passed") {
+        return true
+      }
+    }
+    return false
+  }
+
+  private evaluateQuantitativeThresholdsInOutput(rawText: string): void {
+    const thresholds = this.contract.quantitativeThresholds ?? []
+    if (thresholds.length === 0 || rawText.trim().length === 0) return
+
+    // Strip target/requirement restatements (`>= 5000x`, `at least 5000x`, `< 5000x`, `target 98%`)
+    // so only measured empirical numbers remain.
+    const scrubbed = rawText.replace(
+      /(?:at\s+least|minimum(?:\s+of)?|>=|≥|<|<=|≤|vs\.?|versus|below|under|short\s+of|target(?:ing|\s+is|\s*:)?|threshold(?:\s+is|\s*:)?|required(?:\s*:)?|must\s+be|need(?:s|ed)?)\s*\d+(?:,\d{3})*(?:\.\d+)?\s*(?:x|%)/gi,
+      " "
+    )
+
+    for (const qt of thresholds) {
+      let summaryMetric: number | undefined
+      const measuredValues: Array<number> = []
+      if (qt.kind === "speedup_multiplier") {
+        const geomeanRe =
+          /(?:geometric\s+mean(?:\s+speedup)?|geomean(?:\s+speedup)?|overall\s+speedup|mean\s+speedup)[^\n\d]{0,35}(\d+(?:,\d{3})*(?:\.\d+)?)\s*x\b/gi
+        let gm: RegExpExecArray | null
+        while ((gm = geomeanRe.exec(scrubbed)) !== null) {
+          const gv = Number.parseFloat((gm[1] ?? "").replace(/,/g, ""))
+          if (Number.isFinite(gv) && gv > 0) {
+            summaryMetric = gv
+          }
+        }
+        const speedRe =
+          /(?:(?:speedup|geomean|geometric\s+mean|ratio|mean|median|achieved|measured)[^\n:=]{0,45}[:=]?\s*(\d+(?:,\d{3})*(?:\.\d+)?)\s*x?\b|\b(\d+(?:,\d{3})*(?:\.\d+)?)\s*x\s*(?:faster|speedup)\b|\b(\d{2,}(?:,\d{3})*(?:\.\d+)?)\s*x\b)/gi
+        let m: RegExpExecArray | null
+        while ((m = speedRe.exec(scrubbed)) !== null) {
+          const v = Number.parseFloat((m[1] ?? m[2] ?? m[3] ?? "").replace(/,/g, ""))
+          if (Number.isFinite(v) && v > 0 && v !== qt.targetValue) {
+            measuredValues.push(v)
+          } else if (
+            Number.isFinite(v) &&
+            v === qt.targetValue &&
+            /\b(?:achieved|measured|geomean|speedup\s*[:=])\b/i.test(m[0])
+          ) {
+            measuredValues.push(v)
+          }
+        }
+      } else {
+        const pctRe =
+          /(?:(?:identical|pixel\s*match|pixels?\s*equal|match(?:ing)?|accuracy|similarity|equal)[^\n%]{0,45}?(\d+(?:\.\d+)?)\s*%|\b(\d+(?:\.\d+)?)\s*%\s*(?:identical|match|pixel|accuracy|similarity)\b|(?:pixel_match|identical_ratio|match_ratio|match_rate)\s*[:=]\s*(0\.\d+))/gi
+        let m: RegExpExecArray | null
+        while ((m = pctRe.exec(scrubbed)) !== null) {
+          const v = m[3] ? Number.parseFloat(m[3]) * 100 : Number.parseFloat(m[1] ?? m[2] ?? "")
+          if (Number.isFinite(v) && v > 0 && v <= 100 && v !== qt.targetValue) {
+            measuredValues.push(Number(v.toFixed(3)))
+          } else if (
+            Number.isFinite(v) &&
+            v === qt.targetValue &&
+            /\b(?:achieved|measured|identical|match\s*[:=])\b/i.test(m[0])
+          ) {
+            measuredValues.push(v)
+          }
+        }
+      }
+
+      if (summaryMetric === undefined && measuredValues.length === 0) continue
+      const best = summaryMetric ?? Math.max(...measuredValues)
+      if (best >= qt.targetValue) {
+        this.markCheckStatus(
+          qt.id,
+          "passed",
+          `Verified measured ${best}${qt.unit} >= ${qt.targetValue}${qt.unit} @m${this.mutationEpoch}.`
+        )
+        this.clearViolation(qt.id)
+      } else {
+        const optHint =
+          qt.kind === "speedup_multiplier"
+            ? "Compile a native C/C++ `-O3 -shared -fPIC` kernel (`ctypes`/C-API) with bitset/integer adjacency pruning and re-benchmark"
+            : "Refine layout/model parameters and re-measure"
+        this.markCheckStatus(
+          qt.id,
+          "pending",
+          `Measured ${best}${qt.unit} is BELOW required >= ${qt.targetValue}${qt.unit} target. ${optHint} until >= ${qt.targetValue}${qt.unit}.`
+        )
+        this.pushViolation({
+          code: "UNMET_QUANTITATIVE_THRESHOLD",
+          checkId: qt.id,
+          message: `Measured ${best}${qt.unit} < required ${qt.targetValue}${qt.unit}.`
+        })
+      }
+    }
   }
 
   getMutationEpoch(): number {
@@ -1100,6 +1270,9 @@ export class ZeratulPromptGate {
         )
         this.clearViolation(id)
       }
+    }
+    if (!staticSabotage) {
+      this.evaluateQuantitativeThresholdsInOutput(summaryText)
     }
   }
 
@@ -1408,6 +1581,11 @@ export class ZeratulPromptGate {
       }
     }
 
+    // 4c. Evaluate explicit quantitative speedup / match thresholds (`threshold:...`)
+    if (cleanPassed) {
+      this.evaluateQuantitativeThresholdsInOutput(input.output)
+    }
+
     // 5. Evaluate Post-Cleanup Read-Only Liveness & Integrity Check
     //    Accepts either a 100% read-only command (`mutationClass === "none"`) OR a command whose ONLY
     //    mutation is a leading `/tmp/*` cleanup clause (`rm -f /tmp/...; <strictly-read-only-check>`)
@@ -1625,17 +1803,22 @@ export class ZeratulPromptGate {
               ? "MISSING_POST_CLEANUP_LIVENESS"
               : st.kind === "file_token"
                 ? "MISSING_FILE_DIRECTIVE"
-                : "UNVERIFIED_INTERFACE",
+                : st.kind === "quantitative_threshold"
+                  ? "UNMET_QUANTITATIVE_THRESHOLD"
+                  : "UNVERIFIED_INTERFACE",
           checkId: st.id,
           message: st.detail
         })
       }
     }
 
+    const tailInstruction = this.contract.postCleanupLivenessRequired
+      ? "Satisfy every unmet check above via `bash` (without masking exit codes), and finish with ONE 100% read-only liveness+integrity check with ZERO mutations afterward."
+      : "Optimize and verify via `bash` (without masking exit codes) until every unmet contract threshold above passes cleanly before stopping."
     const lines = [
       `PROMPT GATE BLOCKED (${unmet.length} required contract check${unmet.length === 1 ? "" : "s"} unmet):`,
       ...unmet.map((u) => `- [${u.status.toUpperCase()}] ${u.id}: ${u.detail}`),
-      "Satisfy every unmet check above via `bash` (without masking exit codes), and finish with ONE 100% read-only liveness+integrity check with ZERO mutations afterward."
+      tailInstruction
     ]
 
     return {

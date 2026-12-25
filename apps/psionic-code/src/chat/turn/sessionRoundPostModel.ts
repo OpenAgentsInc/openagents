@@ -559,11 +559,20 @@ export function completeDrivenModelRound(ctx: {
 
       const activeBinding = host.getContainerBinding()
       const decisionSettings = host.getDecisionSettings()
+      const zeratulForcedSynthesis = Boolean(
+        ctx.zeratulController?.shouldForcePostEscalationSynthesis()
+      )
+      const effectiveContainerFileWrites = Math.max(
+        state.containerFileWrites,
+        ctx.zeratulController?.memory.getEditEpoch() ?? 0
+      )
+      const effectiveHadMutationThisTurn =
+        state.hadMutationThisTurn || effectiveContainerFileWrites > 0
       const zeroToolRecovery = evaluateDrivenZeroToolRecovery({
         done,
         round,
         effectiveMaxRounds,
-        synthesisMode,
+        synthesisMode: zeratulForcedSynthesis ? "hard-none" : synthesisMode,
         effectiveOptions,
         roundWireVersion,
         inFlightDraftToolNamesCount: ctx.inFlightDraftToolNamesCount,
@@ -572,8 +581,8 @@ export function completeDrivenModelRound(ctx: {
         activeBinding,
         activeTurnEndpoint,
         userPrompt,
-        hadMutationThisTurn: state.hadMutationThisTurn,
-        containerFileWrites: state.containerFileWrites,
+        hadMutationThisTurn: effectiveHadMutationThisTurn,
+        containerFileWrites: effectiveContainerFileWrites,
         wireTools,
         turnMessages,
         newHistoryEntries,

@@ -144,12 +144,14 @@ export function maybeRunZeratulProactiveEscalationEffect(input: {
       })
     )
 
+    const specialistEffort = effectivePolicy.defaults.escalateHarness.effort ?? "low"
+
     const rawArgs = JSON.stringify({
       description: `System-Two specialist (${decision.trigger})`,
       prompt: decision.scrubbedBrief,
       subagent_type: "general",
       tier: "escalate",
-      reasoning_effort: "low",
+      reasoning_effort: specialistEffort,
       max_turns: 28
     })
     const canonicalCallId = allocateSessionUniqueToolCallId(

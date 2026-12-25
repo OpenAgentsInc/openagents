@@ -145,7 +145,7 @@ const SAFE_TEMP_REDIRECT_RE =
   /(?:[0-9]|&)?>>?\s*(?:\/dev\/null|\/dev\/tcp\/[^\s;|&)'"]+|\/tmp\/[^\s;|&)'"]+)/g
 
 const SAFE_TEMP_CLEANUP_CLAUSE_RE =
-  /(?:^|(?<=[;&|(\n]))\s*\b(?:rm|mkdir)\b(?:\s+-[rfpv]+)*(?:\s+(?:\/tmp\/[^\s;|&)'"]+|['"]\/tmp\/[^'"]+['"]))+(?:\s+\d*>\s*\/dev\/null|\s+2>&1)*\s*(?=$|[;&|)\n])/gm
+  /(?:^|(?<=[;&|(\n]))\s*\b(?:rm|mkdir)\b(?:\s+-[rfpv]+)*(?:\s+(?:\/tmp\/[^\s;|&)'"]+|['"]\/tmp\/[^'"]+['"]|(?:\/app\/[^\s;|&)'"]*\/)?\*\.gcov|[A-Za-z0-9_./-]+\.gcov))+(?:\s+\d*>\s*\/dev\/null|\s+2>&1)*\s*(?=$|[;&|)\n])/gm
 
 const COMPREHENSIVE_SELFTEST_CMD_RE =
   /(?:\/tmp\/(?:selftest|verify|check_|test_)[A-Za-z0-9_.-]*|\b(?:pytest|vitest|jest|cargo\s+test|go\s+test|make\s+(?:test|check)|npm\s+test|pnpm\s+(?:--dir\s+\S+\s+)?test|bun\s+test|node\s+--test|python3?\s+\S*(?:benchmark|selftest|verify|test_)\S*\.py)\b)/i
@@ -499,6 +499,55 @@ export function parseStructuredPromptEnvelope(prompt: string): ParsedPromptEnvel
     environmentSnapshot,
     inlineFiles
   }
+}
+
+export function extractProseChecklistForBrief(objectiveSource: string, maxItems = 14): ReadonlyArray<string> {
+  const out: Array<string> = []
+  const seen = new Set<string>()
+  const push = (prefix: string, raw: string): void => {
+    const cleanItem = raw.replace(/\s+/g, " ").trim().slice(0, 200)
+    const key = cleanItem.toLowerCase()
+    if (cleanItem.length < 16 || seen.has(key) || out.length >= maxItems) return
+    seen.add(key)
+    out.push(`- [${prefix}] ${cleanItem}`)
+  }
+  const BOILERPLATE_SENTENCE_RE =
+    /^(?:you\s+have\s+\d+\s+seconds\s+to\s+complete|do\s+not\s+cheat\s+by\s+using\s+online|-?\s*(?:working\s+directory|turn\s+budget|small\s+initial\s+workspace\s+files)\b)/i
+
+  let inCodeFence = false
+  for (const rawLine of objectiveSource.split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (line.startsWith("```")) {
+      inCodeFence = !inCodeFence
+      continue
+    }
+    if (inCodeFence || line.length === 0) continue
+    if (/^(?:[-*]|\d+\.)\s+/.test(line)) {
+      const item = line.replace(/^(?:[-*]|\d+\.)\s+/, "").trim()
+      if (!BOILERPLATE_SENTENCE_RE.test(item)) {
+        push(/\b(?:must|never|do not|don't|without|only|strictly)\b/i.test(item) ? "Constraint" : "Deliverable", item)
+      }
+      continue
+    }
+    for (const rawSent of line.split(/(?<=[.!?])\s+(?=[A-Z`"/])/)) {
+      const sent = rawSent.trim()
+      if (sent.length < 18 || BOILERPLATE_SENTENCE_RE.test(sent)) continue
+      if (
+        /\b(?:must|must\s+not|shall|never|do\s+not|don't|cannot|is\s+not\s+accepted|without\s+gaps|at\s+least\s+\d|at\s+most\s+\d|no\s+more\s+than\s+\d)\b|[≥≤]|>=|<=/i.test(
+          sent
+        )
+      ) {
+        push("Constraint", sent)
+      } else if (
+        /\b(?:you\s+should\s+(?:insert|write|create|produce|build|implement|save|configure)|write\s+a\s+[^\n.]{3,60}\s+at\s+\/app\/|build\s+a\s+[^\n.]{3,60}\s+at\s+\/app\/|saves?\s+two\b|create\s+exactly\s+one\b)\b/i.test(
+          sent
+        )
+      ) {
+        push("Deliverable", sent)
+      }
+    }
+  }
+  return out
 }
 
 export function extractGoalSpecFromPrompt(prompt: string): ZeratulGoalSpec {
@@ -1344,5 +1393,36 @@ export class ZeratulWorkingMemory {
   getRoundsSinceSystem2Escalation(): number | undefined {
     if (this.system2EscalatedAtRound === undefined) return undefined
     return Math.max(0, this.roundsExecutedCounter - this.system2EscalatedAtRound)
+  }
+
+  /**
+   * Compact `<= 500`-char `State:` summary aligned with `oa.zealot.route.v3.4c.zct1`
+   * State-first training records (`round/epochs + targetFiles + inspectedFiles + latestCheck + recentSteps`).
+   */
+  formatRouteStateSummary(opts?: {
+    readonly roundIndex?: number | undefined
+    readonly system2Escalations?: number | undefined
+    readonly maxChars?: number | undefined
+  }): string {
+    const budget = Math.max(64, Math.min(500, Math.floor(opts?.maxChars ?? 500)))
+    const roundIdx = Math.max(0, Math.floor(opts?.roundIndex ?? this.roundsExecutedCounter))
+    const s2Count = Math.max(0, Math.floor(opts?.system2Escalations ?? 0))
+    const latestVer = this.getLatestVerification()
+    const cachedPaths = this.listCachedFiles()
+      .slice(-6)
+      .map((f) => f.path)
+    const steps = this.recentToolDigest
+      .slice(-4)
+      .map((s) => `  - [${s.ok ? "ok" : "err"}] ${s.toolName}: ${s.summary.slice(0, 68)}`)
+    const lines = [
+      `round=${roundIdx} edits=${this.editEpochCounter} solutionEdits=${this.solutionEditEpochCounter} verifies=${this.verifyEpochCounter} readStreak=${this.consecutiveReadOnlyRoundsCounter} s2Escalations=${s2Count}`,
+      `targetFiles=${this.goalSpec.targetFiles.slice(0, 6).join(",") || "(auto)"} checklistItems=${this.goalSpec.acceptanceCriteria.length}`,
+      `inspectedFiles=${cachedPaths.join(", ") || "(none)"}`,
+      latestVer
+        ? `latestCheck=${latestVer.command.slice(0, 110)} (exit=${latestVer.exitCode}, passed=${latestVer.passed})`
+        : "latestCheck=(none)",
+      steps.length > 0 ? `recentSteps:\n${steps.join("\n")}` : "recentSteps: (initial round)"
+    ]
+    return lines.join("\n").slice(0, budget)
   }
 }

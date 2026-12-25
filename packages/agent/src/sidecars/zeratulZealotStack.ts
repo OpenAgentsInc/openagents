@@ -19,6 +19,7 @@ import {
   ZEALOT_GATE_96M_Q8_V1_VARIANT,
   ZEALOT_GATE_MODEL_DIR_NAME,
   ZEALOT_ZERATUL_CALIBRATED_V33_CARTRIDGES,
+  ZEALOT_ZERATUL_CALIBRATED_V34C_CARTRIDGES,
   type PsionicCompanionFile,
   type ZealotPinnedCartridgeSpec,
 } from "./catalog.ts";
@@ -51,7 +52,7 @@ export interface ZeratulZealotDiskInspection {
   readonly tokenizerPath: string | null;
   readonly tokenizerSha256: string | null;
   readonly cartridgesDir?: string | null | undefined;
-  readonly cartridgePackGeneration?: "v3.3" | "v3.2" | "v2" | "none" | undefined;
+  readonly cartridgePackGeneration?: "v3.4c" | "v3.3" | "v3.2" | "v2" | "none" | undefined;
   readonly cartridges: readonly VerifiedZealotCartridgeOnDisk[];
   readonly missingItems: readonly string[];
   readonly allArtifactsReady: boolean;
@@ -193,14 +194,32 @@ function ensureFlatCartridgeStagingDir(
   targetFlatDir: string,
   entries: readonly VerifiedZealotCartridgeOnDisk[],
 ): { readonly dir: string; readonly stagedEntries: readonly VerifiedZealotCartridgeOnDisk[] } {
-  const allAlreadyInSameFlatDir =
+  const expectedFiles = new Set(entries.map((e) => e.fileName));
+  const sameDir =
     entries.length > 0 &&
-    entries.every((e) => path.dirname(e.path) === path.dirname(entries[0]!.path));
-  if (allAlreadyInSameFlatDir) {
-    return { dir: path.dirname(entries[0]!.path), stagedEntries: entries };
+    entries.every((e) => path.dirname(e.path) === path.dirname(entries[0]!.path))
+      ? path.dirname(entries[0]!.path)
+      : null;
+  if (sameDir) {
+    try {
+      const existingZct1 = fs.readdirSync(sameDir).filter((f) => f.endsWith(".zct1"));
+      if (
+        existingZct1.length === entries.length &&
+        existingZct1.every((f) => expectedFiles.has(f))
+      ) {
+        return { dir: sameDir, stagedEntries: entries };
+      }
+    } catch {
+      // fall through to clean flat staging dir
+    }
   }
   try {
     fs.mkdirSync(targetFlatDir, { recursive: true });
+    for (const stale of fs.readdirSync(targetFlatDir)) {
+      if (stale.endsWith(".zct1") && !expectedFiles.has(stale)) {
+        fs.rmSync(path.join(targetFlatDir, stale), { force: true });
+      }
+    }
     const staged: VerifiedZealotCartridgeOnDisk[] = [];
     for (const entry of entries) {
       const dst = path.join(targetFlatDir, entry.fileName);
@@ -227,10 +246,17 @@ function ensureFlatCartridgeStagingDir(
 
 export function resolveExistingZealotCartridgePath(
   modelsRootDir: string,
-  companion: Pick<PsionicCompanionFile, "id" | "fileName" | "expectedBytes"> | ZealotPinnedCartridgeSpec,
+  companion:
+    | Pick<PsionicCompanionFile, "id" | "fileName" | "expectedBytes">
+    | ZealotPinnedCartridgeSpec,
 ): string | null {
   const baseDir = path.join(modelsRootDir, ZEALOT_GATE_MODEL_DIR_NAME);
+  const expectedSha = "sha256" in companion && companion.sha256 ? companion.sha256 : null;
   const candidates = [
+    path.join(baseDir, "cartridges-v3.4c-active8", companion.fileName),
+    path.join(baseDir, "cartridges-v3.4-active8", companion.fileName),
+    path.join(baseDir, "cartridges-v3.4-pack", companion.id, companion.fileName),
+    path.join(baseDir, "cartridges-v3.4-pack", companion.fileName),
     path.join(baseDir, "cartridges-v3.3-calibrated8", companion.fileName),
     path.join(baseDir, "cartridges-v3.3-pack", companion.id, companion.fileName),
     path.join(baseDir, "cartridges-v3.3-pack", companion.fileName),
@@ -245,6 +271,9 @@ export function resolveExistingZealotCartridgePath(
     try {
       const st = fs.statSync(candidate);
       if (st.isFile() && st.size === companion.expectedBytes) {
+        if (expectedSha && computeSmallFileSha256Sync(candidate) !== expectedSha) {
+          continue;
+        }
         return candidate;
       }
     } catch {
@@ -321,15 +350,15 @@ export function inspectZeratulZealotStackOnDisk(opts: {
     missingItems.push(ZEALOT_BPE_32K_COMPANION.fileName);
   }
 
-  // Prefer Ironwood calibrated v3.2/v3.3 8-head pack first, then Day-2 v3.2 active-8 pack,
-  // falling back cleanly to Wave-1 v2 5-head companions.
-  const calibratedV33Verified: VerifiedZealotCartridgeOnDisk[] = [];
-  for (const spec of ZEALOT_ZERATUL_CALIBRATED_V33_CARTRIDGES) {
+  // Prefer Ironwood State-first v3.4c 8-head pack first, then calibrated v3.2/v3.3 8-head pack,
+  // then Day-2 v3.2 active-8 pack, falling back cleanly to Wave-1 v2 5-head companions.
+  const calibratedV34cVerified: VerifiedZealotCartridgeOnDisk[] = [];
+  for (const spec of ZEALOT_ZERATUL_CALIBRATED_V34C_CARTRIDGES) {
     const foundPath = resolveExistingZealotCartridgePath(modelsRootDir, spec);
     if (!foundPath) break;
     const sha = computeSmallFileSha256Sync(foundPath);
     if (sha !== spec.sha256) break;
-    calibratedV33Verified.push({
+    calibratedV34cVerified.push({
       id: spec.id,
       fileName: spec.fileName,
       path: foundPath,
@@ -339,8 +368,29 @@ export function inspectZeratulZealotStackOnDisk(opts: {
     });
   }
 
+  const calibratedV33Verified: VerifiedZealotCartridgeOnDisk[] = [];
+  if (calibratedV34cVerified.length !== ZEALOT_ZERATUL_CALIBRATED_V34C_CARTRIDGES.length) {
+    for (const spec of ZEALOT_ZERATUL_CALIBRATED_V33_CARTRIDGES) {
+      const foundPath = resolveExistingZealotCartridgePath(modelsRootDir, spec);
+      if (!foundPath) break;
+      const sha = computeSmallFileSha256Sync(foundPath);
+      if (sha !== spec.sha256) break;
+      calibratedV33Verified.push({
+        id: spec.id,
+        fileName: spec.fileName,
+        path: foundPath,
+        bytes: spec.expectedBytes,
+        sha256: sha,
+        verified: true,
+      });
+    }
+  }
+
   const v32Verified: VerifiedZealotCartridgeOnDisk[] = [];
-  if (calibratedV33Verified.length !== ZEALOT_ZERATUL_CALIBRATED_V33_CARTRIDGES.length) {
+  if (
+    calibratedV34cVerified.length !== ZEALOT_ZERATUL_CALIBRATED_V34C_CARTRIDGES.length &&
+    calibratedV33Verified.length !== ZEALOT_ZERATUL_CALIBRATED_V33_CARTRIDGES.length
+  ) {
     for (const spec of ZEALOT_ACTIVE_V32_CARTRIDGES) {
       const foundV32 = resolvePinnedV32CartridgePath(modelsRootDir, spec);
       if (!foundV32) break;
@@ -357,9 +407,17 @@ export function inspectZeratulZealotStackOnDisk(opts: {
 
   let cartridges: readonly VerifiedZealotCartridgeOnDisk[] = [];
   let cartridgesDir: string | null = null;
-  let cartridgePackGeneration: "v3.3" | "v3.2" | "v2" | "none" = "none";
+  let cartridgePackGeneration: "v3.4c" | "v3.3" | "v3.2" | "v2" | "none" = "none";
 
-  if (calibratedV33Verified.length === ZEALOT_ZERATUL_CALIBRATED_V33_CARTRIDGES.length) {
+  if (calibratedV34cVerified.length === ZEALOT_ZERATUL_CALIBRATED_V34C_CARTRIDGES.length) {
+    const staged = ensureFlatCartridgeStagingDir(
+      path.join(modelDir, "cartridges-v3.4c-active8"),
+      calibratedV34cVerified,
+    );
+    cartridges = staged.stagedEntries;
+    cartridgesDir = staged.dir;
+    cartridgePackGeneration = "v3.4c";
+  } else if (calibratedV33Verified.length === ZEALOT_ZERATUL_CALIBRATED_V33_CARTRIDGES.length) {
     const staged = ensureFlatCartridgeStagingDir(
       path.join(modelDir, "cartridges-v3.3-calibrated8"),
       calibratedV33Verified,

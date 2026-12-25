@@ -13,7 +13,10 @@ import {
   resolveExecutableInDirs
 } from "@openagentsinc/agent/sidecars/binaryResolver.ts"
 import {
+  QWEN4_PQ4A_PENTASOUP_V44_LORA_SHA256,
+  QWEN4_PQ4A_QUADSOUP_V43_LORA_SHA256,
   QWEN4_PQ4A_SOUP_V40_V41_LORA_SHA256,
+  QWEN4_PQ4A_TRISOUP_V42_LORA_SHA256,
   QWEN4_PQ4A_V37_LORA_SHA256,
   QWEN4_PQ4A_V41_LORA_SHA256,
   type PsionicCompanionFile
@@ -52,6 +55,9 @@ import {
 
 export const PQ4A_LORA_DOWNLOAD_URL =
   "https://huggingface.co/OpenAgents/psionic-qwen4-abliterated/resolve/c7a246f5b6205fe4f47983460d6179618128955c/adapter_model.safetensors" as const
+export const PQ4A_PENTASOUP_V44_LORA_SHA256 = QWEN4_PQ4A_PENTASOUP_V44_LORA_SHA256
+export const PQ4A_TRISOUP_V42_LORA_SHA256 = QWEN4_PQ4A_TRISOUP_V42_LORA_SHA256
+export const PQ4A_QUADSOUP_V43_LORA_SHA256 = QWEN4_PQ4A_QUADSOUP_V43_LORA_SHA256
 export const PQ4A_SOUP_V40_V41_LORA_SHA256 = QWEN4_PQ4A_SOUP_V40_V41_LORA_SHA256
 export const PQ4A_V41_LORA_SHA256 = QWEN4_PQ4A_V41_LORA_SHA256
 export const PQ4A_V37_LORA_SHA256 = QWEN4_PQ4A_V37_LORA_SHA256
@@ -107,6 +113,36 @@ export function inspectInstalledPq4aLoraCheckpoint(
       } else {
         sha256 = createHash("sha256").update(fs.readFileSync(loraPath)).digest("hex")
         loraShaCache.set(loraPath, { mtimeMs: st.mtimeMs, size: st.size, sha256 })
+      }
+    }
+    if (sha256 === PQ4A_PENTASOUP_V44_LORA_SHA256) {
+      return {
+        status: "latest",
+        releaseId: "pq4a-1225-pentasoup-v44",
+        releaseLabel: "PQ4A 1225 Penta-Soup",
+        checkpointTag: "pentasoup_v44_L11_24",
+        sha256,
+        bytes: st.size
+      }
+    }
+    if (sha256 === PQ4A_TRISOUP_V42_LORA_SHA256) {
+      return {
+        status: "latest",
+        releaseId: "pq4a-1225-trisoup-v42",
+        releaseLabel: "PQ4A 1225 Tri-Soup",
+        checkpointTag: "trisoup_v42_L11_24",
+        sha256,
+        bytes: st.size
+      }
+    }
+    if (sha256 === PQ4A_QUADSOUP_V43_LORA_SHA256) {
+      return {
+        status: "previous-supported",
+        releaseId: "pq4a-1225-quadsoup-v43",
+        releaseLabel: "PQ4A 1225 Quad-Soup",
+        checkpointTag: "quadsoup_v43_L11_24",
+        sha256,
+        bytes: st.size
       }
     }
     if (sha256 === PQ4A_SOUP_V40_V41_LORA_SHA256) {

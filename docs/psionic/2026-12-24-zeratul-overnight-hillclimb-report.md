@@ -254,3 +254,38 @@ We implemented and verified (`22/22` Tear PBTs + `15/15` Zeratul/catalog unit te
 Generated reproducibly via [`evals/terminal-bench/export-ironwood-v34-envelopes.mjs`](../../evals/terminal-bench/export-ironwood-v34-envelopes.mjs) across all `20` dev tasks (`12` `Core-12` + `8` `tb41_dev_canary8`, **hard-verified `0` `tb2_vault10_holdout`, `0` `tb41_confirm`, and `0` `tb41_vault` tasks**) with live `:8094` 4-head superposition (`oa.zealot.route.v3.2 + evidence.v3 + meta-attn.v3 + select.v3`):
 - **`route-v34-envelopes.jsonl`** (`621` deduplicated `Goal + State` envelopes, `3.3 MiB`, `sha256: 2417b2935eca18e3e0974a2b0d0351d2aea6d0af58fa282e5cfb601b40fcb6fc`): **`591–1,535` tokens** (`median = 1,196`, `p95 = 1,525`), oracle labels `MEDIUM_EDIT: 426`, `DEEP_FRONTIER: 138`, `FAST_LOCAL: 57`.
 - **`verify-v34-tuples.jsonl`** (`131` deduplicated `(GoalSpec, EditSummary, LastCmd + ExitCode + 512-char PrunedStdout, AssistantReply)` tuples, `485 KiB`, `sha256: 0ce52b6229389f92b16a2f03495119d9dc0b1daa33a8e8eed1fb6a1b43d09ff5`): balanced oracle labels `VERIFIED: 68`, `FAILED: 32`, `UNVERIFIED: 31`.
+
+---
+
+## 10. Phase 9 & Phase 10 — `Zealot-Route` `912 ms → 41–116 ms` State-First Compact Envelope (`v3.4c`), Ironwood `Penta-Soup v44` Promotion (`Core-12` `L(pi) = 14,725`), & `tb41_dev_canary8` `4/8 = 50.0%` (`118/126 = 93.7%`, `L(pi) = 546,536`) (`LAW-TB-021`..`LAW-TB-022`, `DEAD-TB-016`..`DEAD-TB-017`)
+
+### 10.1 Phase 9: Fixing the Silent `912 ms > 500 ms` `Zealot-Route` CPU GEMM Timeout & Controlled `Core-12` LoRA A/B (`Tri-Soup v42` vs. `Penta-Soup v44` vs. `Quad-Soup v43`)
+
+1. **State-First Compact Envelope & Clean 8-Slot `v3.4c` Bank (`packages/agent/src/psionic-engine/zeratul/{systemOneClient,workingMemory,controller}.ts`, `packages/agent/src/sidecars/{catalog,zeratulZealotStack}.ts`):**
+   - Live M5 Max profiling showed `zg_cpu_gemm_i8` spent `912 ms` on `1,727–2,048`-token `Goal`-first envelopes, silently exceeding `triageRoundRouteEffect`'s `500 ms` HTTP timeout and truncating `State:` past `zealot-base-96m`'s `512`-token pretraining context.
+   - Shipped `formatCompactRouteEnvelope` + `formatRouteStateSummary` (`State:` `<= 500` chars first + boilerplate-stripped `Goal:` `<= 350` chars, `<= 880` chars / `~210` tokens) and mounted clean 8-file `~/.openagents/models/zealot-gate-96m-q8-v1/cartridges-v3.4c-active8/` (`oa.zealot.route.v3.4c` `8ae6f397...`, `oa.zealot.verify.v3.4` `96f889b2...`, `flag-sec.v3.3`, `flag-bug.v3.3`, `evidence.v3`, `meta-attn.v3`, `exec-route.v3`, `select.v3`), cutting live 4-way superposed latency to **`41–116 ms` (`0` timeouts across all `20` dev envelopes, `8/8` `DEEP_FRONTIER` on `tb41_dev_canary8`)**.
+2. **Controlled `Core-12` LoRA Champion A/B & Promotion (`LAW-TB-021`, `DEAD-TB-016`):**
+
+| Arm & Receipt (`SHA-256`) | `:8093` `PQ4A` LoRA + `dflash2` (`40dd3fc7`) + `:8094` `v3.4c` | Pass@1 (`Criteria`) | Local `$0` Solves | Mean Turns (`Serial Sec`) | Google GA List USD | Loss `L(pi)` |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: |
+| **Prior Champion (`8c90906d09`, `dfe4b9a8`)** | `soup-v40-v41` (`6ee04a29`) + `v3.3-cal8` | **`100.0%` (`12/12` · `47/47`)** | `2/12` | `10.50` (`1,578.1s`) | `$1.1019` | `17,949` |
+| **Arm 1: `Tri-Soup v42` (`b8050ab1`)** | `trisoup-v42` (`7b3ecd9d`) + `v3.4c` | **`100.0%` (`12/12` · `47/47`)** | `2/12` | `12.08` (`2,054.9s`) | `$1.0183` (`-7.6%`) | `17,048` (`-5.0%`) |
+| **Arm 2: `Penta-Soup v44` Raw (`f33303bb`)** | **`pentasoup-v44` (`38c2d50a`) + `v3.4c` (`gamma=1.15ms`)** | **`100.0%` (`12/12` · `47/47`)** | **`4/12`** | `11.92` (`1,916.4s`) | **`$0.8088` (`-26.6%`)** | **`14,725` (`-18.0%` RECORD!)** |
+| **Arm 3: `Quad-Soup v43` W1 (`59ff8f24`)** | `quadsoup-v43` (`f18ca307`) + `v3.4c` *(SPRT stop)* | `66.7%` (`2/3` · `19/20`) | `2/3` | `9.00` (`236.6s`) | `$0.0819` | `340,005` *(rejected)* |
+| **Promoted `Penta-Soup v44 + Final Gates` (`9c5c6da1`)** | **`pentasoup-v44` (`38c2d50a`) + `v3.4c` + `90s` Bash** | **`100.0%` (`12/12` · `47/47`)** | **`4/12` (`5/12` unique `$0`)** | `12.67` (`2,666.9s`) | **`$0.6758` (`-38.7%` RECORD!)** | **`16,744` (`-6.7%`)** |
+
+### 10.2 Phase 10: Task-Neutral Quantitative Threshold Gate, Prose-Checklist Brief, Post-Specialist `roundsSince >= 1` Immutability, & `tb41_dev_canary8` `4/8` (`50.0%`, `118/126`, `LAW-TB-022`)
+
+| Run / Milestone (`Receipt SHA-256`) | Binary `Pass@1` | Verifier Sub-Criteria | Mean Turns | Local Decode Tok | Serial Wall (`Mean`) | Google GA List USD | Composite `L(pi)` |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Phase 6 Baseline (`7ec8425b...`)** | `0.0%` (`0/8`) | `20/126` (`15.9%`) | `27.88` | `1,371,315` | `2,147.7s` (`268.5s`) | `$1.7117` | `1,046,005` |
+| **Phase 8 `soup-v40-v41` (`LAW-TB-020`, `8649448e...`)** | `37.5%` (`3/8`) | `117/126` (`92.9%`) | `11.00` | `26,919` | `2,462.2s` (`307.8s`) | `$1.5706`* | `672,061` |
+| **Phase 10 `Penta-Soup v44 + v3.4c + Gates` (`LAW-TB-022`, `023624cc...`)** | **`50.0%` (`4/8`, `+12.5 pp` · `+50.0 pp` vs base!)** | **`118/126` (`93.7%`)** | **`7.88` (`-28.4%`)** | **`17,073` (`-36.6%`)** | **`2,292.4s` (`286.5s` · `-6.9%`)** | `$2.5767` | **`546,536` (`-18.7%` vs P8 · `-47.7%` vs base!)** |
+
+- **Per-Task `tb41_dev_canary8` Highlights (`023624cc...`):**
+  - **`production-planning` (`Operations`):** **`19/20 → 20/20` (`100%` PASS RESCUED!)** via `extractProseChecklistForBrief` surfacing all prose ERP/MES/WMS invariants into the specialist `[Execution Contract]`.
+  - **`gsea-proteomics` (`Science`):** **`16/16` (`100%` PASS)** in `6` turns (`276.4s`), protected by `shouldForcePostEscalationSynthesis()` (`roundsSince >= 1`) so local `PQ4A` never overwrites verified `/results/output.csv`.
+  - **`interleaved-vigenere` (`Security`):** **`6/6` (`100%` PASS)** in `5` turns (`197.4s`), hardened with self-contained inline frequency-table fallbacks when verifiers strip `/app/data/*` at grading time.
+  - **`payments-pipeline-fix` (`Software`):** **`3/3` (`100%` PASS)** in `5` turns (`158.5s`, `-36.8%` faster than `250.9s` in `LAW-TB-020`).
+  - **`vf2-speedup-networkx` (`Software`):** **`59/60`** in `5` turns (`344.5s`), with measured verifier geometric-mean speedup lifted **`+80.4%` (`1,463.6× → 2,640.8×`)** via compiled C++17 Python C-API `_vf2pp` extension; next step to cross `5,000×` is implementing `Graph`/`DiGraph` node/edge storage directly in C++ so per-call Python-dict-to-CSR marshaling (`~80 µs`) drops to `< 5 µs`.
+  - **Next Staged Wave-6 LoRAs Ready on Disk for Follow-Up A/B:** `psionic-surgical-lora-v45` & `psionic-surgical-lora-v45-quadsoup` landed in `~/.openagents/models/qwen4-35b-a3b/` during Phase 10 and are ready for controlled `Core-12` A/B against promoted `Penta-Soup v44`.

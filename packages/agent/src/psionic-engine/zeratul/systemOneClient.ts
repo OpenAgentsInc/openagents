@@ -136,18 +136,170 @@ const ZealotHealthCartridgesJson = Schema.fromJsonString(
   })
 )
 
-function resolveMountedCartridgeId(
+function parseCartridgeVersionKey(cartridgeId: string): {
+  readonly family: string
+  readonly major: number
+  readonly minor: number
+  readonly patch: number
+  readonly suffix: string
+} | null {
+  const m = /^(oa\.zealot\.[A-Za-z0-9_-]+)\.v(\d+)(?:\.(\d+))?(?:\.(\d+))?([A-Za-z][A-Za-z0-9]*)?$/.exec(
+    cartridgeId.trim()
+  )
+  if (!m || !m[1] || !m[2]) return null
+  return {
+    family: m[1],
+    major: Number.parseInt(m[2], 10),
+    minor: m[3] ? Number.parseInt(m[3], 10) : 0,
+    patch: m[4] ? Number.parseInt(m[4], 10) : 0,
+    suffix: (m[5] ?? "").toLowerCase()
+  }
+}
+
+export function resolveMountedCartridgeId(
   requestedId: string,
   mounted: ReadonlyArray<string> | undefined
 ): string {
-  if (!mounted || mounted.length === 0 || mounted.includes(requestedId)) {
+  if (!mounted || mounted.length === 0) {
     return requestedId
   }
-  const familyMatch = /^(oa\.zealot\.[A-Za-z0-9_-]+)\.v\d+(?:\.\d+)?$/.exec(requestedId)
-  if (!familyMatch || !familyMatch[1]) return requestedId
-  const prefix = `${familyMatch[1]}.v`
-  const candidates = mounted.filter((id) => id.startsWith(prefix)).sort().reverse()
-  return candidates[0] ?? requestedId
+  const reqParsed = parseCartridgeVersionKey(requestedId)
+  if (!reqParsed) return requestedId
+  const isGenericV2Request =
+    reqParsed.major === 2 &&
+    reqParsed.minor === 0 &&
+    reqParsed.patch === 0 &&
+    reqParsed.suffix.length === 0
+  if (!isGenericV2Request && mounted.includes(requestedId)) {
+    return requestedId
+  }
+  const candidates = mounted
+    .map((id) => ({ id, parsed: parseCartridgeVersionKey(id) }))
+    .filter(
+      (entry): entry is { readonly id: string; readonly parsed: NonNullable<ReturnType<typeof parseCartridgeVersionKey>> } =>
+        entry.parsed !== null && entry.parsed.family === reqParsed.family
+    )
+    .sort((a, b) => {
+      if (b.parsed.major !== a.parsed.major) return b.parsed.major - a.parsed.major
+      if (b.parsed.minor !== a.parsed.minor) return b.parsed.minor - a.parsed.minor
+      if (b.parsed.patch !== a.parsed.patch) return b.parsed.patch - a.parsed.patch
+      return b.parsed.suffix.localeCompare(a.parsed.suffix)
+    })
+  return candidates[0]?.id ?? requestedId
+}
+
+export const MAX_ROUTE_STATE_CHARS = 500
+export const MAX_ROUTE_GOAL_CHARS = 350
+export const MAX_ROUTE_ENVELOPE_CHARS = 880
+
+const ROUTE_HARNESS_BOILERPLATE_PREFIXES: ReadonlyArray<string> = [
+  "[Terminal-Bench Practice Environment]",
+  "- Task:",
+  "- Container:",
+  "- Working directory",
+  "- Compose Project",
+  "- VNC Bridge",
+  "- Use read-only `container_logs",
+  "- All workspace tools",
+  "- Turn budget:",
+  "- Small initial workspace files",
+  "- Prefer one short script",
+  "- Official verifier tests"
+]
+
+export function stripRouteGoalBoilerplate(
+  rawPrompt: string,
+  maxGoalChars = MAX_ROUTE_GOAL_CHARS
+): string {
+  const budget = Math.max(32, Math.min(MAX_ROUTE_GOAL_CHARS, Math.floor(maxGoalChars)))
+  let text = rawPrompt.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, "").trim()
+  const snapIdx = text.indexOf("[Step-0 Container Snapshot]")
+  if (snapIdx >= 0) {
+    text = text.slice(0, snapIdx).trim()
+  }
+  const taskIdx = text.indexOf("Task Instruction:")
+  if (taskIdx >= 0) {
+    text = text.slice(taskIdx + "Task Instruction:".length).trim()
+  } else {
+    if (/^##\s+(?:Available skills|Skills(?:\s+delta|\s+update)?)\b/i.test(text)) {
+      const rawLines = text.split(/\r?\n/)
+      let idx = 1
+      let sawItem = false
+      while (idx < rawLines.length) {
+        const line = rawLines[idx]!.trim()
+        if (line.length === 0) {
+          idx += 1
+          if (sawItem) {
+            while (idx < rawLines.length && rawLines[idx]!.trim().length === 0) idx += 1
+            break
+          }
+          continue
+        }
+        if (
+          /^(?:Note:|Warning:|Invoke\s+a\s+skill|Call\s+`skill\(|###\s+(?:Skill|Added|Removed|Updated)|r\d+\s*=\s*\S)/i.test(
+            line
+          )
+        ) {
+          idx += 1
+          continue
+        }
+        if (/^[-*]\s+/.test(line)) {
+          sawItem = true
+          idx += 1
+          continue
+        }
+        break
+      }
+      const rest = rawLines.slice(idx).join("\n").trim()
+      if (rest.length > 0) text = rest
+    }
+    text = text
+      .split(/\r?\n/)
+      .filter((line) => {
+        const trimmed = line.trim()
+        return !ROUTE_HARNESS_BOILERPLATE_PREFIXES.some((p) => trimmed.startsWith(p))
+      })
+      .join("\n")
+      .trim()
+  }
+  text = text
+    .replace(/\n*You have \d+ seconds to complete this task\.[^\n]*/gi, "")
+    .replace(/\r\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim()
+  if (text.length === 0) {
+    text = rawPrompt.replace(/\s+/g, " ").trim()
+  }
+  return text.slice(0, budget)
+}
+
+/**
+ * Build the State-first compact envelope (`State:` `<= 500` chars + boilerplate-stripped
+ * `Goal:` `<= 350` chars, total `<= 880` chars / `~210` subword tokens) matching
+ * `oa.zealot.route.v3.4c.zct1` (`seq_len = 384`), keeping `State:` at the front of the
+ * `zealot-base-96m` context window and cutting CPU cartridge latency from `~912 ms -> ~100 ms`.
+ */
+export function formatCompactRouteEnvelope(input: {
+  readonly prompt: string
+  readonly workingMemorySummary: string
+  readonly maxStateChars?: number | undefined
+  readonly maxGoalChars?: number | undefined
+}): string {
+  const stateCap = Math.max(
+    32,
+    Math.min(MAX_ROUTE_STATE_CHARS, Math.floor(input.maxStateChars ?? MAX_ROUTE_STATE_CHARS))
+  )
+  const goalCap = Math.max(
+    32,
+    Math.min(MAX_ROUTE_GOAL_CHARS, Math.floor(input.maxGoalChars ?? MAX_ROUTE_GOAL_CHARS))
+  )
+  const rawState = input.workingMemorySummary.replace(/\r\n/g, "\n").trim()
+  const stateBlock = (rawState.length > 0 ? rawState : "edits=0 verifies=0 readStreak=0").slice(
+    0,
+    stateCap
+  )
+  const goalBlock = stripRouteGoalBoilerplate(input.prompt, goalCap)
+  return `State:\n${stateBlock}\n\nGoal:\n${goalBlock}`.slice(0, MAX_ROUTE_ENVELOPE_CHARS)
 }
 
 const MAX_ZEALOT_STATE_CHARS = 5_400
@@ -339,9 +491,10 @@ export function triageRoundRouteEffect(input: {
     const fallback = classifyRouteDeterministic(input)
     if (!input.endpoint) return fallback
     const fetchImpl = input.fetchImpl ?? fetch
-    const stateText = capForZealot(
-      `Goal:\n${input.prompt}\n\nState:\n${input.workingMemorySummary}`
-    )
+    const stateText = formatCompactRouteEnvelope({
+      prompt: input.prompt,
+      workingMemorySummary: input.workingMemorySummary
+    })
 
     const cartHit = yield* Effect.promise(() =>
       invokeCartridgeEndpointIfSupported(
@@ -1014,7 +1167,7 @@ export function verifyTurnCompletionEffect(input: {
     }
 
     const UNPARSED_TOOL_SPILL_RE =
-      /(?:```(?:json|xml|tool_call)?\s*[\s\S]*?"(?:command|cmd|filePath|file_path|paths|tool_calls?|tool_name|function_name)"|\{\s*"(?:entries|thinking|tool_calls?|tool_name|function_name|command|filePath|file_path)"\s*:|<tool_call\b|\[Tool\]\s+[A-Za-z0-9_-]+\s*:)/i
+      /(?:```(?:json|xml|tool_call)?\s*[\s\S]*?"(?:command|cmd|filePath|file_path|paths|tool_calls?|tool_name|function_name)"|\{\s*"(?:entries|thinking|tool_calls?|tool_name|function_name|command|filePath|file_path)"\s*:|<tool_call\b|<function=[A-Za-z0-9_.-]+>|\[Tool\]\s+[A-Za-z0-9_-]+\s*:)/i
     if (UNPARSED_TOOL_SPILL_RE.test(input.assistantText)) {
       return {
         allowStop: false,

@@ -78,7 +78,9 @@ import {
 import {
   ZeratulWorkingMemory,
   detectMaskedVerificationCommand,
+  extractProseChecklistForBrief,
   isBlindGrepBashCommand,
+  isEnvironmentOrScratchPrepBash,
   isHomogeneousBinaryOrDataAssetPath,
   isReadOnlyBashCommand
 } from "./workingMemory.ts"
@@ -410,7 +412,10 @@ export class ZeratulTurnController {
       const endpoint = yield* self.resolveZealotEndpointEffect()
       const goalSpec = self.memory.getGoalSpec()
       const latestVer = self.memory.getLatestVerification()
-      const workingMemorySummary = `edits=${self.memory.getEditEpoch()} verifies=${self.memory.getVerifyEpoch()} readStreak=${self.memory.getConsecutiveReadOnlyRounds()}`
+      const workingMemorySummary = self.memory.formatRouteStateSummary({
+        roundIndex: input.roundIndex,
+        system2Escalations: self.system2Escalations
+      })
       const consecutiveReadOnlyRounds = self.memory.getConsecutiveReadOnlyRounds()
 
       const isConversationalRound0 = isPureConversationalZeratulPrompt({
@@ -815,6 +820,11 @@ export class ZeratulTurnController {
             self.system2Escalations > 0 &&
             !isExploratoryZeroMatchProbe
 
+          const isPreEditEnvPrepFailure =
+            !exec.ok &&
+            self.memory.getSolutionEditEpoch() === 0 &&
+            isEnvironmentOrScratchPrepBash(command)
+
           if (!readOnlyBash && !maskedAfterEdit && exec.ok) {
             self.memory.recordShellMutation({
               command: command || "bash",
@@ -830,10 +840,11 @@ export class ZeratulTurnController {
               })
             }
           } else if (
-            explicitVerify ||
-            maskedAfterEdit ||
-            (readOnlyBash && exec.ok && self.memory.getEditEpoch() > 0) ||
-            postEditNonZeroTargetCheck
+            !isPreEditEnvPrepFailure &&
+            (explicitVerify ||
+              maskedAfterEdit ||
+              (readOnlyBash && exec.ok && self.memory.getEditEpoch() > 0) ||
+              postEditNonZeroTargetCheck)
           ) {
             self.memory.recordVerification({
               command: command || "bash",
@@ -906,7 +917,7 @@ export class ZeratulTurnController {
     if (!this.memory.isSystem2SpecialistVerifiedComplete()) return false
     if (!this.promptGate.isSatisfied()) return false
     const roundsSince = this.memory.getRoundsSinceSystem2Escalation()
-    if (roundsSince === undefined || roundsSince < 2) return false
+    if (roundsSince === undefined || roundsSince < 1) return false
     const latestVer = this.memory.getLatestVerification()
     return !this.memory.hasUnverifiedEdits() && Boolean(latestVer?.passed)
   }
@@ -949,8 +960,8 @@ export class ZeratulTurnController {
           ? 2
           : 4
       const deepFrontierMinConf = activelyVerifyingLocalEdits ? 0.72 : 0.68
-      const horizonRoundFloor = activelyVerifyingLocalEdits ? 13 : 10
-      const horizonElapsedFloor = activelyVerifyingLocalEdits ? 0.5 : 0.35
+      const horizonRoundFloor = activelyVerifyingLocalEdits ? 15 : 11
+      const horizonElapsedFloor = activelyVerifyingLocalEdits ? 0.55 : 0.38
 
       let trigger: ZeratulProactiveEscalationDecision["trigger"] | undefined
       let reason = ""
@@ -968,12 +979,12 @@ export class ZeratulTurnController {
         reason = `${input.roundIndex} local rounds elapsed with 0 workspace mutations`
       } else if (
         input.roundIndex >= 5 &&
-        (failedVerifies >= 2 ||
+        (failedVerifies >= 3 ||
           (self.memory.getConsecutiveReadOnlyRounds() >= 5 && !hasCleanPostEditVerify))
       ) {
         trigger = "verification_or_readonly_stall"
         reason =
-          failedVerifies >= 2
+          failedVerifies >= 3
             ? `${failedVerifies} failed verification runs at round ${input.roundIndex + 1}`
             : `${self.memory.getConsecutiveReadOnlyRounds()} consecutive read-only rounds without verified completion`
       } else if (self.verifyRejects >= 2) {
@@ -981,10 +992,10 @@ export class ZeratulTurnController {
         reason = `${self.verifyRejects} premature/failed stop rejections in current turn`
       } else if (
         (input.roundIndex >= horizonRoundFloor && !hasCleanPostEditVerify) ||
-        input.roundIndex >= 14 ||
+        input.roundIndex >= 15 ||
         (input.elapsedFraction !== undefined &&
           input.elapsedFraction >= horizonElapsedFloor &&
-          input.roundIndex >= 7 &&
+          input.roundIndex >= 8 &&
           !hasCleanPostEditVerify)
       ) {
         trigger = "horizon_thrash"
@@ -1020,12 +1031,19 @@ export class ZeratulTurnController {
       const promptGateSummary = self.promptGate.hasActiveContract()
         ? self.promptGate.formatForContext(1_250)
         : ""
+      const checklistBullets = extractProseChecklistForBrief(goal.objective, 14)
+      const quantAdvice = self.promptGate.hasQuantitativeThresholds()
+        ? "   - QUANTITATIVE THRESHOLD RULE: Measure and print the exact empirical speedup/match metric before finishing. For algorithmic speedup targets >= 100x (e.g. >= 5000x graph/combinatorial benchmarks), pure Python WILL FAIL — write and compile a native C/C++ shared library (`gcc -O3 -march=native -shared -fPIC ... -o ...so` loaded via Python C-API / `ctypes`) using compact CSR/bitset arrays and degree/invariant pruning, and verify the measured geometric-mean ratio >= target on actual benchmark inputs!"
+        : ""
       const rawBrief = [
         `[System-Two Surgical Escalation (${trigger})]`,
         `Workspace: ${workspaceDir}`,
         "",
         "[Objective]",
         goal.objective.slice(0, 4_800),
+        ...(checklistBullets.length > 0
+          ? ["", "[Extracted Requirement & Invariant Checklist]", ...checklistBullets]
+          : []),
         ...(promptGateSummary ? ["", "[PromptGate Acceptance Contract]", promptGateSummary] : []),
         ...(envSnap ? ["", "[Environment Snapshot]", envSnap.slice(0, 750)] : []),
         ...(edits.length > 0 ? ["", "[Local Edits So Far]", ...edits] : []),
@@ -1040,10 +1058,11 @@ export class ZeratulTurnController {
         ...(recentOut.length > 0 ? ["", "[Recent Command Outputs]", ...recentOut] : []),
         "",
         "[Execution Contract]",
-        `1. Complete and verify the entire Objective inside ${workspaceDir} using bash, read, edit, and write (pass git -c user.name=... -c user.email=... inline rather than mutating .git/config).`,
-        "2. For multi-DB (ERP/MES/WMS), spreadsheet/proteomics, 3D CAD (FreeCAD/Part), image-layout, cryptanalysis, binary/SQLite, or optimization tasks: run ONE batch discovery Python script first (dumping all DB schemas/tables/sample rows, object dir() APIs, CLI flags, or image/cipher stats in 1 call) instead of probing one table/file per turn, then write and execute ONE deterministic solver + end-to-end invariant check verifying every target output file, accuracy/SLA threshold, and CLI stdout/exit-code contract.",
+        `1. Complete and verify the entire Objective inside ${workspaceDir} using bash, read, edit, and write (pass git -c user.name=... -c user.email=... inline rather than mutating .git/config; make standalone CLI tools/libraries 100% self-contained by embedding static lookup/frequency tables inline or providing an inline fallback so they still work if sample/fixture data directories are stripped or cwd != ${workspaceDir} at grading time).`,
+        "2. For multi-DB (ERP/MES/WMS), spreadsheet/proteomics, 3D CAD (FreeCAD/Part), image-layout, cryptanalysis, binary/SQLite, streaming parser, or optimization tasks: run ONE batch discovery Python script first (dumping all DB schemas/tables/sample rows, object dir() APIs, CLI flags, or image/cipher stats in 1 call) instead of probing one table/file per turn, then write and execute ONE deterministic solver + comprehensive pre-finish checklist audit script asserting EVERY enumerated output path, schema/invariant rule, solid-body/SVG constraint, and quantitative accuracy/speedup threshold.",
+        ...(quantAdvice ? [quantAdvice] : []),
         `3. Detach any required background daemons cleanly (setsid ... </dev/null >/tmp/daemon.log 2>&1 &). When the prompt specifies \`<user>@<host>:<path>\`, create/unlock OS user \`<user>\`, map non-loopback \`<host>\` to \`127.0.0.1\` in \`/etc/hosts\`, grant \`<user>\` write ownership on target repo & webroot, and run an end-to-end \`/tmp/selftest_*\` check AS \`<user>@<host>\` (never substitute \`root@\` or local path clone). Remove temporary \`/tmp/*\` artifacts & test SSH keys (and on conditional future-user-push tasks, reset the smoke test commit/file while preserving the bare repo \`symbolic-ref HEAD\`, hooks, permissions, and live daemons), then finish with ONE 100% read-only liveness & integrity check.`,
-        "4. Return a concise (< 200 words) factual summary of modified files, exact principals/URLs tested, and final read-only verification outputs."
+        "4. Return a concise (< 220 words) factual summary of modified files, measured quantitative benchmark/match numbers, and final read-only verification outputs."
       ].join("\n")
 
       const scrubbedBrief = yield* scrubEscalationBriefingEffect({
@@ -1107,8 +1126,11 @@ export class ZeratulTurnController {
       }
       if (input.ok) {
         self.promptGate.observeExternalSpecialistMutation(input.rawOutput || pruned.prunedText)
+        const unmetQuantAfterS2 = self.promptGate.hasUnmetQuantitativeThresholds()
+        const effectiveIncomplete = incompleteSpecialist || unmetQuantAfterS2
         const promptGateActive = self.promptGate.hasActiveContract()
-        if (!promptGateActive && !incompleteSpecialist) {
+        const gateEvalAfterS2 = promptGateActive ? self.promptGate.evaluateStopGate() : undefined
+        if ((!promptGateActive || Boolean(gateEvalAfterS2?.allowStop)) && !effectiveIncomplete) {
           self.memory.recordVerification({
             command: "agent(tier=escalate)",
             exitCode: 0,
@@ -1125,13 +1147,21 @@ export class ZeratulTurnController {
             readOnly: false
           }
         ])
-        self.memory.noteSystem2SpecialistCompleted(pruned.prunedText, !incompleteSpecialist)
+        self.memory.noteSystem2SpecialistCompleted(pruned.prunedText, !effectiveIncomplete)
+        const onlyPostCleanupLivenessRemains =
+          Boolean(gateEvalAfterS2) &&
+          gateEvalAfterS2!.unmetCheckIds.length === 1 &&
+          gateEvalAfterS2!.unmetCheckIds[0] === "post_cleanup_liveness"
         self.memory.setPendingVerifyDirective(
-          promptGateActive
-            ? "System-Two specialist finished editing the workspace. Do NOT overwrite working files — directly verify every remaining [PromptGate] check via `bash` (exact protocol/interface check + final 100% read-only liveness & integrity check with zero subsequent mutations) before stopping."
-            : incompleteSpecialist
-              ? "System-Two specialist made partial progress in the workspace before reaching its step limit (see SpecialistVerifiedSummary). Inspect existing files WITHOUT deleting working progress, complete the remaining implementation/output files, and verify every GoalSpec threshold before stopping."
-              : "System-Two specialist has ALREADY implemented, verified, and cleaned up the workspace (see SpecialistVerifiedSummary and [RecentToolOutputs]). Do NOT overwrite working files created by the specialist — run at most ONE quick read-only check confirming target outputs & thresholds pass cleanly, or emit your concise final summary immediately with NO tool calls."
+          unmetQuantAfterS2
+            ? "System-Two specialist has NOT yet met the required quantitative speedup/match threshold (see [PromptGate]). Do NOT stop yet — optimize the implementation (e.g. compiled C `-O3 -shared -fPIC` kernel via `ctypes` or refined alignment) and verify via `bash` that the measured metric meets the target before stopping."
+            : onlyPostCleanupLivenessRemains
+              ? "System-Two specialist ALREADY verified all remote protocol interfaces (`git_ssh` / `http`). Do NOT run `git clone`, `git push`, or create `/tmp` scripts (which would invalidate passed checks) — run ONLY ONE 100% read-only liveness & integrity `bash` command (`id <user>`, `git --git-dir=... rev-parse --is-bare-repository`, `git --git-dir=... symbolic-ref HEAD`, `pgrep`, `curl`) with zero mutations afterward, then stop immediately."
+              : promptGateActive && !gateEvalAfterS2?.allowStop
+                ? "System-Two specialist finished editing the workspace. Do NOT overwrite working files — directly verify every remaining [PromptGate] check via `bash` (exact protocol/interface check + final 100% read-only liveness & integrity check with zero subsequent mutations) before stopping."
+                : effectiveIncomplete
+                  ? "System-Two specialist made partial progress in the workspace before reaching its step limit (see SpecialistVerifiedSummary). Inspect existing files WITHOUT deleting working progress, complete the remaining implementation/output files, and verify every GoalSpec threshold before stopping."
+                  : "System-Two specialist has ALREADY implemented, verified, and cleaned up the workspace (see SpecialistVerifiedSummary and [RecentToolOutputs]). Do NOT overwrite working files created by the specialist — run at most ONE quick read-only check confirming target outputs & thresholds pass cleanly, or emit your concise final summary immediately with NO tool calls."
         )
       } else {
         self.memory.noteRoundCompleted([

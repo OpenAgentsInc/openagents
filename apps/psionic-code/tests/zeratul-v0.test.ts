@@ -512,13 +512,16 @@ describe("Zeratul v0 — Deliverable 2: ZEALOT_SYSTEM_ONE_PACK, Warm ZCT1 Discov
     expect(fallbackReady.baseUrl).toBeNull()
   })
 
-  it("prefers Ironwood PQ4A soup_v40_v41 LoRA (falling back to v37 -> v41 -> v35) and calibrated v3.2/v3.3 8-cartridge Zeratul stack when staged on disk", async () => {
+  it("prefers Ironwood PQ4A pentasoup_v44 LoRA (falling back to trisoup_v42 -> soup_v40_v41 -> v37 -> v41 -> v35) and calibrated v3.4c 8-cartridge Zeratul stack when staged on disk", async () => {
     const tmpHome = makeTempDir("oa-ironwood-v37-home-")
     seedSyntheticInstalledPq4a(tmpHome)
     const {
+      QWEN4_PQ4A_PENTASOUP_V44_LORA_REL_PATH,
       QWEN4_PQ4A_SOUP_V40_V41_LORA_REL_PATH,
+      QWEN4_PQ4A_TRISOUP_V42_LORA_REL_PATH,
       QWEN4_PQ4A_V37_LORA_REL_PATH,
-      ZEALOT_ZERATUL_CALIBRATED_V33_CARTRIDGES
+      ZEALOT_ZERATUL_CALIBRATED_V33_CARTRIDGES,
+      ZEALOT_ZERATUL_CALIBRATED_V34C_CARTRIDGES
     } = await import(
       "@openagentsinc/agent/sidecars/catalog.ts"
     )
@@ -558,10 +561,35 @@ describe("Zeratul v0 — Deliverable 2: ZEALOT_SYSTEM_ONE_PACK, Warm ZCT1 Discov
     )
     fs.mkdirSync(path.dirname(soupPath), { recursive: true })
     fs.writeFileSync(soupPath, "SOUP_V40_V41_STUB", "utf8")
+    expect(resolveSharedQwen4Paths({ homeDir: tmpHome, env: {} }).pq4aLoraPath).toBe(soupPath)
+
+    const trisoupPath = path.join(
+      tmpHome,
+      ".openagents",
+      "models",
+      "qwen4-35b-a3b",
+      QWEN4_PQ4A_TRISOUP_V42_LORA_REL_PATH
+    )
+    fs.mkdirSync(path.dirname(trisoupPath), { recursive: true })
+    fs.writeFileSync(trisoupPath, "TRISOUP_V42_STUB", "utf8")
+    expect(resolveSharedQwen4Paths({ homeDir: tmpHome, env: {} }).pq4aLoraPath).toBe(trisoupPath)
+
+    const pentasoupPath = path.join(
+      tmpHome,
+      ".openagents",
+      "models",
+      "qwen4-35b-a3b",
+      QWEN4_PQ4A_PENTASOUP_V44_LORA_REL_PATH
+    )
+    fs.mkdirSync(path.dirname(pentasoupPath), { recursive: true })
+    fs.writeFileSync(pentasoupPath, "PENTASOUP_V44_STUB", "utf8")
 
     const qwenPaths = resolveSharedQwen4Paths({ homeDir: tmpHome, env: {} })
     expect(qwenPaths.pq4aLoraPresent).toBe(true)
-    expect(qwenPaths.pq4aLoraPath).toBe(soupPath)
+    expect(qwenPaths.pq4aLoraPath).toBe(pentasoupPath)
+    expect(ZEALOT_ZERATUL_CALIBRATED_V34C_CARTRIDGES).toHaveLength(8)
+    expect(ZEALOT_ZERATUL_CALIBRATED_V34C_CARTRIDGES[0]?.id).toBe("oa.zealot.route.v3.4c")
+    expect(ZEALOT_ZERATUL_CALIBRATED_V34C_CARTRIDGES[1]?.id).toBe("oa.zealot.verify.v3.4")
     expect(ZEALOT_ZERATUL_CALIBRATED_V33_CARTRIDGES).toHaveLength(8)
     expect(ZEALOT_ZERATUL_CALIBRATED_V33_CARTRIDGES[0]?.id).toBe("oa.zealot.route.v3.2")
     expect(ZEALOT_ZERATUL_CALIBRATED_V33_CARTRIDGES[1]?.id).toBe("oa.zealot.verify.v3.2")

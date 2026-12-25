@@ -18,11 +18,15 @@ import type { ChatMessage } from "../../providers/index.ts"
 import {
   DEFAULT_MAX_CRAFTED_CONTEXT_TOKENS,
   HARD_CEILING_CRAFTED_CONTEXT_TOKENS,
+  MAX_ROUTE_ENVELOPE_CHARS,
+  MAX_ROUTE_GOAL_CHARS,
+  MAX_ROUTE_STATE_CHARS,
   MAX_VERIFY_PRUNED_STDOUT_CHARS,
   ZeratulTurnController,
   ZeratulWorkingMemory,
   compileZeratulRoundContext,
   detectMaskedVerificationCommand,
+  formatCompactRouteEnvelope,
   formatVerifyPrunedStdoutSnippet,
   isBlindGrepBashCommand,
   isComprehensiveSelftestCommand,
@@ -31,6 +35,8 @@ import {
   isReadOnlyBashCommand,
   isVerificationShellCommand,
   pruneToolOutputWithRlmEffect,
+  resolveMountedCartridgeId,
+  stripRouteGoalBoilerplate,
   verifyTurnCompletionEffect,
   type ZeratulRouteTier
 } from "../index.ts"
@@ -1189,5 +1195,92 @@ describe("Zeratul v0 Working Memory & Crafted Context Property Invariants", () =
       expect(emptyRecoverVerdict.allowStop).toBe(false)
       expect(emptyRecoverVerdict.label).toBe("REJECT_UNVERIFIED")
     })
+  )
+
+  propTest(
+    "State-first compact route envelope bounds State <= 500 chars, boilerplate-stripped Goal <= 350 chars, total <= 880 chars, and resolveMountedCartridgeId selects oa.zealot.route.v3.4c / oa.zealot.verify.v3.4",
+    property(
+      gen.int({ min: 400, max: 3_200 }),
+      gen.int({ min: 200, max: 1_200 }),
+      gen.bool(),
+      (goalBodyLen, snapshotLen, reverseOrder, cx) => {
+        const coreInstruction = `Implement solver in /app/solve.py (${"x".repeat(goalBodyLen)})`
+        const rawPrompt = [
+          "[Terminal-Bench Practice Environment]",
+          "- Task: `terminal-bench/sample-task` (TB 4.1)",
+          "- Working directory inside container: `/app`",
+          "- Turn budget: ~400s. Avoid heavy packages.",
+          "",
+          "Task Instruction:",
+          coreInstruction,
+          "",
+          "You have 28800 seconds to complete this task.",
+          "",
+          "[Step-0 Container Snapshot]",
+          "```",
+          "=== RUNTIMES ===",
+          "s".repeat(snapshotLen),
+          "```"
+        ].join("\n")
+
+        const wm = new ZeratulWorkingMemory(rawPrompt)
+        wm.recall("solve.py", 1, 20, "def solve():\n  return 1\n")
+        wm.noteRoundCompleted([
+          { name: "read", ok: true, summary: "solve.py:1-20", readOnly: true },
+          { name: "bash", ok: true, summary: "python3 -V -> Python 3.12", readOnly: true }
+        ])
+
+        const richState = wm.formatRouteStateSummary({
+          roundIndex: 2,
+          system2Escalations: 0
+        })
+        expect(richState.length).toBeLessThanOrEqual(MAX_ROUTE_STATE_CHARS)
+
+        const strippedGoal = stripRouteGoalBoilerplate(rawPrompt)
+        expect(strippedGoal.length).toBeLessThanOrEqual(MAX_ROUTE_GOAL_CHARS)
+        expect(strippedGoal).toContain("Implement solver in /app/solve.py")
+        expect(strippedGoal).not.toContain("[Terminal-Bench Practice Environment]")
+        expect(strippedGoal).not.toContain("[Step-0 Container Snapshot]")
+        expect(strippedGoal).not.toContain("You have 28800 seconds")
+
+        const compact = formatCompactRouteEnvelope({
+          prompt: rawPrompt,
+          workingMemorySummary: `${richState}\n${"z".repeat(400)}`
+        })
+        const goalMarkerIdx = compact.indexOf("\n\nGoal:\n")
+        expect(compact.startsWith("State:\n")).toBe(true)
+        expect(goalMarkerIdx).toBeGreaterThan(6)
+        const stateSlice = compact.slice("State:\n".length, goalMarkerIdx)
+        const goalSlice = compact.slice(goalMarkerIdx + "\n\nGoal:\n".length)
+        expect(stateSlice.length).toBeLessThanOrEqual(MAX_ROUTE_STATE_CHARS)
+        expect(goalSlice.length).toBeLessThanOrEqual(MAX_ROUTE_GOAL_CHARS)
+        expect(compact.length).toBeLessThanOrEqual(MAX_ROUTE_ENVELOPE_CHARS)
+
+        const mountedBase = [
+          "oa.zealot.route.v2",
+          "oa.zealot.route.v3.2",
+          "oa.zealot.route.v3.4",
+          "oa.zealot.route.v3.4c",
+          "oa.zealot.verify.v2",
+          "oa.zealot.verify.v3.2",
+          "oa.zealot.verify.v3.4",
+          "oa.zealot.evidence.v3"
+        ]
+        const mounted = reverseOrder ? [...mountedBase].reverse() : mountedBase
+        expect(resolveMountedCartridgeId("oa.zealot.route.v2", mounted)).toBe(
+          "oa.zealot.route.v3.4c"
+        )
+        expect(resolveMountedCartridgeId("oa.zealot.verify.v2", mounted)).toBe(
+          "oa.zealot.verify.v3.4"
+        )
+        expect(
+          resolveMountedCartridgeId("oa.zealot.route.v3.4c", [
+            "oa.zealot.route.v2",
+            "oa.zealot.route.v3.2"
+          ])
+        ).toBe("oa.zealot.route.v3.2")
+        cx.collect(reverseOrder ? "reversed-mounted" : "forward-mounted")
+      }
+    )
   )
 })
