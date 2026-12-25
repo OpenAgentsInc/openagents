@@ -37,6 +37,36 @@ bool pmc_zealot_admit_jetsam_headroom(
 );
 int pmc_zealot_combine_layer1_and_zealot(int layer1_verdict, int zealot_verdict);
 
+/* #authority mobile-hw-policy.coax & apple-fm-inproc.coax C11 ABI (#15055):
+   verdict codes: 0 = admitted, 1 = refused_headroom, 2 = refused_thermal, 3 = bad_input */
+int pmc_mhp_admit_model_load(
+    int64_t avail_jetsam_bytes,
+    int64_t working_set_bytes,
+    int64_t base_dirty_bytes,
+    int64_t kv_bytes_per_token,
+    int64_t requested_ctx_tokens,
+    int64_t reserve_bytes,
+    int32_t thermal_state,
+    int64_t *out_budget_bytes,
+    int64_t *out_max_safe_ctx,
+    uint8_t *out_escalate_tier
+);
+int64_t pmc_mhp_max_bg_drain_ms(void);
+bool pmc_pmb_admit_cloud_base_url(bool is_debug, const char *url);
+int64_t pmc_pmb_gate_chunk_count(int64_t token_count);
+bool pmc_afmi_admit_op(const char *op);
+bool pmc_afmi_admit_kind(const char *kind);
+bool pmc_afmi_admit_recap_request(const char *op, int64_t prompt_bytes, int32_t thermal_state);
+int64_t pmc_afmi_clamp_recap_tokens(int64_t requested_tokens);
+
+/* Android runtime dlopen("libvulkan.so") + VK_KHR_16bit_storage status (#15055). */
+bool pmc_zealot_vulkan_available(void);
+bool pmc_zealot_vulkan_has_16bit_storage(void);
+
+/* Executes N background-drain -> foreground-resume cycles under C11 timing, verifying
+   every drain completes <= max_wait_ms (<= 150 ms) with gpuGateOpen == false in background. */
+int pmc_zealot_run_bg_fg_stress(int cycles, double max_wait_ms, double *out_max_drain_ms);
+
 int pmc_zealot_load(
     const char *model_dir,
     const char *zq8_sha,

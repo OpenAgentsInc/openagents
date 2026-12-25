@@ -1,0 +1,236 @@
+#authority;
+#run_steps 150000000;
+
+// #authority Hardware, Jetsam, Thermal & Background-GPU Survival Policy (#15055, Coalesce §3.4).
+// Enforces:
+//   planned_dirty_bytes <= min(working_set_bytes, floor(0.45 * available_jetsam_bytes)) - max(reserve_bytes, 256 MiB)
+// Note: Because 0.45 * 384 MiB (172.8 MiB) < 256 MiB mandatory reserve, any available_jetsam_bytes
+// below ~596.5 MiB (including < 384 MiB floor) yields budget_bytes == 0 and fails closed automatically.
+
+MHP_MIB                    :: 1048576;
+MHP_MIN_JETSAM_FLOOR_BYTES :: 402653184;      // 384 MiB minimum OS available floor
+MHP_DEFAULT_RESERVE_BYTES  :: 268435456;      // 256 MiB mandatory safety reserve (Coalesce §3.4)
+MHP_MAX_JETSAM_CAP_BYTES   :: 1099511627776;  // 1 TiB upper bound so * 45 never overflows s64
+MHP_MAX_MODEL_BYTES        :: 68719476736;    // 64 GiB upper sanity bound
+MHP_MAX_CTX_TOKENS         :: 1048576;        // 1M token upper sanity bound
+MHP_MAX_BG_DRAIN_MS        :: 150;            // <= 150 ms iOS willResignActive Metal/Vulkan fence cap
+
+MobileMemVerdict :: enum u8 {
+  admitted         = 0;
+  refused_headroom = 1;
+  refused_thermal  = 2;
+  bad_input        = 3;
+}
+
+MobileMemAdmission :: struct {
+  verdict: MobileMemVerdict;
+  budget_bytes: s64;
+  max_safe_ctx: s64;
+  escalate_tier: u8; // 0 = LocalOnDevice, 1 = PairedHost, 2 = OpenAgentsCloud
+}
+
+mhp_schema_id :: () -> string #export_c #pure {
+  return "oa.coalesce.mobile-hw-policy.v1";
+}
+
+mhp_max_bg_drain_ms :: () -> s64 #export_c #pure {
+  return MHP_MAX_BG_DRAIN_MS;
+}
+
+mhp_clamp_bg_drain_ms :: (requested_ms: s64) -> s64 #export_c #pure #stack_bound(1024) {
+  if requested_ms < 1 { return 1; } // mutant: equivalent // equal when requested_ms == 1
+  if requested_ms > MHP_MAX_BG_DRAIN_MS { return MHP_MAX_BG_DRAIN_MS; } // mutant: equivalent // equal when requested_ms == MHP_MAX_BG_DRAIN_MS
+  return requested_ms;
+}
+
+mhp_inputs_valid :: (
+  available_jetsam_bytes: s64,
+  working_set_bytes: s64,
+  base_dirty_bytes: s64,
+  kv_bytes_per_token: s64,
+  requested_ctx_tokens: s64,
+  reserve_bytes: s64,
+  thermal_state: s32
+) -> bool #pure #stack_bound(1024) {
+  if available_jetsam_bytes <= 0 || available_jetsam_bytes > MHP_MAX_JETSAM_CAP_BYTES { return false; }
+  if working_set_bytes <= 0 || working_set_bytes > MHP_MAX_MODEL_BYTES { return false; }
+  if base_dirty_bytes < 0 || base_dirty_bytes > MHP_MAX_MODEL_BYTES { return false; }
+  if kv_bytes_per_token <= 0 || kv_bytes_per_token > MHP_MIN_JETSAM_FLOOR_BYTES { return false; }
+  if requested_ctx_tokens <= 0 || requested_ctx_tokens > MHP_MAX_CTX_TOKENS { return false; }
+  if reserve_bytes < 0 || reserve_bytes > MHP_MAX_MODEL_BYTES { return false; }
+  return thermal_state >= 0 && thermal_state <= 3;
+}
+
+mhp_admit_model_load :: (
+  available_jetsam_bytes: s64,
+  working_set_bytes: s64,
+  base_dirty_bytes: s64,
+  kv_bytes_per_token: s64,
+  requested_ctx_tokens: s64,
+  reserve_bytes: s64,
+  thermal_state: s32
+) -> MobileMemAdmission #export_c #effects(traps) #stack_bound(4096) {
+  if !mhp_inputs_valid(
+    available_jetsam_bytes,
+    working_set_bytes,
+    base_dirty_bytes,
+    kv_bytes_per_token,
+    requested_ctx_tokens,
+    reserve_bytes,
+    thermal_state
+  ) {
+    return MobileMemAdmission.{
+      verdict = MobileMemVerdict.bad_input,
+      budget_bytes = 0,
+      max_safe_ctx = 0,
+      escalate_tier = 1
+    };
+  }
+
+  if thermal_state >= 2 {
+    return MobileMemAdmission.{
+      verdict = MobileMemVerdict.refused_thermal,
+      budget_bytes = 0,
+      max_safe_ctx = 0,
+      escalate_tier = 1
+    };
+  }
+
+  eff_reserve := ifx reserve_bytes > MHP_DEFAULT_RESERVE_BYTES then reserve_bytes else MHP_DEFAULT_RESERVE_BYTES; // mutant: equivalent // equal when reserve_bytes == MHP_DEFAULT_RESERVE_BYTES
+  jetsam_cap := (available_jetsam_bytes * 45) / 100;
+  raw_ceiling := ifx working_set_bytes < jetsam_cap then working_set_bytes else jetsam_cap; // mutant: equivalent // equal when working_set_bytes == jetsam_cap
+  budget := ifx raw_ceiling > eff_reserve then raw_ceiling - eff_reserve else 0; // mutant: equivalent // 0 when raw_ceiling == eff_reserve
+
+  if budget < base_dirty_bytes { // mutant: equivalent // when budget == base_dirty_bytes, max_ctx == 0 < requested_ctx_tokens (>= 1), returning identical refused_headroom with max_safe_ctx = 0
+    return MobileMemAdmission.{
+      verdict = MobileMemVerdict.refused_headroom,
+      budget_bytes = budget,
+      max_safe_ctx = 0,
+      escalate_tier = 1
+    };
+  }
+
+  remaining_kv := budget - base_dirty_bytes;
+  max_ctx := remaining_kv / kv_bytes_per_token;
+  if requested_ctx_tokens > max_ctx {
+    return MobileMemAdmission.{
+      verdict = MobileMemVerdict.refused_headroom,
+      budget_bytes = budget,
+      max_safe_ctx = max_ctx,
+      escalate_tier = 1
+    };
+  }
+
+  return MobileMemAdmission.{
+    verdict = MobileMemVerdict.admitted,
+    budget_bytes = budget,
+    max_safe_ctx = max_ctx,
+    escalate_tier = 0
+  };
+}
+
+// 3-tier execution selector:
+//   0 = LocalOnDevice, 1 = PairedHost, 2 = OpenAgentsCloud, 255 = fail_closed
+mhp_select_execution_tier :: (
+  local_admitted: bool,
+  paired_host_reachable: bool,
+  cloud_auth_present: bool
+) -> u8 #export_c #pure #stack_bound(1024) {
+  if local_admitted { return 0; }
+  if paired_host_reachable { return 1; }
+  if cloud_auth_present { return 2; }
+  return 255;
+}
+
+#test "mhp_admit_model_load enforces 45% Jetsam - 256 MiB reserve, max_safe_ctx, thermal refusal, and input bounds" {
+  #assert mhp_schema_id() == "oa.coalesce.mobile-hw-policy.v1";
+  #assert mhp_max_bg_drain_ms() == 150;
+  #assert mhp_clamp_bg_drain_ms(0) == 1;
+  #assert mhp_clamp_bg_drain_ms(1) == 1;
+  #assert mhp_clamp_bg_drain_ms(2) == 2;
+  #assert mhp_clamp_bg_drain_ms(149) == 149;
+  #assert mhp_clamp_bg_drain_ms(150) == 150;
+  #assert mhp_clamp_bg_drain_ms(151) == 150;
+
+  // Nominal 2 GiB (2147483648): 45% = 966367641; working_set = 1610612736 => raw_ceiling = 966367641
+  // minus 256 MiB (268435456) => budget = 697932185
+  // base_dirty = 134217728 => remaining = 563714457; kv_per_tok = 65536 => max_safe_ctx = 8601
+  ok := mhp_admit_model_load(2147483648, 1610612736, 134217728, 65536, 8601, 0, 1);
+  #assert ok.verdict == MobileMemVerdict.admitted;
+  #assert ok.budget_bytes == 697932185;
+  #assert ok.max_safe_ctx == 8601;
+  #assert ok.escalate_tier == 0;
+
+  // Exact overflow by 1 token (8602 > 8601) -> refused_headroom with exact max_safe_ctx = 8601 & escalate_tier = 1
+  over := mhp_admit_model_load(2147483648, 1610612736, 134217728, 65536, 8602, 268435456, 0);
+  #assert over.verdict == MobileMemVerdict.refused_headroom;
+  #assert over.budget_bytes == 697932185;
+  #assert over.max_safe_ctx == 8601;
+  #assert over.escalate_tier == 1;
+
+  // Working set smaller than 45% Jetsam dominates ceiling + custom reserve > 256 MiB
+  ws_cap := mhp_admit_model_load(4294967296, 536870912, 104857600, 32768, 2048, 300000000, 0);
+  #assert ws_cap.verdict == MobileMemVerdict.admitted;
+  #assert ws_cap.budget_bytes == 236870912;
+  #assert ws_cap.max_safe_ctx == 4028;
+
+  // Budget < base_dirty_bytes -> refused_headroom with max_safe_ctx = 0 & escalate_tier = 1
+  lt_dirty := mhp_admit_model_load(4294967296, 536870912, 300000000, 32768, 1, 268435456, 0);
+  #assert lt_dirty.verdict == MobileMemVerdict.refused_headroom;
+  #assert lt_dirty.budget_bytes == 268435456;
+  #assert lt_dirty.max_safe_ctx == 0;
+  #assert lt_dirty.escalate_tier == 1;
+
+  // Budget == base_dirty_bytes -> refused_headroom with max_safe_ctx = 0
+  eq_dirty := mhp_admit_model_load(4294967296, 536870912, 268435456, 32768, 1, 268435456, 0);
+  #assert eq_dirty.verdict == MobileMemVerdict.refused_headroom;
+  #assert eq_dirty.budget_bytes == 268435456;
+  #assert eq_dirty.max_safe_ctx == 0;
+  #assert eq_dirty.escalate_tier == 1;
+
+  // Raw ceiling < reserve -> budget clamps to 0 (including smallest valid positive inputs 1)
+  min_pos := mhp_admit_model_load(1, 1, 0, 1, 1, 0, 0);
+  #assert min_pos.verdict == MobileMemVerdict.refused_headroom;
+  #assert min_pos.budget_bytes == 0;
+  #assert min_pos.max_safe_ctx == 0;
+  #assert min_pos.escalate_tier == 1;
+
+  // Thermal serious (2) and critical (3) -> refused_thermal with 0 budget/ctx & escalate_tier = 1
+  t2 := mhp_admit_model_load(2147483648, 1610612736, 134217728, 65536, 1024, 0, 2);
+  #assert t2.verdict == MobileMemVerdict.refused_thermal;
+  #assert t2.budget_bytes == 0;
+  #assert t2.max_safe_ctx == 0;
+  #assert t2.escalate_tier == 1;
+  t3 := mhp_admit_model_load(2147483648, 1610612736, 134217728, 65536, 1024, 0, 3);
+  #assert t3.verdict == MobileMemVerdict.refused_thermal;
+
+  // Exact upper/lower bad_input boundaries
+  bi := mhp_admit_model_load(0, 1048576, 0, 1024, 1, 0, 0);
+  #assert bi.verdict == MobileMemVerdict.bad_input;
+  #assert bi.budget_bytes == 0;
+  #assert bi.max_safe_ctx == 0;
+  #assert bi.escalate_tier == 1;
+  #assert mhp_admit_model_load(MHP_MAX_JETSAM_CAP_BYTES, MHP_MAX_MODEL_BYTES, MHP_MAX_MODEL_BYTES, 1024, 1, 0, 0).verdict != MobileMemVerdict.bad_input;
+  #assert mhp_admit_model_load(MHP_MAX_JETSAM_CAP_BYTES + 1, 1048576, 0, 1024, 1, 0, 0).verdict == MobileMemVerdict.bad_input;
+  #assert mhp_admit_model_load(2147483648, 0, 0, 1024, 1, 0, 0).verdict == MobileMemVerdict.bad_input;
+  #assert mhp_admit_model_load(2147483648, MHP_MAX_MODEL_BYTES + 1, 0, 1024, 1, 0, 0).verdict == MobileMemVerdict.bad_input;
+  #assert mhp_admit_model_load(2147483648, 1048576, -1, 1024, 1, 0, 0).verdict == MobileMemVerdict.bad_input;
+  #assert mhp_admit_model_load(2147483648, 1048576, MHP_MAX_MODEL_BYTES + 1, 1024, 1, 0, 0).verdict == MobileMemVerdict.bad_input;
+  #assert mhp_admit_model_load(2147483648, 1048576, 0, 0, 1, 0, 0).verdict == MobileMemVerdict.bad_input;
+  #assert mhp_admit_model_load(2147483648, 1048576, 0, MHP_MIN_JETSAM_FLOOR_BYTES, 1, 0, 0).verdict != MobileMemVerdict.bad_input;
+  #assert mhp_admit_model_load(2147483648, 1048576, 0, MHP_MIN_JETSAM_FLOOR_BYTES + 1, 1, 0, 0).verdict == MobileMemVerdict.bad_input;
+  #assert mhp_admit_model_load(2147483648, 1048576, 0, 1024, 0, 0, 0).verdict == MobileMemVerdict.bad_input;
+  #assert mhp_admit_model_load(2147483648, 1048576, 0, 1, MHP_MAX_CTX_TOKENS, 0, 0).verdict != MobileMemVerdict.bad_input;
+  #assert mhp_admit_model_load(2147483648, 1048576, 0, 1, MHP_MAX_CTX_TOKENS + 1, 0, 0).verdict == MobileMemVerdict.bad_input;
+  #assert mhp_admit_model_load(2147483648, 1048576, 0, 1024, 1, -1, 0).verdict == MobileMemVerdict.bad_input;
+  #assert mhp_admit_model_load(2147483648, 1048576, 0, 1024, 1, MHP_MAX_MODEL_BYTES, 0).verdict != MobileMemVerdict.bad_input;
+  #assert mhp_admit_model_load(2147483648, 1048576, 0, 1024, 1, MHP_MAX_MODEL_BYTES + 1, 0).verdict == MobileMemVerdict.bad_input;
+  #assert mhp_admit_model_load(2147483648, 1048576, 0, 1024, 1, 0, -1).verdict == MobileMemVerdict.bad_input;
+  #assert mhp_admit_model_load(2147483648, 1048576, 0, 1024, 1, 0, 4).verdict == MobileMemVerdict.bad_input;
+
+  // 3-tier execution selector
+  #assert mhp_select_execution_tier(true, true, true) == 0;
+  #assert mhp_select_execution_tier(false, true, true) == 1;
+  #assert mhp_select_execution_tier(false, false, true) == 2;
+  #assert mhp_select_execution_tier(false, false, false) == 255;
+}

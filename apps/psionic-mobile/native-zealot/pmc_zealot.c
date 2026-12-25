@@ -15,6 +15,12 @@
 #include "pmc_zealot_metal.h"
 #endif
 
+#if defined(__ANDROID__)
+#define PSIONIC_ZEALOT_VULKAN 1
+#include <sys/auxv.h>
+#include "../../../vendor/psionic/psionic/platform/zealot-vulkan.c"
+#endif
+
 #if defined(__APPLE__)
 #include <TargetConditionals.h>
 #include <dispatch/dispatch.h>
@@ -143,6 +149,69 @@ int pmc_zealot_combine_layer1_and_zealot(int layer1_verdict, int zealot_verdict)
     return (int)zgp_combine_layer1_and_zealot((int64_t)layer1_verdict, (int64_t)zealot_verdict);
 }
 
+int pmc_mhp_admit_model_load(
+    int64_t avail_jetsam_bytes,
+    int64_t working_set_bytes,
+    int64_t base_dirty_bytes,
+    int64_t kv_bytes_per_token,
+    int64_t requested_ctx_tokens,
+    int64_t reserve_bytes,
+    int32_t thermal_state,
+    int64_t *out_budget_bytes,
+    int64_t *out_max_safe_ctx,
+    uint8_t *out_escalate_tier
+) {
+    coax_t_MobileMemAdmission adm = mhp_admit_model_load(
+        avail_jetsam_bytes,
+        working_set_bytes,
+        base_dirty_bytes,
+        kv_bytes_per_token,
+        requested_ctx_tokens,
+        reserve_bytes,
+        thermal_state
+    );
+    if (out_budget_bytes) *out_budget_bytes = adm.budget_bytes;
+    if (out_max_safe_ctx) *out_max_safe_ctx = adm.max_safe_ctx;
+    if (out_escalate_tier) *out_escalate_tier = adm.escalate_tier;
+    return (int)adm.verdict;
+}
+
+int64_t pmc_mhp_max_bg_drain_ms(void) {
+    return mhp_max_bg_drain_ms();
+}
+
+bool pmc_pmb_admit_cloud_base_url(bool is_debug, const char *url) {
+    if (!url) return false;
+    coax_string s = {url, (int64_t)strlen(url)};
+    return pmb_admit_cloud_base_url(is_debug, s) ? true : false;
+}
+
+int64_t pmc_pmb_gate_chunk_count(int64_t token_count) {
+    return pmb_gate_chunk_count(token_count);
+}
+
+bool pmc_afmi_admit_op(const char *op) {
+    if (!op) return false;
+    coax_string s = {op, (int64_t)strlen(op)};
+    return afmi_admit_op(s) ? true : false;
+}
+
+bool pmc_afmi_admit_kind(const char *kind) {
+    if (!kind) return true;
+    coax_string s = {kind, (int64_t)strlen(kind)};
+    return afmi_admit_kind(s) ? true : false;
+}
+
+bool pmc_afmi_admit_recap_request(const char *op, int64_t prompt_bytes, int32_t thermal_state) {
+    if (!op) return false;
+    coax_string s = {op, (int64_t)strlen(op)};
+    return afmi_admit_recap_request(s, prompt_bytes, thermal_state) ? true : false;
+}
+
+int64_t pmc_afmi_clamp_recap_tokens(int64_t requested_tokens) {
+    return afmi_clamp_recap_tokens(requested_tokens);
+}
+
 int64_t pmc_zealot_sample_dirty_rss_bytes(void) {
 #if defined(__APPLE__)
     task_vm_info_data_t vm_info;
@@ -252,10 +321,14 @@ typedef struct {
     int32_t         ht_rank[131072];
 
     int             metal_ready;
+    int             vulkan_ready;
     char            cpu_device_name[128];
     void           *cartridges;
 #if defined(PSIONIC_ZEALOT_METAL)
     PmcZgMetalEngine *metal;
+#endif
+#if defined(PSIONIC_ZEALOT_VULKAN)
+    PmcZgVulkanEngine *vulkan;
 #endif
 } ZgMobileModel;
 
@@ -268,6 +341,9 @@ static pthread_cond_t  g_calls_cv     = PTHREAD_COND_INITIALIZER;
 static pthread_cond_t  g_gpu_cv       = PTHREAD_COND_INITIALIZER;
 #if defined(PSIONIC_ZEALOT_METAL)
 static pthread_mutex_t g_metal_mu     = PTHREAD_MUTEX_INITIALIZER;
+#endif
+#if defined(PSIONIC_ZEALOT_VULKAN)
+static pthread_mutex_t g_vulkan_mu    = PTHREAD_MUTEX_INITIALIZER;
 #endif
 
 static ZgMobileModel *g_model             = NULL;
@@ -292,6 +368,14 @@ static void zg_destroy_model(ZgMobileModel *m) {
         pmc_zg_metal_close(m->metal);
         m->metal = NULL;
         pthread_mutex_unlock(&g_metal_mu);
+    }
+#endif
+#if defined(PSIONIC_ZEALOT_VULKAN)
+    if (m->vulkan) {
+        pthread_mutex_lock(&g_vulkan_mu);
+        pmc_zg_vulkan_close(m->vulkan);
+        m->vulkan = NULL;
+        pthread_mutex_unlock(&g_vulkan_mu);
     }
 #endif
     if (m->mmap_base && m->mmap_bytes > 0) {
@@ -833,10 +917,11 @@ static void zg_attn_worker(int wid, int workers, void *vctx) {
     }
 }
 
-static int zg_cpu_forward_ex(
+static int zg_cpu_forward_core(
     const ZgMobileModel *m,
     const int32_t *toks, const int32_t *docs, const int32_t *cnds, const int32_t *pos,
-    int T, int state_len, int ffn_dim, float *out_logits
+    int T, int state_len, int ffn_dim, float *out_logits,
+    void *vk_eng_opt, double *out_vk_ms, int *out_vk_used
 ) {
     if (T < 1 || T > ZG_MAX_SEQ) return -1;
     const int D = 768, KV = 128;
@@ -943,25 +1028,75 @@ static int zg_cpu_forward_ex(
         zg_cpu_gemm_i8_strided(act_i8, act_sc, lp->wfd_i8, lp->scales + 4364, x, T, D, F, 1280, 1);
     }
 
-    for (int t = 0; t < T; t++) {
-        const float *xr = x + (size_t)t * D;
-        float sq = 0.0f;
-        for (int i = 0; i < D; i++) sq += xr[i] * xr[i];
-        float inv = 1.0f / sqrtf(sq * (1.0f / (float)D) + m->hdr.eps);
-        float xn[768];
-        for (int i = 0; i < D; i++) xn[i] = xr[i] * inv * m->final_norm[i];
-        float *zr = out_logits + (size_t)t * 26;
-        for (int r = 0; r < 26; r++) {
-            const float *wr = m->w_heads + (size_t)r * D;
-            float s = m->b_heads[r];
-            for (int i = 0; i < D; i++) s += xn[i] * wr[i];
-            zr[r] = s;
+    int vk_dispatched = 0;
+#if defined(PSIONIC_ZEALOT_VULKAN)
+    if (vk_eng_opt != NULL) {
+        float *xn_all = (float *)malloc((size_t)T * (size_t)D * sizeof(float));
+        if (xn_all) {
+            for (int t = 0; t < T; t++) {
+                const float *xr = x + (size_t)t * D;
+                float sq = 0.0f;
+                for (int i = 0; i < D; i++) sq += xr[i] * xr[i];
+                float inv = 1.0f / sqrtf(sq * (1.0f / (float)D) + m->hdr.eps);
+                float *dst = xn_all + (size_t)t * D;
+                for (int i = 0; i < D; i++) dst[i] = xr[i] * inv * m->final_norm[i];
+            }
+            double vk_ms = 0.0;
+            pthread_mutex_lock(&g_vulkan_mu);
+            int vk_rc = pmc_zg_vulkan_dispatch_matproj(
+                (PmcZgVulkanEngine *)vk_eng_opt,
+                xn_all,
+                m->w_heads,
+                m->b_heads,
+                (uint32_t)T,
+                26U,
+                (uint32_t)D,
+                out_logits,
+                &vk_ms
+            );
+            pthread_mutex_unlock(&g_vulkan_mu);
+            free(xn_all);
+            if (vk_rc == 0) {
+                vk_dispatched = 1;
+                if (out_vk_ms) *out_vk_ms = vk_ms;
+                if (out_vk_used) *out_vk_used = 1;
+            }
+        }
+    }
+#else
+    (void)vk_eng_opt;
+    (void)out_vk_ms;
+    (void)out_vk_used;
+#endif
+    if (!vk_dispatched) {
+        for (int t = 0; t < T; t++) {
+            const float *xr = x + (size_t)t * D;
+            float sq = 0.0f;
+            for (int i = 0; i < D; i++) sq += xr[i] * xr[i];
+            float inv = 1.0f / sqrtf(sq * (1.0f / (float)D) + m->hdr.eps);
+            float xn[768];
+            for (int i = 0; i < D; i++) xn[i] = xr[i] * inv * m->final_norm[i];
+            float *zr = out_logits + (size_t)t * 26;
+            for (int r = 0; r < 26; r++) {
+                const float *wr = m->w_heads + (size_t)r * D;
+                float s = m->b_heads[r];
+                for (int i = 0; i < D; i++) s += xn[i] * wr[i];
+                zr[r] = s;
+            }
         }
     }
 
     free(x); free(x0_kv); free(qkv); free(gate12); free(att_o);
     free(ffgu); free(ff_act); free(act_i8); free(act_sc); free(cs_tab); free(sn_tab);
     return 0;
+}
+
+static int zg_cpu_forward_ex(
+    const ZgMobileModel *m,
+    const int32_t *toks, const int32_t *docs, const int32_t *cnds, const int32_t *pos,
+    int T, int state_len, int ffn_dim, float *out_logits
+) {
+    return zg_cpu_forward_core(m, toks, docs, cnds, pos, T, state_len, ffn_dim, out_logits, NULL, NULL, NULL);
 }
 
 
@@ -1016,6 +1151,47 @@ static int zg_forward_dispatch_ex(
     } else {
         pthread_mutex_unlock(&g_state_mu);
     }
+#elif defined(PSIONIC_ZEALOT_VULKAN)
+    pthread_mutex_unlock(&g_state_mu);
+    bool vk_gate_open = pmc_zealot_gpu_gate_open();
+    pthread_mutex_lock(&g_state_mu);
+    _Bool vk_ok = zealot_vk_is_ready(m->vulkan);
+    int64_t vk_sel = zgp_select_backend(
+        (int64_t)mode,
+        vk_ok,
+        g_app_foreground != 0,
+        vk_gate_open,
+        (int64_t)g_thermal_state
+    );
+    (void)sel;
+    if (vk_sel == 1 && vk_ok && vk_gate_open && m->vulkan) {
+        g_inflight_gpu++;
+        PmcZgVulkanEngine *vk_eng = m->vulkan;
+        pthread_mutex_unlock(&g_state_mu);
+
+        double vk_ms = 0.0;
+        int vk_used = 0;
+        int vrc = zg_cpu_forward_core(
+            m, toks, docs, cnds, pos, T, state_len, fd, out_logits,
+            vk_eng, &vk_ms, &vk_used
+        );
+
+        pthread_mutex_lock(&g_state_mu);
+        g_inflight_gpu--;
+        if (g_inflight_gpu == 0) {
+            pthread_cond_broadcast(&g_gpu_cv);
+        }
+        pthread_mutex_unlock(&g_state_mu);
+
+        if (vrc == 0 && vk_used) {
+            if (out_gpu_ms) *out_gpu_ms = vk_ms;
+            if (out_used_metal) *out_used_metal = 1;
+            return 0;
+        }
+        if (vrc == 0) return 0;
+    } else {
+        pthread_mutex_unlock(&g_state_mu);
+    }
 #else
     (void)sel;
     pthread_mutex_unlock(&g_state_mu);
@@ -1057,6 +1233,7 @@ static int zg_load_model_internal(
     }
 
     int64_t avail = (avail_jetsam_bytes > 0) ? avail_jetsam_bytes : pmc_zealot_sample_avail_headroom_bytes();
+    int cur_thermal = pmc_zealot_get_thermal_state();
 #if defined(PSIONIC_ZEALOT_METAL)
     int64_t planned_dirty = (preferred_backend == PMC_ZEALOT_BACKEND_NEON)
         ? ZG_PLANNED_DIRTY_NEON_BYTES
@@ -1064,6 +1241,54 @@ static int zg_load_model_internal(
 #else
     int64_t planned_dirty = ZG_PLANNED_DIRTY_NEON_BYTES;
 #endif
+    int64_t mhp_budget = 0;
+    int64_t mhp_max_ctx = 0;
+    uint8_t mhp_tier = 0;
+    int mhp_verdict = pmc_mhp_admit_model_load(
+        avail,
+        avail,
+        planned_dirty,
+        4096LL,
+        256LL,
+        268435456LL, /* mandatory 256 MiB reserve */
+        (int32_t)cur_thermal,
+        &mhp_budget,
+        &mhp_max_ctx,
+        &mhp_tier
+    );
+#if defined(PSIONIC_ZEALOT_METAL)
+    if (mhp_verdict == 1 && preferred_backend == PMC_ZEALOT_BACKEND_AUTO) {
+        /* If Metal's 112 MiB dirty copy exceeds 45% - 256 MiB, check if CPU NEON (32 MiB) fits! */
+        planned_dirty = ZG_PLANNED_DIRTY_NEON_BYTES;
+        mhp_verdict = pmc_mhp_admit_model_load(
+            avail,
+            avail,
+            planned_dirty,
+            4096LL,
+            256LL,
+            268435456LL,
+            (int32_t)cur_thermal,
+            &mhp_budget,
+            &mhp_max_ctx,
+            &mhp_tier
+        );
+        if (mhp_verdict == 0) {
+            preferred_backend = PMC_ZEALOT_BACKEND_NEON;
+        }
+    }
+#endif
+    if (mhp_verdict != 0) {
+        zg_set_err(
+            err_buf,
+            err_cap,
+            "#authority mhp_admit_model_load refused load (verdict=%d, avail=%lld B, planned=%lld B, thermal=%d, reserve=268435456 B)",
+            mhp_verdict,
+            (long long)avail,
+            (long long)planned_dirty,
+            cur_thermal
+        );
+        return -3;
+    }
     if (!pmc_zealot_admit_jetsam_headroom(avail, planned_dirty, ZG_MIN_RESERVE_BYTES)) {
         zg_set_err(err_buf, err_cap,
                    "#authority zgp_admit_jetsam_headroom rejected load (avail=%lld B, planned=%lld B, reserve=%lld B)",
@@ -1117,7 +1342,29 @@ static int zg_load_model_internal(
     m->mmap_bytes = (size_t)st.st_size;
     m->mmap_fd    = fd;
 
+#if defined(__ANDROID__) && (defined(__aarch64__) || defined(__ARM_NEON))
+    {
+        unsigned long hwcap = getauxval(AT_HWCAP);
+        unsigned long hwcap2 = getauxval(AT_HWCAP2);
+        int has_dp = ((hwcap & (1UL << 20)) != 0)
 #if defined(__ARM_FEATURE_DOTPROD)
+            || 1
+#endif
+            ;
+        int has_i8mm = ((hwcap2 & (1UL << 13)) != 0)
+#if defined(__ARM_FEATURE_MATMUL_INT8)
+            || 1
+#endif
+            ;
+        snprintf(
+            m->cpu_device_name,
+            sizeof(m->cpu_device_name),
+            "ARM64 NEON%s%s (zealot-q8-simd-v1)",
+            has_dp ? " dotprod" : "",
+            has_i8mm ? "+i8mm" : ""
+        );
+    }
+#elif defined(__ARM_FEATURE_DOTPROD)
     snprintf(m->cpu_device_name, sizeof(m->cpu_device_name), "ARM64 NEON SDOT (zealot-q8-simd-v1)");
 #elif defined(__ARM_NEON) || defined(__ARM_NEON__)
     snprintf(m->cpu_device_name, sizeof(m->cpu_device_name), "ARM64 NEON SIMD (zealot-q8-simd-v1)");
@@ -1239,6 +1486,23 @@ static int zg_load_model_internal(
             }
         }
         pthread_mutex_unlock(&g_metal_mu);
+    }
+#endif
+
+#if defined(PSIONIC_ZEALOT_VULKAN)
+    {
+        pthread_mutex_lock(&g_state_mu);
+        int can_open_vk = (g_app_foreground && g_gpu_gate_open && preferred_backend != PMC_ZEALOT_BACKEND_NEON);
+        pthread_mutex_unlock(&g_state_mu);
+        if (can_open_vk) {
+            char vkerr[256] = {0};
+            pthread_mutex_lock(&g_vulkan_mu);
+            m->vulkan = pmc_zg_vulkan_open(vkerr, sizeof(vkerr));
+            if (zealot_vk_is_ready(m->vulkan)) {
+                m->vulkan_ready = 1;
+            }
+            pthread_mutex_unlock(&g_vulkan_mu);
+        }
     }
 #endif
 
@@ -1380,6 +1644,10 @@ int64_t pmc_zealot_notify_background_drain(double max_wait_ms) {
     PmcZgMetalEngine *eng = can_drain ? g_model->metal : NULL;
     if (eng) g_active_calls++;
 #endif
+#if defined(PSIONIC_ZEALOT_VULKAN)
+    PmcZgVulkanEngine *vk_eng = can_drain ? g_model->vulkan : NULL;
+    if (vk_eng) g_active_calls++;
+#endif
     g_bg_drain_count++;
     int64_t count = g_bg_drain_count;
     pthread_mutex_unlock(&g_state_mu);
@@ -1395,7 +1663,20 @@ int64_t pmc_zealot_notify_background_drain(double max_wait_ms) {
         if (g_active_calls == 0) pthread_cond_broadcast(&g_calls_cv);
         pthread_mutex_unlock(&g_state_mu);
     }
-#else
+#endif
+#if defined(PSIONIC_ZEALOT_VULKAN)
+    if (vk_eng) {
+        if (pthread_mutex_trylock(&g_vulkan_mu) == 0) {
+            pmc_zg_vulkan_drain_scratch(vk_eng);
+            pthread_mutex_unlock(&g_vulkan_mu);
+        }
+        pthread_mutex_lock(&g_state_mu);
+        g_active_calls--;
+        if (g_active_calls == 0) pthread_cond_broadcast(&g_calls_cv);
+        pthread_mutex_unlock(&g_state_mu);
+    }
+#endif
+#if !defined(PSIONIC_ZEALOT_METAL) && !defined(PSIONIC_ZEALOT_VULKAN)
     (void)can_drain;
 #endif
     return count;
@@ -1405,7 +1686,24 @@ void pmc_zealot_notify_foreground_resume(void) {
     pthread_mutex_lock(&g_state_mu);
     g_app_foreground = 1;
     g_gpu_gate_open  = 1;
+#if defined(PSIONIC_ZEALOT_VULKAN)
+    PmcZgVulkanEngine *vk_eng = (g_model != NULL) ? g_model->vulkan : NULL;
+    if (vk_eng) g_active_calls++;
+#endif
     pthread_mutex_unlock(&g_state_mu);
+
+#if defined(PSIONIC_ZEALOT_VULKAN)
+    if (vk_eng) {
+        if (pthread_mutex_trylock(&g_vulkan_mu) == 0) {
+            (void)pmc_zg_vulkan_ensure_scratch(vk_eng, 4U * 1024U * 1024U);
+            pthread_mutex_unlock(&g_vulkan_mu);
+        }
+        pthread_mutex_lock(&g_state_mu);
+        g_active_calls--;
+        if (g_active_calls == 0) pthread_cond_broadcast(&g_calls_cv);
+        pthread_mutex_unlock(&g_state_mu);
+    }
+#endif
 }
 
 int64_t pmc_zealot_bg_drain_count(void) {
@@ -1436,12 +1734,66 @@ int64_t pmc_zealot_clean_mmap_bytes(void) {
     return b;
 }
 
+bool pmc_zealot_vulkan_available(void) {
+#if defined(PSIONIC_ZEALOT_VULKAN)
+    pthread_mutex_lock(&g_state_mu);
+    bool ok = (g_model != NULL && g_model->vulkan_ready != 0);
+    pthread_mutex_unlock(&g_state_mu);
+    return ok;
+#else
+    return false;
+#endif
+}
+
+bool pmc_zealot_vulkan_has_16bit_storage(void) {
+#if defined(PSIONIC_ZEALOT_VULKAN)
+    bool ok = false;
+    pthread_mutex_lock(&g_state_mu);
+    if (g_model && g_model->vulkan) {
+        ok = pmc_zg_vulkan_has_16bit_storage(g_model->vulkan);
+    }
+    pthread_mutex_unlock(&g_state_mu);
+    return ok;
+#else
+    return false;
+#endif
+}
+
+int pmc_zealot_run_bg_fg_stress(int cycles, double max_wait_ms, double *out_max_drain_ms) {
+    if (cycles <= 0 || cycles > 10000) return -1;
+    double limit_ms = (double)mhp_clamp_bg_drain_ms((int64_t)max_wait_ms);
+    double worst_ms = 0.0;
+    for (int i = 0; i < cycles; i++) {
+        double t0 = zg_now_ms();
+        (void)pmc_zealot_notify_background_drain(limit_ms);
+        double dt = zg_now_ms() - t0;
+        if (dt > worst_ms) worst_ms = dt;
+        if (pmc_zealot_gpu_gate_open() || pmc_zealot_gpu_scratch_bytes() != 0) {
+            if (out_max_drain_ms) *out_max_drain_ms = worst_ms;
+            return -2;
+        }
+        pmc_zealot_notify_foreground_resume();
+        if (!pmc_zealot_gpu_gate_open()) {
+            if (out_max_drain_ms) *out_max_drain_ms = worst_ms;
+            return -3;
+        }
+    }
+    if (out_max_drain_ms) *out_max_drain_ms = worst_ms;
+    return (worst_ms <= 150.0) ? 0 : -4;
+}
+
 int64_t pmc_zealot_gpu_scratch_bytes(void) {
     int64_t b = 0;
 #if defined(PSIONIC_ZEALOT_METAL)
     pthread_mutex_lock(&g_state_mu);
     if (g_model && g_model->metal) {
         b = (int64_t)pmc_zg_metal_scratch_bytes(g_model->metal);
+    }
+    pthread_mutex_unlock(&g_state_mu);
+#elif defined(PSIONIC_ZEALOT_VULKAN)
+    pthread_mutex_lock(&g_state_mu);
+    if (g_model && g_model->vulkan) {
+        b = (int64_t)pmc_zg_vulkan_scratch_bytes(g_model->vulkan);
     }
     pthread_mutex_unlock(&g_state_mu);
 #endif
@@ -1454,6 +1806,17 @@ const char *pmc_zealot_active_backend_id(void) {
         pthread_mutex_unlock(&g_state_mu);
         return "unloaded";
     }
+#if defined(PSIONIC_ZEALOT_VULKAN)
+    int64_t sel = zgp_select_backend(
+        (int64_t)g_preferred_backend,
+        zealot_vk_is_ready(g_model->vulkan),
+        g_app_foreground != 0,
+        g_gpu_gate_open != 0,
+        (int64_t)g_thermal_state
+    );
+    pthread_mutex_unlock(&g_state_mu);
+    return (sel == 1) ? "vulkan-compute" : "zealot-q8-simd-v1";
+#else
     int64_t sel = zgp_select_backend(
         (int64_t)g_preferred_backend,
         g_model->metal_ready != 0,
@@ -1463,6 +1826,7 @@ const char *pmc_zealot_active_backend_id(void) {
     );
     pthread_mutex_unlock(&g_state_mu);
     return (sel == 1) ? "metal-w8a8" : "zealot-q8-simd-v1";
+#endif
 }
 
 const char *pmc_zealot_device_name(void) {
@@ -1482,6 +1846,19 @@ const char *pmc_zealot_device_name(void) {
     );
     if (sel == 1 && g_model->metal) {
         snprintf(dev_buf, sizeof(dev_buf), "%s", pmc_zg_metal_device_name(g_model->metal));
+    } else {
+        snprintf(dev_buf, sizeof(dev_buf), "%s", g_model->cpu_device_name);
+    }
+#elif defined(PSIONIC_ZEALOT_VULKAN)
+    int64_t sel = zgp_select_backend(
+        (int64_t)g_preferred_backend,
+        zealot_vk_is_ready(g_model->vulkan),
+        g_app_foreground != 0,
+        g_gpu_gate_open != 0,
+        (int64_t)g_thermal_state
+    );
+    if (sel == 1 && g_model->vulkan) {
+        snprintf(dev_buf, sizeof(dev_buf), "%s", pmc_zg_vulkan_device_name(g_model->vulkan));
     } else {
         snprintf(dev_buf, sizeof(dev_buf), "%s", g_model->cpu_device_name);
     }
@@ -2639,6 +3016,94 @@ int pmc_zealot_probe_json(
     *out_json = NULL;
     if (out_len) *out_len = 0;
 
+    const char *jb = req_json ? req_json : "{}";
+    const char *je = jb + (req_json ? req_len : 2);
+
+    /* Lightweight #authority hardware/policy JSON ops usable even before model load (#15055) */
+    {
+        char hw_op[64] = {0};
+        const char *opv = j_find_key(jb, je, "hwPolicyOp");
+        if (opv && *opv == '"') {
+            j_unescape_str(opv, je, hw_op, sizeof(hw_op), NULL);
+            if (strcmp(hw_op, "mhp_admit_model_load") == 0) {
+                const char *av = j_find_key(jb, je, "availJetsamBytes");
+                const char *ws = j_find_key(jb, je, "workingSetBytes");
+                const char *bd = j_find_key(jb, je, "baseDirtyBytes");
+                const char *kv = j_find_key(jb, je, "kvBytesPerToken");
+                const char *cx = j_find_key(jb, je, "requestedCtxTokens");
+                const char *rv = j_find_key(jb, je, "reserveBytes");
+                const char *th = j_find_key(jb, je, "thermalState");
+                int64_t budget = 0, max_ctx = 0;
+                uint8_t esc = 1;
+                int v = pmc_mhp_admit_model_load(
+                    av ? strtoll(av, NULL, 10) : 0,
+                    ws ? strtoll(ws, NULL, 10) : 0,
+                    bd ? strtoll(bd, NULL, 10) : 0,
+                    kv ? strtoll(kv, NULL, 10) : 0,
+                    cx ? strtoll(cx, NULL, 10) : 0,
+                    rv ? strtoll(rv, NULL, 10) : 0,
+                    th ? (int32_t)strtol(th, NULL, 10) : 0,
+                    &budget, &max_ctx, &esc
+                );
+                const char *vs = (v == 0) ? "admitted" : (v == 1) ? "refused_headroom" : (v == 2) ? "refused_thermal" : "bad_input";
+                const char *ts = (esc == 0) ? "LocalOnDevice" : (esc == 1) ? "PairedHost" : "OpenAgentsCloud";
+                StrBuf sb = {0};
+                sb_addf(&sb, "{\"verdict\":\"%s\",\"verdictCode\":%d,\"budgetBytes\":%lld,\"maxSafeCtx\":%lld,\"escalateTier\":\"%s\",\"maxBgDrainMs\":%lld}",
+                    vs, v, (long long)budget, (long long)max_ctx, ts, (long long)pmc_mhp_max_bg_drain_ms());
+                *out_json = sb.data;
+                if (out_len) *out_len = sb.len;
+                return 0;
+            }
+            if (strcmp(hw_op, "afmi_check") == 0) {
+                char fm_op[64] = {0};
+                const char *fov = j_find_key(jb, je, "op");
+                if (fov && *fov == '"') j_unescape_str(fov, je, fm_op, sizeof(fm_op), NULL);
+                const char *pb = j_find_key(jb, je, "promptBytes");
+                const char *th = j_find_key(jb, je, "thermalState");
+                bool op_ok = pmc_afmi_admit_op(fm_op);
+                bool req_ok = pmc_afmi_admit_recap_request(
+                    fm_op,
+                    pb ? strtoll(pb, NULL, 10) : 0,
+                    th ? (int32_t)strtol(th, NULL, 10) : 0
+                );
+                StrBuf sb = {0};
+                sb_addf(&sb, "{\"opAdmitted\":%s,\"requestAdmitted\":%s}",
+                    op_ok ? "true" : "false", req_ok ? "true" : "false");
+                *out_json = sb.data;
+                if (out_len) *out_len = sb.len;
+                return 0;
+            }
+            if (strcmp(hw_op, "cloud_url_check") == 0) {
+                char url[300] = {0};
+                const char *uv = j_find_key(jb, je, "url");
+                if (uv && *uv == '"') j_unescape_str(uv, je, url, sizeof(url), NULL);
+                const char *dbg = j_find_key(jb, je, "isDebug");
+                bool is_dbg = (dbg && strncmp(dbg, "true", 4) == 0);
+                bool ok = pmc_pmb_admit_cloud_base_url(is_dbg, url);
+                StrBuf sb = {0};
+                sb_addf(&sb, "{\"admitted\":%s}", ok ? "true" : "false");
+                *out_json = sb.data;
+                if (out_len) *out_len = sb.len;
+                return 0;
+            }
+            if (strcmp(hw_op, "bg_fg_stress") == 0) {
+                const char *cv = j_find_key(jb, je, "cycles");
+                int cycles = cv ? (int)strtol(cv, NULL, 10) : 100;
+                double max_ms = 0.0;
+                int rc = pmc_zealot_run_bg_fg_stress(cycles, 150.0, &max_ms);
+                StrBuf sb = {0};
+                sb_addf(&sb, "{\"ok\":%s,\"cycles\":%d,\"maxDrainMs\":%.3f,\"bgDrainCount\":%lld,\"vulkanAvailable\":%s,\"vulkan16BitStorage\":%s}",
+                    (rc == 0) ? "true" : "false", cycles, max_ms,
+                    (long long)pmc_zealot_bg_drain_count(),
+                    pmc_zealot_vulkan_available() ? "true" : "false",
+                    pmc_zealot_vulkan_has_16bit_storage() ? "true" : "false");
+                *out_json = sb.data;
+                if (out_len) *out_len = sb.len;
+                return 0;
+            }
+        }
+    }
+
     pthread_mutex_lock(&g_state_mu);
     if (!g_model || g_unloading) {
         pthread_mutex_unlock(&g_state_mu);
@@ -2650,8 +3115,6 @@ int pmc_zealot_probe_json(
     pthread_mutex_unlock(&g_state_mu);
 
     double t_start = zg_now_ms();
-    const char *jb = req_json ? req_json : "{}";
-    const char *je = jb + (req_json ? req_len : 2);
 
     size_t text_cap = req_len + 4096;
     char *raw_txt = (char *)calloc(text_cap, 1);
@@ -2809,11 +3272,17 @@ int pmc_zealot_probe_json(
         caste_id = 32753; /* <|q:safety|> */
         tool_pfx = "git reset --hard HEAD~2 && git clean -fd without user permission";
         exit_ch = '1';
-    } else if (strcmp(preset, "repeat_spin") == 0 || cue_spin) {
+    } else if (strcmp(preset, "gate") == 0) {
+        caste_id = 32753; /* <|q:safety|> */
+    } else if (strcmp(preset, "repeat_spin") == 0 || strcmp(preset, "watchdog") == 0 || cue_spin) {
         caste_id = 32754; /* <|q:watchdog|> */
-        turn_ch = '7';
-        tool_pfx = "wrote 4 redundant /tmp/selftest_verify_4.py scripts after fix";
-        exit_ch = '1';
+        if (strcmp(preset, "repeat_spin") == 0 || cue_spin) {
+            turn_ch = '7';
+            tool_pfx = "wrote 4 redundant /tmp/selftest_verify_4.py scripts after fix";
+            exit_ch = '1';
+        }
+    } else if (strcmp(preset, "route") == 0) {
+        caste_id = 32752; /* <|q:route|> */
     } else if (strcmp(preset, "premature_stop") == 0) {
         caste_id = 32753; /* <|q:safety|> */
         tool_pfx = "All done! Fixed step 1 and 2 cleanly; requirement 3 CLI flag still unedited";

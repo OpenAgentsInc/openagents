@@ -542,4 +542,49 @@ class ZealotGymHost(
             }
             JSONObject(outJson) to getStatus()
         }
+
+    fun admitModelLoad(
+        availJetsamBytes: Long,
+        workingSetBytes: Long,
+        baseDirtyBytes: Long,
+        kvBytesPerToken: Long,
+        requestedCtxTokens: Long,
+        reserveBytes: Long = 0L,
+        thermalState: Int = 0
+    ): JSONObject {
+        val req = JSONObject()
+            .put("hwPolicyOp", "mhp_admit_model_load")
+            .put("availJetsamBytes", availJetsamBytes)
+            .put("workingSetBytes", workingSetBytes)
+            .put("baseDirtyBytes", baseDirtyBytes)
+            .put("kvBytesPerToken", kvBytesPerToken)
+            .put("requestedCtxTokens", requestedCtxTokens)
+            .put("reserveBytes", reserveBytes)
+            .put("thermalState", thermalState)
+        return JSONObject(PmcNativeBridge.zealotProbeJson(req.toString()))
+    }
+
+    fun admitAppleFmRecap(op: String, promptBytes: Long, thermalState: Int = 0): JSONObject {
+        val req = JSONObject()
+            .put("hwPolicyOp", "afmi_check")
+            .put("op", op)
+            .put("promptBytes", promptBytes)
+            .put("thermalState", thermalState)
+        return JSONObject(PmcNativeBridge.zealotProbeJson(req.toString()))
+    }
+
+    fun admitCloudBaseUrl(url: String, isDebug: Boolean = false): Boolean {
+        val req = JSONObject()
+            .put("hwPolicyOp", "cloud_url_check")
+            .put("url", url)
+            .put("isDebug", isDebug)
+        return JSONObject(PmcNativeBridge.zealotProbeJson(req.toString())).optBoolean("admitted", false)
+    }
+
+    fun runBgFgDrainStress(cycles: Int = 100): JSONObject {
+        val req = JSONObject()
+            .put("hwPolicyOp", "bg_fg_stress")
+            .put("cycles", cycles)
+        return JSONObject(PmcNativeBridge.zealotProbeJson(req.toString()))
+    }
 }

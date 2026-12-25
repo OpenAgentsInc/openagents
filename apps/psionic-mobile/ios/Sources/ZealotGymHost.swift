@@ -1102,4 +1102,47 @@ final class ZealotGymHost: @unchecked Sendable {
             }
         }
     }
+
+    // MARK: - #authority mobile-hw-policy.coax & 100-Cycle BG/FG Drain Helpers (#15055)
+
+    static func admitModelLoad(
+        availableJetsamBytes: Int64,
+        workingSetBytes: Int64,
+        baseDirtyBytes: Int64,
+        kvBytesPerToken: Int64,
+        requestedCtxTokens: Int64,
+        reserveBytes: Int64 = 0,
+        thermalState: Int32 = 0
+    ) -> (verdict: String, budgetBytes: Int64, maxSafeCtx: Int64, escalateTier: String) {
+        var budget: Int64 = 0
+        var maxCtx: Int64 = 0
+        var esc: UInt8 = 1
+        let code = pmc_mhp_admit_model_load(
+            availableJetsamBytes,
+            workingSetBytes,
+            baseDirtyBytes,
+            kvBytesPerToken,
+            requestedCtxTokens,
+            reserveBytes,
+            thermalState,
+            &budget,
+            &maxCtx,
+            &esc
+        )
+        let verdict: String
+        switch code {
+        case 0: verdict = "admitted"
+        case 1: verdict = "refused_headroom"
+        case 2: verdict = "refused_thermal"
+        default: verdict = "bad_input"
+        }
+        let tier = esc == 0 ? "LocalOnDevice" : (esc == 1 ? "PairedHost" : "OpenAgentsCloud")
+        return (verdict, budget, maxCtx, tier)
+    }
+
+    func runBgFgDrainStress(cycles: Int = 100, maxWaitMs: Double = 150.0) -> (ok: Bool, maxDrainMs: Double, bgDrainCount: Int64) {
+        var maxDrain: Double = 0.0
+        let rc = pmc_zealot_run_bg_fg_stress(Int32(cycles), maxWaitMs, &maxDrain)
+        return (rc == 0, maxDrain, pmc_zealot_bg_drain_count())
+    }
 }

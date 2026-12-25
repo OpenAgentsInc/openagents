@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "title": "Psionic Mobile Apple FoundationModels In-Process Recap Contract (v1)",
+  "contracts": [
+    {
+      "id": "oa.psionic.apple-fm-inproc.v1",
+      "description": "Strict non-gate in-process Apple FoundationModels recap contract (#15055). Admits only 'generate' and 'availability' operations; forbids safety gates, routing, classification, and calibration.",
+      "admitted_ops": ["generate", "availability"],
+      "response_fields": {
+        "schema": "oa.psionic.apple-fm-inproc.v1",
+        "ok": "boolean",
+        "source": "string (foundation_models | extractive_fallback)",
+        "recap": "string",
+        "maxTokens": "integer (16..256)"
+      }
+    }
+  ]
+}

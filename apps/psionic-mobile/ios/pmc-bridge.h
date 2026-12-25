@@ -102,6 +102,66 @@ int64_t pmc_bridge_next_tts_sentence_end(
     bool allow_end_of_buffer
 );
 
+// Coalesce #authority C11 core + zero-base64 CSHM binary slot table (#15054).
+bool pmc_coalesce_admit_rpc(const char *method);
+bool pmc_coalesce_admit_scheme_path(const char *host, const char *rel_path);
+int64_t pmc_coalesce_admit_shm_path(
+    const char *slot_id,
+    uint64_t query_gen,
+    uint64_t active_gen
+);
+bool pmc_coalesce_verify_cshm_frame(
+    const uint8_t *frame,
+    size_t frame_len,
+    uint64_t *out_gen,
+    uint8_t *out_dtype,
+    uint32_t *out_byte_len
+);
+bool pmc_shm_put_slot(
+    const char *slot_id,
+    uint8_t dtype,
+    uint8_t flags,
+    uint64_t requested_gen,
+    const uint8_t *payload,
+    size_t byte_len,
+    uint32_t dim0,
+    uint32_t dim1,
+    uint64_t *out_committed_gen
+);
+int32_t pmc_shm_read_slot(
+    const char *slot_id,
+    uint64_t expected_gen,
+    bool include_header,
+    uint8_t **out_malloc_bytes,
+    size_t *out_len,
+    uint64_t *out_active_gen,
+    uint8_t *out_dtype,
+    uint8_t *out_flags,
+    uint32_t *out_dim0,
+    uint32_t *out_dim1
+);
+int32_t pmc_shm_read_slot_n(
+    const char *slot_id,
+    size_t slot_id_len,
+    uint64_t expected_gen,
+    bool include_header,
+    uint8_t **out_malloc_bytes,
+    size_t *out_len,
+    uint64_t *out_active_gen,
+    uint8_t *out_dtype,
+    uint8_t *out_flags,
+    uint32_t *out_dim0,
+    uint32_t *out_dim1
+);
+void pmc_shm_free_bytes(uint8_t *ptr);
+void pmc_shm_clear_slots(void);
+bool pmc_admit_gpu_underlay_frame(
+    int32_t draw_calls,
+    int64_t upload_bytes,
+    int32_t max_draws,
+    int64_t max_upload_bytes
+);
+
 #ifdef __cplusplus
 }
 #endif

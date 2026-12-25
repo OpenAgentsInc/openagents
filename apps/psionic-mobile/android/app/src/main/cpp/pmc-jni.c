@@ -1,5 +1,6 @@
 // Firm reason: 6 (thin C11 JNI bridge forwarding PmcNativeBridge.kt calls into #authority Coax C11 compiled in Generated/psionic_mobile_core.c).
 #include <jni.h>
+#include <pthread.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -8,6 +9,7 @@
 #include "pmc_zealot.h"
 #include "pmc_voice.h"
 #include "psionic_mobile_core.h"
+#include "coalesce_core.h"
 
 extern _Bool ed25519_public_key(coax_v_u8 seed32, coax_v_u8 out_pk32);
 extern _Bool ed25519_sign(coax_v_u8 seed32, coax_v_u8 message, coax_v_u8 out_sig64);
@@ -710,10 +712,34 @@ Java_com_openagents_psioniccode_PmcNativeBridge_nativeZealotGetPreferredBackend(
   return (jint)pmc_zealot_get_preferred_backend();
 }
 
+JNIEXPORT void JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeZealotSetThermalState(
+    JNIEnv *env, jobject thiz, jint thermalState
+) {
+  (void)env; (void)thiz;
+  pmc_zealot_set_thermal_state((int)thermalState);
+}
+
 JNIEXPORT jint JNICALL
 Java_com_openagents_psioniccode_PmcNativeBridge_nativeZealotGetThermalState(JNIEnv *env, jobject thiz) {
   (void)env; (void)thiz;
   return (jint)pmc_zealot_get_thermal_state();
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeZealotNotifyBackgroundDrain(
+    JNIEnv *env, jobject thiz, jdouble maxWaitMs
+) {
+  (void)env; (void)thiz;
+  return (jlong)pmc_zealot_notify_background_drain((double)maxWaitMs);
+}
+
+JNIEXPORT void JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeZealotNotifyForegroundResume(
+    JNIEnv *env, jobject thiz
+) {
+  (void)env; (void)thiz;
+  pmc_zealot_notify_foreground_resume();
 }
 
 JNIEXPORT jlong JNICALL
@@ -1371,4 +1397,436 @@ Java_com_openagents_psioniccode_PmcNativeBridge_nativeVoiceClear(JNIEnv *env, jo
   (void)env;
   (void)thiz;
   pmc_voice_clear();
+}
+
+// ---- Coalesce #authority C11 core & zero-base64 CSHM direct-ByteBuffer slot ring (#15054) ----
+
+#define PMC_JNI_SHM_MAX_SLOTS 32
+#define PMC_JNI_SHM_HEADER_BYTES 32
+#define PMC_JNI_SHM_MAX_PAYLOAD_BYTES 67108864u
+
+typedef struct {
+  bool occupied;
+  char slot_id[65];
+  uint64_t generation;
+  uint64_t last_write_seq;
+  uint8_t *framed_bytes;
+  size_t framed_len;
+} pmc_jni_shm_slot_t;
+
+static pthread_mutex_t g_jni_shm_mu = PTHREAD_MUTEX_INITIALIZER;
+static pmc_jni_shm_slot_t g_jni_shm_slots[PMC_JNI_SHM_MAX_SLOTS];
+static uint64_t g_jni_shm_lru_clock = 0;
+static uint64_t g_jni_shm_evicted_max_gen = 0;
+
+JNIEXPORT jboolean JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeCoalesceAdmitRpc(
+    JNIEnv *env,
+    jobject thiz,
+    jbyteArray methodUtf8
+) {
+  (void)thiz;
+  pmc_utf8_pin pin = pmc_pin_bytes(env, methodUtf8);
+  bool ok = coalesce_admit_rpc(pmc_as_coax_str(pin));
+  pmc_unpin_bytes(env, methodUtf8, pin);
+  return ok ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeCoalesceAdmitShmPath(
+    JNIEnv *env,
+    jobject thiz,
+    jbyteArray slotIdUtf8,
+    jlong queryGen,
+    jlong activeGen
+) {
+  (void)thiz;
+  pmc_utf8_pin pin = pmc_pin_bytes(env, slotIdUtf8);
+  int64_t st = coalesce_admit_shm_path(
+      pmc_as_coax_str(pin),
+      (uint64_t)queryGen,
+      (uint64_t)activeGen
+  );
+  pmc_unpin_bytes(env, slotIdUtf8, pin);
+  return (jint)st;
+}
+
+static coax_rv_u8 pmc_as_coax_rv_u8(pmc_utf8_pin pin) {
+  static const uint8_t empty = 0;
+  if (pin.elems == NULL || pin.len <= 0) {
+    return (coax_rv_u8){&empty, 0};
+  }
+  return (coax_rv_u8){(const uint8_t *)pin.elems, (int64_t)pin.len};
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeVerifyShmFrame(
+    JNIEnv *env,
+    jobject thiz,
+    jbyteArray frameBytes,
+    jlongArray outMeta4
+) {
+  (void)thiz;
+  pmc_utf8_pin pin = pmc_pin_bytes(env, frameBytes);
+  coax_t_CshmParsedHeader parsed = cshm_verify_header(pmc_as_coax_rv_u8(pin));
+  pmc_unpin_bytes(env, frameBytes, pin);
+  if (!parsed.valid) {
+    return JNI_FALSE;
+  }
+  if (outMeta4 != NULL && (*env)->GetArrayLength(env, outMeta4) >= 4) {
+    jlong meta[4] = {
+        (jlong)parsed.generation,
+        (jlong)parsed.dtype,
+        (jlong)parsed.byte_length,
+        (jlong)parsed.flags
+    };
+    (*env)->SetLongArrayRegion(env, outMeta4, 0, 4, meta);
+  }
+  return JNI_TRUE;
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativePutShmSlot(
+    JNIEnv *env,
+    jobject thiz,
+    jbyteArray slotIdUtf8,
+    jint dtype,
+    jint flags,
+    jlong requestedGen,
+    jobject directOrNull,
+    jbyteArray fallbackBytes,
+    jint byteLen,
+    jint dim0,
+    jint dim1
+) {
+  (void)thiz;
+  if (((uint32_t)flags & ~0x7u) != 0u) {
+    return -1;
+  }
+  if (byteLen < 0 || (uint32_t)byteLen > PMC_JNI_SHM_MAX_PAYLOAD_BYTES) {
+    return -1;
+  }
+  pmc_utf8_pin idPin = pmc_pin_bytes(env, slotIdUtf8);
+  coax_string slotStr = pmc_as_coax_str(idPin);
+  for (int64_t bi = 0; bi < slotStr.count; bi++) {
+    if (slotStr.data[bi] == '\0') {
+      pmc_unpin_bytes(env, slotIdUtf8, idPin);
+      return -1;
+    }
+  }
+  if (!coalesce_admit_shm_slot_id(slotStr) || slotStr.count <= 0 || slotStr.count > 64) {
+    pmc_unpin_bytes(env, slotIdUtf8, idPin);
+    return -1;
+  }
+  char cSlotId[65];
+  memcpy(cSlotId, slotStr.data, (size_t)slotStr.count);
+  cSlotId[slotStr.count] = '\0';
+  pmc_unpin_bytes(env, slotIdUtf8, idPin);
+
+  const uint8_t *srcPtr = NULL;
+  pmc_utf8_pin payPin = {NULL, 0};
+  if (directOrNull != NULL) {
+    srcPtr = (const uint8_t *)(*env)->GetDirectBufferAddress(env, directOrNull);
+  }
+  if (srcPtr == NULL && fallbackBytes != NULL && byteLen > 0) {
+    payPin = pmc_pin_bytes(env, fallbackBytes);
+    if (payPin.len < byteLen) {
+      pmc_unpin_bytes(env, fallbackBytes, payPin);
+      return -1;
+    }
+    srcPtr = (const uint8_t *)payPin.elems;
+  }
+  if (byteLen > 0 && srcPtr == NULL) {
+    pmc_unpin_bytes(env, fallbackBytes, payPin);
+    return -1;
+  }
+
+  pthread_mutex_lock(&g_jni_shm_mu);
+  int targetIdx = -1;
+  int emptyIdx = -1;
+  int oldestIdx = 0;
+  for (int i = 0; i < PMC_JNI_SHM_MAX_SLOTS; i++) {
+    if (g_jni_shm_slots[i].occupied) {
+      if (strcmp(g_jni_shm_slots[i].slot_id, cSlotId) == 0) {
+        targetIdx = i;
+        break;
+      }
+      if (!g_jni_shm_slots[oldestIdx].occupied ||
+          g_jni_shm_slots[i].last_write_seq < g_jni_shm_slots[oldestIdx].last_write_seq) {
+        oldestIdx = i;
+      }
+    } else if (emptyIdx < 0) {
+      emptyIdx = i;
+    }
+  }
+
+  uint64_t prevSlotGen = (targetIdx >= 0) ? g_jni_shm_slots[targetIdx].generation : 0;
+  uint64_t floorGen = prevSlotGen > g_jni_shm_evicted_max_gen ? prevSlotGen : g_jni_shm_evicted_max_gen;
+  uint64_t reqU64 = (uint64_t)requestedGen;
+  uint64_t nextGen = 0;
+  if (reqU64 != 0ULL) {
+    nextGen = reqU64 > floorGen ? reqU64 : (floorGen == UINT64_MAX ? 0ULL : (floorGen + 1ULL));
+  } else {
+    nextGen = (floorGen == UINT64_MAX) ? 0ULL : (floorGen + 1ULL);
+  }
+  if (nextGen == 0ULL) {
+    pthread_mutex_unlock(&g_jni_shm_mu);
+    pmc_unpin_bytes(env, fallbackBytes, payPin);
+    return -1;
+  }
+
+  size_t totalLen = PMC_JNI_SHM_HEADER_BYTES + (size_t)byteLen;
+  uint8_t *buf = (uint8_t *)malloc(totalLen);
+  if (buf == NULL) {
+    pthread_mutex_unlock(&g_jni_shm_mu);
+    pmc_unpin_bytes(env, fallbackBytes, payPin);
+    return -1;
+  }
+
+  static const uint8_t emptyByte = 0;
+  coax_v_u8 hdrSlice = {buf, PMC_JNI_SHM_HEADER_BYTES};
+  coax_rv_u8 paySlice = {
+      byteLen > 0 ? srcPtr : &emptyByte,
+      (int64_t)byteLen
+  };
+  uint8_t effFlags = (uint8_t)(((uint32_t)flags & 0x7u) | 0x4u);
+  if (!cshm_encode_header(
+          hdrSlice,
+          (uint8_t)dtype,
+          effFlags,
+          nextGen,
+          paySlice,
+          (uint32_t)dim0,
+          (uint32_t)dim1
+      )) {
+    free(buf);
+    pthread_mutex_unlock(&g_jni_shm_mu);
+    pmc_unpin_bytes(env, fallbackBytes, payPin);
+    return -1;
+  }
+  if (byteLen > 0) {
+    memcpy(buf + PMC_JNI_SHM_HEADER_BYTES, srcPtr, (size_t)byteLen);
+  }
+  pmc_unpin_bytes(env, fallbackBytes, payPin);
+
+  int slotIdx = targetIdx >= 0 ? targetIdx : (emptyIdx >= 0 ? emptyIdx : oldestIdx);
+  if (targetIdx < 0 && emptyIdx < 0 && g_jni_shm_slots[slotIdx].occupied) {
+    if (g_jni_shm_slots[slotIdx].generation > g_jni_shm_evicted_max_gen) {
+      g_jni_shm_evicted_max_gen = g_jni_shm_slots[slotIdx].generation;
+    }
+  }
+  if (g_jni_shm_slots[slotIdx].framed_bytes != NULL) {
+    free(g_jni_shm_slots[slotIdx].framed_bytes);
+  }
+  g_jni_shm_slots[slotIdx].occupied = true;
+  memcpy(g_jni_shm_slots[slotIdx].slot_id, cSlotId, sizeof(cSlotId));
+  g_jni_shm_slots[slotIdx].generation = nextGen;
+  g_jni_shm_slots[slotIdx].last_write_seq = ++g_jni_shm_lru_clock;
+  g_jni_shm_slots[slotIdx].framed_bytes = buf;
+  g_jni_shm_slots[slotIdx].framed_len = totalLen;
+  pthread_mutex_unlock(&g_jni_shm_mu);
+  return (jlong)nextGen;
+}
+
+// Atomically probes + copies slot into a direct ByteBuffer (when dstDirectBuf != NULL and large enough)
+// or reports required byte length in outMeta6 = [status, activeGen, dtype, flags, dim0, byteOrFramedLen].
+JNIEXPORT jint JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeReadShmSlotIntoDirect(
+    JNIEnv *env,
+    jobject thiz,
+    jbyteArray slotIdUtf8,
+    jlong expectedGen,
+    jboolean includeHeader,
+    jobject dstDirectBuf,
+    jlongArray outMeta6
+) {
+  (void)thiz;
+  pmc_utf8_pin idPin = pmc_pin_bytes(env, slotIdUtf8);
+  coax_string slotStr = pmc_as_coax_str(idPin);
+
+  pthread_mutex_lock(&g_jni_shm_mu);
+  int found = -1;
+  if (slotStr.count > 0 && slotStr.count <= 64) {
+    for (int i = 0; i < PMC_JNI_SHM_MAX_SLOTS; i++) {
+      if (g_jni_shm_slots[i].occupied &&
+          (int64_t)strlen(g_jni_shm_slots[i].slot_id) == slotStr.count &&
+          memcmp(g_jni_shm_slots[i].slot_id, slotStr.data, (size_t)slotStr.count) == 0) {
+        found = i;
+        break;
+      }
+    }
+  }
+  uint64_t activeGen = (found >= 0) ? g_jni_shm_slots[found].generation : 0;
+  int64_t status = coalesce_admit_shm_path(
+      slotStr,
+      (uint64_t)expectedGen,
+      activeGen
+  );
+  pmc_unpin_bytes(env, slotIdUtf8, idPin);
+
+  jlong meta[7] = {(jlong)status, (jlong)activeGen, 0, 0, 0, 0, 0};
+  jsize metaCap = outMeta6 != NULL ? (*env)->GetArrayLength(env, outMeta6) : 0;
+  jsize writeMetaCount = metaCap >= 7 ? 7 : (metaCap >= 6 ? 6 : 0);
+  if (status != 200 || found < 0) {
+    pthread_mutex_unlock(&g_jni_shm_mu);
+    if (writeMetaCount > 0) {
+      (*env)->SetLongArrayRegion(env, outMeta6, 0, writeMetaCount, meta);
+    }
+    return (jint)status;
+  }
+
+  const uint8_t *srcFrame = g_jni_shm_slots[found].framed_bytes;
+  size_t srcLen = g_jni_shm_slots[found].framed_len;
+  coax_rv_u8 frameSlice = {srcFrame, (int64_t)srcLen};
+  coax_t_CshmParsedHeader parsed = cshm_verify_header(frameSlice);
+  if (!parsed.valid) {
+    pthread_mutex_unlock(&g_jni_shm_mu);
+    meta[0] = 500;
+    if (writeMetaCount > 0) {
+      (*env)->SetLongArrayRegion(env, outMeta6, 0, writeMetaCount, meta);
+    }
+    return 500;
+  }
+
+  size_t copyOff = (includeHeader == JNI_TRUE) ? 0 : PMC_JNI_SHM_HEADER_BYTES;
+  size_t copyLen = (includeHeader == JNI_TRUE) ? srcLen : (size_t)parsed.byte_length;
+  meta[2] = (jlong)parsed.dtype;
+  meta[3] = (jlong)parsed.flags;
+  meta[4] = (jlong)parsed.dim0;
+  meta[5] = (jlong)copyLen;
+  meta[6] = (jlong)parsed.dim1;
+
+  if (dstDirectBuf != NULL && copyLen > 0) {
+    uint8_t *dstPtr = (uint8_t *)(*env)->GetDirectBufferAddress(env, dstDirectBuf);
+    jlong dstCap = (*env)->GetDirectBufferCapacity(env, dstDirectBuf);
+    if (dstPtr == NULL || dstCap < (jlong)copyLen) {
+      pthread_mutex_unlock(&g_jni_shm_mu);
+      meta[0] = 500;
+      if (writeMetaCount > 0) {
+        (*env)->SetLongArrayRegion(env, outMeta6, 0, writeMetaCount, meta);
+      }
+      return 500;
+    }
+    memcpy(dstPtr, srcFrame + copyOff, copyLen);
+  }
+
+  pthread_mutex_unlock(&g_jni_shm_mu);
+  if (writeMetaCount > 0) {
+    (*env)->SetLongArrayRegion(env, outMeta6, 0, writeMetaCount, meta);
+  }
+  return 200;
+}
+
+JNIEXPORT jbyteArray JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeReadShmSlotAtomicBytes(
+    JNIEnv *env,
+    jobject thiz,
+    jbyteArray slotIdUtf8,
+    jlong expectedGen,
+    jboolean includeHeader,
+    jlongArray outMeta7
+) {
+  (void)thiz;
+  pmc_utf8_pin idPin = pmc_pin_bytes(env, slotIdUtf8);
+  coax_string slotStr = pmc_as_coax_str(idPin);
+  bool hasNul = false;
+  for (int64_t bi = 0; bi < slotStr.count; bi++) {
+    if (slotStr.data[bi] == '\0') {
+      hasNul = true;
+      break;
+    }
+  }
+
+  pthread_mutex_lock(&g_jni_shm_mu);
+  int found = -1;
+  if (!hasNul && slotStr.count > 0 && slotStr.count <= 64) {
+    for (int i = 0; i < PMC_JNI_SHM_MAX_SLOTS; i++) {
+      if (g_jni_shm_slots[i].occupied &&
+          (int64_t)strlen(g_jni_shm_slots[i].slot_id) == slotStr.count &&
+          memcmp(g_jni_shm_slots[i].slot_id, slotStr.data, (size_t)slotStr.count) == 0) {
+        found = i;
+        break;
+      }
+    }
+  }
+  uint64_t activeGen = (found >= 0) ? g_jni_shm_slots[found].generation : 0;
+  int64_t status = hasNul
+      ? 400
+      : coalesce_admit_shm_path(slotStr, (uint64_t)expectedGen, activeGen);
+  pmc_unpin_bytes(env, slotIdUtf8, idPin);
+
+  jlong meta[7] = {(jlong)status, (jlong)activeGen, 0, 0, 0, 0, 0};
+  jsize metaCap = outMeta7 != NULL ? (*env)->GetArrayLength(env, outMeta7) : 0;
+  jsize writeCount = metaCap >= 7 ? 7 : (metaCap >= 6 ? 6 : 0);
+  if (status != 200 || found < 0) {
+    pthread_mutex_unlock(&g_jni_shm_mu);
+    if (writeCount > 0) {
+      (*env)->SetLongArrayRegion(env, outMeta7, 0, writeCount, meta);
+    }
+    return NULL;
+  }
+
+  const uint8_t *srcFrame = g_jni_shm_slots[found].framed_bytes;
+  size_t srcLen = g_jni_shm_slots[found].framed_len;
+  coax_rv_u8 frameSlice = {srcFrame, (int64_t)srcLen};
+  coax_t_CshmParsedHeader parsed = cshm_verify_header(frameSlice);
+  if (!parsed.valid) {
+    pthread_mutex_unlock(&g_jni_shm_mu);
+    meta[0] = 500;
+    if (writeCount > 0) {
+      (*env)->SetLongArrayRegion(env, outMeta7, 0, writeCount, meta);
+    }
+    return NULL;
+  }
+
+  size_t copyOff = (includeHeader == JNI_TRUE) ? 0 : PMC_JNI_SHM_HEADER_BYTES;
+  size_t copyLen = (includeHeader == JNI_TRUE) ? srcLen : (size_t)parsed.byte_length;
+  uint8_t *tmpCopy = NULL;
+  if (copyLen > 0) {
+    tmpCopy = (uint8_t *)malloc(copyLen);
+    if (tmpCopy == NULL) {
+      pthread_mutex_unlock(&g_jni_shm_mu);
+      meta[0] = 500;
+      if (writeCount > 0) {
+        (*env)->SetLongArrayRegion(env, outMeta7, 0, writeCount, meta);
+      }
+      return NULL;
+    }
+    memcpy(tmpCopy, srcFrame + copyOff, copyLen);
+  }
+  meta[2] = (jlong)parsed.dtype;
+  meta[3] = (jlong)parsed.flags;
+  meta[4] = (jlong)parsed.dim0;
+  meta[5] = (jlong)copyLen;
+  meta[6] = (jlong)parsed.dim1;
+  pthread_mutex_unlock(&g_jni_shm_mu);
+
+  jbyteArray outArr = (*env)->NewByteArray(env, (jsize)copyLen);
+  if (outArr != NULL && copyLen > 0 && tmpCopy != NULL) {
+    (*env)->SetByteArrayRegion(env, outArr, 0, (jsize)copyLen, (const jbyte *)tmpCopy);
+  }
+  free(tmpCopy);
+  if (writeCount > 0) {
+    (*env)->SetLongArrayRegion(env, outMeta7, 0, writeCount, meta);
+  }
+  return outArr;
+}
+
+JNIEXPORT void JNICALL
+Java_com_openagents_psioniccode_PmcNativeBridge_nativeClearShmSlots(JNIEnv *env, jobject thiz) {
+  (void)env;
+  (void)thiz;
+  pthread_mutex_lock(&g_jni_shm_mu);
+  for (int i = 0; i < PMC_JNI_SHM_MAX_SLOTS; i++) {
+    if (g_jni_shm_slots[i].framed_bytes != NULL) {
+      free(g_jni_shm_slots[i].framed_bytes);
+      g_jni_shm_slots[i].framed_bytes = NULL;
+    }
+    g_jni_shm_slots[i].occupied = false;
+    g_jni_shm_slots[i].generation = 0;
+    g_jni_shm_slots[i].framed_len = 0;
+  }
+  g_jni_shm_lru_clock = 0;
+  g_jni_shm_evicted_max_gen = 0;
+  pthread_mutex_unlock(&g_jni_shm_mu);
 }

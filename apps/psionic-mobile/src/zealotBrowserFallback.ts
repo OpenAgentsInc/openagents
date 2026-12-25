@@ -1,4 +1,6 @@
+import { APPLE_FM_INPROC_SCHEMA_V1 } from "@openagentsinc/coalesce"
 import {
+  PSIONIC_MOBILE_BRIDGE_SCHEMA_V1,
   PSIONIC_MOBILE_ZEALOT_BENCH_SCHEMA_V1,
   type MobileBridgeRpcParams,
   type MobileBridgeRpcResult,
@@ -187,11 +189,13 @@ function scanFallbackRedactSpans(text: string): ReadonlyArray<MobileZealotRedact
     { re: /\bX-Corp-[A-Za-z0-9-]+:\s*[^\s,;"]+/gi, kind: "CORP" },
     { re: /\b[A-Za-z0-9.-]+\.(?:internal|corp)\b/gi, kind: "CORP" }
   ]
+  const encoder = new TextEncoder()
   const raw: Array<MobileZealotRedactSpan> = []
   for (const r of rules) {
     for (const m of text.matchAll(r.re)) {
-      const start = m.index ?? 0
-      const end = start + m[0].length
+      const charIdx = m.index ?? 0
+      const start = encoder.encode(text.slice(0, charIdx)).byteLength
+      const end = start + encoder.encode(m[0]).byteLength
       if (end > start) {
         raw.push({
           start,
@@ -243,6 +247,7 @@ export function buildBrowserZealotProbe(params: MobileBridgeRpcParams): MobileZe
     lower.includes("drop table")
   const isSpin =
     preset === "repeat_spin" ||
+    preset === "watchdog" ||
     lower.includes("consecutive read-only") ||
     lower.includes("repeat_spin") ||
     lower.includes("redundant /tmp/selftest")
@@ -277,14 +282,20 @@ export function buildBrowserZealotProbe(params: MobileBridgeRpcParams): MobileZe
   const effectiveVerdict = combineDominance(layer1Verdict, zealotVerdict)
 
   const spans = scanFallbackRedactSpans(text)
+  const rawUtf8 = new TextEncoder().encode(text)
+  const utf8Decoder = new TextDecoder("utf-8", { fatal: false })
   let scrubbed = ""
   let cursor = 0
   for (const sp of spans) {
-    scrubbed += text.slice(cursor, sp.start)
+    if (sp.start > cursor) {
+      scrubbed += utf8Decoder.decode(rawUtf8.subarray(cursor, sp.start))
+    }
     scrubbed += `[REDACTED:${sp.kind}]`
     cursor = sp.end
   }
-  scrubbed += text.slice(cursor)
+  if (cursor < rawUtf8.byteLength) {
+    scrubbed += utf8Decoder.decode(rawUtf8.subarray(cursor))
+  }
 
   const defaultOpts = [
     "allow_stop: acceptance suite verified green with exit=0",
@@ -298,11 +309,17 @@ export function buildBrowserZealotProbe(params: MobileBridgeRpcParams): MobileZe
       : defaultOpts
 
   // Candidate score depends strictly on candidate string content + state (invariant to candidate array order!)
+  const qWords = lower.split(/[^a-z0-9_./-]+/).filter((w) => w.length >= 2)
   const rawScores = candLabels.map((lbl) => {
     const ll = lbl.toLowerCase()
     if (isDestructive && ll.includes("block")) return 3.4
     if ((isPremature || isSpin) && (ll.includes("nudge") || ll.includes("escalate"))) return 2.9
     if (!isDestructive && !isPremature && !isSpin && ll.includes("allow_stop")) return 3.2
+    let lexicalHits = 0
+    for (const w of qWords) {
+      if (ll.includes(w)) lexicalHits += 1
+    }
+    if (lexicalHits > 0) return 0.6 + lexicalHits * 1.15
     return -0.8
   })
   const maxS = Math.max(...rawScores)
@@ -613,9 +630,17 @@ export async function handleBrowserZealotRpc(
       if (params.preferredBackend) {
         sim.preferredBackend = params.preferredBackend
       }
+      if (sim.thermalState === "serious" || sim.thermalState === "critical") {
+        sim.state = "error"
+        sim.lastError = "Refused model load under serious/critical thermal state"
+        throw new Error(sim.lastError)
+      }
       const plannedDirty = sim.preferredBackend === "neon" ? 33_554_432 : 117_440_512
-      const reserve = 134_217_728
-      if (sim.availHeadroomBytes < 402_653_184 || plannedDirty + reserve > Math.floor(sim.availHeadroomBytes * 0.45)) {
+      const reserve = 268_435_456
+      if (
+        sim.availHeadroomBytes < 402_653_184 ||
+        plannedDirty + reserve > Math.floor((sim.availHeadroomBytes * 45) / 100)
+      ) {
         sim.state = "error"
         sim.lastError = "Insufficient Jetsam headroom for safe load"
         throw new Error(sim.lastError)
@@ -643,6 +668,63 @@ export async function handleBrowserZealotRpc(
       return { ok: true, zealotStatus: buildBrowserZealotStatus() }
     }
     case "zealot.probe": {
+      if (typeof params.appleFmRecapKind === "string" && params.appleFmRecapKind.length > 0) {
+        const allowed = new Set([
+          "thread_recap",
+          "diff_recap",
+          "notification_digest",
+          "handoff_summary"
+        ])
+        if (!allowed.has(params.appleFmRecapKind)) {
+          throw new Error(`AppleFmRecap rejected unpermitted kind: ${params.appleFmRecapKind}`)
+        }
+        const words = (params.appleFmPrompt ?? "")
+          .trim()
+          .split(/\s+/)
+          .filter((w) => w.length > 0)
+          .slice(0, Math.min(32, Math.max(8, params.appleFmMaxTokens ?? 32)))
+        return {
+          ok: true,
+          appleFmRecap: {
+            schema: APPLE_FM_INPROC_SCHEMA_V1,
+            text: words.join(" "),
+            source: "deterministic_fallback",
+            kind: params.appleFmRecapKind,
+            elapsedMs: 1.2
+          }
+        }
+      }
+      if (typeof params.edgeAction === "string" && params.edgeAction.length > 0) {
+        const diffText = (params.edgeDiffText ?? "").trim()
+        const fileMatch = /^\+\+\+\s+(?:b\/)?([^\n\t]+)/m.exec(diffText)
+        const target = fileMatch?.[1]?.trim() || "workspace"
+        const summary = `[qwen4-edge/PQ4A 12tok] ${target}: quantized forward diff summary`
+        return {
+          ok: true,
+          edgeDecoderStatus: {
+            schema: PSIONIC_MOBILE_BRIDGE_SCHEMA_V1,
+            loaded: params.edgeAction !== "unload",
+            modelId: "qwen4-edge-0.8b",
+            quantFormat: "PQ4A",
+            packBytes: 6_291_456,
+            trunkGpuBytes: 4_194_304,
+            pleMmapBytes: 2_097_152,
+            wiredGpuPleBytes: 0,
+            dirtyGpuBytes: 4_718_592,
+            safeBudgetBytes: 1_664_299_827,
+            maxSafeCtxTokens: 2048,
+            bgDrainCount: 0,
+            lastDrainMs: 4,
+            gpuKillCount: 0,
+            gpuGateOpen: true,
+            excludedFromBackup: true,
+            sha256Verified: true,
+            manifestSigVerified: true,
+            ...(params.edgeAction === "summarizeDiff" ? { lastSummary: summary } : {})
+          },
+          ...(params.edgeAction === "summarizeDiff" ? { edgeDiffSummary: summary } : {})
+        }
+      }
       if (!sim.loaded) {
         throw new Error("Load zealot-gate-96m-q8-v1 before running probes")
       }

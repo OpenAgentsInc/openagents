@@ -14,12 +14,18 @@ import kotlin.math.sqrt
 
 /**
  * JNI bindings to `#authority` Coax C11 (`runtime/local/mobile/psionic-mobile-core.coax`,
- * `zealot-gym-bundle.coax`, and `voice-whisper-bundle.coax` -> `libpsionic_mobile_core.so`).
+ * `runtime/local/coalesce/coalesce-core.coax`, `zealot-gym-bundle.coax`, and
+ * `voice-whisper-bundle.coax` -> `libpsionic_mobile_core.so`).
  * Strings cross JNI as exact UTF-8 byte slices so null bytes, ASCII controls, and 3/4-byte
  * UTF-8 Bidi sequences match Coax byte-for-byte. Includes deterministic pure-JVM fallbacks
  * when `nativeLoaded == false` in Robolectric / headless unit-test environments.
  */
 object PmcNativeBridge {
+    const val CSHM_MAGIC = "CSHM"
+    const val CSHM_VERSION = 1
+    const val CSHM_HEADER_BYTES = 32
+    const val CSHM_MAX_SLOT_BYTES = 67_108_864
+
     const val VOICE_BACKEND_AUTO = 0
     const val VOICE_BACKEND_METAL = 1
     const val VOICE_BACKEND_NEON = 2
@@ -37,6 +43,10 @@ object PmcNativeBridge {
         true
     } catch (_: UnsatisfiedLinkError) {
         false
+    }
+
+    fun ensureLoaded() {
+        // Triggers object initialization & System.loadLibrary("psionic_mobile_core") once.
     }
 
     private external fun nativeSchemaId(): ByteArray
@@ -158,7 +168,10 @@ object PmcNativeBridge {
     private external fun nativeZealotIsLoaded(): Boolean
     private external fun nativeZealotSetPreferredBackend(backend: Int)
     private external fun nativeZealotGetPreferredBackend(): Int
+    private external fun nativeZealotSetThermalState(thermalState: Int)
     private external fun nativeZealotGetThermalState(): Int
+    private external fun nativeZealotNotifyBackgroundDrain(maxWaitMs: Double): Long
+    private external fun nativeZealotNotifyForegroundResume()
     private external fun nativeZealotBgDrainCount(): Long
     private external fun nativeZealotGpuGateOpen(): Boolean
     private external fun nativeZealotMetalAvailable(): Boolean
@@ -269,6 +282,39 @@ object PmcNativeBridge {
     ): ByteArray
     private external fun nativeVoiceCancel(epoch: Long)
     private external fun nativeVoiceClear()
+
+    private external fun nativeCoalesceAdmitRpc(methodUtf8: ByteArray): Boolean
+    private external fun nativeCoalesceAdmitShmPath(
+        slotIdUtf8: ByteArray,
+        queryGen: Long,
+        activeGen: Long
+    ): Int
+    private external fun nativeVerifyShmFrame(frameBytes: ByteArray, outMeta4: LongArray): Boolean
+    private external fun nativePutShmSlot(
+        slotIdUtf8: ByteArray,
+        dtype: Int,
+        flags: Int,
+        requestedGen: Long,
+        directOrNull: ByteBuffer?,
+        fallbackBytes: ByteArray?,
+        byteLen: Int,
+        dim0: Int,
+        dim1: Int
+    ): Long
+    private external fun nativeReadShmSlotIntoDirect(
+        slotIdUtf8: ByteArray,
+        expectedGen: Long,
+        includeHeader: Boolean,
+        dstDirectBuf: ByteBuffer?,
+        outMeta6: LongArray
+    ): Int
+    private external fun nativeReadShmSlotAtomicBytes(
+        slotIdUtf8: ByteArray,
+        expectedGen: Long,
+        includeHeader: Boolean,
+        outMeta7: LongArray
+    ): ByteArray?
+    private external fun nativeClearShmSlots()
 
     fun schemaId(): String =
         if (nativeLoaded) nativeSchemaId().toString(Charsets.UTF_8) else "oa.psionic.mobile.v1"
@@ -652,6 +698,36 @@ object PmcNativeBridge {
         JvmCoreFallback.zealotLoad(zq8Sha, zq8Bytes, cfgSha, cfgBytes, zbpeSha, zbpeBytes, availJetsamBytes, preferredBackend)
     }
 
+    internal fun jvmFallbackAdmitJetsamHeadroom(
+        availBytes: Long,
+        plannedDirtyBytes: Long,
+        minReserveBytes: Long
+    ): Boolean = JvmCoreFallback.admitJetsamHeadroom(availBytes, plannedDirtyBytes, minReserveBytes)
+
+    internal fun jvmFallbackSetThermalState(thermalState: Int) {
+        JvmCoreFallback.zealotThermalState = thermalState.coerceIn(0, 3)
+    }
+
+    internal fun jvmFallbackZealotLoad(
+        zq8Sha: String,
+        zq8Bytes: Long,
+        cfgSha: String,
+        cfgBytes: Long,
+        zbpeSha: String,
+        zbpeBytes: Long,
+        availJetsamBytes: Long,
+        preferredBackend: Int
+    ): Double = JvmCoreFallback.zealotLoad(
+        zq8Sha,
+        zq8Bytes,
+        cfgSha,
+        cfgBytes,
+        zbpeSha,
+        zbpeBytes,
+        availJetsamBytes,
+        preferredBackend
+    )
+
     fun zealotUnload() {
         if (nativeLoaded) nativeZealotUnload() else JvmCoreFallback.zealotUnload()
     }
@@ -666,9 +742,36 @@ object PmcNativeBridge {
     fun zealotGetPreferredBackend(): Int =
         if (nativeLoaded) nativeZealotGetPreferredBackend() else JvmCoreFallback.zealotPreferredBackend
 
-    fun zealotGetThermalState(): Int = if (nativeLoaded) nativeZealotGetThermalState() else 0
-    fun zealotBgDrainCount(): Long = if (nativeLoaded) nativeZealotBgDrainCount() else 0L
-    fun zealotGpuGateOpen(): Boolean = if (nativeLoaded) nativeZealotGpuGateOpen() else true
+    fun zealotSetThermalState(thermalState: Int) {
+        if (nativeLoaded) {
+            nativeZealotSetThermalState(thermalState)
+        } else {
+            JvmCoreFallback.zealotThermalState = thermalState.coerceIn(0, 3)
+        }
+    }
+
+    fun zealotGetThermalState(): Int =
+        if (nativeLoaded) nativeZealotGetThermalState() else JvmCoreFallback.zealotThermalState
+
+    fun zealotNotifyBackgroundDrain(maxWaitMs: Double = 150.0): Long =
+        if (nativeLoaded) {
+            nativeZealotNotifyBackgroundDrain(maxWaitMs)
+        } else {
+            JvmCoreFallback.notifyBackgroundDrain(maxWaitMs)
+        }
+
+    fun zealotNotifyForegroundResume() {
+        if (nativeLoaded) {
+            nativeZealotNotifyForegroundResume()
+        } else {
+            JvmCoreFallback.zealotGpuGateOpen = true
+        }
+    }
+
+    fun zealotBgDrainCount(): Long =
+        if (nativeLoaded) nativeZealotBgDrainCount() else JvmCoreFallback.zealotBgDrainCount
+    fun zealotGpuGateOpen(): Boolean =
+        if (nativeLoaded) nativeZealotGpuGateOpen() else JvmCoreFallback.zealotGpuGateOpen
     fun zealotMetalAvailable(): Boolean = if (nativeLoaded) nativeZealotMetalAvailable() else false
     fun zealotCleanMmapBytes(): Long =
         if (nativeLoaded) nativeZealotCleanMmapBytes() else if (JvmCoreFallback.zealotLoaded) 95_171_520L else 0L
@@ -1053,6 +1156,7 @@ object PmcNativeBridge {
             "zealot.probe",
             "zealot.runBench",
             "gpu.surface.set",
+            "pair.openNative",
             "voice.getStatus",
             "voice.prepareModel",
             "voice.deleteModel",
@@ -1064,6 +1168,16 @@ object PmcNativeBridge {
 
         @Volatile var zealotLoaded = false
         @Volatile var zealotPreferredBackend = 0
+        @Volatile var zealotThermalState = 0
+        @Volatile var zealotBgDrainCount = 0L
+        @Volatile var zealotGpuGateOpen = true
+
+        fun notifyBackgroundDrain(maxWaitMs: Double): Long {
+            zealotGpuGateOpen = false
+            zealotBgDrainCount += 1L
+            val clamped = maxWaitMs.coerceIn(0.0, 150.0).toLong()
+            return minOf(2L, clamped)
+        }
 
         fun admitRpc(method: String): Boolean = method in ADMITTED_RPCS
 
@@ -1337,8 +1451,9 @@ object PmcNativeBridge {
             if (availBytes < 402_653_184L || availBytes > 1_099_511_627_776L) return false
             if (plannedDirtyBytes < 0L || plannedDirtyBytes > 1_073_741_824L) return false
             if (minReserveBytes < 134_217_728L || minReserveBytes > 1_073_741_824L) return false
+            val effectiveReserve = maxOf(minReserveBytes, 268_435_456L)
             val budget45Pct = (availBytes * 45L) / 100L
-            return plannedDirtyBytes + minReserveBytes <= budget45Pct
+            return plannedDirtyBytes + effectiveReserve <= budget45Pct
         }
 
         fun urlCharsSafe(s: String): Boolean {
@@ -1371,7 +1486,11 @@ object PmcNativeBridge {
             if (!zealotAdmitBundlePins(zq8Sha, zq8Bytes, cfgSha, cfgBytes, zbpeSha, zbpeBytes)) {
                 throw IllegalStateException("Bundle pin verification failed")
             }
-            if (!admitJetsamHeadroom(availBytes, 32L * 1024L * 1024L, 134_217_728L)) {
+            if (zealotThermalState >= 2) {
+                throw IllegalStateException("Thermal state serious/critical refuses model load")
+            }
+            val plannedDirty = if (preferredBackend == 2) 33_554_432L else 117_440_512L
+            if (!admitJetsamHeadroom(availBytes, plannedDirty, 268_435_456L)) {
                 throw IllegalStateException("Insufficient memory headroom")
             }
             zealotPreferredBackend = preferredBackend
@@ -1980,4 +2099,155 @@ object PmcNativeBridge {
             }
         }
     }
+
+    data class ShmSlotReadResult(
+        val status: Int,
+        val activeGen: Long,
+        val dtype: Int,
+        val flags: Int,
+        val dim0: Int,
+        val directBuffer: ByteBuffer?,
+        val dim1: Int = 1
+    ) {
+        fun copyPayloadBytes(): ByteArray {
+            val buf = directBuffer?.duplicate() ?: return ByteArray(0)
+            buf.rewind()
+            val out = ByteArray(buf.remaining())
+            buf.get(out)
+            return out
+        }
+
+        fun toFloatArrayLittleEndian(): FloatArray {
+            val buf = directBuffer?.duplicate()?.order(ByteOrder.LITTLE_ENDIAN) ?: return FloatArray(0)
+            buf.rewind()
+            val fb = buf.asFloatBuffer()
+            val out = FloatArray(fb.remaining())
+            fb.get(out)
+            return out
+        }
+    }
+
+    fun coalesceAdmitRpc(method: String): Boolean =
+        if (nativeLoaded) nativeCoalesceAdmitRpc(method.toByteArray(Charsets.UTF_8))
+        else JvmCoreFallback.admitRpc(method)
+
+    fun coalesceAdmitShmPath(slotId: String, queryGen: Long, activeGen: Long): Int =
+        nativeCoalesceAdmitShmPath(slotId.toByteArray(Charsets.UTF_8), queryGen, activeGen)
+
+    fun verifyShmFrame(frameBytes: ByteArray): ShmSlotReadResult? {
+        val meta = LongArray(4)
+        if (!nativeVerifyShmFrame(frameBytes, meta)) return null
+        return ShmSlotReadResult(
+            status = 200,
+            activeGen = meta[0],
+            dtype = meta[1].toInt(),
+            flags = meta[3].toInt(),
+            dim0 = 0,
+            directBuffer = null
+        )
+    }
+
+    fun putShmSlot(
+        slotId: String,
+        dtype: Int,
+        payload: ByteArray,
+        flags: Int = 0,
+        requestedGen: Long = 0L,
+        dim0: Int = 0,
+        dim1: Int = 1
+    ): Long {
+        if (payload.size > CSHM_MAX_SLOT_BYTES) return -1L
+        val direct = ByteBuffer.allocateDirect(payload.size)
+        direct.put(payload)
+        direct.flip()
+        return nativePutShmSlot(
+            slotId.toByteArray(Charsets.UTF_8),
+            dtype,
+            flags,
+            requestedGen,
+            direct,
+            null,
+            payload.size,
+            dim0,
+            dim1
+        )
+    }
+
+    fun putShmFloat32Slot(
+        slotId: String,
+        values: FloatArray,
+        flags: Int = 2,
+        requestedGen: Long = 0L
+    ): Long {
+        val byteLen = values.size * 4
+        if (byteLen > CSHM_MAX_SLOT_BYTES) return -1L
+        val direct = ByteBuffer.allocateDirect(byteLen).order(ByteOrder.LITTLE_ENDIAN)
+        direct.asFloatBuffer().put(values)
+        return nativePutShmSlot(
+            slotId.toByteArray(Charsets.UTF_8),
+            3, // f32
+            flags,
+            requestedGen,
+            direct,
+            null,
+            byteLen,
+            values.size,
+            1
+        )
+    }
+
+    fun readShmSlot(
+        slotId: String,
+        expectedGen: Long = 0L,
+        includeHeader: Boolean = false
+    ): ShmSlotReadResult {
+        if (slotId.isEmpty() || slotId.length > 64 || slotId.indexOf('\u0000') >= 0) {
+            return ShmSlotReadResult(
+                status = 400,
+                activeGen = 0L,
+                dtype = 0,
+                flags = 0,
+                dim0 = 0,
+                directBuffer = null,
+                dim1 = 0
+            )
+        }
+        val idBytes = slotId.toByteArray(Charsets.UTF_8)
+        val meta = LongArray(7)
+        val rawBytes = nativeReadShmSlotAtomicBytes(
+            idBytes,
+            expectedGen,
+            includeHeader,
+            meta
+        )
+        val st = meta[0].toInt()
+        if (st != 200 || rawBytes == null) {
+            return ShmSlotReadResult(
+                status = if (st != 0) st else 500,
+                activeGen = meta[1],
+                dtype = 0,
+                flags = 0,
+                dim0 = 0,
+                directBuffer = null,
+                dim1 = 0
+            )
+        }
+        val direct = ByteBuffer.allocateDirect(rawBytes.size).order(ByteOrder.LITTLE_ENDIAN)
+        if (rawBytes.isNotEmpty()) {
+            direct.put(rawBytes)
+        }
+        direct.limit(rawBytes.size)
+        direct.position(0)
+        return ShmSlotReadResult(
+            status = 200,
+            activeGen = meta[1],
+            dtype = meta[2].toInt(),
+            flags = meta[3].toInt(),
+            dim0 = meta[4].toInt(),
+            directBuffer = direct,
+            dim1 = meta[6].toInt()
+        )
+    }
+
+    fun clearShmSlots() = nativeClearShmSlots()
 }

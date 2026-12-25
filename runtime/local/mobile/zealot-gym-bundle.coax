@@ -1,6 +1,8 @@
 #authority;
 #run_steps 250000000;
 #load "zealot-gym-policy.coax";
+#load "../coalesce/psionic-mobile-bridge.coax";
+#load "@psionic/apple-fm-inproc.coax";
 #load "@psionic/fast-encoder.coax";
 #load "@psionic/zealot-bpe.coax";
 #load "@psionic/post-train/zealot-distill.coax";
@@ -18,4 +20,8 @@
     zgp_config_sha256(), 604,
     zgp_zbpe_sha256(), 129944
   );
+  mhp := mhp_admit_model_load(2147483648, 1610612736, 134217728, 65536, 2048, 268435456, 0);
+  #assert mhp.verdict == MobileMemVerdict.admitted;
+  #assert pmb_admit_cloud_base_url(false, "https://openagents.com/api/v1");
+  #assert afmi_admit_op("generate") && !afmi_admit_op("safety_gate");
 }
