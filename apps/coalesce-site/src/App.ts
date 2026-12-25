@@ -131,11 +131,11 @@ const renderNav = (h: Html.H<SiteMsg>, model: SiteModel) =>
         h.span("Coalesce")
       ),
       h.nav.class("cs-nav-links").attrs({ "aria-label": "Sections" }).children(
-        h.a.class("cs-nav-link").attrs({ href: "#demos" }).children("Demos"),
+        h.a.class("cs-nav-link").attrs({ href: "#demos" }).children("Demo"),
         h.a.class("cs-nav-link").attrs({ href: "#architecture" }).children("Architecture"),
-        h.a.class("cs-nav-link").attrs({ href: "#usage" }).children("Usage"),
+        h.a.class("cs-nav-link").attrs({ href: "#usage" }).children("Showcase"),
         h.a.class("cs-nav-link").attrs({ href: "#roadmap" }).children("Roadmap"),
-        h.a.class("cs-nav-link").attrs({ href: "#start" }).children("Start")
+        h.a.class("cs-nav-link").attrs({ href: "#start" }).children("Get started")
       ),
       ThemeSwitcher(h, {
         value: model.themeId,
@@ -154,15 +154,15 @@ const renderHero = (h: Html.H<SiteMsg>, model: SiteModel) => {
     h.div.class("cs-hero-copy").children(
       h.div.class("cs-hero-mark").children(
         RingGlyph(h, { state: "semantic", tone: "ok", size: 10, decorative: true }),
-        h.span("OpenAgents application framework")
+        h.span("Built by OpenAgents")
       ),
-      h.h1.class("cs-hero-title").children("One stack for Effect, Coax, and Psionic."),
+      h.h1.class("cs-hero-title").children("Build native apps from one codebase."),
       h.p.class("cs-hero-lead").children(
-        "Coalesce pairs accessible Effect v4 UI with zero-mutant Coax shaders, on-device Psionic ML, and thin native shells across iOS, Android, Desktop, and Web."
+        "Web accessibility, GPU-accelerated rendering, and on-device AI—running across iOS, Android, desktop, and the web."
       ),
       h.div.class("cs-hero-actions").children(
-        h.a.class("cs-btn-primary").attrs({ href: "#demos" }).children("Explore live demos"),
-        h.a.class("cs-btn-secondary").attrs({ href: "#start" }).children("How to use it")
+        h.a.class("cs-btn-primary").attrs({ href: "#demos" }).children("Try the demo"),
+        h.a.class("cs-btn-secondary").attrs({ href: "#start" }).children("Get started")
       )
     ),
     h.div.class("cs-stage-frame").children(
@@ -194,8 +194,8 @@ const renderHero = (h: Html.H<SiteMsg>, model: SiteModel) => {
         ),
         h.div.class("cs-stage-controls").children(
           InlinePair(h, {
-            primary: "Tier 1",
-            muted: "WebGPU shaders",
+            primary: "Live WebGPU",
+            muted: "Theme-synced shaders",
             separator: "·",
             size: "ui"
           }),
@@ -220,9 +220,9 @@ const renderDemos = (h: Html.H<SiteMsg>, model: SiteModel) =>
   h.section.class("cs-section").attrs({ id: "demos" }).children(
     h.div.class("cs-section-head").children(
       h.div.children(
-        h.h2.class("cs-section-title").children("Tier 1 UI and embedded Tier 3 showcase"),
+        h.h2.class("cs-section-title").children("One engine, everywhere."),
         h.p.class("cs-section-sub").children(
-          "This page runs on Effect v4 and @openagentsinc/ui while embedding the single-source Coax 3D scene engine directly inside the viewport."
+          "The same 3D scene engine behind our native iOS and Android apps runs right here in your browser—with real text input, screen-reader support, and zero idle power draw."
         )
       )
     ),
@@ -230,8 +230,8 @@ const renderDemos = (h: Html.H<SiteMsg>, model: SiteModel) =>
       h.div.class("cs-pure-gpu-shell").children(
         h.div.class("cs-pure-gpu-toolbar").children(
           InlinePair(h, {
-            primary: "PureGpuSceneWebHost",
-            muted: "4 Coax WGSL shaders",
+            primary: "Interactive 3D scene",
+            muted: "Live in browser",
             separator: "·",
             size: "ui"
           }),
@@ -273,33 +273,33 @@ const renderDemos = (h: Html.H<SiteMsg>, model: SiteModel) =>
       ),
       h.div.class("cs-side-stack").children(
         h.div.class("cs-panel").children(
-          h.h3.class("cs-panel-title").children("What renders inside"),
+          h.h3.class("cs-panel-title").children("Built for speed and clarity"),
           h.p.class("cs-panel-copy").children(
-            "One Coax draw-list drives Metal on iOS, Vulkan on Android, and WebGPU here via pair_slab, glyph_quad, voice_orb, and dot_scope."
+            "A single draw list compiles to Metal on iOS, Vulkan on Android, and WebGPU on the web."
           ),
           h.div.class("cs-meta-list").children(
             Row(h, {
               ring: { state: "semantic", tone: "ok", size: 10 },
-              pair: { primary: "Glyph atlas", muted: "1024 px shelf-packed" }
+              pair: { primary: "Sharp text", muted: "Crisp GPU glyph atlas" }
             }),
             Row(h, {
               ring: { state: "semantic", tone: "info", size: 10 },
-              pair: { primary: "InputAirlock", muted: "Native IME and paste" }
+              pair: { primary: "Native typing", muted: "Full IME and paste" }
             }),
             Row(h, {
               ring: { state: "semantic", tone: "info", size: 10 },
-              pair: { primary: "A11yAirlock", muted: "In-place ARIA focus" }
+              pair: { primary: "Accessible", muted: "Real screen-reader focus" }
             }),
             Row(h, {
               ring: { state: "semantic", tone: "warn", size: 10 },
-              pair: { primary: "Static pause", muted: "0 idle frames" }
+              pair: { primary: "Power efficient", muted: "Pauses when idle" }
             })
           )
         ),
         h.div.class("cs-panel").children(
-          h.h3.class("cs-panel-title").children("Live binary slot ring"),
+          h.h3.class("cs-panel-title").children("Zero-copy data sharing"),
           h.p.class("cs-panel-copy").children(
-            "Powered by @openagentsinc/coalesce running CRC-checked CSHM frames directly in this browser."
+            "Move audio, tensors, and live buffers between native code and UI without JSON overhead."
           ),
           h.div.class("cs-tab-row").children(
             h.button
@@ -310,7 +310,7 @@ const renderDemos = (h: Html.H<SiteMsg>, model: SiteModel) =>
                 "data-testid": "slot-write-btn"
               })
               .on("click", { _tag: "WriteSlot" })
-              .children("Write frame"),
+              .children("Send frame"),
             h.button
               .class("cs-chip-btn")
               .attrs({
@@ -318,7 +318,7 @@ const renderDemos = (h: Html.H<SiteMsg>, model: SiteModel) =>
                 "data-testid": "slot-probe-stale-btn"
               })
               .on("click", { _tag: "ProbeStaleSlot" })
-              .children("Test stale fence")
+              .children("Test stale read")
           ),
           h.div.class("cs-meta-list").children(
             h.div.class("cs-meta-row").children(
@@ -364,9 +364,9 @@ const renderArchitecture = (h: Html.H<SiteMsg>, model: SiteModel) => {
   return h.section.class("cs-section").attrs({ id: "architecture" }).children(
     h.div.class("cs-section-head").children(
       h.div.children(
-        h.h2.class("cs-section-title").children("Four pillars, one bridge, three GPU tiers"),
+        h.h2.class("cs-section-title").children("How it fits together."),
         h.p.class("cs-section-sub").children(
-          "Built to end the tradeoff between custom GPU UI engines and plain WebView wrappers. Click any node in the live Tier 1 graph to inspect ownership."
+          "You don't have to choose between web ergonomics and native performance. Click any node to see what it owns."
         )
       )
     ),
@@ -450,9 +450,9 @@ const renderUsage = (h: Html.H<SiteMsg>) =>
   h.section.class("cs-section").attrs({ id: "usage" }).children(
     h.div.class("cs-section-head").children(
       h.div.children(
-        h.h2.class("cs-section-title").children("How we use Coalesce"),
+        h.h2.class("cs-section-title").children("What we ship with it."),
         h.p.class("cs-section-sub").children(
-          "Every OpenAgents surface shares the same @openagentsinc/ui components, Coax shader artifacts, and PsionicService contracts."
+          "Coalesce powers our mobile app, desktop workspace, terminal client, and web platform from one shared foundation."
         )
       )
     ),
@@ -482,9 +482,9 @@ const renderRoadmap = (h: Html.H<SiteMsg>, model: SiteModel) => {
   return h.section.class("cs-section").attrs({ id: "roadmap" }).children(
     h.div.class("cs-section-head").children(
       h.div.children(
-        h.h2.class("cs-section-title").children("Roadmap"),
+        h.h2.class("cs-section-title").children("Roadmap."),
         h.p.class("cs-section-sub").children(
-          "Waves C0 through C7 are shipped on OpenAgentsInc/openagents main. Active work focuses on native Zeratul voice and post-Coalesce mobile E2E."
+          "The core framework, GPU stack, and native clients are live in production. On-device voice and mobile QA are up next."
         )
       )
     ),
@@ -538,27 +538,27 @@ const renderStart = (h: Html.H<SiteMsg>) =>
   h.section.class("cs-section").attrs({ id: "start" }).children(
     h.div.class("cs-section-head").children(
       h.div.children(
-        h.h2.class("cs-section-title").children("How others can use it"),
+        h.h2.class("cs-section-title").children("Start building."),
         h.p.class("cs-section-sub").children(
-          "Packages are currently workspace-private inside OpenAgentsInc/openagents under MITNC-1.0. Clone the monorepo to run the UI kit, binary slot simulator, and shader compiler today."
+          "Coalesce is available inside the OpenAgents repository under MITNC-1.0. Clone it to explore the UI kit, shader pipeline, and simulator."
         )
       )
     ),
     h.div.class("cs-code-grid").children(
       h.div.class("cs-code-card").children(
-        h.span.class("cs-code-label").children("Tier 1 WebGPU and live themes"),
+        h.span.class("cs-code-label").children("Add a GPU canvas and themes"),
         CodeBlock(h, { code: SNIPPET_GPU_CANVAS, language: "ts", keyPrefix: "snip-gpu" })
       ),
       h.div.class("cs-code-card").children(
-        h.span.class("cs-code-label").children("Binary slots with deterministic simulator"),
+        h.span.class("cs-code-label").children("Pass binary data safely"),
         CodeBlock(h, { code: SNIPPET_COALESCE_SDK, language: "ts", keyPrefix: "snip-sdk" })
       ),
       h.div.class("cs-code-card").children(
-        h.span.class("cs-code-label").children("Compile shaders once with Coax"),
+        h.span.class("cs-code-label").children("Compile shaders once"),
         CodeBlock(h, { code: SNIPPET_COAX_SHADERS, language: "sh", keyPrefix: "snip-coax" })
       ),
       h.div.class("cs-code-card").children(
-        h.span.class("cs-code-label").children("Embed Tier 3 Pure-GPU 3D host"),
+        h.span.class("cs-code-label").children("Embed a 3D scene"),
         CodeBlock(h, { code: SNIPPET_PURE_GPU, language: "ts", keyPrefix: "snip-pure" })
       )
     ),

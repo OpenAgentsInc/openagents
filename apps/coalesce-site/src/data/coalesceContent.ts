@@ -56,24 +56,24 @@ export interface GpuTierItem {
 export const GPU_TIERS: ReadonlyArray<GpuTierItem> = [
   {
     id: "tier1",
-    name: "Tier 1 · WebGPU",
+    name: "In the DOM",
     mode: "mode: \"webgpu\"",
-    summary: "In-DOM <GpuCanvas> running Coax-lowered WGSL with automatic reduced-motion and 2D fallback.",
-    where: "PresenceOrb, VoiceWaveformCanvas, GpuGraphLayer"
+    summary: "Drop GPU shaders right inside standard HTML layouts, with automatic reduced-motion and 2D fallbacks.",
+    where: "Orbs, waveforms, and interactive graphs"
   },
   {
     id: "tier2",
-    name: "Tier 2 · Underlay",
+    name: "Native underlay",
     mode: "mode: \"native-underlay\"",
-    summary: "Transparent DOM cutout over CAMetalLayer or Vulkan SurfaceView for zero-copy native buffers.",
-    where: "iOS 18+ and Android 10+ native compositors"
+    summary: "Layer crisp web controls over Metal or Vulkan surfaces for camera previews and huge node graphs.",
+    where: "iOS 18+ and Android 10+ native views"
   },
   {
     id: "tier3",
-    name: "Tier 3 · Pure-GPU",
+    name: "Pure-GPU scene",
     mode: "mode: \"pure-gpu\"",
-    summary: "Zero-WebKit 3D HUD from one Coax draw-list IR with tiled glyph atlas and native IME airlock.",
-    where: "Pair HUD, Zeratul 3D Workbench, psi-coax TUI"
+    summary: "Run focused 3D screens without any WebView memory overhead, keeping native text input and accessibility.",
+    where: "Mobile pairing, 3D workbench, and terminal"
   }
 ]
 
@@ -89,51 +89,51 @@ export interface UsageItem {
 export const USAGE_ITEMS: ReadonlyArray<UsageItem> = [
   {
     id: "mobile-pair",
-    name: "Psionic Mobile Pair",
-    surface: "Zero-WebKit Pure-GPU 3D",
+    name: "Psionic Mobile",
+    surface: "iOS and Android · Live",
     ringState: "semantic",
     tone: "ok",
-    summary: "Cold-boot pairing HUD using pair_slab, glyph_quad, and native IME airlock."
+    summary: "Instant cold-boot pairing screen rendered directly on the GPU with zero WebView overhead."
   },
   {
     id: "mobile-zeratul",
-    name: "Zeratul 3D Workbench",
-    surface: "iOS and Android Pure-GPU",
+    name: "Mobile Workbench",
+    surface: "iOS and Android · Live",
     ringState: "semantic",
     tone: "ok",
-    summary: "Migrated off legacy WebKit composerBar.ts to zeratul-workbench-3d.coax."
+    summary: "Smooth 3D agent workspace built on native Metal and Vulkan from a single scene definition."
   },
   {
     id: "mobile-full",
-    name: "Mobile Full Mode",
-    surface: "Hybrid WebUI + psionic://shm",
+    name: "Full Mode",
+    surface: "Hybrid UI · Live",
     ringState: "semantic",
     tone: "ok",
-    summary: "Rich diffs, docs, and inspectors over OA3E transport and PMU1 OTA."
+    summary: "Rich diffs, docs, and inspectors paired with encrypted sync and signed over-the-air updates."
   },
   {
     id: "tui",
-    name: "psi-coax TUI",
-    surface: "Zero-alloc native client",
+    name: "Terminal Client",
+    surface: "psi-coax · Live",
     ringState: "semantic",
     tone: "ok",
-    summary: "Native Coax terminal thin client under 4 MB memory footprint."
+    summary: "A fast, zero-allocation native terminal client running under 4 MB of memory."
   },
   {
     id: "desktop-web",
     name: "Desktop and Web",
-    surface: "@openagentsinc/ui GPU kit",
+    surface: "Shared UI kit · Live",
     ringState: "semantic",
     tone: "ok",
-    summary: "Shared GpuCanvas, ThemeUniforms, GpuGraphLayer, and PureGpuPairDesktopHost."
+    summary: "One library of accessible components, themes, and GPU surfaces across macOS, Linux, Windows, and web."
   },
   {
     id: "mobile-voice",
-    name: "Mobile Voice Call",
-    surface: "Wave V2–V4 in progress",
+    name: "Live Voice",
+    surface: "Coming next",
     ringState: "working",
     tone: "warn",
-    summary: "On-device Parakeet/Whisper .pq8 and 120 Hz voice orb inside 3D Zeratul."
+    summary: "On-device speech recognition paired with a 120 Hz reactive orb right inside the mobile app."
   }
 ]
 
@@ -151,93 +151,93 @@ export interface RoadmapItem {
 export const ROADMAP_ITEMS: ReadonlyArray<RoadmapItem> = [
   {
     id: "c0",
-    wave: "Wave C0",
-    title: "SDK and binary slots",
+    wave: "Core SDK",
+    title: "Binary bridge and types",
     status: "shipped",
     issue: "#15054",
     url: "https://github.com/OpenAgentsInc/openagents/issues/15054",
-    bullets: ["@openagentsinc/coalesce", "psionic://shm zero-copy", "1:1 bridge check"],
-    summary: "Shipped in 3dbf622921 with C11 authority core."
+    bullets: ["Zero-copy shared slots", "Typed bridge contracts", "Deterministic test layer"],
+    summary: "Shipped with verified native parity."
   },
   {
     id: "c1",
-    wave: "Wave C1",
-    title: "Tier 1 WebGPU kit",
+    wave: "WebGPU UI",
+    title: "Shaders and live themes",
     status: "shipped",
     issue: "#15053",
     url: "https://github.com/OpenAgentsInc/openagents/issues/15053",
-    bullets: ["GpuCanvas and HMR", "PresenceOrb shader", "VoiceWaveformCanvas"],
-    summary: "Shipped in cff7a198a8 with 0-watt pause."
+    bullets: ["GPU canvas component", "Reactive orb shader", "Live voice waveform"],
+    summary: "Shipped with idle power pause."
   },
   {
     id: "c2",
-    wave: "Wave C2",
-    title: "On-device PsionicService",
+    wave: "On-device AI",
+    title: "Local model routing",
     status: "shipped",
     issue: "#15055",
     url: "https://github.com/OpenAgentsInc/openagents/issues/15055",
-    bullets: ["3-tier routing", "mobile-hw-policy.coax", "Vulkan Zealot host"],
-    summary: "Shipped in 5cb54f150b with Jetsam admission."
+    bullets: ["Device, host, and cloud", "Memory safety governor", "Vulkan GPU backend"],
+    summary: "Shipped with thermal caps."
   },
   {
     id: "c4",
-    wave: "Wave C4",
-    title: "Tier 2 underlay and graph",
+    wave: "Native graphs",
+    title: "Metal and Vulkan layers",
     status: "shipped",
     issue: "#15056",
     url: "https://github.com/OpenAgentsInc/openagents/issues/15056",
-    bullets: ["Metal and Vulkan underlay", "50k-node GpuGraphLayer", "DOM ARIA parity"],
-    summary: "Shipped in 77c7a4e5b5 for iOS and Android."
+    bullets: ["Zero-copy view underlays", "50k-node GPU graphs", "Screen-reader parity"],
+    summary: "Shipped on iOS and Android."
   },
   {
     id: "c5",
-    wave: "Wave C5",
-    title: "PMU1 OTA and decoders",
+    wave: "Signed updates",
+    title: "Safe OTA and offline AI",
     status: "shipped",
     issue: "#15081",
     url: "https://github.com/OpenAgentsInc/openagents/issues/15081",
-    bullets: ["Signed WGSL OTA", "2-strike rollback", "mmap PQ4A and IQ4_NL"],
-    summary: "Shipped in ddf06165e6 with rollback guard."
+    bullets: ["Signed shader updates", "Automatic rollback", "Compact offline models"],
+    summary: "Shipped with two-strike rollback."
   },
   {
     id: "c6",
-    wave: "Wave C6",
-    title: "Pure-GPU 3D and TUI",
+    wave: "3D & terminal",
+    title: "Zero-WebView clients",
     status: "shipped",
     issue: "#15079–#15082",
     url: "https://github.com/OpenAgentsInc/openagents/issues/15083",
-    bullets: ["Pair and Zeratul 3D", "Retired composerBar.ts", "psi-coax thin TUI"],
-    summary: "Shipped in a3b1b29bf7 and c26d1c94f4."
+    bullets: ["Mobile 3D workbench", "Native typing airlock", "Fast terminal client"],
+    summary: "Shipped across mobile and CLI."
   },
   {
     id: "c7",
-    wave: "Wave C7",
-    title: "Effect-in-Coax core",
+    wave: "Effect core",
+    title: "Verified language runtime",
     status: "shipped",
     issue: "#15078",
     url: "https://github.com/OpenAgentsInc/openagents/issues/15078",
-    bullets: ["SimClock and SimGpu", "MemFs and SimDisk", "CXST01 PURE cache"],
-    summary: "Shipped in 3929739f96 inside vendor/coax."
+    bullets: ["Simulated clock and GPU", "Scoped resource safety", "Cached pure tests"],
+    summary: "Shipped inside Coax."
   },
   {
     id: "voice",
-    wave: "Wave V2–V4",
-    title: "Native Zeratul voice",
+    wave: "Native voice",
+    title: "On-device speech and orb",
     status: "active",
     issue: "#15074–#15077",
     url: "https://github.com/OpenAgentsInc/openagents/issues/15077",
-    bullets: [".pq8 Parakeet and Whisper", "Dictation cleanup CRF", "120 Hz voice orb"],
-    summary: "Targets Pure-GPU 3D Zeratul."
+    bullets: ["Offline dictation models", "Smart text cleanup", "120 Hz voice orb"],
+    summary: "In active development for mobile."
   },
   {
     id: "e2e",
-    wave: "Verify",
-    title: "Post-Coalesce mobile E2E",
+    wave: "Mobile QA",
+    title: "End-to-end device checks",
     status: "active",
     issue: "#15058",
     url: "https://github.com/OpenAgentsInc/openagents/issues/15058",
-    bullets: ["Pure-GPU Pair and Zeratul", "Tear UI coverage", "Simulator and device shots"],
-    summary: "Active re-baseline onto c26d1c94f4."
+    bullets: ["Simulator screenshots", "UI state fuzzing", "Live streaming checks"],
+    summary: "Running across iOS and Android."
   }
 ]
 
