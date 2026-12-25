@@ -9,7 +9,7 @@ if (!rootEl) {
   throw new Error("Missing #app mount root")
 }
 
-applyColorTheme("darklit", { persist: false })
+applyColorTheme("psionic", { persist: false })
 
 Layer.launch(
   BrowserHost.mount(CoalesceSiteApp, {}, rootEl, { head: false })

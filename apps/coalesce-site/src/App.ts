@@ -594,7 +594,7 @@ export const CoalesceSiteApp = Html.component({
   restore: false
 }).make({
   init: (): SiteModel => ({
-    themeId: "darklit",
+    themeId: "psionic",
     orbState: "speaking",
     pureGpuMode: "home",
     selectedGraphNodeId: "bridge",

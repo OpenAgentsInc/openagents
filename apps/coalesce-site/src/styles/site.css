@@ -2,6 +2,13 @@
  * Strictly consumes --oa-* tokens from @openagentsinc/ui so Darklit, Arcade,
  * and Psionic theme switching updates every surface and GPU canvas together. */
 
+:root,
+:root[data-color-theme],
+[data-color-theme],
+.cs-shell {
+  --oa-font-accent: "Psionic Sans", sans-serif;
+}
+
 html,
 body,
 #app {
@@ -132,7 +139,7 @@ body,
 
 .cs-hero-title {
   margin: 0;
-  font-family: var(--oa-font-accent);
+  font-family: "Psionic Sans", sans-serif;
   font-size: clamp(32px, 4.2vw, 44px);
   line-height: 1.12;
   font-weight: 500;
@@ -250,7 +257,7 @@ body,
 
 .cs-section-title {
   margin: 0;
-  font-family: var(--oa-font-accent);
+  font-family: "Psionic Sans", sans-serif;
   font-size: 20px;
   line-height: 26px;
   font-weight: 500;
