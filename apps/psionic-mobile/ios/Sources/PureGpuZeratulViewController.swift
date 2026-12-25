@@ -457,6 +457,32 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
             voiceModePinned = true
             voiceCardAnim = 1.0
         }
+        if ProcessInfo.processInfo.environment["PSIONIC_PREVIEW_MD_BASH"] == "1" {
+            let now = CACurrentMediaTime() - 10
+            let rawCmd1 = "cd /Users/christopherdavid/work/openagents && git pull --ff-only origin main"
+            let rawCmd2 = "cd /Users/christopherdavid/work/openagents && git status --short"
+            nodes = [
+                TranscriptNode(
+                    id: "prev_t1", kind: .tool, text: rawCmd1,
+                    toolName: "bash",
+                    toolSummary: Self.formatToolSummary(name: "bash", summary: rawCmd1),
+                    toolOutput: "Updating a1b2c3d..c1b0433\nFast-forward\n154 files changed, 4820 insertions(+)",
+                    toolStatus: "ok", expanded: true, firstSeenAt: now
+                ),
+                TranscriptNode(
+                    id: "prev_t2", kind: .tool, text: rawCmd2,
+                    toolName: "bash",
+                    toolSummary: Self.formatToolSummary(name: "bash", summary: rawCmd2),
+                    toolOutput: "M apps/storybook/.storybook/preview.ts",
+                    toolStatus: "ok", expanded: false, firstSeenAt: now
+                ),
+                TranscriptNode(
+                    id: "prev_a1", kind: .assistant,
+                    text: "Pulled. Fast-forwarded 62 commits, `main` is now level with `origin/main` at `c1b043370f`.\n\n**What came in:** 154 files — Cloud PQ4A inference, native voice, and Pure-GPU 3D HUD.\n\n**Your local work is untouched:**\n- 7 modified storybook files (`.storybook/`, `Overview.mdx`)\n- Untracked: `docs/decks/`",
+                    firstSeenAt: now
+                )
+            ]
+        }
         if ProcessInfo.processInfo.environment["PSIONIC_PREVIEW_LOCAL_ERROR"] == "1" {
             lastUserPrompt = "Explain the active Metal pipeline state."
             nodes.append(TranscriptNode(id: "u_prev", kind: .user, text: lastUserPrompt))
@@ -467,7 +493,8 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
             ))
         }
         #endif
-        if ProcessInfo.processInfo.environment["PSIONIC_PREVIEW_LOCAL_ERROR"] != "1" {
+        if ProcessInfo.processInfo.environment["PSIONIC_PREVIEW_LOCAL_ERROR"] != "1"
+            && ProcessInfo.processInfo.environment["PSIONIC_PREVIEW_MD_BASH"] != "1" {
             bootstrapHostAndSessions()
         }
     }
@@ -1283,17 +1310,22 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
                 } else if tag == "ToolCallStart" {
                     let cid = (ev["id"] as? String) ?? "tc_\(seq)"
                     let name = (ev["name"] as? String) ?? "tool"
-                    let summary = (ev["summary"] as? String) ?? (ev["preview"] as? String) ?? ""
-                    activeActivity = "Running \(name)..."
+                    let rawSummary = (ev["summary"] as? String) ?? (ev["preview"] as? String) ?? ""
+                    let cmdFromArgs = Self.extractCommandFromRawArgs(ev["rawArgs"] as? String)
+                    let displaySum = Self.formatToolSummary(name: name, summary: cmdFromArgs ?? rawSummary)
+                    activeActivity = displaySum.isEmpty ? "Running \(name)..." : "Running \(name) · \(String(displaySum.prefix(24)))..."
                     sessionStatus = "running"
                     if let idx = nodes.firstIndex(where: { $0.id == cid }) {
                         nodes[idx].toolName = name
-                        nodes[idx].toolSummary = summary
+                        nodes[idx].toolSummary = displaySum
                         nodes[idx].toolStatus = "running"
+                        if let fullCmd = cmdFromArgs, !fullCmd.isEmpty {
+                            nodes[idx].text = fullCmd
+                        }
                     } else {
                         nodes.append(TranscriptNode(
-                            id: cid, kind: .tool, text: summary.isEmpty ? name : summary,
-                            toolName: name, toolSummary: summary, toolStatus: "running",
+                            id: cid, kind: .tool, text: cmdFromArgs ?? (displaySum.isEmpty ? name : displaySum),
+                            toolName: name, toolSummary: displaySum, toolStatus: "running",
                             firstSeenAt: isInitialHydration ? now - 10 : now
                         ))
                     }
@@ -1301,14 +1333,31 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
                     let cid = (ev["id"] as? String) ?? "tc_\(seq)"
                     let name = (ev["name"] as? String) ?? "tool"
                     let ok = (ev["ok"] as? Bool) ?? true
-                    let preview = (ev["preview"] as? String) ?? ""
+                    let preview = ((ev["preview"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let fullContent = ((ev["content"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let cmdFromArgs = Self.extractCommandFromRawArgs(ev["rawArgs"] as? String)
+                    let combinedOut: String = {
+                        if !fullContent.isEmpty {
+                            return String(fullContent.prefix(1200))
+                        }
+                        return String(preview.prefix(600))
+                    }()
                     if let idx = nodes.firstIndex(where: { $0.id == cid }) {
                         nodes[idx].toolStatus = ok ? "ok" : "error"
-                        if !preview.isEmpty { nodes[idx].toolOutput = String(preview.prefix(600)) }
+                        if let fullCmd = cmdFromArgs, !fullCmd.isEmpty {
+                            nodes[idx].toolSummary = Self.formatToolSummary(name: name, summary: fullCmd)
+                            nodes[idx].text = fullCmd
+                        }
+                        if !combinedOut.isEmpty {
+                            nodes[idx].toolOutput = combinedOut
+                        }
+                        // Force re-layout on result arrival
+                        nodes[idx].layoutWidth = 0
                     } else {
+                        let sum = Self.formatToolSummary(name: name, summary: cmdFromArgs ?? preview)
                         nodes.append(TranscriptNode(
-                            id: cid, kind: .tool, text: name,
-                            toolName: name, toolOutput: String(preview.prefix(600)),
+                            id: cid, kind: .tool, text: cmdFromArgs ?? name,
+                            toolName: name, toolSummary: sum, toolOutput: combinedOut,
                             toolStatus: ok ? "ok" : "error",
                             firstSeenAt: isInitialHydration ? now - 10 : now
                         ))
@@ -1390,6 +1439,101 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
 
     // MARK: - Word-Wrap Layout into Pixel-Locked Glyph Atlas
 
+    private static func extractCommandFromRawArgs(_ rawArgs: String?) -> String? {
+        guard let rawArgs, let d = rawArgs.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any]
+        else { return nil }
+        for key in ["command", "cmd", "path", "file_path", "pattern", "query"] {
+            if let s = (obj[key] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty {
+                return s
+            }
+        }
+        return nil
+    }
+
+    private static func formatToolSummary(name: String, summary: String) -> String {
+        var s = summary
+            .replacingOccurrences(of: "\r\n", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\t", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        while s.contains("  ") {
+            s = s.replacingOccurrences(of: "  ", with: " ")
+        }
+        // Strip repetitive leading `cd <dir> && ` / `cd <dir>; ` boilerplate on bash calls
+        let lowerName = name.lowercased()
+        if lowerName == "bash" || lowerName == "shell" || lowerName == "exec" {
+            for _ in 0..<3 {
+                if s.hasPrefix("cd "), let r = s.range(of: " && ") {
+                    s = String(s[r.upperBound...]).trimmingCharacters(in: .whitespaces)
+                } else if s.hasPrefix("cd "), let r = s.range(of: "; ") {
+                    s = String(s[r.upperBound...]).trimmingCharacters(in: .whitespaces)
+                } else {
+                    break
+                }
+            }
+        }
+        // Shorten /Users/<name>/... to ~/... and strip repo cwd prefix
+        if let homeRange = s.range(of: #"/Users/[^/\s]+/"#, options: .regularExpression) {
+            s = s.replacingCharacters(in: homeRange, with: "~/")
+        }
+        s = s.replacingOccurrences(of: "~/work/openagents/", with: "")
+        return s
+    }
+
+    private static func parseInlineMarkdownSpans(_ line: String) -> [(text: String, isCode: Bool, isBold: Bool)] {
+        var out: [(text: String, isCode: Bool, isBold: Bool)] = []
+        let chars = Array(line)
+        var i = 0
+        var buf = ""
+        var inCode = false
+        var inBold = false
+
+        func flush() {
+            if !buf.isEmpty {
+                out.append((buf, inCode, inBold))
+                buf = ""
+            }
+        }
+
+        while i < chars.count {
+            if chars[i] == "`" {
+                flush()
+                inCode.toggle()
+                i += 1
+                continue
+            }
+            if !inCode && i + 1 < chars.count && chars[i] == "*" && chars[i + 1] == "*" {
+                flush()
+                if inBold {
+                    inBold = false
+                    i += 2
+                    continue
+                }
+                // Only open bold if a closing `**` exists later on the line (avoids dangling `**`)
+                var hasClose = false
+                var j = i + 2
+                while j + 1 < chars.count {
+                    if chars[j] == "`" { break }
+                    if chars[j] == "*" && chars[j + 1] == "*" {
+                        hasClose = true
+                        break
+                    }
+                    j += 1
+                }
+                if hasClose {
+                    inBold = true
+                    i += 2
+                    continue
+                }
+            }
+            buf.append(chars[i])
+            i += 1
+        }
+        flush()
+        return out
+    }
+
     private func ensureLayout(_ node: inout TranscriptNode, cardW: Float) {
         guard let atlas else { return }
         let usable = max(cardW - 28, 120)
@@ -1404,22 +1548,39 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         let now = CACurrentMediaTime()
 
         if node.kind == .tool {
-            var h: Float = 44
-            if node.expanded && !node.toolOutput.isEmpty {
-                var x: Float = 20
-                var y: Float = 56
-                let lineH: Float = 15.5
-                for line in node.toolOutput.split(separator: "\n", omittingEmptySubsequences: false).prefix(10) {
-                    x = 20
-                    for sc in line.unicodeScalars {
+            var h: Float = 36
+            if node.expanded && (!node.toolOutput.isEmpty || !node.text.isEmpty) {
+                var y: Float = 52
+                let lineH: Float = 15.0
+                let isBash = (node.toolName.lowercased() == "bash" || node.toolName.lowercased() == "shell")
+                let fullCmd = Self.formatToolSummary(name: node.toolName, summary: node.text)
+                if isBash && !fullCmd.isEmpty {
+                    let cmdText = "$ " + fullCmd
+                    var x: Float = 16
+                    for sc in cmdText.unicodeScalars {
                         let e = atlas.entry(for: sc, style: .monoStat)
-                        if x + e.advancePt > cardW - 20 { break }
-                        node.placed.append(PlacedGlyph(scalar: sc, style: .monoStat, color: cMuted, x: x, y: y, isCode: true, arrivedAt: now - 1))
+                        if x + e.advancePt > cardW - 16 {
+                            x = 24; y += lineH
+                            if y > 52 + lineH * 3 { break }
+                        }
+                        node.placed.append(PlacedGlyph(scalar: sc, style: .monoStat, color: cIce, x: x, y: y, isCode: true, arrivedAt: now - 1))
                         x += e.advancePt
                     }
-                    y += lineH
+                    y += lineH + 6
                 }
-                h = y + 14
+                if !node.toolOutput.isEmpty {
+                    for line in node.toolOutput.split(separator: "\n", omittingEmptySubsequences: false).prefix(12) {
+                        var x: Float = 16
+                        for sc in line.unicodeScalars {
+                            let e = atlas.entry(for: sc, style: .monoStat)
+                            if x + e.advancePt > cardW - 16 { break }
+                            node.placed.append(PlacedGlyph(scalar: sc, style: .monoStat, color: cMuted, x: x, y: y, isCode: true, arrivedAt: now - 1))
+                            x += e.advancePt
+                        }
+                        y += lineH
+                    }
+                }
+                h = y + 10
             }
             node.height = h
             return
@@ -1471,19 +1632,44 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
                 x = 14
                 continue
             }
-            // Split inline backtick spans
-            let segments = line.split(separator: "`", omittingEmptySubsequences: false)
-            for (si, seg) in segments.enumerated() {
-                let isCode = (si % 2 == 1)
-                let style: Cui3dGlyphAtlas.Style = isCode ? .monoStat : .sansBody
-                let col = isCode ? cAccent : cInk
-                let parts = String(seg).split(separator: " ", omittingEmptySubsequences: false)
+            // Heading lines (`# `, `## `, `### `) render in bold ice-cyan
+            var renderLine = line
+            var forceHeading = false
+            var lineIndent: Float = 14
+            let trimmedLead = renderLine.trimmingCharacters(in: .whitespaces)
+            if trimmedLead.hasPrefix("### ") || trimmedLead.hasPrefix("## ") || trimmedLead.hasPrefix("# ") {
+                if let sp = trimmedLead.firstIndex(of: " ") {
+                    renderLine = String(trimmedLead[trimmedLead.index(after: sp)...])
+                    forceHeading = true
+                }
+            } else if trimmedLead.hasPrefix("- ") || trimmedLead.hasPrefix("* ") {
+                let bulletPrefix = "• "
+                let bw = atlas.measureWidth(bulletPrefix, style: .sansBold)
+                var bx: Float = 18
+                for sc in bulletPrefix.unicodeScalars {
+                    let e = atlas.entry(for: sc, style: .sansBold)
+                    node.placed.append(PlacedGlyph(scalar: sc, style: .sansBold, color: cAccent, x: bx, y: y, isCode: false, arrivedAt: textArr))
+                    bx += e.advancePt
+                }
+                lineIndent = 18 + bw
+                x = lineIndent
+                renderLine = String(trimmedLead.dropFirst(2))
+            }
+
+            let spans = Self.parseInlineMarkdownSpans(renderLine)
+            let cBold = SIMD4<Float>(1.00, 1.00, 1.00, 1.00)
+            for span in spans {
+                let isCode = span.isCode
+                let isBold = span.isBold || forceHeading
+                let style: Cui3dGlyphAtlas.Style = isCode ? .monoStat : (isBold ? .sansBold : .sansBody)
+                let col = isCode ? cAccent : (forceHeading ? cIce : (isBold ? cBold : cInk))
+                let parts = span.text.split(separator: " ", omittingEmptySubsequences: false)
                 for (wi, part) in parts.enumerated() {
                     let word = String(part)
                     let ww = atlas.measureWidth(word, style: style)
                     let pad: Float = isCode ? 3.5 : 0
-                    if !word.isEmpty && x > 14 && (x + ww + pad * 2) > (14 + usable) {
-                        x = 14; y += lineH
+                    if !word.isEmpty && x > lineIndent && (x + ww + pad * 2) > (14 + usable) {
+                        x = lineIndent; y += lineH
                     }
                     if isCode && !word.isEmpty {
                         node.codePills.append(CodeSpan(rect: SIMD4<Float>(x, y - 12.5, ww + pad * 2, 16.5), arrivedAt: textArr))
@@ -2342,16 +2528,22 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
                     }
                 } else if n.kind == .tool {
                     let ringCol = n.toolStatus == "running" ? cAccent : (n.toolStatus == "error" ? cAlert : cOk)
-                    pushSlab(x: cardX, y: top, w: fullW, h: h, clip: scrollClip, fill: cWell, accent: ringCol, radius: 11, bevel: 0.5, kind: 1, border: 0.24)
-                    pushSlab(x: cardX + 12, y: top + 15, w: 13, h: 13, clip: scrollClip, fill: cWell, accent: ringCol, kind: 3, morph: elapsed * (n.toolStatus == "running" ? 4.0 : 0), ringProg: n.toolStatus == "running" ? 0.62 : 1.0)
-                    let title = n.toolSummary.isEmpty ? n.toolName : "\(n.toolName) · \(String(n.toolSummary.prefix(30)))"
-                    pushText(title, x: cardX + 32, baselineY: top + 26, style: .monoStat, color: cInk, clip: scrollClip)
-                    let toggleLbl = n.toolOutput.isEmpty ? "" : (n.expanded ? "Hide" : "Show")
+                    pushSlab(x: cardX, y: top, w: fullW, h: h, clip: scrollClip, fill: cWell, accent: ringCol, radius: 9, bevel: 0.45, kind: 1, border: n.expanded ? 0.36 : 0.22)
+                    pushSlab(x: cardX + 11, y: top + 11.5, w: 12, h: 12, clip: scrollClip, fill: cWell, accent: ringCol, kind: 3, morph: elapsed * (n.toolStatus == "running" ? 4.0 : 0), ringProg: n.toolStatus == "running" ? 0.62 : 1.0)
+                    let canExpand = !n.toolOutput.isEmpty || !n.text.isEmpty
+                    let toggleLbl = canExpand ? (n.expanded ? "Hide" : "Show") : ""
+                    let rightReserve: Float = toggleLbl.isEmpty ? 14 : (atlas.measureWidth(toggleLbl, style: .monoStat) + 22)
+                    let isBash = (n.toolName.lowercased() == "bash" || n.toolName.lowercased() == "shell")
+                    let cleaned = Self.formatToolSummary(name: n.toolName, summary: n.toolSummary.isEmpty ? n.text : n.toolSummary)
+                    let rawTitle = cleaned.isEmpty ? n.toolName : (isBash ? "$ \(cleaned)" : "\(n.toolName) · \(cleaned)")
+                    let title = truncatedText(rawTitle, style: .monoStat, maxWidth: max(80, fullW - 30 - rightReserve))
+                    pushText(title, x: cardX + 30, baselineY: top + 22, style: .monoStat, color: isBash ? cIce : cInk, clip: scrollClip)
                     if !toggleLbl.isEmpty {
-                        pushText(toggleLbl, x: cardX + fullW - 14 - atlas.measureWidth(toggleLbl, style: .monoStat), baselineY: top + 26, style: .monoStat, color: cAccent, clip: scrollClip)
-                        hitToolRects.append((i, CGRect(x: CGFloat(cardX), y: CGFloat(top), width: CGFloat(fullW), height: 42)))
+                        pushText(toggleLbl, x: cardX + fullW - 12 - atlas.measureWidth(toggleLbl, style: .monoStat), baselineY: top + 22, style: .monoStat, color: cAccent, clip: scrollClip)
+                        hitToolRects.append((i, CGRect(x: CGFloat(cardX), y: CGFloat(top), width: CGFloat(fullW), height: 36)))
                     }
                     if n.expanded {
+                        pushSlab(x: cardX + 12, y: top + 34, w: fullW - 24, h: 1, clip: scrollClip, fill: SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, 0.16), accent: cAccent, radius: 0, kind: 6, border: 0)
                         for pg in n.placed {
                             let e = atlas.entry(for: pg.scalar, style: pg.style)
                             if e.sizePt.x > 0 && gCount < maxGlyphs {

@@ -261,6 +261,13 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
                 pendingLanName = "Christophers-MacBook-Pro-4.local"
                 pairCodeText = ""
                 mode = .confirm
+            } else if envMode == "confirm" {
+                isEnteringPairingCode = false
+                pendingPreview = [
+                    "sanitizedName": "Christophers-MacBook-Pro-4.local",
+                    "confirmationCode": "ZBNE3L"
+                ]
+                mode = .confirm
             } else if envMode == "lan" {
                 discoveredHosts = []
                 statusMessage = "No Macs found on local network"
@@ -1242,14 +1249,28 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
         let accentBlue = UIColor(red: 0.420, green: 0.765, blue: 0.847, alpha: 1).cgColor
         let alertRed = UIColor(red: 0.94, green: 0.39, blue: 0.35, alpha: 1).cgColor
 
-        func drawText(_ text: String, font: CTFont, color: CGColor, in rect: CGRect, align: String = "center", paddingX: CGFloat = 0) {
+        func drawText(_ text: String, font: CTFont, color: CGColor, in rect: CGRect, align: String = "center", paddingX: CGFloat = 0, truncation: CTLineTruncationType? = nil) {
             ctx.saveGState()
+            ctx.clip(to: rect)
             ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
             let attrs: [NSAttributedString.Key: Any] = [
                 NSAttributedString.Key(kCTFontAttributeName as String): font,
                 NSAttributedString.Key(kCTForegroundColorAttributeName as String): color
             ]
-            let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attrs))
+            let rawLine = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attrs))
+            let maxW = max(rect.width - paddingX * 2, 1)
+            let line: CTLine
+            if let truncation {
+                let rawW = CGFloat(CTLineGetTypographicBounds(rawLine, nil, nil, nil))
+                if rawW > maxW {
+                    let token = CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: attrs))
+                    line = CTLineCreateTruncatedLine(rawLine, Double(maxW), truncation, token) ?? rawLine
+                } else {
+                    line = rawLine
+                }
+            } else {
+                line = rawLine
+            }
             var asc: CGFloat = 0, desc: CGFloat = 0, lead: CGFloat = 0
             let tw = CGFloat(CTLineGetTypographicBounds(line, &asc, &desc, &lead))
             let x: CGFloat
@@ -1357,22 +1378,18 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
             let cardR = projectedRect(worldY: 0.24, halfW: (Self.panelHalfW + 0.075) * s, halfH: (0.62 + 0.075) * s, frontZ: (0.050 + 0.075) * s, pad: 0)
             if isEnteringPairingCode {
                 let shortName = pendingLanName.replacingOccurrences(of: ".local", with: "")
-                let shownHost = shortName.count > 22 ? String(shortName.prefix(21)) + "…" : shortName
                 drawText("Enter pairing code", font: sansSmall, color: inkMuted, in: CGRect(x: cardR.minX, y: cardR.minY + 20, width: cardR.width, height: 20))
-                ctx.saveGState()
-                ctx.clip(to: cardR.insetBy(dx: 16, dy: 0))
-                drawText(shownHost, font: sansSmall, color: inkPrimary, in: CGRect(x: cardR.minX + 16, y: cardR.minY + 46, width: cardR.width - 32, height: 24))
-                ctx.restoreGState()
+                drawText(shortName, font: sansSmall, color: inkPrimary, in: CGRect(x: cardR.minX + 16, y: cardR.minY + 46, width: cardR.width - 32, height: 24), truncation: .middle)
 
                 // Recessed code entry box matching hiddenInputField frame 1:1
                 let boxR = codeEntryBoxRect()
-                let boxPath = CGPath(roundedRect: boxR, cornerWidth: 12, cornerHeight: 12, transform: nil)
+                let boxPath = CGPath(roundedRect: boxR, cornerWidth: 10, cornerHeight: 10, transform: nil)
                 ctx.saveGState()
                 ctx.addPath(boxPath)
-                ctx.setFillColor(UIColor(red: 0.012, green: 0.018, blue: 0.028, alpha: 0.96).cgColor)
+                ctx.setFillColor(UIColor(red: 0.020, green: 0.039, blue: 0.078, alpha: 0.94).cgColor)
                 ctx.fillPath()
                 ctx.addPath(boxPath)
-                ctx.setStrokeColor(isInputFocused ? accentBlue : UIColor(red: 0.42, green: 0.76, blue: 0.85, alpha: 0.45).cgColor)
+                ctx.setStrokeColor(isInputFocused ? accentBlue : UIColor(red: 0.220, green: 0.741, blue: 0.973, alpha: 0.45).cgColor)
                 ctx.setLineWidth(isInputFocused ? 1.8 : 1.1)
                 ctx.strokePath()
                 ctx.restoreGState()
@@ -1380,7 +1397,7 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
                 if pairCodeText.isEmpty {
                     drawText("Code", font: monoCmd, color: inkMuted, in: boxR)
                 } else {
-                    drawText(pairCodeText.uppercased(), font: monoCode, color: accentBlue, in: boxR)
+                    drawText(pairCodeText.uppercased(), font: monoCode, color: accentBlue, in: boxR, truncation: .end)
                 }
                 if showCaret {
                     let caretX = pairCodeText.isEmpty ? boxR.midX - 24 : min(boxR.maxX - 12, boxR.midX + CGFloat(pairCodeText.count) * 8.6 + 2)
@@ -1388,17 +1405,41 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
                     ctx.fill(CGRect(x: caretX, y: boxR.midY - 12, width: 2.0, height: 24))
                 }
             } else {
-                let name = (pendingPreview?["sanitizedName"] as? String) ?? (pendingPreview?["name"] as? String) ?? "Mac"
+                let rawName = (pendingPreview?["sanitizedName"] as? String) ?? (pendingPreview?["name"] as? String) ?? "Mac"
+                let displayName = rawName.replacingOccurrences(of: ".local", with: "")
                 let code = (pendingPreview?["confirmationCode"] as? String) ?? ""
-                drawText("Confirm Mac", font: sansSmall, color: inkMuted, in: CGRect(x: cardR.minX, y: cardR.minY + 26, width: cardR.width, height: 20))
-                drawText(name, font: sansTitle, color: inkPrimary, in: CGRect(x: cardR.minX + 16, y: cardR.minY + 52, width: cardR.width - 32, height: 36))
+
+                drawText("Confirm Mac", font: sansSmall, color: inkMuted, in: CGRect(x: cardR.minX + 16, y: cardR.minY + 16, width: cardR.width - 32, height: 20))
+                let hostFont = Self.makeBundledFont(resource: "PsionicSans-Variable", fallback: "HelveticaNeue-Medium", size: 13.5, weight: 540)
+                drawText(displayName, font: hostFont, color: inkPrimary, in: CGRect(x: cardR.minX + 12, y: cardR.minY + 40, width: cardR.width - 24, height: 24), truncation: .middle)
+
+                // Subtle UNN hairline divider
+                ctx.saveGState()
+                ctx.setStrokeColor(UIColor(red: 0.220, green: 0.741, blue: 0.973, alpha: 0.22).cgColor)
+                ctx.setLineWidth(1.0)
+                ctx.move(to: CGPoint(x: cardR.minX + 20, y: cardR.minY + 72))
+                ctx.addLine(to: CGPoint(x: cardR.maxX - 20, y: cardR.minY + 72))
+                ctx.strokePath()
+                ctx.restoreGState()
+
                 if !code.isEmpty {
-                    drawText(code, font: monoCode, color: accentBlue, in: CGRect(x: cardR.minX + 16, y: cardR.minY + 102, width: cardR.width - 32, height: 42))
+                    drawText("Verify code", font: sansSub, color: inkMuted, in: CGRect(x: cardR.minX + 16, y: cardR.minY + 82, width: cardR.width - 32, height: 18))
+                    let codeBox = CGRect(x: cardR.minX + 20, y: cardR.minY + 106, width: cardR.width - 40, height: 46)
+                    let codePath = CGPath(roundedRect: codeBox, cornerWidth: 10, cornerHeight: 10, transform: nil)
+                    ctx.saveGState()
+                    ctx.addPath(codePath)
+                    ctx.setFillColor(UIColor(red: 0.020, green: 0.039, blue: 0.078, alpha: 0.94).cgColor)
+                    ctx.fillPath()
+                    ctx.addPath(codePath)
+                    ctx.setStrokeColor(UIColor(red: 0.220, green: 0.741, blue: 0.973, alpha: 0.36).cgColor)
+                    ctx.setLineWidth(1.0)
+                    ctx.strokePath()
+                    ctx.restoreGState()
+                    drawText(code, font: monoCode, color: accentBlue, in: codeBox, truncation: .end)
                 }
             }
             if let msg = statusMessage {
-                let clipped = msg.count > 36 ? String(msg.prefix(35)) + "…" : msg
-                drawText(clipped, font: sansSub, color: statusIsError ? alertRed : accentBlue, in: CGRect(x: cardR.minX + 12, y: cardR.maxY - 34, width: cardR.width - 24, height: 22))
+                drawText(msg, font: sansSub, color: statusIsError ? alertRed : accentBlue, in: CGRect(x: cardR.minX + 14, y: cardR.maxY - 32, width: cardR.width - 28, height: 22), truncation: .end)
             }
             drawText(isBusy ? "Pairing..." : "Pair", font: sansBtn, color: inkPrimary, in: scanR)
             drawText("Cancel", font: sansSmall, color: inkPrimary, in: cancelHitRect(pad: 0))
@@ -1415,8 +1456,8 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
                     ctx.setStrokeColor(UIColor(white: 1, alpha: 0.08).cgColor)
                     ctx.setLineWidth(1)
                     ctx.stroke(CGRect(x: row.minX, y: row.maxY, width: row.width, height: 0.5))
-                    drawText(host.hostName, font: sansSmall, color: inkPrimary, in: CGRect(x: row.minX + 8, y: row.minY + 6, width: row.width - 16, height: 20), align: "left")
-                    drawText("\(host.host):\(host.port)", font: sansSub, color: accentBlue, in: CGRect(x: row.minX + 8, y: row.minY + 26, width: row.width - 16, height: 18), align: "left")
+                    drawText(host.hostName, font: sansSmall, color: inkPrimary, in: CGRect(x: row.minX + 8, y: row.minY + 6, width: row.width - 16, height: 20), align: "left", truncation: .middle)
+                    drawText("\(host.host):\(host.port)", font: sansSub, color: accentBlue, in: CGRect(x: row.minX + 8, y: row.minY + 26, width: row.width - 16, height: 18), align: "left", truncation: .end)
                 }
             }
             drawText(isBusy ? "Scanning..." : "Scan again", font: sansSmall, color: inkPrimary, in: lanHitRect(pad: 0))
