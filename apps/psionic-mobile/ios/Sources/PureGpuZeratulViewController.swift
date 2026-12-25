@@ -883,9 +883,18 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
     }
 
     private func startNewSessionAndOptionallySend(_ prompt: String?) async {
+        reloadHostsFromVault()
         guard let hostId = activeHostId ?? hosts.first?.hostId else {
-            onRequirePairRoot?()
+            sessionStatus = "error"
+            turnStartedAt = nil
+            activeActivity = ""
+            appendErrorNode("No Mac paired. Open Menu -> Pair to connect.")
             return
+        }
+        if hosts.first(where: { $0.hostId == hostId })?.reachability != "connected" {
+            activeActivity = "Connecting..."
+            _ = await serverLink.raceHosts(targetHostId: hostId)
+            reloadHostsFromVault()
         }
         if prompt == nil {
             if let old = activeStreamId {
