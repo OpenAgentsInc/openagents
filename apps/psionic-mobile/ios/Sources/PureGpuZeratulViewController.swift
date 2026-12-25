@@ -66,6 +66,15 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         let arrivedAt: CFTimeInterval
     }
 
+    private struct TableSlab {
+        let rect: SIMD4<Float>
+        let fill: SIMD4<Float>
+        let accent: SIMD4<Float>
+        let radius: Float
+        let border: Float
+        let arrivedAt: CFTimeInterval
+    }
+
     private struct TranscriptNode {
         let id: String
         let kind: ItemKind
@@ -82,6 +91,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         var layoutExpanded: Bool = false
         var placed: [PlacedGlyph] = []
         var codePills: [CodeSpan] = []
+        var tableSlabs: [TableSlab] = []
         var height: Float = 52
     }
 
@@ -478,7 +488,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
                 ),
                 TranscriptNode(
                     id: "prev_a1", kind: .assistant,
-                    text: "Pulled. Fast-forwarded 62 commits, `main` is now level with `origin/main` at `c1b043370f`.\n\n**What came in:** 154 files — Cloud PQ4A inference, native voice, and Pure-GPU 3D HUD.\n\n**Your local work is untouched:**\n- 7 modified storybook files (`.storybook/`, `Overview.mdx`)\n- Untracked: `docs/decks/`",
+                    text: "This is a **lockfile for agent skills** — the same idea as `package-lock.json`, but for AI skill definitions instead of npm packages.\n\nWhat it pins:\n\n| Field | Purpose |\n|---|---|\n| `source` / `sourceType` | Where the skill comes from (GitHub repos: `kitlangton/skills`, `vercel-labs/ui`) |\n| `commit` | Exact git commit hash — freezes the skill to a known-good revision |\n| `computedHash` | SHA-256 integrity check so the skill content can't silently drift |\n| `skillPath` | Where the skill's `SKILL.md` lives in the fetched repo |\n\nCurrently it locks two skills:\n- **effect** — from `kitlangton/skills`\n- **ui-sdk** — from `vercel-labs/ui`",
                     firstSeenAt: now
                 )
             ]
@@ -1563,6 +1573,79 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         return out
     }
 
+    private static func parseMarkdownTableCells(_ line: String) -> [String] {
+        var s = line.trimmingCharacters(in: .whitespaces)
+        if s.hasPrefix("|") { s.removeFirst() }
+        if s.hasSuffix("|") && !s.hasSuffix("\\|") { s.removeLast() }
+        var cells: [String] = []
+        var buf = ""
+        var inCode = false
+        var escaped = false
+        for ch in s {
+            if escaped {
+                buf.append(ch)
+                escaped = false
+                continue
+            }
+            if ch == "\\" {
+                escaped = true
+                continue
+            }
+            if ch == "`" {
+                inCode.toggle()
+                buf.append(ch)
+                continue
+            }
+            if ch == "|" && !inCode {
+                cells.append(buf.trimmingCharacters(in: .whitespaces))
+                buf = ""
+                continue
+            }
+            buf.append(ch)
+        }
+        cells.append(buf.trimmingCharacters(in: .whitespaces))
+        return cells
+    }
+
+    private static func parseMarkdownTableSeparator(_ line: String, expectedCols: Int) -> [Int]? {
+        guard line.contains("|") else { return nil }
+        let cells = parseMarkdownTableCells(line)
+        guard cells.count >= 2, cells.count == expectedCols else { return nil }
+        var aligns: [Int] = []
+        for c in cells {
+            let t = c.trimmingCharacters(in: .whitespaces)
+            guard !t.isEmpty else { return nil }
+            let leftColon = t.hasPrefix(":")
+            let rightColon = t.hasSuffix(":")
+            var core = t
+            if leftColon { core.removeFirst() }
+            if rightColon && !core.isEmpty { core.removeLast() }
+            guard !core.isEmpty && core.allSatisfy({ $0 == "-" }) else { return nil }
+            if leftColon && rightColon { aligns.append(1) } // center
+            else if rightColon { aligns.append(2) } // right
+            else { aligns.append(0) } // left
+        }
+        return aligns
+    }
+
+    private static func measureRichLineWidth(
+        _ text: String,
+        atlas: Cui3dGlyphAtlas,
+        defaultBold: Bool
+    ) -> Float {
+        let spans = parseInlineMarkdownSpans(text)
+        var w: Float = 0
+        for span in spans {
+            let style: Cui3dGlyphAtlas.Style = span.isCode ? .monoStat : ((span.isBold || defaultBold) ? .sansBold : .sansBody)
+            w += atlas.measureWidth(span.text, style: style)
+            if span.isCode && !span.text.trimmingCharacters(in: .whitespaces).isEmpty {
+                let words = span.text.split(separator: " ", omittingEmptySubsequences: true).count
+                w += Float(words) * 7.0
+            }
+        }
+        return w
+    }
+
     private func ensureLayout(_ node: inout TranscriptNode, cardW: Float) {
         guard let atlas else { return }
         let usable = max(cardW - 28, 120)
@@ -1574,6 +1657,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         node.layoutExpanded = node.expanded
         node.placed.removeAll(keepingCapacity: true)
         node.codePills.removeAll(keepingCapacity: true)
+        node.tableSlabs.removeAll(keepingCapacity: true)
         let now = CACurrentMediaTime()
 
         if node.kind == .tool {
@@ -1639,12 +1723,108 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         let lineH: Float = 20.5
         let textArr = node.streaming ? now : (node.firstSeenAt)
 
+        let cBold = SIMD4<Float>(1.00, 1.00, 1.00, 1.00)
+        let lines = node.text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         var inFence = false
-        for rawLine in node.text.split(separator: "\n", omittingEmptySubsequences: false) {
-            let line = String(rawLine)
+        var lineIdx = 0
+
+        func layoutWrappedRichText(
+            _ text: String,
+            leftX: Float,
+            startBaselineY: Float,
+            maxW: Float,
+            lineStep: Float,
+            forceHeading: Bool,
+            defaultBold: Bool,
+            defaultColor: SIMD4<Float>
+        ) -> Float {
+            var cx = leftX
+            var cy = startBaselineY
+            let maxRight = leftX + maxW
+            let spans = Self.parseInlineMarkdownSpans(text)
+            for span in spans {
+                let isCode = span.isCode
+                let isBold = span.isBold || forceHeading || defaultBold
+                let style: Cui3dGlyphAtlas.Style = isCode ? .monoStat : (isBold ? .sansBold : .sansBody)
+                let col = isCode ? cAccent : (forceHeading ? cIce : (isBold ? (defaultColor == cIce ? cIce : cBold) : defaultColor))
+                let parts = span.text.split(separator: " ", omittingEmptySubsequences: false)
+                for (wi, part) in parts.enumerated() {
+                    let word = String(part)
+                    let ww = atlas.measureWidth(word, style: style)
+                    let pad: Float = isCode ? 3.5 : 0
+                    if !word.isEmpty && cx > leftX && (cx + ww + pad * 2) > maxRight {
+                        cx = leftX; cy += lineStep
+                    }
+                    if isCode && !word.isEmpty {
+                        if (ww + pad * 2) <= maxW {
+                            node.codePills.append(CodeSpan(rect: SIMD4<Float>(cx, cy - 12.0, ww + pad * 2, 16.0), arrivedAt: textArr))
+                            cx += pad
+                            for sc in word.unicodeScalars {
+                                let e = atlas.entry(for: sc, style: style)
+                                node.placed.append(PlacedGlyph(scalar: sc, style: style, color: col, x: cx, y: cy, isCode: true, arrivedAt: textArr))
+                                cx += e.advancePt
+                            }
+                            cx += pad
+                        } else {
+                            // Long inline code token inside a narrow table cell: wrap per character cleanly
+                            var segStart = cx
+                            var segW: Float = 0
+                            for sc in word.unicodeScalars {
+                                let e = atlas.entry(for: sc, style: style)
+                                if cx > leftX && (cx + e.advancePt + pad * 2) > maxRight {
+                                    if segW > 0 {
+                                        node.codePills.append(CodeSpan(rect: SIMD4<Float>(segStart, cy - 12.0, segW + pad * 2, 16.0), arrivedAt: textArr))
+                                    }
+                                    cx = leftX; cy += lineStep
+                                    segStart = cx; segW = 0
+                                }
+                                if segW == 0 { cx += pad }
+                                node.placed.append(PlacedGlyph(scalar: sc, style: style, color: col, x: cx, y: cy, isCode: true, arrivedAt: textArr))
+                                cx += e.advancePt
+                                segW += e.advancePt
+                            }
+                            if segW > 0 {
+                                node.codePills.append(CodeSpan(rect: SIMD4<Float>(segStart, cy - 12.0, segW + pad * 2, 16.0), arrivedAt: textArr))
+                                cx += pad
+                            }
+                        }
+                    } else if !word.isEmpty {
+                        if ww <= maxW {
+                            for sc in word.unicodeScalars {
+                                let e = atlas.entry(for: sc, style: style)
+                                node.placed.append(PlacedGlyph(scalar: sc, style: style, color: col, x: cx, y: cy, isCode: false, arrivedAt: textArr))
+                                cx += e.advancePt
+                            }
+                        } else {
+                            for sc in word.unicodeScalars {
+                                let e = atlas.entry(for: sc, style: style)
+                                if cx > leftX && (cx + e.advancePt) > maxRight {
+                                    cx = leftX; cy += lineStep
+                                }
+                                node.placed.append(PlacedGlyph(scalar: sc, style: style, color: col, x: cx, y: cy, isCode: false, arrivedAt: textArr))
+                                cx += e.advancePt
+                            }
+                        }
+                    }
+                    if wi + 1 < parts.count {
+                        let spW = atlas.measureWidth(" ", style: style)
+                        if cx > leftX && (cx + spW) <= maxRight {
+                            cx += spW
+                        } else if cx > leftX {
+                            cx = leftX; cy += lineStep
+                        }
+                    }
+                }
+            }
+            return cy + lineStep
+        }
+
+        while lineIdx < lines.count {
+            let line = lines[lineIdx]
             if line.trimmingCharacters(in: .whitespaces).hasPrefix("```") {
                 inFence.toggle()
                 if x > 14 { x = 14; y += lineH }
+                lineIdx += 1
                 continue
             }
             if inFence {
@@ -1659,8 +1839,190 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
                 }
                 y += 15.5
                 x = 14
+                lineIdx += 1
                 continue
             }
+
+            // GFM Markdown Table block (`| H1 | H2 |` + `|---|---|` + rows)
+            if node.kind == .assistant,
+               line.contains("|"),
+               lineIdx + 1 < lines.count,
+               case let headerCells = Self.parseMarkdownTableCells(line),
+               headerCells.count >= 2,
+               let _ = Self.parseMarkdownTableSeparator(lines[lineIdx + 1], expectedCols: headerCells.count)
+            {
+                let colCount = headerCells.count
+                var bodyRows: [[String]] = []
+                var scan = lineIdx + 2
+                while scan < lines.count {
+                    let rl = lines[scan]
+                    let tr = rl.trimmingCharacters(in: .whitespaces)
+                    if tr.isEmpty || !tr.contains("|") { break }
+                    var cells = Self.parseMarkdownTableCells(rl)
+                    while cells.count < colCount { cells.append("") }
+                    if cells.count > colCount { cells = Array(cells.prefix(colCount)) }
+                    bodyRows.append(cells)
+                    scan += 1
+                }
+
+                // Compute mobile-friendly column widths within `usable`
+                let padX: Float = 8
+                let tblW = usable
+                var natW = Array(repeating: Float(0), count: colCount)
+                for c in 0..<colCount {
+                    natW[c] = max(natW[c], Self.measureRichLineWidth(headerCells[c], atlas: atlas, defaultBold: true) + padX * 2)
+                }
+                for row in bodyRows {
+                    for c in 0..<colCount {
+                        natW[c] = max(natW[c], Self.measureRichLineWidth(row[c], atlas: atlas, defaultBold: false) + padX * 2)
+                    }
+                }
+                let sumNat = natW.reduce(0, +)
+                var colW = Array(repeating: Float(0), count: colCount)
+                if sumNat <= tblW {
+                    let extra = (tblW - sumNat) / Float(colCount)
+                    for c in 0..<colCount { colW[c] = natW[c] + extra }
+                } else {
+                    let minW = min(Float(64), tblW / Float(colCount))
+                    let equalShare = tblW / Float(colCount)
+                    var locked = Array(repeating: false, count: colCount)
+                    var remW = tblW
+                    // Keep naturally compact columns intact (e.g. "Field", "Type", "Status")
+                    for c in 0..<colCount {
+                        let capW = min(equalShare * 0.92, tblW * 0.42)
+                        if natW[c] <= capW {
+                            colW[c] = max(minW, natW[c])
+                            locked[c] = true
+                            remW -= colW[c]
+                        }
+                    }
+                    let openIdx = (0..<colCount).filter { !locked[$0] }
+                    if openIdx.isEmpty {
+                        let scale = tblW / max(colW.reduce(0, +), 1)
+                        for c in 0..<colCount { colW[c] *= scale }
+                    } else {
+                        let openNatSum = openIdx.reduce(Float(0)) { $0 + max(natW[$1], minW) }
+                        for c in openIdx {
+                            let share = (max(natW[c], minW) / max(openNatSum, 1)) * remW
+                            colW[c] = max(minW, share)
+                        }
+                        // Normalize to fit `tblW` exactly
+                        let totalNow = colW.reduce(0, +)
+                        if totalNow > tblW {
+                            let excess = totalNow - tblW
+                            let wideSum = openIdx.reduce(Float(0)) { $0 + max(colW[$1] - minW, 0) }
+                            if wideSum > 0 {
+                                for c in openIdx {
+                                    colW[c] -= excess * (max(colW[c] - minW, 0) / wideSum)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                var colX = Array(repeating: Float(0), count: colCount)
+                var accX: Float = 14
+                for c in 0..<colCount {
+                    colX[c] = accX
+                    accX += colW[c]
+                }
+
+                let tblTop = y - 12.5
+                var rowY = tblTop
+                let tblLineH: Float = 18.0
+                let rowPadTop: Float = 7
+                let rowPadBot: Float = 6
+                var rowBounds: [(y: Float, h: Float)] = []
+
+                // Header row
+                let hdrStartY = rowY
+                var hdrEndY = hdrStartY + 18
+                for c in 0..<colCount {
+                    let nextY = layoutWrappedRichText(
+                        headerCells[c],
+                        leftX: colX[c] + padX,
+                        startBaselineY: hdrStartY + rowPadTop + 11.5,
+                        maxW: max(colW[c] - padX * 2, 24),
+                        lineStep: tblLineH,
+                        forceHeading: false,
+                        defaultBold: true,
+                        defaultColor: cIce
+                    )
+                    hdrEndY = max(hdrEndY, nextY - tblLineH + 4.5 + rowPadBot)
+                }
+                let hdrH = max(30, hdrEndY - hdrStartY)
+                node.tableSlabs.append(TableSlab(
+                    rect: SIMD4<Float>(15, hdrStartY + 1, tblW - 2, hdrH - 1),
+                    fill: SIMD4<Float>(0.048, 0.135, 0.215, 0.56),
+                    accent: cAccent, radius: 6, border: 0, arrivedAt: textArr
+                ))
+                // Crisp cyan rule under header
+                node.tableSlabs.append(TableSlab(
+                    rect: SIMD4<Float>(15, hdrStartY + hdrH - 1, tblW - 2, 1),
+                    fill: SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, 0.52),
+                    accent: cAccent, radius: 0, border: 0, arrivedAt: textArr
+                ))
+                rowY = hdrStartY + hdrH
+
+                // Body rows
+                for (ri, row) in bodyRows.enumerated() {
+                    let rStart = rowY
+                    var rEnd = rStart + 18
+                    for c in 0..<colCount {
+                        let nextY = layoutWrappedRichText(
+                            row[c],
+                            leftX: colX[c] + padX,
+                            startBaselineY: rStart + rowPadTop + 11.5,
+                            maxW: max(colW[c] - padX * 2, 24),
+                            lineStep: tblLineH,
+                            forceHeading: false,
+                            defaultBold: false,
+                            defaultColor: cInk
+                        )
+                        rEnd = max(rEnd, nextY - tblLineH + 4.5 + rowPadBot)
+                    }
+                    let rH = max(28, rEnd - rStart)
+                    if ri % 2 == 1 {
+                        node.tableSlabs.append(TableSlab(
+                            rect: SIMD4<Float>(15, rStart, tblW - 2, rH - (ri + 1 == bodyRows.count ? 1 : 0)),
+                            fill: SIMD4<Float>(0.035, 0.075, 0.125, 0.30),
+                            accent: cAccent, radius: (ri + 1 == bodyRows.count ? 5 : 0), border: 0, arrivedAt: textArr
+                        ))
+                    }
+                    if ri + 1 < bodyRows.count {
+                        node.tableSlabs.append(TableSlab(
+                            rect: SIMD4<Float>(15, rStart + rH - 0.75, tblW - 2, 0.75),
+                            fill: SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, 0.16),
+                            accent: cAccent, radius: 0, border: 0, arrivedAt: textArr
+                        ))
+                    }
+                    rowBounds.append((rStart, rH))
+                    rowY = rStart + rH
+                }
+
+                let tblH = rowY - tblTop
+                // Insert outer recessed frame slab at the front (draws behind header/zebra/lines)
+                node.tableSlabs.insert(TableSlab(
+                    rect: SIMD4<Float>(14, tblTop, tblW, tblH),
+                    fill: SIMD4<Float>(0.012, 0.022, 0.038, 0.94),
+                    accent: cAccent, radius: 8, border: 0.32, arrivedAt: textArr
+                ), at: 0)
+                // Vertical column hairlines
+                for c in 1..<colCount {
+                    node.tableSlabs.append(TableSlab(
+                        rect: SIMD4<Float>(colX[c], tblTop + 1, 0.75, max(0, tblH - 2)),
+                        fill: SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, 0.16),
+                        accent: cAccent, radius: 0, border: 0, arrivedAt: textArr
+                    ))
+                }
+
+                _ = rowBounds
+                x = 14
+                y = tblTop + tblH + 22
+                lineIdx = scan
+                continue
+            }
+
             // Heading lines (`# `, `## `, `### `) render in bold ice-cyan
             var renderLine = line
             var forceHeading = false
@@ -1685,38 +2047,18 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
                 renderLine = String(trimmedLead.dropFirst(2))
             }
 
-            let spans = Self.parseInlineMarkdownSpans(renderLine)
-            let cBold = SIMD4<Float>(1.00, 1.00, 1.00, 1.00)
-            for span in spans {
-                let isCode = span.isCode
-                let isBold = span.isBold || forceHeading
-                let style: Cui3dGlyphAtlas.Style = isCode ? .monoStat : (isBold ? .sansBold : .sansBody)
-                let col = isCode ? cAccent : (forceHeading ? cIce : (isBold ? cBold : cInk))
-                let parts = span.text.split(separator: " ", omittingEmptySubsequences: false)
-                for (wi, part) in parts.enumerated() {
-                    let word = String(part)
-                    let ww = atlas.measureWidth(word, style: style)
-                    let pad: Float = isCode ? 3.5 : 0
-                    if !word.isEmpty && x > lineIndent && (x + ww + pad * 2) > (14 + usable) {
-                        x = lineIndent; y += lineH
-                    }
-                    if isCode && !word.isEmpty {
-                        node.codePills.append(CodeSpan(rect: SIMD4<Float>(x, y - 12.5, ww + pad * 2, 16.5), arrivedAt: textArr))
-                        x += pad
-                    }
-                    for sc in word.unicodeScalars {
-                        let e = atlas.entry(for: sc, style: style)
-                        node.placed.append(PlacedGlyph(scalar: sc, style: style, color: col, x: x, y: y, isCode: isCode, arrivedAt: textArr))
-                        x += e.advancePt
-                    }
-                    if isCode && !word.isEmpty { x += pad }
-                    if wi + 1 < parts.count {
-                        x += atlas.measureWidth(" ", style: style)
-                    }
-                }
-            }
+            y = layoutWrappedRichText(
+                renderLine,
+                leftX: lineIndent,
+                startBaselineY: y,
+                maxW: max(14 + usable - lineIndent, 40),
+                lineStep: lineH,
+                forceHeading: forceHeading,
+                defaultBold: false,
+                defaultColor: cInk
+            )
             x = 14
-            y += lineH
+            lineIdx += 1
         }
         node.height = max(46, y + (node.kind == .assistant ? 10 : -2))
     }
@@ -2532,6 +2874,17 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
                     }
                 } else if n.kind == .assistant {
                     pushSlab(x: cardX, y: top, w: fullW, h: h, clip: scrollClip, fill: cCard, accent: cAccent, radius: 14, bevel: 0.85, kind: 0, border: n.streaming ? 0.50 : 0.20)
+                    for ts in n.tableSlabs {
+                        let ageMs = Float((now - ts.arrivedAt) * 1000)
+                        let a = n.streaming ? cui3d_bridge_stream_token_alpha(ageMs) : 1.0
+                        pushSlab(
+                            x: cardX + ts.rect.x, y: top + ts.rect.y, w: ts.rect.z, h: ts.rect.w,
+                            clip: scrollClip,
+                            fill: SIMD4<Float>(ts.fill.x, ts.fill.y, ts.fill.z, ts.fill.w * a),
+                            accent: SIMD4<Float>(ts.accent.x, ts.accent.y, ts.accent.z, ts.accent.w * a),
+                            radius: ts.radius, bevel: 0, kind: 6, border: ts.border * a
+                        )
+                    }
                     for cp in n.codePills {
                         let ageMs = Float((now - cp.arrivedAt) * 1000)
                         let a = n.streaming ? cui3d_bridge_stream_token_alpha(ageMs) : 1.0
