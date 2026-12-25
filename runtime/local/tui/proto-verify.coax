@@ -1,0 +1,432 @@
+// Exhaustive explicit-state BFS Model(ProtoState, ProtoAction) verifier for
+// psi-coax client/daemon SSE + approval + steer + reconnect protocol (#15082).
+#authority;
+
+TuiClientPhase :: enum u8 {
+  Idle = 0;
+  Streaming = 1;
+  ApprovalPending = 2;
+  SteerQueued = 3;
+  Reconnecting = 4;
+}
+
+ProtoBug :: enum u8 {
+  None = 0;
+  AllowApproveWithoutPending = 1;
+  DropSteerOnApproval = 2;
+  SilentStaleSeqReplay = 3;
+  OrphanStreamAfterDisconnect = 4;
+  DoubleSettleApproval = 5;
+  UnfencedReconnectTurnReset = 6;
+}
+
+ProtoActionKind :: enum u8 {
+  SubmitPrompt = 0;
+  QueueSteer = 1;
+  ReceiveDelta = 2;
+  RequireApproval = 3;
+  SettleApproval = 4;
+  CompleteTurn = 5;
+  Disconnect = 6;
+  Reconnect = 7;
+}
+
+ProtoAction :: struct {
+  kind: ProtoActionKind;
+  seq: u8;
+}
+
+ProtoState :: struct {
+  phase: TuiClientPhase;
+  active_stream: bool;
+  has_approval: bool;
+  approval_settled_count: u8;
+  has_steer: bool;
+  last_seq: u8;
+  applied_events: u8;
+  epoch: u8;
+  prev_epoch: u8;
+  illegal_approve: bool;
+  lost_steer: bool;
+  duplicate_seq_applied: bool;
+}
+
+ProtoStepResult :: struct {
+  ok: bool;
+  state: ProtoState;
+}
+
+Model :: struct($S: copyable, $A: copyable) {
+  bug: ProtoBug;
+  seed_state: $S;
+  seed_action: $A;
+}
+
+PROTO_INV_APPROVAL_AUTH :: cast(u32) 1;
+PROTO_INV_STEER_KEPT    :: cast(u32) 2;
+PROTO_INV_SEQ_FENCE     :: cast(u32) 4;
+PROTO_INV_NO_ORPHAN     :: cast(u32) 8;
+PROTO_INV_EPOCH_MONO    :: cast(u32) 16;
+PROTO_INV_APPROVAL_REQ  :: cast(u32) 32;
+
+proto_init_state :: () -> ProtoState #effects() #budget(heap_allocs = 0, stack_bytes = 262144) {
+  return ProtoState.{
+    phase = TuiClientPhase.Idle,
+    epoch = 1,
+    prev_epoch = 1,
+  };
+}
+
+proto_actions :: (bug: ProtoBug, s: ProtoState, out: [] ProtoAction) -> int #effects(writes, traps) #budget(heap_allocs = 0, stack_bytes = 262144) {
+  if s.epoch == 0 || s.epoch >= 3 || s.last_seq >= 3 || s.applied_events >= 5 || s.approval_settled_count >= 3 {
+    return 0;
+  }
+  n := 0;
+  next_s: u8 = s.last_seq + 1;
+  switch s.phase {
+    case TuiClientPhase.Idle {
+      out[n] = ProtoAction.{kind = ProtoActionKind.SubmitPrompt}; n += 1;
+      if bug == ProtoBug.AllowApproveWithoutPending {
+        out[n] = ProtoAction.{kind = ProtoActionKind.SettleApproval}; n += 1;
+      }
+    }
+    case TuiClientPhase.Streaming {
+      if !s.has_steer {
+        out[n] = ProtoAction.{kind = ProtoActionKind.QueueSteer}; n += 1;
+      }
+      out[n] = ProtoAction.{kind = ProtoActionKind.ReceiveDelta, seq = next_s}; n += 1;
+      if s.last_seq > 0 {
+        out[n] = ProtoAction.{kind = ProtoActionKind.ReceiveDelta, seq = s.last_seq}; n += 1;
+      }
+      if s.approval_settled_count == 0 {
+        out[n] = ProtoAction.{kind = ProtoActionKind.RequireApproval, seq = next_s}; n += 1;
+      }
+      out[n] = ProtoAction.{kind = ProtoActionKind.CompleteTurn, seq = next_s}; n += 1;
+      out[n] = ProtoAction.{kind = ProtoActionKind.Disconnect}; n += 1;
+    }
+    case TuiClientPhase.SteerQueued {
+      out[n] = ProtoAction.{kind = ProtoActionKind.ReceiveDelta, seq = next_s}; n += 1;
+      if s.approval_settled_count == 0 {
+        out[n] = ProtoAction.{kind = ProtoActionKind.RequireApproval, seq = next_s}; n += 1;
+      }
+      out[n] = ProtoAction.{kind = ProtoActionKind.CompleteTurn, seq = next_s}; n += 1;
+      out[n] = ProtoAction.{kind = ProtoActionKind.Disconnect}; n += 1;
+    }
+    case TuiClientPhase.ApprovalPending {
+      out[n] = ProtoAction.{kind = ProtoActionKind.SettleApproval}; n += 1;
+      if !s.has_steer {
+        out[n] = ProtoAction.{kind = ProtoActionKind.QueueSteer}; n += 1;
+      }
+      out[n] = ProtoAction.{kind = ProtoActionKind.Disconnect}; n += 1;
+    }
+    case TuiClientPhase.Reconnecting {
+      out[n] = ProtoAction.{kind = ProtoActionKind.Reconnect}; n += 1;
+    }
+  }
+  if bug == ProtoBug.DoubleSettleApproval && s.approval_settled_count == 1 && s.phase != TuiClientPhase.Reconnecting {
+    out[n] = ProtoAction.{kind = ProtoActionKind.SettleApproval}; n += 1;
+  }
+  return n;
+}
+
+proto_step :: (bug: ProtoBug, s: ProtoState, a: ProtoAction) -> ProtoStepResult #effects(traps) #budget(heap_allocs = 0, stack_bytes = 262144) {
+  next := s;
+  switch a.kind {
+    case ProtoActionKind.SubmitPrompt {
+      if s.phase != TuiClientPhase.Idle { return ProtoStepResult.{ok = false, state = s}; }
+      next.phase = TuiClientPhase.Streaming;
+      next.active_stream = true;
+      next.has_approval = false;
+      next.approval_settled_count = 0;
+      next.has_steer = false;
+      return ProtoStepResult.{ok = true, state = next};
+    }
+    case ProtoActionKind.QueueSteer {
+      next.phase = ifx s.phase == TuiClientPhase.ApprovalPending then TuiClientPhase.ApprovalPending else TuiClientPhase.SteerQueued;
+      next.has_steer = true;
+      return ProtoStepResult.{ok = true, state = next};
+    }
+    case ProtoActionKind.ReceiveDelta {
+      if a.seq <= s.last_seq {
+        if bug == ProtoBug.SilentStaleSeqReplay {
+          next.applied_events = s.applied_events + 1;
+          next.duplicate_seq_applied = true;
+          return ProtoStepResult.{ok = true, state = next};
+        }
+        return ProtoStepResult.{ok = true, state = s};
+      }
+      next.last_seq = a.seq;
+      next.applied_events = s.applied_events + 1;
+      return ProtoStepResult.{ok = true, state = next};
+    }
+    case ProtoActionKind.RequireApproval {
+      if a.seq <= s.last_seq { return ProtoStepResult.{ok = true, state = s}; }
+      kept_steer := bug != ProtoBug.DropSteerOnApproval && s.has_steer;
+      next.phase = TuiClientPhase.ApprovalPending;
+      next.has_approval = true;
+      next.has_steer = kept_steer;
+      next.lost_steer = s.lost_steer || (s.has_steer && !kept_steer);
+      next.last_seq = a.seq;
+      return ProtoStepResult.{ok = true, state = next};
+    }
+    case ProtoActionKind.SettleApproval {
+      if !s.has_approval {
+        if bug == ProtoBug.AllowApproveWithoutPending || bug == ProtoBug.DoubleSettleApproval {
+          next.approval_settled_count = s.approval_settled_count + 1;
+          next.illegal_approve = true;
+          return ProtoStepResult.{ok = true, state = next};
+        }
+        return ProtoStepResult.{ok = false, state = s};
+      }
+      next.phase = ifx s.has_steer then TuiClientPhase.SteerQueued else TuiClientPhase.Streaming;
+      next.has_approval = false;
+      next.approval_settled_count = s.approval_settled_count + 1;
+      return ProtoStepResult.{ok = true, state = next};
+    }
+    case ProtoActionKind.CompleteTurn {
+      if a.seq <= s.last_seq { return ProtoStepResult.{ok = true, state = s}; }
+      next.phase = TuiClientPhase.Idle;
+      next.active_stream = false;
+      next.has_approval = false;
+      next.has_steer = false;
+      next.last_seq = a.seq;
+      return ProtoStepResult.{ok = true, state = next};
+    }
+    case ProtoActionKind.Disconnect {
+      next.phase = TuiClientPhase.Reconnecting;
+      next.active_stream = bug == ProtoBug.OrphanStreamAfterDisconnect;
+      return ProtoStepResult.{ok = true, state = next};
+    }
+    case ProtoActionKind.Reconnect {
+      if s.phase != TuiClientPhase.Reconnecting { return ProtoStepResult.{ok = false, state = s}; }
+      next.prev_epoch = s.epoch;
+      next.epoch = ifx bug == ProtoBug.UnfencedReconnectTurnReset then 0 else s.epoch + 1;
+      next.phase = ifx s.has_approval then TuiClientPhase.ApprovalPending
+                   else ifx s.has_steer then TuiClientPhase.SteerQueued
+                   else TuiClientPhase.Idle;
+      next.active_stream = next.phase != TuiClientPhase.Idle;
+      return ProtoStepResult.{ok = true, state = next};
+    }
+  }
+}
+
+proto_check_invariants :: (s: ProtoState) -> u32 #effects() #budget(heap_allocs = 0, stack_bytes = 262144) {
+  mask: u32 = 0;
+  if s.illegal_approve || s.approval_settled_count > 1 {
+    mask = mask | PROTO_INV_APPROVAL_AUTH;
+  }
+  if s.lost_steer {
+    mask = mask | PROTO_INV_STEER_KEPT;
+  }
+  if s.duplicate_seq_applied {
+    mask = mask | PROTO_INV_SEQ_FENCE;
+  }
+  if s.phase == TuiClientPhase.Reconnecting && s.active_stream {
+    mask = mask | PROTO_INV_NO_ORPHAN;
+  }
+  if s.epoch < s.prev_epoch {
+    mask = mask | PROTO_INV_EPOCH_MONO;
+  }
+  if s.phase == TuiClientPhase.ApprovalPending && !s.has_approval {
+    mask = mask | PROTO_INV_APPROVAL_REQ;
+  }
+  return mask;
+}
+
+#test "explicit-state BFS Model(ProtoState, ProtoAction) proves clean protocol and catches 6/6 planted mutants" #steps 80000000 #budget(heap_allocs = 0, stack_bytes = 262144) {
+  // 1. Direct boundary checks on proto_init_state, proto_actions, proto_step, and proto_check_invariants
+  s0 := proto_init_state();
+  #assert s0.phase == TuiClientPhase.Idle && !s0.active_stream && !s0.has_approval && !s0.has_steer;
+  #assert s0.approval_settled_count == 0 && s0.last_seq == 0 && s0.applied_events == 0;
+  #assert s0.epoch == 1 && s0.prev_epoch == 1 && proto_check_invariants(s0) == 0;
+
+  acts: [12] ProtoAction;
+  // Horizon cutoffs at epoch == 3 and last_seq == 3 vs 2
+  #assert proto_actions(ProtoBug.None, ProtoState.{phase = TuiClientPhase.Idle, epoch = 2, last_seq = 2, applied_events = 4, approval_settled_count = 2}, acts[..]) == 1;
+  #assert proto_actions(ProtoBug.None, ProtoState.{phase = TuiClientPhase.Idle, epoch = 0, last_seq = 0}, acts[..]) == 0;
+  #assert proto_actions(ProtoBug.None, ProtoState.{phase = TuiClientPhase.Idle, epoch = 3, last_seq = 0}, acts[..]) == 0;
+  #assert proto_actions(ProtoBug.None, ProtoState.{phase = TuiClientPhase.Idle, epoch = 1, last_seq = 3}, acts[..]) == 0;
+  #assert proto_actions(ProtoBug.None, ProtoState.{phase = TuiClientPhase.Idle, epoch = 1, last_seq = 0, applied_events = 5}, acts[..]) == 0;
+  #assert proto_actions(ProtoBug.None, ProtoState.{phase = TuiClientPhase.Idle, epoch = 1, last_seq = 0, approval_settled_count = 3}, acts[..]) == 0;
+
+  // Action counts across phases & flags
+  #assert proto_actions(ProtoBug.AllowApproveWithoutPending, s0, acts[..]) == 2;
+  #assert acts[0].kind == ProtoActionKind.SubmitPrompt && acts[0].seq == 0;
+  #assert acts[1].kind == ProtoActionKind.SettleApproval && acts[1].seq == 0;
+
+  s_stream0 := ProtoState.{phase = TuiClientPhase.Streaming, active_stream = true, epoch = 1, prev_epoch = 1, last_seq = 0};
+  #assert proto_actions(ProtoBug.None, s_stream0, acts[..]) == 5;
+  #assert acts[0].kind == ProtoActionKind.QueueSteer && acts[1].kind == ProtoActionKind.ReceiveDelta && acts[1].seq == 1;
+  #assert acts[2].kind == ProtoActionKind.RequireApproval && acts[2].seq == 1;
+  #assert acts[3].kind == ProtoActionKind.CompleteTurn && acts[3].seq == 1 && acts[4].kind == ProtoActionKind.Disconnect;
+
+  s_stream1 := ProtoState.{phase = TuiClientPhase.Streaming, active_stream = true, epoch = 1, prev_epoch = 1, last_seq = 1, has_steer = true, approval_settled_count = 1};
+  #assert proto_actions(ProtoBug.None, s_stream1, acts[..]) == 4;
+  #assert acts[0].kind == ProtoActionKind.ReceiveDelta && acts[0].seq == 2 && acts[1].seq == 1 && acts[2].kind == ProtoActionKind.CompleteTurn && acts[3].kind == ProtoActionKind.Disconnect;
+  #assert proto_actions(ProtoBug.DoubleSettleApproval, s_stream1, acts[..]) == 5 && acts[4].kind == ProtoActionKind.SettleApproval;
+  s_reconn1 := ProtoState.{phase = TuiClientPhase.Reconnecting, epoch = 1, prev_epoch = 1, approval_settled_count = 1};
+  #assert proto_actions(ProtoBug.DoubleSettleApproval, s_reconn1, acts[..]) == 1 && acts[0].kind == ProtoActionKind.Reconnect;
+
+  for ci: 0..<12 { acts[ci] = ProtoAction.{}; }
+  s_steer_q0 := ProtoState.{phase = TuiClientPhase.SteerQueued, has_steer = true, epoch = 1, prev_epoch = 1, last_seq = 0, approval_settled_count = 0};
+  #assert proto_actions(ProtoBug.None, s_steer_q0, acts[..]) == 4;
+  #assert acts[0].kind == ProtoActionKind.ReceiveDelta && acts[0].seq == 1;
+  #assert acts[1].kind == ProtoActionKind.RequireApproval && acts[1].seq == 1;
+  #assert acts[2].kind == ProtoActionKind.CompleteTurn && acts[2].seq == 1;
+  #assert acts[3].kind == ProtoActionKind.Disconnect && acts[3].seq == 0;
+  for ci: 0..<12 { acts[ci] = ProtoAction.{}; }
+  s_steer_q1 := ProtoState.{phase = TuiClientPhase.SteerQueued, has_steer = true, epoch = 1, prev_epoch = 1, last_seq = 1, approval_settled_count = 1};
+  #assert proto_actions(ProtoBug.None, s_steer_q1, acts[..]) == 3;
+  #assert acts[0].kind == ProtoActionKind.ReceiveDelta && acts[0].seq == 2;
+  #assert acts[1].kind == ProtoActionKind.CompleteTurn && acts[1].seq == 2;
+  #assert acts[2].kind == ProtoActionKind.Disconnect;
+
+  s_ap_no_steer := ProtoState.{phase = TuiClientPhase.ApprovalPending, has_approval = true, has_steer = false, epoch = 1, prev_epoch = 1};
+  s_ap_steer    := ProtoState.{phase = TuiClientPhase.ApprovalPending, has_approval = true, has_steer = true, epoch = 1, prev_epoch = 1};
+  #assert proto_actions(ProtoBug.None, s_ap_no_steer, acts[..]) == 3;
+  #assert acts[0].kind == ProtoActionKind.SettleApproval && acts[1].kind == ProtoActionKind.QueueSteer && acts[2].kind == ProtoActionKind.Disconnect;
+  #assert proto_actions(ProtoBug.None, s_ap_steer, acts[..]) == 2 && acts[0].kind == ProtoActionKind.SettleApproval && acts[1].kind == ProtoActionKind.Disconnect;
+
+  // Step transitions & field resets
+  dirty_idle := ProtoState.{phase = TuiClientPhase.Idle, has_approval = true, approval_settled_count = 1, has_steer = true, epoch = 1, prev_epoch = 1};
+  sub_ok := proto_step(ProtoBug.None, dirty_idle, ProtoAction.{kind = ProtoActionKind.SubmitPrompt, seq = 0});
+  #assert sub_ok.ok && sub_ok.state.phase == TuiClientPhase.Streaming && sub_ok.state.active_stream;
+  #assert !sub_ok.state.has_approval && sub_ok.state.approval_settled_count == 0 && !sub_ok.state.has_steer;
+  #assert !proto_step(ProtoBug.None, sub_ok.state, ProtoAction.{kind = ProtoActionKind.SubmitPrompt, seq = 0}).ok;
+  #assert !proto_step(ProtoBug.None, s0, ProtoAction.{kind = ProtoActionKind.SettleApproval, seq = 0}).ok;
+  #assert !proto_step(ProtoBug.None, s0, ProtoAction.{kind = ProtoActionKind.Reconnect, seq = 0}).ok;
+
+  qs_from_stream := proto_step(ProtoBug.None, sub_ok.state, ProtoAction.{kind = ProtoActionKind.QueueSteer});
+  #assert qs_from_stream.ok && qs_from_stream.state.phase == TuiClientPhase.SteerQueued && qs_from_stream.state.has_steer;
+  qs_from_ap := proto_step(ProtoBug.None, s_ap_no_steer, ProtoAction.{kind = ProtoActionKind.QueueSteer});
+  #assert qs_from_ap.ok && qs_from_ap.state.phase == TuiClientPhase.ApprovalPending && qs_from_ap.state.has_steer;
+
+  d1_res := proto_step(ProtoBug.None, sub_ok.state, ProtoAction.{kind = ProtoActionKind.ReceiveDelta, seq = 1});
+  #assert d1_res.ok;
+  d1 := d1_res.state;
+  #assert d1.last_seq == 1 && d1.applied_events == 1;
+  d1_dup_res := proto_step(ProtoBug.None, d1, ProtoAction.{kind = ProtoActionKind.ReceiveDelta, seq = 1});
+  #assert d1_dup_res.ok;
+  d1_dup := d1_dup_res.state;
+  #assert d1_dup.last_seq == 1 && d1_dup.applied_events == 1 && !d1_dup.duplicate_seq_applied;
+  d1_bug := proto_step(ProtoBug.SilentStaleSeqReplay, d1, ProtoAction.{kind = ProtoActionKind.ReceiveDelta, seq = 1}).state;
+  #assert d1_bug.applied_events == 2 && d1_bug.duplicate_seq_applied;
+
+  req_stale_res := proto_step(ProtoBug.None, d1, ProtoAction.{kind = ProtoActionKind.RequireApproval, seq = 1});
+  #assert req_stale_res.ok && req_stale_res.state.phase == TuiClientPhase.Streaming && !req_stale_res.state.has_approval;
+  req_ok_res := proto_step(ProtoBug.None, qs_from_stream.state, ProtoAction.{kind = ProtoActionKind.RequireApproval, seq = 2});
+  #assert req_ok_res.ok && req_ok_res.state.phase == TuiClientPhase.ApprovalPending && req_ok_res.state.has_approval && req_ok_res.state.has_steer && req_ok_res.state.last_seq == 2;
+  req_drop_res := proto_step(ProtoBug.DropSteerOnApproval, qs_from_stream.state, ProtoAction.{kind = ProtoActionKind.RequireApproval, seq = 2});
+  #assert req_drop_res.ok && !req_drop_res.state.has_steer && req_drop_res.state.lost_steer;
+
+  ill_ap := proto_step(ProtoBug.AllowApproveWithoutPending, s0, ProtoAction.{kind = ProtoActionKind.SettleApproval});
+  #assert ill_ap.ok && ill_ap.state.approval_settled_count == 1 && ill_ap.state.illegal_approve;
+
+  done_stale_res := proto_step(ProtoBug.None, d1, ProtoAction.{kind = ProtoActionKind.CompleteTurn, seq = 1});
+  #assert done_stale_res.ok && done_stale_res.state.phase == TuiClientPhase.Streaming && done_stale_res.state.active_stream;
+
+  // CompleteTurn clears active_stream, has_approval, has_steer and updates last_seq
+  st_with_flags := ProtoState.{phase = TuiClientPhase.SteerQueued, active_stream = true, has_approval = true, has_steer = true, last_seq = 1, epoch = 1, prev_epoch = 1};
+  completed_res := proto_step(ProtoBug.None, st_with_flags, ProtoAction.{kind = ProtoActionKind.CompleteTurn, seq = 2});
+  #assert completed_res.ok;
+  completed := completed_res.state;
+  #assert completed.phase == TuiClientPhase.Idle && !completed.active_stream && !completed.has_approval && !completed.has_steer && completed.last_seq == 2;
+
+  // Reconnect into Idle vs SteerQueued vs ApprovalPending
+  rc_idle := proto_step(ProtoBug.None, ProtoState.{phase = TuiClientPhase.Reconnecting, epoch = 1, prev_epoch = 1}, ProtoAction.{kind = ProtoActionKind.Reconnect, seq = 0}).state;
+  #assert rc_idle.phase == TuiClientPhase.Idle && !rc_idle.active_stream && rc_idle.prev_epoch == 1 && rc_idle.epoch == 2;
+  rc_steer := proto_step(ProtoBug.None, ProtoState.{phase = TuiClientPhase.Reconnecting, has_steer = true, epoch = 2, prev_epoch = 1}, ProtoAction.{kind = ProtoActionKind.Reconnect, seq = 0}).state;
+  #assert rc_steer.phase == TuiClientPhase.SteerQueued && rc_steer.active_stream && rc_steer.prev_epoch == 2 && rc_steer.epoch == 3;
+  rc_ap := proto_step(ProtoBug.None, ProtoState.{phase = TuiClientPhase.Reconnecting, has_approval = true, has_steer = true, epoch = 1, prev_epoch = 1}, ProtoAction.{kind = ProtoActionKind.Reconnect, seq = 0}).state;
+  #assert rc_ap.phase == TuiClientPhase.ApprovalPending && rc_ap.active_stream;
+
+  // Invariant bit checks
+  #assert proto_check_invariants(ProtoState.{illegal_approve = true, epoch = 1, prev_epoch = 1}) == PROTO_INV_APPROVAL_AUTH;
+  #assert proto_check_invariants(ProtoState.{approval_settled_count = 1, epoch = 1, prev_epoch = 1}) == 0;
+  #assert proto_check_invariants(ProtoState.{approval_settled_count = 2, epoch = 1, prev_epoch = 1}) == PROTO_INV_APPROVAL_AUTH;
+  #assert proto_check_invariants(ProtoState.{lost_steer = true, epoch = 1, prev_epoch = 1}) == PROTO_INV_STEER_KEPT;
+  #assert proto_check_invariants(ProtoState.{duplicate_seq_applied = true, epoch = 1, prev_epoch = 1}) == PROTO_INV_SEQ_FENCE;
+  #assert proto_check_invariants(ProtoState.{phase = TuiClientPhase.Reconnecting, active_stream = true, epoch = 1, prev_epoch = 1}) == PROTO_INV_NO_ORPHAN;
+  #assert proto_check_invariants(ProtoState.{phase = TuiClientPhase.Reconnecting, active_stream = false, epoch = 1, prev_epoch = 1}) == 0;
+  #assert proto_check_invariants(ProtoState.{epoch = 0, prev_epoch = 1}) == PROTO_INV_EPOCH_MONO;
+  #assert proto_check_invariants(ProtoState.{phase = TuiClientPhase.ApprovalPending, has_approval = false, epoch = 1, prev_epoch = 1}) == PROTO_INV_APPROVAL_REQ;
+
+  // 2. Exhaustive explicit-state BFS over Model(ProtoState, ProtoAction) for clean + all 6 planted mutants!
+  bugs := [7] ProtoBug.[
+    ProtoBug.None,
+    ProtoBug.AllowApproveWithoutPending,
+    ProtoBug.DropSteerOnApproval,
+    ProtoBug.SilentStaleSeqReplay,
+    ProtoBug.OrphanStreamAfterDisconnect,
+    ProtoBug.DoubleSettleApproval,
+    ProtoBug.UnfencedReconnectTurnReset,
+  ];
+  expected_masks := [7] u32.[
+    0,
+    PROTO_INV_APPROVAL_AUTH,
+    PROTO_INV_STEER_KEPT,
+    PROTO_INV_SEQ_FENCE,
+    PROTO_INV_NO_ORPHAN,
+    PROTO_INV_APPROVAL_AUTH,
+    PROTO_INV_EPOCH_MONO,
+  ];
+
+  caught := 0;
+  for bi: 0..<7 {
+    model := Model(ProtoState, ProtoAction).{
+      bug = bugs[bi],
+      seed_state = proto_init_state(),
+      seed_action = ProtoAction.{kind = ProtoActionKind.SubmitPrompt, seq = 0},
+    };
+    queue: [2048] ProtoState;
+    seen: [2048] u64;
+    queue[0] = model.seed_state;
+    seen[0] = (cast(u64) model.seed_state.epoch << 36) | (cast(u64) model.seed_state.prev_epoch << 44) | cast(u64) model.seed_state.phase;
+    head := 0;
+    tail := 1;
+    broken: u32 = 0;
+
+    while head < tail {
+      cur := queue[head];
+      head += 1;
+      broken = broken | proto_check_invariants(cur);
+      na := proto_actions(model.bug, cur, acts[..]);
+      for ai: 0..<na {
+        sr := proto_step(model.bug, cur, acts[ai]);
+        if sr.ok {
+          ns := sr.state;
+          key: u64 = cast(u64) ns.phase
+            | ((ifx ns.active_stream then cast(u64) 1 else cast(u64) 0) << 4)
+            | ((ifx ns.has_approval then cast(u64) 1 else cast(u64) 0) << 5)
+            | ((ifx ns.has_steer then cast(u64) 1 else cast(u64) 0) << 6)
+            | ((ifx ns.illegal_approve then cast(u64) 1 else cast(u64) 0) << 7)
+            | ((ifx ns.lost_steer then cast(u64) 1 else cast(u64) 0) << 8)
+            | ((ifx ns.duplicate_seq_applied then cast(u64) 1 else cast(u64) 0) << 9)
+            | (cast(u64) ns.approval_settled_count << 12)
+            | (cast(u64) ns.last_seq << 20)
+            | (cast(u64) ns.applied_events << 28)
+            | (cast(u64) ns.epoch << 36)
+            | (cast(u64) ns.prev_epoch << 44);
+          dup := false;
+          for si: 0..<tail {
+            if seen[si] == key { dup = true; break; }
+          }
+          if !dup {
+            #assert tail < 2048;
+            queue[tail] = ns;
+            seen[tail] = key;
+            tail += 1;
+          }
+        }
+      }
+    }
+
+    if bi == 0 {
+      #assert tail > 25 && broken == 0;
+    } else {
+      #assert (broken & expected_masks[bi]) != 0;
+      caught += 1;
+    }
+  }
+  #assert caught == 6;
+}

@@ -1,0 +1,682 @@
+// Standalone zero-allocation Darklit v2 terminal.coax frame renderer module (#15082).
+// Compiled via `coax c` and LTO-linked with psi-coax.coax + psi-coax-host.c.
+
+#load "@coax/ui_core/backend/terminal.coax";
+
+RENDER_ENTRY_CAP :: 2200;
+
+RND_ENTRY_USER_PROMPT        :: cast(u8) 0;
+RND_ENTRY_ASSISTANT_THINKING :: cast(u8) 1;
+RND_ENTRY_TOOL_CALL          :: cast(u8) 2;
+RND_ENTRY_ASSISTANT_TURN     :: cast(u8) 3;
+RND_ENTRY_COMPACTION         :: cast(u8) 4;
+RND_ENTRY_TURN_ERROR         :: cast(u8) 5;
+
+RenderEntryView :: struct {
+  kind: u8;
+  ok: bool;
+  added_lines: s32;
+  removed_lines: s32;
+  title: string;
+  meta: string;
+  file_path: string;
+  body: string;
+}
+
+RenderHudSpec :: struct {
+  cols: int;
+  rows: int;
+  model: string;
+  provider: string;
+  cwd: string;
+  turns: s64;
+  total_tokens: s64;
+  added_lines: s64;
+  removed_lines: s64;
+  phase: u8;
+  epoch: u64;
+  perm_bypass: bool;
+  has_approval: bool;
+  approval_tool: string;
+  approval_sum: string;
+  has_steer: bool;
+  steer_text: string;
+  live_tool: string;
+  spinner_text: string;
+  input_text: string;
+  live_reasoning: string;
+  live_reply: string;
+}
+
+RenderWorkspace :: struct {
+  hud: RenderHudSpec;
+  entries: [2200] RenderEntryView;
+  entry_count: int;
+  ac_items: [8] string;
+  ac_selected: int;
+  ac_count: int;
+  ac_open: bool;
+  cells: [14400] TermCell;
+  vl_st: [1] TermVListState;
+  vl_tr: [2201] s64;
+  vl_ht: [2200] s64;
+  cin: [2200] TermCoalesceInput;
+  cout: [2200] TermCoalescedSpan;
+}
+
+rnd_put_s64 :: (buf: [] u8, pos: int, val: s64) -> int #effects(reads, writes, traps) #budget(heap_allocs = 0, stack_bytes = 262144) {
+  p := pos;
+  v := val;
+  if v < 0 {
+    if p < buf.count { buf[p] = '-'; p += 1; }
+    v = -v;
+  }
+  if v == 0 {
+    if p < buf.count { buf[p] = '0'; p += 1; }
+    return p;
+  }
+  digits: [24] u8;
+  nd := 0;
+  while v > 0 && nd < 24 {
+    digits[nd] = cast(u8) ('0' + cast(int) (v % 10));
+    v = v / 10;
+    nd += 1;
+  }
+  while nd > 0 {
+    nd -= 1;
+    if p < buf.count { buf[p] = digits[nd]; p += 1; }
+  }
+  return p;
+}
+
+rnd_put_str :: (buf: [] u8, pos: int, s: string) -> int #effects(reads, writes, traps) #budget(heap_allocs = 0, stack_bytes = 262144) {
+  p := pos;
+  rem := buf.count - p;
+  take := ifx s.count <= rem then s.count else ifx rem > 0 then rem else 0;
+  for i: 0..<take { buf[p + i] = s[i]; }
+  return p + take;
+}
+
+rnd_starts_with :: (s: string, pfx: string) -> bool #effects(reads, traps) #budget(heap_allocs = 0, stack_bytes = 262144) {
+  if s.count < pfx.count { return false; }
+  return s[0..<pfx.count] == pfx;
+}
+
+rnd_format_model_label :: (model: string) -> string #effects(reads, traps) #budget(heap_allocs = 0, stack_bytes = 262144) {
+  if model == "local/muse-glimmer-1.5" { return "Muse Glimmer 1.5"; }
+  if model == "local/pq4a"             { return "Psionic PQ4A"; }
+  if model == "google/gemini-4-neon"   { return "Gemini 4 Neon"; }
+  if model == "google/gemini-4-carbon" { return "Gemini 4 Carbon"; }
+  if model == "google/gemini-3.8-flash"{ return "Gemini 3.8 Flash"; }
+  if model.count == 0                  { return "Psionic PQ4A"; }
+  return model;
+}
+
+rnd_is_local_model :: (provider: string, model: string) -> bool #effects(reads, traps) #budget(heap_allocs = 0, stack_bytes = 262144) {
+  return provider == "local" || rnd_starts_with(provider, "psionic-") || rnd_starts_with(model, "local/");
+}
+
+rnd_estimate_wrapped_rows :: (text: string, wrap_cols: int) -> s64 #effects(reads, traps) #budget(heap_allocs = 0, stack_bytes = 262144) {
+  if text.count == 0 { return 1; }
+  cols := ifx wrap_cols < 8 then 8 else wrap_cols;
+  rows: s64 = 0;
+  ls := 0;
+  for i: 0..<text.count + 1 {
+    if i == text.count || text[i] == '\n' {
+      seg := i - ls;
+      rows += ifx seg <= 0 then cast(s64) 1 else cast(s64) ((seg + cols - 1) / cols);
+      ls = i + 1;
+    }
+  }
+  return ifx rows <= 0 then cast(s64) 1 else rows;
+}
+
+rnd_estimate_entry_rows :: (e: RenderEntryView, cols: int) -> s64 #effects(reads, traps) #budget(heap_allocs = 0, stack_bytes = 262144) {
+  if e.kind == RND_ENTRY_TOOL_CALL {
+    return ifx e.body.count == 0 then cast(s64) 1 else 1 + rnd_estimate_wrapped_rows(e.body, ifx cols > 8 then cols - 7 else 8);
+  }
+  return rnd_estimate_wrapped_rows(e.body, ifx cols > 6 then cols - 4 else 8);
+}
+
+rnd_draw_hline :: (g: TermGrid, clip: TermClip, row: int, fg: Rgba) #effects(reads, writes, traps) #budget(heap_allocs = 0, stack_bytes = 262144) {
+  if row < 0 || row >= g.rows { return; }
+  for c: 0..<g.cols {
+    term_put(g, clip, c, row, "─", fg, TERM_FACE_PLAIN);
+  }
+}
+
+rnd_draw_box_fill :: (g: TermGrid, clip: TermClip, col: int, row: int, w: int, h: int, bg: Rgba, border_fg: Rgba, has_border: bool) #effects(reads, writes, traps) #budget(heap_allocs = 0, stack_bytes = 262144) {
+  for r: 0..<h {
+    for c: 0..<w {
+      if term_inside(g, clip, col + c, row + r) {
+        g.cells[(row + r) * g.cols + col + c].bg = bg;
+      }
+    }
+  }
+  if has_border && w >= 2 && h >= 2 {
+    for c: 1..<w - 1 {
+      term_put(g, clip, col + c, row, "─", border_fg, TERM_FACE_PLAIN);
+      term_put(g, clip, col + c, row + h - 1, "─", border_fg, TERM_FACE_PLAIN);
+    }
+    for r: 1..<h - 1 {
+      term_put(g, clip, col, row + r, "│", border_fg, TERM_FACE_PLAIN);
+      term_put(g, clip, col + w - 1, row + r, "│", border_fg, TERM_FACE_PLAIN);
+    }
+    term_put(g, clip, col, row, "╭", border_fg, TERM_FACE_PLAIN);
+    term_put(g, clip, col + w - 1, row, "╮", border_fg, TERM_FACE_PLAIN);
+    term_put(g, clip, col, row + h - 1, "╰", border_fg, TERM_FACE_PLAIN);
+    term_put(g, clip, col + w - 1, row + h - 1, "╯", border_fg, TERM_FACE_PLAIN);
+  }
+}
+
+rnd_flush_wrapped_line :: (
+  g: TermGrid,
+  clip: TermClip,
+  prefix_col: int,
+  prefix: string,
+  prefix_fg: Rgba,
+  text_col: int,
+  wrap_w: int,
+  line_slice: string,
+  text_fg: Rgba,
+  face: int,
+  row_bg: Rgba,
+  paint_bg: bool,
+  safe_c: int,
+  vrow: int,
+  y: int,
+  max_y: int,
+  skip_rows: int
+) -> int #effects(reads, writes, traps) #budget(heap_allocs = 0, stack_bytes = 262144) {
+  if vrow < skip_rows || y >= max_y { return y; }
+  if paint_bg { rnd_draw_box_fill(g, clip, 1, y, safe_c - 2, 1, row_bg, TERM_DARKLIT_BORDER, false); }
+  if vrow == 0 && prefix.count > 0 {
+    _ = term_draw_clean_slice(g, clip, prefix_col, y, prefix.count, prefix, prefix_fg, TERM_FACE_BOLD);
+  }
+  if line_slice.count > 0 {
+    _ = term_draw_clean_slice(g, clip, text_col, y, wrap_w, line_slice, text_fg, face);
+  }
+  return y + 1;
+}
+
+rnd_draw_wrapped_text :: (
+  g: TermGrid,
+  clip: TermClip,
+  prefix_col: int,
+  prefix: string,
+  prefix_fg: Rgba,
+  text_col: int,
+  max_cols: int,
+  text: string,
+  text_fg: Rgba,
+  face: int,
+  row_bg: Rgba,
+  paint_bg: bool,
+  safe_c: int,
+  cur_y: int,
+  max_y: int,
+  skip_rows: int
+) -> int #effects(reads, writes, traps) #budget(heap_allocs = 0, stack_bytes = 262144) {
+  wrap_w := ifx max_cols < 8 then 8 else ifx max_cols > 240 then 240 else max_cols;
+  if text.count == 0 {
+    return rnd_flush_wrapped_line(g, clip, prefix_col, prefix, prefix_fg, text_col, wrap_w, "", text_fg, face, row_bg, paint_bg, safe_c, 0, cur_y, max_y, skip_rows);
+  }
+
+  has_haz := has_term_hazard_str(text);
+  st: [1] TermSanitizeState;
+  clean_chunk: [512] u8;
+  line_buf: [256] u8;
+  line_len := 0;
+  line_cols := 0;
+  vrow := 0;
+  y := cur_y;
+  pos := 0;
+
+  while pos < text.count && y < max_y {
+    take := ifx text.count - pos > 508 then 508 else text.count - pos;
+    while take > 1 && pos + take < text.count && (text[pos + take] & 0xc0) == 0x80 {
+      take -= 1;
+    }
+    is_eof := pos + take >= text.count;
+    seg := text[pos..<pos + take];
+    if has_haz {
+      cn := sanitize_term_str_stream(st[..], seg, clean_chunk[..], is_eof);
+      seg = cast(string) clean_chunk[0..<cn];
+    }
+    pos += take;
+
+    si := 0;
+    while si < seg.count && y < max_y {
+      if seg[si] == '\n' {
+        y = rnd_flush_wrapped_line(g, clip, prefix_col, prefix, prefix_fg, text_col, wrap_w, cast(string) line_buf[0..<line_len], text_fg, face, row_bg, paint_bg, safe_c, vrow, y, max_y, skip_rows);
+        vrow += 1;
+        line_len = 0;
+        line_cols = 0;
+        si += 1;
+        continue;
+      }
+      clen := cluster_len(seg, si);
+      cw := cells_of(seg, si, clen);
+      if cw <= 0 { cw = 1; }
+      if line_cols + cw > wrap_w || line_len + clen > line_buf.count {
+        y = rnd_flush_wrapped_line(g, clip, prefix_col, prefix, prefix_fg, text_col, wrap_w, cast(string) line_buf[0..<line_len], text_fg, face, row_bg, paint_bg, safe_c, vrow, y, max_y, skip_rows);
+        vrow += 1;
+        line_len = 0;
+        line_cols = 0;
+        if y >= max_y { return y; }
+      }
+      for k: 0..<clen { line_buf[line_len + k] = seg[si + k]; }
+      line_len += clen;
+      line_cols += cw;
+      si += clen;
+    }
+  }
+
+  if y < max_y && (line_len > 0 || vrow == 0) {
+    y = rnd_flush_wrapped_line(g, clip, prefix_col, prefix, prefix_fg, text_col, wrap_w, cast(string) line_buf[0..<line_len], text_fg, face, row_bg, paint_bg, safe_c, vrow, y, max_y, skip_rows);
+  }
+  return y;
+}
+
+rnd_draw_welcome_card :: (
+  g: TermGrid,
+  clip: TermClip,
+  hud: RenderHudSpec,
+  model_disp: string,
+  safe_c: int,
+  cur_y: int
+) -> int #effects(reads, writes, traps) #budget(heap_allocs = 0, stack_bytes = 262144) {
+  rnd_draw_box_fill(g, clip, 1, cur_y, safe_c - 2, 5, TERM_DARKLIT_GROUND, TERM_DARKLIT_BORDER, true);
+  x_text := 3;
+  if safe_c >= 72 {
+    _ = term_draw_untrusted_line(g, clip, 3, cur_y + 1, 8, "▐▌ █ ▐▌", TERM_DARKLIT_ACCENT, TERM_FACE_BOLD);
+    _ = term_draw_untrusted_line(g, clip, 3, cur_y + 2, 8, "▝▜███▛▘", TERM_DARKLIT_ACCENT, TERM_FACE_BOLD);
+    _ = term_draw_untrusted_line(g, clip, 3, cur_y + 3, 8, "   █   ", TERM_DARKLIT_ACCENT, TERM_FACE_BOLD);
+    x_text = 12;
+  }
+  cwd_s := ifx hud.cwd.count > 0 then hud.cwd else ".";
+  u1 := term_draw_untrusted_line(g, clip, x_text, cur_y + 1, safe_c - x_text - 2, "Psionic Code", TERM_DARKLIT_PRIMARY, TERM_FACE_BOLD);
+  _ = term_draw_untrusted_line(g, clip, x_text + u1, cur_y + 1, safe_c - x_text - u1 - 2, " v0.7.0", TERM_DARKLIT_MUTED, TERM_FACE_PLAIN);
+  meta_s := ifx rnd_is_local_model(hud.provider, hud.model) then " · Local Metal · $0.00 local" else " · OpenAgents Cloud · $0.00";
+  u2 := term_draw_untrusted_line(g, clip, x_text, cur_y + 2, safe_c - x_text - 2, model_disp, TERM_DARKLIT_ACCENT, TERM_FACE_BOLD);
+  _ = term_draw_untrusted_line(g, clip, x_text + u2, cur_y + 2, safe_c - x_text - u2 - 2, meta_s, TERM_DARKLIT_MUTED, TERM_FACE_PLAIN);
+  _ = term_draw_untrusted_line(g, clip, x_text, cur_y + 3, safe_c - x_text - 2, cwd_s, TERM_DARKLIT_MUTED, TERM_FACE_PLAIN);
+  return cur_y + 5;
+}
+
+rnd_draw_span :: (
+  g: TermGrid,
+  clip: TermClip,
+  entries: [] const RenderEntryView,
+  sp: TermCoalescedSpan,
+  safe_c: int,
+  cur_y: int,
+  max_transcript_y: int,
+  skip_r: int
+) -> int #effects(reads, writes, traps) #budget(heap_allocs = 0, stack_bytes = 262144) {
+  if sp.kind == TERM_SPAN_EXPLORATORY_BURST {
+    bbuf: [128] u8;
+    p := rnd_put_str(bbuf[..], 0, "Explored ");
+    p = rnd_put_s64(bbuf[..], p, cast(s64) sp.count);
+    p = rnd_put_str(bbuf[..], p, " workspace reads");
+    _ = term_draw_untrusted_line(g, clip, 1, cur_y, 2, "● ", TERM_DARKLIT_OK, TERM_FACE_BOLD);
+    _ = term_draw_untrusted_line(g, clip, 3, cur_y, safe_c - 4, cast(string) bbuf[0..<p], TERM_DARKLIT_SECONDARY, TERM_FACE_PLAIN);
+    return cur_y + 1;
+  }
+  if sp.kind == TERM_SPAN_FILE_EDITS {
+    ebuf: [128] u8;
+    en := term_format_edit_coalesce(sp.added_lines, sp.removed_lines, sp.count, ebuf[..]);
+    _ = term_draw_untrusted_line(g, clip, 1, cur_y, 2, "● ", TERM_DARKLIT_OK, TERM_FACE_BOLD);
+    u_fk := term_draw_untrusted_line(g, clip, 3, cur_y, safe_c - 28, sp.file_key, TERM_DARKLIT_SECONDARY, TERM_FACE_BOLD);
+    _ = term_draw_untrusted_line(g, clip, 5 + u_fk, cur_y, safe_c - (5 + u_fk) - 1, cast(string) ebuf[0..<en], TERM_DARKLIT_MUTED, TERM_FACE_PLAIN);
+    return cur_y + 1;
+  }
+  e := entries[sp.start_idx];
+  if e.kind == RND_ENTRY_USER_PROMPT {
+    return rnd_draw_wrapped_text(g, clip, 2, "❯ ", TERM_DARKLIT_PRIMARY, 4, safe_c - 6, e.body, TERM_DARKLIT_PRIMARY, TERM_FACE_PLAIN, TERM_DARKLIT_USER_BG, true, safe_c, cur_y, max_transcript_y, skip_r);
+  }
+  if e.kind == RND_ENTRY_ASSISTANT_THINKING {
+    return rnd_draw_wrapped_text(g, clip, 1, "· ", TERM_DARKLIT_MUTED, 3, safe_c - 4, e.body, TERM_DARKLIT_MUTED, TERM_FACE_ITALIC, TERM_DARKLIT_GROUND, false, safe_c, cur_y, max_transcript_y, skip_r);
+  }
+  if e.kind == RND_ENTRY_TOOL_CALL {
+    y := cur_y;
+    if skip_r == 0 && y < max_transcript_y {
+      dot_c := ifx e.ok then TERM_DARKLIT_OK else TERM_DARKLIT_ERR;
+      _ = term_draw_untrusted_line(g, clip, 1, y, 2, "● ", dot_c, TERM_FACE_BOLD);
+      ut := term_draw_untrusted_line(g, clip, 3, y, safe_c - 20, e.title, TERM_DARKLIT_SECONDARY, TERM_FACE_BOLD);
+      if e.meta.count > 0 {
+        _ = term_draw_untrusted_line(g, clip, 5 + ut, y, safe_c - (5 + ut) - 1, e.meta, TERM_DARKLIT_MUTED, TERM_FACE_PLAIN);
+      }
+      y += 1;
+    }
+    if e.body.count > 0 && y < max_transcript_y {
+      body_skip := ifx skip_r > 0 then skip_r - 1 else 0;
+      y = rnd_draw_wrapped_text(g, clip, 1, "  └  ", TERM_DARKLIT_SUBTLE, 6, safe_c - 7, e.body, TERM_DARKLIT_MUTED, TERM_FACE_PLAIN, TERM_DARKLIT_GROUND, false, safe_c, y, max_transcript_y, body_skip);
+    }
+    return y;
+  }
+  if e.kind == RND_ENTRY_TURN_ERROR {
+    return rnd_draw_wrapped_text(g, clip, 1, "● ", TERM_DARKLIT_ERR, 3, safe_c - 4, e.body, TERM_DARKLIT_ERR, TERM_FACE_PLAIN, TERM_DARKLIT_GROUND, false, safe_c, cur_y, max_transcript_y, skip_r);
+  }
+  return rnd_draw_wrapped_text(g, clip, 1, "● ", TERM_DARKLIT_ACCENT, 3, safe_c - 4, e.body, TERM_DARKLIT_PRIMARY, TERM_FACE_PLAIN, TERM_DARKLIT_GROUND, false, safe_c, cur_y, max_transcript_y, skip_r);
+}
+
+rnd_draw_overlays_and_hud :: (
+  g: TermGrid,
+  clip: TermClip,
+  rws: [] const RenderWorkspace,
+  following_tail: bool,
+  safe_c: int,
+  safe_r: int,
+  model_disp: string
+) #effects(reads, writes, traps) #budget(heap_allocs = 0, stack_bytes = 262144) {
+  hud := rws[0].hud;
+  if hud.has_approval && safe_r >= 16 {
+    card_y := safe_r - 9;
+    rnd_draw_box_fill(g, clip, 1, card_y, safe_c - 2, 4, TERM_DARKLIT_GROUND, TERM_DARKLIT_ACCENT, true);
+    hdr_b: [160] u8;
+    hp := rnd_put_str(hdr_b[..], 0, "● Approval required · ");
+    hp = rnd_put_str(hdr_b[..], hp, hud.approval_tool);
+    _ = term_draw_untrusted_line(g, clip, 3, card_y + 1, safe_c - 6, cast(string) hdr_b[0..<hp], TERM_DARKLIT_ACCENT, TERM_FACE_BOLD);
+    if hud.approval_sum.count > 0 {
+      _ = term_draw_untrusted_line(g, clip, 5, card_y + 2, safe_c - 8, hud.approval_sum, TERM_DARKLIT_PRIMARY, TERM_FACE_PLAIN);
+    }
+    _ = term_draw_untrusted_line(g, clip, 3, card_y + 3, safe_c - 6, "[y] allow · [a] allow-session · [n] deny", TERM_DARKLIT_SECONDARY, TERM_FACE_BOLD);
+  } else if rws[0].ac_open && rws[0].ac_count > 0 && safe_r >= 16 {
+    cnt := rws[0].ac_count;
+    pop_h := cnt + 2;
+    pop_y := ifx safe_r - 5 - pop_h >= 1 then safe_r - 5 - pop_h else 1;
+    rnd_draw_box_fill(g, clip, 2, pop_y, safe_c - 4, pop_h, TERM_DARKLIT_GROUND, TERM_DARKLIT_BORDER, true);
+    for ai: 0..<cnt {
+      sel := ai == rws[0].ac_selected;
+      pfx := ifx sel then "❯ " else "  ";
+      fg := ifx sel then TERM_DARKLIT_ACCENT else TERM_DARKLIT_SECONDARY;
+      fc := ifx sel then TERM_FACE_BOLD else TERM_FACE_PLAIN;
+      _ = term_draw_untrusted_line(g, clip, 4, pop_y + 1 + ai, 2, pfx, fg, fc);
+      _ = term_draw_untrusted_line(g, clip, 6, pop_y + 1 + ai, safe_c - 10, rws[0].ac_items[ai], fg, fc);
+    }
+  }
+
+  spin_y := safe_r - 5;
+  sbuf: [192] u8;
+  sp := 0;
+  if hud.has_steer && hud.steer_text.count > 0 {
+    sp = rnd_put_str(sbuf[..], sp, "↳ steer queued: ");
+    sp = rnd_put_str(sbuf[..], sp, hud.steer_text);
+  } else if hud.phase == 4 {
+    sp = rnd_put_str(sbuf[..], sp, "◌ Reconnecting (epoch ");
+    sp = rnd_put_s64(sbuf[..], sp, cast(s64) hud.epoch);
+    sp = rnd_put_str(sbuf[..], sp, ")");
+  } else if hud.live_tool.count > 0 {
+    sp = rnd_put_str(sbuf[..], sp, "● Running ");
+    sp = rnd_put_str(sbuf[..], sp, hud.live_tool);
+    sp = rnd_put_str(sbuf[..], sp, "…");
+  } else if hud.spinner_text.count > 0 {
+    sp = rnd_put_str(sbuf[..], sp, hud.spinner_text);
+  } else if hud.phase == 1 {
+    sp = rnd_put_str(sbuf[..], sp, "● Streaming… (Enter to steer)");
+  } else if hud.turns > 0 {
+    sp = rnd_put_str(sbuf[..], sp, "Ready · ");
+    sp = rnd_put_s64(sbuf[..], sp, hud.turns);
+    sp = rnd_put_str(sbuf[..], sp, " turns · ");
+    sp = rnd_put_s64(sbuf[..], sp, hud.total_tokens);
+    sp = rnd_put_str(sbuf[..], sp, " tok");
+  } else {
+    sp = rnd_put_str(sbuf[..], sp, "Ready");
+  }
+  spin_fg := ifx hud.has_steer then TERM_DARKLIT_ACCENT else TERM_DARKLIT_MUTED;
+  _ = term_draw_untrusted_line(g, clip, 1, spin_y, safe_c - 2, cast(string) sbuf[0..<sp], spin_fg, TERM_FACE_PLAIN);
+
+  rnd_draw_hline(g, clip, safe_r - 4, TERM_DARKLIT_MUTED);
+  _ = term_draw_untrusted_line(g, clip, 1, safe_r - 3, 2, "❯ ", TERM_DARKLIT_PRIMARY, TERM_FACE_BOLD);
+  if hud.input_text.count > 0 {
+    avail := safe_c - 4;
+    tail_s := ifx hud.input_text.count > avail && avail > 0 then hud.input_text[hud.input_text.count - avail..<hud.input_text.count] else hud.input_text;
+    _ = term_draw_untrusted_line(g, clip, 3, safe_r - 3, avail, tail_s, TERM_DARKLIT_PRIMARY, TERM_FACE_PLAIN);
+  } else {
+    ph := ifx hud.phase == 0 then "Ask anything…" else "Type to steer…";
+    _ = term_draw_untrusted_line(g, clip, 3, safe_r - 3, safe_c - 4, ph, TERM_DARKLIT_MUTED, TERM_FACE_PLAIN);
+  }
+  rnd_draw_hline(g, clip, safe_r - 2, TERM_DARKLIT_MUTED);
+
+  fbuf: [160] u8;
+  fp := rnd_put_str(fbuf[..], 0, model_disp);
+  fp = rnd_put_str(fbuf[..], fp, ifx hud.perm_bypass then " · bypassing permissions" else " · ask permissions");
+  if hud.added_lines > 0 || hud.removed_lines > 0 {
+    fp = rnd_put_str(fbuf[..], fp, " · +");
+    fp = rnd_put_s64(fbuf[..], fp, hud.added_lines);
+    fp = rnd_put_str(fbuf[..], fp, " -");
+    fp = rnd_put_s64(fbuf[..], fp, hud.removed_lines);
+  }
+  _ = term_draw_untrusted_line(g, clip, 2, safe_r - 1, safe_c - 28, cast(string) fbuf[0..<fp], TERM_DARKLIT_SECONDARY, TERM_FACE_PLAIN);
+  rhint := ifx following_tail then "ctrl+c ×2 exit" else "↓ paused · ctrl+c ×2 exit";
+  rx := ifx safe_c > rhint.count + 2 then safe_c - rhint.count - 2 else 2;
+  _ = term_draw_untrusted_line(g, clip, rx, safe_r - 1, rhint.count + 2, rhint, TERM_DARKLIT_MUTED, TERM_FACE_PLAIN);
+}
+
+psi_term_reset :: (rws: [] RenderWorkspace) -> s64 #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0, stack_bytes = 262144) {
+  _ = term_vlist_init(rws[0].vl_st[..], rws[0].vl_tr[..], rws[0].vl_ht[..]);
+  return 0;
+}
+
+psi_term_scroll :: (rws: [] RenderWorkspace, act: s64, vh: s64) -> s64 #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0, stack_bytes = 262144) {
+  vl := TermVList.{state = rws[0].vl_st[..], tree = rws[0].vl_tr[..], heights = rws[0].vl_ht[..]};
+  if act == 7 {
+    term_vlist_scroll_by(vl, -5, vh);
+  } else if act == 8 {
+    term_vlist_scroll_by(vl, 5, vh);
+  } else if act == 9 {
+    term_vlist_set_follow_tail(vl, true, vh);
+  } else {
+    term_vlist_on_resize(vl, vh);
+  }
+  return ifx rws[0].vl_st[0].following_tail then 1 else 0;
+}
+
+psi_term_begin_frame :: (
+  rws: [] RenderWorkspace,
+  cols: s64,
+  rows: s64,
+  model: string,
+  provider: string,
+  cwd: string,
+  turns: s64,
+  total_tokens: s64,
+  added_lines: s64,
+  removed_lines: s64,
+  phase: s64,
+  epoch: u64,
+  perm_bypass: s64,
+  has_approval: s64,
+  approval_tool: string,
+  approval_sum: string,
+  has_steer: s64,
+  steer_text: string,
+  live_tool: string,
+  spinner_text: string,
+  input_text: string,
+  live_reasoning: string,
+  live_reply: string
+) -> s64 #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0, stack_bytes = 262144) {
+  rws[0].entry_count = 0;
+  rws[0].ac_count = 0;
+  rws[0].ac_selected = 0;
+  rws[0].ac_open = false;
+  rws[0].hud = RenderHudSpec.{
+    cols = cast(int) cols,
+    rows = cast(int) rows,
+    model = model,
+    provider = provider,
+    cwd = cwd,
+    turns = turns,
+    total_tokens = total_tokens,
+    added_lines = added_lines,
+    removed_lines = removed_lines,
+    phase = cast,trunc(u8) phase,
+    epoch = epoch,
+    perm_bypass = perm_bypass != 0,
+    has_approval = has_approval != 0,
+    approval_tool = approval_tool,
+    approval_sum = approval_sum,
+    has_steer = has_steer != 0,
+    steer_text = steer_text,
+    live_tool = live_tool,
+    spinner_text = spinner_text,
+    input_text = input_text,
+    live_reasoning = live_reasoning,
+    live_reply = live_reply,
+  };
+  return 0;
+}
+
+psi_term_push_entry :: (
+  rws: [] RenderWorkspace,
+  kind: s64,
+  ok_flag: s64,
+  added_lines: s64,
+  removed_lines: s64,
+  title: string,
+  meta: string,
+  file_path: string,
+  body: string
+) -> s64 #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0, stack_bytes = 262144) {
+  idx := rws[0].entry_count;
+  if idx >= RENDER_ENTRY_CAP { return -1; }
+  rws[0].entries[idx] = RenderEntryView.{
+    kind = cast,trunc(u8) kind,
+    ok = ok_flag != 0,
+    added_lines = cast(s32) added_lines,
+    removed_lines = cast(s32) removed_lines,
+    title = title,
+    meta = meta,
+    file_path = file_path,
+    body = body,
+  };
+  rws[0].entry_count = idx + 1;
+  return cast(s64) (idx + 1);
+}
+
+psi_term_push_ac_item :: (
+  rws: [] RenderWorkspace,
+  item_text: string,
+  selected_flag: s64
+) -> s64 #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0, stack_bytes = 262144) {
+  idx := rws[0].ac_count;
+  if idx >= 8 { return -1; }
+  rws[0].ac_items[idx] = item_text;
+  if selected_flag != 0 { rws[0].ac_selected = idx; }
+  rws[0].ac_count = idx + 1;
+  rws[0].ac_open = true;
+  return cast(s64) (idx + 1);
+}
+
+psi_term_finish_frame :: (
+  rws: [] RenderWorkspace,
+  plain: s64,
+  run_audit: s64,
+  out_frame: [] u8,
+  out_stats: [] s64
+) -> s64 #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0, stack_bytes = 262144) {
+  hud := rws[0].hud;
+  safe_c := ifx hud.cols < 40 then 40 else ifx hud.cols > 240 then 240 else hud.cols;
+  safe_r := ifx hud.rows < 12 then 12 else ifx hud.rows > 120 then 120 else hud.rows;
+  if safe_c * safe_r > rws[0].cells.count {
+    safe_r = rws[0].cells.count / safe_c;
+  }
+
+  g := term_grid(rws[0].cells[0..<safe_c * safe_r], safe_c, safe_r);
+  term_fill_ground_darklit(g);
+  clip := TermClip.{};
+
+  ec := rws[0].entry_count;
+  for i: 0..<ec {
+    e := rws[0].entries[i];
+    if e.kind == RND_ENTRY_TOOL_CALL {
+      rws[0].cin[i] = TermCoalesceInput.{
+        role = term_classify_tool_role(e.title, e.file_path.count > 0, e.ok),
+        file_key = e.file_path,
+        added_lines = cast(s64) e.added_lines,
+        removed_lines = cast(s64) e.removed_lines,
+        ok = e.ok,
+      };
+    } else {
+      rws[0].cin[i] = TermCoalesceInput.{role = TermToolRole.NotTool, ok = e.ok};
+    }
+  }
+  span_count := term_coalesce_spans(rws[0].cin[0..<ec], rws[0].cout[..]);
+
+  vh := cast(s64) (safe_r - 5);
+  vl := term_vlist_sync_begin(rws[0].vl_st[..], rws[0].vl_tr[..], rws[0].vl_ht[..]);
+  for si_idx: 0..<span_count {
+    sp := rws[0].cout[si_idx];
+    h := ifx sp.kind == TERM_SPAN_SINGLE then rnd_estimate_entry_rows(rws[0].entries[sp.start_idx], safe_c) else cast(s64) 1;
+    _ = term_vlist_push(vl, h, vh);
+  }
+  prose_w := ifx safe_c > 6 then safe_c - 4 else 8;
+  if hud.live_reasoning.count > 0 {
+    _ = term_vlist_push(vl, rnd_estimate_wrapped_rows(hud.live_reasoning, prose_w), vh);
+  }
+  if hud.live_reply.count > 0 {
+    _ = term_vlist_push(vl, rnd_estimate_wrapped_rows(hud.live_reply, prose_w), vh);
+  }
+
+  vr := term_vlist_visible_range(vl, vh, 2);
+  model_disp := rnd_format_model_label(hud.model);
+
+  cur_y := 0;
+  max_transcript_y := safe_r - 5;
+  if ((vr.first == 0 && vr.offset_y == 0) || (span_count == 0 && hud.live_reply.count == 0)) && cur_y + 4 <= max_transcript_y {
+    cur_y = rnd_draw_welcome_card(g, clip, hud, model_disp, safe_c, cur_y);
+  }
+
+  vis_drawn := 0;
+  si := vr.first;
+  while si < vr.end_idx && si < span_count && cur_y < max_transcript_y {
+    skip_r := ifx si == vr.first && vr.offset_y > vr.first_y then cast(int) (vr.offset_y - vr.first_y) else 0;
+    vis_drawn += 1;
+    cur_y = rnd_draw_span(g, clip, rws[0].entries[..], rws[0].cout[si], safe_c, cur_y, max_transcript_y, skip_r);
+    si += 1;
+  }
+
+  if hud.live_reasoning.count > 0 && cur_y < max_transcript_y {
+    cur_y = rnd_draw_wrapped_text(g, clip, 1, "· ", TERM_DARKLIT_MUTED, 3, safe_c - 4, hud.live_reasoning, TERM_DARKLIT_MUTED, TERM_FACE_ITALIC, TERM_DARKLIT_GROUND, false, safe_c, cur_y, max_transcript_y, 0);
+  }
+  if hud.live_reply.count > 0 && cur_y < max_transcript_y {
+    cur_y = rnd_draw_wrapped_text(g, clip, 1, "● ", TERM_DARKLIT_ACCENT, 3, safe_c - 4, hud.live_reply, TERM_DARKLIT_PRIMARY, TERM_FACE_PLAIN, TERM_DARKLIT_GROUND, false, safe_c, cur_y, max_transcript_y, 0);
+  }
+
+  rnd_draw_overlays_and_hud(g, clip, rws, vr.following_tail, safe_c, safe_r, model_disp);
+
+  written := term_write_frame(g, plain != 0, out_frame);
+  issues := ifx run_audit != 0 then term_audit_darklit_frame(cast(string) out_frame[0..<written]) else 0;
+  if out_stats.count >= 5 {
+    out_stats[0] = cast(s64) written;
+    out_stats[1] = cast(s64) vis_drawn;
+    out_stats[2] = vr.total_y;
+    out_stats[3] = ifx vr.following_tail then 1 else 0;
+    out_stats[4] = cast(s64) issues;
+  }
+  return cast(s64) written;
+}
+
+#test "Darklit v2 workbench multi-row wrap, >508B OSC-52 chunk neutralization, and zero-alloc audit" #budget(heap_allocs = 0, stack_bytes = 262144) {
+  cells: [2880] TermCell;
+  g := term_grid(cells[..], 120, 24);
+  term_fill_ground_darklit(g);
+  clip := TermClip.{};
+
+  // Multi-row wrapped body + >508B OSC-52 neutralization
+  long_body := "First wrapped paragraph line one\nSecond line after newline";
+  #assert rnd_estimate_wrapped_rows(long_body, 20) == 4;
+  ny := rnd_draw_wrapped_text(g, clip, 1, "● ", TERM_DARKLIT_ACCENT, 3, 20, long_body, TERM_DARKLIT_PRIMARY, TERM_FACE_PLAIN, TERM_DARKLIT_GROUND, false, 120, 0, 19, 1);
+  #assert ny == 3;
+
+  out: [8192] u8;
+  n := term_write_frame(g, false, out[..]);
+  #assert n > 0 && term_audit_darklit_frame(cast(string) out[0..<n]) == 0;
+
+  plain_out: [4096] u8;
+  pn := term_write_frame(g, true, plain_out[..]);
+  ps := cast(string) plain_out[0..<pn];
+  #assert term_slice_contains(ps, "line one") && term_slice_contains(ps, "Second line");
+}

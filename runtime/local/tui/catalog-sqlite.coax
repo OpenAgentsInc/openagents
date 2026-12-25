@@ -1,0 +1,696 @@
+// WAL .session-catalog.sqlite reader/writer (via runtime dlopen libsqlite3
+// wrapped in @linear SqlDb / SqlStmt handles), FTS5 + punctuation-safe INSTR
+// search, and .jsonl / history.jsonl persistence for psi-coax (#15082).
+
+#load "session-dag.coax";
+
+SqlErr :: enum u8 {
+  OpenFailed = 1;
+  ExecFailed = 2;
+  PrepareFailed = 3;
+  BindFailed = 4;
+  StepFailed = 5;
+}
+
+SqlDb :: struct #must_consume {
+  packed: s64;
+}
+
+SqlStmt :: struct #must_consume {
+  packed: s64;
+}
+
+CatalogSessionRow :: struct {
+  session_id: DagSlice;
+  path: DagSlice;
+  cwd: DagSlice;
+  provider: DagSlice;
+  model: DagSlice;
+  started_at: DagSlice;
+  updated_at: DagSlice;
+  first_prompt: DagSlice;
+  turns: s64;
+  input_tokens: s64;
+  byte_len: s64;
+}
+
+CatalogSearchHit :: struct {
+  session_id: DagSlice;
+  cwd: DagSlice;
+  model: DagSlice;
+  turns: s64;
+  turn_number: s64;
+  entry_kind: DagSlice;
+  preview: DagSlice;
+}
+
+psi_str_to_tmp :: (s: string, tmp: [] u8) -> [] u8 {
+  n := ifx s.count <= tmp.count then s.count else tmp.count;
+  for i: 0..<n { tmp[i] = s[i]; }
+  return tmp[0..<n];
+}
+
+psi_fs_path_kind :: (path: string) -> s64 {
+  tmp: [4096] u8;
+  if path.count <= 0 || path.count >= 4096 { return 0; }
+  return psi_host_path_kind(psi_str_to_tmp(path, tmp[..]));
+}
+
+psi_fs_exists_file :: (path: string) -> bool {
+  return psi_fs_path_kind(path) == 1;
+}
+
+psi_fs_exists_dir :: (path: string) -> bool {
+  return psi_fs_path_kind(path) == 2;
+}
+
+psi_fs_mkdir_all :: (path: string) -> bool {
+  tmp: [4096] u8;
+  if path.count <= 0 || path.count >= 4096 { return false; }
+  return psi_host_mkdir_all(psi_str_to_tmp(path, tmp[..])) == 0;
+}
+
+psi_fs_write_bytes :: (path: string, data: [] u8, append_flag: bool, mode_octal: s64) -> bool {
+  tmp: [4096] u8;
+  if path.count <= 0 || path.count >= 4096 { return false; }
+  return psi_host_write_file(psi_str_to_tmp(path, tmp[..]), data, ifx append_flag then 1 else 0, mode_octal) >= 0;
+}
+
+psi_fs_read_guarded :: (path: string, dst: [] u8) -> int {
+  tmp: [4096] u8;
+  if path.count <= 0 || path.count >= 4096 { return -1; }
+  return cast(int) psi_host_read_guarded(psi_str_to_tmp(path, tmp[..]), dst);
+}
+
+psi_fs_read_owner_0600 :: (path: string, dst: [] u8) -> int {
+  tmp: [4096] u8;
+  if path.count <= 0 || path.count >= 4096 { return -1; }
+  return cast(int) psi_host_read_owner_0600(psi_str_to_tmp(path, tmp[..]), dst);
+}
+
+psi_sessions_dir_for_home :: (home_dir: string, dst: [] u8) -> string {
+  return psi_join_path2(home_dir, ".openagents/psionic-code/sessions", dst);
+}
+
+psi_catalog_db_path_for_home :: (home_dir: string, dst: [] u8) -> string {
+  return psi_join_path2(home_dir, ".openagents/psionic-code/sessions/.session-catalog.sqlite", dst);
+}
+
+psi_history_jsonl_path_for_home :: (home_dir: string, dst: [] u8) -> string {
+  return psi_join_path2(home_dir, ".openagents/psionic-code/history.jsonl", dst);
+}
+
+psi_is_session_jsonl_name :: (name: string) -> bool {
+  return psi_str_ends(name, ".jsonl")
+      && name != ".session-catalog.sqlite"
+      && name != "catalog.sqlite"
+      && !psi_str_ends(name, ".atif.jsonl")
+      && !psi_str_ends(name, ".atif-e.jsonl");
+}
+
+psi_is_simple_fts_word :: (q: string) -> bool {
+  if q.count == 0 { return false; }
+  for i: 0..<q.count {
+    b := q[i];
+    ok := (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == ' ';
+    if !ok { return false; }
+  }
+  return true;
+}
+
+// ---------------- @linear SQLite3 Wrappers ----------------
+
+sql_db_open :: (path: string, readonly_flag: bool) -> Result(SqlDb, SqlErr) {
+  tmp: [4096] u8;
+  if path.count <= 0 || path.count >= 4096 {
+    return Result(SqlDb, SqlErr).{err = SqlErr.OpenFailed};
+  }
+  packed := psi_host_sql_open(psi_str_to_tmp(path, tmp[..]), ifx readonly_flag then 1 else 0);
+  if packed <= 0 {
+    return Result(SqlDb, SqlErr).{err = SqlErr.OpenFailed};
+  }
+  return Result(SqlDb, SqlErr).{ok = SqlDb.{packed = packed}};
+}
+
+sql_db_close :: (consume db: SqlDb) {
+  if db.packed > 0 {
+    _ = psi_host_sql_close(db.packed);
+  }
+}
+
+sql_db_exec :: (ref db: SqlDb, sql: string) -> Result(void, SqlErr) {
+  tmp: [4096] u8;
+  if sql.count <= 0 || sql.count >= 4096 {
+    return Result(void, SqlErr).{err = SqlErr.ExecFailed};
+  }
+  if psi_host_sql_exec(db.packed, psi_str_to_tmp(sql, tmp[..])) != 0 {
+    return Result(void, SqlErr).{err = SqlErr.ExecFailed};
+  }
+  return Result(void, SqlErr).{ok};
+}
+
+sql_db_last_rowid :: (ref db: SqlDb) -> s64 {
+  return psi_host_sql_last_rowid(db.packed);
+}
+
+sql_stmt_prepare :: (ref db: SqlDb, sql: string) -> Result(SqlStmt, SqlErr) {
+  tmp: [4096] u8;
+  if sql.count <= 0 || sql.count >= 4096 {
+    return Result(SqlStmt, SqlErr).{err = SqlErr.PrepareFailed};
+  }
+  packed := psi_host_sql_prepare(db.packed, psi_str_to_tmp(sql, tmp[..]));
+  if packed <= 0 {
+    return Result(SqlStmt, SqlErr).{err = SqlErr.PrepareFailed};
+  }
+  return Result(SqlStmt, SqlErr).{ok = SqlStmt.{packed = packed}};
+}
+
+sql_stmt_finalize :: (consume stmt: SqlStmt) {
+  if stmt.packed > 0 {
+    _ = psi_host_sql_finalize(stmt.packed);
+  }
+}
+
+sql_stmt_bind_text :: (ref stmt: SqlStmt, idx1: int, val: string, scratch_tmp: [] u8) -> Result(void, SqlErr) {
+  v := psi_str_to_tmp(val, scratch_tmp);
+  if psi_host_sql_bind_text(stmt.packed, cast(s64) idx1, v) != 0 {
+    return Result(void, SqlErr).{err = SqlErr.BindFailed};
+  }
+  return Result(void, SqlErr).{ok};
+}
+
+sql_stmt_bind_int64 :: (ref stmt: SqlStmt, idx1: int, val: s64) -> Result(void, SqlErr) {
+  if psi_host_sql_bind_int64(stmt.packed, cast(s64) idx1, val) != 0 {
+    return Result(void, SqlErr).{err = SqlErr.BindFailed};
+  }
+  return Result(void, SqlErr).{ok};
+}
+
+sql_stmt_bind_double :: (ref stmt: SqlStmt, idx1: int, val: f64) -> Result(void, SqlErr) {
+  if psi_host_sql_bind_double(stmt.packed, cast(s64) idx1, val) != 0 {
+    return Result(void, SqlErr).{err = SqlErr.BindFailed};
+  }
+  return Result(void, SqlErr).{ok};
+}
+
+// Returns 1 on SQLITE_ROW, 0 on SQLITE_DONE, < 0 on error.
+sql_stmt_step_raw :: (ref stmt: SqlStmt) -> s64 {
+  return psi_host_sql_step(stmt.packed);
+}
+
+sql_stmt_col_int64 :: (ref stmt: SqlStmt, col0: int) -> s64 {
+  return psi_host_sql_col_int64(stmt.packed, cast(s64) col0);
+}
+
+sql_stmt_col_slice :: (ref stmt: SqlStmt, col0: int, arena: [] u8, used: [] int) -> DagSlice {
+  at := used[0];
+  if at >= arena.count { return dag_slice_empty(); }
+  got := cast(int) psi_host_sql_col_text(stmt.packed, cast(s64) col0, arena[at..<arena.count]);
+  if got <= 0 { return dag_slice_empty(); }
+  used[0] = at + got;
+  return DagSlice.{off = cast(s32) (-(at + 1)), len = cast(s32) got};
+}
+
+// ---------------- Schema, List, Search & Upsert ----------------
+
+psi_ensure_catalog_schema :: (ref db: SqlDb) -> Result(void, SqlErr) {
+  try sql_db_exec(db, "PRAGMA journal_mode = WAL");
+  try sql_db_exec(db, "PRAGMA synchronous = NORMAL");
+  try sql_db_exec(db, "PRAGMA foreign_keys = ON");
+  try sql_db_exec(db, "CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY NOT NULL, name TEXT NOT NULL, applied_at_ms INTEGER NOT NULL)");
+  mig_stmt := try sql_stmt_prepare(db, "INSERT OR IGNORE INTO schema_migrations(version, name, applied_at_ms) VALUES (1, '0001_session_catalog_v1', ?1)");
+  {
+    defer sql_stmt_finalize(mig_stmt);
+    now_ms := psi_host_wall_ms();
+    try sql_stmt_bind_int64(mig_stmt, 1, ifx now_ms > 0 then now_ms else 1);
+    _ = sql_stmt_step_raw(mig_stmt);
+  }
+  try sql_db_exec(db, "CREATE TABLE IF NOT EXISTS sessions (session_id TEXT PRIMARY KEY NOT NULL, file_path TEXT NOT NULL UNIQUE, file_name TEXT NOT NULL, cwd TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL, started_at TEXT NOT NULL, updated_at TEXT NOT NULL, sort_ts_ms REAL NOT NULL, turns INTEGER NOT NULL DEFAULT 0, first_prompt TEXT NOT NULL DEFAULT '', session_name TEXT, tags_json TEXT NOT NULL DEFAULT '[]', total_tokens INTEGER NOT NULL DEFAULT 0, parent_session_id TEXT, is_subagent INTEGER NOT NULL DEFAULT 0, file_mtime_ms REAL NOT NULL DEFAULT 0, file_size_bytes INTEGER NOT NULL DEFAULT 0, fts_indexed INTEGER NOT NULL DEFAULT 0)");
+  try sql_db_exec(db, "CREATE INDEX IF NOT EXISTS idx_sessions_sort ON sessions(is_subagent, sort_ts_ms DESC, file_name DESC)");
+  try sql_db_exec(db, "CREATE INDEX IF NOT EXISTS idx_sessions_cwd_sort ON sessions(is_subagent, cwd, sort_ts_ms DESC, file_name DESC)");
+  try sql_db_exec(db, "CREATE TABLE IF NOT EXISTS session_fts_entries (rowid INTEGER PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE, source_key TEXT NOT NULL UNIQUE, turn_number INTEGER NOT NULL DEFAULT 0, entry_kind TEXT NOT NULL, preview TEXT NOT NULL DEFAULT '')");
+  try sql_db_exec(db, "CREATE INDEX IF NOT EXISTS idx_session_fts_entries_session_turn ON session_fts_entries(session_id, turn_number)");
+  // Match migrations.ts:363-370 (prefix = '2 3'): try compact contentless_delete=1 first, then contentful fallback!
+  if !is_ok(sql_db_exec(db, "CREATE VIRTUAL TABLE IF NOT EXISTS session_messages_fts USING fts5(title, tags, user_text, assistant_text, summary_text, content = '', contentless_delete = 1, tokenize = 'porter unicode61 remove_diacritics 2', prefix = '2 3')")) {
+    _ = is_ok(sql_db_exec(db, "CREATE VIRTUAL TABLE IF NOT EXISTS session_messages_fts USING fts5(title, tags, user_text, assistant_text, summary_text, tokenize = 'porter unicode61 remove_diacritics 2', prefix = '2 3')"));
+  }
+  _ = is_ok(sql_db_exec(db, "CREATE TRIGGER IF NOT EXISTS trg_sessions_cleanup_fts BEFORE DELETE ON sessions BEGIN DELETE FROM session_messages_fts WHERE rowid IN (SELECT rowid FROM session_fts_entries WHERE session_id = OLD.session_id); END"));
+  try sql_db_exec(db, "CREATE TABLE IF NOT EXISTS session_claims (session_id TEXT PRIMARY KEY NOT NULL, holder_id TEXT NOT NULL, pid INTEGER NOT NULL, claimed_at_ms INTEGER NOT NULL, heartbeat_at_ms INTEGER NOT NULL, status TEXT NOT NULL CHECK (status IN ('active', 'draining', 'released')))");
+  return Result(void, SqlErr).{ok};
+}
+
+psi_list_catalog_sessions_sql :: (
+  db_path: string,
+  cwd_filter: string,
+  limit: int,
+  arena: [] u8,
+  used: [] int,
+  out_rows: [] CatalogSessionRow
+) -> Result(int, SqlErr) {
+  db := try sql_db_open(db_path, true);
+  defer sql_db_close(db);
+
+  cap := cast(s64) (ifx limit <= 0 then 50 else ifx limit > out_rows.count then out_rows.count else limit);
+  bind_tmp: [4096] u8;
+  sql_str := ifx cwd_filter.count == 0
+    then "SELECT session_id, file_path, cwd, provider, model, started_at, updated_at, first_prompt, turns, total_tokens, file_size_bytes FROM sessions WHERE is_subagent = 0 ORDER BY sort_ts_ms DESC, file_name DESC LIMIT ?1"
+    else "SELECT session_id, file_path, cwd, provider, model, started_at, updated_at, first_prompt, turns, total_tokens, file_size_bytes FROM sessions WHERE is_subagent = 0 AND cwd = ?1 ORDER BY sort_ts_ms DESC, file_name DESC LIMIT ?2";
+
+  stmt := try sql_stmt_prepare(db, sql_str);
+  defer sql_stmt_finalize(stmt);
+
+  if cwd_filter.count == 0 {
+    try sql_stmt_bind_int64(stmt, 1, cap);
+  } else {
+    try sql_stmt_bind_text(stmt, 1, cwd_filter, bind_tmp[..]);
+    try sql_stmt_bind_int64(stmt, 2, cap);
+  }
+
+  n := 0;
+  while n < out_rows.count {
+    rc := sql_stmt_step_raw(stmt);
+    if rc == 0 { break; }
+    if rc < 0 { return Result(int, SqlErr).{err = SqlErr.StepFailed}; }
+    out_rows[n] = CatalogSessionRow.{
+      session_id = sql_stmt_col_slice(stmt, 0, arena, used),
+      path = sql_stmt_col_slice(stmt, 1, arena, used),
+      cwd = sql_stmt_col_slice(stmt, 2, arena, used),
+      provider = sql_stmt_col_slice(stmt, 3, arena, used),
+      model = sql_stmt_col_slice(stmt, 4, arena, used),
+      started_at = sql_stmt_col_slice(stmt, 5, arena, used),
+      updated_at = sql_stmt_col_slice(stmt, 6, arena, used),
+      first_prompt = sql_stmt_col_slice(stmt, 7, arena, used),
+      turns = sql_stmt_col_int64(stmt, 8),
+      input_tokens = sql_stmt_col_int64(stmt, 9),
+      byte_len = sql_stmt_col_int64(stmt, 10),
+    };
+    n += 1;
+  }
+  return Result(int, SqlErr).{ok = n};
+}
+
+psi_collect_search_stmt :: (
+  ref stmt: SqlStmt,
+  arena: [] u8,
+  used: [] int,
+  out_hits: [] CatalogSearchHit
+) -> int {
+  n := 0;
+  while n < out_hits.count {
+    rc := sql_stmt_step_raw(stmt);
+    if rc <= 0 { break; }
+    out_hits[n] = CatalogSearchHit.{
+      session_id = sql_stmt_col_slice(stmt, 0, arena, used),
+      cwd = sql_stmt_col_slice(stmt, 1, arena, used),
+      model = sql_stmt_col_slice(stmt, 2, arena, used),
+      turns = sql_stmt_col_int64(stmt, 3),
+      turn_number = sql_stmt_col_int64(stmt, 4),
+      entry_kind = sql_stmt_col_slice(stmt, 5, arena, used),
+      preview = sql_stmt_col_slice(stmt, 6, arena, used),
+    };
+    n += 1;
+  }
+  return n;
+}
+
+psi_search_catalog_sessions_sql :: (
+  db_path: string,
+  query_text: string,
+  cwd_filter: string,
+  limit: int,
+  arena: [] u8,
+  used: [] int,
+  out_hits: [] CatalogSearchHit
+) -> Result(int, SqlErr) {
+  trimmed := psi_str_trim(query_text);
+  if trimmed.count == 0 {
+    return Result(int, SqlErr).{ok = 0};
+  }
+
+  db := try sql_db_open(db_path, true);
+  defer sql_db_close(db);
+
+  cap := cast(s64) (ifx limit <= 0 then 20 else ifx limit > out_hits.count then out_hits.count else limit);
+  bind_tmp: [4096] u8;
+
+  // 1. Try FTS5 MATCH when query is alphanumeric; punctuation queries ("c++", "tui/transcriptController.ts")
+  //    or zero FTS5 matches fall through cleanly to exact substring INSTR!
+  if psi_is_simple_fts_word(trimmed) {
+    fts_buf: [512] u8;
+    fw: [1] ByteWriter; fw[0] = bw_init(fts_buf[..]);
+    bw_put_byte(fw[..], '"');
+    bw_put_str(fw[..], trimmed);
+    bw_put_str(fw[..], "\"*");
+    fts_q := bw_string(fw[..]);
+
+    fts_sql := ifx cwd_filter.count == 0
+      then "SELECT s.session_id, s.cwd, s.model, s.turns, e.turn_number, e.entry_kind, e.preview FROM session_messages_fts f JOIN session_fts_entries e ON e.rowid = f.rowid JOIN sessions s ON s.session_id = e.session_id WHERE session_messages_fts MATCH ?1 ORDER BY s.sort_ts_ms DESC LIMIT ?2"
+      else "SELECT s.session_id, s.cwd, s.model, s.turns, e.turn_number, e.entry_kind, e.preview FROM session_messages_fts f JOIN session_fts_entries e ON e.rowid = f.rowid JOIN sessions s ON s.session_id = e.session_id WHERE session_messages_fts MATCH ?1 AND s.cwd = ?2 ORDER BY s.sort_ts_ms DESC LIMIT ?3";
+
+    switch sql_stmt_prepare(db, fts_sql) {
+      case ok(fstmt) {
+        defer sql_stmt_finalize(fstmt);
+        ok_b := false;
+        if cwd_filter.count == 0 {
+          ok_b = is_ok(sql_stmt_bind_text(fstmt, 1, fts_q, bind_tmp[..])) && is_ok(sql_stmt_bind_int64(fstmt, 2, cap));
+        } else {
+          ok_b = is_ok(sql_stmt_bind_text(fstmt, 1, fts_q, bind_tmp[..]))
+              && is_ok(sql_stmt_bind_text(fstmt, 2, cwd_filter, bind_tmp[..]))
+              && is_ok(sql_stmt_bind_int64(fstmt, 3, cap));
+        }
+        if ok_b {
+          got_fts := psi_collect_search_stmt(fstmt, arena, used, out_hits);
+          if got_fts > 0 {
+            return Result(int, SqlErr).{ok = got_fts};
+          }
+        }
+      }
+      case err(e) {}
+    }
+  }
+
+  // 2. Punctuation-safe INSTR fallback over session_fts_entries + sessions
+  instr_sql := ifx cwd_filter.count == 0
+    then "SELECT s.session_id, s.cwd, s.model, s.turns, e.turn_number, e.entry_kind, e.preview FROM session_fts_entries e JOIN sessions s ON s.session_id = e.session_id WHERE INSTR(LOWER(e.preview), LOWER(?1)) > 0 OR INSTR(LOWER(s.first_prompt), LOWER(?1)) > 0 ORDER BY s.sort_ts_ms DESC, e.turn_number DESC LIMIT ?2"
+    else "SELECT s.session_id, s.cwd, s.model, s.turns, e.turn_number, e.entry_kind, e.preview FROM session_fts_entries e JOIN sessions s ON s.session_id = e.session_id WHERE (INSTR(LOWER(e.preview), LOWER(?1)) > 0 OR INSTR(LOWER(s.first_prompt), LOWER(?1)) > 0) AND s.cwd = ?2 ORDER BY s.sort_ts_ms DESC, e.turn_number DESC LIMIT ?3";
+
+  istmt := try sql_stmt_prepare(db, instr_sql);
+  defer sql_stmt_finalize(istmt);
+
+  if cwd_filter.count == 0 {
+    try sql_stmt_bind_text(istmt, 1, trimmed, bind_tmp[..]);
+    try sql_stmt_bind_int64(istmt, 2, cap);
+  } else {
+    try sql_stmt_bind_text(istmt, 1, trimmed, bind_tmp[..]);
+    try sql_stmt_bind_text(istmt, 2, cwd_filter, bind_tmp[..]);
+    try sql_stmt_bind_int64(istmt, 3, cap);
+  }
+
+  got := psi_collect_search_stmt(istmt, arena, used, out_hits);
+  return Result(int, SqlErr).{ok = got};
+}
+
+psi_entry_kind_name :: (kind: u8) -> string {
+  if kind == DAG_ENTRY_USER_PROMPT        { return "user"; }
+  if kind == DAG_ENTRY_ASSISTANT_TURN     { return "assistant"; }
+  if kind == DAG_ENTRY_TOOL_CALL          { return "tool"; }
+  if kind == DAG_ENTRY_ASSISTANT_THINKING { return "reasoning"; }
+  if kind == DAG_ENTRY_COMPACTION         { return "summary"; }
+  return "error";
+}
+
+psi_upsert_catalog_tx_body :: (
+  ref db: SqlDb,
+  loaded: LoadedSessionView,
+  entries: [] const DagEntry,
+  sort_ts_ms: f64
+) -> Result(void, SqlErr) {
+  bind_tmp: [16384] u8;
+  now_iso_buf: [32] u8;
+  now_iso := psi_now_iso8601(now_iso_buf[..]);
+  sid := dag_slice_str(loaded.raw, loaded.scratch, loaded.summary.session_id);
+  spath := dag_slice_str(loaded.raw, loaded.scratch, loaded.summary.path);
+  fname := psi_file_basename(spath);
+  cwd_s := dag_slice_str(loaded.raw, loaded.scratch, loaded.summary.cwd);
+  prov_s := dag_slice_str(loaded.raw, loaded.scratch, loaded.summary.provider);
+  mdl_s := dag_slice_str(loaded.raw, loaded.scratch, loaded.summary.model);
+  started_raw := dag_slice_str(loaded.raw, loaded.scratch, loaded.summary.started_at);
+  started_s := ifx started_raw.count > 0 then started_raw else now_iso;
+  updated_raw := dag_slice_str(loaded.raw, loaded.scratch, loaded.summary.updated_at);
+  updated_s := ifx updated_raw.count > 0 then updated_raw else started_s;
+  fp_s := dag_slice_str(loaded.raw, loaded.scratch, loaded.summary.first_prompt);
+  tot_tok := loaded.summary.input_tokens + loaded.summary.output_tokens;
+
+  up_stmt := try sql_stmt_prepare(
+    db,
+    "INSERT INTO sessions (session_id, file_path, file_name, cwd, provider, model, started_at, updated_at, sort_ts_ms, turns, first_prompt, total_tokens, file_mtime_ms, file_size_bytes, fts_indexed) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?9, ?13, 1) ON CONFLICT(session_id) DO UPDATE SET file_path = excluded.file_path, cwd = excluded.cwd, provider = excluded.provider, model = excluded.model, updated_at = excluded.updated_at, sort_ts_ms = excluded.sort_ts_ms, turns = excluded.turns, first_prompt = excluded.first_prompt, total_tokens = excluded.total_tokens, file_mtime_ms = excluded.file_mtime_ms, file_size_bytes = excluded.file_size_bytes, fts_indexed = 1"
+  );
+  {
+    defer sql_stmt_finalize(up_stmt);
+    try sql_stmt_bind_text(up_stmt, 1, sid, bind_tmp[..]);
+    try sql_stmt_bind_text(up_stmt, 2, spath, bind_tmp[..]);
+    try sql_stmt_bind_text(up_stmt, 3, fname, bind_tmp[..]);
+    try sql_stmt_bind_text(up_stmt, 4, cwd_s, bind_tmp[..]);
+    try sql_stmt_bind_text(up_stmt, 5, prov_s, bind_tmp[..]);
+    try sql_stmt_bind_text(up_stmt, 6, mdl_s, bind_tmp[..]);
+    try sql_stmt_bind_text(up_stmt, 7, started_s, bind_tmp[..]);
+    try sql_stmt_bind_text(up_stmt, 8, updated_s, bind_tmp[..]);
+    try sql_stmt_bind_double(up_stmt, 9, sort_ts_ms);
+    try sql_stmt_bind_int64(up_stmt, 10, loaded.summary.turns);
+    try sql_stmt_bind_text(up_stmt, 11, fp_s, bind_tmp[..]);
+    try sql_stmt_bind_int64(up_stmt, 12, tot_tok);
+    try sql_stmt_bind_int64(up_stmt, 13, loaded.summary.byte_len);
+    if sql_stmt_step_raw(up_stmt) < 0 {
+      return Result(void, SqlErr).{err = SqlErr.StepFailed};
+    }
+  }
+
+  switch sql_stmt_prepare(db, "DELETE FROM session_messages_fts WHERE rowid IN (SELECT rowid FROM session_fts_entries WHERE session_id = ?1)") {
+    case ok(d_fts) {
+      defer sql_stmt_finalize(d_fts);
+      if is_ok(sql_stmt_bind_text(d_fts, 1, sid, bind_tmp[..])) {
+        _ = sql_stmt_step_raw(d_fts);
+      }
+    }
+    case err(e) {}
+  }
+
+  del_ent := try sql_stmt_prepare(db, "DELETE FROM session_fts_entries WHERE session_id = ?1");
+  {
+    defer sql_stmt_finalize(del_ent);
+    try sql_stmt_bind_text(del_ent, 1, sid, bind_tmp[..]);
+    if sql_stmt_step_raw(del_ent) < 0 {
+      return Result(void, SqlErr).{err = SqlErr.StepFailed};
+    }
+  }
+
+  for i: 0..<loaded.entry_count {
+    e := entries[i];
+    kind_s := psi_entry_kind_name(e.kind);
+    body_s := dag_slice_str(loaded.raw, loaded.scratch, e.body);
+
+    sk_buf: [256] u8;
+    skw: [1] ByteWriter; skw[0] = bw_init(sk_buf[..]);
+    bw_put_str(skw[..], sid);
+    bw_put_byte(skw[..], ':');
+    bw_put_s64(skw[..], cast(s64) i);
+    bw_put_byte(skw[..], ':');
+    bw_put_str(skw[..], kind_s);
+    src_key := bw_string(skw[..]);
+
+    ins_e := try sql_stmt_prepare(db, "INSERT INTO session_fts_entries (session_id, source_key, turn_number, entry_kind, preview) VALUES (?1, ?2, ?3, ?4, ?5)");
+    {
+      defer sql_stmt_finalize(ins_e);
+      try sql_stmt_bind_text(ins_e, 1, sid, bind_tmp[..]);
+      try sql_stmt_bind_text(ins_e, 2, src_key, bind_tmp[..]);
+      try sql_stmt_bind_int64(ins_e, 3, cast(s64) e.turn);
+      try sql_stmt_bind_text(ins_e, 4, kind_s, bind_tmp[..]);
+      try sql_stmt_bind_text(ins_e, 5, body_s, bind_tmp[..]);
+      if sql_stmt_step_raw(ins_e) < 0 {
+        return Result(void, SqlErr).{err = SqlErr.StepFailed};
+      }
+    }
+
+    row_id := sql_db_last_rowid(db);
+    u_txt := ifx e.kind == DAG_ENTRY_USER_PROMPT then body_s else "";
+    a_txt := ifx e.kind != DAG_ENTRY_USER_PROMPT then body_s else "";
+
+    switch sql_stmt_prepare(db, "INSERT INTO session_messages_fts (rowid, title, tags, user_text, assistant_text, summary_text) VALUES (?1, ?2, '', ?3, ?4, '')") {
+      case ok(ins_f) {
+        defer sql_stmt_finalize(ins_f);
+        if is_ok(sql_stmt_bind_int64(ins_f, 1, row_id))
+            && is_ok(sql_stmt_bind_text(ins_f, 2, fp_s, bind_tmp[..]))
+            && is_ok(sql_stmt_bind_text(ins_f, 3, u_txt, bind_tmp[..]))
+            && is_ok(sql_stmt_bind_text(ins_f, 4, a_txt, bind_tmp[..])) {
+          _ = sql_stmt_step_raw(ins_f);
+        }
+      }
+      case err(e2) {}
+    }
+  }
+  return Result(void, SqlErr).{ok};
+}
+
+psi_upsert_session_into_catalog_sql :: (
+  db_path: string,
+  loaded: LoadedSessionView,
+  entries: [] const DagEntry,
+  sort_ts_ms: f64
+) -> Result(void, SqlErr) {
+  db := try sql_db_open(db_path, false);
+  defer sql_db_close(db);
+  try psi_ensure_catalog_schema(db);
+
+  try sql_db_exec(db, "BEGIN IMMEDIATE");
+  switch psi_upsert_catalog_tx_body(db, loaded, entries, sort_ts_ms) {
+    case ok {
+      if !is_ok(sql_db_exec(db, "COMMIT")) {
+        _ = is_ok(sql_db_exec(db, "ROLLBACK"));
+        return Result(void, SqlErr).{err = SqlErr.ExecFailed};
+      }
+    }
+    case err(tx_e) {
+      _ = is_ok(sql_db_exec(db, "ROLLBACK"));
+      return Result(void, SqlErr).{err = tx_e};
+    }
+  }
+
+  _ = is_ok(sql_db_exec(db, "PRAGMA wal_checkpoint(PASSIVE)"));
+  return Result(void, SqlErr).{ok};
+}
+
+// ---------------- Prompt History & Local Turn .jsonl Persistence ----------------
+
+psi_append_prompt_history_record :: (
+  home_dir: string,
+  display_text: string,
+  project_cwd: string,
+  session_id: string,
+  ts_ms: s64
+) -> bool {
+  trimmed := psi_str_trim(display_text);
+  if trimmed.count == 0 { return true; }
+  pc_buf: [4096] u8;
+  pc_dir := psi_join_path2(home_dir, ".openagents/psionic-code", pc_buf[..]);
+  if !psi_fs_mkdir_all(pc_dir) { return false; }
+
+  hp_buf: [4096] u8;
+  hpath := psi_history_jsonl_path_for_home(home_dir, hp_buf[..]);
+  mode := ifx psi_str_starts(trimmed, "!") then "bash"
+          else ifx psi_str_starts(trimmed, "/") then "command"
+          else "prompt";
+
+  line_buf: [16384] u8;
+  w: [1] ByteWriter; w[0] = bw_init(line_buf[..]);
+  bw_put_str(w[..], "{\"display\":");
+  bw_put_json_str(w[..], display_text);
+  bw_put_str(w[..], ",\"timestamp\":");
+  bw_put_s64(w[..], ts_ms);
+  if project_cwd.count > 0 {
+    bw_put_str(w[..], ",\"project\":");
+    bw_put_json_str(w[..], project_cwd);
+  }
+  if session_id.count > 0 {
+    bw_put_str(w[..], ",\"sessionId\":");
+    bw_put_json_str(w[..], session_id);
+  }
+  bw_put_str(w[..], ",\"mode\":");
+  bw_put_json_str(w[..], mode);
+  bw_put_str(w[..], "}\n");
+  return psi_fs_write_bytes(hpath, bw_view(w[..]), true, 0x180);
+}
+
+LocalTurnWriteSpec :: struct {
+  home_dir: string;
+  session_id: string;
+  cwd: string;
+  provider: string;
+  model: string;
+  base_url: string;
+  ts_rfc3339: string;
+  prev_uuid: string;
+  prompt: string;
+  reasoning: string;
+  reply: string;
+  turn_num: s64;
+  in_tokens: s64;
+  out_tokens: s64;
+}
+
+psi_write_local_turn_session_jsonl :: (
+  spec: LocalTurnWriteSpec,
+  out_path_buf: [] u8,
+  out_leaf_buf: [] u8
+) -> bool {
+  sdir_buf: [4096] u8;
+  sdir := psi_sessions_dir_for_home(spec.home_dir, sdir_buf[..]);
+  if !psi_fs_mkdir_all(sdir) { return false; }
+
+  fn_buf: [512] u8;
+  fw: [1] ByteWriter; fw[0] = bw_init(fn_buf[..]);
+  bw_put_str(fw[..], spec.session_id);
+  bw_put_str(fw[..], ".jsonl");
+  spath := psi_join_path2(sdir, bw_string(fw[..]), out_path_buf);
+
+  existed := psi_fs_exists_file(spath);
+  rec_buf: [65536] u8;
+  w: [1] ByteWriter; w[0] = bw_init(rec_buf[..]);
+
+  pu_buf: [256] u8;
+  parent_u := spec.prev_uuid;
+  if !existed {
+    pw: [1] ByteWriter; pw[0] = bw_init(pu_buf[..]);
+    bw_put_str(pw[..], spec.session_id);
+    bw_put_str(pw[..], "-u0");
+    parent_u = bw_string(pw[..]);
+
+    bw_put_str(w[..], "{\"type\":\"session_start\",\"uuid\":");
+    bw_put_json_str(w[..], parent_u);
+    bw_put_str(w[..], ",\"parentUuid\":null,\"ts\":");
+    bw_put_json_str(w[..], spec.ts_rfc3339);
+    bw_put_str(w[..], ",\"sessionId\":");
+    bw_put_json_str(w[..], spec.session_id);
+    bw_put_str(w[..], ",\"cwd\":");
+    bw_put_json_str(w[..], spec.cwd);
+    bw_put_str(w[..], ",\"provider\":");
+    bw_put_json_str(w[..], spec.provider);
+    bw_put_str(w[..], ",\"model\":");
+    bw_put_json_str(w[..], spec.model);
+    bw_put_str(w[..], ",\"baseUrl\":");
+    bw_put_json_str(w[..], spec.base_url);
+    bw_put_str(w[..], "}\n");
+  }
+
+  uu_buf: [256] u8;
+  uw: [1] ByteWriter; uw[0] = bw_init(uu_buf[..]);
+  bw_put_str(uw[..], spec.session_id);
+  bw_put_str(uw[..], "-t");
+  bw_put_s64(uw[..], spec.turn_num);
+  bw_put_str(uw[..], "-u");
+  u_user := bw_string(uw[..]);
+
+  aw: [1] ByteWriter; aw[0] = bw_init(out_leaf_buf);
+  bw_put_str(aw[..], spec.session_id);
+  bw_put_str(aw[..], "-t");
+  bw_put_s64(aw[..], spec.turn_num);
+  bw_put_str(aw[..], "-a");
+  u_asst := bw_string(aw[..]);
+
+  bw_put_str(w[..], "{\"type\":\"user_prompt\",\"uuid\":");
+  bw_put_json_str(w[..], u_user);
+  bw_put_str(w[..], ",\"parentUuid\":");
+  if parent_u.count == 0 {
+    bw_put_str(w[..], "null");
+  } else {
+    bw_put_json_str(w[..], parent_u);
+  }
+  bw_put_str(w[..], ",\"ts\":");
+  bw_put_json_str(w[..], spec.ts_rfc3339);
+  bw_put_str(w[..], ",\"turn\":");
+  bw_put_s64(w[..], spec.turn_num);
+  bw_put_str(w[..], ",\"prompt\":");
+  bw_put_json_str(w[..], spec.prompt);
+  bw_put_str(w[..], "}\n");
+
+  bw_put_str(w[..], "{\"type\":\"assistant_turn\",\"uuid\":");
+  bw_put_json_str(w[..], u_asst);
+  bw_put_str(w[..], ",\"parentUuid\":");
+  bw_put_json_str(w[..], u_user);
+  bw_put_str(w[..], ",\"ts\":");
+  bw_put_json_str(w[..], spec.ts_rfc3339);
+  bw_put_str(w[..], ",\"turn\":");
+  bw_put_s64(w[..], spec.turn_num);
+  bw_put_str(w[..], ",\"text\":");
+  bw_put_json_str(w[..], spec.reply);
+  if spec.reasoning.count > 0 {
+    bw_put_str(w[..], ",\"reasoning\":");
+    bw_put_json_str(w[..], spec.reasoning);
+  }
+  bw_put_str(w[..], ",\"usage\":{\"inputTokens\":");
+  bw_put_s64(w[..], spec.in_tokens);
+  bw_put_str(w[..], ",\"outputTokens\":");
+  bw_put_s64(w[..], spec.out_tokens);
+  bw_put_str(w[..], "}}\n");
+
+  return psi_fs_write_bytes(spath, bw_view(w[..]), existed, 0x180);
+}

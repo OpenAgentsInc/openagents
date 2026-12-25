@@ -1,0 +1,1099 @@
+// Loopback-only HTTP/1.1 + chunked SSE transport (@linear LoopbackSock / SseStream)
+// and PsionicDaemonServer (0600 service.json) client for psi-coax (#15082).
+
+#load "@coax/json/json.coax";
+#load "catalog-sqlite.coax";
+
+LoopbackErr :: enum u8 {
+  NonLoopbackBlocked = 1;
+  InvalidUrl = 2;
+  ConnectFailed = 3;
+  IoFailed = 4;
+  MalformedHttp = 5;
+  HttpStatus = 6;
+}
+
+LOOPBACK_HOST_IPV4      :: cast(u8) 0;
+LOOPBACK_HOST_IPV6      :: cast(u8) 1;
+LOOPBACK_HOST_LOCALHOST :: cast(u8) 2;
+
+ParsedLoopbackUrl :: struct {
+  host_kind: u8;
+  port: s32;
+  base_path: DagSlice;
+}
+
+LoopbackSock :: struct #must_consume {
+  fd: s64;
+}
+
+HttpReqSpec :: struct {
+  method: string;
+  base_url: string;
+  path_and_query: string;
+  bearer_token: string;
+  directory_header: string;
+  body_json: string;
+}
+
+HttpRespView :: struct {
+  status: s32;
+  body_len: int;
+}
+
+SseBufState :: struct {
+  raw_len: int;
+  raw_cursor: int;
+  sse_len: int;
+  header_parsed: bool;
+  is_chunked: bool;
+  eof_reached: bool;
+  http_status: s32;
+}
+
+SseStream :: struct #must_consume {
+  fd: s64;
+}
+
+DaemonReg :: struct {
+  url_buf: [256] u8;
+  url_len: int;
+  token_buf: [256] u8;
+  token_len: int;
+  ver_buf: [64] u8;
+  ver_len: int;
+  port: s32;
+  pid: s64;
+}
+
+DaemonSessionItem :: struct {
+  id_buf: [128] u8;
+  id_len: int;
+  status_buf: [32] u8;
+  status_len: int;
+  cwd_buf: [256] u8;
+  cwd_len: int;
+  model_buf: [128] u8;
+  model_len: int;
+  provider_buf: [64] u8;
+  provider_len: int;
+  perm_buf: [32] u8;
+  perm_len: int;
+  turns: s64;
+  latest_seq: s64;
+}
+
+WIRE_EV_OTHER             :: cast(u8) 0;
+WIRE_EV_SESSION_CREATED   :: cast(u8) 1;
+WIRE_EV_TURN_START        :: cast(u8) 2;
+WIRE_EV_STATUS_NOTICE     :: cast(u8) 3;
+WIRE_EV_TEXT_DELTA        :: cast(u8) 4;
+WIRE_EV_REASONING_DELTA   :: cast(u8) 5;
+WIRE_EV_TOOL_START        :: cast(u8) 6;
+WIRE_EV_TOOL_PROGRESS     :: cast(u8) 7;
+WIRE_EV_TOOL_END          :: cast(u8) 8;
+WIRE_EV_ROUND_DONE        :: cast(u8) 9;
+WIRE_EV_APPROVAL_REQUIRED :: cast(u8) 10;
+WIRE_EV_APPROVAL_RESOLVED :: cast(u8) 11;
+WIRE_EV_SESSION_REWOUND   :: cast(u8) 12;
+WIRE_EV_TURN_COMPLETE     :: cast(u8) 13;
+WIRE_EV_TURN_ABORTED      :: cast(u8) 14;
+WIRE_EV_TURN_ERROR        :: cast(u8) 15;
+
+DaemonWireEvent :: struct {
+  kind: u8;
+  ok: bool;
+  seq: s64;
+  turn_number: s64;
+  in_tokens: s64;
+  out_tokens: s64;
+  cached_tokens: s64;
+  elapsed_ms: s64;
+  tps_tenths: s64;
+  added_lines: s64;
+  removed_lines: s64;
+  text_buf: [4096] u8;
+  text_len: int;
+  aux_buf: [512] u8;
+  aux_len: int;
+  id_buf: [128] u8;
+  id_len: int;
+  file_buf: [256] u8;
+  file_len: int;
+}
+
+daemon_reg_url :: (r: [] const DaemonReg) -> string {
+  sc: [] const u8 = r[0].url_buf[0..<r[0].url_len];
+  return (cast(string) sc);
+}
+
+daemon_reg_token :: (r: [] const DaemonReg) -> string {
+  sc: [] const u8 = r[0].token_buf[0..<r[0].token_len];
+  return (cast(string) sc);
+}
+
+wire_ev_text :: (ev: [] const DaemonWireEvent) -> string {
+  sc: [] const u8 = ev[0].text_buf[0..<ev[0].text_len];
+  return (cast(string) sc);
+}
+
+wire_ev_aux :: (ev: [] const DaemonWireEvent) -> string {
+  sc: [] const u8 = ev[0].aux_buf[0..<ev[0].aux_len];
+  return (cast(string) sc);
+}
+
+wire_ev_id :: (ev: [] const DaemonWireEvent) -> string {
+  sc: [] const u8 = ev[0].id_buf[0..<ev[0].id_len];
+  return (cast(string) sc);
+}
+
+wire_ev_file :: (ev: [] const DaemonWireEvent) -> string {
+  sc: [] const u8 = ev[0].file_buf[0..<ev[0].file_len];
+  return (cast(string) sc);
+}
+
+// ---------------- Strict Loopback URL & HTTP Header/Path Gate ----------------
+
+psi_http_field_safe :: (s: string) -> bool #budget(heap_allocs = 0, stack_bytes = 262144) {
+  for i: 0..<s.count {
+    b := s[i];
+    if b < 0x20 || b == 0x7f { return false; }
+  }
+  return true;
+}
+
+psi_url_token_safe :: (s: string) -> bool #budget(heap_allocs = 0, stack_bytes = 262144) {
+  for i: 0..<s.count {
+    b := s[i];
+    if b <= 0x20 || b == 0x7f { return false; }
+  }
+  return true;
+}
+
+psi_path_segment_safe :: (s: string) -> bool #budget(heap_allocs = 0, stack_bytes = 262144) {
+  if s.count <= 0 || s == "." || s == ".." || !psi_url_token_safe(s) {
+    return false;
+  }
+  for i: 0..<s.count {
+    b := s[i];
+    if b == '/' || b == '\\' || b == '?' || b == '#' || b == '%' {
+      return false;
+    }
+  }
+  return true;
+}
+
+psi_parse_strict_loopback_url :: (url: string, scratch: [] u8, used: [] int) -> Result(ParsedLoopbackUrl, LoopbackErr) {
+  t := psi_str_trim(url);
+  if t.count == 0 || !psi_url_token_safe(t) {
+    return Result(ParsedLoopbackUrl, LoopbackErr).{err = LoopbackErr.InvalidUrl};
+  }
+  if !psi_str_starts(t, "http://") {
+    if psi_str_starts(t, "https://") {
+      return Result(ParsedLoopbackUrl, LoopbackErr).{err = LoopbackErr.NonLoopbackBlocked};
+    }
+    return Result(ParsedLoopbackUrl, LoopbackErr).{err = LoopbackErr.InvalidUrl};
+  }
+  rest := t[7..<t.count];
+  slash := rest.count;
+  for i: 0..<rest.count {
+    if rest[i] == '/' { slash = i; break; }
+  }
+  auth := rest[0..<slash];
+  bpath := rest[slash..<rest.count];
+
+  colon := -1;
+  // Find last ':' so "[::1]:8098" parses host="[::1]" and port="8098"
+  for i: 0..<auth.count {
+    if auth[i] == ':' { colon = i; }
+  }
+  if colon <= 0 || colon + 1 >= auth.count {
+    return Result(ParsedLoopbackUrl, LoopbackErr).{err = LoopbackErr.InvalidUrl};
+  }
+  host := auth[0..<colon];
+  port_s := auth[colon + 1..<auth.count];
+
+  hkind := LOOPBACK_HOST_IPV4;
+  if host == "127.0.0.1" {
+    hkind = LOOPBACK_HOST_IPV4;
+  } else if host == "[::1]" {
+    hkind = LOOPBACK_HOST_IPV6;
+  } else if host == "localhost" {
+    hkind = LOOPBACK_HOST_LOCALHOST;
+  } else {
+    return Result(ParsedLoopbackUrl, LoopbackErr).{err = LoopbackErr.NonLoopbackBlocked};
+  }
+
+  port_acc: s64 = 0;
+  for i: 0..<port_s.count {
+    c := port_s[i];
+    if c < '0' || c > '9' {
+      return Result(ParsedLoopbackUrl, LoopbackErr).{err = LoopbackErr.InvalidUrl};
+    }
+    port_acc = port_acc * 10 + cast(s64) (c - '0');
+    if port_acc > 65535 {
+      return Result(ParsedLoopbackUrl, LoopbackErr).{err = LoopbackErr.InvalidUrl};
+    }
+  }
+  if port_acc <= 0 {
+    return Result(ParsedLoopbackUrl, LoopbackErr).{err = LoopbackErr.InvalidUrl};
+  }
+
+  clean_bp := bpath;
+  if clean_bp.count > 1 && clean_bp[clean_bp.count - 1] == '/' {
+    clean_bp = clean_bp[0..<clean_bp.count - 1];
+  } else if clean_bp == "/" {
+    clean_bp = "";
+  }
+  bp_sl := dag_slice_alloc_scratch(scratch, used, clean_bp);
+  return Result(ParsedLoopbackUrl, LoopbackErr).{
+    ok = ParsedLoopbackUrl.{host_kind = hkind, port = cast(s32) port_acc, base_path = bp_sl},
+  };
+}
+
+// ---------------- HTTP/1.1 Wire, Chunked & SSE Framing ----------------
+
+loopback_sock_open :: (host_kind: u8, port: s32, timeout_ms: s64) -> Result(LoopbackSock, LoopbackErr) {
+  fd := psi_host_loopback_connect(cast(s64) host_kind, cast(s64) port, timeout_ms);
+  if fd < 0 {
+    return Result(LoopbackSock, LoopbackErr).{err = LoopbackErr.ConnectFailed};
+  }
+  return Result(LoopbackSock, LoopbackErr).{ok = LoopbackSock.{fd = fd}};
+}
+
+loopback_sock_close :: (consume sock: LoopbackSock) {
+  if sock.fd >= 0 {
+    _ = psi_host_sock_close(sock.fd);
+  }
+}
+
+psi_build_http_wire :: (req: HttpReqSpec, host_kind: u8, port: s32, base_path: string, accept_sse: bool, out_buf: [] u8) -> int {
+  if req.method.count == 0
+      || !psi_url_token_safe(req.method)
+      || !psi_url_token_safe(base_path)
+      || !psi_url_token_safe(req.path_and_query)
+      || !psi_http_field_safe(req.bearer_token)
+      || !psi_http_field_safe(req.directory_header) {
+    return -1;
+  }
+  w: [1] ByteWriter;
+  w[0] = bw_init(out_buf);
+  bw_put_str(w[..], req.method);
+  bw_put_byte(w[..], ' ');
+  if base_path.count > 0 {
+    bw_put_str(w[..], base_path);
+  }
+  if req.path_and_query.count == 0 {
+    if base_path.count == 0 { bw_put_byte(w[..], '/'); }
+  } else {
+    if req.path_and_query[0] != '/' { bw_put_byte(w[..], '/'); }
+    bw_put_str(w[..], req.path_and_query);
+  }
+  bw_put_str(w[..], ifx host_kind == LOOPBACK_HOST_IPV6 then " HTTP/1.1\r\nHost: [::1]:" else " HTTP/1.1\r\nHost: 127.0.0.1:");
+  bw_put_s64(w[..], cast(s64) port);
+  bw_put_str(w[..], "\r\nConnection: close\r\nAccept: ");
+  bw_put_str(w[..], ifx accept_sse then "text/event-stream" else "application/json");
+  bw_put_str(w[..], "\r\n");
+  if req.bearer_token.count > 0 {
+    bw_put_str(w[..], "Authorization: Bearer ");
+    bw_put_str(w[..], req.bearer_token);
+    bw_put_str(w[..], "\r\n");
+  }
+  if req.directory_header.count > 0 {
+    bw_put_str(w[..], "x-psionic-directory: ");
+    bw_put_str(w[..], req.directory_header);
+    bw_put_str(w[..], "\r\n");
+  }
+  if req.body_json.count > 0 || req.method == "POST" || req.method == "PUT" {
+    bw_put_str(w[..], "Content-Type: application/json\r\nContent-Length: ");
+    bw_put_s64(w[..], cast(s64) req.body_json.count);
+    bw_put_str(w[..], "\r\n");
+  }
+  bw_put_str(w[..], "\r\n");
+  if req.body_json.count > 0 {
+    bw_put_str(w[..], req.body_json);
+  }
+  if w[0].overflow { return -1; }
+  return w[0].pos;
+}
+
+psi_find_http_header_end :: (raw: [] const u8, n: int) -> int {
+  if n < 4 { return -1; }
+  i := 0;
+  while i + 3 < n {
+    if raw[i] == '\r' && raw[i + 1] == '\n' && raw[i + 2] == '\r' && raw[i + 3] == '\n' {
+      return i + 4;
+    }
+    i += 1;
+  }
+  return -1;
+}
+
+psi_parse_http_headers :: (hdr: [] const u8, hdr_len: int, is_chunked_out: [] bool) -> s32 {
+  is_chunked_out[0] = false;
+  if hdr_len < 12 { return -1; }
+  s := (cast(string) hdr)[0..<hdr_len];
+  sp := -1;
+  for i: 0..<s.count {
+    if s[i] == ' ' { sp = i; break; }
+    if s[i] == '\r' || s[i] == '\n' { return -1; }
+  }
+  if sp < 0 || sp + 3 >= s.count { return -1; }
+  code: s32 = 0;
+  digits := 0;
+  k := sp + 1;
+  while k < s.count && s[k] >= '0' && s[k] <= '9' && digits < 4 {
+    code = code * 10 + cast(s32) (s[k] - '0');
+    digits += 1;
+    k += 1;
+  }
+  if digits < 3 { return -1; }
+  if psi_str_contains_ci(s, "transfer-encoding:") && psi_str_contains_ci(s, "chunked") {
+    is_chunked_out[0] = true;
+  }
+  return code;
+}
+
+psi_parse_hex_chunk_size :: (raw: [] const u8, from_pos: int, to_pos: int) -> s64 {
+  if to_pos <= from_pos { return -1; }
+  acc: s64 = 0;
+  digits := 0;
+  for i: from_pos..<to_pos {
+    b := raw[i];
+    if b == ';' || b == ' ' || b == '\t' || b == '\r' { break; }
+    d: s64 = -1;
+    if b >= '0' && b <= '9' { d = cast(s64) (b - '0'); }
+    else if b >= 'a' && b <= 'f' { d = cast(s64) (b - 'a') + 10; }
+    else if b >= 'A' && b <= 'F' { d = cast(s64) (b - 'A') + 10; }
+    if d < 0 { return -1; }
+    acc = acc * 16 + d;
+    digits += 1;
+  }
+  return ifx digits == 0 then cast(s64) -1 else acc;
+}
+
+psi_decode_chunked_body :: (raw: [] const u8, raw_len: int, dst: [] u8) -> int {
+  pos := 0;
+  out := 0;
+  while pos < raw_len {
+    crlf := -1;
+    j := pos;
+    while j + 1 < raw_len {
+      if raw[j] == '\r' && raw[j + 1] == '\n' { crlf = j; break; }
+      j += 1;
+    }
+    if crlf < 0 { break; }
+    clen_s64 := psi_parse_hex_chunk_size(raw, pos, crlf);
+    if clen_s64 <= 0 { break; }
+    clen := cast(int) clen_s64;
+    pos = crlf + 2;
+    avail := ifx pos + clen <= raw_len then clen else raw_len - pos;
+    for k: 0..<avail {
+      if out < dst.count { dst[out] = raw[pos + k]; out += 1; }
+    }
+    pos += avail;
+    if pos + 2 <= raw_len && raw[pos] == '\r' && raw[pos + 1] == '\n' {
+      pos += 2;
+    }
+  }
+  return out;
+}
+
+psi_loopback_http_request :: (req: HttpReqSpec, out_body: [] u8, timeout_ms: s64) -> Result(HttpRespView, LoopbackErr) {
+  url_scratch: [512] u8;
+  url_used: [1] int; url_used[0] = 0;
+  parsed := try psi_parse_strict_loopback_url(req.base_url, url_scratch[..], url_used[..]);
+  bpath := dag_slice_str(url_scratch[..], url_scratch[..], parsed.base_path);
+
+  wire_buf: [40960] u8;
+  wire_n := psi_build_http_wire(req, parsed.host_kind, parsed.port, bpath, false, wire_buf[..]);
+  if wire_n <= 0 {
+    return Result(HttpRespView, LoopbackErr).{err = LoopbackErr.InvalidUrl};
+  }
+
+  sock := try loopback_sock_open(parsed.host_kind, parsed.port, timeout_ms);
+  defer loopback_sock_close(sock);
+
+  if psi_host_sock_send(sock.fd, wire_buf[0..<wire_n]) < 0 {
+    return Result(HttpRespView, LoopbackErr).{err = LoopbackErr.IoFailed};
+  }
+
+  rx_buf: [65536] u8;
+  rx_len := 0;
+  while rx_len < rx_buf.count {
+    got := psi_host_sock_recv(sock.fd, rx_buf[rx_len..<rx_buf.count], timeout_ms);
+    if got == 0 { break; }
+    if got < 0 {
+      if rx_len > 0 { break; }
+      return Result(HttpRespView, LoopbackErr).{err = LoopbackErr.IoFailed};
+    }
+    rx_len += cast(int) got;
+  }
+
+  body_off := psi_find_http_header_end(rx_buf[..], rx_len);
+  if body_off < 0 {
+    return Result(HttpRespView, LoopbackErr).{err = LoopbackErr.MalformedHttp};
+  }
+  chunked: [1] bool;
+  st := psi_parse_http_headers(rx_buf[..], body_off, chunked[..]);
+  if st < 0 {
+    return Result(HttpRespView, LoopbackErr).{err = LoopbackErr.MalformedHttp};
+  }
+
+  raw_body := rx_buf[body_off..<rx_len];
+  blen := 0;
+  if chunked[0] {
+    blen = psi_decode_chunked_body(raw_body, raw_body.count, out_body);
+  } else {
+    blen = ifx raw_body.count <= out_body.count then raw_body.count else out_body.count;
+    for i: 0..<blen { out_body[i] = raw_body[i]; }
+  }
+  return Result(HttpRespView, LoopbackErr).{ok = HttpRespView.{status = st, body_len = blen}};
+}
+
+// ---------------- Incremental @linear SSE Stream ----------------
+
+psi_sse_open :: (req: HttpReqSpec, state: [] SseBufState, timeout_ms: s64) -> Result(SseStream, LoopbackErr) {
+  state[0] = SseBufState.{};
+  url_scratch: [512] u8;
+  url_used: [1] int; url_used[0] = 0;
+  parsed := try psi_parse_strict_loopback_url(req.base_url, url_scratch[..], url_used[..]);
+  bpath := dag_slice_str(url_scratch[..], url_scratch[..], parsed.base_path);
+
+  wire_buf: [40960] u8;
+  wire_n := psi_build_http_wire(req, parsed.host_kind, parsed.port, bpath, true, wire_buf[..]);
+  if wire_n <= 0 {
+    return Result(SseStream, LoopbackErr).{err = LoopbackErr.InvalidUrl};
+  }
+
+  fd := psi_host_loopback_connect(cast(s64) parsed.host_kind, cast(s64) parsed.port, timeout_ms);
+  if fd < 0 {
+    return Result(SseStream, LoopbackErr).{err = LoopbackErr.ConnectFailed};
+  }
+  if psi_host_sock_send(fd, wire_buf[0..<wire_n]) < 0 {
+    _ = psi_host_sock_close(fd);
+    return Result(SseStream, LoopbackErr).{err = LoopbackErr.IoFailed};
+  }
+  return Result(SseStream, LoopbackErr).{ok = SseStream.{fd = fd}};
+}
+
+psi_sse_close :: (consume stream: SseStream) {
+  if stream.fd >= 0 {
+    _ = psi_host_sock_close(stream.fd);
+  }
+}
+
+// Drains one complete SSE event (`\n\n` or `\r\n\r\n` separated) from sse_buf[0..<sse_len],
+// concatenating `data:` lines into out_data. Returns data length (>= 0) or -1 if incomplete.
+psi_sse_pop_buffered_event :: (sse_buf: [] u8, state: [] SseBufState, out_data: [] u8) -> int {
+  n := state[0].sse_len;
+  if n < 2 { return -1; }
+  sep_at := -1;
+  sep_len := 0;
+  i := 0;
+  while i + 1 < n {
+    if sse_buf[i] == '\n' && sse_buf[i + 1] == '\n' {
+      sep_at = i; sep_len = 2; break;
+    }
+    if i + 3 < n && sse_buf[i] == '\r' && sse_buf[i + 1] == '\n' && sse_buf[i + 2] == '\r' && sse_buf[i + 3] == '\n' {
+      sep_at = i; sep_len = 4; break;
+    }
+    i += 1;
+  }
+  if sep_at < 0 { return -1; }
+
+  w: [1] ByteWriter; w[0] = bw_init(out_data);
+  has_data := false;
+  ls := 0;
+  p := 0;
+  while p <= sep_at {
+    if p == sep_at || sse_buf[p] == '\n' {
+      le := p;
+      if le > ls && sse_buf[le - 1] == '\r' { le -= 1; }
+      line_len := le - ls;
+      if line_len >= 5
+          && sse_buf[ls] == 'd' && sse_buf[ls + 1] == 'a' && sse_buf[ls + 2] == 't'
+          && sse_buf[ls + 3] == 'a' && sse_buf[ls + 4] == ':' {
+        ds := ls + 5;
+        if ds < le && sse_buf[ds] == ' ' { ds += 1; }
+        if has_data { bw_put_byte(w[..], '\n'); }
+        bw_put_bytes(w[..], sse_buf[ds..<le]);
+        has_data = true;
+      }
+      ls = p + 1;
+    }
+    p += 1;
+  }
+
+  consumed := sep_at + sep_len;
+  rem := n - consumed;
+  for k: 0..<rem { sse_buf[k] = sse_buf[consumed + k]; }
+  state[0].sse_len = rem;
+
+  if !has_data { return -2; } // comment/keepalive frame (`: ping`), caller continues
+  return w[0].pos;
+}
+
+// Polls SSE stream: returns > 0 data_len (or 0 if data was empty), -2 on timeout/keepalive,
+// -3 on clean EOF, or -1 on HTTP/socket error.
+psi_sse_poll_data :: (
+  ref stream: SseStream,
+  raw_rx: [] u8,
+  sse_buf: [] u8,
+  state: [] SseBufState,
+  out_data: [] u8,
+  timeout_ms: s64
+) -> int {
+  while true {
+    popped := psi_sse_pop_buffered_event(sse_buf, state, out_data);
+    if popped >= 0 { return popped; }
+    if popped == -2 { continue; }
+    if state[0].eof_reached { return -3; }
+
+    if state[0].raw_len >= raw_rx.count {
+      // Compact unread raw_rx tail
+      if state[0].raw_cursor > 0 {
+        rem_r := state[0].raw_len - state[0].raw_cursor;
+        for k: 0..<rem_r { raw_rx[k] = raw_rx[state[0].raw_cursor + k]; }
+        state[0].raw_len = rem_r;
+        state[0].raw_cursor = 0;
+      }
+      if state[0].raw_len >= raw_rx.count { return -1; }
+    }
+
+    got := psi_host_sock_recv(stream.fd, raw_rx[state[0].raw_len..<raw_rx.count], timeout_ms);
+    if got == -2 { return -2; }
+    if got < 0 { return -1; }
+    if got == 0 {
+      state[0].eof_reached = true;
+      if !state[0].header_parsed { return -1; }
+      continue;
+    }
+    state[0].raw_len += cast(int) got;
+
+    if !state[0].header_parsed {
+      hdr_end := psi_find_http_header_end(raw_rx[..], state[0].raw_len);
+      if hdr_end < 0 { continue; }
+      ch: [1] bool;
+      st := psi_parse_http_headers(raw_rx[..], hdr_end, ch[..]);
+      state[0].http_status = st;
+      if st < 200 || st >= 400 { return -1; }
+      state[0].header_parsed = true;
+      state[0].is_chunked = ch[0];
+      state[0].raw_cursor = hdr_end;
+    }
+
+    if !state[0].is_chunked {
+      avail := state[0].raw_len - state[0].raw_cursor;
+      if avail > 0 {
+        space := sse_buf.count - state[0].sse_len;
+        copy_n := ifx avail <= space then avail else space;
+        for k: 0..<copy_n { sse_buf[state[0].sse_len + k] = raw_rx[state[0].raw_cursor + k]; }
+        state[0].sse_len += copy_n;
+        state[0].raw_len = 0;
+        state[0].raw_cursor = 0;
+      }
+    } else {
+      while state[0].raw_cursor < state[0].raw_len {
+        crlf := -1;
+        j := state[0].raw_cursor;
+        while j + 1 < state[0].raw_len {
+          if raw_rx[j] == '\r' && raw_rx[j + 1] == '\n' { crlf = j; break; }
+          j += 1;
+        }
+        if crlf < 0 { break; }
+        clen_s64 := psi_parse_hex_chunk_size(raw_rx[..], state[0].raw_cursor, crlf);
+        if clen_s64 < 0 { state[0].eof_reached = true; break; }
+        if clen_s64 == 0 { state[0].eof_reached = true; state[0].raw_cursor = state[0].raw_len; break; }
+        clen := cast(int) clen_s64;
+        if crlf + 2 + clen + 2 > state[0].raw_len { break; }
+        space := sse_buf.count - state[0].sse_len;
+        copy_n := ifx clen <= space then clen else space;
+        for k: 0..<copy_n { sse_buf[state[0].sse_len + k] = raw_rx[crlf + 2 + k]; }
+        state[0].sse_len += copy_n;
+        state[0].raw_cursor = crlf + 2 + clen + 2;
+      }
+      if state[0].raw_cursor > 0 && state[0].raw_cursor == state[0].raw_len {
+        state[0].raw_len = 0;
+        state[0].raw_cursor = 0;
+      }
+    }
+  }
+  return -3;
+}
+
+// ---------------- PsionicDaemonServer Client & Wire Decoder ----------------
+
+jv_copy_str_or :: (v: Jv, obj: int, key: string, fallback: string, dst: [] u8) -> int {
+  node := jv_get(v, obj, key);
+  if jv_kind(v, node) == JV_STRING {
+    n := jv_str(v, node, dst);
+    if n >= 0 { return n; }
+  }
+  fn := ifx fallback.count <= dst.count then fallback.count else dst.count;
+  for i: 0..<fn { dst[i] = fallback[i]; }
+  return fn;
+}
+
+jv_num_s64_or :: (v: Jv, obj: int, key: string, fallback: s64) -> s64 {
+  node := jv_get(v, obj, key);
+  if jv_kind(v, node) != JV_NUMBER { return fallback; }
+  iv := jv_int(v, node, -999999999);
+  if iv != -999999999 { return cast(s64) iv; }
+  raw := jv_raw(v, node);
+  neg := raw.count > 0 && raw[0] == '-';
+  acc: s64 = 0;
+  start := ifx neg then 1 else 0;
+  for i: start..<raw.count {
+    c := raw[i];
+    if c < '0' || c > '9' { break; }
+    acc = acc * 10 + cast(s64) (c - '0');
+  }
+  return ifx neg then -acc else acc;
+}
+
+jv_tenths_or :: (v: Jv, obj: int, key: string) -> s64 {
+  node := jv_get(v, obj, key);
+  if jv_kind(v, node) != JV_NUMBER { return 0; }
+  raw := jv_raw(v, node);
+  whole: s64 = 0;
+  tenth: s64 = 0;
+  in_frac := false;
+  seen_frac := false;
+  for i: 0..<raw.count {
+    c := raw[i];
+    if c == '.' { in_frac = true; continue; }
+    if c < '0' || c > '9' { break; }
+    if !in_frac {
+      whole = whole * 10 + cast(s64) (c - '0');
+    } else if !seen_frac {
+      tenth = cast(s64) (c - '0');
+      seen_frac = true;
+    }
+  }
+  return whole * 10 + tenth;
+}
+
+psi_service_json_path_for_home :: (home_dir: string, dst: [] u8) -> string {
+  return psi_join_path2(home_dir, ".openagents/psionic-code/service.json", dst);
+}
+
+psi_read_daemon_service_file :: (service_path: string, out_reg: [] DaemonReg) -> bool {
+  raw_buf: [8192] u8;
+  n := psi_fs_read_owner_0600(service_path, raw_buf[..]);
+  if n <= 0 { return false; }
+
+  nodes: [128] JvNode;
+  d: [1] Jv;
+  if !jv_parse(d[..], cast(string) raw_buf[0..<n], nodes[..]) { return false; }
+  v := d[0];
+
+  out_reg[0] = DaemonReg.{};
+  port_n := jv_num_s64_or(v, 0, "port", 0);
+  out_reg[0].port = cast(s32) port_n;
+  out_reg[0].pid = jv_num_s64_or(v, 0, "pid", 0);
+  out_reg[0].url_len = jv_copy_str_or(v, 0, "url", "", out_reg[0].url_buf[..]);
+  if out_reg[0].url_len == 0 && port_n > 0 {
+    uw: [1] ByteWriter; uw[0] = bw_init(out_reg[0].url_buf[..]);
+    bw_put_str(uw[..], "http://127.0.0.1:");
+    bw_put_s64(uw[..], port_n);
+    out_reg[0].url_len = uw[0].pos;
+  }
+  out_reg[0].token_len = jv_copy_str_or(v, 0, "token", "", out_reg[0].token_buf[..]);
+  out_reg[0].ver_len = jv_copy_str_or(v, 0, "version", "", out_reg[0].ver_buf[..]);
+
+  tok_s := daemon_reg_token(out_reg);
+  if psi_str_trim(tok_s).count == 0 || !psi_http_field_safe(tok_s) {
+    return false;
+  }
+
+  url_s := daemon_reg_url(out_reg);
+  if url_s.count == 0 { return false; }
+  sc: [256] u8; su: [1] int; su[0] = 0;
+  return is_ok(psi_parse_strict_loopback_url(url_s, sc[..], su[..]));
+}
+
+psi_daemon_health :: (reg: [] const DaemonReg) -> bool {
+  body: [4096] u8;
+  req := HttpReqSpec.{
+    method = "GET",
+    base_url = daemon_reg_url(reg),
+    path_and_query = "/api/health",
+    bearer_token = daemon_reg_token(reg),
+  };
+  switch psi_loopback_http_request(req, body[..], 3000) {
+    case ok(r) { return r.status == 200; }
+    case err(e) { return false; }
+  }
+}
+
+psi_parse_daemon_session_node :: (v: Jv, node: int, out_item: [] DaemonSessionItem) -> bool {
+  if jv_kind(v, node) != JV_OBJECT { return false; }
+  out_item[0] = DaemonSessionItem.{};
+  out_item[0].id_len = jv_copy_str_or(v, node, "id", "", out_item[0].id_buf[..]);
+  out_item[0].status_len = jv_copy_str_or(v, node, "status", "idle", out_item[0].status_buf[..]);
+  out_item[0].cwd_len = jv_copy_str_or(v, node, "cwd", "", out_item[0].cwd_buf[..]);
+  out_item[0].model_len = jv_copy_str_or(v, node, "model", "", out_item[0].model_buf[..]);
+  out_item[0].provider_len = jv_copy_str_or(v, node, "provider", "", out_item[0].provider_buf[..]);
+  out_item[0].perm_len = jv_copy_str_or(v, node, "permissionMode", "bypassPermissions", out_item[0].perm_buf[..]);
+  out_item[0].turns = jv_num_s64_or(v, node, "turns", 0);
+  out_item[0].latest_seq = jv_num_s64_or(v, node, "latestSeq", 0);
+  return out_item[0].id_len > 0;
+}
+
+psi_daemon_list_sessions :: (reg: [] const DaemonReg, cwd: string, out_list: [] DaemonSessionItem) -> Result(int, LoopbackErr) {
+  body: [40960] u8;
+  req := HttpReqSpec.{
+    method = "GET",
+    base_url = daemon_reg_url(reg),
+    path_and_query = "/api/session?includeCatalog=true",
+    bearer_token = daemon_reg_token(reg),
+    directory_header = cwd,
+  };
+  resp := try psi_loopback_http_request(req, body[..], 8000);
+  if resp.status >= 400 {
+    return Result(int, LoopbackErr).{err = LoopbackErr.HttpStatus};
+  }
+  nodes: [1024] JvNode;
+  d: [1] Jv;
+  if !jv_parse(d[..], cast(string) body[0..<resp.body_len], nodes[..]) {
+    return Result(int, LoopbackErr).{ok = 0};
+  }
+  v := d[0];
+  arr := ifx jv_kind(v, 0) == JV_ARRAY then 0 else jv_get(v, 0, "sessions");
+  if jv_kind(v, arr) != JV_ARRAY {
+    return Result(int, LoopbackErr).{ok = 0};
+  }
+  cnt := 0;
+  el := v.nodes[arr].first;
+  one: [1] DaemonSessionItem;
+  while el != -1 && cnt < out_list.count {
+    if psi_parse_daemon_session_node(v, el, one[..]) {
+      out_list[cnt] = one[0];
+      cnt += 1;
+    }
+    el = v.nodes[el].next;
+  }
+  return Result(int, LoopbackErr).{ok = cnt};
+}
+
+psi_daemon_create_session :: (
+  reg: [] const DaemonReg,
+  cwd: string,
+  model: string,
+  provider: string,
+  base_url: string,
+  permission_mode: string,
+  reasoning_effort: string,
+  resume_id: string,
+  out_created: [] DaemonSessionItem
+) -> Result(void, LoopbackErr) {
+  req_b: [2048] u8;
+  w: [1] ByteWriter; w[0] = bw_init(req_b[..]);
+  bw_put_str(w[..], "{\"cwd\":");
+  bw_put_json_str(w[..], cwd);
+  if model.count > 0 { bw_put_str(w[..], ",\"model\":"); bw_put_json_str(w[..], model); }
+  if provider.count > 0 { bw_put_str(w[..], ",\"provider\":"); bw_put_json_str(w[..], provider); }
+  if base_url.count > 0 { bw_put_str(w[..], ",\"baseUrl\":"); bw_put_json_str(w[..], base_url); }
+  if permission_mode.count > 0 { bw_put_str(w[..], ",\"permissionMode\":"); bw_put_json_str(w[..], permission_mode); }
+  if reasoning_effort.count > 0 { bw_put_str(w[..], ",\"reasoningEffort\":"); bw_put_json_str(w[..], reasoning_effort); }
+  if resume_id.count > 0 { bw_put_str(w[..], ",\"resumeSessionID\":"); bw_put_json_str(w[..], resume_id); }
+  bw_put_byte(w[..], '}');
+
+  resp_b: [16384] u8;
+  resp := try psi_loopback_http_request(
+    HttpReqSpec.{
+      method = "POST",
+      base_url = daemon_reg_url(reg),
+      path_and_query = "/api/session",
+      bearer_token = daemon_reg_token(reg),
+      directory_header = cwd,
+      body_json = bw_string(w[..]),
+    },
+    resp_b[..],
+    10000
+  );
+  if resp.status >= 400 {
+    return Result(void, LoopbackErr).{err = LoopbackErr.HttpStatus};
+  }
+  nodes: [512] JvNode;
+  d: [1] Jv;
+  if !jv_parse(d[..], cast(string) resp_b[0..<resp.body_len], nodes[..])
+      || !psi_parse_daemon_session_node(d[0], 0, out_created) {
+    return Result(void, LoopbackErr).{err = LoopbackErr.MalformedHttp};
+  }
+  return Result(void, LoopbackErr).{ok};
+}
+
+psi_daemon_send_prompt :: (
+  reg: [] const DaemonReg,
+  session_id: string,
+  cwd: string,
+  prompt: string,
+  is_steer: bool
+) -> Result(s64, LoopbackErr) {
+  if !psi_path_segment_safe(session_id) {
+    return Result(s64, LoopbackErr).{err = LoopbackErr.InvalidUrl};
+  }
+  pq_b: [512] u8;
+  pw: [1] ByteWriter; pw[0] = bw_init(pq_b[..]);
+  bw_put_str(pw[..], "/api/session/");
+  bw_put_str(pw[..], session_id);
+  bw_put_str(pw[..], "/prompt");
+
+  req_b: [24576] u8;
+  w: [1] ByteWriter; w[0] = bw_init(req_b[..]);
+  bw_put_str(w[..], "{\"prompt\":");
+  bw_put_json_str(w[..], prompt);
+  bw_put_str(w[..], ",\"wait\":false,\"delivery\":");
+  bw_put_json_str(w[..], ifx is_steer then "steer" else "prompt");
+  bw_put_byte(w[..], '}');
+
+  resp_b: [8192] u8;
+  resp := try psi_loopback_http_request(
+    HttpReqSpec.{
+      method = "POST",
+      base_url = daemon_reg_url(reg),
+      path_and_query = bw_string(pw[..]),
+      bearer_token = daemon_reg_token(reg),
+      directory_header = cwd,
+      body_json = bw_string(w[..]),
+    },
+    resp_b[..],
+    10000
+  );
+  if resp.status >= 400 {
+    return Result(s64, LoopbackErr).{err = LoopbackErr.HttpStatus};
+  }
+  nodes: [128] JvNode;
+  d: [1] Jv;
+  if jv_parse(d[..], cast(string) resp_b[0..<resp.body_len], nodes[..]) {
+    return Result(s64, LoopbackErr).{ok = jv_num_s64_or(d[0], 0, "startSeq", 0)};
+  }
+  return Result(s64, LoopbackErr).{ok = 0};
+}
+
+psi_normalize_approval_decision :: (decision: string) -> string {
+  if decision == "allow" || decision == "approve" { return "allow"; }
+  if decision == "allow-session" || decision == "allow-always" { return "allow-session"; }
+  if decision == "deny" { return "deny"; }
+  return "";
+}
+
+psi_daemon_settle_approval :: (
+  reg: [] const DaemonReg,
+  session_id: string,
+  approval_id: string,
+  decision: string
+) -> Result(void, LoopbackErr) {
+  wire_dec := psi_normalize_approval_decision(decision);
+  if !psi_path_segment_safe(session_id) || !psi_path_segment_safe(approval_id) || wire_dec.count == 0 {
+    return Result(void, LoopbackErr).{err = LoopbackErr.InvalidUrl};
+  }
+  pq_b: [512] u8;
+  pw: [1] ByteWriter; pw[0] = bw_init(pq_b[..]);
+  bw_put_str(pw[..], "/api/session/");
+  bw_put_str(pw[..], session_id);
+  bw_put_str(pw[..], "/approval/");
+  bw_put_str(pw[..], approval_id);
+
+  req_b: [256] u8;
+  w: [1] ByteWriter; w[0] = bw_init(req_b[..]);
+  bw_put_str(w[..], "{\"decision\":");
+  bw_put_json_str(w[..], wire_dec);
+  bw_put_str(w[..], ",\"source\":\"psi-coax\"}");
+
+  resp_b: [4096] u8;
+  resp := try psi_loopback_http_request(
+    HttpReqSpec.{
+      method = "POST",
+      base_url = daemon_reg_url(reg),
+      path_and_query = bw_string(pw[..]),
+      bearer_token = daemon_reg_token(reg),
+      body_json = bw_string(w[..]),
+    },
+    resp_b[..],
+    10000
+  );
+  if resp.status >= 400 {
+    return Result(void, LoopbackErr).{err = LoopbackErr.HttpStatus};
+  }
+  return Result(void, LoopbackErr).{ok};
+}
+
+psi_daemon_abort_session :: (reg: [] const DaemonReg, session_id: string) -> Result(void, LoopbackErr) {
+  if !psi_path_segment_safe(session_id) {
+    return Result(void, LoopbackErr).{err = LoopbackErr.InvalidUrl};
+  }
+  pq_b: [512] u8;
+  pw: [1] ByteWriter; pw[0] = bw_init(pq_b[..]);
+  bw_put_str(pw[..], "/api/session/");
+  bw_put_str(pw[..], session_id);
+  bw_put_str(pw[..], "/abort");
+
+  resp_b: [4096] u8;
+  resp := try psi_loopback_http_request(
+    HttpReqSpec.{
+      method = "POST",
+      base_url = daemon_reg_url(reg),
+      path_and_query = bw_string(pw[..]),
+      bearer_token = daemon_reg_token(reg),
+      body_json = "{}",
+    },
+    resp_b[..],
+    5000
+  );
+  if resp.status >= 400 {
+    return Result(void, LoopbackErr).{err = LoopbackErr.HttpStatus};
+  }
+  return Result(void, LoopbackErr).{ok};
+}
+
+psi_decode_daemon_log_entry :: (data: string, out_ev: [] DaemonWireEvent) -> bool {
+  nodes: [512] JvNode;
+  d: [1] Jv;
+  if !jv_parse(d[..], data, nodes[..]) { return false; }
+  v := d[0];
+  if jv_kind(v, 0) != JV_OBJECT { return false; }
+
+  out_ev[0] = DaemonWireEvent.{ok = true};
+  out_ev[0].seq = jv_num_s64_or(v, 0, "seq", 0);
+
+  type_b: [64] u8;
+  type_n := jv_copy_str_or(v, 0, "type", "", type_b[..]);
+  etype := cast(string) type_b[0..<type_n];
+  if etype.count == 0 { return false; }
+
+  if etype == "session_created" {
+    out_ev[0].kind = WIRE_EV_SESSION_CREATED;
+    n1 := jv_copy_str_or(v, 0, "sessionID", "", out_ev[0].id_buf[..]);
+    out_ev[0].id_len = ifx n1 > 0 then n1 else jv_copy_str_or(v, 0, "sessionId", "", out_ev[0].id_buf[..]);
+    return true;
+  }
+  if etype == "turn_start" {
+    out_ev[0].kind = WIRE_EV_TURN_START;
+    out_ev[0].turn_number = jv_num_s64_or(v, 0, "turnNumber", 0);
+    out_ev[0].text_len = jv_copy_str_or(v, 0, "prompt", "", out_ev[0].text_buf[..]);
+    return true;
+  }
+  if etype == "session_rewound" {
+    out_ev[0].kind = WIRE_EV_SESSION_REWOUND;
+    out_ev[0].turn_number = jv_num_s64_or(v, 0, "rewoundTurns", 1);
+    return true;
+  }
+  if etype == "approval_required" {
+    ap := jv_get(v, 0, "approval");
+    if jv_kind(v, ap) == JV_OBJECT {
+      out_ev[0].kind = WIRE_EV_APPROVAL_REQUIRED;
+      n_aid := jv_copy_str_or(v, ap, "approvalID", "", out_ev[0].id_buf[..]);
+      out_ev[0].id_len = ifx n_aid > 0 then n_aid else jv_copy_str_or(v, ap, "approvalId", "", out_ev[0].id_buf[..]);
+      out_ev[0].aux_len = jv_copy_str_or(v, ap, "toolName", "tool", out_ev[0].aux_buf[..]);
+      out_ev[0].text_len = jv_copy_str_or(v, ap, "summary", "", out_ev[0].text_buf[..]);
+      return true;
+    }
+    out_ev[0].kind = WIRE_EV_OTHER;
+    return true;
+  }
+  if etype == "approval_resolved" {
+    out_ev[0].kind = WIRE_EV_APPROVAL_RESOLVED;
+    n_aid := jv_copy_str_or(v, 0, "approvalID", "", out_ev[0].id_buf[..]);
+    out_ev[0].id_len = ifx n_aid > 0 then n_aid else jv_copy_str_or(v, 0, "approvalId", "", out_ev[0].id_buf[..]);
+    out_ev[0].aux_len = jv_copy_str_or(v, 0, "decision", "", out_ev[0].aux_buf[..]);
+    return true;
+  }
+  if etype == "turn_complete" {
+    out_ev[0].kind = WIRE_EV_TURN_COMPLETE;
+    out_ev[0].turn_number = jv_num_s64_or(v, 0, "turnNumber", 0);
+    return true;
+  }
+  if etype == "turn_aborted" {
+    out_ev[0].kind = WIRE_EV_TURN_ABORTED;
+    return true;
+  }
+  if etype == "turn_error" {
+    out_ev[0].kind = WIRE_EV_TURN_ERROR;
+    out_ev[0].ok = false;
+    out_ev[0].text_len = jv_copy_str_or(v, 0, "error", "turn error", out_ev[0].text_buf[..]);
+    return true;
+  }
+  if etype == "turn_event" {
+    ev := jv_get(v, 0, "event");
+    if jv_kind(v, ev) != JV_OBJECT { return true; }
+    sub_b: [64] u8;
+    sn := jv_copy_str_or(v, ev, "_tag", "", sub_b[..]);
+    if sn == 0 { sn = jv_copy_str_or(v, ev, "type", "", sub_b[..]); }
+    sub := cast(string) sub_b[0..<sn];
+
+    if sub == "Delta" || sub == "text_delta" || sub == "text" || sub == "assistant_delta" {
+      out_ev[0].kind = WIRE_EV_TEXT_DELTA;
+      tn := jv_copy_str_or(v, ev, "text", "", out_ev[0].text_buf[..]);
+      out_ev[0].text_len = ifx tn > 0 then tn else jv_copy_str_or(v, ev, "delta", "", out_ev[0].text_buf[..]);
+      return true;
+    }
+    if sub == "ReasoningDelta" || sub == "reasoning_delta" || sub == "thinking_delta" || sub == "reasoning" {
+      out_ev[0].kind = WIRE_EV_REASONING_DELTA;
+      tn := jv_copy_str_or(v, ev, "text", "", out_ev[0].text_buf[..]);
+      out_ev[0].text_len = ifx tn > 0 then tn else jv_copy_str_or(v, ev, "delta", "", out_ev[0].text_buf[..]);
+      return true;
+    }
+    if sub == "SystemOneNotice" || sub == "status" || sub == "phase" {
+      out_ev[0].kind = WIRE_EV_STATUS_NOTICE;
+      tn := jv_copy_str_or(v, ev, "summary", "", out_ev[0].text_buf[..]);
+      out_ev[0].text_len = ifx tn > 0 then tn else jv_copy_str_or(v, ev, "detail", "", out_ev[0].text_buf[..]);
+      return true;
+    }
+    if sub == "ToolCallStart" || sub == "tool_start" || sub == "tool_call_start" {
+      out_ev[0].kind = WIRE_EV_TOOL_START;
+      nn := jv_copy_str_or(v, ev, "name", "", out_ev[0].aux_buf[..]);
+      out_ev[0].aux_len = ifx nn > 0 then nn else jv_copy_str_or(v, ev, "toolName", "tool", out_ev[0].aux_buf[..]);
+      out_ev[0].text_len = jv_copy_str_or(v, ev, "summary", "", out_ev[0].text_buf[..]);
+      return true;
+    }
+    if sub == "ToolCallProgress" {
+      out_ev[0].kind = WIRE_EV_TOOL_PROGRESS;
+      out_ev[0].aux_len = jv_copy_str_or(v, ev, "name", "tool", out_ev[0].aux_buf[..]);
+      out_ev[0].text_len = jv_copy_str_or(v, ev, "detail", "", out_ev[0].text_buf[..]);
+      return true;
+    }
+    if sub == "ToolCallResult" || sub == "tool_end" || sub == "tool_call_end" || sub == "tool_result" {
+      out_ev[0].kind = WIRE_EV_TOOL_END;
+      nn := jv_copy_str_or(v, ev, "name", "", out_ev[0].aux_buf[..]);
+      out_ev[0].aux_len = ifx nn > 0 then nn else jv_copy_str_or(v, ev, "toolName", "tool", out_ev[0].aux_buf[..]);
+      pn := jv_copy_str_or(v, ev, "preview", "", out_ev[0].text_buf[..]);
+      out_ev[0].text_len = ifx pn > 0 then pn else jv_copy_str_or(v, ev, "summary", "", out_ev[0].text_buf[..]);
+      ok_node := jv_get(v, ev, "ok");
+      err_node := jv_get(v, ev, "isError");
+      out_ev[0].ok = ifx jv_kind(v, ok_node) == JV_FALSE then false
+                     else ifx jv_kind(v, err_node) == JV_TRUE then false
+                     else true;
+      fdiff := jv_get(v, ev, "fileDiff");
+      if jv_kind(v, fdiff) == JV_OBJECT {
+        out_ev[0].added_lines = jv_num_s64_or(v, fdiff, "additions", 0);
+        out_ev[0].removed_lines = jv_num_s64_or(v, fdiff, "deletions", 0);
+        out_ev[0].file_len = jv_copy_str_or(v, fdiff, "file", "", out_ev[0].file_buf[..]);
+      }
+      return true;
+    }
+    if sub == "Done" || sub == "TurnCompleted" {
+      out_ev[0].kind = WIRE_EV_ROUND_DONE;
+      out_ev[0].text_len = jv_copy_str_or(v, ev, "text", "", out_ev[0].text_buf[..]);
+      rn := jv_copy_str_or(v, ev, "reasoningText", "", out_ev[0].aux_buf[..]);
+      out_ev[0].aux_len = ifx rn > 0 then rn else jv_copy_str_or(v, ev, "reasoning", "", out_ev[0].aux_buf[..]);
+      usage := jv_get(v, ev, "usage");
+      if jv_kind(v, usage) == JV_OBJECT {
+        out_ev[0].in_tokens = jv_num_s64_or(v, usage, "inputTokens", 0);
+        out_ev[0].out_tokens = jv_num_s64_or(v, usage, "outputTokens", 0);
+        out_ev[0].cached_tokens = jv_num_s64_or(v, usage, "cachedInputTokens", 0);
+      }
+      metrics := jv_get(v, ev, "metrics");
+      if jv_kind(v, metrics) == JV_OBJECT {
+        tms := jv_num_s64_or(v, metrics, "totalMs", 0);
+        out_ev[0].elapsed_ms = ifx tms > 0 then tms else jv_num_s64_or(v, metrics, "elapsedMs", 0);
+        tps1 := jv_tenths_or(v, metrics, "outputTokPerSec");
+        out_ev[0].tps_tenths = ifx tps1 > 0 then tps1 else jv_tenths_or(v, metrics, "tokensPerSecond");
+      }
+      return true;
+    }
+  }
+  return true;
+}

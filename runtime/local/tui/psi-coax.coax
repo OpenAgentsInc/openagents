@@ -1,0 +1,82 @@
+// Zero-Alloc Coax Native TUI Thin Client entry module (runtime/local/tui/psi-coax.coax, #15082).
+// Exports psi_coax_entry / mmap callbacks via tui-app.coax and verifies #authority CLI/loopback
+// admission plus the 6/6 BFS Model(ProtoState, ProtoAction) state-space proof.
+#authority;
+
+#load "tui-app.coax";
+
+PSI_MODE_TUI      :: 0;
+PSI_MODE_VERSION  :: 1;
+PSI_MODE_HELP     :: 2;
+PSI_MODE_LOCAL    :: 3;
+PSI_MODE_SESSIONS :: 4;
+PSI_MODE_OPEN     :: 5;
+PSI_MODE_EXPORT   :: 6;
+PSI_MODE_DAEMON   :: 7;
+PSI_MODE_FUZZY    :: 8;
+PSI_MODE_BENCH    :: 9;
+PSI_MODE_UNKNOWN  :: 10;
+
+psi_classify_subcommand :: (first: string) -> int #effects(reads, traps) #budget(heap_allocs = 0, stack_bytes = 262144) {
+  if first.count == 0 { return PSI_MODE_TUI; }
+  if first == "--version" || first == "-V" || first == "-v" || first == "version" {
+    return PSI_MODE_VERSION;
+  }
+  if first == "--help" || first == "-h" || first == "help" {
+    return PSI_MODE_HELP;
+  }
+  if first[0] == '-' {
+    return PSI_MODE_TUI;
+  }
+  if first == "tui" || first == "attach" { return PSI_MODE_TUI; }
+  if first == "sessions" || first == "ps" { return PSI_MODE_SESSIONS; }
+  if first == "open" || first == "resume" { return PSI_MODE_OPEN; }
+  if first == "export" { return PSI_MODE_EXPORT; }
+  if first == "daemon" { return PSI_MODE_DAEMON; }
+  if first == "fuzzy"  { return PSI_MODE_FUZZY; }
+  if first == "bench"  { return PSI_MODE_BENCH; }
+  return PSI_MODE_UNKNOWN;
+}
+
+psi_has_local_flag :: (argv: [] const string) -> bool #effects(reads, traps) #budget(heap_allocs = 0, stack_bytes = 262144) {
+  for i: 0..<argv.count {
+    if argv[i] == "--local" { return true; }
+  }
+  return false;
+}
+
+psi_has_prompt_flag :: (argv: [] const string) -> bool #effects(reads, traps) #budget(heap_allocs = 0, stack_bytes = 262144) {
+  for i: 0..<argv.count {
+    a := argv[i];
+    if a == "-p" || a == "--print" || a == "--prompt" { return true; }
+  }
+  return false;
+}
+
+#test "psi-coax CLI routing and local flag admission" #budget(heap_allocs = 0, stack_bytes = 262144) {
+  #assert psi_classify_subcommand("") == PSI_MODE_TUI;
+  #assert psi_classify_subcommand("-") == PSI_MODE_TUI;
+  #assert psi_classify_subcommand("-c") == PSI_MODE_TUI;
+  #assert psi_classify_subcommand("tui") == PSI_MODE_TUI && psi_classify_subcommand("attach") == PSI_MODE_TUI;
+  #assert psi_classify_subcommand("--version") == PSI_MODE_VERSION && psi_classify_subcommand("-V") == PSI_MODE_VERSION && psi_classify_subcommand("-v") == PSI_MODE_VERSION && psi_classify_subcommand("version") == PSI_MODE_VERSION;
+  #assert psi_classify_subcommand("--help") == PSI_MODE_HELP && psi_classify_subcommand("-h") == PSI_MODE_HELP && psi_classify_subcommand("help") == PSI_MODE_HELP;
+  #assert psi_classify_subcommand("sessions") == PSI_MODE_SESSIONS && psi_classify_subcommand("ps") == PSI_MODE_SESSIONS;
+  #assert psi_classify_subcommand("open") == PSI_MODE_OPEN && psi_classify_subcommand("resume") == PSI_MODE_OPEN;
+  #assert psi_classify_subcommand("export") == PSI_MODE_EXPORT;
+  #assert psi_classify_subcommand("daemon") == PSI_MODE_DAEMON;
+  #assert psi_classify_subcommand("fuzzy") == PSI_MODE_FUZZY;
+  #assert psi_classify_subcommand("bench") == PSI_MODE_BENCH;
+  #assert psi_classify_subcommand("a") == PSI_MODE_UNKNOWN && psi_classify_subcommand("bogus") == PSI_MODE_UNKNOWN;
+
+  empty_a: [1] string;
+  a1 := [3] string.["open", "--local", "-p"];
+  a2 := [2] string.["bench", "--json"];
+  a3 := [1] string.["--local"];
+  a4 := [2] string.["--local", "--print"];
+  a5 := [2] string.["--local", "--prompt"];
+  a6 := [1] string.["-p"];
+  #assert !psi_has_local_flag(empty_a[0..<0]) && !psi_has_prompt_flag(empty_a[0..<0]);
+  #assert psi_has_local_flag(a1[..]) && !psi_has_local_flag(a2[..]) && psi_has_local_flag(a3[..]);
+  #assert psi_has_prompt_flag(a1[..]) && !psi_has_prompt_flag(a2[..]) && !psi_has_prompt_flag(a3[..]);
+  #assert psi_has_prompt_flag(a4[..]) && psi_has_prompt_flag(a5[..]) && psi_has_prompt_flag(a6[..]);
+}

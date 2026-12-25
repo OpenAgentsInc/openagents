@@ -1,0 +1,370 @@
+// Direct $0.00 --local loopback Psionic sidecar client (127.0.0.1:{8098,8093,8096,8095,18196,18197}),
+// failing closed on any non-loopback --base-url and persisting .jsonl + WAL .session-catalog.sqlite (#15082).
+
+#load "@coax/ui_core/core/term_sanitize.coax";
+#load "catalog-sqlite.coax";
+#load "daemon-sse.coax";
+
+MMAP_OP_OPEN            :: cast(s64) 1;
+MMAP_OP_EXPORT          :: cast(s64) 2;
+MMAP_OP_SESSION_SUMMARY :: cast(s64) 3;
+MMAP_OP_UPSERT_CATALOG  :: cast(s64) 4;
+MMAP_OP_CONTINUITY      :: cast(s64) 5;
+MMAP_OP_TUI_LOAD        :: cast(s64) 6;
+
+LocalEndpoint :: struct {
+  root_buf: [256] u8;
+  root_len: int;
+  model_buf: [128] u8;
+  model_len: int;
+  backend_buf: [64] u8;
+  backend_len: int;
+  healthy: bool;
+}
+
+LocalTurnOutcome :: struct {
+  session_path_buf: [4096] u8;
+  session_path_len: int;
+  leaf_uuid_buf: [256] u8;
+  leaf_uuid_len: int;
+  model_buf: [128] u8;
+  model_len: int;
+  reasoning_buf: [16384] u8;
+  reasoning_len: int;
+  reply_buf: [32768] u8;
+  reply_len: int;
+  in_tokens: s64;
+  out_tokens: s64;
+  elapsed_ms: s64;
+  ts_ms: s64;
+}
+
+local_ep_root :: (ep: [] const LocalEndpoint) -> string {
+  sc: [] const u8 = ep[0].root_buf[0..<ep[0].root_len];
+  return (cast(string) sc);
+}
+
+local_ep_model :: (ep: [] const LocalEndpoint) -> string {
+  sc: [] const u8 = ep[0].model_buf[0..<ep[0].model_len];
+  return (cast(string) sc);
+}
+
+psi_strip_v1_suffix :: (url: string) -> string {
+  t := psi_str_trim(url);
+  if psi_str_ends(t, "/v1") && t.count > 3 {
+    return t[0..<t.count - 3];
+  }
+  if psi_str_ends(t, "/v1/") && t.count > 4 {
+    return t[0..<t.count - 4];
+  }
+  return t;
+}
+
+psi_probe_local_psionic_endpoint :: (base_url: string, out_ep: [] LocalEndpoint) -> Result(bool, LoopbackErr) {
+  root := psi_strip_v1_suffix(base_url);
+  sc: [256] u8; su: [1] int; su[0] = 0;
+  _ = try psi_parse_strict_loopback_url(root, sc[..], su[..]);
+
+  out_ep[0] = LocalEndpoint.{};
+  out_ep[0].root_len = psi_copy_str(root, out_ep[0].root_buf[..]).count;
+
+  body: [16384] u8;
+  nodes: [512] JvNode;
+  d: [1] Jv;
+
+  // 1. Try native Psionic /server_info (psionic-qwen4-serve :8098 / psionic-glimmer-serve :8096)
+  switch psi_loopback_http_request(
+    HttpReqSpec.{method = "GET", base_url = root, path_and_query = "/server_info"},
+    body[..],
+    1500
+  ) {
+    case ok(r1) {
+      if r1.status == 200 && jv_parse(d[..], cast(string) body[0..<r1.body_len], nodes[..]) {
+        v := d[0];
+        mn := jv_copy_str_or(v, 0, "model_id", "", out_ep[0].model_buf[..]);
+        out_ep[0].model_len = ifx mn > 0 then mn else jv_copy_str_or(v, 0, "model", "local/pq4a", out_ep[0].model_buf[..]);
+        ab := jv_get(v, 0, "active_backend");
+        if jv_kind(v, ab) == JV_OBJECT {
+          out_ep[0].backend_len = jv_copy_str_or(v, ab, "backend", "metal", out_ep[0].backend_buf[..]);
+        } else {
+          out_ep[0].backend_len = jv_copy_str_or(v, 0, "backend", "metal", out_ep[0].backend_buf[..]);
+        }
+        out_ep[0].healthy = true;
+        return Result(bool, LoopbackErr).{ok = true};
+      }
+    }
+    case err(e1) {}
+  }
+
+  // 2. Fallback to OpenAI-compatible /v1/models (:18196 / :18197)
+  switch psi_loopback_http_request(
+    HttpReqSpec.{method = "GET", base_url = root, path_and_query = "/v1/models"},
+    body[..],
+    1500
+  ) {
+    case ok(r2) {
+      if r2.status == 200 && jv_parse(d[..], cast(string) body[0..<r2.body_len], nodes[..]) {
+        v := d[0];
+        arr := jv_get(v, 0, "data");
+        first := ifx jv_kind(v, arr) == JV_ARRAY then v.nodes[arr].first else -1;
+        if first != -1 && jv_kind(v, first) == JV_OBJECT {
+          out_ep[0].model_len = jv_copy_str_or(v, first, "id", "local/psionic", out_ep[0].model_buf[..]);
+        } else {
+          out_ep[0].model_len = psi_copy_str("local/psionic", out_ep[0].model_buf[..]).count;
+        }
+        out_ep[0].backend_len = psi_copy_str("metal", out_ep[0].backend_buf[..]).count;
+        out_ep[0].healthy = true;
+        return Result(bool, LoopbackErr).{ok = true};
+      }
+    }
+    case err(e2) {}
+  }
+
+  return Result(bool, LoopbackErr).{ok = false};
+}
+
+psi_discover_local_psionic_endpoint :: (explicit_base_url: string, out_ep: [] LocalEndpoint) -> Result(void, LoopbackErr) {
+  if explicit_base_url.count > 0 {
+    ok_probe := try psi_probe_local_psionic_endpoint(explicit_base_url, out_ep);
+    if ok_probe {
+      return Result(void, LoopbackErr).{ok};
+    }
+    return Result(void, LoopbackErr).{err = LoopbackErr.ConnectFailed};
+  }
+
+  candidates := [6] string.[
+    "http://127.0.0.1:8098",
+    "http://127.0.0.1:8093",
+    "http://127.0.0.1:8096",
+    "http://127.0.0.1:8095",
+    "http://127.0.0.1:18196",
+    "http://127.0.0.1:18197",
+  ];
+  for i: 0..<candidates.count {
+    switch psi_probe_local_psionic_endpoint(candidates[i], out_ep) {
+      case ok(found) {
+        if found { return Result(void, LoopbackErr).{ok}; }
+      }
+      case err(e) {}
+    }
+  }
+  return Result(void, LoopbackErr).{err = LoopbackErr.ConnectFailed};
+}
+
+psi_decode_openai_sse_chunk :: (
+  data: string,
+  reasoning_w: [] ByteWriter,
+  reply_w: [] ByteWriter,
+  in_tok: [] s64,
+  out_tok: [] s64,
+  san_st: [] TermSanitizeState,
+  out_clean: [] u8
+) -> int #effects(reads, writes, traps) #budget(heap_allocs = 0, stack_bytes = 262144) {
+  if data == "[DONE]" || data.count == 0 { return 0; }
+  nodes: [512] JvNode;
+  d: [1] Jv;
+  if !jv_parse(d[..], data, nodes[..]) { return 0; }
+  v := d[0];
+
+  usage := jv_get(v, 0, "usage");
+  if jv_kind(v, usage) == JV_OBJECT {
+    pt := jv_num_s64_or(v, usage, "prompt_tokens", jv_num_s64_or(v, usage, "inputTokens", 0));
+    ct := jv_num_s64_or(v, usage, "completion_tokens", jv_num_s64_or(v, usage, "outputTokens", 0));
+    if pt > 0 { in_tok[0] = pt; }
+    if ct > 0 { out_tok[0] = ct; }
+  }
+
+  choices := jv_get(v, 0, "choices");
+  first := ifx jv_kind(v, choices) == JV_ARRAY then v.nodes[choices].first else -1;
+  if first != -1 && jv_kind(v, first) == JV_OBJECT {
+    delta := jv_get(v, first, "delta");
+    if jv_kind(v, delta) == JV_OBJECT {
+      tmp: [4096] u8;
+      rn := jv_copy_str_or(v, delta, "reasoning_content", "", tmp[..]);
+      if rn == 0 { rn = jv_copy_str_or(v, delta, "reasoning", "", tmp[..]); }
+      if rn > 0 {
+        bw_put_bytes(reasoning_w, tmp[0..<rn]);
+      }
+      cn := jv_copy_str_or(v, delta, "content", "", tmp[..]);
+      if cn > 0 {
+        bw_put_bytes(reply_w, tmp[0..<cn]);
+        if out_clean.count > 0 {
+          return sanitize_term_bytes_stream(san_st, tmp[0..<cn], out_clean, false);
+        }
+      }
+    }
+  }
+  return 0;
+}
+
+psi_parse_openai_sse_chunk :: (
+  data: string,
+  reasoning_w: [] ByteWriter,
+  reply_w: [] ByteWriter,
+  in_tok: [] s64,
+  out_tok: [] s64,
+  san_st: [] TermSanitizeState,
+  stream_stdout: bool
+) {
+  clean_b: [4096] u8;
+  empty_b: [1] u8;
+  sn := psi_decode_openai_sse_chunk(
+    data,
+    reasoning_w,
+    reply_w,
+    in_tok,
+    out_tok,
+    san_st,
+    ifx stream_stdout then clean_b[..] else empty_b[0..<0]
+  );
+  if stream_stdout && sn > 0 {
+    _ = psi_host_write_fd(1, clean_b[0..<sn]);
+  }
+}
+
+psi_stream_local_psionic_turn :: (
+  home_dir: string,
+  cwd: string,
+  session_id: string,
+  prev_uuid: string,
+  turn_num: s64,
+  ep: [] const LocalEndpoint,
+  model_override: string,
+  prompt: string,
+  max_tokens: s64,
+  stream_stdout: bool,
+  out_res: [] LocalTurnOutcome
+) -> Result(void, LoopbackErr) {
+  root := local_ep_root(ep);
+  sc: [256] u8; su: [1] int; su[0] = 0;
+  _ = try psi_parse_strict_loopback_url(root, sc[..], su[..]);
+
+  t0_ns := psi_host_mono_ns();
+  model_id := ifx model_override.count > 0 then model_override else local_ep_model(ep);
+
+  req_b: [32768] u8;
+  rw: [1] ByteWriter; rw[0] = bw_init(req_b[..]);
+  bw_put_str(rw[..], "{\"model\":");
+  bw_put_json_str(rw[..], model_id);
+  bw_put_str(rw[..], ",\"stream\":true,\"temperature\":0.2,\"max_tokens\":");
+  bw_put_s64(rw[..], ifx max_tokens > 0 then max_tokens else 256);
+  bw_put_str(rw[..], ",\"messages\":[{\"role\":\"user\",\"content\":");
+  bw_put_json_str(rw[..], prompt);
+  bw_put_str(rw[..], "}]}");
+
+  sse_state: [1] SseBufState;
+  stream := try psi_sse_open(
+    HttpReqSpec.{
+      method = "POST",
+      base_url = root,
+      path_and_query = "/v1/chat/completions",
+      body_json = bw_string(rw[..]),
+    },
+    sse_state[..],
+    30000
+  );
+  defer psi_sse_close(stream);
+
+  out_res[0] = LocalTurnOutcome.{};
+  out_res[0].model_len = psi_copy_str(model_id, out_res[0].model_buf[..]).count;
+
+  rsn_w: [1] ByteWriter; rsn_w[0] = bw_init(out_res[0].reasoning_buf[..]);
+  rep_w: [1] ByteWriter; rep_w[0] = bw_init(out_res[0].reply_buf[..]);
+  in_tok: [1] s64; in_tok[0] = 0;
+  out_tok: [1] s64; out_tok[0] = 0;
+
+  raw_rx: [16384] u8;
+  sse_buf: [32768] u8;
+  ev_data: [16384] u8;
+  san_st: [1] TermSanitizeState;
+
+  while true {
+    dn := psi_sse_poll_data(stream, raw_rx[..], sse_buf[..], sse_state[..], ev_data[..], 30000);
+    if dn == -3 { break; }
+    if dn == -2 { continue; }
+    if dn < 0 {
+      return Result(void, LoopbackErr).{err = LoopbackErr.IoFailed};
+    }
+    d_str := cast(string) ev_data[0..<dn];
+    if d_str == "[DONE]" { break; }
+    psi_parse_openai_sse_chunk(d_str, rsn_w[..], rep_w[..], in_tok[..], out_tok[..], san_st[..], stream_stdout);
+  }
+  if stream_stdout {
+    eof_b: [8] u8;
+    empty_b: [1] u8;
+    en := sanitize_term_bytes_stream(san_st[..], empty_b[0..<0], eof_b[..], true);
+    if en > 0 { _ = psi_host_write_fd(1, eof_b[0..<en]); }
+  }
+
+  t1_ns := psi_host_mono_ns();
+  out_res[0].reasoning_len = rsn_w[0].pos;
+  out_res[0].reply_len = rep_w[0].pos;
+  out_res[0].elapsed_ms = ifx t1_ns > t0_ns then (t1_ns - t0_ns) / 1000000 else 1;
+
+  if out_tok[0] <= 0 && rep_w[0].pos > 0 {
+    out_tok[0] = cast(s64) ((rep_w[0].pos + 3) / 4);
+  }
+  if in_tok[0] <= 0 && prompt.count > 0 {
+    in_tok[0] = cast(s64) ((prompt.count + 3) / 4);
+  }
+  out_res[0].in_tokens = in_tok[0];
+  out_res[0].out_tokens = out_tok[0];
+
+  burl_buf: [300] u8;
+  bw: [1] ByteWriter; bw[0] = bw_init(burl_buf[..]);
+  bw_put_str(bw[..], root);
+  bw_put_str(bw[..], "/v1");
+
+  wall_ms := psi_host_wall_ms();
+  ts_ms := ifx wall_ms > 0 then wall_ms else cast(s64) 1;
+  iso_buf: [32] u8;
+  ts_iso := psi_now_iso8601(iso_buf[..]);
+
+  path_tmp: [4096] u8;
+  leaf_tmp: [256] u8;
+  wrote_ok := psi_write_local_turn_session_jsonl(
+    LocalTurnWriteSpec.{
+      home_dir = home_dir,
+      session_id = session_id,
+      cwd = cwd,
+      provider = "local",
+      model = model_id,
+      base_url = bw_string(bw[..]),
+      ts_rfc3339 = ts_iso,
+      prev_uuid = prev_uuid,
+      prompt = prompt,
+      reasoning = cast(string) out_res[0].reasoning_buf[0..<out_res[0].reasoning_len],
+      reply = cast(string) out_res[0].reply_buf[0..<out_res[0].reply_len],
+      turn_num = turn_num,
+      in_tokens = in_tok[0],
+      out_tokens = out_tok[0],
+    },
+    path_tmp[..],
+    leaf_tmp[..]
+  );
+  if !wrote_ok {
+    return Result(void, LoopbackErr).{err = LoopbackErr.IoFailed};
+  }
+
+  // Compute written path string length cleanly
+  sdir_b: [4096] u8;
+  sdir := psi_sessions_dir_for_home(home_dir, sdir_b[..]);
+  fn_b: [300] u8;
+  fnw: [1] ByteWriter; fnw[0] = bw_init(fn_b[..]);
+  bw_put_str(fnw[..], session_id);
+  bw_put_str(fnw[..], ".jsonl");
+  spath := psi_join_path2(sdir, bw_string(fnw[..]), out_res[0].session_path_buf[..]);
+  out_res[0].session_path_len = spath.count;
+
+  lfw: [1] ByteWriter; lfw[0] = bw_init(out_res[0].leaf_uuid_buf[..]);
+  bw_put_str(lfw[..], session_id);
+  bw_put_str(lfw[..], "-t");
+  bw_put_s64(lfw[..], turn_num);
+  bw_put_str(lfw[..], "-a");
+  out_res[0].leaf_uuid_len = lfw[0].pos;
+
+  out_res[0].ts_ms = ts_ms;
+  _ = psi_append_prompt_history_record(home_dir, prompt, cwd, session_id, ts_ms);
+
+  return Result(void, LoopbackErr).{ok};
+}

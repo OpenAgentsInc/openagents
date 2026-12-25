@@ -1,0 +1,300 @@
+// Effect-in-Coax #service & #layer contracts (DaemonPort, CatalogPort, TermPort),
+// sanitized CLI output helpers, and PURE #provide(...) test suite (#15082).
+
+#load "tui-reducer.coax";
+
+psi_audit_ansi_slice :: (ansi: string) -> int #effects(reads, traps) #budget(heap_allocs = 0, stack_bytes = 262144) {
+  if psi_str_contains(ansi, "■") { return 1; }
+  osc52 := [5]u8.[0x1b, ']', '5', '2', ';'];
+  if psi_str_contains(ansi, cast(string) osc52[..]) { return 1; }
+  if psi_str_contains(ansi, " sats") || psi_str_contains(ansi, "Bitcoin") || psi_str_contains(ansi, "Lightning") || psi_str_contains(ansi, "Wallet") {
+    return 1;
+  }
+  return 0;
+}
+
+// ---------------- Effect-in-Coax Capability Services (#15078 / #15082) ----------------
+
+DaemonPort :: #service {
+  health :: () -> bool #effects(reads, writes, traps, DaemonPort);
+  send_prompt :: (session_id: string, prompt: string, is_steer: bool) -> s64 #fails(LoopbackErr) #effects(reads, writes, traps, DaemonPort);
+  settle_approval :: (session_id: string, approval_id: string, decision: string) -> bool #fails(LoopbackErr) #effects(reads, writes, traps, DaemonPort);
+  abort_session :: (session_id: string) -> bool #fails(LoopbackErr) #effects(reads, writes, traps, DaemonPort);
+  poll_wire_event :: (after_seq: s64, out_ev: [] DaemonWireEvent) -> int #effects(reads, writes, traps, DaemonPort);
+};
+
+CatalogPort :: #service {
+  record_turn :: (session_id: string, turns: s64, tokens: s64) -> bool #effects(reads, writes, traps, CatalogPort);
+  indexed_turns :: () -> s64 #effects(reads, writes, traps, CatalogPort);
+};
+
+TermPort :: #service {
+  viewport_size :: () -> s64 #effects(reads, writes, traps, TermPort);
+  poll_key :: (timeout_ms: s64) -> s64 #effects(reads, writes, traps, TermPort);
+  emit_frame :: (ansi: [] const u8) -> int #effects(reads, writes, traps, TermPort);
+};
+
+HostTermLayer :: #layer TermPort {
+  cols: s32;
+  rows: s32;
+  queued_key: s64;
+  emitted_bytes: s64;
+  init :: () #effects(reads, writes, traps) {
+    cols = 120;
+    rows = 36;
+    queued_key = -1;
+    emitted_bytes = 0;
+  }
+  viewport_size :: () -> s64 #effects(reads, writes, traps) {
+    return (cast(s64) rows << 16) | cast(s64) cols;
+  }
+  poll_key :: (timeout_ms: s64) -> s64 #effects(reads, writes, traps) {
+    _ = timeout_ms;
+    k := queued_key;
+    queued_key = -1;
+    return k;
+  }
+  emit_frame :: (ansi: [] const u8) -> int #effects(reads, writes, traps) {
+    if ansi.count <= 0 { return 0; }
+    emitted_bytes += cast(s64) ansi.count;
+    return ansi.count;
+  }
+};
+
+SimCatalogLayer :: #layer CatalogPort {
+  turns_acc: s64;
+  tok_acc: s64;
+  record_turn :: (session_id: string, turns: s64, tokens: s64) -> bool #effects(reads, writes, traps) {
+    if session_id.count == 0 { return false; }
+    turns_acc += turns;
+    tok_acc += tokens;
+    return true;
+  }
+  indexed_turns :: () -> s64 #effects(reads, writes, traps) {
+    return turns_acc * 1000 + tok_acc;
+  }
+};
+
+SimTermLayer :: #layer TermPort {
+  key_idx: int;
+  emitted_frames: int;
+  audit_failures: int;
+  viewport_size :: () -> s64 #effects(reads, writes, traps) {
+    return (cast(s64) 36 << 16) | cast(s64) 120;
+  }
+  poll_key :: (timeout_ms: s64) -> s64 #effects(reads, writes, traps) {
+    _ = timeout_ms;
+    keys := [4] s64.['a', '\n', 'y', 3];
+    if key_idx >= keys.count { return -2; }
+    k := keys[key_idx];
+    key_idx += 1;
+    return k;
+  }
+  emit_frame :: (ansi: [] const u8) -> int #effects(reads, writes, traps) {
+    emitted_frames += 1;
+    audit_failures += psi_audit_ansi_slice(cast(string) ansi);
+    return ifx audit_failures == 0 then ansi.count else -1;
+  }
+};
+
+SimDaemonLayer :: #layer DaemonPort {
+  ev_step: int;
+  prompts_sent: int;
+  steers_sent: int;
+  settled_allow_session: int;
+  aborts_sent: int;
+  health :: () -> bool #effects(reads, writes, traps) { return true; }
+  send_prompt :: (session_id: string, prompt: string, is_steer: bool) -> s64 #fails(LoopbackErr) #effects(reads, writes, traps) {
+    if !psi_path_segment_safe(session_id) || prompt.count == 0 {
+      return err(LoopbackErr.InvalidUrl);
+    }
+    if is_steer { steers_sent += 1; } else { prompts_sent += 1; }
+    return ok(cast(s64) (prompts_sent + steers_sent));
+  }
+  settle_approval :: (session_id: string, approval_id: string, decision: string) -> bool #fails(LoopbackErr) #effects(reads, writes, traps) {
+    norm := psi_normalize_approval_decision(decision);
+    if !psi_path_segment_safe(session_id) || !psi_path_segment_safe(approval_id) || norm.count == 0 {
+      return err(LoopbackErr.InvalidUrl);
+    }
+    if norm == "allow-session" { settled_allow_session += 1; }
+    return ok(true);
+  }
+  abort_session :: (session_id: string) -> bool #fails(LoopbackErr) #effects(reads, writes, traps) {
+    if !psi_path_segment_safe(session_id) { return err(LoopbackErr.InvalidUrl); }
+    aborts_sent += 1;
+    return ok(true);
+  }
+  poll_wire_event :: (after_seq: s64, out_ev: [] DaemonWireEvent) -> int #effects(reads, writes, traps) {
+    _ = after_seq;
+    ev_step += 1;
+    if ev_step == 1 {
+      _ = psi_decode_daemon_log_entry("{\"seq\":1,\"type\":\"turn_start\",\"turnNumber\":1,\"prompt\":\"run check\"}", out_ev);
+      return 1;
+    }
+    if ev_step == 2 {
+      _ = psi_decode_daemon_log_entry("{\"seq\":2,\"type\":\"turn_event\",\"event\":{\"_tag\":\"Delta\",\"text\":\"Checking \"}}", out_ev);
+      return 1;
+    }
+    if ev_step == 3 {
+      _ = psi_decode_daemon_log_entry("{\"seq\":3,\"type\":\"approval_required\",\"approval\":{\"approvalID\":\"ap-1\",\"toolName\":\"bash\",\"summary\":\"pnpm test\"}}", out_ev);
+      return 1;
+    }
+    if ev_step == 4 {
+      _ = psi_decode_daemon_log_entry("{\"seq\":4,\"type\":\"approval_resolved\",\"approvalID\":\"ap-1\",\"decision\":\"allow-session\"}", out_ev);
+      return 1;
+    }
+    if ev_step == 5 {
+      _ = psi_decode_daemon_log_entry("{\"seq\":5,\"type\":\"turn_event\",\"event\":{\"_tag\":\"Done\",\"text\":\"Checking done.\",\"usage\":{\"inputTokens\":40,\"outputTokens\":12,\"cachedInputTokens\":8}}}", out_ev);
+      return 1;
+    }
+    if ev_step == 6 {
+      _ = psi_decode_daemon_log_entry("{\"seq\":6,\"type\":\"turn_complete\",\"turnNumber\":1}", out_ev);
+      return 1;
+    }
+    return 0;
+  }
+};
+
+// Port-parameterized session driver proving Effect-in-Coax monomorphization (#budget heap_allocs = 0).
+psi_port_drive_turn :: (session_id: string, prompt: string, steer: string) -> s64 #fails(LoopbackErr) #effects(reads, writes, traps, DaemonPort, CatalogPort, TermPort) #budget(heap_allocs = 0, stack_bytes = 262144) {
+  if !DaemonPort.health() {
+    return err(LoopbackErr.ConnectFailed);
+  }
+  _ = TermPort.viewport_size();
+  _ = TermPort.poll_key(0);
+  seq0 := try DaemonPort.send_prompt(session_id, prompt, false);
+  ev: [1] DaemonWireEvent;
+  settled := 0;
+  steered := 0;
+  rounds := 0;
+  while rounds < 12 {
+    rounds += 1;
+    got := DaemonPort.poll_wire_event(seq0, ev[..]);
+    if got <= 0 { break; }
+    if ev[0].kind == WIRE_EV_TEXT_DELTA && steered == 0 && steer.count > 0 {
+      _ = try DaemonPort.send_prompt(session_id, steer, true);
+      steered += 1;
+    } else if ev[0].kind == WIRE_EV_APPROVAL_REQUIRED {
+      _ = try DaemonPort.settle_approval(session_id, wire_ev_id(ev[..]), "allow-always");
+      settled += 1;
+    } else if ev[0].kind == WIRE_EV_TURN_COMPLETE {
+      _ = CatalogPort.record_turn(session_id, 1, 52);
+      break;
+    }
+  }
+  fbuf: [32] u8;
+  fw_p: [1] ByteWriter; fw_p[0] = bw_init(fbuf[..]);
+  bw_put_str(fw_p[..], "Psionic Code · $0.00");
+  _ = TermPort.emit_frame(fbuf[0..<fw_p[0].pos]);
+  return ok(CatalogPort.indexed_turns() + cast(s64) (settled * 10 + steered));
+}
+
+#test "PURE #provide(SimDaemonLayer, SimCatalogLayer, SimTermLayer) + DAG/ATIF/SSE/Sidecar invariants" #provide(SimDaemonLayer, SimCatalogLayer, SimTermLayer) #budget(heap_allocs = 0, stack_bytes = 262144) {
+  score := try! psi_port_drive_turn("sess-sim-01", "inspect build", "focus on tests");
+  // indexed_turns = 1 * 1000 + 52 = 1052; + 10 (settled allow-session) + 1 (steered) = 1063
+  #assert score == 1063;
+
+  // 1. session-dag.coax: cyclic A -> B -> A visited guard + torn trailing-comma rejection
+  cyc_b: [1024] u8;
+  cw: [1] ByteWriter; cw[0] = bw_init(cyc_b[..]);
+  bw_put_str(cw[..], "{\"type\":\"session_start\",\"uuid\":\"u0\",\"parentUuid\":null,\"sessionId\":\"s1\",\"cwd\":\".\",\"provider\":\"local\",\"model\":\"local/pq4a\"}\n");
+  bw_put_str(cw[..], "{\"type\":\"user_prompt\",\"uuid\":\"A\",\"parentUuid\":\"B\",\"turn\":1,\"prompt\":\"Cycle A\"}\n");
+  bw_put_str(cw[..], "{\"type\":\"assistant_turn\",\"uuid\":\"B\",\"parentUuid\":\"A\",\"turn\":1,\"text\":\"Cycle B\",\"usage\":{\"inputTokens\":10,\"outputTokens\":5,\"cachedInputTokens\":2}}\n");
+  bw_put_str(cw[..], "{\"type\":\"assistant_turn\",\"uuid\":\"torn\",\"parentUuid\":\"u0\",\"turn\":2,");
+  #assert psi_dag_prepare_guarded_slice(cyc_b[..], cw[0].pos);
+  sc: [2048] u8;
+  recs: [16] DagRawRecord;
+  act: [16] int;
+  ents: [16] DagEntry;
+  ld := psi_dag_parse_session("s1.jsonl", cyc_b[..], cw[0].pos, sc[..], recs[..], act[..], ents[..]);
+  #assert ld.entry_count == 2;
+  #assert ld.summary.input_tokens == 10 && ld.summary.output_tokens == 5 && ld.summary.cached_tokens == 2;
+
+  // 2. atif-export.coax: trajectory.final_metrics + overflow failure (-1)
+  atif_b: [4096] u8;
+  an := psi_export_session_atif_v2(ld, ents[..], atif_b[..]);
+  #assert an > 0;
+  atif_s := cast(string) atif_b[0..<an];
+  #assert psi_str_contains(atif_s, "\"total_input_tokens\":10");
+  #assert psi_str_contains(atif_s, "\"total_output_tokens\":5");
+  #assert psi_str_contains(atif_s, "\"total_cache_read_tokens\":2");
+  #assert psi_str_contains(atif_s, "\"total_steps\":2");
+  tiny_b: [32] u8;
+  #assert psi_export_session_atif_v2(ld, ents[..], tiny_b[..]) == -1;
+  #assert psi_export_session_markdown(ld, ents[..], tiny_b[..]) == -1;
+
+  // 3. catalog-sqlite.coax + daemon-sse.coax + local-sidecar.coax pure contracts
+  #assert psi_is_simple_fts_word("transcriptController") && !psi_is_simple_fts_word("c++");
+  #assert psi_is_session_jsonl_name("2026-12-25.jsonl") && !psi_is_session_jsonl_name("x.atif.jsonl");
+  #assert psi_normalize_approval_decision("allow-always") == "allow-session";
+  #assert psi_normalize_approval_decision("allow-session") == "allow-session";
+  #assert psi_path_segment_safe("sess_01-ok") && !psi_path_segment_safe("../escape") && !psi_path_segment_safe("a/b");
+
+  u_sc: [128] u8; u_used: [1] int; u_used[0] = 0;
+  p6 := psi_parse_strict_loopback_url("http://[::1]:8098/v1/", u_sc[..], u_used[..]);
+  #assert is_ok(p6);
+  #assert !is_ok(psi_parse_strict_loopback_url("http://127.0.0.1:8098/v1 HTTP/1.1\r\nHost: evil.com", u_sc[..], u_used[..]));
+  wire_b: [512] u8;
+  wn6 := psi_build_http_wire(HttpReqSpec.{method = "GET", base_url = "http://[::1]:8098", path_and_query = "/api/health"}, LOOPBACK_HOST_IPV6, 8098, "", false, wire_b[..]);
+  #assert wn6 > 0 && psi_str_contains(cast(string) wire_b[0..<wn6], "Host: [::1]:8098\r\n");
+  #assert psi_build_http_wire(HttpReqSpec.{method = "GET", base_url = "http://127.0.0.1:8098", path_and_query = "/api/health", bearer_token = "bad\r\ntok"}, LOOPBACK_HOST_IPV4, 8098, "", false, wire_b[..]) == -1;
+
+  // Streaming OpenAI SSE chunk + CLI sanitized writer strip OSC 52, C1, CR, BS, NUL
+  rsn_b: [128] u8; rep_b: [128] u8; cln_b: [128] u8;
+  rw_s: [1] ByteWriter; rw_s[0] = bw_init(rsn_b[..]);
+  pw_s: [1] ByteWriter; pw_s[0] = bw_init(rep_b[..]);
+  itk: [1] s64; otk: [1] s64; sst: [1] TermSanitizeState;
+  cn_sse := psi_decode_openai_sse_chunk("{\"choices\":[{\"delta\":{\"content\":\"Hi\"}}],\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":3}}", rw_s[..], pw_s[..], itk[..], otk[..], sst[..], cln_b[..]);
+  #assert cn_sse == 2 && bw_string(pw_s[..]) == "Hi" && itk[0] == 7 && otk[0] == 3;
+
+  san_out: [128] u8;
+  sw: [1] ByteWriter; sw[0] = bw_init(san_out[..]);
+  bw_put_sanitized_str(sw[..], "ok\x1b]52;c;dGVzdA==\x07\rSPOOF\nline2", true);
+  #assert bw_string(sw[..]) == "okSPOOF line2";
+}
+
+#test "InteractiveTuiState reducer: 'q' composer typing, /cmd + @file autocomplete, [y]/[a]/[n] approval, steer, and epoch fencing" #provide(HostTermLayer) #budget(heap_allocs = 0, stack_bytes = 262144) {
+  #assert TermPort.viewport_size() == ((cast(s64) 36 << 16) | cast(s64) 120);
+  st: [1] InteractiveTuiState;
+  psi_tui_init_state(st[..], 120, 36, 0x12345);
+  cands := [3] string.["apps/psionic-code/src/tui/transcriptController.ts", "runtime/local/tui/psi-coax.coax", "README.md"];
+
+  // 'q' types 'q' into composer and NEVER exits!
+  #assert psi_tui_handle_key(st[..], 'q', cands[..]) == TUI_ACTION_NONE;
+  #assert psi_tui_handle_key(st[..], 'u', cands[..]) == TUI_ACTION_NONE;
+  #assert cast(string) st[0].input_buf[0..<st[0].input_len] == "qu";
+
+  // Clear + slash command autocomplete + Tab accept
+  _ = psi_tui_handle_key(st[..], 21, cands[..]);
+  _ = psi_tui_handle_key(st[..], '/', cands[..]);
+  _ = psi_tui_handle_key(st[..], 'b', cands[..]);
+  #assert st[0].autocomplete_open && st[0].autocomplete_is_cmd && psi_tui_ac_item_str(st[..], 0) == "/bypass";
+  _ = psi_tui_handle_key(st[..], 9, cands[..]);
+  #assert cast(string) st[0].input_buf[0..<st[0].input_len] == "/bypass ";
+  #assert psi_tui_handle_key(st[..], 10, cands[..]) == TUI_ACTION_NONE && st[0].permission_bypass;
+
+  // @file fuzzy autocomplete + Enter prompt submit -> mid-stream Enter steer
+  _ = psi_tui_handle_key(st[..], '@', cands[..]);
+  _ = psi_tui_handle_key(st[..], 'p', cands[..]);
+  _ = psi_tui_handle_key(st[..], 's', cands[..]);
+  _ = psi_tui_handle_key(st[..], 'i', cands[..]);
+  #assert st[0].autocomplete_open && !st[0].autocomplete_is_cmd;
+  _ = psi_tui_handle_key(st[..], 9, cands[..]);
+  #assert psi_tui_handle_key(st[..], 10, cands[..]) == TUI_ACTION_SUBMIT_PROMPT;
+  #assert st[0].phase == TuiClientPhase.Streaming;
+
+  // Mid-stream steer + approval_required preserves steer + [a] settles allow-session + epoch reconnect fence
+  _ = psi_tui_handle_key(st[..], 's', cands[..]);
+  #assert psi_tui_handle_key(st[..], 10, cands[..]) == TUI_ACTION_SUBMIT_STEER && st[0].has_steer && st[0].phase == TuiClientPhase.SteerQueued;
+
+  ev: [1] DaemonWireEvent;
+  _ = psi_decode_daemon_log_entry("{\"seq\":10,\"type\":\"approval_required\",\"approval\":{\"approvalID\":\"ap-9\",\"toolName\":\"bash\",\"summary\":\"ls\"}}", ev[..]);
+  psi_tui_apply_wire_event(st[..], ev[..]);
+  #assert st[0].has_approval && st[0].has_steer && st[0].phase == TuiClientPhase.ApprovalPending;
+  #assert psi_tui_handle_key(st[..], 'a', cands[..]) == TUI_ACTION_SETTLE_SESSION;
+
+  psi_tui_on_disconnect(st[..]);
+  #assert st[0].phase == TuiClientPhase.Reconnecting && st[0].epoch == 2;
+  #assert !psi_tui_on_reconnect(st[..], 1);
+  #assert psi_tui_on_reconnect(st[..], 2) && st[0].phase == TuiClientPhase.ApprovalPending;
+}

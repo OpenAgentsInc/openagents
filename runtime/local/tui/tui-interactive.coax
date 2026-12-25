@@ -1,0 +1,230 @@
+// Zero-allocation bridge from LoadedSessionView + InteractiveTuiState into
+// the LTO-linked Darklit v2 terminal.coax renderer (tui-render.coax, #15082).
+
+#load "tui-ports.coax";
+
+psi_host_term_reset :: () -> s64 #foreign #effects(all);
+psi_host_term_scroll :: (act: s64, vh: s64) -> s64 #foreign #effects(all);
+psi_host_term_begin_frame :: (
+  cols: s64,
+  rows: s64,
+  model: [] const u8,
+  provider: [] const u8,
+  cwd: [] const u8,
+  turns: s64,
+  total_tokens: s64,
+  added_lines: s64,
+  removed_lines: s64,
+  phase: s64,
+  epoch: u64,
+  perm_bypass: s64,
+  has_approval: s64,
+  approval_tool: [] const u8,
+  approval_sum: [] const u8,
+  has_steer: s64,
+  steer_text: [] const u8,
+  live_tool: [] const u8,
+  spinner_text: [] const u8,
+  input_text: [] const u8,
+  live_reasoning: [] const u8,
+  live_reply: [] const u8
+) -> s64 #foreign #effects(all);
+psi_host_term_push_entry :: (
+  kind: s64,
+  ok_flag: s64,
+  added_lines: s64,
+  removed_lines: s64,
+  title: [] const u8,
+  meta: [] const u8,
+  file_path: [] const u8,
+  body: [] const u8
+) -> s64 #foreign #effects(all);
+psi_host_term_push_ac_item :: (item_text: [] const u8, selected_flag: s64) -> s64 #foreign #effects(all);
+psi_host_term_finish_frame :: (plain: s64, run_audit: s64, out_frame: [] u8, out_stats: [] s64) -> s64 #foreign #effects(all);
+
+RenderedFrameStats :: struct {
+  ansi_bytes: int;
+  visible_items: int;
+  total_vlist_rows: s64;
+  following_tail: bool;
+  audit_issues: int;
+}
+
+psi_out :: (s: string) {
+  if s.count <= 0 { return; }
+  chunk: [16384] u8;
+  pos := 0;
+  while pos < s.count {
+    take := ifx s.count - pos <= 16384 then s.count - pos else 16384;
+    for i: 0..<take { chunk[i] = s[pos + i]; }
+    _ = psi_host_write_fd(1, chunk[0..<take]);
+    pos += take;
+  }
+}
+
+psi_errln :: (s: string) {
+  buf: [2048] u8;
+  w: [1] ByteWriter; w[0] = bw_init(buf[..]);
+  bw_put_sanitized_str(w[..], s, true);
+  bw_put_byte(w[..], '\n');
+  _ = psi_host_write_fd(2, bw_view(w[..]));
+}
+
+psi_env_or :: (key: string, fallback: string, dst: [] u8) -> string {
+  kb: [128] u8;
+  n := psi_host_getenv_copy(psi_str_to_tmp(key, kb[..]), dst);
+  if n <= 0 { return fallback; }
+  return cast(string) dst[0..<cast(int) n];
+}
+
+psi_cwd_or_dot :: (dst: [] u8) -> string {
+  n := psi_host_getcwd_copy(dst);
+  if n > 0 { return cast(string) dst[0..<cast(int) n]; }
+  return psi_env_or("PWD", ".", dst);
+}
+
+dag_slice_view :: (raw: [] const u8, scratch: [] const u8, sl: DagSlice) -> [] const u8 #effects(reads, traps) #budget(heap_allocs = 0, stack_bytes = 262144) {
+  if sl.len <= 0 { return raw[0..<0]; }
+  ln := cast(int) sl.len;
+  if sl.off >= 0 {
+    o := cast(int) sl.off;
+    return raw[o..<o + ln];
+  }
+  so := cast(int) (-sl.off - 1);
+  return scratch[so..<so + ln];
+}
+
+psi_render_workbench_frame :: (
+  loaded: LoadedSessionView,
+  entries: [] const DagEntry,
+  tui_st: [] const InteractiveTuiState,
+  cols: int,
+  rows: int,
+  plain: bool,
+  run_audit: bool,
+  out_frame: [] u8
+) -> RenderedFrameStats {
+  s := tui_st[0];
+  _ = psi_host_term_begin_frame(
+    cast(s64) cols,
+    cast(s64) rows,
+    dag_slice_view(loaded.raw, loaded.scratch, loaded.summary.model),
+    dag_slice_view(loaded.raw, loaded.scratch, loaded.summary.provider),
+    dag_slice_view(loaded.raw, loaded.scratch, loaded.summary.cwd),
+    loaded.summary.turns,
+    loaded.summary.input_tokens + loaded.summary.output_tokens,
+    loaded.summary.added_lines,
+    loaded.summary.removed_lines,
+    cast(s64) cast(u8) s.phase,
+    s.epoch,
+    ifx s.permission_bypass then 1 else 0,
+    ifx s.has_approval then 1 else 0,
+    s.approval_tool_buf[0..<s.approval_tool_len],
+    s.approval_sum_buf[0..<s.approval_sum_len],
+    ifx s.has_steer then 1 else 0,
+    s.steer_buf[0..<s.steer_len],
+    s.live_tool_buf[0..<s.live_tool_len],
+    s.spinner_buf[0..<s.spinner_len],
+    s.input_buf[0..<s.input_len],
+    s.live_reasoning_buf[0..<s.live_reasoning_len],
+    s.live_reply_buf[0..<s.live_reply_len]
+  );
+  for i: 0..<loaded.entry_count {
+    e := entries[i];
+    _ = psi_host_term_push_entry(
+      cast(s64) e.kind,
+      ifx e.ok then 1 else 0,
+      cast(s64) e.added_lines,
+      cast(s64) e.removed_lines,
+      dag_slice_view(loaded.raw, loaded.scratch, e.title),
+      dag_slice_view(loaded.raw, loaded.scratch, e.meta),
+      dag_slice_view(loaded.raw, loaded.scratch, e.file_path),
+      dag_slice_view(loaded.raw, loaded.scratch, e.body)
+    );
+  }
+  if s.autocomplete_open {
+    for ai: 0..<s.autocomplete_count {
+      ao := cast(int) s.autocomplete_offs[ai];
+      al := cast(int) s.autocomplete_lens[ai];
+      _ = psi_host_term_push_ac_item(s.autocomplete_items_buf[ao..<ao + al], ifx ai == s.autocomplete_selected then 1 else 0);
+    }
+  }
+  stats: [5] s64;
+  written := psi_host_term_finish_frame(ifx plain then 1 else 0, ifx run_audit then 1 else 0, out_frame, stats[..]);
+  return RenderedFrameStats.{
+    ansi_bytes = cast(int) written,
+    visible_items = cast(int) stats[1],
+    total_vlist_rows = stats[2],
+    following_tail = stats[3] != 0,
+    audit_issues = cast(int) stats[4],
+  };
+}
+
+psi_render_session_frame :: (
+  loaded: LoadedSessionView,
+  entries: [] const DagEntry,
+  cols: int,
+  rows: int,
+  plain: bool,
+  run_audit: bool,
+  out_frame: [] u8
+) -> RenderedFrameStats {
+  idle_st: [1] InteractiveTuiState;
+  psi_tui_init_state(idle_st[..], cols, rows, 1);
+  return psi_render_workbench_frame(loaded, entries, idle_st[..], cols, rows, plain, run_audit, out_frame);
+}
+
+PSI_COAX_VERSION :: "0.7.0-coax.1";
+
+AppWorkspace :: struct {
+  scratch: [131072] u8;
+  recs: [2200] DagRawRecord;
+  act: [2200] int;
+  ents: [2200] DagEntry;
+  loaded: [1] LoadedSessionView;
+  frame_b: [131072] u8;
+  bench_raw: [655360] u8;
+  exp_buf: [655360] u8;
+  arena: [65536] u8;
+  arena_used: [1] int;
+  out_b: [65536] u8;
+  sse_rx: [32768] u8;
+  sse_buf: [65536] u8;
+  sse_ev: [16384] u8;
+  wire_ev: [1] DaemonWireEvent;
+  sess_rows: [64] CatalogSessionRow;
+  sess_row_count: int;
+  sess_row_limit: int;
+  search_hits: [64] CatalogSearchHit;
+  path_arg_buf: [4096] u8;
+  path_arg_len: int;
+  cwd_filter_buf: [4096] u8;
+  cwd_filter_len: int;
+  db_path_buf: [4096] u8;
+  db_path_len: int;
+  open_cols: int;
+  open_rows: int;
+  open_plain: bool;
+  open_json: bool;
+  open_t0_ns: s64;
+  export_is_md: bool;
+  export_json: bool;
+  export_out_buf: [4096] u8;
+  export_out_len: int;
+  cont_turns: s64;
+  cont_leaf_buf: [256] u8;
+  cont_leaf_len: int;
+  up_sort_ts_ms: f64;
+  local_ep: [1] LocalEndpoint;
+  local_out: [1] LocalTurnOutcome;
+  daemon_reg: [1] DaemonReg;
+  daemon_items: [64] DaemonSessionItem;
+  tui_st: [1] InteractiveTuiState;
+  fuzzy_arena: [65536] u8;
+  fuzzy_cands: [1024] string;
+  fuzzy_count: int;
+}
+
+psi_usage_text :: () -> string {
+  return "Psionic Code (Coax Zero-Alloc Native Thin Client) 0.7.0-coax.1\n\nUSAGE\n  psi-coax [tui|attach|sessions|open|export|daemon|fuzzy|bench] [flags]\n  psi-coax --local -p \"<prompt>\" [--base-url http://127.0.0.1:8098] [--json]\n";
+}

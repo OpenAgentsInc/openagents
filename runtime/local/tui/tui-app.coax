@@ -1,0 +1,1480 @@
+// Zero-stack-blowup AppWorkspace, mmap/export callbacks, CLI subcommands,
+// and real interactive TTY host loop for psi-coax (#15082).
+
+#load "tui-interactive.coax";
+
+psi_measure_warm_frame_alloc_delta :: (ws: [] AppWorkspace) -> s64 {
+  rlen := psi_generate_synthetic_session_jsonl(4, false, ws[0].out_b[0..<8192]);
+  ld := psi_dag_parse_session("warm.jsonl", ws[0].out_b[0..<8192], rlen, ws[0].scratch[0..<4096], ws[0].recs[0..<32], ws[0].act[0..<32], ws[0].ents[0..<32]);
+  _ = psi_host_term_reset();
+
+  _ = psi_render_session_frame(ld, ws[0].ents[0..<32], 120, 36, false, true, ws[0].frame_b[0..<65536]);
+
+  b0 := psi_host_heap_blocks_in_use();
+  st := psi_render_session_frame(ld, ws[0].ents[0..<32], 120, 36, false, true, ws[0].frame_b[0..<65536]);
+  b1 := psi_host_heap_blocks_in_use();
+
+  if st.audit_issues != 0 || st.ansi_bytes <= 0 {
+    return 999;
+  }
+  return ifx b1 > b0 then b1 - b0 else 0;
+}
+
+psi_resolve_session_path :: (
+  ws: [] AppWorkspace,
+  selector: string,
+  home_dir: string,
+  cwd_filter: string,
+  out_buf: [] u8
+) -> string {
+  sdir_b: [4096] u8;
+  sdir := psi_sessions_dir_for_home(home_dir, sdir_b[..]);
+
+  if selector.count > 0 && selector != "latest" {
+    if psi_fs_exists_file(selector) {
+      return psi_copy_str(selector, out_buf);
+    }
+    fn_b: [512] u8;
+    fw: [1] ByteWriter; fw[0] = bw_init(fn_b[..]);
+    bw_put_str(fw[..], selector);
+    bw_put_str(fw[..], ".jsonl");
+    exact := psi_join_path2(sdir, bw_string(fw[..]), out_buf);
+    if psi_fs_exists_file(exact) {
+      return exact;
+    }
+    // Check SQLite catalog by session_id (handles timestamp-prefixed daemon transcripts like 2026-...-ses-...jsonl)
+    cdb_b: [4096] u8;
+    cdb := psi_catalog_db_path_for_home(home_dir, cdb_b[..]);
+    if psi_fs_exists_file(cdb) {
+      ws[0].arena_used[0] = 0;
+      switch psi_list_catalog_sessions_sql(cdb, "", 64, ws[0].arena[..], ws[0].arena_used[..], ws[0].sess_rows[..]) {
+        case ok(cnt) {
+          for ci: 0..<cnt {
+            sid_c := dag_slice_str(ws[0].arena[..], ws[0].arena[..], ws[0].sess_rows[ci].session_id);
+            p_c := dag_slice_str(ws[0].arena[..], ws[0].arena[..], ws[0].sess_rows[ci].path);
+            if (sid_c == selector || psi_str_contains(sid_c, selector)) && psi_fs_exists_file(p_c) {
+              return psi_copy_str(p_c, out_buf);
+            }
+          }
+        }
+        case err(e) {}
+      }
+    }
+    slug_b: [256] u8;
+    slug_l := ifx selector.count <= 256 then selector.count else 256;
+    for si: 0..<slug_l {
+      slug_b[si] = ifx selector[si] == '_' then '-' else selector[si];
+    }
+    slug_sel := cast(string) slug_b[0..<slug_l];
+    ln := cast(int) psi_host_list_dir(psi_str_to_tmp(sdir, fn_b[..]), ws[0].out_b[..]);
+    if ln > 0 {
+      ls := 0;
+      for i: 0..<ln {
+        if ws[0].out_b[i] == '\n' {
+          nm := cast(string) ws[0].out_b[ls..<i];
+          if psi_is_session_jsonl_name(nm) && (psi_str_contains(nm, selector) || psi_str_contains(nm, slug_sel)) {
+            return psi_join_path2(sdir, nm, out_buf);
+          }
+          ls = i + 1;
+        }
+      }
+    }
+    return "";
+  }
+
+  db_b: [4096] u8;
+  db_path := psi_catalog_db_path_for_home(home_dir, db_b[..]);
+  if psi_fs_exists_file(db_path) {
+    ws[0].arena_used[0] = 0;
+    switch psi_list_catalog_sessions_sql(db_path, cwd_filter, 1, ws[0].arena[0..<4096], ws[0].arena_used[..], ws[0].sess_rows[0..<2]) {
+      case ok(cnt) {
+        if cnt > 0 {
+          p := dag_slice_str(ws[0].arena[..], ws[0].arena[..], ws[0].sess_rows[0].path);
+          if psi_fs_exists_file(p) { return psi_copy_str(p, out_buf); }
+        }
+      }
+      case err(e) {}
+    }
+  }
+
+  tmp_d: [4096] u8;
+  ln := cast(int) psi_host_list_dir(psi_str_to_tmp(sdir, tmp_d[..]), ws[0].out_b[..]);
+  if ln <= 0 { return ""; }
+
+  best_b: [512] u8;
+  best_len := 0;
+  ls := 0;
+  for i: 0..<ln {
+    if ws[0].out_b[i] == '\n' {
+      nm := cast(string) ws[0].out_b[ls..<i];
+      if psi_is_session_jsonl_name(nm) {
+        better := best_len == 0;
+        if !better {
+          cur_best := cast(string) best_b[0..<best_len];
+          min_l := ifx nm.count < cur_best.count then nm.count else cur_best.count;
+          cmp := 0;
+          for k: 0..<min_l {
+            if nm[k] != cur_best[k] {
+              cmp = ifx nm[k] > cur_best[k] then 1 else -1;
+              break;
+            }
+          }
+          if cmp == 0 { cmp = ifx nm.count > cur_best.count then 1 else -1; }
+          better = cmp > 0;
+        }
+        if better {
+          best_len = psi_copy_str(nm, best_b[..]).count;
+        }
+      }
+      ls = i + 1;
+    }
+  }
+  if best_len == 0 { return ""; }
+  return psi_join_path2(sdir, cast(string) best_b[0..<best_len], out_buf);
+}
+
+psi_coax_on_export_buf :: (ws: [] AppWorkspace, dst_view: [] u8, is_md: s64) -> s64 #export_c #effects(all) {
+  n := ifx is_md != 0
+    then psi_export_session_markdown(ws[0].loaded[0], ws[0].ents[..], dst_view)
+    else psi_export_session_atif_v2(ws[0].loaded[0], ws[0].ents[..], dst_view);
+  return cast(s64) n;
+}
+
+psi_coax_on_mmap :: (ws: [] AppWorkspace, op_kind: s64, guarded_view: [] u8, raw_len: s64) -> s64 #export_c #effects(all) {
+  spath := cast(string) ws[0].path_arg_buf[0..<ws[0].path_arg_len];
+  rlen := cast(int) raw_len;
+
+  if op_kind == MMAP_OP_OPEN {
+    tp0 := psi_host_mono_ns();
+    ld := psi_dag_parse_session(spath, guarded_view, rlen, ws[0].scratch[..], ws[0].recs[..], ws[0].act[..], ws[0].ents[..]);
+    ws[0].loaded[0] = ld;
+    tp1 := psi_host_mono_ns();
+    _ = psi_host_term_reset();
+    fr := psi_render_session_frame(ld, ws[0].ents[..], ws[0].open_cols, ws[0].open_rows, ws[0].open_plain, false, ws[0].frame_b[..]);
+    tp2 := psi_host_mono_ns();
+
+    if ws[0].open_json {
+      jb: [1024] u8;
+      jw: [1] ByteWriter; jw[0] = bw_init(jb[..]);
+      bw_put_str(jw[..], "{\"sessionId\":"); bw_put_json_str(jw[..], dag_slice_str(ld.raw, ld.scratch, ld.summary.session_id));
+      bw_put_str(jw[..], ",\"turns\":"); bw_put_s64(jw[..], ld.summary.turns);
+      bw_put_str(jw[..], ",\"entries\":"); bw_put_s64(jw[..], cast(s64) ld.entry_count);
+      bw_put_str(jw[..], ",\"byteLen\":"); bw_put_s64(jw[..], ld.summary.byte_len);
+      bw_put_str(jw[..], ",\"ansiBytes\":"); bw_put_s64(jw[..], cast(s64) fr.ansi_bytes);
+      bw_put_str(jw[..], ",\"visibleItems\":"); bw_put_s64(jw[..], cast(s64) fr.visible_items);
+      bw_put_str(jw[..], ",\"parseNs\":"); bw_put_s64(jw[..], tp1 - tp0);
+      bw_put_str(jw[..], ",\"renderNs\":"); bw_put_s64(jw[..], tp2 - tp1);
+      bw_put_str(jw[..], ",\"totalOpenNs\":"); bw_put_s64(jw[..], tp2 - ws[0].open_t0_ns);
+      bw_put_str(jw[..], "}\n");
+      psi_out(bw_string(jw[..]));
+    } else {
+      psi_out(cast(string) ws[0].frame_b[0..<fr.ansi_bytes]);
+      if ws[0].open_plain { psi_out("\n"); }
+    }
+    return 0;
+  }
+
+  if op_kind == MMAP_OP_EXPORT {
+    ld := psi_dag_parse_session(spath, guarded_view, rlen, ws[0].scratch[..], ws[0].recs[..], ws[0].act[..], ws[0].ents[..]);
+    ws[0].loaded[0] = ld;
+    out_p := cast(string) ws[0].export_out_buf[0..<ws[0].export_out_len];
+
+    exp_n := ifx ws[0].export_is_md
+      then psi_export_session_markdown(ld, ws[0].ents[..], ws[0].exp_buf[..])
+      else psi_export_session_atif_v2(ld, ws[0].ents[..], ws[0].exp_buf[..]);
+
+    if exp_n >= 0 {
+      if out_p.count > 0 {
+        if !psi_fs_write_bytes(out_p, ws[0].exp_buf[0..<exp_n], false, 0x1a4) {
+          return -1;
+        }
+      } else {
+        psi_out(cast(string) ws[0].exp_buf[0..<exp_n]);
+      }
+    } else {
+      cap := raw_len * 4 + 131072;
+      dyn_rc := psi_host_export_alloc_run(cap, ifx ws[0].export_is_md then 1 else 0, ws[0].export_out_buf[0..<ws[0].export_out_len]);
+      if dyn_rc < 0 { return -1; }
+      exp_n = cast(int) dyn_rc;
+    }
+
+    if out_p.count > 0 && ws[0].export_json {
+      jb: [1024] u8;
+      jw: [1] ByteWriter; jw[0] = bw_init(jb[..]);
+      bw_put_str(jw[..], "{\"sessionId\":"); bw_put_json_str(jw[..], dag_slice_str(ld.raw, ld.scratch, ld.summary.session_id));
+      bw_put_str(jw[..], ",\"outputPath\":"); bw_put_json_str(jw[..], out_p);
+      bw_put_str(jw[..], ",\"bytesWritten\":"); bw_put_s64(jw[..], cast(s64) exp_n);
+      bw_put_str(jw[..], "}\n");
+      psi_out(bw_string(jw[..]));
+    }
+    return cast(s64) exp_n;
+  }
+
+  if op_kind == MMAP_OP_SESSION_SUMMARY {
+    if ws[0].sess_row_count >= ws[0].sess_rows.count || ws[0].sess_row_count >= ws[0].sess_row_limit {
+      return 0;
+    }
+    ld := psi_dag_parse_session(spath, guarded_view, rlen, ws[0].scratch[..], ws[0].recs[..], ws[0].act[..], ws[0].ents[..]);
+    scwd := dag_slice_str(ld.raw, ld.scratch, ld.summary.cwd);
+    cwf := cast(string) ws[0].cwd_filter_buf[0..<ws[0].cwd_filter_len];
+    if cwf.count == 0 || scwd == cwf {
+      idx := ws[0].sess_row_count;
+      ws[0].sess_rows[idx] = CatalogSessionRow.{
+        session_id = dag_slice_alloc_scratch(ws[0].arena[..], ws[0].arena_used[..], dag_slice_str(ld.raw, ld.scratch, ld.summary.session_id)),
+        path = dag_slice_alloc_scratch(ws[0].arena[..], ws[0].arena_used[..], spath),
+        cwd = dag_slice_alloc_scratch(ws[0].arena[..], ws[0].arena_used[..], scwd),
+        provider = dag_slice_alloc_scratch(ws[0].arena[..], ws[0].arena_used[..], dag_slice_str(ld.raw, ld.scratch, ld.summary.provider)),
+        model = dag_slice_alloc_scratch(ws[0].arena[..], ws[0].arena_used[..], dag_slice_str(ld.raw, ld.scratch, ld.summary.model)),
+        first_prompt = dag_slice_alloc_scratch(ws[0].arena[..], ws[0].arena_used[..], dag_slice_str(ld.raw, ld.scratch, ld.summary.first_prompt)),
+        turns = ld.summary.turns,
+        input_tokens = ld.summary.input_tokens,
+        byte_len = ld.summary.byte_len,
+      };
+      ws[0].sess_row_count = idx + 1;
+    }
+    return 0;
+  }
+
+  if op_kind == MMAP_OP_UPSERT_CATALOG {
+    ld := psi_dag_parse_session(spath, guarded_view, rlen, ws[0].scratch[..], ws[0].recs[..], ws[0].act[..], ws[0].ents[..]);
+    dbp := cast(string) ws[0].db_path_buf[0..<ws[0].db_path_len];
+    return ifx is_ok(psi_upsert_session_into_catalog_sql(dbp, ld, ws[0].ents[..], ws[0].up_sort_ts_ms)) then 0 else -1;
+  }
+
+  if op_kind == MMAP_OP_CONTINUITY {
+    ld := psi_dag_parse_session(spath, guarded_view, rlen, ws[0].scratch[..], ws[0].recs[..], ws[0].act[..], ws[0].ents[..]);
+    ws[0].cont_turns = ld.summary.turns;
+    ws[0].cont_leaf_len = 0;
+    if ld.active_records > 0 {
+      last_r := ws[0].recs[ws[0].act[ld.active_records - 1]];
+      lu := dag_slice_str(ld.raw, ld.scratch, last_r.uuid);
+      if lu.count > 0 {
+        ws[0].cont_leaf_len = psi_copy_str(lu, ws[0].cont_leaf_buf[..]).count;
+      }
+    }
+    return 0;
+  }
+
+  if op_kind == MMAP_OP_TUI_LOAD {
+    ld := psi_dag_parse_session(spath, guarded_view, rlen, ws[0].scratch[..], ws[0].recs[..], ws[0].act[..], ws[0].ents[..]);
+    ws[0].loaded[0] = psi_dag_rehome_to_scratch(ld, ws[0].ents[..]);
+    return 0;
+  }
+
+  return -1;
+}
+
+psi_parse_u64_or :: (s: string, fallback: s64) -> s64 {
+  t := psi_str_trim(s);
+  if t.count == 0 { return fallback; }
+  acc: s64 = 0;
+  for i: 0..<t.count {
+    if t[i] < '0' || t[i] > '9' { return fallback; }
+    acc = acc * 10 + cast(s64) (t[i] - '0');
+  }
+  return acc;
+}
+
+psi_sort_s64 :: (arr: [] s64, n: int) {
+  for i: 1..<n {
+    key := arr[i];
+    j := i - 1;
+    while j >= 0 && arr[j] > key {
+      arr[j + 1] = arr[j];
+      j -= 1;
+    }
+    arr[j + 1] = key;
+  }
+}
+
+psi_run_bench_cmd :: (ws: [] AppWorkspace, argv: [] const string) -> int {
+  turns := 500;
+  iters := 25;
+  path_count := 10000;
+  as_json := false;
+
+  i := 0;
+  while i < argv.count {
+    a := argv[i];
+    if a == "--turns" && i + 1 < argv.count { turns = cast(int) psi_parse_u64_or(argv[i + 1], 500); i += 2; continue; }
+    if a == "--iters" && i + 1 < argv.count { iters = cast(int) psi_parse_u64_or(argv[i + 1], 25); i += 2; continue; }
+    if a == "--paths" && i + 1 < argv.count { path_count = cast(int) psi_parse_u64_or(argv[i + 1], 10000); i += 2; continue; }
+    if a == "--json" { as_json = true; }
+    i += 1;
+  }
+
+  if turns < 1 { turns = 1; }
+  if turns > 540 { turns = 540; }
+  if iters < 1 { iters = 1; }
+  if iters > 128 { iters = 128; }
+
+  raw_len := psi_generate_synthetic_session_jsonl(turns, true, ws[0].bench_raw[..]);
+  _ = psi_host_term_reset();
+
+  parse_samples: [128] s64;
+  render_samples: [128] s64;
+  open_samples: [128] s64;
+  atif_samples: [128] s64;
+  last_ansi := 0;
+  last_atif := 0;
+
+  for it_idx: 0..<iters {
+    t0 := psi_host_mono_ns();
+    ld := psi_dag_parse_session("bench-session-001.jsonl", ws[0].bench_raw[..], raw_len, ws[0].scratch[..], ws[0].recs[..], ws[0].act[..], ws[0].ents[..]);
+    t1 := psi_host_mono_ns();
+    fr := psi_render_session_frame(ld, ws[0].ents[..], 120, 36, false, false, ws[0].frame_b[0..<65536]);
+    t2 := psi_host_mono_ns();
+    an := psi_export_session_atif_v2(ld, ws[0].ents[..], ws[0].exp_buf[..]);
+    t3 := psi_host_mono_ns();
+
+    p_ns := ifx t1 > t0 then t1 - t0 else 1;
+    r_ns := ifx t2 > t1 then t2 - t1 else 1;
+    parse_samples[it_idx] = p_ns;
+    render_samples[it_idx] = r_ns;
+    open_samples[it_idx] = p_ns + r_ns;
+    atif_samples[it_idx] = ifx t3 > t2 then t3 - t2 else 1;
+    last_ansi = fr.ansi_bytes;
+    last_atif = an;
+  }
+
+  fuzzy_samples: [128] s64;
+  q_bytes: [24] u8;
+  q_lit := "tui/transcriptCtrl";
+  for qi: 0..<q_lit.count { q_bytes[qi] = q_lit[qi]; }
+  p_buf: [128] u8;
+  mask: [FUZZY_MAX_TEXT] bool;
+  capped_paths := ifx path_count > 10000 then 10000 else ifx path_count < 16 then 16 else path_count;
+
+  for fi: 0..<iters {
+    tf0 := psi_host_mono_ns();
+    matched_n := 0;
+    for pi: 0..<capped_paths {
+      pw: [1] ByteWriter; pw[0] = bw_init(p_buf[..]);
+      bw_put_str(pw[..], ifx (pi & 7) == 0 then "apps/psionic-code/src/tui/transcriptController_" else "packages/shared/src/module_");
+      bw_put_s64(pw[..], cast(s64) pi);
+      bw_put_str(pw[..], ".ts");
+      ev := fz_run_query(q_bytes[0..<q_lit.count], p_buf[0..<pw[0].pos], FUZZY_CASE_SMART, mask[..], false);
+      if ev.matched { matched_n += 1; }
+    }
+    tf1 := psi_host_mono_ns();
+    if matched_n == 0 { return 1; }
+    fuzzy_samples[fi] = ifx tf1 > tf0 then tf1 - tf0 else 1;
+  }
+
+  warm_allocs := psi_measure_warm_frame_alloc_delta(ws);
+  rss_bytes := psi_host_max_rss_bytes();
+
+  psi_sort_s64(parse_samples[..], iters);
+  psi_sort_s64(render_samples[..], iters);
+  psi_sort_s64(open_samples[..], iters);
+  psi_sort_s64(atif_samples[..], iters);
+  psi_sort_s64(fuzzy_samples[..], iters);
+
+  med_i := iters / 2;
+  p95_i := ifx (iters * 95) / 100 < iters then (iters * 95) / 100 else iters - 1;
+
+  out_b: [1024] u8;
+  ow: [1] ByteWriter; ow[0] = bw_init(out_b[..]);
+  if as_json {
+    bw_put_str(ow[..], "{\"turns\":"); bw_put_s64(ow[..], cast(s64) turns);
+    bw_put_str(ow[..], ",\"iters\":"); bw_put_s64(ow[..], cast(s64) iters);
+    bw_put_str(ow[..], ",\"jsonlBytes\":"); bw_put_s64(ow[..], cast(s64) raw_len);
+    bw_put_str(ow[..], ",\"atifBytes\":"); bw_put_s64(ow[..], cast(s64) last_atif);
+    bw_put_str(ow[..], ",\"ansiFrameBytes\":"); bw_put_s64(ow[..], cast(s64) last_ansi);
+    bw_put_str(ow[..], ",\"warmFrameAllocDelta\":"); bw_put_s64(ow[..], warm_allocs);
+    bw_put_str(ow[..], ",\"parseMedianNs\":"); bw_put_s64(ow[..], parse_samples[med_i]);
+    bw_put_str(ow[..], ",\"renderMedianNs\":"); bw_put_s64(ow[..], render_samples[med_i]);
+    bw_put_str(ow[..], ",\"sessionOpenMedianNs\":"); bw_put_s64(ow[..], open_samples[med_i]);
+    bw_put_str(ow[..], ",\"sessionOpenP95Ns\":"); bw_put_s64(ow[..], open_samples[p95_i]);
+    bw_put_str(ow[..], ",\"atifExportMedianNs\":"); bw_put_s64(ow[..], atif_samples[med_i]);
+    bw_put_str(ow[..], ",\"fuzzy10kMedianNs\":"); bw_put_s64(ow[..], fuzzy_samples[med_i]);
+    bw_put_str(ow[..], ",\"maxRssBytes\":"); bw_put_s64(ow[..], rss_bytes);
+    bw_put_str(ow[..], "}\n");
+  } else {
+    bw_put_str(ow[..], "psi-coax bench ("); bw_put_s64(ow[..], cast(s64) turns);
+    bw_put_str(ow[..], " turns): open median ");
+    bw_put_s64(ow[..], open_samples[med_i] / 1000);
+    bw_put_str(ow[..], " us · warmFrameAllocDelta=");
+    bw_put_s64(ow[..], warm_allocs);
+    bw_put_str(ow[..], " · maxRssBytes=");
+    bw_put_s64(ow[..], rss_bytes);
+    bw_put_byte(ow[..], '\n');
+  }
+  psi_out(bw_string(ow[..]));
+  return 0;
+}
+
+psi_run_sessions_cmd :: (ws: [] AppWorkspace, argv: [] const string) -> int {
+  hb: [4096] u8;
+  home_dir := psi_env_or("HOME", ".", hb[..]);
+  cwd_filter := "";
+  search_q := "";
+  limit := 20;
+  as_json := false;
+
+  i := 0;
+  while i < argv.count {
+    a := argv[i];
+    if a == "--home" && i + 1 < argv.count { home_dir = argv[i + 1]; i += 2; continue; }
+    if a == "--cwd" && i + 1 < argv.count { cwd_filter = argv[i + 1]; i += 2; continue; }
+    if a == "--search" && i + 1 < argv.count { search_q = argv[i + 1]; i += 2; continue; }
+    if a == "--limit" && i + 1 < argv.count { limit = cast(int) psi_parse_u64_or(argv[i + 1], 20); i += 2; continue; }
+    if a == "--json" { as_json = true; }
+    i += 1;
+  }
+
+  db_b: [4096] u8;
+  db_path := psi_catalog_db_path_for_home(home_dir, db_b[..]);
+  ws[0].arena_used[0] = 0;
+  ow: [1] ByteWriter; ow[0] = bw_init(ws[0].out_b[..]);
+
+  if search_q.count > 0 {
+    hit_count := 0;
+    if psi_fs_exists_file(db_path) {
+      switch psi_search_catalog_sessions_sql(db_path, search_q, cwd_filter, limit, ws[0].arena[..], ws[0].arena_used[..], ws[0].search_hits[..]) {
+        case ok(n) { hit_count = n; }
+        case err(e) { hit_count = 0; }
+      }
+    }
+    if as_json {
+      bw_put_byte(ow[..], '[');
+      for k: 0..<hit_count {
+        if k > 0 { bw_put_byte(ow[..], ','); }
+        h := ws[0].search_hits[k];
+        bw_put_str(ow[..], "{\"sessionId\":"); bw_put_json_str(ow[..], dag_slice_str(ws[0].arena[..], ws[0].arena[..], h.session_id));
+        bw_put_str(ow[..], ",\"model\":"); bw_put_json_str(ow[..], dag_slice_str(ws[0].arena[..], ws[0].arena[..], h.model));
+        bw_put_str(ow[..], ",\"turnNumber\":"); bw_put_s64(ow[..], h.turn_number);
+        bw_put_str(ow[..], ",\"entryKind\":"); bw_put_json_str(ow[..], dag_slice_str(ws[0].arena[..], ws[0].arena[..], h.entry_kind));
+        bw_put_str(ow[..], ",\"preview\":"); bw_put_json_str(ow[..], dag_slice_str(ws[0].arena[..], ws[0].arena[..], h.preview));
+        bw_put_byte(ow[..], '}');
+      }
+      bw_put_str(ow[..], "]\n");
+    } else {
+      for k: 0..<hit_count {
+        h := ws[0].search_hits[k];
+        bw_put_str(ow[..], "○ ");
+        bw_put_sanitized_str(ow[..], dag_slice_str(ws[0].arena[..], ws[0].arena[..], h.session_id), true);
+        bw_put_str(ow[..], " · ");
+        bw_put_sanitized_str(ow[..], dag_slice_str(ws[0].arena[..], ws[0].arena[..], h.preview), true);
+        bw_put_byte(ow[..], '\n');
+      }
+    }
+    psi_out(bw_string(ow[..]));
+    return 0;
+  }
+
+  row_count := 0;
+  if psi_fs_exists_file(db_path) {
+    switch psi_list_catalog_sessions_sql(db_path, cwd_filter, limit, ws[0].arena[..], ws[0].arena_used[..], ws[0].sess_rows[..]) {
+      case ok(n) { row_count = n; }
+      case err(e) { row_count = 0; }
+    }
+  }
+
+  // Fallback to read-only mmap scan of .jsonl files (handles >128 KiB / multi-MB transcripts!)
+  if row_count == 0 {
+    sdir_b: [4096] u8;
+    sdir := psi_sessions_dir_for_home(home_dir, sdir_b[..]);
+    tmp_d: [4096] u8;
+    listing: [32768] u8;
+    ln := cast(int) psi_host_list_dir(psi_str_to_tmp(sdir, tmp_d[..]), listing[..]);
+    if ln > 0 {
+      ws[0].sess_row_count = 0;
+      ws[0].sess_row_limit = limit;
+      ws[0].cwd_filter_len = psi_copy_str(cwd_filter, ws[0].cwd_filter_buf[..]).count;
+      ls := 0;
+      for li: 0..<ln {
+        if listing[li] == '\n' {
+          nm := cast(string) listing[ls..<li];
+          ls = li + 1;
+          if psi_is_session_jsonl_name(nm) && ws[0].sess_row_count < limit {
+            fp := psi_join_path2(sdir, nm, ws[0].path_arg_buf[..]);
+            ws[0].path_arg_len = fp.count;
+            _ = psi_host_mmap_run(psi_str_to_tmp(fp, tmp_d[..]), MMAP_OP_SESSION_SUMMARY);
+          }
+        }
+      }
+      row_count = ws[0].sess_row_count;
+    }
+  }
+
+  if as_json {
+    bw_put_byte(ow[..], '[');
+    for k: 0..<row_count {
+      if k > 0 { bw_put_byte(ow[..], ','); }
+      r := ws[0].sess_rows[k];
+      bw_put_str(ow[..], "{\"sessionId\":"); bw_put_json_str(ow[..], dag_slice_str(ws[0].arena[..], ws[0].arena[..], r.session_id));
+      bw_put_str(ow[..], ",\"model\":"); bw_put_json_str(ow[..], dag_slice_str(ws[0].arena[..], ws[0].arena[..], r.model));
+      bw_put_str(ow[..], ",\"turns\":"); bw_put_s64(ow[..], r.turns);
+      bw_put_str(ow[..], ",\"inputTokens\":"); bw_put_s64(ow[..], r.input_tokens);
+      bw_put_str(ow[..], ",\"firstPrompt\":"); bw_put_json_str(ow[..], dag_slice_str(ws[0].arena[..], ws[0].arena[..], r.first_prompt));
+      bw_put_byte(ow[..], '}');
+    }
+    bw_put_str(ow[..], "]\n");
+  } else {
+    for k: 0..<row_count {
+      r := ws[0].sess_rows[k];
+      bw_put_str(ow[..], "○ ");
+      bw_put_sanitized_str(ow[..], dag_slice_str(ws[0].arena[..], ws[0].arena[..], r.session_id), true);
+      bw_put_str(ow[..], " · ");
+      bw_put_sanitized_str(ow[..], dag_slice_str(ws[0].arena[..], ws[0].arena[..], r.model), true);
+      bw_put_str(ow[..], " · ");
+      bw_put_s64(ow[..], r.turns);
+      bw_put_str(ow[..], " turns\n");
+    }
+  }
+  psi_out(bw_string(ow[..]));
+  return 0;
+}
+
+psi_run_open_cmd :: (ws: [] AppWorkspace, argv: [] const string) -> int {
+  ws[0].open_t0_ns = psi_host_mono_ns();
+  hb: [4096] u8;
+  home_dir := psi_env_or("HOME", ".", hb[..]);
+  cwd_filter := "";
+  selector := "latest";
+  ws[0].open_cols = 120;
+  ws[0].open_rows = 36;
+  ws[0].open_plain = false;
+  ws[0].open_json = false;
+
+  i := 0;
+  while i < argv.count {
+    a := argv[i];
+    if a == "--home" && i + 1 < argv.count { home_dir = argv[i + 1]; i += 2; continue; }
+    if a == "--cwd" && i + 1 < argv.count { cwd_filter = argv[i + 1]; i += 2; continue; }
+    if a == "--cols" && i + 1 < argv.count { ws[0].open_cols = cast(int) psi_parse_u64_or(argv[i + 1], 120); i += 2; continue; }
+    if a == "--rows" && i + 1 < argv.count { ws[0].open_rows = cast(int) psi_parse_u64_or(argv[i + 1], 36); i += 2; continue; }
+    if a == "--plain" { ws[0].open_plain = true; i += 1; continue; }
+    if a == "--ansi" { ws[0].open_plain = false; i += 1; continue; }
+    if a == "--json" { ws[0].open_json = true; i += 1; continue; }
+    if a.count > 0 && a[0] != '-' { selector = a; }
+    i += 1;
+  }
+
+  spath := psi_resolve_session_path(ws, selector, home_dir, cwd_filter, ws[0].path_arg_buf[..]);
+  ws[0].path_arg_len = spath.count;
+  if spath.count == 0 {
+    psi_errln("psi-coax: no saved session matched selector");
+    return 1;
+  }
+
+  tmp_p: [4096] u8;
+  if psi_host_mmap_run(psi_str_to_tmp(spath, tmp_p[..]), MMAP_OP_OPEN) < 0 {
+    psi_errln("psi-coax: failed reading session .jsonl");
+    return 1;
+  }
+  return 0;
+}
+
+psi_run_export_cmd :: (ws: [] AppWorkspace, argv: [] const string) -> int {
+  hb: [4096] u8;
+  home_dir := psi_env_or("HOME", ".", hb[..]);
+  cwd_filter := "";
+  selector := "latest";
+  fmt := "atif";
+  out_path := "";
+  ws[0].export_json = false;
+
+  i := 0;
+  while i < argv.count {
+    a := argv[i];
+    if a == "--home" && i + 1 < argv.count { home_dir = argv[i + 1]; i += 2; continue; }
+    if a == "--cwd" && i + 1 < argv.count { cwd_filter = argv[i + 1]; i += 2; continue; }
+    if (a == "-f" || a == "--format") && i + 1 < argv.count { fmt = argv[i + 1]; i += 2; continue; }
+    if (a == "-o" || a == "--output") && i + 1 < argv.count { out_path = argv[i + 1]; i += 2; continue; }
+    if a == "--force" { i += 1; continue; }
+    if a == "--json" { ws[0].export_json = true; i += 1; continue; }
+    if a.count > 0 && a[0] != '-' { selector = a; }
+    i += 1;
+  }
+
+  spath := psi_resolve_session_path(ws, selector, home_dir, cwd_filter, ws[0].path_arg_buf[..]);
+  ws[0].path_arg_len = spath.count;
+  if spath.count == 0 {
+    psi_errln("psi-coax: no saved session matched selector");
+    return 1;
+  }
+  ws[0].export_is_md = fmt == "md" || fmt == "markdown";
+  ws[0].export_out_len = psi_copy_str(out_path, ws[0].export_out_buf[..]).count;
+
+  tmp_p: [4096] u8;
+  if psi_host_mmap_run(psi_str_to_tmp(spath, tmp_p[..]), MMAP_OP_EXPORT) < 0 {
+    psi_errln("psi-coax: failed exporting session");
+    return 1;
+  }
+  return 0;
+}
+
+psi_sync_session_to_catalog_mmap :: (ws: [] AppWorkspace, home_dir: string, spath: string, ts_ms: s64) {
+  if spath.count == 0 { return; }
+  ws[0].path_arg_len = psi_copy_str(spath, ws[0].path_arg_buf[..]).count;
+  dbp := psi_catalog_db_path_for_home(home_dir, ws[0].db_path_buf[..]);
+  ws[0].db_path_len = dbp.count;
+  ws[0].up_sort_ts_ms = cast(f64) ts_ms;
+  tmp_p: [4096] u8;
+  _ = psi_host_mmap_run(psi_str_to_tmp(spath, tmp_p[..]), MMAP_OP_UPSERT_CATALOG);
+}
+
+psi_run_local_cmd :: (ws: [] AppWorkspace, argv: [] const string) -> int {
+  hb: [4096] u8;
+  cb: [4096] u8;
+  home_dir := psi_env_or("HOME", ".", hb[..]);
+  cwd := psi_cwd_or_dot(cb[..]);
+  base_url := "";
+  model_override := "";
+  session_id := "2026-12-24_local-coax";
+  prompt := "";
+  max_tokens: s64 = 512;
+  as_json := false;
+
+  i := 0;
+  while i < argv.count {
+    a := argv[i];
+    if a == "--local" { i += 1; continue; }
+    if a == "--home" && i + 1 < argv.count { home_dir = argv[i + 1]; i += 2; continue; }
+    if a == "--cwd" && i + 1 < argv.count { cwd = argv[i + 1]; i += 2; continue; }
+    if a == "--base-url" && i + 1 < argv.count { base_url = argv[i + 1]; i += 2; continue; }
+    if (a == "-m" || a == "--model") && i + 1 < argv.count { model_override = argv[i + 1]; i += 2; continue; }
+    if a == "--session-id" && i + 1 < argv.count { session_id = argv[i + 1]; i += 2; continue; }
+    if a == "--max-tokens" && i + 1 < argv.count { max_tokens = psi_parse_u64_or(argv[i + 1], 512); i += 2; continue; }
+    if (a == "-p" || a == "--print" || a == "--prompt") && i + 1 < argv.count { prompt = argv[i + 1]; i += 2; continue; }
+    if a == "--json" { as_json = true; i += 1; continue; }
+    if a.count > 0 && a[0] != '-' && prompt.count == 0 { prompt = a; }
+    i += 1;
+  }
+
+  if prompt.count == 0 || !psi_path_segment_safe(session_id) {
+    psi_errln("psi-coax --local requires valid --session-id and -p \"<prompt>\"");
+    return 2;
+  }
+
+  switch psi_discover_local_psionic_endpoint(base_url, ws[0].local_ep[..]) {
+    case ok {}
+    case err(e) {
+      psi_errln("psi-coax --local: refused or unreachable loopback Psionic endpoint");
+      return 1;
+    }
+  }
+
+  sdir_b: [4096] u8;
+  sdir := psi_sessions_dir_for_home(home_dir, sdir_b[..]);
+  fn_b: [512] u8;
+  fw: [1] ByteWriter; fw[0] = bw_init(fn_b[..]);
+  bw_put_str(fw[..], session_id);
+  bw_put_str(fw[..], ".jsonl");
+  existing_path := psi_join_path2(sdir, bw_string(fw[..]), ws[0].path_arg_buf[..]);
+  ws[0].path_arg_len = existing_path.count;
+
+  turn_num: s64 = 1;
+  prev_u_buf: [256] u8;
+  prev_uuid := "";
+  if psi_fs_exists_file(existing_path) {
+    ws[0].cont_turns = 0;
+    ws[0].cont_leaf_len = 0;
+    tmp_p: [4096] u8;
+    if psi_host_mmap_run(psi_str_to_tmp(existing_path, tmp_p[..]), MMAP_OP_CONTINUITY) == 0 {
+      turn_num = ws[0].cont_turns + 1;
+      if ws[0].cont_leaf_len > 0 {
+        prev_uuid = psi_copy_str(cast(string) ws[0].cont_leaf_buf[0..<ws[0].cont_leaf_len], prev_u_buf[..]);
+      } else if ws[0].cont_turns > 0 {
+        pw: [1] ByteWriter; pw[0] = bw_init(prev_u_buf[..]);
+        bw_put_str(pw[..], session_id);
+        bw_put_str(pw[..], "-t");
+        bw_put_s64(pw[..], ws[0].cont_turns);
+        bw_put_str(pw[..], "-a");
+        prev_uuid = bw_string(pw[..]);
+      }
+    }
+  }
+
+  switch psi_stream_local_psionic_turn(
+    home_dir, cwd, session_id, prev_uuid, turn_num, ws[0].local_ep[..], model_override, prompt, max_tokens, !as_json, ws[0].local_out[..]
+  ) {
+    case ok {
+      spath := cast(string) ws[0].local_out[0].session_path_buf[0..<ws[0].local_out[0].session_path_len];
+      psi_sync_session_to_catalog_mmap(ws, home_dir, spath, ws[0].local_out[0].ts_ms);
+      if as_json {
+        jw: [1] ByteWriter; jw[0] = bw_init(ws[0].out_b[..]);
+        bw_put_str(jw[..], "{\"sessionId\":"); bw_put_json_str(jw[..], session_id);
+        bw_put_str(jw[..], ",\"sessionPath\":"); bw_put_json_str(jw[..], spath);
+        bw_put_str(jw[..], ",\"model\":"); bw_put_json_str(jw[..], cast(string) ws[0].local_out[0].model_buf[0..<ws[0].local_out[0].model_len]);
+        bw_put_str(jw[..], ",\"reply\":"); bw_put_json_str(jw[..], cast(string) ws[0].local_out[0].reply_buf[0..<ws[0].local_out[0].reply_len]);
+        bw_put_str(jw[..], ",\"inputTokens\":"); bw_put_s64(jw[..], ws[0].local_out[0].in_tokens);
+        bw_put_str(jw[..], ",\"outputTokens\":"); bw_put_s64(jw[..], ws[0].local_out[0].out_tokens);
+        bw_put_str(jw[..], ",\"elapsedMs\":"); bw_put_s64(jw[..], ws[0].local_out[0].elapsed_ms);
+        bw_put_str(jw[..], ",\"costUsd\":0}\n");
+        psi_out(bw_string(jw[..]));
+      } else {
+        psi_out("\n");
+      }
+      return 0;
+    }
+    case err(e) {
+      psi_errln("psi-coax --local: turn stream failed");
+      return 1;
+    }
+  }
+}
+
+psi_phase_str :: (p: TuiClientPhase) -> string {
+  switch p {
+    case TuiClientPhase.Idle            { return "idle"; }
+    case TuiClientPhase.Streaming       { return "streaming"; }
+    case TuiClientPhase.ApprovalPending { return "approval_pending"; }
+    case TuiClientPhase.SteerQueued     { return "steer_queued"; }
+    case TuiClientPhase.Reconnecting    { return "reconnecting"; }
+  }
+}
+
+psi_run_daemon_logs_sub :: (
+  ws: [] AppWorkspace,
+  session_id: string,
+  after_seq: s64,
+  follow: bool,
+  stop_on_approval: bool
+) -> int {
+  if !psi_path_segment_safe(session_id) {
+    psi_errln("psi-coax daemon logs requires a safe --session-id");
+    return 2;
+  }
+  pq_b: [512] u8;
+  pw: [1] ByteWriter; pw[0] = bw_init(pq_b[..]);
+  bw_put_str(pw[..], "/api/session/");
+  bw_put_str(pw[..], session_id);
+  bw_put_str(pw[..], "/log?after=");
+  bw_put_s64(pw[..], after_seq);
+  bw_put_str(pw[..], "&follow=");
+  bw_put_str(pw[..], ifx follow then "true" else "false");
+
+  sse_st: [1] SseBufState;
+  switch psi_sse_open(
+    HttpReqSpec.{
+      method = "GET",
+      base_url = daemon_reg_url(ws[0].daemon_reg[..]),
+      path_and_query = bw_string(pw[..]),
+      bearer_token = daemon_reg_token(ws[0].daemon_reg[..]),
+    },
+    sse_st[..],
+    30000
+  ) {
+    case err(e) {
+      psi_errln("psi-coax daemon logs: SSE connect failed");
+      return 1;
+    }
+    case ok(stream) {
+      defer psi_sse_close(stream);
+      psi_tui_init_state(ws[0].tui_st[..], 120, 36, 1);
+      ws[0].tui_st[0].last_seq = after_seq;
+
+      while true {
+        dn := psi_sse_poll_data(stream, ws[0].sse_rx[..], ws[0].sse_buf[..], sse_st[..], ws[0].sse_ev[..], 45000);
+        if dn == -3 { break; }
+        if dn == -2 {
+          if !follow { break; }
+          continue;
+        }
+        if dn < 0 { break; }
+        if psi_decode_daemon_log_entry(cast(string) ws[0].sse_ev[0..<dn], ws[0].wire_ev[..]) {
+          psi_tui_apply_wire_event(ws[0].tui_st[..], ws[0].wire_ev[..]);
+          k := ws[0].wire_ev[0].kind;
+          if stop_on_approval && k == WIRE_EV_APPROVAL_REQUIRED { break; }
+          if follow && (k == WIRE_EV_TURN_COMPLETE || k == WIRE_EV_TURN_ABORTED || k == WIRE_EV_TURN_ERROR) { break; }
+        }
+      }
+
+      jw: [1] ByteWriter; jw[0] = bw_init(ws[0].out_b[..]);
+      bw_put_str(jw[..], "{\"sessionId\":"); bw_put_json_str(jw[..], session_id);
+      bw_put_str(jw[..], ",\"lastSeq\":"); bw_put_s64(jw[..], ws[0].tui_st[0].last_seq);
+      bw_put_str(jw[..], ",\"phase\":"); bw_put_json_str(jw[..], psi_phase_str(ws[0].tui_st[0].phase));
+      if ws[0].tui_st[0].has_approval {
+        bw_put_str(jw[..], ",\"pendingApprovalId\":");
+        bw_put_json_str(jw[..], cast(string) ws[0].tui_st[0].approval_id_buf[0..<ws[0].tui_st[0].approval_id_len]);
+        bw_put_str(jw[..], ",\"pendingTool\":");
+        bw_put_json_str(jw[..], cast(string) ws[0].tui_st[0].approval_tool_buf[0..<ws[0].tui_st[0].approval_tool_len]);
+      }
+      bw_put_str(jw[..], ",\"entries\":"); bw_put_s64(jw[..], cast(s64) ws[0].tui_st[0].observed_entries);
+      bw_put_str(jw[..], ",\"toolCalls\":"); bw_put_s64(jw[..], cast(s64) ws[0].tui_st[0].observed_tool_calls);
+      bw_put_str(jw[..], ",\"lastAssistantReply\":");
+      bw_put_json_str(jw[..], cast(string) ws[0].tui_st[0].last_reply_buf[0..<ws[0].tui_st[0].last_reply_len]);
+      bw_put_str(jw[..], "}\n");
+      psi_out(bw_string(jw[..]));
+      return 0;
+    }
+  }
+}
+
+psi_run_daemon_cmd :: (ws: [] AppWorkspace, argv: [] const string) -> int {
+  if argv.count == 0 {
+    psi_errln("psi-coax daemon requires <health|ps|create|prompt|steer|approve|allow-session|allow-always|deny|abort|logs>");
+    return 2;
+  }
+  sub := argv[0];
+  hb: [4096] u8;
+  cb: [4096] u8;
+  home_dir := psi_env_or("HOME", ".", hb[..]);
+  cwd := psi_cwd_or_dot(cb[..]);
+  daemon_dir := "";
+  session_id := "";
+  approval_id := "";
+  model := "";
+  provider := "";
+  base_url := "";
+  perm_mode := "";
+  decision := "";
+  prompt := "";
+  after_seq: s64 = 0;
+  follow := false;
+  stop_on_approval := false;
+  as_json := false;
+
+  i := 1;
+  while i < argv.count {
+    a := argv[i];
+    if a == "--home" && i + 1 < argv.count { home_dir = argv[i + 1]; i += 2; continue; }
+    if a == "--daemon-dir" && i + 1 < argv.count { daemon_dir = argv[i + 1]; i += 2; continue; }
+    if a == "--cwd" && i + 1 < argv.count { cwd = argv[i + 1]; i += 2; continue; }
+    if a == "--session-id" && i + 1 < argv.count { session_id = argv[i + 1]; i += 2; continue; }
+    if a == "--approval-id" && i + 1 < argv.count { approval_id = argv[i + 1]; i += 2; continue; }
+    if (a == "-m" || a == "--model") && i + 1 < argv.count { model = argv[i + 1]; i += 2; continue; }
+    if a == "--provider" && i + 1 < argv.count { provider = argv[i + 1]; i += 2; continue; }
+    if a == "--base-url" && i + 1 < argv.count { base_url = argv[i + 1]; i += 2; continue; }
+    if a == "--permission-mode" && i + 1 < argv.count { perm_mode = argv[i + 1]; i += 2; continue; }
+    if a == "--decision" && i + 1 < argv.count { decision = argv[i + 1]; i += 2; continue; }
+    if (a == "-p" || a == "--prompt") && i + 1 < argv.count { prompt = argv[i + 1]; i += 2; continue; }
+    if a == "--after" && i + 1 < argv.count { after_seq = psi_parse_u64_or(argv[i + 1], 0); i += 2; continue; }
+    if a == "--follow" { follow = true; i += 1; continue; }
+    if a == "--until-approval" { stop_on_approval = true; follow = true; i += 1; continue; }
+    if a == "--json" { as_json = true; i += 1; continue; }
+    if a.count > 0 && a[0] != '-' && prompt.count == 0 { prompt = a; }
+    i += 1;
+  }
+
+  sp_b: [4096] u8;
+  svc_path := ifx daemon_dir.count > 0
+    then psi_join_path2(daemon_dir, "service.json", sp_b[..])
+    else psi_service_json_path_for_home(home_dir, sp_b[..]);
+
+  if !psi_read_daemon_service_file(svc_path, ws[0].daemon_reg[..]) {
+    psi_errln("psi-coax daemon: no valid 0600 loopback service.json found");
+    return 1;
+  }
+
+  if sub == "health" {
+    ok := psi_daemon_health(ws[0].daemon_reg[..]);
+    jb: [512] u8; jw: [1] ByteWriter; jw[0] = bw_init(jb[..]);
+    if as_json {
+      bw_put_str(jw[..], "{\"ok\":"); bw_put_str(jw[..], ifx ok then "true" else "false");
+      bw_put_str(jw[..], ",\"url\":"); bw_put_json_str(jw[..], daemon_reg_url(ws[0].daemon_reg[..]));
+      bw_put_str(jw[..], ",\"pid\":"); bw_put_s64(jw[..], ws[0].daemon_reg[0].pid);
+      bw_put_str(jw[..], "}\n");
+    } else {
+      bw_put_str(jw[..], ifx ok then "daemon healthy · " else "daemon unreachable · ");
+      bw_put_sanitized_str(jw[..], daemon_reg_url(ws[0].daemon_reg[..]), true);
+      bw_put_byte(jw[..], '\n');
+    }
+    psi_out(bw_string(jw[..]));
+    return ifx ok then 0 else 1;
+  }
+
+  if sub == "ps" {
+    switch psi_daemon_list_sessions(ws[0].daemon_reg[..], cwd, ws[0].daemon_items[..]) {
+      case ok(cnt) {
+        jw: [1] ByteWriter; jw[0] = bw_init(ws[0].out_b[..]);
+        if as_json {
+          bw_put_byte(jw[..], '[');
+          for k: 0..<cnt {
+            if k > 0 { bw_put_byte(jw[..], ','); }
+            ditem := ws[0].daemon_items[k];
+            bw_put_str(jw[..], "{\"id\":"); bw_put_json_str(jw[..], cast(string) ditem.id_buf[0..<ditem.id_len]);
+            bw_put_str(jw[..], ",\"status\":"); bw_put_json_str(jw[..], cast(string) ditem.status_buf[0..<ditem.status_len]);
+            bw_put_str(jw[..], ",\"model\":"); bw_put_json_str(jw[..], cast(string) ditem.model_buf[0..<ditem.model_len]);
+            bw_put_str(jw[..], ",\"turns\":"); bw_put_s64(jw[..], ditem.turns);
+            bw_put_byte(jw[..], '}');
+          }
+          bw_put_str(jw[..], "]\n");
+        } else {
+          for k: 0..<cnt {
+            ditem := ws[0].daemon_items[k];
+            bw_put_str(jw[..], "○ ");
+            bw_put_sanitized_str(jw[..], cast(string) ditem.id_buf[0..<ditem.id_len], true);
+            bw_put_byte(jw[..], '\n');
+          }
+        }
+        psi_out(bw_string(jw[..]));
+        return 0;
+      }
+      case err(e) { psi_errln("psi-coax daemon ps failed"); return 1; }
+    }
+  }
+
+  if sub == "create" {
+    created: [1] DaemonSessionItem;
+    switch psi_daemon_create_session(ws[0].daemon_reg[..], cwd, model, provider, base_url, perm_mode, "", "", created[..]) {
+      case ok {
+        jb: [1024] u8; jw: [1] ByteWriter; jw[0] = bw_init(jb[..]);
+        cid := cast(string) created[0].id_buf[0..<created[0].id_len];
+        if as_json {
+          bw_put_str(jw[..], "{\"id\":"); bw_put_json_str(jw[..], cid);
+          bw_put_str(jw[..], ",\"status\":"); bw_put_json_str(jw[..], cast(string) created[0].status_buf[0..<created[0].status_len]);
+          bw_put_str(jw[..], ",\"model\":"); bw_put_json_str(jw[..], cast(string) created[0].model_buf[0..<created[0].model_len]);
+          bw_put_str(jw[..], "}\n");
+        } else {
+          bw_put_sanitized_str(jw[..], cid, true); bw_put_byte(jw[..], '\n');
+        }
+        psi_out(bw_string(jw[..]));
+        return 0;
+      }
+      case err(e) { psi_errln("psi-coax daemon create failed"); return 1; }
+    }
+  }
+
+  if sub == "prompt" || sub == "steer" {
+    if session_id.count == 0 || prompt.count == 0 {
+      psi_errln("psi-coax daemon prompt/steer requires --session-id <id> -p \"<prompt>\"");
+      return 2;
+    }
+    switch psi_daemon_send_prompt(ws[0].daemon_reg[..], session_id, cwd, prompt, sub == "steer") {
+      case ok(start_seq) {
+        jb: [512] u8; jw: [1] ByteWriter; jw[0] = bw_init(jb[..]);
+        if as_json {
+          bw_put_str(jw[..], "{\"accepted\":true,\"sessionId\":"); bw_put_json_str(jw[..], session_id);
+          bw_put_str(jw[..], ",\"delivery\":"); bw_put_json_str(jw[..], sub);
+          bw_put_str(jw[..], ",\"startSeq\":"); bw_put_s64(jw[..], start_seq);
+          bw_put_str(jw[..], "}\n");
+        } else {
+          bw_put_str(jw[..], "sent "); bw_put_str(jw[..], sub); bw_put_byte(jw[..], '\n');
+        }
+        psi_out(bw_string(jw[..]));
+        return 0;
+      }
+      case err(e) { psi_errln("psi-coax daemon prompt/steer failed"); return 1; }
+    }
+  }
+
+  if sub == "approve" || sub == "allow" || sub == "allow-session" || sub == "allow-always" || sub == "deny" {
+    if session_id.count == 0 || approval_id.count == 0 {
+      psi_errln("psi-coax daemon approve/deny requires --session-id <id> --approval-id <aid>");
+      return 2;
+    }
+    wire_dec := psi_normalize_approval_decision(ifx decision.count > 0 then decision else sub);
+    switch psi_daemon_settle_approval(ws[0].daemon_reg[..], session_id, approval_id, wire_dec) {
+      case ok {
+        jb: [512] u8; jw: [1] ByteWriter; jw[0] = bw_init(jb[..]);
+        if as_json {
+          bw_put_str(jw[..], "{\"ok\":true,\"sessionId\":"); bw_put_json_str(jw[..], session_id);
+          bw_put_str(jw[..], ",\"approvalId\":"); bw_put_json_str(jw[..], approval_id);
+          bw_put_str(jw[..], ",\"decision\":"); bw_put_json_str(jw[..], wire_dec);
+          bw_put_str(jw[..], "}\n");
+        } else {
+          bw_put_str(jw[..], "settled ");
+          bw_put_sanitized_str(jw[..], approval_id, true);
+          bw_put_byte(jw[..], '\n');
+        }
+        psi_out(bw_string(jw[..]));
+        return 0;
+      }
+      case err(e) { psi_errln("psi-coax daemon approval settlement failed"); return 1; }
+    }
+  }
+
+  if sub == "abort" {
+    if session_id.count == 0 {
+      psi_errln("psi-coax daemon abort requires --session-id <id>");
+      return 2;
+    }
+    switch psi_daemon_abort_session(ws[0].daemon_reg[..], session_id) {
+      case ok { psi_out("{\"ok\":true}\n"); return 0; }
+      case err(e) { psi_errln("psi-coax daemon abort failed"); return 1; }
+    }
+  }
+
+  if sub == "logs" {
+    if session_id.count == 0 {
+      psi_errln("psi-coax daemon logs requires --session-id <id>");
+      return 2;
+    }
+    return psi_run_daemon_logs_sub(ws, session_id, after_seq, follow, stop_on_approval);
+  }
+
+  psi_errln("psi-coax daemon: unknown subcommand");
+  return 2;
+}
+
+psi_load_workspace_fuzzy_pool :: (ws: [] AppWorkspace, cwd: string) -> int {
+  cnt := psi_collect_workspace_files(cwd, ws[0].fuzzy_arena[..], ws[0].fuzzy_cands[..]);
+  builtins := [8] string.[
+    "apps/psionic-code/src/tui/transcriptController.ts",
+    "vendor/coax/coax/lib/ui_core/backend/terminal.coax",
+    "vendor/coax/coax/lib/ui_core/core/term_sanitize.coax",
+    "runtime/local/tui/psi-coax.coax",
+    "runtime/local/tui/session-dag.coax",
+    "runtime/local/tui/catalog-sqlite.coax",
+    "runtime/local/tui/daemon-sse.coax",
+    "runtime/local/kernels/fuzzy-kernel.coax",
+  ];
+  for bi: 0..<builtins.count {
+    if cnt >= ws[0].fuzzy_cands.count { break; }
+    dup := false;
+    for k: 0..<cnt {
+      if ws[0].fuzzy_cands[k] == builtins[bi] { dup = true; break; }
+    }
+    if !dup {
+      ws[0].fuzzy_cands[cnt] = builtins[bi];
+      cnt += 1;
+    }
+  }
+  ws[0].fuzzy_count = cnt;
+  return cnt;
+}
+
+psi_run_fuzzy_cmd :: (ws: [] AppWorkspace, argv: [] const string) -> int {
+  if argv.count == 0 {
+    psi_errln("psi-coax fuzzy requires <QUERY>");
+    return 2;
+  }
+  cb: [4096] u8;
+  cwd := psi_cwd_or_dot(cb[..]);
+  query := argv[0];
+  limit := 10;
+  i := 1;
+  while i < argv.count {
+    if argv[i] == "--limit" && i + 1 < argv.count {
+      limit = cast(int) psi_parse_u64_or(argv[i + 1], 10);
+      i += 2; continue;
+    }
+    if argv[i] == "--cwd" && i + 1 < argv.count {
+      cwd = argv[i + 1];
+      i += 2; continue;
+    }
+    i += 1;
+  }
+  cnt := psi_load_workspace_fuzzy_pool(ws, cwd);
+  hits: [32] FuzzyHit;
+  nh := psi_rank_fuzzy_candidates(query, ws[0].fuzzy_cands[0..<cnt], limit, hits[..]);
+  ow: [1] ByteWriter; ow[0] = bw_init(ws[0].out_b[..]);
+  for k: 0..<nh {
+    bw_put_s64(ow[..], cast(s64) hits[k].score);
+    bw_put_byte(ow[..], '\t');
+    bw_put_sanitized_str(ow[..], ws[0].fuzzy_cands[hits[k].idx], true);
+    bw_put_byte(ow[..], '\n');
+  }
+  psi_out(bw_string(ow[..]));
+  return 0;
+}
+
+psi_poll_tty_key_decoded :: (timeout_ms: s64) -> s64 {
+  b0 := psi_host_tty_poll_byte(timeout_ms);
+  if b0 != 27 { return b0; }
+  b1 := psi_host_tty_poll_byte(8);
+  if b1 < 0 { return 27; }
+  if b1 != '[' && b1 != 'O' { return -1; }
+  b2 := psi_host_tty_poll_byte(8);
+  if b2 < 0 { return -1; }
+  if b2 == 'A' { return TUI_KEY_UP; }
+  if b2 == 'B' { return TUI_KEY_DOWN; }
+  if b2 == 'F' { return TUI_KEY_END; }
+  if b2 == '5' {
+    _ = psi_host_tty_poll_byte(4);
+    return TUI_KEY_PGUP;
+  }
+  if b2 == '6' {
+    _ = psi_host_tty_poll_byte(4);
+    return TUI_KEY_PGDN;
+  }
+  if b2 == '4' {
+    _ = psi_host_tty_poll_byte(4);
+    return TUI_KEY_END;
+  }
+  if b2 == '<' {
+    btn: s64 = 0;
+    steps := 0;
+    while steps < 24 {
+      steps += 1;
+       c := psi_host_tty_poll_byte(4);
+      if c < 0 || c == 'M' || c == 'm' { break; }
+      if c == ';' { break; }
+      if c >= '0' && c <= '9' { btn = btn * 10 + (c - '0'); }
+    }
+    while steps < 24 {
+      steps += 1;
+      c := psi_host_tty_poll_byte(2);
+      if c < 0 || c == 'M' || c == 'm' { break; }
+    }
+    if btn == 64 { return TUI_KEY_UP; }
+    if btn == 65 { return TUI_KEY_DOWN; }
+    return -1;
+  }
+  // Drain any other CSI/SS3 tail (never admitting spoofed CSI focus/resize on stdin)
+  drain := 0;
+  while drain < 16 && b2 >= 0x20 && b2 <= 0x3f {
+    b2 = psi_host_tty_poll_byte(2);
+    drain += 1;
+  }
+  return -1;
+}
+
+psi_tui_emit_frame :: (ws: [] AppWorkspace) {
+  fr := psi_render_workbench_frame(
+    ws[0].loaded[0],
+    ws[0].ents[..],
+    ws[0].tui_st[..],
+    ws[0].tui_st[0].cols,
+    ws[0].tui_st[0].rows,
+    false,
+    false,
+    ws[0].frame_b[..]
+  );
+  psi_out(cast(string) ws[0].frame_b[0..<fr.ansi_bytes]);
+}
+
+psi_tui_apply_scroll_action :: (ws: [] AppWorkspace, act: int) {
+  vh := cast(s64) (ifx ws[0].tui_st[0].rows > 6 then ws[0].tui_st[0].rows - 5 else 8);
+  _ = psi_host_term_scroll(cast(s64) act, vh);
+}
+
+psi_tui_check_winch :: (ws: [] AppWorkspace, secret_cookie: u64) -> bool {
+  wcookie := psi_host_tty_take_winch_cookie();
+  if wcookie == 0 { return false; }
+  nsz := psi_host_tty_size();
+  if nsz <= 0 { return false; }
+  nc := cast(s32) (nsz & 0xFFFF);
+  nr := cast(s32) ((nsz >> 16) & 0xFFFF);
+  ev := term_tag_host_resize(wcookie, nc, nr);
+  if !term_admit_control_event(ev, secret_cookie) { return false; }
+  ws[0].tui_st[0].cols = cast(int) nc;
+  ws[0].tui_st[0].rows = cast(int) nr;
+  _ = psi_host_term_scroll(0, cast(s64) (ifx nr > 6 then nr - 5 else 8));
+  return true;
+}
+
+psi_tui_reload_jsonl :: (ws: [] AppWorkspace, spath: string) {
+  if spath.count == 0 || !psi_fs_exists_file(spath) { return; }
+  ws[0].path_arg_len = psi_copy_str(spath, ws[0].path_arg_buf[..]).count;
+  tmp_p: [4096] u8;
+  _ = psi_host_mmap_run(psi_str_to_tmp(spath, tmp_p[..]), MMAP_OP_TUI_LOAD);
+}
+
+psi_tui_reload_jsonl_for_session :: (ws: [] AppWorkspace, home_dir: string, cwd: string, session_id: string, spath: string) {
+  if spath.count > 0 && psi_fs_exists_file(spath) {
+    psi_tui_reload_jsonl(ws, spath);
+    return;
+  }
+  rb: [4096] u8;
+  resolved := psi_resolve_session_path(ws, session_id, home_dir, cwd, rb[..]);
+  if resolved.count > 0 {
+    psi_tui_reload_jsonl(ws, resolved);
+  }
+}
+
+psi_tui_drive_daemon_stream :: (
+  ws: [] AppWorkspace,
+  home_dir: string,
+  cwd: string,
+  session_id: string,
+  spath: string,
+  secret_cookie: u64
+) -> int {
+  reconnects := 0;
+  while ws[0].tui_st[0].phase != TuiClientPhase.Idle && reconnects < 4 {
+    if psi_host_tty_take_stop_sig() != 0 { return TUI_ACTION_EXIT; }
+    pq_b: [512] u8;
+    pw: [1] ByteWriter; pw[0] = bw_init(pq_b[..]);
+    bw_put_str(pw[..], "/api/session/");
+    bw_put_str(pw[..], session_id);
+    bw_put_str(pw[..], "/log?after=");
+    bw_put_s64(pw[..], ws[0].tui_st[0].last_seq);
+    bw_put_str(pw[..], "&follow=true");
+
+    sse_st: [1] SseBufState;
+    switch psi_sse_open(
+      HttpReqSpec.{
+        method = "GET",
+        base_url = daemon_reg_url(ws[0].daemon_reg[..]),
+        path_and_query = bw_string(pw[..]),
+        bearer_token = daemon_reg_token(ws[0].daemon_reg[..]),
+      },
+      sse_st[..],
+      5000
+    ) {
+      case err(e) {
+        reconnects += 1;
+        psi_tui_on_disconnect(ws[0].tui_st[..]);
+        psi_tui_emit_frame(ws);
+      }
+      case ok(stream) {
+        defer psi_sse_close(stream);
+        if ws[0].tui_st[0].phase == TuiClientPhase.Reconnecting {
+          _ = psi_tui_on_reconnect(ws[0].tui_st[..], ws[0].tui_st[0].epoch);
+          psi_tui_emit_frame(ws);
+        }
+        while ws[0].tui_st[0].phase != TuiClientPhase.Idle {
+          if psi_host_tty_take_stop_sig() != 0 { return TUI_ACTION_EXIT; }
+          dirty := psi_tui_check_winch(ws, secret_cookie);
+
+          dn := psi_sse_poll_data(stream, ws[0].sse_rx[..], ws[0].sse_buf[..], sse_st[..], ws[0].sse_ev[..], 16);
+          if dn == -3 || dn == -1 {
+            reconnects += 1;
+            psi_tui_on_disconnect(ws[0].tui_st[..]);
+            psi_tui_emit_frame(ws);
+            break;
+          }
+          if dn >= 0 && psi_decode_daemon_log_entry(cast(string) ws[0].sse_ev[0..<dn], ws[0].wire_ev[..]) {
+            psi_tui_apply_wire_event(ws[0].tui_st[..], ws[0].wire_ev[..]);
+            ek := ws[0].wire_ev[0].kind;
+            if ek == WIRE_EV_TOOL_END || ek == WIRE_EV_ROUND_DONE || ek == WIRE_EV_TURN_COMPLETE {
+              psi_tui_reload_jsonl_for_session(ws, home_dir, cwd, session_id, spath);
+            }
+            dirty = true;
+          }
+
+          k := psi_poll_tty_key_decoded(8);
+          if k == -2 { return TUI_ACTION_EXIT; }
+          if k >= 0 {
+            act := psi_tui_handle_key(ws[0].tui_st[..], k, ws[0].fuzzy_cands[0..<ws[0].fuzzy_count]);
+            if act == TUI_ACTION_EXIT { return TUI_ACTION_EXIT; }
+            if act == TUI_ACTION_SCROLL_UP || act == TUI_ACTION_SCROLL_DOWN || act == TUI_ACTION_SCROLL_END {
+              psi_tui_apply_scroll_action(ws, act);
+            } else if act == TUI_ACTION_SUBMIT_STEER {
+              st_txt := cast(string) ws[0].tui_st[0].steer_buf[0..<ws[0].tui_st[0].steer_len];
+              _ = is_ok(psi_daemon_send_prompt(ws[0].daemon_reg[..], session_id, cwd, st_txt, true));
+            } else if act == TUI_ACTION_SETTLE_ALLOW || act == TUI_ACTION_SETTLE_SESSION || act == TUI_ACTION_SETTLE_DENY {
+              aid := cast(string) ws[0].tui_st[0].approval_id_buf[0..<ws[0].tui_st[0].approval_id_len];
+              dec := ifx act == TUI_ACTION_SETTLE_ALLOW then "allow"
+                     else ifx act == TUI_ACTION_SETTLE_SESSION then "allow-session"
+                     else "deny";
+              _ = is_ok(psi_daemon_settle_approval(ws[0].daemon_reg[..], session_id, aid, dec));
+            }
+            dirty = true;
+          }
+          if dirty { psi_tui_emit_frame(ws); }
+        }
+      }
+    }
+  }
+  ws[0].tui_st[0].phase = TuiClientPhase.Idle;
+  psi_tui_reload_jsonl_for_session(ws, home_dir, cwd, session_id, spath);
+  psi_tui_emit_frame(ws);
+  return TUI_ACTION_NONE;
+}
+
+psi_tui_run_local_turn :: (
+  ws: [] AppWorkspace,
+  home_dir: string,
+  cwd: string,
+  session_id: string,
+  spath: string,
+  model_override: string,
+  prompt: string
+) {
+  turn_num: s64 = ws[0].loaded[0].summary.turns + 1;
+  prev_u_buf: [256] u8;
+  prev_uuid := "";
+  if psi_fs_exists_file(spath) {
+    ws[0].cont_turns = 0;
+    ws[0].cont_leaf_len = 0;
+    ws[0].path_arg_len = psi_copy_str(spath, ws[0].path_arg_buf[..]).count;
+    tmp_p: [4096] u8;
+    if psi_host_mmap_run(psi_str_to_tmp(spath, tmp_p[..]), MMAP_OP_CONTINUITY) == 0 {
+      turn_num = ws[0].cont_turns + 1;
+      if ws[0].cont_leaf_len > 0 {
+        prev_uuid = psi_copy_str(cast(string) ws[0].cont_leaf_buf[0..<ws[0].cont_leaf_len], prev_u_buf[..]);
+      }
+    }
+  }
+  switch psi_stream_local_psionic_turn(
+    home_dir, cwd, session_id, prev_uuid, turn_num, ws[0].local_ep[..], model_override, prompt, 512, false, ws[0].local_out[..]
+  ) {
+    case ok {
+      psi_sync_session_to_catalog_mmap(ws, home_dir, spath, ws[0].local_out[0].ts_ms);
+      psi_tui_reload_jsonl(ws, spath);
+    }
+    case err(e) {
+      ws[0].tui_st[0].spinner_len = psi_copy_str("Local sidecar turn failed", ws[0].tui_st[0].spinner_buf[..]).count;
+    }
+  }
+  ws[0].tui_st[0].phase = TuiClientPhase.Idle;
+  ws[0].tui_st[0].live_reply_len = 0;
+  ws[0].tui_st[0].live_reasoning_len = 0;
+}
+
+psi_run_interactive_tui :: (ws: [] AppWorkspace, argv: [] const string) -> int {
+  sz := psi_host_tty_size();
+  if sz < 0 {
+    return psi_run_open_cmd(ws, argv);
+  }
+  cols := cast(int) (sz & 0xFFFF);
+  rows := cast(int) ((sz >> 16) & 0xFFFF);
+
+  hb: [4096] u8;
+  cb: [4096] u8;
+  home_dir := psi_env_or("HOME", ".", hb[..]);
+  cwd := psi_cwd_or_dot(cb[..]);
+  daemon_dir := "";
+  base_url := "";
+  model_override := "";
+  perm_mode := "bypassPermissions";
+  resume_sel := "";
+  want_local := false;
+
+  i := 0;
+  while i < argv.count {
+    a := argv[i];
+    if a == "--local" { want_local = true; i += 1; continue; }
+    if (a == "-c" || a == "--continue") { resume_sel = "latest"; i += 1; continue; }
+    if (a == "-r" || a == "--resume" || a == "--session-id") && i + 1 < argv.count { resume_sel = argv[i + 1]; i += 2; continue; }
+    if a == "--home" && i + 1 < argv.count { home_dir = argv[i + 1]; i += 2; continue; }
+    if a == "--cwd" && i + 1 < argv.count { cwd = argv[i + 1]; i += 2; continue; }
+    if a == "--daemon-dir" && i + 1 < argv.count { daemon_dir = argv[i + 1]; i += 2; continue; }
+    if a == "--base-url" && i + 1 < argv.count { base_url = argv[i + 1]; i += 2; continue; }
+    if (a == "-m" || a == "--model") && i + 1 < argv.count { model_override = argv[i + 1]; i += 2; continue; }
+    if a == "--permission-mode" && i + 1 < argv.count { perm_mode = argv[i + 1]; i += 2; continue; }
+    if a.count > 0 && a[0] != '-' && resume_sel.count == 0 { resume_sel = a; }
+    i += 1;
+  }
+
+  _ = psi_load_workspace_fuzzy_pool(ws, cwd);
+  secret_cookie: u64 = (cast(u64) psi_host_mono_ns()) | 0x9e3779b97f4a7c15;
+  _ = psi_host_tty_watch_signals(secret_cookie);
+  if psi_host_tty_raw(1) != 0 { return 0; }
+
+  psi_tui_init_state(ws[0].tui_st[..], cols, rows, secret_cookie);
+  ws[0].tui_st[0].permission_bypass = perm_mode != "ask" && perm_mode != "manual";
+  _ = psi_host_term_reset();
+
+  sid_buf: [128] u8;
+  spath_buf: [4096] u8;
+  session_id := psi_copy_str(ifx resume_sel.count > 0 && resume_sel != "latest" then resume_sel else "interactive-coax", sid_buf[..]);
+  has_daemon := false;
+  has_local := false;
+
+  if !want_local {
+    svc_b: [4096] u8;
+    svc_path := ifx daemon_dir.count > 0 then psi_join_path2(daemon_dir, "service.json", svc_b[..]) else psi_service_json_path_for_home(home_dir, svc_b[..]);
+    if psi_read_daemon_service_file(svc_path, ws[0].daemon_reg[..]) && psi_daemon_health(ws[0].daemon_reg[..]) {
+      created: [1] DaemonSessionItem;
+      res_id := ifx resume_sel.count > 0 && resume_sel != "latest" then resume_sel else "";
+      if is_ok(psi_daemon_create_session(ws[0].daemon_reg[..], cwd, model_override, "", base_url, perm_mode, "", res_id, created[..])) {
+        session_id = psi_copy_str(cast(string) created[0].id_buf[0..<created[0].id_len], sid_buf[..]);
+        has_daemon = true;
+      }
+    }
+  }
+  if !has_daemon {
+    has_local = is_ok(psi_discover_local_psionic_endpoint(base_url, ws[0].local_ep[..]));
+  }
+
+  sdir_b: [4096] u8;
+  sdir := psi_sessions_dir_for_home(home_dir, sdir_b[..]);
+  fn_b: [256] u8;
+  fw: [1] ByteWriter; fw[0] = bw_init(fn_b[..]);
+  bw_put_str(fw[..], session_id);
+  bw_put_str(fw[..], ".jsonl");
+  spath := ifx resume_sel == "latest"
+    then psi_resolve_session_path(ws, "latest", home_dir, cwd, spath_buf[..])
+    else psi_join_path2(sdir, bw_string(fw[..]), spath_buf[..]);
+
+  _ = psi_dag_prepare_guarded_slice(ws[0].bench_raw[0..<64], 0);
+  ws[0].loaded[0] = psi_dag_parse_session(ifx spath.count > 0 then spath else "interactive.jsonl", ws[0].bench_raw[0..<64], 0, ws[0].scratch[..], ws[0].recs[..], ws[0].act[..], ws[0].ents[..]);
+  psi_tui_reload_jsonl_for_session(ws, home_dir, cwd, session_id, spath);
+
+  psi_tui_emit_frame(ws);
+
+  while true {
+    if psi_host_tty_take_stop_sig() != 0 { break; }
+    dirty := psi_tui_check_winch(ws, secret_cookie);
+    ch := psi_poll_tty_key_decoded(24);
+    if ch == -2 { break; }
+    if ch >= 0 {
+      act := psi_tui_handle_key(ws[0].tui_st[..], ch, ws[0].fuzzy_cands[0..<ws[0].fuzzy_count]);
+      if act == TUI_ACTION_EXIT { break; }
+      if act == TUI_ACTION_SCROLL_UP || act == TUI_ACTION_SCROLL_DOWN || act == TUI_ACTION_SCROLL_END {
+        psi_tui_apply_scroll_action(ws, act);
+      } else if act == TUI_ACTION_CLEAR_TRANSCRIPT {
+        ws[0].loaded[0] = psi_dag_parse_session("interactive.jsonl", ws[0].bench_raw[0..<64], 0, ws[0].scratch[..], ws[0].recs[..], ws[0].act[..], ws[0].ents[..]);
+        _ = psi_host_term_reset();
+      } else if act == TUI_ACTION_SUBMIT_PROMPT {
+        p_txt := cast(string) ws[0].tui_st[0].submitted_buf[0..<ws[0].tui_st[0].submitted_len];
+        psi_tui_emit_frame(ws);
+        if has_daemon {
+          if is_ok(psi_daemon_send_prompt(ws[0].daemon_reg[..], session_id, cwd, p_txt, false)) {
+            if psi_tui_drive_daemon_stream(ws, home_dir, cwd, session_id, spath, secret_cookie) == TUI_ACTION_EXIT {
+              break;
+            }
+          } else {
+            ws[0].tui_st[0].phase = TuiClientPhase.Idle;
+            ws[0].tui_st[0].spinner_len = psi_copy_str("Daemon prompt failed", ws[0].tui_st[0].spinner_buf[..]).count;
+          }
+        } else if has_local && spath.count > 0 {
+          psi_tui_run_local_turn(ws, home_dir, cwd, session_id, spath, model_override, p_txt);
+        } else {
+          ws[0].tui_st[0].phase = TuiClientPhase.Idle;
+          ws[0].tui_st[0].spinner_len = psi_copy_str("No daemon or local sidecar reachable", ws[0].tui_st[0].spinner_buf[..]).count;
+        }
+      }
+      dirty = true;
+    }
+    if dirty { psi_tui_emit_frame(ws); }
+  }
+
+  _ = psi_host_tty_raw(0);
+  return 0;
+}
+
+psi_coax_entry :: (ws: [] AppWorkspace) -> s64 #export_c #effects(all) {
+  argc_raw := psi_host_argc();
+  if argc_raw <= 1 {
+    empty_args: [1] string;
+    return cast(s64) psi_run_interactive_tui(ws, empty_args[0..<0]);
+  }
+
+  arg_arena: [16384] u8;
+  arena_at := 0;
+  argv_buf: [128] string;
+  arg_n := 0;
+
+  max_c := ifx argc_raw - 1 < 128 then cast(int) (argc_raw - 1) else 128;
+  for i: 0..<max_c {
+    rem := arg_arena.count - arena_at;
+    if rem <= 0 { break; }
+    got := psi_host_arg_copy(cast(s64) (i + 1), arg_arena[arena_at..<arg_arena.count]);
+    if got < 0 { break; }
+    gn := cast(int) got;
+    argv_buf[arg_n] = cast(string) arg_arena[arena_at..<arena_at + gn];
+    arena_at += gn;
+    arg_n += 1;
+  }
+
+  argv := argv_buf[0..<arg_n];
+  if psi_has_local_flag(argv) {
+    if psi_has_prompt_flag(argv) || psi_host_tty_size() < 0 {
+      return cast(s64) psi_run_local_cmd(ws, argv);
+    }
+    return cast(s64) psi_run_interactive_tui(ws, argv);
+  }
+  if arg_n == 0 {
+    return cast(s64) psi_run_interactive_tui(ws, argv);
+  }
+
+  mode := psi_classify_subcommand(argv[0]);
+  rest := ifx argv[0].count > 0 && argv[0][0] != '-' then argv[1..<arg_n] else argv;
+
+  if mode == PSI_MODE_VERSION {
+    psi_out("0.7.0-coax.1 (Psionic Code Coax Native Thin Client)\n");
+    return 0;
+  }
+  if mode == PSI_MODE_HELP {
+    psi_out(psi_usage_text());
+    return 0;
+  }
+  if mode == PSI_MODE_TUI      { return cast(s64) psi_run_interactive_tui(ws, rest); }
+  if mode == PSI_MODE_SESSIONS { return cast(s64) psi_run_sessions_cmd(ws, rest); }
+  if mode == PSI_MODE_OPEN     { return cast(s64) psi_run_open_cmd(ws, rest); }
+  if mode == PSI_MODE_EXPORT   { return cast(s64) psi_run_export_cmd(ws, rest); }
+  if mode == PSI_MODE_DAEMON   { return cast(s64) psi_run_daemon_cmd(ws, rest); }
+  if mode == PSI_MODE_FUZZY    { return cast(s64) psi_run_fuzzy_cmd(ws, rest); }
+  if mode == PSI_MODE_BENCH    { return cast(s64) psi_run_bench_cmd(ws, rest); }
+
+  psi_errln("psi-coax: unknown subcommand (run --help)");
+  return 2;
+}

@@ -1,0 +1,190 @@
+// Single-buffer & dynamic-mmap Harbor ATIF-v2.0 (com.openagents.psionic-code) & Markdown
+// session trajectory exporter for psi-coax (#15082).
+
+#load "session-dag.coax";
+
+psi_export_session_atif_v2 :: (
+  loaded: LoadedSessionView,
+  entries: [] const DagEntry,
+  out_buf: [] u8
+) -> int #budget(heap_allocs = 0, stack_bytes = 262144) {
+  w: [1] ByteWriter;
+  w[0] = bw_init(out_buf);
+
+  bw_put_str(w[..], "{\"type\":\"meta\",\"meta\":{\"schema_version\":\"ATIF-v2.0\",\"document_type\":\"trajectories\"}}\n");
+
+  sid := dag_slice_str(loaded.raw, loaded.scratch, loaded.summary.session_id);
+  started_raw := dag_slice_str(loaded.raw, loaded.scratch, loaded.summary.started_at);
+  updated_raw := dag_slice_str(loaded.raw, loaded.scratch, loaded.summary.updated_at);
+  started := ifx started_raw.count > 0 then started_raw
+             else ifx updated_raw.count > 0 then updated_raw
+             else "1970-01-01T00:00:00.000Z";
+  cwd_raw := dag_slice_str(loaded.raw, loaded.scratch, loaded.summary.cwd);
+  cwd_s := ifx cwd_raw.count > 0 then cwd_raw else ".";
+  prov := dag_slice_str(loaded.raw, loaded.scratch, loaded.summary.provider);
+  mdl := dag_slice_str(loaded.raw, loaded.scratch, loaded.summary.model);
+  tot_tok := loaded.summary.input_tokens + loaded.summary.output_tokens;
+
+  traj_tmp: [256] u8;
+  tw: [1] ByteWriter; tw[0] = bw_init(traj_tmp[..]);
+  bw_put_str(tw[..], sid);
+  bw_put_str(tw[..], ":main");
+  traj_id := bw_string(tw[..]);
+
+  bw_put_str(w[..], "{\"type\":\"session\",\"session_id\":");
+  bw_put_json_str(w[..], sid);
+  bw_put_str(w[..], ",\"session\":{\"start_time\":");
+  bw_put_json_str(w[..], started);
+  bw_put_str(w[..], ",\"final_metrics\":{\"prompt_tokens\":");
+  bw_put_s64(w[..], loaded.summary.input_tokens);
+  bw_put_str(w[..], ",\"completion_tokens\":");
+  bw_put_s64(w[..], loaded.summary.output_tokens);
+  bw_put_str(w[..], ",\"cached_tokens\":");
+  bw_put_s64(w[..], loaded.summary.cached_tokens);
+  bw_put_str(w[..], ",\"total_tokens\":");
+  bw_put_s64(w[..], tot_tok);
+  bw_put_str(w[..], "},\"extensions\":{\"com.openagents.psionic-code\":{\"cwd\":");
+  bw_put_json_str(w[..], cwd_s);
+  bw_put_str(w[..], ",\"provider\":");
+  bw_put_json_str(w[..], prov);
+  bw_put_str(w[..], ",\"model\":");
+  bw_put_json_str(w[..], mdl);
+  bw_put_str(w[..], ",\"turns\":");
+  bw_put_s64(w[..], loaded.summary.turns);
+  bw_put_str(w[..], "}}}}\n");
+
+  step_count := loaded.entry_count;
+  bw_put_str(w[..], "{\"type\":\"trajectory\",\"session_id\":");
+  bw_put_json_str(w[..], sid);
+  bw_put_str(w[..], ",\"trajectory_id\":");
+  bw_put_json_str(w[..], traj_id);
+  bw_put_str(w[..], ",\"trajectory\":{\"status\":\"completed\",\"first_step_id\":1,\"step_count\":");
+  bw_put_s64(w[..], cast(s64) step_count);
+  bw_put_str(w[..], ",\"start_time\":");
+  bw_put_json_str(w[..], started);
+  bw_put_str(w[..], ",\"agent\":{\"name\":\"psionic-code\",\"model\":{\"name\":");
+  bw_put_json_str(w[..], mdl);
+  bw_put_str(w[..], ",\"provider\":");
+  bw_put_json_str(w[..], prov);
+  bw_put_str(w[..], "}},\"environments\":[{\"name\":\"host\",\"cwd\":");
+  bw_put_json_str(w[..], cwd_s);
+  bw_put_str(w[..], "}],\"final_metrics\":{\"total_input_tokens\":");
+  bw_put_s64(w[..], loaded.summary.input_tokens);
+  bw_put_str(w[..], ",\"total_output_tokens\":");
+  bw_put_s64(w[..], loaded.summary.output_tokens);
+  bw_put_str(w[..], ",\"total_cache_read_tokens\":");
+  bw_put_s64(w[..], loaded.summary.cached_tokens);
+  bw_put_str(w[..], ",\"total_steps\":");
+  bw_put_s64(w[..], cast(s64) step_count);
+  bw_put_str(w[..], "}}}\n");
+
+  for i: 0..<step_count {
+    e := entries[i];
+    src := ifx e.kind == DAG_ENTRY_USER_PROMPT then "user"
+           else ifx e.kind == DAG_ENTRY_COMPACTION then "system"
+           else "agent";
+    step_id := cast(s64) (i + 1);
+    title_s := dag_slice_str(loaded.raw, loaded.scratch, e.title);
+    body_s := dag_slice_str(loaded.raw, loaded.scratch, e.body);
+
+    bw_put_str(w[..], "{\"type\":\"step\",\"session_id\":");
+    bw_put_json_str(w[..], sid);
+    bw_put_str(w[..], ",\"trajectory_id\":");
+    bw_put_json_str(w[..], traj_id);
+    bw_put_str(w[..], ",\"step\":{\"step_id\":");
+    bw_put_s64(w[..], step_id);
+    bw_put_str(w[..], ",\"source\":");
+    bw_put_json_str(w[..], src);
+
+    if e.kind == DAG_ENTRY_ASSISTANT_THINKING {
+      bw_put_str(w[..], ",\"content\":[{\"type\":\"reasoning\",\"reasoning\":{\"text\":");
+      bw_put_json_str(w[..], body_s);
+      bw_put_str(w[..], "}}]}}\n");
+    } else if e.kind == DAG_ENTRY_TOOL_CALL {
+      aid_tmp: [48] u8;
+      aw: [1] ByteWriter; aw[0] = bw_init(aid_tmp[..]);
+      bw_put_str(aw[..], "act_");
+      bw_put_s64(aw[..], step_id);
+      aid := bw_string(aw[..]);
+      bw_put_str(w[..], ",\"content\":[{\"type\":\"action\",\"action_id\":");
+      bw_put_json_str(w[..], aid);
+      bw_put_str(w[..], "}],\"actions\":[{\"action_id\":");
+      bw_put_json_str(w[..], aid);
+      bw_put_str(w[..], ",\"type\":\"tool\",\"name\":");
+      bw_put_json_str(w[..], title_s);
+      bw_put_str(w[..], ",\"errored\":");
+      bw_put_str(w[..], ifx e.ok then "false" else "true");
+      bw_put_str(w[..], ",\"output\":[{\"type\":\"text\",\"text\":");
+      bw_put_json_str(w[..], body_s);
+      bw_put_str(w[..], "}]}]}}\n");
+    } else {
+      if !e.ok {
+        bw_put_str(w[..], ",\"stop_reason\":\"errored\",\"error\":{\"message\":");
+        bw_put_json_str(w[..], body_s);
+        bw_put_str(w[..], "}");
+      }
+      if e.in_tok > 0 || e.out_tok > 0 || e.cache_tok > 0 {
+        bw_put_str(w[..], ",\"metrics\":{\"input_tokens\":");
+        bw_put_s64(w[..], cast(s64) e.in_tok);
+        bw_put_str(w[..], ",\"output_tokens\":");
+        bw_put_s64(w[..], cast(s64) e.out_tok);
+        bw_put_str(w[..], ",\"cache_read_tokens\":");
+        bw_put_s64(w[..], cast(s64) e.cache_tok);
+        bw_put_byte(w[..], '}');
+      }
+      bw_put_str(w[..], ",\"content\":[{\"type\":\"text\",\"text\":");
+      bw_put_json_str(w[..], body_s);
+      bw_put_str(w[..], "}]}}\n");
+    }
+  }
+
+  if w[0].overflow { return -1; }
+  return w[0].pos;
+}
+
+psi_export_session_markdown :: (
+  loaded: LoadedSessionView,
+  entries: [] const DagEntry,
+  out_buf: [] u8
+) -> int #budget(heap_allocs = 0, stack_bytes = 262144) {
+  w: [1] ByteWriter;
+  w[0] = bw_init(out_buf);
+  sid := dag_slice_str(loaded.raw, loaded.scratch, loaded.summary.session_id);
+  mdl := dag_slice_str(loaded.raw, loaded.scratch, loaded.summary.model);
+  prov := dag_slice_str(loaded.raw, loaded.scratch, loaded.summary.provider);
+  cwd_raw := dag_slice_str(loaded.raw, loaded.scratch, loaded.summary.cwd);
+  cwd_s := ifx cwd_raw.count > 0 then cwd_raw else ".";
+
+  bw_put_str(w[..], "# Psionic Code Session — ");
+  bw_put_str(w[..], sid);
+  bw_put_str(w[..], "\n\n- **Model:** `");
+  bw_put_str(w[..], mdl);
+  bw_put_str(w[..], "` (`");
+  bw_put_str(w[..], prov);
+  bw_put_str(w[..], "`)\n- **Workspace:** `");
+  bw_put_str(w[..], cwd_s);
+  bw_put_str(w[..], "`\n- **Turns:** ");
+  bw_put_s64(w[..], loaded.summary.turns);
+  bw_put_str(w[..], " · **Tool Calls:** ");
+  bw_put_s64(w[..], loaded.summary.tool_calls);
+  bw_put_str(w[..], " · **Tokens:** ");
+  bw_put_s64(w[..], loaded.summary.input_tokens);
+  bw_put_str(w[..], " in / ");
+  bw_put_s64(w[..], loaded.summary.output_tokens);
+  bw_put_str(w[..], " out (");
+  bw_put_s64(w[..], loaded.summary.cached_tokens);
+  bw_put_str(w[..], " cached)\n\n---\n\n");
+
+  for i: 0..<loaded.entry_count {
+    e := entries[i];
+    bw_put_str(w[..], "### ");
+    bw_put_str(w[..], dag_slice_str(loaded.raw, loaded.scratch, e.title));
+    bw_put_str(w[..], " (");
+    bw_put_str(w[..], dag_slice_str(loaded.raw, loaded.scratch, e.meta));
+    bw_put_str(w[..], ")\n\n");
+    bw_put_str(w[..], dag_slice_str(loaded.raw, loaded.scratch, e.body));
+    bw_put_str(w[..], "\n\n");
+  }
+  if w[0].overflow { return -1; }
+  return w[0].pos;
+}
