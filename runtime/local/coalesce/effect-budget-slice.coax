@@ -1,0 +1,227 @@
+// Effect-in-Coax end-to-end budget & capability slice (#15078, SPEC.md §2.1 & §3.2 M1).
+// Exercises #service/#layer/#provide (topological init + reverse LIFO deinit), unboxed #fails +
+// #transaction zero-alloc rollback, #must_consume linear handles with zeroization,
+// scalar `where` refinements with 1-byte Option niche packing, and #budget(heap_allocs = 0,
+// copies = 0, stack_bytes = 262144).
+#authority;
+
+SliceSlot :: u8 where self >= 1 && self <= 4;
+
+ErrQuota :: struct { requested: s64; limit: s64; }
+ErrEpoch :: struct { ticket_epoch: u32; active_epoch: u32; }
+
+FrameLease :: struct #must_consume {
+  slot_id: u32;
+  epoch: u32;
+  words: u32;
+}
+
+AuditSink :: #service {
+  record :: (code: s64) #effects(AuditSink);
+  snapshot :: () -> s64 #effects(AuditSink);
+};
+
+Clock :: #service {
+  now_ms :: () -> s64 #effects(Clock);
+};
+
+GpuLedger :: #service {
+  acquire_frame :: (slot_id: u32, words: u32) -> FrameLease #must_consume #effects(Clock, GpuLedger);
+  retire_frame :: (consume lease: FrameLease, key_buf: [] u8) -> s64 #effects(foreign, reads, writes, traps, GpuLedger);
+};
+
+AuditLogLayer :: #layer AuditSink {
+  trace: s64;
+  record :: (code: s64) #effects(reads, writes, traps) {
+    trace = trace * 10 + code;
+  }
+  snapshot :: () -> s64 #effects(reads) {
+    return trace;
+  }
+};
+
+SimClockLayer :: #layer Clock {
+  cur_ms: s64;
+  init :: () #effects(writes, AuditSink) {
+    cur_ms = 1200;
+    AuditSink.record(1);
+  }
+  deinit :: () #effects(AuditSink) {
+    AuditSink.record(4);
+  }
+  now_ms :: () -> s64 #effects(reads) {
+    return cur_ms;
+  }
+};
+
+SimGpuLedgerLayer :: #layer GpuLedger {
+  epoch: u32;
+  issued: s64;
+  retired: s64;
+  init :: () #effects(writes, traps, AuditSink, Clock) {
+    t := Clock.now_ms();
+    epoch = cast,trunc(u32)(t / 100);
+    AuditSink.record(2);
+  }
+  deinit :: () #effects(AuditSink) {
+    AuditSink.record(3);
+  }
+  acquire_frame :: (slot_id: u32, words: u32) -> FrameLease #must_consume #effects(reads, writes, traps, Clock) {
+    _ = Clock.now_ms();
+    issued += 1;
+    return FrameLease.{slot_id = slot_id, epoch = epoch + cast,trunc(u32)issued, words = words};
+  }
+  retire_frame :: (consume lease: FrameLease, key_buf: [] u8) -> s64 #effects(foreign, reads, writes, traps) {
+    secure_zero(key_buf);
+    retired += 1;
+    return retired * 100 + cast(s64)lease.slot_id + cast(s64)lease.epoch + cast(s64)lease.words;
+  }
+};
+
+slice_slot_weight :: (s: SliceSlot) -> s64 #export_c #effects(traps) #budget(heap_allocs = 0, copies = 0, stack_bytes = 262144) {
+  switch s {
+    case 1 { return 16; }
+    case 2 { return 32; }
+    case 3 { return 48; }
+    case 4 { return 64; }
+  }
+}
+
+check_word_quota :: (words: s64, limit: s64) -> s64 #export_c #fails(ErrQuota) #effects(traps) #budget(heap_allocs = 0, copies = 0, stack_bytes = 262144) {
+  if words > limit {
+    return err(ErrQuota.{requested = words, limit = limit});
+  }
+  return ok(limit - words);
+}
+
+verify_epoch_match :: (got: u32, want: u32) -> u32 #export_c #fails(ErrEpoch) #effects(traps) #budget(heap_allocs = 0, copies = 0, stack_bytes = 262144) {
+  if got != want {
+    return err(ErrEpoch.{ticket_epoch = got, active_epoch = want});
+  }
+  return ok(got);
+}
+
+commit_batch_atomic :: (
+  balances: [] s64,
+  slot: SliceSlot,
+  extra_words: s64,
+  limit: s64,
+  got_epoch: u32,
+  want_epoch: u32
+) -> s64 #export_c #fails(ErrQuota | ErrEpoch) #effects(reads, writes, traps) #budget(heap_allocs = 0, copies = 0, stack_bytes = 262144) {
+  w := slice_slot_weight(slot) + extra_words;
+  rem: s64;
+  ep: u32;
+  #transaction {
+    balances[0] += w;
+    balances[1] -= 5;
+    rem = check_word_quota(w, limit)?;
+    ep = try verify_epoch_match(got_epoch, want_epoch);
+    balances[1] += cast(s64)ep;
+  }
+  return ok(rem + balances[0]);
+}
+
+run_scheduled_frame :: (slot_id: u32, words: u32, scratch: [] u8) -> s64 #effects(foreign, reads, writes, traps, Clock, GpuLedger) #budget(heap_allocs = 0, copies = 0, stack_bytes = 262144) {
+  t0 := Clock.now_ms();
+  lease := GpuLedger.acquire_frame(slot_id, words);
+  tag := GpuLedger.retire_frame(lease, scratch);
+  return t0 + tag;
+}
+
+coalesce_run_effect_slice :: (bal: [] s64, key: [] u8, slot_id: u32, extra_words: s64, limit: s64) -> s64 #export_c #effects(foreign, reads, writes, traps) #budget(heap_allocs = 0, copies = 0, stack_bytes = 262144) {
+  frame_score: s64;
+  audit_after: s64;
+  #provide(AuditLogLayer) {
+    #provide(SimGpuLedgerLayer, SimClockLayer) {
+      frame_score = run_scheduled_frame(slot_id, 16, key);
+    }
+    audit_after = AuditSink.snapshot();
+  }
+  slot := SliceSlot.{value = cast,trunc(u8)((slot_id & 3) + 1)};
+  res := commit_batch_atomic(bal, slot, extra_words, limit, 7, 7);
+  switch res {
+    case ok(committed) { return frame_score + audit_after + committed; }
+    case err(ignored_e) { return audit_after - bal[0] - bal[1]; }
+  }
+}
+
+#test "PURE #provide layer monomorphization, LIFO deinit, #must_consume zeroization, 1-byte niche, and zero-alloc #transaction rollback" #provide(AuditLogLayer) #budget(heap_allocs = 0, copies = 0, stack_bytes = 262144) {
+  #assert size_of(SliceSlot) == 1 && size_of(SliceSlot?) == 1;
+  none_slot: SliceSlot? = null;
+  some_slot: SliceSlot? = some(SliceSlot.{value = 3});
+  #assert none_slot.is_none() && !none_slot.is_some();
+  #assert some_slot.is_some() && !some_slot.is_none() && some_slot.unwrap().value == 3;
+
+  #assert slice_slot_weight(SliceSlot.{value = 1}) == 16;
+  #assert slice_slot_weight(SliceSlot.{value = 2}) == 32;
+  #assert slice_slot_weight(SliceSlot.{value = 3}) == 48;
+  #assert slice_slot_weight(SliceSlot.{value = 4}) == 64;
+
+  // Inner #provide lists SimGpuLedgerLayer before SimClockLayer; topological sort initializes
+  // SimClockLayer (1) -> SimGpuLedgerLayer (2) and reverse LIFO defer tears down (3) -> (4)!
+  #provide(SimGpuLedgerLayer, SimClockLayer) {
+    #assert AuditSink.snapshot() == 12;
+    secret := [4]u8.[0xDE, 0xAD, 0xBE, 0xEF];
+    score1 := run_scheduled_frame(2, 16, secret[..]);
+    // epoch = 1200 / 100 = 12; issued = 1 -> lease.epoch = 13; retired = 1 -> tag = 100 + 2 + 13 + 16 = 131; + 1200 = 1331
+    #assert score1 == 1331;
+    #assert secret[0] == 0 && secret[1] == 0 && secret[2] == 0 && secret[3] == 0;
+
+    secret2 := [2]u8.[0xAA, 0x55];
+    score2 := run_scheduled_frame(3, 8, secret2[..]);
+    // issued = 2 -> lease.epoch = 14; retired = 2 -> tag = 200 + 3 + 14 + 8 = 225; + 1200 = 1425
+    #assert score2 == 1425 && secret2[0] == 0 && secret2[1] == 0;
+  }
+  #assert AuditSink.snapshot() == 1234;
+
+  bal := [2]s64.[100, 50];
+  // Quota failure rolls back mutated balances[0] and balances[1] to [100, 50]
+  r_quota := commit_batch_atomic(bal[..], SliceSlot.{value = 4}, 20, 80, 7, 7);
+  switch r_quota {
+    case ok(ignored_v) { #assert false; }
+    case err(e) {
+      switch e {
+        case ErrQuota(q) { #assert q.requested == 84 && q.limit == 80; }
+        case ErrEpoch(ignored_ep) { #assert false; }
+      }
+    }
+  }
+  #assert bal[0] == 100 && bal[1] == 50;
+
+  // Epoch mismatch also rolls back balances[0] and balances[1] to [100, 50]
+  r_epoch := commit_batch_atomic(bal[..], SliceSlot.{value = 2}, 8, 80, 5, 7);
+  switch r_epoch {
+    case ok(ignored_v2) { #assert false; }
+    case err(e) {
+      switch e {
+        case ErrQuota(ignored_q) { #assert false; }
+        case ErrEpoch(ep) { #assert ep.ticket_epoch == 5 && ep.active_epoch == 7; }
+      }
+    }
+  }
+  #assert bal[0] == 100 && bal[1] == 50;
+
+  // Commit path succeeds and try! unwraps cleanly with 0 heap allocations
+  committed := try! commit_batch_atomic(bal[..], SliceSlot.{value = 2}, 8, 80, 7, 7);
+  #assert committed == 180 && bal[0] == 140 && bal[1] == 52;
+
+  // Boundary equality: words == limit (80 == 80) succeeds with rem == 0
+  eq_res := try! commit_batch_atomic(bal[..], SliceSlot.{value = 4}, 16, 80, 7, 7);
+  #assert eq_res == 220 && bal[0] == 220 && bal[1] == 54;
+
+  // Verify #export_c host entry point specializing #provide + #transaction commit & rollback paths
+  hbal := [2]s64.[100, 50];
+  hkey := [4]u8.[0xCA, 0xFE, 0xBA, 0xBE];
+  // slot_id = 1 -> slot.value = 2 (weight 32); words = 40; frame_score = 1330; audit = 1234; committed = 180
+  #assert coalesce_run_effect_slice(hbal[..], hkey[..], 1, 8, 80) == 1330 + 1234 + 180;
+  #assert hkey[0] == 0 && hkey[1] == 0 && hkey[2] == 0 && hkey[3] == 0;
+  #assert hbal[0] == 140 && hbal[1] == 52;
+  hkey2 := [2]u8.[0x11, 0x22];
+  // slot_id = 3 -> slot.value = 4 (weight 64); words = 90 > 80 -> rollback! hbal stays [140, 52]
+  #assert coalesce_run_effect_slice(hbal[..], hkey2[..], 3, 26, 80) == 1234 - 140 - 52;
+  #assert hkey2[0] == 0 && hkey2[1] == 0 && hbal[0] == 140 && hbal[1] == 52;
+  hkey3 := [1]u8.[0x77];
+  // slot_id = 4 -> (4 & 3) + 1 = 1 (weight 16); words = 20 <= 80 -> committed = (80-20)+(140+20) = 220
+  #assert coalesce_run_effect_slice(hbal[..], hkey3[..], 4, 4, 80) == 1333 + 1234 + 220 && hkey3[0] == 0 && hbal[1] == 54;
+}

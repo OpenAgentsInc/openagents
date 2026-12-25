@@ -1,9 +1,14 @@
+grants = [
+  { via = ["psionic"], services = ["PsionicAsr", "PsionicZealot", "GpuSurface"], allow_foreign = true },
+]
+
 [packages]
 coax = "vendor/coax/coax/lib"
 
 [packages.psionic]
 path = "vendor/psionic/psionic/lib"
 allow_foreign = true
+services = ["PsionicAsr", "PsionicZealot", "GpuSurface"]
 foreign_symbols = [
   "cxwh_linear",
   "cxwh_attend",
