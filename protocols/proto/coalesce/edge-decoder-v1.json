@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "title": "Coalesce Compact Offline Edge Decoder Admission Contract (v1)",
+  "contracts": [
+    {
+      "id": "oa.coalesce.edge-decoder.v1",
+      "description": "Fail-closed hardware & memory admission contract for compact 0.6B-4B PQ4A / IQ4_NL / Q8_0 edge decoders (#15081), keeping PLE mmap strictly CPU-lazy with 0 wired GPU bytes.",
+      "min_reserve_bytes": 268435456,
+      "max_bg_drain_ms": 150,
+      "quant_formats": ["PQ4A", "IQ4_NL", "Q8_0"]
+    }
+  ]
+}

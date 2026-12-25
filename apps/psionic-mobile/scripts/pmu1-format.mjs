@@ -14,35 +14,95 @@ export const PMU1_SIGNING_PREFIX = "pmu1-manifest-v1"
 // Pinned OpenAgents release Ed25519 public key (OPENAGENTS_RELEASE_SIGNING_PUBLIC_JWK_X)
 export const PINNED_RELEASE_PUBKEY_JWK_X = "P9steasTKRx6gr9QQlbah4kXm17aAh2wLHLAL-Txwak"
 
-export const FORBIDDEN_OTA_EXTENSIONS = [".wasm", ".dylib", ".so", ".dex", ".jar"]
+export const FORBIDDEN_OTA_EXTENSIONS = [
+  ".wasm",
+  ".dylib",
+  ".so",
+  ".dex",
+  ".jar",
+  ".framework",
+  ".xcframework",
+  ".appex",
+  ".apk",
+  ".metallib"
+]
+
+export const ADMITTED_OTA_EXTENSIONS = [
+  ".js",
+  ".mjs",
+  ".css",
+  ".html",
+  ".json",
+  ".wgsl",
+  ".coaxscene",
+  ".woff2",
+  ".png",
+  ".svg",
+  ".webp",
+  ".ico",
+  ".txt",
+  ".map",
+  ".ttf",
+  ".otf"
+]
 
 export function hasForbiddenOtaExtension(relPath) {
   const normalized = String(relPath ?? "")
     .trim()
     .replace(/[/\\.]+$/, "")
     .toLowerCase()
-  return FORBIDDEN_OTA_EXTENSIONS.some((ext) => normalized.endsWith(ext))
+  if (normalized.length === 0) return true
+  const segments = normalized.split("/")
+  if (
+    segments.some((seg) =>
+      FORBIDDEN_OTA_EXTENSIONS.some((ext) => seg.endsWith(ext) || seg.includes(`${ext}.`))
+    )
+  ) {
+    return true
+  }
+  const leaf = segments[segments.length - 1] ?? ""
+  return !ADMITTED_OTA_EXTENSIONS.some((ext) => leaf.endsWith(ext))
+}
+
+export function hasExecutableBinaryMagic(buf) {
+  if (!buf || buf.length < 4) return false
+  const b0 = buf[0]
+  const b1 = buf[1]
+  const b2 = buf[2]
+  const b3 = buf[3]
+  if (b0 === 0x00 && b1 === 0x61 && b2 === 0x73 && b3 === 0x6d) return true // \x00asm
+  if (b0 === 0x7f && b1 === 0x45 && b2 === 0x4c && b3 === 0x46) return true // \x7fELF
+  if (b0 === 0xfe && b1 === 0xed && b2 === 0xfa && (b3 === 0xcf || b3 === 0xce)) return true // Mach-O 32/64 BE
+  if ((b0 === 0xcf || b0 === 0xce) && b1 === 0xfa && b2 === 0xed && b3 === 0xfe) return true // Mach-O 32/64 LE
+  if (b0 === 0xca && b1 === 0xfe && b2 === 0xba && (b3 === 0xbe || b3 === 0xbf)) return true // Mach-O Fat 32/64 BE
+  if ((b0 === 0xbe || b0 === 0xbf) && b1 === 0xba && b2 === 0xfe && b3 === 0xca) return true // Mach-O Fat 32/64 LE
+  if (b0 === 0x64 && b1 === 0x65 && b2 === 0x78 && b3 === 0x0a) return true // Android DEX
+  return false
 }
 
 /**
  * Deterministically computes `runtimeFingerprint` over `mobile-bridge-rpc-v1.json`
- * concatenated with all sorted `.coax` sources in `runtime/local/mobile/`.
+ * concatenated with all sorted `.coax` sources in `runtime/local/coalesce/` and
+ * `runtime/local/mobile/`.
  */
 export function computeMobileRuntimeFingerprint(repoRoot) {
   const protoPath = path.join(repoRoot, "protocols/proto/mobile/mobile-bridge-rpc-v1.json")
-  const coaxDir = path.join(repoRoot, "runtime/local/mobile")
   const parts = [fs.readFileSync(protoPath, "utf8").replace(/\r\n/g, "\n").trimEnd()]
 
-  const coaxFiles = fs
-    .readdirSync(coaxDir)
-    .filter((f) => f.endsWith(".coax"))
-    .sort()
-  for (const name of coaxFiles) {
-    const content = fs
-      .readFileSync(path.join(coaxDir, name), "utf8")
-      .replace(/\r\n/g, "\n")
-      .trimEnd()
-    parts.push(`--${name}--\n${content}`)
+  for (const relDir of ["runtime/local/coalesce", "runtime/local/mobile"]) {
+    const absDir = path.join(repoRoot, relDir)
+    if (!fs.existsSync(absDir)) continue
+    const coaxFiles = fs
+      .readdirSync(absDir)
+      .filter((f) => f.endsWith(".coax"))
+      .sort()
+    for (const name of coaxFiles) {
+      const content = fs
+        .readFileSync(path.join(absDir, name), "utf8")
+        .replace(/\r\n/g, "\n")
+        .trimEnd()
+      parts.push(`--${relDir}/${name}--\n${content}`)
+    }
   }
 
   return crypto.createHash("sha256").update(parts.join("\n"), "utf8").digest("hex")

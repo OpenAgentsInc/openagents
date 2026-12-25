@@ -64,11 +64,14 @@ data class OtaStatusModel(
     val runtimeFingerprint: String,
     val feedUrl: String?,
     val lastCheckedAt: String?,
-    val lastError: String?
+    val lastError: String?,
+    val quarantinedDigests: List<String> = emptyList()
 ) {
     fun toJson(): JSONObject {
         val qArr = JSONArray()
         for (g in quarantinedGenerations) qArr.put(g)
+        val qdArr = JSONArray()
+        for (d in quarantinedDigests) qdArr.put(d)
         val obj = JSONObject()
             .put("schema", schema)
             .put("bootSlot", bootSlot)
@@ -77,6 +80,7 @@ data class OtaStatusModel(
             .put("stagedGeneration", stagedGeneration)
             .put("stagedStrikes", stagedStrikes)
             .put("quarantinedGenerations", qArr)
+            .put("quarantinedDigests", qdArr)
             .put("runtimeFingerprint", runtimeFingerprint)
         if (!feedUrl.isNullOrEmpty()) obj.put("feedUrl", feedUrl)
         if (!lastCheckedAt.isNullOrEmpty()) obj.put("lastCheckedAt", lastCheckedAt)
@@ -101,6 +105,28 @@ data class OtaStageModel(
             .put("reusedCachedBlobs", reusedCachedBlobs)
             .put("downloadedBytes", downloadedBytes)
             .put("status", status.toJson())
+}
+
+data class OtaPsb1ContinuationModel(
+    val schemaVersion: Int = 1,
+    val runtimeFingerprint: String,
+    val schemaWatermark: String,
+    val composerDraft: String,
+    val scrollOffsetPt: Long,
+    val scrollOffsetPx: Long = scrollOffsetPt,
+    val isFollowingTail: Boolean = true,
+    val activeSessionCursor: String
+) {
+    fun toJson(): JSONObject =
+        JSONObject()
+            .put("schemaVersion", schemaVersion)
+            .put("runtimeFingerprint", runtimeFingerprint)
+            .put("schemaWatermark", schemaWatermark)
+            .put("composerDraft", composerDraft)
+            .put("scrollOffsetPt", scrollOffsetPt)
+            .put("scrollOffsetPx", scrollOffsetPx)
+            .put("isFollowingTail", isFollowingTail)
+            .put("activeSessionCursor", activeSessionCursor)
 }
 
 data class OtaApplyModel(
@@ -144,6 +170,7 @@ class OtaSupervisor(
     private val slotsDir = File(storageRoot, "slots")
     private val casDir = File(storageRoot, "cas")
     private val stateFile = File(storageRoot, "state.json")
+    private val psb1File = File(storageRoot, "continuation.psb1")
     private val scheduler: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { r ->
         Thread(r, "psionic-ota-watchdog").apply { isDaemon = true }
     }
@@ -158,6 +185,7 @@ class OtaSupervisor(
     private var stagedStrikes: Long = 0L
     private var inFlightBootGeneration: Long = 0L
     private val quarantinedGenerations = LinkedHashSet<Long>()
+    private val quarantinedDigests = LinkedHashSet<String>()
     private var feedUrl: String? = null
     private var lastCheckedAt: String? = null
     private var lastError: String? = null
@@ -165,6 +193,8 @@ class OtaSupervisor(
     private var currentSlotKind: String = "embedded"
     private var currentServingGen: Long = 0L
     private var currentServingDir: File? = null
+    private var stagedBootInteractive: Boolean = false
+    private var stagedWgslCompileOk: Boolean = false
     private var watchdogFuture: ScheduledFuture<*>? = null
 
     @Volatile
@@ -248,25 +278,224 @@ class OtaSupervisor(
     fun markInteractive() {
         val cb: (() -> Unit)?
         synchronized(lock) {
-            cancelWatchdogLocked()
             if (currentSlotKind == "staged_ota" && stagedGeneration > 0L && currentServingGen == stagedGeneration) {
-                val prevActive = activeGeneration
-                activeGeneration = stagedGeneration
-                stagedGeneration = 0L
-                stagedStrikes = 0L
-                inFlightBootGeneration = 0L
-                currentSlotKind = "active_ota"
-                persistStateLocked()
-                if (prevActive > 0L && prevActive != activeGeneration) {
-                    slotDirectory(prevActive).deleteRecursively()
+                stagedBootInteractive = true
+                if (stagedWgslCompileOk) {
+                    val eval = CoalesceEdgeNative.evalHealthWindow(
+                        embeddedGen = embeddedGeneration,
+                        activeGen = activeGeneration,
+                        stagedGen = stagedGeneration,
+                        prevStrikes = stagedStrikes,
+                        quarantinedGen = quarantinedGenerations.maxOrNull() ?: -1L,
+                        bootInteractive = true,
+                        wgslCompileOk = true,
+                        elapsedMs = 0L
+                    )
+                    if (eval.promoted) {
+                        cancelWatchdogLocked()
+                        val prevActive = activeGeneration
+                        activeGeneration = stagedGeneration
+                        stagedGeneration = 0L
+                        stagedStrikes = 0L
+                        inFlightBootGeneration = 0L
+                        currentSlotKind = "active_ota"
+                        persistStateLocked()
+                        if (prevActive > 0L && prevActive != activeGeneration) {
+                            slotDirectory(prevActive).deleteRecursively()
+                        }
+                    }
                 }
-            } else if (inFlightBootGeneration != 0L) {
-                inFlightBootGeneration = 0L
-                persistStateLocked()
+            } else {
+                cancelWatchdogLocked()
+                if (inFlightBootGeneration != 0L) {
+                    inFlightBootGeneration = 0L
+                    persistStateLocked()
+                }
             }
             cb = onBootInteractiveConfirmed
         }
         cb?.invoke()
+    }
+
+    fun savePsb1Continuation(
+        composerDraft: String,
+        scrollOffsetPt: Long? = null,
+        scrollOffsetPx: Long = 0L,
+        isFollowingTail: Boolean = true,
+        activeSessionCursor: String,
+        schemaWatermark: String = PMU1_SCHEMA_ID,
+        runtimeFingerprintOverride: String? = null
+    ): ByteArray {
+        val resolvedPt = scrollOffsetPt ?: scrollOffsetPx
+        val payload = JSONObject()
+            .put("schemaVersion", 1)
+            .put("runtimeFingerprint", runtimeFingerprintOverride ?: runtimeFingerprint)
+            .put("schemaWatermark", schemaWatermark)
+            .put("composerDraft", composerDraft)
+            .put("scrollOffsetPt", resolvedPt)
+            .put("scrollOffsetPx", resolvedPt)
+            .put("isFollowingTail", isFollowingTail)
+            .put("activeSessionCursor", activeSessionCursor)
+            .toString()
+            .toByteArray(Charsets.UTF_8)
+        val fnv = CoalesceEdgeNative.psb1Fnv1a64(payload)
+        val env = ByteArray(16 + payload.size)
+        env[0] = 0x50
+        env[1] = 0x53
+        env[2] = 0x42
+        env[3] = 0x31
+        env[4] = 1
+        env[5] = 0
+        env[6] = 0
+        env[7] = 0
+        for (i in 0 until 8) {
+            env[8 + i] = ((fnv ushr (i * 8)) and 0xffL).toByte()
+        }
+        System.arraycopy(payload, 0, env, 16, payload.size)
+        synchronized(lock) {
+            psb1File.writeBytes(env)
+        }
+        return env
+    }
+
+    fun restorePsb1Continuation(): OtaPsb1ContinuationModel? = synchronized(lock) {
+        readVerifiedPsb1Locked()
+    }
+
+    fun clearPsb1Continuation() = synchronized(lock) {
+        if (psb1File.exists()) psb1File.delete()
+    }
+
+    fun quarantinedAssetDigests(): List<String> = synchronized(lock) {
+        quarantinedDigests.toList()
+    }
+
+    fun reportShaderCompilationResult(
+        ok: Boolean,
+        shaderSha256: String? = null,
+        errorMessage: String? = null,
+        elapsedMs: Long = 0L
+    ): Triple<Boolean, Boolean, OtaStatusModel> {
+        var cb: (() -> Unit)? = null
+        var rolledBack = false
+        var quarantinedNow = false
+        val snap: OtaStatusModel
+        synchronized(lock) {
+            if (ok) {
+                if (currentSlotKind == "staged_ota" && stagedGeneration > 0L) {
+                    stagedWgslCompileOk = true
+                    if (stagedBootInteractive) {
+                        val eval = CoalesceEdgeNative.evalHealthWindow(
+                            embeddedGen = embeddedGeneration,
+                            activeGen = activeGeneration,
+                            stagedGen = stagedGeneration,
+                            prevStrikes = stagedStrikes,
+                            quarantinedGen = quarantinedGenerations.maxOrNull() ?: -1L,
+                            bootInteractive = true,
+                            wgslCompileOk = true,
+                            elapsedMs = elapsedMs
+                        )
+                        if (eval.promoted) {
+                            cancelWatchdogLocked()
+                            val prevActive = activeGeneration
+                            activeGeneration = stagedGeneration
+                            stagedGeneration = 0L
+                            stagedStrikes = 0L
+                            inFlightBootGeneration = 0L
+                            currentSlotKind = "active_ota"
+                            persistStateLocked()
+                            if (prevActive > 0L && prevActive != activeGeneration) {
+                                slotDirectory(prevActive).deleteRecursively()
+                            }
+                        }
+                    }
+                }
+                return Triple(false, false, buildStatusLocked())
+            }
+
+            if (currentSlotKind == "staged_ota" && stagedGeneration > 0L) {
+                cancelWatchdogLocked()
+                inFlightBootGeneration = 0L
+                stagedWgslCompileOk = false
+                val sGen = stagedGeneration
+                val effectiveQuarantined = if (quarantinedGenerations.contains(activeGeneration)) {
+                    activeGeneration
+                } else {
+                    quarantinedGenerations.maxOrNull() ?: -1L
+                }
+                val eval = CoalesceEdgeNative.evalHealthWindow(
+                    embeddedGen = embeddedGeneration,
+                    activeGen = activeGeneration,
+                    stagedGen = sGen,
+                    prevStrikes = stagedStrikes,
+                    quarantinedGen = effectiveQuarantined,
+                    bootInteractive = stagedBootInteractive,
+                    wgslCompileOk = false,
+                    elapsedMs = elapsedMs
+                )
+                rolledBack = eval.rolledBack
+                quarantinedNow = eval.quarantined
+                stagedStrikes = eval.nextStrikes.toLong()
+                lastError = "WGSL GPUCompilationInfo error on gen $sGen: ${errorMessage ?: "shader compilation failed"}"
+                if (quarantinedNow) {
+                    quarantinedGenerations.add(sGen)
+                    if (!shaderSha256.isNullOrEmpty()) {
+                        quarantinedDigests.add(shaderSha256.lowercase())
+                    }
+                    stagedGeneration = 0L
+                    stagedStrikes = 0L
+                    slotDirectory(sGen).deleteRecursively()
+                }
+                if (eval.selectedSlot == 1 && activeGeneration > embeddedGeneration && !quarantinedGenerations.contains(activeGeneration)) {
+                    val aDir = slotDirectory(activeGeneration)
+                    if (File(aDir, "index.html").isFile) {
+                        currentSlotKind = "active_ota"
+                        currentServingGen = activeGeneration
+                        currentServingDir = aDir
+                    } else {
+                        currentSlotKind = "embedded"
+                        currentServingGen = embeddedGeneration
+                        currentServingDir = null
+                    }
+                } else {
+                    currentSlotKind = "embedded"
+                    currentServingGen = embeddedGeneration
+                    currentServingDir = null
+                }
+                persistStateLocked()
+                cb = onReloadFallbackRequired
+            }
+            snap = buildStatusLocked()
+        }
+        cb?.invoke()
+        return Triple(rolledBack, quarantinedNow, snap)
+    }
+
+    private fun readVerifiedPsb1Locked(): OtaPsb1ContinuationModel? {
+        if (!psb1File.isFile) return null
+        val env = runCatching { psb1File.readBytes() }.getOrNull() ?: return null
+        if (env.size <= 16 || !CoalesceEdgeNative.psb1VerifyEnvelope(env)) return null
+        return runCatching {
+            val json = env.copyOfRange(16, env.size).toString(Charsets.UTF_8)
+            val obj = JSONObject(json)
+            val schemaVer = obj.optInt("schemaVersion", 0)
+            val watermark = obj.optString("schemaWatermark", "")
+            val fp = obj.optString("runtimeFingerprint", "")
+            if (schemaVer != 1 || watermark != PMU1_SCHEMA_ID || fp != runtimeFingerprint) {
+                return@runCatching null
+            }
+            val pt = if (obj.has("scrollOffsetPt")) obj.getLong("scrollOffsetPt") else obj.optLong("scrollOffsetPx", 0L)
+            OtaPsb1ContinuationModel(
+                schemaVersion = schemaVer,
+                runtimeFingerprint = fp,
+                schemaWatermark = watermark,
+                composerDraft = obj.getString("composerDraft"),
+                scrollOffsetPt = pt,
+                scrollOffsetPx = pt,
+                isFollowingTail = obj.optBoolean("isFollowingTail", true),
+                activeSessionCursor = obj.getString("activeSessionCursor")
+            )
+        }.getOrNull()
     }
 
     fun applyStagedIfIdle(
@@ -275,11 +504,12 @@ class OtaSupervisor(
         approvalPending: Boolean,
         hasUnsentDraft: Boolean
     ): Pair<OtaApplyModel, Boolean> = synchronized(lock) {
-        val canReload = PmcNativeBridge.pmuCanApplyLiveReload(
+        val psb1SavedOrNoDraft = !hasUnsentDraft || (readVerifiedPsb1Locked() != null)
+        val canReload = CoalesceEdgeNative.pmuCanApplySafeBoundary(
             voiceActive = voiceActive,
             turnActive = turnActive,
             approvalPending = approvalPending,
-            hasUnsentDraft = hasUnsentDraft
+            psb1SavedOrNoDraft = psb1SavedOrNoDraft
         )
         if (!canReload) {
             return OtaApplyModel(
@@ -455,32 +685,18 @@ class OtaSupervisor(
         }
         val pathsNewlineSep = sortedPaths.joinToString("\n")
 
-        val admitted = if (overrideTestPubkey32 != null) {
-            PmcNativeBridge.pmuVerifyAndAdmitManifestWithKey(
-                pubkey32 = overrideTestPubkey32,
-                canonicalMsg = canonicalPayload,
-                sig64 = sigBytes,
-                manifestFp = manifestFp,
-                hostFp = runtimeFingerprint,
-                generation = generation,
-                embeddedGen = embeddedGeneration,
-                activeGen = activeGen,
-                quarantinedGen = effectiveQuarantined,
-                pathsNewlineSep = pathsNewlineSep
-            )
-        } else {
-            PmcNativeBridge.pmuVerifyAndAdmitManifest(
-                canonicalMsg = canonicalPayload,
-                sig64 = sigBytes,
-                manifestFp = manifestFp,
-                hostFp = runtimeFingerprint,
-                generation = generation,
-                embeddedGen = embeddedGeneration,
-                activeGen = activeGen,
-                quarantinedGen = effectiveQuarantined,
-                pathsNewlineSep = pathsNewlineSep
-            )
-        }
+        val admitted = CoalesceEdgeNative.pmuVerifyManifest(
+            pubkey32OrNull = overrideTestPubkey32,
+            canonicalMsg = canonicalPayload,
+            sig64 = sigBytes,
+            manifestFp = manifestFp,
+            hostFp = runtimeFingerprint,
+            generation = generation,
+            embeddedGen = embeddedGeneration,
+            activeGen = activeGen,
+            quarantinedGen = effectiveQuarantined,
+            pathsNewlineSep = pathsNewlineSep
+        )
         if (!admitted) {
             throw SecurityException("PMU1 manifest rejected by #authority Coax policy (gen=$generation)")
         }
@@ -496,11 +712,14 @@ class OtaSupervisor(
 
         try {
             for (rel in sortedPaths) {
-                if (!PmcNativeBridge.pmuAdmitAssetPath(rel)) {
+                if (!CoalesceEdgeNative.pmuAdmitAssetPath(rel)) {
                     throw SecurityException("Forbidden asset path in PMU1 manifest: $rel")
                 }
                 val entry = filesObj.getJSONObject(rel)
                 val expectedSha = entry.getString("sha256").lowercase()
+                if (synchronized(lock) { quarantinedDigests.contains(expectedSha) }) {
+                    throw SecurityException("Quarantined OTA asset digest: $expectedSha")
+                }
                 val expectedBytes = entry.getLong("bytes")
                 val expectedZstdSha = entry.getString("zstdSha256").lowercase()
                 val expectedZstdBytes = entry.getLong("zstdBytes")
@@ -521,24 +740,37 @@ class OtaSupervisor(
                     val embRel = embeddedShaToRelPath[expectedSha]
                     val embBytes = if (embRel != null) embeddedSource.readAssetBytes(embRel) else null
                     if (embBytes != null && embBytes.size.toLong() == expectedBytes && sha256Hex(embBytes) == expectedSha) {
-                        casFile.writeBytes(embBytes)
                         rawBytes = embBytes
                         reusedCachedBlobs += 1
                     } else {
-                        val zstBytes = fetchBytes("$casBaseUrl/cas/$expectedSha.zst")
+                        val partFile = File(casDir, "$expectedSha.zst.part")
+                        val zstBytes = fetchBytesResumable("$casBaseUrl/cas/$expectedSha.zst", partFile, expectedZstdBytes)
+                        if (zstBytes.size.toLong() < expectedZstdBytes) {
+                            throw java.io.IOException(
+                                "Incomplete CAS download (${zstBytes.size}/$expectedZstdBytes bytes) for $rel"
+                            )
+                        }
                         if (zstBytes.size.toLong() != expectedZstdBytes || sha256Hex(zstBytes) != expectedZstdSha) {
+                            partFile.delete()
                             throw SecurityException("CAS zstd integrity mismatch for $rel")
                         }
+                        partFile.delete()
                         val decompressed = PmcNativeBridge.zstdDecompress(zstBytes, MAX_BLOB_BYTES)
                             ?: throw SecurityException("Native zstd frame decompression failed for $rel")
                         if (decompressed.size.toLong() != expectedBytes || sha256Hex(decompressed) != expectedSha) {
                             throw SecurityException("Decompressed asset SHA-256 mismatch for $rel")
                         }
-                        casFile.writeBytes(decompressed)
                         rawBytes = decompressed
                         downloadedBlobs += 1
                         downloadedBytes += zstBytes.size.toLong()
                     }
+                }
+
+                if (!CoalesceEdgeNative.pmuAdmitAsset(rel, rawBytes)) {
+                    throw SecurityException("Forbidden executable binary magic or extension in PMU1 asset: $rel")
+                }
+                if (!casFile.isFile) {
+                    casFile.writeBytes(rawBytes)
                 }
 
                 computedTotalBytes += rawBytes.size.toLong()
@@ -547,6 +779,11 @@ class OtaSupervisor(
 
             if (computedTotalBytes != totalBytes) {
                 throw SecurityException("Unpacked totalBytes $computedTotalBytes != $totalBytes")
+            }
+
+            val stagedManifestFile = File(tmpSlot, "manifest.json")
+            if (!stagedManifestFile.exists()) {
+                stagedManifestFile.writeBytes(manifestRaw.toByteArray(Charsets.UTF_8))
             }
 
             val finalSlot = slotDirectory(generation)
@@ -605,6 +842,38 @@ class OtaSupervisor(
         }
     }
 
+    private fun fetchBytesResumable(urlOrFile: String, partFile: File, expectedBytes: Long): ByteArray {
+        if (urlOrFile.startsWith("file://")) {
+            return fetchBytes(urlOrFile)
+        }
+        val existingLen = if (partFile.isFile) partFile.length() else 0L
+        val builder = Request.Builder().url(urlOrFile).get()
+        if (existingLen in 1L until expectedBytes) {
+            builder.header("Range", "bytes=$existingLen-")
+        }
+        httpClient.newCall(builder.build()).execute().use { resp ->
+            val isResume = (resp.code == 206 && existingLen > 0L)
+            if (!isResume && !resp.isSuccessful) {
+                throw OtaHttpStatusException(resp.code, urlOrFile)
+            }
+            val bodyStream = resp.body?.byteStream()
+            if (bodyStream != null) {
+                java.io.FileOutputStream(partFile, isResume).use { out ->
+                    val buf = ByteArray(8192)
+                    while (true) {
+                        val n = bodyStream.read(buf)
+                        if (n <= 0) break
+                        out.write(buf, 0, n)
+                    }
+                    out.flush()
+                }
+            } else if (!isResume) {
+                partFile.writeBytes(ByteArray(0))
+            }
+            return if (partFile.isFile) partFile.readBytes() else ByteArray(0)
+        }
+    }
+
     private fun fetchBytes(urlOrFile: String, noCache: Boolean = false): ByteArray {
         if (urlOrFile.startsWith("file://")) {
             val f = File(java.net.URI(urlOrFile))
@@ -640,7 +909,7 @@ class OtaSupervisor(
             else -> quarantinedGenerations.maxOrNull() ?: -1L
         }
 
-        val slotCode = PmcNativeBridge.pmuSelectBootSlot(
+        val slotCode = CoalesceEdgeNative.pmuSelectBootSlot(
             embeddedGen = embeddedGeneration,
             activeGen = activeGeneration,
             stagedGen = stagedGeneration,
@@ -653,17 +922,21 @@ class OtaSupervisor(
             currentSlotKind = "staged_ota"
             currentServingGen = stagedGeneration
             currentServingDir = dir
+            stagedBootInteractive = false
+            stagedWgslCompileOk = !slotHasShaderAssets(dir)
             inFlightBootGeneration = stagedGeneration
             persistStateLocked()
             armWatchdogLocked(stagedGeneration)
             return dir
         }
 
-        if (slotCode == 1 && activeGeneration > 0L) {
+        if (slotCode == 1 && activeGeneration > 0L && !quarantinedGenerations.contains(activeGeneration)) {
             val dir = slotDirectory(activeGeneration)
             currentSlotKind = "active_ota"
             currentServingGen = activeGeneration
             currentServingDir = dir
+            stagedBootInteractive = true
+            stagedWgslCompileOk = true
             inFlightBootGeneration = 0L
             persistStateLocked()
             return dir
@@ -672,6 +945,8 @@ class OtaSupervisor(
         currentSlotKind = "embedded"
         currentServingGen = embeddedGeneration
         currentServingDir = null
+        stagedBootInteractive = true
+        stagedWgslCompileOk = true
         inFlightBootGeneration = 0L
         persistStateLocked()
         return null
@@ -750,13 +1025,35 @@ class OtaSupervisor(
             runtimeFingerprint = runtimeFingerprint,
             feedUrl = feedUrl,
             lastCheckedAt = lastCheckedAt,
-            lastError = lastError
+            lastError = lastError,
+            quarantinedDigests = quarantinedDigests.toList()
         )
+
+    private fun slotHasShaderAssets(dir: File): Boolean {
+        if (!dir.isDirectory) return false
+        return dir.walkTopDown().any { f ->
+            f.isFile && (f.name.endsWith(".wgsl", ignoreCase = true) || f.name.endsWith(".coaxscene", ignoreCase = true))
+        }
+    }
 
     private fun loadStateLocked() {
         if (!stateFile.isFile) return
         runCatching {
             val obj = JSONObject(stateFile.readText(Charsets.UTF_8))
+            val persistedFp = obj.optString("runtimeFingerprint", "")
+            if (persistedFp != runtimeFingerprint) {
+                slotsDir.deleteRecursively()
+                slotsDir.mkdirs()
+                activeGeneration = 0L
+                stagedGeneration = 0L
+                stagedStrikes = 0L
+                inFlightBootGeneration = 0L
+                quarantinedGenerations.clear()
+                quarantinedDigests.clear()
+                feedUrl = obj.optString("feedUrl", "").takeIf { it.isNotEmpty() }
+                persistStateLocked()
+                return@runCatching
+            }
             activeGeneration = obj.optLong("activeGeneration", 0L)
             stagedGeneration = obj.optLong("stagedGeneration", 0L)
             stagedStrikes = obj.optLong("stagedStrikes", 0L)
@@ -765,6 +1062,13 @@ class OtaSupervisor(
             if (qArr != null) {
                 for (i in 0 until qArr.length()) {
                     quarantinedGenerations.add(qArr.optLong(i))
+                }
+            }
+            val qdArr = obj.optJSONArray("quarantinedDigests")
+            if (qdArr != null) {
+                for (i in 0 until qdArr.length()) {
+                    val d = qdArr.optString(i, "")
+                    if (d.isNotEmpty()) quarantinedDigests.add(d)
                 }
             }
             feedUrl = obj.optString("feedUrl", "").takeIf { it.isNotEmpty() }
@@ -776,12 +1080,16 @@ class OtaSupervisor(
     private fun persistStateLocked() {
         val qArr = JSONArray()
         for (g in quarantinedGenerations.sorted()) qArr.put(g)
+        val qdArr = JSONArray()
+        for (d in quarantinedDigests.sorted()) qdArr.put(d)
         val obj = JSONObject()
+            .put("runtimeFingerprint", runtimeFingerprint)
             .put("activeGeneration", activeGeneration)
             .put("stagedGeneration", stagedGeneration)
             .put("stagedStrikes", stagedStrikes)
             .put("inFlightBootGeneration", inFlightBootGeneration)
             .put("quarantinedGenerations", qArr)
+            .put("quarantinedDigests", qdArr)
         if (!feedUrl.isNullOrEmpty()) obj.put("feedUrl", feedUrl)
         if (!lastCheckedAt.isNullOrEmpty()) obj.put("lastCheckedAt", lastCheckedAt)
         if (!lastError.isNullOrEmpty()) obj.put("lastError", lastError)

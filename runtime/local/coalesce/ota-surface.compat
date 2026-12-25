@@ -1,0 +1,116 @@
+coax.compat.v1
+0		OtaPsb1ContinuationV1	0	struct;c=coax_t_OtaPsb1ContinuationV1:id=0;quantity=0,0,0,0,0,0,0;frame=0,0,0,0,0	48	8	0	1	1	0
+1	OtaPsb1ContinuationV1	schema_version	0	s32;counter=0	0	4	0	1	1	0
+1	OtaPsb1ContinuationV1	composer_draft_hash	1	u64;counter=0	8	8	0	1	1	0
+1	OtaPsb1ContinuationV1	scroll_offset_pt	2	int;counter=0	16	8	0	1	1	0
+1	OtaPsb1ContinuationV1	is_following_tail	3	bool;counter=0	24	1	0	1	1	0
+1	OtaPsb1ContinuationV1	session_seq	4	int;counter=0	32	8	0	1	1	0
+1	OtaPsb1ContinuationV1	schema_watermark	5	u64;counter=0	40	8	0	1	1	0
+0		OtaHealthEval	0	struct;c=coax_t_OtaHealthEval:id=0;quantity=0,0,0,0,0,0,0;frame=0,0,0,0,0	12	4	0	1	1	0
+1	OtaHealthEval	promoted	0	bool;counter=0	0	1	0	1	1	0
+1	OtaHealthEval	rolled_back	1	bool;counter=0	1	1	0	1	1	0
+1	OtaHealthEval	quarantined	2	bool;counter=0	2	1	0	1	1	0
+1	OtaHealthEval	next_strikes	3	s32;counter=0	4	4	0	1	1	0
+1	OtaHealthEval	selected_slot	4	s32;counter=0	8	4	0	1	1	0
+5	coalesce_pmu_schema_id	return	0	string	0	0	0	0	0	0
+2		coalesce_pmu_schema_id	0	C	0	0	0	0	0	0
+4	coalesce_psb1_magic_ok	argument	0	[]const u8	0	0	0	0	0	0
+5	coalesce_psb1_magic_ok	return	0	bool	0	0	0	0	0	0
+2		coalesce_psb1_magic_ok	0	C	1	0	0	0	0	24
+4	coalesce_psb1_fnv1a64	argument	0	[]const u8	0	0	0	0	0	0
+5	coalesce_psb1_fnv1a64	return	0	u64	0	0	0	0	0	0
+2		coalesce_psb1_fnv1a64	0	C	1	0	0	0	0	56
+4	coalesce_psb1_verify_envelope	argument	0	[]const u8	0	0	0	0	0	0
+5	coalesce_psb1_verify_envelope	return	0	bool	0	0	0	0	0	0
+2		coalesce_psb1_verify_envelope	0	C	1	0	0	0	0	56
+4	coalesce_pmu_make_continuation	argument	0	[]const u8	0	0	0	0	0	0
+4	coalesce_pmu_make_continuation	argument	1	int	0	0	0	0	0	0
+4	coalesce_pmu_make_continuation	argument	2	bool	0	0	0	0	0	0
+4	coalesce_pmu_make_continuation	argument	3	int	0	0	0	0	0	0
+4	coalesce_pmu_make_continuation	argument	4	u64	0	0	0	0	0	0
+5	coalesce_pmu_make_continuation	return	0	OtaPsb1ContinuationV1	0	0	0	0	0	0
+2		coalesce_pmu_make_continuation	0	C	5	0	0	0	0	56
+4	coalesce_pmu_select_boot_slot	argument	0	int	0	0	0	0	0	0
+4	coalesce_pmu_select_boot_slot	argument	1	int	0	0	0	0	0	0
+4	coalesce_pmu_select_boot_slot	argument	2	int	0	0	0	0	0	0
+4	coalesce_pmu_select_boot_slot	argument	3	int	0	0	0	0	0	0
+4	coalesce_pmu_select_boot_slot	argument	4	int	0	0	0	0	0	0
+5	coalesce_pmu_select_boot_slot	return	0	int	0	0	0	0	0	0
+2		coalesce_pmu_select_boot_slot	0	C	5	0	0	0	0	0
+4	coalesce_pmu_can_apply_safe_boundary	argument	0	bool	0	0	0	0	0	0
+4	coalesce_pmu_can_apply_safe_boundary	argument	1	bool	0	0	0	0	0	0
+4	coalesce_pmu_can_apply_safe_boundary	argument	2	bool	0	0	0	0	0	0
+4	coalesce_pmu_can_apply_safe_boundary	argument	3	bool	0	0	0	0	0	0
+5	coalesce_pmu_can_apply_safe_boundary	return	0	bool	0	0	0	0	0	0
+2		coalesce_pmu_can_apply_safe_boundary	0	C	4	0	0	0	0	0
+4	coalesce_pmu_ascii_lower	argument	0	u8	0	0	0	0	0	0
+5	coalesce_pmu_ascii_lower	return	0	u8	0	0	0	0	0	0
+2		coalesce_pmu_ascii_lower	0	Coax	1	0	0	0	0	8
+4	coalesce_pmu_ends_with_ci	argument	0	string	0	0	0	0	0	0
+4	coalesce_pmu_ends_with_ci	argument	1	string	0	0	0	0	0	0
+5	coalesce_pmu_ends_with_ci	return	0	bool	0	0	0	0	0	0
+2		coalesce_pmu_ends_with_ci	0	Coax	2	0	0	0	0	24
+4	coalesce_pmu_seg_forbidden	argument	0	string	0	0	0	0	0	0
+5	coalesce_pmu_seg_forbidden	return	0	bool	0	0	0	0	0	0
+2		coalesce_pmu_seg_forbidden	0	Coax	1	0	0	0	0	24
+4	coalesce_pmu_has_forbidden_ext	argument	0	string	0	0	0	0	0	0
+5	coalesce_pmu_has_forbidden_ext	return	0	bool	0	0	0	0	0	0
+2		coalesce_pmu_has_forbidden_ext	0	C	1	0	0	0	0	24
+4	coalesce_pmu_has_admitted_ext	argument	0	string	0	0	0	0	0	0
+5	coalesce_pmu_has_admitted_ext	return	0	bool	0	0	0	0	0	0
+2		coalesce_pmu_has_admitted_ext	0	C	1	0	0	0	0	24
+4	coalesce_pmu_path_safe	argument	0	string	0	0	0	0	0	0
+5	coalesce_pmu_path_safe	return	0	bool	0	0	0	0	0	0
+2		coalesce_pmu_path_safe	0	C	1	0	0	0	0	24
+4	coalesce_pmu_has_exec_magic	argument	0	[]const u8	0	0	0	0	0	0
+5	coalesce_pmu_has_exec_magic	return	0	bool	0	0	0	0	0	0
+2		coalesce_pmu_has_exec_magic	0	C	1	0	0	0	0	24
+4	coalesce_pmu_admit_asset	argument	0	string	0	0	0	0	0	0
+4	coalesce_pmu_admit_asset	argument	1	[]const u8	0	0	0	0	0	0
+5	coalesce_pmu_admit_asset	return	0	bool	0	0	0	0	0	0
+2		coalesce_pmu_admit_asset	0	C	2	0	0	0	0	24
+4	coalesce_pmu_admit_manifest_paths	argument	0	string	0	0	0	0	0	0
+5	coalesce_pmu_admit_manifest_paths	return	0	bool	0	0	0	0	0	0
+2		coalesce_pmu_admit_manifest_paths	0	C	1	0	0	0	0	24
+4	coalesce_pmu_ed25519_verify	argument	0	[]u8	0	0	0	0	0	0
+4	coalesce_pmu_ed25519_verify	argument	1	[]u8	0	0	0	0	0	0
+4	coalesce_pmu_ed25519_verify	argument	2	[]u8	0	0	0	0	0	0
+5	coalesce_pmu_ed25519_verify	return	0	bool	0	0	0	0	0	0
+2		coalesce_pmu_ed25519_verify	0	C	3	0	0	0	0	56
+4	coalesce_pmu_sha256_hex_ok	argument	0	[]u8	0	0	0	0	0	0
+4	coalesce_pmu_sha256_hex_ok	argument	1	string	0	0	0	0	0	0
+5	coalesce_pmu_sha256_hex_ok	return	0	bool	0	0	0	0	0	0
+2		coalesce_pmu_sha256_hex_ok	0	C	2	0	0	0	0	56
+4	coalesce_pmu_verify_manifest_with_key	argument	0	[]u8	0	0	0	0	0	0
+4	coalesce_pmu_verify_manifest_with_key	argument	1	[]u8	0	0	0	0	0	0
+4	coalesce_pmu_verify_manifest_with_key	argument	2	[]u8	0	0	0	0	0	0
+4	coalesce_pmu_verify_manifest_with_key	argument	3	string	0	0	0	0	0	0
+4	coalesce_pmu_verify_manifest_with_key	argument	4	string	0	0	0	0	0	0
+4	coalesce_pmu_verify_manifest_with_key	argument	5	int	0	0	0	0	0	0
+4	coalesce_pmu_verify_manifest_with_key	argument	6	int	0	0	0	0	0	0
+4	coalesce_pmu_verify_manifest_with_key	argument	7	int	0	0	0	0	0	0
+4	coalesce_pmu_verify_manifest_with_key	argument	8	int	0	0	0	0	0	0
+4	coalesce_pmu_verify_manifest_with_key	argument	9	string	0	0	0	0	0	0
+5	coalesce_pmu_verify_manifest_with_key	return	0	bool	0	0	0	0	0	0
+2		coalesce_pmu_verify_manifest_with_key	0	C	10	0	0	0	0	56
+4	coalesce_pmu_verify_manifest	argument	0	[]u8	0	0	0	0	0	0
+4	coalesce_pmu_verify_manifest	argument	1	[]u8	0	0	0	0	0	0
+4	coalesce_pmu_verify_manifest	argument	2	string	0	0	0	0	0	0
+4	coalesce_pmu_verify_manifest	argument	3	string	0	0	0	0	0	0
+4	coalesce_pmu_verify_manifest	argument	4	int	0	0	0	0	0	0
+4	coalesce_pmu_verify_manifest	argument	5	int	0	0	0	0	0	0
+4	coalesce_pmu_verify_manifest	argument	6	int	0	0	0	0	0	0
+4	coalesce_pmu_verify_manifest	argument	7	int	0	0	0	0	0	0
+4	coalesce_pmu_verify_manifest	argument	8	string	0	0	0	0	0	0
+5	coalesce_pmu_verify_manifest	return	0	bool	0	0	0	0	0	0
+2		coalesce_pmu_verify_manifest	0	C	9	0	0	0	0	56
+4	coalesce_pmu_eval_health_window	argument	0	int	0	0	0	0	0	0
+4	coalesce_pmu_eval_health_window	argument	1	int	0	0	0	0	0	0
+4	coalesce_pmu_eval_health_window	argument	2	int	0	0	0	0	0	0
+4	coalesce_pmu_eval_health_window	argument	3	int	0	0	0	0	0	0
+4	coalesce_pmu_eval_health_window	argument	4	int	0	0	0	0	0	0
+4	coalesce_pmu_eval_health_window	argument	5	bool	0	0	0	0	0	0
+4	coalesce_pmu_eval_health_window	argument	6	bool	0	0	0	0	0	0
+4	coalesce_pmu_eval_health_window	argument	7	int	0	0	0	0	0	0
+5	coalesce_pmu_eval_health_window	return	0	OtaHealthEval	0	0	0	0	0	0
+2		coalesce_pmu_eval_health_window	0	C	8	0	0	0	0	8

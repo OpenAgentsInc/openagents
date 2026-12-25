@@ -9,6 +9,7 @@ struct OtaStatusSnapshot: Equatable {
     let stagedGeneration: Int64
     let stagedStrikes: Int64
     let quarantinedGenerations: [Int64]
+    let quarantinedDigests: [String]
     let runtimeFingerprint: String
     let feedUrl: String?
     let lastCheckedAt: String?
@@ -23,6 +24,7 @@ struct OtaStatusSnapshot: Equatable {
             "stagedGeneration": stagedGeneration,
             "stagedStrikes": stagedStrikes,
             "quarantinedGenerations": quarantinedGenerations,
+            "quarantinedDigests": quarantinedDigests,
             "runtimeFingerprint": runtimeFingerprint
         ]
         if let feedUrl, !feedUrl.isEmpty { out["feedUrl"] = feedUrl }
@@ -69,6 +71,30 @@ struct OtaApplyOutcome {
     }
 }
 
+struct OtaPsb1Continuation: Equatable, Codable {
+    let schemaVersion: Int
+    let runtimeFingerprint: String
+    let schemaWatermark: String
+    let composerDraft: String
+    let scrollOffsetPt: Int64
+    let scrollOffsetPx: Int64
+    let isFollowingTail: Bool
+    let activeSessionCursor: String
+
+    func toDictionary() -> [String: Any] {
+        [
+            "schemaVersion": schemaVersion,
+            "runtimeFingerprint": runtimeFingerprint,
+            "schemaWatermark": schemaWatermark,
+            "composerDraft": composerDraft,
+            "scrollOffsetPt": scrollOffsetPt,
+            "scrollOffsetPx": scrollOffsetPx,
+            "isFollowingTail": isFollowingTail,
+            "activeSessionCursor": activeSessionCursor
+        ]
+    }
+}
+
 private struct PersistedOtaState: Codable {
     var runtimeFingerprint: String? = nil
     var activeGeneration: Int64 = 0
@@ -76,9 +102,26 @@ private struct PersistedOtaState: Codable {
     var stagedStrikes: Int64 = 0
     var inFlightBootGeneration: Int64 = 0
     var quarantinedGenerations: [Int64] = []
+    var quarantinedDigests: [String] = []
     var feedUrl: String? = nil
     var lastCheckedAt: String? = nil
     var lastError: String? = nil
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        runtimeFingerprint = try c.decodeIfPresent(String.self, forKey: .runtimeFingerprint)
+        activeGeneration = try c.decodeIfPresent(Int64.self, forKey: .activeGeneration) ?? 0
+        stagedGeneration = try c.decodeIfPresent(Int64.self, forKey: .stagedGeneration) ?? 0
+        stagedStrikes = try c.decodeIfPresent(Int64.self, forKey: .stagedStrikes) ?? 0
+        inFlightBootGeneration = try c.decodeIfPresent(Int64.self, forKey: .inFlightBootGeneration) ?? 0
+        quarantinedGenerations = try c.decodeIfPresent([Int64].self, forKey: .quarantinedGenerations) ?? []
+        quarantinedDigests = try c.decodeIfPresent([String].self, forKey: .quarantinedDigests) ?? []
+        feedUrl = try c.decodeIfPresent(String.self, forKey: .feedUrl)
+        lastCheckedAt = try c.decodeIfPresent(String.self, forKey: .lastCheckedAt)
+        lastError = try c.decodeIfPresent(String.self, forKey: .lastError)
+    }
 }
 
 private struct EmbeddedManifestFile: Decodable {
@@ -143,7 +186,7 @@ enum OtaSupervisorError: LocalizedError {
 /// equality, `<sha256>.zst` CAS delta deduplication, a `30 s` `boot.markInteractive` watchdog,
 /// and automatic 2-strike rollback quarantine.
 final class OtaSupervisor: @unchecked Sendable {
-    static var pmu1SchemaLiteral: String { String(cString: pmc_bridge_pmu_schema_id()) }
+    static var pmu1SchemaLiteral: String { String(cString: coalesce_edge_pmu_schema_id()) }
     static let defaultProductionFeedUrl = "https://releases.openagents.com/psionic-mobile/ota"
     static let defaultChannel = "prod"
     static let defaultWatchdogMs: Int = 30_000
@@ -163,6 +206,7 @@ final class OtaSupervisor: @unchecked Sendable {
     private let slotsDir: URL
     private let casDir: URL
     private let stateFile: URL
+    private let psb1File: URL
     private let urlSession: URLSession
     private let watchdogMs: Int
     private let overrideTestPubkey32: Data?
@@ -177,6 +221,8 @@ final class OtaSupervisor: @unchecked Sendable {
     private var currentSlotKind: String = "embedded"
     private var currentServingGen: Int64 = 0
     private var currentServingRoot: URL
+    private var stagedBootInteractive: Bool = false
+    private var stagedWgslCompileOk: Bool = false
     private var watchdogWorkItem: DispatchWorkItem?
     private var checkInFlight: Bool = false
 
@@ -206,6 +252,7 @@ final class OtaSupervisor: @unchecked Sendable {
         self.slotsDir = resolvedStorage.appendingPathComponent("slots", isDirectory: true)
         self.casDir = resolvedStorage.appendingPathComponent("cas", isDirectory: true)
         self.stateFile = resolvedStorage.appendingPathComponent("state.json")
+        self.psb1File = resolvedStorage.appendingPathComponent("continuation.psb1")
 
         try? FileManager.default.createDirectory(at: slotsDir, withIntermediateDirectories: true)
         try? FileManager.default.createDirectory(at: casDir, withIntermediateDirectories: true)
@@ -367,26 +414,231 @@ final class OtaSupervisor: @unchecked Sendable {
     func markInteractive() {
         let callback: (@Sendable () -> Void)?
         lock.lock()
-        cancelWatchdogLocked()
         if currentSlotKind == "staged_ota" && state.stagedGeneration > 0 && currentServingGen == state.stagedGeneration {
-            let prevActive = state.activeGeneration
-            state.activeGeneration = state.stagedGeneration
-            state.stagedGeneration = 0
-            state.stagedStrikes = 0
-            state.inFlightBootGeneration = 0
-            currentSlotKind = "active_ota"
-            persistStateLocked()
-            if prevActive > 0 && prevActive != state.activeGeneration {
-                let oldDir = slotDirectory(for: prevActive)
-                try? FileManager.default.removeItem(at: oldDir)
+            stagedBootInteractive = true
+            if stagedWgslCompileOk {
+                let eval = coalesce_edge_pmu_eval_health_window(
+                    embeddedGeneration,
+                    state.activeGeneration,
+                    state.stagedGeneration,
+                    state.stagedStrikes,
+                    state.quarantinedGenerations.max() ?? -1,
+                    true,
+                    true,
+                    0
+                )
+                if eval.promoted {
+                    cancelWatchdogLocked()
+                    let prevActive = state.activeGeneration
+                    state.activeGeneration = state.stagedGeneration
+                    state.stagedGeneration = 0
+                    state.stagedStrikes = 0
+                    state.inFlightBootGeneration = 0
+                    currentSlotKind = "active_ota"
+                    persistStateLocked()
+                    if prevActive > 0 && prevActive != state.activeGeneration {
+                        let oldDir = slotDirectory(for: prevActive)
+                        try? FileManager.default.removeItem(at: oldDir)
+                    }
+                }
             }
-        } else if state.inFlightBootGeneration != 0 {
-            state.inFlightBootGeneration = 0
-            persistStateLocked()
+        } else {
+            cancelWatchdogLocked()
+            if state.inFlightBootGeneration != 0 {
+                state.inFlightBootGeneration = 0
+                persistStateLocked()
+            }
         }
         callback = onBootInteractiveConfirmed
         lock.unlock()
         callback?()
+    }
+
+    func savePsb1Continuation(
+        composerDraft: String,
+        scrollOffsetPt: Int64? = nil,
+        scrollOffsetPx: Int64 = 0,
+        isFollowingTail: Bool = true,
+        activeSessionCursor: String,
+        schemaWatermark: String = OtaSupervisor.pmu1SchemaLiteral,
+        runtimeFingerprintOverride: String? = nil
+    ) throws -> Data {
+        let resolvedPt = scrollOffsetPt ?? scrollOffsetPx
+        let model = OtaPsb1Continuation(
+            schemaVersion: 1,
+            runtimeFingerprint: runtimeFingerprintOverride ?? runtimeFingerprint,
+            schemaWatermark: schemaWatermark,
+            composerDraft: composerDraft,
+            scrollOffsetPt: resolvedPt,
+            scrollOffsetPx: resolvedPt,
+            isFollowingTail: isFollowingTail,
+            activeSessionCursor: activeSessionCursor
+        )
+        let payload = try JSONEncoder().encode(model)
+        let fnv: UInt64 = payload.withUnsafeBytes { raw in
+            let base = raw.bindMemory(to: UInt8.self).baseAddress
+            return coalesce_edge_psb1_fnv1a64(base, payload.count)
+        }
+        var envelope = Data(capacity: 16 + payload.count)
+        envelope.append(contentsOf: [0x50, 0x53, 0x42, 0x31, 1, 0, 0, 0])
+        for i in 0..<8 {
+            envelope.append(UInt8(truncatingIfNeeded: fnv >> UInt64(i * 8)))
+        }
+        envelope.append(payload)
+        lock.lock()
+        defer { lock.unlock() }
+        try envelope.write(to: psb1File, options: .atomic)
+        return envelope
+    }
+
+    func restorePsb1Continuation() -> OtaPsb1Continuation? {
+        lock.lock()
+        defer { lock.unlock() }
+        return readVerifiedPsb1Locked()
+    }
+
+    func clearPsb1Continuation() {
+        lock.lock()
+        defer { lock.unlock() }
+        try? FileManager.default.removeItem(at: psb1File)
+    }
+
+    func quarantinedAssetDigests() -> [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return state.quarantinedDigests
+    }
+
+    /// Evaluates WebGPU `GPUCompilationInfo` / WGSL shader health via `#authority`
+    /// `coalesce_edge_pmu_eval_health_window`. On compilation failure, records a strike,
+    /// rolls back immediately, and quarantines on strike 2.
+    @discardableResult
+    func reportShaderCompilationResult(
+        ok: Bool,
+        shaderSha256: String? = nil,
+        errorMessage: String? = nil,
+        elapsedMs: Int64 = 0
+    ) -> (rolledBack: Bool, quarantined: Bool, fallbackRoot: URL?, status: OtaStatusSnapshot) {
+        var fallbackRoot: URL? = nil
+        var callback: (@Sendable (URL) -> Void)? = nil
+        var rolledBack = false
+        var quarantinedNow = false
+
+        lock.lock()
+        if ok {
+            if currentSlotKind == "staged_ota" && state.stagedGeneration > 0 {
+                stagedWgslCompileOk = true
+                if stagedBootInteractive {
+                    let eval = coalesce_edge_pmu_eval_health_window(
+                        embeddedGeneration,
+                        state.activeGeneration,
+                        state.stagedGeneration,
+                        state.stagedStrikes,
+                        state.quarantinedGenerations.max() ?? -1,
+                        true,
+                        true,
+                        elapsedMs
+                    )
+                    if eval.promoted {
+                        cancelWatchdogLocked()
+                        let prevActive = state.activeGeneration
+                        state.activeGeneration = state.stagedGeneration
+                        state.stagedGeneration = 0
+                        state.stagedStrikes = 0
+                        state.inFlightBootGeneration = 0
+                        currentSlotKind = "active_ota"
+                        persistStateLocked()
+                        if prevActive > 0 && prevActive != state.activeGeneration {
+                            try? FileManager.default.removeItem(at: slotDirectory(for: prevActive))
+                        }
+                    }
+                }
+            }
+            let snap = buildStatusLocked()
+            lock.unlock()
+            return (false, false, nil, snap)
+        }
+
+        // WGSL shader failed compilation! If on staged_ota, evaluate strike immediately.
+        if currentSlotKind == "staged_ota" && state.stagedGeneration > 0 {
+            cancelWatchdogLocked()
+            state.inFlightBootGeneration = 0
+            stagedWgslCompileOk = false
+            let stagedGen = state.stagedGeneration
+            let qSet = Set(state.quarantinedGenerations)
+            let effectiveQuarantined = qSet.contains(state.activeGeneration)
+                ? state.activeGeneration
+                : (qSet.max() ?? -1)
+            let eval = coalesce_edge_pmu_eval_health_window(
+                embeddedGeneration,
+                state.activeGeneration,
+                stagedGen,
+                state.stagedStrikes,
+                effectiveQuarantined,
+                stagedBootInteractive,
+                false,
+                elapsedMs
+            )
+            rolledBack = eval.rolled_back
+            quarantinedNow = eval.quarantined
+            state.stagedStrikes = Int64(eval.next_strikes)
+            state.lastError = "WGSL GPUCompilationInfo error on gen \(stagedGen): \(errorMessage ?? "shader compilation failed")"
+            if quarantinedNow {
+                if !state.quarantinedGenerations.contains(stagedGen) {
+                    state.quarantinedGenerations.append(stagedGen)
+                    state.quarantinedGenerations.sort()
+                }
+                if let sha = shaderSha256?.lowercased(), !sha.isEmpty, !state.quarantinedDigests.contains(sha) {
+                    state.quarantinedDigests.append(sha)
+                }
+                state.stagedGeneration = 0
+                state.stagedStrikes = 0
+                try? FileManager.default.removeItem(at: slotDirectory(for: stagedGen))
+            }
+            if eval.selected_slot == 1 && state.activeGeneration > embeddedGeneration && !state.quarantinedGenerations.contains(state.activeGeneration) {
+                let aDir = slotDirectory(for: state.activeGeneration)
+                if FileManager.default.fileExists(atPath: aDir.appendingPathComponent("index.html").path) {
+                    currentSlotKind = "active_ota"
+                    currentServingGen = state.activeGeneration
+                    currentServingRoot = aDir
+                } else {
+                    currentSlotKind = "embedded"
+                    currentServingGen = embeddedGeneration
+                    currentServingRoot = embeddedWebRoot
+                }
+            } else {
+                currentSlotKind = "embedded"
+                currentServingGen = embeddedGeneration
+                currentServingRoot = embeddedWebRoot
+            }
+            persistStateLocked()
+            fallbackRoot = currentServingRoot
+            callback = onReloadFallbackRequired
+        }
+        let snap = buildStatusLocked()
+        lock.unlock()
+        if let fallbackRoot, let callback {
+            callback(fallbackRoot)
+        }
+        return (rolledBack, quarantinedNow, fallbackRoot, snap)
+    }
+
+    private func readVerifiedPsb1Locked() -> OtaPsb1Continuation? {
+        guard let data = try? Data(contentsOf: psb1File), data.count > 16 else { return nil }
+        let ok = data.withUnsafeBytes { raw in
+            let base = raw.bindMemory(to: UInt8.self).baseAddress
+            return coalesce_edge_psb1_verify_envelope(base, data.count)
+        }
+        guard ok else { return nil }
+        let jsonSlice = data.subdata(in: 16..<data.count)
+        guard let decoded = try? JSONDecoder().decode(OtaPsb1Continuation.self, from: jsonSlice),
+              decoded.schemaVersion == 1,
+              decoded.schemaWatermark == Self.pmu1SchemaLiteral,
+              decoded.runtimeFingerprint == runtimeFingerprint
+        else {
+            return nil
+        }
+        return decoded
     }
 
     func applyStagedIfIdle(
@@ -398,11 +650,12 @@ final class OtaSupervisor: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
 
-        let canReload = pmc_bridge_pmu_can_apply_live_reload(
+        let psb1SavedOrNoDraft = !hasUnsentDraft || (readVerifiedPsb1Locked() != nil)
+        let canReload = coalesce_edge_pmu_can_apply_safe_boundary(
             voiceActive,
             turnActive,
             approvalPending,
-            hasUnsentDraft
+            psb1SavedOrNoDraft
         )
         guard canReload else {
             return (
@@ -538,7 +791,7 @@ final class OtaSupervisor: @unchecked Sendable {
             throw OtaSupervisorError.malformedManifest(error.localizedDescription)
         }
 
-        let expectedSchema = String(cString: pmc_bridge_pmu_schema_id())
+        let expectedSchema = String(cString: coalesce_edge_pmu_schema_id())
         guard manifest.schema == expectedSchema,
               manifest.format == "PMU1",
               manifest.generation > 0
@@ -644,7 +897,7 @@ final class OtaSupervisor: @unchecked Sendable {
 
         for relPath in sortedPaths {
             guard let entry = manifest.files[relPath] else { continue }
-            let admittedPath = relPath.withCString { pmc_bridge_pmu_admit_asset_path($0) }
+            let admittedPath = relPath.withCString { coalesce_edge_pmu_admit_asset_path($0) }
             guard admittedPath else {
                 throw OtaSupervisorError.rejectedByAuthorityPolicy("Forbidden asset path \(relPath)")
             }
@@ -660,6 +913,9 @@ final class OtaSupervisor: @unchecked Sendable {
             )
 
             let expectedSha = entry.sha256.lowercased()
+            if lock.withLock({ state.quarantinedDigests.contains(expectedSha) }) {
+                throw OtaSupervisorError.rejectedByAuthorityPolicy("Quarantined asset digest \(expectedSha)")
+            }
             let casBlobFile = casDir.appendingPathComponent(expectedSha)
 
             let rawAssetData: Data
@@ -680,15 +936,18 @@ final class OtaSupervisor: @unchecked Sendable {
                 let zstUrl = baseDirUrl
                     .appendingPathComponent("cas", isDirectory: true)
                     .appendingPathComponent("\(expectedSha).zst")
-                let (zstData, zstResp) = try await urlSession.data(from: zstUrl)
-                if let http = zstResp as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
-                    throw OtaSupervisorError.httpError(http.statusCode, zstUrl.absoluteString)
+                let zstPartFile = casDir.appendingPathComponent("\(expectedSha).zst.part")
+                let zstData = try await fetchZstdBlobResumable(url: zstUrl, partFile: zstPartFile, expectedBytes: entry.zstdBytes)
+                if Int64(zstData.count) < entry.zstdBytes {
+                    throw OtaSupervisorError.httpError(206, "\(relPath) incomplete (\(zstData.count)/\(entry.zstdBytes))")
                 }
                 guard Int64(zstData.count) == entry.zstdBytes,
                       Self.sha256Hex(zstData) == entry.zstdSha256.lowercased()
                 else {
+                    try? FileManager.default.removeItem(at: zstPartFile)
                     throw OtaSupervisorError.casIntegrityMismatch("\(relPath) (.zst)")
                 }
+                try? FileManager.default.removeItem(at: zstPartFile)
 
                 let decompressed = try Self.decompressZstd(zstData)
                 guard Int64(decompressed.count) == entry.bytes,
@@ -696,10 +955,23 @@ final class OtaSupervisor: @unchecked Sendable {
                 else {
                     throw OtaSupervisorError.casIntegrityMismatch("\(relPath) (raw)")
                 }
-                try decompressed.write(to: casBlobFile, options: .atomic)
                 rawAssetData = decompressed
                 downloadedBlobs += 1
                 downloadedBytes += Int64(zstData.count)
+            }
+
+            // #authority binary-magic + extension inspection BEFORE writing to CAS or slot!
+            let admittedBlob = rawAssetData.withUnsafeBytes { raw in
+                let base = raw.bindMemory(to: UInt8.self).baseAddress
+                return relPath.withCString { cPath in
+                    coalesce_edge_pmu_admit_asset(cPath, base, rawAssetData.count)
+                }
+            }
+            guard admittedBlob else {
+                throw OtaSupervisorError.rejectedByAuthorityPolicy("Executable binary magic or forbidden extension in \(relPath)")
+            }
+            if !FileManager.default.fileExists(atPath: casBlobFile.path) {
+                try? rawAssetData.write(to: casBlobFile, options: .atomic)
             }
 
             computedTotalBytes += Int64(rawAssetData.count)
@@ -708,6 +980,11 @@ final class OtaSupervisor: @unchecked Sendable {
 
         guard computedTotalBytes == manifest.totalBytes else {
             throw OtaSupervisorError.casIntegrityMismatch("totalBytes \(computedTotalBytes) != \(manifest.totalBytes)")
+        }
+
+        let stagedManifestPath = tmpSlotDir.appendingPathComponent("manifest.json")
+        if !FileManager.default.fileExists(atPath: stagedManifestPath.path) {
+            try manifestData.write(to: stagedManifestPath, options: .atomic)
         }
 
         let finalSlotDir = slotDirectory(for: manifest.generation)
@@ -779,7 +1056,7 @@ final class OtaSupervisor: @unchecked Sendable {
             effectiveQuarantined = qSet.max() ?? -1
         }
 
-        let slotCode = pmc_bridge_pmu_select_boot_slot(
+        let slotCode = coalesce_edge_pmu_select_boot_slot(
             embeddedGeneration,
             state.activeGeneration,
             state.stagedGeneration,
@@ -788,19 +1065,24 @@ final class OtaSupervisor: @unchecked Sendable {
         )
 
         if slotCode == 2 && state.stagedGeneration > 0 {
+            let sDir = slotDirectory(for: state.stagedGeneration)
             currentSlotKind = "staged_ota"
             currentServingGen = state.stagedGeneration
-            currentServingRoot = slotDirectory(for: state.stagedGeneration)
+            currentServingRoot = sDir
+            stagedBootInteractive = false
+            stagedWgslCompileOk = !Self.slotHasShaderAssets(sDir)
             state.inFlightBootGeneration = state.stagedGeneration
             persistStateLocked()
             armWatchdogLocked(forGeneration: state.stagedGeneration)
             return currentServingRoot
         }
 
-        if slotCode == 1 && state.activeGeneration > 0 {
+        if slotCode == 1 && state.activeGeneration > 0 && !qSet.contains(state.activeGeneration) {
             currentSlotKind = "active_ota"
             currentServingGen = state.activeGeneration
             currentServingRoot = slotDirectory(for: state.activeGeneration)
+            stagedBootInteractive = true
+            stagedWgslCompileOk = true
             state.inFlightBootGeneration = 0
             persistStateLocked()
             return currentServingRoot
@@ -809,6 +1091,8 @@ final class OtaSupervisor: @unchecked Sendable {
         currentSlotKind = "embedded"
         currentServingGen = embeddedGeneration
         currentServingRoot = embeddedWebRoot
+        stagedBootInteractive = true
+        stagedWgslCompileOk = true
         state.inFlightBootGeneration = 0
         persistStateLocked()
         return currentServingRoot
@@ -910,7 +1194,7 @@ final class OtaSupervisor: @unchecked Sendable {
                             if let customKey = overrideTestPubkey32 {
                                 return customKey.withUnsafeBytes { pkRaw in
                                     let pkBase = pkRaw.bindMemory(to: UInt8.self).baseAddress
-                                    return pmc_bridge_pmu_verify_and_admit_manifest_with_key(
+                                    return coalesce_edge_pmu_verify_manifest_with_key(
                                         pkBase,
                                         customKey.count,
                                         msgBase,
@@ -927,7 +1211,7 @@ final class OtaSupervisor: @unchecked Sendable {
                                     )
                                 }
                             }
-                            return pmc_bridge_pmu_verify_and_admit_manifest(
+                            return coalesce_edge_pmu_verify_manifest(
                                 msgBase,
                                 canonicalMsg.count,
                                 sigBase,
@@ -960,6 +1244,7 @@ final class OtaSupervisor: @unchecked Sendable {
             stagedGeneration: state.stagedGeneration,
             stagedStrikes: state.stagedStrikes,
             quarantinedGenerations: state.quarantinedGenerations,
+            quarantinedDigests: state.quarantinedDigests,
             runtimeFingerprint: runtimeFingerprint,
             feedUrl: state.feedUrl,
             lastCheckedAt: state.lastCheckedAt,
@@ -1007,6 +1292,62 @@ final class OtaSupervisor: @unchecked Sendable {
             }
         }
         return lines.joined(separator: "\n")
+    }
+
+    private static func slotHasShaderAssets(_ dir: URL) -> Bool {
+        guard let enumerator = FileManager.default.enumerator(
+            at: dir,
+            includingPropertiesForKeys: nil,
+            options: [.skipsHiddenFiles]
+        ) else {
+            return false
+        }
+        for case let fileURL as URL in enumerator {
+            let ext = fileURL.pathExtension.lowercased()
+            if ext == "wgsl" || ext == "coaxscene" {
+                return true
+            }
+        }
+        return false
+    }
+
+    private func fetchZstdBlobResumable(url: URL, partFile: URL, expectedBytes: Int64) async throws -> Data {
+        if url.isFileURL {
+            return try Data(contentsOf: url)
+        }
+        let existingBytes: Int64 = (try? FileManager.default.attributesOfItem(atPath: partFile.path)[.size] as? Int64) ?? 0
+        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30)
+        if existingBytes > 0 && existingBytes < expectedBytes {
+            req.setValue("bytes=\(existingBytes)-", forHTTPHeaderField: "Range")
+        }
+        let (asyncBytes, resp) = try await urlSession.bytes(for: req)
+        let statusCode = (resp as? HTTPURLResponse)?.statusCode ?? 200
+        let isResume = (statusCode == 206 && existingBytes > 0)
+        if !isResume && !(200...299).contains(statusCode) {
+            throw OtaSupervisorError.httpError(statusCode, url.absoluteString)
+        }
+        if !isResume || !FileManager.default.fileExists(atPath: partFile.path) {
+            try Data().write(to: partFile, options: .atomic)
+        }
+        let handle = try FileHandle(forWritingTo: partFile)
+        if isResume {
+            try handle.seekToEnd()
+        }
+        defer { try? handle.close() }
+        var chunkBuf = Data()
+        chunkBuf.reserveCapacity(16 * 1024)
+        for try await byte in asyncBytes {
+            chunkBuf.append(byte)
+            if chunkBuf.count >= 16 * 1024 {
+                try handle.write(contentsOf: chunkBuf)
+                chunkBuf.removeAll(keepingCapacity: true)
+            }
+        }
+        if !chunkBuf.isEmpty {
+            try handle.write(contentsOf: chunkBuf)
+        }
+        try handle.synchronize()
+        return try Data(contentsOf: partFile)
     }
 
     private func fetchManifestData(primaryUrl: URL, fallbackFlatUrl: URL?) async throws -> Data {

@@ -1,0 +1,191 @@
+#authority;
+#load "@psionic/qwen4/mobile-edge-pack.coax";
+
+// Canonical #authority Compact Offline 0.6B-4B PQ4A / IQ4_NL / Q8_0 Edge Decoder
+// Admission Policy (`runtime/local/coalesce/edge-decoder-policy.coax`, #15081):
+//   - Enforces GGUF v3 / PMW1 container magic, SHA-256 + Ed25519 manifest pin gates
+//   - Keeps Per-Layer Embeddings (`ple_mmap_bytes`) strictly CPU lazy-mmap()ed
+//     (0 wired GPU bytes in dirty Jetsam allocation)
+//   - Gates dirty GPU trunk + KV bytes to <= min(working_set, floor(0.45 * jetsam)) - 256 MiB
+//   - Enforces <= 150 ms `willResignActive` Metal/Vulkan command-buffer drain (0xdead10cc guard).
+
+EDP_MIN_PACK_BYTES        :: 1048576;     // 1 MiB
+EDP_MAX_PACK_BYTES        :: 4294967296;  // 4 GiB
+EDP_MIN_RESERVE_BYTES     :: 268435456;   // 256 MiB mandatory OS / UI reserve
+EDP_MIN_JETSAM_FLOOR      :: 805306368;   // 768 MiB minimum available Jetsam to admit any pack
+EDP_MAX_BG_DRAIN_MS       :: 150;
+EDP_THERMAL_SERIOUS       :: 2;
+
+EDP_MAGIC_INVALID :: 0;
+EDP_MAGIC_GGUF_V3 :: 1;
+EDP_MAGIC_PMW1_V1 :: 2;
+
+EdgeDecoderAdmission :: struct #persisted {
+  admitted: bool;
+  dirty_gpu_bytes: s64;
+  wired_gpu_ple_bytes: s64;
+  cpu_lazy_ple_mmap_bytes: s64;
+  safe_budget_bytes: s64;
+  max_safe_ctx_tokens: s32;
+}
+
+edp_schema_id :: () -> string #export_c #pure {
+  return "oa.coalesce.edge-decoder.v1";
+}
+
+edp_admit_pack_size :: (pack_bytes: s64, ple_mmap_bytes: s64) -> bool #export_c #pure {
+  if pack_bytes < EDP_MIN_PACK_BYTES || pack_bytes > EDP_MAX_PACK_BYTES { return false; }
+  return ple_mmap_bytes >= 0 && ple_mmap_bytes <= pack_bytes;
+}
+
+// Inspects the first 8 header bytes of an mmap-candidate edge decoder file:
+//   - GGUF v3: "GGUF" + u32_le(3) -> EDP_MAGIC_GGUF_V3 (1)
+//   - PMW1 v1: "PMW1" + u32_le(1) -> EDP_MAGIC_PMW1_V1 (2)
+edp_detect_pack_magic :: (hdr: [] const u8) -> int #export_c #effects(reads, traps) {
+  if hdr.count < 8 { return EDP_MAGIC_INVALID; }
+  if hdr[0] == 'G' && hdr[1] == 'G' && hdr[2] == 'U' && hdr[3] == 'F'
+    && hdr[4] == 3 && hdr[5] == 0 && hdr[6] == 0 && hdr[7] == 0
+  {
+    return EDP_MAGIC_GGUF_V3;
+  }
+  if hdr[0] == 'P' && hdr[1] == 'M' && hdr[2] == 'W' && hdr[3] == '1'
+    && hdr[4] == 1 && hdr[5] == 0 && hdr[6] == 0 && hdr[7] == 0
+  {
+    return EDP_MAGIC_PMW1_V1;
+  }
+  return EDP_MAGIC_INVALID;
+}
+
+edp_admit_bg_drain :: (drain_ms: s64, active_gpu_cmd_buffers: s64) -> bool #export_c #pure {
+  return drain_ms >= 0 && drain_ms <= EDP_MAX_BG_DRAIN_MS && active_gpu_cmd_buffers == 0;
+}
+
+edp_admit_edge_decoder_load :: (
+  available_jetsam_bytes: s64,
+  working_set_bytes: s64,
+  reserve_bytes: s64,
+  pack_bytes: s64,
+  trunk_gpu_bytes: s64,
+  ple_mmap_bytes: s64,
+  kv_bytes_per_token: s64,
+  requested_ctx_tokens: s64,
+  thermal_state: s64,
+  sha256_verified: bool,
+  manifest_sig_verified: bool
+) -> EdgeDecoderAdmission #export_c #effects(traps) {
+  rejected := EdgeDecoderAdmission.{};
+  if !sha256_verified || !manifest_sig_verified { return rejected; }
+  if !edp_admit_pack_size(pack_bytes, ple_mmap_bytes) { return rejected; }
+  if available_jetsam_bytes < EDP_MIN_JETSAM_FLOOR || working_set_bytes < EDP_MIN_JETSAM_FLOOR {
+    return rejected;
+  }
+  if available_jetsam_bytes > 1099511627776 || working_set_bytes > 1099511627776 {
+    return rejected;
+  }
+  if thermal_state < 0 || thermal_state >= EDP_THERMAL_SERIOUS { return rejected; }
+  if trunk_gpu_bytes <= 0 || trunk_gpu_bytes > pack_bytes - ple_mmap_bytes { return rejected; }
+  if kv_bytes_per_token <= 0 || kv_bytes_per_token > 16777216 { return rejected; }
+  if requested_ctx_tokens < 64 || requested_ctx_tokens > 32768 { return rejected; }
+
+  eff_reserve := ifx reserve_bytes > EDP_MIN_RESERVE_BYTES then reserve_bytes else EDP_MIN_RESERVE_BYTES; // mutant: equivalent // equal when reserve_bytes == EDP_MIN_RESERVE_BYTES
+  jetsam_45 := (available_jetsam_bytes * 45) / 100;
+  cap_before_reserve := ifx working_set_bytes < jetsam_45 then working_set_bytes else jetsam_45; // mutant: equivalent // equal when working_set_bytes == jetsam_45
+  if cap_before_reserve <= eff_reserve { return rejected; } // mutant: equivalent // when cap_before_reserve == eff_reserve, safe_budget == 0 and dirty_gpu >= 65 > 0 also returns rejected
+
+  safe_budget := cap_before_reserve - eff_reserve;
+  // Crucial invariant (#15081): ple_mmap_bytes stays CPU lazy-mmap()ed (0 wired GPU bytes!).
+  dirty_gpu := trunk_gpu_bytes + kv_bytes_per_token * requested_ctx_tokens;
+  if dirty_gpu > safe_budget { return rejected; }
+
+  max_ctx := (safe_budget - trunk_gpu_bytes) / kv_bytes_per_token;
+  clamped_ctx := ifx max_ctx > 32768 then 32768 else max_ctx; // mutant: equivalent // equal when max_ctx == 32768
+  return EdgeDecoderAdmission.{
+    admitted = true,
+    dirty_gpu_bytes = dirty_gpu,
+    cpu_lazy_ple_mmap_bytes = ple_mmap_bytes,
+    safe_budget_bytes = safe_budget,
+    max_safe_ctx_tokens = cast,trunc(s32)clamped_ctx
+  };
+}
+
+#test "edp_schema_id, pack magic, <= 150 ms bg drain, and CPU-lazy-mmap PLE Jetsam admission hold" {
+  #assert edp_schema_id() == "oa.coalesce.edge-decoder.v1";
+  #assert edp_admit_pack_size(EDP_MIN_PACK_BYTES, 0);
+  #assert edp_admit_pack_size(EDP_MAX_PACK_BYTES, EDP_MAX_PACK_BYTES);
+  #assert !edp_admit_pack_size(EDP_MIN_PACK_BYTES - 1, 0);
+  #assert !edp_admit_pack_size(EDP_MAX_PACK_BYTES + 1, 0);
+  #assert !edp_admit_pack_size(EDP_MIN_PACK_BYTES, -1);
+  #assert !edp_admit_pack_size(EDP_MIN_PACK_BYTES, EDP_MIN_PACK_BYTES + 1);
+
+  gguf := [8]u8.['G', 'G', 'U', 'F', 3, 0, 0, 0];
+  pmw1 := [8]u8.['P', 'M', 'W', '1', 1, 0, 0, 0];
+  #assert edp_detect_pack_magic(gguf[..]) == EDP_MAGIC_GGUF_V3;
+  #assert edp_detect_pack_magic(pmw1[..]) == EDP_MAGIC_PMW1_V1;
+  #assert edp_detect_pack_magic(gguf[0..<7]) == EDP_MAGIC_INVALID;
+  for i: 0..<8 {
+    bg := gguf;
+    bg[i] ^= 1;
+    #assert edp_detect_pack_magic(bg[..]) == EDP_MAGIC_INVALID;
+    bp := pmw1;
+    bp[i] ^= 1;
+    #assert edp_detect_pack_magic(bp[..]) == EDP_MAGIC_INVALID;
+  }
+
+  #assert edp_admit_bg_drain(0, 0);
+  #assert edp_admit_bg_drain(150, 0);
+  #assert !edp_admit_bg_drain(-1, 0);
+  #assert !edp_admit_bg_drain(151, 0);
+  #assert !edp_admit_bg_drain(20, 1);
+  #assert !edp_admit_bg_drain(20, -1);
+
+  jetsam4g : s64 = 4294967296;
+  ws3g     : s64 = 3221225472;
+  pack2_2g : s64 = 2362232012;
+  trunk600 : s64 = 629145600;
+  ple1_5g  : s64 = 1610612736;
+  kv32k    : s64 = 32768;
+
+  ok := edp_admit_edge_decoder_load(jetsam4g, ws3g, 0, pack2_2g, trunk600, ple1_5g, kv32k, 2048, 1, true, true);
+  #assert ok.admitted;
+  #assert ok.wired_gpu_ple_bytes == 0;
+  #assert ok.cpu_lazy_ple_mmap_bytes == ple1_5g;
+  #assert ok.dirty_gpu_bytes == trunk600 + kv32k * 2048;
+  #assert ok.safe_budget_bytes == 1664299827;
+  #assert ok.max_safe_ctx_tokens == 31590;
+
+  ok_clamp := edp_admit_edge_decoder_load(jetsam4g, ws3g, 0, pack2_2g, trunk600, 0, 1024, 64, 0, true, true);
+  #assert ok_clamp.admitted && ok_clamp.max_safe_ctx_tokens == 32768;
+  #assert edp_admit_edge_decoder_load(jetsam4g, ws3g, 0, pack2_2g, 1, 0, 1, 64, 0, true, true).admitted;
+
+  ok_ws := edp_admit_edge_decoder_load(jetsam4g, 1073741824, 300000000, 1073741824, 400000000, 100000000, 16384, 32768, 0, true, true);
+  #assert !ok_ws.admitted;
+  ok_ws2 := edp_admit_edge_decoder_load(jetsam4g, 1073741824, 300000000, 1073741824, 400000000, 100000000, 8192, 32768, 0, true, true);
+  #assert ok_ws2.admitted && ok_ws2.safe_budget_bytes == 773741824;
+
+  exact_b := edp_admit_edge_decoder_load(1073741824, 1073741824, EDP_MIN_RESERVE_BYTES, 1073741824, 214748364, 0, 1, 64, 0, true, true);
+  #assert !exact_b.admitted;
+  exact_fit := edp_admit_edge_decoder_load(1073741824, 1073741824, EDP_MIN_RESERVE_BYTES, 1073741824, 214748300, 0, 1, 64, 0, true, true);
+  #assert exact_fit.admitted && exact_fit.dirty_gpu_bytes == 214748364;
+
+  bad0 := edp_admit_edge_decoder_load(jetsam4g, ws3g, 0, pack2_2g, trunk600, ple1_5g, kv32k, 2048, 0, false, true);
+  #assert !bad0.admitted && bad0.dirty_gpu_bytes == 0 && bad0.wired_gpu_ple_bytes == 0 && bad0.cpu_lazy_ple_mmap_bytes == 0 && bad0.safe_budget_bytes == 0 && bad0.max_safe_ctx_tokens == 0;
+  #assert !edp_admit_edge_decoder_load(jetsam4g, ws3g, 0, pack2_2g, trunk600, ple1_5g, kv32k, 2048, 0, true, false).admitted;
+  #assert !edp_admit_edge_decoder_load(jetsam4g, ws3g, 0, EDP_MIN_PACK_BYTES - 1, 500000, 0, 1024, 64, 0, true, true).admitted;
+  #assert !edp_admit_edge_decoder_load(EDP_MIN_JETSAM_FLOOR - 1, ws3g, 0, pack2_2g, 1048576, 0, 1024, 64, 0, true, true).admitted;
+  #assert !edp_admit_edge_decoder_load(jetsam4g, EDP_MIN_JETSAM_FLOOR - 1, 0, pack2_2g, 1048576, 0, 1024, 64, 0, true, true).admitted;
+  #assert edp_admit_edge_decoder_load(EDP_MIN_JETSAM_FLOOR, EDP_MIN_JETSAM_FLOOR, 0, 104857600, 50000000, 0, 1024, 64, 0, true, true).admitted;
+  #assert edp_admit_edge_decoder_load(1099511627776, 1099511627776, 0, 104857600, 50000000, 0, 1024, 64, 0, true, true).admitted;
+  #assert !edp_admit_edge_decoder_load(1099511627777, ws3g, 0, 104857600, 50000000, 0, 1024, 64, 0, true, true).admitted;
+  #assert !edp_admit_edge_decoder_load(jetsam4g, 1099511627777, 0, 104857600, 50000000, 0, 1024, 64, 0, true, true).admitted;
+  #assert !edp_admit_edge_decoder_load(jetsam4g, ws3g, 0, pack2_2g, trunk600, ple1_5g, kv32k, 2048, -1, true, true).admitted;
+  #assert !edp_admit_edge_decoder_load(jetsam4g, ws3g, 0, pack2_2g, trunk600, ple1_5g, kv32k, 2048, 2, true, true).admitted;
+  #assert !edp_admit_edge_decoder_load(jetsam4g, ws3g, 0, pack2_2g, 0, ple1_5g, kv32k, 2048, 0, true, true).admitted;
+  #assert !edp_admit_edge_decoder_load(jetsam4g, ws3g, 0, 1000000000, 600000001, 400000000, 1024, 64, 0, true, true).admitted;
+  #assert edp_admit_edge_decoder_load(jetsam4g, ws3g, 0, 1000000000, 600000000, 400000000, 1024, 64, 0, true, true).admitted;
+  #assert !edp_admit_edge_decoder_load(jetsam4g, ws3g, 0, pack2_2g, trunk600, 0, 0, 64, 0, true, true).admitted;
+  #assert !edp_admit_edge_decoder_load(jetsam4g, ws3g, 0, 4000000000, 1048576, 0, 16777217, 64, 0, true, true).admitted;
+  #assert edp_admit_edge_decoder_load(jetsam4g, ws3g, 0, 4000000000, 1048576, 0, 16777216, 64, 0, true, true).admitted;
+  #assert !edp_admit_edge_decoder_load(jetsam4g, ws3g, 0, pack2_2g, trunk600, 0, 1024, 63, 0, true, true).admitted;
+  #assert !edp_admit_edge_decoder_load(jetsam4g, ws3g, 0, pack2_2g, trunk600, 0, 1024, 32769, 0, true, true).admitted;
+  #assert !edp_admit_edge_decoder_load(EDP_MIN_JETSAM_FLOOR, EDP_MIN_JETSAM_FLOOR, 362387865, 104857600, 1048576, 0, 1024, 64, 0, true, true).admitted;
+}

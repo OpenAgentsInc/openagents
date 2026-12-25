@@ -1,0 +1,612 @@
+#authority;
+#run_steps 200000000;
+#load "@coax/crypto/ed25519.coax";
+#load "@coax/crypto/sha256.coax";
+
+// Canonical #authority PMU1 Signed JS/CSS/WGSL/Scene OTA Admission, Binary-Magic
+// Quarantine (Apple DPLA §3.3.1 B-C), PSB1 Schema-Watermarked Continuation Snapshot,
+// and 30,000 ms WebGPU GPUCompilationInfo + Interactive 2-Strike Rollback (#15081).
+
+COALESCE_PMU_SLOT_EMBEDDED   :: 0;
+COALESCE_PMU_SLOT_ACTIVE_OTA :: 1;
+COALESCE_PMU_SLOT_STAGED_OTA :: 2;
+
+COALESCE_PMU_HEALTH_WINDOW_MS :: 30000;
+COALESCE_PMU_MAX_STRIKES      :: 2;
+
+COALESCE_PSB1_FNV_OFFSET :: cast(u64)0xcbf29ce484222325;
+COALESCE_PSB1_FNV_PRIME  :: cast(u64)0x00000100000001b3;
+
+// Pinned 32-byte OpenAgents release Ed25519 public key
+// (OPENAGENTS_RELEASE_SIGNING_PUBLIC_JWK_X = P9steasTKRx6gr9QQlbah4kXm17aAh2wLHLAL-Txwak).
+COALESCE_PMU_RELEASE_PUBKEY_32 :: [32] u8.[
+  0x3f, 0xdb, 0x2d, 0x79, 0xab, 0x13, 0x29, 0x1c,
+  0x7a, 0x82, 0xbf, 0x50, 0x42, 0x56, 0xda, 0x87,
+  0x89, 0x17, 0x9b, 0x5e, 0xda, 0x02, 0x1d, 0xb0,
+  0x2c, 0x72, 0xc0, 0x2f, 0xe4, 0xf1, 0xc1, 0xa9
+];
+
+OtaPsb1ContinuationV1 :: struct #persisted {
+  schema_version: s32;
+  composer_draft_hash: u64;
+  scroll_offset_pt: s64;
+  is_following_tail: bool;
+  session_seq: s64;
+  schema_watermark: u64;
+}
+
+OtaHealthEval :: struct #persisted {
+  promoted: bool;
+  rolled_back: bool;
+  quarantined: bool;
+  next_strikes: s32;
+  selected_slot: s32;
+}
+
+coalesce_pmu_schema_id :: () -> string #export_c #pure {
+  return "oa.psionic.mobile.pmu1.v1";
+}
+
+coalesce_psb1_magic_ok :: (buf: [] const u8) -> bool #export_c #effects(reads, traps) {
+  if buf.count < 16 { return false; }
+  return buf[0] == 0x50 // 'P'
+    && buf[1] == 0x53   // 'S'
+    && buf[2] == 0x42   // 'B'
+    && buf[3] == 0x31   // '1'
+    && buf[4] == 1      // version lo == 1
+    && buf[5] == 0;     // version hi == 0
+}
+
+coalesce_psb1_fnv1a64 :: (payload: [] const u8) -> u64 #export_c #effects(all) {
+  h := COALESCE_PSB1_FNV_OFFSET;
+  for i: 0..<payload.count {
+    h = mul_wrap(h ^ cast(u64)payload[i], COALESCE_PSB1_FNV_PRIME);
+  }
+  return h;
+}
+
+coalesce_psb1_verify_envelope :: (buf: [] const u8) -> bool #export_c #effects(all) {
+  if buf.count <= 16 { return false; }
+  if !coalesce_psb1_magic_ok(buf) { return false; }
+  if buf[6] != 0 || buf[7] != 0 { return false; }
+  want: u64 = 0;
+  for i: 0..<8 {
+    want |= cast(u64)buf[8 + i] << cast(u64)(i * 8);
+  }
+  return coalesce_psb1_fnv1a64(buf[16..<buf.count]) == want;
+}
+
+coalesce_pmu_make_continuation :: (
+  draft: [] const u8,
+  scroll_offset_pt: s64,
+  is_following_tail: bool,
+  session_seq: s64,
+  schema_watermark: u64
+) -> OtaPsb1ContinuationV1 #export_c #effects(all) {
+  return OtaPsb1ContinuationV1.{
+    schema_version = 1,
+    composer_draft_hash = coalesce_psb1_fnv1a64(draft),
+    scroll_offset_pt = scroll_offset_pt,
+    is_following_tail = is_following_tail,
+    session_seq = session_seq,
+    schema_watermark = schema_watermark
+  };
+}
+
+coalesce_pmu_select_boot_slot :: (
+  embedded_gen: int,
+  active_gen: int,
+  staged_gen: int,
+  staged_strikes: int,
+  quarantined_gen: int
+) -> int #export_c #pure {
+  if embedded_gen < 0 { return COALESCE_PMU_SLOT_EMBEDDED; }
+  if staged_gen > embedded_gen
+    && staged_gen > active_gen
+    && staged_gen != quarantined_gen
+    && staged_strikes >= 0
+    && staged_strikes < COALESCE_PMU_MAX_STRIKES
+  {
+    return COALESCE_PMU_SLOT_STAGED_OTA;
+  }
+  if active_gen > embedded_gen && active_gen != quarantined_gen {
+    return COALESCE_PMU_SLOT_ACTIVE_OTA;
+  }
+  return COALESCE_PMU_SLOT_EMBEDDED;
+}
+
+coalesce_pmu_can_apply_safe_boundary :: (
+  voice_active: bool,
+  turn_active: bool,
+  approval_pending: bool,
+  psb1_saved_or_no_draft: bool
+) -> bool #export_c #pure {
+  return !voice_active && !turn_active && !approval_pending && psb1_saved_or_no_draft;
+}
+
+coalesce_pmu_ascii_lower :: (c: u8) -> u8 #effects(traps) {
+  if c >= 'A' && c <= 'Z' { return c + 32; }
+  return c;
+}
+
+coalesce_pmu_ends_with_ci :: (s: string, lower_suffix: string) -> bool #effects(reads, traps) {
+  if s.count < lower_suffix.count { return false; }
+  start := s.count - lower_suffix.count;
+  for i: 0..<lower_suffix.count {
+    if coalesce_pmu_ascii_lower(s[start + i]) != lower_suffix[i] { return false; }
+  }
+  return true;
+}
+
+coalesce_pmu_seg_forbidden :: (seg: string) -> bool #effects(reads, traps) {
+  return coalesce_pmu_ends_with_ci(seg, ".wasm")
+    || coalesce_pmu_ends_with_ci(seg, ".dylib")
+    || coalesce_pmu_ends_with_ci(seg, ".so")
+    || coalesce_pmu_ends_with_ci(seg, ".dex")
+    || coalesce_pmu_ends_with_ci(seg, ".jar")
+    || coalesce_pmu_ends_with_ci(seg, ".framework")
+    || coalesce_pmu_ends_with_ci(seg, ".metallib");
+}
+
+coalesce_pmu_has_forbidden_ext :: (path: string) -> bool #export_c #effects(reads, traps) {
+  for i: 0..<path.count { // mutant: equivalent // path[0..<0] is "" which is never forbidden
+    if path[i] == '/' && coalesce_pmu_seg_forbidden(path[0..<i]) { return true; }
+  }
+  return coalesce_pmu_seg_forbidden(path);
+}
+
+coalesce_pmu_has_admitted_ext :: (path: string) -> bool #export_c #effects(reads, traps) {
+  return coalesce_pmu_ends_with_ci(path, ".html")
+    || coalesce_pmu_ends_with_ci(path, ".js")
+    || coalesce_pmu_ends_with_ci(path, ".mjs")
+    || coalesce_pmu_ends_with_ci(path, ".css")
+    || coalesce_pmu_ends_with_ci(path, ".wgsl")
+    || coalesce_pmu_ends_with_ci(path, ".coaxscene")
+    || coalesce_pmu_ends_with_ci(path, ".json")
+    || coalesce_pmu_ends_with_ci(path, ".woff2")
+    || coalesce_pmu_ends_with_ci(path, ".ttf")
+    || coalesce_pmu_ends_with_ci(path, ".otf")
+    || coalesce_pmu_ends_with_ci(path, ".svg")
+    || coalesce_pmu_ends_with_ci(path, ".png")
+    || coalesce_pmu_ends_with_ci(path, ".webp")
+    || coalesce_pmu_ends_with_ci(path, ".ico")
+    || coalesce_pmu_ends_with_ci(path, ".txt")
+    || coalesce_pmu_ends_with_ci(path, ".map");
+}
+
+coalesce_pmu_path_safe :: (path: string) -> bool #export_c #effects(reads, traps) {
+  if path.count <= 0 || path.count > 512 { return false; } // mutant: equivalent // safe Coax strings have count >= 0; <= 0 guards raw C coax_string callers
+  for c: path {
+    if c <= 32 || c >= 127 || c == '\\' || c == '%' { return false; }
+  }
+  if path[path.count - 1] == '.' { return false; }
+  seg_start := 0;
+  for i: 0..<path.count {
+    if path[i] == '/' {
+      seg := path[seg_start..<i];
+      if seg.count == 0 || seg == "." { return false; }
+      seg_start = i + 1;
+    }
+  }
+  if seg_start == path.count { return false; }
+  for i: 0..<path.count - 1 { // mutant: equivalent // i = path.count - 2 requires path[path.count - 1] == '.', already rejected above
+    if path[i] == '.' && path[i + 1] == '.' { return false; }
+  }
+  return true;
+}
+
+// Rejects native executable / Wasm binary headers even when disguised behind an admitted
+// extension (.js, .wgsl, .coaxscene): Wasm (\x00asm), ELF (\x7fELF), Mach-O 32/64/Fat, DEX.
+coalesce_pmu_has_exec_magic :: (raw: [] const u8) -> bool #export_c #effects(reads, traps) {
+  if raw.count < 4 { return false; }
+  b0 := raw[0];
+  b1 := raw[1];
+  b2 := raw[2];
+  b3 := raw[3];
+  if b0 == 0x00 && b1 == 0x61 && b2 == 0x73 && b3 == 0x6D { return true; } // \x00asm
+  if b0 == 0x7F && b1 == 0x45 && b2 == 0x4C && b3 == 0x46 { return true; } // \x7fELF
+  if b0 == 0xFE && b1 == 0xED && b2 == 0xFA && (b3 == 0xCF || b3 == 0xCE) { return true; } // Mach-O BE
+  if (b0 == 0xCF || b0 == 0xCE) && b1 == 0xFA && b2 == 0xED && b3 == 0xFE { return true; } // Mach-O LE
+  if b0 == 0xCA && b1 == 0xFE && b2 == 0xBA && (b3 == 0xBE || b3 == 0xBF) { return true; } // Mach-O Fat 32/64 BE
+  if (b0 == 0xBE || b0 == 0xBF) && b1 == 0xBA && b2 == 0xFE && b3 == 0xCA { return true; } // Mach-O Fat 32/64 LE
+  if b0 == 0x64 && b1 == 0x65 && b2 == 0x78 && b3 == 0x0A { return true; } // Android DEX
+  return false;
+}
+
+coalesce_pmu_admit_asset :: (rel_path: string, raw: [] const u8) -> bool #export_c #effects(reads, traps) {
+  return coalesce_pmu_path_safe(rel_path)
+    && !coalesce_pmu_has_forbidden_ext(rel_path)
+    && coalesce_pmu_has_admitted_ext(rel_path)
+    && !coalesce_pmu_has_exec_magic(raw);
+}
+
+coalesce_pmu_admit_manifest_paths :: (paths_newline_sep: string) -> bool #export_c #effects(reads, traps) {
+  if paths_newline_sep.count <= 0 { return false; } // mutant: equivalent // empty string also fails tail check; <= 0 guards raw C callers
+  has_index := false;
+  line_start := 0;
+  for i: 0..<paths_newline_sep.count { // mutant: equivalent // leading '\n' at i=0 fails empty seg or fails path_safe(c <= 32)
+    if paths_newline_sep[i] == '\n' {
+      seg := paths_newline_sep[line_start..<i];
+      if !coalesce_pmu_path_safe(seg) || coalesce_pmu_has_forbidden_ext(seg) || !coalesce_pmu_has_admitted_ext(seg) {
+        return false;
+      }
+      if seg == "index.html" { has_index = true; }
+      line_start = i + 1;
+    }
+  }
+  tail := paths_newline_sep[line_start..<paths_newline_sep.count];
+  if !coalesce_pmu_path_safe(tail) || coalesce_pmu_has_forbidden_ext(tail) || !coalesce_pmu_has_admitted_ext(tail) {
+    return false;
+  }
+  if tail == "index.html" { has_index = true; }
+  return has_index;
+}
+
+coalesce_pmu_ed25519_verify :: (
+  pubkey32: [] u8,
+  msg: [] u8,
+  sig64: [] u8
+) -> bool #export_c #effects(all) {
+  if msg.count <= 0 { return false; } // mutant: equivalent // safe Coax slices have count >= 0; <= 0 guards raw C callers
+  return ed25519_verify(sig64, msg, pubkey32);
+}
+
+coalesce_pmu_sha256_hex_ok :: (raw: [] u8, expected_lower_hex64: string) -> bool #export_c #effects(all) {
+  if expected_lower_hex64.count != 64 { return false; }
+  d := S_hash(cast(string)raw);
+  hex_buf: [64] u8;
+  if !S_hex(d, hex_buf[..]) { return false; } // mutant: equivalent // hex_buf has fixed 64-byte capacity so S_hex always returns true
+  return cast(string)hex_buf[..] == expected_lower_hex64;
+}
+
+coalesce_pmu_verify_manifest_with_key :: (
+  pubkey32: [] u8,
+  canonical_msg: [] u8,
+  sig64: [] u8,
+  manifest_fp: string,
+  host_fp: string,
+  generation: int,
+  embedded_gen: int,
+  active_gen: int,
+  quarantined_gen: int,
+  paths_newline_sep: string
+) -> bool #export_c #effects(all) {
+  if canonical_msg.count <= 0 { return false; } // mutant: equivalent // safe Coax slices have count >= 0; <= 0 guards raw C callers
+  if embedded_gen < 0 || active_gen < 0 { return false; }
+  if generation <= embedded_gen || generation <= active_gen || generation == quarantined_gen {
+    return false;
+  }
+  if manifest_fp.count != 64 || manifest_fp != host_fp { return false; }
+  if !coalesce_pmu_admit_manifest_paths(paths_newline_sep) { return false; }
+  return ed25519_verify(sig64, canonical_msg, pubkey32);
+}
+
+coalesce_pmu_verify_manifest :: (
+  canonical_msg: [] u8,
+  sig64: [] u8,
+  manifest_fp: string,
+  host_fp: string,
+  generation: int,
+  embedded_gen: int,
+  active_gen: int,
+  quarantined_gen: int,
+  paths_newline_sep: string
+) -> bool #export_c #effects(all) {
+  pk := COALESCE_PMU_RELEASE_PUBKEY_32;
+  return coalesce_pmu_verify_manifest_with_key(
+    pk[..],
+    canonical_msg,
+    sig64,
+    manifest_fp,
+    host_fp,
+    generation,
+    embedded_gen,
+    active_gen,
+    quarantined_gen,
+    paths_newline_sep
+  );
+}
+
+// Evaluates the 30,000 ms post-promotion interactive + WebGPU GPUCompilationInfo health window.
+// Any fatal WGSL compile error, missing boot.markInteractive, or elapsed_ms > 30,000 records
+// a strike and rolls back immediately; strike 2 permanently quarantines the staged generation.
+coalesce_pmu_eval_health_window :: (
+  embedded_gen: int,
+  active_gen: int,
+  staged_gen: int,
+  prev_strikes: int,
+  quarantined_gen: int,
+  boot_interactive: bool,
+  wgsl_compile_ok: bool,
+  elapsed_ms: int
+) -> OtaHealthEval #export_c #effects(traps) {
+  fallback_slot := ifx embedded_gen >= 0 && active_gen > embedded_gen && active_gen != quarantined_gen
+    then COALESCE_PMU_SLOT_ACTIVE_OTA
+    else COALESCE_PMU_SLOT_EMBEDDED;
+  if embedded_gen < 0
+    || staged_gen <= embedded_gen
+    || staged_gen <= active_gen
+    || staged_gen == quarantined_gen
+    || prev_strikes < 0
+    || prev_strikes >= COALESCE_PMU_MAX_STRIKES
+  {
+    return OtaHealthEval.{
+      selected_slot = cast,trunc(s32)fallback_slot
+    };
+  }
+  if boot_interactive && wgsl_compile_ok && elapsed_ms >= 0 && elapsed_ms <= COALESCE_PMU_HEALTH_WINDOW_MS {
+    return OtaHealthEval.{
+      promoted = true,
+      selected_slot = cast(s32)COALESCE_PMU_SLOT_ACTIVE_OTA
+    };
+  }
+  strikes := prev_strikes + 1;
+  quar := strikes >= COALESCE_PMU_MAX_STRIKES;
+  return OtaHealthEval.{
+    rolled_back = true,
+    quarantined = quar,
+    next_strikes = ifx quar then cast(s32)0 else cast,trunc(s32)strikes,
+    selected_slot = cast,trunc(s32)fallback_slot
+  };
+}
+
+#test "coalesce_pmu_select_boot_slot, PSB1 fnv1a64 watermark, and safe-boundary gates hold" {
+  #assert coalesce_pmu_schema_id() == "oa.psionic.mobile.pmu1.v1";
+
+  psb := [16]u8.[0x50, 0x53, 0x42, 0x31, 1, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8];
+  #assert coalesce_psb1_magic_ok(psb[..]);
+  #assert !coalesce_psb1_magic_ok(psb[0..<15]);
+  for i: 0..<6 {
+    bad := psb;
+    bad[i] ^= 1;
+    #assert !coalesce_psb1_magic_ok(bad[..]);
+  }
+
+  empty_u8: [1]u8;
+  #assert coalesce_psb1_fnv1a64(empty_u8[0..<0]) == COALESCE_PSB1_FNV_OFFSET;
+  draft := [3]u8.['f', 'o', 'o'];
+  fnv_foo := coalesce_psb1_fnv1a64(draft[..]);
+  #assert fnv_foo == cast(u64)0xdcb27518fed9d577;
+
+  env: [19]u8;
+  env[0] = 0x50; env[1] = 0x53; env[2] = 0x42; env[3] = 0x31;
+  env[4] = 1; env[5] = 0; env[6] = 0; env[7] = 0;
+  for i: 0..<8 {
+    env[8 + i] = cast,trunc(u8)(fnv_foo >> cast(u64)(i * 8));
+  }
+  env[16] = 'f'; env[17] = 'o'; env[18] = 'o';
+  #assert coalesce_psb1_verify_envelope(env[..]);
+  env16_empty: [16]u8;
+  env16_empty[0] = 0x50; env16_empty[1] = 0x53; env16_empty[2] = 0x42; env16_empty[3] = 0x31;
+  env16_empty[4] = 1; env16_empty[5] = 0; env16_empty[6] = 0; env16_empty[7] = 0;
+  for i: 0..<8 {
+    env16_empty[8 + i] = cast,trunc(u8)(COALESCE_PSB1_FNV_OFFSET >> cast(u64)(i * 8));
+  }
+  #assert !coalesce_psb1_verify_envelope(env16_empty[..]);
+
+  env17: [17]u8;
+  env17[0] = 0x50; env17[1] = 0x53; env17[2] = 0x42; env17[3] = 0x31;
+  env17[4] = 1; env17[5] = 0; env17[6] = 0; env17[7] = 0;
+  one_b := [1]u8.['x'];
+  fnv_x := coalesce_psb1_fnv1a64(one_b[..]);
+  for i: 0..<8 {
+    env17[8 + i] = cast,trunc(u8)(fnv_x >> cast(u64)(i * 8));
+  }
+  env17[16] = 'x';
+  #assert coalesce_psb1_verify_envelope(env17[..]);
+  #assert !coalesce_psb1_verify_envelope(env17[0..<16]);
+  for i: 0..<19 {
+    bad_env := env;
+    bad_env[i] ^= 1;
+    #assert !coalesce_psb1_verify_envelope(bad_env[..]);
+  }
+
+  cont := coalesce_pmu_make_continuation(draft[..], 1420, true, 7, 0x1234);
+  #assert cont.schema_version == 1 && cont.composer_draft_hash == fnv_foo;
+  #assert cont.scroll_offset_pt == 1420 && cont.is_following_tail && cont.session_seq == 7 && cont.schema_watermark == 0x1234;
+
+  #assert coalesce_pmu_select_boot_slot(-1, 5, 6, 0, 0) == COALESCE_PMU_SLOT_EMBEDDED;
+  #assert coalesce_pmu_select_boot_slot(0, 1, 0, 0, -1) == COALESCE_PMU_SLOT_ACTIVE_OTA;
+  #assert coalesce_pmu_select_boot_slot(0, 0, 0, 0, -1) == COALESCE_PMU_SLOT_EMBEDDED;
+  #assert coalesce_pmu_select_boot_slot(1, 2, 3, 0, -1) == COALESCE_PMU_SLOT_STAGED_OTA;
+  #assert coalesce_pmu_select_boot_slot(1, 2, 3, 1, -1) == COALESCE_PMU_SLOT_STAGED_OTA;
+  #assert coalesce_pmu_select_boot_slot(1, 2, 3, 2, -1) == COALESCE_PMU_SLOT_ACTIVE_OTA;
+  #assert coalesce_pmu_select_boot_slot(1, 2, 3, -1, -1) == COALESCE_PMU_SLOT_ACTIVE_OTA;
+  #assert coalesce_pmu_select_boot_slot(1, 2, 3, 0, 3) == COALESCE_PMU_SLOT_ACTIVE_OTA;
+  #assert coalesce_pmu_select_boot_slot(1, 3, 3, 0, -1) == COALESCE_PMU_SLOT_ACTIVE_OTA;
+  #assert coalesce_pmu_select_boot_slot(2, 1, 2, 0, -1) == COALESCE_PMU_SLOT_EMBEDDED;
+  #assert coalesce_pmu_select_boot_slot(1, 2, 0, 0, 2) == COALESCE_PMU_SLOT_EMBEDDED;
+
+  #assert coalesce_pmu_can_apply_safe_boundary(false, false, false, true);
+  #assert !coalesce_pmu_can_apply_safe_boundary(true, false, false, true);
+  #assert !coalesce_pmu_can_apply_safe_boundary(false, true, false, true);
+  #assert !coalesce_pmu_can_apply_safe_boundary(false, false, true, true);
+  #assert !coalesce_pmu_can_apply_safe_boundary(false, false, false, false);
+}
+
+#test "coalesce_pmu_admit_asset enforces WGSL/scene allowlist and rejects all executable extensions and binary magics" {
+  #assert coalesce_pmu_ascii_lower('@') == '@' && coalesce_pmu_ascii_lower('A') == 'a';
+  #assert coalesce_pmu_ascii_lower('Z') == 'z' && coalesce_pmu_ascii_lower('[') == '[';
+  #assert !coalesce_pmu_ends_with_ci("a", ".wgsl");
+  #assert coalesce_pmu_ends_with_ci(".so", ".so");
+  #assert !coalesce_pmu_ends_with_ci("xso", ".so");
+
+  wgsl_src := [16]u8.['@', 'f', 'r', 'a', 'g', 'm', 'e', 'n', 't', ' ', 'f', 'n', ' ', 'm', '(', ')'];
+  #assert coalesce_pmu_admit_asset("index.html", wgsl_src[..]);
+  #assert coalesce_pmu_admit_asset("assets/app.js", wgsl_src[..]);
+  #assert coalesce_pmu_admit_asset("assets/app.mjs", wgsl_src[..]);
+  #assert coalesce_pmu_admit_asset("assets/app.css", wgsl_src[..]);
+  #assert coalesce_pmu_admit_asset("shaders/orb.wgsl", wgsl_src[..]);
+  #assert coalesce_pmu_admit_asset("shaders/ORB.WGSL", wgsl_src[..]);
+  #assert coalesce_pmu_admit_asset("scenes/pair.coaxscene", wgsl_src[..]);
+  #assert coalesce_pmu_admit_asset("manifest.json", wgsl_src[..]);
+  #assert coalesce_pmu_admit_asset("fonts/PsionicSans.woff2", wgsl_src[..]);
+  #assert coalesce_pmu_admit_asset("fonts/PsionicSans.ttf", wgsl_src[..]);
+  #assert coalesce_pmu_admit_asset("fonts/PsionicSans.otf", wgsl_src[..]);
+  #assert coalesce_pmu_admit_asset("img/logo.svg", wgsl_src[..]);
+  #assert coalesce_pmu_admit_asset("img/logo.png", wgsl_src[..]);
+  #assert coalesce_pmu_admit_asset("img/logo.webp", wgsl_src[..]);
+  #assert coalesce_pmu_admit_asset("favicon.ico", wgsl_src[..]);
+  #assert coalesce_pmu_admit_asset("robots.txt", wgsl_src[..]);
+  #assert coalesce_pmu_admit_asset("assets/app.js.map", wgsl_src[..]);
+  #assert coalesce_pmu_admit_asset("assets/a!b.js", wgsl_src[..]);
+  #assert coalesce_pmu_admit_asset("assets/a~b.js", wgsl_src[..]);
+  #assert !coalesce_pmu_admit_asset("assets/unknown.bin", wgsl_src[..]);
+
+  // Forbidden extensions (including inside parent .framework/ directory segment)
+  #assert coalesce_pmu_has_forbidden_ext("a.wasm") && coalesce_pmu_has_forbidden_ext("a.WASM");
+  #assert coalesce_pmu_has_forbidden_ext("a.dylib") && coalesce_pmu_has_forbidden_ext("a.DYLIB");
+  #assert coalesce_pmu_has_forbidden_ext("a.so") && coalesce_pmu_has_forbidden_ext("a.SO");
+  #assert coalesce_pmu_has_forbidden_ext("a.dex") && coalesce_pmu_has_forbidden_ext("a.DEX");
+  #assert coalesce_pmu_has_forbidden_ext("a.jar") && coalesce_pmu_has_forbidden_ext("a.JAR");
+  #assert coalesce_pmu_has_forbidden_ext("a.framework") && coalesce_pmu_has_forbidden_ext("a.FRAMEWORK");
+  #assert coalesce_pmu_has_forbidden_ext("a.metallib") && coalesce_pmu_has_forbidden_ext("a.METALLIB");
+  #assert coalesce_pmu_has_forbidden_ext(".so/x");
+  #assert coalesce_pmu_has_forbidden_ext("Frameworks/Evil.framework/Info.json");
+  #assert !coalesce_pmu_has_forbidden_ext("");
+  #assert !coalesce_pmu_has_forbidden_ext("shaders/orb.wgsl");
+  #assert !coalesce_pmu_admit_asset("Frameworks/Evil.framework/Info.json", wgsl_src[..]);
+  #assert !coalesce_pmu_admit_asset("evil.metallib", wgsl_src[..]);
+  #assert !coalesce_pmu_admit_asset("evil.wasm", wgsl_src[..]);
+
+  // Path safety edge cases
+  #assert !coalesce_pmu_path_safe("");
+  #assert coalesce_pmu_path_safe("a");
+  #assert coalesce_pmu_path_safe("a/b");
+  #assert !coalesce_pmu_path_safe("/index.html");
+  #assert !coalesce_pmu_path_safe("index.html/");
+  #assert !coalesce_pmu_path_safe("assets//app.js");
+  #assert !coalesce_pmu_path_safe("./index.html");
+  #assert !coalesce_pmu_path_safe("assets/./app.js");
+  #assert !coalesce_pmu_path_safe("index.");
+  #assert !coalesce_pmu_path_safe("../index.html");
+  #assert !coalesce_pmu_path_safe("a..b.js");
+  #assert !coalesce_pmu_path_safe("a\\b.js");
+  #assert !coalesce_pmu_path_safe("a%2fb.js");
+  sp := [2]u8.['a', 32];
+  dl := [2]u8.['a', 127];
+  #assert !coalesce_pmu_path_safe(cast(string)sp[..]);
+  #assert !coalesce_pmu_path_safe(cast(string)dl[..]);
+  p512: [512]u8;
+  p513: [513]u8;
+  for i: 0..<512 { p512[i] = 'a'; p513[i] = 'a'; }
+  p513[512] = 'a';
+  #assert coalesce_pmu_path_safe(cast(string)p512[..]);
+  #assert !coalesce_pmu_path_safe(cast(string)p513[..]);
+
+  // All 8 executable binary magics rejected even when disguised as shaders/orb.wgsl
+  #assert !coalesce_pmu_has_exec_magic(wgsl_src[0..<3]);
+  #assert coalesce_pmu_admit_asset("shaders/tiny.wgsl", wgsl_src[0..<3]);
+  magics := [11][4]u8.[
+    [4]u8.[0x00, 0x61, 0x73, 0x6D], // \x00asm
+    [4]u8.[0x7F, 0x45, 0x4C, 0x46], // \x7fELF
+    [4]u8.[0xFE, 0xED, 0xFA, 0xCF], // Mach-O 64 BE
+    [4]u8.[0xFE, 0xED, 0xFA, 0xCE], // Mach-O 32 BE
+    [4]u8.[0xCF, 0xFA, 0xED, 0xFE], // Mach-O 64 LE
+    [4]u8.[0xCE, 0xFA, 0xED, 0xFE], // Mach-O 32 LE
+    [4]u8.[0xCA, 0xFE, 0xBA, 0xBE], // Mach-O Fat 32 BE / Java Class
+    [4]u8.[0xCA, 0xFE, 0xBA, 0xBF], // Mach-O Fat 64 BE
+    [4]u8.[0xBE, 0xBA, 0xFE, 0xCA], // Mach-O Fat 32 LE (CIGAM)
+    [4]u8.[0xBF, 0xBA, 0xFE, 0xCA], // Mach-O Fat 64 LE (CIGAM_64)
+    [4]u8.[0x64, 0x65, 0x78, 0x0A]  // Android DEX
+  ];
+  for m: magics {
+    #assert coalesce_pmu_has_exec_magic(m[..]);
+    #assert !coalesce_pmu_admit_asset("shaders/orb.wgsl", m[..]);
+    for j: 0..<4 {
+      pert := m;
+      pert[j] ^= 0x04;
+      #assert !coalesce_pmu_has_exec_magic(pert[..]);
+    }
+  }
+}
+
+#test "coalesce_pmu_admit_manifest_paths, sha256 CAS check, and 30s 2-strike WGSL rollback hold" {
+  abc := [3]u8.['a', 'b', 'c'];
+  abc_sha := "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+  #assert coalesce_pmu_sha256_hex_ok(abc[..], abc_sha);
+  #assert !coalesce_pmu_sha256_hex_ok(abc[..], abc_sha[0..<63]);
+  #assert !coalesce_pmu_sha256_hex_ok(abc[0..<2], abc_sha);
+
+  paths := "assets/app.js\nindex.html\nscenes/pair.coaxscene\nshaders/orb.wgsl";
+  #assert coalesce_pmu_admit_manifest_paths("index.html");
+  #assert coalesce_pmu_admit_manifest_paths(paths);
+  #assert !coalesce_pmu_admit_manifest_paths("");
+  #assert !coalesce_pmu_admit_manifest_paths("assets/app.js\nshaders/orb.wgsl");
+  #assert !coalesce_pmu_admit_manifest_paths("index.html\nevil.metallib");
+  #assert !coalesce_pmu_admit_manifest_paths("evil.wasm\nindex.html");
+  #assert !coalesce_pmu_admit_manifest_paths("index.html\n../secret.js");
+  #assert !coalesce_pmu_admit_manifest_paths("index.html\nunknown.bin");
+  #assert !coalesce_pmu_admit_manifest_paths("unknown.bin\nindex.html");
+  #assert !coalesce_pmu_admit_manifest_paths("Frameworks/A.framework/x.js\nindex.html");
+  #assert !coalesce_pmu_admit_manifest_paths("index.html\nFrameworks/A.framework/x.js");
+  #assert !coalesce_pmu_admit_manifest_paths("../bad.js\nindex.html");
+
+  // 30,000 ms health window + 2-strike rollback & quarantine
+  ok0 := coalesce_pmu_eval_health_window(1, 2, 3, 0, -1, true, true, 0);
+  #assert ok0.promoted && !ok0.rolled_back && !ok0.quarantined && ok0.next_strikes == 0 && ok0.selected_slot == COALESCE_PMU_SLOT_ACTIVE_OTA;
+  ok30k := coalesce_pmu_eval_health_window(1, 2, 3, 1, -1, true, true, 30000);
+  #assert ok30k.promoted && !ok30k.rolled_back && !ok30k.quarantined && ok30k.next_strikes == 0 && ok30k.selected_slot == COALESCE_PMU_SLOT_ACTIVE_OTA;
+
+  s1_wgsl := coalesce_pmu_eval_health_window(1, 2, 3, 0, -1, true, false, 120);
+  #assert !s1_wgsl.promoted && s1_wgsl.rolled_back && !s1_wgsl.quarantined && s1_wgsl.next_strikes == 1 && s1_wgsl.selected_slot == COALESCE_PMU_SLOT_ACTIVE_OTA;
+
+  s2_wgsl := coalesce_pmu_eval_health_window(1, 2, 3, 1, -1, true, false, 120);
+  #assert !s2_wgsl.promoted && s2_wgsl.rolled_back && s2_wgsl.quarantined && s2_wgsl.next_strikes == 0 && s2_wgsl.selected_slot == COALESCE_PMU_SLOT_ACTIVE_OTA;
+
+  s1_to := coalesce_pmu_eval_health_window(1, 0, 2, 0, -1, true, true, 30001);
+  #assert !s1_to.promoted && s1_to.rolled_back && !s1_to.quarantined && s1_to.next_strikes == 1 && s1_to.selected_slot == COALESCE_PMU_SLOT_EMBEDDED;
+  s1_neg := coalesce_pmu_eval_health_window(1, 0, 2, 0, -1, true, true, -1);
+  #assert s1_neg.rolled_back && s1_neg.next_strikes == 1;
+  s1_ni := coalesce_pmu_eval_health_window(1, 0, 2, 0, -1, false, true, 100);
+  #assert s1_ni.rolled_back && s1_ni.next_strikes == 1;
+
+  inv := coalesce_pmu_eval_health_window(-1, 2, 3, 0, -1, true, true, 10);
+  #assert !inv.promoted && !inv.rolled_back && !inv.quarantined && inv.next_strikes == 0 && inv.selected_slot == COALESCE_PMU_SLOT_EMBEDDED;
+  #assert coalesce_pmu_eval_health_window(2, 1, 2, 0, -1, true, true, 10).selected_slot == COALESCE_PMU_SLOT_EMBEDDED;
+  #assert coalesce_pmu_eval_health_window(1, 2, 2, 0, 2, true, true, 10).selected_slot == COALESCE_PMU_SLOT_EMBEDDED;
+  same_act := coalesce_pmu_eval_health_window(1, 3, 3, 0, -1, true, true, 10);
+  #assert !same_act.promoted && same_act.selected_slot == COALESCE_PMU_SLOT_ACTIVE_OTA;
+  #assert !coalesce_pmu_eval_health_window(1, 2, 3, 0, 3, true, true, 10).rolled_back;
+  #assert !coalesce_pmu_eval_health_window(1, 2, 3, -1, -1, true, true, 10).rolled_back;
+  #assert !coalesce_pmu_eval_health_window(1, 2, 3, 2, -1, false, false, 10).rolled_back;
+  #assert !coalesce_pmu_eval_health_window(1, 2, 3, 2, -1, true, true, 10).promoted;
+  #assert coalesce_pmu_eval_health_window(0, 1, 2, 0, -1, true, true, 10).promoted;
+  #assert coalesce_pmu_eval_health_window(0, 1, 2, 0, -1, false, false, 10).selected_slot == COALESCE_PMU_SLOT_ACTIVE_OTA;
+  #assert coalesce_pmu_eval_health_window(1, 1, 2, 0, -1, false, false, 10).selected_slot == COALESCE_PMU_SLOT_EMBEDDED;
+}
+
+#test "coalesce_pmu_verify_manifest enforces Ed25519 signatures, runtimeFingerprint, and monotonic generation" #steps 120000000 {
+  seed: [32]u8;
+  for i: 0..<32 { seed[i] = cast(u8)(i + 11); }
+  pk: [32]u8;
+  sig: [64]u8;
+  #assert ed25519_public_key(seed[..], pk[..]);
+
+  msg: [1]u8 = [1]u8.['3'];
+  #assert ed25519_sign(seed[..], msg[..], sig[..]);
+
+  #assert coalesce_pmu_ed25519_verify(pk[..], msg[..], sig[..]);
+  #assert !coalesce_pmu_ed25519_verify(pk[..], msg[0..<0], sig[..]);
+  bad_sig := sig;
+  bad_sig[0] ^= 1;
+  #assert !coalesce_pmu_ed25519_verify(pk[..], msg[..], bad_sig[..]);
+
+  fp := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+  fp_other := "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
+  paths := "assets/app.js\nindex.html\nscenes/pair.coaxscene\nshaders/orb.wgsl";
+
+  #assert coalesce_pmu_verify_manifest_with_key(pk[..], msg[..], sig[..], fp, fp, 3, 1, 2, -1, paths);
+  #assert coalesce_pmu_verify_manifest_with_key(pk[..], msg[..], sig[..], fp, fp, 1, 0, 0, -1, "index.html");
+  #assert !coalesce_pmu_verify_manifest_with_key(pk[..], msg[0..<0], sig[..], fp, fp, 3, 1, 2, -1, paths);
+  #assert !coalesce_pmu_verify_manifest_with_key(pk[..], msg[..], sig[..], fp, fp, 3, -1, 2, -1, paths);
+  #assert !coalesce_pmu_verify_manifest_with_key(pk[..], msg[..], sig[..], fp, fp, 3, 1, -1, -1, paths);
+  #assert !coalesce_pmu_verify_manifest_with_key(pk[..], msg[..], sig[..], fp, fp, 1, 1, 0, -1, paths);
+  #assert !coalesce_pmu_verify_manifest_with_key(pk[..], msg[..], sig[..], fp, fp, 2, 1, 2, -1, paths);
+  #assert !coalesce_pmu_verify_manifest_with_key(pk[..], msg[..], sig[..], fp, fp, 3, 1, 2, 3, paths);
+  #assert !coalesce_pmu_verify_manifest_with_key(pk[..], msg[..], sig[..], fp[0..<63], fp[0..<63], 3, 1, 2, -1, paths);
+  #assert !coalesce_pmu_verify_manifest_with_key(pk[..], msg[..], sig[..], fp, fp_other, 3, 1, 2, -1, paths);
+  #assert !coalesce_pmu_verify_manifest_with_key(pk[..], msg[..], sig[..], fp, fp, 3, 1, 2, -1, "assets/app.js");
+  #assert !coalesce_pmu_verify_manifest_with_key(pk[..], msg[..], bad_sig[..], fp, fp, 3, 1, 2, -1, paths);
+  #assert !coalesce_pmu_verify_manifest(msg[..], sig[..], fp, fp, 3, 1, 2, -1, paths);
+}

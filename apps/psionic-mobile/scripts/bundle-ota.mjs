@@ -17,6 +17,7 @@ import zlib from "node:zlib"
 import {
   buildPmu1CanonicalPayload,
   computeMobileRuntimeFingerprint,
+  hasExecutableBinaryMagic,
   hasForbiddenOtaExtension,
   PINNED_RELEASE_PUBKEY_JWK_X,
   PMU1_FORMAT,
@@ -93,6 +94,9 @@ export function bundlePmu1Ota({
       throw new Error(`Forbidden OTA asset path in WebUI bundle: ${rel}`)
     }
     const rawBuf = fs.readFileSync(absFile)
+    if (hasExecutableBinaryMagic(rawBuf)) {
+      throw new Error(`Forbidden executable binary magic in OTA asset: ${rel}`)
+    }
     const sha256 = crypto.createHash("sha256").update(rawBuf).digest("hex")
     const zstdBuf = zlib.zstdCompressSync(rawBuf, {
       params: {
