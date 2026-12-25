@@ -320,8 +320,50 @@ function parseStepZeroSnapshotBlock(rawSnapshot: string): {
   }
 }
 
+function stripInjectedSkillsCatalogPreamble(prompt: string): string {
+  const withoutReminders = prompt
+    .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, "")
+    .trim()
+  if (!/^##\s+(?:Available skills|Skills(?:\s+delta|\s+update)?)\b/i.test(withoutReminders)) {
+    return withoutReminders
+  }
+  const lines = withoutReminders.split(/\r?\n/)
+  let idx = 1
+  let sawSkillItem = false
+  while (idx < lines.length) {
+    const line = lines[idx]!.trim()
+    if (line.length === 0) {
+      idx += 1
+      if (sawSkillItem) {
+        while (idx < lines.length && lines[idx]!.trim().length === 0) idx += 1
+        break
+      }
+      continue
+    }
+    if (
+      /^Note:\s/i.test(line) ||
+      /^Warning:\s/i.test(line) ||
+      /^Invoke\s+a\s+skill\b/i.test(line) ||
+      /^Call\s+`skill\(/i.test(line) ||
+      /^###\s+(?:Skill roots|Skills|Added skills|Removed skills|Updated skills)\b/i.test(line) ||
+      /^r\d+\s*=\s*\S/.test(line)
+    ) {
+      idx += 1
+      continue
+    }
+    if (/^[-*]\s+/.test(line)) {
+      sawSkillItem = true
+      idx += 1
+      continue
+    }
+    break
+  }
+  const remainder = lines.slice(idx).join("\n").trim()
+  return remainder.length > 0 ? remainder : withoutReminders
+}
+
 export function parseStructuredPromptEnvelope(prompt: string): ParsedPromptEnvelope {
-  const clean = prompt.trim()
+  const clean = stripInjectedSkillsCatalogPreamble(prompt)
   const taskMarker = "Task Instruction:"
   const snapMarker = "[Step-0 Container Snapshot]"
   const taskIdx = clean.indexOf(taskMarker)

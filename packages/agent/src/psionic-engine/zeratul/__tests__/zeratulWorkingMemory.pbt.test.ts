@@ -606,6 +606,61 @@ describe("Zeratul v0 Working Memory & Crafted Context Property Invariants", () =
         )
         cx.collect(edits === 0 ? "zero-edits" : "post-edit")
         expect(readOnlyVerdict.allowStop).toBe(true)
+
+        for (const prosePrompt of [
+          "testing your speed for a sec, can u write 3 pargraphs about whatever",
+          "write a pros/cons list about day/night",
+          "can you explain how src/foo.ts builds?"
+        ]) {
+          const proseChatVerdict = Effect.runSync(
+            verifyTurnCompletionEffect({
+              goalPrompt: prosePrompt,
+              assistantText: "Here is a concise direct answer.",
+              editCount: 0,
+              hasUnverifiedEdits: false
+            })
+          )
+          expect(proseChatVerdict.allowStop).toBe(true)
+          expect(proseChatVerdict.label).toBe("ACCEPT")
+        }
+
+        for (const skillsHeader of [
+          "Note: Skill descriptions omitted to fit catalog budget; call `skill({ name })` to inspect full instructions.",
+          "Invoke a skill on demand with `skill({ name })`."
+        ]) {
+          const withSkillsCatalog = [
+            "## Available skills",
+            skillsHeader,
+            "### Skill roots",
+            "r0 = /Users/alice/work/openagents/.claude/skills",
+            "### Skills",
+            "- effect (r0/effect/SKILL.md): Opinionated guide for Effect v4",
+            "- tear (r0/tear/SKILL.md): Property-based and model tests",
+            "- verify (<bundled>)",
+            "Warning: +2 lower-precedence skills omitted due to catalog budget.",
+            "",
+            "testing your speed for a sec, can u write 3 pargraphs about whatever"
+          ].join("\n")
+          const parsedSkillsPrompt = new ZeratulWorkingMemory(withSkillsCatalog).getGoalSpec()
+          expect(parsedSkillsPrompt.objective).toBe(
+            "testing your speed for a sec, can u write 3 pargraphs about whatever"
+          )
+          expect(parsedSkillsPrompt.targetFiles).toEqual([])
+          expect(parsedSkillsPrompt.acceptanceCriteria).toEqual([])
+          const skillsChatVerdict = Effect.runSync(
+            verifyTurnCompletionEffect({
+              goalPrompt: parsedSkillsPrompt.objective,
+              assistantText: "Paragraph one.\n\nParagraph two.\n\nParagraph three.",
+              editCount: 0,
+              hasUnverifiedEdits: false,
+              checklistItemCount:
+                parsedSkillsPrompt.acceptanceCriteria.length + parsedSkillsPrompt.constraints.length,
+              targetFiles: parsedSkillsPrompt.targetFiles
+            })
+          )
+          expect(skillsChatVerdict.allowStop).toBe(true)
+          expect(skillsChatVerdict.label).toBe("ACCEPT")
+        }
       }
     )
   )

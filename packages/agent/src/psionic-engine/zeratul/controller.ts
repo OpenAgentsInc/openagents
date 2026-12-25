@@ -275,7 +275,7 @@ export class ZeratulTurnController {
     this.init = init
     this.memory = init.memory
     this.memory.updateGoalFromTurnPrompt(init.prompt)
-    this.promptGate = new ZeratulPromptGate(init.prompt)
+    this.promptGate = new ZeratulPromptGate(this.memory.getGoalSpec().objective || init.prompt)
     this.turnStartEditEpoch = this.memory.getEditEpoch()
     this.resolvedEndpoint = init.explicitZealotEndpoint
     const disk = inspectZeratulZealotStackOnDisk({
