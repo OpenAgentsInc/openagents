@@ -82,6 +82,39 @@ import {
 } from "../plugins/sessionCredentialVault.ts"
 export const REPEATED_TOOL_BLOCK_THRESHOLD = 2
 export const REPEATED_TOOL_BLOCK_THRESHOLD_CONTAINER = 4
+
+/**
+ * Canonical cross-provider finish-reason detector (`rust#1512` <-> `go#922`, `#15087`).
+ * Pure local core — zero cloud imports so `verify:purity` stays 100% green.
+ */
+export function isLengthTruncatedFinishReason(
+  finishReason: string | null | undefined
+): boolean {
+  if (typeof finishReason !== "string") return false
+  const normalized = finishReason.trim().toLowerCase()
+  return (
+    normalized === "length" ||
+    normalized === "max_tokens" ||
+    normalized === "model_context_window_exceeded"
+  )
+}
+
+export function filterLengthTruncatedToolCalls<T>(
+  toolCalls: ReadonlyArray<T>,
+  finishReason: string | null | undefined,
+  truncated?: boolean | undefined
+): ReadonlyArray<T> {
+  if (isLengthTruncatedFinishReason(finishReason) || truncated === true) {
+    return []
+  }
+  return toolCalls
+}
+
+export interface TurnToolCallSafetyMetadata {
+  readonly lengthTruncated?: boolean | undefined
+  readonly finishReason?: string | null | undefined
+}
+
 export {
   classifyToolCallForExecutor,
   processToolBatchResults,
@@ -239,7 +272,22 @@ export function executeSingleToolCall(
     call.name !== tbenchCapabilities.visualCaptureToolName &&
     priorRepeat !== undefined &&
     priorRepeat.count >= effectiveRepeatBlockThreshold
+  const safetyMeta = metadata as typeof metadata & TurnToolCallSafetyMetadata
+  const droppedByLengthTruncation =
+    safetyMeta.lengthTruncated === true ||
+    isLengthTruncatedFinishReason(safetyMeta.finishReason)
   return Effect.gen(function* () {
+    if (droppedByLengthTruncation) {
+      return makeFailureOutcome({
+        call,
+        callId,
+        turnId: deps.turnId,
+        summary,
+        preview: "dropped (length truncated)",
+        content: `Dropped tool call '${call.name}' because the model step ended with length truncation.`,
+        started
+      })
+    }
     if (toolSignal.aborted || deps.signal?.aborted) {
       return makeFailureOutcome({
         call,

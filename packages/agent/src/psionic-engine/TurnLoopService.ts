@@ -119,6 +119,34 @@ export {
   type TurnLoopStreamInput
 }
 
+/**
+ * Canonical cross-provider finish-reason detector (`rust#1512` <-> `go#922`, `#15087`).
+ * Matches `"length"`, `"max_tokens"`, `"MAX_TOKENS"`, and `"model_context_window_exceeded"`
+ * case-insensitively so truncated tool calls never execute or corrupt conversation history.
+ */
+export function isLengthTruncatedFinishReason(
+  finishReason: string | null | undefined
+): boolean {
+  if (typeof finishReason !== "string") return false
+  const normalized = finishReason.trim().toLowerCase()
+  return (
+    normalized === "length" ||
+    normalized === "max_tokens" ||
+    normalized === "model_context_window_exceeded"
+  )
+}
+
+export function filterLengthTruncatedToolCalls<T>(
+  toolCalls: ReadonlyArray<T>,
+  finishReason: string | null | undefined,
+  truncated?: boolean | undefined
+): ReadonlyArray<T> {
+  if (isLengthTruncatedFinishReason(finishReason) || truncated === true) {
+    return []
+  }
+  return toolCalls
+}
+
 export interface TurnLoopServiceShape {
   readonly streamTurn: (
     input: TurnLoopStreamInput
@@ -920,21 +948,37 @@ export const makeTurnLoopService = Effect.fn("PsionicEngine.TurnLoopService.make
                   }
                 }
 
-                // Drain any live or finished items collected before final drainRoundToolsMask
-                for (const liveEv of executor.takeLiveEvents()) {
-                  emitEventSync(liveEv)
-                }
-                for (const finished of executor.takeFinishedResults()) {
-                  midStreamEmittedResults += 1
-                  for (const ev of finished.events) {
-                    emitEventSync(ev)
+                const roundLengthTruncated = isLengthTruncatedFinishReason(
+                  roundDone?.finishReason ?? roundDone?.metrics?.finishReason
+                )
+
+                if (roundLengthTruncated) {
+                  // P0 Safety Guard (`rust#1512` <-> `go#922`, `#15087`):
+                  // Drop ALL tool calls from any step ending with FinishReason::Length / max_tokens /
+                  // model_context_window_exceeded, discard speculative tools, and omit dropped calls
+                  // from subsequent conversation history!
+                  yield* executor.discardEffect("length_truncated_step")
+                  earlyRecords.length = 0
+                  inFlightPartialToolCalls = []
+                } else {
+                  // Drain any live or finished items collected before final drainRoundToolsMask
+                  for (const liveEv of executor.takeLiveEvents()) {
+                    emitEventSync(liveEv)
                   }
-                  earlyRecords.push(finished.result)
+                  for (const finished of executor.takeFinishedResults()) {
+                    midStreamEmittedResults += 1
+                    for (const ev of finished.events) {
+                      emitEventSync(ev)
+                    }
+                    earlyRecords.push(finished.result)
+                  }
                 }
 
-                const finalToolCalls = (roundDone?.toolCalls ?? inFlightPartialToolCalls).map(
-                  (tc, idx) => mapCallToUnique(tc, idx)
-                )
+                const finalToolCalls = roundLengthTruncated
+                  ? []
+                  : (roundDone?.toolCalls ?? inFlightPartialToolCalls).map((tc, idx) =>
+                      mapCallToUnique(tc, idx)
+                    )
 
                 const remainingRecords =
                   finalToolCalls.length > 0

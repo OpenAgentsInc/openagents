@@ -32,7 +32,7 @@ import type { PsionicParentForkSnapshot } from "../subagent.ts"
 import { MAX_TOOL_CONCURRENCY } from "../toolOutputSpill.ts"
 import { TtsrCoordinator, type TtsrEvaluationDecision } from "../ttsrRules.ts"
 import { finalizeAbortedTurnCleanup, initializeTurnContext, type PrefixAwareTurnLoopHost } from "../turnSystemOne.ts"
-import { classifyToolCallForExecutor, executeSingleToolCall, type ExecutedToolCallRecord, type RepeatedToolCallEntry } from "../turnToolExecutor.ts"
+import { classifyToolCallForExecutor, executeSingleToolCall, filterLengthTruncatedToolCalls, isLengthTruncatedFinishReason, type ExecutedToolCallRecord, type RepeatedToolCallEntry } from "../turnToolExecutor.ts"
 import { upsertOrPrependLeadingSystemBlock } from "../zeroCoreWireHelpers.ts"
 import { completeDrivenModelRound, finalizeDrivenTurnDoneEvent, type RoundModelDonePayload, type SessionDrivenTurnMutableState } from "./sessionRoundPostModel.ts"
 import { handleDrivenRoundStreamError, runRoundCompactionPreflightEffect } from "./sessionRoundRecovery.ts"
@@ -701,6 +701,7 @@ export function createChatSessionTurnDriver(
               }
 
               let roundDone: RoundModelDonePayload | undefined
+              let roundLengthTruncatedDrop = false
 
               const toolChoice: "auto" | "none" | undefined = Match.value(synthesisMode).pipe(
                 Match.when("hard-none", () => "none" as const),
@@ -1209,35 +1210,53 @@ export function createChatSessionTurnDriver(
 
                     if (ChatTurnEvent.guards.Done(event)) {
                       state.consecutiveRoundOverflowAttempts = 0
-                      if (!event.truncated) {
+                      const effectiveFinishReason =
+                        event.finishReason ?? event.metrics?.stopDetail
+                      const doneLengthTruncated =
+                        isLengthTruncatedFinishReason(effectiveFinishReason) ||
+                        event.truncated === true
+                      if (!event.truncated && !doneLengthTruncated) {
                         state.streamInterruptedRetries = 0
                       }
                       const rawToolCalls =
-                        synthesisMode === "hard-none" ? [] : (event.toolCalls ?? [])
+                        synthesisMode === "hard-none"
+                          ? []
+                          : filterLengthTruncatedToolCalls(
+                              event.toolCalls ?? [],
+                              effectiveFinishReason,
+                              event.truncated
+                            )
+                      if (doneLengthTruncated) {
+                        roundLengthTruncatedDrop =
+                          (event.toolCalls?.length ?? 0) > 0 ||
+                          state.inFlightPartialToolCalls.length > 0 ||
+                          readyToolCallsOrdered.length > 0
+                        state.inFlightPartialToolCalls = []
+                      }
                       const consumedReady = new Set<ChatToolCall>()
-                      const canonicalToolCalls: Array<ChatToolCall> = rawToolCalls.map(
-                        (tc, idx) => {
-                          const ordered = readyToolCallsOrdered[idx]
-                          if (
-                            ordered &&
-                            ordered.rawId === tc.id &&
-                            !consumedReady.has(ordered.canonical)
-                          ) {
-                            consumedReady.add(ordered.canonical)
-                            return ordered.canonical.id === tc.id
-                              ? tc
-                              : { ...tc, id: ordered.canonical.id }
-                          }
-                          const bucket = readyToolCallsByRawId.get(tc.id)
-                          const matched = bucket?.find((c) => !consumedReady.has(c))
-                          if (matched) {
-                            consumedReady.add(matched)
-                            return matched.id === tc.id ? tc : { ...tc, id: matched.id }
-                          }
-                          const canonicalId = mintRoundToolCallId(tc.id, idx)
-                          return canonicalId === tc.id ? tc : { ...tc, id: canonicalId }
-                        }
-                      )
+                      const canonicalToolCalls: Array<ChatToolCall> = doneLengthTruncated
+                        ? []
+                        : rawToolCalls.map((tc, idx) => {
+                            const ordered = readyToolCallsOrdered[idx]
+                            if (
+                              ordered &&
+                              ordered.rawId === tc.id &&
+                              !consumedReady.has(ordered.canonical)
+                            ) {
+                              consumedReady.add(ordered.canonical)
+                              return ordered.canonical.id === tc.id
+                                ? tc
+                                : { ...tc, id: ordered.canonical.id }
+                            }
+                            const bucket = readyToolCallsByRawId.get(tc.id)
+                            const matched = bucket?.find((c) => !consumedReady.has(c))
+                            if (matched) {
+                              consumedReady.add(matched)
+                              return matched.id === tc.id ? tc : { ...tc, id: matched.id }
+                            }
+                            const canonicalId = mintRoundToolCallId(tc.id, idx)
+                            return canonicalId === tc.id ? tc : { ...tc, id: canonicalId }
+                          })
                       roundDone = {
                         text: event.text,
                         reasoning: event.reasoning,
@@ -1249,7 +1268,9 @@ export function createChatSessionTurnDriver(
                         usage: event.usage,
                         metrics: event.metrics,
                         finishReason: event.finishReason,
-                        truncated: event.truncated
+                        truncated:
+                          event.truncated === true ||
+                          (doneLengthTruncated && (event.toolCalls?.length ?? 0) > 0)
                       }
                       return
                     }
@@ -1379,6 +1400,18 @@ export function createChatSessionTurnDriver(
                   })
                 }
                 return { kind: "continue", nextRound: round + 1, nextSynthesisMode: "normal" }
+              }
+
+              if (roundLengthTruncatedDrop) {
+                state.inFlightPartialToolCalls = []
+                earlyFinishedRecords.length = 0
+                roundExecutedCalls.clear()
+                roundExhaustiveUnfilteredGreps.clear()
+                settledRoundToolRecords.clear()
+                yield* roundExecutor
+                  .discardEffect("length_truncated_step")
+                  .pipe(Effect.timeoutOption("1500 millis"))
+                yield* roundToolRunner.stopAllTools(false)
               }
 
               const completedStep = yield* completeDrivenModelRound({

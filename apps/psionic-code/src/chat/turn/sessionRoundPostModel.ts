@@ -79,6 +79,8 @@ import {
   type PrefixAwareTurnLoopHost
 } from "../turnSystemOne.ts"
 import {
+  filterLengthTruncatedToolCalls,
+  isLengthTruncatedFinishReason,
   processToolBatchResults,
   type ExecutedToolCallRecord,
   type RepeatedToolCallEntry
@@ -408,7 +410,23 @@ export function completeDrivenModelRound(ctx: {
       }
     }
 
-    if (done.toolCalls.length === 0 || synthesisMode === "hard-none") {
+    const postModelLengthTruncated =
+      isLengthTruncatedFinishReason(done.finishReason ?? done.metrics?.stopDetail) ||
+      done.truncated === true
+    if (postModelLengthTruncated && done.toolCalls.length > 0) {
+      state.inFlightPartialToolCalls = []
+      yield* ctx.roundExecutor
+        .discardEffect("length_truncated_step")
+        .pipe(Effect.timeoutOption("1500 millis"))
+      yield* ctx.roundToolRunner.stopAllTools(false)
+    }
+    const admittedRoundToolCalls = filterLengthTruncatedToolCalls(
+      done.toolCalls,
+      done.finishReason ?? done.metrics?.stopDetail,
+      done.truncated
+    )
+
+    if (admittedRoundToolCalls.length === 0 || synthesisMode === "hard-none") {
       if (
         hasRoundStreamTtsr &&
         roundWireVersion !== 2 &&
@@ -569,7 +587,7 @@ export function completeDrivenModelRound(ctx: {
       const effectiveHadMutationThisTurn =
         state.hadMutationThisTurn || effectiveContainerFileWrites > 0
       const zeroToolRecovery = evaluateDrivenZeroToolRecovery({
-        done,
+        done: postModelLengthTruncated ? { ...done, toolCalls: [] } : done,
         round,
         effectiveMaxRounds,
         synthesisMode: zeratulForcedSynthesis ? "hard-none" : synthesisMode,
@@ -623,7 +641,7 @@ export function completeDrivenModelRound(ctx: {
       if (
         ctx.zeratulController === undefined &&
         activeBinding !== null &&
-        done.toolCalls.length === 0 &&
+        admittedRoundToolCalls.length === 0 &&
         synthesisMode === "normal" &&
         !effectiveOptions.signal?.aborted &&
         (state.containerFileWrites > 0 || selftestTelemetry.snapshot().filesEdited.length > 0) &&
