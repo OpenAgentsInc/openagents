@@ -54,6 +54,7 @@ import {
   extractComposerTrigger,
   filterMobileWorkspaces,
   isLocalOrZeratulModel,
+  OPENAGENTS_PQ4A_CLOUD_MODEL_ID,
   OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID,
   shouldFallbackLocalToCloudPq4a,
   uiPermissionToWire,
@@ -857,5 +858,8 @@ describe("Lane D modules (#15063, #15065, #15066)", () => {
       model: OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID,
       provider: "openagents"
     })
+    const modelOpts = buildMobileModelOptions([], "psionic/zeratul")
+    expect(modelOpts.find((m) => m.id === OPENAGENTS_PQ4A_CLOUD_MODEL_ID)?.local).toBe(false)
+    expect(modelOpts.find((m) => m.id === OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID)?.local).toBe(false)
   })
 })

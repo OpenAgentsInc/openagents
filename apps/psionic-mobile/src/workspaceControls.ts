@@ -81,6 +81,7 @@ export interface ComposerTriggerToken {
 
 export const DEFAULT_MOBILE_MODEL_ID = "google/gemini-4-carbon"
 export const PSIONIC_ZERATUL_MODEL_ID = "psionic/zeratul"
+export const OPENAGENTS_PQ4A_CLOUD_MODEL_ID = "openagents/pq4a"
 export const OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID = "openagents/pq4a-confidential"
 
 export function isLocalOrZeratulModel(modelId: string | undefined): boolean {
@@ -197,6 +198,19 @@ const CANONICAL_MODEL_CATALOG: ReadonlyArray<ModelPickerOption> = [
     local: true,
     supportsReasoning: true,
     supportsImages: true,
+    supportsTools: true,
+    ready: true,
+    supported: true
+  },
+  {
+    id: OPENAGENTS_PQ4A_CLOUD_MODEL_ID,
+    name: "PQ4A Cloud",
+    shortLabel: "PQ4A Cloud",
+    providerId: "openagents",
+    providerName: "OpenAgents Cloud · TPU",
+    local: false,
+    supportsReasoning: true,
+    supportsImages: false,
     supportsTools: true,
     ready: true,
     supported: true

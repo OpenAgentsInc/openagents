@@ -32,6 +32,7 @@ import {
   isSupportedLocalMuseGlimmerModel,
   nonEmptyString,
   normalizeBaseUrl,
+  resolveKnownCloudModel,
   stripLegacyStreamInterruptedUserAdvice,
   type ParsedSseChunk,
   type ParsedToolCallDelta
@@ -753,6 +754,9 @@ export function matchCatalogModel(
       m.id.toLowerCase() === lower || (m.aliases?.some((a) => a.toLowerCase() === lower) ?? false)
   )
   if (exact) return exact
+  if (resolveKnownCloudModel(lower) !== undefined) {
+    return undefined
+  }
   return catalog.find(
     (m) =>
       m.id.toLowerCase().includes(lower) ||

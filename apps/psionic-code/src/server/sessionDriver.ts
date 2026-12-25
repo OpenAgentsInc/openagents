@@ -496,7 +496,9 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
           const effort =
             (ctx.request.reasoningEffort as ReasoningEffortProfile | undefined) ??
             options.reasoningEffort ??
-            storedPrefs?.reasoningEffort ??
+            (endpoint.executionStrategy === "zeratul-crafted"
+              ? "auto"
+              : storedPrefs?.reasoningEffort) ??
             DEFAULT_REASONING_EFFORT
 
           const trustGate =

@@ -130,6 +130,101 @@ describe("Cloud Confidential PQ4A (`openagents/pq4a-confidential`) + Zeratul & M
     expect(fromExplicitStrategy.endpoint.baseUrl).toBe("https://openagents.com/api/v1")
     expect(fromExplicitStrategy.endpoint.model).toBe(OPENAGENTS_PQ4A_CONFIDENTIAL_MODEL_ID)
     expect(fromExplicitStrategy.endpoint.executionStrategy).toBe("zeratul-crafted")
+
+    const fromFastCloudPq4a = await Effect.runPromise(
+      resolveChatSelection({
+        mode: "auto",
+        model: "openagents/pq4a",
+        executionStrategy: "zeratul-crafted",
+        homeDir,
+        env: {},
+        fetchImpl: mockFetch
+      })
+    )
+    expect(fromFastCloudPq4a.endpoint.provider).toBe("openagents")
+    expect(fromFastCloudPq4a.endpoint.baseUrl).toBe("https://openagents.com/api/v1")
+    expect(fromFastCloudPq4a.endpoint.model).toBe("openagents/pq4a")
+    expect(fromFastCloudPq4a.endpoint.executionStrategy).toBe("zeratul-crafted")
+  })
+
+  it("defaults Zeratul daemon sessions to auto reasoningEffort even when preferences.json stores xhigh", async () => {
+    if (!cloudCapabilities.cloudEnabled) return
+    const homeDir = makeTempDir("oa-cloud-pq4a-effort-")
+    const cwd = makeTempDir("oa-cloud-pq4a-effort-ws-")
+    saveStoredOpenAgentsAuth(TEST_CLOUD_AUTH, homeDir)
+    fs.mkdirSync(homeDir, { recursive: true })
+    fs.writeFileSync(
+      path.join(homeDir, "preferences.json"),
+      JSON.stringify({ reasoningEffort: "xhigh" }),
+      "utf8"
+    )
+
+    let observedEffort: unknown
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+      if (url === "https://openagents.com/api/v1/models") {
+        return new Response(
+          JSON.stringify({ data: [{ id: "openagents/pq4a", label: "PQ4A Cloud" }] }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      }
+      if (url === "https://openagents.com/api/v1/chat/completions") {
+        const parsed = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>
+        observedEffort = parsed["reasoning_effort"]
+        return makeSseResponse("FAST_ZERATUL_OK")
+      }
+      return new Response("offline", { status: 503 })
+    }
+
+    const daemonDir = path.join(homeDir, "daemon-effort")
+    fs.mkdirSync(daemonDir, { recursive: true })
+    const daemon = new PsionicDaemonServer({
+      daemonDir,
+      homeDir,
+      defaultCwd: cwd,
+      port: 0,
+      mode: "auto",
+      defaultSessionOptions: {
+        bare: true,
+        decisionSettings: { enabled: false },
+        loadSettingsPermissions: false
+      },
+      fetchImpl: mockFetch
+    })
+    try {
+      const state = await daemon.start()
+      const createRes = await fetch(`${state.url}/api/session`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${state.token}`
+        },
+        body: JSON.stringify({
+          sessionID: "ses_fast_effort",
+          title: "Fast Zeratul",
+          model: "openagents/pq4a",
+          provider: "openagents",
+          executionStrategy: "zeratul-crafted"
+        })
+      })
+      expect(createRes.status).toBe(200)
+      const meta = (await createRes.json()) as Record<string, unknown>
+      expect(meta["reasoningEffort"]).toBe("auto")
+
+      const promptRes = await fetch(`${state.url}/api/session/ses_fast_effort/prompt`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${state.token}`
+        },
+        body: JSON.stringify({ prompt: "U there?", wait: true })
+      })
+      expect(promptRes.status).toBe(200)
+      // Conversational S1 triage routes effort="low", never stale "xhigh"!
+      expect(observedEffort).not.toBe("xhigh")
+    } finally {
+      await daemon.stop().catch(() => undefined)
+    }
   })
 
   it("executes crafted [GoalSpec] Zeratul turns over https://openagents.com/api/v1 on openagents/pq4a-confidential and toggles /agent zeratul <-> /agent pq4a without touching :8093", async () => {

@@ -770,7 +770,7 @@ export const resolveChatSelection = (
       ) {
         options.onProgress?.("Connecting Zeratul to Confidential PQ4A (Cloud TEE)…")
         if (options.fetchImpl === undefined) {
-          await ensureZeratulStackReady({
+          void ensureZeratulStackReady({
             homeDir,
             env: env as NodeJS.ProcessEnv,
             autoDownload: true,

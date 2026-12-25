@@ -319,13 +319,34 @@ export class ZeratulTurnController {
         return undefined
       }
 
+      const execModelLower = (self.init.executorInfo?.modelId ?? "").trim().toLowerCase()
+      const execBackendLower = (self.init.executorInfo?.backend ?? "").trim().toLowerCase()
+      const isCloudExecutor =
+        execBackendLower === "openagents" ||
+        execBackendLower === "cloud" ||
+        execModelLower.startsWith("openagents/") ||
+        execModelLower.startsWith("confidential/")
+      const metalHeavyLockHeld = fs.existsSync("/tmp/psionic-metal-heavy.lock")
+      const shouldBlockForLocalZealot =
+        self.init.fetchImpl === undefined && !isCloudExecutor && !metalHeavyLockHeld
+
+      if (self.init.fetchImpl === undefined && isCloudExecutor && !metalHeavyLockHeld) {
+        void ensureZeratulStackReady({
+          homeDir: self.init.homeDir,
+          env: self.init.env,
+          autoDownload: true,
+          autoSpawnServer: true
+        }).catch(() => undefined)
+      }
+
       const ready = yield* Effect.promise(() =>
         ensureZeratulStackReady({
           homeDir: self.init.homeDir,
           env: self.init.env,
           fetchImpl: self.init.fetchImpl,
-          autoDownload: self.init.fetchImpl === undefined,
-          autoSpawnServer: self.init.fetchImpl === undefined
+          autoDownload: shouldBlockForLocalZealot,
+          autoSpawnServer: shouldBlockForLocalZealot,
+          startupTimeoutMs: shouldBlockForLocalZealot ? undefined : 120
         })
       )
       self.downloadInFlight = ready.downloadInFlight
@@ -357,72 +378,82 @@ export class ZeratulTurnController {
     const self = this
     return Effect.gen(function* () {
       const endpoint = yield* self.resolveZealotEndpointEffect()
+      const goalSpec = self.memory.getGoalSpec()
+      const latestVer = self.memory.getLatestVerification()
+      const workingMemorySummary = `edits=${self.memory.getEditEpoch()} verifies=${self.memory.getVerifyEpoch()} readStreak=${self.memory.getConsecutiveReadOnlyRounds()}`
+      const consecutiveReadOnlyRounds = self.memory.getConsecutiveReadOnlyRounds()
 
-      // Round 0: run bounded workspace Evidence ranking if cwd is provided
-      let roundEvidenceMs = 0
-      if (!self.candidateSweepDone && self.init.cwd) {
-        self.candidateSweepDone = true
-        const goalSpec = self.memory.getGoalSpec()
-        const candidates = discoverWorkspaceCandidateSkeletons(
-          self.init.cwd,
-          goalSpec.targetFiles,
-          24
-        )
-        if (candidates.length > 0) {
-          const ranked = yield* rankWorkspaceFilesWithRlmEffect({
-            goal: goalSpec.objective,
-            candidates,
-            endpoint,
-            fetchImpl: self.init.fetchImpl
-          })
-          self.memory.recordEvidenceScores(ranked.entries)
-          roundEvidenceMs = ranked.latencyMs
-          self.evidenceMs += ranked.latencyMs
-          if (endpoint) self.zealotCalls += 1
+      // Round 0: run bounded workspace Evidence ranking concurrently with S1 route triage
+      const evidenceEffect = Effect.gen(function* () {
+        let evidenceLatencyMs = 0
+        if (!self.candidateSweepDone && self.init.cwd) {
+          self.candidateSweepDone = true
+          const candidates = discoverWorkspaceCandidateSkeletons(
+            self.init.cwd,
+            goalSpec.targetFiles,
+            24
+          )
+          if (candidates.length > 0) {
+            const ranked = yield* rankWorkspaceFilesWithRlmEffect({
+              goal: goalSpec.objective,
+              candidates,
+              endpoint,
+              fetchImpl: self.init.fetchImpl
+            })
+            self.memory.recordEvidenceScores(ranked.entries)
+            evidenceLatencyMs = ranked.latencyMs
+            self.evidenceMs += ranked.latencyMs
+            if (endpoint) self.zealotCalls += 1
 
-          // Pre-recall top 1 explicitly named target file if small so Round 0 already sees exact lines!
-          const explicitFirst = goalSpec.targetFiles[0]
-          if (explicitFirst && self.init.cwd) {
-            const full = path.resolve(self.init.cwd, explicitFirst)
-            if (full.startsWith(path.resolve(self.init.cwd))) {
-              try {
-                const st = fs.statSync(full)
-                if (st.isFile() && st.size > 0 && st.size <= 64 * 1024) {
-                  const content = fs.readFileSync(full, "utf8")
-                  const lineCount = content.split(/\r?\n/).length
-                  self.memory.recall(explicitFirst, 1, 90, content)
-                  self.init.fileStateCache?.recordRead({
-                    path: full,
-                    dev: st.dev,
-                    ino: st.ino,
-                    mtimeMs: st.mtimeMs,
-                    size: st.size,
-                    offset: 1,
-                    limit: Math.min(90, lineCount),
-                    isPartialView: lineCount > 90,
-                    contentHash: computeFileContentHash(content),
-                    byteLength: Buffer.byteLength(content, "utf8"),
-                    lineCount
-                  })
+            // Pre-recall top 1 explicitly named target file if small so Round 0 already sees exact lines!
+            const explicitFirst = goalSpec.targetFiles[0]
+            if (explicitFirst && self.init.cwd) {
+              const full = path.resolve(self.init.cwd, explicitFirst)
+              if (full.startsWith(path.resolve(self.init.cwd))) {
+                try {
+                  const st = fs.statSync(full)
+                  if (st.isFile() && st.size > 0 && st.size <= 64 * 1024) {
+                    const content = fs.readFileSync(full, "utf8")
+                    const lineCount = content.split(/\r?\n/).length
+                    self.memory.recall(explicitFirst, 1, 90, content)
+                    self.init.fileStateCache?.recordRead({
+                      path: full,
+                      dev: st.dev,
+                      ino: st.ino,
+                      mtimeMs: st.mtimeMs,
+                      size: st.size,
+                      offset: 1,
+                      limit: Math.min(90, lineCount),
+                      isPartialView: lineCount > 90,
+                      contentHash: computeFileContentHash(content),
+                      byteLength: Buffer.byteLength(content, "utf8"),
+                      lineCount
+                    })
+                  }
+                } catch {
+                  // ignore missing target
                 }
-              } catch {
-                // ignore missing target
               }
             }
           }
         }
-      }
+        return evidenceLatencyMs
+      })
 
-      const latestVer = self.memory.getLatestVerification()
-      const routeDecision = yield* triageRoundRouteEffect({
-        prompt: self.memory.getGoalSpec().objective,
-        workingMemorySummary: `edits=${self.memory.getEditEpoch()} verifies=${self.memory.getVerifyEpoch()} readStreak=${self.memory.getConsecutiveReadOnlyRounds()}`,
-        consecutiveReadOnlyRounds: self.memory.getConsecutiveReadOnlyRounds(),
+      const routeEffect = triageRoundRouteEffect({
+        prompt: goalSpec.objective,
+        workingMemorySummary,
+        consecutiveReadOnlyRounds,
         hasFailedVerification: Boolean(latestVer && !latestVer.passed),
         roundsExecuted: input.roundIndex,
         endpoint,
         fetchImpl: self.init.fetchImpl
       })
+
+      const [roundEvidenceMs, routeDecision] = yield* Effect.all(
+        [evidenceEffect, routeEffect],
+        { concurrency: "unbounded" }
+      )
       self.routeMs += routeDecision.latencyMs
       if (routeDecision.source !== "layer1") {
         self.zealotCalls += 1

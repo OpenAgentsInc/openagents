@@ -1531,19 +1531,77 @@ final class PsionicMobileCoreTests: XCTestCase {
             useCloud: false
         )
         XCTAssertEqual(localPayload["model"] as? String, "psionic/zeratul")
+        XCTAssertEqual(localPayload["executionStrategy"] as? String, "zeratul-crafted")
+        XCTAssertEqual(localPayload["reasoningEffort"] as? String, "auto")
         XCTAssertNil(localPayload["provider"])
 
-        let cloudPayload = PureGpuZeratulViewController.buildSessionCreatePayload(
-            sessionId: "ses_cloud_1",
+        let cloudFastPayload = PureGpuZeratulViewController.buildSessionCreatePayload(
+            sessionId: "ses_cloud_fast_1",
             title: "Zeratul thread",
             useCloud: true
         )
-        XCTAssertEqual(cloudPayload["model"] as? String, "openagents/pq4a-confidential")
-        XCTAssertEqual(cloudPayload["provider"] as? String, "openagents")
-        XCTAssertEqual(cloudPayload["executionStrategy"] as? String, "zeratul-crafted")
+        XCTAssertEqual(cloudFastPayload["model"] as? String, "openagents/pq4a")
+        XCTAssertEqual(cloudFastPayload["provider"] as? String, "openagents")
+        XCTAssertEqual(cloudFastPayload["executionStrategy"] as? String, "zeratul-crafted")
+        XCTAssertEqual(cloudFastPayload["reasoningEffort"] as? String, "auto")
+
+        let cloudTeePayload = PureGpuZeratulViewController.buildSessionCreatePayload(
+            sessionId: "ses_cloud_tee_1",
+            title: "Zeratul thread",
+            useCloud: true,
+            cloudModel: PureGpuZeratulViewController.cloudPq4aModelId
+        )
+        XCTAssertEqual(cloudTeePayload["model"] as? String, "openagents/pq4a-confidential")
+        XCTAssertEqual(cloudTeePayload["provider"] as? String, "openagents")
+        XCTAssertEqual(cloudTeePayload["executionStrategy"] as? String, "zeratul-crafted")
+        XCTAssertEqual(cloudTeePayload["reasoningEffort"] as? String, "auto")
 
         XCTAssertTrue(PureGpuZeratulViewController.isCloudModelMetadata(["model": "openagents/pq4a-confidential"]))
         XCTAssertTrue(PureGpuZeratulViewController.isCloudModelMetadata(["provider": "openagents", "model": "openagents/pq4a"]))
         XCTAssertFalse(PureGpuZeratulViewController.isCloudModelMetadata(["provider": "psionic-local", "model": "psionic/zeratul"]))
+    }
+
+    @MainActor
+    func testZeratulStreamingAndHydratedThinkingTrace() {
+        let vc = PureGpuZeratulViewController()
+        // 1. Live streaming turn: ReasoningDelta expands live -> Delta settles & collapses thinking above assistant
+        vc.ingestTestLogEntries([
+            ["seq": 1, "type": "turn_start", "prompt": "U there?"],
+            ["seq": 2, "type": "turn_event", "event": ["_tag": "ReasoningDelta", "text": "Checking live link... "]],
+            ["seq": 3, "type": "turn_event", "event": ["_tag": "ReasoningDelta", "text": "Link healthy."]]
+        ], isInitialHydration: false)
+        var snap = vc.debugTranscriptSnapshot()
+        XCTAssertEqual(snap.count, 2)
+        XCTAssertEqual(snap[1].kind, "thinking")
+        XCTAssertEqual(snap[1].text, "Checking live link... Link healthy.")
+        XCTAssertTrue(snap[1].streaming)
+        XCTAssertTrue(snap[1].expanded)
+
+        vc.ingestTestLogEntries([
+            ["seq": 4, "type": "turn_event", "event": ["_tag": "Delta", "text": "Yes — I'm here."]],
+            ["seq": 5, "type": "turn_event", "event": ["_tag": "Done", "text": "Yes — I'm here.", "reasoning": "Checking live link... Link healthy."]],
+            ["seq": 6, "type": "turn_end"]
+        ], isInitialHydration: false)
+        snap = vc.debugTranscriptSnapshot()
+        XCTAssertEqual(snap.count, 3)
+        XCTAssertEqual(snap[1].kind, "thinking")
+        XCTAssertFalse(snap[1].streaming)
+        XCTAssertFalse(snap[1].expanded)
+        XCTAssertEqual(snap[2].kind, "assistant")
+        XCTAssertEqual(snap[2].text, "Yes — I'm here.")
+
+        // 2. Hydrated historical turn with only Done.reasoning (no prior ReasoningDelta) inserts settled thinking card
+        vc.ingestTestLogEntries([
+            ["seq": 7, "type": "turn_start", "prompt": "Why fast now?"],
+            ["seq": 8, "type": "turn_event", "event": ["_tag": "Done", "text": "Zeratul <4K context on Cloud TPU.", "reasoning": "Hydrated reasoning from Done payload."]],
+            ["seq": 9, "type": "turn_end"]
+        ], isInitialHydration: true)
+        snap = vc.debugTranscriptSnapshot()
+        XCTAssertEqual(snap.count, 6)
+        XCTAssertEqual(snap[4].kind, "thinking")
+        XCTAssertEqual(snap[4].text, "Hydrated reasoning from Done payload.")
+        XCTAssertFalse(snap[4].streaming)
+        XCTAssertFalse(snap[4].expanded)
+        XCTAssertEqual(snap[5].kind, "assistant")
     }
 }

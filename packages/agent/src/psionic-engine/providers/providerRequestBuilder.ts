@@ -20,6 +20,7 @@ import {
   ChatMessage,
   ChatProviderError,
   assertEndpointRoutingConsistency,
+  isCloudPq4aModelId,
   isGeminiThoughtSignatureEndpoint,
   isLocalPsionicGlimmerEndpoint,
   isLocalPsionicNemochonkEndpoint,
@@ -381,10 +382,17 @@ export function buildProviderRequestSpec(
     openAiPayload.reasoning_effort =
       wireEffort === "auto" ? "medium" : wireEffort === "off" ? "low" : wireEffort
   } else {
+    if (isCloudPq4aModelId(endpoint.model)) {
+      openAiPayload.preserve_thinking = true
+    }
+    const effectiveCloudReasoningEffort =
+      isCloudPq4aModelId(endpoint.model) && reasoningEffort === "low"
+        ? "medium"
+        : reasoningEffort
     const cloudEffort = runtimeAdapter.cloud.resolveCloudOpenAiReasoningEffort(
       normalizedBaseUrl,
       isDeepSeek,
-      reasoningEffort
+      effectiveCloudReasoningEffort
     )
     if (cloudEffort !== undefined) {
       openAiPayload.reasoning_effort = cloudEffort

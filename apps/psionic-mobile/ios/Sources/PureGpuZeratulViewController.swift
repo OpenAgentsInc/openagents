@@ -45,6 +45,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
 
     private enum ItemKind {
         case user
+        case thinking
         case assistant
         case tool
         case system
@@ -85,10 +86,13 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         var toolStatus: String = "ok" // running | ok | error
         var expanded: Bool = false
         var streaming: Bool = false
+        var userToggledThinking: Bool = false
+        var thinkingDurationSec: Double? = nil
         var firstSeenAt: CFTimeInterval = CACurrentMediaTime()
         var layoutWidth: Float = 0
         var layoutTextLen: Int = -1
         var layoutExpanded: Bool = false
+        var layoutStreaming: Bool = false
         var placed: [PlacedGlyph] = []
         var codePills: [CodeSpan] = []
         var tableSlabs: [TableSlab] = []
@@ -124,6 +128,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         case composerInput
         case sendOrStopBtn
         case latestPill
+        case thinkingToggle(Int)
         case toolToggle(Int)
         case copyMsg(Int)
         case retryError
@@ -146,6 +151,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         case menuComputeAuto
         case menuComputeLocal
         case menuComputeCloud
+        case menuComputeTee
         case menuVoiceModel
         case menuVoiceStyle
         case menuVoiceSendOnRelease
@@ -170,6 +176,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
     private let cAlert     = SIMD4<Float>(0.937, 0.267, 0.267, 1.00) // #ef4444
 
     static let zeratulModelId = "psionic/zeratul"
+    static let cloudFastPq4aModelId = "openagents/pq4a"
     static let cloudPq4aModelId = "openagents/pq4a-confidential"
     private static let voiceStyleDefaultsKey = "psionic.zeratul.voiceStyle"
     private static let voiceSendDefaultsKey = "psionic.zeratul.voiceSendOnRelease"
@@ -212,8 +219,9 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
     private var pendingPromptQueue: [String] = []
     private var isDrainingPrompts = false
     private var isBusyBoot = false
-    private var computeTarget: String = "auto" // auto | local | cloud
+    private var computeTarget: String = "auto" // auto | local | cloud | tee
     private var activeSessionUsingCloud = false
+    private var activeCloudModelId: String = PureGpuZeratulViewController.cloudFastPq4aModelId
     private var didAutoFallbackCurrentTurn = false
 
     private var nodes: [TranscriptNode] = []
@@ -285,6 +293,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
     private var hitUndoRect: CGRect = .zero
     private var hitComposerRect: CGRect = .zero
     private var hitLatestRect: CGRect = .zero
+    private var hitThinkingRects: [(idx: Int, rect: CGRect)] = []
     private var hitToolRects: [(idx: Int, rect: CGRect)] = []
     private var hitCopyRects: [(idx: Int, rect: CGRect)] = []
     private var hitRetryRect: CGRect = .zero
@@ -299,6 +308,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
     private var hitMenuComputeAutoRect: CGRect = .zero
     private var hitMenuComputeLocalRect: CGRect = .zero
     private var hitMenuComputeCloudRect: CGRect = .zero
+    private var hitMenuComputeTeeRect: CGRect = .zero
     private var hitMenuVoiceModelRect: CGRect = .zero
     private var hitMenuVoiceStyleRect: CGRect = .zero
     private var hitMenuVoiceSendRect: CGRect = .zero
@@ -419,11 +429,12 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
             voiceStyle = savedStyle
         }
         if let savedCompute = UserDefaults.standard.string(forKey: Self.computeTargetDefaultsKey),
-           ["auto", "local", "cloud"].contains(savedCompute)
+           ["auto", "local", "cloud", "tee"].contains(savedCompute)
         {
             computeTarget = savedCompute
         }
-        activeSessionUsingCloud = (computeTarget == "cloud")
+        activeSessionUsingCloud = (computeTarget == "cloud" || computeTarget == "tee")
+        activeCloudModelId = (computeTarget == "tee") ? Self.cloudPq4aModelId : Self.cloudFastPq4aModelId
         voiceSendOnRelease = UserDefaults.standard.bool(forKey: Self.voiceSendDefaultsKey)
 
         voiceHost.onVoiceEvent = { [weak self] ev in
@@ -454,10 +465,11 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
 
         #if DEBUG
         if let previewTarget = ProcessInfo.processInfo.environment["PSIONIC_PREVIEW_COMPUTE_TARGET"],
-           ["auto", "local", "cloud"].contains(previewTarget)
+           ["auto", "local", "cloud", "tee"].contains(previewTarget)
         {
             computeTarget = previewTarget
-            activeSessionUsingCloud = (previewTarget == "cloud")
+            activeSessionUsingCloud = (previewTarget == "cloud" || previewTarget == "tee")
+            activeCloudModelId = (previewTarget == "tee") ? Self.cloudPq4aModelId : Self.cloudFastPq4aModelId
         }
         if ProcessInfo.processInfo.environment["PSIONIC_OPEN_ZERATUL_MENU"] == "1" {
             menuOpen = true
@@ -502,9 +514,45 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
                 text: "Local Metal GPU busy: psionic-qwen4-serve (pid 77244) is using the single heavy-model slot."
             ))
         }
+        if ProcessInfo.processInfo.environment["PSIONIC_PREVIEW_THINKING_TRACE"] == "1" {
+            activeSessionUsingCloud = true
+            activeCloudModelId = Self.cloudFastPq4aModelId
+            nodes.append(TranscriptNode(id: "u_1", kind: .user, text: "U there?"))
+            nodes.append(TranscriptNode(
+                id: "th_1",
+                kind: .thinking,
+                text: "Quick availability ping from paired iPhone. Route effort low and answer concisely.",
+                expanded: false,
+                streaming: false,
+                thinkingDurationSec: 0.7
+            ))
+            nodes.append(TranscriptNode(id: "a_1", kind: .assistant, text: "Yes — right here on Cloud PQ4A. What are we shipping?"))
+            nodes.append(TranscriptNode(id: "u_2", kind: .user, text: "Trace why Zeratul stays under 4K tokens."))
+            let liveStream = ProcessInfo.processInfo.environment["PSIONIC_PREVIEW_THINKING_STREAMING"] == "1"
+            nodes.append(TranscriptNode(
+                id: "th_2",
+                kind: .thinking,
+                text: "Checking Zeratul S1 controller invariants:\n1. GoalSpec + bounded Evidence recall replace 30K raw chat history.\n2. Concurrent Zealot RLM ranking + route triage keep Round 0 sub-second.\n3. Dynamic reasoning effort stays auto -> low on quick turns.",
+                expanded: true,
+                streaming: liveStream,
+                thinkingDurationSec: liveStream ? nil : 0.9
+            ))
+            if liveStream {
+                sessionStatus = "running"
+                activeActivity = "Thinking..."
+            } else {
+                nodes.append(TranscriptNode(
+                    id: "a_2",
+                    kind: .assistant,
+                    text: "Zeratul compiles a fresh `<4K` `[GoalSpec]` micro-context each round instead of re-sending full transcript history, hitting `~745ms` TTFT on `openagents/pq4a`."
+                ))
+            }
+        }
         #endif
         if ProcessInfo.processInfo.environment["PSIONIC_PREVIEW_LOCAL_ERROR"] != "1"
-            && ProcessInfo.processInfo.environment["PSIONIC_PREVIEW_MD_BASH"] != "1" {
+            && ProcessInfo.processInfo.environment["PSIONIC_PREVIEW_MD_BASH"] != "1"
+            && ProcessInfo.processInfo.environment["PSIONIC_PREVIEW_THINKING_TRACE"] != "1"
+        {
             bootstrapHostAndSessions()
         }
     }
@@ -656,8 +704,50 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
                 let st = (meta["status"] as? String) ?? "idle"
                 serverMetaStatus = st
                 sessionStatus = st
-                activeSessionUsingCloud = Self.isCloudModelMetadata(meta) || computeTarget == "cloud"
+                let metaIsCloud = Self.isCloudModelMetadata(meta)
+                let wantCloud = metaIsCloud || computeTarget == "cloud" || computeTarget == "tee"
+                activeSessionUsingCloud = wantCloud
+                let metaModel = ((meta["model"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if computeTarget == "tee" {
+                    activeCloudModelId = Self.cloudPq4aModelId
+                } else if computeTarget == "cloud" {
+                    activeCloudModelId = Self.cloudFastPq4aModelId
+                } else if metaModel == Self.cloudPq4aModelId || metaModel == Self.cloudFastPq4aModelId {
+                    // Upgrade legacy auto-fallback sessions onto fast Cloud TPU PQ4A unless TEE was pinned
+                    activeCloudModelId = Self.cloudFastPq4aModelId
+                }
                 turnStartedAt = (sessionStatus == "running") ? CACurrentMediaTime() : nil
+                // Repair/upgrade existing sessions (e.g. created on older rc without zeratul-crafted or with xhigh effort)
+                if sessionStatus != "running" {
+                    let metaStrategy = ((meta["executionStrategy"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let metaEffort = ((meta["reasoningEffort"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let targetModel = wantCloud ? activeCloudModelId : Self.zeratulModelId
+                    let needsRepair = (metaModel != targetModel)
+                        || (metaStrategy != "zeratul-crafted")
+                        || (metaEffort == "xhigh" || metaEffort == "high" || metaEffort.isEmpty)
+                    if needsRepair {
+                        var repairCfg: [String: Any] = [
+                            "model": targetModel,
+                            "provider": wantCloud ? "openagents" : "psionic-local",
+                            "executionStrategy": "zeratul-crafted"
+                        ]
+                        if metaEffort == "xhigh" || metaEffort.isEmpty {
+                            repairCfg["reasoningEffort"] = "auto"
+                        }
+                        if let rd = try? JSONSerialization.data(withJSONObject: repairCfg),
+                           let rs = String(data: rd, encoding: .utf8)
+                        {
+                            _ = try? await serverLink.performAuthenticatedRequest(
+                                hostId: hostId,
+                                method: "POST",
+                                path: "/api/session/\(sessionId)/config",
+                                query: nil,
+                                body: rs,
+                                timeoutMs: 6000
+                            )
+                        }
+                    }
+                }
                 if let rawApprs = meta["pendingApprovals"] as? [[String: Any]] {
                     approvals = rawApprs.compactMap { a in
                         guard let aid = a["approvalID"] as? String, !aid.isEmpty else { return nil }
@@ -780,13 +870,19 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         return false
     }
 
-    static func buildSessionCreatePayload(sessionId: String, title: String, useCloud: Bool) -> [String: Any] {
+    static func buildSessionCreatePayload(
+        sessionId: String,
+        title: String,
+        useCloud: Bool,
+        cloudModel: String = PureGpuZeratulViewController.cloudFastPq4aModelId
+    ) -> [String: Any] {
         if useCloud {
             return [
                 "sessionID": sessionId,
                 "title": title,
                 "permissionMode": "bypassPermissions",
-                "model": Self.cloudPq4aModelId,
+                "reasoningEffort": "auto",
+                "model": cloudModel,
                 "provider": "openagents",
                 "executionStrategy": "zeratul-crafted"
             ]
@@ -795,7 +891,9 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
             "sessionID": sessionId,
             "title": title,
             "permissionMode": "bypassPermissions",
-            "model": Self.zeratulModelId
+            "reasoningEffort": "auto",
+            "model": Self.zeratulModelId,
+            "executionStrategy": "zeratul-crafted"
         ]
     }
 
@@ -808,25 +906,40 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         return provider == "openagents"
     }
 
+    private var preferredCloudModelForTarget: String {
+        (computeTarget == "tee") ? Self.cloudPq4aModelId : Self.cloudFastPq4aModelId
+    }
+
     private func setComputeTarget(_ next: String) {
-        guard ["auto", "local", "cloud"].contains(next) else { return }
+        guard ["auto", "local", "cloud", "tee"].contains(next) else { return }
         computeTarget = next
         UserDefaults.standard.set(next, forKey: Self.computeTargetDefaultsKey)
         if next == "cloud" {
             activeSessionUsingCloud = true
+            activeCloudModelId = Self.cloudFastPq4aModelId
+        } else if next == "tee" {
+            activeSessionUsingCloud = true
+            activeCloudModelId = Self.cloudPq4aModelId
         } else if next == "local" {
             activeSessionUsingCloud = false
         }
         if let hid = activeHostId, let sid = activeSessionId {
-            let wantCloud = (next == "cloud")
+            let wantCloud = (next == "cloud" || next == "tee")
+            let targetCloudModel = (next == "tee") ? Self.cloudPq4aModelId : Self.cloudFastPq4aModelId
             Task { @MainActor in
                 if wantCloud {
-                    _ = await self.switchActiveSessionToCloudPq4a(hostId: hid, sessionId: sid)
+                    _ = await self.switchActiveSessionToCloudPq4a(
+                        hostId: hid,
+                        sessionId: sid,
+                        preferredModel: targetCloudModel,
+                        allowSecondaryTierFallback: next != "tee"
+                    )
                 } else if next == "local" {
                     let cfg: [String: Any] = [
                         "model": Self.zeratulModelId,
                         "provider": "psionic-local",
-                        "executionStrategy": "zeratul-crafted"
+                        "executionStrategy": "zeratul-crafted",
+                        "reasoningEffort": "auto"
                     ]
                     if let d = try? JSONSerialization.data(withJSONObject: cfg),
                        let s = String(data: d, encoding: .utf8)
@@ -846,58 +959,76 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         }
     }
 
-    private func switchActiveSessionToCloudPq4a(hostId: String, sessionId: String) async -> Bool {
-        let cfg: [String: Any] = [
-            "model": Self.cloudPq4aModelId,
-            "provider": "openagents",
-            "executionStrategy": "zeratul-crafted"
-        ]
-        if let d = try? JSONSerialization.data(withJSONObject: cfg),
-           let s = String(data: d, encoding: .utf8),
-           let res = try? await serverLink.performAuthenticatedRequest(
-               hostId: hostId,
-               method: "POST",
-               path: "/api/session/\(sessionId)/config",
-               query: nil,
-               body: s,
-               timeoutMs: 12000
-           ),
-           res.status >= 200 && res.status < 300
-        {
-            activeSessionUsingCloud = true
-            return true
+    private func switchActiveSessionToCloudPq4a(
+        hostId: String,
+        sessionId: String,
+        preferredModel: String? = nil,
+        allowSecondaryTierFallback: Bool = true
+    ) async -> Bool {
+        let primaryModel = preferredModel ?? preferredCloudModelForTarget
+        let candidates: [String] = (allowSecondaryTierFallback && primaryModel != Self.cloudPq4aModelId)
+            ? [primaryModel, Self.cloudPq4aModelId]
+            : [primaryModel]
+
+        for candidate in candidates {
+            let cfg: [String: Any] = [
+                "model": candidate,
+                "provider": "openagents",
+                "executionStrategy": "zeratul-crafted",
+                "reasoningEffort": "auto"
+            ]
+            if let d = try? JSONSerialization.data(withJSONObject: cfg),
+               let s = String(data: d, encoding: .utf8),
+               let res = try? await serverLink.performAuthenticatedRequest(
+                   hostId: hostId,
+                   method: "POST",
+                   path: "/api/session/\(sessionId)/config",
+                   query: nil,
+                   body: s,
+                   timeoutMs: 12000
+               ),
+               res.status >= 200 && res.status < 300
+            {
+                activeSessionUsingCloud = true
+                activeCloudModelId = candidate
+                return true
+            }
         }
         // Fallback if /config is unsupported or session vanished: create fresh cloud PQ4A session
-        let clientId = "ses_\(Int64(Date().timeIntervalSince1970 * 1000))_\(Int.random(in: 1000...9999))"
-        let createObj = Self.buildSessionCreatePayload(
-            sessionId: clientId,
-            title: activeSessionTitle.isEmpty ? "Zeratul thread" : activeSessionTitle,
-            useCloud: true
-        )
-        guard let cd = try? JSONSerialization.data(withJSONObject: createObj),
-              let cs = String(data: cd, encoding: .utf8),
-              let cres = try? await serverLink.performAuthenticatedRequest(
-                  hostId: hostId,
-                  method: "POST",
-                  path: "/api/session",
-                  query: nil,
-                  body: cs,
-                  timeoutMs: 18000
-              ),
-              cres.status >= 200 && cres.status < 300
-        else {
-            return false
+        for candidate in candidates {
+            let clientId = "ses_\(Int64(Date().timeIntervalSince1970 * 1000))_\(Int.random(in: 1000...9999))"
+            let createObj = Self.buildSessionCreatePayload(
+                sessionId: clientId,
+                title: activeSessionTitle.isEmpty ? "Zeratul thread" : activeSessionTitle,
+                useCloud: true,
+                cloudModel: candidate
+            )
+            if let cd = try? JSONSerialization.data(withJSONObject: createObj),
+               let cs = String(data: cd, encoding: .utf8),
+               let cres = try? await serverLink.performAuthenticatedRequest(
+                   hostId: hostId,
+                   method: "POST",
+                   path: "/api/session",
+                   query: nil,
+                   body: cs,
+                   timeoutMs: 18000
+               ),
+               cres.status >= 200 && cres.status < 300
+            {
+                var newId = clientId
+                if let d = cres.body.data(using: .utf8),
+                   let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+                   let serverId = obj["id"] as? String ?? obj["sessionID"] as? String
+                {
+                    newId = serverId
+                }
+                activeCloudModelId = candidate
+                await openSession(hostId: hostId, sessionId: newId)
+                activeSessionUsingCloud = true
+                return true
+            }
         }
-        var newId = clientId
-        if let d = cres.body.data(using: .utf8),
-           let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
-           let serverId = obj["id"] as? String ?? obj["sessionID"] as? String
-        {
-            newId = serverId
-        }
-        await openSession(hostId: hostId, sessionId: newId)
-        activeSessionUsingCloud = true
-        return true
+        return false
     }
 
     private func startNewSessionAndOptionallySend(_ prompt: String?) async {
@@ -921,7 +1052,8 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
             }
             activeSessionId = nil
             activeSessionTitle = "Zeratul"
-            activeSessionUsingCloud = (computeTarget == "cloud")
+            activeSessionUsingCloud = (computeTarget == "cloud" || computeTarget == "tee")
+            activeCloudModelId = preferredCloudModelForTarget
             nodes = []
             approvals = []
             lastSeq = 0
@@ -932,11 +1064,13 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         }
         let clientId = "ses_\(Int64(Date().timeIntervalSince1970 * 1000))_\(Int.random(in: 1000...9999))"
         let titleStr = prompt.map { String($0.prefix(40)) } ?? "Zeratul thread"
-        let preferCloudInitially = (computeTarget == "cloud")
+        let preferCloudInitially = (computeTarget == "cloud" || computeTarget == "tee")
+        let initialCloudModel = preferredCloudModelForTarget
         let initialBodyObj = Self.buildSessionCreatePayload(
             sessionId: clientId,
             title: titleStr,
-            useCloud: preferCloudInitially
+            useCloud: preferCloudInitially,
+            cloudModel: initialCloudModel
         )
         guard let bodyData = try? JSONSerialization.data(withJSONObject: initialBodyObj),
               let bodyStr = String(data: bodyData, encoding: .utf8)
@@ -950,22 +1084,42 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
                 hostId: hostId, method: "POST", path: "/api/session", query: nil, body: bodyStr, timeoutMs: 25000
             )
             if res.status >= 200 && res.status < 300 {
+                if preferCloudInitially { activeCloudModelId = initialCloudModel }
                 finalRes = (res.status, res.body)
             } else {
                 let detail = Self.extractServerErrorMessage(from: res.body)
                 if !preferCloudInitially && computeTarget == "auto" && Self.shouldFallbackLocalToCloudPq4a(status: res.status, detail: detail) {
                     activeActivity = "Local busy · Switching to Cloud PQ4A..."
-                    let cloudId = "ses_\(Int64(Date().timeIntervalSince1970 * 1000))_\(Int.random(in: 1000...9999))"
-                    let fbObj = Self.buildSessionCreatePayload(sessionId: cloudId, title: titleStr, useCloud: true)
-                    if let fbData = try? JSONSerialization.data(withJSONObject: fbObj),
-                       let fbStr = String(data: fbData, encoding: .utf8),
-                       let fbRes = try? await serverLink.performAuthenticatedRequest(
-                           hostId: hostId, method: "POST", path: "/api/session", query: nil, body: fbStr, timeoutMs: 20000
+                    for candidate in [Self.cloudFastPq4aModelId, Self.cloudPq4aModelId] {
+                        let cloudId = "ses_\(Int64(Date().timeIntervalSince1970 * 1000))_\(Int.random(in: 1000...9999))"
+                        let fbObj = Self.buildSessionCreatePayload(sessionId: cloudId, title: titleStr, useCloud: true, cloudModel: candidate)
+                        if let fbData = try? JSONSerialization.data(withJSONObject: fbObj),
+                           let fbStr = String(data: fbData, encoding: .utf8),
+                           let fbRes = try? await serverLink.performAuthenticatedRequest(
+                               hostId: hostId, method: "POST", path: "/api/session", query: nil, body: fbStr, timeoutMs: 20000
+                           ),
+                           fbRes.status >= 200 && fbRes.status < 300
+                        {
+                            usedCloudFallback = true
+                            activeCloudModelId = candidate
+                            finalRes = (fbRes.status, fbRes.body)
+                            break
+                        }
+                    }
+                    if finalRes == nil { finalRes = (res.status, res.body) }
+                } else if preferCloudInitially && computeTarget == "cloud" {
+                    // Secondary failover from Cloud TPU -> Confidential H100 TEE if TPU returns non-2xx
+                    let teeId = "ses_\(Int64(Date().timeIntervalSince1970 * 1000))_\(Int.random(in: 1000...9999))"
+                    let teeObj = Self.buildSessionCreatePayload(sessionId: teeId, title: titleStr, useCloud: true, cloudModel: Self.cloudPq4aModelId)
+                    if let td = try? JSONSerialization.data(withJSONObject: teeObj),
+                       let ts = String(data: td, encoding: .utf8),
+                       let tRes = try? await serverLink.performAuthenticatedRequest(
+                           hostId: hostId, method: "POST", path: "/api/session", query: nil, body: ts, timeoutMs: 20000
                        ),
-                       fbRes.status >= 200 && fbRes.status < 300
+                       tRes.status >= 200 && tRes.status < 300
                     {
-                        usedCloudFallback = true
-                        finalRes = (fbRes.status, fbRes.body)
+                        activeCloudModelId = Self.cloudPq4aModelId
+                        finalRes = (tRes.status, tRes.body)
                     } else {
                         finalRes = (res.status, res.body)
                     }
@@ -976,17 +1130,21 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         } catch {
             if !preferCloudInitially && computeTarget == "auto" && Self.shouldFallbackLocalToCloudPq4a(status: 0, detail: error.localizedDescription) {
                 activeActivity = "Local unreachable · Switching to Cloud PQ4A..."
-                let cloudId = "ses_\(Int64(Date().timeIntervalSince1970 * 1000))_\(Int.random(in: 1000...9999))"
-                let fbObj = Self.buildSessionCreatePayload(sessionId: cloudId, title: titleStr, useCloud: true)
-                if let fbData = try? JSONSerialization.data(withJSONObject: fbObj),
-                   let fbStr = String(data: fbData, encoding: .utf8),
-                   let fbRes = try? await serverLink.performAuthenticatedRequest(
-                       hostId: hostId, method: "POST", path: "/api/session", query: nil, body: fbStr, timeoutMs: 20000
-                   ),
-                   fbRes.status >= 200 && fbRes.status < 300
-                {
-                    usedCloudFallback = true
-                    finalRes = (fbRes.status, fbRes.body)
+                for candidate in [Self.cloudFastPq4aModelId, Self.cloudPq4aModelId] {
+                    let cloudId = "ses_\(Int64(Date().timeIntervalSince1970 * 1000))_\(Int.random(in: 1000...9999))"
+                    let fbObj = Self.buildSessionCreatePayload(sessionId: cloudId, title: titleStr, useCloud: true, cloudModel: candidate)
+                    if let fbData = try? JSONSerialization.data(withJSONObject: fbObj),
+                       let fbStr = String(data: fbData, encoding: .utf8),
+                       let fbRes = try? await serverLink.performAuthenticatedRequest(
+                           hostId: hostId, method: "POST", path: "/api/session", query: nil, body: fbStr, timeoutMs: 20000
+                       ),
+                       fbRes.status >= 200 && fbRes.status < 300
+                    {
+                        usedCloudFallback = true
+                        activeCloudModelId = candidate
+                        finalRes = (fbRes.status, fbRes.body)
+                        break
+                    }
                 }
             }
             if finalRes == nil {
@@ -1070,7 +1228,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         isFollowingTail = true
         scrollToBottomActive = true
 
-        let wireModel = activeSessionUsingCloud ? Self.cloudPq4aModelId : Self.zeratulModelId
+        let wireModel = activeSessionUsingCloud ? activeCloudModelId : Self.zeratulModelId
         let makeBody = { (targetModel: String) -> String? in
             let msgId = "msg_\(UUID().uuidString.prefix(12))"
             let payload: [String: Any] = [
@@ -1105,7 +1263,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
                     activeActivity = "Switching to Cloud PQ4A..."
                     if await switchActiveSessionToCloudPq4a(hostId: hostId, sessionId: sessionId),
                        let activeSid = activeSessionId,
-                       let retryBody = makeBody(Self.cloudPq4aModelId),
+                       let retryBody = makeBody(activeCloudModelId),
                        let retryRes = try? await serverLink.performAuthenticatedRequest(
                            hostId: hostId,
                            method: "POST",
@@ -1135,7 +1293,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
                 activeActivity = "Switching to Cloud PQ4A..."
                 if await switchActiveSessionToCloudPq4a(hostId: hostId, sessionId: sessionId),
                    let activeSid = activeSessionId,
-                   let retryBody = makeBody(Self.cloudPq4aModelId),
+                   let retryBody = makeBody(activeCloudModelId),
                    let retryRes = try? await serverLink.performAuthenticatedRequest(
                        hostId: hostId,
                        method: "POST",
@@ -1305,11 +1463,39 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
             } else if type == "turn_error" {
                 settleStreaming()
                 let msg = (entry["error"] as? String) ?? (entry["message"] as? String) ?? "Turn error"
+                let hasStreamingAssistant = nodes.contains(where: { $0.kind == .assistant && !$0.text.isEmpty })
+                if !isInitialHydration,
+                   !hasStreamingAssistant,
+                   !activeSessionUsingCloud,
+                   computeTarget == "auto",
+                   !didAutoFallbackCurrentTurn,
+                   !lastUserPrompt.isEmpty,
+                   let hid = activeHostId,
+                   let sid = activeSessionId,
+                   Self.shouldFallbackLocalToCloudPq4a(status: 503, detail: msg)
+                {
+                    didAutoFallbackCurrentTurn = true
+                    activeActivity = "Local busy · Switching to Cloud PQ4A..."
+                    let retryPrompt = lastUserPrompt
+                    Task { @MainActor in
+                        if await self.switchActiveSessionToCloudPq4a(hostId: hid, sessionId: sid) {
+                            if self.nodes.last?.kind == .user && self.nodes.last?.text == retryPrompt {
+                                self.nodes.removeLast()
+                            }
+                            await self.sendPromptToActiveSession(retryPrompt)
+                        } else {
+                            self.sessionStatus = "error"
+                            self.turnStartedAt = nil
+                            self.activeActivity = ""
+                            self.appendErrorNode(msg)
+                        }
+                    }
+                    continue
+                }
                 sessionStatus = "error"
                 turnStartedAt = nil
                 activeActivity = ""
-                let alreadyShown = nodes.last?.kind == .error && nodes.last?.text == msg
-                if !alreadyShown {
+                if !nodes.contains(where: { $0.kind == .error && $0.text == msg }) {
                     appendErrorNode(msg)
                 }
             } else if type == "turn_event", let ev = entry["event"] as? [String: Any] {
@@ -1317,6 +1503,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
                 if tag == "Delta" {
                     let delta = (ev["text"] as? String) ?? ""
                     guard !delta.isEmpty else { continue }
+                    settleStreamingThinking(now: now, isInitialHydration: isInitialHydration)
                     sessionStatus = "running"
                     activeActivity = "Streaming..."
                     if let idx = nodes.indices.reversed().first(where: { nodes[$0].kind == .assistant && nodes[$0].streaming }) {
@@ -1331,10 +1518,51 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
                         ))
                     }
                 } else if tag == "ReasoningDelta" {
+                    let rDelta = (ev["text"] as? String) ?? ""
                     sessionStatus = "running"
-                    if activeActivity.isEmpty { activeActivity = "Thinking..." }
+                    activeActivity = "Thinking..."
+                    guard !rDelta.isEmpty else { continue }
+                    let lastBoundary = nodes.indices.reversed().first(where: { nodes[$0].kind == .user || nodes[$0].kind == .tool }) ?? -1
+                    if let idx = nodes.indices.reversed().first(where: { $0 > lastBoundary && nodes[$0].kind == .thinking && nodes[$0].streaming }) {
+                        nodes[idx].text += rDelta
+                    } else {
+                        nodes.append(TranscriptNode(
+                            id: "th_\(seq)",
+                            kind: .thinking,
+                            text: rDelta,
+                            expanded: !isInitialHydration,
+                            streaming: true,
+                            firstSeenAt: isInitialHydration ? now - 10 : now
+                        ))
+                    }
                 } else if tag == "Done" {
+                    settleStreamingThinking(now: now, isInitialHydration: isInitialHydration)
+                    let fullReasoning = ((ev["reasoning"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                     let full = (ev["text"] as? String) ?? ""
+                    let lastBoundary = nodes.indices.reversed().first(where: { nodes[$0].kind == .user || nodes[$0].kind == .tool }) ?? -1
+                    if !fullReasoning.isEmpty {
+                        if let thIdx = nodes.indices.reversed().first(where: { $0 > lastBoundary && nodes[$0].kind == .thinking }) {
+                            if nodes[thIdx].text.count < fullReasoning.count {
+                                nodes[thIdx].text = fullReasoning
+                            }
+                            nodes[thIdx].streaming = false
+                            if !nodes[thIdx].userToggledThinking { nodes[thIdx].expanded = false }
+                        } else {
+                            let thNode = TranscriptNode(
+                                id: "th_done_\(seq)",
+                                kind: .thinking,
+                                text: fullReasoning,
+                                expanded: false,
+                                streaming: false,
+                                firstSeenAt: isInitialHydration ? now - 10 : now
+                            )
+                            if let aIdx = nodes.indices.reversed().first(where: { $0 > lastBoundary && nodes[$0].kind == .assistant }) {
+                                nodes.insert(thNode, at: aIdx)
+                            } else {
+                                nodes.append(thNode)
+                            }
+                        }
+                    }
                     if let idx = nodes.indices.reversed().first(where: { nodes[$0].kind == .assistant && nodes[$0].streaming }) {
                         if !full.isEmpty { nodes[idx].text = full }
                         nodes[idx].streaming = false
@@ -1347,6 +1575,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
                         turnStartedAt = nil
                     }
                 } else if tag == "ToolCallStart" {
+                    settleStreamingThinking(now: now, isInitialHydration: isInitialHydration)
                     let cid = (ev["id"] as? String) ?? "tc_\(seq)"
                     let name = (ev["name"] as? String) ?? "tool"
                     let rawSummary = (ev["summary"] as? String) ?? (ev["preview"] as? String) ?? ""
@@ -1465,9 +1694,42 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         }
     }
 
+    private func settleStreamingThinking(now: CFTimeInterval, isInitialHydration: Bool) {
+        for i in nodes.indices where nodes[i].kind == .thinking && nodes[i].streaming {
+            nodes[i].streaming = false
+            if !isInitialHydration && nodes[i].thinkingDurationSec == nil {
+                nodes[i].thinkingDurationSec = max(0.1, now - nodes[i].firstSeenAt)
+            }
+            if !nodes[i].userToggledThinking {
+                nodes[i].expanded = false
+            }
+        }
+    }
+
     private func settleStreaming() {
+        let now = CACurrentMediaTime()
+        settleStreamingThinking(now: now, isInitialHydration: false)
         for i in nodes.indices {
             nodes[i].streaming = false
+        }
+    }
+
+    func ingestTestLogEntries(_ entries: [[String: Any]], isInitialHydration: Bool) {
+        applyLogEntries(entries, isInitialHydration: isInitialHydration)
+    }
+
+    func debugTranscriptSnapshot() -> [(kind: String, text: String, expanded: Bool, streaming: Bool)] {
+        nodes.map { n in
+            let k: String
+            switch n.kind {
+            case .user: k = "user"
+            case .thinking: k = "thinking"
+            case .assistant: k = "assistant"
+            case .tool: k = "tool"
+            case .system: k = "system"
+            case .error: k = "error"
+            }
+            return (kind: k, text: n.text, expanded: n.expanded, streaming: n.streaming)
         }
     }
 
@@ -1649,16 +1911,79 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
     private func ensureLayout(_ node: inout TranscriptNode, cardW: Float) {
         guard let atlas else { return }
         let usable = max(cardW - 28, 120)
-        if abs(node.layoutWidth - usable) < 0.5 && node.layoutTextLen == node.text.count && node.layoutExpanded == node.expanded {
+        if abs(node.layoutWidth - usable) < 0.5
+            && node.layoutTextLen == node.text.count
+            && node.layoutExpanded == node.expanded
+            && node.layoutStreaming == node.streaming
+        {
             return
         }
         node.layoutWidth = usable
         node.layoutTextLen = node.text.count
         node.layoutExpanded = node.expanded
+        node.layoutStreaming = node.streaming
         node.placed.removeAll(keepingCapacity: true)
         node.codePills.removeAll(keepingCapacity: true)
         node.tableSlabs.removeAll(keepingCapacity: true)
         let now = CACurrentMediaTime()
+
+        if node.kind == .thinking {
+            let showBody = node.expanded || node.streaming
+            if !showBody {
+                node.height = 38
+                return
+            }
+            let clean = node.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if clean.isEmpty {
+                node.height = 42
+                return
+            }
+            let lineH: Float = 16.5
+            let leftX: Float = 22
+            let maxLineW: Float = max(100, cardW - leftX - 14)
+            var wrappedLines: [String] = []
+            let spaceW = atlas.measureWidth(" ", style: .sansSmall)
+            for rawLine in clean.split(separator: "\n", omittingEmptySubsequences: false) {
+                let words = String(rawLine).split(separator: " ", omittingEmptySubsequences: false)
+                var current = ""
+                var currentW: Float = 0
+                for wSub in words {
+                    let word = String(wSub)
+                    let ww = atlas.measureWidth(word, style: .sansSmall)
+                    if !current.isEmpty && currentW + spaceW + ww > maxLineW {
+                        wrappedLines.append(current)
+                        current = word
+                        currentW = ww
+                    } else if current.isEmpty {
+                        current = word
+                        currentW = ww
+                    } else {
+                        current += " " + word
+                        currentW += spaceW + ww
+                    }
+                }
+                wrappedLines.append(current)
+            }
+            let maxLines = node.streaming ? 8 : 48
+            let visibleLines: ArraySlice<String> = wrappedLines.count > maxLines
+                ? wrappedLines.suffix(maxLines)
+                : wrappedLines[...]
+            var y: Float = 46
+            let glyphCol = node.streaming ? cIce : cMuted
+            let arr = node.streaming ? now : (node.firstSeenAt - 1)
+            for line in visibleLines {
+                var x = leftX
+                for sc in line.unicodeScalars {
+                    let e = atlas.entry(for: sc, style: .sansSmall)
+                    if x + e.advancePt > leftX + maxLineW + 4 { break }
+                    node.placed.append(PlacedGlyph(scalar: sc, style: .sansSmall, color: glyphCol, x: x, y: y, isCode: false, arrivedAt: arr))
+                    x += e.advancePt
+                }
+                y += lineH
+            }
+            node.height = max(56, y + 8)
+            return
+        }
 
         if node.kind == .tool {
             var h: Float = 36
@@ -2412,6 +2737,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
             if hitMenuComputeAutoRect.contains(pt) { return .menuComputeAuto }
             if hitMenuComputeLocalRect.contains(pt) { return .menuComputeLocal }
             if hitMenuComputeCloudRect.contains(pt) { return .menuComputeCloud }
+            if hitMenuComputeTeeRect.contains(pt) { return .menuComputeTee }
             if hitMenuVoiceModelRect.contains(pt) { return .menuVoiceModel }
             if hitMenuVoiceStyleRect.contains(pt) { return .menuVoiceStyle }
             if hitMenuVoiceSendRect.contains(pt) { return .menuVoiceSendOnRelease }
@@ -2444,6 +2770,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         for fb in hitFallbackCloudRects where fb.rect.contains(pt) { return .fallbackCloudError(fb.idx) }
         for dm in hitDismissRects where dm.rect.contains(pt) { return .dismissError(dm.idx) }
         for c in hitCopyRects where c.rect.insetBy(dx: -8, dy: -8).contains(pt) { return .copyMsg(c.idx) }
+        for th in hitThinkingRects where th.rect.contains(pt) { return .thinkingToggle(th.idx) }
         for t in hitToolRects where t.rect.contains(pt) { return .toolToggle(t.idx) }
         return .none
     }
@@ -2535,6 +2862,8 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
             setComputeTarget("local")
         case .menuComputeCloud:
             setComputeTarget("cloud")
+        case .menuComputeTee:
+            setComputeTarget("tee")
         case .menuVoiceModel:
             switchOrPrepareVoiceModel()
         case .menuVoiceStyle:
@@ -2595,6 +2924,11 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
             isFollowingTail = cui3d_bridge_scroll_follow_next(isFollowingTail, false, true, maxScrollY - scrollY)
             scrollVel = 0
             scrollToBottomActive = true
+        case .thinkingToggle(let idx):
+            if idx < nodes.count {
+                nodes[idx].userToggledThinking = true
+                nodes[idx].expanded.toggle()
+            }
         case .toolToggle(let idx):
             if idx < nodes.count { nodes[idx].expanded.toggle() }
         case .copyMsg(let idx):
@@ -2808,7 +3142,9 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
             ensureLayout(&nodes[i], cardW: w)
             heights.append(Int64(ceil(nodes[i].height + gap)))
         }
-        let hasActiveStream = nodes.contains(where: { $0.kind == .assistant && $0.streaming && !$0.text.isEmpty })
+        let hasActiveStream = nodes.contains(where: {
+            ($0.kind == .assistant || $0.kind == .thinking) && $0.streaming && !$0.text.isEmpty
+        })
         let showWaitCard = (sessionStatus == "running" && !hasActiveStream)
         if showWaitCard { heights.append(54) }
         for _ in approvals { heights.append(120) }
@@ -2832,6 +3168,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
             }
         }
 
+        hitThinkingRects.removeAll(keepingCapacity: true)
         hitToolRects.removeAll(keepingCapacity: true)
         hitCopyRects.removeAll(keepingCapacity: true)
         hitDismissRects.removeAll(keepingCapacity: true)
@@ -2870,6 +3207,64 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
                                 uvRect: e.uvRect, color: pg.color, clipRect: scrollClip
                             )
                             gCount += 1
+                        }
+                    }
+                } else if n.kind == .thinking {
+                    let showBody = n.expanded || n.streaming
+                    pushSlab(x: cardX, y: top, w: fullW, h: h, clip: scrollClip, fill: cWell, accent: cAccent, radius: 11, bevel: 0.45, kind: 1, border: n.streaming ? 0.46 : 0.20)
+                    pushSlab(x: cardX + 12, y: top + 12.5, w: 12, h: 12, clip: scrollClip, fill: cWell, accent: cAccent, kind: 3, morph: elapsed * (n.streaming ? 4.2 : 0), ringProg: n.streaming ? 0.62 : 1.0)
+
+                    let toggleLbl = showBody ? "Hide" : "Show"
+                    let toggleW = atlas.measureWidth(toggleLbl, style: .sansSmall)
+                    let toggleX = cardX + fullW - 14 - toggleW
+                    pushText(toggleLbl, x: toggleX, baselineY: top + 23, style: .sansSmall, color: cAccent, clip: scrollClip)
+                    hitThinkingRects.append((i, CGRect(x: CGFloat(cardX), y: CGFloat(top), width: CGFloat(fullW), height: CGFloat(showBody ? 38 : h))))
+
+                    let hdrPrefix: String
+                    if n.streaming {
+                        let liveSec = max(0.1, now - n.firstSeenAt)
+                        hdrPrefix = String(format: "Thinking · %.1fs", liveSec)
+                    } else if let dur = n.thinkingDurationSec {
+                        hdrPrefix = String(format: "Thought · %.1fs", dur)
+                    } else {
+                        hdrPrefix = "Thought"
+                    }
+                    pushText(hdrPrefix, x: cardX + 30, baselineY: top + 23, style: .sansSmall, color: n.streaming ? cIce : cInk, clip: scrollClip)
+
+                    if !showBody {
+                        let flatPreview = n.text
+                            .replacingOccurrences(of: "\n", with: " ")
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !flatPreview.isEmpty {
+                            let prefixW = atlas.measureWidth(hdrPrefix, style: .sansSmall)
+                            let previewX = cardX + 30 + prefixW + 8
+                            let availW = toggleX - previewX - 10
+                            if availW > 36 {
+                                let snippet = truncatedText(flatPreview, style: .sansSmall, maxWidth: availW)
+                                pushText(snippet, x: previewX, baselineY: top + 23, style: .sansSmall, color: cMuted, clip: scrollClip)
+                            }
+                        }
+                    } else {
+                        let barH = max(12, h - 44)
+                        pushSlab(x: cardX + 14, y: top + 34, w: 2, h: barH, clip: scrollClip, fill: SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, n.streaming ? 0.72 : 0.35), accent: cAccent, radius: 1, kind: 6, border: 0)
+                        var cxEnd: Float = cardX + 22
+                        var cyEnd: Float = top + 46
+                        for pg in n.placed {
+                            let e = atlas.entry(for: pg.scalar, style: pg.style)
+                            if e.sizePt.x > 0 && gCount < maxGlyphs {
+                                let sy = ((top + pg.y) * dpr).rounded() / dpr
+                                glyphPtr[gCount] = GlyphInstance(
+                                    dstRect: SIMD4<Float>(((cardX + pg.x + e.bearingPt.x) * dpr).rounded() / dpr, sy - e.bearingPt.y, e.sizePt.x, e.sizePt.y),
+                                    uvRect: e.uvRect, color: pg.color, clipRect: scrollClip
+                                )
+                                gCount += 1
+                            }
+                            cxEnd = cardX + pg.x + e.advancePt
+                            cyEnd = ((top + pg.y) * dpr).rounded() / dpr
+                        }
+                        if n.streaming {
+                            let pulse = 0.45 + 0.55 * sin(elapsed * 9.0)
+                            pushSlab(x: cxEnd + 2, y: cyEnd - 10.5, w: 2.5, h: 12.5, clip: scrollClip, fill: SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, pulse), accent: cIce, radius: 1.2, kind: 6, border: 0)
                         }
                     }
                 } else if n.kind == .assistant {
@@ -3036,13 +3431,17 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         let newX = vw - 92
         let menuX = vw - 50
 
+        let idleCloudLabel: String = {
+            guard activeSessionUsingCloud || computeTarget == "cloud" || computeTarget == "tee" else { return "" }
+            return (computeTarget == "tee" || activeCloudModelId == Self.cloudPq4aModelId) ? "Cloud TEE" : "Cloud PQ4A"
+        }()
         let hdrStatus = isVoiceDictating
             ? (voiceState == "transcribing" ? "Decoding..." : "Listening...")
-            : (!activeActivity.isEmpty ? activeActivity : ((activeSessionUsingCloud || computeTarget == "cloud") ? "Cloud PQ4A" : ""))
+            : (!activeActivity.isEmpty ? activeActivity : idleCloudLabel)
         if !hdrStatus.isEmpty {
             let statusMaxW = max(0, voiceHdrX - 118)
             let clippedStatus = truncatedText(hdrStatus, style: .monoStat, maxWidth: statusMaxW)
-            let hdrStatusClip = SIMD4<Float>(110, 0, voiceHdrX - 6, headerBottom)
+            let hdrStatusClip = SIMD4<Float>(110, 0, max(118, voiceHdrX - 6), headerBottom)
             if !clippedStatus.isEmpty {
                 pushText(clippedStatus, x: 112, baselineY: hdrY + 5, style: .monoStat, color: cAccent, clip: hdrStatusClip)
             }
@@ -3301,11 +3700,12 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
             hitMenuUnpairRect = CGRect(x: CGFloat(mx + 24 + hbW * 2), y: CGFloat(hbY), width: CGFloat(hbW), height: 32)
 
             my += 114
-            // Inference compute target card: Auto (Local -> Cloud PQ4A fallback) | Local | Cloud PQ4A
-            let usingCloudBadge = activeSessionUsingCloud || computeTarget == "cloud"
+            // Inference compute target card: Auto | Local | Cloud (fast TPU) | TEE (H100 CC)
+            let usingCloudBadge = activeSessionUsingCloud || computeTarget == "cloud" || computeTarget == "tee"
+            let isTeeBadge = usingCloudBadge && (computeTarget == "tee" || activeCloudModelId == Self.cloudPq4aModelId)
             pushSlab(x: mx, y: my, w: mw, h: 68, clip: fullClip, fill: cWell, accent: usingCloudBadge ? cOk : cAccent, radius: 12, kind: 1, border: 0.28)
             pushText("Inference", x: mx + 12, baselineY: my + 21, style: .sansBold, color: cInk, clip: fullClip)
-            let infBadgeLbl = usingCloudBadge ? "Cloud TEE" : "Local GPU"
+            let infBadgeLbl = usingCloudBadge ? (isTeeBadge ? "Cloud TEE" : "Cloud TPU") : "Local GPU"
             let infBadgeW = atlas.measureWidth(infBadgeLbl, style: .monoStat)
             let infPillW = infBadgeW + 14
             let infPillX = mx + mw - 8 - infPillW
@@ -3313,23 +3713,26 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
             pushText(infBadgeLbl, x: infPillX + 7, baselineY: my + 20.5, style: .monoStat, color: usingCloudBadge ? cOk : cAccent, clip: fullClip)
 
             let cbY = my + 33
-            let cbW = (mw - 32) / 3
+            let cbW = (mw - 34) / 4
             let computeTabs: [(key: String, label: String)] = [
                 ("auto", "Auto"),
                 ("local", "Local"),
-                ("cloud", "Cloud PQ4A")
+                ("cloud", "Cloud"),
+                ("tee", "TEE")
             ]
             for (ti, tab) in computeTabs.enumerated() {
-                let tx = mx + 8 + Float(ti) * (cbW + 8)
+                let tx = mx + 8 + Float(ti) * (cbW + 6)
                 let sel = (computeTarget == tab.key)
-                let tabAcc = (tab.key == "cloud" && sel) ? cOk : (sel ? cAccent : cMuted)
+                let isCloudTab = (tab.key == "cloud" || tab.key == "tee")
+                let tabAcc = (isCloudTab && sel) ? cOk : (sel ? cAccent : cMuted)
                 pushSlab(x: tx, y: cbY, w: cbW, h: 28, clip: fullClip, fill: sel ? cBtnPrim : cBtn, accent: tabAcc, radius: 8, kind: 2, border: sel ? 0.62 : 0.28)
                 let tw = atlas.measureWidth(tab.label, style: .monoStat)
-                pushText(tab.label, x: tx + (cbW - tw) * 0.5, baselineY: cbY + 18, style: .monoStat, color: sel ? (tab.key == "cloud" ? cOk : cIce) : cInk, clip: fullClip)
+                pushText(tab.label, x: tx + (cbW - tw) * 0.5, baselineY: cbY + 18, style: .monoStat, color: sel ? (isCloudTab ? cOk : cIce) : cInk, clip: fullClip)
                 let rect = CGRect(x: CGFloat(tx), y: CGFloat(cbY), width: CGFloat(cbW), height: 28)
                 if tab.key == "auto" { hitMenuComputeAutoRect = rect }
                 else if tab.key == "local" { hitMenuComputeLocalRect = rect }
-                else { hitMenuComputeCloudRect = rect }
+                else if tab.key == "cloud" { hitMenuComputeCloudRect = rect }
+                else { hitMenuComputeTeeRect = rect }
             }
 
             my += 76
@@ -3448,7 +3851,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
     private func syncAccessibilityOverlay(vw: Float, vh: Float, headerBottom: Float) {
         let hasUndo = (undoSnapshot != nil && !menuOpen && !isVoiceDictating)
         let lastNodeText = nodes.last?.text ?? ""
-        let sig = "\(Int(vw))x\(Int(vh))|\(menuOpen)|\(Int((menuAnim * 20).rounded()))|\(computeTarget)|\(activeSessionUsingCloud)|\(voiceModePinned)|\(Int((voiceCardAnim * 20).rounded()))|\(voiceState)|\(voiceStyle)|\(voiceSendOnRelease)|\(composerText.isEmpty)|\(sessionStatus)|\(hasUndo)|\(nodes.count)|\(lastNodeText.count)"
+        let sig = "\(Int(vw))x\(Int(vh))|\(menuOpen)|\(Int((menuAnim * 20).rounded()))|\(computeTarget)|\(activeSessionUsingCloud)|\(activeCloudModelId)|\(voiceModePinned)|\(Int((voiceCardAnim * 20).rounded()))|\(voiceState)|\(voiceStyle)|\(voiceSendOnRelease)|\(composerText.isEmpty)|\(sessionStatus)|\(hasUndo)|\(nodes.count)|\(lastNodeText.count)|\(hitThinkingRects.count)"
         guard sig != lastA11ySignature else { return }
         lastA11ySignature = sig
 
@@ -3469,6 +3872,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
             els.append(makeEl(label: "Inference Auto", id: "zeratul-compute-auto", rect: hitMenuComputeAutoRect, value: computeTarget == "auto" ? "1" : "0"))
             els.append(makeEl(label: "Inference Local", id: "zeratul-compute-local", rect: hitMenuComputeLocalRect, value: computeTarget == "local" ? "1" : "0"))
             els.append(makeEl(label: "Inference Cloud PQ4A", id: "zeratul-compute-cloud", rect: hitMenuComputeCloudRect, value: computeTarget == "cloud" ? "1" : "0"))
+            els.append(makeEl(label: "Inference Cloud TEE", id: "zeratul-compute-tee", rect: hitMenuComputeTeeRect, value: computeTarget == "tee" ? "1" : "0"))
             els.append(makeEl(label: "Voice model \(voiceActiveModelShort)", id: "zeratul-voice-model", rect: hitMenuVoiceModelRect))
             let styleTitle = voiceStyle == "prose" ? "Style: Prose" : (voiceStyle == "verbatim" ? "Style: Raw" : "Style: Code")
             els.append(makeEl(label: styleTitle, id: "zeratul-voice-style", rect: hitMenuVoiceStyleRect))
@@ -3489,6 +3893,15 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
 
         if let last = nodes.last {
             els.append(makeEl(label: last.text, id: "zeratul-last-message", rect: CGRect(x: 16, y: CGFloat(headerBottom + 16), width: CGFloat(vw - 32), height: 64), traits: .staticText))
+        }
+        if let th = hitThinkingRects.last, th.idx < nodes.count {
+            let expanded = nodes[th.idx].expanded || nodes[th.idx].streaming
+            els.append(makeEl(
+                label: expanded ? "Hide thinking trace" : "Show thinking trace",
+                id: "zeratul-thinking-toggle",
+                rect: th.rect,
+                value: expanded ? "1" : "0"
+            ))
         }
         if let fb = hitFallbackCloudRects.last {
             els.append(makeEl(label: "Cloud PQ4A", id: "zeratul-error-cloud-fallback", rect: fb.rect))
