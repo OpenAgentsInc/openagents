@@ -23,6 +23,7 @@ import {
   QWEN4_DFLASH2_CONFIG_COMPANION,
   QWEN4_MODEL_CATALOG,
   QWEN4_MODEL_DIR_NAME,
+  QWEN4_PQ4A_V37_LORA_REL_PATH,
   QWEN4_RADIXARK_BASE_DFLASH2_BYTES,
   getVariantById,
   type PsionicModelVariant,
@@ -381,11 +382,19 @@ export function resolveSharedQwen4Paths(
     dflashDir = null;
   }
 
-  const pq4aLoraCandidate = path.join(
+  const explicitLoraEnv = env["OA_PSIONIC_QWEN4_LORA"]?.trim() || "";
+  const v37LoraCandidate = path.join(modelDir, QWEN4_PQ4A_V37_LORA_REL_PATH);
+  const v35LoraCandidate = path.join(
     modelDir,
     "psionic-surgical-lora",
     "adapter_model.safetensors",
   );
+  const pq4aLoraCandidate =
+    explicitLoraEnv && isNonEmptyFile(explicitLoraEnv)
+      ? explicitLoraEnv
+      : isNonEmptyFile(v37LoraCandidate)
+        ? v37LoraCandidate
+        : v35LoraCandidate;
   const pq4aLoraPresent = isNonEmptyFile(pq4aLoraCandidate);
 
   const prefixCacheDir =

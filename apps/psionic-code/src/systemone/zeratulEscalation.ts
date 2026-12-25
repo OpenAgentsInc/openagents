@@ -25,6 +25,10 @@ import type {
   WorkspaceToolContext,
   toWireToolDefinitions
 } from "../tools/workspaceTools.ts"
+import {
+  pinLocalPsionicSidecar,
+  unpinLocalPsionicSidecar
+} from "../runtime/localPsionicProcessControl.ts"
 import type { PrefixAwareTurnLoopHost } from "./turnSystemOneHelpers.ts"
 
 export function maybeRunZeratulProactiveEscalationEffect(input: {
@@ -131,20 +135,22 @@ export function maybeRunZeratulProactiveEscalationEffect(input: {
 
     const subagentTimeoutMs =
       remainingTurnMs !== undefined
-        ? Math.min(280_000, Math.max(40_000, remainingTurnMs - 28_000))
-        : 240_000
+        ? Math.min(340_000, Math.max(45_000, remainingTurnMs - 24_000))
+        : 300_000
     const subagentSignal = input.signal
       ? AbortSignal.any([input.signal, AbortSignal.timeout(subagentTimeoutMs)])
       : AbortSignal.timeout(subagentTimeoutMs)
 
     const spentBefore = delegationHost.getSessionSpentUsd()
     const t0 = Date.now()
+    pinLocalPsionicSidecar(8093)
     const outcome = yield* agentTool
       .executeWithHooks(rawArgs, input.toolContext, {
         signal: subagentSignal,
         fetchImpl: input.fetchImpl
       })
       .pipe(
+        Effect.ensuring(Effect.sync(() => unpinLocalPsionicSidecar(8093))),
         Effect.catchCause((cause) =>
           Effect.succeed({
             ok: false,

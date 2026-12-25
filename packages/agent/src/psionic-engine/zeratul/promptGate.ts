@@ -523,6 +523,7 @@ export function extractPromptAcceptanceContract(rawPrompt: string): PromptAccept
 export function isStrictlyReadOnlyForPromptGate(command: string): boolean {
   const trimmed = command.replace(GREP_QUOTED_PATTERN_RE, "grep PATTERN").trim()
   if (trimmed.length === 0) return false
+  if (/\b(?:rm|mv|cp|mkdir|rmdir|touch|chmod|chown|ln|truncate)\b/.test(trimmed)) return false
   if (!isReadOnlyBashCommand(trimmed)) return false
   if (/\bgit\s+(?:-C\s+\S+\s+|--git-dir=\S+\s+)?update-ref\b/i.test(trimmed)) return false
   if (SUBSTANTIVE_DAEMON_OR_SETUP_RE.test(trimmed)) return false

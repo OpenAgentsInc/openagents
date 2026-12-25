@@ -511,6 +511,84 @@ describe("Zeratul v0 — Deliverable 2: ZEALOT_SYSTEM_ONE_PACK, Warm ZCT1 Discov
     expect(fallbackReady.state).toBe("layer1-fallback")
     expect(fallbackReady.baseUrl).toBeNull()
   })
+
+  it("prefers Ironwood PQ4A v37_L11_24 LoRA and calibrated v3.2/v3.3 8-cartridge Zeratul stack when staged on disk", async () => {
+    const tmpHome = makeTempDir("oa-ironwood-v37-home-")
+    seedSyntheticInstalledPq4a(tmpHome)
+    const { QWEN4_PQ4A_V37_LORA_REL_PATH, ZEALOT_ZERATUL_CALIBRATED_V33_CARTRIDGES } = await import(
+      "@openagentsinc/agent/sidecars/catalog.ts"
+    )
+    const { resolveSharedQwen4Paths } = await import(
+      "@openagentsinc/agent/sidecars/qwen4LocalPaths.ts"
+    )
+    const v37Path = path.join(
+      tmpHome,
+      ".openagents",
+      "models",
+      "qwen4-35b-a3b",
+      QWEN4_PQ4A_V37_LORA_REL_PATH
+    )
+    fs.mkdirSync(path.dirname(v37Path), { recursive: true })
+    fs.writeFileSync(v37Path, "V37_QKV_LOCKED_STUB", "utf8")
+    const v35Path = path.join(
+      tmpHome,
+      ".openagents",
+      "models",
+      "qwen4-35b-a3b",
+      "psionic-surgical-lora",
+      "adapter_model.safetensors"
+    )
+    fs.mkdirSync(path.dirname(v35Path), { recursive: true })
+    fs.writeFileSync(v35Path, "V35_STUB", "utf8")
+
+    const qwenPaths = resolveSharedQwen4Paths({ homeDir: tmpHome, env: {} })
+    expect(qwenPaths.pq4aLoraPresent).toBe(true)
+    expect(qwenPaths.pq4aLoraPath).toBe(v37Path)
+    expect(ZEALOT_ZERATUL_CALIBRATED_V33_CARTRIDGES).toHaveLength(8)
+    expect(ZEALOT_ZERATUL_CALIBRATED_V33_CARTRIDGES[0]?.id).toBe("oa.zealot.route.v3.2")
+    expect(ZEALOT_ZERATUL_CALIBRATED_V33_CARTRIDGES[1]?.id).toBe("oa.zealot.verify.v3.2")
+    expect(ZEALOT_ZERATUL_CALIBRATED_V33_CARTRIDGES[2]?.id).toBe("oa.zealot.flag-sec.v3.3")
+    expect(ZEALOT_ZERATUL_CALIBRATED_V33_CARTRIDGES[3]?.id).toBe("oa.zealot.flag-bug.v3.3")
+
+    // Verify oa-containers runContainerEdit supports Hashline `edits: [{ startAnchor, endAnchor, op, content }]`
+    const { runContainerEdit } = await import(
+      "../plugins/first-party/oa-containers/src/workspaceRouter.ts"
+    )
+    const { formatHashline } = await import("@openagentsinc/agent/tools/workspace/hashline.ts")
+    const originalTex = ["line one", "curious riotous line", "line three"].join("\n")
+    const line2Anchor = formatHashline(2, "curious riotous line").split("|")[0]!.trim()
+    let writtenBytes = ""
+    const editOut = await runContainerEdit(
+      JSON.stringify({
+        filePath: "/app/input.tex",
+        edits: [
+          {
+            startAnchor: line2Anchor,
+            endAnchor: line2Anchor,
+            op: "replace",
+            content: "odd rowdy line"
+          }
+        ]
+      }),
+      {
+        containerName: "oa-tb-mock",
+        dockerBin: "docker",
+        dockerHost: null,
+        containerWorkdir: "/app",
+        hostMirrorDir: tmpHome,
+        launcherDir: tmpHome
+      },
+      async (req) => {
+        if (req.stdinBuffer) {
+          writtenBytes = req.stdinBuffer.toString("utf8")
+          return { exitCode: 0, stdout: Buffer.alloc(0), stderr: "", timedOut: false }
+        }
+        return { exitCode: 0, stdout: Buffer.from(originalTex, "utf8"), stderr: "", timedOut: false }
+      }
+    )
+    expect(editOut.ok).toBe(true)
+    expect(writtenBytes).toBe(["line one", "odd rowdy line", "line three"].join("\n"))
+  })
 })
 
 function encodeOpenAiSse(payload: {

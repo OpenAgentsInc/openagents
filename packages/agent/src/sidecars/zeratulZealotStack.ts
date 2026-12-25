@@ -18,7 +18,9 @@ import {
   ZEALOT_CARTRIDGES_V2_COMPANIONS,
   ZEALOT_GATE_96M_Q8_V1_VARIANT,
   ZEALOT_GATE_MODEL_DIR_NAME,
+  ZEALOT_ZERATUL_CALIBRATED_V33_CARTRIDGES,
   type PsionicCompanionFile,
+  type ZealotPinnedCartridgeSpec,
 } from "./catalog.ts";
 import {
   ZEALOT_SYSTEM_ONE_PACK,
@@ -49,7 +51,7 @@ export interface ZeratulZealotDiskInspection {
   readonly tokenizerPath: string | null;
   readonly tokenizerSha256: string | null;
   readonly cartridgesDir?: string | null | undefined;
-  readonly cartridgePackGeneration?: "v3.2" | "v2" | "none" | undefined;
+  readonly cartridgePackGeneration?: "v3.3" | "v3.2" | "v2" | "none" | undefined;
   readonly cartridges: readonly VerifiedZealotCartridgeOnDisk[];
   readonly missingItems: readonly string[];
   readonly allArtifactsReady: boolean;
@@ -101,13 +103,6 @@ function computeSmallFileSha256Sync(filePath: string, maxBytes = 256 * 1024 * 10
 
 export function buildLoopbackZealotBaseUrl(port: number = DEFAULT_ZEALOT_GATE_PORT): string {
   return `http://${LOOPBACK_IPV4}:${port}`;
-}
-
-interface ZealotPinnedCartridgeSpec {
-  readonly id: string;
-  readonly fileName: string;
-  readonly expectedBytes: number;
-  readonly sha256: string;
 }
 
 /**
@@ -232,23 +227,19 @@ function ensureFlatCartridgeStagingDir(
 
 export function resolveExistingZealotCartridgePath(
   modelsRootDir: string,
-  companion: PsionicCompanionFile,
+  companion: Pick<PsionicCompanionFile, "id" | "fileName" | "expectedBytes"> | ZealotPinnedCartridgeSpec,
 ): string | null {
+  const baseDir = path.join(modelsRootDir, ZEALOT_GATE_MODEL_DIR_NAME);
   const candidates = [
-    path.join(modelsRootDir, ZEALOT_GATE_MODEL_DIR_NAME, "cartridges-v2", companion.fileName),
-    path.join(
-      modelsRootDir,
-      ZEALOT_GATE_MODEL_DIR_NAME,
-      "cartridges-v2-psionic-native",
-      companion.id,
-      companion.fileName,
-    ),
-    path.join(
-      modelsRootDir,
-      ZEALOT_GATE_MODEL_DIR_NAME,
-      "cartridges-v2-psionic-native",
-      companion.fileName,
-    ),
+    path.join(baseDir, "cartridges-v3.3-calibrated8", companion.fileName),
+    path.join(baseDir, "cartridges-v3.3-pack", companion.id, companion.fileName),
+    path.join(baseDir, "cartridges-v3.3-pack", companion.fileName),
+    path.join(baseDir, "cartridges-v3.2-active8", companion.fileName),
+    path.join(baseDir, "cartridges-v3.2-pack", companion.id, companion.fileName),
+    path.join(baseDir, "cartridges-v3.2-pack", companion.fileName),
+    path.join(baseDir, "cartridges-v2", companion.fileName),
+    path.join(baseDir, "cartridges-v2-psionic-native", companion.id, companion.fileName),
+    path.join(baseDir, "cartridges-v2-psionic-native", companion.fileName),
   ];
   for (const candidate of candidates) {
     try {
@@ -330,27 +321,53 @@ export function inspectZeratulZealotStackOnDisk(opts: {
     missingItems.push(ZEALOT_BPE_32K_COMPANION.fileName);
   }
 
-  // Prefer Ironwood Day-2 ZCT1 v3.2 + v3 8-head active pack when verified on disk;
-  // fall back cleanly to Wave-1 v2 5-head companions.
-  const v32Verified: VerifiedZealotCartridgeOnDisk[] = [];
-  for (const spec of ZEALOT_ACTIVE_V32_CARTRIDGES) {
-    const foundV32 = resolvePinnedV32CartridgePath(modelsRootDir, spec);
-    if (!foundV32) break;
-    v32Verified.push({
+  // Prefer Ironwood calibrated v3.2/v3.3 8-head pack first, then Day-2 v3.2 active-8 pack,
+  // falling back cleanly to Wave-1 v2 5-head companions.
+  const calibratedV33Verified: VerifiedZealotCartridgeOnDisk[] = [];
+  for (const spec of ZEALOT_ZERATUL_CALIBRATED_V33_CARTRIDGES) {
+    const foundPath = resolveExistingZealotCartridgePath(modelsRootDir, spec);
+    if (!foundPath) break;
+    const sha = computeSmallFileSha256Sync(foundPath);
+    if (sha !== spec.sha256) break;
+    calibratedV33Verified.push({
       id: spec.id,
       fileName: spec.fileName,
-      path: foundV32,
+      path: foundPath,
       bytes: spec.expectedBytes,
-      sha256: spec.sha256,
+      sha256: sha,
       verified: true,
     });
   }
 
+  const v32Verified: VerifiedZealotCartridgeOnDisk[] = [];
+  if (calibratedV33Verified.length !== ZEALOT_ZERATUL_CALIBRATED_V33_CARTRIDGES.length) {
+    for (const spec of ZEALOT_ACTIVE_V32_CARTRIDGES) {
+      const foundV32 = resolvePinnedV32CartridgePath(modelsRootDir, spec);
+      if (!foundV32) break;
+      v32Verified.push({
+        id: spec.id,
+        fileName: spec.fileName,
+        path: foundV32,
+        bytes: spec.expectedBytes,
+        sha256: spec.sha256,
+        verified: true,
+      });
+    }
+  }
+
   let cartridges: readonly VerifiedZealotCartridgeOnDisk[] = [];
   let cartridgesDir: string | null = null;
-  let cartridgePackGeneration: "v3.2" | "v2" | "none" = "none";
+  let cartridgePackGeneration: "v3.3" | "v3.2" | "v2" | "none" = "none";
 
-  if (v32Verified.length === ZEALOT_ACTIVE_V32_CARTRIDGES.length) {
+  if (calibratedV33Verified.length === ZEALOT_ZERATUL_CALIBRATED_V33_CARTRIDGES.length) {
+    const staged = ensureFlatCartridgeStagingDir(
+      path.join(modelDir, "cartridges-v3.3-calibrated8"),
+      calibratedV33Verified,
+    );
+    cartridges = staged.stagedEntries;
+    cartridgesDir = staged.dir;
+    cartridgePackGeneration = "v3.3";
+  } else if (v32Verified.length === ZEALOT_ACTIVE_V32_CARTRIDGES.length) {
     const staged = ensureFlatCartridgeStagingDir(
       path.join(modelDir, "cartridges-v3.2-active8"),
       v32Verified,
@@ -648,12 +665,21 @@ async function spawnOrAttachZealotGateServer(opts: {
       ? path.dirname(opts.disk.cartridges[0]!.path)
       : path.join(opts.disk.modelDir, "cartridges-v2"));
 
+  const explicitCartridgeArgs = opts.disk.cartridges
+    .slice(0, 8)
+    .flatMap((c) => ["--cartridge", c.path]);
+
+  const configCandidate = path.join(opts.disk.modelDir, "config.json");
+  const hasConfig = fs.existsSync(configCandidate);
+
   const spawnArgs = [
     "--model",
     opts.disk.trunkPath!,
+    ...(hasConfig ? ["--config", configCandidate] : []),
     ...(opts.disk.tokenizerPath ? ["--zbpe", opts.disk.tokenizerPath] : []),
     "--cartridges-dir",
     cartridgesDir,
+    ...explicitCartridgeArgs,
     "--host",
     LOOPBACK_IPV4,
     "--port",
@@ -661,15 +687,30 @@ async function spawnOrAttachZealotGateServer(opts: {
   ];
 
   registerManagedZealotExitHook();
-  const child = spawn(opts.disk.binaryPath, spawnArgs, {
-    stdio: "ignore",
-    detached: false,
-    env: {
-      ...opts.env,
-      ZEALOT_MODEL_DIR: opts.disk.modelDir,
-      ZEALOT_CARTRIDGES_DIR: cartridgesDir,
-    },
-  });
+  const child =
+    process.platform !== "win32"
+      ? spawn(
+          "/bin/sh",
+          ["-c", 'trap "" PIPE; exec "$0" "$@"', opts.disk.binaryPath, ...spawnArgs],
+          {
+            stdio: "ignore",
+            detached: false,
+            env: {
+              ...opts.env,
+              ZEALOT_MODEL_DIR: opts.disk.modelDir,
+              ZEALOT_CARTRIDGES_DIR: cartridgesDir,
+            },
+          },
+        )
+      : spawn(opts.disk.binaryPath, spawnArgs, {
+          stdio: "ignore",
+          detached: false,
+          env: {
+            ...opts.env,
+            ZEALOT_MODEL_DIR: opts.disk.modelDir,
+            ZEALOT_CARTRIDGES_DIR: cartridgesDir,
+          },
+        });
   child.unref?.();
   managedZealotProcess = {
     port: targetPort,

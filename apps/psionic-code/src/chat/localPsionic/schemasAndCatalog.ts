@@ -12,7 +12,10 @@ import {
   resolveBundledPsionicBinDirs,
   resolveExecutableInDirs
 } from "@openagentsinc/agent/sidecars/binaryResolver.ts"
-import type { PsionicCompanionFile } from "@openagentsinc/agent/sidecars/catalog.ts"
+import {
+  QWEN4_PQ4A_V37_LORA_SHA256,
+  type PsionicCompanionFile
+} from "@openagentsinc/agent/sidecars/catalog.ts"
 import { tryReuseLocalModelBlob } from "@openagentsinc/agent/sidecars/modelCacheReuse.ts"
 import type { PlannedLocalModelPack } from "@openagentsinc/agent/sidecars/modelPacks.ts"
 import { resolveSharedQwen4Paths } from "@openagentsinc/agent/sidecars/qwen4LocalPaths.ts"
@@ -47,6 +50,7 @@ import {
 
 export const PQ4A_LORA_DOWNLOAD_URL =
   "https://huggingface.co/OpenAgents/psionic-qwen4-abliterated/resolve/c7a246f5b6205fe4f47983460d6179618128955c/adapter_model.safetensors" as const
+export const PQ4A_V37_LORA_SHA256 = QWEN4_PQ4A_V37_LORA_SHA256
 export const PQ4A_LORA_SHA256 =
   "8872c9f5cadfda57e4cd0f9740fbfe5371e10fde0d15f013c13bbf6444bb795a" as const
 export const PQ4A_V24_LORA_SHA256 =
@@ -99,6 +103,16 @@ export function inspectInstalledPq4aLoraCheckpoint(
       } else {
         sha256 = createHash("sha256").update(fs.readFileSync(loraPath)).digest("hex")
         loraShaCache.set(loraPath, { mtimeMs: st.mtimeMs, size: st.size, sha256 })
+      }
+    }
+    if (sha256 === PQ4A_V37_LORA_SHA256) {
+      return {
+        status: "latest",
+        releaseId: "pq4a-1224-v37",
+        releaseLabel: "PQ4A 1224",
+        checkpointTag: "v37_L11_24",
+        sha256,
+        bytes: st.size
       }
     }
     if (sha256 === PQ4A_LORA_SHA256) {
@@ -416,11 +430,14 @@ export function discoverInstalledLocalPsionicModels(
       path.join(modelsDir, "qwen4-35b-a3b", "psionic-surgical-lora", "adapter_model.safetensors")
     const pq4aInstalled = qwen4.pq4aLoraPresent
     const ckpt = pq4aInstalled ? inspectInstalledPq4aLoraCheckpoint(pq4aLoraPath) : undefined
+    const isV37 = ckpt?.releaseId === "pq4a-1224-v37"
     const pq4aLabel = !pq4aInstalled
       ? "PQ4A 1217 — Psionic Qwen 4 Abliterated (Local · downloads 86 MB LoRA)"
       : ckpt?.status === "previous-supported"
         ? "PQ4A 1214 — Psionic Qwen 4 Abliterated (Local · v24_L11_24 · 1217 update in /models)"
-        : "PQ4A 1217 — Psionic Qwen 4 Abliterated (Local · v35_L11_24)"
+        : isV37
+          ? "PQ4A 1224 — Psionic Qwen 4 Abliterated (Local · v37_L11_24)"
+          : "PQ4A 1217 — Psionic Qwen 4 Abliterated (Local · v35_L11_24)"
 
     found.push({
       id: "local/pq4a",
@@ -434,7 +451,7 @@ export function discoverInstalledLocalPsionicModels(
       loraPath: pq4aLoraPath,
       loraInstalled: pq4aInstalled,
       loraDownloadUrl: PQ4A_LORA_DOWNLOAD_URL,
-      loraSha256: PQ4A_LORA_SHA256,
+      loraSha256: isV37 ? PQ4A_V37_LORA_SHA256 : PQ4A_LORA_SHA256,
       port: 8093,
       kind: "pq4a"
     })

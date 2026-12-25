@@ -492,6 +492,40 @@ export const parseOpenAgentsModelCatalogPricing = (
   return out
 }
 
+/**
+ * Returns true for any third-party proprietary frontier model (Google Gemini,
+ * Anthropic Claude, OpenAI GPT / o-series) — including OpenAgents Cloud aliases
+ * (`openagents/neon`, `openagents/carbon`, `openagents/helium`).
+ *
+ * Per strict owner benchmark policy (2026-12-24), third-party frontier models MUST
+ * ALWAYS be priced at their published vendor GA On-Demand list rates in `BUILTIN_PRICING_RULES`
+ * and NEVER overridden by discounted gateway/catalog rates from `/api/v1/models`.
+ */
+export const isThirdPartyVendorGaModel = (normModel: string): boolean => {
+  const m = normModel.trim().toLowerCase()
+  return (
+    m.startsWith("google/") ||
+    m.includes("gemini") ||
+    m === "openagents/neon" ||
+    m === "neon" ||
+    m === "openagents/carbon" ||
+    m === "carbon" ||
+    m === "openagents/helium" ||
+    m === "helium" ||
+    m.startsWith("anthropic/") ||
+    m.includes("claude") ||
+    m.startsWith("openai/") ||
+    m.startsWith("gpt-") ||
+    m.includes("/gpt-") ||
+    m === "o1" ||
+    m.startsWith("o1-") ||
+    m === "o3" ||
+    m.startsWith("o3-") ||
+    m === "o4" ||
+    m.startsWith("o4-")
+  )
+}
+
 export const resolveTBenchModelPricing = (input: {
   readonly model: string
   readonly provider?: string | undefined
@@ -503,7 +537,9 @@ export const resolveTBenchModelPricing = (input: {
   const ov = input.overrides
 
   let base: TBenchPricingRates | undefined
-  const liveHit = input.liveCatalogPricing?.get(normModel)
+  const liveHit = isThirdPartyVendorGaModel(normModel)
+    ? undefined
+    : input.liveCatalogPricing?.get(normModel)
   if (liveHit) {
     base = liveHit
   } else {

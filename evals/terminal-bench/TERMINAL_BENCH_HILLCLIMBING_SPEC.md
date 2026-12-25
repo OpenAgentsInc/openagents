@@ -386,6 +386,8 @@ Every Rung 1, Rung 2, or Rung 3 experiment (whether **promoted** OR **rolled bac
 }
 ```
 
+> **Mandatory GA List Pricing Rule (Owner, 2026-12-24):** All `apiCostUsd`, `costUsd`, `costPerTaskUsd`, and prose cost citations for third-party models (`google/gemini-*`, `anthropic/claude-*`, `openai/gpt-*`) MUST be calculated strictly from **published vendor GA On-Demand list rates** (`packages/agent/src/tbench/tbenchPareto.ts` `isThirdPartyVendorGaModel` -> `BUILTIN_PRICING_RULES`), even when inference routes through `https://openagents.com/api/v1`. Never record, cite, or compare against discounted OpenAgents API / wholesale / subscription / credit prices.
+
 #### B. Structured Scientific Lessons Registry (`evals/terminal-bench/lessons/tbench-lessons-log.md`)
 
 Every notable empirical finding is distilled into one of two canonical record types in [`lessons/tbench-lessons-log.md`](lessons/tbench-lessons-log.md):

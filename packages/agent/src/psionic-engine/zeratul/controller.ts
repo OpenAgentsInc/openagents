@@ -707,19 +707,38 @@ export class ZeratulTurnController {
             keptLineCount: pruned.keptLineCount
           })
 
-          if (!readOnlyBash && !explicitVerify && !maskedAfterEdit && exec.ok) {
+          const isExploratoryZeroMatchProbe =
+            /^\s*(?:which|command\s+-v|type|pgrep|grep|egrep|fgrep|rg)\b/i.test(command)
+          const postEditNonZeroTargetCheck =
+            readOnlyBash &&
+            !exec.ok &&
+            self.memory.getEditEpoch() > 0 &&
+            self.system2Escalations > 0 &&
+            !isExploratoryZeroMatchProbe
+
+          if (!readOnlyBash && !maskedAfterEdit && exec.ok) {
             self.memory.recordShellMutation({
               command: command || "bash",
               outputExcerpt: pruned.prunedText
             })
+            if (explicitVerify) {
+              self.memory.recordVerification({
+                command: command || "bash",
+                exitCode,
+                prunedOutput: pruned.prunedText,
+                rawLineCount: pruned.rawLineCount,
+                keptLineCount: pruned.keptLineCount
+              })
+            }
           } else if (
             explicitVerify ||
             maskedAfterEdit ||
-            (readOnlyBash && exec.ok && self.memory.getEditEpoch() > 0)
+            (readOnlyBash && exec.ok && self.memory.getEditEpoch() > 0) ||
+            postEditNonZeroTargetCheck
           ) {
             self.memory.recordVerification({
               command: command || "bash",
-              exitCode,
+              exitCode: !exec.ok && exitCode === 0 ? 1 : exitCode,
               prunedOutput: pruned.prunedText,
               rawLineCount: pruned.rawLineCount,
               keptLineCount: pruned.keptLineCount
@@ -782,6 +801,7 @@ export class ZeratulTurnController {
 
   shouldForcePostEscalationSynthesis(): boolean {
     if (this.system2Escalations <= 0) return false
+    if (!this.memory.isSystem2SpecialistVerifiedComplete()) return false
     if (!this.promptGate.isSatisfied()) return false
     const roundsSince = this.memory.getRoundsSinceSystem2Escalation()
     if (roundsSince === undefined || roundsSince < 2) return false
@@ -813,13 +833,20 @@ export class ZeratulTurnController {
         Boolean(latestVer?.passed) &&
         self.promptGate.isSatisfied()
 
+      const activelyVerifyingLocalEdits =
+        editsThisTurn > 0 &&
+        failedVerifies === 0 &&
+        self.memory.getConsecutiveReadOnlyRounds() < 4 &&
+        self.verifyRejects === 0
+      const deepFrontierMinRound = activelyVerifyingLocalEdits ? 7 : 4
+
       let trigger: ZeratulProactiveEscalationDecision["trigger"] | undefined
       let reason = ""
 
       if (
         input.routeDecision.route === "DEEP_FRONTIER" &&
-        input.routeDecision.confidence >= 0.68 &&
-        input.roundIndex >= 1 &&
+        input.routeDecision.confidence >= 0.72 &&
+        input.roundIndex >= deepFrontierMinRound &&
         !hasCleanPostEditVerify
       ) {
         trigger = "deep_frontier_route"
@@ -902,7 +929,7 @@ export class ZeratulTurnController {
         "",
         "[Execution Contract]",
         `1. Complete and verify the entire Objective inside ${workspaceDir} using bash, read, edit, and write (pass git -c user.name=... -c user.email=... inline rather than mutating .git/config).`,
-        "2. For binary/SQLite/hex/math/LaTeX/optimization or scheduling tasks, write and run ONE deterministic script to compute exact outputs and verify every threshold.",
+        "2. For multi-DB (ERP/MES/WMS), spreadsheet/proteomics, 3D CAD (FreeCAD/Part), image-layout, cryptanalysis, binary/SQLite, or optimization tasks: run ONE batch discovery Python script first (dumping all DB schemas/tables/sample rows, object dir() APIs, CLI flags, or image/cipher stats in 1 call) instead of probing one table/file per turn, then write and execute ONE deterministic solver + end-to-end invariant check verifying every target output file, accuracy/SLA threshold, and CLI stdout/exit-code contract.",
         `3. Detach any required background daemons cleanly (setsid ... </dev/null >/tmp/daemon.log 2>&1 &). When the prompt specifies \`<user>@<host>:<path>\`, create/unlock OS user \`<user>\`, map non-loopback \`<host>\` to \`127.0.0.1\` in \`/etc/hosts\`, grant \`<user>\` write ownership on target repo & webroot, and run an end-to-end \`/tmp/selftest_*\` check AS \`<user>@<host>\` (never substitute \`root@\` or local path clone). Remove temporary \`/tmp/*\` artifacts & test SSH keys (and on conditional future-user-push tasks, reset the smoke test commit/file while preserving the bare repo \`symbolic-ref HEAD\`, hooks, permissions, and live daemons), then finish with ONE 100% read-only liveness & integrity check.`,
         "4. Return a concise (< 200 words) factual summary of modified files, exact principals/URLs tested, and final read-only verification outputs."
       ].join("\n")
@@ -953,16 +980,23 @@ export class ZeratulTurnController {
         rawLineCount: pruned.rawLineCount,
         keptLineCount: pruned.keptLineCount
       })
-      if (input.ok) {
-        self.memory.clearCachedFiles()
-        self.init.fileStateCache?.clear()
+      self.memory.clearCachedFiles()
+      self.init.fileStateCache?.clear()
+      const incompleteSpecialist =
+        !input.ok ||
+        /\b(?:progress\s+so\s+far|incomplete|not\s+yet\s+complete|still\s+need\s+to|remaining\s+steps?|falls?\s+(?:far\s+)?short|stopped\s+after|escalation\s+interrupted)\b/i.test(
+          input.rawOutput
+        )
+      if (input.ok || input.rawOutput.trim().length > 0) {
         self.memory.recordShellMutation({
           command: "agent(tier=escalate)",
           outputExcerpt: pruned.prunedText
         })
+      }
+      if (input.ok) {
         self.promptGate.observeExternalSpecialistMutation(input.rawOutput || pruned.prunedText)
         const promptGateActive = self.promptGate.hasActiveContract()
-        if (!promptGateActive) {
+        if (!promptGateActive && !incompleteSpecialist) {
           self.memory.recordVerification({
             command: "agent(tier=escalate)",
             exitCode: 0,
@@ -979,11 +1013,26 @@ export class ZeratulTurnController {
             readOnly: false
           }
         ])
-        self.memory.noteSystem2SpecialistCompleted(pruned.prunedText)
+        self.memory.noteSystem2SpecialistCompleted(pruned.prunedText, !incompleteSpecialist)
         self.memory.setPendingVerifyDirective(
           promptGateActive
             ? "System-Two specialist finished editing the workspace. Do NOT overwrite working files — directly verify every remaining [PromptGate] check via `bash` (exact protocol/interface check + final 100% read-only liveness & integrity check with zero subsequent mutations) before stopping."
-            : "System-Two specialist has ALREADY implemented, verified, and cleaned up the workspace (see SpecialistVerifiedSummary and [RecentToolOutputs]). Do NOT overwrite working files created by the specialist — run at most ONE quick read-only `ls`/`stat` check if needed, or emit your concise final summary immediately with NO tool calls."
+            : incompleteSpecialist
+              ? "System-Two specialist made partial progress in the workspace before reaching its step limit (see SpecialistVerifiedSummary). Inspect existing files WITHOUT deleting working progress, complete the remaining implementation/output files, and verify every GoalSpec threshold before stopping."
+              : "System-Two specialist has ALREADY implemented, verified, and cleaned up the workspace (see SpecialistVerifiedSummary and [RecentToolOutputs]). Do NOT overwrite working files created by the specialist — run at most ONE quick read-only check confirming target outputs & thresholds pass cleanly, or emit your concise final summary immediately with NO tool calls."
+        )
+      } else {
+        self.memory.noteRoundCompleted([
+          {
+            name: "agent",
+            ok: false,
+            summary: input.summary.slice(0, 180),
+            readOnly: false
+          }
+        ])
+        self.memory.noteSystem2SpecialistCompleted(pruned.prunedText, false)
+        self.memory.setPendingVerifyDirective(
+          "System-Two specialist timed out after partial workspace edits. Inspect existing files in the workspace WITHOUT `rm -rf` deleting working code, finish compiling/running the remaining steps, and verify all target outputs before stopping."
         )
       }
     })

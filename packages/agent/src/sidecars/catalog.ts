@@ -915,7 +915,7 @@ export const QWEN4_PQ4A_V24_LORA_COMPANION: PsionicCompanionFile = {
   },
 };
 
-/** Latest default PQ4A 1217 (v35_L11_24) surgical refusal-removed LoRA adapter stored in `~/.openagents/models/qwen4-35b-a3b/psionic-surgical-lora/`. */
+/** Latest Hugging Face downloadable PQ4A 1217 (v35_L11_24) surgical refusal-removed LoRA adapter stored in `~/.openagents/models/qwen4-35b-a3b/psionic-surgical-lora/`. */
 export const QWEN4_PQ4A_LORA_COMPANION: PsionicCompanionFile = {
   id: "qwen4-pq4a-v35-lora",
   name: "PQ4A 1217 Surgical LoRA (v35_L11_24)",
@@ -939,6 +939,13 @@ export const QWEN4_PQ4A_LORA_COMPANION: PsionicCompanionFile = {
     pathInRepoTorrent: "adapter_model.safetensors",
   },
 };
+
+/** Promoted Ironwood PQ4A 1224 (`v37_L11_24`, QKV-locked + Zeratul RLM + Pillar 4 false-green rejection) preferred on disk when staged. */
+export const QWEN4_PQ4A_V37_LORA_REL_PATH =
+  "psionic-surgical-lora-v37/adapter_model.qkv_locked.safetensors";
+export const QWEN4_PQ4A_V37_LORA_BYTES = 90_470_232;
+export const QWEN4_PQ4A_V37_LORA_SHA256 =
+  "56fa8179eb8c217d074208a81cf689770d6b79fa9fa3ac49d6c4814df9baa86b";
 
 /** Legacy vanilla base-model `RadixArk/Qwen4-35B-A3B-Dflash2` file size (`790,326,352` B) & SHA-256 for auto-upgrade detection. */
 export const QWEN4_RADIXARK_BASE_DFLASH2_BYTES = 790_326_352;
@@ -1213,6 +1220,69 @@ export const ZEALOT_CARTRIDGES_V2_COMPANIONS: readonly PsionicCompanionFile[] = 
   ZEALOT_META_ATTN_V2_COMPANION,
   ZEALOT_VERIFY_V2_COMPANION,
   ZEALOT_ROUTE_V2_COMPANION,
+];
+
+export interface ZealotPinnedCartridgeSpec {
+  readonly id: string;
+  readonly fileName: string;
+  readonly expectedBytes: number;
+  readonly sha256: string;
+}
+
+/**
+ * Promoted Ironwood calibrated 8-cartridge Zeratul System One bank (`12/12` `Core-12` = `100%`),
+ * ordered strictly by 8-slot mount priority (`MAX_CARTRIDGES = 8` in `psionic-zealot-gate-serve`)
+ * so `route.v3.2` and `verify.v3.2` are never evicted by alphabetical directory scans.
+ */
+export const ZEALOT_ZERATUL_CALIBRATED_V33_CARTRIDGES: readonly ZealotPinnedCartridgeSpec[] = [
+  {
+    id: "oa.zealot.route.v3.2",
+    fileName: "oa.zealot.route.v3.2.zct1",
+    expectedBytes: 1_750_264,
+    sha256: "ca3893817e3c84f09a3faf7bb82b015b5929d4b652092792f624814e5b58e072",
+  },
+  {
+    id: "oa.zealot.verify.v3.2",
+    fileName: "oa.zealot.verify.v3.2.zct1",
+    expectedBytes: 1_750_264,
+    sha256: "04f81cd59fa0bff92d82c0c0e098a5fac3f5c877308273cd38f96e49e660f57e",
+  },
+  {
+    id: "oa.zealot.flag-sec.v3.3",
+    fileName: "oa.zealot.flag-sec.v3.3.zct1",
+    expectedBytes: 1_753_368,
+    sha256: "29a02f740425c916bf0b1f76b7b7703a75570c4041bd7cfa4974b57a0573d55c",
+  },
+  {
+    id: "oa.zealot.flag-bug.v3.3",
+    fileName: "oa.zealot.flag-bug.v3.3.zct1",
+    expectedBytes: 1_753_368,
+    sha256: "2bc1ca26c5a76586e50e69d73c47e2e0e56d1be67f6806494cbd53133d15494c",
+  },
+  {
+    id: "oa.zealot.evidence.v3",
+    fileName: "oa.zealot.evidence.v3.zct1",
+    expectedBytes: 1_748_712,
+    sha256: "e1a0c80d8c0ecea8cb5f126c90d041fac46cf19bdbcc4a5b05f478bb7f069a2f",
+  },
+  {
+    id: "oa.zealot.meta-attn.v3",
+    fileName: "oa.zealot.meta-attn.v3.zct1",
+    expectedBytes: 1_751_040,
+    sha256: "71679b5749f1e48a8a8502cec329f349a45b53eaa83211af4c2750cf165fc072",
+  },
+  {
+    id: "oa.zealot.exec-route.v3",
+    fileName: "oa.zealot.exec-route.v3.zct1",
+    expectedBytes: 1_750_264,
+    sha256: "e1dc99cf35555ea452007c2713d1b9d9e79f218b43d636ad198ccf76b49eddcc",
+  },
+  {
+    id: "oa.zealot.select.v3",
+    fileName: "oa.zealot.select.v3.zct1",
+    expectedBytes: 1_748_712,
+    sha256: "8db56d3f1eb032faa864823a32cd2632de04f0ffb1a2be3a15ed4e4908bb1cf0",
+  },
 ];
 
 export const ZEALOT_COMPANIONS: readonly PsionicCompanionFile[] = [

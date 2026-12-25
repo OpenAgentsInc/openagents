@@ -224,8 +224,9 @@ describe("Layer 4/8 — OpenAgents Cloud Auth & Cloud/Local Mode", () => {
         fetchImpl: mockFetch
       })
     )
-    expect(localOnly.endpoint.provider).toBe("psionic-pq4a")
-    expect(localOnly.endpoint.model).toBe("local/pq4a")
+    expect(localOnly.endpoint.provider).toBe("psionic-local")
+    expect(localOnly.endpoint.model).toBe("psionic/zeratul")
+    expect(localOnly.endpoint.executionStrategy).toBe("zeratul-crafted")
     expect(localOnly.catalog.every((m) => m.status !== "cloud")).toBe(true)
   })
 

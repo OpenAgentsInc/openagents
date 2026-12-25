@@ -27,6 +27,15 @@ describe("Terminal-Bench cached-token cost accounting & Pareto frontier", () => 
           }
         },
         {
+          id: "google/gemini-4-neon",
+          aliases: ["openagents/neon"],
+          pricing: {
+            input_per_million: "1.350000",
+            cache_read_input_per_million: "0.067500",
+            output_per_million: "6.750000"
+          }
+        },
+        {
           id: "deepseek-v4.1-flash",
           cost: {
             text: {
@@ -72,6 +81,18 @@ describe("Terminal-Bench cached-token cost accounting & Pareto frontier", () => 
     expect(breakdown.apiCostUsd).toBeCloseTo(0.018144, 6)
     expect(breakdown.computeCostUsd).toBe(0)
     expect(breakdown.totalCostUsd).toBeCloseTo(0.018144, 6)
+
+    // Third-party frontier models MUST ALWAYS use published vendor GA list rates,
+    // never discounted OpenAgents `/api/v1/models` catalog rates.
+    const neonWithLiveCatalog = resolveTBenchModelPricing({
+      model: "google/gemini-4-neon",
+      provider: "openagents",
+      liveCatalogPricing: liveMap
+    })
+    expect(neonWithLiveCatalog.source).toBe("builtin-table")
+    expect(neonWithLiveCatalog.inputPerMillionUsd).toBeCloseTo(3.0, 6)
+    expect(neonWithLiveCatalog.cachedInputPerMillionUsd).toBeCloseTo(0.15, 6)
+    expect(neonWithLiveCatalog.outputPerMillionUsd).toBeCloseTo(15.0, 6)
   })
 
   it("supports amortized local GPU hourly pricing without inflating API cost", () => {

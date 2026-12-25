@@ -959,7 +959,7 @@ export function verifyTurnCompletionEffect(input: {
     }
 
     const UNPARSED_TOOL_SPILL_RE =
-      /(?:```(?:json|xml|tool_call)?\s*[\s\S]*?"(?:command|cmd|filePath|file_path|paths|tool_calls?|tool_name|function_name)"|\{\s*"(?:entries|thinking|tool_calls?|tool_name|function_name|command|filePath|file_path)"\s*:|<tool_call\b)/i
+      /(?:```(?:json|xml|tool_call)?\s*[\s\S]*?"(?:command|cmd|filePath|file_path|paths|tool_calls?|tool_name|function_name)"|\{\s*"(?:entries|thinking|tool_calls?|tool_name|function_name|command|filePath|file_path)"\s*:|<tool_call\b|\[Tool\]\s+[A-Za-z0-9_-]+\s*:)/i
     if (UNPARSED_TOOL_SPILL_RE.test(input.assistantText)) {
       return {
         allowStop: false,
@@ -1193,7 +1193,7 @@ export function scrubEscalationBriefingEffect(input: {
 export function isVerificationShellCommand(command: string): boolean {
   const trimmed = command.trim()
   if (trimmed.length === 0) return false
-  return /(?:\/tmp\/(?:selftest|verify|check_|test_)[A-Za-z0-9_.-]*|\b(?:vitest|jest|pytest|cargo\s+(?:test|check)|go\s+test|tsc\b|tsgo\b|typecheck|pnpm\s+(?:--dir\s+\S+\s+)?(?:test|check|verify|lint)|npm\s+test|bun\s+test|node\s+--test|make\s+(?:test|check)|nginx\s+-t\b|pdflatex\b|latexmk\b|python3?\s+\S*(?:benchmark|selftest|verify|test_)\S*\.py|(?:uv\s+)?pip3?\s+install\b[^\n;&|]*(?:--index-url(?:=|\s+)https?:\/\/(?:localhost|127\.0\.0\.1)\b|--find-links\b|--dry-run\b)))/.test(
+  return /(?:\/tmp\/(?:selftest|verify|check_|test_)[A-Za-z0-9_.-]*|\b(?:vitest|jest|pytest|cargo\s+(?:test|check)|go\s+test|tsc\b|tsgo\b|typecheck|pnpm\s+(?:--dir\s+\S+\s+)?(?:test|check|verify|lint)|npm\s+test|bun\s+test|node\s+--test|make\s+(?:test|check)|nginx\s+-t\b|pdflatex\b|latexmk\b|gcov\b|python3?\s+\S*(?:benchmark|selftest|verify|test_)\S*\.py|(?:uv\s+)?pip3?\s+install\b[^\n;&|]*(?:--index-url(?:=|\s+)https?:\/\/(?:localhost|127\.0\.0\.1)\b|--find-links\b|--dry-run\b)))/.test(
     trimmed
   )
 }

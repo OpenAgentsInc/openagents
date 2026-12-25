@@ -790,4 +790,106 @@ describe("Zeratul v0 Working Memory & Crafted Context Property Invariants", () =
       }
     )
   )
+
+  propTest(
+    "scrolls recalled viewport on [File unchanged] offset reads, protects active local edits from premature preemption, and guards partial specialist handoffs + non-zero post-checks",
+    property(
+      gen.int({ min: 80, max: 140 }),
+      gen.constantFrom(false, true),
+      (offsetLine, specialistTimedOut, cx) => {
+        // 1. Viewport focus updates on [File unchanged since last read: ... (lines 1-220)] when requestedStart/End are passed
+        const wm = new ZeratulWorkingMemory("Task Instruction:\nOptimize /app/cost_model.py")
+        const total = 220
+        const lines = Array.from({ length: total }, (_, idx) => `line_${idx + 1} = ${idx + 1}`).join("\n")
+        wm.recall("cost_model.py", 1, total, lines)
+        wm.recallFormattedReadOutput({
+          fallbackPath: "cost_model.py",
+          rawOutput: `[File unchanged since last read: /app/cost_model.py (${total} lines, 8.2 KB, lines 1-${total}). Refer to earlier read output.]`,
+          requestedStart: offsetLine,
+          requestedEnd: Math.min(total, offsetLine + 50)
+        })
+        expect(wm.getFileCacheEntry("cost_model.py")?.lastRequestedRange).toEqual({
+          startLine: offsetLine,
+          endLine: Math.min(total, offsetLine + 50)
+        })
+
+        // 2. Multiline Python json.dump / FreeCAD .saveAs & gcov verification detection
+        expect(
+          isReadOnlyBashCommand(
+            "python3 - <<'EOF'\nimport json\njson.dump([1,2], open('/app/recover.json', 'w'))\nEOF"
+          )
+        ).toBe(false)
+        expect(isVerificationShellCommand("cd /app/sqlite && gcov sqlite3-sqlite3.gcda")).toBe(true)
+        expect(
+          isReadOnlyBashCommand(
+            "rm -f /tmp/pypi-server.pid /tmp/oa-out-*.log 2>/dev/null; curl -sf http://127.0.0.1:8080/simple/"
+          )
+        ).toBe(true)
+        expect(isReadOnlyBashCommand("rm -f /tmp/pypi-server.pid /app/dist/pkg.whl")).toBe(false)
+
+        // 3. Active local edits with 0 failed verifies delay DEEP_FRONTIER preemption until round 7
+        const ctrl = new ZeratulTurnController({
+          sessionId: "sess-nonpreempt",
+          turnId: "turn-nonpreempt",
+          turnNumber: 1,
+          prompt: "Task Instruction:\nCompile C extension and verify benchmark.py",
+          memory: wm,
+          displayCwd: "/app",
+          autoBootZealot: false
+        })
+        wm.recordEdit({
+          path: "portfolio_fast.c",
+          toolName: "write",
+          addedLines: 90,
+          removedLines: 0,
+          diffSummary: "wrote C extension",
+          diffExcerpt: "+void solve() {}"
+        })
+        const activeDeepCheck = Effect.runSync(
+          ctrl.evaluateProactiveSystem2EscalationEffect({
+            roundIndex: 4,
+            elapsedFraction: 0.3,
+            routeDecision: {
+              route: "DEEP_FRONTIER",
+              confidence: 0.85,
+              recommendedEffort: "high",
+              thrashRisk: 0,
+              latencyMs: 0,
+              source: "cartridge"
+            }
+          })
+        )
+        expect(activeDeepCheck).toBeUndefined()
+
+        // 4. Partial or timed-out specialist handoff NEVER fake-stamps VerifyEpoch or forces toolChoice="none"
+        Effect.runSync(
+          ctrl.recordSystem2EscalationOutcomeEffect({
+            ok: !specialistTimedOut,
+            rawOutput: specialistTimedOut
+              ? "System-Two escalation interrupted: TimeoutError"
+              : "Progress so far in /app: installed Java 17, remaining steps to generate /results.",
+            summary: "Partial specialist run"
+          })
+        )
+        expect(wm.isSystem2SpecialistVerifiedComplete()).toBe(false)
+        expect(wm.hasUnverifiedEdits()).toBe(true)
+        expect(ctrl.shouldForcePostEscalationSynthesis()).toBe(false)
+
+        // 5. Post-specialist non-zero target check (`python3 render.py -> exit 1`) records failed verification
+        Effect.runSync(
+          ctrl.ingestToolRoundEffect([
+            {
+              toolName: "bash",
+              rawArgs: JSON.stringify({ command: "python3 render.py output/config.json /tmp/out.png" }),
+              output: "Traceback: match 0.61 < 0.98\n[exit 1]",
+              preview: "exit 1",
+              ok: false
+            }
+          ])
+        )
+        cx.collect(specialistTimedOut ? "timeout-handoff" : "partial-handoff")
+        expect(wm.getLatestVerification()?.passed).toBe(false)
+      }
+    )
+  )
 })

@@ -144,6 +144,9 @@ export function detectMaskedVerificationCommand(command: string): boolean {
 const SAFE_TEMP_REDIRECT_RE =
   /(?:[0-9]|&)?>>?\s*(?:\/dev\/null|\/dev\/tcp\/[^\s;|&)'"]+|\/tmp\/[^\s;|&)'"]+)/g
 
+const SAFE_TEMP_CLEANUP_CLAUSE_RE =
+  /(?:^|(?<=[;&|(\n]))\s*\b(?:rm|mkdir)\b(?:\s+-[rfpv]+)*(?:\s+(?:\/tmp\/[^\s;|&)'"]+|['"]\/tmp\/[^'"]+['"]))+(?:\s+\d*>\s*\/dev\/null|\s+2>&1)*\s*(?=$|[;&|)\n])/gm
+
 const COMPREHENSIVE_SELFTEST_CMD_RE =
   /(?:\/tmp\/(?:selftest|verify|check_|test_)[A-Za-z0-9_.-]*|\b(?:pytest|vitest|jest|cargo\s+test|go\s+test|make\s+(?:test|check)|npm\s+test|pnpm\s+(?:--dir\s+\S+\s+)?test|bun\s+test|node\s+--test|python3?\s+\S*(?:benchmark|selftest|verify|test_)\S*\.py)\b)/i
 
@@ -168,6 +171,7 @@ const MUTATING_BASH_TOKEN_RE =
 export function isReadOnlyBashCommand(command: string): boolean {
   const trimmed = command
     .replace(SAFE_TEMP_REDIRECT_RE, " ")
+    .replace(SAFE_TEMP_CLEANUP_CLAUSE_RE, " ")
     .replace(LOCAL_PIP_VERIFY_CLAUSE_RE, " ")
     .replace(GREP_QUOTED_PATTERN_RE, "grep PATTERN")
     .trim()
@@ -184,7 +188,7 @@ export function isReadOnlyBashCommand(command: string): boolean {
   }
   if (
     /\bpython3?\b/.test(trimmed) &&
-    /\b(?:open\s*\([^)]*['"][wa+]|write_text|write_bytes|unlink|rmtree|makedirs|replace|rename|subprocess|setup\.py\s+build)\b/.test(
+    /(?:\bopen\s*\([^)]{0,180}['"][wa+]|\b(?:write_text|write_bytes|unlink|rmtree|makedirs|replace|rename|subprocess|setup\.py\s+build)\b|\bjson\.dump\s*\(|\bshutil\.(?:copy2?|copytree|move)\b|\.(?:to_csv|to_excel|to_parquet|save|saveAs)\s*\()/.test(
       trimmed
     )
   ) {
@@ -311,7 +315,7 @@ function parseStepZeroSnapshotBlock(rawSnapshot: string): {
   }
 
   return {
-    environmentSnapshot: headerPart.length > 0 ? headerPart.slice(0, 1_800) : undefined,
+    environmentSnapshot: headerPart.length > 0 ? headerPart.slice(0, 2_400) : undefined,
     inlineFiles
   }
 }
@@ -436,6 +440,7 @@ export class ZeratulWorkingMemory {
   private pendingVerifyDirective: string | undefined
   private system2SpecialistDigest: string | undefined
   private system2EscalatedAtRound: number | undefined
+  private system2SpecialistVerifiedCompleteFlag = false
   private recallHits = 0
   private recallTotal = 0
   private touchedEvidenceHits = 0
@@ -498,6 +503,9 @@ export class ZeratulWorkingMemory {
       steeringNotes: []
     }
     this.pendingVerifyDirective = undefined
+    this.system2SpecialistDigest = undefined
+    this.system2EscalatedAtRound = undefined
+    this.system2SpecialistVerifiedCompleteFlag = false
     this.consecutiveReadOnlyRoundsCounter = 0
     this.duplicateOutputStreakCounter = 0
   }
@@ -734,8 +742,20 @@ export class ZeratulWorkingMemory {
       if (unchangedMatch) {
         const rawPath = unchangedMatch[1]?.trim() || input.fallbackPath || "unknown"
         const cleanKey = normalizeRepoPathKey(rawPath.replace(/^\/app\/+/, ""))
-        const sLine = Number.parseInt(unchangedMatch[3] ?? "1", 10) || 1
-        const eLine = Number.parseInt(unchangedMatch[4] ?? String(sLine), 10) || sLine
+        const totalHint = Number.parseInt(unchangedMatch[2] ?? "0", 10) || 0
+        const parsedStart = Number.parseInt(unchangedMatch[3] ?? "1", 10) || 1
+        const parsedEnd =
+          Number.parseInt(unchangedMatch[4] ?? String(parsedStart), 10) || parsedStart
+        const sLine =
+          input.requestedStart !== undefined
+            ? Math.max(1, Math.floor(input.requestedStart))
+            : parsedStart
+        const eLine =
+          input.requestedEnd !== undefined
+            ? Math.max(sLine, Math.floor(input.requestedEnd))
+            : input.requestedStart !== undefined
+              ? Math.max(sLine, totalHint || parsedEnd)
+              : parsedEnd
         if (this.touchCachedFileRange(cleanKey, sLine, eLine)) {
           results.push(this.recall(cleanKey, sLine, eLine))
         }
@@ -1159,9 +1179,14 @@ export class ZeratulWorkingMemory {
     }
   }
 
-  noteSystem2SpecialistCompleted(summary: string): void {
+  noteSystem2SpecialistCompleted(summary: string, verifiedComplete = true): void {
     this.system2SpecialistDigest = summary.trim().slice(0, 1_100) || undefined
     this.system2EscalatedAtRound = this.roundsExecutedCounter
+    this.system2SpecialistVerifiedCompleteFlag = verifiedComplete
+  }
+
+  isSystem2SpecialistVerifiedComplete(): boolean {
+    return this.system2SpecialistVerifiedCompleteFlag
   }
 
   getSystem2SpecialistDigest(): string | undefined {

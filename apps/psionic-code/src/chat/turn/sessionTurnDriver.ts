@@ -49,12 +49,7 @@ function stepDownEffort(current: ReasoningEffortProfile | undefined): ReasoningE
 }
 
 function makeRoundResetNotice(kind: "round_discard" | "round_advance"): ChatTurnEvent {
-  return ChatTurnEvent.cases.SystemOneNotice.make({
-    component: kind,
-    summary: "",
-    latencyMs: 0,
-    fallback: true
-  })
+  return ChatTurnEvent.cases.SystemOneNotice.make({ component: kind, summary: "", latencyMs: 0, fallback: true })
 }
 
 export interface ChatSessionTurnDriverBundle {
@@ -70,28 +65,14 @@ export interface ChatSessionTurnDriverBundle {
 export function createChatSessionTurnDriver(
   host: PrefixAwareTurnLoopHost,
   input: {
-    readonly turnId: TurnId
-    readonly turnNumber: number
-    readonly userPrompt: string
+    readonly turnId: TurnId; readonly turnNumber: number; readonly userPrompt: string
     readonly baseWireTools: ReadonlyArray<ReturnType<typeof toWireToolDefinitions>[number]>
-    readonly dynamicToolCandidates: ReadonlyArray<WorkspaceTool>
-    readonly deferredCandidatePool: ReadonlyArray<WorkspaceTool>
-    readonly toolMap: ReadonlyMap<string, WorkspaceTool>
-    readonly toolContext: ToolExecutionContext & WorkspaceToolContext
+    readonly dynamicToolCandidates: ReadonlyArray<WorkspaceTool>; readonly deferredCandidatePool: ReadonlyArray<WorkspaceTool>
+    readonly toolMap: ReadonlyMap<string, WorkspaceTool>; readonly toolContext: ToolExecutionContext & WorkspaceToolContext
     readonly options: StreamTurnOptions
   }
 ): ChatSessionTurnDriverBundle {
-  const {
-    turnId,
-    turnNumber,
-    userPrompt,
-    baseWireTools,
-    dynamicToolCandidates,
-    deferredCandidatePool,
-    toolMap,
-    toolContext,
-    options
-  } = input
+  const { turnId, turnNumber, userPrompt, baseWireTools, dynamicToolCandidates, deferredCandidatePool, toolMap, toolContext, options } = input
   const sessionId = host.getSessionId()
   const sideStore = new TurnEventSideMetadataStore()
 
@@ -1181,10 +1162,11 @@ export function createChatSessionTurnDriver(
                 return canonicalId
               }
 
+              const forceZeratulSynthesis = Boolean(zeratulHooks?.controller?.shouldForcePostEscalationSynthesis())
               const streamResult = yield* Stream.runForEach(
                 streamChatTurn(activeTurnEndpoint, messagesForWire, {
-                  tools: effectiveWireTools.length > 0 ? effectiveWireTools : wireTools,
-                  toolChoice: zeratulHooks?.controller?.shouldForcePostEscalationSynthesis() ? "none" : toolChoice,
+                  tools: forceZeratulSynthesis ? [] : effectiveWireTools.length > 0 ? effectiveWireTools : wireTools,
+                  toolChoice: forceZeratulSynthesis ? "none" : toolChoice,
                   reasoningEffort: effectiveRoundEffort,
                   workspaceSnippets,
                   sessionId: host.getSessionId(),

@@ -102,9 +102,9 @@ const FIRST_RUN_DISK_HEADROOM_BYTES = 2 * 1024 * 1024 * 1024; // 2 GiB safety ma
 
 export const PQ4A_MODEL_PACK: LocalModelPack = {
   id: "pq4a",
-  displayName: "PQ4A 1217 — Psionic Qwen 4 Abliterated",
+  displayName: "PQ4A 1224 — Psionic Qwen 4 Abliterated",
   shortName: "PQ4A",
-  tagline: "Flagship local coding model (v35_L11_24) + DFlash2 3-4x drafter ($0.00)",
+  tagline: "Flagship local coding model (v37_L11_24 / v35_L11_24) + DFlash2 3-4x drafter ($0.00)",
   defaultRecommended: true,
   engineBinary: "psionic-qwen4-serve",
   cloudEquivalentModelId: "openagents/pq4a",

@@ -3181,8 +3181,8 @@ describe("Roadmap Cross-Contract Black-Box Acceptance (#15037, #15050 & Pairing 
     }
   })
 
-  it("locks all 40 mobile bridge RPCs and enforces consent-gated reverse mobile MCP hold, 403 local_owner reply guard, 409 single-winner & http/https URL scheme check (#15047)", async () => {
-    expect(PSIONIC_MOBILE_RPC_METHODS).toHaveLength(40)
+  it("locks all 49 mobile bridge RPCs and enforces consent-gated reverse mobile MCP hold, 403 local_owner reply guard, 409 single-winner & http/https URL scheme check (#15047)", async () => {
+    expect(PSIONIC_MOBILE_RPC_METHODS).toHaveLength(49)
     for (const method of [
       "voice.startDuplex",
       "voice.stopDuplex",

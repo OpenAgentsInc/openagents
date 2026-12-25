@@ -528,9 +528,9 @@ describe("Pillar 2 — Startup Profiler, Zero-Heavy-Import --version, USD Cost L
       cachedInputTokens: 400,
       outputTokens: 475
     })
-    // 800 uncached * $1.50/M + 400 cached * $0.375/M + 475 out * $6.00/M = 0.0012 + 0.00015 + 0.00285 = $0.0042
-    expect(cloudEntry.estimatedUsd).toBeCloseTo(0.0042, 6)
-    expect(cloudEntry.formattedUsd).toBe("$0.0042")
+    // Published Google GA list rates: 800 uncached * $3.00/M + 400 cached * $0.15/M + 475 out * $15.00/M = 0.0024 + 0.00006 + 0.007125 = $0.009585
+    expect(cloudEntry.estimatedUsd).toBeCloseTo(0.009585, 6)
+    expect(cloudEntry.formattedUsd).toBe("$0.0096")
 
     const localEntry = ledger.recordUsage({
       model: "local/pq4a",

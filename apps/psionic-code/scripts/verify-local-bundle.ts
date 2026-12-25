@@ -318,6 +318,7 @@ function runSmokeTests(hostBinaryPath: string | null): {
       timeout: 15_000,
       env: {
         ...process.env,
+        PSIONIC_CODE_NO_AUTO_START_LOCAL: "1",
         SSH_CONNECTION: "1"
       }
     })

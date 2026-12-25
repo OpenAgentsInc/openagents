@@ -612,6 +612,7 @@ export function completeDrivenModelRound(ctx: {
       }
 
       if (
+        ctx.zeratulController === undefined &&
         activeBinding !== null &&
         done.toolCalls.length === 0 &&
         synthesisMode === "normal" &&

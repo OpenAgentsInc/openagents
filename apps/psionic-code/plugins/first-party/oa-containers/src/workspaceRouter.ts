@@ -16,6 +16,8 @@ import type {
   WorkspaceToolContext,
   WorkspaceToolOutput
 } from "../../../../src/tools/workspaceTools.ts"
+import { runContainerEdit } from "./containerEdit.ts"
+export { runContainerEdit } from "./containerEdit.ts"
 import {
   CONTAINER_BASH_SPILL_MAX_BYTES,
   CONTAINER_BASH_SPILL_MAX_LINES,
@@ -329,103 +331,6 @@ async function runContainerWrite(
     mutated: true,
     preview: `wrote ${lineCount} lines`,
     content: `Wrote ${buf.length} bytes (${lineCount} lines) to ${target} inside container ${binding.containerName}.`
-  }
-}
-
-async function runContainerEdit(
-  rawArgs: string,
-  binding: SessionContainerBinding,
-  execFn: ContainerExecFn
-): Promise<WorkspaceToolOutput> {
-  const args = parseContainerArgsRecord(rawArgs)
-  const rawPath = pickContainerStr(args, "filePath", "path", "file_path")
-  const oldString = typeof args["oldString"] === "string" ? args["oldString"] : ""
-  const newString = typeof args["newString"] === "string" ? args["newString"] : undefined
-  const replaceAll = args["replaceAll"] === true
-  if (!rawPath || oldString.length === 0 || newString === undefined) {
-    return {
-      ok: false,
-      preview: "invalid arguments",
-      content: "edit requires `path` (or `filePath`), non-empty `oldString`, and `newString`."
-    }
-  }
-  const target = resolveContainerPosixPath(rawPath, binding)
-  if (isForbiddenTBenchContainerPath(target)) {
-    return {
-      ok: false,
-      preview: "forbidden path",
-      content: `Refused: ${target} is hidden during Terminal-Bench evaluation.`
-    }
-  }
-  const readRes = await execFn({
-    binding,
-    args: [
-      "exec",
-      binding.containerName,
-      "/bin/sh",
-      "-c",
-      'if [ ! -f "$1" ]; then exit 44; fi; cat "$1"',
-      "sh",
-      target
-    ]
-  })
-  if (readRes.exitCode === 44) {
-    return { ok: false, preview: "not found", content: `File not found in container: ${target}` }
-  }
-  if (readRes.exitCode !== 0) {
-    return {
-      ok: false,
-      preview: `exit ${readRes.exitCode}`,
-      content: `edit(${target}) failed reading file: ${readRes.stderr.trim()}`
-    }
-  }
-  const original = readRes.stdout.toString("utf8")
-  if (!original.includes(oldString)) {
-    return {
-      ok: false,
-      preview: "no match",
-      content: `oldString was not found in ${target}. Read the file first to verify exact text.`
-    }
-  }
-  const occurrences = original.split(oldString).length - 1
-  if (!replaceAll && occurrences > 1) {
-    return {
-      ok: false,
-      preview: `${occurrences} matches`,
-      content: `oldString matched ${occurrences} times in ${target}. Provide more surrounding context or pass replaceAll: true.`
-    }
-  }
-  const updated = replaceAll
-    ? original.split(oldString).join(newString)
-    : original.replace(oldString, () => newString)
-  const buf = Buffer.from(updated, "utf8")
-  const writeRes = await execFn({
-    binding,
-    args: [
-      "exec",
-      "-i",
-      binding.containerName,
-      "/bin/sh",
-      "-c",
-      'cat > "$1"',
-      "sh",
-      target
-    ],
-    stdinBuffer: buf
-  })
-  if (writeRes.exitCode !== 0) {
-    return {
-      ok: false,
-      preview: `exit ${writeRes.exitCode}`,
-      content: `edit(${target}) failed writing file: ${writeRes.stderr.trim()}`
-    }
-  }
-  syncContainerMirrorIfUnderWorkdir(binding, target, buf)
-  return {
-    ok: true,
-    mutated: true,
-    preview: `replaced ${replaceAll ? occurrences : 1}`,
-    content: `Updated ${target} in container ${binding.containerName} (${replaceAll ? occurrences : 1} replacement${occurrences === 1 || !replaceAll ? "" : "s"}).`
   }
 }
 

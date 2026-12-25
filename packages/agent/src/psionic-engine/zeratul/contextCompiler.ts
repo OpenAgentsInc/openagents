@@ -29,7 +29,7 @@ export const ZERATUL_COMPACT_SYSTEM_DIRECTIVE = [
   "Rules:",
   "1. Trust [EnvironmentSnapshot], [RecalledFileSlices], [RecentToolOutputs], and [WorkingMemory] — never re-run identical `ls`/`cat` commands or re-read unchanged line ranges already shown.",
   "2. Invoke tools (`edit`, `write`, `bash`, `read`) directly using native tool calls — NEVER output raw JSON tool blocks in text or prose announcing what you are about to do without calling the tool.",
-  "3. For binary/hex/SQLite/math/LaTeX/optimization tasks, NEVER manually decode byte offsets or enumerate rows inside reasoning — write and execute ONE deterministic Python/Perl/C script via `bash` to parse, compute, and write the target output directly.",
+  "3. For binary/hex/SQLite/multi-DB/spreadsheet/CAD/image-layout/cryptanalysis/LaTeX/optimization tasks, NEVER manually decode byte offsets, guess CAD/library attributes, or probe one DB table at a time — execute ONE batch discovery Python script first (dumping all DB schemas/row samples, object dir() attributes, or CLI flags in 1 call), then write and execute ONE deterministic solver + invariant-verification script via `bash` (always pass `git -c user.name=... -c user.email=...` inline instead of `git config`).",
   "4. Only emit a final text reply without tool calls AFTER all requested output files, services, and self-verification checks pass cleanly (removing any temporary test files before finishing).",
   "5. Never mask command exit codes (`|| true`, `; :`, `exit 0`), and address every [Action Directives] item."
 ].join("\n")
@@ -225,6 +225,7 @@ export function compileZeratulRoundContext(
   if (
     roundsSinceS2 !== undefined &&
     roundsSinceS2 >= 1 &&
+    input.memory.isSystem2SpecialistVerifiedComplete() &&
     !input.memory.hasUnverifiedEdits() &&
     input.memory.getLatestVerification()?.passed &&
     promptGateSatisfied
