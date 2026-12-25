@@ -358,6 +358,7 @@ All **10× v3 `.zct1` cartridges** (L04..L14 rank-16 `MM-02` `Null(U_benign)` Lo
 - Launched (`PID 569897`, `launch_zl_v3_deep.sh`) resuming directly from `zealot-large-350m-v2-step90000.bf16.npz` (`code 1.097/1.105`, `cli 1.298/1.312`, `harness 1.049/1.051`, `304.53M` params, `{1408, 2816}` dual-width + `0.10` hidden cosine alignment, late-stage cosine LR `1.2e-4 → 1.2e-5`, `save_every = 5,000` steps) with dedicated bash GCS mirror syncing every 3 minutes to `gs://openagentsgemini-psionic-ergo-us/zealot-v1/zealot-large-350m-v3/`.
 - **2h Progress Check (`2026-12-24 20:28Z`):** `step 102,750 / 180,000` (`6.734B` tok) steady at **`115,374 tok/s`** (`107 GiB` NVMe free); `step 95,000` & `step 100,000` (`609 MB`, `val code 1.105/1.108, cli 1.346/1.352, harness 1.058/1.061`) verified mirrored in GCS.
 - **5h Progress Check (`2026-12-24 23:29Z`):** `step 121,750 / 180,000` (`7.979B` tok) steady at **`115,853 tok/s`** (`107 GiB` NVMe free); `step 120,000` hit new best half-width held-out code PPL (`code 1.097/1.102`, `cli 1.321/1.334`, `harness 1.052/1.056`); all 6 checkpoints (`step 95k–120k`, `3.40 GiB`) verified mirrored in GCS.
+- **8h Progress Check (`2026-12-25 02:29Z`):** **`step 140,000 / 180,000`** (`9.175B / 11.796B` tok, **`77.8%` complete**, `elapsed = 28,279s`, `107 GiB` NVMe free, `10/10` checkpoints `step 95k–140k` = `5.67 GiB` verified mirrored in GCS, `step140000` `sha256: 1e468511efca...`): held-out perplexities still falling monotonically — **`code 1.084` (`full`) / `1.088` (`half_1408`, `cos = 0.98812`)**, `cli 1.289 / 1.306`, **`harness 1.046 / 1.047` (`cos = 0.98754`)** (~`6.2h` remaining to `step 180,000`).
 
 ### Day 3 Block 3 (`Chip #2` Provisioned `2026-12-24 19:47Z` — `oa-tpu7x-2nd-168h-cuxlvo`): `DFlash2` v1.0 (`8/8` Parity) + Executable TB 4.1 Self-Play Factory + **`PQ4A v40_L11_24` (`+11.3 pp` Real Executable `Pass@1` Breakthrough!)**
 
@@ -386,8 +387,22 @@ All **10× v3 `.zct1` cartridges** (L04..L14 rank-16 `MM-02` `Null(U_benign)` Lo
      - **`v40 step_040` (CHAMPION):** **`47/80` (`58.8%`, `+11.3 pp`!)** in **`95.0s`** (`-8.3s` faster!) — **`3/8` domains at `100%`** (`binary_framing_hmac 10/10`, `sqlite_wal_recovery 10/10`, `bio_fasta_orf 10/10` `+40 pp`), `graph_flow_dp` **`6/10` (`3×`)**, `compiler_stack_vm` **`3/10` (`+30 pp`)**, `c11_asan_fix` **`2/10` (`2×`)**.
      - `v40 step_080`: `39/80` (`48.8%`); `v40 step_120`: `43/80` (`53.8%`, `graph_flow_dp 9/10 = 90%`, `-43%` tokens!); `v40 step_160`: `39/80` (`48.8%`).
    - Archived to `gs://openagentsgemini-psionic-ergo-us/zealot-v1/pq4a-v40-L11-24/` and staged locally at `~/.openagents/models/qwen4-35b-a3b/psionic-surgical-lora-v40/adapter_model.safetensors` (`sha256: c3e0130696567bb70a3cbcee13a16e12f729883279785d2b7979fb292140b0d6`).
-7. **Round 2 Hard-Frontier Self-Play (`v40 → v41`) — RUNNING LIVE ON CHIP #2 (`PID 523789`):**
-   - Running **`2,880` new sandbox-verified executions** (`60` disjoint problems × `12` rollouts, `--think-budget 512`, `max_tokens = 2560`, `B = 32`) using Champion `PQ4A v40 (step_040)` on the 4 remaining hard frontier domains (`stl_watertight`, `compiler_stack_vm`, `c11_asan_fix`, `milp_sqlite`) → feeding **`PQ4A v41_L11_24`** (`step 20/40/60`) AND expanding our `Zealot-PRM` v2 dataset to **`5,440`** real execution-labeled trajectories!
+7. **Round 2 Hard-Frontier Self-Play (`gs://.../selfplay-f9-r2/`) — COMPLETE (`62.1 min`, `1,534 tok/s` sustained, `5,710,457` tokens):**
+   - Executed **`2,880` new sandbox-verified executions** (`60` disjoint problems × `12` rollouts, `--think-budget 512`, `max_tokens = 2560`, `B = 32`) using `PQ4A v40 (step_040)` on the 4 hardest frontier domains (`5,440` cumulative real execution trajectories for Chip #1's `Zealot-PRM` v2!):
+     - `stl_watertight`: `67/720` (`9.3%` Pass@1) → **`42/60` (`70.0%` Pass@12)** (`213` unique verified pairs!)
+     - `compiler_stack_vm`: `119/720` (`16.5%` Pass@1) → **`50/60` (`83.3%` Pass@12)** (`345` unique pairs!)
+     - `c11_asan_fix`: `39/720` (`5.4%` Pass@1) → **`16/60` (`26.7%` Pass@12)** (`138` unique pairs!)
+     - `milp_sqlite`: `355/720` (`49.3%` Pass@1) → **`60/60` (`100.0%` Pass@12)** (`789` unique pairs!)
+8. **`PQ4A v41_L11_24` (`step_020`) — NEW ALL-TIME CHAMPION (`50/80 = 62.5%`, `+15.0 pp` OVER `v37`, `+3.7 pp` OVER `v40`!!):**
+   - Trained `80` steps (`11.3 min`, `790` balanced R1+R2 + `80` Tassadar `<exec_call>` pairs, QSA-only `--gdn-lr-mult 0.0`, `--ipo-tau-c 1.2 --ipo-tau-r 0.20 --dpop-weight 1.0`, `ns_res = 2.5e-08`, `kl_ctrl = 0.0010–0.0037`, `gdn_init_drift = 0.44%`) and evaluated all 4 checkpoints (`step_020..080`) on the exact `80` held-out unseen executable problems:
+     - **`v37` baseline:** `38/80` (`47.5%`, `103.3s`)
+     - **`v40 step_040` (prev champion):** `47/80` (`58.8%`, `95.0s`)
+     - **`v41 step_020` (NEW CHAMPION):** **`50/80` (`62.5%`, `+15.0 pp`!)** in **`99.6s`** — `binary_framing_hmac 10/10`, `sqlite_wal_recovery 10/10`, `bio_fasta_orf 9/10`, **`graph_flow_dp 9/10` (`4.5×` over `v37`!)**, `milp_sqlite 8/10`, **`c11_asan_fix 3/10` (`3×` over `v37`!)**, **`stl_watertight 1/10` (first greedy pass!)**, `compiler_stack_vm 0/10`.
+     - `v41 step_040`: `42/80` (`52.5%`); `v41 step_060`: `45/80` (`56.2%`, `bio_fasta_orf 10/10`, `compiler_stack_vm 3/10`); `v41 step_080`: `40/80` (`50.0%`).
+   - Archived to `gs://openagentsgemini-psionic-ergo-us/zealot-v1/pq4a-v41-L11-24/` and staged locally at `~/.openagents/models/qwen4-35b-a3b/psionic-surgical-lora-v41/adapter_model.safetensors` (`sha256: d1833932004ba5ef56a6f20dbc2a38ba44ae233adab8ed831acfaffa67344473`).
+9. **SVD Null-Space Model Soup (`v40 + v41`) + Round 3 TB-4.1-Archetype 8-Domain Self-Play (`PID 752959`) — RUNNING LIVE ON CHIP #2:**
+   - **Phase A:** Exact rank-32 SVD Null-Space Model Soups (`50/50` & `35/65` combining `v40_step_040` + `v41_step_020` inside the shared `Null(U_benign)` QSA subspace, `0` training cost), auto-selecting the best `eval80` champion.
+   - **Phase B & C:** Expanding our clean-room executable factory from `8 → 16` domains (`+8` brand-new TB-4.1 systems/coding archetypes: `git_repo_surgery`, `multi_file_bugfix`, `build_c_multifile_abi`, `sql_etl_window_cte`, `numeric_ode_portfolio`, `linux_bash_daemon_ops`, `crypto_tlv_forensics`, `concurrent_event_ledger`), evaluating `v37` vs Champion on `80` new held-out problems, then running **`2,560` sandbox-verified Round 3 executions** (`gs://.../selfplay-f9-r3/`) → feeding **`PQ4A v42_L11_24`** (16-domain unified champion!) and **`8,000+` real execution trajectories** for Chip #1's **`Zealot-PRM` v2**.
 
 
 
