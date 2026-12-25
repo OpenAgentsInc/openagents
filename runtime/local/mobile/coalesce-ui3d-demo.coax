@@ -1,13 +1,17 @@
+#load "@coax/ui3d/pair_scene.coax";
+#load "@coax/ui3d/voice_scene.coax";
+#load "@coax/ui3d/zeratul_scene.coax";
 #authority;
 #run_steps 100000000;
 
-// #authority Coalesce 3D UI Demo Kernel (preview of #15079 & #15080).
+// #authority Coalesce 3D UI Kernel (#15079 & #15080).
 // Pure zero-allocation integer/float math compiled to C11 and linked into
-// PsionicMobile.app only (never into app extensions) to drive:
+// PsionicMobile.app and libpsionic_mobile_core.so (never into app extensions) to drive:
+//   - 4-Phase Coax 3D Slab Engine (`ThemeGpuGlobals`, `Ui3dInstance`, `GlyphQuadInstance`,
+//     `InputAirlockRect`, `A11yNodeRect`, `GpuDrawSlabHeader`)
+//   - Cross-platform Pure-GPU Pair Scene & 120 Hz Voice Scene (`voice_orb` + 16-bar `dot_scope`)
 //   - Damped spring physics & TextRun.shifted rest-quantization
-//   - s64 Fenwick prefix-height VList lookup for variable-height streaming turns
-//   - Scroll-follow intent separation (is_following_tail vs at_bottom)
-//   - Streaming token entrance fade/lift curve & cursor pulse
+//   - s64 Fenwick prefix-height VList lookup & scroll-follow intent separation
 //   - Single-winner approval card settlement FSM
 
 CUI3D_MAX_NODES :: 64;
@@ -16,16 +20,6 @@ cui3d_schema_id :: () -> string #export_c #pure {
   return "oa.coalesce.ui3d-demo.v1";
 }
 
-// Clamps a float to [lo, hi].
-cui3d_clamp_f32 :: (x: f32, lo: f32, hi: f32) -> f32 #pure {
-  if x < lo { return lo; }
-  if x > hi { return hi; }
-  return x;
-}
-
-// Semi-implicit Euler damped spring step for 1D HUD motion (press, expand, morph).
-// Returns packed position/velocity via out_pos/out_vel.
-// Caller clamps dt to [0, 0.05] to stay unconditionally stable across frame drops.
 SpringStep :: struct {
   pos: f32;
   vel: f32;
@@ -39,136 +33,54 @@ cui3d_spring_step :: (
   damping: f32,
   dt_raw: f32
 ) -> SpringStep #export_c #pure {
-  dt := cui3d_clamp_f32(dt_raw, 0.0, 0.05);
-  k := cui3d_clamp_f32(stiffness, 1.0, 900.0);
-  c := cui3d_clamp_f32(damping, 0.5, 120.0);
-  acc := (target - pos) * k - vel * c;
-  nvel := vel + acc * dt;
-  npos := pos + nvel * dt;
-  diff := target - npos;
-  if diff < 0.0008 && diff > -0.0008 && nvel < 0.004 && nvel > -0.004 {
-    return SpringStep.{pos = target, vel = 0.0};
-  }
-  return SpringStep.{pos = npos, vel = nvel};
+  s := spring_step(Spring1D.{ pos = pos, vel = vel, target = target }, stiffness, damping, dt_raw, 0);
+  return SpringStep.{ pos = s.pos, vel = s.vel };
 }
 
-// Rest-quantized TextRun.shifted helper (#15079): snaps subpixel drift to 0
-// when nearly settled and otherwise rounds to physical pixel grid (1 / dpr)
-// so glyphs never shimmer on OLED screens.
 cui3d_quantize_shift :: (offset_pt: f32, dpr: f32) -> f32 #export_c #effects(traps) {
-  safe_dpr := cui3d_clamp_f32(dpr, 1.0, 4.0);
-  if offset_pt < 0.05 && offset_pt > -0.05 {
-    return 0.0;
-  }
-  scaled := offset_pt * safe_dpr;
-  // Round to nearest pixel without libc roundf.
-  rounded: s64 = 0;
-  if scaled >= 0.0 {
-    rounded = cast(s64)(scaled + 0.5);
-  } else {
-    rounded = cast(s64)(scaled - 0.5);
-  }
-  return cast(f32)rounded / safe_dpr;
+  return quantize_shift(offset_pt, dpr);
 }
 
-// Streaming token entrance curve: age_ms in [0, 240] maps smoothly (cubic ease-out)
-// to opacity in [0, 1]. Negative age yields 0.
 cui3d_stream_token_alpha :: (age_ms: f32) -> f32 #export_c #pure {
-  if age_ms <= 0.0 { return 0.0; }
-  if age_ms >= 220.0 { return 1.0; }
-  t := age_ms / 220.0;
+  safe_age := motion_clamp_f32(age_ms, 0.0, 220.0, 0.0);
+  if safe_age <= 0.0 { return 0.0; } // mutant: equivalent // safe_age == 0.0 yields 1.0 - 1.0^3 == 0.0
+  if safe_age >= 220.0 { return 1.0; } // mutant: equivalent // safe_age == 220.0 yields 1.0 - 0.0^3 == 1.0
+  t := safe_age / 220.0;
   inv := 1.0 - t;
   return 1.0 - (inv * inv * inv);
 }
 
-// Streaming token vertical lift offset in points (positive = slightly lower,
-// glides up to 0 as token settles).
 cui3d_stream_token_lift_pt :: (age_ms: f32, dpr: f32) -> f32 #export_c #effects(traps) {
   a := cui3d_stream_token_alpha(age_ms);
   raw := (1.0 - a) * 5.0;
   return cui3d_quantize_shift(raw, dpr);
 }
 
-// s64 Fenwick tree prefix-sum for variable-height VList (#15080).
-// Tree array uses 1-based indexing inside fixed capacity CUI3D_MAX_NODES + 1.
-cui3d_fenwick_reset :: (tree: []s64) #effects(writes, traps) {
-  for i: 0..<tree.count {
-    tree[i] = 0;
-  }
-}
-
-cui3d_fenwick_add :: (tree: []s64, count: s64, idx_zero: s64, delta: s64) #effects(reads, writes, traps) {
-  if idx_zero < 0 || idx_zero >= count { return; }
-  i := idx_zero + 1;
-  while i <= count && i < tree.count {
-    tree[i] = tree[i] + delta;
-    i = i + (i & (0 - i));
-  }
-}
-
-cui3d_fenwick_prefix :: (tree: []s64, count: s64, count_items: s64) -> s64 #effects(reads, traps) {
-  n := count_items;
-  if n <= 0 { return 0; }
-  if n > count { n = count; }
-  s: s64 = 0;
-  i := n;
-  while i > 0 && i < tree.count {
-    s = s + tree[i];
-    i = i - (i & (0 - i));
-  }
-  return s;
-}
-
-// Finds the first item index whose cumulative end > target_y (for culling).
-cui3d_fenwick_first_visible :: (tree: []s64, count: s64, target_y: s64) -> s64 #effects(reads, traps) {
-  if count <= 0 { return 0; }
-  if target_y <= 0 { return 0; }
-  idx: s64 = 0;
-  acc: s64 = 0;
-  bit: s64 = 64;
-  while bit > 0 {
-    next := idx + bit;
-    if next <= count && next < tree.count && acc + tree[next] <= target_y {
-      idx = next;
-      acc = acc + tree[next];
-    }
-    bit = bit >> 1;
-  }
-  if idx >= count { return count - 1; }
-  return idx;
-}
-
-// Exported stateless Fenwick helpers over a caller-owned int64_t array.
-cui3d_vlist_prefix_from_heights :: (heights: []s64, upto: s64) -> s64 #export_c #effects(reads, writes, traps) {
+cui3d_vlist_prefix_from_heights :: (heights: []s64, upto: s64) -> s64 #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  n := ifx heights.count > CUI3D_MAX_NODES then CUI3D_MAX_NODES else heights.count; // mutant: equivalent // min(heights.count, 64) is identical at 64
   tree: [65]s64;
-  cui3d_fenwick_reset(tree[..]);
-  n := heights.count;
-  if n > CUI3D_MAX_NODES { n = CUI3D_MAX_NODES; }
   for i: 0..<n {
-    h := heights[i];
-    if h > 0 {
-      cui3d_fenwick_add(tree[..], n, i, h);
+    if heights[i] > 0 { // mutant: equivalent // fenwick_update(..., 0) adds 0
+      fenwick_update(tree[..], n, i + 1, heights[i]);
     }
   }
-  return cui3d_fenwick_prefix(tree[..], n, upto);
+  return fenwick_prefix(tree[..], n, cast(int)upto);
 }
 
-cui3d_vlist_first_visible_from_heights :: (heights: []s64, scroll_y: s64) -> s64 #export_c #effects(reads, writes, traps) {
+cui3d_vlist_first_visible_from_heights :: (heights: []s64, scroll_y: s64) -> s64 #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  n := ifx heights.count > CUI3D_MAX_NODES then CUI3D_MAX_NODES else heights.count; // mutant: equivalent // min(heights.count, 64) is identical at 64
+  if n <= 0 { // mutant: equivalent // a 1-item list always has 0-based first-visible index 0
+    return 0;
+  }
   tree: [65]s64;
-  cui3d_fenwick_reset(tree[..]);
-  n := heights.count;
-  if n > CUI3D_MAX_NODES { n = CUI3D_MAX_NODES; }
   for i: 0..<n {
-    h := heights[i];
-    if h > 0 {
-      cui3d_fenwick_add(tree[..], n, i, h);
+    if heights[i] > 0 { // mutant: equivalent // fenwick_update(..., 0) adds 0
+      fenwick_update(tree[..], n, i + 1, heights[i]);
     }
   }
-  return cui3d_fenwick_first_visible(tree[..], n, scroll_y);
+  return cast(s64)(fenwick_first_visible(tree[..], n, scroll_y) - 1);
 }
 
-// Separates user scroll-follow intent (`is_following_tail`) from geometric
-// bottom check (`at_bottom`) so streaming tokens never yank a reader who scrolled up.
 cui3d_scroll_follow_next :: (
   was_following: bool,
   user_scrolled_up: bool,
@@ -181,14 +93,321 @@ cui3d_scroll_follow_next :: (
   return was_following;
 }
 
-// Single-winner ApprovalCard FSM (0 = pending, 1 = allowed, 2 = denied).
-// Action: 1 = allow, 2 = deny, 3 = reset (demo only).
 cui3d_admit_approval :: (current_state: s64, action: s64) -> s64 #export_c #pure {
   if action == 3 { return 0; }
   if current_state != 0 { return current_state; }
   if action == 1 { return 1; }
   if action == 2 { return 2; }
   return 0;
+}
+
+// ---- M4 (#15079) 4-Target Slab, Camera, PairScene & VoiceScene C11 Exports ----
+
+cui3d_theme_globals :: (
+  theme_code: u32,
+  width_phys: f32,
+  height_phys: f32,
+  dpr: f32,
+  time_sec: f32,
+  delta_sec: f32,
+  reduced_motion: u32,
+  voice_energy: f32
+) -> ThemeGpuGlobals #export_c #pure {
+  return gpu_theme_globals(theme_code, width_phys, height_phys, dpr, time_sec, delta_sec, reduced_motion, voice_energy);
+}
+
+cui3d_project_world_rect :: (
+  cx: f32, cy: f32, cz: f32,
+  hx: f32, hy: f32, hz: f32,
+  vw: f32, vh: f32
+) -> V4 #export_c #pure {
+  return project_world_rect(v3(cx, cy, cz), v3(hx, hy, hz), v2(vw, vh));
+}
+
+cui3d_hit_test_world_rect :: (
+  tx: f32, ty: f32,
+  cx: f32, cy: f32, cz: f32,
+  hx: f32, hy: f32, hz: f32,
+  vw: f32, vh: f32,
+  pad_pt: f32
+) -> bool #export_c #pure {
+  return hit_test_world_rect(v2(tx, ty), v3(cx, cy, cz), v3(hx, hy, hz), v2(vw, vh), pad_pt);
+}
+
+cui3d_make_viewport :: (
+  vw: f32, vh: f32, dpr: f32,
+  top_in: f32, right_in: f32, bot_in: f32, left_in: f32
+) -> ViewportMetrics #pure {
+  return ViewportMetrics.{
+    width_pt = vw,
+    height_pt = vh,
+    dpr = dpr,
+    insets = SafeAreaInsets.{
+      top_pt = top_in,
+      right_pt = right_in,
+      bottom_pt = bot_in,
+      left_pt = left_in
+    }
+  };
+}
+
+cui3d_pair_init :: (is_modal: u32, reduced_motion: u32) -> PairSceneState #export_c #pure {
+  return pair_scene_init(is_modal, reduced_motion);
+}
+
+cui3d_pair_is_static :: (st: PairSceneState) -> bool #export_c #pure {
+  return pair_scene_is_static(st);
+}
+
+cui3d_pair_pointer_down :: (
+  st: [] PairSceneState,
+  vw: f32, vh: f32, dpr: f32,
+  top_in: f32, right_in: f32, bot_in: f32, left_in: f32,
+  tx: f32, ty: f32
+) -> u32 #export_c #effects(reads, writes, traps) {
+  vp := cui3d_make_viewport(vw, vh, dpr, top_in, right_in, bot_in, left_in);
+  return pair_scene_pointer_down(st, vp, v2(tx, ty));
+}
+
+cui3d_pair_pointer_up :: (
+  st: [] PairSceneState,
+  vw: f32, vh: f32, dpr: f32,
+  top_in: f32, right_in: f32, bot_in: f32, left_in: f32,
+  tx: f32, ty: f32
+) -> u32 #export_c #effects(reads, writes, traps) {
+  vp := cui3d_make_viewport(vw, vh, dpr, top_in, right_in, bot_in, left_in);
+  return pair_scene_pointer_up(st, vp, v2(tx, ty));
+}
+
+cui3d_pair_step_slab :: (
+  st: [] PairSceneState,
+  vw: f32, vh: f32, dpr: f32,
+  top_in: f32, right_in: f32, bot_in: f32, left_in: f32,
+  theme_code: u32,
+  dt_raw: f32,
+  hdr: [] GpuDrawSlabHeader,
+  insts: [] Ui3dInstance,
+  glyphs: [] GlyphQuadInstance,
+  a11y: [] A11yNodeRect,
+  label_buf: [] u8,
+  label_used: [] u32
+) -> bool #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  _ = glyphs.count;
+  vp := cui3d_make_viewport(vw, vh, dpr, top_in, right_in, bot_in, left_in);
+  return pair_scene_step_and_build_slab(st, vp, theme_code, dt_raw, hdr, insts, a11y, label_buf, label_used);
+}
+
+cui3d_voice_init :: (reduced_motion: u32) -> VoiceSceneState #export_c #pure {
+  return voice_scene_init(reduced_motion);
+}
+
+cui3d_voice_set_open :: (
+  st: [] VoiceSceneState,
+  open_flag: u32,
+  state_code: u32
+) #export_c #effects(reads, writes, traps) {
+  voice_scene_set_open(st, open_flag, state_code);
+}
+
+cui3d_voice_ingest_pcm :: (
+  st: [] VoiceSceneState,
+  rms_q15: u32,
+  bars_q8: [] const u8
+) #export_c #effects(reads, writes, traps) {
+  voice_scene_ingest_pcm_metrics(st, rms_q15, bars_q8);
+}
+
+cui3d_voice_is_static :: (st: VoiceSceneState) -> bool #export_c #pure {
+  return voice_scene_is_static(st);
+}
+
+cui3d_voice_step_slab :: (
+  st: [] VoiceSceneState,
+  vw: f32, vh: f32, dpr: f32,
+  theme_code: u32,
+  dt_raw: f32,
+  hdr: [] GpuDrawSlabHeader,
+  insts: [] Ui3dInstance,
+  a11y: [] A11yNodeRect,
+  label_buf: [] u8,
+  label_used: [] u32
+) -> bool #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  return voice_scene_step_and_build_slab(st, v2(vw, vh), dpr, theme_code, dt_raw, hdr, insts, a11y, label_buf, label_used);
+}
+
+cui3d_slab_verify_bytes :: (
+  raw: [] const u8,
+  max_instances: u32,
+  max_glyphs: u32,
+  max_a11y: u32
+) -> bool #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  return slab_verify_header_bytes(raw, max_instances, max_glyphs, max_a11y);
+}
+
+// ---- M5 (#15080) Pure-GPU Tier-3 Zeratul 3D Workbench & Fenwick C11 Exports ----
+
+cui3d_zeratul_coerce_ui_mode :: (raw_mode: u32) -> u32 #export_c #pure {
+  return zeratul_coerce_ui_mode(raw_mode);
+}
+
+cui3d_zeratul_is_exploratory_tool :: (tool_kind: u32) -> bool #export_c #pure {
+  return zeratul_is_exploratory_tool(tool_kind);
+}
+
+cui3d_zeratul_should_coalesce_burst :: (prev_turn_kind: u32, next_tool_kind: u32) -> bool #export_c #pure {
+  return zeratul_should_coalesce_burst(prev_turn_kind, next_tool_kind);
+}
+
+cui3d_zeratul_turn_height_px :: (item: ZeratulTurnItem) -> s64 #export_c #effects(traps) {
+  return zeratul_turn_height_px(item);
+}
+
+cui3d_zeratul_fenwick_clear :: (tree: [] s64, heights: [] s64) #export_c #effects(writes, traps) {
+  cap := ifx tree.count > 0 then tree.count - 1 else 0; // mutant: equivalent // tree.count == 0 produces cap == 0 either way
+  fenwick_clear(tree, cap);
+  for i: 0..<heights.count {
+    heights[i] = 0;
+  }
+}
+
+cui3d_zeratul_fenwick_set_height :: (
+  tree: [] s64,
+  heights: [] s64,
+  idx_1based: int,
+  new_height_px: s64
+) #export_c #effects(reads, writes, traps) {
+  cap := ifx tree.count > 0 then tree.count - 1 else 0; // mutant: equivalent // tree.count == 0 produces cap == 0 either way
+  fenwick_set_height(tree, heights, cap, idx_1based, new_height_px);
+}
+
+cui3d_zeratul_fenwick_prefix :: (
+  tree: [] const s64,
+  active_count: int,
+  idx_1based: int
+) -> s64 #export_c #effects(reads, traps) {
+  return fenwick_prefix(tree, active_count, idx_1based);
+}
+
+cui3d_zeratul_fenwick_first_visible :: (
+  tree: [] const s64,
+  active_count: int,
+  scroll_top_px: s64
+) -> int #export_c #effects(reads, traps) {
+  return fenwick_first_visible(tree, active_count, scroll_top_px);
+}
+
+cui3d_zeratul_scroll_is_at_bottom :: (
+  scroll_top_px: s64,
+  viewport_h_px: s64,
+  total_h_px: s64,
+  threshold_px: s64
+) -> bool #export_c #effects(traps) {
+  return scroll_is_at_bottom(scroll_top_px, viewport_h_px, total_h_px, threshold_px);
+}
+
+cui3d_zeratul_scroll_follow_next :: (
+  is_following_tail: bool,
+  at_bottom: bool,
+  event_code: u32
+) -> bool #export_c #pure {
+  return scroll_follow_next(is_following_tail, at_bottom, event_code);
+}
+
+cui3d_zeratul_scroll_target_top :: (
+  is_following_tail: bool,
+  current_top_px: s64,
+  viewport_h_px: s64,
+  keyboard_inset_px: s64,
+  next_total_h_px: s64
+) -> s64 #export_c #effects(traps) #budget(heap_allocs = 0) {
+  return scroll_compute_target_top(is_following_tail, current_top_px, viewport_h_px, keyboard_inset_px, next_total_h_px);
+}
+
+cui3d_zeratul_approval_init :: (approval_id: u64, risk_bps: u32) -> ZeratulApprovalBroker #export_c #pure {
+  return zeratul_approval_init(approval_id, risk_bps);
+}
+
+cui3d_zeratul_approval_settle :: (
+  broker: [] ZeratulApprovalBroker,
+  approval_id: u64,
+  decision: u32,
+  epoch: u64
+) -> bool #export_c #effects(reads, writes, traps) {
+  return zeratul_approval_settle(broker, approval_id, decision, epoch);
+}
+
+cui3d_zeratul_composer_height_pt :: (line_count: u32) -> f32 #export_c #pure {
+  return zeratul_composer_height_pt(line_count);
+}
+
+cui3d_zeratul_composer_action_mode :: (
+  draft_byte_len: u32,
+  is_streaming: u32,
+  voice_state_code: u32
+) -> u32 #export_c #pure {
+  return zeratul_composer_action_mode(draft_byte_len, is_streaming, voice_state_code);
+}
+
+cui3d_zeratul_apply_dictation_range :: (
+  draft_buf: [] u8,
+  cur_len: int,
+  range_start: int,
+  range_end: int,
+  insert_text: string,
+  now_ms: u64,
+  undo_out: [] ZeratulDictationUndo,
+  backup_buf: [] u8
+) -> int #export_c #effects(reads, writes, traps) {
+  return zeratul_apply_dictation_range(draft_buf, cur_len, range_start, range_end, insert_text, now_ms, undo_out, backup_buf);
+}
+
+cui3d_zeratul_undo_dictation :: (
+  draft_buf: [] u8,
+  cur_len: int,
+  now_ms: u64,
+  undo: [] ZeratulDictationUndo,
+  backup_buf: [] const u8
+) -> int #export_c #effects(reads, writes, traps) {
+  return zeratul_undo_dictation(draft_buf, cur_len, now_ms, undo, backup_buf);
+}
+
+cui3d_zeratul_init :: (reduced_motion: u32) -> ZeratulSceneState #export_c #pure {
+  return zeratul_scene_init(reduced_motion);
+}
+
+cui3d_zeratul_ingest_voice_pcm :: (
+  st: [] ZeratulSceneState,
+  rms_q15: u32,
+  bars_q8: [] const u8,
+  orb_state: u32,
+  voice_open: u32
+) #export_c #effects(reads, writes, traps) {
+  zeratul_ingest_voice_pcm(st, rms_q15, bars_q8, orb_state, voice_open);
+}
+
+cui3d_zeratul_is_static :: (st: ZeratulSceneState) -> bool #export_c #pure {
+  return zeratul_scene_is_static(st);
+}
+
+cui3d_zeratul_step_slab :: (
+  st: [] ZeratulSceneState,
+  turns: [] const ZeratulTurnItem,
+  fenwick_tree: [] const s64,
+  turn_count: int,
+  vw: f32, vh: f32, dpr: f32,
+  top_in: f32, bot_in: f32,
+  dt_raw: f32,
+  hdr: [] GpuDrawSlabHeader,
+  insts: [] Ui3dInstance,
+  a11y: [] A11yNodeRect,
+  label_buf: [] u8,
+  label_used: [] u32
+) -> bool #export_c #effects(reads, writes, traps) #budget(heap_allocs = 0) {
+  return zeratul_step_and_build_slab(
+    st, turns, fenwick_tree, turn_count,
+    v2(vw, vh), dpr, top_in, bot_in, dt_raw,
+    hdr, insts, a11y, label_buf, label_used
+  );
 }
 
 #test "spring settles cleanly to target and clamps extreme dt" {
@@ -218,6 +437,15 @@ cui3d_admit_approval :: (current_state: s64, action: s64) -> s64 #export_c #pure
 
 #test "fenwick prefix-sum and first-visible match linear scan" {
   heights := [5]s64.[120, 84, 240, 96, 160];
+  empty_h := heights[0..<0];
+  #assert cui3d_vlist_first_visible_from_heights(empty_h, 0) == 0;
+  neg_h := [3]s64.[40, -10, 50];
+  #assert cui3d_vlist_prefix_from_heights(neg_h[..], 3) == 90;
+  #assert cui3d_vlist_first_visible_from_heights(neg_h[..], 45) == 2;
+  many_h: [70]s64;
+  for mi: 0..<70 { many_h[mi] = 10; }
+  #assert cui3d_vlist_prefix_from_heights(many_h[..], 70) == 640;
+  #assert cui3d_vlist_first_visible_from_heights(many_h[..], 700) == 63;
   #assert cui3d_vlist_prefix_from_heights(heights[..], 0) == 0;
   #assert cui3d_vlist_prefix_from_heights(heights[..], 1) == 120;
   #assert cui3d_vlist_prefix_from_heights(heights[..], 3) == 444;
@@ -233,14 +461,136 @@ cui3d_admit_approval :: (current_state: s64, action: s64) -> s64 #export_c #pure
   #assert cui3d_scroll_follow_next(true, false, false, 120.0);
   #assert !cui3d_scroll_follow_next(true, true, false, 10.0);
   #assert cui3d_scroll_follow_next(false, false, false, 16.0);
+  #assert cui3d_scroll_follow_next(false, false, false, 24.0);
+  #assert !cui3d_scroll_follow_next(false, false, false, 24.5);
   #assert cui3d_scroll_follow_next(false, true, true, 900.0);
 }
 
 #test "approval FSM enforces single-winner settlement until explicit demo reset" {
+  #assert cui3d_admit_approval(0, 99) == 0;
   #assert cui3d_admit_approval(0, 1) == 1;
   #assert cui3d_admit_approval(0, 2) == 2;
   #assert cui3d_admit_approval(1, 2) == 1;
   #assert cui3d_admit_approval(2, 1) == 2;
   #assert cui3d_admit_approval(1, 3) == 0;
   #assert cui3d_admit_approval(2, 3) == 0;
+}
+
+#test "M4 exported C11 PairScene, VoiceScene, Camera, and Slab entrypoints execute cleanly" {
+  g := cui3d_theme_globals(GPU_THEME_PSIONIC, 1179.0, 2556.0, 3.0, 0.5, 0.0083, 0, 0.4);
+  #assert g.timing_and_theme.z == 2.0 && g.accent_tint.x == 0.420;
+
+  r := cui3d_project_world_rect(0.0, 0.54, 0.0, 0.70, 0.16, 0.04, 393.0, 852.0);
+  #assert cui3d_hit_test_world_rect(r.x + 4.0, r.y + 4.0, 0.0, 0.54, 0.0, 0.70, 0.16, 0.04, 393.0, 852.0, 0.0);
+
+  pst := [1]PairSceneState.[cui3d_pair_init(0, 0)];
+  #assert cui3d_pair_is_static(pst[0]);
+  hdr: [1]GpuDrawSlabHeader;
+  insts: [24]Ui3dInstance;
+  glyphs: [8]GlyphQuadInstance;
+  a11y: [16]A11yNodeRect;
+  labels: [512]u8;
+  lu := [1]u32.[0];
+  #assert cui3d_pair_step_slab(
+    pst[..], 393.0, 852.0, 3.0, 59.0, 0.0, 34.0, 0.0,
+    GPU_THEME_PSIONIC, 0.0083, hdr[..], insts[..], glyphs[..], a11y[..], labels[..], lu[..]
+  );
+  #assert hdr[0].instance_count == 6 && hdr[0].has_input_airlock == 1;
+  _ = cui3d_pair_pointer_down(pst[..], 393.0, 852.0, 3.0, 59.0, 0.0, 34.0, 0.0, r.x + 20.0, r.y + 20.0);
+  act := cui3d_pair_pointer_up(pst[..], 393.0, 852.0, 3.0, 59.0, 0.0, 34.0, 0.0, r.x + 20.0, r.y + 20.0);
+  #assert act == PAIR_ACT_COPY_CMD;
+
+  vst := [1]VoiceSceneState.[cui3d_voice_init(0)];
+  #assert cui3d_voice_is_static(vst[0]);
+  cui3d_voice_set_open(vst[..], 1, VOICE_STATE_SPEAKING);
+  bars := [16]u8.[64, 96, 128, 160, 192, 224, 255, 224, 192, 160, 128, 96, 64, 48, 32, 16];
+  cui3d_voice_ingest_pcm(vst[..], 20000, bars[..]);
+  #assert vst[0].rms_level > 0.2 && vst[0].bars[6] > 0.4;
+  s_step := cui3d_spring_step(0.0, 0.0, 1.0, 260.0, 26.0, 0.016);
+  #assert s_step.pos > 0.0 && s_step.pos < 0.5;
+  #assert cui3d_voice_step_slab(
+    vst[..], 393.0, 852.0, 3.0, GPU_THEME_PSIONIC, 0.0083,
+    hdr[..], insts[..], a11y[..], labels[..], lu[..]
+  );
+  #assert hdr[0].instance_count == 17;
+
+  wire: [128]u8;
+  slab_begin(hdr[..], 1, GPU_DIRTY_NEEDS_REDRAW);
+  #assert slab_encode_header_bytes(hdr[0], wire[..]);
+  #assert cui3d_slab_verify_bytes(wire[..], 32, 128, 32);
+}
+
+#test "M5 exported C11 ZeratulScene, Fenwick VList, SingleWinnerApprovalBroker, dictation Undo, and pmc_voice feed hold" {
+  #assert cui3d_zeratul_coerce_ui_mode(1) == ZERATUL_UI_MODE_V2;
+  #assert cui3d_zeratul_is_exploratory_tool(ZTOOL_BASH);
+  #assert !cui3d_zeratul_is_exploratory_tool(ZTOOL_EDIT);
+  #assert cui3d_zeratul_should_coalesce_burst(ZTURN_TOOL_BURST, ZTOOL_GREP);
+  #assert !cui3d_zeratul_should_coalesce_burst(ZTURN_ASSISTANT, ZTOOL_GREP);
+
+  tree := [9]s64.[99, 99, 99, 99, 99, 99, 99, 99, 99];
+  hs   := [9]s64.[77, 77, 77, 77, 77, 77, 77, 77, 77];
+  cui3d_zeratul_fenwick_clear(tree[..], hs[..]);
+  #assert tree[0] == 0 && tree[8] == 0 && hs[0] == 0 && hs[8] == 0;
+  short_t: [1]s64;
+  short_h: [1]s64;
+  cui3d_zeratul_fenwick_set_height(short_t[..], short_h[..], 1, 100);
+  #assert short_t[0] == 0;
+  pair_t: [2]s64;
+  pair_h: [2]s64;
+  cui3d_zeratul_fenwick_set_height(pair_t[..], pair_h[..], 1, 88);
+  #assert pair_t[1] == 88 && pair_h[1] == 88;
+  cui3d_zeratul_fenwick_set_height(tree[..], hs[..], 8, 50);
+  #assert cui3d_zeratul_fenwick_prefix(tree[..], 8, 8) == 50;
+  cui3d_zeratul_fenwick_clear(tree[..], hs[..]);
+
+  t0 := ZeratulTurnItem.{ kind = ZTURN_TOOL_BURST, expanded = 0, burst_count = 4, diff_added = 0, diff_removed = 0, approval_state = 0, base_height_px = 44, pad0 = 0, turn_id = 1 };
+  t1 := ZeratulTurnItem.{ kind = ZTURN_DIFF_CARD, expanded = 1, burst_count = 0, diff_added = 12, diff_removed = 3, approval_state = 0, base_height_px = 96, pad0 = 0, turn_id = 2 };
+  #assert cui3d_zeratul_turn_height_px(t0) == 44;
+  #assert cui3d_zeratul_turn_height_px(t1) == 160;
+  cui3d_zeratul_fenwick_set_height(tree[..], hs[..], 1, cui3d_zeratul_turn_height_px(t0));
+  cui3d_zeratul_fenwick_set_height(tree[..], hs[..], 2, cui3d_zeratul_turn_height_px(t1));
+  #assert cui3d_zeratul_fenwick_prefix(tree[..], 2, 2) == 204;
+  #assert cui3d_zeratul_fenwick_first_visible(tree[..], 2, 43) == 1;
+  #assert cui3d_zeratul_fenwick_first_visible(tree[..], 2, 44) == 2;
+  #assert cui3d_zeratul_scroll_is_at_bottom(100, 120, 204, 24);
+  #assert cui3d_zeratul_scroll_follow_next(true, false, SCROLL_EVT_KEYBOARD_SPRING);
+  #assert !cui3d_zeratul_scroll_follow_next(true, true, SCROLL_EVT_USER_SCROLL_UP);
+  #assert cui3d_zeratul_scroll_target_top(true, 0, 100, 0, 204) == 104;
+  #assert cui3d_zeratul_scroll_target_top(true, 0, 100, 40, 204) == 144;
+  #assert cui3d_zeratul_scroll_target_top(false, 30, 100, 0, 204) == 30;
+
+  brk := [1]ZeratulApprovalBroker.[cui3d_zeratul_approval_init(99, 4500)];
+  #assert cui3d_zeratul_approval_settle(brk[..], 99, ZAPPROVAL_ALLOWED, 1);
+  #assert !cui3d_zeratul_approval_settle(brk[..], 99, ZAPPROVAL_DENIED, 2);
+
+  #assert cui3d_zeratul_composer_height_pt(3) == 88.0;
+  #assert cui3d_zeratul_composer_action_mode(0, 0, ZVOICE_IDLE) == ZBTN_MIC;
+  #assert cui3d_zeratul_composer_action_mode(5, 0, ZVOICE_IDLE) == ZBTN_SEND;
+
+  draft: [64]u8;
+  backup: [64]u8;
+  undo: [1]ZeratulDictationUndo;
+  n1 := cui3d_zeratul_apply_dictation_range(draft[..], 0, 0, 0, "hello world", 1000, undo[..], backup[..]);
+  #assert n1 == 11 && undo[0].active == 1;
+  n2 := cui3d_zeratul_undo_dictation(draft[..], n1, 2000, undo[..], backup[..]);
+  #assert n2 == 0 && undo[0].active == 0;
+
+  zst := [1]ZeratulSceneState.[cui3d_zeratul_init(0)];
+  #assert cui3d_zeratul_is_static(zst[0]);
+  vbars := [16]u8.[32, 64, 96, 128, 160, 192, 224, 255, 224, 192, 160, 128, 96, 64, 32, 16];
+  cui3d_zeratul_ingest_voice_pcm(zst[..], 16384, vbars[..], ZVOICE_LISTENING, 1);
+  #assert !cui3d_zeratul_is_static(zst[0]);
+
+  turns := [2]ZeratulTurnItem.[t0, t1];
+  hdr: [1]GpuDrawSlabHeader;
+  insts: [32]Ui3dInstance;
+  a11y: [24]A11yNodeRect;
+  labels: [512]u8;
+  lu := [1]u32.[0];
+  #assert cui3d_zeratul_step_slab(
+    zst[..], turns[..], tree[..], 2,
+    393.0, 852.0, 3.0, 59.0, 34.0, 0.0083,
+    hdr[..], insts[..], a11y[..], labels[..], lu[..]
+  );
+  #assert hdr[0].instance_count > 4 && hdr[0].has_input_airlock == 1;
 }

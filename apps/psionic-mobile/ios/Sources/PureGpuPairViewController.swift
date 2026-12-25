@@ -6,19 +6,17 @@ import Metal
 import MetalKit
 import UIKit
 
-/// Full Pure-GPU native iOS Pair HUD (`MTKView` only — zero `WKWebView`, zero
-/// `com.apple.WebKit.WebContent` process, `0 MB` WebKit RAM).
+/// Single-Source Coax 3D Slab Pure-GPU Pair HUD (`#15079`, `SPEC.md` §2.4 & §3.2).
 ///
-/// Stationary, flat-facing 3D glass UI (zero rotation, zero wobble, zero bob):
-/// - `$ psi pair` command strip (`PsionicMono-Variable.ttf`, tap anywhere to copy
-///   with SDF copy→checkmark morph + shimmer sweep + haptic).
-/// - `Scan QR` primary button (`PsionicSans-Variable.ttf` + L-brackets) opening
-///   a zero-copy `AVCaptureSession` + `CVMetalTextureCache` live QR scanner.
-/// - `Paste pair link` input (transparent native `UITextField` for 100% iOS IME,
-///   paste, selection loupe, AutoFill & keyboard avoidance) + `Connect` button.
-/// - `Scan network` button calling `ServerLinkManager.discoverLanHosts()` directly.
-/// - Native Host Confirmation card + `ServerLinkManager.redeemPair()`.
-/// - Modal `Cancel` pill when presented from in-app `"Pair new Mac"`.
+/// Driven by `#authority` Coax `pair_scene.coax` (`cui3d_bridge_pair_*`) and `CoalesceSceneHost`:
+/// - `0` `WKWebView` / `0` `com.apple.WebKit.WebContent` processes on cold-boot unpaired launch.
+/// - Stationary, flat-facing 3D sculpted HUD (`ro = (0, 0, 5.45)`, `ta = (0, 0, 0)`, `focal = 1.92`,
+///   zero idle rotation/wobble/bobbing, `10 pt` press pad & `36 pt` release margin).
+/// - CoreText tiled glyph atlas (`PsionicSans-Variable.ttf` `wght=550`, `PsionicMono-Variable.ttf`
+///   `wght=450` + OS CJK/emoji cascade) rendered via instanced `coalesceGlyphQuadPipeline` with
+///   `TextRun.shifted` pixel-snapped offsets (`0` warm-frame heap allocations).
+/// - Surgical 1:1 `UITextField` `InputAirlock` & `UIAccessibilityElement[]` `A11yAirlock`.
+/// - `0`-watt `MTKView.isPaused` static-frame suspension + `<= 150 ms` `willResignActive` Metal drain.
 @MainActor
 final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UITextFieldDelegate, AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureMetadataOutputObjectsDelegate {
     struct Uniforms {
@@ -50,66 +48,70 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
         var labRect: SIMD4<Float> = .zero
         var voiceRect: SIMD4<Float> = .zero
         var pressVoice: Float = 0
-    }
-
-    private enum HudMode: Float {
-        case home = 0
-        case scanner = 1
-        case confirm = 2
-        case lanResults = 3
-    }
-
-    private enum ActiveHitWidget: Equatable {
-        case none
-        case commandStrip
-        case scanQrButton
-        case inputBox
-        case connectButton
-        case lanButton
-        case cancelButton
-        case modalCancelPill
-        case componentLibraryButton
-        case voicePlaygroundButton
-        case lanRow(Int)
+        var dpr: Float = 1
+        var safeAreaTopPt: Float = 0
+        var safeAreaRightPt: Float = 0
     }
 
     private static let pairCommandText = "psi pair"
-
-    // Exact camera & layout constants matching PureGpuPairShaders.metal
-    private static let camPos = SIMD3<Float>(0.0, 0.28, 5.45)
-    private static let camTarget = SIMD3<Float>(0.0, 0.0, 0.0)
-    private static let camFocal: Float = 1.92
-    private static let panelHalfW: Float = 0.90
-    private static let cmdY: Float = 0.54
-    private static let scanY: Float = 0.07
-    private static let rowY: Float = -0.40
-    private static let lanY: Float = -0.82
-    private static let inputX: Float = -0.31
-    private static let inputHalfW: Float = 0.545
-    private static let connX: Float = 0.625
-    private static let connHalfW: Float = 0.260
-    private static let cancelY: Float = -0.92
+    private static let maxSlabInstances = 24
+    private static let maxSlabGlyphs = 64
+    private static let maxSlabA11y = 24
+    private static let maxSlabLabelBytes = 1024
 
     let isModal: Bool
-    private let serverLink: ServerLinkManager
+    let serverLink: ServerLinkManager
 
     var onPairCompleted: (([String: Any]?) -> Void)?
     var onCancelModal: (() -> Void)?
 
-    private var metalView: MTKView?
+    private(set) var sceneHost: CoalesceSceneHost?
+    private(set) var metalView: MTKView?
     private var device: MTLDevice?
     private var commandQueue: MTLCommandQueue?
     private var pipelineState: MTLRenderPipelineState?
-    private var hudOverlayTexture: MTLTexture?
+    private var emptyOverlayTexture: MTLTexture?
     private var placeholderCameraTexture: MTLTexture?
 
-    // Native transparent UITextField overlaid directly onto the 3D input box
-    private let hiddenInputField = UITextField()
-    private var inputText: String = ""
+    // Retained zero-allocation Coax PairSceneState + Slab buffers
+    var pairState: cui3d_pair_state_t
+    private(set) var slabHeader = cui3d_slab_header_t()
+    private var slabInstances = [cui3d_instance_t](
+        repeating: cui3d_instance_t(
+            rect: cui3d_v4_t(x: 0, y: 0, z: 0, w: 0),
+            clip_rect: cui3d_v4_t(x: 0, y: 0, z: 0, w: 0),
+            fill_color: cui3d_v4_t(x: 0, y: 0, z: 0, w: 0),
+            accent_color: cui3d_v4_t(x: 0, y: 0, z: 0, w: 0),
+            params: cui3d_v4_t(x: 0, y: 0, z: 0, w: 0),
+            extra: cui3d_v4_t(x: 0, y: 0, z: 0, w: 0)
+        ),
+        count: PureGpuPairViewController.maxSlabInstances
+    )
+    private var slabGlyphs = [cui3d_glyph_quad_t](
+        repeating: cui3d_glyph_quad_t(
+            dst_rect: cui3d_v4_t(x: 0, y: 0, z: 0, w: 0),
+            uv_rect: cui3d_v4_t(x: 0, y: 0, z: 0, w: 0),
+            color: cui3d_v4_t(x: 0, y: 0, z: 0, w: 0),
+            clip_rect: cui3d_v4_t(x: 0, y: 0, z: 0, w: 0)
+        ),
+        count: PureGpuPairViewController.maxSlabGlyphs
+    )
+    private var slabA11y = [cui3d_a11y_node_rect_t](
+        repeating: cui3d_a11y_node_rect_t(
+            x_pt: 0, y_pt: 0, w_pt: 0, h_pt: 0,
+            role: 0, flags: 0, label_offset: 0, label_len: 0, node_id: 0, pad0: 0
+        ),
+        count: PureGpuPairViewController.maxSlabA11y
+    )
+    private var slabLabels = [UInt8](repeating: 0, count: PureGpuPairViewController.maxSlabLabelBytes)
+    private var slabLabelBytesUsed: UInt32 = 0
+    private var activeGlyphCount: Int = 0
+
+    // Native transparent UITextField overlaid 1:1 via Coax InputAirlockRect
+    let hiddenInputField = UITextField()
+    private(set) var inputText: String = ""
+    private var markedImeText: String = ""
     private var isInputFocused: Bool = false
-    private var hudDirty: Bool = true
-    private var lastOverlaySize: CGSize = .zero
-    private var lastCaretBlinkState: Bool = false
 
     // Zero-copy live camera via CVMetalTextureCache
     private var textureCache: CVMetalTextureCache?
@@ -121,47 +123,56 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
     private var captureSession: AVCaptureSession?
     private var didEmitScannedUrl = false
 
-    private var mode: HudMode = .home
-    private var statusMessage: String?
-    private var statusIsError: Bool = false
-    private var isBusy: Bool = false
-    private var pendingPreview: [String: Any]?
-    private var pendingRawInput: String = ""
-    private var isEnteringPairingCode: Bool = false
-    private var pendingLanUrl: String = ""
-    private var pendingLanName: String = ""
-    private var pairCodeText: String = ""
-    private var discoveredHosts: [DiscoveredLanHostRecord] = []
-    private var discoveredTailnetUrlsById: [String: [String]] = [:]
-    private var didAutoTryTailnet = false
+    var statusMessage: String?
+    var statusIsError: Bool = false
+    var isBusy: Bool = false
+    var pendingPreview: [String: Any]?
+    var pendingRawInput: String = ""
+    var isEnteringPairingCode: Bool = false
+    var pendingLanUrl: String = ""
+    var pendingLanName: String = ""
+    var pairCodeText: String = ""
+    var discoveredHosts: [DiscoveredLanHostRecord] = []
+    var discoveredTailnetUrlsById: [String: [String]] = [:]
+    var didAutoTryTailnet = false
+
+    private struct A11yCacheKey: Equatable {
+        let mode: UInt32
+        let vwTenths: Int
+        let vhTenths: Int
+        let topTenths: Int
+        let lanCount: Int
+        let lanHost0: String?
+        let lanHost1: String?
+        let lanHost2: String?
+        let lanHost3: String?
+        let statusMessage: String?
+        let confirmHostName: String?
+        let inputHidden: Bool
+        let enteringCode: Bool
+    }
+    private var lastA11yKey: A11yCacheKey?
 
     private let startTime: CFTimeInterval = CACurrentMediaTime()
     private var lastFrameTime: CFTimeInterval = CACurrentMediaTime()
-    private var isAppActive = true
-    private var reducedMotion = false
-    private var reducedFrameRendered = false
-
-    // Spring presses (zero rotation / zero wobble)
-    private var pressScan: Float = 0, pressScanT: Float = 0, pressScanV: Float = 0
-    private var pressCmd: Float = 0, pressCmdT: Float = 0, pressCmdV: Float = 0
-    private var pressConn: Float = 0, pressConnT: Float = 0, pressConnV: Float = 0
-    private var pressLan: Float = 0, pressLanT: Float = 0, pressLanV: Float = 0
-    private var pressCancel: Float = 0, pressCancelT: Float = 0, pressCancelV: Float = 0
-    private var pressLab: Float = 0, pressLabT: Float = 0, pressLabV: Float = 0
-    private var pressVoice: Float = 0, pressVoiceT: Float = 0, pressVoiceV: Float = 0
+    var isAppActive = true
+    var reducedMotion = false
+    var staticFrameAllowance: Int = 2
     private var didAutoOpenLab = false
     private var didAutoOpenVoiceLab = false
-
-    private var copiedAtTime: CFTimeInterval?
-    private var currentCopyMorph: Float = 0
-    private var activeWidget: ActiveHitWidget = .none
-    private var activeWaveStart: CFTimeInterval?
-    private var isTransitioningOut = false
-    private var exitStartTime: CFTimeInterval?
+    private var pressVoice: Float = 0
+    private var pressVoiceV: Float = 0
+    private var pressVoiceT: Float = 0
+    private var voiceHitDown: Bool = false
+    var activeWaveStart: CFTimeInterval?
+    var isTransitioningOut = false
+    var exitStartTime: CFTimeInterval?
 
     init(isModal: Bool = false, serverLink: ServerLinkManager? = nil) {
         self.isModal = isModal
         self.serverLink = serverLink ?? ServerLinkManager()
+        let rm: UInt32 = UIAccessibility.isReduceMotionEnabled ? 1 : 0
+        self.pairState = cui3d_bridge_pair_init(isModal ? 1 : 0, rm)
         super.init(nibName: nil, bundle: nil)
         if isModal {
             self.modalPresentationStyle = .fullScreen
@@ -182,13 +193,16 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
         super.viewDidLoad()
         view.backgroundColor = .black
         reducedMotion = UIAccessibility.isReduceMotionEnabled
+        pairState.reduced_motion = reducedMotion ? 1 : 0
 
         let dev = MTLCreateSystemDefaultDevice()
         self.device = dev
         self.commandQueue = dev?.makeCommandQueue()
+        self.sceneHost = CoalesceSceneHost(device: dev)
 
         if let dev {
             CVMetalTextureCacheCreate(kCFAllocatorDefault, nil, dev, nil, &textureCache)
+            self.emptyOverlayTexture = Self.makeSolidTexture(device: dev, rgba: [0, 0, 0, 0])
             self.placeholderCameraTexture = Self.makeSolidTexture(device: dev, rgba: [8, 12, 18, 255])
             if let lib = dev.makeDefaultLibrary(),
                let vert = lib.makeFunction(name: "pureGpuPairVertex"),
@@ -225,18 +239,24 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
             self.metalView = mtk
         }
 
-        // Transparent native UITextField overlaid directly over the 3D input box
-        // for full iOS paste, AutoFill, dictation, CJK IME, selection, and keyboard!
+        // Native 1:1 UITextField InputAirlock preserving full iOS CJK marked-text IME,
+        // paste menu, selection loupe, AutoFill, dictation, and keyboard return!
         hiddenInputField.delegate = self
         hiddenInputField.backgroundColor = .clear
         hiddenInputField.textColor = .clear
-        hiddenInputField.tintColor = .clear
+        hiddenInputField.font = UIFont.systemFont(ofSize: 14, weight: .regular)
+        hiddenInputField.leftView = UIView(frame: CGRect(x: 0, y: 0, width: 12, height: 1))
+        hiddenInputField.leftViewMode = .always
+        hiddenInputField.rightView = UIView(frame: CGRect(x: 0, y: 0, width: 12, height: 1))
+        hiddenInputField.rightViewMode = .always
+        hiddenInputField.tintColor = UIColor(red: 0.420, green: 0.765, blue: 0.847, alpha: 0.9)
         hiddenInputField.autocapitalizationType = .none
         hiddenInputField.autocorrectionType = .no
         hiddenInputField.spellCheckingType = .no
         hiddenInputField.keyboardType = .URL
         hiddenInputField.returnKeyType = .go
         hiddenInputField.accessibilityLabel = "Paste pair link"
+        hiddenInputField.accessibilityIdentifier = "coalesce-pair-input-airlock"
         hiddenInputField.addTarget(self, action: #selector(handleInputChanged), for: .editingChanged)
         view.addSubview(hiddenInputField)
 
@@ -253,66 +273,68 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
             object: nil
         )
 
-        #if DEBUG
+        #if targetEnvironment(simulator)
+        unsetenv("PSIONIC_CLEAR_KEYCHAIN_ON_BOOT")
+        if let mockLanJson = ProcessInfo.processInfo.environment["PSIONIC_SIM_MOCK_LAN_JSON"],
+           let data = mockLanJson.data(using: .utf8),
+           let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]
+        {
+            let parsed = arr.compactMap { item -> DiscoveredLanHostRecord? in
+                guard let sid = item["serverId"] as? String,
+                      let name = item["hostName"] as? String,
+                      let host = item["host"] as? String,
+                      let port = item["port"] as? Int,
+                      let url = item["url"] as? String
+                else { return nil }
+                return DiscoveredLanHostRecord(
+                    serverId: sid,
+                    hostName: name,
+                    version: (item["version"] as? String) ?? "0.7.0",
+                    host: host,
+                    port: port,
+                    url: url
+                )
+            }
+            serverLink.lanDiscoveryOverride = { _ in parsed }
+        }
         if let envMode = ProcessInfo.processInfo.environment["PSIONIC_PURE_GPU_DEBUG_MODE"] {
             if envMode == "scanner" {
-                mode = .scanner
+                pairState.mode = CUI3D_PAIR_MODE_SCANNER
             } else if envMode == "code" {
                 isEnteringPairingCode = true
                 pendingLanUrl = "http://192.168.1.235:57287"
                 pendingLanName = "Christophers-MacBook-Pro-4.local"
                 pairCodeText = ""
-                mode = .confirm
+                pairState.mode = CUI3D_PAIR_MODE_CONFIRM
             } else if envMode == "confirm" {
                 isEnteringPairingCode = false
                 pendingPreview = [
                     "sanitizedName": "Christophers-MacBook-Pro-4.local",
                     "confirmationCode": "ZBNE3L"
                 ]
-                mode = .confirm
+                pairState.mode = CUI3D_PAIR_MODE_CONFIRM
             } else if envMode == "lan" {
                 discoveredHosts = []
                 statusMessage = "No Macs found on local network"
                 statusIsError = false
-                mode = .lanResults
+                pairState.mode = CUI3D_PAIR_MODE_LAN_RESULTS
             }
         }
         #endif
+
+        stepCoaxSlabAndSyncAirlocks(dt: 1.0 / 120.0)
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        syncHiddenInputFrameAndState()
-        hudDirty = true
-        updateAccessibility()
-    }
-
-    private func codeEntryBoxRect() -> CGRect {
-        let s = currentButtonScale()
-        let cardR = projectedRect(worldY: 0.24, halfW: (Self.panelHalfW + 0.075) * s, halfH: (0.62 + 0.075) * s, frontZ: (0.050 + 0.075) * s, pad: 0)
-        return CGRect(x: cardR.minX + 20, y: cardR.minY + 86, width: cardR.width - 40, height: 46)
-    }
-
-    private func syncHiddenInputFrameAndState() {
-        if mode == .confirm && isEnteringPairingCode {
-            hiddenInputField.frame = codeEntryBoxRect()
-            hiddenInputField.isHidden = false
-            hiddenInputField.keyboardType = .asciiCapable
-            hiddenInputField.autocapitalizationType = .allCharacters
-            hiddenInputField.accessibilityLabel = "Pairing code"
-        } else {
-            hiddenInputField.frame = inputBoxHitRect(pad: 0)
-            hiddenInputField.isHidden = (mode != .home)
-            hiddenInputField.keyboardType = .URL
-            hiddenInputField.autocapitalizationType = .none
-            hiddenInputField.accessibilityLabel = "Paste pair link"
-        }
+        stepCoaxSlabAndSyncAirlocks(dt: 1.0 / 120.0)
+        wakeRenderLoop()
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        metalView?.isPaused = false
-        #if DEBUG
+        wakeRenderLoop()
+        #if targetEnvironment(simulator)
         if !didAutoOpenLab && ProcessInfo.processInfo.environment["PSIONIC_OPEN_GPU_LAB"] == "1" {
             didAutoOpenLab = true
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
@@ -330,6 +352,7 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
             didAutoTryTailnet = true
             #if DEBUG
             let skipAuto = ProcessInfo.processInfo.environment["PSIONIC_SKIP_TAILNET_AUTO"] == "1"
+                || ProcessInfo.processInfo.environment["PSIONIC_SIM_MOCK_LAN_JSON"] != nil
             #else
             let skipAuto = false
             #endif
@@ -350,293 +373,508 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
         captureSession?.stopRunning()
     }
 
-    // MARK: - Exact 1:1 Projected Geometry & Hit Testing
+    // MARK: - Coax 3D Slab Step, Glyph Quad Packing & Airlock Sync
 
-    private func currentButtonScale() -> Float {
-        view.bounds.width < 430 ? 0.78 : 0.92
+    private func viewportMetrics() -> (vw: Float, vh: Float, dpr: Float, insets: UIEdgeInsets) {
+        let vw = Float(max(view.bounds.width, 320))
+        let vh = Float(max(view.bounds.height, 480))
+        let dpr = Float(max(view.window?.screen.scale ?? UIScreen.main.scale, 1.0))
+        return (vw, vh, dpr, view.safeAreaInsets)
     }
 
-    private func projectPoint(_ world: SIMD3<Float>) -> CGPoint {
-        let vw = Float(max(view.bounds.width, 1))
-        let vh = Float(max(view.bounds.height, 1))
-        let aspect = vw / vh
-
-        let forward = simd_normalize(Self.camTarget - Self.camPos)
-        let right = simd_normalize(simd_cross(forward, SIMD3<Float>(0, 1, 0)))
-        let up = simd_cross(right, forward)
-
-        let rel = world - Self.camPos
-        let cx = simd_dot(rel, right)
-        let cy = simd_dot(rel, up)
-        let cz = max(simd_dot(rel, forward), 0.1)
-
-        let ndcX = (cx * Self.camFocal) / (cz * aspect)
-        let ndcY = (cy * Self.camFocal) / cz
-        return CGPoint(
-            x: CGFloat((ndcX * 0.5 + 0.5) * vw),
-            y: CGFloat((0.5 - ndcY * 0.5) * vh)
-        )
+    private func voicePlaygroundButtonRect(vw: Float, vh: Float, insets: UIEdgeInsets) -> CGRect {
+        let botIn = CGFloat(max(Float(insets.bottom), 16))
+        let rightIn = insets.right
+        let labMinX = CGFloat(vw) - rightIn - 68
+        let labMinY = CGFloat(vh) - botIn - 62
+        return CGRect(x: labMinX - 60, y: labMinY, width: 48, height: 48)
     }
 
-    private func projectedRect(centerX: Float = 0, worldY: Float, halfW: Float, halfH: Float, frontZ: Float, pad: CGFloat = 6) -> CGRect {
-        let tl = projectPoint(SIMD3<Float>(centerX - halfW, worldY + halfH, frontZ))
-        let br = projectPoint(SIMD3<Float>(centerX + halfW, worldY - halfH, frontZ))
-        let minX = min(tl.x, br.x) - pad
-        let maxX = max(tl.x, br.x) + pad
-        let minY = min(tl.y, br.y) - pad
-        let maxY = max(tl.y, br.y) + pad
-        return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+    private func confirmCodeEntryBoxRect() -> CGRect {
+        guard slabHeader.instance_count > 0 else { return .zero }
+        let r = slabInstances[0].rect
+        let cardR = CGRect(x: CGFloat(r.x), y: CGFloat(r.y), width: CGFloat(r.z), height: CGFloat(r.w))
+        return CGRect(x: cardR.minX + 20, y: cardR.minY + 86, width: max(cardR.width - 40, 80), height: 46)
     }
 
-    private func modalCancelPillRect() -> CGRect {
-        let topInset = view.safeAreaInsets.top
-        return CGRect(x: view.bounds.width - 96, y: topInset + 10, width: 80, height: 40)
-    }
+    @discardableResult
+    func stepCoaxSlabAndSyncAirlocks(dt: Float) -> Bool {
+        let m = viewportMetrics()
+        pairState.lan_count = UInt32(min(discoveredHosts.count, 4))
+        cameraLock.lock()
+        pairState.has_camera_frame = latestCameraTexture != nil ? 1 : 0
+        cameraLock.unlock()
 
-    private func componentLibraryButtonRect() -> CGRect {
-        let bottomInset = max(view.safeAreaInsets.bottom, 16)
-        let size: CGFloat = 48
-        return CGRect(
-            x: view.bounds.width - size - 20,
-            y: view.bounds.height - bottomInset - size - 14,
-            width: size,
-            height: size
-        )
-    }
+        let voiceSpr = cui3d_bridge_spring_step(pressVoice, pressVoiceV, pressVoiceT, 260.0, 20.0, dt)
+        pressVoice = max(min(voiceSpr.pos, 1.2), -0.1)
+        pressVoiceV = voiceSpr.vel
 
-    private func voicePlaygroundButtonRect() -> CGRect {
-        let lab = componentLibraryButtonRect()
-        return CGRect(
-            x: lab.minX - lab.width - 12,
-            y: lab.minY,
-            width: lab.width,
-            height: lab.height
-        )
-    }
-
-    private func cmdStripHitRect(pad: CGFloat = 6) -> CGRect {
-        let s = currentButtonScale()
-        return projectedRect(worldY: Self.cmdY, halfW: (Self.panelHalfW + 0.068) * s, halfH: (0.160 + 0.068) * s, frontZ: (0.044 + 0.068) * s, pad: pad)
-    }
-
-    private func scanQrHitRect(pad: CGFloat = 6) -> CGRect {
-        let s = currentButtonScale()
-        let y: Float = (mode == .confirm) ? -0.52 : Self.scanY
-        let hh: Float = (mode == .confirm) ? 0.185 : 0.200
-        return projectedRect(worldY: y, halfW: (Self.panelHalfW + 0.090) * s, halfH: (hh + 0.090) * s, frontZ: (0.062 + 0.090) * s, pad: pad)
-    }
-
-    private func inputBoxHitRect(pad: CGFloat = 0) -> CGRect {
-        let s = currentButtonScale()
-        return projectedRect(centerX: Self.inputX * s, worldY: Self.rowY, halfW: (Self.inputHalfW + 0.066) * s, halfH: (0.155 + 0.066) * s, frontZ: (0.040 + 0.066) * s, pad: pad)
-    }
-
-    private func connectHitRect(pad: CGFloat = 6) -> CGRect {
-        let s = currentButtonScale()
-        return projectedRect(centerX: Self.connX * s, worldY: Self.rowY, halfW: (Self.connHalfW + 0.066) * s, halfH: (0.155 + 0.066) * s, frontZ: (0.046 + 0.066) * s, pad: pad)
-    }
-
-    private func lanHitRect(pad: CGFloat = 6) -> CGRect {
-        let s = currentButtonScale()
-        if mode == .lanResults {
-            return projectedRect(centerX: -0.44 * s, worldY: -0.78, halfW: (0.42 + 0.075) * s, halfH: (0.148 + 0.075) * s, frontZ: (0.046 + 0.075) * s, pad: pad)
-        }
-        return projectedRect(worldY: Self.lanY, halfW: (Self.panelHalfW + 0.066) * s, halfH: (0.150 + 0.066) * s, frontZ: (0.044 + 0.066) * s, pad: pad)
-    }
-
-    private func cancelHitRect(pad: CGFloat = 8) -> CGRect {
-        let s = currentButtonScale()
-        if mode == .confirm {
-            return projectedRect(worldY: -0.92, halfW: (0.62 + 0.075) * s, halfH: (0.145 + 0.075) * s, frontZ: (0.044 + 0.075) * s, pad: pad)
-        }
-        if mode == .lanResults {
-            return projectedRect(centerX: 0.44 * s, worldY: -0.78, halfW: (0.42 + 0.075) * s, halfH: (0.148 + 0.075) * s, frontZ: (0.046 + 0.075) * s, pad: pad)
-        }
-        return projectedRect(worldY: Self.cancelY, halfW: (0.58 + 0.065) * s, halfH: (0.140 + 0.065) * s, frontZ: (0.046 + 0.065) * s, pad: pad)
-    }
-
-    private func lanCardRect() -> CGRect {
-        let s = currentButtonScale()
-        return projectedRect(worldY: 0.18, halfW: (Self.panelHalfW + 0.075) * s, halfH: (0.72 + 0.075) * s, frontZ: (0.050 + 0.075) * s, pad: 0)
-    }
-
-    private func lanRowRect(index: Int) -> CGRect {
-        let card = lanCardRect()
-        let top = card.minY + 56
-        let rowH: CGFloat = 58
-        return CGRect(x: card.minX + 12, y: top + CGFloat(index) * rowH, width: card.width - 24, height: rowH - 6)
-    }
-
-    private func hitTestWidget(at pt: CGPoint) -> ActiveHitWidget {
-        if isModal && mode == .home && modalCancelPillRect().contains(pt) {
-            return .modalCancelPill
-        }
-        switch mode {
-        case .home:
-            if componentLibraryButtonRect().insetBy(dx: -8, dy: -8).contains(pt) { return .componentLibraryButton }
-            if voicePlaygroundButtonRect().insetBy(dx: -8, dy: -8).contains(pt) { return .voicePlaygroundButton }
-            if cmdStripHitRect().contains(pt) { return .commandStrip }
-            if scanQrHitRect().contains(pt) { return .scanQrButton }
-            if connectHitRect().contains(pt) { return .connectButton }
-            if inputBoxHitRect(pad: 4).contains(pt) { return .inputBox }
-            if lanHitRect().contains(pt) { return .lanButton }
-        case .scanner:
-            if cancelHitRect().contains(pt) { return .cancelButton }
-        case .confirm:
-            if isEnteringPairingCode && codeEntryBoxRect().insetBy(dx: -6, dy: -6).contains(pt) {
-                return .inputBox
+        let ok = slabInstances.withUnsafeMutableBufferPointer { instPtr in
+            slabGlyphs.withUnsafeMutableBufferPointer { glyphPtr in
+                slabA11y.withUnsafeMutableBufferPointer { a11yPtr in
+                    slabLabels.withUnsafeMutableBufferPointer { lblPtr in
+                        cui3d_bridge_pair_step_slab(
+                            &pairState,
+                            m.vw, m.vh, m.dpr,
+                            Float(m.insets.top), Float(m.insets.right), Float(m.insets.bottom), Float(m.insets.left),
+                            2, // GPU_THEME_PSIONIC
+                            dt,
+                            &slabHeader,
+                            instPtr.baseAddress, instPtr.count,
+                            glyphPtr.baseAddress, glyphPtr.count,
+                            a11yPtr.baseAddress, a11yPtr.count,
+                            lblPtr.baseAddress, lblPtr.count,
+                            &slabLabelBytesUsed
+                        )
+                    }
+                }
             }
-            if scanQrHitRect().contains(pt) { return .scanQrButton }
-            if cancelHitRect().contains(pt) { return .cancelButton }
-        case .lanResults:
-            for i in 0..<min(discoveredHosts.count, 4) {
-                if lanRowRect(index: i).contains(pt) { return .lanRow(i) }
-            }
-            if lanHitRect().contains(pt) { return .lanButton }
-            if cancelHitRect().contains(pt) { return .cancelButton }
         }
-        return .none
+
+        packCoreTextGlyphQuads(vw: CGFloat(m.vw), vh: CGFloat(m.vh), dpr: CGFloat(m.dpr))
+        if pairState.mode == CUI3D_PAIR_MODE_CONFIRM && isEnteringPairingCode {
+            hiddenInputField.frame = confirmCodeEntryBoxRect()
+            hiddenInputField.isHidden = false
+            hiddenInputField.keyboardType = .asciiCapable
+            hiddenInputField.autocapitalizationType = .allCharacters
+            hiddenInputField.accessibilityLabel = "Pairing code"
+        } else {
+            hiddenInputField.keyboardType = .URL
+            hiddenInputField.autocapitalizationType = .none
+            hiddenInputField.accessibilityLabel = "Paste pair link"
+            CoalesceSceneHost.syncInputAirlock(textField: hiddenInputField, header: slabHeader)
+        }
+        rebuildAccessibilityTree(vw: CGFloat(m.vw), vh: CGFloat(m.vh), insets: m.insets)
+        return ok
     }
 
-    // MARK: - Touch & Text Input Handling
+    private func packCoreTextGlyphQuads(vw: CGFloat, vh: CGFloat, dpr: CGFloat) {
+        guard let atlas = sceneHost?.glyphAtlas else {
+            activeGlyphCount = 0
+            return
+        }
+        let dprF = Float(dpr)
+        let fullClip = CGRect(x: 0, y: 0, width: vw, height: vh)
+        let inkPrimary = SIMD4<Float>(0.961, 0.961, 0.969, 1.0)
+        let inkMuted = SIMD4<Float>(0.463, 0.463, 0.494, 1.0)
+        let accentIce = SIMD4<Float>(0.420, 0.765, 0.847, 1.0)
+        let alertRed = SIMD4<Float>(0.941, 0.392, 0.345, 1.0)
+
+        var qCount = 0
+        func emitText(
+            _ str: String,
+            isMono: Bool,
+            sizePt: CGFloat,
+            weight: Int = -1,
+            in box: CGRect,
+            align: String = "center",
+            padX: CGFloat = 0,
+            shiftY: CGFloat = 0,
+            color: SIMD4<Float>,
+            clip: CGRect = fullClip
+        ) {
+            guard qCount < PureGpuPairViewController.maxSlabGlyphs,
+                  let tile = atlas.lookupOrPackRun(text: str, isMono: isMono, sizePt: sizePt, weight: weight, dpr: dpr)
+            else { return }
+            let ox: CGFloat
+            if align == "left" {
+                ox = box.minX + padX
+            } else if align == "right" {
+                ox = box.maxX - tile.sizePt.width - padX
+            } else {
+                ox = box.midX - tile.sizePt.width * 0.5
+            }
+            let oy = box.midY - tile.sizePt.height * 0.5
+            slabGlyphs[qCount] = atlas.makeShiftedGlyphQuad(
+                tile: tile,
+                originPt: CGPoint(x: ox, y: oy),
+                shiftPt: CGPoint(x: 0, y: shiftY),
+                dpr: dprF,
+                color: color,
+                clipRectPt: clip
+            )
+            qCount += 1
+        }
+
+        let instCount = Int(slabHeader.instance_count)
+        func rectOfInstance(_ idx: Int) -> CGRect {
+            guard idx >= 0, idx < instCount else { return .zero }
+            let r = slabInstances[idx].rect
+            return CGRect(x: CGFloat(r.x), y: CGFloat(r.y), width: CGFloat(r.z), height: CGFloat(r.w))
+        }
+
+        let baseIdx = (pairState.is_modal != 0 && pairState.mode == CUI3D_PAIR_MODE_HOME) ? 1 : 0
+
+        switch pairState.mode {
+        case CUI3D_PAIR_MODE_HOME:
+            let cmdR = rectOfInstance(baseIdx + 0)
+            let scanR = rectOfInstance(baseIdx + 1)
+            let inpR = rectOfInstance(baseIdx + 2)
+            let connR = rectOfInstance(baseIdx + 3)
+            let lanR = rectOfInstance(baseIdx + 4)
+
+            if pairState.is_modal != 0 {
+                let modalR = rectOfInstance(0)
+                emitText("Cancel", isMono: false, sizePt: 14, weight: 460, in: modalR, align: "right", padX: 6, color: inkMuted)
+            }
+            let brandR = CGRect(x: cmdR.minX, y: max(view.safeAreaInsets.top + 8, cmdR.minY - 82), width: 200, height: 22)
+            emitText("Psionic Code", isMono: false, sizePt: 13, weight: 500, in: brandR, align: "left", color: inkMuted)
+
+            let titleR = CGRect(x: cmdR.minX, y: cmdR.minY - 54, width: 160, height: 36)
+            emitText("Pair", isMono: false, sizePt: 28, weight: 560, in: titleR, align: "left", color: inkPrimary)
+
+            let cmdLift = CGFloat(pairState.press_cmd.pos * 1.4)
+            emitText("$", isMono: true, sizePt: 16, weight: 450, in: cmdR, align: "left", padX: 18, shiftY: cmdLift, color: inkMuted)
+            emitText(Self.pairCommandText, isMono: true, sizePt: 16, weight: 450, in: cmdR, align: "left", padX: 36, shiftY: cmdLift, color: accentIce)
+
+            let scanLift = CGFloat(pairState.press_scan.pos * 1.6)
+            emitText("Scan QR", isMono: false, sizePt: 17, weight: 560, in: scanR, shiftY: scanLift, color: inkPrimary)
+
+            let inpClip = inpR.insetBy(dx: 12, dy: 2)
+            let activeText = hiddenInputField.text ?? inputText
+            if activeText.isEmpty {
+                emitText("Paste pair link", isMono: false, sizePt: 14, weight: 460, in: inpClip, align: "left", color: inkMuted, clip: inpClip)
+            } else {
+                let displayStr = activeText.count > 26 ? "…" + String(activeText.suffix(25)) : activeText
+                emitText(displayStr, isMono: false, sizePt: 14, weight: 460, in: inpClip, align: "left", color: inkPrimary, clip: inpClip)
+            }
+
+            let connLift = CGFloat(pairState.press_conn.pos * 1.4)
+            emitText("Connect", isMono: false, sizePt: 14, weight: 520, in: connR, shiftY: connLift, color: inkPrimary)
+
+            let lanLift = CGFloat(pairState.press_lan.pos * 1.4)
+            emitText(isBusy ? "Scanning..." : "Scan network", isMono: false, sizePt: 14, weight: 500, in: lanR, shiftY: lanLift, color: inkPrimary)
+
+            if let msg = statusMessage {
+                let msgR = CGRect(x: cmdR.minX, y: lanR.maxY + 14, width: cmdR.width, height: 24)
+                emitText(msg, isMono: false, sizePt: 13, weight: 440, in: msgR, color: statusIsError ? alertRed : accentIce)
+            }
+
+        case CUI3D_PAIR_MODE_SCANNER:
+            let qrR = rectOfInstance(0)
+            let cancelR = rectOfInstance(1)
+            if pairState.has_camera_frame == 0 {
+                let mid = CGRect(x: qrR.minX, y: qrR.midY - 22, width: qrR.width, height: 26)
+                emitText("Camera unavailable", isMono: false, sizePt: 16, weight: 550, in: mid, color: inkPrimary)
+                let sub = CGRect(x: qrR.minX, y: qrR.midY + 8, width: qrR.width, height: 20)
+                emitText("Paste pair link on Home", isMono: false, sizePt: 13, weight: 440, in: sub, color: accentIce)
+            }
+            emitText("Cancel", isMono: false, sizePt: 14, weight: 500, in: cancelR, color: inkPrimary)
+
+        case CUI3D_PAIR_MODE_CONFIRM:
+            let cardR = rectOfInstance(0)
+            let pairR = rectOfInstance(1)
+            let cancelR = rectOfInstance(2)
+            if isEnteringPairingCode {
+                let shortName = pendingLanName.replacingOccurrences(of: ".local", with: "")
+                let shownHost = shortName.count > 22 ? String(shortName.prefix(21)) + "…" : shortName
+                emitText("Enter pairing code", isMono: false, sizePt: 14, weight: 460, in: CGRect(x: cardR.minX, y: cardR.minY + 20, width: cardR.width, height: 20), color: inkMuted)
+                emitText(shownHost, isMono: false, sizePt: 15, weight: 520, in: CGRect(x: cardR.minX + 16, y: cardR.minY + 46, width: cardR.width - 32, height: 24), color: inkPrimary)
+                let boxR = confirmCodeEntryBoxRect()
+                if pairCodeText.isEmpty {
+                    emitText("Code", isMono: true, sizePt: 16, weight: 460, in: boxR, color: inkMuted)
+                } else {
+                    emitText(pairCodeText.uppercased(), isMono: true, sizePt: 26, weight: 600, in: boxR, color: accentIce)
+                }
+            } else {
+                let name = (pendingPreview?["sanitizedName"] as? String) ?? (pendingPreview?["name"] as? String) ?? "Mac"
+                let code = (pendingPreview?["confirmationCode"] as? String) ?? ""
+                emitText("Confirm Mac", isMono: false, sizePt: 14, weight: 460, in: CGRect(x: cardR.minX, y: cardR.minY + 26, width: cardR.width, height: 20), color: inkMuted)
+                emitText(name, isMono: false, sizePt: 26, weight: 560, in: CGRect(x: cardR.minX + 16, y: cardR.minY + 54, width: cardR.width - 32, height: 34), color: inkPrimary)
+                if !code.isEmpty {
+                    emitText(code, isMono: true, sizePt: 28, weight: 600, in: CGRect(x: cardR.minX + 16, y: cardR.minY + 102, width: cardR.width - 32, height: 40), color: accentIce)
+                }
+            }
+            if let msg = statusMessage {
+                let clipped = msg.count > 36 ? String(msg.prefix(35)) + "…" : msg
+                emitText(clipped, isMono: false, sizePt: 13, weight: 440, in: CGRect(x: cardR.minX + 12, y: cardR.maxY - 34, width: cardR.width - 24, height: 22), color: statusIsError ? alertRed : accentIce)
+            }
+            emitText(isBusy ? "Pairing..." : "Pair", isMono: false, sizePt: 17, weight: 560, in: pairR, color: inkPrimary)
+            emitText("Cancel", isMono: false, sizePt: 14, weight: 500, in: cancelR, color: inkPrimary)
+
+        default:
+            let cardR = rectOfInstance(0)
+            emitText("Local Macs", isMono: false, sizePt: 17, weight: 550, in: CGRect(x: cardR.minX + 18, y: cardR.minY + 16, width: cardR.width - 36, height: 26), align: "left", color: inkPrimary)
+            let rowCount = min(discoveredHosts.count, 4)
+            if rowCount == 0 {
+                emitText(statusMessage ?? (isBusy ? "Scanning..." : "No Macs found"), isMono: false, sizePt: 13, weight: 440, in: CGRect(x: cardR.minX + 16, y: cardR.midY - 12, width: cardR.width - 32, height: 24), color: inkMuted)
+            } else {
+                for i in 0..<rowCount {
+                    let rr = rectOfInstance(1 + i)
+                    let host = discoveredHosts[i]
+                    emitText(host.hostName, isMono: false, sizePt: 13, weight: 520, in: CGRect(x: rr.minX + 10, y: rr.minY + 2, width: rr.width - 20, height: 15), align: "left", color: inkPrimary)
+                    emitText("\(host.host):\(host.port)", isMono: true, sizePt: 11, weight: 450, in: CGRect(x: rr.minX + 10, y: rr.minY + 16, width: rr.width - 20, height: 13), align: "left", color: accentIce)
+                }
+            }
+            let againR = rectOfInstance(1 + rowCount)
+            let backR = rectOfInstance(2 + rowCount)
+            emitText(isBusy ? "Scanning..." : "Scan again", isMono: false, sizePt: 14, weight: 500, in: againR, color: inkPrimary)
+            emitText("Back", isMono: false, sizePt: 14, weight: 500, in: backR, color: inkPrimary)
+        }
+
+        activeGlyphCount = qCount
+        slabHeader.glyph_count = UInt32(qCount)
+    }
+
+    private func rebuildAccessibilityTree(vw: CGFloat, vh: CGFloat, insets: UIEdgeInsets) {
+        let confirmHostName = isEnteringPairingCode
+            ? pendingLanName
+            : ((pendingPreview?["sanitizedName"] as? String) ?? (pendingPreview?["name"] as? String))
+        let hCount = discoveredHosts.count
+        let key = A11yCacheKey(
+            mode: pairState.mode,
+            vwTenths: Int((vw * 10.0).rounded()),
+            vhTenths: Int((vh * 10.0).rounded()),
+            topTenths: Int((insets.top * 10.0).rounded()),
+            lanCount: hCount,
+            lanHost0: hCount > 0 ? discoveredHosts[0].hostName : nil,
+            lanHost1: hCount > 1 ? discoveredHosts[1].hostName : nil,
+            lanHost2: hCount > 2 ? discoveredHosts[2].hostName : nil,
+            lanHost3: hCount > 3 ? discoveredHosts[3].hostName : nil,
+            statusMessage: statusMessage,
+            confirmHostName: confirmHostName,
+            inputHidden: hiddenInputField.isHidden,
+            enteringCode: isEnteringPairingCode
+        )
+        if lastA11yKey == key {
+            return
+        }
+        lastA11yKey = key
+
+        let brandRect: CGRect? = pairState.mode == CUI3D_PAIR_MODE_HOME
+            ? CGRect(x: 24, y: max(insets.top + 8, 24), width: min(vw - 48, 200), height: 22)
+            : nil
+        slabA11y.withUnsafeBufferPointer { nodesPtr in
+            slabLabels.withUnsafeBufferPointer { labelsPtr in
+                var elems = CoalesceSceneHost.buildAccessibilityElements(
+                    container: view,
+                    header: slabHeader,
+                    nodes: nodesPtr,
+                    labels: labelsPtr,
+                    inputField: hiddenInputField,
+                    brandHeaderRect: brandRect
+                )
+                if pairState.mode == CUI3D_PAIR_MODE_HOME {
+                    let voiceEl = UIAccessibilityElement(accessibilityContainer: view)
+                    voiceEl.accessibilityLabel = "Voice test"
+                    voiceEl.accessibilityIdentifier = "pair-voice-test-btn"
+                    voiceEl.accessibilityTraits = .button
+                    voiceEl.accessibilityFrameInContainerSpace = voicePlaygroundButtonRect(
+                        vw: Float(vw), vh: Float(vh), insets: insets
+                    )
+                    elems.append(voiceEl)
+                }
+                if pairState.mode == CUI3D_PAIR_MODE_CONFIRM && isEnteringPairingCode && !elems.contains(where: { ($0 as AnyObject) === hiddenInputField }) {
+                    elems.insert(hiddenInputField, at: 0)
+                }
+                if pairState.mode == CUI3D_PAIR_MODE_LAN_RESULTS {
+                    let rowCount = min(discoveredHosts.count, 4)
+                    var rowIdx = 0
+                    for obj in elems {
+                        if let el = obj as? UIAccessibilityElement, el.accessibilityLabel == "Discovered Mac", rowIdx < rowCount {
+                            el.accessibilityLabel = discoveredHosts[rowIdx].hostName
+                            rowIdx += 1
+                        }
+                    }
+                }
+                if let msg = statusMessage, !msg.isEmpty {
+                    let stEl = UIAccessibilityElement(accessibilityContainer: view)
+                    stEl.accessibilityLabel = msg
+                    stEl.accessibilityTraits = .staticText
+                    stEl.accessibilityFrameInContainerSpace = CGRect(x: 24, y: vh - 96, width: vw - 48, height: 24)
+                    elems.append(stEl)
+                }
+                if pairState.mode == CUI3D_PAIR_MODE_CONFIRM, let hostName = confirmHostName, !hostName.isEmpty {
+                    let hEl = UIAccessibilityElement(accessibilityContainer: view)
+                    hEl.accessibilityLabel = hostName
+                    hEl.accessibilityTraits = .staticText
+                    hEl.accessibilityFrameInContainerSpace = CGRect(x: 32, y: view.bounds.midY - 90, width: vw - 64, height: 34)
+                    elems.append(hEl)
+                }
+                view.accessibilityElements = elems
+            }
+        }
+    }
+
+    func wakeRenderLoop() {
+        staticFrameAllowance = 3
+        if isAppActive, sceneHost?.drainGate.isSubmissionOpen == true {
+            metalView?.isPaused = false
+            if reducedMotion {
+                metalView?.draw()
+            }
+        }
+    }
+
+    // MARK: - Touch & Native IME Input Handling
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         guard !isTransitioningOut, let pt = touches.first?.location(in: view) else { return }
-        let hit = hitTestWidget(at: pt)
-        activeWidget = hit
-
-        switch hit {
-        case .commandStrip:
-            pressCmdT = 1.0
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        case .scanQrButton:
-            pressScanT = 1.0
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        case .connectButton:
-            pressConnT = 1.0
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        case .lanButton:
-            pressLanT = 1.0
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        case .cancelButton, .modalCancelPill:
-            pressCancelT = 1.0
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        case .componentLibraryButton:
-            pressLabT = 1.0
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        case .voicePlaygroundButton:
+        let m = viewportMetrics()
+        if pairState.mode == CUI3D_PAIR_MODE_HOME &&
+            voicePlaygroundButtonRect(vw: m.vw, vh: m.vh, insets: m.insets).insetBy(dx: -8, dy: -8).contains(pt)
+        {
+            voiceHitDown = true
             pressVoiceT = 1.0
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        case .inputBox:
+            stepCoaxSlabAndSyncAirlocks(dt: 1.0 / 240.0)
+            wakeRenderLoop()
+            return
+        }
+        if pairState.mode == CUI3D_PAIR_MODE_CONFIRM && isEnteringPairingCode &&
+            confirmCodeEntryBoxRect().insetBy(dx: -6, dy: -6).contains(pt)
+        {
             hiddenInputField.becomeFirstResponder()
-        case .lanRow:
+            stepCoaxSlabAndSyncAirlocks(dt: 1.0 / 240.0)
+            wakeRenderLoop()
+            return
+        }
+        let act = cui3d_bridge_pair_pointer_down(
+            &pairState,
+            m.vw, m.vh, m.dpr,
+            Float(m.insets.top), Float(m.insets.right), Float(m.insets.bottom), Float(m.insets.left),
+            Float(pt.x), Float(pt.y)
+        )
+        if act == CUI3D_PAIR_ACT_FOCUS_INPUT {
+            hiddenInputField.becomeFirstResponder()
+        } else if act == CUI3D_PAIR_ACT_BLUR_INPUT {
+            hiddenInputField.resignFirstResponder()
+        } else if pairState.active_hit != 0 {
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        case .none:
-            if isInputFocused {
-                hiddenInputField.resignFirstResponder()
-            }
         }
-        hudDirty = true
-        if reducedMotion && hit != .none {
-            reducedFrameRendered = false
-            metalView?.draw()
-        }
+        stepCoaxSlabAndSyncAirlocks(dt: 1.0 / 240.0)
+        wakeRenderLoop()
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-        guard !isTransitioningOut else { return }
-        let widget = activeWidget
-        activeWidget = .none
-        pressCmdT = 0; pressScanT = 0; pressConnT = 0; pressLanT = 0; pressCancelT = 0; pressLabT = 0; pressVoiceT = 0
-
-        guard widget != .none, !isBusy else { return }
-
-        switch widget {
-        case .commandStrip:
-            fireCopyCommand()
-        case .scanQrButton:
-            if mode == .confirm {
+        guard !isTransitioningOut, let pt = touches.first?.location(in: view) else { return }
+        let m = viewportMetrics()
+        if voiceHitDown {
+            voiceHitDown = false
+            pressVoiceT = 0.0
+            if !isBusy && voicePlaygroundButtonRect(vw: m.vw, vh: m.vh, insets: m.insets).insetBy(dx: -24, dy: -24).contains(pt) {
                 hiddenInputField.resignFirstResponder()
-                if isEnteringPairingCode {
-                    redeemPairingCode()
-                } else {
-                    redeemPendingPair()
-                }
-            } else {
-                hiddenInputField.resignFirstResponder()
-                openQrScanner()
+                openVoicePlayground()
             }
-        case .connectButton:
-            hiddenInputField.resignFirstResponder()
-            submitPairInput(raw: inputText)
-        case .lanButton:
-            hiddenInputField.resignFirstResponder()
-            runLanDiscovery()
-        case .cancelButton:
-            hiddenInputField.resignFirstResponder()
-            stopCameraSession()
-            mode = .home
-            isEnteringPairingCode = false
-            pairCodeText = ""
-            statusMessage = nil
-            statusIsError = false
-            pendingPreview = nil
-            hiddenInputField.text = inputText
-            syncHiddenInputFrameAndState()
-            hudDirty = true
-            updateAccessibility()
-        case .modalCancelPill:
-            hiddenInputField.resignFirstResponder()
-            stopCameraSession()
-            onCancelModal?()
-        case .componentLibraryButton:
-            hiddenInputField.resignFirstResponder()
-            openComponentLibrary()
-        case .voicePlaygroundButton:
-            hiddenInputField.resignFirstResponder()
-            openVoicePlayground()
-        case .lanRow(let idx):
-            if idx < discoveredHosts.count {
-                let host = discoveredHosts[idx]
-                connectDiscoveredHost(host)
-            }
-        case .inputBox, .none:
-            break
+            stepCoaxSlabAndSyncAirlocks(dt: 1.0 / 240.0)
+            wakeRenderLoop()
+            return
         }
+        let act = cui3d_bridge_pair_pointer_up(
+            &pairState,
+            m.vw, m.vh, m.dpr,
+            Float(m.insets.top), Float(m.insets.right), Float(m.insets.bottom), Float(m.insets.left),
+            Float(pt.x), Float(pt.y)
+        )
+        if !isBusy {
+            dispatchPairAction(act)
+        }
+        stepCoaxSlabAndSyncAirlocks(dt: 1.0 / 240.0)
+        wakeRenderLoop()
     }
 
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
-        activeWidget = .none
-        pressCmdT = 0; pressScanT = 0; pressConnT = 0; pressLanT = 0; pressCancelT = 0; pressLabT = 0; pressVoiceT = 0
+        voiceHitDown = false
+        pressVoiceT = 0.0
+        let m = viewportMetrics()
+        _ = cui3d_bridge_pair_pointer_up(
+            &pairState,
+            m.vw, m.vh, m.dpr,
+            Float(m.insets.top), Float(m.insets.right), Float(m.insets.bottom), Float(m.insets.left),
+            -1000, -1000
+        )
+        wakeRenderLoop()
+    }
+
+    private func dispatchPairAction(_ act: UInt32) {
+        switch act {
+        case CUI3D_PAIR_ACT_COPY_CMD:
+            fireCopyCommand()
+        case CUI3D_PAIR_ACT_OPEN_SCANNER:
+            hiddenInputField.resignFirstResponder()
+            openQrScanner()
+        case CUI3D_PAIR_ACT_SUBMIT_INPUT:
+            hiddenInputField.resignFirstResponder()
+            submitPairInput(raw: inputText)
+        case CUI3D_PAIR_ACT_DISCOVER_LAN:
+            hiddenInputField.resignFirstResponder()
+            runLanDiscovery()
+        case CUI3D_PAIR_ACT_CANCEL_SUBMODE:
+            hiddenInputField.resignFirstResponder()
+            stopCameraSession()
+            isEnteringPairingCode = false
+            pairCodeText = ""
+            hiddenInputField.text = inputText
+            statusMessage = nil
+            statusIsError = false
+            pendingPreview = nil
+        case CUI3D_PAIR_ACT_CANCEL_MODAL:
+            hiddenInputField.resignFirstResponder()
+            stopCameraSession()
+            onCancelModal?()
+        case CUI3D_PAIR_ACT_REDEEM_PAIR:
+            hiddenInputField.resignFirstResponder()
+            if isEnteringPairingCode {
+                redeemPairingCode()
+            } else {
+                redeemPendingPair()
+            }
+        case CUI3D_PAIR_ACT_OPEN_LAB:
+            hiddenInputField.resignFirstResponder()
+            openComponentLibrary()
+        default:
+            if act >= CUI3D_PAIR_ACT_SELECT_LAN_0 && act < CUI3D_PAIR_ACT_SELECT_LAN_0 + 4 {
+                let idx = Int(act - CUI3D_PAIR_ACT_SELECT_LAN_0)
+                if idx < discoveredHosts.count {
+                    let host = discoveredHosts[idx]
+                    let comps = URLComponents(string: host.url)
+                    let hasPathCode = (comps?.path.hasPrefix("/auth/connect/") == true) && ((comps?.path.count ?? 0) > "/auth/connect/".count)
+                    let hasQueryCode = comps?.queryItems?.contains(where: { ($0.name == "code" || $0.name == "c") && !($0.value ?? "").isEmpty }) ?? false
+                    let hasFragCode = comps?.fragment?.hasPrefix("pair=") ?? false
+                    if hasPathCode || hasQueryCode || hasFragCode {
+                        submitPairInput(raw: host.url)
+                    } else {
+                        connectDiscoveredHost(host)
+                    }
+                }
+            }
+        }
     }
 
     @objc private func handleInputChanged() {
+        if let markedRange = hiddenInputField.markedTextRange,
+           let marked = hiddenInputField.text(in: markedRange)
+        {
+            markedImeText = marked
+        } else {
+            markedImeText = ""
+        }
         let raw = hiddenInputField.text ?? ""
-        if mode == .confirm && isEnteringPairingCode {
+        if pairState.mode == CUI3D_PAIR_MODE_CONFIRM && isEnteringPairingCode {
             pairCodeText = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         } else {
             inputText = raw
         }
-        hudDirty = true
-        if reducedMotion {
-            reducedFrameRendered = false
-            metalView?.draw()
-        }
+        stepCoaxSlabAndSyncAirlocks(dt: 1.0 / 240.0)
+        wakeRenderLoop()
     }
 
     func textFieldDidBeginEditing(_ textField: UITextField) {
         isInputFocused = true
-        hudDirty = true
+        pairState.input_focused = 1
+        wakeRenderLoop()
     }
 
     func textFieldDidEndEditing(_ textField: UITextField) {
         isInputFocused = false
-        hudDirty = true
+        pairState.input_focused = 0
+        markedImeText = ""
+        wakeRenderLoop()
     }
 
     func textFieldShouldReturn(_ textField: UITextField) -> Bool {
         textField.resignFirstResponder()
-        if mode == .confirm && isEnteringPairingCode {
+        if pairState.mode == CUI3D_PAIR_MODE_CONFIRM && isEnteringPairingCode {
             redeemPairingCode()
         } else {
             submitPairInput(raw: inputText)
@@ -644,7 +882,7 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
         return true
     }
 
-    private func enterPairingCodeMode(hostUrl: String, hostName: String) {
+    func enterPairingCodeMode(hostUrl: String, hostName: String) {
         pendingLanUrl = hostUrl.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         pendingLanName = hostName
         isEnteringPairingCode = true
@@ -652,10 +890,9 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
         hiddenInputField.text = ""
         statusMessage = nil
         statusIsError = false
-        mode = .confirm
-        syncHiddenInputFrameAndState()
-        hudDirty = true
-        updateAccessibility()
+        pairState.mode = CUI3D_PAIR_MODE_CONFIRM
+        stepCoaxSlabAndSyncAirlocks(dt: 1.0 / 240.0)
+        wakeRenderLoop()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
             self?.hiddenInputField.becomeFirstResponder()
         }
@@ -666,32 +903,25 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
         guard !cleaned.isEmpty else {
             statusMessage = "Enter the pairing code from your Mac"
             statusIsError = true
-            hudDirty = true
+            stepCoaxSlabAndSyncAirlocks(dt: 1.0 / 240.0)
+            wakeRenderLoop()
             return
         }
         let encoded = cleaned.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? cleaned
         let sep = pendingLanUrl.contains("?") ? "&" : "?"
-        let fullUrl = "\(pendingLanUrl)\(sep)code=\(encoded)"
-        pendingRawInput = fullUrl
+        pendingRawInput = "\(pendingLanUrl)\(sep)code=\(encoded)"
         redeemPendingPair()
     }
 
-    // MARK: - Actions (Native Swift + #authority Coax)
+    // MARK: - Actions
 
     private func fireCopyCommand() {
         UIPasteboard.general.string = Self.pairCommandText
         UINotificationFeedbackGenerator().notificationOccurred(.success)
-        copiedAtTime = CACurrentMediaTime()
-        pressCmd = 1.0
-        pressCmdT = 0.0
-        metalView?.isPaused = false
+        statusMessage = "Copied psi pair"
+        statusIsError = false
         UIAccessibility.post(notification: .announcement, argument: "Copied \(Self.pairCommandText)")
-        hudDirty = true
-        if reducedMotion {
-            currentCopyMorph = 1.0
-            reducedFrameRendered = false
-            metalView?.draw()
-        }
+        wakeRenderLoop()
     }
 
     private func openComponentLibrary() {
@@ -700,7 +930,7 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
         vc.modalTransitionStyle = .crossDissolve
         vc.onDismiss = { [weak self, weak vc] in
             vc?.dismiss(animated: true) {
-                self?.metalView?.isPaused = false
+                self?.wakeRenderLoop()
             }
         }
         present(vc, animated: true)
@@ -712,34 +942,29 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
         vc.modalTransitionStyle = .crossDissolve
         vc.onDismiss = { [weak self, weak vc] in
             vc?.dismiss(animated: true) {
-                self?.metalView?.isPaused = false
+                self?.wakeRenderLoop()
             }
         }
         present(vc, animated: true)
     }
 
     private func openQrScanner() {
-        mode = .scanner
         didEmitScannedUrl = false
         statusMessage = nil
-        hiddenInputField.isHidden = true
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        hudDirty = true
-        updateAccessibility()
-        metalView?.isPaused = false
         startCameraSessionIfAuthorized()
+        wakeRenderLoop()
     }
 
-    private func submitPairInput(raw: String) {
+    func submitPairInput(raw: String) {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             statusMessage = "Paste a pairing link or tap Scan network"
             statusIsError = true
-            hudDirty = true
+            stepCoaxSlabAndSyncAirlocks(dt: 1.0 / 240.0)
+            wakeRenderLoop()
             return
         }
-        // If user entered a bare Tailscale IP (`100.x`), MagicDNS (`*.ts.net`), or http://host:port URL with no code,
-        // try zero-code Tailnet admission first and fall back to Verify code only if refused!
         if !trimmed.contains("://") && (trimmed.contains(".ts.net") || trimmed.hasPrefix("100.")) {
             let candidate = trimmed.contains(":") ? "http://\(trimmed)" : "http://\(trimmed):49375"
             tryTailnetThenFallbackToCode(candidateUrls: [candidate], hostUrl: candidate, hostName: trimmed)
@@ -761,7 +986,8 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
         isBusy = true
         statusMessage = "Checking link..."
         statusIsError = false
-        hudDirty = true
+        stepCoaxSlabAndSyncAirlocks(dt: 1.0 / 240.0)
+        wakeRenderLoop()
 
         Task { @MainActor [weak self] in
             guard let self else { return }
@@ -769,17 +995,17 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
                 let preview = try await self.serverLink.previewPairInput(rawInput: trimmed)
                 self.pendingPreview = preview
                 self.pendingRawInput = trimmed
-                self.mode = .confirm
+                self.isEnteringPairingCode = false
+                self.pairState.mode = CUI3D_PAIR_MODE_CONFIRM
                 self.statusMessage = nil
                 self.statusIsError = false
-                self.hiddenInputField.isHidden = true
             } catch {
                 self.statusMessage = error.localizedDescription
                 self.statusIsError = true
             }
             self.isBusy = false
-            self.hudDirty = true
-            self.updateAccessibility()
+            self.stepCoaxSlabAndSyncAirlocks(dt: 1.0 / 240.0)
+            self.wakeRenderLoop()
         }
     }
 
@@ -788,7 +1014,8 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
         isBusy = true
         statusMessage = "Pairing..."
         statusIsError = false
-        hudDirty = true
+        stepCoaxSlabAndSyncAirlocks(dt: 1.0 / 240.0)
+        wakeRenderLoop()
 
         Task { @MainActor [weak self] in
             guard let self else { return }
@@ -799,8 +1026,8 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
                 self.isTransitioningOut = true
                 self.activeWaveStart = CACurrentMediaTime()
                 self.exitStartTime = CACurrentMediaTime()
-                self.metalView?.isPaused = false
-                let delay: TimeInterval = self.reducedMotion ? 0.08 : 0.30
+                self.wakeRenderLoop()
+                let delay: TimeInterval = self.reducedMotion ? 0.08 : 0.25
                 DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
                     self?.onPairCompleted?(host)
                 }
@@ -808,123 +1035,9 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
                 self.isBusy = false
                 self.statusMessage = error.localizedDescription
                 self.statusIsError = true
-                self.hudDirty = true
+                self.stepCoaxSlabAndSyncAirlocks(dt: 1.0 / 240.0)
+                self.wakeRenderLoop()
             }
-        }
-    }
-
-    private func finishAutoPairedHost(_ host: [String: Any]) {
-        UINotificationFeedbackGenerator().notificationOccurred(.success)
-        isBusy = false
-        statusMessage = nil
-        statusIsError = false
-        isTransitioningOut = true
-        activeWaveStart = CACurrentMediaTime()
-        exitStartTime = CACurrentMediaTime()
-        metalView?.isPaused = false
-        let delay: TimeInterval = reducedMotion ? 0.08 : 0.25
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-            self?.onPairCompleted?(host)
-        }
-    }
-
-    private func attemptTailnetAutoConnect() {
-        Task { @MainActor [weak self] in
-            guard let self, self.mode == .home, !self.isBusy, !self.isTransitioningOut else { return }
-            self.statusMessage = "Checking tailnet..."
-            self.statusIsError = false
-            self.hudDirty = true
-
-            let found = await self.serverLink.autoDiscoverTailnetAndLanHosts(timeoutMs: 1800)
-            guard self.mode == .home, !self.isBusy, !self.isTransitioningOut else { return }
-
-            for item in found {
-                self.discoveredTailnetUrlsById[item.record.serverId] = item.tailnetUrls
-                guard item.tailnetAdmitted else { continue }
-                let urls = item.tailnetUrls.isEmpty ? [item.record.url] : item.tailnetUrls
-                for u in urls {
-                    let res = await self.serverLink.tryTailnetPair(baseUrl: u, deviceName: nil)
-                    if let pairedHost = res.host {
-                        self.finishAutoPairedHost(pairedHost)
-                        return
-                    }
-                }
-            }
-            // No auto-admitted Tailnet Mac — keep screen clean and non-intrusive
-            if self.statusMessage == "Checking tailnet..." {
-                self.statusMessage = nil
-                self.hudDirty = true
-            }
-        }
-    }
-
-    private func connectDiscoveredHost(_ host: DiscoveredLanHostRecord) {
-        let tsUrls = discoveredTailnetUrlsById[host.serverId] ?? []
-        let candidates = tsUrls + [host.url]
-        tryTailnetThenFallbackToCode(candidateUrls: candidates, hostUrl: host.url, hostName: host.hostName)
-    }
-
-    private func tryTailnetThenFallbackToCode(candidateUrls: [String], hostUrl: String, hostName: String) {
-        isBusy = true
-        statusMessage = "Connecting over tailnet..."
-        statusIsError = false
-        hudDirty = true
-
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            var seen = Set<String>()
-            for rawUrl in candidateUrls {
-                let clean = rawUrl.trimmingCharacters(in: .whitespacesAndNewlines)
-                    .replacingOccurrences(of: "/+$", with: "", options: .regularExpression)
-                guard !clean.isEmpty, seen.insert(clean).inserted else { continue }
-                let res = await self.serverLink.tryTailnetPair(baseUrl: clean, deviceName: nil)
-                if let pairedHost = res.host {
-                    self.finishAutoPairedHost(pairedHost)
-                    return
-                }
-            }
-            // Tailnet admission did not admit (e.g. LAN-only or different account) -> code fallback
-            self.isBusy = false
-            self.statusMessage = nil
-            self.statusIsError = false
-            self.enterPairingCodeMode(hostUrl: hostUrl, hostName: hostName)
-        }
-    }
-
-    private func runLanDiscovery() {
-        isBusy = true
-        statusMessage = "Scanning tailnet & local..."
-        statusIsError = false
-        mode = .lanResults
-        hiddenInputField.isHidden = true
-        hudDirty = true
-        updateAccessibility()
-
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            let found = await self.serverLink.autoDiscoverTailnetAndLanHosts(timeoutMs: 2500)
-            self.discoveredHosts = found.map { $0.record }
-            self.discoveredTailnetUrlsById = Dictionary(
-                uniqueKeysWithValues: found.map { ($0.record.serverId, $0.tailnetUrls) }
-            )
-            // If exactly one Tailnet Mac is admitted, connect automatically with zero extra tap!
-            if let singleAdmitted = found.filter({ $0.tailnetAdmitted }).first,
-               found.filter({ $0.tailnetAdmitted }).count == 1
-            {
-                let urls = singleAdmitted.tailnetUrls.isEmpty ? [singleAdmitted.record.url] : singleAdmitted.tailnetUrls
-                for u in urls {
-                    let res = await self.serverLink.tryTailnetPair(baseUrl: u, deviceName: nil)
-                    if let pairedHost = res.host {
-                        self.finishAutoPairedHost(pairedHost)
-                        return
-                    }
-                }
-            }
-            self.isBusy = false
-            self.statusMessage = found.isEmpty ? "No Macs found on tailnet or LAN" : nil
-            self.statusIsError = false
-            self.hudDirty = true
-            self.updateAccessibility()
         }
     }
 
@@ -939,12 +1052,11 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
             configureAndStartCaptureSession()
         case .notDetermined:
             AVCaptureDevice.requestAccess(for: .video) { [weak self] granted in
-                Task { @MainActor in
-                    guard let self, self.mode == .scanner else { return }
-                    if granted {
-                        self.configureAndStartCaptureSession()
-                    } else {
-                        self.hudDirty = true
+                if granted {
+                    Task { @MainActor in
+                        if self?.pairState.mode == CUI3D_PAIR_MODE_SCANNER {
+                            self?.configureAndStartCaptureSession()
+                        }
                     }
                 }
             }
@@ -994,7 +1106,7 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
             session.startRunning()
 
             Task { @MainActor in
-                if self.mode == .scanner {
+                if self.pairState.mode == CUI3D_PAIR_MODE_SCANNER {
                     self.captureSession = session
                 } else {
                     session.stopRunning()
@@ -1026,22 +1138,18 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
         guard width > 0, height > 0 else { return }
 
         Task { @MainActor [weak self] in
-            guard let self, self.mode == .scanner, let cache = self.textureCache else { return }
+            guard let self, self.pairState.mode == CUI3D_PAIR_MODE_SCANNER, let cache = self.textureCache else { return }
             var cvTex: CVMetalTexture?
             let status = CVMetalTextureCacheCreateTextureFromImage(
                 kCFAllocatorDefault, cache, pb, nil, .bgra8Unorm, width, height, 0, &cvTex
             )
             if status == kCVReturnSuccess, let cvTex, let mtlTex = CVMetalTextureGetTexture(cvTex) {
                 self.cameraLock.lock()
-                let wasEmpty = (self.latestCameraTexture == nil)
                 self.latestCameraCVTexture = cvTex
                 self.latestCameraTexture = mtlTex
                 self.latestCameraAspect = Float(width) / Float(height)
                 self.cameraLock.unlock()
-                if wasEmpty {
-                    // Immediately clear any "Starting camera..." / fallback overlay once live frames arrive.
-                    self.hudDirty = true
-                }
+                self.wakeRenderLoop()
             }
         }
     }
@@ -1063,7 +1171,7 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
         guard allowed else { return }
 
         Task { @MainActor [weak self] in
-            guard let self, self.mode == .scanner, !self.didEmitScannedUrl else { return }
+            guard let self, self.pairState.mode == CUI3D_PAIR_MODE_SCANNER, !self.didEmitScannedUrl else { return }
             self.didEmitScannedUrl = true
             self.stopCameraSession()
             UINotificationFeedbackGenerator().notificationOccurred(.success)
@@ -1071,120 +1179,22 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
         }
     }
 
-    // MARK: - Accessibility
-
-    private func updateAccessibility() {
-        var elements: [Any] = []
-        if isModal && mode == .home {
-            let closeEl = UIAccessibilityElement(accessibilityContainer: view)
-            closeEl.accessibilityLabel = "Cancel"
-            closeEl.accessibilityTraits = .button
-            closeEl.accessibilityFrameInContainerSpace = modalCancelPillRect()
-            elements.append(closeEl)
-        }
-        switch mode {
-        case .home:
-            let cmd = UIAccessibilityElement(accessibilityContainer: view)
-            cmd.accessibilityLabel = "Copy command: \(Self.pairCommandText)"
-            cmd.accessibilityTraits = .button
-            cmd.accessibilityFrameInContainerSpace = cmdStripHitRect(pad: 0)
-            elements.append(cmd)
-
-            let scan = UIAccessibilityElement(accessibilityContainer: view)
-            scan.accessibilityLabel = "Scan QR"
-            scan.accessibilityTraits = .button
-            scan.accessibilityFrameInContainerSpace = scanQrHitRect(pad: 0)
-            elements.append(scan)
-
-            elements.append(hiddenInputField)
-
-            let conn = UIAccessibilityElement(accessibilityContainer: view)
-            conn.accessibilityLabel = "Connect"
-            conn.accessibilityTraits = .button
-            conn.accessibilityFrameInContainerSpace = connectHitRect(pad: 0)
-            elements.append(conn)
-
-            let lan = UIAccessibilityElement(accessibilityContainer: view)
-            lan.accessibilityLabel = "Scan network"
-            lan.accessibilityTraits = .button
-            lan.accessibilityFrameInContainerSpace = lanHitRect(pad: 0)
-            elements.append(lan)
-
-            let lab = UIAccessibilityElement(accessibilityContainer: view)
-            lab.accessibilityLabel = "Component library"
-            lab.accessibilityTraits = .button
-            lab.accessibilityFrameInContainerSpace = componentLibraryButtonRect()
-            elements.append(lab)
-
-            let voice = UIAccessibilityElement(accessibilityContainer: view)
-            voice.accessibilityLabel = "Voice test"
-            voice.accessibilityIdentifier = "pair-voice-test-btn"
-            voice.accessibilityTraits = .button
-            voice.accessibilityFrameInContainerSpace = voicePlaygroundButtonRect()
-            elements.append(voice)
-        case .scanner:
-            let cancel = UIAccessibilityElement(accessibilityContainer: view)
-            cancel.accessibilityLabel = "Cancel"
-            cancel.accessibilityTraits = .button
-            cancel.accessibilityFrameInContainerSpace = cancelHitRect(pad: 0)
-            elements.append(cancel)
-        case .confirm:
-            if isEnteringPairingCode {
-                elements.append(hiddenInputField)
-            }
-            let pair = UIAccessibilityElement(accessibilityContainer: view)
-            pair.accessibilityLabel = "Confirm and Pair"
-            pair.accessibilityTraits = .button
-            pair.accessibilityFrameInContainerSpace = scanQrHitRect(pad: 0)
-            elements.append(pair)
-
-            let cancel = UIAccessibilityElement(accessibilityContainer: view)
-            cancel.accessibilityLabel = "Cancel"
-            cancel.accessibilityTraits = .button
-            cancel.accessibilityFrameInContainerSpace = cancelHitRect(pad: 0)
-            elements.append(cancel)
-        case .lanResults:
-            for i in 0..<min(discoveredHosts.count, 4) {
-                let row = UIAccessibilityElement(accessibilityContainer: view)
-                row.accessibilityLabel = discoveredHosts[i].hostName
-                row.accessibilityTraits = .button
-                row.accessibilityFrameInContainerSpace = lanRowRect(index: i)
-                elements.append(row)
-            }
-            let again = UIAccessibilityElement(accessibilityContainer: view)
-            again.accessibilityLabel = "Scan again"
-            again.accessibilityTraits = .button
-            again.accessibilityFrameInContainerSpace = lanHitRect(pad: 0)
-            elements.append(again)
-
-            let back = UIAccessibilityElement(accessibilityContainer: view)
-            back.accessibilityLabel = "Back"
-            back.accessibilityTraits = .button
-            back.accessibilityFrameInContainerSpace = cancelHitRect(pad: 0)
-            elements.append(back)
-        }
-        view.accessibilityElements = elements
-    }
-
-    // MARK: - MTKViewDelegate
+    // MARK: - MTKViewDelegate (Zero-Alloc Warm Frame + 0-Watt Static Pause)
 
     func mtkView(_ view: MTKView, drawableSizeWillChange size: CGSize) {
-        hudDirty = true
-        if reducedMotion {
-            reducedFrameRendered = false
-            view.draw()
-        }
+        wakeRenderLoop()
     }
 
     func draw(in view: MTKView) {
         guard isAppActive,
-              let dev = device,
+              let host = sceneHost,
               let pipelineState,
               let commandQueue,
+              let emptyOverlayTexture,
               let placeholderCameraTexture,
               let descriptor = view.currentRenderPassDescriptor,
               let drawable = view.currentDrawable,
-              let commandBuffer = commandQueue.makeCommandBuffer(),
+              let commandBuffer = host.drainGate.beginCommandBuffer(from: commandQueue),
               let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: descriptor)
         else { return }
 
@@ -1192,60 +1202,28 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
         let dt = Float(min(max(now - lastFrameTime, 1.0 / 240.0), 1.0 / 20.0))
         lastFrameTime = now
 
-        let k: Float = 260.0, d: Float = 20.0
-        pressScanV += (k * (pressScanT - pressScan) - d * pressScanV) * dt
-        pressScan = max(min(pressScan + pressScanV * dt, 1.2), -0.1)
-        pressCmdV += (k * (pressCmdT - pressCmd) - d * pressCmdV) * dt
-        pressCmd = max(min(pressCmd + pressCmdV * dt, 1.2), -0.1)
-        pressConnV += (k * (pressConnT - pressConn) - d * pressConnV) * dt
-        pressConn = max(min(pressConn + pressConnV * dt, 1.2), -0.1)
-        pressLanV += (k * (pressLanT - pressLan) - d * pressLanV) * dt
-        pressLan = max(min(pressLan + pressLanV * dt, 1.2), -0.1)
-        pressCancelV += (k * (pressCancelT - pressCancel) - d * pressCancelV) * dt
-        pressCancel = max(min(pressCancel + pressCancelV * dt, 1.2), -0.1)
-        let labSpring = cui3d_bridge_spring_step(pressLab, pressLabV, pressLabT, k, d, dt)
-        pressLab = max(min(labSpring.pos, 1.2), -0.1)
-        pressLabV = labSpring.vel
-        let voiceSpring = cui3d_bridge_spring_step(pressVoice, pressVoiceV, pressVoiceT, k, d, dt)
-        pressVoice = max(min(voiceSpring.pos, 1.2), -0.1)
-        pressVoiceV = voiceSpring.vel
+        stepCoaxSlabAndSyncAirlocks(dt: dt)
 
+        let dSize = view.drawableSize
+        let m = viewportMetrics()
+        let elapsed = Float(now - startTime)
+
+        var copyMorph: Float = 0
         var copySweep: Float = 0
-        var morphTarget: Float = 0
-        if let copiedAt = copiedAtTime {
-            let age = Float(now - copiedAt)
-            if age < 1.8 {
-                morphTarget = 1.0
-                copySweep = min(max(age / 0.55, 0.0), 1.0)
-            } else {
-                copiedAtTime = nil
-            }
+        if pairState.copy_elapsed_sec >= 0 && pairState.copy_elapsed_sec < 1.8 {
+            copyMorph = reducedMotion ? 1.0 : min(pairState.copy_elapsed_sec / 0.18, 1.0)
+            copySweep = reducedMotion ? 0.0 : min(max(pairState.copy_elapsed_sec / 0.55, 0.0), 1.0)
         }
-        currentCopyMorph += (morphTarget - currentCopyMorph) * min(dt * 12.0, 1.0)
 
         var waveTime: Float = 0, waveActive: Float = 0
         if let ws = activeWaveStart {
             waveTime = Float(now - ws)
             waveActive = waveTime < 1.6 ? 1.0 : 0.0
         }
-
         var exitFade: Float = 0
         if let es = exitStartTime {
             let e = Float(now - es)
             exitFade = reducedMotion ? min(e / 0.08, 1.0) : max(min((e - 0.12) / 0.20, 1.0), 0.0)
-        }
-
-        let caretBlink = isInputFocused && (Int(now * 2.0) % 2 == 0)
-        if caretBlink != lastCaretBlinkState {
-            lastCaretBlinkState = caretBlink
-            hudDirty = true
-        }
-
-        let dSize = view.drawableSize
-        if hudDirty || hudOverlayTexture == nil || lastOverlaySize != dSize {
-            hudOverlayTexture = renderHudOverlayTexture(device: dev, drawableSize: dSize, showCaret: caretBlink)
-            lastOverlaySize = dSize
-            hudDirty = false
         }
 
         cameraLock.lock()
@@ -1253,77 +1231,110 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
         let camAspect = latestCameraAspect
         cameraLock.unlock()
 
-        let labPt = componentLibraryButtonRect()
-        let voicePt = voicePlaygroundButtonRect()
-        let vwF = Float(max(view.bounds.width, 1))
-        let vhF = Float(max(view.bounds.height, 1))
+        let scaleBtn: Float = m.vw > m.vh
+            ? min(max((m.vw / max(m.vh, 1)) * 0.48, 0.62), 0.88)
+            : (m.vw < 360 ? 0.72 : (m.vw < 430 ? 0.78 : 0.92))
+
+        let botIn = max(Float(m.insets.bottom), 16)
+        let rightIn = Float(m.insets.right)
         let labNorm = SIMD4<Float>(
-            Float(labPt.minX) / vwF,
-            Float(labPt.minY) / vhF,
-            Float(labPt.width) / vwF,
-            Float(labPt.height) / vhF
+            (m.vw - rightIn - 68) / max(m.vw, 1),
+            (m.vh - botIn - 62) / max(m.vh, 1),
+            48.0 / max(m.vw, 1),
+            48.0 / max(m.vh, 1)
         )
+        let voicePt = voicePlaygroundButtonRect(vw: m.vw, vh: m.vh, insets: m.insets)
         let voiceNorm = SIMD4<Float>(
-            Float(voicePt.minX) / vwF,
-            Float(voicePt.minY) / vhF,
-            Float(voicePt.width) / vwF,
-            Float(voicePt.height) / vhF
+            Float(voicePt.minX) / max(m.vw, 1),
+            Float(voicePt.minY) / max(m.vh, 1),
+            Float(voicePt.width) / max(m.vw, 1),
+            Float(voicePt.height) / max(m.vh, 1)
         )
 
-        let elapsed = Float(now - startTime)
         var uniforms = Uniforms(
             resolution: SIMD2<Float>(Float(max(dSize.width, 1)), Float(max(dSize.height, 1))),
             time: elapsed,
-            mode: mode.rawValue,
-            pressScan: max(pressScan, 0),
-            pressCmd: max(pressCmd, 0),
-            pressConnect: max(pressConn, 0),
-            pressLan: max(pressLan, 0),
-            pressCancel: max(pressCancel, 0),
-            copyMorph: currentCopyMorph,
+            mode: Float(pairState.mode),
+            pressScan: max(pairState.press_scan.pos, 0),
+            pressCmd: max(pairState.press_cmd.pos, 0),
+            pressConnect: max(pairState.press_conn.pos, 0),
+            pressLan: max(pairState.press_lan.pos, 0),
+            pressCancel: max(pairState.press_cancel.pos, 0),
+            copyMorph: copyMorph,
             copySweep: copySweep,
-            inputFocused: isInputFocused ? 1.0 : 0.0,
+            inputFocused: pairState.input_focused != 0 ? 1.0 : 0.0,
             waveTime: waveTime,
             waveActive: waveActive,
-            accentR: 0.220,
-            accentG: 0.741,
-            accentB: 0.973,
+            accentR: 0.420,
+            accentG: 0.765,
+            accentB: 0.847,
             reducedMotion: reducedMotion ? 1.0 : 0.0,
-            buttonScale: currentButtonScale(),
+            buttonScale: scaleBtn,
             showModalCancel: isModal ? 1.0 : 0.0,
             hasCameraFrame: activeCamTex != nil ? 1.0 : 0.0,
             scanLinePos: 0.5 + 0.5 * sin(elapsed * 2.2),
             cameraAspect: camAspect,
             exitFade: exitFade,
             lanCount: Float(min(discoveredHosts.count, 4)),
-            pressLab: max(pressLab, 0),
+            pressLab: max(pairState.press_lab.pos, 0),
             labRect: labNorm,
             voiceRect: voiceNorm,
-            pressVoice: max(pressVoice, 0)
+            pressVoice: max(pressVoice, 0),
+            dpr: max(m.dpr, 1.0),
+            safeAreaTopPt: Float(m.insets.top),
+            safeAreaRightPt: Float(m.insets.right)
         )
 
+        // Pass 1: Raymarched 3D Psionic horizon + sculpted glass controls
         encoder.setRenderPipelineState(pipelineState)
         encoder.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
-        encoder.setFragmentTexture(hudOverlayTexture ?? placeholderCameraTexture, index: 0)
+        encoder.setFragmentTexture(emptyOverlayTexture, index: 0)
         encoder.setFragmentTexture(activeCamTex ?? placeholderCameraTexture, index: 1)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-        encoder.endEncoding()
 
+        // Pass 2: Instanced Coax `GlyphQuadInstance` CoreText Tiled Glyph Atlas quads (`64 B` stride)
+        if activeGlyphCount > 0,
+           let glyphPipe = host.glyphPipeline,
+           let atlasTex = host.glyphAtlas.texture
+        {
+            var globals = cui3d_bridge_theme_globals(
+                2,
+                Float(max(dSize.width, 1)),
+                Float(max(dSize.height, 1)),
+                m.dpr,
+                elapsed,
+                dt,
+                reducedMotion ? 1 : 0,
+                0.0
+            )
+            encoder.setRenderPipelineState(glyphPipe)
+            encoder.setVertexBytes(&globals, length: MemoryLayout<cui3d_theme_globals_t>.stride, index: 0)
+            slabGlyphs.withUnsafeBytes { rawBuf in
+                if let base = rawBuf.baseAddress {
+                    encoder.setVertexBytes(base, length: activeGlyphCount * MemoryLayout<cui3d_glyph_quad_t>.stride, index: 1)
+                }
+            }
+            encoder.setFragmentTexture(atlasTex, index: 0)
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: activeGlyphCount)
+        }
+
+        encoder.endEncoding()
+        host.recordGpuTimestamps(commandBuffer: commandBuffer)
         commandBuffer.present(drawable)
         commandBuffer.commit()
-    }
 
-    // MARK: - Dynamic CoreText Full-Screen HUD Overlay (Psionic Sans & Mono)
-
-    private static func makeBundledFont(resource: String, fallback: String, size: CGFloat, weight: Double) -> CTFont {
-        if let url = Bundle.main.url(forResource: resource, withExtension: "ttf"),
-           let descs = CTFontManagerCreateFontDescriptorsFromURL(url as CFURL) as? [CTFontDescriptor],
-           let base = descs.first
-        {
-            let tag = NSNumber(value: 0x77676874 as UInt32)
-            return CTFontCreateWithFontDescriptor(CTFontDescriptorCreateCopyWithVariation(base, tag, CGFloat(weight)), size, nil)
+        let voiceSpringSettled = abs(pressVoice - pressVoiceT) < 0.002 && abs(pressVoiceV) < 0.02
+        let eligibleForPause = (slabHeader.dirty_flags & CUI3D_DIRTY_STATIC_PAUSE_ELIGIBLE) != 0
+            && voiceSpringSettled
+            && !isTransitioningOut
+            && activeWaveStart == nil
+        if eligibleForPause {
+            if staticFrameAllowance > 0 {
+                staticFrameAllowance -= 1
+            } else {
+                view.isPaused = true
+            }
         }
-        return CTFontCreateWithName(fallback as CFString, size, nil)
     }
 
     private static func makeSolidTexture(device: MTLDevice, rgba: [UInt8]) -> MTLTexture? {
@@ -1334,268 +1345,21 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
         return tex
     }
 
-    private func renderHudOverlayTexture(device: MTLDevice, drawableSize: CGSize, showCaret: Bool) -> MTLTexture? {
-        let w = max(Int(drawableSize.width), 1)
-        let h = max(Int(drawableSize.height), 1)
-        let scale = view.bounds.width > 0 ? CGFloat(w) / view.bounds.width : 3.0
-        var pixels = [UInt8](repeating: 0, count: w * h * 4)
+    // MARK: - Background / Foreground Drain Lifecycle (`<= 150 ms`, `0` `0xdead10cc`)
 
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let ctx = CGContext(
-                  data: &pixels, width: w, height: h, bitsPerComponent: 8,
-                  bytesPerRow: w * 4, space: space,
-                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-              )
-        else { return nil }
-
-        ctx.clear(CGRect(x: 0, y: 0, width: w, height: h))
-        // Flip into UIKit top-left point coordinates scaled by drawable DPR!
-        ctx.translateBy(x: 0, y: CGFloat(h))
-        ctx.scaleBy(x: scale, y: -scale)
-        ctx.setShouldAntialias(true)
-        ctx.setAllowsAntialiasing(true)
-        ctx.setShouldSmoothFonts(false)
-        ctx.setAllowsFontSubpixelQuantization(false)
-
-        let inkPrimary = UIColor(red: 0.96, green: 0.96, blue: 0.97, alpha: 1).cgColor
-        let inkMuted = UIColor(red: 0.463, green: 0.463, blue: 0.494, alpha: 1).cgColor
-        let accentBlue = UIColor(red: 0.420, green: 0.765, blue: 0.847, alpha: 1).cgColor
-        let alertRed = UIColor(red: 0.94, green: 0.39, blue: 0.35, alpha: 1).cgColor
-
-        func drawText(_ text: String, font: CTFont, color: CGColor, in rect: CGRect, align: String = "center", paddingX: CGFloat = 0, truncation: CTLineTruncationType? = nil) {
-            ctx.saveGState()
-            ctx.clip(to: rect)
-            ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
-            let attrs: [NSAttributedString.Key: Any] = [
-                NSAttributedString.Key(kCTFontAttributeName as String): font,
-                NSAttributedString.Key(kCTForegroundColorAttributeName as String): color
-            ]
-            let rawLine = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attrs))
-            let maxW = max(rect.width - paddingX * 2, 1)
-            let line: CTLine
-            if let truncation {
-                let rawW = CGFloat(CTLineGetTypographicBounds(rawLine, nil, nil, nil))
-                if rawW > maxW {
-                    let token = CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: attrs))
-                    line = CTLineCreateTruncatedLine(rawLine, Double(maxW), truncation, token) ?? rawLine
-                } else {
-                    line = rawLine
-                }
-            } else {
-                line = rawLine
-            }
-            var asc: CGFloat = 0, desc: CGFloat = 0, lead: CGFloat = 0
-            let tw = CGFloat(CTLineGetTypographicBounds(line, &asc, &desc, &lead))
-            let x: CGFloat
-            if align == "left" {
-                x = rect.minX + paddingX
-            } else if align == "right" {
-                x = rect.maxX - tw - paddingX
-            } else {
-                x = rect.midX - tw * 0.5
-            }
-            let y = rect.midY + (asc - desc) * 0.5
-            ctx.textPosition = CGPoint(x: x, y: y)
-            CTLineDraw(line, ctx)
-            ctx.restoreGState()
-        }
-
-        let sansTitle = Self.makeBundledFont(resource: "PsionicSans-Variable", fallback: "HelveticaNeue-Medium", size: 28, weight: 560)
-        let sansBtn = Self.makeBundledFont(resource: "PsionicSans-Variable", fallback: "HelveticaNeue-Medium", size: 17, weight: 560)
-        let sansSmall = Self.makeBundledFont(resource: "PsionicSans-Variable", fallback: "HelveticaNeue", size: 14, weight: 460)
-        let sansSub = Self.makeBundledFont(resource: "PsionicSans-Variable", fallback: "HelveticaNeue", size: 13, weight: 420)
-        let monoCmd = Self.makeBundledFont(resource: "PsionicMono-Variable", fallback: "Menlo-Regular", size: 16, weight: 460)
-        let monoCode = Self.makeBundledFont(resource: "PsionicMono-Variable", fallback: "Menlo-Regular", size: 28, weight: 600)
-
-        let cmdR = cmdStripHitRect(pad: 0)
-        let scanR = scanQrHitRect(pad: 0)
-
-        switch mode {
-        case .home:
-            // Top "Pair" heading aligned with command strip column
-            let titleR = CGRect(x: cmdR.minX, y: cmdR.minY - 58, width: 160, height: 36)
-            drawText("Pair", font: sansTitle, color: inkPrimary, in: titleR, align: "left")
-
-            if isModal {
-                drawText("Cancel", font: sansSmall, color: inkMuted, in: modalCancelPillRect(), align: "right", paddingX: 6)
-            }
-
-            // "$ psi pair" in Psionic Mono
-            let dollarR = CGRect(x: cmdR.minX + 18, y: cmdR.minY, width: 16, height: cmdR.height)
-            drawText("$", font: monoCmd, color: inkMuted, in: dollarR, align: "left")
-            let cmdTextR = CGRect(x: cmdR.minX + 36, y: cmdR.minY, width: cmdR.width - 80, height: cmdR.height)
-            drawText(Self.pairCommandText, font: monoCmd, color: accentBlue, in: cmdTextR, align: "left")
-
-            // "Scan QR" primary CTA
-            drawText("Scan QR", font: sansBtn, color: inkPrimary, in: scanR)
-
-            // "Paste pair link" input + blinking caret
-            let inpR = inputBoxHitRect(pad: 0)
-            let clipped = inpR.insetBy(dx: 12, dy: 0)
-            ctx.saveGState()
-            ctx.clip(to: clipped)
-            if inputText.isEmpty {
-                drawText("Paste pair link", font: sansSmall, color: inkMuted, in: clipped, align: "left")
-            } else {
-                let shown = inputText.count > 26 ? "…" + String(inputText.suffix(25)) : inputText
-                drawText(shown, font: sansSmall, color: inkPrimary, in: clipped, align: "left")
-            }
-            ctx.restoreGState()
-
-            if showCaret {
-                let caretX = inputText.isEmpty ? clipped.minX : min(clipped.maxX - 2, clipped.minX + CGFloat(min(inputText.count, 26)) * 7.6)
-                ctx.setFillColor(accentBlue)
-                ctx.fill(CGRect(x: caretX, y: inpR.midY - 9, width: 1.8, height: 18))
-            }
-
-            // "Connect" button
-            drawText("Connect", font: sansSmall, color: inkPrimary, in: connectHitRect(pad: 0))
-
-            // "Scan network" button
-            drawText(isBusy ? "Scanning..." : "Scan network", font: sansSmall, color: inkPrimary, in: lanHitRect(pad: 0))
-
-            if let msg = statusMessage {
-                let msgR = CGRect(x: cmdR.minX, y: lanHitRect(pad: 0).maxY + 14, width: cmdR.width, height: 24)
-                ctx.saveGState()
-                ctx.clip(to: msgR.insetBy(dx: -4, dy: -2))
-                let clippedMsg = msg.count > 40 ? String(msg.prefix(39)) + "…" : msg
-                drawText(clippedMsg, font: sansSub, color: statusIsError ? alertRed : accentBlue, in: msgR, align: "center")
-                ctx.restoreGState()
-            }
-
-        case .scanner:
-            let hasCam: Bool
-            cameraLock.lock()
-            hasCam = (latestCameraTexture != nil)
-            cameraLock.unlock()
-            if !hasCam {
-                #if targetEnvironment(simulator)
-                let mid = CGRect(x: 0, y: view.bounds.midY - 84, width: view.bounds.width, height: 32)
-                drawText("Camera unavailable", font: sansBtn, color: inkPrimary, in: mid)
-                let sub = CGRect(x: 0, y: view.bounds.midY - 50, width: view.bounds.width, height: 22)
-                drawText("Use a physical iPhone to scan QR", font: sansSub, color: accentBlue, in: sub)
-                #else
-                let authStatus = AVCaptureDevice.authorizationStatus(for: .video)
-                if authStatus == .denied || authStatus == .restricted {
-                    let mid = CGRect(x: 0, y: view.bounds.midY - 84, width: view.bounds.width, height: 32)
-                    drawText("Camera access denied", font: sansBtn, color: inkPrimary, in: mid)
-                    let sub = CGRect(x: 0, y: view.bounds.midY - 50, width: view.bounds.width, height: 22)
-                    drawText("Enable camera in Settings", font: sansSub, color: accentBlue, in: sub)
-                }
-                #endif
-            }
-            drawText("Cancel", font: sansSmall, color: inkPrimary, in: cancelHitRect(pad: 0))
-
-        case .confirm:
-            let s = currentButtonScale()
-            let cardR = projectedRect(worldY: 0.24, halfW: (Self.panelHalfW + 0.075) * s, halfH: (0.62 + 0.075) * s, frontZ: (0.050 + 0.075) * s, pad: 0)
-            if isEnteringPairingCode {
-                let shortName = pendingLanName.replacingOccurrences(of: ".local", with: "")
-                drawText("Enter pairing code", font: sansSmall, color: inkMuted, in: CGRect(x: cardR.minX, y: cardR.minY + 20, width: cardR.width, height: 20))
-                drawText(shortName, font: sansSmall, color: inkPrimary, in: CGRect(x: cardR.minX + 16, y: cardR.minY + 46, width: cardR.width - 32, height: 24), truncation: .middle)
-
-                // Recessed code entry box matching hiddenInputField frame 1:1
-                let boxR = codeEntryBoxRect()
-                let boxPath = CGPath(roundedRect: boxR, cornerWidth: 10, cornerHeight: 10, transform: nil)
-                ctx.saveGState()
-                ctx.addPath(boxPath)
-                ctx.setFillColor(UIColor(red: 0.020, green: 0.039, blue: 0.078, alpha: 0.94).cgColor)
-                ctx.fillPath()
-                ctx.addPath(boxPath)
-                ctx.setStrokeColor(isInputFocused ? accentBlue : UIColor(red: 0.220, green: 0.741, blue: 0.973, alpha: 0.45).cgColor)
-                ctx.setLineWidth(isInputFocused ? 1.8 : 1.1)
-                ctx.strokePath()
-                ctx.restoreGState()
-
-                if pairCodeText.isEmpty {
-                    drawText("Code", font: monoCmd, color: inkMuted, in: boxR)
-                } else {
-                    drawText(pairCodeText.uppercased(), font: monoCode, color: accentBlue, in: boxR, truncation: .end)
-                }
-                if showCaret {
-                    let caretX = pairCodeText.isEmpty ? boxR.midX - 24 : min(boxR.maxX - 12, boxR.midX + CGFloat(pairCodeText.count) * 8.6 + 2)
-                    ctx.setFillColor(accentBlue)
-                    ctx.fill(CGRect(x: caretX, y: boxR.midY - 12, width: 2.0, height: 24))
-                }
-            } else {
-                let rawName = (pendingPreview?["sanitizedName"] as? String) ?? (pendingPreview?["name"] as? String) ?? "Mac"
-                let displayName = rawName.replacingOccurrences(of: ".local", with: "")
-                let code = (pendingPreview?["confirmationCode"] as? String) ?? ""
-
-                drawText("Confirm Mac", font: sansSmall, color: inkMuted, in: CGRect(x: cardR.minX + 16, y: cardR.minY + 16, width: cardR.width - 32, height: 20))
-                let hostFont = Self.makeBundledFont(resource: "PsionicSans-Variable", fallback: "HelveticaNeue-Medium", size: 13.5, weight: 540)
-                drawText(displayName, font: hostFont, color: inkPrimary, in: CGRect(x: cardR.minX + 12, y: cardR.minY + 40, width: cardR.width - 24, height: 24), truncation: .middle)
-
-                // Subtle UNN hairline divider
-                ctx.saveGState()
-                ctx.setStrokeColor(UIColor(red: 0.220, green: 0.741, blue: 0.973, alpha: 0.22).cgColor)
-                ctx.setLineWidth(1.0)
-                ctx.move(to: CGPoint(x: cardR.minX + 20, y: cardR.minY + 72))
-                ctx.addLine(to: CGPoint(x: cardR.maxX - 20, y: cardR.minY + 72))
-                ctx.strokePath()
-                ctx.restoreGState()
-
-                if !code.isEmpty {
-                    drawText("Verify code", font: sansSub, color: inkMuted, in: CGRect(x: cardR.minX + 16, y: cardR.minY + 82, width: cardR.width - 32, height: 18))
-                    let codeBox = CGRect(x: cardR.minX + 20, y: cardR.minY + 106, width: cardR.width - 40, height: 46)
-                    let codePath = CGPath(roundedRect: codeBox, cornerWidth: 10, cornerHeight: 10, transform: nil)
-                    ctx.saveGState()
-                    ctx.addPath(codePath)
-                    ctx.setFillColor(UIColor(red: 0.020, green: 0.039, blue: 0.078, alpha: 0.94).cgColor)
-                    ctx.fillPath()
-                    ctx.addPath(codePath)
-                    ctx.setStrokeColor(UIColor(red: 0.220, green: 0.741, blue: 0.973, alpha: 0.36).cgColor)
-                    ctx.setLineWidth(1.0)
-                    ctx.strokePath()
-                    ctx.restoreGState()
-                    drawText(code, font: monoCode, color: accentBlue, in: codeBox, truncation: .end)
-                }
-            }
-            if let msg = statusMessage {
-                drawText(msg, font: sansSub, color: statusIsError ? alertRed : accentBlue, in: CGRect(x: cardR.minX + 14, y: cardR.maxY - 32, width: cardR.width - 28, height: 22), truncation: .end)
-            }
-            drawText(isBusy ? "Pairing..." : "Pair", font: sansBtn, color: inkPrimary, in: scanR)
-            drawText("Cancel", font: sansSmall, color: inkPrimary, in: cancelHitRect(pad: 0))
-
-        case .lanResults:
-            let cardR = lanCardRect()
-            drawText("Local Macs", font: sansBtn, color: inkPrimary, in: CGRect(x: cardR.minX + 18, y: cardR.minY + 16, width: cardR.width - 36, height: 26), align: "left")
-            if discoveredHosts.isEmpty {
-                drawText(statusMessage ?? (isBusy ? "Scanning..." : "No Macs found"), font: sansSub, color: inkMuted, in: CGRect(x: cardR.minX + 16, y: cardR.midY - 12, width: cardR.width - 32, height: 24))
-            } else {
-                for i in 0..<min(discoveredHosts.count, 4) {
-                    let row = lanRowRect(index: i)
-                    let host = discoveredHosts[i]
-                    ctx.setStrokeColor(UIColor(white: 1, alpha: 0.08).cgColor)
-                    ctx.setLineWidth(1)
-                    ctx.stroke(CGRect(x: row.minX, y: row.maxY, width: row.width, height: 0.5))
-                    drawText(host.hostName, font: sansSmall, color: inkPrimary, in: CGRect(x: row.minX + 8, y: row.minY + 6, width: row.width - 16, height: 20), align: "left", truncation: .middle)
-                    drawText("\(host.host):\(host.port)", font: sansSub, color: accentBlue, in: CGRect(x: row.minX + 8, y: row.minY + 26, width: row.width - 16, height: 18), align: "left", truncation: .end)
-                }
-            }
-            drawText(isBusy ? "Scanning..." : "Scan again", font: sansSmall, color: inkPrimary, in: lanHitRect(pad: 0))
-            drawText("Back", font: sansSmall, color: inkPrimary, in: cancelHitRect(pad: 0))
-        }
-
-        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: w, height: h, mipmapped: false)
-        desc.usage = .shaderRead
-        guard let tex = device.makeTexture(descriptor: desc) else { return nil }
-        tex.label = "PureGpuHudOverlay"
-        tex.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: pixels, bytesPerRow: w * 4)
-        return tex
-    }
-
-    // MARK: - Lifecycle
-
-    @objc private func handleWillResignActive() {
+    @objc func handleWillResignActive() {
         isAppActive = false
         stopCameraSession()
         metalView?.isPaused = true
+        _ = sceneHost?.drainGate.suspendAndDrain(maxWaitMs: CoalesceMetalDrainGate.maxBackgroundDrainMs)
     }
 
-    @objc private func handleDidBecomeActive() {
+    @objc func handleDidBecomeActive() {
         isAppActive = true
-        if mode == .scanner { startCameraSessionIfAuthorized() }
-        metalView?.isPaused = false
+        sceneHost?.drainGate.resumeSubmissions()
+        if pairState.mode == CUI3D_PAIR_MODE_SCANNER {
+            startCameraSessionIfAuthorized()
+        }
+        wakeRenderLoop()
     }
 }

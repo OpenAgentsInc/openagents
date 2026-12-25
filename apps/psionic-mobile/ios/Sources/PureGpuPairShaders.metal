@@ -30,6 +30,9 @@ struct PureGpuPairUniforms {
     float4 labRect;        // normalized (x, y, w, h) in top-left UV space (0..1)
     float4 voiceRect;      // normalized (x, y, w, h) in top-left UV space (0..1)
     float pressVoice;      // bottom-right Voice Test icon button spring press
+    float dpr;             // physical pixels per UIKit point (e.g. 3.0 on iPhone)
+    float safeAreaTopPt;   // safeAreaInsets.top in UIKit points
+    float safeAreaRightPt; // safeAreaInsets.right in UIKit points
 };
 
 struct PairVertexOut {
@@ -51,7 +54,7 @@ static inline float pHash21(float2 p) {
     return fract(p.x * p.y);
 }
 
-static inline float sdRoundBox3D(float3 p, float3 b, float r) {
+[[maybe_unused]] static inline float sdRoundBox3D(float3 p, float3 b, float r) {
     float3 q = abs(p) - b;
     return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0) - r;
 }
@@ -97,22 +100,21 @@ static inline float evaluateCopyCheckIcon(float2 localIcon, float copyMorph) {
     return max(copyAlpha, checkAlpha);
 }
 
-// Shared rock-solid stationary layout constants (matched 1:1 in Swift).
+// Shared rock-solid stationary layout constants (matched 1:1 with ui3d/layout.coax).
 constant float PANEL_HALF_W = 0.90;
 constant float CMD_Y        =  0.54;
 constant float SCAN_Y       =  0.07;
 constant float ROW_Y        = -0.40;
 constant float LAN_Y        = -0.82;
 
-constant float INPUT_X      = -0.31;
-constant float INPUT_HALF_W =  0.545;
-constant float CONN_X       =  0.625;
+constant float INPUT_X      = -0.347;
+constant float INPUT_HALF_W =  0.555;
+constant float CONN_X       =  0.640;
 constant float CONN_HALF_W  =  0.260;
 
 constant float CANCEL_Y     = -0.92;
 constant float SCAN_FRAME_Y =  0.24;
 constant float SCAN_FRAME_H =  0.74;
-constant float SCAN_FRAME_R =  0.09;
 
 // Returns (distance, matId):
 //  0: command strip ($ psi pair)
@@ -124,52 +126,54 @@ constant float SCAN_FRAME_R =  0.09;
 //  6: Cancel / Back pill button
 //  7: Confirm host card
 //  8: LAN results card
+// Front faces sit on z = 0.0 when unpressed (center.z = -hz * s) with exact outer half-extents (hx, hy)
+// so 3D raymarching has <= 2.5 pt perspective parity vs camera.coax::project_world_rect across all viewports.
 static inline float2 mapHud(float3 p, constant PureGpuPairUniforms& u) {
     float s = max(u.buttonScale, 0.5);
     float2 res = float2(1e6, -1.0);
 
     if (u.mode < 0.5) {
         // Home mode — crisp UNN 45-deg chamfered electrochromic glass panels
-        float dCmd = sdChamferBox3D((p - float3(0.0, CMD_Y, -u.pressCmd * 0.14)) / s, float3(PANEL_HALF_W, 0.160, 0.044), 0.055) * s;
+        float dCmd = sdChamferBox3D((p - float3(0.0, CMD_Y, -0.044 * s - u.pressCmd * 0.14)) / s, float3(PANEL_HALF_W, 0.160, 0.044), 0.055) * s;
         res = float2(dCmd, 0.0);
 
-        float dScan = sdChamferBox3D((p - float3(0.0, SCAN_Y, -u.pressScan * 0.20)) / s, float3(PANEL_HALF_W, 0.200, 0.062), 0.072) * s;
+        float dScan = sdChamferBox3D((p - float3(0.0, SCAN_Y, -0.062 * s - u.pressScan * 0.20)) / s, float3(PANEL_HALF_W, 0.200, 0.062), 0.072) * s;
         if (dScan < res.x) res = float2(dScan, 1.0);
 
-        float dInput = sdChamferBox3D((p - float3(INPUT_X * s, ROW_Y, 0.0)) / s, float3(INPUT_HALF_W, 0.155, 0.040), 0.052) * s;
+        float dInput = sdChamferBox3D((p - float3(INPUT_X * s, ROW_Y, -0.040 * s)) / s, float3(INPUT_HALF_W, 0.155, 0.040), 0.052) * s;
         if (dInput < res.x) res = float2(dInput, 2.0);
 
-        float dConn = sdChamferBox3D((p - float3(CONN_X * s, ROW_Y, -u.pressConnect * 0.14)) / s, float3(CONN_HALF_W, 0.155, 0.046), 0.052) * s;
+        float dConn = sdChamferBox3D((p - float3(CONN_X * s, ROW_Y, -0.046 * s - u.pressConnect * 0.14)) / s, float3(CONN_HALF_W, 0.155, 0.046), 0.052) * s;
         if (dConn < res.x) res = float2(dConn, 3.0);
 
-        float dLan = sdChamferBox3D((p - float3(0.0, LAN_Y, -u.pressLan * 0.14)) / s, float3(PANEL_HALF_W, 0.150, 0.044), 0.052) * s;
+        float dLan = sdChamferBox3D((p - float3(0.0, LAN_Y, -0.044 * s - u.pressLan * 0.14)) / s, float3(PANEL_HALF_W, 0.150, 0.044), 0.052) * s;
         if (dLan < res.x) res = float2(dLan, 4.0);
     } else if (u.mode < 1.5) {
-        // Live QR scanner mode (clean gap above Cancel pill)
-        float dFrame = sdRoundBox3D((p - float3(0.0, SCAN_FRAME_Y, 0.0)) / s, float3(0.80, SCAN_FRAME_H, 0.046), SCAN_FRAME_R) * s;
+        // Live QR scanner mode (exact match to layout.coax qr_frame & cancel_btn)
+        float dFrame = sdChamferBox3D((p - float3(0.0, SCAN_FRAME_Y, -0.046 * s)) / s, float3(0.86, SCAN_FRAME_H, 0.046), 0.085) * s;
         res = float2(dFrame, 5.0);
 
-        float dCancel = sdChamferBox3D((p - float3(0.0, CANCEL_Y, -u.pressCancel * 0.14)) / s, float3(0.58, 0.140, 0.046), 0.050) * s;
+        float dCancel = sdChamferBox3D((p - float3(0.0, CANCEL_Y, -0.046 * s - u.pressCancel * 0.14)) / s, float3(0.62, 0.145, 0.046), 0.050) * s;
         if (dCancel < res.x) res = float2(dCancel, 6.0);
     } else if (u.mode < 2.5) {
         // Host confirmation card mode
-        float dCard = sdChamferBox3D((p - float3(0.0, 0.24, 0.0)) / s, float3(PANEL_HALF_W, 0.62, 0.050), 0.075) * s;
+        float dCard = sdChamferBox3D((p - float3(0.0, 0.28, -0.050 * s)) / s, float3(PANEL_HALF_W, 0.580, 0.050), 0.075) * s;
         res = float2(dCard, 7.0);
 
-        float dConfirm = sdChamferBox3D((p - float3(0.0, -0.52, -u.pressScan * 0.20)) / s, float3(PANEL_HALF_W, 0.185, 0.060), 0.068) * s;
+        float dConfirm = sdChamferBox3D((p - float3(0.0, -0.52, -0.060 * s - u.pressScan * 0.20)) / s, float3(PANEL_HALF_W, 0.185, 0.060), 0.068) * s;
         if (dConfirm < res.x) res = float2(dConfirm, 1.0);
 
-        float dCancel = sdChamferBox3D((p - float3(0.0, -0.92, -u.pressCancel * 0.14)) / s, float3(0.62, 0.145, 0.044), 0.055) * s;
+        float dCancel = sdChamferBox3D((p - float3(0.0, -0.92, -0.044 * s - u.pressCancel * 0.14)) / s, float3(0.62, 0.145, 0.044), 0.055) * s;
         if (dCancel < res.x) res = float2(dCancel, 6.0);
     } else {
         // LAN discovery results mode
-        float dCard = sdChamferBox3D((p - float3(0.0, 0.18, 0.0)) / s, float3(PANEL_HALF_W, 0.72, 0.050), 0.075) * s;
+        float dCard = sdChamferBox3D((p - float3(0.0, 0.18, -0.050 * s)) / s, float3(PANEL_HALF_W, 0.720, 0.050), 0.075) * s;
         res = float2(dCard, 8.0);
 
-        float dScanAgain = sdChamferBox3D((p - float3(-0.44 * s, -0.78, -u.pressLan * 0.14)) / s, float3(0.42, 0.148, 0.046), 0.055) * s;
+        float dScanAgain = sdChamferBox3D((p - float3(-0.50 * s, -0.78, -0.046 * s - u.pressLan * 0.14)) / s, float3(0.36, 0.148, 0.046), 0.055) * s;
         if (dScanAgain < res.x) res = float2(dScanAgain, 4.0);
 
-        float dCancel = sdChamferBox3D((p - float3(0.44 * s, -0.78, -u.pressCancel * 0.14)) / s, float3(0.42, 0.148, 0.046), 0.055) * s;
+        float dCancel = sdChamferBox3D((p - float3(0.50 * s, -0.78, -0.046 * s - u.pressCancel * 0.14)) / s, float3(0.36, 0.148, 0.046), 0.055) * s;
         if (dCancel < res.x) res = float2(dCancel, 6.0);
     }
 
@@ -205,11 +209,11 @@ fragment float4 pureGpuPairFragment(
     float3 accent = float3(u.accentR, u.accentG, u.accentB); // UNN #38bdf8
     float3 deepBlue = float3(0.035, 0.115, 0.245);
     float3 brightIce = float3(0.729, 0.902, 0.992); // UNN #bae6fd
-    float3 voidColor = float3(0.016, 0.031, 0.067); // UNN #040811
+    float3 voidColor = float3(0.0, 0.0, 0.0); // OLED #000000 void matching ThemeGpuGlobals
 
-    // Locked, rock-solid right-handed camera matching Swift hit-testing 1:1.
-    float3 ro = float3(0.0, 0.28, 5.45);
-    float3 ta = float3(0.0, 0.00, 0.0);
+    // Locked, rock-solid right-handed stationary camera matching Coax ui3d/camera.coax 1:1.
+    float3 ro = float3(0.0, 0.0, 5.45);
+    float3 ta = float3(0.0, 0.0, 0.0);
     float3 forward = normalize(ta - ro);
     float3 right = normalize(cross(forward, float3(0.0, 1.0, 0.0)));
     float3 up = cross(right, forward);
@@ -326,7 +330,7 @@ fragment float4 pureGpuPairFragment(
 
         if (matId < 0.5) {
             // Command strip ($ psi pair)
-            float3 lp = pos - float3(0.0, CMD_Y, -u.pressCmd * 0.14);
+            float3 lp = pos - float3(0.0, CMD_Y, -0.024 * s - u.pressCmd * 0.14);
             float3 sc = mix(float3(0.018, 0.025, 0.036), col * 0.52, 0.28) * (0.62 + 0.62 * ndl);
             sc += mix(accent, brightIce, 0.25) * fres * (0.58 + 0.95 * u.copyMorph + 0.70 * u.pressCmd);
             sc += float3(0.82, 0.92, 0.98) * spec * 0.36;
@@ -335,12 +339,12 @@ fragment float4 pureGpuPairFragment(
             float sweep = exp(-sweepX * sweepX * 14.0) * smoothstep(0.0, 0.08, u.copySweep) * (1.0 - smoothstep(0.92, 1.0, u.copySweep));
             sc += mix(accent, brightIce, 0.4) * sweep * 0.42 * frontMask;
 
-            float2 innerBox = abs(lp.xy / s) - float2(0.865, 0.128);
+            float2 innerBox = abs(lp.xy / s) - float2(0.840, 0.102);
             float innerEdge = length(max(innerBox, 0.0)) + min(max(innerBox.x, innerBox.y), 0.0) - 0.056;
             sc += mix(float3(0.42, 0.50, 0.60), accent, 0.45 + 0.55 * u.copyMorph) * smoothstep(0.010, 0.0, abs(innerEdge)) * frontMask * (0.42 + 0.60 * u.copyMorph);
 
             if (frontMask > 0.01) {
-                float2 iconLocal = (lp.xy / s) - float2(0.73, 0.0);
+                float2 iconLocal = (lp.xy / s) - float2(0.75, 0.0);
                 float iconAlpha = evaluateCopyCheckIcon(iconLocal, u.copyMorph);
                 float3 iconCol = mix(float3(0.66, 0.72, 0.80), mix(accent, brightIce, 0.35), u.copyMorph);
                 sc = mix(sc, iconCol, iconAlpha * frontMask);
@@ -350,7 +354,7 @@ fragment float4 pureGpuPairFragment(
         } else if (matId < 1.5) {
             // Primary button (Scan QR / Confirm Pair)
             float baseY = (u.mode < 0.5) ? SCAN_Y : -0.52;
-            float3 lp = pos - float3(0.0, baseY, -u.pressScan * 0.20);
+            float3 lp = pos - float3(0.0, baseY, -0.026 * s - u.pressScan * 0.20);
             float3 bc = mix(float3(0.032, 0.048, 0.068), col * 0.85, 0.42) * (0.58 + 0.72 * ndl);
             bc += mix(accent, brightIce, 0.35) * fres * (0.95 + 0.95 * u.pressScan);
             bc += float3(0.86, 0.94, 0.99) * spec * 0.65;
@@ -359,58 +363,57 @@ fragment float4 pureGpuPairFragment(
             float sheen = exp(-sheenCoord * sheenCoord * 16.0) * frontMask;
             bc += brightIce * sheen * (0.12 + 0.26 * u.pressScan);
 
-            float2 halfB = (u.mode < 0.5) ? float2(0.86, 0.172) : float2(0.86, 0.155);
+            float2 halfB = (u.mode < 0.5) ? float2(0.825, 0.125) : float2(0.825, 0.112);
             float2 innerBox = abs(lp.xy / s) - halfB;
             float innerEdge = length(max(innerBox, 0.0)) + min(max(innerBox.x, innerBox.y), 0.0) - 0.072;
             bc += mix(accent, brightIce, 0.45) * smoothstep(0.011, 0.0, abs(innerEdge)) * frontMask * (0.42 + 0.65 * u.pressScan);
 
             if (u.mode < 0.5) {
-                float brackets = cornerBrackets(lp.xy / s, float2(0.865, 0.178), 0.14, 0.018) * frontMask;
+                float brackets = cornerBrackets(lp.xy / s, float2(0.850, 0.150), 0.14, 0.018) * frontMask;
                 bc += mix(accent, brightIce, 0.35) * brackets * (0.85 + 0.65 * u.pressScan);
             }
             bc += accent * u.pressScan * 0.16;
             col = bc;
         } else if (matId < 2.5) {
             // Paste pair link input box
-            float3 lp = pos - float3(INPUT_X * s, ROW_Y, 0.0);
+            float3 lp = pos - float3(INPUT_X * s, ROW_Y, -0.040 * s);
             float3 ic = mix(float3(0.012, 0.017, 0.025), col * 0.42, 0.22) * (0.65 + 0.55 * ndl);
             ic += mix(float3(0.45, 0.54, 0.64), accent, 0.25 + 0.75 * u.inputFocused) * fres * (0.48 + 0.75 * u.inputFocused);
-            float2 innerBox = abs(lp.xy / s) - float2(0.515, 0.124);
+            float2 innerBox = abs(lp.xy / s) - float2(0.500, 0.100);
             float innerEdge = length(max(innerBox, 0.0)) + min(max(innerBox.x, innerBox.y), 0.0) - 0.052;
             ic += mix(float3(0.38, 0.46, 0.56), accent, u.inputFocused) * smoothstep(0.010, 0.0, abs(innerEdge)) * frontMask * (0.38 + 0.58 * u.inputFocused);
             col = ic;
         } else if (matId < 3.5) {
             // Connect button
-            float3 lp = pos - float3(CONN_X * s, ROW_Y, -u.pressConnect * 0.14);
+            float3 lp = pos - float3(CONN_X * s, ROW_Y, -0.046 * s - u.pressConnect * 0.14);
             float3 cc = mix(float3(0.024, 0.036, 0.050), col * 0.58, 0.30) * (0.62 + 0.64 * ndl);
             cc += mix(accent, brightIce, 0.28) * fres * (0.62 + 0.85 * u.pressConnect);
             cc += float3(0.84, 0.92, 0.98) * spec * 0.42;
-            float2 innerBox = abs(lp.xy / s) - float2(0.228, 0.124);
+            float2 innerBox = abs(lp.xy / s) - float2(0.205, 0.100);
             float innerEdge = length(max(innerBox, 0.0)) + min(max(innerBox.x, innerBox.y), 0.0) - 0.052;
             cc += mix(float3(0.46, 0.56, 0.66), accent, 0.48 + 0.52 * u.pressConnect) * smoothstep(0.010, 0.0, abs(innerEdge)) * frontMask * (0.40 + 0.55 * u.pressConnect);
             col = cc;
         } else if (matId < 4.5) {
             // Scan network / Scan again button
             float3 lc = (u.mode < 0.5)
-                ? float3(0.0, LAN_Y, -u.pressLan * 0.14)
-                : float3(-0.44 * s, -0.78, -u.pressLan * 0.14);
+                ? float3(0.0, LAN_Y, -0.044 * s - u.pressLan * 0.14)
+                : float3(-0.50 * s, -0.78, -0.046 * s - u.pressLan * 0.14);
             float3 lp = pos - lc;
             float3 lcCol = mix(float3(0.016, 0.023, 0.034), col * 0.45, 0.24) * (0.64 + 0.56 * ndl);
             lcCol += mix(float3(0.50, 0.60, 0.70), accent, 0.35 + 0.55 * u.pressLan) * fres * (0.48 + 0.70 * u.pressLan);
-            float2 hb = (u.mode < 0.5) ? float2(0.865, 0.120) : float2(0.388, 0.118);
+            float2 hb = (u.mode < 0.5) ? float2(0.842, 0.094) : float2(0.302, 0.092);
             float2 innerBox = abs(lp.xy / s) - hb;
             float innerEdge = length(max(innerBox, 0.0)) + min(max(innerBox.x, innerBox.y), 0.0) - 0.054;
             lcCol += float3(0.45, 0.54, 0.64) * smoothstep(0.010, 0.0, abs(innerEdge)) * frontMask * (0.35 + 0.45 * u.pressLan);
             col = lcCol;
         } else if (matId < 5.5) {
             // Live QR Camera viewport frame
-            float3 lp = pos - float3(0.0, SCAN_FRAME_Y, 0.0);
+            float3 lp = pos - float3(0.0, SCAN_FRAME_Y, -0.046 * s);
             float3 fc = float3(0.020, 0.028, 0.038);
             fc += mix(accent, brightIce, 0.3) * fres * 0.88;
             if (frontMask > 0.01) {
-                float2 innerB = float2(0.75, 0.69);
+                float2 innerB = float2(0.75, 0.63);
                 float innerR = 0.07;
-                // Match total visual extent (b + r) so fuv spans strictly [0, 1] with zero edge smear!
                 float2 viewHalf = (innerB + innerR) * s;
                 float2 fuv = float2(lp.x / (2.0 * viewHalf.x) + 0.5, 0.5 - lp.y / (2.0 * viewHalf.y));
                 float dInner = sdRoundBox2D(lp.xy / s, innerB, innerR);
@@ -427,9 +430,9 @@ fragment float4 pureGpuPairFragment(
                         fc = float3(0.022, 0.032, 0.044);
                     }
                     float scanY = mix(-0.56, 0.56, u.scanLinePos);
-                    float laser = exp(-abs(lp.y / s - scanY) * 28.0) * smoothstep(0.68, 0.54, abs(lp.x / s));
+                    float laser = exp(-abs(lp.y / s - scanY) * 28.0) * smoothstep(0.76, 0.60, abs(lp.x / s));
                     fc += mix(accent, brightIce, 0.4) * laser * (u.hasCameraFrame > 0.5 ? 0.68 : 0.32);
-                    float reticle = cornerBrackets(lp.xy / s, float2(0.62, 0.56), 0.16, 0.014);
+                    float reticle = cornerBrackets(lp.xy / s, float2(0.62, 0.52), 0.16, 0.014);
                     fc += mix(accent, brightIce, 0.38) * reticle * 0.92;
                 }
             }
@@ -437,26 +440,50 @@ fragment float4 pureGpuPairFragment(
         } else if (matId < 6.5) {
             // Cancel / Back pill
             float3 lc = (u.mode < 1.5)
-                ? float3(0.0, CANCEL_Y, -u.pressCancel * 0.14)
-                : (u.mode < 2.5 ? float3(0.0, -0.92, -u.pressCancel * 0.14) : float3(0.44 * s, -0.78, -u.pressCancel * 0.14));
+                ? float3(0.0, CANCEL_Y, -0.046 * s - u.pressCancel * 0.14)
+                : (u.mode < 2.5 ? float3(0.0, -0.92, -0.044 * s - u.pressCancel * 0.14) : float3(0.50 * s, -0.78, -0.046 * s - u.pressCancel * 0.14));
             float3 lp = pos - lc;
             float3 cCol = mix(float3(0.016, 0.022, 0.032), col * 0.42, 0.24) * (0.64 + 0.55 * ndl);
             cCol += mix(float3(0.55, 0.64, 0.74), accent, 0.35 + 0.55 * u.pressCancel) * fres * (0.52 + 0.65 * u.pressCancel);
-            float2 hb = (u.mode < 2.5) ? float2(0.58, 0.118) : float2(0.388, 0.118);
+            float2 hb = (u.mode < 2.5) ? float2(0.562, 0.088) : float2(0.302, 0.092);
             float2 innerBox = abs(lp.xy / s) - hb;
             float innerEdge = length(max(innerBox, 0.0)) + min(max(innerBox.x, innerBox.y), 0.0) - 0.056;
             cCol += float3(0.52, 0.60, 0.68) * smoothstep(0.010, 0.0, abs(innerEdge)) * frontMask * 0.42;
             col = cCol;
         } else {
             // Confirm host card (7) or LAN results card (8)
-            float baseY = (matId < 7.5) ? 0.24 : 0.18;
-            float3 lp = pos - float3(0.0, baseY, 0.0);
+            float baseY = (matId < 7.5) ? 0.28 : 0.18;
+            float3 lp = pos - float3(0.0, baseY, -0.050 * s);
             float3 cardCol = mix(float3(0.020, 0.028, 0.040), col * 0.52, 0.28) * (0.62 + 0.58 * ndl);
             cardCol += mix(accent, brightIce, 0.30) * fres * 0.78;
-            float2 hb = (matId < 7.5) ? float2(0.865, 0.585) : float2(0.865, 0.685);
+            float2 hb = (matId < 7.5) ? float2(0.822, 0.502) : float2(0.822, 0.642);
             float2 innerBox = abs(lp.xy / s) - hb;
             float innerEdge = length(max(innerBox, 0.0)) + min(max(innerBox.x, innerBox.y), 0.0) - 0.075;
-            cardCol += mix(accent, brightIce, 0.35) * smoothstep(0.011, 0.0, abs(innerEdge)) * frontMask * 0.48;
+            cardCol += mix(accent, brightIce, 0.35) * smoothstep(0.011, 0.0, abs(innerEdge)) * frontMask * (0.48);
+
+            // Render sculpted GPU LAN host rows inside LAN card (u.lanCount in 1..4) in UIKit points (0.0 pt drift at 1x..4x DPR)
+            if (matId > 7.5 && frontMask > 0.01 && u.lanCount > 0.5) {
+                int rowCount = clamp(int(u.lanCount + 0.5), 0, 4);
+                float dpr = (u.dpr > 0.25) ? clamp(u.dpr, 1.0, 4.0) : 1.0;
+                float2 vpPt = res / dpr;
+                float scalePt = (1.92 / 5.45) * (vpPt.y * 0.5);
+                float cardTopPt = vpPt.y * 0.5 - (0.18 + 0.720 * s) * scalePt;
+                float cardLeftPt = vpPt.x * 0.5 - (0.900 * s) * scalePt;
+                float cardWidthPt = (1.800 * s) * scalePt;
+                float2 fragTopPt = float2(frag.x, res.y - frag.y) / dpr;
+                float pxPt = 1.0 / dpr;
+                for (int r = 0; r < 4; r++) {
+                    if (r >= rowCount) break;
+                    float2 rPos = float2(cardLeftPt + 12.0, cardTopPt + 38.0 + float(r) * 35.0);
+                    float2 rSize = float2(max(cardWidthPt - 24.0, 24.0), 31.0);
+                    float2 rCenter = rPos + rSize * 0.5;
+                    float dRow = sdRoundBox2D(fragTopPt - rCenter, rSize * 0.5 - 8.0, 8.0);
+                    float rowCov = smoothstep(pxPt, -pxPt, dRow);
+                    float rowRim = smoothstep(pxPt * 1.6, 0.0, abs(dRow));
+                    cardCol = mix(cardCol, float3(0.036, 0.052, 0.074), rowCov * 0.85);
+                    cardCol += mix(float3(0.38, 0.48, 0.58), accent, 0.40) * rowRim * 0.45;
+                }
+            }
             col = cardCol;
         }
     }
@@ -464,7 +491,26 @@ fragment float4 pureGpuPairFragment(
     float vig = smoothstep(1.78, 0.18, length(in.uv - 0.5) * 2.0);
     col = mix(voidColor, col, 0.40 + 0.60 * vig);
 
-    // 4. Crisp full-screen dynamic CoreText HUD overlay (Psionic Sans + Psionic Mono)
+    // 4. Modal Cancel GPU pill (when presented from "Pair new Mac" via pair.openNative; 0.0 pt drift at 1x..4x DPR)
+    if (u.mode < 0.5 && u.showModalCancel > 0.5) {
+        float dpr = (u.dpr > 0.25) ? clamp(u.dpr, 1.0, 4.0) : 1.0;
+        float2 vpPt = res / dpr;
+        float topInPt = clamp(u.safeAreaTopPt, 0.0, vpPt.y * 0.25);
+        float rightInPt = clamp(u.safeAreaRightPt, 0.0, vpPt.x * 0.25);
+        float2 pt = float2(in.uv.x, 1.0 - in.uv.y) * vpPt;
+        float2 mPos = float2(vpPt.x - rightInPt - 96.0, topInPt + 10.0);
+        float2 mSize = float2(80.0, 40.0);
+        float2 mCenter = mPos + mSize * 0.5;
+        float dModal = sdRoundBox2D(pt - mCenter, mSize * 0.5 - 12.0, 12.0);
+        float aa = max(fwidth(dModal), 1.0 / dpr);
+        float mA = smoothstep(aa, -aa, dModal);
+        float mRim = smoothstep(aa * 1.6, 0.0, abs(dModal + aa * 0.5));
+        float3 mCol = float3(0.028, 0.042, 0.060) + accent * u.pressCancel * 0.14;
+        mCol += mix(float3(0.52, 0.60, 0.68), accent, 0.40) * mRim * 0.68;
+        col = mix(col, mCol, mA * 0.94);
+    }
+
+    // 5. Crisp full-screen dynamic CoreText HUD overlay (Psionic Sans + Psionic Mono)
     float2 hudUv = float2(in.uv.x, 1.0 - in.uv.y);
     float4 hudSample = hudOverlayTex.sample(texSampler, hudUv);
     col = mix(col, hudSample.rgb, hudSample.a);
@@ -544,4 +590,134 @@ fragment float4 pureGpuPairFragment(
     col = max(col + dither, float3(0.0));
 
     return float4(col, 1.0);
+}
+
+// ---- Coax 4-Target Slab & Instanced Tiled Glyph Quad Entrypoints (#15079) ----
+
+struct CoalesceThemeGpuGlobalsMsl {
+    float4 viewport_and_dpr;
+    float4 timing_and_theme;
+    float4 camera_pos_focal;
+    float4 canvas_ground;
+    float4 ink_primary;
+    float4 ink_muted;
+    float4 accent_tint;
+    float4 frame_line;
+    float4 sem_ok;
+    float4 sem_alert;
+    float4 sem_warn;
+    float4 sem_info;
+};
+
+struct CoalesceUi3dInstanceMsl {
+    float4 rect;
+    float4 clip_rect;
+    float4 fill_color;
+    float4 accent_color;
+    float4 params;
+    float4 extra;
+};
+
+struct CoalesceGlyphQuadInstanceMsl {
+    float4 dst_rect;
+    float4 uv_rect;
+    float4 color;
+    float4 clip_rect;
+};
+
+struct CoalesceSlabVaryingsMsl {
+    float4 pos [[position]];
+    float4 uv;
+};
+
+struct CoalesceGlyphVaryingsMsl {
+    float4 pos [[position]];
+    float4 uv;
+    float4 color;
+    float4 clip_rect;
+};
+
+vertex CoalesceSlabVaryingsMsl coalescePairSlabVertex(
+    uint vid [[vertex_id]],
+    uint iid [[instance_id]],
+    constant CoalesceThemeGpuGlobalsMsl& g [[buffer(0)]],
+    device const CoalesceUi3dInstanceMsl* instances [[buffer(1)]]
+) {
+    CoalesceUi3dInstanceMsl inst = instances[iid];
+    float dpr = clamp(g.viewport_and_dpr.z, 1.0, 4.0);
+    float vw = max(g.viewport_and_dpr.x / dpr, 1.0);
+    float vh = max(g.viewport_and_dpr.y / dpr, 1.0);
+    float ux = (vid == 1u || vid == 4u || vid == 5u) ? 1.0 : 0.0;
+    float uy = (vid == 2u || vid == 3u || vid == 5u) ? 1.0 : 0.0;
+    float pad = 2.0;
+    float px = (inst.rect.x - pad) + ux * (inst.rect.z + pad * 2.0);
+    float py = (inst.rect.y - pad) + uy * (inst.rect.w + pad * 2.0);
+    CoalesceSlabVaryingsMsl out;
+    out.pos = float4((px / vw) * 2.0 - 1.0, 1.0 - (py / vh) * 2.0, 0.0, 1.0);
+    out.uv = float4(px, py, float(iid), inst.params.w);
+    return out;
+}
+
+fragment float4 coalescePairSlabFragment(
+    CoalesceSlabVaryingsMsl in [[stage_in]],
+    constant CoalesceThemeGpuGlobalsMsl& g [[buffer(0)]],
+    device const CoalesceUi3dInstanceMsl* instances [[buffer(1)]]
+) {
+    uint idx = uint(max(in.uv.z, 0.0) + 0.5);
+    CoalesceUi3dInstanceMsl inst = instances[idx];
+    float2 pt = in.uv.xy;
+    if (pt.x < inst.clip_rect.x || pt.x > inst.clip_rect.z || pt.y < inst.clip_rect.y || pt.y > inst.clip_rect.w) {
+        return float4(0.0);
+    }
+    float dpr = clamp(g.viewport_and_dpr.z, 1.0, 4.0);
+    float aa = clamp(0.85 / dpr, 0.25, 0.95);
+    float2 he = max(inst.rect.zw, float2(2.0)) * 0.5;
+    float2 center = inst.rect.xy + he;
+    float r = clamp(inst.params.x, 0.0, min(he.x, he.y));
+    float sdf = sdRoundBox2D(pt - center, he - r, r);
+    float cov = 1.0 - smoothstep(-aa, aa, sdf);
+    if (cov <= 0.0001) return float4(0.0);
+    float rim = 1.0 - smoothstep(-aa, aa, abs(sdf + 0.75) - 0.65);
+    float3 rgb = mix(inst.fill_color.rgb, inst.accent_color.rgb, clamp(rim * inst.extra.z * 0.35, 0.0, 1.0));
+    float a = clamp(cov * inst.fill_color.a, 0.0, 1.0);
+    return float4(rgb * a, a);
+}
+
+vertex CoalesceGlyphVaryingsMsl coalesceGlyphQuadVertex(
+    uint vid [[vertex_id]],
+    uint iid [[instance_id]],
+    constant CoalesceThemeGpuGlobalsMsl& g [[buffer(0)]],
+    device const CoalesceGlyphQuadInstanceMsl* quads [[buffer(1)]]
+) {
+    CoalesceGlyphQuadInstanceMsl q = quads[iid];
+    float dpr = clamp(g.viewport_and_dpr.z, 1.0, 4.0);
+    float vw = max(g.viewport_and_dpr.x / dpr, 1.0);
+    float vh = max(g.viewport_and_dpr.y / dpr, 1.0);
+    float ux = (vid == 1u || vid == 4u || vid == 5u) ? 1.0 : 0.0;
+    float uy = (vid == 2u || vid == 3u || vid == 5u) ? 1.0 : 0.0;
+    float px = q.dst_rect.x + ux * q.dst_rect.z;
+    float py = q.dst_rect.y + uy * q.dst_rect.w;
+    float u = mix(q.uv_rect.x, q.uv_rect.z, ux);
+    float v = mix(q.uv_rect.y, q.uv_rect.w, uy);
+    CoalesceGlyphVaryingsMsl out;
+    out.pos = float4((px / vw) * 2.0 - 1.0, 1.0 - (py / vh) * 2.0, 0.0, 1.0);
+    out.uv = float4(u, v, px, py);
+    out.color = q.color;
+    out.clip_rect = q.clip_rect;
+    return out;
+}
+
+fragment float4 coalesceGlyphQuadFragment(
+    CoalesceGlyphVaryingsMsl in [[stage_in]],
+    texture2d<float, access::sample> atlasTex [[texture(0)]]
+) {
+    constexpr sampler atlasSampler(filter::linear, address::clamp_to_edge);
+    if (in.uv.z < in.clip_rect.x || in.uv.z > in.clip_rect.z || in.uv.w < in.clip_rect.y || in.uv.w > in.clip_rect.w) {
+        return float4(0.0);
+    }
+    float4 texel = atlasTex.sample(atlasSampler, in.uv.xy);
+    float a = clamp(texel.a * in.color.a, 0.0, 1.0);
+    if (a <= 0.0001) return float4(0.0);
+    float3 tint = in.color.rgb * select(float3(1.0), texel.rgb, texel.rgb > float3(0.0));
+    return float4(clamp(tint * a, float3(0.0), float3(a)), a);
 }
