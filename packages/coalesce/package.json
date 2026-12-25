@@ -13,6 +13,12 @@
   ],
   "exports": {
     ".": "./src/index.ts",
+    "./server": "./src/server/index.ts",
+    "./server/*.ts": "./src/server/*.ts",
+    "./server/*": "./src/server/*.ts",
+    "./ai": "./src/ai/index.ts",
+    "./ai/*.ts": "./src/ai/*.ts",
+    "./ai/*": "./src/ai/*.ts",
     "./testing": "./src/testing/index.ts",
     "./testing/*.ts": "./src/testing/*.ts",
     "./testing/*": "./src/testing/*.ts",
