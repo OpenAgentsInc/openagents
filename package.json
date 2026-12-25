@@ -20,8 +20,9 @@
     "check:packages": "pnpm --dir packages/shared check && pnpm --dir packages/coalesce check && pnpm --dir packages/ui check && pnpm --dir packages/storybook-effect-ui check && pnpm --dir packages/agent check && pnpm --dir packages/effect-acp check && pnpm --dir packages/voice check && pnpm --dir packages/wallet check && pnpm --dir packages/trace-seller check",
     "check:tsrs:packages": "for p in packages/shared packages/coalesce packages/ui packages/storybook-effect-ui packages/agent packages/effect-acp packages/voice packages/wallet packages/trace-seller apps/psionic-code; do pnpm exec effect-tsgo tsrs --noEmit -p \"$p/tsconfig.json\" || exit 1; done",
     "check:psionic-code": "pnpm --dir apps/psionic-code check",
+    "check:coalesce-docs": "node scripts/check-coalesce-docs.mjs",
     "check:thin-core": "node scripts/ci/check-thin-core.mjs --bench-cold-start",
-    "check": "pnpm check:thin-core && pnpm check:packages && pnpm --dir apps/web check && pnpm --dir apps/desktop typecheck && pnpm check:psionic-code && pnpm effect:diagnostics",
+    "check": "pnpm check:thin-core && pnpm check:coalesce-docs && pnpm check:packages && pnpm --dir apps/web check && pnpm --dir apps/desktop typecheck && pnpm check:psionic-code && pnpm effect:diagnostics",
     "test:packages": "pnpm --dir packages/shared test && pnpm --dir packages/coalesce test && pnpm --dir packages/ui test && pnpm --dir packages/storybook-effect-ui test && pnpm --dir packages/agent test && pnpm --dir packages/effect-acp test && pnpm --dir packages/voice test && pnpm --dir packages/wallet test && pnpm --dir packages/trace-seller test && pnpm test:scripts",
     "test:psionic-code": "pnpm --dir apps/psionic-code test",
     "test:tear": "node scripts/tear-runner.mjs run",
@@ -48,7 +49,7 @@
     "check:fonts": "node scripts/check-psionic-fonts.mjs",
     "design:lint": "node scripts/design-lint.mjs",
     "design:lint:check": "node scripts/design-lint.mjs --baseline docs/audits/design-lint-baseline.json && node scripts/css-audit.mjs --check && node scripts/check-psionic-fonts.mjs",
-    "test:scripts": "node --test scripts/tests/wordiness-audit.test.mjs scripts/tests/design-lint.test.mjs scripts/tests/css-audit.test.mjs scripts/tests/check-psionic-fonts.test.mjs",
+    "test:scripts": "node --test scripts/tests/wordiness-audit.test.mjs scripts/tests/design-lint.test.mjs scripts/tests/css-audit.test.mjs scripts/tests/check-psionic-fonts.test.mjs scripts/tests/check-coalesce-docs.test.mjs",
     "verify": "pnpm check:thin-core && pnpm audit:wordiness:check && pnpm design:lint:check && pnpm lint && pnpm check:packages && pnpm check:tsrs:packages && pnpm effect:diagnostics && pnpm doctest && pnpm test:packages && pnpm test:tear && pnpm test:tear:dst && pnpm test:tear:pins:check && pnpm --dir apps/psionic-code test:local && pnpm --dir apps/psionic-code test:cloud && pnpm --dir apps/psionic-code verify:purity -- --skip-binary-layers --out-dir /tmp/psionic-code-purity-verify && pnpm --dir apps/web verify && pnpm --dir apps/desktop typecheck && pnpm --dir apps/desktop test"
   },
   "devDependencies": {

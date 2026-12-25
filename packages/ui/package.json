@@ -13,12 +13,14 @@
     "styles",
     "fonts",
     "assets",
+    "docs",
     "DESIGN.md",
     "LICENSE",
     "README.md"
   ],
   "exports": {
     ".": "./src/index.ts",
+    "./docs/*": "./docs/*",
     "./arcade": "./src/arcade/index.ts",
     "./contracts": "./src/contracts/index.ts",
     "./tokens": "./src/tokens/index.ts",
