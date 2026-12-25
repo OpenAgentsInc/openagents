@@ -10,8 +10,8 @@ struct BackdropUniforms {
     float accentG;
     float accentB;
     float reducedMotion;
-    float _pad0;
-    float _pad1;
+    float hasFeedTexture;
+    float groundLuma;
 };
 
 struct VertexOut {
@@ -19,7 +19,7 @@ struct VertexOut {
     float2 uv;
 };
 
-// Fullscreen triangle (zero vertex buffers required).
+// Fullscreen triangle (zero vertex buffers required; clipped in hardware via MTLScissorRect).
 vertex VertexOut psionicBackdropVertex(uint vid [[vertex_id]]) {
     float2 pos = float2((vid == 1) ? 3.0 : -1.0, (vid == 2) ? 3.0 : -1.0);
     VertexOut out;
@@ -36,7 +36,8 @@ static inline float hash21(float2 p) {
 
 fragment float4 psionicBackdropFragment(
     VertexOut in [[stage_in]],
-    constant BackdropUniforms& u [[buffer(0)]]
+    constant BackdropUniforms& u [[buffer(0)]],
+    texture2d<float, access::sample> visionFeedTex [[texture(0)]]
 ) {
     float2 res = max(u.resolution, float2(1.0));
     float2 frag = in.uv * res;
@@ -45,10 +46,24 @@ fragment float4 psionicBackdropFragment(
     p.x *= aspect;
 
     float t = (u.reducedMotion > 0.5) ? 1.4 : u.time;
-    // Actual Psionic theme ice-blue (#6bc3d8 -> [0.420, 0.765, 0.847]) + cool steel blue secondary.
     float3 accent = float3(u.accentR, u.accentG, u.accentB);
     float3 deepBlue = float3(0.08, 0.22, 0.36);
-    float3 voidColor = float3(0.0, 0.0, 0.0); // --oa-void: #000000
+    float gLvl = clamp(u.groundLuma, 0.0, 0.05);
+    float3 voidColor = float3(gLvl, gLvl, gLvl);
+
+    // Zero-copy CVPixelBuffer / IOSurface / PmBuffer feed (`qwen4-vision` / camera preview)
+    if (u.hasFeedTexture > 0.5) {
+        constexpr sampler feedSampler(coord::normalized, address::clamp_to_edge, filter::linear);
+        float2 sampleUv = float2(in.uv.x, 1.0 - in.uv.y);
+        float4 texel = visionFeedTex.sample(feedSampler, sampleUv);
+        float edgeVig = smoothstep(1.85, 0.32, length((in.uv - 0.5) * 2.0));
+        float3 feedCol = mix(voidColor, texel.rgb, clamp(u.intensity, 0.0, 1.0) * (0.65 + 0.35 * edgeVig));
+        // Subtle 1px interior HUD accent frame
+        float2 borderDist = min(in.uv, 1.0 - in.uv) * res;
+        float rimMask = 1.0 - smoothstep(0.5, 2.0, min(borderDist.x, borderDist.y));
+        feedCol = mix(feedCol, accent, rimMask * 0.32 * clamp(u.intensity, 0.0, 1.0));
+        return float4(feedCol, 1.0);
+    }
 
     // Camera with smooth CoreMotion parallax + gentle idle sway
     float2 sway = (u.reducedMotion > 0.5)
@@ -65,7 +80,7 @@ fragment float4 psionicBackdropFragment(
 
     float3 col = voidColor;
 
-    // 1. Calm deep Psionic-blue upper sky gradient (zero green/teal cast)
+    // 1. Calm deep Psionic-blue upper sky gradient
     float skyGlow = exp(-pow(max(rd.y - 0.04, 0.0) * 2.4, 2.0));
     float upperGlow = exp(-length((p - float2(0.0, 0.24)) * float2(0.65, 1.15)) * 1.45);
     col += mix(deepBlue, accent, 0.28) * (skyGlow * 0.16 + upperGlow * 0.22);
@@ -77,7 +92,7 @@ fragment float4 psionicBackdropFragment(
         if (tp > 0.0 && tp < 54.0) {
             float3 gp = ro + rd * tp;
             float2 gridUv = gp.xz * 0.72;
-            gridUv.y += t * 0.26; // gentle forward travel
+            gridUv.y += t * 0.26;
 
             float2 fw = max(fwidth(gridUv), float2(0.0005));
             float2 cell = abs(fract(gridUv - 0.5) - 0.5) / fw;
@@ -90,7 +105,6 @@ fragment float4 psionicBackdropFragment(
             float distFade = exp(-tp * 0.088);
             float radial = length(gp.xz - float2(0.0, -3.5));
 
-            // Slow radial Psionic ice-blue pulse waves across the floor
             float wave1 = smoothstep(0.11, 0.0, abs(fract(radial * 0.095 - t * 0.16) - 0.5));
             float wave2 = smoothstep(0.08, 0.0, abs(fract(radial * 0.065 - t * 0.11 + 0.45) - 0.5));
             float pulse = (wave1 * 0.85 + wave2 * 0.45) * exp(-radial * 0.055);
@@ -101,17 +115,16 @@ fragment float4 psionicBackdropFragment(
             col += gridBase * (majorLine * 0.42 + minorLine * 0.18) * distFade;
             col += gridHighlight * majorLine * pulse * 0.82 * distFade;
 
-            // Soft cool blue horizon floor wash
             float floorWash = exp(-radial * 0.09);
             col += mix(deepBlue, accent, 0.35) * floorWash * 0.12 * distFade;
         }
     }
 
-    // 3. Soft horizon atmospheric line (subtle ice-blue band)
+    // 3. Soft horizon atmospheric line
     float horizon = exp(-abs(rd.y + 0.03) * 14.0);
     col += mix(deepBlue, accent, 0.42) * horizon * 0.26;
 
-    // 4. Layered parallax depth micro-motes across the upper space
+    // 4. Layered parallax depth micro-motes
     float2 mUv = p * 5.2 + eyeShift * 0.30 + float2(0.0, t * 0.015);
     float2 mCell = floor(mUv);
     float2 mF = fract(mUv) - 0.5;
@@ -124,14 +137,10 @@ fragment float4 psionicBackdropFragment(
         col += mix(float3(0.70, 0.84, 0.96), accent, 0.48) * mote * 0.38;
     }
 
-    // Soft vignette into pure #000000 OLED ground
     float vig = smoothstep(1.75, 0.18, length(in.uv - 0.5) * 2.0);
     col = mix(voidColor, col, 0.34 + 0.66 * vig);
-
-    // Intensity fade controlled by RPC
     col = mix(voidColor, col, clamp(u.intensity, 0.0, 1.0));
 
-    // Tiny anti-banding dither on dark OLED gradients
     float dither = (hash21(frag + fract(u.time)) - 0.5) / 255.0;
     col = max(col + dither, float3(0.0));
 

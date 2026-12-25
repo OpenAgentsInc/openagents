@@ -334,6 +334,17 @@ const buildLinkPath = (
   return `M ${x1.toFixed(1)} ${y1.toFixed(1)} C ${(x1 + dx).toFixed(1)} ${y1.toFixed(1)}, ${(x2 - dx).toFixed(1)} ${y2.toFixed(1)}, ${x2.toFixed(1)} ${y2.toFixed(1)}`
 }
 
+interface CachedDataflowLayoutEntry {
+  readonly unitsRef: ReadonlyArray<DataflowUnit>
+  readonly linksRef: ReadonlyArray<DataflowLink>
+  readonly positionsRef: DataflowGraphSpec["positions"]
+  readonly unitsLen: number
+  readonly linksLen: number
+  readonly layout: DataflowGraphLayout
+}
+
+const dataflowLayoutCache = new WeakMap<DataflowGraphSpec, Map<string, CachedDataflowLayoutEntry>>()
+
 /**
  * Computes a pure deterministic left-to-right layered DAG layout for a
  * `DataflowGraphSpec`, including nested composite containers (`parent`),
@@ -346,6 +357,20 @@ export const computeDataflowGraphLayout = (
   const compact = options.compact === true || (options.fitWidth !== undefined && options.fitWidth <= 560)
   if (spec.units.length === 0) {
     return { width: 0, height: 0, containers: [], units: [], allUnits: [], links: [] }
+  }
+
+  const cacheKey = `${compact ? 1 : 0}:${options.fitWidth ?? -1}`
+  let byOpts = dataflowLayoutCache.get(spec)
+  const hit = byOpts?.get(cacheKey)
+  if (
+    hit !== undefined &&
+    hit.unitsRef === spec.units &&
+    hit.linksRef === spec.links &&
+    hit.positionsRef === spec.positions &&
+    hit.unitsLen === spec.units.length &&
+    hit.linksLen === spec.links.length
+  ) {
+    return hit.layout
   }
 
   const byId = new Map<string, DataflowUnit>()
@@ -409,9 +434,11 @@ export const computeDataflowGraphLayout = (
     .filter((u) => (indeg.get(u.id) ?? 0) === 0)
     .map((u) => u.id)
   const visited = new Set<string>()
+  let qHead = 0
 
-  while (queue.length > 0) {
-    const id = queue.shift()!
+  while (qHead < queue.length) {
+    const id = queue[qHead]!
+    qHead += 1
     if (visited.has(id)) continue
     visited.add(id)
     const unit = byId.get(id)!
@@ -663,7 +690,7 @@ export const computeDataflowGraphLayout = (
     maxY = Math.max(maxY, u.y + u.height)
   }
 
-  return {
+  const computedLayout: DataflowGraphLayout = {
     width: Math.ceil(maxX + padX),
     height: Math.ceil(maxY + padBottom),
     containers,
@@ -671,6 +698,19 @@ export const computeDataflowGraphLayout = (
     allUnits,
     links: placedLinks
   }
+  if (byOpts === undefined) {
+    byOpts = new Map()
+    dataflowLayoutCache.set(spec, byOpts)
+  }
+  byOpts.set(cacheKey, {
+    unitsRef: spec.units,
+    linksRef: spec.links,
+    positionsRef: spec.positions,
+    unitsLen: spec.units.length,
+    linksLen: spec.links.length,
+    layout: computedLayout
+  })
+  return computedLayout
 }
 
 // ---------------------------------------------------------------------------
@@ -690,6 +730,50 @@ export const dataflowGraphPress = (
   selectedId: state.selectedId === unitId ? null : unitId
 })
 
+interface DataflowNavIndex {
+  readonly byId: Map<string, DataflowPlacedUnit>
+  readonly neighborsByUnit: Map<string, ReadonlyArray<DataflowPlacedUnit>>
+}
+
+const dataflowNavCache = new WeakMap<DataflowGraphLayout, DataflowNavIndex>()
+
+const getDataflowNavIndex = (layout: DataflowGraphLayout): DataflowNavIndex => {
+  const existing = dataflowNavCache.get(layout)
+  if (existing !== undefined) return existing
+  const byId = new Map<string, DataflowPlacedUnit>()
+  for (const u of layout.allUnits) byId.set(u.unit.id, u)
+  const neighborIdsByUnit = new Map<string, Set<string>>()
+  for (const l of layout.links) {
+    const a = l.link.from.unitId
+    const b = l.link.to.unitId
+    if (a === b) continue
+    let setA = neighborIdsByUnit.get(a)
+    if (setA === undefined) {
+      setA = new Set()
+      neighborIdsByUnit.set(a, setA)
+    }
+    setA.add(b)
+    let setB = neighborIdsByUnit.get(b)
+    if (setB === undefined) {
+      setB = new Set()
+      neighborIdsByUnit.set(b, setB)
+    }
+    setB.add(a)
+  }
+  const neighborsByUnit = new Map<string, ReadonlyArray<DataflowPlacedUnit>>()
+  for (const [uid, ids] of neighborIdsByUnit) {
+    const list: Array<DataflowPlacedUnit> = []
+    for (const nid of ids) {
+      const target = byId.get(nid)
+      if (target !== undefined) list.push(target)
+    }
+    neighborsByUnit.set(uid, list)
+  }
+  const built: DataflowNavIndex = { byId, neighborsByUnit }
+  dataflowNavCache.set(layout, built)
+  return built
+}
+
 export const dataflowGraphKey = (
   layout: DataflowGraphLayout,
   state: DataflowGraphState,
@@ -699,8 +783,9 @@ export const dataflowGraphKey = (
   if (key === "Escape") {
     return state.selectedId === null ? state : { ...state, selectedId: null }
   }
+  const nav = getDataflowNavIndex(layout)
   const currentId = state.focusedId ?? state.selectedId ?? layout.allUnits[0]!.unit.id
-  const current = layout.allUnits.find((u) => u.unit.id === currentId) ?? layout.allUnits[0]!
+  const current = nav.byId.get(currentId) ?? layout.allUnits[0]!
 
   if (key === "Enter" || key === " ") {
     return dataflowGraphPress(state, current.unit.id)
@@ -735,12 +820,7 @@ export const dataflowGraphKey = (
   }
 
   // Prefer directly linked units first when moving horizontally; fall back to any spatial neighbor.
-  const linkedIds = new Set<string>()
-  for (const l of layout.links) {
-    if (l.link.from.unitId === current.unit.id) linkedIds.add(l.link.to.unitId)
-    if (l.link.to.unitId === current.unit.id) linkedIds.add(l.link.from.unitId)
-  }
-  const linked = layout.allUnits.filter((u) => linkedIds.has(u.unit.id))
+  const linked = nav.neighborsByUnit.get(current.unit.id) ?? []
   const nextId =
     (dxDir !== 0 ? pickBest(linked) : undefined) ?? pickBest(layout.allUnits)
 
@@ -764,28 +844,54 @@ export interface DataflowGraphListItem {
   readonly connections: ReadonlyArray<string>
 }
 
+const dataflowListCache = new WeakMap<DataflowGraphLayout, ReadonlyArray<DataflowGraphListItem>>()
+
 export const dataflowGraphList = (
   layout: DataflowGraphLayout
 ): ReadonlyArray<DataflowGraphListItem> => {
-  const labels = new Map(layout.allUnits.map((u) => [u.unit.id, u.unit.label] as const))
-  return layout.allUnits.map((placed) => {
-    const connections = new Set<string>()
-    for (const l of layout.links) {
-      if (l.link.from.unitId === placed.unit.id) {
-        const target = labels.get(l.link.to.unitId)
-        if (target) connections.add(target)
-      } else if (l.link.to.unitId === placed.unit.id) {
-        const source = labels.get(l.link.from.unitId)
-        if (source) connections.add(source)
+  const cached = dataflowListCache.get(layout)
+  if (cached !== undefined) return cached
+
+  const labels = new Map<string, string>()
+  for (const u of layout.allUnits) {
+    labels.set(u.unit.id, u.unit.label)
+  }
+
+  const connectionsByUnit = new Map<string, Set<string>>()
+  for (const l of layout.links) {
+    const fromId = l.link.from.unitId
+    const toId = l.link.to.unitId
+    const targetLabel = labels.get(toId)
+    if (targetLabel !== undefined) {
+      let fromSet = connectionsByUnit.get(fromId)
+      if (fromSet === undefined) {
+        fromSet = new Set()
+        connectionsByUnit.set(fromId, fromSet)
       }
+      fromSet.add(targetLabel)
     }
+    const sourceLabel = labels.get(fromId)
+    if (sourceLabel !== undefined) {
+      let toSet = connectionsByUnit.get(toId)
+      if (toSet === undefined) {
+        toSet = new Set()
+        connectionsByUnit.set(toId, toSet)
+      }
+      toSet.add(sourceLabel)
+    }
+  }
+
+  const result = layout.allUnits.map((placed) => {
+    const connSet = connectionsByUnit.get(placed.unit.id)
     return {
       id: placed.unit.id,
       label: placed.unit.label,
       stateLabel: dataflowUnitStateLabel(placed.unit),
       parentLabel: placed.parentId ? (labels.get(placed.parentId) ?? null) : null,
       level: placed.parentId ? 2 : 1,
-      connections: [...connections]
+      connections: connSet !== undefined ? [...connSet] : []
     }
   })
+  dataflowListCache.set(layout, result)
+  return result
 }

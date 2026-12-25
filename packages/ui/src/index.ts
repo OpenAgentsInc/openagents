@@ -87,6 +87,79 @@ export * from "./SplineGraph.ts"
 export * from "./DataflowGraph.ts"
 export * from "./SuggestionCard.ts"
 export * from "./PresenceOrb.ts"
+export * from "./GpuCanvas.ts"
+export * from "./VoiceWaveformCanvas.ts"
+export {
+  createGpuDeviceManager,
+  createSimulatedNavigatorGpu,
+  getWindowGpuDeviceManager,
+  GPU_BUFFER_USAGE,
+  GPU_SHADER_STAGE,
+  GpuDeviceLive,
+  GpuDeviceService,
+  GpuDeviceTestLayer,
+  inspectWgslGroup0Bindings,
+  makeGpuDeviceManager,
+  makeGpuDeviceService,
+  resetWindowGpuDeviceManagerForTests,
+  type CompiledGpuPipelineEntry,
+  type CreateGpuDeviceManagerOptions,
+  type DetectedWgslBinding,
+  type GpuDeviceEvent,
+  type GpuDeviceManager,
+  type SimulatedWebGpuTelemetry,
+  type WebGpuAdapter,
+  type WebGpuBindGroup,
+  type WebGpuBindGroupLayout,
+  type WebGpuBuffer,
+  type WebGpuCanvasContext,
+  type WebGpuDevice,
+  type WebGpuDeviceLostInfo,
+  type WebGpuNavigatorGpu,
+  type WebGpuRenderPipeline,
+  type WebGpuShaderModule
+} from "./gpu/GpuDeviceService.ts"
+export {
+  createGpuSurfaceController,
+  makeGpuSurfaceController,
+  type GpuSurfaceControllerHandle,
+  type GpuSurfaceControllerOptions,
+  type GpuSurfaceFrameContext,
+  type GpuSurfaceSnapshot,
+  type GpuSurfaceStatus,
+  type GpuUnderlaySyncPayload
+} from "./gpu/GpuSurfaceController.ts"
+export {
+  codeToThemeId,
+  DEFAULT_CAMERA_POS_FOCAL,
+  packThemeGpuGlobals,
+  parseCssColorRgba,
+  resolveThemeGpuGlobals,
+  sanitizeGpuF32,
+  subscribeThemeGpuGlobals,
+  THEME_GPU_GLOBALS_BYTES,
+  THEME_GPU_GLOBALS_FLOATS,
+  themeIdToCode,
+  type ResolveThemeGpuGlobalsOptions,
+  type RgbaTuple
+} from "./gpu/ThemeUniforms.ts"
+export {
+  packPresenceOrbUniforms,
+  PRESENCE_ORB_SHADER,
+  PRESENCE_ORB_UNIFORM_BYTES,
+  PRESENCE_ORB_WGSL,
+  presenceOrbStateToCode,
+  type PresenceOrbGpuUniforms,
+  type PresenceOrbShaderState
+} from "./gpu/OrbShader.ts"
+export {
+  packVoiceWaveformUniforms,
+  VOICE_WAVEFORM_SHADER,
+  VOICE_WAVEFORM_UNIFORM_BYTES,
+  VOICE_WAVEFORM_WGSL,
+  voiceWaveformStateToCode,
+  type VoiceWaveformGpuUniforms
+} from "./gpu/VoiceWaveformShader.ts"
 export * from "./ShellHeader.ts"
 export * from "./NavTree.ts"
 export * from "./BentoCard.ts"

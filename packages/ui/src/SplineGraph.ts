@@ -3,6 +3,19 @@ import type { Html } from "effect/ui/html"
 import { Advanced } from "./Advanced.ts"
 import { ButtonLink } from "./Button.ts"
 import { GlyphTile } from "./GlyphTile.ts"
+import {
+  GPU_GRAPH_LAYER_THRESHOLD,
+  GPU_GRAPH_MAX_NODES,
+  GRAPH_INSTANCE_FLOATS,
+  GpuGraphLayer,
+  graphToneToCode,
+  type GraphEdgeInput,
+  type GraphNodeInput,
+  type GraphToneName,
+  type PackedGraphInstances,
+  packGraphInstances,
+  shouldUseGpuGraphLayer
+} from "./gpu/GpuGraphLayer.ts"
 import { Input } from "./Input.ts"
 import { InspectorCard, type InspectorCardOptions } from "./InspectorCard.ts"
 import { Menu } from "./Menu.ts"
@@ -210,8 +223,18 @@ const spanningTree = (
   const neighbors = new Map<string, Array<string>>()
   for (const edge of edges) {
     if (!byId.has(edge.from) || !byId.has(edge.to) || edge.from === edge.to) continue
-    neighbors.set(edge.from, [...(neighbors.get(edge.from) ?? []), edge.to])
-    neighbors.set(edge.to, [...(neighbors.get(edge.to) ?? []), edge.from])
+    let fromList = neighbors.get(edge.from)
+    if (fromList === undefined) {
+      fromList = []
+      neighbors.set(edge.from, fromList)
+    }
+    fromList.push(edge.to)
+    let toList = neighbors.get(edge.to)
+    if (toList === undefined) {
+      toList = []
+      neighbors.set(edge.to, toList)
+    }
+    toList.push(edge.from)
   }
   const groupOrder = new Map<string, number>()
   for (const node of nodes) {
@@ -254,8 +277,14 @@ const spanningTree = (
 }
 
 const walk = (tree: TreeNode, visit: (node: TreeNode) => void): void => {
-  visit(tree)
-  for (const child of tree.children) walk(child, visit)
+  const stack: Array<TreeNode> = [tree]
+  while (stack.length > 0) {
+    const cur = stack.pop()!
+    visit(cur)
+    for (let i = cur.children.length - 1; i >= 0; i -= 1) {
+      stack.push(cur.children[i]!)
+    }
+  }
 }
 
 const emptyLayout = (kind: SplineGraphLayoutKind): SplineGraphLayout => ({
@@ -363,18 +392,44 @@ const radialLayout = (
     return cos > 0 ? "right" : "left"
   }
   let reachMost = radius
-  const fan = (parent: TreeNode, px: number, py: number, out: number): void => {
-    const count = parent.children.length
-    if (count === 0) return
-    const satellites = satellitesOf(count, parent.children.some((child) => shown(child.node)))
-    parent.children.forEach((child, index) => {
-      const angle = out + (index - (count - 1) / 2) * satellites.step
-      const x = px + satellites.radius * Math.cos(angle)
-      const y = py + satellites.radius * Math.sin(angle)
-      raw.push({ tree: child, x, y, side: sideOf(angle, child.children.length > 0), out: angle, reach: satellites.radius })
+  const fan = (rootParent: TreeNode, rootPx: number, rootPy: number, rootOut: number): void => {
+    const stack: Array<{
+      readonly parent: TreeNode
+      readonly px: number
+      readonly py: number
+      readonly out: number
+      index: number
+      satellites: Satellites | null
+    }> = [{ parent: rootParent, px: rootPx, py: rootPy, out: rootOut, index: 0, satellites: null }]
+    while (stack.length > 0) {
+      const top = stack[stack.length - 1]!
+      const count = top.parent.children.length
+      if (count === 0 || top.index >= count) {
+        stack.pop()
+        continue
+      }
+      if (top.satellites === null) {
+        top.satellites = satellitesOf(count, top.parent.children.some((child) => shown(child.node)))
+      }
+      const idx = top.index
+      top.index += 1
+      const child = top.parent.children[idx]!
+      const angle = top.out + (idx - (count - 1) / 2) * top.satellites.step
+      const x = top.px + top.satellites.radius * Math.cos(angle)
+      const y = top.py + top.satellites.radius * Math.sin(angle)
+      raw.push({
+        tree: child,
+        x,
+        y,
+        side: sideOf(angle, child.children.length > 0),
+        out: angle,
+        reach: top.satellites.radius
+      })
       reachMost = Math.max(reachMost, Math.hypot(x, y))
-      fan(child, x, y, angle)
-    })
+      if (child.children.length > 0) {
+        stack.push({ parent: child, px: x, py: y, out: angle, index: 0, satellites: null })
+      }
+    }
   }
   for (const node of ring) {
     const angle = angles.get(node.node.id) ?? 0
@@ -493,18 +548,33 @@ const treeLayout = (tree: TreeNode, total: number, running: boolean): SplineGrap
   let row = 0
   let depthMost = 0
   const ys = new Map<string, number>()
-  const settle = (node: TreeNode): number => {
-    depthMost = Math.max(depthMost, node.depth)
-    if (node.children.length === 0) {
-      const y = PAD + row * TREE_ROW + TREE_ROW / 2
-      row += 1
-      ys.set(node.node.id, y)
-      return y
+  const settle = (rootNode: TreeNode): void => {
+    const stack: Array<{ readonly node: TreeNode; entered: boolean }> = [
+      { node: rootNode, entered: false }
+    ]
+    while (stack.length > 0) {
+      const top = stack[stack.length - 1]!
+      const node = top.node
+      if (!top.entered) {
+        top.entered = true
+        depthMost = Math.max(depthMost, node.depth)
+        if (node.children.length === 0) {
+          const y = PAD + row * TREE_ROW + TREE_ROW / 2
+          row += 1
+          ys.set(node.node.id, y)
+          stack.pop()
+        } else {
+          for (let i = node.children.length - 1; i >= 0; i -= 1) {
+            stack.push({ node: node.children[i]!, entered: false })
+          }
+        }
+      } else {
+        const firstChild = node.children[0]!
+        const lastChild = node.children[node.children.length - 1]!
+        ys.set(node.node.id, ((ys.get(firstChild.node.id) ?? 0) + (ys.get(lastChild.node.id) ?? 0)) / 2)
+        stack.pop()
+      }
     }
-    const spans = node.children.map(settle)
-    const y = ((spans[0] ?? 0) + (spans[spans.length - 1] ?? 0)) / 2
-    ys.set(node.node.id, y)
-    return y
   }
   settle(tree)
   const placed: Array<SplineGraphPlacedNode> = []
@@ -546,24 +616,60 @@ const treeLayout = (tree: TreeNode, total: number, running: boolean): SplineGrap
   }
 }
 
+interface CachedSplineLayoutEntry {
+  readonly edgesRef: ReadonlyArray<SplineGraphEdge>
+  readonly nodesLen: number
+  readonly edgesLen: number
+  readonly layout: SplineGraphLayout
+}
+
+const splineLayoutCache = new WeakMap<
+  ReadonlyArray<SplineGraphNode>,
+  Map<string, CachedSplineLayoutEntry>
+>()
+
 /** Places every node and edge. The same input always gives the same output. */
 export const computeSplineGraphLayout = (input: SplineGraphLayoutInput): SplineGraphLayout => {
   const kind = input.layout ?? "radial"
+  const effFit = input.fitWidth ?? (input.compact === true ? SPLINE_GRAPH_FIT_COMPACT : undefined)
+  const cacheKey = `${kind}:${input.rootId ?? ""}:${input.running === true ? 1 : 0}:${input.compact === true ? 1 : 0}:${effFit ?? -1}`
+  let byKey = splineLayoutCache.get(input.nodes)
+  const hit = byKey?.get(cacheKey)
+  if (
+    hit !== undefined &&
+    hit.edgesRef === input.edges &&
+    hit.nodesLen === input.nodes.length &&
+    hit.edgesLen === input.edges.length
+  ) {
+    return hit.layout
+  }
+
   const seen = new Set<string>()
   const nodes = input.nodes.filter((node) => (seen.has(node.id) ? false : (seen.add(node.id), true)))
   const first = nodes[0]
   if (first === undefined) return emptyLayout(kind)
   const rootId = input.rootId !== undefined && seen.has(input.rootId) ? input.rootId : first.id
   const tree = spanningTree(nodes, input.edges, rootId)
-  return kind === "tree"
+  const computed = kind === "tree"
     ? treeLayout(tree, nodes.length, input.running === true)
     : radialLayout(
       tree,
       nodes.length,
       input.running === true,
       input.compact === true,
-      input.fitWidth ?? (input.compact === true ? SPLINE_GRAPH_FIT_COMPACT : undefined)
+      effFit
     )
+  if (byKey === undefined) {
+    byKey = new Map()
+    splineLayoutCache.set(input.nodes, byKey)
+  }
+  byKey.set(cacheKey, {
+    edgesRef: input.edges,
+    nodesLen: input.nodes.length,
+    edgesLen: input.edges.length,
+    layout: computed
+  })
+  return computed
 }
 
 // ---------------------------------------------------------------------------
@@ -586,14 +692,84 @@ const directions: Record<string, readonly [number, number]> = {
  * that lies in that direction, then between siblings. Enter selects, Escape
  * clears and Home returns to the center.
  */
+interface SplineNavIndex {
+  readonly at: Map<string, SplineGraphPlacedNode>
+  readonly nodeIdxById: Map<string, number>
+  readonly connectedByNode: Map<string, ReadonlyArray<string>>
+  readonly edgeIndicesByNode: Map<string, ReadonlyArray<number>>
+  readonly siblingsByParent: Map<string, ReadonlyArray<string>>
+}
+
+const splineNavCache = new WeakMap<SplineGraphLayout, SplineNavIndex>()
+
+const getSplineNavIndex = (layout: SplineGraphLayout): SplineNavIndex => {
+  const cached = splineNavCache.get(layout)
+  if (cached !== undefined) return cached
+  const at = new Map<string, SplineGraphPlacedNode>()
+  const nodeIdxById = new Map<string, number>()
+  const siblingsMut = new Map<string, Array<string>>()
+  layout.nodes.forEach((placed, idx) => {
+    at.set(placed.node.id, placed)
+    nodeIdxById.set(placed.node.id, idx)
+    if (placed.parentId !== null) {
+      let sibs = siblingsMut.get(placed.parentId)
+      if (sibs === undefined) {
+        sibs = []
+        siblingsMut.set(placed.parentId, sibs)
+      }
+      sibs.push(placed.node.id)
+    }
+  })
+  const connMut = new Map<string, Array<string>>()
+  const edgeIdxMut = new Map<string, Array<number>>()
+  layout.edges.forEach((edge, eIdx) => {
+    let cf = connMut.get(edge.from)
+    if (cf === undefined) {
+      cf = []
+      connMut.set(edge.from, cf)
+    }
+    cf.push(edge.to)
+    let ct = connMut.get(edge.to)
+    if (ct === undefined) {
+      ct = []
+      connMut.set(edge.to, ct)
+    }
+    ct.push(edge.from)
+
+    let ef = edgeIdxMut.get(edge.from)
+    if (ef === undefined) {
+      ef = []
+      edgeIdxMut.set(edge.from, ef)
+    }
+    ef.push(eIdx)
+    if (edge.to !== edge.from) {
+      let et = edgeIdxMut.get(edge.to)
+      if (et === undefined) {
+        et = []
+        edgeIdxMut.set(edge.to, et)
+      }
+      et.push(eIdx)
+    }
+  })
+  const built: SplineNavIndex = {
+    at,
+    nodeIdxById,
+    connectedByNode: connMut,
+    edgeIndicesByNode: edgeIdxMut,
+    siblingsByParent: siblingsMut
+  }
+  splineNavCache.set(layout, built)
+  return built
+}
+
 export const splineGraphKey = (
   layout: SplineGraphLayout,
   state: SplineGraphState,
   key: string
 ): SplineGraphState => {
   if (layout.rootId === null) return state
-  const at = new Map(layout.nodes.map((node) => [node.node.id, node] as const))
-  const focused = state.focusedId !== null ? at.get(state.focusedId) : undefined
+  const nav = getSplineNavIndex(layout)
+  const focused = state.focusedId !== null ? nav.at.get(state.focusedId) : undefined
   if (key === "Escape") return state.selectedId === null ? state : { ...state, selectedId: null }
   if (key === "Home") return { ...state, focusedId: layout.rootId }
   if (key === "Enter" || key === " ") {
@@ -603,19 +779,20 @@ export const splineGraphKey = (
   const direction = directions[key]
   if (direction === undefined) return state
   if (focused === undefined) return { ...state, focusedId: state.selectedId ?? layout.rootId }
+  const maxSpan = Math.max(100_000, Math.hypot(layout.width, layout.height) * 4)
   const best = (ids: ReadonlyArray<string>): string | undefined => {
     let winner: string | undefined
     let score = 0.25
     for (const id of ids) {
-      const node = at.get(id)
+      const node = nav.at.get(id)
       if (node === undefined || id === focused.node.id) continue
       const dx = node.x - focused.x
       const dy = node.y - focused.y
       const length = Math.hypot(dx, dy)
       if (length === 0) continue
       const along = (dx * direction[0] + dy * direction[1]) / length
-      // Nearer wins a tie in direction.
-      const value = along - length / 100000
+      // Nearer wins a tie in direction across arbitrary canvas radii (up to 50k+ nodes).
+      const value = along - length / maxSpan
       if (along > 0.25 && value > score) {
         score = value
         winner = id
@@ -623,12 +800,8 @@ export const splineGraphKey = (
     }
     return winner
   }
-  const connected = layout.edges.flatMap((edge) =>
-    edge.from === focused.node.id ? [edge.to] : edge.to === focused.node.id ? [edge.from] : []
-  )
-  const siblings = layout.nodes
-    .filter((node) => node.parentId !== null && node.parentId === focused.parentId)
-    .map((node) => node.node.id)
+  const connected = nav.connectedByNode.get(focused.node.id) ?? []
+  const siblings = focused.parentId !== null ? (nav.siblingsByParent.get(focused.parentId) ?? []) : []
   const next = best(connected) ?? best(siblings)
   return next === undefined ? state : { ...state, focusedId: next }
 }
@@ -699,21 +872,60 @@ export interface SplineGraphListItem {
   readonly connections: ReadonlyArray<string>
 }
 
+const splineListCache = new WeakMap<SplineGraphLayout, ReadonlyArray<SplineGraphListItem>>()
+
 /** The graph as a flat, ordered list: the same data, for assistive technology and the list view. */
 export const splineGraphList = (layout: SplineGraphLayout): ReadonlyArray<SplineGraphListItem> => {
+  const cached = splineListCache.get(layout)
+  if (cached !== undefined) return cached
   const names = new Map(layout.nodes.map((node) => [node.node.id, node.node.label] as const))
-  return layout.nodes.map((placed) => ({
+  const byNode = new Map<string, Array<string>>()
+  for (const edge of layout.edges) {
+    let fromArr = byNode.get(edge.from)
+    if (fromArr === undefined) {
+      fromArr = []
+      byNode.set(edge.from, fromArr)
+    }
+    fromArr.push(names.get(edge.to) ?? "")
+    let toArr = byNode.get(edge.to)
+    if (toArr === undefined) {
+      toArr = []
+      byNode.set(edge.to, toArr)
+    }
+    toArr.push(names.get(edge.from) ?? "")
+  }
+  const list = layout.nodes.map((placed) => ({
     id: placed.node.id,
     name: splineGraphNodeName(placed.node),
     level: placed.depth + 1,
-    connections: layout.edges.flatMap((edge) =>
-      edge.from === placed.node.id
-        ? [names.get(edge.to) ?? ""]
-        : edge.to === placed.node.id
-        ? [names.get(edge.from) ?? ""]
-        : []
-    )
+    connections: byNode.get(placed.node.id) ?? []
   }))
+  splineListCache.set(layout, list)
+  return list
+}
+
+const splineRingTone = (
+  ring: SplineGraphRing | undefined,
+  center: boolean,
+  highlighted: boolean
+): GraphToneName => {
+  if (highlighted) return "accent"
+  switch (ring ?? "idle") {
+    case "ok":
+      return "ok"
+    case "alert":
+      return "alert"
+    case "warn":
+      return "warn"
+    case "info":
+      return "info"
+    case "current":
+      return center ? "accent" : "primary"
+    case "working":
+      return "primary"
+    case "idle":
+      return center ? "primary" : "muted"
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -753,6 +965,100 @@ export interface SplineGraphOptions<Msg, R = never> {
   readonly testId?: string | undefined
 }
 
+const windowedSplineSlice = <T>(
+  items: ReadonlyArray<T>,
+  getId: (item: T) => string,
+  primaryId: string | null,
+  secondaryId: string | null,
+  limit: number
+): ReadonlyArray<T> => {
+  if (items.length <= limit) return items
+  const anchorId = primaryId ?? secondaryId
+  let anchorIdx = 0
+  if (anchorId !== null) {
+    for (let i = 0; i < items.length; i += 1) {
+      if (getId(items[i]!) === anchorId) {
+        anchorIdx = i
+        break
+      }
+    }
+  }
+  const start = Math.max(0, Math.min(items.length - limit, anchorIdx - Math.floor(limit / 2)))
+  const end = start + limit
+  const slice = items.slice(start, end)
+  const extraId = primaryId !== null && secondaryId !== null && primaryId !== secondaryId ? secondaryId : null
+  if (extraId === null) return slice
+  let extraIdx = -1
+  for (let i = 0; i < items.length; i += 1) {
+    if (getId(items[i]!) === extraId) {
+      extraIdx = i
+      break
+    }
+  }
+  if (extraIdx < 0 || (extraIdx >= start && extraIdx < end)) return slice
+  const extraItem = items[extraIdx]!
+  return extraIdx < start
+    ? [extraItem, ...slice.slice(0, Math.max(0, limit - 1))]
+    : [...slice.slice(slice.length === limit ? 1 : 0), extraItem]
+}
+
+interface SplineGpuCache {
+  readonly haloRadius: number
+  readonly baseNodes: ReadonlyArray<GraphNodeInput>
+  readonly basePacked: PackedGraphInstances
+  readonly edgeStart: number
+  readonly nodeStart: number
+  readonly workBuffers: [Float32Array, Float32Array]
+  bufToggle: number
+}
+
+const splineGpuCacheMap = new WeakMap<SplineGraphLayout, SplineGpuCache>()
+
+const getSplineGpuCache = (layout: SplineGraphLayout, haloRadius: number): SplineGpuCache => {
+  const existing = splineGpuCacheMap.get(layout)
+  if (existing !== undefined && existing.haloRadius === haloRadius) return existing
+  const capped = layout.nodes.length > GPU_GRAPH_MAX_NODES ? layout.nodes.slice(0, GPU_GRAPH_MAX_NODES) : layout.nodes
+  const baseNodes: Array<GraphNodeInput> = capped.map((placed) => {
+    const node = placed.node
+    const center = placed.depth === 0
+    return {
+      id: node.id,
+      x: placed.x,
+      y: placed.y,
+      radius: center ? 7 : node.kind === "person" ? 3.5 : 5,
+      kind: center ? "center" : node.kind === "person" ? "person" : "ring",
+      working: node.ring === "working",
+      tone: splineRingTone(node.ring, center, false),
+      strokeWidth: center ? 1.65 : 1.4
+    }
+  })
+  const baseEdges: Array<GraphEdgeInput> = layout.edges.map((edge) => ({
+    id: edge.id,
+    d: edge.d,
+    tone: "faint",
+    strokeWidth: 1.0
+  }))
+  const basePacked = packGraphInstances({
+    nodes: baseNodes,
+    edges: baseEdges,
+    halo: haloRadius > 0 ? { x: layout.center.x, y: layout.center.y, radius: haloRadius } : null
+  })
+  const edgeStart = haloRadius > 0 ? 1 : 0
+  const nodeStart = basePacked.instanceCount - basePacked.nodeCount
+  const len = basePacked.buffer.length
+  const created: SplineGpuCache = {
+    haloRadius,
+    baseNodes,
+    basePacked,
+    edgeStart,
+    nodeStart,
+    workBuffers: [new Float32Array(len), new Float32Array(len)],
+    bufToggle: 0
+  }
+  splineGpuCacheMap.set(layout, created)
+  return created
+}
+
 export const SplineGraph = <Msg, R = never>(h: Html.H<Msg>, options: SplineGraphOptions<Msg, R>) => {
   const layoutKind = options.layout ?? "radial"
   const layout = computeSplineGraphLayout({
@@ -764,12 +1070,13 @@ export const SplineGraph = <Msg, R = never>(h: Html.H<Msg>, options: SplineGraph
     compact: options.compact,
     fitWidth: options.fitWidth
   })
+  const nav = getSplineNavIndex(layout)
   const state = options.state
   const prefix = options.testId ?? "graph"
   const nodeId = (id: string) => `${prefix}-node-${id}`
-  const selected = layout.nodes.find((placed) => placed.node.id === state.selectedId)
+  const selected = state.selectedId !== null ? nav.at.get(state.selectedId) : undefined
   const selectedId = selected?.node.id ?? null
-  const focusedId = layout.nodes.some((placed) => placed.node.id === state.focusedId) ? state.focusedId : null
+  const focusedId = state.focusedId !== null && nav.at.has(state.focusedId) ? state.focusedId : null
   const findOffered = layout.nodes.length > SPLINE_GRAPH_FIND_ABOVE
   const listOffered = findOffered || state.view === "list"
   const query = findOffered ? (state.query ?? "").trim().toLowerCase() : ""
@@ -778,12 +1085,126 @@ export const SplineGraph = <Msg, R = never>(h: Html.H<Msg>, options: SplineGraph
     : layout.nodes.filter((placed) => placed.node.label.toLowerCase().includes(query))
   const view = state.view
   const items = splineGraphList(layout)
+  const useGpu = shouldUseGpuGraphLayer(layout.nodes.length)
+  const listedSlice = useGpu
+    ? windowedSplineSlice(listed, (p) => p.node.id, focusedId, selectedId, GPU_GRAPH_LAYER_THRESHOLD)
+    : listed
+  const outlineItems = useGpu
+    ? windowedSplineSlice(items, (it) => it.id, focusedId, selectedId, GPU_GRAPH_LAYER_THRESHOLD)
+    : items
   const touches = (edge: SplineGraphPlacedEdge) => edge.from === selectedId || edge.to === selectedId
-  const near = new Set(
-    selectedId === null
-      ? []
-      : [selectedId, ...layout.edges.flatMap((edge) => (touches(edge) ? [edge.from, edge.to] : []))]
+  const activeEdgeIndices = new Set<number>(
+    selectedId === null ? [] : (nav.edgeIndicesByNode.get(selectedId) ?? [])
   )
+  const near = new Set<string>(
+    selectedId === null ? [] : [selectedId, ...(nav.connectedByNode.get(selectedId) ?? [])]
+  )
+
+  const renderDomPlacedNode = (placed: SplineGraphPlacedNode, gpuOverlayOnly: boolean) => {
+    const node = placed.node
+    const center = placed.depth === 0
+    const isSelected = node.id === selectedId
+    const isFocused = node.id === focusedId
+    const showLabel = gpuOverlayOnly ? center || isSelected || isFocused : placed.labelShown
+    return h.div
+      .key(`node-${node.id}`)
+      .class("oa-spline-graph-node")
+      .attrs({
+        id: nodeId(node.id),
+        role: "button",
+        "aria-label": splineGraphNodeName(node),
+        "aria-pressed": isSelected ? "true" : "false",
+        "data-kind": node.kind ?? "thing",
+        "data-ring": node.ring ?? "idle",
+        "data-center": center ? "true" : undefined,
+        "data-selected": isSelected ? "true" : undefined,
+        "data-focused": isFocused ? "true" : undefined,
+        "data-near": selectedId === null ? undefined : near.has(node.id) ? "true" : "false",
+        "data-label-side": placed.labelSide,
+        "data-label": showLabel ? "shown" : "demand",
+        "data-testid": nodeId(node.id)
+      })
+      .style({ left: `${placed.x}px`, top: `${placed.y}px` })
+      .on("click", options.onState(splineGraphPress({ ...state, selectedId, focusedId }, node.id)))
+      .children(
+        RingGlyph(h, ringOf(node, center)),
+        placed.labelWidth !== undefined
+          ? h.span
+            .class("oa-spline-graph-label")
+            .style({
+              maxWidth: `${placed.labelWidth}px`,
+              ...(placed.labelShift !== undefined ? { translate: `${placed.labelShift}px 0` } : {})
+            })
+            .children(node.label)
+          : h.span.class("oa-spline-graph-label").children(node.label)
+      )
+  }
+
+  const haloRadius =
+    layoutKind === "radial" && options.halo !== false && layout.rings.length > 0
+      ? Math.min(88, Math.round((layout.rings[0] ?? 0) * 0.56))
+      : 0
+
+  let activeGpuNodes: ReadonlyArray<GraphNodeInput> = []
+  let activeGpuPacked: PackedGraphInstances | undefined
+  if (useGpu) {
+    const gpuCache = getSplineGpuCache(layout, haloRadius)
+    activeGpuNodes = gpuCache.baseNodes
+    activeGpuPacked = gpuCache.basePacked
+    if (selectedId !== null || focusedId !== null) {
+      gpuCache.bufToggle = gpuCache.bufToggle === 0 ? 1 : 0
+      const work = gpuCache.workBuffers[gpuCache.bufToggle]!
+      work.set(gpuCache.basePacked.buffer)
+      if (selectedId !== null) {
+        const cappedLen = gpuCache.baseNodes.length
+        for (let i = 0; i < cappedLen; i += 1) {
+          if (!near.has(gpuCache.baseNodes[i]!.id)) {
+            work[(gpuCache.nodeStart + i) * GRAPH_INSTANCE_FLOATS + 11] = 0.15
+          }
+        }
+        const segLen = gpuCache.basePacked.edgeSegmentCount
+        for (let eIdx = 0; eIdx < segLen; eIdx += 1) {
+          const base = (gpuCache.edgeStart + eIdx) * GRAPH_INSTANCE_FLOATS
+          if (activeEdgeIndices.has(eIdx)) {
+            work[base + 9] = graphToneToCode("primary")
+            work[base + 10] = 1.55
+            work[base + 11] = 1.0
+          } else {
+            work[base + 11] = 0.15
+          }
+        }
+      }
+      const patchNodeAccent = (id: string | null) => {
+        if (id === null) return
+        const idx = nav.nodeIdxById.get(id)
+        if (idx === undefined || idx >= gpuCache.baseNodes.length) return
+        const base = (gpuCache.nodeStart + idx) * GRAPH_INSTANCE_FLOATS
+        work[base + 9] = graphToneToCode("accent")
+        work[base + 10] = 1.85
+      }
+      patchNodeAccent(focusedId)
+      patchNodeAccent(selectedId)
+      activeGpuPacked = { ...gpuCache.basePacked, buffer: work }
+    }
+  }
+
+  const gpuDomOverlayNodes: ReadonlyArray<SplineGraphPlacedNode> = (() => {
+    if (!useGpu || layout.nodes.length === 0) return []
+    const seenIds = new Set<string>()
+    const out: Array<SplineGraphPlacedNode> = []
+    const pushPlaced = (p: SplineGraphPlacedNode | undefined) => {
+      if (p === undefined || seenIds.has(p.node.id)) return
+      seenIds.add(p.node.id)
+      out.push(p)
+    }
+    pushPlaced(layout.nodes[0])
+    if (focusedId !== null) pushPlaced(nav.at.get(focusedId))
+    if (selectedId !== null) pushPlaced(nav.at.get(selectedId))
+    if (selectedId !== null && near.size <= 12) {
+      for (const nid of near) pushPlaced(nav.at.get(nid))
+    }
+    return out
+  })()
 
   const canvas = h.div
     .class("oa-spline-graph-canvas")
@@ -822,69 +1243,47 @@ export const SplineGraph = <Msg, R = never>(h: Html.H<Msg>, options: SplineGraph
         .class("oa-spline-graph-sheet")
         .style({ width: `${layout.width}px`, height: `${layout.height}px` })
         .children(
-          h.svg
-            .class("oa-spline-graph-edges")
-            .attrs({
-              viewBox: `0 0 ${layout.width} ${layout.height}`,
-              width: String(layout.width),
-              height: String(layout.height),
-              fill: "none",
-              "aria-hidden": "true"
-            })
-            .children(
-              layoutKind === "radial" && options.halo !== false && layout.rings.length > 0
-                ? h.circle.attrs({
-                  class: "oa-spline-graph-halo",
-                  cx: String(layout.center.x),
-                  cy: String(layout.center.y),
-                  r: String(Math.min(88, Math.round((layout.rings[0] ?? 0) * 0.56)))
-                })
-                : null,
-              ...layout.edges.map((edge) =>
-                h.path.key(edge.id).attrs({
-                  class: "oa-spline-graph-edge",
-                  d: edge.d,
-                  "data-near": selectedId === null ? undefined : touches(edge) ? "true" : "false"
-                })
-              )
-            ),
-          ...layout.nodes.map((placed) => {
-            const node = placed.node
-            const center = placed.depth === 0
-            const isSelected = node.id === selectedId
-            return h.div
-              .key(`node-${node.id}`)
-              .class("oa-spline-graph-node")
-              .attrs({
-                id: nodeId(node.id),
-                role: "button",
-                "aria-label": splineGraphNodeName(node),
-                "aria-pressed": isSelected ? "true" : "false",
-                "data-kind": node.kind ?? "thing",
-                "data-ring": node.ring ?? "idle",
-                "data-center": center ? "true" : undefined,
-                "data-selected": isSelected ? "true" : undefined,
-                "data-focused": node.id === focusedId ? "true" : undefined,
-                "data-near": selectedId === null ? undefined : near.has(node.id) ? "true" : "false",
-                "data-label-side": placed.labelSide,
-                "data-label": placed.labelShown ? "shown" : "demand",
-                "data-testid": nodeId(node.id)
+          useGpu
+            ? GpuGraphLayer(h, {
+                key: `${prefix}-gpu`,
+                width: layout.width,
+                height: layout.height,
+                nodes: activeGpuNodes,
+                packed: activeGpuPacked,
+                selectionActive: selectedId !== null,
+                onSelectNode: (id) =>
+                  options.onState(splineGraphPress({ ...state, selectedId, focusedId }, id)),
+                testId: `${prefix}-gpu-layer`
               })
-              .style({ left: `${placed.x}px`, top: `${placed.y}px` })
-              .on("click", options.onState(splineGraphPress({ ...state, selectedId, focusedId }, node.id)))
-              .children(
-                RingGlyph(h, ringOf(node, center)),
-                placed.labelWidth !== undefined
-                  ? h.span
-                    .class("oa-spline-graph-label")
-                    .style({
-                      maxWidth: `${placed.labelWidth}px`,
-                      ...(placed.labelShift !== undefined ? { translate: `${placed.labelShift}px 0` } : {})
+            : h.svg
+                .class("oa-spline-graph-edges")
+                .attrs({
+                  viewBox: `0 0 ${layout.width} ${layout.height}`,
+                  width: String(layout.width),
+                  height: String(layout.height),
+                  fill: "none",
+                  "aria-hidden": "true"
+                })
+                .children(
+                  haloRadius > 0
+                    ? h.circle.attrs({
+                        class: "oa-spline-graph-halo",
+                        cx: String(layout.center.x),
+                        cy: String(layout.center.y),
+                        r: String(haloRadius)
+                      })
+                    : null,
+                  ...layout.edges.map((edge) =>
+                    h.path.key(edge.id).attrs({
+                      class: "oa-spline-graph-edge",
+                      d: edge.d,
+                      "data-near": selectedId === null ? undefined : touches(edge) ? "true" : "false"
                     })
-                    .children(node.label)
-                  : h.span.class("oa-spline-graph-label").children(node.label)
-              )
-          })
+                  )
+                ),
+          ...(useGpu
+            ? gpuDomOverlayNodes.map((placed) => renderDomPlacedNode(placed, true))
+            : layout.nodes.map((placed) => renderDomPlacedNode(placed, false)))
         )
       )
     )
@@ -893,7 +1292,7 @@ export const SplineGraph = <Msg, R = never>(h: Html.H<Msg>, options: SplineGraph
   const rows = RowList(h, {
     label: options.label,
     testId: `${prefix}-list`,
-    children: listed.map((placed) =>
+    children: listedSlice.map((placed) =>
       Row(h, {
         key: `row-${placed.node.id}`,
         label: placed.node.label,
@@ -938,6 +1337,7 @@ export const SplineGraph = <Msg, R = never>(h: Html.H<Msg>, options: SplineGraph
       "data-fit": options.fitWidth !== undefined || options.compact === true ? "true" : undefined,
       "data-pans": options.pans === undefined ? undefined : options.pans ? "true" : "false",
       "data-nodes": String(layout.nodes.length),
+      "data-gpu-layer": useGpu ? "active" : undefined,
       "data-testid": options.testId
     })
     .children(
@@ -951,7 +1351,7 @@ export const SplineGraph = <Msg, R = never>(h: Html.H<Msg>, options: SplineGraph
           .class("oa-sr-only")
           .attrs({ "aria-label": `${options.label} list`, "data-testid": `${prefix}-outline` })
           .children(
-            ...items.map((item) =>
+            ...outlineItems.map((item) =>
               h.li.key(`outline-${item.id}`).attrs({ "data-level": String(item.level) }).children(
                 item.connections.length > 0
                   ? `${item.name}. Connects to ${item.connections.join(", ")}.`

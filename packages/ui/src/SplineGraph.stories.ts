@@ -1,8 +1,16 @@
 import { Effect } from "effect"
 import { GlyphTile } from "./GlyphTile.ts"
 import { control, defineStories } from "./library/story.ts"
-import { SplineGraph, SplineGraphInspector, splineGraphInspectorRing, type SplineGraphState } from "./SplineGraph.ts"
-import { splineGraphFixtures } from "./SplineGraph.fixtures.ts"
+import {
+  SplineGraph,
+  SplineGraphInspector,
+  splineGraphInspectorRing,
+  type SplineGraphEdge,
+  type SplineGraphNode,
+  type SplineGraphRing,
+  type SplineGraphState
+} from "./SplineGraph.ts"
+import { splineGraphFixtures, type SplineGraphFixture } from "./SplineGraph.fixtures.ts"
 import { WordSwitcher } from "./WordSwitcher.ts"
 
 /**
@@ -34,6 +42,55 @@ const read = (text: string): SplineGraphState => {
 const write = (state: SplineGraphState): string =>
   `${state.view}|${state.selectedId ?? ""}|${state.focusedId ?? ""}`
 
+const DENSE_RINGS: ReadonlyArray<SplineGraphRing> = [
+  "ok",
+  "working",
+  "idle",
+  "info",
+  "warn",
+  "alert",
+  "ok",
+  "idle"
+]
+
+const denseFixtureCache = new Map<number, SplineGraphFixture>()
+
+const buildDenseSplineFixture = (count: number): SplineGraphFixture => {
+  const cached = denseFixtureCache.get(count)
+  if (cached !== undefined) return cached
+  const hubCount = Math.min(24, Math.max(8, Math.round(Math.sqrt(count))))
+  const nodes: Array<SplineGraphNode> = [{ id: "hub", label: "Swarm", ring: "current" }]
+  const edges: Array<SplineGraphEdge> = []
+  for (let h = 0; h < hubCount && nodes.length < count; h += 1) {
+    const hid = `plane-${h + 1}`
+    nodes.push({
+      id: hid,
+      label: `Plane ${h + 1}`,
+      ring: DENSE_RINGS[h % DENSE_RINGS.length]!,
+      group: `g-${h % 4}`
+    })
+    edges.push({ from: "hub", to: hid })
+  }
+  let idx = 0
+  while (nodes.length < count) {
+    const parentHub = `plane-${(idx % hubCount) + 1}`
+    const nid = `node-${idx + 1}`
+    nodes.push({
+      id: nid,
+      label: `Node ${idx + 1}`,
+      ring: DENSE_RINGS[idx % DENSE_RINGS.length]!,
+      kind: idx % 5 === 0 ? "agent" : "thing",
+      quiet: true,
+      group: parentHub
+    })
+    edges.push({ from: parentHub, to: nid })
+    idx += 1
+  }
+  const built: SplineGraphFixture = { label: "Swarm", rootId: "hub", nodes, edges }
+  denseFixtureCache.set(count, built)
+  return built
+}
+
 export default defineStories({
   group: "Patterns",
   title: "SplineGraph",
@@ -55,19 +112,22 @@ export default defineStories({
     "--oa-dur-base"
   ],
   args: {
-    nodes: control.select([3, 8, 20, 60], 8),
+    nodes: control.select([3, 8, 20, 60, 250, 10000], 8),
     layout: control.select(["radial", "tree"], "radial"),
     running: control.boolean(false),
     rail: control.boolean(false),
     state: control.text("graph||")
   },
   render: (h, args, ctx) => {
-    const fixture = splineGraphFixtures[args.nodes]
+    const fixture =
+      args.nodes === 3 || args.nodes === 8 || args.nodes === 20 || args.nodes === 60
+        ? splineGraphFixtures[args.nodes]
+        : buildDenseSplineFixture(args.nodes)
     const state = read(args.state)
     const selected = fixture.nodes.find((node) => node.id === state.selectedId)
     const running = selected?.ring === "ok" || selected?.ring === "working"
     return h.div
-      .style({ width: "100%", height: args.nodes === 60 ? "640px" : "520px" })
+      .style({ width: "100%", height: args.nodes >= 60 ? "640px" : "520px" })
       .children(
         SplineGraph(h, {
           label: fixture.label,
@@ -173,6 +233,16 @@ export default defineStories({
     Rail: { args: { rail: true }, budget: { words: 14 } },
     List: { args: { nodes: 60, state: "list||" }, budget: { words: 110 } },
     Tree: { args: { layout: "tree", nodes: 20 }, budget: { words: 25 } },
+    GpuSwarm250: {
+      args: { nodes: 250, state: "graph|plane-1|plane-1" },
+      budget: { words: 24 },
+      play: ({ play, Locator }) =>
+        Effect.gen(function*() {
+          yield* play.expect(Locator.testId("graph")).toHaveAttribute("data-gpu-layer", "active")
+          yield* play.expect(Locator.testId("graph-gpu-layer")).toExist()
+          yield* play.expect(Locator.testId("graph-inspector")).toExist()
+        })
+    },
     Matrix: { matrix: { layout: "*", nodes: [3, 8] } }
   },
   budget: { words: 11 }

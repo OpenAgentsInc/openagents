@@ -258,6 +258,51 @@ const EMPTY_FIXTURE: DataflowGraphSpec = {
   links: []
 }
 
+const buildDenseDataflowFixture = (unitCount: number): DataflowGraphSpec => {
+  const cols = 10
+  const rings = ["ok", "working", "info", "warn", "alert", "idle"] as const
+  const units: Array<DataflowGraphSpec["units"][number]> = []
+  const links: Array<DataflowGraphSpec["links"][number]> = []
+  for (let i = 0; i < unitCount; i += 1) {
+    const col = i % cols
+    units.push({
+      id: `u-${i}`,
+      label: `Unit ${i + 1}`,
+      subtitle: `${(i % 9) + 1}k`,
+      kind: col === 0 ? "source" : col === cols - 1 ? "sink" : "process",
+      ring: rings[i % rings.length]!,
+      column: col,
+      inputs: col > 0 ? [{ id: "in", name: "In", type: "tok/s" }] : undefined,
+      outputs: col < cols - 1 ? [{ id: "out", name: "Out", type: "tok/s" }] : undefined
+    })
+    if (col > 0 && i >= 1) {
+      const prevIdx = i - 1
+      links.push({
+        id: `l-${prevIdx}-${i}`,
+        from: { unitId: `u-${prevIdx}`, pinId: "out" },
+        to: { unitId: `u-${i}`, pinId: "in" },
+        flowRate: i % 3 === 0 ? 400 : 0,
+        evidenceRefs: i % 4 === 0 ? [`plane:u-${prevIdx}`] : undefined
+      })
+    }
+  }
+  return {
+    schemaVersion: DATAFLOW_GRAPH_SCHEMA_VERSION,
+    id: `dense-${unitCount}`,
+    title: "Mesh",
+    units,
+    links
+  }
+}
+
+let cachedDense250: DataflowGraphSpec | null = null
+const getDense250Fixture = (): DataflowGraphSpec => {
+  if (cachedDense250 === null) {
+    cachedDense250 = buildDenseDataflowFixture(250)
+  }
+  return cachedDense250
+}
+
 const FIXTURES = {
   status: STATUS_NETWORK_FIXTURE,
   swarm: SWARM_LIVE_FIXTURE,
@@ -266,7 +311,7 @@ const FIXTURES = {
   empty: EMPTY_FIXTURE
 } as const
 
-type FixtureKey = keyof typeof FIXTURES
+type FixtureKey = keyof typeof FIXTURES | "dense250"
 
 const readState = (text: string): DataflowGraphState => {
   const [view, selectedId, focusedId] = text.split("|")
@@ -304,14 +349,16 @@ export default defineStories({
   ],
   args: {
     fixture: control.select(
-      ["status", "swarm", "baseline", "agents", "empty"] as ReadonlyArray<FixtureKey>,
+      ["status", "swarm", "baseline", "agents", "dense250", "empty"] as ReadonlyArray<FixtureKey>,
       "status"
     ),
     state: control.text("graph||"),
     detailsOpen: control.boolean(false)
   },
   render: (h, args, ctx) => {
-    const spec = FIXTURES[args.fixture as FixtureKey] ?? STATUS_NETWORK_FIXTURE
+    const key = args.fixture as FixtureKey
+    const spec =
+      key === "dense250" ? getDense250Fixture() : (FIXTURES[key] ?? STATUS_NETWORK_FIXTURE)
     const state = readState(args.state)
     const selected = spec.units.find((u) => u.id === state.selectedId)
     const isGate = selected?.kind === "gate"
@@ -434,6 +481,19 @@ export default defineStories({
       args: { fixture: "empty", state: "graph||", detailsOpen: false },
       play: ({ play, Locator }) =>
         play.expect(Locator.testId("story-dataflow-empty-canvas")).toExist()
+    },
+    GpuDense250: {
+      args: { fixture: "dense250", state: "graph|u-0|u-0", detailsOpen: false },
+      budget: { words: 24 },
+      play: ({ play, Locator }) =>
+        Effect.gen(function* () {
+          yield* play.expect(Locator.testId("story-dataflow-dense250")).toHaveAttribute(
+            "data-gpu-layer",
+            "active"
+          )
+          yield* play.expect(Locator.testId("story-dataflow-dense250-gpu-layer")).toExist()
+          yield* play.expect(Locator.testId("story-dataflow-dense250-inspector")).toExist()
+        })
     }
   }
 })

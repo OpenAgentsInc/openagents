@@ -20,6 +20,7 @@ import {
   dataflowGraphPress,
   dataflowUnitStateLabel,
   isDataflowGraphKey,
+  type DataflowGraphLayout,
   type DataflowGraphSpec,
   type DataflowGraphState,
   type DataflowLinkStatus,
@@ -29,6 +30,21 @@ import {
   type DataflowUnit
 } from "./DataflowGraphCore.ts"
 import { GlyphTile } from "./GlyphTile.ts"
+import {
+  GPU_GRAPH_LAYER_THRESHOLD,
+  GPU_GRAPH_MAX_INSTANCES,
+  GPU_GRAPH_MAX_NODES,
+  GRAPH_INSTANCE_FLOATS,
+  GpuGraphLayer,
+  graphToneToCode,
+  type GraphBoxInput,
+  type GraphEdgeInput,
+  type GraphNodeInput,
+  type GraphToneName,
+  type PackedGraphInstances,
+  packGraphInstances,
+  shouldUseGpuGraphLayer
+} from "./gpu/GpuGraphLayer.ts"
 import { Input } from "./Input.ts"
 import type { RingGlyphOptions } from "./RingGlyph.ts"
 import { Row, RowList } from "./Row.ts"
@@ -79,6 +95,40 @@ const linkStrokeVar = (status: DataflowLinkStatus): string => {
   }
 }
 
+const unitRingTone = (ring: DataflowRing | undefined, highlighted: boolean): GraphToneName => {
+  if (highlighted) return "accent"
+  switch (ring ?? "idle") {
+    case "ok":
+      return "ok"
+    case "alert":
+      return "alert"
+    case "warn":
+      return "warn"
+    case "info":
+      return "info"
+    case "current":
+    case "working":
+      return "primary"
+    case "idle":
+      return "muted"
+  }
+}
+
+const linkStatusTone = (status: DataflowLinkStatus): GraphToneName => {
+  switch (status) {
+    case "evidence_backed":
+      return "ok"
+    case "active":
+      return "primary"
+    case "warn":
+      return "warn"
+    case "blocked":
+      return "alert"
+    case "inactive":
+      return "faint"
+  }
+}
+
 const ringOptionsOf = (unit: DataflowUnit, decorative: boolean): RingGlyphOptions => {
   const size = 10
   const label = decorative ? undefined : dataflowUnitStateLabel(unit)
@@ -112,6 +162,260 @@ const formatDatumLine = (unit: DataflowUnit): string | null => {
 
 const truncateLabel = (text: string, maxChars: number): string =>
   text.length <= maxChars ? text : `${text.slice(0, Math.max(1, maxChars - 1))}…`
+
+const windowedGraphSlice = <T>(
+  items: ReadonlyArray<T>,
+  getId: (item: T) => string,
+  primaryId: string | null,
+  secondaryId: string | null,
+  limit: number
+): ReadonlyArray<T> => {
+  if (items.length <= limit) return items
+  const anchorId = primaryId ?? secondaryId
+  let anchorIdx = 0
+  if (anchorId !== null) {
+    for (let i = 0; i < items.length; i += 1) {
+      if (getId(items[i]!) === anchorId) {
+        anchorIdx = i
+        break
+      }
+    }
+  }
+  const start = Math.max(0, Math.min(items.length - limit, anchorIdx - Math.floor(limit / 2)))
+  const end = start + limit
+  const slice = items.slice(start, end)
+  const extraId = primaryId !== null && secondaryId !== null && primaryId !== secondaryId ? secondaryId : null
+  if (extraId === null) return slice
+  let extraIdx = -1
+  for (let i = 0; i < items.length; i += 1) {
+    if (getId(items[i]!) === extraId) {
+      extraIdx = i
+      break
+    }
+  }
+  if (extraIdx < 0 || (extraIdx >= start && extraIdx < end)) return slice
+  const extraItem = items[extraIdx]!
+  if (extraIdx < start) {
+    return [extraItem, ...slice.slice(0, Math.max(0, limit - 1))]
+  }
+  return [...slice.slice(slice.length === limit ? 1 : 0), extraItem]
+}
+
+interface DataflowGpuLayoutCache {
+  readonly placedById: Map<string, DataflowPlacedUnit>
+  readonly unitIdxById: Map<string, number>
+  readonly incidentLinkIndicesByUnit: Map<string, ReadonlyArray<number>>
+  readonly baseNodes: ReadonlyArray<GraphNodeInput>
+  readonly basePacked: PackedGraphInstances
+  readonly boxCount: number
+  readonly edgeSegStart: number
+  readonly edgeSegLinkIdx: Int32Array
+  readonly pinStart: number
+  readonly pinUnitIdx: Int32Array
+  readonly nodeStart: number
+  readonly workBuffers: [Float32Array, Float32Array]
+  bufToggle: number
+}
+
+const dataflowGpuCacheMap = new WeakMap<DataflowGraphLayout, DataflowGpuLayoutCache>()
+
+const getDataflowGpuLayoutCache = (
+  layout: DataflowGraphLayout,
+  useGpu: boolean
+): DataflowGpuLayoutCache => {
+  const existing = dataflowGpuCacheMap.get(layout)
+  if (existing !== undefined && (!useGpu || existing.baseNodes.length > 0 || layout.allUnits.length === 0)) {
+    return existing
+  }
+
+  const placedById = new Map<string, DataflowPlacedUnit>()
+  const unitIdxById = new Map<string, number>()
+  layout.allUnits.forEach((u, idx) => {
+    placedById.set(u.unit.id, u)
+    unitIdxById.set(u.unit.id, idx)
+  })
+
+  const incidentMutable = new Map<string, Array<number>>()
+  layout.links.forEach((l, linkIdx) => {
+    const a = l.link.from.unitId
+    const b = l.link.to.unitId
+    let listA = incidentMutable.get(a)
+    if (listA === undefined) {
+      listA = []
+      incidentMutable.set(a, listA)
+    }
+    listA.push(linkIdx)
+    if (b !== a) {
+      let listB = incidentMutable.get(b)
+      if (listB === undefined) {
+        listB = []
+        incidentMutable.set(b, listB)
+      }
+      listB.push(linkIdx)
+    }
+  })
+
+  if (!useGpu) {
+    const light: DataflowGpuLayoutCache = {
+      placedById,
+      unitIdxById,
+      incidentLinkIndicesByUnit: incidentMutable,
+      baseNodes: [],
+      basePacked: packGraphInstances([]),
+      boxCount: 0,
+      edgeSegStart: 0,
+      edgeSegLinkIdx: new Int32Array(0),
+      pinStart: 0,
+      pinUnitIdx: new Int32Array(0),
+      nodeStart: 0,
+      workBuffers: [new Float32Array(0), new Float32Array(0)],
+      bufToggle: 0
+    }
+    dataflowGpuCacheMap.set(layout, light)
+    return light
+  }
+
+  const cappedUnits =
+    layout.allUnits.length > GPU_GRAPH_MAX_NODES
+      ? layout.allUnits.slice(0, GPU_GRAPH_MAX_NODES)
+      : layout.allUnits
+  const maxNonNode = Math.max(0, GPU_GRAPH_MAX_INSTANCES - cappedUnits.length)
+
+  const baseBoxes: Array<GraphBoxInput> = cappedUnits.map((placed) => ({
+    id: placed.unit.id,
+    x: placed.x,
+    y: placed.y,
+    width: placed.width,
+    height: placed.height,
+    cornerRadius: placed.isContainer ? 12 : 8,
+    isContainer: placed.isContainer,
+    tone: placed.isContainer ? "faint" : unitRingTone(placed.unit.ring, false),
+    strokeWidth: 1.1,
+    dimmed: false
+  }))
+
+  const cappedLinks =
+    layout.links.length > GPU_GRAPH_MAX_NODES * 2
+      ? layout.links.slice(0, GPU_GRAPH_MAX_NODES * 2)
+      : layout.links
+  const baseEdges: Array<GraphEdgeInput> = cappedLinks.map((placedLink) => ({
+    id: placedLink.link.id,
+    d: placedLink.d,
+    tone: linkStatusTone(placedLink.status),
+    strokeWidth: placedLink.strokeWidth,
+    flowing: placedLink.flowing,
+    dashed: placedLink.link.feedback === true,
+    dimmed: false
+  }))
+
+  const basePins: Array<GraphNodeInput> = []
+  const pinUnitOwners: Array<number> = []
+  const maxPinBudget = Math.max(0, maxNonNode - baseBoxes.length - baseEdges.length * 2)
+  for (let uIdx = 0; uIdx < cappedUnits.length && basePins.length < maxPinBudget; uIdx += 1) {
+    const placed = cappedUnits[uIdx]!
+    for (const p of placed.inputs) {
+      if (basePins.length >= maxPinBudget) break
+      basePins.push({
+        id: `pin-${placed.unit.id}-in-${p.pin.id}`,
+        x: p.x,
+        y: p.y,
+        radius: DATAFLOW_PIN_RADIUS,
+        tone: p.pin.writable === true ? "warn" : "muted",
+        strokeWidth: p.pin.writable === true ? 1.5 : 1.15,
+        interactive: false
+      })
+      pinUnitOwners.push(uIdx)
+    }
+    for (const p of placed.outputs) {
+      if (basePins.length >= maxPinBudget) break
+      basePins.push({
+        id: `pin-${placed.unit.id}-out-${p.pin.id}`,
+        x: p.x,
+        y: p.y,
+        radius: DATAFLOW_PIN_RADIUS,
+        tone: p.pin.writable === true ? "warn" : "muted",
+        strokeWidth: p.pin.writable === true ? 1.5 : 1.15,
+        interactive: false
+      })
+      pinUnitOwners.push(uIdx)
+    }
+  }
+
+  const baseNodes: Array<GraphNodeInput> = cappedUnits.map((placed) => {
+    const hasSub = Boolean(placed.unit.subtitle || formatDatumLine(placed.unit))
+    const ringY = placed.isContainer
+      ? placed.y + 17
+      : hasSub
+        ? placed.y + 18
+        : placed.y + placed.height / 2
+    return {
+      id: placed.unit.id,
+      x: placed.x + (placed.isContainer ? 16 : 15),
+      y: ringY,
+      radius: 4.5,
+      kind: placed.unit.ring === "current" ? "dot" : "ring",
+      working: placed.unit.ring === "working",
+      tone: unitRingTone(placed.unit.ring, false),
+      strokeWidth: 1.4,
+      hitX: placed.x,
+      hitY: placed.y,
+      hitWidth: placed.width,
+      hitHeight: placed.height
+    }
+  })
+
+  const basePacked = packGraphInstances({
+    nodes: baseNodes,
+    pins: basePins,
+    edges: baseEdges,
+    boxes: baseBoxes
+  })
+
+  // Map each emitted cubic segment in basePacked back to its link index for O(E) dimming
+  const edgeSegStart = basePacked.boxCount
+  const edgeSegLinkIdx = new Int32Array(basePacked.edgeSegmentCount)
+  let segCursor = 0
+  for (let lIdx = 0; lIdx < cappedLinks.length && segCursor < basePacked.edgeSegmentCount; lIdx += 1) {
+    const d = cappedLinks[lIdx]!.d
+    let cubicCount = 0
+    for (let ci = 0; ci < d.length; ci += 1) {
+      const ch = d.charCodeAt(ci)
+      if (ch === 67 || ch === 99) cubicCount += 1
+    }
+    const segs = Math.max(1, cubicCount)
+    for (let s = 0; s < segs && segCursor < basePacked.edgeSegmentCount; s += 1) {
+      edgeSegLinkIdx[segCursor] = lIdx
+      segCursor += 1
+    }
+  }
+
+  const pinStart = edgeSegStart + basePacked.edgeSegmentCount
+  const nodeStart = basePacked.instanceCount - basePacked.nodeCount
+  const emittedPinCount = Math.max(0, nodeStart - pinStart)
+  const pinUnitIdx = new Int32Array(emittedPinCount)
+  for (let i = 0; i < emittedPinCount; i += 1) {
+    pinUnitIdx[i] = pinUnitOwners[i] ?? 0
+  }
+
+  const len = basePacked.buffer.length
+  const full: DataflowGpuLayoutCache = {
+    placedById,
+    unitIdxById,
+    incidentLinkIndicesByUnit: incidentMutable,
+    baseNodes,
+    basePacked,
+    boxCount: basePacked.boxCount,
+    edgeSegStart,
+    edgeSegLinkIdx,
+    pinStart,
+    pinUnitIdx,
+    nodeStart,
+    workBuffers: [new Float32Array(len), new Float32Array(len)],
+    bufToggle: 0
+  }
+  dataflowGpuCacheMap.set(layout, full)
+  return full
+}
 
 // ---------------------------------------------------------------------------
 // Component
@@ -149,13 +453,18 @@ export const DataflowGraph = <Msg, R = never>(
     compact: options.compact,
     fitWidth: options.fitWidth
   })
+  const useGpu = shouldUseGpuGraphLayer(layout.allUnits.length)
+  const gpuCache = getDataflowGpuLayoutCache(layout, useGpu)
   const state = options.state
   const prefix = options.testId ?? "dataflow"
-  const selectedUnit = layout.allUnits.find((u) => u.unit.id === state.selectedId) ?? null
+  const unitDomId = (id: string) => `${prefix}-unit-${id}`
+  const selectedUnit =
+    state.selectedId !== null ? (gpuCache.placedById.get(state.selectedId) ?? null) : null
   const selectedId = selectedUnit?.unit.id ?? null
-  const focusedId = layout.allUnits.some((u) => u.unit.id === state.focusedId)
-    ? state.focusedId
-    : null
+  const focusedId =
+    state.focusedId !== null && gpuCache.placedById.has(state.focusedId)
+      ? state.focusedId
+      : null
 
   const findOffered = layout.allUnits.length > DATAFLOW_FIND_ABOVE
   const listOffered =
@@ -173,11 +482,12 @@ export const DataflowGraph = <Msg, R = never>(
         )
   const items = dataflowGraphList(layout)
 
-  // Compute focus neighborhood for 15% dimming (DESIGN-BIBLE Principle 12).
+  // Compute focus neighborhood for 15% dimming (DESIGN-BIBLE Principle 12) in O(degree).
   const hasSelection = selectedId !== null
   const hasExternalHighlight =
     options.highlightedUnitIds !== undefined && options.highlightedUnitIds.size > 0
   const nearUnits = new Set<string>()
+  const nearLinkIndices = new Set<number>()
   const nearLinks = new Set<string>()
 
   if (selectedId !== null) {
@@ -185,12 +495,14 @@ export const DataflowGraph = <Msg, R = never>(
     const sel = selectedUnit!
     if (sel.parentId) nearUnits.add(sel.parentId)
     for (const cid of sel.childIds) nearUnits.add(cid)
-    const directFocus = new Set(nearUnits)
-    for (const placedLink of layout.links) {
-      const touches =
-        directFocus.has(placedLink.link.from.unitId) ||
-        directFocus.has(placedLink.link.to.unitId)
-      if (touches) {
+    const directFocus = [...nearUnits]
+    for (const fid of directFocus) {
+      const inc = gpuCache.incidentLinkIndicesByUnit.get(fid)
+      if (inc === undefined) continue
+      for (const linkIdx of inc) {
+        const placedLink = layout.links[linkIdx]
+        if (placedLink === undefined) continue
+        nearLinkIndices.add(linkIdx)
         nearLinks.add(placedLink.link.id)
         nearUnits.add(placedLink.link.from.unitId)
         nearUnits.add(placedLink.link.to.unitId)
@@ -283,6 +595,7 @@ export const DataflowGraph = <Msg, R = never>(
       .key(`container-${placed.unit.id}`)
       .class("oa-dataflow-container")
       .attrs({
+        id: unitDomId(placed.unit.id),
         role: "button",
         tabindex: "0",
         "aria-label": `${placed.unit.label}, ${dataflowUnitStateLabel(placed.unit)}`,
@@ -290,7 +603,7 @@ export const DataflowGraph = <Msg, R = never>(
         "data-selected": isSelected ? "true" : undefined,
         "data-focused": isFocused ? "true" : undefined,
         "data-near": near ? "true" : "false",
-        "data-testid": placed.unit.testId ?? `${prefix}-unit-${placed.unit.id}`
+        "data-testid": placed.unit.testId ?? unitDomId(placed.unit.id)
       })
       .on("click", () => emitSelect(placed.unit.id))
       .children(
@@ -331,6 +644,7 @@ export const DataflowGraph = <Msg, R = never>(
       .key(`unit-${placed.unit.id}`)
       .class("oa-dataflow-unit")
       .attrs({
+        id: unitDomId(placed.unit.id),
         role: "button",
         tabindex: "0",
         "aria-label": `${placed.unit.label}, ${dataflowUnitStateLabel(placed.unit)}`,
@@ -340,7 +654,7 @@ export const DataflowGraph = <Msg, R = never>(
         "data-selected": isSelected ? "true" : undefined,
         "data-focused": isFocused ? "true" : undefined,
         "data-near": near ? "true" : "false",
-        "data-testid": placed.unit.testId ?? `${prefix}-unit-${placed.unit.id}`
+        "data-testid": placed.unit.testId ?? unitDomId(placed.unit.id)
       })
       .on("click", () => emitSelect(placed.unit.id))
       .children(
@@ -372,12 +686,117 @@ export const DataflowGraph = <Msg, R = never>(
       )
   }
 
+  const listedSlice = useGpu
+    ? windowedGraphSlice(listed, (u) => u.unit.id, focusedId, selectedId, GPU_GRAPH_LAYER_THRESHOLD)
+    : listed
+  const outlineItems = useGpu
+    ? windowedGraphSlice(items, (it) => it.id, focusedId, selectedId, GPU_GRAPH_LAYER_THRESHOLD)
+    : items
+
+  let activeGpuPacked: PackedGraphInstances = gpuCache.basePacked
+  if (useGpu) {
+    const needsDynamicPatch =
+      hasSelection || hasExternalHighlight || focusedId !== null || selectedId !== null
+    if (needsDynamicPatch) {
+      gpuCache.bufToggle = gpuCache.bufToggle === 0 ? 1 : 0
+      const work = gpuCache.workBuffers[gpuCache.bufToggle]!
+      work.set(gpuCache.basePacked.buffer)
+
+      if (hasSelection || hasExternalHighlight) {
+        const cappedCount = gpuCache.baseNodes.length
+        for (let uIdx = 0; uIdx < cappedCount; uIdx += 1) {
+          const uid = gpuCache.baseNodes[uIdx]!.id
+          if (!isUnitNear(uid)) {
+            if (uIdx < gpuCache.boxCount) {
+              work[uIdx * GRAPH_INSTANCE_FLOATS + 11] = 0.15
+            }
+            work[(gpuCache.nodeStart + uIdx) * GRAPH_INSTANCE_FLOATS + 11] = 0.15
+          }
+        }
+        const segCount = gpuCache.edgeSegLinkIdx.length
+        for (let s = 0; s < segCount; s += 1) {
+          const linkIdx = gpuCache.edgeSegLinkIdx[s]!
+          const nearEdge = hasSelection
+            ? nearLinkIndices.has(linkIdx)
+            : isLinkNear(layout.links[linkIdx]!)
+          if (!nearEdge) {
+            work[(gpuCache.edgeSegStart + s) * GRAPH_INSTANCE_FLOATS + 11] = 0.15
+          }
+        }
+        const pinCount = gpuCache.pinUnitIdx.length
+        for (let p = 0; p < pinCount; p += 1) {
+          const ownerIdx = gpuCache.pinUnitIdx[p]!
+          const uid = gpuCache.baseNodes[ownerIdx]?.id
+          if (uid !== undefined && !isUnitNear(uid)) {
+            work[(gpuCache.pinStart + p) * GRAPH_INSTANCE_FLOATS + 11] = 0.15
+          }
+        }
+      }
+
+      const highlightAccent = (uid: string | null) => {
+        if (uid === null) return
+        const uIdx = gpuCache.unitIdxById.get(uid)
+        if (uIdx === undefined || uIdx >= gpuCache.baseNodes.length) return
+        const accentTone = graphToneToCode("accent")
+        if (uIdx < gpuCache.boxCount) {
+          const boxBase = uIdx * GRAPH_INSTANCE_FLOATS
+          work[boxBase + 9] = accentTone
+          work[boxBase + 10] = 1.65
+        }
+        const nodeBase = (gpuCache.nodeStart + uIdx) * GRAPH_INSTANCE_FLOATS
+        work[nodeBase + 9] = accentTone
+        work[nodeBase + 10] = 1.8
+      }
+      highlightAccent(focusedId)
+      highlightAccent(selectedId)
+
+      activeGpuPacked = {
+        ...gpuCache.basePacked,
+        buffer: work
+      }
+    }
+  }
+
+  const gpuOverlayUnits: ReadonlyArray<DataflowPlacedUnit> = (() => {
+    if (!useGpu || layout.allUnits.length === 0) return []
+    if (layout.allUnits.length <= 256) return layout.allUnits
+    const pickedIds = new Set<string>()
+    const overlay: Array<DataflowPlacedUnit> = []
+    const pushUnit = (u: DataflowPlacedUnit | undefined) => {
+      if (u === undefined || pickedIds.has(u.unit.id)) return
+      pickedIds.add(u.unit.id)
+      overlay.push(u)
+    }
+    pushUnit(layout.allUnits[0])
+    if (focusedId !== null) pushUnit(gpuCache.placedById.get(focusedId))
+    if (selectedId !== null) pushUnit(gpuCache.placedById.get(selectedId))
+    if (selectedId !== null) {
+      let nearAdded = 0
+      for (const nid of nearUnits) {
+        if (nearAdded >= 12) break
+        pushUnit(gpuCache.placedById.get(nid))
+        nearAdded += 1
+      }
+    }
+    const anchorIdx =
+      (focusedId !== null ? gpuCache.unitIdxById.get(focusedId) : undefined) ??
+      (selectedId !== null ? gpuCache.unitIdxById.get(selectedId) : undefined) ??
+      0
+    const winStart = Math.max(0, Math.min(layout.allUnits.length - 32, anchorIdx - 16))
+    const winEnd = Math.min(layout.allUnits.length, winStart + 32)
+    for (let i = winStart; i < winEnd; i += 1) {
+      pushUnit(layout.allUnits[i])
+    }
+    return overlay
+  })()
+
   const canvas = h.div
     .class("oa-dataflow-canvas")
     .attrs({
       tabindex: "0",
       role: "group",
       "aria-label": options.label,
+      "aria-activedescendant": focusedId !== null ? unitDomId(focusedId) : undefined,
       "data-testid": `${prefix}-canvas`
     })
     .on("keydown", (event) => {
@@ -399,51 +818,88 @@ export const DataflowGraph = <Msg, R = never>(
     .children(
       layout.allUnits.length === 0
         ? h.p.class("oa-dataflow-empty").children("Empty")
-        : h.svg
-            .class("oa-dataflow-svg")
-            .attrs({
-              viewBox: `0 0 ${layout.width} ${layout.height}`,
-              role: "img",
-              "aria-label": options.label,
-              "data-testid": options.svgTestId ?? `${prefix}-svg`
-            })
-            .children(
-              // 1. Nested composite unit containers
-              ...layout.containers.map(renderContainer),
-              // 2. Typed links & feedback loops
-              ...layout.links.map((placedLink) => {
-                const near = isLinkNear(placedLink)
-                return h.path
-                  .key(`link-${placedLink.link.id}`)
-                  .class(
-                    placedLink.flowing
-                      ? "oa-dataflow-link oa-dataflow-link-flowing"
-                      : "oa-dataflow-link"
-                  )
-                  .attrs({
-                    d: placedLink.d,
-                    fill: "none",
-                    stroke: linkStrokeVar(placedLink.status),
-                    "stroke-width": placedLink.strokeWidth.toFixed(2),
-                    "stroke-dasharray": placedLink.flowing
-                      ? "6 6"
-                      : placedLink.link.feedback === true
-                        ? "3 4"
-                        : undefined,
-                    "data-status": placedLink.status,
-                    "data-feedback": placedLink.link.feedback === true ? "true" : undefined,
-                    "data-near": near ? "true" : "false",
-                    "data-testid": `${prefix}-link-${placedLink.link.id}`
+        : useGpu
+          ? h.div
+              .class("oa-dataflow-gpu-sheet")
+              .style({
+                position: "relative",
+                width: `${layout.width}px`,
+                height: `${layout.height}px`
+              })
+              .children(
+                GpuGraphLayer(h, {
+                  key: `${prefix}-gpu`,
+                  width: layout.width,
+                  height: layout.height,
+                  nodes: gpuCache.baseNodes,
+                  packed: activeGpuPacked,
+                  selectionActive: hasSelection || hasExternalHighlight,
+                  onSelectNode: (unitId) => emitSelect(unitId),
+                  testId: `${prefix}-gpu-layer`
+                }),
+                h.svg
+                  .class("oa-dataflow-svg oa-dataflow-svg-overlay")
+                  .style({
+                    position: "relative",
+                    pointerEvents: "none"
                   })
-              }),
-              // 3. Leaf units & edge pins
-              ...layout.units.map(renderLeafUnit)
-            )
+                  .attrs({
+                    viewBox: `0 0 ${layout.width} ${layout.height}`,
+                    role: "img",
+                    "aria-label": options.label,
+                    "data-testid": options.svgTestId ?? `${prefix}-svg`
+                  })
+                  .children(
+                    ...gpuOverlayUnits.map((u) =>
+                      u.isContainer ? renderContainer(u) : renderLeafUnit(u)
+                    )
+                  )
+              )
+          : h.svg
+              .class("oa-dataflow-svg")
+              .attrs({
+                viewBox: `0 0 ${layout.width} ${layout.height}`,
+                role: "img",
+                "aria-label": options.label,
+                "data-testid": options.svgTestId ?? `${prefix}-svg`
+              })
+              .children(
+                // 1. Nested composite unit containers
+                ...layout.containers.map(renderContainer),
+                // 2. Typed links & feedback loops
+                ...layout.links.map((placedLink) => {
+                  const near = isLinkNear(placedLink)
+                  return h.path
+                    .key(`link-${placedLink.link.id}`)
+                    .class(
+                      placedLink.flowing
+                        ? "oa-dataflow-link oa-dataflow-link-flowing"
+                        : "oa-dataflow-link"
+                    )
+                    .attrs({
+                      d: placedLink.d,
+                      fill: "none",
+                      stroke: linkStrokeVar(placedLink.status),
+                      "stroke-width": placedLink.strokeWidth.toFixed(2),
+                      "stroke-dasharray": placedLink.flowing
+                        ? "6 6"
+                        : placedLink.link.feedback === true
+                          ? "3 4"
+                          : undefined,
+                      "data-status": placedLink.status,
+                      "data-feedback": placedLink.link.feedback === true ? "true" : undefined,
+                      "data-near": near ? "true" : "false",
+                      "data-testid": `${prefix}-link-${placedLink.link.id}`
+                    })
+                }),
+                // 3. Leaf units & edge pins
+                ...layout.units.map(renderLeafUnit)
+              )
     )
 
   const listRows = RowList(h, {
     label: options.label,
-    children: listed.map((placed) =>
+    children: listedSlice.map((placed) =>
       Row(h, {
         key: `list-${placed.unit.id}`,
         ring: ringOptionsOf(placed.unit, true),
@@ -495,6 +951,7 @@ export const DataflowGraph = <Msg, R = never>(
       "data-compact": options.compact === true ? "true" : undefined,
       "data-units": String(layout.allUnits.length),
       "data-links": String(layout.links.length),
+      "data-gpu-layer": useGpu ? "active" : undefined,
       "data-testid": options.testId
     })
     .children(
@@ -510,7 +967,7 @@ export const DataflowGraph = <Msg, R = never>(
                 "data-testid": `${prefix}-outline`
               })
               .children(
-                ...items.map((item) =>
+                ...outlineItems.map((item) =>
                   h.li
                     .key(`outline-${item.id}`)
                     .attrs({ "data-level": String(item.level) })
