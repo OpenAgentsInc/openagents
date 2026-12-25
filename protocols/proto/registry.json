@@ -3312,6 +3312,27 @@
         "apps/psionic-mobile/android/app/src/test/java/com/openagents/psioniccode/CoalesceShmSlotTest.kt"
       ],
       "note": "Compact 0.6B-4B PQ4A / IQ4_NL / Q8_0 edge decoder admission contract (#15081) with CPU-lazy PLE mmap and 0 wired GPU bytes."
+    },
+    {
+      "id": "zealot.pretrain-speedrun.v1",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/coder/zealot-pretrain-speedrun-v1.json",
+      "codec": "protocols/proto/coder/zealot-pretrain-speedrun-v1.json",
+      "check": "test -f protocols/proto/coder/zealot-pretrain-speedrun-v1.json",
+      "step": "new",
+      "files": [
+        "evals/zealot-gate/verify-pretrain-record.ts",
+        "evals/zealot-gate/run-pretrain-speedrun.ts",
+        "evals/zealot-gate/monitor-zealot-run.ts"
+      ],
+      "tests": [
+        "evals/zealot-gate/verify-pretrain-record.ts",
+        "evals/zealot-gate/run-pretrain-speedrun.ts",
+        "evals/zealot-gate/monitor-zealot-run.ts",
+        "apps/psionic-code/tests/zealot-pretrain-speedrun.test.ts"
+      ],
+      "note": "Frozen 3-tier 1->3->8 multi-seed zealot-probe-15m pretraining speedrun promotion record & append-only positive/negative experiment ledger (0xC0FFEE+0..7, one-sided p < 0.001, full-WSD horizon; #15029)."
     }
   ]
 }

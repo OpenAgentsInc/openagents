@@ -34,3 +34,26 @@ Read the canonical specifications before touching any Zealot tokenizer, corpus, 
    - Screen every checkpoint/threshold on **Rung `-1`** (`< 2s` `Zealot-MicroBench`) and **Rung `0`** (`< 15s` `SO-09` `DecisionReplayFrame` counterfactual replay + `DEAD-TB-009` effort-bloat guard) before launching Docker **Rung `1`–`3`** (`run-psionic-code-tb41.mjs` paired `ABBA`).
    - Never poll long TPU jobs in a `sleep` loop; stream `experiment_ledger.jsonl` (including **all rolled-back negative ablations**) and push live milestone/telemetry updates to `/openagents/psionic-zealot`.
    - Always prefix unattended `gcloud compute ssh` / `gcloud storage` commands with `CLOUDSDK_ACTIVE_CONFIG_NAME=tpu-ops` (`oa-tpu-ops@openagentsgemini.iam.gserviceaccount.com`, key at `~/work/.secrets/oa-tpu-ops.json`, never print/commit) so Google Workspace OAuth expiry never interrupts multi-day Ironwood/GCS runs (see `DEPLOY.md` §3.1). On TPU VMs, invoke `gcloud` with a clean env (`env -i PATH=/snap/bin:/usr/bin:/bin HOME=/root /snap/bin/gcloud`) so Python venvs never break snap `gcloud`.
+
+## `ZP-04` Pretraining Speedrun Funnel & One-Shot Operator Protocol (`#15029`)
+
+Before spending full `zealot-base-96m-v2` or Phase-2 `Dragoon` (`140M–800M`) TPU/Blackwell compute on any optimizer, schedule, mixture, or architecture change, run the 3-tier `CompleteP`-matched `zealot-probe-15m` funnel (`zealot.pretrain-speedrun.v1`):
+
+1. **Progressive `1 -> 3 -> 8` Trial Dial (`evals/zealot-gate/run-pretrain-speedrun.ts`):**
+   - **Stage A (`n = 1`, seed `0xC0FFEE`):** Always execute the **complete miniature `WSD` schedule** (`warmupSteps + stableSteps + decaySteps === totalSteps`, `decaySteps > 0`) because `Dion3` cautious WD, `EMA`, and `1 - sqrt(progress)` cooldown curves cross in the final `20%` of steps. Never reject an idea on a sub-`sigma` single-trial delta (`sigma ~ 0.001–0.002` BPB).
+   - **Stage B (`n = 3`, seeds `0xC0FFEE + 0..2`):** Confirm survivors across 3 seeds and compose mutually orthogonal sub-bar improvements (disjoint axes and knob keys, e.g. `+0.0008` BPB each) into a combined `stack:...` candidate branch.
+   - **Stage C (`n = 8`, seeds `0xC0FFEE + 0..7`) & Frozen Verifier (`evals/zealot-gate/verify-pretrain-record.ts`):** Promotion requires passing the read-only verifier with **all 8 fixed seeds** (`0xC0FFEE + 0..7`, zero dropped or cherry-picked trials), `completedSteps === totalSteps`, `mean_8(cand_bpb) < mean_8(ctl_bpb) - 3.09 * sigma_ctl / sqrt(8)` (`one-sided p < 0.001`, unbiased `ddof = 1` sample `sigma_ctl`), and `mean_8(cand_step_ms) <= mean_8(ctl_step_ms)`:
+     ```sh
+     bun evals/zealot-gate/run-pretrain-speedrun.ts --manifest <campaign.json> --out-record /tmp/cand-stagec.json
+     bun evals/zealot-gate/verify-pretrain-record.ts --record /tmp/cand-stagec.json
+     ```
+   - **Append-Only Experiment Ledger:** Every screened, stacked, rejected, and promoted run (positive **and** negative) is appended to `evals/zealot-gate/pretrain_speedrun_ledger.jsonl`.
+2. **One-Shot Non-Polling Cluster Operator (`evals/zealot-gate/monitor-zealot-run.ts`):**
+   - Schedule periodic check-ins every `30–60` minutes via `/schedule` cron (**never** `sleep` loops; `--watch`/`--poll` are refused).
+   - Each one-shot invocation reads `{run_dir}/configs/latest/`, `{run_dir}/metrics.jsonl`, PJRT host liveness (`host-status.json` / exit codes), and GCS checkpoint sync timestamps (`gcs-sync.json` / `latest-checkpoint.txt`), classifying cluster health as `Healthy | Degraded | Down`:
+     - **Goodput:** `achieved_step_tokens / wall_clock_capacity` vs `>= 90%` target.
+     - **Stability & Skew:** Sequential `grad_norm` z-score spikes (`z >= 3.0`), `skipped_steps` delta, `raw` vs `ema` BPB divergence, `step0Loss` vs `ln(32768) = 10.3972 +- 0.05`, and multi-host straggler skew (`max / median <= 1.15x`).
+     - **Spot Preemption Recovery:** Detects exit `130` (`spot_preempted_exit_130`), appends a non-destructive structured Markdown block (`Step`, `Health`, `Progress: raw/ema BPB`, `Stability`, `Throughput/Goodput`, `Notes`) to `{run_dir}/STATUS.md`, and resumes from the latest verified checkpoint + cached PJRT executable when `--auto-resume-preempted` is explicitly passed:
+     ```sh
+     bun evals/zealot-gate/monitor-zealot-run.ts --run-dir <run_dir> [--auto-resume-preempted] [--sync-project-json <project.json>]
+     ```

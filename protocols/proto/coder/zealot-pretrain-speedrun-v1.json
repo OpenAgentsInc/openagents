@@ -1,0 +1,190 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "id": "zealot.pretrain-speedrun.v1",
+  "title": "Zealot Probe-15M 3-Tier Multi-Seed Pretraining Speedrun Record & Append-Only Ledger Entry",
+  "note": "Pinned profile for evals/zealot-gate/verify-pretrain-record.ts, evals/zealot-gate/run-pretrain-speedrun.ts, and evals/zealot-gate/pretrain_speedrun_ledger.jsonl (#15029, #15030).",
+  "type": "object",
+  "oneOf": [
+    { "$ref": "#/$defs/promotionRecord" },
+    { "$ref": "#/$defs/ledgerEntry" },
+    { "$ref": "#/$defs/verificationResult" }
+  ],
+  "$defs": {
+    "wsdSchedule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["warmupSteps", "stableSteps", "decaySteps", "totalSteps"],
+      "properties": {
+        "warmupSteps": { "type": "integer", "minimum": 0 },
+        "stableSteps": { "type": "integer", "minimum": 0 },
+        "decaySteps": { "type": "integer", "minimum": 1 },
+        "totalSteps": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "trialResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["trialIndex", "seed", "completedSteps", "totalSteps", "finalValBpb", "meanStepMs"],
+      "properties": {
+        "trialIndex": { "type": "integer", "minimum": 0, "maximum": 7 },
+        "seed": { "type": "integer", "minimum": 12648430, "maximum": 12648437 },
+        "completedSteps": { "type": "integer", "minimum": 1 },
+        "totalSteps": { "type": "integer", "minimum": 1 },
+        "warmupSteps": { "type": "integer", "minimum": 0 },
+        "stableSteps": { "type": "integer", "minimum": 0 },
+        "decaySteps": { "type": "integer", "minimum": 1 },
+        "finalValBpb": { "type": "number", "exclusiveMinimum": 0 },
+        "rawFinalValBpb": { "type": "number", "exclusiveMinimum": 0 },
+        "emaFinalValBpb": { "type": "number", "exclusiveMinimum": 0 },
+        "meanStepMs": { "type": "number", "exclusiveMinimum": 0 },
+        "step0Loss": { "type": "number" },
+        "skippedSteps": { "type": "integer", "minimum": 0 },
+        "dropped": { "type": "boolean" }
+      }
+    },
+    "armRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["armId", "schedule", "trials"],
+      "properties": {
+        "armId": { "type": "string", "minLength": 1 },
+        "gitSha": { "type": "string" },
+        "configDigest": { "type": "string" },
+        "declaredTrials": { "type": "integer", "const": 8 },
+        "droppedTrialSeeds": { "type": "array", "maxItems": 0, "items": { "type": "integer" } },
+        "schedule": { "$ref": "#/$defs/wsdSchedule" },
+        "trials": {
+          "type": "array",
+          "minItems": 8,
+          "maxItems": 8,
+          "items": { "$ref": "#/$defs/trialResult" }
+        }
+      }
+    },
+    "promotionRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "experimentId",
+        "createdAt",
+        "modelTarget",
+        "stage",
+        "hypothesis",
+        "control",
+        "candidate"
+      ],
+      "properties": {
+        "schemaVersion": { "const": "zealot.pretrain-speedrun.v1" },
+        "experimentId": { "type": "string", "minLength": 1 },
+        "createdAt": { "type": "string", "minLength": 10 },
+        "modelTarget": { "type": "string", "minLength": 1 },
+        "stage": { "const": "stage_c_promotion" },
+        "hypothesis": { "type": "string" },
+        "stackedFromCandidateIds": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "control": { "$ref": "#/$defs/armRecord" },
+        "candidate": { "$ref": "#/$defs/armRecord" }
+      }
+    },
+    "verificationResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "verifierReadOnly",
+        "promoted",
+        "primaryRejection",
+        "rejectionCodes",
+        "diagnostics",
+        "statistics"
+      ],
+      "properties": {
+        "schemaVersion": { "const": "zealot.pretrain-speedrun.v1" },
+        "verifierReadOnly": { "const": true },
+        "promoted": { "type": "boolean" },
+        "primaryRejection": { "type": ["string", "null"] },
+        "rejectionCodes": { "type": "array", "items": { "type": "string" } },
+        "diagnostics": { "type": "array", "items": { "type": "string" } },
+        "statistics": { "type": ["object", "null"] }
+      }
+    },
+    "ledgerEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "entryId",
+        "campaignId",
+        "recordedAt",
+        "modelTarget",
+        "executionBackend",
+        "isHardwareTrainingReceipt",
+        "stage",
+        "verdict",
+        "controlArmId",
+        "candidateArmId",
+        "hypothesis",
+        "axes",
+        "stackedFromCandidateIds",
+        "trialCount",
+        "seeds",
+        "schedule",
+        "allTrialsCompletedFullWsd",
+        "subSigmaProtected",
+        "controlMeanBpb",
+        "candidateMeanBpb",
+        "bpbImprovement",
+        "controlMeanStepMs",
+        "candidateMeanStepMs",
+        "reason",
+        "rejectionCodes"
+      ],
+      "properties": {
+        "schemaVersion": { "const": "zealot.pretrain-speedrun.v1" },
+        "entryId": { "type": "string", "minLength": 1 },
+        "campaignId": { "type": "string", "minLength": 1 },
+        "recordedAt": { "type": "string", "minLength": 10 },
+        "modelTarget": { "type": "string", "minLength": 1 },
+        "executionBackend": { "type": "string", "minLength": 1 },
+        "isHardwareTrainingReceipt": { "type": "boolean" },
+        "stage": {
+          "type": "string",
+          "enum": ["stage_a_screen", "stage_b_confirm", "stage_b_stack", "stage_c_promotion"]
+        },
+        "verdict": {
+          "type": "string",
+          "enum": [
+            "advanced_to_stage_b",
+            "rejected_stage_a",
+            "eligible_for_stacking",
+            "advanced_to_stage_c",
+            "rejected_stage_b",
+            "promoted",
+            "rejected_stage_c"
+          ]
+        },
+        "controlArmId": { "type": "string" },
+        "candidateArmId": { "type": "string" },
+        "hypothesis": { "type": "string" },
+        "axes": { "type": "array", "items": { "type": "string" } },
+        "stackedFromCandidateIds": { "type": "array", "items": { "type": "string" } },
+        "trialCount": { "type": "integer", "enum": [1, 3, 8] },
+        "seeds": { "type": "array", "items": { "type": "integer" } },
+        "schedule": { "$ref": "#/$defs/wsdSchedule" },
+        "allTrialsCompletedFullWsd": { "type": "boolean" },
+        "subSigmaProtected": { "type": "boolean" },
+        "controlMeanBpb": { "type": "number" },
+        "candidateMeanBpb": { "type": "number" },
+        "bpbImprovement": { "type": "number" },
+        "controlMeanStepMs": { "type": "number" },
+        "candidateMeanStepMs": { "type": "number" },
+        "reason": { "type": "string" },
+        "rejectionCodes": { "type": "array", "items": { "type": "string" } },
+        "stageCVerification": { "$ref": "#/$defs/verificationResult" }
+      }
+    }
+  }
+}
