@@ -1,3 +1,4 @@
+import { runDeterministicAndBioRedact } from "@openagentsinc/coalesce"
 import type {
   MobilePickedAttachment,
   MobileSseFrameEvent
@@ -139,9 +140,14 @@ export class PromptOutboxQueue {
     readonly useWorktree?: boolean | undefined
     readonly permissionMode?: string | undefined
     readonly reasoningEffort?: string | undefined
+    readonly skipOutboundRedact?: boolean | undefined
     readonly nowMs?: number | undefined
   }): OutboxPromptItem {
     const nowMs = input.nowMs ?? Date.now()
+    const safePrompt =
+      input.skipOutboundRedact === true
+        ? input.prompt
+        : scrubOutboundTextBeforeNetwork(input.prompt).scrubbedText
     const id = input.clientMessageId ?? mintClientSortableId("msg", nowMs)
     const existing = this.items.get(id)
     if (existing) return existing
@@ -150,7 +156,7 @@ export class PromptOutboxQueue {
         clientMessageId: id,
         hostId: input.hostId,
         sessionId: input.sessionId,
-        prompt: input.prompt,
+        prompt: safePrompt,
         attachments: input.attachments ? [...input.attachments] : [],
         ...(input.isNewSession ? { isNewSession: true } : {}),
         ...(input.sessionTitle ? { sessionTitle: input.sessionTitle } : {}),
@@ -172,7 +178,7 @@ export class PromptOutboxQueue {
       clientMessageId: id,
       hostId: input.hostId,
       sessionId: input.sessionId,
-      prompt: input.prompt,
+      prompt: safePrompt,
       attachments: input.attachments ? [...input.attachments] : [],
       ...(input.isNewSession ? { isNewSession: true } : {}),
       ...(input.sessionTitle ? { sessionTitle: input.sessionTitle } : {}),
@@ -826,5 +832,22 @@ export async function withHostSwitchDeadline<T>(
     ])
   } finally {
     if (timer !== undefined) clearTimeout(timer)
+  }
+}
+
+/**
+ * Scrubs clipboard pastes, share-extension payloads, or outbound cloud prompts synchronously
+ * (`< 15 ms` on-device `Zealot-Redact` / deterministic secret-scrub) before enqueueing for network send.
+ */
+export function scrubOutboundTextBeforeNetwork(text: string): {
+  readonly scrubbedText: string
+  readonly redactionCount: number
+  readonly elapsedMs: number
+} {
+  const res = runDeterministicAndBioRedact(text)
+  return {
+    scrubbedText: res.scrubbedText,
+    redactionCount: res.redactionCount,
+    elapsedMs: res.elapsedMs
   }
 }

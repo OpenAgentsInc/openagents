@@ -1,0 +1,146 @@
+#authority;
+#run_steps 150000000;
+#load "mobile-hw-policy.coax";
+
+// #authority PsionicService Mobile Bridge & Cloud /api/v1 Governance (#15055).
+// Enforces:
+//   1. 100% OpenAgents Cloud /api/v1 routing (hard-rejecting direct Google/Vertex endpoints,
+//      percent-encoded path traversal, non-numeric ports, and non-/api/v1 paths).
+//   2. Strided 2,048-token (stride 1,792) max-risk chunk count above 4,096 tokens.
+//   3. Strict non-gate law for Apple FoundationModels ("generate" & "availability" only).
+
+PMB_SINGLE_PASS_MAX_TOKENS :: 4096;
+PMB_STRIDE_WINDOW_TOKENS   :: 2048;
+PMB_STRIDE_STEP_TOKENS     :: 1792;
+PMB_MAX_STRIDE_CHUNKS      :: 64;
+
+pmb_starts_with :: (s: string, prefix: string) -> bool #effects(reads, traps) {
+  if s.count < prefix.count { return false; }
+  return s[0..<prefix.count] == prefix;
+}
+
+pmb_url_safe :: (s: string) -> bool #effects(reads, traps) {
+  if s.count == 0 || s.count > 256 { return false; }
+  for c: s {
+    if c <= 32 || c >= 127 || c == '\\' || c == '@' || c == '%' { return false; }
+  }
+  for i: 0..<s.count - 1 {
+    if s[i] == '.' && s[i + 1] == '.' { return false; }
+  }
+  return true;
+}
+
+pmb_admit_loopback_prefix :: (url: string, host_prefix: string) -> bool #effects(reads, traps) {
+  if !pmb_starts_with(url, host_prefix) { return false; }
+  i := host_prefix.count;
+  if i < url.count && url[i] == '0' { return false; } // mutant: equivalent // i == url.count gives port == 0 below
+  port := 0;
+  while i < url.count && url[i] >= '0' && url[i] <= '9' {
+    port = port * 10 + cast(int)(url[i] - '0');
+    if port > 65535 { return false; }
+    i += 1;
+  }
+  if port <= 0 { return false; } // mutant: equivalent // port is accumulated from >= 0 so port < 0 is unreachable
+  rest := url[i..<url.count];
+  return rest == "/api/v1" || pmb_starts_with(rest, "/api/v1/");
+}
+
+pmb_admit_cloud_base_url :: (is_debug: bool, url: string) -> bool #export_c #effects(reads, traps) #stack_bound(2048) {
+  if !pmb_url_safe(url) { return false; }
+  if url == "https://openagents.com/api/v1" || url == "https://staging.openagents.com/api/v1" {
+    return true;
+  }
+  if !is_debug { return false; }
+  return pmb_admit_loopback_prefix(url, "http://127.0.0.1:")
+    || pmb_admit_loopback_prefix(url, "http://localhost:");
+}
+
+pmb_gate_chunk_count :: (token_count: s64) -> s64 #export_c #effects(traps) #stack_bound(1024) {
+  if token_count <= 0 { return 0; }
+  if token_count <= PMB_SINGLE_PASS_MAX_TOKENS { return 1; }
+  rem := token_count - PMB_STRIDE_WINDOW_TOKENS;
+  extra := (rem + PMB_STRIDE_STEP_TOKENS - 1) / PMB_STRIDE_STEP_TOKENS;
+  total := 1 + extra;
+  if total > PMB_MAX_STRIDE_CHUNKS { return PMB_MAX_STRIDE_CHUNKS; } // mutant: equivalent // equal when total == PMB_MAX_STRIDE_CHUNKS
+  return total;
+}
+
+pmb_admit_apple_fm_op :: (op: string) -> bool #export_c #effects(reads) #stack_bound(1024) {
+  return op == "generate" || op == "availability";
+}
+
+#test "pmb_admit_cloud_base_url, pmb_gate_chunk_count, and pmb_admit_apple_fm_op enforce #15055 laws" {
+  #assert pmb_admit_cloud_base_url(false, "https://openagents.com/api/v1");
+  #assert pmb_admit_cloud_base_url(false, "https://staging.openagents.com/api/v1");
+  #assert !pmb_admit_cloud_base_url(true, "https://generativelanguage.googleapis.com/v1beta/models");
+  #assert !pmb_admit_cloud_base_url(true, "https://us-central1-aiplatform.googleapis.com/v1/projects/x");
+  #assert !pmb_admit_cloud_base_url(false, "http://127.0.0.1:5179/api/v1");
+  #assert pmb_admit_cloud_base_url(true, "http://127.0.0.1:5179/api/v1");
+  #assert pmb_admit_cloud_base_url(true, "http://localhost:5179/api/v1");
+  #assert pmb_admit_cloud_base_url(true, "http://127.0.0.1:1/api/v1");
+  #assert pmb_admit_cloud_base_url(true, "http://127.0.0.1:65535/api/v1");
+  #assert pmb_admit_cloud_base_url(true, "http://127.0.0.1:909/api/v1");
+  #assert !pmb_admit_cloud_base_url(true, "http://127.0.0.1:/api/v1");
+  #assert !pmb_admit_cloud_base_url(true, "http://127.0.0.1:");
+  #assert !pmb_admit_cloud_base_url(true, "http://127.0.0.1:80");
+  #assert !pmb_admit_cloud_base_url(true, "http://127.0.0.1:0/api/v1");
+  #assert !pmb_admit_cloud_base_url(true, "http://127.0.0.1:00/api/v1");
+  #assert !pmb_admit_cloud_base_url(true, "http://127.0.0.1:080/api/v1");
+  #assert !pmb_admit_cloud_base_url(true, "http://127.0.0.1::80/api/v1");
+  #assert !pmb_admit_cloud_base_url(true, "http://127.0.0.1:80:/api/v1");
+  #assert !pmb_admit_cloud_base_url(true, "http://evilhostx:5179/api/v1");
+  #assert !pmb_admit_cloud_base_url(true, "http://127.0.0.1:65536/api/v1");
+  #assert !pmb_admit_cloud_base_url(true, "http://127.0.0.1:99999999999999999999/api/v1");
+  #assert !pmb_admit_cloud_base_url(true, "http://localhost:evil.tld/api/v1");
+  #assert !pmb_admit_cloud_base_url(true, "http://127.0.0.1:5179/v1beta/models");
+  #assert !pmb_admit_cloud_base_url(true, "http://127.0.0.1:5179/api/v1x");
+  #assert !pmb_admit_cloud_base_url(true, "http://127.0.0.1:5179/api/v1/%2e%2e/v2");
+  #assert !pmb_admit_cloud_base_url(true, "http://127.0.0.1:5179/../v1");
+  #assert !pmb_admit_cloud_base_url(true, "http://user@127.0.0.1:5179/api/v1");
+  #assert !pmb_admit_cloud_base_url(true, "http://127.0.0.1:5179/api/v1/a\\b");
+  #assert !pmb_admit_cloud_base_url(true, "http://127.0.0.1:5179/api/v1/a b");
+  #assert !pmb_admit_cloud_base_url(true, "");
+  #assert !pmb_starts_with("http:/", "http://");
+  #assert pmb_starts_with("http://", "http://");
+  #assert pmb_url_safe("A");
+  #assert !pmb_url_safe("%");
+
+  space_u := [1] u8.[32];
+  bang_u  := [1] u8.[33];
+  tilde_u := [1] u8.[126];
+  del_u   := [1] u8.[127];
+  #assert !pmb_url_safe(cast(string) space_u[..]);
+  #assert pmb_url_safe(cast(string) bang_u[..]);
+  #assert pmb_url_safe(cast(string) tilde_u[..]);
+  #assert !pmb_url_safe(cast(string) del_u[..]);
+  #assert pmb_url_safe(".");
+  #assert pmb_url_safe("a.b");
+  #assert !pmb_url_safe("..");
+
+  max_u: [257] u8;
+  pfx := "http://127.0.0.1:5179/api/v1/";
+  for i: 0..<pfx.count { max_u[i] = pfx[i]; }
+  for i: pfx.count..<257 { max_u[i] = 'a'; }
+  #assert pmb_admit_cloud_base_url(true, cast(string) max_u[0..<256]);
+  #assert !pmb_admit_cloud_base_url(true, cast(string) max_u[0..<257]);
+
+  // Strided 2K pooling boundaries
+  #assert pmb_gate_chunk_count(-1) == 0;
+  #assert pmb_gate_chunk_count(0) == 0;
+  #assert pmb_gate_chunk_count(1) == 1;
+  #assert pmb_gate_chunk_count(4096) == 1;
+  #assert pmb_gate_chunk_count(4097) == 3;
+  #assert pmb_gate_chunk_count(7424) == 4;
+  #assert pmb_gate_chunk_count(7425) == 5;
+  #assert pmb_gate_chunk_count(114944) == 64;
+  #assert pmb_gate_chunk_count(114945) == 64;
+  #assert pmb_gate_chunk_count(500000) == 64;
+
+  // AppleFmRecap non-gate law
+  #assert pmb_admit_apple_fm_op("generate");
+  #assert pmb_admit_apple_fm_op("availability");
+  #assert !pmb_admit_apple_fm_op("safety_gate");
+  #assert !pmb_admit_apple_fm_op("gate");
+  #assert !pmb_admit_apple_fm_op("route");
+  #assert !pmb_admit_apple_fm_op("select");
+}

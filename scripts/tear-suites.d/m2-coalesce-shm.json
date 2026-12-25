@@ -1,0 +1,5 @@
+{
+  "model": [
+    "packages/coalesce/tests/coalesceBinarySlot.tear.ts"
+  ]
+}

@@ -117,6 +117,33 @@ export interface OpenAgentsDesktopBridge {
     ) => Promise<T>
     readonly onEvent: (listener: (event: unknown) => void) => () => void
   }
+  readonly coalesce?: {
+    readonly readBinarySlot: (
+      slotId: string,
+      expectedGen?: bigint | number | string | undefined
+    ) => Promise<{
+      readonly generation: bigint
+      readonly dtype: number
+      readonly buffer: ArrayBuffer
+      readonly flags?: number | undefined
+      readonly dim0?: number | undefined
+      readonly dim1?: number | undefined
+    }>
+    readonly writeBinarySlot?: (params: {
+      readonly slotId: string
+      readonly dtype: number
+      readonly flags?: number | undefined
+      readonly dim0?: number | undefined
+      readonly dim1?: number | undefined
+      readonly generation?: string | undefined
+      readonly payload: Uint8Array
+    }) => Promise<{
+      readonly ok: boolean
+      readonly status: number
+      readonly generation?: string | undefined
+      readonly error?: string | undefined
+    }>
+  } | undefined
 }
 
 /**
@@ -597,7 +624,14 @@ export interface LocalModelVariantSnapshot {
   readonly baseVariantId: string | null
   readonly requiresHFToken: boolean
   readonly overlayKind: "lora" | "maple" | null
-  readonly modelFamily?: "inkling-2-mini" | "qwen4-35b-a3b" | "nemotron-3.5-decision-8b" | "mistral-5-nano" | "muse-glimmer-1.5" | undefined
+  readonly modelFamily?:
+    | "inkling-2-mini"
+    | "qwen4-35b-a3b"
+    | "nemotron-3.5-decision-8b"
+    | "zealot-gate-96m"
+    | "mistral-5-nano"
+    | "muse-glimmer-1.5"
+    | undefined
   readonly gpuResidentBytes?: number | undefined
   readonly pleMmapBytes?: number | undefined
   readonly shardCount?: number | undefined

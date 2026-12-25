@@ -1,0 +1,33 @@
+{
+  "name": "@openagentsinc/coalesce",
+  "version": "0.1.0",
+  "description": "Cross-platform Effect v4 Coalesce host bridge, zero-copy psionic://shm binary slots, and unified 3-tier PsionicService SDK.",
+  "license": "SEE LICENSE IN LICENSE",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./testing/*.ts": "./src/testing/*.ts",
+    "./testing/*": "./src/testing/*.ts",
+    "./*.ts": "./src/*.ts",
+    "./*": "./src/*.ts",
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "build": "tsc --noEmit -p tsconfig.json",
+    "check": "tsc --noEmit -p tsconfig.json",
+    "check:tsrs": "effect-tsgo tsrs --noEmit -p tsconfig.json",
+    "test": "vitest run --passWithNoTests --maxWorkers=4"
+  },
+  "dependencies": {
+    "@openagentsinc/shared": "workspace:*",
+    "effect": "catalog:effect"
+  },
+  "devDependencies": {
+    "@anomaly/tear": "catalog:",
+    "@effect/vitest": "catalog:effect",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

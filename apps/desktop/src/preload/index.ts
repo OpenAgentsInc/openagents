@@ -26,6 +26,88 @@ import {
 } from "../shared/ipc.ts"
 import { GENERATED_DARKLIT_TOKENS } from "../shared/generatedDarklitTokens.ts"
 
+export const CSHM_MAGIC = "CSHM" as const
+export const CSHM_VERSION = 1 as const
+export const CSHM_HEADER_BYTES = 32 as const
+export const CSHM_MAX_SLOT_BYTES = 67_108_864 as const
+const CSHM_FLAG_PAYLOAD_CRC = 4 as const
+
+function preloadDtypeStride(dtype: number): 0 | 1 | 2 | 4 {
+  if (dtype === 0) return 1
+  if (dtype === 1 || dtype === 2) return 2
+  if (dtype === 3 || dtype === 4 || dtype === 5) return 4
+  return 0
+}
+
+function preloadFnv1a32Step(seed: number, bytes: Uint8Array): number {
+  let h = seed >>> 0
+  for (let i = 0; i < bytes.byteLength; i++) {
+    h = Math.imul((h ^ bytes[i]!) >>> 0, 0x01000193) >>> 0
+  }
+  return h >>> 0
+}
+
+export function decodePreloadCoalesceShmBuffer(framed: Uint8Array): {
+  readonly generation: bigint
+  readonly dtype: number
+  readonly flags: number
+  readonly dim0: number
+  readonly dim1: number
+  readonly buffer: ArrayBuffer
+} {
+  if (
+    !(framed instanceof Uint8Array) ||
+    framed.byteLength < CSHM_HEADER_BYTES ||
+    framed[0] !== 0x43 ||
+    framed[1] !== 0x53 ||
+    framed[2] !== 0x48 ||
+    framed[3] !== 0x4d
+  ) {
+    throw Object.assign(new Error("Invalid CSHM binary slot header."), { status: 400 })
+  }
+  const view = new DataView(framed.buffer, framed.byteOffset, framed.byteLength)
+  const version = view.getUint16(4, true)
+  const dtype = view.getUint8(6)
+  const stride = preloadDtypeStride(dtype)
+  const flags = view.getUint8(7)
+  const generation = view.getBigUint64(8, true)
+  const byteLength = view.getUint32(16, true)
+  const wantCrc = view.getUint32(20, true)
+  const dim0 = view.getUint32(24, true)
+  const dim1 = view.getUint32(28, true)
+  if (
+    version !== CSHM_VERSION ||
+    stride === 0 ||
+    flags > 7 ||
+    generation === 0n ||
+    byteLength > CSHM_MAX_SLOT_BYTES ||
+    byteLength % stride !== 0 ||
+    framed.byteLength !== CSHM_HEADER_BYTES + byteLength
+  ) {
+    throw Object.assign(new Error("Malformed CSHM frame bounds, dtype, flags, or alignment."), {
+      status: 400
+    })
+  }
+  const payload = framed.subarray(CSHM_HEADER_BYTES, CSHM_HEADER_BYTES + byteLength)
+  let gotCrc = preloadFnv1a32Step(0x811c9dc5, framed.subarray(0, 20))
+  if ((flags & CSHM_FLAG_PAYLOAD_CRC) !== 0) {
+    gotCrc = preloadFnv1a32Step(gotCrc, payload)
+  }
+  if (gotCrc !== wantCrc) {
+    throw Object.assign(new Error("CSHM fnv1a32 integrity checksum mismatch."), { status: 400 })
+  }
+  const out = new Uint8Array(byteLength)
+  out.set(payload)
+  return {
+    generation,
+    dtype,
+    flags,
+    dim0,
+    dim1,
+    buffer: out.buffer
+  }
+}
+
 const fallbackBootstrapState: DesktopBootstrapState = {
   bridgeVersion: DESKTOP_BRIDGE_VERSION,
   origin: "openagents://app",
@@ -346,6 +428,42 @@ if (trustedBootstrap) {
           ideEventListeners.delete(listener)
           unsubIpc()
         }
+      }
+    },
+    coalesce: {
+      readBinarySlot: async (slotId, expectedGen) => {
+        const normalizedGen =
+          expectedGen === undefined
+            ? "0"
+            : typeof expectedGen === "bigint"
+              ? expectedGen.toString(10)
+              : String(expectedGen)
+        const raw = (await ipcRenderer.invoke(OA_IPC.COALESCE_SHM_READ, {
+          slotId,
+          expectedGen: normalizedGen
+        })) as {
+          readonly ok?: boolean
+          readonly status?: number
+          readonly activeGen?: string
+          readonly framedBytes?: Uint8Array
+          readonly error?: string
+        }
+        if (!raw?.ok || !raw.framedBytes) {
+          throw Object.assign(new Error(raw?.error ?? `SHM slot ${slotId} unavailable`), {
+            status: raw?.status ?? 404,
+            ...(raw?.activeGen !== undefined ? { activeGen: BigInt(raw.activeGen) } : {})
+          })
+        }
+        return decodePreloadCoalesceShmBuffer(raw.framedBytes)
+      },
+      writeBinarySlot: async (params) => {
+        const res = (await ipcRenderer.invoke(OA_IPC.COALESCE_SHM_WRITE, params)) as {
+          readonly ok: boolean
+          readonly status: number
+          readonly generation?: string
+          readonly error?: string
+        }
+        return res
       }
     },
     ideGitDiffAll: (params?: {

@@ -147,7 +147,9 @@ export const OA_IPC = {
   MCP_APP_TERMINATED: "oa:desktop:mcp-app-terminated",
   MCP_APP_GRANT_SUBFRAME_GESTURE: "oa:desktop:mcp-app-grant-subframe-gesture",
   REGISTER_INLINE_MCP_APP_HTML: "oa:desktop:register-inline-mcp-app-html",
-  STREAM_PORT: "oa:desktop:stream-port"
+  STREAM_PORT: "oa:desktop:stream-port",
+  COALESCE_SHM_READ: "oa:desktop:coalesce-shm-read",
+  COALESCE_SHM_WRITE: "oa:desktop:coalesce-shm-write"
 } as const
 
 export const DEFAULT_STREAM_COALESCE_MS = 16 as const

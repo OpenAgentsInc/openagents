@@ -26,6 +26,7 @@
   },
   "dependencies": {
     "@openagentsinc/agent": "workspace:*",
+    "@openagentsinc/coalesce": "workspace:*",
     "@openagentsinc/shared": "workspace:*",
     "@openagentsinc/ui": "workspace:*",
     "@openagentsinc/voice": "workspace:*",

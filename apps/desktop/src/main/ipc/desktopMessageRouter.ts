@@ -21,6 +21,7 @@ import {
 import { isSmokeExitEnabled } from "../smoke/smokeEnv.ts"
 import type { IpcMessageSenderLike } from "../windows/scheme.ts"
 import { handleDesktopAuthMessage } from "./auth.ts"
+import { getDefaultDesktopCoalesceSlotStore } from "./coalesceBinaryIpc.ts"
 import { handleSkillsIdeInvoke, isSkillsIdeMethod } from "./skillsIpc.ts"
 import { handleEnrolledDesktopConsultRead } from "../mcp/proConsultReadHandler.ts"
 import { ProInteractionResumeBridge } from "../mcp/proInteractionResumeBridge.ts"
@@ -714,6 +715,20 @@ export function handleDesktopMessageWithContext(
           }
         )
         if (id) replyRpc(id, out as unknown as Record<string, unknown>)
+        return
+      }
+      if (method === "coalesce.shm.status") {
+        const slotId = typeof body["slotId"] === "string" ? body["slotId"] : ""
+        const snap = getDefaultDesktopCoalesceSlotStore().readSlot(slotId, 0n)
+        if (id) {
+          replyRpc(id, {
+            ok: snap.ok,
+            status: snap.status,
+            slotId,
+            ...(snap.generation !== undefined ? { generation: snap.generation } : {}),
+            ...(snap.dtype !== undefined ? { dtype: snap.dtype } : {})
+          })
+        }
         return
       }
       if (method.startsWith("localModel")) {

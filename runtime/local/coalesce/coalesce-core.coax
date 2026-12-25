@@ -1,0 +1,291 @@
+#authority;
+#run_steps 250000000;
+#load "shm-slot.coax";
+#load "oa3e-transport.coax";
+#load "ota-pmu1.coax";
+#load "@coax/gpu/frame.coax";
+#load "@coax/gpu/registry.coax";
+
+// Canonical #authority Coalesce C11 Core (`libcoalesce_core`, #15054).
+// Unifies symmetric 42/42 control RPC admission, custom scheme & asset extension
+// confinement, root-only transitive capability grant checks, zero-base64 `CSHM`
+// binary slot validation, OA3E v3 transport fences, and PMU1/PSB1 OTA guards.
+
+coalesce_schema_id :: () -> string #export_c #pure {
+  return "oa.psionic.mobile.v1";
+}
+
+coalesce_ascii_lower :: (c: u8) -> u8 #effects(traps) {
+  if c >= 'A' && c <= 'Z' { return c + 32; }
+  return c;
+}
+
+coalesce_ends_with_ci :: (s: string, lower_suffix: string) -> bool #effects(reads, traps) {
+  if s.count < lower_suffix.count { return false; }
+  start := s.count - lower_suffix.count;
+  for i: 0..<lower_suffix.count {
+    if coalesce_ascii_lower(s[start + i]) != lower_suffix[i] { return false; }
+  }
+  return true;
+}
+
+coalesce_seg_has_forbidden_ext :: (seg: string) -> bool #effects(reads, traps) {
+  return coalesce_ends_with_ci(seg, ".wasm")
+    || coalesce_ends_with_ci(seg, ".dylib")
+    || coalesce_ends_with_ci(seg, ".so")
+    || coalesce_ends_with_ci(seg, ".dex")
+    || coalesce_ends_with_ci(seg, ".jar")
+    || coalesce_ends_with_ci(seg, ".framework")
+    || coalesce_ends_with_ci(seg, ".metallib");
+}
+
+coalesce_has_forbidden_ext :: (path: string) -> bool #export_c #effects(reads, traps) {
+  for i: 0..<path.count { // mutant: equivalent // path[0..<0] is "" which is never forbidden
+    if path[i] == '/' && coalesce_seg_has_forbidden_ext(path[0..<i]) { return true; }
+  }
+  return coalesce_seg_has_forbidden_ext(path);
+}
+
+coalesce_path_safe :: (path: string) -> bool #export_c #effects(reads, traps) {
+  if path.count <= 0 || path.count > 512 { return false; } // mutant: equivalent // safe Coax strings have count >= 0; <= 0 guards raw C coax_string callers
+  for c: path {
+    if c <= 32 || c >= 127 || c == '\\' || c == '%' { return false; }
+  }
+  if path[path.count - 1] == '.' { return false; }
+  seg_start := 0;
+  for i: 0..<path.count {
+    if path[i] == '/' {
+      seg := path[seg_start..<i];
+      if seg.count == 0 || seg == "." { return false; }
+      seg_start = i + 1;
+    }
+  }
+  if seg_start == path.count { return false; }
+  for i: 0..<path.count - 1 { // mutant: equivalent // i = path.count - 2 requires path[path.count - 1] == '.', already rejected above
+    if path[i] == '.' && path[i + 1] == '.' { return false; }
+  }
+  return true;
+}
+
+// Closed allowlist of all 49 control-plane RPC methods (`oa.psionic.mobile.v1`).
+coalesce_admit_rpc :: (method: string) -> bool #export_c #effects(reads, traps) {
+  return method == "boot.getInitSnapshot"
+    || method == "boot.markInteractive"
+    || method == "core.ping"
+    || method == "device.haptic"
+    || method == "hosts.list"
+    || method == "hosts.previewPair"
+    || method == "hosts.redeemPair"
+    || method == "hosts.remove"
+    || method == "hosts.race"
+    || method == "hosts.diagnose"
+    || method == "hosts.discoverLan"
+    || method == "media.pickAttachments"
+    || method == "media.listRecentPhotos"
+    || method == "media.pickRecentPhoto"
+    || method == "pair.scanQr"
+    || method == "search.fuzzyRank"
+    || method == "share.drainPending"
+    || method == "transport.request"
+    || method == "transport.openSse"
+    || method == "transport.closeSse"
+    || method == "ota.getStatus"
+    || method == "ota.checkAndStage"
+    || method == "ota.applyStaged"
+    || method == "auth.startOAuthPkce"
+    || method == "auth.passkeyPrf"
+    || method == "auth.cloudVault"
+    || method == "preview.open"
+    || method == "preview.close"
+    || method == "voice.startDuplex"
+    || method == "voice.stopDuplex"
+    || method == "liveActivity.update"
+    || method == "device.openExternalUrl"
+    || method == "device.shareFile"
+    || method == "zealot.getStatus"
+    || method == "zealot.download"
+    || method == "zealot.load"
+    || method == "zealot.unload"
+    || method == "zealot.deleteModel"
+    || method == "zealot.probe"
+    || method == "zealot.runBench"
+    || method == "gpu.surface.set"
+    || method == "pair.openNative"
+    || method == "voice.getStatus"
+    || method == "voice.prepareModel"
+    || method == "voice.deleteModel"
+    || method == "voice.dictationStart"
+    || method == "voice.dictationFinish"
+    || method == "voice.dictationCancel"
+    || method == "voice.setVocabulary";
+}
+
+coalesce_admit_scheme_path :: (host: string, rel_path: string) -> bool #export_c #effects(reads, traps) {
+  if host == "shm" {
+    return coalesce_admit_shm_slot_id(rel_path);
+  }
+  return (host == "app" || host == "appassets.psionic.openagents.com")
+    && coalesce_path_safe(rel_path)
+    && !coalesce_has_forbidden_ext(rel_path);
+}
+
+// Root-only transitive capability grant admission (`Grant { via: [...] }`):
+// `granted_line` has format `<via0>/<via1>:capA,capB` and `request_via` must match
+// the exact hop chain while `capability` appears as a full comma-delimited token.
+coalesce_admit_capability_grant :: (
+  granted_via: string,
+  granted_caps_csv: string,
+  request_via: string,
+  capability: string
+) -> bool #export_c #effects(reads, traps) {
+  if granted_via.count <= 0 || capability.count <= 0 { return false; } // mutant: equivalent // safe Coax strings have count >= 0; <= 0 guards raw C coax_string callers
+  if granted_via != request_via { return false; }
+  tok_start := 0;
+  for i: 0..<granted_caps_csv.count {
+    if granted_caps_csv[i] == ',' {
+      if granted_caps_csv[tok_start..<i] == capability { return true; }
+      tok_start = i + 1;
+    }
+  }
+  return granted_caps_csv[tok_start..<granted_caps_csv.count] == capability;
+}
+
+// Admits a native Metal/Vulkan Tier-2 underlay frame against @coax/gpu/{frame,registry}.coax
+// resource word budgets and pass draw-call caps before GPU submission (#15054 / #15056).
+coalesce_admit_gpu_underlay_frame :: (
+  draw_calls: s32,
+  upload_bytes: s64,
+  max_draws: s32,
+  max_upload_bytes: s64
+) -> bool #export_c #effects(all) {
+  lim := RenderFrameLimits.{
+    max_width = 1, // mutant: equivalent // render_frame_limits_ok admits 1..65536
+    max_height = 1, // mutant: equivalent // render_frame_limits_ok admits 1..65536
+    max_draws = cast(int)max_draws
+  };
+  if !render_frame_limits_ok(lim) {
+    return false;
+  }
+  if draw_calls < 0 || draw_calls > max_draws || upload_bytes < 0 || upload_bytes > max_upload_bytes {
+    return false;
+  }
+  return max_upload_bytes == 0 || rr_buffer_words(max_upload_bytes) >= 1; // mutant: equivalent // rr_buffer_words returns -1 or >= 1 (never 0)
+}
+
+#test "coalesce_admit_rpc admits all 49 locked RPCs and rejects unknown methods" {
+  #assert coalesce_schema_id() == "oa.psionic.mobile.v1";
+  rpcs := [49]string.[
+    "boot.getInitSnapshot", "boot.markInteractive", "core.ping", "device.haptic",
+    "hosts.list", "hosts.previewPair", "hosts.redeemPair", "hosts.remove",
+    "hosts.race", "hosts.diagnose", "hosts.discoverLan", "media.pickAttachments",
+    "media.listRecentPhotos", "media.pickRecentPhoto", "pair.scanQr", "search.fuzzyRank",
+    "share.drainPending", "transport.request", "transport.openSse", "transport.closeSse",
+    "ota.getStatus", "ota.checkAndStage", "ota.applyStaged", "auth.startOAuthPkce",
+    "auth.passkeyPrf", "auth.cloudVault", "preview.open", "preview.close",
+    "voice.startDuplex", "voice.stopDuplex", "liveActivity.update", "device.openExternalUrl",
+    "device.shareFile", "zealot.getStatus", "zealot.download", "zealot.load",
+    "zealot.unload", "zealot.deleteModel", "zealot.probe", "zealot.runBench",
+    "gpu.surface.set", "pair.openNative", "voice.getStatus", "voice.prepareModel",
+    "voice.deleteModel", "voice.dictationStart", "voice.dictationFinish",
+    "voice.dictationCancel", "voice.setVocabulary"
+  ];
+  for rpc: rpcs {
+    #assert coalesce_admit_rpc(rpc);
+  }
+  #assert !coalesce_admit_rpc("");
+  #assert !coalesce_admit_rpc("shell.exec");
+  #assert !coalesce_admit_rpc("gpu.surface.delete");
+}
+
+#test "coalesce_admit_scheme_path and path safety guard app, appassets, and shm hosts" {
+  #assert coalesce_admit_scheme_path("app", "index.html");
+  #assert coalesce_admit_scheme_path("app", "assets/orb.wgsl");
+  #assert coalesce_admit_scheme_path("appassets.psionic.openagents.com", "assets/app.js");
+  #assert coalesce_admit_scheme_path("shm", "psionic.embed.0");
+  #assert !coalesce_admit_scheme_path("shm", "nested/slot");
+  #assert !coalesce_admit_scheme_path("evil", "index.html");
+
+  #assert !coalesce_admit_scheme_path("app", "");
+  #assert !coalesce_admit_scheme_path("app", "/index.html");
+  #assert !coalesce_admit_scheme_path("app", "assets//app.js");
+  #assert !coalesce_admit_scheme_path("app", "./index.html");
+  #assert !coalesce_admit_scheme_path("app", "assets/./app.js");
+  #assert !coalesce_admit_scheme_path("app", "assets/");
+  #assert !coalesce_admit_scheme_path("app", "index.");
+  #assert !coalesce_admit_scheme_path("app", "../secret");
+  #assert !coalesce_admit_scheme_path("app", "a..b/c");
+  #assert !coalesce_admit_scheme_path("app", "a\\b");
+  #assert !coalesce_admit_scheme_path("app", "a%2fb");
+  #assert !coalesce_admit_scheme_path("app", "a b");
+  del_p := [2]u8.['a', 127];
+  #assert !coalesce_path_safe(cast(string)del_p[..]);
+  p512: [512]u8;
+  p513: [513]u8;
+  for i: 0..<512 { p512[i] = 'a'; p513[i] = 'a'; }
+  p513[512] = 'a';
+  #assert coalesce_path_safe(cast(string)p512[..]);
+  #assert !coalesce_path_safe(cast(string)p513[..]);
+
+  #assert coalesce_ascii_lower('Z') == 'z' && coalesce_ascii_lower('[') == '[' && coalesce_ascii_lower('@') == '@';
+  #assert coalesce_has_forbidden_ext("k.wasm") && coalesce_has_forbidden_ext("k.WASM");
+  #assert coalesce_has_forbidden_ext("k.dylib") && coalesce_has_forbidden_ext("k.DYLIB");
+  #assert coalesce_has_forbidden_ext("k.so") && coalesce_has_forbidden_ext("k.SO") && coalesce_has_forbidden_ext(".so");
+  #assert coalesce_has_forbidden_ext("k.dex") && coalesce_has_forbidden_ext("k.DEX");
+  #assert coalesce_has_forbidden_ext("k.jar") && coalesce_has_forbidden_ext("k.JAR");
+  #assert coalesce_has_forbidden_ext("k.framework") && coalesce_has_forbidden_ext("k.FRAMEWORK");
+  #assert coalesce_has_forbidden_ext("k.metallib") && coalesce_has_forbidden_ext("k.METALLIB");
+  #assert coalesce_has_forbidden_ext(".so/x") && coalesce_has_forbidden_ext("Frameworks/Evil.framework/Info.json");
+  #assert !coalesce_has_forbidden_ext("a") && !coalesce_has_forbidden_ext("aso") && !coalesce_has_forbidden_ext("index.wgsl");
+  #assert coalesce_admit_scheme_path("app", "a!b.js");
+  #assert !coalesce_admit_scheme_path("app", "payload.wasm");
+  #assert !coalesce_admit_scheme_path("app", "payload.metallib");
+  #assert !coalesce_admit_scheme_path("app", "Frameworks/Evil.framework/Info.json");
+}
+
+#test "coalesce_admit_gpu_underlay_frame enforces @coax/gpu/{frame,registry}.coax draw and upload word limits" {
+  #assert coalesce_admit_gpu_underlay_frame(0, 0, 0, 0);
+  #assert coalesce_admit_gpu_underlay_frame(8, 1024, 8, 1024);
+  #assert coalesce_admit_gpu_underlay_frame(4, 16384, 32, 1048576);
+  #assert coalesce_admit_gpu_underlay_frame(65536, 4294967296, 65536, 4294967296);
+  #assert coalesce_admit_gpu_underlay_frame(0, 1, 1, 1);
+  #assert !coalesce_admit_gpu_underlay_frame(-1, 0, 8, 1024);
+  #assert !coalesce_admit_gpu_underlay_frame(0, 0, -1, 1024);
+  #assert !coalesce_admit_gpu_underlay_frame(9, 0, 8, 1024);
+  #assert !coalesce_admit_gpu_underlay_frame(0, 0, 65537, 1024);
+  #assert !coalesce_admit_gpu_underlay_frame(0, -1, 8, 1024);
+  #assert !coalesce_admit_gpu_underlay_frame(0, 0, 8, -1);
+  #assert !coalesce_admit_gpu_underlay_frame(0, 1025, 8, 1024);
+  #assert !coalesce_admit_gpu_underlay_frame(0, 0, 8, 4294967297);
+}
+
+#test "coalesce_admit_capability_grant enforces exact root-only via chains and comma tokens" {
+  #assert coalesce_admit_capability_grant(
+    "ui/pair-sheet",
+    "camera,gpu.nativeUnderlay",
+    "ui/pair-sheet",
+    "camera"
+  );
+  #assert coalesce_admit_capability_grant(
+    "ui/pair-sheet",
+    "camera,gpu.nativeUnderlay",
+    "ui/pair-sheet",
+    "gpu.nativeUnderlay"
+  );
+  #assert !coalesce_admit_capability_grant(
+    "ui/pair-sheet",
+    "camera,gpu.nativeUnderlay",
+    "ui/untrusted-plugin",
+    "camera"
+  );
+  #assert !coalesce_admit_capability_grant(
+    "ui/pair-sheet",
+    "camera,gpu.nativeUnderlay",
+    "ui/pair-sheet",
+    "biometrics"
+  );
+  #assert !coalesce_admit_capability_grant("", "camera", "", "camera");
+  #assert !coalesce_admit_capability_grant("ui/pair-sheet", "", "ui/pair-sheet", "");
+  #assert !coalesce_admit_capability_grant("ui/pair-sheet", "cam", "ui/pair-sheet", "camera");
+  #assert coalesce_admit_capability_grant("v", ",cam", "v", "cam");
+  #assert !coalesce_admit_capability_grant("v", ",cam", "v", "other");
+}

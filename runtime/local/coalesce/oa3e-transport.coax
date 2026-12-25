@@ -1,0 +1,259 @@
+#authority;
+
+// Generalized #authority Coalesce OA3E v3 PQ transport admission, candidate URL
+// confinement, Unicode Bidi host-label spoofing defense, authenticated ServerLink
+// race winner arbitration, and 64-slot sliding replay-window sequence fence (#15054).
+
+OA3E_WIRE_MAGIC_0 :: cast(u8)0x4F; // 'O'
+OA3E_WIRE_MAGIC_1 :: cast(u8)0x41; // 'A'
+OA3E_WIRE_MAGIC_2 :: cast(u8)0x33; // '3'
+OA3E_WIRE_MAGIC_3 :: cast(u8)0x45; // 'E'
+OA3E_WIRE_VERSION :: cast(u8)3;
+OA3E_SUITE_X25519_MLKEM768_AES256GCM    :: cast(u8)1;
+OA3E_SUITE_X25519_MLKEM768_XCHACHA20    :: cast(u8)2;
+OA3E_SUITE_X25519_MLKEM1024_XCHACHA20   :: cast(u8)3;
+OA3E_HEADER_MIN_BYTES :: 28;
+OA3E_AEAD_TAG_BYTES   :: 16;
+
+coalesce_starts_with :: (s: string, prefix: string) -> bool #effects(reads, traps) {
+  if s.count < prefix.count { return false; }
+  return s[0..<prefix.count] == prefix;
+}
+
+// Rejects empty/oversized labels, ASCII controls, and UTF-8 Bidi overrides/isolates
+// (U+061C = D8 9C; U+200E..200F = E2 80 8E..8F; U+202A..202E = E2 80 AA..AE;
+// U+2066..2069 = E2 81 A6..A9).
+coalesce_label_is_clean :: (label: string) -> bool #export_c #effects(reads, traps) {
+  if label.count <= 0 || label.count > 64 { return false; } // mutant: equivalent // safe Coax strings have count >= 0; <= 0 guards raw C coax_string callers
+  for c: label {
+    if c < 32 || c == 127 { return false; }
+  }
+  for i: 0..<label.count - 1 {
+    if label[i] == 0xD8 && label[i + 1] == 0x9C { return false; }
+  }
+  if label.count >= 3 {
+    for i: 0..<label.count - 2 {
+      b0 := label[i];
+      b1 := label[i + 1];
+      b2 := label[i + 2];
+      if b0 == 0xE2 && b1 == 0x80 {
+        if b2 == 0x8E || b2 == 0x8F || (b2 >= 0xAA && b2 <= 0xAE) { return false; }
+      }
+      if b0 == 0xE2 && b1 == 0x81 && b2 >= 0xA6 && b2 <= 0xA9 { return false; }
+    }
+  }
+  return true;
+}
+
+coalesce_admit_candidate_url :: (url: string) -> bool #export_c #effects(reads, traps) {
+  if url.count < 10 || url.count > 512 { return false; }
+  is_https := coalesce_starts_with(url, "https://");
+  if !is_https && !coalesce_starts_with(url, "http://") { return false; }
+  auth_start := ifx is_https then 8 else 7;
+  first_host := url[auth_start];
+  if first_host == '/' || first_host == ':' || first_host == '?' || first_host == '#' {
+    return false;
+  }
+  for c: url {
+    if c <= 32 || c >= 127 || c == '\\' || c == '@' { return false; }
+  }
+  return true;
+}
+
+coalesce_should_replace_winner :: (
+  has_current: bool,
+  cur_rtt_ms: int,
+  cand_authed: bool,
+  cand_server_match: bool,
+  cand_rtt_ms: int
+) -> bool #export_c #pure {
+  if !cand_authed || !cand_server_match { return false; }
+  if cand_rtt_ms < 0 || cand_rtt_ms > 3500 { return false; }
+  if !has_current { return true; }
+  return cand_rtt_ms < cur_rtt_ms;
+}
+
+// 64-packet sliding anti-replay window fence for OA3E chunk/frame sequences.
+// `seq` must be >= 1. Returns updated `(high_seq, window_mask)` via `ReplayAdvance`.
+ReplayAdvance :: struct {
+  admitted: bool;
+  next_high_seq: u64;
+  next_mask: u64;
+}
+
+coalesce_admit_replay_seq :: (
+  high_seq: u64,
+  window_mask: u64,
+  seq: u64
+) -> ReplayAdvance #export_c #effects(traps) {
+  rejected := ReplayAdvance.{ admitted = false, next_high_seq = high_seq, next_mask = window_mask };
+  if seq == 0 { return rejected; }
+  if seq > high_seq {
+    shift := seq - high_seq;
+    next_mask: u64 = ifx shift >= 64 then 1 else ((window_mask << shift) | 1);
+    return ReplayAdvance.{
+      admitted = true,
+      next_high_seq = seq,
+      next_mask = next_mask
+    };
+  }
+  diff := high_seq - seq;
+  if diff >= 64 { return rejected; }
+  bit: u64 = cast(u64)1 << diff;
+  if (window_mask & bit) != 0 { return rejected; }
+  return ReplayAdvance.{
+    admitted = true,
+    next_high_seq = high_seq,
+    next_mask = window_mask | bit
+  };
+}
+
+// Validates an OA3E v3 hybrid X25519 + ML-KEM-768/1024 frame envelope header + AEAD tag presence.
+coalesce_admit_oa3e_envelope :: (frame: [] const u8) -> bool #export_c #effects(reads, traps) {
+  if frame.count < OA3E_HEADER_MIN_BYTES + OA3E_AEAD_TAG_BYTES { return false; }
+  if frame[0] != OA3E_WIRE_MAGIC_0
+    || frame[1] != OA3E_WIRE_MAGIC_1
+    || frame[2] != OA3E_WIRE_MAGIC_2
+    || frame[3] != OA3E_WIRE_MAGIC_3
+  {
+    return false;
+  }
+  if frame[4] != OA3E_WIRE_VERSION { return false; }
+  suite := frame[5];
+  if suite < OA3E_SUITE_X25519_MLKEM768_AES256GCM || suite > OA3E_SUITE_X25519_MLKEM1024_XCHACHA20 {
+    return false;
+  }
+  recipients := frame[6];
+  return recipients >= 1 && recipients <= 16;
+}
+
+#test "coalesce_label_is_clean, candidate URL, and race winner enforce Bidi and anti-spoofing invariants" {
+  #assert coalesce_starts_with("http://", "http://") && !coalesce_starts_with("http://", "https://");
+  #assert coalesce_label_is_clean("Mac Studio M4");
+  s64 := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+  s65 := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0";
+  #assert coalesce_label_is_clean(s64);
+  #assert !coalesce_label_is_clean(s65);
+  #assert !coalesce_label_is_clean("");
+  ctrl := [2]u8.[0x41, 0x1F];
+  del := [2]u8.[0x41, 0x7F];
+  sp := [2]u8.[0x41, 0x20];
+  alm0 := [2]u8.[0xD8, 0x9C];
+  alm := [3]u8.[0x41, 0xD8, 0x9C];
+  d8_only := [2]u8.[0xD8, 0x41];
+  c9_only := [2]u8.[0x41, 0x9C];
+  lrm3 := [3]u8.[0xE2, 0x80, 0x8E];
+  lrm := [4]u8.[0x41, 0xE2, 0x80, 0x8E];
+  rlm := [4]u8.[0x41, 0xE2, 0x80, 0x8F];
+  zwj := [4]u8.[0x41, 0xE2, 0x80, 0x8D];
+  rlo_lo := [4]u8.[0x41, 0xE2, 0x80, 0xAA];
+  rlo_hi := [4]u8.[0x41, 0xE2, 0x80, 0xAE];
+  rlo_in := [4]u8.[0x41, 0xE2, 0x80, 0xA9];
+  rlo_af := [4]u8.[0x41, 0xE2, 0x80, 0xAF];
+  iso_lo := [4]u8.[0x41, 0xE2, 0x81, 0xA6];
+  iso_hi := [4]u8.[0x41, 0xE2, 0x81, 0xA9];
+  iso_lo1 := [4]u8.[0x41, 0xE2, 0x81, 0xA5];
+  iso_hi1 := [4]u8.[0x41, 0xE2, 0x81, 0xAA];
+  two_ok := [2]u8.[0x41, 0x42];
+  three_ok := [3]u8.[0x41, 0x42, 0x43];
+  #assert coalesce_label_is_clean(cast(string)sp[..]);
+  #assert coalesce_label_is_clean(cast(string)two_ok[..]);
+  #assert coalesce_label_is_clean(cast(string)three_ok[..]);
+  #assert coalesce_label_is_clean(cast(string)d8_only[..]);
+  #assert coalesce_label_is_clean(cast(string)c9_only[..]);
+  #assert !coalesce_label_is_clean(cast(string)ctrl[..]);
+  #assert !coalesce_label_is_clean(cast(string)del[..]);
+  #assert !coalesce_label_is_clean(cast(string)alm0[..]);
+  #assert !coalesce_label_is_clean(cast(string)alm[..]);
+  #assert !coalesce_label_is_clean(cast(string)lrm3[..]);
+  #assert !coalesce_label_is_clean(cast(string)lrm[..]);
+  #assert !coalesce_label_is_clean(cast(string)rlm[..]);
+  #assert coalesce_label_is_clean(cast(string)zwj[..]);
+  #assert !coalesce_label_is_clean(cast(string)rlo_lo[..]);
+  #assert !coalesce_label_is_clean(cast(string)rlo_hi[..]);
+  #assert coalesce_label_is_clean(cast(string)rlo_in[..]);
+  #assert coalesce_label_is_clean(cast(string)rlo_af[..]);
+  #assert !coalesce_label_is_clean(cast(string)iso_lo[..]);
+  #assert !coalesce_label_is_clean(cast(string)iso_hi[..]);
+  #assert coalesce_label_is_clean(cast(string)iso_lo1[..]);
+  #assert coalesce_label_is_clean(cast(string)iso_hi1[..]);
+
+  #assert coalesce_admit_candidate_url("http://192.168.1.5:49375");
+  #assert coalesce_admit_candidate_url("https://host.tailnet.ts.net/!ok");
+  #assert coalesce_admit_candidate_url("http://abc");
+  #assert !coalesce_admit_candidate_url("http://ab");
+  #assert !coalesce_admit_candidate_url("ftp://192.168.1.5:49375");
+  #assert !coalesce_admit_candidate_url("http:///path");
+  #assert !coalesce_admit_candidate_url("https://:443");
+  #assert !coalesce_admit_candidate_url("https://?x=1");
+  #assert !coalesce_admit_candidate_url("https://#frag");
+  #assert !coalesce_admit_candidate_url("https://user@host.example.com");
+  #assert !coalesce_admit_candidate_url("https://host.example.com\\evil");
+  #assert !coalesce_admit_candidate_url("https://host.example.com/ a");
+  del_url := [11]u8.['h', 't', 't', 'p', ':', '/', '/', 'a', 'b', 'c', 127];
+  #assert !coalesce_admit_candidate_url(cast(string)del_url[..]);
+  u512: [512]u8;
+  u513: [513]u8;
+  pfx := "https://a.";
+  for i: 0..<10 { u512[i] = pfx[i]; u513[i] = pfx[i]; }
+  for i: 10..<512 { u512[i] = 'x'; u513[i] = 'x'; }
+  u513[512] = 'x';
+  #assert coalesce_admit_candidate_url(cast(string)u512[..]);
+  #assert !coalesce_admit_candidate_url(cast(string)u513[..]);
+
+  #assert coalesce_should_replace_winner(false, 0, true, true, 0);
+  #assert coalesce_should_replace_winner(false, 0, true, true, 3500);
+  #assert !coalesce_should_replace_winner(false, 0, true, true, -1);
+  #assert !coalesce_should_replace_winner(false, 0, true, true, 3501);
+  #assert !coalesce_should_replace_winner(false, 0, false, true, 10);
+  #assert !coalesce_should_replace_winner(false, 0, true, false, 10);
+  #assert coalesce_should_replace_winner(true, 20, true, true, 19);
+  #assert !coalesce_should_replace_winner(true, 20, true, true, 20);
+}
+
+#test "coalesce_admit_replay_seq and coalesce_admit_oa3e_envelope enforce replay and suite fences" {
+  #assert !coalesce_admit_replay_seq(0, 0, 0).admitted;
+  r1 := coalesce_admit_replay_seq(0, 0, 1);
+  #assert r1.admitted && r1.next_high_seq == 1 && r1.next_mask == 1;
+  // Duplicate rejected
+  #assert !coalesce_admit_replay_seq(r1.next_high_seq, r1.next_mask, 1).admitted;
+  // Jump by 3
+  r4 := coalesce_admit_replay_seq(r1.next_high_seq, r1.next_mask, 4);
+  #assert r4.admitted && r4.next_high_seq == 4 && r4.next_mask == 9;
+  // Out-of-order seq 2 admitted once, rejected second time
+  r2 := coalesce_admit_replay_seq(r4.next_high_seq, r4.next_mask, 2);
+  #assert r2.admitted && r2.next_high_seq == 4 && r2.next_mask == 13;
+  #assert !coalesce_admit_replay_seq(r2.next_high_seq, r2.next_mask, 2).admitted;
+  // Boundary: diff == 63 admitted, diff == 64 rejected, shift == 64 clears old mask
+  r65 := coalesce_admit_replay_seq(1, 1, 65);
+  #assert r65.admitted && r65.next_high_seq == 65 && r65.next_mask == 1;
+  r64 := coalesce_admit_replay_seq(1, 1, 64);
+  #assert r64.admitted && r64.next_high_seq == 64 && (r64.next_mask & (cast(u64)1 << 63)) != 0;
+  #assert !coalesce_admit_replay_seq(65, 1, 1).admitted;
+  #assert coalesce_admit_replay_seq(65, 1, 2).admitted;
+
+  env: [44]u8;
+  env[0] = 0x4F; env[1] = 0x41; env[2] = 0x33; env[3] = 0x45;
+  env[4] = 3;
+  env[5] = 1;
+  env[6] = 1;
+  #assert coalesce_admit_oa3e_envelope(env[..]);
+  env[5] = 3; env[6] = 16;
+  #assert coalesce_admit_oa3e_envelope(env[..]);
+  #assert !coalesce_admit_oa3e_envelope(env[0..<43]);
+  for m: 0..<4 {
+    bad := env;
+    bad[m] ^= 1;
+    #assert !coalesce_admit_oa3e_envelope(bad[..]);
+  }
+  bad_v := env; bad_v[4] = 2;
+  #assert !coalesce_admit_oa3e_envelope(bad_v[..]);
+  bad_s0 := env; bad_s0[5] = 0;
+  #assert !coalesce_admit_oa3e_envelope(bad_s0[..]);
+  bad_s4 := env; bad_s4[5] = 4;
+  #assert !coalesce_admit_oa3e_envelope(bad_s4[..]);
+  bad_r0 := env; bad_r0[6] = 0;
+  #assert !coalesce_admit_oa3e_envelope(bad_r0[..]);
+  bad_r17 := env; bad_r17[6] = 17;
+  #assert !coalesce_admit_oa3e_envelope(bad_r17[..]);
+}

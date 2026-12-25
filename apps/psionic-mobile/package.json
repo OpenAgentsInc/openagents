@@ -14,6 +14,7 @@
     "ota:publish": "node scripts/publish-ota.mjs --gcs-bucket gs://openagentsgemini-cli-releases/psionic-mobile/ota"
   },
   "dependencies": {
+    "@openagentsinc/coalesce": "workspace:*",
     "@openagentsinc/shared": "workspace:*",
     "@openagentsinc/ui": "workspace:*",
     "@ui-sdk/core": "0.1.0-beta.24",

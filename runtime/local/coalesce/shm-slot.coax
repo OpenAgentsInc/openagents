@@ -1,0 +1,355 @@
+#authority;
+
+// Zero-JSON / Zero-Base64 32-byte `CoalesceShmHeader` ("CSHM") wire validator
+// and `psionic://shm/<slotId>?gen=<u64>` generation-fenced path admission (#15054).
+
+CSHM_HEADER_BYTES   :: 32;
+CSHM_VERSION        :: cast(u16)1;
+CSHM_MAX_SLOT_BYTES :: cast(u32)67108864;
+
+CSHM_DTYPE_U8  :: cast(u8)0;
+CSHM_DTYPE_I16 :: cast(u8)1;
+CSHM_DTYPE_F16 :: cast(u8)2;
+CSHM_DTYPE_F32 :: cast(u8)3;
+CSHM_DTYPE_I32 :: cast(u8)4;
+CSHM_DTYPE_U32 :: cast(u8)5;
+
+CSHM_FLAG_READONLY_MMAP :: cast(u8)1;
+CSHM_FLAG_GPU_SHARED    :: cast(u8)2;
+CSHM_FLAG_PAYLOAD_CRC   :: cast(u8)4;
+CSHM_MAX_FLAGS          :: cast(u8)7;
+
+CshmParsedHeader :: struct {
+  valid: bool;
+  version: u16;
+  dtype: u8;
+  flags: u8;
+  generation: u64;
+  byte_length: u32;
+  fnv1a32: u32;
+  dim0: u32;
+  dim1: u32;
+}
+
+cshm_schema_id :: () -> string #export_c #pure {
+  return "oa.coalesce.shm.v1";
+}
+
+cshm_dtype_stride :: (dtype: u8) -> u32 #export_c #pure {
+  if dtype == CSHM_DTYPE_U8 { return 1; }
+  if dtype == CSHM_DTYPE_I16 || dtype == CSHM_DTYPE_F16 { return 2; }
+  if dtype >= CSHM_DTYPE_F32 && dtype <= CSHM_DTYPE_U32 { return 4; }
+  return 0;
+}
+
+cshm_fnv1a32_step :: (seed: u32, data: [] const u8) -> u32 #export_c #effects(reads, writes, traps) {
+  h := seed;
+  for b: data {
+    h = mul_wrap(h ^ cast(u32)b, 16777619);
+  }
+  return h;
+}
+
+cshm_fnv1a32 :: (data: [] const u8) -> u32 #export_c #effects(reads, writes, traps) {
+  return cshm_fnv1a32_step(0x811C9DC5, data);
+}
+
+cshm_load_le16 :: (buf: [] const u8, at: int) -> u16 #effects(reads, traps) {
+  return cast(u16)buf[at] | (cast(u16)buf[at + 1] << 8);
+}
+
+cshm_load_le32 :: (buf: [] const u8, at: int) -> u32 #effects(reads, traps) {
+  return cast(u32)buf[at]
+    | (cast(u32)buf[at + 1] << 8)
+    | (cast(u32)buf[at + 2] << 16)
+    | (cast(u32)buf[at + 3] << 24);
+}
+
+cshm_load_le64 :: (buf: [] const u8, at: int) -> u64 #effects(reads, traps) {
+  lo := cast(u64)cshm_load_le32(buf, at);
+  hi := cast(u64)cshm_load_le32(buf, at + 4);
+  return lo | (hi << 32);
+}
+
+cshm_store_le16 :: (out: [] u8, at: int, v: u16) #effects(writes, traps) {
+  out[at] = cast,trunc(u8)v;
+  out[at + 1] = cast,trunc(u8)(v >> 8);
+}
+
+cshm_store_le32 :: (out: [] u8, at: int, v: u32) #effects(writes, traps) {
+  out[at] = cast,trunc(u8)v;
+  out[at + 1] = cast,trunc(u8)(v >> 8);
+  out[at + 2] = cast,trunc(u8)(v >> 16);
+  out[at + 3] = cast,trunc(u8)(v >> 24);
+}
+
+cshm_store_le64 :: (out: [] u8, at: int, v: u64) #effects(writes, traps) {
+  cshm_store_le32(out, at, cast,trunc(u32)v);
+  cshm_store_le32(out, at + 4, cast,trunc(u32)(v >> 32));
+}
+
+cshm_is_slot_char :: (c: u8) -> bool #pure {
+  return (c >= 'a' && c <= 'z')
+    || (c >= 'A' && c <= 'Z')
+    || (c >= '0' && c <= '9')
+    || c == '.'
+    || c == '_'
+    || c == '-';
+}
+
+// Slot IDs strictly match `[a-zA-Z0-9._-]{1,64}` and reject `.` / `..` segments.
+coalesce_admit_shm_slot_id :: (slot_id: string) -> bool #export_c #effects(reads, traps) {
+  if slot_id.count <= 0 || slot_id.count > 64 { return false; } // mutant: equivalent // safe Coax strings have count >= 0; <= 0 guards raw C coax_string callers
+  if slot_id == "." { return false; }
+  for c: slot_id {
+    if !cshm_is_slot_char(c) { return false; }
+  }
+  if slot_id.count >= 2 { // mutant: equivalent // when count == 1, 0..<0 executes 0 iterations
+    for i: 0..<slot_id.count - 1 {
+      if slot_id[i] == '.' && slot_id[i + 1] == '.' { return false; }
+    }
+  }
+  return true;
+}
+
+// Generation-fenced SHM read admission:
+// Returns HTTP status 200 (OK), 400 (bad slot ID), 404 (empty slot), or 409 (stale gen).
+coalesce_admit_shm_path :: (
+  slot_id: string,
+  query_gen: u64,
+  active_gen: u64
+) -> int #export_c #effects(reads, traps) {
+  if !coalesce_admit_shm_slot_id(slot_id) { return 400; }
+  if active_gen == 0 { return 404; }
+  if query_gen != 0 && query_gen != active_gen { return 409; }
+  return 200;
+}
+
+cshm_encode_header :: (
+  out32: [] u8,
+  dtype: u8,
+  flags: u8,
+  generation: u64,
+  payload: [] const u8,
+  dim0: u32,
+  dim1: u32
+) -> bool #export_c #effects(reads, writes, traps) {
+  if out32.count < CSHM_HEADER_BYTES { return false; }
+  stride := cshm_dtype_stride(dtype);
+  if stride == 0 || flags > CSHM_MAX_FLAGS || generation == 0 { return false; }
+  if payload.count < 0 || payload.count > cast(int)CSHM_MAX_SLOT_BYTES { return false; } // mutant: equivalent // safe Coax slices have count >= 0; < 0 guards raw C coax_v_u8 callers
+  blen := cast(u32)payload.count;
+  if (blen % stride) != 0 { return false; }
+
+  out32[0] = 0x43; // 'C'
+  out32[1] = 0x53; // 'S'
+  out32[2] = 0x48; // 'H'
+  out32[3] = 0x4D; // 'M'
+  cshm_store_le16(out32, 4, CSHM_VERSION);
+  out32[6] = dtype;
+  out32[7] = flags;
+  cshm_store_le64(out32, 8, generation);
+  cshm_store_le32(out32, 16, blen);
+
+  crc := cshm_fnv1a32(out32[0..<20]);
+  if (flags & CSHM_FLAG_PAYLOAD_CRC) != 0 {
+    crc = cshm_fnv1a32_step(crc, payload);
+  }
+  cshm_store_le32(out32, 20, crc);
+  cshm_store_le32(out32, 24, dim0);
+  cshm_store_le32(out32, 28, dim1);
+  return true;
+}
+
+cshm_verify_header_meta :: (hdr: [] const u8) -> CshmParsedHeader #export_c #effects(reads, writes, traps) {
+  invalid := CshmParsedHeader.{};
+  if hdr.count < CSHM_HEADER_BYTES { return invalid; }
+  if hdr[0] != 0x43 { return invalid; }
+  if hdr[1] != 0x53 { return invalid; }
+  if hdr[2] != 0x48 { return invalid; }
+  if hdr[3] != 0x4D { return invalid; }
+  ver := cshm_load_le16(hdr, 4);
+  if ver != CSHM_VERSION { return invalid; }
+  dtype := hdr[6];
+  stride := cshm_dtype_stride(dtype);
+  if stride == 0 { return invalid; }
+  flags := hdr[7];
+  if flags > CSHM_MAX_FLAGS { return invalid; }
+  gen := cshm_load_le64(hdr, 8);
+  if gen == 0 { return invalid; }
+  blen := cshm_load_le32(hdr, 16);
+  if blen > CSHM_MAX_SLOT_BYTES || (blen % stride) != 0 { return invalid; }
+
+  return CshmParsedHeader.{
+    valid = true,
+    version = ver,
+    dtype = dtype,
+    flags = flags,
+    generation = gen,
+    byte_length = blen,
+    fnv1a32 = cshm_load_le32(hdr, 20),
+    dim0 = cshm_load_le32(hdr, 24),
+    dim1 = cshm_load_le32(hdr, 28)
+  };
+}
+
+cshm_verify_header :: (frame: [] const u8) -> CshmParsedHeader #export_c #effects(reads, writes, traps) {
+  invalid := CshmParsedHeader.{};
+  meta := cshm_verify_header_meta(frame);
+  if !meta.valid { return invalid; }
+  if frame.count != CSHM_HEADER_BYTES + cast(int)meta.byte_length { return invalid; }
+
+  got_crc := cshm_fnv1a32(frame[0..<20]);
+  if (meta.flags & CSHM_FLAG_PAYLOAD_CRC) != 0 {
+    got_crc = cshm_fnv1a32_step(got_crc, frame[CSHM_HEADER_BYTES..<frame.count]);
+  }
+  if got_crc != meta.fnv1a32 { return invalid; }
+  return meta;
+}
+
+#test "cshm_dtype_stride, fnv1a32, and slot_id/path admission enforce exact bounds and 409 fencing" {
+  #assert cshm_schema_id() == "oa.coalesce.shm.v1";
+  #assert cshm_dtype_stride(0) == 1;
+  #assert cshm_dtype_stride(1) == 2 && cshm_dtype_stride(2) == 2;
+  #assert cshm_dtype_stride(3) == 4 && cshm_dtype_stride(4) == 4 && cshm_dtype_stride(5) == 4;
+  #assert cshm_dtype_stride(6) == 0 && cshm_dtype_stride(255) == 0;
+
+  empty: [1]u8;
+  #assert cshm_fnv1a32(empty[0..<0]) == 0x811C9DC5;
+  abc := [3]u8.[0x61, 0x62, 0x63];
+  #assert cshm_fnv1a32(abc[..]) == 0x1A47E90B;
+
+  #assert coalesce_admit_shm_slot_id("a");
+  #assert coalesce_admit_shm_slot_id("AZz09._-slot");
+  s64_ok := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+  s65_no := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0";
+  #assert coalesce_admit_shm_slot_id(s64_ok);
+  #assert !coalesce_admit_shm_slot_id(s65_no);
+  #assert !coalesce_admit_shm_slot_id("");
+  #assert !coalesce_admit_shm_slot_id(".");
+  #assert !coalesce_admit_shm_slot_id("..");
+  #assert !coalesce_admit_shm_slot_id("a..b");
+  #assert !coalesce_admit_shm_slot_id("slot/1");
+  #assert !coalesce_admit_shm_slot_id("slot`");
+  #assert !coalesce_admit_shm_slot_id("slot{");
+  #assert !coalesce_admit_shm_slot_id("slot@");
+  #assert !coalesce_admit_shm_slot_id("slot[");
+  #assert !coalesce_admit_shm_slot_id("slot/");
+  #assert !coalesce_admit_shm_slot_id("slot:");
+  #assert !coalesce_admit_shm_slot_id("slot,");
+
+  #assert coalesce_admit_shm_path("bad/slot", 1, 1) == 400;
+  #assert coalesce_admit_shm_path("voice.vad", 0, 0) == 404;
+  #assert coalesce_admit_shm_path("voice.vad", 1, 0) == 404;
+  #assert coalesce_admit_shm_path("voice.vad", 0, 7) == 200;
+  #assert coalesce_admit_shm_path("voice.vad", 7, 7) == 200;
+  #assert coalesce_admit_shm_path("voice.vad", 6, 7) == 409;
+  #assert coalesce_admit_shm_path("voice.vad", 8, 7) == 409;
+}
+
+#test "cshm_encode_header and cshm_verify_header round-trip and reject every malformed field" {
+  frame: [48]u8;
+  payload := [16]u8.[
+    0x00, 0x00, 0x80, 0x3f,
+    0x00, 0x00, 0x00, 0x40,
+    0x00, 0x00, 0x40, 0x40,
+    0x00, 0x00, 0x80, 0x40
+  ];
+  for i: 0..<16 { frame[32 + i] = payload[i]; }
+
+  #assert !cshm_encode_header(frame[0..<31], CSHM_DTYPE_F32, 0, 1, payload[..], 4, 1);
+  #assert !cshm_encode_header(frame[0..<32], 6, 0, 1, payload[..], 4, 1);
+  #assert !cshm_encode_header(frame[0..<32], CSHM_DTYPE_F32, 8, 1, payload[..], 4, 1);
+  #assert !cshm_encode_header(frame[0..<32], CSHM_DTYPE_F32, 0, 0, payload[..], 4, 1);
+  #assert !cshm_encode_header(frame[0..<32], CSHM_DTYPE_F32, 0, 1, payload[0..<15], 4, 1);
+  #assert !cshm_encode_header(frame[0..<32], CSHM_DTYPE_I16, 0, 1, payload[0..<3], 1, 1);
+
+  gen64: u64 = 0x0102030405060708;
+  #assert cshm_encode_header(frame[0..<32], CSHM_DTYPE_F32, 7, gen64, payload[..], 4, 1);
+  parsed := cshm_verify_header(frame[..]);
+  #assert parsed.valid;
+  #assert parsed.version == 1;
+  #assert parsed.dtype == CSHM_DTYPE_F32;
+  #assert parsed.flags == 7;
+  #assert parsed.generation == gen64;
+  #assert parsed.byte_length == 16;
+  #assert parsed.dim0 == 4 && parsed.dim1 == 1;
+
+  // Payload bit flip caught when CSHM_FLAG_PAYLOAD_CRC is set
+  frame[40] ^= 0x01;
+  #assert !cshm_verify_header(frame[..]).valid;
+  frame[40] ^= 0x01;
+  #assert cshm_verify_header(frame[..]).valid;
+
+  // Without CSHM_FLAG_PAYLOAD_CRC, header[0..20) checksum still guards header mutations
+  #assert cshm_encode_header(frame[0..<32], CSHM_DTYPE_I16, 3, 1, payload[..], 8, 1);
+  p2 := cshm_verify_header(frame[..]);
+  #assert p2.valid && p2.dtype == CSHM_DTYPE_I16 && p2.flags == 3 && p2.generation == 1 && p2.dim0 == 8;
+
+  // Truncated / extra frame length rejected
+  #assert !cshm_verify_header(frame[0..<31]).valid;
+  #assert !cshm_verify_header(frame[0..<47]).valid;
+  extra: [49]u8;
+  for i: 0..<48 { extra[i] = frame[i]; }
+  #assert !cshm_verify_header(extra[..]).valid;
+
+  // Magic, version, dtype, flags, gen=0, unaligned byte_length, max/over-max byte_length, le16
+  le16_buf := [3]u8.[0, 0, 0xaa];
+  cshm_store_le16(le16_buf[..], 0, 0x1234);
+  #assert le16_buf[0] == 0x34 && le16_buf[1] == 0x12 && le16_buf[2] == 0xaa;
+  #assert cshm_load_le16(le16_buf[..], 0) == 0x1234;
+
+  for m: 0..<4 {
+    bad := frame;
+    bad[m] ^= 0xff;
+    cshm_store_le32(bad[..], 20, cshm_fnv1a32(bad[0..<20]));
+    #assert !cshm_verify_header(bad[..]).valid;
+  }
+  bad_ver := frame;
+  cshm_store_le16(bad_ver[..], 4, 2);
+  cshm_store_le32(bad_ver[..], 20, cshm_fnv1a32(bad_ver[0..<20]));
+  #assert !cshm_verify_header(bad_ver[..]).valid;
+
+  bad_ver_hi := frame;
+  bad_ver_hi[5] = 1;
+  cshm_store_le32(bad_ver_hi[..], 20, cshm_fnv1a32(bad_ver_hi[0..<20]));
+  #assert !cshm_verify_header(bad_ver_hi[..]).valid;
+
+  bad_dt := frame;
+  bad_dt[6] = 6;
+  cshm_store_le32(bad_dt[..], 20, cshm_fnv1a32(bad_dt[0..<20]));
+  #assert !cshm_verify_header(bad_dt[..]).valid;
+
+  bad_fl := frame;
+  bad_fl[7] = 8;
+  cshm_store_le32(bad_fl[..], 20, cshm_fnv1a32(bad_fl[0..<20]));
+  #assert !cshm_verify_header(bad_fl[..]).valid;
+
+  bad_gen := frame;
+  cshm_store_le64(bad_gen[..], 8, 0);
+  cshm_store_le32(bad_gen[..], 20, cshm_fnv1a32(bad_gen[0..<20]));
+  #assert !cshm_verify_header(bad_gen[..]).valid;
+
+  bad_len_align := frame;
+  cshm_store_le32(bad_len_align[..], 16, 15);
+  cshm_store_le32(bad_len_align[..], 20, cshm_fnv1a32(bad_len_align[0..<20]));
+  #assert !cshm_verify_header(bad_len_align[0..<47]).valid;
+
+  exact_max: [32]u8;
+  for i: 0..<32 { exact_max[i] = frame[i]; }
+  cshm_store_le32(exact_max[..], 16, CSHM_MAX_SLOT_BYTES);
+  cshm_store_le32(exact_max[..], 20, cshm_fnv1a32(exact_max[0..<20]));
+  #assert cshm_verify_header_meta(exact_max[..]).valid;
+
+  bad_len_max: [32]u8;
+  for i: 0..<32 { bad_len_max[i] = frame[i]; }
+  cshm_store_le32(bad_len_max[..], 16, CSHM_MAX_SLOT_BYTES + 4);
+  cshm_store_le32(bad_len_max[..], 20, cshm_fnv1a32(bad_len_max[0..<20]));
+  #assert !cshm_verify_header_meta(bad_len_max[..]).valid;
+  #assert !cshm_verify_header(bad_len_max[..]).valid;
+
+  // Zero-byte payload valid
+  zframe: [32]u8;
+  #assert cshm_encode_header(zframe[..], CSHM_DTYPE_U8, 0, 1, payload[0..<0], 0, 0);
+  #assert cshm_verify_header(zframe[..]).valid;
+}

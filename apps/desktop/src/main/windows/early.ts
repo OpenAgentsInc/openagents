@@ -41,6 +41,7 @@ import {
   resetSharedDesktopMcpAppWatchdogForTests,
   type WatchdogFrameLike
 } from "../mcp/mcpAppWatchdog.ts"
+import { registerDesktopCoalesceBinaryIpcHandlers } from "../ipc/coalesceBinaryIpc.ts"
 import { attachNativeContextMenu, revealInFileManager } from "../native.ts"
 import { defaultDesktopHaptics } from "../native/haptics.ts"
 import { isSmokeExitEnabled } from "../smoke/smokeEnv.ts"
@@ -509,6 +510,7 @@ function registerShellIpcHandlers(): void {
     defaultDesktopHaptics.perform(type)
   })
 
+  registerDesktopCoalesceBinaryIpcHandlers(ipcMain)
 
   registerGlobalCommandPaletteShortcut()
   try {

@@ -55,6 +55,17 @@ import {
   PSIONIC_MOBILE_PMU1_SCHEMA_V1,
   PSIONIC_MOBILE_RPC_METHODS
 } from "@openagentsinc/shared/mobile-bridge.ts"
+import {
+  COALESCE_ANDROID_SHM_URL_PREFIX,
+  COALESCE_IOS_SHM_SCHEME_PREFIX,
+  CSHM_DTYPE_F32,
+  type CoalesceBinarySlotSnapshot,
+  type CoalesceShmDtypeCode,
+  dtypeByteStride,
+  formatCoalesceShmUrl,
+  isValidCoalesceShmSlotId,
+  viewSlotAsFloat32Array
+} from "@openagentsinc/coalesce"
 import { normalizeBrowserPickedFile } from "./attachmentHelpers.ts"
 import {
   getLatestBrowserZealotBenchForTests,
@@ -278,6 +289,7 @@ export const setBrowserLanDiscoveryProvider = (
 }
 
 let lastBrowserPreviewUrl: string | undefined
+let browserPendingPsb1Continuation: MobileBridgeRpcResult["psb1Continuation"] | undefined
 
 export const getLastBrowserPreviewUrlForTests = (): string | undefined => lastBrowserPreviewUrl
 
@@ -1132,9 +1144,43 @@ async function runBrowserBridgeFallback(
   switch (method) {
     case "boot.getInitSnapshot": {
       const snap = readMobileInitSnapshot()
-      return { ok: true, seq: snap.initialSeq, source: snap.delivery }
+      return {
+        ok: true,
+        seq: snap.initialSeq,
+        source: snap.delivery,
+        ...(browserPendingPsb1Continuation
+          ? { psb1Continuation: browserPendingPsb1Continuation }
+          : snap.psb1Continuation
+            ? { psb1Continuation: snap.psb1Continuation }
+            : {})
+      }
     }
-    case "boot.markInteractive":
+    case "boot.markInteractive": {
+      if (typeof params.wgslCompileOk === "boolean") {
+        const ota: MobileOtaStatus = {
+          schema: PSIONIC_MOBILE_PMU1_SCHEMA_V1,
+          bootSlot: params.wgslCompileOk ? "active_ota" : "embedded",
+          embeddedGeneration: 1,
+          activeGeneration: params.wgslCompileOk ? 1 : 0,
+          stagedGeneration: 0,
+          stagedStrikes: params.wgslCompileOk ? 0 : 1,
+          quarantinedGenerations: [],
+          runtimeFingerprint: "0".repeat(64)
+        }
+        return {
+          ok: true,
+          otaShaderReport: {
+            promoted: params.wgslCompileOk,
+            rolledBack: !params.wgslCompileOk,
+            quarantined: false,
+            activeGeneration: ota.activeGeneration,
+            status: ota
+          }
+        }
+      }
+      browserPendingPsb1Continuation = undefined
+      return { ok: true }
+    }
     case "device.haptic":
       return { ok: true }
     case "core.ping": {
@@ -1628,11 +1674,16 @@ async function runBrowserBridgeFallback(
       }
     }
     case "ota.applyStaged": {
+      if (params.psb1Continuation) {
+        browserPendingPsb1Continuation = params.psb1Continuation
+      }
+      const unprotectedDraft =
+        params.hasUnsentDraft === true && browserPendingPsb1Continuation === undefined
       const busy =
         params.voiceActive === true ||
         params.turnActive === true ||
         params.approvalPending === true ||
-        params.hasUnsentDraft === true
+        unprotectedDraft
       const ota: MobileOtaStatus = {
         schema: PSIONIC_MOBILE_PMU1_SCHEMA_V1,
         bootSlot: "embedded",
@@ -2273,3 +2324,64 @@ export const mobileBridge = {
   cancelVoiceDictation,
   setVoiceVocabulary
 } as const
+
+export {
+  COALESCE_ANDROID_SHM_URL_PREFIX,
+  COALESCE_IOS_SHM_SCHEME_PREFIX,
+  formatCoalesceShmUrl,
+  isValidCoalesceShmSlotId,
+  viewSlotAsFloat32Array
+}
+
+export async function readMobileBinarySlot(
+  slotId: string,
+  expectedGen: bigint = 0n,
+  fetchImpl: typeof fetch = globalThis.fetch
+): Promise<CoalesceBinarySlotSnapshot> {
+  if (!isValidCoalesceShmSlotId(slotId)) {
+    throw Object.assign(new Error(`Invalid Coalesce SHM slotId: ${slotId}`), { status: 400 })
+  }
+  const snap = readMobileInitSnapshot()
+  const os = snap?.os === "android" ? "android" : "ios"
+  const url = formatCoalesceShmUrl(os, slotId, expectedGen, false)
+  const response = await fetchImpl(url, { method: "GET", cache: "no-store" })
+  if (!response.ok) {
+    const activeHdr = response.headers.get("X-Coalesce-Shm-Gen")
+    throw Object.assign(
+      new Error(`Coalesce SHM read HTTP ${response.status} for ${slotId}`),
+      {
+        status: response.status,
+        ...(activeHdr && /^[0-9]+$/.test(activeHdr) ? { activeGen: BigInt(activeHdr) } : {})
+      }
+    )
+  }
+  const buffer = await response.arrayBuffer()
+  const genRaw = response.headers.get("X-Coalesce-Shm-Gen") ?? "1"
+  const dtypeNum = Number(response.headers.get("X-Coalesce-Shm-Dtype") ?? "0")
+  const dtype: CoalesceShmDtypeCode =
+    dtypeByteStride(dtypeNum) > 0 ? (dtypeNum as CoalesceShmDtypeCode) : 0
+  return {
+    slotId,
+    generation: /^[0-9]+$/.test(genRaw) ? BigInt(genRaw) : 1n,
+    dtype,
+    flags: Number(response.headers.get("X-Coalesce-Shm-Flags") ?? "0") || 0,
+    dim0: Number(response.headers.get("X-Coalesce-Shm-Dim0") ?? "0") || 0,
+    dim1: Number(response.headers.get("X-Coalesce-Shm-Dim1") ?? "0") || 0,
+    buffer
+  }
+}
+
+export async function readMobileFloat32Slot(
+  slotId: string,
+  expectedGen: bigint = 0n,
+  fetchImpl: typeof fetch = globalThis.fetch
+): Promise<{ readonly generation: bigint; readonly values: Float32Array }> {
+  const slot = await readMobileBinarySlot(slotId, expectedGen, fetchImpl)
+  if (slot.dtype !== CSHM_DTYPE_F32) {
+    throw new TypeError(`Expected f32 binary slot (${CSHM_DTYPE_F32}), got dtype=${slot.dtype}`)
+  }
+  return {
+    generation: slot.generation,
+    values: viewSlotAsFloat32Array(slot)
+  }
+}

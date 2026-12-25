@@ -124,6 +124,58 @@ export interface MobileSessionDeepLink {
   readonly sessionId: string
 }
 
+export interface MobilePsb1ContinuationPayload {
+  readonly schemaVersion: 1
+  readonly runtimeFingerprint: string
+  readonly schemaWatermark: string
+  readonly composerDraft: string
+  readonly scrollOffsetPt: number
+  readonly scrollOffsetPx?: number | undefined
+  readonly isFollowingTail: boolean
+  readonly activeSessionCursor?: string | undefined
+  readonly activeSessionId?: string | undefined
+  readonly activeHostId?: string | undefined
+}
+
+export interface MobileAppleFmRecapResult {
+  readonly schema: string
+  readonly text: string
+  readonly source: "foundation_models" | "deterministic_fallback"
+  readonly kind: string
+  readonly elapsedMs: number
+}
+
+export interface MobileEdgeDecoderStatus {
+  readonly schema: string
+  readonly loaded: boolean
+  readonly modelId: string
+  readonly quantFormat: string
+  readonly packBytes: number
+  readonly trunkGpuBytes: number
+  readonly pleMmapBytes: number
+  readonly wiredGpuPleBytes: number
+  readonly dirtyGpuBytes: number
+  readonly safeBudgetBytes: number
+  readonly maxSafeCtxTokens: number
+  readonly bgDrainCount: number
+  readonly lastDrainMs: number
+  readonly gpuKillCount: number
+  readonly gpuGateOpen: boolean
+  readonly excludedFromBackup: boolean
+  readonly sha256Verified: boolean
+  readonly manifestSigVerified: boolean
+  readonly lastSummary?: string | undefined
+  readonly lastError?: string | undefined
+}
+
+export type MobileGpuSurfaceScene =
+  | "none"
+  | "psionic-pair"
+  | "psionic.visionPreview"
+  | "worlds.viewport"
+  | "backdrop"
+  | (string & {})
+
 export interface MobileInitSnapshot {
   readonly schema: typeof PSIONIC_MOBILE_BRIDGE_SCHEMA_V1
   readonly os: "ios" | "android" | "web"
@@ -133,6 +185,7 @@ export interface MobileInitSnapshot {
   readonly initialSeq: number
   readonly pendingPairUri?: string | undefined
   readonly pendingSessionUri?: string | undefined
+  readonly psb1Continuation?: MobilePsb1ContinuationPayload | undefined
 }
 
 export interface MobileSseFrameEvent {
@@ -687,7 +740,7 @@ export interface MobileBridgeRpcParams {
   readonly lines?: ReadonlyArray<string> | undefined
   readonly superpose?: boolean | undefined
   readonly surfaceId?: string | undefined
-  readonly scene?: "none" | "psionic-pair" | undefined
+  readonly scene?: MobileGpuSurfaceScene | undefined
   readonly visible?: boolean | undefined
   readonly intensity?: number | undefined
   readonly reducedMotion?: boolean | undefined
@@ -703,6 +756,31 @@ export interface MobileBridgeRpcParams {
   readonly epoch?: number | undefined
   readonly heldMs?: number | undefined
   readonly vocabularyTsv?: string | undefined
+  readonly x?: number | undefined
+  readonly y?: number | undefined
+  readonly width?: number | undefined
+  readonly height?: number | undefined
+  readonly clipX?: number | undefined
+  readonly clipY?: number | undefined
+  readonly clipW?: number | undefined
+  readonly clipH?: number | undefined
+  readonly dpr?: number | undefined
+  readonly psb1Continuation?: MobilePsb1ContinuationPayload | null | undefined
+  readonly wgslCompileOk?: boolean | undefined
+  readonly shaderSha256?: string | undefined
+  readonly shaderError?: string | undefined
+  readonly elapsedMs?: number | undefined
+  readonly appleFmRecapKind?: string | undefined
+  readonly appleFmPrompt?: string | undefined
+  readonly appleFmMaxTokens?: number | undefined
+  readonly edgeAction?: "status" | "load" | "unload" | "summarizeDiff" | "drain" | "resume" | undefined
+  readonly edgePackPath?: string | undefined
+  readonly edgeExpectedSha256?: string | undefined
+  readonly edgeManifestCanonical?: string | undefined
+  readonly edgeSignatureBase64Url?: string | undefined
+  readonly edgeRequestedCtxTokens?: number | undefined
+  readonly edgeDiffText?: string | undefined
+  readonly edgeMaxTokens?: number | undefined
 }
 
 export interface MobileBridgeRpcResult {
@@ -743,12 +821,23 @@ export interface MobileBridgeRpcResult {
   readonly zealotStatus?: MobileZealotStatus | undefined
   readonly zealotProbe?: MobileZealotProbeResult | undefined
   readonly zealotBench?: MobileZealotBenchReceipt | undefined
-  readonly gpuBackend?: "metal" | "none" | undefined
+  readonly gpuBackend?: "metal" | "vulkan" | "none" | undefined
   readonly surfaceId?: string | undefined
-  readonly scene?: "none" | "psionic-pair" | undefined
+  readonly scene?: MobileGpuSurfaceScene | undefined
   readonly visible?: boolean | undefined
   readonly voiceStatus?: MobileVoiceStatus | undefined
   readonly dictation?: MobileVoiceDictationResult | undefined
   readonly epoch?: number | undefined
   readonly dictationMode?: MobileVoiceDictationMode | undefined
+  readonly psb1Continuation?: MobilePsb1ContinuationPayload | undefined
+  readonly otaShaderReport?: {
+    readonly promoted: boolean
+    readonly rolledBack: boolean
+    readonly quarantined: boolean
+    readonly activeGeneration: number
+    readonly status: MobileOtaStatus
+  } | undefined
+  readonly appleFmRecap?: MobileAppleFmRecapResult | undefined
+  readonly edgeDecoderStatus?: MobileEdgeDecoderStatus | undefined
+  readonly edgeDiffSummary?: string | undefined
 }

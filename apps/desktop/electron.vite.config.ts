@@ -88,6 +88,7 @@ export default defineConfig(({ command }) => {
         externalizeDeps: {
           exclude: [
             "@openagentsinc/agent",
+            "@openagentsinc/coalesce",
             "@openagentsinc/effect-acp",
             "@openagentsinc/shared",
             "@openagentsinc/ui",
@@ -113,7 +114,7 @@ export default defineConfig(({ command }) => {
         minify: command === "build",
         sourcemap: !enableBytecode,
         externalizeDeps: {
-          exclude: ["@openagentsinc/shared", "effect"]
+          exclude: ["@openagentsinc/coalesce", "@openagentsinc/shared", "effect"]
         },
         rolldownOptions: {
           input: { index: path.resolve(desktopRoot, "src/preload/index.ts") },

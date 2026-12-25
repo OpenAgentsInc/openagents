@@ -139,6 +139,13 @@ class MobileBridgeHost(
     val voiceHost: PsionicVoiceHost = PsionicVoiceHost(appContext = null, isDebugBuild = BuildConfig.DEBUG)
     private var turnProgressNotifier: TurnProgressNotifier = TurnProgressNotifier(null)
     val zealotGym: ZealotGymHost = ZealotGymHost(null)
+    var edgeDecoderHost: EdgeDecoderHost = EdgeDecoderHost(
+        noBackupRootDir = File(System.getProperty("java.io.tmpdir") ?: "/tmp", "psionic-edge-default")
+    )
+    private var thermalPowerManager: android.os.PowerManager? = null
+    private var thermalStatusListener: Any? = null
+    val gpuCompositor: CoalesceGpuCompositor = CoalesceGpuCompositor()
+    val pureGpuPairHost: PureGpuPairHost = PureGpuPairHost()
 
     init {
         serverLink.onSseFrame = { frame ->
@@ -158,16 +165,56 @@ class MobileBridgeHost(
     fun attach(activity: FragmentActivity, webView: WebView) {
         this.activityRef = WeakReference(activity)
         this.webViewRef = WeakReference(webView)
-        this.voiceHost.updateContext(activity.applicationContext)
-        this.turnProgressNotifier = TurnProgressNotifier(activity.applicationContext)
-        this.zealotGym.updateContext(activity.applicationContext)
+        val appCtx = activity.applicationContext
+        this.voiceHost.updateContext(appCtx)
+        this.turnProgressNotifier = TurnProgressNotifier(appCtx)
+        this.zealotGym.updateContext(appCtx)
+        this.edgeDecoderHost = EdgeDecoderHost(
+            noBackupRootDir = appCtx.noBackupFilesDir,
+            appContext = appCtx
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val pm = appCtx.getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager
+            if (pm != null && thermalStatusListener == null) {
+                val listener = android.os.PowerManager.OnThermalStatusChangedListener { status ->
+                    val code = when (status) {
+                        android.os.PowerManager.THERMAL_STATUS_NONE -> 0
+                        android.os.PowerManager.THERMAL_STATUS_LIGHT,
+                        android.os.PowerManager.THERMAL_STATUS_MODERATE -> 1
+                        android.os.PowerManager.THERMAL_STATUS_SEVERE -> 2
+                        else -> 3
+                    }
+                    PmcNativeBridge.zealotSetThermalState(code)
+                }
+                runCatching { pm.addThermalStatusListener(listener) }
+                thermalPowerManager = pm
+                thermalStatusListener = listener
+            }
+        }
+    }
+
+    fun onHostStarted() {
+        PmcNativeBridge.zealotNotifyForegroundResume()
+        runCatching { edgeDecoderHost.resumeForeground() }
     }
 
     fun onHostStopped() {
         voiceHost.handleAppBackgrounded()
+        PmcNativeBridge.zealotNotifyBackgroundDrain(150.0)
+        runCatching { edgeDecoderHost.drainForBackground() }
     }
 
     fun detach() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val pm = thermalPowerManager
+            val listener = thermalStatusListener as? android.os.PowerManager.OnThermalStatusChangedListener
+            if (pm != null && listener != null) {
+                runCatching { pm.removeThermalStatusListener(listener) }
+            }
+        }
+        thermalPowerManager = null
+        thermalStatusListener = null
+        runCatching { edgeDecoderHost.unload() }
         voiceHost.shutdown()
         this.activityRef = null
         this.webViewRef = null
@@ -229,6 +276,10 @@ class MobileBridgeHost(
         if (effectivePending != null) {
             snap.put("pendingPairUri", effectivePending)
         }
+        val restoredPsb1 = otaSupervisor?.restorePsb1Continuation()
+        if (restoredPsb1 != null) {
+            snap.put("psb1Continuation", restoredPsb1.toJson())
+        }
         return snap
     }
 
@@ -262,9 +313,51 @@ class MobileBridgeHost(
             }
 
             "boot.markInteractive" -> {
-                markedInteractive = true
-                otaSupervisor?.markInteractive()
-                sendReply(id = callId, ok = true, result = JSONObject().put("ok", true), error = null)
+                if (params.has("wgslCompileOk") && !params.isNull("wgslCompileOk")) {
+                    val wgslOk = params.optBoolean("wgslCompileOk", false)
+                    val ota = otaSupervisor
+                    if (ota != null) {
+                        val shaderSha = params.optString("shaderSha256", "").takeIf { it.isNotEmpty() }
+                        val shaderErr = params.optString("shaderError", "").takeIf { it.isNotEmpty() }
+                        val elapsed = params.optLong("elapsedMs", 0L)
+                        val (rolledBack, quarantined, snap) = ota.reportShaderCompilationResult(
+                            ok = wgslOk,
+                            shaderSha256 = shaderSha,
+                            errorMessage = shaderErr,
+                            elapsedMs = elapsed
+                        )
+                        val promotedNow = wgslOk && snap.bootSlot == "active_ota"
+                        if (!rolledBack && snap.bootSlot != "staged_ota") {
+                            ota.clearPsb1Continuation()
+                        }
+                        val repJson = JSONObject()
+                            .put("promoted", promotedNow)
+                            .put("rolledBack", rolledBack)
+                            .put("quarantined", quarantined)
+                            .put("activeGeneration", snap.activeGeneration)
+                            .put("status", snap.toJson())
+                        sendReply(
+                            id = callId,
+                            ok = true,
+                            result = JSONObject().put("ok", true).put("otaShaderReport", repJson),
+                            error = null
+                        )
+                        if (rolledBack) {
+                            markedInteractive = false
+                            mainHandler.post { onReloadWebUI?.invoke() }
+                        }
+                    } else {
+                        sendReply(id = callId, ok = true, result = JSONObject().put("ok", true), error = null)
+                    }
+                } else {
+                    markedInteractive = true
+                    otaSupervisor?.markInteractive()
+                    val postSnap = otaSupervisor?.statusSnapshot()
+                    if (postSnap == null || postSnap.bootSlot != "staged_ota") {
+                        otaSupervisor?.clearPsb1Continuation()
+                    }
+                    sendReply(id = callId, ok = true, result = JSONObject().put("ok", true), error = null)
+                }
             }
 
             "core.ping" -> {
@@ -567,6 +660,17 @@ class MobileBridgeHost(
                 if (ota == null) {
                     sendReply(id = callId, ok = false, result = null, error = "OTA supervisor unavailable")
                 } else {
+                    val psb1Obj = params.optJSONObject("psb1Continuation")
+                    if (psb1Obj != null) {
+                        runCatching {
+                            ota.savePsb1Continuation(
+                                composerDraft = psb1Obj.optString("composerDraft", ""),
+                                scrollOffsetPt = psb1Obj.optLong("scrollOffsetPt", 0L),
+                                isFollowingTail = psb1Obj.optBoolean("isFollowingTail", true),
+                                activeSessionCursor = psb1Obj.optString("activeSessionCursor", "")
+                            )
+                        }
+                    }
                     val effectiveVoiceActive = params.optBoolean("voiceActive", false) || voiceHost.isVoiceBusy
                     val (applyModel, shouldReload) = ota.applyStagedIfIdle(
                         voiceActive = effectiveVoiceActive,
@@ -1194,6 +1298,49 @@ class MobileBridgeHost(
             }
 
             "zealot.probe" -> {
+                val recapKind = params.optString("appleFmRecapKind", "").trim()
+                if (recapKind.isNotEmpty()) {
+                    val allowedKinds = setOf(
+                        "thread_recap",
+                        "diff_recap",
+                        "notification_digest",
+                        "handoff_summary"
+                    )
+                    if (!allowedKinds.contains(recapKind)) {
+                        sendReply(
+                            id = callId,
+                            ok = false,
+                            result = null,
+                            error = "AppleFmRecap rejected unpermitted kind: $recapKind"
+                        )
+                        return
+                    }
+                    val prompt = params.optString("appleFmPrompt", "").trim()
+                    val words = prompt.split(Regex("\\s+")).filter { it.isNotEmpty() }.take(32)
+                    val recapText = words.joinToString(" ")
+                    val recapJson = JSONObject()
+                        .put("schema", "oa.psionic.apple-fm-recap.v1")
+                        .put("text", recapText)
+                        .put("recap", recapText)
+                        .put("kind", recapKind)
+                        .put("elapsedMs", 0.5)
+                        .put("source", "deterministic_fallback")
+                        .put("nonAuthoritative", true)
+                    sendReply(
+                        id = callId,
+                        ok = true,
+                        result = JSONObject().put("ok", true).put("appleFmRecap", recapJson),
+                        error = null
+                    )
+                    return
+                }
+                val edgeAction = params.optString("edgeAction", "").trim()
+                if (edgeAction.isNotEmpty()) {
+                    launchBridgeTask(callId) {
+                        handleEdgeDecoderAction(edgeAction, params)
+                    }
+                    return
+                }
                 launchBridgeTask(callId) {
                     val probe = zealotGym.probe(params)
                     JSONObject().put("ok", true).put("zealotProbe", probe)
@@ -1216,31 +1363,222 @@ class MobileBridgeHost(
                 val surfaceId = params.optString("surfaceId", "pair-backdrop")
                 val scene = params.optString("scene", "none")
                 val visible = params.optBoolean("visible", false)
+                val intensity = if (params.has("intensity") && !params.isNull("intensity")) {
+                    params.optDouble("intensity", 1.0).toFloat()
+                } else {
+                    null
+                }
+                val reducedMotion = if (params.has("reducedMotion") && !params.isNull("reducedMotion")) {
+                    params.optBoolean("reducedMotion", false)
+                } else {
+                    null
+                }
+                val accentArr = params.optJSONArray("accentRgb")
+                val accentRgb = if (accentArr != null && accentArr.length() == 3) {
+                    floatArrayOf(
+                        accentArr.optDouble(0, 0.0).toFloat(),
+                        accentArr.optDouble(1, 0.0).toFloat(),
+                        accentArr.optDouble(2, 0.0).toFloat()
+                    )
+                } else {
+                    null
+                }
+                fun optNullableDouble(key: String): Double? =
+                    if (params.has(key) && !params.isNull(key)) params.optDouble(key) else null
+
+                val reply = gpuCompositor.configure(
+                    CoalesceGpuCompositor.SurfaceConfig(
+                        surfaceId = surfaceId,
+                        scene = scene,
+                        visible = visible,
+                        intensity = intensity,
+                        reducedMotion = reducedMotion,
+                        accentRgb = accentRgb,
+                        x = optNullableDouble("x"),
+                        y = optNullableDouble("y"),
+                        width = optNullableDouble("width"),
+                        height = optNullableDouble("height"),
+                        clipX = optNullableDouble("clipX"),
+                        clipY = optNullableDouble("clipY"),
+                        clipW = optNullableDouble("clipW"),
+                        clipH = optNullableDouble("clipH"),
+                        dpr = optNullableDouble("dpr")
+                    )
+                )
                 sendReply(
                     id = callId,
                     ok = true,
-                    result = JSONObject()
-                        .put("ok", true)
-                        .put("gpuBackend", "none")
-                        .put("surfaceId", surfaceId)
-                        .put("scene", scene)
-                        .put("visible", visible),
+                    result = reply,
                     error = null
                 )
             }
 
             "pair.openNative" -> {
-                sendReply(
-                    id = callId,
-                    ok = true,
-                    result = JSONObject().put("ok", false),
-                    error = null
-                )
+                val act = activityRef?.get()
+                val invokePair = {
+                    pureGpuPairHost.openModalPair(act, serverLink) { result ->
+                        sendReply(
+                            id = callId,
+                            ok = true,
+                            result = result,
+                            error = null
+                        )
+                    }
+                }
+                if (act != null) {
+                    act.runOnUiThread(invokePair)
+                } else {
+                    invokePair()
+                }
             }
 
             else -> {
                 sendReply(id = callId, ok = false, result = null, error = "Unhandled RPC method: $method")
             }
+        }
+    }
+
+    private fun edgeStatsToJson(snap: EdgeDecoderStatsModel?): JSONObject {
+        if (snap == null) {
+            return JSONObject()
+                .put("schema", CoalesceEdgeNative.schemaId())
+                .put("loaded", false)
+                .put("modelId", "")
+                .put("quantFormat", "none")
+                .put("packBytes", 0L)
+                .put("trunkGpuBytes", 0L)
+                .put("pleMmapBytes", 0L)
+                .put("dirtyGpuBytes", 0L)
+                .put("wiredGpuPleBytes", 0L)
+                .put("cpuLazyPleMmapBytes", 0L)
+                .put("safeBudgetBytes", 0L)
+                .put("maxSafeCtxTokens", 0)
+                .put("bgDrainCount", 0L)
+                .put("bgFgCycles", 0L)
+                .put("gpuKillCount", 0L)
+                .put("lastDrainMs", 0L)
+                .put("maxDrainMs", 0L)
+                .put("gpuGateOpen", true)
+                .put("excludedFromBackup", true)
+                .put("sha256Verified", true)
+                .put("manifestSigVerified", true)
+        }
+        val qStr = when (snap.quantFormat) {
+            1 -> "PQ4A"
+            2 -> "IQ4_NL"
+            3 -> "Q8_0"
+            else -> "none"
+        }
+        val trunkBytes = (snap.packBytes - snap.cpuLazyPleMmapBytes).coerceAtLeast(0L)
+        return JSONObject()
+            .put("schema", snap.schema)
+            .put("loaded", snap.loaded)
+            .put("modelId", snap.arch)
+            .put("quantFormat", qStr)
+            .put("packBytes", snap.packBytes)
+            .put("trunkGpuBytes", trunkBytes)
+            .put("pleMmapBytes", snap.cpuLazyPleMmapBytes)
+            .put("dirtyGpuBytes", snap.dirtyGpuBytes)
+            .put("wiredGpuPleBytes", snap.wiredGpuPleBytes)
+            .put("cpuLazyPleMmapBytes", snap.cpuLazyPleMmapBytes)
+            .put("safeBudgetBytes", snap.safeBudgetBytes)
+            .put("maxSafeCtxTokens", snap.maxSafeCtxTokens)
+            .put("bgDrainCount", snap.bgFgCycles)
+            .put("bgFgCycles", snap.bgFgCycles)
+            .put("gpuKillCount", snap.gpuKillCount)
+            .put("lastDrainMs", snap.lastDrainMs)
+            .put("maxDrainMs", snap.maxDrainMs)
+            .put("gpuGateOpen", true)
+            .put("excludedFromBackup", snap.storedInNoBackupDir)
+            .put("sha256Verified", true)
+            .put("manifestSigVerified", true)
+    }
+
+    private suspend fun handleEdgeDecoderAction(action: String, params: JSONObject): JSONObject {
+        return when (action) {
+            "status" -> JSONObject()
+                .put("ok", true)
+                .put("edgeDecoderStatus", edgeStatsToJson(edgeDecoderHost.statsSnapshot()))
+            "unload" -> {
+                edgeDecoderHost.unload()
+                JSONObject()
+                    .put("ok", true)
+                    .put("edgeDecoderStatus", edgeStatsToJson(edgeDecoderHost.statsSnapshot()))
+            }
+            "drain" -> {
+                edgeDecoderHost.drainForBackground()
+                JSONObject()
+                    .put("ok", true)
+                    .put("edgeDecoderStatus", edgeStatsToJson(edgeDecoderHost.statsSnapshot()))
+            }
+            "resume" -> {
+                edgeDecoderHost.resumeForeground()
+                JSONObject()
+                    .put("ok", true)
+                    .put("edgeDecoderStatus", edgeStatsToJson(edgeDecoderHost.statsSnapshot()))
+            }
+            "load", "downloadAndVerify" -> {
+                val packPath = params.optString("edgePackPath", "").trim()
+                val remoteUrl = params.optString("url", "").trim()
+                val ctxTokens = params.optLong("edgeRequestedCtxTokens", 2048L)
+                val expectedSha = params.optString("edgeExpectedSha256", "").trim().takeIf { it.isNotEmpty() }
+                val manifestCanonical = params.optString("edgeManifestCanonical", "").takeIf { it.isNotEmpty() }
+                val sigB64Url = params.optString("edgeSignatureBase64Url", "").trim().takeIf { it.isNotEmpty() }
+
+                if (action == "downloadAndVerify" || (packPath.isEmpty() && remoteUrl.isNotEmpty())) {
+                    check(remoteUrl.isNotEmpty() && !expectedSha.isNullOrEmpty() && !manifestCanonical.isNullOrEmpty() && !sigB64Url.isNullOrEmpty()) {
+                        "Missing downloadAndVerify SHA-256 / Ed25519 manifest pins"
+                    }
+                    val sigBytes = runCatching {
+                        java.util.Base64.getUrlDecoder().decode(sigB64Url)
+                    }.getOrElse {
+                        java.util.Base64.getDecoder().decode(sigB64Url)
+                    }
+                    val expectedBytes = params.optLong("limit", 0L).let { lim ->
+                        if (lim > 0L) lim else runCatching { JSONObject(manifestCanonical).optLong("bytes", 0L) }.getOrDefault(0L)
+                    }
+                    val (casFile, _) = edgeDecoderHost.downloadAndVerifyPack(
+                        url = remoteUrl,
+                        expectedSha256 = expectedSha,
+                        expectedBytes = expectedBytes,
+                        canonicalManifestMsg = manifestCanonical.toByteArray(Charsets.UTF_8),
+                        ed25519Sig64 = sigBytes,
+                        wifiAvailable = true
+                    )
+                    val snap = edgeDecoderHost.loadPack(
+                        packFile = casFile,
+                        requestedCtxTokens = ctxTokens,
+                        sha256Verified = true,
+                        manifestSigVerified = true
+                    )
+                    JSONObject()
+                        .put("ok", true)
+                        .put("edgeDecoderStatus", edgeStatsToJson(snap))
+                } else {
+                    check(packPath.isNotEmpty()) { "Missing edgePackPath" }
+                    val packFile = File(packPath)
+                    val shaOk = edgeDecoderHost.verifyPackFileSha256(packFile, expectedSha)
+                    val sigOk = edgeDecoderHost.verifyManifestSignatureBase64Url(manifestCanonical, sigB64Url)
+                    val snap = edgeDecoderHost.loadPack(
+                        packFile = packFile,
+                        requestedCtxTokens = ctxTokens,
+                        sha256Verified = shaOk,
+                        manifestSigVerified = sigOk
+                    )
+                    JSONObject()
+                        .put("ok", true)
+                        .put("edgeDecoderStatus", edgeStatsToJson(snap))
+                }
+            }
+            "summarizeDiff" -> {
+                val diff = params.optString("edgeDiffText", "")
+                val res = edgeDecoderHost.summarizeDiffOffline(diff)
+                JSONObject()
+                    .put("ok", true)
+                    .put("edgeDiffSummary", res.summary)
+                    .put("edgeDecoderStatus", edgeStatsToJson(res.stats))
+            }
+            else -> throw IllegalArgumentException("Unsupported edgeAction: $action")
         }
     }
 

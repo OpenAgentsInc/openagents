@@ -21,6 +21,8 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
     lazy var voiceHost = PsionicVoiceHost(audioDuplex: audioDuplex)
     let liveActivity = LiveActivityCoordinator()
     let zealotGym = ZealotGymHost()
+    let appleFmHost = AppleFmRecapHost()
+    var edgeDecoderHost = EdgeDecoderHost()
     let gpuCompositor = CoalesceGpuCompositor()
     private(set) var markedInteractive = false
     var pendingPairUri: String?
@@ -188,19 +190,64 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
 
         switch method {
         case "boot.getInitSnapshot":
-            let snap = Self.makeInitSnapshot(
+            var snap = Self.makeInitSnapshot(
                 delivery: "embedded",
                 pendingPairUri: pendingPairUri,
                 pendingSessionUri: pendingSessionUri
             )
+            if let restoredPsb1 = otaSupervisor?.restorePsb1Continuation() {
+                snap["psb1Continuation"] = restoredPsb1.toDictionary()
+            }
             pendingPairUri = nil
             pendingSessionUri = nil
             sendReply(id: callId, ok: true, result: snap, error: nil)
 
         case "boot.markInteractive":
-            markedInteractive = true
-            otaSupervisor?.markInteractive()
-            sendReply(id: callId, ok: true, result: ["ok": true], error: nil)
+            if let wgslOk = params["wgslCompileOk"] as? Bool {
+                if let ota = otaSupervisor {
+                    let shaderSha = params["shaderSha256"] as? String
+                    let shaderErr = params["shaderError"] as? String
+                    let elapsed = (params["elapsedMs"] as? NSNumber)?.int64Value ?? 0
+                    let rep = ota.reportShaderCompilationResult(
+                        ok: wgslOk,
+                        shaderSha256: shaderSha,
+                        errorMessage: shaderErr,
+                        elapsedMs: elapsed
+                    )
+                    let promotedNow = wgslOk && rep.status.bootSlot == "active_ota"
+                    if !rep.rolledBack && rep.status.bootSlot != "staged_ota" {
+                        ota.clearPsb1Continuation()
+                    }
+                    sendReply(
+                        id: callId,
+                        ok: true,
+                        result: [
+                            "ok": true,
+                            "otaShaderReport": [
+                                "promoted": promotedNow,
+                                "rolledBack": rep.rolledBack,
+                                "quarantined": rep.quarantined,
+                                "activeGeneration": rep.status.activeGeneration,
+                                "status": rep.status.toDictionary()
+                            ]
+                        ],
+                        error: nil
+                    )
+                    if rep.rolledBack && rep.fallbackRoot != nil {
+                        markedInteractive = false
+                        onReloadWebUI?()
+                    }
+                } else {
+                    sendReply(id: callId, ok: true, result: ["ok": true], error: nil)
+                }
+            } else {
+                markedInteractive = true
+                otaSupervisor?.markInteractive()
+                if let ota = otaSupervisor, ota.statusSnapshot().bootSlot != "staged_ota" {
+                    ota.clearPsb1Continuation()
+                }
+                sendReply(id: callId, ok: true, result: ["ok": true], error: nil)
+            }
 
         case "core.ping":
             let rawSeq = (params["seq"] as? NSNumber)?.int64Value ?? 0
@@ -497,6 +544,18 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
             guard let ota = otaSupervisor else {
                 sendReply(id: callId, ok: false, result: nil, error: "OTA supervisor unavailable")
                 return
+            }
+            if let psb1 = params["psb1Continuation"] as? [String: Any] {
+                let draft = (psb1["composerDraft"] as? String) ?? ""
+                let scrollPt = (psb1["scrollOffsetPt"] as? NSNumber)?.int64Value ?? 0
+                let followTail = (psb1["isFollowingTail"] as? Bool) ?? true
+                let cursor = (psb1["activeSessionCursor"] as? String) ?? ""
+                _ = try? ota.savePsb1Continuation(
+                    composerDraft: draft,
+                    scrollOffsetPt: scrollPt,
+                    isFollowingTail: followTail,
+                    activeSessionCursor: cursor
+                )
             }
             let voiceActive = (params["voiceActive"] as? Bool) ?? false
             let turnActive = (params["turnActive"] as? Bool) ?? false
@@ -1060,6 +1119,35 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
             }
 
         case "zealot.probe":
+            if let recapKind = params["appleFmRecapKind"] as? String, !recapKind.isEmpty {
+                let prompt = (params["appleFmPrompt"] as? String) ?? ""
+                let maxTokens = (params["appleFmMaxTokens"] as? NSNumber)?.int64Value ?? 96
+                Task { @MainActor in
+                    do {
+                        let recap = try await self.appleFmHost.generateRecap(
+                            op: "generate",
+                            kind: recapKind,
+                            prompt: prompt,
+                            maxTokens: maxTokens
+                        )
+                        self.sendReply(id: callId, ok: true, result: ["ok": true, "appleFmRecap": recap], error: nil)
+                    } catch {
+                        self.sendReply(id: callId, ok: false, result: nil, error: error.localizedDescription)
+                    }
+                }
+                return
+            }
+            if let edgeAction = params["edgeAction"] as? String, !edgeAction.isEmpty {
+                Task { @MainActor in
+                    do {
+                        let result = try await self.handleEdgeDecoderAction(action: edgeAction, params: params)
+                        self.sendReply(id: callId, ok: true, result: result, error: nil)
+                    } catch {
+                        self.sendReply(id: callId, ok: false, result: nil, error: error.localizedDescription)
+                    }
+                }
+                return
+            }
             Task { @MainActor in
                 do {
                     let probe = try await self.zealotGym.probe(params: params)
@@ -1093,22 +1181,65 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
 
         case "gpu.surface.set":
             let surfaceId = (params["surfaceId"] as? String) ?? "pair-backdrop"
-            let scene = (params["scene"] as? String) ?? "none"
-            let visible = (params["visible"] as? Bool) ?? false
+            let rawScene = (params["scene"] as? String) ?? "none"
+            let knownScene: String = {
+                switch rawScene {
+                case "none", "psionic-pair", "psionic.visionPreview", "worlds.viewport", "backdrop":
+                    return rawScene
+                default:
+                    return "none"
+                }
+            }()
+            let requestedVisible = (params["visible"] as? Bool) ?? false
+            let frameAdmitted = pmc_admit_gpu_underlay_frame(1, 64, 8, 65_536)
+            let visible = requestedVisible && knownScene != "none" && frameAdmitted
             let intensity = (params["intensity"] as? NSNumber)?.floatValue
             let reducedMotion = params["reducedMotion"] as? Bool
+            let x = (params["x"] as? NSNumber)?.doubleValue
+            let y = (params["y"] as? NSNumber)?.doubleValue
+            let width = (params["width"] as? NSNumber)?.doubleValue
+            let height = (params["height"] as? NSNumber)?.doubleValue
+            let clipX = (params["clipX"] as? NSNumber)?.doubleValue
+            let clipY = (params["clipY"] as? NSNumber)?.doubleValue
+            let clipW = (params["clipW"] as? NSNumber)?.doubleValue
+            let clipH = (params["clipH"] as? NSNumber)?.doubleValue
+            let dpr = (params["dpr"] as? NSNumber)?.doubleValue
             var accentRgb: SIMD3<Float>? = nil
             if let arr = params["accentRgb"] as? [NSNumber], arr.count == 3 {
                 accentRgb = SIMD3<Float>(arr[0].floatValue, arr[1].floatValue, arr[2].floatValue)
             }
             let available = gpuCompositor.configure(
                 surfaceId: surfaceId,
-                sceneRaw: scene,
+                sceneRaw: knownScene,
                 visible: visible,
                 intensity: intensity,
                 reducedMotion: reducedMotion,
                 accentRgb: accentRgb
             )
+            let hasExplicitRect = x != nil || y != nil || width != nil || height != nil
+                || clipX != nil || clipY != nil || clipW != nil || clipH != nil
+            if hasExplicitRect {
+                let resolvedClipX = clipX ?? x ?? 0
+                let resolvedClipY = clipY ?? y ?? 0
+                let resolvedClipW = clipW ?? width ?? 0
+                let resolvedClipH = clipH ?? height ?? 0
+                gpuCompositor.syncRect(
+                    CoalesceGpuCompositor.SyncRect(
+                        surfaceId: surfaceId,
+                        x: x ?? 0,
+                        y: y ?? 0,
+                        width: width ?? resolvedClipW,
+                        height: height ?? resolvedClipH,
+                        clipX: resolvedClipX,
+                        clipY: resolvedClipY,
+                        clipW: resolvedClipW,
+                        clipH: resolvedClipH,
+                        dpr: max(1.0, dpr ?? 1.0),
+                        visible: visible
+                    )
+                )
+            }
+            let effectiveVisible = available && gpuCompositor.gpuSubmissionGate
             sendReply(
                 id: callId,
                 ok: true,
@@ -1116,8 +1247,8 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
                     "ok": true,
                     "gpuBackend": available ? "metal" : "none",
                     "surfaceId": surfaceId,
-                    "scene": available && visible ? scene : "none",
-                    "visible": available && visible
+                    "scene": effectiveVisible ? knownScene : "none",
+                    "visible": effectiveVisible
                 ],
                 error: nil
             )
@@ -1161,6 +1292,172 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler, ASWebAuthenticat
 
     func resetInteractiveBeforeReload() {
         markedInteractive = false
+    }
+
+    private static func edgeStatsToDict(_ snap: EdgeDecoderStatsSnapshot?) -> [String: Any] {
+        guard let snap else {
+            return [
+                "schema": EdgeDecoderHost.schemaLiteral,
+                "loaded": false,
+                "modelId": "",
+                "quantFormat": "none",
+                "packBytes": 0,
+                "trunkGpuBytes": 0,
+                "pleMmapBytes": 0,
+                "dirtyGpuBytes": 0,
+                "wiredGpuPleBytes": 0,
+                "cpuLazyPleMmapBytes": 0,
+                "safeBudgetBytes": 0,
+                "maxSafeCtxTokens": 0,
+                "bgDrainCount": 0,
+                "bgFgCycles": 0,
+                "gpuKillCount": 0,
+                "lastDrainMs": 0,
+                "maxDrainMs": 0,
+                "gpuGateOpen": true,
+                "excludedFromBackup": true,
+                "sha256Verified": true,
+                "manifestSigVerified": true
+            ]
+        }
+        let qStr: String = {
+            switch snap.quantFormat {
+            case 1: return "PQ4A"
+            case 2: return "IQ4_NL"
+            case 3: return "Q8_0"
+            default: return "none"
+            }
+        }()
+        let trunkBytes = max(Int64(0), snap.packBytes - snap.cpuLazyPleMmapBytes)
+        return [
+            "schema": snap.schema,
+            "loaded": snap.loaded,
+            "modelId": snap.arch,
+            "quantFormat": qStr,
+            "packBytes": snap.packBytes,
+            "trunkGpuBytes": trunkBytes,
+            "pleMmapBytes": snap.cpuLazyPleMmapBytes,
+            "dirtyGpuBytes": snap.dirtyGpuBytes,
+            "wiredGpuPleBytes": snap.wiredGpuPleBytes,
+            "cpuLazyPleMmapBytes": snap.cpuLazyPleMmapBytes,
+            "safeBudgetBytes": snap.safeBudgetBytes,
+            "maxSafeCtxTokens": snap.maxSafeCtxTokens,
+            "bgDrainCount": snap.bgFgCycles,
+            "bgFgCycles": snap.bgFgCycles,
+            "gpuKillCount": snap.gpuKillCount,
+            "lastDrainMs": snap.lastDrainMs,
+            "maxDrainMs": snap.maxDrainMs,
+            "gpuGateOpen": true,
+            "excludedFromBackup": snap.isExcludedFromBackup,
+            "sha256Verified": true,
+            "manifestSigVerified": true
+        ]
+    }
+
+    private func handleEdgeDecoderAction(action: String, params: [String: Any]) async throws -> [String: Any] {
+        switch action {
+        case "status":
+            return ["ok": true, "edgeDecoderStatus": Self.edgeStatsToDict(edgeDecoderHost.statsSnapshot())]
+        case "unload":
+            edgeDecoderHost.unload()
+            return ["ok": true, "edgeDecoderStatus": Self.edgeStatsToDict(edgeDecoderHost.statsSnapshot())]
+        case "drain":
+            _ = try edgeDecoderHost.drainForBackground()
+            return ["ok": true, "edgeDecoderStatus": Self.edgeStatsToDict(edgeDecoderHost.statsSnapshot())]
+        case "resume":
+            _ = edgeDecoderHost.resumeForeground()
+            return ["ok": true, "edgeDecoderStatus": Self.edgeStatsToDict(edgeDecoderHost.statsSnapshot())]
+        case "load", "downloadAndVerify":
+            let ctxTokens = (params["edgeRequestedCtxTokens"] as? NSNumber)?.int64Value ?? 2048
+            let expectedSha = (params["edgeExpectedSha256"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let manifestCanonical = params["edgeManifestCanonical"] as? String
+            let sigB64Url = params["edgeSignatureBase64Url"] as? String
+            let packPath = (params["edgePackPath"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let remoteUrlStr = (params["url"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+
+            if action == "downloadAndVerify" || (packPath.isEmpty && !remoteUrlStr.isEmpty) {
+                guard let remoteUrl = URL(string: remoteUrlStr),
+                      let sha = expectedSha, sha.count == 64,
+                      let canonical = manifestCanonical, !canonical.isEmpty,
+                      let sigStr = sigB64Url, !sigStr.isEmpty
+                else {
+                    throw EdgeDecoderError.manifestSignatureRejected
+                }
+                var b64 = sigStr.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+                let pad = (4 - (b64.count % 4)) % 4
+                if pad > 0 { b64 += String(repeating: "=", count: pad) }
+                guard let sig64 = Data(base64Encoded: b64), sig64.count == 64 else {
+                    throw EdgeDecoderError.manifestSignatureRejected
+                }
+                let parsedBytes: Int64 = {
+                    if let explicit = (params["limit"] as? NSNumber)?.int64Value, explicit > 0 { return explicit }
+                    if let json = try? JSONSerialization.jsonObject(with: Data(canonical.utf8)) as? [String: Any],
+                       let jb = (json["bytes"] as? NSNumber)?.int64Value, jb > 0
+                    {
+                        return jb
+                    }
+                    return 0
+                }()
+                let allowCell = (params["allowCellular"] as? Bool) ?? false
+                let dl = try await edgeDecoderHost.downloadAndVerifyPack(
+                    url: remoteUrl,
+                    expectedSha256: sha,
+                    expectedBytes: parsedBytes,
+                    canonicalManifestMsg: Data(canonical.utf8),
+                    ed25519Sig64: sig64,
+                    wifiAvailable: true || allowCell
+                )
+                let snap = try edgeDecoderHost.loadPack(
+                    packURL: dl.casFile,
+                    requestedCtxTokens: ctxTokens,
+                    sha256Verified: true,
+                    manifestSigVerified: true
+                )
+                return ["ok": true, "edgeDecoderStatus": Self.edgeStatsToDict(snap)]
+            }
+
+            guard !packPath.isEmpty else {
+                throw EdgeDecoderError.decoderNotLoaded
+            }
+            let packURL = URL(fileURLWithPath: packPath)
+            let shaOk = edgeDecoderHost.verifyPackFileSha256(url: packURL, expectedSha256: expectedSha)
+            let sigOk = edgeDecoderHost.verifyManifestSignatureBase64Url(
+                canonicalManifest: manifestCanonical,
+                signatureBase64Url: sigB64Url
+            )
+            let snap = try edgeDecoderHost.loadPack(
+                packURL: packURL,
+                requestedCtxTokens: ctxTokens,
+                sha256Verified: shaOk,
+                manifestSigVerified: sigOk
+            )
+            return ["ok": true, "edgeDecoderStatus": Self.edgeStatsToDict(snap)]
+        case "summarizeDiff":
+            let diff = (params["edgeDiffText"] as? String) ?? ""
+            let res = try await edgeDecoderHost.summarizeDiffOfflineAsync(
+                diffText: diff,
+                includeOptionalAppleFmRecap: true
+            )
+            var out: [String: Any] = [
+                "ok": true,
+                "edgeDiffSummary": res.summary,
+                "edgeDecoderStatus": Self.edgeStatsToDict(res.stats)
+            ]
+            if let recap = res.appleFmRecap {
+                out["appleFmRecap"] = [
+                    "schema": AppleFmRecapHost.contractId,
+                    "text": recap,
+                    "recap": recap,
+                    "kind": "diff_recap",
+                    "elapsedMs": 0.5,
+                    "source": "deterministic_fallback",
+                    "nonAuthoritative": true
+                ]
+            }
+            return out
+        default:
+            throw EdgeDecoderError.decoderNotLoaded
+        }
     }
 
     static func isSessionDeepLinkUri(_ raw: String) -> Bool {

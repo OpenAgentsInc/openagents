@@ -1,0 +1,50 @@
+{
+  "schema_version": 1,
+  "title": "Coalesce Zero-JSON / Zero-Base64 Binary Slot Header & Transport Contract (v1)",
+  "contracts": [
+    {
+      "id": "oa.coalesce.shm.v1",
+      "description": "Fixed 32-byte little-endian CoalesceShmHeader ('CSHM') followed by raw payload bytes (<= 64 MiB), served over iOS WKURLSchemeHandler (psionic://shm/<slotId>?gen=<u64>), Android WebViewAssetLoader (https://appassets.psionic.openagents.com/__shm/<slotId>?gen=<u64>), and Electron Desktop preload IPC (OA_IPC.COALESCE_SHM_READ) with HTTP 409 stale-generation fencing.",
+      "magic": "CSHM",
+      "magic_bytes": [67, 83, 72, 77],
+      "version": 1,
+      "header_bytes": 32,
+      "max_slot_bytes": 67108864,
+      "dtypes": {
+        "0": "u8",
+        "1": "i16",
+        "2": "f16",
+        "3": "f32",
+        "4": "i32",
+        "5": "u32"
+      },
+      "flags": {
+        "bit0_readonly_mmap": 1,
+        "bit1_gpu_shared": 2,
+        "bit2_payload_fnv1a32": 4
+      },
+      "header_layout_little_endian": {
+        "0..4": "uint8[4] magic ('CSHM')",
+        "4..6": "uint16 version (1)",
+        "6..7": "uint8 dtype (0..5)",
+        "7..8": "uint8 flags (0..7)",
+        "8..16": "uint64 generation (>= 1)",
+        "16..20": "uint32 byte_length (<= 67108864)",
+        "20..24": "uint32 fnv1a32 (over header[0..20), plus payload when bit2 set)",
+        "24..28": "uint32 dim0",
+        "28..32": "uint32 dim1"
+      },
+      "transports": {
+        "ios_scheme": "psionic://shm/<slotId>?gen=<u64>",
+        "android_asset_loader": "https://appassets.psionic.openagents.com/__shm/<slotId>?gen=<u64>",
+        "desktop_ipc": "oa:desktop:coalesce-shm-read"
+      },
+      "status_codes": {
+        "200": "OK (application/octet-stream + X-Coalesce-Shm-Gen / X-Coalesce-Shm-Dtype)",
+        "400": "Invalid slotId (must match ^[A-Za-z0-9._-]{1,64}$ without '.' or '..')",
+        "404": "Slot empty or not found",
+        "409": "Stale generation (query_gen != 0 && query_gen != active_gen)"
+      }
+    }
+  ]
+}
