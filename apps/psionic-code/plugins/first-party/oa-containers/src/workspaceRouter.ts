@@ -33,6 +33,7 @@ import {
   buildContainerBashSpillPreview,
   execInContainer,
   isLikelyReadOnlyContainerBash,
+  normalizeSingleLineBashHeredoc,
   paginateContainerReadContent,
   parseContainerArgsRecord,
   pickContainerNum,
@@ -383,14 +384,16 @@ export async function runContainerBash(
   } = {}
 ): Promise<WorkspaceToolOutput> {
   const args = parseContainerArgsRecord(rawArgs)
-  const command = pickContainerStr(args, "command")
-  if (!command) {
+  const rawCommand = pickContainerStr(args, "command")
+  if (!rawCommand) {
     return {
       ok: false,
       preview: "missing command",
       content: "bash requires a non-empty `command`."
     }
   }
+  const heredocFix = normalizeSingleLineBashHeredoc(rawCommand)
+  const command = heredocFix.command
   const rawWorkdir = pickContainerStr(args, "workdir")
   const containerCwd = resolveContainerPosixPath(rawWorkdir, binding)
   if (isForbiddenTBenchContainerPath(containerCwd)) {
@@ -533,7 +536,13 @@ export async function runContainerBash(
 
   const stdoutText = res.stdout.toString("utf8")
   const stderrText = res.stderr
-  const combined = [stdoutText, stderrText]
+  const singleLineHeredocSyntaxHint =
+    heredocFix.normalized &&
+    res.exitCode !== 0 &&
+    /\b(?:SyntaxError|IndentationError)\b/.test(`${stdoutText}\n${stderrText}`)
+      ? "[hint: single-line bash heredoc lost Python line breaks — use write({ path: \"/tmp/solve.py\", content: \"...\" }) then bash({ command: \"python3 /tmp/solve.py\" })]"
+      : ""
+  const combined = [stdoutText, stderrText, singleLineHeredocSyntaxHint]
     .filter((s) => s.length > 0)
     .join(stdoutText.endsWith("\n") ? "" : "\n")
     .trimEnd()

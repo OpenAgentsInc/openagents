@@ -1082,6 +1082,7 @@ export function buildManagedChildSessionOptions(
     maxToolRounds: input.maxToolRounds,
     enableSubagents: false,
     reasoningEffort: input.reasoningEffort,
+    ...(input.mode !== "local" ? { retryOptions: { headerTimeoutMs: 60_000 } } : {}),
     contentReplacementState: parent.contentReplacementState.clone(),
     fileStateCache:
       input.subagentType === "fork" ? parent.fileStateCache.clone() : new FileStateCache(),

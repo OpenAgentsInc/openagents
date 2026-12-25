@@ -60,6 +60,7 @@ import {
 import { buildZeratulStackPin, type ZeratulStackPin } from "./stackPin.ts"
 import {
   auditDiffSecurityEffect,
+  formatVerifyPrunedStdoutSnippet,
   isVerificationShellCommand,
   scrubEscalationBriefingEffect,
   triageRoundRouteEffect,
@@ -77,6 +78,8 @@ import {
 import {
   ZeratulWorkingMemory,
   detectMaskedVerificationCommand,
+  isBlindGrepBashCommand,
+  isHomogeneousBinaryOrDataAssetPath,
   isReadOnlyBashCommand
 } from "./workingMemory.ts"
 
@@ -290,10 +293,12 @@ export class ZeratulTurnController {
   private maxRoundCraftedTokens = 0
   private totalSavedTokensVsAppend = 0
   private verifyRejects = 0
+  private selftestRejects = 0
   private system2Escalations = 0
   private localTokensUsed = 0
   private cloudUsdUsed = 0
   private turnStartEditEpoch: number
+  private turnStartSolutionEditEpoch: number
 
   constructor(init: ZeratulControllerInit) {
     this.init = init
@@ -301,6 +306,7 @@ export class ZeratulTurnController {
     this.memory.updateGoalFromTurnPrompt(init.prompt)
     this.promptGate = new ZeratulPromptGate(this.memory.getGoalSpec().objective || init.prompt)
     this.turnStartEditEpoch = this.memory.getEditEpoch()
+    this.turnStartSolutionEditEpoch = this.memory.getSolutionEditEpoch()
     this.resolvedEndpoint = init.explicitZealotEndpoint
     const disk = inspectZeratulZealotStackOnDisk({
       homeDir: init.homeDir,
@@ -583,13 +589,32 @@ export class ZeratulTurnController {
           }
         }
 
-        if (lower === "read" || lower === "read_file") {
+        if (lower === "read" || lower === "read_file" || lower === "read_image") {
           const targetPath = readStringField(args, ["filePath", "file_path", "path", "TargetFile"])
           const batchPaths = Array.isArray(args["paths"])
             ? (args["paths"] as Array<unknown>).filter(
                 (p): p is string => typeof p === "string" && p.trim().length > 0
               )
             : []
+          const inspectedPaths = targetPath ? [targetPath, ...batchPaths] : batchPaths
+          if (inspectedPaths.length > 0) {
+            for (const p of inspectedPaths) {
+              self.memory.noteInspectionToolCall(
+                lower === "read_image" || isHomogeneousBinaryOrDataAssetPath(p)
+                  ? "asset_read"
+                  : "source_read"
+              )
+            }
+          }
+          if (lower === "read_image") {
+            stepSummaries.push({
+              name: exec.toolName,
+              ok: exec.ok,
+              summary: targetPath ?? exec.preview,
+              readOnly: true
+            })
+            continue
+          }
           const startLine =
             readNumberField(args, ["offset", "startLine", "start_line", "StartLine"]) ?? 1
           const limit = readNumberField(args, ["limit", "maxLines"]) ?? 160
@@ -742,6 +767,9 @@ export class ZeratulTurnController {
 
         if (lower === "bash" || lower === "shell") {
           const command = readStringField(args, ["command", "cmd", "CommandLine"]) ?? ""
+          self.memory.noteInspectionToolCall(
+            isBlindGrepBashCommand(command) ? "blind_grep" : "batch_or_other"
+          )
           const pruned = yield* pruneToolOutputWithRlmEffect({
             rawOutput: exec.output,
             toolName: exec.toolName,
@@ -826,6 +854,9 @@ export class ZeratulTurnController {
         }
 
         // Other tools (grep, glob, list, agent, etc.): prune and retain structured output
+        self.memory.noteInspectionToolCall(
+          lower === "grep" || lower === "rg" ? "blind_grep" : "batch_or_other"
+        )
         const targetHint =
           readStringField(args, ["pattern", "query", "path", "description", "prompt"]) ??
           exec.toolName
@@ -893,36 +924,46 @@ export class ZeratulTurnController {
         return undefined
       }
 
-      const editsThisTurn = Math.max(0, self.memory.getEditEpoch() - self.turnStartEditEpoch)
+      const solutionEditsThisTurn = Math.max(
+        0,
+        self.memory.getSolutionEditEpoch() - self.turnStartSolutionEditEpoch
+      )
       const latestVer = self.memory.getLatestVerification()
       const failedVerifies = self.memory
         .getVerificationHistory()
         .filter((v) => !v.passed).length
       const hasCleanPostEditVerify =
-        editsThisTurn > 0 &&
+        solutionEditsThisTurn > 0 &&
         !self.memory.hasUnverifiedEdits() &&
         Boolean(latestVer?.passed) &&
         self.promptGate.isSatisfied()
 
       const activelyVerifyingLocalEdits =
-        editsThisTurn > 0 &&
+        solutionEditsThisTurn > 0 &&
         failedVerifies === 0 &&
         self.memory.getConsecutiveReadOnlyRounds() < 4 &&
         self.verifyRejects === 0
-      const deepFrontierMinRound = activelyVerifyingLocalEdits ? 7 : 4
+      const deepFrontierMinRound = activelyVerifyingLocalEdits
+        ? 7
+        : input.routeDecision.confidence >= 0.82
+          ? 2
+          : 4
+      const deepFrontierMinConf = activelyVerifyingLocalEdits ? 0.72 : 0.68
+      const horizonRoundFloor = activelyVerifyingLocalEdits ? 13 : 10
+      const horizonElapsedFloor = activelyVerifyingLocalEdits ? 0.5 : 0.35
 
       let trigger: ZeratulProactiveEscalationDecision["trigger"] | undefined
       let reason = ""
 
       if (
         input.routeDecision.route === "DEEP_FRONTIER" &&
-        input.routeDecision.confidence >= 0.72 &&
+        input.routeDecision.confidence >= deepFrontierMinConf &&
         input.roundIndex >= deepFrontierMinRound &&
         !hasCleanPostEditVerify
       ) {
         trigger = "deep_frontier_route"
         reason = `Zealot-Route scored DEEP_FRONTIER (${input.routeDecision.confidence.toFixed(2)}) at round ${input.roundIndex + 1}`
-      } else if (input.roundIndex >= 6 && editsThisTurn === 0) {
+      } else if (input.roundIndex >= 6 && solutionEditsThisTurn === 0) {
         trigger = "zero_edit_stagnation"
         reason = `${input.roundIndex} local rounds elapsed with 0 workspace mutations`
       } else if (
@@ -939,10 +980,10 @@ export class ZeratulTurnController {
         trigger = "repeated_verify_rejects"
         reason = `${self.verifyRejects} premature/failed stop rejections in current turn`
       } else if (
-        (input.roundIndex >= 10 && !hasCleanPostEditVerify) ||
+        (input.roundIndex >= horizonRoundFloor && !hasCleanPostEditVerify) ||
         input.roundIndex >= 14 ||
         (input.elapsedFraction !== undefined &&
-          input.elapsedFraction >= 0.35 &&
+          input.elapsedFraction >= horizonElapsedFloor &&
           input.roundIndex >= 7 &&
           !hasCleanPostEditVerify)
       ) {
@@ -1118,6 +1159,10 @@ export class ZeratulTurnController {
     return Effect.gen(function* () {
       const endpoint = yield* self.resolveZealotEndpointEffect()
       const editsThisTurn = Math.max(0, self.memory.getEditEpoch() - self.turnStartEditEpoch)
+      const solutionEditsThisTurn = Math.max(
+        0,
+        self.memory.getSolutionEditEpoch() - self.turnStartSolutionEditEpoch
+      )
       const latestVer = self.memory.getLatestVerification()
 
       // Cap repair rejections at 5 per turn so Zeratul recovers from prose/JSON-spill stops without infinite loops
@@ -1133,10 +1178,19 @@ export class ZeratulTurnController {
       const goalSpec = self.memory.getGoalSpec()
       const checklistItemCount =
         goalSpec.acceptanceCriteria.length + goalSpec.constraints.length
+      const effectiveEditCount =
+        self.system2Escalations > 0 || goalSpec.objective.includes("/tmp/")
+          ? editsThisTurn
+          : solutionEditsThisTurn
+      const editSummary = self.memory
+        .getEditHistory()
+        .slice(-3)
+        .map((e) => `${e.path} (${e.toolName}): ${e.diffSummary}`)
+        .join("; ")
 
       // Deterministic Step-0 Prompt-Derived Acceptance Gate (exact interface, anti-protocol-downgrade,
-      // no-mutation-after-verify, and post-cleanup daemon/path liveness). Bounded at 3 rejections
-      // per turn so regex edge cases can never trigger an unbounded timeout spin.
+      // literal file-directive placement, no-mutation-after-verify, and post-cleanup daemon/path liveness).
+      // Bounded at 3 rejections per turn so regex edge cases can never trigger an unbounded timeout spin.
       const promptGateEval = self.promptGate.evaluateStopGate()
       if (!promptGateEval.allowStop && promptGateEval.directive && self.verifyRejects < 3) {
         self.verifyRejects += 1
@@ -1153,11 +1207,13 @@ export class ZeratulTurnController {
       const verdict = yield* verifyTurnCompletionEffect({
         goalPrompt: goalSpec.objective,
         assistantText: input.assistantText,
-        editCount: editsThisTurn,
+        editCount: effectiveEditCount,
+        ...(editSummary ? { editSummary } : {}),
         hasUnverifiedEdits: editsThisTurn > 0 && self.memory.hasUnverifiedEdits(),
         checklistItemCount,
         targetFiles: goalSpec.targetFiles,
         hasComprehensiveSelftest: self.memory.hasComprehensiveSelftestRun(),
+        selftestRejects: self.selftestRejects,
         verifyRejects: self.verifyRejects,
         system2Escalations: self.system2Escalations,
         latestVerification: latestVer
@@ -1166,7 +1222,7 @@ export class ZeratulTurnController {
               exitCode: latestVer.exitCode,
               passed: latestVer.passed,
               maskedFailure: latestVer.maskedFailure,
-              prunedOutput: latestVer.prunedOutput
+              prunedOutput: formatVerifyPrunedStdoutSnippet(latestVer.prunedOutput)
             }
           : undefined,
         endpoint,
@@ -1178,6 +1234,9 @@ export class ZeratulTurnController {
 
       if (!verdict.allowStop && verdict.directive) {
         self.verifyRejects += 1
+        if (verdict.directive.includes("/tmp/selftest_verify")) {
+          self.selftestRejects += 1
+        }
         self.memory.setPendingVerifyDirective(verdict.directive)
       }
 

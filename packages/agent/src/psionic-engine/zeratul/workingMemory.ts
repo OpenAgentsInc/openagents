@@ -166,7 +166,7 @@ const COMMAND_POSITION_DAEMON_MUTATION_RE =
   /(?:^|[;&(\n]\s*|\|\s+|(?:\b(?:setsid|nohup|sudo|exec|env)\s+)+)(?:\/[^\s;&|]*\/)?(?:nginx\b(?!\s+-[tvT]\b)|pypiserver\b|python3?\s+-m\s+pypiserver\b)/m
 
 const MUTATING_BASH_TOKEN_RE =
-  /(?:^|[^0-9>])>(?!&)|>>|\b(?:rm|mv|cp|mkdir|rmdir|touch|chmod|chown|ln|truncate|sed\s+-i|perl\s+-i|tee|dd\s+[^|;&]*\bof=(?!\/dev\/null|\/tmp\/)|patch|install|git\s+(?:commit|push|reset|rebase|filter-branch|filter-repo|checkout|switch|merge|cherry-pick|clean|gc|init|clone|bundle|tag|am|apply|rm|mv|update-ref)|apt(?:-get)?\s+(?:install|remove|purge)|(?:uv\s+)?pip3?\s+install|npm\s+(?:install|ci)|pnpm\s+(?:add|install)|cargo\s+build|make\b|cmake\b|gcc\b|g\+\+\b|clang\b|rustc\b|service\s+\S+\s+(?!status\b)|systemctl\s+(?!status\b|is-active\b|is-enabled\b|show\b|list-)|supervisorctl\s+(?!status\b)|kill\b|pkill\b|killall\b)\b/
+  /(?:^|[^0-9>])>(?!&)|>>|\b(?:rm|mv|cp|mkdir|rmdir|touch|chmod|chown|ln|truncate|sed\s+-i|perl\s+-i|tee|dd\s+[^|;&]*\bof=(?!\/dev\/null|\/tmp\/)|patch|install|git\s+(?:commit|push|reset|rebase|filter-branch|filter-repo|checkout|switch|merge|cherry-pick|clean|gc|init|clone|bundle|tag|am|apply|rm|mv|update-ref)|apt(?:-get)?\s+(?:install|remove|purge)|(?:python3?\s+-m\s+)?(?:uv\s+)?pip3?\s+(?:install|wheel)|python3?\s+-m\s+build\b|npm\s+(?:install|ci)|pnpm\s+(?:add|install)|cargo\s+build|make\b|cmake\b|gcc\b|g\+\+\b|clang\b|rustc\b|service\s+\S+\s+(?!status\b)|systemctl\s+(?!status\b|is-active\b|is-enabled\b|show\b|list-)|supervisorctl\s+(?!status\b)|kill\b|pkill\b|killall\b)\b/
 
 export function isReadOnlyBashCommand(command: string): boolean {
   const trimmed = command
@@ -195,6 +195,54 @@ export function isReadOnlyBashCommand(command: string): boolean {
     return false
   }
   return true
+}
+
+const HOMOGENEOUS_BINARY_OR_DATA_EXT_RE =
+  /\.(?:png|jpe?g|gif|webp|bmp|tiff?|ico|pdf|db|sqlite3?|wal|shm|bin|dat|parquet|feather|arrow|xlsx?|ods|npz|npy|pkl|pickle|h5|hdf5|fcstd|stl|step|stp|iges|igs|zip|tar|gz|bz2|xz|zst|7z|so|dylib|dll|o|a|wasm|pyc)$/i
+
+export function isScratchTempPath(rawPath: string): boolean {
+  const trimmed = rawPath.trim().replace(/\\/g, "/").replace(/^\.\//, "")
+  return trimmed === "/tmp" || trimmed.startsWith("/tmp/") || trimmed === "tmp" || trimmed.startsWith("tmp/")
+}
+
+export function isHomogeneousBinaryOrDataAssetPath(rawPath: string): boolean {
+  const trimmed = rawPath.trim().replace(/\\/g, "/")
+  return HOMOGENEOUS_BINARY_OR_DATA_EXT_RE.test(trimmed)
+}
+
+export function isBlindGrepBashCommand(command: string): boolean {
+  const trimmed = command.trim()
+  if (trimmed.length === 0 || !isReadOnlyBashCommand(trimmed)) return false
+  if (/\bpython3?\b/.test(trimmed)) return false
+  return /^\s*(?:cd\s+\S+\s*(?:&&|;)\s*)*(?:e?grep|fgrep|rg)\b/i.test(trimmed)
+}
+
+const ENV_PACKAGE_INSTALL_CLAUSE_RE =
+  /(?:^|(?<=[;&|(\n]))\s*(?:DEBIAN_FRONTEND=\S+\s+)*(?:sudo\s+)?(?:apt(?:-get)?\s+(?:-[A-Za-z0-9=-]+\s+)*(?:update|install)(?!\s+[^\n;&|]*\.(?:deb))\b|(?:python3?\s+-m\s+|uv\s+)?pip3?\s+install(?!\s+[^\n;&|]*(?:(?:-e\s+)?\.(?:\s|$|[;&|])|\/app\b))\b|apk\s+add\b|yum\s+install\b|dnf\s+install\b)[^\n;&|]*/gim
+
+const TMP_ONLY_PYTHON_WRITE_CALL_RE =
+  /(?:\bopen\s*\(\s*f?['"]\/tmp\/[^'"]*['"]\s*,\s*['"][wa+][b+]?['"]\s*\)|(?:\.save|\.savefig|\.saveAs|\.to_csv|\.to_json|\.to_parquet)\s*\(\s*f?['"]\/tmp\/[^'"]*['"][^)]*\)|Path\s*\(\s*f?['"]\/tmp\/[^'"]*['"]\s*\)\.(?:write_text|write_bytes)\s*\()/g
+
+/**
+ * Identify mutating `bash` commands that perform ONLY environment package installation
+ * (`pip install`, `apt-get update && apt-get install`) or `/tmp/*` scratch inspection/output
+ * without mutating workspace or target system deliverables. Such prep commands must NOT
+ * increment `solutionEditEpoch` or delay `deep_frontier_route` / `zero_edit_stagnation`.
+ */
+export function isEnvironmentOrScratchPrepBash(command: string): boolean {
+  if (isReadOnlyBashCommand(command)) return true
+  const withoutTmpHeredocs = command.replace(
+    /(?:cat|tee)\s+(?:-[a-zA-Z]+\s+)?(?:>\s*\/tmp\/[^\s;|&)'"]+\s*<<-?\s*['"]?([A-Za-z0-9_]+)['"]?|<<-?\s*['"]?([A-Za-z0-9_]+)['"]?\s*>\s*\/tmp\/[^\s;|&)'"]+)[^\n]*\n[\s\S]*?\n(?:\1|\2)\b/g,
+    " "
+  )
+  const stripped = withoutTmpHeredocs
+    .replace(SAFE_TEMP_REDIRECT_RE, " ")
+    .replace(SAFE_TEMP_CLEANUP_CLAUSE_RE, " ")
+    .replace(ENV_PACKAGE_INSTALL_CLAUSE_RE, " ")
+    .replace(TMP_ONLY_PYTHON_WRITE_CALL_RE, "open('/tmp/ro', 'r')")
+    .trim()
+  if (stripped.length === 0) return true
+  return isReadOnlyBashCommand(stripped)
 }
 
 function normalizeRepoPathKey(rawPath: string): string {
@@ -473,12 +521,15 @@ export class ZeratulWorkingMemory {
   }> = []
 
   private editEpochCounter = 0
+  private solutionEditEpochCounter = 0
   private verifyEpochCounter = 0
   private lastCleanVerifyEditEpoch = 0
   private lastSelftestVerifyEditEpoch = 0
   private roundsExecutedCounter = 0
   private consecutiveReadOnlyRoundsCounter = 0
   private duplicateOutputStreakCounter = 0
+  private consecutiveDataAssetReads = 0
+  private consecutiveBlindGreps = 0
   private pendingVerifyDirective: string | undefined
   private system2SpecialistDigest: string | undefined
   private system2EscalatedAtRound: number | undefined
@@ -550,6 +601,8 @@ export class ZeratulWorkingMemory {
     this.system2SpecialistVerifiedCompleteFlag = false
     this.consecutiveReadOnlyRoundsCounter = 0
     this.duplicateOutputStreakCounter = 0
+    this.consecutiveDataAssetReads = 0
+    this.consecutiveBlindGreps = 0
   }
 
   addSteeringNote(note: string): void {
@@ -563,6 +616,43 @@ export class ZeratulWorkingMemory {
 
   getEditEpoch(): number {
     return this.editEpochCounter
+  }
+
+  getSolutionEditEpoch(): number {
+    return this.solutionEditEpochCounter
+  }
+
+  getConsecutiveDataAssetReads(): number {
+    return this.consecutiveDataAssetReads
+  }
+
+  getConsecutiveBlindGreps(): number {
+    return this.consecutiveBlindGreps
+  }
+
+  noteInspectionToolCall(
+    kind: "asset_read" | "source_read" | "blind_grep" | "batch_or_other"
+  ): void {
+    if (kind === "asset_read") {
+      this.consecutiveDataAssetReads += 1
+      this.consecutiveBlindGreps = 0
+    } else if (kind === "blind_grep") {
+      this.consecutiveBlindGreps += 1
+      this.consecutiveDataAssetReads = 0
+    } else {
+      this.consecutiveDataAssetReads = 0
+      this.consecutiveBlindGreps = 0
+    }
+  }
+
+  getBatchInspectionNudge(): string | undefined {
+    if (this.consecutiveDataAssetReads >= 3) {
+      return `BATCH INTROSPECTION REQUIRED: ${this.consecutiveDataAssetReads} consecutive binary/image/data file reads detected. STOP calling read on individual asset/data files — write and run ONE batch Python introspection script (/tmp/inspect_batch.py) to inspect all files, dimensions, schemas, or byte layouts in a single call, then write the target output.`
+    }
+    if (this.consecutiveBlindGreps >= 5) {
+      return `BATCH INTROSPECTION REQUIRED: ${this.consecutiveBlindGreps} consecutive blind grep probes executed without edits. STOP running one-by-one greps — execute ONE batch Python inspection script (/tmp/inspect_batch.py) to map relevant symbols, call sites, and schemas at once, then implement the solution.`
+    }
+    return undefined
   }
 
   getVerifyEpoch(): number {
@@ -1005,8 +1095,18 @@ export class ZeratulWorkingMemory {
     readonly diffExcerpt: string
     readonly securityFindings?: ReadonlyArray<ZeratulFlagSecFinding> | undefined
     readonly updatedContent?: string | undefined
+    readonly countAsSolutionEdit?: boolean | undefined
   }): ZeratulEditRecord {
     this.editEpochCounter += 1
+    const isSolutionMutation =
+      input.countAsSolutionEdit !== undefined
+        ? input.countAsSolutionEdit
+        : !isScratchTempPath(input.path)
+    if (isSolutionMutation) {
+      this.solutionEditEpochCounter += 1
+      this.consecutiveDataAssetReads = 0
+      this.consecutiveBlindGreps = 0
+    }
     this.consecutiveReadOnlyRoundsCounter = 0
     this.duplicateOutputStreakCounter = 0
     this.pendingVerifyDirective = undefined
@@ -1043,7 +1143,12 @@ export class ZeratulWorkingMemory {
     readonly command: string
     readonly outputExcerpt: string
     readonly securityFindings?: ReadonlyArray<ZeratulFlagSecFinding> | undefined
+    readonly countAsSolutionEdit?: boolean | undefined
   }): ZeratulEditRecord {
+    const countAsSolutionEdit =
+      input.countAsSolutionEdit !== undefined
+        ? input.countAsSolutionEdit
+        : !isEnvironmentOrScratchPrepBash(input.command)
     return this.recordEdit({
       path: "<shell>",
       toolName: "bash",
@@ -1051,7 +1156,8 @@ export class ZeratulWorkingMemory {
       removedLines: 0,
       diffSummary: input.command.replace(/\s+/g, " ").trim().slice(0, 200),
       diffExcerpt: input.outputExcerpt.slice(0, 800),
-      securityFindings: input.securityFindings
+      securityFindings: input.securityFindings,
+      countAsSolutionEdit
     })
   }
 

@@ -368,8 +368,126 @@ const SHELL_MUTATION_RE =
 const PYTHON_WRITE_TOKEN_RE =
   /(?:open\s*\([^)]*['"][wax+]|write_text\s*\(|write_bytes\s*\(|to_csv\s*\(|to_json\s*\(|to_excel\s*\(|shutil\.(?:copy|move|rmtree)|os\.(?:remove|unlink|rename|replace|makedirs|mkdir)|\.save\s*\(|sqlite3\.connect)/i
 
+export interface SingleLineHeredocNormalization {
+  readonly command: string
+  readonly normalized: boolean
+}
+
+function findUnquotedSingleLineHeredocOnLine(line: string):
+  | {
+      readonly opIndex: number
+      readonly afterDelimIndex: number
+      readonly dash: string
+      readonly quote: string
+      readonly delimiter: string
+    }
+  | undefined {
+  let inSingle = false
+  let inDouble = false
+  for (let i = 0; i < line.length - 2; i += 1) {
+    const ch = line[i]!
+    if (ch === "\\" && !inSingle) {
+      i += 1
+      continue
+    }
+    if (ch === "'" && !inDouble) {
+      inSingle = !inSingle
+      continue
+    }
+    if (ch === '"' && !inSingle) {
+      inDouble = !inDouble
+      continue
+    }
+    if (inSingle || inDouble) continue
+    if (ch === "<" && line[i + 1] === "<" && line[i + 2] !== "<" && (i === 0 || line[i - 1] !== "<")) {
+      const rest = line.slice(i)
+      const m = /^<<(-?)\s*(['"]?)([A-Z][A-Z0-9_]{1,23})\2(?=\s|$)/.exec(rest)
+      if (m && m[3]) {
+        return {
+          opIndex: i,
+          afterDelimIndex: i + m[0].length,
+          dash: m[1] ?? "",
+          quote: m[2] ?? "",
+          delimiter: m[3]
+        }
+      }
+    }
+  }
+  return undefined
+}
+
+/**
+ * Repair single-line bash heredocs (`python3 - <<'EOF' import ... EOF` or `cat > f <<'EOF' ... EOF`)
+ * emitted without a newline after `'EOF'` inside JSON `bash` arguments. Without normalization,
+ * `/bin/bash -c` treats inline tokens after `<<'EOF'` as argv and feeds 0-byte stdin (`exit 0`,
+ * empty output). Already-valid multi-line heredocs and `<<<` here-strings are returned verbatim.
+ */
+export function normalizeSingleLineBashHeredoc(command: string): SingleLineHeredocNormalization {
+  if (!command.includes("<<")) {
+    return { command, normalized: false }
+  }
+  const rawLines = command.split(/\r?\n/)
+  let changed = false
+  const outLines: Array<string> = []
+
+  for (let idx = 0; idx < rawLines.length; idx += 1) {
+    const line = rawLines[idx]!
+    const hit = findUnquotedSingleLineHeredocOnLine(line)
+    if (!hit) {
+      outLines.push(line)
+      continue
+    }
+    // Leave valid multi-line heredocs untouched when a subsequent line closes the delimiter.
+    const hasMultilineCloser = rawLines
+      .slice(idx + 1)
+      .some((later) => later.trim() === hit.delimiter)
+    if (hasMultilineCloser) {
+      outLines.push(line)
+      continue
+    }
+
+    const tailAfterDelim = line.slice(hit.afterDelimIndex)
+    if (tailAfterDelim.trim().length === 0) {
+      outLines.push(line)
+      continue
+    }
+
+    // Keep any shell redirections (`> /path`, `2>&1`) immediately following the delimiter on the header line.
+    const redirMatch =
+      /^((?:\s+(?:\d*>&\d+|\d*>>?\s*(?:\/[^\s;|&'"]+|\.\/[^\s;|&'"]+|'[^']*'|"[^"]*")))*)(.*)$/.exec(
+        tailAfterDelim
+      )
+    const headerRedirs = redirMatch?.[1] ?? ""
+    const inlineRest = (redirMatch?.[2] ?? tailAfterDelim).trim()
+    if (inlineRest.length === 0) {
+      outLines.push(line)
+      continue
+    }
+
+    const escapedDelim = hit.delimiter.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+    const closerRe = new RegExp(
+      `^([\\s\\S]*?)\\s+${escapedDelim}(?:\\s*((?:&&|\\|\\||;)\\s*[\\s\\S]*))?$`
+    )
+    const closerMatch = closerRe.exec(inlineRest)
+    const body = (closerMatch ? (closerMatch[1] ?? "") : inlineRest).trim()
+    const trailingChain = closerMatch?.[2]?.trim() ?? ""
+    if (body.length === 0) {
+      outLines.push(line)
+      continue
+    }
+
+    const prefix = line.slice(0, hit.opIndex)
+    const chainSuffix = trailingChain.length > 0 ? ` ${trailingChain}` : ""
+    const headerLine = `${prefix}<<${hit.dash}${hit.quote}${hit.delimiter}${hit.quote}${headerRedirs}${chainSuffix}`
+    outLines.push(headerLine, body, hit.delimiter)
+    changed = true
+  }
+
+  return changed ? { command: outLines.join("\n"), normalized: true } : { command, normalized: false }
+}
+
 export function isLikelyReadOnlyContainerBash(command: string): boolean {
-  const trimmed = command.trim()
+  const trimmed = normalizeSingleLineBashHeredoc(command).command.trim()
   if (trimmed.length === 0) return true
   const heredocMatch = trimmed.match(/^([^\n]*?)<<-?\s*['"]?([A-Za-z0-9_]+)['"]?([^\n]*)\n([\s\S]*)$/)
   const shellHeader = heredocMatch ? `${heredocMatch[1] ?? ""} ${heredocMatch[3] ?? ""}` : trimmed

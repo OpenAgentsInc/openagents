@@ -242,6 +242,11 @@ export interface CloudCapabilities {
     readonly eventFeed: EventFeedShape
     readonly fetchImpl?: typeof fetch | undefined
   }) => Effect.Effect<SessionHostCloudMirrorHandle | undefined, never, Scope.Scope>
+  readonly warmCloudHttpsConnectionBestEffort: (endpoint: {
+    readonly baseUrl: string
+    readonly model: string
+    readonly apiKey?: string | undefined
+  }) => void
 }
 
 export interface AcpSessionDriverFactoryInput {

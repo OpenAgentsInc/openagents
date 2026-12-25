@@ -10,6 +10,9 @@
 import crypto from "node:crypto"
 import * as Schema from "effect/Schema"
 import {
+  QWEN4_DFLASH2_COMPANION,
+  QWEN4_PQ4A_SOUP_V40_V41_LORA_REL_PATH,
+  QWEN4_PQ4A_SOUP_V40_V41_LORA_SHA256,
   ZEALOT_BPE_32K_COMPANION,
   ZEALOT_CARTRIDGES_V2_COMPANIONS,
   ZEALOT_GATE_96M_Q8_V1_VARIANT
@@ -17,6 +20,9 @@ import {
 import type { ZeratulZealotDiskInspection } from "../../sidecars/zeratulZealotStack.ts"
 
 export const ZERATUL_STACK_PIN_SCHEMA_ID = "zeratul.stack.v1" as const
+export const ZERATUL_PROMOTED_LORA_REL_PATH = QWEN4_PQ4A_SOUP_V40_V41_LORA_REL_PATH
+export const ZERATUL_PROMOTED_LORA_SHA256 = QWEN4_PQ4A_SOUP_V40_V41_LORA_SHA256
+export const ZERATUL_PROMOTED_DFLASH2_SHA256 = QWEN4_DFLASH2_COMPANION.sha256
 
 export const ZeratulDegradationState = Schema.Literals([
   "full",
@@ -40,6 +46,7 @@ export const ZeratulExecutorPin = Schema.Struct({
   variantId: Schema.String,
   loraSha256: Schema.optional(Schema.String),
   dflashReady: Schema.Boolean,
+  dflashSha256: Schema.optional(Schema.String),
   backend: Schema.optional(Schema.String)
 })
 export interface ZeratulExecutorPin extends Schema.Schema.Type<typeof ZeratulExecutorPin> {}
@@ -78,6 +85,7 @@ export interface BuildZeratulStackPinInput {
         readonly variantId?: string | undefined
         readonly loraSha256?: string | undefined
         readonly dflashReady?: boolean | undefined
+        readonly dflashSha256?: string | undefined
         readonly backend?: string | undefined
       }
     | undefined
@@ -135,6 +143,11 @@ export function buildZeratulStackPin(input: BuildZeratulStackPinInput = {}): Zer
         ? { loraSha256: input.executor.loraSha256 }
         : {}),
       dflashReady: input.executor?.dflashReady ?? false,
+      ...(input.executor?.dflashSha256 !== undefined
+        ? { dflashSha256: input.executor.dflashSha256 }
+        : input.executor?.dflashReady === true
+          ? { dflashSha256: ZERATUL_PROMOTED_DFLASH2_SHA256 }
+          : {}),
       ...(input.executor?.backend !== undefined ? { backend: input.executor.backend } : {})
     },
     degradationState,

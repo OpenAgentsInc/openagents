@@ -37,7 +37,7 @@ import { upsertOrPrependLeadingSystemBlock } from "../zeroCoreWireHelpers.ts"
 import { completeDrivenModelRound, finalizeDrivenTurnDoneEvent, type RoundModelDonePayload, type SessionDrivenTurnMutableState } from "./sessionRoundPostModel.ts"
 import { handleDrivenRoundStreamError, runRoundCompactionPreflightEffect } from "./sessionRoundRecovery.ts"
 import { executeSessionTurnPreflightHooksAndSystemOne } from "./sessionTurnPreflight.ts"
-import { maybeRunZeratulProactiveEscalationEffect } from "../../systemone/zeratulEscalation.ts"
+import { maybeRunZeratulProactiveEscalationEffect, resolveZeratulExecutorInfo } from "../../systemone/zeratulEscalation.ts"
 
 const STREAM_INTERRUPTION_RECOVERY_NUDGE =
   "[Stream Interruption Recovery] Your previous response stream was interrupted before completion (timeout or connection reset — commonly triggered when generating one or more large `write`/`edit` tool-call payloads in a single turn). Continue the user's task immediately without asking for confirmation: keep reasoning concise, and if creating or editing large files or multiple documents, write one file per turn (or create a concise initial file `<= 150` lines and expand sections incrementally with `edit`) instead of batching multiple large writes in one response."
@@ -631,25 +631,13 @@ export function createChatSessionTurnDriver(
           onUnrecoverableTurnError: handleEscapedTurnError
         })
 
-        const srvInfo = getCachedPsionicServerInfo(activeTurnEndpoint.baseUrl)?.props
         const containerWorkdir = host.getContainerBinding()?.containerWorkdir
-        const isLocalMetalTarget = isLocalPsionicMetalEndpoint(activeTurnEndpoint)
-        const executorBackend = isLocalMetalTarget
-          ? (process.platform === "linux" ? "cuda" : "metal")
-          : activeTurnEndpoint.provider === "openagents"
-            ? "confidential-cuda"
-            : activeTurnEndpoint.provider
         zeratulHooks = createZeratulTurnHooks({
           executionStrategy: activeTurnEndpoint.executionStrategy, model: activeTurnEndpoint.model,
           isSubagentTurn: host.depth > 0, sessionId, turnId, turnNumber, prompt: expanded.promptForModel,
           cwd: host.getCwd(), ...(containerWorkdir ? { displayCwd: containerWorkdir } : {}), homeDir: host.homeDir, fetchImpl: effectiveOptions.fetchImpl, fileStateCache: host.fileStateCache,
           explicitZealotEndpoint: activeDecisionEndpointForTurn,
-          executorInfo: {
-            modelId: isLocalMetalTarget ? "local/pq4a" : activeTurnEndpoint.model,
-            variantId: srvInfo?.modelId ?? "qwen4-35b-a3b",
-            dflashReady: srvInfo?.dflashReady ?? false,
-            backend: executorBackend
-          },
+          executorInfo: resolveZeratulExecutorInfo(activeTurnEndpoint, host.homeDir),
           onTrace: (frame) => host.getTranscript()?.recordZeratulTrace?.(frame)
         })
 

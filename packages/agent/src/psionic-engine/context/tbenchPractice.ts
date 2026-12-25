@@ -295,7 +295,7 @@ export function buildPsionicTBenchPrompt(
     "- All workspace tools (`bash`, `read`, `read_image`, `list`, `write`, `edit`, `glob`, `grep`) execute directly inside this Linux container.",
     budgetLine,
     "- Small initial workspace files are snapshotted read-only in `/tmp/.oa-step0-backup` when listed below; before opening damaged, binary, or database/WAL files with stateful tools (e.g., `sqlite3`, `fsck`, `git gc`), inspect or copy from `/tmp/.oa-step0-backup` so automatic recovery/checkpointing cannot destroy raw bytes.",
-    "- Prefer one short script (Python or Perl, whichever is listed in `RUNTIMES`/`tools_present`) to scan/parse bytes, logs, or data in a single call instead of repetitive shell micro-probes.",
+    "- Prefer one short script (Python or Perl, whichever is listed in `RUNTIMES`/`tools_present`) to scan/parse bytes, logs, or data in a single call instead of repetitive shell micro-probes; for multi-line scripts, prefer `write({ path: \"/tmp/solve.py\", content: \"...\" })` + `bash({ command: \"python3 /tmp/solve.py\" })` rather than single-line `<<'EOF'` bash heredocs.",
     "- Official verifier tests are NOT mounted in this container (do not search `/` for tests). Write a reusable self-test script under `/tmp` to verify every requested output file/service and edge case before finishing, keep `/app` clean of stray temp files, and move promptly from reading to writing target files.",
     "",
     "Task Instruction:",

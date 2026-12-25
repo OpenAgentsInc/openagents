@@ -940,7 +940,21 @@ export const QWEN4_PQ4A_LORA_COMPANION: PsionicCompanionFile = {
   },
 };
 
-/** Promoted Ironwood PQ4A 1224 (`v37_L11_24`, QKV-locked + Zeratul RLM + Pillar 4 false-green rejection) preferred on disk when staged. */
+/** Promoted Ironwood PQ4A 1225 50/50 SVD Soup (`v40` + `v41`, `51/80` = `63.75%` + `12/12` `Core-12` with `dflash2` K=7) preferred on disk when staged. */
+export const QWEN4_PQ4A_SOUP_V40_V41_LORA_REL_PATH =
+  "psionic-surgical-lora-soup-v40-v41/adapter_model.safetensors";
+export const QWEN4_PQ4A_SOUP_V40_V41_LORA_BYTES = 90_470_232;
+export const QWEN4_PQ4A_SOUP_V40_V41_LORA_SHA256 =
+  "6ee04a298745680ce575201faa45bb763b9471c00ffb3fbabc37380c42a402de";
+
+/** Staged Ironwood PQ4A 1225 (`v41_step_020`, `50/80` = `62.5%`) surgical LoRA fallback metadata. */
+export const QWEN4_PQ4A_V41_LORA_REL_PATH =
+  "psionic-surgical-lora-v41/adapter_model.safetensors";
+export const QWEN4_PQ4A_V41_LORA_BYTES = 90_470_232;
+export const QWEN4_PQ4A_V41_LORA_SHA256 =
+  "d1833932004ba5ef56a6f20dbc2a38ba44ae233adab8ed831acfaffa67344473";
+
+/** Previous Ironwood PQ4A 1224 (`v37_L11_24`, QKV-locked + Zeratul RLM + Pillar 4 false-green rejection) fallback when Soup is not staged. */
 export const QWEN4_PQ4A_V37_LORA_REL_PATH =
   "psionic-surgical-lora-v37/adapter_model.qkv_locked.safetensors";
 export const QWEN4_PQ4A_V37_LORA_BYTES = 90_470_232;

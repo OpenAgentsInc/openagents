@@ -512,10 +512,14 @@ describe("Zeratul v0 — Deliverable 2: ZEALOT_SYSTEM_ONE_PACK, Warm ZCT1 Discov
     expect(fallbackReady.baseUrl).toBeNull()
   })
 
-  it("prefers Ironwood PQ4A v37_L11_24 LoRA and calibrated v3.2/v3.3 8-cartridge Zeratul stack when staged on disk", async () => {
+  it("prefers Ironwood PQ4A soup_v40_v41 LoRA (falling back to v37 -> v41 -> v35) and calibrated v3.2/v3.3 8-cartridge Zeratul stack when staged on disk", async () => {
     const tmpHome = makeTempDir("oa-ironwood-v37-home-")
     seedSyntheticInstalledPq4a(tmpHome)
-    const { QWEN4_PQ4A_V37_LORA_REL_PATH, ZEALOT_ZERATUL_CALIBRATED_V33_CARTRIDGES } = await import(
+    const {
+      QWEN4_PQ4A_SOUP_V40_V41_LORA_REL_PATH,
+      QWEN4_PQ4A_V37_LORA_REL_PATH,
+      ZEALOT_ZERATUL_CALIBRATED_V33_CARTRIDGES
+    } = await import(
       "@openagentsinc/agent/sidecars/catalog.ts"
     )
     const { resolveSharedQwen4Paths } = await import(
@@ -541,9 +545,23 @@ describe("Zeratul v0 — Deliverable 2: ZEALOT_SYSTEM_ONE_PACK, Warm ZCT1 Discov
     fs.mkdirSync(path.dirname(v35Path), { recursive: true })
     fs.writeFileSync(v35Path, "V35_STUB", "utf8")
 
+    const qwenPathsFallback = resolveSharedQwen4Paths({ homeDir: tmpHome, env: {} })
+    expect(qwenPathsFallback.pq4aLoraPresent).toBe(true)
+    expect(qwenPathsFallback.pq4aLoraPath).toBe(v37Path)
+
+    const soupPath = path.join(
+      tmpHome,
+      ".openagents",
+      "models",
+      "qwen4-35b-a3b",
+      QWEN4_PQ4A_SOUP_V40_V41_LORA_REL_PATH
+    )
+    fs.mkdirSync(path.dirname(soupPath), { recursive: true })
+    fs.writeFileSync(soupPath, "SOUP_V40_V41_STUB", "utf8")
+
     const qwenPaths = resolveSharedQwen4Paths({ homeDir: tmpHome, env: {} })
     expect(qwenPaths.pq4aLoraPresent).toBe(true)
-    expect(qwenPaths.pq4aLoraPath).toBe(v37Path)
+    expect(qwenPaths.pq4aLoraPath).toBe(soupPath)
     expect(ZEALOT_ZERATUL_CALIBRATED_V33_CARTRIDGES).toHaveLength(8)
     expect(ZEALOT_ZERATUL_CALIBRATED_V33_CARTRIDGES[0]?.id).toBe("oa.zealot.route.v3.2")
     expect(ZEALOT_ZERATUL_CALIBRATED_V33_CARTRIDGES[1]?.id).toBe("oa.zealot.verify.v3.2")
@@ -929,5 +947,69 @@ describe("Zeratul v0 — Deliverable 3: Crafted Turn Execution, Flag-Sec, MetaAt
     } finally {
       clearSessionZeratulMemory(session.getSessionId())
     }
+  })
+
+  it("normalizes single-line bash heredocs (`python3 - <<'EOF' ... EOF`) without touching valid multi-line heredocs or `<<<` here-strings", async () => {
+    const { normalizeSingleLineBashHeredoc, isLikelyReadOnlyContainerBash } = await import(
+      "../plugins/first-party/oa-containers/src/paginationAndSpill.ts"
+    )
+    const { runContainerBash } = await import(
+      "../plugins/first-party/oa-containers/src/workspaceRouter.ts"
+    )
+
+    const singleLine =
+      "cd /app && python3 - <<'EOF' import sqlite3; print(1 + 1) EOF && ls -la"
+    const fixed = normalizeSingleLineBashHeredoc(singleLine)
+    expect(fixed.normalized).toBe(true)
+    expect(fixed.command).toBe(
+      "cd /app && python3 - <<'EOF' && ls -la\nimport sqlite3; print(1 + 1)\nEOF"
+    )
+
+    const catRedir = "cat <<'EOF' > /etc/app.conf listen 8080; EOF"
+    const fixedCat = normalizeSingleLineBashHeredoc(catRedir)
+    expect(fixedCat.normalized).toBe(true)
+    expect(fixedCat.command).toBe("cat <<'EOF' > /etc/app.conf\nlisten 8080;\nEOF")
+    expect(isLikelyReadOnlyContainerBash(catRedir)).toBe(false)
+
+    const validMultiline = "python3 - <<'EOF'\nimport os\nprint(os.getcwd())\nEOF"
+    expect(normalizeSingleLineBashHeredoc(validMultiline)).toEqual({
+      command: validMultiline,
+      normalized: false
+    })
+
+    const hereString = "python3 - <<< 'print(42)'"
+    expect(normalizeSingleLineBashHeredoc(hereString)).toEqual({
+      command: hereString,
+      normalized: false
+    })
+
+    let executedCmd = ""
+    const tmpDir = makeTempDir("oa-heredoc-test-")
+    const bashOut = await runContainerBash(
+      JSON.stringify({
+        command: "python3 - <<'EOF' import sqlite3 data = 1 EOF"
+      }),
+      {
+        containerName: "oa-tb-mock",
+        dockerBin: "docker",
+        dockerHost: null,
+        containerWorkdir: "/app",
+        hostMirrorDir: tmpDir,
+        launcherDir: tmpDir
+      },
+      async (req) => {
+        executedCmd = req.args[req.args.length - 1] ?? ""
+        return {
+          exitCode: 1,
+          stdout: Buffer.from("", "utf8"),
+          stderr: "  File \"<stdin>\", line 1\n    import sqlite3 data = 1\nSyntaxError: invalid syntax\n",
+          timedOut: false,
+          aborted: false
+        }
+      }
+    )
+    expect(executedCmd).toBe("python3 - <<'EOF'\nimport sqlite3 data = 1\nEOF")
+    expect(bashOut.ok).toBe(false)
+    expect(bashOut.content).toContain("write({ path: \"/tmp/solve.py\"")
   })
 })

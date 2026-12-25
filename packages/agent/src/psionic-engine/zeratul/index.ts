@@ -3,6 +3,9 @@
  */
 export {
   ZERATUL_STACK_PIN_SCHEMA_ID,
+  ZERATUL_PROMOTED_LORA_REL_PATH,
+  ZERATUL_PROMOTED_LORA_SHA256,
+  ZERATUL_PROMOTED_DFLASH2_SHA256,
   ZeratulDegradationState,
   ZeratulCartridgePin,
   ZeratulExecutorPin,
@@ -25,6 +28,10 @@ export {
   detectMaskedVerificationCommand,
   isComprehensiveSelftestCommand,
   isReadOnlyBashCommand,
+  isScratchTempPath,
+  isHomogeneousBinaryOrDataAssetPath,
+  isBlindGrepBashCommand,
+  isEnvironmentOrScratchPrepBash,
   buildCompactSymbolSkeleton,
   parseStructuredPromptEnvelope,
   extractGoalSpecFromPrompt,
@@ -36,6 +43,8 @@ export {
 export {
   ZeratulRouteTier,
   ZeratulSafetyVerdict,
+  MAX_VERIFY_PRUNED_STDOUT_CHARS,
+  formatVerifyPrunedStdoutSnippet,
   combineSafetyVerdictsMonotonic,
   classifyRouteDeterministic,
   triageRoundRouteEffect,
@@ -95,6 +104,7 @@ export {
   PromptRemoteInterface,
   PromptPortRequirement,
   PromptPathRequirement,
+  PromptFileTokenRequirement,
   PromptAcceptanceContract,
   isContainerOrLocalServiceHost,
   extractPromptAcceptanceContract,

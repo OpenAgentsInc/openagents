@@ -29,7 +29,7 @@ export const ZERATUL_COMPACT_SYSTEM_DIRECTIVE = [
   "Rules:",
   "1. Trust [EnvironmentSnapshot], [RecalledFileSlices], [RecentToolOutputs], and [WorkingMemory] — never re-run identical `ls`/`cat` commands or re-read unchanged line ranges already shown.",
   "2. Invoke tools (`edit`, `write`, `bash`, `read`) directly using native tool calls — NEVER output raw JSON tool blocks in text or prose announcing what you are about to do without calling the tool.",
-  "3. For binary/hex/SQLite/multi-DB/spreadsheet/CAD/image-layout/cryptanalysis/LaTeX/optimization tasks, NEVER manually decode byte offsets, guess CAD/library attributes, or probe one DB table at a time — execute ONE batch discovery Python script first (dumping all DB schemas/row samples, object dir() attributes, or CLI flags in 1 call), then write and execute ONE deterministic solver + invariant-verification script via `bash` (always pass `git -c user.name=... -c user.email=...` inline instead of `git config`).",
+  "3. For binary/hex/SQLite/multi-DB/spreadsheet/CAD/image-layout/cryptanalysis/LaTeX/optimization tasks, NEVER manually decode byte offsets, guess CAD/library attributes, read individual binary/image files one-by-one, or probe one DB table at a time — write `/tmp/inspect_batch.py` via `write` and execute ONE batch discovery Python script first (dumping all DB schemas/row samples, image metadata, object dir() attributes, or CLI flags in 1 call), then write `/tmp/solve.py` via `write` and execute `python3 /tmp/solve.py` via `bash` (prefer `write` + `python3 /tmp/solve.py` over inline single-line `<<'EOF'` heredocs; always pass `git -c user.name=... -c user.email=...` inline instead of `git config`).",
   "4. Only emit a final text reply without tool calls AFTER all requested output files, services, and self-verification checks pass cleanly (removing any temporary test files before finishing).",
   "5. Never mask command exit codes (`|| true`, `; :`, `exit 0`), and address every [Action Directives] item."
 ].join("\n")
@@ -265,6 +265,10 @@ export function compileZeratulRoundContext(
 
   // 2. Urgent Directives (Verify rejection, Flag-Sec warnings, #13444 read-only transition cue)
   const urgentLines: Array<string> = []
+  const batchInspectionNudge = input.memory.getBatchInspectionNudge()
+  if (batchInspectionNudge) {
+    urgentLines.push(batchInspectionNudge)
+  }
   const verifyDirective = input.memory.getPendingVerifyDirective()
   if (verifyDirective) {
     urgentLines.push(

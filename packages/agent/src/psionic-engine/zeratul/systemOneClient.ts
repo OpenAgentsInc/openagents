@@ -921,14 +921,48 @@ export function isWorkspaceMutationGoal(input: {
   )
 }
 
+export const MAX_VERIFY_PRUNED_STDOUT_CHARS = 512
+
+const CONTAINER_EXIT_HEADER_LINE_RE = /^\[container\s+[^\]]+\]\s+exit\s+-?\d+\s*\r?\n?/i
+
+/**
+ * Format a bounded `<= 512`-character pruned verification stdout snippet shared identically
+ * between live `verifyTurnCompletionEffect` (`oa.zealot.verify`) and offline `v3.4` envelope
+ * extraction so train/serve verification envelopes have zero schema or length skew.
+ */
+export function formatVerifyPrunedStdoutSnippet(
+  prunedOutput: string | undefined,
+  maxChars = MAX_VERIFY_PRUNED_STDOUT_CHARS
+): string {
+  const budget = Math.max(64, Math.floor(maxChars))
+  const stripped = (prunedOutput ?? "")
+    .replace(CONTAINER_EXIT_HEADER_LINE_RE, "")
+    .replace(/\r\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim()
+  if (stripped.length === 0 || stripped === "(empty output)") {
+    return "(empty stdout)"
+  }
+  if (stripped.length <= budget) {
+    return stripped
+  }
+  const marker = "\n...[snip]...\n"
+  const avail = Math.max(16, budget - marker.length)
+  const headLen = Math.ceil(avail * 0.62)
+  const tailLen = Math.max(0, avail - headLen)
+  return `${stripped.slice(0, headLen)}${marker}${stripped.slice(stripped.length - tailLen)}`
+}
+
 export function verifyTurnCompletionEffect(input: {
   readonly goalPrompt: string
   readonly assistantText: string
   readonly editCount: number
+  readonly editSummary?: string | undefined
   readonly hasUnverifiedEdits: boolean
   readonly checklistItemCount?: number | undefined
   readonly targetFiles?: ReadonlyArray<string> | undefined
   readonly hasComprehensiveSelftest?: boolean | undefined
+  readonly selftestRejects?: number | undefined
   readonly verifyRejects?: number | undefined
   readonly system2Escalations?: number | undefined
   readonly latestVerification?:
@@ -1028,11 +1062,55 @@ export function verifyTurnCompletionEffect(input: {
       }
     }
 
+    const prunedStdout512 = input.latestVerification
+      ? formatVerifyPrunedStdoutSnippet(input.latestVerification.prunedOutput, MAX_VERIFY_PRUNED_STDOUT_CHARS)
+      : ""
+
+    if (
+      input.latestVerification?.passed &&
+      (input.verifyRejects ?? 0) < 2 &&
+      (input.system2Escalations ?? 0) === 0
+    ) {
+      const hasUnhandledPythonTraceback =
+        /Traceback \(most recent call last\):/.test(prunedStdout512) ||
+        /^(?:ImportError|ModuleNotFoundError|SyntaxError|IndentationError|NameError|AttributeError|AssertionError):/m.test(
+          prunedStdout512
+        )
+      if (hasUnhandledPythonTraceback) {
+        return {
+          allowStop: false,
+          label: "REJECT_FAILED",
+          directive: `Latest verification stdout contained an unhandled error despite exit 0:\n\`${prunedStdout512.slice(0, 260)}\`\nFix the underlying exception/export/assertion failure and re-verify cleanly before stopping.`,
+          latencyMs: 0,
+          source: "layer1"
+        }
+      }
+
+      const isRecoveryGoal = /\b(?:recover|extract|restore|reconstruct)\b/i.test(input.goalPrompt)
+      const reportsZeroRecovered =
+        isRecoveryGoal &&
+        /(?:^|\n)\s*(?:0|\[\]|\{\}|(?:count|recovered|rows|matches|items)\s*[:=]\s*0)\s*(?:$|\n)/i.test(
+          prunedStdout512
+        ) &&
+        !/\b(?:[1-9]\d*)\s+(?:rows?|records?|items?|passwords?|entries|recovered)\b/i.test(
+          prunedStdout512
+        )
+      if (reportsZeroRecovered) {
+        return {
+          allowStop: false,
+          label: "REJECT_UNVERIFIED",
+          directive: `Latest verification stdout reported 0 recovered records (\`${prunedStdout512.slice(0, 140)}\`). Inspect the raw source structure via a batch Python script, recover the actual records, and verify non-empty output before finishing.`,
+          latencyMs: 0,
+          source: "layer1"
+        }
+      }
+    }
+
     if (
       (input.checklistItemCount ?? 0) >= 5 &&
       input.editCount > 0 &&
       (input.system2Escalations ?? 0) === 0 &&
-      (input.verifyRejects ?? 0) === 0 &&
+      (input.selftestRejects ?? input.verifyRejects ?? 0) === 0 &&
       input.hasComprehensiveSelftest === false
     ) {
       const targetHint =
@@ -1071,8 +1149,12 @@ export function verifyTurnCompletionEffect(input: {
       [
         `Goal: ${input.goalPrompt.slice(0, 600)}`,
         `Edits: ${input.editCount}`,
+        ...(input.editSummary ? [`Edit summary: ${input.editSummary.slice(0, 320)}`] : []),
         input.latestVerification
-          ? `Last check: ${input.latestVerification.command} (exit ${input.latestVerification.exitCode})`
+          ? [
+              `Last check: ${input.latestVerification.command} (exit ${input.latestVerification.exitCode})`,
+              `Last stdout (<=512 chars): ${prunedStdout512}`
+            ].join("\n")
           : "Last check: none",
         `Assistant reply: ${input.assistantText.slice(0, 900)}`
       ].join("\n")

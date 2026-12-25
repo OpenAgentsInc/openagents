@@ -18,11 +18,16 @@ import type { ChatMessage } from "../../providers/index.ts"
 import {
   DEFAULT_MAX_CRAFTED_CONTEXT_TOKENS,
   HARD_CEILING_CRAFTED_CONTEXT_TOKENS,
+  MAX_VERIFY_PRUNED_STDOUT_CHARS,
   ZeratulTurnController,
   ZeratulWorkingMemory,
   compileZeratulRoundContext,
   detectMaskedVerificationCommand,
+  formatVerifyPrunedStdoutSnippet,
+  isBlindGrepBashCommand,
   isComprehensiveSelftestCommand,
+  isEnvironmentOrScratchPrepBash,
+  isHomogeneousBinaryOrDataAssetPath,
   isReadOnlyBashCommand,
   isVerificationShellCommand,
   pruneToolOutputWithRlmEffect,
@@ -991,5 +996,198 @@ describe("Zeratul v0 Working Memory & Crafted Context Property Invariants", () =
         expect(wm.getLatestVerification()?.passed).toBe(false)
       }
     )
+  )
+
+  propTest(
+    "pip/apt environment prep and /tmp scratch writes never block early DEEP_FRONTIER escalation, while >=3 asset reads and >=5 blind greps emit batch-introspection nudges",
+    property(
+      gen.constantFrom(
+        "pip3 install --break-system-packages networkx==3.4.2",
+        "DEBIAN_FRONTEND=noninteractive apt-get update && apt-get install -y --no-install-recommends sqlite3",
+        "python3 -c \"from PIL import Image; Image.new('RGB',(8,8)).save('/tmp/crop.png')\""
+      ),
+      gen.int({ min: 3, max: 6 }),
+      gen.int({ min: 5, max: 8 }),
+      (prepCmd, assetReadCount, grepCount, cx) => {
+        expect(isEnvironmentOrScratchPrepBash(prepCmd)).toBe(true)
+        expect(
+          isEnvironmentOrScratchPrepBash(
+            "python3 -c \"from PIL import Image; [im.save(f'/tmp/c{i}.png') for i in range(4)]\""
+          )
+        ).toBe(true)
+        expect(isEnvironmentOrScratchPrepBash("python3 -m pip wheel . -w dist")).toBe(false)
+        expect(isHomogeneousBinaryOrDataAssetPath("/app/pages/page_01.png")).toBe(true)
+        expect(isHomogeneousBinaryOrDataAssetPath("/app/src/solver.py")).toBe(false)
+        expect(isBlindGrepBashCommand("cd /app && grep -rn 'layout' src/")).toBe(true)
+
+        const wm = new ZeratulWorkingMemory(
+          "Task Instruction:\nOptimize subgraph isomorphism solver in /app/solver.py"
+        )
+        const ctrl = new ZeratulTurnController({
+          sessionId: "sess-prep-hygiene",
+          turnId: "turn-prep-hygiene",
+          turnNumber: 1,
+          prompt: "Task Instruction:\nOptimize subgraph isomorphism solver in /app/solver.py",
+          memory: wm,
+          displayCwd: "/app",
+          autoBootZealot: false
+        })
+
+        // Environment prep + /tmp scratch script write MUST keep solutionEditEpoch === 0
+        Effect.runSync(
+          ctrl.ingestToolRoundEffect([
+            {
+              toolName: "bash",
+              rawArgs: JSON.stringify({ command: prepCmd }),
+              ok: true,
+              output: "[container c @ /app] exit 0\nSuccessfully installed",
+              preview: "exit 0"
+            },
+            {
+              toolName: "write",
+              rawArgs: JSON.stringify({ filePath: "/tmp/inspect.py", content: "print(1)\n" }),
+              ok: true,
+              output: "wrote /tmp/inspect.py",
+              preview: "wrote 1 lines"
+            }
+          ])
+        )
+        expect(wm.getEditEpoch()).toBe(2)
+        expect(wm.getSolutionEditEpoch()).toBe(0)
+
+        // High-confidence (>=0.82) DEEP_FRONTIER at roundIndex >= 2 fires immediately when solutionEditEpoch === 0,
+        // while moderate-confidence (0.74) DEEP_FRONTIER gives local PQ4A until roundIndex >= 4.
+        const modEscEarly = Effect.runSync(
+          ctrl.evaluateProactiveSystem2EscalationEffect({
+            roundIndex: 2,
+            routeDecision: {
+              route: "DEEP_FRONTIER",
+              confidence: 0.74,
+              recommendedEffort: "high",
+              thrashRisk: 0.2,
+              latencyMs: 1.2,
+              source: "cartridge"
+            }
+          })
+        )
+        expect(modEscEarly).toBeUndefined()
+
+        const highEscEarly = Effect.runSync(
+          ctrl.evaluateProactiveSystem2EscalationEffect({
+            roundIndex: 2,
+            routeDecision: {
+              route: "DEEP_FRONTIER",
+              confidence: 0.88,
+              recommendedEffort: "high",
+              thrashRisk: 0.2,
+              latencyMs: 1.2,
+              source: "cartridge"
+            }
+          })
+        )
+        expect(highEscEarly?.trigger).toBe("deep_frontier_route")
+
+        // Homogeneous binary/image read streak >= 3 triggers batch-introspection directive
+        for (let i = 0; i < assetReadCount; i += 1) {
+          Effect.runSync(
+            ctrl.ingestToolRoundEffect([
+              {
+                toolName: "read",
+                rawArgs: JSON.stringify({ filePath: `/app/assets/fig_${i}.png` }),
+                ok: true,
+                output: "PNG binary",
+                preview: "binary"
+              }
+            ])
+          )
+        }
+        expect(wm.getConsecutiveDataAssetReads()).toBe(assetReadCount)
+        const compiledAfterAssets = compileZeratulRoundContext({
+          memory: wm,
+          cwd: "/app",
+          route: "THINK_LOCAL",
+          roundIndex: 3
+        })
+        expect(String(compiledAfterAssets.messages[1]?.content ?? "")).toContain(
+          "BATCH INTROSPECTION REQUIRED"
+        )
+
+        // Blind grep streak >= 5 triggers batch-introspection directive, cleared on real edit
+        for (let i = 0; i < grepCount; i += 1) {
+          Effect.runSync(
+            ctrl.ingestToolRoundEffect([
+              {
+                toolName: "grep",
+                rawArgs: JSON.stringify({ pattern: `sym_${i}`, path: "/app" }),
+                ok: true,
+                output: "no matches",
+                preview: "0 matches"
+              }
+            ])
+          )
+        }
+        expect(wm.getConsecutiveBlindGreps()).toBe(grepCount)
+        expect(wm.getBatchInspectionNudge()).toContain("consecutive blind grep")
+        wm.recordEdit({
+          path: "solver.py",
+          toolName: "edit",
+          addedLines: 4,
+          removedLines: 1,
+          diffSummary: "patched solver",
+          diffExcerpt: "+return True"
+        })
+        cx.collect(`assets-${assetReadCount}-greps-${grepCount}`)
+        expect(wm.getBatchInspectionNudge()).toBeUndefined()
+      }
+    )
+  )
+
+  propTest(
+    "passes bounded <=512-char pruned verification stdout into Zealot-Verify envelope and rejects swallowed tracebacks or 0-row recovery false-greens",
+    property(gen.int({ min: 600, max: 1_800 }), (longLen, cx) => {
+      const noisyOut = `[container c @ /app] exit 0\n${"metric_ok=1 ".repeat(Math.ceil(longLen / 12))}`
+      const snippet = formatVerifyPrunedStdoutSnippet(noisyOut)
+      expect(snippet.length).toBeLessThanOrEqual(MAX_VERIFY_PRUNED_STDOUT_CHARS)
+      expect(snippet).not.toContain("[container c @ /app]")
+
+      // 1. Swallowed Python ImportError / Traceback with exit 0 MUST be rejected
+      const swallowedVerdict = Effect.runSync(
+        verifyTurnCompletionEffect({
+          goalPrompt: "Implement package export in /app/pkg/__init__.py",
+          assistantText: "All exports verified.",
+          editCount: 1,
+          hasUnverifiedEdits: false,
+          latestVerification: {
+            command: "python3 -c 'import pkg' || false",
+            exitCode: 0,
+            passed: true,
+            maskedFailure: false,
+            prunedOutput: "Traceback (most recent call last):\nImportError: cannot import name 'solve'"
+          }
+        })
+      )
+      expect(swallowedVerdict.allowStop).toBe(false)
+      expect(swallowedVerdict.label).toBe("REJECT_FAILED")
+
+      // 2. Zero-row recovery stdout (`count: 0`) on recovery prompt MUST be rejected
+      const emptyRecoverVerdict = Effect.runSync(
+        verifyTurnCompletionEffect({
+          goalPrompt: "Recover corrupted rows from /app/trunc.db into /app/recover.json",
+          assistantText: "Recovered rows to /app/recover.json.",
+          editCount: 1,
+          hasUnverifiedEdits: false,
+          latestVerification: {
+            command: "python3 /tmp/check.py",
+            exitCode: 0,
+            passed: true,
+            maskedFailure: false,
+            prunedOutput: "[container c @ /app] exit 0\ncount: 0\n[]"
+          }
+        })
+      )
+      cx.collect(longLen > 1_200 ? "very-long-stdout" : "medium-stdout")
+      expect(emptyRecoverVerdict.allowStop).toBe(false)
+      expect(emptyRecoverVerdict.label).toBe("REJECT_UNVERIFIED")
+    })
   )
 })

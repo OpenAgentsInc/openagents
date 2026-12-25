@@ -78,11 +78,19 @@ export const PromptPathRequirement = Schema.Struct({
 })
 export interface PromptPathRequirement extends Schema.Schema.Type<typeof PromptPathRequirement> {}
 
+export const PromptFileTokenRequirement = Schema.Struct({
+  path: Schema.String,
+  token: Schema.String
+})
+export interface PromptFileTokenRequirement
+  extends Schema.Schema.Type<typeof PromptFileTokenRequirement> {}
+
 export const PromptAcceptanceContract = Schema.Struct({
   hasActiveContract: Schema.Boolean,
   remoteInterfaces: Schema.Array(PromptRemoteInterface),
   requiredPorts: Schema.Array(PromptPortRequirement),
   requiredPaths: Schema.Array(PromptPathRequirement),
+  requiredFileTokens: Schema.optional(Schema.Array(PromptFileTokenRequirement)),
   requiredUsers: Schema.Array(Schema.String),
   loginDelegatedToUser: Schema.Boolean,
   clientWorkflowConditional: Schema.Boolean,
@@ -100,6 +108,7 @@ export interface PromptGateViolation {
     | "DESTRUCTIVE_CLEANUP"
     | "DETACHED_GIT_HEAD"
     | "UNVERIFIED_INTERFACE"
+    | "MISSING_FILE_DIRECTIVE"
     | "MISSING_POST_CLEANUP_LIVENESS"
     | "MASKED_VERIFICATION"
   readonly checkId: string
@@ -108,7 +117,7 @@ export interface PromptGateViolation {
 
 export interface PromptGateCheckState {
   readonly id: string
-  readonly kind: "exact_interface" | "post_cleanup_liveness"
+  readonly kind: "exact_interface" | "file_token" | "post_cleanup_liveness"
   readonly status: PromptCheckStatus
   readonly verifiedAtMutationEpoch: number | undefined
   readonly detail: string
@@ -256,6 +265,7 @@ export function extractPromptAcceptanceContract(rawPrompt: string): PromptAccept
       remoteInterfaces: [],
       requiredPorts: [],
       requiredPaths: [],
+      requiredFileTokens: [],
       requiredUsers: [],
       loginDelegatedToUser: false,
       clientWorkflowConditional: false,
@@ -493,10 +503,24 @@ export function extractPromptAcceptanceContract(rawPrompt: string): PromptAccept
     }
   }
 
+  // 5. Explicit literal token-in-file placement requirements (`Add ... (\`limit_req_zone\`) to \`/etc/nginx/nginx.conf\``)
+  const fileTokenMap = new Map<string, PromptFileTokenRequirement>()
+  const explicitFileTokenRe =
+    /\b(?:add|place|put|define|configure|include|insert|write)\b[^\n.;]{0,90}`([A-Za-z_][A-Za-z0-9_.-]{2,48})`[^\n.;]{0,45}\b(?:to|in|into|inside)\s+`(\/(?!tmp\/)[A-Za-z0-9_./-]+\.[A-Za-z0-9]+)`/gi
+  while ((m = explicitFileTokenRe.exec(instruction)) !== null) {
+    const token = m[1]?.trim()
+    const targetFile = m[2] ? normalizePosixPath(m[2]) : undefined
+    if (token && targetFile && !targetFile.startsWith("/tmp/")) {
+      fileTokenMap.set(`${targetFile}::${token}`, { path: targetFile, token })
+    }
+  }
+
   const requiredPorts = [...portsByNum.values()].sort((a, b) => a.port - b.port)
   const requiredPaths = [...pathsByKey.values()]
+  const requiredFileTokens = [...fileTokenMap.values()]
   const requiredUsers = [...usersSet].sort()
-  const hasActiveContract = remoteInterfaces.length > 0 || requiredPorts.length > 0
+  const hasActiveContract =
+    remoteInterfaces.length > 0 || requiredPorts.length > 0 || requiredFileTokens.length > 0
   const clientWorkflowConditional =
     remoteInterfaces.some((r) => r.kind === "git_ssh") &&
     Boolean(workflow.gitBranch) &&
@@ -508,6 +532,7 @@ export function extractPromptAcceptanceContract(rawPrompt: string): PromptAccept
     remoteInterfaces,
     requiredPorts,
     requiredPaths,
+    requiredFileTokens,
     requiredUsers,
     loginDelegatedToUser,
     clientWorkflowConditional,
@@ -801,6 +826,16 @@ export class ZeratulPromptGate {
         detail: this.describeInterfaceRequirement(iface)
       })
     }
+    for (const ft of this.contract.requiredFileTokens ?? []) {
+      const id = `file_token:${ft.path}:${ft.token}`
+      this.checkStates.set(id, {
+        id,
+        kind: "file_token",
+        status: "pending",
+        verifiedAtMutationEpoch: undefined,
+        detail: `Ensure literal \`${ft.token}\` is defined inside \`${ft.path}\` (not only in an included file) and verify with \`grep -n "${ft.token}" ${ft.path}\`.`
+      })
+    }
     if (this.contract.postCleanupLivenessRequired) {
       this.checkStates.set("post_cleanup_liveness", {
         id: "post_cleanup_liveness",
@@ -927,6 +962,19 @@ export class ZeratulPromptGate {
       return
     }
     this.advanceMutationEpoch("substantive", `file edit ${normalized}`)
+    if (input.content !== undefined) {
+      for (const ft of this.contract.requiredFileTokens ?? []) {
+        if (ft.path === normalized && input.content.includes(ft.token)) {
+          const id = `file_token:${ft.path}:${ft.token}`
+          this.markCheckStatus(
+            id,
+            "passed",
+            `Verified \`${ft.token}\` written to \`${ft.path}\` @m${this.mutationEpoch}.`
+          )
+          this.clearViolation(id)
+        }
+      }
+    }
   }
 
   /**
@@ -1036,6 +1084,21 @@ export class ZeratulPromptGate {
             message: "Specialist removed deployed HTTP output after self-test."
           })
         }
+      }
+    }
+    for (const ft of this.contract.requiredFileTokens ?? []) {
+      const id = `file_token:${ft.path}:${ft.token}`
+      const mentionsTokenInPath = new RegExp(
+        `(?:${escapeRegExp(ft.token)}[^\\n.]{0,80}${escapeRegExp(ft.path)}|${escapeRegExp(ft.path)}[^\\n.]{0,80}${escapeRegExp(ft.token)})`,
+        "i"
+      ).test(summaryText)
+      if (mentionsTokenInPath && !staticSabotage) {
+        this.markCheckStatus(
+          id,
+          "passed",
+          `Specialist verified \`${ft.token}\` in \`${ft.path}\` @m${this.mutationEpoch}.`
+        )
+        this.clearViolation(id)
       }
     }
   }
@@ -1293,9 +1356,80 @@ export class ZeratulPromptGate {
       }
     }
 
+    // 4b. Evaluate explicit literal file-token placement checks (`file_token:<path>:<token>`)
+    if (cleanPassed && (this.contract.requiredFileTokens?.length ?? 0) > 0) {
+      for (const ft of this.contract.requiredFileTokens ?? []) {
+        const id = `file_token:${ft.path}:${ft.token}`
+        const escPath = escapeRegExp(ft.path)
+        const escTok = escapeRegExp(ft.token)
+        const grepPrefixedHit = new RegExp(`(?:^|\\n)${escPath}:[^\\n]*\\b${escTok}\\b`).test(
+          input.output
+        )
+        const multiFileGrepMissedTarget =
+          new RegExp(`(?:^|\\n)\\/[A-Za-z0-9_./-]+:\\d+:`).test(input.output) &&
+          combinedText.includes(ft.path) &&
+          input.output.includes(ft.token) &&
+          !grepPrefixedHit
+        const singleFileInspectHit =
+          !multiFileGrepMissedTarget &&
+          new RegExp(`\\b(?:cat|grep|egrep|fgrep|rg|sed|awk|head|tail)\\b[^\\n;&|]*${escPath}(?:\\s|$|[;&|])`).test(
+            combinedText
+          ) &&
+          !new RegExp(`\\b(?:cat|grep|egrep|fgrep|rg)\\b[^\\n;&|]*${escPath}\\s+\\/etc\\/`).test(
+            combinedText
+          ) &&
+          input.output.includes(ft.token)
+        const quietGrepExactClause = new RegExp(
+          `(?:^|[;&\\n]\\s*)grep\\s+-[A-Za-z]*q[A-Za-z]*\\s+['"]?[^'"\\n;&|]*\\b${escTok}\\b[^'"\\n;&|]*['"]?\\s+${escPath}\\s*(?=$|[;&\\n]|&&)`
+        ).test(combinedText)
+        const directWriteClause = new RegExp(
+          `(?:sed\\s+-i[^\\n;&|]*\\b${escTok}\\b[^\\n;&|]*${escPath}|\\b${escTok}\\b[^\\n;&|]*>>?\\s*${escPath}|(?:cat|tee)\\s+(?:-a\\s+)?>?\\s*${escPath}[^\\n]*<<-?\\s*['"]?([A-Za-z0-9_]+)['"]?[\\s\\S]*?\\b${escTok}\\b[\\s\\S]*?\\n\\1\\b)`
+        ).test(combinedText)
+
+        if (grepPrefixedHit || singleFileInspectHit || quietGrepExactClause || directWriteClause) {
+          this.markCheckStatus(
+            id,
+            "passed",
+            `Verified \`${ft.token}\` inside \`${ft.path}\` @m${this.mutationEpoch}.`
+          )
+          this.clearViolation(id)
+        } else if (multiFileGrepMissedTarget) {
+          this.markCheckStatus(
+            id,
+            "pending",
+            `Found \`${ft.token}\` outside \`${ft.path}\`, but prompt explicitly requires \`${ft.token}\` inside \`${ft.path}\`. Add \`${ft.token}\` directly to \`${ft.path}\` and verify.`
+          )
+          this.pushViolation({
+            code: "MISSING_FILE_DIRECTIVE",
+            checkId: id,
+            message: `\`${ft.token}\` is missing from \`${ft.path}\` (only found in another file).`
+          })
+        }
+      }
+    }
+
     // 5. Evaluate Post-Cleanup Read-Only Liveness & Integrity Check
-    //    MUST be strictly read-only (`mutationClass === "none"`) and pass with exit 0!
-    if (this.contract.postCleanupLivenessRequired && mutationClass === "none" && cleanPassed) {
+    //    Accepts either a 100% read-only command (`mutationClass === "none"`) OR a command whose ONLY
+    //    mutation is a leading `/tmp/*` cleanup clause (`rm -f /tmp/...; <strictly-read-only-check>`)
+    //    with zero mutations after the read-only verification suffix!
+    const leadingTmpCleanupThenReadOnly = (() => {
+      if (mutationClass !== "ephemeral_cleanup") return false
+      const strippedLeadingTmpRm = combinedText.replace(
+        /^(?:\s*set\s+-[euxo]+\s*[;\n]+\s*)*(?:rm\s+(?:-[rfv]+\s+)*(?:\/tmp\/[^\s;|&)'"]+\s*)+(?:\d*>\s*\/dev\/null\s*|\s*2>&1\s*)*(?:\|\|\s*true\s*)?[;&\n]+\s*)+/,
+        ""
+      )
+      return (
+        strippedLeadingTmpRm !== combinedText &&
+        strippedLeadingTmpRm.trim().length > 0 &&
+        isStrictlyReadOnlyForPromptGate(strippedLeadingTmpRm)
+      )
+    })()
+
+    if (
+      this.contract.postCleanupLivenessRequired &&
+      (mutationClass === "none" || leadingTmpCleanupThenReadOnly) &&
+      cleanPassed
+    ) {
       const combinedOut = input.output
       const portsVerified = this.contract.requiredPorts.every((p) => {
         const portStr = String(p.port)
@@ -1489,7 +1623,9 @@ export class ZeratulPromptGate {
           code:
             st.kind === "post_cleanup_liveness"
               ? "MISSING_POST_CLEANUP_LIVENESS"
-              : "UNVERIFIED_INTERFACE",
+              : st.kind === "file_token"
+                ? "MISSING_FILE_DIRECTIVE"
+                : "UNVERIFIED_INTERFACE",
           checkId: st.id,
           message: st.detail
         })

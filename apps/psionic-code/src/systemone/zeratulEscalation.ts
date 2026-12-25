@@ -15,8 +15,13 @@ import type {
   ZeratulTurnHooks
 } from "@openagentsinc/agent/psionic-engine/index.ts"
 import { allocateSessionUniqueToolCallId } from "@openagentsinc/agent/psionic-engine/turn/turnHelpers.ts"
+import { resolveSharedQwen4Paths } from "@openagentsinc/agent/sidecars/qwen4LocalPaths.ts"
 import * as Effect from "effect/Effect"
-import { ChatTurnEvent, type ChatMessage } from "../chat/provider.ts"
+import {
+  getCachedPsionicServerInfo,
+  inspectInstalledPq4aLoraCheckpoint
+} from "../chat/localPsionic.ts"
+import { ChatTurnEvent, isLocalPsionicMetalEndpoint, type ChatEndpoint, type ChatMessage } from "../chat/provider.ts"
 import type { SubagentWorkspaceTool } from "../chat/subagent.ts"
 import { makeToolCallId, type TurnId } from "../contracts/ids.ts"
 import type { ToolExecutionContext } from "../contracts/tool.ts"
@@ -30,6 +35,39 @@ import {
   unpinLocalPsionicSidecar
 } from "../runtime/localPsionicProcessControl.ts"
 import type { PrefixAwareTurnLoopHost } from "./turnSystemOneHelpers.ts"
+
+export function resolveZeratulExecutorInfo(
+  activeTurnEndpoint: ChatEndpoint,
+  homeDir: string | undefined
+): {
+  readonly modelId: string
+  readonly variantId: string
+  readonly loraSha256?: string | undefined
+  readonly dflashReady: boolean
+  readonly backend: string
+} {
+  const srvInfo = getCachedPsionicServerInfo(activeTurnEndpoint.baseUrl)?.props
+  const isLocalMetalTarget = isLocalPsionicMetalEndpoint(activeTurnEndpoint)
+  const localQwenPaths = isLocalMetalTarget ? resolveSharedQwen4Paths({ homeDir }) : undefined
+  const localLoraSha256 =
+    localQwenPaths?.pq4aLoraPresent && localQwenPaths.pq4aLoraPath
+      ? inspectInstalledPq4aLoraCheckpoint(localQwenPaths.pq4aLoraPath).sha256
+      : undefined
+  const backend = isLocalMetalTarget
+    ? process.platform === "linux"
+      ? "cuda"
+      : "metal"
+    : activeTurnEndpoint.provider === "openagents"
+      ? "confidential-cuda"
+      : activeTurnEndpoint.provider
+  return {
+    modelId: isLocalMetalTarget ? "local/pq4a" : activeTurnEndpoint.model,
+    variantId: srvInfo?.modelId ?? localQwenPaths?.variantId ?? "qwen4-35b-a3b",
+    ...(localLoraSha256 ? { loraSha256: localLoraSha256 } : {}),
+    dflashReady: Boolean(srvInfo?.dflashReady || localQwenPaths?.dflashPresent),
+    backend
+  }
+}
 
 export function maybeRunZeratulProactiveEscalationEffect(input: {
   readonly host: PrefixAwareTurnLoopHost
@@ -112,7 +150,7 @@ export function maybeRunZeratulProactiveEscalationEffect(input: {
       subagent_type: "general",
       tier: "escalate",
       reasoning_effort: "low",
-      max_turns: 18
+      max_turns: 28
     })
     const canonicalCallId = allocateSessionUniqueToolCallId(
       `call_zeratul_s2_${input.turnNumber}_${round + 1}`,
@@ -135,8 +173,8 @@ export function maybeRunZeratulProactiveEscalationEffect(input: {
 
     const subagentTimeoutMs =
       remainingTurnMs !== undefined
-        ? Math.min(340_000, Math.max(45_000, remainingTurnMs - 24_000))
-        : 300_000
+        ? Math.min(365_000, Math.max(45_000, remainingTurnMs - 22_000))
+        : 320_000
     const subagentSignal = input.signal
       ? AbortSignal.any([input.signal, AbortSignal.timeout(subagentTimeoutMs)])
       : AbortSignal.timeout(subagentTimeoutMs)

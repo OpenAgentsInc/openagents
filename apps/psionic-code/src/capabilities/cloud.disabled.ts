@@ -171,5 +171,7 @@ export const cloudCapabilities: CloudCapabilities = {
 
   startDaemonCloudMirrorEffect() {
     return Effect.succeed(undefined)
-  }
+  },
+
+  warmCloudHttpsConnectionBestEffort() {}
 }

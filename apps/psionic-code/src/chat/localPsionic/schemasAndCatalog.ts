@@ -13,7 +13,9 @@ import {
   resolveExecutableInDirs
 } from "@openagentsinc/agent/sidecars/binaryResolver.ts"
 import {
+  QWEN4_PQ4A_SOUP_V40_V41_LORA_SHA256,
   QWEN4_PQ4A_V37_LORA_SHA256,
+  QWEN4_PQ4A_V41_LORA_SHA256,
   type PsionicCompanionFile
 } from "@openagentsinc/agent/sidecars/catalog.ts"
 import { tryReuseLocalModelBlob } from "@openagentsinc/agent/sidecars/modelCacheReuse.ts"
@@ -50,6 +52,8 @@ import {
 
 export const PQ4A_LORA_DOWNLOAD_URL =
   "https://huggingface.co/OpenAgents/psionic-qwen4-abliterated/resolve/c7a246f5b6205fe4f47983460d6179618128955c/adapter_model.safetensors" as const
+export const PQ4A_SOUP_V40_V41_LORA_SHA256 = QWEN4_PQ4A_SOUP_V40_V41_LORA_SHA256
+export const PQ4A_V41_LORA_SHA256 = QWEN4_PQ4A_V41_LORA_SHA256
 export const PQ4A_V37_LORA_SHA256 = QWEN4_PQ4A_V37_LORA_SHA256
 export const PQ4A_LORA_SHA256 =
   "8872c9f5cadfda57e4cd0f9740fbfe5371e10fde0d15f013c13bbf6444bb795a" as const
@@ -103,6 +107,26 @@ export function inspectInstalledPq4aLoraCheckpoint(
       } else {
         sha256 = createHash("sha256").update(fs.readFileSync(loraPath)).digest("hex")
         loraShaCache.set(loraPath, { mtimeMs: st.mtimeMs, size: st.size, sha256 })
+      }
+    }
+    if (sha256 === PQ4A_SOUP_V40_V41_LORA_SHA256) {
+      return {
+        status: "latest",
+        releaseId: "pq4a-1225-soup-v40-v41",
+        releaseLabel: "PQ4A 1225 Soup",
+        checkpointTag: "soup_v40_v41_L11_24",
+        sha256,
+        bytes: st.size
+      }
+    }
+    if (sha256 === PQ4A_V41_LORA_SHA256) {
+      return {
+        status: "latest",
+        releaseId: "pq4a-1225-v41",
+        releaseLabel: "PQ4A 1225 v41",
+        checkpointTag: "v41_L11_24",
+        sha256,
+        bytes: st.size
       }
     }
     if (sha256 === PQ4A_V37_LORA_SHA256) {

@@ -98,7 +98,6 @@ import {
 } from "../primaryModelCycle.ts"
 import {
   BACKGROUND_SIDE_INFERENCE_RETRY_OPTIONS,
-  isCloudPq4aModelId,
   isLocalPsionicGlimmerEndpoint,
   isLocalPsionicQwen4Endpoint,
   isSupportedLocalZeratulModel,
@@ -1016,7 +1015,7 @@ export class ChatSessionControlsBase extends ChatSessionBase {
       !isLocalPsionicGlimmerEndpoint(this.endpoint)
     ) {
       if (fetchImpl === undefined) {
-        warmCloudHttpsConnectionBestEffort(this.endpoint)
+        cloudCapabilities.warmCloudHttpsConnectionBestEffort(this.endpoint)
       }
       return
     }
@@ -1478,56 +1477,5 @@ export class ChatSessionControlsBase extends ChatSessionBase {
       lastObservedContextTokens: this.lastObservedContextTokens,
       lastObservedContextChars: this.lastObservedContextChars
     })
-  }
-}
-
-const cloudConnectionWarmTimestamps = new Map<string, number>()
-
-function warmCloudHttpsConnectionBestEffort(endpoint: {
-  readonly baseUrl: string
-  readonly model: string
-  readonly apiKey?: string | undefined
-}): void {
-  try {
-    const parsed = new URL(endpoint.baseUrl)
-    const host = parsed.hostname.toLowerCase()
-    if (host !== "openagents.com" && !host.endsWith(".openagents.com")) return
-    const isPq4a = isCloudPq4aModelId(endpoint.model)
-    const key = `${parsed.origin}|${isPq4a ? endpoint.model : "models"}`
-    const now = Date.now()
-    const prev = cloudConnectionWarmTimestamps.get(key)
-    if (prev !== undefined && now - prev < 45_000) return
-    cloudConnectionWarmTimestamps.set(key, now)
-    const base = endpoint.baseUrl.replace(/\/+$/, "")
-    if (isPq4a && endpoint.apiKey) {
-      void fetch(`${base}/chat/completions`, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          accept: "text/event-stream",
-          authorization: `Bearer ${endpoint.apiKey}`
-        },
-        body: JSON.stringify({
-          model: endpoint.model,
-          max_tokens: 1,
-          stream: true,
-          reasoning_effort: "off",
-          messages: [{ role: "user", content: "." }]
-        }),
-        signal: AbortSignal.timeout(5_000)
-      })
-        .then((res) => res.text().catch(() => undefined))
-        .catch(() => undefined)
-      return
-    }
-    void fetch(`${base}/models`, {
-      method: "GET",
-      ...(endpoint.apiKey ? { headers: { authorization: `Bearer ${endpoint.apiKey}` } } : {}),
-      signal: AbortSignal.timeout(3_500)
-    })
-      .then((res) => res.arrayBuffer().catch(() => undefined))
-      .catch(() => undefined)
-  } catch {
-    // Best-effort connection pool warm-up.
   }
 }

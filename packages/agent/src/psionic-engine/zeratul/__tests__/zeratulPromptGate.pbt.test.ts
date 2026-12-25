@@ -604,4 +604,48 @@ to see the output "ok-${repoName}".`
     )
     expect(fourth.allowStop).toBe(true)
   })
+
+  it("enforces explicit prompt file-directive placement (e.g. `limit_req_zone` in `/etc/nginx/nginx.conf`) and allows leading `/tmp` cleanup + read-only liveness in one command", () => {
+    const nginxPrompt = `Task Instruction:
+Set up an Nginx web server:
+- Listen on port 8080
+- Add the rate limiting zone definition (\`limit_req_zone\`) to \`/etc/nginx/nginx.conf\` and apply the rate limiting (\`limit_req\`) in the server block.
+- Place the server configuration in \`/etc/nginx/conf.d/benchmark-site.conf\`.`
+
+    const gate = new ZeratulPromptGate(nginxPrompt)
+    expect(gate.getContract().requiredFileTokens).toEqual([
+      { path: "/etc/nginx/nginx.conf", token: "limit_req_zone" }
+    ])
+
+    // Putting `limit_req_zone` ONLY in `/etc/nginx/conf.d/benchmark-site.conf` MUST NOT pass the gate!
+    gate.observeBashExecution({
+      command:
+        'grep -n "log_format\\|limit_req" /etc/nginx/nginx.conf /etc/nginx/conf.d/benchmark-site.conf',
+      exitCode: 0,
+      ok: true,
+      output:
+        "/etc/nginx/nginx.conf:13:    log_format benchmark '$time_local';\n/etc/nginx/conf.d/benchmark-site.conf:1:limit_req_zone $binary_remote_addr zone=perip:10m rate=10r/s;"
+    })
+    const blocked = gate.evaluateStopGate()
+    expect(blocked.allowStop).toBe(false)
+    expect(blocked.violations.some((v) => v.code === "MISSING_FILE_DIRECTIVE")).toBe(true)
+
+    // Moving `limit_req_zone` into `/etc/nginx/nginx.conf` + running leading `/tmp` cleanup + read-only check satisfies both!
+    gate.observeBashExecution({
+      command:
+        'grep -n "limit_req_zone" /etc/nginx/nginx.conf /etc/nginx/conf.d/benchmark-site.conf',
+      exitCode: 0,
+      ok: true,
+      output: "/etc/nginx/nginx.conf:14:    limit_req_zone $binary_remote_addr zone=perip:10m rate=10r/s;"
+    })
+    gate.observeBashExecution({
+      command:
+        'rm -f /tmp/apt-up.log /tmp/oa-out-*.log 2>/dev/null; ss -tlnp | grep 8080 && curl -s -o /dev/null -w "http:%{http_code}" http://localhost:8080/',
+      exitCode: 0,
+      ok: true,
+      output: 'LISTEN 0 511 0.0.0.0:8080 users:(("nginx",pid=504,fd=19))\nhttp:200'
+    })
+    expect(gate.isSatisfied()).toBe(true)
+    expect(gate.evaluateStopGate().allowStop).toBe(true)
+  })
 })
