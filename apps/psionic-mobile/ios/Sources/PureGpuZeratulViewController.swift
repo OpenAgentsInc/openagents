@@ -634,6 +634,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         lastSeq = 0
 
         do {
+            var serverMetaStatus: String?
             let metaResp = try await serverLink.performAuthenticatedRequest(
                 hostId: hostId, method: "GET", path: "/api/session/\(sessionId)", query: nil, body: nil, timeoutMs: 6000
             )
@@ -642,7 +643,9 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
                let meta = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
             {
                 activeSessionTitle = (meta["title"] as? String) ?? "Zeratul"
-                sessionStatus = (meta["status"] as? String) ?? "idle"
+                let st = (meta["status"] as? String) ?? "idle"
+                serverMetaStatus = st
+                sessionStatus = st
                 activeSessionUsingCloud = Self.isCloudModelMetadata(meta) || computeTarget == "cloud"
                 turnStartedAt = (sessionStatus == "running") ? CACurrentMediaTime() : nil
                 if let rawApprs = meta["pendingApprovals"] as? [[String: Any]] {
@@ -669,6 +672,11 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
             if logResp.status >= 200 && logResp.status < 300 {
                 let entries = Self.parseSseJsonEntries(from: logResp.body)
                 applyLogEntries(entries, isInitialHydration: true)
+            }
+            if let st = serverMetaStatus, st == "idle" || st == "error" || st == "stopped" {
+                settleStreaming()
+                sessionStatus = st
+                turnStartedAt = nil
             }
 
             let sid = "zg_\(UUID().uuidString.prefix(12))"
@@ -1271,18 +1279,29 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
                 activeActivity = "Thinking..."
                 settleStreaming()
                 if let p = entry["prompt"] as? String, !p.isEmpty {
+                    lastUserPrompt = p
                     let alreadyOpt = nodes.last?.kind == .user && nodes.last?.text == p
                     if !alreadyOpt {
                         nodes.append(TranscriptNode(id: "u_\(seq)", kind: .user, text: p, firstSeenAt: isInitialHydration ? now - 10 : now))
                     }
                 }
-            } else if type == "turn_end" {
+            } else if type == "turn_end" || type == "turn_complete" || type == "turn_aborted" {
                 settleStreaming()
                 if approvals.isEmpty {
                     sessionStatus = "idle"
                     turnStartedAt = nil
                 }
                 activeActivity = ""
+            } else if type == "turn_error" {
+                settleStreaming()
+                let msg = (entry["error"] as? String) ?? (entry["message"] as? String) ?? "Turn error"
+                sessionStatus = "error"
+                turnStartedAt = nil
+                activeActivity = ""
+                let alreadyShown = nodes.last?.kind == .error && nodes.last?.text == msg
+                if !alreadyShown {
+                    appendErrorNode(msg)
+                }
             } else if type == "turn_event", let ev = entry["event"] as? [String: Any] {
                 let tag = (ev["_tag"] as? String) ?? ""
                 if tag == "Delta" {
@@ -2670,7 +2689,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         if !hdrStatus.isEmpty {
             let statusMaxW = max(0, voiceHdrX - 118)
             let clippedStatus = truncatedText(hdrStatus, style: .monoStat, maxWidth: statusMaxW)
-            let hdrStatusClip = SIMD4<Float>(110, 0, statusMaxW + 8, headerBottom)
+            let hdrStatusClip = SIMD4<Float>(110, 0, voiceHdrX - 6, headerBottom)
             if !clippedStatus.isEmpty {
                 pushText(clippedStatus, x: 112, baselineY: hdrY + 5, style: .monoStat, color: cAccent, clip: hdrStatusClip)
             }
