@@ -6,6 +6,7 @@
  */
 import crypto from "node:crypto"
 import fs from "node:fs"
+import os from "node:os"
 import path from "node:path"
 import * as Clock from "effect/Clock"
 import * as Effect from "effect/Effect"
@@ -25,6 +26,7 @@ import {
   discoverHostCandidateUrls,
   issueSessionFileTicket,
   resolveDefaultServicePort,
+  sanitizePairingHostName,
   shouldRedirectConnectPreview,
   verifyServerBearerToken,
   verifySessionFileTicket,
@@ -39,6 +41,11 @@ import {
 } from "./mobileClientMcp.ts"
 import { handleAuthenticatedMobileWorkbenchRoutesEffect } from "./mobileWorkbenchRoutes.ts"
 import { tryDecodeUriSegment } from "./mobileWorkspaceRoutes.ts"
+import {
+  extractTrustedGatewayRemoteIp,
+  verifySameOwnerTailnetPeer,
+  type TailscaleJsonRunner
+} from "./tailnetAdmission.ts"
 
 const MOBILE_ALLOWED_ORIGINS = new Set([
   "psionic://app",
@@ -139,6 +146,7 @@ export interface MobilePairingRouteConfig {
   readonly extraCandidateUrls?: ReadonlyArray<PairingCandidateUrl> | undefined
   readonly pairingStateDir?: string | undefined
   readonly uploadsRoot?: string | undefined
+  readonly tailnetWhoisRunner?: TailscaleJsonRunner | undefined
   readonly driverCommandOverrides?: Readonly<
     Partial<
       Record<
@@ -235,6 +243,116 @@ export const handlePublicMobileRoutesEffect = (
         },
         { status: 200, headers: { "cache-control": "no-store", ...cors } }
       )
+    }
+
+    // 1.5. Zero-code Tailnet discovery & same-owner auto-pair (`GET /auth/tailnet-status`, `POST /auth/tailnet-pair`)
+    if (pathname === "/auth/tailnet-status" && (req.method === "GET" || req.method === "HEAD")) {
+      const gwPortRaw = req.headers["x-psionic-gateway-port"]
+      const port =
+        typeof gwPortRaw === "string" && /^\d+$/.test(gwPortRaw.trim())
+          ? Number.parseInt(gwPortRaw.trim(), 10)
+          : (cfg.defaultPort ?? resolveDefaultServicePort())
+      const candidateUrls = discoverHostCandidateUrls({
+        port,
+        extraUrls: cfg.extraCandidateUrls,
+        nowMs
+      })
+      const callerIp = extractTrustedGatewayRemoteIp(req.headers)
+      const decision = yield* Effect.promise(() =>
+        verifySameOwnerTailnetPeer(callerIp, {
+          runTailscaleJson: cfg.tailnetWhoisRunner
+        })
+      )
+      return HttpServerResponse.jsonUnsafe(
+        {
+          ok: true,
+          hostId: host.serverId,
+          hostName: sanitizePairingHostName(os.hostname()),
+          version: host.version,
+          candidateUrls,
+          tailnetUrls: candidateUrls.filter((c) => c.kind === "tailscale").map((c) => c.url),
+          tailnetAdmitted: decision.ok,
+          ...(decision.ok ? {} : { refused: decision.refused })
+        },
+        { status: 200, headers: { "cache-control": "no-store", ...cors } }
+      )
+    }
+
+    if (pathname === "/auth/tailnet-pair" && req.method === "POST") {
+      if (!cfg.masterSecret) {
+        return HttpServerResponse.jsonUnsafe(
+          { _tag: "UnauthorizedServerError", message: "Server token is required for pairing" },
+          { status: 401, headers: { "cache-control": "no-store", ...cors } }
+        )
+      }
+      const callerIp = extractTrustedGatewayRemoteIp(req.headers)
+      const decision = yield* Effect.promise(() =>
+        verifySameOwnerTailnetPeer(callerIp, {
+          runTailscaleJson: cfg.tailnetWhoisRunner
+        })
+      )
+      if (!decision.ok) {
+        return HttpServerResponse.jsonUnsafe(
+          {
+            ok: false,
+            _tag: "ForbiddenError",
+            refused: decision.refused,
+            message: decision.message
+          },
+          { status: 403, headers: { "cache-control": "no-store", ...cors } }
+        )
+      }
+      let body: Record<string, unknown> = {}
+      const abOpt = yield* req.arrayBuffer.pipe(Effect.option)
+      if (abOpt._tag === "Some" && abOpt.value.byteLength > 0) {
+        try {
+          body = JSON.parse(Buffer.from(abOpt.value).toString("utf8")) as Record<string, unknown>
+        } catch {
+          return HttpServerResponse.jsonUnsafe(
+            { _tag: "InvalidRequestError", message: "Malformed JSON body" },
+            { status: 400, headers: { "cache-control": "no-store", ...cors } }
+          )
+        }
+      }
+      const gwPortRaw = req.headers["x-psionic-gateway-port"]
+      const port =
+        typeof gwPortRaw === "string" && /^\d+$/.test(gwPortRaw.trim())
+          ? Number.parseInt(gwPortRaw.trim(), 10)
+          : (cfg.defaultPort ?? resolveDefaultServicePort())
+      const candidateUrls = discoverHostCandidateUrls({
+        port,
+        extraUrls: cfg.extraCandidateUrls,
+        nowMs
+      })
+      const offer = cfg.coordinator.mintOffer({
+        hostId: host.serverId,
+        candidateUrls,
+        nowMs
+      })
+      const requestedName =
+        typeof body["deviceName"] === "string" && body["deviceName"].trim().length > 0
+          ? body["deviceName"].trim()
+          : decision.nodeName
+      const redeemed = cfg.coordinator.redeemOffer({
+        code: offer.code,
+        masterSecret: cfg.masterSecret,
+        serverId: host.serverId,
+        version: host.version,
+        deviceName: requestedName,
+        pushNotifyUrl: typeof body["pushNotifyUrl"] === "string" ? body["pushNotifyUrl"] : undefined,
+        pushPublicKey: typeof body["pushPublicKey"] === "string" ? body["pushPublicKey"] : undefined,
+        nowMs
+      })
+      if (!redeemed.ok) {
+        return HttpServerResponse.jsonUnsafe(
+          { _tag: "InvalidRequestError", message: redeemed.message },
+          { status: redeemed.status, headers: { "cache-control": "no-store", ...cors } }
+        )
+      }
+      return HttpServerResponse.jsonUnsafe(redeemed, {
+        status: 200,
+        headers: { "cache-control": "no-store", ...cors }
+      })
     }
 
     // 2. Single-winner atomic `POST /api/pair/redeem`

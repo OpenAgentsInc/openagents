@@ -783,13 +783,180 @@ final class ServerLinkManager {
             }
         }
 
-        guard let json = redeemedJson,
-              let serverId = json["serverId"] as? String,
+        guard let json = redeemedJson else {
+            throw lastErr ?? NSError(domain: "PsionicPair", code: 502, userInfo: [
+                NSLocalizedDescriptionKey: "Could not reach computer to redeem pairing code."
+            ])
+        }
+
+        return try await persistRedeemedHostRecord(
+            json: json,
+            winningRedeemBase: winningRedeemBase,
+            uriPinnedKey: preview["hostPublicKeySpki"] as? String
+        )
+    }
+
+    // MARK: - Zero-Code Same-Owner Tailnet Auto-Discovery & Auto-Pair
+
+    private static let rememberedEndpointsDefaultsKey = "psionic.rememberedHostEndpoints"
+
+    func recordRememberedEndpoints(from candidates: [CandidateUrlRecord]) {
+        let defaults = UserDefaults.standard
+        var existing = defaults.stringArray(forKey: Self.rememberedEndpointsDefaultsKey) ?? []
+        var changed = false
+        for cand in candidates {
+            let clean = cand.url.trimmingCharacters(in: .whitespacesAndNewlines)
+                .replacingOccurrences(of: "/+$", with: "", options: .regularExpression)
+            guard !clean.isEmpty, (cand.kind == "tailscale" || cand.kind == "lan") else { continue }
+            guard clean.withCString({ pmc_bridge_admit_candidate_url($0) }) else { continue }
+            if let idx = existing.firstIndex(of: clean) {
+                existing.remove(at: idx)
+            }
+            if cand.kind == "tailscale" {
+                existing.insert(clean, at: 0)
+            } else {
+                existing.append(clean)
+            }
+            changed = true
+        }
+        if changed {
+            defaults.set(Array(existing.prefix(16)), forKey: Self.rememberedEndpointsDefaultsKey)
+        }
+    }
+
+    func loadRememberedTailnetEndpoints() -> [String] {
+        let all = UserDefaults.standard.stringArray(forKey: Self.rememberedEndpointsDefaultsKey) ?? []
+        return all.filter { Self.classifyRouteKind($0) == "tailscale" }
+    }
+
+    func probeTailnetStatus(baseUrl: String, timeoutMs: Int = 1800) async -> (hostId: String, hostName: String, version: String, tailnetUrls: [String], tailnetAdmitted: Bool, refused: String?)? {
+        let clean = baseUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "/+$", with: "", options: .regularExpression)
+        guard let url = URL(string: "\(clean)/auth/tailnet-status") else { return nil }
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        req.timeoutInterval = Double(max(600, timeoutMs)) / 1000.0
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        guard let (data, resp) = try? await sessionPool.data(for: req),
+              let http = resp as? HTTPURLResponse,
+              http.statusCode == 200,
+              let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let hostId = json["hostId"] as? String, !hostId.isEmpty
+        else { return nil }
+        let hostName = Self.sanitizeHostLabel((json["hostName"] as? String) ?? "Mac")
+        let version = (json["version"] as? String) ?? "0.7.0"
+        let tailnetUrls = (json["tailnetUrls"] as? [String]) ?? []
+        let admitted = (json["tailnetAdmitted"] as? Bool) ?? false
+        let refused = json["refused"] as? String
+        let cands = tailnetUrls.map { CandidateUrlRecord(kind: "tailscale", url: $0) }
+        if !cands.isEmpty {
+            recordRememberedEndpoints(from: cands)
+        }
+        return (hostId, hostName, version, tailnetUrls, admitted, refused)
+    }
+
+    func tryTailnetPair(baseUrl: String, deviceName: String?) async -> (host: [String: Any]?, refused: String?) {
+        let clean = baseUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "/+$", with: "", options: .regularExpression)
+        guard let url = URL(string: "\(clean)/auth/tailnet-pair") else {
+            return (nil, "invalid_url")
+        }
+        let effectiveDevice = Self.sanitizeHostLabel(deviceName ?? UIDevice.current.name)
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 4.5
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["deviceName": effectiveDevice])
+        do {
+            let (data, resp) = try await sessionPool.data(for: req)
+            guard let http = resp as? HTTPURLResponse else { return (nil, "unreachable") }
+            let parsed = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            if http.statusCode == 200, let json = parsed {
+                let saved = try await persistRedeemedHostRecord(
+                    json: json,
+                    winningRedeemBase: clean,
+                    uriPinnedKey: nil
+                )
+                return (saved, nil)
+            }
+            return (nil, (parsed?["refused"] as? String) ?? "http_\(http.statusCode)")
+        } catch {
+            return (nil, "unreachable")
+        }
+    }
+
+    func autoDiscoverTailnetAndLanHosts(timeoutMs: Int = 1800) async -> [(record: DiscoveredLanHostRecord, tailnetUrls: [String], tailnetAdmitted: Bool)] {
+        let remembered = loadRememberedTailnetEndpoints()
+        let lanHosts = await discoverLanHosts(timeoutMs: timeoutMs)
+
+        var byId: [String: (record: DiscoveredLanHostRecord, tailnetUrls: [String], tailnetAdmitted: Bool)] = [:]
+        await withTaskGroup(of: (DiscoveredLanHostRecord, [String], Bool)?.self) { group in
+            for url in remembered {
+                group.addTask {
+                    guard let st = await self.probeTailnetStatus(baseUrl: url, timeoutMs: 1500) else { return nil }
+                    let parsed = URL(string: url)
+                    let hostStr = parsed?.host ?? url
+                    let portInt = parsed?.port ?? 49375
+                    let rec = DiscoveredLanHostRecord(
+                        serverId: st.hostId,
+                        hostName: st.hostName,
+                        version: st.version,
+                        host: hostStr,
+                        port: portInt,
+                        url: url
+                    )
+                    return (rec, st.tailnetUrls.isEmpty ? [url] : st.tailnetUrls, st.tailnetAdmitted)
+                }
+            }
+            for lh in lanHosts {
+                group.addTask {
+                    if let st = await self.probeTailnetStatus(baseUrl: lh.url, timeoutMs: 1200) {
+                        return (lh, st.tailnetUrls, st.tailnetAdmitted)
+                    }
+                    return (lh, [], false)
+                }
+            }
+            for await item in group {
+                guard let (rec, tsUrls, admitted) = item else { continue }
+                if let existing = byId[rec.serverId] {
+                    let mergedTs = Array(Set(existing.tailnetUrls + tsUrls)).sorted()
+                    let bestAdmitted = existing.tailnetAdmitted || admitted
+                    let bestRec = (admitted && !existing.tailnetAdmitted) ? rec : existing.record
+                    byId[rec.serverId] = (bestRec, mergedTs, bestAdmitted)
+                } else {
+                    byId[rec.serverId] = (rec, tsUrls, admitted)
+                }
+            }
+        }
+
+        // If any LAN host revealed new tailnet URLs, verify admission over the tailnet URL directly!
+        for (sid, entry) in Array(byId) where !entry.tailnetAdmitted && !entry.tailnetUrls.isEmpty {
+            for tsUrl in entry.tailnetUrls {
+                if let st = await probeTailnetStatus(baseUrl: tsUrl, timeoutMs: 1400), st.tailnetAdmitted {
+                    byId[sid] = (entry.record, entry.tailnetUrls, true)
+                    break
+                }
+            }
+        }
+
+        return Array(byId.values).sorted { lhs, rhs in
+            if lhs.tailnetAdmitted != rhs.tailnetAdmitted { return lhs.tailnetAdmitted }
+            return lhs.record.hostName.localizedCaseInsensitiveCompare(rhs.record.hostName) == .orderedAscending
+        }
+    }
+
+    private func persistRedeemedHostRecord(
+        json: [String: Any],
+        winningRedeemBase: String,
+        uriPinnedKey: String?
+    ) async throws -> [String: Any] {
+        guard let serverId = json["serverId"] as? String,
               let sessionToken = json["sessionToken"] as? String,
               let deviceId = json["deviceId"] as? String
         else {
-            throw lastErr ?? NSError(domain: "PsionicPair", code: 502, userInfo: [
-                NSLocalizedDescriptionKey: "Could not reach computer to redeem pairing code."
+            throw NSError(domain: "PsionicPair", code: 502, userInfo: [
+                NSLocalizedDescriptionKey: "Host returned an incomplete pairing response."
             ])
         }
 
@@ -817,21 +984,20 @@ final class ServerLinkManager {
             )
         }
 
-        let uriPinnedKey = (preview["hostPublicKeySpki"] as? String)?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedUriKey = uriPinnedKey?.trimmingCharacters(in: .whitespacesAndNewlines)
         let serverHostKey = (json["hostPublicKeySpki"] as? String)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        if let uriPinnedKey, !uriPinnedKey.isEmpty,
+        if let trimmedUriKey, !trimmedUriKey.isEmpty,
            let serverHostKey, !serverHostKey.isEmpty,
-           uriPinnedKey != serverHostKey
+           trimmedUriKey != serverHostKey
         {
             throw NSError(domain: "PsionicPair", code: 403, userInfo: [
                 NSLocalizedDescriptionKey: "Host identity key mismatch during pairing."
             ])
         }
         let resolvedPinnedKey: String?
-        if let uriPinnedKey, !uriPinnedKey.isEmpty {
-            resolvedPinnedKey = uriPinnedKey
+        if let trimmedUriKey, !trimmedUriKey.isEmpty {
+            resolvedPinnedKey = trimmedUriKey
         } else if let serverHostKey, !serverHostKey.isEmpty {
             guard Self.extractEd25519Raw32(serverHostKey) != nil else {
                 throw NSError(domain: "PsionicPair", code: 400, userInfo: [
@@ -861,6 +1027,7 @@ final class ServerLinkManager {
             pinnedHostKey: resolvedPinnedKey
         )
         vault.upsertHost(record)
+        recordRememberedEndpoints(from: savedCands)
         _ = await raceSingleHost(record)
         if let optInOrigin = vault.getPushOptInRelayOrigin()?.trimmingCharacters(in: .whitespacesAndNewlines),
            !optInOrigin.isEmpty,

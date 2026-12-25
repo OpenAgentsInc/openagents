@@ -132,6 +132,8 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
     private var pendingLanName: String = ""
     private var pairCodeText: String = ""
     private var discoveredHosts: [DiscoveredLanHostRecord] = []
+    private var discoveredTailnetUrlsById: [String: [String]] = [:]
+    private var didAutoTryTailnet = false
 
     private let startTime: CFTimeInterval = CACurrentMediaTime()
     private var lastFrameTime: CFTimeInterval = CACurrentMediaTime()
@@ -324,6 +326,17 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
             }
         }
         #endif
+        if !didAutoOpenLab && !didAutoOpenVoiceLab && !isModal && !didAutoTryTailnet {
+            didAutoTryTailnet = true
+            #if DEBUG
+            let skipAuto = ProcessInfo.processInfo.environment["PSIONIC_SKIP_TAILNET_AUTO"] == "1"
+            #else
+            let skipAuto = false
+            #endif
+            if !skipAuto {
+                attemptTailnetAutoConnect()
+            }
+        }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -585,7 +598,7 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
         case .lanRow(let idx):
             if idx < discoveredHosts.count {
                 let host = discoveredHosts[idx]
-                enterPairingCodeMode(hostUrl: host.url, hostName: host.hostName)
+                connectDiscoveredHost(host)
             }
         case .inputBox, .none:
             break
@@ -725,7 +738,13 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
             hudDirty = true
             return
         }
-        // If user entered a bare http://host:port URL with no code, open the code entry card!
+        // If user entered a bare Tailscale IP (`100.x`), MagicDNS (`*.ts.net`), or http://host:port URL with no code,
+        // try zero-code Tailnet admission first and fall back to Verify code only if refused!
+        if !trimmed.contains("://") && (trimmed.contains(".ts.net") || trimmed.hasPrefix("100.")) {
+            let candidate = trimmed.contains(":") ? "http://\(trimmed)" : "http://\(trimmed):49375"
+            tryTailnetThenFallbackToCode(candidateUrls: [candidate], hostUrl: candidate, hostName: trimmed)
+            return
+        }
         if let comps = URLComponents(string: trimmed),
            let scheme = comps.scheme?.lowercased(),
            (scheme == "http" || scheme == "https"),
@@ -735,7 +754,7 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
             let hasQueryCode = comps.queryItems?.contains(where: { ($0.name == "code" || $0.name == "c") && !($0.value ?? "").isEmpty }) ?? false
             let hasFragCode = comps.fragment?.hasPrefix("pair=") ?? false
             if !hasPathCode && !hasQueryCode && !hasFragCode {
-                enterPairingCodeMode(hostUrl: trimmed, hostName: host)
+                tryTailnetThenFallbackToCode(candidateUrls: [trimmed], hostUrl: trimmed, hostName: host)
                 return
             }
         }
@@ -794,9 +813,87 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
         }
     }
 
+    private func finishAutoPairedHost(_ host: [String: Any]) {
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        isBusy = false
+        statusMessage = nil
+        statusIsError = false
+        isTransitioningOut = true
+        activeWaveStart = CACurrentMediaTime()
+        exitStartTime = CACurrentMediaTime()
+        metalView?.isPaused = false
+        let delay: TimeInterval = reducedMotion ? 0.08 : 0.25
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            self?.onPairCompleted?(host)
+        }
+    }
+
+    private func attemptTailnetAutoConnect() {
+        Task { @MainActor [weak self] in
+            guard let self, self.mode == .home, !self.isBusy, !self.isTransitioningOut else { return }
+            self.statusMessage = "Checking tailnet..."
+            self.statusIsError = false
+            self.hudDirty = true
+
+            let found = await self.serverLink.autoDiscoverTailnetAndLanHosts(timeoutMs: 1800)
+            guard self.mode == .home, !self.isBusy, !self.isTransitioningOut else { return }
+
+            for item in found {
+                self.discoveredTailnetUrlsById[item.record.serverId] = item.tailnetUrls
+                guard item.tailnetAdmitted else { continue }
+                let urls = item.tailnetUrls.isEmpty ? [item.record.url] : item.tailnetUrls
+                for u in urls {
+                    let res = await self.serverLink.tryTailnetPair(baseUrl: u, deviceName: nil)
+                    if let pairedHost = res.host {
+                        self.finishAutoPairedHost(pairedHost)
+                        return
+                    }
+                }
+            }
+            // No auto-admitted Tailnet Mac — keep screen clean and non-intrusive
+            if self.statusMessage == "Checking tailnet..." {
+                self.statusMessage = nil
+                self.hudDirty = true
+            }
+        }
+    }
+
+    private func connectDiscoveredHost(_ host: DiscoveredLanHostRecord) {
+        let tsUrls = discoveredTailnetUrlsById[host.serverId] ?? []
+        let candidates = tsUrls + [host.url]
+        tryTailnetThenFallbackToCode(candidateUrls: candidates, hostUrl: host.url, hostName: host.hostName)
+    }
+
+    private func tryTailnetThenFallbackToCode(candidateUrls: [String], hostUrl: String, hostName: String) {
+        isBusy = true
+        statusMessage = "Connecting over tailnet..."
+        statusIsError = false
+        hudDirty = true
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            var seen = Set<String>()
+            for rawUrl in candidateUrls {
+                let clean = rawUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+                    .replacingOccurrences(of: "/+$", with: "", options: .regularExpression)
+                guard !clean.isEmpty, seen.insert(clean).inserted else { continue }
+                let res = await self.serverLink.tryTailnetPair(baseUrl: clean, deviceName: nil)
+                if let pairedHost = res.host {
+                    self.finishAutoPairedHost(pairedHost)
+                    return
+                }
+            }
+            // Tailnet admission did not admit (e.g. LAN-only or different account) -> code fallback
+            self.isBusy = false
+            self.statusMessage = nil
+            self.statusIsError = false
+            self.enterPairingCodeMode(hostUrl: hostUrl, hostName: hostName)
+        }
+    }
+
     private func runLanDiscovery() {
         isBusy = true
-        statusMessage = "Scanning local network..."
+        statusMessage = "Scanning tailnet & local..."
         statusIsError = false
         mode = .lanResults
         hiddenInputField.isHidden = true
@@ -805,10 +902,26 @@ final class PureGpuPairViewController: UIViewController, MTKViewDelegate, UIText
 
         Task { @MainActor [weak self] in
             guard let self else { return }
-            let hosts = await self.serverLink.discoverLanHosts(timeoutMs: 2500)
-            self.discoveredHosts = hosts
+            let found = await self.serverLink.autoDiscoverTailnetAndLanHosts(timeoutMs: 2500)
+            self.discoveredHosts = found.map { $0.record }
+            self.discoveredTailnetUrlsById = Dictionary(
+                uniqueKeysWithValues: found.map { ($0.record.serverId, $0.tailnetUrls) }
+            )
+            // If exactly one Tailnet Mac is admitted, connect automatically with zero extra tap!
+            if let singleAdmitted = found.filter({ $0.tailnetAdmitted }).first,
+               found.filter({ $0.tailnetAdmitted }).count == 1
+            {
+                let urls = singleAdmitted.tailnetUrls.isEmpty ? [singleAdmitted.record.url] : singleAdmitted.tailnetUrls
+                for u in urls {
+                    let res = await self.serverLink.tryTailnetPair(baseUrl: u, deviceName: nil)
+                    if let pairedHost = res.host {
+                        self.finishAutoPairedHost(pairedHost)
+                        return
+                    }
+                }
+            }
             self.isBusy = false
-            self.statusMessage = hosts.isEmpty ? "No Macs found on local network" : nil
+            self.statusMessage = found.isEmpty ? "No Macs found on tailnet or LAN" : nil
             self.statusIsError = false
             self.hudDirty = true
             self.updateAccessibility()

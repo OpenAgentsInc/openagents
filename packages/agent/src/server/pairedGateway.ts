@@ -17,6 +17,10 @@ import {
   startPsionicMdnsResponder,
   type StartedPsionicMdnsResponder
 } from "./mdnsAdvertise.ts"
+import {
+  createGatewayInternalSecret,
+  registerTrustedGatewaySecret
+} from "./tailnetAdmission.ts"
 import { DEFAULT_MAX_REQUEST_BODY_BYTES } from "./serverProcess.ts"
 import { resolveMaxRequestBodyBytes } from "./mobileAttachmentUpload.ts"
 import { getMobileCorsHeaders } from "./mobilePairingRoutes.ts"
@@ -156,6 +160,8 @@ export async function startPairedNetworkGateway(options: {
   }
   const bindHost = options.bindHost?.trim() || "0.0.0.0"
   const activeSockets = new Set<net.Socket>()
+  const gatewaySecret = createGatewayInternalSecret()
+  const unregisterGatewaySecret = registerTrustedGatewaySecret(gatewaySecret)
 
   const server = http.createServer((req, res) => {
     void (async () => {
@@ -232,7 +238,9 @@ export async function startPairedNetworkGateway(options: {
       const url = `http://${hostHeader}${normalizedTarget}`
       const headers = new Headers()
       for (const [key, val] of Object.entries(req.headers)) {
-        if (!isWebSurfaceRoute && key.toLowerCase() === "host") continue
+        const lower = key.toLowerCase()
+        if (!isWebSurfaceRoute && lower === "host") continue
+        if (lower === "x-psionic-remote-ip" || lower === "x-psionic-gateway-secret") continue
         if (typeof val === "string") headers.set(key, val)
         else if (Array.isArray(val)) headers.set(key, val.join(", "))
       }
@@ -241,6 +249,10 @@ export async function startPairedNetworkGateway(options: {
       }
       headers.set("x-psionic-remote-gateway", "1")
       headers.set("x-psionic-gateway-port", String(boundPort))
+      headers.set("x-psionic-gateway-secret", gatewaySecret)
+      if (req.socket.remoteAddress) {
+        headers.set("x-psionic-remote-ip", req.socket.remoteAddress)
+      }
 
       let bodyBytes: Uint8Array | undefined
       if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
@@ -401,6 +413,7 @@ export async function startPairedNetworkGateway(options: {
       })
     } catch (err) {
       if (options.mdns.bindPort !== undefined) {
+        unregisterGatewaySecret()
         await new Promise<void>((r) => server.close(() => r()))
         throw err
       }
@@ -414,6 +427,7 @@ export async function startPairedNetworkGateway(options: {
     port: addr.port,
     ...(mdnsHandle ? { mdnsBoundPort: mdnsHandle.boundPort } : {}),
     close: async () => {
+      unregisterGatewaySecret()
       if (mdnsHandle) {
         const activeMdns = mdnsHandle
         mdnsHandle = undefined
