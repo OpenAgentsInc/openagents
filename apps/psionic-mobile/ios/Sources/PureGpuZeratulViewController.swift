@@ -575,6 +575,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
     }
 
     private func refreshHostsAndSessions(preserveCurrent: Bool) async {
+        reloadHostsFromVault()
         guard let hostId = activeHostId else {
             activeActivity = ""
             return
@@ -2139,8 +2140,16 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
             Task { @MainActor in await self.startNewSessionAndOptionallySend(nil) }
         case .menuBtn:
             composerField.resignFirstResponder()
+            reloadHostsFromVault()
             menuOpen = true
-            Task { @MainActor in await self.refreshHostsAndSessions(preserveCurrent: true) }
+            Task { @MainActor in
+                let cur = self.hosts.first(where: { $0.hostId == self.activeHostId }) ?? self.hosts.first
+                if cur == nil || cur?.reachability != "connected" {
+                    _ = await self.serverLink.raceHosts(targetHostId: nil)
+                    self.reloadHostsFromVault()
+                }
+                await self.refreshHostsAndSessions(preserveCurrent: true)
+            }
         case .menuBackdrop, .menuClose:
             menuOpen = false
         case .menuReconnect:
@@ -2890,9 +2899,9 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
 
             my += 44
             // Host card
-            let curHost = hosts.first(where: { $0.hostId == activeHostId })
+            let curHost = hosts.first(where: { $0.hostId == activeHostId }) ?? hosts.first
             pushSlab(x: mx, y: my, w: mw, h: 108, clip: fullClip, fill: cWell, accent: cAccent, radius: 12, kind: 1, border: 0.28)
-            pushText(curHost?.name ?? "No Mac paired", x: mx + 12, baselineY: my + 24, style: .sansBold, color: cInk, clip: fullClip)
+            pushText(truncatedText(curHost?.name ?? "No Mac paired", style: .sansBold, maxWidth: mw - 24), x: mx + 12, baselineY: my + 24, style: .sansBold, color: cInk, clip: fullClip)
             let hStat = curHost.map { "\($0.reachability)\($0.rttMs.map { " · \($0)ms" } ?? "")" } ?? "unpaired"
             pushText(hStat, x: mx + 12, baselineY: my + 42, style: .monoStat, color: cAccent, clip: fullClip)
 
