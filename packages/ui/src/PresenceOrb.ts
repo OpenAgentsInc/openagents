@@ -1,16 +1,26 @@
 import type { Html } from "effect/ui/html"
+import { GpuCanvas } from "./GpuCanvas.ts"
+import {
+  packPresenceOrbUniforms,
+  PRESENCE_ORB_SHADER,
+  type PresenceOrbGpuUniforms
+} from "./gpu/OrbShader.ts"
 
 /**
  * The presence orb (docs/design/DESIGN-SYSTEM.md §5.2 and §4.2,
- * docs/design/COMPONENT-LIBRARY.md §4.24).
+ * docs/design/COMPONENT-LIBRARY.md §4.24, upgraded in #15053).
  *
  * A liquid obsidian form in black space. Presence is motion: the orb breathes
  * when idle, follows the input level when listening, draws inward when
  * thinking, follows the output level when speaking, and holds still and dim
  * when muted. It has no icon and no caption.
  *
- * It is CSS only. Under reduced motion it is a still ring whose brightness
- * carries the state. Every state change is announced to screen readers.
+ * When WebGPU is available (`gpu !== false`), `<GpuCanvas>` renders a 120 Hz
+ * checked Coax SDF + harmonic rim shader driven by `ThemeGpuGlobals` (`darklit`
+ * monochrome obsidian, `arcade` cyan/amber holographic energy, `psionic`
+ * ice-cyan rim). Under `prefers-reduced-motion: reduce` or without WebGPU it
+ * degrades seamlessly to its CSS / still-ring form. Every state change is
+ * announced to screen readers.
  */
 
 export type PresenceOrbState = "idle" | "listening" | "thinking" | "speaking" | "muted"
@@ -27,6 +37,8 @@ export interface PresenceOrbOptions {
   readonly size?: number | undefined
   /** Lowers the orb to 15% while a menu or tree is open. */
   readonly dimmed?: boolean | undefined
+  /** Enables Tier 1 WebGPU SDF shader with automatic CSS/reduced-motion fallback. Defaults to `true`. */
+  readonly gpu?: boolean | undefined
   /** What a screen reader hears for each state. */
   readonly labels?: Partial<Record<PresenceOrbState, string>> | undefined
   readonly className?: string | undefined
@@ -77,11 +89,40 @@ export const PresenceOrb = <Msg>(
   options?: PresenceOrbOptions | undefined
 ) => {
   const state = options?.state ?? "idle"
+  const sizePx = clampSize(options?.size)
   const level = presenceOrbLevel(state, options?.level)
+  const useGpu = options?.gpu !== false
+
+  // The moving CSS form. Hidden under reduced motion or when WebGPU canvas is active.
+  const cssMovingForm = h.span.class("oa-orb-form").attr("aria-hidden", "true").children(
+    h.span.class("oa-orb-body").children(
+      h.span.class("oa-orb-blobs").children(
+        h.span.class("oa-orb-blob oa-orb-blob-a"),
+        h.span.class("oa-orb-blob oa-orb-blob-b"),
+        h.span.class("oa-orb-blob oa-orb-blob-core")
+      )
+    )
+  )
+
+  // The still form: a ring whose brightness carries the state.
+  const cssStillRing = h.span.class("oa-orb-ring").attr("aria-hidden", "true")
+
+  const politeStatus = h.span
+    .class("oa-sr-only")
+    .attrs({ role: "status", "aria-live": "polite", "aria-atomic": "true" })
+    .children(presenceOrbLabel(state, options?.labels))
+
+  const uniforms: PresenceOrbGpuUniforms = {
+    state,
+    level,
+    dimmed: Boolean(options?.dimmed),
+    sizePx
+  }
+
   return h.div
     .class(options?.className ? `oa-orb ${options.className}` : "oa-orb")
     .style({
-      "--oa-orb-size": `${clampSize(options?.size)}px`,
+      "--oa-orb-size": `${sizePx}px`,
       "--oa-orb-level": level.toFixed(3)
     })
     .attrs({
@@ -90,22 +131,24 @@ export const PresenceOrb = <Msg>(
       "data-testid": options?.testId
     })
     .children(
-      // The moving form. Hidden under reduced motion.
-      h.span.class("oa-orb-form").attr("aria-hidden", "true").children(
-        h.span.class("oa-orb-body").children(
-          h.span.class("oa-orb-blobs").children(
-            h.span.class("oa-orb-blob oa-orb-blob-a"),
-            h.span.class("oa-orb-blob oa-orb-blob-b"),
-            h.span.class("oa-orb-blob oa-orb-blob-core")
-          )
-        )
-      ),
-      // The still form: a ring whose brightness carries the state.
-      h.span.class("oa-orb-ring").attr("aria-hidden", "true"),
-      h.span
-        .class("sr-only oa-sr-only")
-        .attrs({ role: "status", "aria-live": "polite", "aria-atomic": "true" })
-        .children(presenceOrbLabel(state, options?.labels))
+      useGpu
+        ? GpuCanvas<Msg, PresenceOrbGpuUniforms>(h, {
+            decorative: true,
+            mode: "webgpu",
+            redraw: state === "muted" ? "on-change" : "animated",
+            maxFps: 120,
+            shader: PRESENCE_ORB_SHADER,
+            uniforms,
+            packUniforms: packPresenceOrbUniforms,
+            className: "oa-orb-gpu",
+            fallback: h.span
+              .class("oa-orb-fallback")
+              .attr("aria-hidden", "true")
+              .children(cssMovingForm, cssStillRing)
+          })
+        : cssMovingForm,
+      useGpu ? null : cssStillRing,
+      politeStatus
     )
 }
 

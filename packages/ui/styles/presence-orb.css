@@ -1,0 +1,30 @@
+/* GPU PresenceOrb 2.0 slot & multi-theme CSS fallback extensions (#15053).
+ * Complements darklit-primitives.css without selector overlap. */
+
+@layer oa.primitives {
+  .oa-orb-gpu {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border-radius: 50%;
+  }
+
+  .oa-orb-fallback {
+    position: relative;
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+
+  /* Arcade & Psionic theme tinting on CSS fallback when WebGPU is unavailable. */
+  [data-color-theme="arcade"] .oa-orb-blob-a,
+  [data-color-theme="psionic"] .oa-orb-blob-a {
+    background: var(--oa-arcade-tint);
+  }
+
+  [data-color-theme="arcade"] .oa-orb-ring,
+  [data-color-theme="psionic"] .oa-orb-ring {
+    border-color: var(--oa-arcade-tint);
+  }
+}

@@ -1,0 +1,275 @@
+// Single-source checked Coax GPU shader for `@openagentsinc/ui` `VoiceWaveformCanvas` (#15053).
+// Renders anti-aliased multi-bar VAD/AEC audio telemetry driven by `ThemeGpuGlobals` (192B)
+// and a live `f32` storage buffer (`psionic://shm/<slot>` or JS Float32Array), with CPU
+// `#test` + `#forall` numerical & premultiplied-alpha bounds proofs.
+//
+// Zero `bool` fields in GPU structs (E0707) and zero hardcoded color literals.
+
+#load "@coax/gpu/shader.coax";
+
+ThemeGpuGlobals :: struct {
+  viewport_and_dpr: V4;
+  timing_and_theme: V4;
+  camera_pos_focal: V4;
+  canvas_ground: V4;
+  ink_primary: V4;
+  ink_muted: V4;
+  accent_tint: V4;
+  frame_line: V4;
+  sem_ok: V4;
+  sem_alert: V4;
+  sem_warn: V4;
+  sem_info: V4;
+}
+
+WaveformUniforms :: struct {
+  // x = bar_count (8..128), y = rms_level [0..1], z = state_code (0=idle, 1=listening, 2=speaking, 3=muted), w = scroll_phase
+  config: V4;
+  // x = gap_ratio [0.1..0.6], y = min_bar_height [0.02..0.2], z = dimmed_f32, w = gain
+  style: V4;
+}
+
+WaveVaryings :: struct {
+  pos: V4;
+  uv: V4;
+}
+
+wave_capsule_sdf :: (local_x: f32, local_y: f32, half_w: f32, half_h: f32) -> f32 #pure {
+  ax := abs(local_x);
+  ay := abs(local_y);
+  cap_h := max_f32(half_h - half_w, 0.0);
+  qx := ax;
+  qy := max_f32(ay - cap_h, 0.0);
+  outside := v2_len(v2(qx, qy));
+  inside := min_f32(max_f32(ax - half_w, ay - half_h), 0.0);
+  return outside + inside - half_w;
+}
+
+wave_sample_bar :: (samples: [] f32, bar_idx: int, bar_count: int, time_s: f32, rms: f32, state_code: f32, reduced: f32, gain: f32) -> f32 #effects(reads, traps) {
+  n := samples.count;
+  raw: f32 = 0.0;
+  if n > 0 && bar_count > 0 {
+    mapped := (bar_idx * n) / bar_count;
+    clamped_idx := ifx mapped < 0 then 0 else (ifx mapped >= n then n - 1 else mapped);
+    s := samples[clamped_idx];
+    // Guard against non-finite / out-of-range sample payloads
+    safe_s: f32 = ifx s == s then abs(s) else 0.0;
+    raw = saturate_f32(safe_s * max_f32(gain, 0.0));
+  }
+
+  if state_code >= 2.5 {
+    // Muted: flat minimal ticks
+    return 0.06;
+  }
+
+  if reduced >= 0.5 {
+    return clamp_f32(max_f32(raw, rms * 0.65), 0.08, 0.92);
+  }
+
+  // Combine real sample energy with subtle harmonic envelope when active
+  norm_pos: f32 = ifx bar_count > 1 then cast(f32)bar_idx / cast(f32)(bar_count - 1) else 0.5;
+  center_weight: f32 = 1.0 - 0.55 * abs(norm_pos * 2.0 - 1.0);
+  anim_wave: f32 = 0.5 + 0.5 * sin(norm_pos * 9.424778 + time_s * 4.2);
+  live_env: f32 = saturate_f32(rms) * center_weight * (0.45 + 0.55 * anim_wave);
+  idle_floor: f32 = ifx state_code < 0.5 then 0.08 + 0.025 * sin(norm_pos * 6.283185 + time_s * 1.4) else 0.10;
+  return clamp_f32(max_f32(raw, max_f32(live_env, idle_floor)), 0.06, 0.95);
+}
+
+wave_eval_pixel :: (uv: V2, g: ThemeGpuGlobals, w: WaveformUniforms, samples: [] f32) -> V4 #effects(reads, traps) {
+  vw := max_f32(g.viewport_and_dpr.x, 1.0);
+  vh := max_f32(g.viewport_and_dpr.y, 1.0);
+  u := clamp_f32(uv.x, 0.0, 1.0);
+  v := clamp_f32(uv.y, 0.0, 1.0);
+
+  bars_f := clamp_f32(floor(w.config.x + 0.5), 4.0, 128.0);
+  bars := cast(int)bars_f;
+  cell_u := u * bars_f;
+  bar_idx := cast(int)clamp_f32(floor(cell_u), 0.0, bars_f - 1.0);
+  frac_u := cell_u - floor(cell_u);
+
+  rms := max_f32(saturate_f32(w.config.y), saturate_f32(g.timing_and_theme.w));
+  state_code := w.config.z;
+  time_s := g.timing_and_theme.x + w.config.w;
+  reduced := g.viewport_and_dpr.w;
+  gain: f32 = ifx w.style.w > 0.0 then w.style.w else 1.0;
+
+  amp := wave_sample_bar(samples, bar_idx, bars, time_s, rms, state_code, reduced, gain);
+  min_h := clamp_f32(w.style.y, 0.04, 0.25);
+  half_h_norm := max_f32(min_h, amp * 0.88);
+
+  // Compute capsule geometry in physical-pixel space for razor-sharp edges at any DPR
+  cell_w_px: f32 = vw / bars_f;
+  half_vh_px: f32 = vh * 0.5;
+  gap_ratio := clamp_f32(w.style.x, 0.15, 0.65);
+  half_bar_w_px := max_f32(1.0, cell_w_px * (1.0 - gap_ratio) * 0.5);
+  half_bar_h_px := max_f32(half_bar_w_px, half_vh_px * half_h_norm);
+
+  local_x_px: f32 = (frac_u - 0.5) * cell_w_px;
+  local_y_px: f32 = (v - 0.5) * vh;
+
+  sdf_px := wave_capsule_sdf(local_x_px, local_y_px, half_bar_w_px, half_bar_h_px);
+  bar_cov: f32 = 1.0 - smoothstep_f32(-0.85, 0.85, sdf_px);
+
+  // Subtle 1px center horizon baseline behind inactive gaps
+  baseline_cov: f32 = (1.0 - smoothstep_f32(0.0, 1.15, abs(local_y_px))) * 0.18;
+  cov := max_f32(bar_cov, baseline_cov);
+  if cov <= 0.0001 {
+    return v4(0.0, 0.0, 0.0, 0.0);
+  }
+
+  theme_code := g.timing_and_theme.z;
+  ink_rgb := v3(
+    saturate_f32(g.ink_primary.x),
+    saturate_f32(g.ink_primary.y),
+    saturate_f32(g.ink_primary.z)
+  );
+  muted_rgb := v3(
+    saturate_f32(g.ink_muted.x),
+    saturate_f32(g.ink_muted.y),
+    saturate_f32(g.ink_muted.z)
+  );
+  tint_rgb := v3(
+    saturate_f32(g.accent_tint.x),
+    saturate_f32(g.accent_tint.y),
+    saturate_f32(g.accent_tint.z)
+  );
+  line_rgb := v3(
+    saturate_f32(g.frame_line.x),
+    saturate_f32(g.frame_line.y),
+    saturate_f32(g.frame_line.z)
+  );
+  warn_rgb := v3(
+    saturate_f32(g.sem_warn.x),
+    saturate_f32(g.sem_warn.y),
+    saturate_f32(g.sem_warn.z)
+  );
+
+  energy_t := saturate_f32((amp - 0.08) / 0.78);
+  bar_rgb := v3_lerp(muted_rgb, ink_rgb, energy_t);
+
+  if theme_code >= 0.5 && theme_code < 1.5 {
+    // Arcade: cyan HUD bars with warm amber peak crest above 75% amplitude
+    cyan_bar := v3_lerp(line_rgb, tint_rgb, saturate_f32(0.35 + 0.65 * energy_t));
+    crest := smoothstep_f32(0.72, 0.94, amp);
+    bar_rgb = v3_lerp(cyan_bar, warn_rgb, crest * 0.55);
+  } else if theme_code >= 1.5 {
+    // Psionic: muted graphite idle bars -> surgical ice-cyan (#6bc3d8) speech energy -> crisp white crest
+    psi_mid := v3_lerp(muted_rgb, tint_rgb, saturate_f32(energy_t * 1.15));
+    crest := smoothstep_f32(0.78, 0.95, amp);
+    bar_rgb = v3_lerp(psi_mid, ink_rgb, crest * 0.35);
+  }
+
+  chosen_rgb := ifx bar_cov >= baseline_cov then bar_rgb else muted_rgb;
+  muted_scale: f32 = ifx state_code >= 2.5 then 0.35 else 1.0;
+  dim_scale := lerp_f32(1.0, 0.15, saturate_f32(w.style.z));
+  alpha := saturate_f32(cov * muted_scale * dim_scale);
+  premul := v3_scale(chosen_rgb, alpha);
+
+  return v4(
+    clamp_f32(premul.x, 0.0, alpha),
+    clamp_f32(premul.y, 0.0, alpha),
+    clamp_f32(premul.z, 0.0, alpha),
+    alpha
+  );
+}
+
+waveform_vs :: (
+  vid: u32,
+  iid: u32,
+  globals: [] ThemeGpuGlobals,
+  wave: [] WaveformUniforms,
+  samples: [] f32
+) -> WaveVaryings #effects(reads, traps) {
+  _ = iid;
+  _ = globals[0].viewport_and_dpr.x;
+  _ = wave[0].config.x;
+  _ = samples.count;
+  nx: f32 = ifx vid == 1 then 3.0 else -1.0;
+  ny: f32 = ifx vid == 2 then 3.0 else -1.0;
+  u: f32 = (nx + 1.0) * 0.5;
+  v: f32 = (1.0 - ny) * 0.5;
+  return WaveVaryings.{
+    pos = v4(nx, ny, 0.0, 1.0),
+    uv = v4(u, v, nx, ny)
+  };
+}
+
+waveform_fs :: (
+  vin: WaveVaryings,
+  globals: [] ThemeGpuGlobals,
+  wave: [] WaveformUniforms,
+  samples: [] f32
+) -> V4 #effects(reads, traps) {
+  g := globals[0];
+  w := wave[0];
+  return wave_eval_pixel(v2(vin.uv.x, vin.uv.y), g, w, samples);
+}
+
+// ---- CPU reference tests & quantified property proofs ----
+
+wave_test_globals :: (theme_code: f32, reduced_motion: f32) -> ThemeGpuGlobals #pure {
+  is_arcade := theme_code >= 0.5 && theme_code < 1.5;
+  is_psionic := theme_code >= 1.5;
+  tint := ifx is_arcade
+    then v4(0.357, 0.776, 0.878, 1.0)
+    else (ifx is_psionic then v4(0.420, 0.765, 0.847, 1.0) else v4(0.961, 0.961, 0.969, 1.0));
+  return ThemeGpuGlobals.{
+    viewport_and_dpr = v4(480.0, 96.0, 2.0, reduced_motion),
+    timing_and_theme = v4(0.75, 0.016, theme_code, 0.0),
+    camera_pos_focal = v4(0.0, 0.0, 5.45, 1.92),
+    canvas_ground = v4(0.0, 0.0, 0.0, 1.0),
+    ink_primary = v4(0.961, 0.961, 0.969, 1.0),
+    ink_muted = v4(0.471, 0.471, 0.494, 1.0),
+    accent_tint = tint,
+    frame_line = tint,
+    sem_ok = v4(0.290, 0.871, 0.502, 1.0),
+    sem_alert = v4(0.941, 0.392, 0.345, 1.0),
+    sem_warn = v4(0.961, 0.620, 0.043, 1.0),
+    sem_info = tint
+  };
+}
+
+#test "ThemeGpuGlobals is 192 bytes and WaveformUniforms is 32 bytes" {
+  #assert size_of(ThemeGpuGlobals) == 192;
+  #assert size_of(WaveformUniforms) == 32;
+  #assert size_of(WaveVaryings) == 32;
+}
+
+#test "waveform_fs reflects live sample amplitude and theme tokens cleanly" {
+  g_dark := [1]ThemeGpuGlobals.[wave_test_globals(0.0, 0.0)];
+  g_psi := [1]ThemeGpuGlobals.[wave_test_globals(2.0, 0.0)];
+  u_live := [1]WaveformUniforms.[WaveformUniforms.{
+    config = v4(8.0, 0.2, 1.0, 0.0),
+    style = v4(0.35, 0.08, 0.0, 1.0)
+  }];
+  bins := [8]f32.[0.05, 0.92, 0.15, 0.80, 0.10, 0.60, 0.25, 0.95];
+
+  vs0 := waveform_vs(0, 0, g_dark[..], u_live[..], bins[..]);
+  #assert vs0.pos.x == -1.0 && vs0.pos.y == -1.0;
+
+  // Bar 0 (low sample 0.05) near top (v = 0.15) is unlit; Bar 1 (high sample 0.92) near top is lit!
+  low_top := waveform_fs(WaveVaryings.{ pos = v4(0.0, 0.0, 0.0, 1.0), uv = v4(0.0625, 0.15, 0.0, 0.0) }, g_dark[..], u_live[..], bins[..]);
+  high_top := waveform_fs(WaveVaryings.{ pos = v4(0.0, 0.0, 0.0, 1.0), uv = v4(0.1875, 0.15, 0.0, 0.0) }, g_dark[..], u_live[..], bins[..]);
+  high_psi := waveform_fs(WaveVaryings.{ pos = v4(0.0, 0.0, 0.0, 1.0), uv = v4(0.1875, 0.15, 0.0, 0.0) }, g_psi[..], u_live[..], bins[..]);
+
+  #assert low_top.w == 0.0;
+  #assert high_top.w > 0.9;
+  #assert high_psi.z > high_psi.x;
+}
+
+#forall "wave_eval_pixel is NaN-free and premultiplied RGBA stays in [0, 1]" ux: 0..<9, uy: 0..<9, theme_i: 0..<3, amp_i: 0..<5 {
+  u: f32 = cast(f32)ux / 8.0;
+  v: f32 = cast(f32)uy / 8.0;
+  g := wave_test_globals(cast(f32)theme_i, 0.0);
+  w := WaveformUniforms.{
+    config = v4(16.0, cast(f32)amp_i * 0.25, 1.0, 0.0),
+    style = v4(0.35, 0.08, 0.0, 1.0)
+  };
+  samples := [4]f32.[0.0, cast(f32)amp_i * 0.25, 0.85, 1.2];
+  c := wave_eval_pixel(v2(u, v), g, w, samples[..]);
+  #assert c.x == c.x && c.y == c.y && c.z == c.z && c.w == c.w;
+  #assert c.w >= 0.0 && c.w <= 1.0;
+  #assert c.x >= 0.0 && c.x <= c.w;
+  #assert c.y >= 0.0 && c.y <= c.w;
+  #assert c.z >= 0.0 && c.z <= c.w;
+}

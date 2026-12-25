@@ -4,6 +4,7 @@ import { DevToolsVite } from "@effect/ui-devtools/node"
 import { plugin as htmlServer } from "effect/ui/html/HtmlServerVite"
 import tailwindcss from "@tailwindcss/vite"
 import { defineConfig, loadEnv } from "vite"
+import { coaxWgslPlugin } from "../../scripts/vite-plugin-coax-wgsl.mjs"
 import { resolveBuildDefines } from "./vite.shared.ts"
 
 const SSR_NATIVE_EXTERNALS = [
@@ -90,6 +91,7 @@ export default defineConfig(({ command, mode }) => {
     }
   },
   plugins: [
+    coaxWgslPlugin(),
     tailwindcss(),
     htmlServer({
       entry: "/src/server/entry.server.ts",

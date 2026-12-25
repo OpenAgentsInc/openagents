@@ -1,0 +1,324 @@
+// Single-source checked Coax GPU shader for `@openagentsinc/ui` `PresenceOrb` 2.0 (#15053).
+// Compiles to WebGPU WGSL (`coax wgsl`), Metal MSL (`coax metal`), and Vulkan SPIR-V (`coax spirv`),
+// and executes pure CPU `#test` + `#forall` numerical & bounds checks before emission.
+//
+// Zero `bool` fields in GPU structs (E0707) and zero hardcoded color literals:
+// all colors arrive via the 192-byte `ThemeGpuGlobals` uniform block (`SPEC.md` §2.4.A).
+
+#load "@coax/gpu/shader.coax";
+
+ThemeGpuGlobals :: struct {
+  viewport_and_dpr: V4;
+  timing_and_theme: V4;
+  camera_pos_focal: V4;
+  canvas_ground: V4;
+  ink_primary: V4;
+  ink_muted: V4;
+  accent_tint: V4;
+  frame_line: V4;
+  sem_ok: V4;
+  sem_alert: V4;
+  sem_warn: V4;
+  sem_info: V4;
+}
+
+OrbUniforms :: struct {
+  // x = state_code (0=idle, 1=listening, 2=thinking, 3=speaking, 4=muted)
+  // y = audio_level [0..1]
+  // z = dimmed_f32 (0=normal, 1=dimmed 15%)
+  // w = harmonic_phase
+  state_level: V4;
+  // x = diameter_px, y = rim_sharpness, z = breath_scale, w = energy_gain
+  params: V4;
+}
+
+OrbVaryings :: struct {
+  pos: V4;
+  uv: V4;
+}
+
+orb_safe_pixel :: (g: ThemeGpuGlobals) -> f32 #pure {
+  min_dim := min_f32(max_f32(g.viewport_and_dpr.x, 1.0), max_f32(g.viewport_and_dpr.y, 1.0));
+  return clamp_f32(2.0 / min_dim, 0.001, 0.05);
+}
+
+orb_radius_at :: (p: V2, time_s: f32, state_code: f32, level: f32, reduced_motion: f32) -> f32 #pure {
+  base_r: f32 = 0.76;
+  if reduced_motion >= 0.5 || state_code >= 3.5 {
+    return base_r;
+  }
+  lvl := saturate_f32(level);
+  ang_x: f32 = p.x * 3.4 + time_s * 1.35;
+  ang_y: f32 = p.y * 3.4 - time_s * 1.05;
+  harmonic: f32 = sin(ang_x) * cos(ang_y);
+
+  // Idle: calm obsidian breath
+  if state_code < 0.5 {
+    return base_r + 0.016 * sin(time_s * 1.15) + 0.008 * harmonic;
+  }
+  // Listening: crisp input-reactive harmonic contour
+  if state_code < 1.5 {
+    reach: f32 = 0.022 + lvl * 0.075;
+    ripple: f32 = sin(p.x * 6.0 + time_s * 3.2) * cos(p.y * 6.0 - time_s * 2.7);
+    return base_r + reach * (0.45 * sin(time_s * 2.4) + 0.55 * ripple);
+  }
+  // Thinking: inward-drawing concentric tension
+  if state_code < 2.5 {
+    inward: f32 = -0.032 + 0.022 * sin(time_s * 2.8);
+    swirl: f32 = 0.014 * sin((p.x * p.x + p.y * p.y) * 9.0 - time_s * 4.0);
+    return base_r + inward + swirl;
+  }
+  // Speaking: expressive multi-harmonic vocal envelope
+  swing: f32 = 0.028 + lvl * 0.115;
+  wave_a: f32 = sin(p.x * 5.2 + time_s * 4.1) * cos(p.y * 4.8 - time_s * 3.5);
+  wave_b: f32 = sin((p.x - p.y) * 7.5 + time_s * 5.3);
+  return base_r + swing * (0.62 * wave_a + 0.38 * wave_b);
+}
+
+orb_eval_pixel :: (ndc: V2, g: ThemeGpuGlobals, u: OrbUniforms) -> V4 #pure {
+  w := max_f32(g.viewport_and_dpr.x, 1.0);
+  h := max_f32(g.viewport_and_dpr.y, 1.0);
+  aspect := w / h;
+  p := v2(
+    ifx aspect >= 1.0 then ndc.x * aspect else ndc.x,
+    ifx aspect < 1.0 then ndc.y / aspect else ndc.y
+  );
+
+  time_s := g.timing_and_theme.x + u.state_level.w;
+  theme_code := g.timing_and_theme.z;
+  reduced := g.viewport_and_dpr.w;
+  state_code := u.state_level.x;
+  raw_level := saturate_f32(u.state_level.y);
+  level := ifx (state_code >= 0.5 && state_code < 1.5) || (state_code >= 2.5 && state_code < 3.5)
+    then max_f32(raw_level, saturate_f32(g.timing_and_theme.w))
+    else 0.0;
+
+  px := orb_safe_pixel(g);
+  dist := v2_len(p);
+
+  // Reduced motion: crisp static ring whose luminance carries state (`DESIGN-BIBLE.md` §3.3).
+  if reduced >= 0.5 {
+    ring_r: f32 = 0.74;
+    ring_sdf: f32 = abs(dist - ring_r) - 0.018;
+    ring_cov: f32 = 1.0 - smoothstep_f32(-px, px, ring_sdf);
+    state_gain: f32 = ifx state_code >= 3.5 then 0.18
+      else (ifx state_code >= 2.5 then 0.96
+      else (ifx state_code >= 1.5 then 0.58
+      else (ifx state_code >= 0.5 then 0.74 else 0.42)));
+    stroke_col := ifx theme_code >= 0.5 then v4_lerp(g.ink_primary, g.accent_tint, 0.72) else g.ink_primary;
+    dim_scale := lerp_f32(1.0, 0.15, saturate_f32(u.state_level.z));
+    alpha_rm := saturate_f32(ring_cov * state_gain * dim_scale);
+    rgb_rm := v3_scale(v3(stroke_col.x, stroke_col.y, stroke_col.z), alpha_rm);
+    return v4(
+      clamp_f32(rgb_rm.x, 0.0, alpha_rm),
+      clamp_f32(rgb_rm.y, 0.0, alpha_rm),
+      clamp_f32(rgb_rm.z, 0.0, alpha_rm),
+      alpha_rm
+    );
+  }
+
+  radius := orb_radius_at(p, time_s, state_code, level, reduced);
+  sdf := dist - radius;
+  body_cov := 1.0 - smoothstep_f32(-px * 1.25, px * 1.25, sdf);
+  if body_cov <= 0.0001 {
+    return v4(0.0, 0.0, 0.0, 0.0);
+  }
+
+  // Reconstruct smooth 3D sphere normal on the liquid obsidian cap
+  norm_r := clamp_f32(dist / max_f32(radius, 0.001), 0.0, 1.0);
+  nz := sqrt(max_f32(0.0, 1.0 - norm_r * norm_r));
+  normal := v3_norm(v3(p.x / max_f32(radius, 0.001), p.y / max_f32(radius, 0.001), nz));
+
+  // Key crown light + grazing Fresnel rim
+  drift_angle: f32 = ifx state_code >= 3.5 then 0.6 else time_s * 0.55;
+  light_dir := v3_norm(v3(-0.38 + 0.18 * cos(drift_angle), 0.52 + 0.16 * sin(drift_angle), 0.74));
+  ndotl := saturate_f32(dot3(normal, light_dir));
+  fresnel := saturate_f32(1.0 - nz);
+  rim := fresnel * fresnel * (0.35 + 0.65 * fresnel);
+  crown := ndotl * ndotl * (0.28 + 0.52 * level);
+
+  // Inner core depth keeps liquid obsidian dark at center (`DESIGN-BIBLE.md` §3.1)
+  core_mask := smoothstep_f32(0.18, 0.96, norm_r);
+
+  ground_rgb := v3(
+    saturate_f32(g.canvas_ground.x),
+    saturate_f32(g.canvas_ground.y),
+    saturate_f32(g.canvas_ground.z)
+  );
+  ink_rgb := v3(
+    saturate_f32(g.ink_primary.x),
+    saturate_f32(g.ink_primary.y),
+    saturate_f32(g.ink_primary.z)
+  );
+  muted_rgb := v3(
+    saturate_f32(g.ink_muted.x),
+    saturate_f32(g.ink_muted.y),
+    saturate_f32(g.ink_muted.z)
+  );
+  tint_rgb := v3(
+    saturate_f32(g.accent_tint.x),
+    saturate_f32(g.accent_tint.y),
+    saturate_f32(g.accent_tint.z)
+  );
+  line_rgb := v3(
+    saturate_f32(g.frame_line.x),
+    saturate_f32(g.frame_line.y),
+    saturate_f32(g.frame_line.z)
+  );
+  warn_rgb := v3(
+    saturate_f32(g.sem_warn.x),
+    saturate_f32(g.sem_warn.y),
+    saturate_f32(g.sem_warn.z)
+  );
+
+  // Theme-resolved shading:
+  // 0 = Darklit (monochrome liquid obsidian), 1 = Arcade (cyan/amber HUD energy), 2 = Psionic (obsidian + ice-cyan rim)
+  subsurface_rgb := muted_rgb;
+  rim_rgb := ink_rgb;
+  harmonic_band: f32 = 0.0;
+
+  if theme_code >= 0.5 && theme_code < 1.5 {
+    // Arcade: electric cyan Fresnel rim + warm amber vocal harmonic counter-wave
+    subsurface_rgb = v3_lerp(line_rgb, tint_rgb, 0.55);
+    warm_mix := saturate_f32(level * (0.45 + 0.45 * sin(p.y * 6.0 - time_s * 3.6)));
+    rim_rgb = v3_lerp(tint_rgb, warn_rgb, warm_mix * 0.48);
+    scan_line: f32 = 1.0 - smoothstep_f32(0.0, 0.035, abs(p.y - 0.18 * sin(time_s * 1.4)));
+    harmonic_band = scan_line * (0.10 + 0.18 * level) * core_mask;
+  } else if theme_code >= 1.5 {
+    // Psionic: deep Darklit obsidian core with surgical ice-cyan (#6bc3d8 via accent_tint) rim
+    subsurface_rgb = v3_lerp(muted_rgb, tint_rgb, 0.42);
+    rim_rgb = v3_lerp(tint_rgb, ink_rgb, 0.36 + 0.28 * crown);
+    harmonic_band = rim * (0.14 + 0.24 * level);
+  }
+
+  state_energy: f32 = ifx state_code >= 3.5 then 0.34
+    else (ifx state_code >= 2.5 then (0.88 + 0.12 * level)
+    else (ifx state_code >= 1.5 then 0.72
+    else (ifx state_code >= 0.5 then (0.80 + 0.20 * level) else 0.64)));
+
+  lit_sub := v3_lerp(ground_rgb, subsurface_rgb, saturate_f32((0.20 + 0.48 * crown) * core_mask * state_energy));
+  rim_weight := saturate_f32((0.26 + 0.68 * rim + harmonic_band) * state_energy * core_mask);
+  lit_rgb := v3_lerp(lit_sub, rim_rgb, rim_weight);
+
+  // Crisp outer 1px hairline shell
+  shell: f32 = 1.0 - smoothstep_f32(0.0, px * 1.6, abs(sdf + px * 0.9));
+  final_rgb := v3_lerp(lit_rgb, rim_rgb, saturate_f32(shell * 0.42 * state_energy));
+
+  muted_alpha: f32 = ifx state_code >= 3.5 then 0.45 else 1.0;
+  dim_factor := lerp_f32(1.0, 0.15, saturate_f32(u.state_level.z));
+  alpha := saturate_f32(body_cov * muted_alpha * dim_factor);
+  premul := v3_scale(final_rgb, alpha);
+
+  return v4(
+    clamp_f32(premul.x, 0.0, alpha),
+    clamp_f32(premul.y, 0.0, alpha),
+    clamp_f32(premul.z, 0.0, alpha),
+    alpha
+  );
+}
+
+orb_vs :: (vid: u32, iid: u32, globals: [] ThemeGpuGlobals, orb: [] OrbUniforms) -> OrbVaryings #effects(reads, traps) {
+  _ = iid;
+  _ = globals[0].viewport_and_dpr.x;
+  _ = orb[0].state_level.x;
+  nx: f32 = ifx vid == 1 then 3.0 else -1.0;
+  ny: f32 = ifx vid == 2 then 3.0 else -1.0;
+  u: f32 = (nx + 1.0) * 0.5;
+  v: f32 = (1.0 - ny) * 0.5;
+  return OrbVaryings.{
+    pos = v4(nx, ny, 0.0, 1.0),
+    uv = v4(nx, ny, u, v)
+  };
+}
+
+orb_fs :: (vin: OrbVaryings, globals: [] ThemeGpuGlobals, orb: [] OrbUniforms) -> V4 #effects(reads, traps) {
+  g := globals[0];
+  u := orb[0];
+  return orb_eval_pixel(v2(vin.uv.x, vin.uv.y), g, u);
+}
+
+// ---- CPU reference tests & quantified property proofs ----
+
+orb_test_globals :: (theme_code: f32, reduced_motion: f32) -> ThemeGpuGlobals #pure {
+  is_arcade := theme_code >= 0.5 && theme_code < 1.5;
+  is_psionic := theme_code >= 1.5;
+  tint := ifx is_arcade
+    then v4(0.357, 0.776, 0.878, 1.0)
+    else (ifx is_psionic then v4(0.420, 0.765, 0.847, 1.0) else v4(0.961, 0.961, 0.969, 1.0));
+  return ThemeGpuGlobals.{
+    viewport_and_dpr = v4(400.0, 400.0, 2.0, reduced_motion),
+    timing_and_theme = v4(1.25, 0.016, theme_code, 0.0),
+    camera_pos_focal = v4(0.0, 0.0, 5.45, 1.92),
+    canvas_ground = v4(0.0, 0.0, 0.0, 1.0),
+    ink_primary = v4(0.961, 0.961, 0.969, 1.0),
+    ink_muted = v4(0.471, 0.471, 0.494, 1.0),
+    accent_tint = tint,
+    frame_line = tint,
+    sem_ok = v4(0.290, 0.871, 0.502, 1.0),
+    sem_alert = v4(0.941, 0.392, 0.345, 1.0),
+    sem_warn = v4(0.961, 0.620, 0.043, 1.0),
+    sem_info = tint
+  };
+}
+
+#test "ThemeGpuGlobals is 192 bytes (12 x V4) and OrbUniforms is 32 bytes (2 x V4)" {
+  #assert size_of(ThemeGpuGlobals) == 192;
+  #assert size_of(OrbUniforms) == 32;
+  #assert size_of(OrbVaryings) == 32;
+}
+
+#test "orb_vs covers normalized clip space and orb_fs distinguishes states and themes" {
+  g_dark := [1]ThemeGpuGlobals.[orb_test_globals(0.0, 0.0)];
+  g_arc := [1]ThemeGpuGlobals.[orb_test_globals(1.0, 0.0)];
+  g_psi := [1]ThemeGpuGlobals.[orb_test_globals(2.0, 0.0)];
+  u_speak := [1]OrbUniforms.[OrbUniforms.{
+    state_level = v4(3.0, 0.85, 0.0, 0.0),
+    params = v4(200.0, 1.0, 1.0, 1.0)
+  }];
+  u_muted := [1]OrbUniforms.[OrbUniforms.{
+    state_level = v4(4.0, 0.85, 0.0, 0.0),
+    params = v4(200.0, 1.0, 1.0, 1.0)
+  }];
+
+  v0 := orb_vs(0, 0, g_dark[..], u_speak[..]);
+  v1 := orb_vs(1, 0, g_dark[..], u_speak[..]);
+  v2_out := orb_vs(2, 0, g_dark[..], u_speak[..]);
+  #assert v0.pos.x == -1.0 && v0.pos.y == -1.0;
+  #assert v1.pos.x == 3.0 && v2_out.pos.y == 3.0;
+
+  // Far corner outside orb radius is transparent
+  corner := orb_fs(OrbVaryings.{ pos = v4(0.0, 0.0, 0.0, 1.0), uv = v4(0.98, 0.98, 0.99, 0.01) }, g_dark[..], u_speak[..]);
+  #assert corner.w == 0.0;
+
+  // Rim sample inside orb is opaque on speaking and dimmer when muted
+  rim_pt := OrbVaryings.{ pos = v4(0.0, 0.0, 0.0, 1.0), uv = v4(0.58, 0.25, 0.79, 0.375) };
+  c_dark := orb_fs(rim_pt, g_dark[..], u_speak[..]);
+  c_arc := orb_fs(rim_pt, g_arc[..], u_speak[..]);
+  c_psi := orb_fs(rim_pt, g_psi[..], u_speak[..]);
+  c_mut := orb_fs(rim_pt, g_dark[..], u_muted[..]);
+
+  #assert c_dark.w > 0.9;
+  #assert c_mut.w < c_dark.w;
+  // Darklit monochrome keeps R == G within float tolerance; Arcade/Psionic inject cyan tint (B > R)
+  #assert abs(c_dark.x - c_dark.y) < 0.01;
+  #assert c_arc.z > c_arc.x;
+  #assert c_psi.z > c_psi.x;
+}
+
+#forall "orb_eval_pixel is NaN-free and premultiplied RGBA stays in [0, 1]" ix: 0..<9, iy: 0..<9, theme_i: 0..<3, state_i: 0..<5, rm_i: 0..<2 {
+  nx: f32 = (cast(f32)ix / 4.0) - 1.0;
+  ny: f32 = (cast(f32)iy / 4.0) - 1.0;
+  g := orb_test_globals(cast(f32)theme_i, cast(f32)rm_i);
+  u := OrbUniforms.{
+    state_level = v4(cast(f32)state_i, 0.65, 0.0, 0.25),
+    params = v4(200.0, 1.0, 1.0, 1.0)
+  };
+  c := orb_eval_pixel(v2(nx, ny), g, u);
+  // NaN-free
+  #assert c.x == c.x && c.y == c.y && c.z == c.z && c.w == c.w;
+  // Valid premultiplied alpha bounds
+  #assert c.w >= 0.0 && c.w <= 1.0;
+  #assert c.x >= 0.0 && c.x <= c.w;
+  #assert c.y >= 0.0 && c.y <= c.w;
+  #assert c.z >= 0.0 && c.z <= c.w;
+}

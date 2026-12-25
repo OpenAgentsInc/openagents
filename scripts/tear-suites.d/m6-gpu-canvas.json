@@ -1,0 +1,5 @@
+{
+  "browser": [
+    "packages/ui/tests/gpuCanvasLifecycle.tear.tsx"
+  ]
+}

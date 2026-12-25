@@ -1,0 +1,131 @@
+/* Tier 1 WebGPU & Tier 2 Native Underlay <GpuCanvas> + VoiceWaveformCanvas styles (#15053).
+ * Uses semantic --oa-* tokens exclusively (zero hex literals, zero drop shadows). */
+
+@layer oa.primitives {
+  .oa-gpu-canvas {
+    position: relative;
+    display: block;
+    width: 100%;
+    height: 100%;
+    min-width: 1px;
+    min-height: 1px;
+    overflow: hidden;
+    isolation: isolate;
+  }
+
+  .oa-gpu-canvas[data-coalesce-underlay] {
+    background: transparent;
+  }
+
+  .oa-gpu-canvas-stage {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+
+  .oa-gpu-canvas[data-interactive="true"] .oa-gpu-canvas-stage {
+    pointer-events: auto;
+    cursor: pointer;
+  }
+
+  .oa-gpu-canvas-surface {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+
+  .oa-gpu-canvas[data-gpu-active="false"] .oa-gpu-canvas-surface {
+    opacity: 0;
+  }
+
+  .oa-gpu-canvas-fallback {
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: 100%;
+    height: 100%;
+  }
+
+  .oa-gpu-canvas[data-gpu-active="true"] > .oa-gpu-canvas-fallback {
+    display: none;
+  }
+
+  .oa-gpu-canvas-overlay {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    pointer-events: none;
+  }
+
+  .oa-gpu-canvas-overlay > * {
+    pointer-events: auto;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .oa-gpu-canvas .oa-gpu-canvas-surface,
+    .oa-gpu-canvas[data-gpu-active="true"] .oa-gpu-canvas-surface {
+      display: none;
+    }
+
+    .oa-gpu-canvas > .oa-gpu-canvas-fallback,
+    .oa-gpu-canvas[data-gpu-active="true"] > .oa-gpu-canvas-fallback {
+      display: grid;
+    }
+  }
+
+  /* VoiceWaveformCanvas */
+  .oa-voice-waveform {
+    position: relative;
+    display: flex;
+    align-items: center;
+    width: 100%;
+    height: var(--_wf-height, 48px);
+    min-width: 96px;
+    border-radius: var(--oa-radius-control);
+    transition: opacity var(--oa-dur-base, 220ms) var(--oa-ease, cubic-bezier(0.22, 1, 0.36, 1));
+  }
+
+  .oa-voice-waveform[data-dimmed="true"] {
+    opacity: var(--oa-dim, 0.15);
+  }
+
+  .oa-voice-waveform-bars {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 3px;
+    width: 100%;
+    height: 100%;
+    padding: 6px 4px;
+    box-sizing: border-box;
+  }
+
+  .oa-voice-waveform-bar {
+    flex: 1 1 0;
+    min-width: 2px;
+    max-width: 6px;
+    height: var(--_bar-pct, 16%);
+    min-height: 3px;
+    border-radius: 9999px;
+    background: var(--oa-ink-muted);
+    opacity: 0.72;
+    transition: height var(--oa-dur-fast, 140ms) var(--oa-ease, cubic-bezier(0.22, 1, 0.36, 1));
+  }
+
+  .oa-voice-waveform[data-state="listening"] .oa-voice-waveform-bar,
+  .oa-voice-waveform[data-state="speaking"] .oa-voice-waveform-bar {
+    background: var(--oa-arcade-tint, var(--oa-ink-primary));
+    opacity: 0.92;
+  }
+
+  .oa-voice-waveform[data-state="muted"] .oa-voice-waveform-bar {
+    opacity: 0.25;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .oa-voice-waveform,
+    .oa-voice-waveform-bar {
+      transition: none;
+    }
+  }
+}
