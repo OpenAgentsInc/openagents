@@ -3075,11 +3075,17 @@
       "codec": "runtime/local/mobile/psionic-mobile-core.coax",
       "check": "vendor/coax/coax/bin/coax test runtime/local/mobile/psionic-mobile-core.coax --library",
       "step": "new",
+      "keys": [
+        "runtime/local/coalesce/coalesce-core.coax",
+        "apps/psionic-mobile/android/app/src/main/java/com/openagents/psioniccode/PmcNativeBridge.kt"
+      ],
       "files": [
+        "runtime/local/coalesce/coalesce-core.coax",
         "packages/shared/src/mobile-bridge.ts",
         "apps/psionic-mobile/src/bridge.ts",
         "apps/psionic-mobile/ios/Sources/MobileBridgeHost.swift",
-        "apps/psionic-mobile/android/app/src/main/java/com/openagents/psioniccode/MobileBridgeHost.kt"
+        "apps/psionic-mobile/android/app/src/main/java/com/openagents/psioniccode/MobileBridgeHost.kt",
+        "apps/psionic-mobile/android/app/src/main/java/com/openagents/psioniccode/PmcNativeBridge.kt"
       ],
       "tests": [
         "apps/psionic-mobile/tests/bridge.test.ts",
@@ -3103,10 +3109,13 @@
       "check": "vendor/coax/coax/bin/coax test runtime/local/mobile/psionic-mobile-core.coax --library",
       "step": "new",
       "keys": [
-        "packages/shared/src/mobile-bridge.ts"
+        "packages/shared/src/mobile-bridge.ts",
+        "runtime/local/coalesce/ota-pmu1.coax",
+        "apps/psionic-mobile/android/app/src/main/java/com/openagents/psioniccode/PmcNativeBridge.kt"
       ],
       "files": [
         "runtime/local/mobile/ota-policy.coax",
+        "runtime/local/coalesce/ota-pmu1.coax",
         "packages/shared/src/mobile-bridge.ts",
         "apps/psionic-mobile/src/bridge.ts",
         "apps/psionic-mobile/src/otaSupervisorEngine.ts",
@@ -3121,7 +3130,9 @@
         "apps/psionic-mobile/tests/pmu1OtaPipeline.test.ts",
         "apps/psionic-mobile/tests/otaSupervisor.tear.ts",
         "apps/psionic-mobile/ios/Tests/PsionicMobileCoreTests.swift",
-        "apps/psionic-mobile/android/app/src/test/java/com/openagents/psioniccode/PsionicMobileAndroidTest.kt"
+        "apps/psionic-mobile/ios/Tests/OtaPmu1WgslTests.swift",
+        "apps/psionic-mobile/android/app/src/test/java/com/openagents/psioniccode/PsionicMobileAndroidTest.kt",
+        "apps/psionic-mobile/android/app/src/test/java/com/openagents/psioniccode/OtaPmu1WgslTest.kt"
       ],
       "note": "Ed25519-signed, runtimeFingerprint-pinned, content-addressed zstd WebUI OTA manifest and 2-strike rollback quarantine (#15041)."
     },
@@ -3178,7 +3189,9 @@
         "runtime/local/mobile/zealot-gym-policy.coax",
         "apps/psionic-mobile/tests/zealotGym.test.ts",
         "apps/psionic-mobile/ios/Tests/PsionicMobileCoreTests.swift",
-        "apps/psionic-mobile/android/app/src/test/java/com/openagents/psioniccode/PsionicMobileAndroidTest.kt"
+        "apps/psionic-mobile/ios/Tests/OtaPmu1WgslTests.swift",
+        "apps/psionic-mobile/android/app/src/test/java/com/openagents/psioniccode/PsionicMobileAndroidTest.kt",
+        "apps/psionic-mobile/android/app/src/test/java/com/openagents/psioniccode/OtaPmu1WgslTest.kt"
       ],
       "note": "On-device Zealot Gym benchmark, ZQ8V0001 Metal/NEON parity, 64-case Rung -1, and 10x mmap leak drill receipt (#15059)."
     },
@@ -3200,6 +3213,105 @@
         "apps/psionic-mobile/tests/zeratulMode.test.ts"
       ],
       "note": "Psionic Mobile local UI mode storage key ('zeratul' | 'full') persisted by apps/psionic-mobile/src/zeratulMode.ts."
+    },
+    {
+      "id": "psionic.mobile.uiMode.v2",
+      "kind": "profile",
+      "owner": "protocol",
+      "schema": "protocols/proto/mobile/ui-mode-v2.json",
+      "codec": "protocols/proto/mobile/ui-mode-v2.json",
+      "check": "test -f protocols/proto/mobile/ui-mode-v2.json",
+      "step": "new",
+      "keys": [
+        "apps/psionic-mobile/src/zeratulMode.ts"
+      ],
+      "files": [
+        "vendor/coax/coax/lib/ui3d/zeratul_scene.coax",
+        "apps/psionic-mobile/src/zeratulMode.ts"
+      ],
+      "tests": [
+        "packages/coalesce/tests/zeratulPureGpuWorkbench.tear.ts",
+        "apps/psionic-mobile/tests/zeratulMode.test.ts"
+      ],
+      "note": "Psionic Mobile v2 steady-state Pure-GPU Zeratul mode contract (#15080); legacy v1 full values coerce to zeratul on load while ui-mode-v1.json remains immutable."
+    },
+    {
+      "id": "oa.coalesce.shm.v1",
+      "kind": "profile",
+      "owner": "coder",
+      "schema": "protocols/proto/coalesce/coalesce-shm-v1.json",
+      "codec": "runtime/local/coalesce/shm-slot.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/local/coalesce/coalesce-core.coax --library",
+      "step": "new",
+      "keys": [
+        "packages/coalesce/src/CoalesceBinaryPort.ts"
+      ],
+      "files": [
+        "runtime/local/coalesce/shm-slot.coax",
+        "runtime/local/coalesce/coalesce-core.coax",
+        "packages/coalesce/src/CoalesceBinaryPort.ts",
+        "apps/psionic-mobile/ios/Sources/MobileWebSchemeHandler.swift",
+        "apps/psionic-mobile/android/app/src/main/java/com/openagents/psioniccode/MainActivity.kt",
+        "apps/psionic-mobile/android/app/src/main/java/com/openagents/psioniccode/PmcNativeBridge.kt",
+        "apps/desktop/src/main/ipc/coalesceBinaryIpc.ts",
+        "apps/desktop/src/preload/index.ts"
+      ],
+      "tests": [
+        "runtime/local/coalesce/coalesce-core.coax",
+        "packages/coalesce/tests/coalesceBinarySlot.pbt.test.ts",
+        "packages/coalesce/tests/coalesceBinarySlot.tear.ts",
+        "apps/psionic-mobile/ios/Tests/CoalesceShmSlotTests.swift",
+        "apps/psionic-mobile/android/app/src/test/java/com/openagents/psioniccode/CoalesceShmSlotTest.kt",
+        "scripts/check-coalesce-bridge.mjs"
+      ],
+      "note": "Zero-JSON / zero-base64 32-byte CoalesceShmHeader ('CSHM') binary slot wire contract across iOS psionic://shm, Android appassets/__shm, and Desktop preload IPC (#15054)."
+    },
+    {
+      "id": "oa.psionic.apple-fm-inproc.v1",
+      "kind": "profile",
+      "owner": "coder",
+      "schema": "protocols/proto/mobile/apple-fm-inproc-v1.json",
+      "codec": "runtime/local/coalesce/psionic-mobile-bridge.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/local/coalesce/psionic-mobile-bridge.coax --library",
+      "step": "new",
+      "keys": [
+        "apps/psionic-mobile/ios/Sources/AppleFmRecapHost.swift"
+      ],
+      "files": [
+        "runtime/local/coalesce/psionic-mobile-bridge.coax",
+        "packages/coalesce/src/AppleFmRecap.ts",
+        "apps/psionic-mobile/ios/Sources/AppleFmRecapHost.swift"
+      ],
+      "tests": [
+        "runtime/local/coalesce/psionic-mobile-bridge.coax",
+        "packages/coalesce/tests/psionicService.test.ts",
+        "apps/psionic-mobile/ios/Tests/ZealotHwPolicyTests.swift"
+      ],
+      "note": "Strict non-gate in-process Apple FoundationModels recap contract (#15055): admits only 'generate' and 'availability'."
+    },
+    {
+      "id": "oa.coalesce.edge-decoder.v1",
+      "kind": "profile",
+      "owner": "coder",
+      "schema": "protocols/proto/coalesce/edge-decoder-v1.json",
+      "codec": "runtime/local/coalesce/edge-decoder-policy.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/local/coalesce/edge-decoder-policy.coax --library",
+      "step": "new",
+      "keys": [
+        "apps/psionic-mobile/src/edgeDecoderUi.ts"
+      ],
+      "files": [
+        "runtime/local/coalesce/edge-decoder-policy.coax",
+        "apps/psionic-mobile/src/edgeDecoderUi.ts",
+        "apps/psionic-mobile/ios/Sources/EdgeDecoderHost.swift",
+        "apps/psionic-mobile/android/app/src/main/java/com/openagents/psioniccode/EdgeDecoderHost.kt"
+      ],
+      "tests": [
+        "runtime/local/coalesce/edge-decoder-policy.coax",
+        "apps/psionic-mobile/ios/Tests/CoalesceShmSlotTests.swift",
+        "apps/psionic-mobile/android/app/src/test/java/com/openagents/psioniccode/CoalesceShmSlotTest.kt"
+      ],
+      "note": "Compact 0.6B-4B PQ4A / IQ4_NL / Q8_0 edge decoder admission contract (#15081) with CPU-lazy PLE mmap and 0 wired GPU bytes."
     }
   ]
 }

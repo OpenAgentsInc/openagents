@@ -13,6 +13,14 @@ mkdir -p "$ios_dir/Generated"
   --release --library \
   --header "$ios_dir/Generated/psionic_mobile_core.h" \
   > "$ios_dir/Generated/psionic_mobile_core.c"
+"$coax_bin" c "$repo_dir/runtime/local/coalesce/coalesce-core.coax" \
+  --release --library \
+  --header "$ios_dir/Generated/coalesce_core.h" \
+  > "$ios_dir/Generated/coalesce_core.c"
+"$coax_bin" c "$repo_dir/runtime/local/coalesce/edge-decoder-policy.coax" \
+  --release --library \
+  --header "$ios_dir/Generated/edge_decoder_policy.h" \
+  > "$ios_dir/Generated/edge_decoder_policy.c"
 "$coax_bin" c "$repo_dir/runtime/local/mobile/zealot-gym-bundle.coax" \
   --release --library \
   --header "$ios_dir/Generated/zealot_gym_bundle.h" \

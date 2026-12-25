@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest"
 import { foldLogEntriesIntoTranscript } from "../src/App.ts"
-import { formatModelEffortLabel } from "../src/composerBar.ts"
 import { filterOnePickerModels, resolveModelContextWindow } from "../src/productionUx.ts"
 import {
   buildMobileModelOptions,
+  formatModelEffortLabel,
   isLocalOrZeratulModel,
   MOBILE_SLASH_COMMANDS,
   PSIONIC_ZERATUL_MODEL_ID

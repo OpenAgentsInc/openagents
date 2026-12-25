@@ -2,9 +2,12 @@ package com.openagents.psioniccode
 
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -34,7 +37,9 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileInputStream
+import java.io.InputStream
 import java.net.URI
+import java.nio.ByteBuffer
 
 /**
  * Fullscreen Arcade/Darklit `#030303` Android host serving `assets/WebUI/` over HTTPS
@@ -42,7 +47,15 @@ import java.net.URI
  * gated on every asset load by `#authority` Coax `PmcNativeBridge.admitSchemePath`.
  */
 class MainActivity : AppCompatActivity() {
-    private lateinit var webView: WebView
+    private var webView: WebView? = null
+    private lateinit var rootContainer: FrameLayout
+    private var resolvedEntryUrl: String = "https://$APP_ASSETS_DOMAIN/index.html"
+    var rootPairController: PureGpuPairHost.SessionController? = null
+        private set
+    var rootZeratulController: PureGpuZeratulHost.SessionController? = null
+        private set
+    val isWebWorkbenchMounted: Boolean
+        get() = webView != null
     lateinit var bridgeHost: MobileBridgeHost
         private set
     lateinit var serverLink: ServerLinkManager
@@ -54,10 +67,35 @@ class MainActivity : AppCompatActivity() {
     private var hasCompletedInitialResume: Boolean = false
     @Volatile
     private var lastBackgroundOtaPollElapsedMs: Long = 0L
+    private var ranDebugShmSelfTest: Boolean = false
+    private var thermalPowerManager: PowerManager? = null
+    private var thermalStatusListener: PowerManager.OnThermalStatusChangedListener? = null
 
     @SuppressLint("SetJavaScriptEnabled", "RequiresFeature")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val pm = getSystemService(PowerManager::class.java)
+            if (pm != null) {
+                val mapThermal: (Int) -> Int = { st ->
+                    when (st) {
+                        PowerManager.THERMAL_STATUS_NONE -> 0
+                        PowerManager.THERMAL_STATUS_LIGHT,
+                        PowerManager.THERMAL_STATUS_MODERATE -> 1
+                        PowerManager.THERMAL_STATUS_SEVERE -> 2
+                        else -> 3
+                    }
+                }
+                PmcNativeBridge.zealotSetThermalState(mapThermal(pm.currentThermalStatus))
+                val listener = PowerManager.OnThermalStatusChangedListener { status ->
+                    PmcNativeBridge.zealotSetThermalState(mapThermal(status))
+                }
+                runCatching { pm.addThermalStatusListener(listener) }
+                thermalPowerManager = pm
+                thermalStatusListener = listener
+            }
+        }
 
         val voidColor = Color.rgb(3, 3, 3)
         enableEdgeToEdge(
@@ -149,10 +187,177 @@ class MainActivity : AppCompatActivity() {
                 triggerBackgroundOtaCheckIfEligible(respectCooldown = false)
             }
         }
+        resolvedEntryUrl = entryUrl
 
+        rootContainer = FrameLayout(this).apply {
+            setBackgroundColor(voidColor)
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+        setContentView(rootContainer)
+
+        ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { view, insets ->
+            val sysBars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            val zCtrl = rootZeratulController
+            if (zCtrl != null && webView == null) {
+                val dpr = resources.displayMetrics.density.coerceAtLeast(1f)
+                val imePt = maxOf(0, ime.bottom - sysBars.bottom) / dpr
+                zCtrl.workbenchView.simulateKeyboardHeightPt(imePt)
+                if (view.paddingLeft != sysBars.left ||
+                    view.paddingTop != sysBars.top ||
+                    view.paddingRight != sysBars.right ||
+                    view.paddingBottom != sysBars.bottom
+                ) {
+                    view.setPadding(sysBars.left, sysBars.top, sysBars.right, sysBars.bottom)
+                }
+            } else {
+                val bottomInset = maxOf(sysBars.bottom, ime.bottom)
+                if (view.paddingLeft != sysBars.left ||
+                    view.paddingTop != sysBars.top ||
+                    view.paddingRight != sysBars.right ||
+                    view.paddingBottom != bottomInset
+                ) {
+                    view.setPadding(sysBars.left, sysBars.top, sysBars.right, bottomInset)
+                }
+            }
+            WindowInsetsCompat.CONSUMED
+        }
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                val wv = webView
+                if (wv != null && wv.canGoBack()) {
+                    wv.goBack()
+                } else {
+                    isEnabled = false
+                    onBackPressedDispatcher.onBackPressed()
+                }
+            }
+        })
+
+        val forcePureGpuPair = intent?.getStringExtra(EXTRA_PURE_GPU_PAIR) == "1" ||
+            intent?.getBooleanExtra(EXTRA_PURE_GPU_PAIR, false) == true
+        val forcePureGpuZeratul = intent?.getStringExtra(EXTRA_FORCE_PURE_GPU_ZERATUL) == "1" ||
+            intent?.getBooleanExtra(EXTRA_FORCE_PURE_GPU_ZERATUL, false) == true
+        val pureGpuPairUri = if (BuildConfig.DEBUG) {
+            intent?.getStringExtra(EXTRA_PURE_GPU_ZERATUL_PAIR_URI)?.trim()?.takeIf { it.isNotEmpty() }
+        } else null
+        val demoWorkbench = BuildConfig.DEBUG && (
+            intent?.getStringExtra(EXTRA_ZERATUL_DEMO_WORKBENCH) == "1" ||
+                intent?.getBooleanExtra(EXTRA_ZERATUL_DEMO_WORKBENCH, false) == true
+            )
+        val hasOtaOrDebugExtras = intent?.hasExtra(EXTRA_OTA_WATCHDOG_MS) == true ||
+            intent?.hasExtra(EXTRA_OTA_TEST_PUBKEY_HEX) == true ||
+            intent?.hasExtra(EXTRA_OTA_FEED_URL) == true ||
+            intent?.getBooleanExtra(EXTRA_DEBUG_SHM_SELFTEST, false) == true
+        val isShareAction = intent?.action == Intent.ACTION_SEND ||
+            intent?.action == Intent.ACTION_SEND_MULTIPLE
+        val forceWebView = intent?.getStringExtra(EXTRA_FORCE_WEBVIEW) == "1" ||
+            intent?.getBooleanExtra(EXTRA_FORCE_WEBVIEW, false) == true ||
+            hasOtaOrDebugExtras ||
+            isShareAction ||
+            deliveryMode == "hmr"
+        val hasExistingHost = vault.loadHosts().isNotEmpty()
+        val hasCloudVault = !vault.loadCloudVaultJson().isNullOrBlank()
+        val hasDeepLink = !initialDeepLink.isNullOrEmpty()
+
+        if (pureGpuPairUri != null) {
+            lifecycleScope.launch {
+                runCatching { serverLink.redeemPair(pureGpuPairUri, "Psionic Android") }
+                if (!isFinishing && !isDestroyed) {
+                    mountPureGpuRootZeratul(demoWorkbench = demoWorkbench)
+                }
+            }
+        } else if (forcePureGpuZeratul || (!forceWebView && hasExistingHost && !hasDeepLink && !forcePureGpuPair)) {
+            mountPureGpuRootZeratul(demoWorkbench = demoWorkbench)
+        } else if (forcePureGpuPair || (!forceWebView && !hasExistingHost && !hasCloudVault && !hasDeepLink)) {
+            mountPureGpuRootPair()
+        } else {
+            ensureWebWorkbench(entryUrl)
+            handleIncomingShareIntentIfPresent(intent)
+        }
+    }
+
+    private fun mountPureGpuRootPair(replacingCurrent: Boolean = false) {
+        if (replacingCurrent) {
+            rootZeratulController?.let { z ->
+                rootContainer.removeView(z.workbenchView)
+                z.close()
+                rootZeratulController = null
+            }
+        }
+        if (rootPairController != null || webView != null) return
+        val mockLanJson = if (BuildConfig.DEBUG) intent?.getStringExtra(EXTRA_MOCK_LAN_JSON) else null
+        rootPairController = PureGpuPairHost().mountRootPair(
+            activity = this,
+            rootContainer = rootContainer,
+            serverLink = serverLink,
+            mockLanJson = mockLanJson,
+            onPairCompleted = { _ ->
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) {
+                        mountPureGpuRootZeratul(demoWorkbench = false)
+                    }
+                }
+            }
+        )
+    }
+
+    private fun mountPureGpuRootZeratul(demoWorkbench: Boolean = false) {
+        if (rootZeratulController != null || webView != null) return
+        rootPairController?.let { p ->
+            rootContainer.removeView(p.sceneHost)
+            p.shutdown()
+            rootPairController = null
+        }
+        rootZeratulController = PureGpuZeratulHost().mountRootZeratul(
+            activity = this,
+            rootContainer = rootContainer,
+            serverLink = serverLink,
+            demoWorkbench = demoWorkbench,
+            onRequirePairRoot = {
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) {
+                        mountPureGpuRootPair(replacingCurrent = true)
+                    }
+                }
+            },
+            onOpenClassicWeb = {
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed) {
+                        ensureWebWorkbench(resolvedEntryUrl)
+                    }
+                }
+            }
+        )
+    }
+
+    @SuppressLint("SetJavaScriptEnabled", "RequiresFeature")
+    fun ensureWebWorkbench(urlToLoad: String = resolvedEntryUrl): WebView {
+        webView?.let { return it }
+        rootPairController?.let { p ->
+            rootContainer.removeView(p.sceneHost)
+            p.shutdown()
+            rootPairController = null
+        }
+        rootZeratulController?.let { z ->
+            rootContainer.removeView(z.workbenchView)
+            z.close()
+            rootZeratulController = null
+        }
+
+        val voidColor = Color.rgb(3, 3, 3)
         val assetLoader = WebViewAssetLoader.Builder()
             .setDomain(APP_ASSETS_DOMAIN)
             .setHttpAllowed(false)
+            .addPathHandler("/__shm/") { rawSlotPath ->
+                serveShmBinarySlot(rawSlotPath, activeInterceptUri.get())
+            }
             .addPathHandler("/") { rawPath -> serveGuardedWebAsset(rawPath) }
             .build()
 
@@ -184,7 +389,14 @@ class MainActivity : AppCompatActivity() {
                 override fun shouldInterceptRequest(
                     view: WebView,
                     request: WebResourceRequest
-                ): WebResourceResponse? = assetLoader.shouldInterceptRequest(request.url)
+                ): WebResourceResponse? {
+                    activeInterceptUri.set(request.url)
+                    return try {
+                        assetLoader.shouldInterceptRequest(request.url)
+                    } finally {
+                        activeInterceptUri.remove()
+                    }
+                }
 
                 override fun shouldOverrideUrlLoading(
                     view: WebView,
@@ -208,6 +420,18 @@ class MainActivity : AppCompatActivity() {
                     }
                     return true
                 }
+
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    super.onPageFinished(view, url)
+                    if (BuildConfig.DEBUG &&
+                        !ranDebugShmSelfTest &&
+                        view != null &&
+                        intent?.getBooleanExtra(EXTRA_DEBUG_SHM_SELFTEST, false) == true
+                    ) {
+                        ranDebugShmSelfTest = true
+                        runDebugShmWebViewSelfTest(view)
+                    }
+                }
             }
 
             addJavascriptInterface(bridgeHost, MobileBridgeHost.CHANNEL_NAME)
@@ -228,49 +452,30 @@ class MainActivity : AppCompatActivity() {
         bridgeHost.attach(this, wv)
         webView = wv
 
-        val rootContainer = FrameLayout(this).apply {
-            setBackgroundColor(voidColor)
-            layoutParams = ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
-            )
-            addView(wv)
-        }
-        setContentView(rootContainer)
-
-        ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { view, insets ->
-            val sysBars = insets.getInsets(
-                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
-            )
-            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
-            val bottomInset = maxOf(sysBars.bottom, ime.bottom)
-            if (view.paddingLeft != sysBars.left ||
-                view.paddingTop != sysBars.top ||
-                view.paddingRight != sysBars.right ||
-                view.paddingBottom != bottomInset
-            ) {
-                view.setPadding(sysBars.left, sysBars.top, sysBars.right, bottomInset)
-            }
-            WindowInsetsCompat.CONSUMED
+        val oldPair = rootPairController
+        rootPairController = null
+        if (oldPair != null) {
+            rootContainer.removeView(oldPair.sceneHost)
+            oldPair.shutdown()
         }
 
-        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() {
-                if (webView.canGoBack()) {
-                    webView.goBack()
-                } else {
-                    isEnabled = false
-                    onBackPressedDispatcher.onBackPressed()
-                }
-            }
-        })
+        rootContainer.addView(wv, 0)
+        wv.loadUrl(urlToLoad)
+        return wv
+    }
 
-        wv.loadUrl(entryUrl)
-        handleIncomingShareIntentIfPresent(intent)
+    override fun onStart() {
+        super.onStart()
+        rootPairController?.onStart()
+        rootZeratulController?.onStart()
+        if (::bridgeHost.isInitialized) {
+            bridgeHost.onHostStarted()
+        }
     }
 
     override fun onResume() {
         super.onResume()
+        rootPairController?.onResume()
         if (hasCompletedInitialResume) {
             triggerBackgroundOtaCheckIfEligible(respectCooldown = true)
         } else {
@@ -278,7 +483,22 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == PureGpuPairHost.CAMERA_PERM_REQUEST_CODE) {
+            val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+            rootPairController?.onCameraPermissionResult(granted)
+            PureGpuPairHost.dispatchCameraPermissionResult(granted)
+        }
+    }
+
     override fun onStop() {
+        rootPairController?.onStop()
+        rootZeratulController?.onStop()
         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (::bridgeHost.isInitialized) {
             bridgeHost.onHostStopped()
@@ -303,19 +523,23 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun reloadEmbeddedSlot() {
-        if (!::webView.isInitialized) return
+        val wv = webView ?: return
         bridgeHost.resetInteractiveBeforeReload()
-        webView.clearCache(false)
-        installInitSnapshotScript(webView)
-        webView.loadUrl("https://$APP_ASSETS_DOMAIN/index.html")
+        wv.clearCache(false)
+        installInitSnapshotScript(wv)
+        wv.loadUrl("https://$APP_ASSETS_DOMAIN/index.html")
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         extractDeepLinkUri(intent)?.let { uri ->
+            val wv = ensureWebWorkbench(resolvedEntryUrl)
             bridgeHost.forwardIncomingDeepLink(uri)
-            installInitSnapshotScript(webView)
+            installInitSnapshotScript(wv)
+        }
+        if (intent.action == Intent.ACTION_SEND || intent.action == Intent.ACTION_SEND_MULTIPLE) {
+            ensureWebWorkbench(resolvedEntryUrl)
         }
         handleIncomingShareIntentIfPresent(intent)
     }
@@ -380,8 +604,21 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val pm = thermalPowerManager
+            val listener = thermalStatusListener
+            if (pm != null && listener != null) {
+                runCatching { pm.removeThermalStatusListener(listener) }
+            }
+            thermalPowerManager = null
+            thermalStatusListener = null
+        }
         docStartScriptHandler?.remove()
         docStartScriptHandler = null
+        rootZeratulController?.close()
+        rootZeratulController = null
+        rootPairController?.shutdown()
+        rootPairController = null
         if (::bridgeHost.isInitialized) {
             bridgeHost.detach()
         }
@@ -391,10 +628,11 @@ class MainActivity : AppCompatActivity() {
         if (::serverLink.isInitialized) {
             serverLink.shutdown()
         }
-        if (::webView.isInitialized) {
-            webView.removeJavascriptInterface(MobileBridgeHost.CHANNEL_NAME)
-            webView.destroy()
+        webView?.let { wv ->
+            wv.removeJavascriptInterface(MobileBridgeHost.CHANNEL_NAME)
+            wv.destroy()
         }
+        webView = null
         super.onDestroy()
     }
 
@@ -495,15 +733,116 @@ class MainActivity : AppCompatActivity() {
             false
         }
 
-    private fun errorResponse(status: Int, reason: String, body: String): WebResourceResponse =
+    private fun errorResponse(
+        status: Int,
+        reason: String,
+        body: String,
+        extraHeaders: Map<String, String> = emptyMap()
+    ): WebResourceResponse =
         WebResourceResponse(
             "text/plain",
             "UTF-8",
             status,
             reason,
-            mapOf("Cache-Control" to "no-cache"),
+            mapOf(
+                "Cache-Control" to "no-cache",
+                "Access-Control-Allow-Origin" to "https://$APP_ASSETS_DOMAIN",
+                "Access-Control-Expose-Headers" to "X-Coalesce-Shm-Gen, X-Coalesce-Shm-Dtype, X-Coalesce-Shm-Flags, X-Coalesce-Shm-Dim0, X-Coalesce-Shm-Dim1"
+            ) + extraHeaders,
             ByteArrayInputStream(body.toByteArray(Charsets.UTF_8))
         )
+
+    private fun serveShmBinarySlot(rawSlotPath: String, requestUri: Uri?): WebResourceResponse {
+        val rawEncodedPath = requestUri?.encodedPath?.lowercase() ?: ""
+        val rawEncodedQuery = requestUri?.encodedQuery?.lowercase() ?: ""
+        if (rawEncodedPath.contains("%00") ||
+            rawEncodedQuery.contains("%00") ||
+            rawEncodedPath.startsWith("/__shm//") ||
+            rawSlotPath.indexOf('\u0000') >= 0
+        ) {
+            return errorResponse(400, "Bad Request", "Bad Slot ID")
+        }
+        val slotId = if (rawSlotPath.startsWith("/")) rawSlotPath.substring(1) else rawSlotPath
+        if (slotId.isEmpty() || slotId.length > 64 || slotId.startsWith("/")) {
+            return errorResponse(400, "Bad Request", "Bad Slot ID")
+        }
+
+        val genParams = requestUri?.getQueryParameters("gen") ?: emptyList()
+        if (genParams.size > 1) {
+            return errorResponse(400, "Bad Request", "Duplicate Generation")
+        }
+        val expectedGen = if (genParams.isEmpty()) {
+            0L
+        } else {
+            val rawGen = genParams[0]
+            if (rawGen.isEmpty() || !rawGen.all { it in '0'..'9' }) {
+                return errorResponse(400, "Bad Request", "Bad Generation")
+            }
+            val parsed = rawGen.toULongOrNull()
+                ?: return errorResponse(400, "Bad Request", "Bad Generation")
+            parsed.toLong()
+        }
+        val framedParam = requestUri?.getQueryParameter("framed")?.trim()?.lowercase()
+        val includeHeader = framedParam == "1" || framedParam == "true"
+
+        val result = PmcNativeBridge.readShmSlot(
+            slotId = slotId,
+            expectedGen = expectedGen,
+            includeHeader = includeHeader
+        )
+        if (result.status == 409) {
+            return errorResponse(
+                409,
+                "Conflict",
+                "Conflict",
+                mapOf("X-Coalesce-Shm-Gen" to java.lang.Long.toUnsignedString(result.activeGen))
+            )
+        }
+        if (result.status == 404) {
+            return errorResponse(404, "Not Found", "Not Found")
+        }
+        if (result.status != 200 || result.directBuffer == null) {
+            return errorResponse(
+                if (result.status in 400..599) result.status else 400,
+                "Bad Request",
+                "Bad Request"
+            )
+        }
+
+        val buf = result.directBuffer.duplicate()
+        buf.rewind()
+        val stream = DirectByteBufferInputStream(buf)
+        return WebResourceResponse(
+            "application/octet-stream",
+            null,
+            200,
+            "OK",
+            mapOf(
+                "Cache-Control" to "no-store, no-cache, must-revalidate",
+                "Access-Control-Allow-Origin" to "https://$APP_ASSETS_DOMAIN",
+                "Access-Control-Expose-Headers" to "X-Coalesce-Shm-Gen, X-Coalesce-Shm-Dtype, X-Coalesce-Shm-Flags, X-Coalesce-Shm-Dim0, X-Coalesce-Shm-Dim1",
+                "X-Coalesce-Shm-Gen" to java.lang.Long.toUnsignedString(result.activeGen),
+                "X-Coalesce-Shm-Dtype" to result.dtype.toString(),
+                "X-Coalesce-Shm-Flags" to result.flags.toString(),
+                "X-Coalesce-Shm-Dim0" to result.dim0.toString(),
+                "X-Coalesce-Shm-Dim1" to result.dim1.toString()
+            ),
+            stream
+        )
+    }
+
+    private class DirectByteBufferInputStream(private val buffer: ByteBuffer) : InputStream() {
+        override fun read(): Int = if (buffer.hasRemaining()) buffer.get().toInt() and 0xFF else -1
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (!buffer.hasRemaining()) return -1
+            val count = minOf(len, buffer.remaining())
+            buffer.get(b, off, count)
+            return count
+        }
+
+        override fun available(): Int = buffer.remaining()
+    }
 
     private fun resolveEntryUrl(intent: Intent?): Pair<String, String> {
         if (BuildConfig.DEBUG) {
@@ -544,12 +883,79 @@ class MainActivity : AppCompatActivity() {
             intent.getBooleanExtra(EXTRA_CLEAR_KEYCHAIN_ON_BOOT, false)
     }
 
+    private fun runDebugShmWebViewSelfTest(wv: WebView) {
+        PmcNativeBridge.clearShmSlots()
+        val g1 = PmcNativeBridge.putShmFloat32Slot("e2e.shm.probe", floatArrayOf(1.25f, -2.5f, 4.75f, 8.0f))
+        val jsGen1 = """
+            (async () => {
+              const r = await fetch("https://$APP_ASSETS_DOMAIN/__shm/e2e.shm.probe?gen=$g1");
+              const buf = await r.arrayBuffer();
+              const vals = Array.from(new Float32Array(buf));
+              return r.status + "|" + (r.headers.get("X-Coalesce-Shm-Gen") || "") + "|" + buf.byteLength + "|" + vals.join(",");
+            })()
+        """.trimIndent()
+        wv.evaluateJavascript(
+            """
+            window.__oaShmProbeResult = "pending";
+            $jsGen1.then((v) => { window.__oaShmProbeResult = v; }).catch((e) => { window.__oaShmProbeResult = "err:" + String(e); });
+            """.trimIndent(),
+            null
+        )
+        wv.postDelayed(object : Runnable {
+            var polls = 0
+            override fun run() {
+                wv.evaluateJavascript("window.__oaShmProbeResult") { raw1 ->
+                    val clean1 = raw1?.trim('"') ?: "null"
+                    if (clean1 == "pending" && polls++ < 25) {
+                        wv.postDelayed(this, 100L)
+                        return@evaluateJavascript
+                    }
+                    val g2 = PmcNativeBridge.putShmFloat32Slot("e2e.shm.probe", floatArrayOf(9f, 8f, 7f, 6f))
+                    wv.evaluateJavascript(
+                        """
+                        window.__oaShmStaleResult = "pending";
+                        fetch("https://$APP_ASSETS_DOMAIN/__shm/e2e.shm.probe?gen=$g1")
+                          .then((r) => { window.__oaShmStaleResult = r.status + "|" + (r.headers.get("X-Coalesce-Shm-Gen") || ""); })
+                          .catch((e) => { window.__oaShmStaleResult = "err:" + String(e); });
+                        """.trimIndent(),
+                        null
+                    )
+                    wv.postDelayed(object : Runnable {
+                        var polls2 = 0
+                        override fun run() {
+                            wv.evaluateJavascript("window.__oaShmStaleResult") { raw2 ->
+                                val clean2 = raw2?.trim('"') ?: "null"
+                                if (clean2 == "pending" && polls2++ < 25) {
+                                    wv.postDelayed(this, 100L)
+                                    return@evaluateJavascript
+                                }
+                                android.util.Log.i(
+                                    "CoalesceShmE2E",
+                                    "GEN1=$clean1 GEN2=$g2 STALE=$clean2"
+                                )
+                            }
+                        }
+                    }, 100L)
+                }
+            }
+        }, 100L)
+    }
+
     companion object {
         const val APP_ASSETS_DOMAIN = "appassets.psionic.openagents.com"
+        const val CSHM_MAGIC = "CSHM"
+        const val CSHM_MAX_SLOT_BYTES = 67_108_864
+        private val activeInterceptUri = ThreadLocal<Uri?>()
         const val EXTRA_INITIAL_PAIR_URI = "PSIONIC_INITIAL_PAIR_URI"
         const val EXTRA_INITIAL_SESSION_URI = "PSIONIC_INITIAL_SESSION_URI"
         const val EXTRA_CLEAR_KEYCHAIN_ON_BOOT = "PSIONIC_CLEAR_KEYCHAIN_ON_BOOT"
         const val EXTRA_CLEAR_OTA_ON_BOOT = "PSIONIC_CLEAR_OTA_ON_BOOT"
+        const val EXTRA_PURE_GPU_PAIR = "PSIONIC_PURE_GPU_PAIR"
+        const val EXTRA_FORCE_PURE_GPU_ZERATUL = "PSIONIC_FORCE_PURE_GPU_ZERATUL"
+        const val EXTRA_PURE_GPU_ZERATUL_PAIR_URI = "PSIONIC_PURE_GPU_ZERATUL_PAIR_URI"
+        const val EXTRA_ZERATUL_DEMO_WORKBENCH = "PSIONIC_ZERATUL_DEMO_WORKBENCH"
+        const val EXTRA_FORCE_WEBVIEW = "PSIONIC_FORCE_WEBVIEW"
+        const val EXTRA_MOCK_LAN_JSON = "PSIONIC_MOCK_LAN_JSON"
         const val EXTRA_DEV_HMR_URL = "PSIONIC_DEV_HMR_URL"
         const val EXTRA_OTA_FEED_URL = "PSIONIC_OTA_FEED_URL"
         const val EXTRA_OTA_CHANNEL = "PSIONIC_OTA_CHANNEL"
@@ -558,6 +964,7 @@ class MainActivity : AppCompatActivity() {
         private const val OTA_FOREGROUND_POLL_COOLDOWN_MS = 60_000L
         const val EXTRA_TEST_SHARE_IMAGE_BYTES = "PSIONIC_TEST_SHARE_IMAGE_BYTES"
         const val EXTRA_TEST_SHARE_FILE_NAME = "PSIONIC_TEST_SHARE_FILE_NAME"
+        const val EXTRA_DEBUG_SHM_SELFTEST = "oa_debug_shm_selftest"
 
         private fun isTextMime(mime: String): Boolean =
             mime.startsWith("text/") ||
@@ -570,6 +977,7 @@ class MainActivity : AppCompatActivity() {
             "js", "mjs" -> "application/javascript"
             "css" -> "text/css"
             "json" -> "application/json"
+            "wgsl" -> "text/wgsl"
             "woff2" -> "font/woff2"
             "otf" -> "font/otf"
             "svg" -> "image/svg+xml"

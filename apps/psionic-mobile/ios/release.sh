@@ -37,6 +37,8 @@ mkdir -p "$out"
 coax_bin="${COAX:-$repo_dir/vendor/coax/coax/bin/coax}"
 echo "==> [1/6] Testing & generating #authority Coax C11 core + Zealot Gym bundle..."
 "$coax_bin" test "$repo_dir/runtime/local/mobile/psionic-mobile-core.coax" --library
+"$coax_bin" test "$repo_dir/runtime/local/coalesce/coalesce-core.coax" --library
+"$coax_bin" test "$repo_dir/runtime/local/coalesce/edge-decoder-policy.coax" --library
 "$coax_bin" test "$repo_dir/runtime/local/mobile/zealot-gym-policy.coax" --library
 "$coax_bin" test "$repo_dir/runtime/local/mobile/zealot-gym-bundle.coax" --library
 "$coax_bin" test "$repo_dir/runtime/local/mobile/coalesce-ui3d-demo.coax" --library
@@ -46,6 +48,14 @@ mkdir -p "$ios_dir/Generated"
   --release --library \
   --header "$ios_dir/Generated/psionic_mobile_core.h" \
   > "$ios_dir/Generated/psionic_mobile_core.c"
+"$coax_bin" c "$repo_dir/runtime/local/coalesce/coalesce-core.coax" \
+  --release --library \
+  --header "$ios_dir/Generated/coalesce_core.h" \
+  > "$ios_dir/Generated/coalesce_core.c"
+"$coax_bin" c "$repo_dir/runtime/local/coalesce/edge-decoder-policy.coax" \
+  --release --library \
+  --header "$ios_dir/Generated/edge_decoder_policy.h" \
+  > "$ios_dir/Generated/edge_decoder_policy.c"
 "$coax_bin" c "$repo_dir/runtime/local/mobile/zealot-gym-bundle.coax" \
   --release --library \
   --header "$ios_dir/Generated/zealot_gym_bundle.h" \
@@ -64,6 +74,7 @@ node "$app_dir/native-zealot/emit-metal-header.mjs" \
 
 echo "==> [2/6] Building @openagentsinc/psionic-mobile Darklit WebUI bundle..."
 node "$repo_dir/scripts/check-psionic-mobile-bridge.mjs"
+node "$repo_dir/scripts/check-coalesce-bridge.mjs"
 pnpm --dir "$app_dir" check
 pnpm --dir "$app_dir" exec vitest run --maxWorkers=2
 if [[ -z "${PSIONIC_EMBEDDED_GENERATION:-}" ]]; then

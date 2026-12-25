@@ -19,12 +19,6 @@ import {
 } from "@openagentsinc/ui"
 import type { ModelPickerOption } from "@openagentsinc/ui/ai"
 import {
-  COMPOSER_MODE_OPTIONS,
-  formatComposerModeLabel,
-  formatEffortShortLabel
-} from "./composerBar.ts"
-import { renderUiModeToggle, type MobileUiMode } from "./zeratulMode.ts"
-import {
   isNeedsInputRow,
   resolveNeedsInputTag,
   resolveRowUpdatedAtMs,
@@ -33,6 +27,9 @@ import {
   type InboxRowTelemetry
 } from "./inboxShelves.ts"
 import {
+  COMPOSER_MODE_OPTIONS,
+  formatComposerModeLabel,
+  formatEffortShortLabel,
   normalizeReasoningEffort,
   uiPermissionToWire,
   wirePermissionToUi,
@@ -975,8 +972,6 @@ export interface ThreadActionsDrawerOptions<Msg> {
   readonly onOpenVoice?: Msg | undefined
   readonly onNewThread?: Msg | undefined
   readonly onArchiveThread?: Msg | undefined
-  readonly uiMode?: MobileUiMode | undefined
-  readonly onSelectUiMode?: ((mode: MobileUiMode) => Msg) | undefined
 }
 
 export function renderThreadActionsDrawer<Msg>(
@@ -1106,19 +1101,6 @@ export function renderThreadActionsDrawer<Msg>(
     className: "pm-diff-drawer",
     testId: "thread-actions-drawer",
     children: h.div.class("pm-diff-drawer-stack").children(
-      opts.uiMode && opts.onSelectUiMode
-        ? h.div
-            .class("pm-zmode-drawer-section")
-            .attrs({ "data-testid": "thread-actions-ui-mode" })
-            .children(
-              h.div.class("pm-zmode-section-label").children("Interface mode"),
-              renderUiModeToggle(h, {
-                mode: opts.uiMode,
-                onSelectMode: opts.onSelectUiMode,
-                testId: "thread-actions-ui-mode-toggle"
-              })
-            )
-        : null,
       RowList(h, {
         label: "Thread actions",
         dividers: true,

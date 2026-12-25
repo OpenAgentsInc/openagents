@@ -1,6 +1,6 @@
 # Invariants — docs/INVARIANTS-CROSS-CUTTING.md
 
-> Scope: Cross-cutting & general repository invariants (11 invariants). Indexed from root [INVARIANTS.md](../INVARIANTS.md).
+> Scope: Cross-cutting & general repository invariants (12 invariants). Indexed from root [INVARIANTS.md](../INVARIANTS.md).
 
 ## OpenAgents v1.0 UI is USD credits only — zero Bitcoin, Lightning, or sats in v1 UI
 
@@ -45,3 +45,7 @@ Every client, app (`apps/psionic-code/`, `apps/desktop/`, `apps/web/` client), s
 ## 11. Canonical `openagents/` prefix for all OpenAgents / Psionic model IDs
 
 Every first-party OpenAgents / Psionic model ID presented in model catalogs (`/models`), model cards (`/models/:slug`), `/swarm`, public documentation (`/docs/models/*`), `site-next`, `app-next`, and `/api/v1/models` MUST carry the `openagents/` prefix (e.g. `openagents/pq4a-confidential`, `openagents/pq4a`, `openagents/zealot-gate-96m-q8-v1`, `openagents/zealot-base-96m-v1`, `openagents/inkling-2-mini`, `openagents/inkling-2-mini-base`, `openagents/muse-glimmer-1.5`, `openagents/parakeet-tdt-0.6b-v3`). Never display `local/`, `psionic/`, or bare unprefixed strings as the canonical model ID of an OpenAgents model.
+
+## 12. Coalesce Single-Source 3D Slab ABI, Surgical Native Airlocks, and Zero-WebKit Steady-State Mobile (`#15079`, `#15080`)
+
+Cross-platform Coalesce Tier-3 Pure-GPU scenes (`vendor/coax/coax/lib/ui_core/backend/gpu.coax` and `vendor/coax/coax/lib/ui3d/*`) lock identical 4-target struct sizes (`ThemeGpuGlobals == 192 B`, `Ui3dInstance == 96 B`, `GlyphQuadInstance == 64 B`, `InputAirlockRect == 32 B`, `A11yNodeRect == 48 B`, `GpuDrawSlabHeader == 64 B` `"SLAB"` with `0` `bool` fields) across C11, Metal, SPIR-V, and WGSL, delegate IME/selection/clipboard/VoiceOver/TalkBack exclusively to 1:1 native `InputAirlock` + `A11yAirlock` views, drain background GPU command buffers in `<= 150 ms` (`0` `0xdead10cc`), and keep steady-state Psionic Mobile Pair & Zeratul sessions at `0` `WebContent`/WebView processes (`ui-mode-v1.json` preserved immutable alongside `ui-mode-v2.json`).

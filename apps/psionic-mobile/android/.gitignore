@@ -5,6 +5,7 @@ app/build/
 app/.cxx/
 app/src/main/cpp/Generated/
 app/src/main/assets/WebUI/
+app/src/main/assets/fonts/
 local.properties
 *.iml
 .idea/

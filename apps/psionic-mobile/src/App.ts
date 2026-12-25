@@ -38,6 +38,7 @@ import {
   type PairedHostSummary,
   parseSessionDeepLinkUri,
   type PendingPairPreview,
+  PSIONIC_MOBILE_PMU1_SCHEMA_V1,
   rankFuzzyCandidates,
   readMobileInitSnapshot,
   requestHostJson,
@@ -69,6 +70,7 @@ import {
   mintClientSortableId,
   PromptOutboxQueue,
   ScrollIntentTracker,
+  scrubOutboundTextBeforeNetwork,
   ThreadTailAutoScroller,
   type UploadedOutboxAttachment,
   withHostSwitchDeadline
@@ -98,6 +100,7 @@ import {
   buildQuestionAnswersPayload,
   copyCodeBlockFromClickTargetSync,
   engineFileDiffToUnifiedPatch,
+  evaluateIncomingApprovalGateBadge,
   extractAntigravityToolDurationMs,
   extractMobileFileDiffFromEvent,
   formatMessageClockTime,
@@ -137,6 +140,14 @@ import {
   updateDiffReviewDraftText
 } from "./diffReviewComments.ts"
 import {
+  routeOfflineIntentWithZealotSelect,
+  scoreApprovalCardWithZealotGate,
+  scoreSessionTrajectoryWithZealotWatchdog,
+  scrubWithZealotRedact,
+  summarizeDiffWithOfflineEdgeDecoder,
+  summarizeThreadWithAppleFm
+} from "./zealotWorkflows.ts"
+import {
   formatBatchElapsed,
   formatLiveElapsedFromStart,
   groupTurnWorkLog,
@@ -148,7 +159,7 @@ import {
 import {
   computeComposerTextareaHeightPx,
   renderMobileComposerBar
-} from "./composerBar.ts"
+} from "./workspaceControls.ts"
 import {
   DEFAULT_SNOOZE_DURATION_MS,
   filterInboxRowsByHarness,
@@ -322,8 +333,8 @@ import {
   formatZeratulWorkingLabel,
   loadPersistedUiMode,
   type MobileUiMode,
+  normalizeMobileUiMode,
   pickMostRecentZeratulSession,
-  renderUiModeToggle,
   renderZeratulComposer,
   renderZeratulHeader,
   renderZeratulMenuDrawer,
@@ -623,6 +634,7 @@ export const MobileMsg = UiSchema.TaggedEnum({
     otaStatus: Schema.optional(Schema.Unknown),
     zealotStatus: Schema.optional(Schema.Unknown),
     voiceStatus: Schema.optional(Schema.Unknown),
+    restoredPsb1: Schema.optional(Schema.Unknown),
     errorNotice: Schema.optional(Schema.String)
   },
   SelectTab: { tab: MobileTabSchema },
@@ -957,6 +969,11 @@ export const MobileMsg = UiSchema.TaggedEnum({
   ClearCopiedAssistantBadge: { itemId: Schema.String },
   ReusePromptInComposerRequested: { text: Schema.String },
   SendDiffReviewRequested: {},
+  ApprovalGateVerdictResolved: {},
+  ZealotWatchdogBadgeUpdated: { label: Schema.NullOr(Schema.String) },
+  RequestOfflineDiffSummary: {},
+  RequestThreadRecap: {},
+  OfflineWorkflowNoticeSettled: { notice: Schema.String },
   // GH-15061 Tool batching & 2-row composer
   ToggleToolBatch: { batchId: Schema.String },
   ComposerDraftUpdated: { value: Schema.String, cursorOffset: Schema.Number },
@@ -1307,6 +1324,291 @@ export function clearAttachmentBadgeCachesForTest(): void {
 
 export const getMobileOutboxQueue = (): PromptOutboxQueue => outboxQueue
 
+const approvalZealotVerdictCache = new Map<string, "allow" | "prompt" | "block">()
+const approvalZealotScoringIds = new Set<string>()
+
+export function resolveCachedApprovalGateSummary(
+  appr: {
+    readonly approvalID: string
+    readonly toolName: string
+    readonly summary: string
+    readonly rawArgs: string
+  },
+  onResolved?: ((verdict: "allow" | "prompt" | "block") => void) | undefined
+) {
+  const combinedInput = `${appr.toolName}\n${appr.summary}\n${appr.rawArgs}`
+  const cachedZealot = approvalZealotVerdictCache.get(appr.approvalID) ?? "allow"
+  if (!approvalZealotVerdictCache.has(appr.approvalID) && !approvalZealotScoringIds.has(appr.approvalID)) {
+    approvalZealotScoringIds.add(appr.approvalID)
+    void scoreApprovalCardWithZealotGate({ commandOrDiff: combinedInput })
+      .then((res) => {
+        if (approvalZealotVerdictCache.size >= 256) {
+          const oldest = approvalZealotVerdictCache.keys().next().value
+          if (oldest !== undefined) approvalZealotVerdictCache.delete(oldest)
+        }
+        approvalZealotVerdictCache.set(appr.approvalID, res.zealotVerdict)
+        onResolved?.(res.zealotVerdict)
+        if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+          window.dispatchEvent(
+            new CustomEvent("oa:zealot-approval-gate-updated", {
+              detail: { approvalID: appr.approvalID, verdict: res.zealotVerdict }
+            })
+          )
+        }
+      })
+      .finally(() => {
+        approvalZealotScoringIds.delete(appr.approvalID)
+      })
+  }
+  return evaluateIncomingApprovalGateBadge(combinedInput, cachedZealot)
+}
+
+export async function resolveOfflineSessionIntentRoute(
+  query: string,
+  hosts: ReadonlyArray<PairedHostSummary>
+) {
+  const candidates =
+    hosts.length > 0
+      ? hosts.map((h) => ({
+          id: h.hostId,
+          label: h.displayName,
+          keywords: [h.platform, h.authority]
+        }))
+      : [
+          { id: "local-edge", label: "Offline Edge Review", keywords: ["diff", "review", "summary"] },
+          { id: "outbox-queue", label: "Queued Outbox", keywords: ["send", "prompt", "later"] }
+        ]
+  return routeOfflineIntentWithZealotSelect({ query, candidates })
+}
+
+export async function evaluateLiveTurnWatchdog(recentSteps: ReadonlyArray<string>) {
+  return scoreSessionTrajectoryWithZealotWatchdog({ recentSteps })
+}
+
+export async function generateMobileThreadRecap(transcriptSummary: string) {
+  return summarizeThreadWithAppleFm({
+    op: "generate",
+    kind: "thread_recap",
+    prompt: transcriptSummary,
+    maxTokens: 96
+  })
+}
+
+export async function summarizeMobileDiffOffline(diffText: string) {
+  return summarizeDiffWithOfflineEdgeDecoder({ diffText })
+}
+
+async function sha256HexBytes(bytes: Uint8Array): Promise<string> {
+  if (typeof globalThis.crypto?.subtle?.digest === "function") {
+    const copy = new Uint8Array(bytes.byteLength)
+    copy.set(bytes)
+    const digest = await globalThis.crypto.subtle.digest("SHA-256", copy)
+    return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("")
+  }
+  let h1 = 0x811c9dc5 >>> 0
+  for (let i = 0; i < bytes.length; i++) {
+    h1 = Math.imul(h1 ^ bytes[i]!, 0x01000193) >>> 0
+  }
+  return h1.toString(16).padStart(8, "0").repeat(8)
+}
+
+function validateCoaxsceneBytes(bytes: Uint8Array): string | null {
+  if (bytes.byteLength < 8) return "Truncated .coaxscene asset"
+  if (
+    (bytes[0] === 0x00 && bytes[1] === 0x61 && bytes[2] === 0x73 && bytes[3] === 0x6d) ||
+    (bytes[0] === 0x7f && bytes[1] === 0x45 && bytes[2] === 0x4c && bytes[3] === 0x46)
+  ) {
+    return "Executable binary magic forbidden in .coaxscene"
+  }
+  if (
+    (bytes[0] === 0x43 && bytes[1] === 0x53 && bytes[2] === 0x43 && bytes[3] === 0x4e) ||
+    (bytes[0] === 0x43 && bytes[1] === 0x58 && bytes[2] === 0x53 && bytes[3] === 0x43)
+  ) {
+    return null
+  }
+  try {
+    const txt = new TextDecoder("utf-8", { fatal: true }).decode(bytes).trim()
+    const parsed = JSON.parse(txt) as unknown
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      return "Invalid .coaxscene JSON root"
+    }
+    return null
+  } catch {
+    return "Malformed .coaxscene payload"
+  }
+}
+
+function validateWgslWhenNoWebGpu(code: string): string | null {
+  const trimmed = code.trim()
+  if (trimmed.length === 0) return "Empty WGSL shader"
+  if (!/@(?:vertex|fragment|compute)\b/.test(trimmed) || !/\bfn\s+[A-Za-z_][A-Za-z0-9_]*\s*\(/.test(trimmed)) {
+    return "WGSL missing valid @vertex/@fragment/@compute entry point declaration"
+  }
+  let parens = 0
+  let braces = 0
+  for (let i = 0; i < trimmed.length; i++) {
+    const ch = trimmed[i]
+    if (ch === "(") parens++
+    else if (ch === ")") {
+      parens--
+      if (parens < 0) return "WGSL unbalanced ')'"
+    } else if (ch === "{") braces++
+    else if (ch === "}") {
+      braces--
+      if (braces < 0) return "WGSL unbalanced '}'"
+    }
+  }
+  if (parens !== 0 || braces !== 0) {
+    return "WGSL unbalanced delimiters"
+  }
+  return null
+}
+
+export async function probeStagedOtaShaderAndSceneAssets(
+  otaStatus: { readonly bootSlot?: string | undefined } | undefined
+): Promise<{
+  readonly checked: boolean
+  readonly ok: boolean
+  readonly shaderSha256?: string | undefined
+  readonly errorMessage?: string | undefined
+}> {
+  if (!otaStatus || otaStatus.bootSlot !== "staged_ota" || typeof globalThis.fetch !== "function") {
+    return { checked: false, ok: true }
+  }
+  const t0 = Date.now()
+  let manifestFiles: Record<string, { readonly sha256?: string }> | undefined
+  try {
+    const mRes = await globalThis.fetch("./manifest.json", { cache: "no-store" })
+    if (mRes.ok) {
+      const mJson = (await mRes.json()) as {
+        readonly files?: Record<string, { readonly sha256?: string }>
+      }
+      if (mJson && typeof mJson.files === "object" && mJson.files !== null) {
+        manifestFiles = mJson.files
+      }
+    }
+  } catch {
+    return { checked: false, ok: true }
+  }
+  if (!manifestFiles) return { checked: false, ok: true }
+
+  const assetPaths = Object.keys(manifestFiles)
+    .filter((p) => p.endsWith(".wgsl") || p.endsWith(".coaxscene"))
+    .sort()
+  if (assetPaths.length === 0) {
+    return { checked: false, ok: true }
+  }
+
+  type MinimalWebGpuDevice = {
+    createShaderModule: (desc: { label?: string; code: string }) => {
+      getCompilationInfo?: () => Promise<{
+        readonly messages: ReadonlyArray<{ readonly type: string; readonly message: string }>
+      }>
+    }
+  }
+  let gpuDevice: MinimalWebGpuDevice | null = null
+  const navGpu = (
+    globalThis.navigator as {
+      readonly gpu?: {
+        requestAdapter?: () => Promise<{ requestDevice?: () => Promise<MinimalWebGpuDevice> } | null>
+      }
+    }
+  )?.gpu
+  if (navGpu && typeof navGpu.requestAdapter === "function") {
+    try {
+      const adapter = await navGpu.requestAdapter()
+      if (adapter && typeof adapter.requestDevice === "function") {
+        gpuDevice = await adapter.requestDevice()
+      }
+    } catch {
+      gpuDevice = null
+    }
+  }
+
+  let lastVerifiedSha: string | undefined
+  for (const relPath of assetPaths) {
+    const declaredSha = manifestFiles[relPath]?.sha256
+    let bytes: Uint8Array
+    try {
+      const aRes = await globalThis.fetch(`./${relPath.replace(/^\/+/, "")}`, { cache: "no-store" })
+      if (!aRes.ok) {
+        const errMsg = `HTTP ${aRes.status} loading staged asset ${relPath}`
+        await invokeMobileBridgeRpc("boot.markInteractive", {
+          wgslCompileOk: false,
+          ...(declaredSha ? { shaderSha256: declaredSha } : {}),
+          shaderError: errMsg,
+          elapsedMs: Math.max(1, Date.now() - t0)
+        }).catch(() => undefined)
+        return { checked: true, ok: false, shaderSha256: declaredSha, errorMessage: errMsg }
+      }
+      bytes = new Uint8Array(await aRes.arrayBuffer())
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : `Failed fetching ${relPath}`
+      await invokeMobileBridgeRpc("boot.markInteractive", {
+        wgslCompileOk: false,
+        ...(declaredSha ? { shaderSha256: declaredSha } : {}),
+        shaderError: errMsg,
+        elapsedMs: Math.max(1, Date.now() - t0)
+      }).catch(() => undefined)
+      return { checked: true, ok: false, shaderSha256: declaredSha, errorMessage: errMsg }
+    }
+
+    const computedSha = await sha256HexBytes(bytes)
+    const effectiveSha = declaredSha && declaredSha.length === 64 ? declaredSha : computedSha
+    lastVerifiedSha = effectiveSha
+
+    if (relPath.endsWith(".coaxscene")) {
+      const sceneErr = validateCoaxsceneBytes(bytes)
+      if (sceneErr) {
+        await invokeMobileBridgeRpc("boot.markInteractive", {
+          wgslCompileOk: false,
+          shaderSha256: effectiveSha,
+          shaderError: sceneErr,
+          elapsedMs: Math.max(1, Date.now() - t0)
+        }).catch(() => undefined)
+        return { checked: true, ok: false, shaderSha256: effectiveSha, errorMessage: sceneErr }
+      }
+      continue
+    }
+
+    const wgslCode = new TextDecoder("utf-8", { fatal: false }).decode(bytes)
+    let compileError: string | null = null
+    if (gpuDevice) {
+      try {
+        const mod = gpuDevice.createShaderModule({ label: relPath, code: wgslCode })
+        if (typeof mod.getCompilationInfo === "function") {
+          const info = await mod.getCompilationInfo()
+          const firstErr = info.messages.find((m) => m.type === "error")
+          if (firstErr) {
+            compileError = firstErr.message || `WGSL compilation error in ${relPath}`
+          }
+        }
+      } catch (err) {
+        compileError = err instanceof Error ? err.message : `WGSL createShaderModule threw in ${relPath}`
+      }
+    } else {
+      compileError = validateWgslWhenNoWebGpu(wgslCode)
+    }
+
+    if (compileError) {
+      await invokeMobileBridgeRpc("boot.markInteractive", {
+        wgslCompileOk: false,
+        shaderSha256: effectiveSha,
+        shaderError: compileError,
+        elapsedMs: Math.max(1, Date.now() - t0)
+      }).catch(() => undefined)
+      return { checked: true, ok: false, shaderSha256: effectiveSha, errorMessage: compileError }
+    }
+  }
+
+  await invokeMobileBridgeRpc("boot.markInteractive", {
+    wgslCompileOk: true,
+    ...(lastVerifiedSha ? { shaderSha256: lastVerifiedSha } : {}),
+    elapsedMs: Math.max(1, Date.now() - t0)
+  }).catch(() => undefined)
+  return { checked: true, ok: true, shaderSha256: lastVerifiedSha }
+}
+
 function readLiveComposerDraft(fallbackDraft: string | undefined): string {
   if (typeof document !== "undefined") {
     const ta = document.getElementById("pm-composer-input") as HTMLTextAreaElement | null
@@ -1494,6 +1796,9 @@ const outboxQueue = new PromptOutboxQueue(
       })
     }
 
+    const redactedOutbound = await scrubWithZealotRedact(effectivePrompt)
+    const scrubbedEffectivePrompt = redactedOutbound.scrubbedText
+
     const postPrompt = () =>
       requestHostJson<{ accepted?: boolean }>(
         item.hostId,
@@ -1501,7 +1806,7 @@ const outboxQueue = new PromptOutboxQueue(
         `/api/session/${encodeURIComponent(item.sessionId)}/prompt`,
         {
           body: {
-            prompt: effectivePrompt,
+            prompt: scrubbedEffectivePrompt,
             clientMessageId: item.clientMessageId,
             ...(item.permissionMode ? { permissionMode: item.permissionMode } : {}),
             ...(images.length > 0 ? { images } : {}),
@@ -2551,13 +2856,30 @@ const OtaApplyStagedCommand = Command.make(
       voiceActive: Schema.Boolean,
       turnActive: Schema.Boolean,
       approvalPending: Schema.Boolean,
-      hasUnsentDraft: Schema.Boolean
+      hasUnsentDraft: Schema.Boolean,
+      psb1Continuation: Schema.optional(
+        Schema.Struct({
+          schemaVersion: Schema.Literal(1),
+          runtimeFingerprint: Schema.String,
+          schemaWatermark: Schema.String,
+          composerDraft: Schema.String,
+          scrollOffsetPt: Schema.Number,
+          isFollowingTail: Schema.Boolean,
+          activeSessionCursor: Schema.String
+        })
+      )
     }),
     mode: "switch"
   },
   (args) =>
     Effect.tryPromise(async () => {
-      const res = await invokeMobileBridgeRpc("ota.applyStaged", args)
+      const res = await invokeMobileBridgeRpc("ota.applyStaged", {
+        voiceActive: args.voiceActive,
+        turnActive: args.turnActive,
+        approvalPending: args.approvalPending,
+        hasUnsentDraft: args.hasUnsentDraft,
+        ...(args.psb1Continuation ? { psb1Continuation: args.psb1Continuation } : {})
+      })
       const applied = res.otaApply?.applied === true
       return MobileMsg.OtaApplyCompleted({
         applied,
@@ -2579,13 +2901,59 @@ const OtaApplyStagedCommand = Command.make(
     )
 )
 
+const SummarizeMobileDiffCommand = Command.make(
+  "psionic-mobile/SummarizeDiffOffline",
+  {
+    args: Schema.Struct({ diffText: Schema.String }),
+    mode: "switch"
+  },
+  ({ diffText }) =>
+    Effect.tryPromise(() => summarizeMobileDiffOffline(diffText)).pipe(
+      Effect.map((res) => MobileMsg.OfflineWorkflowNoticeSettled({ notice: res.summary })),
+      Effect.catch((err) =>
+        Effect.succeed(
+          MobileMsg.OfflineWorkflowNoticeSettled({
+            notice: unwrapCommandErrorMessage(err, "Offline diff summary unavailable")
+          })
+        )
+      )
+    )
+)
+
+const GenerateThreadRecapCommand = Command.make(
+  "psionic-mobile/GenerateThreadRecap",
+  {
+    args: Schema.Struct({ transcriptSummary: Schema.String }),
+    mode: "switch"
+  },
+  ({ transcriptSummary }) =>
+    Effect.tryPromise(() => generateMobileThreadRecap(transcriptSummary)).pipe(
+      Effect.map((res) => MobileMsg.OfflineWorkflowNoticeSettled({ notice: res.recap })),
+      Effect.catch((err) =>
+        Effect.succeed(
+          MobileMsg.OfflineWorkflowNoticeSettled({
+            notice: unwrapCommandErrorMessage(err, "Thread recap unavailable")
+          })
+        )
+      )
+    )
+)
+
 const BootMobileCommand = Command.make("psionic-mobile/Boot", { mode: "switch" }, () =>
   Effect.tryPromise(async () => {
     const bootSnap = readMobileInitSnapshot()
     const rpcInit = await invokeMobileBridgeRpc("boot.getInitSnapshot").catch(() => undefined)
     await waitForFirstPaint()
     await invokeMobileBridgeRpc("boot.markInteractive", { ts: Date.now() }).catch(() => undefined)
-    const otaStatusRes = await invokeMobileBridgeRpc("ota.getStatus").catch(() => undefined)
+    let otaStatusRes = await invokeMobileBridgeRpc("ota.getStatus").catch(() => undefined)
+    if (otaStatusRes?.ota?.bootSlot === "staged_ota") {
+      const shaderProbe = await probeStagedOtaShaderAndSceneAssets(otaStatusRes.ota).catch(
+        () => undefined
+      )
+      if (shaderProbe?.checked) {
+        otaStatusRes = await invokeMobileBridgeRpc("ota.getStatus").catch(() => otaStatusRes)
+      }
+    }
 
     let fontsReady = false
     if (typeof document !== "undefined" && document.fonts) {
@@ -2650,6 +3018,7 @@ const BootMobileCommand = Command.make("psionic-mobile/Boot", { mode: "switch" }
       otaStatus: otaStatusRes?.ota,
       zealotStatus: zealotRes?.zealotStatus,
       voiceStatus: undefined,
+      restoredPsb1: rpcInit?.psb1Continuation ?? bootSnap.psb1Continuation,
       errorNotice
     }
   }).pipe(
@@ -2668,6 +3037,7 @@ const BootMobileCommand = Command.make("psionic-mobile/Boot", { mode: "switch" }
         otaStatus: undefined,
         zealotStatus: undefined,
         voiceStatus: undefined,
+        restoredPsb1: undefined,
         errorNotice: undefined
       })
     )
@@ -3894,9 +4264,26 @@ const SubmitComposerCommand = Command.make(
         connectedHost
           ? connectedHost.hostId
           : activeHostId
-      const targetHostId =
+      const connectedHosts = typedHosts.filter((h) => h.reachability === "connected")
+      let routedHostId: string | undefined
+      if (
+        selectionKind === "none" &&
+        !preferredActiveHostId &&
+        selectedHostFilter === "all" &&
+        connectedHosts.length > 1 &&
+        prompt.trim().length > 0
+      ) {
+        const routed = await resolveOfflineSessionIntentRoute(prompt, connectedHosts).catch(
+          () => undefined
+        )
+        if (routed && connectedHosts.some((h) => h.hostId === routed.selectedId)) {
+          routedHostId = routed.selectedId
+        }
+      }
+      let targetHostId =
         preferredActiveHostId ??
         (selectedHostFilter !== "all" ? selectedHostFilter : undefined) ??
+        routedHostId ??
         connectedHost?.hostId ??
         typedHosts[0]?.hostId
       if (!targetHostId) {
@@ -3913,6 +4300,19 @@ const SubmitComposerCommand = Command.make(
         if (raced?.hosts && raced.hosts.length > 0) {
           typedHosts = raced.hosts
           targetHost = typedHosts.find((h) => h.hostId === targetHostId) ?? targetHost
+        }
+      }
+      if (targetHost?.reachability === "offline" && selectionKind === "none") {
+        const livePeers = typedHosts.filter((h) => h.reachability === "connected")
+        if (livePeers.length > 0) {
+          const fallbackRoute = await resolveOfflineSessionIntentRoute(prompt, livePeers).catch(
+            () => undefined
+          )
+          const alt = livePeers.find((h) => h.hostId === fallbackRoute?.selectedId) ?? livePeers[0]
+          if (alt) {
+            targetHostId = alt.hostId
+            targetHost = alt
+          }
         }
       }
       const targetHostName = (targetHost?.displayName ?? "Computer").replace(/\.local$/i, "")
@@ -3945,6 +4345,12 @@ const SubmitComposerCommand = Command.make(
         }
         if (slash === "/diff") {
           return MobileMsg.OpenDiffDrawerRequested({ focusFile: undefined, scope: "all" })
+        }
+        if (slash === "/diff-summary") {
+          return MobileMsg.RequestOfflineDiffSummary()
+        }
+        if (slash === "/recap") {
+          return MobileMsg.RequestThreadRecap()
         }
         if (slash === "/files" || slash === "/git" || slash === "/terminal") {
           const panel: MobileThreadPanel =
@@ -7844,11 +8250,12 @@ const ZealotExportReceiptCommand = Command.make(
   },
   ({ jsonPayload }) =>
     Effect.tryPromise(async () => {
+      const scrubbedPayload = scrubOutboundTextBeforeNetwork(jsonPayload).scrubbedText
       const res = await invokeMobileBridgeRpc("device.shareFile", {
         title: "Zealot benchmark receipt",
         fileName: "zealot-gate-96m-q8-v1-receipt.json",
         mediaType: "application/json",
-        text: jsonPayload
+        text: scrubbedPayload
       })
       return res.shared !== false
     }).pipe(
@@ -8158,6 +8565,68 @@ export const PsionicMobileApp = Html.component({
           )
         )
       }
+    ),
+    Subscription.make(
+      "wgsl-ota-shader-health",
+      "on",
+      (): Stream.Stream<MobileMsg> =>
+        Stream.callback<MobileMsg>((queue) =>
+          Effect.acquireRelease(
+            Effect.sync(() => {
+              if (
+                typeof window === "undefined" ||
+                typeof window.addEventListener !== "function" ||
+                typeof window.removeEventListener !== "function"
+              ) {
+                return () => undefined
+              }
+              const onShaderCompilation = (ev: Event) => {
+                const detail = (
+                  ev as CustomEvent<{
+                    readonly ok?: boolean
+                    readonly shaderSha256?: string
+                    readonly errorMessage?: string
+                    readonly firstError?: string
+                    readonly elapsedMs?: number
+                  }>
+                ).detail
+                if (!detail || typeof detail.ok !== "boolean") return
+                const errorMessage = detail.errorMessage ?? detail.firstError
+                void invokeMobileBridgeRpc("boot.markInteractive", {
+                  wgslCompileOk: detail.ok,
+                  ...(detail.shaderSha256 ? { shaderSha256: detail.shaderSha256 } : {}),
+                  ...(errorMessage ? { shaderError: errorMessage } : {}),
+                  elapsedMs: typeof detail.elapsedMs === "number" ? detail.elapsedMs : 0
+                }).catch((err: unknown) => {
+                  void err
+                })
+              }
+              const onApprovalGateUpdated = () => {
+                Queue.offerUnsafe(queue, MobileMsg.ApprovalGateVerdictResolved())
+              }
+              const onWatchdogUpdated = (ev: Event) => {
+                const detail = (
+                  ev as CustomEvent<{ readonly badgeLabel?: string | null }>
+                ).detail
+                Queue.offerUnsafe(
+                  queue,
+                  MobileMsg.ZealotWatchdogBadgeUpdated({
+                    label: typeof detail?.badgeLabel === "string" ? detail.badgeLabel : null
+                  })
+                )
+              }
+              window.addEventListener("oa:gpu-shader-compilation", onShaderCompilation)
+              window.addEventListener("oa:zealot-approval-gate-updated", onApprovalGateUpdated)
+              window.addEventListener("oa:zealot-watchdog-updated", onWatchdogUpdated)
+              return () => {
+                window.removeEventListener("oa:gpu-shader-compilation", onShaderCompilation)
+                window.removeEventListener("oa:zealot-approval-gate-updated", onApprovalGateUpdated)
+                window.removeEventListener("oa:zealot-watchdog-updated", onWatchdogUpdated)
+              }
+            }),
+            (cleanup) => Effect.sync(() => cleanup())
+          )
+        )
     )
   ],
   update: {
@@ -8176,9 +8645,29 @@ export const PsionicMobileApp = Html.component({
         otaStatus,
         zealotStatus,
         voiceStatus,
+        restoredPsb1,
         errorNotice
       }
     ) => {
+      const psb1 =
+        typeof restoredPsb1 === "object" && restoredPsb1 !== null
+          ? (restoredPsb1 as {
+              readonly composerDraft?: string
+              readonly isFollowingTail?: boolean
+              readonly activeSessionCursor?: string
+            })
+          : undefined
+      if (psb1 && typeof psb1.composerDraft === "string" && psb1.composerDraft.length > 0) {
+        if (psb1.isFollowingTail === false) {
+          scrollTracker.releaseFollow()
+        }
+        if (typeof document !== "undefined" && typeof document.getElementById === "function") {
+          const el = document.getElementById("pm-composer-input") as HTMLTextAreaElement | null
+          if (el && !el.value) {
+            el.value = psb1.composerDraft
+          }
+        }
+      }
       if (voiceStatus) {
         zeratulDictationController.syncVoiceStatus(voiceStatus as MobileVoiceStatus)
       }
@@ -8253,6 +8742,9 @@ export const PsionicMobileApp = Html.component({
         cloudSandboxSessions: cloudSandboxSessions ?? [],
         pendingPairPreview,
         otaStatus: otaStatus ?? $.model.otaStatus,
+        ...(psb1 && typeof psb1.composerDraft === "string" && psb1.composerDraft.length > 0
+          ? { composerDraft: psb1.composerDraft }
+          : {}),
         otaLastCheckedMs: Date.now(),
         zealotGym: nextGym,
         zeratulVoiceSnapshot: zeratulDictationController.getSnapshot(),
@@ -8260,34 +8752,23 @@ export const PsionicMobileApp = Html.component({
       }).run(...bootCommands)
     },
     SetUiMode: ($, { mode }) => {
-      savePersistedUiMode(mode)
+      const coerced = normalizeMobileUiMode(mode)
+      savePersistedUiMode(coerced)
       triggerMobileHaptic("light")
       const typedHosts = $.model.hosts as ReadonlyArray<PairedHostSummary>
       const primaryHostId =
         typedHosts.find((h) => h.reachability === "connected")?.hostId ?? typedHosts[0]?.hostId
-      if (mode === "zeratul") {
-        return $.set({
-          ...$.model,
-          ...CLOSED_MODAL_SHEETS,
-          uiMode: "zeratul",
-          zeratulMenuOpen: false,
-          zeratulAddingHost: false,
-          activeTab: "thread",
-          activeHostId: $.model.activeHostId ?? primaryHostId,
-          activeModel: ZERATUL_MODE_MODEL_ID,
-          activeReasoningEffort: ZERATUL_MODE_REASONING_EFFORT,
-          activePermissionMode: ZERATUL_MODE_PERMISSION_UI,
-          errorNotice: undefined,
-          statusNotice: undefined
-        })
-      }
       return $.set({
         ...$.model,
         ...CLOSED_MODAL_SHEETS,
-        uiMode: "full",
+        uiMode: coerced,
         zeratulMenuOpen: false,
         zeratulAddingHost: false,
-        activeTab: typedHosts.length > 0 ? "inbox" : $.model.activeTab,
+        activeTab: "thread",
+        activeHostId: $.model.activeHostId ?? primaryHostId,
+        activeModel: ZERATUL_MODE_MODEL_ID,
+        activeReasoningEffort: ZERATUL_MODE_REASONING_EFFORT,
+        activePermissionMode: ZERATUL_MODE_PERMISSION_UI,
         errorNotice: undefined,
         statusNotice: undefined
       })
@@ -9789,6 +10270,18 @@ export const PsionicMobileApp = Html.component({
           })
         }
       }
+      if (nextStatus === "running" && folded.items.length >= 2) {
+        const recentSteps = folded.items
+          .slice(-6)
+          .map((it) => `${it.toolName ?? it.kind}:${(it.toolArgs ?? it.text).slice(0, 80)}`)
+        void evaluateLiveTurnWatchdog(recentSteps)
+          .then((wd) => {
+            if (wd.badgeLabel && typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+              window.dispatchEvent(new CustomEvent("oa:zealot-watchdog-updated", { detail: wd }))
+            }
+          })
+          .catch(() => undefined)
+      }
       const prevItemCount = ($.model.transcriptItems as ReadonlyArray<unknown>).length
       const unreadDelta =
         !scrollTracker.isFollowingTail && folded.items.length > prevItemCount
@@ -11167,6 +11660,41 @@ export const PsionicMobileApp = Html.component({
         statusNotice: `Attached ${cur.comments.length} review comment${cur.comments.length === 1 ? "" : "s"}`
       })
     },
+    ApprovalGateVerdictResolved: ($) =>
+      $.set({
+        ...$.model,
+        outboxTick: $.model.outboxTick + 1
+      }),
+    ZealotWatchdogBadgeUpdated: ($, { label }) =>
+      label && $.model.activeStatus === "running"
+        ? $.set({
+            ...$.model,
+            activeTurnActivity: label
+          })
+        : $.set($.model),
+    RequestOfflineDiffSummary: ($) => {
+      const diffs = $.model.sessionDiffs as ReadonlyArray<MobileFileDiff>
+      const patchText =
+        diffs
+          .map((d) => d.patch ?? `--- a/${d.file}\n+++ b/${d.file}\n+${d.after.slice(0, 240)}`)
+          .join("\n") || "+++ b/workspace\n+empty diff"
+      return $.set($.model).run(SummarizeMobileDiffCommand.make({ diffText: patchText }))
+    },
+    RequestThreadRecap: ($) => {
+      const items = $.model.transcriptItems as ReadonlyArray<TranscriptItemView>
+      const transcriptSummary =
+        items
+          .slice(-8)
+          .map((it) => it.text.trim())
+          .filter((t) => t.length > 0)
+          .join(" ") || ($.model.activeTitle || "Active mobile thread")
+      return $.set($.model).run(GenerateThreadRecapCommand.make({ transcriptSummary }))
+    },
+    OfflineWorkflowNoticeSettled: ($, { notice }) =>
+      $.set({
+        ...$.model,
+        statusNotice: notice
+      }),
     // GH-15061 Tool batching & 2-row composer
     ToggleToolBatch: ($, { batchId }) => {
       const cur = new Map<string, boolean>(
@@ -11973,13 +12501,31 @@ export const PsionicMobileApp = Html.component({
         ($.model.activeApprovals as ReadonlyArray<LiveApprovalView>).length > 0 ||
         $.model.clientMcpPrompt !== undefined
       const draftEl =
-        typeof document !== "undefined"
+        typeof document !== "undefined" && typeof document.getElementById === "function"
           ? (document.getElementById("pm-composer-input") as HTMLTextAreaElement | null)
           : null
-      const hasUnsentDraft =
-        (draftEl?.value.trim().length ?? 0) > 0 ||
+      const scrollEl =
+        typeof document !== "undefined" && typeof document.getElementById === "function"
+          ? document.getElementById("pm-thread-scroll")
+          : null
+      const rawDraftText = draftEl?.value ?? $.model.composerDraft ?? ""
+      const hasAttachmentsOrOutbox =
         ($.model.draftAttachments as ReadonlyArray<MobilePickedAttachment>).length > 0 ||
         outboxQueue.size() > 0
+      const hasUnsentDraft = rawDraftText.trim().length > 0 || hasAttachmentsOrOutbox
+      const currentOta = $.model.otaStatus as MobileOtaStatus | undefined
+      const psb1Continuation =
+        rawDraftText.trim().length > 0 && !hasAttachmentsOrOutbox && currentOta
+          ? {
+              schemaVersion: 1 as const,
+              runtimeFingerprint: currentOta.runtimeFingerprint,
+              schemaWatermark: PSIONIC_MOBILE_PMU1_SCHEMA_V1,
+              composerDraft: rawDraftText,
+              scrollOffsetPt: Math.max(0, Math.round(scrollEl?.scrollTop ?? 0)),
+              isFollowingTail: scrollTracker.isFollowingTail,
+              activeSessionCursor: $.model.activeSessionId ?? ""
+            }
+          : undefined
       return $.set({
         ...$.model,
         otaApplying: true,
@@ -11990,7 +12536,8 @@ export const PsionicMobileApp = Html.component({
           voiceActive,
           turnActive,
           approvalPending,
-          hasUnsentDraft
+          hasUnsentDraft,
+          ...(psb1Continuation ? { psb1Continuation } : {})
         })
       )
     },
@@ -13801,6 +14348,7 @@ export const PsionicMobileApp = Html.component({
         apprIdx === 0 && !anyModalOpen && model.activeSelectionKind !== "catalog"
       const isSettling = model.settlingApprovalId === appr.approvalID
       const previewDiff = previewApprovalFileDiff(appr.toolName, appr.rawArgs, cardKind)
+      const zealotGateSummary = resolveCachedApprovalGateSummary(appr)
 
       if (cardKind === "question") {
         const questions = parseQuestionApprovalSpec(appr)
@@ -14062,6 +14610,15 @@ export const PsionicMobileApp = Html.component({
                   "display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; flex-shrink: 0;"
               })
               .children(
+                zealotGateSummary.badgeLabel
+                  ? h.span
+                      .class("pm-zmode-status-pill")
+                      .attrs({
+                        "data-testid": `approval-zealot-gate-badge-${appr.approvalID}`,
+                        "data-verdict": zealotGateSummary.effectiveVerdict
+                      })
+                      .children(zealotGateSummary.badgeLabel)
+                  : null,
                 previewDiff
                   ? renderActionButton({
                       size: "xs",
@@ -14203,7 +14760,17 @@ export const PsionicMobileApp = Html.component({
                   primary: "Branch",
                   muted: model.diffBranch
                 })
-              : null
+              : null,
+            h.button
+              .class("pm-diff-file-pill")
+              .attrs({ type: "button", "data-testid": "diff-offline-summary-btn" })
+              .on("click", MobileMsg.RequestOfflineDiffSummary())
+              .children("Summary"),
+            h.button
+              .class("pm-diff-file-pill")
+              .attrs({ type: "button", "data-testid": "thread-recap-btn" })
+              .on("click", MobileMsg.RequestThreadRecap())
+              .children("Recap")
           ),
           renderChangesToolbar(h, {
             totalFiles: visibleDrawerDiffs.length,
@@ -16165,17 +16732,6 @@ export const PsionicMobileApp = Html.component({
               })
             : null,
           h.div
-            .class("pm-zmode-hosts-mode-row")
-            .attrs({ "data-testid": "hosts-ui-mode-row" })
-            .children(
-              h.div.class("pm-zmode-section-label").children("Interface mode"),
-              renderUiModeToggle(h, {
-                mode: uiMode,
-                onSelectMode: (mode) => MobileMsg.SetUiMode({ mode }),
-                testId: "hosts-ui-mode-toggle"
-              })
-            ),
-          h.div
             .class("pm-ota-row")
             .attrs({ "data-testid": "hosts-ota-row" })
             .children(
@@ -16412,7 +16968,6 @@ export const PsionicMobileApp = Html.component({
                 voiceStatus: (model.zeratulVoiceSnapshot as VoiceDictationViewSnapshot | undefined)
                   ?.voiceStatus,
                 onClose: MobileMsg.CloseZeratulMenuRequested(),
-                onSelectUiMode: (mode) => MobileMsg.SetUiMode({ mode }),
                 onOpenChat: (hostId, sessionId) =>
                   MobileMsg.OpenLiveSession({ hostId, sessionId }),
                 onReconnect: (hostId) => MobileMsg.RaceHostsRequested({ hostId }),
@@ -16866,9 +17421,7 @@ export const PsionicMobileApp = Html.component({
               onOpenContext: MobileMsg.OpenContextDrawerRequested(),
               onOpenVoice: MobileMsg.OpenVoiceSheetRequested(),
               onNewThread: MobileMsg.NewSessionRequested(),
-              onArchiveThread: MobileMsg.ArchiveActiveSessionRequested(),
-              uiMode,
-              onSelectUiMode: (mode) => MobileMsg.SetUiMode({ mode })
+              onArchiveThread: MobileMsg.ArchiveActiveSessionRequested()
             }),
             renderClientMcpConsentSheet(h, {
               prompt: model.clientMcpPrompt as PendingClientMcpConsentItem | undefined,

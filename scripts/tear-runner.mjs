@@ -12,9 +12,51 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
+const SUITES_DIR = path.join(ROOT, "scripts", "tear-suites.d")
+
+function dedupeSuites(baseSuites, extraSuites) {
+  const seen = new Set(baseSuites)
+  const merged = [...baseSuites]
+  for (const suite of extraSuites) {
+    if (typeof suite === "string" && suite.length > 0 && !seen.has(suite)) {
+      seen.add(suite)
+      merged.push(suite)
+    }
+  }
+  return merged
+}
+
+export function loadModularSuiteManifests(suitesDir = SUITES_DIR) {
+  const extra = { model: [], system: [], browser: [] }
+  if (!fs.existsSync(suitesDir)) {
+    return extra
+  }
+  const entries = fs
+    .readdirSync(suitesDir, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name.endsWith(".json"))
+    .map((entry) => entry.name)
+    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+
+  for (const fileName of entries) {
+    const fullPath = path.join(suitesDir, fileName)
+    const parsed = JSON.parse(fs.readFileSync(fullPath, "utf8"))
+    if (parsed && typeof parsed === "object") {
+      if (Array.isArray(parsed.model)) extra.model.push(...parsed.model)
+      if (Array.isArray(parsed.system)) extra.system.push(...parsed.system)
+      if (Array.isArray(parsed.browser)) extra.browser.push(...parsed.browser)
+    }
+  }
+  return {
+    model: dedupeSuites([], extra.model),
+    system: dedupeSuites([], extra.system),
+    browser: dedupeSuites([], extra.browser)
+  }
+}
+
+const MODULAR_SUITES = loadModularSuiteManifests()
 
 /** Single-host model tests (`*.tear.ts`). */
-export const MODEL_SUITES = [
+const BASE_MODEL_SUITES = [
   "packages/agent/src/psionic-engine/providers/psionicWireV2.tear.ts",
   "packages/effect-acp/rpc.tear.ts",
   "packages/voice/tests/ambientController.tear.ts",
@@ -73,8 +115,10 @@ export const MODEL_SUITES = [
   "packages/shared/src/__tests__/earnApprovalVault.tear.ts"
 ]
 
+export const MODEL_SUITES = dedupeSuites(BASE_MODEL_SUITES, MODULAR_SUITES.model)
+
 /** Multi-host process system tests (`*.system.ts`). */
-export const SYSTEM_SUITES = [
+const BASE_SYSTEM_SUITES = [
   "packages/effect-acp/acpTransports.system.ts",
   "apps/web/src/tests/tear/hostHubStream.system.ts",
   "apps/web/src/tests/tear/gatewayAndSessionHub.system.ts",
@@ -82,8 +126,10 @@ export const SYSTEM_SUITES = [
   "apps/psionic-code/tests/tear/server-attach-and-handoff.system.ts"
 ]
 
+export const SYSTEM_SUITES = dedupeSuites(BASE_SYSTEM_SUITES, MODULAR_SUITES.system)
+
 /** Browser component & UI state-tree tests (`*.tear.tsx`). */
-export const BROWSER_SUITES = [
+const BASE_BROWSER_SUITES = [
   "packages/ui/tests/Command.tear.tsx",
   "packages/ui/tests/ConsoleBillingPanel.tear.tsx",
   "packages/ui/tests/ConsoleApiKeysPanel.tear.tsx",
@@ -95,6 +141,8 @@ export const BROWSER_SUITES = [
   "apps/web/src/client/pages/__tests__/ExplorerPage.tear.tsx",
   "apps/psionic-mobile/tests/diffViewReview.tear.tsx"
 ]
+
+export const BROWSER_SUITES = dedupeSuites(BASE_BROWSER_SUITES, MODULAR_SUITES.browser)
 
 export const CORE_SUITES = [...MODEL_SUITES, ...SYSTEM_SUITES]
 
@@ -238,24 +286,39 @@ function cmdSoak(extraArgs) {
   process.exit(r3.status ?? 1)
 }
 
-const [subcmd = "run", ...rest] = process.argv.slice(2)
-switch (subcmd) {
-  case "run":
-    cmdRun(rest)
-    break
-  case "ui":
-    cmdUi(rest)
-    break
-  case "planted":
-    cmdPlanted(rest)
-    break
-  case "determinism":
-    cmdDeterminism()
-    break
-  case "soak":
-    cmdSoak(rest)
-    break
-  default:
-    console.error(`Unknown tear-runner subcommand: ${subcmd}`)
-    process.exit(2)
+const isMain =
+  typeof process.argv[1] === "string" &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
+
+if (isMain) {
+  const [subcmd = "run", ...rest] = process.argv.slice(2)
+  switch (subcmd) {
+    case "run":
+      cmdRun(rest)
+      break
+    case "ui":
+      cmdUi(rest)
+      break
+    case "planted":
+      cmdPlanted(rest)
+      break
+    case "determinism":
+      cmdDeterminism()
+      break
+    case "soak":
+      cmdSoak(rest)
+      break
+    case "--help":
+    case "-h":
+    case "help":
+      console.log(
+        `Usage: node scripts/tear-runner.mjs <run|ui|planted|determinism|soak> [extra-tear-args]\n` +
+          `Registered suites: model=${MODEL_SUITES.length}, system=${SYSTEM_SUITES.length}, browser=${BROWSER_SUITES.length}`
+      )
+      process.exit(0)
+      break
+    default:
+      console.error(`Unknown tear-runner subcommand: ${subcmd}`)
+      process.exit(2)
+  }
 }

@@ -752,7 +752,7 @@ describe("Stage-3 cross-feature coherence, deep-link routing, single primary but
             sessionID: "ses_live_ac_1",
             files: [
               "apps/psionic-mobile/src/App.ts",
-              "apps/psionic-mobile/src/composerBar.ts",
+              "apps/psionic-mobile/src/zeratulMode.ts",
               "README.md"
             ],
             truncated: false

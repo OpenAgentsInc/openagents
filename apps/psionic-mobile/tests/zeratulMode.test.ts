@@ -19,9 +19,11 @@ import {
   DEFAULT_MOBILE_UI_MODE,
   formatZeratulWorkingLabel,
   loadPersistedUiMode,
+  normalizeMobileUiMode,
   savePersistedUiMode,
   selectZeratulRecentChats,
   UI_MODE_STORAGE_KEY,
+  UI_MODE_STORAGE_KEY_V2,
   ZERATUL_EMPTY_STATE_COPY,
   ZERATUL_MODE_MODEL_ID,
   ZERATUL_MODE_PERMISSION_WIRE
@@ -404,50 +406,33 @@ describe("Zeratul Mode (default) & Full Mode toggle", () => {
             .expect(Locator.testId("zeratul-empty-state"))
             .toHaveText(ZERATUL_EMPTY_STATE_COPY)
 
-          // 5. Open Menu drawer -> verify Zeratul | Full toggle, Voice row, Host, Updates
+          // 5. Open Menu drawer -> verify retired Full toggle is absent, Voice row, Host, Updates
           yield* play.click(Locator.testId("zeratul-menu-btn"))
           yield* play.expect(Locator.testId("zeratul-menu-drawer")).toExist()
-          yield* play.expect(Locator.testId("ui-mode-zeratul")).toHaveText("Zeratul")
-          yield* play.expect(Locator.testId("ui-mode-full")).toHaveText("Full")
+          yield* play.expect(Locator.testId("ui-mode-full")).toBeAbsent()
           yield* play.expect(Locator.testId("zeratul-menu-voice")).toHaveText(/Voice/)
           yield* play.expect(Locator.testId("zeratul-reconnect-btn")).toHaveText("Reconnect")
           yield* play.expect(Locator.testId("zeratul-pair-new-btn")).toHaveText("Pair new Mac")
           yield* play.expect(Locator.testId("zeratul-unpair-btn")).toHaveText("Unpair")
           yield* play.expect(Locator.testId("zeratul-ota-row")).toHaveText(/gen 1/)
 
-          // 6. Toggle to Full Mode -> immediately reveals full multi-tab UI and persists
-          yield* play.click(Locator.testId("ui-mode-full"))
-          expect(storage.getItem(UI_MODE_STORAGE_KEY)).toBe("full")
-          yield* play
-            .expect(Locator.testId("psionic-mobile-root"))
-            .toHaveAttribute("data-ui-mode", "full")
-          yield* play.expect(Locator.testId("mobile-nav")).toHaveText(/Inbox/)
-          yield* play.expect(Locator.testId("mobile-nav")).toHaveText(/Thread/)
-          yield* play.expect(Locator.testId("mobile-nav")).toHaveText(/Hosts/)
-          yield* play.expect(Locator.testId("mobile-nav")).toHaveText(/Gym/)
-
-          // 7. Toggle back to Zeratul Mode from Hosts -> returns straight to Screen B
-          yield* play.click("Hosts")
-          yield* play.expect(Locator.testId("hosts-ui-mode-row")).toExist()
-          yield* play.click(Locator.testId("ui-mode-zeratul"))
-          expect(storage.getItem(UI_MODE_STORAGE_KEY)).toBe("zeratul")
-          yield* play
-            .expect(Locator.testId("psionic-mobile-root"))
-            .toHaveAttribute("data-ui-mode", "zeratul")
-          yield* play.expect(Locator.testId("zeratul-header")).toHaveText(/Zeratul/)
-          yield* play.expect(Locator.testId("mobile-nav")).toBeAbsent()
-
-          // 8. Unpair from Menu -> returns to Screen A (Pair screen)
-          yield* play.click(Locator.testId("zeratul-menu-btn"))
+          // 6. Unpair from Menu -> returns to Screen A (Pair screen)
           yield* play.click(Locator.testId("zeratul-unpair-btn"))
           yield* play.expect(Locator.testId("pairing-gate")).toHaveText(/Pair/)
           yield* play.expect(Locator.testId("zeratul-header")).toBeAbsent()
         }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
       )
 
-      // 9. Verify persisted "full" survives reload cleanly
+      // 7. Verify legacy persisted v1 "full" coerces cleanly to steady-state v2 "zeratul" (#15080)
+      expect(normalizeMobileUiMode("full")).toBe("zeratul")
+      expect(normalizeMobileUiMode("zeratul")).toBe("zeratul")
+      storage.setItem(UI_MODE_STORAGE_KEY, "full")
+      storage.removeItem(UI_MODE_STORAGE_KEY_V2)
+      expect(loadPersistedUiMode()).toBe("zeratul")
+      expect(storage.getItem(UI_MODE_STORAGE_KEY_V2)).toBe("zeratul")
       savePersistedUiMode("full")
-      expect(loadPersistedUiMode()).toBe("full")
+      expect(loadPersistedUiMode()).toBe("zeratul")
+      expect(storage.getItem(UI_MODE_STORAGE_KEY_V2)).toBe("zeratul")
       Object.defineProperty(globalThis, "window", {
         value: { location: { hash: "", origin: "http://127.0.0.1:5184" } },
         configurable: true
@@ -457,7 +442,7 @@ describe("Zeratul Mode (default) & Full Mode toggle", () => {
           const play = yield* HtmlPlay.make(PsionicMobileApp, {})
           yield* play
             .expect(Locator.testId("psionic-mobile-root"))
-            .toHaveAttribute("data-ui-mode", "full")
+            .toHaveAttribute("data-ui-mode", "zeratul")
         }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
       )
     } finally {

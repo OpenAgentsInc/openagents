@@ -105,6 +105,9 @@ val hostJniOutDir = layout.buildDirectory.dir("host-jni")
 val compileHostJniForUnitTests by tasks.registering(Exec::class) {
     val cppDir = file("src/main/cpp")
     val jniC = File(cppDir, "pmc-jni.c")
+    val ui3dJniC = File(cppDir, "coalesce-ui3d-jni.c")
+    val underlayJniC = File(cppDir, "coalesce-underlay-jni.c")
+    val edgeJniC = File(cppDir, "coalesce-edge-jni.c")
     val zstdDir = file("../../native-zstd")
     val zstdC = File(zstdDir, "pmc_zstd.c")
     val zealotDir = file("../../native-zealot")
@@ -112,6 +115,9 @@ val compileHostJniForUnitTests by tasks.registering(Exec::class) {
     val voiceDir = file("../../native-voice")
     val voiceC = File(voiceDir, "pmc_voice.c")
     val generatedC = File(cppDir, "Generated/psionic_mobile_core.c")
+    val generatedCoalesceC = File(cppDir, "Generated/coalesce_core.c")
+    val generatedEdgeC = File(cppDir, "Generated/edge_decoder_policy.c")
+    val generatedUi3dC = File(cppDir, "Generated/coalesce_ui3d_demo.c")
     val generatedZealotC = File(cppDir, "Generated/zealot_gym_bundle.c")
     val generatedVoiceC = File(cppDir, "Generated/voice_whisper_bundle.c")
     val javaHome = System.getProperty("java.home")
@@ -122,14 +128,26 @@ val compileHostJniForUnitTests by tasks.registering(Exec::class) {
     val outLib = File(outDirFile, libName)
     val zealotBundleObj = File(outDirFile, "zealot_gym_bundle.o")
     val voiceBundleObj = File(outDirFile, "voice_whisper_bundle.o")
+    val coalesceCoreObj = File(outDirFile, "coalesce_core.o")
+    val edgePolicyObj = File(outDirFile, "edge_decoder_policy.o")
+    val ui3dDemoObj = File(outDirFile, "coalesce_ui3d_demo.o")
 
     onlyIf {
-        generatedC.isFile && generatedZealotC.isFile && generatedVoiceC.isFile && voiceC.isFile
+        generatedC.isFile &&
+            generatedCoalesceC.isFile &&
+            generatedEdgeC.isFile &&
+            generatedUi3dC.isFile &&
+            generatedZealotC.isFile &&
+            generatedVoiceC.isFile &&
+            voiceC.isFile
     }
 
-    inputs.files(jniC, zstdC, zealotC)
+    inputs.files(jniC, ui3dJniC, underlayJniC, edgeJniC, zstdC, zealotC)
     if (voiceC.isFile) inputs.file(voiceC)
     if (generatedC.isFile) inputs.file(generatedC)
+    if (generatedCoalesceC.isFile) inputs.file(generatedCoalesceC)
+    if (generatedEdgeC.isFile) inputs.file(generatedEdgeC)
+    if (generatedUi3dC.isFile) inputs.file(generatedUi3dC)
     if (generatedZealotC.isFile) inputs.file(generatedZealotC)
     if (generatedVoiceC.isFile) inputs.file(generatedVoiceC)
     outputs.file(outLib)
@@ -141,16 +159,39 @@ val compileHostJniForUnitTests by tasks.registering(Exec::class) {
     val cc = if (isMac) "clang" else "cc"
     val sharedFlag = if (isMac) "-dynamiclib" else "-shared"
     val genInc = File(cppDir, "Generated").absolutePath
-    val zgbDefs = "-Dcb_load_be32=zgb_cb_load_be32 -Dcb_load_be64=zgb_cb_load_be64 -Dcb_load_le32=zgb_cb_load_le32 -Dcb_load_le64=zgb_cb_load_le64 -Dcb_store_be32=zgb_cb_store_be32 -Dcb_store_be64=zgb_cb_store_be64 -Dcb_store_le32=zgb_cb_store_le32 -Dcb_store_le64=zgb_cb_store_le64 -Dcb_ct_equal=zgb_cb_ct_equal -Dcb_ct_select32=zgb_cb_ct_select32 -Dcb_ct_select64=zgb_cb_ct_select64 -Dcb_mask=zgb_cb_mask -Dcb_span=zgb_cb_span"
-    val vwbDefs = "-Dpsionic_ops_admit=vwb_psionic_ops_admit -Dpsionic_ops_checked=vwb_psionic_ops_checked -Dpsionic_ops_plan=vwb_psionic_ops_plan -Dpsionic_tensor_copy_checked=vwb_psionic_tensor_copy_checked -Dpsionic_tensor_index=vwb_psionic_tensor_index -Dpsionic_tensor_layout=vwb_psionic_tensor_layout -Dcb_load_be32=vwb_cb_load_be32 -Dcb_load_be64=vwb_cb_load_be64 -Dcb_load_le32=vwb_cb_load_le32 -Dcb_load_le64=vwb_cb_load_le64 -Dcb_store_be32=vwb_cb_store_be32 -Dcb_store_be64=vwb_cb_store_be64 -Dcb_store_le32=vwb_cb_store_le32 -Dcb_store_le64=vwb_cb_store_le64 -Dcb_ct_equal=vwb_cb_ct_equal -Dcb_ct_select32=vwb_cb_ct_select32 -Dcb_ct_select64=vwb_cb_ct_select64 -Dcb_mask=vwb_cb_mask -Dcb_span=vwb_cb_span"
+    fun prefixFlags(p: String): String =
+        listOf(
+            "cb_load_be32", "cb_load_be64", "cb_load_le32", "cb_load_le64",
+            "cb_store_be32", "cb_store_be64", "cb_store_le32", "cb_store_le64",
+            "cb_ct_equal", "cb_ct_select32", "cb_ct_select64", "cb_mask", "cb_span",
+            "cb_copy", "cb_ct_select_bytes",
+            "ed25519_public_key_ok", "ed25519_public_key", "ed25519_sign", "ed25519_verify",
+            "ed25519ctx_sign", "ed25519ctx_verify", "ed25519ph_sign", "ed25519ph_verify",
+            "sha512_state_size", "sha512_update_limit", "sha512_init", "sha512_info",
+            "sha512_two", "sha512", "sha384", "sha512_224", "sha512_256",
+            "hmac_sha512", "pbkdf2_hmac_sha512", "sha512_update", "sha512_final", "sha512_hash",
+            "S512_hash", "S_hash", "S_hex",
+            "sha256_update", "sha256_final", "sha256_hash", "sha256_tagged", "sha256_bip340", "sha256",
+            "sha224", "sha256_info", "sha256_init", "sha256_state_size", "sha256_update_limit"
+        ).joinToString(" ") { "-D$it=${p}_$it" }
+    val zgbDefines = prefixFlags("zgb")
+    val ccDefines = prefixFlags("cc")
+    val edpDefines = prefixFlags("edp") +
+        " -Dpsionic_ops_admit=edp_psionic_ops_admit -Dpsionic_ops_checked=edp_psionic_ops_checked -Dpsionic_ops_plan=edp_psionic_ops_plan -Dpsionic_tensor_copy_checked=edp_psionic_tensor_copy_checked -Dpsionic_tensor_index=edp_psionic_tensor_index -Dpsionic_tensor_layout=edp_psionic_tensor_layout"
+    val vwbDefines = prefixFlags("vwb") +
+        " -Dpsionic_ops_admit=vwb_psionic_ops_admit -Dpsionic_ops_checked=vwb_psionic_ops_checked -Dpsionic_ops_plan=vwb_psionic_ops_plan -Dpsionic_tensor_copy_checked=vwb_psionic_tensor_copy_checked -Dpsionic_tensor_index=vwb_psionic_tensor_index -Dpsionic_tensor_layout=vwb_psionic_tensor_layout"
+    val coaxCommonFlags = "-std=c11 -O2 -fPIC -Wno-unused-function -Wno-unused-variable -Wno-unknown-attributes -ffp-contract=off -fno-fast-math"
     commandLine(
         "sh",
         "-c",
-        "$cc -std=c11 -O2 -fPIC -Wno-unused-function -Wno-unused-variable -Wno-unknown-attributes -ffp-contract=off -fno-fast-math -Wframe-larger-than=1048576 $zgbDefs -c '${generatedZealotC.absolutePath}' -o '${zealotBundleObj.absolutePath}' && " +
-            "$cc -std=c11 -O2 -fPIC -Wno-unused-function -Wno-unused-variable -Wno-unknown-attributes -ffp-contract=off -fno-fast-math -Wframe-larger-than=262144 -Werror=frame-larger-than $vwbDefs -c '${generatedVoiceC.absolutePath}' -o '${voiceBundleObj.absolutePath}' && " +
+        "$cc $coaxCommonFlags -Wframe-larger-than=1048576 -Werror=frame-larger-than $zgbDefines -c '${generatedZealotC.absolutePath}' -o '${zealotBundleObj.absolutePath}' && " +
+            "$cc $coaxCommonFlags -Wframe-larger-than=262144 -Werror=frame-larger-than $vwbDefines -c '${generatedVoiceC.absolutePath}' -o '${voiceBundleObj.absolutePath}' && " +
+            "$cc $coaxCommonFlags -Wframe-larger-than=262144 -Werror=frame-larger-than $ccDefines -c '${generatedCoalesceC.absolutePath}' -o '${coalesceCoreObj.absolutePath}' && " +
+            "$cc $coaxCommonFlags -Wframe-larger-than=262144 -Werror=frame-larger-than $edpDefines -c '${generatedEdgeC.absolutePath}' -o '${edgePolicyObj.absolutePath}' && " +
+            "$cc $coaxCommonFlags -Wframe-larger-than=262144 -Werror=frame-larger-than -c '${generatedUi3dC.absolutePath}' -o '${ui3dDemoObj.absolutePath}' && " +
             "$cc $sharedFlag -std=c11 -O2 -fPIC -Wno-unused-function -Wno-unused-variable -Wno-unknown-attributes -ffp-contract=off -fno-fast-math -Wframe-larger-than=262144 -Werror=frame-larger-than " +
             "-I '$javaHome/include' -I '$javaHome/include/$osInclude' -I '$genInc' -I '${zstdDir.absolutePath}' -I '${zealotDir.absolutePath}' -I '${voiceDir.absolutePath}' " +
-            "'${jniC.absolutePath}' '${zstdC.absolutePath}' '${zealotC.absolutePath}' '${voiceC.absolutePath}' '${generatedC.absolutePath}' '${zealotBundleObj.absolutePath}' '${voiceBundleObj.absolutePath}' -lm -lpthread -o '${outLib.absolutePath}'"
+            "'${jniC.absolutePath}' '${ui3dJniC.absolutePath}' '${underlayJniC.absolutePath}' '${edgeJniC.absolutePath}' '${zstdC.absolutePath}' '${zealotC.absolutePath}' '${voiceC.absolutePath}' '${generatedC.absolutePath}' '${coalesceCoreObj.absolutePath}' '${edgePolicyObj.absolutePath}' '${ui3dDemoObj.absolutePath}' '${zealotBundleObj.absolutePath}' '${voiceBundleObj.absolutePath}' -lm -lpthread -o '${outLib.absolutePath}'"
     )
 }
 

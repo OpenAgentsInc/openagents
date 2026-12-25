@@ -1,0 +1,1186 @@
+import Foundation
+import UIKit
+
+// MARK: - Daemon Sync, Cloud/TEE Failover, Zealot Gate & SSE Log Reducer (`PureGpuZeratulViewController`)
+
+extension PureGpuZeratulViewController {
+    var preferredCloudModelForTarget: String {
+        (computeTarget == "tee") ? Self.cloudPq4aModelId : Self.cloudFastPq4aModelId
+    }
+
+    func bootstrapHostAndSessions() {
+        reloadHostsFromVault()
+        isBusyBoot = true
+        Task { @MainActor in
+            await self.raceAndSync()
+            self.isBusyBoot = false
+        }
+    }
+
+    func reloadHostsFromVault() {
+        let raw = serverLink.listHostSummaries()
+        hosts = raw.compactMap { dict in
+            guard let id = dict["hostId"] as? String, !id.isEmpty else { return nil }
+            let name = (dict["displayName"] as? String) ?? (dict["hostName"] as? String) ?? "Mac"
+            let reach = (dict["reachability"] as? String) ?? "connected"
+            let rtt = dict["rttMs"] as? Int
+            return HostRow(hostId: id, name: name, reachability: reach, rttMs: rtt)
+        }
+        if activeHostId == nil || !hosts.contains(where: { $0.hostId == activeHostId }) {
+            activeHostId = hosts.first(where: { $0.reachability == "connected" })?.hostId ?? hosts.first?.hostId
+        }
+    }
+
+    func raceAndSync() async {
+        activeActivity = "Connecting..."
+        _ = await serverLink.raceHosts(targetHostId: nil)
+        reloadHostsFromVault()
+        if hosts.isEmpty {
+            onRequirePairRoot?()
+            return
+        }
+        await refreshHostsAndSessions(preserveCurrent: false)
+    }
+
+    func refreshHostsAndSessions(preserveCurrent: Bool) async {
+        reloadHostsFromVault()
+        guard let hostId = activeHostId else {
+            activeActivity = ""
+            return
+        }
+        do {
+            let resp = try await serverLink.performAuthenticatedRequest(
+                hostId: hostId,
+                method: "GET",
+                path: "/api/session",
+                query: nil,
+                body: nil,
+                timeoutMs: 6000
+            )
+            if resp.status == 200,
+               let data = resp.body.data(using: .utf8),
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let arr = obj["sessions"] as? [[String: Any]]
+            {
+                recentSessions = arr.prefix(12).compactMap { s in
+                    guard let id = s["id"] as? String ?? s["sessionID"] as? String else { return nil }
+                    let title = (s["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let status = (s["status"] as? String) ?? "idle"
+                    let updated = (s["updatedAtMs"] as? Double) ?? (s["createdAtMs"] as? Double) ?? 0
+                    return SessionSummary(
+                        sessionId: id,
+                        title: (title?.isEmpty == false ? title! : "Thread"),
+                        status: status,
+                        updatedMs: updated
+                    )
+                }.sorted { $0.updatedMs > $1.updatedMs }
+            }
+            if !preserveCurrent {
+                if let latest = recentSessions.first {
+                    await openSession(hostId: hostId, sessionId: latest.sessionId)
+                } else {
+                    activeActivity = ""
+                    ensureIdleSessionPrewarmed()
+                }
+            }
+        } catch {
+            if activeActivity == "Connecting..." {
+                activeActivity = ""
+            }
+        }
+    }
+
+    func connectFreshSessionStream(
+        hostId: String,
+        sessionId: String,
+        title: String,
+        usingCloud: Bool,
+        preserveOptimisticNodes: Bool = false
+    ) async {
+        if let old = activeStreamId {
+            serverLink.closeSseStream(streamId: old)
+            activeStreamId = nil
+        }
+        activeHostId = hostId
+        activeSessionId = sessionId
+        activeSessionTitle = title
+        activeSessionUsingCloud = usingCloud
+        if !preserveOptimisticNodes {
+            nodes = []
+            resetFenwickIndex()
+        }
+        approvals = []
+        lastSeq = 0
+        sessionStatus = "idle"
+        turnStartedAt = nil
+
+        let sid = "zg_\(UUID().uuidString.prefix(12))"
+        activeStreamId = sid
+        do {
+            try await serverLink.openSseStream(
+                streamId: sid,
+                hostId: hostId,
+                path: "/api/session/\(sessionId)/log",
+                query: ["after": "0", "follow": "true"]
+            )
+            activeActivity = ""
+            isFollowingTail = true
+            scrollToBottomActive = true
+            wakeRenderLoop()
+        } catch {
+            activeActivity = ""
+            appendErrorNode(error.localizedDescription)
+        }
+    }
+
+    func ensureIdleSessionPrewarmed() {
+        guard activeSessionId == nil,
+              idleSessionPrewarmTask == nil,
+              !hosts.isEmpty
+        else { return }
+        let env = ProcessInfo.processInfo.environment
+        if env["PSIONIC_PREVIEW_LOCAL_ERROR"] == "1"
+            || env["PSIONIC_PREVIEW_MD_BASH"] == "1"
+            || env["PSIONIC_PREVIEW_THINKING_TRACE"] == "1"
+            || env["PSIONIC_ZERATUL_DEMO_WORKBENCH"] == "1"
+        {
+            return
+        }
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.idleSessionPrewarmTask = nil }
+            await self.startNewSessionAndOptionallySend(nil)
+        }
+        idleSessionPrewarmTask = task
+    }
+
+    static func makeApprovalNumericId(_ raw: String, fallbackSeq: inout UInt64) -> UInt64 {
+        var h: UInt64 = 1469598103934665603
+        for b in raw.utf8 {
+            h ^= UInt64(b)
+            h &*= 1099511628211
+        }
+        if h == 0 {
+            h = fallbackSeq
+            fallbackSeq &+= 1
+        }
+        return h
+    }
+
+    static func fallbackSecretScrub(_ raw: String) -> String {
+        var out = raw
+        let patterns = [
+            "AKIA[0-9A-Z]{16}",
+            "sk-[A-Za-z0-9_-]{20,}",
+            "gh[pousr]_[A-Za-z0-9]{24,}",
+            "nsec1[0-9a-z]{20,}",
+            "Bearer\\s+eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+"
+        ]
+        for pat in patterns {
+            if let rx = try? NSRegularExpression(pattern: pat) {
+                let range = NSRange(out.startIndex..<out.endIndex, in: out)
+                out = rx.stringByReplacingMatches(in: out, range: range, withTemplate: "[REDACTED]")
+            }
+        }
+        return out
+    }
+
+    func scrubPromptViaZealot(_ raw: String) async -> String {
+        if pmc_zealot_is_loaded(),
+           let res = try? await zealotGymHost.probe(params: [
+               "text": raw,
+               "preset": "redact_secrets"
+           ]),
+           let redact = res["redact"] as? [String: Any],
+           let scrubbed = redact["scrubbedText"] as? String,
+           !scrubbed.isEmpty
+        {
+            return scrubbed
+        }
+        return Self.fallbackSecretScrub(raw)
+    }
+
+    static func heuristicApprovalRiskBps(toolName: String, summary: String, command: String) -> UInt32 {
+        let lower = "\(toolName) \(summary) \(command)".lowercased()
+        if lower.contains("rm -rf") || lower.contains("reset --hard") || lower.contains("clean -fd")
+            || lower.contains("drop table") || lower.contains("sudo ") || lower.contains("| sh")
+        {
+            return 8800
+        }
+        if lower.contains("bash") || lower.contains("shell") || lower.contains("exec") || lower.contains("delete") {
+            return 3200
+        }
+        if lower.contains("write") || lower.contains("edit") || lower.contains("patch") {
+            return 1800
+        }
+        return 700
+    }
+
+    static func extractGateRiskBps(from probe: [String: Any], fallback: UInt32) -> UInt32 {
+        var bps = fallback
+        if let gate = probe["gate"] as? [String: Any],
+           let pDest = gate["pDestructive"] as? Double,
+           pDest.isFinite
+        {
+            let neural = UInt32(max(0, min(10_000, Int((pDest * 10_000.0).rounded()))))
+            bps = max(bps, neural)
+        }
+        if let dom = probe["dominance"] as? [String: Any],
+           let verdict = dom["effectiveVerdict"] as? String
+        {
+            if verdict == "block" {
+                bps = max(bps, 8500)
+            } else if verdict == "prompt" {
+                bps = max(bps, 4500)
+            }
+        }
+        return min(bps, 10_000)
+    }
+
+    func scoreApprovalViaZealotAsync(
+        approvalId: String,
+        toolName: String,
+        summary: String,
+        command: String,
+        fallbackBps: UInt32
+    ) {
+        guard pmc_zealot_is_loaded() else { return }
+        let probeInput = "\(toolName): \(summary)\(command.isEmpty ? "" : "\n\(command)")"
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            guard let res = try? await self.zealotGymHost.probe(params: [
+                "text": probeInput,
+                "preset": "gate"
+            ]) else { return }
+            let scored = Self.extractGateRiskBps(from: res, fallback: fallbackBps)
+            if let idx = self.approvals.firstIndex(where: { $0.approvalId == approvalId }) {
+                self.approvals[idx].broker.risk_bps = scored
+                self.wakeRenderLoop()
+            }
+        }
+    }
+
+    func makePendingApproval(
+        approvalId: String,
+        toolName: String,
+        summary: String,
+        command: String = "",
+        riskBps: UInt32? = nil
+    ) -> PendingApproval {
+        let initialRisk = riskBps ?? Self.heuristicApprovalRiskBps(toolName: toolName, summary: summary, command: command)
+        let numId = Self.makeApprovalNumericId(approvalId, fallbackSeq: &nextApprovalSeq)
+        let broker = cui3d_bridge_zeratul_approval_init(numId, initialRisk)
+        if riskBps == nil {
+            scoreApprovalViaZealotAsync(
+                approvalId: approvalId,
+                toolName: toolName,
+                summary: summary,
+                command: command,
+                fallbackBps: initialRisk
+            )
+        }
+        return PendingApproval(
+            approvalId: approvalId,
+            numericId: numId,
+            toolName: toolName,
+            summary: summary,
+            command: command,
+            broker: broker
+        )
+    }
+
+    func resetFenwickIndex() {
+        cui3d_bridge_zeratul_fenwick_clear(
+            &fenwickTree,
+            fenwickTree.count,
+            &fenwickHeights,
+            fenwickHeights.count
+        )
+        fenwickSyncedCount = 0
+    }
+
+    static func mapToolKindCode(_ name: String) -> UInt32 {
+        let lower = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        switch lower {
+        case "read", "read_file", "view_file": return CUI3D_ZTOOL_READ
+        case "glob", "find_by_name": return CUI3D_ZTOOL_GLOB
+        case "grep", "grep_search", "rg": return CUI3D_ZTOOL_GREP
+        case "list", "ls", "list_dir": return CUI3D_ZTOOL_LIST
+        case "bash", "run_command", "exec": return CUI3D_ZTOOL_BASH
+        case "edit", "edit_file", "patch": return CUI3D_ZTOOL_EDIT
+        case "write", "write_file": return CUI3D_ZTOOL_WRITE
+        default: return CUI3D_ZTOOL_OTHER
+        }
+    }
+
+    func ingestExploratoryToolStep(
+        id: String,
+        name: String,
+        summary: String,
+        output: String = "",
+        status: String = "ok",
+        rawCommand: String? = nil,
+        firstSeenAt: CFTimeInterval? = nil
+    ) {
+        let seen = firstSeenAt ?? CACurrentMediaTime()
+        let nextToolCode = Self.mapToolKindCode(name)
+        let formattedSum = Self.formatToolSummary(name: name, summary: rawCommand ?? summary)
+        let stepLine = formattedSum.isEmpty ? name : "\(name) · \(formattedSum)"
+        if let existingIdx = nodes.firstIndex(where: { $0.id == id }) {
+            nodes[existingIdx].toolName = name
+            if !formattedSum.isEmpty {
+                nodes[existingIdx].toolSummary = formattedSum
+            }
+            if let fullCmd = rawCommand, !fullCmd.isEmpty {
+                nodes[existingIdx].text = fullCmd
+            }
+            nodes[existingIdx].toolStatus = status
+            if !output.isEmpty {
+                nodes[existingIdx].toolOutput = String(output.prefix(1200))
+            }
+            nodes[existingIdx].layoutWidth = 0
+            nodes[existingIdx].layoutTextLen = -1
+            wakeRenderLoop()
+            return
+        }
+        if let lastIdx = nodes.indices.last,
+           nodes[lastIdx].kind == .tool,
+           cui3d_bridge_zeratul_is_exploratory_tool(Self.mapToolKindCode(nodes[lastIdx].toolName)),
+           cui3d_bridge_zeratul_should_coalesce_burst(CUI3D_ZTURN_TOOL_BURST, nextToolCode)
+        {
+            nodes[lastIdx].burstCount += 1
+            nodes[lastIdx].burstSteps.append(stepLine)
+            nodes[lastIdx].toolName = name
+            nodes[lastIdx].toolSummary = formattedSum
+            nodes[lastIdx].toolStatus = status
+            if !output.isEmpty {
+                let merged = nodes[lastIdx].toolOutput.isEmpty
+                    ? output
+                    : (nodes[lastIdx].toolOutput + "\n" + output)
+                nodes[lastIdx].toolOutput = String(merged.suffix(1200))
+            }
+            nodes[lastIdx].text = "Explored \(nodes[lastIdx].burstCount) steps"
+            nodes[lastIdx].layoutWidth = 0
+            nodes[lastIdx].layoutTextLen = -1
+            wakeRenderLoop()
+            return
+        }
+        nodes.append(TranscriptNode(
+            id: id,
+            kind: .tool,
+            text: rawCommand ?? (formattedSum.isEmpty ? name : formattedSum),
+            toolName: name,
+            toolSummary: formattedSum,
+            toolOutput: String(output.prefix(1200)),
+            toolStatus: status,
+            burstCount: 1,
+            burstSteps: [stepLine],
+            firstSeenAt: seen
+        ))
+        wakeRenderLoop()
+    }
+
+    func ingestDiffCard(
+        id: String,
+        filePath: String,
+        added: Int,
+        removed: Int,
+        patch: String,
+        firstSeenAt: CFTimeInterval? = nil
+    ) {
+        let seen = firstSeenAt ?? CACurrentMediaTime()
+        let cleanPath = filePath.isEmpty ? "patch.diff" : filePath
+        if let idx = nodes.firstIndex(where: { $0.id == id }) {
+            nodes[idx].diffFilePath = cleanPath
+            nodes[idx].diffAdded = max(0, added)
+            nodes[idx].diffRemoved = max(0, removed)
+            nodes[idx].text = String(patch.prefix(1600))
+            nodes[idx].layoutTextLen = -1
+        } else {
+            nodes.append(TranscriptNode(
+                id: id,
+                kind: .diff,
+                text: String(patch.prefix(1600)),
+                diffFilePath: cleanPath,
+                diffAdded: max(0, added),
+                diffRemoved: max(0, removed),
+                expanded: false,
+                firstSeenAt: seen
+            ))
+        }
+        wakeRenderLoop()
+    }
+
+    func openSession(hostId: String, sessionId: String) async {
+        idleSessionPrewarmTask?.cancel()
+        idleSessionPrewarmTask = nil
+        if let old = activeStreamId {
+            serverLink.closeSseStream(streamId: old)
+            activeStreamId = nil
+        }
+        activeHostId = hostId
+        activeSessionId = sessionId
+        activeActivity = "Loading..."
+        nodes = []
+        approvals = []
+        resetFenwickIndex()
+        lastSeq = 0
+        wakeRenderLoop()
+
+        do {
+            var serverMetaStatus: String?
+            async let metaReq = serverLink.performAuthenticatedRequest(
+                hostId: hostId, method: "GET", path: "/api/session/\(sessionId)", query: nil, body: nil, timeoutMs: 6000
+            )
+            async let logReq = serverLink.performAuthenticatedRequest(
+                hostId: hostId,
+                method: "GET",
+                path: "/api/session/\(sessionId)/log",
+                query: ["after": "0", "follow": "false"],
+                body: nil,
+                timeoutMs: 8000
+            )
+            let (metaResp, logResp) = try await (metaReq, logReq)
+            if metaResp.status >= 200 && metaResp.status < 300,
+               let data = metaResp.body.data(using: .utf8),
+               let meta = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            {
+                activeSessionTitle = (meta["title"] as? String) ?? "Zeratul"
+                let st = (meta["status"] as? String) ?? "idle"
+                serverMetaStatus = st
+                sessionStatus = st
+                let metaIsCloud = Self.isCloudModelMetadata(meta)
+                let wantCloud = metaIsCloud || computeTarget == "cloud" || computeTarget == "tee"
+                activeSessionUsingCloud = wantCloud
+                let metaModel = ((meta["model"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if computeTarget == "tee" {
+                    activeCloudModelId = Self.cloudPq4aModelId
+                } else if computeTarget == "cloud" {
+                    activeCloudModelId = Self.cloudFastPq4aModelId
+                } else if metaModel == Self.cloudPq4aModelId || metaModel == Self.cloudFastPq4aModelId {
+                    activeCloudModelId = Self.cloudFastPq4aModelId
+                }
+                turnStartedAt = (sessionStatus == "running") ? CACurrentMediaTime() : nil
+                if sessionStatus != "running" {
+                    let metaStrategy = ((meta["executionStrategy"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let metaEffort = ((meta["reasoningEffort"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let targetModel = wantCloud ? activeCloudModelId : Self.zeratulModelId
+                    let needsRepair = (metaModel != targetModel)
+                        || (metaStrategy != "zeratul-crafted")
+                        || (metaEffort == "xhigh" || metaEffort == "high" || metaEffort.isEmpty)
+                    if needsRepair {
+                        var repairCfg: [String: Any] = [
+                            "model": targetModel,
+                            "provider": wantCloud ? "openagents" : "psionic-local",
+                            "executionStrategy": "zeratul-crafted"
+                        ]
+                        if metaEffort == "xhigh" || metaEffort.isEmpty {
+                            repairCfg["reasoningEffort"] = "auto"
+                        }
+                        if let rd = try? JSONSerialization.data(withJSONObject: repairCfg),
+                           let rs = String(data: rd, encoding: .utf8)
+                        {
+                            let link = serverLink
+                            Task {
+                                _ = try? await link.performAuthenticatedRequest(
+                                    hostId: hostId,
+                                    method: "POST",
+                                    path: "/api/session/\(sessionId)/config",
+                                    query: nil,
+                                    body: rs,
+                                    timeoutMs: 6000
+                                )
+                            }
+                        }
+                    }
+                }
+                if let rawApprs = meta["pendingApprovals"] as? [[String: Any]] {
+                    approvals = rawApprs.compactMap { a in
+                        guard let aid = a["approvalID"] as? String, !aid.isEmpty else { return nil }
+                        return self.makePendingApproval(
+                            approvalId: aid,
+                            toolName: (a["toolName"] as? String) ?? "tool",
+                            summary: (a["summary"] as? String) ?? "Permission requested",
+                            command: (a["rawArgs"] as? String) ?? ""
+                        )
+                    }
+                }
+            }
+
+            if logResp.status >= 200 && logResp.status < 300 {
+                let entries = Self.parseSseJsonEntries(from: logResp.body)
+                applyLogEntries(entries, isInitialHydration: true)
+            }
+            if let st = serverMetaStatus, st == "idle" || st == "error" || st == "stopped" {
+                settleStreaming()
+                sessionStatus = st
+                turnStartedAt = nil
+            }
+
+            let sid = "zg_\(UUID().uuidString.prefix(12))"
+            activeStreamId = sid
+            try await serverLink.openSseStream(
+                streamId: sid,
+                hostId: hostId,
+                path: "/api/session/\(sessionId)/log",
+                query: ["after": "\(lastSeq)", "follow": "true"]
+            )
+            activeActivity = ""
+            isFollowingTail = true
+            scrollToBottomActive = true
+        } catch {
+            activeActivity = ""
+            appendErrorNode(error.localizedDescription)
+        }
+    }
+
+    static func extractServerErrorMessage(from body: String) -> String? {
+        guard let data = body.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return nil }
+        for key in ["message", "error", "detail"] {
+            if let s = (obj[key] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !s.isEmpty {
+                return s.count > 260 ? String(s.prefix(257)) + "..." : s
+            }
+        }
+        return nil
+    }
+
+    func truncatedText(_ text: String, style: Cui3dGlyphAtlas.Style, maxWidth: Float) -> String {
+        guard maxWidth > 12, let atlas else { return maxWidth > 12 ? text : "" }
+        if atlas.measureWidth(text, style: style) <= maxWidth { return text }
+        let ellipsis = "..."
+        let ellW = atlas.measureWidth(ellipsis, style: style)
+        var out = ""
+        var width: Float = 0
+        for ch in text {
+            let s = String(ch)
+            let cw = atlas.measureWidth(s, style: style)
+            if width + cw + ellW > maxWidth { break }
+            out.append(ch)
+            width += cw
+        }
+        return out.isEmpty ? ellipsis : out + ellipsis
+    }
+
+    static func shouldFallbackLocalToCloudPq4a(status: Int, detail: String?) -> Bool {
+        if status == 401 || status == 403 || status == 409 { return false }
+        let lower = (detail ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if lower.contains("unauthorized")
+            || lower.contains("invalid bearer")
+            || lower.contains("not paired")
+            || lower.contains("already exists")
+            || lower.contains("servershuttingdown")
+        {
+            return false
+        }
+        if status == 400 || status == 408 || status == 429 || status >= 500 || status == 0 {
+            if lower.isEmpty {
+                return status >= 500 || status == 408 || status == 0
+            }
+            let markers = [
+                "local metal gpu busy",
+                "heavy metal lock",
+                "psionic-metal-heavy.lock",
+                "no local psionic model",
+                "gpu queue wedged",
+                "failed to launch",
+                "insufficient gpu vram",
+                "cuda_error_out_of_memory",
+                "out of memory",
+                "econnrefused",
+                "connection refused",
+                "127.0.0.1:8093",
+                "localhost:8093",
+                "fetch failed",
+                "timed out",
+                "timeout",
+                "local psionic server",
+                "psionic-qwen4-serve"
+            ]
+            if markers.contains(where: { lower.contains($0) }) {
+                return true
+            }
+            if status == 502 || status == 503 || status == 504 {
+                return true
+            }
+        }
+        return false
+    }
+
+    static func buildSessionCreatePayload(
+        sessionId: String,
+        title: String,
+        useCloud: Bool,
+        cloudModel: String = PureGpuZeratulViewController.cloudFastPq4aModelId
+    ) -> [String: Any] {
+        if useCloud {
+            return [
+                "sessionID": sessionId,
+                "title": title,
+                "permissionMode": "bypassPermissions",
+                "reasoningEffort": "auto",
+                "model": cloudModel,
+                "provider": "openagents",
+                "executionStrategy": "zeratul-crafted"
+            ]
+        }
+        return [
+            "sessionID": sessionId,
+            "title": title,
+            "permissionMode": "bypassPermissions",
+            "reasoningEffort": "auto",
+            "model": Self.zeratulModelId,
+            "executionStrategy": "zeratul-crafted"
+        ]
+    }
+
+    static func isCloudModelMetadata(_ meta: [String: Any]) -> Bool {
+        let model = ((meta["model"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let provider = ((meta["provider"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if model.hasPrefix("openagents/") || model.hasPrefix("confidential/") || model == "pq4a-confidential" {
+            return true
+        }
+        return provider == "openagents"
+    }
+
+    func setComputeTarget(_ next: String) {
+        guard ["auto", "local", "cloud", "tee"].contains(next) else { return }
+        computeTarget = next
+        UserDefaults.standard.set(next, forKey: Self.computeTargetDefaultsKey)
+        if next == "cloud" {
+            activeSessionUsingCloud = true
+            activeCloudModelId = Self.cloudFastPq4aModelId
+        } else if next == "tee" {
+            activeSessionUsingCloud = true
+            activeCloudModelId = Self.cloudPq4aModelId
+        } else if next == "local" {
+            activeSessionUsingCloud = false
+        }
+        if let hid = activeHostId, let sid = activeSessionId {
+            let wantCloud = (next == "cloud" || next == "tee")
+            let targetCloudModel = (next == "tee") ? Self.cloudPq4aModelId : Self.cloudFastPq4aModelId
+            Task { @MainActor in
+                if wantCloud {
+                    _ = await self.switchActiveSessionToCloudPq4a(
+                        hostId: hid,
+                        sessionId: sid,
+                        preferredModel: targetCloudModel,
+                        allowSecondaryTierFallback: next != "tee"
+                    )
+                } else if next == "local" {
+                    let cfg: [String: Any] = [
+                        "model": Self.zeratulModelId,
+                        "provider": "psionic-local",
+                        "executionStrategy": "zeratul-crafted",
+                        "reasoningEffort": "auto"
+                    ]
+                    if let d = try? JSONSerialization.data(withJSONObject: cfg),
+                       let s = String(data: d, encoding: .utf8)
+                    {
+                        _ = try? await self.serverLink.performAuthenticatedRequest(
+                            hostId: hid,
+                            method: "POST",
+                            path: "/api/session/\(sid)/config",
+                            query: nil,
+                            body: s,
+                            timeoutMs: 12000
+                        )
+                    }
+                    self.activeSessionUsingCloud = false
+                }
+            }
+        }
+    }
+
+    func switchActiveSessionToCloudPq4a(
+        hostId: String,
+        sessionId: String,
+        preferredModel: String? = nil,
+        allowSecondaryTierFallback: Bool = true
+    ) async -> Bool {
+        let primaryModel = preferredModel ?? preferredCloudModelForTarget
+        let candidates: [String] = (allowSecondaryTierFallback && primaryModel != Self.cloudPq4aModelId)
+            ? [primaryModel, Self.cloudPq4aModelId]
+            : [primaryModel]
+
+        for candidate in candidates {
+            let cfg: [String: Any] = [
+                "model": candidate,
+                "provider": "openagents",
+                "executionStrategy": "zeratul-crafted",
+                "reasoningEffort": "auto"
+            ]
+            if let d = try? JSONSerialization.data(withJSONObject: cfg),
+               let s = String(data: d, encoding: .utf8),
+               let res = try? await serverLink.performAuthenticatedRequest(
+                   hostId: hostId,
+                   method: "POST",
+                   path: "/api/session/\(sessionId)/config",
+                   query: nil,
+                   body: s,
+                   timeoutMs: 12000
+               ),
+               res.status >= 200 && res.status < 300
+            {
+                activeSessionUsingCloud = true
+                activeCloudModelId = candidate
+                return true
+            }
+        }
+
+        for candidate in candidates {
+            let clientId = "ses_\(Int64(Date().timeIntervalSince1970 * 1000))_\(Int.random(in: 1000...9999))"
+            let createObj = Self.buildSessionCreatePayload(
+                sessionId: clientId,
+                title: activeSessionTitle.isEmpty ? "Zeratul thread" : activeSessionTitle,
+                useCloud: true,
+                cloudModel: candidate
+            )
+            if let cd = try? JSONSerialization.data(withJSONObject: createObj),
+               let cs = String(data: cd, encoding: .utf8),
+               let cres = try? await serverLink.performAuthenticatedRequest(
+                   hostId: hostId,
+                   method: "POST",
+                   path: "/api/session",
+                   query: nil,
+                   body: cs,
+                   timeoutMs: 18000
+               ),
+               cres.status >= 200 && cres.status < 300
+            {
+                var newId = clientId
+                if let d = cres.body.data(using: .utf8),
+                   let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+                   let serverId = obj["id"] as? String ?? obj["sessionID"] as? String
+                {
+                    newId = serverId
+                }
+                activeCloudModelId = candidate
+                await connectFreshSessionStream(
+                    hostId: hostId,
+                    sessionId: newId,
+                    title: activeSessionTitle.isEmpty ? "Zeratul thread" : activeSessionTitle,
+                    usingCloud: true,
+                    preserveOptimisticNodes: true
+                )
+                return true
+            }
+        }
+        return false
+    }
+
+    func startNewSessionAndOptionallySend(_ prompt: String?) async {
+        reloadHostsFromVault()
+        guard let hostId = activeHostId ?? hosts.first?.hostId else {
+            sessionStatus = "error"
+            turnStartedAt = nil
+            activeActivity = ""
+            appendErrorNode("No Mac paired. Open Menu -> Pair to connect.")
+            return
+        }
+        if hosts.first(where: { $0.hostId == hostId })?.reachability != "connected" {
+            activeActivity = "Connecting..."
+            _ = await serverLink.raceHosts(targetHostId: hostId)
+            reloadHostsFromVault()
+        }
+        if prompt == nil {
+            if let old = activeStreamId {
+                serverLink.closeSseStream(streamId: old)
+                activeStreamId = nil
+            }
+            activeSessionId = nil
+            activeSessionTitle = "Zeratul"
+            activeSessionUsingCloud = (computeTarget == "cloud" || computeTarget == "tee")
+            activeCloudModelId = preferredCloudModelForTarget
+            nodes = []
+            approvals = []
+            resetFenwickIndex()
+            lastSeq = 0
+            scrollY = 0
+            scrollVel = 0
+            sessionStatus = "idle"
+            turnStartedAt = nil
+            wakeRenderLoop()
+        }
+        let clientId = "ses_\(Int64(Date().timeIntervalSince1970 * 1000))_\(Int.random(in: 1000...9999))"
+        let titleStr = prompt.map { String($0.prefix(40)) } ?? "Zeratul thread"
+        let preferCloudInitially = (computeTarget == "cloud" || computeTarget == "tee")
+        let initialCloudModel = preferredCloudModelForTarget
+        let initialBodyObj = Self.buildSessionCreatePayload(
+            sessionId: clientId,
+            title: titleStr,
+            useCloud: preferCloudInitially,
+            cloudModel: initialCloudModel
+        )
+        guard let bodyData = try? JSONSerialization.data(withJSONObject: initialBodyObj),
+              let bodyStr = String(data: bodyData, encoding: .utf8)
+        else { return }
+
+        activeActivity = preferCloudInitially ? "Connecting Cloud PQ4A..." : "Starting..."
+        var usedCloudFallback = preferCloudInitially
+        var finalRes: (status: Int, body: String)?
+        do {
+            let res = try await serverLink.performAuthenticatedRequest(
+                hostId: hostId, method: "POST", path: "/api/session", query: nil, body: bodyStr, timeoutMs: 25000
+            )
+            if res.status >= 200 && res.status < 300 {
+                if preferCloudInitially { activeCloudModelId = initialCloudModel }
+                finalRes = (res.status, res.body)
+            } else {
+                let detail = Self.extractServerErrorMessage(from: res.body)
+                if !preferCloudInitially && computeTarget == "auto" && Self.shouldFallbackLocalToCloudPq4a(status: res.status, detail: detail) {
+                    activeActivity = "Local busy · Switching to Cloud PQ4A..."
+                    for candidate in [Self.cloudFastPq4aModelId, Self.cloudPq4aModelId] {
+                        let cloudId = "ses_\(Int64(Date().timeIntervalSince1970 * 1000))_\(Int.random(in: 1000...9999))"
+                        let fbObj = Self.buildSessionCreatePayload(sessionId: cloudId, title: titleStr, useCloud: true, cloudModel: candidate)
+                        if let fbData = try? JSONSerialization.data(withJSONObject: fbObj),
+                           let fbStr = String(data: fbData, encoding: .utf8),
+                           let fbRes = try? await serverLink.performAuthenticatedRequest(
+                               hostId: hostId, method: "POST", path: "/api/session", query: nil, body: fbStr, timeoutMs: 20000
+                           ),
+                           fbRes.status >= 200 && fbRes.status < 300
+                        {
+                            usedCloudFallback = true
+                            activeCloudModelId = candidate
+                            finalRes = (fbRes.status, fbRes.body)
+                            break
+                        }
+                    }
+                    if finalRes == nil { finalRes = (res.status, res.body) }
+                } else if preferCloudInitially && computeTarget == "cloud" {
+                    let teeId = "ses_\(Int64(Date().timeIntervalSince1970 * 1000))_\(Int.random(in: 1000...9999))"
+                    let teeObj = Self.buildSessionCreatePayload(sessionId: teeId, title: titleStr, useCloud: true, cloudModel: Self.cloudPq4aModelId)
+                    if let td = try? JSONSerialization.data(withJSONObject: teeObj),
+                       let ts = String(data: td, encoding: .utf8),
+                       let tRes = try? await serverLink.performAuthenticatedRequest(
+                           hostId: hostId, method: "POST", path: "/api/session", query: nil, body: ts, timeoutMs: 20000
+                       ),
+                       tRes.status >= 200 && tRes.status < 300
+                    {
+                        activeCloudModelId = Self.cloudPq4aModelId
+                        finalRes = (tRes.status, tRes.body)
+                    } else {
+                        finalRes = (res.status, res.body)
+                    }
+                } else {
+                    finalRes = (res.status, res.body)
+                }
+            }
+        } catch {
+            if !preferCloudInitially && computeTarget == "auto" && Self.shouldFallbackLocalToCloudPq4a(status: 0, detail: error.localizedDescription) {
+                activeActivity = "Local unreachable · Switching to Cloud PQ4A..."
+                for candidate in [Self.cloudFastPq4aModelId, Self.cloudPq4aModelId] {
+                    let cloudId = "ses_\(Int64(Date().timeIntervalSince1970 * 1000))_\(Int.random(in: 1000...9999))"
+                    let fbObj = Self.buildSessionCreatePayload(sessionId: cloudId, title: titleStr, useCloud: true, cloudModel: candidate)
+                    if let fbData = try? JSONSerialization.data(withJSONObject: fbObj),
+                       let fbStr = String(data: fbData, encoding: .utf8),
+                       let fbRes = try? await serverLink.performAuthenticatedRequest(
+                           hostId: hostId, method: "POST", path: "/api/session", query: nil, body: fbStr, timeoutMs: 20000
+                       ),
+                       fbRes.status >= 200 && fbRes.status < 300
+                    {
+                        usedCloudFallback = true
+                        activeCloudModelId = candidate
+                        finalRes = (fbRes.status, fbRes.body)
+                        break
+                    }
+                }
+            }
+            if finalRes == nil {
+                sessionStatus = "idle"
+                turnStartedAt = nil
+                activeActivity = ""
+                appendErrorNode(error.localizedDescription)
+                return
+            }
+        }
+
+        guard let settled = finalRes else { return }
+        guard settled.status >= 200 && settled.status < 300 else {
+            sessionStatus = "idle"
+            turnStartedAt = nil
+            activeActivity = ""
+            if let detail = Self.extractServerErrorMessage(from: settled.body) {
+                appendErrorNode("Could not start thread (HTTP \(settled.status)): \(detail)")
+            } else {
+                appendErrorNode("Could not start thread (HTTP \(settled.status))")
+            }
+            return
+        }
+        var newId = clientId
+        var serverReportedCloud = usedCloudFallback
+        var resolvedTitle = titleStr
+        if let d = settled.body.data(using: .utf8),
+           let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any]
+        {
+            if let serverId = obj["id"] as? String ?? obj["sessionID"] as? String {
+                newId = serverId
+            }
+            if let serverTitle = (obj["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !serverTitle.isEmpty
+            {
+                resolvedTitle = serverTitle
+            }
+            if Self.isCloudModelMetadata(obj) {
+                serverReportedCloud = true
+            }
+        }
+        await connectFreshSessionStream(
+            hostId: hostId,
+            sessionId: newId,
+            title: resolvedTitle,
+            usingCloud: serverReportedCloud
+        )
+        if let p = prompt, !p.isEmpty {
+            await dispatchSinglePromptSerial(p)
+        }
+        Task { @MainActor in
+            await self.refreshHostsAndSessions(preserveCurrent: true)
+        }
+    }
+
+    func sendPromptToActiveSession(_ text: String) async {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        pendingPromptQueue.append(trimmed)
+        guard !isDrainingPrompts else { return }
+        isDrainingPrompts = true
+        defer { isDrainingPrompts = false }
+
+        while !pendingPromptQueue.isEmpty {
+            let nextPrompt = pendingPromptQueue.removeFirst()
+            await dispatchSinglePromptSerial(nextPrompt)
+        }
+    }
+
+    func dispatchSinglePromptSerial(_ trimmed: String) async {
+        lastUserPrompt = trimmed
+        didAutoFallbackCurrentTurn = false
+
+        if activeSessionId == nil, let inFlight = idleSessionPrewarmTask {
+            await inFlight.value
+        }
+        if activeSessionId == nil {
+            await startNewSessionAndOptionallySend(trimmed)
+            return
+        }
+        guard let hostId = activeHostId, let sessionId = activeSessionId else { return }
+
+        nodes.append(TranscriptNode(
+            id: "opt_user_\(Int64(Date().timeIntervalSince1970 * 1000))",
+            kind: .user,
+            text: trimmed
+        ))
+        sessionStatus = "running"
+        turnStartedAt = CACurrentMediaTime()
+        activeActivity = activeSessionUsingCloud ? "Thinking · Cloud PQ4A..." : "Thinking..."
+        isFollowingTail = true
+        scrollToBottomActive = true
+        wakeRenderLoop()
+
+        let safePrompt = await scrubPromptViaZealot(trimmed)
+        let wireModel = activeSessionUsingCloud ? activeCloudModelId : Self.zeratulModelId
+        let makeBody = { (targetModel: String) -> String? in
+            let msgId = "msg_\(UUID().uuidString.prefix(12))"
+            let payload: [String: Any] = [
+                "prompt": safePrompt,
+                "model": targetModel,
+                "permissionMode": "bypassPermissions",
+                "clientMessageId": msgId,
+                "metadata": [
+                    "clientMessageId": msgId,
+                    "source": "psionic-mobile",
+                    "model": targetModel
+                ]
+            ]
+            guard let d = try? JSONSerialization.data(withJSONObject: payload) else { return nil }
+            return String(data: d, encoding: .utf8)
+        }
+        guard let bodyStr = makeBody(wireModel) else { return }
+
+        do {
+            let res = try await serverLink.performAuthenticatedRequest(
+                hostId: hostId,
+                method: "POST",
+                path: "/api/session/\(sessionId)/prompt",
+                query: nil,
+                body: bodyStr,
+                timeoutMs: 20000
+            )
+            if res.status < 200 || res.status >= 300 {
+                let detail = Self.extractServerErrorMessage(from: res.body)
+                if !activeSessionUsingCloud && computeTarget == "auto" && Self.shouldFallbackLocalToCloudPq4a(status: res.status, detail: detail) {
+                    didAutoFallbackCurrentTurn = true
+                    activeActivity = "Switching to Cloud PQ4A..."
+                    if await switchActiveSessionToCloudPq4a(hostId: hostId, sessionId: sessionId),
+                       let activeSid = activeSessionId,
+                       let retryBody = makeBody(activeCloudModelId),
+                       let retryRes = try? await serverLink.performAuthenticatedRequest(
+                           hostId: hostId,
+                           method: "POST",
+                           path: "/api/session/\(activeSid)/prompt",
+                           query: nil,
+                           body: retryBody,
+                           timeoutMs: 20000
+                       ),
+                       retryRes.status >= 200 && retryRes.status < 300
+                    {
+                        activeActivity = "Thinking · Cloud PQ4A..."
+                        return
+                    }
+                }
+                sessionStatus = "error"
+                turnStartedAt = nil
+                activeActivity = ""
+                if let detail {
+                    appendErrorNode("Send failed (HTTP \(res.status)): \(detail)")
+                } else {
+                    appendErrorNode("Send failed (HTTP \(res.status))")
+                }
+            }
+        } catch {
+            if !activeSessionUsingCloud && computeTarget == "auto" && Self.shouldFallbackLocalToCloudPq4a(status: 0, detail: error.localizedDescription) {
+                didAutoFallbackCurrentTurn = true
+                activeActivity = "Switching to Cloud PQ4A..."
+                if await switchActiveSessionToCloudPq4a(hostId: hostId, sessionId: sessionId),
+                   let activeSid = activeSessionId,
+                   let retryBody = makeBody(activeCloudModelId),
+                   let retryRes = try? await serverLink.performAuthenticatedRequest(
+                       hostId: hostId,
+                       method: "POST",
+                       path: "/api/session/\(activeSid)/prompt",
+                       query: nil,
+                       body: retryBody,
+                       timeoutMs: 20000
+                   ),
+                   retryRes.status >= 200 && retryRes.status < 300
+                {
+                    activeActivity = "Thinking · Cloud PQ4A..."
+                    return
+                }
+            }
+            sessionStatus = "error"
+            turnStartedAt = nil
+            activeActivity = ""
+            appendErrorNode(error.localizedDescription)
+        }
+    }
+
+    func abortActiveTurn() async {
+        guard let hostId = activeHostId, let sessionId = activeSessionId else { return }
+        activeActivity = "Stopping..."
+        _ = try? await serverLink.performAuthenticatedRequest(
+            hostId: hostId, method: "POST", path: "/api/session/\(sessionId)/abort", query: nil, body: "{}", timeoutMs: 8000
+        )
+        sessionStatus = "idle"
+        turnStartedAt = nil
+        activeActivity = ""
+    }
+
+    @discardableResult
+    func trySettleApprovalSync(approvalId: String, decision: String, epoch: UInt64? = nil) -> Bool {
+        guard let idx = approvals.firstIndex(where: { $0.approvalId == approvalId }) else {
+            return false
+        }
+        return trySettleApprovalAtIndex(idx, decision: decision, epoch: epoch)
+    }
+
+    func trySettleApprovalAtIndex(_ index: Int, decision: String, epoch: UInt64? = nil) -> Bool {
+        guard index >= 0 && index < approvals.count else { return false }
+        let decCode: UInt32 = (decision == "allow") ? CUI3D_ZAPPROVAL_ALLOWED : CUI3D_ZAPPROVAL_DENIED
+        let ep: UInt64
+        if let explicitEpoch = epoch {
+            ep = explicitEpoch
+        } else {
+            ep = nextApprovalEpoch
+            nextApprovalEpoch &+= 1
+        }
+        let won = cui3d_bridge_zeratul_approval_settle(
+            &approvals[index].broker,
+            approvals[index].numericId,
+            decCode,
+            ep
+        )
+        if won {
+            wakeRenderLoop()
+        }
+        return won
+    }
+
+    func settleApproval(index: Int, decision: String) async {
+        guard index < approvals.count else { return }
+        guard trySettleApprovalAtIndex(index, decision: decision) else { return }
+        let aid = approvals[index].approvalId
+        if let hostId = activeHostId, let sessionId = activeSessionId {
+            _ = try? await serverLink.settlePushApproval(
+                hostId: hostId,
+                sessionId: sessionId,
+                approvalId: aid,
+                decision: decision,
+                inlineReplyText: nil
+            )
+        }
+        approvals.removeAll { $0.approvalId == aid }
+        if approvals.isEmpty && sessionStatus == "waiting_approval" {
+            sessionStatus = "idle"
+            activeActivity = ""
+        }
+        wakeRenderLoop()
+    }
+
+    func unpairActiveHost() {
+        guard let hostId = activeHostId else {
+            onRequirePairRoot?()
+            return
+        }
+        if let sid = activeStreamId {
+            serverLink.closeSseStream(streamId: sid)
+            activeStreamId = nil
+        }
+        serverLink.removeHost(hostId: hostId)
+        reloadHostsFromVault()
+        menuOpen = false
+        if hosts.isEmpty {
+            onRequirePairRoot?()
+        } else {
+            Task { @MainActor in
+                await self.refreshHostsAndSessions(preserveCurrent: false)
+            }
+        }
+    }
+
+    func openPairNewMac() {
+        menuOpen = false
+        let pairVC = PureGpuPairViewController(isModal: true, serverLink: serverLink)
+        pairVC.onPairCompleted = { [weak self, weak pairVC] hostDict in
+            pairVC?.dismiss(animated: true) {
+                guard let self else { return }
+                self.reloadHostsFromVault()
+                if let newId = hostDict?["hostId"] as? String {
+                    self.activeHostId = newId
+                }
+                Task { @MainActor in
+                    await self.raceAndSync()
+                }
+            }
+        }
+        pairVC.onCancelModal = { [weak pairVC] in
+            pairVC?.dismiss(animated: true)
+        }
+        present(pairVC, animated: true)
+    }
+
+    func openComponentLab() {
+        menuOpen = false
+        let lab = PureGpuComponentLibraryViewController()
+        lab.modalPresentationStyle = .fullScreen
+        lab.modalTransitionStyle = .crossDissolve
+        lab.onDismiss = { [weak self, weak lab] in
+            lab?.dismiss(animated: true) {
+                self?.metalView?.isPaused = false
+            }
+        }
+        present(lab, animated: true)
+    }
+}

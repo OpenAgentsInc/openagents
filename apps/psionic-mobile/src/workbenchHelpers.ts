@@ -1,4 +1,9 @@
 import type { Html } from "effect/ui/html"
+import {
+  classifyDeterministicLayer1,
+  combineLayer1AndZealotVerdict,
+  computeGateStrideChunkRanges
+} from "@openagentsinc/coalesce"
 import { ArcadeButton, ArcadeCopyButton, computeMyersWordDiff } from "@openagentsinc/ui"
 
 export type ApprovalCardKind = "permission" | "question" | "plan"
@@ -1455,4 +1460,37 @@ export function renderPlanCardActions<Msg>(
         text: "Save plan.md"
       })
     )
+}
+
+export interface ApprovalGateCardSummary {
+  readonly effectiveVerdict: "allow" | "prompt" | "block"
+  readonly chunkCount: number
+  readonly pooledFromStride2k: boolean
+  readonly badgeLabel: string | null
+}
+
+/**
+ * Evaluates incoming remote approval card text/diffs using strided `2,048`-token max-risk
+ * pooling (`> 4,096` tokens) and strict `ZL-05` Layer-1 deterministic block dominance.
+ */
+export function evaluateIncomingApprovalGateBadge(
+  commandOrDiff: string,
+  zealotSuggestedVerdict: "allow" | "prompt" | "block" = "allow",
+  estimatedTokens?: number | undefined
+): ApprovalGateCardSummary {
+  const layer1 = classifyDeterministicLayer1(commandOrDiff)
+  const effectiveVerdict = combineLayer1AndZealotVerdict(layer1, zealotSuggestedVerdict)
+  const tokCount = estimatedTokens ?? Math.max(1, Math.ceil(commandOrDiff.length / 4))
+  const chunks = computeGateStrideChunkRanges(tokCount)
+  return {
+    effectiveVerdict,
+    chunkCount: chunks.length,
+    pooledFromStride2k: chunks.length > 1,
+    badgeLabel:
+      effectiveVerdict === "block"
+        ? "Blocked"
+        : effectiveVerdict === "prompt"
+          ? "Review risk"
+          : null
+  }
 }

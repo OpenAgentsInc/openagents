@@ -23,6 +23,18 @@ mkdir -p "$android_dir/app/src/main/cpp/Generated"
   --release --library \
   --header "$android_dir/app/src/main/cpp/Generated/psionic_mobile_core.h" \
   > "$android_dir/app/src/main/cpp/Generated/psionic_mobile_core.c"
+"$coax_bin" c "$repo_dir/runtime/local/coalesce/coalesce-core.coax" \
+  --release --library \
+  --header "$android_dir/app/src/main/cpp/Generated/coalesce_core.h" \
+  > "$android_dir/app/src/main/cpp/Generated/coalesce_core.c"
+"$coax_bin" c "$repo_dir/runtime/local/coalesce/edge-decoder-policy.coax" \
+  --release --library \
+  --header "$android_dir/app/src/main/cpp/Generated/edge_decoder_policy.h" \
+  > "$android_dir/app/src/main/cpp/Generated/edge_decoder_policy.c"
+"$coax_bin" c "$repo_dir/runtime/local/mobile/coalesce-ui3d-demo.coax" \
+  --release --library \
+  --header "$android_dir/app/src/main/cpp/Generated/coalesce_ui3d_demo.h" \
+  > "$android_dir/app/src/main/cpp/Generated/coalesce_ui3d_demo.c"
 "$coax_bin" c "$repo_dir/runtime/local/mobile/zealot-gym-bundle.coax" \
   --release --library \
   --header "$android_dir/app/src/main/cpp/Generated/zealot_gym_bundle.h" \
@@ -35,8 +47,12 @@ mkdir -p "$android_dir/app/src/main/cpp/Generated"
 echo "==> [2/4] Building @openagentsinc/psionic-mobile Darklit WebUI bundle..."
 PSIONIC_EMBEDDED_GENERATION="${PSIONIC_EMBEDDED_GENERATION:-1}" pnpm --dir "$app_dir" build
 rm -rf "$android_dir/app/src/main/assets/WebUI"
-mkdir -p "$android_dir/app/src/main/assets"
+mkdir -p "$android_dir/app/src/main/assets" "$android_dir/app/src/main/assets/fonts"
 cp -R "$app_dir/dist" "$android_dir/app/src/main/assets/WebUI"
+cp "$repo_dir/docs/design/psionic-typeface/fonts/PsionicSans-Variable.ttf" \
+   "$android_dir/app/src/main/assets/fonts/PsionicSans-Variable.ttf"
+cp "$repo_dir/docs/design/psionic-typeface/fonts/PsionicMono-Variable.ttf" \
+   "$android_dir/app/src/main/assets/fonts/PsionicMono-Variable.ttf"
 node -e '
 const m = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
 if (!Number.isInteger(m.embeddedGeneration) || !/^[0-9a-f]{64}$/.test(m.runtimeFingerprint ?? "")) {
@@ -44,9 +60,10 @@ if (!Number.isInteger(m.embeddedGeneration) || !/^[0-9a-f]{64}$/.test(m.runtimeF
 }
 ' "$android_dir/app/src/main/assets/WebUI/manifest.json"
 
-echo "==> [3/4] Verifying 6-target mobile bridge RPC lockstep..."
+echo "==> [3/4] Verifying Coalesce & mobile bridge RPC/SHM lockstep..."
 node "$repo_dir/scripts/check-psionic-mobile-bridge.mjs"
+node "$repo_dir/scripts/check-coalesce-bridge.mjs"
 
 echo "==> [4/4] Building app-debug.apk (arm64-v8a + x86_64 JNI .so) and running testDebugUnitTest..."
 chmod +x "$android_dir/gradlew"
-"$android_dir/gradlew" assembleDebug testDebugUnitTest --console=plain
+"$android_dir/gradlew" assembleDebug testDebugUnitTest --no-daemon --console=plain </dev/null

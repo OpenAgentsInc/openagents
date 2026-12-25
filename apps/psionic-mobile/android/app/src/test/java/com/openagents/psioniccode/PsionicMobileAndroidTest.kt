@@ -1422,7 +1422,7 @@ class PsionicMobileAndroidTest {
         assertTrue(PmcNativeBridge.voiceSurfaceLocked("--port"))
         assertTrue(PmcNativeBridge.voiceSurfaceLocked("user_id"))
         assertTrue(PmcNativeBridge.voiceSurfaceLocked("camelCase"))
-        assertTrue(PmcNativeBridge.voiceSurfaceLocked("@composerBar.ts"))
+        assertTrue(PmcNativeBridge.voiceSurfaceLocked("@zeratulMode.ts"))
         assertTrue(PmcNativeBridge.voiceSurfaceLocked("0.7.0"))
         assertTrue(PmcNativeBridge.voiceSurfaceLocked("not"))
         assertTrue(PmcNativeBridge.voiceSurfaceLocked("don't"))
@@ -1435,7 +1435,7 @@ class PsionicMobileAndroidTest {
         val codeCleaned = PmcNativeBridge.voiceCleanText(
             rawText = "slash plan um check snake case user id and camel case host id dash dash port 8080",
             styleMode = PmcNativeBridge.VOICE_STYLE_CODE,
-            workspacePathsNl = "apps/psionic-mobile/src/composerBar.ts"
+            workspacePathsNl = "apps/psionic-mobile/src/zeratulMode.ts"
         )
         assertTrue("Expected /plan in '$codeCleaned'", codeCleaned.contains("/plan"))
         assertTrue("Expected user_id in '$codeCleaned'", codeCleaned.contains("user_id"))
@@ -1445,14 +1445,14 @@ class PsionicMobileAndroidTest {
         assertFalse("Expected filler 'um' stripped in '$codeCleaned'", Regex("\\bum\\b", RegexOption.IGNORE_CASE).containsMatchIn(codeCleaned))
 
         val fileMentionCleaned = PmcNativeBridge.voiceCleanText(
-            rawText = "inspect at composer bar dot ts",
+            rawText = "inspect at workspace controls dot ts",
             styleMode = PmcNativeBridge.VOICE_STYLE_CODE,
-            workspacePathsNl = "apps/psionic-mobile/src/composerBar.ts\napps/psionic-mobile/src/zeratulMode.ts"
+            workspacePathsNl = "apps/psionic-mobile/src/workspaceControls.ts\napps/psionic-mobile/src/zeratulMode.ts"
         )
         assertTrue(
             "Expected @file mention resolved in '$fileMentionCleaned'",
-            fileMentionCleaned.contains("@apps/psionic-mobile/src/composerBar.ts") ||
-                fileMentionCleaned.contains("@composerBar.ts")
+            fileMentionCleaned.contains("@apps/psionic-mobile/src/workspaceControls.ts") ||
+                fileMentionCleaned.contains("@workspaceControls.ts")
         )
 
         val negationCleaned = PmcNativeBridge.voiceCleanText(

@@ -10,6 +10,16 @@
  * single primary button per view, and `@openagentsinc/ui` primitives (`RingGlyph`, `ArcadeButton`, `Drawer`).
  */
 import type { Html } from "effect/ui/html"
+import {
+  coerceZeratulUiMode,
+  loadZeratulPersistedUiMode,
+  saveZeratulPersistedUiMode,
+  ZERATUL_DEFAULT_UI_MODE,
+  ZERATUL_MODE_PERMISSION_UI as COALESCE_ZERATUL_MODE_PERMISSION_UI,
+  ZERATUL_MODE_PERMISSION_WIRE as COALESCE_ZERATUL_MODE_PERMISSION_WIRE,
+  ZERATUL_UI_MODE_STORAGE_KEY_V1,
+  ZERATUL_UI_MODE_STORAGE_KEY_V2
+} from "@openagentsinc/coalesce"
 import { ArcadeButton, Drawer, Icon, InlinePair, RingGlyph, Row, RowList } from "@openagentsinc/ui"
 import {
   type MobileOtaStatus,
@@ -22,7 +32,6 @@ import {
   VOICE_MODEL_WHISPER_SMALL_ID,
   VOICE_MODEL_WHISPER_TINY_ID
 } from "./bridge.ts"
-import { computeComposerTextareaHeightPx } from "./composerBar.ts"
 import {
   DEFAULT_VOICE_SETTINGS,
   formatDictationTimerMmSs,
@@ -32,52 +41,66 @@ import {
   type VoiceLanguageCode,
   ZERO_WAVEFORM_BARS_Q8
 } from "./voiceDictationController.ts"
-import { isLocalOrZeratulModel, PSIONIC_ZERATUL_MODEL_ID } from "./workspaceControls.ts"
+import {
+  computeComposerTextareaHeightPx,
+  isLocalOrZeratulModel,
+  PSIONIC_ZERATUL_MODEL_ID
+} from "./workspaceControls.ts"
 
 export type MobileUiMode = "zeratul" | "full"
 
-export const DEFAULT_MOBILE_UI_MODE: MobileUiMode = "zeratul"
-export const UI_MODE_STORAGE_KEY = "psionic.mobile.uiMode.v1"
+export const DEFAULT_MOBILE_UI_MODE: "zeratul" = ZERATUL_DEFAULT_UI_MODE
+export const UI_MODE_STORAGE_KEY = ZERATUL_UI_MODE_STORAGE_KEY_V1
+export const UI_MODE_STORAGE_KEY_V2 = ZERATUL_UI_MODE_STORAGE_KEY_V2
 export const ZERATUL_MODE_MODEL_ID = PSIONIC_ZERATUL_MODEL_ID
 export const ZERATUL_MODE_REASONING_EFFORT = "medium" as const
-export const ZERATUL_MODE_PERMISSION_UI = "allow-all" as const
-export const ZERATUL_MODE_PERMISSION_WIRE = "bypassPermissions" as const
+export const ZERATUL_MODE_PERMISSION_UI = COALESCE_ZERATUL_MODE_PERMISSION_UI
+export const ZERATUL_MODE_PERMISSION_WIRE = COALESCE_ZERATUL_MODE_PERMISSION_WIRE
 export const ZERATUL_EMPTY_STATE_COPY = "Speak, and Zeratul shall act."
 
-export function normalizeMobileUiMode(raw: unknown): MobileUiMode {
-  return raw === "full" ? "full" : "zeratul"
+/**
+ * Coerces legacy v1 `"full"` (and any unknown persisted UI mode) to steady-state `"zeratul"` (`#15080`).
+ */
+export function normalizeMobileUiMode(raw: unknown): "zeratul" {
+  return coerceZeratulUiMode(raw)
 }
 
-export function loadPersistedUiMode(): MobileUiMode {
+interface AmbientZeratulInitWindow extends Window {
+  readonly __PSIONIC_MOBILE_INIT__?: { readonly uiMode?: unknown } | undefined
+}
+
+function readAmbientUiModeInit(): unknown {
+  let ignoredErr = 0
   try {
-    const stored = globalThis.localStorage?.getItem(UI_MODE_STORAGE_KEY)
-    if (stored === "full" || stored === "zeratul") {
-      return stored
-    }
+    if (typeof window === "undefined") return undefined
+    return (window as AmbientZeratulInitWindow).__PSIONIC_MOBILE_INIT__?.uiMode
   } catch {
-    // Ignore storage unavailability in sandboxed/private contexts.
+    ignoredErr += 1
+    void ignoredErr
+    return undefined
   }
+}
+
+function readAmbientLocalStorage(): Storage | null {
+  let ignoredErr = 0
   try {
-    const initMode = (
-      globalThis as unknown as {
-        readonly window?: { readonly __PSIONIC_MOBILE_INIT__?: { readonly uiMode?: unknown } }
-      }
-    ).window?.__PSIONIC_MOBILE_INIT__?.uiMode
-    if (initMode === "full" || initMode === "zeratul") {
-      return initMode
-    }
+    return globalThis.localStorage ?? null
   } catch {
-    // Ignore unavailable window.
+    ignoredErr += 1
+    void ignoredErr
+    return null
   }
-  return DEFAULT_MOBILE_UI_MODE
+}
+
+export function loadPersistedUiMode(): "zeratul" {
+  return loadZeratulPersistedUiMode({
+    storage: readAmbientLocalStorage(),
+    initUiMode: readAmbientUiModeInit()
+  })
 }
 
 export function savePersistedUiMode(mode: MobileUiMode): void {
-  try {
-    globalThis.localStorage?.setItem(UI_MODE_STORAGE_KEY, mode)
-  } catch {
-    // Ignore storage write errors.
-  }
+  saveZeratulPersistedUiMode(mode, readAmbientLocalStorage())
 }
 
 export interface ZeratulRecentChatRow {
@@ -182,57 +205,6 @@ export function formatZeratulHostStatus(host: PairedHostSummary | undefined): st
     return `${cleanName} · Re-pair needed`
   }
   return `${cleanName} · Offline`
-}
-
-export interface UiModeToggleOptions<Msg> {
-  readonly mode: MobileUiMode
-  readonly onSelectMode: (mode: MobileUiMode) => Msg
-  readonly testId?: string | undefined
-}
-
-/**
- * Segmented `Zeratul` | `Full` interface mode toggle reused in both
- * Zeratul Mode's Menu drawer and Full Mode's Hosts/Settings & Thread actions drawers.
- */
-export function renderUiModeToggle<Msg>(h: Html.H<Msg>, opts: UiModeToggleOptions<Msg>) {
-  return h.div
-    .class("pm-zmode-segmented")
-    .attrs({
-      role: "group",
-      "aria-label": "Interface mode",
-      "data-testid": opts.testId ?? "ui-mode-toggle",
-      "data-mode": opts.mode
-    })
-    .children(
-      h.button
-        .class(
-          opts.mode === "zeratul"
-            ? "pm-zmode-seg-btn is-active"
-            : "pm-zmode-seg-btn"
-        )
-        .attrs({
-          type: "button",
-          "aria-pressed": opts.mode === "zeratul" ? "true" : "false",
-          "data-active": opts.mode === "zeratul" ? "true" : "false",
-          "data-testid": "ui-mode-zeratul"
-        })
-        .on("click", opts.onSelectMode("zeratul"))
-        .children("Zeratul"),
-      h.button
-        .class(
-          opts.mode === "full"
-            ? "pm-zmode-seg-btn is-active"
-            : "pm-zmode-seg-btn"
-        )
-        .attrs({
-          type: "button",
-          "aria-pressed": opts.mode === "full" ? "true" : "false",
-          "data-active": opts.mode === "full" ? "true" : "false",
-          "data-testid": "ui-mode-full"
-        })
-        .on("click", opts.onSelectMode("full"))
-        .children("Full")
-    )
 }
 
 export interface ZeratulHeaderOptions<Msg> {
@@ -649,7 +621,7 @@ export function renderZeratulComposer<Msg>(h: Html.H<Msg>, opts: ZeratulComposer
 
 export interface ZeratulMenuDrawerOptions<Msg> {
   readonly open: boolean
-  readonly uiMode: MobileUiMode
+  readonly uiMode?: MobileUiMode | undefined
   readonly activeSessionId?: string | undefined
   readonly recentChats: ReadonlyArray<ZeratulRecentChatRow>
   readonly host?: PairedHostSummary | undefined
@@ -659,7 +631,6 @@ export interface ZeratulMenuDrawerOptions<Msg> {
   readonly voiceSettings?: PersistedVoiceSettings | undefined
   readonly voiceStatus?: MobileVoiceStatus | undefined
   readonly onClose: Msg
-  readonly onSelectUiMode: (mode: MobileUiMode) => Msg
   readonly onOpenChat: (hostId: string, sessionId: string) => Msg
   readonly onReconnect: (hostId: string) => Msg
   readonly onPairNewMac: Msg
@@ -691,19 +662,7 @@ export function renderZeratulMenuDrawer<Msg>(h: Html.H<Msg>, opts: ZeratulMenuDr
     className: "pm-diff-drawer",
     testId: "zeratul-menu-drawer",
     children: h.div.class("pm-zmode-drawer-stack").children(
-      // 1. Interface mode: Zeratul | Full
-      h.div
-        .class("pm-zmode-drawer-section")
-        .attrs({ "data-testid": "zeratul-mode-section" })
-        .children(
-          h.div.class("pm-zmode-section-label").children("Interface mode"),
-          renderUiModeToggle(h, {
-            mode: opts.uiMode,
-            onSelectMode: opts.onSelectUiMode,
-            testId: "zeratul-ui-mode-toggle"
-          })
-        ),
-      // 1.5. Voice settings launcher row
+      // 1. Voice settings launcher row
       opts.onOpenVoice
         ? h.button
             .class("pm-zmode-voice-menu-row")

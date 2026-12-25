@@ -1,4 +1,10 @@
 import {
+  computeZeratulSmartDictationInsertion,
+  resolveZeratulDictationUndoTarget,
+  ZERATUL_DICTATION_UNDO_TTL_MS,
+  type ZeratulDictationInsertionRecord
+} from "@openagentsinc/coalesce"
+import {
   type MobileVoiceDictationMode,
   type MobileVoiceDictationResult,
   type MobileVoiceDictationState,
@@ -14,11 +20,11 @@ import {
   VOICE_MODEL_AUTO_ID,
   VOICE_MODEL_WHISPER_TINY_ID
 } from "./bridge.ts"
-import { computeComposerTextareaHeightPx } from "./composerBar.ts"
+import { computeComposerTextareaHeightPx } from "./workspaceControls.ts"
 
 export const VOICE_SETTINGS_STORAGE_KEY = "oa.mobile.voice.v1" as const
 export const VOICE_SLIDE_CANCEL_PX = 48
-export const VOICE_UNDO_TTL_MS = 8_000
+export const VOICE_UNDO_TTL_MS = ZERATUL_DICTATION_UNDO_TTL_MS
 export const VOICE_STATUS_PILL_TTL_MS = 1_500
 export const VOICE_MAX_VOCABULARY_ITEMS = 64
 
@@ -63,17 +69,7 @@ export const ZERO_WAVEFORM_BARS_Q8: ReadonlyArray<number> = [
   0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
 ]
 
-export interface VoiceUndoInsertionRecord {
-  readonly beforeValue: string
-  readonly prevSelectionStart: number
-  readonly prevSelectionEnd: number
-  readonly insertStart: number
-  readonly insertEnd: number
-  readonly insertedText: string
-  readonly afterValue: string
-  readonly createdAtMs: number
-  readonly expiresAtMs: number
-}
+export type VoiceUndoInsertionRecord = ZeratulDictationInsertionRecord
 
 export interface VoiceTransientPill {
   readonly kind: "no_speech" | "capped_1m"
@@ -295,32 +291,23 @@ export function collectVoiceWorkspaceVocabulary(
   }
 }
 
-function computeSmartInsertionPiece(
-  beforeValue: string,
-  selStart: number,
-  selEnd: number,
-  dictated: string
-): string {
-  const core = dictated.trim()
-  if (!core) return ""
-  const prevChar = selStart > 0 ? beforeValue[selStart - 1] : undefined
-  const nextChar = selEnd < beforeValue.length ? beforeValue[selEnd] : undefined
-  const needsLeadSpace =
-    prevChar !== undefined && !/\s/.test(prevChar) && !/^[.,!?;:)\]}]/.test(core) && !/[([{-]$/.test(prevChar)
-  const needsTrailSpace =
-    nextChar !== undefined && !/\s/.test(nextChar) && !/^[.,!?;:)\]}]/.test(nextChar)
-  return `${needsLeadSpace ? " " : ""}${core}${needsTrailSpace ? " " : ""}`
-}
-
 export function resolveDomComposerTextarea(
   textareaId: string = "pm-composer-input"
 ): ComposerTextareaTarget | null {
   if (typeof document === "undefined") return null
-  return (document.getElementById(textareaId) as unknown as ComposerTextareaTarget | null) ?? null
+  const el = document.getElementById(textareaId)
+  if (typeof HTMLTextAreaElement !== "undefined" && el instanceof HTMLTextAreaElement) {
+    return el
+  }
+  if (el && "value" in el && "selectionStart" in el && "selectionEnd" in el) {
+    return el as ComposerTextareaTarget
+  }
+  return null
 }
 
 /**
  * Uncontrolled `<textarea>` insertion (anti-`3470da0bd7` invariant):
+ * delegates smart range calculation + TTL undo slot creation to `@openagentsinc/coalesce`,
  * mutates selection via `setRangeText(..., "end")`, updates auto-grow height,
  * and dispatches bubbling `input` so draft state syncs without fighting IME or resetting cursor.
  */
@@ -332,9 +319,6 @@ export function insertDictatedTextAtSelection(options: {
   readonly savedSelectionEnd?: number | undefined
   readonly nowMs?: number | undefined
 }): VoiceUndoInsertionRecord | null {
-  const clean = options.text.trim()
-  if (!clean) return null
-
   const nowMs = options.nowMs ?? Date.now()
   const ta = options.textarea !== undefined ? options.textarea : resolveDomComposerTextarea()
 
@@ -352,19 +336,24 @@ export function insertDictatedTextAtSelection(options: {
         : typeof ta.selectionEnd === "number"
           ? ta.selectionEnd
           : rawStart
-    const selStart = Math.max(0, Math.min(beforeValue.length, rawStart))
-    const selEnd = Math.max(selStart, Math.min(beforeValue.length, rawEnd))
-    const insertedText = computeSmartInsertionPiece(beforeValue, selStart, selEnd, clean)
-    if (!insertedText) return null
+
+    const computed = computeZeratulSmartDictationInsertion({
+      beforeValue,
+      rawSelectionStart: rawStart,
+      rawSelectionEnd: rawEnd,
+      dictatedText: options.text,
+      nowMs
+    })
+    if (!computed) return null
+    const { record } = computed
 
     if (typeof ta.setRangeText === "function") {
-      ta.setRangeText(insertedText, selStart, selEnd, "end")
+      ta.setRangeText(record.insertedText, record.prevSelectionStart, record.prevSelectionEnd, "end")
     } else {
-      ta.value = `${beforeValue.slice(0, selStart)}${insertedText}${beforeValue.slice(selEnd)}`
-      const cursor = selStart + insertedText.length
-      ta.selectionStart = cursor
-      ta.selectionEnd = cursor
-      ta.setSelectionRange?.(cursor, cursor)
+      ta.value = record.afterValue
+      ta.selectionStart = record.insertEnd
+      ta.selectionEnd = record.insertEnd
+      ta.setSelectionRange?.(record.insertEnd, record.insertEnd)
     }
 
     const syncHeight = (): void => {
@@ -383,42 +372,21 @@ export function insertDictatedTextAtSelection(options: {
     }
 
     return {
-      beforeValue,
-      prevSelectionStart: selStart,
-      prevSelectionEnd: selEnd,
-      insertStart: selStart,
-      insertEnd: selStart + insertedText.length,
-      insertedText,
-      afterValue: ta.value,
-      createdAtMs: nowMs,
-      expiresAtMs: nowMs + VOICE_UNDO_TTL_MS
+      ...record,
+      afterValue: ta.value
     }
   }
 
   // Headless TestHost fallback when `document` is absent
   const beforeValue = options.fallbackDraft ?? ""
-  const selStart = Math.max(
-    0,
-    Math.min(beforeValue.length, options.savedSelectionStart ?? beforeValue.length)
-  )
-  const selEnd = Math.max(
-    selStart,
-    Math.min(beforeValue.length, options.savedSelectionEnd ?? selStart)
-  )
-  const insertedText = computeSmartInsertionPiece(beforeValue, selStart, selEnd, clean)
-  if (!insertedText) return null
-  const afterValue = `${beforeValue.slice(0, selStart)}${insertedText}${beforeValue.slice(selEnd)}`
-  return {
+  const computed = computeZeratulSmartDictationInsertion({
     beforeValue,
-    prevSelectionStart: selStart,
-    prevSelectionEnd: selEnd,
-    insertStart: selStart,
-    insertEnd: selStart + insertedText.length,
-    insertedText,
-    afterValue,
-    createdAtMs: nowMs,
-    expiresAtMs: nowMs + VOICE_UNDO_TTL_MS
-  }
+    rawSelectionStart: options.savedSelectionStart,
+    rawSelectionEnd: options.savedSelectionEnd,
+    dictatedText: options.text,
+    nowMs
+  })
+  return computed ? computed.record : null
 }
 
 export function restoreUndoInsertionRecord(
@@ -426,27 +394,34 @@ export function restoreUndoInsertionRecord(
   textarea?: ComposerTextareaTarget | null | undefined
 ): { readonly restoredValue: string; readonly selectionStart: number; readonly selectionEnd: number } {
   const ta = textarea !== undefined ? textarea : resolveDomComposerTextarea()
+  const resolved = resolveZeratulDictationUndoTarget(
+    record,
+    ta ? ta.value : record.afterValue,
+    record.createdAtMs
+  ) ?? {
+    restoredValue: record.beforeValue,
+    selectionStart: record.prevSelectionStart,
+    selectionEnd: record.prevSelectionEnd
+  }
   if (ta) {
-    ta.value = record.beforeValue
-    ta.selectionStart = record.prevSelectionStart
-    ta.selectionEnd = record.prevSelectionEnd
+    ta.value = resolved.restoredValue
+    ta.selectionStart = resolved.selectionStart
+    ta.selectionEnd = resolved.selectionEnd
+    let ignoredSelectionErr = 0
     try {
-      ta.setSelectionRange?.(record.prevSelectionStart, record.prevSelectionEnd)
+      ta.setSelectionRange?.(resolved.selectionStart, resolved.selectionEnd)
     } catch {
-      // Ignore environments without selection range support.
+      ignoredSelectionErr += 1
     }
+    void ignoredSelectionErr
     if (ta.style) {
-      ta.style.height = `${computeComposerTextareaHeightPx(record.beforeValue, 36, 132, 20)}px`
+      ta.style.height = `${computeComposerTextareaHeightPx(resolved.restoredValue, 36, 132, 20)}px`
     }
     if (typeof Event === "function" && typeof ta.dispatchEvent === "function") {
       ta.dispatchEvent(new Event("input", { bubbles: true }))
     }
   }
-  return {
-    restoredValue: record.beforeValue,
-    selectionStart: record.prevSelectionStart,
-    selectionEnd: record.prevSelectionEnd
-  }
+  return resolved
 }
 
 export class VoiceDictationController {

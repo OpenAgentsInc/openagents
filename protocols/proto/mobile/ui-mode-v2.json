@@ -1,0 +1,8 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "id": "psionic.mobile.uiMode.v2",
+  "title": "Psionic Mobile Local UI Mode Preference v2",
+  "note": "Steady-state Pure-GPU Zeratul workbench mode persisted under psionic.mobile.uiMode.v2 (#15080); legacy v1 values coerce to zeratul on load.",
+  "type": "string",
+  "enum": ["zeratul"]
+}
