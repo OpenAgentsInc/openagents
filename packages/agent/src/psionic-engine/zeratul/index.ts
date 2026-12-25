@@ -45,6 +45,7 @@ export {
   auditDiffSecurityDeterministic,
   auditDiffSecurityEffect,
   verifyTurnCompletionEffect,
+  isWorkspaceMutationGoal,
   scrubEscalationBriefingEffect,
   isVerificationShellCommand,
   type ZeratulRouteDecision,

@@ -610,7 +610,9 @@ describe("Zeratul v0 Working Memory & Crafted Context Property Invariants", () =
         for (const prosePrompt of [
           "testing your speed for a sec, can u write 3 pargraphs about whatever",
           "write a pros/cons list about day/night",
-          "can you explain how src/foo.ts builds?"
+          "can you explain how src/foo.ts builds?",
+          "find the code governing your response in this repo, analyze it",
+          "read packages/agent/src/psionic-engine/zeratul/controller.ts and analyze it"
         ]) {
           const proseChatVerdict = Effect.runSync(
             verifyTurnCompletionEffect({
@@ -623,6 +625,49 @@ describe("Zeratul v0 Working Memory & Crafted Context Property Invariants", () =
           expect(proseChatVerdict.allowStop).toBe(true)
           expect(proseChatVerdict.label).toBe("ACCEPT")
         }
+
+        // Context compiler must NOT inject TB "write the solution/script" transition cue on
+        // read-only analysis turns at 3..5 read-only rounds, and must use SYNTHESIS CUE at 6+
+        const analysisMem = new ZeratulWorkingMemory(
+          "find the code governing your response in this repo, analyze it"
+        )
+        for (let r = 1; r <= 3; r += 1) {
+          analysisMem.noteRoundCompleted([{ name: "read", ok: true, summary: `read ${r}`, readOnly: true }])
+        }
+        const analysisRound4 = compileZeratulRoundContext({
+          memory: analysisMem,
+          route: "THINK_LOCAL",
+          roundIndex: 3
+        })
+        const analysisPrompt4 = analysisRound4.messages.map((m) => m.content).join("\n")
+        expect(analysisPrompt4).not.toContain("TRANSITION CUE (#13444)")
+        expect(analysisPrompt4).not.toContain("write the solution/script")
+
+        for (let r = 4; r <= 6; r += 1) {
+          analysisMem.noteRoundCompleted([{ name: "read", ok: true, summary: `read ${r}`, readOnly: true }])
+        }
+        const analysisRound7 = compileZeratulRoundContext({
+          memory: analysisMem,
+          route: "THINK_LOCAL",
+          roundIndex: 6
+        })
+        const analysisPrompt7 = analysisRound7.messages.map((m) => m.content).join("\n")
+        expect(analysisPrompt7).toContain("SYNTHESIS CUE:")
+        expect(analysisPrompt7).not.toContain("write the solution/script")
+
+        // Mutation tasks still get TRANSITION CUE (#13444) after 3 consecutive read-only rounds
+        const mutationMem = new ZeratulWorkingMemory("Fix src/calc.ts and run tests")
+        for (let r = 1; r <= 3; r += 1) {
+          mutationMem.noteRoundCompleted([{ name: "read", ok: true, summary: `read ${r}`, readOnly: true }])
+        }
+        const mutationRound4 = compileZeratulRoundContext({
+          memory: mutationMem,
+          route: "THINK_LOCAL",
+          roundIndex: 3
+        })
+        expect(mutationRound4.messages.map((m) => m.content).join("\n")).toContain(
+          "TRANSITION CUE (#13444)"
+        )
 
         for (const skillsHeader of [
           "Note: Skill descriptions omitted to fit catalog budget; call `skill({ name })` to inspect full instructions.",

@@ -14,7 +14,7 @@ import { formatHashline } from "../../tools/workspace/hashline.ts"
 import type { ToolWireDefinition } from "../../tools/workspaceTools.ts"
 import type { ChatMessage } from "../providers/index.ts"
 import type { ZeratulPromptGate } from "./promptGate.ts"
-import type { ZeratulRouteTier } from "./systemOneClient.ts"
+import { isWorkspaceMutationGoal, type ZeratulRouteTier } from "./systemOneClient.ts"
 import type { ZeratulWorkingMemory } from "./workingMemory.ts"
 
 export type WireToolDefinition = ToolWireDefinition
@@ -247,7 +247,16 @@ export function compileZeratulRoundContext(
       "DUPLICATE CALL DETECTED: Your last command returned identical output to the previous round. Do NOT re-run it — if all GoalSpec requirements are verified clean, respond now with NO tool calls; otherwise execute a different step."
     )
   }
-  if (input.memory.getConsecutiveReadOnlyRounds() >= 3) {
+  const readOnlyStreak = input.memory.getConsecutiveReadOnlyRounds()
+  const isMutationGoal =
+    input.memory.getEditEpoch() > 0 ||
+    Boolean(input.promptGate?.hasActiveContract()) ||
+    isWorkspaceMutationGoal({
+      goalPrompt: goal.objective,
+      targetFiles: goal.targetFiles,
+      checklistItemCount: goal.acceptanceCriteria.length + goal.constraints.length
+    })
+  if (readOnlyStreak >= 3) {
     if (
       input.memory.getEditEpoch() > 0 &&
       !input.memory.hasUnverifiedEdits() &&
@@ -257,9 +266,13 @@ export function compileZeratulRoundContext(
       urgentLines.push(
         "COMPLETION CUE: Workspace mutations and post-edit verification checks have already passed cleanly. Do not keep re-checking unchanged outputs — remove any temporary files if needed, or emit your concise final summary now with NO tool calls."
       )
-    } else {
+    } else if (isMutationGoal) {
       urgentLines.push(
-        `TRANSITION CUE (#13444): ${input.memory.getConsecutiveReadOnlyRounds()} consecutive read-only rounds executed. Stop repeating exploratory probes and write the solution/script or run verification now.`
+        `TRANSITION CUE (#13444): ${readOnlyStreak} consecutive read-only rounds executed. Stop repeating exploratory probes and write the solution/script or run verification now.`
+      )
+    } else if (readOnlyStreak >= 6) {
+      urgentLines.push(
+        `SYNTHESIS CUE: ${readOnlyStreak} read-only exploration rounds completed. Synthesize your findings and emit your concise final answer now with NO tool calls (do not create files unless explicitly asked).`
       )
     }
   }

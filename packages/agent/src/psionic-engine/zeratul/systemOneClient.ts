@@ -900,6 +900,27 @@ export interface ZeratulVerifyVerdict {
   readonly source: "cartridge" | "systemone" | "layer1"
 }
 
+const ACTIONABLE_IMPLEMENTATION_GOAL_RE =
+  /\b(?:fix|implement|create|write|recover|compile|build|install|configure|optimize|merge|extract|generate|restore|update|patch|modify|setup|set\s+up|start|serve)\b/i
+const WORKSPACE_FILE_OR_ARTIFACT_RE =
+  /(?:(?:^|[\s`"'(\[])(?:\/(?:app|tmp|var|etc|usr|home|opt|root|workspace|Users)\/|\.\.?\/|~\/)[A-Za-z0-9._/-]+|(?:^|[\s`"'(\[])(?:src|apps|packages|tests|test|scripts|docs|lib|bin|cmd|internal|pkg|config|public|server|client)\/[A-Za-z0-9._/-]+|\b[A-Za-z0-9._-]+\.(?:ts|tsx|js|jsx|mjs|cjs|py|rs|go|c|cc|cpp|h|hpp|java|rb|sh|zsh|bash|sql|db|sqlite|json|jsonl|yaml|yml|toml|ini|cfg|conf|xml|html|css|scss|md|txt|csv|tsv|tex|pdf|log|env|lock|coax|metal|swift|kt|gradle|mk)\b|\b(?:Makefile|Dockerfile|CMakeLists\.txt|Cargo\.toml|package\.json|tsconfig\.json|output_data)\b)/i
+const PURE_READONLY_QUERY_RE =
+  /^\s*(?:(?:can|could|would)\s+(?:you|u)\s+|please\s+)?(?:explain|what\s+is|what\s+does|how\s+does|how\s+do|why\s+does|why\s+did|summarize|describe|tell\s+me|show\s+me)\b/i
+
+export function isWorkspaceMutationGoal(input: {
+  readonly goalPrompt: string
+  readonly targetFiles?: ReadonlyArray<string> | undefined
+  readonly checklistItemCount?: number | undefined
+}): boolean {
+  if (PURE_READONLY_QUERY_RE.test(input.goalPrompt)) return false
+  if (!ACTIONABLE_IMPLEMENTATION_GOAL_RE.test(input.goalPrompt)) return false
+  return (
+    (input.targetFiles?.length ?? 0) > 0 ||
+    (input.checklistItemCount ?? 0) >= 2 ||
+    WORKSPACE_FILE_OR_ARTIFACT_RE.test(input.goalPrompt)
+  )
+}
+
 export function verifyTurnCompletionEffect(input: {
   readonly goalPrompt: string
   readonly assistantText: string
@@ -971,25 +992,16 @@ export function verifyTurnCompletionEffect(input: {
       }
     }
 
-    const ACTIONABLE_IMPLEMENTATION_GOAL_RE =
-      /\b(?:fix|implement|create|write|recover|compile|build|install|configure|optimize|merge|extract|generate|restore|update|patch|modify|setup|set\s+up|start|serve)\b/i
-    const WORKSPACE_FILE_OR_ARTIFACT_RE =
-      /(?:(?:^|[\s`"'(\[])(?:\/(?:app|tmp|var|etc|usr|home|opt|root|workspace|Users)\/|\.\.?\/|~\/)[A-Za-z0-9._/-]+|(?:^|[\s`"'(\[])(?:src|apps|packages|tests|test|scripts|docs|lib|bin|cmd|internal|pkg|config|public|server|client)\/[A-Za-z0-9._/-]+|\b[A-Za-z0-9._-]+\.(?:ts|tsx|js|jsx|mjs|cjs|py|rs|go|c|cc|cpp|h|hpp|java|rb|sh|zsh|bash|sql|db|sqlite|json|jsonl|yaml|yml|toml|ini|cfg|conf|xml|html|css|scss|md|txt|csv|tsv|tex|pdf|log|env|lock|coax|metal|swift|kt|gradle|mk)\b|\b(?:Makefile|Dockerfile|CMakeLists\.txt|Cargo\.toml|package\.json|tsconfig\.json|output_data)\b)/i
-    const PURE_READONLY_QUERY_RE =
-      /^\s*(?:(?:can|could|would)\s+(?:you|u)\s+|please\s+)?(?:explain|what\s+is|what\s+does|how\s+does|how\s+do|why\s+does|why\s+did|summarize|describe|tell\s+me|show\s+me)\b/i
-    const hasExplicitWorkspaceFileGoal =
-      !PURE_READONLY_QUERY_RE.test(input.goalPrompt) &&
-      ((input.targetFiles?.length ?? 0) > 0 ||
-        ((input.checklistItemCount ?? 0) >= 2 &&
-          ACTIONABLE_IMPLEMENTATION_GOAL_RE.test(input.goalPrompt)) ||
-        (ACTIONABLE_IMPLEMENTATION_GOAL_RE.test(input.goalPrompt) &&
-          WORKSPACE_FILE_OR_ARTIFACT_RE.test(input.goalPrompt)))
+    const hasExplicitWorkspaceFileGoal = isWorkspaceMutationGoal({
+      goalPrompt: input.goalPrompt,
+      targetFiles: input.targetFiles,
+      checklistItemCount: input.checklistItemCount
+    })
     const isPureConversationalOrReadOnlyTurn =
       input.editCount === 0 &&
       input.latestVerification === undefined &&
       !hasExplicitWorkspaceFileGoal &&
       (input.checklistItemCount ?? 0) === 0 &&
-      (input.targetFiles?.length ?? 0) === 0 &&
       input.assistantText.trim().length > 0
 
     const PROSE_ACTION_INTENT_RE =
