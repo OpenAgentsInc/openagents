@@ -1,0 +1,44 @@
+# Multi-Service Live Infrastructure Stack for `@openagentsinc/coalesce` (`#15086`).
+# Binds strictly to dedicated high loopback ports on `127.0.0.1` so local dev services never collide.
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg18
+    environment:
+      POSTGRES_USER: coalesce
+      POSTGRES_PASSWORD: coalesce_pg_secret
+      POSTGRES_DB: coalesce_test
+    ports:
+      - "127.0.0.1:15432:5432"
+
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: coalesce_root_secret
+      MYSQL_DATABASE: coalesce_test
+      MYSQL_USER: coalesce
+      MYSQL_PASSWORD: coalesce_mysql_secret
+    ports:
+      - "127.0.0.1:13306:3306"
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "127.0.0.1:16379:6379"
+
+  minio:
+    # Real MinIO server (`cgr.dev/chainguard/minio` — public mirror of `minio/minio`)
+    image: cgr.dev/chainguard/minio:latest
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: coalesce_minio
+      MINIO_ROOT_PASSWORD: coalesce_minio_secret
+    ports:
+      - "127.0.0.1:19000:9000"
+    tmpfs:
+      - /data:mode=1777
+
+  elasticmq:
+    image: softwaremill/elasticmq-native:latest
+    ports:
+      - "127.0.0.1:19324:9324"
