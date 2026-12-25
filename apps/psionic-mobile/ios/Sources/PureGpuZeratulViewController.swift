@@ -223,6 +223,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
     private var activeSessionUsingCloud = false
     private var activeCloudModelId: String = PureGpuZeratulViewController.cloudFastPq4aModelId
     private var didAutoFallbackCurrentTurn = false
+    private var idleSessionPrewarmTask: Task<Void, Never>?
 
     private var nodes: [TranscriptNode] = []
     private var approvals: [PendingApproval] = []
@@ -670,6 +671,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
                     await openSession(hostId: hostId, sessionId: latest.sessionId)
                 } else {
                     activeActivity = ""
+                    ensureIdleSessionPrewarmed()
                 }
             }
         } catch {
@@ -679,7 +681,70 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         }
     }
 
+    private func connectFreshSessionStream(
+        hostId: String,
+        sessionId: String,
+        title: String,
+        usingCloud: Bool,
+        preserveOptimisticNodes: Bool = false
+    ) async {
+        if let old = activeStreamId {
+            serverLink.closeSseStream(streamId: old)
+            activeStreamId = nil
+        }
+        activeHostId = hostId
+        activeSessionId = sessionId
+        activeSessionTitle = title
+        activeSessionUsingCloud = usingCloud
+        if !preserveOptimisticNodes {
+            nodes = []
+        }
+        approvals = []
+        lastSeq = 0
+        sessionStatus = "idle"
+        turnStartedAt = nil
+
+        let sid = "zg_\(UUID().uuidString.prefix(12))"
+        activeStreamId = sid
+        do {
+            try await serverLink.openSseStream(
+                streamId: sid,
+                hostId: hostId,
+                path: "/api/session/\(sessionId)/log",
+                query: ["after": "0", "follow": "true"]
+            )
+            activeActivity = ""
+            isFollowingTail = true
+            scrollToBottomActive = true
+        } catch {
+            activeActivity = ""
+            appendErrorNode(error.localizedDescription)
+        }
+    }
+
+    private func ensureIdleSessionPrewarmed() {
+        guard activeSessionId == nil,
+              idleSessionPrewarmTask == nil,
+              !hosts.isEmpty
+        else { return }
+        let env = ProcessInfo.processInfo.environment
+        if env["PSIONIC_PREVIEW_LOCAL_ERROR"] == "1"
+            || env["PSIONIC_PREVIEW_MD_BASH"] == "1"
+            || env["PSIONIC_PREVIEW_THINKING_TRACE"] == "1"
+        {
+            return
+        }
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.idleSessionPrewarmTask = nil }
+            await self.startNewSessionAndOptionallySend(nil)
+        }
+        idleSessionPrewarmTask = task
+    }
+
     private func openSession(hostId: String, sessionId: String) async {
+        idleSessionPrewarmTask?.cancel()
+        idleSessionPrewarmTask = nil
         if let old = activeStreamId {
             serverLink.closeSseStream(streamId: old)
             activeStreamId = nil
@@ -693,9 +758,18 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
 
         do {
             var serverMetaStatus: String?
-            let metaResp = try await serverLink.performAuthenticatedRequest(
+            async let metaReq = serverLink.performAuthenticatedRequest(
                 hostId: hostId, method: "GET", path: "/api/session/\(sessionId)", query: nil, body: nil, timeoutMs: 6000
             )
+            async let logReq = serverLink.performAuthenticatedRequest(
+                hostId: hostId,
+                method: "GET",
+                path: "/api/session/\(sessionId)/log",
+                query: ["after": "0", "follow": "false"],
+                body: nil,
+                timeoutMs: 8000
+            )
+            let (metaResp, logResp) = try await (metaReq, logReq)
             if metaResp.status >= 200 && metaResp.status < 300,
                let data = metaResp.body.data(using: .utf8),
                let meta = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
@@ -717,7 +791,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
                     activeCloudModelId = Self.cloudFastPq4aModelId
                 }
                 turnStartedAt = (sessionStatus == "running") ? CACurrentMediaTime() : nil
-                // Repair/upgrade existing sessions (e.g. created on older rc without zeratul-crafted or with xhigh effort)
+                // Repair/upgrade existing sessions asynchronously so opening a thread never blocks on a 2nd sequential RPC
                 if sessionStatus != "running" {
                     let metaStrategy = ((meta["executionStrategy"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                     let metaEffort = ((meta["reasoningEffort"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -737,14 +811,17 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
                         if let rd = try? JSONSerialization.data(withJSONObject: repairCfg),
                            let rs = String(data: rd, encoding: .utf8)
                         {
-                            _ = try? await serverLink.performAuthenticatedRequest(
-                                hostId: hostId,
-                                method: "POST",
-                                path: "/api/session/\(sessionId)/config",
-                                query: nil,
-                                body: rs,
-                                timeoutMs: 6000
-                            )
+                            let link = serverLink
+                            Task {
+                                _ = try? await link.performAuthenticatedRequest(
+                                    hostId: hostId,
+                                    method: "POST",
+                                    path: "/api/session/\(sessionId)/config",
+                                    query: nil,
+                                    body: rs,
+                                    timeoutMs: 6000
+                                )
+                            }
                         }
                     }
                 }
@@ -761,14 +838,6 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
                 }
             }
 
-            let logResp = try await serverLink.performAuthenticatedRequest(
-                hostId: hostId,
-                method: "GET",
-                path: "/api/session/\(sessionId)/log",
-                query: ["after": "0", "follow": "false"],
-                body: nil,
-                timeoutMs: 8000
-            )
             if logResp.status >= 200 && logResp.status < 300 {
                 let entries = Self.parseSseJsonEntries(from: logResp.body)
                 applyLogEntries(entries, isInitialHydration: true)
@@ -1023,8 +1092,13 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
                     newId = serverId
                 }
                 activeCloudModelId = candidate
-                await openSession(hostId: hostId, sessionId: newId)
-                activeSessionUsingCloud = true
+                await connectFreshSessionStream(
+                    hostId: hostId,
+                    sessionId: newId,
+                    title: activeSessionTitle.isEmpty ? "Zeratul thread" : activeSessionTitle,
+                    usingCloud: true,
+                    preserveOptimisticNodes: true
+                )
                 return true
             }
         }
@@ -1170,20 +1244,28 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         }
         var newId = clientId
         var serverReportedCloud = usedCloudFallback
+        var resolvedTitle = titleStr
         if let d = settled.body.data(using: .utf8),
            let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any]
         {
             if let serverId = obj["id"] as? String ?? obj["sessionID"] as? String {
                 newId = serverId
             }
+            if let serverTitle = (obj["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !serverTitle.isEmpty
+            {
+                resolvedTitle = serverTitle
+            }
             if Self.isCloudModelMetadata(obj) {
                 serverReportedCloud = true
             }
         }
-        await openSession(hostId: hostId, sessionId: newId)
-        if serverReportedCloud {
-            activeSessionUsingCloud = true
-        }
+        await connectFreshSessionStream(
+            hostId: hostId,
+            sessionId: newId,
+            title: resolvedTitle,
+            usingCloud: serverReportedCloud
+        )
         if let p = prompt, !p.isEmpty {
             await dispatchSinglePromptSerial(p)
         }
@@ -1210,6 +1292,9 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         lastUserPrompt = trimmed
         didAutoFallbackCurrentTurn = false
 
+        if activeSessionId == nil, let inFlight = idleSessionPrewarmTask {
+            await inFlight.value
+        }
         if activeSessionId == nil {
             await startNewSessionAndOptionallySend(trimmed)
             return
@@ -2834,7 +2919,24 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
             }
         case .newThreadBtn:
             composerField.resignFirstResponder()
-            Task { @MainActor in await self.startNewSessionAndOptionallySend(nil) }
+            idleSessionPrewarmTask?.cancel()
+            idleSessionPrewarmTask = nil
+            if let old = activeStreamId {
+                serverLink.closeSseStream(streamId: old)
+                activeStreamId = nil
+            }
+            activeSessionId = nil
+            activeSessionTitle = "Zeratul"
+            activeSessionUsingCloud = (computeTarget == "cloud" || computeTarget == "tee")
+            activeCloudModelId = preferredCloudModelForTarget
+            nodes = []
+            approvals = []
+            lastSeq = 0
+            scrollY = 0
+            scrollVel = 0
+            sessionStatus = "idle"
+            turnStartedAt = nil
+            ensureIdleSessionPrewarmed()
         case .menuBtn:
             composerField.resignFirstResponder()
             reloadHostsFromVault()
@@ -2984,7 +3086,12 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         composerText = composerField.text ?? ""
     }
 
-    func textFieldDidBeginEditing(_ textField: UITextField) { isComposerFocused = true }
+    func textFieldDidBeginEditing(_ textField: UITextField) {
+        isComposerFocused = true
+        if activeSessionId == nil {
+            ensureIdleSessionPrewarmed()
+        }
+    }
     func textFieldDidEndEditing(_ textField: UITextField) { isComposerFocused = false }
 
     func textFieldShouldReturn(_ textField: UITextField) -> Bool {

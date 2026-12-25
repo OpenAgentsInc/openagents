@@ -296,13 +296,21 @@ export function buildProviderRequestSpec(
     }
   }
   const isGeminiEndpoint = isGeminiThoughtSignatureEndpoint(endpoint)
+  const isZeratulCloudPq4a =
+    endpoint.executionStrategy === "zeratul-crafted" && isCloudPq4aModelId(endpoint.model)
   const cloudMaxTokens = isGeminiEndpoint
     ? reasoningEffort === "high" || reasoningEffort === "xhigh"
       ? 65536
       : 32768
-    : reasoningEffort === "high" || reasoningEffort === "xhigh"
-      ? 32768
-      : 16384
+    : isZeratulCloudPq4a
+      ? tools.length === 0
+        ? 2048
+        : reasoningEffort === "high" || reasoningEffort === "xhigh"
+          ? 8192
+          : 4096
+      : reasoningEffort === "high" || reasoningEffort === "xhigh"
+        ? 32768
+        : 16384
   const resolvedOpenAiMaxTokens = maxOutputTokens ?? (isLocalMetal ? localMaxOut : cloudMaxTokens)
   const wireOpenAiModel =
     isLocalQwen4 && isZeratulStrategyModelId(endpoint.model)
@@ -385,10 +393,15 @@ export function buildProviderRequestSpec(
     if (isCloudPq4aModelId(endpoint.model)) {
       openAiPayload.preserve_thinking = true
     }
-    const effectiveCloudReasoningEffort =
-      isCloudPq4aModelId(endpoint.model) && reasoningEffort === "low"
-        ? "medium"
-        : reasoningEffort
+    const effectiveCloudReasoningEffort = isCloudPq4aModelId(endpoint.model)
+      ? reasoningEffort === "off"
+        ? "off"
+        : reasoningEffort === undefined || reasoningEffort === "auto" || reasoningEffort === "low"
+          ? tools.length > 0
+            ? "medium"
+            : "low"
+          : reasoningEffort
+      : reasoningEffort
     const cloudEffort = runtimeAdapter.cloud.resolveCloudOpenAiReasoningEffort(
       normalizedBaseUrl,
       isDeepSeek,

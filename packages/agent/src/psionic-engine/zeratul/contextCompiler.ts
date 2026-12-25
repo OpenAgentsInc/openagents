@@ -74,15 +74,68 @@ function estimateMessageTokens(msg: ChatMessage): number {
   return base + toolCallsExtra + 6
 }
 
+const WORKSPACE_OR_CODE_CUE_RE =
+  /\b(?:read|open|check|inspect|search|find|grep|glob|list|ls|cat|run|exec|execute|bash|shell|cmd|command|terminal|build|compile|test|verify|lint|typecheck|fix|edit|write|create|add|remove|delete|update|patch|refactor|implement|commit|push|pull|diff|status|log|branch|git|pnpm|npm|bun|node|cargo|python|swift|xcode|coax|file|files|folder|dir|directory|repo|repository|workspace|project|package|version|line|lines|function|class|method|type|interface|bug|error|stack|trace|crash|port|process|pid|server|daemon|endpoint|code|codebase|src|apps|packages|tests|docs|scripts|vendor|zeratul|psionic|zealot|pq4a)\b/i
+
+const FILE_EXT_OR_PATH_CUE_RE =
+  /(?:[\\/`]|--[a-z0-9]|\b[a-z0-9_-]+\.(?:ts|tsx|js|jsx|mjs|cjs|json|py|md|swift|rs|go|coax|sh|yml|yaml|toml|lock|css|html|sql|env|c|h|cpp|m|mm)\b)/i
+
+export function isPureConversationalZeratulPrompt(input: {
+  readonly prompt: string
+  readonly roundIndex: number
+  readonly editEpoch: number
+  readonly verifyEpoch: number
+  readonly targetFilesCount: number
+  readonly hasPromptGateContract: boolean
+  readonly cachedFilesCount: number
+  readonly recentToolsCount: number
+}): boolean {
+  if (
+    input.roundIndex !== 0 ||
+    input.editEpoch > 0 ||
+    input.verifyEpoch > 0 ||
+    input.targetFilesCount > 0 ||
+    input.hasPromptGateContract ||
+    input.cachedFilesCount > 0 ||
+    input.recentToolsCount > 0
+  ) {
+    return false
+  }
+  const trimmed = input.prompt.trim()
+  if (trimmed.length === 0 || trimmed.length > 160 || trimmed.includes("\n")) {
+    return false
+  }
+  if (FILE_EXT_OR_PATH_CUE_RE.test(trimmed)) {
+    return false
+  }
+  if (WORKSPACE_OR_CODE_CUE_RE.test(trimmed)) {
+    return false
+  }
+  return true
+}
+
+function compactZeratulToolDescription(description: string): string {
+  const firstLine = description.split(/\r?\n/)[0]?.trim() ?? description.trim()
+  if (firstLine.length <= 220) return firstLine
+  return `${firstLine.slice(0, 217).trimEnd()}...`
+}
+
+function compactWireToolForZeratul(tool: WireToolDefinition): WireToolDefinition {
+  const compact = compactZeratulToolDescription(tool.description)
+  return compact === tool.description ? tool : { ...tool, description: compact }
+}
+
 export function selectToolsForZeratulPhase(
   allTools: ReadonlyArray<WireToolDefinition>,
   options: {
     readonly route: ZeratulRouteTier
     readonly allowEscalationTool?: boolean | undefined
     readonly maxTools?: number | undefined
+    readonly conversationalOnly?: boolean | undefined
   }
 ): ReadonlyArray<WireToolDefinition> {
-  if (allTools.length <= 7) return allTools
+  if (options.conversationalOnly) return []
+  if (allTools.length <= 7) return allTools.map(compactWireToolForZeratul)
   const maxTools = options.maxTools ?? 8
   const picked: Array<WireToolDefinition> = []
   const seen = new Set<string>()
@@ -90,7 +143,7 @@ export function selectToolsForZeratulPhase(
   for (const tool of allTools) {
     const lower = tool.name.toLowerCase()
     if (CORE_CODE_TOOLS.has(lower)) {
-      picked.push(tool)
+      picked.push(compactWireToolForZeratul(tool))
       seen.add(tool.name)
     }
   }
@@ -98,7 +151,7 @@ export function selectToolsForZeratulPhase(
   if (options.route === "DEEP_FRONTIER" || options.allowEscalationTool) {
     for (const tool of allTools) {
       if (tool.name.toLowerCase() === "agent" && !seen.has(tool.name)) {
-        picked.push(tool)
+        picked.push(compactWireToolForZeratul(tool))
         seen.add(tool.name)
       }
     }
@@ -108,13 +161,13 @@ export function selectToolsForZeratulPhase(
     if (picked.length >= maxTools) break
     if (seen.has(tool.name)) continue
     if (OPTIONAL_ORCHESTRATION_TOOLS.has(tool.name.toLowerCase())) {
-      picked.push(tool)
+      picked.push(compactWireToolForZeratul(tool))
       seen.add(tool.name)
     }
   }
 
   if (picked.length === 0) {
-    return allTools.slice(0, maxTools)
+    return allTools.slice(0, maxTools).map(compactWireToolForZeratul)
   }
   return picked.slice(0, maxTools)
 }
@@ -312,7 +365,7 @@ export function compileZeratulRoundContext(
       `LastCheckStatus: Post-mutation check v${latestVerForWm.epoch} exited 0 after e${input.memory.getEditEpoch()}. Confirm all GoalSpec output files and criteria are genuinely satisfied before emitting a final answer.`
     )
   }
-  if (input.priorTurnTailSummary && input.roundIndex === 0) {
+  if (input.priorTurnTailSummary && input.roundIndex <= 2) {
     wmLines.push(`PriorSessionContext: ${input.priorTurnTailSummary}`)
   }
   const specialistDigest = input.memory.getSystem2SpecialistDigest()
@@ -394,7 +447,11 @@ export function compileZeratulRoundContext(
         `File: ${file.path} (sha256:${file.sha256.slice(0, 12)}, lines ${file.totalLines}, showing ${shownStart}-${shownEnd}, read [${rangesStr}])\n${bodyText}`
       )
     }
-    pushBoundedSection("RecalledFileSlices", sliceBlocks.join("\n\n"), maxSliceSectionTokens)
+    pushBoundedSection(
+      "RecalledFileSlices",
+      `Already loaded in context (answer or edit directly without calling read again on these shown line ranges):\n\n${sliceBlocks.join("\n\n")}`,
+      maxSliceSectionTokens
+    )
   }
 
   // 5. Recent MetaAttn-Compacted Tool Outputs (bash, grep, glob, list, agent)
@@ -447,7 +504,10 @@ export function compileZeratulRoundContext(
   const evidence = input.memory.getEvidenceScores()
   if (evidence.length > 0 && remainingBudget > 80) {
     const cachedPaths = new Set(cachedFiles.map((f) => f.path))
-    const unreadTop = evidence.filter((e) => !cachedPaths.has(e.path)).slice(0, 5)
+    const minEvidenceScore = goal.targetFiles.length > 0 ? 0 : 0.12
+    const unreadTop = evidence
+      .filter((e) => !cachedPaths.has(e.path) && e.score >= minEvidenceScore)
+      .slice(0, 5)
     if (unreadTop.length > 0) {
       const evText = unreadTop
         .map(

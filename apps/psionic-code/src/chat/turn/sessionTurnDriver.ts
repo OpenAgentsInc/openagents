@@ -1163,9 +1163,16 @@ export function createChatSessionTurnDriver(
               }
 
               const forceZeratulSynthesis = Boolean(zeratulHooks?.controller?.shouldForcePostEscalationSynthesis())
+              const roundToolsForWire = forceZeratulSynthesis
+                ? []
+                : zeratulRound
+                  ? effectiveWireTools
+                  : effectiveWireTools.length > 0
+                    ? effectiveWireTools
+                    : wireTools
               const streamResult = yield* Stream.runForEach(
                 streamChatTurn(activeTurnEndpoint, messagesForWire, {
-                  tools: forceZeratulSynthesis ? [] : effectiveWireTools.length > 0 ? effectiveWireTools : wireTools,
+                  tools: roundToolsForWire,
                   toolChoice: forceZeratulSynthesis ? "none" : toolChoice,
                   reasoningEffort: effectiveRoundEffort,
                   workspaceSnippets,

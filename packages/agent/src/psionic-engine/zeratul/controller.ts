@@ -23,9 +23,33 @@ import type { ToolWireDefinition as WireToolDefinition } from "../../tools/works
 import type { ChatMessage } from "../providers/index.ts"
 import {
   compileZeratulRoundContext,
+  isPureConversationalZeratulPrompt,
   selectToolsForZeratulPhase,
   type CompiledZeratulRoundContext
 } from "./contextCompiler.ts"
+
+function derivePriorTurnSummaryFromAppendMessages(
+  messages?: ReadonlyArray<ChatMessage> | undefined
+): string | undefined {
+  if (!messages || messages.length === 0) return undefined
+  const nonSystem = messages.filter(
+    (m) => (m.role === "user" || m.role === "assistant") && typeof m.content === "string" && m.content.trim().length > 0
+  )
+  // Exclude the trailing active user prompt of the current turn
+  const prior =
+    nonSystem.length > 0 && nonSystem[nonSystem.length - 1]?.role === "user"
+      ? nonSystem.slice(0, -1)
+      : nonSystem
+  if (prior.length === 0) return undefined
+  const recent = prior.slice(-4)
+  const parts = recent.map((m) => {
+    const clean = m.content.replace(/\s+/g, " ").trim()
+    const clipped = clean.length > 140 ? `${clean.slice(0, 137)}...` : clean
+    return `${m.role === "user" ? "User" : "Zeratul"}: ${clipped}`
+  })
+  const joined = parts.join(" | ")
+  return joined.length > 460 ? `${joined.slice(0, 457)}...` : joined
+}
 import { ZeratulPromptGate } from "./promptGate.ts"
 import {
   discoverWorkspaceCandidateSkeletons,
@@ -383,10 +407,21 @@ export class ZeratulTurnController {
       const workingMemorySummary = `edits=${self.memory.getEditEpoch()} verifies=${self.memory.getVerifyEpoch()} readStreak=${self.memory.getConsecutiveReadOnlyRounds()}`
       const consecutiveReadOnlyRounds = self.memory.getConsecutiveReadOnlyRounds()
 
+      const isConversationalRound0 = isPureConversationalZeratulPrompt({
+        prompt: goalSpec.objective,
+        roundIndex: input.roundIndex,
+        editEpoch: self.memory.getEditEpoch(),
+        verifyEpoch: self.memory.getVerifyEpoch(),
+        targetFilesCount: goalSpec.targetFiles.length,
+        hasPromptGateContract: Boolean(self.promptGate?.hasActiveContract()),
+        cachedFilesCount: self.memory.listCachedFiles().length,
+        recentToolsCount: self.memory.getRecentToolDigest().length
+      })
+
       // Round 0: run bounded workspace Evidence ranking concurrently with S1 route triage
       const evidenceEffect = Effect.gen(function* () {
         let evidenceLatencyMs = 0
-        if (!self.candidateSweepDone && self.init.cwd) {
+        if (!self.candidateSweepDone && !isConversationalRound0 && self.init.cwd) {
           self.candidateSweepDone = true
           const candidates = discoverWorkspaceCandidateSkeletons(
             self.init.cwd,
@@ -460,8 +495,13 @@ export class ZeratulTurnController {
       }
 
       const selectedTools = selectToolsForZeratulPhase(input.availableTools, {
-        route: routeDecision.route
+        route: routeDecision.route,
+        conversationalOnly: isConversationalRound0
       })
+
+      const effectivePriorTurnSummary =
+        input.priorTurnTailSummary ??
+        derivePriorTurnSummaryFromAppendMessages(input.appendEquivalentMessages)
 
       const compiled = compileZeratulRoundContext({
         memory: self.memory,
@@ -472,7 +512,7 @@ export class ZeratulTurnController {
         roundIndex: input.roundIndex,
         maxCraftedTokens: self.init.maxCraftedTokens,
         appendEquivalentMessages: input.appendEquivalentMessages,
-        priorTurnTailSummary: input.priorTurnTailSummary
+        priorTurnTailSummary: effectivePriorTurnSummary
       })
 
       self.lastCraftedTokens = compiled.craftedContextTokens

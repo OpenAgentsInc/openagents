@@ -751,12 +751,33 @@ export const resolveChatSelection = (
           endpoint: { ...sel.endpoint, executionStrategy: options.executionStrategy }
         }
       }
+      const explicitModel = options.model ?? readEnv(env, "PSIONIC_MODEL")
+      if (
+        cloudCapabilities.cloudEnabled &&
+        options.fetchImpl === undefined &&
+        mode !== "local" &&
+        explicitModel !== undefined &&
+        (resolveKnownCloudModel(explicitModel) !== undefined ||
+          (mode === "cloud" && isSupportedLocalZeratulModel(explicitModel)))
+      ) {
+        const fastCloud = await resolveOfflinePreflightChatSelection(options)
+        if (fastCloud) {
+          if (fastCloud.endpoint.executionStrategy === "zeratul-crafted") {
+            void ensureZeratulStackReady({
+              homeDir,
+              env: env as NodeJS.ProcessEnv,
+              autoDownload: true,
+              onProgress: options.onProgress
+            }).catch(() => undefined)
+          }
+          return applyRequestedStrategy(fastCloud)
+        }
+      }
       const { models: catalog, cloudAuth } = await discoverAvailableModelsDetailed({
         ...options,
         mode,
         homeDir
       })
-      const explicitModel = options.model ?? readEnv(env, "PSIONIC_MODEL")
       const savedEffectiveModel =
         options.preferDefaultZeratul === true && !explicitModel && mode !== "cloud"
           ? undefined

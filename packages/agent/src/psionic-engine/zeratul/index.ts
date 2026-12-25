@@ -72,6 +72,7 @@ export {
   HARD_CEILING_CRAFTED_CONTEXT_TOKENS,
   ZERATUL_COMPACT_SYSTEM_DIRECTIVE,
   estimateTextTokensFast,
+  isPureConversationalZeratulPrompt,
   selectToolsForZeratulPhase,
   compileZeratulRoundContext,
   type CompileZeratulRoundContextInput,

@@ -36,6 +36,7 @@ import {
   endpointServerInfoNegativeCache,
   endpointServerInfoSummaryCache,
   getCachedEndpointServerInfo,
+  isCloudPq4aModelId,
   isGeminiThoughtSignatureEndpoint
 } from "./chatProviderTypesAndProbes.ts"
 import {
@@ -1120,6 +1121,7 @@ export function isPsionicStrictToolsOptedOut(
 
 export function supportsStrictToolsEndpoint(
   endpoint: Pick<ChatEndpoint, "protocol" | "baseUrl"> & {
+    readonly model?: string | undefined
     readonly strictTools?: boolean | undefined
   },
   options?: ResolveStrictToolsOptions,
@@ -1131,6 +1133,7 @@ export function supportsStrictToolsEndpoint(
   const key = runtimeAdapter.normalizePsionicProbeCacheKey(endpoint.baseUrl)
   if (strictToolsRejectedEndpoints.has(key)) return false
   if (options?.strictTools === true || endpoint.strictTools === true) return true
+  if (endpoint.model !== undefined && isCloudPq4aModelId(endpoint.model)) return true
   const localProbed = runtimeAdapter.getCachedPsionicServerInfo(endpoint.baseUrl)?.info
   if (localProbed?.capabilities?.strict_tools !== undefined) {
     return localProbed.capabilities.strict_tools === true

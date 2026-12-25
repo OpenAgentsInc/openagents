@@ -364,7 +364,7 @@ export function triageRoundRouteEffect(input: {
         route,
         confidence: cartHit.parsed.confidence ?? 0.85,
         recommendedEffort:
-          route === "FAST_LOCAL" ? "off" : route === "DEEP_FRONTIER" ? "high" : "low",
+          route === "FAST_LOCAL" ? "low" : route === "DEEP_FRONTIER" ? "high" : "low",
         thrashRisk: fallback.thrashRisk,
         latencyMs: cartHit.latencyMs,
         source: "cartridge" as const

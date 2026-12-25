@@ -582,4 +582,109 @@ describe("Cloud Confidential PQ4A (`openagents/pq4a-confidential`) + Zeratul & M
       await daemon.stop().catch(() => undefined)
     }
   })
+
+  it("fast-paths conversational Zeratul Cloud PQ4A turns (0 tools, 2K XLA bucket, prior-turn memory, 0 pre-turn S1 calls) and uses strictTools + 4K bucket on repo turns", async () => {
+    if (!cloudCapabilities.cloudEnabled) return
+    const tmpDir = makeTempDir("oa-subsec-zeratul-")
+    const homeDir = path.join(tmpDir, "home")
+    const daemonDir = path.join(tmpDir, "daemon")
+    const wsDir = path.join(tmpDir, "ws")
+    fs.mkdirSync(wsDir, { recursive: true })
+    fs.writeFileSync(path.join(wsDir, "package.json"), JSON.stringify({ name: "demo", version: "1.2.3" }))
+    saveStoredOpenAgentsAuth(TEST_CLOUD_AUTH, homeDir)
+
+    const wirePayloads: Array<Record<string, unknown>> = []
+    let preTurnDecisionCalls = 0
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+      if (url === "https://openagents.com/api/v1/models") {
+        return new Response(
+          JSON.stringify({
+            data: [{ id: "openagents/pq4a", name: "PQ4A (Cloud TPU)", context_window: 65536 }]
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      }
+      if (
+        !url.includes("127.0.0.1:8094") &&
+        (url.includes("/v1/decision") || url.includes("/systemone"))
+      ) {
+        preTurnDecisionCalls += 1
+        return new Response("offline", { status: 503 })
+      }
+      if (url === "https://openagents.com/api/v1/chat/completions") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>
+        wirePayloads.push(body)
+        return makeSseResponse(wirePayloads.length === 1 ? "Yes — right here." : "Version is 1.2.3")
+      }
+      return new Response("offline", { status: 503 })
+    }
+
+    const daemon = new PsionicDaemonServer({
+      daemonDir,
+      homeDir,
+      defaultCwd: wsDir,
+      port: 0,
+      mode: "auto",
+      defaultSessionOptions: {
+        trustedWorkspace: true,
+        decisionSettings: { enabled: true },
+        loadSettingsPermissions: false
+      },
+      fetchImpl: mockFetch
+    })
+
+    try {
+      const state = await daemon.start()
+      const headers = {
+        authorization: `Bearer ${state.token}`,
+        "content-type": "application/json"
+      }
+      const createRes = await fetch(`${state.url}/api/session`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          sessionID: "ses_subsec",
+          title: "Subsecond",
+          model: "openagents/pq4a",
+          provider: "openagents",
+          executionStrategy: "zeratul-crafted"
+        })
+      })
+      expect(createRes.status).toBe(200)
+
+      // Turn 1: pure conversational ping -> 0 tools, max_tokens=2048, effort="low", preserve_thinking=true
+      const r1 = await fetch(`${state.url}/api/session/ses_subsec/prompt`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ prompt: "U there?????", wait: true })
+      })
+      expect(r1.status).toBe(200)
+      expect(preTurnDecisionCalls).toBe(0)
+      expect(wirePayloads).toHaveLength(1)
+      expect(wirePayloads[0]!["tools"]).toBeUndefined()
+      expect(wirePayloads[0]!["max_tokens"]).toBe(2048)
+      expect(wirePayloads[0]!["reasoning_effort"]).toBe("low")
+      expect(wirePayloads[0]!["preserve_thinking"]).toBe(true)
+
+      // Turn 2: repo file inspection -> strictTools=true, max_tokens=4096, effort="medium", PriorSessionContext preserved
+      const r2 = await fetch(`${state.url}/api/session/ses_subsec/prompt`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ prompt: "Check package.json version", wait: true })
+      })
+      expect(r2.status).toBe(200)
+      expect(wirePayloads).toHaveLength(2)
+      const tools2 = wirePayloads[1]!["tools"] as ReadonlyArray<{ readonly function: { readonly strict?: boolean } }>
+      expect(Array.isArray(tools2) && tools2.length > 0).toBe(true)
+      expect(tools2.some((t) => t.function.strict === true)).toBe(true)
+      expect(wirePayloads[1]!["max_tokens"]).toBe(4096)
+      expect(wirePayloads[1]!["reasoning_effort"]).toBe("medium")
+      const msgs2 = wirePayloads[1]!["messages"] as ReadonlyArray<{ readonly content: string }>
+      expect(msgs2[1]?.content).toContain("PriorSessionContext:")
+      expect(msgs2[1]?.content).toContain("Yes — right here.")
+    } finally {
+      await daemon.stop().catch(() => undefined)
+    }
+  })
 })

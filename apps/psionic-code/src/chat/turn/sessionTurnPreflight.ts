@@ -163,8 +163,13 @@ export function executeSessionTurnPreflightHooksAndSystemOne(ctx: {
     host.beginTurnProvenance?.()
     const systemOneOn =
       host.getActivePluginSnapshot?.().isPluginEnabled("psionic/core-system-one") !== false
+    const activePreflightEndpoint = ctx.getActiveTurnEndpoint()
+    const isZeratulCraftedTurn =
+      activePreflightEndpoint.executionStrategy === "zeratul-crafted" &&
+      activePreflightEndpoint.model !== "openagents"
     const shouldPrepareSystemOne =
       host.depth === 0 &&
+      !isZeratulCraftedTurn &&
       (systemOneOn ||
         ctx.dynamicToolCandidates.length > 0 ||
         host.getEndpoint().model === "openagents")

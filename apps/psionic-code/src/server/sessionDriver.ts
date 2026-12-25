@@ -1120,6 +1120,7 @@ export function makeChatSessionDriver(options: ChatSessionDriverOptions = {}): P
                 ? { contextLimit: matchedEndpoint.contextLimit }
                 : {})
           })
+          session.prewarmPrefix(options.fetchImpl)
         }
 
         const instance: PsionicSessionInstance = {
