@@ -85,7 +85,6 @@ final class PureGpuDesktopEngine {
         case onboardingReplay
         case onboardingModeToggle
         case onboardingEnterWorkbench
-        case onboardingRow(Int)
         case minimalChatReplay
         case minimalChatCopyCode(Int)
 
@@ -131,7 +130,6 @@ final class PureGpuDesktopEngine {
             case .onboardingReplay: return "onboardingReplay"
             case .onboardingModeToggle: return "onboardingModeToggle"
             case .onboardingEnterWorkbench: return "onboardingEnterWorkbench"
-            case .onboardingRow(let i): return "onboardingRow_\(i)"
             case .minimalChatReplay: return "minimalChatReplay"
             case .minimalChatCopyCode(let i): return "minimalChatCopyCode_\(i)"
             }
@@ -789,8 +787,6 @@ final class PureGpuDesktopEngine {
             toggleOnboardingMode()
         case .onboardingEnterWorkbench:
             exitOnboardingToWorkbench()
-        case .onboardingRow(let idx):
-            handleOnboardingRowClick(idx)
         case .minimalChatReplay:
             replayFullOnboardingToMinimalChat()
         case .minimalChatCopyCode(let idx):

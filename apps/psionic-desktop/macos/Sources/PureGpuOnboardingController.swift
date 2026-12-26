@@ -159,7 +159,6 @@ final class PureGpuOnboardingState {
     var phaseEnteredAt: Double = 0
     var initialDelaySec: Double = 0.48
     var startedAt: Double = 0
-    var selectedRow: Int = -1
     var liveProbeTask: Task<Void, Never>? = nil
     var statusBanner: String = ""
     var allDoneAt: Double = -1
@@ -244,7 +243,6 @@ final class PureGpuOnboardingState {
         self.activeIndex = -1
         self.startedAt = now
         self.phaseEnteredAt = now
-        self.selectedRow = -1
         self.statusBanner = ""
         self.allDoneAt = -1
         self.transitionOutStartAt = -1
@@ -390,32 +388,6 @@ extension PureGpuDesktopEngine {
         }
     }
 
-    /// Clicking an individual row lets the user interactively step or inspect that specific phase.
-    func handleOnboardingRowClick(_ idx: Int) {
-        guard idx >= 0 && idx < onboarding.phases.count else { return }
-        onboarding.selectedRow = idx
-        guard onboarding.mode == .demo else { return }
-
-        // Pause auto-stepping when user manually clicks a specific row so they control the flow
-        onboarding.autoAdvance = false
-        switch onboarding.phases[idx].status {
-        case .pending:
-            // Finish any other spinning row cleanly, then spin this row
-            for i in onboarding.phases.indices where onboarding.phases[i].status == .loading {
-                completeOnboardingPhase(at: i, status: .done, telemetry: onboarding.phases[i].demoTelemetry)
-            }
-            beginOnboardingPhase(at: idx)
-        case .loading:
-            completeOnboardingPhase(at: idx, status: .done, telemetry: onboarding.phases[idx].demoTelemetry)
-        case .done, .fallback:
-            // Re-run this row on click so you can re-watch empty -> spinner -> green check
-            onboarding.phases[idx].status = .pending
-            onboarding.phases[idx].telemetry = ""
-            onboarding.phases[idx].checkPopAnim = 0
-            onboarding.phases[idx].checkPopVel = 0
-        }
-    }
-
     func exitOnboardingToWorkbench() {
         enterMinimalChat(mode: onboarding.mode, startDemoScript: onboarding.mode == .demo)
     }
@@ -462,7 +434,7 @@ extension PureGpuDesktopEngine {
                 onboarding.phases[i].checkPopVel = r.vel
             }
 
-            let hlTarget: Float = (onboarding.phases[i].status == .loading || onboarding.selectedRow == i) ? 1.0 : 0.0
+            let hlTarget: Float = (onboarding.phases[i].status == .loading) ? 1.0 : 0.0
             onboarding.phases[i].highlightAnim += (hlTarget - onboarding.phases[i].highlightAnim) * min(dt * 12.0, 1.0)
 
             // Live elapsed millisecond counter while loading
@@ -706,21 +678,18 @@ extension PureGpuDesktopEngine {
         let textColX = cardX + 88
         let rightEdgeX = cardX + cardW - 20
 
-        // --- 6 Single-Line Checklist Table Rows (zero subheadlines) ---
+        // --- 6 Single-Line Read-Only Checklist Rows (zero row click/hover) ---
         var rowY = progY + progressH
         for (idx, phase) in onboarding.phases.enumerated() {
-            let isRowHovered = (currentHoveredHit == .onboardingRow(idx))
             let isLoading = (phase.status == .loading)
             let isDone = (phase.status == .done)
             let isFallback = (phase.status == .fallback)
 
-            // Subtle zebra tint + active/hover row highlight
+            // Subtle zebra tint + active row highlight (pure status display, not interactive)
             let baseAlpha: Float = ((idx % 2 == 1) ? 0.26 : 0.10) * fadeOut
             var rowFill = SIMD4<Float>(0.055, 0.062, 0.078, baseAlpha)
             if isLoading {
                 rowFill = SIMD4<Float>(cAccent.x * 0.16, cAccent.y * 0.16, cAccent.z * 0.16, 0.56 * fadeOut)
-            } else if isRowHovered {
-                rowFill = SIMD4<Float>(0.085, 0.095, 0.118, 0.50 * fadeOut)
             } else if isDone {
                 rowFill = SIMD4<Float>(0.032, 0.065, 0.048, 0.22 * fadeOut)
             }
@@ -802,7 +771,6 @@ extension PureGpuDesktopEngine {
                 pushText(telText, pillX + pillPadX, pillY + 14.0, .monoStat, telCol, fullClip)
             }
 
-            registerHit(.onboardingRow(idx), cardX + 4, rowY, cardW - 8, rowH, .button, phase.title)
             rowY += rowH
         }
 
@@ -812,7 +780,7 @@ extension PureGpuDesktopEngine {
         let btnH: Float = 32
         var lx = cardX + 20
 
-        if onboarding.mode == .demo && !onboarding.allDone {
+        if onboarding.mode == .demo && !onboarding.autoAdvance && !onboarding.allDone {
             let stepLbl = "Step"
             let stepW = atlas.measureWidth(stepLbl, style: .sansButton) + 22
             let hovStep: Float = currentHoveredHit == .onboardingStep ? 0.32 : 0.0
@@ -820,14 +788,6 @@ extension PureGpuDesktopEngine {
             pushText(stepLbl, lx + 11, btnY + 20.5, .sansButton, cIceF, fullClip)
             registerHit(.onboardingStep, lx, btnY, stepW, btnH, .button, "Step")
             lx += stepW + 8
-
-            let autoLbl = onboarding.autoAdvance ? "Pause" : "Auto"
-            let autoW = atlas.measureWidth(autoLbl, style: .sansButton) + 22
-            let hovAuto: Float = currentHoveredHit == .onboardingAutoToggle ? 0.32 : 0.0
-            pushSlab(lx, btnY, autoW, btnH, fullClip, SIMD4<Float>(cBtn.x, cBtn.y, cBtn.z, cBtn.w * fadeOut), cAccentF, 9, 0.6, hovAuto, 2, 0, 0, 0.34 * fadeOut)
-            pushText(autoLbl, lx + 11, btnY + 20.5, .sansButton, cMutedF, fullClip)
-            registerHit(.onboardingAutoToggle, lx, btnY, autoW, btnH, .button, autoLbl)
-            lx += autoW + 8
         }
 
         let replayLbl = "Replay"
