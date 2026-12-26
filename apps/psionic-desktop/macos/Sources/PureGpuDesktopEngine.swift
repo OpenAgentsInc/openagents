@@ -813,6 +813,9 @@ final class PureGpuDesktopEngine {
             if idx >= 0 && idx < zeratulItems.count {
                 zeratulItems[idx].expanded.toggle()
                 zeratulItems[idx].userToggled = true
+                if activeScreen == .minimalChat && zeratulItems[idx].expanded && (idx >= zeratulItems.count - 2 || minimalChat.isFollowingTail) {
+                    minimalChat.isFollowingTail = true
+                }
             }
         case .zeratulCopy(let idx):
             if idx >= 0 && idx < zeratulItems.count {
@@ -823,8 +826,11 @@ final class PureGpuDesktopEngine {
         case .zeratulInfo(let idx):
             if idx >= 0 && idx < zeratulItems.count {
                 zeratulItems[idx].infoExpanded.toggle()
-                if zeratulItems[idx].infoExpanded && (idx == zeratulItems.count - 1 || isFollowingTail) {
+                if zeratulItems[idx].infoExpanded && (idx == zeratulItems.count - 1 || isFollowingTail || minimalChat.isFollowingTail) {
                     scrollToBottomActive = true
+                    if activeScreen == .minimalChat {
+                        minimalChat.isFollowingTail = true
+                    }
                 }
             }
         case .liveApprove(let idx):

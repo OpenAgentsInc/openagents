@@ -833,13 +833,90 @@ extension PureGpuDesktopEngine {
             return (lines, y + 6)
         }
 
+        // Helper to build readable body text for collapsible Thinking / Tool / Diff items
+        func detailText(for item: ZeratulTranscriptItem) -> String {
+            switch item.kind {
+            case .thinking:
+                let t = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                return t.isEmpty ? "(No reasoning text captured)" : t
+            case .tool:
+                var parts: [String] = []
+                if !item.burstSteps.isEmpty {
+                    parts.append(item.burstSteps.joined(separator: "\n"))
+                } else if !item.toolSummary.isEmpty {
+                    parts.append("$ \(item.toolSummary)")
+                }
+                let out = item.toolOutput.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !out.isEmpty {
+                    parts.append(out)
+                }
+                return parts.isEmpty ? item.toolName : parts.joined(separator: "\n\n")
+            case .diff:
+                let t = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                return t.isEmpty ? item.diffFilePath : t
+            default:
+                return item.text
+            }
+        }
+
+        // Helper to wrap plain monospace/small lines inside expandable Reasoning / Tool / Diff drawers
+        func wrapDrawerLines(_ text: String, maxW: Float, style: Cui3dGlyphAtlas.Style) -> [String] {
+            var out: [String] = []
+            let rawLines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+            for raw in rawLines {
+                if raw.isEmpty {
+                    out.append("")
+                    continue
+                }
+                if atlas.measureWidth(raw, style: style) <= maxW {
+                    out.append(raw)
+                    continue
+                }
+                var cur = ""
+                for word in raw.split(separator: " ", omittingEmptySubsequences: false) {
+                    let wStr = String(word)
+                    let cand = cur.isEmpty ? wStr : "\(cur) \(wStr)"
+                    if !cur.isEmpty && atlas.measureWidth(cand, style: style) > maxW {
+                        out.append(cur)
+                        cur = wStr
+                    } else {
+                        cur = cand
+                    }
+                }
+                if !cur.isEmpty { out.append(cur) }
+            }
+            if out.count > 48 {
+                out = Array(out.prefix(47)) + ["… (\(out.count - 47) more lines)"]
+            }
+            return out
+        }
+
         // Build unified render nodes:
-        // - In .demo mode: minimalChat.messages
-        // - In .live mode: greeting + live zeratulItems (user bubbles, assistant prose+code blocks, compact inline tool/thinking pills, errors)
         enum RenderNode {
             case userBubble(tokens: [StyledToken])
-            case assistantTurn(id: String, blocks: [MinimalChatBlock], revealedUnits: Int, unitTimes: [Double], streamStart: Double, isStreaming: Bool, statSuffix: String)
-            case activityPill(text: String, isWorking: Bool, isOk: Bool)
+            case assistantTurn(
+                id: String,
+                itemIndex: Int?,
+                blocks: [MinimalChatBlock],
+                revealedUnits: Int,
+                unitTimes: [Double],
+                streamStart: Double,
+                isStreaming: Bool,
+                infoExpanded: Bool,
+                infoExpandAnim: Float,
+                metricsSummary: String,
+                copiedAt: Double?
+            )
+            case collapsibleActivity(
+                itemIndex: Int,
+                kind: ZeratulNodeKind,
+                title: String,
+                bodyLines: [String],
+                isWorking: Bool,
+                isOk: Bool,
+                expanded: Bool,
+                expandAnim: Float
+            )
             case errorLine(text: String)
             case lockPrompt(ZeratulLockConflictPrompt)
             case approvalCard(index: Int, approval: ZeratulLiveApproval)
@@ -853,12 +930,16 @@ extension PureGpuDesktopEngine {
                 } else {
                     nodes.append(.assistantTurn(
                         id: msg.id,
+                        itemIndex: nil,
                         blocks: msg.blocks,
                         revealedUnits: msg.revealedUnits,
                         unitTimes: msg.unitTimes,
                         streamStart: msg.streamStart,
                         isStreaming: msg.isStreaming,
-                        statSuffix: ""
+                        infoExpanded: false,
+                        infoExpandAnim: 0,
+                        metricsSummary: "",
+                        copiedAt: nil
                     ))
                 }
             }
@@ -867,47 +948,87 @@ extension PureGpuDesktopEngine {
             if let intro = minimalChat.messages.first {
                 nodes.append(.assistantTurn(
                     id: intro.id,
+                    itemIndex: nil,
                     blocks: intro.blocks,
                     revealedUnits: intro.revealedUnits,
                     unitTimes: intro.unitTimes,
                     streamStart: intro.streamStart,
                     isStreaming: intro.isStreaming,
-                    statSuffix: ""
+                    infoExpanded: false,
+                    infoExpandAnim: 0,
+                    metricsSummary: "",
+                    copiedAt: nil
                 ))
             }
             if let lp = lockConflictPrompt {
                 nodes.append(.lockPrompt(lp))
             }
-            for item in zeratulItems {
+            for (zIdx, item) in zeratulItems.enumerated() {
                 switch item.kind {
                 case .user:
                     nodes.append(.userBubble(tokens: makeProseTokens(item.text)))
                 case .assistant:
                     let blocks = parseLiveMarkdownIntoMinimalBlocks(itemId: item.id, text: item.text)
                     let total = countBlockUnits(blocks)
-                    let stat = (!item.isStreaming && item.metrics.tokensPerSec > 0)
-                        ? String(format: "%.0f tok/s", item.metrics.tokensPerSec)
-                        : ""
+                    var summary = item.metrics.formattedSummary()
+                    if summary == "No telemetry recorded" {
+                        let modelLabel = activeSessionModel.isEmpty ? "psionic/zeratul" : activeSessionModel
+                        summary = "\(modelLabel) · \(activeSessionProvider)"
+                    }
                     nodes.append(.assistantTurn(
                         id: item.id,
+                        itemIndex: zIdx,
                         blocks: blocks,
                         revealedUnits: total,
                         unitTimes: [],
                         streamStart: item.startedAt,
                         isStreaming: item.isStreaming,
-                        statSuffix: stat
+                        infoExpanded: item.infoExpanded,
+                        infoExpandAnim: item.infoExpandAnim,
+                        metricsSummary: summary,
+                        copiedAt: item.copiedAt
                     ))
                 case .thinking:
                     let lbl = item.isStreaming ? "Reasoning…" : "Reasoned"
-                    nodes.append(.activityPill(text: lbl, isWorking: item.isStreaming, isOk: !item.isStreaming))
+                    let lines = item.expandAnim > 0.005 ? wrapDrawerLines(detailText(for: item), maxW: colW - 28, style: .sansSmall) : []
+                    nodes.append(.collapsibleActivity(
+                        itemIndex: zIdx,
+                        kind: .thinking,
+                        title: lbl,
+                        bodyLines: lines,
+                        isWorking: item.isStreaming,
+                        isOk: !item.isStreaming,
+                        expanded: item.expanded,
+                        expandAnim: item.expandAnim
+                    ))
                 case .tool:
                     let summary = item.toolSummary.isEmpty ? item.toolName : "\(item.toolName) · \(item.toolSummary)"
-                    let clipped = summary.count > 72 ? String(summary.prefix(71)) + "…" : summary
-                    nodes.append(.activityPill(text: clipped, isWorking: item.isStreaming, isOk: item.toolStatus == "ok"))
+                    let clipped = summary.count > 68 ? String(summary.prefix(67)) + "…" : summary
+                    let lines = item.expandAnim > 0.005 ? wrapDrawerLines(detailText(for: item), maxW: colW - 28, style: .monoStat) : []
+                    nodes.append(.collapsibleActivity(
+                        itemIndex: zIdx,
+                        kind: .tool,
+                        title: clipped,
+                        bodyLines: lines,
+                        isWorking: item.isStreaming,
+                        isOk: item.toolStatus == "ok",
+                        expanded: item.expanded,
+                        expandAnim: item.expandAnim
+                    ))
                 case .diff:
                     let fname = (item.diffFilePath as NSString).lastPathComponent
                     let lbl = "Edited \(fname)  +\(item.diffAdded) -\(item.diffRemoved)"
-                    nodes.append(.activityPill(text: lbl, isWorking: false, isOk: true))
+                    let lines = item.expandAnim > 0.005 ? wrapDrawerLines(detailText(for: item), maxW: colW - 28, style: .monoStat) : []
+                    nodes.append(.collapsibleActivity(
+                        itemIndex: zIdx,
+                        kind: .diff,
+                        title: lbl,
+                        bodyLines: lines,
+                        isWorking: false,
+                        isOk: true,
+                        expanded: item.expanded,
+                        expandAnim: item.expandAnim
+                    ))
                 case .error:
                     nodes.append(.errorLine(text: item.text))
                 }
@@ -931,8 +1052,8 @@ extension PureGpuDesktopEngine {
                 let h = res.height + 20
                 measuredHeights.append(h)
                 totalContentH += h + msgGap
-            case .assistantTurn(_, let blocks, let revealedUnits, _, _, _, _):
-                var h: Float = 24
+            case .assistantTurn(_, _, let blocks, let revealedUnits, _, _, _, _, let infoExpandAnim, _, _):
+                var h: Float = 26
                 var unitCursor = 0
                 for block in blocks {
                     if unitCursor >= revealedUnits { break }
@@ -955,11 +1076,17 @@ extension PureGpuDesktopEngine {
                         unitCursor += lines.reduce(0) { $0 + max($1.tokens.count, 1) }
                     }
                 }
+                if infoExpandAnim > 0.005 {
+                    h += 38.0 * infoExpandAnim
+                }
                 measuredHeights.append(h)
                 totalContentH += h + msgGap
-            case .activityPill:
-                measuredHeights.append(28)
-                totalContentH += 28 + 10
+            case .collapsibleActivity(_, _, _, let bodyLines, _, _, _, let expandAnim):
+                let hdrH: Float = 30
+                let fullBodyH: Float = bodyLines.isEmpty ? 0 : (Float(bodyLines.count) * 17.5 + 22.0)
+                let h = hdrH + fullBodyH * expandAnim
+                measuredHeights.append(h)
+                totalContentH += h + 10
             case .errorLine(let txt):
                 let toks = makeProseTokens(txt)
                 let res = layoutProse(toks, maxW: colW - 28, revealedLimit: toks.count, startUnit: 0)
@@ -998,7 +1125,7 @@ extension PureGpuDesktopEngine {
             let nodeH = measuredHeights[ni]
             let stepGap: Float
             switch node {
-            case .activityPill: stepGap = 10
+            case .collapsibleActivity: stepGap = 10
             case .errorLine: stepGap = 14
             default: stepGap = msgGap
             }
@@ -1029,18 +1156,35 @@ extension PureGpuDesktopEngine {
                     }
                 }
 
-            case .assistantTurn(_, let blocks, let revealedUnits, let unitTimes, let streamStart, let isStreaming, let statSuffix):
+            case .assistantTurn(_, let itemIndex, let blocks, let revealedUnits, let unitTimes, let streamStart, let isStreaming, let infoExpanded, let infoExpandAnim, let metricsSummary, let copiedAt):
                 let ringPhase: Float = isStreaming ? Float(simClock) * 5.2 : 0.0
                 let ringProg: Float = isStreaming ? 0.68 : 1.0
                 let ringCol = isStreaming ? cAccent : SIMD4<Float>(0.24, 0.78, 0.96, 0.85)
-                pushSlab(colX, curY + 2, 14, 14, streamClip, SIMD4<Float>(0.10, 0.14, 0.18, fadeA), SIMD4<Float>(ringCol.x, ringCol.y, ringCol.z, fadeA), 0, 0, 0, 3, ringPhase, 0, 0, ringProg)
-                pushText("Zeratul", colX + 22, curY + 13.5, .sansBold, SIMD4<Float>(cMuted.x, cMuted.y, cMuted.z, fadeA), streamClip, 0)
-                if !statSuffix.isEmpty {
-                    let sw = atlas.measureWidth(statSuffix, style: .monoStat)
-                    pushText(statSuffix, colX + colW - sw, curY + 13.5, .monoStat, SIMD4<Float>(cMuted.x, cMuted.y, cMuted.z, 0.62 * fadeA), streamClip, 0)
+                pushSlab(colX, curY + 3, 14, 14, streamClip, SIMD4<Float>(0.10, 0.14, 0.18, fadeA), SIMD4<Float>(ringCol.x, ringCol.y, ringCol.z, fadeA), 0, 0, 0, 3, ringPhase, 0, 0, ringProg)
+                pushText("Zeratul", colX + 22, curY + 14.5, .sansBold, SIMD4<Float>(cMuted.x, cMuted.y, cMuted.z, fadeA), streamClip, 0)
+
+                // Per-message Info & Copy controls on real Zeratul assistant turns (matching previous UI)
+                if let zIdx = itemIndex, !isStreaming {
+                    let copiedRecent = (copiedAt != nil && (simClock - (copiedAt ?? 0)) < 1.8)
+                    let copyLbl = copiedRecent ? "Copied" : "Copy"
+                    let copyW: Float = copiedRecent ? 56 : 48
+                    let copyX = colX + colW - copyW
+                    let copyY = curY
+                    let copyHov: Float = currentHoveredHit == .zeratulCopy(zIdx) ? 0.30 : 0.0
+                    let copyAccent = copiedRecent ? cOk : cAccent
+                    pushSlab(copyX, copyY, copyW, 21, streamClip, SIMD4<Float>(cBtn.x, cBtn.y, cBtn.z, 0.76 * fadeA), SIMD4<Float>(copyAccent.x, copyAccent.y, copyAccent.z, fadeA), 6, 0.4, copyHov, 2, 0, 0, copiedRecent ? 0.58 : 0.24, 0)
+                    pushText(copyLbl, copyX + (copyW - atlas.measureWidth(copyLbl, style: .sansSmall)) * 0.5, copyY + 14.0, .sansSmall, SIMD4<Float>(copiedRecent ? cOk.x : cMuted.x, copiedRecent ? cOk.y : cMuted.y, copiedRecent ? cOk.z : cMuted.z, fadeA), streamClip, 0)
+                    registerHit(.zeratulCopy(zIdx), copyX, copyY, copyW, 21, .button, "Copy response")
+
+                    let infoW: Float = 44
+                    let infoX = copyX - infoW - 6
+                    let infoHov: Float = currentHoveredHit == .zeratulInfo(zIdx) ? 0.30 : 0.0
+                    pushSlab(infoX, copyY, infoW, 21, streamClip, SIMD4<Float>(infoExpanded ? cBtnPrim.x : cBtn.x, infoExpanded ? cBtnPrim.y : cBtn.y, infoExpanded ? cBtnPrim.z : cBtn.z, 0.80 * fadeA), SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, fadeA), 6, 0.4, infoHov, 2, 0, 0, infoExpanded ? 0.65 : 0.24, 0)
+                    pushText("Info", infoX + (infoW - atlas.measureWidth("Info", style: .sansSmall)) * 0.5, copyY + 14.0, .sansSmall, SIMD4<Float>(infoExpanded ? cIce.x : cMuted.x, infoExpanded ? cIce.y : cMuted.y, infoExpanded ? cIce.z : cMuted.z, fadeA), streamClip, 0)
+                    registerHit(.zeratulInfo(zIdx), infoX, copyY, infoW, 21, .button, "Toggle message telemetry info")
                 }
 
-                var blockY = curY + 24
+                var blockY = curY + 26
                 var unitCursor = 0
 
                 for block in blocks {
@@ -1141,12 +1285,71 @@ extension PureGpuDesktopEngine {
                     }
                 }
 
-            case .activityPill(let txt, let isWorking, let isOk):
-                let pillW = min(colW, atlas.measureWidth(txt, style: .monoStat) + 38)
+                // Smooth Coax-spring collapsible Info metadata drawer (TTFT, tok/s, model, tokens, elapsed)
+                if infoExpandAnim > 0.005 && !metricsSummary.isEmpty {
+                    let infoH: Float = 30.0 * infoExpandAnim
+                    let infoY = blockY + 4
+                    let infoClip = SIMD4<Float>(
+                        max(streamClip.x, colX),
+                        max(streamClip.y, infoY),
+                        min(streamClip.z, colX + colW),
+                        min(streamClip.w, infoY + infoH)
+                    )
+                    if infoClip.w > infoClip.y {
+                        let ia = infoExpandAnim * fadeA
+                        pushSlab(colX, infoY, colW, max(infoH, 1), streamClip, SIMD4<Float>(0.025, 0.030, 0.042, 0.92 * ia), SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, ia), 8, 0.4, 0, 1, 0, 0, 0.34, 0)
+                        pushText(metricsSummary, colX + 12, infoY + 19.0, .monoStat, SIMD4<Float>(cIce.x, cIce.y, cIce.z, 0.88 * ia), infoClip, 0)
+                    }
+                }
+
+            case .collapsibleActivity(let itemIndex, let kind, let title, let bodyLines, let isWorking, let isOk, let expanded, let expandAnim):
+                let hdrH: Float = 30
                 let col = isWorking ? cAccent : (isOk ? cOk : cWarn)
-                pushSlab(colX, curY, pillW, 26, streamClip, SIMD4<Float>(0.04, 0.045, 0.058, 0.86 * fadeA), SIMD4<Float>(col.x, col.y, col.z, fadeA), 8, 0, 0, 6, 0, 0, 0.24, 0)
-                pushSlab(colX + 8, curY + 7, 12, 12, streamClip, SIMD4<Float>(0.10, 0.14, 0.18, fadeA), SIMD4<Float>(col.x, col.y, col.z, fadeA), 0, 0, 0, 3, isWorking ? Float(simClock) * 5.2 : 0, 0, 0, isWorking ? 0.65 : 1.0)
-                pushText(txt, colX + 26, curY + 17.0, .monoStat, SIMD4<Float>(cMuted.x, cMuted.y, cMuted.z, fadeA), streamClip, 0)
+                let toggleSym = expanded ? "[-]" : "[+]"
+                let symW = atlas.measureWidth(toggleSym, style: .monoStat)
+                let collapsedW = min(colW, atlas.measureWidth(title, style: .monoStat) + symW + 52)
+                let cardW = collapsedW + (colW - collapsedW) * expandAnim
+                let isHov = (currentHoveredHit == .zeratulToggle(itemIndex))
+                let borderA: Float = isHov ? 0.54 : (expanded ? 0.38 : 0.24)
+
+                // Outer collapsible container slab
+                pushSlab(colX, curY, cardW, nodeH, streamClip, SIMD4<Float>(0.036, 0.041, 0.054, 0.90 * fadeA), SIMD4<Float>(col.x, col.y, col.z, fadeA), 9, 0.45, isHov ? 0.14 : 0, 0, 0, 0, borderA, 0)
+
+                // Header row (RingGlyph + title + [+] / [-])
+                pushSlab(colX + 9, curY + 9, 12, 12, streamClip, SIMD4<Float>(0.10, 0.14, 0.18, fadeA), SIMD4<Float>(col.x, col.y, col.z, fadeA), 0, 0, 0, 3, isWorking ? Float(simClock) * 5.2 : 0, 0, 0, isWorking ? 0.65 : 1.0)
+                pushText(title, colX + 27, curY + 19.0, .monoStat, SIMD4<Float>(isHov || expanded ? cIce.x : cMuted.x, isHov || expanded ? cIce.y : cMuted.y, isHov || expanded ? cIce.z : cMuted.z, fadeA), streamClip, 0)
+                pushText(toggleSym, colX + cardW - symW - 10, curY + 19.0, .monoStat, SIMD4<Float>(cMuted.x, cMuted.y, cMuted.z, 0.80 * fadeA), streamClip, 0)
+                registerHit(.zeratulToggle(itemIndex), colX, curY, cardW, hdrH, .button, "Toggle \(title)")
+
+                // Smooth Coax-spring expanded drawer body (Reasoning prose, Tool output, or Diff lines)
+                if expandAnim > 0.005 && !bodyLines.isEmpty {
+                    let bodyTop = curY + hdrH
+                    let bodyH = max(0, nodeH - hdrH)
+                    let bodyClip = SIMD4<Float>(
+                        max(streamClip.x, colX + 4),
+                        max(streamClip.y, bodyTop),
+                        min(streamClip.z, colX + cardW - 6),
+                        min(streamClip.w, curY + nodeH - 4)
+                    )
+                    if bodyClip.w > bodyClip.y && bodyH > 2 {
+                        let ba = expandAnim * fadeA
+                        pushSlab(colX + 10, bodyTop, cardW - 20, 1, streamClip, SIMD4<Float>(1, 1, 1, 0.08 * ba), cAccent, 0, 0, 0, 6, 0, 0, 0, 0)
+                        let lineStyle: Cui3dGlyphAtlas.Style = (kind == .thinking) ? .sansSmall : .monoStat
+                        for (li, line) in bodyLines.enumerated() {
+                            let ly = bodyTop + 18.0 + Float(li) * 17.5
+                            if ly - 14 > bodyClip.w { break }
+                            let lCol: SIMD4<Float>
+                            if kind == .diff && line.hasPrefix("+") {
+                                lCol = SIMD4<Float>(cOk.x, cOk.y, cOk.z, 0.92 * ba)
+                            } else if kind == .diff && line.hasPrefix("-") {
+                                lCol = SIMD4<Float>(cAlert.x, cAlert.y, cAlert.z, 0.92 * ba)
+                            } else {
+                                lCol = SIMD4<Float>(cInk.x, cInk.y, cInk.z, 0.80 * ba)
+                            }
+                            pushText(line, colX + 14, ly, lineStyle, lCol, bodyClip, 0)
+                        }
+                    }
+                }
 
             case .errorLine(let txt):
                 pushSlab(colX, curY, colW, nodeH, streamClip, SIMD4<Float>(0.16, 0.04, 0.05, 0.86 * fadeA), SIMD4<Float>(cAlert.x, cAlert.y, cAlert.z, fadeA), 10, 0, 0, 6, 0, 0, 0.45, 0)

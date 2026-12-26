@@ -1291,7 +1291,7 @@ private func runSelfTest(args: [String]) -> Int32 {
             if case .code(_, let name, _, let lines) = $0 { return name == "ring-buffer.ts" && lines.count >= 16 }
             return false
         }) == true
-        // Also verify live-mode minimal chat parses real SSE fenced code blocks + tool pills cleanly
+        // Also verify live-mode minimal chat parses real SSE fenced code blocks + expandable Reasoning/Tool + Info metadata drawer
         var liveMinimalOk = false
         if let liveMc = PureGpuDesktopEngine(dpr: dpr) {
             liveMc.windowTrafficLightsInsetPt = 68
@@ -1299,14 +1299,43 @@ private func runSelfTest(args: [String]) -> Int32 {
             liveMc.enterMinimalChat(mode: .live, startDemoScript: false)
             liveMc.ingestDaemonEventBatch([
                 #"{"seq":1,"timestamp":"2026-12-26T14:51:36.000Z","type":"turn_start","prompt":"Write a tiny factorial in TypeScript"}"#,
-                #"{"seq":2,"timestamp":"2026-12-26T14:51:36.200Z","type":"turn_event","event":{"_tag":"ToolCallStart","id":"t1","name":"bash","rawArgs":"{\"command\":\"git status -sb\"}"}}"#,
-                #"{"seq":3,"timestamp":"2026-12-26T14:51:36.300Z","type":"turn_event","event":{"_tag":"ToolCallResult","id":"t1","name":"bash","ok":true,"preview":"ok"}}"#,
-                #"{"seq":4,"timestamp":"2026-12-26T14:51:36.500Z","type":"turn_event","event":{"_tag":"Delta","text":"Here it is:\n```ts\nexport const fact = (n: number): number => n <= 1 ? 1 : n * fact(n - 1)\n```\nFast and clean."}}"#,
-                #"{"seq":5,"timestamp":"2026-12-26T14:51:36.800Z","type":"turn_event","event":{"_tag":"Done","text":"Here it is:\n```ts\nexport const fact = (n: number): number => n <= 1 ? 1 : n * fact(n - 1)\n```\nFast and clean.","metrics":{"tokensPerSecond":96.2,"outputTokens":32,"elapsedMs":330,"ttftMs":220}}}"#,
-                #"{"seq":6,"timestamp":"2026-12-26T14:51:36.810Z","type":"turn_complete"}"#
+                #"{"seq":2,"timestamp":"2026-12-26T14:51:36.120Z","type":"turn_event","event":{"_tag":"ReasoningDelta","text":"Checking edge case n <= 1 and writing a concise TypeScript arrow function."}}"#,
+                #"{"seq":3,"timestamp":"2026-12-26T14:51:36.200Z","type":"turn_event","event":{"_tag":"ToolCallStart","id":"t1","name":"bash","rawArgs":"{\"command\":\"git status -sb\"}"}}"#,
+                ###"{"seq":4,"timestamp":"2026-12-26T14:51:36.300Z","type":"turn_event","event":{"_tag":"ToolCallResult","id":"t1","name":"bash","ok":true,"preview":"## main...origin/main"}}"###,
+                #"{"seq":5,"timestamp":"2026-12-26T14:51:36.500Z","type":"turn_event","event":{"_tag":"Delta","text":"Here it is:\n```ts\nexport const fact = (n: number): number => n <= 1 ? 1 : n * fact(n - 1)\n```\nFast and clean."}}"#,
+                #"{"seq":6,"timestamp":"2026-12-26T14:51:36.800Z","type":"turn_event","event":{"_tag":"Done","text":"Here it is:\n```ts\nexport const fact = (n: number): number => n <= 1 ? 1 : n * fact(n - 1)\n```\nFast and clean.","usage":{"inputTokens":1840,"outputTokens":32},"metrics":{"tokensPerSecond":96.2,"outputTokens":32,"elapsedMs":330,"ttftMs":220}}}"#,
+                #"{"seq":7,"timestamp":"2026-12-26T14:51:36.810Z","type":"turn_complete"}"#
             ], isHydration: false)
-            let liveRender = renderOffscreenTexture(engine: liveMc, viewportPt: viewport, dpr: dpr, frames: 20)
+            _ = renderOffscreenTexture(engine: liveMc, viewportPt: viewport, dpr: dpr, frames: 20)
+
+            // Click Reasoned pill to expand reasoning drawer & click Info pill to expand TTFT/tok/s drawer
+            var reasoningExpandedOk = false
+            if let rIdx = liveMc.zeratulItems.firstIndex(where: { $0.kind == .thinking }) {
+                let rRect = liveMc.rect(for: .zeratulToggle(rIdx))
+                if !rRect.isEmpty {
+                    let pt = CGPoint(x: rRect.midX, y: rRect.midY)
+                    liveMc.handleMouseDown(at: pt)
+                    liveMc.handleMouseUp(at: pt)
+                    _ = renderOffscreenTexture(engine: liveMc, viewportPt: viewport, dpr: dpr, frames: 35)
+                    reasoningExpandedOk = liveMc.zeratulItems[rIdx].expanded && liveMc.zeratulItems[rIdx].expandAnim > 0.95
+                }
+            }
+            var infoExpandedOk = false
+            if let aIdx = liveMc.zeratulItems.lastIndex(where: { $0.kind == .assistant }) {
+                let iRect = liveMc.rect(for: .zeratulInfo(aIdx))
+                if !iRect.isEmpty {
+                    let pt = CGPoint(x: iRect.midX, y: iRect.midY)
+                    liveMc.handleMouseDown(at: pt)
+                    liveMc.handleMouseUp(at: pt)
+                    _ = renderOffscreenTexture(engine: liveMc, viewportPt: viewport, dpr: dpr, frames: 35)
+                    infoExpandedOk = liveMc.zeratulItems[aIdx].infoExpanded && liveMc.zeratulItems[aIdx].infoExpandAnim > 0.95
+                }
+            }
+
+            let liveRender = renderOffscreenTexture(engine: liveMc, viewportPt: viewport, dpr: dpr, frames: 8)
             liveMinimalOk = (liveRender != nil) &&
+                reasoningExpandedOk &&
+                infoExpandedOk &&
                 !liveMc.minimalChat.liveCopyPayloads.isEmpty &&
                 liveMc.minimalChat.liveCopyPayloads[0]?.rawCode.contains("export const fact") == true
         }
@@ -1515,8 +1544,14 @@ private func runLiveZeratulCheck(args: [String]) async -> Int32 {
         }
     }
 
-    if expandLastInfo, let aIdx = engine.zeratulItems.lastIndex(where: { $0.kind == .assistant }) {
-        engine.zeratulItems[aIdx].infoExpanded = true
+    if expandLastInfo {
+        if let rIdx = engine.zeratulItems.lastIndex(where: { $0.kind == .thinking }) {
+            engine.zeratulItems[rIdx].expanded = true
+            engine.zeratulItems[rIdx].userToggled = true
+        }
+        if let aIdx = engine.zeratulItems.lastIndex(where: { $0.kind == .assistant }) {
+            engine.zeratulItems[aIdx].infoExpanded = true
+        }
     }
 
     var nonBlackRatio = 0.0
