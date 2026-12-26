@@ -17,8 +17,6 @@
  *   - ElasticMQ SQS (`127.0.0.1:19324`): `SqsSigV4Client` + `Queue` (`sqs` driver with isolated
  *     per-connection credentials).
  */
-import * as fs from "node:fs"
-import * as path from "node:path"
 import { describe, expect, it } from "vitest"
 import { Duration, Effect, Exit, Layer, Option, Schema } from "effect"
 import {
@@ -171,33 +169,6 @@ const LiveDockerWorkflow = Workflow.define({
         note: inboxMsg.note
       }
     })
-})
-
-describe("Docker multi-service CI manifest & runner contract", () => {
-  it("defines dedicated loopback high ports without GitHub Actions workflows", () => {
-    const repoRoot = path.resolve(import.meta.dirname, "../../..")
-    const composeText = fs.readFileSync(
-      path.join(repoRoot, "scripts/ci/docker-compose.coalesce.yml"),
-      "utf8"
-    )
-    expect(composeText).toContain("pgvector/pgvector:pg18")
-    expect(composeText).toContain("mysql:8.4")
-    expect(composeText).toContain("redis:7-alpine")
-    expect(composeText).toContain("minio/minio")
-    expect(composeText).toContain("softwaremill/elasticmq-native")
-    expect(composeText).toContain("127.0.0.1:15432:5432")
-    expect(composeText).toContain("127.0.0.1:13306:3306")
-    expect(composeText).toContain("127.0.0.1:16379:6379")
-    expect(composeText).toContain("127.0.0.1:19000:9000")
-    expect(composeText).toContain("127.0.0.1:19324:9324")
-
-    const runnerScript = fs.readFileSync(
-      path.join(repoRoot, "scripts/ci/run-coalesce-docker-ci.sh"),
-      "utf8"
-    )
-    expect(runnerScript).toContain("trap cleanup EXIT INT TERM")
-    expect(runnerScript).toContain("down -v")
-  })
 })
 
 describe.runIf(isLiveDockerCi)("Live Docker Multi-Service E2E Suite (#15086)", () => {

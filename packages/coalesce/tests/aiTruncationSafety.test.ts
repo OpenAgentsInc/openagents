@@ -29,7 +29,7 @@ import {
 
 describe("@openagentsinc/coalesce/ai Unified 3-Tier SDK & P0 FinishReason::Length Guard (#15087)", () => {
   propTest(
-    "isLengthTruncatedFinishReason and filterLengthTruncatedToolCalls drop 100% of calls on length/max_tokens/model_context_window_exceeded",
+    "isLengthTruncatedFinishReason and filterLengthTruncatedToolCalls enforce exact length/truncated drop vs non-truncated pass-through",
     property(
       gen.oneOf(
         gen.constant("length"),
@@ -37,31 +37,35 @@ describe("@openagentsinc/coalesce/ai Unified 3-Tier SDK & P0 FinishReason::Lengt
         gen.constant(" max_tokens "),
         gen.constant("MAX_TOKENS"),
         gen.constant("model_context_window_exceeded"),
-        gen.constant("MODEL_CONTEXT_WINDOW_EXCEEDED")
+        gen.constant("MODEL_CONTEXT_WINDOW_EXCEEDED"),
+        gen.constant("stop"),
+        gen.constant("tool_calls"),
+        gen.constant("tool_use"),
+        gen.constant("end_turn"),
+        gen.constant("")
       ),
       gen.int({ min: 1, max: 5 }),
-      (reason, callCount) => {
-        expect(isLengthTruncatedFinishReason(reason)).toBe(true)
+      gen.bool(),
+      (reason, callCount, explicitTruncated) => {
+        const isLen = ["length", "max_tokens", "model_context_window_exceeded"].includes(
+          reason.trim().toLowerCase()
+        )
+        expect(isLengthTruncatedFinishReason(reason)).toBe(isLen)
+        expect(isLengthTruncatedFinishReason(null)).toBe(false)
+        expect(isLengthTruncatedFinishReason(undefined)).toBe(false)
         const calls = Array.from({ length: callCount }, (_, idx) => ({
           id: `call_${idx}`,
           name: idx === 0 ? "all_optional_tool" : "delete_path",
           arguments: idx === 0 ? "{}" : '{"path":"/etc"'
         }))
-        expect(filterLengthTruncatedToolCalls(calls, reason)).toEqual([])
+        if (isLen || explicitTruncated) {
+          expect(filterLengthTruncatedToolCalls(calls, reason, explicitTruncated)).toEqual([])
+        } else {
+          expect(filterLengthTruncatedToolCalls(calls, reason, false)).toEqual(calls)
+        }
       }
     )
   )
-
-  it("recognizes non-truncated finish reasons without dropping valid tool calls", () => {
-    for (const safeReason of ["stop", "tool_calls", "tool_use", "end_turn", "", null, undefined]) {
-      expect(isLengthTruncatedFinishReason(safeReason)).toBe(false)
-      const calls = [{ id: "call_1", name: "lookup", arguments: "{}" }]
-      expect(filterLengthTruncatedToolCalls(calls, safeReason)).toEqual(calls)
-    }
-    expect(
-      filterLengthTruncatedToolCalls([{ id: "call_1", name: "lookup", arguments: "{}" }], "stop", true)
-    ).toEqual([])
-  })
 
   it("drops ALL tool calls on non-streaming runAgent when step ends with length/max_tokens/MAX_TOKENS/model_context_window_exceeded (even all-optional {})", async () => {
     const truncatedReasons = [

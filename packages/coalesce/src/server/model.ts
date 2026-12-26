@@ -1685,60 +1685,76 @@ export function defineModel<S extends Schema.Codec<any, any, never, never>>(
   const resolveColumn = (propOrColumn: string): string =>
     propToCol.get(propOrColumn) ?? options.columnMap?.[propOrColumn] ?? snakeCase(propOrColumn)
 
+  const schemaFieldsRecord = (
+    options.schema as unknown as {
+      readonly fields?: Readonly<
+        Record<string, { readonly ast?: Parameters<typeof astContainsTag>[0] }>
+      >
+    }
+  ).fields
+  const booleanProps = new Set<string>()
+  for (const fm of fieldMetas) {
+    if (
+      fm.astTag === "Boolean" ||
+      (!fm.hasEncoding && astContainsTag(schemaFieldsRecord?.[fm.propName]?.ast, "Boolean"))
+    ) {
+      booleanProps.add(fm.propName)
+    }
+  }
+  const decodeRowSync = Schema.decodeUnknownSync(options.schema)
+
   const hydrateRow = (
     rawRow: Record<string, unknown>,
     extras?: Record<string, unknown> | undefined
   ): Effect.Effect<AnyRow, ModelError> =>
-    Effect.gen(function* () {
-      const candidate: Record<string, unknown> = {}
-      for (const fm of fieldMetas) {
-        let val =
-          rawRow[fm.propName] !== undefined ? rawRow[fm.propName] : rawRow[fm.sqlColumn]
+    Effect.try({
+      try: () => {
+        const candidate: Record<string, unknown> = {}
+        for (const fm of fieldMetas) {
+          let val =
+            rawRow[fm.propName] !== undefined ? rawRow[fm.propName] : rawRow[fm.sqlColumn]
 
-        if (val !== null && val !== undefined) {
-          if (fm.astTag === "Boolean" || (!fm.hasEncoding && astContainsTag((options.schema as any).fields?.[fm.propName]?.ast, "Boolean"))) {
-            if (val === 0 || val === "0" || val === "f") val = false
-            else if (val === 1 || val === "1" || val === "t") val = true
-          }
-          if (fm.isTimestampLike) {
-            val = normalizeCanonicalIsoUtc(val)
-          }
-          if (fm.hasEncoding && typeof val === "object" && !(val instanceof Uint8Array)) {
-            val = JSON.stringify(val)
-          } else if (
-            !fm.hasEncoding &&
-            (fm.isVectorArray || fm.astTag === "Objects") &&
-            typeof val === "string"
-          ) {
-            const trimmed = val.trim()
-            if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
-              try {
-                val = JSON.parse(trimmed)
-              } catch {
-                // leave raw string for Schema error reporting
+          if (val !== null && val !== undefined) {
+            if (booleanProps.has(fm.propName)) {
+              if (val === 0 || val === "0" || val === "f") val = false
+              else if (val === 1 || val === "1" || val === "t") val = true
+            }
+            if (fm.isTimestampLike) {
+              val = normalizeCanonicalIsoUtc(val)
+            }
+            if (fm.hasEncoding && typeof val === "object" && !(val instanceof Uint8Array)) {
+              val = JSON.stringify(val)
+            } else if (
+              !fm.hasEncoding &&
+              (fm.isVectorArray || fm.astTag === "Objects") &&
+              typeof val === "string"
+            ) {
+              const trimmed = val.trim()
+              if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
+                try {
+                  val = JSON.parse(trimmed)
+                } catch {
+                  // leave raw string for Schema error reporting
+                }
               }
             }
           }
+          candidate[fm.propName] = val === undefined ? null : val
         }
-        candidate[fm.propName] = val === undefined ? null : val
-      }
 
-      const decoded = yield* Schema.decodeUnknownEffect(options.schema)(candidate).pipe(
-        Effect.mapError(
-          (cause) =>
-            new ModelError({
-              code: "decode_failed",
-              model: modelName,
-              message: `Failed decoding ${modelName} row: ${String(cause)}`,
-              cause
-            })
-        )
-      )
-
-      if (extras && Object.keys(extras).length > 0) {
-        return { ...(decoded as Record<string, unknown>), ...extras }
-      }
-      return decoded as AnyRow
+        const decoded = decodeRowSync(candidate)
+        if (extras && Object.keys(extras).length > 0) {
+          return { ...(decoded as Record<string, unknown>), ...extras }
+        }
+        return decoded as AnyRow
+      },
+      catch: (cause) =>
+        new ModelError({
+          code: "decode_failed",
+          model: modelName,
+          message: `Failed decoding ${modelName} row: ${String(cause)}`,
+          cause
+        })
     })
 
   const serializePatch = (

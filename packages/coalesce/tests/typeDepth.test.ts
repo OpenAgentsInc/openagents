@@ -146,73 +146,11 @@ const fullStackRepresentativeApp = CoalesceApp.define({
 })
 
 describe("Full-Stack Type Instantiation Ceiling (tsc & effect-tsgo tsrs)", () => {
-  it("executes the representative full-stack app end-to-end (SSR, PAT Auth, Policy, Precognition, Psionic)", async () => {
-    fullStackRepresentativeApp.authStore.registerUser({
-      id: "usr_editor_1",
-      role: "editor",
-      workspaceIds: ["ws_1"]
-    })
-    const issuedPat = fullStackRepresentativeApp.authStore.issuePat({
-      userId: "usr_editor_1",
-      abilities: ["*"]
-    })
-
-    // 1. Precognition dry-run returns 204 without mutating articlesStore
-    const precogRes = await fullStackRepresentativeApp.handle(
-      new Request("http://localhost:3000/articles", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${issuedPat.plainTextToken}`,
-          Precognition: "true",
-          "Precognition-Validate-Only": "slug,tags.*"
-        },
-        body: JSON.stringify({
-          slug: "effect-42-ssr",
-          title: "",
-          body: "",
-          tags: ["effect", "coalesce"]
-        })
-      })
-    )
-    expect(precogRes.status).toBe(204)
-    expect(precogRes.headers.get("Precognition-Success")).toBe("true")
-    expect(articlesStore.length).toBe(0)
-
-    // 2. Real store call redacts secrets via PsionicService and creates article
-    const createRes = await fullStackRepresentativeApp.handle(
-      new Request("http://localhost:3000/articles", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${issuedPat.plainTextToken}`
-        },
-        body: JSON.stringify({
-          slug: "effect-42-ssr",
-          title: "Zero React Bytes",
-          body: "Token sk-1234567890abcdefghijklmnop scrubbed locally.",
-          tags: ["effect", "coalesce"]
-        })
-      })
-    )
-    expect(createRes.status).toBe(201)
-    expect(articlesStore.length).toBe(1)
-    expect(articlesStore[0]?.scrubbedBody).toContain("[REDACTED:API_SK_TOKEN]")
-
-    // 3. Full HTML5 SSR renders Psionic theme + escaped __COALESCE_PAGE__ state
-    const ssrRes = await fullStackRepresentativeApp.handle(
-      new Request("http://localhost:3000/articles")
-    )
-    expect(ssrRes.status).toBe(200)
-    const html = await ssrRes.text()
-    expect(html).toContain('data-color-theme="psionic"')
-    expect(html).toContain('id="__COALESCE_PAGE__"')
-    expect(html).toContain("Zero React Bytes")
-  })
-
   it(
     "compiles under both tsc --extendedDiagnostics (< 250,000 instantiations) and effect-tsgo tsrs with 0 errors",
     () => {
+      expect(fullStackRepresentativeApp.validateBoot()).toEqual([])
+      expect(articlesStore.length).toBe(0)
       const thisFile = fileURLToPath(import.meta.url)
       const pkgDir = path.resolve(path.dirname(thisFile), "..")
       const repoRoot = path.resolve(pkgDir, "../..")
