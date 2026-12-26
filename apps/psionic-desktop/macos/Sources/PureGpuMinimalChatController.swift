@@ -742,28 +742,31 @@ extension PureGpuDesktopEngine {
         minimalChat.liveCopyPayloads.removeAll(keepingCapacity: true)
         var nextCopySlot = 0
 
-        // ---- Ultra-Minimal Top Chrome (brand left, subtle + New / Replay right, ZERO sidebar) ----
-        let topH: Float = 52
-        let brandX: Float = windowTrafficLightsInsetPt + 14
-        pushSlab(brandX, 15, 22, 22, fullClip, SIMD4<Float>(0.01, 0.03, 0.08, fadeA), SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, fadeA), 6, 0.6, 0, 9, 0, 0, 0.35, 0)
-        pushText("Psionic Code", brandX + 32, 31.5, .sansTitle, SIMD4<Float>(cIce.x, cIce.y, cIce.z, fadeA), fullClip, 0)
+        // ---- Clear macOS Window Drag Bar (no top-left logo; distinct surface + hairline + centered grab pill) ----
+        let topH: Float = Self.windowDragBarHeightPt
+        pushSlab(0, 0, vw, topH, fullClip, SIMD4<Float>(0.042, 0.046, 0.056, 0.92), cAccent, 0, 0, 0, 6, 0, 0, 0, 0)
+        pushSlab(0, topH - 1, vw, 1, fullClip, SIMD4<Float>(1, 1, 1, isHoveringDragBar ? 0.18 : 0.10), cAccent, 0, 0, 0, 6, 0, 0, 0, 0)
+        let grabW: Float = 44
+        let grabH: Float = 4
+        let grabAlpha: Float = isHoveringDragBar ? 0.42 : 0.22
+        pushSlab(floor((vw - grabW) * 0.5), floor((topH - grabH) * 0.5), grabW, grabH, fullClip, SIMD4<Float>(0.85, 0.90, 0.96, grabAlpha), cAccent, 2, 0, 0, 6, 0, 0, 0, 0)
 
         if minimalChat.mode == .live {
             let newLbl = "+ New"
-            let newW = atlas.measureWidth(newLbl, style: .sansSmall) + 20
-            let newX = vw - 20 - newW
+            let newW = atlas.measureWidth(newLbl, style: .sansSmall) + 18
+            let newX = vw - 14 - newW
             let newHov: Float = currentHoveredHit == .newSessionButton ? 0.30 : 0.0
-            pushSlab(newX, 14, newW, 24, fullClip, SIMD4<Float>(cBtn.x, cBtn.y, cBtn.z, 0.65 * fadeA), SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, fadeA), 7, 0.45, newHov, 2, 0, 0, 0.28, 0)
-            pushText(newLbl, newX + 10, 30.0, .sansSmall, SIMD4<Float>(cMuted.x, cMuted.y, cMuted.z, fadeA), fullClip, 0)
-            registerHit(.newSessionButton, newX, 14, newW, 24, .button, "New Zeratul session")
+            pushSlab(newX, 7, newW, 24, fullClip, SIMD4<Float>(cBtn.x, cBtn.y, cBtn.z, 0.72 * fadeA), SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, fadeA), 7, 0.45, newHov, 2, 0, 0, 0.28, 0)
+            pushText(newLbl, newX + 9, 23.0, .sansSmall, SIMD4<Float>(cMuted.x, cMuted.y, cMuted.z, fadeA), fullClip, 0)
+            registerHit(.newSessionButton, newX, 7, newW, 24, .button, "New Zeratul session")
         } else {
             let repLbl = "Replay"
-            let repW = atlas.measureWidth(repLbl, style: .sansSmall) + 20
-            let repX = vw - 20 - repW
+            let repW = atlas.measureWidth(repLbl, style: .sansSmall) + 18
+            let repX = vw - 14 - repW
             let repHov: Float = currentHoveredHit == .minimalChatReplay ? 0.30 : 0.0
-            pushSlab(repX, 14, repW, 24, fullClip, SIMD4<Float>(cBtn.x, cBtn.y, cBtn.z, 0.65 * fadeA), SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, fadeA), 7, 0.45, repHov, 2, 0, 0, 0.28, 0)
-            pushText(repLbl, repX + 10, 30.0, .sansSmall, SIMD4<Float>(cMuted.x, cMuted.y, cMuted.z, fadeA), fullClip, 0)
-            registerHit(.minimalChatReplay, repX, 14, repW, 24, .button, "Replay onboarding and chat demo")
+            pushSlab(repX, 7, repW, 24, fullClip, SIMD4<Float>(cBtn.x, cBtn.y, cBtn.z, 0.72 * fadeA), SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, fadeA), 7, 0.45, repHov, 2, 0, 0, 0.28, 0)
+            pushText(repLbl, repX + 9, 23.0, .sansSmall, SIMD4<Float>(cMuted.x, cMuted.y, cMuted.z, fadeA), fullClip, 0)
+            registerHit(.minimalChatReplay, repX, 7, repW, 24, .button, "Replay onboarding and chat demo")
         }
 
         // ---- Centered Single Column Geometry (NO sidebar!) ----

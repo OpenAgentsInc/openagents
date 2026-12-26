@@ -264,6 +264,15 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
         let pt = convert(event.locationInWindow, from: nil)
         let hit = engine.handleMouseDown(at: pt)
         updateCursor(for: hit)
+        let dragLimit: CGFloat = (engine.activeScreen == .workbench) ? 56.0 : CGFloat(PureGpuDesktopEngine.windowDragBarHeightPt)
+        if hit == .none && pt.y <= dragLimit {
+            if event.clickCount == 2 {
+                window?.performZoom(nil)
+            } else {
+                window?.performDrag(with: event)
+            }
+            return
+        }
         if hit == .composerInput {
             if engine.activeScreen == .minimalChat {
                 engine.takeOverMinimalChatFromDemo()

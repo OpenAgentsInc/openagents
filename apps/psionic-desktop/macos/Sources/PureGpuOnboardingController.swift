@@ -618,10 +618,14 @@ extension PureGpuDesktopEngine {
             pushSlab(0, 0, vw, vh, fullClip, SIMD4<Float>(0, 0, 0, onboarding.transitionOutProgress * 0.96), cAccent, 0, 0, 0, 6, 0, 0, 0)
         }
 
-        // Minimal floating top-left Psionic Code brand mark (clears macOS traffic lights — stays anchored across transition!)
-        let brandX: Float = windowTrafficLightsInsetPt + 14
-        pushSlab(brandX, 16, 24, 24, fullClip, SIMD4<Float>(0.01, 0.03, 0.08, 1.0), cAccent, 6, 0.6, 0, 9, 0, 0, 0.35)
-        pushText("Psionic Code", brandX + 34, 33.5, .sansTitle, cIce, fullClip)
+        // Clear macOS window drag bar at top edge (no logo clutter; translucent smoked obsidian + hairline + centered grab pill)
+        let dragH = Self.windowDragBarHeightPt
+        pushSlab(0, 0, vw, dragH, fullClip, SIMD4<Float>(0.035, 0.040, 0.052, 0.64), cAccent, 0, 0, 0, 6, 0, 0, 0)
+        pushSlab(0, dragH - 1, vw, 1, fullClip, SIMD4<Float>(1, 1, 1, isHoveringDragBar ? 0.18 : 0.10), cAccent, 0, 0, 0, 6, 0, 0, 0)
+        let pillW: Float = 44
+        let pillH: Float = 4
+        let pillAlpha: Float = isHoveringDragBar ? 0.42 : 0.22
+        pushSlab(floor((vw - pillW) * 0.5), floor((dragH - pillH) * 0.5), pillW, pillH, fullClip, SIMD4<Float>(0.85, 0.90, 0.96, pillAlpha), cAccent, 2, 0, 0, 6, 0, 0, 0)
 
         // Centered frosted-obsidian chamfered checklist table card (minimal Darklit v2 copy)
         let cardW: Float = min(460, max(vw - 72, 360))

@@ -266,6 +266,8 @@ final class PureGpuDesktopEngine {
     var permissionMode: PermissionMode = .bypassPermissions
     var reducedMotion: Bool = false
     var windowTrafficLightsInsetPt: Float = 0
+    static let windowDragBarHeightPt: Float = 38
+    var isHoveringDragBar: Bool = false
 
     // Composer airlock + exact UTF-16 cursor/selection state
     var composerText: String = "" {
@@ -677,6 +679,7 @@ final class PureGpuDesktopEngine {
 
     func handleMouseMoved(at pt: CGPoint) {
         hoveredHit = hitTest(pt)
+        isHoveringDragBar = (hoveredHit == .none && Float(pt.y) <= Self.windowDragBarHeightPt)
     }
 
     @discardableResult
