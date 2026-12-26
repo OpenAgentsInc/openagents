@@ -45,10 +45,87 @@ if xcrun -sdk macosx -find metal >/dev/null 2>&1 && xcrun -sdk macosx -find meta
   xcrun -sdk macosx metallib "$obj_dir/PureGpuDesktopShaders.air" -o "$resources_dir/default.metallib"
 fi
 
-echo "==> [3/4] Staging Psionic Sans & Psionic Mono variable fonts..."
+echo "==> [3/4] Staging Psionic Sans & Psionic Mono variable fonts + macOS AppIcon..."
 cp "$repo_dir/docs/design/psionic-typeface/fonts/PsionicSans-Variable.ttf" "$resources_dir/PsionicSans-Variable.ttf"
 cp "$repo_dir/docs/design/psionic-typeface/fonts/PsionicMono-Variable.ttf" "$resources_dir/PsionicMono-Variable.ttf"
 cp "$macos_dir/Info.plist" "$contents_dir/Info.plist"
+
+mobile_icon_png="$repo_dir/apps/psionic-mobile/ios/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
+cached_icns="$obj_dir/AppIcon.icns"
+if [[ -f "$mobile_icon_png" ]]; then
+  if [[ ! -f "$cached_icns" || "$mobile_icon_png" -nt "$cached_icns" ]]; then
+    iconset_dir="$obj_dir/AppIcon.iconset"
+    masked_png="$obj_dir/AppIcon-macos-1024.png"
+    rm -rf "$iconset_dir" "$masked_png"
+    mkdir -p "$iconset_dir"
+    # Apply standard macOS squircle padding (824x824 centered in 1024x1024 with subtle shadow & rim)
+    swift - "$mobile_icon_png" "$masked_png" <<'SWIFT'
+import AppKit
+import CoreGraphics
+
+let args = CommandLine.arguments
+let srcUrl = URL(fileURLWithPath: args[1])
+let dstUrl = URL(fileURLWithPath: args[2])
+guard let srcImg = NSImage(contentsOf: srcUrl),
+      let srcCg = srcImg.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+    fputs("ERROR: Failed to load mobile AppIcon.png\n", stderr)
+    exit(1)
+}
+let size = 1024
+let colorSpace = CGColorSpaceCreateDeviceRGB()
+guard let ctx = CGContext(
+    data: nil,
+    width: size,
+    height: size,
+    bitsPerComponent: 8,
+    bytesPerRow: 0,
+    space: colorSpace,
+    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+) else { exit(1) }
+
+ctx.interpolationQuality = .high
+let inset: CGFloat = 100.0
+let iconRect = CGRect(x: inset, y: inset, width: CGFloat(size) - inset * 2.0, height: CGFloat(size) - inset * 2.0)
+let cornerRadius: CGFloat = 185.0
+let squircle = CGPath(roundedRect: iconRect, cornerWidth: cornerRadius, cornerHeight: cornerRadius, transform: nil)
+
+// Subtle macOS Dock drop shadow
+ctx.saveGState()
+ctx.setShadow(offset: CGSize(width: 0, height: -18), blur: 32, color: CGColor(red: 0, green: 0, blue: 0, alpha: 0.45))
+ctx.setFillColor(CGColor(red: 0.01, green: 0.02, blue: 0.05, alpha: 1.0))
+ctx.addPath(squircle)
+ctx.fillPath()
+ctx.restoreGState()
+
+// Draw mobile AppIcon clipped cleanly to macOS squircle
+ctx.saveGState()
+ctx.addPath(squircle)
+ctx.clip()
+ctx.draw(srcCg, in: iconRect)
+ctx.restoreGState()
+
+// Subtle specular cyan-blue outer rim so icon reads cleanly on dark & light Docks
+ctx.saveGState()
+ctx.addPath(squircle)
+ctx.setStrokeColor(CGColor(red: 0.22, green: 0.72, blue: 0.98, alpha: 0.32))
+ctx.setLineWidth(6.0)
+ctx.strokePath()
+ctx.restoreGState()
+
+guard let outCg = ctx.makeImage() else { exit(1) }
+let rep = NSBitmapImageRep(cgImage: outCg)
+guard let pngData = rep.representation(using: .png, properties: [:]) else { exit(1) }
+try pngData.write(to: dstUrl)
+SWIFT
+    for px in 16 32 128 256 512; do
+      sips -z "$px" "$px" "$masked_png" --out "$iconset_dir/icon_${px}x${px}.png" >/dev/null
+      px2=$((px * 2))
+      sips -z "$px2" "$px2" "$masked_png" --out "$iconset_dir/icon_${px}x${px}@2x.png" >/dev/null
+    done
+    iconutil -c icns "$iconset_dir" -o "$cached_icns"
+  fi
+  cp "$cached_icns" "$resources_dir/AppIcon.icns"
+fi
 
 echo "==> [4/4] Compiling Swift 6 AppKit + MetalKit Pure-GPU binary (0 WebKit / 0 Electron)..."
 swiftc -O \

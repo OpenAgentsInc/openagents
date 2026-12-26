@@ -393,6 +393,59 @@ fragment float4 cui3dSlabFragment(
         return float4(rgb, outA);
     }
 
+    // Kind 9: Psionic Code Brand Emblem (matches mobile AppIcon: blueprint grid + glowing cyan power-ring & vertical bar)
+    if (kind > 8.5 && kind < 9.5) {
+        float bodyA = smoothstep(aa, -aa, d);
+        if (bodyA < 0.002) discard_fragment();
+
+        float scale = min(halfSz.x, halfSz.y) * 2.0;
+        float2 np = lp / max(scale, 1.0); // -0.5 .. +0.5, +Y down
+
+        // Deep dark navy-black background with radial vignette
+        float rad = length(np);
+        float3 bg = mix(float3(0.014, 0.042, 0.095), float3(0.002, 0.006, 0.016), smoothstep(0.0, 0.68, rad));
+
+        // Subtle cyan blueprint grid (matches mobile AppIcon grid)
+        float2 gUv = (np + 0.5) * 6.0;
+        float2 gDist = abs(fract(gUv) - 0.5);
+        float gLine = 1.0 - smoothstep(0.42, 0.495, max(gDist.x, gDist.y));
+        float gFade = 1.0 - smoothstep(0.18, 0.66, rad);
+        bg += float3(0.08, 0.34, 0.62) * (1.0 - gLine) * (0.28 + 0.34 * gFade);
+
+        // Open circular arc centered at (0, +0.055), open at top +/- 42 deg with exact rounded endcaps
+        float2 ap = np - float2(0.0, 0.055);
+        float arcR = 0.255;
+        float strokeR = 0.052;
+        float openHalf = 0.74;
+        float angFromTop = atan2(abs(ap.x), -ap.y);
+        float dArc;
+        if (angFromTop >= openHalf) {
+            dArc = abs(length(ap) - arcR) - strokeR;
+        } else {
+            float2 capPt = float2(sin(openHalf) * arcR, -cos(openHalf) * arcR);
+            dArc = length(float2(abs(ap.x), ap.y) - capPt) - strokeR;
+        }
+
+        // Centered vertical bar extending cleanly into the open top gap
+        float dBar = cuiSdSeg(np, float2(0.0, -0.310), float2(0.0, 0.015)) - strokeR;
+        float dMark = min(dArc, dBar);
+
+        float markCore = smoothstep(0.022, -0.016, dMark);
+        float markGlow = exp(-max(dMark, 0.0) * 11.5) * 0.62;
+        float markHalo = exp(-max(dMark, 0.0) * 4.5) * 0.24;
+
+        float3 coreCol = float3(0.23, 0.77, 1.00);
+        float3 glowCol = float3(0.06, 0.48, 0.96);
+        float3 rgb = bg + glowCol * (markGlow + markHalo);
+        rgb = mix(rgb, coreCol, markCore);
+
+        // Crisp subtle bezel border around rounded emblem
+        float border = smoothstep(1.25, 0.0, abs(d + 0.65));
+        rgb += float3(0.22, 0.68, 0.96) * border * 0.42;
+
+        return float4(rgb, bodyA);
+    }
+
     // Kind 7: 4-tile Coalesce component grid glyph (or chevron when extra.x > 0.5)
     if (kind > 6.5 && kind < 7.5) {
         float scale = min(halfSz.x, halfSz.y) * 2.0;

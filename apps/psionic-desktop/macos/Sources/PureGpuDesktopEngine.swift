@@ -1976,15 +1976,14 @@ final class PureGpuDesktopEngine {
 
         // App glyph + Title (shifted cleanly past macOS traffic lights when hosted in fullSizeContentView)
         let brandX: Float = 20 + windowTrafficLightsInsetPt
-        pushSlab(x: brandX, y: 15, w: 26, h: 26, clip: fullClip, fill: cBtnPrim, accent: cAccent, radius: 7, kind: 2, border: 0.55)
-        pushSlab(x: brandX + 5, y: 20, w: 16, h: 16, clip: fullClip, fill: cAccent, accent: cIce, kind: 7, morph: 0.0)
-        pushText("Psionic Code", x: brandX + 34, baselineY: 34, style: .sansTitle, color: cInk, clip: fullClip)
+        pushSlab(x: brandX, y: 14, w: 28, h: 28, clip: fullClip, fill: cGround, accent: cAccent, radius: 7.5, kind: 9, border: 0.42)
+        pushText("Psionic Code", x: brandX + 36, baselineY: 34, style: .sansTitle, color: cInk, clip: fullClip)
 
         let titleW = atlas.measureWidth("Psionic Code", style: .sansTitle)
         let isCloudZeratul = liveZeratulEnabled && (activeSessionProvider == "openagents" || activeSessionModel.hasPrefix("openagents/"))
         let subTag = liveZeratulEnabled ? (isCloudZeratul ? "Zeratul · Cloud PQ4A" : "Zeratul · Metal") : "Coalesce Pure-GPU"
         let subW = atlas.measureWidth(subTag, style: .monoStat) + 14
-        let subX = brandX + 34 + titleW + 10
+        let subX = brandX + 36 + titleW + 10
         pushSlab(x: subX, y: 17, w: subW, h: 22, clip: fullClip, fill: cWell, accent: liveZeratulEnabled ? (stackStatus.daemonConnected ? cOk : cWarn) : cAccent, radius: 6, kind: 6, border: 0.36)
         pushText(subTag, x: subX + 7, baselineY: 31.5, style: .monoStat, color: liveZeratulEnabled ? (stackStatus.daemonConnected ? cOk : cWarn) : cAccent, clip: fullClip)
 

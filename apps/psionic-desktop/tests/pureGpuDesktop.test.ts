@@ -83,6 +83,12 @@ describe.runIf(process.platform === "darwin")("Psionic Code Desktop — Coalesce
       const plistXml = readFileSync(infoPlistPath, "utf8")
       expect(plistXml).toContain("com.openagents.psionic-desktop")
       expect(plistXml).toContain("<string>Psionic Code</string>")
+      expect(plistXml).toContain("<key>CFBundleIconFile</key>")
+      expect(plistXml).toContain("<string>AppIcon</string>")
+
+      const icnsPath = join(appDir, "build", "PsionicCodeDesktop.app", "Contents", "Resources", "AppIcon.icns")
+      expect(existsSync(icnsPath)).toBe(true)
+      expect(readFileSync(icnsPath).byteLength).toBeGreaterThan(10_000)
 
       const outDir = mkdtempSync(join(tmpdir(), "psionic-desktop-e2e-"))
       try {

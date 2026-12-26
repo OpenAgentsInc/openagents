@@ -426,6 +426,18 @@ final class PsionicDesktopAppDelegate: NSObject, NSApplicationDelegate, NSWindow
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if let appIcon = Bundle.main.image(forResource: "AppIcon") {
+            NSApplication.shared.applicationIconImage = appIcon
+        } else {
+            let execURL = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
+            let icnsURL = execURL
+                .deletingLastPathComponent()
+                .deletingLastPathComponent()
+                .appendingPathComponent("Resources/AppIcon.icns")
+            if let fallbackIcon = NSImage(contentsOf: icnsURL) {
+                NSApplication.shared.applicationIconImage = fallbackIcon
+            }
+        }
         setupMainMenu()
 
         let defaultRect = NSRect(x: 0, y: 0, width: 1280, height: 840)

@@ -8,6 +8,8 @@
   <string>Psionic Code</string>
   <key>CFBundleExecutable</key>
   <string>PsionicCodeDesktop</string>
+  <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
   <key>CFBundleIdentifier</key>
   <string>com.openagents.psionic-desktop</string>
   <key>CFBundleInfoDictionaryVersion</key>
