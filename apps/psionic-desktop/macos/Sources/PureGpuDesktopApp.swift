@@ -263,14 +263,51 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if event.keyCode == 53 && engine.liveZeratulEnabled && engine.zeratulTurnStatus == "running" {
+            engine.abortLiveZeratulTurn()
+            return true
+        }
         guard event.modifierFlags.contains(.command),
               let chars = event.charactersIgnoringModifiers?.lowercased()
         else {
             return super.performKeyEquivalent(with: event)
         }
         switch chars {
+        case "n":
+            if engine.liveZeratulEnabled {
+                Task { @MainActor [weak self] in
+                    await self?.engine.createFreshZeratulSession(andSendPrompt: nil)
+                }
+                return true
+            }
+            return false
+        case ".":
+            if engine.liveZeratulEnabled && engine.zeratulTurnStatus == "running" {
+                engine.abortLiveZeratulTurn()
+                return true
+            }
+            return false
+        case "\\":
+            if engine.liveZeratulEnabled {
+                engine.showRightSidebar.toggle()
+                return true
+            }
+            return false
         case "r":
-            engine.replayStream()
+            if engine.liveZeratulEnabled {
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    let prevS1 = self.engine.stackStatus.lastSystemOneSummary
+                    var next = await self.engine.daemonClient.probeStackStatus()
+                    if next.lastSystemOneSummary.isEmpty { next.lastSystemOneSummary = prevS1 }
+                    self.engine.stackStatus = next
+                    if let list = try? await self.engine.daemonClient.listSessions(limit: 6) {
+                        self.engine.recentSessions = list
+                    }
+                }
+            } else {
+                engine.replayStream()
+            }
             return true
         case "1":
             engine.theme = .psionic
@@ -281,7 +318,7 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
         case "3":
             engine.theme = .arcade
             return true
-        case "l":
+        case "k", "l":
             window?.makeFirstResponder(composerField)
             engine.isComposerFocused = true
             return true
@@ -398,7 +435,7 @@ final class PsionicDesktopAppDelegate: NSObject, NSApplicationDelegate, NSWindow
             backing: .buffered,
             defer: false
         )
-        win.title = "Psionic Code — Coalesce Pure-GPU"
+        win.title = "Psionic Code — Local Zeratul (Pure-GPU)"
         win.titleVisibility = .hidden
         win.titlebarAppearsTransparent = true
         win.backgroundColor = .black
@@ -414,6 +451,9 @@ final class PsionicDesktopAppDelegate: NSObject, NSApplicationDelegate, NSWindow
             return
         }
         gpuView.engine.windowTrafficLightsInsetPt = 68
+        if !CommandLine.arguments.contains("--demo") {
+            gpuView.engine.enableLiveZeratul()
+        }
         gpuView.autoresizingMask = [.width, .height]
         self.gpuViewRef = gpuView
         win.contentView = gpuView
@@ -421,6 +461,10 @@ final class PsionicDesktopAppDelegate: NSObject, NSApplicationDelegate, NSWindow
         win.makeFirstResponder(gpuView.composerField)
         NSApplication.shared.activate(ignoringOtherApps: true)
         self.window = win
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        gpuViewRef?.engine.shutdownLiveZeratul()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
@@ -475,7 +519,27 @@ struct SelfTestReceipt: Codable {
     let accentPixels: Int
     let windowAirlockMirrorVerified: Bool
     let composerCursorTrackingVerified: Bool
+    let zeratulReducerAndBurstCoalesceVerified: Bool
     let telemetry: PureGpuDesktopEngine.TelemetrySnapshot
+}
+
+struct LiveZeratulCheckReceipt: Codable {
+    let ok: Bool
+    let daemonConnected: Bool
+    let daemonUrl: String
+    let daemonPid: Int
+    let qwen4WarmOn8093: Bool
+    let zealotGateReadyOn8094: Bool
+    let zealotCartridgeCount: Int
+    let sessionId: String
+    let sessionModel: String
+    let permissionMode: String
+    let turnCompleted: Bool
+    let streamedAssistantText: String
+    let transcriptItemCount: Int
+    let elapsedMs: Int
+    let renderedPngPath: String
+    let nonBlackPixelRatio: Double
 }
 
 @MainActor
@@ -740,6 +804,34 @@ private func runSelfTest(args: [String]) -> Int32 {
     }
     let cursorTrackingOk = caretGeomOk && editorCursorSyncOk
 
+    // 3b. Verify Live Zeratul SSE reducer, #authority exploratory tool burst coalescing, & markdown GPU rendering
+    var zeratulReducerOk = false
+    if let zEng = PureGpuDesktopEngine(dpr: dpr) {
+        zEng.liveZeratulEnabled = true
+        zEng.windowTrafficLightsInsetPt = 68
+        zEng.workspaceCwd = "/Users/christopherdavid/work/openagents"
+        zEng.ingestDaemonEventJson(#"{"seq":1,"type":"turn_start","prompt":"Inspect local Zeratul stack"}"#, isHydration: false)
+        zEng.ingestDaemonEventJson(#"{"seq":2,"type":"turn_event","event":{"_tag":"SystemOneNotice","component":"zeratul:status","summary":"S1 Zealot · 8 cartridges · route=direct"}}"#, isHydration: false)
+        zEng.ingestDaemonEventJson(#"{"seq":3,"type":"turn_event","event":{"_tag":"ReasoningDelta","text":"Checking workspace files..."}}"#, isHydration: false)
+        zEng.ingestDaemonEventJson(#"{"seq":4,"type":"turn_event","event":{"_tag":"ToolCallStart","id":"tc1","name":"read","rawArgs":"{\"path\":\"AGENTS.md\"}"}}"#, isHydration: false)
+        zEng.ingestDaemonEventJson(#"{"seq":5,"type":"turn_event","event":{"_tag":"ToolCallResult","id":"tc1","name":"read","ok":true,"preview":"ok"}}"#, isHydration: false)
+        zEng.ingestDaemonEventJson(#"{"seq":6,"type":"turn_event","event":{"_tag":"ToolCallStart","id":"tc2","name":"grep","rawArgs":"{\"pattern\":\"zeratul\"}"}}"#, isHydration: false)
+        zEng.ingestDaemonEventJson(#"{"seq":7,"type":"turn_event","event":{"_tag":"ToolCallResult","id":"tc2","name":"grep","ok":true,"preview":"matched"}}"#, isHydration: false)
+        zEng.ingestDaemonEventJson(#"{"seq":8,"type":"turn_event","event":{"_tag":"Delta","text":"Local **Zeratul** is ready with `psionic/zeratul`."}}"#, isHydration: false)
+        zEng.ingestDaemonEventJson(#"{"seq":9,"type":"turn_event","event":{"_tag":"Done","text":"Local **Zeratul** is ready with `psionic/zeratul`."}}"#, isHydration: false)
+        zEng.ingestDaemonEventJson(#"{"seq":10,"type":"turn_complete"}"#, isHydration: false)
+        let zRenderOk = renderOffscreenTexture(engine: zEng, viewportPt: viewport, dpr: dpr, frames: 3) != nil
+        let burstItem = zEng.zeratulItems.first(where: { $0.kind == .tool })
+        let assistantItem = zEng.zeratulItems.first(where: { $0.kind == .assistant })
+        zeratulReducerOk =
+            zRenderOk &&
+            zEng.zeratulTurnStatus == "idle" &&
+            (burstItem?.burstCount == 2) &&
+            (assistantItem?.text.contains("psionic/zeratul") == true) &&
+            zEng.lastSlabCount >= 18 &&
+            zEng.lastGlyphCount >= 150
+    }
+
     // 4. Compute pixel statistics on the real rendered Metal texture
     var nonBlack = 0
     var brightInk = 0
@@ -820,7 +912,8 @@ private func runSelfTest(args: [String]) -> Int32 {
         brightInk > 5000 &&
         accentPx > 5000 &&
         airlockMirrorOk &&
-        cursorTrackingOk
+        cursorTrackingOk &&
+        zeratulReducerOk
 
     let receipt = SelfTestReceipt(
         ok: allPassed,
@@ -839,6 +932,7 @@ private func runSelfTest(args: [String]) -> Int32 {
         accentPixels: accentPx,
         windowAirlockMirrorVerified: airlockMirrorOk,
         composerCursorTrackingVerified: cursorTrackingOk,
+        zeratulReducerAndBurstCoalesceVerified: zeratulReducerOk,
         telemetry: snap
     )
 
@@ -857,6 +951,121 @@ private func runSelfTest(args: [String]) -> Int32 {
     return allPassed ? 0 : 2
 }
 
+@MainActor
+private func runLiveZeratulCheck(args: [String]) async -> Int32 {
+    _ = NSApplication.shared
+    NSApplication.shared.setActivationPolicy(.prohibited)
+
+    var outPng = ""
+    var prompt = "Reply in one crisp sentence confirming you are Local Zeratul running on local Metal."
+    var idx = 0
+    while idx < args.count {
+        switch args[idx] {
+        case "--out-png":
+            if idx + 1 < args.count { outPng = args[idx + 1]; idx += 1 }
+        case "--prompt":
+            if idx + 1 < args.count { prompt = args[idx + 1]; idx += 1 }
+        default:
+            break
+        }
+        idx += 1
+    }
+
+    let viewport = CGSize(width: 1280, height: 840)
+    let dpr: CGFloat = 2.0
+    guard let engine = PureGpuDesktopEngine(dpr: dpr) else {
+        fputs("ERROR: Metal engine init failed\n", stderr)
+        return 1
+    }
+    engine.windowTrafficLightsInsetPt = 68
+    let start = Date()
+    engine.enableLiveZeratul()
+    if let boot = engine.bootstrapTask {
+        await boot.value
+    }
+
+    let sessionId = engine.activeSessionId ?? ""
+    var turnCompleted = false
+    if !sessionId.isEmpty {
+        await engine.sendPromptToZeratul(prompt)
+        let deadline = Date().addingTimeInterval(45.0)
+        while Date() < deadline {
+            if let lastAssistant = engine.zeratulItems.last(where: { $0.kind == .assistant }),
+               !lastAssistant.text.isEmpty,
+               engine.zeratulTurnStatus == "idle"
+            {
+                turnCompleted = true
+                break
+            }
+            if engine.zeratulTurnStatus == "error" {
+                break
+            }
+            try? await Task.sleep(nanoseconds: 120_000_000)
+        }
+    }
+
+    var nonBlackRatio = 0.0
+    if let rendered = renderOffscreenTexture(engine: engine, viewportPt: viewport, dpr: dpr, frames: 8) {
+        var nonBlack = 0
+        let totalPx = rendered.widthPx * rendered.heightPx
+        var p = 0
+        while p + 3 < rendered.rawBGRA.count {
+            if Int(rendered.rawBGRA[p + 2]) > 10 || Int(rendered.rawBGRA[p + 1]) > 14 || Int(rendered.rawBGRA[p]) > 24 {
+                nonBlack += 1
+            }
+            p += 4
+        }
+        nonBlackRatio = Double(nonBlack) / Double(max(totalPx, 1))
+        if !outPng.isEmpty {
+            try? writeBGRA8ToPNG(rawBGRA: rendered.rawBGRA, widthPx: rendered.widthPx, heightPx: rendered.heightPx, outPath: outPng)
+        }
+    }
+
+    let assistantText = engine.zeratulItems
+        .filter { $0.kind == .assistant }
+        .map { $0.text }
+        .joined(separator: "\n")
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+
+    // Clean up temporary probe session so we don't pollute recent daemon sessions
+    if !sessionId.isEmpty {
+        await engine.daemonClient.removeSession(sessionId: sessionId)
+    }
+    engine.shutdownLiveZeratul()
+
+    let elapsedMs = Int(Date().timeIntervalSince(start) * 1000.0)
+    let ok = engine.stackStatus.daemonConnected &&
+        !sessionId.isEmpty &&
+        turnCompleted &&
+        !assistantText.isEmpty &&
+        nonBlackRatio > 0.20
+
+    let receipt = LiveZeratulCheckReceipt(
+        ok: ok,
+        daemonConnected: engine.stackStatus.daemonConnected,
+        daemonUrl: engine.stackStatus.daemonUrl,
+        daemonPid: engine.stackStatus.daemonPid,
+        qwen4WarmOn8093: engine.stackStatus.qwen4WarmOn8093,
+        zealotGateReadyOn8094: engine.stackStatus.zealotGateReadyOn8094,
+        zealotCartridgeCount: engine.stackStatus.zealotCartridgeCount,
+        sessionId: sessionId,
+        sessionModel: engine.activeSessionModel,
+        permissionMode: engine.permissionMode.rawValue,
+        turnCompleted: turnCompleted,
+        streamedAssistantText: assistantText,
+        transcriptItemCount: engine.zeratulItems.count,
+        elapsedMs: elapsedMs,
+        renderedPngPath: outPng,
+        nonBlackPixelRatio: nonBlackRatio
+    )
+    let enc = JSONEncoder()
+    enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+    if let data = try? enc.encode(receipt), let str = String(data: data, encoding: .utf8) {
+        print(str)
+    }
+    return ok ? 0 : 2
+}
+
 // MARK: - Application Entrypoint
 
 @main
@@ -868,6 +1077,13 @@ struct PsionicDesktopMain {
                 runSelfTest(args: args)
             }
             exit(code)
+        }
+        if args.contains("--live-zeratul-check") {
+            Task { @MainActor in
+                let code = await runLiveZeratulCheck(args: args)
+                exit(code)
+            }
+            dispatchMain()
         }
 
         MainActor.assumeIsolated {

@@ -99,6 +99,18 @@ cui3d_theme_globals_t cui3d_bridge_theme_globals(
     return out;
 }
 
+bool cui3d_bridge_zeratul_is_exploratory_tool(uint32_t tool_kind) {
+    return cui3d_zeratul_is_exploratory_tool(tool_kind);
+}
+
+bool cui3d_bridge_zeratul_should_coalesce_burst(uint32_t prev_turn_kind, uint32_t next_tool_kind) {
+    return cui3d_zeratul_should_coalesce_burst(prev_turn_kind, next_tool_kind);
+}
+
+bool cui3d_bridge_zeratul_scroll_follow_next(bool is_following_tail, bool at_bottom, uint32_t event_code) {
+    return cui3d_zeratul_scroll_follow_next(is_following_tail, at_bottom, event_code);
+}
+
 void cui3d_bridge_zeratul_fenwick_clear(int64_t *tree, size_t tree_len, int64_t *heights, size_t heights_len) {
     if (!tree || !heights || tree_len == 0 || heights_len == 0) return;
     coax_v_s64 tv = {tree, (int64_t)tree_len};

@@ -1,0 +1,929 @@
+import AppKit
+import Foundation
+
+// MARK: - Live Local Zeratul Transcript Models, Markdown Tokenizer, & SSE Reducer
+
+enum ZeratulNodeKind: String, Codable {
+    case user
+    case thinking
+    case assistant
+    case tool
+    case diff
+    case error
+}
+
+struct ZeratulLiveApproval {
+    let approvalId: String
+    let numericId: UInt64
+    let toolName: String
+    let summary: String
+    let command: String
+    var broker: cui3d_zeratul_approval_broker_t
+}
+
+struct ZeratulTranscriptItem {
+    let id: String
+    let kind: ZeratulNodeKind
+    var title: String
+    var text: String
+    var toolName: String = ""
+    var toolSummary: String = ""
+    var toolOutput: String = ""
+    var toolStatus: String = "ok"
+    var burstCount: Int = 1
+    var burstIds: Set<String> = []
+    var burstSteps: [String] = []
+    var diffFilePath: String = ""
+    var diffAdded: Int = 0
+    var diffRemoved: Int = 0
+    var expanded: Bool = false
+    var userToggled: Bool = false
+    var isStreaming: Bool = false
+    var startedAt: Double = 0
+    var copiedAt: Double? = nil
+
+    // Cached layout for Metal Pass 2 & Pass 3
+    var cachedTokens: [PureGpuDesktopEngine.StyledToken] = []
+    var cachedSourceLen: Int = -1
+    var cachedExpanded: Bool = false
+    var tokenArrivalTimes: [Double] = []
+    var layoutWidth: Float = 0
+    var placed: [PureGpuDesktopEngine.PlacedGlyph] = []
+    var pillRects: [(rect: SIMD4<Float>, tokenIndex: Int)] = []
+    var contentHeight: Float = 72
+}
+
+extension PureGpuDesktopEngine {
+    // MARK: - Boot & Connect to Real Local Zeratul (`~/.openagents/psionic-code/service.json`)
+
+    func enableLiveZeratul(initialCwd: String? = nil) {
+        liveZeratulEnabled = true
+        let env = ProcessInfo.processInfo.environment
+        let candidateCwd = initialCwd
+            ?? env["PSIONIC_DESKTOP_CWD"]
+            ?? FileManager.default.currentDirectoryPath
+        if candidateCwd == "/" || candidateCwd.isEmpty {
+            let home = FileManager.default.homeDirectoryForCurrentUser.path
+            let fallback = "\(home)/work/openagents"
+            workspaceCwd = FileManager.default.fileExists(atPath: fallback) ? fallback : home
+        } else {
+            workspaceCwd = (candidateCwd as NSString).expandingTildeInPath
+        }
+
+        zeratulActivity = "Connecting to local Zeratul daemon..."
+        bootstrapTask?.cancel()
+        bootstrapTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.connectAndBootstrapZeratul()
+        }
+
+        stackPollTask?.cancel()
+        stackPollTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                guard let self, !Task.isCancelled else { break }
+                let prevS1 = self.stackStatus.lastSystemOneSummary
+                var next = await self.daemonClient.probeStackStatus()
+                if next.lastSystemOneSummary.isEmpty {
+                    next.lastSystemOneSummary = prevS1
+                }
+                self.stackStatus = next
+                if next.daemonConnected, let sessions = try? await self.daemonClient.listSessions(limit: 6) {
+                    self.recentSessions = sessions
+                }
+            }
+        }
+    }
+
+    func shutdownLiveZeratul() {
+        bootstrapTask?.cancel()
+        stackPollTask?.cancel()
+        activeSseConnection?.cancel()
+        activeSseConnection = nil
+    }
+
+    func connectAndBootstrapZeratul() async {
+        do {
+            _ = try await daemonClient.ensureConnected(allowAutostart: true)
+            var st = await daemonClient.probeStackStatus()
+            st.lastSystemOneSummary = stackStatus.lastSystemOneSummary
+            stackStatus = st
+
+            let existing = (try? await daemonClient.listSessions(limit: 6)) ?? []
+            recentSessions = existing
+
+            if let resumeId = ProcessInfo.processInfo.environment["PSIONIC_RESUME_SESSION"],
+               !resumeId.isEmpty
+            {
+                await openExistingZeratulSession(sessionId: resumeId)
+                return
+            }
+
+            await createFreshZeratulSession(andSendPrompt: nil)
+        } catch {
+            zeratulTurnStatus = "error"
+            zeratulActivity = "Daemon offline"
+            appendZeratulError(error.localizedDescription)
+        }
+    }
+
+    func createFreshZeratulSession(andSendPrompt initialPrompt: String?) async {
+        activeSseConnection?.cancel()
+        activeSseConnection = nil
+        activeSessionId = nil
+        lastDaemonSeq = 0
+        liveApprovals.removeAll()
+        if initialPrompt == nil {
+            zeratulItems.removeAll()
+        }
+        zeratulTurnStatus = "idle"
+        zeratulActivity = "Starting local Zeratul session..."
+
+        let folderName = (workspaceCwd as NSString).lastPathComponent
+        let title = initialPrompt.map { String($0.prefix(44)) } ?? "Zeratul · \(folderName)"
+        do {
+            let created = try await daemonClient.createZeratulSession(
+                cwd: workspaceCwd,
+                title: title,
+                permissionMode: permissionMode.rawValue,
+                reasoningEffort: "auto"
+            )
+            activeSessionId = created.id
+            activeSessionTitle = created.title
+            activeSessionModel = created.model
+            zeratulActivity = ""
+
+            if let refreshed = try? await daemonClient.listSessions(limit: 6) {
+                recentSessions = refreshed
+            }
+
+            await attachLiveSseStream(sessionId: created.id, afterSeq: 0)
+
+            if let p = initialPrompt, !p.isEmpty {
+                await sendPromptToZeratul(p)
+            }
+        } catch {
+            zeratulTurnStatus = "error"
+            zeratulActivity = ""
+            appendZeratulError(error.localizedDescription)
+        }
+    }
+
+    func openExistingZeratulSession(sessionId: String) async {
+        activeSseConnection?.cancel()
+        activeSseConnection = nil
+        activeSessionId = sessionId
+        zeratulItems.removeAll()
+        liveApprovals.removeAll()
+        lastDaemonSeq = 0
+        scrollY = 0
+        isFollowingTail = true
+        zeratulActivity = "Hydrating session..."
+
+        do {
+            let detail = try await daemonClient.getSessionDetail(sessionId: sessionId)
+            if let t = detail["title"] as? String, !t.isEmpty {
+                activeSessionTitle = t
+            }
+            if let m = detail["model"] as? String, !m.isEmpty {
+                activeSessionModel = m
+            }
+            if let c = detail["cwd"] as? String, !c.isEmpty {
+                workspaceCwd = c
+            }
+            let st = (detail["status"] as? String) ?? "idle"
+            zeratulTurnStatus = st
+
+            let rawEntries = try await daemonClient.fetchLogEntries(sessionId: sessionId, afterSeq: 0)
+            for raw in rawEntries {
+                ingestDaemonEventJson(raw, isHydration: true)
+            }
+            if let pending = detail["pendingApprovals"] as? [[String: Any]] {
+                for appr in pending {
+                    let aid = (appr["approvalID"] as? String) ?? (appr["approvalId"] as? String) ?? ""
+                    guard !aid.isEmpty else { continue }
+                    let tName = (appr["toolName"] as? String) ?? "tool"
+                    let sum = (appr["summary"] as? String) ?? "Permission requested"
+                    let rawArgs = (appr["rawArgs"] as? String) ?? ""
+                    enqueueLiveApproval(approvalId: aid, toolName: tName, summary: sum, rawArgs: rawArgs)
+                }
+            }
+            if st != "running" {
+                settleAllZeratulStreaming()
+                if liveApprovals.isEmpty {
+                    zeratulTurnStatus = st
+                    zeratulActivity = ""
+                }
+            }
+            await attachLiveSseStream(sessionId: sessionId, afterSeq: lastDaemonSeq)
+        } catch {
+            zeratulActivity = ""
+            appendZeratulError("Failed to open session \(sessionId): \(error.localizedDescription)")
+        }
+    }
+
+    private func attachLiveSseStream(sessionId: String, afterSeq: Int) async {
+        activeSseConnection?.cancel()
+        activeSseConnection = nil
+        do {
+            let conn = try await daemonClient.openLiveLogStream(
+                sessionId: sessionId,
+                afterSeq: afterSeq,
+                onEventJson: { [weak self] jsonStr in
+                    Task { @MainActor [weak self] in
+                        self?.ingestDaemonEventJson(jsonStr, isHydration: false)
+                    }
+                },
+                onDisconnect: { [weak self] _ in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.liveZeratulEnabled, self.activeSessionId == sessionId else { return }
+                        try? await Task.sleep(nanoseconds: 800_000_000)
+                        guard self.activeSessionId == sessionId else { return }
+                        await self.attachLiveSseStream(sessionId: sessionId, afterSeq: self.lastDaemonSeq)
+                    }
+                }
+            )
+            activeSseConnection = conn
+        } catch {
+            appendZeratulError("SSE stream error: \(error.localizedDescription)")
+        }
+    }
+
+    func sendPromptToZeratul(_ rawPrompt: String) async {
+        let trimmed = rawPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+
+        if activeSessionId == nil {
+            if let boot = bootstrapTask {
+                await boot.value
+            }
+            if activeSessionId == nil {
+                await createFreshZeratulSession(andSendPrompt: trimmed)
+                return
+            }
+        }
+        guard let sid = activeSessionId else { return }
+
+        // Optimistic user turn card
+        let alreadyLastUser = (zeratulItems.last?.kind == .user && zeratulItems.last?.text == trimmed)
+        if !alreadyLastUser {
+            zeratulItems.append(ZeratulTranscriptItem(
+                id: "opt_u_\(Int64(Date().timeIntervalSince1970 * 1000))",
+                kind: .user,
+                title: "You",
+                text: trimmed,
+                startedAt: simClock
+            ))
+        }
+        zeratulTurnStatus = "running"
+        zeratulActivity = "Routing via S1 Zealot..."
+        isFollowingTail = true
+        scrollToBottomActive = true
+
+        do {
+            try await daemonClient.sendPrompt(
+                sessionId: sid,
+                prompt: trimmed,
+                permissionMode: permissionMode.rawValue
+            )
+        } catch {
+            zeratulTurnStatus = "error"
+            zeratulActivity = ""
+            appendZeratulError(error.localizedDescription)
+        }
+    }
+
+    func abortLiveZeratulTurn() {
+        guard let sid = activeSessionId else { return }
+        zeratulActivity = "Stopping..."
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.daemonClient.abortTurn(sessionId: sid)
+            self.settleAllZeratulStreaming()
+            self.zeratulTurnStatus = "idle"
+            self.zeratulActivity = ""
+        }
+    }
+
+    func settleLiveZeratulApproval(index: Int, decision: String) {
+        guard index >= 0 && index < liveApprovals.count else { return }
+        let code: UInt32 = (decision == "allow") ? CUI3D_ZAPPROVAL_ALLOWED : CUI3D_ZAPPROVAL_DENIED
+        approvalEpoch &+= 1
+        let won = cui3d_bridge_zeratul_approval_settle(
+            &liveApprovals[index].broker,
+            liveApprovals[index].numericId,
+            code,
+            approvalEpoch
+        )
+        guard won else { return }
+        let aid = liveApprovals[index].approvalId
+        guard let sid = activeSessionId else {
+            liveApprovals.removeAll { $0.approvalId == aid }
+            return
+        }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            _ = await self.daemonClient.settleApproval(sessionId: sid, approvalId: aid, decision: decision)
+            self.liveApprovals.removeAll { $0.approvalId == aid }
+            if self.liveApprovals.isEmpty && self.zeratulTurnStatus == "waiting_approval" {
+                self.zeratulTurnStatus = "running"
+            }
+        }
+    }
+
+    // MARK: - Deterministic & Live SSE Log Entry Reducer
+
+    func ingestDaemonEventJson(_ rawJson: String, isHydration: Bool) {
+        guard let data = rawJson.data(using: .utf8),
+              let entry = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        else { return }
+
+        let seq = (entry["seq"] as? Int) ?? 0
+        if seq > 0 && seq <= lastDaemonSeq { return }
+        if seq > lastDaemonSeq { lastDaemonSeq = seq }
+
+        let type = (entry["type"] as? String) ?? ""
+        let stamp = isHydration ? max(0, simClock - 5.0) : simClock
+
+        if type == "turn_start" {
+            settleAllZeratulStreaming()
+            zeratulTurnStatus = "running"
+            zeratulActivity = "Thinking..."
+            if let p = (entry["prompt"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !p.isEmpty {
+                let isDup = (zeratulItems.last?.kind == .user && zeratulItems.last?.text == p)
+                if !isDup {
+                    zeratulItems.append(ZeratulTranscriptItem(
+                        id: "u_\(seq)",
+                        kind: .user,
+                        title: "You",
+                        text: p,
+                        startedAt: stamp
+                    ))
+                }
+            }
+            if isFollowingTail { scrollToBottomActive = true }
+            return
+        }
+
+        if type == "turn_end" || type == "turn_complete" || type == "turn_aborted" {
+            settleAllZeratulStreaming()
+            if liveApprovals.isEmpty {
+                zeratulTurnStatus = "idle"
+            }
+            zeratulActivity = ""
+            if !isHydration {
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    if let refreshed = try? await self.daemonClient.listSessions(limit: 6) {
+                        self.recentSessions = refreshed
+                    }
+                }
+            }
+            return
+        }
+
+        if type == "turn_error" {
+            settleAllZeratulStreaming()
+            zeratulTurnStatus = "error"
+            zeratulActivity = ""
+            let msg = (entry["error"] as? String) ?? (entry["message"] as? String) ?? "Turn error"
+            appendZeratulError(msg)
+            return
+        }
+
+        if (type == "approval_required" || type == "approval_requested"),
+           let appr = entry["approval"] as? [String: Any]
+        {
+            let aid = (appr["approvalID"] as? String) ?? (appr["approvalId"] as? String) ?? "apr_\(seq)"
+            let req = (appr["request"] as? [String: Any]) ?? appr
+            let tName = (req["toolName"] as? String) ?? "tool"
+            let sum = (req["summary"] as? String) ?? "Permission requested"
+            let rawArgs = (req["rawArgs"] as? String) ?? ""
+            enqueueLiveApproval(approvalId: aid, toolName: tName, summary: sum, rawArgs: rawArgs)
+            return
+        }
+
+        if type == "approval_resolved" {
+            if let aid = (entry["approvalId"] as? String) ?? (entry["approvalID"] as? String) {
+                liveApprovals.removeAll { $0.approvalId == aid }
+            }
+            return
+        }
+
+        guard type == "turn_event", let ev = entry["event"] as? [String: Any] else { return }
+        let tag = (ev["_tag"] as? String) ?? ""
+
+        switch tag {
+        case "SystemOneNotice":
+            let comp = (ev["component"] as? String) ?? ""
+            let sum = (ev["summary"] as? String) ?? ""
+            if comp == "zeratul:status" && !sum.isEmpty {
+                stackStatus.lastSystemOneSummary = sum
+                zeratulActivity = sum
+            } else if !sum.isEmpty {
+                zeratulActivity = sum
+            }
+
+        case "ReasoningDelta":
+            let delta = (ev["text"] as? String) ?? ""
+            zeratulTurnStatus = "running"
+            if zeratulActivity.isEmpty || zeratulActivity.hasPrefix("Routing") {
+                zeratulActivity = "Reasoning · Local Zeratul..."
+            }
+            guard !delta.isEmpty else { return }
+            let boundary = zeratulItems.indices.reversed().first(where: {
+                zeratulItems[$0].kind == .user || zeratulItems[$0].kind == .tool || zeratulItems[$0].kind == .diff
+            }) ?? -1
+            if let idx = zeratulItems.indices.reversed().first(where: {
+                $0 > boundary && zeratulItems[$0].kind == .thinking && zeratulItems[$0].isStreaming
+            }) {
+                zeratulItems[idx].text += delta
+                zeratulItems[idx].layoutWidth = 0
+            } else {
+                zeratulItems.append(ZeratulTranscriptItem(
+                    id: "th_\(seq)",
+                    kind: .thinking,
+                    title: "Zeratul · Reasoning",
+                    text: delta,
+                    expanded: !isHydration,
+                    isStreaming: true,
+                    startedAt: stamp
+                ))
+            }
+            isFollowingTail = cui3d_bridge_zeratul_scroll_follow_next(isFollowingTail, true, CUI3D_SCROLL_EVT_STREAM_DELTA)
+            if isFollowingTail { scrollToBottomActive = true }
+
+        case "Delta":
+            let delta = (ev["text"] as? String) ?? ""
+            guard !delta.isEmpty else { return }
+            settleStreamingThinkingNodes()
+            zeratulTurnStatus = "running"
+            zeratulActivity = "Streaming · Zeratul..."
+            if let idx = zeratulItems.indices.reversed().first(where: {
+                zeratulItems[$0].kind == .assistant && zeratulItems[$0].isStreaming
+            }) {
+                zeratulItems[idx].text += delta
+                zeratulItems[idx].layoutWidth = 0
+            } else {
+                zeratulItems.append(ZeratulTranscriptItem(
+                    id: "a_\(seq)",
+                    kind: .assistant,
+                    title: "Zeratul · Local Metal",
+                    text: delta,
+                    isStreaming: true,
+                    startedAt: stamp
+                ))
+            }
+            isFollowingTail = cui3d_bridge_zeratul_scroll_follow_next(isFollowingTail, true, CUI3D_SCROLL_EVT_STREAM_DELTA)
+            if isFollowingTail { scrollToBottomActive = true }
+
+        case "Done":
+            settleStreamingThinkingNodes()
+            let fullText = (ev["text"] as? String) ?? ""
+            if let idx = zeratulItems.indices.reversed().first(where: {
+                zeratulItems[$0].kind == .assistant && zeratulItems[$0].isStreaming
+            }) {
+                if !fullText.isEmpty && fullText.count >= zeratulItems[idx].text.count {
+                    zeratulItems[idx].text = fullText
+                }
+                zeratulItems[idx].isStreaming = false
+                zeratulItems[idx].layoutWidth = 0
+            } else if !fullText.isEmpty {
+                zeratulItems.append(ZeratulTranscriptItem(
+                    id: "a_done_\(seq)",
+                    kind: .assistant,
+                    title: "Zeratul · Local Metal",
+                    text: fullText,
+                    isStreaming: false,
+                    startedAt: stamp
+                ))
+            }
+            if liveApprovals.isEmpty {
+                zeratulTurnStatus = "idle"
+                zeratulActivity = ""
+            }
+
+        case "ToolCallStart":
+            settleStreamingThinkingNodes()
+            let cid = (ev["id"] as? String) ?? "tc_\(seq)"
+            let name = (ev["name"] as? String) ?? "tool"
+            let rawArgs = ev["rawArgs"] as? String
+            let extracted = Self.extractToolArgSummary(rawArgs: rawArgs) ?? (ev["summary"] as? String) ?? ""
+            zeratulTurnStatus = "running"
+            zeratulActivity = extracted.isEmpty ? "Running \(name)..." : "Running \(name) · \(String(extracted.prefix(28)))"
+            ingestZeratulToolStep(
+                id: cid,
+                name: name,
+                summary: extracted,
+                output: "",
+                status: "running",
+                stamp: stamp
+            )
+            if isFollowingTail { scrollToBottomActive = true }
+
+        case "ToolCallResult":
+            let cid = (ev["id"] as? String) ?? "tc_\(seq)"
+            let name = (ev["name"] as? String) ?? "tool"
+            let ok = (ev["ok"] as? Bool) ?? true
+            let preview = ((ev["preview"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let content = ((ev["content"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let rawArgs = ev["rawArgs"] as? String
+            let extracted = Self.extractToolArgSummary(rawArgs: rawArgs) ?? ""
+            let out = !content.isEmpty ? String(content.prefix(900)) : String(preview.prefix(600))
+            let toolCode = Self.mapZeratulToolCode(name)
+            if (toolCode == CUI3D_ZTOOL_EDIT || toolCode == CUI3D_ZTOOL_WRITE)
+                && (preview.contains("\n+") || preview.contains("\n-") || preview.hasPrefix("+") || preview.hasPrefix("-"))
+            {
+                var added = 0
+                var removed = 0
+                for ln in preview.split(separator: "\n") {
+                    if ln.hasPrefix("+") && !ln.hasPrefix("+++") { added += 1 }
+                    else if ln.hasPrefix("-") && !ln.hasPrefix("---") { removed += 1 }
+                }
+                let fp = extracted.isEmpty ? name : extracted
+                if let idx = zeratulItems.firstIndex(where: { $0.id == cid }) {
+                    zeratulItems.remove(at: idx)
+                }
+                zeratulItems.append(ZeratulTranscriptItem(
+                    id: cid,
+                    kind: .diff,
+                    title: "Edit · \(fp)",
+                    text: String(preview.prefix(1200)),
+                    diffFilePath: fp,
+                    diffAdded: added,
+                    diffRemoved: removed,
+                    expanded: true,
+                    startedAt: stamp
+                ))
+            } else {
+                ingestZeratulToolStep(
+                    id: cid,
+                    name: name,
+                    summary: extracted,
+                    output: out,
+                    status: ok ? "ok" : "error",
+                    stamp: stamp
+                )
+            }
+
+        case "ApprovalRequested":
+            let aid = (ev["approvalID"] as? String) ?? (ev["id"] as? String) ?? "apr_\(seq)"
+            let tName = (ev["toolName"] as? String) ?? "tool"
+            let sum = (ev["summary"] as? String) ?? "Approval required"
+            let rawArgs = (ev["rawArgs"] as? String) ?? ""
+            enqueueLiveApproval(approvalId: aid, toolName: tName, summary: sum, rawArgs: rawArgs)
+
+        case "TurnError", "Error":
+            settleAllZeratulStreaming()
+            zeratulTurnStatus = "error"
+            zeratulActivity = ""
+            let msg = (ev["message"] as? String) ?? (ev["error"] as? String) ?? "Turn error"
+            appendZeratulError(msg)
+
+        default:
+            break
+        }
+    }
+
+    private func enqueueLiveApproval(approvalId: String, toolName: String, summary: String, rawArgs: String) {
+        guard !liveApprovals.contains(where: { $0.approvalId == approvalId }) else { return }
+        var h: UInt64 = 1469598103934665603
+        for b in approvalId.utf8 {
+            h ^= UInt64(b)
+            h &*= 1099511628211
+        }
+        if h == 0 { h = 1 }
+        let cmd = Self.extractToolArgSummary(rawArgs: rawArgs) ?? rawArgs
+        let broker = cui3d_bridge_zeratul_approval_init(h, 3500)
+        liveApprovals.append(ZeratulLiveApproval(
+            approvalId: approvalId,
+            numericId: h,
+            toolName: toolName,
+            summary: summary,
+            command: cmd,
+            broker: broker
+        ))
+        zeratulTurnStatus = "waiting_approval"
+        zeratulActivity = "Approval required · \(toolName)"
+        if isFollowingTail { scrollToBottomActive = true }
+    }
+
+    private func ingestZeratulToolStep(
+        id: String,
+        name: String,
+        summary: String,
+        output: String,
+        status: String,
+        stamp: Double
+    ) {
+        let nextCode = Self.mapZeratulToolCode(name)
+        let stepLine = summary.isEmpty ? name : "\(name) · \(summary)"
+
+        if let idx = zeratulItems.firstIndex(where: { $0.id == id || $0.burstIds.contains(id) }) {
+            zeratulItems[idx].toolName = name
+            if !summary.isEmpty { zeratulItems[idx].toolSummary = summary }
+            zeratulItems[idx].toolStatus = status
+            if !output.isEmpty { zeratulItems[idx].toolOutput = output }
+            zeratulItems[idx].layoutWidth = 0
+            return
+        }
+
+        // Coalesce consecutive exploratory Read/Glob/Grep/List tool bursts via #authority Coax!
+        if let lastIdx = zeratulItems.indices.last,
+           zeratulItems[lastIdx].kind == .tool,
+           cui3d_bridge_zeratul_is_exploratory_tool(Self.mapZeratulToolCode(zeratulItems[lastIdx].toolName)),
+           cui3d_bridge_zeratul_should_coalesce_burst(CUI3D_ZTURN_TOOL_BURST, nextCode)
+        {
+            zeratulItems[lastIdx].burstIds.insert(id)
+            zeratulItems[lastIdx].burstCount += 1
+            zeratulItems[lastIdx].burstSteps.append(stepLine)
+            zeratulItems[lastIdx].toolName = name
+            zeratulItems[lastIdx].toolSummary = summary
+            zeratulItems[lastIdx].toolStatus = status
+            if !output.isEmpty {
+                zeratulItems[lastIdx].toolOutput = output
+            }
+            zeratulItems[lastIdx].title = "Explored \(zeratulItems[lastIdx].burstCount) workspace files"
+            zeratulItems[lastIdx].layoutWidth = 0
+            return
+        }
+
+        let title = summary.isEmpty ? name : "\(name) · \(String(summary.prefix(48)))"
+        zeratulItems.append(ZeratulTranscriptItem(
+            id: id,
+            kind: .tool,
+            title: title,
+            text: summary,
+            toolName: name,
+            toolSummary: summary,
+            toolOutput: output,
+            toolStatus: status,
+            burstCount: 1,
+            burstIds: [id],
+            burstSteps: [stepLine],
+            expanded: nextCode == CUI3D_ZTOOL_BASH,
+            startedAt: stamp
+        ))
+    }
+
+    private func settleStreamingThinkingNodes() {
+        for i in zeratulItems.indices where zeratulItems[i].kind == .thinking && zeratulItems[i].isStreaming {
+            zeratulItems[i].isStreaming = false
+            if !zeratulItems[i].userToggled {
+                zeratulItems[i].expanded = false
+            }
+            zeratulItems[i].layoutWidth = 0
+        }
+    }
+
+    func settleAllZeratulStreaming() {
+        settleStreamingThinkingNodes()
+        for i in zeratulItems.indices where zeratulItems[i].isStreaming {
+            zeratulItems[i].isStreaming = false
+            zeratulItems[i].layoutWidth = 0
+        }
+    }
+
+    func appendZeratulError(_ message: String) {
+        let clean = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        if zeratulItems.last?.kind == .error && zeratulItems.last?.text == clean { return }
+        zeratulItems.append(ZeratulTranscriptItem(
+            id: "err_\(Int64(Date().timeIntervalSince1970 * 1000))",
+            kind: .error,
+            title: "Zeratul Error",
+            text: clean,
+            startedAt: simClock
+        ))
+    }
+
+    static func mapZeratulToolCode(_ name: String) -> UInt32 {
+        switch name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "read", "read_file", "view_file": return CUI3D_ZTOOL_READ
+        case "glob", "find_by_name": return CUI3D_ZTOOL_GLOB
+        case "grep", "grep_search", "rg": return CUI3D_ZTOOL_GREP
+        case "list", "ls", "list_dir": return CUI3D_ZTOOL_LIST
+        case "bash", "run_command", "exec": return CUI3D_ZTOOL_BASH
+        case "edit", "edit_file", "patch": return CUI3D_ZTOOL_EDIT
+        case "write", "write_file": return CUI3D_ZTOOL_WRITE
+        default: return CUI3D_ZTOOL_OTHER
+        }
+    }
+
+    static func extractToolArgSummary(rawArgs: String?) -> String? {
+        guard let rawArgs,
+              let d = rawArgs.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any]
+        else { return nil }
+        for k in ["command", "CommandLine", "file_path", "filePath", "path", "Path", "pattern", "query"] {
+            if let v = (obj[k] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !v.isEmpty {
+                return v
+            }
+        }
+        return nil
+    }
+
+    // MARK: - Markdown / Code Tokenizer for Live Zeratul Stream Cards
+
+    static func tokenizeMarkdownForGpu(_ raw: String, kind: ZeratulNodeKind) -> [StyledToken] {
+        if raw.isEmpty { return [] }
+        var out: [StyledToken] = []
+        let lines = raw.components(separatedBy: "\n")
+        var inCodeFence = false
+
+        func appendWords(_ segment: String, style: Cui3dGlyphAtlas.Style, color: TokenColorKind, pill: Bool = false) {
+            let parts = segment.split(separator: " ", omittingEmptySubsequences: false)
+            for (idx, p) in parts.enumerated() {
+                if !p.isEmpty {
+                    out.append(StyledToken(text: String(p), style: style, colorKind: color, isPill: pill, isNewline: false))
+                }
+                if idx + 1 < parts.count {
+                    out.append(StyledToken(text: " ", style: style, colorKind: color, isPill: pill, isNewline: false))
+                }
+            }
+        }
+
+        for (li, rawLine) in lines.enumerated() {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("```") {
+                inCodeFence.toggle()
+                if inCodeFence {
+                    let lang = String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces)
+                    if !lang.isEmpty {
+                        out.append(StyledToken(text: lang, style: .monoStat, colorKind: .muted, isPill: true, isNewline: false))
+                        out.append(StyledToken(text: "", style: .monoCode, colorKind: .ice, isPill: false, isNewline: true))
+                    }
+                }
+                continue
+            }
+
+            if inCodeFence {
+                appendWords(rawLine, style: .monoCode, color: .ice, pill: false)
+            } else if kind == .thinking {
+                appendWords(rawLine, style: .sansSmall, color: .muted, pill: false)
+            } else if kind == .error {
+                appendWords(rawLine, style: .sansBody, color: .warn, pill: false)
+            } else {
+                var line = rawLine
+                var lineStyle: Cui3dGlyphAtlas.Style = .sansBody
+                var lineColor: TokenColorKind = .ink
+
+                if line.hasPrefix("### ") {
+                    line = String(line.dropFirst(4))
+                    lineStyle = .sansBold
+                    lineColor = .ice
+                } else if line.hasPrefix("## ") {
+                    line = String(line.dropFirst(3))
+                    lineStyle = .sansBold
+                    lineColor = .ice
+                } else if line.hasPrefix("# ") {
+                    line = String(line.dropFirst(2))
+                    lineStyle = .sansTitle
+                    lineColor = .ice
+                } else if line.hasPrefix("- ") || line.hasPrefix("* ") {
+                    out.append(StyledToken(text: "• ", style: .sansBold, colorKind: .accent, isPill: false, isNewline: false))
+                    line = String(line.dropFirst(2))
+                }
+
+                // Parse inline `code` and **bold** spans
+                let backtickParts = line.components(separatedBy: "`")
+                for (bi, bPart) in backtickParts.enumerated() {
+                    if bi % 2 == 1 {
+                        if !bPart.isEmpty {
+                            out.append(StyledToken(text: bPart, style: .monoCode, colorKind: .accent, isPill: true, isNewline: false))
+                        }
+                    } else {
+                        let boldParts = bPart.components(separatedBy: "**")
+                        for (boi, boPart) in boldParts.enumerated() {
+                            if boPart.isEmpty { continue }
+                            if boi % 2 == 1 {
+                                appendWords(boPart, style: .sansBold, color: .ice, pill: false)
+                            } else {
+                                appendWords(boPart, style: lineStyle, color: lineColor, pill: false)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if li + 1 < lines.count {
+                out.append(StyledToken(text: "", style: .sansBody, colorKind: .ink, isPill: false, isNewline: true))
+            }
+        }
+        return out
+    }
+
+    // MARK: - Word-Wrap Layout Cache for Live Zeratul Transcript Cards
+
+    func ensureZeratulItemLayout(_ item: inout ZeratulTranscriptItem, maxWidth: Float) {
+        let usable = max(maxWidth - 28, 160)
+
+        // Collapsed thinking / tool / diff cards only render a compact single-row header
+        if (item.kind == .thinking || item.kind == .tool || item.kind == .diff) && !item.expanded {
+            item.layoutWidth = usable
+            item.cachedExpanded = false
+            item.placed.removeAll(keepingCapacity: true)
+            item.pillRects.removeAll(keepingCapacity: true)
+            item.contentHeight = 40
+            return
+        }
+
+        // Diff cards draw structured +/- lines directly in encodeFrame
+        if item.kind == .diff {
+            let lines = item.text.split(separator: "\n", omittingEmptySubsequences: false).prefix(14)
+            item.layoutWidth = usable
+            item.cachedExpanded = true
+            item.contentHeight = 52 + Float(max(lines.count, 1)) * 17.5 + 12
+            return
+        }
+
+        // Build effective body text for tool cards (burst steps + output preview)
+        let bodySource: String
+        if item.kind == .tool {
+            var parts: [String] = []
+            if item.burstCount > 1 && !item.burstSteps.isEmpty {
+                parts.append(item.burstSteps.prefix(8).map { "• \($0)" }.joined(separator: "\n"))
+            } else if !item.toolSummary.isEmpty {
+                parts.append("`\(item.toolSummary)`")
+            }
+            if !item.toolOutput.isEmpty {
+                let previewLines = item.toolOutput.components(separatedBy: "\n").prefix(12).joined(separator: "\n")
+                parts.append("```\n\(previewLines)\n```")
+            }
+            bodySource = parts.isEmpty ? item.text : parts.joined(separator: "\n")
+        } else {
+            bodySource = item.text
+        }
+
+        let sourceLen = bodySource.utf8.count
+        if item.cachedSourceLen != sourceLen || item.cachedExpanded != item.expanded {
+            let nextTokens = Self.tokenizeMarkdownForGpu(bodySource, kind: item.kind)
+            if nextTokens.count > item.tokenArrivalTimes.count {
+                let stamp = item.isStreaming ? simClock : max(0, item.startedAt)
+                item.tokenArrivalTimes.append(
+                    contentsOf: repeatElement(stamp, count: nextTokens.count - item.tokenArrivalTimes.count)
+                )
+            } else if nextTokens.count < item.tokenArrivalTimes.count {
+                item.tokenArrivalTimes.removeLast(item.tokenArrivalTimes.count - nextTokens.count)
+            }
+            item.cachedTokens = nextTokens
+            item.cachedSourceLen = sourceLen
+            item.cachedExpanded = item.expanded
+            item.layoutWidth = 0
+        }
+
+        if abs(item.layoutWidth - usable) < 0.5 && (!item.placed.isEmpty || item.cachedTokens.isEmpty) {
+            return
+        }
+
+        item.layoutWidth = usable
+        item.placed.removeAll(keepingCapacity: true)
+        item.pillRects.removeAll(keepingCapacity: true)
+
+        var x: Float = 14
+        var y: Float = 44
+        let lineH: Float = item.kind == .thinking ? 18.0 : 20.0
+
+        for (ti, tok) in item.cachedTokens.enumerated() {
+            if tok.isNewline {
+                x = 14
+                y += lineH
+                continue
+            }
+            let tw = atlas.measureWidth(tok.text, style: tok.style)
+            let padX: Float = tok.isPill ? 4.5 : 0.0
+            let isSpace = tok.text.trimmingCharacters(in: .whitespaces).isEmpty
+            if !isSpace && x > 14 && (x + tw + padX * 2) > (14 + usable) {
+                x = 14
+                y += lineH
+            }
+            if isSpace && x == 14 { continue }
+            if tok.isPill && !isSpace {
+                x += padX
+                item.pillRects.append((
+                    rect: SIMD4<Float>(x - padX, y - 13.0, tw + padX * 2, 17.5),
+                    tokenIndex: ti
+                ))
+            }
+            var cx = x
+            for sc in tok.text.unicodeScalars {
+                let entry = atlas.entry(for: sc, style: tok.style)
+                if cx + entry.advancePt > 14 + usable + 4 && !isSpace && cx > 14 {
+                    cx = 14
+                    y += lineH
+                }
+                item.placed.append(PlacedGlyph(
+                    scalar: sc,
+                    style: tok.style,
+                    colorKind: tok.colorKind,
+                    x: cx,
+                    y: y,
+                    tokenIndex: ti
+                ))
+                cx += entry.advancePt
+            }
+            x = cx + (tok.isPill && !isSpace ? padX : 0)
+        }
+        item.contentHeight = max(66, y + 18)
+    }
+}

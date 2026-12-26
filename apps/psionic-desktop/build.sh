@@ -57,7 +57,9 @@ swiftc -O \
   -I "$macos_dir" \
   -I "$gen_dir" \
   "$macos_dir/Sources/Cui3dGlyphAtlas.swift" \
+  "$macos_dir/Sources/ZeratulDaemonClient.swift" \
   "$macos_dir/Sources/PureGpuDesktopEngine.swift" \
+  "$macos_dir/Sources/PureGpuZeratulController.swift" \
   "$macos_dir/Sources/PureGpuDesktopApp.swift" \
   "$obj_dir/coalesce_ui3d_demo.o" \
   "$obj_dir/coalesce-ui3d-bridge.o" \

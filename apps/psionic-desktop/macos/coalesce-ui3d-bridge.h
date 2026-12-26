@@ -28,6 +28,32 @@ extern "C" {
 #define CUI3D_A11Y_ROLE_STATIC_TEXT 3u
 #define CUI3D_A11Y_ROLE_ADJUSTABLE  4u
 
+#define CUI3D_SCROLL_EVT_STREAM_DELTA          0u
+#define CUI3D_SCROLL_EVT_KEYBOARD_SPRING       1u
+#define CUI3D_SCROLL_EVT_USER_SCROLL_UP        2u
+#define CUI3D_SCROLL_EVT_USER_SCROLL_TO_BOTTOM 3u
+#define CUI3D_SCROLL_EVT_USER_DRAG_SETTLE      4u
+
+#define CUI3D_ZTOOL_READ  0u
+#define CUI3D_ZTOOL_GLOB  1u
+#define CUI3D_ZTOOL_GREP  2u
+#define CUI3D_ZTOOL_LIST  3u
+#define CUI3D_ZTOOL_BASH  4u
+#define CUI3D_ZTOOL_EDIT  5u
+#define CUI3D_ZTOOL_WRITE 6u
+#define CUI3D_ZTOOL_OTHER 7u
+
+#define CUI3D_ZTURN_USER          0u
+#define CUI3D_ZTURN_ASSISTANT     1u
+#define CUI3D_ZTURN_TOOL_BURST    2u
+#define CUI3D_ZTURN_DIFF_CARD     3u
+#define CUI3D_ZTURN_APPROVAL_CARD 4u
+#define CUI3D_ZTURN_ERROR_CARD    5u
+
+#define CUI3D_ZAPPROVAL_PENDING 0u
+#define CUI3D_ZAPPROVAL_ALLOWED 1u
+#define CUI3D_ZAPPROVAL_DENIED  2u
+
 typedef struct {
     float pos;
     float vel;
@@ -152,6 +178,10 @@ cui3d_theme_globals_t cui3d_bridge_theme_globals(
     uint32_t reduced_motion,
     float voice_energy
 );
+
+bool cui3d_bridge_zeratul_is_exploratory_tool(uint32_t tool_kind);
+bool cui3d_bridge_zeratul_should_coalesce_burst(uint32_t prev_turn_kind, uint32_t next_tool_kind);
+bool cui3d_bridge_zeratul_scroll_follow_next(bool is_following_tail, bool at_bottom, uint32_t event_code);
 
 void cui3d_bridge_zeratul_fenwick_clear(int64_t *tree, size_t tree_len, int64_t *heights, size_t heights_len);
 void cui3d_bridge_zeratul_fenwick_set_height(

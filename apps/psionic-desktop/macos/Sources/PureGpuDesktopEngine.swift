@@ -44,12 +44,16 @@ final class PureGpuDesktopEngine {
         }
     }
 
-    enum HitTarget: String, Equatable {
+    enum HitTarget: Equatable, Hashable {
         case none
         case themePsionic
         case themeDarklit
         case themeArcade
         case permissionChip
+        case sidebarToggle
+        case newSessionButton
+        case stopTurnButton
+        case refreshStackButton
         case replayButton
         case pauseButton
         case demoPromptButton
@@ -62,6 +66,44 @@ final class PureGpuDesktopEngine {
         case latestPill
         case sendButton
         case composerInput
+        case starterPrompt(Int)
+        case sessionRow(Int)
+        case zeratulToggle(Int)
+        case zeratulCopy(Int)
+        case liveApprove(Int)
+        case liveDeny(Int)
+
+        var a11yId: String {
+            switch self {
+            case .none: return "none"
+            case .themePsionic: return "themePsionic"
+            case .themeDarklit: return "themeDarklit"
+            case .themeArcade: return "themeArcade"
+            case .permissionChip: return "permissionChip"
+            case .sidebarToggle: return "sidebarToggle"
+            case .newSessionButton: return "newSessionButton"
+            case .stopTurnButton: return "stopTurnButton"
+            case .refreshStackButton: return "refreshStackButton"
+            case .replayButton: return "replayButton"
+            case .pauseButton: return "pauseButton"
+            case .demoPromptButton: return "demoPromptButton"
+            case .diffToggle: return "diffToggle"
+            case .copyCodeButton: return "copyCodeButton"
+            case .allowButton: return "allowButton"
+            case .denyButton: return "denyButton"
+            case .resetApprovalButton: return "resetApprovalButton"
+            case .voiceRibbonCard: return "voiceRibbonCard"
+            case .latestPill: return "latestPill"
+            case .sendButton: return "sendButton"
+            case .composerInput: return "composerInput"
+            case .starterPrompt(let i): return "starterPrompt_\(i)"
+            case .sessionRow(let i): return "sessionRow_\(i)"
+            case .zeratulToggle(let i): return "zeratulToggle_\(i)"
+            case .zeratulCopy(let i): return "zeratulCopy_\(i)"
+            case .liveApprove(let i): return "liveApprove_\(i)"
+            case .liveDeny(let i): return "liveDeny_\(i)"
+            }
+        }
     }
 
     struct A11yMirrorItem {
@@ -105,7 +147,7 @@ final class PureGpuDesktopEngine {
         var clipRect: SIMD4<Float>
     }
 
-    private struct StyledToken {
+    struct StyledToken {
         let text: String
         let style: Cui3dGlyphAtlas.Style
         let colorKind: TokenColorKind
@@ -113,7 +155,7 @@ final class PureGpuDesktopEngine {
         let isNewline: Bool
     }
 
-    private enum TokenColorKind {
+    enum TokenColorKind {
         case ink
         case muted
         case accent
@@ -122,7 +164,7 @@ final class PureGpuDesktopEngine {
         case warn
     }
 
-    private struct PlacedGlyph {
+    struct PlacedGlyph {
         let scalar: Unicode.Scalar
         let style: Cui3dGlyphAtlas.Style
         let colorKind: TokenColorKind
@@ -231,7 +273,7 @@ final class PureGpuDesktopEngine {
     }
 
     // Clock & telemetry
-    private var simClock: Double = 0.0
+    var simClock: Double = 0.0
     private var smoothedFps: Float = 120.0
     private(set) var lastSlabCount: Int = 0
     private(set) var lastGlyphCount: Int = 0
@@ -239,11 +281,11 @@ final class PureGpuDesktopEngine {
     private(set) var a11yItems: [A11yMirrorItem] = []
 
     // Scroll & Fenwick VList state (left stream column)
-    private var scrollY: Float = 0
+    var scrollY: Float = 0
     private var scrollVel: Float = 0
     private var maxScrollY: Float = 0
-    private var isFollowingTail: Bool = true
-    private var scrollToBottomActive: Bool = false
+    var isFollowingTail: Bool = true
+    var scrollToBottomActive: Bool = false
 
     // Right column scroll (if window is compact)
     private var rightScrollY: Float = 0
@@ -256,7 +298,32 @@ final class PureGpuDesktopEngine {
 
     private(set) var approvalState: Int64 = 0 // 0=pending, 1=allowed, 2=denied (cui3d_bridge_admit_approval)
     private var approvalBroker: cui3d_zeratul_approval_broker_t
-    private var approvalEpoch: UInt64 = 1
+    var approvalEpoch: UInt64 = 1
+
+    // Live Local Zeratul (`psionic/zeratul`) Daemon State
+    let daemonClient = ZeratulDaemonClient()
+    var liveZeratulEnabled: Bool = false
+    var showRightSidebar: Bool = true
+    var workspaceCwd: String = ""
+    var stackStatus = ZeratulStackStatus()
+    var recentSessions: [ZeratulSessionSummary] = []
+    var activeSessionId: String? = nil
+    var activeSessionTitle: String = "Zeratul · Local Metal"
+    var activeSessionModel: String = ZeratulDaemonClient.zeratulModelId
+    var zeratulTurnStatus: String = "idle"
+    var zeratulActivity: String = ""
+    var zeratulItems: [ZeratulTranscriptItem] = []
+    var liveApprovals: [ZeratulLiveApproval] = []
+    var lastDaemonSeq: Int = 0
+    var bootstrapTask: Task<Void, Never>? = nil
+    var stackPollTask: Task<Void, Never>? = nil
+    var activeSseConnection: ZeratulSseConnection? = nil
+
+    static let starterPrompts: [(label: String, prompt: String)] = [
+        ("Summarize this repo", "Give a crisp 3-bullet summary of this workspace and its current git branch."),
+        ("Check git status", "Run git status -sb and summarize any modified or untracked files."),
+        ("Verify Zeratul stack", "Confirm you are running as Local Zeratul and report your current working directory.")
+    ]
 
     private var copiedAt: Double?
     private var copyMorph: Float = 0.0
@@ -281,8 +348,9 @@ final class PureGpuDesktopEngine {
     private var nextTokenAt: Double = 0.04
     private var cards: [ChatStreamCard] = []
 
-    // Dynamic hit map populated every frame
+    // Dynamic hit map populated every frame (reversed order = topmost painted wins)
     private var hitRects: [HitTarget: CGRect] = [:]
+    private var hitOrder: [(target: HitTarget, rect: CGRect)] = []
 
     static let demoCodeSnippet = """
     // runtime/local/mobile/coalesce-ui3d-demo.coax
@@ -482,6 +550,12 @@ final class PureGpuDesktopEngine {
     func submitPrompt(_ rawPrompt: String) {
         let trimmed = rawPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        if liveZeratulEnabled {
+            Task { @MainActor [weak self] in
+                await self?.sendPromptToZeratul(trimmed)
+            }
+            return
+        }
         let userTok = [StyledToken(text: trimmed, style: .sansBody, colorKind: .ink, isPill: false, isNewline: false)]
         cards.append(ChatStreamCard(
             isUser: true,
@@ -523,17 +597,10 @@ final class PureGpuDesktopEngine {
     // MARK: - Pointer, Hover, & Scroll Input
 
     func hitTest(_ pt: CGPoint) -> HitTarget {
-        let ordered: [HitTarget] = [
-            .themePsionic, .themeDarklit, .themeArcade, .permissionChip,
-            .sendButton, .composerInput, .latestPill,
-            .replayButton, .pauseButton, .demoPromptButton,
-            .copyCodeButton, .allowButton, .denyButton, .resetApprovalButton,
-            .diffToggle, .voiceRibbonCard
-        ]
-        for target in ordered {
-            if let r = hitRects[target], !r.isEmpty, r.insetBy(dx: -4, dy: -4).contains(pt) {
-                if target == .latestPill && isFollowingTail { continue }
-                return target
+        for entry in hitOrder.reversed() {
+            if entry.target == .latestPill && isFollowingTail { continue }
+            if !entry.rect.isEmpty && entry.rect.insetBy(dx: -3, dy: -3).contains(pt) {
+                return entry.target
             }
         }
         return .none
@@ -582,6 +649,66 @@ final class PureGpuDesktopEngine {
             theme = .arcade
         case .permissionChip:
             permissionMode = permissionMode.next()
+            if liveZeratulEnabled, let sid = activeSessionId {
+                let nextMode = permissionMode.rawValue
+                Task { @MainActor [weak self] in
+                    await self?.daemonClient.updatePermissionMode(sessionId: sid, permissionMode: nextMode)
+                }
+            }
+        case .sidebarToggle:
+            showRightSidebar.toggle()
+        case .newSessionButton:
+            if liveZeratulEnabled {
+                Task { @MainActor [weak self] in
+                    await self?.createFreshZeratulSession(andSendPrompt: nil)
+                }
+            }
+        case .stopTurnButton:
+            if liveZeratulEnabled {
+                abortLiveZeratulTurn()
+            }
+        case .refreshStackButton:
+            if liveZeratulEnabled {
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    let prevS1 = self.stackStatus.lastSystemOneSummary
+                    var next = await self.daemonClient.probeStackStatus()
+                    if next.lastSystemOneSummary.isEmpty { next.lastSystemOneSummary = prevS1 }
+                    self.stackStatus = next
+                    if let list = try? await self.daemonClient.listSessions(limit: 6) {
+                        self.recentSessions = list
+                    }
+                }
+            }
+        case .starterPrompt(let idx):
+            if idx >= 0 && idx < Self.starterPrompts.count {
+                submitPrompt(Self.starterPrompts[idx].prompt)
+            }
+        case .sessionRow(let idx):
+            if idx >= 0 && idx < recentSessions.count {
+                let sid = recentSessions[idx].id
+                if sid != activeSessionId {
+                    Task { @MainActor [weak self] in
+                        await self?.openExistingZeratulSession(sessionId: sid)
+                    }
+                }
+            }
+        case .zeratulToggle(let idx):
+            if idx >= 0 && idx < zeratulItems.count {
+                zeratulItems[idx].expanded.toggle()
+                zeratulItems[idx].userToggled = true
+                zeratulItems[idx].layoutWidth = 0
+            }
+        case .zeratulCopy(let idx):
+            if idx >= 0 && idx < zeratulItems.count {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(zeratulItems[idx].text, forType: .string)
+                zeratulItems[idx].copiedAt = simClock
+            }
+        case .liveApprove(let idx):
+            settleLiveZeratulApproval(index: idx, decision: "allow")
+        case .liveDeny(let idx):
+            settleLiveZeratulApproval(index: idx, decision: "deny")
         case .replayButton:
             replayStream()
         case .pauseButton:
@@ -613,11 +740,20 @@ final class PureGpuDesktopEngine {
             scrollToBottomActive = true
         case .sendButton:
             let trimmed = composerText.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty {
-                composerText = ""
-                submitPrompt(trimmed)
+            if liveZeratulEnabled {
+                if !trimmed.isEmpty {
+                    composerText = ""
+                    submitPrompt(trimmed)
+                } else if zeratulTurnStatus == "running" {
+                    abortLiveZeratulTurn()
+                }
             } else {
-                replayStream()
+                if !trimmed.isEmpty {
+                    composerText = ""
+                    submitPrompt(trimmed)
+                } else {
+                    replayStream()
+                }
             }
         case .composerInput, .none:
             break
@@ -626,8 +762,9 @@ final class PureGpuDesktopEngine {
     }
 
     func handleScroll(deltaYPt: Float, at pt: CGPoint, viewportWidthPt: Float) {
-        let twoCol = viewportWidthPt >= 940
-        let leftMaxX = twoCol ? viewportWidthPt * 0.54 : viewportWidthPt
+        let twoCol = viewportWidthPt >= 940 && (!liveZeratulEnabled || showRightSidebar)
+        let splitFrac: Float = liveZeratulEnabled ? 0.66 : 0.54
+        let leftMaxX = twoCol ? viewportWidthPt * splitFrac : viewportWidthPt
         if Float(pt.x) <= leftMaxX {
             let next = scrollY - deltaYPt
             scrollY = max(0, min(maxScrollY, next))
@@ -778,9 +915,9 @@ final class PureGpuDesktopEngine {
             }
         }
 
-        // Advance active streaming card tokens
-        var anyStreaming = false
-        if !streamPaused {
+        // Advance active streaming card tokens (demo mode) or check live Zeratul stream
+        var anyStreaming = liveZeratulEnabled && (zeratulTurnStatus == "running" || zeratulItems.contains(where: { $0.isStreaming }))
+        if !liveZeratulEnabled && !streamPaused {
             for i in cards.indices where cards[i].isStreaming {
                 anyStreaming = true
                 if simClock >= nextTokenAt {
@@ -833,6 +970,7 @@ final class PureGpuDesktopEngine {
         var sCount = 0
         var gCount = 0
         hitRects.removeAll(keepingCapacity: true)
+        hitOrder.removeAll(keepingCapacity: true)
         a11yItems.removeAll(keepingCapacity: true)
 
         @inline(__always) func pushSlab(
@@ -892,7 +1030,8 @@ final class PureGpuDesktopEngine {
         func registerHit(_ target: HitTarget, x: Float, y: Float, w: Float, h: Float, role: NSAccessibility.Role, label: String) {
             let r = CGRect(x: CGFloat(x), y: CGFloat(y), width: CGFloat(w), height: CGFloat(h))
             hitRects[target] = r
-            a11yItems.append(A11yMirrorItem(id: target.rawValue, role: role, label: label, framePt: r))
+            hitOrder.append((target: target, rect: r))
+            a11yItems.append(A11yMirrorItem(id: target.a11yId, role: role, label: label, framePt: r))
         }
 
         let fullClip = SIMD4<Float>(0, 0, vw, vh)
@@ -903,24 +1042,442 @@ final class PureGpuDesktopEngine {
         let bodyBottom = composerTop - 10
         let bodyH = max(bodyBottom - bodyTop, 160)
 
-        let twoCol = vw >= 940
+        let twoCol = vw >= 940 && (!liveZeratulEnabled || showRightSidebar)
         let outerPad: Float = 20
         let colGap: Float = 16
         let leftColX = outerPad
-        let leftColW = twoCol ? floor((vw - outerPad * 2 - colGap) * 0.54) : (vw - outerPad * 2)
+        let splitFrac: Float = liveZeratulEnabled ? 0.66 : 0.54
+        let leftColW = twoCol ? floor((vw - outerPad * 2 - colGap) * splitFrac) : (vw - outerPad * 2)
         let rightColX = twoCol ? (leftColX + leftColW + colGap) : outerPad
         let rightColW = twoCol ? (vw - outerPad - rightColX) : leftColW
 
         let leftClip = SIMD4<Float>(leftColX - 8, bodyTop - 4, leftColX + leftColW + 8, bodyBottom + 4)
         let rightClip = SIMD4<Float>(rightColX - 8, bodyTop - 4, rightColX + rightColW + 8, bodyBottom + 4)
 
-        // ---- LEFT COLUMN: Hello World Hero + Live Coax Fenwick Stream ----
+        let gap: Float = 12
+        if liveZeratulEnabled {
+            // =========================================================================
+            // LIVE LOCAL ZERATUL WORKBENCH (Real PsionicDaemonServer + Qwen4 + Zealot)
+            // =========================================================================
+            let zHeroH: Float = 104
+            let starterH: Float = zeratulItems.isEmpty ? 96 : 0
+            let approvalCardH: Float = 114
+            for i in zeratulItems.indices {
+                ensureZeratulItemLayout(&zeratulItems[i], maxWidth: leftColW)
+            }
+
+            let fenwickSlots = max(64, zeratulItems.count + liveApprovals.count + 8)
+            var fenwickTree = [Int64](repeating: 0, count: fenwickSlots)
+            var fenwickHeights = [Int64](repeating: 0, count: fenwickSlots)
+            cui3d_bridge_zeratul_fenwick_clear(&fenwickTree, fenwickTree.count, &fenwickHeights, fenwickHeights.count)
+
+            var fIdx: Int64 = 1
+            cui3d_bridge_zeratul_fenwick_set_height(&fenwickTree, fenwickTree.count, &fenwickHeights, fenwickHeights.count, fIdx, Int64(ceil(zHeroH + gap)))
+            if starterH > 0 {
+                fIdx += 1
+                cui3d_bridge_zeratul_fenwick_set_height(&fenwickTree, fenwickTree.count, &fenwickHeights, fenwickHeights.count, fIdx, Int64(ceil(starterH + gap)))
+            }
+            for item in zeratulItems {
+                fIdx += 1
+                cui3d_bridge_zeratul_fenwick_set_height(&fenwickTree, fenwickTree.count, &fenwickHeights, fenwickHeights.count, fIdx, Int64(ceil(item.contentHeight + gap)))
+            }
+            for _ in liveApprovals {
+                fIdx += 1
+                cui3d_bridge_zeratul_fenwick_set_height(&fenwickTree, fenwickTree.count, &fenwickHeights, fenwickHeights.count, fIdx, Int64(ceil(approvalCardH + gap)))
+            }
+            let totalLeftH = cui3d_bridge_zeratul_fenwick_prefix(&fenwickTree, fenwickTree.count, fIdx, fIdx)
+            lastFenwickTotalPt = totalLeftH
+            maxScrollY = max(0, Float(totalLeftH) - bodyH)
+
+            if scrollToBottomActive || (isFollowingTail && anyStreaming) {
+                let diff = maxScrollY - scrollY
+                if abs(diff) < 0.5 {
+                    scrollY = maxScrollY
+                    scrollToBottomActive = false
+                } else {
+                    scrollY += diff * min(rawDt * 14.0, 1.0)
+                }
+            } else {
+                scrollY = max(0, min(maxScrollY, scrollY))
+            }
+
+            var leftY = bodyTop - scrollY
+
+            // 1. Live Zeratul Session Status Card
+            let zTop = leftY
+            leftY += zHeroH + gap
+            if zTop + zHeroH >= leftClip.y && zTop <= leftClip.w {
+                let statusCol: SIMD4<Float> =
+                    zeratulTurnStatus == "running" ? cAccent :
+                    zeratulTurnStatus == "waiting_approval" ? cWarn :
+                    zeratulTurnStatus == "error" ? cAlert :
+                    (stackStatus.daemonConnected ? cOk : cWarn)
+                pushSlab(
+                    x: leftColX, y: zTop, w: leftColW, h: zHeroH,
+                    clip: leftClip, fill: cCard, accent: statusCol,
+                    radius: 15, bevel: 0.95, kind: 0, border: zeratulTurnStatus == "running" ? 0.62 : 0.36
+                )
+                pushSlab(
+                    x: leftColX + 14, y: zTop + 14, w: 15, h: 15,
+                    clip: leftClip, fill: cWell, accent: statusCol,
+                    kind: 3, morph: Float(simClock) * (zeratulTurnStatus == "running" ? 4.2 : 0.0),
+                    ringProg: zeratulTurnStatus == "running" ? 0.64 : 1.0
+                )
+                let clippedTitle = String(activeSessionTitle.prefix(46))
+                pushText(clippedTitle, x: leftColX + 35, baselineY: zTop + 26.5, style: .sansBold, color: cInk, clip: leftClip)
+
+                // Right-aligned session controls: + New (and Stop when running)
+                var ctrlX = leftColX + leftColW - 14
+                let newLabel = "+ New"
+                let newW = atlas.measureWidth(newLabel, style: .sansSmall) + 20
+                ctrlX -= newW
+                let hovNew: Float = hoveredHit == .newSessionButton ? 0.25 : 0
+                pushSlab(x: ctrlX, y: zTop + 10, w: newW, h: 24, clip: leftClip, fill: cBtnPrim, accent: cAccent, radius: 7, press: hovNew, kind: 2, border: 0.52)
+                pushText(newLabel, x: ctrlX + 10, baselineY: zTop + 26, style: .sansSmall, color: cIce, clip: leftClip)
+                registerHit(.newSessionButton, x: ctrlX, y: zTop + 10, w: newW, h: 24, role: .button, label: "New Zeratul session")
+
+                if zeratulTurnStatus == "running" {
+                    let stopLabel = "Stop"
+                    let stopW = atlas.measureWidth(stopLabel, style: .sansSmall) + 20
+                    ctrlX -= (stopW + 8)
+                    let hovStop: Float = hoveredHit == .stopTurnButton ? 0.25 : 0
+                    pushSlab(x: ctrlX, y: zTop + 10, w: stopW, h: 24, clip: leftClip, fill: cBtnDanger, accent: cAlert, radius: 7, press: hovStop, kind: 2, border: 0.62)
+                    pushText(stopLabel, x: ctrlX + 10, baselineY: zTop + 26, style: .sansSmall, color: cAlert, clip: leftClip)
+                    registerHit(.stopTurnButton, x: ctrlX, y: zTop + 10, w: stopW, h: 24, role: .button, label: "Stop active turn")
+                }
+
+                // Live Local Stack Pills
+                let daemonPortStr: String = {
+                    if let urlObj = URL(string: stackStatus.daemonUrl), let p = urlObj.port {
+                        return "Daemon :\(p)"
+                    }
+                    return stackStatus.daemonConnected ? "Daemon Live" : "Daemon Offline"
+                }()
+                let qwenLabel = stackStatus.qwen4WarmOn8093 ? "Qwen4 :8093 Warm" : "Qwen4 :8093"
+                let zealotLabel = stackStatus.zealotGateReadyOn8094
+                    ? "Zealot :8094 (\(stackStatus.zealotCartridgeCount))"
+                    : "Zealot :8094"
+                let cwdShort = (workspaceCwd as NSString).lastPathComponent
+                let stackBadges: [(String, SIMD4<Float>)] = [
+                    (activeSessionModel, cAccent),
+                    (daemonPortStr, stackStatus.daemonConnected ? cOk : cWarn),
+                    (qwenLabel, stackStatus.qwen4WarmOn8093 ? cOk : cMuted),
+                    (zealotLabel, stackStatus.zealotGateReadyOn8094 ? cOk : cMuted),
+                    (cwdShort.isEmpty ? "workspace" : cwdShort, cIce)
+                ]
+                var px = leftColX + 14
+                for (text, col) in stackBadges {
+                    let pw = atlas.measureWidth(text, style: .monoStat) + 14
+                    if px + pw < leftColX + leftColW - 14 {
+                        pushSlab(x: px, y: zTop + 42, w: pw, h: 20, clip: leftClip, fill: cWell, accent: col, radius: 6, kind: 6, border: 0.34)
+                        pushText(text, x: px + 7, baselineY: zTop + 55.5, style: .monoStat, color: col, clip: leftClip)
+                        px += pw + 7
+                    }
+                }
+
+                let activityLine: String
+                if !zeratulActivity.isEmpty {
+                    activityLine = zeratulActivity
+                } else if !stackStatus.lastSystemOneSummary.isEmpty {
+                    let s1 = stackStatus.lastSystemOneSummary
+                    activityLine = s1.hasPrefix("S1") ? s1 : "S1 · \(s1)"
+                } else if let sid = activeSessionId {
+                    activityLine = "Connected · \(sid) · \(workspaceCwd)"
+                } else {
+                    activityLine = "Ready · Local Metal Zeratul (`psionic/zeratul`)"
+                }
+                pushText(String(activityLine.prefix(96)), x: leftColX + 14, baselineY: zTop + 86, style: .monoStat, color: zeratulTurnStatus == "running" ? cIce : cMuted, clip: leftClip)
+            }
+
+            // 2. Starter Quick-Prompts Card when transcript is empty
+            if starterH > 0 {
+                let sTop = leftY
+                leftY += starterH + gap
+                if sTop + starterH >= leftClip.y && sTop <= leftClip.w {
+                    pushSlab(x: leftColX, y: sTop, w: leftColW, h: starterH, clip: leftClip, fill: cCard, accent: cAccent, radius: 15, bevel: 0.85, kind: 0, border: 0.28)
+                    pushText("Local Zeratul is warm — type a prompt below or click a quick probe:", x: leftColX + 14, baselineY: sTop + 26, style: .sansBody, color: cInk, clip: leftClip)
+                    var chipX = leftColX + 14
+                    let chipY = sTop + 46
+                    for (pi, sp) in Self.starterPrompts.enumerated() {
+                        let cw = atlas.measureWidth(sp.label, style: .sansSmall) + 22
+                        if chipX + cw < leftColX + leftColW - 14 {
+                            let target = HitTarget.starterPrompt(pi)
+                            let hov: Float = hoveredHit == target ? 0.28 : 0
+                            pushSlab(x: chipX, y: chipY, w: cw, h: 30, clip: leftClip, fill: cBtn, accent: cAccent, radius: 9, press: hov, kind: 2, border: 0.44)
+                            pushText(sp.label, x: chipX + 11, baselineY: chipY + 19.5, style: .sansSmall, color: cIce, clip: leftClip)
+                            registerHit(target, x: chipX, y: chipY, w: cw, h: 30, role: .button, label: sp.label)
+                            chipX += cw + 10
+                        }
+                    }
+                }
+            }
+
+            // 3. Live Transcript Cards (User / Thinking / Assistant / Tool Burst / Diff / Error)
+            for idx in zeratulItems.indices {
+                let item = zeratulItems[idx]
+                let ch = item.contentHeight
+                let cardTop = leftY
+                leftY += ch + gap
+                if cardTop + ch < leftClip.y - 20 || cardTop > leftClip.w + 20 { continue }
+
+                let cardFill: SIMD4<Float> = item.kind == .user ? cCardUser : cCard
+                let cardAccent: SIMD4<Float> = {
+                    switch item.kind {
+                    case .user: return cIce
+                    case .thinking: return cMuted
+                    case .assistant: return cAccent
+                    case .tool: return item.toolStatus == "error" ? cAlert : (item.toolStatus == "running" ? cAccent : cOk)
+                    case .diff: return cOk
+                    case .error: return cAlert
+                    }
+                }()
+
+                pushSlab(
+                    x: leftColX, y: cardTop, w: leftColW, h: ch,
+                    clip: leftClip, fill: cardFill, accent: cardAccent,
+                    radius: 14, bevel: 0.88, kind: 0,
+                    border: item.isStreaming ? 0.58 : (item.kind == .error ? 0.52 : 0.26)
+                )
+
+                // Status ring & header
+                if item.kind != .user {
+                    let isSpinning = item.isStreaming || (item.kind == .tool && item.toolStatus == "running")
+                    pushSlab(
+                        x: leftColX + 12, y: cardTop + 12, w: 14, h: 14,
+                        clip: leftClip, fill: cWell, accent: cardAccent,
+                        kind: 3, morph: Float(simClock) * (isSpinning ? 4.4 : 0.0),
+                        ringProg: isSpinning ? 0.62 : 1.0
+                    )
+                }
+                let headerTitleX = leftColX + (item.kind == .user ? 14 : 32)
+                pushText(
+                    String(item.title.prefix(64)),
+                    x: headerTitleX,
+                    baselineY: cardTop + 23,
+                    style: (item.kind == .tool || item.kind == .diff) ? .sansBold : .sansSmall,
+                    color: item.kind == .user ? cIce : (item.kind == .error ? cAlert : cInk),
+                    clip: leftClip
+                )
+
+                // Collapsible toggle for thinking / tool / diff
+                if item.kind == .thinking || item.kind == .tool || item.kind == .diff {
+                    let badgeText: String
+                    if item.kind == .diff {
+                        badgeText = "+\(item.diffAdded) -\(item.diffRemoved)  \(item.expanded ? "[-]" : "[+]")"
+                    } else if item.kind == .tool && item.burstCount > 1 {
+                        badgeText = "\(item.burstCount) calls  \(item.expanded ? "[-]" : "[+]")"
+                    } else {
+                        badgeText = item.expanded ? "[-]" : "[+]"
+                    }
+                    let bw = atlas.measureWidth(badgeText, style: .monoStat)
+                    pushText(badgeText, x: leftColX + leftColW - 14 - bw, baselineY: cardTop + 23, style: .monoStat, color: cardAccent, clip: leftClip)
+                    registerHit(.zeratulToggle(idx), x: leftColX, y: cardTop, w: leftColW, h: 38, role: .button, label: "Toggle \(item.title)")
+                } else if item.kind == .assistant && !item.text.isEmpty {
+                    let copiedRecently = item.copiedAt.map { simClock - $0 < 1.5 } ?? false
+                    let cLabel = copiedRecently ? "Copied" : "Copy"
+                    let cw: Float = 56
+                    let cx = leftColX + leftColW - 12 - cw
+                    let hovC: Float = hoveredHit == .zeratulCopy(idx) ? 0.25 : 0
+                    pushSlab(x: cx, y: cardTop + 8, w: cw, h: 22, clip: leftClip, fill: cBtn, accent: copiedRecently ? cOk : cAccent, radius: 6, press: hovC, kind: 2, border: copiedRecently ? 0.65 : 0.34)
+                    pushText(cLabel, x: cx + (cw - atlas.measureWidth(cLabel, style: .monoStat)) * 0.5, baselineY: cardTop + 22, style: .monoStat, color: copiedRecently ? cOk : cMuted, clip: leftClip)
+                    registerHit(.zeratulCopy(idx), x: cx, y: cardTop + 8, w: cw, h: 22, role: .button, label: "Copy assistant response")
+                }
+
+                // Body content
+                if item.kind == .diff && item.expanded {
+                    let lines = item.text.split(separator: "\n", omittingEmptySubsequences: false).prefix(14)
+                    let wellH = Float(max(lines.count, 1)) * 17.5 + 14
+                    let wellClip = SIMD4<Float>(max(leftClip.x, leftColX + 12), max(leftClip.y, cardTop + 38), min(leftClip.z, leftColX + leftColW - 12), min(leftClip.w, cardTop + ch - 8))
+                    pushSlab(x: leftColX + 12, y: cardTop + 40, w: leftColW - 24, h: wellH, clip: wellClip, fill: cWell, accent: cOk, radius: 9, kind: 1, border: 0.22)
+                    for (li, rawLn) in lines.enumerated() {
+                        let ln = String(rawLn)
+                        let ly = cardTop + 48 + Float(li) * 17.5
+                        let isAdd = ln.hasPrefix("+") && !ln.hasPrefix("+++")
+                        let isDel = ln.hasPrefix("-") && !ln.hasPrefix("---")
+                        let rowCol = isAdd ? cOk : (isDel ? cAlert : cMuted)
+                        if isAdd || isDel {
+                            let bg = isAdd ? SIMD4<Float>(0.05, 0.20, 0.10, 0.52) : SIMD4<Float>(0.24, 0.05, 0.06, 0.52)
+                            pushSlab(x: leftColX + 16, y: ly - 2.5, w: leftColW - 32, h: 16, clip: wellClip, fill: bg, accent: rowCol, radius: 3, kind: 6, border: 0)
+                            pushSlab(x: leftColX + 16, y: ly - 2.5, w: 2.5, h: 16, clip: wellClip, fill: rowCol, accent: rowCol, radius: 1, kind: 6, border: 0)
+                        }
+                        pushText(ln, x: leftColX + 24, baselineY: ly + 9.5, style: .monoStat, color: rowCol, clip: wellClip)
+                    }
+                } else if item.expanded || item.kind == .user || item.kind == .assistant || item.kind == .error {
+                    for pr in item.pillRects {
+                        let arr = pr.tokenIndex < item.tokenArrivalTimes.count ? item.tokenArrivalTimes[pr.tokenIndex] : 0
+                        let arrMs = Float(max(0, (simClock - arr) * 1000.0))
+                        let a = cui3d_bridge_stream_token_alpha(arrMs)
+                        pushSlab(
+                            x: leftColX + pr.rect.x, y: cardTop + pr.rect.y, w: pr.rect.z, h: pr.rect.w,
+                            clip: leftClip,
+                            fill: SIMD4<Float>(cWell.x, cWell.y, cWell.z, 0.94 * a),
+                            accent: SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, a),
+                            radius: 5, kind: 6, border: 0.40 * a
+                        )
+                    }
+                    var cursorX: Float = leftColX + 14
+                    var cursorY: Float = cardTop + 44
+                    for pg in item.placed {
+                        let e = atlas.entry(for: pg.scalar, style: pg.style)
+                        let arr = pg.tokenIndex < item.tokenArrivalTimes.count ? item.tokenArrivalTimes[pg.tokenIndex] : 0
+                        let arrMs = Float(max(0, (simClock - arr) * 1000.0))
+                        let alpha = cui3d_bridge_stream_token_alpha(arrMs)
+                        let liftPt = reducedMotion ? 0.0 : cui3d_bridge_stream_token_lift_pt(arrMs, dpr)
+                        let baseCol = resolveTokenColor(pg.colorKind)
+                        let snappedBaseY = ((cardTop + pg.y + liftPt) * dpr).rounded() / dpr
+                        let gx = ((leftColX + pg.x + e.bearingPt.x) * dpr).rounded() / dpr
+                        let gy = snappedBaseY - e.bearingPt.y
+                        if e.sizePt.x > 0 && gCount < maxGlyphs {
+                            glyphPtr[gCount] = GlyphInstance(
+                                dstRect: SIMD4<Float>(gx, gy, e.sizePt.x, e.sizePt.y),
+                                uvRect: e.uvRect,
+                                color: SIMD4<Float>(baseCol.x, baseCol.y, baseCol.z, baseCol.w * alpha),
+                                clipRect: leftClip
+                            )
+                            gCount += 1
+                        }
+                        cursorX = leftColX + pg.x + e.advancePt
+                        cursorY = snappedBaseY
+                    }
+                    if item.isStreaming {
+                        let pulse = 0.55 + 0.45 * sin(Float(simClock) * 9.0)
+                        pushSlab(
+                            x: cursorX + 1.5, y: cursorY - 12.5, w: 3.0, h: 15.5,
+                            clip: leftClip,
+                            fill: SIMD4<Float>(cAccent.x, cAccent.y, cAccent.z, pulse),
+                            accent: cIce, radius: 1.5, kind: 6, border: 0.0
+                        )
+                    }
+                }
+            }
+
+            // 4. Inline Live #authority Approval Cards (if session is in Ask/Auto-edit mode)
+            for (ai, appr) in liveApprovals.enumerated() {
+                let aTop = leftY
+                leftY += approvalCardH + gap
+                if aTop + approvalCardH < leftClip.y - 20 || aTop > leftClip.w + 20 { continue }
+                pushSlab(x: leftColX, y: aTop, w: leftColW, h: approvalCardH, clip: leftClip, fill: cCard, accent: cWarn, radius: 15, bevel: 0.9, kind: 0, border: 0.56)
+                pushSlab(x: leftColX + 12, y: aTop + 12, w: 14, h: 14, clip: leftClip, fill: cWell, accent: cWarn, kind: 3, morph: Float(simClock) * 2.5, ringProg: 0.68)
+                pushText("Approval Required · \(appr.toolName)", x: leftColX + 32, baselineY: aTop + 23.5, style: .sansBold, color: cInk, clip: leftClip)
+                pushSlab(x: leftColX + 12, y: aTop + 34, w: leftColW - 24, h: 28, clip: leftClip, fill: cWell, accent: cWarn, radius: 8, kind: 1, border: 0.24)
+                let preview = appr.command.isEmpty ? appr.summary : appr.command
+                pushText(String(preview.prefix(88)), x: leftColX + 20, baselineY: aTop + 52, style: .monoStat, color: cIce, clip: leftClip)
+
+                let by = aTop + 70
+                let bw = (leftColW - 34) * 0.5
+                let hovA: Float = hoveredHit == .liveApprove(ai) ? 0.25 : 0
+                pushSlab(x: leftColX + 12, y: by, w: bw, h: 31, clip: leftClip, fill: cBtnPrim, accent: cOk, radius: 9, press: hovA, kind: 2, border: 0.62)
+                pushText("Allow", x: leftColX + 12 + (bw - atlas.measureWidth("Allow", style: .sansButton)) * 0.5, baselineY: by + 20, style: .sansButton, color: cOk, clip: leftClip)
+                registerHit(.liveApprove(ai), x: leftColX + 12, y: by, w: bw, h: 31, role: .button, label: "Allow \(appr.toolName)")
+
+                let dx = leftColX + 22 + bw
+                let hovD: Float = hoveredHit == .liveDeny(ai) ? 0.25 : 0
+                pushSlab(x: dx, y: by, w: bw, h: 31, clip: leftClip, fill: cBtnDanger, accent: cAlert, radius: 9, press: hovD, kind: 2, border: 0.58)
+                pushText("Deny", x: dx + (bw - atlas.measureWidth("Deny", style: .sansButton)) * 0.5, baselineY: by + 20, style: .sansButton, color: cAlert, clip: leftClip)
+                registerHit(.liveDeny(ai), x: dx, y: by, w: bw, h: 31, role: .button, label: "Deny \(appr.toolName)")
+            }
+
+            // ---- RIGHT SIDEBAR (Live Sessions + Local Zeratul Stack + Voice Ribbon) ----
+            if twoCol {
+                let rowCount = max(1, min(recentSessions.count, 6))
+                let sessionsCardH: Float = 44 + Float(rowCount) * 44 + 12
+                let stackCardH: Float = 152
+                let voiceH: Float = 84
+                let totalRightH = sessionsCardH + stackCardH + voiceH + gap * 2
+                maxRightScrollY = max(0, totalRightH - bodyH)
+                rightScrollY = max(0, min(maxRightScrollY, rightScrollY))
+                var rightY = bodyTop - rightScrollY
+
+                // Sidebar Card 1: Recent Daemon Sessions
+                let sTop = rightY
+                rightY += sessionsCardH + gap
+                if sTop + sessionsCardH >= rightClip.y && sTop <= rightClip.w {
+                    pushSlab(x: rightColX, y: sTop, w: rightColW, h: sessionsCardH, clip: rightClip, fill: cCard, accent: cAccent, radius: 15, bevel: 0.9, kind: 0, border: 0.30)
+                    pushText("Daemon Sessions", x: rightColX + 14, baselineY: sTop + 24, style: .sansBold, color: cInk, clip: rightClip)
+
+                    let refLabel = "Refresh"
+                    let refW = atlas.measureWidth(refLabel, style: .monoStat) + 14
+                    let refX = rightColX + rightColW - 12 - refW
+                    let hovRef: Float = hoveredHit == .refreshStackButton ? 0.25 : 0
+                    pushSlab(x: refX, y: sTop + 9, w: refW, h: 22, clip: rightClip, fill: cBtn, accent: cAccent, radius: 6, press: hovRef, kind: 2, border: 0.36)
+                    pushText(refLabel, x: refX + 7, baselineY: sTop + 23.5, style: .monoStat, color: cMuted, clip: rightClip)
+                    registerHit(.refreshStackButton, x: refX, y: sTop + 9, w: refW, h: 22, role: .button, label: "Refresh sessions")
+
+                    if recentSessions.isEmpty {
+                        pushSlab(x: rightColX + 12, y: sTop + 42, w: rightColW - 24, h: 38, clip: rightClip, fill: cWell, accent: cAccent, radius: 9, kind: 1, border: 0.18)
+                        pushText("Starting local Zeratul session...", x: rightColX + 20, baselineY: sTop + 65, style: .sansSmall, color: cMuted, clip: rightClip)
+                    } else {
+                        for (si, sess) in recentSessions.prefix(6).enumerated() {
+                            let ry = sTop + 42 + Float(si) * 44
+                            let isActive = (sess.id == activeSessionId)
+                            let target = HitTarget.sessionRow(si)
+                            let hov: Float = hoveredHit == target ? 0.22 : 0
+                            pushSlab(
+                                x: rightColX + 12, y: ry, w: rightColW - 24, h: 38,
+                                clip: rightClip, fill: isActive ? cBtnPrim : cWell, accent: isActive ? cAccent : cMuted,
+                                radius: 9, press: hov, kind: isActive ? 2 : 1, border: isActive ? 0.65 : 0.20
+                            )
+                            let dotCol = sess.status == "running" ? cAccent : (isActive ? cOk : cMuted)
+                            pushSlab(x: rightColX + 20, y: ry + 13, w: 11, h: 11, clip: rightClip, fill: cWell, accent: dotCol, kind: 3, morph: sess.status == "running" ? Float(simClock) * 3.5 : 0, ringProg: sess.status == "running" ? 0.65 : 1.0)
+                            pushText(String(sess.title.prefix(28)), x: rightColX + 37, baselineY: ry + 18, style: .sansSmall, color: isActive ? cIce : cInk, clip: rightClip)
+                            let shortModel = sess.model.replacingOccurrences(of: "openagents/", with: "")
+                            let sub = "\(shortModel) · \(sess.turns)t · \(sess.status)"
+                            pushText(String(sub.prefix(38)), x: rightColX + 37, baselineY: ry + 32, style: .monoStat, color: cMuted, clip: rightClip)
+                            registerHit(target, x: rightColX + 12, y: ry, w: rightColW - 24, h: 38, role: .button, label: "Open session \(sess.title)")
+                        }
+                    }
+                }
+
+                // Sidebar Card 2: Local Zeratul Stack Telemetry
+                let stTop = rightY
+                rightY += stackCardH + gap
+                if stTop + stackCardH >= rightClip.y && stTop <= rightClip.w {
+                    pushSlab(x: rightColX, y: stTop, w: rightColW, h: stackCardH, clip: rightClip, fill: cCard, accent: cOk, radius: 15, bevel: 0.9, kind: 0, border: 0.30)
+                    pushText("Local Zeratul Stack", x: rightColX + 14, baselineY: stTop + 24, style: .sansBold, color: cInk, clip: rightClip)
+                    let zeroCloud = "100% Local Metal"
+                    pushText(zeroCloud, x: rightColX + rightColW - 14 - atlas.measureWidth(zeroCloud, style: .monoStat), baselineY: stTop + 24, style: .monoStat, color: cOk, clip: rightClip)
+
+                    pushSlab(x: rightColX + 12, y: stTop + 34, w: rightColW - 24, h: 106, clip: rightClip, fill: cWell, accent: cAccent, radius: 10, kind: 1, border: 0.20)
+                    let homePrefix = FileManager.default.homeDirectoryForCurrentUser.path
+                    let displayCwd = workspaceCwd.hasPrefix(homePrefix)
+                        ? "~" + String(workspaceCwd.dropFirst(homePrefix.count))
+                        : workspaceCwd
+                    let rows: [(String, String, SIMD4<Float>)] = [
+                        ("Daemon", stackStatus.daemonConnected ? "\(stackStatus.daemonUrl) (pid \(stackStatus.daemonPid))" : "offline", stackStatus.daemonConnected ? cOk : cWarn),
+                        ("S2 Metal", stackStatus.qwen4WarmOn8093 ? "qwen4-35b-a3b · :8093 warm" : ":8093 idle/cold", stackStatus.qwen4WarmOn8093 ? cOk : cMuted),
+                        ("S1 Zealot", stackStatus.zealotGateReadyOn8094 ? "96m-q8 · :8094 (\(stackStatus.zealotCartridgeCount) carts)" : ":8094 offline", stackStatus.zealotGateReadyOn8094 ? cOk : cMuted),
+                        ("Workspace", String(displayCwd.suffix(34)), cIce)
+                    ]
+                    for (ri, r) in rows.enumerated() {
+                        let ry = stTop + 53 + Float(ri) * 23
+                        pushText(r.0, x: rightColX + 20, baselineY: ry, style: .monoStat, color: cMuted, clip: rightClip)
+                        pushText(String(r.1.prefix(34)), x: rightColX + 94, baselineY: ry, style: .monoStat, color: r.2, clip: rightClip)
+                    }
+                }
+
+                // Sidebar Card 3: 120 Hz Voice & Activity Spectrum Ribbon
+                let voiceTop = rightY
+                if voiceTop + voiceH >= rightClip.y && voiceTop <= rightClip.w {
+                    pushSlab(x: rightColX, y: voiceTop, w: rightColW, h: voiceH, clip: rightClip, fill: cCard, accent: voiceSpectrumLive ? cOk : cAccent, radius: 15, bevel: 0.9, kind: 0, border: voiceSpectrumLive ? 0.55 : 0.26)
+                    let vTitle = voiceSpectrumLive ? "Spectrum Ribbon · Active" : "Zeratul · 120 Hz Carrier"
+                    pushText(vTitle, x: rightColX + 14, baselineY: voiceTop + 22, style: .sansBold, color: cInk, clip: rightClip)
+                    let vRight = anyStreaming ? "Streaming" : (voiceSpectrumLive ? "Live · GPU" : "Click to test")
+                    pushText(vRight, x: rightColX + rightColW - 14 - atlas.measureWidth(vRight, style: .monoStat), baselineY: voiceTop + 22, style: .monoStat, color: anyStreaming ? cAccent : (voiceSpectrumLive ? cOk : cMuted), clip: rightClip)
+                    pushSlab(
+                        x: rightColX + 12, y: voiceTop + 31, w: rightColW - 24, h: 41,
+                        clip: rightClip, fill: cWell, accent: voiceSpectrumLive ? cOk : cAccent, radius: 10, kind: 5,
+                        morph: voiceSpectrumLive ? 0.90 : (anyStreaming ? 0.78 : 0.42), border: 0.22
+                    )
+                    registerHit(.voiceRibbonCard, x: rightColX, y: voiceTop, w: rightColW, h: voiceH, role: .button, label: "Toggle 120 Hz voice spectrum")
+                }
+            }
+        } else {
+        // ---- SHOWCASE / SELF-TEST MODE: Hello World Hero + Component Library ----
         let heroH: Float = 132
         for i in cards.indices {
             ensureCardLayout(&cards[i], maxWidth: leftColW)
         }
 
-        let gap: Float = 12
         var fenwickTree = [Int64](repeating: 0, count: 32)
         var fenwickHeights = [Int64](repeating: 0, count: 32)
         cui3d_bridge_zeratul_fenwick_clear(&fenwickTree, fenwickTree.count, &fenwickHeights, fenwickHeights.count)
@@ -1296,6 +1853,7 @@ final class PureGpuDesktopEngine {
             )
             registerHit(.voiceRibbonCard, x: rightColX, y: voiceTop, w: rightColW, h: voiceH, role: .button, label: "Toggle 120 Hz voice spectrum")
         }
+        } // end else (showcase vs live Zeratul)
 
         // ---- STICKY TOP HEADER BAR ----
         pushSlab(x: 0, y: 0, w: vw, h: headerH, clip: fullClip, fill: SIMD4<Float>(cGround.x, cGround.y, cGround.z, 0.88), accent: cAccent, radius: 0, bevel: 0, kind: 6, border: 0)
@@ -1308,18 +1866,29 @@ final class PureGpuDesktopEngine {
         pushText("Psionic Code", x: brandX + 34, baselineY: 34, style: .sansTitle, color: cInk, clip: fullClip)
 
         let titleW = atlas.measureWidth("Psionic Code", style: .sansTitle)
-        let subTag = "Coalesce Pure-GPU"
+        let subTag = liveZeratulEnabled ? "Zeratul · Metal" : "Coalesce Pure-GPU"
         let subW = atlas.measureWidth(subTag, style: .monoStat) + 14
         let subX = brandX + 34 + titleW + 10
-        pushSlab(x: subX, y: 17, w: subW, h: 22, clip: fullClip, fill: cWell, accent: cAccent, radius: 6, kind: 6, border: 0.32)
-        pushText(subTag, x: subX + 7, baselineY: 31.5, style: .monoStat, color: cAccent, clip: fullClip)
+        pushSlab(x: subX, y: 17, w: subW, h: 22, clip: fullClip, fill: cWell, accent: liveZeratulEnabled ? (stackStatus.daemonConnected ? cOk : cWarn) : cAccent, radius: 6, kind: 6, border: 0.36)
+        pushText(subTag, x: subX + 7, baselineY: 31.5, style: .monoStat, color: liveZeratulEnabled ? (stackStatus.daemonConnected ? cOk : cWarn) : cAccent, clip: fullClip)
 
-        // Right-aligned HUD Stat + Permission Mode Chip + Theme Switcher Pills
+        // Right-aligned HUD Stat + Split/Focus toggle + Permission Mode Chip + Theme Switcher Pills
         let hudStat = "\(Int(min(120, max(1, smoothedFps))))fps · 3p · \(atlas.glyphCount)g"
         let hudW = atlas.measureWidth(hudStat, style: .monoStat) + 16
         var cursorRight = vw - 20 - hudW
         pushSlab(x: cursorRight, y: 16, w: hudW, h: 24, clip: fullClip, fill: cWell, accent: cAccent, radius: 7, kind: 6, border: 0.34)
         pushText(hudStat, x: cursorRight + 8, baselineY: 31.5, style: .monoStat, color: cAccent, clip: fullClip)
+
+        if liveZeratulEnabled {
+            let sLabel = showRightSidebar ? "Split" : "Focus"
+            let sW = atlas.measureWidth(sLabel, style: .sansSmall) + 20
+            cursorRight -= (sW + 8)
+            if cursorRight > 340 {
+                pushSlab(x: cursorRight, y: 15, w: sW, h: 26, clip: fullClip, fill: showRightSidebar ? cBtnPrim : cBtn, accent: cAccent, radius: 8, press: hoveredHit == .sidebarToggle ? 0.25 : 0, kind: 2, border: showRightSidebar ? 0.62 : 0.34)
+                pushText(sLabel, x: cursorRight + 10, baselineY: 32, style: .sansSmall, color: showRightSidebar ? cIce : cMuted, clip: fullClip)
+                registerHit(.sidebarToggle, x: cursorRight, y: 15, w: sW, h: 26, role: .button, label: "Toggle sidebar layout")
+            }
+        }
 
         // Permission posture chip (Default: "Allow all" / bypassPermissions)
         let permLabel = permissionMode.uiLabel
@@ -1425,7 +1994,9 @@ final class PureGpuDesktopEngine {
             }
         }
 
-        let placeholder = "Ask Psionic Code or stream a GPU prompt..."
+        let placeholder = liveZeratulEnabled
+            ? "Ask Local Zeratul (psionic/zeratul)..."
+            : "Ask Psionic Code or stream a GPU prompt..."
         if composerText.isEmpty {
             pushText(
                 placeholder,
@@ -1474,9 +2045,24 @@ final class PureGpuDesktopEngine {
 
         let sendX = inputX + inputW + 10
         let hovSend: Float = hoveredHit == .sendButton ? 0.25 : 0
-        pushSlab(x: sendX, y: inputY, w: sendW, h: inputH, clip: fullClip, fill: cBtnPrim, accent: cAccent, radius: 12, press: max(pressSend, hovSend), kind: 2, border: 0.68)
-        pushText("Send", x: sendX + (sendW - atlas.measureWidth("Send", style: .sansButton)) * 0.5, baselineY: inputY + 26.5, style: .sansButton, color: cIce, clip: fullClip)
-        registerHit(.sendButton, x: sendX, y: inputY, w: sendW, h: inputH, role: .button, label: "Send prompt")
+        let showStopBtn = liveZeratulEnabled && zeratulTurnStatus == "running" && composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let sendLabel = showStopBtn ? "Stop" : "Send"
+        pushSlab(
+            x: sendX, y: inputY, w: sendW, h: inputH,
+            clip: fullClip,
+            fill: showStopBtn ? cBtnDanger : cBtnPrim,
+            accent: showStopBtn ? cAlert : cAccent,
+            radius: 12, press: max(pressSend, hovSend), kind: 2, border: 0.68
+        )
+        pushText(
+            sendLabel,
+            x: sendX + (sendW - atlas.measureWidth(sendLabel, style: .sansButton)) * 0.5,
+            baselineY: inputY + 26.5,
+            style: .sansButton,
+            color: showStopBtn ? cAlert : cIce,
+            clip: fullClip
+        )
+        registerHit(.sendButton, x: sendX, y: inputY, w: sendW, h: inputH, role: .button, label: showStopBtn ? "Stop active turn" : "Send prompt")
 
         lastSlabCount = sCount
         lastGlyphCount = gCount
