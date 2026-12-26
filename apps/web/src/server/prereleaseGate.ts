@@ -284,6 +284,7 @@ export const isApiConsoleLegalPath = (pathname: string): boolean => {
     p === "/docs/models/psionic-zealot" ||
     p === "/docs/models/psionic-zealot.md" ||
     p === "/blog/introducing-psionic-qwen-4-abliterated" ||
+    p === "/blog/frozen-exact-core-tassadar-zeratul-coalesce-3d" ||
     p.startsWith("/api/mesh/pirateface/")
   )
 }

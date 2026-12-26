@@ -1,0 +1,869 @@
+{
+  "slug": "frozen-exact-core-tassadar-zeratul-coalesce-3d",
+  "title": "Frozen Exact Core, Learned Neural Interface: From Tassadar to Coalesce 3D",
+  "date": "December 26, 2026",
+  "lead": "Compile what must be exact; learn only the neural interface around it — from Transformer ALUs in Tassadar all the way to Pure-GPU 3D Spatial Interfaces in Coalesce 3D.",
+  "ui": {
+    "backLabel": "Blog",
+    "shareLabel": "Share",
+    "copiedLabel": "Copied"
+  },
+  "diagram": {
+    "ariaLabel": "Unified two-layer architecture showing Learned Neural Interfaces (Zealot-96M, PQ4A, Dragoon-300M) feeding deterministic #authority gates and typed wire formats (<exec_call> and oa.ui.cmd.v1) into Frozen Exact Cores (Tassadar exec-vm-v1 and Coalesce 3D Pure-GPU 120 Hz)",
+    "caption": "One pattern from silicon to pixels: keep arithmetic, memory lookup, physics, and lock policies compiled and immutable; train compact local neural interfaces strictly to route, bind, and emit typed programs.",
+    "topLabel": "Learned Neural Interface",
+    "midLabel": "#authority Gate & Typed Wire",
+    "botLabel": "Frozen Exact Core",
+    "leftTitle": "Tassadar Exact Execution",
+    "rightTitle": "Coalesce 3D Spatial UI",
+    "leftTop": "Zealot-ExecRoute (< 2 ms) + PQ4A LoRA",
+    "leftMid": "<exec_call> · Ch. 234 SHA-256 spans",
+    "leftBot": "exec-vm-v1 F64 + 38-op WASM + Hull-v2",
+    "rightTop": "Zealot-UI-Nav (< 2 ms) + Dragoon-300M",
+    "rightMid": "oa.ui.cmd.v1 · Lock & safety gates",
+    "rightBot": "Coax #authority + Pure-GPU 3D (120 Hz)"
+  },
+  "sections": [
+    {
+      "id": "percepta-spark",
+      "heading": "The Percepta spark: compiling a computer into Transformer weights",
+      "blocks": [
+        {
+          "kind": "p",
+          "segments": [
+            { "kind": "text", "text": "Percepta's two essays — " },
+            {
+              "kind": "link",
+              "text": "Can LLMs Be Computers?",
+              "href": "https://percepta.ai/blog/can-llms-be-computers",
+              "external": true
+            },
+            { "kind": "text", "text": " and " },
+            {
+              "kind": "link",
+              "text": "Constructing an LLM Computer",
+              "href": "https://percepta.ai/blog/constructing-llm-computer",
+              "external": true
+            },
+            {
+              "kind": "text",
+              "text": " — demonstrated something engineers had assumed required external sandboxes: you can compile a deterministic CPU and WebAssembly virtual machine directly into Transformer weights. Instead of hoping gradient descent approximates RAM and ALU instructions, every memory write projects onto a parabola "
+            },
+            { "kind": "code", "text": "(2k, -k²)" },
+            {
+              "kind": "text",
+              "text": " so attention reads exact addresses in "
+            },
+            { "kind": "code", "text": "O(log t)" },
+            {
+              "kind": "text",
+              "text": " convex-hull time, while ReLU and ReGLU feed-forward layers execute exact "
+            },
+            { "kind": "code", "text": "binary64" },
+            {
+              "kind": "text",
+              "text": " ("
+            },
+            { "kind": "code", "text": "2^53" },
+            {
+              "kind": "text",
+              "text": ") integer arithmetic and conditional branches."
+            }
+          ]
+        },
+        {
+          "kind": "p",
+          "segments": [
+            {
+              "kind": "text",
+              "text": "That construction raised two concrete engineering questions for our own coding agents and local ML runtime ("
+            },
+            {
+              "kind": "link",
+              "text": "Psionic",
+              "href": "https://github.com/OpenAgentsInc/psionic",
+              "external": true
+            },
+            {
+              "kind": "text",
+              "text": "): first, does exact parabolic memory survive real accelerator floating-point formats out to tens of thousands of steps? Second, once you have a compiled exact executor, should a neural network learn to imitate it from traces — or keep the exact core frozen and learn only the interface around it?"
+            }
+          ]
+        },
+        {
+          "kind": "p",
+          "segments": [
+            {
+              "kind": "text",
+              "text": "Building Tassadar answered both questions empirically. What surprised us most is that the exact same architectural split — "
+            },
+            { "kind": "strong", "text": "Frozen Exact Core + Learned Neural Interface" },
+            {
+              "kind": "text",
+              "text": " — turned out to solve a completely different problem at the opposite end of our stack: controlling Pure-GPU 3D spatial workspaces in "
+            },
+            { "kind": "strong", "text": "Coalesce 3D" },
+            { "kind": "text", "text": " across Desktop, Mobile, and the Psionic Code terminal." }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "psionic-receipts",
+      "heading": "What we actually built and verified in Psionic (Ch. 226–234)",
+      "blocks": [
+        {
+          "kind": "p",
+          "segments": [
+            {
+              "kind": "text",
+              "text": "Rather than treating compiled Transformers as a slide deck, we implemented the full Part XXIII executor substrate in zero-Python Coax ("
+            },
+            { "kind": "code", "text": "psionic/lib/exec-vm*.coax" },
+            { "kind": "text", "text": ") and verified every precision boundary on live Cloud TPU hardware:" }
+          ]
+        },
+        {
+          "kind": "ul",
+          "items": [
+            {
+              "lead": "Dense F64 weights and a 38-opcode WASM ISA.",
+              "body": [
+                { "kind": "code", "text": "exec-vm-v1" },
+                {
+                  "kind": "text",
+                  "text": " compiles the stack-and-memory VM into standard loadable F64 safetensors pinned by SHA-256 artifact digests. Alongside it, "
+                },
+                { "kind": "code", "text": "wasm-isa.coax" },
+                {
+                  "kind": "text",
+                  "text": " implements a 38-opcode Percepta-aligned deterministic "
+                },
+                { "kind": "code", "text": "i32" },
+                {
+                  "kind": "text",
+                  "text": " WebAssembly ISA with 16 KiB linear memory (4,096 aligned words), typed traps, and "
+                },
+                { "kind": "code", "text": "0" },
+                { "kind": "text", "text": " surviving mutants under " },
+                { "kind": "code", "text": "coax mutate" },
+                { "kind": "text", "text": "." }
+              ]
+            },
+            {
+              "lead": "500,000-program W4 exact rollout factory.",
+              "body": [
+                {
+                  "kind": "text",
+                  "text": "Our native C "
+                },
+                { "kind": "code", "text": "exec-vm-v1" },
+                {
+                  "kind": "text",
+                  "text": " rollout factory generated and double-run verified "
+                },
+                { "kind": "strong", "text": "500,000 deterministic programs" },
+                {
+                  "kind": "text",
+                  "text": " across 8 balanced families (squares, sums, factorials, memory overwrites, Fibonacci, linear recurrences, unified-diff line/byte offsets, and 3D dot products) totaling "
+                },
+                { "kind": "strong", "text": "89,685,660 VM steps" },
+                {
+                  "kind": "text",
+                  "text": " with "
+                },
+                { "kind": "strong", "text": "100.0000% double-run exact replay" },
+                {
+                  "kind": "text",
+                  "text": ", plus 50,000 "
+                },
+                { "kind": "code", "text": "<exec_call>" },
+                { "kind": "text", "text": " SFT pairs archived to GCS." }
+              ]
+            },
+            {
+              "lead": "Ironwood TPU7x proof of Ch. 233 precision limits.",
+              "body": [
+                {
+                  "kind": "text",
+                  "text": "Chapter 233 ("
+                },
+                { "kind": "code", "text": "psionic/lib/soft-memory.coax" },
+                {
+                  "kind": "text",
+                  "text": ", 1,593 mutants killed) proved analytically that softmax attention stays exact at any length once sharpness "
+                },
+                { "kind": "code", "text": "β ≥ ln(4V)" },
+                {
+                  "kind": "text",
+                  "text": " — until floating-point rounding erases the margin between neighboring writes as "
+                },
+                { "kind": "code", "text": "K² × (T + 1)" },
+                {
+                  "kind": "text",
+                  "text": " grows. Testing on live Ironwood TPU7x silicon ("
+                },
+                { "kind": "code", "text": "tassadar-ch233-ironwood-receipt.json" },
+                {
+                  "kind": "text",
+                  "text": ") confirmed the collapse in naive formats and validated our 2-segment parabolic hull ("
+                },
+                { "kind": "code", "text": "seg = k // 256, off = k % 256" },
+                { "kind": "text", "text": " in " },
+                { "kind": "code", "text": "hull-kv.coax" },
+                { "kind": "text", "text": "):" }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "table",
+          "testId": "blog-ch233-table",
+          "caption": "Ironwood TPU7x Ch. 233 parabolic memory exact recall across sequence lengths T = 1,024 to 65,536",
+          "columns": [
+            { "label": "Sequence steps (T)", "align": "right" },
+            { "label": "Naive BF16", "align": "right" },
+            { "label": "Naive FP32", "align": "right" },
+            { "label": "Segmented hull v2 (FP32)", "align": "right", "highlight": true },
+            { "label": "TPU7x latency", "align": "right" }
+          ],
+          "rows": [
+            ["1,024", "8.98%", "100.00%", "100.00%", "0.4 ms"],
+            ["4,096", "1.17%", "96.09%", "100.00%", "0.4 ms"],
+            ["16,384", "0.19%", "26.56%", "100.00%", "0.4 ms"],
+            ["65,536", "0.39%", "5.86%", "100.00% (maxAbsErr 0.0)", "0.5 ms"]
+          ]
+        },
+        {
+          "kind": "p",
+          "segments": [
+            { "kind": "strong", "text": "An honest caveat from our master spec: " },
+            {
+              "kind": "text",
+              "text": "a compiled Transformer VM is not trying to out-loop bare C on Sudoku. In our benchmarks, compiled weight execution ran at roughly 0.00075× native CPU speed (about 1,000× slower: 9,321 vs. 12.46M steps/s on 9×9 Sudoku). The superpower is not raw loop throughput — it is "
+            },
+            {
+              "kind": "strong",
+              "text": "zero-hallucination, SHA-256 digest-committed (Ch. 234), replay-verifiable exact execution fused right inside an LLM's decode loop"
+            },
+            { "kind": "text", "text": "." }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ch236-pivot",
+      "heading": "Why pure gradient descent fails — and our Ch. 236 pivot",
+      "blocks": [
+        {
+          "kind": "p",
+          "segments": [
+            {
+              "kind": "text",
+              "text": "Once you can mint half a million exact execution traces, the tempting next step is to train a next-token Transformer student on those traces and hope it internalizes exact execution. Chapter 235 ("
+            },
+            { "kind": "code", "text": "psionic/lib/students.coax" },
+            {
+              "kind": "text",
+              "text": ") and our earlier 103.6M-token student sweep falsified that cleanly: pure next-token students scored "
+            },
+            { "kind": "strong", "text": "0.0 exact rollout" },
+            {
+              "kind": "text",
+              "text": " out of length and out of family. Even a student with hand-engineered branch gating that reached "
+            },
+            { "kind": "code", "text": "0.0002" },
+            {
+              "kind": "text",
+              "text": " training loss and 440/440 training tokens right broke down at 4× and 8× training length — and missed immediately on unseen constants or opcodes ("
+            },
+            { "kind": "code", "text": "stride" },
+            { "kind": "text", "text": ", " },
+            { "kind": "code", "text": "squares" },
+            {
+              "kind": "text",
+              "text": "). Teacher-forced loss and single-token accuracy say nothing about autoregressive exactness."
+            }
+          ]
+        },
+        {
+          "kind": "p",
+          "segments": [
+            {
+              "kind": "text",
+              "text": "Chapter 236 ("
+            },
+            { "kind": "code", "text": "psionic/lib/core-interface.coax" },
+            {
+              "kind": "text",
+              "text": ", 3,687 mutants killed) flips the split: "
+            },
+            {
+              "kind": "strong",
+              "text": "freeze the digest-pinned compiled exact core, and train only the lightweight neural interface around it."
+            },
+            {
+              "kind": "text",
+              "text": " In the Ch. 236 proof, the learned router hit 19/20 exact across 2×–8× lengths and unseen families, with 1 clean refusal when "
+            },
+            { "kind": "code", "text": "fact 12" },
+            {
+              "kind": "text",
+              "text": " exceeded the core's "
+            },
+            { "kind": "code", "text": "2^26" },
+            {
+              "kind": "text",
+              "text": " operand envelope — and "
+            },
+            { "kind": "strong", "text": "0 silent wrong answers" },
+            {
+              "kind": "text",
+              "text": ". In our live Apple M5 Max Metal 4 verification ("
+            },
+            { "kind": "code", "text": "hybrid-exec-v1" },
+            {
+              "kind": "text",
+              "text": ", 1,230 "
+            },
+            { "kind": "code", "text": "#authority" },
+            {
+              "kind": "text",
+              "text": " mutants killed), attaching five Class-E F64 compiled modules behind a rank-8 LoRA router lifted 48 held-out diff, JSON schema, DAG, budget, and refusal-trap tasks from "
+            },
+            { "kind": "strong", "text": "11/48 (22.9%) to 48/48 (100.0%)" },
+            {
+              "kind": "text",
+              "text": " with 0 silent hallucinations and 14,045 preserved KV tokens (0 re-prefills)."
+            }
+          ]
+        },
+        {
+          "kind": "p",
+          "segments": [
+            {
+              "kind": "text",
+              "text": "In production serving ("
+            },
+            { "kind": "code", "text": "psionic-exec-call.c" },
+            {
+              "kind": "text",
+              "text": " with "
+            },
+            { "kind": "code", "text": "--enable-exec-vm" },
+            {
+              "kind": "text",
+              "text": " in "
+            },
+            { "kind": "code", "text": "qwen4-serve.c" },
+            { "kind": "text", "text": " and " },
+            { "kind": "code", "text": "psionic-qwen4-tpu-serve" },
+            {
+              "kind": "text",
+              "text": "), that boundary runs inline inside the model's decode stream. When a batch slot closes "
+            },
+            { "kind": "code", "text": "</exec_call>" },
+            {
+              "kind": "text",
+              "text": ", the server pauses only that slot (0.0 ms stall on sibling requests), executes "
+            },
+            { "kind": "code", "text": "exec-vm-v1" },
+            {
+              "kind": "text",
+              "text": " under hard fuel and memory bounds, injects the verified result span directly into the slot's KV/GDN state with "
+            },
+            { "kind": "code", "text": "loss_mask = 0" },
+            { "kind": "text", "text": " and a Ch. 234 SHA-256 span commitment, and resumes decoding:" }
+          ]
+        },
+        {
+          "kind": "code",
+          "caption": "Inline --enable-exec-vm decode loop (psionic/platform/psionic-exec-call.c): model emits bytecode, server executes under fuel/memory caps and injects a loss_mask = 0 span with a Ch. 234 SHA-256 commitment.",
+          "code": "Model emits:\n  <exec_call>push 12; push 30; add; out; ret</exec_call>\n\nServer pauses requesting slot only, runs exec-vm-v1, injects into KV state:\n  <exec_result status=\"ok\" fuel=\"5\" exit_code=\"0\">42</exec_result>\n\nCh. 234 span receipt (loss_mask = 0):\n  span_sha256 = SHA-256(bytecode || stdin || stdout || exit_code || fuel_used)"
+        },
+        {
+          "kind": "p",
+          "segments": [
+            {
+              "kind": "text",
+              "text": "Three compact learned layers sit around that frozen core so coding agents stop doing mental math on diff hunk offsets, SQLite varints, MILP slacks, rolling hashes, and ledger replays:"
+            }
+          ]
+        },
+        {
+          "kind": "ul",
+          "items": [
+            {
+              "lead": "Zealot-ExecRoute (< 2 ms local router).",
+              "body": [
+                { "kind": "text", "text": "A 1.75 MB orthogonal " },
+                { "kind": "code", "text": "Null(U_benign)" },
+                { "kind": "text", "text": " " },
+                { "kind": "code", "text": "ZCT1" },
+                {
+                  "kind": "text",
+                  "text": " cartridge ("
+                },
+                { "kind": "code", "text": "oa.zealot.exec-route.v3" },
+                {
+                  "kind": "text",
+                  "text": ") stacked onto our resident System-One encoders, hitting "
+                },
+                { "kind": "strong", "text": "100.0% validation accuracy" },
+                {
+                  "kind": "text",
+                  "text": " on both Zealot-96M and dual-width Zealot-Large-350M to classify "
+                },
+                { "kind": "code", "text": "GENERATE_LLM" },
+                { "kind": "text", "text": " vs. " },
+                { "kind": "code", "text": "EXEC_VM_DETERMINISTIC" },
+                { "kind": "text", "text": " vs. " },
+                { "kind": "code", "text": "HYBRID_VERIFY" },
+                { "kind": "text", "text": "." }
+              ]
+            },
+            {
+              "lead": "PQ4A Surgical LoRA (L11–L24 only).",
+              "body": [
+                {
+                  "kind": "text",
+                  "text": "Trains strictly inside layers L11–L24 of "
+                },
+                { "kind": "link", "text": "PQ4A", "href": "/models/pq4a" },
+                {
+                  "kind": "text",
+                  "text": " while leaving all 26 outer layers bit-exact Stock Base, combining "
+                },
+                { "kind": "code", "text": "W4" },
+                { "kind": "text", "text": " " },
+                { "kind": "code", "text": "<exec_call>" },
+                {
+                  "kind": "text",
+                  "text": " traces with verifier-checked multi-domain executable self-play (lifting our held-out 16-domain executable Pass@1 from 41/160 on v37 to 103/160 on "
+                },
+                { "kind": "code", "text": "octa_b_quad_v46s30" },
+                { "kind": "text", "text": ", 2.51×)." }
+              ]
+            },
+            {
+              "lead": "Upcoming Dragoon-Tassadar-300M (< 50 ms local assembly compiler).",
+              "body": [
+                {
+                  "kind": "text",
+                  "text": "Built on top of our completed "
+                },
+                { "kind": "code", "text": "Dragoon-300M v2" },
+                {
+                  "kind": "text",
+                  "text": " base (step 100k, 6.55B tokens, 1.059 held-out code perplexity, served CPU-only on "
+                },
+                { "kind": "code", "text": ":8095" },
+                {
+                  "kind": "text",
+                  "text": " via "
+                },
+                { "kind": "code", "text": "DQ8V0001" },
+                {
+                  "kind": "text",
+                  "text": ") to translate deterministic sub-problems straight into "
+                },
+                { "kind": "code", "text": "exec-vm-v1" },
+                { "kind": "text", "text": " bytecode without waking a 35B model." }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "coalesce-3d-twist",
+      "heading": "The twist: why this exact same architecture powers Coalesce 3D",
+      "blocks": [
+        {
+          "kind": "p",
+          "segments": [
+            {
+              "kind": "text",
+              "text": "Now look at spatial and voice-driven UI control. The conventional approach ships screenshots or bloated WebView DOM trees to a giant cloud LLM and asks it to guess pixel "
+            },
+            { "kind": "code", "text": "(x, y)" },
+            {
+              "kind": "text",
+              "text": " mouse coordinates. That is the UI equivalent of asking gradient descent to simulate a CPU by next-token prediction: slow, fragile, expensive, and one hallucinated click away from deleting a document or mutating a locked system setting."
+            }
+          ]
+        },
+        {
+          "kind": "p",
+          "segments": [
+            {
+              "kind": "text",
+              "text": "In "
+            },
+            { "kind": "strong", "text": "Coalesce 3D" },
+            {
+              "kind": "text",
+              "text": " (spanning "
+            },
+            { "kind": "code", "text": "apps/psionic-mobile" },
+            { "kind": "text", "text": ", " },
+            { "kind": "code", "text": "apps/desktop" },
+            { "kind": "text", "text": ", " },
+            { "kind": "code", "text": "packages/coalesce" },
+            { "kind": "text", "text": ", and " },
+            { "kind": "code", "text": "apps/psionic-code" },
+            {
+              "kind": "text",
+              "text": "), we apply the exact same "
+            },
+            { "kind": "strong", "text": "Frozen Exact Core + Learned Neural Interface" },
+            { "kind": "text", "text": " split — except here the frozen core governs geometry, physics, policies, and pixels:" }
+          ]
+        },
+        {
+          "kind": "ul",
+          "items": [
+            {
+              "lead": "Frozen Exact Core (#authority Coax + Pure-GPU 3D).",
+              "body": [
+                { "kind": "code", "text": "runtime/local/mobile/coalesce-ui3d-demo.coax" },
+                {
+                  "kind": "text",
+                  "text": " runs zero-allocation ("
+                },
+                { "kind": "code", "text": "#budget(heap_allocs = 0)" },
+                {
+                  "kind": "text",
+                  "text": ") deterministic damped springs, pixel-snapped streaming token lifts, "
+                },
+                { "kind": "code", "text": "s64" },
+                {
+                  "kind": "text",
+                  "text": " Fenwick prefix-height virtual lists, exact 1:1 CPU hit-test and GPU shader camera projection ("
+                },
+                { "kind": "code", "text": "ui3d/camera.coax" },
+                {
+                  "kind": "text",
+                  "text": "), and single-winner approval FSMs. On iOS ("
+                },
+                { "kind": "code", "text": "apps/psionic-mobile" },
+                {
+                  "kind": "text",
+                  "text": " 0.7.0), our Pure-GPU Metal 3D HUD renders at 120 Hz with "
+                },
+                { "kind": "strong", "text": "WebContent == 0" },
+                {
+                  "kind": "text",
+                  "text": " on cold boot (~46 MiB saved), native "
+                },
+                { "kind": "code", "text": "UITextField" },
+                {
+                  "kind": "text",
+                  "text": " airlocks for IME, and single-source Coax shaders lowered to Metal, Vulkan SPIR-V, and WebGPU WGSL."
+                }
+              ]
+            },
+            {
+              "lead": "Deterministic #authority lock and safety gate (Issue #15092).",
+              "body": [
+                {
+                  "kind": "text",
+                  "text": "Every UI command passes through an immutable "
+                },
+                { "kind": "code", "text": "#authority" },
+                {
+                  "kind": "text",
+                  "text": " policy kernel ("
+                },
+                { "kind": "code", "text": "ui-cmd-policy.coax" },
+                {
+                  "kind": "text",
+                  "text": ", 0 surviving mutants target) before a single pixel moves. Base engine config keys marked "
+                },
+                { "kind": "code", "text": "locked: true" },
+                {
+                  "kind": "text",
+                  "text": " are rejected deterministically with an honest list of configurable keys; destructive actions like "
+                },
+                { "kind": "code", "text": "doc.delete" },
+                {
+                  "kind": "text",
+                  "text": " require an explicit 1-tap or spoken confirmation token; modulo selectors are bounded ("
+                },
+                { "kind": "code", "text": "1 <= every_nth <= 64" },
+                {
+                  "kind": "text",
+                  "text": "); and unsupported 3D operations degrade cleanly when running inside the Psionic Code TUI."
+                }
+              ]
+            },
+            {
+              "lead": "Tiny local learned interface (Zealot-96M + Dragoon-300M CPU-only :8095).",
+              "body": [
+                {
+                  "kind": "text",
+                  "text": "Tracked in "
+                },
+                {
+                  "kind": "link",
+                  "text": "openagents#15092",
+                  "href": "https://github.com/OpenAgentsInc/openagents/issues/15092",
+                  "external": true
+                },
+                {
+                  "kind": "text",
+                  "text": ", our optional System-1 UI Navigation add-on pairs a ~1.8 MB orthogonal "
+                },
+                { "kind": "code", "text": "oa.zealot.ui-nav.v1.zct1" },
+                {
+                  "kind": "text",
+                  "text": " cartridge on resident "
+                },
+                { "kind": "code", "text": "Zealot-96M" },
+                {
+                  "kind": "text",
+                  "text": " (< 2 ms) with "
+                },
+                { "kind": "code", "text": "oa.dragoon.ui-jarvis-300m.v1.q8.dq8" },
+                {
+                  "kind": "text",
+                  "text": " on CPU-only "
+                },
+                { "kind": "code", "text": "psionic-dragoon-serve :8095" },
+                {
+                  "kind": "text",
+                  "text": " (~226 MB RSS at half-FFN "
+                },
+                { "kind": "code", "text": "w=1408" },
+                {
+                  "kind": "text",
+                  "text": ", < 150 ms target plan latency, $0 cloud cost, and "
+                },
+                { "kind": "strong", "text": "0% GPU contention with PQ4A" },
+                {
+                  "kind": "text",
+                  "text": "). Natural voice commands — \"make it pink, turn on hand tracking, grab every third pane and move it left, minimize this browser pane as a 3D dog on the floor grid\" — compile into strict typed "
+                },
+                { "kind": "code", "text": "oa.ui.cmd.v1" },
+                { "kind": "text", "text": " programs:" }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "code",
+          "caption": "Typed oa.ui.cmd.v1 action program emitted by Dragoon-UI-300M against a compact live scene snapshot and verified by #authority ui-cmd-policy.coax before execution (#15092).",
+          "code": "{\n  \"schema\": \"oa.ui.cmd.v1\",\n  \"surface\": \"desktop_3d\",\n  \"ops\": [\n    { \"op\": \"config.set\", \"key\": \"theme.accent\", \"value\": \"pink\" },\n    { \"op\": \"config.set\", \"key\": \"input.hand_tracking\", \"value\": true },\n    {\n      \"op\": \"pane.batch\",\n      \"select\": { \"every_nth\": 3, \"offset\": 0 },\n      \"actions\": [\n        { \"op\": \"pane.move\", \"zone\": \"left\" },\n        { \"op\": \"pane.minimize\", \"style\": { \"mode\": \"icon\" } }\n      ]\n    },\n    {\n      \"op\": \"pane.minimize\",\n      \"target\": \"p_browser_1\",\n      \"style\": { \"mode\": \"floor_3d_object\", \"mesh_id\": \"dog.glb\" }\n    }\n  ]\n}"
+        }
+      ]
+    },
+    {
+      "id": "unified-stack",
+      "heading": "One unified stack: Coax from silicon to pixels",
+      "blocks": [
+        {
+          "kind": "p",
+          "segments": [
+            {
+              "kind": "text",
+              "text": "Put Tassadar and Coalesce 3D side by side and the symmetry is unmistakable. Both refuse to let statistical models guess things that must be exact, and both put a zero-mutant "
+            },
+            { "kind": "code", "text": "#authority" },
+            { "kind": "text", "text": " Coax gate between a tiny local neural translator and a deterministic compiled engine:" }
+          ]
+        },
+        {
+          "kind": "table",
+          "testId": "blog-comparison-table",
+          "caption": "Side-by-side comparison of Tassadar Exact Execution and Coalesce 3D Spatial UI under the Frozen Exact Core + Learned Neural Interface architecture",
+          "columns": [
+            { "label": "Layer" },
+            { "label": "Tassadar exact execution", "highlight": true },
+            { "label": "Coalesce 3D spatial UI", "highlight": true }
+          ],
+          "rows": [
+            [
+              "Frozen exact core",
+              "exec-vm-v1 F64 safetensors, 38-op wasm-isa.coax, segmented hull-kv.coax",
+              "coalesce-ui3d-demo.coax springs, Fenwick VList, 1:1 ui3d/camera.coax, Metal/Vulkan/WGSL"
+            ],
+            [
+              "#authority gate",
+              "exec-call-decode-policy.coax, fuel/mem caps, Ch. 234 SHA-256 replay spans (0 mutants)",
+              "ui-cmd-policy.coax lock gate, capability check, destructive confirm, undo snapshots (0 mutants)"
+            ],
+            [
+              "Learned interface",
+              "Zealot-ExecRoute (1.75 MB ZCT1) + PQ4A L11–L24 LoRA + upcoming Dragoon-Tassadar-300M",
+              "Zealot-UI-Nav (~1.8 MB ZCT1) + Dragoon-UI-300M (DQ8V0001) emitting oa.ui.cmd.v1"
+            ],
+            [
+              "Latency & runtime",
+              "< 2 ms route, 0.5 ms 65K-step TPU7x hull, < 5 ms local VM, 0 ms sibling stall",
+              "< 2 ms route, ~80–150 ms CPU plan target, <= 1.5 ms GPU frame @ 120 Hz, WebContent == 0"
+            ],
+            [
+              "Hardware posture",
+              "CPU, Apple Metal 4, NVIDIA CUDA, Cloud TPU Ironwood; 0 silent hallucinations",
+              "CPU-only :8095 (~226 MB RSS at w=1408), 0% GPU contention with PQ4A on :8093"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "id": "shipped-vs-roadmap",
+      "heading": "What is verified today vs. running now",
+      "blocks": [
+        {
+          "kind": "p",
+          "segments": [
+            {
+              "kind": "text",
+              "text": "Our engineering contract requires separating finished, measured receipts from active training runs and open roadmap items:"
+            }
+          ]
+        },
+        {
+          "kind": "ul",
+          "items": [
+            {
+              "lead": "Verified and shipped today.",
+              "body": [
+                { "kind": "code", "text": "exec-vm-v1" },
+                { "kind": "text", "text": " and 38-opcode " },
+                { "kind": "code", "text": "wasm-isa.coax" },
+                { "kind": "text", "text": " (0 surviving mutants); the " },
+                { "kind": "code", "text": "W4" },
+                {
+                  "kind": "text",
+                  "text": " 500,000-program exact rollout corpus (89.69M steps, 100.0000% double-run replay); the Ironwood TPU7x Ch. 233 hardware receipt ("
+                },
+                { "kind": "code", "text": "segmented_hull_v2_fp32" },
+                {
+                  "kind": "text",
+                  "text": " at 100.00% out to 65,536 steps in 0.5 ms); "
+                },
+                { "kind": "code", "text": "hybrid-exec-v1" },
+                {
+                  "kind": "text",
+                  "text": " live on M5 Max Metal 4 (48/48 exact, 0 silent hallucinations); inline "
+                },
+                { "kind": "code", "text": "--enable-exec-vm" },
+                { "kind": "text", "text": " serving in " },
+                { "kind": "code", "text": "psionic-exec-call.c" },
+                { "kind": "text", "text": "; " },
+                { "kind": "code", "text": "Zealot-ExecRoute" },
+                {
+                  "kind": "text",
+                  "text": " (100.0% val accuracy on 96M and 350M); "
+                },
+                { "kind": "code", "text": "PQ4A" },
+                { "kind": "text", "text": " Surgical LoRAs (" },
+                { "kind": "code", "text": "v35" },
+                { "kind": "text", "text": "–" },
+                { "kind": "code", "text": "v46" },
+                { "kind": "text", "text": ") and " },
+                { "kind": "code", "text": "Dragoon-300M v2" },
+                {
+                  "kind": "text",
+                  "text": " base (step 100k, served CPU-only via "
+                },
+                { "kind": "code", "text": "DQ8V0001" },
+                {
+                  "kind": "text",
+                  "text": " on "
+                },
+                { "kind": "code", "text": ":8095" },
+                {
+                  "kind": "text",
+                  "text": "); the shipped iOS Pure-GPU 3D Pair HUD ("
+                },
+                { "kind": "code", "text": "apps/psionic-mobile" },
+                { "kind": "text", "text": " 0.7.0, " },
+                { "kind": "code", "text": "WebContent == 0" },
+                { "kind": "text", "text": ") and " },
+                { "kind": "code", "text": "#authority coalesce-ui3d-demo.coax" },
+                { "kind": "text", "text": "." }
+              ]
+            },
+            {
+              "lead": "Running now on Ironwood TPU7x and next on the roadmap.",
+              "body": [
+                {
+                  "kind": "text",
+                  "text": "Our dual Ironwood TPU7x cluster is actively running long-context "
+                },
+                { "kind": "code", "text": "Zealot-Large-350M v5-2048ctx" },
+                { "kind": "text", "text": " continual pretraining and fresh " },
+                { "kind": "code", "text": "PQ4A v53" },
+                {
+                  "kind": "text",
+                  "text": " specialist branches. Next up in training and E2E verification are "
+                },
+                { "kind": "code", "text": "Dragoon-Tassadar-300M" },
+                {
+                  "kind": "text",
+                  "text": " (< 50 ms local assembly compiler) and the opt-in Zeratul JARVIS UI Navigation add-on ("
+                },
+                {
+                  "kind": "link",
+                  "text": "openagents#15092",
+                  "href": "https://github.com/OpenAgentsInc/openagents/issues/15092",
+                  "external": true
+                },
+                {
+                  "kind": "text",
+                  "text": "): the "
+                },
+                { "kind": "code", "text": "oa.ui.cmd.v1" },
+                { "kind": "text", "text": " schema, " },
+                { "kind": "code", "text": "ui-cmd-policy.coax" },
+                {
+                  "kind": "text",
+                  "text": ", 50,000+ oracle-verified voice/text utterances, "
+                },
+                { "kind": "code", "text": "oa.zealot.ui-nav.v1.zct1" },
+                { "kind": "text", "text": ", " },
+                { "kind": "code", "text": "oa.dragoon.ui-jarvis-300m.v1.q8.dq8" },
+                {
+                  "kind": "text",
+                  "text": ", and cross-surface E2E verification across TUI, Desktop 3D, and Mobile Pure-GPU 3D."
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "code",
+          "caption": "Try Psionic Code locally at $0/token today:",
+          "code": "npx psionic-code"
+        },
+        {
+          "kind": "p",
+          "segments": [
+            { "kind": "text", "text": "Explore the compiled VM and System-One models in " },
+            {
+              "kind": "link",
+              "text": "OpenAgentsInc/psionic",
+              "href": "https://github.com/OpenAgentsInc/psionic",
+              "external": true
+            },
+            { "kind": "text", "text": ", browse the agent and Coalesce 3D runtime in " },
+            {
+              "kind": "link",
+              "text": "OpenAgentsInc/openagents",
+              "href": "https://github.com/OpenAgentsInc/openagents",
+              "external": true
+            },
+            { "kind": "text", "text": ", or inspect our open model cards for " },
+            { "kind": "link", "text": "PQ4A", "href": "/models/pq4a" },
+            { "kind": "text", "text": " and " },
+            { "kind": "link", "text": "Psionic Zealot 96M", "href": "/models/zealot" },
+            { "kind": "text", "text": "." }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -155,6 +155,7 @@ describe("Prerelease Gate & Coming Soon Splash", () => {
     expect(isApiConsoleLegalPath("/docs/models/psionic-qwen-4")).toBe(true)
     expect(isApiConsoleLegalPath("/docs/models/psionic-zealot")).toBe(true)
     expect(isApiConsoleLegalPath("/blog/introducing-psionic-qwen-4-abliterated")).toBe(true)
+    expect(isApiConsoleLegalPath("/blog/frozen-exact-core-tassadar-zeratul-coalesce-3d")).toBe(true)
     expect(isApiConsoleLegalPath("/api/mesh/pirateface/by-sha256")).toBe(true)
     expect(isApiConsoleLegalPath("/chat")).toBe(false)
 

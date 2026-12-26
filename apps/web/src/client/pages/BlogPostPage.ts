@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 import { Html } from "effect/ui/html"
-import { BlogFigure, BlogPage } from "@openagentsinc/ui"
+import { BlogFigure, BlogPage, RingGlyph, RowList } from "@openagentsinc/ui"
 import { LandingFooter, LandingHeader } from "@openagentsinc/ui/showcase"
 import landerContent from "../content/lander.json" with { type: "json" }
 import {
@@ -9,6 +9,11 @@ import {
   renderLayerSurgeryDiagram,
   renderLeaderboardTable
 } from "./psionicQwen4Visuals.ts"
+import {
+  renderTassadarCoalesceBody,
+  renderUnifiedArchitectureDiagram,
+  tassadarCoalescePost
+} from "./tassadarCoalescePost.ts"
 
 export const BlogPostPageProps = Schema.Struct({
   slug: Schema.String
@@ -24,6 +29,20 @@ const BlogPostPageMsg = Schema.TaggedUnion({
 })
 
 const PSIONIC_QWEN4_SLUG = "introducing-psionic-qwen-4-abliterated"
+const TASSADAR_COALESCE_SLUG = "frozen-exact-core-tassadar-zeratul-coalesce-3d"
+
+const BLOG_INDEX_ENTRIES = [
+  {
+    slug: tassadarCoalescePost.slug,
+    title: tassadarCoalescePost.title,
+    date: tassadarCoalescePost.date
+  },
+  {
+    slug: psionicQwen4Post.slug,
+    title: psionicQwen4Post.title,
+    date: psionicQwen4Post.date
+  }
+] as const
 
 export const BlogPostPage = Html.component({
   name: "BlogPostPage",
@@ -69,11 +88,68 @@ export const BlogPostPage = Html.component({
       currentPath: path
     })
 
-    if (slug.length > 0 && slug !== PSIONIC_QWEN4_SLUG) {
+    if (slug.length === 0) {
+      return BlogPage(h, {
+        title: "Blog",
+        backHref: "/",
+        backLabel: ui.backLabel,
+        header,
+        footer,
+        testId: "blog-index",
+        children: [
+          RowList(h, {
+            label: "Blog posts",
+            children: BLOG_INDEX_ENTRIES.map((entry) =>
+              h.a
+                .key(entry.slug)
+                .class("oa-row")
+                .attrs({
+                  href: `/blog/${entry.slug}`,
+                  "data-testid": `blog-index-${entry.slug}`,
+                  style: "text-decoration: none"
+                })
+                .children(
+                  RingGlyph(h, { state: "semantic", tone: "info", size: 10, decorative: true }),
+                  h.span.children(entry.title),
+                  h.time
+                    .attrs({ style: "margin-left: auto; color: var(--oa-ink-muted); font-size: 13px; white-space: nowrap" })
+                    .children(entry.date)
+                )
+            )
+          })
+        ]
+      })
+    }
+
+    if (slug === TASSADAR_COALESCE_SLUG) {
+      return BlogPage(h, {
+        title: tassadarCoalescePost.title,
+        lead: tassadarCoalescePost.lead,
+        date: tassadarCoalescePost.date,
+        backHref: "/blog",
+        backLabel: tassadarCoalescePost.ui.backLabel,
+        onShare: { _tag: "ShareClicked" as const },
+        shareLabel: model.shared
+          ? tassadarCoalescePost.ui.copiedLabel
+          : tassadarCoalescePost.ui.shareLabel,
+        shared: model.shared,
+        header,
+        footer,
+        testId: "blog-tassadar-coalesce",
+        hero: BlogFigure(h, {
+          caption: tassadarCoalescePost.diagram.caption,
+          testId: "blog-tassadar-coalesce-diagram",
+          children: renderUnifiedArchitectureDiagram(h)
+        }),
+        children: renderTassadarCoalesceBody(h)
+      })
+    }
+
+    if (slug !== PSIONIC_QWEN4_SLUG) {
       return BlogPage(h, {
         title: ui.notFoundTitle,
-        backHref: "/",
-        backLabel: ui.notFoundBack,
+        backHref: "/blog",
+        backLabel: "Blog",
         header,
         footer,
         testId: "blog-not-found",
@@ -81,7 +157,9 @@ export const BlogPostPage = Html.component({
           h.p.children(
             ui.notFoundBody,
             " ",
-            h.a.attrs({ href: `/blog/${PSIONIC_QWEN4_SLUG}` }).children(ui.notFoundCta)
+            h.a
+              .attrs({ href: `/blog/${TASSADAR_COALESCE_SLUG}` })
+              .children(tassadarCoalescePost.title)
           )
         ]
       })
