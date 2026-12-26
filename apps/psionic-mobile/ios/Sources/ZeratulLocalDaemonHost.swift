@@ -48,6 +48,18 @@ final class ZeratulLocalDaemonHost {
             || lower == "status"
             || lower == "device status"
             || lower == "show device status"
+            || lower == "commits"
+            || lower == "log"
+            || lower == "git log"
+            || lower == "repo log"
+            || lower == "diff"
+            || lower == "git diff"
+            || lower == "repo diff"
+            || lower == "map"
+            || lower == "repo map"
+            || lower == "reset repo"
+            || lower == "repo reset"
+            || lower.hasPrefix("sync ")
     }
 
     var isCloudLoggedIn: Bool {
@@ -272,10 +284,12 @@ final class ZeratulLocalDaemonHost {
             return .unavailable
         }
 
+        let repoContext = toolRuntime.workspacePromptContextSummary()
         let systemPrompt = """
-        You are Zeratul (Psionic Code), running standalone on iOS powered by \(model) via OpenAgents Cloud with native on-device iOS sandbox tools.
-        Available on-device tools operate on `Documents/Workspaces/default`: `list_dir`, `read`, `glob`, `grep`, `write`, `edit`, `js_eval`, `device_status`, `web_fetch`.
-        Be direct, accurate, and concise. Use Markdown tables when summarizing structured data.
+        You are Zeratul (Psionic Code), running standalone on iOS powered by \(model) via OpenAgents Cloud with native on-device iOS repository & CoW sandbox tools.
+        \(repoContext)
+        Available on-device tools: `repo_map`, `repo_log`, `list_dir`, `glob`, `read`, `grep`, `write`, `edit`, `delete`, `repo_diff`, `repo_reset`, `github_sync`, `js_eval` (Code-Mode with read-only `repo.*`), `device_status`, `web_fetch`.
+        Start with `repo_map`, `repo_log`, `glob`, or `grep` before reading files so you cite exact paths and line numbers. Be direct, accurate, and concise. Use Markdown tables when summarizing structured data.
         """
         var messages: [[String: Any]] = [["role": "system", "content": systemPrompt]]
         for h in priorHistory {
@@ -487,19 +501,17 @@ final class ZeratulLocalDaemonHost {
         emit: @escaping ([String: Any]) -> Void
     ) async {
         let selectedStr = s1Pre.selectedFiles.isEmpty ? "(none)" : s1Pre.selectedFiles.joined(separator: ", ")
+        let repoContext = toolRuntime.compactWorkspaceContextSummary()
         let systemPrompt = """
-        You are Zeratul, Psionic Code's 3-tier on-device AI coding agent running 100% locally on iOS:
-        - S1: Zealot-96M + 8 ZCT1 v3.4c cartridges (route=\(s1Pre.routeVerdict))
-        - S1.5: Dragoon-Compact-300M (ARM64 NEON)
-        - S2: Qwen3-1.7B-Q4_0 (Apple Metal GPU)
+        You are Zeratul, Psionic Code's 3-tier on-device AI coding agent running locally on iOS (S1 Zealot-96M route=\(s1Pre.routeVerdict), S1.5 Dragoon-300M, S2 Qwen3-1.7B Metal).
 
         [GoalSpec]
         Goal: \(String(prompt.prefix(240)))
-        Workspace: `Documents/Workspaces/default` (S1 selected files: \(selectedStr))
+        \(repoContext) (S1 selected: \(selectedStr))
 
-        Use tools whenever the user asks to inspect, list, read, search, write, edit files, compute with JS, fetch a URL, or check device status. After receiving `<tool_response>`, give a concise, grounded answer citing real observed tool results.
+        Use tools whenever the user asks to inspect, list, map, log, read, search, write, edit, diff, or sync files. After `<tool_response>`, give a concise, grounded answer citing real tool results.
 
-        \(ZeratulMobileToolRuntime.qwen3ToolCatalogPrompt)
+        \(toolRuntime.activeQwen3ToolCatalogPrompt)
         """
 
         // Build base ChatML with recent multi-turn conversation history
@@ -764,8 +776,42 @@ final class ZeratulLocalDaemonHost {
                 pairedHostCount: pairedHostCount, zealotLoaded: zealotLoaded, emit: emit
             )
             finalReply = res.ok
-                ? "Evaluated on-device in `JavaScriptCore`:\n\n`\(res.content)`"
+                ? "Evaluated on-device in `JavaScriptCore`:\n\n```\n\(res.content)\n```"
                 : "JavaScriptCore evaluation error: `\(res.content)`"
+        } else if lower == "commits" || lower == "log" || lower == "git log" || lower == "repo log" {
+            let res = await runAndEmitTool(
+                threadId: threadId, name: "repo_log", args: ["limit": 15],
+                pairedHostCount: pairedHostCount, zealotLoaded: zealotLoaded, emit: emit
+            )
+            finalReply = res.content
+        } else if lower == "diff" || lower == "git diff" || lower == "repo diff" {
+            let res = await runAndEmitTool(
+                threadId: threadId, name: "repo_diff", args: [:],
+                pairedHostCount: pairedHostCount, zealotLoaded: zealotLoaded, emit: emit
+            )
+            finalReply = res.content
+        } else if lower == "map" || lower == "repo map" {
+            let res = await runAndEmitTool(
+                threadId: threadId, name: "repo_map", args: [:],
+                pairedHostCount: pairedHostCount, zealotLoaded: zealotLoaded, emit: emit
+            )
+            finalReply = res.content
+        } else if lower == "reset repo" || lower == "repo reset" {
+            let res = await runAndEmitTool(
+                threadId: threadId, name: "repo_reset", args: [:],
+                pairedHostCount: pairedHostCount, zealotLoaded: zealotLoaded, emit: emit
+            )
+            finalReply = res.content
+        } else if lower.hasPrefix("sync ") {
+            let rest = String(prompt.dropFirst(5)).trimmingCharacters(in: .whitespacesAndNewlines)
+            let parts = rest.split(separator: " ", omittingEmptySubsequences: true).map(String.init)
+            var args: [String: Any] = ["repo": parts.first ?? "OpenAgentsInc/openagents"]
+            if parts.count >= 2 { args["ref"] = parts[1] }
+            let res = await runAndEmitTool(
+                threadId: threadId, name: "github_sync", args: args,
+                pairedHostCount: pairedHostCount, zealotLoaded: zealotLoaded, emit: emit
+            )
+            finalReply = res.content
         } else if lower.hasPrefix("read ") || lower.hasPrefix("cat ") {
             let target = prompt.components(separatedBy: .whitespaces).last ?? "README.md"
             let res = await runAndEmitTool(
@@ -951,16 +997,18 @@ final class ZeratulLocalDaemonHost {
         }
 
         let lastTool = toolNames.last?.lowercased() ?? ""
-        if lastTool == "device_status" || lastTool == "list_dir" {
-            return "read README.md"
-        } else if lastTool == "read" {
-            return "write a scratch note summarizing this"
-        } else if lastTool == "write" || lastTool == "edit" {
-            return "grep On-Device across workspace"
-        } else if lastTool == "js_eval" {
-            return "list files in workspace"
+        if lastTool == "repo_log" {
+            return "Map apps/psionic-mobile architecture"
+        } else if lastTool == "repo_map" || lastTool == "list_dir" || lastTool == "glob" {
+            return "Read AGENTS.md and summarize key rules"
+        } else if lastTool == "read" || lastTool == "grep" {
+            return "Show recent commits in OpenAgents"
+        } else if lastTool == "write" || lastTool == "edit" || lastTool == "delete" {
+            return "Show current repo diff"
+        } else if lastTool == "repo_diff" {
+            return "Reset CoW overlay back to HEAD"
         }
-        return "Show device status"
+        return "Show recent commits in OpenAgents"
     }
 
     private static func sanitizeSuggestion(_ raw: String, lastUserPrompt: String) -> String? {
@@ -983,8 +1031,13 @@ final class ZeratulLocalDaemonHost {
     }
 
     private static func summarizeToolArgs(name: String, args: [String: Any]) -> String {
+        if let repo = args["repo"] as? String, !repo.isEmpty {
+            if let ref = args["ref"] as? String, !ref.isEmpty { return "\(repo)@\(ref)" }
+            return repo
+        }
         if let p = args["path"] as? String, !p.isEmpty { return p }
         if let pat = args["pattern"] as? String, !pat.isEmpty { return pat }
+        if let q = args["query"] as? String, !q.isEmpty { return q }
         if let code = args["code"] as? String, !code.isEmpty { return String(code.prefix(40)) }
         if let u = args["url"] as? String, !u.isEmpty { return u }
         return name

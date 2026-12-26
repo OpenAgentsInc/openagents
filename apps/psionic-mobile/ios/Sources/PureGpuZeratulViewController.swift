@@ -240,6 +240,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
         case jarvisConfirmAccept
         case jarvisConfirmCancel
         case jarvisUndoBtn
+        case demoChip(Int)
     }
 
     let cCard      = SIMD4<Float>(0.043, 0.046, 0.054, 0.94)
@@ -427,6 +428,7 @@ final class PureGpuZeratulViewController: UIViewController, MTKViewDelegate, UIT
     var hitToolRects: [(idx: Int, rect: CGRect)] = []
     var hitCopyRects: [(idx: Int, rect: CGRect)] = []
     var hitInfoRects: [(idx: Int, rect: CGRect)] = []
+    var hitDemoChipRects: [(idx: Int, prompt: String, rect: CGRect)] = []
     var hitSuggestionAcceptRect: CGRect = .zero
     var hitRetryRect: CGRect = .zero
     var hitFallbackCloudRects: [(idx: Int, rect: CGRect)] = []

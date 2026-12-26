@@ -3,8 +3,15 @@ import JavaScriptCore
 import UIKit
 
 /// App-Store-compliant (`§2.5.2`) on-device iOS tool runtime for Standalone Zeratul.
-/// Operates strictly inside the app's sandboxed workspace (`Documents/Workspaces/default`),
-/// executing file read/glob/grep/write/edit with unified diffs, sandboxed JavaScriptCore eval,
+///
+/// Backed by `RepoPackWorkspace` (`OARP1` Zstd-compressed read-only `mmap` base layer +
+/// Wanix-style Copy-on-Write overlay in `Documents/Workspaces/<repoKey>/overlay/` +
+/// single-request GitHub tarball & compare delta sync), with automatic fallback to
+/// `Documents/Workspaces/default` when no pack is mounted.
+///
+/// Executes full-repo traversal (`repo_map`, `repo_log`, `list_dir`, `glob`, `grep`, `read`),
+/// CoW editing (`write`, `edit`, `delete`, `repo_diff`, `repo_reset`), 1-request GitHub sync
+/// (`github_sync`), Code-Mode sandboxed `JavaScriptCore` (`js_eval` with read-only `repo.*` bridge),
 /// read-only HTTPS `web_fetch`, and live iOS hardware/ML telemetry with zero subprocesses.
 final class ZeratulMobileToolRuntime: @unchecked Sendable {
     struct ToolResult {
@@ -15,15 +22,19 @@ final class ZeratulMobileToolRuntime: @unchecked Sendable {
     }
 
     let workspaceRoot: URL
+    let repoWorkspace: RepoPackWorkspace
 
-    init(workspaceRoot: URL? = nil) {
+    init(workspaceRoot: URL? = nil, repoWorkspace: RepoPackWorkspace? = nil) {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
         let root = (workspaceRoot ?? docs.appendingPathComponent("Workspaces/default", isDirectory: true))
             .standardizedFileURL
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         self.workspaceRoot = root
-        seedStarterWorkspaceIfEmpty()
+        self.repoWorkspace = repoWorkspace ?? RepoPackWorkspace(autoMountBundledDemo: workspaceRoot == nil)
+        if !self.repoWorkspace.hasMountedPack {
+            seedStarterWorkspaceIfEmpty()
+        }
     }
 
     private func seedStarterWorkspaceIfEmpty() {
@@ -35,8 +46,10 @@ final class ZeratulMobileToolRuntime: @unchecked Sendable {
         # Psionic On-Device Workspace (iOS)
 
         This sandboxed workspace lives locally on your iPhone/iPad (`Documents/Workspaces/default`).
-        Standalone Zeratul can `list_dir`, `read`, `grep`, `write`, `edit` (with native Metal diff cards),
-        run sandboxed `js_eval`, inspect live hardware telemetry (`device_status`), and fetch docs (`web_fetch`).
+        Standalone Zeratul can `repo_map`, `repo_log`, `list_dir`, `glob`, `read`, `grep`, `write`, `edit`,
+        `delete`, `repo_diff`, `repo_reset`, sync any GitHub repo in 1 HTTP request (`github_sync`),
+        run Code-Mode sandboxed `js_eval` (`repo.*`), inspect live hardware telemetry (`device_status`),
+        and fetch docs (`web_fetch`).
 
         Pair a Mac anytime from the Menu (`+ Pair Mac`) to upgrade to 35B local Metal and remote bash/compilers.
         """
@@ -51,7 +64,7 @@ final class ZeratulMobileToolRuntime: @unchecked Sendable {
         try? sampleNotes.write(to: workspaceRoot.appendingPathComponent("notes.md"), atomically: true, encoding: .utf8)
     }
 
-    /// Confinement guard: resolves `relPath` strictly inside `workspaceRoot` (rejects `..` escapes).
+    /// Confinement guard for fallback directory workspace: resolves `relPath` strictly inside `workspaceRoot`.
     func resolveWorkspacePath(_ relPath: String) -> URL? {
         let clean = relPath.trimmingCharacters(in: .whitespacesAndNewlines)
         let candidate: URL
@@ -68,13 +81,74 @@ final class ZeratulMobileToolRuntime: @unchecked Sendable {
         return nil
     }
 
+    /// Single-line compact workspace summary for on-device S2 Qwen3-1.7B (keeps prefill fast).
+    func compactWorkspaceContextSummary() -> String {
+        guard repoWorkspace.hasMountedPack else {
+            return "Workspace: `Documents/Workspaces/default`"
+        }
+        let s = repoWorkspace.currentSummary()
+        return "Repo: `\(s.repo)@\(s.shortSha)` (\(s.fileCount) files, CoW \(s.modifiedCount)M \(s.addedCount)A \(s.deletedCount)D)"
+    }
+
+    /// Concise multi-line active repo summary injected into Cloud PQ4A system prompts.
+    func workspacePromptContextSummary() -> String {
+        guard repoWorkspace.hasMountedPack else {
+            let files = workspaceFileNames().prefix(12).joined(separator: ", ")
+            return "Active Workspace: `Documents/Workspaces/default` (files: \(files.isEmpty ? "empty" : files))."
+        }
+        let s = repoWorkspace.currentSummary()
+        let topDirs = (repoWorkspace.listDirectory(".") ?? [])
+            .filter(\.isDir)
+            .prefix(8)
+            .map { "\($0.name)/(\($0.size))" }
+            .joined(separator: ", ")
+        let commits = repoWorkspace.recentCommitsRaw(limit: 3).compactMap { c -> String? in
+            guard let sha = c["sha"] as? String, let subj = c["subject"] as? String else { return nil }
+            return "\(sha) \(String(subj.prefix(64)))"
+        }.joined(separator: " | ")
+        return """
+        Mounted Repository: `\(s.repo)` @ `\(s.shortSha)` (`\(s.branch)`) · \(s.fileCount) files · \(s.totalLines) lines · CoW overlay: \(s.modifiedCount)M \(s.addedCount)A \(s.deletedCount)D
+        Top Directories: \(topDirs)
+        Recent Commits: \(commits.isEmpty ? "(none)" : commits)
+        Edits are persisted in a safe Copy-on-Write overlay (`repo_diff` shows full unified patch; `repo_reset` restores clean HEAD; `github_sync` refreshes or switches GitHub repos in 1 HTTP request).
+        """
+    }
+
     static var openAiToolSchemas: [[String: Any]] {
         [
             [
                 "type": "function",
                 "function": [
+                    "name": "repo_map",
+                    "description": "Return a compact directory and pre-indexed symbol map of the mounted repository (or subdirectory / symbol query). Call this first to orient quickly.",
+                    "parameters": [
+                        "type": "object",
+                        "properties": [
+                            "path": ["type": "string", "description": "Optional relative subdirectory prefix (e.g. 'apps/psionic-mobile')"],
+                            "query": ["type": "string", "description": "Optional case-insensitive path or symbol filter"]
+                        ]
+                    ]
+                ]
+            ],
+            [
+                "type": "function",
+                "function": [
+                    "name": "repo_log",
+                    "description": "Inspect recent git commits bundled in the mounted repository pack (SHA, date, author, subject, touched files).",
+                    "parameters": [
+                        "type": "object",
+                        "properties": [
+                            "limit": ["type": "integer", "description": "Maximum commits to return (default 15, max 60)"],
+                            "path": ["type": "string", "description": "Optional path or subject substring filter"]
+                        ]
+                    ]
+                ]
+            ],
+            [
+                "type": "function",
+                "function": [
                     "name": "list_dir",
-                    "description": "List files and directories inside the on-device iOS sandbox workspace.",
+                    "description": "List files and subdirectories inside the mounted repository (merged base pack + CoW overlay).",
                     "parameters": [
                         "type": "object",
                         "properties": [
@@ -86,8 +160,22 @@ final class ZeratulMobileToolRuntime: @unchecked Sendable {
             [
                 "type": "function",
                 "function": [
+                    "name": "glob",
+                    "description": "Find files across the entire mounted repository by glob pattern (`**/*.swift`) or fuzzy path query.",
+                    "parameters": [
+                        "type": "object",
+                        "properties": [
+                            "pattern": ["type": "string", "description": "Glob pattern or fuzzy path substring"]
+                        ],
+                        "required": ["pattern"]
+                    ]
+                ]
+            ],
+            [
+                "type": "function",
+                "function": [
                     "name": "read",
-                    "description": "Read a UTF-8 file from the on-device iOS workspace.",
+                    "description": "Read a UTF-8 file from the mounted repository with optional 1-based line range.",
                     "parameters": [
                         "type": "object",
                         "properties": [
@@ -103,12 +191,12 @@ final class ZeratulMobileToolRuntime: @unchecked Sendable {
                 "type": "function",
                 "function": [
                     "name": "grep",
-                    "description": "Search text across files in the on-device iOS workspace.",
+                    "description": "Search literal text or regex across ALL files in the mounted repository (base + CoW overlay).",
                     "parameters": [
                         "type": "object",
                         "properties": [
-                            "pattern": ["type": "string", "description": "Case-insensitive substring or regex pattern"],
-                            "path": ["type": "string", "description": "Optional relative subdirectory or file"]
+                            "pattern": ["type": "string", "description": "Case-insensitive literal or regex pattern"],
+                            "path": ["type": "string", "description": "Optional relative subdirectory or file filter"]
                         ],
                         "required": ["pattern"]
                     ]
@@ -118,7 +206,7 @@ final class ZeratulMobileToolRuntime: @unchecked Sendable {
                 "type": "function",
                 "function": [
                     "name": "write",
-                    "description": "Create or overwrite a file in the on-device iOS workspace and return a unified diff.",
+                    "description": "Create or overwrite a file in the CoW overlay workspace and return a unified diff.",
                     "parameters": [
                         "type": "object",
                         "properties": [
@@ -133,7 +221,7 @@ final class ZeratulMobileToolRuntime: @unchecked Sendable {
                 "type": "function",
                 "function": [
                     "name": "edit",
-                    "description": "Replace exact text inside an existing workspace file and return a unified diff.",
+                    "description": "Replace exact text inside an existing file (copy-on-write into overlay) and return a unified diff.",
                     "parameters": [
                         "type": "object",
                         "properties": [
@@ -148,8 +236,63 @@ final class ZeratulMobileToolRuntime: @unchecked Sendable {
             [
                 "type": "function",
                 "function": [
+                    "name": "delete",
+                    "description": "Delete a file in the CoW overlay (records a whiteout without mutating the immutable base pack).",
+                    "parameters": [
+                        "type": "object",
+                        "properties": [
+                            "path": ["type": "string", "description": "Relative file path to delete"]
+                        ],
+                        "required": ["path"]
+                    ]
+                ]
+            ],
+            [
+                "type": "function",
+                "function": [
+                    "name": "repo_diff",
+                    "description": "Show all local Copy-on-Write edits (modified, added, deleted files) as unified git diffs against base HEAD.",
+                    "parameters": [
+                        "type": "object",
+                        "properties": [
+                            "path": ["type": "string", "description": "Optional relative file or directory filter"]
+                        ]
+                    ]
+                ]
+            ],
+            [
+                "type": "function",
+                "function": [
+                    "name": "repo_reset",
+                    "description": "Reset a single file (or the entire CoW overlay if path is omitted) back to clean base HEAD.",
+                    "parameters": [
+                        "type": "object",
+                        "properties": [
+                            "path": ["type": "string", "description": "Optional relative file path; omit to reset entire overlay"]
+                        ]
+                    ]
+                ]
+            ],
+            [
+                "type": "function",
+                "function": [
+                    "name": "github_sync",
+                    "description": "Sync any public GitHub repository into an on-device OARP1 pack in 1 HTTP request (or incremental compare delta if already mounted).",
+                    "parameters": [
+                        "type": "object",
+                        "properties": [
+                            "repo": ["type": "string", "description": "GitHub repository in 'owner/repo' format (e.g. 'OpenAgentsInc/openagents')"],
+                            "ref": ["type": "string", "description": "Optional branch, tag, or commit SHA (default 'HEAD')"]
+                        ],
+                        "required": ["repo"]
+                    ]
+                ]
+            ],
+            [
+                "type": "function",
+                "function": [
                     "name": "js_eval",
-                    "description": "Evaluate sandboxed JavaScript in iOS JavaScriptCore for exact math, JSON, or logic.",
+                    "description": "Evaluate sandboxed Code-Mode JavaScript in iOS JavaScriptCore. Exposes read-only `repo` API (`repo.info()`, `repo.list(path)`, `repo.glob(pat)`, `repo.read(path)`, `repo.grep(pat, path)`, `repo.commits(n)`, `repo.diff()`) for multi-file analysis in a single tool call.",
                     "parameters": [
                         "type": "object",
                         "properties": [
@@ -163,7 +306,7 @@ final class ZeratulMobileToolRuntime: @unchecked Sendable {
                 "type": "function",
                 "function": [
                     "name": "device_status",
-                    "description": "Inspect live iPhone/iPad Jetsam memory headroom, thermal state, S1 Zealot, and paired Mac status.",
+                    "description": "Inspect live iPhone/iPad Jetsam memory headroom, thermal state, S1 Zealot, active mounted repo, and paired Mac status.",
                     "parameters": ["type": "object", "properties": [:]]
                 ]
             ],
@@ -171,7 +314,7 @@ final class ZeratulMobileToolRuntime: @unchecked Sendable {
                 "type": "function",
                 "function": [
                     "name": "web_fetch",
-                    "description": "Fetch a read-only public HTTPS URL and return plain text (max 8 KB).",
+                    "description": "Fetch a read-only public HTTPS URL and return plain text (max 6 KB).",
                     "parameters": [
                         "type": "object",
                         "properties": [
@@ -192,6 +335,27 @@ final class ZeratulMobileToolRuntime: @unchecked Sendable {
         activeS2Label: String
     ) async -> ToolResult {
         switch name.lowercased() {
+        case "repo_map", "map":
+            let rel = (arguments["path"] as? String)
+            let query = (arguments["query"] as? String)
+            return executeRepoMap(pathPrefix: rel, query: query)
+        case "repo_log", "git_log", "log", "commits":
+            let limit = (arguments["limit"] as? Int) ?? (arguments["count"] as? Int) ?? 15
+            let pathFilter = (arguments["path"] as? String) ?? (arguments["filter"] as? String)
+            return executeRepoLog(limit: limit, pathFilter: pathFilter)
+        case "repo_diff", "git_diff", "diff":
+            let rel = (arguments["path"] as? String)
+            return executeRepoDiff(filterPath: rel)
+        case "repo_reset", "reset":
+            let rel = (arguments["path"] as? String)
+            return executeRepoReset(path: rel)
+        case "delete", "rm", "delete_file":
+            let rel = (arguments["path"] as? String) ?? (arguments["file_path"] as? String) ?? ""
+            return executeDelete(relPath: rel)
+        case "github_sync", "sync_repo", "sync":
+            let repo = (arguments["repo"] as? String) ?? (arguments["repository"] as? String) ?? ""
+            let ref = (arguments["ref"] as? String) ?? (arguments["branch"] as? String)
+            return await executeGitHubSync(repo: repo, ref: ref)
         case "list_dir", "ls", "list":
             let rel = (arguments["path"] as? String) ?? "."
             return executeListDir(relPath: rel)
@@ -200,8 +364,8 @@ final class ZeratulMobileToolRuntime: @unchecked Sendable {
             let sLine = (arguments["start_line"] as? Int) ?? (arguments["startLine"] as? Int)
             let eLine = (arguments["end_line"] as? Int) ?? (arguments["endLine"] as? Int)
             return executeRead(relPath: rel, startLine: sLine, endLine: eLine)
-        case "glob":
-            let pat = (arguments["pattern"] as? String) ?? "*"
+        case "glob", "find_files":
+            let pat = (arguments["pattern"] as? String) ?? (arguments["query"] as? String) ?? "*"
             return executeGlob(pattern: pat)
         case "grep", "grep_search", "rg":
             let pat = (arguments["pattern"] as? String) ?? (arguments["query"] as? String) ?? ""
@@ -235,41 +399,205 @@ final class ZeratulMobileToolRuntime: @unchecked Sendable {
 
     /// Compact Qwen3 native `<tools>` XML declaration for on-device multi-round `<tool_call>` loops.
     static var qwen3ToolCatalogPrompt: String {
-        """
+        qwen3ToolCatalogPrompt(hasRepoPack: true)
+    }
+
+    var activeQwen3ToolCatalogPrompt: String {
+        Self.qwen3ToolCatalogPrompt(hasRepoPack: repoWorkspace.hasMountedPack)
+    }
+
+    static func qwen3ToolCatalogPrompt(hasRepoPack: Bool) -> String {
+        if !hasRepoPack {
+            return """
+            # Tools
+            You may call one or more functions inside <tools></tools>:
+            <tools>
+            {"type":"function","function":{"name":"list_dir","description":"List workspace files (path '.')","parameters":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}}}
+            {"type":"function","function":{"name":"read","description":"Read a workspace file","parameters":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}}}
+            {"type":"function","function":{"name":"grep","description":"Search text across files","parameters":{"type":"object","properties":{"pattern":{"type":"string"},"path":{"type":"string"}},"required":["pattern"]}}}
+            {"type":"function","function":{"name":"write","description":"Write a workspace file","parameters":{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}}}
+            {"type":"function","function":{"name":"edit","description":"Replace old_text with new_text","parameters":{"type":"object","properties":{"path":{"type":"string"},"old_text":{"type":"string"},"new_text":{"type":"string"}},"required":["path","old_text","new_text"]}}}
+            {"type":"function","function":{"name":"js_eval","description":"Run sandboxed JavaScript","parameters":{"type":"object","properties":{"code":{"type":"string"}},"required":["code"]}}}
+            {"type":"function","function":{"name":"device_status","description":"Inspect live iOS status","parameters":{"type":"object","properties":{}}}}
+            {"type":"function","function":{"name":"web_fetch","description":"Fetch HTTPS URL","parameters":{"type":"object","properties":{"url":{"type":"string"}},"required":["url"]}}}
+            </tools>
+            For each call, emit:
+            <tool_call>
+            {"name": "<function-name>", "arguments": {<args>}}
+            </tool_call>
+            """
+        }
+        return """
         # Tools
-        You may call one or more functions to assist with the user query.
-        You are provided with function signatures within <tools></tools> XML tags:
+        You may call one or more functions inside <tools></tools>:
         <tools>
-        {"type":"function","function":{"name":"list_dir","description":"List files in the iOS sandbox workspace (use path '.')","parameters":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}}}
-        {"type":"function","function":{"name":"read","description":"Read a UTF-8 file from the workspace","parameters":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}}}
-        {"type":"function","function":{"name":"grep","description":"Search text across workspace files","parameters":{"type":"object","properties":{"pattern":{"type":"string"},"path":{"type":"string"}},"required":["pattern"]}}}
-        {"type":"function","function":{"name":"write","description":"Create or overwrite a workspace file","parameters":{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}}}
-        {"type":"function","function":{"name":"edit","description":"Replace exact old_text with new_text in a workspace file","parameters":{"type":"object","properties":{"path":{"type":"string"},"old_text":{"type":"string"},"new_text":{"type":"string"}},"required":["path","old_text","new_text"]}}}
-        {"type":"function","function":{"name":"js_eval","description":"Run sandboxed JavaScript in JavaScriptCore for exact math or logic","parameters":{"type":"object","properties":{"code":{"type":"string"}},"required":["code"]}}}
-        {"type":"function","function":{"name":"device_status","description":"Inspect live iOS Jetsam RAM, thermal state, S1 Zealot, S1.5 Dragoon, and S2 Metal status","parameters":{"type":"object","properties":{}}}}
-        {"type":"function","function":{"name":"web_fetch","description":"Fetch a read-only HTTPS URL","parameters":{"type":"object","properties":{"url":{"type":"string"}},"required":["url"]}}}
+        {"type":"function","function":{"name":"repo_map","description":"Repo dirs & symbols (opt path,query)","parameters":{"type":"object","properties":{"path":{"type":"string"},"query":{"type":"string"}}}}}
+        {"type":"function","function":{"name":"repo_log","description":"Recent git commits (opt limit,path)","parameters":{"type":"object","properties":{"limit":{"type":"integer"},"path":{"type":"string"}}}}}
+        {"type":"function","function":{"name":"list_dir","description":"List repo dir (path '.')","parameters":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}}}
+        {"type":"function","function":{"name":"glob","description":"Find repo files by glob/fuzzy","parameters":{"type":"object","properties":{"pattern":{"type":"string"}},"required":["pattern"]}}}
+        {"type":"function","function":{"name":"read","description":"Read file (opt start_line,end_line)","parameters":{"type":"object","properties":{"path":{"type":"string"},"start_line":{"type":"integer"},"end_line":{"type":"integer"}},"required":["path"]}}}
+        {"type":"function","function":{"name":"grep","description":"Search across all repo files","parameters":{"type":"object","properties":{"pattern":{"type":"string"},"path":{"type":"string"}},"required":["pattern"]}}}
+        {"type":"function","function":{"name":"write","description":"Write file in CoW overlay","parameters":{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}}}
+        {"type":"function","function":{"name":"edit","description":"Replace old_text with new_text (CoW)","parameters":{"type":"object","properties":{"path":{"type":"string"},"old_text":{"type":"string"},"new_text":{"type":"string"}},"required":["path","old_text","new_text"]}}}
+        {"type":"function","function":{"name":"repo_diff","description":"Unified diff of CoW edits","parameters":{"type":"object","properties":{"path":{"type":"string"}}}}}
+        {"type":"function","function":{"name":"repo_reset","description":"Reset file/overlay to HEAD","parameters":{"type":"object","properties":{"path":{"type":"string"}}}}}
+        {"type":"function","function":{"name":"github_sync","description":"Sync GitHub owner/repo (1 HTTP)","parameters":{"type":"object","properties":{"repo":{"type":"string"},"ref":{"type":"string"}},"required":["repo"]}}}
+        {"type":"function","function":{"name":"js_eval","description":"JS with read-only repo.* API","parameters":{"type":"object","properties":{"code":{"type":"string"}},"required":["code"]}}}
         </tools>
-        For each function call, return a json object with function name and arguments within <tool_call></tool_call> XML tags:
+        For each call, emit:
         <tool_call>
         {"name": "<function-name>", "arguments": {<args>}}
         </tool_call>
         """
     }
 
+    /// Returns prioritized candidate file paths for S1 Zealot `select` cartridge routing.
     func workspaceFileNames() -> [String] {
+        if repoWorkspace.hasMountedPack {
+            let all = repoWorkspace.allActiveFilePaths()
+            let allSet = Set(all)
+            var out: [String] = []
+            var seen = Set<String>()
+
+            func add(_ p: String) {
+                if allSet.contains(p), seen.insert(p).inserted, out.count < 160 {
+                    out.append(p)
+                }
+            }
+
+            // 1. Anchor guides & top-level docs
+            for anchor in ["AGENTS.md", "README.md", "package.json", "docs/README.md"] {
+                add(anchor)
+            }
+            // 2. Files touched in the latest 15 commits
+            for c in repoWorkspace.recentCommitsRaw(limit: 15) {
+                if let files = c["files"] as? [String] {
+                    for f in files { add(f) }
+                }
+            }
+            // 3. Key Psionic Mobile + Psionic Code + Agent sources
+            for prefix in [
+                "apps/psionic-mobile/ios/Sources/",
+                "apps/psionic-code/src/",
+                "packages/agent/src/"
+            ] {
+                for p in all where p.hasPrefix(prefix) {
+                    add(p)
+                    if out.count >= 160 { return out }
+                }
+            }
+            for p in all {
+                add(p)
+                if out.count >= 160 { break }
+            }
+            return out
+        }
         let items = (try? FileManager.default.contentsOfDirectory(atPath: workspaceRoot.path)) ?? []
         return items.filter { !$0.hasPrefix(".") }.sorted()
     }
 
+    // MARK: - Repository Tools (`OARP1` + CoW Overlay)
+
+    private func executeRepoMap(pathPrefix: String?, query: String?) -> ToolResult {
+        guard repoWorkspace.hasMountedPack else {
+            return executeListDir(relPath: pathPrefix ?? ".")
+        }
+        let text = repoWorkspace.repoMap(pathPrefix: pathPrefix, query: query, maxEntries: 55)
+        return ToolResult(ok: true, preview: String(text.prefix(800)), content: text, filePath: nil)
+    }
+
+    private func executeRepoLog(limit: Int, pathFilter: String?) -> ToolResult {
+        guard repoWorkspace.hasMountedPack else {
+            return ToolResult(ok: false, preview: "No git repo pack mounted", content: "No git repository pack is mounted. Use `github_sync` to mount one.", filePath: nil)
+        }
+        let text = repoWorkspace.repoLog(limit: limit, pathFilter: pathFilter)
+        return ToolResult(ok: true, preview: String(text.prefix(800)), content: text, filePath: nil)
+    }
+
+    private func executeRepoDiff(filterPath: String?) -> ToolResult {
+        guard repoWorkspace.hasMountedPack else {
+            return ToolResult(ok: true, preview: "No mounted repo pack", content: "No mounted repo pack (using plain folder workspace).", filePath: nil)
+        }
+        let diff = repoWorkspace.computeWorkspaceDiff(filterPath: filterPath)
+        if diff.changedFiles == 0 {
+            return ToolResult(ok: true, preview: diff.summary, content: diff.summary, filePath: nil)
+        }
+        let combined = "# Changed files (\(diff.changedFiles))\n\(diff.summary)\n\n\(diff.patch)"
+        return ToolResult(ok: true, preview: String(combined.prefix(900)), content: combined, filePath: filterPath)
+    }
+
+    private func executeRepoReset(path: String?) -> ToolResult {
+        guard repoWorkspace.hasMountedPack else {
+            return ToolResult(ok: false, preview: "No mounted repo pack", content: "No mounted repo pack to reset.", filePath: nil)
+        }
+        let msg = repoWorkspace.reset(rawPath: path)
+        return ToolResult(ok: true, preview: msg, content: msg, filePath: path)
+    }
+
+    private func executeDelete(relPath: String) -> ToolResult {
+        if repoWorkspace.hasMountedPack {
+            do {
+                let diff = try repoWorkspace.deleteFile(relPath)
+                return ToolResult(ok: true, preview: diff, content: diff, filePath: relPath)
+            } catch {
+                return ToolResult(ok: false, preview: error.localizedDescription, content: error.localizedDescription, filePath: relPath)
+            }
+        }
+        guard !relPath.isEmpty, let fileUrl = resolveWorkspacePath(relPath) else {
+            return ToolResult(ok: false, preview: "Invalid workspace path", content: "Invalid path: \(relPath)", filePath: nil)
+        }
+        do {
+            try FileManager.default.removeItem(at: fileUrl)
+            return ToolResult(ok: true, preview: "Deleted \(relPath)", content: "Deleted \(relPath)", filePath: relPath)
+        } catch {
+            return ToolResult(ok: false, preview: error.localizedDescription, content: error.localizedDescription, filePath: relPath)
+        }
+    }
+
+    private func executeGitHubSync(repo: String, ref: String?) async -> ToolResult {
+        let trimmed = repo.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return ToolResult(ok: false, preview: "Missing 'repo' (owner/repo)", content: "Specify a GitHub repo like 'OpenAgentsInc/openagents'.", filePath: nil)
+        }
+        do {
+            let report = try await repoWorkspace.syncGitHubRepo(ownerRepo: trimmed, ref: ref)
+            let msg = "Synced `\(report.repo)@\(report.shortSha)` (`\(report.branch)`) — \(report.fileCount) files, \(report.commitCount) recent commits via \(report.httpRequests) HTTP request(s) (`\(report.mode)`)."
+            return ToolResult(ok: true, preview: msg, content: msg, filePath: nil)
+        } catch {
+            return ToolResult(ok: false, preview: "GitHub sync failed: \(error.localizedDescription)", content: error.localizedDescription, filePath: nil)
+        }
+    }
+
+    // MARK: - Core File & Search Tools (CoW Repo Pack with Fallback)
+
     private func executeListDir(relPath: String) -> ToolResult {
         let trimmed = relPath.trimmingCharacters(in: .whitespacesAndNewlines)
         var targetRel = trimmed.isEmpty ? "." : trimmed
-        if let candidate = resolveWorkspacePath(targetRel),
-           !FileManager.default.fileExists(atPath: candidate.path),
-           (targetRel.lowercased() == "workspace" || targetRel.lowercased() == "default" || targetRel == "~")
-        {
+        if targetRel.lowercased() == "workspace" || targetRel.lowercased() == "default" || targetRel == "~" {
             targetRel = "."
         }
+
+        if repoWorkspace.hasMountedPack {
+            guard let items = repoWorkspace.listDirectory(targetRel) else {
+                return ToolResult(ok: false, preview: "Directory not found: '\(relPath)'", content: "Directory not found or invalid path: \(relPath)", filePath: nil)
+            }
+            var lines: [String] = []
+            for item in items.prefix(100) {
+                if item.isDir {
+                    lines.append("\(item.name)/ (\(item.size) files)")
+                } else if let tag = item.statusTag {
+                    lines.append("[\(tag)] \(item.name) (\(item.size) B)")
+                } else {
+                    lines.append("\(item.name) (\(item.size) B)")
+                }
+            }
+            if items.count > 100 {
+                lines.append("... (+\(items.count - 100) more entries)")
+            }
+            let text = lines.isEmpty ? "(empty directory)" : lines.joined(separator: "\n")
+            return ToolResult(ok: true, preview: String(text.prefix(800)), content: text, filePath: nil)
+        }
+
         guard let dirUrl = resolveWorkspacePath(targetRel) else {
             return ToolResult(ok: false, preview: "Path escapes iOS workspace sandbox", content: "Path escapes workspace sandbox.", filePath: nil)
         }
@@ -293,10 +621,22 @@ final class ZeratulMobileToolRuntime: @unchecked Sendable {
     }
 
     private func executeRead(relPath: String, startLine: Int?, endLine: Int?) -> ToolResult {
-        guard !relPath.isEmpty, let fileUrl = resolveWorkspacePath(relPath) else {
+        guard !relPath.isEmpty else {
             return ToolResult(ok: false, preview: "Invalid workspace path", content: "Invalid path: \(relPath)", filePath: nil)
         }
-        guard let raw = try? String(contentsOf: fileUrl, encoding: .utf8) else {
+        let rawText: String?
+        if repoWorkspace.hasMountedPack {
+            guard RepoPackWorkspace.normalizeRelativePath(relPath) != nil else {
+                return ToolResult(ok: false, preview: "Path escapes workspace sandbox", content: "Invalid path: \(relPath)", filePath: nil)
+            }
+            rawText = repoWorkspace.readFile(relPath)
+        } else {
+            guard let fileUrl = resolveWorkspacePath(relPath) else {
+                return ToolResult(ok: false, preview: "Invalid workspace path", content: "Invalid path: \(relPath)", filePath: nil)
+            }
+            rawText = try? String(contentsOf: fileUrl, encoding: .utf8)
+        }
+        guard let raw = rawText else {
             return ToolResult(ok: false, preview: "File not found: \(relPath)", content: "File not found: \(relPath)", filePath: relPath)
         }
         let allLines = raw.components(separatedBy: "\n")
@@ -305,11 +645,19 @@ final class ZeratulMobileToolRuntime: @unchecked Sendable {
         guard s <= e else {
             return ToolResult(ok: true, preview: "(empty range)", content: "", filePath: relPath)
         }
-        let numbered = (s...e).map { i in "\(i): \(allLines[i - 1])" }.joined(separator: "\n")
+        var numbered = (s...e).map { i in "\(i): \(allLines[i - 1])" }.joined(separator: "\n")
+        if e < allLines.count {
+            numbered += "\n... (\(allLines.count - e) more lines; total \(allLines.count) lines)"
+        }
         return ToolResult(ok: true, preview: String(numbered.prefix(900)), content: numbered, filePath: relPath)
     }
 
     private func executeGlob(pattern: String) -> ToolResult {
+        if repoWorkspace.hasMountedPack {
+            let hits = repoWorkspace.glob(pattern: pattern, limit: 100)
+            let out = hits.isEmpty ? "(no matches)" : hits.joined(separator: "\n")
+            return ToolResult(ok: true, preview: String(out.prefix(800)), content: out, filePath: nil)
+        }
         let fm = FileManager.default
         guard let en = fm.enumerator(at: workspaceRoot, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles]) else {
             return ToolResult(ok: false, preview: "Failed to enumerate workspace", content: "", filePath: nil)
@@ -330,8 +678,25 @@ final class ZeratulMobileToolRuntime: @unchecked Sendable {
     }
 
     private func executeGrep(pattern: String, relPath: String) -> ToolResult {
-        guard !pattern.isEmpty, let baseUrl = resolveWorkspacePath(relPath) else {
-            return ToolResult(ok: false, preview: "Invalid grep arguments", content: "Invalid grep pattern or path.", filePath: nil)
+        guard !pattern.isEmpty else {
+            return ToolResult(ok: false, preview: "Invalid grep arguments", content: "Invalid grep pattern.", filePath: nil)
+        }
+        if repoWorkspace.hasMountedPack {
+            let pathPrefix = (relPath.isEmpty || relPath == ".") ? nil : relPath
+            let res = repoWorkspace.grep(pattern: pattern, pathPrefix: pathPrefix, maxHits: 60)
+            if res.hits.isEmpty {
+                let msg = "No matches for '\(pattern)' (scanned \(res.scannedFiles) files)"
+                return ToolResult(ok: true, preview: msg, content: msg, filePath: nil)
+            }
+            var out = res.hits.joined(separator: "\n")
+            if res.truncated {
+                out += "\n... (\(res.totalMatches) total matches across \(res.scannedFiles) files)"
+            }
+            return ToolResult(ok: true, preview: String(out.prefix(900)), content: out, filePath: nil)
+        }
+
+        guard let baseUrl = resolveWorkspacePath(relPath) else {
+            return ToolResult(ok: false, preview: "Invalid grep arguments", content: "Invalid grep path.", filePath: nil)
         }
         let fm = FileManager.default
         let prefix = workspaceRoot.path.hasSuffix("/") ? workspaceRoot.path : (workspaceRoot.path + "/")
@@ -367,6 +732,14 @@ final class ZeratulMobileToolRuntime: @unchecked Sendable {
     }
 
     private func executeWrite(relPath: String, content: String) -> ToolResult {
+        if repoWorkspace.hasMountedPack {
+            do {
+                let diff = try repoWorkspace.writeFile(relPath, content: content)
+                return ToolResult(ok: true, preview: diff, content: diff, filePath: relPath)
+            } catch {
+                return ToolResult(ok: false, preview: "Write failed: \(error.localizedDescription)", content: error.localizedDescription, filePath: relPath)
+            }
+        }
         guard !relPath.isEmpty, let fileUrl = resolveWorkspacePath(relPath) else {
             return ToolResult(ok: false, preview: "Invalid workspace path", content: "Path escapes sandbox: \(relPath)", filePath: nil)
         }
@@ -382,6 +755,14 @@ final class ZeratulMobileToolRuntime: @unchecked Sendable {
     }
 
     private func executeEdit(relPath: String, oldText: String, newText: String) -> ToolResult {
+        if repoWorkspace.hasMountedPack {
+            do {
+                let diff = try repoWorkspace.editFile(relPath, oldText: oldText, newText: newText)
+                return ToolResult(ok: true, preview: diff, content: diff, filePath: relPath)
+            } catch {
+                return ToolResult(ok: false, preview: error.localizedDescription, content: error.localizedDescription, filePath: relPath)
+            }
+        }
         guard !relPath.isEmpty, !oldText.isEmpty, let fileUrl = resolveWorkspacePath(relPath) else {
             return ToolResult(ok: false, preview: "Invalid edit arguments", content: "Invalid path or empty old_text", filePath: nil)
         }
@@ -401,6 +782,8 @@ final class ZeratulMobileToolRuntime: @unchecked Sendable {
         }
     }
 
+    // MARK: - Code-Mode JavaScriptCore (`js_eval` + read-only `repo.*` bridge)
+
     private func executeJsEval(code: String) -> ToolResult {
         let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
@@ -413,12 +796,86 @@ final class ZeratulMobileToolRuntime: @unchecked Sendable {
         ctx.exceptionHandler = { _, exc in
             capturedError = exc?.toString() ?? "JavaScript exception"
         }
+
+        // Capture console.log output
+        var logs: [String] = []
+        let logFn: @convention(block) (String) -> Void = { msg in
+            if logs.count < 64 { logs.append(msg) }
+        }
+        ctx.setObject(logFn, forKeyedSubscript: "__psionicLog" as NSString)
+        ctx.evaluateScript("var console = { log: function() { __psionicLog(Array.prototype.slice.call(arguments).map(function(a){ return typeof a === 'object' ? JSON.stringify(a) : String(a); }).join(' ')); } };")
+
+        // Inject read-only `repo` Code-Mode API backed by `RepoPackWorkspace`
+        let ws = self.repoWorkspace
+        let infoFn: @convention(block) () -> [String: Any] = {
+            let s = ws.currentSummary()
+            return [
+                "repo": s.repo,
+                "branch": s.branch,
+                "shortSha": s.shortSha,
+                "fileCount": s.fileCount,
+                "totalLines": s.totalLines,
+                "modified": s.modifiedCount,
+                "added": s.addedCount,
+                "deleted": s.deletedCount,
+                "isDemoPack": s.isDemoPack
+            ]
+        }
+        let listFn: @convention(block) (String) -> [String] = { path in
+            let p = path.isEmpty ? "." : path
+            return (ws.listDirectory(p) ?? []).prefix(120).map { item in
+                item.isDir ? "\(item.name)/" : item.name
+            }
+        }
+        let globFn: @convention(block) (String) -> [String] = { pat in
+            ws.glob(pattern: pat, limit: 150)
+        }
+        let readFn: @convention(block) (String) -> String = { path in
+            String((ws.readFile(path) ?? "").prefix(128_000))
+        }
+        let grepFn: @convention(block) (String, String) -> [String] = { pat, path in
+            let prefix = (path.isEmpty || path == "." || path == "undefined") ? nil : path
+            return ws.grep(pattern: pat, pathPrefix: prefix, maxHits: 80).hits
+        }
+        let commitsFn: @convention(block) (Int) -> [[String: Any]] = { limit in
+            ws.recentCommitsRaw(limit: limit > 0 ? limit : 20)
+        }
+        let diffFn: @convention(block) () -> String = {
+            let d = ws.computeWorkspaceDiff()
+            return d.changedFiles == 0 ? d.summary : d.patch
+        }
+
+        if let repoObj = JSValue(newObjectIn: ctx) {
+            repoObj.setObject(infoFn, forKeyedSubscript: "info" as NSString)
+            repoObj.setObject(listFn, forKeyedSubscript: "list" as NSString)
+            repoObj.setObject(globFn, forKeyedSubscript: "glob" as NSString)
+            repoObj.setObject(readFn, forKeyedSubscript: "read" as NSString)
+            repoObj.setObject(grepFn, forKeyedSubscript: "grep" as NSString)
+            repoObj.setObject(commitsFn, forKeyedSubscript: "commits" as NSString)
+            repoObj.setObject(diffFn, forKeyedSubscript: "diff" as NSString)
+            ctx.setObject(repoObj, forKeyedSubscript: "repo" as NSString)
+        }
+
         let val = ctx.evaluateScript(trimmed)
         if let err = capturedError {
             return ToolResult(ok: false, preview: err, content: err, filePath: nil)
         }
-        let rendered = val?.toString() ?? "undefined"
-        return ToolResult(ok: true, preview: rendered, content: rendered, filePath: nil)
+        var rendered = val?.toString() ?? "undefined"
+        if val?.isObject == true && !(val?.isString == true) {
+            if let obj = val?.toObject(),
+               JSONSerialization.isValidJSONObject(obj),
+               let jsonData = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted]),
+               let jsonStr = String(data: jsonData, encoding: .utf8)
+            {
+                rendered = jsonStr
+            }
+        }
+        if !logs.isEmpty {
+            let logText = logs.joined(separator: "\n")
+            rendered = (rendered == "undefined") ? logText : "\(logText)\n\(rendered)"
+        }
+        let clipped = String(rendered.prefix(6_000))
+        return ToolResult(ok: true, preview: String(clipped.prefix(600)), content: clipped, filePath: nil)
     }
 
     private func executeDeviceStatus(pairedHostCount: Int, zealotLoaded: Bool, activeS2Label: String) -> ToolResult {
@@ -447,7 +904,14 @@ final class ZeratulMobileToolRuntime: @unchecked Sendable {
         let s15Label = dgInfo.loaded
             ? "loaded (\(dgInfo.backend), FFN \(dgInfo.ffnWidth))"
             : (OnDeviceDragoonHost.shared.isBundledModelPresent ? "bundled (300M NEON)" : "not bundled")
-        let files = (try? FileManager.default.contentsOfDirectory(atPath: workspaceRoot.path)) ?? []
+        let wsLabel: String
+        if repoWorkspace.hasMountedPack {
+            let rs = repoWorkspace.currentSummary()
+            wsLabel = "\(rs.repo)@\(rs.shortSha) (\(rs.fileCount) files, \(rs.modifiedCount)M \(rs.addedCount)A \(rs.deletedCount)D)"
+        } else {
+            let files = (try? FileManager.default.contentsOfDirectory(atPath: workspaceRoot.path)) ?? []
+            wsLabel = "\(files.count) files (default)"
+        }
         let summary = """
         | Metric | Value |
         |---|---|
@@ -458,10 +922,10 @@ final class ZeratulMobileToolRuntime: @unchecked Sendable {
         | Cloud PQ4A | \(hasCloudAuth ? "logged in" : "log in via •••") |
         | Jetsam / RAM | \(jetsamMb) MB / \(totalRamMb) MB |
         | Thermal State | \(thermalStr) |
-        | Workspace | \(files.count) files (default) |
+        | Repo Sandbox | \(wsLabel) |
         | Paired Macs | \(pairedHostCount) (optional) |
         """
-        return ToolResult(ok: true, preview: "Jetsam \(jetsamMb) MB · Thermal \(thermalStr) · S2 \(activeS2Label)", content: summary, filePath: nil)
+        return ToolResult(ok: true, preview: "Jetsam \(jetsamMb) MB · Thermal \(thermalStr) · \(wsLabel)", content: summary, filePath: nil)
     }
 
     private func executeWebFetch(rawUrl: String) async -> ToolResult {
@@ -493,21 +957,6 @@ final class ZeratulMobileToolRuntime: @unchecked Sendable {
     }
 
     static func buildUnifiedDiff(before: String, after: String) -> String {
-        let oldLines = before.isEmpty ? [] : before.components(separatedBy: "\n")
-        let newLines = after.isEmpty ? [] : after.components(separatedBy: "\n")
-        var out: [String] = []
-        let maxCount = max(oldLines.count, newLines.count)
-        for i in 0..<maxCount {
-            let o = i < oldLines.count ? oldLines[i] : nil
-            let n = i < newLines.count ? newLines[i] : nil
-            if o == n {
-                if let o { out.append(" \(o)") }
-            } else {
-                if let o { out.append("-\(o)") }
-                if let n { out.append("+\(n)") }
-            }
-            if out.count >= 40 { break }
-        }
-        return out.isEmpty ? "+ (no changes)" : out.joined(separator: "\n")
+        RepoPackWorkspace.buildUnifiedDiff(path: "workspace", before: before, after: after, maxLines: 60)
     }
 }

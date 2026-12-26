@@ -1,0 +1,1418 @@
+import Compression
+import CryptoKit
+import Foundation
+
+/// Compressed Repository Pack (`OARP1`) + Wanix-Style Copy-on-Write Overlay Workspace
+/// + Single-Request GitHub Tarball & Compare Delta Sync for Psionic Code Mobile (#15096).
+///
+/// Architecture:
+///   - Immutable Base Layer: single-frame Zstd-compressed `OARP1` binary pack decompressed via
+///     native C11 `pmc_zstd_decompress` into non-backed-up `Caches/PsionicRepoPacks/` and mapped
+///     read-only (`mmap` -> ~0 MiB dirty Jetsam RSS).
+///   - Mutable CoW Overlay: `Documents/Workspaces/<repoKey>/overlay/` + `whiteouts.json`
+///     (Wanix `cowfs` semantics: writes/edits/deletes touch only the tiny overlay, enabling
+///     instant whole-repo unified diffs and `< 1 ms` reset back to clean Base HEAD).
+///   - Minimal-HTTP GitHub Sync: 1 GET to `codeload.github.com/<owner>/<repo>/tar.gz/<ref>`
+///     (in-process RFC 1952 gunzip + POSIX ustar/PAX parser) OR 1 GET to
+///     `/repos/<owner>/<repo>/compare/<baseSha>...<ref>` for incremental delta refresh.
+final class RepoPackWorkspace: @unchecked Sendable {
+    struct CommitRecord: Codable, Equatable {
+        let sha: String
+        let date: String
+        let author: String
+        let subject: String
+        let files: [String]
+    }
+
+    struct FileEntry: Codable, Equatable {
+        let p: String
+        let o: Int
+        let n: Int
+        let l: Int
+        let s: [String]
+    }
+
+    struct PackHeader: Codable {
+        let v: Int
+        let repo: String
+        let branch: String
+        let commitSha: String
+        let shortSha: String
+        let commitDate: String
+        let recentCommits: [CommitRecord]
+        let files: [FileEntry]
+    }
+
+    struct RepoSummary: Equatable {
+        let repo: String
+        let branch: String
+        let commitSha: String
+        let shortSha: String
+        let commitDate: String
+        let fileCount: Int
+        let totalLines: Int
+        let modifiedCount: Int
+        let addedCount: Int
+        let deletedCount: Int
+        let isDemoPack: Bool
+    }
+
+    struct DirListingItem: Equatable {
+        let name: String
+        let isDir: Bool
+        let size: Int
+        let statusTag: String?
+    }
+
+    struct GrepResult {
+        let hits: [String]
+        let scannedFiles: Int
+        let totalMatches: Int
+        let truncated: Bool
+    }
+
+    struct SyncReport {
+        let repo: String
+        let branch: String
+        let shortSha: String
+        let fileCount: Int
+        let commitCount: Int
+        let httpRequests: Int
+        let mode: String
+    }
+
+    private struct ActiveRepoPointer: Codable {
+        let packFileName: String
+        let repoKey: String
+        let isDemoPack: Bool
+    }
+
+    static let magicBytes: [UInt8] = [0x4F, 0x41, 0x52, 0x50, 0x31, 0x00, 0x00, 0x00] // "OARP1\0\0\0"
+    static let maxUnpackedPackBytes: Int = 64 * 1024 * 1024
+    static let maxTarFileBytes: Int = 256 * 1024
+    static let maxTarTotalBytes: Int = 40 * 1024 * 1024
+
+    private let lock = NSLock()
+    let workspacesRoot: URL
+    let cachesRoot: URL
+
+    private var mappedPackData: Data?
+    private var payloadStartOffset: Int = 0
+    private var header: PackHeader?
+    private var baseIndexByPath: [String: FileEntry] = [:]
+    private var currentRepoKey: String = "default"
+    private var isDemoPackMounted: Bool = false
+    private var whiteouts: Set<String> = []
+
+    init(
+        workspacesRoot: URL? = nil,
+        cachesRoot: URL? = nil,
+        autoMountBundledDemo: Bool = true
+    ) {
+        let fm = FileManager.default
+        let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+        let caches = fm.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+
+        let wsRoot = (workspacesRoot ?? docs.appendingPathComponent("Workspaces", isDirectory: true)).standardizedFileURL
+        var pkRoot = (cachesRoot ?? caches.appendingPathComponent("PsionicRepoPacks", isDirectory: true)).standardizedFileURL
+        try? fm.createDirectory(at: wsRoot, withIntermediateDirectories: true)
+        try? fm.createDirectory(at: pkRoot, withIntermediateDirectories: true)
+        var resVals = URLResourceValues()
+        resVals.isExcludedFromBackup = true
+        try? pkRoot.setResourceValues(resVals)
+
+        self.workspacesRoot = wsRoot
+        self.cachesRoot = pkRoot
+
+        if autoMountBundledDemo {
+            if !restoreLastActivePackIfPresent() {
+                _ = mountBundledDemoPack()
+            }
+        }
+    }
+
+    var activeOverlayRoot: URL {
+        workspacesRoot
+            .appendingPathComponent(currentRepoKey, isDirectory: true)
+            .appendingPathComponent("overlay", isDirectory: true)
+    }
+
+    private var whiteoutsFileURL: URL {
+        workspacesRoot
+            .appendingPathComponent(currentRepoKey, isDirectory: true)
+            .appendingPathComponent("whiteouts.json")
+    }
+
+    private var activePointerURL: URL {
+        workspacesRoot.appendingPathComponent("active-repo.json")
+    }
+
+    // MARK: - Pack Mounting & Zstd Decompression (`pmc_zstd_decompress`)
+
+    static func bundledDemoPackURL() -> URL? {
+        if let u = Bundle.main.url(forResource: "openagents-demo", withExtension: "oarp1.zst", subdirectory: "DemoRepo") {
+            return u
+        }
+        if let u = Bundle.main.url(forResource: "openagents-demo.oarp1", withExtension: "zst", subdirectory: "DemoRepo") {
+            return u
+        }
+        if let u = Bundle.main.url(forResource: "openagents-demo.oarp1", withExtension: "zst") {
+            return u
+        }
+        if let res = Bundle.main.resourceURL {
+            for candidate in [
+                res.appendingPathComponent("DemoRepo/openagents-demo.oarp1.zst"),
+                res.appendingPathComponent("openagents-demo.oarp1.zst")
+            ] {
+                if FileManager.default.fileExists(atPath: candidate.path) {
+                    return candidate
+                }
+            }
+        }
+        return nil
+    }
+
+    @discardableResult
+    func mountBundledDemoPack(from explicitUrl: URL? = nil) -> Bool {
+        guard let zstUrl = explicitUrl ?? Self.bundledDemoPackURL() else { return false }
+        return (try? mountCompressedPack(at: zstUrl, isDemoPack: true)) != nil
+    }
+
+    @discardableResult
+    func mountCompressedPack(at zstUrl: URL, isDemoPack: Bool) throws -> RepoSummary {
+        let compressed = try Data(contentsOf: zstUrl, options: [.mappedIfSafe])
+        let digest = SHA256.hash(data: compressed).prefix(8).map { String(format: "%02x", $0) }.joined()
+        let cachedRawName = "pack-\(digest).oarp1"
+        let cachedRawUrl = cachesRoot.appendingPathComponent(cachedRawName)
+
+        if !FileManager.default.fileExists(atPath: cachedRawUrl.path) {
+            let unpacked = try Self.decompressZstdSingleFrame(compressed, maxOutputBytes: Self.maxUnpackedPackBytes)
+            try unpacked.write(to: cachedRawUrl, options: .atomic)
+            var excluded = cachedRawUrl
+            var rv = URLResourceValues()
+            rv.isExcludedFromBackup = true
+            try? excluded.setResourceValues(rv)
+        }
+        return try mountUncompressedPack(at: cachedRawUrl, isDemoPack: isDemoPack)
+    }
+
+    @discardableResult
+    func mountUncompressedPack(at packUrl: URL, isDemoPack: Bool) throws -> RepoSummary {
+        let mapped = try Data(contentsOf: packUrl, options: [.mappedIfSafe])
+        let (parsedHeader, payloadOffset) = try Self.parseOarp1Header(from: mapped)
+
+        var idx: [String: FileEntry] = [:]
+        idx.reserveCapacity(parsedHeader.files.count)
+        for f in parsedHeader.files {
+            idx[f.p] = f
+        }
+
+        let repoKey = Self.sanitizeRepoKey(parsedHeader.repo)
+
+        lock.lock()
+        self.mappedPackData = mapped
+        self.payloadStartOffset = payloadOffset
+        self.header = parsedHeader
+        self.baseIndexByPath = idx
+        self.currentRepoKey = repoKey
+        self.isDemoPackMounted = isDemoPack
+        lock.unlock()
+
+        try? FileManager.default.createDirectory(at: activeOverlayRoot, withIntermediateDirectories: true)
+        loadWhiteoutsLockedSafe()
+        persistActivePointer(packFileName: packUrl.lastPathComponent, repoKey: repoKey, isDemoPack: isDemoPack)
+
+        return currentSummary()
+    }
+
+    private func restoreLastActivePackIfPresent() -> Bool {
+        guard let data = try? Data(contentsOf: activePointerURL),
+              let ptr = try? JSONDecoder().decode(ActiveRepoPointer.self, from: data)
+        else { return false }
+        let packUrl = cachesRoot.appendingPathComponent(ptr.packFileName)
+        guard FileManager.default.fileExists(atPath: packUrl.path) else { return false }
+        // If this was the demo pack, verify bundled demo pack hasn't been updated to a newer commit
+        if ptr.isDemoPack, let bundled = Self.bundledDemoPackURL(),
+           let comp = try? Data(contentsOf: bundled, options: [.mappedIfSafe])
+        {
+            let digest = SHA256.hash(data: comp).prefix(8).map { String(format: "%02x", $0) }.joined()
+            if ptr.packFileName != "pack-\(digest).oarp1" {
+                return false
+            }
+        }
+        return (try? mountUncompressedPack(at: packUrl, isDemoPack: ptr.isDemoPack)) != nil
+    }
+
+    private func persistActivePointer(packFileName: String, repoKey: String, isDemoPack: Bool) {
+        let ptr = ActiveRepoPointer(packFileName: packFileName, repoKey: repoKey, isDemoPack: isDemoPack)
+        if let data = try? JSONEncoder().encode(ptr) {
+            try? data.write(to: activePointerURL, options: .atomic)
+        }
+    }
+
+    static func decompressZstdSingleFrame(_ compressed: Data, maxOutputBytes: Int) throws -> Data {
+        var outPtr: UnsafeMutablePointer<UInt8>?
+        var outLen: Int = 0
+        let status: pmc_zstd_status = compressed.withUnsafeBytes { rawBuf in
+            guard let base = rawBuf.bindMemory(to: UInt8.self).baseAddress else {
+                return PMC_ZSTD_ERR_ARGS
+            }
+            return pmc_zstd_decompress(base, compressed.count, maxOutputBytes, &outPtr, &outLen)
+        }
+        guard status == PMC_ZSTD_OK, let ptr = outPtr else {
+            throw NSError(
+                domain: "RepoPackWorkspace",
+                code: Int(status.rawValue),
+                userInfo: [NSLocalizedDescriptionKey: "Zstd decompression failed (status \(status.rawValue))"]
+            )
+        }
+        defer { pmc_zstd_free(ptr) }
+        return Data(bytes: ptr, count: outLen)
+    }
+
+    static func parseOarp1Header(from data: Data) throws -> (PackHeader, Int) {
+        guard data.count >= 12 else {
+            throw NSError(domain: "RepoPackWorkspace", code: 1, userInfo: [NSLocalizedDescriptionKey: "OARP1 pack truncated"])
+        }
+        let magic = [UInt8](data.subdata(in: 0..<8))
+        guard magic == magicBytes else {
+            throw NSError(domain: "RepoPackWorkspace", code: 2, userInfo: [NSLocalizedDescriptionKey: "Invalid OARP1 magic"])
+        }
+        let headerLen = Int(data[8])
+            | (Int(data[9]) << 8)
+            | (Int(data[10]) << 16)
+            | (Int(data[11]) << 24)
+        guard headerLen > 0, 12 + headerLen <= data.count else {
+            throw NSError(domain: "RepoPackWorkspace", code: 3, userInfo: [NSLocalizedDescriptionKey: "Invalid OARP1 header length"])
+        }
+        let headerData = data.subdata(in: 12..<(12 + headerLen))
+        let parsed = try JSONDecoder().decode(PackHeader.self, from: headerData)
+        return (parsed, 12 + headerLen)
+    }
+
+    static func encodeOarp1(
+        repo: String,
+        branch: String,
+        commitSha: String,
+        commitDate: String,
+        recentCommits: [CommitRecord],
+        files: [(path: String, data: Data)]
+    ) throws -> Data {
+        let sorted = files.sorted { a, b in
+            let ea = (a.path as NSString).pathExtension.lowercased()
+            let eb = (b.path as NSString).pathExtension.lowercased()
+            if ea != eb { return ea < eb }
+            return a.path < b.path
+        }
+
+        var entries: [FileEntry] = []
+        entries.reserveCapacity(sorted.count)
+        var payload = Data()
+        var offset = 0
+
+        for item in sorted {
+            let text = String(data: item.data, encoding: .utf8) ?? ""
+            let lineCount = text.isEmpty ? 0 : text.components(separatedBy: "\n").count
+            let syms = extractSymbols(path: item.path, text: text)
+            entries.append(FileEntry(p: item.path, o: offset, n: item.data.count, l: lineCount, s: syms))
+            payload.append(item.data)
+            offset += item.data.count
+        }
+
+        let shortSha = String(commitSha.prefix(10))
+        let hdr = PackHeader(
+            v: 1,
+            repo: repo,
+            branch: branch,
+            commitSha: commitSha,
+            shortSha: shortSha,
+            commitDate: commitDate,
+            recentCommits: recentCommits,
+            files: entries
+        )
+        let hdrData = try JSONEncoder().encode(hdr)
+        var out = Data(capacity: 12 + hdrData.count + payload.count)
+        out.append(contentsOf: magicBytes)
+        var leLen = UInt32(hdrData.count).littleEndian
+        withUnsafeBytes(of: &leLen) { out.append(contentsOf: $0) }
+        out.append(hdrData)
+        out.append(payload)
+        return out
+    }
+
+    // MARK: - Path Normalization & Confinement
+
+    static func sanitizeRepoKey(_ repo: String) -> String {
+        let cleaned = repo.lowercased().map { ch -> Character in
+            (ch.isASCII && (ch.isLetter || ch.isNumber || ch == "-" || ch == "_")) ? ch : "_"
+        }
+        let str = String(cleaned).trimmingCharacters(in: CharacterSet(charactersIn: "_"))
+        return str.isEmpty ? "default" : str
+    }
+
+    static func normalizeRelativePath(_ raw: String, allowRoot: Bool = false) -> String? {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.contains("\0") { return nil }
+        while s.hasPrefix("/") { s.removeFirst() }
+        while s.hasPrefix("./") { s = String(s.dropFirst(2)) }
+        while s.hasSuffix("/") { s.removeLast() }
+        if s.isEmpty || s == "." {
+            return allowRoot ? "" : nil
+        }
+        let parts = s.split(separator: "/", omittingEmptySubsequences: true)
+        var out: [String] = []
+        for part in parts {
+            if part == "." { continue }
+            if part == ".." { return nil }
+            out.append(String(part))
+        }
+        if out.isEmpty { return allowRoot ? "" : nil }
+        return out.joined(separator: "/")
+    }
+
+    private func resolveOverlayURL(forNormalizedPath rel: String) -> URL? {
+        let base = activeOverlayRoot.standardizedFileURL
+        let candidate = base.appendingPathComponent(rel).standardizedFileURL
+        let prefix = base.path.hasSuffix("/") ? base.path : (base.path + "/")
+        if candidate.path.hasPrefix(prefix) {
+            return candidate
+        }
+        return nil
+    }
+
+    // MARK: - Whiteouts Persistence
+
+    private func loadWhiteoutsLockedSafe() {
+        let url = whiteoutsFileURL
+        let loaded: Set<String>
+        if let data = try? Data(contentsOf: url),
+           let arr = try? JSONDecoder().decode([String].self, from: data)
+        {
+            loaded = Set(arr)
+        } else {
+            loaded = []
+        }
+        lock.lock()
+        whiteouts = loaded
+        lock.unlock()
+    }
+
+    private func saveWhiteoutsLocked() {
+        let sorted = whiteouts.sorted()
+        let url = whiteoutsFileURL
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if let data = try? JSONEncoder().encode(sorted) {
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+
+    private func overlayFilesMap() -> [String: URL] {
+        let root = activeOverlayRoot.standardizedFileURL
+        let fm = FileManager.default
+        guard let en = fm.enumerator(
+            at: root,
+            includingPropertiesForKeys: [.isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        ) else { return [:] }
+        let prefix = root.path.hasSuffix("/") ? root.path : (root.path + "/")
+        var map: [String: URL] = [:]
+        for case let url as URL in en {
+            if (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true {
+                let p = url.standardizedFileURL.path
+                if p.hasPrefix(prefix) {
+                    map[String(p.dropFirst(prefix.count))] = url
+                }
+            }
+        }
+        return map
+    }
+
+    // MARK: - Summary & Inspection
+
+    var hasMountedPack: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return header != nil
+    }
+
+    func currentSummary() -> RepoSummary {
+        lock.lock()
+        let hdr = header
+        let baseIdx = baseIndexByPath
+        let wh = whiteouts
+        let demo = isDemoPackMounted
+        lock.unlock()
+
+        let ov = overlayFilesMap()
+        var mod = 0
+        var add = 0
+        for p in ov.keys {
+            if baseIdx[p] != nil { mod += 1 } else { add += 1 }
+        }
+        var del = 0
+        for p in wh where baseIdx[p] != nil && ov[p] == nil {
+            del += 1
+        }
+        let totalBaseLines = hdr?.files.reduce(0) { $0 + $1.l } ?? 0
+        let activeCount = max(0, baseIdx.count - del + add)
+        return RepoSummary(
+            repo: hdr?.repo ?? "local/default",
+            branch: hdr?.branch ?? "main",
+            commitSha: hdr?.commitSha ?? "",
+            shortSha: hdr?.shortSha ?? "local",
+            commitDate: hdr?.commitDate ?? "",
+            fileCount: activeCount,
+            totalLines: totalBaseLines,
+            modifiedCount: mod,
+            addedCount: add,
+            deletedCount: del,
+            isDemoPack: demo
+        )
+    }
+
+    func allActiveFilePaths() -> [String] {
+        lock.lock()
+        let baseKeys = Array(baseIndexByPath.keys)
+        let wh = whiteouts
+        lock.unlock()
+
+        let ov = overlayFilesMap()
+        var all = Set<String>()
+        all.reserveCapacity(baseKeys.count + ov.count)
+        for p in baseKeys where !wh.contains(p) {
+            all.insert(p)
+        }
+        for p in ov.keys {
+            all.insert(p)
+        }
+        return all.sorted()
+    }
+
+    // MARK: - CoW File Operations
+
+    private func readBaseData(forNormalizedPath rel: String) -> Data? {
+        lock.lock()
+        guard let mapped = mappedPackData,
+              let entry = baseIndexByPath[rel]
+        else {
+            lock.unlock()
+            return nil
+        }
+        let start = payloadStartOffset + entry.o
+        let end = start + entry.n
+        lock.unlock()
+        guard start >= 0, end <= mapped.count, start <= end else { return nil }
+        return mapped.subdata(in: start..<end)
+    }
+
+    func readFile(_ rawPath: String) -> String? {
+        guard let rel = Self.normalizeRelativePath(rawPath) else { return nil }
+        if let ovUrl = resolveOverlayURL(forNormalizedPath: rel),
+           FileManager.default.fileExists(atPath: ovUrl.path),
+           let s = try? String(contentsOf: ovUrl, encoding: .utf8)
+        {
+            return s
+        }
+        lock.lock()
+        let isDeleted = whiteouts.contains(rel)
+        lock.unlock()
+        if isDeleted { return nil }
+        guard let baseData = readBaseData(forNormalizedPath: rel) else { return nil }
+        return String(data: baseData, encoding: .utf8)
+    }
+
+    func listDirectory(_ rawPath: String) -> [DirListingItem]? {
+        guard let rel = Self.normalizeRelativePath(rawPath, allowRoot: true) else { return nil }
+
+        lock.lock()
+        let baseIdx = baseIndexByPath
+        let wh = whiteouts
+        lock.unlock()
+
+        let ov = overlayFilesMap()
+        let prefix = rel.isEmpty ? "" : (rel + "/")
+
+        var dirs: [String: Int] = [:]
+        var files: [String: (size: Int, tag: String?)] = [:]
+
+        func consider(path p: String, size: Int, tag: String?) {
+            if !prefix.isEmpty {
+                guard p.hasPrefix(prefix) else { return }
+            }
+            let tail = prefix.isEmpty ? p : String(p.dropFirst(prefix.count))
+            if tail.isEmpty { return }
+            if let slash = tail.firstIndex(of: "/") {
+                let dName = String(tail[..<slash])
+                dirs[dName, default: 0] += 1
+            } else {
+                files[tail] = (size: size, tag: tag)
+            }
+        }
+
+        for (p, entry) in baseIdx where !wh.contains(p) && ov[p] == nil {
+            consider(path: p, size: entry.n, tag: nil)
+        }
+        for (p, url) in ov {
+            let sz = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            let tag = baseIdx[p] != nil ? "M" : "A"
+            consider(path: p, size: sz, tag: tag)
+        }
+
+        if !rel.isEmpty && dirs.isEmpty && files.isEmpty {
+            return nil
+        }
+
+        var items: [DirListingItem] = []
+        for (d, count) in dirs.sorted(by: { $0.key.lowercased() < $1.key.lowercased() }) {
+            items.append(DirListingItem(name: d, isDir: true, size: count, statusTag: nil))
+        }
+        for (f, info) in files.sorted(by: { $0.key.lowercased() < $1.key.lowercased() }) {
+            items.append(DirListingItem(name: f, isDir: false, size: info.size, statusTag: info.tag))
+        }
+        return items
+    }
+
+    func writeFile(_ rawPath: String, content: String) throws -> String {
+        guard let rel = Self.normalizeRelativePath(rawPath),
+              let ovUrl = resolveOverlayURL(forNormalizedPath: rel)
+        else {
+            throw NSError(domain: "RepoPackWorkspace", code: 403, userInfo: [NSLocalizedDescriptionKey: "Path escapes workspace sandbox: \(rawPath)"])
+        }
+        let previous = readFile(rel) ?? ""
+        try FileManager.default.createDirectory(at: ovUrl.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try content.write(to: ovUrl, atomically: true, encoding: .utf8)
+
+        lock.lock()
+        if whiteouts.remove(rel) != nil {
+            saveWhiteoutsLocked()
+        }
+        lock.unlock()
+
+        return Self.buildUnifiedDiff(path: rel, before: previous, after: content)
+    }
+
+    func editFile(_ rawPath: String, oldText: String, newText: String) throws -> String {
+        guard !oldText.isEmpty else {
+            throw NSError(domain: "RepoPackWorkspace", code: 400, userInfo: [NSLocalizedDescriptionKey: "old_text must not be empty"])
+        }
+        guard let rel = Self.normalizeRelativePath(rawPath),
+              let previous = readFile(rel)
+        else {
+            throw NSError(domain: "RepoPackWorkspace", code: 404, userInfo: [NSLocalizedDescriptionKey: "File not found: \(rawPath)"])
+        }
+        guard let range = previous.range(of: oldText) else {
+            throw NSError(domain: "RepoPackWorkspace", code: 422, userInfo: [NSLocalizedDescriptionKey: "Exact old_text not found in \(rel)"])
+        }
+        let updated = previous.replacingCharacters(in: range, with: newText)
+        return try writeFile(rel, content: updated)
+    }
+
+    func deleteFile(_ rawPath: String) throws -> String {
+        guard let rel = Self.normalizeRelativePath(rawPath) else {
+            throw NSError(domain: "RepoPackWorkspace", code: 403, userInfo: [NSLocalizedDescriptionKey: "Path escapes workspace sandbox: \(rawPath)"])
+        }
+        guard let previous = readFile(rel) else {
+            throw NSError(domain: "RepoPackWorkspace", code: 404, userInfo: [NSLocalizedDescriptionKey: "File not found: \(rel)"])
+        }
+        if let ovUrl = resolveOverlayURL(forNormalizedPath: rel),
+           FileManager.default.fileExists(atPath: ovUrl.path)
+        {
+            try? FileManager.default.removeItem(at: ovUrl)
+        }
+        lock.lock()
+        if baseIndexByPath[rel] != nil {
+            whiteouts.insert(rel)
+            saveWhiteoutsLocked()
+        }
+        lock.unlock()
+        return Self.buildUnifiedDiff(path: rel, before: previous, after: "")
+    }
+
+    func reset(rawPath: String? = nil) -> String {
+        let fm = FileManager.default
+        if let raw = rawPath?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            guard let rel = Self.normalizeRelativePath(raw) else {
+                return "Invalid path: \(raw)"
+            }
+            if let ovUrl = resolveOverlayURL(forNormalizedPath: rel), fm.fileExists(atPath: ovUrl.path) {
+                try? fm.removeItem(at: ovUrl)
+            }
+            lock.lock()
+            whiteouts.remove(rel)
+            saveWhiteoutsLocked()
+            lock.unlock()
+            return "Reset `\(rel)` to clean base HEAD."
+        }
+        try? fm.removeItem(at: activeOverlayRoot)
+        try? fm.createDirectory(at: activeOverlayRoot, withIntermediateDirectories: true)
+        lock.lock()
+        whiteouts.removeAll()
+        saveWhiteoutsLocked()
+        lock.unlock()
+        let s = currentSummary()
+        return "Reset entire CoW overlay for `\(s.repo)@\(s.shortSha)` to clean base HEAD."
+    }
+
+    func computeWorkspaceDiff(filterPath: String? = nil) -> (summary: String, patch: String, changedFiles: Int) {
+        lock.lock()
+        let baseIdx = baseIndexByPath
+        let wh = whiteouts
+        lock.unlock()
+
+        let filterRel = filterPath.flatMap { Self.normalizeRelativePath($0, allowRoot: true) } ?? ""
+        let ov = overlayFilesMap()
+
+        var touched = Set<String>()
+        for p in ov.keys { touched.insert(p) }
+        for p in wh where baseIdx[p] != nil { touched.insert(p) }
+
+        let sortedPaths = touched.filter { p in
+            filterRel.isEmpty || p == filterRel || p.hasPrefix(filterRel + "/")
+        }.sorted()
+
+        if sortedPaths.isEmpty {
+            let s = currentSummary()
+            return ("Clean working tree on `\(s.repo)@\(s.shortSha)` (0 modified files).", "", 0)
+        }
+
+        var summaryLines: [String] = []
+        var patchBlocks: [String] = []
+
+        for p in sortedPaths {
+            let baseText = readBaseData(forNormalizedPath: p).flatMap { String(data: $0, encoding: .utf8) }
+            if let ovUrl = ov[p], let afterText = try? String(contentsOf: ovUrl, encoding: .utf8) {
+                let tag = baseText == nil ? "A" : "M"
+                summaryLines.append("\(tag) \(p)")
+                patchBlocks.append(Self.buildUnifiedDiff(path: p, before: baseText ?? "", after: afterText, maxLines: 120))
+            } else if let baseText {
+                summaryLines.append("D \(p)")
+                patchBlocks.append(Self.buildUnifiedDiff(path: p, before: baseText, after: "", maxLines: 60))
+            }
+        }
+        return (summaryLines.joined(separator: "\n"), patchBlocks.joined(separator: "\n\n"), sortedPaths.count)
+    }
+
+    // MARK: - Search, Map & Recent Commits
+
+    func glob(pattern: String, limit: Int = 80) -> [String] {
+        let trimmed = pattern.trimmingCharacters(in: .whitespacesAndNewlines)
+        let all = allActiveFilePaths()
+        if trimmed.isEmpty || trimmed == "*" || trimmed == "**/*" {
+            return Array(all.prefix(limit))
+        }
+        let hasWildcard = trimmed.contains("*") || trimmed.contains("?")
+        if hasWildcard {
+            let regexStr = "^" + NSRegularExpression.escapedPattern(for: trimmed)
+                .replacingOccurrences(of: "\\*\\*/", with: "(?:.*/)?")
+                .replacingOccurrences(of: "\\*\\*", with: ".*")
+                .replacingOccurrences(of: "\\*", with: "[^/]*")
+                .replacingOccurrences(of: "\\?", with: "[^/]") + "$"
+            if let re = try? NSRegularExpression(pattern: regexStr, options: [.caseInsensitive]) {
+                var hits: [String] = []
+                for p in all {
+                    let r = NSRange(location: 0, length: p.utf16.count)
+                    if re.firstMatch(in: p, options: [], range: r) != nil {
+                        hits.append(p)
+                        if hits.count >= limit { break }
+                    }
+                }
+                if !hits.isEmpty { return hits }
+            }
+        }
+
+        // Fallback & substring/fuzzy match ranked via #authority Coax pmc_bridge_fuzzy_score
+        let needle = trimmed.replacingOccurrences(of: "*", with: "")
+        var scored: [(path: String, score: Int64)] = []
+        needle.withCString { qPtr in
+            for p in all {
+                let s = p.withCString { cPtr in pmc_bridge_fuzzy_score(cPtr, qPtr) }
+                if s >= 0 {
+                    scored.append((p, s))
+                }
+            }
+        }
+        scored.sort { a, b in
+            if a.score != b.score { return a.score > b.score }
+            return a.path < b.path
+        }
+        return scored.prefix(limit).map(\.path)
+    }
+
+    func grep(pattern: String, pathPrefix: String? = nil, maxHits: Int = 60) -> GrepResult {
+        let trimmed = pattern.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            return GrepResult(hits: [], scannedFiles: 0, totalMatches: 0, truncated: false)
+        }
+        let cleanPrefix = pathPrefix.flatMap { Self.normalizeRelativePath($0, allowRoot: true) } ?? ""
+        let regex = try? NSRegularExpression(pattern: trimmed, options: [.caseInsensitive])
+        let lowerNeedle = trimmed.lowercased()
+        let isSimpleLiteral = !trimmed.contains(where: { "\\^$.|?*+()[]{}".contains($0) })
+
+        let allPaths = allActiveFilePaths().filter { p in
+            cleanPrefix.isEmpty || p == cleanPrefix || p.hasPrefix(cleanPrefix + "/")
+        }
+
+        var hits: [String] = []
+        var totalMatches = 0
+        var scanned = 0
+
+        for p in allPaths {
+            guard let text = readFile(p) else { continue }
+            scanned += 1
+            if isSimpleLiteral && !text.localizedCaseInsensitiveContains(lowerNeedle) {
+                continue
+            }
+            let lines = text.components(separatedBy: "\n")
+            for (idx, line) in lines.enumerated() {
+                let matched: Bool
+                if isSimpleLiteral {
+                    matched = line.lowercased().contains(lowerNeedle)
+                } else if let regex {
+                    let r = NSRange(location: 0, length: line.utf16.count)
+                    matched = regex.firstMatch(in: line, options: [], range: r) != nil
+                } else {
+                    matched = line.lowercased().contains(lowerNeedle)
+                }
+                if matched {
+                    totalMatches += 1
+                    if hits.count < maxHits {
+                        let snippet = String(line.trimmingCharacters(in: .whitespaces).prefix(180))
+                        hits.append("\(p):\(idx + 1): \(snippet)")
+                    }
+                }
+            }
+        }
+        return GrepResult(hits: hits, scannedFiles: scanned, totalMatches: totalMatches, truncated: totalMatches > hits.count)
+    }
+
+    func repoMap(pathPrefix: String? = nil, query: String? = nil, maxEntries: Int = 55) -> String {
+        lock.lock()
+        let hdr = header
+        let baseIdx = baseIndexByPath
+        lock.unlock()
+
+        let sum = currentSummary()
+        let cleanPrefix = pathPrefix.flatMap { Self.normalizeRelativePath($0, allowRoot: true) } ?? ""
+        let cleanQuery = query?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+
+        var out: [String] = [
+            "# \(sum.repo) @ \(sum.shortSha) (\(sum.branch))",
+            "Files: \(sum.fileCount) · Lines: \(sum.totalLines) · Overlay: \(sum.modifiedCount)M \(sum.addedCount)A \(sum.deletedCount)D"
+        ]
+
+        // Directory counts
+        var dirCounts: [String: Int] = [:]
+        let activePaths = allActiveFilePaths()
+        for p in activePaths {
+            if !cleanPrefix.isEmpty && p != cleanPrefix && !p.hasPrefix(cleanPrefix + "/") { continue }
+            let tail = cleanPrefix.isEmpty ? p : String(p.dropFirst(cleanPrefix.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            let seg = tail.split(separator: "/").prefix(2).joined(separator: "/")
+            let bucket = seg.isEmpty ? "." : seg
+            dirCounts[bucket, default: 0] += 1
+        }
+        if cleanQuery.isEmpty {
+            let topDirs = dirCounts.sorted { a, b in
+                if a.value != b.value { return a.value > b.value }
+                return a.key < b.key
+            }.prefix(16)
+            if !topDirs.isEmpty {
+                out.append("")
+                out.append("## Directories")
+                for (d, c) in topDirs {
+                    out.append("- \(d) (\(c) files)")
+                }
+            }
+        }
+
+        // Symbol-annotated file entries
+        var matchedFiles: [(path: String, lines: Int, symbols: [String])] = []
+        let ov = overlayFilesMap()
+        for p in activePaths {
+            if !cleanPrefix.isEmpty && p != cleanPrefix && !p.hasPrefix(cleanPrefix + "/") { continue }
+            let baseE = baseIdx[p]
+            var syms = baseE?.s ?? []
+            var lineCount = baseE?.l ?? 0
+            if ov[p] != nil, let txt = readFile(p) {
+                lineCount = txt.components(separatedBy: "\n").count
+                syms = Self.extractSymbols(path: p, text: txt)
+            }
+            if !cleanQuery.isEmpty {
+                let pathHit = p.lowercased().contains(cleanQuery)
+                let symHit = syms.contains(where: { $0.lowercased().contains(cleanQuery) })
+                if !pathHit && !symHit { continue }
+            }
+            matchedFiles.append((p, lineCount, syms))
+            if matchedFiles.count >= maxEntries { break }
+        }
+
+        out.append("")
+        out.append("## Files & Symbols\(cleanQuery.isEmpty ? "" : " (query: \(cleanQuery))")")
+        if matchedFiles.isEmpty {
+            out.append("(no matching files)")
+        } else {
+            for item in matchedFiles {
+                if item.symbols.isEmpty {
+                    out.append("- \(item.path) (\(item.lines)L)")
+                } else {
+                    out.append("- \(item.path) (\(item.lines)L): \(item.symbols.prefix(8).joined(separator: ", "))")
+                }
+            }
+        }
+
+        if let recent = hdr?.recentCommits.prefix(3), !recent.isEmpty, cleanQuery.isEmpty {
+            out.append("")
+            out.append("## Latest Commits")
+            for c in recent {
+                out.append("- \(c.sha) \(c.date) \(c.subject)")
+            }
+        }
+        return out.joined(separator: "\n")
+    }
+
+    func repoLog(limit: Int = 20, pathFilter: String? = nil) -> String {
+        lock.lock()
+        let commits = header?.recentCommits ?? []
+        let repo = header?.repo ?? "local/default"
+        lock.unlock()
+
+        let filter = pathFilter?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        let filtered = commits.filter { c in
+            if filter.isEmpty { return true }
+            return c.subject.lowercased().contains(filter)
+                || c.files.contains(where: { $0.lowercased().contains(filter) })
+        }
+        if filtered.isEmpty {
+            return "No recent commits recorded for `\(repo)`\(filter.isEmpty ? "" : " matching '\(filter)'")."
+        }
+        let clipped = filtered.prefix(max(1, min(60, limit)))
+        var lines = ["# Recent commits in \(repo) (showing \(clipped.count) of \(filtered.count))"]
+        for c in clipped {
+            let fileNote = c.files.isEmpty ? "" : " [\(c.files.prefix(3).joined(separator: ", "))]"
+            lines.append("- `\(c.sha)` \(c.date) · \(c.subject)\(fileNote)")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    func recentCommitsRaw(limit: Int = 30) -> [[String: Any]] {
+        lock.lock()
+        let commits = header?.recentCommits ?? []
+        lock.unlock()
+        return commits.prefix(max(1, min(60, limit))).map { c in
+            [
+                "sha": c.sha,
+                "date": c.date,
+                "author": c.author,
+                "subject": c.subject,
+                "files": c.files
+            ]
+        }
+    }
+
+    private func snapshotBaseForDelta() -> ([String: FileEntry], [CommitRecord]) {
+        lock.lock()
+        defer { lock.unlock() }
+        return (baseIndexByPath, header?.recentCommits ?? [])
+    }
+
+    // MARK: - Single-Request GitHub Repo Sync & Delta Refresh
+
+    func syncGitHubRepo(ownerRepo rawRepo: String, ref: String? = nil, token: String? = nil) async throws -> SyncReport {
+        let trimmed = rawRepo
+            .replacingOccurrences(of: "https://github.com/", with: "")
+            .replacingOccurrences(of: "http://github.com/", with: "")
+            .replacingOccurrences(of: ".git", with: "")
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/ \n\t"))
+        let parts = trimmed.split(separator: "/").map(String.init)
+        guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty else {
+            throw NSError(domain: "RepoPackWorkspace", code: 400, userInfo: [NSLocalizedDescriptionKey: "Expected GitHub repo in 'owner/repo' format"])
+        }
+        let normalizedRepo = "\(parts[0])/\(parts[1])"
+        let targetRef = (ref?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? "HEAD"
+
+        var reqCount = 0
+
+        func makeReq(_ url: URL, accept: String? = nil) -> URLRequest {
+            var r = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 45)
+            r.setValue("PsionicCode-iOS/0.7", forHTTPHeaderField: "User-Agent")
+            if let accept { r.setValue(accept, forHTTPHeaderField: "Accept") }
+            if let token, !token.isEmpty {
+                r.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            }
+            return r
+        }
+
+        // Fast path: 1-request incremental compare delta when refreshing the already-mounted repo
+        let current = currentSummary()
+        if current.repo.lowercased() == normalizedRepo.lowercased(),
+           current.commitSha.count == 40
+        {
+            let compareRef = targetRef == "HEAD" ? current.branch : targetRef
+            if let cmpUrl = URL(string: "https://api.github.com/repos/\(normalizedRepo)/compare/\(current.commitSha)...\(compareRef)") {
+                reqCount += 1
+                if let (data, resp) = try? await URLSession.shared.data(for: makeReq(cmpUrl, accept: "application/vnd.github+json")),
+                   (resp as? HTTPURLResponse)?.statusCode == 200,
+                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   let status = obj["status"] as? String
+                {
+                    if status == "identical" {
+                        return SyncReport(
+                            repo: current.repo,
+                            branch: compareRef,
+                            shortSha: current.shortSha,
+                            fileCount: current.fileCount,
+                            commitCount: recentCommitsRaw(limit: 60).count,
+                            httpRequests: reqCount,
+                            mode: "delta-up-to-date"
+                        )
+                    }
+                    let changedFiles = (obj["files"] as? [[String: Any]]) ?? []
+                    let aheadCommits = (obj["commits"] as? [[String: Any]]) ?? []
+                    if !changedFiles.isEmpty && changedFiles.count <= 12 {
+                        var fileMap: [String: Data] = [:]
+                        let (oldBase, oldCommits) = snapshotBaseForDelta()
+                        for p in oldBase.keys {
+                            if let d = readBaseData(forNormalizedPath: p) {
+                                fileMap[p] = d
+                            }
+                        }
+                        var deltaOk = true
+                        for cf in changedFiles {
+                            guard let fname = cf["filename"] as? String,
+                                  let fstatus = cf["status"] as? String
+                            else { continue }
+                            if fstatus == "removed" {
+                                fileMap.removeValue(forKey: fname)
+                            } else if let rawUrlStr = cf["raw_url"] as? String,
+                                      let rawUrl = URL(string: rawUrlStr)
+                            {
+                                reqCount += 1
+                                if let (fData, fResp) = try? await URLSession.shared.data(for: makeReq(rawUrl)),
+                                   (fResp as? HTTPURLResponse)?.statusCode == 200,
+                                   fData.count <= Self.maxTarFileBytes,
+                                   !fData.prefix(4096).contains(0)
+                                {
+                                    fileMap[fname] = fData
+                                } else {
+                                    deltaOk = false
+                                    break
+                                }
+                            }
+                        }
+                        if deltaOk {
+                            let newHeadSha = ((aheadCommits.last?["sha"] as? String) ?? current.commitSha)
+                            var mergedCommits: [CommitRecord] = aheadCommits.reversed().compactMap { c in
+                                let sha = String(((c["sha"] as? String) ?? "").prefix(10))
+                                let commitObj = c["commit"] as? [String: Any]
+                                let msg = ((commitObj?["message"] as? String) ?? "").components(separatedBy: "\n").first ?? ""
+                                let authorObj = commitObj?["author"] as? [String: Any]
+                                let date = String(((authorObj?["date"] as? String) ?? "").prefix(10))
+                                let author = (authorObj?["name"] as? String) ?? ""
+                                guard !sha.isEmpty else { return nil }
+                                return CommitRecord(sha: sha, date: date, author: author, subject: String(msg.prefix(140)), files: [])
+                            }
+                            mergedCommits.append(contentsOf: oldCommits)
+                            mergedCommits = Array(mergedCommits.prefix(60))
+
+                            let packData = try Self.encodeOarp1(
+                                repo: normalizedRepo,
+                                branch: compareRef,
+                                commitSha: newHeadSha,
+                                commitDate: ISO8601DateFormatter().string(from: Date()),
+                                recentCommits: mergedCommits,
+                                files: fileMap.map { ($0.key, $0.value) }
+                            )
+                            let packUrl = cachesRoot.appendingPathComponent("gh-\(Self.sanitizeRepoKey(normalizedRepo))-\(newHeadSha.prefix(10)).oarp1")
+                            try packData.write(to: packUrl, options: .atomic)
+                            let sum = try mountUncompressedPack(at: packUrl, isDemoPack: false)
+                            return SyncReport(
+                                repo: sum.repo,
+                                branch: sum.branch,
+                                shortSha: sum.shortSha,
+                                fileCount: sum.fileCount,
+                                commitCount: mergedCommits.count,
+                                httpRequests: reqCount,
+                                mode: "delta-compare"
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Cold path: 1 single HTTP GET to codeload.github.com tarball!
+        let encodedRef = targetRef.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? targetRef
+        guard let tarUrl = URL(string: "https://codeload.github.com/\(normalizedRepo)/tar.gz/\(encodedRef)") else {
+            throw NSError(domain: "RepoPackWorkspace", code: 400, userInfo: [NSLocalizedDescriptionKey: "Invalid GitHub tarball URL"])
+        }
+        reqCount += 1
+        let (gzData, resp) = try await URLSession.shared.data(for: makeReq(tarUrl))
+        let statusCode = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        guard statusCode >= 200 && statusCode < 300 else {
+            throw NSError(domain: "RepoPackWorkspace", code: statusCode, userInfo: [NSLocalizedDescriptionKey: "GitHub tarball HTTP \(statusCode) for \(normalizedRepo)@\(targetRef)"])
+        }
+
+        let tarBytes = try Self.gunzip(gzData, maxOutputBytes: Self.maxTarTotalBytes * 2)
+        let extracted = Self.extractSourceFilesFromTar(tarBytes)
+
+        // Optional 2nd request: fetch 30 recent commits metadata
+        var recentCommits: [CommitRecord] = []
+        var resolvedSha = targetRef
+        if let commitsUrl = URL(string: "https://api.github.com/repos/\(normalizedRepo)/commits?sha=\(encodedRef)&per_page=30") {
+            reqCount += 1
+            if let (cData, cResp) = try? await URLSession.shared.data(for: makeReq(commitsUrl, accept: "application/vnd.github+json")),
+               (cResp as? HTTPURLResponse)?.statusCode == 200,
+               let arr = try? JSONSerialization.jsonObject(with: cData) as? [[String: Any]]
+            {
+                if let firstSha = arr.first?["sha"] as? String, !firstSha.isEmpty {
+                    resolvedSha = firstSha
+                }
+                recentCommits = arr.compactMap { c in
+                    let sha = String(((c["sha"] as? String) ?? "").prefix(10))
+                    let commitObj = c["commit"] as? [String: Any]
+                    let msg = ((commitObj?["message"] as? String) ?? "").components(separatedBy: "\n").first ?? ""
+                    let authorObj = commitObj?["author"] as? [String: Any]
+                    let date = String(((authorObj?["date"] as? String) ?? "").prefix(10))
+                    let author = (authorObj?["name"] as? String) ?? ""
+                    guard !sha.isEmpty else { return nil }
+                    return CommitRecord(sha: sha, date: date, author: author, subject: String(msg.prefix(140)), files: [])
+                }
+            }
+        }
+
+        let packData = try Self.encodeOarp1(
+            repo: normalizedRepo,
+            branch: targetRef == "HEAD" ? "main" : targetRef,
+            commitSha: resolvedSha,
+            commitDate: ISO8601DateFormatter().string(from: Date()),
+            recentCommits: recentCommits,
+            files: extracted
+        )
+        let packFileName = "gh-\(Self.sanitizeRepoKey(normalizedRepo))-\(String(resolvedSha.prefix(10))).oarp1"
+        let packUrl = cachesRoot.appendingPathComponent(packFileName)
+        try packData.write(to: packUrl, options: .atomic)
+        var excluded = packUrl
+        var rv = URLResourceValues()
+        rv.isExcludedFromBackup = true
+        try? excluded.setResourceValues(rv)
+
+        let sum = try mountUncompressedPack(at: packUrl, isDemoPack: false)
+        return SyncReport(
+            repo: sum.repo,
+            branch: sum.branch,
+            shortSha: sum.shortSha,
+            fileCount: sum.fileCount,
+            commitCount: recentCommits.count,
+            httpRequests: reqCount,
+            mode: "single-tarball"
+        )
+    }
+
+    // MARK: - Pure-Swift RFC 1952 Gunzip + POSIX Ustar/PAX Tar Extractor
+
+    static func gunzip(_ data: Data, maxOutputBytes: Int = 80 * 1024 * 1024) throws -> Data {
+        guard data.count >= 18, data[0] == 0x1F, data[1] == 0x8B, data[2] == 0x08 else {
+            throw NSError(domain: "RepoPackWorkspace", code: 10, userInfo: [NSLocalizedDescriptionKey: "Invalid gzip header"])
+        }
+        let flg = data[3]
+        var pos = 10
+        if (flg & 0x04) != 0 { // FEXTRA
+            guard pos + 2 <= data.count else { throw NSError(domain: "RepoPackWorkspace", code: 11, userInfo: nil) }
+            let xlen = Int(data[pos]) | (Int(data[pos + 1]) << 8)
+            pos += 2 + xlen
+        }
+        if (flg & 0x08) != 0 { // FNAME
+            while pos < data.count && data[pos] != 0 { pos += 1 }
+            pos += 1
+        }
+        if (flg & 0x10) != 0 { // FCOMMENT
+            while pos < data.count && data[pos] != 0 { pos += 1 }
+            pos += 1
+        }
+        if (flg & 0x02) != 0 { // FHCRC
+            pos += 2
+        }
+        guard pos < data.count - 8 else {
+            throw NSError(domain: "RepoPackWorkspace", code: 12, userInfo: [NSLocalizedDescriptionKey: "Truncated gzip stream"])
+        }
+
+        let deflatePayload = data.subdata(in: pos..<(data.count - 8))
+        var stream = compression_stream(
+            dst_ptr: UnsafeMutablePointer<UInt8>(bitPattern: 1)!,
+            dst_size: 0,
+            src_ptr: UnsafePointer<UInt8>(bitPattern: 1)!,
+            src_size: 0,
+            state: nil
+        )
+        guard compression_stream_init(&stream, COMPRESSION_STREAM_DECODE, COMPRESSION_ZLIB) == COMPRESSION_STATUS_OK else {
+            throw NSError(domain: "RepoPackWorkspace", code: 13, userInfo: [NSLocalizedDescriptionKey: "Failed to init zlib decoder"])
+        }
+        defer { compression_stream_destroy(&stream) }
+
+        var output = Data()
+        let chunkSize = 65_536
+        let dstBuf = UnsafeMutablePointer<UInt8>.allocate(capacity: chunkSize)
+        defer { dstBuf.deallocate() }
+
+        try deflatePayload.withUnsafeBytes { rawSrc in
+            guard let srcBase = rawSrc.bindMemory(to: UInt8.self).baseAddress else { return }
+            stream.src_ptr = srcBase
+            stream.src_size = deflatePayload.count
+            while true {
+                stream.dst_ptr = dstBuf
+                stream.dst_size = chunkSize
+                let st = compression_stream_process(&stream, Int32(COMPRESSION_STREAM_FINALIZE.rawValue))
+                let produced = chunkSize - stream.dst_size
+                if produced > 0 {
+                    if output.count + produced > maxOutputBytes {
+                        throw NSError(domain: "RepoPackWorkspace", code: 14, userInfo: [NSLocalizedDescriptionKey: "Gzip output exceeds limit"])
+                    }
+                    output.append(dstBuf, count: produced)
+                }
+                if st == COMPRESSION_STATUS_END { break }
+                if st == COMPRESSION_STATUS_ERROR {
+                    throw NSError(domain: "RepoPackWorkspace", code: 15, userInfo: [NSLocalizedDescriptionKey: "Gzip inflate error"])
+                }
+            }
+        }
+        return output
+    }
+
+    static func extractSourceFilesFromTar(_ tarData: Data) -> [(path: String, data: Data)] {
+        let allowedExts: Set<String> = [
+            "ts", "tsx", "js", "mjs", "cjs", "swift", "c", "h", "m", "mm", "metal",
+            "coax", "md", "json", "yaml", "yml", "toml", "sh", "py", "sql", "css",
+            "html", "txt", "kt", "gradle", "kts", "rs", "go", "java", "rb", "php"
+        ]
+        let skipNames: Set<String> = ["pnpm-lock.yaml", "package-lock.json", "yarn.lock", "Cargo.lock"]
+
+        var results: [(path: String, data: Data)] = []
+        var totalBytes = 0
+        var offset = 0
+        var nextPaxPath: String?
+        var nextLongPath: String?
+
+        while offset + 512 <= tarData.count {
+            let header = tarData.subdata(in: offset..<(offset + 512))
+            if header.allSatisfy({ $0 == 0 }) { break }
+
+            let nameStr = tarCString(header, start: 0, maxLen: 100)
+            let prefixStr = tarCString(header, start: 345, maxLen: 155)
+            let sizeStr = tarCString(header, start: 124, maxLen: 12).trimmingCharacters(in: .whitespaces)
+            let size = Int(sizeStr, radix: 8) ?? 0
+            let typeFlag = header[156]
+
+            let dataStart = offset + 512
+            let paddedSize = ((size + 511) / 512) * 512
+            let nextOffset = dataStart + paddedSize
+            guard dataStart + size <= tarData.count else { break }
+
+            if typeFlag == UInt8(ascii: "x") { // PAX extended header
+                let paxData = tarData.subdata(in: dataStart..<(dataStart + size))
+                if let paxText = String(data: paxData, encoding: .utf8) {
+                    for line in paxText.components(separatedBy: "\n") {
+                        if let eq = line.range(of: " path=") {
+                            nextPaxPath = String(line[eq.upperBound...])
+                        }
+                    }
+                }
+                offset = nextOffset
+                continue
+            }
+            if typeFlag == UInt8(ascii: "L") { // GNU LongName
+                let longData = tarData.subdata(in: dataStart..<(dataStart + size))
+                nextLongPath = String(data: longData, encoding: .utf8)?.trimmingCharacters(in: CharacterSet(charactersIn: "\0\n"))
+                offset = nextOffset
+                continue
+            }
+
+            let rawFullPath: String
+            if let pax = nextPaxPath {
+                rawFullPath = pax
+                nextPaxPath = nil
+            } else if let lng = nextLongPath {
+                rawFullPath = lng
+                nextLongPath = nil
+            } else if !prefixStr.isEmpty {
+                rawFullPath = "\(prefixStr)/\(nameStr)"
+            } else {
+                rawFullPath = nameStr
+            }
+
+            // Regular file ('0' or '\0')
+            if (typeFlag == 0 || typeFlag == UInt8(ascii: "0")) && size > 0 && size <= maxTarFileBytes {
+                // Strip GitHub's single top-level `<repo>-<sha>/` directory wrapper
+                let stripped: String
+                if let slash = rawFullPath.firstIndex(of: "/") {
+                    stripped = String(rawFullPath[rawFullPath.index(after: slash)...])
+                } else {
+                    stripped = rawFullPath
+                }
+                if let clean = normalizeRelativePath(stripped),
+                   !clean.hasPrefix(".git/"),
+                   !clean.contains("/node_modules/"),
+                   !clean.hasPrefix("node_modules/"),
+                   !clean.contains("/dist/"),
+                   !clean.contains("/build/")
+                {
+                    let baseName = (clean as NSString).lastPathComponent
+                    let ext = (clean as NSString).pathExtension.lowercased()
+                    if !skipNames.contains(baseName),
+                       (allowedExts.contains(ext) || baseName == "Makefile" || baseName == "Dockerfile" || baseName == "README" || baseName == "LICENSE")
+                    {
+                        let fileData = tarData.subdata(in: dataStart..<(dataStart + size))
+                        if !fileData.prefix(4096).contains(0), totalBytes + fileData.count <= maxTarTotalBytes {
+                            results.append((clean, fileData))
+                            totalBytes += fileData.count
+                        }
+                    }
+                }
+            }
+            offset = nextOffset
+        }
+        return results
+    }
+
+    private static func tarCString(_ data: Data, start: Int, maxLen: Int) -> String {
+        let end = min(data.count, start + maxLen)
+        var bytes: [UInt8] = []
+        for i in start..<end {
+            let b = data[i]
+            if b == 0 { break }
+            bytes.append(b)
+        }
+        return String(bytes: bytes, encoding: .utf8) ?? ""
+    }
+
+    // MARK: - Lightweight Symbol Extractor & Unified Diff
+
+    static func extractSymbols(path: String, text: String) -> [String] {
+        let ext = (path as NSString).pathExtension.lowercased()
+        let patterns: [String]
+        switch ext {
+        case "swift":
+            patterns = [
+                #"(?m)^\s*(?:public|internal|private|fileprivate|open|final|indirect|nonisolated)?\s*(?:class|struct|enum|protocol|actor|extension)\s+([A-Za-z_][A-Za-z0-9_]*)"#,
+                #"(?m)^\s*(?:public|internal|open|static|class|nonisolated)?\s*func\s+([A-Za-z_][A-Za-z0-9_]*)"#
+            ]
+        case "ts", "tsx", "js", "mjs":
+            patterns = [
+                #"(?m)^\s*export\s+(?:default\s+)?(?:async\s+)?(?:function|class|interface|type|enum|const)\s+([A-Za-z_$][A-Za-z0-9_$]*)"#
+            ]
+        case "coax":
+            patterns = [
+                #"(?m)^\s*(?:export\s+)?(?:fn|proc|struct|type|authority|effect|const)\s+([A-Za-z_][A-Za-z0-9_]*)"#
+            ]
+        case "md":
+            patterns = [#"(?m)^#{1,2}\s+([^\n#]{3,60})"#]
+        default:
+            patterns = [
+                #"(?m)^\s*(?:pub\s+)?(?:fn|def|func|class|struct|type)\s+([A-Za-z_][A-Za-z0-9_]*)"#
+            ]
+        }
+        var out: [String] = []
+        var seen = Set<String>()
+        let ns = text as NSString
+        let fullRange = NSRange(location: 0, length: ns.length)
+        for pat in patterns {
+            guard let re = try? NSRegularExpression(pattern: pat, options: []) else { continue }
+            for m in re.matches(in: text, options: [], range: fullRange) {
+                guard m.numberOfRanges >= 2 else { continue }
+                let sym = ns.substring(with: m.range(at: 1)).trimmingCharacters(in: .whitespaces)
+                if !sym.isEmpty && sym.count <= 64 && seen.insert(sym).inserted {
+                    out.append(sym)
+                    if out.count >= 16 { return out }
+                }
+            }
+        }
+        return out
+    }
+
+    static func buildUnifiedDiff(path: String, before: String, after: String, maxLines: Int = 80) -> String {
+        if before == after { return "--- a/\(path)\n+++ b/\(path)\n(no changes)" }
+        let oldLines = before.isEmpty ? [] : before.components(separatedBy: "\n")
+        let newLines = after.isEmpty ? [] : after.components(separatedBy: "\n")
+
+        var out: [String] = ["--- a/\(path)", "+++ b/\(path)"]
+        if oldLines.isEmpty {
+            let count = min(newLines.count, maxLines)
+            out.append("@@ -0,0 +1,\(newLines.count) @@")
+            for i in 0..<count { out.append("+\(newLines[i])") }
+            if newLines.count > count { out.append("... (+\(newLines.count - count) more lines)") }
+            return out.joined(separator: "\n")
+        }
+        if newLines.isEmpty {
+            let count = min(oldLines.count, maxLines)
+            out.append("@@ -1,\(oldLines.count) +0,0 @@")
+            for i in 0..<count { out.append("-\(oldLines[i])") }
+            if oldLines.count > count { out.append("... (-\(oldLines.count - count) more lines)") }
+            return out.joined(separator: "\n")
+        }
+
+        // Fast common-prefix / common-suffix trimming + CollectionDifference (Swift stdlib Myers diff!)
+        var prefix = 0
+        while prefix < oldLines.count && prefix < newLines.count && oldLines[prefix] == newLines[prefix] {
+            prefix += 1
+        }
+        var oldEnd = oldLines.count
+        var newEnd = newLines.count
+        while oldEnd > prefix && newEnd > prefix && oldLines[oldEnd - 1] == newLines[newEnd - 1] {
+            oldEnd -= 1
+            newEnd -= 1
+        }
+
+        let ctxStartOld = max(0, prefix - 3)
+        let ctxStartNew = max(0, prefix - 3)
+        let ctxEndOld = min(oldLines.count, oldEnd + 3)
+        let ctxEndNew = min(newLines.count, newEnd + 3)
+
+        out.append("@@ -\(ctxStartOld + 1),\(ctxEndOld - ctxStartOld) +\(ctxStartNew + 1),\(ctxEndNew - ctxStartNew) @@")
+        for i in ctxStartOld..<prefix {
+            out.append(" \(oldLines[i])")
+        }
+
+        let midOld = Array(oldLines[prefix..<oldEnd])
+        let midNew = Array(newLines[prefix..<newEnd])
+        if midOld.count + midNew.count <= 600 {
+            let diff = midNew.difference(from: midOld)
+            var removedIdx = Set<Int>()
+            var insertedMap: [Int: [String]] = [:]
+            for change in diff {
+                switch change {
+                case .remove(let o, _, _): removedIdx.insert(o)
+                case .insert(let n, let el, _): insertedMap[n, default: []].append(el)
+                }
+            }
+            var oi = 0
+            var ni = 0
+            while (oi < midOld.count || ni < midNew.count) && out.count < maxLines {
+                if oi < midOld.count && removedIdx.contains(oi) {
+                    out.append("-\(midOld[oi])")
+                    oi += 1
+                } else if let ins = insertedMap[ni], !ins.isEmpty {
+                    for line in ins where out.count < maxLines { out.append("+\(line)") }
+                    ni += ins.count
+                } else if oi < midOld.count && ni < midNew.count {
+                    out.append(" \(midOld[oi])")
+                    oi += 1
+                    ni += 1
+                } else if oi < midOld.count {
+                    out.append("-\(midOld[oi])")
+                    oi += 1
+                } else {
+                    out.append("+\(midNew[ni])")
+                    ni += 1
+                }
+            }
+        } else {
+            for line in midOld.prefix(maxLines / 2) { out.append("-\(line)") }
+            for line in midNew.prefix(maxLines / 2) { out.append("+\(line)") }
+        }
+
+        for i in oldEnd..<ctxEndOld where out.count < maxLines + 8 {
+            out.append(" \(oldLines[i])")
+        }
+        return out.joined(separator: "\n")
+    }
+}

@@ -123,6 +123,7 @@ extension PureGpuZeratulViewController {
         for c in hitCopyRects where c.rect.insetBy(dx: -8, dy: -8).contains(pt) { return .copyMsg(c.idx) }
         for th in hitThinkingRects where th.rect.contains(pt) { return .thinkingToggle(th.idx) }
         for t in hitToolRects where t.rect.contains(pt) { return .toolToggle(t.idx) }
+        for chip in hitDemoChipRects where chip.rect.contains(pt) { return .demoChip(chip.idx) }
         return .none
     }
 
@@ -413,6 +414,12 @@ extension PureGpuZeratulViewController {
             Task { @MainActor in await self.settleApproval(index: idx, decision: "allow") }
         case .approvalDeny(let idx):
             Task { @MainActor in await self.settleApproval(index: idx, decision: "deny") }
+        case .demoChip(let idx):
+            if let chip = hitDemoChipRects.first(where: { $0.idx == idx }) {
+                composerTextView.resignFirstResponder()
+                let prompt = chip.prompt
+                Task { @MainActor in await self.sendPromptToActiveSession(prompt) }
+            }
         case .composerInput, .none:
             break
         }

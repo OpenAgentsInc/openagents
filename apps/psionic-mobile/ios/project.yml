@@ -7,7 +7,7 @@ settings:
   base:
     DEVELOPMENT_TEAM: HQWSG26L43
     MARKETING_VERSION: "0.7.0"
-    CURRENT_PROJECT_VERSION: "32"
+    CURRENT_PROJECT_VERSION: "33"
     PSIONIC_IOS_BUNDLE_ID: com.openagents.psioniccode
     PSIONIC_APP_PROVISIONING_PROFILE: ""
     PSIONIC_NOTIFY_EXT_PROVISIONING_PROFILE: ""
@@ -91,6 +91,8 @@ targets:
         buildPhase: resources
       - path: Generated/WebUI
         type: folder
+        buildPhase: resources
+      - path: Generated/DemoRepo/openagents-demo.oarp1.zst
         buildPhase: resources
       - path: Generated/PsionicSans-Variable.ttf
         buildPhase: resources

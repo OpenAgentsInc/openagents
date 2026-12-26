@@ -94,6 +94,8 @@ rm -rf "$ios_dir/Generated/WebUI"
 cp -R "$app_dir/dist" "$ios_dir/Generated/WebUI"
 cp "$repo_dir/docs/design/psionic-typeface/fonts/PsionicSans-Variable.ttf" "$ios_dir/Generated/PsionicSans-Variable.ttf"
 cp "$repo_dir/docs/design/psionic-typeface/fonts/PsionicMono-Variable.ttf" "$ios_dir/Generated/PsionicMono-Variable.ttf"
+echo "==> [2.2/4] Packing compressed OpenAgents demo repo (OARP1 + zstd -19)..."
+node "$app_dir/scripts/build-mobile-repo-pack.mjs" --out "$ios_dir/Generated/DemoRepo/openagents-demo.oarp1.zst"
 echo "==> [2.5/4] Staging bundled 3-tier Zeratul weights (S1 Zealot 96M + 8 carts, S1.5 Dragoon 300M, S2 Qwen3-1.7B-Q4_0)..."
 mkdir -p "$ios_dir/Generated/Models"
 

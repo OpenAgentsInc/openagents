@@ -324,6 +324,7 @@ extension PureGpuZeratulViewController {
         hitToolRects.removeAll(keepingCapacity: true)
         hitCopyRects.removeAll(keepingCapacity: true)
         hitInfoRects.removeAll(keepingCapacity: true)
+        hitDemoChipRects.removeAll(keepingCapacity: true)
         hitSuggestionAcceptRect = .zero
         hitDismissRects.removeAll(keepingCapacity: true)
         hitFallbackCloudRects.removeAll(keepingCapacity: true)
@@ -332,7 +333,8 @@ extension PureGpuZeratulViewController {
         hitRetryRect = .zero
 
         if nodeCap == 0 && approvals.isEmpty {
-            let cy = scrollClip.y + scrollVisH * 0.44
+            let showDemoChips = !isBusyBoot && isStandaloneMode && localDaemonHost.toolRuntime.repoWorkspace.hasMountedPack && scrollVisH >= 240
+            let cy = scrollClip.y + scrollVisH * (showDemoChips ? 0.27 : 0.44)
             pushSlab(x: vw * 0.5 - 16, y: cy - 36, w: 32, h: 32, clip: scrollClip, fill: cWell, accent: cAccent, kind: 3, morph: elapsed * (isBusyBoot ? 3.5 : 0.8), ringProg: isBusyBoot ? 0.58 : 0.99)
             let msg = isBusyBoot ? (!activeActivity.isEmpty ? activeActivity : "Loading on-device stack...") : (isStandaloneMode ? "On-Device Zeratul ready." : "Speak, and Zeratul shall act.")
             let mw = atlas.measureWidth(msg, style: .sansBody)
@@ -344,6 +346,59 @@ extension PureGpuZeratulViewController {
                 let sub = truncatedText(subText, style: .sansSmall, maxWidth: vw - 36)
                 let sw = atlas.measureWidth(sub, style: .sansSmall)
                 pushText(sub, x: (vw - sw) * 0.5, baselineY: cy + 38, style: .sansSmall, color: cMuted, clip: scrollClip)
+
+                if showDemoChips {
+                    let rs = localDaemonHost.toolRuntime.repoWorkspace.currentSummary()
+                    let overlaySuffix = (rs.modifiedCount + rs.addedCount + rs.deletedCount) > 0
+                        ? " · \(rs.modifiedCount)M \(rs.addedCount)A \(rs.deletedCount)D"
+                        : ""
+                    let badgeText = truncatedText(
+                        "\(rs.repo) · \(rs.fileCount) files · \(rs.shortSha)\(overlaySuffix)",
+                        style: .sansSmall,
+                        maxWidth: vw - 36
+                    )
+                    let bw = atlas.measureWidth(badgeText, style: .sansSmall)
+                    pushText(badgeText, x: (vw - bw) * 0.5, baselineY: cy + 59, style: .sansSmall, color: cAccent, clip: scrollClip)
+
+                    let demoPrompts: [(label: String, prompt: String)] = [
+                        (
+                            "Recent OpenAgents commits",
+                            "Show the 10 most recent commits in OpenAgents using repo_log and summarize what changed in Psionic Mobile."
+                        ),
+                        (
+                            "Map Zeratul on-device stack",
+                            "Use repo_map and read to explain how ZeratulLocalDaemonHost and ZeratulMobileToolRuntime work in apps/psionic-mobile."
+                        ),
+                        (
+                            "Edit & diff OpenAgents demo",
+                            "Read AGENTS.md, create a brief CoW note in docs/mobile/ios-sandbox-demo.md summarizing the mounted repo, and show repo_diff."
+                        )
+                    ]
+                    let chipW = min(vw - 36, 336)
+                    let chipX = (vw - chipW) * 0.5
+                    let chipH: Float = 40
+                    let chipGap: Float = 9
+                    var chipY = cy + 78
+                    for (idx, item) in demoPrompts.enumerated() {
+                        if chipY + chipH > scrollClip.w - 8 { break }
+                        let isPressed = (activeHit == .demoChip(idx))
+                        pushSlab(
+                            x: chipX, y: chipY, w: chipW, h: chipH,
+                            clip: scrollClip,
+                            fill: isPressed ? cBtnPrim : cCard,
+                            accent: cAccent,
+                            radius: 11, bevel: 0.45, kind: 0,
+                            border: isPressed ? 0.65 : 0.28
+                        )
+                        let lbl = truncatedText(item.label, style: .sansBody, maxWidth: chipW - 38)
+                        pushText(lbl, x: chipX + 14, baselineY: chipY + 25, style: .sansBody, color: cInk, clip: scrollClip)
+                        let arrow = "→"
+                        let aw = atlas.measureWidth(arrow, style: .sansBody)
+                        pushText(arrow, x: chipX + chipW - 14 - aw, baselineY: chipY + 25, style: .sansBody, color: cAccent, clip: scrollClip)
+                        hitDemoChipRects.append((idx: idx, prompt: item.prompt, rect: CGRect(x: CGFloat(chipX), y: CGFloat(chipY), width: CGFloat(chipW), height: CGFloat(chipH))))
+                        chipY += chipH + chipGap
+                    }
+                }
             }
         } else {
             let firstVis1 = nodeCap > 0
