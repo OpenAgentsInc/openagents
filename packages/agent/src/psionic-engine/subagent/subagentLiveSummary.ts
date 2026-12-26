@@ -606,6 +606,22 @@ export interface SubagentSessionFactoryInput {
 
 export interface SubagentSessionLike {
   readonly steer?: ((prompt: string) => void) | undefined
+  readonly getExportStats?:
+    | (() => {
+        readonly totalInputTokens?: number | undefined
+        readonly totalOutputTokens?: number | undefined
+      })
+    | undefined
+  readonly getCachedInputTokens?: (() => number) | undefined
+  readonly getCloudUsageTotals?:
+    | (() => {
+        readonly model: string
+        readonly inputTokens: number
+        readonly cachedInputTokens: number
+        readonly outputTokens: number
+        readonly listCostUsd: number
+      })
+    | undefined
   streamTurn(
     userPrompt: string,
     options?: {

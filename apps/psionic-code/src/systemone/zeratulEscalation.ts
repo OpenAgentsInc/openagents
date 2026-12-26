@@ -175,7 +175,7 @@ export function maybeRunZeratulProactiveEscalationEffect(input: {
 
     const subagentTimeoutMs =
       remainingTurnMs !== undefined
-        ? Math.min(365_000, Math.max(45_000, remainingTurnMs - 22_000))
+        ? Math.min(355_000, Math.max(45_000, remainingTurnMs - 30_000))
         : 320_000
     const subagentSignal = input.signal
       ? AbortSignal.any([input.signal, AbortSignal.timeout(subagentTimeoutMs)])
@@ -183,6 +183,7 @@ export function maybeRunZeratulProactiveEscalationEffect(input: {
 
     const spentBefore = delegationHost.getSessionSpentUsd()
     const t0 = Date.now()
+    let escalationOutcomeRecorded = false
     pinLocalPsionicSidecar(8093)
     const outcome = yield* agentTool
       .executeWithHooks(rawArgs, input.toolContext, {
@@ -191,6 +192,15 @@ export function maybeRunZeratulProactiveEscalationEffect(input: {
       })
       .pipe(
         Effect.ensuring(Effect.sync(() => unpinLocalPsionicSidecar(8093))),
+        Effect.onInterrupt(() =>
+          Effect.sync(() => {
+            if (!escalationOutcomeRecorded) {
+              const abortedDelta = Math.max(0, delegationHost.getSessionSpentUsd() - spentBefore)
+              controller.recordAbortedSystem2SpendUsd(abortedDelta)
+              escalationOutcomeRecorded = true
+            }
+          })
+        ),
         Effect.catchCause((cause) =>
           Effect.succeed({
             ok: false,
@@ -201,6 +211,7 @@ export function maybeRunZeratulProactiveEscalationEffect(input: {
       )
     const durationMs = Math.max(1, Date.now() - t0)
     const spentDelta = Math.max(0, delegationHost.getSessionSpentUsd() - spentBefore)
+    escalationOutcomeRecorded = true
 
     input.emitChat(
       ChatTurnEvent.cases.ToolCallResult.make({

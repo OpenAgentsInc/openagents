@@ -747,12 +747,13 @@ const executeSingleLocalTrial = async ({
           : process.env["OA_QWEN4_BASE_URL"]?.trim() || "http://127.0.0.1:8093"
       const isLoopback = isLoopbackEndpointString(rawBaseUrl)
       const isCloudEndpoint = resolvedProvider === "openagents" || !isLoopback
-      const resolvedApiKey =
-        process.env["OA_API_KEY"]?.trim() ||
-        configuredProvider?.apiKey ||
-        process.env["OPENAGENTS_API_KEY"]?.trim() ||
-        process.env["OPENAGENTS_AGENT_TOKEN"]?.trim() ||
-        (resolvedProvider === "openagents" ? cloudAuth?.accessToken : undefined)
+      const resolvedApiKey = isLoopback && resolvedProvider !== "openagents"
+        ? configuredProvider?.apiKey || process.env["OA_QWEN4_API_KEY"]?.trim() || undefined
+        : process.env["OA_API_KEY"]?.trim() ||
+          configuredProvider?.apiKey ||
+          process.env["OPENAGENTS_API_KEY"]?.trim() ||
+          process.env["OPENAGENTS_AGENT_TOKEN"]?.trim() ||
+          (resolvedProvider === "openagents" ? cloudAuth?.accessToken : undefined)
       const endpoint = {
         provider: resolvedProvider,
         protocol: "openai",
@@ -821,8 +822,20 @@ const executeSingleLocalTrial = async ({
       }
       const liveEndpoint =
         isCloudEndpoint && liveApiKey ? { ...endpoint, apiKey: liveApiKey } : endpoint
+      let refreshedTrialCloudAuth = cloudAuth
+      if (isCloudEndpoint || opts.allowCloudEscalation) {
+        try {
+          const { loadValidOpenAgentsAuth } = await import(
+            "../../apps/psionic-code/src/auth/openagentsAuth.ts"
+          )
+          const fresh = await loadValidOpenAgentsAuth()
+          if (fresh) refreshedTrialCloudAuth = fresh
+        } catch {
+          // keep initial cloudAuth fallback
+        }
+      }
       const effectiveCloudAuth =
-        cloudAuth ??
+        refreshedTrialCloudAuth ??
         (isCloudEndpoint && liveApiKey
           ? {
               origin: "https://openagents.com",
@@ -985,6 +998,7 @@ const executeSingleLocalTrial = async ({
             console.error(`  [${task.slug}] turn budget (${opts.timeoutSec}s) reached; proceeding to official verifier`)
           }
         }
+        await chatSession.disposeTasks().catch(() => {})
         const st = chatSession.getExportStats()
         const assistantRounds = chatSession
           .getHistory()
@@ -1356,6 +1370,50 @@ async function main() {
         : isLoopbackEndpointString(primaryReplicaUrl)
           ? "psionic-pq4a"
           : "openai-compatible"
+
+  if (
+    opts.mode !== "plan" &&
+    opts.mode !== "calibrate-null" &&
+    opts.mode !== "calibrate-oracle" &&
+    resolvedProvider === "psionic-pq4a" &&
+    isLoopbackEndpointString(primaryReplicaUrl)
+  ) {
+    try {
+      const {
+        discoverInstalledLocalPsionicModels,
+        ensureLocalPsionicServer,
+        probePsionicServerInfo
+      } = await import("../../apps/psionic-code/src/chat/localPsionic.ts")
+      const discovered = discoverInstalledLocalPsionicModels()
+      const pq4aSpec = discovered.find((m) => m.kind === "pq4a")
+      if (pq4aSpec) {
+        const parsedPort = (() => {
+          if (primaryReplicaUrl === "local") return pq4aSpec.port
+          try {
+            return Number.parseInt(new URL(primaryReplicaUrl).port || String(pq4aSpec.port), 10)
+          } catch {
+            return pq4aSpec.port
+          }
+        })()
+        const liveProbed = await probePsionicServerInfo(parsedPort).catch(() => undefined)
+        const activeLoraPath = liveProbed?.props?.activeLoraPath || pq4aSpec.loraPath
+        await ensureLocalPsionicServer(
+          {
+            ...pq4aSpec,
+            port: parsedPort,
+            ...(activeLoraPath ? { loraPath: activeLoraPath, loraInstalled: true } : {})
+          },
+          { bindToParentProcess: false }
+        )
+      }
+    } catch (err) {
+      if (opts.verbose && !opts.blind) {
+        console.error(
+          `[preflight] warning checking local :8093 server flags: ${err instanceof Error ? err.message : String(err)}`
+        )
+      }
+    }
+  }
 
   let liveCatalogPricing = undefined
   const catalogProbeBaseUrl =

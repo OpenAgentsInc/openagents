@@ -1061,6 +1061,8 @@ export function parseStrictToolsEnvOverride(
 export interface ResolveStrictToolsOptions {
   readonly strictTools?: boolean | undefined
   readonly reasoningEffort?: ReasoningEffortProfile | undefined
+  readonly systemOnly?: boolean | undefined
+  readonly userPrefixMessage?: string | undefined
   readonly env?: NodeJS.ProcessEnv | undefined
   readonly homeDir?: string | undefined
 }

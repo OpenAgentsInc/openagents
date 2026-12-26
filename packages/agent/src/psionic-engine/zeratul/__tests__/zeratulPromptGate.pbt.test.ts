@@ -741,4 +741,87 @@ You have 28800 seconds to complete this task. Do not cheat by using online solut
       }
     )
   )
+
+  propTest(
+    "enforces streaming_chunk_selftest and artifact_numeric_inspection contracts without task-slug hardcoding or false positives",
+    property(
+      shortTokenGen,
+      gen.int({ min: 4, max: 16 }),
+      gen.int({ min: 40, max: 240 }),
+      (stem, bladeCount, outerDiameter) => {
+        // 1. Streaming parser contract: blocks stop until adversarial buffered/split-chunk Python test runs
+        const streamPrompt = `Clients receive corrupted streaming responses and broken JSON tool calls when serving our model from /app/${stem}. Fix the streaming parser.`
+        const streamGate = new ZeratulPromptGate(streamPrompt)
+        expect(streamGate.hasActiveContract()).toBe(true)
+        expect(streamGate.getContract().streamingParserCheckRequired).toBe(true)
+        expect(streamGate.evaluateStopGate().unmetCheckIds).toContain("streaming_chunk_selftest")
+
+        // Specialist summary that omits buffered/chunk-split verification MUST keep gate pending
+        streamGate.observeExternalSpecialistMutation(
+          `Updated /app/${stem}/parser.py to handle basic reasoning tags.`
+        )
+        expect(streamGate.isSatisfied()).toBe(false)
+        expect(
+          streamGate
+            .evaluateStopGate()
+            .violations.some((v) => v.code === "UNVERIFIED_STREAMING_PARSER")
+        ).toBe(true)
+
+        // Running unmasked Python test covering buffered/chunk/delta_text + json.loads clears gate
+        streamGate.observeBashExecution({
+          command:
+            "python3 -c \"import json; from pkg import parse_streaming; chunks = ['a', '', 'b']; delta_text = ''; assert json.loads('{\\\"x\\\":1}')['x'] == 1; print('buffered chunk split ok')\"",
+          exitCode: 0,
+          ok: true,
+          output: "buffered chunk split ok\n"
+        })
+        expect(streamGate.isSatisfied()).toBe(true)
+
+        // 2. Parametric 3D CAD artifact inspection contract: blocks premature stop until BoundBox + recompute() check runs
+        const cadPath = `/app/${stem}_base.FCStd`
+        const cadEditPath = `/app/${stem}_edit.FCStd`
+        const cadPrompt = `Write a Python script at /app/build_${stem}.py that saves two parametric FCStd files:
+${cadPath}: assembly with num_blades = ${bladeCount}.
+${cadEditPath}: assembly with num_blades = ${Math.max(2, Math.floor(bladeCount / 2))}.
+Each file must contain one PartDesign Body producing a single solid.
+Parameters in mm:
+outer_diameter = ${outerDiameter}
+thickness = 5`
+
+        const cadGate = new ZeratulPromptGate(cadPrompt)
+        expect(cadGate.hasActiveContract()).toBe(true)
+        expect(cadGate.getContract().artifactInspectionPaths).toEqual(
+          [cadPath, cadEditPath].sort()
+        )
+
+        // Static-only check without parametric `recompute()` MUST NOT clear `.FCStd` inspection
+        cadGate.observeBashExecution({
+          command: `python3 -c "import FreeCAD; d=FreeCAD.openDocument('${cadPath}'); print('Volume', d.Objects[0].Shape.Volume)"`,
+          exitCode: 0,
+          ok: true,
+          output: "Volume 123456.7\n"
+        })
+        expect(cadGate.isSatisfied()).toBe(false)
+        expect(
+          cadGate.evaluateStopGate().violations.some((v) => v.code === "UNINSPECTED_ARTIFACT")
+        ).toBe(true)
+
+        // Full programmatic BoundBox + live parametric recompute() check clears the gate
+        cadGate.observeBashExecution({
+          command: `python3 -c "import FreeCAD; [FreeCAD.openDocument(p).recompute() for p in ['${cadPath}', '${cadEditPath}']]; print('BoundBox XLength=${outerDiameter}.0 valid solid')"`,
+          exitCode: 0,
+          ok: true,
+          output: `BoundBox XLength=${outerDiameter}.0 valid solid\n`
+        })
+        expect(cadGate.isSatisfied()).toBe(true)
+
+        // Subsequent substantive edit to `/app/build_${stem}.py` MUST invalidate `artifact_numeric_inspection`
+        cadGate.observeFileMutation({
+          path: `/app/build_${stem}.py`,
+          content: "# modified\n"
+        })
+        expect(cadGate.isSatisfied()).toBe(false)
+      }
+    )
+  )
 })

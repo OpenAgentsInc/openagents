@@ -756,3 +756,31 @@ export function evaluateDuplicateRoundGuard(
     shouldForceNotice: nextConsecutiveAllDedupedRounds >= 2 || allHardLoopBlocked
   }
 }
+
+/**
+ * Canonical cross-provider finish-reason detector (`rust#1512` <-> `go#922`, `#15087`),
+ * shared 1:1 with `@openagentsinc/effuse/ai` (`isLengthTruncatedFinishReason` /
+ * `filterLengthTruncatedToolCalls`) while keeping `@openagentsinc/agent` local-psionic-pure.
+ */
+export function isLengthTruncatedFinishReason(
+  finishReason: string | null | undefined
+): boolean {
+  if (typeof finishReason !== "string") return false
+  const normalized = finishReason.trim().toLowerCase()
+  return (
+    normalized === "length" ||
+    normalized === "max_tokens" ||
+    normalized === "model_context_window_exceeded"
+  )
+}
+
+export function filterLengthTruncatedToolCalls<T>(
+  toolCalls: ReadonlyArray<T>,
+  finishReason: string | null | undefined,
+  truncated?: boolean | undefined
+): ReadonlyArray<T> {
+  if (isLengthTruncatedFinishReason(finishReason) || truncated === true) {
+    return []
+  }
+  return toolCalls
+}

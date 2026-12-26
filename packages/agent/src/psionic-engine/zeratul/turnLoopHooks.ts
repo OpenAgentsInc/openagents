@@ -12,7 +12,19 @@ import {
   type EngineChatMessage,
   type TurnExecutionStrategy
 } from "../contracts.ts"
-import type { ChatMessage } from "../providers/index.ts"
+import {
+  LOCAL_ONLY_PROVIDER_RUNTIME_ADAPTER,
+  ProviderRuntimeService,
+  invalidatePsionicPrewarmKey,
+  isLocalPsionicQwen4Endpoint,
+  prewarmPsionicQwen4Prefix,
+  probeEndpointServerInfo,
+  type ChatEndpoint,
+  type ChatMessage,
+  type ProviderRuntimeAdapter,
+  type ProviderToolWireDefinition,
+  type ReasoningEffortProfile
+} from "../providers/index.ts"
 import {
   ZeratulTurnController,
   getOrCreateSessionZeratulMemory,
@@ -92,6 +104,17 @@ export interface ZeratulTurnHooks {
       }
     | undefined
   >
+  readonly prepareLocalQwen4WireMessagesEffect: (input: {
+    readonly endpoint: ChatEndpoint
+    readonly zeratulRound: ZeratulPreparedEngineRound | undefined
+    readonly fallbackMessages: ReadonlyArray<ChatMessage>
+    readonly toolsForWire: ReadonlyArray<ProviderToolWireDefinition>
+    readonly reasoningEffort?: ReasoningEffortProfile | undefined
+    readonly forceSynthesis?: boolean | undefined
+    readonly fetchImpl?: typeof fetch | undefined
+    readonly runtimeAdapter?: ProviderRuntimeAdapter | undefined
+  }) => Effect.Effect<ReadonlyArray<ChatMessage>>
+  readonly noteRoundCacheUsage: (cachedInputTokens?: number | undefined) => void
   readonly emitTelemetryOnce: (opts: {
     readonly roundsExecuted: number
     readonly aborted?: boolean | undefined
@@ -112,6 +135,8 @@ export function createZeratulTurnHooks(init: ZeratulTurnHooksInit): ZeratulTurnH
       prepareRoundEffect: () => Effect.succeed(undefined),
       ingestToolRecordsEffect: () => Effect.void,
       checkStopDirectiveEffect: () => Effect.succeed(undefined),
+      prepareLocalQwen4WireMessagesEffect: (req) => Effect.succeed(req.fallbackMessages),
+      noteRoundCacheUsage: () => {},
       emitTelemetryOnce: () => {}
     }
   }
@@ -133,6 +158,21 @@ export function createZeratulTurnHooks(init: ZeratulTurnHooksInit): ZeratulTurnH
   })
 
   let emitted = false
+  let prevCandidateSlicesPrefix: string | undefined
+  let activePrefixState:
+    | {
+        readonly baseUrl: string
+        readonly model: string
+        readonly systemPrompt: string
+        readonly tools: ReadonlyArray<ProviderToolWireDefinition>
+        readonly strictTools?: boolean | undefined
+        readonly reasoningEffort?: ReasoningEffortProfile | undefined
+        readonly userPrefix: string
+        readonly runtimeAdapter: ProviderRuntimeAdapter
+      }
+    | undefined
+  let roundsSinceTaskPrefixHit = 0
+  let lastRoundMissedCache = false
   return {
     active: true,
     controller,
@@ -178,6 +218,136 @@ export function createZeratulTurnHooks(init: ZeratulTurnHooksInit): ZeratulTurnH
                 : undefined
             )
           ),
+    prepareLocalQwen4WireMessagesEffect: (req) =>
+      Effect.gen(function* () {
+        if (
+          !req.zeratulRound ||
+          req.fetchImpl !== undefined ||
+          req.forceSynthesis ||
+          req.toolsForWire.length === 0 ||
+          !isLocalPsionicQwen4Endpoint(req.endpoint)
+        ) {
+          activePrefixState = undefined
+          return req.fallbackMessages
+        }
+        const compiled = req.zeratulRound.prep.compiled
+        if (compiled.stableTaskUserPrefix.length === 0) {
+          activePrefixState = undefined
+          return req.fallbackMessages
+        }
+        const useSlicesTier =
+          compiled.stableWithSlicesUserPrefix !== undefined &&
+          compiled.volatileAfterSlicesSuffix !== undefined &&
+          compiled.stableWithSlicesUserPrefix === prevCandidateSlicesPrefix &&
+          compiled.volatileAfterSlicesSuffix.length > 0
+        prevCandidateSlicesPrefix = compiled.stableWithSlicesUserPrefix
+
+        const activePrefix = useSlicesTier
+          ? compiled.stableWithSlicesUserPrefix!
+          : compiled.stableTaskUserPrefix
+        const activeSuffix = useSlicesTier
+          ? compiled.volatileAfterSlicesSuffix!
+          : compiled.volatileAfterTaskSuffix
+
+        if (activeSuffix.length === 0) {
+          activePrefixState = undefined
+          return req.fallbackMessages
+        }
+
+        const svcOpt = req.runtimeAdapter
+          ? undefined
+          : yield* Effect.serviceOption(ProviderRuntimeService)
+        const runtimeAdapter: ProviderRuntimeAdapter =
+          req.runtimeAdapter ??
+          (svcOpt && svcOpt._tag === "Some" ? svcOpt.value : LOCAL_ONLY_PROVIDER_RUNTIME_ADAPTER)
+
+        // Ensure `/server_info` strict_tools capability is populated in `runtimeAdapter` BEFORE
+        // serializing tools for `/v1/prefix-prewarm`, matching `streamChatTurn` byte-for-byte.
+        yield* Effect.promise(() =>
+          probeEndpointServerInfo(
+            req.endpoint.baseUrl,
+            req.endpoint.apiKey,
+            fetch,
+            1_500,
+            req.endpoint.headers,
+            runtimeAdapter
+          ).catch(() => undefined)
+        )
+
+        const strictOpts = {
+          ...(req.endpoint.strictTools !== undefined
+            ? { strictTools: req.endpoint.strictTools }
+            : {}),
+          ...(req.reasoningEffort !== undefined ? { reasoningEffort: req.reasoningEffort } : {}),
+          userPrefixMessage: activePrefix
+        }
+        const fellBackAfterEvictionWindow = !useSlicesTier && roundsSinceTaskPrefixHit >= 3
+        if (fellBackAfterEvictionWindow || lastRoundMissedCache) {
+          invalidatePsionicPrewarmKey(
+            req.endpoint.baseUrl,
+            req.endpoint.model,
+            req.zeratulRound.systemPrompt,
+            req.toolsForWire,
+            strictOpts,
+            runtimeAdapter
+          )
+          lastRoundMissedCache = false
+        }
+        if (useSlicesTier) {
+          roundsSinceTaskPrefixHit += 1
+        } else {
+          roundsSinceTaskPrefixHit = 0
+        }
+
+        yield* Effect.promise(() =>
+          prewarmPsionicQwen4Prefix(
+            req.endpoint,
+            req.zeratulRound!.systemPrompt,
+            req.toolsForWire,
+            undefined,
+            0,
+            strictOpts,
+            runtimeAdapter
+          )
+        )
+        activePrefixState = {
+          baseUrl: req.endpoint.baseUrl,
+          model: req.endpoint.model,
+          systemPrompt: req.zeratulRound.systemPrompt,
+          tools: req.toolsForWire,
+          strictTools: req.endpoint.strictTools,
+          reasoningEffort: req.reasoningEffort,
+          userPrefix: activePrefix,
+          runtimeAdapter
+        }
+        return [
+          { role: "system", content: req.zeratulRound.systemPrompt },
+          { role: "user", content: activePrefix },
+          { role: "user", content: activeSuffix }
+        ]
+      }),
+    noteRoundCacheUsage: (cachedInputTokens) => {
+      if (!activePrefixState) return
+      if (cachedInputTokens !== undefined && cachedInputTokens === 0) {
+        lastRoundMissedCache = true
+        invalidatePsionicPrewarmKey(
+          activePrefixState.baseUrl,
+          activePrefixState.model,
+          activePrefixState.systemPrompt,
+          activePrefixState.tools,
+          {
+            ...(activePrefixState.strictTools !== undefined
+              ? { strictTools: activePrefixState.strictTools }
+              : {}),
+            ...(activePrefixState.reasoningEffort !== undefined
+              ? { reasoningEffort: activePrefixState.reasoningEffort }
+              : {}),
+            userPrefixMessage: activePrefixState.userPrefix
+          },
+          activePrefixState.runtimeAdapter
+        )
+      }
+    },
     emitTelemetryOnce: (opts) => {
       if (emitted) return
       emitted = true

@@ -491,6 +491,47 @@ export async function ensureLocalPsionicServer(
       setBinaryServerInfoCached(binKey, probed.info)
     }
     const loraMatches = propsMatchRequestedLora(probed?.props, spec.loraPath)
+    let runtimeFlagsMatch = true
+    if (spec.kind === "pq4a" && options.fetchImpl === undefined) {
+      const expectsSingleSlotDflash =
+        Boolean(spec.dflashDir) &&
+        (discoveredModernInfo !== undefined || probed?.info?.dflash_ready === true)
+      if (expectsSingleSlotDflash && probed?.info !== undefined) {
+        if (
+          (probed.info.max_slots !== undefined && probed.info.max_slots !== 1) ||
+          (probed.info.dflash_ready === true &&
+            probed.info.draft_k !== undefined &&
+            probed.info.draft_k <= 0)
+        ) {
+          runtimeFlagsMatch = false
+        }
+      }
+      if (
+        runtimeFlagsMatch &&
+        runningProc?.pid !== undefined &&
+        options.processProbeDeps === undefined &&
+        options.probeListeningProcess === undefined &&
+        process.platform !== "win32"
+      ) {
+        try {
+          const { stdout } = await execFileAsync(
+            "ps",
+            ["-p", String(runningProc.pid), "-o", "args="],
+            { timeout: 1_500 }
+          )
+          const cmdline = stdout.trim()
+          if (cmdline.length > 0) {
+            if (!cmdline.includes("--auto-prefix-cache")) {
+              runtimeFlagsMatch = false
+            } else if (cmdline.includes("--dflash2") && cmdline.includes("--mtp")) {
+              runtimeFlagsMatch = false
+            }
+          }
+        } catch {
+          // Best-effort process flag check.
+        }
+      }
+    }
     const userBinDir = normalizeOptionalPath(path.join(homeDir, ".openagents", "bin"))
     const runningBinDir =
       binaryAssessment.runningPath !== undefined
@@ -502,7 +543,7 @@ export async function ensureLocalPsionicServer(
       userBinDir !== undefined &&
       runningBinDir === userBinDir
 
-    if (runningIsUserBin && loraMatches) {
+    if (runningIsUserBin && loraMatches && runtimeFlagsMatch) {
       return baseUrl
     }
 
@@ -515,10 +556,14 @@ export async function ensureLocalPsionicServer(
       )
       await stopExisting(spec.port, homeDir, fetchImpl)
     } else {
-      if (loraMatches) {
+      if (loraMatches && runtimeFlagsMatch) {
         return baseUrl
       }
-      options.onProgress?.(`Switching to ${shortModelLabel}…`)
+      options.onProgress?.(
+        loraMatches
+          ? `Restarting ${shortModelLabel} with single-slot DFlash2 + prefix cache…`
+          : `Switching to ${shortModelLabel}…`
+      )
       await stopExisting(spec.port, homeDir, fetchImpl)
     }
   }

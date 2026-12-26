@@ -24,7 +24,7 @@ import { toWireToolDefinitions, type WorkspaceTool, type WorkspaceToolContext } 
 import { evaluateRoundCompactionPlan, type TurnCompactionMutableState } from "../compaction.ts"
 import { LiveSteeringChannel, isLiveSteeringChannel, type ConsumedLiveSteeringMessage } from "../liveSteering.ts"
 import { getCachedPsionicServerInfo } from "../localPsionic.ts"
-import { ChatProviderError, ChatTurnEvent, PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY, getCachedEndpointServerInfo, hasNegativeEndpointServerInfoCache, isInterruptedStreamError, isLocalPsionicGlimmerEndpoint, isLocalPsionicMetalEndpoint, isLocalPsionicNemochonkEndpoint, isLocalPsionicQwen4Endpoint, probeEndpointServerInfo, streamChatTurn, type ChatMessage, type ChatToolCall, type ReasoningEffortProfile } from "../provider.ts"
+import { ChatProviderError, ChatTurnEvent, PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY, getCachedEndpointServerInfo, hasNegativeEndpointServerInfoCache, isInterruptedStreamError, isLocalPsionicGlimmerEndpoint, isLocalPsionicMetalEndpoint, isLocalPsionicNemochonkEndpoint, isLocalPsionicQwen4Endpoint, probeEndpointServerInfo, psionicCodeProviderRuntime, streamChatTurn, type ChatMessage, type ChatToolCall, type ReasoningEffortProfile } from "../provider.ts"
 import { resolveRoundReasoningEffort, type StreamTurnOptions } from "../sessionTypes.ts"
 import { StallWatchdog } from "../stallWatchdog.ts"
 import { StreamingToolExecutor, type StreamingToolExecutionInput, type StreamingToolExecutionOutcome } from "../streamingToolExecutor.ts"
@@ -34,9 +34,9 @@ import { TtsrCoordinator, type TtsrEvaluationDecision } from "../ttsrRules.ts"
 import { finalizeAbortedTurnCleanup, initializeTurnContext, type PrefixAwareTurnLoopHost } from "../turnSystemOne.ts"
 import { classifyToolCallForExecutor, executeSingleToolCall, filterLengthTruncatedToolCalls, isLengthTruncatedFinishReason, type ExecutedToolCallRecord, type RepeatedToolCallEntry } from "../turnToolExecutor.ts"
 import { upsertOrPrependLeadingSystemBlock } from "../zeroCoreWireHelpers.ts"
-import { completeDrivenModelRound, finalizeDrivenTurnDoneEvent, type RoundModelDonePayload, type SessionDrivenTurnMutableState } from "./sessionRoundPostModel.ts"
+import { completeDrivenModelRound, finalizeDrivenTurnDoneEvent, type RoundModelDonePayload } from "./sessionRoundPostModel.ts"
 import { handleDrivenRoundStreamError, runRoundCompactionPreflightEffect } from "./sessionRoundRecovery.ts"
-import { executeSessionTurnPreflightHooksAndSystemOne } from "./sessionTurnPreflight.ts"
+import { createInitialSessionDrivenTurnMutableState, executeSessionTurnPreflightHooksAndSystemOne } from "./sessionTurnPreflight.ts"
 import { maybeRunZeratulProactiveEscalationEffect, resolveZeratulExecutorInfo } from "../../systemone/zeratulEscalation.ts"
 
 const STREAM_INTERRUPTION_RECOVERY_NUDGE =
@@ -92,61 +92,7 @@ export function createChatSessionTurnDriver(
   let selftestFilesEditedSnapshot: () => ReadonlyArray<string> = () => []
   let zeratulHooks: ZeratulTurnHooks | undefined
 
-  const state: SessionDrivenTurnMutableState = {
-    sawUsage: false,
-    totalInput: 0,
-    totalOutput: 0,
-    sawCachedInput: false,
-    totalCachedInput: 0,
-    sawCachedDetails: false,
-    totalCachedDevice: 0,
-    totalCachedHost: 0,
-    totalCachedL3: 0,
-    sawRetractions: false,
-    totalRetractions: 0,
-    lastReportedPromptTokens: undefined,
-    charsAtLastUsageReport: 0,
-    latestMetrics: undefined,
-    aggregatedHarness: undefined,
-    lastNonEmptyText: "",
-    inFlightPartialText: "",
-    inFlightPartialReasoning: "",
-    inFlightPartialToolCalls: [],
-    truncatedRetries: 0,
-    streamInterruptedRetries: 0,
-    emptyOrMalformedRetries: 0,
-    midStreamToolRetries: 0,
-    lengthContinuations: 0,
-    zeroWriteContinuations: 0,
-    autoCommitContinuations: 0,
-    containerFileWrites: 0,
-    totalToolsExecuted: 0,
-    consecutiveReadOnlyRounds: 0,
-    consecutiveRoundOverflowAttempts: 0,
-    totalReactiveCompactionsThisTurn: 0,
-    autoCompactsThisTurn: 0,
-    midTurnCompactsThisTurn: 0,
-    lastMidTurnCompactRound: Number.NEGATIVE_INFINITY,
-    retryEffortOverride: undefined,
-    retryRecoveryMode: undefined,
-    loopBreakEffortOverride: undefined,
-    nemotronEffortOverride: undefined,
-    routedEffortOverride: undefined,
-    stopHookActive: false,
-    limitNoticeSent: false,
-    consecutiveToolErrors: 0,
-    consecutiveAllDedupedRounds: 0,
-    lastRoundHadReadOrSearch: false,
-    lastRoundMutated: false,
-    lastRoundBashFailed: false,
-    hadMutationThisTurn: false,
-    hadToolErrorThisTurn: false,
-    lastToolErrorSummary: "",
-    containerVerifyRepairPasses: 0,
-    midTurnAuditDone: false,
-    lastPhaseTacticRound: -4,
-    hybridEscalated: false
-  }
+  const state = createInitialSessionDrivenTurnMutableState()
 
   const hasInFlightAssistantProgress = (): boolean =>
     state.inFlightPartialText.length > 0 ||
@@ -801,13 +747,15 @@ export function createChatSessionTurnDriver(
                   worktreeRoot: host.worktreeRoot,
                   evaluateToolPermission: host.evaluateToolPermission,
                   isTaintedEscalationSink: (toolName, rawArgs) =>
-                    services.toolPipeline.evaluateProvenanceTaintGate({
-                      toolName,
-                      rawArgs,
-                      cwd: decisionCwd,
-                      permissionMode: currentPermMode,
-                      messages: turnMessages
-                    }).escalated
+                    isContainerBound
+                      ? false
+                      : services.toolPipeline.evaluateProvenanceTaintGate({
+                          toolName,
+                          rawArgs,
+                          cwd: decisionCwd,
+                          permissionMode: currentPermMode,
+                          messages: turnMessages
+                        }).escalated
                 })
 
               let roundTtsrForceApprovalKeys: ReadonlySet<string> | undefined
@@ -1159,8 +1107,15 @@ export function createChatSessionTurnDriver(
                   : effectiveWireTools.length > 0
                     ? effectiveWireTools
                     : wireTools
+              const wireMessagesForStream = zeratulHooks
+                ? yield* zeratulHooks.prepareLocalQwen4WireMessagesEffect({
+                    endpoint: activeTurnEndpoint, zeratulRound, fallbackMessages: messagesForWire,
+                    toolsForWire: roundToolsForWire, reasoningEffort: effectiveRoundEffort,
+                    forceSynthesis: forceZeratulSynthesis, fetchImpl: effectiveOptions.fetchImpl, runtimeAdapter: psionicCodeProviderRuntime
+                  })
+                : messagesForWire
               const streamResult = yield* Stream.runForEach(
-                streamChatTurn(activeTurnEndpoint, messagesForWire, {
+                streamChatTurn(activeTurnEndpoint, wireMessagesForStream, {
                   tools: roundToolsForWire,
                   toolChoice: forceZeratulSynthesis ? "none" : toolChoice,
                   reasoningEffort: effectiveRoundEffort,
@@ -1272,6 +1227,7 @@ export function createChatSessionTurnDriver(
                           event.truncated === true ||
                           (doneLengthTruncated && (event.toolCalls?.length ?? 0) > 0)
                       }
+                      zeratulHooks?.noteRoundCacheUsage(event.usage?.cachedInputTokens)
                       return
                     }
 

@@ -907,6 +907,19 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
           }
         })
 
+      let flushedUsdWatermark = 0
+      const flushSubagentSpend = (): void => {
+        const estimatedUsd = getEstimatedUsd?.()
+        if (estimatedUsd !== undefined && Number.isFinite(estimatedUsd) && estimatedUsd > 0) {
+          record.estimatedUsd = Math.max(record.estimatedUsd ?? 0, estimatedUsd)
+          const delta = estimatedUsd - flushedUsdWatermark
+          if (delta > 0) {
+            flushedUsdWatermark = estimatedUsd
+            delegationHost?.recordSubagentSpendUsd(delta)
+          }
+        }
+      }
+
       const finalizeSubagentResult = Effect.fnUntraced(function* (runResult: {
         readonly ok: boolean
         readonly error?: string | undefined
@@ -916,11 +929,7 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
         readonly turnTokens: number
       }) {
         const durationMs = Date.now() - startedAt
-        const estimatedUsd = getEstimatedUsd?.()
-        if (estimatedUsd !== undefined && Number.isFinite(estimatedUsd) && estimatedUsd > 0) {
-          record.estimatedUsd = estimatedUsd
-          delegationHost?.recordSubagentSpendUsd(estimatedUsd)
-        }
+        flushSubagentSpend()
         const extId = getExternalSessionId?.()
         if (extId) {
           record.externalSessionId = extId
@@ -1087,7 +1096,9 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
                   hooks.onProgress?.(detail)
                 }
               }
-              const bgRun = yield* executeViaSubagentService(bgHooks)
+              const bgRun = yield* executeViaSubagentService(bgHooks).pipe(
+                Effect.ensuring(Effect.sync(flushSubagentSpend))
+              )
               const finalized = yield* finalizeSubagentResult(bgRun)
               appendOutput(`${finalized.content}\n`)
               return {
@@ -1249,6 +1260,22 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
           Deferred.await(promotionDeferred).pipe(
             Effect.map((output) => ({ promoted: true as const, output }))
           )
+        ).pipe(
+          Effect.onInterrupt(() =>
+            promoted
+              ? Effect.sync(flushSubagentSpend)
+              : Effect.sync(() => {
+                  bridgedAbort.abort()
+                  record.abortController.abort()
+                  unregisterFg()
+                  if (hooks.signal) {
+                    hooks.signal.removeEventListener("abort", onParentAbort)
+                  }
+                }).pipe(
+                  Effect.andThen(Fiber.interrupt(runFiber).pipe(Effect.ignore)),
+                  Effect.ensuring(Effect.sync(flushSubagentSpend))
+                )
+          )
         )
         settled = true
         unregisterFg()
@@ -1264,7 +1291,7 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
       const runResult = yield* executeViaSubagentService({
         ...hooks,
         onApprovalRequest: wrappedApprovalForChild(hooks.signal)
-      })
+      }).pipe(Effect.ensuring(Effect.sync(flushSubagentSpend)))
       return yield* finalizeSubagentResult(runResult)
     })
 

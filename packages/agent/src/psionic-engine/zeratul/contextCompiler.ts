@@ -29,7 +29,7 @@ export const ZERATUL_COMPACT_SYSTEM_DIRECTIVE = [
   "Rules:",
   "1. Trust [EnvironmentSnapshot], [RecalledFileSlices], [RecentToolOutputs], and [WorkingMemory] — never re-run identical `ls`/`cat` commands or re-read unchanged line ranges already shown.",
   "2. Invoke tools (`edit`, `write`, `bash`, `read`) directly using native tool calls — NEVER output raw JSON tool blocks in text or prose announcing what you are about to do without calling the tool.",
-  "3. For binary/hex/SQLite/multi-DB/spreadsheet/CAD/image-layout/cryptanalysis/LaTeX/optimization tasks, NEVER manually decode byte offsets, guess CAD/library attributes, read individual binary/image files one-by-one, or probe one DB table at a time — write `/tmp/inspect_batch.py` via `write` and execute ONE batch discovery Python script first (dumping all DB schemas/row samples, image metadata, object dir() attributes, or CLI flags in 1 call), then write `/tmp/solve.py` via `write` and execute `python3 /tmp/solve.py` via `bash` (prefer `write` + `python3 /tmp/solve.py` over inline single-line `<<'EOF'` heredocs; always pass `git -c user.name=... -c user.email=...` inline instead of `git config`).",
+  "3. For binary/hex/SQLite/multi-DB/spreadsheet/CAD/image-layout/cryptanalysis/LaTeX/optimization tasks, NEVER manually decode byte offsets, guess CAD/library attributes, read individual binary/image files one-by-one, or probe one DB table at a time — write `/tmp/inspect_batch.py` via `write` and execute ONE batch discovery Python script first (dumping all DB schemas/row samples, image metadata, object dir() attributes, or CLI flags in 1 call), then write `/tmp/solve.py` via `write` and execute `python3 /tmp/solve.py` via `bash` (prefer `write` + `python3 /tmp/solve.py` over inline single-line `<<'EOF'` heredocs; always pass `DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends` and `git -c user.name=... -c user.email=...` inline instead of `git config`).",
   "4. Only emit a final text reply without tool calls AFTER all requested output files, services, and self-verification checks pass cleanly (removing any temporary test files before finishing).",
   "5. Never mask command exit codes (`|| true`, `; :`, `exit 0`), and address every [Action Directives] item."
 ].join("\n")
@@ -148,7 +148,7 @@ export function selectToolsForZeratulPhase(
     }
   }
 
-  if (options.route === "DEEP_FRONTIER" || options.allowEscalationTool) {
+  if (options.allowEscalationTool) {
     for (const tool of allTools) {
       if (tool.name.toLowerCase() === "agent" && !seen.has(tool.name)) {
         picked.push(compactWireToolForZeratul(tool))
@@ -200,6 +200,10 @@ export interface CompiledZeratulRoundContext {
   readonly craftedContextTokens: number
   readonly appendEquivalentTokens: number
   readonly savedTokensVsAppend: number
+  readonly stableTaskUserPrefix: string
+  readonly volatileAfterTaskSuffix: string
+  readonly stableWithSlicesUserPrefix?: string | undefined
+  readonly volatileAfterSlicesSuffix?: string | undefined
 }
 
 export function compileZeratulRoundContext(
@@ -222,6 +226,7 @@ export function compileZeratulRoundContext(
   let remainingBudget = Math.max(400, targetMaxTokens - systemTokens - 48)
 
   const sections: Array<string> = []
+  const taggedSections: Array<{ readonly header: string; readonly block: string }> = []
   const pushBoundedSection = (header: string, body: string, maxSectionTokens: number): void => {
     const trimmed = body.trim()
     if (trimmed.length === 0 || remainingBudget <= 32) return
@@ -231,10 +236,12 @@ export function compileZeratulRoundContext(
     if (used > remainingBudget && sections.length > 0) {
       const tighter = `[${header}]\n${capCharsToTokens(trimmed, Math.max(24, remainingBudget - 12))}`
       sections.push(tighter)
+      taggedSections.push({ header, block: tighter })
       remainingBudget = Math.max(0, remainingBudget - estimateTextTokensFast(tighter) - 4)
       return
     }
     sections.push(block)
+    taggedSections.push({ header, block })
     remainingBudget = Math.max(0, remainingBudget - used)
   }
 
@@ -345,14 +352,10 @@ export function compileZeratulRoundContext(
     }
   }
 
-  // 2b. Step-0 Container / Workspace Environment Snapshot (when available)
+  // 2b. Step-0 Container / Workspace Environment Snapshot (constant budget so prefix snapshot stays byte-identical across all rounds)
   const envSnapshot = input.memory.getEnvironmentSnapshot()
   if (envSnapshot) {
-    pushBoundedSection(
-      "EnvironmentSnapshot",
-      envSnapshot,
-      input.roundIndex <= 2 ? 320 : 170
-    )
+    pushBoundedSection("EnvironmentSnapshot", envSnapshot, 260)
   }
 
   // 3. Working Memory State (epochs, edits, recent tool outcomes)
@@ -532,8 +535,10 @@ export function compileZeratulRoundContext(
   let craftedContextTokens = craftedMessages.reduce((sum, m) => sum + estimateMessageTokens(m), 0)
   let finalMessages = craftedMessages
 
+  let wasHardCapped = false
   // Hard cap guarantee: strictly <= targetMaxTokens (< 4K tokens) for arbitrary inputs!
   if (craftedContextTokens > targetMaxTokens) {
+    wasHardCapped = true
     const allowedUserTokens = Math.max(128, targetMaxTokens - systemTokens - 16)
     const trimmedUser = capCharsToTokens(userContent, allowedUserTokens)
     finalMessages = [
@@ -547,11 +552,45 @@ export function compileZeratulRoundContext(
     ? input.appendEquivalentMessages.reduce((sum, m) => sum + estimateMessageTokens(m), 0)
     : craftedContextTokens
 
+  const taskPrefixHeaders = new Set(["GoalSpec", "EnvironmentSnapshot"])
+  const slicesPrefixHeaders = new Set(["GoalSpec", "EnvironmentSnapshot", "RecalledFileSlices"])
+  const hasRecalledSlices = taggedSections.some((s) => s.header === "RecalledFileSlices")
+  const stableTaskUserPrefix = wasHardCapped
+    ? ""
+    : taggedSections
+        .filter((s) => taskPrefixHeaders.has(s.header))
+        .map((s) => s.block)
+        .join("\n\n")
+  const volatileAfterTaskSuffix = wasHardCapped
+    ? (finalMessages[1]?.content ?? "")
+    : taggedSections
+        .filter((s) => !taskPrefixHeaders.has(s.header))
+        .map((s) => s.block)
+        .join("\n\n")
+  const stableWithSlicesUserPrefix =
+    !wasHardCapped && hasRecalledSlices
+      ? taggedSections
+          .filter((s) => slicesPrefixHeaders.has(s.header))
+          .map((s) => s.block)
+          .join("\n\n")
+      : undefined
+  const volatileAfterSlicesSuffix =
+    !wasHardCapped && hasRecalledSlices
+      ? taggedSections
+          .filter((s) => !slicesPrefixHeaders.has(s.header))
+          .map((s) => s.block)
+          .join("\n\n")
+      : undefined
+
   return {
     systemPrompt,
     messages: finalMessages,
     craftedContextTokens,
     appendEquivalentTokens,
-    savedTokensVsAppend: Math.max(0, appendEquivalentTokens - craftedContextTokens)
+    savedTokensVsAppend: Math.max(0, appendEquivalentTokens - craftedContextTokens),
+    stableTaskUserPrefix,
+    volatileAfterTaskSuffix,
+    ...(stableWithSlicesUserPrefix !== undefined ? { stableWithSlicesUserPrefix } : {}),
+    ...(volatileAfterSlicesSuffix !== undefined ? { volatileAfterSlicesSuffix } : {})
   }
 }

@@ -28,6 +28,7 @@ import {
   QWEN4_PQ4A_TRISOUP_V42_LORA_REL_PATH,
   QWEN4_PQ4A_V37_LORA_REL_PATH,
   QWEN4_PQ4A_V41_LORA_REL_PATH,
+  QWEN4_PQ4A_V45_QUADSOUP_LORA_REL_PATH,
   QWEN4_RADIXARK_BASE_DFLASH2_BYTES,
   getVariantById,
   type PsionicModelVariant,
@@ -387,6 +388,7 @@ export function resolveSharedQwen4Paths(
   }
 
   const explicitLoraEnv = env["OA_PSIONIC_QWEN4_LORA"]?.trim() || "";
+  const v45QuadsoupCandidate = path.join(modelDir, QWEN4_PQ4A_V45_QUADSOUP_LORA_REL_PATH);
   const pentasoupV44Candidate = path.join(modelDir, QWEN4_PQ4A_PENTASOUP_V44_LORA_REL_PATH);
   const trisoupV42Candidate = path.join(modelDir, QWEN4_PQ4A_TRISOUP_V42_LORA_REL_PATH);
   const soupLoraCandidate = path.join(modelDir, QWEN4_PQ4A_SOUP_V40_V41_LORA_REL_PATH);
@@ -400,17 +402,19 @@ export function resolveSharedQwen4Paths(
   const pq4aLoraCandidate =
     explicitLoraEnv && isNonEmptyFile(explicitLoraEnv)
       ? explicitLoraEnv
-      : isNonEmptyFile(pentasoupV44Candidate)
-        ? pentasoupV44Candidate
-        : isNonEmptyFile(trisoupV42Candidate)
-          ? trisoupV42Candidate
-          : isNonEmptyFile(soupLoraCandidate)
-            ? soupLoraCandidate
-            : isNonEmptyFile(v37LoraCandidate)
-              ? v37LoraCandidate
-              : isNonEmptyFile(v41LoraCandidate)
-                ? v41LoraCandidate
-                : v35LoraCandidate;
+      : isNonEmptyFile(v45QuadsoupCandidate)
+        ? v45QuadsoupCandidate
+        : isNonEmptyFile(pentasoupV44Candidate)
+          ? pentasoupV44Candidate
+          : isNonEmptyFile(trisoupV42Candidate)
+            ? trisoupV42Candidate
+            : isNonEmptyFile(soupLoraCandidate)
+              ? soupLoraCandidate
+              : isNonEmptyFile(v37LoraCandidate)
+                ? v37LoraCandidate
+                : isNonEmptyFile(v41LoraCandidate)
+                  ? v41LoraCandidate
+                  : v35LoraCandidate;
   const pq4aLoraPresent = isNonEmptyFile(pq4aLoraCandidate);
 
   const prefixCacheDir =

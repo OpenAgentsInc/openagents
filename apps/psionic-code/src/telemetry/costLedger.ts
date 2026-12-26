@@ -388,3 +388,122 @@ export class CostLedger {
     }
   }
 }
+
+export interface LiveSubagentUsageTotals {
+  readonly model: string
+  readonly inputTokens: number
+  readonly cachedInputTokens: number
+  readonly outputTokens: number
+  readonly listCostUsd: number
+}
+
+export function createLiveSubagentUsageMeter(input: {
+  readonly model: string
+  readonly rates: ModelPricingRates
+  readonly getExportStats?:
+    | (() =>
+        | {
+            readonly totalInputTokens?: number | undefined
+            readonly totalOutputTokens?: number | undefined
+          }
+        | undefined)
+    | undefined
+  readonly getCachedInputTokens?: (() => number | undefined) | undefined
+}) {
+  const hasLiveSessionExportStats = typeof input.getExportStats === "function"
+  let totalInputTokens = 0
+  let totalCachedInputTokens = 0
+  let totalOutputTokens = 0
+  let estimatedUsd = 0
+
+  const recompute = (): void => {
+    estimatedUsd = computeUsageCostUsd({
+      inputTokens: totalInputTokens,
+      cachedInputTokens: totalCachedInputTokens,
+      outputTokens: totalOutputTokens,
+      rates: input.rates
+    })
+  }
+
+  const sync = (): void => {
+    if (!hasLiveSessionExportStats) return
+    const stats = input.getExportStats?.()
+    if (stats) {
+      totalInputTokens = Math.max(totalInputTokens, Math.max(0, Math.floor(stats.totalInputTokens ?? 0)))
+      totalOutputTokens = Math.max(totalOutputTokens, Math.max(0, Math.floor(stats.totalOutputTokens ?? 0)))
+    }
+    const cached = input.getCachedInputTokens?.()
+    if (typeof cached === "number" && Number.isFinite(cached)) {
+      totalCachedInputTokens = Math.max(totalCachedInputTokens, Math.max(0, Math.floor(cached)))
+    }
+    recompute()
+  }
+
+  const captureTurnBaseline = () => {
+    sync()
+    return { input: totalInputTokens, cached: totalCachedInputTokens, output: totalOutputTokens }
+  }
+
+  const noteStreamEvent = (
+    eventTag: string,
+    usage:
+      | {
+          readonly inputTokens?: number | undefined
+          readonly cachedInputTokens?: number | undefined
+          readonly outputTokens?: number | undefined
+        }
+      | undefined,
+    baseline: { readonly input: number; readonly cached: number; readonly output: number }
+  ): boolean => {
+    if (hasLiveSessionExportStats) {
+      sync()
+      if (eventTag === "Done") {
+        if (usage) {
+          totalInputTokens = Math.max(
+            totalInputTokens,
+            baseline.input + Math.max(0, Math.floor(usage.inputTokens ?? 0))
+          )
+          totalCachedInputTokens = Math.max(
+            totalCachedInputTokens,
+            baseline.cached + Math.max(0, Math.floor(usage.cachedInputTokens ?? 0))
+          )
+          totalOutputTokens = Math.max(
+            totalOutputTokens,
+            baseline.output + Math.max(0, Math.floor(usage.outputTokens ?? 0))
+          )
+          recompute()
+        }
+        return true
+      }
+      return false
+    }
+    if (eventTag === "Done" && usage) {
+      totalInputTokens += Math.max(0, Math.floor(usage.inputTokens ?? 0))
+      totalCachedInputTokens += Math.max(0, Math.floor(usage.cachedInputTokens ?? 0))
+      totalOutputTokens += Math.max(0, Math.floor(usage.outputTokens ?? 0))
+      recompute()
+      return true
+    }
+    return false
+  }
+
+  return {
+    sync,
+    captureTurnBaseline,
+    noteStreamEvent,
+    getEstimatedUsd: (): number => {
+      sync()
+      return estimatedUsd
+    },
+    getTotals: (): LiveSubagentUsageTotals => {
+      sync()
+      return {
+        model: input.model,
+        inputTokens: totalInputTokens,
+        cachedInputTokens: totalCachedInputTokens,
+        outputTokens: totalOutputTokens,
+        listCostUsd: estimatedUsd
+      }
+    }
+  }
+}

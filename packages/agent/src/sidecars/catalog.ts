@@ -940,7 +940,21 @@ export const QWEN4_PQ4A_LORA_COMPANION: PsionicCompanionFile = {
   },
 };
 
-/** Promoted Ironwood PQ4A 1225 Penta-Soup (`v44`, `57/80` = `71.2%` `orig80` record + Round 5 multi-turn self-repair, `12/12` `Core-12` `L(pi)=14,725`) preferred on disk when staged. */
+/** Promoted Ironwood PQ4A 1225 v45-QuadSoup (`101/160` = `63.1%` #1 on 16-domain suite, `52/80` = `65.0%` all-time TB-4.1 `r3_80` record, `12/12` `Core-12` `L(pi)=12,908` & `72.7%` prefix cache) preferred on disk when staged. */
+export const QWEN4_PQ4A_V45_QUADSOUP_LORA_REL_PATH =
+  "psionic-surgical-lora-v45-quadsoup/adapter_model.safetensors";
+export const QWEN4_PQ4A_V45_QUADSOUP_LORA_BYTES = 90_470_232;
+export const QWEN4_PQ4A_V45_QUADSOUP_LORA_SHA256 =
+  "24f8f82329496aaf13e3f1765ae765af03715b4d9e89d6acba312553410117ea";
+
+/** Staged Ironwood PQ4A 1225 single-checkpoint `v45_step_015` (`123/200` = `61.5%`, `99/160` = `61.9%`, `r3_80` = `40/80`) surgical LoRA metadata. */
+export const QWEN4_PQ4A_V45_LORA_REL_PATH =
+  "psionic-surgical-lora-v45/adapter_model.safetensors";
+export const QWEN4_PQ4A_V45_LORA_BYTES = 90_470_232;
+export const QWEN4_PQ4A_V45_LORA_SHA256 =
+  "582cc13fdec98a22e7bc1a0bebc0cdfe1ade5182428929d73bca54df377ea8a3";
+
+/** Previous promoted Ironwood PQ4A 1225 Penta-Soup (`v44`, `57/80` = `71.2%` `orig80` record + Round 5 multi-turn self-repair, `12/12` `Core-12` `L(pi)=14,725`) fallback when `v45-quadsoup` is not staged. */
 export const QWEN4_PQ4A_PENTASOUP_V44_LORA_REL_PATH =
   "psionic-surgical-lora-pentasoup-v44/adapter_model.safetensors";
 export const QWEN4_PQ4A_PENTASOUP_V44_LORA_BYTES = 90_470_232;

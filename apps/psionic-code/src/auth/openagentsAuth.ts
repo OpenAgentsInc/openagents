@@ -1238,3 +1238,138 @@ export async function claimOpenAgentsCredits(
     balanceFormatted: statusParsed?.balanceFormatted
   }
 }
+
+export async function fetchOpenAgentsUsdBalance(
+  auth: OpenAgentsStoredAuth,
+  fetchImpl: typeof fetch
+): Promise<
+  | { readonly ok: true; readonly creditsUsd?: number | undefined }
+  | { readonly ok: false; readonly status: number; readonly error: string }
+> {
+  try {
+    const res = await fetchImpl(`${auth.origin.replace(/\/+$/, "")}/api/auth/me`, {
+      method: "GET",
+      headers: {
+        authorization: `Bearer ${auth.accessToken}`,
+        accept: "application/json"
+      },
+      signal: AbortSignal.timeout(5_000)
+    })
+    if (res.status === 401 || res.status === 403) {
+      return {
+        ok: false,
+        status: res.status,
+        error:
+          "OpenAgents Cloud session expired. Run /login (or `psi login`) to refresh credentials."
+      }
+    }
+    if (!res.ok) {
+      return { ok: true, creditsUsd: undefined }
+    }
+    const raw = (await res.json()) as {
+      readonly usd_credits_micros?: unknown
+      readonly credits?: { readonly balanceUsdMicros?: unknown } | undefined
+      readonly authenticated?: unknown
+    }
+    if (raw.authenticated === false) {
+      return {
+        ok: false,
+        status: 401,
+        error: "OpenAgents Cloud credentials are no longer authenticated. Run /login."
+      }
+    }
+    const rawMicros = raw.usd_credits_micros ?? raw.credits?.balanceUsdMicros
+    const micros =
+      typeof rawMicros === "number" && Number.isFinite(rawMicros) ? rawMicros : undefined
+    return {
+      ok: true,
+      creditsUsd: micros !== undefined ? Math.max(0, micros / 1_000_000) : undefined
+    }
+  } catch {
+    return { ok: true, creditsUsd: undefined }
+  }
+}
+
+export function createCachedOpenAgentsAuthAndBalanceController(options: {
+  readonly getCloudAuth: () => OpenAgentsStoredAuth | undefined
+  readonly resolveFetch: () => typeof fetch
+  readonly isLiveNetworkFetch: () => boolean
+  readonly nowMs: () => number
+  readonly balanceCacheTtlMs: number
+}) {
+  let cachedBalance:
+    | { readonly creditsUsd: number | undefined; readonly fetchedAtMs: number; readonly accountKey: string }
+    | undefined
+  let latestRefreshedAuth: OpenAgentsStoredAuth | undefined
+
+  const accountKeyFor = (auth: OpenAgentsStoredAuth): string =>
+    `${auth.origin}::${auth.accountId || auth.accessToken.slice(0, 12)}`
+
+  const resolveFreshCloudAuth = async (): Promise<OpenAgentsStoredAuth | undefined> => {
+    const base = options.getCloudAuth()
+    if (!base) return undefined
+    const candidate =
+      latestRefreshedAuth && latestRefreshedAuth.accountId === base.accountId
+        ? latestRefreshedAuth
+        : base
+    if (!options.isLiveNetworkFetch() || candidate.authKind !== "workos") {
+      return candidate
+    }
+    if (
+      candidate.expiresAtMs !== undefined &&
+      Number.isFinite(candidate.expiresAtMs) &&
+      candidate.expiresAtMs - options.nowMs() > 90_000
+    ) {
+      return candidate
+    }
+    try {
+      const refreshed = await loadValidOpenAgentsAuth()
+      if (refreshed) {
+        latestRefreshedAuth = refreshed
+        return refreshed
+      }
+    } catch {
+      // fall back to current candidate
+    }
+    return candidate
+  }
+
+  const getUsdBalance = (auth: OpenAgentsStoredAuth) =>
+    Effect.promise(async () => {
+      const key = accountKeyFor(auth)
+      const now = options.nowMs()
+      if (
+        cachedBalance &&
+        cachedBalance.accountKey === key &&
+        now - cachedBalance.fetchedAtMs < options.balanceCacheTtlMs
+      ) {
+        return { ok: true as const, creditsUsd: cachedBalance.creditsUsd }
+      }
+      let res = await fetchOpenAgentsUsdBalance(auth, options.resolveFetch())
+      if (!res.ok && options.isLiveNetworkFetch() && auth.authKind === "workos") {
+        try {
+          const refreshed = await loadValidOpenAgentsAuth()
+          if (refreshed && refreshed.accessToken !== auth.accessToken) {
+            latestRefreshedAuth = refreshed
+            res = await fetchOpenAgentsUsdBalance(refreshed, options.resolveFetch())
+          }
+        } catch {
+          // keep original auth failure
+        }
+      }
+      if (res.ok) {
+        cachedBalance = { creditsUsd: res.creditsUsd, fetchedAtMs: now, accountKey: key }
+      }
+      return res
+    })
+
+  const markZeroBalance = (auth: OpenAgentsStoredAuth): void => {
+    cachedBalance = {
+      creditsUsd: 0,
+      fetchedAtMs: options.nowMs(),
+      accountKey: accountKeyFor(auth)
+    }
+  }
+
+  return { resolveFreshCloudAuth, getUsdBalance, markZeroBalance }
+}

@@ -514,11 +514,31 @@ export function buildPsionicPrewarmKey(
 ): string {
   const strictTools = resolveCanonicalPrewarmStrictTools(baseUrl, strictOptions, runtimeAdapter)
   const wireTools = serializeOpenAiWireTools(tools, { strictTools })
+  const effectiveModel = isZeratulStrategyModelId(model) ? "local/pq4a" : model
   const effortSuffix =
-    isSupportedLocalMuseGlimmerModel(model) && strictOptions?.reasoningEffort !== undefined
+    (isSupportedLocalMuseGlimmerModel(model) || isZeratulStrategyModelId(model)) &&
+    strictOptions?.reasoningEffort !== undefined
       ? `|effort=${strictOptions.reasoningEffort === "auto" ? "medium" : strictOptions.reasoningEffort === "off" ? "low" : strictOptions.reasoningEffort}`
       : ""
-  return `${normalizeBaseUrl(baseUrl)}|${model}|${stripSystemPromptDynamicBoundary(systemPrompt)}|${JSON.stringify(wireTools)}${effortSuffix}`
+  const sysOnlySuffix = strictOptions?.systemOnly === true ? "|sysonly=1" : ""
+  const userPrefixSuffix =
+    strictOptions?.userPrefixMessage !== undefined && strictOptions.userPrefixMessage.length > 0
+      ? `|u=${strictOptions.userPrefixMessage}`
+      : ""
+  return `${normalizeBaseUrl(baseUrl)}|${effectiveModel}|${stripSystemPromptDynamicBoundary(systemPrompt)}|${JSON.stringify(wireTools)}${effortSuffix}${sysOnlySuffix}${userPrefixSuffix}`
+}
+
+export function invalidatePsionicPrewarmKey(
+  baseUrl: string,
+  model: string,
+  systemPrompt: string,
+  wireTools: ReadonlyArray<ProviderToolWireDefinition>,
+  strictOptions?: ResolveStrictToolsOptions | undefined,
+  runtimeAdapter: ProviderRuntimeAdapter = LOCAL_ONLY_PROVIDER_RUNTIME_ADAPTER
+): void {
+  completedPrewarmTtl.delete(
+    buildPsionicPrewarmKey(baseUrl, model, systemPrompt, wireTools, strictOptions, runtimeAdapter)
+  )
 }
 
 export function abortInFlightPsionicPrewarm(

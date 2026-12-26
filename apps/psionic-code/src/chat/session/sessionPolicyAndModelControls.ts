@@ -503,19 +503,24 @@ export class ChatSessionControlsBase extends ChatSessionBase {
   disposeCorpus(): Promise<void> {
     return this.workspaceCorpus.dispose()
   }
-  async disposeTasks(): Promise<void> {
-    this.disposeLifecycleRegistrations?.()
-    this.disposeLifecycleRegistrations = undefined
-    this.hooks.unregisterBridge()
-    this.disposeSettingsWatcher()
-    this.disposeSkillHotReloadWatcher()
-    await this.credentialVault.dispose()
-    await this.pluginRuntime.disposeAsync()
-    await this.hookRunner.dispose()
-    await this.workspaceCorpus.dispose()
-    await this.traceSellerHost?.dispose()
-    await this.taskRuntime.dispose()
-    await this.engineBridge.disposeScopeAsync()
+  private tasksDisposedPromise: Promise<void> | undefined
+  disposeTasks(): Promise<void> {
+    if (this.tasksDisposedPromise) return this.tasksDisposedPromise
+    this.tasksDisposedPromise = (async () => {
+      this.disposeLifecycleRegistrations?.()
+      this.disposeLifecycleRegistrations = undefined
+      this.hooks.unregisterBridge()
+      this.disposeSettingsWatcher()
+      this.disposeSkillHotReloadWatcher()
+      await this.credentialVault.dispose()
+      await this.pluginRuntime.disposeAsync()
+      await this.hookRunner.dispose()
+      await this.workspaceCorpus.dispose()
+      await this.traceSellerHost?.dispose()
+      await this.taskRuntime.dispose()
+      await this.engineBridge.disposeScopeAsync()
+    })()
+    return this.tasksDisposedPromise
   }
   getTodoStore(): TodoStore {
     return this.todoStore

@@ -23,6 +23,7 @@ import {
   type ReasoningEffortProfile
 } from "../provider.ts"
 import type { StreamTurnOptions } from "../sessionTypes.ts"
+import type { SessionDrivenTurnMutableState } from "./sessionRoundPostModel.ts"
 import { detectSecretsOrPii, isLocalEndpoint } from "../../systemone/router.ts"
 import { prepareSystemOnePreTurn, type PrefixAwareTurnLoopHost } from "../turnSystemOne.ts"
 import { upsertOrPrependLeadingSystemBlock } from "../zeroCoreWireHelpers.ts"
@@ -273,4 +274,62 @@ export function executeSessionTurnPreflightHooksAndSystemOne(ctx: {
       ctx.emitChatEvent(ev)
     }
   })
+}
+
+export function createInitialSessionDrivenTurnMutableState(): SessionDrivenTurnMutableState {
+  return {
+    sawUsage: false,
+    totalInput: 0,
+    totalOutput: 0,
+    sawCachedInput: false,
+    totalCachedInput: 0,
+    sawCachedDetails: false,
+    totalCachedDevice: 0,
+    totalCachedHost: 0,
+    totalCachedL3: 0,
+    sawRetractions: false,
+    totalRetractions: 0,
+    lastReportedPromptTokens: undefined,
+    charsAtLastUsageReport: 0,
+    latestMetrics: undefined,
+    aggregatedHarness: undefined,
+    lastNonEmptyText: "",
+    inFlightPartialText: "",
+    inFlightPartialReasoning: "",
+    inFlightPartialToolCalls: [],
+    truncatedRetries: 0,
+    streamInterruptedRetries: 0,
+    emptyOrMalformedRetries: 0,
+    midStreamToolRetries: 0,
+    lengthContinuations: 0,
+    zeroWriteContinuations: 0,
+    autoCommitContinuations: 0,
+    containerFileWrites: 0,
+    totalToolsExecuted: 0,
+    consecutiveReadOnlyRounds: 0,
+    consecutiveRoundOverflowAttempts: 0,
+    totalReactiveCompactionsThisTurn: 0,
+    autoCompactsThisTurn: 0,
+    midTurnCompactsThisTurn: 0,
+    lastMidTurnCompactRound: Number.NEGATIVE_INFINITY,
+    retryEffortOverride: undefined,
+    retryRecoveryMode: undefined,
+    loopBreakEffortOverride: undefined,
+    nemotronEffortOverride: undefined,
+    routedEffortOverride: undefined,
+    stopHookActive: false,
+    limitNoticeSent: false,
+    consecutiveToolErrors: 0,
+    consecutiveAllDedupedRounds: 0,
+    lastRoundHadReadOrSearch: false,
+    lastRoundMutated: false,
+    lastRoundBashFailed: false,
+    hadMutationThisTurn: false,
+    hadToolErrorThisTurn: false,
+    lastToolErrorSummary: "",
+    containerVerifyRepairPasses: 0,
+    midTurnAuditDone: false,
+    lastPhaseTacticRound: -4,
+    hybridEscalated: false
+  }
 }

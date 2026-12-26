@@ -35,76 +35,28 @@ import {
   allocateSessionUniqueToolCallId, buildEngineAbortedTurnHistoryCommit, deriveTurnCapabilityProvenance, EngineTurnEvent, estimateEngineHistoryTokens, formatTurnId, makeToolCallId, ProviderRoundStreamEvent, repairEngineToolPairInvariants, resolveTurnExecutionStrategy, WEIGHTS_ONLY_PROVENANCE_ITEM, type CapabilityProvenanceItem, type EngineChatMessage, type EngineImageAttachment, type EngineExecVmReceipt, type EngineToolCall, type EngineTurnMetrics, type EngineUsage, type TurnCapabilityInvocationRecord
 } from "./contracts.ts"
 import { PsionicProviderStreamError, PsionicStreamTimeoutError } from "./errors.ts"
-import {
-  makeDeadlineTracker,
-  withProviderRoundTimeouts,
-  type DeadlineTracker
-} from "../providers/streamTimeout.ts"
-import {
-  classifyEngineInterruptSource,
-  HookRunnerService,
-  HookRunnerNode
-} from "./HookRunnerService.ts"
+import { makeDeadlineTracker, withProviderRoundTimeouts, type DeadlineTracker } from "../providers/streamTimeout.ts"
+import { classifyEngineInterruptSource, HookRunnerService, HookRunnerNode } from "./HookRunnerService.ts"
 import { GoalService } from "./goalStore.ts"
 import { PermissionService, PermissionServiceNode } from "./PermissionService.ts"
 import { SessionEventBus, SessionEventBusNode } from "./SessionEventBus.ts"
-import {
-  InferenceProviderRegistry,
-  InferenceProviderRegistryNode,
-  SessionRunner,
-  SessionRunnerNode
-} from "./SessionRunner.ts"
-import {
-  DEFAULT_MAX_TOOL_CONCURRENCY,
-  StreamingToolExecutorService,
-  StreamingToolExecutorNode,
-  type StreamingToolExecutionInput,
-  type StreamingToolExecutionOutcome,
-  type StreamingToolMetadata
-} from "./StreamingToolExecutor.ts"
-import {
-  formatTaskNotificationsBlock,
-  TaskRuntimeService,
-  TaskRuntimeNode
-} from "./TaskRuntimeService.ts"
+import { InferenceProviderRegistry, InferenceProviderRegistryNode, SessionRunner, SessionRunnerNode } from "./SessionRunner.ts"
+import { DEFAULT_MAX_TOOL_CONCURRENCY, StreamingToolExecutorService, StreamingToolExecutorNode, type StreamingToolExecutionInput, type StreamingToolExecutionOutcome, type StreamingToolMetadata } from "./StreamingToolExecutor.ts"
+import { formatTaskNotificationsBlock, TaskRuntimeService, TaskRuntimeNode } from "./TaskRuntimeService.ts"
 import { ToolPipeline, ToolPipelineNode } from "./ToolPipeline.ts"
-import {
-  sortToolsDeterministicallyByName,
-  TurnContextBuilder,
-  TurnContextBuilderNode
-} from "./TurnContextBuilder.ts"
+import { sortToolsDeterministicallyByName, TurnContextBuilder, TurnContextBuilderNode } from "./TurnContextBuilder.ts"
 import { TurnSnapshotsService, TurnSnapshotsNode } from "./TurnSnapshotsService.ts"
 import { TurnStepExecutor, TurnStepExecutorNode } from "./TurnStepExecutor.ts"
-import {
-  DEFAULT_ENGINE_SPILL_CHAR_LIMIT,
-  DEFAULT_MAX_ENGINE_ROUNDS,
-  extractToolCallCapabilityInvocation,
-  isContextOverflowMessage,
-  makeRoundExecuteToolEffect,
-  normalizeConstantRoundEffort,
-  STREAM_INTERRUPTION_NUDGE,
-  summarizeBashStartVerb,
-  type EngineSteerItem,
-  type EngineTurnError,
-  type EngineTurnExecutionInput,
-  type EngineTurnExecutionResult,
-  type ExecutedEngineToolRecord
-} from "./turnLoopToolExecutor.ts"
+import { DEFAULT_ENGINE_SPILL_CHAR_LIMIT, DEFAULT_MAX_ENGINE_ROUNDS, extractToolCallCapabilityInvocation, isContextOverflowMessage, makeRoundExecuteToolEffect, normalizeConstantRoundEffort, STREAM_INTERRUPTION_NUDGE, summarizeBashStartVerb, type EngineSteerItem, type EngineTurnError, type EngineTurnExecutionInput, type EngineTurnExecutionResult, type ExecutedEngineToolRecord } from "./turnLoopToolExecutor.ts"
 import { createZeratulTurnHooks } from "./zeratul/index.ts"
-import {
-  executeSessionDrivenTurnStream,
-  type EngineDrivenRoundStepResult,
-  type EngineRoundSynthesisMode,
-  type EngineSessionTurnDriver,
-  type EngineSessionTurnDriverExitInfo,
-  type EngineSessionTurnDriverServices,
-  type PreparedEngineSessionTurn,
-  type TurnLoopStreamInput
-} from "./turn/engineSessionDriver.ts"
+import { executeSessionDrivenTurnStream, type EngineDrivenRoundStepResult, type EngineRoundSynthesisMode, type EngineSessionTurnDriver, type EngineSessionTurnDriverExitInfo, type EngineSessionTurnDriverServices, type PreparedEngineSessionTurn, type TurnLoopStreamInput } from "./turn/engineSessionDriver.ts"
+import { filterLengthTruncatedToolCalls, isLengthTruncatedFinishReason } from "./turn/turnHelpers.ts"
 
 export {
   DEFAULT_ENGINE_SPILL_CHAR_LIMIT,
   DEFAULT_MAX_ENGINE_ROUNDS,
+  filterLengthTruncatedToolCalls,
+  isLengthTruncatedFinishReason,
   normalizeConstantRoundEffort,
   type EngineDrivenRoundStepResult,
   type EngineRoundSynthesisMode,
@@ -117,36 +69,6 @@ export {
   type EngineTurnExecutionResult,
   type PreparedEngineSessionTurn,
   type TurnLoopStreamInput
-}
-
-/**
- * Canonical cross-provider finish-reason detector (`rust#1512` <-> `go#922`, `#15087`),
- * shared 1:1 with `@openagentsinc/effuse/ai` (`isLengthTruncatedFinishReason` /
- * `filterLengthTruncatedToolCalls`) while keeping `@openagentsinc/agent` local-psionic-pure.
- * Matches `"length"`, `"max_tokens"`, `"MAX_TOKENS"`, and `"model_context_window_exceeded"`
- * case-insensitively so truncated tool calls never execute or corrupt conversation history.
- */
-export function isLengthTruncatedFinishReason(
-  finishReason: string | null | undefined
-): boolean {
-  if (typeof finishReason !== "string") return false
-  const normalized = finishReason.trim().toLowerCase()
-  return (
-    normalized === "length" ||
-    normalized === "max_tokens" ||
-    normalized === "model_context_window_exceeded"
-  )
-}
-
-export function filterLengthTruncatedToolCalls<T>(
-  toolCalls: ReadonlyArray<T>,
-  finishReason: string | null | undefined,
-  truncated?: boolean | undefined
-): ReadonlyArray<T> {
-  if (isLengthTruncatedFinishReason(finishReason) || truncated === true) {
-    return []
-  }
-  return toolCalls
 }
 
 export interface TurnLoopServiceShape {

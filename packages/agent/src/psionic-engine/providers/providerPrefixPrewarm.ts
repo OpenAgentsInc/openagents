@@ -1,5 +1,6 @@
 import { setTimeout as delayTimerMs } from "node:timers/promises"
 import { isStrictLoopbackUrl } from "../../protocol/loopback.ts"
+import { isZeratulStrategyModelId } from "../contracts.ts"
 import {
   resolvePsionicQwen4PrefixPrewarmUrl,
   type Qwen4WorkspaceContextSnippet
@@ -360,15 +361,19 @@ export async function prewarmPsionicQwen4Prefix(
   runtimeAdapter: ProviderRuntimeAdapter = LOCAL_ONLY_PROVIDER_RUNTIME_ADAPTER
 ): Promise<void> {
   if (!isLocalPsionicQwen4Endpoint(endpoint) && !isLocalPsionicGlimmerEndpoint(endpoint)) return
+  const isLocalQwen4 = isLocalPsionicQwen4Endpoint(endpoint)
   const isLocalGlimmer = isLocalPsionicGlimmerEndpoint(endpoint)
+  const isZeratulModel = isZeratulStrategyModelId(endpoint.model)
+  const wireModel = isLocalQwen4 && isZeratulModel ? "local/pq4a" : endpoint.model
   const rawEffort = strictOptions?.reasoningEffort
-  const prewarmEffort = isLocalGlimmer
-    ? rawEffort === undefined || rawEffort === "auto"
-      ? "medium"
-      : rawEffort === "off"
-        ? "low"
-        : rawEffort
-    : "medium"
+  const prewarmEffort =
+    isLocalGlimmer || isZeratulModel
+      ? rawEffort === undefined || rawEffort === "auto"
+        ? "medium"
+        : rawEffort === "off"
+          ? "low"
+          : rawEffort
+      : "medium"
   let url: string
   try {
     url = resolvePsionicQwen4PrefixPrewarmUrl(endpoint.baseUrl)
@@ -379,7 +384,14 @@ export async function prewarmPsionicQwen4Prefix(
     strictOptions ??
     (endpoint.strictTools !== undefined ? { strictTools: endpoint.strictTools } : undefined)
   const normalizedSystemPrompt = stripSystemPromptDynamicBoundary(systemPrompt)
-  if (normalizedSystemPrompt.trim().length === 0 && tools.length === 0) return
+  const userPrefix =
+    effectiveStrictOpts?.userPrefixMessage !== undefined &&
+    effectiveStrictOpts.userPrefixMessage.trim().length > 0
+      ? effectiveStrictOpts.userPrefixMessage
+      : undefined
+  if (normalizedSystemPrompt.trim().length === 0 && userPrefix === undefined && tools.length === 0) {
+    return
+  }
   const baseKey = normalizeBaseUrl(endpoint.baseUrl)
   const key = buildPsionicPrewarmKey(
     endpoint.baseUrl,
@@ -440,7 +452,9 @@ export async function prewarmPsionicQwen4Prefix(
   const wireToolsJson = JSON.stringify(wireTools)
   const approxTokens = Math.max(
     256,
-    Math.round((normalizedSystemPrompt.length + wireToolsJson.length) / 3.6)
+    Math.round(
+      (normalizedSystemPrompt.length + (userPrefix?.length ?? 0) + wireToolsJson.length) / 3.6
+    )
   )
   const expectedDurationMs = isLocalGlimmer
     ? Math.max(4_500, Math.round((approxTokens / 820) * 1_000))
@@ -462,17 +476,34 @@ export async function prewarmPsionicQwen4Prefix(
   let runPromise: Promise<void> | undefined
   runPromise = (async () => {
     try {
+      const prewarmHeaders: Record<string, string> = { "content-type": "application/json" }
+      if (endpoint.headers) {
+        for (const [hk, hv] of Object.entries(endpoint.headers)) {
+          prewarmHeaders[hk] = hv
+        }
+      }
+      if (endpoint.apiKey && prewarmHeaders["authorization"] === undefined) {
+        prewarmHeaders["authorization"] = `Bearer ${endpoint.apiKey}`
+      }
       const res = await fetchImpl(url, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: prewarmHeaders,
         body: JSON.stringify({
-          model: endpoint.model,
-          system_only: isLocalGlimmer,
+          model: wireModel,
+          system_only:
+            userPrefix !== undefined ? false : (effectiveStrictOpts?.systemOnly ?? isLocalGlimmer),
           reasoning_effort: prewarmEffort,
           messages:
-            normalizedSystemPrompt.trim().length > 0
-              ? [{ role: "system", content: normalizedSystemPrompt }]
-              : [],
+            userPrefix !== undefined
+              ? normalizedSystemPrompt.trim().length > 0
+                ? [
+                    { role: "system", content: normalizedSystemPrompt },
+                    { role: "user", content: userPrefix }
+                  ]
+                : [{ role: "user", content: userPrefix }]
+              : normalizedSystemPrompt.trim().length > 0
+                ? [{ role: "system", content: normalizedSystemPrompt }]
+                : [],
           ...(wireTools.length > 0 ? { tools: wireTools } : {})
         }),
         signal: controller.signal

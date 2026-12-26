@@ -965,7 +965,8 @@ export function authorizeToolTarget(
     const taintGateFn =
       deps.toolPipeline?.evaluateProvenanceTaintGate ?? evaluateProvenanceTaintGate
     const taintVerdict =
-      deps.provenanceMessages !== undefined || deps.provenanceWindow !== undefined
+      deps.containerBinding === null &&
+      (deps.provenanceMessages !== undefined || deps.provenanceWindow !== undefined)
         ? taintGateFn({
             toolName: target.effectiveName,
             rawArgs: currentRawArgs,
