@@ -61,9 +61,12 @@ if xcrun -sdk macosx -find metal >/dev/null 2>&1 && xcrun -sdk macosx -find meta
   xcrun -sdk macosx metallib "$obj_dir/PureGpuDesktopShaders.air" -o "$resources_dir/default.metallib"
 fi
 
-echo "==> [3/4] Staging Psionic Sans & Psionic Mono variable fonts + macOS AppIcon..."
+echo "==> [3/4] Staging Psionic Sans & Psionic Mono variable fonts, Zeratul backdrop & macOS AppIcon..."
 cp "$repo_dir/docs/design/psionic-typeface/fonts/PsionicSans-Variable.ttf" "$resources_dir/PsionicSans-Variable.ttf"
 cp "$repo_dir/docs/design/psionic-typeface/fonts/PsionicMono-Variable.ttf" "$resources_dir/PsionicMono-Variable.ttf"
+if [[ -f "$macos_dir/Assets/zeratul-onboarding-bg.jpg" ]]; then
+  cp "$macos_dir/Assets/zeratul-onboarding-bg.jpg" "$resources_dir/zeratul-onboarding-bg.jpg"
+fi
 cp "$macos_dir/Info.plist" "$contents_dir/Info.plist"
 
 mobile_icon_png="$repo_dir/apps/psionic-mobile/ios/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
@@ -154,6 +157,7 @@ swiftc -O \
   "$macos_dir/Sources/ZeratulDaemonClient.swift" \
   "$macos_dir/Sources/PureGpuDesktopEngine.swift" \
   "$macos_dir/Sources/PureGpuDesktopJarvisSupport.swift" \
+  "$macos_dir/Sources/PureGpuOnboardingController.swift" \
   "$macos_dir/Sources/PureGpuZeratulController.swift" \
   "$macos_dir/Sources/PureGpuDesktopApp.swift" \
   "$obj_dir/coalesce_ui3d_demo.o" \

@@ -187,6 +187,15 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
     }
 
     private func syncAirlockFrame() {
+        let onOnboarding = (engine.activeScreen == .onboarding)
+        if composerField.isHidden != onOnboarding {
+            composerField.isHidden = onOnboarding
+            if onOnboarding && window?.firstResponder === composerField.currentEditor() {
+                window?.makeFirstResponder(self)
+                engine.isComposerFocused = false
+            }
+        }
+        if onOnboarding { return }
         let r = engine.hitComposerTextInnerRect
         if !r.isEmpty && composerField.frame != r {
             composerField.frame = r
@@ -309,6 +318,25 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
     }
 
     override func keyDown(with event: NSEvent) {
+        if engine.activeScreen == .onboarding {
+            switch event.keyCode {
+            case 49, 124: // Space or Right Arrow -> step phase
+                engine.stepOnboardingPhase()
+                return
+            case 36: // Return -> enter workbench if done, else step
+                if engine.onboarding.allDone {
+                    engine.exitOnboardingToWorkbench()
+                } else {
+                    engine.stepOnboardingPhase()
+                }
+                return
+            case 53: // Escape -> skip to workbench
+                engine.exitOnboardingToWorkbench()
+                return
+            default:
+                break
+            }
+        }
         if event.keyCode == 48 && acceptComposerSuggestionIfPresent() {
             return
         }
@@ -320,6 +348,39 @@ final class PureGpuDesktopView: NSView, MTKViewDelegate, NSTextFieldDelegate {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if engine.activeScreen == .onboarding {
+            if !event.modifierFlags.contains(.command) {
+                if event.keyCode == 49 || event.keyCode == 124 {
+                    engine.stepOnboardingPhase()
+                    return true
+                }
+                if event.keyCode == 36 {
+                    if engine.onboarding.allDone {
+                        engine.exitOnboardingToWorkbench()
+                    } else {
+                        engine.stepOnboardingPhase()
+                    }
+                    return true
+                }
+                if event.keyCode == 53 {
+                    engine.exitOnboardingToWorkbench()
+                    return true
+                }
+            } else if event.charactersIgnoringModifiers?.lowercased() == "r" {
+                engine.replayOnboarding()
+                return true
+            }
+        }
+        if event.modifierFlags.contains([.command, .shift]),
+           event.charactersIgnoringModifiers?.lowercased() == "o"
+        {
+            if engine.activeScreen == .onboarding {
+                engine.exitOnboardingToWorkbench()
+            } else {
+                engine.startOnboarding(mode: engine.launchConfig.mode)
+            }
+            return true
+        }
         if event.keyCode == 48 && acceptComposerSuggestionIfPresent() {
             return true
         }
@@ -542,14 +603,17 @@ final class PsionicDesktopAppDelegate: NSObject, NSApplicationDelegate, NSWindow
             return
         }
         gpuView.engine.windowTrafficLightsInsetPt = 68
-        if !CommandLine.arguments.contains("--demo") {
-            gpuView.engine.enableLiveZeratul()
-        }
+        let launchCfg = DesktopLaunchConfig.parse(args: Array(CommandLine.arguments.dropFirst()))
+        gpuView.engine.configureLaunch(launchCfg)
         gpuView.autoresizingMask = [.width, .height]
         self.gpuViewRef = gpuView
         win.contentView = gpuView
         win.makeKeyAndOrderFront(nil)
-        win.makeFirstResponder(gpuView.composerField)
+        if launchCfg.screen == .onboarding {
+            win.makeFirstResponder(gpuView)
+        } else {
+            win.makeFirstResponder(gpuView.composerField)
+        }
         NSApplication.shared.activate(ignoringOtherApps: true)
         self.window = win
     }
@@ -611,6 +675,7 @@ struct SelfTestReceipt: Codable {
     let windowAirlockMirrorVerified: Bool
     let composerCursorTrackingVerified: Bool
     let zeratulReducerAndBurstCoalesceVerified: Bool
+    let onboardingChecklistVerified: Bool
     let telemetry: PureGpuDesktopEngine.TelemetrySnapshot
 }
 
@@ -736,6 +801,8 @@ private func runSelfTest(args: [String]) -> Int32 {
     var outPng = ""
     var outDarklitPng = ""
     var outArcadePng = ""
+    var outOnboardingPng = ""
+    var outOnboardingDonePng = ""
     var outJson = ""
     var idx = 0
     while idx < args.count {
@@ -746,6 +813,10 @@ private func runSelfTest(args: [String]) -> Int32 {
             if idx + 1 < args.count { outDarklitPng = args[idx + 1]; idx += 1 }
         case "--out-arcade-png":
             if idx + 1 < args.count { outArcadePng = args[idx + 1]; idx += 1 }
+        case "--out-onboarding-png":
+            if idx + 1 < args.count { outOnboardingPng = args[idx + 1]; idx += 1 }
+        case "--out-onboarding-done-png":
+            if idx + 1 < args.count { outOnboardingDonePng = args[idx + 1]; idx += 1 }
         case "--out-json":
             if idx + 1 < args.count { outJson = args[idx + 1]; idx += 1 }
         default:
@@ -1084,6 +1155,68 @@ private func runSelfTest(args: [String]) -> Int32 {
             zEng.lastGlyphCount >= 150
     }
 
+    // 3c. Verify feature-flag screen/mode router + Zeratul Onboarding checklist (empty box -> spinner -> green check)
+    var onboardingOk = false
+    if let obEng = PureGpuDesktopEngine(dpr: dpr) {
+        let parsedCli = DesktopLaunchConfig.parse(args: ["--screen", "onboarding", "--mode", "demo", "--manual"], env: [:])
+        let parsedEnv = DesktopLaunchConfig.parse(args: [], env: ["PSIONIC_DESKTOP_SCREEN": "onboarding", "PSIONIC_DESKTOP_MODE": "live"])
+        let flagParseOk =
+            parsedCli.screen == .onboarding &&
+            parsedCli.mode == .demo &&
+            !parsedCli.onboardingAutoAdvance &&
+            parsedEnv.screen == .onboarding &&
+            parsedEnv.mode == .live
+
+        obEng.windowTrafficLightsInsetPt = 68
+        obEng.configureLaunch(parsedCli)
+        let hasBgTex = obEng.onboardingBgTexture != nil
+        let initialAllPending = obEng.onboarding.phases.count == 6 && obEng.onboarding.phases.allSatisfy { $0.status == .pending }
+
+        // Step 1 -> Phase 0 becomes spinner; Step 2 -> Phase 0 green check + Phase 1 spinner; Step 3 -> Phase 1 green check + Phase 2 spinner
+        obEng.stepOnboardingPhase()
+        let p0Loading = obEng.onboarding.phases[0].status == .loading && obEng.onboarding.phases[1].status == .pending
+        obEng.stepOnboardingPhase()
+        let p0DoneP1Loading = obEng.onboarding.phases[0].status == .done && obEng.onboarding.phases[1].status == .loading && obEng.onboarding.phases[2].status == .pending
+        obEng.stepOnboardingPhase()
+        let midStateOk = obEng.onboarding.phases[0].status == .done &&
+            obEng.onboarding.phases[1].status == .done &&
+            obEng.onboarding.phases[2].status == .loading &&
+            obEng.onboarding.phases[3].status == .pending
+
+        let midRender = renderOffscreenTexture(engine: obEng, viewportPt: viewport, dpr: dpr, frames: 18)
+        if !outOnboardingPng.isEmpty, let midRender {
+            try? writeBGRA8ToPNG(rawBGRA: midRender.rawBGRA, widthPx: midRender.widthPx, heightPx: midRender.heightPx, outPath: outOnboardingPng)
+        }
+
+        // Click the rendered Step button to advance until all 6 phases show green checks
+        for _ in 0..<4 {
+            let stepR = obEng.rect(for: .onboardingStep)
+            if !stepR.isEmpty {
+                let pt = CGPoint(x: stepR.midX, y: stepR.midY)
+                obEng.handleMouseDown(at: pt)
+                obEng.handleMouseUp(at: pt)
+            }
+        }
+        let allSixDone = obEng.onboarding.allDone && obEng.onboarding.phases.allSatisfy { $0.status == .done }
+        let doneRender = renderOffscreenTexture(engine: obEng, viewportPt: viewport, dpr: dpr, frames: 20)
+        if !outOnboardingDonePng.isEmpty, let doneRender {
+            try? writeBGRA8ToPNG(rawBGRA: doneRender.rawBGRA, widthPx: doneRender.widthPx, heightPx: doneRender.heightPx, outPath: outOnboardingDonePng)
+        }
+
+        // Click "Enter Zeratul ->" button and confirm transition to workbench
+        let enterR = obEng.rect(for: .onboardingEnterWorkbench)
+        var enteredWorkbench = false
+        if !enterR.isEmpty {
+            let pt = CGPoint(x: enterR.midX, y: enterR.midY)
+            obEng.handleMouseDown(at: pt)
+            obEng.handleMouseUp(at: pt)
+            enteredWorkbench = (obEng.activeScreen == .workbench)
+            obEng.shutdownLiveZeratul()
+        }
+
+        onboardingOk = flagParseOk && hasBgTex && initialAllPending && p0Loading && p0DoneP1Loading && midStateOk && (midRender != nil) && allSixDone && (doneRender != nil) && enteredWorkbench
+    }
+
     // 4. Compute pixel statistics on the real rendered Metal texture
     var nonBlack = 0
     var brightInk = 0
@@ -1165,7 +1298,8 @@ private func runSelfTest(args: [String]) -> Int32 {
         accentPx > 5000 &&
         airlockMirrorOk &&
         cursorTrackingOk &&
-        zeratulReducerOk
+        zeratulReducerOk &&
+        onboardingOk
 
     let receipt = SelfTestReceipt(
         ok: allPassed,
@@ -1185,6 +1319,7 @@ private func runSelfTest(args: [String]) -> Int32 {
         windowAirlockMirrorVerified: airlockMirrorOk,
         composerCursorTrackingVerified: cursorTrackingOk,
         zeratulReducerAndBurstCoalesceVerified: zeratulReducerOk,
+        onboardingChecklistVerified: onboardingOk,
         telemetry: snap
     )
 

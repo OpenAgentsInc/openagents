@@ -80,6 +80,12 @@ final class PureGpuDesktopEngine {
         case jarvisConfirmAccept
         case jarvisConfirmCancel
         case jarvisUndo
+        case onboardingStep
+        case onboardingAutoToggle
+        case onboardingReplay
+        case onboardingModeToggle
+        case onboardingEnterWorkbench
+        case onboardingRow(Int)
 
         var a11yId: String {
             switch self {
@@ -118,6 +124,12 @@ final class PureGpuDesktopEngine {
             case .jarvisConfirmAccept: return "jarvisConfirmAccept"
             case .jarvisConfirmCancel: return "jarvisConfirmCancel"
             case .jarvisUndo: return "jarvisUndo"
+            case .onboardingStep: return "onboardingStep"
+            case .onboardingAutoToggle: return "onboardingAutoToggle"
+            case .onboardingReplay: return "onboardingReplay"
+            case .onboardingModeToggle: return "onboardingModeToggle"
+            case .onboardingEnterWorkbench: return "onboardingEnterWorkbench"
+            case .onboardingRow(let i): return "onboardingRow_\(i)"
             }
         }
     }
@@ -232,12 +244,19 @@ final class PureGpuDesktopEngine {
     let commandQueue: MTLCommandQueue
     let atlas: Cui3dGlyphAtlas
     private let bgPipeline: MTLRenderPipelineState
+    private let onboardingBgPipeline: MTLRenderPipelineState?
+    let onboardingBgTexture: MTLTexture?
     private let slabPipeline: MTLRenderPipelineState
     private let glyphPipeline: MTLRenderPipelineState
     private let slabBuffer: MTLBuffer
     private let glyphBuffer: MTLBuffer
     private let maxSlabs = 1024
     private let maxGlyphs = 24576
+
+    // Screen & feature-flag router state
+    var launchConfig = DesktopLaunchConfig()
+    var activeScreen: DesktopScreen = .workbench
+    let onboarding = PureGpuOnboardingState()
 
     // Default posture invariants: Psionic theme + Allow all (bypassPermissions)
     var theme: DesktopTheme = .psionic
@@ -416,6 +435,15 @@ final class PureGpuDesktopEngine {
         bgDesc.fragmentFunction = bf
         bgDesc.colorAttachments[0].pixelFormat = fmt
 
+        var onboardingBgPSO: MTLRenderPipelineState? = nil
+        if let obf = lib.makeFunction(name: "cui3dOnboardingBgFragment") {
+            let obDesc = MTLRenderPipelineDescriptor()
+            obDesc.vertexFunction = bv
+            obDesc.fragmentFunction = obf
+            obDesc.colorAttachments[0].pixelFormat = fmt
+            onboardingBgPSO = try? dev.makeRenderPipelineState(descriptor: obDesc)
+        }
+
         let slabDesc = MTLRenderPipelineDescriptor()
         slabDesc.vertexFunction = sv
         slabDesc.fragmentFunction = sf
@@ -435,6 +463,8 @@ final class PureGpuDesktopEngine {
         self.commandQueue = queue
         self.atlas = glyphAtlas
         self.bgPipeline = bgPSO
+        self.onboardingBgPipeline = onboardingBgPSO
+        self.onboardingBgTexture = Self.loadOnboardingBackdropTexture(device: dev)
         self.slabPipeline = slabPSO
         self.glyphPipeline = glyphPSO
         self.slabBuffer = sBuf
@@ -744,6 +774,18 @@ final class PureGpuDesktopEngine {
             handleJarvisConfirmCancel()
         case .jarvisUndo:
             handleJarvisUndoClick()
+        case .onboardingStep:
+            stepOnboardingPhase()
+        case .onboardingAutoToggle:
+            toggleOnboardingAutoAdvance()
+        case .onboardingReplay:
+            replayOnboarding()
+        case .onboardingModeToggle:
+            toggleOnboardingMode()
+        case .onboardingEnterWorkbench:
+            exitOnboardingToWorkbench()
+        case .onboardingRow(let idx):
+            handleOnboardingRowClick(idx)
         case .starterPrompt(let idx):
             if idx >= 0 && idx < Self.starterPrompts.count {
                 submitPrompt(Self.starterPrompts[idx].prompt)
@@ -1141,6 +1183,92 @@ final class PureGpuDesktopEngine {
         }
 
         let fullClip = SIMD4<Float>(0, 0, vw, vh)
+
+        if activeScreen == .onboarding {
+            tickOnboarding(dt: rawDt)
+            hitComposerInputRect = .zero
+            hitComposerTextInnerRect = .zero
+            renderOnboardingScreen(
+                vw: vw,
+                vh: vh,
+                fullClip: fullClip,
+                cAccent: cAccent,
+                cIce: cIce,
+                cInk: cInk,
+                cMuted: cMuted,
+                cOk: cOk,
+                cWarn: cWarn,
+                cBtn: cBtn,
+                cBtnPrim: cBtnPrim,
+                pushSlab: { x, y, w, h, clip, fill, accent, radius, bevel, press, kind, morph, sheen, border in
+                    pushSlab(x: x, y: y, w: w, h: h, clip: clip, fill: fill, accent: accent, radius: radius, bevel: bevel, press: press, kind: kind, morph: morph, sheen: sheen, border: border)
+                },
+                pushText: { text, x, baselineY, style, color, clip in
+                    pushText(text, x: x, baselineY: baselineY, style: style, color: color, clip: clip)
+                },
+                registerHit: { target, x, y, w, h, role, label in
+                    registerHit(target, x: x, y: y, w: w, h: h, role: role, label: label)
+                }
+            )
+
+            lastSlabCount = sCount
+            lastGlyphCount = gCount
+
+            var uniforms = Uniforms(
+                viewportPt: SIMD2<Float>(vw, vh),
+                time: Float(simClock),
+                reducedMotion: reducedMotion ? 1.0 : 0.0,
+                accentR: cAccent.x,
+                accentG: cAccent.y,
+                accentB: cAccent.z,
+                voiceEnergy: 0.18,
+                groundR: cGround.x,
+                groundG: cGround.y,
+                groundB: cGround.z,
+                themeCode: Float(theme.rawValue),
+                voiceBars0: SIMD4<Float>(-1, -1, -1, -1),
+                voiceBars1: SIMD4<Float>(-1, -1, -1, -1),
+                voiceBars2: SIMD4<Float>(-1, -1, -1, -1),
+                voiceBars3: SIMD4<Float>(-1, -1, -1, -1)
+            )
+
+            guard let enc = cmd.makeRenderCommandEncoder(descriptor: rpd) else { return }
+            enc.label = "PsionicDesktopOnboarding3PassEncoder"
+
+            // Pass 1: Full-screen Zeratul background artwork (with graceful fallback to horizon grid)
+            if let obPSO = onboardingBgPipeline, let obTex = onboardingBgTexture {
+                enc.setRenderPipelineState(obPSO)
+                enc.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
+                enc.setFragmentTexture(obTex, index: 0)
+                enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            } else {
+                enc.setRenderPipelineState(bgPipeline)
+                enc.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
+                enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            }
+
+            // Pass 2: Floating obsidian glass checklist table + SDF empty boxes, spinners, green checks & icons
+            if sCount > 0 {
+                enc.setRenderPipelineState(slabPipeline)
+                enc.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
+                enc.setVertexBuffer(slabBuffer, offset: 0, index: 1)
+                enc.setFragmentBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
+                enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: sCount)
+            }
+
+            // Pass 3: Crisp Psionic Sans & Psionic Mono text quads
+            if gCount > 0 {
+                enc.setRenderPipelineState(glyphPipeline)
+                enc.setVertexBytes(&uniforms, length: MemoryLayout<Uniforms>.stride, index: 0)
+                enc.setVertexBuffer(glyphBuffer, offset: 0, index: 1)
+                enc.setFragmentTexture(atlas.texture, index: 0)
+                enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: gCount)
+            }
+
+            enc.endEncoding()
+            return
+        }
+
         let headerH: Float = 56
         let composerBarH: Float = 62
         let composerTop = vh - composerBarH

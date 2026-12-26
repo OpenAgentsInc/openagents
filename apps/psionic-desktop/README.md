@@ -22,6 +22,11 @@ pnpm --dir apps/psionic-desktop build
 # Launch interactive macOS Pure-GPU window
 open apps/psionic-desktop/build/PsionicCodeDesktop.app
 
+# Feature-flag launch on a specific screen & mode (CLI args or PSIONIC_DESKTOP_SCREEN / PSIONIC_DESKTOP_MODE)
+open -n apps/psionic-desktop/build/PsionicCodeDesktop.app --args --screen onboarding --mode demo
+open -n apps/psionic-desktop/build/PsionicCodeDesktop.app --args --screen onboarding --mode live
+PSIONIC_DESKTOP_SCREEN=onboarding PSIONIC_DESKTOP_MODE=demo ./apps/psionic-desktop/build/PsionicCodeDesktop.app/Contents/MacOS/PsionicCodeDesktop
+
 # Headless offscreen Metal GPU render + synthetic interaction self-test (0 focus steal)
 pnpm --dir apps/psionic-desktop self-test
 

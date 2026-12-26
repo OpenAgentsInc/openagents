@@ -122,6 +122,59 @@ fragment float4 cui3dBgFragment(
 }
 
 // ---------------------------------------------------------------------------
+// Pass 1b: Full-Screen Zeratul Onboarding Hero Backdrop (Aspect-Fill + Vignette)
+// ---------------------------------------------------------------------------
+fragment float4 cui3dOnboardingBgFragment(
+    BgVertOut in [[stage_in]],
+    constant Cui3dUniforms& u [[buffer(0)]],
+    texture2d<float, access::sample> bgTex [[texture(0)]]
+) {
+    float2 res = max(u.viewportPt, float2(1.0));
+    float2 screenUv = float2(in.uv.x, 1.0 - in.uv.y);
+
+    float vpAspect = res.x / res.y;
+    float imgAspect = float(max(bgTex.get_width(), 1u)) / float(max(bgTex.get_height(), 1u));
+    float2 uv = screenUv - 0.5;
+    if (vpAspect > imgAspect) {
+        uv.y *= imgAspect / vpAspect;
+    } else {
+        uv.x *= vpAspect / imgAspect;
+    }
+    uv += 0.5;
+
+    constexpr sampler bgSampler(filter::linear, address::clamp_to_edge);
+    float3 img = bgTex.sample(bgSampler, uv).rgb;
+
+    float t = (u.reducedMotion > 0.5) ? 0.0 : u.time;
+    float3 accent = float3(u.accentR, u.accentG, u.accentB);
+
+    // Subtle breathing psionic rim boost without washing out obsidian blacks
+    float breath = 1.0 + 0.04 * sin(t * 1.35);
+    float3 col = img * (0.94 * breath);
+
+    // Gentle center scrim behind the floating checklist table so text stays razor-sharp,
+    // while keeping Zeratul's hood, glowing cyan eyes, and warp-blade vivid around the frame
+    float2 centered = (screenUv - float2(0.5, 0.5)) * float2(1.35, 1.55);
+    float centerScrim = exp(-dot(centered, centered) * 1.65) * 0.34;
+    col *= (1.0 - centerScrim);
+
+    // Deep obsidian edge vignette
+    float edgeDist = length((screenUv - 0.5) * float2(1.85, 1.95));
+    float vig = smoothstep(1.65, 0.45, edgeDist);
+    col *= (0.48 + 0.52 * vig);
+
+    // Subtle electrochromic horizon whisper
+    if (u.reducedMotion < 0.5) {
+        float scanY = fract(t * 0.055);
+        float scanLine = exp(-abs(screenUv.y - scanY) * 110.0);
+        col += mix(float3(0.24, 0.32, 0.40), accent, 0.55) * scanLine * 0.022;
+    }
+
+    float dither = (cuiHash21(screenUv * res + fract(u.time)) - 0.5) / 255.0;
+    return float4(max(col + dither, float3(0.0)), 1.0);
+}
+
+// ---------------------------------------------------------------------------
 // Pass 2: Instanced 3D Beveled Slabs (cards, wells, buttons, rings, icons, waveform)
 // ---------------------------------------------------------------------------
 struct SlabInstance {
@@ -444,6 +497,148 @@ fragment float4 cui3dSlabFragment(
         rgb += float3(0.22, 0.68, 0.96) * border * 0.42;
 
         return float4(rgb, bodyA);
+    }
+
+    // Kind 10: Onboarding Left-Column Status Indicator (0=EmptyBox, 1=LoadSpinner, 2=GreenCheck, 3=AmberFallback)
+    if (kind > 9.5 && kind < 10.5) {
+        float scale = min(halfSz.x, halfSz.y) * 2.0;
+        float2 np = lp / max(scale, 1.0); // -0.5 .. +0.5
+        float state = in.extra.x;
+        float anim = clamp(in.extra.y, 0.0, 1.0);
+
+        if (state < 0.5) {
+            // Pending: crisp empty rounded checkbox
+            float dBox = cuiSdRoundBox(np, float2(0.31, 0.31), 0.10);
+            float fillMask = smoothstep(0.025, -0.025, dBox);
+            float borderMask = smoothstep(0.048, 0.008, abs(dBox));
+            float alpha = max(fillMask * in.fillColor.a, borderMask * 0.78);
+            if (alpha < 0.004) discard_fragment();
+            float3 rgb = mix(in.fillColor.rgb, in.accentColor.rgb, borderMask * 0.75);
+            return float4(rgb, alpha);
+        } else if (state < 1.5) {
+            // Loading: smooth animated cyan circular spinner arc + faint track
+            float rRing = 0.34;
+            float thick = 0.088;
+            float dRing = abs(length(np) - rRing) - thick * 0.5;
+            float trackA = smoothstep(0.030, -0.015, dRing) * 0.22;
+
+            float angle = atan2(np.y, np.x);
+            float spin = (u.reducedMotion > 0.5) ? 0.6 : (u.time * 5.2);
+            float rel = fract((angle - spin) / (2.0 * M_PI_F));
+            float arcTail = smoothstep(0.0, 0.72, rel) * step(rel, 0.74);
+            float headCap = smoothstep(0.08, 0.0, length(np - float2(cos(spin + 0.74 * 2.0 * M_PI_F), sin(spin + 0.74 * 2.0 * M_PI_F)) * rRing) - thick * 0.45);
+            float arcMask = max(arcTail, headCap);
+            float arcA = smoothstep(0.030, -0.015, dRing) * arcMask;
+            float glow = exp(-max(dRing, 0.0) * 10.0) * 0.34 * (0.25 + 0.75 * arcMask);
+            float alpha = clamp(max(trackA, arcA) + glow, 0.0, 1.0) * in.accentColor.a;
+            if (alpha < 0.004) discard_fragment();
+            float3 rgb = mix(in.fillColor.rgb, in.accentColor.rgb, clamp(arcA + glow * 1.3, 0.0, 1.0));
+            return float4(rgb, alpha);
+        } else if (state < 2.5) {
+            // Done: emerald-tinted rounded checkbox + razor-sharp glowing green checkmark
+            float pop = 0.86 + 0.14 * anim;
+            float2 sp = np / max(pop, 0.5);
+            float dBox = cuiSdRoundBox(sp, float2(0.32, 0.32), 0.11);
+            float boxFill = smoothstep(0.025, -0.025, dBox);
+            float boxBorder = smoothstep(0.044, 0.006, abs(dBox));
+
+            float c1 = cuiSdSeg(sp, float2(-0.18, 0.01), float2(-0.04, 0.15)) - 0.058;
+            float c2 = cuiSdSeg(sp, float2(-0.04, 0.15), float2(0.20, -0.14)) - 0.058;
+            float dCheck = min(c1, c2);
+            float checkA = smoothstep(0.028, -0.014, dCheck);
+            float checkGlow = exp(-max(dCheck, 0.0) * 13.0) * 0.32 * boxFill;
+
+            float3 bgCol = mix(in.fillColor.rgb, in.accentColor.rgb, 0.18 + 0.52 * boxBorder);
+            float3 brightGreen = mix(in.accentColor.rgb, float3(0.76, 1.0, 0.86), 0.30);
+            float3 rgb = mix(bgCol, brightGreen, clamp(checkA + checkGlow, 0.0, 1.0));
+            float alpha = clamp(max(boxFill * 0.92, max(boxBorder * 0.95, checkA)), 0.0, 1.0) * in.accentColor.a;
+            if (alpha < 0.004) discard_fragment();
+            return float4(rgb, alpha);
+        } else {
+            // Amber fallback / contested indicator
+            float dBox = cuiSdRoundBox(np, float2(0.32, 0.32), 0.11);
+            float boxFill = smoothstep(0.025, -0.025, dBox);
+            float boxBorder = smoothstep(0.044, 0.006, abs(dBox));
+            float dStem = cuiSdSeg(np, float2(0.0, -0.16), float2(0.0, 0.04)) - 0.048;
+            float dDot = length(np - float2(0.0, 0.17)) - 0.050;
+            float dMark = min(dStem, dDot);
+            float markA = smoothstep(0.026, -0.014, dMark);
+            float3 bgCol = mix(in.fillColor.rgb, in.accentColor.rgb, 0.16 + 0.48 * boxBorder);
+            float3 rgb = mix(bgCol, in.accentColor.rgb, markA);
+            float alpha = clamp(max(boxFill * 0.90, max(boxBorder * 0.92, markA)), 0.0, 1.0) * in.accentColor.a;
+            if (alpha < 0.004) discard_fragment();
+            return float4(rgb, alpha);
+        }
+    }
+
+    // Kind 11: Onboarding Subsystem Table Icons (0=Daemon, 1=PQ4A Chip, 2=Zealot Shield, 3=Dragoon Layers, 4=Voice Wave, 5=JARVIS 3D Cube)
+    if (kind > 10.5 && kind < 11.5) {
+        float scale = min(halfSz.x, halfSz.y) * 2.0;
+        float2 np = lp / max(scale, 1.0); // -0.5 .. +0.5
+        float iconIdx = in.extra.x;
+        float dIcon = 1.0;
+
+        if (iconIdx < 0.5) {
+            // 0: Daemon / Terminal (>_)
+            float frame = abs(cuiSdRoundBox(np, float2(0.34, 0.28), 0.08)) - 0.032;
+            float p1 = cuiSdSeg(np, float2(-0.18, -0.08), float2(-0.06, 0.01)) - 0.032;
+            float p2 = cuiSdSeg(np, float2(-0.06, 0.01), float2(-0.18, 0.10)) - 0.032;
+            float p3 = cuiSdSeg(np, float2(0.02, 0.10), float2(0.18, 0.10)) - 0.032;
+            dIcon = min(frame, min(min(p1, p2), p3));
+        } else if (iconIdx < 1.5) {
+            // 1: PQ4A Neural Weights Silicon Chip
+            float outer = abs(cuiSdRoundBox(np, float2(0.24, 0.24), 0.06)) - 0.030;
+            float core = cuiSdRoundBox(np, float2(0.10, 0.10), 0.03);
+            float pinV = min(
+                cuiSdSeg(float2(abs(np.x), abs(np.y)), float2(0.10, 0.26), float2(0.10, 0.38)) - 0.026,
+                cuiSdSeg(float2(abs(np.x), abs(np.y)), float2(0.26, 0.10), float2(0.38, 0.10)) - 0.026
+            );
+            dIcon = min(min(outer, core), pinV);
+        } else if (iconIdx < 2.5) {
+            // 2: Zealot Gate Shield + Psionic Diamond Core
+            float2 q = float2(abs(np.x), np.y);
+            float sTop = cuiSdSeg(q, float2(0.0, -0.35), float2(0.29, -0.22)) - 0.030;
+            float sSide = cuiSdSeg(q, float2(0.29, -0.22), float2(0.26, 0.06)) - 0.030;
+            float sBot = cuiSdSeg(q, float2(0.26, 0.06), float2(0.0, 0.35)) - 0.030;
+            float dDia = (abs(np.x) + abs(np.y + 0.01) - 0.11) * 0.7071;
+            dIcon = min(min(sTop, min(sSide, sBot)), dDia);
+        } else if (iconIdx < 3.5) {
+            // 3: Dragoon Dual Specialists (Stacked Isometric Layers)
+            float2 q = float2(abs(np.x), np.y);
+            float t1 = cuiSdSeg(q, float2(0.0, -0.27), float2(0.32, -0.11)) - 0.028;
+            float t2 = cuiSdSeg(q, float2(0.32, -0.11), float2(0.0, 0.05)) - 0.028;
+            float b1 = cuiSdSeg(q, float2(0.30, 0.05), float2(0.0, 0.20)) - 0.028;
+            float b2 = cuiSdSeg(q, float2(0.30, 0.18), float2(0.0, 0.33)) - 0.028;
+            dIcon = min(min(t1, t2), min(b1, b2));
+        } else if (iconIdx < 4.5) {
+            // 4: Native Voice & 120 Hz Carrier (5-bar waveform)
+            float t = (u.reducedMotion > 0.5) ? 0.0 : u.time;
+            float activeAnim = in.extra.y;
+            const float xs[5] = { -0.28, -0.14, 0.0, 0.14, 0.28 };
+            const float hs[5] = { 0.10, 0.22, 0.33, 0.20, 0.11 };
+            for (int bi = 0; bi < 5; ++bi) {
+                float anim = activeAnim * 0.07 * sin(t * 7.0 + float(bi) * 1.2);
+                float hBar = clamp(hs[bi] + anim, 0.06, 0.36);
+                float db = cuiSdSeg(np, float2(xs[bi], -hBar), float2(xs[bi], hBar)) - 0.034;
+                dIcon = min(dIcon, db);
+            }
+        } else {
+            // 5: JARVIS 3D Spatial Cube
+            float2 q = float2(abs(np.x), np.y);
+            float e1 = cuiSdSeg(q, float2(0.0, -0.34), float2(0.30, -0.17)) - 0.028;
+            float e2 = cuiSdSeg(q, float2(0.30, -0.17), float2(0.30, 0.17)) - 0.028;
+            float e3 = cuiSdSeg(q, float2(0.30, 0.17), float2(0.0, 0.34)) - 0.028;
+            float e4 = cuiSdSeg(q, float2(0.0, 0.0), float2(0.30, -0.17)) - 0.026;
+            float e5 = cuiSdSeg(np, float2(0.0, 0.0), float2(0.0, 0.34)) - 0.026;
+            dIcon = min(min(e1, e2), min(e3, min(e4, e5)));
+        }
+
+        float a = smoothstep(0.030, -0.014, dIcon);
+        float glow = exp(-max(dIcon, 0.0) * 14.0) * 0.22;
+        float outA = clamp(a + glow, 0.0, 1.0) * in.accentColor.a;
+        if (outA < 0.004) discard_fragment();
+        float3 rgb = mix(in.fillColor.rgb, in.accentColor.rgb, clamp(a + glow * 0.5, 0.0, 1.0));
+        return float4(rgb, outA);
     }
 
     // Kind 7: 4-tile Coalesce component grid glyph (or chevron when extra.x > 0.5)

@@ -28,6 +28,7 @@ interface SelfTestReceipt {
   readonly windowAirlockMirrorVerified: boolean
   readonly composerCursorTrackingVerified: boolean
   readonly zeratulReducerAndBurstCoalesceVerified: boolean
+  readonly onboardingChecklistVerified: boolean
   readonly telemetry: {
     readonly appName: string
     readonly bundleIdentifier: string
@@ -95,6 +96,8 @@ describe.runIf(process.platform === "darwin")("Psionic Code Desktop — Coalesce
         const psionicPng = join(outDir, "psionic.png")
         const darklitPng = join(outDir, "darklit.png")
         const arcadePng = join(outDir, "arcade.png")
+        const onboardingPng = join(outDir, "onboarding.png")
+        const onboardingDonePng = join(outDir, "onboarding-done.png")
         const receiptJson = join(outDir, "receipt.json")
 
         execFileSync(
@@ -107,6 +110,10 @@ describe.runIf(process.platform === "darwin")("Psionic Code Desktop — Coalesce
             darklitPng,
             "--out-arcade-png",
             arcadePng,
+            "--out-onboarding-png",
+            onboardingPng,
+            "--out-onboarding-done-png",
+            onboardingDonePng,
             "--out-json",
             receiptJson,
           ],
@@ -128,6 +135,7 @@ describe.runIf(process.platform === "darwin")("Psionic Code Desktop — Coalesce
         expect(receipt.windowAirlockMirrorVerified).toBe(true)
         expect(receipt.composerCursorTrackingVerified).toBe(true)
         expect(receipt.zeratulReducerAndBurstCoalesceVerified).toBe(true)
+        expect(receipt.onboardingChecklistVerified).toBe(true)
         expect(receipt.promptSubmittedCardsCount).toBe(3)
         expect(receipt.telemetry.loadedPsionicSans).toBe(true)
         expect(receipt.telemetry.loadedPsionicMono).toBe(true)
@@ -140,7 +148,7 @@ describe.runIf(process.platform === "darwin")("Psionic Code Desktop — Coalesce
         expect(receipt.brightGlyphOrRimPixels).toBeGreaterThan(5000)
         expect(receipt.accentPixels).toBeGreaterThan(5000)
 
-        for (const p of [psionicPng, darklitPng, arcadePng]) {
+        for (const p of [psionicPng, darklitPng, arcadePng, onboardingPng, onboardingDonePng]) {
           const bytes = readFileSync(p)
           expect(bytes.byteLength).toBeGreaterThan(40_000)
           const dims = readPngDimensions(bytes)
